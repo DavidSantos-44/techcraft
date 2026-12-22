@@ -2349,6 +2349,7 @@ struct App {
     advancement_scope:Option<std::path::PathBuf>,
     advancement_session:Option<crate::advancement_qa::Session>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
+    advancement_screen:Option<crate::hud::advancement_screen::Screen>,
     #[cfg(test)]
     advancement_fixture:Option<crate::advancement::Catalog>,
     #[cfg(test)]
@@ -2640,6 +2641,7 @@ impl App {
             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
             advancement_session:None,
             advancement_toasts:Default::default(),
+            advancement_screen:None,
             #[cfg(test)]
             advancement_fixture:None,
             #[cfg(test)]
@@ -3208,6 +3210,7 @@ impl App {
     }
 
     fn scroll_wheel(&mut self, delta: MouseScrollDelta) {
+        if self.advancement_screen.is_some(){return;}
         let vertical = match delta {
             MouseScrollDelta::LineDelta(_, y) => -f64::from(y),
             MouseScrollDelta::PixelDelta(p) => -p.y / 40.0,
@@ -5981,6 +5984,32 @@ impl App {
         }
     }
 
+    // Só a sala QA assinada habilita avanços por enquanto. O atalho
+    // padrão L abre a tela e Esc/L fecham, sem interferir em outras UIs.
+    fn open_advancement_screen(&mut self)->bool{
+        if self.screen!=ShellScreen::Playing||self.ui_open||self.survival.is_dead(){return false;}
+        let Some(session)=&self.advancement_session else{return false;};
+        let data=crate::vanilla_data::global();
+        #[cfg(test)]
+        let data=self.advancement_recipe_fixture.as_ref().or(data);
+        let catalog=data.map(|d|&d.advancements);
+        #[cfg(test)]
+        let catalog=self.advancement_fixture.as_ref().or(catalog);
+        let Some(catalog)=catalog else{return false;};
+        let view=crate::hud::advancement_screen::Screen::new(catalog,&session.progress,data,crate::texpack::global(),&self.items);
+        self.open_ui(2,2);
+        self.advancement_screen=Some(view);
+        true
+    }
+    fn advancement_screen_key(&mut self,code:KeyCode,state:ElementState,repeat:bool)->bool{
+        if self.advancement_screen.is_some(){
+            if state==ElementState::Pressed&&!repeat&&matches!(code,KeyCode::Escape|KeyCode::KeyL){self.close_ui();}
+            if state==ElementState::Released{self.keys.remove(&code);}
+            return true;
+        }
+        state==ElementState::Pressed&&!repeat&&code==KeyCode::KeyL&&self.open_advancement_screen()
+    }
+
     fn open_ui(&mut self, craft_width: usize, craft_height: usize) {
         self.close_ui();
         self.craft_grid = CraftingGrid::new(craft_width, craft_height);
@@ -6634,6 +6663,7 @@ impl App {
             return;
         }
         self.ui_open = false;
+        self.advancement_screen=None;
         if let Some(edit)=self.sign_edit.take(){
             self.world.set_sign_text(edit.at,edit.id,edit.side,edit.text);
         }
@@ -7678,6 +7708,13 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        if let Some(screen)=&mut self.advancement_screen{
+            if !right_button{
+                let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
+                screen.press(w,h,self.mouse_ndc);
+            }
+            return;
+        }
         if self.sign_edit.is_some(){
             let (x,y)=self.mouse_ndc;let p=crate::hud::SIGN_DONE;
             if !right_button&&(p.0..=p.2).contains(&x)&&(p.1..=p.3).contains(&y){self.close_ui();}
@@ -8929,6 +8966,7 @@ impl App {
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
                 self.advancement_toasts.clear();
+                self.advancement_screen=None;
                 self.shulker_box_open=None;
                 self.hopper_qa_open=None;
                 self.world = loaded.world;
@@ -9161,6 +9199,9 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
+        // ou progressão enquanto o painel está aberto.
+        if self.advancement_screen.is_some(){return;}
         if self.screen==ShellScreen::Playing&&!self.world.sign_texts().is_empty(){
             self.sign_support_timer+=dt;
             if self.sign_support_timer>=1.{
@@ -12598,6 +12639,7 @@ impl ApplicationHandler for App {
                 event_loop.exit();
             }
             WindowEvent::Focused(focused) => {
+                if !focused{if let Some(screen)=&mut self.advancement_screen{screen.release();}}
                 // Alt-tab: perder o foco solta o ponteiro (cursor
                 // visível fora do jogo); recuperar o foco jogando sem
                 // tela aberta recaptura sozinho, sem esperar clique.
@@ -12614,6 +12656,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Resized(size) => {
+                if let Some(screen)=&mut self.advancement_screen{screen.release();}
                 if let Some(gfx) = &mut self.gfx {
                     gfx.resize(size.width, size.height);
                 }
@@ -12643,6 +12686,7 @@ impl ApplicationHandler for App {
                         }
                         return;
                     }
+                    if self.advancement_screen_key(code,event.state,event.repeat){return;}
                     match event.state {
                         ElementState::Pressed => {
                             if self.sign_key(code,event.text.as_deref()){return;}
@@ -12880,6 +12924,9 @@ impl ApplicationHandler for App {
                         position.x as f32 / w * 2.0 - 1.0,
                         1.0 - position.y as f32 / h * 2.0,
                     );
+                    if let Some(screen)=&mut self.advancement_screen{
+                        screen.move_mouse(w as u32,h as u32,self.mouse_ndc);
+                    }
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => self.scroll_wheel(delta),
@@ -12916,6 +12963,7 @@ impl ApplicationHandler for App {
                 }
                 ElementState::Released => match button {
                     MouseButton::Left => {
+                        if let Some(screen)=&mut self.advancement_screen{screen.release();}
                         self.mouse_left = false;
                         self.egg_attack_locked = false;
                         self.breaking.reset();
@@ -13210,6 +13258,9 @@ impl ApplicationHandler for App {
                     let mut split_hotbar = false;
                     let mut hud = if self.screen != ShellScreen::Playing {
                         self.shell_hud(aspect)
+                    } else if let Some(screen)=self.advancement_screen.as_ref(){
+                        let (width,height)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
+                        screen.draw(width,height,self.mouse_ndc,crate::texpack::global())
                     } else if let Some(edit)=self.sign_edit.as_ref() {
                         crate::hud::sign_edit_hud(edit,aspect)
                     } else if self.ui_open && self.trade_open.is_some() {
@@ -20190,4 +20241,41 @@ fn advancement_qa_craft_actual_recipe_keys_not_output(){
     assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
     std::fs::remove_dir_all(root).unwrap();
     println!("ADVANCEMENT_RECIPE_CRAFTED_APP_OK keys=3 same_output=2 batches=2 blocked=1 ambiguous=2 xp=6 reopens=2 duplicate=0");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_screen_app_signed_only_pause_and_keys(){
+    use crate::{advancement::{Advancement,Catalog},advancement_qa,save::PlayerSave,vanilla_data::TagBake};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.screen=ShellScreen::Playing;app.grabbed=true;
+    assert!(!app.advancement_screen_key(KeyCode::KeyL,ElementState::Pressed,false));
+    assert!(!app.ui_open);
+    let root=std::env::temp_dir().join(format!("tc-advance-screen-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&root).unwrap();
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA árvore de avanços",697,GameMode::Survival.name()).unwrap();
+    let pos=Vec3::new(4.5,162.,4.5);let mut world=World::new(697);world.set_block_quiet(IVec3::new(4,161,4),STONE);
+    let mut player=SurvivalState::new();
+    player.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_STICK,3));
+    save::save_game(&world,&PlayerSave::new(pos,0.,0.,pos,player),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();
+    let a=Advancement::from_local("story/root",br#"{"display":{"title":{"translate":"advancements.qa.title"}},"criteria":{"done":{"trigger":"minecraft:tick"}}}"#,&TagBake::default(),|_|None).unwrap();
+    app.advancement_fixture=Some(Catalog::new(vec![a]).unwrap());
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.update(0.05);
+    assert!(app.advancement_session.as_ref().unwrap().progress.obtained.contains_key("minecraft:story/root"));
+    assert!(app.advancement_screen_key(KeyCode::KeyL,ElementState::Pressed,false));
+    assert!(app.ui_open&&!app.grabbed&&app.advancement_screen.is_some());
+    let day=app.day.time_of_day;let health=app.survival.health;let stack=app.held_stack().unwrap();
+    for _ in 0..20{app.update(0.05);}
+    assert_eq!(day,app.day.time_of_day);assert_eq!(health,app.survival.health);
+    assert!(app.advancement_screen_key(KeyCode::KeyQ,ElementState::Pressed,false));
+    assert_eq!(app.held_stack(),Some(stack));assert!(app.drops.is_empty());
+    assert!(app.advancement_screen_key(KeyCode::KeyL,ElementState::Pressed,true));assert!(app.ui_open);
+    assert!(app.advancement_screen_key(KeyCode::Escape,ElementState::Pressed,false));
+    assert!(!app.ui_open&&app.advancement_screen.is_none()&&app.grabbed);
+    assert!(app.save_game());
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ADVANCEMENT_SCREEN_APP_OK signed=1 ordinary_refused=1 pause=1 q_refused=1 repeat=1 close=1 saved=1");
 }

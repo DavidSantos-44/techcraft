@@ -24,6 +24,9 @@ pub struct HudVertex {
 /// Retângulo NDC `(x0, y0, x1, y1)` (y0 embaixo, y1 em cima).
 pub type Rect = (f32, f32, f32, f32);
 
+#[path="hud_advancement.rs"]
+pub(crate) mod advancement_screen;
+
 #[path="hud_effect_overlay.rs"]
 pub mod effect_overlay;
 

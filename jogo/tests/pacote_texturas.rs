@@ -2395,3 +2395,44 @@ fn advancement_local_loader_separa_receitas_e_avancos(){
     println!("ADVANCEMENT_LOCAL_CATALOG_OK sources=2 vanilla=1 recipe=1 foreign=0 locale=2");
     println!("ADVANCEMENT_TOAST_LOCAL_ART_OK width=160 height=32 local=1");
 }
+
+#[test]
+fn advancement_screen_local_art_dimensions_and_labels(){
+    let root=temp_dir("advance-screen-local");let jar=root.join("local.jar");
+    let mut entries=Vec::new();
+    let window=encode_png_rgba(256,256,|x,y|if x>=9&&x<243&&y>=18&&y<131{[0,0,0,0]}else{[61,57,53,255]},&[0]);
+    entries.push(("assets/minecraft/textures/gui/advancements/window.png",0,window));
+    for (i,path) in [
+        "assets/minecraft/textures/gui/sprites/advancements/task_frame_unobtained.png",
+        "assets/minecraft/textures/gui/sprites/advancements/task_frame_obtained.png",
+        "assets/minecraft/textures/gui/sprites/advancements/goal_frame_unobtained.png",
+        "assets/minecraft/textures/gui/sprites/advancements/goal_frame_obtained.png",
+        "assets/minecraft/textures/gui/sprites/advancements/challenge_frame_unobtained.png",
+        "assets/minecraft/textures/gui/sprites/advancements/challenge_frame_obtained.png",
+    ].into_iter().enumerate(){entries.push((path,0,solid_png(26,26,[21+i as u8,80,120,255])));}
+    for path in ["assets/minecraft/textures/gui/sprites/advancements/tab_above_left.png",
+        "assets/minecraft/textures/gui/sprites/advancements/tab_above_left_selected.png"]{
+        entries.push((path,0,solid_png(28,32,[11,58,76,255])));
+    }
+    entries.push(("assets/minecraft/textures/gui/advancements/backgrounds/stone.png",0,solid_png(16,16,[81,61,41,255])));
+    entries.push(("assets/minecraft/lang/pt_br.json",0,r#"{"gui.advancements":"Avanços","advancements.empty":"Nada a mostrar","unrelated.key":"Não mapear"}"#.as_bytes().to_vec()));
+    std::fs::write(&jar,encode_zip(&entries)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let art=&pack.hud().advancement_screen;
+    let win=art.window.as_ref().unwrap();assert_eq!((win.width,win.height),(252,140));
+    assert!(win.rects.iter().all(|r|r.xyxy[2]<=252&&r.xyxy[3]<=140));
+    assert!(!win.rects.iter().any(|r|r.xyxy[0]<=12&&r.xyxy[2]>12&&r.xyxy[1]<=22&&r.xyxy[3]>22));
+    for i in 0..3{for j in 0..2{
+        let m=art.frames[i][j].as_ref().unwrap();
+        assert_eq!((m.width,m.height),(26,26));assert_eq!(m.rects[0].color,[21+(i*2+j)as u8,80,120,255]);
+    }}
+    assert_eq!(art.tabs[0][1].as_ref().unwrap().height,32);
+    assert_eq!(art.background("minecraft:textures/gui/advancements/backgrounds/stone.png").unwrap().rects[0].color,[81,61,41,255]);
+    assert!(art.background("minecraft:textures/../stone.png").is_none());
+    let data=jogo_voxel::vanilla_data::load_from_path(&jar).unwrap();
+    assert_eq!(data.display_name("gui.advancements"),Some("Avanços"));
+    assert_eq!(data.display_name("advancements.empty"),Some("Nada a mostrar"));
+    assert_eq!(data.display_name("unrelated.key"),None);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ADVANCEMENT_SCREEN_ART_OK window=252x140 hole=1 frames=6 tabs=2 background=1 labels=2");
+}

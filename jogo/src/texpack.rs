@@ -2224,6 +2224,20 @@ fn chest_panels(source:&Source)->[Option<HudSpriteMesh>;2] {
     })
 }
 
+/// Arte do navegador de avanços; somente da referência local.
+#[derive(Clone, Debug, Default)]
+pub struct AdvancementArt{
+    pub window:Option<HudSpriteMesh>,
+    pub frames:[[Option<HudSpriteMesh>;2];3],
+    pub tabs:[[Option<HudSpriteMesh>;2];3],
+    pub title_box:Option<HudSpriteMesh>,
+    pub progress_box:[Option<HudSpriteMesh>;2],
+    backgrounds:HashMap<String,HudSpriteMesh>,
+}
+impl AdvancementArt{
+    pub fn background(&self,key:&str)->Option<&HudSpriteMesh>{self.backgrounds.get(key)}
+}
+
 /// Sprites de status do HUD vindos do pacote (tamanhos nativos;
 /// o HUD rasteriza como quads, igual aos ícones procedurais).
 #[derive(Clone, Debug, Default)]
@@ -2242,6 +2256,7 @@ pub struct HudSprites {
     pub recipe_book_filters: [Option<HudSpriteMesh>;2],
     pub recipe_toast: Option<HudSpriteMesh>,
     pub advancement_toast: Option<HudSpriteMesh>,
+    pub advancement_screen: AdvancementArt,
     pub furnace_panels: [Option<FurnaceArt>;2],
     pub brewing_panel: Option<HudSpriteMesh>,
     pub brewing_progress: [Option<HudSpriteMesh>; 3],
@@ -2593,6 +2608,34 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             }
         }
     };
+    let baked=|path:&str,w:u32,h:u32,warnings:&mut Vec<String>|->Option<HudSpriteMesh>{
+        sprite(path,warnings).filter(|image|image.width>=w&&image.height>=h
+            &&u64::from(image.width)*u64::from(h)==u64::from(image.height)*u64::from(w))
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(w,h)))
+            .filter(|mesh|!mesh.rects.is_empty())
+    };
+    let mut advancement_screen=AdvancementArt{
+        window:sprite("gui/advancements/window",warnings)
+            .filter(|image|image.width==image.height&&image.width>=256)
+            .map(|image|HudSpriteMesh::bake(&image.crop_frac([0.,0.,252./256.,140./256.]).scaled_nearest(252,140)))
+            .filter(|mesh|!mesh.rects.is_empty()),
+        frames:std::array::from_fn(|i|std::array::from_fn(|j|{
+            let frame=["task","goal","challenge"][i];let state=["unobtained","obtained"][j];
+            baked(&format!("gui/sprites/advancements/{frame}_frame_{state}"),26,26,warnings)
+        })),
+        tabs:std::array::from_fn(|i|std::array::from_fn(|j|{
+            let side=["left","middle","right"][i];let selected=if j==1{"_selected"}else{""};
+            baked(&format!("gui/sprites/advancements/tab_above_{side}{selected}"),28,32,warnings)
+        })),
+        title_box:baked("gui/sprites/advancements/title_box",200,26,warnings),
+        progress_box:["unobtained","obtained"].map(|state|baked(&format!("gui/sprites/advancements/box_{state}"),200,26,warnings)),
+        backgrounds:HashMap::new(),
+    };
+    for name in ["stone","adventure","husbandry","nether","end"]{
+        if let Some(mesh)=baked(&format!("gui/advancements/backgrounds/{name}"),16,16,warnings){
+            advancement_screen.backgrounds.insert(format!("minecraft:textures/gui/advancements/backgrounds/{name}.png"),mesh);
+        }
+    }
     let mut hud = HudSprites {
         hotbar: sprite("gui/sprites/hud/hotbar", warnings).map(|image| HudSpriteMesh::bake(&image)),
         hotbar_selection: sprite("gui/sprites/hud/hotbar_selection", warnings).map(|image| HudSpriteMesh::bake(&image)),
@@ -2635,6 +2678,7 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(160,32))),
         advancement_toast: sprite("gui/sprites/toast/advancement",warnings)
             .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(160,32))),
+        advancement_screen,
         furnace_panels: ["furnace","smoker"].map(|kind|furnace_art(source,kind)),
         brewing_panel: sprite("gui/container/brewing_stand",warnings)
             .filter(|image| image.width >= 256 && image.width == image.height)

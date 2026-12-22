@@ -1267,7 +1267,9 @@ fn bake_lang(data: &mut VanillaData, bytes: &[u8]) -> Result<usize, String> {
     // Avanços e faixa de notificação: texto vem do lang pt-BR local,
     // não de cópia de textos de jogo no projeto. Limite por chave/valor.
     let mut advancement_keys:Vec<_>=by_key.keys().copied().filter(|k|
-        k.len()<=160&&k.starts_with("advancements.")&&(k.ends_with(".title")||k.ends_with(".description")||k.starts_with("advancements.toast."))).collect();
+        k.len()<=160&&((k.starts_with("advancements.")&&(k.ends_with(".title")
+            ||k.ends_with(".description")||k.starts_with("advancements.toast.")))
+            ||matches!(*k,"gui.advancements"|"advancements.empty"|"advancements.sad_label"))).collect();
     advancement_keys.sort_unstable();
     for k in advancement_keys.into_iter().take(1024){
         let raw=by_key[k];if raw.len()>1024{continue;}

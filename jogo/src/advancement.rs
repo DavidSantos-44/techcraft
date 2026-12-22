@@ -150,6 +150,10 @@ pub struct Advancement{
     pub parent:Option<String>,
     pub title_key:Option<String>,
     pub description_key:Option<String>,
+    pub has_display:bool,
+    pub hidden:bool,
+    /// Chave válida do recurso original, nunca bytes incorporados.
+    pub background:Option<String>,
     pub toast:bool,
     pub frame:Frame,
     pub icon:Option<ItemId>,
@@ -183,6 +187,19 @@ impl Advancement{
         let parent=match j.get("parent"){Some(p)=>Some(key(p.as_str()?)?),None=>None};
         if parent.as_ref()==Some(&id){return None;}
         let display=j.get("display");
+        if display.is_some_and(|d|d.as_obj().is_none()){return None;}
+        let has_display=display.is_some();
+        let hidden=match display.and_then(|d|d.get("hidden")){
+            Some(v)=>v.as_bool()?,None=>false,
+        };
+        let background=display.and_then(|d|d.get("background")).and_then(Json::as_str)
+            .and_then(|raw|{
+                let path=raw.strip_prefix("minecraft:").unwrap_or(raw);
+                (path.len()<=200&&path.starts_with("textures/")&&path.ends_with(".png")
+                    &&path.split('/').all(|p|!p.is_empty()&&p!="."&&p!=".."
+                        &&p.bytes().all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||matches!(c,b'_'|b'-'|b'.'))))
+                    .then(||format!("minecraft:{path}"))
+            });
         let text=|k:&str|display.and_then(|d|d.get(k)).and_then(|v|v.get("translate")).and_then(Json::as_str).filter(|s|name(s)).map(str::to_owned);
         let toast=display.is_some_and(|d|d.get("show_toast").and_then(Json::as_bool).unwrap_or(true));
         let frame=match display.and_then(|d|d.get("frame")).and_then(Json::as_str){
@@ -195,7 +212,7 @@ impl Advancement{
         let exp=j.get("rewards").and_then(|r|r.get("experience"));
         let experience=exp.and_then(Json::as_f64).filter(|n|n.fract()==0.&&(0. ..=u32::MAX as f64).contains(n)).map(|n|n as u32);
         let unsupported_rewards=j.get("rewards").is_some_and(|r|!fields(r,&["experience"]))||(exp.is_some()&&experience.is_none());
-        Some(Self{id,parent,title_key:text("title"),description_key:text("description"),toast,frame,icon,experience,unsupported_rewards,criteria,requirements})
+        Some(Self{id,parent,title_key:text("title"),description_key:text("description"),has_display,hidden,background,toast,frame,icon,experience,unsupported_rewards,criteria,requirements})
     }
     fn done(&self,keys:Option<&BTreeSet<String>>)->bool{
         keys.is_some_and(|keys|self.requirements.iter().all(|row|row.iter().any(|&i|keys.contains(&self.criteria[i].0))))
@@ -263,6 +280,13 @@ impl Progress{
         completed
     }
     pub fn completed(&self,a:&Advancement)->bool{a.done(self.obtained.get(&a.id))}
+    /// Requisitos OR dentro da linha, AND entre linhas: a barra não
+    /// conta critérios alternativos duas vezes.
+    pub fn requirement_progress(&self,a:&Advancement)->(usize,usize){
+        let done=self.obtained.get(&a.id).map_or(0,|keys|
+            a.requirements.iter().filter(|row|row.iter().any(|&i|keys.contains(&a.criteria[i].0))).count());
+        (done,a.requirements.len())
+    }
     // Archive de chaves independente do índice/ordem do catálogo. Ainda não
     // anexado ao DVXL: nenhuma versão global foi alterada.
     pub fn encode(&self)->Option<Vec<u8>>{

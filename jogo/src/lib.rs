@@ -10,6 +10,7 @@ pub mod anim;
 pub mod audio;
 pub mod advancement;
 pub mod advancement_qa;
+pub mod advancement_view;
 pub mod swim_audio;
 pub mod beacon;
 pub mod biome;
