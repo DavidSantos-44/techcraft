@@ -18,3 +18,15 @@ existente idêntico byte a byte. Sem GPU, sem FPS do Acer, sem
 testar entrada física de teclado/mouse pela janela, sem mundo
 pessoal. Se falhar, manter rota geométrica certificada e
 diagnosticar a falha real, não inventar câmera ou nova fonte.
+
+## Primeiro gate e ajuste de navegação
+
+Windows 51006501445 criou seed0 com 2 fontes/93 writes/6 checks,
+mas não subiu na vertical do spawn real. Não houve mineração.
+O novo controlador busca coluna de decolagem natural no raio12,
+sem quebrar copa, e reproduz o percurso de até 5 níveis por
+Player.update. Reduz ganho analógico de aproximação no voo
+(de 4 para 1,5, considerando 11 blocos/s). Mesmos critérios de
+acesso, 64 cortes reais, água e save. Perfil teste opt1/debug0
+em vez de release, pois é validação comportamental, não medida
+CPU. Sem alteração da física do jogo.

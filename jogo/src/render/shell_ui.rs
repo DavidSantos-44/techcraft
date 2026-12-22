@@ -2679,17 +2679,51 @@ mod natural_spring_menu_tests {
         app.player.flying=true;app.player.vel.y=0.;
         let safe_y=top.y as f32+24.;
         let mut ticks=0usize;
+        // O spawn real pode ficar sob copa. Buscar a coluna de decolagem
+        // vizinha sem quebrar a árvore nem empurrar a câmera através dela.
+        use std::collections::{HashMap,VecDeque};
+        let origin=spawn.block_pos();
+        let empty=|q:IVec3|app.world.is_resident(q)&&!app.world.is_solid(q)&&!crate::block::is_fluid(app.world.get_block(q));
+        let clear=|q:IVec3|empty(q)&&empty(q+IVec3::new(0,1,0));
+        let mut parents=HashMap::from([(origin,origin)]);
+        let mut queue=VecDeque::from([origin]);let mut ascent=None;
+        while let Some(q)=queue.pop_front(){
+            if (q.y..=safe_y.ceil() as i32+3).all(|y|empty(IVec3::new(q.x,y,q.z))){ascent=Some(q);break;}
+            for d in [IVec3::new(1,0,0),IVec3::new(-1,0,0),IVec3::new(0,0,1),IVec3::new(0,0,-1),IVec3::new(0,1,0),IVec3::new(0,-1,0)]{
+                let n=q+d;if (n.x-origin.x).abs()>12||(n.z-origin.z).abs()>12||(n.y-origin.y).abs()>5
+                    ||parents.contains_key(&n)||!clear(n){continue;}
+                parents.insert(n,q);queue.push_back(n);
+            }
+        }
+        let ascent=ascent.expect("coluna natural de decolagem não encontrada no raio12");
+        let mut takeoff=vec![ascent];let mut q=ascent;
+        while q!=origin{q=parents[&q];takeoff.push(q);}takeoff.reverse();
+        println!("SPRING_ACCESS_TAKEOFF at={ascent:?} steps={} route={takeoff:?}",takeoff.len()-1);
+        for q in takeoff.into_iter().skip(1){
+            let target=Vec3::new(q.x as f32+0.5,q.y as f32,q.z as f32+0.5);
+            let mut reached=false;
+            for _ in 0..80{
+                let d=target-app.player.pos;
+                // Ganho menor no voo (11 blocos/s) que na caminhada:
+                // evita que o controlador analógico exceda o alvo.
+                let vertical=d.y-app.player.vel.y*0.05;
+                app.player.update(&app.world,Vec3::new(d.x,0.,d.z)*1.5,vertical>0.09,vertical< -0.09,0.05);ticks+=1;
+                assert!(!app.player.in_water&&!app.player.in_lava);
+                if (target-app.player.pos).length()<0.15&&app.player.vel.y.abs()<0.5{reached=true;break;}
+            }
+            assert!(reached,"decolagem: alvo {target:?} posição {:?}",app.player.pos);
+        }
         for _ in 0..160 {
             if app.player.pos.y>=safe_y{break;}
             app.player.update(&app.world,Vec3::ZERO,true,false,0.05);ticks+=1;
             assert!(!app.player.in_water&&!app.player.in_lava);
         }
-        assert!(app.player.pos.y>=safe_y);
+        assert!(app.player.pos.y>=safe_y,"decolagem bloqueada em {:?}",app.player.pos);
         let center=Vec3::new(top.x as f32+0.5,safe_y,top.z as f32+0.5);
         for _ in 0..160{
             let delta=center-app.player.pos;
             if Vec3::new(delta.x,0.,delta.z).length()<0.04{break;}
-            app.player.update(&app.world,Vec3::new(delta.x,0.,delta.z)*4.,false,false,0.05);ticks+=1;
+            app.player.update(&app.world,Vec3::new(delta.x,0.,delta.z)*1.5,false,false,0.05);ticks+=1;
             assert!(!app.player.in_water&&!app.player.in_lava);
         }
         assert!((app.player.pos.x-center.x).abs()<0.04&&(app.player.pos.z-center.z).abs()<0.04);
