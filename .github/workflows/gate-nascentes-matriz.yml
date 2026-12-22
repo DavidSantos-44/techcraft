@@ -1,0 +1,37 @@
+name: "TechCraft: matriz fixa de nascentes naturais"
+on:
+  push:
+    branches: ['dot/nascentes-naturais-matriz']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  matrix:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Medir matriz pré-fixada de nove seeds sem trocar o terreno
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib matriz_fixa_nascentes_spawn_normal -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          $cases = @($out | Where-Object { $_ -cmatch '^SPRING_MATRIX_CASE seed_signed=' })
+          if ($status -ne 0 -or $cases.Count -ne 9 -or -not ($out -cmatch '^SPRING_MATRIX_OK seeds=9 admitted=[0-9]+ rejected=[0-9]+$')) {throw 'Matriz incompleta'}
+          if (-not ($out -cmatch '^SPRING_MATRIX_SEED0 spawn=')) {throw 'Regressão da seed de referência'}
+          # Rota não comprovada é um resultado honesto da prova, não autoriza
+          # afirmar acessibilidade. A matriz conta a disponibilidade natural.
+          if (-not ($out -cmatch '^SPRING_MATRIX_SEED0_ROUTE_(OK|UNPROVEN)')) {throw 'Diagnóstico de acesso ausente'}
