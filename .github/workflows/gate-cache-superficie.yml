@@ -1,0 +1,36 @@
+name: "TechCraft: cache exato de superfície para chuva"
+on:
+  push:
+    branches: ['dot/qa-cache-superficie']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  surface:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Chuvas em quatro posições, mutações e reconstrução exatas
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --test dot_altura_superficie -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if ($status -ne 0 -or -not ($out -cmatch '^SURFACE_COLUMN_CACHE_OK positions=4 queries=1040 rounds=24 exact=1 edits=18 replace=2 old_p50_ns=[0-9]+ new_p50_ns=[0-9]+ old_p95_ns=[0-9]+ new_p95_ns=[0-9]+$')) {throw 'Falhou cache exato'}
+      - name: Regressões de mundo, geografia, streaming e malha
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test geografia_v8 --test perf_streaming_v15 --test dot_agua_laminar_java --test modelos_bloco
