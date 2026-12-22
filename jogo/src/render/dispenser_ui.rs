@@ -134,6 +134,31 @@ impl App{
     pub(super) fn drain_dispenser_orphans(&mut self){
         self.drops.extend(std::mem::take(&mut self.world.dispensers.orphaned).into_iter().map(|(p,s)|DroppedItem::from_block(s,p)));
     }
+    /// Dispenser armor transfer is not the player right-click swap.
+    /// Some(false) is a known empty candidate list (Java fallback ejection).
+    /// None conservatively refuses a case whose entity equipment/order is
+    /// not represented by TechCraft, rather than consuming or misdirecting.
+    fn equip_dispensed_armor(&mut self,target:IVec3,one:ItemStack)->Option<bool>{
+        let idx=self.items.get(one.item)?.armor?.slot as usize;
+        if one.count!=1||!crate::shulker_box::valid_contents(one,&self.items){return None;}
+        let area=crate::math::Aabb::block(target);
+        if self.mobs.iter().any(|m|m.health>0.&&m.aabb().intersects(area)){return None;}
+        let player=!self.survival.is_dead()&&self.player.aabb().intersects(area)&&self.survival.armor[idx].is_none();
+        let stands=self.world.armor_stands();
+        if stands.iter().any(|s|s.aabb().intersects(area))&&!crate::armor_stand::qa_scope(&self.world){return None;}
+        let mut eligible=stands.iter().enumerate().filter(|(_,s)|self.world.is_resident(s.pos.block_pos())&&s.aabb().intersects(area)&&s.armor[idx].is_none());
+        let stand=eligible.next().map(|(i,_)|i);
+        // Cross-type or multiple candidate ordering is not represented by
+        // the common entity registry; don't invent the first recipient.
+        if eligible.next().is_some()||(player&&stand.is_some()){return None;}
+        if player{self.survival.armor[idx]=Some(one);return Some(true);}
+        if let Some(i)=stand{
+            let mut held=Some(one);
+            if self.world.armor_stands_mut()[i].interact_qa(&mut held,1.,false,&self.items)&&held.is_none(){return Some(true);}
+            return None;
+        }
+        Some(false)
+    }
     pub(super) fn perform_dispense_events(&mut self){
         self.drain_dispenser_orphans();
         for (p,kind) in self.redstone.take_dispense_events(){
@@ -178,6 +203,12 @@ impl App{
                         if let Some(item)=(crate::block::cauldron_level(self.world.get_block(target)).is_none()).then(||crate::fluid::fill_bucket(&mut self.world,target)).flatten(){
                             replacement=Some(item);self.queue_affected(target);self.fluids.notify(target);self.redstone.notify(target);true
                         }else{self.drops.push(dispenser::ejection(one,p,state.facing,random));true}
+                    }else if matches!(one.item,crate::item::ITEM_IRON_HELMET|crate::item::ITEM_IRON_CHESTPLATE|crate::item::ITEM_IRON_LEGGINGS|crate::item::ITEM_IRON_BOOTS){
+                        match self.equip_dispensed_armor(target,one){
+                            Some(true)=>true,
+                            Some(false)=>{self.drops.push(dispenser::ejection(one,p,state.facing,random));true},
+                            None=>false,
+                        }
                     }else if matches!(one.item,ITEM_STONE|ITEM_COBBLESTONE|ITEM_DIRT|ITEM_DIAMOND|ITEM_REDSTONE|ITEM_STICK){
                         self.drops.push(dispenser::ejection(one,p,state.facing,random));true
                     }else{false}
@@ -541,5 +572,70 @@ mod general_machine_painting_tests{
             assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(false));app.tick_scoped_redstone(0.);
         }
         println!("GENERAL_MACHINE_PAINTING_HIT_OK arrow=1 snowball=1 drops=2 support=1 creative_owner=0");
+    }
+}
+
+#[cfg(test)]
+mod armor_dispenser_tests{
+    use super::*;
+    use crate::{armor_stand::{QA_SEED,mark_arena,Stand},item::{ITEM_IRON_HELMET,ITEM_IRON_CHESTPLATE,ITEM_IRON_BOOTS,ITEM_IRON_LEGGINGS,ITEM_STICK},enchant::Enchantment};
+    #[test]
+    fn armor_dispense_player_and_stand_empty_slot_fallback_and_reopen(){
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(QA_SEED);mark_arena(&mut a.world);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Creative;a.eco=None;
+        let p=IVec3::new(4,150,4);let sp=IVec3::new(8,150,8);let mp=IVec3::new(4,150,12);let empty=IVec3::new(12,150,8);let eject=IVec3::new(12,150,4);
+        let face=IVec3::new(1,0,0);let ctrl=IVec3::new(0,0,-1);
+        let center=|at:IVec3|Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);
+        a.player=Player::new(center(p+face));
+        for at in [p,sp,mp,empty,eject]{a.world.set_block_quiet(at+face+IVec3::new(0,-1,0),STONE);}
+        assert!(a.world.place_armor_stand_qa(Stand::new(center(sp+face),0.).unwrap(),a.player.aabb()));
+        let named=|a:&App,item|{let mut st=ItemStack::new(&a.items,item,1);st.durability=st.durability.map(|d|d-7);st.name=crate::item::ItemName::new("Armadura QA");st.enchants.set(Enchantment::Protection,2);st};
+        let helmet=named(&a,ITEM_IRON_HELMET);let chest=named(&a,ITEM_IRON_CHESTPLATE);let boots=named(&a,ITEM_IRON_BOOTS);let leggings=named(&a,ITEM_IRON_LEGGINGS);
+        let backpack=ItemStack::new(&a.items,ITEM_STICK,2);a.survival.inventory.slots[0]=Some(backpack);
+        for (at,kind,stack) in [(p,Kind::Dispenser,helmet),(sp,Kind::Dispenser,chest),(mp,Kind::Dispenser,leggings),(empty,Kind::Dispenser,boots),(eject,Kind::Dropper,boots)]{
+            a.world.set_block_quiet(at,dispenser::block(dispenser::State{kind,facing:2,triggered:false}));a.world.set_block_quiet(at+ctrl,LEVER_OFF);
+            a.world.dispensers.inventories.get_mut(&at).unwrap().slots[0]=Some(stack);
+        }
+        let pulse=|a:&mut App,at|{assert_eq!(a.redstone.toggle_lever(&mut a.world,at+ctrl),Some(true));a.tick_scoped_redstone(0.);for _ in 0..4{a.tick_scoped_redstone(0.05);}};
+        let reset=|a:&mut App,at|{assert_eq!(a.redstone.toggle_lever(&mut a.world,at+ctrl),Some(false));a.tick_scoped_redstone(0.);};
+        // Real save mid-pulse; equipment not applied before tick four.
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,p+ctrl),Some(true));a.tick_scoped_redstone(0.);for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert!(a.survival.armor[0].is_none());assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(helmet));
+        let dir=std::env::temp_dir().join(format!("tc-qa-armor-dispenser-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-armor-dispenser".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        a.tick_scoped_redstone(0.05);assert!(a.survival.armor[0].is_none());a.tick_scoped_redstone(0.05);
+        assert_eq!(a.survival.armor[0],Some(helmet));assert!(a.world.dispensers.inventories[&p].slots[0].is_none());assert!(a.drops.is_empty());
+        assert!(a.survival.mode.is_creative());assert_eq!(a.survival.inventory.slots[0],Some(backpack));
+        // The occupied helmet slot must not be swapped or discarded. Java
+        // default fallback dispenses the second exact item into the world.
+        let helmet2=ItemStack{durability:Some(13),..helmet};a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(helmet2);
+        reset(&mut a,p);pulse(&mut a,p);assert_eq!(a.survival.armor[0],Some(helmet));assert_eq!(a.drops[0].stack,helmet2);
+        pulse(&mut a,sp);assert_eq!(a.world.armor_stands()[0].armor[1],Some(chest));assert!(a.world.dispensers.inventories[&sp].slots[0].is_none());
+        let chest2=ItemStack{durability:Some(17),..chest};a.world.dispensers.inventories.get_mut(&sp).unwrap().slots[0]=Some(chest2);
+        reset(&mut a,sp);pulse(&mut a,sp);assert_eq!(a.world.armor_stands()[0].armor[1],Some(chest));assert_eq!(a.drops[1].stack,chest2);
+        // Unsupported living target: retain, never pretend to equip or fall
+        // back past the mob. Known empty cell: normal item ejection.
+        a.mobs.push(Mob::new(MobKind::Zombie,center(mp+face),101));pulse(&mut a,mp);
+        assert_eq!(a.world.dispensers.inventories[&mp].slots[0],Some(leggings));assert_eq!(a.drops.len(),2);
+        pulse(&mut a,empty);assert_eq!(a.drops[2].stack,boots);assert!(a.world.dispensers.inventories[&empty].slots[0].is_none());
+        // Global ordering of two equally eligible cross-type recipients is
+        // not represented: conservative retention, no invented assignment.
+        a.player=Player::new(center(sp+face));
+        a.world.dispensers.inventories.get_mut(&sp).unwrap().slots[0]=Some(leggings);
+        reset(&mut a,sp);pulse(&mut a,sp);
+        assert_eq!(a.world.dispensers.inventories[&sp].slots[0],Some(leggings));
+        assert!(a.survival.armor[2].is_none()&&a.world.armor_stands()[0].armor[2].is_none());assert_eq!(a.drops.len(),3);
+        // Same boots and an empty player slot, but ejetor has no equip action.
+        a.player=Player::new(center(eject+face));pulse(&mut a,eject);assert!(a.survival.armor[3].is_none());assert_eq!(a.drops[3].stack,boots);
+        assert_eq!(a.survival.inventory.slots[0],Some(backpack));assert_eq!(a.drops.len(),4);
+        a.current_world=Some(entry);assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.survival.armor[0],Some(helmet));assert_eq!(a.world.armor_stands()[0].armor[1],Some(chest));assert!(a.survival.armor[3].is_none());
+        assert_eq!(a.survival.inventory.slots[0],Some(backpack));assert_eq!(a.world.dispensers.inventories[&mp].slots[0],Some(leggings));
+        assert_eq!(a.drops.iter().filter(|d|d.stack==helmet2).count(),1);assert_eq!(a.drops.iter().filter(|d|d.stack==chest2).count(),1);assert_eq!(a.drops.iter().filter(|d|d.stack==boots).count(),2);assert_eq!(a.drops.len(),4);
+        println!("DISPENSER_ARMOR_APP_OK player=1 stand=1 occupied_drop=2 empty_drop=1 unmodeled_retained=1 ambiguous_retained=1 dropper=1 named_enchanted=1 pending=1 reopens=2 duplicate=0");
     }
 }
