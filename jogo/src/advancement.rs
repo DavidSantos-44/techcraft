@@ -94,18 +94,22 @@ enum Criterion{
     Inventory(InventoryRule),
     Dimension(Option<Dimension>,Option<Dimension>),
     Recipe(String),
+    Consume(Option<crate::vanilla_data::recipe_discovery::Predicate>),
+    Slept,
     Unsupported,
 }
 #[derive(Clone,Debug)]
-pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str) }
-impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3}}}
+pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept }
+impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5}}}
 impl Criterion{
-    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Unsupported=>None}}
+    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Unsupported=>None}}
     fn matches(&self,event:&Event<'_>)->bool{match (self,event){
         (Self::Tick,Event::Tick)=>true,
         (Self::Inventory(p),Event::InventoryChanged{changed,inventory})=>p.matches(*changed,inventory),
         (Self::Dimension(a,b),Event::ChangedDimension{from,to})=>from!=to&&a.is_none_or(|d|d==*from)&&b.is_none_or(|d|d==*to),
         (Self::Recipe(id),Event::RecipeUnlocked(r))=>id.as_str()==*r,
+        (Self::Consume(p),Event::Consumed(s))=>s.count>0&&p.as_ref().is_none_or(|p|p.matches_stack(s)),
+        (Self::Slept,Event::Slept)=>true,
         _=>false
     }}
 }
@@ -124,6 +128,11 @@ fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Opti
             Some(Criterion::Dimension(from,to))
         }
         "minecraft:recipe_unlocked" if fields(c,&["recipe"])=>Some(Criterion::Recipe(key(c.get("recipe")?.as_str()?)?)),
+        "minecraft:consume_item" if fields(c,&["item"])=>{
+            let item=match c.get("item"){Some(v)=>Some(crate::vanilla_data::recipe_discovery::predicate(v,tags,resolve)?),None=>None};
+            Some(Criterion::Consume(item))
+        }
+        "minecraft:slept_in_bed" if fields(c,&[])=>Some(Criterion::Slept),
         _=>None
     }
 }
@@ -191,7 +200,7 @@ impl Advancement{
 #[derive(Debug,Default)]
 pub struct Catalog{
     pub entries:Vec<Advancement>,
-    indices:[Vec<(usize,usize)>;4],
+    indices:[Vec<(usize,usize)>;6],
 }
 impl Catalog{
     pub fn new(mut entries:Vec<Advancement>)->Option<Self>{
@@ -205,7 +214,7 @@ impl Catalog{
             let mut seen=BTreeSet::new();let mut next=a.parent.as_ref();
             while let Some(p)=next{if !seen.insert(p)||p==&a.id{return None;}next=index.get(p).and_then(|a|a.parent.as_ref());}
         }
-        let mut indices:[Vec<(usize,usize)>;4]=Default::default();
+        let mut indices:[Vec<(usize,usize)>;6]=Default::default();
         for (i,a) in entries.iter().enumerate(){for (j,(_,c)) in a.criteria.iter().enumerate(){if let Some(kind)=c.index(){indices[kind].push((i,j));}}}
         Some(Self{entries,indices})
     }

@@ -4553,11 +4553,13 @@ impl App {
             return;
         }
         self.drink = None;
+        let made=self.advancement_session.is_some().then(||self.survival.inventory.slots[slot]).flatten();
         if item == crate::item::ITEM_MILK_BUCKET {
             if crate::milk::finish_drinking(&mut self.survival, &self.items)
                 == crate::milk::BucketUse::Applied
             {
                 self.audio.play(Sound::Eat, 0.8);
+                if let Some(stack)=made.as_ref(){self.observe_qa_advancement(crate::advancement::Event::Consumed(stack));}
             }
             return;
         }
@@ -4571,7 +4573,9 @@ impl App {
                 else if let Some(left)=self.survival.inventory.add(empty,&self.items){self.drop_stack(left,0.);}
             }
             self.survival.effects.remove(crate::alchemy::EffectKind::Poison);
-            self.audio.play(Sound::Eat,0.8);return;
+            self.audio.play(Sound::Eat,0.8);
+            if let Some(stack)=made.as_ref(){self.observe_qa_advancement(crate::advancement::Event::Consumed(stack));}
+            return;
         }
         let Some(spec) = potion_spec(item) else { return };
         apply_potion_to_player(&mut self.survival, spec, 1.0);
@@ -4585,6 +4589,7 @@ impl App {
                 self.drop_stack(leftover, 0.0);
             }
         }
+        if let Some(stack)=made.as_ref(){self.observe_qa_advancement(crate::advancement::Event::Consumed(stack));}
         match spec.kind {
             PotionKind::Water => println!("Bebeu agua."),
             PotionKind::Awkward => println!("Pocao estranha: sem efeito (e base para alquimia)."),
@@ -5902,9 +5907,13 @@ impl App {
         let held = (self.mouse_right || self.keys.contains(&KeyCode::KeyR))
             && self.grabbed && !self.ui_open && self.drink.is_none();
         let before = self.eating.progress();
+        let original=self.advancement_session.is_some().then(||self.held_stack()).flatten();
         let completion = self.eating.advance(dt, held, &mut self.survival, &self.items);
         if let Some(completion) = completion {
             self.audio.play(Sound::Eat, 0.8);
+            if let Some(stack)=original.as_ref().filter(|s|s.item==completion.item){
+                self.observe_qa_advancement(crate::advancement::Event::Consumed(stack));
+            }
             if completion.item == ITEM_CHORUS_FRUIT {
                 self.chorus_counter += 1;
                 let seed = self.base_seed ^ self.chorus_counter.wrapping_mul(0xC040_5001);
@@ -5947,6 +5956,7 @@ impl App {
         match outcome {
             SleepResult::Slept => {
                 self.survival.phantom_rest.slept();
+                self.observe_qa_advancement(crate::advancement::Event::Slept);
                 // Dormir limpa o tempo, como no clássico.
                 if self.weather.kind.is_precipitating() {
                     self.weather = Weather::from_save(
@@ -20008,4 +20018,74 @@ fn advancement_qa_inventory_pickup_e_receita_nova_sem_duplicar(){
     std::fs::remove_dir_all(root).unwrap();
     println!("ADVANCEMENT_INVENTORY_APP_QA_OK pickups=2 recipe=1 xp=6 reopens=2 duplicate=0");
     println!("ADVANCEMENT_INVENTORY_SLOTS_APP_OK multi=1 clear=1 persisted=4 no_extra_xp=1");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_qa_consumption_sleep_real_finish_only(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,
+        vanilla_data::TagBake,save::PlayerSave,item::{ITEM_APPLE,ITEM_MILK_BUCKET,ITEM_HONEY_BOTTLE,ITEM_WATER_BOTTLE,ITEM_BUCKET,ITEM_GLASS_BOTTLE}};
+    let root=std::env::temp_dir().join(format!("tc-advance-use-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&root).unwrap();
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA avanços uso",695,GameMode::Survival.name()).unwrap();
+    let pos=Vec3::new(7.5,161.,8.5);let mut world=World::new(695);
+    for x in 5..=10 {for z in 6..=11{world.set_block_quiet(IVec3::new(x,160,z),STONE);}}
+    let bed=IVec3::new(8,161,8);assert!(place_bed(&mut world,bed,0));
+    let mut state=SurvivalState::new();state.hunger=10.;
+    let reg=ItemRegistry::new();
+    for (i,(item,count)) in [(ITEM_APPLE,2),(ITEM_MILK_BUCKET,1),(ITEM_HONEY_BOTTLE,1),(ITEM_WATER_BOTTLE,1)].into_iter().enumerate(){
+        state.inventory.slots[i]=Some(ItemStack::new(&reg,item,count));
+    }
+    save::save_game(&world,&PlayerSave::new(pos,0.,0.,pos,state),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let tags=TagBake::default();let resolve=|name:&str|match name{
+        "minecraft:apple"=>Some(ITEM_APPLE),"minecraft:milk_bucket"=>Some(ITEM_MILK_BUCKET),
+        "minecraft:honey_bottle"=>Some(ITEM_HONEY_BOTTLE),"minecraft:potion"=>Some(ITEM_WATER_BOTTLE),_=>None};
+    let mut entries=Vec::new();
+    for (i,name) in ["apple","milk_bucket","honey_bottle","potion"].into_iter().enumerate(){
+        let data=r#"{"criteria":{"done":{"trigger":"minecraft:consume_item","conditions":{"item":{"items":"minecraft:FOOD"}}}},"rewards":{"experience":XP}}"#
+            .replace("FOOD",name).replace("XP",&(i+1).to_string());
+        entries.push(Advancement::from_local(&format!("story/{name}"),data.as_bytes(),&tags,resolve).unwrap());
+    }
+    entries.push(Advancement::from_local("story/any",br#"{"criteria":{"done":{"trigger":"minecraft:consume_item"}}}"#,&tags,resolve).unwrap());
+    entries.push(Advancement::from_local("story/bed",br#"{"criteria":{"done":{"trigger":"minecraft:slept_in_bed"}},"rewards":{"experience":5}}"#,&tags,resolve).unwrap());
+    entries.push(Advancement::from_local("story/unsupported",br#"{"criteria":{"done":{"trigger":"minecraft:consume_item","conditions":{"item":{"items":"minecraft:apple","components":{"minecraft:custom_name":"x"}}}}}}"#,&tags,resolve).unwrap());
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());
+    app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(Catalog::new(entries).unwrap());
+    app.screen=ShellScreen::Playing;app.grabbed=true;
+    // Olha para o céu para não ativar a cama/ferramenta em vez de comer.
+    app.player.pitch=1.2;app.mouse_right=true;app.use_right(true);
+    assert!(app.eating.is_active());
+    for _ in 0..12{app.tick_eating(0.05);}
+    app.mouse_right=false;app.tick_eating(0.05);
+    assert_eq!(app.survival.experience.total,0);assert_eq!(app.held_stack().unwrap().count,2);
+    app.mouse_right=true;app.use_right(true);
+    for _ in 0..crate::eating::EAT_TICKS{app.tick_eating(0.05);}
+    app.mouse_right=false;app.tick_eating(0.05);
+    assert_eq!(app.survival.experience.total,1);assert_eq!(app.held_stack().unwrap().count,1);
+    for (slot,xp,returned) in [(1,3,ITEM_BUCKET),(2,6,ITEM_GLASS_BOTTLE),(3,10,ITEM_GLASS_BOTTLE)]{
+        app.survival.inventory.set_selected(slot);
+        app.mouse_right=true;app.use_right(true);assert!(app.drink.is_some());
+        for _ in 0..12{app.drink_tick(0.05);}
+        app.mouse_right=false;app.drink_tick(0.05);assert!(app.drink.is_none());
+        assert_ne!(app.held_stack().unwrap().item,returned);
+        app.mouse_right=true;app.use_right(true);
+        for _ in 0..44{app.drink_tick(0.05);}
+        app.mouse_right=false;app.drink_tick(0.05);
+        assert_eq!(app.survival.experience.total,xp);assert_eq!(app.held_stack().unwrap().item,returned);
+    }
+    app.day.time_of_day=0.25;app.try_sleep_in_bed(bed);assert_eq!(app.survival.experience.total,10);
+    app.day.time_of_day=0.75;app.mobs.push(crate::mobs::Mob::new(crate::mobs::MobKind::Zombie,app.player.pos,8));
+    app.try_sleep_in_bed(bed);assert_eq!(app.survival.experience.total,10);app.mobs.clear();
+    app.try_sleep_in_bed(bed);assert_eq!(app.survival.experience.total,15);
+    assert!(app.save_game());
+    let (_,progress)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();
+    assert_eq!(progress.obtained.len(),6);assert!(!progress.obtained.contains_key("minecraft:story/unsupported"));
+    let mut reopen=App::build(AudioEngine::silent_for_test);reopen.advancement_scope=Some(root.clone());reopen.current_world=Some(entry.clone());
+    reopen.load_save_from(&entry.save_path).unwrap();reopen.advancement_fixture=app.advancement_fixture.take();
+    reopen.day.time_of_day=0.75;reopen.try_sleep_in_bed(bed);assert_eq!(reopen.survival.experience.total,15);
+    assert!(reopen.save_game());assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ADVANCEMENT_CONSUME_SLEEP_APP_OK food=1 drinks=3 canceled=4 sleep=1 refused_sleep=2 xp=15 reopens=2 duplicate=0");
 }

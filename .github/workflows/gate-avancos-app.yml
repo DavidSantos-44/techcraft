@@ -1,7 +1,7 @@
 name: "TechCraft: avanços por portal, XP e save isolado"
 on:
   push:
-    branches: [dot/qa-avancos-app, dot/qa-avancos-inventario-slots]
+    branches: [dot/qa-avancos-app, dot/qa-avancos-inventario-slots, dot/qa-avancos-consumo-sono]
 permissions:
   contents: read
 jobs:
@@ -28,6 +28,10 @@ jobs:
         run: |
           $out = cargo test --locked --lib inventory_changed_slots_multiple_and_single_changed_stack -- --nocapture 2>&1 | ForEach-Object { "$_" }
           if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_INVENTORY_RULES_OK slots=41 full=1 multi=3 shared_stack=1 single_changed=1 removal=1 refused=1'){throw 'Predicados'}
+      - name: Consumo concluído, cancelamento e sono real
+        run: |
+          $out = cargo test --locked --features render,audio --lib advancement_qa_consumption_sleep_real_finish_only -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_CONSUME_SLEEP_APP_OK food=1 drinks=3 canceled=4 sleep=1 refused_sleep=2 xp=15 reopens=2 duplicate=0'){throw 'Consumo e sono'}
       - name: Toast de avanço, fonte local e cinco posições
         run: |
           $out = cargo test --locked --lib advancement_toast_queue_5_slots_5000ms_local_geometry -- --nocapture 2>&1 | ForEach-Object { "$_" }
