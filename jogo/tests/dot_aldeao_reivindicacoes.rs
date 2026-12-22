@@ -120,3 +120,32 @@ fn claims_cold_not_air_and_no_false_sleep(){
     assert!(rows.iter().all(|m|m.state!=MobState::Sleep));
     println!("VILLAGER_CLAIMS_COLD_SLEEP_OK cold_retained=1 missing_changed=1 one_sleeper=1 vertical=1 broken=1 wake=1");
 }
+
+#[test]
+fn claims_release_dead_owner_and_preserve_cold_border_bed(){
+    let mut w=room();
+    let Probe::Valid(old_head)=bed_head(&w,BED)else{panic!("bed");};
+    w.set_block_quiet(BED,AIR);w.set_block_quiet(old_head,AIR);
+    let foot=IVec3::new(15,160,9);
+    let facing=(0..4).find(|&f|jogo_voxel::block::facing_offset(f)==(1,0)).unwrap();
+    assert!(place_bed(&mut w,foot,facing));
+    let Probe::Valid(head)=bed_head(&w,foot)else{panic!("bed");};
+    assert_eq!(head,IVec3::new(16,160,9));
+    let pos=Vec3::new(15.5,160.,9.5);
+    let mut rows=vec![villager(5,pos,Some(Profession::Farmer),WORK,foot),
+        villager(6,pos,Some(Profession::Farmer),WORK,head)];
+    let chunk=w.remove_chunk(ChunkPos::new(1,0)).unwrap();
+    assert_eq!(bed_head(&w,foot),Probe::Cold);
+    update_mobs(&mut rows,&w,pos,false,-0.8,0.);
+    assert!(rows.iter().all(|m|m.state!=MobState::Sleep));
+    assert_eq!(row(&rows,5).bed,foot);assert_eq!(row(&rows,6).bed,head);
+    w.insert_chunk(chunk);
+    let c=reconcile(&w,&mut rows,pos,false,0.);
+    assert_eq!(c.bed_owner(head),Some(5));
+    update_mobs(&mut rows,&w,pos,false,-0.8,0.);
+    assert_eq!(rows.iter().filter(|m|m.state==MobState::Sleep).count(),1);
+    rows[0].health=0.;
+    let c=reconcile(&w,&mut rows,pos,false,0.);
+    assert_eq!(c.bed_owner(head),Some(6));assert_eq!(c.work_owner(WORK),Some(6));
+    println!("VILLAGER_CLAIMS_RELEASE_OK border_cold=1 owner=5 dead_release=1 successor=6 sleepers=1");
+}

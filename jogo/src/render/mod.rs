@@ -20318,7 +20318,10 @@ mod villager_claims_app_tests{
         a.mouse_ndc=point(l.rows[0]);a.ui_click(false);
         a.keys.insert(KeyCode::ShiftLeft);a.mouse_ndc=point(l.output);a.ui_click(false);a.keys.clear();
         assert!(a.close_ui_key(KeyCode::Escape));
-        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,20));
+        assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_EMERALD),2);
+        // Não sobrescrever o resultado da primeira troca no slot livre
+        // que a mochila acabou de preencher; o segundo lote é separado.
+        a.survival.inventory.slots[20]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,20));
         a.open_trade(92);a.mouse_ndc=point(l.rows[0]);a.ui_click(false);
         a.keys.insert(KeyCode::ShiftLeft);a.mouse_ndc=point(l.output);a.ui_click(false);a.keys.clear();
         assert!(a.close_ui_key(KeyCode::Escape));

@@ -33,6 +33,7 @@ jobs:
           foreach($marker in @(
             'VILLAGER_CLAIMS_XP_OK winner=99 loser_stock=1 new_station=1 traded_locked=1 untraded_reassigned=1',
             'VILLAGER_CLAIMS_COLD_SLEEP_OK cold_retained=1 missing_changed=1 one_sleeper=1 vertical=1 broken=1 wake=1',
+            'VILLAGER_CLAIMS_RELEASE_OK border_cold=1 owner=5 dead_release=1 successor=6 sleepers=1',
             'VILLAGER_CLAIMS_APP_OK trade=3 winner=91 loser_stock=1 stations=2 beds=2 sleepers=2 reopened=2 v62=1 emerald=3'
           )){
             if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
