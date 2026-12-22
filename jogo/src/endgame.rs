@@ -896,6 +896,7 @@ pub enum ProjectileEvent {
     HitPlayer,
     HitGateway(IVec3),
     HitItemFrame(crate::item_frame::ItemFrame),
+    HitPainting(usize),
     Expired,
 }
 
@@ -912,6 +913,7 @@ pub fn step_projectile(
         return match crate::bow::step_player_arrow(projectile, world, &[], dt) {
             crate::bow::ArrowEvent::Flying => ProjectileEvent::Flying,
             crate::bow::ArrowEvent::HitItemFrame{frame} => ProjectileEvent::HitItemFrame(frame),
+            crate::bow::ArrowEvent::HitPainting{index} => ProjectileEvent::HitPainting(index),
             crate::bow::ArrowEvent::HitBlock { .. } | crate::bow::ArrowEvent::HitCrystal { .. } => ProjectileEvent::HitBlock,
             _ => ProjectileEvent::Expired,
         };
@@ -929,10 +931,10 @@ pub fn step_projectile(
             let dir = delta * (1.0 / dist);
             if let Some(hit) = crate::raycast::raycast_pearl(world, projectile.pos, dir, dist) {
                 if hit.id == crate::block::END_GATEWAY {
-                    if let Some((frame,distance))=world.projectile_frame_hit(projectile.pos,dir,hit.distance)
+                    if let Some((frame,distance))=world.projectile_hanging_hit(projectile.pos,dir,hit.distance)
                         .filter(|(_,d)|*d<hit.distance){
                         projectile.pos=projectile.pos+dir*distance;
-                        return ProjectileEvent::HitItemFrame(frame);
+                        return match frame {crate::painting::HangingTarget::Frame(f)=>ProjectileEvent::HitItemFrame(f),crate::painting::HangingTarget::Painting(i)=>ProjectileEvent::HitPainting(i)};
                     }
                     projectile.pos = projectile.pos + dir * hit.distance;
                     return ProjectileEvent::HitGateway(hit.block);
@@ -949,7 +951,7 @@ pub fn step_projectile(
         let dir = delta * (1.0 / dist);
         let block = crate::raycast::raycast_solid(world, projectile.pos, dir, dist);
         let block_limit=block.map_or(dist,|b|b.distance);
-        let frame=world.projectile_frame_hit(projectile.pos,dir,block_limit)
+        let frame=world.projectile_hanging_hit(projectile.pos,dir,block_limit)
             .filter(|(_,d)|block.is_none()||*d<block_limit);
         let limit=frame.map_or(block_limit,|(_,d)|d);
         if player_targetable {
@@ -966,7 +968,7 @@ pub fn step_projectile(
         }
         if let Some((frame,hit))=frame{
             projectile.pos=projectile.pos+dir*hit;
-            return ProjectileEvent::HitItemFrame(frame);
+            return match frame {crate::painting::HangingTarget::Frame(f)=>ProjectileEvent::HitItemFrame(f),crate::painting::HangingTarget::Painting(i)=>ProjectileEvent::HitPainting(i)};
         }
         if let Some(block) = block {
             projectile.pos = projectile.pos + dir * block.distance;
@@ -979,13 +981,13 @@ pub fn step_projectile(
     let steps = 4;
     for _ in 0..steps {
         let delta=projectile.vel*(dt/steps as f32);
-        if !world.item_frames().is_empty() && projectile.kind!=ProjectileKind::Eye{
+        if (!world.item_frames().is_empty()||!world.paintings().is_empty()) && projectile.kind!=ProjectileKind::Eye{
             let len=delta.length();
             if len.is_finite()&&len>1e-6{
                 let dir=delta*(1./len);
                 // Só consulta DDA se este segmento cruza moldura.
                 // O resto da física dos projéteis não muda.
-                if let Some((frame,hit))=world.projectile_frame_hit(projectile.pos,dir,len){
+                if let Some((frame,hit))=world.projectile_hanging_hit(projectile.pos,dir,len){
                     let blocked=crate::raycast::raycast_collision(world,projectile.pos,dir,hit).is_some_and(|h|h.distance<=hit);
                     let player_first=player_targetable&&matches!(projectile.kind,
                         ProjectileKind::BlazeFireball|ProjectileKind::DragonFireball|ProjectileKind::GhastFireball|ProjectileKind::WitherSkull)
@@ -993,7 +995,7 @@ pub fn step_projectile(
                             projectile.pos,dir,hit).is_some_and(|d|d<hit);
                     if !blocked && !player_first{
                         projectile.pos=projectile.pos+dir*hit;
-                        return ProjectileEvent::HitItemFrame(frame);
+                        return match frame {crate::painting::HangingTarget::Frame(f)=>ProjectileEvent::HitItemFrame(f),crate::painting::HangingTarget::Painting(i)=>ProjectileEvent::HitPainting(i)};
                     }
                 }
             }

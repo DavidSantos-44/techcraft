@@ -112,6 +112,7 @@ pub enum ArrowEvent {
     Flying,
     HitBlock { recoverable: bool },
     HitItemFrame { frame: crate::item_frame::ItemFrame },
+    HitPainting { index:usize },
     HitCrystal { pos: IVec3 },
     HitChorusFlower { pos: IVec3, recoverable: bool },
     HitMob { index: usize, damage: f32 },
@@ -169,7 +170,7 @@ pub fn step_player_arrow_with_targets(
     let dir = delta * len.recip();
     let block = raycast_collision(world, p.pos, dir, len);
     let block_limit = block.map_or(len, |b| b.distance);
-    let frame = world.projectile_frame_hit(p.pos,dir,block_limit)
+    let frame = world.projectile_hanging_hit(p.pos,dir,block_limit)
         .filter(|(_,d)|block.is_none()||*d<block_limit);
     let max = frame.map_or(block_limit,|(_,d)|d);
     let obstructed=block.is_some()||frame.is_some();
@@ -237,7 +238,7 @@ pub fn step_player_arrow_with_targets(
     if let Some((frame,distance))=frame {
         p.pos=p.pos+dir*distance;
         p.age=p.lifetime;
-        return ArrowEvent::HitItemFrame{frame};
+        return match frame {crate::painting::HangingTarget::Frame(frame)=>ArrowEvent::HitItemFrame{frame},crate::painting::HangingTarget::Painting(index)=>ArrowEvent::HitPainting{index}};
     }
     if let Some(block) = block {
         let contact = p.pos + dir * block.distance;

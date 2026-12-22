@@ -469,7 +469,12 @@ pub const TILE_HONEYCOMB:u16=TILE_BEEHIVE_FULL+1;
 pub const TILE_HONEY_BOTTLE:u16=TILE_HONEYCOMB+1;
 pub const TILE_HONEYCOMB_BLOCK:u16=TILE_HONEY_BOTTLE+1;
 pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
-pub const ATLAS_LAYERS:u32=TILE_BEE_SHEET as u32+4;
+// Quadros: slots reservados após todos os legados. Apenas arte própria
+// neutra quando não há recurso local; o catálogo decide a colocação.
+pub const TILE_PAINTING_FIRST:u16=TILE_BEE_SHEET+4;
+pub const TILE_PAINTING_BACK:u16=TILE_PAINTING_FIRST+crate::painting::MAX_VARIANTS as u16;
+pub const TILE_PAINTING_ITEM:u16=TILE_PAINTING_BACK+1;
+pub const ATLAS_LAYERS: u32 = TILE_PAINTING_ITEM as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4489,6 +4494,14 @@ pub fn generate_atlas() -> Vec<u8> {
     }
     for sheet in [crate::mob_model::EntitySheet::Bee,crate::mob_model::EntitySheet::BeeNectar,crate::mob_model::EntitySheet::BeeAngry,crate::mob_model::EntitySheet::BeeAngryNectar]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
+    }
+    // Tela neutra e madeira próprias, não pinturas de terceiros.
+    for tile in TILE_PAINTING_FIRST..=TILE_PAINTING_ITEM{
+        for y in 0..TILE_SIZE as usize{for x in 0..TILE_SIZE as usize{
+            let edge=x<4||y<4||x>=TILE_SIZE as usize-4||y>=TILE_SIZE as usize-4;
+            let rgb=if tile==TILE_PAINTING_BACK||edge{[125,89,49,255]}else{[222,215,195,255]};
+            out.extend_from_slice(&rgb);
+        }}
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out

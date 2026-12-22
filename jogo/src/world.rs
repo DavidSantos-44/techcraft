@@ -98,6 +98,7 @@ pub struct World {
     pub bees:crate::bee::Colony,
     falling_archive: Vec<crate::falling_blocks::FallRecord>,
     item_frames: Vec<crate::item_frame::ItemFrame>,
+    paintings: Vec<crate::painting::Painting>,
     sign_texts:HashMap<IVec3,crate::sign::SignText>,
     ship_treasures: Vec<crate::ship_treasure::ShipTreasure>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
@@ -136,6 +137,7 @@ impl World {
             bees:Default::default(),
             falling_archive: Vec::new(),
             item_frames: Vec::new(),
+            paintings: Vec::new(),
             sign_texts:HashMap::new(),
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
@@ -255,6 +257,38 @@ impl World {
             !edited.is_some_and(|e|e!=pose.support(*p))&&self.is_resident(pose.support(*p))&&!pose.supported(self,*p)
         }).collect()
     }
+    pub fn paintings(&self)->&[crate::painting::Painting]{&self.paintings}
+    pub fn place_painting(&mut self,p:crate::painting::Painting)->bool{
+        if self.paintings.len()>=crate::painting::MAX_PAINTINGS||!p.supported(self)
+            ||self.paintings.iter().any(|q|q.bounds().intersects(p.bounds()))
+            ||self.item_frames.iter().any(|f|f.state!=crate::item_frame::FrameState::Removed&&f.bounds().intersects(p.bounds())){return false;}
+        self.paintings.push(p);true
+    }
+    pub(crate) fn restore_paintings(&mut self,mut rows:Vec<crate::painting::Painting>)->bool{
+        if rows.len()>crate::painting::MAX_PAINTINGS{return false;}
+        let mut accepted:Vec<crate::painting::Painting>=Vec::with_capacity(rows.len());
+        rows.sort_by_key(|p|(p.at.x,p.at.y,p.at.z,p.facing));
+        for p in rows{
+            if !p.valid()||p.all_resident(self)&&!p.supported(self)
+                ||accepted.iter().any(|q|q.bounds().intersects(p.bounds()))
+                ||self.item_frames.iter().any(|f|f.state!=crate::item_frame::FrameState::Removed&&f.bounds().intersects(p.bounds())){return false;}
+            accepted.push(p);
+        }
+        self.paintings=accepted;true
+    }
+    pub fn remove_painting(&mut self,p:&crate::painting::Painting)->Option<crate::painting::Painting>{
+        let i=self.paintings.iter().position(|q|q==p)?;
+        Some(self.paintings.remove(i))
+    }
+    pub fn prune_paintings(&mut self)->Vec<crate::painting::Painting>{
+        let mut lost=Vec::new();let mut i=0;
+        while i<self.paintings.len(){
+            if self.paintings[i].all_resident(self)&&!self.paintings[i].supported(self){
+                lost.push(self.paintings.remove(i));
+            }else{i+=1;}
+        }
+        lost
+    }
     pub fn item_frames(&self) -> &[crate::item_frame::ItemFrame] {
         &self.item_frames
     }
@@ -273,6 +307,7 @@ impl World {
         if self.dimension != Dimension::Final || !frame.valid() || !frame.ship_marker
             || frame.state != FrameState::Elytra || self.item_frames.len() >= MAX_FRAMES
             || !frame.is_supported(self)
+            || self.paintings.iter().any(|p|p.bounds().intersects(frame.bounds()))
             || self.item_frames.iter().any(|f| f.ship_marker&&f.at==frame.at
                 || f.state!=FrameState::Removed&&f.bounds().intersects(frame.bounds())) {
             return false;
@@ -285,6 +320,7 @@ impl World {
         use crate::item_frame::{FrameState,MAX_FRAMES};
         if frame.ship_marker || frame.state!=FrameState::Empty || !frame.valid()
             || self.item_frames.len()>=MAX_FRAMES || !frame.is_supported(self)
+            || self.paintings.iter().any(|p|p.bounds().intersects(frame.bounds()))
             || self.item_frames.iter().any(|f|f.state!=FrameState::Removed&&f.bounds().intersects(frame.bounds())){
             return false;
         }
@@ -364,6 +400,24 @@ impl World {
             .filter_map(|f|crate::endgame::ray_hit_aabb(f.bounds(),origin,dir,reach).map(|d|(f,d)))
             .filter(|(f,_)|f.is_supported(self))
             .min_by(|a,b|a.1.total_cmp(&b.1))
+    }
+
+    pub fn projectile_hanging_hit(&self,origin:Vec3,dir:Vec3,reach:f32)->Option<(crate::painting::HangingTarget,f32)>{
+        use crate::painting::HangingTarget;
+        let frame=self.projectile_frame_hit(origin,dir,reach).map(|(f,d)|(HangingTarget::Frame(f),d));
+        let max=frame.map_or(reach,|(_,d)|d);
+        self.paintings.iter().enumerate().filter_map(|(i,p)|p.hit(origin,dir,max).map(|d|(i,p,d)))
+            .filter(|(_,p,d)|p.supported(self)&&(frame.is_none()||*d<max))
+            .min_by(|a,b|a.2.total_cmp(&b.2)).map(|(i,_,d)|(HangingTarget::Painting(i),d)).or(frame)
+    }
+    pub fn explode_paintings(&mut self,center:Vec3,reach:f32,covered:bool)->Vec<crate::painting::Painting>{
+        if !reach.is_finite()||reach<=0.{return Vec::new();}
+        let reached:Vec<_>=self.paintings.iter().filter(|p|p.supported(self)&&(p.center()-center).length()<=reach)
+            .filter(|p|!covered||[-0.25,0.,0.25].into_iter().any(|y|{
+                let ray=p.center()+Vec3::new(0.,y,0.)-center;
+                crate::raycast::raycast_solid(self,center,ray,ray.length()).is_none()
+            })).cloned().collect();
+        reached.iter().filter_map(|p|self.remove_painting(p)).collect()
     }
 
     /// Dano direto da explosão, independente da destruição das células.
