@@ -2988,9 +2988,11 @@ impl BlockRegistry {
             // Nenhum item, geração ou conteúdo para estes slots.
             assert!(r.defs.len()<=crate::jukebox::JUKEBOX_BLOCK.0 as usize);
             let unknown=r.defs[0];r.defs.resize(crate::jukebox::JUKEBOX_BLOCK.0 as usize,unknown);
-            r.defs.push(Def{tiles:[tex::TILE_JUKEBOX_TOP,tex::TILE_JUKEBOX_SIDE,tex::TILE_JUKEBOX_SIDE],
-                ..base("toca-discos",[0.55,0.43,0.33],tex::TILE_JUKEBOX_SIDE)}
-                .hardness(2.).tool(ToolKind::Axe,0).drop(crate::jukebox::JUKEBOX_ITEM,1,1));
+            let planks=r.defs[PLANKS.0 as usize];
+            r.defs.push(BlockDef{name:"toca-discos",colors:[[0.55,0.43,0.33];3],
+                tiles:[tex::TILE_JUKEBOX_TOP,tex::TILE_JUKEBOX_SIDE,tex::TILE_JUKEBOX_SIDE],
+                hardness:2.,preferred_tool:Some(ToolKind::Axe),min_tool_tier:0,
+                drop:Some((crate::jukebox::JUKEBOX_ITEM,1,1)),..planks});
         }
         r
     }
