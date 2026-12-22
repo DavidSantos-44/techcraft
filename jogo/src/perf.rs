@@ -560,6 +560,21 @@ impl WaterViewFog {
     }
 }
 
+
+// Um único opt-in de runtime para a bancada futura M. A build padrão
+// não lê variável nem cria buffers/cache. A/B são processos separados;
+// aceitar somente "1"; nunca ligar por herança de uma feature compilada.
+#[inline]
+pub(crate) fn hud_exact_runtime_enabled()->bool{
+    #[cfg(any(feature="qa-f3-region-cache",feature="qa-hud-scratch"))]
+    {
+        static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+        *ENABLED.get_or_init(||std::env::var_os("TECHCRAFT_PERF_HUD_EXATO").as_deref()==Some(std::ffi::OsStr::new("1")))
+    }
+    #[cfg(not(any(feature="qa-f3-region-cache",feature="qa-hud-scratch")))]
+    { false }
+}
+
 /// A lista de candidatos é determinística por seed e região, enquanto
 /// a distância continua sendo recalculada em cada bloco da câmera.
 #[derive(Default)]
@@ -568,64 +583,126 @@ pub struct F3SpatialCache {
     structures: Vec<(crate::structures::StructureKind, crate::math::IVec3)>,
     villages_key: Option<(u64, (i32, i32))>,
     villages: Vec<crate::math::IVec3>,
+    #[cfg(feature="qa-f3-region-cache")]
+    structure_entries: F3RegionEntries<[Option<crate::math::IVec3>;2]>,
+    #[cfg(feature="qa-f3-region-cache")]
+    village_entries: F3RegionEntries<Option<crate::math::IVec3>>,
+    #[cfg(all(test,feature="qa-f3-region-cache"))]
+    pub(crate) work_calls:[u64;2],
+}
+
+// Inclui ausências: não vale regenerar uma região reprovada. A
+// janela com uma região extra mantém a borda anterior ao cruzar.
+// Não há cache de distâncias, estado do mundo ou texto de F3.
+#[cfg(feature="qa-f3-region-cache")]
+#[derive(Default)]
+struct F3RegionEntries<T> {
+    seed:Option<u64>,
+    values:std::collections::HashMap<(i32,i32),T>,
+}
+#[cfg(feature="qa-f3-region-cache")]
+impl<T:Copy> F3RegionEntries<T>{
+    fn prepare(&mut self,seed:u64,rx:i32,rz:i32,halo:u32){
+        if self.seed!=Some(seed){self.values.clear();self.seed=Some(seed);}
+        self.values.retain(|&(x,z),_|x.abs_diff(rx)<=halo&&z.abs_diff(rz)<=halo);
+    }
+    fn get(&mut self,key:(i32,i32),make:impl FnOnce()->T)->(T,bool){
+        if let Some(&value)=self.values.get(&key){return (value,false);}
+        let value=make();self.values.insert(key,value);(value,true)
+    }
 }
 
 impl F3SpatialCache {
     pub fn structure(&mut self, seed: u64, x: i32, z: i32)
         -> Option<(crate::structures::StructureKind, crate::math::IVec3, f32)> {
-        use crate::structures::{region_of, structure_center, StructureKind};
-        let (rx, rz) = region_of(x, z);
-        let key = Some((seed, (rx, rz)));
-        if self.structures_key != key {
-            self.structures_key = key;
+        self.structure_mode(seed,x,z,cfg!(feature="qa-f3-region-cache")&&hud_exact_runtime_enabled())
+    }
+    pub(crate) fn structure_mode(&mut self, seed: u64,x:i32,z:i32,_reuse:bool)
+        -> Option<(crate::structures::StructureKind,crate::math::IVec3,f32)> {
+        use crate::structures::{region_of,structure_center,StructureKind};
+        const KINDS:[StructureKind;2]=[StructureKind::DesertTemple,StructureKind::Shipwreck];
+        let (rx,rz)=region_of(x,z);
+        let key=Some((seed,(rx,rz)));
+        if self.structures_key!=key{
+            self.structures_key=key;
             self.structures.clear();
+            #[cfg(feature="qa-f3-region-cache")]
+            if _reuse {self.structure_entries.prepare(seed,rx,rz,4);}
             for dz in -3..=3 {
                 for dx in -3..=3 {
-                    for kind in [StructureKind::DesertTemple, StructureKind::Shipwreck] {
-                        if let Some(center) = structure_center(seed, (rx + dx, rz + dz), kind) {
-                            self.structures.push((kind, center));
+                    let region=(rx+dx,rz+dz);
+                    #[cfg(feature="qa-f3-region-cache")]
+                    if _reuse {
+                        let (centers,_miss)=self.structure_entries.get(region,||KINDS.map(|k|structure_center(seed,region,k)));
+                        #[cfg(test)]
+                        if _miss {self.work_calls[0]+=2;}
+                        for (kind,center) in KINDS.into_iter().zip(centers){
+                            if let Some(center)=center{self.structures.push((kind,center));}
+                        }
+                        continue;
+                    }
+                    for kind in KINDS {
+                        #[cfg(all(test,feature="qa-f3-region-cache"))]
+                        { self.work_calls[0]+=1; }
+                        if let Some(center)=structure_center(seed,region,kind){
+                            self.structures.push((kind,center));
                         }
                     }
                 }
             }
         }
-        let mut best = None;
-        for &(kind, center) in &self.structures {
-            let dx = (center.x - x) as f32;
-            let dz = (center.z - z) as f32;
-            let dist = (dx * dx + dz * dz).sqrt();
-            if best.is_none_or(|(_, _, d)| dist < d) {
-                best = Some((kind, center, dist));
-            }
+        let mut best=None;
+        for &(kind,center) in &self.structures{
+            let dx=(center.x-x) as f32;
+            let dz=(center.z-z) as f32;
+            let dist=(dx*dx+dz*dz).sqrt();
+            if best.is_none_or(|(_,_,d)|dist<d){best=Some((kind,center,dist));}
         }
         best
     }
 
-    pub fn village(&mut self, seed: u64, x: i32, z: i32) -> Option<(crate::math::IVec3, f32)> {
-        use crate::village::{region_of, village_center};
-        let (rx, rz) = region_of(x, z);
-        let key = Some((seed, (rx, rz)));
-        if self.villages_key != key {
-            self.villages_key = key;
+    pub fn village(&mut self,seed:u64,x:i32,z:i32)->Option<(crate::math::IVec3,f32)>{
+        self.village_mode(seed,x,z,cfg!(feature="qa-f3-region-cache")&&hud_exact_runtime_enabled())
+    }
+    pub(crate) fn village_mode(&mut self,seed:u64,x:i32,z:i32,_reuse:bool)
+        ->Option<(crate::math::IVec3,f32)>{
+        use crate::village::{region_of,village_center};
+        let (rx,rz)=region_of(x,z);
+        let key=Some((seed,(rx,rz)));
+        if self.villages_key!=key{
+            self.villages_key=key;
             self.villages.clear();
-            for dz in -4..=4 {
-                for dx in -4..=4 {
-                    if let Some(center) = village_center(seed, (rx + dx, rz + dz)) {
-                        self.villages.push(center);
+            #[cfg(feature="qa-f3-region-cache")]
+            if _reuse {self.village_entries.prepare(seed,rx,rz,5);}
+            for dz in -4..=4{
+                for dx in -4..=4{
+                    let region=(rx+dx,rz+dz);
+                    #[cfg(feature="qa-f3-region-cache")]
+                    if _reuse{
+                        let (center,_miss)=self.village_entries.get(region,||village_center(seed,region));
+                        #[cfg(test)]
+                        if _miss{self.work_calls[1]+=1;}
+                        if let Some(center)=center{self.villages.push(center);}
+                        continue;
                     }
+                    #[cfg(all(test,feature="qa-f3-region-cache"))]
+                    {self.work_calls[1]+=1;}
+                    if let Some(center)=village_center(seed,region){self.villages.push(center);}
                 }
             }
         }
-        let mut best = None;
-        for &center in &self.villages {
-            let dx = (center.x - x) as f32;
-            let dz = (center.z - z) as f32;
-            let dist = (dx * dx + dz * dz).sqrt();
-            if best.is_none_or(|(_, d)| dist < d) {
-                best = Some((center, dist));
-            }
+        let mut best=None;
+        for &center in &self.villages{
+            let dx=(center.x-x) as f32;
+            let dz=(center.z-z) as f32;
+            let dist=(dx*dx+dz*dz).sqrt();
+            if best.is_none_or(|(_,d)|dist<d){best=Some((center,dist));}
         }
         best
+    }
+    #[cfg(all(test,feature="qa-f3-region-cache"))]
+    pub(crate) fn entry_counts(&self)->(usize,usize){
+        (self.structure_entries.values.len(),self.village_entries.values.len())
     }
 }
 
