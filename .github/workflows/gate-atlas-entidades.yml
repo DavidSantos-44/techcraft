@@ -1,0 +1,52 @@
+name: "TechCraft: atlas separado de entidades QA"
+on:
+  push:
+    branches: ['dot/qa-atlas-entidades-separado']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - shell: pwsh
+        working-directory: jogo
+        run: |
+          $out = @(cargo +stable test --locked --features render --test dot_atlas_entidades -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'ENTITY_ATLAS_CPU_OK layers=16 mips=7 bytes=349504 controls=3 total_bytes_equal=1 static_removed=16'){throw "CPU A/B"}
+  offscreen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      WGPU_BACKEND: vulkan
+      XDG_RUNTIME_DIR: /tmp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - shell: bash
+        working-directory: jogo
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --features render --test dot_atlas_entidades split_entity_array_wgpu_samples_and_cost -- --ignored --nocapture | tee /tmp/entity-atlas.txt
+          grep -F 'ENTITY_ATLAS_GPU_OK samples=479232 lods=13 color_bits_exact=1 terrain_control=1' /tmp/entity-atlas.txt
