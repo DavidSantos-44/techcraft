@@ -443,6 +443,10 @@ pub const ENDER_CHEST: BlockId = BlockId(566);
 pub const ENDER_CHEST_LAST: BlockId = BlockId(569);
 pub const DRAGON_HEAD: BlockId = BlockId(570);
 pub const DRAGON_HEAD_LAST: BlockId = BlockId(577);
+pub const OAK_SIGN_FIRST:BlockId=BlockId(578);
+pub const OAK_WALL_SIGN_FIRST:BlockId=BlockId(594);
+pub const OAK_SIGN_LAST:BlockId=BlockId(597);
+pub const DANDELION:BlockId=crate::dye_palette::DANDELION_BLOCK;
 
 pub fn door_powered(id: BlockId) -> bool {
     (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
@@ -911,7 +915,7 @@ pub fn is_crop(id: BlockId) -> bool {
 
 /// Planta fina sem colisão (arbusto seco, grama alta, flor).
 pub fn is_plant(id: BlockId) -> bool {
-    id == DEAD_BUSH || id == TALL_GRASS || id == FLOWER || is_small_mushroom(id)
+    id == DEAD_BUSH || id == TALL_GRASS || id == FLOWER || id == DANDELION || is_small_mushroom(id)
 }
 
 pub fn is_small_mushroom(id: BlockId) -> bool {
@@ -1681,6 +1685,8 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 518..=563 // escadas purpur e varas do End
         | 566..=569 // orientações do baú do Ender
         | 570..=577 // cabeça no piso ou na parede
+        | 578..=597 // placas finas não colidíveis
+        | 613       // dente-de-leão, planta cruzada
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -2954,7 +2960,22 @@ impl BlockRegistry {
             add(custom("cabeça de dragão",[0.23,0.16,0.28],tex::TILE_DRAGON_FACE,true)
                 .hardness(1.0).drop(it::ITEM_DRAGON_HEAD,1,1));
         }
-        debug_assert_eq!(r.defs.len(), DRAGON_HEAD_LAST.0 as usize + 1);
+        for _ in OAK_SIGN_FIRST.0..=OAK_SIGN_LAST.0{
+            add(custom("placa de carvalho",[0.68,0.50,0.29],tex::TILE_PLANKS,false)
+                .hardness(1.).tool(ToolKind::Axe,0).drop(it::ITEM_OAK_SIGN,1,1));
+        }
+        debug_assert_eq!(r.defs.len(), OAK_SIGN_LAST.0 as usize + 1);
+        let wool=r.defs[WOOL.0 as usize];
+        let flower=r.defs[FLOWER.0 as usize];
+        assert_eq!(r.defs.len(),crate::dye_palette::COLORED_WOOL_BLOCK_FIRST as usize);
+        for color in crate::dye_palette::DyeColor::ALL.into_iter().skip(1) {
+            assert_eq!(r.defs.len(),color.block().0 as usize);
+            r.defs.push(BlockDef{name:color.art().wool_name,colors:[color.rgb();3],
+                tiles:[color.tile();3],drop:Some((color.wool(),1,1)),..wool});
+        }
+        assert_eq!(r.defs.len(),DANDELION.0 as usize);
+        r.defs.push(BlockDef{name:"dente-de-leao",colors:[[0.82,0.74,0.16];3],
+            tiles:[tex::TILE_DANDELION;3],drop:Some((crate::dye_palette::DANDELION_ITEM,1,1)),..flower});
         r
     }
 

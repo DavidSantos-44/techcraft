@@ -112,7 +112,9 @@ pub fn recipes() -> Vec<Recipe> {
     let bk = Some(ITEM_BOOK);
     let ib = Some(ITEM_IRON_BLOCK);
     let n: Option<ItemId> = None;
-    vec![
+    let mut result=vec![
+        Recipe::shapeless("moldura brilhante",vec![crate::item::ITEM_ITEM_FRAME,crate::item::ITEM_GLOW_INK_SAC],crate::item::ITEM_GLOW_ITEM_FRAME,1),
+        Recipe::shaped("placa de carvalho",&[&[Some(ITEM_PLANKS);3],&[Some(ITEM_PLANKS);3],&[None,s,None]],crate::item::ITEM_OAK_SIGN,3),
         Recipe::shaped("moldura de item", &[&[s,s,s], &[s,Some(ITEM_LEATHER),s], &[s,s,s]], crate::item::ITEM_ITEM_FRAME,1),
         Recipe::shaped(
             "defumador",
@@ -903,7 +905,44 @@ pub fn recipes() -> Vec<Recipe> {
             ITEM_FIREWORK_ROCKET,
             3,
         ),
-    ]
+    ];
+    use crate::dye_palette::{DyeColor as C,DANDELION_ITEM,COCOA_BEANS_ITEM};
+    let string=Some(ITEM_STRING);
+    result.push(Recipe::shaped("la", &[&[string,string],&[string,string]],ITEM_WOOL,1));
+
+    // Desde Java 1.20 uma lã já tingida pode ser recolorida para
+    // qualquer outra cor. Não introduz receita que consuma corante
+    // para manter a mesma cor.
+    for source in C::ALL {
+        for target in C::ALL {
+            if source!=target {
+                result.push(Recipe::shapeless(target.art().wool_name,vec![source.wool(),target.dye()],target.wool(),1));
+            }
+        }
+    }
+    for (input,color) in [(crate::item::ITEM_BONE_MEAL,C::White),(crate::item::ITEM_FLOWER,C::Red),
+        (crate::item::ITEM_BEETROOT,C::Red),(DANDELION_ITEM,C::Yellow),(crate::item::ITEM_LAPIS,C::Blue),
+        (COCOA_BEANS_ITEM,C::Brown)] {
+        result.push(Recipe::shapeless(color.art().dye_name,vec![input],color.dye(),1));
+    }
+    // A bolsa de tinta é uma frente separada. Sem o ItemId registrado,
+    // não oferecemos uma receita inalcançável neste candidato.
+    let ink=ItemId(685);
+    if ItemRegistry::new().get(ink).is_some_and(|item|item.name=="bolsa de tinta") {
+        result.push(Recipe::shapeless(C::Black.art().dye_name,vec![ink],C::Black.dye(),1));
+    }
+    for (inputs,out,count) in [
+        (vec![C::Red,C::Yellow],C::Orange,2),(vec![C::Red,C::White],C::Pink,2),
+        (vec![C::Green,C::White],C::Lime,2),(vec![C::Blue,C::White],C::LightBlue,2),
+        (vec![C::Blue,C::Green],C::Cyan,2),(vec![C::Red,C::Blue],C::Purple,2),
+        (vec![C::Black,C::White],C::Gray,2),(vec![C::Gray,C::White],C::LightGray,2),
+        (vec![C::Black,C::White,C::White],C::LightGray,3),
+        (vec![C::Purple,C::Pink],C::Magenta,2),(vec![C::Blue,C::Red,C::Pink],C::Magenta,3),
+        (vec![C::Blue,C::Red,C::Red,C::White],C::Magenta,4),
+    ] {
+        result.push(Recipe::shapeless(out.art().dye_name,inputs.into_iter().map(C::dye).collect(),out.dye(),count));
+    }
+    result
 }
 
 /// Apara bordas vazias de uma grade e devolve (células, largura, altura).
@@ -986,15 +1025,10 @@ pub(crate) fn ingredient_matches(recipe: &Recipe, expected: Option<ItemId>, actu
                     | crate::item::ITEM_ACACIA_LOG | crate::item::ITEM_DARK_OAK_LOG)))
 }
 
-fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, height: usize) -> bool {
-    let (cells, w, h) = trim(grid, width, height);
-    if w != recipe.width || h != recipe.height {
-        return false;
-    }
+fn pattern_matches_trimmed(recipe: &Recipe, cells: &[Option<ItemId>], w: usize, h: usize) -> bool {
+    if w != recipe.width || h != recipe.height { return false; }
     let direct = cells.iter().zip(&recipe.pattern).all(|(&actual, &expected)| ingredient_matches(recipe, expected, actual));
-    if direct {
-        return true;
-    }
+    if direct { return true; }
     // Espelhado na horizontal.
     for y in 0..h {
         for x in 0..w {
@@ -1006,29 +1040,88 @@ fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, heigh
     true
 }
 
-fn shapeless_matches(recipe: &Recipe, grid: &[Option<ItemId>]) -> bool {
-    let mut present: Vec<ItemId> = grid.iter().flatten().copied().collect();
-    let mut needed = recipe.ingredients.clone();
-    present.sort();
-    needed.sort();
-    present == needed
+fn shapeless_matches_sorted(recipe:&Recipe,present:&[ItemId])->bool {
+    if present.len()!=recipe.ingredients.len() {return false;}
+    // Presentes já ordenados uma vez por busca; compara multiplicidade
+    // de cada id sem alocar/reordenar ingredientes por receita.
+    let mut i=0;
+    while i<present.len() {
+        let id=present[i];let mut end=i+1;
+        while end<present.len() && present[end]==id {end+=1;}
+        if recipe.ingredients.iter().filter(|&&needed|needed==id).count()!=end-i {return false;}
+        i=end;
+    }
+    true
 }
 
 /// Procura a receita que casa com a grade (células linha a linha).
-/// Grade 2x2 só enxerga receitas que cabem em 2x2 — picareta pede bancada.
+/// A ordem de prioridade é intacta. Recorte e multiconjunto são
+/// preparados só uma vez, não centenas de vezes para cada frame.
 pub fn find_recipe<'a>(
     recipes: &'a [Recipe],
     grid: &[Option<ItemId>],
     width: usize,
     height: usize,
 ) -> Option<&'a Recipe> {
+    if width.checked_mul(height)!=Some(grid.len()) {return None;}
+    let (cells,w,h)=trim(grid,width,height);
+    let mut present:Vec<ItemId>=grid.iter().flatten().copied().collect();
+    present.sort_unstable();
     recipes.iter().find(|r| {
-        if r.is_shapeless() {
-            shapeless_matches(r, grid)
-        } else {
-            r.width <= width && r.height <= height && pattern_matches(r, grid, width, height)
-        }
+        if r.is_shapeless() {shapeless_matches_sorted(r,&present)}
+        else {r.width<=width && r.height<=height && pattern_matches_trimmed(r,&cells,w,h)}
     })
+}
+
+#[cfg(test)]
+mod dye_recipe_search_tests {
+    use super::*;
+    use crate::dye_palette::DyeColor;
+
+    fn original<'a>(recipes:&'a[Recipe],grid:&[Option<ItemId>],w:usize,h:usize)->Option<&'a Recipe>{
+        recipes.iter().find(|r|{
+            if r.is_shapeless(){
+                let mut present:Vec<ItemId>=grid.iter().flatten().copied().collect();
+                let mut need=r.ingredients.clone();
+                present.sort();need.sort();present==need
+            } else {
+                if r.width>w || r.height>h {return false;}
+                let (cells,tw,th)=trim(grid,w,h);
+                pattern_matches_trimmed(r,&cells,tw,th)
+            }
+        })
+    }
+
+    #[test]
+    fn paleta_busca_exata_e_benchmark() {
+        use std::{hint::black_box,time::Instant};
+        let recipes=recipes();
+        let items=ItemRegistry::new();
+        let ids:Vec<_>=items.ids().collect();
+        let mut grids=Vec::new();
+        for source in DyeColor::ALL {for target in DyeColor::ALL {
+            grids.push([Some(source.wool()),None,None,Some(target.dye()),None,None,None,None,None]);
+        }}
+        let mut state=7u64;
+        for _ in 0..512{
+            let mut grid=[None;9];
+            for x in &mut grid {state=state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                if state%3==0 {*x=Some(ids[(state>>24) as usize%ids.len()]);}}
+            grids.push(grid);
+        }
+        let mut old=Vec::new();let mut new=Vec::new();
+        for _ in 0..5 {
+            let t=Instant::now();
+            let expected:Vec<_>=grids.iter().map(|g|black_box(original(&recipes,g,3,3))).collect();
+            old.push(t.elapsed().as_secs_f64()*1000.);
+            let t=Instant::now();
+            let actual:Vec<_>=grids.iter().map(|g|black_box(find_recipe(&recipes,g,3,3))).collect();
+            new.push(t.elapsed().as_secs_f64()*1000.);
+            assert_eq!(expected,actual);
+        }
+        old.sort_by(f64::total_cmp);new.sort_by(f64::total_cmp);
+        println!("DYE_RECIPE_SEARCH_OK grids={} identical=1 old_p50_ms={:.3} new_p50_ms={:.3}",grids.len(),old[2],new[2]);
+    }
 }
 
 /// Grade de crafting com pilhas de verdade (a UI mexe aqui; a lógica de

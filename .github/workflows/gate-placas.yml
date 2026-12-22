@@ -1,0 +1,52 @@
+name: "TechCraft: placas escrevíveis, duas faces e persistência"
+on:
+  push:
+    branches: ['dot/placas-escreviveis-vanilla']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  signs:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar estados, App, persistência, arte local
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test pacote_texturas --test modelos_mobs --test final --test survival -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('SIGN_STATE_OK poses=20 sides=2 utf8=1 nested=1 reopens=1 malformed=1 text_reset=1','SIGN_APP_OK placed=1 edits=2 front=1 back=1 cache=1 reopened=1 support_drop=1','SIGN_LOCAL_ART_OK item=1 sheet=1 append=1','GENERAL_FRAME_APP_OK placed=1 inserted=1 rotations=8 held_attack_no_repeat=1 reopens=1 recovered=2')){
+            if ($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Preparador descartável, sem sobrescrever
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "tc-sign-$env:GITHUB_RUN_ID"
+          $out = @(cargo +stable run --locked --example dot_qa_placas -- $qa)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'SIGN_PREPARE_OK standing=1 wall=1 both_sides=1 reopened=1'){throw 'Falha ao criar arena'}
+          $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+          if($save.Count -ne 1){throw 'Save não identificado'}
+          $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+          $refusal = Start-Process -FilePath (Resolve-Path target/debug/examples/dot_qa_placas.exe) -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+          if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'Sobrescrita indevida'}
+          Write-Output 'SIGN_PREPARE_REFUSAL_OK unchanged=1'
+      - name: Manter compilação do jogo e preparadores
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets

@@ -131,6 +131,7 @@ pub struct ModelBake {
     connector_drops: [Vec<BakedQuad>; 2],
     /// Entidade de moldura, bakeada do modelo local e não de blockstate.
     item_frame:Vec<BakedQuad>,
+    glow_frame:Vec<BakedQuad>,
     /// Braços do fio, se o modelo do fio converteu.
     pub wire_arms: Option<WireArms>,
     /// Braços de cerca/muro, se os modelos laterais converteram.
@@ -173,6 +174,9 @@ impl ModelBake {
         (!quads.is_empty()).then_some(quads.as_slice())
     }
 
+    pub fn glow_frame(&self)->Option<&[BakedQuad]>{
+        (!self.glow_frame.is_empty()).then_some(self.glow_frame.as_slice())
+    }
     pub fn item_frame(&self)->Option<&[BakedQuad]>{
         (!self.item_frame.is_empty()).then_some(self.item_frame.as_slice())
     }
@@ -223,6 +227,10 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(SAPLING, "oak_sapling", vec![]);
     push(TALL_GRASS, "short_grass", vec![]);
     push(FLOWER, "poppy", vec![]);
+    push(crate::block::DANDELION,"dandelion",vec![]);
+    for c in crate::dye_palette::DyeColor::ALL {
+        push(c.block(),c.art().block_id,vec![]);
+    }
     push(DEAD_BUSH, "dead_bush", vec![]);
     push(SUGAR_CANE, "sugar_cane", vec![]);
     push(INFERNAL_FUNGUS, "crimson_fungus", vec![]);
@@ -1178,6 +1186,7 @@ pub fn needed_blockstates() -> Vec<&'static str> {
 /// carrega multipart por vizinho e não substitui estes modelos.
 pub(crate) const CONNECTOR_DROP_MODELS: [&str; 2] = ["item/oak_fence", "item/cobblestone_wall"];
 pub(crate) const ITEM_FRAME_MODEL:&str="block/item_frame";
+pub(crate) const GLOW_FRAME_MODEL:&str="block/glow_item_frame";
 pub(crate) const MAX_CONNECTOR_DROP_QUADS: usize = 36;
 
 /// Bakeia todos os blocos do mapa a partir dos JSON crus:
@@ -1275,6 +1284,9 @@ pub fn bake_models(
         bake.quads_total+=quads.len();
         bake.item_frame=quads;
     }
+    if let Ok(quads)=bake_frame_variant(models,GLOW_FRAME_MODEL,crate::texture::TILE_GLOW_FRAME_BACK){
+        bake.quads_total+=quads.len();bake.glow_frame=quads;
+    }
     bake.rail_shapes = blockstates
         .get("rail")
         .and_then(|blockstate| bake_rail_shapes(blockstate, models).ok());
@@ -1294,7 +1306,10 @@ pub fn bake_models(
 /// couro identifica a normal para fora; não presume a orientação Z
 /// do arquivo. Mantém UVs/medidas, mas centraliza no AABB da entidade.
 fn bake_item_frame(models:&HashMap<String,Json>)->Result<Vec<BakedQuad>,String>{
-    let resolved=resolve_model(models,ITEM_FRAME_MODEL,&HashMap::new())?;
+    bake_frame_variant(models,ITEM_FRAME_MODEL,crate::texture::TILE_ITEM_FRAME_BACK)
+}
+fn bake_frame_variant(models:&HashMap<String,Json>,key:&str,back_tile:u16)->Result<Vec<BakedQuad>,String>{
+    let resolved=resolve_model(models,key,&HashMap::new())?;
     let mut quads=elements_to_quads(&resolved)?;
     if quads.is_empty()||quads.len()>MAX_QUADS_PER_BLOCK{return Err("geometria de moldura inválida".into());}
     let mut min=[f32::INFINITY;3];let mut max=[f32::NEG_INFINITY;3];
@@ -1310,7 +1325,7 @@ fn bake_item_frame(models:&HashMap<String,Json>)->Result<Vec<BakedQuad>,String>{
         return Err("moldura sem plano reconhecido".into());
     }
     let mut front=0.;let mut inset=f32::NEG_INFINITY;
-    for q in quads.iter().filter(|q|q.tile==crate::texture::TILE_ITEM_FRAME_BACK&&q.normal[2].abs()>0.99){
+    for q in quads.iter().filter(|q|q.tile==back_tile&&q.normal[2].abs()>0.99){
         let sign=q.normal[2].signum();
         let depth=if sign>0.{max[2]-q.corners[0][2]}else{q.corners[0][2]-min[2]};
         // Se a textura cobre ambos os lados, a frente é o fundo
@@ -1456,5 +1471,24 @@ mod frame_local_bake_test{
         assert!(bake_item_frame(&models).is_err());
         assert!(bake_models(&HashMap::new(),&models,0).item_frame().is_none());
         println!("GENERAL_FRAME_LOCAL_MODEL_OK quads=2 parent=1 uv=1 missing_fallback=1");
+    }
+}
+
+#[cfg(test)]
+mod glow_model_tests{
+    use super::*;
+    #[test]
+    fn glow_and_normal_bake_same_parent_different_local_texture(){
+        let parent=crate::vanilla_data::parse_json(br##"{"elements":[{"from":[3,4,12],"to":[13,12,14],"faces":{"south":{"texture":"#back","uv":[2,3,12,11]},"north":{"texture":"#wood"}}}]}"##).unwrap();
+        let normal=crate::vanilla_data::parse_json(br#"{"parent":"minecraft:block/fixture_frame","textures":{"wood":"minecraft:block/birch_planks","back":"minecraft:block/item_frame"}}"#).unwrap();
+        let glow=crate::vanilla_data::parse_json(br#"{"parent":"minecraft:block/fixture_frame","textures":{"wood":"minecraft:block/birch_planks","back":"minecraft:block/glow_item_frame"}}"#).unwrap();
+        let models=HashMap::from([(ITEM_FRAME_MODEL.to_string(),normal),(GLOW_FRAME_MODEL.to_string(),glow),("block/fixture_frame".into(),parent)]);
+        let baked=bake_models(&HashMap::new(),&models,0);
+        let a=baked.item_frame().unwrap();let b=baked.glow_frame().unwrap();
+        assert_eq!(a.len(),2);assert_eq!(b.len(),2);
+        assert!(a.iter().zip(b).any(|(a,b)|a.tile!=b.tile));
+        for (a,b) in a.iter().zip(b){assert_eq!(a.corners,b.corners);assert_eq!(a.uv,b.uv);}
+        assert!(b.iter().any(|q|q.tile==crate::texture::TILE_GLOW_FRAME_BACK));
+        println!("GLOW_FRAME_LOCAL_MODEL_OK parent=1 variants=2 quads=2 uv_equal=1");
     }
 }

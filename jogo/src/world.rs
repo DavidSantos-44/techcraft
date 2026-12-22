@@ -93,9 +93,11 @@ pub struct World {
     horse_archive: Vec<crate::horse::HorseRecord>,
     cart_archive: Vec<crate::minecart::CartRecord>,
     cod_archive: Vec<crate::cod::CodRecord>,
+    squid_archive:Vec<crate::squid::SquidRecord>,
     campfire_archive: Vec<crate::campfire::CampfireRecord>,
     falling_archive: Vec<crate::falling_blocks::FallRecord>,
     item_frames: Vec<crate::item_frame::ItemFrame>,
+    sign_texts:HashMap<IVec3,crate::sign::SignText>,
     ship_treasures: Vec<crate::ship_treasure::ShipTreasure>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
@@ -128,9 +130,11 @@ impl World {
             horse_archive: Vec::new(),
             cart_archive: Vec::new(),
             cod_archive: Vec::new(),
+            squid_archive:Vec::new(),
             campfire_archive: Vec::new(),
             falling_archive: Vec::new(),
             item_frames: Vec::new(),
+            sign_texts:HashMap::new(),
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
@@ -224,8 +228,41 @@ impl World {
         }
     }
 
+    pub fn sign_texts(&self)->&HashMap<IVec3,crate::sign::SignText>{&self.sign_texts}
+    pub fn valid_sign_records(&self)->bool{
+        self.sign_texts.len()<=crate::sign::MAX_SIGNS&&self.sign_texts.iter().all(|(p,t)|
+            self.is_resident(*p)&&crate::sign::SignPose::from_id(self.get_block(*p)).is_some()&&t.valid())
+    }
+    pub fn place_sign(&mut self,at:IVec3,pose:crate::sign::SignPose)->bool{
+        if self.sign_texts.len()>=crate::sign::MAX_SIGNS||!self.is_resident(at)||!self.get_block(at).is_air()||!pose.supported(self,at){return false;}
+        self.set_block(at,pose.id());true
+    }
+    pub fn set_sign_text(&mut self,at:IVec3,id:BlockId,side:usize,text:[String;4])->bool{
+        if side>1||self.get_block(at)!=id||crate::sign::SignPose::from_id(id).is_none()
+            ||!text.iter().all(|s|crate::sign::valid_line(s)){return false;}
+        if let Some(sign)=self.sign_texts.get_mut(&at){sign.sides[side]=text;true}else{false}
+    }
+    pub(crate) fn restore_sign_texts(&mut self,texts:HashMap<IVec3,crate::sign::SignText>)->bool{
+        if texts.len()>crate::sign::MAX_SIGNS||texts.iter().any(|(p,t)|
+            !self.is_resident(*p)||crate::sign::SignPose::from_id(self.get_block(*p)).is_none()||!t.valid()){return false;}
+        self.sign_texts=texts;true
+    }
+    pub fn unsupported_signs(&self,edited:Option<IVec3>)->Vec<IVec3>{
+        self.sign_texts.keys().copied().filter(|p|{
+            let Some(pose)=crate::sign::SignPose::from_id(self.get_block(*p))else{return false;};
+            !edited.is_some_and(|e|e!=pose.support(*p))&&self.is_resident(pose.support(*p))&&!pose.supported(self,*p)
+        }).collect()
+    }
     pub fn item_frames(&self) -> &[crate::item_frame::ItemFrame] {
         &self.item_frames
+    }
+    /// Aplica a variante do envelope v54 a um único registro FRM2.
+    /// Recusa marcadores do navio, duplicações e identidades ausentes.
+    pub(crate) fn restore_glow_frame(&mut self,at:IVec3,facing:u8)->bool{
+        if let Some(f)=self.item_frames.iter_mut().find(|f|f.at==at&&f.facing==facing&&!f.ship_marker&&!f.glow){
+            f.glow=true;return true;
+        }
+        false
     }
 
     /// Marcador do navio: nunca recria loot após retirar ou quebrar.
@@ -496,6 +533,13 @@ impl World {
     pub fn take_cart_records(&mut self) -> Vec<crate::minecart::CartRecord> {
         std::mem::take(&mut self.cart_archive)
     }
+
+    pub fn set_squid_records(&mut self,rows:&[crate::squid::SquidRecord])->bool{
+        if !crate::squid::validate(rows){return false;}
+        self.squid_archive=rows.to_vec();true
+    }
+    pub fn squid_records(&self)->&[crate::squid::SquidRecord]{&self.squid_archive}
+    pub fn take_squid_records(&mut self)->Vec<crate::squid::SquidRecord>{std::mem::take(&mut self.squid_archive)}
 
     pub fn set_cod_records(&mut self, rows:&[crate::cod::CodRecord])->bool {
         if !crate::cod::validate_records(rows) {return false;}
@@ -927,6 +971,8 @@ impl World {
         if old == id {
             return old;
         }
+        if crate::sign::SignPose::from_id(old).is_some(){self.sign_texts.remove(&p);}
+        if crate::sign::SignPose::from_id(id).is_some(){self.sign_texts.entry(p).or_default();}
         if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
             self.set_furnace_lit(p, false);
         }
@@ -963,6 +1009,8 @@ impl World {
         if old == id {
             return old;
         }
+        if crate::sign::SignPose::from_id(old).is_some(){self.sign_texts.remove(&p);}
+        if crate::sign::SignPose::from_id(id).is_some(){self.sign_texts.entry(p).or_default();}
         if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
             self.set_furnace_lit(p, false);
         }

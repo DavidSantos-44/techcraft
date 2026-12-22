@@ -63,6 +63,7 @@ pub fn own_smelt_recipe(input: ItemId) -> Option<SmeltRecipe> {
         ITEM_RAW_COPPER => (ITEM_COPPER_INGOT, 0.7),
         ITEM_RAW_GOLD => (ITEM_GOLD_INGOT, 1.0),
         ITEM_SAND => (ITEM_GLASS, 0.1),
+        crate::item::ITEM_CACTUS => (crate::dye_palette::DyeColor::Green.dye(),1.0),
         ITEM_COBBLESTONE => (ITEM_STONE, 0.1),
         ITEM_STONE => (ITEM_SMOOTH_STONE, 0.1),
         ITEM_LOG => (ITEM_CHARCOAL, 0.15),

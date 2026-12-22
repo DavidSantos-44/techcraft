@@ -41,6 +41,7 @@ pub struct ItemFrame {
     pub facing: u8,
     pub state: FrameState,
     pub ship_marker: bool,
+    pub glow:bool,
     pub rotation: u8,
     pub content: Option<ItemStack>,
 }
@@ -51,17 +52,20 @@ impl ItemFrame {
     }
 
     pub fn legacy(at: IVec3, facing: u8, state: FrameState) -> Self {
-        Self { at, facing, state, ship_marker:true, rotation:0, content:None }
+        Self { at, facing, state, ship_marker:true,glow:false, rotation:0, content:None }
     }
 
     pub fn placed(at: IVec3, normal: IVec3) -> Option<Self> {
+        Self::placed_variant(at,normal,false)
+    }
+    pub fn placed_variant(at:IVec3,normal:IVec3,glow:bool)->Option<Self>{
         let facing = (0..6).find(|&facing| Self::offset(facing) == normal)?;
-        let frame=Self {at,facing,state:FrameState::Empty,ship_marker:false,rotation:0,content:None};
+        let frame=Self {at,facing,state:FrameState::Empty,ship_marker:false,glow,rotation:0,content:None};
         frame.valid().then_some(frame)
     }
 
     pub fn legacy_compatible(self) -> bool {
-        self.ship_marker && self.facing<4 && self.rotation==0 && self.content.is_none()
+        self.ship_marker && !self.glow && self.facing<4 && self.rotation==0 && self.content.is_none()
             && self.state != FrameState::Displayed
     }
 
@@ -72,7 +76,7 @@ impl ItemFrame {
 
     pub fn valid(self) -> bool {
         self.facing < 6
-            && (!self.ship_marker || self.facing<4)
+            && (!self.ship_marker || self.facing<4&&!self.glow)
             && self.rotation < 8
             && (match self.state {
                 FrameState::Elytra => self.ship_marker && self.content.is_none(),
@@ -90,6 +94,9 @@ impl ItemFrame {
             FrameState::Displayed=>self.content,
             _=>None,
         }
+    }
+    pub fn item_id(self)->crate::item::ItemId{
+        if self.glow{crate::item::ITEM_GLOW_ITEM_FRAME}else{crate::item::ITEM_ITEM_FRAME}
     }
     pub fn occupied(self) -> bool { matches!(self.state,FrameState::Elytra|FrameState::Displayed) }
     pub fn analog_signal(self)->u8 { if self.occupied() {self.rotation+1} else {0} }
@@ -417,5 +424,54 @@ mod frame_streaming_and_dimensions {
         assert_eq!(w.prune_item_frames(None),vec![frame]);
         assert!(w.prune_item_frames(None).is_empty());
         println!("GENERAL_FRAME_SEAM_OK dimensions=2 cold_survives=1 loss_after_reload=1 duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod glow_frame_behavior_tests{
+    use super::*;
+    use crate::{block::STONE,item::{ITEM_GLOW_ITEM_FRAME,ITEM_GLOW_INK_SAC,ITEM_ITEM_FRAME,ITEM_STICK},save::{game_from_bytes,save_version_of,SAVE_VERSION_GLOW_FRAME}};
+    #[test]
+    fn receita_variante_rota_e_save_preservam_normal_e_luminosa(){
+        let recipe=crate::crafting::recipes().into_iter().find(|r|r.output==ITEM_GLOW_ITEM_FRAME).unwrap();
+        assert_eq!(recipe.ingredients,vec![ITEM_ITEM_FRAME,ITEM_GLOW_INK_SAC]);assert_eq!(recipe.output_count,1);
+        let items=ItemRegistry::new();let mut w=World::new(45);
+        let at=IVec3::new(8,160,8);let side=IVec3::new(0,0,1);
+        w.set_block_quiet(at,STONE);w.set_block_quiet(at+IVec3::new(2,0,0),STONE);
+        let normal=ItemFrame::placed(at+side,side).unwrap();
+        let glow=ItemFrame::placed_variant(at+IVec3::new(2,0,0)+side,side,true).unwrap();
+        assert!(w.place_item_frame(normal));assert!(w.place_item_frame(glow));
+        assert_eq!(normal.item_id(),ITEM_ITEM_FRAME);assert_eq!(glow.item_id(),ITEM_GLOW_ITEM_FRAME);
+        let stack=ItemStack::new(&items,ITEM_STICK,1);
+        assert!(w.insert_frame_item(normal,stack,&items));
+        assert!(w.insert_frame_item(glow,ItemStack::new(&items,ITEM_GLOW_INK_SAC,1),&items));
+        for rot in 1..=8{
+            let rows=w.item_frames().to_vec();
+            for f in rows{assert!(w.rotate_frame_item(f));}
+            assert!(w.item_frames().iter().all(|f|f.analog_signal()==rot%8+1));
+        }
+        let mut state=crate::survival::SurvivalState::new();state.exhaustion=1.;
+        let pos=Vec3::new(2.5,160.,2.5);
+        let player=crate::save::PlayerSave::new(pos,0.,0.,pos,state);
+        let bytes=crate::save::game_to_bytes(&w,Some(&player),&Default::default());
+        assert_eq!(save_version_of(&bytes),Some(SAVE_VERSION_GLOW_FRAME));
+        let loaded=game_from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.player.unwrap().survival.exhaustion,1.);
+        let mut restored=loaded.world;
+        assert_eq!(restored.item_frames(),w.item_frames());
+        // Envelope v54 não é um alias permissivo: identidade inválida
+        // mesmo com CRC íntegro é recusada.
+        let mut bad=bytes.clone();
+        let mark=bad.windows(4).position(|p|p==b"GFR1").unwrap();
+        bad[mark+6+13]=7;
+        let end=bad.len()-4;
+        let crc=crate::texpack::crc32(&bad[..end]).to_le_bytes();
+        bad[end..].copy_from_slice(&crc);
+        assert!(game_from_bytes(&bad).is_err());
+        let lit=restored.item_frames()[1];
+        assert!(restored.attack_item_frame(lit).is_some());assert!(restored.item_frames()[1].glow);
+        assert!(restored.attack_item_frame(restored.item_frames()[1]).is_some());
+        assert_eq!(restored.item_frames().len(),1);assert!(!restored.item_frames()[0].glow);
+        println!("GLOW_FRAME_STATE_OK recipe=2 faces=2 rotations=16 reopens=1 corrupted=1 nested=3");
     }
 }

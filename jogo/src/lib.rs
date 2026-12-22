@@ -18,6 +18,8 @@ pub mod boat;
 mod vehicle;
 pub mod minecart;
 pub mod cod;
+pub mod squid;
+pub mod sign;
 pub mod cat_spawn;
 pub mod cat_village;
 pub mod cat_qa;
@@ -116,3 +118,5 @@ pub mod pressure_plate;
 
 #[cfg(feature = "experimental-natural-springs")]
 pub mod spring_pilot;
+
+pub mod dye_palette;

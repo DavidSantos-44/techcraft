@@ -48,6 +48,11 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    if let Some(p)=crate::sign::SignPose::from_id(block){
+        return Some(if matches!(p,crate::sign::SignPose::Wall(_)){"oak_wall_sign"}else{"oak_sign"});
+    }
+    if let Some(c)=crate::dye_palette::DyeColor::from_block(block) {return Some(c.art().block_id);}
+    if block==crate::block::DANDELION {return Some("dandelion");}
     use crate::block as b;
     let id = match block {
         b::GRASS => "grass_block",
@@ -263,6 +268,8 @@ pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
         MobKind::Skeleton => "skeleton",
         MobKind::Creeper => "creeper",
         MobKind::Ghast => "ghast",
+        MobKind::Squid => "squid",
+        MobKind::GlowSquid => "glow_squid",
     }
 }
 
@@ -285,11 +292,13 @@ pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
         "skeleton" => MobKind::Skeleton,
         "creeper" => MobKind::Creeper,
         "ghast" => MobKind::Ghast,
+        "squid" => MobKind::Squid,
+        "glow_squid" => MobKind::GlowSquid,
         _ => return None,
     })
 }
 
-pub const ALL_MOBS: [MobKind; 16] = [
+pub const ALL_MOBS: [MobKind; 18] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Zombie,
@@ -306,6 +315,7 @@ pub const ALL_MOBS: [MobKind; 16] = [
     MobKind::Chicken,
     MobKind::Skeleton,
     MobKind::Creeper,
+    MobKind::Squid,MobKind::GlowSquid,
 ];
 
 /// Baús de estrutura nossos e a tabela vanilla correspondente.

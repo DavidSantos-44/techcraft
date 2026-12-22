@@ -1368,6 +1368,22 @@ pub const TILE_SPECS: &[TileSpec] = &[
         crop: Some([0.0, 0.0, 0.25, 0.25]),
     },
     t!(tex::TILE_WOOL, "block/white_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+0, "block/orange_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+1, "block/magenta_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+2, "block/light_blue_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+3, "block/yellow_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+4, "block/lime_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+5, "block/pink_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+6, "block/gray_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+7, "block/light_gray_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+8, "block/cyan_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+9, "block/purple_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+10, "block/blue_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+11, "block/brown_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+12, "block/green_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+13, "block/red_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+14, "block/black_wool"),
+    t!(tex::TILE_DANDELION, "block/dandelion"),
     t!(tex::TILE_CAKE_TOP, "block/cake_top"),
     t!(tex::TILE_CAKE_SIDE, "block/cake_side"),
     t!(tex::TILE_CAKE_BOTTOM, "block/cake_bottom"),
@@ -1642,6 +1658,11 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_ITEM_FRAME, "item/item_frame"),
     (tex::TILE_ITEM_FRAME_BACK, "block/item_frame"),
     (tex::TILE_ITEM_FRAME_WOOD, "block/birch_planks"),
+    (tex::TILE_INK_SAC,"item/ink_sac"),
+    (tex::TILE_GLOW_INK_SAC,"item/glow_ink_sac"),
+    (tex::TILE_GLOW_ITEM_FRAME,"item/glow_item_frame"),
+    (tex::TILE_GLOW_FRAME_BACK,"block/glow_item_frame"),
+    (tex::TILE_OAK_SIGN,"item/oak_sign"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
     (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
@@ -1766,6 +1787,24 @@ macro_rules! ibh {
 }
 
 pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
+    i!("corante branco", "item/white_dye"),
+    i!("corante laranja", "item/orange_dye"),
+    i!("corante magenta", "item/magenta_dye"),
+    i!("corante azul-claro", "item/light_blue_dye"),
+    i!("corante amarelo", "item/yellow_dye"),
+    i!("corante verde-limao", "item/lime_dye"),
+    i!("corante rosa", "item/pink_dye"),
+    i!("corante cinza", "item/gray_dye"),
+    i!("corante cinza-claro", "item/light_gray_dye"),
+    i!("corante ciano", "item/cyan_dye"),
+    i!("corante roxo", "item/purple_dye"),
+    i!("corante azul", "item/blue_dye"),
+    i!("corante marrom", "item/brown_dye"),
+    i!("corante verde", "item/green_dye"),
+    i!("corante vermelho", "item/red_dye"),
+    i!("corante preto", "item/black_dye"),
+    i!("dente-de-leao", "block/dandelion"),
+    i!("graos de cacau", "item/cocoa_beans"),
     // Ferramentas e armadura.
     i!("picareta de madeira", "item/wooden_pickaxe"),
     i!("machado de madeira", "item/wooden_axe"),
@@ -1888,6 +1927,10 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("elitros", "item/elytra"),
     i!("membrana de phantom", "item/phantom_membrane"),
     i!("moldura de item", "item/item_frame"),
+    i!("bolsa de tinta","item/ink_sac"),
+    i!("bolsa de tinta brilhante","item/glow_ink_sac"),
+    i!("moldura brilhante","item/glow_item_frame"),
+    i!("placa de carvalho","item/oak_sign"),
     i!("foguete de papel", "item/firework_rocket"),
     i!("estrela do vazio", "item/nether_star"),
     ItemIconSpec {
@@ -2206,6 +2249,10 @@ pub struct HudSprites {
     pub heart_poisoned_half: Option<Image>,
     pub heart_withered_full: Option<Image>,
     pub heart_withered_half: Option<Image>,
+    pub effect_icons: [Option<HudSpriteMesh>;19],
+    pub effect_hud_background: Option<HudSpriteMesh>,
+    pub effect_inventory_large: Option<HudSpriteMesh>,
+    pub effect_inventory_small: Option<HudSpriteMesh>,
     pub armor_empty: Option<Image>,
     pub armor_half: Option<Image>,
     pub armor_full: Option<Image>,
@@ -2251,6 +2298,7 @@ impl HudSprites {
         if self.hotbar.is_some() && self.hotbar_selection.is_some() {
             names.extend(["barra-rapida", "seletor-barra"]);
         }
+        if self.effect_icons.iter().any(Option::is_some) { names.push("efeitos-ativos"); }
         if self.inventory_panel.is_some() { names.push("inventario-pessoal"); }
         if self.creative_personal_panel.is_some() { names.push("inventario-pessoal-criativo"); }
         if self.inventory_portrait.is_some() { names.push("retrato-inventario"); }
@@ -2619,6 +2667,16 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
         heart_poisoned_half: sprite("gui/sprites/hud/heart/poisoned_half", warnings),
         heart_withered_full: sprite("gui/sprites/hud/heart/withered_full", warnings),
         heart_withered_half: sprite("gui/sprites/hud/heart/withered_half", warnings),
+        effect_icons: crate::alchemy::EffectKind::ALL.map(|kind|
+            sprite(&format!("mob_effect/{}",kind.asset_key()),warnings)
+                .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(18,18)))
+                .filter(|mesh|!mesh.rects.is_empty())),
+        effect_hud_background: sprite("gui/sprites/hud/effect_background",warnings)
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(24,24))),
+        effect_inventory_large: sprite("gui/sprites/container/inventory/effect_background_large",warnings)
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(120,32))),
+        effect_inventory_small: sprite("gui/sprites/container/inventory/effect_background_small",warnings)
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(32,32))),
         armor_empty: sprite("gui/sprites/hud/armor_empty", warnings),
         armor_half: sprite("gui/sprites/hud/armor_half", warnings),
         armor_full: sprite("gui/sprites/hud/armor_full", warnings),
@@ -2672,6 +2730,8 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     vec![
         (S::Pig, "entity/pig/pig", &[]),
         (S::Cow, "entity/cow/cow", &[]),
+        (S::Squid,"entity/squid/squid",&[]),
+        (S::GlowSquid,"entity/squid/glow_squid",&[]),
         (S::Chicken, "entity/chicken/chicken", &[]),
         (S::Sheep, "entity/sheep/sheep", &[]),
         (S::SheepFur, "entity/sheep/sheep_fur", &[]),
@@ -2702,6 +2762,7 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         (S::Bed, "entity/bed/red", &[]),
         (S::Chest, "entity/chest/normal", &[]),
         (S::EnderChest, "entity/chest/ender", &[]),
+        (S::SignOak,"entity/signs/oak",&[]),
         (S::EndCrystal, "entity/end_crystal/end_crystal", &[]),
     ]
 }

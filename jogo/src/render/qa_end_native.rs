@@ -93,11 +93,13 @@ mod tests {
             std::env::var_os("TECHCRAFT_TEST_GENERAL_CAT_ROOT").as_deref() == Some(root.as_os_str());
         let has_cave = std::env::var_os("TECHCRAFT_TEST_DEEP_CAVE_WORLD").as_deref() == Some(root.as_os_str());
         let has_stations = std::env::var_os("TECHCRAFT_TEST_STATION_ROOM").as_deref() == Some(root.as_os_str());
+        let has_squid=std::env::var_os("TECHCRAFT_TEST_GENERAL_SQUID_ROOT").as_deref()==Some(root.as_os_str());
+        let has_sign=std::env::var_os("TECHCRAFT_TEST_GENERAL_SIGN_ROOT").as_deref()==Some(root.as_os_str());
         let mut expected = vec!["qa-arvores-na-neve", "qa-nascente-subterranea", "qa-navio-do-end",
             "qa-phantom-relogio", "qa-texturas-no-criativo", "qa-texturas-no-mundo"];
         for (enabled, slug) in [(has_trail, "qa-travessia-do-end"), (has_pair, "qa-duas-nascentes"),
             (has_cat, "qa-gato"), (has_cave, "qa-caverna-profunda"),
-            (has_stations, "qa-recipientes-e-bigorna")] {
+            (has_stations, "qa-recipientes-e-bigorna"),(has_squid,"qa-lulas-e-tinta"),(has_sign,"qa-placas-escreviveis")] {
             if enabled { expected.push(slug); }
         }
         expected.sort_unstable();
@@ -247,6 +249,28 @@ mod tests {
             assert!(app.city_profile.is_none() && app.phantom_qa.is_none() && app.phantom_timing.is_none());
             assert_eq!(fs::read(&pair.save_path).unwrap(),saved);
             println!("GENERAL_PAIR_SESSION_OK seed=23");
+        }
+
+        if has_squid && has_sign {
+            let squid=entry("qa-lulas-e-tinta");
+            let squid_bytes=fs::read(&squid.save_path).unwrap();
+            app.load_save_with_phantom_scope(&squid.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert_eq!(app.mobs.iter().filter(|m|m.kind==crate::mobs::MobKind::Squid).count(),1);
+            assert_eq!(app.mobs.iter().filter(|m|m.kind==crate::mobs::MobKind::GlowSquid).count(),1);
+            assert!(app.world.sign_texts().is_empty());
+            assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_ITEM_FRAME),2);
+            let sign=entry("qa-placas-escreviveis");
+            let sign_bytes=fs::read(&sign.save_path).unwrap();
+            app.load_save_with_phantom_scope(&sign.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert_eq!(app.world.sign_texts().len(),2);
+            assert!(app.mobs.iter().all(|m|!m.kind.is_squid()));
+            app.load_save_with_phantom_scope(&snow.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert!(app.world.sign_texts().is_empty());
+            assert!(app.sign_edit.is_none());
+            assert!(app.mobs.iter().all(|m|!m.kind.is_squid()));
+            assert_eq!(fs::read(&squid.save_path).unwrap(),squid_bytes);
+            assert_eq!(fs::read(&sign.save_path).unwrap(),sign_bytes);
+            println!("GENERAL_NEW_SCENES_APP_OK squid=2 signs=2 switch=3 source_unchanged=2");
         }
 
         // O arquivo que passou pelo lançador também é decodificado de verdade.

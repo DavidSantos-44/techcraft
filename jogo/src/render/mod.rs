@@ -2290,6 +2290,9 @@ struct App {
     break_cooldown: f32,
     /// Tela aberta: inventário (2x2), bancada (3x3) ou fornalha.
     ui_open: bool,
+    sign_edit:Option<crate::sign::EditSign>,
+    sign_cache:std::cell::RefCell<HashMap<IVec3,(Dimension,crate::block::BlockId,crate::sign::SignText,Vec<(usize,[f32;2])>)>>,
+    sign_support_timer:f32,
     /// Posição da fornalha aberta, se a tela atual for dela.
     furnace_open: Option<IVec3>,
     /// Posição do baú aberto, se a tela atual for dele.
@@ -2366,6 +2369,7 @@ struct App {
     debug_open: bool,
     debug_overlay: DebugOverlayCache,
     survival_hud_cache: crate::hud::SurvivalHudCache,
+    effect_overlay_cache:crate::hud::effect_overlay::EffectOverlayCache,
     /// Página atual da paleta do criativo (0 construção, 1 tech; tecla V).
     palette_page: usize,
     fps_meter: FpsMeter,
@@ -2571,6 +2575,7 @@ impl App {
             place_timer: 0.0,
             break_cooldown: 0.0,
             ui_open: false,
+            sign_edit:None,sign_cache:Default::default(),sign_support_timer:0.,
             furnace_open: None,
             chest_open: None,
             enchant_open: None,
@@ -2627,6 +2632,7 @@ impl App {
             debug_open: false,
             debug_overlay: DebugOverlayCache::default(),
             survival_hud_cache: Default::default(),
+            effect_overlay_cache:Default::default(),
             palette_page: 0,
             fps_meter: FpsMeter::default(),
             visible_cache: VisibleCache::default(),
@@ -2962,6 +2968,7 @@ impl App {
             MobKind::Pig => MobVoice::Pig,
             MobKind::Cow => MobVoice::Cow,
             MobKind::Chicken => MobVoice::Chicken,
+            MobKind::Squid=>MobVoice::Squid,MobKind::GlowSquid=>MobVoice::GlowSquid,
             MobKind::Sheep => MobVoice::Sheep,
             MobKind::Rabbit => MobVoice::Rabbit,
             MobKind::Zombie => MobVoice::Zombie,
@@ -3687,6 +3694,7 @@ impl App {
     fn pop_unsupported(&mut self, below: IVec3) {
         let lost=self.world.update_frames_at_edit(below);
         for f in lost { self.frame_break_drops(f,false); }
+        self.prune_sign_support(Some(below));
         self.notify_falling(below);
         self.prune_ladder_support(below);
         for delta in [IVec3::new(0,1,0),IVec3::new(0,0,-1),IVec3::new(0,0,1),
@@ -3798,7 +3806,7 @@ impl App {
     fn frame_break_drops(&mut self,f:crate::item_frame::ItemFrame,creative_attacker:bool){
         if !creative_attacker {
             if let Some(content)=f.stack(&self.items){self.drop_frame_stack(f,content);}
-            let frame=ItemStack::new(&self.items,crate::item::ITEM_ITEM_FRAME,1);
+            let frame=ItemStack::new(&self.items,f.item_id(),1);
             self.drop_frame_stack(f,frame);
         }
         self.notify_frame(f);
@@ -3869,6 +3877,13 @@ impl App {
         true
     }
 
+    fn prune_sign_support(&mut self,edited:Option<IVec3>){
+        for p in self.world.unsupported_signs(edited){
+            self.world.set_block(p,crate::block::AIR);
+            self.queue_affected(p);self.redstone.notify(p);self.fluids.notify(p);
+            self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_OAK_SIGN,1),p));
+        }
+    }
     fn prune_item_frame_support(&mut self){
         for f in self.world.prune_item_frames(None){self.frame_break_drops(f,false);}
     }
@@ -4544,6 +4559,33 @@ impl App {
         // filtro, tirar celula); sem Control o clique abre
         // comercio/tela. Ver crate::keys.
         let sneaking = sneak_pressed(self.mod_keys());
+        if let Some(block)=hit.filter(|h|crate::sign::SignPose::from_id(h.id).is_some()){
+            if !sneaking {
+                if initial_click{
+                    let pose=crate::sign::SignPose::from_id(block.id).unwrap();
+                    self.open_sign(block.block,pose.side(block.block,eye));
+                }
+                return;
+            }
+        }
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_OAK_SIGN){
+            if initial_click{
+                if let Some(target)=hit.filter(|h|h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
+                    if let Some(pose)=crate::sign::SignPose::from_click(target.normal,self.player.yaw){
+                        let at=target.place_pos();
+                        if self.world.place_sign(at,pose){
+                            if self.survival.mode==GameMode::Survival{
+                                self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                            }
+                            self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+                            self.play_at_block(Sound::BlockPlace(material_for_block(pose.id())),at);
+                            self.open_sign(at,0);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if let Some(block) = hit.filter(|h|h.id==crate::block::HOPPER && !sneaking && self.shulker_session.is_some()) {
             if initial_click {self.open_hopper_qa(block.block);}
             return;
@@ -5288,11 +5330,11 @@ impl App {
                 println!("Armadura vestida ({} pontos).", self.survival.armor_points(&self.items));
                 return;
             }
-            if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_ITEM_FRAME){
+            if let Some(held_frame)=self.held_stack().filter(|s|matches!(s.item,crate::item::ITEM_ITEM_FRAME|crate::item::ITEM_GLOW_ITEM_FRAME)){
                 if initial_click{
                     let reach=if self.survival.mode.is_creative(){5.0}else{4.5};
                     if let Some(target)=crate::raycast::raycast_selection(&self.world,eye,dir,reach){
-                        if let Some(frame)=crate::item_frame::ItemFrame::placed(target.place_pos(),target.normal){
+                        if let Some(frame)=crate::item_frame::ItemFrame::placed_variant(target.place_pos(),target.normal,held_frame.item==crate::item::ITEM_GLOW_ITEM_FRAME){
                             if self.world.place_item_frame(frame){
                                 if self.survival.mode==GameMode::Survival{
                                     self.survival.inventory.consume_from(self.survival.inventory.selected,1);
@@ -6353,6 +6395,24 @@ impl App {
         [state.item, state.lapis]
     }
 
+    fn open_sign(&mut self,at:IVec3,side:usize){
+        let Some(text)=self.world.sign_texts().get(&at).map(|s|s.sides[side].clone())else{return;};
+        if self.ui_open{self.close_ui();}
+        self.sign_edit=Some(crate::sign::EditSign{at,id:self.world.get_block(at),side,line:0,text});
+        self.ui_open=true;self.keys.clear();self.mouse_left=false;self.mouse_right=false;
+        self.set_grab(false);
+    }
+    fn sign_key(&mut self,code:KeyCode,text:Option<&str>)->bool{
+        let Some(edit)=self.sign_edit.as_mut()else{return false;};
+        match code{
+            KeyCode::Escape=>self.close_ui(),
+            KeyCode::ArrowUp=>edit.move_line(-1),
+            KeyCode::ArrowDown|KeyCode::Enter=>edit.move_line(1),
+            KeyCode::Backspace=>edit.backspace(),
+            _=>if let Some(text)=text{edit.insert(text);},
+        }
+        true
+    }
     fn close_ui_key(&mut self, key: KeyCode) -> bool {
         if !self.ui_open || !matches!(key, KeyCode::KeyE | KeyCode::Escape) {
             return false;
@@ -6375,6 +6435,9 @@ impl App {
             return;
         }
         self.ui_open = false;
+        if let Some(edit)=self.sign_edit.take(){
+            self.world.set_sign_text(edit.at,edit.id,edit.side,edit.text);
+        }
         self.recipe_book = Default::default();
         self.creative_search_focused = false;
         self.jump_double_tap.reset();
@@ -7377,6 +7440,11 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        if self.sign_edit.is_some(){
+            let (x,y)=self.mouse_ndc;let p=crate::hud::SIGN_DONE;
+            if !right_button&&(p.0..=p.2).contains(&x)&&(p.1..=p.3).contains(&y){self.close_ui();}
+            return;
+        }
         self.audio.play(Sound::UiClick, 0.7);
         if let Some(id) = self.horse_equipment_open {
             self.horse_equipment_click(id, right_button);
@@ -8214,7 +8282,11 @@ impl App {
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
-        self.prune_item_frame_support();
+        self.prune_item_frame_support();self.prune_sign_support(None);
+        if !self.world.valid_sign_records()||self.inactive.iter().any(|d|!d.world.valid_sign_records()){
+            self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         self.observe_recipe_discovery();
         let archive_falling=|world:&mut World,state:&crate::falling_blocks::FallingRuntime| {
             state.saved_records(world).is_some_and(|rows|world.set_falling_records(&rows))
@@ -8276,6 +8348,11 @@ impl App {
             || self.inactive.iter_mut().any(|dim| !dim.world.set_cod_records(&dim.cod.archive()))
         {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar os peixes. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
+        if !self.world.set_squid_records(&crate::squid::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_squid_records(&crate::squid::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar lulas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
         let now = self.farm_clock;
@@ -8632,6 +8709,8 @@ impl App {
                         state.village = other.village_state;
                         state.mobs = other.village_mobs;
                         crate::farm_save::restore(&mut state.mobs, &state.world.farm_records(), 0);
+                        let ok=crate::squid::restore(&mut state.mobs,&state.world.take_squid_records());
+                        debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -8702,6 +8781,7 @@ impl App {
                 self.nausea_camera = Default::default();
                 self.mobs = loaded.village_mobs;
                 crate::farm_save::restore(&mut self.mobs, &self.world.farm_records(), 0);
+                let ok=crate::squid::restore(&mut self.mobs,&self.world.take_squid_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -8808,6 +8888,12 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        if self.screen==ShellScreen::Playing&&!self.world.sign_texts().is_empty(){
+            self.sign_support_timer+=dt;
+            if self.sign_support_timer>=1.{
+                self.sign_support_timer=0.;self.prune_sign_support(None);
+            }
+        }
         if self.screen==ShellScreen::Playing && !self.world.item_frames().is_empty() {
             self.frame_support_timer+=dt;
             if self.frame_support_timer>=1.0 {
@@ -9276,6 +9362,9 @@ impl App {
         for &center in &outcome.creeper_ignited {
             let (listener, right) = (self.player.eye(), self.right_vec());
             self.audio.play_at(Sound::CreeperFuse, listener, right, center);
+        }
+        for &(pos,glow) in &outcome.squid_ink{
+            self.particles.burst_hit(pos,if glow{crate::texture::TILE_GLOW_INK_SAC}else{crate::texture::TILE_INK_SAC});
         }
         for &center in &outcome.creeper_explosions {
             self.creeper_blast(center);
@@ -10634,6 +10723,35 @@ impl App {
         }
     }
 
+    fn sign_vertices(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>){
+        if self.world.sign_texts().is_empty(){return;}
+        let mut cache=self.sign_cache.borrow_mut();
+        if cache.len()>256{cache.clear();}
+        for (&at,text) in self.world.sign_texts(){
+            let id=self.world.get_block(at);
+            let Some(pose)=crate::sign::SignPose::from_id(id)else{continue;};
+            let center=pose.center(at);
+            if (center-self.player.pos).length()>16.||view.is_some_and(|v|outside_entity_sides(v,center,0.8)){continue;}
+            let side=pose.side(at,self.player.eye());
+            let normal=pose.front()*if side==0{1.}else{-1.};
+            let right=Vec3::new(0.,1.,0.).cross(normal);
+            let row=cache.entry(at).or_insert_with(||(self.world.dimension,id,crate::sign::SignText::default(),Vec::new()));
+            if row.0!=self.world.dimension||row.1!=id||&row.2!=text{
+                row.0=self.world.dimension;row.1=id;row.2=text.clone();row.3.clear();
+                for (face,lines) in text.sides.iter().enumerate(){
+                    for (i,line) in lines.iter().enumerate(){
+                        row.3.extend(crate::hud::sign_line_mesh(line).into_iter().map(|v|(face,[v[0],v[1]+0.185-i as f32*0.096])));
+                    }
+                }
+            }
+            let light=self.light_at(center);
+            for &(_,xy) in row.3.iter().filter(|(face,_)|*face==side){
+                let p=center+normal*0.044+right*xy[0]+Vec3::new(0.,xy[1],0.);
+                out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],color:[0.018,0.012,0.007,1.],
+                    uv:[0.5,0.5],tile:crate::texture::TILE_WOOL as u32,light});
+            }
+        }
+    }
     fn ship_frame_vertices(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>) {
         use crate::item_frame::FrameState;
         if self.world.item_frames().is_empty(){return;}
@@ -10644,13 +10762,14 @@ impl App {
                 || !f.is_supported(&self.world){continue;}
             let center=f.center();
             if view.is_some_and(|view|outside_entity_sides(view,center,0.90)){continue;}
-            let light=self.light_at(center);
+            let mut light=self.light_at(center);
+            if f.glow{light[1]=light[1].max(5./15.);}
             let wood=crate::texture::TILE_ITEM_FRAME_WOOD;
-            let back=crate::texture::TILE_ITEM_FRAME_BACK;
+            let back=if f.glow{crate::texture::TILE_GLOW_FRAME_BACK}else{crate::texture::TILE_ITEM_FRAME_BACK};
             let n=f.normal();let(right,up)=f.plane();
             let transform=|v:[f32;3]|right*v[0]+up*v[1]+n*v[2];
             let mut surface=0.0f32;
-            if let Some(quads)=models.and_then(|m|m.item_frame()){
+            if let Some(quads)=models.and_then(|m|if f.glow{m.glow_frame()}else{m.item_frame()}){
                 for q in quads{
                     if q.tile==back && q.normal[2]>0.99{
                         surface=surface.max(q.corners[0][2]);
@@ -10687,7 +10806,7 @@ impl App {
             let Some(def)=self.items.get(stack.item)else{continue;};
             let start=out.len();
             push_dropped_item_bounded(out,Some(def),&self.world.registry,models,
-                Vec3::ZERO,0.,light,drop_layer_limit);
+                Vec3::ZERO,0.,if f.glow{[1.,1.]}else{light},drop_layer_limit);
             let (sin,cos)=((f.rotation as f32)*std::f32::consts::FRAC_PI_4).sin_cos();
             let rotate=|v:[f32;3]|transform([v[0]*cos+v[1]*sin,-v[0]*sin+v[1]*cos,v[2]]);
             // Blocos mantêm volume do modelo local; itens planos
@@ -10845,6 +10964,7 @@ impl App {
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
         self.ship_frame_vertices(&mut out,view);
+        self.sign_vertices(&mut out,view);
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
         self.append_phantom_qa_vertices(&mut out,time);
@@ -11452,7 +11572,10 @@ impl App {
     /// prévia headless e testes usam as mesmas caixas); aqui só
     /// viramos as faces para vértices de GPU. Apanhou, pisca vermelho.
     fn mob_vertices(&self, out: &mut Vec<GpuVertex>, mob: &Mob) {
-        let light = self.light_at(mob.pos + Vec3::new(0.0, 0.5, 0.0));
+        let mut light = self.light_at(mob.pos + Vec3::new(0.0, 0.5, 0.0));
+        if mob.kind==MobKind::GlowSquid{
+            light[1]=light[1].max((1.-mob.aggro_timer/5.).clamp(0.,1.));
+        }
         let fuse = mob.creeper_fuse_progress();
         let tint = if fuse > 0.0 && (fuse * 12.0) as u32 % 2 == 1 {
             [1.70, 1.70, 1.70]
@@ -11492,17 +11615,28 @@ impl App {
             aggro: mob.aggro_timer > 0.0,
         };
         let scale = mob.visual_scale();
-        let base = mob.pos + Vec3::new(0.0, pose.body_y * scale, 0.0);
+        let base = if mob.kind.is_squid(){mob.pos}else{mob.pos + Vec3::new(0.0, pose.body_y * scale, 0.0)};
         let (sin, cos) = mob.yaw.sin_cos();
         let rotate_yaw = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
+        // O corpo da lula se inclina na direção do jato; a
+        // rotação é da entidade inteira, não altera hitbox/malha.
+        let (ps,pc)=if mob.kind.is_squid(){
+            let d=mob.wander_dir;
+            let horizontal=(d.x*d.x+d.z*d.z).sqrt();
+            (-(horizontal.atan2(d.y))).sin_cos()
+        }else{(0.,1.)};
+        let is_squid=mob.kind.is_squid();
+        let orient=|v:Vec3|if is_squid{rotate_yaw(Vec3::new(v.x,v.y*pc-v.z*ps,v.y*ps+v.z*pc))}else{rotate_yaw(v)};
+        let pivot=if mob.kind.is_squid(){Vec3::new(0.,0.4,0.)}else{Vec3::ZERO};
         for part in crate::mob_model::live_mob_parts(mob, &params) {
             for face in crate::mob_model::part_faces(&part) {
-                let n = rotate_yaw(face.normal);
+                let n = orient(face.normal);
                 // UV de folha da face (retângulo exato na folha de
                 // entidade) ou tile inteiro p/ partes sem folha.
                 let uvs = face.uvs;
                 for &i in &[0usize, 1, 2, 0, 2, 3] {
-                    let p = base + rotate_yaw(face.corners[i] * scale);
+                    let p = if is_squid{base+pivot+orient(face.corners[i]*scale-pivot)}
+                        else{base+rotate_yaw(face.corners[i]*scale)};
                     out.push(GpuVertex {
                         position: [p.x, p.y, p.z],
                         normal: [n.x, n.y, n.z],
@@ -12103,6 +12237,7 @@ impl ApplicationHandler for App {
                     }
                     match event.state {
                         ElementState::Pressed => {
+                            if self.sign_key(code,event.text.as_deref()){return;}
                             self.keys.insert(code);
                             if self.recipe_book_key(code,event.text.as_deref()) { return; }
                             // Inventário criativo: busca focada captura a
@@ -12658,6 +12793,8 @@ impl ApplicationHandler for App {
                     let mut split_hotbar = false;
                     let mut hud = if self.screen != ShellScreen::Playing {
                         self.shell_hud(aspect)
+                    } else if let Some(edit)=self.sign_edit.as_ref() {
+                        crate::hud::sign_edit_hud(edit,aspect)
                     } else if self.ui_open && self.trade_open.is_some() {
                         let villager_id = self.trade_open.expect("conferido acima");
                         let layout = trade_layout(aspect);
@@ -13060,6 +13197,8 @@ impl ApplicationHandler for App {
                         let base=self.personal_inventory_base_layout();
                         let book=self.recipe_book_geometry(&base);
                         let layout=book.as_ref().map(|(layout,_)|layout).unwrap_or(&base);
+                        let effect_panel=layout.panel;
+                        let effect_personal=!layout.java_crafting;
                         let inventory_views: [SlotView; 36] =
                             self.survival.inventory.slots.map(|s| self.slot_view(s));
                         let craft_views: Vec<SlotView> =
@@ -13115,6 +13254,12 @@ impl ApplicationHandler for App {
                                         Some((&ready[..end-start],self.recipe_book.only_craftable)),
                                         &self.recipe_book.search,self.recipe_book.search_focused);
                                 }
+                            }
+                        }
+                        if !covered && effect_personal {
+                            if let Some(ui)=crate::texpack::hud_sprites().filter(|s|s.effect_icons.iter().any(Option::is_some)) {
+                                crate::hud::effect_overlay::push_inventory_effects(&mut vertices,effect_panel,aspect,
+                                    &self.survival.effects,self.mouse_ndc,ui);
                             }
                         }
                         vertices
@@ -13199,24 +13344,30 @@ impl ApplicationHandler for App {
                             }
                         }
                     }
-                    // Efeitos de pocao ativos (icone, nome, tempo) e
+                    // Efeitos ativos no HUD (detalhes no inventário Java) e
                     // barra do gole em andamento.
                     if self.screen == ShellScreen::Playing && !self.ui_open {
-                        let views: Vec<EffectView> = self
-                            .survival
-                            .effects
-                            .iter()
-                            .map(|effect| EffectView {
-                                color: effect.kind.color(),
-                                amplifier: effect.amplifier,
-                                remaining_secs: effect.remaining,
-                                name: effect.kind.name(),
-                            })
-                            .collect();
-                        if !views.is_empty() {
-                            let blink_on =
-                                (self.start.elapsed().as_secs_f32() * 2.0) as i64 % 2 == 0;
-                            hud.extend(build_effect_hud(aspect, &views, blink_on));
+                        if let Some(sprites)=crate::texpack::hud_sprites().filter(|s|
+                            s.effect_icons.iter().any(Option::is_some)) {
+                            let blink_on=(self.start.elapsed().as_secs_f32()*2.) as i64%2==0;
+                            hud.extend_from_slice(self.effect_overlay_cache.build(aspect,&self.survival.effects,blink_on,sprites));
+                        } else if !self.survival.effects.is_empty() {
+                            let views: Vec<EffectView> = self
+                                .survival
+                                .effects
+                                .iter()
+                                .map(|effect| EffectView {
+                                    color: effect.kind.color(),
+                                    amplifier: effect.amplifier,
+                                    remaining_secs: effect.remaining,
+                                    name: effect.kind.name(),
+                                })
+                                .collect();
+                            if !views.is_empty() {
+                                let blink_on =
+                                    (self.start.elapsed().as_secs_f32() * 2.0) as i64 % 2 == 0;
+                                hud.extend(build_effect_hud(aspect, &views, blink_on));
+                            }
                         }
                         let use_progress = if self.bow_draw.is_drawing() {
                             Some((self.bow_draw.progress(), [0.98, 0.75, 0.42, 1.0]))
@@ -18771,5 +18922,284 @@ mod item_frame_damage_app_test{
         assert!(!reopened.take_frame_elytra(f.at));
         assert_eq!(reopened.item_frames().iter().filter(|f|f.state==FrameState::Empty).count(),1);
         println!("FRAME_HOSTILE_APP_OK skeleton=1 creeper=1 support=1 tombstone=1 replace=1 elytra_duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod squid_app_candidate_tests{
+    use super::*;
+    use crate::{item::{ITEM_DIAMOND_SWORD,ITEM_INK_SAC,ITEM_GLOW_INK_SAC},mobs::MobKind};
+    #[test]
+    fn aquario_descartavel_lula_usa_combate_loot_e_reabre(){
+        let (world,mobs,start)=crate::squid::qa_arena();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=world;app.mobs=mobs;app.screen=ShellScreen::Playing;
+        app.survival.mode=GameMode::Survival;app.spawn=start;
+        let normal=app.mobs[0];
+        let glow=app.mobs[1];
+        let mut v1=Vec::new();let mut v2=Vec::new();
+        app.mob_vertices(&mut v1,&normal);app.mob_vertices(&mut v2,&glow);
+        assert_eq!(v1.len(),9*36);assert_eq!(v2.len(),v1.len());
+        assert!(v1.iter().all(|v|v.tile==crate::texture::TILE_SQUID_SHEET as u32));
+        assert!(v2.iter().all(|v|v.tile==crate::texture::TILE_GLOW_SQUID_SHEET as u32&&v.light[1]==1.));
+        assert_eq!(app.world.get_light(glow.pos.block_pos()),(0,0));
+        let aim=|a:&mut App,kind:MobKind|{
+            let target=a.mobs.iter().find(|m|m.kind==kind).unwrap().pos+Vec3::new(0.,0.4,0.);
+            a.player=Player::new(Vec3::new(target.x,target.y-0.8,target.z+1.7));
+            let d=target-a.player.eye();
+            a.player.yaw=0.;
+            a.player.pitch=d.y.atan2(-d.z);
+            a.attack_cooldown=0.;
+        };
+        aim(&mut app,MobKind::Squid);
+        assert!(app.attack_tick());
+        assert_eq!(app.mobs.iter().find(|m|m.kind==MobKind::Squid).unwrap().health,9.);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_DIAMOND_SWORD,1));
+        for _ in 0..2{aim(&mut app,MobKind::Squid);assert!(app.attack_tick());}
+        assert_eq!(app.mobs.len(),1);assert_eq!(app.mobs[0].kind,MobKind::GlowSquid);
+        let ink=app.drops.iter().find(|d|d.stack.item==ITEM_INK_SAC).unwrap().stack;
+        assert!((1..=3).contains(&ink.count));
+        let dir=std::env::temp_dir().join(format!("techcraft-squid-app-{}",std::process::id()));
+        std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+        app.current_world=Some(crate::shell::WorldEntry{name:"QA lulas".into(),slug:"qa-lulas".into(),dir:dir.clone(),
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        assert!(app.save_game());
+        let mut restored=App::build(AudioEngine::silent_for_test);
+        restored.load_save_from(&path).unwrap();
+        assert_eq!(restored.mobs.iter().filter(|m|m.kind.is_squid()).count(),1);
+        assert_eq!(restored.drops.iter().filter(|d|d.stack.item==ITEM_INK_SAC).count(),1);
+        for _ in 0..2{aim(&mut restored,MobKind::GlowSquid);assert!(restored.attack_tick());}
+        assert_eq!(restored.mobs.iter().filter(|m|m.kind.is_squid()).count(),0);
+        assert!(restored.drops.iter().any(|d|d.stack.item==ITEM_GLOW_INK_SAC));
+        std::fs::remove_dir_all(dir).unwrap();
+        println!("SQUID_APP_OK ordinary=1 glowing=1 ink_types=2 vertices_each=324 reopened=1 darkness=1");
+    }
+}
+
+#[cfg(test)]
+mod glow_frame_app_tests{
+    use super::*;
+    use crate::{item::{ITEM_GLOW_ITEM_FRAME,ITEM_ITEM_FRAME,ITEM_STICK},item_frame::ItemFrame};
+    #[test]
+    fn moldura_luminosa_coloca_roda_e_ilumina_so_entidade(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(63);
+        let support=IVec3::new(8,160,8);
+        app.world.set_block_quiet(support,STONE);
+        app.world.set_block_quiet(support+IVec3::new(2,0,0),STONE);
+        let n=IVec3::new(0,0,1);
+        let glow=ItemFrame::placed_variant(support+n,n,true).unwrap();
+        let normal=ItemFrame::placed(support+IVec3::new(2,0,0)+n,n).unwrap();
+        app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+        let aim=|a:&mut App,f:ItemFrame|{
+            let p=f.center();
+            a.player=Player::new(Vec3::new(p.x,159.,p.z+2.));
+            let v=p-a.player.eye();
+            a.player.yaw=0.;a.player.pitch=v.y.atan2(-v.z);
+        };
+        for f in [glow,normal]{
+            aim(&mut app,f);
+            app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,f.item_id(),1));
+            app.use_right(true);assert!(app.survival.inventory.slots[0].is_none());
+            app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_STICK,2));
+            app.use_right(true);assert_eq!(app.survival.inventory.slots[0].unwrap().count,1);
+            app.use_right(true);
+        }
+        assert_eq!(app.world.item_frames().len(),2);
+        let probes=[glow.at,glow.support(),normal.at,normal.support()];
+        let before=probes.map(|p|app.world.get_light(p));
+        let mut verts=Vec::new();app.ship_frame_vertices(&mut verts,None);
+        assert!(verts.iter().any(|v|v.tile==crate::texture::TILE_GLOW_FRAME_BACK as u32));
+        assert!(verts.iter().any(|v|v.tile==crate::texture::TILE_ITEM_FRAME_BACK as u32));
+        let bright=verts.iter().filter(|v|v.position[0]<9.5).collect::<Vec<_>>();
+        let dark=verts.iter().filter(|v|v.position[0]>9.5).collect::<Vec<_>>();
+        assert!(!bright.is_empty()&&!dark.is_empty());
+        assert!(bright.iter().any(|v|v.light==[1.,1.]));
+        assert!(dark.iter().all(|v|v.light!=[1.,1.]));
+        assert_eq!(before,probes.map(|p|app.world.get_light(p)));
+        let bytes=save::world_to_bytes(&app.world);
+        app.world=save::game_from_bytes(&bytes).unwrap().world;
+        aim(&mut app,glow);
+        assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+        app.attack_cooldown=0.;
+        assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+        assert_eq!(app.drops.len(),2);
+        assert_eq!(app.drops[0].stack.item,ITEM_STICK);
+        assert_eq!(app.drops[1].stack.item,ITEM_GLOW_ITEM_FRAME);
+        assert_ne!(app.drops[1].stack.item,ITEM_ITEM_FRAME);
+        assert_eq!(app.world.item_frames().len(),1);
+        println!("GLOW_FRAME_APP_OK placed=2 normal_dark=1 item_full_light=1 chunk_light_unchanged=1 reopened=1 drops=2");
+    }
+}
+
+#[cfg(test)]
+mod integrated_glow_damage_test {
+    use super::*;
+    use crate::{item::{ITEM_GLOW_ITEM_FRAME,ITEM_ITEM_FRAME,ITEM_STICK},item_frame::ItemFrame};
+    #[test]
+    fn explosao_remove_a_variante_luminosa_sem_duplicar_a_comum() {
+        for creative in [false,true] {
+            let mut app=App::build(AudioEngine::silent_for_test);
+            app.world=World::new(24);
+            let support=IVec3::new(8,160,8);
+            app.world.set_block_quiet(support,crate::block::BEDROCK);
+            let frame=ItemFrame::placed_variant(support+IVec3::new(0,0,1),IVec3::new(0,0,1),true).unwrap();
+            assert!(app.world.place_item_frame(frame));
+            assert!(app.world.insert_frame_item(frame,ItemStack::new(&app.items,ITEM_STICK,1),&app.items));
+            let center=frame.center()+frame.normal();
+            app.blast_item_frames(center,3.,creative);
+            assert!(app.world.item_frames().is_empty());
+            assert_eq!(app.world.get_block(support),crate::block::BEDROCK);
+            assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_GLOW_ITEM_FRAME).count(),usize::from(!creative));
+            assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ITEM_FRAME).count(),0);
+            assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_STICK).count(),usize::from(!creative));
+            app.blast_item_frames(center,3.,creative);
+            assert_eq!(app.drops.len(),if creative{0}else{2});
+        }
+        println!("GENERAL_GLOW_DAMAGE_OK survival=2 creative=0 normal_duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod effect_overlay_app_test {
+    use super::*;
+    use crate::{item::{ITEM_PUFFERFISH,ITEM_MILK_BUCKET,ITEM_BUCKET},texpack::{HudSprites,HudSpriteMesh,SpriteRect}};
+    #[test]
+    fn efeitos_overlay_recebe_comida_real_e_leite() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(9);
+        app.goto(ShellScreen::Playing);
+        app.grabbed=true;app.ui_open=false;
+        app.player.pos=Vec3::new(0.5,150.,0.5);
+        app.player.pitch=0.9;app.survival.mode=GameMode::Survival;
+        app.survival.hunger=10.;app.survival.saturation=0.;
+        app.survival.inventory.selected=0;
+        let mut sprites=HudSprites::default();
+        for kind in [EffectKind::Poison,EffectKind::Hunger,EffectKind::Nausea] {
+            sprites.effect_icons[kind.id() as usize]=Some(HudSpriteMesh{width:18,height:18,
+                rects:vec![SpriteRect{xyxy:[0,0,18,18],color:[40,80,kind.id(),255]}]});
+        }
+        assert!(app.effect_overlay_cache.build(16./9.,&app.survival.effects,true,&sprites).is_empty());
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_PUFFERFISH,1));
+        app.mouse_right=true;app.use_right(true);
+        for _ in 0..crate::eating::EAT_TICKS {app.tick_eating(0.05);}
+        app.mouse_right=false;app.tick_eating(0.05);
+        assert_eq!(app.survival.effects.len(),3);
+        let v=app.effect_overlay_cache.build(16./9.,&app.survival.effects,true,&sprites).to_vec();
+        assert_eq!(v.len(),36);
+        let mut inv=Vec::new();
+        let layout=crate::hud::java_inventory_layout(1920,1080);
+        crate::hud::effect_overlay::push_inventory_effects(&mut inv,layout.panel,16./9.,
+            &app.survival.effects,(-2.,-2.),&sprites);
+        assert!(!inv.is_empty());
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_MILK_BUCKET,1));
+        app.mouse_right=true;app.use_right(true);
+        for _ in 0..34 {app.drink_tick(0.05);}
+        assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_BUCKET);
+        assert!(app.survival.effects.is_empty());
+        assert!(app.effect_overlay_cache.build(16./9.,&app.survival.effects,true,&sprites).is_empty());
+        inv.clear();
+        crate::hud::effect_overlay::push_inventory_effects(&mut inv,layout.panel,16./9.,
+            &app.survival.effects,(-2.,-2.),&sprites);
+        assert!(inv.is_empty());
+        println!("EFFECT_OVERLAY_APP_OK food=1 icons=3 inventory=1 milk=1 empty=1");
+    }
+}
+
+#[cfg(test)]
+mod sign_app_tests{
+    use super::*;
+    use crate::{item::ITEM_OAK_SIGN,sign::SignPose};
+    #[test]
+    fn placa_coloca_edita_duas_faces_renderiza_e_cai_ao_perder_apoio(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(185);
+        let support=IVec3::new(8,160,8);let at=support+IVec3::new(0,1,0);
+        app.world.set_block_quiet(support,STONE);
+        app.world.set_block_quiet(IVec3::new(8,160,10),STONE);
+        app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+        app.player=Player::new(Vec3::new(8.5,161.,10.5));app.player.yaw=0.;
+        let eye=app.player.eye();
+        let tip=Vec3::new(8.5,161.,8.5)-eye;
+        app.player.pitch=tip.y.atan2(-tip.z);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_OAK_SIGN,2));
+        app.use_right(true);
+        assert!(app.sign_edit.is_some());assert!(SignPose::from_id(app.world.get_block(at)).is_some());
+        assert_eq!(app.survival.inventory.slots[0].unwrap().count,1);
+        assert!(app.sign_key(KeyCode::KeyT,Some("Guardião")));
+        assert!(app.sign_key(KeyCode::Enter,None));
+        assert!(app.sign_key(KeyCode::KeyA,Some("Açude")));
+        app.mouse_ndc=(0.,-0.68);app.ui_click(false);
+        assert!(app.sign_edit.is_none());
+        let pose=SignPose::from_id(app.world.get_block(at)).unwrap();
+        let center=pose.center(at);
+        let aim=|a:&mut App,side:usize|{
+            let dir=pose.front()*if side==0{1.}else{-1.};
+            let eye=center+dir*2.;
+            a.player=Player::new(eye-Vec3::new(0.,1.62,0.));
+            let d=center-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);
+            a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());
+            a.grabbed=true;
+        };
+        aim(&mut app,1);
+        app.use_right(true);assert_eq!(app.sign_edit.as_ref().unwrap().side,1);
+        app.sign_key(KeyCode::KeyC,Some("Costas"));
+        app.sign_key(KeyCode::Escape,None);
+        assert_eq!(app.world.sign_texts()[&at].sides[0][0],"Guardião");
+        assert_eq!(app.world.sign_texts()[&at].sides[1][0],"Costas");
+        aim(&mut app,0);
+        let mut front=Vec::new();app.sign_vertices(&mut front,None);
+        aim(&mut app,1);
+        let mut back=Vec::new();app.sign_vertices(&mut back,None);
+        assert!(!front.is_empty()&&!back.is_empty());assert_ne!(front.len(),back.len());
+        assert_eq!(app.sign_cache.borrow().len(),1);
+        let bytes=save::world_to_bytes(&app.world);
+        app.world=save::game_from_bytes(&bytes).unwrap().world;
+        assert_eq!(app.world.sign_texts()[&at].sides[0][1],"Açude");
+        app.world.set_block(support,crate::block::AIR);
+        app.prune_sign_support(Some(support));app.prune_sign_support(None);
+        assert!(app.world.sign_texts().is_empty());assert!(app.world.get_block(at).is_air());
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_OAK_SIGN).count(),1);
+        println!("SIGN_APP_OK placed=1 edits=2 front=1 back=1 cache=1 reopened=1 support_drop=1");
+    }
+}
+
+#[cfg(test)]
+mod dyed_wool_app_test {
+    use super::*;
+    use crate::dye_palette::DyeColor;
+    #[test]
+    fn la_tingida_coloca_quebra_e_reabre_sem_voltar_a_branca(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(44);
+        let support=IVec3::new(8,150,8);
+        for x in 7..=9{for z in 10..=12 {app.world.set_block_quiet(IVec3::new(x,148,z),STONE);}}
+        app.world.set_block_quiet(support,STONE);
+        app.player=Player::new(Vec3::new(8.5,149.,11.5));
+        let aim=Vec3::new(8.5,150.5,8.5)-app.player.eye();
+        app.player.yaw=(-aim.x).atan2(-aim.z);
+        app.player.pitch=aim.y.atan2(aim.x.hypot(aim.z));
+        app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+        app.grabbed=true;app.ui_open=false;
+        app.survival.inventory.selected=0;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,DyeColor::Red.wool(),2));
+        app.use_right(true);
+        let placed=IVec3::new(8,150,9);
+        assert_eq!(app.world.get_block(placed),DyeColor::Red.block());
+        assert_eq!(app.survival.inventory.held().unwrap().count,1);
+        app.world=save::game_from_bytes(&save::world_to_bytes(&app.world)).unwrap().world;
+        assert_eq!(app.world.get_block(placed),DyeColor::Red.block());
+        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,crate::item::ITEM_SHEARS,1));
+        app.survival.inventory.selected=1;app.mouse_left=true;
+        for _ in 0..80 {
+            app.break_tick(0.05);
+            if app.world.get_block(placed)==crate::block::AIR {break;}
+        }
+        assert_eq!(app.world.get_block(placed),crate::block::AIR);
+        assert_eq!(app.world.get_block(support),STONE);
+        app.mouse_left=false;app.break_tick(0.05);
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==DyeColor::Red.wool()).count(),1);
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_WOOL).count(),0);
+        println!("DYE_WOOL_APP_OK placed=1 reopened=1 drop_red=1 white=0 support=1");
     }
 }

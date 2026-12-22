@@ -2212,3 +2212,116 @@ fn armadura_e_status_hud_le_os_sete_sprites_locais() {
     std::fs::remove_dir_all(dir).unwrap();
     println!("ARMOR_STATUS_LOCAL_OK sprites=7");
 }
+
+#[test]
+fn lulas_e_tintas_importam_as_quatro_folhas_locais_sem_deslocar_moldura(){
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir=temp_dir("lulas-local");
+    let jar=dir.join("squid.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/ink_sac.png",0,solid_png(16,16,[12,44,66,255])),
+        ("assets/minecraft/textures/item/glow_ink_sac.png",0,solid_png(16,16,[80,210,190,255])),
+        ("assets/minecraft/textures/entity/squid/squid.png",0,solid_png(64,32,[8,60,110,255])),
+        ("assets/minecraft/textures/entity/squid/glow_squid.png",0,solid_png(64,32,[25,215,177,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("bolsa de tinta").unwrap().pixel(0,0),[12,44,66,255]);
+    assert_eq!(pack.item_icon("bolsa de tinta brilhante").unwrap().pixel(0,0),[80,210,190,255]);
+    assert_eq!(pack.sheet(EntitySheet::Squid).unwrap().pixel(0,0),[8,60,110,255]);
+    assert_eq!(pack.sheet(EntitySheet::GlowSquid).unwrap().pixel(0,0),[25,215,177,255]);
+    assert_eq!(tex::TILE_INK_SAC,tex::TILE_ITEM_FRAME_WOOD+1);
+    assert_eq!(EntitySheet::Squid.layer(),tex::TILE_GLOW_INK_SAC+1);
+    assert_eq!(EntitySheet::GlowSquid.layer(),EntitySheet::Squid.layer()+1);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("SQUID_LOCAL_ART_OK sheets=2 icons=2 prior_layers=1");
+}
+
+#[test]
+fn glow_frame_importa_fundo_e_icone_local_preservando_quadro_normal(){
+    let dir=temp_dir("glow-frame-local");
+    let jar=dir.join("glow-frame.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/glow_item_frame.png",0,solid_png(16,16,[78,213,160,255])),
+        ("assets/minecraft/textures/block/glow_item_frame.png",0,solid_png(16,16,[34,150,88,255])),
+        ("assets/minecraft/textures/block/item_frame.png",0,solid_png(16,16,[95,40,20,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("moldura brilhante").unwrap().pixel(0,0),[78,213,160,255]);
+    assert_eq!(pack.tile(tex::TILE_GLOW_FRAME_BACK).unwrap().pixel(0,0),[34,150,88,255]);
+    assert_eq!(pack.tile(tex::TILE_ITEM_FRAME_BACK).unwrap().pixel(0,0),[95,40,20,255]);
+    assert_eq!(tex::TILE_GLOW_ITEM_FRAME,tex::TILE_GLOW_SQUID_SHEET+1);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("GLOW_FRAME_LOCAL_ART_OK glow_item=1 glow_back=1 ordinary_back=1");
+}
+
+#[test]
+fn efeitos_hud_le_sprites_originais_em_runtime() {
+    use jogo_voxel::alchemy::EffectKind;
+    let dir=temp_dir("efeitos-local");
+    let jar=dir.join("efeitos.jar");
+    let mut entries:Vec<(String,u16,Vec<u8>)>=EffectKind::ALL.iter().enumerate().map(|(n,k)|
+        (format!("assets/minecraft/textures/mob_effect/{}.png",k.asset_key()),0,solid_png(18,18,[n as u8+1,23,45,255]))).collect();
+    for (name,w,h,red) in [
+        ("hud/effect_background",24,24,61),
+        ("container/inventory/effect_background_large",120,32,62),
+        ("container/inventory/effect_background_small",32,32,63),
+    ] {
+        entries.push((format!("assets/minecraft/textures/gui/sprites/{name}.png"),0,solid_png(w,h,[red,1,2,255])));
+    }
+    let packed:Vec<_>=entries.iter().map(|(path,mode,bytes)|(path.as_str(),*mode,bytes.clone())).collect();
+    std::fs::write(&jar,encode_zip(&packed)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let h=pack.hud();
+    for (n,icon) in h.effect_icons.iter().enumerate() {
+        let mesh=icon.as_ref().unwrap();
+        assert_eq!((mesh.width,mesh.height),(18,18));
+        assert_eq!(mesh.rects[0].color,[n as u8+1,23,45,255]);
+    }
+    assert_eq!(h.effect_hud_background.as_ref().unwrap().rects[0].color[0],61);
+    assert_eq!(h.effect_inventory_large.as_ref().unwrap().rects[0].color[0],62);
+    assert_eq!(h.effect_inventory_small.as_ref().unwrap().rects[0].color[0],63);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("EFFECT_LOCAL_ART_OK icons=19 backgrounds=3");
+}
+
+#[test]
+fn placa_importa_modelo_e_icone_local_sem_alterar_camadas_antigas(){
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir=temp_dir("placa-local");let jar=dir.join("sign.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/oak_sign.png",0,solid_png(16,16,[144,96,64,255])),
+        ("assets/minecraft/textures/entity/signs/oak.png",0,solid_png(64,32,[200,155,91,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("placa de carvalho").unwrap().pixel(0,0),[144,96,64,255]);
+    assert_eq!(pack.sheet(EntitySheet::SignOak).unwrap().pixel(0,0),[200,155,91,255]);
+    assert_eq!(tex::TILE_OAK_SIGN,tex::TILE_GLOW_FRAME_BACK+1);
+    assert_eq!(tex::TILE_COLORED_WOOL_FIRST,tex::TILE_OAK_SIGN_SHEET+1);
+    assert_eq!(EntitySheet::SignOak.layer(),tex::TILE_OAK_SIGN+1);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("SIGN_LOCAL_ART_OK item=1 sheet=1 append=1");
+}
+
+#[test]
+fn las_corantes_e_flor_amarela_tem_arte_local_distinta() {
+    use jogo_voxel::dye_palette::DyeColor;
+    let dir=temp_dir("paleta-local");
+    let jar=dir.join("paleta.jar");
+    let mut entries=Vec::new();
+    for (i,c) in DyeColor::ALL.into_iter().enumerate(){
+        let a=c.art();
+        entries.push((format!("assets/minecraft/textures/block/{}.png",a.block_id),0u16,solid_png(16,16,[i as u8+1,44,55,255])));
+        entries.push((format!("assets/minecraft/textures/item/{}.png",a.dye_id),0u16,solid_png(16,16,[i as u8+1,88,99,255])));
+    }
+    entries.push(("assets/minecraft/textures/block/dandelion.png".into(),0,solid_png(16,16,[255,200,0,255])));
+    let packed:Vec<_>=entries.iter().map(|(p,m,b)|(p.as_str(),*m,b.clone())).collect();
+    std::fs::write(&jar,encode_zip(&packed)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    for (i,c) in DyeColor::ALL.into_iter().enumerate(){
+        assert_eq!(pack.tile(c.tile()).unwrap().pixel(0,0),[i as u8+1,44,55,255]);
+        assert_eq!(pack.item_icon(c.art().dye_name).unwrap().pixel(0,0),[i as u8+1,88,99,255]);
+    }
+    assert_eq!(pack.tile(tex::TILE_DANDELION).unwrap().pixel(0,0),[255,200,0,255]);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("DYE_LOCAL_ART_OK wool=16 dye=16 flower=1");
+}

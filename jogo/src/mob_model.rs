@@ -72,9 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
+    Squid,GlowSquid,SignOak,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 29;
+pub const ENTITY_SHEET_COUNT: u32 = 32;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -106,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -115,7 +116,7 @@ impl EntitySheet {
         use EntitySheet::*;
         match self {
             Chicken | Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
-            | WitherSkeleton | Skeleton | Creeper => (64.0, 32.0),
+            | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
@@ -127,7 +128,10 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
-        if self == Self::EnderChest {
+        if self==Self::Squid{tex::TILE_SQUID_SHEET}
+        else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
+        else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
+        else if self == Self::EnderChest {
             tex::TILE_ENDER_CHEST_SHEET
         } else if self == Self::Creeper {
             tex::TILE_BONE_MEAL + 1
@@ -783,6 +787,25 @@ pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<Mo
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
     match kind {
+        Squid|GlowSquid=>{
+            let sheet=if kind==Squid{EntitySheet::Squid}else{EntitySheet::GlowSquid};
+            let color=if kind==Squid{[55,69,93]}else{[55,199,169]};
+            let mut parts=vec![MobPart::bx(0.,8.,0.,8.,10.,8.,tex::TILE_WOOL,tex::TILE_WOOL)
+                .sheet(sheet,[0.,0.],[12.,16.,12.],false,color,Feature::Eyes)];
+            // Oito tentáculos distribuídos em círculo, rotação no
+            // pivô sob o manto. Folha 64x32 lida local em runtime.
+            for i in 0..8{
+                let theta=i as f32*std::f32::consts::TAU/8.;
+                let (sin,cos)=theta.sin_cos();
+                let x=sin*3.15;let z=cos*3.15;
+                let pulse=(params.age*5.).sin().abs();
+                let spread=0.12+0.85*pulse;
+                parts.push(MobPart::bx(x,-2.,z,1.4,10.,1.4,tex::TILE_WOOL,tex::TILE_WOOL)
+                    .sheet(sheet,[48.,0.],[2.,18.,2.],false,color,Feature::None)
+                    .rotated(Vec3::new(x*PX,8.*PX,z*PX),cos*spread,0.,-sin*spread));
+            }
+            parts
+        }
         Pig => {
             // Corpo 10×8×16 (caixa alta 10×16×8 deitada), cabeça
             // 8×8×8 separada, focinho 4×3×1 saliente, pernas 4×6×4.
@@ -1478,7 +1501,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 16] = [
+pub const ALL_MOBS: [MobKind; 18] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1494,7 +1517,7 @@ pub const ALL_MOBS: [MobKind; 16] = [
     MobKind::Cow,
     MobKind::Chicken,
     MobKind::Skeleton,
-    MobKind::Creeper,
+    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,
 ];
 
 
@@ -1788,6 +1811,17 @@ pub fn wither_parts(time: f32, sheet: EntitySheet) -> Vec<MobPart> {
 /// Folha procedural (sem pacote): pinta os retângulos UV de cada
 /// parte com a cor dela + detalhe simples, no mesmo layout da folha
 /// clássica. Devolve RGBA 64×64 (camada do atlas).
+/// Modelo próprio com UV da folha de entidade local 64x32.
+pub fn sign_parts(wall:bool)->Vec<MobPart>{
+    let sheet=EntitySheet::SignOak;
+    let mut parts=vec![MobPart::bx(0.,if wall{4.}else{8.},if wall{7.}else{0.},16.,8.,4./3.,tex::TILE_PLANKS,tex::TILE_PLANKS)
+        .sheet(sheet,[0.,0.],[24.,12.,2.],false,[174,130,79],Feature::None)];
+    if !wall{
+        parts.push(MobPart::bx(0.,0.,0.,4./3.,8.,4./3.,tex::TILE_PLANKS,tex::TILE_PLANKS)
+            .sheet(sheet,[0.,14.],[2.,14.,2.],false,[162,113,65],Feature::None));
+    }
+    parts
+}
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
@@ -1799,6 +1833,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
         }
         EntitySheet::Chest => chest_parts(),
         EntitySheet::EnderChest => ender_chest_parts(),
+        EntitySheet::SignOak=>sign_parts(false),
         EntitySheet::EndCrystal => crystal_parts(),
         EntitySheet::Dragon => dragon_parts(0.4),
         EntitySheet::WitherBoss | EntitySheet::WitherArmor | EntitySheet::WitherInvulnerable => {
@@ -1811,6 +1846,8 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
                 EntitySheet::Chicken => (MobKind::Chicken, None),
                 EntitySheet::Skeleton => (MobKind::Skeleton, None),
                 EntitySheet::Creeper => (MobKind::Creeper, None),
+                EntitySheet::Squid => (MobKind::Squid,None),
+                EntitySheet::GlowSquid => (MobKind::GlowSquid,None),
                 EntitySheet::Sheep | EntitySheet::SheepFur => (MobKind::Sheep, None),
                 EntitySheet::Rabbit => (MobKind::Rabbit, None),
                 EntitySheet::Zombie => (MobKind::Zombie, None),
