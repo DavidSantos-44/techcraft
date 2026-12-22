@@ -2173,3 +2173,28 @@ fn moldura_usa_sprite_fundo_e_betula_locais(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("GENERAL_FRAME_LOCAL_ART_OK item=1 back=1 wood=1");
 }
+
+#[test]
+fn abelhas_importam_folhas_e_mel_local(){
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir=temp_dir("abelhas-local");let jar=dir.join("bee.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/entity/bee/bee.png",0,solid_png(64,64,[230,176,40,255])),
+        ("assets/minecraft/textures/entity/bee/bee_nectar.png",0,solid_png(64,64,[200,180,20,255])),
+        ("assets/minecraft/textures/entity/bee/bee_angry.png",0,solid_png(64,64,[220,140,40,255])),
+        ("assets/minecraft/textures/entity/bee/bee_angry_nectar.png",0,solid_png(64,64,[221,130,40,255])),
+        ("assets/minecraft/textures/block/bee_nest_front_honey.png",0,solid_png(16,16,[210,160,70,255])),
+        ("assets/minecraft/textures/item/honeycomb.png",0,solid_png(16,16,[245,175,48,255])),
+        ("assets/minecraft/textures/item/honey_bottle.png",0,solid_png(16,16,[170,90,30,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.sheet(EntitySheet::Bee).unwrap().pixel(0,0),[230,176,40,255]);
+    assert_eq!(pack.sheet(EntitySheet::BeeNectar).unwrap().pixel(0,0),[200,180,20,255]);
+    assert_eq!(pack.sheet(EntitySheet::BeeAngry).unwrap().pixel(0,0),[220,140,40,255]);
+    assert_eq!(pack.sheet(EntitySheet::BeeAngryNectar).unwrap().pixel(0,0),[221,130,40,255]);
+    assert_eq!(pack.tile(tex::TILE_BEE_NEST_FULL).unwrap().pixel(0,0),[210,160,70,255]);
+    assert_eq!(pack.item_icon("favo de mel").unwrap().pixel(0,0),[245,175,48,255]);
+    assert_eq!(pack.item_icon("garrafa de mel").unwrap().pixel(0,0),[170,90,30,255]);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("BEES_QA_LOCAL_ART_OK sheets=4 icons=2 honey_front=1");
+}

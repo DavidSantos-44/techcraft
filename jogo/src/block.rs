@@ -443,6 +443,15 @@ pub const ENDER_CHEST: BlockId = BlockId(566);
 pub const ENDER_CHEST_LAST: BlockId = BlockId(569);
 pub const DRAGON_HEAD: BlockId = BlockId(570);
 pub const DRAGON_HEAD_LAST: BlockId = BlockId(577);
+pub const HONEYCOMB_BLOCK:BlockId=BlockId(630);
+pub fn beehive_front_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
+    let h=crate::bee::HivePose::from_id(id)?;
+    let (x,z)=facing_offset(h.facing);
+    if !((axis==0&&x==sign)||(axis==2&&z==sign)){return None;}
+    Some(match(h.nest,h.full){
+        (true,false)=>crate::texture::TILE_BEE_NEST_FRONT,(true,true)=>crate::texture::TILE_BEE_NEST_FULL,
+        (false,false)=>crate::texture::TILE_BEEHIVE_FRONT,(false,true)=>crate::texture::TILE_BEEHIVE_FULL})
+}
 
 pub fn door_powered(id: BlockId) -> bool {
     (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
@@ -2954,7 +2963,19 @@ impl BlockRegistry {
             add(custom("cabeça de dragão",[0.23,0.16,0.28],tex::TILE_DRAGON_FACE,true)
                 .hardness(1.0).drop(it::ITEM_DRAGON_HEAD,1,1));
         }
-        debug_assert_eq!(r.defs.len(), DRAGON_HEAD_LAST.0 as usize + 1);
+        // Faixa 578..613 reservada às frentes de placas/corantes.
+        // Candidata isolada não gera esses IDs; na integração remover placeholders.
+        for _ in 578..614 { add(custom("reserva isolada", [0.,0.,0.],tex::TILE_STONE,false)); }
+        for nest in [true,false] { for _full in [false,true] { for _face in 0..4 {
+            let (name,top,side,bottom,item)=if nest{("ninho de abelhas",tex::TILE_BEE_NEST_TOP,tex::TILE_BEE_NEST_SIDE,tex::TILE_BEE_NEST_BOTTOM,it::ITEM_BEE_NEST)}
+                else{("colmeia",tex::TILE_BEEHIVE_END,tex::TILE_BEEHIVE_SIDE,tex::TILE_BEEHIVE_END,it::ITEM_BEEHIVE)};
+            let mut d=custom(name,[0.86,0.64,0.30],side,true).hardness(0.6).tool(ToolKind::Axe,0);
+            d.tiles=[top,side,bottom];
+            if !nest {d=d.drop(item,1,1);}
+            add(d);
+        }}}
+        add(custom("bloco de favo de mel",[0.90,0.58,0.13],tex::TILE_HONEYCOMB_BLOCK,true).hardness(0.6).drop(it::ITEM_HONEYCOMB_BLOCK,1,1));
+        debug_assert_eq!(r.defs.len(),HONEYCOMB_BLOCK.0 as usize+1);
         r
     }
 

@@ -50,6 +50,7 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
     use crate::block as b;
     let id = match block {
+        b::HONEYCOMB_BLOCK=>"honeycomb_block",
         b::GRASS => "grass_block",
         b::DIRT => "dirt",
         b::STONE => "stone",

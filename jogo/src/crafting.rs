@@ -113,6 +113,8 @@ pub fn recipes() -> Vec<Recipe> {
     let ib = Some(ITEM_IRON_BLOCK);
     let n: Option<ItemId> = None;
     vec![
+        Recipe::shaped("colmeia", &[&[p,p,p],&[Some(crate::item::ITEM_HONEYCOMB);3],&[p,p,p]],crate::item::ITEM_BEEHIVE,1),
+        Recipe::shaped("bloco de favo de mel", &[&[Some(crate::item::ITEM_HONEYCOMB);2],&[Some(crate::item::ITEM_HONEYCOMB);2]],crate::item::ITEM_HONEYCOMB_BLOCK,1),
         Recipe::shaped("moldura de item", &[&[s,s,s], &[s,Some(ITEM_LEATHER),s], &[s,s,s]], crate::item::ITEM_ITEM_FRAME,1),
         Recipe::shaped(
             "defumador",
@@ -976,7 +978,7 @@ pub(crate) fn ingredient_matches(recipe: &Recipe, expected: Option<ItemId>, actu
             }
         }
         // Receitas por espécie (barco de carvalho) continuam exatas.
-        expected == actual || (matches!(recipe.output, crate::item::ITEM_BOWL | crate::item::ITEM_SHIELD)
+        expected == actual || (matches!(recipe.output, crate::item::ITEM_BOWL | crate::item::ITEM_SHIELD | crate::item::ITEM_BEEHIVE)
             && expected == Some(ITEM_PLANKS) && actual == Some(ITEM_SPRUCE_PLANKS))
             || (recipe.output == crate::item::ITEM_CAMPFIRE
                 && expected == Some(ITEM_COAL) && actual == Some(crate::item::ITEM_CHARCOAL))

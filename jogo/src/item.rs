@@ -97,6 +97,11 @@ pub const ITEM_ENCHANTED_BOOK: ItemId = ItemId(680);
 pub const ITEM_SALMON: ItemId = ItemId(681);
 pub const ITEM_COOKED_SALMON: ItemId = ItemId(682);
 pub const ITEM_TROPICAL_FISH: ItemId = ItemId(683);
+pub const ITEM_HONEYCOMB:ItemId=ItemId(722);
+pub const ITEM_HONEY_BOTTLE:ItemId=ItemId(723);
+pub const ITEM_BEE_NEST:ItemId=ItemId(724);
+pub const ITEM_BEEHIVE:ItemId=ItemId(725);
+pub const ITEM_HONEYCOMB_BLOCK:ItemId=ItemId(726);
 pub const ITEM_ITEM_FRAME: ItemId = ItemId(684);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
@@ -717,6 +722,11 @@ impl ItemRegistry {
             ..material(ITEM_ENCHANTED_BOOK, "livro encantado", [0.74, 0.30, 0.53], tex::TILE_BOOKSHELF)
         });
         add(material(ITEM_LEATHER, "couro", [0.58, 0.38, 0.24], tex::TILE_PLANKS));
+        add(material(ITEM_HONEYCOMB,"favo de mel",[0.93,0.62,0.10],tex::TILE_HONEYCOMB));
+        add(ItemDef{max_stack:16,food:Some(FoodDef{hunger:6,saturation:1.2}),..material(ITEM_HONEY_BOTTLE,"garrafa de mel",[0.94,0.55,0.08],tex::TILE_HONEY_BOTTLE)});
+        add(ItemDef{places:Some(crate::bee::HIVE_FIRST),..material(ITEM_BEE_NEST,"ninho de abelhas",[0.85,0.65,0.36],tex::TILE_BEE_NEST_FRONT)});
+        add(ItemDef{places:Some(crate::bee::HivePose{nest:false,facing:0,full:false}.id()),..material(ITEM_BEEHIVE,"colmeia",[0.83,0.58,0.24],tex::TILE_BEEHIVE_FRONT)});
+        add(ItemDef{places:Some(crate::block::HONEYCOMB_BLOCK),..material(ITEM_HONEYCOMB_BLOCK,"bloco de favo de mel",[0.93,0.62,0.12],tex::TILE_HONEYCOMB_BLOCK)});
         add(material(ITEM_ITEM_FRAME, "moldura de item", [0.68,0.48,0.28], tex::TILE_ITEM_FRAME));
         add(material(ITEM_SUGAR, "acucar", [0.96, 0.96, 0.94], tex::TILE_WOOL));
         add(material(ITEM_QUARTZ, "quartzo", [0.94, 0.90, 0.84], tex::TILE_QUARTZ_BLOCK));
@@ -1357,6 +1367,7 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        if let Some(pose)=crate::bee::HivePose::from_id(block){return Some(if pose.nest{ITEM_BEE_NEST}else{ITEM_BEEHIVE});}
         if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
         if crate::block::dragon_head_pose(block).is_some() { return Some(ITEM_DRAGON_HEAD); }
         self.defs

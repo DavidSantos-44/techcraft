@@ -71,10 +71,10 @@ pub enum EntitySheet {
     Chicken,
     Skeleton,
     Creeper,
-    EnderChest,
+    EnderChest,Bee,BeeNectar,BeeAngry,BeeAngryNectar,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 29;
+pub const ENTITY_SHEET_COUNT: u32 = 33;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -106,7 +106,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,
+        EntitySheet::EnderChest,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -119,6 +119,7 @@ impl EntitySheet {
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
+            Bee|BeeNectar|BeeAngry|BeeAngryNectar=>(64.,64.),
             EndCrystal => (128.0, 64.0),
             Dragon => (256.0, 256.0),
             _ => (64.0, 64.0),
@@ -127,7 +128,9 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
-        if self == Self::EnderChest {
+        if let Some(i)=[Self::Bee,Self::BeeNectar,Self::BeeAngry,Self::BeeAngryNectar].iter().position(|&x|x==self){
+            tex::TILE_BEE_SHEET+i as u16
+        }else if self == Self::EnderChest {
             tex::TILE_ENDER_CHEST_SHEET
         } else if self == Self::Creeper {
             tex::TILE_BONE_MEAL + 1
@@ -1788,6 +1791,22 @@ pub fn wither_parts(time: f32, sheet: EntitySheet) -> Vec<MobPart> {
 /// Folha procedural (sem pacote): pinta os retângulos UV de cada
 /// parte com a cor dela + detalhe simples, no mesmo layout da folha
 /// clássica. Devolve RGBA 64×64 (camada do atlas).
+/// Geometria independente em UV da folha Java local. Sem assets embutidos.
+pub fn bee_parts(sheet:EntitySheet,time:f32,stung:bool)->Vec<MobPart>{
+    let tex=tex::TILE_HONEYCOMB;
+    let angry=matches!(sheet,EntitySheet::BeeAngry|EntitySheet::BeeAngryNectar);
+    let mut out=vec![MobPart::bx(0.,0.,0.,7.,7.,10.,tex,tex)
+        .sheet(sheet,[0.,0.],[7.,7.,10.],false,if angry{[226,143,25]}else{[235,181,37]},Feature::None)];
+    if !stung{out.push(MobPart::bx(0.,2.5,5.5,0.8,1.,2.,tex,tex).sheet(sheet,[26.,7.],[0.,1.,2.],false,[45,32,17],Feature::None));}
+    for side in [-1.,1.]{
+        out.push(MobPart::bx(side*2.,7.,-3.8,1.,2.,1.,tex,tex).sheet(sheet,[2.,0.],[1.,2.,1.],side<0.,[53,38,23],Feature::None));
+        let flap=(time*46.).sin()*0.8;
+        out.push(MobPart::bx(side*5.5,6.7,0.,9.,0.01,6.,tex,tex).flat(sheet,[0.,18.,9.,6.],side<0.,[238,232,205])
+            .rotated(Vec3::new(side*2.5*PX,6.7*PX,0.),0.,0.,side*flap));
+        for z in [-2.5,0.,2.5]{out.push(MobPart::bx(side*1.8,-1.8,z,0.7,2.,0.7,tex,tex).sheet(sheet,[26.,1.],[1.,2.,1.],side<0.,[53,38,23],Feature::None));}
+    }
+    out
+}
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
@@ -1799,6 +1818,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
         }
         EntitySheet::Chest => chest_parts(),
         EntitySheet::EnderChest => ender_chest_parts(),
+        EntitySheet::Bee|EntitySheet::BeeNectar|EntitySheet::BeeAngry|EntitySheet::BeeAngryNectar=>bee_parts(sheet,0.,false),
         EntitySheet::EndCrystal => crystal_parts(),
         EntitySheet::Dragon => dragon_parts(0.4),
         EntitySheet::WitherBoss | EntitySheet::WitherArmor | EntitySheet::WitherInvulnerable => {

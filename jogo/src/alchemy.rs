@@ -295,6 +295,7 @@ impl EffectSet {
         pulses
     }
 
+    pub fn remove_kind(&mut self,kind:EffectKind){for slot in &mut self.slots{if slot.is_some_and(|v|v.kind==kind){*slot=None;}}}
     pub fn clear(&mut self) {
         self.slots = [None; 16];
     }

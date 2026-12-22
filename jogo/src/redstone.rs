@@ -126,7 +126,7 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let (dx,dz)=facing_offset(state.facing);
     let rear=IVec3::new(pos.x-dx,pos.y,pos.z-dz);
     let id=world.get_block(rear);
-    let rear_power=if id==crate::block::SHULKER_BOX_QA {
+    let rear_power=if crate::bee::HivePose::from_id(id).is_some(){world.bees.hives.get(&rear).map_or(0,|h|h.honey)}else if id==crate::block::SHULKER_BOX_QA {
         ctx.and_then(|c| {
             let shulker = c.shulker?;
             let from=ChunkPos::from_world(rear.x,rear.z);
@@ -366,6 +366,7 @@ pub const PISTON_PUSH_LIMIT: usize = 12;
 /// Somente estado íntegro no BlockId. Ausência da lista bloqueia,
 /// incluindo qualquer inventário/tile entity, bloco composto ou tech.
 fn piston_movable(id: BlockId) -> bool {
+    if crate::bee::HivePose::from_id(id).is_some(){return false;}
     use crate::block as b;
     b::is_log(id) || b::is_leaves(id)
         || (b::COAL_ORE.0..=b::DIAMOND_ORE.0).contains(&id.0)
@@ -1293,4 +1294,22 @@ mod item_frame_signal_test{
         assert_eq!(comparator_target(&world,pos,state,None),0);
         println!("GENERAL_FRAME_COMPARATOR_OK empty=0 levels=8 removed=0");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn abelhas_qa_comparador_le_seis_niveis_sem_contar_ocupantes(){
+    let mut w=World::new(561);
+    let pos=IVec3::new(8,160,8);
+    let rear=pos+IVec3::new(0,0,-1);
+    w.set_block_quiet(rear,crate::bee::HivePose{nest:true,facing:1,full:false}.id());
+    let state=comparator_state(comparator_block(1,false,0)).unwrap();
+    assert_eq!(comparator_target(&w,pos,state,None),0);
+    w.bees.add_inside_qa(rear);w.bees.add_inside_qa(rear);
+    assert_eq!(comparator_target(&w,pos,state,None),0);
+    for level in 0..=5{
+        let mut c=std::mem::take(&mut w.bees);assert!(c.set_level(&mut w,rear,level));w.bees=c;
+        assert_eq!(comparator_target(&w,pos,state,None),level);
+    }
+    println!("BEES_QA_COMPARATOR_OK levels=6 occupants_ignored=2");
 }

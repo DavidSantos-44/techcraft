@@ -1,0 +1,52 @@
+name: "TechCraft: abelhas e colmeias (candidata QA)"
+on:
+  push:
+    branches: ['dot/abelhas-colmeias-vanilla']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  bees:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar ciclo QA, App, persistência, arte local
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test pacote_texturas --test modelos_mobs --test modelos_bloco --test final --test survival -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('BEES_QA_CYCLE_OK capacity=3 honey=5 blocked_exit=1 weather=2 smoke=1 unsafe=1 crop=1 reopens=2 corruption=1','BEES_QA_APP_OK shears=1 comb=3 bottle=1 poison_only=1 duplicate=0 reopened=1','BEES_QA_LOCAL_ART_OK sheets=4 icons=2 honey_front=1','BEES_QA_MODEL_OK variants=4 wings=2 stinger=1 winding=1','BEES_QA_COMPARATOR_OK levels=6 occupants_ignored=2','GENERAL_FRAME_APP_OK placed=1 inserted=1 rotations=8 held_attack_no_repeat=1 reopens=1 recovered=2')){
+            if ($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Preparador descartável, sem sobrescrever
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "tc-bees-$env:GITHUB_RUN_ID"
+          $out = @(cargo +stable run --locked --example dot_qa_abelhas -- $qa)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'BEES_QA_PREPARE_OK nest=1 hive=1 bees=6 honey=5,5 reopened=1'){throw 'Falha ao criar arena'}
+          $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+          if($save.Count -ne 1){throw 'Save não identificado'}
+          $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+          $refusal = Start-Process -FilePath (Resolve-Path target/debug/examples/dot_qa_abelhas.exe) -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+          if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'Sobrescrita indevida'}
+          Write-Output 'BEES_QA_PREPARE_REFUSAL_OK unchanged=1'
+      - name: Compilar jogo e preparadores
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets

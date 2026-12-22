@@ -223,6 +223,7 @@ pub const SAVE_VERSION_AQUIFER_PERIMETER: u32 = 46;
 pub const SAVE_VERSION_FOOD_EXHAUSTION: u32 = 49;
 const FOOD_EXHAUSTION_FOOTER: &[u8;4] = b"FEX1";
 pub const SAVE_VERSION_GENERAL_ITEM_FRAME:u32=51;
+pub const SAVE_VERSION_BEES:u32=56;
 const GENERAL_ITEM_FRAME_FOOTER:&[u8;4]=b"IFM2";
 const AQUIFER_FOOTER: &[u8;4] = b"AQF1";
 const PHANTOM_REST_FOOTER: &[u8;4] = b"RST1";
@@ -233,7 +234,7 @@ const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
     (1..=SAVE_VERSION_DISCOVERY).contains(&version)
         || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR | SAVE_VERSION_PHANTOM_REST)
-        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME)
+        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_BEES)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -982,6 +983,19 @@ fn game_to_bytes_body(
         out.extend_from_slice(&inner);
         out.extend_from_slice(GENERAL_ITEM_FRAME_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_GENERAL_ITEM_FRAME.to_le_bytes());
+    }
+    let bees_data=std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|!w.bees.hives.is_empty()||!w.bees.bees.is_empty()||w.chunks().any(|c|c.blocks().contains(&crate::block::HONEYCOMB_BLOCK)));
+    let bee_items=[crate::item::ITEM_HONEYCOMB,crate::item::ITEM_HONEY_BOTTLE,crate::item::ITEM_BEE_NEST,crate::item::ITEM_BEEHIVE,crate::item::ITEM_HONEYCOMB_BLOCK];
+    if bees_data||bee_items.into_iter().any(|item|has_vanilla_item(item)
+        ||std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|w.item_frames().iter().any(|f|saved_item_matches(f.content,item)))
+        ||ender_storage.is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,item)))) {
+        let inner:[u8;4]=out[4..8].try_into().unwrap();
+        let mut payload=Vec::new();
+        let all:Vec<_>=std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).filter(|w|!w.bees.hives.is_empty()||!w.bees.bees.is_empty()).collect();
+        payload.push(all.len() as u8);
+        for w in all{let b=crate::bee::encode(&w.bees);payload.push(w.dimension.id());payload.extend_from_slice(&(b.len()as u32).to_le_bytes());payload.extend_from_slice(&b);}
+        out.extend_from_slice(&payload);out.extend_from_slice(&(payload.len()as u32).to_le_bytes());out.extend_from_slice(&inner);out.extend_from_slice(b"BEE2");
+        out[4..8].copy_from_slice(&SAVE_VERSION_BEES.to_le_bytes());
     }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -2382,21 +2396,31 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if !supported_save_version(actual_version) {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
-    let general_frame_version=actual_version==SAVE_VERSION_GENERAL_ITEM_FRAME;
+    let bee_version=actual_version==SAVE_VERSION_BEES;
+    let (body,frame_version,bee_payload)=if bee_version{
+        let footer=body.len().checked_sub(12).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        if &body[footer+8..]!=b"BEE2"{return Err(SaveError::CorruptChunk);}
+        let len=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
+        let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
+        if inner==SAVE_VERSION_BEES||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        let start=footer.checked_sub(len).filter(|&i|i>=8).ok_or(SaveError::CorruptChunk)?;
+        (&body[..start],inner,Some(&body[start..footer]))
+    }else{(body,actual_version,None)};
+    let general_frame_version=frame_version==SAVE_VERSION_GENERAL_ITEM_FRAME;
     let (body, food_version)=if general_frame_version{
         let footer=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[footer+4..]!=GENERAL_ITEM_FRAME_FOOTER{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
-        if inner<SAVE_VERSION || inner==SAVE_VERSION_GENERAL_ITEM_FRAME || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION || matches!(inner,SAVE_VERSION_GENERAL_ITEM_FRAME|SAVE_VERSION_BEES) || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         (&body[..footer],inner)
-    }else{(body,actual_version)};
+    }else{(body,frame_version)};
     let (body, aquifer_version, food_exhaustion) = if food_version == SAVE_VERSION_FOOD_EXHAUSTION {
         let footer = body.len().checked_sub(12).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         if &body[footer+8..] != FOOD_EXHAUSTION_FOOTER { return Err(SaveError::CorruptChunk); }
         let value = f32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
         if !(0.0..4.0).contains(&value) || inner < SAVE_VERSION
-            || matches!(inner,SAVE_VERSION_FOOD_EXHAUSTION|SAVE_VERSION_GENERAL_ITEM_FRAME) || !supported_save_version(inner) {
+            || matches!(inner,SAVE_VERSION_FOOD_EXHAUSTION|SAVE_VERSION_GENERAL_ITEM_FRAME|SAVE_VERSION_BEES) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer], inner, Some(value))
@@ -2830,6 +2854,34 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         ||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,
             enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,frame_item));
     if general_frame_version!=(modern_frame_data||frame_item_present){return Err(SaveError::CorruptChunk);}
+    if let Some(payload)=bee_payload{
+        let mut r=Reader{data:payload,at:0};let n=r.u8()?;if n>3{return Err(SaveError::CorruptChunk);}
+        let mut seen=[false;3];
+        for _ in 0..n{
+            let dim=Dimension::from_id(r.u8()?).ok_or(SaveError::CorruptChunk)?;
+            let i=dim.id()as usize;if seen[i]{return Err(SaveError::CorruptChunk);}seen[i]=true;
+            let len=r.u32()?as usize;let bytes=r.take(len)?;
+            let target=if world.dimension==dim{&mut world}else{&mut others.iter_mut().find(|d|d.dimension==dim).ok_or(SaveError::CorruptChunk)?.world};
+            target.bees=crate::bee::decode(bytes,target).ok_or(SaveError::CorruptChunk)?;
+        }
+        if r.at!=payload.len(){return Err(SaveError::CorruptChunk);}
+    }
+    let mut bee_data=false;
+    for w in std::iter::once(&world).chain(others.iter().map(|d|&d.world)){
+        let mut hives=0usize;
+        for &id in w.chunks().flat_map(|c|c.blocks()){
+            if crate::bee::HivePose::from_id(id).is_some(){hives+=1;bee_data=true;}
+            if id==crate::block::HONEYCOMB_BLOCK{bee_data=true;}
+        }
+        if hives!=w.bees.hives.len()||!w.bees.valid(w){return Err(SaveError::CorruptChunk);}
+        bee_data|=!w.bees.bees.is_empty();
+    }
+    let bee_ids=[crate::item::ITEM_HONEYCOMB,crate::item::ITEM_HONEY_BOTTLE,crate::item::ITEM_BEE_NEST,crate::item::ITEM_BEEHIVE,crate::item::ITEM_HONEYCOMB_BLOCK];
+    let bee_items=bee_ids.into_iter().any(|item|player_save_has_item(player.as_ref(),item)
+        ||std::iter::once(&world).chain(others.iter().map(|d|&d.world)).any(|w|w.item_frames().iter().any(|f|saved_item_matches(f.content,item)))
+        ||player.as_ref().and_then(|p|p.survival.ender_storage()).is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,item)))
+        ||active_frame_slots.has_item(&world,item)||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,item)));
+    if bee_version!=(bee_data||bee_items){return Err(SaveError::CorruptChunk);}
     Ok(SaveGame {
         base_seed,
         dimension,
@@ -3452,6 +3504,8 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 }
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    // Valida o novo envelope antes de renomear; formato de mundo comum intacto.
+    if save_version_of(bytes)==Some(SAVE_VERSION_BEES){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
 }
 

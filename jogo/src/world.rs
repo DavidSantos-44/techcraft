@@ -94,6 +94,7 @@ pub struct World {
     cart_archive: Vec<crate::minecart::CartRecord>,
     cod_archive: Vec<crate::cod::CodRecord>,
     campfire_archive: Vec<crate::campfire::CampfireRecord>,
+    pub bees:crate::bee::Colony,
     falling_archive: Vec<crate::falling_blocks::FallRecord>,
     item_frames: Vec<crate::item_frame::ItemFrame>,
     ship_treasures: Vec<crate::ship_treasure::ShipTreasure>,
@@ -129,6 +130,7 @@ impl World {
             cart_archive: Vec::new(),
             cod_archive: Vec::new(),
             campfire_archive: Vec::new(),
+            bees:Default::default(),
             falling_archive: Vec::new(),
             item_frames: Vec::new(),
             ship_treasures: Vec::new(),
@@ -888,6 +890,12 @@ impl World {
         if old == id {
             return old;
         }
+        if crate::bee::HivePose::from_id(old).is_some() && crate::bee::HivePose::from_id(id).is_none(){
+            let mut bees=std::mem::take(&mut self.bees);bees.remove(self,p,true);self.bees=bees;
+        }else if crate::bee::HivePose::from_id(old).is_none() && crate::bee::HivePose::from_id(id).is_some(){
+            if !self.bees.place(p){return old;}
+            if crate::bee::HivePose::from_id(id).is_some_and(|h|h.full){self.bees.hives.get_mut(&p).unwrap().honey=crate::bee::HONEY_MAX;}
+        }
         if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
             self.set_furnace_lit(p, false);
         }
@@ -923,6 +931,12 @@ impl World {
         let old = self.get_block(p);
         if old == id {
             return old;
+        }
+        if crate::bee::HivePose::from_id(old).is_some() && crate::bee::HivePose::from_id(id).is_none(){
+            let mut bees=std::mem::take(&mut self.bees);bees.remove(self,p,true);self.bees=bees;
+        }else if crate::bee::HivePose::from_id(old).is_none() && crate::bee::HivePose::from_id(id).is_some(){
+            if !self.bees.place(p){return old;}
+            if crate::bee::HivePose::from_id(id).is_some_and(|h|h.full){self.bees.hives.get_mut(&p).unwrap().honey=crate::bee::HONEY_MAX;}
         }
         if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
             self.set_furnace_lit(p, false);

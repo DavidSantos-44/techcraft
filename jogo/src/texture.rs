@@ -446,7 +446,20 @@ pub const TILE_TROPICAL_FISH: u16 = TILE_COOKED_SALMON + 1;
 pub const TILE_ITEM_FRAME: u16 = TILE_TROPICAL_FISH + 1;
 pub const TILE_ITEM_FRAME_BACK: u16 = TILE_ITEM_FRAME + 1;
 pub const TILE_ITEM_FRAME_WOOD: u16 = TILE_ITEM_FRAME_BACK + 1;
-pub const ATLAS_LAYERS: u32 = TILE_ITEM_FRAME_WOOD as u32 + 1;
+pub const TILE_BEE_NEST_TOP:u16=TILE_ITEM_FRAME_WOOD+1;
+pub const TILE_BEE_NEST_SIDE:u16=TILE_BEE_NEST_TOP+1;
+pub const TILE_BEE_NEST_BOTTOM:u16=TILE_BEE_NEST_SIDE+1;
+pub const TILE_BEE_NEST_FRONT:u16=TILE_BEE_NEST_BOTTOM+1;
+pub const TILE_BEE_NEST_FULL:u16=TILE_BEE_NEST_FRONT+1;
+pub const TILE_BEEHIVE_END:u16=TILE_BEE_NEST_FULL+1;
+pub const TILE_BEEHIVE_SIDE:u16=TILE_BEEHIVE_END+1;
+pub const TILE_BEEHIVE_FRONT:u16=TILE_BEEHIVE_SIDE+1;
+pub const TILE_BEEHIVE_FULL:u16=TILE_BEEHIVE_FRONT+1;
+pub const TILE_HONEYCOMB:u16=TILE_BEEHIVE_FULL+1;
+pub const TILE_HONEY_BOTTLE:u16=TILE_HONEYCOMB+1;
+pub const TILE_HONEYCOMB_BLOCK:u16=TILE_HONEY_BOTTLE+1;
+pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
+pub const ATLAS_LAYERS:u32=TILE_BEE_SHEET as u32+4;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -1988,6 +2001,12 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
                 [0, 0, 0, 0]
             }
         }
+        TILE_BEE_NEST_TOP|TILE_BEE_NEST_BOTTOM|TILE_BEE_NEST_SIDE|TILE_BEEHIVE_END|TILE_BEEHIVE_SIDE=>shade([0.78,0.56,0.25],0.84+0.14*rand(tile,x,y,172)),
+        TILE_BEE_NEST_FRONT|TILE_BEEHIVE_FRONT|TILE_BEE_NEST_FULL|TILE_BEEHIVE_FULL=>{
+            if (5..11).contains(&x)&&(9..12).contains(&y){if matches!(tile,TILE_BEE_NEST_FULL|TILE_BEEHIVE_FULL){[222,150,17,255]}else{[47,32,13,255]}}
+            else{shade([0.78,0.57,0.24],0.82+0.15*rand(tile,x,y,173))}
+        },
+        TILE_HONEYCOMB|TILE_HONEY_BOTTLE|TILE_HONEYCOMB_BLOCK=>shade([0.94,0.59,0.08],0.85+0.12*rand(tile,x,y,174)),
         TILE_ITEM_FRAME_WOOD => shade([0.72,0.57,0.36],0.85+0.15*rand(tile,x,y,172)),
         TILE_ITEM_FRAME | TILE_ITEM_FRAME_BACK => {
             let frame = tile == TILE_ITEM_FRAME;
@@ -4054,7 +4073,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // Folhas de entidade procedurais (layout clássico, desenho
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
-        if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest) {
+        if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4404,13 +4423,16 @@ pub fn generate_atlas() -> Vec<u8> {
             }
         }
     }
-    for tile in [TILE_SALMON, TILE_COOKED_SALMON, TILE_TROPICAL_FISH,TILE_ITEM_FRAME,TILE_ITEM_FRAME_BACK,TILE_ITEM_FRAME_WOOD] {
+    for tile in [TILE_SALMON, TILE_COOKED_SALMON, TILE_TROPICAL_FISH,TILE_ITEM_FRAME,TILE_ITEM_FRAME_BACK,TILE_ITEM_FRAME_WOOD,TILE_BEE_NEST_TOP,TILE_BEE_NEST_SIDE,TILE_BEE_NEST_BOTTOM,TILE_BEE_NEST_FRONT,TILE_BEE_NEST_FULL,TILE_BEEHIVE_END,TILE_BEEHIVE_SIDE,TILE_BEEHIVE_FRONT,TILE_BEEHIVE_FULL,TILE_HONEYCOMB,TILE_HONEY_BOTTLE,TILE_HONEYCOMB_BLOCK] {
         for y in 0..TILE_SIZE as i32 {
             for x in 0..TILE_SIZE as i32 {
                 let px = pixel_legado16(tile, x * 16 / TILE_SIZE as i32, y * 16 / TILE_SIZE as i32);
                 out.extend_from_slice(&px);
             }
         }
+    }
+    for sheet in [crate::mob_model::EntitySheet::Bee,crate::mob_model::EntitySheet::BeeNectar,crate::mob_model::EntitySheet::BeeAngry,crate::mob_model::EntitySheet::BeeAngryNectar]{
+        out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
