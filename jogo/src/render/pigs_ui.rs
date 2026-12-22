@@ -157,3 +157,35 @@ mod tests {
         println!("PIG_SADDLE_RULES_OK juvenile=1 creative=1");
     }
 }
+
+#[cfg(test)]
+#[test]
+#[ignore="requer cópia descartável da cena de montaria preparada"]
+fn pig_ride_prepared_app() {
+    let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_PIG_ROOT").unwrap());
+    let entry=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.slug=="qa-montaria-de-porco").unwrap();
+    let original=std::fs::read(&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    app.current_world=Some(entry.clone());app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    let id=(1u64<<63)|301;
+    let index=|app:&App|app.mobs.iter().position(|m|m.id==id).unwrap();
+    app.survival.inventory.selected=0;app.use_right(true);
+    assert!(app.mobs[index(&app)].pig_saddled());
+    app.survival.inventory.selected=2;app.use_right(true);assert_eq!(app.held_stack().unwrap().count,1);
+    app.survival.inventory.selected=4;app.use_right(true);assert_eq!(app.pig_mount,Some(id));
+    let start=app.mobs[index(&app)].pos.x;app.player.yaw=-std::f32::consts::FRAC_PI_2;
+    for _ in 0..20{app.update(0.05);}
+    assert!((app.mobs[index(&app)].pos.x-start).abs()<0.01);
+    app.survival.inventory.selected=1;
+    for _ in 0..100{app.update(0.05);}
+    let end=app.mobs[index(&app)].pos.x;assert!(end>start+1.&&end<12.);
+    for _ in 0..20{app.update(0.05);}
+    assert!((app.mobs[index(&app)].pos.x-end).abs()<0.01);
+    app.keys.insert(KeyCode::ControlLeft);app.update_pig(0.05);app.keys.clear();assert!(app.pig_mount.is_none());
+    assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
+    assert!(app.save_game());app.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert!(app.mobs[index(&app)].pig_saddled());
+    assert_eq!(app.world.pig_saddle_ids(),&[id]);assert_eq!(app.survival.inventory.count_item(ITEM_SADDLE),1);
+    println!("GENERAL_PIG_PREPARED_APP_OK saddle=1 no_rod=1 steer=1 wall=1 dismount=1 reopened=1 before_save_unchanged=1");
+}

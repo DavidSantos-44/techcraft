@@ -1,0 +1,42 @@
+name: "TechCraft: cena de montaria de porco"
+on:
+  push:
+    branches: ['dot/qa-porco-montaria-cena']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  pig:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Preparar e testar entrada
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "pig-mount-scene"
+          $out=@(cargo +stable run --locked --example dot_qa_porco_montaria -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_PIG_PREPARE_OK adult=1 saddles=2 rod=1 wall=1 reopened=1 source_unchanged=1'){throw 'preparo falhou'}
+      - name: App monta no save preparado
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_GENERAL_PIG_ROOT=Join-Path $env:RUNNER_TEMP "pig-mount-scene"
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib pig_ride_prepared_app -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_PIG_PREPARED_APP_OK saddle=1 no_rod=1 steer=1 wall=1 dismount=1 reopened=1 before_save_unchanged=1'){throw 'App falhou'}
