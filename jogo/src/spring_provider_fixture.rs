@@ -23,12 +23,30 @@ enum Veto {NoPlan,Seam,Pending,Current,History,Footprint,Light,Metadata,Block}
 enum Failed {InvalidHalo,Identity,Codec,Worker,Internal}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 enum Decision {Ready,Veto(Veto)}
+#[derive(Clone)]
 struct Terminal {
-    key:PairKey,decision:Decision,planned:usize,sources:usize,writes:Vec<(i32,i32,i32,BlockId,BlockId)>,
+    lease:Lease,key:PairKey,decision:Decision,planned:usize,sources:usize,writes:Vec<(i32,i32,i32,BlockId,BlockId)>,
     chunks:Vec<Arc<Chunk>>,checks:usize,attempted:usize,stats:CacheStats,worker_ms:f64,
 }
 impl Terminal {
     fn chunk(&self,pos:ChunkPos)->Option<&Arc<Chunk>> {self.chunks.iter().find(|c|c.pos==pos)}
+    fn valid_for(&self,lease:Lease)->bool {
+        if self.lease!=lease || self.key!=lease.key || self.chunks.len()!=50 || self.planned>2 || self.sources>4
+            || self.attempted>24 || self.stats.peak_entries>169 {return false;}
+        let unique:HashSet<_>=self.chunks.iter().map(|c|c.pos).collect();
+        if unique.len()!=50 || !unique.iter().all(|&p|self.key.contains(p)){return false;}
+        match self.decision {
+            Decision::Ready=>self.planned>0 && self.checks==6 && !self.writes.is_empty()
+                && self.writes.len()<=2*(WET_BUDGET+2)
+                && self.writes.iter().all(|&(x,y,z,_,id)|{
+                    let pos=ChunkPos::from_world(x,z);
+                    (0..WORLD_HEIGHT).contains(&y) && is_water(id)
+                        && self.key.tiles().iter().any(|t|t.owner().chebyshev(pos)<2)
+                        && self.chunk(pos).is_some_and(|c|c.edited)
+                }),
+            Decision::Veto(_)=>self.writes.is_empty() && self.chunks.iter().all(|c|!c.edited),
+        }
+    }
 }
 enum State {Empty,Pending(Lease),Terminal(Terminal)}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -53,7 +71,7 @@ impl Provider {
     fn complete(&mut self,lease:Lease,result:Result<Terminal,Failed>)->bool {
         if !matches!(self.state,State::Pending(p) if p==lease) || lease.session!=self.session {return false;}
         match result {
-            Ok(t) if t.key==lease.key=>{self.state=State::Terminal(t);true},
+            Ok(t) if t.valid_for(lease)=>{self.state=State::Terminal(t);true},
             Ok(_)=>false,
             Err(_)=>{self.state=State::Empty;true}, // falha transitória não é veto
         }
@@ -101,7 +119,7 @@ fn run_worker(lease:Lease,inverse:bool)->Result<Terminal,Failed> {
     // Guardar os 50 volumes de origem. Mesmo um veto guarda os 50
     // chunk handles puros para materializar o par sem reprogramar jobs.
     let mut output:Vec<_>=base.values().cloned().collect();output.sort_unstable_by_key(|c|c.pos);
-    let finish=|decision,checks,writes,chunks,stats|Terminal{key,decision,planned,sources,writes,chunks,checks,attempted,stats,worker_ms:start.elapsed().as_secs_f64()*1000.};
+    let finish=|decision,checks,writes,chunks,stats|Terminal{lease,key,decision,planned,sources,writes,chunks,checks,attempted,stats,worker_ms:start.elapsed().as_secs_f64()*1000.};
     if plans.is_empty() {return Ok(finish(Decision::Veto(Veto::NoPlan),0,vec![],output,cache.stats()));}
     let mut writes:Vec<_>=plans.iter().flat_map(|p|p.spring.proof.writes.iter().copied()).collect();writes.sort_unstable_by_key(|&(x,y,z,_,_)|(x,y,z));
     let footprint:HashMap<_,_>=writes.iter().map(|&(x,y,z,_,id)|(IVec3::new(x,y,z),id)).collect();
@@ -164,7 +182,10 @@ fn provider_pendente_dedup_falha_transitoria_e_resultado_velho() {
     assert_ne!(first,second);assert!(!p.complete(first,Err(Failed::Worker)));
     p.abandon();assert!(!p.complete(second,Err(Failed::Worker)));
     let Request::Start(third)=p.request(east) else{panic!("retry cancelado")};assert_ne!(second,third);
-    println!("SPRING_PROVIDER_LEASE_OK dedup=1 busy=1 stale=4 retry=2 no_publication=1");
+    let incomplete=Terminal{lease:third,key:third.key,decision:Decision::Veto(Veto::NoPlan),planned:0,sources:0,writes:vec![],chunks:vec![],checks:0,attempted:0,stats:CacheStats::default(),worker_ms:0.};
+    assert!(!p.complete(third,Ok(incomplete)));assert_eq!(p.request(west),Request::Pending(third));
+    assert!(p.chunk(west.owner()).is_none());
+    println!("SPRING_PROVIDER_LEASE_OK dedup=1 busy=1 stale=4 retry=2 incomplete=1 no_publication=1");
 }
 
 // As referências conhecidas não fabricam bocas: são tiles canônicos de
@@ -206,6 +227,11 @@ fn provider_multi_tile_matriz_inversa_sem_publicacao_parcial() {
         two_plans+=usize::from(ta.planned==2);checks+=ta.checks;
         match ta.decision {Decision::Ready=>{ready+=1;both_ready+=usize::from(ta.planned==2);assert_eq!(ta.checks,6);assert!(!ta.writes.is_empty());},Decision::Veto(_)=>{veto+=1;assert!(ta.writes.is_empty());assert!(ta.chunks.iter().all(|c|!c.edited));}}
         println!("SPRING_PROVIDER_CASE seed_signed={} pair=({},{}) decision={:?} plans={} sources={} writes={} checks={} generated={} peak={} worker_forward_ms={:.3} worker_reverse_ms={:.3}",seed as i64,key.west,key.z,ta.decision,ta.planned,ta.sources,ta.writes.len(),ta.checks,ta.stats.generated,ta.stats.peak_entries,ta.worker_ms,tb.worker_ms);
+        let mut forged=ta.clone();forged.lease.session.world+=1;
+        assert!(!a.complete(la,Ok(forged))); // mesmo wrapper, resposta de outra instância
+        assert_eq!(a.request(east),Request::Pending(la));assert!(a.chunk(pos).is_none());
+        let mut duplicate=ta.clone();duplicate.chunks[1]=Arc::clone(&duplicate.chunks[0]);
+        assert!(!a.complete(la,Ok(duplicate)));assert!(a.chunk(pos).is_none());
         assert!(a.complete(la,Ok(ta)));assert!(b.complete(lb,Ok(tb)));
         assert!(!a.complete(la,Err(Failed::Worker))); // duplicado tardio
         let terminal=a.terminal().unwrap();

@@ -29,7 +29,7 @@ jobs:
           $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_pendente_dedup_falha_transitoria_e_resultado_velho -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
-          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PROVIDER_LEASE_OK dedup=1 busy=1 stale=4 retry=2 no_publication=1$')) {throw 'Provider publicou pendência/lease inválido'}
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PROVIDER_LEASE_OK dedup=1 busy=1 stale=4 retry=2 incomplete=1 no_publication=1$')) {throw 'Provider publicou pendência/lease inválido'}
       - name: Matriz multi-tile de dez seeds, ordem inversa e controle editado
         working-directory: jogo
         shell: pwsh

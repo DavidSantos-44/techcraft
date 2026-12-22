@@ -15,7 +15,9 @@ apenas terreno puro. Um tile não pode retornar `Ready` enquanto par está
 pendente. Não há retrofit. `Veto` é resultado determinístico de geometria,
 seam, limite de ticks ou divergência real; falha de identidade, codec,
 worker ou cancelamento não vira veto. A fixture só retém um par terminal
-(e o pode recalcular), um job em voo, leases com world_id/seed/época/serial.
+(e o pode recalcular), um job em voo, leases com world_id/seed/época/serial embutido também no resultado.
+Terminal incompleto, duplicado ou de outra instância é rejeitado mesmo
+que o envelope externo tenha a lease vigente.
 
 **Limitação importante:** dois pares distintos (incluindo fronteira Z,
 diagonal e x ímpar/even) ainda não têm prova de composição. O desenho
@@ -28,7 +30,7 @@ plano, depois 169 volumes 13×13 (cap de cache) para prova. Os dois centros
 são fixos, 5 chunks apartados. 169 contém os dois halos e diagonais; o
 prime frio é deslocado 4 chunks em Z, deixando os dois núcleos editados
 fora dele. Até 12 tentativas de boca por tile (24 por par), no máximo 4
-fontes e 2×96 voxels previstos pelo solver. Até seis provas de chegada,
+fontes e 2×(96+2) writes máximos previstos pelo solver. Até seis provas de chegada,
 limite de 1.200 ticks após todas chegadas; 5×5 prime e até 144 chegadas
 com cadência de 5 ticks. Não segura todos os mundos nem gera no frame.
 Cap169 é retenção de terreno puro, não pico de RAM total: simulações
@@ -40,7 +42,8 @@ workers sequencialmente, não a carga simultânea do Acer.
 
 - Lease: pedido dos dois tiles deduplicado, outro par Busy, pendência
   sem publicar chunk, world/epoch velhos e serial obsoleto recusados,
-  falha e cancelamento permitem nova prova (sem virar Veto).
+  falha e cancelamento permitem nova prova (sem virar Veto); resposta
+  incompleta ou duplicada não torna o par visível.
 - Matriz fixa de dez seeds: as nove de referência +7 com duas ordens de
   pedido/worker; 0/5/7 ancorados no tile real `(2,0)` e 23 `(0,1)` já
   pesquisados; restantes no par canônico do spawn seco. Não criar boca,
