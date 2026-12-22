@@ -16,6 +16,13 @@ struct Pending {
 }
 struct Sample {timing:Timing,settled_ms:f64,worst:f64,over:usize,frames:usize,stream_peak:f64}
 
+/// Identidade real do adaptador selecionado (não o GPU presumido do PC).
+/// Debug de strings evita que nomes com nova linha injetem outro registro.
+pub(super) fn gpu_stamp(info:&wgpu::AdapterInfo,max:u32,required:u32,allocated:u32)->String{
+    format!("GPU_AB_IDENTITY backend={:?} type={:?} vendor={:08x} device={:08x} name={:?} driver={:?} driver_info={:?} max_layers={} required_layers={} allocated_layers={}",
+        info.backend,info.device_type,info.vendor,info.device,info.name,info.driver,info.driver_info,max,required,allocated)
+}
+
 const HUD_WARMUP:usize=60;
 const HUD_SAMPLES:usize=120;
 /// Primeira janela estável, antes das edições; o HUD F3 já está aberto.
@@ -131,6 +138,7 @@ impl Probe {
             self.scene.camera,self.scene.yaw,self.scene.pitch);
         let _=writeln!(out,"Bonito raio 6 sombra 1280 | F3 pacifico claro | {:?} | inicial chunks/secoes/quads {:?}",
             self.stamp,self.initial_draw);
+        if let Some(gfx)=&app.gfx{let _=writeln!(out,"{}",gfx.qa_gpu_identity);}
         let _=writeln!(out,"faces_array={}",crate::mob_model::part_faces_direct_array() as u8);
         let _=writeln!(out,"hud_exato={}",crate::perf::hud_exact_runtime_enabled() as u8);
         if let Some([h50,h95,f50,f95])=self.steady_hud.summarize(){
@@ -253,6 +261,17 @@ mod tests {
             save_path:base.join("mundo.dvxl"),seed:Some(scene::SEED),mode:None,size_bytes:0,modified_unix:None};
         Probe{root:base,entry,scene:Scene::new(),mode:'B',began:Instant::now(),done:false,
             stamp:None,stable:0,pending:None,samples:Vec::new(),initial_draw:None,steady_hud:Default::default()}
+    }
+    #[test]
+    fn mesh_ab_gpu_identity_records_actual_backend_and_atlas(){
+        let info=wgpu::AdapterInfo{name:"QA\nGPU".into(),vendor:0x10de,device:0x1234,device_type:wgpu::DeviceType::DiscreteGpu,
+            driver:"QA driver".into(),driver_info:"1".into(),backend:wgpu::Backend::Dx12};
+        let line=gpu_stamp(&info,2048,1054,1230);
+        assert_eq!(line,"GPU_AB_IDENTITY backend=Dx12 type=DiscreteGpu vendor=000010de device=00001234 name=\"QA\\nGPU\" driver=\"QA driver\" driver_info=\"1\" max_layers=2048 required_layers=1054 allocated_layers=1230");
+        assert_eq!(line.lines().count(),1);assert_ne!(line,gpu_stamp(&info,1024,996,1024));
+        let mut other=info.clone();other.backend=wgpu::Backend::Vulkan;assert_ne!(line,gpu_stamp(&other,2048,1054,1230));
+        other=info;other.driver_info="2".into();assert_ne!(line,gpu_stamp(&other,2048,1054,1230));
+        println!("MESH_AB_GPU_IDENTITY_OK actual=1 backend=1 driver=1 atlas=1 escaped=1");
     }
     #[test]
     fn mesh_ab_hud_steady_raw_cpu_reset_exact_percentiles(){

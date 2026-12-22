@@ -679,6 +679,8 @@ struct Gfx {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    #[cfg(feature = "experimental-mesh-sections-app")]
+    qa_gpu_identity: String,
     pipeline: wgpu::RenderPipeline,
     transparent_pipeline: wgpu::RenderPipeline,
     hud_pipeline: wgpu::RenderPipeline,
@@ -1540,6 +1542,8 @@ impl Gfx {
             device,
             queue,
             config,
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            qa_gpu_identity: mesh_ab::gpu_stamp(&info, max_layers, sprite_atlas.uv_debug_camada+1, total_layers+banner_layers),
             pipeline,
             transparent_pipeline,
             hud_pipeline,
