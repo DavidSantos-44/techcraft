@@ -479,6 +479,7 @@ fn mob_events(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::GlowSquid=>&["entity.glow_squid.ambient"],
         MobVoice::Sheep => &["entity.sheep.ambient"],
         MobVoice::Rabbit => &["entity.rabbit.ambient"],
+        MobVoice::Wolf => &["entity.wolf.ambient"],
         MobVoice::Zombie => &["entity.zombie.ambient"],
         MobVoice::Spider => &["entity.spider.ambient"],
         MobVoice::Enderman => &["entity.enderman.ambient"],
