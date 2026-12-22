@@ -282,7 +282,7 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra e folhas (4); mais o clique legado
     // random/click = 11 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 76);
+    assert_eq!(pack.events_total(), 78);
     assert_eq!(pack.events_covered(), 11);
     assert!(!pack.has_rain());
 
@@ -826,7 +826,7 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: cobertura tem que ser 76/76 (antes: clique UI
+    // 1.21.1: cobertura tem que ser 78/78 (antes: clique UI
     // caía no procedural por procurar random/click, e mob era
     // só porco/zumbi genéricos).
     let dir = TempDir::new("completo");
@@ -885,15 +885,17 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         "sons/sounds/liquid/swim1.ogg",
         "sons/sounds/ambient/underwater/enter1.ogg",
         "sons/sounds/ambient/underwater/exit1.ogg",
+        "sons/sounds/mob/squid/ambient1.ogg",
+        "sons/sounds/mob/glow_squid/ambient1.ogg",
     ] {
         dir.write(rel, FIXTURE_OGG);
     }
     let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
     assert_eq!(pack.events_covered(), pack.events_total());
-    assert_eq!(pack.events_total(), 76);
+    assert_eq!(pack.events_total(), 78);
     assert!(pack.has_rain());
     let report = pack.procedural_report().join("\n");
-    assert!(report.contains("todos os 76 eventos"), "{report}");
+    assert!(report.contains("todos os 78 eventos"), "{report}");
 }
 
 #[test]
@@ -984,4 +986,42 @@ fn musica_local_vorbis_fila_pasta_zip_e_mixer(){
     }
     mixer.stop_local_music();assert!(mixer.local_music_state().is_none());
     println!("MUSIC_LOCAL_PACK_MIXER_OK sources=2 frames={} queue={} block={} prior_loop=0",output.len(),QUEUE_BLOCKS,BLOCK_FRAMES);
+}
+
+/// Sinal próprio, 61,25s: ffmpeg -f lavfi -i
+/// 'aevalsrc=0.35*sin(2*PI*440*t)|0.2*sin(2*PI*660*t):s=8000:d=61.25'
+/// -c:a libvorbis -q:a -1. Não faz parte de pacotes do jogo.
+#[test]
+fn musica_original_nao_trunca_60s_e_preserva_estereo_real(){
+    use jogo_voxel::music_stream::{MusicStream,StreamState};
+    const STEREO:&[u8]=include_bytes!("fixtures/music_own_stereo_61s.ogg");
+    let mut oracle=lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(STEREO)).unwrap();
+    assert_eq!(oracle.ident_hdr.audio_sample_rate,8000);
+    assert_eq!(oracle.ident_hdr.audio_channels,2);
+    let mut music=MusicStream::start(||Ok(STEREO.to_vec()),8000).unwrap();
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(20);
+    let mut count=0usize;let mut different=0usize;
+    while let Some(packet)=oracle.read_dec_packet_itl().unwrap(){
+        for frame in packet.chunks_exact(2){
+            let actual=loop{
+                if let Some(f)=music.next_frame(){break f;}
+                assert_eq!(music.state(),&StreamState::Waiting);
+                assert!(std::time::Instant::now()<deadline);
+                std::thread::yield_now();
+            };
+            assert_eq!(actual[0].to_bits(),(frame[0]as f32/32768.).to_bits());
+            assert_eq!(actual[1].to_bits(),(frame[1]as f32/32768.).to_bits());
+            count+=1;different+=usize::from(frame[0]!=frame[1]);
+        }
+    }
+    loop{
+        assert!(music.next_frame().is_none());
+        if music.state()==&StreamState::Ended{break;}
+        assert_eq!(music.state(),&StreamState::Waiting);
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::yield_now();
+    }
+    assert!(count>480000);
+    assert!(different>count*9/10);
+    println!("MUSIC_LONG_STEREO_OK frames={count} distinct={different} rate=8000");
 }
