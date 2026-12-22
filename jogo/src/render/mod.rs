@@ -3297,9 +3297,9 @@ impl App {
     /// já aplicou o dano direto no jogador.
     /// Efeito comum das explosões de blocos do jogo. A fonte decide
     /// separadamente sobre dano/efeitos no jogador e nos mobs.
-    fn ground_blast(&mut self, center: Vec3, radius: i32) {
+    fn ground_blast(&mut self, center: Vec3, radius: i32, covered:bool) {
         if radius <= 0 { return; }
-        self.blast_item_frames(center,(radius*2) as f32,false);
+        self.blast_item_frames_with_cover(center,(radius*2) as f32,false,covered);
         let (changed, destroyed) = crate::structures::explode_destroyed(
             &mut self.world, center.block_pos(), radius,
         );
@@ -3331,7 +3331,7 @@ impl App {
                 self.audio.play(Sound::Hurt, 0.65);
             }
         }
-        self.ground_blast(center, radius);
+        self.ground_blast(center, radius,true);
     }
 
     fn wither_explosion(&mut self, center: Vec3, radius: i32, hurt_player: bool) {
@@ -3339,7 +3339,7 @@ impl App {
             return;
         }
         self.audio.play(Sound::Explosion, 0.8);
-        self.ground_blast(center, radius);
+        self.ground_blast(center, radius,false);
         let reach = radius as f32 + 4.0;
         if hurt_player && self.survival.mode == GameMode::Survival && !self.survival.is_dead() {
             let player_center = self.player.pos + Vec3::new(0.0, 0.9, 0.0);
@@ -3810,7 +3810,10 @@ impl App {
         true
     }
     fn blast_item_frames(&mut self,center:Vec3,reach:f32,creative_attacker:bool){
-        for f in self.world.explode_item_frames(center,reach){
+        self.blast_item_frames_with_cover(center,reach,creative_attacker,false);
+    }
+    fn blast_item_frames_with_cover(&mut self,center:Vec3,reach:f32,creative_attacker:bool,covered:bool){
+        for f in self.world.explode_item_frames(center,reach,covered){
             self.frame_break_drops(f,creative_attacker);
         }
     }
@@ -18632,7 +18635,7 @@ mod item_frame_damage_app_test{
         let mut reopened=save::game_from_bytes(&save::world_to_bytes(&app.world)).unwrap().world;
         assert_eq!(reopened.item_frames()[0].state,FrameState::Removed);
         assert!(!reopened.register_ship_frame(f));
-        let replacement=ItemFrame::placed(f.at,ItemFrame::offset(f.facing)).unwrap();
+        let replacement=ItemFrame::placed(f.at,IVec3::new(f.at.x-f.support().x,f.at.y-f.support().y,f.at.z-f.support().z)).unwrap();
         assert!(reopened.place_item_frame(replacement));
         assert!(!reopened.take_frame_elytra(f.at));
         assert_eq!(reopened.item_frames().iter().filter(|f|f.state==FrameState::Empty).count(),1);

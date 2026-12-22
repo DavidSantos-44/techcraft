@@ -329,12 +329,22 @@ impl World {
 
     /// Dano direto da explosão, independente da destruição das células.
     /// Cada snapshot é removido uma vez, inclusive o marcador do navio.
-    pub fn explode_item_frames(&mut self,center:Vec3,reach:f32)->Vec<crate::item_frame::ItemFrame>{
+    pub fn explode_item_frames(&mut self,center:Vec3,reach:f32,covered:bool)->Vec<crate::item_frame::ItemFrame>{
         if !reach.is_finite()||reach<=0. {return Vec::new();}
         let reached:Vec<_>=self.item_frames.iter().copied()
             .filter(|f|f.state!=crate::item_frame::FrameState::Removed
                 && (f.center()-center).length()<=reach && f.is_supported(self))
-            .collect();
+            .filter(|f|{
+                // O creeper do jogo usa três amostras de visibilidade.
+                // Mantém a mesma política, mas dentro da caixa fina
+                // da entidade; TNT/cristal/wither mantêm raio puro.
+                if !covered{return true;}
+                let (_,up)=f.plane();
+                [-0.25,0.,0.25].into_iter().any(|offset|{
+                    let p=f.center()+up*offset;let ray=p-center;
+                    crate::raycast::raycast_solid(self,center,ray,ray.length()).is_none()
+                })
+            }).collect();
         reached.into_iter().filter_map(|f|self.damage_item_frame(f,true)).collect()
     }
 

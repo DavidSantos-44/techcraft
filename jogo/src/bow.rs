@@ -298,6 +298,11 @@ mod frame_projectile_gate {
         let mut egg=Projectile::new(ProjectileKind::Egg,from,Vec3::new(0.,0.,-75.),0.);
         assert_eq!(crate::endgame::step_projectile(&mut egg,&world,Vec3::ZERO,false,0.05),
             crate::endgame::ProjectileEvent::HitItemFrame(frame));
-        println!("FRAME_PROJECTILE_SWEEP_OK first_frame=1 wall=1 mob=1 side=1 egg=1");
+        world.set_block_quiet(wall,STONE);
+        assert!(world.explode_item_frames(from,6.,true).is_empty());
+        assert_eq!(world.item_frames(),&[frame]);
+        assert_eq!(world.explode_item_frames(from,6.,false),vec![frame]);
+        assert!(world.item_frames().is_empty());
+        println!("FRAME_PROJECTILE_SWEEP_OK first_frame=1 wall=1 mob=1 side=1 egg=1 cover=1");
     }
 }
