@@ -499,7 +499,7 @@ mod dense_tests{
             // Buracos, vizinhos sem conectividade ainda meshada e
             // câmera fora do mundo devem permanecer conservadores.
             active.retain(|p|(p.x+p.z).rem_euclid(5)!=0);
-            conn.retain(|sp|sp.section%3!=0);
+            conn.retain(|sp,_|sp.section%3!=0);
             for &eye in cameras.iter().step_by(4){total+=assert_equal(eye,&conn,&active);views+=1;}
             let eye=Vec3::new(99999.,80.,-99999.);
             assert_eq!(assert_equal(eye,&conn,&active),active.len()*SECTIONS_PER_CHUNK);
@@ -540,7 +540,7 @@ mod dense_tests{
             let(mut ta,mut tb)=(Vec::new(),Vec::new());
             for repeat in 0..3{
                 for (i,&eye) in cameras.iter().enumerate(){
-                    let mut one=|dense:bool|{
+                    let one=|dense:bool|{
                         let t=Instant::now();
                         let x=if dense{visible_sections_impl::<true>(eye,&conn,&active)}else{visible_sections_impl::<false>(eye,&conn,&active)};
                         let ms=t.elapsed().as_secs_f64()*1000.;black_box(&x);(x,ms)
