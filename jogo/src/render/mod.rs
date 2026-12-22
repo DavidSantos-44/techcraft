@@ -2348,6 +2348,11 @@ struct App {
     craft_grid: CraftingGrid,
     recipe_book: crate::crafting::book::BookSession,
     recipe_discovery: crate::vanilla_data::recipe_discovery::DiscoverySession,
+    advancement_scope:Option<std::path::PathBuf>,
+    advancement_session:Option<crate::advancement_qa::Session>,
+    advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
+    #[cfg(test)]
+    advancement_fixture:Option<crate::advancement::Catalog>,
     recipe_notice: Option<Instant>,
     cursor_stack: Option<ItemStack>,
     mouse_ndc: (f32, f32),
@@ -2634,6 +2639,11 @@ impl App {
             craft_grid: CraftingGrid::new(2, 2),
             recipe_book: Default::default(),
             recipe_discovery: Default::default(),
+            advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
+            advancement_session:None,
+            advancement_toasts:Default::default(),
+            #[cfg(test)]
+            advancement_fixture:None,
             recipe_notice: None,
             cursor_stack: None,
             mouse_ndc: (0.0, 0.0),
@@ -4584,11 +4594,13 @@ impl App {
             return;
         }
         self.drink = None;
+        let made=self.advancement_session.is_some().then(||self.survival.inventory.slots[slot]).flatten();
         if item == crate::item::ITEM_MILK_BUCKET {
             if crate::milk::finish_drinking(&mut self.survival, &self.items)
                 == crate::milk::BucketUse::Applied
             {
                 self.audio.play(Sound::Eat, 0.8);
+                if let Some(stack)=made.as_ref(){self.observe_qa_advancement(crate::advancement::Event::Consumed(stack));}
             }
             return;
         }
@@ -4602,7 +4614,9 @@ impl App {
                 else if let Some(left)=self.survival.inventory.add(empty,&self.items){self.drop_stack(left,0.);}
             }
             self.survival.effects.remove(crate::alchemy::EffectKind::Poison);
-            self.audio.play(Sound::Eat,0.8);return;
+            self.audio.play(Sound::Eat,0.8);
+            if let Some(stack)=made.as_ref(){self.observe_qa_advancement(crate::advancement::Event::Consumed(stack));}
+            return;
         }
         let Some(spec) = potion_spec(item) else { return };
         apply_potion_to_player(&mut self.survival, spec, 1.0);
@@ -4616,6 +4630,7 @@ impl App {
                 self.drop_stack(leftover, 0.0);
             }
         }
+        if let Some(stack)=made.as_ref(){self.observe_qa_advancement(crate::advancement::Event::Consumed(stack));}
         match spec.kind {
             PotionKind::Water => println!("Bebeu agua."),
             PotionKind::Awkward => println!("Pocao estranha: sem efeito (e base para alquimia)."),
@@ -5950,9 +5965,13 @@ impl App {
         let held = (self.mouse_right || self.keys.contains(&KeyCode::KeyR))
             && self.grabbed && !self.ui_open && self.drink.is_none();
         let before = self.eating.progress();
+        let original=self.advancement_session.is_some().then(||self.held_stack()).flatten();
         let completion = self.eating.advance(dt, held, &mut self.survival, &self.items);
         if let Some(completion) = completion {
             self.audio.play(Sound::Eat, 0.8);
+            if let Some(stack)=original.as_ref().filter(|s|s.item==completion.item){
+                self.observe_qa_advancement(crate::advancement::Event::Consumed(stack));
+            }
             if completion.item == ITEM_CHORUS_FRUIT {
                 self.chorus_counter += 1;
                 let seed = self.base_seed ^ self.chorus_counter.wrapping_mul(0xC040_5001);
@@ -6005,6 +6024,7 @@ impl App {
             SleepResult::Slept => {
                 self.sync_villager_restock_day();
                 self.survival.phantom_rest.slept();
+                self.observe_qa_advancement(crate::advancement::Event::Slept);
                 // Dormir limpa o tempo, como no clássico.
                 if self.weather.kind.is_precipitating() {
                     self.weather = Weather::from_save(
@@ -7341,11 +7361,37 @@ impl App {
         Some(crate::hud::recipe_book::recipe_book_layout(w,base,self.recipe_book.open))
     }
 
-    fn observe_recipe_discovery(&mut self) {
-        if !self.survival.mode.is_creative() && self.recipe_discovery.observe(&self.survival.inventory) {
-            self.recipe_book.invalidate();
-            self.recipe_notice=Some(Instant::now());
+    fn observe_qa_advancement(&mut self,event:crate::advancement::Event<'_>){
+        let Some(session)=&mut self.advancement_session else{return;};
+        let live=crate::vanilla_data::global().map(|data|&data.advancements);
+        #[cfg(test)]
+        let live=self.advancement_fixture.as_ref().or(live);
+        let Some(catalog)=live else{return;};
+        for a in session.progress.observe_xp(catalog,event,&mut self.survival.experience){
+            crate::diag::info(&format!("QA avanço completo: {}",a.id));
+            if let (Some(data),Some(pack))=(crate::vanilla_data::global(),crate::texpack::global()){
+                if let Some(toast)=crate::hud::recipe_book::AdvancementToast::from_local(a,data,&self.items,pack){
+                    self.advancement_toasts.push(toast,Instant::now());
+                }
+            }
         }
+    }
+    fn observe_qa_inventory_advancements(&mut self,dt:f32,flush:bool){
+        let Some(session)=&mut self.advancement_session else{return;};
+        let Some((inventory,mut changed))=session.inventory_changes(&self.survival,&self.items,dt,flush)else{return;};
+        while changed!=0{
+            let i=changed.trailing_zeros()as usize;changed&=changed-1;
+            self.observe_qa_advancement(crate::advancement::Event::InventoryChanged{changed:inventory.slots[i].as_ref(),inventory:&inventory});
+        }
+    }
+    fn observe_recipe_discovery(&mut self) {
+        if self.survival.mode.is_creative(){return;}
+        let mut grants=Vec::new();
+        let granted=if self.advancement_session.is_some(){
+            self.recipe_discovery.observe_with_grants(&self.survival.inventory,|id|grants.push(id.to_owned()))
+        }else{self.recipe_discovery.observe(&self.survival.inventory)};
+        if granted{self.recipe_book.invalidate();self.recipe_notice=Some(Instant::now());}
+        for id in &grants{self.observe_qa_advancement(crate::advancement::Event::RecipeUnlocked(id));}
     }
 
     fn refresh_recipe_book(&mut self) {
@@ -8071,6 +8117,7 @@ impl App {
         self.queue_affected_many(&changed);
         self.breaking.reset();
         self.close_ui();
+        self.observe_qa_advancement(crate::advancement::Event::ChangedDimension{from,to:target});
     }
 
     /// Viagem pelo portal de obsidiana: destino na escala 8:1, acha o
@@ -8567,6 +8614,7 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Prazo de observador inválido; o arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        self.observe_qa_inventory_advancements(0.,true);
         self.observe_recipe_discovery();
         let archive_falling=|world:&mut World,state:&crate::falling_blocks::FallingRuntime| {
             state.saved_records(world).is_some_and(|rows|world.set_falling_records(&rows))
@@ -8759,6 +8807,11 @@ impl App {
                 &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
                 .and_then(|base| timing.persist(&save_path, base, self.phantom_qa.as_deref(), self.day.time_of_day))
                 .map_err(|e| e.to_string())
+        } else if let Some(session)=&self.advancement_session {
+            save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
+                .and_then(|base|session.persist(&save_path,base))
+                .map_err(|e| e.to_string())
         } else {
             save::save_game_with_discoveries(self.base_seed,&self.world,&player,&extras,
                 &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived(),&save_path)
@@ -8852,6 +8905,7 @@ impl App {
         let mut timing_session = None;
         let mut natural_encounter = None;
         let mut natural_day_fraction = None;
+        let mut advancement_session=None;
         let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
             && crate::phantom_arena::is_clock_save(path,p))
         {
@@ -8879,6 +8933,11 @@ impl App {
         } else if root.is_some_and(|root|save::end_city_profile::is_qa_city_save(path,root)) {
             save::end_city_profile::CityProfile::open(path.parent().expect("diretório QA validado"))
                 .map(|(profile,game)|(Some(profile),None,game)).map_err(|e|e.to_string())
+        } else if let Some(scope)=self.advancement_scope.as_ref().filter(|root|crate::advancement_qa::is_qa_save(root,path)){
+            crate::advancement_qa::Session::open(scope,path).map(|(session,game)|{
+                advancement_session=Some(session);
+                (None,None,game)
+            }).map_err(|e|e.to_string())
         } else {
             match save::load_game(path) {
                 Ok(game) => Ok((None,None,game)),
@@ -8936,6 +8995,8 @@ impl App {
                 self.compass_time = 0.0;
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
+                self.advancement_session=advancement_session;
+                self.advancement_toasts.clear();
                 self.shulker_box_open=None;
                 self.hopper_qa_open=None;
                 self.world = loaded.world;
@@ -9187,6 +9248,9 @@ impl App {
                 self.frame_support_timer=0.;
                 self.prune_item_frame_support();
             }
+        }
+        if self.advancement_session.is_some() && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
+            self.observe_qa_advancement(crate::advancement::Event::Tick);
         }
         if self.track_phantom_rest && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
             self.survival.phantom_rest.advance(dt);
@@ -10222,6 +10286,7 @@ impl App {
             &self.items,
             dt,
         );
+        self.observe_qa_inventory_advancements(dt,false);
         // Orbes de XP coletados somam pontos (e nível).
         let xp_gained = update_xp_orbs(&mut self.orbs, &self.world, self.player.pos, dt);
         if xp_gained > 0 {
@@ -13890,6 +13955,10 @@ impl ApplicationHandler for App {
                             crate::hud::recipe_book::push_recipe_notice(&mut hud,aspect,elapsed,
                                 crate::texpack::global());
                         }
+                    }
+                    if self.screen==ShellScreen::Playing&&!self.advancement_toasts.is_empty(){
+                        let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
+                        self.advancement_toasts.draw(&mut hud,w,h,Instant::now(),crate::texpack::global());
                     }
                     let t_scene_middle = Instant::now();
                     let hud_ms = t_scene_middle.duration_since(t_hud).as_secs_f32() * 1000.0;
@@ -20390,6 +20459,71 @@ mod villager_restock_app_tests{
 
 #[cfg(test)]
 #[test]
+fn advancement_qa_app_dimensao_xp_uma_vez_e_mundo_comum_intacto(){
+    use crate::{advancement::{Advancement,Catalog,QA_ADVANCEMENT_VERSION,split_qa_save},
+        vanilla_data::TagBake,advancement_qa,save::PlayerSave};
+    let root=std::env::temp_dir().join(format!("tc-advance-app-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&root).unwrap();
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA avanços",693,GameMode::Survival.name()).unwrap();
+    let control=crate::shell::create_world_entry(&root.join("mundos"),"Controle",694,GameMode::Survival.name()).unwrap();
+    let player=PlayerSave::new(Vec3::new(4.5,162.,4.5),0.,0.,Vec3::new(4.5,162.,4.5),SurvivalState::new());
+    let mut w=World::new(693);w.set_block_quiet(IVec3::new(4,161,4),STONE);
+    save::save_game(&w,&player,&Default::default(),&entry.save_path).unwrap();
+    save::save_game(&World::new(694),&player,&Default::default(),&control.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let control_bytes=std::fs::read(&control.save_path).unwrap();
+    let make_catalog=||{
+        let tags=TagBake::default();
+        let tick=Advancement::from_local("story/qa_tick",br#"{"criteria":{"tick":{"trigger":"minecraft:tick"}},"rewards":{"experience":7}}"#,&tags,|_|None).unwrap();
+        let dimension=Advancement::from_local("nether/qa_enter",br#"{"criteria":{"enter":{"trigger":"minecraft:changed_dimension","conditions":{"from":"minecraft:overworld","to":"minecraft:the_nether"}}},"rewards":{"experience":3}}"#,&tags,|_|None).unwrap();
+        let unsupported=Advancement::from_local("story/qa_unsupported",br#"{"criteria":{"tick":{"trigger":"minecraft:tick"}},"rewards":{"loot":["minecraft:chests/qa"]}}"#,&tags,|_|None).unwrap();
+        Catalog::new(vec![tick,dimension,unsupported]).unwrap()
+    };
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.advancement_scope=Some(root.clone());app.advancement_fixture=Some(make_catalog());
+    app.current_world=Some(entry.clone());
+    app.load_save_from(&entry.save_path).unwrap();
+    app.screen=ShellScreen::Playing;app.grabbed=true;
+    app.update(0.05);
+    assert_eq!(app.survival.experience.total,7);
+    app.update(0.05);assert_eq!(app.survival.experience.total,7);
+    // Usa a rotina real de viagem e a troca de dimensão, não concede
+    // um critério manualmente.
+    app.travel_through_portal();
+    assert_eq!(app.world.dimension,Dimension::Infernal);
+    assert_eq!(app.survival.experience.total,10);
+    assert!(app.save_game());
+    let bytes=std::fs::read(&entry.save_path).unwrap();
+    assert_eq!(save::save_version_of(&bytes),Some(QA_ADVANCEMENT_VERSION));
+    assert!(save::game_from_bytes(&bytes).is_err());
+    let(inner,progress)=split_qa_save(&bytes).unwrap();
+    assert_eq!(progress.obtained.len(),2);
+    assert_eq!(save::game_from_bytes(&inner).unwrap().player.unwrap().survival.experience.total,10);
+    let mut reopened=App::build(AudioEngine::silent_for_test);
+    reopened.advancement_scope=Some(root.clone());reopened.advancement_fixture=Some(make_catalog());
+    reopened.current_world=Some(entry.clone());reopened.load_save_from(&entry.save_path).unwrap();
+    assert_eq!(reopened.world.dimension,Dimension::Infernal);
+    reopened.screen=ShellScreen::Playing;reopened.grabbed=true;reopened.update(0.05);
+    assert_eq!(reopened.survival.experience.total,10);
+    reopened.travel_through_portal();reopened.travel_through_portal();
+    assert_eq!(reopened.survival.experience.total,10);
+    assert!(reopened.save_game());
+    let (_,after)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();
+    assert_eq!(after,progress);
+    // Um save comum, mesmo no diretório de QA, sem sua própria
+    // assinatura não herda progresso, XP ou envelope.
+    reopened.current_world=Some(control.clone());reopened.load_save_from(&control.save_path).unwrap();
+    assert!(reopened.advancement_session.is_none());
+    reopened.screen=ShellScreen::Playing;reopened.grabbed=true;reopened.update(0.05);
+    assert_eq!(reopened.survival.experience.total,0);
+    assert_eq!(std::fs::read(&control.save_path).unwrap(),control_bytes);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ADVANCEMENT_APP_QA_OK events=2 xp=10 travel=3 reopens=2 duplicate=0 unsupported=1 normal_unchanged=1");
+}
+
+#[cfg(test)]
+#[test]
 fn painting_app_placement_rotation_wall_hit_arrow_and_save(){
     use crate::{painting::Variant,item::ITEM_PAINTING};
     let mut app=App::build(AudioEngine::silent_for_test);
@@ -20441,4 +20575,155 @@ fn painting_app_placement_rotation_wall_hit_arrow_and_save(){
     assert_eq!(reopened.world.drop_records().iter().filter(|d|d.stack.item==ITEM_PAINTING).count(),1);
     std::fs::remove_dir_all(path).unwrap();
     println!("PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_qa_inventory_pickup_e_receita_nova_sem_duplicar(){
+    use crate::{advancement::split_qa_save,advancement_qa,
+        item::{ITEM_DIAMOND,ITEM_LOG},save::PlayerSave};
+    let root=std::env::temp_dir().join(format!("tc-advance-inventory-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&root).unwrap();
+    let reference=root.join("fixture");
+    let recipe=reference.join("data/minecraft/recipe/qa_stick.json");
+    let discover=reference.join("data/minecraft/advancement/recipes/qa_stick.json");
+    let inv=reference.join("data/minecraft/advancement/story/qa_diamond.json");
+    let unlocked=reference.join("data/minecraft/advancement/story/qa_unlocked.json");
+    let multi=reference.join("data/minecraft/advancement/story/qa_multi.json");
+    let empty=reference.join("data/minecraft/advancement/story/qa_empty.json");
+    for p in [&recipe,&discover,&inv,&unlocked,&multi,&empty]{std::fs::create_dir_all(p.parent().unwrap()).unwrap();}
+    std::fs::write(recipe,br#"{"type":"minecraft:crafting_shaped","pattern":["A","A"],"key":{"A":"minecraft:oak_planks"},"result":{"id":"minecraft:stick","count":4}}"#).unwrap();
+    std::fs::write(discover,br#"{"criteria":{"log":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:oak_log"}]}}},"requirements":[["log"]],"rewards":{"recipes":["minecraft:qa_stick"]}}"#).unwrap();
+    std::fs::write(inv,br#"{"criteria":{"found":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:diamond","count":{"min":2}}]}}},"rewards":{"experience":4}}"#).unwrap();
+    std::fs::write(unlocked,br#"{"criteria":{"learned":{"trigger":"minecraft:recipe_unlocked","conditions":{"recipe":"minecraft:qa_stick"}}},"rewards":{"experience":2}}"#).unwrap();
+    std::fs::write(multi,br#"{"criteria":{"both":{"trigger":"minecraft:inventory_changed","conditions":{"slots":{"occupied":2,"empty":39},"items":[{"items":"minecraft:diamond"},{"items":"minecraft:oak_log"}]}}}}"#).unwrap();
+    std::fs::write(empty,br#"{"criteria":{"clear":{"trigger":"minecraft:inventory_changed","conditions":{"slots":{"occupied":0,"empty":41}}}}}"#).unwrap();
+    let data=crate::vanilla_data::load_from_path(&reference).unwrap();
+    assert_eq!(data.advancements.entries.len(),4);
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA avanços inventário",694,GameMode::Survival.name()).unwrap();
+    let pos=Vec3::new(4.5,162.,4.5);
+    let mut w=World::new(694);w.set_block_quiet(IVec3::new(4,161,4),STONE);
+    save::save_game(&w,&PlayerSave::new(pos,0.,0.,pos,SurvivalState::new()),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());
+    app.load_save_from(&entry.save_path).unwrap();
+    app.advancement_fixture=Some(data.advancements); // moved only after recipe bake
+    // Catalog and recipe rules are from the same local fixture; reload
+    // because only advancement ownership was moved into the test App.
+    let recipes=crate::vanilla_data::load_from_path(&reference).unwrap();
+    app.recipes=recipes.recipes.clone();
+    app.recipe_discovery=crate::vanilla_data::recipe_discovery::DiscoverySession::new(Some(&recipes),&app.recipes,Default::default());
+    app.screen=ShellScreen::Playing;app.grabbed=true;
+    for (item,count) in [(ITEM_DIAMOND,2),(ITEM_LOG,1)]{
+        let mut drop=crate::drops::DroppedItem::new(ItemStack::new(&app.items,item,count),pos,Vec3::ZERO);
+        drop.pickup_delay=0.;
+        app.drops.push(drop);
+    }
+    for _ in 0..4{app.update(0.05);}
+    assert_eq!(app.survival.inventory.count_item(ITEM_DIAMOND),2);
+    assert_eq!(app.survival.inventory.count_item(ITEM_LOG),1);
+    assert_eq!(app.survival.experience.total,6);
+    assert!(app.recipe_discovery.archived().known.contains("minecraft:qa_stick"));
+    assert!(app.save_game());
+    let (inner,progress)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();
+    assert_eq!(progress.obtained.len(),3);
+    assert!(progress.obtained.contains_key("minecraft:story/qa_multi"));
+    assert!(save::game_from_bytes(&inner).unwrap().recipe_discovery.known.contains("minecraft:qa_stick"));
+    let mut reopened=App::build(AudioEngine::silent_for_test);
+    reopened.advancement_scope=Some(root.clone());reopened.current_world=Some(entry.clone());
+    reopened.load_save_from(&entry.save_path).unwrap();
+    reopened.advancement_fixture=app.advancement_fixture.take();
+    reopened.screen=ShellScreen::Playing;reopened.grabbed=true;
+    for _ in 0..4{reopened.update(0.05);}
+    assert_eq!(reopened.survival.experience.total,6);
+    assert!(reopened.save_game());
+    assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    // Retirar as duas pilhas passa por uma mudança de slot vazio, não
+    // pode exigir a presença de uma pilha "fantasma" para disparar.
+    for item in [ITEM_DIAMOND,ITEM_LOG]{
+        let slot=reopened.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter()
+            .position(|s|s.is_some_and(|s|s.item==item)).unwrap();
+        reopened.survival.inventory.set_selected(slot);
+        reopened.drop_selected(true);
+    }
+    assert_eq!(reopened.drops.len(),2);
+    assert!(reopened.save_game()); // flush antes de serializar
+    let (_,cleared)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();
+    assert_eq!(cleared.obtained.len(),4);
+    assert!(cleared.obtained.contains_key("minecraft:story/qa_empty"));
+    assert_eq!(reopened.survival.experience.total,6);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ADVANCEMENT_INVENTORY_APP_QA_OK pickups=2 recipe=1 xp=6 reopens=2 duplicate=0");
+    println!("ADVANCEMENT_INVENTORY_SLOTS_APP_OK multi=1 clear=1 persisted=4 no_extra_xp=1");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_qa_consumption_sleep_real_finish_only(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,
+        vanilla_data::TagBake,save::PlayerSave,item::{ITEM_APPLE,ITEM_MILK_BUCKET,ITEM_HONEY_BOTTLE,ITEM_WATER_BOTTLE,ITEM_BUCKET,ITEM_GLASS_BOTTLE}};
+    let root=std::env::temp_dir().join(format!("tc-advance-use-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&root).unwrap();
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA avanços uso",695,GameMode::Survival.name()).unwrap();
+    let pos=Vec3::new(7.5,161.,8.5);let mut world=World::new(695);
+    for x in 5..=10 {for z in 6..=11{world.set_block_quiet(IVec3::new(x,160,z),STONE);}}
+    let bed=IVec3::new(8,161,8);assert!(place_bed(&mut world,bed,0));
+    let mut state=SurvivalState::new();state.hunger=10.;
+    let reg=ItemRegistry::new();
+    for (i,(item,count)) in [(ITEM_APPLE,2),(ITEM_MILK_BUCKET,1),(ITEM_HONEY_BOTTLE,1),(ITEM_WATER_BOTTLE,1)].into_iter().enumerate(){
+        state.inventory.slots[i]=Some(ItemStack::new(&reg,item,count));
+    }
+    save::save_game(&world,&PlayerSave::new(pos,0.,0.,pos,state),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let tags=TagBake::default();let resolve=|name:&str|match name{
+        "minecraft:apple"=>Some(ITEM_APPLE),"minecraft:milk_bucket"=>Some(ITEM_MILK_BUCKET),
+        "minecraft:honey_bottle"=>Some(ITEM_HONEY_BOTTLE),"minecraft:potion"=>Some(ITEM_WATER_BOTTLE),_=>None};
+    let mut entries=Vec::new();
+    for (i,name) in ["apple","milk_bucket","honey_bottle","potion"].into_iter().enumerate(){
+        let data=r#"{"criteria":{"done":{"trigger":"minecraft:consume_item","conditions":{"item":{"items":"minecraft:FOOD"}}}},"rewards":{"experience":XP}}"#
+            .replace("FOOD",name).replace("XP",&(i+1).to_string());
+        entries.push(Advancement::from_local(&format!("story/{name}"),data.as_bytes(),&tags,resolve).unwrap());
+    }
+    entries.push(Advancement::from_local("story/any",br#"{"criteria":{"done":{"trigger":"minecraft:consume_item"}}}"#,&tags,resolve).unwrap());
+    entries.push(Advancement::from_local("story/bed",br#"{"criteria":{"done":{"trigger":"minecraft:slept_in_bed"}},"rewards":{"experience":5}}"#,&tags,resolve).unwrap());
+    entries.push(Advancement::from_local("story/unsupported",br#"{"criteria":{"done":{"trigger":"minecraft:consume_item","conditions":{"item":{"items":"minecraft:apple","components":{"minecraft:custom_name":"x"}}}}}}"#,&tags,resolve).unwrap());
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());
+    app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(Catalog::new(entries).unwrap());
+    app.screen=ShellScreen::Playing;app.grabbed=true;
+    // Olha para o céu para não ativar a cama/ferramenta em vez de comer.
+    app.player.pitch=1.2;app.mouse_right=true;app.use_right(true);
+    assert!(app.eating.is_active());
+    for _ in 0..12{app.tick_eating(0.05);}
+    app.mouse_right=false;app.tick_eating(0.05);
+    assert_eq!(app.survival.experience.total,0);assert_eq!(app.held_stack().unwrap().count,2);
+    app.mouse_right=true;app.use_right(true);
+    for _ in 0..crate::eating::EAT_TICKS{app.tick_eating(0.05);}
+    app.mouse_right=false;app.tick_eating(0.05);
+    assert_eq!(app.survival.experience.total,1);assert_eq!(app.held_stack().unwrap().count,1);
+    for (slot,xp,returned) in [(1,3,ITEM_BUCKET),(2,6,ITEM_GLASS_BOTTLE),(3,10,ITEM_GLASS_BOTTLE)]{
+        app.survival.inventory.set_selected(slot);
+        app.mouse_right=true;app.use_right(true);assert!(app.drink.is_some());
+        for _ in 0..12{app.drink_tick(0.05);}
+        app.mouse_right=false;app.drink_tick(0.05);assert!(app.drink.is_none());
+        assert_ne!(app.held_stack().unwrap().item,returned);
+        app.mouse_right=true;app.use_right(true);
+        for _ in 0..44{app.drink_tick(0.05);}
+        app.mouse_right=false;app.drink_tick(0.05);
+        assert_eq!(app.survival.experience.total,xp);assert_eq!(app.held_stack().unwrap().item,returned);
+    }
+    app.day.time_of_day=0.25;app.try_sleep_in_bed(bed);assert_eq!(app.survival.experience.total,10);
+    app.day.time_of_day=0.75;app.mobs.push(crate::mobs::Mob::new(crate::mobs::MobKind::Zombie,app.player.pos,8));
+    app.try_sleep_in_bed(bed);assert_eq!(app.survival.experience.total,10);app.mobs.clear();
+    app.try_sleep_in_bed(bed);assert_eq!(app.survival.experience.total,15);
+    assert!(app.save_game());
+    let (_,progress)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();
+    assert_eq!(progress.obtained.len(),6);assert!(!progress.obtained.contains_key("minecraft:story/unsupported"));
+    let mut reopen=App::build(AudioEngine::silent_for_test);reopen.advancement_scope=Some(root.clone());reopen.current_world=Some(entry.clone());
+    reopen.load_save_from(&entry.save_path).unwrap();reopen.advancement_fixture=app.advancement_fixture.take();
+    reopen.day.time_of_day=0.75;reopen.try_sleep_in_bed(bed);assert_eq!(reopen.survival.experience.total,15);
+    assert!(reopen.save_game());assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ADVANCEMENT_CONSUME_SLEEP_APP_OK food=1 drinks=3 canceled=4 sleep=1 refused_sleep=2 xp=15 reopens=2 duplicate=0");
 }

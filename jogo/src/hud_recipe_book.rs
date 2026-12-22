@@ -205,3 +205,93 @@ pub fn push_recipe_notice(v:&mut Vec<HudVertex>,aspect:f32,elapsed:f32,pack:Opti
     super::push_text_fitted(v,"Nova receita!",x,top-0.018,0.008,limit,aspect,[1.,0.89,0.43,1.]);
     super::push_text_fitted(v,"Veja o livro de receitas",x,top-0.059,0.006,limit,aspect,[0.98,0.98,0.98,1.]);
 }
+
+/// Toast de avanços, etapa QA. Yarn Java 1.21.1 define 5 posições,
+/// altura 32, duração 5000 ms e transição 600 ms. Texto/arte traduzidos
+/// em runtime; a curva de animação e layout visual ainda pedem tela.
+const ADV_TOAST_SECONDS:f32=5.0;
+const ADV_SLIDE_SECONDS:f32=0.6;
+const ADV_SLOTS:usize=5;
+const ADV_PENDING:usize=32;
+pub(crate) struct AdvancementToast{
+    label:String,
+    title:String,
+    icon:Option<crate::texpack::HudSpriteMesh>,
+    challenge:bool,
+}
+impl AdvancementToast{
+    pub(crate) fn from_local(a:&crate::advancement::Advancement,data:&crate::vanilla_data::VanillaData,
+        items:&crate::item::ItemRegistry,pack:&TexturePack)->Option<Self>{
+        use crate::advancement::Frame;
+        if !a.toast||pack.hud().advancement_toast.is_none(){return None;}
+        let label_key=match a.frame{Frame::Task=>"advancements.toast.task",Frame::Goal=>"advancements.toast.goal",Frame::Challenge=>"advancements.toast.challenge"};
+        let label=data.display_name(label_key)?.to_string();
+        let title=data.display_name(a.title_key.as_deref()?)?.to_string();
+        let icon=a.icon.and_then(|id|items.get(id)).and_then(|d|pack.item_icon(d.name))
+            .map(|image|crate::texpack::HudSpriteMesh::bake(&image.scaled_nearest(16,16)));
+        Some(Self{label,title,icon,challenge:a.frame==Frame::Challenge})
+    }
+}
+struct VisibleToast{toast:AdvancementToast,started:std::time::Instant}
+#[derive(Default)]
+pub(crate) struct AdvancementToasts{
+    slots:[Option<VisibleToast>;ADV_SLOTS],
+    pending:std::collections::VecDeque<AdvancementToast>,
+}
+impl AdvancementToasts{
+    pub(crate) fn clear(&mut self){*self=Self::default();}
+    pub(crate) fn is_empty(&self)->bool{self.pending.is_empty()&&self.slots.iter().all(Option::is_none)}
+    fn advance(&mut self,now:std::time::Instant){
+        for slot in &mut self.slots{
+            if slot.as_ref().is_some_and(|s|now.saturating_duration_since(s.started).as_secs_f32()>=ADV_TOAST_SECONDS+2.*ADV_SLIDE_SECONDS){*slot=None;}
+            if slot.is_none(){*slot=self.pending.pop_front().map(|toast|VisibleToast{toast,started:now});}
+        }
+    }
+    pub(crate) fn push(&mut self,toast:AdvancementToast,now:std::time::Instant){
+        self.advance(now);
+        if let Some(slot)=self.slots.iter_mut().find(|s|s.is_none()){*slot=Some(VisibleToast{toast,started:now});}
+        else if self.pending.len()<ADV_PENDING{self.pending.push_back(toast);}
+    }
+    pub(crate) fn draw(&mut self,v:&mut Vec<HudVertex>,width:u32,height:u32,now:std::time::Instant,pack:Option<&TexturePack>){
+        if self.is_empty(){return;}
+        self.advance(now);
+        let Some(background)=pack.and_then(|p|p.hud().advancement_toast.as_ref())else{return;};
+        self.draw_with_background(v,width,height,now,background);
+    }
+    fn draw_with_background(&self,v:&mut Vec<HudVertex>,width:u32,height:u32,now:std::time::Instant,background:&crate::texpack::HudSpriteMesh){
+        let width=width.max(1);let height=height.max(1);
+        let scale=(width/320).min(height/240).max(1)as f32;
+        let dx=2.*scale/width as f32;let dy=2.*scale/height as f32;let aspect=width as f32/height as f32;
+        for(i,s)in self.slots.iter().enumerate(){
+            let Some(s)=s else{continue;};
+            let elapsed=now.saturating_duration_since(s.started).as_secs_f32();
+            let phase=(elapsed.min(ADV_TOAST_SECONDS+2.*ADV_SLIDE_SECONDS-elapsed)/ADV_SLIDE_SECONDS).clamp(0.,1.);
+            let slide=phase*phase*(3.-2.*phase);
+            let right=1.+160.*dx*(1.-slide);let left=right-160.*dx;
+            let top=1.-i as f32*32.*dy;let bottom=top-32.*dy;
+            push_baked_hud_sprite(v,(left,bottom,right,top),background);
+            if let Some(icon)=&s.toast.icon{push_baked_hud_sprite(v,(left+8.*dx,top-24.*dy,left+24.*dx,top-8.*dy),icon);}
+            let color=if s.toast.challenge{[0.95,0.65,0.98,1.]}else{[1.,1.,0.,1.]};
+            super::push_text_fitted(v,&s.toast.label,left+30.*dx,top-7.*dy,1.4*dy,124.*dx,aspect,color);
+            super::push_text_fitted(v,&s.toast.title,left+30.*dx,top-18.*dy,1.4*dy,124.*dx,aspect,[1.,1.,1.,1.]);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_toast_queue_5_slots_5000ms_local_geometry(){
+    use std::time::{Instant,Duration};
+    use crate::texpack::{HudSpriteMesh,SpriteRect};
+    let now=Instant::now();let mut toasts=AdvancementToasts::default();
+    let sprite=HudSpriteMesh{width:160,height:32,rects:vec![SpriteRect{xyxy:[0,0,160,32],color:[32,42,53,255]}]};
+    for i in 0..6{toasts.push(AdvancementToast{label:"Avanço de teste".into(),title:format!("Objetivo {i}"),icon:None,challenge:i==5},now);}
+    assert_eq!(toasts.slots.iter().flatten().count(),5);assert_eq!(toasts.pending.len(),1);
+    let mut v=Vec::new();toasts.draw_with_background(&mut v,1280,720,now+Duration::from_millis(700),&sprite);
+    assert!(!v.is_empty());
+    assert!(v.iter().all(|q|q.position[0].is_finite()&&q.position[1].is_finite()));
+    toasts.advance(now+Duration::from_millis(6201));
+    assert_eq!(toasts.slots.iter().flatten().count(),1);assert!(toasts.pending.is_empty());
+    toasts.clear();assert!(toasts.is_empty());
+    println!("ADVANCEMENT_TOAST_QA_OK slots=5 duration_ms=5000 transition_ms=600 queued=1 cleared=1");
+}

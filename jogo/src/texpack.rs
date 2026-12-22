@@ -2248,6 +2248,7 @@ pub struct HudSprites {
     pub recipe_book_tabs: [Option<HudSpriteMesh>;2],
     pub recipe_book_filters: [Option<HudSpriteMesh>;2],
     pub recipe_toast: Option<HudSpriteMesh>,
+    pub advancement_toast: Option<HudSpriteMesh>,
     pub furnace_panels: [Option<FurnaceArt>;2],
     pub brewing_panel: Option<HudSpriteMesh>,
     pub brewing_progress: [Option<HudSpriteMesh>; 3],
@@ -2639,6 +2640,8 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             sprite(&format!("gui/sprites/recipe_book/{name}"),warnings)
                 .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(24,18)))),
         recipe_toast: sprite("gui/sprites/toast/recipe",warnings)
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(160,32))),
+        advancement_toast: sprite("gui/sprites/toast/advancement",warnings)
             .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(160,32))),
         furnace_panels: ["furnace","smoker"].map(|kind|furnace_art(source,kind)),
         brewing_panel: sprite("gui/container/brewing_stand",warnings)

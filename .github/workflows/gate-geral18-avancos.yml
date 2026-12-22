@@ -1,0 +1,52 @@
+name: "TechCraft: avanços e coexistência Geral17"
+on:
+  push:
+    branches: [dot/qa-geral18-avancos]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  cumulative:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Todos os rodapés e eventos de avanços no App integrado
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $out = cargo test --locked --features $features --lib --test dot_integracao_estado_puffer_moldura --test pacote_texturas --test dot_altura_superficie -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw 'Regressão cumulativa'}
+          foreach($marker in @(
+            'GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1',
+            'GENERAL_ADVANCEMENT_FOURTEEN_FOOTERS_OK progress=69 painting=63 inner_exact=1 reopens=2 ordinary_refusal=1',
+            'GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1',
+            'ADVANCEMENT_APP_QA_OK events=2 xp=10 travel=3 reopens=2 duplicate=0 unsupported=1 normal_unchanged=1',
+            'ADVANCEMENT_INVENTORY_SLOTS_APP_OK multi=1 clear=1 persisted=4 no_extra_xp=1',
+            'ADVANCEMENT_INVENTORY_RULES_OK slots=41 full=1 multi=3 shared_stack=1 single_changed=1 removal=1 refused=1',
+            'ADVANCEMENT_CONSUME_SLEEP_APP_OK food=1 drinks=3 canceled=4 sleep=1 refused_sleep=2 xp=15 reopens=2 duplicate=0',
+            'ADVANCEMENT_ENVELOPE_TYPE_GUARD_OK unknown=1 nested=1',
+            'ADVANCEMENT_TOAST_LOCAL_ART_OK width=160 height=32 local=1',
+            'ADVANCEMENT_TOAST_QA_OK slots=5 duration_ms=5000 transition_ms=600 queued=1 cleared=1',
+            'PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2',
+            'PAINTING_LOCAL_ART_OK variants=2 tag=1 back=1 item=1 prior_layers=1 rejected=2',
+            'ENTITY_FACE_ARRAY_APP_OK parts=216 fields=1 flat=1 mirror=1 boss=1 modes=2 frames=4 byte_equal=1',
+            'SURFACE_COLUMN_CACHE_OK positions=4 queries=1040 rounds=24 exact=1 edits=18 replace=2'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+      - name: Preparador e compilação
+        run: |
+          $dst=Join-Path $env:RUNNER_TEMP 'techcraft-qa-avancos-integrados'
+          $out = cargo run --locked --example dot_qa_avancos -- $dst 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_QA_PREPARE_OK portal=1 signed=1 empty=1'){throw 'Preparador'}
+          cargo check --locked --all-targets --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array
+          if($LASTEXITCODE -ne 0){throw 'Compilação'}
