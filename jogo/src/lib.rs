@@ -8,6 +8,7 @@ pub mod alchemy;
 pub mod ambience;
 pub mod anim;
 pub mod audio;
+pub mod advancement;
 pub mod swim_audio;
 pub mod beacon;
 pub mod biome;

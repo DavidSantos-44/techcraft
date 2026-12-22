@@ -1016,6 +1016,9 @@ pub struct VanillaData {
     /// Regras de descoberta importadas uma vez, cada uma com chave estável.
     /// O jogo ainda não aplica progresso no save.
     pub recipe_discoveries: Vec<(String, recipe_discovery::RecipeDiscoveries)>,
+    /// Avanços de jogo (não os desbloqueios de receitas), dados locais
+    /// convertidos ao abrir. App/save ainda não ativam nesta etapa.
+    pub advancements: crate::advancement::Catalog,
     recipe_keys_by_signature: HashMap<String, Vec<String>>,
     recipe_categories: HashMap<String, Option<RecipeBookCategory>>,
     /// Fundições convertidas: entrada -> saída/XP.
@@ -1074,6 +1077,7 @@ impl VanillaData {
         self.names_by_our.is_empty()
             && self.recipes.is_empty()
             && self.recipe_discoveries.is_empty()
+            && self.advancements.entries.is_empty()
             && self.smelting.is_empty()
             && self.campfire_cooking.is_empty()
             && self.tags.by_key.is_empty()
@@ -1965,6 +1969,7 @@ struct RawPieces {
     lang: Option<Vec<u8>>,
     recipes: Vec<(String, Vec<u8>)>,
     recipe_discoveries: Vec<(String, Vec<u8>)>,
+    advancements: Vec<(String, Vec<u8>)>,
     /// Chave `blocks/diamond_ore`, `entities/pig`, `chests/...`.
     loot: Vec<(String, Vec<u8>)>,
     /// Chave `block/mineable/pickaxe`, `item/planks`, ...
@@ -1980,6 +1985,7 @@ impl RawPieces {
         self.lang.is_none()
             && self.recipes.is_empty()
             && self.recipe_discoveries.is_empty()
+            && self.advancements.is_empty()
             && self.loot.is_empty()
             && self.tags.is_empty()
             && self.blockstates.is_empty()
@@ -2106,6 +2112,12 @@ const DISCOVERY_RELDIRS: &[&str] = &[
     "advancements/recipes",
 ];
 
+const ADVANCEMENT_RELDIRS: &[&str] = &[
+    "data/minecraft/advancement", "data/minecraft/advancements",
+    "minecraft/advancement", "minecraft/advancements",
+    "advancement", "advancements",
+];
+
 const TAG_RELDIRS: &[&str] = &[
     "data/minecraft/tags",
     "minecraft/tags",
@@ -2116,12 +2128,16 @@ const TAG_RELDIRS: &[&str] = &[
 /// com tetos de arquivos/bytes/profundidade. Chave = caminho
 /// relativo sem `.json`, com `/`.
 fn load_data_dir(roots: &[PathBuf], reldirs: &[&str]) -> Vec<(String, Vec<u8>)> {
+    load_data_dir_filtered(roots,reldirs,false)
+}
+fn load_data_dir_filtered(roots:&[PathBuf],reldirs:&[&str],skip_recipe_root:bool)->Vec<(String,Vec<u8>)>{
     fn walk(
         dir: &Path,
         prefix: &str,
         depth: usize,
         out: &mut Vec<(String, Vec<u8>)>,
         total: &mut u64,
+        skip_recipe_root:bool,
     ) {
         if depth > 6 || out.len() >= MAX_RECIPE_FILES || *total > MAX_RECIPES_TOTAL_BYTES {
             return;
@@ -2139,12 +2155,13 @@ fn load_data_dir(roots: &[PathBuf], reldirs: &[&str]) -> Vec<(String, Vec<u8>)> 
                 .unwrap_or("")
                 .to_string();
             if path.is_dir() {
+                if skip_recipe_root&&depth==0&&name=="recipes"{continue;}
                 let child_prefix = if prefix.is_empty() {
                     name
                 } else {
                     format!("{prefix}/{name}")
                 };
-                walk(&path, &child_prefix, depth + 1, out, total);
+                walk(&path, &child_prefix, depth + 1, out, total,skip_recipe_root);
             } else if name.ends_with(".json") {
                 if let Some(bytes) = read_file_capped(&path, MAX_RECIPE_BYTES) {
                     *total += bytes.len() as u64;
@@ -2170,7 +2187,7 @@ fn load_data_dir(roots: &[PathBuf], reldirs: &[&str]) -> Vec<(String, Vec<u8>)> 
             }
             let mut out = Vec::new();
             let mut total = 0u64;
-            walk(&dir, "", 0, &mut out, &mut total);
+            walk(&dir, "", 0, &mut out, &mut total,skip_recipe_root);
             if !out.is_empty() {
                 out.sort_by(|a, b| a.0.cmp(&b.0));
                 return out;
@@ -2328,6 +2345,7 @@ fn folder_pieces(path: &Path) -> RawPieces {
         }
     }
     pieces.recipe_discoveries = load_data_dir(&roots, DISCOVERY_RELDIRS);
+    pieces.advancements = load_data_dir_filtered(&roots,ADVANCEMENT_RELDIRS,true);
     pieces.loot = load_data_dir(&roots, LOOT_RELDIRS);
     pieces.tags = load_data_dir(&roots, TAG_RELDIRS);
     let (blockstates, models) = read_model_pieces(|canonical| {
@@ -2360,6 +2378,7 @@ struct ZipEntryRef {
 enum DataKind {
     Recipe,
     RecipeDiscovery,
+    Advancement,
     Loot,
     Tag,
 }
@@ -2412,6 +2431,8 @@ fn classify_zip_path(name: &str) -> Option<PieceKind> {
             "recipes" => (DataKind::Recipe, false),
             "advancement" if parts.get(i+1)==Some(&"recipes") => (DataKind::RecipeDiscovery,true),
             "advancements" if parts.get(i+1)==Some(&"recipes") => (DataKind::RecipeDiscovery,false),
+            "advancement" => (DataKind::Advancement,true),
+            "advancements" => (DataKind::Advancement,false),
             "loot_table" => (DataKind::Loot, true),
             "loot_tables" => (DataKind::Loot, false),
             "tags" => (DataKind::Tag, true),
@@ -2654,7 +2675,7 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
     if let Some((_, entry)) = best_lang {
         pieces.lang = Some(extract_zip_entry(&mut file, &entry, MAX_LANG_BYTES)?);
     }
-    for data_kind in [DataKind::Recipe, DataKind::RecipeDiscovery, DataKind::Loot, DataKind::Tag] {
+    for data_kind in [DataKind::Recipe, DataKind::RecipeDiscovery, DataKind::Advancement, DataKind::Loot, DataKind::Tag] {
         let mut stems: Vec<String> = data
             .keys()
             .filter(|(kind, _)| *kind == data_kind)
@@ -2677,6 +2698,7 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
         match data_kind {
             DataKind::Recipe => pieces.recipes = loaded,
             DataKind::RecipeDiscovery => pieces.recipe_discoveries = loaded,
+            DataKind::Advancement => pieces.advancements = loaded,
             DataKind::Loot => pieces.loot = loaded,
             DataKind::Tag => pieces.tags = loaded,
         }
@@ -2805,6 +2827,7 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
     let mut lang: Option<(String, Vec<u8>)> = None;
     let mut recipes: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut recipe_discoveries: Option<(String, Vec<(String, Vec<u8>)>)> = None;
+    let mut advancements: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut loot: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut tags: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut model_files: Option<(
@@ -2827,6 +2850,7 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
         if lang.is_some()
             && recipes.is_some()
             && recipe_discoveries.is_some()
+            && advancements.is_some()
             && loot.is_some()
             && tags.is_some()
             && model_files.is_some()
@@ -2859,6 +2883,9 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
                 if recipe_discoveries.is_none() && !pieces.recipe_discoveries.is_empty() {
                     recipe_discoveries = Some((label.clone(), pieces.recipe_discoveries));
                 }
+                if advancements.is_none() && !pieces.advancements.is_empty() {
+                    advancements = Some((label.clone(), pieces.advancements));
+                }
                 if loot.is_none() && !pieces.loot.is_empty() {
                     loot = Some((label.clone(), pieces.loot));
                 }
@@ -2875,6 +2902,7 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
     if lang.is_none()
         && recipes.is_none()
         && recipe_discoveries.is_none()
+        && advancements.is_none()
         && loot.is_none()
         && tags.is_none()
         && model_files.is_none()
@@ -2918,6 +2946,14 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
         if !data.recipe_discoveries.is_empty() {
             source_parts.push(format!("descobertas de receitas de {label}"));
         }
+    }
+    if let Some((label, files)) = advancements {
+        let entries=files.into_iter().filter_map(|(name,bytes)|
+            crate::advancement::Advancement::from_local(&name,&bytes,&data.tags,|id|resolver.item(id))).collect();
+        if let Some(catalog)=crate::advancement::Catalog::new(entries){
+            if !catalog.entries.is_empty(){source_parts.push(format!("avanços de {label}"));}
+            data.advancements=catalog;
+        }else{data.warnings.push("catálogo de avanços inválido".into());}
     }
     if let Some((label, files)) = loot {
         data.loot = crate::vanilla_loot::bake_loot(&files, &resolver);

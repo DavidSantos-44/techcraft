@@ -31,10 +31,16 @@ fn only(json:&Json, accepted:&[&str])->bool {
 }
 
 #[derive(Clone, Debug)]
-struct Predicate {
+pub(crate) struct Predicate {
     items:BTreeSet<ItemId>,
     min:u8,
     max:u8,
+}
+
+impl Predicate {
+    pub(crate) fn matches_stack(&self,s:&crate::item::ItemStack)->bool{
+        self.items.contains(&s.item)&&(self.min..=self.max).contains(&s.count)
+    }
 }
 
 fn range(json:Option<&Json>)->Option<(u8,u8)> {
@@ -53,7 +59,7 @@ fn range(json:Option<&Json>)->Option<(u8,u8)> {
     }
 }
 
-fn predicate(json:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Option<Predicate> {
+pub(crate) fn predicate(json:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Option<Predicate> {
     if !only(json,&["items","count"]) { return None; }
     let values=json.get("items")?;
     let mut items=BTreeSet::new();
