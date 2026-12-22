@@ -26,10 +26,17 @@ A região é centrada no chunk do spawn seco normal: só o miolo de
 Conserva a identidade dos 25 chunks-base e verifica o anel real
 7×7, ambos os sentidos de chegada, tanto no mundo fresco quanto
 após o codec real de save. O histórico observado por tick, o
-footprint e a iluminação acima de Y interno 112 devem coincidir
+footprint, a proveniência de aquíferos, as marcas de rio e os vetores
+de corrente ao redor da fonte, e a iluminação acima de Y interno 112 devem coincidir
 com o controle (fora dos novos blocos de água). O worker retorna
 apenas os 25 chunks do prime, ainda antes da criação de arquivo.
 A inserção de cada chunk segue a ordem normal, recalculando luz.
+
+Na mesma admissão, o worker prova o save com todas as nascentes
+inicialmente frias: prime deslocado quatro chunks e chegada nos dois
+sentidos sobre recorte descartável de 13×13. A janela completa de 1.200
+ticks segue a última chegada; trabalho pendente é veto. Somente a
+região inicial é entregue ao App.
 
 Os chunks modificados são gravados pelo save existente do jogo.
 Não há novo perfil de gerador ou atualização retroativa de saves.
@@ -40,7 +47,8 @@ descarga via streamer, retorno ao mesmo spawn e controle intocado,
 e a comparação com toda a região de nascente inicialmente fria.
 
 As medições de spawn, geração-base (25 chunks), geração do anel
-(24 chunks), solver e provas de admissão são tempos de preparação
+(24 chunks), solver, provas de admissão, geração adicional fria (120 chunks) e
+prova fria são tempos de preparação
 do worker, **não FPS do Acer**. Os testes headless não autorizam
 afirmar aprovação visual, frequência vanilla nem segurança universal
 em todo o streaming. A distribuição global de fontes e a integração

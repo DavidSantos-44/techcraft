@@ -25,7 +25,7 @@ pub enum SpringPilotError {
     NoContainedSpring,
     InvalidHalo,
     SurroundingVeto,
-    ArrivalVeto { reopened: bool, reverse: bool, reason: ArrivalFailure },
+    ArrivalVeto { reopened: bool, cold: bool, reverse: bool, reason: ArrivalFailure },
 }
 
 impl std::fmt::Display for SpringPilotError {
@@ -47,7 +47,8 @@ pub enum ArrivalFailure {
     SaveCodec,
     FootprintMoved { tick: usize, at: IVec3 },
     History { tick: usize, baseline: usize, candidate: usize, first: Option<(i32,i32,i32,u16)> },
-    Pending,
+    Pending {ticks:usize, late_chunks:usize, baseline_fluid:usize, candidate_fluid:usize,
+        baseline_light:usize, candidate_light:usize, baseline_quiescent:bool, candidate_quiescent:bool},
     SurfaceLight { at: IVec3 },
     WaterMetadata { chunk: ChunkPos },
     Current { at: IVec3 },
@@ -61,6 +62,8 @@ pub struct SpringPilotTiming {
     pub outer_generation_ms: f64,
     pub solver_ms: f64,
     pub admission_ms: f64,
+    pub cold_generation_ms: f64,
+    pub cold_admission_ms: f64,
 }
 
 pub struct PreparedSpringWorld {
@@ -118,7 +121,7 @@ fn prepare_for_spawn(seed: u64, spawn: (i32, i32, i32)) -> Result<PreparedSpring
     }}
     timing.outer_generation_ms=start.elapsed().as_secs_f64()*1000.;
     let start=std::time::Instant::now();
-    let ready = stage_single(seed, &original, &plan)
+    let mut ready = stage_single(seed, &original, &plan)
         .map_err(|_| SpringPilotError::SurroundingVeto)?;
     let footprint: HashMap<_, _> = plan.proof.writes.iter()
         .map(|&(x,y,z,_,id)| (IVec3::new(x,y,z), id)).collect();
@@ -126,11 +129,34 @@ fn prepare_for_spawn(seed: u64, spawn: (i32, i32, i32)) -> Result<PreparedSpring
     for reopened in [false,true] {
         for reverse in [false,true] {
             compare_real_arrivals(seed, center, 3, center, &original, &ready, &footprint, reopened, reverse)
-                .map_err(|reason|SpringPilotError::ArrivalVeto { reopened, reverse, reason })?;
+                .map_err(|reason|SpringPilotError::ArrivalVeto { reopened, cold:false, reverse, reason })?;
             count += 1;
         }
     }
     timing.admission_ms=start.elapsed().as_secs_f64()*1000.;
+
+    // Um save fora da nascente mantém os chunks editados frios. O
+    // primeiro prime deslocado 4 chunks deixa todo o miolo 3×3 fora da
+    // região ativa. O halo maior é descartado depois desta prova, nunca
+    // carregado nem salvo pelo piloto. Exigimos a prova em cada seed
+    // admitida, não apenas no teste de uma seed conhecida.
+    let start=std::time::Instant::now();
+    for dz in -6..=6 {for dx in -6..=6 {
+        let pos=center.offset(dx,dz);
+        if !original.contains_key(&pos) {
+            let natural=Arc::new(generate_chunk(seed,pos));
+            original.insert(pos,Arc::clone(&natural));
+            ready.insert(pos,natural);
+        }
+    }}
+    timing.cold_generation_ms=start.elapsed().as_secs_f64()*1000.;
+    let start=std::time::Instant::now();
+    for reverse in [false,true] {
+        compare_real_arrivals(seed,center,6,center.offset(4,0),&original,&ready,&footprint,true,reverse)
+            .map_err(|reason|SpringPilotError::ArrivalVeto {reopened:true,cold:true,reverse,reason})?;
+        count+=1;
+    }
+    timing.cold_admission_ms=start.elapsed().as_secs_f64()*1000.;
     // A interface recebe apenas os 25 chunks iniciais. O anel de prova
     // não se torna residente sem o streamer e não entra no save.
     let chunks=(-2..=2).flat_map(|dz|(-2..=2).map(move |dx| center.offset(dx,dz)))
@@ -197,7 +223,12 @@ fn compare_real_arrivals(
     };
     let mut settled=false;
     let mut count=0;
-    for tick in 0..STEPS {
+    // O limite da prova original (1.200 ticks) começa depois da
+    // última chegada. No recorte frio, 144 regiões entram em ~720
+    // ticks; usar 1.200 totais encurtava a janela de estabilização
+    // para <500, tanto no terreno original quanto no candidato.
+    let horizon=late.len()*5+STEPS;
+    for tick in 0..horizon {
         if tick%5==0 {
             if let Some(&pos)=late.get(tick/5) {
                 arrive(&mut a,&mut fa,original,pos);
@@ -225,7 +256,13 @@ fn compare_real_arrivals(
             settled=true; break;
         }
     }
-    if !settled || count==0 {return Err(ArrivalFailure::Pending);}
+    if !settled || count==0 {
+        return Err(ArrivalFailure::Pending {
+            ticks:count,late_chunks:late.len(),baseline_fluid:fa.pending(),candidate_fluid:fb.pending(),
+            baseline_light:fa.light_backlog(),candidate_light:fb.light_backlog(),
+            baseline_quiescent:fa.spring_probe_quiescent(),candidate_quiescent:fb.spring_probe_quiescent(),
+        });
+    }
     for &pos in original.keys() {
         let ca=a.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
         let cb=b.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
@@ -275,6 +312,12 @@ mod pilot_tests {
     use super::*;
     use std::time::Instant;
 
+    fn expected_cold(p:&PreparedSpringWorld)->bool {
+        let center=ChunkPos::from_world(p.spawn.0,p.spawn.2);
+        p.chunks.iter().filter(|c|c.edited).all(|c|c.pos.chebyshev(center.offset(4,0))>2)
+            && p.arrival_checks==6
+    }
+
     /// Não é fixture de câmera. Procura uma seed do mundo comum e exige
     /// resultado; nenhuma seed sem nascente autoriza publicar alteração.
     #[test]
@@ -289,7 +332,7 @@ mod pilot_tests {
         }
         let p=chosen.expect("nenhum spawn natural na amostra limitada");
         assert_eq!(p.chunks.len(),25);
-        assert_eq!(p.arrival_checks,4);
+        assert_eq!(p.arrival_checks,6);
         assert!(p.chunks.iter().filter(|c|c.edited).count()>0);
         assert!(p.writes.len()>2);
         let control=World::new(p.seed);
@@ -306,26 +349,11 @@ mod pilot_tests {
         assert_eq!(restored.chunk_count(),p.chunks.iter().filter(|c|c.edited).count());
         for &(x,y,z,_,id) in &p.writes {assert_eq!(restored.get_block(IVec3::new(x,y,z)),id);}
         let timing=p.timing();
-        println!("SPRING_PILOT_TIMING seed={} spawn_ms={:.3} base_25_ms={:.3} outer_24_ms={:.3} solver_ms={:.3} admission_ms={:.3}",
-            p.seed,timing.spawn_ms,timing.base_generation_ms,timing.outer_generation_ms,timing.solver_ms,timing.admission_ms);
+        println!("SPRING_PILOT_TIMING seed={} spawn_ms={:.3} base_25_ms={:.3} outer_24_ms={:.3} solver_ms={:.3} admission_ms={:.3} cold_gen_120_ms={:.3} cold_admission_ms={:.3}",
+            p.seed,timing.spawn_ms,timing.base_generation_ms,timing.outer_generation_ms,timing.solver_ms,timing.admission_ms,timing.cold_generation_ms,timing.cold_admission_ms);
         println!("SPRING_PILOT_NORMAL_OK seed={} sources={} writes={} checks={} chunks=25 edited={}",p.seed,p.sites,p.writes.len(),p.arrival_checks,restored.chunk_count());
 
-        // Save aberto com TODAS as nascentes frias. O jogador começa
-        // quatro chunks à leste e a borda é ativada por último.
-        let center=ChunkPos::from_world(p.spawn.0,p.spawn.2);
-        let mut original=HashMap::new();
-        for z in -6..=6 {for x in -6..=6 {
-            let cp=center.offset(x,z);
-            original.insert(cp,Arc::new(generate_chunk(p.seed,cp)));
-        }}
-        let mut ready=original.clone();
-        for edited in p.chunks.iter().filter(|c|c.edited) {
-            ready.insert(edited.pos,Arc::new(edited.clone()));
-            assert!(edited.pos.chebyshev(center.offset(4,0))>2);
-        }
-        let footprint=p.writes.iter().map(|&(x,y,z,_,after)|(IVec3::new(x,y,z),after)).collect();
-        compare_real_arrivals(p.seed,center,6,center.offset(4,0),&original,&ready,&footprint,true,true)
-            .expect("o save com nascentes frias alterou a cadência ou o terreno");
-        println!("SPRING_PILOT_COLD_AB_OK seed={} chunks=169 writes={} reopens=1",p.seed,p.writes.len());
+        assert!(expected_cold(&p));
+        println!("SPRING_PILOT_COLD_AB_OK seed={} chunks=169 writes={} reopens=1 orders=2",p.seed,p.writes.len());
     }
 }
