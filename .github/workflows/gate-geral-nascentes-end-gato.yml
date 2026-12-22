@@ -31,9 +31,11 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib travessia_recusada_some_so_do_menu_qa_e_reaparece_sem_apagar_o_save -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib travessia_recusada_some_so_do_menu_qa_e_reaparece_sem_apagar_o_save -- --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           if ($status -ne 0 -or -not ($out -cmatch '^END_TRAIL_MENU_FALLBACK_OK hidden=1 other_open=1 outside_unchanged=1 reappears=1$')) {
             throw 'O menu nao preservou os outros mundos.'
           }
@@ -43,9 +45,11 @@ jobs:
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'techcraft-region-candidate'
-          $out = @(cargo +stable test --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --nocapture)
+          $out = @(cargo +stable test --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_DRAIN_OK old_changes=0 true_changes=1 ') -or -not ($out -cmatch '^SPRING_WATERFALL_REFERENCE_OK schedules=8 active=4 surface_events=3152 footprint=89 rejected_core_tiles=2$')) {
             throw 'A retomada interna não foi testada.'
           }
@@ -56,9 +60,11 @@ jobs:
             throw 'A região de teste não ficou pronta.'
           }
           $env:TECHCRAFT_TEST_REGION_WORLD = $root
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib nascente_regional_abre_salva_e_mantem_bocas_alternativas -- --ignored --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib nascente_regional_abre_salva_e_mantem_bocas_alternativas -- --ignored --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_APP_OK seed=7 sources=2 ')) {
             throw 'A região de teste não reabriu no jogo combinado.'
           }
@@ -67,9 +73,11 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --test dot_pesca_itens --test dot_pesca_drops_save -- --nocapture)
+          $out = @(cargo +stable test --locked --test dot_pesca_itens --test dot_pesca_drops_save -- --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           if ($status -ne 0 -or -not ($out -cmatch '^FISH_ROD_UNBREAKING_OK cases=256 ')) {
             throw 'O desgaste da vara encantada não foi verificado.'
           }
@@ -78,9 +86,11 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --test dot_pesca --test dot_salmao -- --nocapture)
+          $out = @(cargo +stable test --locked --test dot_pesca --test dot_salmao -- --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           $fish = $out -cmatch '^FISH_LOCAL_SPECIES_OK draws=1024 '
           $brew = $out -ccontains 'FISH_BREW_CHAIN_OK fish_spent=1 bottles=3 remaining=2 reopens=2 air_preserved=1'
           $atlas = $out -ccontains 'FISH_LOCAL_ASSETS_OK textures=3 atlas_bytes=49152 names=3'
@@ -96,9 +106,11 @@ jobs:
           }
           $env:TECHCRAFT_TEST_REGION_WORLD = $root
           $env:TECHCRAFT_TEST_REGION_SEED = '23'
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib nascente_regional_parametrizada_abre_e_reconstitui_o_mesmo_terreno -- --ignored --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib nascente_regional_parametrizada_abre_e_reconstitui_o_mesmo_terreno -- --ignored --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           if ($status -ne 0 -or $out -cnotcontains 'SPRING_REGION_PARAM_APP_OK seed=23 writes=69 visible=10 reopen_ticks=1200') {
             throw 'A região não sobreviveu ao save no jogo combinado.'
           }
@@ -107,9 +119,11 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_pesca --test dot_efeitos_expiracao --test dot_leite --test dot_defumador --test dot_fornalha_lava --test dot_fogueira --test encantamento --test dot_baiacu --test dot_maca_absorcao --test dot_integracao_estado_puffer_moldura --test dot_efeitos_java --test alquimia --test dot_arco --test dot_escudo --test perf_visual --test dot_paleta_cores --test modelos_bloco --test modelos_mobs --test livro_receitas --test dados_vanilla --test loot_tags_receitas --test visual_hud --test final -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_pesca --test dot_efeitos_expiracao --test dot_leite --test dot_defumador --test dot_fornalha_lava --test dot_fogueira --test encantamento --test dot_baiacu --test dot_maca_absorcao --test dot_integracao_estado_puffer_moldura --test dot_efeitos_java --test alquimia --test dot_arco --test dot_escudo --test perf_visual --test dot_paleta_cores --test modelos_bloco --test modelos_mobs --test livro_receitas --test dados_vanilla --test loot_tags_receitas --test visual_hud --test final -- --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           if ($status -ne 0) { throw 'A bateria de Sobrevivência falhou.' }
           foreach ($marker in @(
               'CAMPFIRE_LOCAL_SPRITES_OK slots=4 vertices=144 new_layers=0',
@@ -216,24 +230,30 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --test dot_olho_aranha --test dot_efeitos_expiracao --test dot_leite -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --test dot_olho_aranha --test dot_efeitos_expiracao --test dot_leite -- --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           foreach ($marker in @('SPIDER_EYE_FOOD_OK ticks=32 hunger=2 saturation=3.2 poison_ticks=100 hits=4','SPIDER_EYE_SAVE_OK reopened=1 milk=1 health_preserved=1','EFFECT_EXPIRY_SAVE_OK poison=0 wither=1 regeneration=1')) {
             if ($status -ne 0 -or $out -cnotcontains $marker) { throw "Faltou $marker" }
           }
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib mundo_livre_exigindo_navio_recusa_falhas_sem_criar_ou_tocar_saves -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib mundo_livre_exigindo_navio_recusa_falhas_sem_criar_ou_tocar_saves -- --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           if ($status -ne 0 -or $out -cnotcontains 'END_REQUIRED_FAIL_CLOSED_OK cases=2 new_worlds=0 unchanged=2') { throw 'Falha do modo livre alterou o mundo.' }
       - name: Verificar fome, exaustão persistida e HUD local
         if: (github.ref == 'refs/heads/dot/previa-geral-15' || github.ref == 'refs/heads/dot/qa-geral15-malha-ab')
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --test dot_fome_alimento --test dot_corrida_fome --test dot_cura_saturacao --test survival --test pacote_texturas -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --test dot_fome_alimento --test dot_corrida_fome --test dot_cura_saturacao --test survival --test pacote_texturas -- --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           foreach ($marker in @('HUNGER_TICKS_OK hunger_i=600 exhaustion_i=3 hunger_iii=300 exhaustion_iii=4.5','HUNGER_SAVE_OK resumed=1 milk=1 creative=1','EXHAUSTION_LEGACY_OK backup=1 reopens=2 rest=1','HUNGER_HUD_LOCAL_OK sprites=3 healthy_preserved=1','ARMOR_STATUS_LOCAL_OK sprites=7','EFFECT_LOCAL_ART_OK icons=19 backgrounds=3','SQUID_LOCAL_ART_OK sheets=2 icons=2 prior_layers=1','GLOW_FRAME_LOCAL_ART_OK glow_item=1 glow_back=1 ordinary_back=1','SIGN_LOCAL_ART_OK item=1 sheet=1 append=1','DYE_LOCAL_ART_OK wool=16 dye=16 flower=1')) {
             if ($status -ne 0 -or $out -cnotcontains $marker) { throw "Faltou $marker" }
           }
@@ -247,9 +267,11 @@ jobs:
             'exaustao_footer_invalido_nao_e_aceito_mesmo_com_crc_correto' = 'EXHAUSTION_BAD_FOOTER_OK cases=6'
           }
           foreach ($test in $checks.Keys) {
-            $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib $test -- --nocapture)
+            $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib $test -- --nocapture --test-threads=1)
             $status = $LASTEXITCODE
             $out | Write-Output
+            # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+            $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
             if ($status -ne 0 -or $out -cnotcontains $checks[$test]) { throw "Faltou $($checks[$test])" }
           }
       - name: Regressões de água e compilação integrada
@@ -317,9 +339,11 @@ jobs:
             $scenes.Add('comida_contaminada_no_app_reabre_com_fome_e_leite_remove', 'GENERAL_FOOD_FRAME_APP_OK puffer=1 apple=1 frames=1 rotation=1 recovered=2 milk=2 reopens=4 source_unchanged=1')
           }
           foreach ($test in $scenes.Keys) {
-            $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib $test -- --ignored --nocapture)
+            $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib $test -- --ignored --nocapture --test-threads=1)
             $status = $LASTEXITCODE
             $out | Write-Output
+            # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+            $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
             if ($status -ne 0 -or -not ($out -cmatch $scenes[$test])) {
               throw "Não foi possível comprovar a cena: $test"
             }
@@ -487,8 +511,8 @@ jobs:
         working-directory: jogo
         run: |
           set -o pipefail
-          cargo +stable test --locked --features experimental-mesh-sections-app,experimental-natural-springs,qa-end-native,qa-cat-arena,experimental-end-new-world --lib mesh_app_partial_actual_gpu_bytes -- --ignored --nocapture | tee /tmp/mesh-app-integrado.txt
-          grep -Fx 'MESH_APP_GPU_OK full=1 delta=1 retained=1 rollback=1 retry=1 recreate=1 bytes_equal=1' /tmp/mesh-app-integrado.txt
+          cargo +stable test --locked --features experimental-mesh-sections-app,experimental-natural-springs,qa-end-native,qa-cat-arena,experimental-end-new-world --lib mesh_app_partial_actual_gpu_bytes -- --ignored --nocapture --test-threads=1 | tee /tmp/mesh-app-integrado.txt
+          sed -E 's/^test [^ ]+ \.\.\. //' /tmp/mesh-app-integrado.txt | grep -Fx 'MESH_APP_GPU_OK full=1 delta=1 retained=1 rollback=1 retry=1 recreate=1 bytes_equal=1'
 
   malha_cpu:
     if: github.ref == 'refs/heads/dot/previa-geral-15' || github.ref == 'refs/heads/dot/qa-geral15-malha-ab'
@@ -508,7 +532,9 @@ jobs:
       - shell: pwsh
         working-directory: jogo
         run: |
-          $out=@(cargo +stable test --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib mesh_app_partial_release_cpu_ab -- --ignored --nocapture)
+          $out=@(cargo +stable test --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib mesh_app_partial_release_cpu_ab -- --ignored --nocapture --test-threads=1)
           $status=$LASTEXITCODE
           $out|Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           if($status -ne 0 -or $out -cnotcontains 'MESH_APP_CPU_AB_OK rounds=13 edits=12 byte_equal=1 conn_equal=1 proxy=1'){throw 'A/B CPU integrado invalido'}
