@@ -2210,6 +2210,8 @@ struct App {
     breaking: Breaking,
     drops: Vec<DroppedItem>,
     entity_scratch: Vec<GpuVertex>,
+    #[cfg(feature="qa-hud-scratch")]
+    hud_frame_scratch:Vec<HudVertex>,
     falling: crate::falling_blocks::FallingRuntime,
     boats: crate::boat::BoatFleet,
     carts: crate::minecart::CartFleet,
@@ -2526,6 +2528,8 @@ impl App {
             breaking: Breaking::default(),
             drops: Vec::new(),
             entity_scratch: Vec::new(),
+            #[cfg(feature="qa-hud-scratch")]
+            hud_frame_scratch:Vec::new(),
             falling: crate::falling_blocks::FallingRuntime::default(),
             boats: crate::boat::BoatFleet::default(),
             carts: crate::minecart::CartFleet::default(),
@@ -7907,6 +7911,8 @@ impl App {
     /// (troca de dimensão e carregar save).
     fn reset_streaming_around_player(&mut self) {
         self.entity_scratch = Vec::new();
+        #[cfg(feature="qa-hud-scratch")]
+        {self.hud_frame_scratch=Vec::new();}
         #[cfg(feature = "qa-cat-arena")]
         { self.cat_qa = None; }
         // O bando natural permanece arquivado na superfície ao atravessar
@@ -10511,8 +10517,90 @@ impl App {
         }
     }
 
+    // Mesmo caminho da hotbar em RedrawRequested e na bancada.
+    fn playing_hotbar_hud(&mut self,aspect:f32,fixed_time:Option<f32>,split_hotbar:&mut bool)->Vec<HudVertex>{
+        self.playing_hotbar_hud_mode(aspect,fixed_time,split_hotbar,cfg!(feature="qa-hud-scratch")&&crate::perf::hud_exact_runtime_enabled())
+    }
+    fn playing_hotbar_hud_mode(&mut self,aspect:f32,fixed_time:Option<f32>,split_hotbar:&mut bool,_reuse:bool)->Vec<HudVertex>{
+        let mut hotbar: [SlotView; 9] = [SlotView::default(); 9];
+        for (i, slot) in hotbar.iter_mut().enumerate() {
+            *slot = self.slot_view(self.survival.inventory.slots[i]);
+            // Criativo com slot vazio mostra a paleta.
+            if slot.color.is_none() && self.survival.mode.is_creative() {
+                let c = self
+                    .world
+                    .registry
+                    .get(CREATIVE_PALETTES[self.palette_page][i])
+                    .face_color(1);
+                slot.color = Some([c[0], c[1], c[2], 0.55]);
+                slot.icon = IconKind::Block;
+                slot.accent = Some([c[0], c[1], c[2], 1.0]);
+            }
+        }
+        #[cfg(feature="qa-hud-scratch")]
+        let scratch=_reuse.then(||std::mem::take(&mut self.hud_frame_scratch));
+        #[cfg(not(feature="qa-hud-scratch"))]
+        let scratch=None;
+        let mut hud = self.survival_hud_cache.build_with_scratch(
+            aspect,
+            self.survival.inventory.selected,
+            hotbar,
+            self.survival.health,
+            self.survival.hunger,
+            if self.breaking.target.is_some() {
+                Some(self.breaking.progress)
+            } else {
+                None
+            },
+            self.survival.mode.is_creative(),
+            self.survival.experience.fraction(),
+            self.survival.experience.level,
+            fixed_time.unwrap_or_else(||self.start.elapsed().as_secs_f32()),
+            self.survival.effects.has(EffectKind::Hunger),
+            self.survival.absorption(),
+            self.survival.armor_points(&self.items),
+            crate::hud::HeartStyle::for_effects(&self.survival.effects),
+            Some(split_hotbar),
+            scratch,
+        );
+        if let Some(stack) = self.survival.offhand() {
+            crate::hud::push_offhand_slot(
+                &mut hud, aspect, self.slot_view(Some(stack)),
+                self.shield.hand() == Some(crate::shield::ShieldHand::Off)
+                    && self.shield.is_blocking_in_hands(&self.survival),
+            );
+        }
+        // Bolhas de ar quando a cabeça está submersa.
+        if self.player.in_water
+            && !self.survival.mode.is_creative()
+        {
+            let air_points =
+                (self.survival.air_timer / 15.0 * 20.0).clamp(0.0, 20.0);
+            if air_points < 20.0 {
+                hud.extend(build_air_hud(aspect, air_points));
+            }
+        }
+        hud
+    }
+
+    #[cfg(feature="qa-hud-scratch")]
+    fn recycle_hud_frame(&mut self,mut hud:Vec<HudVertex>,was_hotbar:bool){
+        // Apenas a HUD de gameplay; GUI/título/troca de mundo e
+        // picos do F3 fechado não deixam memória grande reservada.
+        if !was_hotbar || hud.capacity()>HUD_CAPACITY
+            || (!self.debug_open && hud.capacity()>32768) {
+            self.hud_frame_scratch=Vec::new();
+            return;
+        }
+        hud.clear();
+        self.hud_frame_scratch=hud;
+    }
+
     /// Números da tela de debug F3 a partir do estado atual.
-    fn debug_info(&self) -> DebugInfo {
+    fn debug_info(&self)->DebugInfo{
+        self.debug_info_mode(cfg!(feature="qa-f3-region-cache")&&crate::perf::hud_exact_runtime_enabled())
+    }
+    fn debug_info_mode(&self,reuse_regions:bool) -> DebugInfo {
         let pos = self.player.pos;
         let chunk = ChunkPos::from_world(pos.x.floor() as i32, pos.z.floor() as i32);
         // Bioma real por temperatura/umidade/altura (biome.rs); fora
@@ -10586,10 +10674,11 @@ impl App {
             village: if self.world.dimension != Dimension::Overworld {
                 String::new()
             } else {
-                match self.f3_locations.borrow_mut().village(
+                match self.f3_locations.borrow_mut().village_mode(
                     self.base_seed,
                     pos.x.floor() as i32,
                     pos.z.floor() as i32,
+                    reuse_regions,
                 ) {
                     Some((center, dist)) => format!(
                         "VILA X {} Z {} DIST {:.0}",
@@ -10660,10 +10749,11 @@ impl App {
             structure: if self.world.dimension != Dimension::Overworld {
                 String::new()
             } else {
-                match self.f3_locations.borrow_mut().structure(
+                match self.f3_locations.borrow_mut().structure_mode(
                     self.base_seed,
                     pos.x.floor() as i32,
                     pos.z.floor() as i32,
+                    reuse_regions,
                 ) {
                     Some((kind, center, dist)) => format!(
                         "{} X {} Z {} DIST {:.0}",
@@ -13291,6 +13381,8 @@ impl ApplicationHandler for App {
                     let t_hud = Instant::now();
                     let scene_before = t_hud.duration_since(t_scene);
                     let mut split_hotbar = false;
+                    #[cfg(feature="qa-hud-scratch")]
+                    let mut was_hotbar=false;
                     let mut hud = if self.screen != ShellScreen::Playing {
                         self.shell_hud(aspect)
                     } else if let Some(edit)=self.sign_edit.as_ref() {
@@ -13774,60 +13866,9 @@ impl ApplicationHandler for App {
                         }
                         vertices
                     } else {
-                        let mut hotbar: [SlotView; 9] = [SlotView::default(); 9];
-                        for (i, slot) in hotbar.iter_mut().enumerate() {
-                            *slot = self.slot_view(self.survival.inventory.slots[i]);
-                            // Criativo com slot vazio mostra a paleta.
-                            if slot.color.is_none() && self.survival.mode.is_creative() {
-                                let c = self
-                                    .world
-                                    .registry
-                                    .get(CREATIVE_PALETTES[self.palette_page][i])
-                                    .face_color(1);
-                                slot.color = Some([c[0], c[1], c[2], 0.55]);
-                                slot.icon = IconKind::Block;
-                                slot.accent = Some([c[0], c[1], c[2], 1.0]);
-                            }
-                        }
-                        let mut hud = self.survival_hud_cache.build(
-                            aspect,
-                            self.survival.inventory.selected,
-                            hotbar,
-                            self.survival.health,
-                            self.survival.hunger,
-                            if self.breaking.target.is_some() {
-                                Some(self.breaking.progress)
-                            } else {
-                                None
-                            },
-                            self.survival.mode.is_creative(),
-                            self.survival.experience.fraction(),
-                            self.survival.experience.level,
-                            self.start.elapsed().as_secs_f32(),
-                            self.survival.effects.has(EffectKind::Hunger),
-                            self.survival.absorption(),
-                            self.survival.armor_points(&self.items),
-                            crate::hud::HeartStyle::for_effects(&self.survival.effects),
-                            Some(&mut split_hotbar),
-                        );
-                        if let Some(stack) = self.survival.offhand() {
-                            crate::hud::push_offhand_slot(
-                                &mut hud, aspect, self.slot_view(Some(stack)),
-                                self.shield.hand() == Some(crate::shield::ShieldHand::Off)
-                                    && self.shield.is_blocking_in_hands(&self.survival),
-                            );
-                        }
-                        // Bolhas de ar quando a cabeça está submersa.
-                        if self.player.in_water
-                            && !self.survival.mode.is_creative()
-                        {
-                            let air_points =
-                                (self.survival.air_timer / 15.0 * 20.0).clamp(0.0, 20.0);
-                            if air_points < 20.0 {
-                                hud.extend(build_air_hud(aspect, air_points));
-                            }
-                        }
-                        hud
+                        #[cfg(feature="qa-hud-scratch")]
+                        {was_hotbar=true;}
+                        self.playing_hotbar_hud(aspect,None,&mut split_hotbar)
                     };
                     if self.debug_open && self.screen == ShellScreen::Playing {
                         let info = self.debug_info();
@@ -14026,6 +14067,16 @@ impl ApplicationHandler for App {
                         gfx.window.request_redraw();
                     }
                     let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;
+                    #[cfg(feature="qa-hud-scratch")]
+                    let hud_ms=if crate::perf::hud_exact_runtime_enabled(){
+                        let t=Instant::now();
+                        self.recycle_hud_frame(hud,was_hotbar);
+                        hud_ms+t.elapsed().as_secs_f32()*1000.
+                    }else{
+                        // O controle A/T/N/S não retém nenhuma Vec.
+                        // hud permanece vivo até o fim do bloco original.
+                        hud_ms
+                    };
                     let t_recycle = Instant::now();
                     self.recycle_entity_frame(entities);
                     let entities_ms = entities_ms + t_recycle.elapsed().as_secs_f32() * 1000.0;
@@ -18948,6 +18999,10 @@ mod fishing_use_tests;
 mod entity_scratch_test;
 #[cfg(all(test, feature = "qa-entity-cull"))]
 mod entity_view_test;
+#[cfg(all(test,feature="qa-f3-region-cache"))]
+mod f3_region_test;
+#[cfg(all(test,feature="qa-hud-scratch"))]
+mod hud_scratch_test;
 #[cfg(all(test,feature="qa-entity-face-array"))]
 mod entity_face_array_test;
 #[cfg(test)]

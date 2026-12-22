@@ -16,10 +16,41 @@ struct Pending {
 }
 struct Sample {timing:Timing,settled_ms:f64,worst:f64,over:usize,frames:usize,stream_peak:f64}
 
+const HUD_WARMUP:usize=60;
+const HUD_SAMPLES:usize=120;
+/// Primeira janela estável, antes das edições; o HUD F3 já está aberto.
+/// CPU HUD e intervalo entre frames são distribuições independentes,
+/// não uma decomposição de tempo de GPU.
+struct SteadyHud {
+    warm:usize,len:usize,hud:[f64;HUD_SAMPLES],interval:[f64;HUD_SAMPLES],
+}
+impl Default for SteadyHud{
+    fn default()->Self{Self{warm:0,len:0,hud:[0.;HUD_SAMPLES],interval:[0.;HUD_SAMPLES]}}
+}
+impl SteadyHud{
+    fn ready(&self)->bool{self.len==HUD_SAMPLES}
+    fn observe(&mut self,ready:bool,frame:f64,hud:f32){
+        if self.ready(){return;}
+        if !ready||!frame.is_finite()||frame<=0.||!hud.is_finite()||hud<0.{
+            self.warm=0;self.len=0;return;
+        }
+        if self.warm<HUD_WARMUP{self.warm+=1;return;}
+        self.hud[self.len]=hud as f64;self.interval[self.len]=frame;self.len+=1;
+    }
+    fn summarize(&self)->Option<[f64;4]>{
+        if !self.ready(){return None;}
+        let percentiles=|mut values:[f64;HUD_SAMPLES]|{
+            values.sort_by(f64::total_cmp);
+            [values[(HUD_SAMPLES*50).div_ceil(100)-1],values[(HUD_SAMPLES*95).div_ceil(100)-1]]
+        };
+        let h=percentiles(self.hud);let f=percentiles(self.interval);Some([h[0],h[1],f[0],f[1]])
+    }
+}
+
 pub(super) struct Probe {
     root:PathBuf,pub entry:WorldEntry,scene:Scene,mode:char,began:Instant,done:bool,
     stamp:Option<(u32,u32,wgpu::PresentMode)>,stable:usize,pending:Option<Pending>,
-    samples:Vec<Sample>,initial_draw:Option<(usize,usize,usize)>,
+    samples:Vec<Sample>,initial_draw:Option<(usize,usize,usize)>,steady_hud:SteadyHud,
 }
 
 impl Probe {
@@ -38,7 +69,7 @@ impl Probe {
             return Err("O App A/B só abre na própria raiz descartável".into());
         }
         Ok(Some(Self{root,entry,scene:Scene::new(),mode,began:Instant::now(),done:false,
-            stamp:None,stable:0,pending:None,samples:Vec::with_capacity(ROUNDS),initial_draw:None}))
+            stamp:None,stable:0,pending:None,samples:Vec::with_capacity(ROUNDS),initial_draw:None,steady_hud:Default::default()}))
     }
     pub fn pending(&self)->bool {!self.done}
     fn matches_world(&self,app:&App)->bool {
@@ -101,6 +132,10 @@ impl Probe {
         let _=writeln!(out,"Bonito raio 6 sombra 1280 | F3 pacifico claro | {:?} | inicial chunks/secoes/quads {:?}",
             self.stamp,self.initial_draw);
         let _=writeln!(out,"faces_array={}",crate::mob_model::part_faces_direct_array() as u8);
+        let _=writeln!(out,"hud_exato={}",crate::perf::hud_exact_runtime_enabled() as u8);
+        if let Some([h50,h95,f50,f95])=self.steady_hud.summarize(){
+            let _=writeln!(out,"HUD_F3_STEADY_OK samples=120 warmup=60 cpu_hud_p50_ms={h50:.3} cpu_hud_p95_ms={h95:.3} interval_p50_ms={f50:.3} interval_p95_ms={f95:.3}");
+        }
         let _=writeln!(out,"CPU: captura + worker + upload (inclui criação/guarda wgpu nesta máquina).");
         let _=writeln!(out,"Prazo edição até cena assentada + quadro seguinte: inclui relight, escalonamento e desenho; não é tempo GPU.");
         let _=writeln!(out,"i seq delta secoes bytes captura_ms worker_ms upload_ms assentada_ms pior_frame_ms over_180 frames stream_pico_ms");
@@ -183,10 +218,11 @@ impl Probe {
             }
             return;
         }
+        if self.samples.is_empty(){self.steady_hud.observe(ready,dt_ms,cpu.hud_ms);}
         if !ready {self.stable=0;return;}
         self.stable+=1;
-        let required=if self.samples.is_empty(){180}else{15};
-        if self.stable<required{return;}
+        let required=if self.samples.is_empty(){HUD_WARMUP+HUD_SAMPLES}else{15};
+        if self.stable<required||(self.samples.is_empty()&&!self.steady_hud.ready()){return;}
         if self.initial_draw.is_none(){self.initial_draw=Some((app.last_draw.chunks_drawn,app.last_draw.sections_drawn,app.last_draw.quads_drawn));}
         let expected=self.expected();
         if app.world.get_block(self.scene.edit)!=expected {
@@ -216,7 +252,20 @@ mod tests {
         let entry=WorldEntry{name:scene::NAME.into(),slug:"qa-malha-ab".into(),dir:base.clone(),
             save_path:base.join("mundo.dvxl"),seed:Some(scene::SEED),mode:None,size_bytes:0,modified_unix:None};
         Probe{root:base,entry,scene:Scene::new(),mode:'B',began:Instant::now(),done:false,
-            stamp:None,stable:0,pending:None,samples:Vec::new(),initial_draw:None}
+            stamp:None,stable:0,pending:None,samples:Vec::new(),initial_draw:None,steady_hud:Default::default()}
+    }
+    #[test]
+    fn mesh_ab_hud_steady_raw_cpu_reset_exact_percentiles(){
+        let mut h=SteadyHud::default();
+        for _ in 0..90{h.observe(true,99.,99.);}
+        h.observe(false,1.,1.);assert_eq!((h.warm,h.len),(0,0));
+        for _ in 0..61{h.observe(true,7.,7.);}
+        h.observe(true,7.,f32::NAN);assert_eq!((h.warm,h.len),(0,0));
+        for _ in 0..HUD_WARMUP{h.observe(true,100.,100.);}
+        for i in (1..=HUD_SAMPLES).rev(){h.observe(true,i as f64*2.,i as f32);}
+        assert_eq!(h.summarize(),Some([60.,114.,120.,228.]));
+        h.observe(false,0.,0.);assert_eq!(h.summarize(),Some([60.,114.,120.,228.]));
+        println!("MESH_AB_STEADY_HUD_OK warmup=60 samples=120 reset=2 raw=1 p50=60 p95=114 frozen=1");
     }
     #[test]
     fn mesh_ab_exact_12_edits_only_complete_latest_published_frame() {
@@ -250,7 +299,7 @@ mod tests {
         let mut p=Probe{root:base,entry,scene:Scene::new(),mode:'B',began:Instant::now(),done:false,
             stamp:None,stable:0,pending:Some(Pending{start:Instant::now(),want:GLASS,submitted:None,
                 published:None,worst:0.,over:0,frames:0,stream_peak:0.,ready_once:false}),
-            samples:Vec::new(),initial_draw:None};
+            samples:Vec::new(),initial_draw:None,steady_hud:Default::default()};
         p.capture(POS,11,0.25);p.capture(POS,12,0.30);
         p.upload(POS,11,1.,2.,100,5,true);
         assert!(p.pending.as_ref().unwrap().published.is_none());

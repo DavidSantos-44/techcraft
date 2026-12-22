@@ -173,6 +173,7 @@ if ($LASTEXITCODE -ne 0 -or $check -cnotcontains 'GENERAL_PREFLIGHT_OK') { throw
 if ($geral15) {
     $env:TECHCRAFT_MALHA_PARCIAL='1'
     $env:TECHCRAFT_ENTITY_FACE_ARRAY='1'
+    $env:TECHCRAFT_PERF_HUD_EXATO='1'
     $env:TECHCRAFT_QA_MALHA_AB_ROOT='controle-herdado'
     $env:TECHCRAFT_QA_MALHA_AB_MODE='B'
 }
@@ -282,6 +283,7 @@ if ($candidataMundoNovo) {
         }
         $env:TECHCRAFT_MALHA_PARCIAL=$null
         $env:TECHCRAFT_ENTITY_FACE_ARRAY=$null
+        $env:TECHCRAFT_PERF_HUD_EXATO=$null
         $env:TECHCRAFT_QA_MALHA_AB_ROOT=$null
         $env:TECHCRAFT_QA_MALHA_AB_MODE=$null
         Write-Output 'GENERAL_MESH_AB_PACKAGE_OK copies=2 identical=1 qa_unchanged=1 normal_unchanged=1 pilot_unchanged=1 updater=off'
@@ -478,7 +480,7 @@ if ($geral15) {
         'Na sala QA Recipientes e Bigorna, confira peitoral de ferro, olho de aranha, baiacu, maca dourada e leite se ainda nao testou. Efeitos no canto da tela e detalhes no inventario.',
         '3. S: crie mundo novo com seed 0. O piloto prepara nascentes naturais somente na regiao do spawn; espera o worker, nao altera saves do N ou T. Se recusar outra seed, nao cria arquivo. Coordenadas da seed 0 no roteiro da conversa.',
         '4. N: crie mundo livre, confira FPS com F3 no preset Bonito. Navio do End depende do catalogo Java local; recusa sem criar se indisponivel.',
-        '5. M: compare a malha antiga A e parcial B. Aguarde 12 edicoes automaticas, nao mova camera nem F3. Feche cada jogo quando o titulo disser medicao pronta; B inicia sozinho depois de A. Guarde os dois resultado-malha.txt da pasta indicada.',
+        '5. M: compare A antigo e B com malha parcial, faces e HUD otimizado. Aguarde 120 amostras F3 e 12 edicoes automaticas, nao mova camera nem F3. Feche cada jogo quando o titulo disser medicao pronta; B inicia sozinho depois de A. Guarde os dois resultado-malha.txt da pasta indicada.',
         'Se ainda nao testou o livro: escolha a primeira linha para obter Afiação com livro e lapis, use na bigorna.',
         'Os mundos anteriores continuam em T; sem repeticao obrigatoria. Atualizador desligado, texturas e sons da instalacao local.'
     )
@@ -491,7 +493,7 @@ if ($geral16) {
         '2. T > QA ovelhas e cores: tinja a branca de azul, tosquie, junte as vermelha e amarela usando trigo e reabra para conferir a la e a cria laranja.',
         '3. T > QA lulas e tinta: recolha tinta; fabrique moldura luminosa com tinta brilhante. T > QA placas escreviveis: escreva nas duas faces e reabra.',
         '4. Na sala QA Recipientes e Bigorna, confira peitoral de ferro, olho de aranha, baiacu, maca dourada e leite se ainda nao testou. Efeitos no canto da tela e detalhes no inventario.',
-        '5. M: compare a malha antiga A e parcial B. Aguarde 12 edicoes automaticas sem mover camera; guarde os dois resultados.',
+        '5. M: compare A antigo e B com malha parcial, faces e HUD otimizado. Aguarde 120 amostras F3 e 12 edicoes automaticas sem mover camera; guarde os dois resultados.',
         'S: crie mundo novo com seed 0. No Criativo, F3 X165 Y91 Z52; desca na mesma coluna ate Y-15, escavando apenas os blocos solidos. Observe a agua ao redor de X164 Y-15 Z56. N: mundo livre isolado; navio do End exige catalogo Java local.',
         'Os mundos anteriores seguem no menu. Sem alterar mundos pessoais. Atualizador desligado; recursos da instalacao local.'
     )
@@ -505,7 +507,7 @@ if ($geral17) {
         '2. T > QA observador: acione as montagens horizontal e vertical; teste a passagem de redstone quando muda o suporte de pocoes. Reabra e confira.',
         '3. T > QA quadros decorativos: clique nas tres paredes com os quadros do inventario, observe tamanhos adequados, retire o apoio e recolha o quadro. Salve e reabra. Arte vem somente do Java local.',
         'Se ainda nao testou, QA abelhas coleta e cria e QA ovelhas e cores continuam no menu.',
-        'M: compare A (malha antiga) e B (parcial + faces de entidades). Aguarde 12 edicoes automaticas sem mover a camera. Bonito fica igual.',
+        'M: compare A (malha antiga) e B (parcial + faces de entidades). Aguarde 120 amostras F3 e 12 edicoes automaticas sem mover a camera. Bonito fica igual.',
         'S: seed 0, no Criativo de um passo norte do spawn, suba acima da copa e voe para X165 Z52. Desca Y91 ate Y-15 pela mesma coluna, escavando solidos. Observe agua X164 Z56.',
         'Os mundos aprovados anteriores seguem no menu; nao repita testes aprovados. Atualizador desligado, nenhum save pessoal alterado.'
     )
