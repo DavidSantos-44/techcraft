@@ -228,7 +228,14 @@ impl FluidSystem {
                 }
                 let group: HashSet<ChunkPos> = positions.iter().copied().collect();
                 let deps: HashSet<ChunkPos> = positions.iter().flat_map(|&p| {
-                    [p, p.offset(1, 0), p.offset(-1, 0), p.offset(0, 1), p.offset(0, -1)]
+                    #[cfg(not(feature = "qa-relight-seams"))]
+                    { [p, p.offset(1, 0), p.offset(-1, 0), p.offset(0, 1), p.offset(0, -1)] }
+                    // Esquinas podem receber luz via duas faces no raio
+                    // de 15 voxels. Observa revisão de diagonais, mas só
+                    // religa as dependências que de fato mudaram.
+                    #[cfg(feature = "qa-relight-seams")]
+                    { [p, p.offset(1,0),p.offset(-1,0),p.offset(0,1),p.offset(0,-1),
+                        p.offset(1,1),p.offset(1,-1),p.offset(-1,1),p.offset(-1,-1)] }
                 }).collect();
                 let revisions = deps.into_iter().map(|p| (p, world.external_light_revision(p))).collect();
                 self.light_active = Some(LightJob {

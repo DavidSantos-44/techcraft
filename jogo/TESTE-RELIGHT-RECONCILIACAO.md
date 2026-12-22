@@ -45,3 +45,16 @@ identificar condição que resta sem ampliar arbitrariamente cobertura.
 
 Sem ativação de produção. A triagem de bocas fica em outro ramo até o
 relight estar estável. Nenhum save pessoal alterado.
+
+## Candidato1 local não basta (de965e3e)
+
+Ensaio dirigido Linux opt1: 6/8 iguais, 2/8 Light, filas0/0. Todos
+os casos cold (inclusive terreno sem fonte e arquivos idênticos)
+ficaram iguais; `Spring` fresh reverse nos orçamentos assimétricos
+ainda divergiu no canto (159,173,-17). Não promover. Candidato2 amplia
+a observação de revisões para diagonais do conjunto ativo (halo 3×3),
+**sem** enfileirar todos os vizinhos indiscriminadamente: só as
+dependências residentes cuja revisão de fato mudou entram na fila.
+Mesmo orçamento, mesmo algoritmo de duas fases. Essa alteração se
+baseia no canto local(15,15) e alcance horizontal até15; ainda exige
+RED/GREEN completo.
