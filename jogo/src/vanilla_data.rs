@@ -781,6 +781,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("tatu",&["entity.minecraft.armadillo"]),
     ("pincel",&["item.minecraft.brush"]),
     ("escama de tatu",&["item.minecraft.armadillo_scute"]),
+    ("armadura de lobo",&["item.minecraft.wolf_armor"]),
     ("esqueleto wither", &["entity.minecraft.wither_skeleton"]),
     ("esqueleto", &["entity.minecraft.skeleton"]),
     ("creeper", &["entity.minecraft.creeper"]),

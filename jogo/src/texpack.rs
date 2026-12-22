@@ -1801,7 +1801,7 @@ macro_rules! ibh {
 }
 
 pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
-    i!("escama de tatu","item/armadillo_scute"),i!("pincel","item/brush"),
+    i!("escama de tatu","item/armadillo_scute"),i!("pincel","item/brush"),i!("armadura de lobo","item/wolf_armor"),
     i!("corante branco", "item/white_dye"),
     i!("corante laranja", "item/orange_dye"),
     i!("corante magenta", "item/magenta_dye"),
@@ -2105,6 +2105,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
 // These sprites patch the two inventory menus only. The atlas and
 // item_icons used by the approved hotbar and held items stay unchanged.
 const MENU_FLAT_ICONS: &[(&str, &str)] = &[
+    ("escama de tatu","item/armadillo_scute"),("pincel","item/brush"),("armadura de lobo","item/wolf_armor"),
     ("barco de carvalho", "item/oak_boat"),
     ("carrinho de mina", "item/minecart"),
     ("sela", "item/saddle"),
@@ -2120,6 +2121,7 @@ const MENU_FLAT_ICONS: &[(&str, &str)] = &[
 const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
     use crate::item::*;
     &[
+        (ITEM_ARMADILLO_SCUTE,"item/armadillo_scute"),(ITEM_BRUSH,"item/brush"),(ITEM_WOLF_ARMOR,"item/wolf_armor"),
         (ITEM_OAK_BOAT, "item/oak_boat"),
         (ITEM_MINECART, "item/minecart"),
         (ITEM_BEETROOT, "item/beetroot"),
@@ -3455,7 +3457,20 @@ fn armadillo_local_sheet_and_item_sprites(){
     let path=tmp.join(texture_rel("entity/armadillo"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
     let path=tmp.join(texture_rel("item/brush"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,112,75,105,250,15,0,4,76,2,44,160,157,71,181,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
     let path=tmp.join(texture_rel("item/armadillo_scute"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,168,8,208,248,15,0,4,36,1,240,183,238,60,203,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let path=tmp.join(texture_rel("item/wolf_armor"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
     let pack=load_from_path(&tmp).unwrap();
+    for (id,name,tile,rgba) in [
+        (crate::item::ITEM_ARMADILLO_SCUTE,"escama de tatu",tex::TILE_ARMADILLO_SCUTE,[120,80,40,255]),
+        (crate::item::ITEM_BRUSH,"pincel",tex::TILE_BRUSH,[70,100,130,255]),
+        (crate::item::ITEM_WOLF_ARMOR,"armadura de lobo",tex::TILE_WOLF_ARMOR_ITEM,[40,80,120,255]) ]{
+        assert_eq!(pack.tile(tile).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==id).unwrap().1.pixel(0,0),rgba);
+    }
+    assert_eq!(crate::vanilla_data::vanilla_keys_for("armadura de lobo"),Some(&["item.minecraft.wolf_armor"][..]));
+    println!("WOLF_ARMOR_ITEM_ART_OK items=3 tile=3 hotbar=3 inventory=3 creative=3 drop=3 name=1");
     assert_eq!(pack.sheet(crate::mob_model::EntitySheet::Armadillo).unwrap().pixel(0,0),[40,80,120,255]);
     assert_eq!(pack.tile(tex::TILE_BRUSH).unwrap().pixel(0,0),[70,100,130,255]);
     assert_eq!(pack.tile(tex::TILE_ARMADILLO_SCUTE).unwrap().pixel(0,0),[120,80,40,255]);
