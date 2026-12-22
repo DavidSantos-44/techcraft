@@ -115,6 +115,69 @@ impl LightTarget<'_> {
 }
 
 fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+    chunk: LightTarget<'_>,
+    summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
+    (ox, oz): (i32, i32),
+    border: F,
+    ambient_sky: Option<u8>,
+    reset: bool,
+) {
+    #[cfg(feature="qa-light-linear")]
+    if linear_enabled() {
+        return compute_light_queued::<_,LinearQueue>(chunk,summaries,(ox,oz),border,ambient_sky,reset);
+    }
+    compute_light_queued::<_,Vec<(i32,i32,i32)>>(chunk,summaries,(ox,oz),border,ambient_sky,reset);
+}
+
+#[cfg(feature="qa-light-linear")]
+fn linear_enabled()->bool {
+    static FLAG:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    *FLAG.get_or_init(||std::env::var_os("TECHCRAFT_PERF_LIGHT_LINEAR").as_deref()==Some(std::ffi::OsStr::new("1")))
+}
+
+trait LightQueue:Default {
+    fn push(&mut self,cell:(i32,i32,i32));
+    fn propagate(&mut self,chunk:&mut LightTarget<'_>,sky:bool);
+}
+impl LightQueue for Vec<(i32,i32,i32)> {
+    #[inline] fn push(&mut self,cell:(i32,i32,i32)){Vec::push(self,cell)}
+    fn propagate(&mut self,chunk:&mut LightTarget<'_>,sky:bool){propagate(chunk,self,sky)}
+}
+#[cfg(feature="qa-light-linear")]
+#[derive(Default)]
+struct LinearQueue(Vec<u32>);
+#[cfg(feature="qa-light-linear")]
+impl LightQueue for LinearQueue {
+    #[inline] fn push(&mut self,(x,y,z):(i32,i32,i32)){self.0.push(Chunk::cell_index(x,y,z) as u32)}
+    fn propagate(&mut self,chunk:&mut LightTarget<'_>,sky:bool){
+        const SIDE:usize=CHUNK_SIZE as usize;
+        const LAYER:usize=SIDE*SIDE;
+        let table=class_table();
+        let (blocks,light)=chunk.blocks_and_light_mut(sky);
+        while let Some(index)=self.0.pop(){
+            let i=index as usize;
+            let level=light[i];
+            if level<=1{continue;}
+            let x=i%SIDE;let z=i/SIDE%SIDE;let y=i/LAYER;
+            // Mesmo sentido e ordem da pilha antiga: +X,-X,+Y,-Y,+Z,-Z.
+            // Não criar índice fora da dimensão, incluindo os quatro cantos.
+            let mut visit=|ni:usize,down:bool|{
+                let nclass=classify(table,blocks[ni]);
+                if nclass.opaque{return;}
+                let next=if sky&&down&&level==MAX_LIGHT{MAX_LIGHT}else{level.saturating_sub(nclass.light_attenuation.max(1))};
+                if next>light[ni]{light[ni]=next;self.0.push(ni as u32);}
+            };
+            if x+1<SIDE{visit(i+1,false);}
+            if x>0{visit(i-1,false);}
+            if y+1<WORLD_HEIGHT as usize{visit(i+LAYER,false);}
+            if y>0{visit(i-LAYER,true);}
+            if z+1<SIDE{visit(i+SIDE,false);}
+            if z>0{visit(i-SIDE,false);}
+        }
+    }
+}
+
+fn compute_light_queued<F: Fn(IVec3) -> (BlockId, u8, u8), Q:LightQueue>(
     mut chunk: LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     (ox, oz): (i32, i32),
@@ -130,8 +193,8 @@ fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     // --- sementes ---
     // Pilha em vez de fila: o ponto fixo da propagação não depende
     // da ordem, e Vec como pilha é o caminho mais barato.
-    let mut sky_queue: Vec<(i32, i32, i32)> = Vec::new();
-    let mut block_queue: Vec<(i32, i32, i32)> = Vec::new();
+    let mut sky_queue=Q::default();
+    let mut block_queue=Q::default();
 
     if let Some(ambient) = ambient_sky {
         seed_ambient(&mut chunk, summaries, ambient);
@@ -142,8 +205,8 @@ fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     seed_emissives(&mut chunk, summaries, &mut block_queue);
     seed_border(&mut chunk, summaries, ox, oz, &border, &mut sky_queue, &mut block_queue);
 
-    propagate(&mut chunk, &mut sky_queue, true);
-    propagate(&mut chunk, &mut block_queue, false);
+    sky_queue.propagate(&mut chunk,true);
+    block_queue.propagate(&mut chunk,false);
 }
 
 /// Fatia de luz de uma seção: as 16 camadas da seção são contíguas
@@ -184,10 +247,10 @@ fn seed_ambient(
 /// coluna a coluna. A semente de propagação continua sendo a
 /// célula aberta mais funda de cada coluna, como no cálculo
 /// célula a célula.
-fn seed_sky(
+fn seed_sky<Q:LightQueue>(
     chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
-    queue: &mut Vec<(i32, i32, i32)>,
+    queue: &mut Q,
 ) {
     let table = class_table();
     // Coluna (x + z*16) ainda sem teto opaco acima.
@@ -271,10 +334,10 @@ fn seed_sky(
 
 /// Emissivos: só varre seção que tem algum (resumo exato). Num
 /// chunk típico é 0 ou 1 seção, não as 16.
-fn seed_emissives(
+fn seed_emissives<Q:LightQueue>(
     chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
-    queue: &mut Vec<(i32, i32, i32)>,
+    queue: &mut Q,
 ) {
     let table = class_table();
     for (section, summary) in summaries.iter().enumerate() {
@@ -300,14 +363,14 @@ fn seed_emissives(
 /// `border` são exatamente as mesmas células/direções do cálculo
 /// célula a célula, incluindo y fora da faixa nas camadas extremas.
 #[allow(clippy::too_many_arguments)]
-fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8), Q:LightQueue>(
     chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     ox: i32,
     oz: i32,
     border: &F,
-    sky_queue: &mut Vec<(i32, i32, i32)>,
-    block_queue: &mut Vec<(i32, i32, i32)>,
+    sky_queue: &mut Q,
+    block_queue: &mut Q,
 ) {
     let table = class_table();
     for (section, summary) in summaries.iter().enumerate() {
@@ -338,14 +401,14 @@ fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8)>(
 
 /// Uma célula de perímetro recebendo luz de fora do chunk.
 #[allow(clippy::too_many_arguments)]
-fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8), Q:LightQueue>(
     chunk: &mut LightTarget<'_>,
     table: &[crate::chunk::BlockClass],
     ox: i32,
     oz: i32,
     border: &F,
-    sky_queue: &mut Vec<(i32, i32, i32)>,
-    block_queue: &mut Vec<(i32, i32, i32)>,
+    sky_queue: &mut Q,
+    block_queue: &mut Q,
     lx: i32,
     y: i32,
     lz: i32,
@@ -454,4 +517,94 @@ pub fn face_brightness(sky: u8, block: u8, daylight: f32) -> [f32; 3] {
         sky_b.max(block_b * 0.82),
         sky_b.max(block_b * 0.58),
     ]
+}
+
+#[cfg(all(test,feature="qa-light-linear"))]
+mod linear_tests {
+    use super::*;
+    use crate::{block::{AIR,GLOWSTONE,STONE,WATER,TORCH},chunk::ChunkPos,dimension::Dimension,generation::generate_chunk_for};
+    use std::{cell::RefCell,time::Instant,hint::black_box};
+
+    type Pair=(Vec<u8>,Vec<u8>);
+    struct Case {chunk:Chunk, neighbors:[Chunk;4],ambient:Option<u8>}
+    impl Case{
+        fn new(dimension:Dimension,seed:u64,pos:ChunkPos)->Self{
+            let chunk=generate_chunk_for(dimension,seed,pos);
+            let neighbors=[(1,0),(-1,0),(0,1),(0,-1)].map(|(dx,dz)|{
+                let mut c=generate_chunk_for(dimension,seed,pos.offset(dx,dz));
+                compute_chunk_light_ambient(&mut c,&BlockRegistry::new(),|_|(AIR,0,0),dimension.ambient_sky_light());
+                c
+            });
+            Self{chunk,neighbors,ambient:dimension.ambient_sky_light()}
+        }
+        fn border(&self,p:IVec3)->(BlockId,u8,u8){
+            let cp=ChunkPos::from_world(p.x,p.z);let pos=self.chunk.pos;
+            let n=match(cp.x-pos.x,cp.z-pos.z){(1,0)=>0,(-1,0)=>1,(0,1)=>2,(0,-1)=>3,_=>return(AIR,self.ambient.unwrap_or(0),0)};
+            if !(0..WORLD_HEIGHT).contains(&p.y){return (AIR,0,0)}
+            let lx=p.x.rem_euclid(CHUNK_SIZE);let lz=p.z.rem_euclid(CHUNK_SIZE);
+            let (sky,block)=self.neighbors[n].light(lx,p.y,lz);
+            (self.neighbors[n].get(lx,p.y,lz),sky,block)
+        }
+        fn run<Q:LightQueue>(&self,d:&mut Pair,trace:Option<&RefCell<Vec<IVec3>>>){
+            let (sky,block)=d;
+            compute_light_queued::<_,Q>(LightTarget{blocks:self.chunk.blocks(),sky,block},
+                self.chunk.section_summaries(),self.chunk.pos.origin(),
+                |p|{if let Some(t)=trace{t.borrow_mut().push(p);}self.border(p)},self.ambient,true);
+        }
+        fn pair(&self)->Pair{(vec![0;self.chunk.blocks().len()],vec![0;self.chunk.blocks().len()])}
+    }
+    fn cases()->Vec<Case>{
+        let mut cases=Vec::new();
+        for dim in [Dimension::Overworld,Dimension::Infernal,Dimension::Final]{
+            for (seed,pos) in [(7,ChunkPos::new(0,0)),(10972397103727567392,ChunkPos::new(23,-15)),(23,ChunkPos::new(-1,1))]{
+                cases.push(Case::new(dim,seed,pos));
+            }
+        }
+        // Vão de caverna artificial cruza costura, água e emissivos.
+        let mut c=Case::new(Dimension::Overworld,23,ChunkPos::new(-1,-1));
+        c.neighbors=[(1,0),(-1,0),(0,1),(0,-1)].map(|(dx,dz)|Chunk::new(c.chunk.pos.offset(dx,dz)));
+        for y in 30..45{for z in 0..16{for x in 0..16{
+            c.chunk.set(x,y,z,if y==30||y==44{STONE}else if y<36&&x<8{WATER}else{AIR});
+        }}}
+        for (x,y,z,block) in [(15,38,8,GLOWSTONE),(0,40,0,TORCH),(15,WORLD_HEIGHT-1,15,GLOWSTONE)]{c.chunk.set(x,y,z,block);}
+        cases.push(c);
+        cases
+    }
+    #[test]
+    fn linear_light_bytes_border_order_and_removal(){
+        let mut cases=cases();let mut matched=0;let mut calls=0;
+        for c in &cases{
+            let (mut a,mut b)=(c.pair(),c.pair());
+            let (ta,tb)=(RefCell::new(Vec::new()),RefCell::new(Vec::new()));
+            c.run::<Vec<(i32,i32,i32)>>(&mut a,Some(&ta));c.run::<LinearQueue>(&mut b,Some(&tb));
+            assert_eq!(a,b);assert_eq!(ta,tb);calls+=ta.borrow().len();matched+=a.0.len()*2;
+            // Recompute over old channels, no stale light from reused buffers.
+            b.0.fill(7);b.1.fill(15);c.run::<LinearQueue>(&mut b,None);assert_eq!(a,b);
+        }
+        let c=cases.last_mut().unwrap();let mut a=c.pair();let mut b=c.pair();
+        c.run::<LinearQueue>(&mut b,None);let near=Chunk::cell_index(14,38,8);
+        assert_eq!(b.1[near],14);
+        c.chunk.set(15,38,8,AIR);
+        c.run::<Vec<(i32,i32,i32)>>(&mut a,None);c.run::<LinearQueue>(&mut b,None);
+        assert_eq!(a,b);assert_eq!(b.1[near],0);
+        println!("LIGHT_LINEAR_EXACT_OK cases=10 removal=1 water=1 dimensions=3 border_calls={calls} matched_bytes={matched}");
+    }
+    #[test]
+    #[ignore="release CPU benchmark"]
+    fn linear_light_bench_real(){
+        let cases=cases();
+        for (i,c) in cases.iter().enumerate(){
+            let mut a=c.pair();let mut b=c.pair();let(mut ta,mut tb)=(Vec::new(),Vec::new());
+            for j in 0..44 {
+                let mut old=||{let t=Instant::now();c.run::<Vec<(i32,i32,i32)>>(&mut a,None);black_box(&a);t.elapsed().as_secs_f64()*1000.};
+                let mut new=||{let t=Instant::now();c.run::<LinearQueue>(&mut b,None);black_box(&b);t.elapsed().as_secs_f64()*1000.};
+                let (x,y)=if j%2==0{(old(),new())}else{let y=new();(old(),y)};
+                if j>=4{ta.push(x);tb.push(y);}
+                assert_eq!(a,b);
+            }
+            let p=|v:&mut Vec<f64>|{v.sort_by(f64::total_cmp);(v[19],v[37])};
+            let (a50,a95)=p(&mut ta);let(b50,b95)=p(&mut tb);
+            println!("LIGHT_LINEAR_CPU case={i} p50_old={a50:.4} p50_new={b50:.4} p95_old={a95:.4} p95_new={b95:.4}");
+        }
+    }
 }

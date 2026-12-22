@@ -1,0 +1,47 @@
+name: "TechCraft: fila linear exata de luz"
+on:
+  push:
+    branches: ['dot/qa-light-linear-queue']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  exact:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - run: |
+          $env:TECHCRAFT_PERF_LIGHT_LINEAR='1'
+          $out=@(cargo +stable test --locked --features qa-light-linear --lib --test dot_reluz_bordas --test dot_reluz_rascunho --test dot_remesh_luz --test agua_vanilla --test dot_agua_cpu -- --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          if($code -ne 0){throw 'regressao luz'}
+          $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if(-not ($out -cmatch '^LIGHT_LINEAR_EXACT_OK cases=10 removal=1 water=1 dimensions=3 border_calls=[0-9]+ matched_bytes=[0-9]+$')){throw 'oracle'}
+          cargo +stable check --locked --all-targets
+          if($LASTEXITCODE -ne 0){throw 'default'}
+      - run: |
+          $out=@(cargo +stable test --locked --release --features qa-light-linear --lib linear_light_bench_real -- --ignored --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          if($code -ne 0){throw 'bench'}
+          $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if(@($out|Where-Object {$_ -cmatch '^LIGHT_LINEAR_CPU case='}).Count -ne 10){throw 'medicoes incompletas'}
