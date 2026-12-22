@@ -359,5 +359,36 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
         assert!(game_from_bytes(&corrupt).is_err());
     }
     println!("GENERAL_TWELVE_FOOTERS_OK restock=62 observer=59 sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 days=2 reopens=2 cap=2 pulse=1 corrupt=2");
+    // V80 protege os doze rodapés anteriores sem mudar seus bytes.
+    w.set_block_quiet(front_at,AIR);Redstone::new().tick(&mut w,0.05);
+    mob.villager=Some(d);
+    let baseline=serialize(&w,mob);
+    let vrc_at=baseline.len()-4-12;
+    assert_eq!(&baseline[vrc_at+8..vrc_at+12],b"VRC2");
+    assert_eq!(u32::from_le_bytes(baseline[vrc_at+4..vrc_at+8].try_into().unwrap()),59);
+    let mut farm=jogo_voxel::villager_farm::FarmState::default();
+    let mut inv=jogo_voxel::villager_farm::PrivateInventory::default();
+    inv.slots[0]=Some(ItemStack::new(&items,jogo_voxel::item::ITEM_SEEDS,4));
+    farm.inventories.insert(mob.id,inv.clone());w.villager_farm=Some(farm);
+    for _ in 0..2{
+        let bytes=serialize(&w,mob);assert_eq!(save_version_of(&bytes),Some(80));
+        let footer=bytes.len()-4-12;
+        assert_eq!(&bytes[footer+8..footer+12],b"VIN8");
+        assert_eq!(u32::from_le_bytes(bytes[footer+4..footer+8].try_into().unwrap()),62);
+        let n=u32::from_le_bytes(bytes[footer..footer+4].try_into().unwrap())as usize;
+        let mut inner=bytes[..footer-n].to_vec();
+        inner[4..8].copy_from_slice(&62u32.to_le_bytes());
+        let crc=jogo_voxel::texpack::crc32(&inner);inner.extend_from_slice(&crc.to_le_bytes());
+        assert_eq!(inner,baseline);
+        let loaded=game_from_bytes(&bytes).unwrap();assert_eq!(loaded.versao,80);
+        assert_eq!(loaded.world.villager_farm.as_ref().unwrap().inventories[&mob.id],inv);
+        assert_eq!(loaded.world.farm_records(),colored);assert_eq!(loaded.world.bees,colony);
+        assert_eq!(loaded.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+        assert_eq!(loaded.world.item_frames(),&expected);assert_eq!(loaded.world.squid_records(),&rows);
+        assert_eq!(loaded.player.unwrap().survival,player.survival);
+        assert_eq!(loaded.village_mobs[0].villager.unwrap().daily_restock,d.daily_restock);
+        w=loaded.world;
+    }
+    println!("VILLAGER_FARM_MIXED_FOOTERS_OK inventory=80 restock=62 observer=59 inner_bytes=1 reopens=2");
     }
 }
