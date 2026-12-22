@@ -19675,3 +19675,26 @@ fn geral_abelhas_coleta_e_cria_mesmo_save() {
     assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_HONEYCOMB).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);
     println!("GENERAL_BEES_APP_OK full=2 comb=3 honey=1 fed=2 baby=1 reopen=1 before_save_unchanged=1");
 }
+
+#[cfg(test)]
+#[test]
+fn ninho_carvalho_qa_app_farinha_e_ninho_real(){
+    use crate::{bee_tree::{QA_SEED,mark_arena},item::ITEM_BONE_MEAL};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let sapling=IVec3::new(8,150,8);
+    app.world.set_block_quiet(sapling+IVec3::new(0,-1,0),crate::block::DIRT);
+    app.world.set_block_quiet(sapling,crate::block::SAPLING);
+    app.world.set_block_quiet(sapling+IVec3::new(2,0,0),crate::block::FLOWER);
+    app.farm_rng=crate::farming::FarmRng::new(52);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_BONE_MEAL,2));
+    app.player=Player::new(Vec3::new(8.5,148.8,11.5));app.player.yaw=0.;app.player.pitch=0.;
+    app.use_right(true);
+    assert_eq!(app.world.get_block(sapling),crate::block::LOG);
+    assert_eq!(app.held_stack().unwrap().count,1);
+    assert_eq!(app.world.bees.hives.len(),1);assert_eq!(app.world.bees.bees.len(),3);
+    let restored=save::game_from_bytes(&save::world_to_bytes(&app.world)).unwrap().world;
+    assert_eq!(restored.bees,app.world.bees);
+    println!("BEE_TREE_APP_OK consumed=1 nests=1 bees=3 reopened=1");
+}

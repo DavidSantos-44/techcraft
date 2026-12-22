@@ -275,7 +275,7 @@ pub fn random_tick(
         } else if id == SAPLING {
             if rng.next() % 6 == 0 {
                 if let Some(edits) = tree_edits(world, pos, false) {
-                    changed.extend(commit_tree(world, edits));
+                    changed.extend(commit_tree_qa_nest(world,pos,edits,rng));
                 }
             }
         } else if id == SUGAR_CANE {
@@ -341,7 +341,7 @@ pub fn apply_bone_meal(world: &mut World, pos: IVec3, rng: &mut FarmRng) -> Bone
         }
         if rng.next() % 100 < 45 {
             if let Some(edits) = tree_edits(world, pos, true) {
-                return Grew(commit_tree(world, edits));
+                return Grew(commit_tree_qa_nest(world,pos,edits,rng));
             }
         }
         return ConsumedNoGrowth;
@@ -415,6 +415,21 @@ fn tree_edits(world: &World, pos: IVec3, resident_only: bool) -> Option<Vec<(IVe
     Some(edits)
 }
 
+/// Mesmo lote de crescimento já aprovado. Fora do mundo QA, não
+/// sorteia, não consulta flor nem muda sequer um voxel do caminho anterior.
+fn commit_tree_qa_nest(world:&mut World,root:IVec3,mut edits:Vec<(IVec3,BlockId)>,rng:&mut FarmRng)->Vec<IVec3>{
+    let plan=crate::bee_tree::candidate(world,root,&edits).filter(|_|crate::bee_tree::chance_qa(rng.next()));
+    if let Some((p,pose))=plan{edits.push((p,pose.id()));}
+    let changed=commit_tree(world,edits);
+    if let Some((p,_))=plan{
+        // A validação de capacidade é feita antes de escrever a árvore;
+        // world.set_block_quiet registra o ninho antes de adicionar abelhas.
+        if changed.contains(&p){
+            for _ in 0..crate::bee::CAPACITY{let added=world.bees.add_inside_qa(p);debug_assert!(added);}
+        }
+    }
+    changed
+}
 fn commit_tree(world: &mut World, edits: Vec<(IVec3, BlockId)>) -> Vec<IVec3> {
     let mut changed = Vec::with_capacity(edits.len());
     let mut chunks = Vec::<ChunkPos>::new();
@@ -549,4 +564,71 @@ pub(crate) fn chorus_flower_support(world:&World,pos:IVec3) -> ChorusSupport {
     }
     if let Some(chunk)=pending { return Deferred(chunk); }
     if stems==1 && !blocked { Supported } else { Unsupported }
+}
+
+#[cfg(test)]
+mod bee_tree_qa_tests{
+    use super::*;
+    use crate::{bee::{HivePose,CAPACITY},bee_tree::{QA_SEED,mark_arena,near_flower,chance_qa},block::{FLOWER,DANDELION,STONE},save::{game_from_bytes,world_to_bytes}};
+    const P:IVec3=IVec3::new(8,150,8);
+    fn fixture(signed:bool,flower:Option<IVec3>)->World{
+        let mut w=World::new(QA_SEED);w.set_block_quiet(P+IVec3::new(0,-1,0),DIRT);
+        w.set_block_quiet(P,SAPLING);
+        if signed{mark_arena(&mut w);}
+        if let Some(f)=flower{w.set_block_quiet(f,FLOWER);}
+        w
+    }
+    #[test]
+    fn ninho_carvalho_qa_chance_condicao_dois_caminhos_e_controle(){
+        let mut sample=FarmRng::new(QA_SEED);
+        let count=(0..10_000).filter(|_|chance_qa(sample.next())).count();
+        assert_eq!(count,513);
+        let flower=P+IVec3::new(0,0,2);
+        assert!(near_flower(&fixture(true,Some(flower)),P));
+        let mut yellow=fixture(true,None);yellow.set_block_quiet(flower,DANDELION);
+        assert!(near_flower(&yellow,P));
+        assert!(matches!(apply_bone_meal(&mut yellow,P,&mut FarmRng::new(52)),BoneMealResult::Grew(_)));
+        assert_eq!(yellow.bees.hives.len(),1);assert_eq!(yellow.bees.bees.len(),CAPACITY);
+        let mut yellow_far=fixture(true,None);yellow_far.set_block_quiet(P+IVec3::new(0,1,1),DANDELION);
+        assert!(!near_flower(&yellow_far,P));
+        println!("BEE_TREE_DANDELION_OK same_y=1 other_y=0 bees=3");
+
+        for f in [P+IVec3::new(0,1,1),P+IVec3::new(0,0,3)]{assert!(!near_flower(&fixture(true,Some(f)),P));}
+        let mut signed=fixture(true,Some(flower));
+        let expected=tree_edits(&signed,P,true).unwrap();
+        let mut ordinary=fixture(false,Some(flower));
+        let mut no_flower=fixture(true,None);
+        let mut rng=FarmRng::new(52);let mut control_rng=FarmRng::new(52);let mut no_rng=FarmRng::new(52);
+        assert!(matches!(apply_bone_meal(&mut signed,P,&mut rng),BoneMealResult::Grew(_)));
+        assert!(matches!(apply_bone_meal(&mut ordinary,P,&mut control_rng),BoneMealResult::Grew(_)));
+        assert!(matches!(apply_bone_meal(&mut no_flower,P,&mut no_rng),BoneMealResult::Grew(_)));
+        assert_eq!(ordinary.bees.bees.len(),0);assert_eq!(no_flower.bees.bees.len(),0);
+        let mut missed=fixture(true,Some(flower));
+        assert!(matches!(apply_bone_meal(&mut missed,P,&mut FarmRng::new(6)),BoneMealResult::Grew(_)));
+        assert!(missed.bees.hives.is_empty());
+        // O mundo comum tem o mesmo estado de RNG do caminho anterior:
+        // uma única chance de crescimento, sem chance extra de ninho.
+        let mut legacy_rng=FarmRng::new(52);assert!(legacy_rng.next()%100<45);
+        let next=legacy_rng.next();assert_eq!(control_rng.next(),next);assert_eq!(no_rng.next(),next);
+        let mut legacy=fixture(false,Some(flower));
+        let prior_edits=tree_edits(&legacy,P,true).unwrap();commit_tree(&mut legacy,prior_edits);
+        for chunk in ordinary.chunks(){assert_eq!(chunk.blocks(),legacy.chunk(chunk.pos).unwrap().blocks());}
+        for &(p,id) in &expected{assert_eq!(ordinary.get_block(p),id);assert_eq!(signed.get_block(p),id);}
+        assert_eq!(signed.bees.hives.len(),1);assert_eq!(signed.bees.bees.len(),CAPACITY);
+        let (&nest,record)=signed.bees.hives.iter().next().unwrap();assert_eq!(record.honey,0);
+        let pose=HivePose::from_id(signed.get_block(nest)).unwrap();assert!(pose.nest&&!pose.full);
+        assert!(signed.get_block(pose.exit(nest)).is_air());
+        assert_eq!(signed.get_block(nest+IVec3::new(0,1,0)),LEAVES);
+        assert!(matches!(apply_bone_meal(&mut signed,P,&mut rng),BoneMealResult::Invalid));assert_eq!(signed.bees.bees.len(),CAPACITY);
+        let reopened=game_from_bytes(&world_to_bytes(&signed)).unwrap().world;
+        assert_eq!(reopened.bees,signed.bees);
+        let mut blocked=fixture(true,Some(flower));blocked.set_block_quiet(P+IVec3::new(0,1,0),STONE);
+        assert_eq!(apply_bone_meal(&mut blocked,P,&mut FarmRng::new(52)),BoneMealResult::ConsumedNoGrowth);
+        assert!(blocked.bees.hives.is_empty());
+        let mut natural=fixture(true,Some(flower));
+        let changes=random_tick(&mut natural,P+IVec3::new(14,2,13),1,&mut FarmRng::new(218));
+        assert_eq!(natural.bees.hives.len(),1);assert_eq!(natural.bees.bees.len(),3);
+        assert!(changes.iter().any(|p|HivePose::from_id(natural.get_block(*p)).is_some()));
+        println!("BEE_TREE_QA_OK samples=10000 hits=513 routes=2 same_y=1 controls=2 miss=1 blocked=1 bees=3 reopened=1");
+    }
 }
