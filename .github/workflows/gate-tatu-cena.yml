@@ -1,0 +1,51 @@
+name: "TechCraft: cena de tatu/escova"
+on:
+  push:
+    branches: ['dot/qa-tatu-cena']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  sheep:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Lobo, IA, arte local e saves
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test dot_lobo --test dot_armadillo --test modelos_mobs --test telas_chefes --test dados_vanilla --test audio --test pacote_texturas --test dot_tesoura --test dot_curral_codec --test dot_drops_save --test dot_postura_save --test dot_bacalhau --test dot_integracao_rio_tesoura --test dot_paleta_cores --test survival --test final -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('WOLF_APP_OK angry_rejected=1 failed=1 tamed=1 health=40 sit=1 follow=1 owner_damage_no_aggro=1 reopened=1','WOLF_RULES_OK rolls=3000 creative=1','WOLF_SAVE_OK rows=2 row_bytes=41 v76=1 colored_v58=1 legacy_bytes=1 invalid=3','WOLF_LOCAL_ART_OK sheets=3','ARMADILLO_APP_OK eye=1 rolled_ticks=80 hidden_parts=1 survival_scutes=4 durability=64:32:16:0 creative=1 reopened=1','ARMADILLO_SAVE_RECIPE_OK v81=1 prior_v76=1 record_bytes=40 inner_exact=1 recipe=1 invalid=2','ARMADILLO_LOCAL_ART_OK sheet=1 sprites=2')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) {throw "Faltou $marker"}
+          }
+      - name: Cena descartável e App verdadeiro
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP ("tatu-" + $env:GITHUB_RUN_ID)
+          $o = @(cargo +stable run --locked --example dot_qa_tatu -- $root)
+          $code=$LASTEXITCODE
+          $o | Write-Output
+          if($code -ne 0 -or $o -cnotcontains 'GENERAL_ARMADILLO_PREPARE_OK adult=1 brushes=2 eyes=8 reach=1 version=81 reopened=1 source_unchanged=1'){throw "Preparador"}
+          $env:TECHCRAFT_TEST_GENERAL_ARMADILLO_ROOT=$root
+          $o=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib tatu_prepared_app_brush_roll_save -- --ignored --nocapture)
+          $code=$LASTEXITCODE
+          $o | Write-Output
+          if($code -ne 0 -or $o -cnotcontains 'GENERAL_ARMADILLO_PREPARED_APP_OK brushes=2 scutes=2 durability=32 rolled=1 reopened=1 before_save_unchanged=1'){throw "App cena"}
+      - name: Compilação do restante dos alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets
