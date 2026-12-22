@@ -99,6 +99,7 @@ pub struct World {
     falling_archive: Vec<crate::falling_blocks::FallRecord>,
     item_frames: Vec<crate::item_frame::ItemFrame>,
     sign_texts:HashMap<IVec3,crate::sign::SignText>,
+    pub(crate) observers:crate::observer::ObserverQueue,
     ship_treasures: Vec<crate::ship_treasure::ShipTreasure>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
@@ -137,6 +138,7 @@ impl World {
             falling_archive: Vec::new(),
             item_frames: Vec::new(),
             sign_texts:HashMap::new(),
+            observers:Default::default(),
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
@@ -651,6 +653,7 @@ impl World {
 
     pub fn insert_chunk(&mut self, chunk: Chunk) {
         let pos = chunk.pos;
+        self.replace_observer_chunk(&chunk);
         self.chunks.insert(pos, chunk);
         // A luz atravessa a borda: o chunk novo e os vizinhos recalculam.
         self.relight_area(pos);
@@ -664,6 +667,7 @@ impl World {
         let mut positions: Vec<ChunkPos> = Vec::new();
         for chunk in chunks {
             let pos = chunk.pos;
+            self.replace_observer_chunk(&chunk);
             self.chunks.insert(pos, chunk);
             for p in [
                 pos,
@@ -900,6 +904,9 @@ impl World {
         if removido.is_some() {
             self.next_light_revision += 1;
             self.external_light_revisions.remove(&pos);
+            if !self.observers.is_empty() {
+                if let Some(c)=&removido {for (p,_) in crate::observer::positions(c){self.observers.remove(p);}}
+            }
             self.registrar(MudancaMundo::ChunkDescarregado(pos));
         }
         removido
@@ -963,6 +970,69 @@ impl World {
         }
     }
 
+    fn observer_edit(&mut self,p:IVec3,old:BlockId,id:BlockId) {
+        use crate::observer as o;
+        let before=o::state(old);
+        let after=o::state(id);
+        if old==crate::block::BREWING_STAND{self.observers.brewing_edits.remove(&p);}
+        // Mudanças de saída avisam também os receptores de um cubo
+        // conduzido, inclusive quando quebramos o observador ligado.
+        if before!=after{
+            if let Some(s)=before.filter(|s|s.powered){self.observers.dirty_outputs.insert(p+o::offset(s.facing^1));}
+            if let Some(s)=after.filter(|s|s.powered){self.observers.dirty_outputs.insert(p+o::offset(s.facing^1));}
+        }
+        if before.map(|s|s.facing)!=after.map(|s|s.facing){
+            if before.is_some(){self.observers.remove(p);}
+            if let Some(s)=after{
+                self.observers.insert(p,s.facing);
+                if s.powered{self.observers.schedule(p);}
+            }
+        }
+        // Early out is constant when there are no observers at all.
+        self.observer_sensor_edit(p);
+    }
+
+    fn observer_sensor_edit(&mut self,p:IVec3){
+        use crate::observer as o;
+        if self.observers.is_empty(){return;}
+        let mut watched=self.observers.watched_faces(p);
+        while watched!=0{
+            let face=watched.trailing_zeros()as u8;watched&=watched-1;
+            let candidate=p+o::offset(face^1);
+            if o::state(self.get_block(candidate)).is_some_and(|s|s.facing==face&&!s.powered){
+                self.observers.schedule(candidate);
+            }
+        }
+    }
+
+    /// HAS_BOTTLE_0/1/2 são estados booleanos do suporte vanilla. A
+    /// troca de inventário permanece separada da atualização do bloco.
+    #[cfg(feature="render")]
+    pub(crate) fn note_observer_brewing(&mut self,p:IVec3,before:u8,after:u8){
+        if before==after||self.get_block(p)!=crate::block::BREWING_STAND{return;}
+        let pending=self.observers.brewing_edits.entry(p).or_insert((before,after));
+        pending.1=after;
+        if pending.0==pending.1{self.observers.brewing_edits.remove(&p);}
+    }
+
+    pub(crate) fn flush_observer_brewing(&mut self){
+        if self.observers.brewing_edits.is_empty(){return;}
+        let mut changes:Vec<_>=std::mem::take(&mut self.observers.brewing_edits).into_keys().collect();
+        changes.sort_unstable_by_key(|p|(p.x,p.y,p.z));
+        for p in changes{
+            if self.get_block(p)==crate::block::BREWING_STAND{self.observer_sensor_edit(p);}
+        }
+    }
+
+    fn replace_observer_chunk(&mut self,chunk:&Chunk){
+        if let Some(old)=self.chunks.get(&chunk.pos){
+            if !self.observers.is_empty(){
+                for (p,_) in crate::observer::positions(old){self.observers.remove(p);}
+            }
+        }
+        for (p,s) in crate::observer::positions(chunk){self.observers.insert(p,s.facing);}
+    }
+
     /// Coloca bloco; cria o chunk (vazio, sem geração) se ainda não existir,
     /// para edição nunca falhar silenciosamente. Retorna o bloco anterior.
     pub fn set_block(&mut self, p: IVec3, id: BlockId) -> BlockId {
@@ -991,6 +1061,7 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         // Luz localizada: chunks afetados + vizinhos deles (a luz anda no
         // máximo 15 blocos, então nunca passa disso), em duas fases para
@@ -1035,6 +1106,7 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         old
     }
@@ -1044,6 +1116,7 @@ impl World {
         let cp = ChunkPos::from_world(p.x, p.z);
         let (ox, oz) = cp.origin();
         let cell = [p.x - ox, p.y, p.z - oz];
+        let was_lit=self.lit_furnace_cells.get(&cp).is_some_and(|cells|cells.binary_search(&cell).is_ok());
         if lit {
             let cells = self.lit_furnace_cells.entry(cp).or_default();
             if let Err(index) = cells.binary_search(&cell) {
@@ -1053,6 +1126,7 @@ impl World {
             if let Ok(index) = cells.binary_search(&cell) { cells.remove(index); }
             if cells.is_empty() { self.lit_furnace_cells.remove(&cp); }
         }
+        if was_lit!=lit {self.observer_sensor_edit(p);}
     }
 
     pub(crate) fn lit_furnace_cells(&self, cp: ChunkPos) -> &[[i32; 3]] {
@@ -1062,9 +1136,16 @@ impl World {
     #[cfg(feature = "render")]
     pub(crate) fn restore_furnace_lights(&mut self, states: &HashMap<IVec3, crate::furnace::FurnaceState>) {
         self.lit_furnace_cells.clear();
-        for (&pos, state) in states {
-            if state.is_burning() { self.set_furnace_lit(pos, true); }
+        // Reconstrução de cache após carregar não é alteração de
+        // bloco no mundo; não deve disparar um observador.
+        for (&p, state) in states {
+            if state.is_burning() && (0..WORLD_HEIGHT).contains(&p.y) {
+                let cp=ChunkPos::from_world(p.x,p.z);
+                let (ox,oz)=cp.origin();
+                self.lit_furnace_cells.entry(cp).or_default().push([p.x-ox,p.y,p.z-oz]);
+            }
         }
+        for cells in self.lit_furnace_cells.values_mut(){cells.sort_unstable();cells.dedup();}
     }
 
     pub fn is_solid(&self, p: IVec3) -> bool {

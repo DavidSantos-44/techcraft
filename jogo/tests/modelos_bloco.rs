@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 161+16+1); // Inclui 16 lãs e dente-de-leão.
+    assert_eq!(block_mappings().len(), 161+16+1+12); // Paleta, dente-de-leão, observador.
     for color in jogo_voxel::dye_palette::DyeColor::ALL {
         assert!(block_mappings().iter().any(|m|m.block==color.block()&&m.blockstate==color.art().block_id));
     }
@@ -598,4 +598,51 @@ fn aparelhos_apagados_mesmo_material_por_face_com_e_sem_modelo() {
             assert_eq!(counts,[4,4,4,12]);
         }
     }
+}
+
+#[test]
+fn observer_maps_all_twelve_local_states_with_correct_faces(){
+    use jogo_voxel::{observer as o,texture::*};
+    let mut models=fixture_models();
+    let mut variants=Vec::new();
+    let names=["north","south","east","west","up","down"];
+    // Modelos da fixture são próprios: textura identificável em cada
+    // normal, sem copiar JSON ou PNG da instalação. Cada estado recebe
+    // um modelo explicitamente orientado para provar o resolvedor.
+    let normals=[(2,-1),(2,1),(0,1),(0,-1),(1,1),(1,-1)];
+    for face in 0..6{
+        for on in [false,true]{
+            let id=o::block(face,on);let name=format!("block/test_observer_{}_{}",face,on);
+            let tiles=normals.iter().map(|&(axis,sign)| match o::face_tile(id,axis,sign).unwrap(){
+                TILE_OBSERVER_FRONT=>"observer_front",TILE_OBSERVER_BACK=>"observer_back",
+                TILE_OBSERVER_BACK_ON=>"observer_back_on",TILE_OBSERVER_TOP=>"observer_top",_=>"observer_side",
+            }).collect::<Vec<_>>();
+            let textures=names.iter().zip(tiles).map(|(side,t)|format!(r#""{side}":"block/{t}""#)).collect::<Vec<_>>().join(",");
+            models.insert(name.clone(),json(&format!(r#"{{"parent":"block/cube","textures":{{{textures}}}}}"#)));
+            variants.push(format!(r#""facing={},powered={on}":{{"model":"{name}"}}"#,names[face as usize]));
+        }
+    }
+    let states=HashMap::from([("observer".into(),json(&format!(r#"{{"variants":{{{}}}}}"#,variants.join(","))))]);
+    let registry=BlockRegistry::new();let baked=bake_models(&states,&models,registry.len());
+    for face in 0..6{
+        for on in [false,true]{
+            let id=o::block(face,on);let quads=baked.quads(id).unwrap();
+            assert_eq!(quads.len(),6);
+            for q in quads {
+                let axis=q.normal.iter().position(|n|n.abs()>0.5).unwrap();
+                let expected=o::face_tile(id,axis,q.normal[axis] as i32).unwrap();
+                assert_eq!(q.tile,expected);
+            }
+            let mut chunk=Chunk::new(ChunkPos::new(0,0));chunk.set(8,150,8,id);
+            for models in [None,Some(&baked)]{
+                let mesh=mesh_chunk_with_models(&chunk,&registry,|_|jogo_voxel::block::AIR,|_|(15,0),models);
+                assert_eq!(mesh.vertices.len(),24);
+                for v in mesh.vertices{
+                    let axis=v.normal.iter().position(|n|n.abs()>0.5).unwrap();
+                    assert_eq!(v.tile,u32::from(o::face_tile(id,axis,v.normal[axis] as i32).unwrap()));
+                }
+            }
+        }
+    }
+    println!("OBSERVER_MODEL_MESH_OK states=12 quads=144 fallback=12");
 }

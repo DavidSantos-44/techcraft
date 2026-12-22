@@ -72,6 +72,7 @@ pub mod physics;
 pub mod pumpkin;
 pub mod raycast;
 pub mod redstone;
+pub mod observer;
 pub mod save;
 pub mod shaders;
 pub mod shell;

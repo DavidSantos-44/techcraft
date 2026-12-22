@@ -93,10 +93,13 @@ fn registros_bioma_ids_append_only_e_receitas() {
         "bloco de neve 2x2 de bolas"
     );
     assert_eq!(
-        craft(&[Some(ITEM_SPRUCE_LOG)], 2, 2),
+        craft(&[Some(ITEM_SPRUCE_LOG), None, None, None], 2, 2),
         Some((ITEM_SPRUCE_PLANKS, 4)),
         "tronco de pinheiro vira tábua de pinheiro"
     );
+    // A grade do chamador informa todas as células; a versão otimizada
+    // do matcher rejeita tamanhos incompatíveis, sem inferir slots.
+    assert_eq!(craft(&[Some(ITEM_SPRUCE_LOG)],2,2),None);
     let (g, st) = (Some(ITEM_GUNPOWDER), Some(ITEM_STONE));
     assert_eq!(
         craft(
@@ -108,7 +111,7 @@ fn registros_bioma_ids_append_only_e_receitas() {
         "TNT pólvora/areia alternadas"
     );
     assert_eq!(
-        craft(&[st, st], 2, 2),
+        craft(&[st, st, None, None], 2, 2),
         Some((jogo_voxel::item::ITEM_PRESSURE_PLATE, 1)),
         "placa de pressão de 2 pedras"
     );

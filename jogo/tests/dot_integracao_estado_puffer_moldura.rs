@@ -194,4 +194,62 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
     w.set_farm_records(&[]).unwrap();
     assert_eq!(game_to_bytes(&w,Some(&player),&Default::default()),original);
     println!("GENERAL_TEN_FOOTERS_OK sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=7 corrupt=2 legacy=1");
+
+    // A mesma combinação com um observador esperando ligar, ligado e
+    // por fim desligado. O rodapé OBS1 envolve SCF3, sem mover os dez.
+    use jogo_voxel::{observer as o,redstone::Redstone,block::{AIR,REDSTONE_LAMP_OFF,REDSTONE_LAMP_ON}};
+    w.set_farm_records(&colored).unwrap();
+    let baseline=game_to_bytes(&w,Some(&player),&Default::default());
+    let obs=IVec3::new(13,161,10);
+    let back_at=obs+o::offset(0);
+    let front_at=obs+o::offset(1);
+    for p in [obs,back_at,front_at]{assert_eq!(w.get_block(p),AIR);}
+    w.set_block_quiet(back_at,REDSTONE_LAMP_OFF);
+    w.set_block_quiet(obs,o::block(1,false));
+    w.set_block_quiet(front_at,STONE);
+    Redstone::new().tick(&mut w,0.05);
+    let mut wait_bytes=None;
+    for phase in 0..3 {
+        let bytes=game_to_bytes(&w,Some(&player),&Default::default());
+        assert_eq!(save_version_of(&bytes),Some(jogo_voxel::save::SAVE_VERSION_OBSERVER));
+        let mut tail=bytes.len()-4;
+        for (magic,inner,variable) in [(b"OBS1",58,true),(b"SCF3",57,false),(b"BGR2",56,true),(b"BEE2",55,true),
+            (b"SGN1",54,true),(b"GFI1",53,true),(b"SQI1",52,true),(b"EPH1",51,false),
+            (b"IFM2",50,false),(b"ABS1",49,false)] {
+            assert_eq!(&bytes[tail-4..tail],magic);
+            assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),inner);
+            tail-=if variable{12+u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize}
+                else if matches!(magic,b"SCF3"|b"IFM2"){8}else{12};
+        }
+        assert_eq!(&bytes[tail-4..tail],b"FEX1");
+        let reopened=game_from_bytes(&bytes).unwrap();assert_eq!(reopened.versao,59);
+        assert_eq!(reopened.world.farm_records(),colored);
+        assert_eq!(reopened.world.bees,colony);
+        assert_eq!(reopened.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+        assert_eq!(reopened.world.item_frames(),&expected);
+        assert_eq!(reopened.world.squid_records(),&rows);
+        assert_eq!(&reopened.player.as_ref().unwrap().survival,&player.survival);
+        assert_eq!(game_to_bytes(&reopened.world,reopened.player.as_ref(),&Default::default()),bytes);
+        if phase==0{wait_bytes=Some(bytes);}
+        w=reopened.world;
+        let mut r=Redstone::new();
+        assert_eq!(w.get_block(obs),o::block(1,phase==1));
+        match phase {
+            0=>{r.tick(&mut w,0.05);assert_eq!(w.get_block(obs),o::block(1,true));
+                assert_eq!(w.get_block(back_at),REDSTONE_LAMP_ON);r.tick(&mut w,0.05);}
+            1=>{r.tick(&mut w,0.05);assert_eq!(w.get_block(obs),o::block(1,false));
+                assert_eq!(w.get_block(back_at),REDSTONE_LAMP_OFF);}
+            _=>{for _ in 0..6{r.tick(&mut w,0.05);}assert_eq!(w.get_block(obs),o::block(1,false));}
+        }
+    }
+    let wait_bytes=wait_bytes.unwrap();
+    let foot=wait_bytes.len()-4-12;
+    let len=u32::from_le_bytes(wait_bytes[foot..foot+4].try_into().unwrap())as usize;
+    let mut wrong=wait_bytes.clone();wrong[foot+4..foot+8].copy_from_slice(&59u32.to_le_bytes());crc_fix(&mut wrong);
+    assert!(game_from_bytes(&wrong).is_err());
+    let mut missing=wait_bytes.clone();missing.drain(foot-len..foot+12);missing[4..8].copy_from_slice(&58u32.to_le_bytes());crc_fix(&mut missing);
+    assert!(game_from_bytes(&missing).is_err());
+    for p in [obs,back_at,front_at]{w.set_block_quiet(p,AIR);}
+    assert_eq!(game_to_bytes(&w,Some(&player),&Default::default()),baseline);
+    println!("GENERAL_ELEVEN_FOOTERS_OK observer=59 sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=10 corrupt=2 legacy=1");
 }
