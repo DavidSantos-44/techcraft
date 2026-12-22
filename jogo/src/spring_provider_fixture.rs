@@ -348,13 +348,21 @@ fn guarda_corrente_preserva_referencias_exatas() {
     for (x,y) in a.initial_chunks().iter().zip(b.initial_chunks()){same_chunk(x,y);}
     assert!(sa.considered<=TRY_BUDGET&&sb.considered<=TRY_BUDGET);
     println!("SPRING_EARLY_GUARD_REFERENCE_PILOT_OK seed=0 writes=93 checks=6 old_considered={} new_considered={} guard_veto={} old_ms={old:.3} new_ms={new:.3}",sa.considered,sb.considered,sb.current_veto);
+    let mut exact=1;
     for (i,(seed,key,writes)) in [(0,PairKey{west:2,z:0},59),(7,PairKey{west:2,z:0},21),((-1i64) as u64,PairKey{west:4,z:-1},24)].into_iter().enumerate() {
         let lease=Lease{session:Session{world:102,seed,epoch:1},key,serial:1};
         let (old,new)=if i%2==0 {(run_worker_guard(lease,false,None,false).unwrap(),run_worker_guard(lease,true,None,true).unwrap())}
             else{let n=run_worker_guard(lease,false,None,true).unwrap();(run_worker_guard(lease,true,None,false).unwrap(),n)};
-        assert_eq!(old.decision,Decision::Ready);assert_eq!(old.writes.len(),writes);exact_terminal(&old,&new);check_budget(&old);check_budget(&new);
+        check_budget(&old);check_budget(&new);
+        if old.decision!=Decision::Ready || old.writes.len()!=writes || new.decision!=old.decision || new.writes!=old.writes || new.sources!=old.sources {
+            println!("SPRING_EARLY_GUARD_REFERENCE_PAIR_DIFF seed_signed={} old={:?} new={:?} old_writes={} new_writes={} old_considered={} new_considered={} guard_veto={} old_ms={:.3} new_ms={:.3}",seed as i64,old.decision,new.decision,old.writes.len(),new.writes.len(),old.attempted,new.attempted,show_stats(&new).4,old.worker_ms,new.worker_ms);
+            continue;
+        }
+        exact_terminal(&old,&new);exact+=1;
         println!("SPRING_EARLY_GUARD_REFERENCE_PAIR_OK seed_signed={} writes={writes} checks=6 old_considered={} new_considered={} guard_veto={} old_ms={:.3} new_ms={:.3}",seed as i64,old.attempted,new.attempted,show_stats(&new).4,old.worker_ms,new.worker_ms);
     }
+    println!("SPRING_EARLY_GUARD_REFERENCES_RESULT pilot=1 pairs=3 exact={exact}");
+    assert_eq!(exact,4,"referência alterada ou instável; não promover");
     println!("SPRING_EARLY_GUARD_REFERENCES_OK pilot=1 pairs=3 exact=4");
 }
 #[test]
@@ -398,4 +406,19 @@ fn guarda_corrente_tres_pares_reais_ab() {
         println!("SPRING_EARLY_GUARD_PAIR seed={seed} old=Veto(Current) new={:?} plans={} sources={} writes={} checks={} considered={} early_veto={} worker_ms={:.3} inverse_ms={:.3}",a.decision,a.planned,a.sources,a.writes.len(),a.checks,a.attempted,show_stats(&a).4,a.worker_ms,b.worker_ms);
     }
     println!("SPRING_EARLY_GUARD_PAIRS_OK pairs=3 ready={ready} both_ready={both_ready} inverse_exact=3");
+}
+
+#[test]
+#[ignore="diagnóstico isolado da escolha, não da chegada de luz"]
+fn guarda_corrente_referencias_selecao_sem_chegada() {
+    let mut exact=0;
+    for (seed,key) in [(0,PairKey{west:2,z:0}),(7,PairKey{west:2,z:0}),((-1i64) as u64,PairKey{west:4,z:-1})] {
+        for tile in key.tiles() {
+            let base=tile_base(seed,tile);let (a,sa)=tile_plan_measured(seed,tile,base.clone(),false).unwrap();let (b,sb)=tile_plan_measured(seed,tile,base,true).unwrap();
+            let same=match (&a,&b) {(None,None)=>true,(Some(a),Some(b))=>a.spring.proof==b.spring.proof,_=>false};
+            exact+=usize::from(same);
+            println!("SPRING_EARLY_GUARD_SELECT_CASE seed_signed={} tile=({},{}) same={} old_writes={} new_writes={} old_considered={} new_considered={} early_veto={}",seed as i64,tile.x,tile.z,same,a.as_ref().map_or(0,|p|p.spring.proof.writes.len()),b.as_ref().map_or(0,|p|p.spring.proof.writes.len()),sa.considered,sb.considered,sb.current_veto);
+        }
+    }
+    println!("SPRING_EARLY_GUARD_SELECT_OK tiles=6 exact={exact}");
 }

@@ -51,3 +51,20 @@ resultado final mantém o veto Current real; a guarda local não é prova
 de chegada nem pode substituí-la. Caso a guarda local rejeite primeira
 fonte cuja combinação posterior seria válida (ou qualquer referência
 mude), a solução não satisfaz a meta e não se promove.
+
+## Primeiro resultado (Windows 50997711936, HEAD7c456503)
+
+Negativo unitário verde; piloto seed0 93 writes e par seed0 59 writes
+iguais, zero veto antecipado nessas referências. Seed7 antigo Ready21
+contra novo Veto(Light) na sexta chegada (save frio, inversa), testemunho
+(159,173,-17) no Y interno, muito acima/fora do núcleo. A referência
+falhou: **não promover**. A prova de luz é orçada por tempo de parede
+(`process_light`) em ambas versões, e não se pode inferir sem medir se a
+escolha mudou ou a simulação de luz variou. Diagnóstico complementar
+compara a própria escolha de plano em seis tiles de referência, separada
+da chegada. Cinco vetos e três pares continuam medidos mesmo se a prova
+de referência falhar; não reduzir critério nem trocar orçamento de luz
+para esconder diferença. Qualquer promoção futura exige estabilidade da
+referência, não apenas uma execução favorável. A guarda mantém um World
+original puro adicional de 25 volumes por tile em execução, descartado
+ao fim; nenhum acesso ao World vivo.
