@@ -111,7 +111,7 @@ fn registros_bioma_ids_append_only_e_receitas() {
         "TNT pólvora/areia alternadas"
     );
     assert_eq!(
-        craft(&[st, st], 2, 2),
+        craft(&[st, st, None, None], 2, 2),
         Some((jogo_voxel::item::ITEM_PRESSURE_PLATE, 1)),
         "placa de pressão de 2 pedras"
     );
