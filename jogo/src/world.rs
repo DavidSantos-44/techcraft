@@ -95,6 +95,7 @@ pub struct World {
     cod_archive: Vec<crate::cod::CodRecord>,
     squid_archive:Vec<crate::squid::SquidRecord>,
     campfire_archive: Vec<crate::campfire::CampfireRecord>,
+    pub bees:crate::bee::Colony,
     falling_archive: Vec<crate::falling_blocks::FallRecord>,
     item_frames: Vec<crate::item_frame::ItemFrame>,
     sign_texts:HashMap<IVec3,crate::sign::SignText>,
@@ -132,6 +133,7 @@ impl World {
             cod_archive: Vec::new(),
             squid_archive:Vec::new(),
             campfire_archive: Vec::new(),
+            bees:Default::default(),
             falling_archive: Vec::new(),
             item_frames: Vec::new(),
             sign_texts:HashMap::new(),
@@ -971,6 +973,12 @@ impl World {
         if old == id {
             return old;
         }
+        if crate::bee::HivePose::from_id(old).is_some() && crate::bee::HivePose::from_id(id).is_none(){
+            let mut bees=std::mem::take(&mut self.bees);bees.remove(self,p,true);self.bees=bees;
+        }else if crate::bee::HivePose::from_id(old).is_none() && crate::bee::HivePose::from_id(id).is_some(){
+            if !self.bees.place(p){return old;}
+            if crate::bee::HivePose::from_id(id).is_some_and(|h|h.full){self.bees.hives.get_mut(&p).unwrap().honey=crate::bee::HONEY_MAX;}
+        }
         if crate::sign::SignPose::from_id(old).is_some(){self.sign_texts.remove(&p);}
         if crate::sign::SignPose::from_id(id).is_some(){self.sign_texts.entry(p).or_default();}
         if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
@@ -1008,6 +1016,12 @@ impl World {
         let old = self.get_block(p);
         if old == id {
             return old;
+        }
+        if crate::bee::HivePose::from_id(old).is_some() && crate::bee::HivePose::from_id(id).is_none(){
+            let mut bees=std::mem::take(&mut self.bees);bees.remove(self,p,true);self.bees=bees;
+        }else if crate::bee::HivePose::from_id(old).is_none() && crate::bee::HivePose::from_id(id).is_some(){
+            if !self.bees.place(p){return old;}
+            if crate::bee::HivePose::from_id(id).is_some_and(|h|h.full){self.bees.hives.get_mut(&p).unwrap().honey=crate::bee::HONEY_MAX;}
         }
         if crate::sign::SignPose::from_id(old).is_some(){self.sign_texts.remove(&p);}
         if crate::sign::SignPose::from_id(id).is_some(){self.sign_texts.entry(p).or_default();}

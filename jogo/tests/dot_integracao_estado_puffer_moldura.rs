@@ -108,9 +108,40 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
     assert_eq!(&bytes[n-8..n-4],b"SGN1");
     assert_eq!(u32::from_le_bytes(bytes[n-12..n-8].try_into().unwrap()),54);
     let got=game_from_bytes(&bytes).unwrap();
-    assert_eq!(got.world.sign_texts()[&sign_at].sides,[front,back]);
+    assert_eq!(got.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
     assert_eq!(got.world.item_frames(),&expected);
     assert_eq!(got.world.squid_records(),&rows);
-    assert_eq!(got.player.unwrap().survival,p.survival);
+    assert_eq!(got.player.as_ref().unwrap().survival,p.survival);
     println!("GENERAL_SEVEN_FOOTERS_OK signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=3");
+    // A colônia de abelhas e as idades são envelopes 56 e 57, sem
+    // renumerar nenhum bloco, item nem footer dos sistemas existentes.
+    let mut w=got.world;let player=got.player.unwrap();
+    let hive=IVec3::new(6,161,8);
+    w.set_block_quiet(hive,jogo_voxel::bee::HivePose{nest:true,facing:1,full:true}.id());
+    assert!(w.bees.add_inside_qa(hive));
+    let id=w.bees.bees[0].id;
+    w.bees.bees[0].phase=jogo_voxel::bee::Phase::Seek;
+    w.bees.bees[0].pos=Vec3::new(6.5,161.5,10.5);
+    assert!(w.bees.feed_qa(id,jogo_voxel::dye_palette::DANDELION_ITEM));
+    let colony=w.bees.clone();
+    for _ in 0..2{
+        let bytes=game_to_bytes(&w,Some(&player),&Default::default());
+        assert_eq!(save_version_of(&bytes),Some(jogo_voxel::save::SAVE_VERSION_BEE_AGES));
+        let mut tail=bytes.len()-4;
+        for (magic,inner) in [(b"BGR2",56),(b"BEE2",55),(b"SGN1",54),(b"GFI1",53),(b"SQI1",52)] {
+            assert_eq!(&bytes[tail-4..tail],magic);
+            assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),inner);
+            tail-=12+u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap()) as usize;
+        }
+        assert_eq!(&bytes[tail-4..tail],b"EPH1");
+        let reopened=game_from_bytes(&bytes).unwrap();
+        assert_eq!(reopened.world.bees,colony);
+        assert_eq!(reopened.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+        assert_eq!(reopened.world.item_frames(),&expected);
+        assert_eq!(reopened.world.squid_records(),&rows);
+        assert_eq!(reopened.player.unwrap().survival,player.survival);
+        w=reopened.world;
+    }
+    println!("GENERAL_NINE_FOOTERS_OK ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=5");
+
 }

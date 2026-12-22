@@ -384,3 +384,16 @@ fn folha_procedural_pinta_os_retangulos_das_partes() {
         assert!(opaque > 400, "{sheet:?} folha procedural quase vazia: {opaque}");
     }
 }
+
+#[test]
+fn abelhas_asas_uv_e_ferrao_qa(){
+    for sheet in [EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar]{
+        let adult=jogo_voxel::mob_model::bee_parts(sheet,0.02,false);
+        let after=jogo_voxel::mob_model::bee_parts(sheet,0.02,true);
+        assert_eq!(adult.len(),after.len()+1);
+        assert_eq!(adult.iter().filter(|p|matches!(p.tex,PartTex::Flat{..})).count(),2);
+        assert_winding(&adult,"abelha QA");assert_winding(&after,"abelha sem ferrão QA");
+        for p in &adult{for f in part_faces(p){assert_eq!(f.tile,sheet.layer());assert!(f.uvs.iter().flatten().all(|x|(0.0..=1.0).contains(x)));}}
+    }
+    println!("BEES_QA_MODEL_OK variants=4 wings=2 stinger=1 winding=1");
+}

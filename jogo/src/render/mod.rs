@@ -4123,7 +4123,7 @@ impl App {
             return;
         }
         if self.attack_shulker(eye,dir) || self.attack_ship_frame(eye,dir) { return; }
-        if self.attack_phantom_qa(eye,dir) { return; }
+        if self.attack_phantom_qa(eye,dir) || self.attack_bee_qa(eye,dir) { return; }
         if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
             let block_closer = raycast(&self.world, eye, dir, 6.0)
                 .map(|hit| hit.distance < wither_dist)
@@ -4187,6 +4187,13 @@ impl App {
                 self.play_at_block(Sound::BlockHit(material_for_block(hit.id)), hit.block);
             }
             return;
+        }
+        if crate::bee::HivePose::from_id(hit.id).is_some()&&held.is_some_and(|h|h.enchants.level(crate::enchant::Enchantment::SilkTouch)>0){
+            // Candidata: pilha de inventário ainda não representa minecraft:bees.
+            // Recusa sem destruir/duplicar uma colônia ocupada ou nível armazenado.
+            if self.world.bees.hives.get(&hit.block).is_some_and(|h|h.honey>0)||self.world.bees.bees.iter().any(|b|b.hive==Some(hit.block)&&b.phase==crate::bee::Phase::Inside){
+                self.breaking.reset();return;
+            }
         }
         if hit.id==crate::block::SHULKER_BOX_QA {
             self.break_shulker_box(hit.block);
@@ -4542,6 +4549,18 @@ impl App {
             }
             return;
         }
+        if item==crate::item::ITEM_HONEY_BOTTLE{
+            if self.survival.mode==GameMode::Survival{
+                self.survival.inventory.consume_from(slot,1);
+                self.survival.hunger=(self.survival.hunger+6.).min(20.);
+                self.survival.saturation=(self.survival.saturation+1.2).min(self.survival.hunger);
+                let empty=ItemStack::new(&self.items,ITEM_GLASS_BOTTLE,1);
+                if self.survival.inventory.slots[slot].is_none(){self.survival.inventory.slots[slot]=Some(empty);}
+                else if let Some(left)=self.survival.inventory.add(empty,&self.items){self.drop_stack(left,0.);}
+            }
+            self.survival.effects.remove(crate::alchemy::EffectKind::Poison);
+            self.audio.play(Sound::Eat,0.8);return;
+        }
         let Some(spec) = potion_spec(item) else { return };
         apply_potion_to_player(&mut self.survival, spec, 1.0);
         self.audio.play(Sound::Eat, 0.8);
@@ -4682,6 +4701,7 @@ impl App {
         if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
             return;
         }
+        if initial_click&&self.feed_bee_qa(eye,dir){return;}
         if self.use_item_frame(eye,dir,initial_click){return;}
         let hit = raycast(&self.world, eye, dir, 6.0);
         // Control = agachar e modificador de mundo (forcar bloco,
@@ -4713,6 +4733,16 @@ impl App {
                     }
                 }
             }
+            return;
+        }
+        if let Some(h)=hit.filter(|h|crate::bee::HivePose::from_id(h.id).is_some()){
+            if self.held_stack().is_some_and(|st|matches!(st.item,crate::item::ITEM_SHEARS|ITEM_GLASS_BOTTLE)){
+                if initial_click{self.harvest_hive_qa(h.block);}
+                return;
+            }
+        }
+        if self.held_stack().is_some_and(|st|st.item==crate::item::ITEM_HONEY_BOTTLE){
+            if initial_click&&self.drink.is_none(){self.drink=Some((self.survival.inventory.selected,crate::item::ITEM_HONEY_BOTTLE,2.0));}
             return;
         }
         if let Some(block) = hit.filter(|h|h.id==crate::block::HOPPER && !sneaking && self.shulker_session.is_some()) {
@@ -5638,6 +5668,9 @@ impl App {
                     crate::block::repeater_block(facing, 1, false)
                 } else if let Some((lit,_))=crate::pumpkin::face(block) {
                     crate::pumpkin::block_for_face(lit,crate::pumpkin::placement_face(dir))
+                } else if let Some(h)=crate::bee::HivePose::from_id(block){
+                    if self.world.bees.hives.len()>=crate::bee::MAX_HIVES{return;}
+                    crate::bee::HivePose{facing:facing^1,full:false,..h}.id()
                 } else if block == crate::block::DRAGON_HEAD {
                     let n=hit.normal;
                     if n.y < 0 { return; }
@@ -9454,6 +9487,7 @@ impl App {
         while self.farm_acc >= 0.05 {
             self.farm_acc -= 0.05;
             self.farm_clock = self.farm_clock.saturating_add(1);
+            if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
             if self.farm_active {
                 let particles = &mut self.particles;
                 self.farm_active = crate::breeding::advance_with_births(
@@ -10883,6 +10917,99 @@ impl App {
             }
         }
     }
+    fn harvest_hive_qa(&mut self,p:IVec3)->bool{
+        let Some(held)=self.held_stack()else{return false;};
+        if !matches!(held.item,crate::item::ITEM_SHEARS|ITEM_GLASS_BOTTLE){return false;}
+        let mut colony=std::mem::take(&mut self.world.bees);
+        let result=colony.harvest(&mut self.world,p);self.world.bees=colony;
+        if result.is_none(){return false;}
+        let slot=self.survival.inventory.selected;
+        if held.item==crate::item::ITEM_SHEARS{
+            if self.survival.mode==GameMode::Survival{damage_held_tool(&mut self.survival,&self.items);}
+            let stack=ItemStack::new(&self.items,crate::item::ITEM_HONEYCOMB,crate::bee::QA_SHEAR_COUNT);
+            self.drops.push(DroppedItem::from_block(stack,p));
+        }else{
+            let full=ItemStack::new(&self.items,crate::item::ITEM_HONEY_BOTTLE,1);
+            if self.survival.mode==GameMode::Survival{
+                self.survival.inventory.consume_from(slot,1);
+                if self.survival.inventory.slots[slot].is_none(){self.survival.inventory.slots[slot]=Some(full);}
+                else if let Some(left)=self.survival.inventory.add(full,&self.items){self.drop_stack(left,0.);}
+            }else if self.survival.inventory.count_item(crate::item::ITEM_HONEY_BOTTLE)==0{let _=self.survival.inventory.add(full,&self.items);}
+        }
+        self.queue_affected(p);self.redstone.notify(p);true
+    }
+    fn tick_bees_qa(&mut self,targetable:bool){
+        let mut colony=std::mem::take(&mut self.world.bees);
+        let target=(targetable&&self.settings.difficulty!=crate::shell::Difficulty::Peaceful).then(||self.player.eye());
+        let tempt=(!self.survival.is_dead()&&self.held_stack().is_some_and(|st|crate::bee::Colony::flower_food(st.item))).then(||self.player.eye());
+        let streamer=&self.streamer;
+        let result=colony.tick_active_qa(&mut self.world,self.day.is_day(),!self.weather.kind.is_precipitating(),target,tempt,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));
+        self.world.bees=colony;
+        for p in result.changed{self.queue_affected(p);self.redstone.notify(p);}
+        for p in result.births{self.particles.burst_hearts(p,crate::anim::HeartBurst::Birth);}
+        if result.stings>0{
+            let raw=self.hostile_damage(2.0*result.stings as f32);
+            let (damage,_)=self.survival.damage_reduced(raw,&self.items);
+            if damage>0.{
+                use crate::shell::Difficulty;
+                let secs=match self.settings.difficulty{Difficulty::Normal=>10.,Difficulty::Hard=>18.,_=>0.};
+                if secs>0.{self.survival.effects.apply(crate::alchemy::EffectKind::Poison,0,secs);}
+            }
+        }
+    }
+    fn bee_hit_qa(&self,eye:Vec3,dir:Vec3,reach:f32)->Option<usize>{
+        use crate::bee::Phase;
+        let (i,t)=self.world.bees.bees.iter().enumerate().filter(|(_,b)|b.phase!=Phase::Inside).filter_map(|(i,b)|{
+            let scale=if self.world.bees.juvenile(b.id){0.5}else{1.};
+            let half=Vec3::new(0.35,0.22,0.35)*scale;
+            let bb=crate::math::Aabb{min:b.pos-half,max:b.pos+half};
+            ray_hit_aabb(bb,eye,dir,reach).map(|t|(i,t))
+        }).min_by(|a,b|a.1.total_cmp(&b.1))?;
+        if raycast(&self.world,eye,dir,reach).is_some_and(|h|h.distance<t)||nearest_mob_hit(&self.mobs,eye,dir,reach).is_some_and(|(_,d)|d<t){return None;}
+        Some(i)
+    }
+    fn feed_bee_qa(&mut self,eye:Vec3,dir:Vec3)->bool{
+        let Some(held)=self.held_stack()else{return false;};
+        if !crate::bee::Colony::flower_food(held.item){return false;}
+        let Some(i)=self.bee_hit_qa(eye,dir,4.)else{return false;};
+        let b=self.world.bees.bees[i];
+        if self.world.bees.feed_qa(b.id,held.item){
+            if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+            self.particles.burst_hearts(b.pos+Vec3::new(0.,0.3,0.),crate::anim::HeartBurst::Fed);
+        }
+        // Interação bloqueia colocação de flor atrás, mesmo no cooldown.
+        true
+    }
+    fn attack_bee_qa(&mut self,eye:Vec3,dir:Vec3)->bool{
+        use crate::bee::Phase;
+        let Some(i)=self.bee_hit_qa(eye,dir,3.8)else{return false;};
+        if self.attack_cooldown>0.{return true;}
+        let dmg=crate::item::attack_damage(self.held_stack(),&self.items);
+        let b=&mut self.world.bees.bees[i];b.health-=dmg;
+        if b.health<=0. {let id=b.id;self.world.bees.bees.remove(i);self.world.bees.ages.remove(&id);/* item loot inexistente; XP ainda não calibrado */}
+        else if b.phase!=Phase::Stung{b.phase=Phase::Angry;b.timer=0;}
+        self.attack_cooldown=0.6;self.viewmodel.trigger_swing();
+        if self.survival.mode==GameMode::Survival{damage_held_tool(&mut self.survival,&self.items);}
+        true
+    }
+    fn bee_vertices_qa(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>){
+        use crate::{bee::Phase,mob_model::EntitySheet};
+        for b in &self.world.bees.bees{
+            if b.phase==Phase::Inside||(b.pos-self.player.pos).length()>48.||view.is_some_and(|v|outside_entity_sides(v,b.pos,0.8)){continue;}
+            let sheet=match(b.phase==Phase::Angry,b.nectar){
+                (false,false)=>EntitySheet::Bee,(false,true)=>EntitySheet::BeeNectar,(true,false)=>EntitySheet::BeeAngry,(true,true)=>EntitySheet::BeeAngryNectar};
+            let light=self.light_at(b.pos);let(s,c)=b.yaw.sin_cos();
+            let rot=|p:Vec3|Vec3::new(p.x*c+p.z*s,p.y,-p.x*s+p.z*c);
+            let scale=if self.world.bees.juvenile(b.id){0.5}else{1.};
+            let base=b.pos-Vec3::new(0.,0.22,0.)*scale;
+            for part in crate::mob_model::bee_parts(sheet,self.start.elapsed().as_secs_f32(),b.phase==Phase::Stung){
+                for f in crate::mob_model::part_faces(&part){
+                    let n=rot(f.normal);
+                    for i in [0,1,2,0,2,3]{let p=base+rot(f.corners[i]*scale);out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[f.shade,f.shade,f.shade,1.],uv:f.uvs[i],tile:f.tile as u32,light});}
+                }
+            }
+        }
+    }
     fn ship_frame_vertices(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>) {
         use crate::item_frame::FrameState;
         if self.world.item_frames().is_empty(){return;}
@@ -11096,6 +11223,7 @@ impl App {
         self.cod_vertices(&mut out,time);
         self.ship_frame_vertices(&mut out,view);
         self.sign_vertices(&mut out,view);
+        self.bee_vertices_qa(&mut out,view);
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
         self.append_phantom_qa_vertices(&mut out,time);
@@ -13547,8 +13675,8 @@ impl ApplicationHandler for App {
                         } else if self.eating.is_active() {
                             Some((self.eating.progress(), [0.90, 0.61, 0.27, 1.0]))
                         } else {
-                            self.drink.map(|(_, _, remaining)| {
-                                ((1.0 - remaining / DRINK_SECS).clamp(0.0, 1.0), [0.72, 0.42, 0.98, 1.0])
+                            self.drink.map(|(_, item, remaining)| {
+                                ((1.0 - remaining / if item==crate::item::ITEM_HONEY_BOTTLE{2.}else{DRINK_SECS}).clamp(0.0, 1.0), [0.72, 0.42, 0.98, 1.0])
                             })
                         };
                         if let Some((frac, color)) = use_progress {
@@ -19380,4 +19508,76 @@ mod dyed_wool_app_test {
         assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_WOOL).count(),0);
         println!("DYE_WOOL_APP_OK placed=1 reopened=1 drop_red=1 white=0 support=1");
     }
+}
+
+#[cfg(test)]
+mod bee_app_tests{
+    use super::*;
+    use crate::{bee::{HivePose,HONEY_MAX},item::{ITEM_HONEYCOMB,ITEM_HONEY_BOTTLE,ITEM_SHEARS}};
+    #[test]
+    fn abelhas_qa_app_colhe_favo_garrafa_e_cura_veneno(){
+        let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(615);
+        let p=IVec3::new(8,160,8);let id=HivePose{nest:false,facing:1,full:true}.id();
+        app.world.set_block_quiet(p,id);
+        app.world.set_block_quiet(p+IVec3::new(0,-2,0),crate::block::CAMPFIRE_LIT);
+        assert!(app.world.bees.add_inside_qa(p));
+        app.player=Player::new(Vec3::new(8.5,158.88,11.5));
+        app.player.yaw=0.;app.player.pitch=0.;app.survival.mode=GameMode::Survival;
+        app.screen=ShellScreen::Playing;app.grabbed=true;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_SHEARS,1));
+        let durability=app.held_stack().unwrap().durability.unwrap();
+        assert_eq!(raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).unwrap().block,p);
+        app.use_right(true);app.use_right(true);
+        assert_eq!(app.world.bees.hives[&p].honey,0);
+        assert_eq!(app.held_stack().unwrap().durability,Some(durability-1));
+        assert_eq!(app.drops.iter().map(|d|u32::from(d.stack.count)).sum::<u32>(),3);
+        assert_eq!(app.drops[0].stack.item,ITEM_HONEYCOMB);
+        let mut colony=std::mem::take(&mut app.world.bees);
+        assert!(colony.set_level(&mut app.world,p,HONEY_MAX));app.world.bees=colony;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_GLASS_BOTTLE,1));
+        app.use_right(true);assert_eq!(app.held_stack().unwrap().item,ITEM_HONEY_BOTTLE);
+        app.survival.effects.apply(crate::alchemy::EffectKind::Poison,0,10.);
+        app.survival.effects.apply(crate::alchemy::EffectKind::Regeneration,0,10.);
+        app.survival.hunger=12.;app.use_right(true);app.mouse_right=true;
+        for _ in 0..25{app.drink_tick(0.1);}
+        assert_eq!(app.held_stack().unwrap().item,ITEM_GLASS_BOTTLE);
+        assert_eq!(app.survival.hunger,18.);
+        assert!(!app.survival.effects.has(crate::alchemy::EffectKind::Poison));
+        assert!(app.survival.effects.has(crate::alchemy::EffectKind::Regeneration));
+        let mut colony=std::mem::take(&mut app.world.bees);
+        colony.set_level(&mut app.world,p,HONEY_MAX);
+        app.world.set_block_quiet(p+IVec3::new(0,-1,0),STONE);
+        assert_eq!(colony.harvest(&mut app.world,p),Some(false));app.world.bees=colony;
+        let mut vertices=Vec::new();app.bee_vertices_qa(&mut vertices,None);
+        assert!(!vertices.is_empty());assert!(vertices.iter().all(|v|v.tile==crate::mob_model::EntitySheet::BeeAngry.layer()as u32));
+        let bytes=save::world_to_bytes(&app.world);let restored=save::game_from_bytes(&bytes).unwrap().world;
+        assert_eq!(restored.bees,app.world.bees);
+        println!("BEES_QA_APP_OK shears=1 comb=3 bottle=1 poison_only=1 duplicate=0 reopened=1");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn abelhas_qa_app_feed_flower_uma_vez(){
+    use crate::{bee::{HivePose,Phase},item::ITEM_FLOWER};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(571);
+    let p=IVec3::new(8,160,8);
+    app.world.set_block_quiet(p,HivePose{nest:true,facing:1,full:false}.id());
+    app.world.bees.add_inside_qa(p);app.world.bees.add_inside_qa(p);
+    for (i,b) in app.world.bees.bees.iter_mut().enumerate(){b.phase=Phase::Seek;b.pos=Vec3::new(8.5+i as f32,160.5,10.5);}
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_FLOWER,3));
+    for x in [8.5,9.5]{
+        app.player=Player::new(Vec3::new(x,158.88,13.5));app.player.yaw=0.;app.player.pitch=0.;
+        app.use_right(true);app.use_right(true);
+    }
+    assert_eq!(app.held_stack().unwrap().count,1);
+    assert_eq!(app.world.bees.ages.len(),2);
+    let mut c=std::mem::take(&mut app.world.bees);
+    for _ in 0..70{c.tick_qa(&mut app.world,true,true,None);}
+    app.world.bees=c;
+    assert_eq!(app.world.bees.bees.len(),3);assert!(app.world.bees.juvenile(2));
+    let bytes=save::world_to_bytes(&app.world);let opened=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(opened.bees,app.world.bees);
+    println!("BEES_BREED_APP_OK fed=2 flowers_consumed=2 repeated=0 baby=1 reopened=1");
 }

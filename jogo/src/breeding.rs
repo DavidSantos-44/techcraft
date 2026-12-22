@@ -14,8 +14,8 @@ pub const PAIR_RANGE: f32 = 2.0;
 pub const COURT_APPROACH_RANGE: f32 = 8.0;
 pub const COURT_APPROACH_MAX_DY: f32 = 2.0;
 pub const COURT_STOP_DISTANCE: f32 = 1.3;
-const COURT_CELL_SIZE: i32 = 8;
-const CANDIDATES_PER_CELL: usize = 64;
+pub(crate) const COURT_CELL_SIZE: i32 = 8;
+pub(crate) const CANDIDATES_PER_CELL: usize = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AnimalAge {
@@ -44,7 +44,7 @@ impl AnimalAge {
         }
     }
 
-    fn ready(self, now: u64) -> bool {
+    pub(crate) fn ready(self, now: u64) -> bool {
         matches!(self.at(now), Self::InLove { until } if until - now <= LOVE_TICKS - COURTSHIP_TICKS)
     }
 }

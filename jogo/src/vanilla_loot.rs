@@ -55,6 +55,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
     if block==crate::block::DANDELION {return Some("dandelion");}
     use crate::block as b;
     let id = match block {
+        b::HONEYCOMB_BLOCK=>"honeycomb_block",
         b::GRASS => "grass_block",
         b::DIRT => "dirt",
         b::STONE => "stone",

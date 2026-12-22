@@ -1,0 +1,52 @@
+name: "TechCraft: reprodução de abelhas e idade persistente QA"
+on:
+  push:
+    branches: ['dot/abelhas-cria-vanilla']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  breed:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar alimentação, nascimento, idade, v56/v57 e regressões
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test pacote_texturas --test modelos_mobs --test final --test survival -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('BEES_BREED_STATE_OK parents=2 baby=1 mature_ticks=24000 frozen=100 reopens=3 corruption=1 lure=1 wall=1','BEES_BREED_APP_OK fed=2 flowers_consumed=2 repeated=0 baby=1 reopened=1','BEES_QA_CYCLE_OK capacity=3 honey=5 blocked_exit=1 weather=2 smoke=1 unsafe=1 crop=1 reopens=2 corruption=1','BEES_QA_APP_OK shears=1 comb=3 bottle=1 poison_only=1 duplicate=0 reopened=1','BEES_QA_COMPARATOR_OK levels=6 occupants_ignored=2')){
+            if ($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Preparador da cria sem sobrescrita
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "tc-bees-breed-$env:GITHUB_RUN_ID"
+          $out = @(cargo +stable run --locked --example dot_qa_abelhas_cria -- $qa)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'BEES_BREED_PREPARE_OK adults=2 flowers=8 legacy=56 reopened=1'){throw 'Falha ao criar arena'}
+          $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+          if($save.Count -ne 1){throw 'Save não identificado'}
+          $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+          $refusal = Start-Process -FilePath (Resolve-Path target/debug/examples/dot_qa_abelhas_cria.exe) -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+          if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'Sobrescrita indevida'}
+          Write-Output 'BEES_BREED_PREPARE_REFUSAL_OK unchanged=1'
+      - name: Compilar jogo e preparadores
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets

@@ -2148,7 +2148,7 @@ fn push_quad(
     normal[axis] = sign as f32;
 
     let def = registry.get(key.id);
-    let material = crate::pumpkin::front_tile(key.id,axis,sign).or_else(|| crate::block::furnace_front_tile(key.id, axis, sign)).or_else(|| crate::end_city::pillar_tile(key.id, axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 }));
+    let material = crate::pumpkin::front_tile(key.id,axis,sign).or_else(|| crate::block::beehive_front_tile(key.id,axis,sign)).or_else(|| crate::block::furnace_front_tile(key.id, axis, sign)).or_else(|| crate::end_city::pillar_tile(key.id, axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 }));
     let mut tile = furnace_face_material(material, key.furnace_lit) as u32
         | u32::from(key.current) << 16;
     if axis != 1 && key.id == crate::block::WATER {

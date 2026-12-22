@@ -124,3 +124,4 @@ pub mod pressure_plate;
 pub mod spring_pilot;
 
 pub mod dye_palette;
+pub mod bee;

@@ -1,0 +1,37 @@
+name: "TechCraft: resumo de seções para novos IDs"
+on:
+  push:
+    branches: ['dot/qa-resumo-secoes-ids']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  summary:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Comparar resumo antigo e novo no streaming de água
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib high_id -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($pattern in @('^SECTION_ID_MASK_OK known=1024 stale=1 rebuilt=1 unknown=1 bytes=[0-9]+$','^SECTION_FLUID_BORDER_AB_OK worlds=4 cases=40 exact_queue=1 scans_old=[0-9]+ scans_new=[0-9]+ p50_old_ms=[0-9.]+ p50_new_ms=[0-9.]+$')) {
+            if ($status -ne 0 -or -not ($out -cmatch $pattern)) { throw "Faltou $pattern" }
+          }
+      - name: Regressões de água, chunks e renderização
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test dot_agua_cpu --test dot_agua_laminar_java --test dot_agua_java_empurrao --test dot_fluido_fronteira_orfao --test dot_fluido_reabertura_interior --test perf_streaming_v15 --test modelos_bloco
