@@ -469,7 +469,8 @@ pub const TILE_HONEYCOMB:u16=TILE_BEEHIVE_FULL+1;
 pub const TILE_HONEY_BOTTLE:u16=TILE_HONEYCOMB+1;
 pub const TILE_HONEYCOMB_BLOCK:u16=TILE_HONEY_BOTTLE+1;
 pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
-pub const ATLAS_LAYERS:u32=TILE_BEE_SHEET as u32+4;
+pub const TILE_WOLF_SHEET:u16=TILE_BEE_SHEET+4;
+pub const ATLAS_LAYERS:u32=TILE_WOLF_SHEET as u32+3;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4488,6 +4489,9 @@ pub fn generate_atlas() -> Vec<u8> {
         }}
     }
     for sheet in [crate::mob_model::EntitySheet::Bee,crate::mob_model::EntitySheet::BeeNectar,crate::mob_model::EntitySheet::BeeAngry,crate::mob_model::EntitySheet::BeeAngryNectar]{
+        out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
+    }
+    for sheet in [crate::mob_model::EntitySheet::WolfWild,crate::mob_model::EntitySheet::WolfTame,crate::mob_model::EntitySheet::WolfAngry]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);

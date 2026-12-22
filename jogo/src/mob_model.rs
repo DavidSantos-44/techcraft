@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,WolfWild,WolfTame,WolfAngry,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 36;
+pub const ENTITY_SHEET_COUNT: u32 = 39;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -116,7 +116,7 @@ impl EntitySheet {
         use EntitySheet::*;
         match self {
             Chicken | Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
-            | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak => (64.0, 32.0),
+            | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak | WolfWild | WolfTame | WolfAngry => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
@@ -129,7 +129,8 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
-        if self==Self::Squid{tex::TILE_SQUID_SHEET}
+        if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
+        else if self==Self::Squid{tex::TILE_SQUID_SHEET}
         else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
         else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
         else if let Some(i)=[Self::Bee,Self::BeeNectar,Self::BeeAngry,Self::BeeAngryNectar].iter().position(|&x|x==self){
@@ -780,6 +781,10 @@ fn humanoid(
 
 /// Malha do indivíduo: a pele permanece ao retirar a camada de lã.
 pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<MobPart> {
+    if mob.kind==MobKind::Wolf{
+        let sheet=if mob.wolf_tamed(){EntitySheet::WolfTame}else if mob.wolf_angered(){EntitySheet::WolfAngry}else{EntitySheet::WolfWild};
+        return wolf_parts(sheet,mob.wolf_sitting(),params.swing);
+    }
     let mut parts = mob_parts(mob.kind, params);
     if mob.is_sheared() {
         parts.retain(|part| !matches!(part.tex, PartTex::Sheet { sheet: EntitySheet::SheepFur, .. }));
@@ -798,6 +803,7 @@ pub fn wool_part_tint(mob: &crate::mobs::Mob, part: &MobPart) -> [f32;3] {
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
     match kind {
+        Wolf=>wolf_parts(EntitySheet::WolfWild,false,params.swing),
         Squid|GlowSquid=>{
             let sheet=if kind==Squid{EntitySheet::Squid}else{EntitySheet::GlowSquid};
             let color=if kind==Squid{[55,69,93]}else{[55,199,169]};
@@ -1512,7 +1518,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 18] = [
+pub const ALL_MOBS: [MobKind; 19] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1528,7 +1534,7 @@ pub const ALL_MOBS: [MobKind; 18] = [
     MobKind::Cow,
     MobKind::Chicken,
     MobKind::Skeleton,
-    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,
+    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::Wolf,
 ];
 
 
@@ -1849,6 +1855,31 @@ pub fn bee_parts(sheet:EntitySheet,time:f32,stung:bool)->Vec<MobPart>{
     }
     out
 }
+/// Classic pale wolf UV layout, rendered from the installed Java sheet.
+pub fn wolf_parts(sheet:EntitySheet,sitting:bool,swing:f32)->Vec<MobPart>{
+    let base=[155,152,148];let t=tex::TILE_WOOL;
+    let body_y=if sitting{3.}else{7.};
+    let head_y=if sitting{8.}else{10.};
+    let mut parts=vec![
+        MobPart::bx(0.,body_y,1.8,6.,6.,9.,t,t).sheet(sheet,[18.,14.],[6.,9.,6.],false,base,Feature::None),
+        MobPart::bx(0.,body_y,-3.,8.,7.,6.,t,t).sheet(sheet,[21.,0.],[8.,6.,7.],false,base,Feature::None),
+        MobPart::bx(0.,head_y,-6.,6.,6.,4.,t,t).sheet(sheet,[0.,0.],[6.,6.,4.],false,[180,177,171],Feature::Eyes),
+        MobPart::bx(0.,head_y+0.2,-9.5,3.,3.,4.,t,t).sheet(sheet,[0.,14.],[3.,3.,4.],false,[172,169,162],Feature::Snout),
+    ];
+    for x in [-2.,2.]{
+        parts.push(MobPart::bx(x,head_y+5.,-6.,2.,2.,1.,t,t).sheet(sheet,[16.,14.],[2.,2.,1.],x>0.,base,Feature::None));
+    }
+    for (i,(x,z)) in [(-2.1,-3.5),(2.1,-3.5),(-2.1,4.),(2.1,4.)].into_iter().enumerate(){
+        let h=if sitting{4.}else{7.};
+        let part=MobPart::bx(x,0.,z,2.,h,2.,t,t).sheet(sheet,[0.,18.],[2.,8.,2.],x>0.,base,Feature::None);
+        parts.push(if sitting{part}else{part.limb(if i==0||i==3{swing}else{-swing})});
+    }
+    let tail=MobPart::bx(0.,body_y+1.,6.4,2.,6.,2.,t,t).sheet(sheet,[9.,18.],[2.,8.,2.],false,base,Feature::None)
+        .rotated(Vec3::new(0.,(body_y+1.)*PX,6.4*PX),if sitting{0.55}else{-0.65},0.,0.);
+    parts.push(tail);
+    parts
+}
+
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
@@ -1861,6 +1892,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
         EntitySheet::Chest => chest_parts(),
         EntitySheet::EnderChest => ender_chest_parts(),
         EntitySheet::SignOak=>sign_parts(false),
+        EntitySheet::WolfWild|EntitySheet::WolfTame|EntitySheet::WolfAngry=>wolf_parts(sheet,false,0.),
         EntitySheet::Bee|EntitySheet::BeeNectar|EntitySheet::BeeAngry|EntitySheet::BeeAngryNectar=>bee_parts(sheet,0.,false),
         EntitySheet::EndCrystal => crystal_parts(),
         EntitySheet::Dragon => dragon_parts(0.4),

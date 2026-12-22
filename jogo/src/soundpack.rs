@@ -364,6 +364,7 @@ fn mob_stems(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::GlowSquid=>&["mob/glow_squid/ambient"],
         MobVoice::Sheep => &["mob/sheep/say"],
         MobVoice::Rabbit => &["mob/rabbit/idle"],
+        MobVoice::Wolf => &["mob/wolf/bark","mob/wolf/pant"],
         MobVoice::Zombie => &["mob/zombie/say"],
         MobVoice::Spider => &["mob/spider/say"],
         MobVoice::Enderman => &["mob/endermen/idle"],

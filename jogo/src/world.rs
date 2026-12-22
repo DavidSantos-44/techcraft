@@ -86,6 +86,7 @@ pub struct World {
     // Cópia validada, atualizada só ao salvar/carregar curral.
     // Vazio para saves antigos e para mundo sem animais persistentes.
     farm_archive: Vec<u8>,
+    wolf_archive:Vec<crate::wolf::WolfRecord>,
     // Instantâneo do chão por dimensão, separado da lista viva da casca.
     drop_archive: Vec<crate::drops::DroppedItem>,
     orb_archive: Vec<crate::drops::XpOrb>,
@@ -125,6 +126,7 @@ impl World {
             end_city_plan: None,
             chorus_pending_support: HashMap::new(),
             farm_archive: Vec::new(),
+            wolf_archive:Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
             boat_archive: Vec::new(),
@@ -568,6 +570,13 @@ impl World {
     pub fn take_campfire_records(&mut self)->Vec<crate::campfire::CampfireRecord>{
         std::mem::take(&mut self.campfire_archive)
     }
+
+    pub fn set_wolf_records(&mut self,records:&[crate::wolf::WolfRecord])->bool{
+        if !crate::wolf::valid(records){return false;}
+        self.wolf_archive=records.to_vec();true
+    }
+    pub fn wolf_records(&self)->&[crate::wolf::WolfRecord]{&self.wolf_archive}
+    pub fn take_wolf_records(&mut self)->Vec<crate::wolf::WolfRecord>{std::mem::take(&mut self.wolf_archive)}
 
     pub fn set_farm_records(&mut self, records: &[crate::farm_save::FarmRecord])
         -> Result<(), crate::farm_save::FarmCodecError> {
