@@ -1,0 +1,52 @@
+name: "TechCraft: carvalho axial e descascado"
+on:
+  push:
+    branches: ['dot/carvalho-eixos-descascado']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  oak:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar receita, eixos, colisão, suporte livre, registro e regressões
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test final --test survival --test pacote_texturas --test modelos_bloco --test arvores_vanilla --test dot_pistao_cadeia --test dot_redstone_solidos --test digital --test dot_caixa_shulker --test dot_shulker_perfil -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('OAK_CORE_OK axes=6 recipe=1 generation_new_ids=0 old_log_unchanged=1','OAK_APP_OK placed=3 stripped=3 wear=3 repeated=0 recovered=1 reopened=1','OAK_LOCAL_MODEL_OK states=5 quads_each=6 distinct_end_side=1 old_log_unmapped=1 atlas_append=1','OAK_SAVE_OK version=68 carriers=6 tech_only=1 dims=2 nested_v60=1 downgrade_refused=1 ordinary_unchanged=1','OAK_EXTERNAL_OK shulker=1 hopper_tail=1 unknown_refused=2','CHAIN_CORE_OK recipe=1 reverse=0 axes=3 faces=6 shape_3_16=1 support_free=1 version=65 reopen=1 downgrade_refused=1 ordinary_unchanged=1','CHAIN_RAY_OK miss=1 hit=1 face=1 exact_depth=1','CHAIN_APP_OK placed=6 recovered=1 support_free=1 water_refusal=1 reopen=1','CHAIN_LOCAL_MODEL_OK axes=3 quads_each=6 tiles=2 alpha=1 atlas_append=1','CHAIN_SAVE_OK version=65 carriers=6 tech_only=1 dims=2 nested_v60=1 downgrade_refused=1 ordinary_unchanged=1','CHAIN_EXTERNAL_OK shulker=1 hopper_tail=1 unknown_refused=2','HIVE_BUNDLE_APP_OK silk=1 collected=2 creative_frame=1 placed=1 bees=2 honey=4 no_anger=1 duplicate=0 dup_guard=1' )){
+            if ($status -ne 0 -or -not ($out | Where-Object { $_.Contains($marker) })){throw "Faltou $marker"}
+          }
+      - name: Preparador sem sobrescrita
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "tc-oak-$env:GITHUB_RUN_ID"
+          $out = @(cargo +stable run --locked --example dot_qa_carvalho_descascado -- $qa)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'OAK_PREPARE_OK states=6 version=68 reopened=1'){throw 'Falha ao criar arena'}
+          $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+          if($save.Count -ne 1){throw 'Save não identificado'}
+          $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+          $refusal = Start-Process -FilePath (Resolve-Path target/debug/examples/dot_qa_carvalho_descascado.exe) -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+          if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'Sobrescrita indevida'}
+          Write-Output 'OAK_PREPARE_REFUSAL_OK unchanged=1'
+      - name: Compilar jogo e preparadores
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets

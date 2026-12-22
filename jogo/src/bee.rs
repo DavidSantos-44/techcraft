@@ -45,6 +45,7 @@ pub struct Colony{
     pub hives:HashMap<IVec3,Hive>,pub bees:Vec<Bee>,pub next_id:u32,pub tick:u32,
     /// Só estados de idade não adultos; relógio local congela com streaming.
     pub ages:HashMap<u32,BeeAge>,
+    pub hive_names:HashMap<IVec3,crate::item::ItemName>,
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct BeeAge{pub clock:u64,pub state:AnimalAge}
@@ -106,7 +107,7 @@ impl Colony{
             let occupancy=if b.phase==Phase::Inside{if let Some(p)=b.hive{let count=counts.entry(p).or_insert(0);*count+=1;*count<=CAPACITY}else{false}}else{true};
             numeric&&home&&occupancy&&ids.insert(b.id)
         });
-        rows_valid&&self.ages.iter().all(|(id,a)|{
+        rows_valid&&self.hive_names.iter().all(|(p,n)|self.hives.contains_key(p)&&!n.is_empty())&&self.ages.iter().all(|(id,a)|{
             let until=match a.state{AnimalAge::Adult=>return false,AnimalAge::InLove{until}|AnimalAge::Cooldown{until}|AnimalAge::Juvenile{until}=>until};
             ids.contains(id)&&until>a.clock&&until-a.clock<=GROW_TICKS
         })
@@ -128,6 +129,7 @@ impl Colony{
     /// recusado na QA até as pilhas suportarem o componente minecraft:bees.
     pub fn remove(&mut self,w:&World,p:IVec3,angry:bool){
         self.hives.remove(&p);
+        self.hive_names.remove(&p);
         let exit=HivePose::from_id(w.get_block(p)).map_or(p,|pose|pose.exit(p));
         for b in &mut self.bees{
             if b.hive==Some(p){

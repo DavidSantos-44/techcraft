@@ -249,7 +249,15 @@ impl World {
     pub fn set_sign_text(&mut self,at:IVec3,id:BlockId,side:usize,text:[String;4])->bool{
         if side>1||self.get_block(at)!=id||crate::sign::SignPose::from_id(id).is_none()
             ||!text.iter().all(|s|crate::sign::valid_line(s)){return false;}
-        if let Some(sign)=self.sign_texts.get_mut(&at){sign.sides[side]=text;true}else{false}
+        if let Some(sign)=self.sign_texts.get_mut(&at){if sign.waxed{return false;}sign.sides[side]=text;true}else{false}
+    }
+    pub fn apply_sign_style(&mut self,at:IVec3,side:usize,action:crate::sign::StyleAction)->bool{
+        if !self.is_resident(at)||crate::sign::SignPose::from_id(self.get_block(at)).is_none(){return false;}
+        self.sign_texts.get_mut(&at).is_some_and(|s|s.apply(side,action))
+    }
+    pub(crate) fn restore_sign_style(&mut self,at:IVec3,styles:[crate::sign::SignStyle;2],waxed:bool)->bool{
+        let Some(s)=self.sign_texts.get_mut(&at)else{return false;};
+        s.styles=styles;s.waxed=waxed;true
     }
     pub(crate) fn restore_sign_texts(&mut self,texts:HashMap<IVec3,crate::sign::SignText>)->bool{
         if texts.len()>crate::sign::MAX_SIGNS||texts.iter().any(|(p,t)|
@@ -362,7 +370,7 @@ impl World {
 
     pub fn insert_frame_item(&mut self, frame:crate::item_frame::ItemFrame, mut stack:crate::item::ItemStack, items:&crate::item::ItemRegistry)->bool {
         use crate::item_frame::FrameState;
-        if frame.state!=FrameState::Empty || stack.count==0 || stack.shulker_box.is_some(){return false;}
+        if frame.state!=FrameState::Empty || stack.count==0 || stack.shulker_box.is_some()||stack.hive_payload.is_some()&&stack.count!=1{return false;}
         stack.count=1;
         if !crate::item::persistable_stack(stack,items){return false;}
         let Some(index)=self.frame_index(frame) else {return false;};
@@ -1233,6 +1241,7 @@ impl World {
         if !self.registry.get(id).solid {
             return Vec::new();
         }
+        if id==crate::block::HONEY_BLOCK&&crate::honey::qa_scope(self){return vec![crate::honey::shape_qa(p)];}
         // Cerca/muro/portão fechado colidem até 1,5 (ver
         // `collision_shape_boxes`); os vizinhos decidem os braços.
         let mut neighbors = [crate::block::AIR; 4];

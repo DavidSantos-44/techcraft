@@ -71,6 +71,7 @@ pub struct SurvivalState {
     offhand: Option<ItemStack>,
     // Pertence ao jogador, não à dimensão nem a um bloco. Alocado quando usado.
     ender_storage: Option<Box<ChestState>>,
+    pub hive_bundles:crate::hive_bundle::HiveBundles,
     /// Armadura vestida: capacete, peitoral, calça, botas.
     pub armor: [Option<ItemStack>; 4],
     pub experience: Experience,
@@ -114,6 +115,7 @@ impl SurvivalState {
             inventory: Inventory::new(),
             offhand: None,
             ender_storage: None,
+            hive_bundles:Default::default(),
             armor: [None; 4],
             experience: Experience::new(),
             phantom_rest: Default::default(),

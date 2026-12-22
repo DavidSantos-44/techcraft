@@ -2314,7 +2314,7 @@ struct App {
     /// Tela aberta: inventário (2x2), bancada (3x3) ou fornalha.
     ui_open: bool,
     sign_edit:Option<crate::sign::EditSign>,
-    sign_cache:std::cell::RefCell<HashMap<IVec3,(Dimension,crate::block::BlockId,crate::sign::SignText,Vec<(usize,[f32;2])>)>>,
+    sign_cache:std::cell::RefCell<HashMap<IVec3,(Dimension,crate::block::BlockId,crate::sign::SignText,Vec<(usize,[f32;2],bool)>)>>,
     sign_support_timer:f32,
     /// Posição da fornalha aberta, se a tela atual for dela.
     furnace_open: Option<IVec3>,
@@ -3736,6 +3736,17 @@ impl App {
 
     fn refresh_piston_edits(&mut self) {
         let edits = self.redstone.piston_edits().to_vec();
+        // Apenas o candidato QA de mel informa poses deslocadas. Um
+        // jogador apoiado acompanha uma única vez, se o destino não colidir.
+        for (source,dest) in self.redstone.take_honey_moves(){
+            if !self.player.flying&&!self.player.seated&&crate::honey::qa_scope(&self.world)
+                &&crate::honey::riding_at(source,self.player.aabb()){
+                let delta=Vec3::new((dest.x-source.x) as f32,(dest.y-source.y) as f32,(dest.z-source.z) as f32);
+                let old=self.player.pos;self.player.pos=self.player.pos+delta;
+                if crate::physics::aabb_collides(&self.world,self.player.aabb()){self.player.pos=old;}
+                break;
+            }
+        }
         for pos in self.redstone.take_piston_eggs() {
             let item = ItemStack::new(&self.items, crate::item::ITEM_DRAGON_EGG, 1);
             self.drops.push(DroppedItem::from_block(item,pos));
@@ -3929,6 +3940,27 @@ impl App {
         self.pop_unsupported(above);
     }
 
+    /// Antes de mover uma identidade de colônia, confere todos os
+    /// portadores vivos, não uma cópia arquivada dos drops do último save.
+    fn live_hive_claims_valid(&self)->bool{
+        let mut claims=Vec::new();save::collect_survival_hive_claims(&self.survival,&mut claims);
+        let extras=save::SaveExtras{
+            furnaces:&self.furnaces,chests:&self.chests,button_timers:self.redstone.button_timers(),
+            enchanting:&self.enchanting,anvils:&self.anvils,brewing:Some(&self.brewing),tech:Some(&self.tech),
+            village:None,endgame:None,structures:None,wither:None,beacons:None};
+        save::collect_live_hive_dimension(&self.world,&extras,&self.drops,&mut claims);
+        for d in &self.inactive{
+            let extras=save::SaveExtras{furnaces:&d.furnaces,chests:&d.chests,button_timers:d.redstone.button_timers(),
+                enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing),tech:Some(&d.tech),
+                village:None,endgame:None,structures:None,wither:None,beacons:None};
+            save::collect_live_hive_dimension(&d.world,&extras,&d.drops,&mut claims);
+        }
+        if let Some(s)=&self.shulker_session{save::collect_shulker_hive_claims(&s.boxes,&mut claims);}
+        for slot in self.craft_grid.cells.iter().chain(&self.cpu_grid).copied().chain(std::iter::once(self.cursor_stack)){
+            if let Some(s)=slot.filter(|s|s.hive_payload.is_some()){claims.push(s);}
+        }
+        self.survival.hive_bundles.validate_claims(claims)
+    }
     fn notify_frame(&mut self,f:crate::item_frame::ItemFrame){
         self.redstone.notify(f.support());
         self.redstone.notify(f.at);
@@ -3939,8 +3971,13 @@ impl App {
             f.normal()*0.7+Vec3::new(0.,0.4,0.)));
     }
     fn frame_break_drops(&mut self,f:crate::item_frame::ItemFrame,creative_attacker:bool){
+        // A causa do dano, não o modo atual do jogador, decide o drop.
+        // Portador de colônia única deve sobreviver mesmo ao atacante
+        // criativo: não criar cópia nem descartar a identidade.
+        if let Some(content)=f.stack(&self.items){
+            if !creative_attacker||content.hive_payload.is_some(){self.drop_frame_stack(f,content);}
+        }
         if !creative_attacker {
-            if let Some(content)=f.stack(&self.items){self.drop_frame_stack(f,content);}
             let frame=ItemStack::new(&self.items,f.item_id(),1);
             self.drop_frame_stack(f,frame);
         }
@@ -3949,7 +3986,7 @@ impl App {
     fn strike_item_frame(&mut self,f:crate::item_frame::ItemFrame,creative_attacker:bool)->bool{
         let Some(previous)=self.world.attack_item_frame(f)else{return false;};
         if let Some(content)=previous.stack(&self.items){
-            if !creative_attacker{self.drop_frame_stack(previous,content);}
+            if !creative_attacker||content.hive_payload.is_some(){self.drop_frame_stack(previous,content);}
             self.notify_frame(previous);
         }else{self.frame_break_drops(previous,creative_attacker);}
         true
@@ -4036,8 +4073,8 @@ impl App {
         if initial_click {
             let changed=if f.occupied(){self.world.rotate_frame_item(f)}
                 else if let Some(stack)=self.held_stack(){
-                    if self.world.insert_frame_item(f,stack,&self.items){
-                        if self.survival.mode==GameMode::Survival{
+                    if (stack.hive_payload.is_none()||self.live_hive_claims_valid())&&self.survival.hive_bundles.valid_claim(stack)&&self.world.insert_frame_item(f,stack,&self.items){
+                        if self.survival.mode==GameMode::Survival||stack.hive_payload.is_some(){
                             self.survival.inventory.consume_from(self.survival.inventory.selected,1);
                         }
                         true
@@ -4232,8 +4269,20 @@ impl App {
             return;
         }
         if crate::bee::HivePose::from_id(hit.id).is_some()&&held.is_some_and(|h|h.enchants.level(crate::enchant::Enchantment::SilkTouch)>0){
-            // Candidata: pilha de inventário ainda não representa minecraft:bees.
-            // Recusa sem destruir/duplicar uma colônia ocupada ou nível armazenado.
+            let scope=crate::hive_bundle::qa_scope(&self.world)||self.inactive.iter().any(|d|crate::hive_bundle::qa_scope(&d.world));
+            if self.survival.mode==GameMode::Survival&&scope{
+                if self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT||!self.live_hive_claims_valid(){self.breaking.reset();return;}
+                if let Some(stack)=crate::hive_bundle::extract(&mut self.world,hit.block,&mut self.survival.hive_bundles,&self.items){
+                    self.play_at_block(Sound::BlockBreak(material_for_block(hit.id)),hit.block);
+                    self.particles.burst_break(hit.block,def.face_tile(0));
+                    self.drops.push(DroppedItem::from_block(stack,hit.block));self.queue_affected(hit.block);
+                    self.redstone.notify(hit.block);self.fluids.notify(hit.block);
+                    damage_held_tool(&mut self.survival,&self.items);self.survival.add_exhaustion(0.005);
+                    self.check_chorus_neighbors(hit.block);self.pop_unsupported(hit.block);
+                }
+                self.breaking.reset();return;
+            }
+            // Fora da candidata QA, mantém a recusa previamente existente.
             if self.world.bees.hives.get(&hit.block).is_some_and(|h|h.honey>0)||self.world.bees.bees.iter().any(|b|b.hive==Some(hit.block)&&b.phase==crate::bee::Phase::Inside){
                 self.breaking.reset();return;
             }
@@ -4759,7 +4808,12 @@ impl App {
             if !sneaking {
                 if initial_click{
                     let pose=crate::sign::SignPose::from_id(block.id).unwrap();
-                    self.open_sign(block.block,pose.side(block.block,eye));
+                    let side=pose.side(block.block,eye);
+                    if let Some(action)=self.held_stack().and_then(|s|crate::sign::StyleAction::from_item(s.item)){
+                        if self.world.apply_sign_style(block.block,side,action)&&self.survival.mode==GameMode::Survival{
+                            self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                        }
+                    }else{self.open_sign(block.block,side);}
                 }
                 return;
             }
@@ -5001,6 +5055,24 @@ impl App {
             raycast_selection(&self.world, eye, dir, 6.0)
         } else { hit };
         if let Some(hit) = hit {
+            // Java 1.13: machado remove casca preservando o eixo real.
+            // Apenas carvalho; troncos já gerados não são migrados.
+            if initial_click&&self.held_stack().and_then(|st|self.items.get(st.item)).and_then(|d|d.tool)
+                .is_some_and(|tool|tool.kind==crate::block::ToolKind::Axe)
+            {
+                if let Some((false,axis))=crate::block::oak_log_state(hit.id){
+                    let reach=if self.survival.mode.is_creative(){5.}else{4.5};
+                    if hit.distance<=reach&&self.world.is_resident(hit.block)&&self.world.get_block(hit.block)==hit.id{
+                        let stripped=crate::block::oak_log_block(true,axis).unwrap();
+                        self.world.set_block(hit.block,stripped);
+                        damage_held_tool(&mut self.survival,&self.items);
+                        self.queue_affected(hit.block);self.redstone.notify(hit.block);self.fluids.notify(hit.block);
+                        self.play_at_block(Sound::BlockPlace(material_for_block(stripped)),hit.block);
+                        self.viewmodel.trigger_swing();
+                    }
+                    return;
+                }
+            }
             if initial_click && !sneaking && crate::campfire::is_campfire(hit.id)
                 && self.use_campfire(hit.block) { return; }
             if initial_click && !sneaking
@@ -5717,6 +5789,11 @@ impl App {
                 } else if block == crate::block::PURPUR_STAIRS {
                     crate::end_city::purpur_stairs(facing, slab_placement(hit.normal.y, hit_frac_y) == 1,
                         crate::end_city::StairShape::Straight).unwrap_or(block)
+                } else if let Some((stripped,_))=crate::block::oak_log_state(block){
+                    let Some(axis)=crate::block::oak_axis_from_normal(hit.normal)else{return;};
+                    crate::block::oak_log_block(stripped,axis).unwrap()
+                } else if crate::block::chain_axis(block).is_some(){
+                    let Some(pose)=crate::block::chain_from_normal(hit.normal)else{return;};pose
                 } else if block == crate::block::PURPUR_PILLAR_Y {
                     if hit.normal.x != 0 { crate::block::PURPUR_PILLAR_X }
                     else if hit.normal.z != 0 { crate::block::PURPUR_PILLAR_Z }
@@ -5759,7 +5836,22 @@ impl App {
                 if solid_at(self, pos, placed) {
                     return;
                 }
+                if let Some(stack)=self.held_stack().filter(|s|s.hive_payload.is_some()){
+                    // Identidade única também no Criativo: nunca clona ocupantes.
+                    if initial_click&&self.live_hive_claims_valid()&&crate::bee::HivePose::from_id(placed).is_some()&&crate::hive_bundle::place(
+                        &mut self.world,pos,facing^1,stack,&mut self.survival.hive_bundles){
+                        self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                        self.queue_affected(pos);self.redstone.notify(pos);self.fluids.notify(pos);
+                        self.play_at_block(Sound::BlockPlace(material_for_block(placed)),pos);
+                        self.particles.burst_place(pos,self.world.registry.get(self.world.get_block(pos)).face_tile(0));
+                        if !self.viewmodel.is_swinging(){self.viewmodel.trigger_swing();}
+                    }
+                    return;
+                }
                 let current = self.world.get_block(pos);
+                // Correntes waterlogged exigem coexistência de bloco/fluido;
+                // por ora recusamos sem consumir, jamais substituímos água.
+                if crate::block::chain_axis(placed).is_some()&&(!current.is_air()||!self.world.is_resident(pos)){return;}
                 if current.is_air() || is_fluid(current) {
                     if placed == crate::block::CHORUS_FLOWER
                         && (!current.is_air() || !crate::farming::chorus_flower_supported(&self.world,pos))
@@ -5830,6 +5922,11 @@ impl App {
                         if let Some(other) = other { self.queue_affected(other); }
                     } else {
                         self.world.set_block(pos, placed);
+                        if crate::bee::HivePose::from_id(placed).is_some()&&(crate::hive_bundle::qa_scope(&self.world)||self.inactive.iter().any(|d|crate::hive_bundle::qa_scope(&d.world))){
+                            if let Some(name)=self.held_stack().and_then(|s|s.name){
+                                if self.world.bees.hives.contains_key(&pos){self.world.bees.hive_names.insert(pos,name);}
+                            }
+                        }
                     }
                     if matches!(placed,crate::block::SAND|crate::block::GRAVEL) {
                         self.notify_falling(pos);
@@ -6649,9 +6746,9 @@ impl App {
     }
 
     fn open_sign(&mut self,at:IVec3,side:usize){
-        let Some(text)=self.world.sign_texts().get(&at).map(|s|s.sides[side].clone())else{return;};
+        let Some((text,style))=self.world.sign_texts().get(&at).filter(|s|!s.waxed&&side<2).map(|s|(s.sides[side].clone(),s.styles[side]))else{return;};
         if self.ui_open{self.close_ui();}
-        self.sign_edit=Some(crate::sign::EditSign{at,id:self.world.get_block(at),side,line:0,text});
+        self.sign_edit=Some(crate::sign::EditSign{at,id:self.world.get_block(at),side,line:0,text,style});
         self.ui_open=true;self.keys.clear();self.mouse_left=false;self.mouse_right=false;
         self.set_grab(false);
     }
@@ -9413,7 +9510,7 @@ impl App {
         } else {
             self.player.in_water
         };
-        if water_cushions_fall || self.player.on_ladder || self.player.levitation_speed > 0.0 {
+        if water_cushions_fall || self.player.on_ladder || (!in_boat&&!in_cart&&!on_horse&&self.player.on_honey_slide) || self.player.levitation_speed > 0.0 {
             self.fall_peak_y = self.player.pos.y;
         }
         if self.player.on_ground {
@@ -9452,6 +9549,7 @@ impl App {
                 } else {
                     fall_damage((distance - cushion).max(0.0))
                 };
+                let damage=if !was_gliding&&!in_boat&&!in_cart&&!on_horse{crate::honey::reduce_fall_qa(&self.world,self.player.aabb(),damage)}else{damage};
                 if damage > 0.0 {
                     println!("Queda de {distance:.1} blocos: -{damage:.0} de vida");
                     self.survival.damage(damage);
@@ -11039,14 +11137,26 @@ impl App {
                 row.0=self.world.dimension;row.1=id;row.2=text.clone();row.3.clear();
                 for (face,lines) in text.sides.iter().enumerate(){
                     for (i,line) in lines.iter().enumerate(){
-                        row.3.extend(crate::hud::sign_line_mesh(line).into_iter().map(|v|(face,[v[0],v[1]+0.185-i as f32*0.096])));
+                        let mesh=crate::hud::sign_line_mesh(line);
+                        let top=0.185-i as f32*0.096;
+                        if text.styles[face].glowing{
+                            // Oito deslocamentos de um pixel, construídos só
+                            // quando texto/estilo muda e não por frame.
+                            for y in -1..=1{for x in -1..=1{if x!=0||y!=0{
+                                row.3.extend(mesh.iter().map(|v|(face,[v[0]+x as f32*0.008,v[1]+top+y as f32*0.008],true)));
+                            }}}
+                        }
+                        row.3.extend(mesh.into_iter().map(|v|(face,[v[0],v[1]+top],false)));
                     }
                 }
             }
-            let light=self.light_at(center);
-            for &(_,xy) in row.3.iter().filter(|(face,_)|*face==side){
-                let p=center+normal*0.044+right*xy[0]+Vec3::new(0.,xy[1],0.);
-                out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],color:[0.018,0.012,0.007,1.],
+            let style=text.styles[side];
+            let light=if style.glowing{[1.,1.]}else{self.light_at(center)};
+            let fill=style.rgb();let outline=style.outline();
+            for &(_,xy,border) in row.3.iter().filter(|(face,_,_)|*face==side){
+                let (depth,color)=if border{(0.043,outline)}else{(0.044,fill)};
+                let p=center+normal*depth+right*xy[0]+Vec3::new(0.,xy[1],0.);
+                out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],color:[color[0],color[1],color[2],1.],
                     uv:[0.5,0.5],tile:crate::texture::TILE_WOOL as u32,light});
             }
         }
@@ -20390,6 +20500,205 @@ mod villager_restock_app_tests{
 
 #[cfg(test)]
 #[test]
+fn placa_estilo_qa_app_consumo_luz_faces_cera(){
+    use crate::{sign::{SignPose,SignStyle},dye_palette::DyeColor as C,item::{ITEM_HONEYCOMB,ITEM_GLOW_INK_SAC,ITEM_INK_SAC},save};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(61101);
+    let at=IVec3::new(8,160,8);let pose=SignPose::Standing(0);
+    app.world.set_block_quiet(pose.support(at),STONE);assert!(app.world.place_sign(at,pose));
+    app.world.set_sign_text(at,pose.id(),0,["Frente".into(),String::new(),String::new(),String::new()]);
+    app.world.set_sign_text(at,pose.id(),1,["Costas".into(),String::new(),String::new(),String::new()]);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+    let center=pose.center(at);
+    let aim=|a:&mut App,side:usize|{
+        let dir=pose.front()*if side==0{1.}else{-1.};
+        a.player=Player::new(center+dir*2.-Vec3::new(0.,1.62,0.));
+        let d=center-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    let hold=|a:&mut App,item|{a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,item,2));};
+    aim(&mut app,0);hold(&mut app,C::Red.dye());app.use_right(true);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    let mut normal=Vec::new();app.sign_vertices(&mut normal,None);assert!(!normal.is_empty());
+    let light=app.world.get_light(at);
+    hold(&mut app,ITEM_GLOW_INK_SAC);app.use_right(true);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    let mut bright=Vec::new();app.sign_vertices(&mut bright,None);
+    assert_eq!(bright.len(),9*normal.len());assert!(bright.iter().all(|v|v.light==[1.,1.]));
+    assert_eq!(app.world.get_light(at),light);
+    let cache_len=app.sign_cache.borrow()[&at].3.len();bright.clear();app.sign_vertices(&mut bright,None);
+    assert_eq!(app.sign_cache.borrow()[&at].3.len(),cache_len);
+    aim(&mut app,1);hold(&mut app,C::Blue.dye());app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    let mut back=Vec::new();app.sign_vertices(&mut back,None);assert!(!back.is_empty());
+    assert_eq!(app.world.sign_texts()[&at].styles[1],SignStyle{color:C::Blue,glowing:false});
+    aim(&mut app,0);hold(&mut app,ITEM_INK_SAC);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);assert!(!app.world.sign_texts()[&at].styles[0].glowing);
+    app.survival.inventory.slots[0]=None;app.use_right(true);assert!(app.sign_edit.is_some());
+    assert_eq!(app.sign_edit.as_ref().unwrap().style.color,C::Red);app.close_ui();
+    app.survival.mode=GameMode::Creative;hold(&mut app,ITEM_GLOW_INK_SAC);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,2);
+    app.survival.mode=GameMode::Survival;hold(&mut app,ITEM_HONEYCOMB);app.use_right(true);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    aim(&mut app,1);hold(&mut app,ITEM_GLOW_INK_SAC);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,2);
+    app.survival.inventory.slots[0]=None;app.use_right(true);assert!(app.sign_edit.is_none());
+    let bytes=save::world_to_bytes(&app.world);let saved=app.world.sign_texts()[&at].clone();app.world=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(app.world.sign_texts()[&at],saved);app.use_right(true);assert!(app.sign_edit.is_none());
+    app.world.set_block(pose.support(at),crate::block::AIR);app.prune_sign_support(Some(pose.support(at)));
+    assert!(app.world.get_block(at).is_air());assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_OAK_SIGN).count(),1);
+    app.world.set_block_quiet(pose.support(at),STONE);assert!(app.world.place_sign(at,pose));
+    assert!(!app.world.sign_texts()[&at].decorated());
+    println!("SIGN_STYLE_APP_OK consumed=5 repeated=0 creative=1 faces=2 light_unchanged=1 outline=9 cache=1 wax_blocks=2 reopen=1 reset=1");
+}
+
+#[cfg(test)]
+#[test]
+fn colmeia_toque_suave_qa_app_quebra_coleta_coloca_e_frame(){
+    use crate::{hive_bundle::{QA_SEED,mark_arena},bee::{HivePose,Phase},item::ITEM_IRON_AXE,enchant::Enchantment};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let p=IVec3::new(8,160,8);
+    app.world.set_block_quiet(p,HivePose{nest:true,facing:1,full:false}.id());
+    app.world.bees.hives.get_mut(&p).unwrap().honey=4;
+    for _ in 0..3{app.world.bees.add_inside_qa(p);}
+    // Duas dentro; a que estava fora não deve ficar agressiva.
+    app.world.bees.bees[2].phase=Phase::Seek;app.world.bees.bees[2].pos=Vec3::new(13.5,160.5,7.5);
+    app.world.bees.bees[0].nectar=true;app.world.bees.bees[0].timer=777;
+    app.survival=SurvivalState::new();app.screen=ShellScreen::Playing;app.grabbed=true;
+    let mut axe=ItemStack::new(&app.items,ITEM_IRON_AXE,1);axe.enchants.set(Enchantment::SilkTouch,1);
+    app.survival.inventory.slots[0]=Some(axe);
+    app.player=Player::new(Vec3::new(8.5,158.88,11.5));app.player.yaw=0.;app.player.pitch=0.;
+    app.mouse_left=true;
+    for _ in 0..40{app.break_tick(0.1);if app.world.get_block(p).is_air(){break;}}
+    app.mouse_left=false;
+    assert!(app.world.get_block(p).is_air());
+    assert_eq!(app.drops.len(),1);let stack=app.drops[0].stack;let id=stack.hive_payload.unwrap();
+    assert_eq!(app.survival.hive_bundles.get(id).unwrap().honey,4);
+    assert_eq!(app.survival.hive_bundles.get(id).unwrap().bees.len(),2);
+    assert_eq!(app.world.bees.bees.len(),1);assert_ne!(app.world.bees.bees[0].phase,Phase::Angry);
+    app.drops[0].pickup_delay=0.;let near=app.drops[0].pos-Vec3::new(0.,0.9,0.);
+    assert_eq!(crate::drops::update_drops(&mut app.drops,&app.world,near,&mut app.survival.inventory,&app.items,0.),1);
+    assert!(app.drops.is_empty());assert_eq!(app.survival.inventory.slots[1],Some(stack));
+    app.survival.inventory.selected=1;
+    // Moldura no Criativo não pode copiar uma identidade de colônia.
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    let frame=crate::item_frame::ItemFrame::placed(support+IVec3::new(0,0,1),IVec3::new(0,0,1)).unwrap();
+    assert!(app.world.place_item_frame(frame));
+    app.survival.mode=GameMode::Creative;app.player=Player::new(Vec3::new(8.5,158.88,11.5));
+    // Uma referência repetida no próprio modelo é recusada antes de mover.
+    app.survival.inventory.slots[2]=Some(stack);
+    assert!(app.use_item_frame(app.player.eye(),app.player.look_dir(),true));
+    assert!(app.world.item_frames()[0].content.is_none());assert_eq!(app.survival.inventory.slots[1],Some(stack));
+    app.survival.inventory.slots[2]=None;
+    assert!(app.use_item_frame(app.player.eye(),app.player.look_dir(),true));
+    assert!(app.survival.inventory.slots[1].is_none());assert_eq!(app.world.item_frames()[0].content,Some(stack));
+    assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+    assert_eq!(app.drops.len(),1);assert_eq!(app.drops[0].stack,stack);
+    app.drops[0].pickup_delay=0.;let near=app.drops[0].pos-Vec3::new(0.,0.9,0.);
+    assert_eq!(crate::drops::update_drops(&mut app.drops,&app.world,near,&mut app.survival.inventory,&app.items,0.),1);
+    assert_eq!(app.survival.inventory.slots[1],Some(stack));app.survival.mode=GameMode::Survival;
+    // Recolocar no outro mundo (o registro acompanha o jogador).
+    app.world=World::new_dimension(QA_SEED,Dimension::Infernal);
+    app.world.set_block_quiet(support,STONE);
+    app.player=Player::new(Vec3::new(8.5,161.,11.5));app.player.yaw=0.;
+    let d=Vec3::new(8.5,161.,8.5)-app.player.eye();app.player.pitch=d.y.atan2(-d.z);
+    app.use_right(true);
+    let at=support+IVec3::new(0,1,0);
+    assert_eq!(app.world.bees.hives[&at].honey,4);assert_eq!(app.world.bees.bees.len(),2);
+    assert_eq!(app.world.bees.bees[0].timer,777);assert!(app.survival.inventory.slots[1].is_none());
+    assert!(app.survival.hive_bundles.get(id).is_none());
+    app.use_right(true);assert_eq!(app.world.bees.bees.len(),2);
+    println!("HIVE_BUNDLE_APP_OK silk=1 collected=2 creative_frame=1 placed=1 bees=2 honey=4 no_anger=1 duplicate=0 dup_guard=1");
+}
+
+#[cfg(test)]
+#[test]
+fn bloco_mel_qa_app_craft_aderencia_pistao_e_transporte(){
+    use crate::{honey::{self,QA_SEED,TOP_QA},item::{ITEM_HONEY_BOTTLE,ITEM_HONEY_BLOCK,ITEM_GLASS_BOTTLE,ITEM_STONE},block::{HONEY_BLOCK,piston_block,piston_info,LEVER_ON,LEVER_OFF,CHEST}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);honey::mark_arena(&mut app.world);
+    app.open_ui(2,2);app.survival=SurvivalState::new();app.drops.clear();app.keys.clear();app.keys.insert(KeyCode::ShiftLeft);
+    let rect=inventory_layout(16./9.,2,2).output;app.mouse_ndc=((rect.0+rect.2)/2.,(rect.1+rect.3)/2.);
+    app.survival.inventory.slots.fill(Some(ItemStack::new(&app.items,ITEM_STONE,64)));
+    app.craft_grid.cells.fill(Some(ItemStack::new(&app.items,ITEM_HONEY_BOTTLE,1)));
+    let before=app.craft_grid.clone();app.ui_click(false);assert_eq!(app.craft_grid,before);assert!(app.drops.is_empty());
+    app.survival.inventory.slots[35]=None;app.ui_click(false);
+    assert_eq!(app.survival.inventory.count_item(ITEM_HONEY_BLOCK),1);
+    assert!(app.craft_grid.cells.iter().all(|s|s.is_some_and(|s|s.item==ITEM_GLASS_BOTTLE&&s.count==1)));
+    app.close_ui();app.close_ui();
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_GLASS_BOTTLE).map(|d|d.stack.count as u32).sum::<u32>(),4);
+    // Pistão apoiado no ar: mel carrega um bloco lateral, sem tocar água.
+    let h=IVec3::new(8,160,8);let base=h+IVec3::new(-1,0,0);let lateral=h+IVec3::new(0,0,1);
+    let step=IVec3::new(1,0,0);let lever=base+IVec3::new(0,0,-1);let obstacle=lateral+step;
+    app.world.set_block_quiet(base,piston_block(0,2));app.world.set_block_quiet(h,HONEY_BLOCK);app.world.set_block_quiet(lateral,STONE);
+    app.world.set_block_quiet(obstacle,CHEST);app.world.set_block_quiet(lever,LEVER_ON);
+    app.player=Player::new(Vec3::new(8.5,160.+TOP_QA,8.5));app.player.on_ground=true;
+    let before=app.player.pos;app.redstone.notify(base);app.redstone.tick(&mut app.world,0.05);app.refresh_piston_edits();
+    assert_eq!(app.world.get_block(h),HONEY_BLOCK);assert_eq!(app.world.get_block(lateral),STONE);assert_eq!(app.world.get_block(obstacle),CHEST);assert_eq!(app.player.pos,before);
+    app.world.set_block_quiet(obstacle,crate::block::AIR);app.redstone.notify(obstacle);app.redstone.tick(&mut app.world,0.05);app.refresh_piston_edits();app.refresh_piston_edits();
+    assert_eq!(piston_info(app.world.get_block(h)),Some((2,2)));assert_eq!(app.world.get_block(h+step),HONEY_BLOCK);assert_eq!(app.world.get_block(lateral+step),STONE);
+    assert_eq!(app.world.get_block(lateral),crate::block::AIR);
+    assert_eq!(app.player.pos,before+Vec3::new(1.,0.,0.));
+    app.world.set_block_quiet(lever,LEVER_OFF);app.redstone.notify(lever);app.redstone.tick(&mut app.world,0.05);app.refresh_piston_edits();
+    assert_eq!(app.world.get_block(h+step),HONEY_BLOCK);assert_eq!(app.world.get_block(lateral+step),STONE);
+    let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(w.get_block(h+step),HONEY_BLOCK);
+    println!("HONEY_APP_QA_OK craft=1 bottles=4 full_refusal=1 moved=2 blocked_atomic=1 retry=1 player_carried=1 duplicate=0 reopen=1");
+}
+
+#[cfg(test)]
+#[test]
+fn corrente_qa_app_coloca_seis_faces_quebra_recupera_sem_agua(){
+    use crate::{block::{CHAIN_X,CHAIN_Y,CHAIN_Z,WATER,AIR},item::{ITEM_CHAIN,ITEM_IRON_PICKAXE}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(65101);
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_CHAIN,6));
+    let center=Vec3::new(8.5,160.5,8.5);
+    let aim=|a:&mut App,point:Vec3,n:IVec3|{
+        let dir=Vec3::new(n.x as f32,n.y as f32,n.z as f32);
+        a.player=Player::new(point+dir*3.3-Vec3::new(0.,1.62,0.));
+        let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    let faces=[(IVec3::new(1,0,0),CHAIN_X),(IVec3::new(-1,0,0),CHAIN_X),(IVec3::new(0,1,0),CHAIN_Y),
+        (IVec3::new(0,-1,0),CHAIN_Y),(IVec3::new(0,0,1),CHAIN_Z),(IVec3::new(0,0,-1),CHAIN_Z)];
+    for (n,id) in faces{aim(&mut app,center,n);app.use_right(true);assert_eq!(app.world.get_block(support+n),id,"face {n:?}");}
+    assert!(app.survival.inventory.held().is_none());app.world.set_block(support,AIR);app.pop_unsupported(support);
+    for (n,id) in faces{assert_eq!(app.world.get_block(support+n),id);}
+    let p=support+IVec3::new(1,0,0);let point=Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5);
+    aim(&mut app,point,IVec3::new(1,0,0));app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_PICKAXE,1));
+    app.mouse_left=true;for _ in 0..80{if app.world.get_block(p).is_air(){break;}app.break_tick(0.05);}
+    app.mouse_left=false;assert!(app.world.get_block(p).is_air());
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_CHAIN).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    // O suporte ao lado de água é atingido, mas não se sobrescreve
+    // o fluido enquanto o motor não tem estado waterlogged.
+    let wet=IVec3::new(12,160,8);app.world.set_block_quiet(wet,STONE);let normal=IVec3::new(1,0,0);
+    app.world.set_block_quiet(wet+normal,WATER);let q=Vec3::new(12.5,160.5,8.5);
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_CHAIN,2));aim(&mut app,q,normal);app.use_right(true);
+    assert_eq!(app.world.get_block(wet+normal),WATER);assert_eq!(app.survival.inventory.held().unwrap().count,2);
+    let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(w.get_block(p),AIR);assert_eq!(w.get_block(support+IVec3::new(0,1,0)),CHAIN_Y);
+    println!("CHAIN_APP_OK placed=6 recovered=1 support_free=1 water_refusal=1 reopen=1");
+}
+
+#[cfg(test)]
+#[test]
+fn bloco_mel_qa_app_impacto_reduz_vida(){
+    use crate::{honey::{self,QA_SEED,TOP_QA},block::HONEY_BLOCK};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);honey::mark_arena(&mut app.world);
+    app.world.set_block_quiet(IVec3::new(5,160,8),STONE);app.world.set_block_quiet(IVec3::new(8,160,8),HONEY_BLOCK);
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.keys.clear();
+    let land=|a:&mut App,x:f32,top:f32|{
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.player=Player::new(Vec3::new(x,top+0.2,8.5));a.player.vel.y=-6.;
+        a.was_on_ground=false;a.fall_peak_y=top+10.;
+        a.update(0.05);assert!(a.player.on_ground);
+        20.-a.survival.health
+    };
+    let stone=land(&mut app,5.5,161.);let honey=land(&mut app,8.5,160.+TOP_QA);
+    assert!(stone>0.&&honey>0.&&honey<stone);
+    println!("HONEY_APP_FALL_QA_OK stone={} honey={} less=1",stone,honey);
+}
+
+#[cfg(test)]
+#[test]
 fn painting_app_placement_rotation_wall_hit_arrow_and_save(){
     use crate::{painting::Variant,item::ITEM_PAINTING};
     let mut app=App::build(AudioEngine::silent_for_test);
@@ -20441,4 +20750,40 @@ fn painting_app_placement_rotation_wall_hit_arrow_and_save(){
     assert_eq!(reopened.world.drop_records().iter().filter(|d|d.stack.item==ITEM_PAINTING).count(),1);
     std::fs::remove_dir_all(path).unwrap();
     println!("PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2");
+}
+
+#[cfg(test)]
+#[test]
+fn carvalho_descascado_qa_app_coloca_descasca_e_quebra(){
+    use crate::{block::{LOG,OAK_LOG_X,OAK_LOG_Z,STRIPPED_OAK_X,STRIPPED_OAK_Y,STRIPPED_OAK_Z,AIR},item::{ITEM_LOG,ITEM_IRON_AXE,ITEM_STRIPPED_OAK_LOG}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(68101);
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_LOG,3));
+    let center=Vec3::new(8.5,160.5,8.5);
+    let aim=|a:&mut App,point:Vec3,n:IVec3|{
+        let dir=Vec3::new(n.x as f32,n.y as f32,n.z as f32);
+        a.player=Player::new(point+dir*3.3-Vec3::new(0.,1.62,0.));
+        let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    let faces=[(IVec3::new(1,0,0),OAK_LOG_X,STRIPPED_OAK_X),(IVec3::new(0,1,0),LOG,STRIPPED_OAK_Y),(IVec3::new(0,0,1),OAK_LOG_Z,STRIPPED_OAK_Z)];
+    for (n,id,_) in faces{aim(&mut app,center,n);app.use_right(true);assert_eq!(app.world.get_block(support+n),id,"face {n:?}");}
+    assert!(app.survival.inventory.held().is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_AXE,1));
+    let initial=app.survival.inventory.held().unwrap().durability.unwrap();
+    for (n,_,id) in faces{
+        let point=center+Vec3::new(n.x as f32,n.y as f32,n.z as f32);
+        aim(&mut app,point,n);let before=app.survival.inventory.held().unwrap().durability.unwrap();
+        app.use_right(true);assert_eq!(app.world.get_block(support+n),id);
+        let after=app.survival.inventory.held().unwrap().durability.unwrap();assert_eq!(after,before-1);
+        app.use_right(true);assert_eq!(app.survival.inventory.held().unwrap().durability,Some(after));
+    }
+    assert_eq!(app.survival.inventory.held().unwrap().durability,Some(initial-3));
+    let (n,_,_)=faces[0];let p=support+n;aim(&mut app,center+Vec3::new(1.,0.,0.),n);
+    app.mouse_left=true;for _ in 0..80{if app.world.get_block(p).is_air(){break;}app.break_tick(0.05);}
+    app.mouse_left=false;assert_eq!(app.world.get_block(p),AIR);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_STRIPPED_OAK_LOG).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(w.get_block(support+faces[1].0),STRIPPED_OAK_Y);assert_eq!(w.get_block(support+faces[2].0),STRIPPED_OAK_Z);
+    println!("OAK_APP_OK placed=3 stripped=3 wear=3 repeated=0 recovered=1 reopened=1");
 }

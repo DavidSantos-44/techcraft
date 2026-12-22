@@ -102,6 +102,9 @@ pub const ITEM_HONEY_BOTTLE:ItemId=ItemId(723);
 pub const ITEM_BEE_NEST:ItemId=ItemId(724);
 pub const ITEM_BEEHIVE:ItemId=ItemId(725);
 pub const ITEM_HONEYCOMB_BLOCK:ItemId=ItemId(726);
+pub const ITEM_HONEY_BLOCK:ItemId=ItemId(727);
+pub const ITEM_CHAIN:ItemId=ItemId(742);
+pub const ITEM_STRIPPED_OAK_LOG:ItemId=ItemId(765);
 pub const ITEM_ITEM_FRAME: ItemId = ItemId(684);
 pub const ITEM_INK_SAC: ItemId = ItemId(685);
 pub const ITEM_GLOW_INK_SAC: ItemId = ItemId(686);
@@ -495,6 +498,7 @@ impl ItemRegistry {
     pub fn crafting_remainder(&self, ingredient: ItemId) -> Option<ItemId> {
         match ingredient {
             ITEM_MILK_BUCKET => Some(ITEM_BUCKET),
+            ITEM_HONEY_BOTTLE=>Some(ITEM_GLASS_BOTTLE),
             _ => None,
         }
     }
@@ -733,6 +737,9 @@ impl ItemRegistry {
         add(ItemDef{places:Some(crate::bee::HIVE_FIRST),..material(ITEM_BEE_NEST,"ninho de abelhas",[0.85,0.65,0.36],tex::TILE_BEE_NEST_FRONT)});
         add(ItemDef{places:Some(crate::bee::HivePose{nest:false,facing:0,full:false}.id()),..material(ITEM_BEEHIVE,"colmeia",[0.83,0.58,0.24],tex::TILE_BEEHIVE_FRONT)});
         add(ItemDef{places:Some(crate::block::HONEYCOMB_BLOCK),..material(ITEM_HONEYCOMB_BLOCK,"bloco de favo de mel",[0.93,0.62,0.12],tex::TILE_HONEYCOMB_BLOCK)});
+        add(ItemDef{places:Some(crate::block::HONEY_BLOCK),..material(ITEM_HONEY_BLOCK,"bloco de mel",[0.95,0.62,0.10],tex::TILE_HONEY_BLOCK_SIDE)});
+        add(ItemDef{places:Some(crate::block::CHAIN_Y),..material(ITEM_CHAIN,"corrente de ferro",[0.35,0.37,0.39],tex::TILE_CHAIN_ITEM)});
+        add(ItemDef{places:Some(crate::block::STRIPPED_OAK_Y),..material(ITEM_STRIPPED_OAK_LOG,"tronco de carvalho descascado",[0.72,0.58,0.34],tex::TILE_STRIPPED_OAK_SIDE)});
         add(material(ITEM_ITEM_FRAME, "moldura de item", [0.68,0.48,0.28], tex::TILE_ITEM_FRAME));
         add(material(ITEM_INK_SAC,"bolsa de tinta",[0.12,0.13,0.19],tex::TILE_INK_SAC));
         add(material(ITEM_GLOW_INK_SAC,"bolsa de tinta brilhante",[0.25,0.87,0.74],tex::TILE_GLOW_INK_SAC));
@@ -1394,6 +1401,8 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        if crate::block::chain_axis(block).is_some(){return Some(ITEM_CHAIN);}
+        if let Some((stripped,_))=crate::block::oak_log_state(block){return Some(if stripped{ITEM_STRIPPED_OAK_LOG}else{ITEM_LOG});}
         if let Some(pose)=crate::bee::HivePose::from_id(block){return Some(if pose.nest{ITEM_BEE_NEST}else{ITEM_BEEHIVE});}
         if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
         if crate::block::dragon_head_pose(block).is_some() { return Some(ITEM_DRAGON_HEAD); }
@@ -1533,12 +1542,13 @@ pub struct ItemStack {
     /// Nome dado na bigorna, se houver.
     pub name: Option<ItemName>,
     pub shulker_box: Option<crate::shulker_box::BoxId>,
+    pub hive_payload:Option<crate::hive_bundle::HiveBundleId>,
 }
 
 impl ItemStack {
     pub fn new(registry: &ItemRegistry, item: ItemId, count: u8) -> Self {
         let durability = registry.get(item).and_then(ItemDef::max_durability);
-        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None }
+        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None, hive_payload:None }
     }
 
     /// Mesmos dados do item, sem comparar quantidade ou espaço disponível.
@@ -1546,6 +1556,7 @@ impl ItemStack {
         self.item == other.item
             && self.item != ITEM_SHULKER_BOX
             && self.shulker_box.is_none() && other.shulker_box.is_none()
+            && self.hive_payload.is_none()&&other.hive_payload.is_none()
             && self.durability.is_none()
             && other.durability.is_none()
             && self.enchants == other.enchants
@@ -1571,6 +1582,8 @@ pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bo
     (1..=def.max_stack).contains(&stack.count)
         && (stack.shulker_box.is_none() || (stack.item == ITEM_SHULKER_BOX
             && stack.count == 1 && stack.durability.is_none() && stack.enchants.is_empty()))
+        && (stack.hive_payload.is_none()||(crate::hive_bundle::hive_item(stack.item)&&stack.count==1
+            &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.enchants.is_empty()))
         && !stack.name.is_some_and(|name| name.is_empty())
         && durable
 }
@@ -1657,6 +1670,7 @@ pub fn add_to_slots(
     if stack.count == 0 {
         return None;
     }
+    if stack.hive_payload.is_some()&&stack.count!=1{return Some(stack);}
     let max = registry.max_stack(stack.item);
     for slot in slots.iter_mut() {
         if stack.count == 0 {
@@ -1726,7 +1740,7 @@ impl Inventory {
             return true;
         }
         if found.is_none() && (!creative || desired.item == ITEM_SHULKER_BOX
-            || desired.shulker_box.is_some()) { return false; }
+            || desired.shulker_box.is_some()||desired.hive_payload.is_some()) { return false; }
         let current=self.selected.min(HOTBAR_SLOTS-1);
         let ordered=|| (0..HOTBAR_SLOTS).map(move |step|(current+step)%HOTBAR_SLOTS);
         let target=ordered().find(|i|self.slots[*i].is_none()).or_else(||
@@ -1800,7 +1814,7 @@ impl Inventory {
             .iter()
             .flatten()
             .filter(|s| {
-                s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()
+                s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()&&s.hive_payload.is_none()
             })
             .map(|s| s.count as u32)
             .sum()
@@ -1826,6 +1840,7 @@ impl Inventory {
                     && stack.durability.is_none()
                     && stack.enchants.is_empty()
                     && stack.name.is_none()
+                    && stack.hive_payload.is_none()
                 {
                     let take = (stack.count as u32).min(left);
                     stack.count -= take as u8;

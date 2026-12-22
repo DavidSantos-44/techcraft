@@ -129,3 +129,11 @@ pub mod spring_pilot;
 
 pub mod dye_palette;
 pub mod bee;
+
+pub mod hive_bundle;
+
+// Física QA de bloco de mel.
+pub mod honey;
+// Provas de corrente seca por eixos, sem estado artificial.
+pub mod chain;
+pub mod oak_strip;

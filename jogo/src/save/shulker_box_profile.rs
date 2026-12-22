@@ -233,6 +233,7 @@ pub fn seal(inner:&[u8], boxes:&ShulkerBoxes, bindings:&[Binding], items:&ItemRe
     if inner.len() > CAP_INNER { return Err(corrupt()); }
     let mut model = game_from_bytes(inner)?;
     let claims = bind_game(&mut model,boxes,bindings,items)?;
+    super::validate_hive_bundle_game(&model,Some(boxes))?;
     let payload = shulker_box_archive::encode(boxes,claims)?;
     if payload.is_empty() { return Ok(inner.to_vec()); }
     let mut ordered = bindings.to_vec();
@@ -254,8 +255,9 @@ pub fn seal_with_hoppers(inner:&[u8],boxes:&ShulkerBoxes,bindings:&[Binding],
     rows:&[HopperExtension],items:&ItemRegistry) -> Result<Vec<u8>,SaveError> {
     let old=seal(inner,boxes,bindings,items)?;
     if rows.is_empty() {return Ok(old);}
-    let (mut model,_)=open_36(&old,items)?;
+    let (mut model,opened)=open_36(&old,items)?;
     apply_hoppers(&mut model,rows,items)?;
+    super::validate_hive_bundle_game(&model,Some(&opened))?;
     let mut out=b"DVXL".to_vec();
     out.extend_from_slice(&HOPPER_VERSION.to_le_bytes());
     out.extend_from_slice(&(old.len() as u32).to_le_bytes());
@@ -297,6 +299,7 @@ pub fn open(bytes:&[u8], items:&ItemRegistry) -> Result<(SaveGame,ShulkerBoxes),
     let (mut model,boxes)=open_36(r.take(nested_len)?,items)?;
     if r.at!=payload.len() {return Err(corrupt());}
     apply_hoppers(&mut model,&rows,items)?;
+    super::validate_hive_bundle_game(&model,Some(&boxes))?;
     Ok((model,boxes))
 }
 
@@ -322,6 +325,7 @@ fn open_36(bytes:&[u8], items:&ItemRegistry) -> Result<(SaveGame,ShulkerBoxes),S
     let mut model = game_from_bytes(r.take(inner_len)?)?;
     if r.at!=payload.len() { return Err(corrupt()); }
     bind_game(&mut model,&boxes,&bindings,items)?;
+    super::validate_hive_bundle_game(&model,Some(&boxes))?;
     Ok((model,boxes))
 }
 

@@ -411,6 +411,35 @@ fn piston_plan(world: &World, base: IVec3, facing: u8)
     unreachable!()
 }
 
+/// Resolve a rede aderente de uma vez. Fora de QA, o pistão de linha
+/// fica intocado. Neste candidato não move inventários, líquidos,
+/// blocos desconhecidos, nem tenta puxar com pistão comum.
+fn line_has_honey(world:&World,base:IVec3,facing:u8)->bool{
+    for n in 1..=PISTON_PUSH_LIMIT{
+        let id=world.get_block(piston_cell(base,facing,n));
+        if id==crate::block::HONEY_BLOCK{return true;}
+        if !piston_movable(id){return false;}
+    }false
+}
+fn honey_adhesion_plan(world:&World,base:IVec3,facing:u8)
+    ->Result<Vec<(IVec3,BlockId,IVec3)>,Vec<IVec3>>{
+    let(dx,dz)=facing_offset(facing);let step=IVec3::new(dx,0,dz);
+    let mut queued=VecDeque::from([base+step]);let mut seen=HashSet::new();let mut watch=Vec::new();let mut moves=Vec::new();
+    while let Some(p)=queued.pop_front(){
+        if !seen.insert(p){continue;}watch.push(p);
+        if p==base||!world.is_resident(p){return Err(watch);}
+        let id=world.get_block(p);if id==AIR{continue;}
+        if moves.len()>=PISTON_PUSH_LIMIT||!(piston_movable(id)||id==crate::block::HONEY_BLOCK){return Err(watch);}
+        let dest=p+step;moves.push((p,id,dest));queued.push_back(dest);
+        if id==crate::block::HONEY_BLOCK{
+            for offset in [IVec3::new(1,0,0),IVec3::new(-1,0,0),IVec3::new(0,1,0),IVec3::new(0,-1,0),IVec3::new(0,0,1),IVec3::new(0,0,-1)]{
+                let q=p+offset;if q!=base{queued.push_back(q);}
+            }
+        }
+    }
+    Ok(moves)
+}
+
 #[derive(Debug)]
 pub struct Redstone {
     queue: VecDeque<IVec3>,
@@ -430,6 +459,8 @@ pub struct Redstone {
     piston_waiting_on: HashMap<IVec3, Vec<IVec3>>,
     piston_edits: Vec<IVec3>,
     piston_eggs: Vec<IVec3>,
+    honey_watches:HashMap<IVec3,Vec<IVec3>>,
+    honey_moves:Vec<(IVec3,IVec3)>,
 }
 
 impl Default for Redstone {
@@ -457,6 +488,7 @@ impl Redstone {
             piston_waiting_on: HashMap::new(),
             piston_edits: Vec::new(),
             piston_eggs: Vec::new(),
+            honey_watches:HashMap::new(),honey_moves:Vec::new(),
         }
     }
 
@@ -955,7 +987,13 @@ impl Redstone {
     pub fn piston_edits(&self) -> &[IVec3] { &self.piston_edits }
     pub(crate) fn take_piston_eggs(&mut self) -> Vec<IVec3> { std::mem::take(&mut self.piston_eggs) }
 
+    pub(crate) fn take_honey_moves(&mut self)->Vec<(IVec3,IVec3)>{std::mem::take(&mut self.honey_moves)}
     fn clear_piston_watch(&mut self, base: IVec3) {
+        if let Some(positions)=self.honey_watches.remove(&base){
+            for pos in positions{if let Some(watches)=self.piston_waiting_on.get_mut(&pos){
+                watches.retain(|&other|other!=base);if watches.is_empty(){self.piston_waiting_on.remove(&pos);}
+            }}
+        }
         if let Some((facing,len)) = self.piston_blocked.remove(&base) {
             for distance in 1..=len {
                 let pos = piston_cell(base,facing,distance);
@@ -976,6 +1014,11 @@ impl Redstone {
         }
     }
 
+    fn watch_honey(&mut self,base:IVec3,positions:Vec<IVec3>){
+        self.clear_piston_watch(base);
+        for &p in &positions{self.piston_waiting_on.entry(p).or_default().push(base);}
+        self.honey_watches.insert(base,positions);
+    }
     fn apply_piston_edits(&mut self, world: &mut World, edits: &[(IVec3,BlockId)], changed: &mut Vec<IVec3>) {
         let mut light_chunks = BTreeSet::new();
         let start = changed.len();
@@ -1007,7 +1050,7 @@ impl Redstone {
     fn update_position(&mut self, world: &mut World, pos: IVec3, changed: &mut Vec<IVec3>,
         ctx:ComparatorContext<'_>) -> bool {
         let id = world.get_block(pos);
-        if !self.piston_blocked.is_empty() && piston_info(id).is_none() {
+        if (!self.piston_blocked.is_empty()||!self.honey_watches.is_empty()) && piston_info(id).is_none() {
             self.clear_piston_watch(pos);
         }
         if let Some((upper, open, facing)) = door_info(id) {
@@ -1152,6 +1195,23 @@ impl Redstone {
             let powered = power_at(world,pos)>0;
             let front=piston_cell(pos,facing,1);
             if powered && state==0 {
+                if crate::honey::qa_scope(world)&&line_has_honey(world,pos,facing){
+                    match honey_adhesion_plan(world,pos,facing){
+                        Ok(moves)=>{
+                            self.clear_piston_watch(pos);
+                            let occupied:HashSet<_>=moves.iter().map(|&(_,_,d)|d).collect();
+                            let mut edits=Vec::with_capacity(moves.len()*2+2);
+                            for &(source,_,_) in &moves{if !occupied.contains(&source){edits.push((source,AIR));}}
+                            for &(source,id,dest) in &moves{
+                                edits.push((dest,id));if id==crate::block::HONEY_BLOCK{self.honey_moves.push((source,dest));}
+                            }
+                            edits.push((front,piston_block(2,facing)));edits.push((pos,piston_block(1,facing)));
+                            self.apply_piston_edits(world,&edits,changed);
+                        }
+                        Err(watch)=>self.watch_honey(pos,watch),
+                    }
+                    return false;
+                }
                 match piston_plan(world,pos,facing) {
                     Ok((blocks,len,egg)) => {
                         self.clear_piston_watch(pos);
