@@ -2190,13 +2190,13 @@ fn read_model_pieces<F: FnMut(&str) -> Option<Vec<u8>>>(
             blockstates.push((name.to_string(), bytes));
         }
     }
-    if blockstates.is_empty() {
-        return (blockstates, Vec::new());
+    if !blockstates.is_empty(){
+        // Braços laterais e os modelos de drop só derivam de blockstates.
+        queue.push("block/redstone_dust_side".to_string());
+        queue.extend(crate::vanilla_model::CONNECTOR_DROP_MODELS.into_iter().map(str::to_owned));
     }
-    // Braço lateral do fio não aparece como modelo escolhido no
-    // estado desconectado, mas o bake o usa para os braços.
-    queue.push("block/redstone_dust_side".to_string());
-    queue.extend(crate::vanilla_model::CONNECTOR_DROP_MODELS.into_iter().map(str::to_owned));
+    // Entidade: não há blockstate da moldura no Java.
+    queue.push(crate::vanilla_model::ITEM_FRAME_MODEL.to_string());
     let mut models: Vec<(String, Vec<u8>)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     while let Some(reference) = queue.pop() {
@@ -3671,4 +3671,20 @@ fn leitor_local_segue_modelos_de_item_de_cerca_e_muro_e_seus_pais() {
     assert_eq!(states.len(), 1);
     assert_eq!(models.into_iter().map(|(name,_)|name).collect::<Vec<_>>(),
         ["block/fake_fence_inventory","block/fake_wall_inventory","item/cobblestone_wall","item/oak_fence"]);
+}
+
+#[cfg(test)]
+#[test]
+fn leitor_local_moldura_segue_parent_sem_blockstate(){
+    let (states,models)=read_model_pieces(|path| {
+        let json=match path{
+            "assets/minecraft/models/block/item_frame.json"=>r#"{"parent":"minecraft:block/fixture_frame"}"#,
+            "assets/minecraft/models/block/fixture_frame.json"=>"{}",
+            _=>return None,
+        };
+        Some(json.as_bytes().to_vec())
+    });
+    assert!(states.is_empty());
+    assert_eq!(models.into_iter().map(|(name,_)|name).collect::<Vec<_>>(),
+        ["block/fixture_frame","block/item_frame"]);
 }

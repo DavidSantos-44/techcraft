@@ -3810,7 +3810,7 @@ impl App {
         let reach=if self.survival.mode.is_creative(){5.0}else{3.0};
         let Some(f)=self.frame_hit(eye,dir,reach) else{return false;};
         self.breaking.reset();
-        if self.attack_cooldown<=0.0 && !(self.mouse_left&&self.frame_attack_locked) {
+        if !(self.mouse_left&&self.frame_attack_locked) {
             if let Some(previous)=self.world.attack_item_frame(f){
                 if let Some(content)=previous.stack(&self.items){
                     self.drop_frame_stack(previous,content);
@@ -10560,6 +10560,7 @@ impl App {
 
     fn ship_frame_vertices(&self,out:&mut Vec<GpuVertex>) {
         use crate::item_frame::FrameState;
+        if self.world.item_frames().is_empty(){return;}
         let models=crate::vanilla_data::global().map(|data|&data.models);
         let drop_layer_limit=self.gfx.as_ref().map_or(u32::MAX,|gfx|gfx.drop_layer_limit);
         for f in self.world.item_frames() {
@@ -10570,6 +10571,21 @@ impl App {
             let wood=crate::texture::TILE_ITEM_FRAME_WOOD;
             let back=crate::texture::TILE_ITEM_FRAME_BACK;
             let n=f.normal();let(right,up)=f.plane();
+            let transform=|v:[f32;3]|right*v[0]+up*v[1]+n*v[2];
+            let mut surface=0.0f32;
+            if let Some(quads)=models.and_then(|m|m.item_frame()){
+                for q in quads{
+                    if q.tile==back && q.normal[2]>0.99{
+                        surface=surface.max(q.corners[0][2]);
+                    }
+                    let normal=transform(q.normal);
+                    for i in [0usize,1,2,0,2,3]{
+                        let p=center+transform(q.corners[i]);
+                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],
+                            color:[q.shade,q.shade,q.shade,1.],uv:q.uv[i],tile:u32::from(q.tile),light});
+                    }
+                }
+            }else{
             let start=out.len();
             // Aro de bétula e fundo separado. Coordenadas no plano
             // local, inclusive teto e piso; não cria bloco colidível.
@@ -10584,11 +10600,11 @@ impl App {
                 (Vec3::new(-I,I,-Z),Vec3::new(I,H,Z)),
             ]{push_box(out,local,min,max,0.,wood,wood,[1.;3],light);}
             push_box(out,local,Vec3::new(-I,-I,-Z),Vec3::new(I,I,0.),0.,back,back,[1.;3],light);
-            let transform=|v:[f32;3]|right*v[0]+up*v[1]+n*v[2];
             for vert in &mut out[start..]{
                 let p=center+transform(vert.position);
                 let normal=transform(vert.normal);
                 vert.position=[p.x,p.y,p.z];vert.normal=[normal.x,normal.y,normal.z];
+            }
             }
             let Some(stack)=f.stack(&self.items)else{continue;};
             let Some(def)=self.items.get(stack.item)else{continue;};
@@ -10599,8 +10615,9 @@ impl App {
             let rotate=|v:[f32;3]|transform([v[0]*cos+v[1]*sin,-v[0]*sin+v[1]*cos,v[2]]);
             // Blocos mantêm volume do modelo local; itens planos
             // ganham a mesma textura do drop/ícone do jogador.
-            let offset=if def.places.is_some(){0.16}else{0.04};
             let scale=if def.places.is_some(){1.0}else{1.6};
+            let near=out[start..].iter().map(|v|v.position[2]).fold(0.0f32,f32::min);
+            let offset=surface+0.01-near*scale;
             for vert in &mut out[start..]{
                 let p=center+n*offset+rotate(vert.position)*scale;
                 let normal=rotate(vert.normal);
