@@ -476,7 +476,9 @@ pub const TILE_CHAIN_BLOCK:u16=TILE_HONEY_BLOCK_BOTTOM+1;
 pub const TILE_CHAIN_ITEM:u16=TILE_CHAIN_BLOCK+1;
 pub const TILE_STRIPPED_OAK_SIDE:u16=TILE_CHAIN_ITEM+1;
 pub const TILE_STRIPPED_OAK_TOP:u16=TILE_STRIPPED_OAK_SIDE+1;
-pub const ATLAS_LAYERS:u32=TILE_STRIPPED_OAK_TOP as u32+1;
+pub const TILE_HANGING_OAK_ITEM:u16=TILE_STRIPPED_OAK_TOP+1;
+pub const TILE_HANGING_OAK_SHEET:u16=TILE_HANGING_OAK_ITEM+1;
+pub const ATLAS_LAYERS:u32=TILE_HANGING_OAK_SHEET as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -2036,6 +2038,10 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
         TILE_HONEYCOMB|TILE_HONEY_BOTTLE|TILE_HONEYCOMB_BLOCK=>shade([0.94,0.59,0.08],0.85+0.12*rand(tile,x,y,174)),
         TILE_HONEY_BLOCK_TOP|TILE_HONEY_BLOCK_SIDE|TILE_HONEY_BLOCK_BOTTOM=>{
             let mut c=shade([0.98,0.68,0.12],0.82+0.12*rand(tile,x,y,175));c[3]=200;c
+        },
+        TILE_HANGING_OAK_ITEM=>{
+            if (3..13).contains(&x)&&(7..14).contains(&y){shade([0.72,0.58,0.34],0.9+0.1*rand(tile,x,y,183))}
+            else if (2..7).contains(&y)&&(x==5||x==10){[108,112,118,255]}else{[0,0,0,0]}
         },
         TILE_STRIPPED_OAK_SIDE=>{
             let vein=if x.rem_euclid(5)==1{0.89}else{1.};
@@ -4121,7 +4127,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
         if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
-            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar) {
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::HangingSignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4516,11 +4522,12 @@ pub fn generate_atlas() -> Vec<u8> {
     for sheet in [crate::mob_model::EntitySheet::Bee,crate::mob_model::EntitySheet::BeeNectar,crate::mob_model::EntitySheet::BeeAngry,crate::mob_model::EntitySheet::BeeAngryNectar]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
-    for tile in [TILE_HONEY_BLOCK_TOP,TILE_HONEY_BLOCK_SIDE,TILE_HONEY_BLOCK_BOTTOM,TILE_CHAIN_BLOCK,TILE_CHAIN_ITEM,TILE_STRIPPED_OAK_SIDE,TILE_STRIPPED_OAK_TOP]{
+    for tile in [TILE_HONEY_BLOCK_TOP,TILE_HONEY_BLOCK_SIDE,TILE_HONEY_BLOCK_BOTTOM,TILE_CHAIN_BLOCK,TILE_CHAIN_ITEM,TILE_STRIPPED_OAK_SIDE,TILE_STRIPPED_OAK_TOP,TILE_HANGING_OAK_ITEM]{
         for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
             out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
         }}
     }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::HangingSignOak));
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

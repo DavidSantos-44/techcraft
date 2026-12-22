@@ -7145,7 +7145,8 @@ pub const SIGN_DONE:Rect=(-0.27,-0.77,0.27,-0.61);
 pub fn sign_edit_hud(edit:&crate::sign::EditSign,aspect:f32)->Vec<HudVertex>{
     let mut out=Vec::new();
     push_quad(&mut out,-1.,-1.,1.,1.,[0.,0.,0.,0.55]);
-    push_text_centered(&mut out,"Editar texto da placa",0.,0.68,0.04,aspect,[1.;4]);
+    let hanging=matches!(crate::sign::SignPose::from_id(edit.id),Some(crate::sign::SignPose::Hanging(_)));
+    push_text_centered(&mut out,if hanging{"Editar placa suspensa"}else{"Editar texto da placa"},0.,0.68,0.04,aspect,[1.;4]);
     let left=-0.48;let right=0.48;
     push_quad(&mut out,left,-0.42,right,0.45,[0.61,0.43,0.24,1.]);
     let font=crate::texpack::global().map(|p|&p.hud().inventory_font);

@@ -115,6 +115,7 @@ pub fn recipes() -> Vec<Recipe> {
     let mut result=vec![
         Recipe::shapeless("moldura brilhante",vec![crate::item::ITEM_ITEM_FRAME,crate::item::ITEM_GLOW_INK_SAC],crate::item::ITEM_GLOW_ITEM_FRAME,1),
         Recipe::shaped("placa de carvalho",&[&[Some(ITEM_PLANKS);3],&[Some(ITEM_PLANKS);3],&[None,s,None]],crate::item::ITEM_OAK_SIGN,3),
+        Recipe::shaped("placa suspensa de carvalho",&[&[Some(crate::item::ITEM_CHAIN),None,Some(crate::item::ITEM_CHAIN)],&[Some(crate::item::ITEM_STRIPPED_OAK_LOG);3],&[Some(crate::item::ITEM_STRIPPED_OAK_LOG);3]],crate::item::ITEM_OAK_HANGING_SIGN,6),
         // Java: pepita, barra, pepita na mesma coluna da bancada.
         Recipe::shaped("corrente de ferro",&[&[Some(ITEM_IRON_NUGGET)],&[Some(ITEM_IRON_INGOT)],&[Some(ITEM_IRON_NUGGET)]],crate::item::ITEM_CHAIN,1),
         Recipe::shaped("colmeia", &[&[p,p,p],&[Some(crate::item::ITEM_HONEYCOMB);3],&[p,p,p]],crate::item::ITEM_BEEHIVE,1),

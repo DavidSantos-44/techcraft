@@ -2355,3 +2355,21 @@ fn abelhas_importam_folhas_e_mel_local(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("BEES_QA_LOCAL_ART_OK sheets=4 icons=2 honey_front=1");
 }
+
+#[test]
+fn placa_suspensa_qa_arte_local_append(){
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir=temp_dir("placa-suspensa-local");let jar=dir.join("hanging-sign.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/oak_hanging_sign.png",0,solid_png(16,16,[133,82,50,255])),
+        ("assets/minecraft/textures/entity/signs/hanging/oak.png",0,solid_png(64,32,[190,145,81,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("placa suspensa de carvalho").unwrap().pixel(0,0),[133,82,50,255]);
+    assert_eq!(pack.sheet(EntitySheet::HangingSignOak).unwrap().pixel(0,0),[190,145,81,255]);
+    assert_eq!(tex::TILE_HANGING_OAK_ITEM,tex::TILE_STRIPPED_OAK_TOP+1);
+    assert_eq!(EntitySheet::HangingSignOak.layer(),tex::TILE_HANGING_OAK_ITEM+1);
+    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("HANGING_QA_ART_OK item=1 sheet=1 append=1");
+}

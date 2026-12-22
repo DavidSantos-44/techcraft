@@ -1236,7 +1236,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 // `shape_boxes`.
                 if let Some(pose)=crate::sign::SignPose::from_id(id){
                     let (sky,block)=light_at([x,y,z]);
-                    let parts=crate::mob_model::sign_parts(matches!(pose,crate::sign::SignPose::Wall(_)));
+                    let parts=match pose{crate::sign::SignPose::Hanging(h)=>crate::mob_model::hanging_sign_parts(h),_=>crate::mob_model::sign_parts(matches!(pose,crate::sign::SignPose::Wall(_)))};
                     push_entity_parts(&mut mesh,[ox+x,y,oz+z],&parts,pose.yaw(),[light_curve(sky),light_curve(block)]);
                     continue;
                 }

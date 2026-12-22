@@ -457,6 +457,8 @@ pub const STRIPPED_OAK_Y:BlockId=BlockId(651);
 pub const STRIPPED_OAK_Z:BlockId=BlockId(652);
 pub const OAK_LOG_X:BlockId=BlockId(653);
 pub const OAK_LOG_Z:BlockId=BlockId(654);
+pub const HANGING_OAK_FIRST:BlockId=BlockId(crate::hanging_sign::FIRST);
+pub const HANGING_OAK_LAST:BlockId=BlockId(crate::hanging_sign::LAST);
 /// O carvalho já existente (LOG) é Y, sem migração dos troncos gerados.
 pub fn oak_log_state(id:BlockId)->Option<(bool,u8)>{
     match id{LOG=>Some((false,1)),OAK_LOG_X=>Some((false,0)),OAK_LOG_Z=>Some((false,2)),
@@ -1757,6 +1759,7 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 578..=597 // placas finas não colidíveis
         | 613       // dente-de-leão, planta cruzada
         | 646..=648 // correntes de ferro, três eixos
+        | 684..=719 // placas suspensas secas
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -3080,7 +3083,9 @@ impl BlockRegistry {
                 ..base("tronco",[0.42,0.32,0.18],tex::TILE_LOG_SIDE)}
                 .hardness(2.).tool(ToolKind::Axe,0).drop(it::ITEM_LOG,1,1));
         }
-        debug_assert_eq!(r.defs.len(),OAK_LOG_Z.0 as usize+1);
+        for _ in 655..684{add(custom("reserva isolada",[0.,0.,0.],tex::TILE_STONE,false));}
+        for _ in 684..=719{add(custom("placa suspensa de carvalho",[0.68,0.50,0.29],tex::TILE_PLANKS,false).hardness(1.).tool(ToolKind::Axe,0).drop(it::ITEM_OAK_HANGING_SIGN,1,1));}
+        debug_assert_eq!(r.defs.len(),HANGING_OAK_LAST.0 as usize+1);
         r
     }
 

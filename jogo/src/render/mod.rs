@@ -4047,9 +4047,10 @@ impl App {
 
     fn prune_sign_support(&mut self,edited:Option<IVec3>){
         for p in self.world.unsupported_signs(edited){
+            let item=self.items.item_for_block(self.world.get_block(p));
             self.world.set_block(p,crate::block::AIR);
             self.queue_affected(p);self.redstone.notify(p);self.fluids.notify(p);
-            self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_OAK_SIGN,1),p));
+            if let Some(id)=item{self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,id,1),p));}
         }
     }
     fn prune_item_frame_support(&mut self){
@@ -4760,7 +4761,7 @@ impl App {
         // comercio/tela. Ver crate::keys.
         let sneaking = sneak_pressed(self.mod_keys());
         if let Some(block)=hit.filter(|h|crate::sign::SignPose::from_id(h.id).is_some()){
-            if !sneaking {
+            if !sneaking && !(self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_OAK_HANGING_SIGN)&&matches!(crate::sign::SignPose::from_id(block.id),Some(crate::sign::SignPose::Hanging(_)))&&block.normal.y<0) {
                 if initial_click{
                     let pose=crate::sign::SignPose::from_id(block.id).unwrap();
                     let side=pose.side(block.block,eye);
@@ -4772,6 +4773,21 @@ impl App {
                 }
                 return;
             }
+        }
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_OAK_HANGING_SIGN){
+            if initial_click {
+                if let Some(target)=hit.filter(|h|h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
+                    if let Some(h)=crate::hanging_sign::HangingPose::from_click_qa(&self.world,target.block,target.normal,self.player.yaw,sneaking){
+                        let at=target.place_pos();let pose=crate::sign::SignPose::Hanging(h);
+                        if self.world.place_sign(at,pose){
+                            if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                            self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+                            self.play_at_block(Sound::BlockPlace(material_for_block(pose.id())),at);self.open_sign(at,0);
+                        }
+                    }
+                }
+            }
+            return;
         }
         if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_OAK_SIGN){
             if initial_click{
@@ -11006,7 +11022,8 @@ impl App {
                 for (face,lines) in text.sides.iter().enumerate(){
                     for (i,line) in lines.iter().enumerate(){
                         let mesh=crate::hud::sign_line_mesh(line);
-                        let top=0.185-i as f32*0.096;
+                        let hanging=matches!(pose,crate::sign::SignPose::Hanging(_));
+                        let top=if hanging{0.15-i as f32*0.09}else{0.185-i as f32*0.096};
                         if text.styles[face].glowing{
                             // Oito deslocamentos de um pixel, construídos só
                             // quando texto/estilo muda e não por frame.
@@ -11022,7 +11039,8 @@ impl App {
             let light=if style.glowing{[1.,1.]}else{self.light_at(center)};
             let fill=style.rgb();let outline=style.outline();
             for &(_,xy,border) in row.3.iter().filter(|(face,_,_)|*face==side){
-                let (depth,color)=if border{(0.043,outline)}else{(0.044,fill)};
+                let hanging=matches!(pose,crate::sign::SignPose::Hanging(_));
+                let (depth,color)=if hanging{if border{(0.064,outline)}else{(0.065,fill)}}else if border{(0.043,outline)}else{(0.044,fill)};
                 let p=center+normal*depth+right*xy[0]+Vec3::new(0.,xy[1],0.);
                 out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],color:[color[0],color[1],color[2],1.],
                     uv:[0.5,0.5],tile:crate::texture::TILE_WOOL as u32,light});
@@ -20019,4 +20037,26 @@ fn carvalho_descascado_qa_app_coloca_descasca_e_quebra(){
     let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
     assert_eq!(w.get_block(support+faces[1].0),STRIPPED_OAK_Y);assert_eq!(w.get_block(support+faces[2].0),STRIPPED_OAK_Z);
     println!("OAK_APP_OK placed=3 stripped=3 wear=3 repeated=0 recovered=1 reopened=1");
+}
+
+#[cfg(test)]
+#[test]
+fn placa_suspensa_qa_app_teto_apoio_edição(){
+    use crate::{hanging_sign::{QA_SEED,mark_arena,HangingPose},item::ITEM_OAK_HANGING_SIGN,block::AIR};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let support=IVec3::new(8,164,8);app.world.set_block_quiet(support,STONE);
+    app.world.set_block_quiet(IVec3::new(8,160,8),STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_OAK_HANGING_SIGN,2));
+    let point=Vec3::new(8.5,164.5,8.5);let n=Vec3::new(0.,-1.,0.);
+    app.player=Player::new(point+n*3.3-Vec3::new(0.,1.62,0.));app.player.pitch=std::f32::consts::FRAC_PI_2;
+    app.use_right(true);
+    let at=support+IVec3::new(0,-1,0);assert!(HangingPose::from_raw(app.world.get_block(at).0).is_some());
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);assert!(app.sign_edit.is_some());
+    assert!(app.sign_key(KeyCode::KeyA,Some("Açude")));app.mouse_ndc=(0.,-0.68);app.ui_click(false);assert_eq!(app.world.sign_texts()[&at].sides[0][0],"Açude");
+    let saved=save::world_to_bytes(&app.world);app.world=save::game_from_bytes(&saved).unwrap().world;
+    assert_eq!(app.world.sign_texts()[&at].sides[0][0],"Açude");
+    app.world.set_block(support,AIR);app.prune_sign_support(Some(support));assert_eq!(app.world.get_block(at),AIR);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_OAK_HANGING_SIGN).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    println!("HANGING_QA_APP_OK placed=1 text=1 reopened=1 recovered=1");
 }

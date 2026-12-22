@@ -105,6 +105,7 @@ pub const ITEM_HONEYCOMB_BLOCK:ItemId=ItemId(726);
 pub const ITEM_HONEY_BLOCK:ItemId=ItemId(727);
 pub const ITEM_CHAIN:ItemId=ItemId(742);
 pub const ITEM_STRIPPED_OAK_LOG:ItemId=ItemId(765);
+pub const ITEM_OAK_HANGING_SIGN:ItemId=ItemId(crate::hanging_sign::ITEM);
 pub const ITEM_ITEM_FRAME: ItemId = ItemId(684);
 pub const ITEM_INK_SAC: ItemId = ItemId(685);
 pub const ITEM_GLOW_INK_SAC: ItemId = ItemId(686);
@@ -742,6 +743,7 @@ impl ItemRegistry {
         add(material(ITEM_INK_SAC,"bolsa de tinta",[0.12,0.13,0.19],tex::TILE_INK_SAC));
         add(material(ITEM_GLOW_INK_SAC,"bolsa de tinta brilhante",[0.25,0.87,0.74],tex::TILE_GLOW_INK_SAC));
         add(material(ITEM_GLOW_ITEM_FRAME,"moldura brilhante",[0.76,0.68,0.38],tex::TILE_GLOW_ITEM_FRAME));
+        add(ItemDef{max_stack:16,places:Some(crate::block::HANGING_OAK_FIRST),..material(ITEM_OAK_HANGING_SIGN,"placa suspensa de carvalho",[0.68,0.50,0.29],tex::TILE_HANGING_OAK_ITEM)});
         add(ItemDef{max_stack:16,places:Some(crate::block::OAK_SIGN_FIRST),..material(ITEM_OAK_SIGN,"placa de carvalho",[0.68,0.50,0.29],tex::TILE_OAK_SIGN)});
         add(material(ITEM_SUGAR, "acucar", [0.96, 0.96, 0.94], tex::TILE_WOOL));
         add(material(ITEM_QUARTZ, "quartzo", [0.94, 0.90, 0.84], tex::TILE_QUARTZ_BLOCK));
@@ -1402,6 +1404,7 @@ impl ItemRegistry {
         if let Some(pose)=crate::bee::HivePose::from_id(block){return Some(if pose.nest{ITEM_BEE_NEST}else{ITEM_BEEHIVE});}
         if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
         if crate::block::dragon_head_pose(block).is_some() { return Some(ITEM_DRAGON_HEAD); }
+        if crate::hanging_sign::HangingPose::from_raw(block.0).is_some(){return Some(ITEM_OAK_HANGING_SIGN);}
         if crate::sign::SignPose::from_id(block).is_some(){return Some(ITEM_OAK_SIGN);}
         self.defs
             .iter()

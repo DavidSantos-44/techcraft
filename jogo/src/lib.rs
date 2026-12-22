@@ -133,3 +133,4 @@ pub mod honey;
 // Provas de corrente seca por eixos, sem estado artificial.
 pub mod chain;
 pub mod oak_strip;
+pub mod hanging_sign;

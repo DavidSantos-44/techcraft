@@ -236,6 +236,7 @@ impl World {
             self.is_resident(*p)&&crate::sign::SignPose::from_id(self.get_block(*p)).is_some()&&t.valid())
     }
     pub fn place_sign(&mut self,at:IVec3,pose:crate::sign::SignPose)->bool{
+        if matches!(pose,crate::sign::SignPose::Hanging(_))&&!crate::hanging_sign::qa_scope(self){return false;}
         if self.sign_texts.len()>=crate::sign::MAX_SIGNS||!self.is_resident(at)||!self.get_block(at).is_air()||!pose.supported(self,at){return false;}
         self.set_block(at,pose.id());true
     }
@@ -260,6 +261,7 @@ impl World {
     pub fn unsupported_signs(&self,edited:Option<IVec3>)->Vec<IVec3>{
         self.sign_texts.keys().copied().filter(|p|{
             let Some(pose)=crate::sign::SignPose::from_id(self.get_block(*p))else{return false;};
+            if let crate::sign::SignPose::Hanging(h)=pose{return h.lost_support_qa(self,*p,edited);}
             !edited.is_some_and(|e|e!=pose.support(*p))&&self.is_resident(pose.support(*p))&&!pose.supported(self,*p)
         }).collect()
     }
