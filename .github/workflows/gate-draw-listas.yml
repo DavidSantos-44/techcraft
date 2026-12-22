@@ -1,0 +1,32 @@
+name: "TechCraft: listas de desenho em uma passagem"
+on:
+  push:
+    branches: ['dot/qa-draw-listas-unificadas']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Comparar listas e medir custo de CPU sem contar taxa de quadros
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --manifest-path jogo/Cargo.toml --features render --lib draw_lists_agree_including_equal_distances_and_water -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^DRAW_LIST_EXACT_OK views=36 old_checks=[0-9]+ new_checks=[0-9]+ ties=2$') -or
+              @($out -cmatch '^DRAW_LIST_CPU_NS scene=[012] ').Count -ne 3) {
+            throw 'A ordem dos passes ou a comparação de CPU não foi comprovada.'
+          }

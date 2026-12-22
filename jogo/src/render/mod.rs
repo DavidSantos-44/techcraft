@@ -415,6 +415,156 @@ struct ChunkBuffers {
     connectivity: [Connectivity; SECTIONS_PER_CHUNK],
 }
 
+
+type WorldDrawLists<'a, T> = (Vec<(f32, ChunkPos, &'a T)>, Vec<(f32, &'a T)>);
+
+// Mantém a sequência de inserção original de cada classe. O passe de
+// sombra é independente e os dois sorts estáveis não mudam.
+fn collect_world_draw_lists<'a, T: 'a>(
+    sections: impl Iterator<Item = (ChunkPos, usize, usize, Option<&'a T>, Option<&'a T>)>,
+    camera: Vec3,
+    mut visible: impl FnMut(SectionPos, Aabb) -> bool,
+) -> WorldDrawLists<'a, T> {
+    let mut opaque = Vec::new();
+    let mut transparent = Vec::new();
+    for (chunk, section, quads, solid, translucent) in sections {
+        let solid = if quads == 0 { None } else { solid };
+        if solid.is_none() && translucent.is_none() { continue; }
+        let pos = SectionPos::new(chunk, section);
+        let (min, max) = pos.bounds();
+        if !visible(pos, Aabb { min, max }) { continue; }
+        let center = Vec3::new((min.x+max.x)/2., (min.y+max.y)/2., (min.z+max.z)/2.);
+        let displacement = center - camera;
+        let squared = displacement.dot(displacement);
+        if let Some(buffers) = solid { opaque.push((squared, chunk, buffers)); }
+        if let Some(buffers) = translucent { transparent.push((squared, buffers)); }
+    }
+    (opaque, transparent)
+}
+
+#[cfg(test)]
+mod draw_collection_tests {
+    use super::*;
+    use std::{hint::black_box, time::Instant};
+
+    type Input = (ChunkPos, usize, usize, Option<u32>, Option<u32>);
+
+    fn old<'a>(
+        input: &'a [Input], camera: Vec3, mut visible: impl FnMut(SectionPos, Aabb)->bool,
+    ) -> WorldDrawLists<'a, u32> {
+        let mut opaque = Vec::new();
+        let mut translucent = Vec::new();
+        let mut examine = |cp, i| {
+            let pos = SectionPos::new(cp,i);
+            let (min,max) = pos.bounds();
+            if !visible(pos, Aabb { min, max }) { return None; }
+            let p = Vec3::new((min.x+max.x)/2.,(min.y+max.y)/2.,(min.z+max.z)/2.) - camera;
+            Some(p.dot(p))
+        };
+        for (cp,i,quads,solid,_) in input {
+            if *quads != 0 {
+                if let (Some(s), Some(d)) = (solid.as_ref(),examine(*cp,*i)) {
+                    opaque.push((d,*cp,s));
+                }
+            }
+        }
+        for (cp,i,_,_,trans) in input {
+            if let (Some(t),Some(d)) = (trans.as_ref(),examine(*cp,*i)) {
+                translucent.push((d,t));
+            }
+        }
+        (opaque,translucent)
+    }
+
+    fn fresh<'a>(
+        input: &'a [Input], camera: Vec3, visible: impl FnMut(SectionPos, Aabb)->bool,
+    ) -> WorldDrawLists<'a,u32> {
+        collect_world_draw_lists(input.iter().map(|(cp,i,q,o,t)| (*cp,*i,*q,o.as_ref(),t.as_ref())),
+            camera,visible)
+    }
+
+    fn ordered(lists: &mut WorldDrawLists<'_,u32>) {
+        lists.0.sort_by(|a,b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        lists.1.sort_by(|a,b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    }
+
+    #[test]
+    fn draw_lists_agree_including_equal_distances_and_water() {
+        let mut scenes: Vec<Vec<Input>> = vec![Vec::new(), Vec::new(), Vec::new()];
+        let mut selected = HashSet::new();
+        let mut index = 0u32;
+        for z in -6i32..=6 { for x in -6i32..=6 {
+            let cp = ChunkPos::new(x,z);
+            for i in 0..SECTIONS_PER_CHUNK {
+                index += 1;
+                if (x * x + z + i as i32) % 3 != 0 { selected.insert(SectionPos::new(cp,i)); }
+                let full = i <= 9 || index % 11 == 0;
+                for (scene, data) in scenes.iter_mut().enumerate() {
+                    let opaque = full && (scene != 0 || i < 8);
+                    let water = match scene { 0 => false, 1 => i == 7 || i == 8, _ => index % 3 == 0 };
+                    // Inclui buffer translúcido mesmo quando quads=0.
+                    data.push((cp,i,usize::from(opaque) * 37,opaque.then_some(index),water.then_some(index+3000)));
+                }
+            }
+        }}
+        let mut old_checks = 0;
+        let mut new_checks = 0;
+        let mut verified = 0;
+        for (scene,input) in scenes.iter().enumerate() {
+            for view_idx in 0..12 {
+                let camera = Vec3::new(0.5+view_idx as f32*2.,121.5,(6-view_idx) as f32*3.);
+                let forward = if view_idx % 2 == 0 { Vec3::new(0.,0.,-1.) } else { Vec3::new(1.,0.,0.) };
+                let frustum = Frustum::from_view_proj(mat_mul(perspective(1.22,16./9.,0.1,180.),
+                    view_matrix(camera,forward)));
+                let check = |sp, bounds| (view_idx % 3 == 0 || selected.contains(&sp)) && frustum.intersects_aabb(bounds);
+                let mut base = old(input,camera,|sp,bounds| { old_checks+=1; check(sp,bounds) });
+                let mut candidate = fresh(input,camera,|sp,bounds| { new_checks+=1; check(sp,bounds) });
+                assert!(!base.0.is_empty());
+                if scene == 0 { assert!(base.1.is_empty()); } else { assert!(!base.1.is_empty()); }
+                assert_eq!(base,candidate, "sequência anterior ao sort");
+                ordered(&mut base);
+                ordered(&mut candidate);
+                assert_eq!(base,candidate, "ordens efetivamente enviadas aos dois passes");
+                verified += 1;
+            }
+        }
+        // Todas entram e o centro da câmera cria empate exato entre duas seções.
+        let a = ChunkPos::new(0,0);
+        let b = ChunkPos::new(-1,0);
+        let tied = [(a,0,1,Some(1),Some(2)), (b,0,1,Some(3),Some(4))];
+        let mut equal = fresh(&tied,Vec3::new(0.,8.,8.),|_,_| true);
+        assert_eq!(equal.0[0].0,equal.0[1].0);
+        ordered(&mut equal);
+        assert_eq!(equal.0.iter().map(|row| *row.2).collect::<Vec<_>>(),[1,3]);
+        assert_eq!(equal.1.iter().map(|row| *row.1).collect::<Vec<_>>(),[2,4]);
+        assert!(new_checks < old_checks * 3 / 4);
+        println!("DRAW_LIST_EXACT_OK views={verified} old_checks={old_checks} new_checks={new_checks} ties=2");
+        let camera = Vec3::new(5.,121.5,9.);
+        let frustum = Frustum::from_view_proj(mat_mul(perspective(1.22,16./9.,0.1,180.),
+            view_matrix(camera,Vec3::new(0.,0.,-1.))));
+        let check = |sp,bounds| selected.contains(&sp) && frustum.intersects_aabb(bounds);
+        for (scene,input) in scenes.iter().enumerate() {
+            let mut before = Vec::new();
+            let mut after = Vec::new();
+            for round in 0..110 {
+                let measure = |candidate| {
+                    let start = Instant::now();
+                    let rows = if candidate { fresh(black_box(input),camera,check) } else { old(black_box(input),camera,check) };
+                    black_box(rows);
+                    start.elapsed().as_nanos()
+                };
+                let (b,a) = if round % 2 == 0 { (measure(false),measure(true)) }
+                            else { let a=measure(true); (measure(false),a) };
+                if round >= 10 { before.push(b); after.push(a); }
+            }
+            before.sort_unstable();
+            after.sort_unstable();
+            println!("DRAW_LIST_CPU_NS scene={scene} before_p50={} after_p50={} before_p95={} after_p95={}",
+                before[49],after[49],before[94],after[94]);
+        }
+    }
+}
+
 /// Contadores do último desenho, para a tela de debug F3.
 #[derive(Clone, Copy, Debug, Default)]
 struct DrawStats {
@@ -1698,16 +1848,6 @@ impl Gfx {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
 
         let frustum = Frustum::from_view_proj(uniforms.mvp);
-        let section_visible = |pos: ChunkPos, section: usize| -> bool {
-            let sp = SectionPos::new(pos, section);
-            if let Some(visible) = visible {
-                if !visible.contains(&sp) {
-                    return false;
-                }
-            }
-            let (min, max) = sp.bounds();
-            frustum.intersects_aabb(Aabb { min, max })
-        };
 
         // 0) Shadow map do sol: só profundidade dos opacos dentro do
         // frustum da luz (quem projeta pode estar fora da tela). Só
@@ -1797,24 +1937,13 @@ impl Gfx {
             // overdraw cheio de fragmento com PCF/textura. Perto
             // primeiro, o depth test descarta o escondido cedo.
             pass.set_pipeline(&self.pipeline);
-            let mut opaque: Vec<(f32, ChunkPos, &BufferPair)> = Vec::new();
-            for (pos, buffers) in self.chunks.iter() {
-                for (section, sec) in buffers.sections.iter().enumerate() {
-                    if sec.quads == 0 || !section_visible(*pos, section) {
-                        continue;
-                    }
-                    if let Some(pair) = &sec.opaque {
-                        let (min, max) = SectionPos::new(*pos, section).bounds();
-                        let center = Vec3::new(
-                            (min.x + max.x) / 2.0,
-                            (min.y + max.y) / 2.0,
-                            (min.z + max.z) / 2.0,
-                        );
-                        let d = center - camera;
-                        opaque.push((d.dot(d), *pos, pair));
-                    }
-                }
-            }
+            let sections = self.chunks.iter().flat_map(|(&pos, buffers)| {
+                buffers.sections.iter().enumerate().map(move |(section, sec)| {
+                    (pos, section, sec.quads, sec.opaque.as_ref(), sec.transparent.as_ref())
+                })
+            });
+            let (mut opaque, mut transparent) = collect_world_draw_lists(sections, camera,
+                |sp, bounds| visible.is_none_or(|set| set.contains(&sp)) && frustum.intersects_aabb(bounds));
             opaque.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
             let mut drawn_chunks: HashSet<ChunkPos> = HashSet::new();
             for (_, pos, (vb, ib, count)) in opaque {
@@ -1846,24 +1975,6 @@ impl Gfx {
 
             // 2) Translúcidos por seção, do mais longe para o mais perto
             //    (ordenação por seção; dentro dela ainda não ordena).
-            let mut transparent: Vec<(f32, &BufferPair)> = Vec::new();
-            for (pos, buffers) in self.chunks.iter() {
-                for (section, sec) in buffers.sections.iter().enumerate() {
-                    if !section_visible(*pos, section) {
-                        continue;
-                    }
-                    if let Some(pair) = &sec.transparent {
-                        let (min, max) = SectionPos::new(*pos, section).bounds();
-                        let center = Vec3::new(
-                            (min.x + max.x) / 2.0,
-                            (min.y + max.y) / 2.0,
-                            (min.z + max.z) / 2.0,
-                        );
-                        let d = center - camera;
-                        transparent.push((d.dot(d), pair));
-                    }
-                }
-            }
             transparent.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
             pass.set_pipeline(&self.transparent_pipeline);
             for (_, (vb, ib, count)) in transparent {
