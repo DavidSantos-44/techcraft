@@ -1,0 +1,61 @@
+name: "TechCraft: F3 regiões exatas e perfil do HUD"
+on:
+  push:
+    branches: ['dot/qa-f3-janelas-exatas']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: HUD exato em App e limites da janela
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-f3-region-cache --lib f3_region_real_app_same_metrics_and_vertices -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if ($status -ne 0 -or -not ($out -cmatch '^F3_REGION_APP_OK original_calls=294,243 cached_calls=112,90 bounds=81,121 frames=13 bytes_equal=1 seed_dimension_edit=1$')){throw 'F3 exato não demonstrado'}
+          $out=@(cargo +stable test --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-f3-region-cache --lib f3_region_hud_cpu_ab -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          foreach($label in @('still','walk','border','cold_lists')){
+            if($status -ne 0 -or -not ($out -cmatch "^F3_REGION_CPU label=$label samples=")){throw "Medição ausente: $label"}
+          }
+      - name: Compilar perfil padrão e manter qualidade
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio --bin jogo-voxel-david
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: F3 contra oráculo das estruturas e vilas
+        working-directory: jogo
+        run: cargo +stable test --locked --features qa-f3-region-cache --test dot_f3_locations -- --test-threads=1
+      - name: F3 em App real e regressões
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-f3-region-cache --lib -- --test-threads=1
+      - name: Compilar o caminho opt-in
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-f3-region-cache --bin jogo-voxel-david

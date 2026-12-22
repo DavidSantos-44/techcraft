@@ -17,6 +17,7 @@ path = "src/main.rs"
 [features]
 # Ensaio isolado de recorte conservador de entidades fora da vista.
 qa-entity-cull = []
+qa-f3-region-cache = []
 # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
 qa-mesh-sections = []
 experimental-mesh-sections-app = ["qa-mesh-sections", "render"]

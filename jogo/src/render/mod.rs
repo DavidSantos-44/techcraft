@@ -10371,8 +10371,69 @@ impl App {
         }
     }
 
+    // Mesmo caminho da hotbar em RedrawRequested e na bancada.
+    fn playing_hotbar_hud(&mut self,aspect:f32,fixed_time:Option<f32>,split_hotbar:&mut bool)->Vec<HudVertex>{
+        let mut hotbar: [SlotView; 9] = [SlotView::default(); 9];
+        for (i, slot) in hotbar.iter_mut().enumerate() {
+            *slot = self.slot_view(self.survival.inventory.slots[i]);
+            // Criativo com slot vazio mostra a paleta.
+            if slot.color.is_none() && self.survival.mode.is_creative() {
+                let c = self
+                    .world
+                    .registry
+                    .get(CREATIVE_PALETTES[self.palette_page][i])
+                    .face_color(1);
+                slot.color = Some([c[0], c[1], c[2], 0.55]);
+                slot.icon = IconKind::Block;
+                slot.accent = Some([c[0], c[1], c[2], 1.0]);
+            }
+        }
+        let mut hud = self.survival_hud_cache.build(
+            aspect,
+            self.survival.inventory.selected,
+            hotbar,
+            self.survival.health,
+            self.survival.hunger,
+            if self.breaking.target.is_some() {
+                Some(self.breaking.progress)
+            } else {
+                None
+            },
+            self.survival.mode.is_creative(),
+            self.survival.experience.fraction(),
+            self.survival.experience.level,
+            fixed_time.unwrap_or_else(||self.start.elapsed().as_secs_f32()),
+            self.survival.effects.has(EffectKind::Hunger),
+            self.survival.absorption(),
+            self.survival.armor_points(&self.items),
+            crate::hud::HeartStyle::for_effects(&self.survival.effects),
+            Some(split_hotbar),
+        );
+        if let Some(stack) = self.survival.offhand() {
+            crate::hud::push_offhand_slot(
+                &mut hud, aspect, self.slot_view(Some(stack)),
+                self.shield.hand() == Some(crate::shield::ShieldHand::Off)
+                    && self.shield.is_blocking_in_hands(&self.survival),
+            );
+        }
+        // Bolhas de ar quando a cabeça está submersa.
+        if self.player.in_water
+            && !self.survival.mode.is_creative()
+        {
+            let air_points =
+                (self.survival.air_timer / 15.0 * 20.0).clamp(0.0, 20.0);
+            if air_points < 20.0 {
+                hud.extend(build_air_hud(aspect, air_points));
+            }
+        }
+        hud
+    }
+
     /// Números da tela de debug F3 a partir do estado atual.
-    fn debug_info(&self) -> DebugInfo {
+    fn debug_info(&self)->DebugInfo{
+        self.debug_info_mode(cfg!(feature="qa-f3-region-cache"))
+    }
+    fn debug_info_mode(&self,reuse_regions:bool) -> DebugInfo {
         let pos = self.player.pos;
         let chunk = ChunkPos::from_world(pos.x.floor() as i32, pos.z.floor() as i32);
         // Bioma real por temperatura/umidade/altura (biome.rs); fora
@@ -10446,10 +10507,11 @@ impl App {
             village: if self.world.dimension != Dimension::Overworld {
                 String::new()
             } else {
-                match self.f3_locations.borrow_mut().village(
+                match self.f3_locations.borrow_mut().village_mode(
                     self.base_seed,
                     pos.x.floor() as i32,
                     pos.z.floor() as i32,
+                    reuse_regions,
                 ) {
                     Some((center, dist)) => format!(
                         "VILA X {} Z {} DIST {:.0}",
@@ -10520,10 +10582,11 @@ impl App {
             structure: if self.world.dimension != Dimension::Overworld {
                 String::new()
             } else {
-                match self.f3_locations.borrow_mut().structure(
+                match self.f3_locations.borrow_mut().structure_mode(
                     self.base_seed,
                     pos.x.floor() as i32,
                     pos.z.floor() as i32,
+                    reuse_regions,
                 ) {
                     Some((kind, center, dist)) => format!(
                         "{} X {} Z {} DIST {:.0}",
@@ -13581,60 +13644,7 @@ impl ApplicationHandler for App {
                         }
                         vertices
                     } else {
-                        let mut hotbar: [SlotView; 9] = [SlotView::default(); 9];
-                        for (i, slot) in hotbar.iter_mut().enumerate() {
-                            *slot = self.slot_view(self.survival.inventory.slots[i]);
-                            // Criativo com slot vazio mostra a paleta.
-                            if slot.color.is_none() && self.survival.mode.is_creative() {
-                                let c = self
-                                    .world
-                                    .registry
-                                    .get(CREATIVE_PALETTES[self.palette_page][i])
-                                    .face_color(1);
-                                slot.color = Some([c[0], c[1], c[2], 0.55]);
-                                slot.icon = IconKind::Block;
-                                slot.accent = Some([c[0], c[1], c[2], 1.0]);
-                            }
-                        }
-                        let mut hud = self.survival_hud_cache.build(
-                            aspect,
-                            self.survival.inventory.selected,
-                            hotbar,
-                            self.survival.health,
-                            self.survival.hunger,
-                            if self.breaking.target.is_some() {
-                                Some(self.breaking.progress)
-                            } else {
-                                None
-                            },
-                            self.survival.mode.is_creative(),
-                            self.survival.experience.fraction(),
-                            self.survival.experience.level,
-                            self.start.elapsed().as_secs_f32(),
-                            self.survival.effects.has(EffectKind::Hunger),
-                            self.survival.absorption(),
-                            self.survival.armor_points(&self.items),
-                            crate::hud::HeartStyle::for_effects(&self.survival.effects),
-                            Some(&mut split_hotbar),
-                        );
-                        if let Some(stack) = self.survival.offhand() {
-                            crate::hud::push_offhand_slot(
-                                &mut hud, aspect, self.slot_view(Some(stack)),
-                                self.shield.hand() == Some(crate::shield::ShieldHand::Off)
-                                    && self.shield.is_blocking_in_hands(&self.survival),
-                            );
-                        }
-                        // Bolhas de ar quando a cabeça está submersa.
-                        if self.player.in_water
-                            && !self.survival.mode.is_creative()
-                        {
-                            let air_points =
-                                (self.survival.air_timer / 15.0 * 20.0).clamp(0.0, 20.0);
-                            if air_points < 20.0 {
-                                hud.extend(build_air_hud(aspect, air_points));
-                            }
-                        }
-                        hud
+                        self.playing_hotbar_hud(aspect,None,&mut split_hotbar)
                     };
                     if self.debug_open && self.screen == ShellScreen::Playing {
                         let info = self.debug_info();
@@ -18702,6 +18712,8 @@ mod fishing_use_tests;
 mod entity_scratch_test;
 #[cfg(all(test, feature = "qa-entity-cull"))]
 mod entity_view_test;
+#[cfg(all(test,feature="qa-f3-region-cache"))]
+mod f3_region_test;
 #[cfg(test)]
 mod sheep_scene_tests;
 
