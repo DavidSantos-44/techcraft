@@ -19856,7 +19856,7 @@ fn barrel_audio_qa_viewer_transitions_through_actual_menu(){
 #[test]
 fn candle_qa_app_places_lights_saves_extinguishes_and_support_drop(){
  use crate::{block::AIR,candle::{self,State,QA_SEED},item::ITEM_CANDLE};
- let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);candle::mark_arena(&mut app.world);
+ let mut app=App::build(AudioEngine::silent_for_test);app.base_seed=QA_SEED;app.world=World::new(QA_SEED);candle::mark_arena(&mut app.world);
  app.survival.mode=GameMode::Survival;app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
  let below=IVec3::new(8,149,8);let at=below+IVec3::new(0,1,0);
  for x in 6..=10{for z in 6..=13{for y in 149..=154{app.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{AIR});}}}
@@ -19878,7 +19878,8 @@ fn candle_qa_app_places_lights_saves_extinguishes_and_support_drop(){
  app.current_world=Some(crate::shell::WorldEntry{name:"QA Vela seca".into(),slug:"qa-vela-seca".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
  assert!(app.save_game());app.load_save_from(&path).unwrap();app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;
  assert_eq!(app.world.get_block(at),State{count:4,lit:true}.id());
- app.survival.inventory.slots[0]=None;aim(&mut app,Vec3::new(8.5,150.2,8.5));app.use_right(true);
+ assert!(candle::qa_scope(&app.world),"fixture precisa preservar assinatura após menu");
+ app.survival.inventory.selected=0;app.survival.inventory.slots[0]=None;assert!(app.held_stack().is_none()&&app.survival.offhand().is_none());aim(&mut app,Vec3::new(8.5,150.2,8.5));app.use_right(true);
  assert_eq!(app.world.get_block(at),State{count:4,lit:false}.id());assert_eq!(app.world.get_light(at).1,0);
  app.world.set_block(below,AIR);app.pop_unsupported(below);assert_eq!(app.world.get_block(at),AIR);
  assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_CANDLE).map(|d|u32::from(d.stack.count)).sum::<u32>(),4);
