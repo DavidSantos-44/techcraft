@@ -5759,9 +5759,13 @@ impl DebugOverlayCache {
     }
     pub(crate) fn append_with_ranges(&mut self,v:&mut Vec<HudVertex>,aspect:f32,lines:&[String],
         #[cfg(feature="qa-hud-range-ids")] ranges:Option<&mut range_ids::Map>){
-        self.append_inner::<true>(v,aspect,lines,#[cfg(feature="qa-hud-range-ids")] ranges);
+        self.append_inner_tracked::<true>(v,aspect,lines,#[cfg(feature="qa-hud-range-ids")] ranges);
     }
-    fn append_inner<const FAST: bool>(&mut self, v: &mut Vec<HudVertex>, aspect: f32, lines: &[String],
+    #[cfg(test)]
+    fn append_inner<const FAST:bool>(&mut self,v:&mut Vec<HudVertex>,aspect:f32,lines:&[String]){
+        self.append_inner_tracked::<FAST>(v,aspect,lines,#[cfg(feature="qa-hud-range-ids")] None);
+    }
+    fn append_inner_tracked<const FAST: bool>(&mut self, v: &mut Vec<HudVertex>, aspect: f32, lines: &[String],
         #[cfg(feature="qa-hud-range-ids")] mut ranges:Option<&mut range_ids::Map>) {
         let aspect = aspect.max(0.1);
         let resized = self.aspect_bits != aspect.to_bits();
