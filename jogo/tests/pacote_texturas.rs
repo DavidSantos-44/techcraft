@@ -541,12 +541,17 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         // Modelos acrescentados depois do layout original têm
         // slots próprios após as variantes e folhas de entidades.
         let appended_model = (tex::TILE_DARK_OAK_LOG_TOP..=tex::TILE_SMOKER_TOP).contains(&spec.tile);
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model,
+        let appended_palette=(tex::TILE_COLORED_WOOL_FIRST..=tex::TILE_DANDELION).contains(&spec.tile);
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette,
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());
     }
     assert!(TILE_SPECS.len() >= 140, "cobertura de tiles: {}", TILE_SPECS.len());
+    let colors=(tex::TILE_COLORED_WOOL_FIRST..=tex::TILE_DANDELION)
+        .filter(|tile|tiles.contains(tile)).count();
+    assert_eq!(colors,16,"cada lâmina nova deve ter uma origem local exclusiva");
+
 
     // Todo nome de ícone existe de verdade no registro de itens
     // (pega erro de digitação no nome PT).
