@@ -738,6 +738,26 @@ fn saved_item_matches(slot: Option<ItemStack>, item: ItemId) -> bool {
     slot.is_some_and(|stack| stack.item == item && stack.count > 0)
 }
 
+// Item IDs novos também podem existir como referência sem pilha em
+// filtros, padrões e pedidos digitais. O caminho vanilla não os lê;
+// inspecionamos os portadores que write_extras grava somente no save.
+fn tech_references_item(tech:&TechState,item:ItemId)->bool{
+    let slot=|s|saved_item_matches(s,item);
+    let amounts=|a:&[(ItemId,u32)]|a.iter().any(|&(id,_)|id==item);
+    let buffer=|s:Option<(ItemId,u32)>|s.is_some_and(|(id,_)|id==item);
+    tech.machines.values().any(|m|[m.input,m.fuel,m.output].into_iter().any(slot))
+        ||tech.conduits.values().any(|c|slot(c.item_buffer)||c.faces.iter().any(|f|f.filter==Some(item)))
+        ||tech.kinetic.nodes.values().any(|n|slot(n.input)||slot(n.output)||slot(n.hopper_buffer)
+            ||n.progress_item==Some(item)||n.belt_items.iter().any(|b|slot(Some(b.stack))))
+        ||tech.digital.drives.values().any(|d|d.cells.iter().any(|c|c.contents.contains_key(&item)))
+        ||tech.digital.interfaces.values().any(|i|slot(i.buffer)||i.filter==Some(item))
+        ||tech.digital.cpus.values().any(|cpu|
+            cpu.patterns.iter().any(|p|p.output==item||amounts(&p.inputs))
+            ||cpu.job.as_ref().is_some_and(|j|j.output==item||amounts(&j.inputs)||amounts(&j.reserved)
+                ||amounts(&j.missing)||buffer(j.output_buffer)||j.steps.iter().any(|s|s.output==item
+                    ||amounts(&s.inputs)||amounts(&s.reserved)||buffer(s.output_buffer))))
+}
+
 fn player_save_has_item(player: Option<&PlayerSave>, item: ItemId) -> bool {
     player.is_some_and(|p| {
         let s = &p.survival;
@@ -1080,6 +1100,8 @@ fn game_to_bytes_body(
     }
     let observer_item=crate::item::ITEM_OBSERVER;
     let observer_inventory=has_vanilla_item(observer_item)
+        ||extras.tech.is_some_and(|t|tech_references_item(t,observer_item))
+        ||others.iter().any(|(_,e)|e.tech.is_some_and(|t|tech_references_item(t,observer_item)))
         ||ender_storage.is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,observer_item)))
         ||std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|
             w.item_frames().iter().any(|f|saved_item_matches(f.content,observer_item)));
@@ -3139,6 +3161,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     }
     let observer_item=crate::item::ITEM_OBSERVER;
     let observer_inventory=player_save_has_item(player.as_ref(),observer_item)
+        ||tech_references_item(&tech,observer_item)
+        ||others.iter().any(|d|tech_references_item(&d.tech,observer_item))
         ||player.as_ref().and_then(|p|p.survival.ender_storage()).is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,observer_item)))
         ||active_frame_slots.has_item(&world,observer_item)
         ||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,
@@ -4659,5 +4683,60 @@ mod exact_effect_phase_save_tests {
             assert!(game_from_bytes(&b).is_err());
         }
         println!("EFFECT_PHASE_BAD_FOOTER_OK cases=3");
+    }
+}
+
+#[cfg(test)]
+mod observer_save_extra_tests {
+    use super::*;
+    use crate::{observer as o,item::{ITEM_OBSERVER,ItemRegistry,ItemStack},redstone::Redstone};
+    #[test]
+    fn observer_corrupted_timer_with_valid_crc_is_rejected(){
+        let mut w=World::new(91);let p=IVec3::new(8,151,8);
+        w.set_block_quiet(p,o::block(0,false));
+        w.set_block_quiet(p+o::offset(0),crate::block::DIRT);
+        let mut r=Redstone::new();r.tick(&mut w,0.1);
+        let good=world_to_bytes(&w);
+        let foot=good.len()-4-12;let size=u32::from_le_bytes(good[foot..foot+4].try_into().unwrap()) as usize;
+        assert_eq!(size,27);let start=foot-size;
+        for (offset,v) in [(start+8,0xff),(start+8+13,0),(start+8+15,0xff),(start+8+18,0xff)]{
+            let mut bad=good.clone();bad[offset]=v;
+            let crc=crc32(&bad[..bad.len()-4]);let n=bad.len();
+            bad[n-4..].copy_from_slice(&crc.to_le_bytes());
+            assert!(matches!(game_from_bytes(&bad),Err(SaveError::CorruptChunk)),"offset {offset}");
+        }
+        // Powered state without its off transition must be rejected,
+        // even if checksums and footer lengths were recomputed.
+        let mut bad=good[..start+8].to_vec();bad[start+4..start+8].copy_from_slice(&0u32.to_le_bytes());
+        bad.extend_from_slice(&8u32.to_le_bytes());
+        bad.extend_from_slice(&good[foot+4..foot+12]);
+        let crc=crc32(&bad);bad.extend_from_slice(&crc.to_le_bytes());
+        assert!(matches!(game_from_bytes(&bad),Err(SaveError::CorruptChunk)));
+        println!("OBSERVER_CORRUPT_OK crc=5 powered_missing=1");
+    }
+    #[test]
+    fn observer_items_in_tech_alone_require_v59(){
+        let items=ItemRegistry::new();
+        let p=IVec3::new(8,151,8);let w=World::new(99);
+        for mode in 0..5{
+            let mut tech=TechState::new();
+            match mode {
+                0=>tech.kinetic.nodes.entry(p).or_default().hopper_buffer=Some(ItemStack::new(&items,ITEM_OBSERVER,4)),
+                1=>{let d=tech.digital.ensure_drive(p);d.insert_cell_item(crate::item::ITEM_STORAGE_CELL_1K);d.cells[0].insert(ITEM_OBSERVER,6);}
+                2=>tech.digital.ensure_interface(p).filter=Some(ITEM_OBSERVER),
+                3=>tech.ensure_conduit(p).item_buffer=Some(ItemStack::new(&items,ITEM_OBSERVER,2)),
+                _=>{tech.digital.ensure_cpu(p).add_pattern(crate::digital::Pattern{output:ITEM_OBSERVER,output_count:1,inputs:vec![(crate::item::ITEM_STONE,1)]});}
+            }
+            let furnaces=HashMap::new();let chests=HashMap::new();let buttons=HashMap::new();
+            let enchanting=HashMap::new();let anvils=HashMap::new();
+            let extra=SaveExtras{furnaces:&furnaces,chests:&chests,button_timers:&buttons,enchanting:&enchanting,anvils:&anvils,
+                tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+            let bytes=game_to_bytes_extras(&w,None,&extra);
+            assert_eq!(save_version_of(&bytes),Some(SAVE_VERSION_OBSERVER),"mode {mode}");
+            let restored=game_from_bytes(&bytes).unwrap();
+            assert!(tech_references_item(&restored.tech,ITEM_OBSERVER));
+            assert_eq!(restored.tech,tech);
+        }
+        println!("OBSERVER_TECH_SAVE_OK carriers=5 v59=5");
     }
 }

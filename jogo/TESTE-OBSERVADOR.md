@@ -10,7 +10,7 @@ A observação de estados de inventário (suporte de poções, baú aberto), for
 
 ## Save / registro / arte local
 - IDs de bloco 634–645 (6 sentidos × 2 estados), Item 740; lacuna 614–633 reservada à frente de abelha, cópias de definição de ar só nesta branch, a integração substitui exatamente pela faixa reservada.
-- v59 externo condicional, `OBT1` + `OBS1`, registros pendentes (dimensão, posição, ID esperado, microssegundos restantes); inclui quando há bloco ou item em qualquer portador suportado pelo escritor. Sem observador, não cria rodapé. Prioridade estável por prazo/posição; tempo de dimensão inativa não corre. Saves anteriores recusam v59 em vez de interpretar IDs novos.
+- v59 externo condicional, `OBT1` + `OBS1`, registros pendentes (dimensão, posição, ID esperado, microssegundos restantes); inclui quando há bloco ou item em portadores vanilla e referências persistentes de Tech (funil comum, drive, filtro, conduíte, padrões/pedidos de autocrafting). O perfil isolado de shulker/funil expandido tem envelope próprio e exige validação de item; não foi incluído nesta bancada. Sem observador ou Item740 referenciado, não cria rodapé. Prioridade estável por prazo/posição; tempo de dimensão inativa não corre. Saves anteriores recusam v59 em vez de interpretar IDs novos.
 - Cinco camadas consecutivas depois de TILE_DANDELION (realocar a constante-base após abelhas na integração), `block/observer_front`, `observer_back`, `observer_back_on`, `observer_side`, `observer_top`. Modelos locais de bloco/item via 12 combinações facing/powered, sem guardar recursos. Fallback próprio só sem instalação. Marcação no criativo Redstone, loot/pick canônico e receita de pedregulho (6), redstone (2) e quartzo (1).
 
 ## Preparador isolado
