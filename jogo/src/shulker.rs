@@ -139,6 +139,7 @@ impl Sentry {
         self.cooldown = 20 + 10 * ((n >> 32) % 10) as u16;
         Some(Bolt {
             pos: from,
+            source:Some(self.marker),
             velocity: (p - from).normalized() * STEP_SPEED,
             age: 0,
             turn: 0,
@@ -146,14 +147,21 @@ impl Sentry {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bolt {
     pub pos: Vec3,
-    velocity: Vec3,
-    age: u16,
-    turn: u16,
+    pub(crate) source: Option<IVec3>,
+    pub(crate) velocity: Vec3,
+    pub(crate) age: u16,
+    pub(crate) turn: u16,
 }
 impl Bolt {
+    pub(crate) fn valid_flight(self)->bool{
+        [self.pos.x,self.pos.y,self.pos.z,self.velocity.x,self.velocity.y,self.velocity.z].into_iter().all(f32::is_finite)
+            &&self.pos.x.abs()<=30_000_010.&&self.pos.z.abs()<=30_000_010.&&self.pos.y.abs()<=1_000_000.
+            &&self.velocity.length()<=STEP_SPEED+0.001&&self.age<=120&&self.turn<=5
+            &&self.source.is_none_or(valid_pos)
+    }
     pub fn bounds(self) -> Aabb {
         let r = Vec3::new(0.16, 0.16, 0.16);
         Aabb {
@@ -293,6 +301,12 @@ pub struct Sentries {
     time: f32,
 }
 impl Sentries {
+    pub(crate) fn projectile_clock(&self)->f32{self.time}
+    pub(crate) fn restore_projectiles(&mut self,time:f32,bolts:Vec<Bolt>)->bool{
+        if !time.is_finite()||!(0.0..STEP).contains(&time)||bolts.len()>CAP
+            ||bolts.iter().any(|b|!b.valid_flight()){return false;}
+        self.time=time;self.bolts=bolts;true
+    }
     pub(crate) fn records(&self) -> impl ExactSizeIterator<Item = SentryRecord> + '_ {
         self.guards.iter().map(|g| SentryRecord {
             marker: g.marker,
@@ -506,6 +520,7 @@ mod tests {
         let (mut w, _, target) = arena();
         let bolt = Bolt {
             pos: Vec3::new(8.9, 160.9, 7.5),
+            source:None,
             velocity: Vec3::new(STEP_SPEED, 0., 0.),
             age: 0,
             turn: 0,

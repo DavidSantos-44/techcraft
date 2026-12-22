@@ -3339,8 +3339,11 @@ impl App {
         // environmental attribution and cannot grant player-only XP.
         self.mob_loot_with_xp(kind,pos,mob,killed_by_player,true);
     }
-    fn mob_loot_with_xp(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool){
-        if killed_by_player&&mob.as_ref().is_some_and(|m|m.health<=0.&&m.kind==kind){
+    fn mob_loot_with_xp(&mut self,kind:MobKind,pos:Vec3,mob:Option<Mob>,killed_by_player:bool,grant_xp:bool){
+        self.mob_loot_attributed(kind,pos,mob,killed_by_player,grant_xp,killed_by_player);
+    }
+    fn mob_loot_attributed(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool,advancement_player:bool){
+        if advancement_player&&killed_by_player&&mob.as_ref().is_some_and(|m|m.health<=0.&&m.kind==kind){
             self.observe_qa_player_kill(crate::advancement::mob_entity_key(kind));
         }
         // Projeção do ecossistema que morreu: o registro regional
@@ -4234,14 +4237,14 @@ impl App {
     // Apenas o golpe que muda vida de positiva para zero entrega a
     // recompensa. Um registro derrotado carregado nunca roda sorteio.
     fn apply_shulker_player_hit(&mut self, i: usize, damage: f32, arrow: bool) {
-        self.apply_shulker_hit(i,damage,arrow,true);
+        self.apply_shulker_hit(i,damage,arrow,true,true);
     }
-    fn apply_shulker_hit(&mut self,i:usize,damage:f32,arrow:bool,by_player:bool){
+    fn apply_shulker_hit(&mut self,i:usize,damage:f32,arrow:bool,by_player:bool,advancement_player:bool){
         let Some(guard) = self.endgame.shulkers.guards.get_mut(i) else { return; };
         if !guard.hurt(damage, arrow) || guard.health > 0. { return; }
         let pos = guard.center();
         let loot_seed=guard.loot_seed(self.world.seed);
-        if by_player{self.observe_qa_player_kill("minecraft:shulker");}
+        if advancement_player&&by_player{self.observe_qa_player_kill("minecraft:shulker");}
         use crate::item::ITEM_SHULKER_SHELL;
         use crate::vanilla_loot::{LootContext, shulker_shell_fallback};
         let mut ctx = LootContext::new(loot_seed);
@@ -4730,7 +4733,7 @@ impl App {
                 eye + dir * 0.6,
                 dir * 18.0 + Vec3::new(0.0, 2.0, 0.0),
                 held.item,
-            ));
+            ).with_origin(crate::endgame::ProjectileOrigin::Player));
             if self.survival.mode == GameMode::Survival {
                 let slot = self.survival.inventory.selected;
                 self.survival.inventory.consume_from(slot, 1);
@@ -4814,7 +4817,11 @@ impl App {
     /// Arremessável quebrou em `center`: aplica no jogador e nos mobs
     /// dentro do raio, com força caindo pela distância. Mob que morre
     /// do efeito instantâneo dropa o loot normalmente.
-    fn splash_impact(&mut self, center: Vec3, item: crate::item::ItemId) {
+    #[cfg(test)]
+    fn splash_impact(&mut self,center:Vec3,item:crate::item::ItemId){
+        self.splash_impact_attributed(center,item,false);
+    }
+    fn splash_impact_attributed(&mut self, center: Vec3, item: crate::item::ItemId,advancement_player:bool) {
         let Some(spec) = potion_spec(item) else { return };
         self.audio.play(Sound::UiClick, 0.9);
         if self.survival.mode == GameMode::Survival && !self.survival.is_dead() {
@@ -4829,6 +4836,7 @@ impl App {
             apply_potion_to_wither(boss, spec, factor).then_some(boss.pos)
         });
         if let Some(pos) = boss_death {
+            if advancement_player{self.observe_qa_player_kill("minecraft:wither");}
             self.on_wither_death(pos);
         }
         // Índices de trás para frente: remover morto não desloca os
@@ -4843,7 +4851,7 @@ impl App {
             if died {
                 let mob = self.mobs.remove(index);
                 let (kind, pos) = (mob.kind, mob.pos);
-                self.mob_loot(kind, pos, Some(mob), true);
+                self.mob_loot_attributed(kind,pos,Some(mob),true,true,advancement_player);
             }
         }
         println!("Pocao arremessavel quebrou: {}.", spec.name());
@@ -5078,7 +5086,7 @@ impl App {
                     eye + dir * 0.6,
                     vel,
                     0.0,
-                ));
+                ).with_origin(crate::endgame::ProjectileOrigin::Player));
                 if self.survival.mode == GameMode::Survival {
                     let slot = self.survival.inventory.selected;
                     self.survival.inventory.consume_from(slot, 1);
@@ -5091,7 +5099,7 @@ impl App {
         // teleporte contido: 2 de vida no survival).
         if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_ENDER_PEARL) {
             let mut pearl=Projectile::new(ProjectileKind::Pearl,eye+dir*0.6,
-                dir*18.0+Vec3::new(0.,2.,0.),0.);
+                dir*18.0+Vec3::new(0.,2.,0.),0.).with_origin(crate::endgame::ProjectileOrigin::Player);
             pearl.creative_owner=self.survival.mode.is_creative();
             self.endgame.projectiles.push(pearl);
             if self.survival.mode == GameMode::Survival {
@@ -5101,7 +5109,7 @@ impl App {
             return;
         }
         if initial_click && self.held_stack().is_some_and(|held| held.item == crate::item::ITEM_EGG) {
-            let mut egg=Projectile::new(ProjectileKind::Egg,eye+dir*0.35,dir*18.0,0.0);
+            let mut egg=Projectile::new(ProjectileKind::Egg,eye+dir*0.35,dir*18.0,0.0).with_origin(crate::endgame::ProjectileOrigin::Player);
             egg.creative_owner=self.survival.mode.is_creative();
             self.egg_nonce=self.egg_nonce.wrapping_add(1);
             egg.egg_roll=crate::eggs::hatch_roll(self.base_seed,self.egg_nonce);
@@ -9714,6 +9722,7 @@ impl App {
             for mut projectile in projectiles {
                 if matches!(projectile.kind,ProjectileKind::PlayerArrow|ProjectileKind::DispenserArrow) {
                     let by_player=projectile.kind==ProjectileKind::PlayerArrow;
+                    let advancement_player=by_player&&projectile.origin==crate::endgame::ProjectileOrigin::Player;
                     use crate::bow::ArrowEvent;
                     let event=if by_player{
                         crate::bow::step_player_arrow_with_targets(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
@@ -9724,7 +9733,7 @@ impl App {
                     };
                     match event {
                         ArrowEvent::HitShulker {index,damage} => {
-                            self.apply_shulker_hit(index,damage,true,by_player);
+                            self.apply_shulker_hit(index,damage,true,by_player,advancement_player);
                         }
                         ArrowEvent::HitShulkerBolt {index} => {
                             if index<self.endgame.shulkers.bolts.len() { self.endgame.shulkers.bolts.swap_remove(index); }
@@ -9784,7 +9793,7 @@ impl App {
                             self.particles.burst_hit(projectile.pos, crate::texture::TILE_WOOL);
                             if died {
                                 let mob = self.mobs.remove(index);
-                                self.mob_loot_with_xp(kind,pos,Some(mob),by_player,by_player);
+                                self.mob_loot_attributed(kind,pos,Some(mob),by_player,by_player,advancement_player);
                             }
                         }
                         ArrowEvent::HitPlayer{damage}=>{
@@ -9809,7 +9818,7 @@ impl App {
                             if let Some(boss) = self.endgame.boss.as_mut() {
                                 if boss.hurt(damage) {
                                     let pos = boss.pos;
-                                    if by_player{self.observe_qa_player_kill("minecraft:ender_dragon");}
+                                    if advancement_player{self.observe_qa_player_kill("minecraft:ender_dragon");}
                                     self.on_dragon_death(pos);
                                 }
                             }
@@ -9862,7 +9871,7 @@ impl App {
                     });
                     if hit_mob {
                         if let Some(item) = projectile.item {
-                            self.splash_impact(projectile.pos, item);
+                            self.splash_impact_attributed(projectile.pos,item,projectile.origin==crate::endgame::ProjectileOrigin::Player);
                         }
                         continue;
                     }
@@ -9995,7 +10004,7 @@ impl App {
                     }
                     (ProjectileKind::SplashPotion, _) => {
                         if let Some(item) = projectile.item {
-                            self.splash_impact(projectile.pos, item);
+                            self.splash_impact_attributed(projectile.pos,item,projectile.origin==crate::endgame::ProjectileOrigin::Player);
                         }
                     }
                     (ProjectileKind::Eye, _) => {
@@ -22485,6 +22494,16 @@ fn advancement_kill_app_real_melee_environment_and_reopen(){
     let progress=app.advancement_session.as_ref().unwrap().progress.clone();assert_eq!(progress.obtained.len(),3);
     let mut dead=Mob::new(MobKind::Creeper,target,12);dead.health=0.;app.mob_loot(MobKind::Creeper,target,Some(dead),false);
     assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);assert_eq!(app.survival.experience.total,2);
+    // A V78 preserva Unknown para fixtures/legado, sem inferir autoria
+    // por kind. Loot/XP legado permanecem, mas não paga avanço novo.
+    place(&mut app,MobKind::Creeper,16,1.);
+    let old_orbs=app.orbs.len();
+    let eye=app.player.eye();let aim=target+Vec3::new(0.,0.9,0.)-eye;
+    app.endgame.projectiles.push(Projectile::new(ProjectileKind::PlayerArrow,eye,aim.normalized()*30.,6.));
+    for _ in 0..12{app.tick_projectiles(0.05,false);if app.mobs.is_empty(){break;}}
+    assert!(app.mobs.is_empty());assert!(app.orbs.len()>old_orbs);
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);
+    assert_eq!(app.survival.experience.total,2);
     // Projétil do dispensador atravessa o caminho real do App, sem
     // atribuição ao jogador ou XP de conquista.
     place(&mut app,MobKind::Creeper,15,1.);
@@ -22510,6 +22529,7 @@ fn advancement_kill_app_real_melee_environment_and_reopen(){
     assert!(reopen.mobs.is_empty());assert_eq!(reopen.survival.experience.total,5);
     reopen.survival.inventory.selected=0;
     println!("ADVANCEMENT_KILL_ORIGIN_OK dispenser=1 player_arrow=1 cost=1");
+    println!("ADVANCEMENT_V78_ORIGIN_OK known=1 unknown=1 dispenser=1 legacy_loot=1");
     place(&mut reopen,MobKind::Zombie,14,1.);assert!(reopen.attack_tick());assert_eq!(reopen.survival.experience.total,5);
     let completed=reopen.advancement_session.as_ref().unwrap().progress.clone();assert!(reopen.save_game());
     assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,completed);

@@ -288,10 +288,13 @@ fn supported_save_version(version:u32)->bool{
     if version==crate::jukebox_archive::VERSION{return true;}
     native_save_version(version)||version==SAVE_VERSION_DISPENSER
 }
-// V80 surrounds the entire ordinary game (including the existing
-// 70→67→76 chain), never an inner native/machine/jukebox payload.
+// Explicit precedence: V84 -> V80 -> V78 -> 70 -> 67 -> native.
+// Native, machine and jukebox cannot wrap flight or villager state.
+fn supported_pre_farm_version(version:u32)->bool{
+    supported_save_version(version)||version==crate::projectile_archive::VERSION
+}
 fn supported_outer_save_version(version:u32)->bool{
-    supported_save_version(version)||matches!(version,SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)
+    supported_pre_farm_version(version)||matches!(version,SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -984,7 +987,12 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None);
-    wrap_villager_inventory(base,world,others)
+    wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others)
+}
+fn wrap_projectiles(base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
+    let states=std::iter::once((world,extras)).chain(others.iter().copied())
+        .filter_map(|(w,e)|e.endgame.map(|s|(w.dimension,s)));
+    crate::projectile_archive::wrap_game(base,states)
 }
 
 // The v70 machine payload remains outermost. The v67 digest is over the
@@ -998,7 +1006,7 @@ fn split_machine_outer(data:&[u8])->Result<(Vec<u8>,&[u8]),SaveError>{
     if &body[f+8..]!=b"DPT1"{return Err(SaveError::CorruptChunk);}
     let n=u32::from_le_bytes(body[f..f+4].try_into().unwrap())as usize;
     let inner=u32::from_le_bytes(body[f+4..f+8].try_into().unwrap());
-    if n<8||inner<SAVE_VERSION||inner==SAVE_VERSION_DISPENSER||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+    if n<8||inner<SAVE_VERSION||(!native_save_version(inner)&&inner!=crate::jukebox_archive::VERSION){return Err(SaveError::CorruptChunk);}
     let start=f.checked_sub(n).filter(|&i|i>=8).ok_or(SaveError::CorruptChunk)?;
     if &body[start..start+4]!=b"DPR1"{return Err(SaveError::CorruptChunk);}
     let mut base=body[..start].to_vec();
@@ -1008,7 +1016,7 @@ fn split_machine_outer(data:&[u8])->Result<(Vec<u8>,&[u8]),SaveError>{
 }
 #[cfg(feature="experimental-jukebox")]
 fn wrap_machine_payload(mut base:Vec<u8>,payload:&[u8])->Result<Vec<u8>,SaveError>{
-    let inner=save_version_of(&base).filter(|&v|v!=SAVE_VERSION_DISPENSER&&supported_save_version(v)).ok_or(SaveError::CorruptChunk)?;
+    let inner=save_version_of(&base).filter(|&v|native_save_version(v)||v==crate::jukebox_archive::VERSION).ok_or(SaveError::CorruptChunk)?;
     let len=u32::try_from(payload.len()).map_err(|_|SaveError::CorruptChunk)?;
     base.truncate(base.len()-4);base.extend_from_slice(payload);
     base.extend_from_slice(&len.to_le_bytes());base.extend_from_slice(&inner.to_le_bytes());base.extend_from_slice(b"DPT1");
@@ -1073,6 +1081,14 @@ pub fn game_to_bytes_with_discoveries(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
 ) -> Result<Vec<u8>,SaveError> {
+    let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress)?;
+    Ok(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others))
+}
+#[allow(clippy::too_many_arguments)]
+fn game_to_bytes_with_discoveries_inner(
+    base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
+    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
+) -> Result<Vec<u8>,SaveError> {
     validate_live_hives(Some(player),world,extras,others)?;
     let encoded=if progress.known.is_empty() && progress.criteria.is_empty() { None }
         else { Some(progress.encode().ok_or(SaveError::CorruptChunk)?) };
@@ -1091,19 +1107,19 @@ pub fn game_to_bytes_with_discoveries(
                 if a.dimension!=w.dimension||boxes.occupied.insert(a,r).is_some(){return Err(SaveError::CorruptChunk);}
             }
         }
-        if !content&&boxes.is_empty(){return Ok(wrap_villager_inventory(base,world,others));}
+        if !content&&boxes.is_empty(){return Ok(base);}
         let wrap=|bytes|crate::jukebox_archive::wrap_game(bytes,&boxes,content,|a|{
             std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|
                 w.dimension==a.dimension&&w.is_resident(a.pos)&&w.get_block(a.pos)==crate::jukebox::JUKEBOX_BLOCK)
         }).map_err(|_|SaveError::CorruptChunk);
         if save_version_of(&base)==Some(SAVE_VERSION_DISPENSER){
             let (inner,payload)=split_machine_outer(&base)?;
-            return wrap_machine_payload(wrap(inner)?,payload).map(|base|wrap_villager_inventory(base,world,others));
+            return wrap_machine_payload(wrap(inner)?,payload);
         }
-        return wrap(base).map(|base|wrap_villager_inventory(base,world,others));
+        return wrap(base);
     }
     #[cfg(not(feature="experimental-jukebox"))]
-    Ok(wrap_villager_inventory(base,world,others))
+    Ok(base)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3093,7 +3109,7 @@ fn split_villager_inventory(data:&[u8])->Result<(Vec<u8>,&[u8]),SaveError>{
     let inner=u32::from_le_bytes(body[f+4..f+8].try_into().unwrap());
     // supported_save_version excludes V80, all signed QA types and unknown
     // versions; do not recurse through nested or reversed farm envelopes.
-    if n<10||inner<SAVE_VERSION||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+    if n<10||inner<SAVE_VERSION||!supported_pre_farm_version(inner){return Err(SaveError::CorruptChunk);}
     let start=f.checked_sub(n).filter(|&i|i>=8).ok_or(SaveError::CorruptChunk)?;
     let mut base=body[..start].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());
     let crc=crc32(&base);base.extend_from_slice(&crc.to_le_bytes());Ok((base,&body[start..f]))
@@ -3195,6 +3211,14 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
         loaded.versao=SAVE_VERSION_VILLAGER_BREED;return Ok(loaded);
     }
     if save_version_of(data)==Some(SAVE_VERSION_VILLAGER_INVENTORY){return read_villager_inventory_envelope(data,false);}
+    if save_version_of(data)==Some(crate::projectile_archive::VERSION){
+        let (base,payload)=crate::projectile_archive::split_game(data)?;
+        let inner=save_version_of(&base).ok_or(SaveError::BadMagic)?;
+        if inner==crate::projectile_archive::VERSION||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        let mut loaded=game_from_bytes(&base)?;
+        crate::projectile_archive::restore_game(&mut loaded,payload)?;
+        return Ok(loaded);
+    }
     #[cfg(feature="experimental-jukebox")]
     {
         let machine=if save_version_of(data)==Some(SAVE_VERSION_DISPENSER)
@@ -4980,6 +5004,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_DISPENSER|SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-jukebox")]
     if save_version_of(bytes)==Some(crate::jukebox_archive::VERSION){game_from_bytes(bytes)?;}
+    if save_version_of(bytes)==Some(crate::projectile_archive::VERSION){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
 }
 
@@ -6292,6 +6317,47 @@ fn decoracao_animais_mixed_envelopes_all_twenty_four(){
                 assert_eq!(serialize_farm(&got.world,got.player.as_ref().unwrap(),&got.village_mobs[0]).unwrap(),bytes);
                 w=got.world;p=got.player.unwrap();farmer=got.village_mobs[0].clone();
             }
+            // V78 sits inside V80/V84 but outside all 26 native/machine
+            // wrappers. The signed progress archive remains external.
+            {
+                use crate::endgame::{Projectile,ProjectileKind,ProjectileOrigin};
+                let baseline84=serialize_farm(&w,&p,&farmer).unwrap();
+                let mut end=EndgameState::default();
+                let mut flight=Projectile::new(ProjectileKind::PlayerArrow,Vec3::new(8.5,171.,8.5),Vec3::new(12.,0.25,0.),4.).with_origin(ProjectileOrigin::Player);
+                flight.age=0.25;flight.recoverable=true;end.projectiles.push(flight);
+                let save_with=|w:&World,p:&PlayerSave,mob:&Mob,end:&EndgameState|{
+                    let plain=SaveExtras{furnaces:&Default::default(),chests:&Default::default(),button_timers:&Default::default(),
+                        enchanting:&Default::default(),anvils:&Default::default(),brewing:None,tech:None,village:None,endgame:None,structures:None,wither:None,beacons:None};
+                    let e=SaveExtras{village:Some(VillageSave{state:&state,mobs:std::slice::from_ref(mob)}),endgame:Some(end),..plain};
+                    let worlds:Vec<_>=Dimension::ALL.into_iter().filter(|d|*d!=w.dimension).map(|d|World::new_dimension(w.seed,d)).collect();
+                    let others:Vec<_>=worlds.iter().map(|w|(w,&plain)).collect();
+                    game_to_bytes_with_discoveries(w.seed,w,p,&e,&others,&Weather::new(w.seed),None,&Default::default()).unwrap()
+                };
+                let bytes=save_with(&w,&p,&farmer,&end);assert_eq!(save_version_of(&bytes),Some(84));
+                let (inside80,_)=split_villager_breed(&bytes).unwrap();
+                let (inside78,_)=split_villager_inventory(&inside80).unwrap();assert_eq!(save_version_of(&inside78),Some(78));
+                let (inside70,flight_bytes)=crate::projectile_archive::split_game(&inside78).unwrap();assert_eq!(inside70,prior);
+                // Reorder PJF1 over V80 is prohibited even with rebuilt CRC.
+                let mut reversed=crate::projectile_archive::wrap_game(v80.clone(),[(Dimension::Overworld,&end)]);
+                assert!(game_from_bytes(&reversed).is_err());
+                reversed.clear();assert!(!flight_bytes.is_empty());
+                let outer=crate::advancement::wrap_qa_save(bytes.clone(),&progress).unwrap();
+                let (decoded,progress2)=crate::advancement::split_qa_save(&outer).unwrap();assert_eq!(decoded,bytes);assert_eq!(progress2,progress);
+                assert!(game_from_bytes(&outer).is_err());
+                let mut saved=bytes;
+                for _ in 0..2{
+                    let got=game_from_bytes(&saved).unwrap();assert_eq!(got.versao,84);
+                    assert_eq!(got.endgame.projectiles.as_slice(),&[flight]);
+                    assert_eq!(got.world.villager_breed.as_ref().unwrap().life(farmer.id),life);
+                    assert_eq!(got.world.villager_farm.as_ref().unwrap().inventories[&farmer.id],stock);
+                    assert_eq!(got.world.jukebox_record(jb).unwrap().ticks,17);
+                    assert_eq!(got.world.dispensers.inventories[&machine].slots[0],Some(hive));
+                    let next=save_with(&got.world,got.player.as_ref().unwrap(),&got.village_mobs[0],&got.endgame);
+                    assert_eq!(next,saved);saved=next;
+                }
+                end.projectiles.clear();assert_eq!(save_with(&w,&p,&farmer,&end),baseline84);
+                println!("GENERAL_PROJECTILE_30_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 native=76 exact=1 reopens=2 reversed=1 removal=1");
+            }
             w.villager_breed=None;assert_eq!(serialize_farm(&w,&p,&farmer).unwrap(),v80);
             // A V80 archive cannot claim food accepted only in V84.
             w.villager_farm.as_mut().unwrap().inventories.get_mut(&farmer.id).unwrap().slots[1]=Some(ItemStack::new(&items,crate::item::ITEM_BREAD,3));
@@ -6301,6 +6367,33 @@ fn decoracao_animais_mixed_envelopes_all_twenty_four(){
             println!("GENERAL_VILLAGER_BREED_29_FOOTERS_OK advancement=69 breed=84 farm=80 machine=70 jukebox=67 native=76 exact=1 reopens=2 reordered=1 bare_food_refused=1 removal=1");
             w.villager_farm=None;assert_eq!(serialize_farm(&w,&p,&farmer).unwrap(),prior);
             println!("GENERAL_VILLAGER_FARM_28_FOOTERS_OK advancement=69 farm=80 machine=70 jukebox=67 native=76 prior=26 exact=1 reopens=2 reordered=2 corrupt=1 removal=1");
+        }
+        // v78 external to the exact native26 stream; removing the
+        // projectile returns all lower envelope bytes unchanged.
+        {
+            use crate::endgame::{Projectile,ProjectileKind,ProjectileOrigin};
+            let mut end=EndgameState::default();
+            let mut flight=Projectile::new(ProjectileKind::PlayerArrow,Vec3::new(8.5,171.,8.5),Vec3::new(12.,0.25,0.),4.).with_origin(ProjectileOrigin::Player);
+            flight.age=0.25;flight.recoverable=true;end.projectiles.push(flight);
+            let serialize_flight=|end:&EndgameState|{
+                let e=SaveExtras{furnaces:&Default::default(),chests:&Default::default(),button_timers:&Default::default(),
+                    enchanting:&Default::default(),anvils:&Default::default(),brewing:None,tech:None,village:None,endgame:None,structures:None,wither:None,beacons:None};
+                let worlds:Vec<_>=Dimension::ALL.into_iter().filter(|d|*d!=w.dimension).map(|d|World::new_dimension(w.seed,d)).collect();
+                let others:Vec<_>=worlds.iter().map(|w|(w,&e)).collect();
+                let active=SaveExtras{endgame:Some(end),village:None,..e};
+                game_to_bytes_with_discoveries(w.seed,&w,&p,&active,&others,&Weather::new(w.seed),None,&Default::default()).unwrap()
+            };
+            let bytes78=serialize_flight(&end);assert_eq!(save_version_of(&bytes78),Some(78));
+            let (inner,payload)=crate::projectile_archive::split_game(&bytes78).unwrap();
+            assert_eq!(inner,prior.as_ref().unwrap().as_slice());
+            assert!(!payload.is_empty());
+            let got=game_from_bytes(&bytes78).unwrap();assert_eq!(got.versao,78);
+            assert_eq!(got.endgame.projectiles.as_slice(),&[flight]);
+            assert_eq!(got.world.jukebox_record(jb).unwrap().ticks,17);
+            assert_eq!(got.world.dispensers.inventories[&machine].slots[0],Some(hive));
+            assert_eq!(serialize_flight(&got.endgame),bytes78);
+            end.projectiles.clear();assert_eq!(serialize_flight(&end),inner);
+            println!("PROJECTILE_TWENTY_SEVEN_FOOTERS_OK outer=78 machines=70 jukebox=67 native=76 prior=26 exact=1 origin=1 removal=1");
         }
         p.survival.inventory.slots[3]=Some(hive);
         assert!(serialize_new(&w,&p).is_err(),"duplicate hive claim must fail");

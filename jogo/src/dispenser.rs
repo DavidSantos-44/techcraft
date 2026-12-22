@@ -50,6 +50,7 @@ impl Inventory{
 struct Deadline{at:u64,x:i32,y:i32,z:i32}
 impl Deadline{fn new(at:u64,p:IVec3)->Self{Self{at,x:p.x,y:p.y,z:p.z}}fn pos(self)->IVec3{IVec3::new(self.x,self.y,self.z)}}
 #[derive(Debug,Default)]
+#[cfg_attr(test,derive(Clone))]
 pub struct Machines{
     pub inventories:HashMap<IVec3,Inventory>,
     pub orphaned:Vec<(IVec3,ItemStack)>,
@@ -176,7 +177,7 @@ pub fn projectile(item:ItemId,p:IVec3,facing:u8,random:u64)->Option<crate::endga
         (unit(a)-unit(b))*0.0172275*6.
     };
     let launch=(direction+Vec3::new(0.,0.1,0.)).normalized()+Vec3::new(triangular(0),triangular(1),triangular(2));
-    let mut shot=Projectile::new(kind,center+direction*0.7,launch*22.,if kind==ProjectileKind::DispenserArrow{3.}else{0.});
+    let mut shot=Projectile::new(kind,center+direction*0.7,launch*22.,if kind==ProjectileKind::DispenserArrow{3.}else{0.}).with_origin(crate::endgame::ProjectileOrigin::Dispenser{pos:p});
     shot.recoverable=kind==ProjectileKind::DispenserArrow;
     // The owner is a block, never a creative player.
     shot.creative_owner=false;

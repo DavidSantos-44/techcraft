@@ -40,6 +40,7 @@ pub mod digital;
 pub mod dimension;
 pub mod ecossistema;
 pub mod endgame;
+mod projectile_archive;
 pub mod end_city;
 pub mod end_city_scene;
 pub mod drops;

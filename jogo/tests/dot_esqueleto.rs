@@ -56,6 +56,8 @@ fn enxerga_atira_e_respeita_cooldown_e_jogador_nao_miravel() {
     assert_eq!(shot.len(), 1);
     let p = &mut shot[0];
     assert_eq!(p.kind, ProjectileKind::SkeletonArrow);
+    assert_eq!(p.origin,jogo_voxel::endgame::ProjectileOrigin::Mob{kind:MobKind::Skeleton,id:m[0].id});
+    println!("SKELETON_ACTUAL_ORIGIN_OK kind=1 id=1");
     assert_eq!(resolve(p, &w, true), ProjectileEvent::HitPlayer);
     for _ in 0..20 {
         assert!(update_mobs(&mut m, &w, PLAYER, true, -0.3, 0.05).projectiles.is_empty());

@@ -81,7 +81,7 @@ impl BowDraw {
         }
         let charge = draw.elapsed / FULL_DRAW_SECS;
         let power = (charge * charge + 2.0 * charge) / 3.0;
-        let mut arrow = Projectile::new(ProjectileKind::PlayerArrow, eye, look * (30.0 * power / len), 1.0 + 8.0 * power);
+        let mut arrow = Projectile::new(ProjectileKind::PlayerArrow, eye, look * (30.0 * power / len), 1.0 + 8.0 * power).with_origin(crate::endgame::ProjectileOrigin::Player);
         arrow.creative_owner=mode.is_creative();
         if !mode.is_creative() {
             let slot = ammo_slot(inventory)?;
