@@ -3000,6 +3000,17 @@ impl BlockRegistry {
         }}}
         r.defs.push(convert(custom("bloco de favo de mel",[0.90,0.58,0.13],tex::TILE_HONEYCOMB_BLOCK,true).hardness(0.6).drop(it::ITEM_HONEYCOMB_BLOCK,1,1)));
         debug_assert_eq!(r.defs.len(),HONEYCOMB_BLOCK.0 as usize+1);
+        // Lacuna 631–633 reservada, após os blocos de abelha.
+        // Sem itens/geração; preservar IDs futuros.
+        let reserved=r.defs[AIR.0 as usize];
+        while r.defs.len()<crate::observer::FIRST.0 as usize{r.defs.push(reserved);}
+        let stone=r.defs[STONE.0 as usize];
+        for _ in crate::observer::FIRST.0..=crate::observer::LAST.0 {
+            r.defs.push(BlockDef{name:"observador",colors:[[0.48,0.48,0.49];3],
+                tiles:[tex::TILE_OBSERVER_TOP,tex::TILE_OBSERVER_SIDE,tex::TILE_OBSERVER_TOP],
+                hardness:3.,preferred_tool:Some(ToolKind::Pickaxe),min_tool_tier:1,
+                drop:Some((it::ITEM_OBSERVER,1,1)),xp_drop:(0,0),..stone});
+        }
         r
     }
 

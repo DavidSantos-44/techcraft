@@ -105,6 +105,7 @@ type ComparatorContext<'a> = Option<ComparatorInventories<'a>>;
 // Diodos só emitem na frente. O analógico nunca é elevado para 15
 // pela abstração comum; reforçar potência é próprio do repetidor.
 fn diode_output_to(id: BlockId, source: IVec3, target: IVec3) -> u8 {
+    if crate::observer::state(id).is_some(){return crate::observer::output_to(id,source,target);}
     if source.y != target.y || !(COMPARATOR_FIRST.0..=COMPARATOR_LAST.0).contains(&id.0)
         && !(REPEATER_FIRST.0..=crate::block::REPEATER_LAST.0).contains(&id.0)
     { return 0; }
@@ -188,7 +189,8 @@ pub fn repeater_locked_at(get: impl Fn(IVec3) -> BlockId, pos: IVec3) -> bool {
     [-1, 1].into_iter().any(|side| {
         let source = IVec3::new(pos.x + side * dz, pos.y, pos.z - side * dx);
         // Pó/alavanca na lateral não são sinais de bloqueio.
-        diode_output_to(get(source), source, pos) > 0
+        let id=get(source);
+        crate::observer::state(id).is_none()&&diode_output_to(id, source, pos) > 0
     })
 }
 
@@ -198,7 +200,7 @@ pub fn repeater_locked(world: &World, pos: IVec3) -> bool {
 
 fn conductor(world: &World, id: BlockId) -> bool {
     let def = world.registry.get(id);
-    def.solid && def.opaque && crate::block::is_full_cube(id) && !can_read_redstone(id)
+    def.solid && def.opaque && crate::block::is_full_cube(id) && !can_read_redstone(id)&&crate::observer::state(id).is_none()
 }
 
 fn connected_wire_side(world: &World, pos: IVec3, facing: u8) -> bool {
@@ -210,6 +212,7 @@ fn connected_wire_side(world: &World, pos: IVec3, facing: u8) -> bool {
     if let Some(comp)=comparator_state(id) {
         return comp.facing / 2 == facing / 2;
     }
+    if let Some(s)=crate::observer::state(id){return s.facing==facing;}
     is_wire(id) || matches!(id, LEVER_OFF | LEVER_ON | BUTTON_OFF | BUTTON_ON |
         REDSTONE_TORCH_ON | crate::block::REDSTONE_TORCH_OFF)
         || detector_rail_state(id).is_some()
@@ -232,14 +235,16 @@ fn wire_feeds_conductor(world: &World, source: IVec3, solid: IVec3) -> bool {
 
 fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
     // A saída forte da tocha de chão alcança apenas o cubo acima.
-    if world.get_block(pos + IVec3::new(0,-1,0)) == REDSTONE_TORCH_ON { return 15; }
+    let below=pos+IVec3::new(0,-1,0);let below_id=world.get_block(below);
+    if below_id == REDSTONE_TORCH_ON || crate::observer::output_to(below_id,below,pos)==15 { return 15; }
     // Placa fornece sinal forte somente ao suporte de baixo.
-    if world.get_block(pos + IVec3::new(0,1,0)) == crate::block::STONE_PLATE_ON { return 15; }
+    let above=pos+IVec3::new(0,1,0);let above_id=world.get_block(above);
+    if above_id == crate::block::STONE_PLATE_ON || crate::observer::output_to(above_id,above,pos)==15 { return 15; }
     let mut best = 0;
     for (dx, dy, dz) in NEIGHBORS {
         if dy != 0 && (!allow_weak || dy < 0) { continue; }
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
-        let id = world.get_block(n);
+        let id = if dy>0{above_id}else{world.get_block(n)};
         best=best.max(diode_output_to(id,n,pos));
         if best==15 {return 15;}
         if allow_weak {
@@ -774,7 +779,7 @@ impl Redstone {
     }
 
     fn tick_repeaters(&mut self, world: &mut World, dt: f32, changed: &mut Vec<IVec3>,
-        ctx:ComparatorContext<'_>) -> usize {
+        ctx:ComparatorContext<'_>, budget:usize) -> usize {
         if self.repeater_deadlines.is_empty() {
             self.repeater_clock = 0.0;
             return 0;
@@ -785,7 +790,7 @@ impl Redstone {
         let now = (self.repeater_clock * 1_000_000.0).round() as u64;
         // Cada transição vencida é paga no orçamento; o resto aguarda.
         let mut used = 0;
-        while used < self.budget_per_tick {
+        while used < budget {
             let Some(&(at, x, y, z)) = self.repeater_deadlines.first() else { break; };
             if at > now { break; }
             used += 1;
@@ -876,11 +881,38 @@ impl Redstone {
     ) -> Vec<IVec3> {
         self.tick_inner(world,dt,Some(ComparatorInventories {furnaces,chests:Some(chests),items,shulker}))
     }
+    fn tick_observers(&mut self,world:&mut World,dt:f32,changed:&mut Vec<IVec3>)->usize{
+        use crate::observer as o;
+        world.observers.advance(dt);
+        // A ocupação dos frascos atualiza no tick de simulação; uma
+        // troca ida/volta antes dele não mudou o estado observado.
+        world.flush_observer_brewing();
+        let mut used=0;
+        while used<self.budget_per_tick {
+            let Some(p)=world.observers.take_due()else{break;};used+=1;
+            let Some(s)=o::state(world.get_block(p))else{continue;};
+            // O evento aguarda dois ticks de jogo, e não muda seu prazo
+            // se a entrada voltar ou mudar de novo. Durante ON, ignora.
+            world.set_block_quiet(p,o::block(s.facing,!s.powered));
+            if !s.powered{world.observers.schedule(p);}
+            changed.push(p);self.notify(p);
+        }
+        // Atualiza os receptores indiretos na saída forte (em 6 faces).
+        let mut dirty:Vec<_>=std::mem::take(&mut world.observers.dirty_outputs).into_iter().collect();
+        dirty.sort_unstable_by_key(|p|(p.x,p.y,p.z));
+        for p in dirty{
+            self.enqueue(p);
+            if conductor(world,world.get_block(p)){self.notify_solid_receivers(world,p,false);}
+        }
+        used
+    }
+
     fn tick_inner(&mut self,world:&mut World,dt:f32,ctx:ComparatorContext<'_>)->Vec<IVec3> {
         let mut changed = Vec::new();
         self.piston_edits.clear();
         self.tick_detector_timers(world, dt, &mut changed);
-        let repeater_work = self.tick_repeaters(world, dt, &mut changed,ctx);
+        let observer_work=self.tick_observers(world,dt,&mut changed);
+        let repeater_work = self.tick_repeaters(world, dt, &mut changed,ctx,self.budget_per_tick-observer_work);
         // Botões vencidos desligam.
         let expired: Vec<IVec3> = self
             .button_timers
@@ -903,7 +935,7 @@ impl Redstone {
             }
         }
 
-        let mut budget = self.budget_per_tick - repeater_work;
+        let mut budget = self.budget_per_tick - repeater_work - observer_work;
         while budget > 0 {
             let Some(pos) = self.queue.pop_front() else {
                 break;

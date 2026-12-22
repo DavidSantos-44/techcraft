@@ -1428,11 +1428,15 @@ pub fn update_mobs_weather_with_plate_probe(
             if let Some(data) = mob.villager.as_mut() {
                 // Descanso das trocas (relógio + condição dia/estação).
                 let pos = mob.pos;
-                tick_restock_when(data, dt, is_day, |work| {
-                    work.profession.is_some_and(|profession|
-                        (block_center(work.workstation) - pos).length() < 4.5
-                            && world.get_block(work.workstation) == profession.workstation())
-                });
+                if let Some(clock)=world.restock_clock{
+                    crate::village_restock::tick_daily(world,data,pos,dt,is_day,clock);
+                }else{
+                    tick_restock_when(data, dt, is_day, |work| {
+                        work.profession.is_some_and(|profession|
+                            (block_center(work.workstation) - pos).length() < 4.5
+                                && world.get_block(work.workstation) == profession.workstation())
+                    });
+                }
                 // Reserva de POI expira (v13): vaga volta para outro.
                 if data.poi_timer > 0.0 {
                     data.poi_timer -= dt;

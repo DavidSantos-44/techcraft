@@ -542,7 +542,8 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         // slots próprios após as variantes e folhas de entidades.
         let appended_model = (tex::TILE_DARK_OAK_LOG_TOP..=tex::TILE_SMOKER_TOP).contains(&spec.tile);
         let appended_palette=(tex::TILE_COLORED_WOOL_FIRST..=tex::TILE_DANDELION).contains(&spec.tile);
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette,
+        let appended_observer=(tex::TILE_OBSERVER_FRONT..=tex::TILE_OBSERVER_TOP).contains(&spec.tile);
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer,
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());
@@ -551,6 +552,7 @@ fn tabelas_de_mapeamento_sao_consistentes() {
     let colors=(tex::TILE_COLORED_WOOL_FIRST..=tex::TILE_DANDELION)
         .filter(|tile|tiles.contains(tile)).count();
     assert_eq!(colors,16,"cada lâmina nova deve ter uma origem local exclusiva");
+    assert_eq!((tex::TILE_OBSERVER_FRONT..=tex::TILE_OBSERVER_TOP).filter(|t|tiles.contains(t)).count(),5);
 
 
     // Todo nome de ícone existe de verdade no registro de itens
@@ -2354,4 +2356,25 @@ fn abelhas_importam_folhas_e_mel_local(){
     assert_eq!(pack.item_icon("garrafa de mel").unwrap().pixel(0,0),[170,90,30,255]);
     std::fs::remove_dir_all(dir).unwrap();
     println!("BEES_QA_LOCAL_ART_OK sheets=4 icons=2 honey_front=1");
+}
+
+#[test]
+fn observador_usa_cinco_camadas_locais_distintas() {
+    assert_eq!(tex::TILE_OBSERVER_FRONT,jogo_voxel::mob_model::EntitySheet::BeeAngryNectar.layer()+1);
+    let dir=temp_dir("observador-local");let jar=dir.join("observer.jar");
+    let paths=["assets/minecraft/textures/block/observer_front.png",
+        "assets/minecraft/textures/block/observer_back.png",
+        "assets/minecraft/textures/block/observer_back_on.png",
+        "assets/minecraft/textures/block/observer_side.png",
+        "assets/minecraft/textures/block/observer_top.png"];
+    let entries:Vec<_>=paths.iter().enumerate().map(|(i,&p)|(p,0u16,solid_png(16,16,[11+i as u8,77,199,255]))).collect();
+    std::fs::write(&jar,encode_zip(&entries)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    for (i,tile) in (tex::TILE_OBSERVER_FRONT..=tex::TILE_OBSERVER_TOP).enumerate(){
+        assert_eq!(pack.tile(tile).unwrap().pixel(0,0),[11+i as u8,77,199,255]);
+    }
+    let atlas=tex::generate_atlas();
+    assert_eq!(atlas.len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1");
 }

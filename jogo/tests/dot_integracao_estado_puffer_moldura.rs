@@ -194,4 +194,170 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
     w.set_farm_records(&[]).unwrap();
     assert_eq!(game_to_bytes(&w,Some(&player),&Default::default()),original);
     println!("GENERAL_TEN_FOOTERS_OK sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=7 corrupt=2 legacy=1");
+
+    // A mesma combinação com um observador esperando ligar, ligado e
+    // por fim desligado. O rodapé OBS1 envolve SCF3, sem mover os dez.
+    use jogo_voxel::{observer as o,redstone::Redstone,block::{AIR,REDSTONE_LAMP_OFF,REDSTONE_LAMP_ON}};
+    w.set_farm_records(&colored).unwrap();
+    let baseline=game_to_bytes(&w,Some(&player),&Default::default());
+    let obs=IVec3::new(13,161,10);
+    let back_at=obs+o::offset(0);
+    let front_at=obs+o::offset(1);
+    for p in [obs,back_at,front_at]{assert_eq!(w.get_block(p),AIR);}
+    w.set_block_quiet(back_at,REDSTONE_LAMP_OFF);
+    w.set_block_quiet(obs,o::block(1,false));
+    w.set_block_quiet(front_at,STONE);
+    Redstone::new().tick(&mut w,0.05);
+    let mut wait_bytes=None;
+    for phase in 0..3 {
+        let bytes=game_to_bytes(&w,Some(&player),&Default::default());
+        assert_eq!(save_version_of(&bytes),Some(jogo_voxel::save::SAVE_VERSION_OBSERVER));
+        let mut tail=bytes.len()-4;
+        for (magic,inner,variable) in [(b"OBS1",58,true),(b"SCF3",57,false),(b"BGR2",56,true),(b"BEE2",55,true),
+            (b"SGN1",54,true),(b"GFI1",53,true),(b"SQI1",52,true),(b"EPH1",51,false),
+            (b"IFM2",50,false),(b"ABS1",49,false)] {
+            assert_eq!(&bytes[tail-4..tail],magic);
+            assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),inner);
+            tail-=if variable{12+u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize}
+                else if matches!(magic,b"SCF3"|b"IFM2"){8}else{12};
+        }
+        assert_eq!(&bytes[tail-4..tail],b"FEX1");
+        let reopened=game_from_bytes(&bytes).unwrap();assert_eq!(reopened.versao,59);
+        assert_eq!(reopened.world.farm_records(),colored);
+        assert_eq!(reopened.world.bees,colony);
+        assert_eq!(reopened.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+        assert_eq!(reopened.world.item_frames(),&expected);
+        assert_eq!(reopened.world.squid_records(),&rows);
+        assert_eq!(&reopened.player.as_ref().unwrap().survival,&player.survival);
+        assert_eq!(game_to_bytes(&reopened.world,reopened.player.as_ref(),&Default::default()),bytes);
+        if phase==0{wait_bytes=Some(bytes);}
+        w=reopened.world;
+        let mut r=Redstone::new();
+        assert_eq!(w.get_block(obs),o::block(1,phase==1));
+        match phase {
+            0=>{r.tick(&mut w,0.05);assert_eq!(w.get_block(obs),o::block(1,true));
+                assert_eq!(w.get_block(back_at),REDSTONE_LAMP_ON);r.tick(&mut w,0.05);}
+            1=>{r.tick(&mut w,0.05);assert_eq!(w.get_block(obs),o::block(1,false));
+                assert_eq!(w.get_block(back_at),REDSTONE_LAMP_OFF);}
+            _=>{for _ in 0..6{r.tick(&mut w,0.05);}assert_eq!(w.get_block(obs),o::block(1,false));}
+        }
+    }
+    let wait_bytes=wait_bytes.unwrap();
+    let foot=wait_bytes.len()-4-12;
+    let len=u32::from_le_bytes(wait_bytes[foot..foot+4].try_into().unwrap())as usize;
+    let mut wrong=wait_bytes.clone();wrong[foot+4..foot+8].copy_from_slice(&59u32.to_le_bytes());crc_fix(&mut wrong);
+    assert!(game_from_bytes(&wrong).is_err());
+    let mut missing=wait_bytes.clone();missing.drain(foot-len..foot+12);missing[4..8].copy_from_slice(&58u32.to_le_bytes());crc_fix(&mut missing);
+    assert!(game_from_bytes(&missing).is_err());
+    for p in [obs,back_at,front_at]{w.set_block_quiet(p,AIR);}
+    assert_eq!(game_to_bytes(&w,Some(&player),&Default::default()),baseline);
+    println!("GENERAL_ELEVEN_FOOTERS_OK observer=59 sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=10 corrupt=2 legacy=1");
+    {
+    use jogo_voxel::{village::{VillageState,VillagerData,Profession,execute_trade},
+        village_restock::{DayStamp,DailyRestock,tick_daily},save::{SaveExtras,VillageSave,game_to_bytes_extras},
+        item::{Inventory,ITEM_WHEAT},block::{AIR,COMPOSTER}};
+    w.set_farm_records(&colored).unwrap();
+    let work=IVec3::new(4,160,4);let vpos=Vec3::new(4.5,160.,6.5);
+    for x in 3..=5{for z in 3..=7{for y in 159..=162{
+        w.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{AIR});
+    }}}
+    w.set_block_quiet(work,COMPOSTER);
+    let mut d=VillagerData::new(Some(Profession::Farmer),work,work,work,work);
+    let mut mob=Mob::new(MobKind::Villager,vpos,701);
+    let trade=|d:&mut VillagerData|{
+        let mut inv=Inventory::new();inv.add(ItemStack::new(&items,ITEM_WHEAT,64),&items);
+        execute_trade(d,0,&mut inv,&items).unwrap();
+    };
+    let day=DayStamp::new(7,0.31).unwrap();w.restock_clock=Some(day);
+    trade(&mut d);assert!(tick_daily(&w,&mut d,vpos,161.,true,day));
+    trade(&mut d);assert!(tick_daily(&w,&mut d,vpos,161.,true,day));
+    trade(&mut d);assert!(!tick_daily(&w,&mut d,vpos,1000.,true,day));
+    let serialize=|w:&World,mob:Mob|{
+        let mobs=[mob];let state=VillageState::default();
+        game_to_bytes_extras(w,Some(&player),&SaveExtras{
+            furnaces:&Default::default(),chests:&Default::default(),button_timers:&Default::default(),
+            enchanting:&Default::default(),anvils:&Default::default(),brewing:None,tech:None,
+            village:Some(VillageSave{state:&state,mobs:&mobs}),endgame:None,structures:None,wither:None,beacons:None})
+    };
+    for (day,count) in [(7,2),(8,1)]{
+        mob.villager=Some(d);
+        let bytes=serialize(&w,mob.clone());assert_eq!(save_version_of(&bytes),Some(62));
+        let mut tail=bytes.len()-4;
+        for (magic,inner,variable) in [(b"VRC2",58,true),(b"SCF3",57,false),(b"BGR2",56,true),(b"BEE2",55,true),
+            (b"SGN1",54,true),(b"GFI1",53,true),(b"SQI1",52,true),(b"EPH1",51,false),(b"IFM2",50,false),(b"ABS1",49,false)]{
+            assert_eq!(&bytes[tail-4..tail],magic);
+            assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),inner);
+            tail-=if variable{12+u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize}
+                else if matches!(magic,b"SCF3"|b"IFM2"){8}else{12};
+        }
+        assert_eq!(&bytes[tail-4..tail],b"FEX1");
+        let loaded=game_from_bytes(&bytes).unwrap();assert_eq!(loaded.versao,62);
+        assert_eq!(loaded.world.farm_records(),colored);assert_eq!(loaded.world.bees,colony);
+        assert_eq!(loaded.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+        assert_eq!(loaded.world.item_frames(),&expected);assert_eq!(loaded.world.squid_records(),&rows);
+        assert_eq!(loaded.player.unwrap().survival,player.survival);
+        w=loaded.world;d=loaded.village_mobs[0].villager.unwrap();
+        assert_eq!(d.daily_restock,Some(DailyRestock{day,count}));
+        assert_eq!(d.xp,6);
+        if day==7{
+            assert!(!tick_daily(&w,&mut d,vpos,1000.,true,w.restock_clock.unwrap()));
+            let morning=DayStamp::new(8,0.1).unwrap();w.restock_clock=Some(morning);
+            assert!(tick_daily(&w,&mut d,vpos,1.,true,morning));
+        }
+    }
+    println!("GENERAL_ELEVEN_FOOTERS_OK restock=62 sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 days=2 reopens=2 cap=2");
+    // Agora o mesmo arquivo contém os dois candidatos juntos. O relógio
+    // externo não pode engolir o pulso pendente nem o contador de estoque.
+    w.set_block_quiet(back_at,REDSTONE_LAMP_OFF);
+    w.set_block_quiet(obs,o::block(1,false));
+    w.set_block_quiet(front_at,STONE);
+    Redstone::new().tick(&mut w,0.05);
+    let day8=w.restock_clock.unwrap();assert_eq!(day8.day,8);
+    trade(&mut d);assert!(tick_daily(&w,&mut d,vpos,161.,true,day8));
+    trade(&mut d);assert!(!tick_daily(&w,&mut d,vpos,1000.,true,day8));
+    let mut first=None;
+    for (day,count,powered) in [(8,2,false),(9,1,true)]{
+        mob.villager=Some(d);
+        let bytes=serialize(&w,mob);assert_eq!(save_version_of(&bytes),Some(62));
+        let mut tail=bytes.len()-4;
+        for (magic,inner,variable) in [(b"VRC2",59,true),(b"OBS1",58,true),(b"SCF3",57,false),
+            (b"BGR2",56,true),(b"BEE2",55,true),(b"SGN1",54,true),(b"GFI1",53,true),(b"SQI1",52,true),
+            (b"EPH1",51,false),(b"IFM2",50,false),(b"ABS1",49,false)]{
+            assert_eq!(&bytes[tail-4..tail],magic);
+            assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),inner);
+            tail-=if variable{12+u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize}
+                else if matches!(magic,b"SCF3"|b"IFM2"){8}else{12};
+        }
+        assert_eq!(&bytes[tail-4..tail],b"FEX1");
+        let loaded=game_from_bytes(&bytes).unwrap();assert_eq!(loaded.versao,62);
+        assert_eq!(loaded.world.farm_records(),colored);assert_eq!(loaded.world.bees,colony);
+        assert_eq!(loaded.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+        assert_eq!(loaded.world.item_frames(),&expected);assert_eq!(loaded.world.squid_records(),&rows);
+        assert_eq!(loaded.player.unwrap().survival,player.survival);
+        w=loaded.world;d=loaded.village_mobs[0].villager.unwrap();
+        assert_eq!(d.daily_restock,Some(DailyRestock{day,count}));
+        assert_eq!(w.get_block(obs),o::block(1,powered));
+        assert_eq!(w.get_block(back_at),if powered{REDSTONE_LAMP_ON}else{REDSTONE_LAMP_OFF});
+        if day==8{
+            first=Some(bytes);
+            assert!(!tick_daily(&w,&mut d,vpos,1000.,true,w.restock_clock.unwrap()));
+            let morning=DayStamp::new(9,0.1).unwrap();w.restock_clock=Some(morning);
+            assert!(tick_daily(&w,&mut d,vpos,1.,true,morning));
+            let mut r=Redstone::new();r.tick(&mut w,0.05);
+            assert_eq!(w.get_block(obs),o::block(1,true));assert_eq!(w.get_block(back_at),REDSTONE_LAMP_ON);
+            r.tick(&mut w,0.05);
+        }else{
+            Redstone::new().tick(&mut w,0.05);
+            assert_eq!(w.get_block(obs),o::block(1,false));assert_eq!(w.get_block(back_at),REDSTONE_LAMP_OFF);
+        }
+    }
+    let mixed=first.unwrap();let vrc=mixed.len()-4-12;
+    let vrc_len=u32::from_le_bytes(mixed[vrc..vrc+4].try_into().unwrap())as usize;
+    let obs_footer=vrc-vrc_len-12;
+    for at in [vrc+4,obs_footer+4]{
+        let mut corrupt=mixed.clone();corrupt[at..at+4].copy_from_slice(&62u32.to_le_bytes());crc_fix(&mut corrupt);
+        assert!(game_from_bytes(&corrupt).is_err());
+    }
+    println!("GENERAL_TWELVE_FOOTERS_OK restock=62 observer=59 sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 days=2 reopens=2 cap=2 pulse=1 corrupt=2");
+    }
 }

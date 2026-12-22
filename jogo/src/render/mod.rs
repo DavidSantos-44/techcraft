@@ -109,7 +109,7 @@ use crate::wither::{
 };
 use crate::weather::{exposed_to_sky, precipitation_at, rain_fill_cauldron, Precipitation, Weather, WeatherKind};
 use crate::village::{
-    activate_villages_with_chest_events, effective_cost, execute_trade, level_name, trade_offers,
+    activate_villages_with_chest_events, effective_cost, level_name, trade_offers,
     VillageState,
 };
 use crate::item::{
@@ -150,7 +150,7 @@ use crate::hud::{
     build_inventory_ui,
     brewing_hit_test, brewing_layout, build_boss_bar, build_brewing_ui, build_effect_hud,
     build_air_hud, build_machine_ui, build_terminal_ui,
-    build_trade_ui, chest_hit_test, chest_layout_sized, classify_icon,
+    build_merchant_ui_with_pack, chest_hit_test, chest_layout_sized, classify_icon,
     creative_clamp_page, creative_hit_test, CreativeOffer,
     creative_layout, creative_page_range, creative_pages,
     cpu_hit_test, cpu_layout, enchant_hit_test, enchant_layout, furnace_hit_test,
@@ -161,7 +161,7 @@ use crate::hud::{
     EnchantHit, IconHints, IconKind, ToolKindHint,
     EnchantOptionView, FurnaceHit, HudVertex, SlotView, TerminalEntryView, TerminalHit,
     TerminalScroll, TradeHit,
-    TradeOfferView, UiHit,
+    TradeOfferView, TradeSlotsView, UiHit,
 };
 use crate::math::{Aabb, IVec3, Vec3};
 use crate::meshing::{affected_chunks, Mesh};
@@ -2336,6 +2336,7 @@ struct App {
     cpu_grid: [Option<ItemStack>; 9],
     /// Aldeão com a tela de comércio aberta (id estável), se houver.
     trade_open: Option<u64>,
+    trade_session: crate::merchant::MerchantSession,
     /// Busca/página do inventário criativo (grade de todos os itens).
     creative_search: String,
     creative_search_focused: bool,
@@ -2621,6 +2622,7 @@ impl App {
             cpu_open: None,
             cpu_grid: [None; 9],
             trade_open: None,
+            trade_session: Default::default(),
             creative_search: String::new(),
             creative_search_focused: false,
             creative_page: 0,
@@ -5677,6 +5679,8 @@ impl App {
                     trapdoor_placement(hit.normal, hit_frac_y, facing)
                 } else if crate::block::comparator_state(block).is_some() {
                     crate::block::comparator_block(facing,false,0)
+                } else if crate::observer::state(block).is_some() {
+                    crate::observer::placement(dir)
                 } else if crate::block::repeater_state(block).is_some() {
                     crate::block::repeater_block(facing, 1, false)
                 } else if let Some((lit,_))=crate::pumpkin::face(block) {
@@ -5917,6 +5921,15 @@ impl App {
         }
     }
 
+    /// Cópia persistível do relógio solar para a IA opt-in de comércio.
+    fn sync_villager_restock_day(&mut self){
+        if self.world.restock_clock.is_some()&&self.world.dimension==Dimension::Overworld{
+            if let Some(stamp)=crate::village_restock::DayStamp::new(self.day.day_index,self.day.time_of_day){
+                self.world.restock_clock=Some(stamp);
+            }
+        }
+    }
+
     /// Dormir na cama mirado: só à noite, sem monstro perto; define o
     /// spawn e pula para a manhã.
     fn try_sleep_in_bed(&mut self, bed_pos: IVec3) {
@@ -5936,6 +5949,7 @@ impl App {
         }
         match outcome {
             SleepResult::Slept => {
+                self.sync_villager_restock_day();
                 self.survival.phantom_rest.slept();
                 // Dormir limpa o tempo, como no clássico.
                 if self.weather.kind.is_precipitating() {
@@ -6458,6 +6472,7 @@ impl App {
     fn open_trade(&mut self, villager_id: u64) {
         self.close_ui();
         self.trade_open = Some(villager_id);
+        debug_assert!(self.trade_session.inputs.iter().all(Option::is_none));
         self.furnace_open = None;
         self.chest_open = None;
         self.enchant_open = None;
@@ -6475,7 +6490,7 @@ impl App {
             if let Some(data) = mob.villager {
                 match data.profession {
                     Some(profession) => println!(
-                        "Comercio: {} nivel {} ({}). Clique numa oferta para trocar.",
+                        "Comercio: {} nivel {} ({}). Escolha uma oferta e retire o resultado.",
                         profession.name(),
                         data.level,
                         level_name(data.level)
@@ -6488,76 +6503,85 @@ impl App {
         }
     }
 
-    /// Clique na tela de comércio: oferta executa a troca atômica do
-    /// núcleo; slot do inventário move item como nas outras telas.
-    fn trade_click(&mut self, villager_id: u64, right_button: bool) {
-        let aspect = self
-            .gfx
-            .as_ref()
-            .map(|g| g.config.width as f32 / g.config.height as f32)
-            .unwrap_or(16.0 / 9.0);
-        let layout = trade_layout(aspect);
-        let Some(hit) = trade_hit_test(&layout, self.mouse_ndc) else {
-            return;
-        };
-        match hit {
-            TradeHit::Inventory(slot) => {
-                let cursor = self.cursor_stack.take();
-                self.cursor_stack =
-                    self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
+    fn trade_receipt(&mut self, at:usize, receipt:crate::village::TradeReceipt) {
+        let mob=&self.mobs[at];
+        if receipt.xp>0{
+            self.orbs.extend(split_xp_orbs(receipt.xp,mob.pos+Vec3::new(0.0,1.2,0.0)));
+        }
+    }
+
+    fn trade_mob_index(&self,id:u64)->Option<usize>{
+        self.mobs.iter().position(|m|m.id==id&&m.villager.is_some()&&m.health>0.0
+            &&(m.pos-self.player.pos).length()<8.0)
+    }
+
+    /// A oferta selecionada só movimenta itens. O resultado é virtual
+    /// até a transação completa; nenhum caminho consome a mochila por
+    /// fora dos dois slots de comércio.
+    fn trade_click(&mut self,id:u64,right:bool){
+        let Some(at)=self.trade_mob_index(id)else{self.close_ui();return;};
+        let mut data=self.mobs[at].villager.unwrap();
+        let Some(hit)=trade_hit_test(&trade_layout(self.aspect()),self.mouse_ndc)else{return;};
+        let shift=!right&&ui_shift_pressed(self.mod_keys())&&self.cursor_stack.is_none();
+        match hit{
+            TradeHit::Offer(index)=>{
+                self.trade_session.select(&data,index,&mut self.survival.inventory,&self.items);
             }
-            TradeHit::Offer(index) => {
-                if self.cursor_stack.is_some() {
-                    println!("Solte o item do cursor antes de comerciar.");
-                    return;
-                }
-                let Some(mob_index) = self.mobs.iter().position(|m| m.id == villager_id)
-                else {
-                    self.close_ui();
-                    return;
-                };
-                let mut mob = self.mobs[mob_index];
-                let Some(mut data) = mob.villager else { return };
-                match execute_trade(
-                    &mut data,
-                    index,
-                    &mut self.survival.inventory,
-                    &self.items,
-                ) {
-                    Ok(receipt) => {
-                        mob.villager = Some(data);
-                        self.mobs[mob_index] = mob;
-                        let cost_name = self
-                            .items
-                            .get(receipt.cost_item)
-                            .map(|d| nome_exibido(d.name))
-                            .unwrap_or("item");
-                        let result_name = self
-                            .items
-                            .get(receipt.result_item)
-                            .map(|d| nome_exibido(d.name))
-                            .unwrap_or("item");
-                        println!(
-                            "Troca feita: {}x {} -> {}x {}.",
-                            receipt.cost_count, cost_name, receipt.result_count, result_name
-                        );
-                        if receipt.leveled_up {
-                            println!(
-                                "Aldeao subiu para o nivel {} ({})! Ofertas novas destravadas.",
-                                data.level,
-                                level_name(data.level)
-                            );
-                        }
-                        if receipt.xp > 0 {
-                            self.orbs.extend(split_xp_orbs(
-                                receipt.xp,
-                                mob.pos + Vec3::new(0.0, 1.2, 0.0),
-                            ));
-                        }
+            TradeHit::Inventory(slot)=>{
+                if shift{
+                    let inv=&mut self.survival.inventory;
+                    if let Some(stack)=inv.slots[slot].take(){
+                        let dest=if slot<9{&mut inv.slots[9..]}else{&mut inv.slots[..9]};
+                        inv.slots[slot]=crate::item::add_to_slots(dest,stack,&self.items);
                     }
-                    Err(error) => println!("Troca recusada: {}.", error.message()),
+                }else{
+                    let cursor=self.cursor_stack.take();
+                    self.cursor_stack=self.survival.inventory.click_slot(slot,cursor,right,&self.items);
                 }
             }
+            TradeHit::Input(i)=>{
+                if shift{
+                    if let Some(stack)=self.trade_session.inputs[i].take(){
+                        self.trade_session.inputs[i]=self.survival.inventory.add(stack,&self.items);
+                    }
+                }else{
+                    let mut stack=self.trade_session.inputs[i];
+                    self.loose_slot_click(&mut stack,right,|_|true);
+                    self.trade_session.inputs[i]=stack;
+                }
+            }
+            TradeHit::Output=>{
+                if shift{
+                    let Some(q)=self.trade_session.quote(&data)else{return;};
+                    // O mesmo resultado é repetido enquanto couber e
+                    // houver custo/estoque, sem mudar de oferta no meio.
+                    for _ in 0..q.offer.max_uses{
+                        if self.trade_session.quote(&data).map(|x|x.index)!=Some(q.index){break;}
+                        let Ok(receipt)=self.trade_session.take_inventory(&mut data,&mut self.survival.inventory,&self.items)else{break;};
+                        self.trade_receipt(at,receipt);
+                    }
+                }else{
+                    let Ok(receipt)=self.trade_session.take_cursor(&mut data,&mut self.cursor_stack,&self.items)else{return;};
+                    self.trade_receipt(at,receipt);
+                }
+                self.mobs[at].villager=Some(data);
+            }
+        }
+    }
+
+    fn trade_drop(&mut self,id:u64,all:bool)->Option<ItemStack>{
+        let Some(at)=self.trade_mob_index(id)else{self.close_ui();return None;};
+        match trade_hit_test(&trade_layout(self.aspect()),self.mouse_ndc)?{
+            TradeHit::Input(i)=>take_for_drop(&mut self.trade_session.inputs[i],all),
+            TradeHit::Inventory(i)=>take_for_drop(&mut self.survival.inventory.slots[i],all),
+            TradeHit::Output=>{
+                let mut data=self.mobs[at].villager.unwrap();
+                let (stack,receipt)=self.trade_session.take_drop(&mut data,&self.items)?;
+                self.mobs[at].villager=Some(data);
+                self.trade_receipt(at,receipt);
+                Some(stack)
+            }
+            TradeHit::Offer(_)=>None,
         }
     }
 
@@ -6623,6 +6647,7 @@ impl App {
         self.horse_equipment_open = None;
         self.ender_chest_open = None;
         let enchanting_stacks = self.take_enchant_menu_stacks();
+        let trade_stacks=self.trade_session.take_inputs();
         self.anvil_open = None;
         self.brewing_open = None;
         self.machine_open = None;
@@ -6632,7 +6657,7 @@ impl App {
         let returned = crate::crafting::take_menu_stacks(
             &mut self.craft_grid, &mut self.cpu_grid, &mut self.cursor_stack,
         );
-        for stack in returned.into_iter().chain(enchanting_stacks.into_iter().flatten()) {
+        for stack in returned.into_iter().chain(enchanting_stacks.into_iter().flatten()).chain(trade_stacks.into_iter().flatten()) {
             if let Some(leftover) = self.survival.inventory.add(stack, &self.items) {
                 self.drop_stack(leftover, 0.0);
             }
@@ -6826,6 +6851,8 @@ impl App {
             self.hopper_qa_drop(pos,all)
         } else if let Some(pos) = self.shulker_box_open {
             self.shulker_box_drop(pos, all)
+        } else if let Some(id)=self.trade_open {
+            self.trade_drop(id,all)
         } else if let Some(pos) = self.brewing_open {
             self.brewing_drop(pos, all)
         } else if let Some(pos) = self.furnace_open {
@@ -6905,19 +6932,31 @@ impl App {
         (layout,pack)
     }
 
+    fn brewing_observer_mask(&self,pos:IVec3)->u8{
+        self.brewing.get(&pos).map_or(0,|b|b.bottles.iter().enumerate()
+            .fold(0,|mask,(i,slot)|mask|(u8::from(slot.is_some())<<i)))
+    }
+    fn notify_brewing_observer_mask(&mut self,pos:IVec3,before:u8){
+        let after=self.brewing_observer_mask(pos);
+        self.world.note_observer_brewing(pos,before,after);
+    }
+
     fn brewing_drop(&mut self, pos: IVec3, all: bool) -> Option<ItemStack> {
         if self.world.get_block(pos) != crate::block::BREWING_STAND {
             self.close_ui();
             return None;
         }
         let (layout, _) = self.brewing_layout_for();
+        let before=self.brewing_observer_mask(pos);
         let slot = match brewing_hit_test(&layout, self.mouse_ndc)? {
             BrewingHit::Inventory(i) => &mut self.survival.inventory.slots[i],
             BrewingHit::Ingredient => &mut self.brewing.get_mut(&pos)?.ingredient,
             BrewingHit::Fuel => &mut self.brewing.get_mut(&pos)?.fuel,
             BrewingHit::Bottle(i) => &mut self.brewing.get_mut(&pos)?.bottles[i],
         };
-        take_for_drop(slot, all)
+        let stack=take_for_drop(slot, all);
+        self.notify_brewing_observer_mask(pos,before);
+        stack
     }
 
     fn brewing_click(&mut self, pos: IVec3, right_button: bool) {
@@ -6929,6 +6968,7 @@ impl App {
         let Some(hit) = brewing_hit_test(layout, self.mouse_ndc) else {
             return;
         };
+        let before=self.brewing_observer_mask(pos);
         let shift = ui_shift_pressed(self.mod_keys());
         match hit {
             BrewingHit::Inventory(slot) => {
@@ -7040,6 +7080,7 @@ impl App {
                 self.brewing.insert(pos, state);
             }
         }
+        self.notify_brewing_observer_mask(pos,before);
     }
 
     /// Clique na tela da fornalha, com regra de entrada/combustível/saída.
@@ -8459,9 +8500,17 @@ impl App {
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
+        self.sync_villager_restock_day();
         self.prune_item_frame_support();self.prune_sign_support(None);
+        self.world.flush_observer_brewing();
+        for dim in &mut self.inactive{dim.world.flush_observer_brewing();}
         if !self.world.valid_sign_records()||self.inactive.iter().any(|d|!d.world.valid_sign_records()){
             self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
+        if !self.world.observers.valid(|p|self.world.get_block(p))||
+            self.inactive.iter().any(|d|!d.world.observers.valid(|p|d.world.get_block(p))){
+            self.show_error("NÃO DEU PARA SALVAR","Prazo de observador inválido; o arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
         self.observe_recipe_discovery();
@@ -9009,6 +9058,13 @@ impl App {
                 }
                 self.phantom_qa=phantom_encounter;
                 self.phantom_clock_trial=phantom_clock_trial;
+                let restock=self.world.restock_clock.or_else(||self.inactive.iter().find(|d|d.dimension==Dimension::Overworld)
+                    .and_then(|d|d.world.restock_clock));
+                if let Some(clock)=restock{
+                    self.day.day_index=clock.day;
+                    self.day.time_of_day=clock.phase;
+                    self.eco_hora_anterior=clock.phase;
+                }
                 if self.shulker_session.is_some() {
                     let changed=self.tick_scoped_redstone(0.0);
                     self.refresh_piston_edits();
@@ -9470,12 +9526,7 @@ impl App {
         }
         // Comércio aberto com aldeão que morreu/sumiu/foi longe: fecha.
         if let Some(villager_id) = self.trade_open {
-            let valid = self
-                .mobs
-                .iter()
-                .find(|m| m.id == villager_id)
-                .map(|m| (m.pos - self.player.pos).length() < 8.0)
-                .unwrap_or(false);
+            let valid=self.trade_mob_index(villager_id).is_some();
             if !valid {
                 self.close_ui();
             }
@@ -9521,6 +9572,9 @@ impl App {
         let plate_ticks = (self.stone_plate_acc / crate::pressure_plate::SAMPLE_SECS) as u64;
         self.stone_plate_acc -= plate_ticks as f32 * crate::pressure_plate::SAMPLE_SECS;
         let mut plate_contacts = HashSet::new();
+        // DayCycle (o mesmo sol usado pelo renderer) é a autoridade.
+        // Atualizar antes da IA também cobre amanhecer após dormir.
+        self.sync_villager_restock_day();
         let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
         let mut outcome = update_mobs_weather_with_plate_probe(
             &mut self.mobs,
@@ -10223,6 +10277,7 @@ impl App {
         }
         if self.world.dimension == Dimension::Overworld {
             self.day.advance(dt.min(0.1));
+            self.sync_villager_restock_day();
             self.eco_tick(dt);
         }
 
@@ -13162,10 +13217,11 @@ impl ApplicationHandler for App {
                                                 uses: data.uses[i],
                                                 max_uses: offer.max_uses,
                                                 locked: data.level < offer.level,
-                                                affordable: self
-                                                    .survival
-                                                    .inventory
-                                                    .count_plain_item(offer.cost_item)
+                                                affordable: self.survival.inventory.count_plain_item(offer.cost_item)
+                                                    + self.trade_session.inputs.iter().flatten()
+                                                        .filter(|s| s.item==offer.cost_item && s.name.is_none()
+                                                             &&s.durability.is_none()&&s.enchants.is_empty()&&s.shulker_box.is_none())
+                                                        .map(|s|u32::from(s.count)).sum::<u32>()
                                                     >= cost as u32,
                                             }
                                         })
@@ -13192,7 +13248,12 @@ impl ApplicationHandler for App {
                             },
                             None => ("ALDEAO".to_string(), String::new(), Vec::new()),
                         };
-                        build_trade_ui(
+                        let trade=TradeSlotsView{
+                            selected:self.trade_session.selected,
+                            input:self.trade_session.inputs.map(|s|self.slot_view(s)),
+                            output:self.slot_view(data.and_then(|d|self.trade_session.output(&d,&self.items))),
+                        };
+                        build_merchant_ui_with_pack(
                             aspect,
                             &layout,
                             &title,
@@ -13201,6 +13262,7 @@ impl ApplicationHandler for App {
                             &inventory_views,
                             self.cursor_stack.map(|s| self.slot_view(Some(s))),
                             self.mouse_ndc,
+                            crate::texpack::global(),trade,
                         )
                     } else if self.ui_open && self.enchant_open.is_some() {
                         let pos = self.enchant_open.expect("conferido acima");
@@ -15671,6 +15733,59 @@ mod tests_pocao_ciclo {
         assert!(state.bottles.iter().all(|b| b.is_some_and(|s|s.item==awkward)));
         assert_eq!(state.fuel_charges,BREWS_PER_BLAZE_POWDER-1);
         assert!(state.ingredient.is_none());
+    }
+
+    #[test]
+    fn observer_brewing_occupancy_ui_and_save_only_real_changes(){
+        use crate::observer as o;
+        let mut app=player_world();
+        app.world.set_block_quiet(STAND,BREWING_STAND);
+        let sensor=STAND+o::offset(3);
+        app.world.set_block_quiet(sensor,o::block(2,false));
+        app.player.pitch=-0.15;
+        stock(&mut app,0,ITEM_WATER_BOTTLE,1);stock(&mut app,1,ITEM_GLASS_BOTTLE,1);
+        stock(&mut app,2,ITEM_BLAZE_POWDER,1);stock(&mut app,3,ITEM_NETHER_WART,1);
+        let layout=open_stand(&mut app);
+        let on=|a:&App|o::state(a.world.get_block(sensor)).unwrap().powered;
+        let step=|a:&mut App,n|{for _ in 0..n{a.tick_scoped_redstone(0.05);}};
+        click(&mut app,layout.inventory[0]);click(&mut app,layout.bottles[0]);
+        // A alteração do bloco virtual acontece no tick, não no GUI.
+        assert!(!on(&app));step(&mut app,1);assert!(!on(&app));
+        step(&mut app,1);assert!(!on(&app));step(&mut app,1);assert!(on(&app));
+        step(&mut app,2);assert!(!on(&app));
+        // Troca de vidro por água no mesmo encaixe, combustível e
+        // ingrediente não mudam as propriedades HAS_BOTTLE.
+        click(&mut app,layout.inventory[1]);click(&mut app,layout.bottles[0]);
+        click(&mut app,layout.inventory[1]);
+        click(&mut app,layout.inventory[2]);click(&mut app,layout.fuel);
+        click(&mut app,layout.inventory[3]);click(&mut app,layout.ingredient);
+        assert!(app.cursor_stack.is_none());step(&mut app,5);assert!(!on(&app));
+        // Q na célula real esvazia o encaixe e solta um item.
+        let (l,b,r,t)=layout.bottles[0];app.mouse_ndc=((l+r)*0.5,(b+t)*0.5);
+        app.drop_key();assert_eq!(app.drops.len(),1);assert!(app.brewing[&STAND].bottles[0].is_none());
+        step(&mut app,3);assert!(on(&app));step(&mut app,2);assert!(!on(&app));
+        // Ida/volta antes do próximo tick não altera estado do bloco.
+        click(&mut app,layout.inventory[1]);click(&mut app,layout.bottles[1]);
+        click(&mut app,layout.bottles[1]);click(&mut app,layout.inventory[1]);
+        step(&mut app,5);assert!(!on(&app));
+        // Salvar logo após recolocar frasco conserva a alteração pendente,
+        // embora o ciclo da Redstone ainda não tenha sido chamado.
+        click(&mut app,layout.inventory[1]);click(&mut app,layout.bottles[0]);
+        let dir=std::env::temp_dir().join(format!("techcraft-observer-brew-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);
+        impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());
+        let path=dir.join(crate::shell::WORLD_SAVE_FILE);
+        app.current_world=Some(WorldEntry{name:"QA observador poções".into(),slug:"qa-observador-pocoes".into(),
+            dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        assert!(app.save_game());
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!(app.brewing[&STAND].bottles[0].unwrap().item,ITEM_WATER_BOTTLE);
+        step(&mut app,1);assert!(!on(&app));step(&mut app,1);assert!(on(&app));
+        step(&mut app,2);assert!(!on(&app));step(&mut app,5);assert!(!on(&app));
+        assert_eq!(app.drops.len(),1);
+        println!("OBSERVER_BREW_APP_OK insert=2 drop=1 swap=0 fuel=0 ingredient=0 coalesced=0 reopened=1");
     }
 
     #[test]
@@ -19788,11 +19903,98 @@ mod sheep_color_app_tests {
         }
         assert!(grazed);assert!(!app.mobs[index].is_sheared());
         assert_eq!(app.mobs[index].wool_color(),C::Blue);
-        assert!(app.save_game());app.load_save_from(&path).unwrap();
+        let observer=IVec3::new(2,151,2);
+        let output=observer+crate::observer::offset(0);
+        app.world.set_block_quiet(output,crate::block::REDSTONE_LAMP_OFF);
+        app.world.set_block_quiet(observer,crate::observer::block(1,false));
+        app.world.set_block_quiet(observer+crate::observer::offset(1),STONE);
+        app.tick_scoped_redstone(0.05);
+        assert_eq!(app.world.get_block(observer),crate::observer::block(1,false));
+        assert!(app.save_game());
+        assert_eq!(save::load_game(&path).unwrap().versao,59);
+        app.load_save_from(&path).unwrap();
+        assert_eq!(app.world.get_block(observer),crate::observer::block(1,false));
+        app.tick_scoped_redstone(0.05);
+        assert_eq!(app.world.get_block(observer),crate::observer::block(1,true));
+        assert_eq!(app.world.get_block(output),crate::block::REDSTONE_LAMP_ON);
+        app.tick_scoped_redstone(0.1);
+        assert_eq!(app.world.get_block(observer),crate::observer::block(1,false));
+        assert_eq!(app.world.get_block(output),crate::block::REDSTONE_LAMP_OFF);
         assert_eq!(app.world.bees,colony);assert_eq!(app.world.sign_texts(),&signs);
         assert!(app.mobs.iter().any(|m|m.id==1001&&m.kind==MobKind::Squid));
         let index=app.mobs.iter().position(|m|m.id==37).unwrap();
         assert!(!app.mobs[index].is_sheared());assert_eq!(app.mobs[index].wool_color(),C::Blue);
+
+        // Com o mesmo save misto aberto: troca real pelos slots e reposição
+        // diária sobrevivem à reabertura junto com a colônia e a ovelha.
+        use crate::village_restock::{DayStamp,DailyRestock,tick_daily};
+        use crate::village::{VillagerData,Profession};
+        let work=IVec3::new(12,150,12);let vpos=Vec3::new(12.5,150.,14.5);
+        for x in 11..=13{for z in 11..=15{for y in 149..=153{
+            app.world.set_block_quiet(IVec3::new(x,y,z),if y==149{crate::block::STONE}else{crate::block::AIR});
+        }}}
+        app.world.set_block_quiet(work,crate::block::COMPOSTER);
+        app.day.day_index=7;app.day.time_of_day=0.31;app.sync_villager_restock_day();
+        app.world.restock_clock=DayStamp::new(7,0.31);
+        let mut villager=Mob::new(MobKind::Villager,vpos,7001);
+        let mut data=VillagerData::new(Some(Profession::Farmer),work,work,work,work);
+        data.daily_restock=Some(DailyRestock{day:7,count:1});
+        villager.villager=Some(data);app.mobs.push(villager);
+        app.survival.inventory.slots[20]=Some(ItemStack::new(&app.items,crate::item::ITEM_WHEAT,20));
+        let before=app.survival.inventory.count_item(crate::item::ITEM_EMERALD);
+        app.open_trade(7001);assert_eq!(app.trade_open,Some(7001));
+        let layout=trade_layout(app.aspect());
+        let point=|r:crate::hud::Rect|((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+        app.mouse_ndc=point(layout.rows[0]);app.ui_click(false);
+        assert_eq!(app.trade_session.inputs[0].unwrap().count,20);
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.mouse_ndc=point(layout.output);app.ui_click(false);
+        app.keys.clear();
+        assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_EMERALD),before+1);
+        assert!(app.close_ui_key(KeyCode::Escape));
+        let i=app.mobs.iter().position(|m|m.id==7001).unwrap();
+        let mut d=app.mobs[i].villager.unwrap();assert_eq!(d.uses[0],1);
+        assert!(tick_daily(&app.world,&mut d,vpos,161.,true,app.world.restock_clock.unwrap()));
+        assert_eq!(d.daily_restock,Some(DailyRestock{day:7,count:2}));
+        app.mobs[i].villager=Some(d);
+        // Agenda o pulso junto com o estoque no limite. Não avança
+        // redstone ao salvar: ambos precisam retomar do mesmo instante.
+        app.world.set_block_quiet(observer+crate::observer::offset(1),crate::block::AIR);
+        app.tick_scoped_redstone(0.05);
+        assert_eq!(app.world.get_block(observer),crate::observer::block(1,false));
+        assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,62);
+        app.load_save_from(&path).unwrap();app.eco=None;
+        assert_eq!(app.world.get_block(observer),crate::observer::block(1,false));
+        app.tick_scoped_redstone(0.05);
+        assert_eq!(app.world.get_block(observer),crate::observer::block(1,true));
+        assert_eq!(app.world.get_block(output),crate::block::REDSTONE_LAMP_ON);
+        app.tick_scoped_redstone(0.1);
+        assert_eq!(app.world.get_block(observer),crate::observer::block(1,false));
+        assert_eq!(app.world.get_block(output),crate::block::REDSTONE_LAMP_OFF);
+        assert_eq!(app.world.bees,colony);assert_eq!(app.world.sign_texts(),&signs);
+        let i=app.mobs.iter().position(|m|m.id==7001).unwrap();
+        let d=app.mobs[i].villager.unwrap();assert_eq!(d.daily_restock,Some(DailyRestock{day:7,count:2}));
+        app.survival.inventory.slots[20]=Some(ItemStack::new(&app.items,crate::item::ITEM_WHEAT,20));
+        app.open_trade(7001);app.mouse_ndc=point(layout.rows[0]);app.ui_click(false);
+        app.mouse_ndc=point(layout.output);app.ui_click(false);
+        assert!(app.close_ui_key(KeyCode::Escape));
+        let mut d=app.mobs[i].villager.unwrap();assert_eq!(d.uses[0],1);
+        assert!(!tick_daily(&app.world,&mut d,vpos,1000.,true,app.world.restock_clock.unwrap()));
+        app.day.time_of_day=0.75;
+        assert_eq!(crate::building::try_sleep(&mut app.day,false),SleepResult::Slept);
+        app.sync_villager_restock_day();
+        assert!(tick_daily(&app.world,&mut d,vpos,1.,true,app.world.restock_clock.unwrap()));
+        app.mobs[i].villager=Some(d);
+        assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,62);
+        app.load_save_from(&path).unwrap();app.eco=None;
+        assert_eq!(app.world.get_block(observer),crate::observer::block(1,false));
+        assert_eq!(app.world.get_block(output),crate::block::REDSTONE_LAMP_OFF);
+        assert_eq!(app.world.bees,colony);assert_eq!(app.world.sign_texts(),&signs);
+        assert_eq!(app.mobs.iter().find(|m|m.id==7001).unwrap().villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:1}));
+        let index=app.mobs.iter().position(|m|m.id==37).unwrap();
+        assert_eq!(app.mobs[index].wool_color(),C::Blue);
+        println!("GENERAL_MERCHANT_MIXED_APP_OK trades=2 days=2 reopens=2 cap=2 sheep=1 bees=1 signs=1");
+        println!("GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1");
         app.survival.inventory.selected=3;
         app.attack_cooldown=0.; app.mobs[index].health=1.;
         assert!(app.attack_tick());
@@ -19802,5 +20004,279 @@ mod sheep_color_app_tests {
         std::fs::remove_dir_all(dir).unwrap();
         println!("SHEEP_COLOR_APP_OK dyes=2 same=1 creative=1 shear=1 regrow=1 reopened=2 loot=1 fur_vertices=216");
         println!("GENERAL_SHEEP_MIXED_APP_OK sheep=1 bees=1 ages=1 signs=1 squid=1 reopens=2");
+        println!("GENERAL_OBSERVER_MIXED_APP_OK observer=1 sheep=1 bees=1 ages=1 signs=1 squid=1 pending_reopened=1");
+    }
+}
+
+#[cfg(test)]
+mod observer_app_tests {
+    use super::*;
+    use crate::{observer as o,item::{ITEM_OBSERVER,ITEM_STONE}};
+    #[test]
+    fn observer_app_clicks_save_pending_power_and_pick(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(83);
+        let support=IVec3::new(8,150,8);let placed=support+o::offset(1);
+        app.world.set_block_quiet(support,crate::block::REDSTONE_LAMP_OFF);
+        for x in 7..=9{for z in 10..=12{app.world.set_block_quiet(IVec3::new(x,148,z),STONE);}}
+        app.player=Player::new(Vec3::new(8.5,149.,11.8));
+        let aim=|app:&mut App,target:IVec3|{
+            let d=Vec3::new(target.x as f32+0.5,target.y as f32+0.5,target.z as f32+0.5)-app.player.eye();
+            app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        };
+        aim(&mut app,support);
+        app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+        app.grabbed=true;app.ui_open=false;app.survival.inventory.selected=0;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_OBSERVER,2));
+        app.use_right(true);
+        assert_eq!(app.world.get_block(placed),o::block(1,false));
+        assert_eq!(app.survival.inventory.held().unwrap().count,1);
+        // Mira no observador e coloca na face sensora, pelo caminho de
+        // interação normal. Nenhum disparo injetado diretamente.
+        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,ITEM_STONE,2));
+        app.survival.inventory.selected=1;
+        aim(&mut app,placed);app.use_right(true);
+        let front=placed+o::offset(1);
+        assert_eq!(app.world.get_block(front),STONE);
+        app.tick_scoped_redstone(0.05);
+        assert_eq!(app.world.get_block(placed),o::block(1,false));
+        let dir=std::env::temp_dir().join(format!("techcraft-observer-app-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);
+        impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());
+        let path=dir.join("mundo.dvxl");let entry=crate::shell::WorldEntry{name:"QA observador".into(),slug:"qa-observador".into(),
+            dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        app.current_world=Some(entry.clone());assert!(app.save_game());
+        let mut app=App::build(AudioEngine::silent_for_test);app.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!(app.world.get_block(placed),o::block(1,false));
+        app.tick_scoped_redstone(0.05);
+        assert_eq!(app.world.get_block(placed),o::block(1,true));
+        assert_eq!(app.world.get_block(support),crate::block::REDSTONE_LAMP_ON);
+        app.tick_scoped_redstone(0.05);
+        app.current_world=Some(entry);assert!(app.save_game());
+        let mut app=App::build(AudioEngine::silent_for_test);app.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!(app.world.get_block(placed),o::block(1,true));
+        app.tick_scoped_redstone(0.05);
+        assert_eq!(app.world.get_block(placed),o::block(1,false));
+        assert_eq!(app.world.get_block(support),crate::block::REDSTONE_LAMP_OFF);
+        assert_eq!(app.survival.inventory.slots[0].unwrap().count,1);
+        // A variante ligada e a desligada são o mesmo item, inclusive
+        // pelo pick e por loot de picareta. Não multiplicar no save.
+        assert_eq!(app.items.pick_item_for_block(o::block(1,true)),Some(ITEM_OBSERVER));
+        assert_eq!(app.items.pick_item_for_block(o::block(1,false)),Some(ITEM_OBSERVER));
+        assert_eq!(app.world.registry.get(o::block(1,false)).drop.unwrap().0,ITEM_OBSERVER);
+        println!("OBSERVER_APP_OK place=1 edits=1 reopen=2 pulse=1 item=1");
+    }
+}
+
+#[cfg(test)]
+mod merchant_app_tests {
+    use super::*;
+    use crate::{item::{ITEM_WHEAT,ITEM_EMERALD,ITEM_STONE,ITEM_BOOK},
+        village::{Profession,VillagerData}};
+
+    fn point(r:crate::hud::Rect)->(f32,f32){((r.0+r.2)*0.5,(r.1+r.3)*0.5)}
+    fn click(app:&mut App,r:crate::hud::Rect,right:bool){
+        app.mouse_ndc=point(r);app.ui_click(right);
+    }
+    fn app()->App{
+        let mut a=App::build(AudioEngine::silent_for_test);
+        a.world=World::new(61);a.base_seed=61;
+        a.screen=ShellScreen::Playing;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.player=Player::new(Vec3::new(8.5,160.0,11.5));
+        a.player.yaw=0.0;a.player.pitch=0.0;
+        let p=IVec3::new(8,160,8);
+        a.world.set_block_quiet(p+IVec3::new(0,-1,0),crate::block::STONE);
+        let mut m=Mob::new(MobKind::Villager,Vec3::new(8.5,160.,8.5),61);
+        m.villager=Some(VillagerData::new(Some(Profession::Farmer),p,p,p,p));
+        a.mobs.push(m);a
+    }
+    #[test]
+    fn merchant_app_slots_result_shift_q_close_save_and_reopen(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-merchant-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();
+        let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=app();
+        a.current_world=Some(WorldEntry{name:"QA comércio".into(),slug:"qa-comercio-slots".into(),dir:root.0.clone(),save_path:path.clone(),seed:Some(61),mode:None,size_bytes:0,modified_unix:None});
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_WHEAT,64));
+        a.survival.inventory.slots[3]=Some(ItemStack::new(&a.items,ITEM_BOOK,1));
+        a.use_right(true);
+        assert_eq!(a.trade_open,Some(a.mobs[0].id),"abrir pelo raio real");
+        let l=trade_layout(a.aspect());
+        click(&mut a,l.rows[0],false);
+        assert_eq!(a.survival.inventory.count_item(ITEM_WHEAT),0);
+        assert_eq!(a.trade_session.inputs[0].unwrap().count,64);
+        assert_eq!(a.mobs[0].villager.unwrap().uses[0],0);
+        click(&mut a,l.inventory[3],false);
+        let before=(a.trade_session.clone(),a.mobs[0].villager,a.cursor_stack);
+        click(&mut a,l.output,false);
+        assert_eq!((a.trade_session.clone(),a.mobs[0].villager,a.cursor_stack),before);
+        click(&mut a,l.inventory[3],false);
+        click(&mut a,l.input[0],true);
+        assert_eq!(a.cursor_stack.unwrap().count,32);
+        click(&mut a,l.input[0],false);
+        assert_eq!(a.trade_session.inputs[0].unwrap().count,64);
+        assert!(a.cursor_stack.is_none());
+
+        // Q sobre entrada debita uma unidade; Q em oferta não troca.
+        a.mouse_ndc=point(l.rows[0]);a.drop_key();assert!(a.drops.is_empty());
+        a.mouse_ndc=point(l.input[0]);a.drop_key();
+        assert_eq!(a.trade_session.inputs[0].unwrap().count,63);
+        assert_eq!(a.drops[0].stack,ItemStack::new(&a.items,ITEM_WHEAT,1));
+        let filler=ItemStack::new(&a.items,ITEM_STONE,64);
+        a.survival.inventory.slots.fill(Some(filler));
+        a.keys.insert(KeyCode::ShiftLeft);
+        let before=(a.trade_session.clone(),a.mobs[0].villager,a.survival.inventory.clone());
+        click(&mut a,l.output,false);
+        assert_eq!((a.trade_session.clone(),a.mobs[0].villager,a.survival.inventory.clone()),before);
+        a.survival.inventory.slots[35]=None;
+        click(&mut a,l.output,false);
+        assert_eq!(a.survival.inventory.slots[35].unwrap().count,3);
+        assert_eq!(a.survival.inventory.slots[35].unwrap().item,ITEM_EMERALD);
+        assert_eq!(a.mobs[0].villager.unwrap().uses[0],3);
+        assert_eq!(a.mobs[0].villager.unwrap().xp,6);
+        assert_eq!(a.trade_session.inputs[0].unwrap().count,3);
+        assert_eq!(a.orbs.iter().map(|o|o.amount).sum::<u32>(),6);
+        a.keys.clear();
+        assert!(a.close_ui_key(KeyCode::Escape));
+        assert_eq!(a.drops.len(),2);
+        assert_eq!(a.drops[1].stack,ItemStack::new(&a.items,ITEM_WHEAT,3));
+        assert!(a.trade_session.inputs.iter().all(Option::is_none));
+        assert!(!a.close_ui_key(KeyCode::Escape));
+
+        // Salvar com o comércio aberto devolve a entrada real, não
+        // materializa a saída. O resultado já pago não duplica.
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_WHEAT,21));
+        a.use_right(true);
+        assert!(a.trade_open.is_some());
+        click(&mut a,l.rows[0],false);
+        assert_eq!(a.trade_session.inputs[0].unwrap().count,21);
+        a.mouse_ndc=point(l.output);
+        a.drop_key();
+        assert_eq!(a.drops[2].stack,ItemStack::new(&a.items,ITEM_EMERALD,1));
+        assert_eq!(a.mobs[0].villager.unwrap().uses[0],4);
+        // Novo custo (21) preenchido, mas não retirado:
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_WHEAT,21));
+        click(&mut a,l.rows[0],false);
+        assert!(a.trade_session.output(&a.mobs[0].villager.unwrap(),&a.items).is_some());
+        assert!(a.save_game());
+        a.load_save_from(&path).unwrap();
+        assert!(a.trade_open.is_none());
+        assert!(a.trade_session.inputs.iter().all(Option::is_none));
+        let v=a.mobs.iter().find_map(|m|m.villager).unwrap();
+        assert_eq!((v.uses[0],v.xp),(4,8));
+        assert_eq!(a.survival.inventory.count_item(ITEM_WHEAT),21);
+        assert_eq!(a.survival.inventory.count_item(ITEM_EMERALD),3);
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_EMERALD).map(|d|d.stack.count as u32).sum::<u32>(),1);
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_WHEAT).map(|d|d.stack.count as u32).sum::<u32>(),4);
+        println!("MERCHANT_APP_OK radio=1 selected_no_trade=1 full_preserved=1 shift_paid=3 q_input=1 q_result=1 close_drop=1 saved_pending=1 reopens=1 uses=4 xp=8");
+    }
+
+    #[test]
+    fn merchant_manual_slots_and_cursor_preserve_inputs_when_switch_blocked(){
+        let mut a=app();
+        a.use_right(true);
+        assert!(a.trade_open.is_some());
+        let l=trade_layout(a.aspect());
+        let wheat=ItemStack::new(&a.items,ITEM_WHEAT,21);
+        let book=ItemStack::new(&a.items,ITEM_BOOK,1);
+        a.survival.inventory.slots[0]=Some(wheat);
+        a.survival.inventory.slots[1]=Some(book);
+        click(&mut a,l.inventory[0],false);click(&mut a,l.input[1],false);
+        click(&mut a,l.inventory[1],false);click(&mut a,l.input[0],false);
+        // Duas pilhas não são uma oferta de um custo.
+        assert!(a.trade_session.output(&a.mobs[0].villager.unwrap(),&a.items).is_none());
+        click(&mut a,l.input[0],false);click(&mut a,l.inventory[1],false);
+        assert_eq!(a.trade_session.output(&a.mobs[0].villager.unwrap(),&a.items).unwrap().item,ITEM_EMERALD);
+        // Pagamento manual invertido e resultado no cursor.
+        click(&mut a,l.output,true);
+        assert_eq!(a.cursor_stack.unwrap().item,ITEM_EMERALD);
+        assert_eq!(a.trade_session.inputs[1].unwrap().count,1);
+        assert_eq!(a.mobs[0].villager.unwrap().uses[0],1);
+        // Q não atua enquanto cursor ocupado.
+        a.mouse_ndc=point(l.input[1]);a.drop_key();assert_eq!(a.trade_session.inputs[1].unwrap().count,1);
+        click(&mut a,l.inventory[2],false);
+        a.survival.inventory.slots.fill(Some(ItemStack::new(&a.items,ITEM_STONE,64)));
+        let before=(a.trade_session.clone(),a.survival.inventory.clone());
+        click(&mut a,l.rows[1],false);
+        assert_eq!((a.trade_session.clone(),a.survival.inventory.clone()),before);
+        // E fecha e devolve o excedente exato, sem tocar a saída.
+        assert!(a.close_ui_key(KeyCode::KeyE));
+        assert_eq!(a.drops.len(),1);
+        assert_eq!(a.drops[0].stack,ItemStack{count:1,..wheat});
+        println!("MERCHANT_MANUAL_OK reversed=1 second_blocks=1 cursor_paid=1 cursor_q_blocked=1 switch_full=1 close=1");
+    }
+
+    #[test]
+    fn merchant_geometry_slots_distinct_and_on_screen(){
+        for aspect in [16./9.,4./3.,650./900.,320./240.]{
+            let l=trade_layout(aspect);
+            let mut rects=Vec::new();
+            rects.extend(l.rows);rects.extend(l.input);rects.push(l.output);rects.extend(l.inventory);
+            assert!(rects.iter().all(|r|r.0>=-1.&&r.1>=-1.&&r.2<=1.&&r.3<=1.));
+            for (i,a) in rects.iter().enumerate(){for b in &rects[i+1..]{
+                assert!(a.2<=b.0||b.2<=a.0||a.3<=b.1||b.3<=a.1,"slots overlap {a:?} {b:?}");
+            }}
+            for i in 0..2{assert_eq!(trade_hit_test(&l,point(l.input[i])),Some(TradeHit::Input(i)));}
+            assert_eq!(trade_hit_test(&l,point(l.output)),Some(TradeHit::Output));
+        }
+        println!("MERCHANT_LAYOUT_OK aspects=4 real_slots=39 overlap=0");
+    }
+}
+
+#[cfg(test)]
+mod villager_restock_app_tests{
+    use super::*;
+    use crate::{village::{Profession,VillagerData},village_restock::{DayStamp,DailyRestock}};
+    #[test]
+    fn aldeao_restock_app_reabre_fase_e_limite_em_mundo_real(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-restock-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();
+        let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=App::build(AudioEngine::silent_for_test);
+        a.world=World::new(62101);a.base_seed=62101;a.screen=ShellScreen::Playing;
+        a.current_world=Some(WorldEntry{name:"QA reposição".into(),slug:"qa-reposicao-dia".into(),
+            dir:root.0.clone(),save_path:path.clone(),seed:Some(62101),mode:None,size_bytes:0,modified_unix:None});
+        a.day.day_index=4;a.day.time_of_day=0.31;
+        a.world.restock_clock=DayStamp::new(4,0.31);
+        let work=IVec3::new(8,160,8);let pos=Vec3::new(8.5,160.,10.5);
+        for x in 6..=10{for z in 7..=12{for y in 159..=163{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else{crate::block::AIR});
+        }}}
+        a.world.set_block_quiet(work,crate::block::COMPOSTER);
+        a.player=Player::new(Vec3::new(10.5,160.,11.5));a.spawn=a.player.pos;
+        let mut mob=Mob::new(MobKind::Villager,pos,41);
+        let mut d=VillagerData::new(Some(Profession::Farmer),work,work,work,work);
+        d.daily_restock=Some(DailyRestock{day:4,count:2});
+        d.uses[0]=1;d.xp=6;d.restock_timer=17.625;
+        mob.villager=Some(d);a.mobs.push(mob);
+        let dt=d.restock_timer;
+        assert!(a.save_game());
+        a.day.day_index=100;a.day.time_of_day=0.85;
+        a.load_save_from(&path).unwrap();
+        assert_eq!(a.day.day_index,4);assert_eq!(a.day.time_of_day.to_bits(),0.31f32.to_bits());
+        let mut d=a.mobs[0].villager.unwrap();assert_eq!(d.daily_restock,Some(DailyRestock{day:4,count:2}));
+        assert_eq!(d.restock_timer.to_bits(),dt.to_bits());
+        assert!(!crate::village_restock::tick_daily(&a.world,&mut d,pos,400.,true,a.world.restock_clock.unwrap()));
+        a.day.time_of_day=0.75;
+        assert_eq!(crate::building::try_sleep(&mut a.day,false),SleepResult::Slept);
+        a.sync_villager_restock_day();
+        assert!(crate::village_restock::tick_daily(&a.world,&mut d,pos,1.,true,a.world.restock_clock.unwrap()));
+        a.mobs[0].villager=Some(d);
+        assert_eq!(d.daily_restock,Some(DailyRestock{day:5,count:1}));
+        assert!(a.save_game());
+        a.load_save_from(&path).unwrap();
+        assert_eq!(a.day.day_index,5);
+        assert_eq!(a.mobs[0].villager.unwrap().daily_restock,Some(DailyRestock{day:5,count:1}));
+        println!("RESTOCK_APP_OK save=2 reopen=2 cap=2 timer=1 sleep=1 next_day=1");
     }
 }

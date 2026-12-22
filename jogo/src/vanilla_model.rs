@@ -228,6 +228,13 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(TALL_GRASS, "short_grass", vec![]);
     push(FLOWER, "poppy", vec![]);
     push(crate::block::DANDELION,"dandelion",vec![]);
+    for face in 0..6 {
+        let name=match face{4=>"up",5=>"down",_=>facing_name(face)};
+        for powered in [false,true]{
+            push(crate::observer::block(face,powered),"observer",vec![
+                ("facing",name),("powered",if powered{"true"}else{"false"})]);
+        }
+    }
     for c in crate::dye_palette::DyeColor::ALL {
         push(c.block(),c.art().block_id,vec![]);
     }
