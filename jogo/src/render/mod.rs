@@ -2348,6 +2348,7 @@ struct App {
     recipe_discovery: crate::vanilla_data::recipe_discovery::DiscoverySession,
     advancement_scope:Option<std::path::PathBuf>,
     advancement_session:Option<crate::advancement_qa::Session>,
+    advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
     #[cfg(test)]
     advancement_fixture:Option<crate::advancement::Catalog>,
     recipe_notice: Option<Instant>,
@@ -2636,6 +2637,7 @@ impl App {
             recipe_discovery: Default::default(),
             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
             advancement_session:None,
+            advancement_toasts:Default::default(),
             #[cfg(test)]
             advancement_fixture:None,
             recipe_notice: None,
@@ -7261,9 +7263,12 @@ impl App {
         let live=self.advancement_fixture.as_ref().or(live);
         let Some(catalog)=live else{return;};
         for a in session.progress.observe_xp(catalog,event,&mut self.survival.experience){
-            // Não é a notificação visual vanilla ainda; log identifica
-            // evento real enquanto a futura tela/toast é implementada.
             crate::diag::info(&format!("QA avanço completo: {}",a.id));
+            if let (Some(data),Some(pack))=(crate::vanilla_data::global(),crate::texpack::global()){
+                if let Some(toast)=crate::hud::recipe_book::AdvancementToast::from_local(a,data,&self.items,pack){
+                    self.advancement_toasts.push(toast,Instant::now());
+                }
+            }
         }
     }
     fn observe_recipe_discovery(&mut self) {
@@ -8866,6 +8871,7 @@ impl App {
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
+                self.advancement_toasts.clear();
                 self.shulker_box_open=None;
                 self.hopper_qa_open=None;
                 self.world = loaded.world;
@@ -13759,6 +13765,10 @@ impl ApplicationHandler for App {
                             crate::hud::recipe_book::push_recipe_notice(&mut hud,aspect,elapsed,
                                 crate::texpack::global());
                         }
+                    }
+                    if self.screen==ShellScreen::Playing&&!self.advancement_toasts.is_empty(){
+                        let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
+                        self.advancement_toasts.draw(&mut hud,w,h,Instant::now(),crate::texpack::global());
                     }
                     let t_scene_middle = Instant::now();
                     let hud_ms = t_scene_middle.duration_since(t_hud).as_secs_f32() * 1000.0;

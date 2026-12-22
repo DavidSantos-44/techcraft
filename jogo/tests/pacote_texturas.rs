@@ -2369,6 +2369,8 @@ fn advancement_local_loader_separa_receitas_e_avancos(){
         ("data/minecraft/advancement/recipes/qa.json",0,recipe.to_vec()),
         ("data/other/advancement/story/alien.json",0,json.to_vec()),
         ("assets/minecraft/lang/pt_br.json",0,lang.to_vec()),
+        ("assets/minecraft/textures/gui/sprites/toast/advancement.png",0,solid_png(160,32,[19,33,47,255])),
+        ("assets/minecraft/textures/block/stone.png",0,solid_png(16,16,[45,50,55,255])),
     ])).unwrap();
     let folder=root.join("folder");
     for (path,bytes) in [("data/minecraft/advancement/story/qa.json",json.as_slice()),("data/minecraft/advancement/recipes/qa.json",recipe.as_slice()),("assets/minecraft/lang/pt_br.json",lang)]{
@@ -2385,6 +2387,11 @@ fn advancement_local_loader_separa_receitas_e_avancos(){
         assert_eq!(p.observe(&data.advancements,Event::Tick)[0].id,"minecraft:story/qa");
         assert!(p.observe(&data.advancements,Event::Tick).is_empty());
     }
+    let art=load_from_path(&jar).unwrap();
+    let toast=art.hud().advancement_toast.as_ref().unwrap();
+    assert_eq!((toast.width,toast.height),(160,32));
+    assert_eq!(toast.rects[0].color,[19,33,47,255]);
     std::fs::remove_dir_all(root).unwrap();
     println!("ADVANCEMENT_LOCAL_CATALOG_OK sources=2 vanilla=1 recipe=1 foreign=0 locale=2");
+    println!("ADVANCEMENT_TOAST_LOCAL_ART_OK width=160 height=32 local=1");
 }
