@@ -283,16 +283,23 @@ fn farm_foods_prepared_app_three_species(){
         let ids:Vec<_>=app.mobs.iter().filter(|m|m.kind==kind&&m.farm_kept&&!m.is_juvenile()).map(|m|m.id).collect();
         assert_eq!(ids.len(),2);
         for (id,slot) in ids.into_iter().zip(slots){
-            let m=app.mobs.iter().find(|m|m.id==id).unwrap();
-            let pos=m.pos;let h=m.def().height;
             let mut clear=false;
-            for (dx,dz) in [(0.,2.),(1.5,0.),(0.,-1.5),(-1.5,0.),(0.,1.5)]{
-                let feet=Vec3::new((pos.x+dx).clamp(cx-1.0,cx+1.0),y,(pos.z+dz).clamp(3.45,7.4));
-                app.player=Player::new(feet);aim(&mut app,pos+Vec3::new(0.,h*0.5,0.));
-                if nearest_mob_hit(&app.mobs,app.player.eye(),app.player.look_dir(),4.)
-                    .is_some_and(|(i,d)|app.mobs[i].id==id&&raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).is_none_or(|h|h.distance>=d)){
-                    clear=true;break;
+            app.survival.inventory.selected=8;
+            'find: for _ in 0..160{
+                let m=app.mobs.iter().find(|m|m.id==id).unwrap();
+                let pos=m.pos;let h=m.def().height;
+                for length in [1.25,1.75,2.25]{
+                    for (dx,dz) in [(0.,1.),(1.,0.),(0.,-1.),(-1.,0.),(0.707,0.707),(0.707,-0.707),(-0.707,0.707),(-0.707,-0.707)]{
+                        let feet=Vec3::new((pos.x+dx*length).clamp(2.45,13.55),y,(pos.z+dz*length).clamp(2.45,13.55));
+                        if crate::vehicle::blocked(&app.world,crate::vehicle::player_box(feet),true){continue;}
+                        app.player=Player::new(feet);aim(&mut app,pos+Vec3::new(0.,h*0.5,0.));
+                        if nearest_mob_hit(&app.mobs,app.player.eye(),app.player.look_dir(),4.)
+                            .is_some_and(|(i,d)|app.mobs[i].id==id&&raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).is_none_or(|h|h.distance>=d)){
+                            clear=true;break 'find;
+                        }
+                    }
                 }
+                app.update(0.05);
             }
             assert!(clear,"no clear ray parent {id}");
             app.survival.inventory.selected=slot;
