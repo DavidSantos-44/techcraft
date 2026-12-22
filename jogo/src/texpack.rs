@@ -2834,7 +2834,8 @@ fn load_sheets(
             }
         }
         if !complete {
-            warnings.push("nitwit: folha local incompleta; arte indisponivel".into());
+            // Recurso opcional: ausência não é pacote corrupto.
+            // A casca relata indisponibilidade uma vez e não usa a folha.
             continue;
         }
         if sheet == crate::mob_model::EntitySheet::Golem {
