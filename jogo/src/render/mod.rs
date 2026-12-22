@@ -20,6 +20,8 @@
 mod city_banner;
 mod phantom_qa;
 mod phantom_draw;
+#[cfg(feature="qa-hud-upload-exact")]
+mod hud_upload;
 #[cfg(feature = "experimental-mesh-sections-app")]
 mod mesh_partial;
 #[cfg(feature = "experimental-mesh-sections-app")]
@@ -724,6 +726,8 @@ struct Gfx {
     /// Cache do shadow map (ver perf::ShadowCache).
     shadow_cache: ShadowCache,
     hud_buffer: wgpu::Buffer,
+    #[cfg(feature="qa-hud-upload-exact")]
+    hud_upload:Option<hud_upload::State>,
     hud_backdrop: Option<(wgpu::Buffer, (u32, usize), u32)>,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
     entity_buffer: wgpu::Buffer,
@@ -1572,6 +1576,8 @@ impl Gfx {
             chunk_version: 0,
             shadow_cache: ShadowCache::default(),
             hud_buffer,
+            #[cfg(feature="qa-hud-upload-exact")]
+            hud_upload:hud_upload::enabled().then(hud_upload::State::default),
             hud_backdrop: None,
             entity_buffer,
             frames_presented: 0,
@@ -1835,6 +1841,8 @@ impl Gfx {
     }
 
     fn clear_chunks(&mut self) {
+        #[cfg(feature="qa-hud-upload-exact")]
+        if let Some(cache)=&mut self.hud_upload{cache.invalidate();}
         self.chunks.clear();
         self.chunk_version = self.chunk_version.wrapping_add(1);
         self.shadow_cache.invalidate();
@@ -1899,6 +1907,13 @@ impl Gfx {
         };
         let hud_count = hud.len().min(HUD_CAPACITY);
         stats.hud_vertices = hud_count + backdrop.map_or(0, |(_, _, n)| *n as usize);
+        #[cfg(feature="qa-hud-upload-exact")]
+        if let Some(cache)=&mut self.hud_upload{
+            cache.upload(&self.queue,&self.hud_buffer,hud);
+        }else{
+            hud_upload::full(&self.queue,&self.hud_buffer,hud);
+        }
+        #[cfg(not(feature="qa-hud-upload-exact"))]
         if hud_count > 0 {
             self.queue.write_buffer(
                 &self.hud_buffer, 0, bytemuck::cast_slice(&hud[..hud_count]),
@@ -1938,10 +1953,14 @@ impl Gfx {
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                #[cfg(feature="qa-hud-upload-exact")]
+                if let Some(cache)=&mut self.hud_upload{cache.invalidate();}
                 self.surface.configure(&self.device, &self.config);
                 return stats;
             }
             Err(e) => {
+                #[cfg(feature="qa-hud-upload-exact")]
+                if let Some(cache)=&mut self.hud_upload{cache.invalidate();}
                 crate::diag::warn(&format!("erro de surface ao pegar o frame: {e}"));
                 return stats;
             }

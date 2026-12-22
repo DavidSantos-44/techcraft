@@ -1,0 +1,80 @@
+name: "TechCraft: upload HUD exato sem redesenhar"
+on:
+  push:
+    branches: ['dot/qa-hud-upload-exato']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TECHCRAFT_PERF_HUD_UPLOAD: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Prova CPU e regressão 13 rodapés
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-hud-upload-exact'
+          $out=@(cargo +stable test --locked --features $features --lib --test dot_integracao_estado_puffer_moldura -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          foreach($marker in @('HUD_UPLOAD_PLAN_OK partial_calls=2 cooldown=12 cap=262144 shrink=1 grow=1 empty=1 reset=1 exact=1','HUD_UPLOAD_RUNTIME_OK enabled=0 cache=0 extra_initial_bytes=0','GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1')){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+          if(-not ($out -cmatch '^HUD_UPLOAD_APP_OK frames=192 old_bytes=[1-9][0-9]* new_bytes=[1-9][0-9]* skipped=[1-9][0-9]* partial=[1-9][0-9]* full=[1-9][0-9]* exact=1$')){throw 'App não comprovado'}
+      - name: Opt-in de runtime (processo separado)
+        run: |
+          $features='render,audio,qa-hud-upload-exact'
+          $env:TECHCRAFT_PERF_HUD_UPLOAD='1'
+          $out=@(cargo +stable test --locked --features $features --lib hud_upload_runtime_selection -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if($status -ne 0 -or $out -cnotcontains 'HUD_UPLOAD_RUNTIME_OK enabled=1 cache=1 extra_initial_bytes=0'){throw 'Runtime B não comprovado'}
+      - name: Compilar produto padrão
+        run: cargo +stable check --locked --features render,audio --bin jogo-voxel-david
+  gpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Bytes e pixels com HUD_SHADER e upload real wgpu
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --release --features render,audio,qa-hud-upload-exact --lib hud_upload_real_gpu_bytes_and_pixels -- --ignored --nocapture --test-threads=1 | tee /tmp/hud-upload-gpu.txt
+          sed -E 's/^test [^ ]+ \.\.\. //' /tmp/hud-upload-gpu.txt | grep -Ex 'HUD_UPLOAD_GPU_OK frames=12 old_bytes=[1-9][0-9]* new_bytes=[1-9][0-9]* covered=[1-9][0-9]* recreate=1 bytes_equal=1 pixels_equal=1'
+      - name: CPU de staging e submit, release, mesmas listas HUD
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --release --features render,audio,qa-hud-upload-exact --lib hud_upload_cpu_submission_ab -- --ignored --nocapture --test-threads=1 | tee /tmp/hud-upload-cpu.txt
+          for label in stable hotbar f3; do grep -E "HUD_UPLOAD_CPU label=$label samples=240 " /tmp/hud-upload-cpu.txt; done
+      - name: Compilar Gfx de produção com opt-in
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-hud-upload-exact --bin jogo-voxel-david
