@@ -2195,3 +2195,33 @@ fn armadura_e_status_hud_le_os_sete_sprites_locais() {
     std::fs::remove_dir_all(dir).unwrap();
     println!("ARMOR_STATUS_LOCAL_OK sprites=7");
 }
+
+#[test]
+fn efeitos_hud_le_sprites_originais_em_runtime() {
+    use jogo_voxel::alchemy::EffectKind;
+    let dir=temp_dir("efeitos-local");
+    let jar=dir.join("efeitos.jar");
+    let mut entries:Vec<(String,u16,Vec<u8>)>=EffectKind::ALL.iter().enumerate().map(|(n,k)|
+        (format!("assets/minecraft/textures/mob_effect/{}.png",k.asset_key()),0,solid_png(18,18,[n as u8+1,23,45,255]))).collect();
+    for (name,w,h,red) in [
+        ("hud/effect_background",24,24,61),
+        ("container/inventory/effect_background_large",120,32,62),
+        ("container/inventory/effect_background_small",32,32,63),
+    ] {
+        entries.push((format!("assets/minecraft/textures/gui/sprites/{name}.png"),0,solid_png(w,h,[red,1,2,255])));
+    }
+    let packed:Vec<_>=entries.iter().map(|(path,mode,bytes)|(path.as_str(),*mode,bytes.clone())).collect();
+    std::fs::write(&jar,encode_zip(&packed)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let h=pack.hud();
+    for (n,icon) in h.effect_icons.iter().enumerate() {
+        let mesh=icon.as_ref().unwrap();
+        assert_eq!((mesh.width,mesh.height),(18,18));
+        assert_eq!(mesh.rects[0].color,[n as u8+1,23,45,255]);
+    }
+    assert_eq!(h.effect_hud_background.as_ref().unwrap().rects[0].color[0],61);
+    assert_eq!(h.effect_inventory_large.as_ref().unwrap().rects[0].color[0],62);
+    assert_eq!(h.effect_inventory_small.as_ref().unwrap().rects[0].color[0],63);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("EFFECT_LOCAL_ART_OK icons=19 backgrounds=3");
+}

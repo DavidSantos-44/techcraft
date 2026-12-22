@@ -1223,6 +1223,13 @@ fn bake_lang(data: &mut VanillaData, bytes: &[u8]) -> Result<usize, String> {
             if !clean.is_empty() { data.names_by_key.insert(key.to_string(),clean); }
         }
     }
+    for kind in crate::alchemy::EffectKind::ALL {
+        let key=kind.translation_key();
+        if let Some(raw)=by_key.get(key) {
+            let clean=clean_lang_value(raw);
+            if !clean.is_empty() { data.names_by_key.insert(key.to_string(),clean); }
+        }
+    }
     Ok(resolved)
 }
 
@@ -3670,4 +3677,20 @@ fn leitor_local_segue_modelos_de_item_de_cerca_e_muro_e_seus_pais() {
     assert_eq!(states.len(), 1);
     assert_eq!(models.into_iter().map(|(name,_)|name).collect::<Vec<_>>(),
         ["block/fake_fence_inventory","block/fake_wall_inventory","item/cobblestone_wall","item/oak_fence"]);
+}
+
+#[cfg(test)]
+mod effect_names_test {
+    use super::*;
+    #[test]
+    fn nomes_locais_dos_efeitos_sao_importados_com_acentos() {
+        let mut data=VanillaData::default();
+        let json=r#"{"effect.minecraft.regeneration":"Regeneração","effect.minecraft.poison":"Veneno","effect.minecraft.jump_boost":"Supersalto"}"#;
+        bake_lang(&mut data,json.as_bytes()).unwrap();
+        for (kind,name) in [(crate::alchemy::EffectKind::Regeneration,"Regeneração"),
+            (crate::alchemy::EffectKind::Poison,"Veneno"),(crate::alchemy::EffectKind::Leaping,"Supersalto")] {
+            assert_eq!(data.display_name(kind.translation_key()),Some(name));
+        }
+        println!("EFFECT_LANG_LOCAL_OK mapped=3 accents=1");
+    }
 }

@@ -2364,6 +2364,7 @@ struct App {
     debug_open: bool,
     debug_overlay: DebugOverlayCache,
     survival_hud_cache: crate::hud::SurvivalHudCache,
+    effect_overlay_cache:crate::hud::effect_overlay::EffectOverlayCache,
     /// Página atual da paleta do criativo (0 construção, 1 tech; tecla V).
     palette_page: usize,
     fps_meter: FpsMeter,
@@ -2623,6 +2624,7 @@ impl App {
             debug_open: false,
             debug_overlay: DebugOverlayCache::default(),
             survival_hud_cache: Default::default(),
+            effect_overlay_cache:Default::default(),
             palette_page: 0,
             fps_meter: FpsMeter::default(),
             visible_cache: VisibleCache::default(),
@@ -12952,6 +12954,12 @@ impl ApplicationHandler for App {
                                 }
                             }
                         }
+                        if !covered && !layout.java_crafting {
+                            if let Some(ui)=crate::texpack::hud_sprites().filter(|s|s.effect_icons.iter().any(Option::is_some)) {
+                                crate::hud::effect_overlay::push_inventory_effects(&mut vertices,layout.panel,aspect,
+                                    &self.survival.effects,self.mouse_ndc,ui);
+                            }
+                        }
                         vertices
                     } else {
                         let mut hotbar: [SlotView; 9] = [SlotView::default(); 9];
@@ -13034,24 +13042,30 @@ impl ApplicationHandler for App {
                             }
                         }
                     }
-                    // Efeitos de pocao ativos (icone, nome, tempo) e
+                    // Efeitos ativos no HUD (detalhes no inventário Java) e
                     // barra do gole em andamento.
                     if self.screen == ShellScreen::Playing && !self.ui_open {
-                        let views: Vec<EffectView> = self
-                            .survival
-                            .effects
-                            .iter()
-                            .map(|effect| EffectView {
-                                color: effect.kind.color(),
-                                amplifier: effect.amplifier,
-                                remaining_secs: effect.remaining,
-                                name: effect.kind.name(),
-                            })
-                            .collect();
-                        if !views.is_empty() {
-                            let blink_on =
-                                (self.start.elapsed().as_secs_f32() * 2.0) as i64 % 2 == 0;
-                            hud.extend(build_effect_hud(aspect, &views, blink_on));
+                        if let Some(sprites)=crate::texpack::hud_sprites().filter(|s|
+                            s.effect_icons.iter().any(Option::is_some)) {
+                            let blink_on=(self.start.elapsed().as_secs_f32()*2.) as i64%2==0;
+                            hud.extend_from_slice(self.effect_overlay_cache.build(aspect,&self.survival.effects,blink_on,sprites));
+                        } else if !self.survival.effects.is_empty() {
+                            let views: Vec<EffectView> = self
+                                .survival
+                                .effects
+                                .iter()
+                                .map(|effect| EffectView {
+                                    color: effect.kind.color(),
+                                    amplifier: effect.amplifier,
+                                    remaining_secs: effect.remaining,
+                                    name: effect.kind.name(),
+                                })
+                                .collect();
+                            if !views.is_empty() {
+                                let blink_on =
+                                    (self.start.elapsed().as_secs_f32() * 2.0) as i64 % 2 == 0;
+                                hud.extend(build_effect_hud(aspect, &views, blink_on));
+                            }
                         }
                         let use_progress = if self.bow_draw.is_drawing() {
                             Some((self.bow_draw.progress(), [0.98, 0.75, 0.42, 1.0]))
@@ -18390,5 +18404,51 @@ mod armor_hud_app_test {
         app.survival.effects.clear();app.survival.armor=[None;4];
         assert_eq!(draw(&mut cache,&app),before);
         println!("ARMOR_HUD_APP_OK equipped=6 poison=1 removed=0 original_restored=1");
+    }
+}
+
+#[cfg(test)]
+mod effect_overlay_app_test {
+    use super::*;
+    use crate::{item::{ITEM_PUFFERFISH,ITEM_MILK_BUCKET,ITEM_BUCKET},texpack::{HudSprites,HudSpriteMesh,SpriteRect}};
+    #[test]
+    fn efeitos_overlay_recebe_comida_real_e_leite() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(9);
+        app.goto(ShellScreen::Playing);
+        app.grabbed=true;app.ui_open=false;
+        app.player.pos=Vec3::new(0.5,150.,0.5);
+        app.player.pitch=0.9;app.survival.mode=GameMode::Survival;
+        app.survival.hunger=10.;app.survival.saturation=0.;
+        app.survival.inventory.selected=0;
+        let mut sprites=HudSprites::default();
+        for kind in [EffectKind::Poison,EffectKind::Hunger,EffectKind::Nausea] {
+            sprites.effect_icons[kind.id() as usize]=Some(HudSpriteMesh{width:18,height:18,
+                rects:vec![SpriteRect{xyxy:[0,0,18,18],color:[40,80,kind.id(),255]}]});
+        }
+        assert!(app.effect_overlay_cache.build(16./9.,&app.survival.effects,true,&sprites).is_empty());
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_PUFFERFISH,1));
+        app.mouse_right=true;app.use_right(true);
+        for _ in 0..crate::eating::EAT_TICKS {app.tick_eating(0.05);}
+        app.mouse_right=false;app.tick_eating(0.05);
+        assert_eq!(app.survival.effects.len(),3);
+        let v=app.effect_overlay_cache.build(16./9.,&app.survival.effects,true,&sprites).to_vec();
+        assert_eq!(v.len(),36);
+        let mut inv=Vec::new();
+        let layout=crate::hud::java_inventory_layout(1920,1080);
+        crate::hud::effect_overlay::push_inventory_effects(&mut inv,layout.panel,16./9.,
+            &app.survival.effects,(-2.,-2.),&sprites);
+        assert!(!inv.is_empty());
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_MILK_BUCKET,1));
+        app.mouse_right=true;app.use_right(true);
+        for _ in 0..34 {app.drink_tick(0.05);}
+        assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_BUCKET);
+        assert!(app.survival.effects.is_empty());
+        assert!(app.effect_overlay_cache.build(16./9.,&app.survival.effects,true,&sprites).is_empty());
+        inv.clear();
+        crate::hud::effect_overlay::push_inventory_effects(&mut inv,layout.panel,16./9.,
+            &app.survival.effects,(-2.,-2.),&sprites);
+        assert!(inv.is_empty());
+        println!("EFFECT_OVERLAY_APP_OK food=1 icons=3 inventory=1 milk=1 empty=1");
     }
 }

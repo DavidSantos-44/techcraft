@@ -2202,6 +2202,10 @@ pub struct HudSprites {
     pub heart_poisoned_half: Option<Image>,
     pub heart_withered_full: Option<Image>,
     pub heart_withered_half: Option<Image>,
+    pub effect_icons: [Option<HudSpriteMesh>;19],
+    pub effect_hud_background: Option<HudSpriteMesh>,
+    pub effect_inventory_large: Option<HudSpriteMesh>,
+    pub effect_inventory_small: Option<HudSpriteMesh>,
     pub armor_empty: Option<Image>,
     pub armor_half: Option<Image>,
     pub armor_full: Option<Image>,
@@ -2247,6 +2251,7 @@ impl HudSprites {
         if self.hotbar.is_some() && self.hotbar_selection.is_some() {
             names.extend(["barra-rapida", "seletor-barra"]);
         }
+        if self.effect_icons.iter().any(Option::is_some) { names.push("efeitos-ativos"); }
         if self.inventory_panel.is_some() { names.push("inventario-pessoal"); }
         if self.creative_personal_panel.is_some() { names.push("inventario-pessoal-criativo"); }
         if self.inventory_portrait.is_some() { names.push("retrato-inventario"); }
@@ -2615,6 +2620,16 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
         heart_poisoned_half: sprite("gui/sprites/hud/heart/poisoned_half", warnings),
         heart_withered_full: sprite("gui/sprites/hud/heart/withered_full", warnings),
         heart_withered_half: sprite("gui/sprites/hud/heart/withered_half", warnings),
+        effect_icons: crate::alchemy::EffectKind::ALL.map(|kind|
+            sprite(&format!("mob_effect/{}",kind.asset_key()),warnings)
+                .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(18,18)))
+                .filter(|mesh|!mesh.rects.is_empty())),
+        effect_hud_background: sprite("gui/sprites/hud/effect_background",warnings)
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(24,24))),
+        effect_inventory_large: sprite("gui/sprites/container/inventory/effect_background_large",warnings)
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(120,32))),
+        effect_inventory_small: sprite("gui/sprites/container/inventory/effect_background_small",warnings)
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(32,32))),
         armor_empty: sprite("gui/sprites/hud/armor_empty", warnings),
         armor_half: sprite("gui/sprites/hud/armor_half", warnings),
         armor_full: sprite("gui/sprites/hud/armor_full", warnings),

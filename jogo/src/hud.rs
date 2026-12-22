@@ -24,6 +24,9 @@ pub struct HudVertex {
 /// Retângulo NDC `(x0, y0, x1, y1)` (y0 embaixo, y1 em cima).
 pub type Rect = (f32, f32, f32, f32);
 
+#[path="hud_effect_overlay.rs"]
+pub mod effect_overlay;
+
 fn push_quad(verts: &mut Vec<HudVertex>, x0: f32, y0: f32, x1: f32, y1: f32, color: [f32; 4]) {
     let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y0), (x1, y1), (x0, y1)];
     verts.extend(corners.map(|(x, y)| HudVertex { position: [x, y], color }));

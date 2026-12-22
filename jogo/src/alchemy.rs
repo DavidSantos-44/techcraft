@@ -143,6 +143,33 @@ impl EffectKind {
         }
     }
 
+    /// Identificadores do atlas de efeitos da instalação local Java.
+    pub fn asset_key(self) -> &'static str {
+        match self {
+            Self::Healing=>"instant_health",Self::Harming=>"instant_damage",Self::Regeneration=>"regeneration",
+            Self::Strength=>"strength",Self::Speed=>"speed",Self::FireResistance=>"fire_resistance",
+            Self::NightVision=>"night_vision",Self::WaterBreathing=>"water_breathing",Self::Weakness=>"weakness",
+            Self::Poison=>"poison",Self::Slowness=>"slowness",Self::Leaping=>"jump_boost",Self::Wither=>"wither",
+            Self::Haste=>"haste",Self::Resistance=>"resistance",Self::Levitation=>"levitation",
+            Self::Hunger=>"hunger",Self::Absorption=>"absorption",Self::Nausea=>"nausea",
+        }
+    }
+
+    pub fn translation_key(self) -> &'static str {
+        match self {
+            Self::Healing=>"effect.minecraft.instant_health",Self::Harming=>"effect.minecraft.instant_damage",
+            Self::Regeneration=>"effect.minecraft.regeneration",Self::Strength=>"effect.minecraft.strength",
+            Self::Speed=>"effect.minecraft.speed",Self::FireResistance=>"effect.minecraft.fire_resistance",
+            Self::NightVision=>"effect.minecraft.night_vision",Self::WaterBreathing=>"effect.minecraft.water_breathing",
+            Self::Weakness=>"effect.minecraft.weakness",Self::Poison=>"effect.minecraft.poison",
+            Self::Slowness=>"effect.minecraft.slowness",Self::Leaping=>"effect.minecraft.jump_boost",
+            Self::Wither=>"effect.minecraft.wither",Self::Haste=>"effect.minecraft.haste",
+            Self::Resistance=>"effect.minecraft.resistance",Self::Levitation=>"effect.minecraft.levitation",
+            Self::Hunger=>"effect.minecraft.hunger",Self::Absorption=>"effect.minecraft.absorption",
+            Self::Nausea=>"effect.minecraft.nausea",
+        }
+    }
+
     pub fn is_instant(self) -> bool {
         matches!(self, Self::Healing | Self::Harming)
     }

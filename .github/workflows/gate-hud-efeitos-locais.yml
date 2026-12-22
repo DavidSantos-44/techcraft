@@ -1,0 +1,38 @@
+name: "TechCraft: ícones de efeitos locais, inventário e cache"
+on:
+  push:
+    branches: ['dot/hud-efeitos-locais']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  hud:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Arte local, geometria, cache e regressões
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test pacote_texturas --test visual_hud --test alquimia --test dados_vanilla -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('EFFECT_OVERLAY_CACHE_OK rows=2 icons=3 stable_frames=120 blink=1 cleared=1','EFFECT_INVENTORY_LAYOUT_OK windows=5 narrow_hover=1 no_overlap=1','EFFECT_LOCAL_ART_OK icons=19 backgrounds=3','EFFECT_LANG_LOCAL_OK mapped=3 accents=1','EFFECT_OVERLAY_APP_OK food=1 icons=3 inventory=1 milk=1 empty=1','ARMOR_STATUS_CACHE_OK changes=4 exact=1')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) {throw "Faltou $marker"}
+          }
+          if (-not ($out -cmatch '^EFFECT_OVERLAY_CPU_OK frames=600 runs=5 vertices=[1-9][0-9]* cold_p50_us=[0-9.]+ warm_p50_us=[0-9.]+$')) {throw 'Bancada CPU ausente.'}
+      - name: Compilação de todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets
