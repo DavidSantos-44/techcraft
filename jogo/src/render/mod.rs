@@ -105,7 +105,7 @@ use crate::wither::{
 };
 use crate::weather::{exposed_to_sky, precipitation_at, rain_fill_cauldron, Precipitation, Weather, WeatherKind};
 use crate::village::{
-    activate_villages_with_chest_events, effective_cost, execute_trade, level_name, trade_offers,
+    activate_villages_with_chest_events, effective_cost, level_name, trade_offers,
     VillageState,
 };
 use crate::item::{
@@ -146,7 +146,7 @@ use crate::hud::{
     build_inventory_ui,
     brewing_hit_test, brewing_layout, build_boss_bar, build_brewing_ui, build_effect_hud,
     build_air_hud, build_machine_ui, build_terminal_ui,
-    build_trade_ui, chest_hit_test, chest_layout_sized, classify_icon,
+    build_merchant_ui_with_pack, chest_hit_test, chest_layout_sized, classify_icon,
     creative_clamp_page, creative_hit_test, CreativeOffer,
     creative_layout, creative_page_range, creative_pages,
     cpu_hit_test, cpu_layout, enchant_hit_test, enchant_layout, furnace_hit_test,
@@ -157,7 +157,7 @@ use crate::hud::{
     EnchantHit, IconHints, IconKind, ToolKindHint,
     EnchantOptionView, FurnaceHit, HudVertex, SlotView, TerminalEntryView, TerminalHit,
     TerminalScroll, TradeHit,
-    TradeOfferView, UiHit,
+    TradeOfferView, TradeSlotsView, UiHit,
 };
 use crate::math::{Aabb, IVec3, Vec3};
 use crate::meshing::{affected_chunks, Mesh};
@@ -2314,6 +2314,7 @@ struct App {
     cpu_grid: [Option<ItemStack>; 9],
     /// Aldeão com a tela de comércio aberta (id estável), se houver.
     trade_open: Option<u64>,
+    trade_session: crate::merchant::MerchantSession,
     /// Busca/página do inventário criativo (grade de todos os itens).
     creative_search: String,
     creative_search_focused: bool,
@@ -2589,6 +2590,7 @@ impl App {
             cpu_open: None,
             cpu_grid: [None; 9],
             trade_open: None,
+            trade_session: Default::default(),
             creative_search: String::new(),
             creative_search_focused: false,
             creative_page: 0,
@@ -6283,6 +6285,7 @@ impl App {
     fn open_trade(&mut self, villager_id: u64) {
         self.close_ui();
         self.trade_open = Some(villager_id);
+        debug_assert!(self.trade_session.inputs.iter().all(Option::is_none));
         self.furnace_open = None;
         self.chest_open = None;
         self.enchant_open = None;
@@ -6300,7 +6303,7 @@ impl App {
             if let Some(data) = mob.villager {
                 match data.profession {
                     Some(profession) => println!(
-                        "Comercio: {} nivel {} ({}). Clique numa oferta para trocar.",
+                        "Comercio: {} nivel {} ({}). Escolha uma oferta e retire o resultado.",
                         profession.name(),
                         data.level,
                         level_name(data.level)
@@ -6313,76 +6316,85 @@ impl App {
         }
     }
 
-    /// Clique na tela de comércio: oferta executa a troca atômica do
-    /// núcleo; slot do inventário move item como nas outras telas.
-    fn trade_click(&mut self, villager_id: u64, right_button: bool) {
-        let aspect = self
-            .gfx
-            .as_ref()
-            .map(|g| g.config.width as f32 / g.config.height as f32)
-            .unwrap_or(16.0 / 9.0);
-        let layout = trade_layout(aspect);
-        let Some(hit) = trade_hit_test(&layout, self.mouse_ndc) else {
-            return;
-        };
-        match hit {
-            TradeHit::Inventory(slot) => {
-                let cursor = self.cursor_stack.take();
-                self.cursor_stack =
-                    self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
+    fn trade_receipt(&mut self, at:usize, receipt:crate::village::TradeReceipt) {
+        let mob=&self.mobs[at];
+        if receipt.xp>0{
+            self.orbs.extend(split_xp_orbs(receipt.xp,mob.pos+Vec3::new(0.0,1.2,0.0)));
+        }
+    }
+
+    fn trade_mob_index(&self,id:u64)->Option<usize>{
+        self.mobs.iter().position(|m|m.id==id&&m.villager.is_some()&&m.health>0.0
+            &&(m.pos-self.player.pos).length()<8.0)
+    }
+
+    /// A oferta selecionada só movimenta itens. O resultado é virtual
+    /// até a transação completa; nenhum caminho consome a mochila por
+    /// fora dos dois slots de comércio.
+    fn trade_click(&mut self,id:u64,right:bool){
+        let Some(at)=self.trade_mob_index(id)else{self.close_ui();return;};
+        let mut data=self.mobs[at].villager.unwrap();
+        let Some(hit)=trade_hit_test(&trade_layout(self.aspect()),self.mouse_ndc)else{return;};
+        let shift=!right&&ui_shift_pressed(self.mod_keys())&&self.cursor_stack.is_none();
+        match hit{
+            TradeHit::Offer(index)=>{
+                self.trade_session.select(&data,index,&mut self.survival.inventory,&self.items);
             }
-            TradeHit::Offer(index) => {
-                if self.cursor_stack.is_some() {
-                    println!("Solte o item do cursor antes de comerciar.");
-                    return;
-                }
-                let Some(mob_index) = self.mobs.iter().position(|m| m.id == villager_id)
-                else {
-                    self.close_ui();
-                    return;
-                };
-                let mut mob = self.mobs[mob_index];
-                let Some(mut data) = mob.villager else { return };
-                match execute_trade(
-                    &mut data,
-                    index,
-                    &mut self.survival.inventory,
-                    &self.items,
-                ) {
-                    Ok(receipt) => {
-                        mob.villager = Some(data);
-                        self.mobs[mob_index] = mob;
-                        let cost_name = self
-                            .items
-                            .get(receipt.cost_item)
-                            .map(|d| nome_exibido(d.name))
-                            .unwrap_or("item");
-                        let result_name = self
-                            .items
-                            .get(receipt.result_item)
-                            .map(|d| nome_exibido(d.name))
-                            .unwrap_or("item");
-                        println!(
-                            "Troca feita: {}x {} -> {}x {}.",
-                            receipt.cost_count, cost_name, receipt.result_count, result_name
-                        );
-                        if receipt.leveled_up {
-                            println!(
-                                "Aldeao subiu para o nivel {} ({})! Ofertas novas destravadas.",
-                                data.level,
-                                level_name(data.level)
-                            );
-                        }
-                        if receipt.xp > 0 {
-                            self.orbs.extend(split_xp_orbs(
-                                receipt.xp,
-                                mob.pos + Vec3::new(0.0, 1.2, 0.0),
-                            ));
-                        }
+            TradeHit::Inventory(slot)=>{
+                if shift{
+                    let inv=&mut self.survival.inventory;
+                    if let Some(stack)=inv.slots[slot].take(){
+                        let dest=if slot<9{&mut inv.slots[9..]}else{&mut inv.slots[..9]};
+                        inv.slots[slot]=crate::item::add_to_slots(dest,stack,&self.items);
                     }
-                    Err(error) => println!("Troca recusada: {}.", error.message()),
+                }else{
+                    let cursor=self.cursor_stack.take();
+                    self.cursor_stack=self.survival.inventory.click_slot(slot,cursor,right,&self.items);
                 }
             }
+            TradeHit::Input(i)=>{
+                if shift{
+                    if let Some(stack)=self.trade_session.inputs[i].take(){
+                        self.trade_session.inputs[i]=self.survival.inventory.add(stack,&self.items);
+                    }
+                }else{
+                    let mut stack=self.trade_session.inputs[i];
+                    self.loose_slot_click(&mut stack,right,|_|true);
+                    self.trade_session.inputs[i]=stack;
+                }
+            }
+            TradeHit::Output=>{
+                if shift{
+                    let Some(q)=self.trade_session.quote(&data)else{return;};
+                    // O mesmo resultado é repetido enquanto couber e
+                    // houver custo/estoque, sem mudar de oferta no meio.
+                    for _ in 0..q.offer.max_uses{
+                        if self.trade_session.quote(&data).map(|x|x.index)!=Some(q.index){break;}
+                        let Ok(receipt)=self.trade_session.take_inventory(&mut data,&mut self.survival.inventory,&self.items)else{break;};
+                        self.trade_receipt(at,receipt);
+                    }
+                }else{
+                    let Ok(receipt)=self.trade_session.take_cursor(&mut data,&mut self.cursor_stack,&self.items)else{return;};
+                    self.trade_receipt(at,receipt);
+                }
+                self.mobs[at].villager=Some(data);
+            }
+        }
+    }
+
+    fn trade_drop(&mut self,id:u64,all:bool)->Option<ItemStack>{
+        let Some(at)=self.trade_mob_index(id)else{self.close_ui();return None;};
+        match trade_hit_test(&trade_layout(self.aspect()),self.mouse_ndc)?{
+            TradeHit::Input(i)=>take_for_drop(&mut self.trade_session.inputs[i],all),
+            TradeHit::Inventory(i)=>take_for_drop(&mut self.survival.inventory.slots[i],all),
+            TradeHit::Output=>{
+                let mut data=self.mobs[at].villager.unwrap();
+                let (stack,receipt)=self.trade_session.take_drop(&mut data,&self.items)?;
+                self.mobs[at].villager=Some(data);
+                self.trade_receipt(at,receipt);
+                Some(stack)
+            }
+            TradeHit::Offer(_)=>None,
         }
     }
 
@@ -6448,6 +6460,7 @@ impl App {
         self.horse_equipment_open = None;
         self.ender_chest_open = None;
         let enchanting_stacks = self.take_enchant_menu_stacks();
+        let trade_stacks=self.trade_session.take_inputs();
         self.anvil_open = None;
         self.brewing_open = None;
         self.machine_open = None;
@@ -6457,7 +6470,7 @@ impl App {
         let returned = crate::crafting::take_menu_stacks(
             &mut self.craft_grid, &mut self.cpu_grid, &mut self.cursor_stack,
         );
-        for stack in returned.into_iter().chain(enchanting_stacks.into_iter().flatten()) {
+        for stack in returned.into_iter().chain(enchanting_stacks.into_iter().flatten()).chain(trade_stacks.into_iter().flatten()) {
             if let Some(leftover) = self.survival.inventory.add(stack, &self.items) {
                 self.drop_stack(leftover, 0.0);
             }
@@ -6651,6 +6664,8 @@ impl App {
             self.hopper_qa_drop(pos,all)
         } else if let Some(pos) = self.shulker_box_open {
             self.shulker_box_drop(pos, all)
+        } else if let Some(id)=self.trade_open {
+            self.trade_drop(id,all)
         } else if let Some(pos) = self.brewing_open {
             self.brewing_drop(pos, all)
         } else if let Some(pos) = self.furnace_open {
@@ -9293,12 +9308,7 @@ impl App {
         }
         // Comércio aberto com aldeão que morreu/sumiu/foi longe: fecha.
         if let Some(villager_id) = self.trade_open {
-            let valid = self
-                .mobs
-                .iter()
-                .find(|m| m.id == villager_id)
-                .map(|m| (m.pos - self.player.pos).length() < 8.0)
-                .unwrap_or(false);
+            let valid=self.trade_mob_index(villager_id).is_some();
             if !valid {
                 self.close_ui();
             }
@@ -12845,10 +12855,11 @@ impl ApplicationHandler for App {
                                                 uses: data.uses[i],
                                                 max_uses: offer.max_uses,
                                                 locked: data.level < offer.level,
-                                                affordable: self
-                                                    .survival
-                                                    .inventory
-                                                    .count_plain_item(offer.cost_item)
+                                                affordable: self.survival.inventory.count_plain_item(offer.cost_item)
+                                                    + self.trade_session.inputs.iter().flatten()
+                                                        .filter(|s| s.item==offer.cost_item && s.name.is_none()
+                                                             &&s.durability.is_none()&&s.enchants.is_empty()&&s.shulker_box.is_none())
+                                                        .map(|s|u32::from(s.count)).sum::<u32>()
                                                     >= cost as u32,
                                             }
                                         })
@@ -12875,7 +12886,12 @@ impl ApplicationHandler for App {
                             },
                             None => ("ALDEAO".to_string(), String::new(), Vec::new()),
                         };
-                        build_trade_ui(
+                        let trade=TradeSlotsView{
+                            selected:self.trade_session.selected,
+                            input:self.trade_session.inputs.map(|s|self.slot_view(s)),
+                            output:self.slot_view(data.and_then(|d|self.trade_session.output(&d,&self.items))),
+                        };
+                        build_merchant_ui_with_pack(
                             aspect,
                             &layout,
                             &title,
@@ -12884,6 +12900,7 @@ impl ApplicationHandler for App {
                             &inventory_views,
                             self.cursor_stack.map(|s| self.slot_view(Some(s))),
                             self.mouse_ndc,
+                            crate::texpack::global(),trade,
                         )
                     } else if self.ui_open && self.enchant_open.is_some() {
                         let pos = self.enchant_open.expect("conferido acima");
@@ -19201,5 +19218,130 @@ mod dyed_wool_app_test {
         assert_eq!(app.drops.iter().filter(|d|d.stack.item==DyeColor::Red.wool()).count(),1);
         assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_WOOL).count(),0);
         println!("DYE_WOOL_APP_OK placed=1 reopened=1 drop_red=1 white=0 support=1");
+    }
+}
+
+#[cfg(test)]
+mod merchant_app_tests {
+    use super::*;
+    use crate::{item::{ITEM_WHEAT,ITEM_EMERALD,ITEM_STONE,ITEM_BOOK},
+        village::{Profession,VillagerData}};
+
+    fn point(r:crate::hud::Rect)->(f32,f32){((r.0+r.2)*0.5,(r.1+r.3)*0.5)}
+    fn click(app:&mut App,r:crate::hud::Rect,right:bool){
+        app.mouse_ndc=point(r);app.ui_click(right);
+    }
+    fn app()->App{
+        let mut a=App::build(AudioEngine::silent_for_test);
+        a.world=World::new(61);a.base_seed=61;
+        a.screen=ShellScreen::Playing;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.player=Player::new(Vec3::new(8.5,160.0,11.5));
+        a.player.yaw=0.0;a.player.pitch=0.0;
+        let p=IVec3::new(8,160,8);
+        a.world.set_block_quiet(p-IVec3::new(0,1,0),crate::block::STONE);
+        let mut m=Mob::new(MobKind::Villager,Vec3::new(8.5,160.,8.5),61);
+        m.villager=Some(VillagerData::new(Some(Profession::Farmer),p,p,p,p));
+        a.mobs.push(m);a
+    }
+    #[test]
+    fn merchant_app_slots_result_shift_q_close_save_and_reopen(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-merchant-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();
+        let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=app();
+        a.current_world=Some(WorldEntry{name:"QA comércio".into(),slug:"qa-comercio-slots".into(),dir:root.0.clone(),save_path:path.clone(),seed:Some(61),mode:None,size_bytes:0,modified_unix:None});
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_WHEAT,64));
+        a.survival.inventory.slots[3]=Some(ItemStack::new(&a.items,ITEM_BOOK,1));
+        a.use_right(true);
+        assert_eq!(a.trade_open,Some(a.mobs[0].id),"abrir pelo raio real");
+        let l=trade_layout(a.aspect());
+        click(&mut a,l.rows[0],false);
+        assert_eq!(a.survival.inventory.count_item(ITEM_WHEAT),0);
+        assert_eq!(a.trade_session.inputs[0].unwrap().count,64);
+        assert_eq!(a.mobs[0].villager.unwrap().uses[0],0);
+        click(&mut a,l.inventory[3],false);
+        let before=(a.trade_session.clone(),a.mobs[0].villager,a.cursor_stack);
+        click(&mut a,l.output,false);
+        assert_eq!((a.trade_session.clone(),a.mobs[0].villager,a.cursor_stack),before);
+        click(&mut a,l.inventory[3],false);
+        click(&mut a,l.input[0],true);
+        assert_eq!(a.cursor_stack.unwrap().count,32);
+        click(&mut a,l.input[0],false);
+        assert_eq!(a.trade_session.inputs[0].unwrap().count,64);
+        assert!(a.cursor_stack.is_none());
+
+        // Q sobre entrada debita uma unidade; Q em oferta não troca.
+        a.mouse_ndc=point(l.rows[0]);a.drop_key();assert!(a.drops.is_empty());
+        a.mouse_ndc=point(l.input[0]);a.drop_key();
+        assert_eq!(a.trade_session.inputs[0].unwrap().count,63);
+        assert_eq!(a.drops[0].stack,ItemStack::new(&a.items,ITEM_WHEAT,1));
+        let filler=ItemStack::new(&a.items,ITEM_STONE,64);
+        a.survival.inventory.slots.fill(Some(filler));
+        a.keys.insert(KeyCode::ShiftLeft);
+        let before=(a.trade_session.clone(),a.mobs[0].villager,a.survival.inventory.clone());
+        click(&mut a,l.output,false);
+        assert_eq!((a.trade_session.clone(),a.mobs[0].villager,a.survival.inventory.clone()),before);
+        a.survival.inventory.slots[35]=None;
+        click(&mut a,l.output,false);
+        assert_eq!(a.survival.inventory.slots[35].unwrap().count,3);
+        assert_eq!(a.survival.inventory.slots[35].unwrap().item,ITEM_EMERALD);
+        assert_eq!(a.mobs[0].villager.unwrap().uses[0],3);
+        assert_eq!(a.mobs[0].villager.unwrap().xp,6);
+        assert_eq!(a.trade_session.inputs[0].unwrap().count,3);
+        assert_eq!(a.orbs.iter().map(|o|o.amount).sum::<u32>(),6);
+        a.keys.clear();
+        assert!(a.close_ui_key(KeyCode::Escape));
+        assert_eq!(a.drops.len(),2);
+        assert_eq!(a.drops[1].stack,ItemStack::new(&a.items,ITEM_WHEAT,3));
+        assert!(a.trade_session.inputs.iter().all(Option::is_none));
+        assert!(!a.close_ui_key(KeyCode::Escape));
+
+        // Salvar com o comércio aberto devolve a entrada real, não
+        // materializa a saída. O resultado já pago não duplica.
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_WHEAT,21));
+        a.use_right(true);
+        assert!(a.trade_open.is_some());
+        click(&mut a,l.rows[0],false);
+        assert_eq!(a.trade_session.inputs[0].unwrap().count,21);
+        a.mouse_ndc=point(l.output);
+        a.drop_key();
+        assert_eq!(a.drops[2].stack,ItemStack::new(&a.items,ITEM_EMERALD,1));
+        assert_eq!(a.mobs[0].villager.unwrap().uses[0],4);
+        // Novo custo (21) preenchido, mas não retirado:
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_WHEAT,21));
+        click(&mut a,l.rows[0],false);
+        assert!(a.trade_session.output(&a.mobs[0].villager.unwrap(),&a.items).is_some());
+        assert!(a.save_game());
+        a.load_save_from(&path).unwrap();
+        assert!(a.trade_open.is_none());
+        assert!(a.trade_session.inputs.iter().all(Option::is_none));
+        let v=a.mobs.iter().find_map(|m|m.villager).unwrap();
+        assert_eq!((v.uses[0],v.xp),(4,8));
+        assert_eq!(a.survival.inventory.count_item(ITEM_WHEAT),21);
+        assert_eq!(a.survival.inventory.count_item(ITEM_EMERALD),3);
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_EMERALD).map(|d|d.stack.count as u32).sum::<u32>(),1);
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_WHEAT).map(|d|d.stack.count as u32).sum::<u32>(),4);
+        println!("MERCHANT_APP_OK radio=1 selected_no_trade=1 full_preserved=1 shift_paid=3 q_input=1 q_result=1 close_drop=1 saved_pending=1 reopens=1 uses=4 xp=8");
+    }
+
+    #[test]
+    fn merchant_geometry_slots_distinct_and_on_screen(){
+        for aspect in [16./9.,4./3.,650./900.,320./240.]{
+            let l=trade_layout(aspect);
+            let mut rects=Vec::new();
+            rects.extend(l.rows);rects.extend(l.input);rects.push(l.output);rects.extend(l.inventory);
+            assert!(rects.iter().all(|r|r.0>=-1.&&r.1>=-1.&&r.2<=1.&&r.3<=1.));
+            for (i,a) in rects.iter().enumerate(){for b in &rects[i+1..]{
+                assert!(a.2<=b.0||b.2<=a.0||a.3<=b.1||b.3<=a.1,"slots overlap {a:?} {b:?}");
+            }}
+            for i in 0..2{assert_eq!(trade_hit_test(&l,point(l.input[i])),Some(TradeHit::Input(i)));}
+            assert_eq!(trade_hit_test(&l,point(l.output)),Some(TradeHit::Output));
+        }
+        println!("MERCHANT_LAYOUT_OK aspects=4 real_slots=39 overlap=0");
     }
 }

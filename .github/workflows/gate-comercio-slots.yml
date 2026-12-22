@@ -1,0 +1,55 @@
+name: "TechCraft: comércio de aldeão com entradas reais"
+on:
+  push:
+    branches: ['dot/comercio-aldeao-slots-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  merchant:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Comércio real, inventário, geometria e save
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib merchant -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace "^test [^ ]+ \.\.\. ", "" })
+          foreach($marker in @('MERCHANT_INPUTS_OK slots=2 reversed=1 selected_no_trade=1 paid=3 rejected_cursor=1','MERCHANT_APP_OK radio=1 selected_no_trade=1 full_preserved=1 shift_paid=3 q_input=1 q_result=1 close_drop=1 saved_pending=1 reopens=1 uses=4 xp=8','MERCHANT_LAYOUT_OK aspects=4 real_slots=39 overlap=0')){
+            if ($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Regressões de aldeões, reposição, interfaces e sprites locais
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test aldeoes --test dot_aldeao_reposicao --test interface --test pacote_texturas
+      - name: Compilar todos alvos e preparar cenário descartável
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets
+          if ($LASTEXITCODE -ne 0){throw 'Compilação falhou'}
+          $root=Join-Path $env:RUNNER_TEMP 'tc-merchant-stage'
+          $out=@(cargo +stable run --locked --example dot_qa_comercio -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'MERCHANT_PREPARE_OK farmer=1 wheat=64 emerald=8 reopened=1'){throw 'Preparo falhou'}
+          $file=Get-ChildItem -Path $root -Recurse -Filter mundo.dvxl | Select-Object -First 1
+          if (!$file){throw 'Save ausente'}
+          $before=(Get-FileHash $file.FullName).Hash
+          cargo +stable run --locked --example dot_qa_comercio -- $root
+          if ($LASTEXITCODE -eq 0 -or (Get-FileHash $file.FullName).Hash -cne $before){throw 'Sobrescrita de save'}
+          Write-Output 'MERCHANT_PREPARE_REFUSAL_OK unchanged=1'

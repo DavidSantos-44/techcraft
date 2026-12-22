@@ -97,6 +97,7 @@ pub mod vanilla_loot;
 pub mod vanilla_model;
 pub mod vanilla_structure;
 pub mod village;
+pub mod merchant;
 pub mod weather;
 pub mod wither;
 pub mod world;

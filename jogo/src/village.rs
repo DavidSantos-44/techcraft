@@ -424,6 +424,8 @@ pub struct TradeOffer {
     pub level: u8,
     pub cost_item: ItemId,
     pub cost_count: u8,
+    /// Segunda entrada independente (livro + esmeraldas em negociação futura).
+    pub second_cost: Option<(ItemId,u8)>,
     pub result_item: ItemId,
     pub result_count: u8,
     pub max_uses: u8,
@@ -440,7 +442,7 @@ const fn offer(
     max_uses: u8,
     xp: u32,
 ) -> TradeOffer {
-    TradeOffer { level, cost_item, cost_count, result_item, result_count, max_uses, xp }
+    TradeOffer { level, cost_item, cost_count, second_cost: None, result_item, result_count, max_uses, xp }
 }
 
 /// Tabela de trocas por profissão (dados, não código): vender colheita/
@@ -552,29 +554,29 @@ pub fn execute_trade(
     inventory: &mut Inventory,
     registry: &ItemRegistry,
 ) -> Result<TradeReceipt, TradeError> {
-    let profession = data.profession.ok_or(TradeError::NoProfession)?;
-    let offers = trade_offers(profession);
-    let offer = offers.get(offer_index).copied().ok_or(TradeError::InvalidOffer)?;
-    if data.level < offer.level {
-        return Err(TradeError::LockedLevel);
-    }
-    if data.uses[offer_index] >= offer.max_uses {
-        return Err(TradeError::SoldOut);
-    }
-    let cost = effective_cost(data, offer_index, &offer);
-    if inventory.count_plain_item(offer.cost_item) < cost as u32 {
+    let (offer,cost)=trade_quote(data,offer_index)?;
+    let mut simulated=inventory.clone();
+    if !simulated.remove_plain_item(offer.cost_item,cost as u32)
+        || offer.second_cost.is_some_and(|(item,count)|!simulated.remove_plain_item(item,count as u32))
+    {
         return Err(TradeError::MissingItems);
     }
-    // Simula na cópia: tirar o custo pode abrir o espaço do resultado.
-    let mut simulated = inventory.clone();
-    if !simulated.remove_plain_item(offer.cost_item, cost as u32) {
-        return Err(TradeError::MissingItems);
-    }
-    let result = ItemStack::new(registry, offer.result_item, offer.result_count);
-    if simulated.add(result, registry).is_some() {
-        return Err(TradeError::NoRoom);
-    }
-    *inventory = simulated;
+    let result=ItemStack::new(registry,offer.result_item,offer.result_count);
+    if simulated.add(result,registry).is_some(){return Err(TradeError::NoRoom);}
+    *inventory=simulated;
+    Ok(record_trade(data,offer_index,offer,cost))
+}
+
+pub(crate) fn trade_quote(data:&VillagerData,index:usize)->Result<(TradeOffer,u8),TradeError>{
+    let p=data.profession.ok_or(TradeError::NoProfession)?;
+    let offer=trade_offers(p).get(index).copied().ok_or(TradeError::InvalidOffer)?;
+    if data.level<offer.level{return Err(TradeError::LockedLevel);}
+    if data.uses[index]>=offer.max_uses{return Err(TradeError::SoldOut);}
+    Ok((offer,effective_cost(data,index,&offer)))
+}
+
+/// Só após os dois custos e destino do resultado estarem confirmados.
+pub(crate) fn record_trade(data:&mut VillagerData,offer_index:usize,offer:TradeOffer,cost:u8)->TradeReceipt{
     data.uses[offer_index] = data.uses[offer_index].saturating_add(1);
     if data.restock_timer <= 0.0 {
         data.restock_timer = RESTOCK_SECS;
@@ -582,14 +584,14 @@ pub fn execute_trade(
     let old_level = data.level;
     data.xp = data.xp.saturating_add(offer.xp);
     data.level = level_for_xp(data.xp).max(old_level);
-    Ok(TradeReceipt {
+    TradeReceipt {
         xp: offer.xp,
         leveled_up: data.level > old_level,
         cost_item: offer.cost_item,
         cost_count: cost,
         result_item: offer.result_item,
         result_count: offer.result_count,
-    })
+    }
 }
 
 /// Descanso das trocas: o relógio corre sempre (mais rápido perto da
