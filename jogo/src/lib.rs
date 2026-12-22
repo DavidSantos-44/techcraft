@@ -114,3 +114,5 @@ pub mod falling_blocks;
 pub mod pressure_plate;
 
 pub mod bee;
+
+pub mod bee_tree;

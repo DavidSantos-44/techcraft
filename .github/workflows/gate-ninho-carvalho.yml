@@ -1,0 +1,52 @@
+name: "TechCraft: ninho em carvalho cultivado QA"
+on:
+  push:
+    branches: ['dot/ninho-carvalho-cultivado-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  tree:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar dois caminhos de crescimento, sorteio QA e controle comum
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test arvores_vanilla --test pacote_texturas --test final --test survival -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('BEE_TREE_QA_OK samples=10000 hits=513 routes=2 same_y=1 controls=2 miss=1 blocked=1 bees=3 reopened=1','BEE_TREE_APP_OK consumed=1 nests=1 bees=3 reopened=1','BEES_BREED_STATE_OK parents=2 baby=1 mature_ticks=24000 frozen=100 reopens=3 corruption=1 lure=1 wall=1','BEES_BREED_APP_OK fed=2 flowers_consumed=2 repeated=0 baby=1 reopened=1','BEES_QA_CYCLE_OK capacity=3 honey=5 blocked_exit=1 weather=2 smoke=1 unsafe=1 crop=1 reopens=2 corruption=1')){
+            if ($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Preparador da árvore sem sobrescrita
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "tc-bee-tree-$env:GITHUB_RUN_ID"
+          $out = @(cargo +stable run --locked --example dot_qa_ninho_carvalho -- $qa)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'BEE_TREE_PREPARE_OK grown=1 sapling=1 nests=1 bees=3 reopened=1'){throw 'Falha ao criar arena'}
+          $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+          if($save.Count -ne 1){throw 'Save não identificado'}
+          $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+          $refusal = Start-Process -FilePath (Resolve-Path target/debug/examples/dot_qa_ninho_carvalho.exe) -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+          if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'Sobrescrita indevida'}
+          Write-Output 'BEE_TREE_PREPARE_REFUSAL_OK unchanged=1'
+      - name: Compilar jogo e preparadores
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets
