@@ -484,6 +484,9 @@ pub struct Mob {
     pub(crate) squid_ink_pending:bool,
     /// Dados de comércio/rotina, só para aldeão.
     pub villager: Option<VillagerData>,
+    /// Idade de aldeão V84, derivada do arquivo privado de vila.
+    pub(crate) villager_baby:bool,
+    pub(crate) villager_court_target:Option<Vec3>,
     /// Centro da vila (aldeão/golem): âncora da rotina.
     pub home_center: Option<IVec3>,
     /// Cooldown do teleporte do enderman.
@@ -528,6 +531,8 @@ impl Mob {
             walk_phase: 0.0,
             squid_air:15.,squid_ink_pending:false,
             villager: None,
+            villager_baby:false,
+            villager_court_target:None,
             home_center: None,
             teleport_cooldown: 0.0,
             shoot_cooldown: 1.5,
@@ -581,7 +586,7 @@ impl Mob {
     }
 
     pub fn is_juvenile(&self) -> bool {
-        matches!(self.breeding, crate::breeding::AnimalAge::Juvenile { .. })
+        self.villager_baby||matches!(self.breeding, crate::breeding::AnimalAge::Juvenile { .. })
     }
 
     pub fn visual_scale(&self) -> f32 {
@@ -1585,6 +1590,16 @@ pub fn update_mobs_weather_with_plate_probe(
                     mob.state=MobState::Idle;mob.vel.x=0.;mob.vel.z=0.;
                     if let Some(d)=mob.villager.as_mut(){d.target=None;d.poi_route=None;}
                 }
+            } else if let Some(target)=mob.villager_court_target.filter(|p|{
+                world.villager_breed.is_some()&&world.is_resident(p.block_pos())&&(mob.pos-*p).length()<8.
+            }){
+                // Mesmo alvo de contato (Java speed 0.5, distância 2);
+                // movimento e colisão existentes, não altera posição.
+                mob.state=MobState::Courtship;
+                let (dir,dist)=toward(mob.pos,target);
+                if dist>0.001{mob.yaw=(-dir.x).atan2(-dir.z);}
+                if dist>2.{wish=dir;speed_scale=0.5;}
+                else{mob.vel.x=0.;mob.vel.z=0.;}
             } else {
                 // Dia: decisão por temporizador — passear pela vila,
                 // visitar a estação ou ficar parado.

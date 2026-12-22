@@ -3,7 +3,7 @@
 //! QA explícito por mundo; não altera comércio nem outros mundos.
 use std::collections::{HashMap,HashSet};
 use crate::{block::{self,BlockId,FARMLAND,AIR},drops::DroppedItem,farming,
-    item::{ItemId,ItemStack,ItemRegistry,ITEM_WHEAT,ITEM_SEEDS,ITEM_CARROT,ITEM_POTATO},
+    item::{ItemId,ItemStack,ItemRegistry,ITEM_WHEAT,ITEM_SEEDS,ITEM_CARROT,ITEM_POTATO,ITEM_BREAD,ITEM_BEETROOT},
     math::{IVec3,Vec3},mobs::{Mob,MobKind,MobState},village::{Profession,PoiKind},world::World};
 pub const SLOTS:usize=8;
 pub const MAX_WORKERS:usize=4;
@@ -15,7 +15,7 @@ const WORK_REACH:f32=1.8;
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct PrivateInventory{pub slots:[Option<ItemStack>;SLOTS]}
 impl Default for PrivateInventory{fn default()->Self{Self{slots:[None;SLOTS]}}}
-pub fn gatherable(item:ItemId)->bool{matches!(item,ITEM_WHEAT|ITEM_SEEDS|ITEM_CARROT|ITEM_POTATO)}
+pub fn gatherable(item:ItemId)->bool{matches!(item,ITEM_WHEAT|ITEM_SEEDS|ITEM_CARROT|ITEM_POTATO|ITEM_BREAD|ITEM_BEETROOT)}
 pub fn valid_stack(s:ItemStack)->bool{
     gatherable(s.item)&&(1..=64).contains(&s.count)&&s.durability.is_none()
         &&s.enchants.is_empty()&&s.shulker_box.is_none()&&s.hive_payload.is_none()
@@ -118,7 +118,10 @@ impl FarmState{
         let mut remaining_drops=MAX_DROP_PROBES;
         while examined<mobs.len()&&report.workers<MAX_WORKERS{
             let i=self.worker_cursor%mobs.len();self.worker_cursor=(i+1)%mobs.len();examined+=1;
-            let m=&mobs[i];if !farmer(m,world,player){continue;}
+            let m=&mobs[i];let a_farmer=farmer(m,world,player);
+            let can_breed_pickup=world.villager_breed.is_some()&&m.kind==MobKind::Villager&&!m.is_juvenile()
+                &&m.health>0.&&m.villager.is_some()&&world.is_resident(m.pos.block_pos())&&(m.pos-player).length()<80.;
+            if !a_farmer&&!can_breed_pickup{continue;}
             report.workers+=1;
             // Cursor por trabalhador evita sincronizar a mesma faixa
             // de entidades com o mesmo ID para sempre. 16 por aldeão,
@@ -130,14 +133,16 @@ impl FarmState{
                 let j=*cursor%drops.len();*cursor=j+1;
                 remaining_drops-=1;report.drop_probes+=1;
                 let d=&drops[j];
-                if d.pickup_delay>0.||!valid_stack(d.stack)||!world.is_resident(d.pos.block_pos())||
+                if d.pickup_delay>0.||!valid_stack(d.stack)||
+                    (!world.villager_breed.is_some()&&matches!(d.stack.item,ITEM_BREAD|ITEM_BEETROOT))||
+                    (!a_farmer&&crate::villager_breed::food_value(d.stack.item)==0)||!world.is_resident(d.pos.block_pos())||
                     (d.pos-(m.pos+Vec3::new(0.,0.5,0.))).length()>PICKUP_RADIUS{continue;}
                 let n=d.stack.count;
                 let left=self.inventories.entry(m.id).or_default().insert(d.stack);
                 report.picked+=u32::from(n-left);
                 if left==0{drops.swap_remove(j);*cursor=j;}else{drops[j].stack.count=left;}
             }
-            if !is_day||!working(m){continue;}
+            if !is_day||!a_farmer||!working(m){continue;}
             let p=m.pos.block_pos();let mut candidates=[None;MAX_CROP_PROBES];let mut n=0;
             for dy in -1..=1{for dz in -1..=1{for dx in -1..=1{
                 let c=p+IVec3::new(dx,dy,dz);report.crop_probes+=1;

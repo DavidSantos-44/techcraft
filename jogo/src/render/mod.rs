@@ -6304,6 +6304,18 @@ impl App {
         }
     }
 
+    fn tick_villager_breed(&mut self,is_day:bool)->crate::villager_breed::BreedReport{
+        let Some(mut state)=self.world.villager_breed.take()else{return crate::villager_breed::BreedReport::default();};
+        let Some(mut farm)=self.world.villager_farm.take()else{
+            self.world.villager_breed=Some(state);return crate::villager_breed::BreedReport::default();
+        };
+        let report=state.tick(&self.world,&mut self.mobs,&mut farm,self.player.pos,is_day);
+        self.world.villager_farm=Some(farm);self.world.villager_breed=Some(state);
+        for &p in &report.hearts{self.particles.burst_hearts(p+Vec3::new(0.,1.8,0.),crate::anim::HeartBurst::Fed);}
+        for &p in &report.births{self.particles.burst_hearts(p+Vec3::new(0.,0.8,0.),crate::anim::HeartBurst::Birth);}
+        report
+    }
+
     /// Lavoura QA opt-in, após atualização das entidades de item.
     fn tick_villager_farm(&mut self,dt:f32,is_day:bool)->crate::villager_farm::FarmReport{
         let Some(mut state)=self.world.villager_farm.take()else{return crate::villager_farm::FarmReport::default();};
@@ -9019,8 +9031,10 @@ impl App {
         self.close_ui();
         self.sync_villager_restock_day();
         if let Some(state)=self.world.villager_farm.as_mut(){state.cleanup(&self.mobs);}
+        if let Some(state)=self.world.villager_breed.as_mut(){state.cleanup(&self.mobs);}
         for dim in &mut self.inactive{
             if let Some(state)=dim.world.villager_farm.as_mut(){state.cleanup(&dim.mobs);}
+            if let Some(state)=dim.world.villager_breed.as_mut(){state.cleanup(&dim.mobs);}
         }
         self.prune_item_frame_support();self.prune_sign_support(None);
         self.drain_dispenser_orphans();
@@ -10453,6 +10467,7 @@ impl App {
         while self.farm_acc >= 0.05 {
             self.farm_acc -= 0.05;
             self.farm_clock = self.farm_clock.saturating_add(1);
+            if self.world.villager_breed.is_some(){self.tick_villager_breed(sun>0.02);}
             if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
             self.world.tick_armor_stands_qa(0.05);
             if self.farm_active {
@@ -22323,5 +22338,75 @@ mod villager_farm_app_tests{
         assert_eq!(count(&a,crate::item::ITEM_SEEDS)+1,seeds);
         assert_eq!(a.mobs.len(),1);
         println!("VILLAGER_FARM_APP_OK harvest=1 planted=1 consumed=1 conserved=1 reopens=2 v80=1");
+    }
+}
+
+#[cfg(test)]
+mod villager_breed_app_tests{
+    use super::*;
+    #[test]
+    fn villager_breed_app_actual_courtship_save_and_child(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-villager-breed-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=App::build(AudioEngine::silent_for_test);
+        a.world=World::new(84101);a.base_seed=84101;a.screen=ShellScreen::Playing;a.eco=None;
+        a.current_world=Some(WorldEntry{name:"QA reprodução da vila".into(),slug:"qa-bebe-vila".into(),dir:root.0.clone(),
+            save_path:path.clone(),seed:Some(84101),mode:None,size_bytes:0,modified_unix:None});
+        for x in 1..=14{for z in 1..=14{for y in 159..=164{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{crate::block::AIR});
+        }}}
+        let beds=[IVec3::new(4,160,10),IVec3::new(6,160,10),IVec3::new(11,160,8)];
+        for p in beds{assert!(crate::building::place_bed(&mut a.world,p,0));}
+        a.player=Player::new(Vec3::new(4.5,160.,4.5));a.spawn=a.player.pos;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.day.day_index=5;a.day.time_of_day=0.25;a.world.restock_clock=crate::village_restock::DayStamp::new(5,0.25);
+        let mut farm=crate::villager_farm::FarmState::default();
+        for(i,x) in [5.5,6.5].into_iter().enumerate(){
+            let id=91+i as u64;let mut m=Mob::new(MobKind::Villager,Vec3::new(x,160.,5.5),id);m.id=id;
+            m.villager=Some(crate::village::VillagerData::new(None,beds[i],beds[i],beds[i],beds[i]));
+            m.think_timer=1000.;a.mobs.push(m);
+            let mut inv=crate::villager_farm::PrivateInventory::default();
+            inv.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_BREAD,3));farm.inventories.insert(id,inv);
+        }
+        a.world.villager_farm=Some(farm);
+        // Mundo sem perfil V84 ignora reprodução mesmo com os estoques.
+        assert_eq!(a.tick_villager_breed(true).started,0);assert_eq!(a.mobs.len(),2);
+        a.world.villager_breed=Some(crate::villager_breed::BreedState::default());
+        let step=|app:&mut App|{
+            let before:Vec<_>=app.mobs.iter().map(|m|(m.id,m.pos)).collect();
+            let report=app.tick_villager_breed(true);
+            // Reprodução não deve mover nenhum aldeão já existente.
+            // A física independente pode subir degrau de 1,02 ou cair
+            // mais que 0,5 no tick (limite antigo artificial).
+            for &(id,p)in &before{let m=app.mobs.iter().find(|m|m.id==id).unwrap();assert_eq!(m.pos,p,"teleporte no cortejo {id}");}
+            crate::mobs::update_mobs(&mut app.mobs,&app.world,app.player.pos,false,1.,0.05);
+            for (id,p)in before{if let Some(m)=app.mobs.iter().find(|m|m.id==id){
+                let d=m.pos-p;assert!(d.x*d.x+d.z*d.z<0.5*0.5,"deslocamento horizontal {id}: {p:?}->{:?}",m.pos);
+                if d.y.abs()>=0.5{println!("VILLAGER_BREED_PHYSICS_STEP id={id} vertical={:.3} y0={:.3} y1={:.3}",d.y,p.y,m.pos.y);}
+            }}
+            report
+        };
+        for _ in 0..100{assert!(step(&mut a).births.is_empty());}
+        assert_eq!(a.world.villager_farm.as_ref().unwrap().inventories[&91].count(crate::item::ITEM_BREAD),3);
+        assert!(a.save_game());assert_eq!(save::load_game(&path).unwrap().versao,84);
+        a.load_save_from(&path).unwrap();a.eco=None;assert_eq!(a.mobs.len(),2);
+        for m in &mut a.mobs{m.think_timer=1000.;}
+        let mut born=false;
+        for _ in 0..400{if !step(&mut a).births.is_empty(){born=true;break;}}
+        assert!(born&&a.mobs.len()==3);
+        let child=a.mobs.iter().find(|m|m.is_juvenile()).unwrap().id;
+        assert!(a.world.villager_farm.as_ref().unwrap().inventories.is_empty());
+        assert_eq!(a.world.villager_breed.as_ref().unwrap().life(child).age,-24000);
+        assert!(a.save_game());a.load_save_from(&path).unwrap();a.eco=None;
+        assert_eq!(a.mobs.len(),3);assert!(a.mobs.iter().find(|m|m.id==child).unwrap().is_juvenile());
+        assert_eq!(a.world.villager_breed.as_ref().unwrap().life(child).age,-24000);
+        for _ in 0..120{assert!(step(&mut a).births.is_empty());}
+        assert_eq!(a.mobs.len(),3);
+        assert_eq!(a.world.villager_breed.as_ref().unwrap().life(child).age,-23880);
+        println!("VILLAGER_BREED_APP_OK outside_qa=0 courtship_reopen=1 birth=1 food=6 baby=1 reopens=2 age_delta=120 duplicate=0");
     }
 }

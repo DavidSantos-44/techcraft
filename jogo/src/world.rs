@@ -82,6 +82,8 @@ pub struct World {
     pub restock_clock: Option<crate::village_restock::DayStamp>,
     /// Inventário privado e lavoura somente no mundo QA marcado.
     pub villager_farm:Option<crate::villager_farm::FarmState>,
+    /// Reprodução de aldeão QA exclusivamente em mundo V84 marcado.
+    pub villager_breed:Option<crate::villager_breed::BreedState>,
     chunks: HashMap<ChunkPos, Chunk>,
     // Estado visual derivado do combustível, não vai para o save.
     lit_furnace_cells: HashMap<ChunkPos, Vec<[i32; 3]>>,
@@ -138,6 +140,7 @@ impl World {
             registry: BlockRegistry::new(),
             restock_clock: None,
             villager_farm:None,
+            villager_breed:None,
             chunks: HashMap::new(),
             lit_furnace_cells: HashMap::new(),
             end_city_plan: None,
