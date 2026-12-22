@@ -20,6 +20,8 @@
 mod city_banner;
 mod phantom_qa;
 mod phantom_draw;
+#[cfg(feature = "experimental-mesh-sections-app")]
+mod mesh_partial;
 #[cfg(feature = "qa-cat-arena")]
 mod cat_arena;
 
@@ -356,6 +358,13 @@ struct GpuVertex {
     light: [f32; 2],
 }
 
+impl From<&crate::meshing::Vertex> for GpuVertex {
+    fn from(v:&crate::meshing::Vertex)->Self {
+        Self {position:v.position,normal:v.normal,color:v.color,uv:v.uv,tile:v.tile,light:v.light}
+    }
+}
+
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Uniforms {
@@ -411,6 +420,8 @@ struct SectionBuffers {
 /// Buffers de um chunk divididos por seção de 16³, com a conectividade
 /// do occlusion culling calculada junto com a mesh na thread.
 struct ChunkBuffers {
+    #[cfg(feature = "experimental-mesh-sections-app")]
+    ticket: Option<crate::mesh_publication_probe::Ticket>,
     sections: Vec<SectionBuffers>,
     connectivity: [Connectivity; SECTIONS_PER_CHUNK],
 }
@@ -703,6 +714,8 @@ struct Gfx {
     shadow_resolution: u32,
     depth_view: wgpu::TextureView,
     chunks: HashMap<ChunkPos, ChunkBuffers>,
+    #[cfg(feature = "experimental-mesh-sections-app")]
+    mesh_device_lost: Arc<std::sync::atomic::AtomicBool>,
     /// Sobe a cada upload/remoção/limpeza de chunk: invalida o cache
     /// de occlusion e o shadow map (casters/conectividade mudaram).
     chunk_version: u64,
@@ -867,7 +880,13 @@ impl Gfx {
         device.on_uncaptured_error(Box::new(|error| {
             crate::diag::error(&format!("gpu: erro nao capturado do wgpu: {error}"));
         }));
-        device.set_device_lost_callback(|reason, message| {
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        let mesh_device_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        let lost_flag = mesh_device_lost.clone();
+        device.set_device_lost_callback(move |reason, message| {
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            lost_flag.store(true, std::sync::atomic::Ordering::Release);
             crate::diag::error(&format!(
                 "gpu: device perdido ({reason:?}): {message}"
             ));
@@ -1546,6 +1565,8 @@ impl Gfx {
             shadow_resolution,
             depth_view,
             chunks: HashMap::new(),
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            mesh_device_lost,
             chunk_version: 0,
             shadow_cache: ShadowCache::default(),
             hud_buffer,
@@ -1744,29 +1765,24 @@ impl Gfx {
         vertices: &[crate::meshing::Vertex],
         indices: &[u32],
     ) -> Option<BufferPair> {
-        if indices.is_empty() {
-            return None;
-        }
-        let gpu_vertices: Vec<GpuVertex> = vertices
-            .iter()
-            .map(|v| GpuVertex {
-                position: v.position,
-                normal: v.normal,
-                color: v.color,
-                uv: v.uv,
-                tile: v.tile,
-                light: v.light,
-            })
-            .collect();
-        let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        Self::upload_pair_device(&self.device,vertices,indices,false)
+    }
+
+    fn upload_pair_device(
+        device: &wgpu::Device, vertices: &[crate::meshing::Vertex], indices: &[u32], readback: bool,
+    ) -> Option<BufferPair> {
+        if indices.is_empty() { return None; }
+        let readback_usage=if readback {wgpu::BufferUsages::COPY_SRC}else{wgpu::BufferUsages::empty()};
+        let gpu_vertices: Vec<GpuVertex> = vertices.iter().map(GpuVertex::from).collect();
+        let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("chunk-vertices"),
             contents: bytemuck::cast_slice(&gpu_vertices),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | readback_usage,
         });
-        let ib = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("chunk-indices"),
             contents: bytemuck::cast_slice(indices),
-            usage: wgpu::BufferUsages::INDEX,
+            usage: wgpu::BufferUsages::INDEX | readback_usage,
         });
         Some((vb, ib, indices.len() as u32))
     }
@@ -1788,7 +1804,11 @@ impl Gfx {
                 quads: mesh.quad_count(),
             })
             .collect();
-        self.chunks.insert(pos, ChunkBuffers { sections, connectivity });
+        self.chunks.insert(pos, ChunkBuffers {
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            ticket: None,
+            sections, connectivity
+        });
         self.chunk_version = self.chunk_version.wrapping_add(1);
         self.shadow_cache.invalidate();
     }
@@ -2347,6 +2367,8 @@ struct App {
     stream_epoch: u64,
     /// Resultados de meshing prontos esperando orçamento de upload.
     mesh_ready: VecDeque<MeshJobResult>,
+    #[cfg(feature = "experimental-mesh-sections-app")]
+    mesh_partial: Option<mesh_partial::State>,
     /// Threads de geração e de meshing de chunks.
     generation: GenerationPool,
     city_profile: Option<save::end_city_profile::CityProfile>,
@@ -2421,6 +2443,11 @@ impl App {
         let mut app = Self::build(|| AudioEngine::new(std::path::PathBuf::from("audio.cfg")));
         // Título primeiro: migra save antigo, carrega configurações e
         // lista mundos. O mundo gerado vira o panorama de fundo.
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        if std::env::var_os("TECHCRAFT_MALHA_PARCIAL").as_deref()==Some(std::ffi::OsStr::new("1")) {
+            app.enable_partial_meshing();
+            crate::diag::info("Ensaio explícito: malha parcial por seção");
+        }
         app.init_shell();
         app
     }
@@ -2606,6 +2633,8 @@ impl App {
             mesh_next_seq: 0,
             stream_epoch: 0,
             mesh_ready: VecDeque::new(),
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            mesh_partial: None,
             // 3 + 3 threads no Ryzen 5600H (6 núcleos/12 threads):
             // sobra folga para a thread principal e o SO.
             generation: GenerationPool::new(3),
@@ -2676,6 +2705,10 @@ impl App {
         }
         self.mesh_next_seq += 1;
         self.mesh_version.insert(pos, self.mesh_next_seq);
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        if let Some(state)=&mut self.mesh_partial {
+            state.gate.track_request(pos,self.stream_epoch,self.mesh_next_seq);
+        }
         if self.mesh_queued.insert(pos) {
             self.mesh_queue.push_back(pos);
         }
@@ -2756,6 +2789,8 @@ impl App {
             }
             prune_mesh_queue |= self.mesh_queued.remove(&pos);
             self.mesh_version.remove(&pos);
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            if let Some(state)=&mut self.mesh_partial { state.gate.leave(pos); }
         }
         if prune_mesh_queue {
             // Remova os pedidos cancelados antes que a posição possa
@@ -2856,6 +2891,16 @@ impl App {
     }
 
     fn upload_ready(&mut self, budget: &mut FrameBudget) -> usize {
+        self.upload_ready_impl(budget,
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            Self::upload_partial_result,
+        )
+    }
+
+    fn upload_ready_impl(&mut self,budget:&mut FrameBudget,
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        mut partial_upload:impl FnMut(&mut Self,crate::jobs::PartialResult)->crate::mesh_publication_probe::Outcome,
+    )->usize {
         let mut uploaded = 0;
         let mut upload_budget = self.config.settings().upload_budget;
         while upload_budget > 0 && budget.allow(StreamQueue::Upload) {
@@ -2868,6 +2913,28 @@ impl App {
                 continue; // ficou obsoleto esperando o upload
             }
             let t = Instant::now();
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            let result = {
+                let mut result=result;
+                if let Some(partial)=result.partial.take() {
+                    use crate::mesh_publication_probe::{Outcome,Work};
+                    let was_delta=matches!(partial.work,Work::Delta{..});
+                    let outcome=partial_upload(self,partial);
+                    budget.spend(StreamQueue::Upload,t.elapsed().as_secs_f32()*1000.0);
+                    upload_budget-=1;
+                    if matches!(outcome,Outcome::Published) { uploaded+=1; }
+                    else if outcome==Outcome::NeedFull || (was_delta && outcome==Outcome::UploadFailed) {
+                        self.queue_mesh(result.pos); // base invalidada: uma tentativa Full
+                    } else if outcome==Outcome::UploadFailed {
+                        // Falha de Full persistente (ex. VRAM insuficiente): não
+                        // girar retry a cada frame. Próxima edição/recriação
+                        // pede Full; buffers anteriores ficam intocados.
+                        crate::diag::error("malha parcial: Full rejeitado; aguarda edição/recriação");
+                    }
+                    continue;
+                }
+                result
+            };
             if let Some(gfx) = &mut self.gfx {
                 gfx.upload_chunk(result.pos, &result.sections, result.connectivity);
             }
@@ -2879,6 +2946,16 @@ impl App {
     }
 
     fn submit_snapshots(&mut self, budget: &mut FrameBudget) -> usize {
+        self.submit_snapshots_impl(budget,
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            |app,pos|app.gfx.as_ref().and_then(|g|g.chunks.get(&pos)).and_then(|c|c.ticket),
+        )
+    }
+
+    fn submit_snapshots_impl(&mut self,budget:&mut FrameBudget,
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        mut gpu_ticket:impl FnMut(&Self,ChunkPos)->Option<crate::mesh_publication_probe::Ticket>,
+    )->usize {
         let mut submitted = 0;
         let in_flight_cap = self.config.settings().mesh_in_flight;
         // Snapshot é copiado na thread principal (~1 ms cada): orçamento
@@ -2893,6 +2970,10 @@ impl App {
             (self.player.pos.z + (self.player.vel.z * 2.0).clamp(-64.0, 64.0)).floor() as i32,
         );
         while self.meshing.in_flight() < in_flight_cap && budget.allow(StreamQueue::Snapshot) {
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            if self.mesh_partial.is_some() && self.meshing.in_flight()+self.mesh_ready.len() >= in_flight_cap {
+                break; // snapshots retidos: mesmo teto de resultados + trabalhos em voo
+            }
             if self.mesh_queue.is_empty() {
                 break;
             }
@@ -2931,8 +3012,24 @@ impl App {
             };
             let measured = self.snapshot_probe.as_ref().map(|_|t.elapsed().as_secs_f32()*1000.0);
             let seq = self.mesh_version.get(&pos).copied().unwrap_or(0);
-            self.meshing
-                .submit(self.stream_epoch, seq, snapshot, self.world.registry.clone());
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            let snapshot=if self.mesh_partial.is_some() {
+                let ticket=gpu_ticket(self,pos);
+                let state=self.mesh_partial.as_mut().unwrap();
+                // Usa sequência real; nenhum contador paralelo e nenhum
+                // pedido fora do teto do pool/scheduler de streaming.
+                if !state.submit(&mut self.meshing,pos,snapshot,&self.world.registry,ticket) {
+                    self.queue_mesh(pos);
+                    break;
+                }
+                None
+            } else { Some(snapshot) };
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            if let Some(snapshot)=snapshot {
+                self.meshing.submit(self.stream_epoch,seq,snapshot,self.world.registry.clone());
+            }
+            #[cfg(not(feature = "experimental-mesh-sections-app"))]
+            self.meshing.submit(self.stream_epoch,seq,snapshot,self.world.registry.clone());
             budget.spend(StreamQueue::Snapshot, t.elapsed().as_secs_f32() * 1000.0);
             if let (Some(probe),Some(ms)) = (&mut self.snapshot_probe,measured) {
                 probe.record(ms,self.snapshot_legacy); // uma captura enviada ao pool
@@ -7483,6 +7580,8 @@ impl App {
         self.campfire_view.clear();
         self.falling.suspend_all();
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        if let Some(state)=&mut self.mesh_partial {state.gate.reset_epoch(self.stream_epoch);}
         self.streamer = ChunkStreamer::new(StreamConfig {
             radius: self.config.radius,
             unload_margin: 1,
@@ -11846,6 +11945,8 @@ impl ApplicationHandler for App {
             "{GAME_TITLE}: tela inicial (Jogar, Novo mundo, Configuracoes, Sair)."
         ));
         self.gfx = Some(gfx);
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        self.mesh_device_replaced();
         self.reload_city_banners();
         // A janela nasceu no estado das configuracoes: nada a
         // reaplicar ate o jogador alternar (F11 ou configuracoes).

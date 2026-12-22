@@ -57,6 +57,8 @@ pub mod kinetic;
 pub mod light;
 pub mod math;
 pub mod meshing;
+#[cfg(feature = "qa-mesh-sections")]
+pub mod mesh_publication_probe;
 pub mod mob_model;
 pub mod mobs;
 pub mod occlusion;
