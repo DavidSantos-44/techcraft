@@ -988,6 +988,34 @@ fn instant_health_delta(kind: EffectKind, amplifier: u8, factor: f32, undead: bo
     if heals { amount } else { -amount }
 }
 
+fn ignores_poison_and_regen(kind: MobKind, tags: Option<&crate::vanilla_data::TagBake>) -> bool {
+    tags.and_then(|t| t.get("entity_type", "ignores_poison_and_regen"))
+        .map_or_else(|| matches!(kind, MobKind::Zombie | MobKind::PigZombie |
+            MobKind::Skeleton | MobKind::WitherSkeleton), |tag| tag.mobs.contains(&kind))
+}
+
+#[cfg(test)]
+mod poison_regen_tag_test {
+    use super::*;
+    use crate::vanilla_data::{ResolvedTag,TagBake};
+    #[test]
+    fn tag_local_e_fallback_nao_releem_jar() {
+        for kind in [MobKind::Zombie,MobKind::PigZombie,MobKind::Skeleton,MobKind::WitherSkeleton] {
+            assert!(ignores_poison_and_regen(kind,None));
+        }
+        assert!(!ignores_poison_and_regen(MobKind::Cow,None));
+        let mut data=TagBake::default();
+        let mut tag=ResolvedTag::default();
+        tag.mobs.insert(MobKind::Cow);
+        data.by_key.insert("entity_type/ignores_poison_and_regen".into(),tag);
+        // Fixture sintética prova que a decisão é da tag carregada,
+        // e não um novo hardcode. Não representa a tag real da Mojang.
+        assert!(ignores_poison_and_regen(MobKind::Cow,Some(&data)));
+        assert!(!ignores_poison_and_regen(MobKind::Zombie,Some(&data)));
+        println!("JAVA_EFFECT_LOCAL_TAG_OK fallback=4 loaded_override=2");
+    }
+}
+
 /// Aplica o efeito de uma poção num mob (arremessável). Devolve true
 /// se o mob morreu do efeito instantâneo.
 pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool {
@@ -996,6 +1024,13 @@ pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool
     };
     if mob.health <= 0.0 {
         return false;
+    }
+    // Java 1.20.5+ usa a tag entity_type/ignores_poison_and_regen.
+    // Reutiliza a tag local já convertida, sem reler arquivos em jogo.
+    if matches!(kind, EffectKind::Poison | EffectKind::Regeneration) {
+        if ignores_poison_and_regen(mob.kind, crate::vanilla_data::global().map(|d| &d.tags)) {
+            return false;
+        }
     }
     if kind.is_instant() {
         let undead = matches!(mob.kind, MobKind::Zombie | MobKind::PigZombie |

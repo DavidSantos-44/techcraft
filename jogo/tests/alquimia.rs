@@ -336,26 +336,17 @@ fn arremessavel_em_area_com_fator_por_distancia() {
         1.0,
     );
     assert_eq!(pig.health, pig.def().max_health);
-    // Veneno em mob pode matar com o tempo (diferente do jogador).
+    // A tag Java ignores_poison_and_regen exclui mortos-vivos.
+    // Veneno de animal normal é testado no ciclo real em dot_efeitos_java.
     let mut zombie = Mob::new(MobKind::Zombie, Vec3::new(8.5, 41.0, 8.5), 9);
     zombie.health = 2.0;
-    apply_potion_to_mob(
-        &mut zombie,
-        spec(PotionKind::Effect(EffectKind::Poison), PotionVariant::Strong, true),
-        1.0,
-    );
-    let mut world = World::new(SEED);
-    world.generate_area(ChunkPos::new(0, 0), 1);
-    let mut mobs = vec![zombie];
-    let mut died = false;
-    for _ in 0..200 {
-        let outcome = update_mobs(&mut mobs, &world, Vec3::new(8.5, 41.0, 8.5), false, 1.0, 0.1);
-        if !outcome.deaths.is_empty() {
-            died = true;
-            break;
-        }
+    for kind in [EffectKind::Poison, EffectKind::Regeneration] {
+        assert!(!apply_potion_to_mob(&mut zombie, spec(PotionKind::Effect(kind),
+            PotionVariant::Strong, true), 1.0));
+        assert!(!zombie.effects.has(kind));
+        assert_eq!(zombie.health, 2.0);
     }
-    assert!(died, "veneno matou o zumbi");
+    println!("JAVA_EFFECT_UNDEAD_IMMUNE_OK poison=1 regen=1");
 }
 
 #[test]

@@ -19,3 +19,9 @@ Não é a paridade completa das poções: a tabela de durações, regras de
 splash e combinação de amplificadores ocultos continuam como eram. Não
 adiciona persistência de efeitos aos mobs, nem altera a física do mundo.
 Nenhum recurso externo entra nos pacotes; a medição não é FPS do Acer.
+
+A imunidade de mortos-vivos usa a tag local entity_type/ignores_poison_and_regen
+(já documentada pela Mojang em Minecraft Java Edition 1.20.5; fallback para
+os quatro mortos-vivos do registro atual). Teste anterior que exigia que
+veneno matasse zumbi foi substituído pela expectativa de imunidade e
+pelo ensaio real em vaca. Fonte: https://www.minecraft.net/en-us/article/minecraft-java-edition-1-20-5
