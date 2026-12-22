@@ -390,5 +390,25 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
         w=loaded.world;
     }
     println!("VILLAGER_FARM_MIXED_FOOTERS_OK inventory=80 restock=62 observer=59 inner_bytes=1 reopens=2");
+    let baseline=serialize(&w,mob);assert_eq!(save_version_of(&baseline),Some(80));
+    let mut breed=jogo_voxel::villager_breed::BreedState::default();
+    breed.records.insert(mob.id,jogo_voxel::villager_breed::Life{age:6000,food:3});
+    w.villager_breed=Some(breed);
+    for _ in 0..2{
+        let bytes=serialize(&w,mob);assert_eq!(save_version_of(&bytes),Some(84));
+        let footer=bytes.len()-4-12;assert_eq!(&bytes[footer+8..footer+12],b"VBL4");
+        assert_eq!(u32::from_le_bytes(bytes[footer+4..footer+8].try_into().unwrap()),80);
+        let n=u32::from_le_bytes(bytes[footer..footer+4].try_into().unwrap())as usize;
+        let mut inner=bytes[..footer-n].to_vec();inner[4..8].copy_from_slice(&80u32.to_le_bytes());
+        let crc=jogo_voxel::texpack::crc32(&inner);inner.extend_from_slice(&crc.to_le_bytes());assert_eq!(inner,baseline);
+        let loaded=game_from_bytes(&bytes).unwrap();assert_eq!(loaded.versao,84);
+        assert_eq!(loaded.world.villager_breed.as_ref().unwrap().life(mob.id),jogo_voxel::villager_breed::Life{age:6000,food:3});
+        assert_eq!(loaded.world.villager_farm.as_ref().unwrap().inventories[&mob.id],inv);
+        assert_eq!(loaded.world.farm_records(),colored);assert_eq!(loaded.world.bees,colony);
+        assert_eq!(loaded.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+        assert_eq!(loaded.world.item_frames(),&expected);assert_eq!(loaded.world.squid_records(),&rows);
+        assert_eq!(loaded.player.unwrap().survival,player.survival);w=loaded.world;
+    }
+    println!("VILLAGER_BREED_MIXED_FOOTERS_OK breed=84 inventory=80 restock=62 observer=59 inner_bytes=1 reopens=2");
     }
 }

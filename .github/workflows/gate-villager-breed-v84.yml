@@ -1,0 +1,73 @@
+name: "TechCraft: reprodução aldeões, idade e leito real V84"
+on:
+  push:
+    branches: ['dot/qa-aldeao-reproducao-v84']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  villager_breed:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Comida real, leito livre, 24000 ticks, save e App
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib --test dot_villager_breed villager_breed -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            '^VILLAGER_BREED_FOOD_OK threshold=12 bread=4 crops=1 mixed_excess=3 slot_order=1 insufficient=1$',
+            '^VILLAGER_BREED_BED_REFUSAL_OK no_bed=1 blocked=1 parents_food_spent=2 births=0 cooldown=0$',
+            '^VILLAGER_BREED_AGE_OK child=1 unique_bed=1 no_teleport=1 cooldown=6000 grow=24000 cold=100 limit=3 courtship=[0-9]+$',
+            '^VILLAGER_BREED_COMPETE_OK pairs=2 beds=5 births=1 refused=1 duplicate=0$',
+            '^VILLAGER_BREED_V84_OK reopens=2 age=1 excess=3 id=1 dimension=1 corrupt=4 legacy=1 inner80=1$',
+            '^VILLAGER_BREED_APP_OK outside_qa=0 courtship_reopen=1 birth=1 food=6 baby=1 reopens=2 age_delta=120 duplicate=0$'
+          )){
+            if($status -ne 0 -or -not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: Quatorze rodapés e bytes internos V80 preservados
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --test dot_integracao_estado_puffer_moldura -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          if($status -ne 0 -or $out -cnotcontains 'VILLAGER_BREED_MIXED_FOOTERS_OK breed=84 inventory=80 restock=62 observer=59 inner_bytes=1 reopens=2'){throw 'Rodapés V84'}
+      - name: Regressões de aldeões, lavoura, comércio e vilas
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_villager_farm --test dot_aldeao_reivindicacoes --test dot_villager_poi_route --test aldeoes --test dot_aldeao_reposicao --test dot_aldeao_restock_dia --test vilas_v13 --test dot_integracao_estado_puffer_moldura
+      - name: Preparar mundo descartável sem sobrescrever
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tc-villager-breed-v84'
+          $out=@(cargo +stable run --locked --example dot_qa_villager_breed -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'VILLAGER_BREED_PREPARE_OK adults=2 beds=3 private_bread=6 player_bread=6 v84=1 reopened=1'){throw 'Preparo falhou'}
+          $file=Get-ChildItem -Path $root -Recurse -Filter mundo.dvxl | Select-Object -First 1
+          if(!$file){throw 'Save ausente'}
+          $before=(Get-FileHash $file.FullName).Hash
+          cargo +stable run --locked --example dot_qa_villager_breed -- $root
+          if($LASTEXITCODE -eq 0 -or (Get-FileHash $file.FullName).Hash -cne $before){throw 'Sobrescrita'}
+          Write-Output 'VILLAGER_BREED_PREPARE_REFUSAL_OK unchanged=1'
+          exit 0
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

@@ -165,6 +165,7 @@ pub fn reconcile(world:&World,mobs:&mut[Mob],player:Vec3,is_day:bool,dt:f32)->Cl
             let owner=claims.beds.entry(p).or_insert(m.id);*owner=(*owner).min(m.id);
         }
         if let Probe::Valid(p)=workstation_probe(world,&d){
+            if m.is_juvenile(){continue;}
             let winner=claims.work.entry(p).or_insert((m.id,d.xp));
             if d.xp>winner.1||(d.xp==winner.1&&m.id<winner.0){*winner=(m.id,d.xp);}
         }
@@ -174,12 +175,13 @@ pub fn reconcile(world:&World,mobs:&mut[Mob],player:Vec3,is_day:bool,dt:f32)->Cl
     let mut pending=Vec::new();
     for (i,m) in mobs.iter_mut().enumerate(){
         if !alive(m)||!world.is_resident(m.pos.block_pos())||(m.pos-player).length()>80.{continue;}
+        let juvenile=m.is_juvenile();
         let Some(d)=m.villager.as_mut()else{continue;};
         d.claim_timer=(d.claim_timer-dt.max(0.)).max(0.);
         if d.claim_timer>0.{continue;}
         let bed=bed_head(world,d.bed);let work=workstation_probe(world,d);
         let need_bed=match bed{Probe::Cold=>false,Probe::Missing=>true,Probe::Valid(p)=>claims.bed_owner(p)!=Some(m.id)};
-        let need_work=is_day&&match work{Probe::Cold=>false,Probe::Missing=>true,Probe::Valid(p)=>claims.work_owner(p)!=Some(m.id)};
+        let need_work=is_day&&!juvenile&&match work{Probe::Cold=>false,Probe::Missing=>true,Probe::Valid(p)=>claims.work_owner(p)!=Some(m.id)};
         if need_bed||need_work{
             d.claim_timer=SEARCH_DELAY;
             pending.push((i,need_bed,need_work,d.xp,m.id));
@@ -218,4 +220,21 @@ pub fn reconcile(world:&World,mobs:&mut[Mob],player:Vec3,is_day:bool,dt:f32)->Cl
         if budget_deferred{d.claim_timer=BUDGET_RETRY;}
     }
     claims
+}
+
+/// Procura vaga real para a criança, reaproveitando identidade da cama,
+/// orçamento residente e pathfinder. Não altera reivindicação dos pais.
+pub fn vacant_bed_for_birth(world:&World,mobs:&[Mob],parent:Vec3,budget:&mut crate::village_nav::NavBudget)->crate::village_nav::Plan{
+    let mut claims=Claims::default();
+    for m in mobs.iter().filter(|m|alive(m)){
+        if let Probe::Valid(p)=bed_head(world,m.villager.unwrap().bed){
+            claims.beds.entry(p).or_insert(m.id);
+        }
+    }
+    let (candidates,stats)=candidates(world,parent.block_pos(),Search::Bed,&claims);
+    let points:Vec<_>=candidates.into_iter().filter_map(|(p,_)|crate::villager_breed::bed_clear(world,p).then_some(p)).collect();
+    let result=crate::village_nav::plan(world,parent,&points,crate::village_nav::Purpose::Bed,budget);
+    if matches!(result,crate::village_nav::Plan::NoPath)&&stats.cells_scanned>=MAX_POI_CELLS_PER_TICK{
+        crate::village_nav::Plan::Deferred
+    }else{result}
 }
