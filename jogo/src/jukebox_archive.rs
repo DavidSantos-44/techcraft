@@ -96,6 +96,61 @@ pub fn decode(base:&[u8],archive:Option<&[u8]>,is_jukebox:impl Fn(Anchor)->bool)
     Ok(boxes)
 }
 
+const FOOTER:&[u8;4]=b"JBF1";
+fn checked_body(bytes:&[u8])->Result<(&[u8],u32),ArchiveError>{
+    if bytes.len()<12{return Err(ArchiveError::Truncated);}
+    let (body,crc)=bytes.split_at(bytes.len()-4);
+    if !body.starts_with(b"DVXL"){return Err(ArchiveError::InvalidBase);}
+    if crate::texpack::crc32(body)!=u32::from_le_bytes(crc.try_into().unwrap()){
+        return Err(ArchiveError::Corrupt);
+    }
+    let version=u32::from_le_bytes(body[4..8].try_into().unwrap());
+    if version==0{return Err(ArchiveError::WrongVersion);}
+    Ok((body,version))
+}
+/// Integração separável no writer externo de SaveGame. `has_new_content`
+/// significa bloco jukebox (também vazio) ou item/disco em slots do
+/// jogo, inclusive dimensões inativas. O archive ocupado é opcional,
+/// mas a versão 67 identifica mesmo um mundo com jukebox vazia.
+pub fn wrap_game(mut base:Vec<u8>,boxes:&Jukeboxes,has_new_content:bool,
+    is_jukebox:impl Fn(Anchor)->bool)->Result<Vec<u8>,ArchiveError>{
+    let (_,inner)=checked_body(&base)?;
+    if inner>=VERSION{return Err(ArchiveError::WrongVersion);}
+    if !has_new_content&&boxes.is_empty(){return Ok(base);}
+    let archive=encode(&base,boxes,is_jukebox)?.unwrap_or_default();
+    base.truncate(base.len()-4);
+    base.extend_from_slice(&archive);
+    base.extend_from_slice(&(archive.len() as u32).to_le_bytes());
+    base.extend_from_slice(&inner.to_le_bytes());base.extend_from_slice(FOOTER);
+    base[4..8].copy_from_slice(&VERSION.to_le_bytes());
+    let crc=crate::texpack::crc32(&base);base.extend_from_slice(&crc.to_le_bytes());
+    Ok(base)
+}
+pub struct SplitGame<'a>{
+    /// DVXL interno completo, incluindo sua versão e CRC originais.
+    pub base:std::borrow::Cow<'a,[u8]>,
+    pub archive:Option<&'a[u8]>,
+    pub wrapped:bool,
+}
+/// O reader chama antes de despachar versões internas. Depois de
+/// decodificar o DVXL interno, chama decode com callback das âncoras
+/// nas dimensões e confere presença efetiva de bloco/item novo.
+pub fn split_game(bytes:&[u8])->Result<SplitGame<'_>,ArchiveError>{
+    let (body,actual)=checked_body(bytes)?;
+    if actual!=VERSION{return Ok(SplitGame{base:std::borrow::Cow::Borrowed(bytes),archive:None,wrapped:false});}
+    let footer=body.len().checked_sub(12).filter(|&p|p>=8).ok_or(ArchiveError::Truncated)?;
+    if &body[footer+8..]!=FOOTER{return Err(ArchiveError::WrongVersion);}
+    let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
+    let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
+    if inner==0||inner>=VERSION{return Err(ArchiveError::WrongVersion);}
+    if size>MAX_BYTES{return Err(ArchiveError::TooLarge);}
+    let start=footer.checked_sub(size).filter(|&p|p>=8).ok_or(ArchiveError::Truncated)?;
+    let archive=(size!=0).then_some(&body[start..footer]);
+    let mut base=body[..start].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());
+    let crc=crate::texpack::crc32(&base);base.extend_from_slice(&crc.to_le_bytes());
+    Ok(SplitGame{base:std::borrow::Cow::Owned(base),archive,wrapped:true})
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -147,4 +202,35 @@ mod tests{
         assert_eq!(decode(&base,Some(&dup),|_|true).unwrap_err(),ArchiveError::Duplicate);
         println!("JUKEBOX_ARCHIVE_NEGATIVE_OK world=1 orphan=1 truncated=1 corrupt=1 duplicate=1");
     }
+    #[test]
+    fn wrapper_v67_dvxl_intacto_sem_conteudo_e_rodape_ocupado(){
+        use crate::save::world_from_bytes;
+        let base=world_to_bytes(&World::new(9));
+        let a=Anchor{dimension:Dimension::Overworld,pos:IVec3::new(1,72,-5)};
+        let mut boxes=Jukeboxes::default();
+        let exists=|p|p==a;
+        let legacy=wrap_game(base.clone(),&boxes,false,exists).unwrap();
+        assert_eq!(legacy,base);
+        let split=split_game(&legacy).unwrap();
+        assert!(!split.wrapped&&split.archive.is_none());
+        let with_empty=wrap_game(base.clone(),&boxes,true,exists).unwrap();
+        assert_eq!(u32::from_le_bytes(with_empty[4..8].try_into().unwrap()),67);
+        let split=split_game(&with_empty).unwrap();
+        assert!(split.wrapped&&split.archive.is_none());assert_eq!(split.base.as_ref(),base);
+        assert_eq!(world_from_bytes(split.base.as_ref()).unwrap().seed,9);
+        let disc=ItemStack::new(&ItemRegistry::default(),disc_id("cat").unwrap(),1);
+        boxes.insert_automation(a,&mut Some(disc),&fixture()).unwrap();
+        boxes.tick(Dimension::Overworld,&fixture(),|_|true);
+        let full=wrap_game(base.clone(),&boxes,true,exists).unwrap();
+        let split=split_game(&full).unwrap();
+        assert_eq!(split.base.as_ref(),base);
+        let restored=decode(split.base.as_ref(),split.archive,exists).unwrap();
+        assert_eq!(restored.record(a),boxes.record(a));
+        assert_eq!(wrap_game(split.base.into_owned(),&restored,true,exists).unwrap(),full);
+        let mut corrupt=full.clone();corrupt[8]^=1;
+        assert_eq!(split_game(&corrupt).err(),Some(ArchiveError::Corrupt));
+        assert_eq!(wrap_game(full,&boxes,true,exists),Err(ArchiveError::WrongVersion));
+        println!("JUKEBOX_WRAPPER_OK v=67 legacy_identical=1 empty_content=1 occupied=1 checksum=1 nested_rejected=1");
+    }
+
 }

@@ -30,7 +30,7 @@ jobs:
           $out = @(cargo +stable test --locked --lib jukebox -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
-          foreach ($marker in @('JUKEBOX_CORE_OK ticks=50 inventory=1 occupied=0 duplicate=0','JUKEBOX_ARCHIVE_OK dimensions=2 elapsed=17 stop=80 legacy_unchanged=1 nickname=1','JUKEBOX_ARCHIVE_NEGATIVE_OK world=1 orphan=1 truncated=1 corrupt=1 duplicate=1')) {
+          foreach ($marker in @('JUKEBOX_CORE_OK ticks=50 inventory=1 occupied=0 duplicate=0','JUKEBOX_ARCHIVE_OK dimensions=2 elapsed=17 stop=80 legacy_unchanged=1 nickname=1','JUKEBOX_ARCHIVE_NEGATIVE_OK world=1 orphan=1 truncated=1 corrupt=1 duplicate=1','JUKEBOX_WRAPPER_OK v=67 legacy_identical=1 empty_content=1 occupied=1 checksum=1 nested_rejected=1')) {
             if ($status -ne 0 -or $out -cnotcontains $marker) {throw "Faltou $marker"}
           }
       - name: Fonte local pasta e JAR com fixtures próprias

@@ -52,3 +52,12 @@ Critério da fatia: duas fontes de dados sintéticas reais (pasta+ZIP),
 destino cheio ou inválido sem perda, reabertura de archive com nome
 e relógio, 5 negativos, DVXL legado inalterado. Este gate não é
 aprovação visual nem execução de Minecraft Java original.
+
+Complemento: wrapper exterior JBF1 v67 preserva exatamente o DVXL
+interior (inclusive versão e CRC), anexando archive JBX1 e tamanho/
+versão interior antes do CRC externo. Sem conteúdo novo retorna os
+mesmos bytes. Se há jukebox vazia ou disco em inventário, marca v67
+mesmo sem archive de discos ocupados. Reader separa/restaura DVXL,
+depois o chamador decodifica e valida âncoras no mundo. Teste chama
+world_from_bytes real no DVXL restaurado. Ainda não conectado ao App
+ou ao writer principal, para não disputar outros rodapés em andamento.
