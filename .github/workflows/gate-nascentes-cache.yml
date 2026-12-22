@@ -1,0 +1,65 @@
+name: "TechCraft: cache regional e prova exata de nascentes"
+on:
+  push:
+    branches: ['dot/nascentes-cache-prova']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  exact:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Negativos e identidade da prova/cache
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib cache_indice_compara_fatias_exatas_e_detecta_negativos -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_CACHE_NEGATIVE_OK clauses=5 neighborhood=[0-9]+ chunks=1$')) {throw 'Prova negativa incompleta'}
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib cache_regional_identidade_evicao_sem_reaplicar -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_TERRAIN_CACHE_IDENTITY_OK cap=2 hits=1 evicted=2 recreated=1 profile_isolation=1$')) {throw 'Cache não respeitou identidade'}
+      - name: Matriz A/B do worker real, mesma máquina e release
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib matriz_cache_leitura_prova_ab -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out | Where-Object { $_ -cmatch '^SPRING_CACHE_CASE pair=' }).Count -ne 11 -or -not ($out -cmatch '^SPRING_CACHE_EQUIVALENT_OK seeds=9 repeats=3 accepted=1 rejected=8$')) {throw 'Decisões ou dados não equivalentes'}
+          $line = $out | Where-Object { $_ -cmatch '^SPRING_CACHE_BENCH ' } | Select-Object -Last 1
+          if (-not $line -or -not ($line -cmatch 'proof_gain_percent=(-?[0-9.]+) worker_gain_percent=(-?[0-9.]+)$')) {throw 'Medição ausente'}
+          $proof=[double]::Parse($Matches[1],[CultureInfo]::InvariantCulture)
+          $worker=[double]::Parse($Matches[2],[CultureInfo]::InvariantCulture)
+          if ($proof -ge 15 -and $worker -ge 5) {Write-Output 'SPRING_CACHE_MEETS_BUDGET proof_min=15 worker_min=5'} else {Write-Output 'SPRING_CACHE_GAIN_INSUFFICIENT'}
+      - name: Sobreposição regional pura e equivalência de volumes
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib cache_regional_halos_adjacentes_ab -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out | Where-Object { $_ -cmatch '^SPRING_TERRAIN_CACHE_CASE ' }).Count -ne 3 -or -not ($out -cmatch '^SPRING_TERRAIN_CACHE_OK cases=3 chunks_compared=1014 cap=169$')) {throw 'Volumes do cache divergentes'}
+      - name: Rota seca de referência preservada
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib rota_seca_nascente_seed0 -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_MATRIX_SEED0_ROUTE_OK viewpoint=\(165, -15, 40\) water=\(169, -14, 42\) steps=140 excavate=151 ')) {throw 'Rota de referência mudou'}

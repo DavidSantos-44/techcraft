@@ -93,15 +93,22 @@ impl PreparedSpringWorld {
 
 /// Chamar fora da thread interativa. Não grava nenhum arquivo.
 pub fn prepare_new_world(seed: u64) -> Result<PreparedSpringWorld, SpringPilotError> {
+    prepare_mode(seed,ReadMode::Indexed)
+}
+
+#[derive(Clone,Copy)]
+enum ReadMode {Reference,Indexed}
+
+fn prepare_mode(seed:u64,mode:ReadMode)->Result<PreparedSpringWorld,SpringPilotError> {
     let start=std::time::Instant::now();
     let spawn = find_dry_spawn(seed).ok_or(SpringPilotError::NoDrySpawn)?;
     let spawn_ms=start.elapsed().as_secs_f64()*1000.;
-    let mut prepared=prepare_for_spawn(seed,spawn)?;
+    let mut prepared=prepare_for_spawn(seed,spawn,mode)?;
     prepared.timing.spawn_ms=spawn_ms;
     Ok(prepared)
 }
 
-fn prepare_for_spawn(seed: u64, spawn: (i32, i32, i32)) -> Result<PreparedSpringWorld, SpringPilotError> {
+fn prepare_for_spawn(seed: u64, spawn: (i32, i32, i32), mode:ReadMode) -> Result<PreparedSpringWorld, SpringPilotError> {
     let center = ChunkPos::from_world(spawn.0, spawn.2);
     let start=std::time::Instant::now();
     let base: Vec<_> = chunks_at(seed, center).into_iter().map(Arc::new).collect();
@@ -125,10 +132,13 @@ fn prepare_for_spawn(seed: u64, spawn: (i32, i32, i32)) -> Result<PreparedSpring
         .map_err(|_| SpringPilotError::SurroundingVeto)?;
     let footprint: HashMap<_, _> = plan.proof.writes.iter()
         .map(|&(x,y,z,_,id)| (IVec3::new(x,y,z), id)).collect();
+    // Cache indexado exclusivamente dos índices da prova imutável. Não
+    // guarda resultado de validação nem muda simulação entre ordens.
+    let indexed=ProofReadCache::new(&footprint);
     let mut count = 0;
     for reopened in [false,true] {
         for reverse in [false,true] {
-            compare_real_arrivals(seed, center, 3, center, &original, &ready, &footprint, reopened, reverse)
+            compare_real_arrivals(seed, center, 3, center, &original, &ready, &footprint, &indexed, reopened, reverse, mode)
                 .map_err(|reason|SpringPilotError::ArrivalVeto { reopened, cold:false, reverse, reason })?;
             count += 1;
         }
@@ -152,7 +162,7 @@ fn prepare_for_spawn(seed: u64, spawn: (i32, i32, i32)) -> Result<PreparedSpring
     timing.cold_generation_ms=start.elapsed().as_secs_f64()*1000.;
     let start=std::time::Instant::now();
     for reverse in [false,true] {
-        compare_real_arrivals(seed,center,6,center.offset(4,0),&original,&ready,&footprint,true,reverse)
+        compare_real_arrivals(seed,center,6,center.offset(4,0),&original,&ready,&footprint,&indexed,true,reverse,mode)
             .map_err(|reason|SpringPilotError::ArrivalVeto {reopened:true,cold:true,reverse,reason})?;
         count+=1;
     }
@@ -171,7 +181,7 @@ fn compare_real_arrivals(
     seed:u64, origin:ChunkPos, radius:i32, prime:ChunkPos,
     original:&HashMap<ChunkPos, Arc<Chunk>>,
     prepared:&HashMap<ChunkPos, Arc<Chunk>>,
-    footprint:&HashMap<IVec3,BlockId>, reopened:bool, reverse:bool,
+    footprint:&HashMap<IVec3,BlockId>, indexed:&ProofReadCache, reopened:bool, reverse:bool, mode:ReadMode,
 )->Result<(),ArrivalFailure> {
     let initial:Vec<_>=(-2..=2).flat_map(|dz|(-2..=2).map(move |dx|prime.offset(dx,dz))).collect();
     if let Some(&pos)=initial.iter().find(|p|!original.contains_key(p) || !prepared.contains_key(p)) {
@@ -263,46 +273,89 @@ fn compare_real_arrivals(
             baseline_quiescent:fa.spring_probe_quiescent(),candidate_quiescent:fb.spring_probe_quiescent(),
         });
     }
-    for &pos in original.keys() {
+    let mut positions:Vec<_>=original.keys().copied().collect();positions.sort_unstable();
+    for pos in positions {
         let ca=a.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
         let cb=b.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
-        let (ox,oz)=pos.origin();
-        // As correntes de rios naturais e a proveniência das bordas
-        // não são IDs de blocos: precisam sobreviver inclusive ao codec.
+        // Preserva as duas identidades de água antes de comparar blocos.
         if ca.river_columns().unwrap_or(&[0;256])!=cb.river_columns().unwrap_or(&[0;256])
             || ca.aquifer_perimeter().unwrap_or(&[0;60])!=cb.aquifer_perimeter().unwrap_or(&[0;60]) {
             return Err(ArrivalFailure::WaterMetadata {chunk:pos});
         }
-        // A nascente está abaixo do Y interno 60. Preserva inclusive
-        // a luz que chega à água de superfície e ao relevo (SEA_LEVEL=127).
-        for y in 112..WORLD_HEIGHT { for z in 0..CHUNK_SIZE { for x in 0..CHUNK_SIZE {
-            if ca.light(x,y,z)!=cb.light(x,y,z) {return Err(ArrivalFailure::SurfaceLight {at:IVec3::new(ox+x,y,oz+z)});}
-        }}}
-        for (i,(&x,&y)) in ca.blocks().iter().zip(cb.blocks()).enumerate() {
-            let n=CHUNK_SIZE as usize;
-            let p=IVec3::new(ox+(i%n) as i32,(i/(n*n)) as i32,oz+(i/n%n) as i32);
-            if let Some(&expected)=footprint.get(&p) {
-                if y!=expected || x!=original[&pos].get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)) {return Err(ArrivalFailure::FinalBlock {at:p});}
-            } else if x!=y {
-                return Err(ArrivalFailure::FinalBlock {at:p});
-            }
+        match mode {
+            ReadMode::Reference=>compare_chunk_reference(ca,cb,&original[&pos],footprint)?,
+            ReadMode::Indexed=>compare_chunk_indexed(ca,cb,&original[&pos],indexed.by_chunk.get(&pos).map(Vec::as_slice).unwrap_or(&[]))?,
         }
     }
-    // O vetor de fluxo lê vizinhos laterais, diagonais e acima/abaixo.
-    // Fora da vizinhança da proposta, terreno e metadados iguais já
-    // tornam os vetores iguais. Aqui cobrimos também a água anterior
-    // que talvez pudesse ter uma direção diferente sem mudar o bloco.
-    let mut neighborhood=HashSet::new();
-    for &p in footprint.keys() {
-        for dy in -1..=1 {for dz in -1..=1 {for dx in -1..=1 {
-            neighborhood.insert(p+IVec3::new(dx,dy,dz));
-        }}}
-    }
-    for at in neighborhood {
-        if !footprint.contains_key(&at) && is_water(a.get_block(at))
-            && water_flow_direction(&a,at)!=water_flow_direction(&b,at) {
+    // Ordem total também no testemunho de veto; a decisão e todos os
+    // vetores observados não dependem da iteração aleatória de HashSet.
+    for &at in &indexed.neighborhood {
+        if is_water(a.get_block(at)) && water_flow_direction(&a,at)!=water_flow_direction(&b,at) {
             return Err(ArrivalFailure::Current {at});
         }
+    }
+    Ok(())
+}
+
+struct ProofReadCache {
+    by_chunk: HashMap<ChunkPos,Vec<(usize,IVec3,BlockId)>>,
+    neighborhood: Vec<IVec3>,
+}
+impl ProofReadCache {
+    fn new(footprint:&HashMap<IVec3,BlockId>)->Self {
+        let mut by_chunk:HashMap<_,Vec<_>>=HashMap::new();
+        let mut neighbors=HashSet::new();
+        for (&p,&expected) in footprint {
+            let cp=ChunkPos::from_world(p.x,p.z);
+            by_chunk.entry(cp).or_default().push((Chunk::cell_index(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)),p,expected));
+            for dy in -1..=1 {for dz in -1..=1 {for dx in -1..=1 {
+                let q=p+IVec3::new(dx,dy,dz);if !footprint.contains_key(&q) {neighbors.insert(q);}
+            }}}
+        }
+        for edits in by_chunk.values_mut() {edits.sort_unstable_by_key(|e|e.0);}
+        let mut neighborhood:Vec<_>=neighbors.into_iter().collect();neighborhood.sort_unstable_by_key(|p|(p.x,p.y,p.z));
+        Self {by_chunk,neighborhood}
+    }
+}
+fn world_index(pos:ChunkPos,i:usize)->IVec3 {
+    let n=CHUNK_SIZE as usize;let (ox,oz)=pos.origin();
+    IVec3::new(ox+(i%n) as i32,(i/(n*n)) as i32,oz+(i/n%n) as i32)
+}
+fn compare_chunk_reference(ca:&Chunk,cb:&Chunk,original:&Chunk,footprint:&HashMap<IVec3,BlockId>)->Result<(),ArrivalFailure> {
+    let (ox,oz)=ca.pos.origin();
+    for y in 112..WORLD_HEIGHT {for z in 0..CHUNK_SIZE {for x in 0..CHUNK_SIZE {
+        if ca.light(x,y,z)!=cb.light(x,y,z) {return Err(ArrivalFailure::SurfaceLight {at:IVec3::new(ox+x,y,oz+z)});}
+    }}}
+    for (i,(&x,&y)) in ca.blocks().iter().zip(cb.blocks()).enumerate() {
+        let p=world_index(ca.pos,i);
+        if let Some(&expected)=footprint.get(&p) {
+            if y!=expected || x!=original.get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)) {return Err(ArrivalFailure::FinalBlock {at:p});}
+        } else if x!=y {return Err(ArrivalFailure::FinalBlock {at:p});}
+    }
+    Ok(())
+}
+fn compare_chunk_indexed(ca:&Chunk,cb:&Chunk,original:&Chunk,edits:&[(usize,IVec3,BlockId)])->Result<(),ArrivalFailure> {
+    let start=Chunk::cell_index(0,112,0);
+    let (asky,bsky)=(ca.sky_light(),cb.sky_light());let (ablock,bblock)=(ca.block_light(),cb.block_light());
+    if asky[start..]!=bsky[start..] || ablock[start..]!=bblock[start..] {
+        let i=(start..asky.len()).find(|&i|asky[i]!=bsky[i] || ablock[i]!=bblock[i]).expect("diferença nas fatias");
+        return Err(ArrivalFailure::SurfaceLight {at:world_index(ca.pos,i)});
+    }
+    let (a,b)=(ca.blocks(),cb.blocks());
+    let mut begin=0;
+    // Fatias iguais são comparação exata de IDs; sem digest, resumo ou
+    // tolerância. Nos 3 chunks editados, separar cada write conhecido.
+    for &(index,p,expected) in edits {
+        if a[begin..index]!=b[begin..index] {
+            let i=(begin..index).find(|&i|a[i]!=b[i]).expect("diferença nas fatias");
+            return Err(ArrivalFailure::FinalBlock {at:world_index(ca.pos,i)});
+        }
+        if b[index]!=expected || a[index]!=original.blocks()[index] {return Err(ArrivalFailure::FinalBlock {at:p});}
+        begin=index+1;
+    }
+    if a[begin..]!=b[begin..] {
+        let i=(begin..a.len()).find(|&i|a[i]!=b[i]).expect("diferença nas fatias");
+        return Err(ArrivalFailure::FinalBlock {at:world_index(ca.pos,i)});
     }
     Ok(())
 }
@@ -509,5 +562,102 @@ mod pilot_matrix {
         }
         assert_eq!(admitted+rejected,seeds.len());
         println!("SPRING_MATRIX_OK seeds={} admitted={admitted} rejected={rejected}",seeds.len());
+    }
+}
+
+#[cfg(test)]
+mod proof_read_cache_tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn cache_indice_compara_fatias_exatas_e_detecta_negativos() {
+        let pos=ChunkPos::new(-3,-7);let (ox,oz)=pos.origin();
+        let mut original=Chunk::new(pos);
+        original.set(0,23,0,STONE);
+        let mut a=original.clone();let mut b=original.clone();
+        let p=IVec3::new(ox,23,oz);let p2=IVec3::new(ox+15,24,oz+15);
+        let footprint=HashMap::from([(p,WATER),(p2,WATER)]);
+        b.set(0,23,0,WATER);b.set(15,24,15,WATER);
+        let cache=ProofReadCache::new(&footprint);let edits=&cache.by_chunk[&pos];
+        let check=|a:&Chunk,b:&Chunk| {
+            let old=compare_chunk_reference(a,b,&original,&footprint);
+            let new=compare_chunk_indexed(a,b,&original,edits);
+            assert_eq!(old,new);new
+        };
+        assert_eq!(check(&a,&b),Ok(()));
+        b.set(7,10,8,STONE);assert_eq!(check(&a,&b),Err(ArrivalFailure::FinalBlock{at:IVec3::new(ox+7,10,oz+8)}));
+        b.set(7,10,8,AIR);b.set(0,23,0,AIR);assert_eq!(check(&a,&b),Err(ArrivalFailure::FinalBlock{at:p}));
+        b.set(0,23,0,WATER);a.set(0,23,0,AIR);assert_eq!(check(&a,&b),Err(ArrivalFailure::FinalBlock{at:p}));
+        a.set(0,23,0,STONE);let at=Chunk::cell_index(5,112,7);
+        b.block_light_mut()[at]=14;assert_eq!(check(&a,&b),Err(ArrivalFailure::SurfaceLight{at:IVec3::new(ox+5,112,oz+7)}));
+        b.block_light_mut()[at]=0;b.sky_light_mut()[at]=15;assert_eq!(check(&a,&b),Err(ArrivalFailure::SurfaceLight{at:IVec3::new(ox+5,112,oz+7)}));
+        b.sky_light_mut()[at]=0;
+        // Água anterior na vizinhança, inclusive diagonais e cruzando
+        // bordas negativas, exatamente como a enumeração anterior.
+        let mut ref_neighbors=HashSet::new();
+        for &p in footprint.keys() {for dy in -1..=1 {for dz in -1..=1 {for dx in -1..=1 {
+            ref_neighbors.insert(p+IVec3::new(dx,dy,dz));
+        }}}}
+        ref_neighbors.retain(|p|!footprint.contains_key(p));
+        assert_eq!(ref_neighbors,cache.neighborhood.iter().copied().collect());
+        assert_eq!(check(&a,&b),Ok(()));
+        println!("SPRING_CACHE_NEGATIVE_OK clauses=5 neighborhood={} chunks=1",cache.neighborhood.len());
+    }
+    fn equal_results(a:&Result<PreparedSpringWorld,SpringPilotError>,b:&Result<PreparedSpringWorld,SpringPilotError>) {
+        match (a,b) {
+            (Err(x),Err(y))=>assert_eq!(x,y,"mesma decisão e testemunho canônico"),
+            (Ok(x),Ok(y))=>{
+                assert_eq!((x.seed,x.spawn,x.sites,x.total_ticks,x.arrival_checks),(y.seed,y.spawn,y.sites,y.total_ticks,y.arrival_checks));
+                assert_eq!(x.writes,y.writes);
+                assert_eq!(x.chunks.len(),y.chunks.len());
+                for (a,b) in x.chunks.iter().zip(&y.chunks) {
+                    assert_eq!((a.pos,a.edited,a.dirty,a.reopened_flow_mask,a.reopened_flow_cursor),(b.pos,b.edited,b.dirty,b.reopened_flow_mask,b.reopened_flow_cursor));
+                    assert_eq!(a.blocks(),b.blocks());assert_eq!(a.sky_light(),b.sky_light());assert_eq!(a.block_light(),b.block_light());
+                    assert_eq!(a.river_columns(),b.river_columns());assert_eq!(a.aquifer_perimeter(),b.aquifer_perimeter());
+                }
+                let wa=World::spring_probe_from_chunks(x.seed,x.chunks.clone());
+                let wb=World::spring_probe_from_chunks(y.seed,y.chunks.clone());
+                let footprint:HashMap<_,_>=x.writes.iter().map(|&(x,y,z,_,id)|(IVec3::new(x,y,z),id)).collect();
+                let cache=ProofReadCache::new(&footprint);
+                for p in footprint.keys().copied().chain(cache.neighborhood.iter().copied()) {
+                    let a=water_flow_direction(&wa,p);let b=water_flow_direction(&wb,p);
+                    assert_eq!([a.x.to_bits(),a.y.to_bits(),a.z.to_bits()],[b.x.to_bits(),b.y.to_bits(),b.z.to_bits()]);
+                }
+            }
+            _=>panic!("modificou a decisão do piloto"),
+        }
+    }
+    fn timed(seed:u64,mode:ReadMode)->(Result<PreparedSpringWorld,SpringPilotError>,f64) {
+        let start=Instant::now();let p=prepare_mode(seed,mode);(p,start.elapsed().as_secs_f64()*1000.)
+    }
+    fn proof_ms(p:&PreparedSpringWorld)->f64 {p.timing.admission_ms+p.timing.cold_admission_ms}
+    #[test]
+    #[ignore="bancada de desempenho release A/B: 9 seeds e 3 pares aceitos"]
+    fn matriz_cache_leitura_prova_ab() {
+        let seeds=[0,1,5,23,123456789,(-1i64) as u64,(-7i64) as u64,i64::MIN as u64,10972397103727567392];
+        let mut accepted=0;let mut proof_old=Vec::new();let mut proof_new=Vec::new();let mut worker_old=Vec::new();let mut worker_new=Vec::new();
+        for (i,seed) in seeds.into_iter().chain([0,0]).enumerate() {
+            // Alterna qual modo roda primeiro para evitar favorecer o último.
+            let ((old,om),(new,nm))=if i%2==0 {(timed(seed,ReadMode::Reference),timed(seed,ReadMode::Indexed))}
+                else {let new=timed(seed,ReadMode::Indexed);let old=timed(seed,ReadMode::Reference);(old,new)};
+            equal_results(&old,&new);
+            match (&old,&new) {
+                (Ok(a),Ok(b))=>{
+                    if i<9 {accepted+=1;}
+                    let o=proof_ms(a);let n=proof_ms(b);proof_old.push(o);proof_new.push(n);worker_old.push(om);worker_new.push(nm);
+                    let cells=(49*4+169*2)*Chunk::volume();
+                    let indexed=a.writes.len()*a.arrival_checks;
+                    println!("SPRING_CACHE_CASE pair={i} seed_signed={} admit=1 writes={} checks={} worker_old_ms={om:.3} worker_new_ms={nm:.3} proof_old_ms={o:.3} proof_new_ms={n:.3} hash_lookups_old={cells} indexed_writes={indexed}",seed as i64,a.writes.len(),a.arrival_checks);
+                }
+                (Err(e),Err(_))=>println!("SPRING_CACHE_CASE pair={i} seed_signed={} admit=0 worker_old_ms={om:.3} worker_new_ms={nm:.3} reason={e:?}",seed as i64),
+                _=>unreachable!(),
+            }
+        }
+        assert_eq!(accepted,1);assert_eq!(proof_old.len(),3);
+        fn median(v:&mut [f64])->f64 {v.sort_by(f64::total_cmp);v[v.len()/2]}
+        let op=median(&mut proof_old);let np=median(&mut proof_new);let ow=median(&mut worker_old);let nw=median(&mut worker_new);
+        println!("SPRING_CACHE_BENCH seeds=9 accepted={accepted} rejected={} repeats=3 proof_old_p50_ms={op:.3} proof_new_p50_ms={np:.3} worker_old_p50_ms={ow:.3} worker_new_p50_ms={nw:.3} proof_gain_percent={:.2} worker_gain_percent={:.2}",9-accepted,100.*(1.-np/op),100.*(1.-nw/ow));
+        println!("SPRING_CACHE_EQUIVALENT_OK seeds=9 repeats=3 accepted=1 rejected=8");
     }
 }

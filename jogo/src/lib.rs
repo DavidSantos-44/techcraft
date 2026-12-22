@@ -115,3 +115,5 @@ pub mod pressure_plate;
 
 #[cfg(feature = "experimental-natural-springs")]
 pub mod spring_pilot;
+#[cfg(feature = "experimental-natural-springs")]
+mod spring_terrain_cache;
