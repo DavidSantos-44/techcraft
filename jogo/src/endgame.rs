@@ -239,6 +239,21 @@ pub fn stronghold_placements(base_seed: u64, center: IVec3) -> Vec<(IVec3, Block
     out
 }
 
+/// União exata das caixas das peças geradas por stronghold_placements,
+/// em coordenadas de bloco internas. Não é um quadrado aproximado em
+/// torno do centro; corredores/nichos/andares de fora não contam.
+/// O teste de cobertura compara todos os voxels com a geração real.
+pub(crate) fn stronghold_piece_contains(center:IVec3,pos:IVec3)->bool{
+    let dx=(i64::from(pos.x)-i64::from(center.x)).abs();
+    let dz=(i64::from(pos.z)-i64::from(center.z)).abs();
+    let dy=i64::from(pos.y)-i64::from(center.y);
+    if !(0..=6).contains(&dy){return false;}
+    if dx<=7&&dz<=7{return true;}
+    if dy>4{return false;}
+    ((8..=17).contains(&dx)&&dz<=1)||((8..=17).contains(&dz)&&dx<=1)
+        ||((17..=23).contains(&dx)&&dz<=3)||((17..=23).contains(&dz)&&dx<=3)
+}
+
 /// A caixa da fortaleza cruza este chunk? (pré-checagem barata da
 /// geração: centro ±24 blocos).
 pub fn stronghold_intersects_chunk(center: IVec3, chunk_origin: (i32, i32)) -> bool {
@@ -1540,4 +1555,23 @@ mod tests_gateway_end {
         assert_eq!(world.get_block(p.inner), AIR);
         assert!(gateway_landing(&mut world, IVec3::new(1_000_000, 160, 0)).is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn stronghold_piece_membership_exact_generated_footprint(){
+    use std::collections::HashSet;
+    let mut checks=0usize;
+    for seed in [0,7,10972397103727567392]{
+        for center in stronghold_centers(seed){
+            let positions:HashSet<_>=stronghold_placements(seed,center).into_iter().map(|(p,_)|p).collect();
+            for dz in -25..=25{for dx in -25..=25{for dy in -1..=8{
+                let p=center+IVec3::new(dx,dy,dz);checks+=1;
+                assert_eq!(stronghold_piece_contains(center,p),positions.contains(&p),"seed {seed} center {center:?} pos {p:?}");
+            }}}
+            assert!(!stronghold_piece_contains(center,center+IVec3::new(16,2,16)));
+            assert!(stronghold_piece_contains(center,center+IVec3::new(20,2,1)));
+        }
+    }
+    assert_eq!(checks,234090);println!("STRONGHOLD_PIECES_OK seeds=3 centers=9 voxels={checks} corners=9 exact=1");
 }

@@ -99,13 +99,14 @@ enum Criterion{
     Crafted(String),
     Enchanted(Option<crate::vanilla_data::recipe_discovery::Predicate>,CountRange),
     Fishing(crate::vanilla_data::recipe_discovery::Predicate),
+    StrongholdLocation,
     Unsupported,
 }
 #[derive(Clone,Debug)]
-pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str), Enchanted{item:&'a ItemStack,levels:u32}, FishingCaught(&'a ItemStack) }
-impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6,Self::Enchanted{..}=>7,Self::FishingCaught(_)=>8}}}
+pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str), Enchanted{item:&'a ItemStack,levels:u32}, FishingCaught(&'a ItemStack), EnteredStronghold }
+impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6,Self::Enchanted{..}=>7,Self::FishingCaught(_)=>8,Self::EnteredStronghold=>9}}}
 impl Criterion{
-    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Enchanted(..)=>Some(7),Self::Fishing(_)=>Some(8),Self::Unsupported=>None}}
+    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Enchanted(..)=>Some(7),Self::Fishing(_)=>Some(8),Self::StrongholdLocation=>Some(9),Self::Unsupported=>None}}
     fn matches(&self,event:&Event<'_>)->bool{match (self,event){
         (Self::Tick,Event::Tick)=>true,
         (Self::Inventory(p),Event::InventoryChanged{changed,inventory})=>p.matches(*changed,inventory),
@@ -118,8 +119,24 @@ impl Criterion{
             (1..=3).contains(spent)&&item.count==1&&!item.enchants.is_empty()
             &&levels.matches(*spent as usize)&&p.as_ref().is_none_or(|p|p.matches_stack(item)),
         (Self::Fishing(p),Event::FishingCaught(s))=>s.count>0&&p.matches_stack(s),
+        (Self::StrongholdLocation,Event::EnteredStronghold)=>true,
         _=>false
     }}
+}
+/// 1.21.1 story/follow_ender_eye usa player/entity_properties → location
+/// → structures. Este recorte só aceita stronghold, não predicados de
+/// jogador, clima, bioma ou estruturas ainda não representadas.
+fn stronghold_location(c:&Json)->Option<Criterion>{
+    if !fields(c,&["player"]){return None;}
+    let [p]=c.get("player")?.as_arr()? else{return None;};
+    if !fields(p,&["condition","entity","predicate"])
+        ||p.get("condition")?.as_str()? != "minecraft:entity_properties"
+        ||p.get("entity")?.as_str()? != "this"{return None;}
+    let predicate=p.get("predicate")?;
+    if !fields(predicate,&["location"]){return None;}
+    let location=predicate.get("location")?;
+    if !fields(location,&["structures"]){return None;}
+    (location.get("structures")?.as_str()?=="minecraft:stronghold").then_some(Criterion::StrongholdLocation)
 }
 fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Option<Criterion>{
     if !fields(j,&["trigger","conditions"]){return None;}
@@ -154,6 +171,7 @@ fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Opti
         // Entidade fisgada/vara requer evento distinto ainda não integrado.
         "minecraft:fishing_rod_hooked" if fields(c,&["item"])=>Some(Criterion::Fishing(
             crate::vanilla_data::recipe_discovery::predicate(c.get("item")?,tags,resolve)?)),
+        "minecraft:location"=>stronghold_location(c),
         _=>None
     }
 }
@@ -241,7 +259,7 @@ impl Advancement{
 #[derive(Debug,Default)]
 pub struct Catalog{
     pub entries:Vec<Advancement>,
-    indices:[Vec<(usize,usize)>;9],
+    indices:[Vec<(usize,usize)>;10],
 }
 impl Catalog{
     pub fn new(mut entries:Vec<Advancement>)->Option<Self>{
@@ -255,7 +273,7 @@ impl Catalog{
             let mut seen=BTreeSet::new();let mut next=a.parent.as_ref();
             while let Some(p)=next{if !seen.insert(p)||p==&a.id{return None;}next=index.get(p).and_then(|a|a.parent.as_ref());}
         }
-        let mut indices:[Vec<(usize,usize)>;9]=Default::default();
+        let mut indices:[Vec<(usize,usize)>;10]=Default::default();
         for (i,a) in entries.iter().enumerate(){for (j,(_,c)) in a.criteria.iter().enumerate(){if let Some(kind)=c.index(){indices[kind].push((i,j));}}}
         Some(Self{entries,indices})
     }
@@ -549,4 +567,20 @@ fn fishing_item_or_rows_no_other_cause(){
         assert!(p.observe_xp(&catalog,Event::FishingCaught(&fish),&mut xp).is_empty());assert_eq!(xp.total,2);
     }
     println!("ADVANCEMENT_FISH_RULE_OK fish=4 alternatives=1 other_items=2 consume_refused=1 entity_unsupported=1 repeat=0");
+}
+
+#[cfg(test)]
+#[test]
+fn location_stronghold_exact_predicate_rejects_other_conditions(){
+    let tags=TagBake::default();let rule=|location:&str|format!(r#"{{"criteria":{{"here":{{"trigger":"minecraft:location","conditions":{{"player":[{{"condition":"minecraft:entity_properties","entity":"this","predicate":{{"location":{location}}}}}]}}}}}},"rewards":{{"experience":2}}}}"#);
+    let rows=[("exact",r#"{"structures":"minecraft:stronghold"}"#),("other",r#"{"structures":"minecraft:village_plains"}"#),
+        ("extra",r#"{"structures":"minecraft:stronghold","dimension":"minecraft:the_nether"}"#),("list",r#"{"structures":["minecraft:stronghold"]}"#)];
+    let catalog=Catalog::new(rows.into_iter().map(|(n,p)|Advancement::from_local(&format!("story/{n}"),rule(p).as_bytes(),&tags,|_|None).unwrap()).collect()).unwrap();
+    assert_eq!(catalog.entries.iter().map(|a|a.supported_criteria()).sum::<usize>(),1);
+    let mut progress=Progress::default();let mut xp=crate::experience::Experience::new();
+    assert!(progress.observe_xp(&catalog,Event::Tick,&mut xp).is_empty());
+    let complete=progress.observe_xp(&catalog,Event::EnteredStronghold,&mut xp);assert_eq!(complete.len(),1);
+    assert_eq!(complete[0].id,"minecraft:story/exact");assert_eq!(xp.total,2);
+    assert!(progress.observe_xp(&catalog,Event::EnteredStronghold,&mut xp).is_empty());assert_eq!(xp.total,2);
+    println!("ADVANCEMENT_STRONGHOLD_RULE_OK supported=1 refused=3 tick_refused=1 xp=2 repeat=0");
 }

@@ -31,6 +31,8 @@ pub struct Session {
     pub progress:Progress,
     last_inventory:[Option<crate::item::ItemStack>;crate::advancement::PLAYER_INVENTORY_SLOTS],
     inventory_acc:f32,
+    strongholds:[crate::math::IVec3;3],
+    last_location:Option<(crate::dimension::Dimension,crate::math::IVec3,bool)>,
 }
 impl Session{
     pub fn open(root:&Path,path:&Path)->Result<(Self,SaveGame),SaveError>{
@@ -40,7 +42,8 @@ impl Session{
         let game=crate::save::game_from_bytes(&base)?;
         let player=game.player.as_ref().ok_or(SaveError::CorruptChunk)?;
         let last_inventory=crate::advancement::InventorySnapshot::player_slots(&player.survival);
-        Ok((Self{root:root.canonicalize()?,path:path.canonicalize()?,progress,last_inventory,inventory_acc:0.},game))
+        let strongholds=crate::endgame::stronghold_centers(game.base_seed);
+        Ok((Self{root:root.canonicalize()?,path:path.canonicalize()?,progress,last_inventory,inventory_acc:0.,strongholds,last_location:None},game))
     }
     /// Detecta mudanças incluindo esvaziar e equipamento, a 20 Hz.
     /// Mutações transitórias entre amostras ainda não são listeners Java.
@@ -54,6 +57,18 @@ impl Session{
         if changed==0{return None;}
         self.last_inventory=slots;
         Some((crate::advancement::InventorySnapshot::new(slots,registry),changed))
+    }
+    /// Reavalia quando o bloco, dimensão ou residência muda. Cache só
+    /// para a sessão QA; não procura estrutura no disco nem no frame normal.
+    /// Cadência Java de sampling ainda não homologada; evento detecta a
+    /// entrada real nas peças geradas, inclusive depois de carregar chunk.
+    pub fn entered_stronghold(&mut self,world:&crate::world::World,pos:crate::math::Vec3)->bool{
+        if !pos.x.is_finite()||!pos.y.is_finite()||!pos.z.is_finite(){self.last_location=None;return false;}
+        let block=pos.block_pos();let resident=world.is_resident(block);
+        let current=(world.dimension,block,resident);
+        if self.last_location==Some(current){return false;}self.last_location=Some(current);
+        resident&&world.dimension==crate::dimension::Dimension::Overworld
+            &&self.strongholds.iter().any(|&c|crate::endgame::stronghold_piece_contains(c,block))
     }
     pub fn persist(&self,path:&Path,base:Vec<u8>)->Result<(),SaveError>{
         if path.canonicalize()?!=self.path||!is_qa_save(&self.root,path){return Err(SaveError::CorruptChunk);}

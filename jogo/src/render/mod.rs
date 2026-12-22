@@ -9225,6 +9225,9 @@ impl App {
         }
         if self.advancement_session.is_some() && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
             self.observe_qa_advancement(crate::advancement::Event::Tick);
+            if self.advancement_session.as_mut().is_some_and(|s|s.entered_stronghold(&self.world,self.player.pos)){
+                self.observe_qa_advancement(crate::advancement::Event::EnteredStronghold);
+            }
         }
         if self.track_phantom_rest && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
             self.survival.phantom_rest.advance(dt);
@@ -20406,4 +20409,34 @@ fn advancement_fishing_app_real_bite_full_inventory_and_save(){
     let mut reopen=App::build(AudioEngine::silent_for_test);reopen.advancement_scope=Some(root.clone());reopen.current_world=Some(entry.clone());reopen.load_save_from(&entry.save_path).unwrap();
     assert_eq!(reopen.survival.experience.total,xp);assert_eq!(reopen.advancement_session.as_ref().unwrap().progress,progress);assert!(reopen.drops.iter().any(|d|d.stack==fish));
     std::fs::remove_dir_all(root).unwrap();println!("ADVANCEMENT_FISH_APP_OK early=1 full_inventory=1 real_bite=1 drop=1 xp_reward=2 reopen=1 tries={tries}");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_stronghold_location_real_generated_app_and_reopen(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,save::PlayerSave,vanilla_data::TagBake};
+    let seed=7;let c=crate::endgame::stronghold_centers(seed)[0];
+    let outside=c+IVec3::new(16,2,16);let room=c+IVec3::new(20,2,1);
+    assert!(!crate::endgame::stronghold_piece_contains(c,outside));assert!(crate::endgame::stronghold_piece_contains(c,room));
+    let pos=|p:IVec3|Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5);
+    let mut world=World::new(seed);world.generate_area(ChunkPos::from_world(outside.x,outside.z),1);world.generate_area(ChunkPos::from_world(room.x,room.z),1);
+    assert!(world.is_resident(outside)&&world.is_resident(room));assert!(world.get_block(room).is_air());
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();let root=std::env::temp_dir().join(format!("tc-adv-stronghold-{}-{nonce}",std::process::id()));std::fs::create_dir(&root).unwrap();
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA fortaleza avanço",seed,GameMode::Survival.name()).unwrap();
+    save::save_game(&world,&PlayerSave::new(pos(outside),0.,0.,pos(outside),SurvivalState::new()),&Default::default(),&entry.save_path).unwrap();advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let make_catalog=||Catalog::new(vec![Advancement::from_local("story/qa_structure",br#"{"criteria":{"entered":{"trigger":"minecraft:location","conditions":{"player":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"location":{"structures":"minecraft:stronghold"}}}]}}},"rewards":{"experience":2}}"#,&TagBake::default(),|_|None).unwrap()]).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(make_catalog());app.screen=ShellScreen::Playing;app.eco=None;
+    app.player.pos=pos(outside);app.update(0.);assert_eq!(app.survival.experience.total,0);
+    // Same coordinates in a different dimension cannot award the rule.
+    let mut nether=World::new_dimension(seed,Dimension::Infernal);nether.generate_area(ChunkPos::from_world(room.x,room.z),0);
+    assert!(!app.advancement_session.as_mut().unwrap().entered_stronghold(&nether,pos(room)));
+    // Non-resident same coordinate doesn't claim a structure until loaded.
+    let empty=World::new(seed);assert!(!app.advancement_session.as_mut().unwrap().entered_stronghold(&empty,pos(room)));
+    app.player.pos=pos(room);app.update(0.);assert_eq!(app.survival.experience.total,2);
+    let progress=app.advancement_session.as_ref().unwrap().progress.clone();assert_eq!(progress.obtained.len(),1);
+    app.update(0.);assert_eq!(app.survival.experience.total,2);assert!(app.save_game());
+    assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    let mut reopen=App::build(AudioEngine::silent_for_test);reopen.advancement_scope=Some(root.clone());reopen.current_world=Some(entry.clone());reopen.load_save_from(&entry.save_path).unwrap();reopen.advancement_fixture=Some(make_catalog());reopen.screen=ShellScreen::Playing;reopen.eco=None;
+    reopen.player.pos=pos(room);reopen.update(0.);assert_eq!(reopen.survival.experience.total,2);assert_eq!(reopen.advancement_session.as_ref().unwrap().progress,progress);
+    std::fs::remove_dir_all(root).unwrap();println!("ADVANCEMENT_STRONGHOLD_APP_OK generated=1 outside_corner=1 other_dimension=1 cold=1 entry=1 reward=2 reopens=1 repeat=0");
 }
