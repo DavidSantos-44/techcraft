@@ -384,6 +384,8 @@ pub struct VillagerData {
     /// Tempo até poder descansar (0 = pode, se for dia e estiver perto
     /// da estação).
     pub restock_timer: f32,
+    /// Somente candidato com relógio VRC2; saves legados começam None.
+    pub daily_restock: Option<crate::village_restock::DailyRestock>,
     /// Alvo atual da rotina (passeio/estação/cama), se houver.
     pub target: Option<Vec3>,
     /// POI reservado na rotina atual (v13, transitório — não entra no
@@ -411,6 +413,7 @@ impl VillagerData {
             village_center,
             uses: [0; OFFERS_PER_PROFESSION],
             restock_timer: 0.0,
+            daily_restock: None,
             target: None,
             poi: None,
             poi_timer: 0.0,

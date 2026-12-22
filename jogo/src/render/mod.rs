@@ -5742,6 +5742,15 @@ impl App {
         }
     }
 
+    /// Cópia persistível do relógio solar para a IA opt-in de comércio.
+    fn sync_villager_restock_day(&mut self){
+        if self.world.restock_clock.is_some()&&self.world.dimension==Dimension::Overworld{
+            if let Some(stamp)=crate::village_restock::DayStamp::new(self.day.day_index,self.day.time_of_day){
+                self.world.restock_clock=Some(stamp);
+            }
+        }
+    }
+
     /// Dormir na cama mirado: só à noite, sem monstro perto; define o
     /// spawn e pula para a manhã.
     fn try_sleep_in_bed(&mut self, bed_pos: IVec3) {
@@ -5761,6 +5770,7 @@ impl App {
         }
         match outcome {
             SleepResult::Slept => {
+                self.sync_villager_restock_day();
                 self.survival.phantom_rest.slept();
                 // Dormir limpa o tempo, como no clássico.
                 if self.weather.kind.is_precipitating() {
@@ -8282,6 +8292,7 @@ impl App {
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
+        self.sync_villager_restock_day();
         self.prune_item_frame_support();self.prune_sign_support(None);
         if !self.world.valid_sign_records()||self.inactive.iter().any(|d|!d.world.valid_sign_records()){
             self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
@@ -8832,6 +8843,13 @@ impl App {
                 }
                 self.phantom_qa=phantom_encounter;
                 self.phantom_clock_trial=phantom_clock_trial;
+                let restock=self.world.restock_clock.or_else(||self.inactive.iter().find(|d|d.dimension==Dimension::Overworld)
+                    .and_then(|d|d.world.restock_clock));
+                if let Some(clock)=restock{
+                    self.day.day_index=clock.day;
+                    self.day.time_of_day=clock.phase;
+                    self.eco_hora_anterior=clock.phase;
+                }
                 if self.shulker_session.is_some() {
                     let changed=self.tick_scoped_redstone(0.0);
                     self.refresh_piston_edits();
@@ -9343,6 +9361,9 @@ impl App {
         let plate_ticks = (self.stone_plate_acc / crate::pressure_plate::SAMPLE_SECS) as u64;
         self.stone_plate_acc -= plate_ticks as f32 * crate::pressure_plate::SAMPLE_SECS;
         let mut plate_contacts = HashSet::new();
+        // DayCycle (o mesmo sol usado pelo renderer) é a autoridade.
+        // Atualizar antes da IA também cobre amanhecer após dormir.
+        self.sync_villager_restock_day();
         let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
         let mut outcome = update_mobs_weather_with_plate_probe(
             &mut self.mobs,
@@ -10044,6 +10065,7 @@ impl App {
         }
         if self.world.dimension == Dimension::Overworld {
             self.day.advance(dt.min(0.1));
+            self.sync_villager_restock_day();
             self.eco_tick(dt);
         }
 
@@ -19201,5 +19223,57 @@ mod dyed_wool_app_test {
         assert_eq!(app.drops.iter().filter(|d|d.stack.item==DyeColor::Red.wool()).count(),1);
         assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_WOOL).count(),0);
         println!("DYE_WOOL_APP_OK placed=1 reopened=1 drop_red=1 white=0 support=1");
+    }
+}
+
+#[cfg(test)]
+mod villager_restock_app_tests{
+    use super::*;
+    use crate::{village::{Profession,VillagerData},village_restock::{DayStamp,DailyRestock}};
+    #[test]
+    fn aldeao_restock_app_reabre_fase_e_limite_em_mundo_real(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-restock-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();
+        let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=App::build(AudioEngine::silent_for_test);
+        a.world=World::new(62101);a.base_seed=62101;a.screen=ShellScreen::Playing;
+        a.current_world=Some(WorldEntry{name:"QA reposição".into(),slug:"qa-reposicao-dia".into(),
+            dir:root.0.clone(),save_path:path.clone(),seed:Some(62101),mode:None,size_bytes:0,modified_unix:None});
+        a.day.day_index=4;a.day.time_of_day=0.31;
+        a.world.restock_clock=DayStamp::new(4,0.31);
+        let work=IVec3::new(8,160,8);let pos=Vec3::new(8.5,160.,10.5);
+        for x in 6..=10{for z in 7..=12{for y in 159..=163{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else{crate::block::AIR});
+        }}}
+        a.world.set_block_quiet(work,crate::block::COMPOSTER);
+        a.player=Player::new(Vec3::new(10.5,160.,11.5));a.spawn=a.player.pos;
+        let mut mob=Mob::new(MobKind::Villager,pos,41);
+        let mut d=VillagerData::new(Some(Profession::Farmer),work,work,work,work);
+        d.daily_restock=Some(DailyRestock{day:4,count:2});
+        d.uses[0]=1;d.xp=6;d.restock_timer=17.625;
+        mob.villager=Some(d);a.mobs.push(mob);
+        let dt=d.restock_timer;
+        assert!(a.save_game());
+        a.day.day_index=100;a.day.time_of_day=0.85;
+        a.load_save_from(&path).unwrap();
+        assert_eq!(a.day.day_index,4);assert_eq!(a.day.time_of_day.to_bits(),0.31f32.to_bits());
+        let mut d=a.mobs[0].villager.unwrap();assert_eq!(d.daily_restock,Some(DailyRestock{day:4,count:2}));
+        assert_eq!(d.restock_timer.to_bits(),dt.to_bits());
+        assert!(!crate::village_restock::tick_daily(&a.world,&mut d,pos,400.,true,a.world.restock_clock.unwrap()));
+        a.day.time_of_day=0.75;
+        assert_eq!(crate::building::try_sleep(&mut a.day,false),SleepResult::Slept);
+        a.sync_villager_restock_day();
+        assert!(crate::village_restock::tick_daily(&a.world,&mut d,pos,1.,true,a.world.restock_clock.unwrap()));
+        a.mobs[0].villager=Some(d);
+        assert_eq!(d.daily_restock,Some(DailyRestock{day:5,count:1}));
+        assert!(a.save_game());
+        a.load_save_from(&path).unwrap();
+        assert_eq!(a.day.day_index,5);
+        assert_eq!(a.mobs[0].villager.unwrap().daily_restock,Some(DailyRestock{day:5,count:1}));
+        println!("RESTOCK_APP_OK save=2 reopen=2 cap=2 timer=1 sleep=1 next_day=1");
     }
 }

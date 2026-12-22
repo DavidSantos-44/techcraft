@@ -23,6 +23,8 @@
 pub struct DayCycle {
     /// 0.0..1.0 (ver módulo).
     pub time_of_day: f32,
+    /// Viradas completas do mesmo ciclo solar (sono também avança).
+    pub day_index: u64,
     /// Duração de um dia completo, em segundos.
     pub day_length_secs: f32,
     pub paused: bool,
@@ -31,7 +33,7 @@ pub struct DayCycle {
 impl Default for DayCycle {
     fn default() -> Self {
         // Começa de manhã, dia de 10 minutos (configurável).
-        Self { time_of_day: 0.08, day_length_secs: 600.0, paused: false }
+        Self { time_of_day: 0.08, day_index:0, day_length_secs: 600.0, paused: false }
     }
 }
 
@@ -75,7 +77,9 @@ impl DayCycle {
         if self.paused || self.day_length_secs <= 0.0 {
             return;
         }
-        self.time_of_day = (self.time_of_day + dt_secs / self.day_length_secs).rem_euclid(1.0);
+        let next=self.time_of_day + dt_secs/self.day_length_secs;
+        if next>=1.0 {self.day_index=self.day_index.saturating_add(next.floor() as u64);}
+        self.time_of_day=next.rem_euclid(1.0);
     }
 
     /// (horizonte, zênite, luz) interpolados com suavização entre chaves.
