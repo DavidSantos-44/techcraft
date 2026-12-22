@@ -710,6 +710,7 @@ struct Gfx {
     drop_layer_limit: u32,
     banner_atlas: Option<(wgpu::Texture, u32, u32)>,
     phantom_tile: Option<u32>,
+    bell_local_art:bool,
     #[cfg(feature = "qa-cat-arena")]
     cat_atlas: Option<crate::cat_qa::visual::atlas::CatAtlas>,
     shadow_view: wgpu::TextureView,
@@ -1014,6 +1015,8 @@ impl Gfx {
         let mut atlas_data = crate::texture::generate_atlas();
         let qa_apply = qa_atlas.map(|start| (start.elapsed(), Instant::now()));
         let pack_tiles = crate::texpack::apply_to_atlas(&mut atlas_data);
+        let bell_local_art=crate::texpack::global().is_some_and(|p|p.sheet(crate::mob_model::EntitySheet::BellBody).is_some());
+        if !bell_local_art{crate::diag::info("Sino QA: folha do corpo local indisponivel; sem desenho inventado.");}
         if let Some((generated, applied)) = qa_apply {
             crate::diag::info(&format!("Atlas QA: gerar {:.2} ms / aplicar {:.2} ms / {} bytes na base (nao e tempo de frame)",
                 generated.as_secs_f64()*1000., applied.elapsed().as_secs_f64()*1000., atlas_data.len()));
@@ -1561,6 +1564,7 @@ impl Gfx {
             drop_layer_limit,
             banner_atlas: (banner_layers != 0).then_some((atlas_texture, total_layers, banner_layers)),
             phantom_tile,
+            bell_local_art,
             #[cfg(feature = "qa-cat-arena")]
             cat_atlas,
             shadow_view,
@@ -3881,6 +3885,14 @@ impl App {
         }
         let above = IVec3::new(below.x, below.y + 1, below.z);
         let id = self.world.get_block(above);
+        if crate::bell::facing(id).is_some(){
+            if crate::bell::supported(&self.world,above){return;}
+            self.world.set_block(above,crate::block::AIR);self.queue_affected(above);self.redstone.notify(above);
+            if self.survival.mode==GameMode::Survival{
+                self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_BELL,1),above));
+            }
+            return;
+        }
         let mushroom = crate::block::is_small_mushroom(id);
         if !mushroom && !needs_support(id) && !needs_floor_support(id)
             && crate::block::cake_bites(id).is_none()
@@ -4958,6 +4970,13 @@ impl App {
             raycast_selection(&self.world, eye, dir, 6.0)
         } else { hit };
         if let Some(hit) = hit {
+            if !sneaking&&crate::bell::facing(hit.id).is_some(){
+                if initial_click&&hit.normal.y==0{
+                    let f=if hit.normal.z<0{0}else if hit.normal.z>0{1}else if hit.normal.x>0{2}else{3};
+                    self.ring_bell_at(hit.block,f);
+                }
+                return;
+            }
             if initial_click && !sneaking && crate::campfire::is_campfire(hit.id)
                 && self.use_campfire(hit.block) { return; }
             if initial_click && !sneaking
@@ -5679,6 +5698,9 @@ impl App {
                     trapdoor_placement(hit.normal, hit_frac_y, facing)
                 } else if crate::block::comparator_state(block).is_some() {
                     crate::block::comparator_block(facing,false,0)
+                } else if crate::bell::facing(block).is_some(){
+                    if hit.normal.y!=1||!crate::bell::supported(&self.world,pos){return;}
+                    crate::bell::block(facing^1)
                 } else if crate::observer::state(block).is_some() {
                     crate::observer::placement(dir)
                 } else if crate::block::repeater_state(block).is_some() {
@@ -5707,6 +5729,7 @@ impl App {
                 }
                 let current = self.world.get_block(pos);
                 if current.is_air() || is_fluid(current) {
+                    if crate::bell::facing(placed).is_some()&&!current.is_air(){return;}
                     if placed == crate::block::CHORUS_FLOWER
                         && (!current.is_air() || !crate::farming::chorus_flower_supported(&self.world,pos))
                     {
@@ -5928,6 +5951,22 @@ impl App {
                 self.world.restock_clock=Some(stamp);
             }
         }
+    }
+
+    fn ring_bell_at(&mut self,p:IVec3,face:u8)->bool{
+        let mut bells=std::mem::take(&mut self.world.bells);
+        let struck=bells.ring(&self.world,&mut self.mobs,p,face).is_some();
+        self.world.bells=bells;
+        if struck{self.play_at_block(Sound::BellUse,p);}
+        struck
+    }
+
+    fn tick_bells(&mut self){
+        if !self.world.bells.needs_tick(){return;}
+        let mut bells=std::mem::take(&mut self.world.bells);
+        let struck=bells.tick(&self.world,&mut self.mobs);
+        self.world.bells=bells;
+        for p in struck{self.play_at_block(Sound::BellUse,p);}
     }
 
     fn tick_villager_breed(&mut self,is_day:bool)->crate::villager_breed::BreedReport{
@@ -9578,6 +9617,7 @@ impl App {
         while self.farm_acc >= 0.05 {
             self.farm_acc -= 0.05;
             self.farm_clock = self.farm_clock.saturating_add(1);
+            self.tick_bells();
             if self.world.villager_breed.is_some(){self.tick_villager_breed(sun>0.02);}
             if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
             if self.farm_active {
@@ -11379,6 +11419,22 @@ impl App {
                 [1.0, 1.0, 1.0],
                 [0.55, 1.0], // brilha mesmo de noite
             );
+        }
+        if self.gfx.as_ref().is_some_and(|g|g.bell_local_art){
+            static IDLE:std::sync::OnceLock<Vec<crate::mob_model::MobPart>>=std::sync::OnceLock::new();
+            for p in self.world.bells.positions(){
+                let Some(f)=crate::bell::facing(self.world.get_block(p))else{continue;};
+                let center=Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5);
+                if (center-self.player.pos).length()>80.{continue;}
+                if view.is_some_and(|view|outside_entity_sides(view,center+Vec3::new(0.,0.5,0.),1.)){skipped_max+=72;continue;}
+                let light=self.light_at(center+Vec3::new(0.,0.5,0.));
+                if let Some(r)=self.world.bells.ring_state(p){
+                    let (pitch,roll)=crate::bell::swing(r,f,self.farm_acc/0.05);
+                    self.boss_vertices(&mut out,&crate::mob_model::bell_body_parts(pitch,roll),center,crate::bell::yaw(f),[1.;3],light);
+                }else{
+                    self.boss_vertices(&mut out,IDLE.get_or_init(||crate::mob_model::bell_body_parts(0.,0.)),center,crate::bell::yaw(f),[1.;3],light);
+                }
+            }
         }
         for mob in &self.mobs {
             // Aldeão/golem longe congela e não desenha (orçamento).
@@ -20577,5 +20633,53 @@ mod villager_breed_app_tests{
         assert_eq!(a.mobs.len(),3);
         assert_eq!(a.world.villager_breed.as_ref().unwrap().life(child).age,-23880);
         println!("VILLAGER_BREED_APP_OK outside_qa=0 courtship_reopen=1 birth=1 food=6 baby=1 reopens=2 age_delta=120 duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod village_bell_app_tests {
+    use super::*;
+    #[test]
+    fn village_bell_app_place_strike_reopen_and_remove_support(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-bell-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(91101);a.base_seed=91101;a.eco=None;
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;
+        a.current_world=Some(WorldEntry{name:"QA sino".into(),slug:"qa-sino".into(),dir:root.0.clone(),
+            save_path:path.clone(),seed:Some(91101),mode:None,size_bytes:0,modified_unix:None});
+        for x in 1..=14{for z in 1..=14{for y in 159..=163{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{crate::block::AIR});
+        }}}
+        let at=IVec3::new(8,160,8);let floor=at+IVec3::new(0,-1,0);
+        let bed=IVec3::new(12,160,10);assert!(crate::building::place_bed(&mut a.world,bed,0));
+        let mut m=Mob::new(MobKind::Villager,Vec3::new(4.5,160.,8.5),91);m.id=91;
+        m.villager=Some(crate::village::VillagerData::new(None,bed,bed,bed,bed));a.mobs.push(m);
+        a.player=Player::new(Vec3::new(8.5,160.,11.5));a.spawn=a.player.pos;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_BELL,2));
+        let aim=|a:&mut App,p:Vec3|{let d=p-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+        aim(&mut a,Vec3::new(8.5,160.,8.5));a.use_right(true);
+        let id=a.world.get_block(at);assert!(crate::bell::facing(id).is_some(),"colocação {:?}",id);
+        assert_eq!(a.survival.inventory.held().unwrap().count,1);
+        a.survival.inventory.selected=1;let inv=a.survival.inventory.slots;
+        aim(&mut a,Vec3::new(8.5,160.4,8.5));a.use_right(true);
+        assert_eq!(a.world.bells.ring_state(at).unwrap().remaining,50);assert_eq!(a.mobs[0].bell_alert_ticks(),300);
+        a.use_right(false);assert_eq!(a.survival.inventory.slots,inv);
+        for _ in 0..50{a.tick_bells();}
+        assert!(a.world.bells.ring_state(at).is_none());assert_eq!(a.mobs[0].bell_alert_ticks(),250);
+        assert!(a.save_game());a.load_save_from(&path).unwrap();a.eco=None;
+        assert_eq!(a.world.get_block(at),id);assert!(a.world.bells.ring_state(at).is_none());
+        assert_eq!(a.survival.inventory.slots,inv);
+        a.world.set_block(floor,crate::block::AIR);a.pop_unsupported(floor);
+        assert!(a.world.get_block(at).is_air());assert!(a.world.bells.is_empty());
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_BELL).map(|d|d.stack.count as usize).sum::<usize>(),1);
+        a.pop_unsupported(floor);assert_eq!(a.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_BELL).count(),1);
+        assert!(a.save_game());a.load_save_from(&path).unwrap();assert!(a.world.get_block(at).is_air());
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_BELL).map(|d|d.stack.count as usize).sum::<usize>(),1);
+        println!("VILLAGE_BELL_APP_OK placed=1 manual=1 heard=1 ring_ticks=50 reopens=2 support_drop=1 duplicate=0");
     }
 }

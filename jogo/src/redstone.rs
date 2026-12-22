@@ -261,7 +261,7 @@ fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
 fn can_read_redstone(id: BlockId) -> bool {
     is_wire(id) || repeater_state(id).is_some() || comparator_state(id).is_some() || powered_rail_state(id).is_some()
         || activator_rail_state(id).is_some() || piston_info(id).is_some()
-        || door_info(id).is_some() || torch_lit(id).is_some() || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
+        || door_info(id).is_some() || crate::bell::facing(id).is_some() || torch_lit(id).is_some() || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
 }
 
 /// Sinal que uma posição recebe dos vizinhos (0–15): maior fonte/fio
@@ -287,7 +287,7 @@ pub fn power_at(world: &World, pos: IVec3) -> u8 {
 /// Chunk frio não equivale a falta de sinal. Para apagar uma porta
 /// energizada é preciso conhecer seus vizinhos e as entradas possíveis
 /// dos condutores adjacentes, pela mesma pegada de `power_at`.
-fn door_inputs_resident(world: &World, pos: IVec3) -> bool {
+pub(crate) fn door_inputs_resident(world: &World, pos: IVec3) -> bool {
     let known = |p: IVec3| !(0..crate::chunk::WORLD_HEIGHT).contains(&p.y) || world.is_resident(p);
     NEIGHBORS.iter().all(|&(dx, dy, dz)| {
         let p = pos + IVec3::new(dx, dy, dz);

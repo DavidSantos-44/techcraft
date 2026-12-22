@@ -89,6 +89,7 @@ impl BreedState{
         for m in mobs.iter_mut().filter(|m|m.kind==MobKind::Villager){m.villager_baby=self.life(m.id).age<0;}
     }
     fn ready(&self,farm:&FarmState,m:&Mob)->bool{
+        if m.bell_alert_ticks>0{return false;}
         let life=self.life(m.id);
         life.age==0&&!m.is_juvenile()&&
             food_total(farm.inventories.get(&m.id),life.food)>=u32::from(FOOD_REQUIRED)

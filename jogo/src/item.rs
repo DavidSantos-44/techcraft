@@ -402,6 +402,7 @@ pub const ITEM_DRAGON_HEAD: ItemId = ItemId(663);
 pub const ITEM_CHORUS_FLOWER: ItemId = ItemId(664);
 pub const ITEM_PHANTOM_MEMBRANE: ItemId = ItemId(665);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
+pub const ITEM_BELL:ItemId=ItemId(782);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
 
@@ -1375,6 +1376,7 @@ impl ItemRegistry {
         add(material(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau",[0.48,0.28,0.12],tex::TILE_WOOL));
 
         add(ItemDef{places:Some(crate::observer::FIRST),..material(ITEM_OBSERVER,"observador",[0.48,0.48,0.49],tex::TILE_OBSERVER_FRONT)});
+        add(ItemDef{places:Some(crate::bell::FIRST),..material(ITEM_BELL,"sino",[0.77,0.59,0.22],tex::TILE_GOLD_BLOCK)});
         Self { defs }
     }
 
@@ -1397,6 +1399,7 @@ impl ItemRegistry {
         if crate::block::dragon_head_pose(block).is_some() { return Some(ITEM_DRAGON_HEAD); }
         if crate::sign::SignPose::from_id(block).is_some(){return Some(ITEM_OAK_SIGN);}
         if crate::observer::state(block).is_some(){return Some(ITEM_OBSERVER);}
+        if crate::bell::facing(block).is_some(){return Some(ITEM_BELL);}
         self.defs
             .iter()
             .filter(|d| d.places == Some(block))

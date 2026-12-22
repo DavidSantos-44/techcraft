@@ -235,6 +235,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
                 ("facing",name),("powered",if powered{"true"}else{"false"})]);
         }
     }
+    for f in 0..4{push(crate::bell::block(f),"bell",vec![("attachment","floor"),("facing",facing_name(f)),("powered","false")]);}
     for c in crate::dye_palette::DyeColor::ALL {
         push(c.block(),c.art().block_id,vec![]);
     }

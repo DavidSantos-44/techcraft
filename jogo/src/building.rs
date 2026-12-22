@@ -481,7 +481,8 @@ fn full_floor_face_supported(world: &World, below: IVec3) -> bool {
 }
 
 pub fn needs_floor_support(id: BlockId) -> bool {
-    crate::block::cake_bites(id).is_some()
+    crate::bell::facing(id).is_some()
+        || crate::block::cake_bites(id).is_some()
         || crate::block::is_wire(id)
         || crate::block::repeater_state(id).is_some()
         || crate::block::comparator_state(id).is_some()

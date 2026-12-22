@@ -181,7 +181,7 @@ pub fn reconcile(world:&World,mobs:&mut[Mob],player:Vec3,is_day:bool,dt:f32)->Cl
         if d.claim_timer>0.{continue;}
         let bed=bed_head(world,d.bed);let work=workstation_probe(world,d);
         let need_bed=match bed{Probe::Cold=>false,Probe::Missing=>true,Probe::Valid(p)=>claims.bed_owner(p)!=Some(m.id)};
-        let need_work=is_day&&!juvenile&&match work{Probe::Cold=>false,Probe::Missing=>true,Probe::Valid(p)=>claims.work_owner(p)!=Some(m.id)};
+        let need_work=is_day&&!juvenile&&m.bell_alert_ticks==0&&match work{Probe::Cold=>false,Probe::Missing=>true,Probe::Valid(p)=>claims.work_owner(p)!=Some(m.id)};
         if need_bed||need_work{
             d.claim_timer=SEARCH_DELAY;
             pending.push((i,need_bed,need_work,d.xp,m.id));

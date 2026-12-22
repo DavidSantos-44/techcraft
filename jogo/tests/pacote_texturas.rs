@@ -2378,3 +2378,26 @@ fn observador_usa_cinco_camadas_locais_distintas() {
     std::fs::remove_dir_all(dir).unwrap();
     println!("OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1");
 }
+
+#[test]
+fn village_bell_local_body_top_and_item_layers(){
+    use jogo_voxel::mob_model::{EntitySheet,procedural_sheet};
+    let dir=temp_dir("bell-local");
+    let root=dir.join("assets/minecraft/textures");
+    for folder in ["entity/bell","block","item"]{std::fs::create_dir_all(root.join(folder)).unwrap();}
+    std::fs::write(root.join("entity/bell/bell_body.png"),solid_png(32,32,[20,70,90,255])).unwrap();
+    std::fs::write(root.join("block/bell_top.png"),solid_png(16,16,[21,71,91,255])).unwrap();
+    std::fs::write(root.join("item/bell.png"),solid_png(16,16,[22,72,92,255])).unwrap();
+    let pack=load_from_path(&dir).unwrap();let mut atlas=generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let s=(TILE_SIZE*TILE_SIZE*4)as usize;
+    let body=EntitySheet::BellBody.layer()as usize*s;
+    assert_eq!(&atlas[body..body+4],&[20,70,90,255]);
+    let top=tex::TILE_BELL_TOP as usize*s;assert_eq!(&atlas[top..top+4],&[21,71,91,255]);
+    assert!(procedural_sheet(EntitySheet::BellBody).iter().all(|&v|v==0));
+    assert!(pack.sheet(EntitySheet::BellBody).is_some());
+    assert_eq!(pack.item_icon("sino").unwrap().pixel(0,0),[22,72,92,255]);
+    std::fs::remove_file(root.join("entity/bell/bell_body.png")).unwrap();
+    let missing=load_from_path(&dir).unwrap();assert!(missing.sheet(EntitySheet::BellBody).is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("VILLAGE_BELL_ART_OK local_body=1 local_top=1 local_icon=1 missing_body=1 synthetic=1");
+}

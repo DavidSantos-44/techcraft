@@ -1,0 +1,65 @@
+name: "TechCraft: sino da vila, alarme e toque local"
+on:
+  push:
+    branches: ['dot/qa-sino-da-vila']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  bell:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Toque, 32/50/300, App, borda fria, som/modelo/arte local
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib --test dot_village_bell --test pacote_texturas village_bell -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            '^VILLAGE_BELL_ALERT_OK heard=2 outside=1 golem=0 ring_ticks=50 memory_ticks=300 real_route=1 no_teleport=1$',
+            '^VILLAGE_BELL_EDGE_OK rising=4 held_repeat=0 cold_repeat=0 border_repeat=0 reopen_repeat=0 removed=1$',
+            '^VILLAGE_BELL_FLOOR_OK orientations=4 ids=817-820 item=782 pickaxe_drop=1 hand_drop=0 no_support=0$',
+            '^VILLAGE_BELL_MODEL_OK support_orientations=4 local_json=1 body_parts=2 uv_exact=1 synthesized_art=0$',
+            '^VILLAGE_BELL_SOUND_OK event=block.bell.use local_pick=1 missing_silent=1 synthetic_mapping=1$',
+            '^VILLAGE_BELL_ART_OK local_body=1 local_top=1 local_icon=1 missing_body=1 synthetic=1$',
+            '^VILLAGE_BELL_APP_OK placed=1 manual=1 heard=1 ring_ticks=50 reopens=2 support_drop=1 duplicate=0$'
+          )){
+            if($status -ne 0 -or -not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: Regressões de redstone, observador, aldeões, modelos, áudio e save
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test modelos_bloco --test modelos_mobs --test telas_chefes --test pacote_texturas --test audio --test dot_aldeao_reivindicacoes --test dot_villager_poi_route --test dot_villager_breed --test dot_integracao_estado_puffer_moldura
+      - name: Preparar mundo descartável sem sobrescrever
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tc-village-bell'
+          $out=@(cargo +stable run --locked --example dot_qa_village_bell -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'VILLAGE_BELL_PREPARE_OK villagers=2 bells=1 lever=1 beds=2 held_bells=2 reopened=1'){throw 'Preparo falhou'}
+          $file=Get-ChildItem -Path $root -Recurse -Filter mundo.dvxl|Select-Object -First 1
+          if(!$file){throw 'Save ausente'}
+          $h=(Get-FileHash $file.FullName).Hash
+          cargo +stable run --locked --example dot_qa_village_bell -- $root
+          if($LASTEXITCODE -eq 0 -or (Get-FileHash $file.FullName).Hash -cne $h){throw 'Sobrescrita'}
+          Write-Output 'VILLAGE_BELL_PREPARE_REFUSAL_OK unchanged=1'
+          exit 0
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

@@ -278,7 +278,21 @@ pub fn load_first(candidates: &[PathBuf], sample_rate: u32) -> Option<SoundPack>
 
 /// Descobre e carrega (abertura do motor de áudio).
 pub fn discover_and_load(sample_rate: u32) -> Option<SoundPack> {
-    load_first(&discover_candidates(), sample_rate)
+    let mut pack=load_first(&discover_candidates(), sample_rate)?;
+    // O índice assets tem OGGs, mas normalmente não o sounds.json.
+    // Completa APENAS o evento do sino usando o JAR local pinado;
+    // escolhas de todos os demais sons ficam intactas.
+    if pack.chosen_file(Sound::BellUse,0).is_none(){
+        if let Some(raw)=std::env::var_os("TECHCRAFT_JAVA_REF").map(PathBuf::from).as_deref()
+            .and_then(crate::texpack::read_local_bell_sound_json){
+            if let Ok(json)=parse_sounds_json(&raw){
+                let entries=resolved_bell_event(&|name|pack.files.contains_key(name),&json);
+                if !entries.is_empty(){pack.sounds_json.insert("block.bell.use".into(),entries);}
+            }
+        }
+    }
+    crate::diag::info(if pack.chosen_file(Sound::BellUse,0).is_some(){"Sino QA: evento local resolvido"}else{"Sino QA: som local indisponivel; sem sintese inventada"});
+    Some(pack)
 }
 
 // ---------------------------------------------------------------------
@@ -340,6 +354,7 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
         Sound::BowShoot => &["random/bow"],
         Sound::ShieldBlock => &["item/shield/block"],
         Sound::ShieldBreak => &["item/shield/break"],
+        Sound::BellUse => &[], // somente evento resolvido pelo sounds.json local
         // Genéricos legados; a casca usa MobAmbient(espécie).
         Sound::MobPassive => &["mob/pig/say"],
         Sound::MobHostile => &["mob/zombie/say"],
@@ -458,6 +473,7 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
         Sound::BowShoot => &["entity.arrow.shoot"],
         Sound::ShieldBlock => &["item.shield.block"],
         Sound::ShieldBreak => &["item.shield.break"],
+        Sound::BellUse => &["block.bell.use"],
         Sound::MobPassive => &["entity.pig.ambient"],
         Sound::MobHostile => &["entity.zombie.ambient"],
         Sound::MobAmbient(voice) => mob_events(voice),
@@ -585,6 +601,7 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::BowShoot => "arco solto".into(),
         Sound::ShieldBlock => "escudo bloqueando".into(),
         Sound::ShieldBreak => "escudo quebrando".into(),
+        Sound::BellUse => "sino de vila".into(),
     }
 }
 
@@ -641,6 +658,7 @@ fn mappable_sounds() -> Vec<Sound> {
         Sound::BowShoot,
         Sound::ShieldBlock,
         Sound::ShieldBreak,
+        Sound::BellUse,
         Sound::Boss,
     ]);
     sounds.extend(MobVoice::ALL.into_iter().map(Sound::MobAmbient));
@@ -1096,6 +1114,8 @@ impl SoundPack {
         let mut json_sem_evento: Vec<String> = Vec::new();
         let mut json_arquivo_ausente: Vec<String> = Vec::new();
         for sound in mappable_sounds() {
+            // Sino é local-only, relatado separadamente após pinagem.
+            if sound==Sound::BellUse {continue;}
             if self.chosen_file(sound, 0).is_some() {
                 continue;
             }
@@ -2065,6 +2085,16 @@ fn picks_all_in(
     out
 }
 
+/// Resolve referências do sounds.json local para caminhos realmente
+/// presentes no índice escolhido, preservando volume/pitch. Apenas
+/// este evento será agregado ao mapa já existente.
+fn resolved_bell_event(has:&dyn Fn(&str)->bool,json:&SoundsJson)->Vec<SoundJsonEntry>{
+    picks_all_in(has,json,vanilla_events(Sound::BellUse),&[],0).into_iter().filter_map(|p|{
+        let name=p.logical.strip_prefix("sounds/")?.strip_suffix(".ogg")?.to_string();
+        Some(SoundJsonEntry{name,is_event_ref:false,volume:p.volume,pitch:p.pitch})
+    }).collect()
+}
+
 /// Quantos eventos mapeáveis um conjunto de arquivos (+
 /// `sounds.json` dele) cobre. É a régua para escolher/mesclar
 /// índices e candidatos: cobertura real de eventos, não
@@ -2228,5 +2258,25 @@ mod java_install_discovery_test {
         append_java_install(&mut candidates, Some(&root));
         assert_eq!(candidates, [explicit, assets]);
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod village_bell_sound_tests{
+    use super::*;
+    #[test]
+    fn village_bell_only_local_event_no_invented_sound(){
+        assert_eq!(vanilla_events(Sound::BellUse),&["block.bell.use"]);
+        assert!(candidate_stems(Sound::BellUse).is_empty());
+        let json=parse_sounds_json(br#"{"block.bell.use":{"sounds":[{"name":"test/own_bell","volume":0.75,"pitch":1.1}]}}"#).unwrap();
+        let has=|p:&str|p=="sounds/test/own_bell.ogg";
+        let picks=picks_all_in(&has,&json,vanilla_events(Sound::BellUse),candidate_stems(Sound::BellUse),0);
+        assert_eq!(picks.len(),1);assert_eq!(picks[0].logical,"sounds/test/own_bell.ogg");
+        assert!((picks[0].volume-0.75).abs()<1e-6);assert!((picks[0].pitch-1.1).abs()<1e-6);
+        let entries=resolved_bell_event(&has,&json);assert_eq!(entries.len(),1);assert_eq!(entries[0].name,"test/own_bell");
+        assert!(resolved_bell_event(&|_|false,&json).is_empty());
+        assert!(picks_all_in(&|_|false,&json,vanilla_events(Sound::BellUse),candidate_stems(Sound::BellUse),0).is_empty());
+        assert!(crate::audio::synth(Sound::BellUse,8000,1).is_empty());
+        println!("VILLAGE_BELL_SOUND_OK event=block.bell.use local_pick=1 missing_silent=1 synthetic_mapping=1");
     }
 }

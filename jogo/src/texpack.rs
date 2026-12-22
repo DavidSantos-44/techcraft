@@ -787,6 +787,14 @@ impl Source {
     }
 }
 
+/// Apenas o sounds.json do JAR explicitamente selecionado pelo
+/// jogador (instalação própria, nunca download). Limite de leitura
+/// igual ao caminho de textura; os sons ficam no índice assets.
+pub(crate) fn read_local_bell_sound_json(path:&Path)->Option<Vec<u8>>{
+    if !path.is_absolute()||!path.metadata().is_ok_and(|m|m.is_file()&&m.len()<=256*1024*1024){return None;}
+    Source::open(path).ok()?.read_exact_capped("assets/minecraft/sounds.json",4*1024*1024)
+}
+
 /// Folha pontual do encontro do phantom, carregada só no QA opt-in.
 pub(crate) fn load_local_phantom_sheet(path: &Path) -> Result<Image, String> {
     let source=Source::open(path)?;
@@ -1389,6 +1397,7 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_OBSERVER_BACK_ON, "block/observer_back_on"),
     t!(tex::TILE_OBSERVER_SIDE, "block/observer_side"),
     t!(tex::TILE_OBSERVER_TOP, "block/observer_top"),
+    t!(tex::TILE_BELL_TOP, "block/bell_top"),
     t!(tex::TILE_CAKE_TOP, "block/cake_top"),
     t!(tex::TILE_CAKE_SIDE, "block/cake_side"),
     t!(tex::TILE_CAKE_BOTTOM, "block/cake_bottom"),
@@ -1804,6 +1813,7 @@ macro_rules! ibh {
 }
 
 pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
+    i!("sino", "item/bell"),
     i!("corante branco", "item/white_dye"),
     i!("corante laranja", "item/orange_dye"),
     i!("corante magenta", "item/magenta_dye"),
@@ -2779,6 +2789,7 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         // Objetos-entidade (v7): cama/baú/cristal amostram a folha
         // de entidade, como no vanilla.
         (S::Bed, "entity/bed/red", &[]),
+        (S::BellBody,"entity/bell/bell_body",&[]),
         (S::Chest, "entity/chest/normal", &[]),
         (S::EnderChest, "entity/chest/ender", &[]),
         (S::SignOak,"entity/signs/oak",&[]),

@@ -477,6 +477,8 @@ pub struct Mob {
     /// Idade de aldeão V84, derivada do arquivo privado de vila.
     pub(crate) villager_baby:bool,
     pub(crate) villager_court_target:Option<Vec3>,
+    /// Memória transitória de alarme da bancada do sino (20Hz).
+    pub(crate) bell_alert_ticks:u16,
     /// Centro da vila (aldeão/golem): âncora da rotina.
     pub home_center: Option<IVec3>,
     /// Cooldown do teleporte do enderman.
@@ -520,6 +522,7 @@ impl Mob {
             villager: None,
             villager_baby:false,
             villager_court_target:None,
+            bell_alert_ticks:0,
             home_center: None,
             teleport_cooldown: 0.0,
             shoot_cooldown: 1.5,
@@ -573,6 +576,8 @@ impl Mob {
     pub fn is_juvenile(&self) -> bool {
         self.villager_baby||matches!(self.breeding, crate::breeding::AnimalAge::Juvenile { .. })
     }
+
+    pub fn bell_alert_ticks(&self)->u16{self.bell_alert_ticks}
 
     pub fn visual_scale(&self) -> f32 {
         if self.is_juvenile() { 0.55 } else { 1.0 }
@@ -1428,7 +1433,7 @@ pub fn update_mobs_weather_with_plate_probe(
             }
         } else if mob.kind == MobKind::Villager {
             let own_work=mob.villager.as_ref().is_some_and(|d|claims.owns_work(mob.id,d));
-            if is_day&&matches!(mob.state,MobState::Sleep|MobState::Home){
+            if is_day&&mob.bell_alert_ticks==0&&matches!(mob.state,MobState::Sleep|MobState::Home){
                 mob.state=MobState::Idle;mob.think_timer=0.;
                 if let Some(d)=mob.villager.as_mut(){d.target=None;}
             }
@@ -1440,9 +1445,9 @@ pub fn update_mobs_weather_with_plate_probe(
                 // Descanso das trocas (relógio + condição dia/estação).
                 let pos = mob.pos;
                 if let Some(clock)=world.restock_clock{
-                    crate::village_restock::tick_daily(world,data,pos,dt,is_day&&own_work,clock);
+                    crate::village_restock::tick_daily(world,data,pos,dt,is_day&&own_work&&mob.bell_alert_ticks==0,clock);
                 }else{
-                    tick_restock_when(data,dt,is_day,|work|
+                    tick_restock_when(data,dt,is_day&&mob.bell_alert_ticks==0,|work|
                         own_work&&crate::village_restock::can_access(world,work,pos));
                 }
                 // Reserva de POI expira (v13): vaga volta para outro.
@@ -1476,6 +1481,20 @@ pub fn update_mobs_weather_with_plate_probe(
                     away
                 };
                 speed_scale = 1.45;
+            } else if mob.bell_alert_ticks>0 {
+                // Abrigo funcional da bancada: leito real reivindicado
+                // e caminho existente, não inventa busca aleatória de
+                // casas nem teleporta. Durante o dia não simula sono.
+                if let Some(head)=mob.villager.as_ref().and_then(|d|claims.bed_for(world,mob.id,d)){
+                    let d=mob.villager.as_mut().unwrap();
+                    match crate::village_nav::follow(world,mob.pos,head,crate::village_nav::Purpose::Bed,
+                        &mut d.poi_route,&mut d.poi_route_retry,dt,&mut claims.nav){
+                        crate::village_nav::Follow::Arrived=>{mob.state=MobState::Home;mob.vel.x=0.;mob.vel.z=0.;}
+                        crate::village_nav::Follow::Move(dir)=>{mob.state=MobState::Home;wish=dir;}
+                        crate::village_nav::Follow::OpenDoor(door)=>{mob.state=MobState::Home;mob.vel.x=0.;mob.vel.z=0.;if !outcome.door_toggles.contains(&door){outcome.door_toggles.push(door);}}
+                        crate::village_nav::Follow::Wait=>{mob.state=MobState::Home;mob.vel.x=0.;mob.vel.z=0.;}
+                    }
+                }else{mob.state=MobState::Idle;mob.vel.x=0.;mob.vel.z=0.;}
             } else if !is_day {
                 // Rota real até o leito reivindicado; usar a direção
                 // do próximo waypoint, nunca teleportar o aldeão.

@@ -1231,6 +1231,7 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    if let Some(f)=crate::bell::facing(id){return crate::bell::floor_boxes(f);}
     // A placa usa a mesma caixa fina da seleção. Sua definição não
     // é sólida, então collision_shape_boxes continua sem colisão.
     if let Some(pose)=crate::sign::SignPose::from_id(id) {
@@ -1699,6 +1700,7 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 518..=563 // escadas purpur e varas do End
         | 566..=569 // orientações do baú do Ender
         | 570..=577 // cabeça no piso ou na parede
+        | 817..=820 // sino QA no piso
         | 578..=597 // placas finas não colidíveis
         | 613       // dente-de-leão, planta cruzada
         | 330..=361 // repetidor
@@ -3010,6 +3012,13 @@ impl BlockRegistry {
                 tiles:[tex::TILE_OBSERVER_TOP,tex::TILE_OBSERVER_SIDE,tex::TILE_OBSERVER_TOP],
                 hardness:3.,preferred_tool:Some(ToolKind::Pickaxe),min_tool_tier:1,
                 drop:Some((it::ITEM_OBSERVER,1,1)),xp_drop:(0,0),..stone});
+        }
+        // IDs altos coordenados; buracos continuam AIR até união.
+        while r.defs.len()<crate::bell::FIRST.0 as usize{r.defs.push(reserved);}
+        for _ in crate::bell::FIRST.0..=crate::bell::LAST.0{
+            r.defs.push(BlockDef{name:"sino",solid:true,opaque:false,light_attenuation:1,colors:[[0.77,0.59,0.22];3],
+                tiles:[tex::TILE_GOLD_BLOCK;3],hardness:5.,preferred_tool:Some(ToolKind::Pickaxe),
+                min_tool_tier:1,drop:Some((it::ITEM_BELL,1,1)),xp_drop:(0,0),..stone});
         }
         r
     }

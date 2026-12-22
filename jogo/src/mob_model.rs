@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,BellBody,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 36;
+pub const ENTITY_SHEET_COUNT: u32 = 37;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::BellBody,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -121,6 +121,7 @@ impl EntitySheet {
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
             Bee|BeeNectar|BeeAngry|BeeAngryNectar=>(64.,64.),
+            BellBody => (32.,32.),
             EndCrystal => (128.0, 64.0),
             Dragon => (256.0, 256.0),
             _ => (64.0, 64.0),
@@ -129,7 +130,8 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
-        if self==Self::Squid{tex::TILE_SQUID_SHEET}
+        if self==Self::BellBody{tex::TILE_BELL_BODY_SHEET}
+        else if self==Self::Squid{tex::TILE_SQUID_SHEET}
         else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
         else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
         else if let Some(i)=[Self::Bee,Self::BeeNectar,Self::BeeAngry,Self::BeeAngryNectar].iter().position(|&x|x==self){
@@ -1426,6 +1428,27 @@ const C_CRYSTAL_BASE: [u8; 3] = [70, 66, 78];
 /// (0,0) cabeceira, (0,22) pés) e gira 90°, igual ao corpo de
 /// quadrúpede — a face norte da folha (travesseiro + cobertor)
 /// vira o topo. Pés 3×3×3 nos cantos (UV em (50,0)).
+/// Suporte conservador apenas se JSON local não foi encontrado.
+/// O corpo nunca é incluído na malha estática (não duplica animação).
+pub fn bell_floor_support_parts()->Vec<MobPart>{
+    vec![MobPart::bx(-7.,0.,0.,2.,16.,2.,tex::TILE_PLANKS,tex::TILE_PLANKS),
+        MobPart::bx(7.,0.,0.,2.,16.,2.,tex::TILE_PLANKS,tex::TILE_PLANKS),
+        MobPart::bx(0.,14.,0.,16.,2.,2.,tex::TILE_BELL_TOP,tex::TILE_BELL_TOP)]
+}
+/// Entidade na folha original local. Caixas adaptadas ao desenho; o
+/// tamanho/pivô exatos de código Java não foram verificados.
+pub fn bell_body_parts(pitch:f32,roll:f32)->Vec<MobPart>{
+    let pivot=Vec3::new(0.,12.*PX,0.);
+    let color=[192,149,50];
+    vec![
+        MobPart::bx(0.,5.,0.,6.,7.,6.,tex::TILE_GOLD_BLOCK,tex::TILE_GOLD_BLOCK)
+            .sheet(EntitySheet::BellBody,[0.,0.],[6.,7.,6.],false,color,Feature::None)
+            .rotated(pivot,pitch,0.,roll),
+        MobPart::bx(0.,3.,0.,8.,2.,8.,tex::TILE_GOLD_BLOCK,tex::TILE_GOLD_BLOCK)
+            .sheet(EntitySheet::BellBody,[0.,13.],[8.,2.,8.],false,color,Feature::None)
+            .rotated(pivot,pitch,0.,roll),
+    ]
+}
 pub fn bed_parts(head: bool) -> Vec<MobPart> {
     let uv = if head { [0.0, 0.0] } else { [0.0, 22.0] };
     let mut parts = vec![MobPart::bx(0.0, -2.0, 0.0, 16.0, 16.0, 6.0, tex::TILE_BED_TOP, tex::TILE_BED_TOP)
@@ -1850,6 +1873,7 @@ pub fn bee_parts(sheet:EntitySheet,time:f32,stung:bool)->Vec<MobPart>{
     out
 }
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
+    if sheet==EntitySheet::BellBody{return vec![0;64*64*4];}
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
     let parts: Vec<MobPart> = match sheet {

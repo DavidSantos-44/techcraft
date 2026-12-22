@@ -106,6 +106,7 @@ pub struct World {
     item_frames: Vec<crate::item_frame::ItemFrame>,
     sign_texts:HashMap<IVec3,crate::sign::SignText>,
     pub(crate) observers:crate::observer::ObserverQueue,
+    pub bells:crate::bell::Bells,
     ship_treasures: Vec<crate::ship_treasure::ShipTreasure>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
@@ -148,6 +149,7 @@ impl World {
             item_frames: Vec::new(),
             sign_texts:HashMap::new(),
             observers:Default::default(),
+            bells:Default::default(),
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
@@ -663,6 +665,7 @@ impl World {
     pub fn insert_chunk(&mut self, chunk: Chunk) {
         let pos = chunk.pos;
         self.replace_observer_chunk(&chunk);
+        self.replace_bell_chunk(&chunk);
         self.chunks.insert(pos, chunk);
         // A luz atravessa a borda: o chunk novo e os vizinhos recalculam.
         self.relight_area(pos);
@@ -677,6 +680,7 @@ impl World {
         for chunk in chunks {
             let pos = chunk.pos;
             self.replace_observer_chunk(&chunk);
+        self.replace_bell_chunk(&chunk);
             self.chunks.insert(pos, chunk);
             for p in [
                 pos,
@@ -916,6 +920,7 @@ impl World {
             if !self.observers.is_empty() {
                 if let Some(c)=&removido {for (p,_) in crate::observer::positions(c){self.observers.remove(p);}}
             }
+            if !self.bells.is_empty(){if let Some(c)=&removido{for p in crate::bell::positions(c){self.bells.remove(p);}}}
             self.registrar(MudancaMundo::ChunkDescarregado(pos));
         }
         removido
@@ -1042,6 +1047,21 @@ impl World {
         for (p,s) in crate::observer::positions(chunk){self.observers.insert(p,s.facing);}
     }
 
+    fn replace_bell_chunk(&mut self,chunk:&Chunk){
+        if let Some(old)=self.chunks.get(&chunk.pos){
+            if !self.bells.is_empty(){for p in crate::bell::positions(old){self.bells.remove(p);}}
+        }
+        for p in crate::bell::positions(chunk){self.bells.insert_loaded(p);}
+    }
+    #[inline]
+    fn bell_edit(&mut self,p:IVec3,old:BlockId,new:BlockId){
+        if old.0<crate::bell::FIRST.0&&new.0<crate::bell::FIRST.0{return;}
+        match (crate::bell::facing(old),crate::bell::facing(new)){
+            (None,Some(_))=>self.bells.insert_placed(p),
+            (Some(_),None)=>self.bells.remove(p),
+            _=>{}
+        }
+    }
     /// Coloca bloco; cria o chunk (vazio, sem geração) se ainda não existir,
     /// para edição nunca falhar silenciosamente. Retorna o bloco anterior.
     pub fn set_block(&mut self, p: IVec3, id: BlockId) -> BlockId {
@@ -1071,6 +1091,7 @@ impl World {
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
         self.observer_edit(p,old,id);
+        self.bell_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         // Luz localizada: chunks afetados + vizinhos deles (a luz anda no
         // máximo 15 blocos, então nunca passa disso), em duas fases para
@@ -1116,6 +1137,7 @@ impl World {
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
         self.observer_edit(p,old,id);
+        self.bell_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         old
     }

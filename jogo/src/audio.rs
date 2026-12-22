@@ -329,6 +329,7 @@ pub enum Sound {
     BowShoot,
     ShieldBlock,
     ShieldBreak,
+    BellUse,
 }
 
 // ---------------------------------------------------------------------
@@ -664,6 +665,8 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.0, 1.6, 0.05, 0.42, 2.6);
             out
         }
+        // O sino usa exclusivamente o som local; sem ele não inventamos.
+        Sound::BellUse => Vec::new(),
         Sound::ShieldBlock | Sound::ShieldBreak => {
             let broke = sound == Sound::ShieldBreak;
             let mut out = s.buffer(if broke { 0.28 } else { 0.14 });
@@ -1223,6 +1226,7 @@ impl AudioEngine {
             Some((samples, factor)) => (samples, total * factor),
             None => (synth(sound, self.sample_rate, seed), total),
         };
+        if samples.is_empty(){return;}
         if let Ok(mut mixer) = self.mixer.lock() {
             mixer.play(samples, total, pan);
         }

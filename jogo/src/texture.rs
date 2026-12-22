@@ -475,7 +475,9 @@ pub const TILE_OBSERVER_BACK:u16=TILE_OBSERVER_FRONT+1;
 pub const TILE_OBSERVER_BACK_ON:u16=TILE_OBSERVER_BACK+1;
 pub const TILE_OBSERVER_SIDE:u16=TILE_OBSERVER_BACK_ON+1;
 pub const TILE_OBSERVER_TOP:u16=TILE_OBSERVER_SIDE+1;
-pub const ATLAS_LAYERS: u32 = TILE_OBSERVER_TOP as u32 + 1;
+pub const TILE_BELL_TOP:u16=TILE_OBSERVER_TOP+1;
+pub const TILE_BELL_BODY_SHEET:u16=TILE_BELL_TOP+1;
+pub const ATLAS_LAYERS: u32 = TILE_BELL_BODY_SHEET as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4109,7 +4111,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
         if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
-            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar) {
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::BellBody) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4509,6 +4511,11 @@ pub fn generate_atlas() -> Vec<u8> {
             out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
         }}
     }
+    // Modelo local do suporte referencia bell_top; sem arquivo usa
+    // tile próprio neutro. Corpo local-only fica transparente até ler.
+    let begin=usize::from(TILE_STONE)*tile_bytes;
+    let fallback=out[begin..begin+tile_bytes].to_vec();out.extend_from_slice(&fallback);
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::BellBody));
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }
