@@ -17782,8 +17782,15 @@ mod dragon_trophy_app_tests {
         let snap=save::PlayerSave::new(app.player.pos,0.,0.,app.player.pos,app.survival.clone());
         let bytes=save::game_to_bytes(&app.world,Some(&snap),&HashMap::new());
         let loaded=save::game_from_bytes(&bytes).unwrap();
-        assert_eq!(loaded.versao,save::SAVE_VERSION_DRAGON_TROPHY);
-        assert_eq!(loaded.player.unwrap().survival.inventory.count_item(ITEM_DRAGON_HEAD),1);
+        // Quebrar o troféu em Survival agora preserva o esforço no save.
+        assert!(snap.survival.exhaustion > 0.0);
+        assert_eq!(loaded.versao,save::SAVE_VERSION_FOOD_EXHAUSTION);
+        let n=bytes.len();
+        assert_eq!(u32::from_le_bytes(bytes[n-12..n-8].try_into().unwrap()),save::SAVE_VERSION_DRAGON_TROPHY);
+        assert_eq!(&bytes[n-8..n-4],b"FEX1");
+        let player=loaded.player.as_ref().unwrap();
+        assert_eq!(player.survival.exhaustion,snap.survival.exhaustion);
+        assert_eq!(player.survival.inventory.count_item(ITEM_DRAGON_HEAD),1);
         assert_eq!(loaded.world.get_block(at),AIR);
         assert_eq!(save::save_version_of(&save::world_to_bytes(&loaded.world)),Some(save::SAVE_VERSION));
     }
