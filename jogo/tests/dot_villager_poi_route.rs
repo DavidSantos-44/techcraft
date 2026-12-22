@@ -141,10 +141,10 @@ fn poi_route_opens_real_door_not_ghost_passage(){
         for p in outcome.door_toggles{
             if jogo_voxel::building::toggle_door(&mut w,p)==Some(true){opened+=1;}
         }
+        for (p,facing) in outcome.door_closes{assert!(jogo_voxel::village_door::apply(&mut w,p,facing));}
         if jogo_voxel::village_nav::at_access(&w,rows[0].pos,work,Purpose::Work){reached=true;break;}
     }
     assert!(reached,"door route {:?}, opens {opened}",rows[0].pos);assert_eq!(opened,1);
-    assert!(jogo_voxel::block::door_info(w.get_block(door)).unwrap().1);
     println!("VILLAGER_POI_ROUTE_DOOR_OK opened=1 reached=1 no_teleport=1");
 }
 
@@ -169,4 +169,41 @@ fn poi_route_budget_does_not_starve_later_ids(){
     }
     assert!(acquired>0,"aldeão acessível não deve perder sempre o orçamento para os 23 anteriores");
     println!("VILLAGER_POI_ROUTE_FAIR_OK villagers=24 trapped=23 acquired=24 ticks={acquired}");
+}
+
+#[test]
+fn poi_route_closes_owned_door_after_crossing(){
+    let mut w=room();let start=pos(5,8);let door=IVec3::new(8,Y,8);
+    wall(&mut w,8,-12,16);w.set_block_quiet(door,AIR);
+    w.set_block_quiet(door+IVec3::new(0,1,0),AIR);
+    assert!(jogo_voxel::building::place_door(&mut w,door,2));
+    let work=IVec3::new(14,Y,8);w.set_block_quiet(work,COMPOSTER);
+    let mut rows=vec![mob(91,start,work,start.block_pos(),Some(Profession::Farmer))];
+    rows[0].state=MobState::Work;rows[0].think_timer=2000.;
+    let mut opened=0;let mut reached=false;
+    for _ in 0..500{
+        let prev=rows[0].pos;
+        let outcome=update_mobs(&mut rows,&w,start,false,1.,0.05);
+        assert!((rows[0].pos-prev).length()<0.5);
+        for p in outcome.door_toggles{
+            if jogo_voxel::building::toggle_door(&mut w,p)==Some(true){opened+=1;}
+        }
+        for (p,facing) in outcome.door_closes{assert!(jogo_voxel::village_door::apply(&mut w,p,facing));}
+        if jogo_voxel::village_nav::at_access(&w,rows[0].pos,work,Purpose::Work){reached=true;break;}
+    }
+    assert!(reached&&opened==1);
+    assert!(!jogo_voxel::block::door_info(w.get_block(door)).unwrap().1,
+        "aldeão abriu e deixou porta aberta após cruzar");
+    // Porta originalmente aberta pelo jogador não pertence à rotina.
+    assert_eq!(jogo_voxel::building::toggle_door(&mut w,door),Some(true));
+    rows[0].pos=start;rows[0].state=MobState::Work;rows[0].think_timer=2000.;
+    rows[0].villager.as_mut().unwrap().poi_route=None;
+    let mut reached=false;
+    for _ in 0..500{
+        let outcome=update_mobs(&mut rows,&w,start,false,1.,0.05);
+        assert!(outcome.door_toggles.is_empty()&&outcome.door_closes.is_empty());
+        if jogo_voxel::village_nav::at_access(&w,rows[0].pos,work,Purpose::Work){reached=true;break;}
+    }
+    assert!(reached&&jogo_voxel::block::door_info(w.get_block(door)).unwrap().1);
+    println!("VILLAGER_POI_DOOR_CLOSE_OK own=1 initially_open=1 no_teleport=1");
 }

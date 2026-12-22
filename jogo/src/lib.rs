@@ -106,6 +106,7 @@ pub mod merchant;
 pub mod village_restock;
 pub mod village_claims;
 pub mod village_nav;
+pub mod village_door;
 pub mod weather;
 pub mod wither;
 pub mod world;

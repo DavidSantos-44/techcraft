@@ -857,6 +857,8 @@ pub struct MobOutcome {
     /// Portas fechadas no caminho de aldeão/golem para a casca abrir
     /// (a IA só tem o mundo imutável).
     pub door_toggles: Vec<IVec3>,
+    /// Fechamento do par que o aldeão abriu e já atravessou.
+    pub door_closes: Vec<(IVec3,u8)>,
     /// Projéteis disparados neste passo (bola de fogo do blaze).
     pub projectiles: Vec<Projectile>,
     /// Segundos de murcha para aplicar no jogador (esqueleto wither).
@@ -1480,7 +1482,7 @@ pub fn update_mobs_weather_with_plate_probe(
                         &mut d.poi_route,&mut d.poi_route_retry,dt,&mut claims.nav){
                         crate::village_nav::Follow::Arrived=>{mob.state=MobState::Sleep;mob.vel.x=0.;mob.vel.z=0.;}
                         crate::village_nav::Follow::Move(dir)=>{mob.state=MobState::Home;wish=dir;}
-                        crate::village_nav::Follow::OpenDoor(door)=>{mob.state=MobState::Home;mob.vel.x=0.;mob.vel.z=0.;if !outcome.door_toggles.contains(&door){outcome.door_toggles.push(door);}}
+                        crate::village_nav::Follow::OpenDoor(door)=>{mob.state=MobState::Home;mob.vel.x=0.;mob.vel.z=0.;if !outcome.door_toggles.contains(&door){outcome.door_toggles.push(door);d.door_visit=crate::village_door::record(world,door,mob.pos);}}
                         crate::village_nav::Follow::Wait=>{mob.state=MobState::Home;mob.vel.x=0.;mob.vel.z=0.;}
                     }
                 }else{
@@ -1570,7 +1572,7 @@ pub fn update_mobs_weather_with_plate_probe(
                     match crate::village_nav::follow(world,mob.pos,d.workstation,crate::village_nav::Purpose::Work,
                         &mut d.poi_route,&mut d.poi_route_retry,dt,&mut claims.nav){
                         crate::village_nav::Follow::Move(dir)=>wish=dir,
-                        crate::village_nav::Follow::OpenDoor(door)=>{mob.vel.x=0.;mob.vel.z=0.;if !outcome.door_toggles.contains(&door){outcome.door_toggles.push(door);}},
+                        crate::village_nav::Follow::OpenDoor(door)=>{mob.vel.x=0.;mob.vel.z=0.;if !outcome.door_toggles.contains(&door){outcome.door_toggles.push(door);d.door_visit=crate::village_door::record(world,door,mob.pos);}},
                         crate::village_nav::Follow::Arrived|crate::village_nav::Follow::Wait=>{mob.vel.x=0.;mob.vel.z=0.;}
                     }
                 }else if let Some(target)=mob.villager.and_then(|v|v.target){
@@ -1844,6 +1846,7 @@ pub fn update_mobs_weather_with_plate_probe(
                 if let Some(door) = closed_door {
                     if !outcome.door_toggles.contains(&door) {
                         outcome.door_toggles.push(door);
+                        if let Some(d)=mob.villager.as_mut(){d.door_visit=crate::village_door::record(world,door,mob.pos);}
                     }
                 } else {
                     mob.vel.y = 8.5;
@@ -1893,6 +1896,7 @@ pub fn update_mobs_weather_with_plate_probe(
         }
         true
     });
+    crate::village_door::collect(world,mobs,player_pos,&outcome.door_toggles,&mut outcome.door_closes);
     outcome
 }
 

@@ -5971,6 +5971,25 @@ impl App {
         }
     }
 
+    fn apply_village_doors(&mut self,opens:Vec<IVec3>,closes:Vec<(IVec3,u8)>) {
+        for door in opens {
+            let id = self.world.get_block(door);
+            if crate::block::door_info(id).map(|(_, open, _)| !open).unwrap_or(false)
+                && toggle_door(&mut self.world, door).is_some()
+            {
+                self.queue_affected(door);
+                self.queue_affected(IVec3::new(door.x, door.y + 1, door.z));
+            }
+        }
+
+        for (door,facing) in closes {
+            if crate::village_door::apply(&mut self.world,door,facing) {
+                self.queue_affected(door);
+                self.queue_affected(door+IVec3::new(0,1,0));
+            }
+        }
+    }
+
     fn open_ui(&mut self, craft_width: usize, craft_height: usize) {
         self.close_ui();
         self.craft_grid = CraftingGrid::new(craft_width, craft_height);
@@ -9678,15 +9697,7 @@ impl App {
                 ));
             }
         }
-        for door in outcome.door_toggles {
-            let id = self.world.get_block(door);
-            if crate::block::door_info(id).map(|(_, open, _)| !open).unwrap_or(false)
-                && toggle_door(&mut self.world, door).is_some()
-            {
-                self.queue_affected(door);
-                self.queue_affected(IVec3::new(door.x, door.y + 1, door.z));
-            }
-        }
+        self.apply_village_doors(outcome.door_toggles,outcome.door_closes);
 
         // Chefe wither: voa atrás do alvo mais próximo entre jogador,
         // aldeão e golem; no pacífico paira sem atacar nem quebrar.
@@ -20415,5 +20426,53 @@ mod villager_poi_route_app_tests{
         assert_eq!(a.mobs.len(),1);assert_eq!(a.mobs[0].villager.unwrap().bed,bed);
         assert_eq!(a.mobs[0].villager.unwrap().workstation,work);
         println!("VILLAGER_POI_ROUTE_APP_OK moving_saved=1 hint_transient=1 detour=1 sleep=1 no_teleport=1 reopens=2 v62=1 ticks={}",ticks);
+    }
+}
+
+#[cfg(test)]
+mod villager_door_app_tests{
+    use super::*;
+    #[test]
+    fn villager_poi_route_door_app_applies_and_save_transient(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-villager-door-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=App::build(AudioEngine::silent_for_test);
+        a.world=World::new(8101);a.base_seed=8101;a.screen=ShellScreen::Playing;a.eco=None;
+        a.current_world=Some(WorldEntry{name:"QA porta da vila".into(),slug:"qa-porta-vila".into(),dir:root.0.clone(),
+            save_path:path.clone(),seed:Some(8101),mode:None,size_bytes:0,modified_unix:None});
+        for x in 1..=15{for z in 1..=15{for y in 159..=164{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{crate::block::AIR});
+        }}}
+        let door=IVec3::new(8,160,8);let work=IVec3::new(14,160,8);
+        for z in 1..=15{for y in 160..=163{
+            if z!=8||y>=162{a.world.set_block_quiet(IVec3::new(8,y,z),STONE);}
+        }}
+        assert!(crate::building::place_door(&mut a.world,door,2));a.world.set_block_quiet(work,crate::block::COMPOSTER);
+        let start=Vec3::new(5.5,160.,8.5);a.player=Player::new(start);a.spawn=start;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.day.day_index=5;a.day.time_of_day=0.25;a.world.restock_clock=crate::village_restock::DayStamp::new(5,0.25);
+        let mut m=Mob::new(MobKind::Villager,start,91);m.id=91;
+        m.villager=Some(crate::village::VillagerData::new(Some(crate::village::Profession::Farmer),start.block_pos(),start.block_pos(),work,start.block_pos()));
+        m.state=crate::mobs::MobState::Work;m.think_timer=1000.;a.mobs.push(m);
+        let mut opened=0;let mut closed=0;
+        for _ in 0..500{
+            let prev=a.mobs[0].pos;
+            let outcome=crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,false,1.,0.05);
+            assert!((a.mobs[0].pos-prev).length()<0.5);
+            opened+=outcome.door_toggles.len();closed+=outcome.door_closes.len();
+            a.apply_village_doors(outcome.door_toggles,outcome.door_closes);
+            if crate::village_nav::at_access(&a.world,a.mobs[0].pos,work,crate::village_nav::Purpose::Work){break;}
+        }
+        assert_eq!((opened,closed),(1,1));
+        assert!(crate::village_door::pair(&a.world,door,false,2));
+        assert!(a.save_game());a.load_save_from(&path).unwrap();a.eco=None;
+        assert!(crate::village_door::pair(&a.world,door,false,2));
+        assert!(a.mobs[0].villager.unwrap().door_visit.is_none());
+        assert_eq!(a.mobs.len(),1);
+        println!("VILLAGER_DOOR_APP_OK opened=1 closed=1 pair=1 reopened=1 transient=1");
     }
 }

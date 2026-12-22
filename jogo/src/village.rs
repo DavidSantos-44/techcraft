@@ -398,6 +398,8 @@ pub struct VillagerData {
     /// Prefixo de rota e espera de nova busca, transitórios.
     pub poi_route: Option<crate::village_nav::RoutePrefix>,
     pub poi_route_retry:f32,
+    /// Porta aberta durante a travessia, não é gravada.
+    pub door_visit:Option<crate::village_door::DoorVisit>,
 }
 
 impl VillagerData {
@@ -425,6 +427,7 @@ impl VillagerData {
             claim_timer:0.0,
             poi_route:None,
             poi_route_retry:0.,
+            door_visit:None,
         }
     }
 }

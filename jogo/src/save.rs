@@ -3850,6 +3850,7 @@ if version >= 7 {
                     claim_timer:0.0,
                     poi_route:None,
                     poi_route_retry:0.,
+                    door_visit:None,
                 });
             }
             if mob.health > 0.0 {
