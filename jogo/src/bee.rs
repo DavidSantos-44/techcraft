@@ -6,6 +6,7 @@
 //! https://www.minecraft.net/pt-br/article/bee
 use crate::{block::{BlockId, FLOWER, CAMPFIRE_LIT},math::{Vec3,IVec3},world::World};
 use std::collections::{HashMap,HashSet};
+use crate::breeding::{AnimalAge,LOVE_TICKS,COOLDOWN_TICKS,GROW_TICKS,COURT_APPROACH_RANGE,PAIR_RANGE};
 pub const HIVE_FIRST:BlockId=BlockId(614);
 pub const HIVE_LAST:BlockId=BlockId(629);
 pub const MAX_HIVES:usize=1024;
@@ -42,9 +43,18 @@ pub struct Bee{
 #[derive(Clone,Debug,Default,PartialEq)]
 pub struct Colony{
     pub hives:HashMap<IVec3,Hive>,pub bees:Vec<Bee>,pub next_id:u32,pub tick:u32,
+    /// Só estados de idade não adultos; relógio local congela com streaming.
+    pub ages:HashMap<u32,BeeAge>,
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct BeeAge{pub clock:u64,pub state:AnimalAge}
+impl BeeAge{
+    fn with(state:AnimalAge)->Self{Self{clock:0,state}}
+    pub fn juvenile(self)->bool{matches!(self.state.at(self.clock),AnimalAge::Juvenile{..})}
+    fn ready(self)->bool{self.state.ready(self.clock)}
 }
 #[derive(Default)]
-pub struct TickResult{pub changed:Vec<IVec3>,pub stings:u32}
+pub struct TickResult{pub changed:Vec<IVec3>,pub stings:u32,pub births:Vec<Vec3>}
 fn center(p:IVec3)->Vec3{Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5)}
 fn cell(p:Vec3)->IVec3{IVec3::new(p.x.floor()as i32,p.y.floor()as i32,p.z.floor()as i32)}
 fn inside_loaded_air(w:&World,p:Vec3)->bool{
@@ -88,13 +98,17 @@ impl Colony{
         if self.hives.len()>MAX_HIVES||self.bees.len()>MAX_BEES{return false;}
         if self.hives.iter().any(|(&p,h)|!w.is_resident(p)||h.honey>HONEY_MAX||HivePose::from_id(w.get_block(p)).is_none_or(|pose|pose.full!=(h.honey==HONEY_MAX))){return false;}
         let mut ids=HashSet::new();let mut counts=HashMap::new();
-        self.bees.iter().all(|b|{
+        let rows_valid=self.bees.iter().all(|b|{
             let numeric=[b.pos.x,b.pos.y,b.pos.z,b.health,b.yaw].iter().all(|x|x.is_finite())
                 &&b.health>0.&&b.health<=10.&&b.fertilized<=10&&b.id<self.next_id
                 &&b.pos.y>=0.&&b.pos.y<crate::chunk::WORLD_HEIGHT as f32&&b.pos.x.abs()<30_000_000.&&b.pos.z.abs()<30_000_000.;
             let home=b.hive.is_none_or(|p|self.hives.contains_key(&p));
             let occupancy=if b.phase==Phase::Inside{if let Some(p)=b.hive{let count=counts.entry(p).or_insert(0);*count+=1;*count<=CAPACITY}else{false}}else{true};
             numeric&&home&&occupancy&&ids.insert(b.id)
+        });
+        rows_valid&&self.ages.iter().all(|(id,a)|{
+            let until=match a.state{AnimalAge::Adult=>return false,AnimalAge::InLove{until}|AnimalAge::Cooldown{until}|AnimalAge::Juvenile{until}=>until};
+            ids.contains(id)&&until>a.clock&&until-a.clock<=GROW_TICKS
         })
     }
     pub fn place(&mut self,p:IVec3)->bool{
@@ -136,10 +150,19 @@ impl Colony{
         }
         Some(safe)
     }
-    pub fn tick_qa(&mut self,w:&mut World,day:bool,dry:bool,target:Option<Vec3>)->TickResult{
-        self.tick_active_qa(w,day,dry,target,|_|true)
+    pub fn age(&self,id:u32)->AnimalAge{self.ages.get(&id).map_or(AnimalAge::Adult,|a|a.state.at(a.clock))}
+    pub fn juvenile(&self,id:u32)->bool{self.ages.get(&id).is_some_and(|a|a.juvenile())}
+    /// Poppy disponível na candidata; dente-de-leão entra após integração da paleta.
+    pub fn flower_food(item:crate::item::ItemId)->bool{item==crate::item::ITEM_FLOWER}
+    pub fn feed_qa(&mut self,id:u32,item:crate::item::ItemId)->bool{
+        if !Self::flower_food(item)||self.age(id)!=AnimalAge::Adult{return false;}
+        if !self.bees.iter().any(|b|b.id==id&&b.health>0.&&!matches!(b.phase,Phase::Inside|Phase::Angry|Phase::Stung)){return false;}
+        self.ages.insert(id,BeeAge::with(AnimalAge::InLove{until:LOVE_TICKS}));true
     }
-    pub fn tick_active_qa(&mut self,w:&mut World,day:bool,dry:bool,target:Option<Vec3>,active:impl Fn(IVec3)->bool)->TickResult{
+    pub fn tick_qa(&mut self,w:&mut World,day:bool,dry:bool,target:Option<Vec3>)->TickResult{
+        self.tick_active_qa(w,day,dry,target,None,|_|true)
+    }
+    pub fn tick_active_qa(&mut self,w:&mut World,day:bool,dry:bool,target:Option<Vec3>,tempt:Option<Vec3>,active:impl Fn(IVec3)->bool)->TickResult{
         self.tick=self.tick.wrapping_add(1);
         let mut out=TickResult::default();
         if self.bees.is_empty(){return out;}
@@ -151,6 +174,8 @@ impl Colony{
                 if let Some(f)=b.flower{if w.is_resident(f)&&is_flower(w.get_block(f)){shared_flowers.entry(p).or_insert(f);}}
             }
         }
+        self.advance_ages(&active);
+        let busy=if day&&dry{self.court_qa(w,&active,&mut out.births)}else{HashSet::new()};
         let mut completed=Vec::new();
         for b in &mut self.bees{
             if !w.is_resident(cell(b.pos))||!active(cell(b.pos)){continue;}
@@ -178,7 +203,12 @@ impl Colony{
             if b.phase==Phase::Stung {
                 if b.timer>=600{b.health=0.;}continue;
             }
+            if busy.contains(&b.id){continue;}
             if !day||!dry {b.phase=Phase::Return;}
+            else if let Some(t)=tempt.filter(|&t|(t-b.pos).length()<=COURT_APPROACH_RANGE){
+                if (t-b.pos).length()>1.5{move_towards(b,w,t);}
+                continue;
+            }
             match b.phase{
                 Phase::Seek=>{
                     if b.flower.is_none_or(|p|!is_flower(w.get_block(p)))&&b.timer%20==1{b.flower=b.hive.and_then(|p|shared_flowers.get(&p).copied()).or_else(||flower_near(w,cell(b.pos)));}
@@ -214,13 +244,72 @@ impl Colony{
                 if let Some(next)=next{w.set_block_quiet(below,next);b.fertilized+=1;b.crop_cooldown=20;out.changed.push(below);}
             }
         }
-        self.bees.retain(|b|b.health>0.);
+        let old_count=self.bees.len();self.bees.retain(|b|b.health>0.);
+        if self.bees.len()!=old_count&&!self.ages.is_empty(){
+            let living:HashSet<_>=self.bees.iter().map(|b|b.id).collect();self.ages.retain(|id,_|living.contains(id));
+        }
         for home in completed{
             if let Some(h)=self.hives.get(&home){let level=h.honey+u8::from(h.honey<HONEY_MAX);
                 if self.set_level(w,home,level){out.changed.push(home);}
             }
         }
         out
+    }
+    fn advance_ages(&mut self,active:&impl Fn(IVec3)->bool){
+        for b in &self.bees{
+            if active(cell(b.pos)){
+                if let Some(a)=self.ages.get_mut(&b.id){a.clock=a.clock.saturating_add(1);a.state=a.state.at(a.clock);}
+            }
+        }
+        self.ages.retain(|_,a|a.state!=AnimalAge::Adult);
+    }
+    fn court_qa(&mut self,w:&World,active:&impl Fn(IVec3)->bool,births:&mut Vec<Vec3>)->HashSet<u32>{
+        // Mesma máquina de idade e tempos do curral; voo usa o caminho
+        // QA das abelhas, não o navegante terrestre. Sem par através de parede.
+        if self.ages.is_empty(){return HashSet::new();}
+        use crate::breeding::{COURT_CELL_SIZE,CANDIDATES_PER_CELL};
+        let bucket=|p:Vec3|{let p=cell(p);(p.x.div_euclid(COURT_CELL_SIZE),p.y.div_euclid(COURT_CELL_SIZE),p.z.div_euclid(COURT_CELL_SIZE))};
+        let mut buckets:HashMap<(i32,i32,i32),Vec<usize>>=HashMap::new();
+        let mut candidates=Vec::new();
+        for (i,b) in self.bees.iter().enumerate(){
+            if active(cell(b.pos))&&!matches!(b.phase,Phase::Inside|Phase::Angry|Phase::Stung)
+                &&self.ages.get(&b.id).is_some_and(|a|matches!(a.state.at(a.clock),AnimalAge::InLove{..})){
+                let local=buckets.entry(bucket(b.pos)).or_default();
+                if local.len()<CANDIDATES_PER_CELL{local.push(i);candidates.push(i);}
+            }
+        }
+        let mut busy=HashSet::new();let mut young=Vec::new();
+        for &i in &candidates{
+            let a=self.bees[i];
+            if busy.contains(&a.id){continue;}
+            let (x,y,z)=bucket(a.pos);let mut other:Option<(usize,f32)>=None;
+            for dx in -1..=1{for dy in -1..=1{for dz in -1..=1{
+                let Some(local)=buckets.get(&(x+dx,y+dy,z+dz))else{continue;};
+                for &j in local{
+                    if j==i||busy.contains(&self.bees[j].id){continue;}
+                    let b=self.bees[j];let d=b.pos-a.pos;let len=d.length();
+                    if len>COURT_APPROACH_RANGE||other.is_some_and(|(k,n)|len>n||len==n&&j>=k)||!inside_loaded_air(w,(a.pos+b.pos)*0.5){continue;}
+                    if len>0.001&&crate::raycast::raycast_collision(w,a.pos,d*(1./len),len).is_some(){continue;}
+                    other=Some((j,len));
+                }
+            }}}
+
+            let Some((j,dist))=other else{continue;};let b=self.bees[j];
+            busy.insert(a.id);busy.insert(b.id);
+            let midpoint=(a.pos+b.pos)*0.5;
+            if dist<=PAIR_RANGE&&self.ages[&a.id].ready()&&self.ages[&b.id].ready()
+                &&self.bees.len()+young.len()<MAX_BEES&&self.next_id<u32::MAX{
+                self.ages.insert(a.id,BeeAge::with(AnimalAge::Cooldown{until:COOLDOWN_TICKS}));
+                self.ages.insert(b.id,BeeAge::with(AnimalAge::Cooldown{until:COOLDOWN_TICKS}));
+                let id=self.next_id;self.next_id+=1;
+                young.push(Bee{id,pos:midpoint,hive:None,flower:None,phase:Phase::Seek,nectar:false,timer:0,health:10.,yaw:0.,crop_cooldown:0,fertilized:0});
+                self.ages.insert(id,BeeAge::with(AnimalAge::Juvenile{until:GROW_TICKS}));
+                births.push(midpoint);
+            }else if dist>1.3{
+                move_towards(&mut self.bees[i],w,midpoint);move_towards(&mut self.bees[j],w,midpoint);
+            }
+        }
+        self.bees.extend(young);busy
     }
 }
 
@@ -327,4 +416,91 @@ mod tests{
         assert!(game_from_bytes(&damaged).is_err()); 
         println!("BEES_QA_CYCLE_OK capacity=3 honey=5 blocked_exit=1 weather=2 smoke=1 unsafe=1 crop=1 reopens=2 corruption=1");
     }
+}
+
+/// Sidecar v57: idade/amor/cooldown separados do registro v56 BEE1.
+pub fn encode_ages(c:&Colony)->Vec<u8>{
+    let mut out=Vec::new();out.extend_from_slice(b"BGR1");out.extend_from_slice(&(c.ages.len()as u32).to_le_bytes());
+    let mut records:Vec<_>=c.ages.iter().collect();records.sort_by_key(|(id,_)|**id);
+    for (&id,a) in records{
+        let (kind,until)=match a.state{AnimalAge::InLove{until}=>(1,until),AnimalAge::Cooldown{until}=>(2,until),AnimalAge::Juvenile{until}=>(3,until),AnimalAge::Adult=>(0,0)};
+        out.extend_from_slice(&id.to_le_bytes());out.push(kind);out.extend_from_slice(&a.clock.to_le_bytes());out.extend_from_slice(&until.to_le_bytes());
+    }
+    out
+}
+pub fn decode_ages(bytes:&[u8],c:&Colony)->Option<HashMap<u32,BeeAge>>{
+    if bytes.get(..4)!=Some(b"BGR1"){return None;}
+    let n=u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?)as usize;
+    if n==0||n>MAX_BEES||bytes.len()!=8+21*n{return None;}
+    let mut map=HashMap::new();
+    for row in bytes[8..].chunks_exact(21){
+        let id=u32::from_le_bytes(row[0..4].try_into().ok()?);
+        let clock=u64::from_le_bytes(row[5..13].try_into().ok()?);let until=u64::from_le_bytes(row[13..21].try_into().ok()?);
+        let (state,max)=match row[4]{1=>(AnimalAge::InLove{until},LOVE_TICKS),2=>(AnimalAge::Cooldown{until},COOLDOWN_TICKS),3=>(AnimalAge::Juvenile{until},GROW_TICKS),_=>return None};
+        if until<=clock||until-clock>max||!c.bees.iter().any(|b|b.id==id)||map.insert(id,BeeAge{clock,state}).is_some(){return None;}
+    }
+    Some(map)
+}
+
+#[cfg(test)]
+#[test]
+fn abelhas_qa_cria_flor_pareamento_idade_e_reabertura(){
+    use crate::{block::STONE,item::ITEM_FLOWER,save::{game_from_bytes,world_to_bytes,save_version_of,SAVE_VERSION_BEES,SAVE_VERSION_BEE_AGES}};
+    let mut w=World::new(571);
+    let at=IVec3::new(8,150,8);
+    w.set_block_quiet(at,HivePose{nest:true,facing:1,full:false}.id());
+    w.set_block_quiet(IVec3::new(8,149,10),STONE);
+    assert!(w.bees.add_inside_qa(at));assert!(w.bees.add_inside_qa(at));
+    w.bees.bees[0].phase=Phase::Seek;w.bees.bees[0].pos=Vec3::new(8.5,150.5,10.5);
+    w.bees.bees[1].phase=Phase::Seek;w.bees.bees[1].pos=Vec3::new(9.5,150.5,10.5);
+    let support=IVec3::new(5,150,8);w.set_block_quiet(support,STONE);
+    let frame=crate::item_frame::ItemFrame::placed(support+IVec3::new(0,0,-1),IVec3::new(0,0,-1)).unwrap();
+    let items=crate::item::ItemRegistry::new();assert!(w.place_item_frame(frame));
+    assert!(w.insert_frame_item(frame,crate::item::ItemStack::new(&items,crate::item::ITEM_HONEYCOMB,1),&items));
+    let old=world_to_bytes(&w);assert_eq!(save_version_of(&old),Some(SAVE_VERSION_BEES));
+    assert!(game_from_bytes(&old).unwrap().world.bees.ages.is_empty());
+    let mut c=std::mem::take(&mut w.bees);
+    let lure=Vec3::new(8.5,150.5,13.5);
+    let before=(c.bees[0].pos-lure).length();
+    for _ in 0..5{c.tick_active_qa(&mut w,true,true,None,Some(lure),|_|true);}
+    assert!((c.bees[0].pos-lure).length()<before);
+    assert!(c.feed_qa(0,ITEM_FLOWER));assert!(!c.feed_qa(0,ITEM_FLOWER));
+    assert!(c.feed_qa(1,ITEM_FLOWER));
+    for _ in 0..20{assert!(c.tick_qa(&mut w,true,true,None).births.is_empty());}
+    let frozen=c.ages.clone();
+    for _ in 0..100{c.tick_active_qa(&mut w,true,true,None,None,|_|false);}
+    assert_eq!(c.ages,frozen);
+    w.bees=c;
+    let mid=world_to_bytes(&w);assert_eq!(save_version_of(&mid),Some(SAVE_VERSION_BEE_AGES));
+    let mut w=game_from_bytes(&mid).unwrap().world;assert_eq!(w.bees.ages,frozen);
+    let mut c=std::mem::take(&mut w.bees);
+    let mut births=0;
+    for _ in 0..50{births+=c.tick_qa(&mut w,true,true,None).births.len();}
+    assert_eq!(births,1);assert_eq!(c.bees.len(),3);
+    assert!(c.juvenile(2));assert!(matches!(c.age(0),AnimalAge::Cooldown{..}));
+    assert!(!c.feed_qa(0,ITEM_FLOWER));assert!(!c.feed_qa(2,ITEM_FLOWER));
+    // Teste monotônico de maturação, sem depender de frames ou acelerar
+    // o cenário real. O relógio da cria já avançou nos ticks restantes.
+    let remaining=match c.age(2){AnimalAge::Juvenile{until}=>until-c.ages[&2].clock,_=>unreachable!()};
+    for _ in 0..remaining-1{c.advance_ages(&|_|true);}
+    assert!(c.juvenile(2));c.advance_ages(&|_|true);assert!(!c.juvenile(2));
+    w.bees=c;let final_bytes=world_to_bytes(&w);
+    assert_eq!(save_version_of(&final_bytes),Some(SAVE_VERSION_BEES));
+    let back=game_from_bytes(&final_bytes).unwrap().world;
+    assert_eq!(back.bees.bees.len(),3);assert!(back.bees.ages.is_empty());
+    assert_eq!(back.item_frames()[0].content.unwrap().item,crate::item::ITEM_HONEYCOMB);
+    let mut corrupt=mid;let m=corrupt.windows(4).position(|s|s==b"BGR1").unwrap();
+    corrupt[m+8..m+12].copy_from_slice(&u32::MAX.to_le_bytes());let end=corrupt.len()-4;
+    let crc=crate::texpack::crc32(&corrupt[..end]).to_le_bytes();corrupt[end..].copy_from_slice(&crc);
+    assert!(game_from_bytes(&corrupt).is_err());
+    // Um casal em amor não atravessa parede para procriar.
+    let mut wall=World::new(572);
+    let nest=IVec3::new(8,150,8);wall.set_block_quiet(nest,HivePose{nest:true,facing:1,full:false}.id());
+    wall.set_block_quiet(IVec3::new(9,150,10),STONE);
+    wall.bees.add_inside_qa(nest);wall.bees.add_inside_qa(nest);
+    for (i,b) in wall.bees.bees.iter_mut().enumerate(){b.phase=Phase::Seek;b.pos=Vec3::new(8.5+i as f32*2.,150.5,10.5);}
+    let mut c=std::mem::take(&mut wall.bees);c.feed_qa(0,ITEM_FLOWER);c.feed_qa(1,ITEM_FLOWER);
+    for _ in 0..90{assert!(c.tick_qa(&mut wall,true,true,None).births.is_empty());}
+    assert_eq!(c.bees.len(),2);
+    println!("BEES_BREED_STATE_OK parents=2 baby=1 mature_ticks=24000 frozen=100 reopens=3 corruption=1 lure=1 wall=1");
 }

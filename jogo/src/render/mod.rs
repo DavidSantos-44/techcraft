@@ -4528,6 +4528,7 @@ impl App {
         if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
             return;
         }
+        if initial_click&&self.feed_bee_qa(eye,dir){return;}
         if self.use_item_frame(eye,dir,initial_click){return;}
         let hit = raycast(&self.world, eye, dir, 6.0);
         // Control = agachar e modificador de mundo (forcar bloco,
@@ -10615,10 +10616,12 @@ impl App {
     fn tick_bees_qa(&mut self,targetable:bool){
         let mut colony=std::mem::take(&mut self.world.bees);
         let target=(targetable&&self.settings.difficulty!=crate::shell::Difficulty::Peaceful).then(||self.player.eye());
+        let tempt=(!self.survival.is_dead()&&self.held_stack().is_some_and(|st|crate::bee::Colony::flower_food(st.item))).then(||self.player.eye());
         let streamer=&self.streamer;
-        let result=colony.tick_active_qa(&mut self.world,self.day.is_day(),!self.weather.kind.is_precipitating(),target,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));
+        let result=colony.tick_active_qa(&mut self.world,self.day.is_day(),!self.weather.kind.is_precipitating(),target,tempt,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));
         self.world.bees=colony;
         for p in result.changed{self.queue_affected(p);self.redstone.notify(p);}
+        for p in result.births{self.particles.burst_hearts(p,crate::anim::HeartBurst::Birth);}
         if result.stings>0{
             let raw=self.hostile_damage(2.0*result.stings as f32);
             let (damage,_)=self.survival.damage_reduced(raw,&self.items);
@@ -10629,18 +10632,36 @@ impl App {
             }
         }
     }
+    fn bee_hit_qa(&self,eye:Vec3,dir:Vec3,reach:f32)->Option<usize>{
+        use crate::bee::Phase;
+        let (i,t)=self.world.bees.bees.iter().enumerate().filter(|(_,b)|b.phase!=Phase::Inside).filter_map(|(i,b)|{
+            let scale=if self.world.bees.juvenile(b.id){0.5}else{1.};
+            let half=Vec3::new(0.35,0.22,0.35)*scale;
+            let bb=crate::math::Aabb{min:b.pos-half,max:b.pos+half};
+            ray_hit_aabb(bb,eye,dir,reach).map(|t|(i,t))
+        }).min_by(|a,b|a.1.total_cmp(&b.1))?;
+        if raycast(&self.world,eye,dir,reach).is_some_and(|h|h.distance<t)||nearest_mob_hit(&self.mobs,eye,dir,reach).is_some_and(|(_,d)|d<t){return None;}
+        Some(i)
+    }
+    fn feed_bee_qa(&mut self,eye:Vec3,dir:Vec3)->bool{
+        let Some(held)=self.held_stack()else{return false;};
+        if !crate::bee::Colony::flower_food(held.item){return false;}
+        let Some(i)=self.bee_hit_qa(eye,dir,4.)else{return false;};
+        let b=self.world.bees.bees[i];
+        if self.world.bees.feed_qa(b.id,held.item){
+            if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+            self.particles.burst_hearts(b.pos+Vec3::new(0.,0.3,0.),crate::anim::HeartBurst::Fed);
+        }
+        // Interação bloqueia colocação de flor atrás, mesmo no cooldown.
+        true
+    }
     fn attack_bee_qa(&mut self,eye:Vec3,dir:Vec3)->bool{
         use crate::bee::Phase;
-        let hit=self.world.bees.bees.iter().enumerate().filter(|(_,b)|b.phase!=Phase::Inside).filter_map(|(i,b)|{
-            let bb=crate::math::Aabb{min:b.pos-Vec3::new(0.35,0.22,0.35),max:b.pos+Vec3::new(0.35,0.22,0.35)};
-            ray_hit_aabb(bb,eye,dir,3.8).map(|t|(i,t))
-        }).min_by(|a,b|a.1.total_cmp(&b.1));
-        let Some((i,t))=hit else{return false;};
-        if raycast(&self.world,eye,dir,6.).is_some_and(|h|h.distance<t)||nearest_mob_hit(&self.mobs,eye,dir,3.8).is_some_and(|(_,d)|d<t){return false;}
+        let Some(i)=self.bee_hit_qa(eye,dir,3.8)else{return false;};
         if self.attack_cooldown>0.{return true;}
         let dmg=crate::item::attack_damage(self.held_stack(),&self.items);
         let b=&mut self.world.bees.bees[i];b.health-=dmg;
-        if b.health<=0. {self.world.bees.bees.remove(i);/* item loot inexistente; XP ainda não calibrado */}
+        if b.health<=0. {let id=b.id;self.world.bees.bees.remove(i);self.world.bees.ages.remove(&id);/* item loot inexistente; XP ainda não calibrado */}
         else if b.phase!=Phase::Stung{b.phase=Phase::Angry;b.timer=0;}
         self.attack_cooldown=0.6;self.viewmodel.trigger_swing();
         if self.survival.mode==GameMode::Survival{damage_held_tool(&mut self.survival,&self.items);}
@@ -10654,11 +10675,12 @@ impl App {
                 (false,false)=>EntitySheet::Bee,(false,true)=>EntitySheet::BeeNectar,(true,false)=>EntitySheet::BeeAngry,(true,true)=>EntitySheet::BeeAngryNectar};
             let light=self.light_at(b.pos);let(s,c)=b.yaw.sin_cos();
             let rot=|p:Vec3|Vec3::new(p.x*c+p.z*s,p.y,-p.x*s+p.z*c);
-            let base=b.pos-Vec3::new(0.,0.22,0.);
+            let scale=if self.world.bees.juvenile(b.id){0.5}else{1.};
+            let base=b.pos-Vec3::new(0.,0.22,0.)*scale;
             for part in crate::mob_model::bee_parts(sheet,self.start.elapsed().as_secs_f32(),b.phase==Phase::Stung){
                 for f in crate::mob_model::part_faces(&part){
                     let n=rot(f.normal);
-                    for i in [0,1,2,0,2,3]{let p=base+rot(f.corners[i]);out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[f.shade,f.shade,f.shade,1.],uv:f.uvs[i],tile:f.tile as u32,light});}
+                    for i in [0,1,2,0,2,3]{let p=base+rot(f.corners[i]*scale);out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[f.shade,f.shade,f.shade,1.],uv:f.uvs[i],tile:f.tile as u32,light});}
                 }
             }
         }
@@ -18614,4 +18636,30 @@ mod bee_app_tests{
         assert_eq!(restored.bees,app.world.bees);
         println!("BEES_QA_APP_OK shears=1 comb=3 bottle=1 poison_only=1 duplicate=0 reopened=1");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn abelhas_qa_app_feed_flower_uma_vez(){
+    use crate::{bee::{HivePose,Phase},item::ITEM_FLOWER};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(571);
+    let p=IVec3::new(8,160,8);
+    app.world.set_block_quiet(p,HivePose{nest:true,facing:1,full:false}.id());
+    app.world.bees.add_inside_qa(p);app.world.bees.add_inside_qa(p);
+    for (i,b) in app.world.bees.bees.iter_mut().enumerate(){b.phase=Phase::Seek;b.pos=Vec3::new(8.5+i as f32,160.5,10.5);}
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_FLOWER,3));
+    for x in [8.5,9.5]{
+        app.player=Player::new(Vec3::new(x,158.88,13.5));app.player.yaw=0.;app.player.pitch=0.;
+        app.use_right(true);app.use_right(true);
+    }
+    assert_eq!(app.held_stack().unwrap().count,1);
+    assert_eq!(app.world.bees.ages.len(),2);
+    let mut c=std::mem::take(&mut app.world.bees);
+    for _ in 0..70{c.tick_qa(&mut app.world,true,true,None);}
+    app.world.bees=c;
+    assert_eq!(app.world.bees.bees.len(),3);assert!(app.world.bees.juvenile(2));
+    let bytes=save::world_to_bytes(&app.world);let opened=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(opened.bees,app.world.bees);
+    println!("BEES_BREED_APP_OK fed=2 flowers_consumed=2 repeated=0 baby=1 reopened=1");
 }
