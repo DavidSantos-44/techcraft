@@ -178,6 +178,21 @@ impl App{
                         if let Some(item)=(crate::block::cauldron_level(self.world.get_block(target)).is_none()).then(||crate::fluid::fill_bucket(&mut self.world,target)).flatten(){
                             replacement=Some(item);self.queue_affected(target);self.fluids.notify(target);self.redstone.notify(target);true
                         }else{self.drops.push(dispenser::ejection(one,p,state.facing,random));true}
+                    }else if one.item==crate::item::ITEM_BONE_MEAL{
+                        // Same approved player growth transaction. The front
+                        // block is the entire target; valid saplings/crops
+                        // consume even when their growth roll/space fails.
+                        // Mature/invalid targets do not eject or consume.
+                        use crate::farming::{apply_bone_meal,BoneMealResult};
+                        let growth=apply_bone_meal(&mut self.world,target,&mut self.farm_rng);
+                        if growth.consumes(){
+                            self.particles.burst_place(target,crate::texture::TILE_LEAVES);
+                            if let BoneMealResult::Grew(changed)=growth{
+                                self.queue_affected_many(&changed);
+                                for pos in changed{self.redstone.notify(pos);self.fluids.notify(pos);}
+                            }
+                            true
+                        }else{false}
                     }else if matches!(one.item,ITEM_STONE|ITEM_COBBLESTONE|ITEM_DIRT|ITEM_DIAMOND|ITEM_REDSTONE|ITEM_STICK){
                         self.drops.push(dispenser::ejection(one,p,state.facing,random));true
                     }else{false}
@@ -541,5 +556,115 @@ mod general_machine_painting_tests{
             assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(false));app.tick_scoped_redstone(0.);
         }
         println!("GENERAL_MACHINE_PAINTING_HIT_OK arrow=1 snowball=1 drops=2 support=1 creative_owner=0");
+    }
+}
+
+#[cfg(test)]
+mod bone_meal_dispenser_tests{
+    use super::*;
+    use crate::{block::{AIR,FARMLAND,WHEAT_2,WHEAT_3,BEETROOT_0,SAPLING,LOG},
+        item::ITEM_BONE_MEAL,farming::{FarmRng,apply_bone_meal,BoneMealResult}};
+    fn install(a:&mut App,p:IVec3,kind:Kind,facing:u8,lever:IVec3,count:u8){
+        a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind,facing,triggered:false}));
+        a.world.set_block_quiet(lever,LEVER_OFF);
+        a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(ItemStack::new(&a.items,ITEM_BONE_MEAL,count));
+    }
+    fn power(a:&mut App,lever:IVec3,on:bool){
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(on));
+        a.tick_scoped_redstone(0.);
+    }
+    fn pulse(a:&mut App,lever:IVec3){
+        power(a,lever,true);for _ in 0..4{a.tick_scoped_redstone(0.05);}
+    }
+    fn remaining(a:&App,p:IVec3)->u8{
+        a.world.dispensers.inventories[&p].slots[0].map_or(0,|s|s.count)
+    }
+    #[test]
+    fn dispenser_bone_meal_pulse_save_mature_blocked_and_dropper(){
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(92);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Creative;
+        a.player=Player::new(Vec3::new(12.5,151.,2.5));a.eco=None;
+        let p=IVec3::new(4,150,4);let target=p+IVec3::new(1,0,0);let lever=p+IVec3::new(0,0,-1);
+        a.world.set_block_quiet(target+IVec3::new(0,-1,0),FARMLAND);a.world.set_block_quiet(target,WHEAT_2);
+        install(&mut a,p,Kind::Dispenser,2,lever,3);let light=a.world.get_light(target);
+        power(&mut a,lever,true);for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert_eq!(remaining(&a,p),3);assert_eq!(a.world.get_block(target),WHEAT_2);
+        let dir=std::env::temp_dir().join(format!("tc-qa-bone-dispenser-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-bone-dispenser".into(),dir:dir.clone(),save_path:path.clone(),
+            seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+        assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(70));
+        a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        let light_reopen=a.world.get_light(target);
+        a.tick_scoped_redstone(0.05);assert_eq!(remaining(&a,p),3);
+        a.tick_scoped_redstone(0.05);assert_eq!(remaining(&a,p),2);assert_eq!(a.world.get_block(target),WHEAT_3);
+        // A Creative player does not grant infinite fertiliser to a machine.
+        assert!(a.survival.mode.is_creative());assert_eq!(a.world.get_light(target),light_reopen);
+        let _=light;
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}assert_eq!(remaining(&a,p),2);
+        power(&mut a,lever,false);pulse(&mut a,lever);
+        assert_eq!(a.world.get_block(target),WHEAT_3);assert_eq!(remaining(&a,p),2);assert!(a.drops.is_empty());
+        // Obstructed sapling remains valid nourishment: consumes one even
+        // if the roll/space fails, without modifying a single block.
+        let blocked=IVec3::new(8,150,4);let sap=blocked+IVec3::new(1,0,0);let ctrl=blocked+IVec3::new(0,0,-1);
+        a.world.set_block_quiet(sap+IVec3::new(0,-1,0),crate::block::DIRT);a.world.set_block_quiet(sap,SAPLING);
+        a.world.set_block_quiet(sap+IVec3::new(0,1,0),STONE);
+        install(&mut a,blocked,Kind::Dispenser,2,ctrl,2);
+        a.farm_rng=FarmRng::new(6);pulse(&mut a,ctrl);
+        assert_eq!(remaining(&a,blocked),1);assert_eq!(a.world.get_block(sap),SAPLING);
+        assert_eq!(a.world.get_block(sap+IVec3::new(0,1,0)),STONE);assert!(a.drops.is_empty());
+        // Downward machine, same real crop transaction; upward blocked
+        // target is not fertilizable and keeps the full stack.
+        let down=IVec3::new(8,152,8);let dst=down+IVec3::new(0,-1,0);let cd=down+IVec3::new(1,0,0);
+        a.world.set_block_quiet(dst+IVec3::new(0,-1,0),FARMLAND);a.world.set_block_quiet(dst,WHEAT_2);
+        install(&mut a,down,Kind::Dispenser,5,cd,1);pulse(&mut a,cd);
+        assert_eq!(remaining(&a,down),0);assert_eq!(a.world.get_block(dst),WHEAT_3);
+        let up=IVec3::new(12,150,4);let u=up+IVec3::new(0,1,0);let cu=up+IVec3::new(1,0,0);
+        a.world.set_block_quiet(u,STONE);install(&mut a,up,Kind::Dispenser,4,cu,1);pulse(&mut a,cu);
+        assert_eq!(remaining(&a,up),1);assert_eq!(a.world.get_block(u),STONE);assert!(a.drops.is_empty());
+        // Ejetor does not apply fertiliser to the plant.
+        let dropper=IVec3::new(4,150,10);let plant=dropper+IVec3::new(1,0,0);let c=dropper+IVec3::new(0,0,-1);
+        a.world.set_block_quiet(plant+IVec3::new(0,-1,0),FARMLAND);a.world.set_block_quiet(plant,BEETROOT_0);
+        install(&mut a,dropper,Kind::Dropper,2,c,1);pulse(&mut a,c);
+        assert_eq!(remaining(&a,dropper),0);assert_eq!(a.world.get_block(plant),BEETROOT_0);
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_BONE_MEAL).map(|d|d.stack.count).sum::<u8>(),1);
+        a.current_world=Some(entry);assert!(a.save_game(),"{}",a.error_message);
+        a.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!(remaining(&a,p),2);assert_eq!(remaining(&a,blocked),1);assert_eq!(remaining(&a,down),0);assert_eq!(remaining(&a,up),1);
+        assert_eq!(a.world.get_block(target),WHEAT_3);assert_eq!(a.world.get_block(dst),WHEAT_3);assert_eq!(a.world.get_block(sap),SAPLING);
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_BONE_MEAL).map(|d|d.stack.count).sum::<u8>(),1);
+        println!("DISPENSER_BONE_MEAL_APP_OK delay=4 valid=3 mature=1 blocked_consumed=1 upward_invalid=1 dropper=1 creative=1 reopens=2 duplicate=0");
+    }
+    #[test]
+    fn dispenser_bone_meal_tree_matches_approved_growth_and_light(){
+        let seed=92;let p=IVec3::new(9,150,10);let target=p+IVec3::new(1,0,0);let lever=p+IVec3::new(0,0,-1);
+        let init=|w:&mut World|{
+            for x in 5..=14{for z in 5..=14{for y in 150..=170{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+            w.set_block_quiet(target+IVec3::new(0,-1,0),crate::block::DIRT);w.set_block_quiet(target,SAPLING);
+            w.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:true}));
+            w.set_block_quiet(lever,crate::block::LEVER_ON);
+        };
+        let mut oracle=World::new(seed);init(&mut oracle);
+        let changed=match apply_bone_meal(&mut oracle,target,&mut FarmRng::new(6)){
+            BoneMealResult::Grew(changed)=>changed,other=>panic!("fixture de árvore: {other:?}"),
+        };
+        let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(seed);init(&mut app.world);
+        app.screen=ShellScreen::Playing;app.grabbed=true;app.farm_rng=FarmRng::new(6);
+        // Replace state without removing the machine inventory.
+        install(&mut app,p,Kind::Dispenser,2,lever,1);pulse(&mut app,lever);
+        assert_eq!(remaining(&app,p),0);assert_eq!(app.world.get_block(target),LOG);
+        let mut checked=0;
+        for x in 5..=14{for z in 5..=14{for y in 148..=170{
+            let q=IVec3::new(x,y,z);
+            assert_eq!(app.world.get_block(q),oracle.get_block(q),"block {q:?}");
+            assert_eq!(app.world.get_light(q),oracle.get_light(q),"light {q:?}");
+            checked+=1;
+        }}}
+        for &q in &changed{assert_eq!(app.world.get_block(q),oracle.get_block(q));}
+        assert!(app.drops.is_empty());
+        println!("DISPENSER_BONE_MEAL_TREE_OK changed={} cells={} exact_block_light=1",changed.len(),checked);
     }
 }

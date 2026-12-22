@@ -1,0 +1,39 @@
+name: 'TechCraft: dispensador de farinha de osso'
+on:
+  push:
+    branches: ['dot/qa-dispensador-farinha']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Farinha pelo pulso real, save e relight idêntico
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo test --locked --features render,audio,experimental-jukebox-audio --lib bone_meal_dispenser_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or ($out -match 'DISPENSER_BONE_MEAL_TREE_OK changed=\d+ cells=2300 exact_block_light=1').Count -eq 0 -or $out -cnotcontains 'DISPENSER_BONE_MEAL_APP_OK delay=4 valid=3 mature=1 blocked_consumed=1 upward_invalid=1 dropper=1 creative=1 reopens=2 duplicate=0'){throw 'Farinha App inválida'}
+      - name: Regressões das máquinas e farinha aprovada do jogador
+        working-directory: jogo
+        run: |
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib dispenser -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --test dot_farinha --test arvores_vanilla
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
