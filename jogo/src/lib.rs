@@ -78,6 +78,7 @@ pub mod shell;
 pub mod sky;
 pub mod shearing;
 pub mod soundpack;
+pub mod music_stream;
 pub mod storage;
 pub mod structures;
 pub mod streaming;

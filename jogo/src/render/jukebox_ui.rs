@@ -93,6 +93,74 @@ impl App{
     }
 }
 
+#[cfg(feature="experimental-jukebox-audio")]
+impl App{
+    fn jukebox_record_gain(&self,at:IVec3)->[f32;2]{
+        // Reusa espacialização da engine, não é medição do Java.
+        // Ganho de efeitos/mute atual e estéreo original separado.
+        let pos=Vec3::new(at.x as f32+0.5,at.y as f32+0.5,at.z as f32+0.5);
+        let Some((gain,pan))=crate::audio::spatialize(self.player.eye(),self.right_vec(),pos)else{return [0.;2];};
+        let gain=gain*self.audio.config.sfx_gain();
+        [gain*(1.-pan.max(0.)),gain*(1.+pan.min(0.))]
+    }
+    fn stop_all_jukebox_audio(&mut self){
+        if !self.jukebox_audio_active.is_empty()||self.jukebox_audio_paused{
+            self.audio.stop_all_local_records();
+            self.jukebox_audio_active.clear();
+            self.jukebox_audio_paused=false;
+        }
+    }
+    pub(super) fn sync_jukebox_audio(&mut self,frozen:bool){
+        if frozen{
+            if !self.jukebox_audio_active.is_empty()&&!self.jukebox_audio_paused{
+                self.audio.pause_local_records(true);self.jukebox_audio_paused=true;
+            }
+            return;
+        }
+        if self.screen!=ShellScreen::Playing{
+            self.stop_all_jukebox_audio();
+            self.take_jukebox_events();
+            return;
+        }
+        if self.jukebox_audio_paused{
+            self.audio.pause_local_records(false);self.jukebox_audio_paused=false;
+        }
+        let (reconcile,events)=self.take_jukebox_events();
+        if reconcile{self.stop_all_jukebox_audio();}
+        for event in events{
+            let anchor=Self::jukebox_anchor_of(event);
+            let key=crate::audio::RecordKey{dimension:anchor.dimension,at:anchor.pos};
+            // Sempre cancelar faixa anterior da posição. Resumed não
+            // reinicia nem busca a faixa: política estrita até auditoria
+            // da versão Java 1.21.1 na instalação do jogador.
+            self.audio.stop_local_record(key);
+            self.jukebox_audio_active.retain(|(a,_)|*a!=key);
+            let Playback::Started{disc,..}=event else{continue;};
+            if key.dimension!=self.world.dimension||!self.streamer.is_active(ChunkPos::from_world(key.at.x,key.at.z))||self.jukebox_audio_active.len()>=crate::audio::MAX_LOCAL_RECORDS{continue;}
+            if !self.world.jukebox_record(key.at).is_some_and(|r|r.playing&&r.stack.item==disc){continue;}
+            let Some(song)=self.world.jukebox_catalog.get(disc)else{continue;};
+            let fallback=crate::jukebox::disc_name(disc).map(|name|format!("sounds/records/{name}.ogg"));
+            let gain=self.jukebox_record_gain(key.at);
+            if self.audio.play_local_record(key,&song.sound_event,fallback.as_deref(),gain).is_some(){
+                self.jukebox_audio_active.push((key,disc));
+            }
+        }
+        // No máximo quatro chaves locais. Evitar faixa órfã mesmo se
+        // chunk saiu do raio/foi descarregado, ou registro foi removido
+        // por mudança de bloco. Nenhuma nova faixa em chegada fria.
+        let mut i=0;
+        while i<self.jukebox_audio_active.len(){
+            let (key,disc)=self.jukebox_audio_active[i];
+            if key.dimension!=self.world.dimension||!self.streamer.is_active(ChunkPos::from_world(key.at.x,key.at.z))||!self.world.jukebox_record(key.at).is_some_and(|r|r.playing&&r.stack.item==disc){
+                self.audio.stop_local_record(key);self.jukebox_audio_active.swap_remove(i);continue;
+            }
+            let gain=self.jukebox_record_gain(key.at);
+            self.audio.set_local_record_gain(key,gain);
+            i+=1;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -213,6 +281,68 @@ mod tests{
         app.queue_jukebox_event(start);app.bind_jukebox_catalogs();
         assert_eq!(app.take_jukebox_events(),(true,vec![]));
         println!("JUKEBOX_EVENTS_OK coalesced=1 resume_distinct=1 dimensions=2 cap=256 scope_reset=1");
+    }
+
+    #[cfg(feature="experimental-jukebox-audio")]
+    #[test]
+    fn jukebox_audio_app_local_pausa_retorno_estrito_menu(){
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        let folder=Scratch(std::env::temp_dir().join(format!("tc-jukebox-audio-{}-{}",std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
+        let pack=folder.0.join("pack");
+        let assets=pack.join("assets/minecraft");
+        std::fs::create_dir_all(assets.join("sounds/records")).unwrap();
+        // Som criado pelo projeto para o oráculo de teste, nunca asset Mojang.
+        std::fs::write(assets.join("sounds/records/own.ogg"),include_bytes!("../../tests/fixtures/music_own_stereo_61s.ogg")).unwrap();
+        std::fs::write(assets.join("sounds.json"),br#"{"music_disc.qa":{"sounds":[{"name":"minecraft:records/own","stream":true}]}}"#).unwrap();
+        let soundpack=crate::soundpack::load_from_path(&pack,crate::audio::DEFAULT_SAMPLE_RATE).unwrap();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.audio.attach_sound_pack(soundpack);
+        let worlds=folder.0.join("worlds");std::fs::create_dir_all(&worlds).unwrap();
+        assert!(app.create_world_from_menu(&worlds,"Jukebox áudio",0,GameMode::Survival,None,None,false).unwrap());
+        app.screen=ShellScreen::Playing;
+        let at=app.player.pos.block_pos()+IVec3::new(0,0,2);
+        app.world.set_block_quiet(at,JUKEBOX_BLOCK);
+        assert_eq!(crate::audio::material_for_block(JUKEBOX_BLOCK),crate::audio::Material::Wood);
+        app.survival.inventory.selected=0;
+        let cats=SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"minecraft:music_disc.qa","description":"fixture","length_in_seconds":6.0,"comparator_output":7}"#.to_vec())]);
+        app.world.set_jukebox_catalog(&cats);
+        let disc=disc_id("cat").unwrap();
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,disc,1));
+        app.jukebox_interact(at);
+        app.sync_jukebox_audio(false);
+        let key=crate::audio::RecordKey{dimension:app.world.dimension,at};
+        assert_eq!(app.jukebox_audio_active,vec![(key,disc)]);
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+        loop{
+            app.audio.update(0.01);
+            if app.audio.local_record_frames_for_test(key).unwrap()>0{break;}
+            assert!(std::time::Instant::now()<deadline);
+            std::thread::yield_now();
+        }
+        let played=app.audio.local_record_frames_for_test(key).unwrap();
+        let ticks=app.world.jukebox_record(at).unwrap().ticks;
+        app.screen=ShellScreen::Paused;app.sync_jukebox_audio(true);
+        for _ in 0..10{app.audio.update(0.02);}
+        assert_eq!(app.audio.local_record_frames_for_test(key),Some(played));
+        assert_eq!(app.world.jukebox_record(at).unwrap().ticks,ticks);
+        app.screen=ShellScreen::Playing;app.sync_jukebox_audio(false);app.audio.update(0.01);
+        assert!(app.audio.local_record_frames_for_test(key).unwrap()>played);
+        app.tick_jukeboxes(0.05);
+        assert_eq!(app.world.jukebox_record(at).unwrap().ticks,ticks+1);
+        app.resume_jukebox_dimension_audio();app.sync_jukebox_audio(false);
+        assert_eq!(app.audio.local_record_frames_for_test(key),None);
+        assert!(app.world.jukebox_record(at).unwrap().playing);
+        // Protege política estrita: Resumed não aciona áudio novamente.
+        app.jukebox_interact(at);assert!(app.world.jukebox_record(at).is_none());
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,disc,1));
+        app.jukebox_interact(at);app.sync_jukebox_audio(false);
+        assert_eq!(app.audio.local_record_frames_for_test(key),Some(0));
+        app.screen=ShellScreen::Title;app.sync_jukebox_audio(false);
+        assert_eq!(app.audio.local_record_frames_for_test(key),None);
+        assert!(app.jukebox_audio_active.is_empty());
+        println!("JUKEBOX_AUDIO_APP_OK local=1 pause=1 same_pcm=1 clock=1 strict_resume_silent=1 menu_stop=1");
     }
 
 }

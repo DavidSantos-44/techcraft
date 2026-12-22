@@ -2189,6 +2189,10 @@ struct App {
     jukebox_events:Vec<crate::jukebox::Playback>,
     #[cfg(feature="experimental-jukebox")]
     jukebox_event_overflow:bool,
+    #[cfg(feature="experimental-jukebox-audio")]
+    jukebox_audio_active:Vec<(crate::audio::RecordKey,crate::item::ItemId)>,
+    #[cfg(feature="experimental-jukebox-audio")]
+    jukebox_audio_paused:bool,
     /// Seed base do save (a de cada dimensão é derivada dela).
     base_seed: u64,
     fishing: crate::fishing::Fishing,
@@ -2576,6 +2580,10 @@ impl App {
             jukebox_events:Vec::new(),
             #[cfg(feature="experimental-jukebox")]
             jukebox_event_overflow:false,
+            #[cfg(feature="experimental-jukebox-audio")]
+            jukebox_audio_active:Vec::new(),
+            #[cfg(feature="experimental-jukebox-audio")]
+            jukebox_audio_paused:false,
             tech: TechState::new(),
             village: VillageState::default(),
             endgame: EndgameState::default(),
@@ -12774,6 +12782,8 @@ impl ApplicationHandler for App {
                 } else {
                     self.audio.update(dt);
                 }
+                #[cfg(feature="experimental-jukebox-audio")]
+                self.sync_jukebox_audio(frozen);
                 let cpu_update_ms = t_update.elapsed().as_secs_f32() * 1000.0;
                 let t_stream = Instant::now();
                 if !frozen {

@@ -57,3 +57,23 @@ não deixa Stop ser descartado por clique rápido, e Started real tem
 prioridade sobre mero Resumed na mesma fila. Gate de eventos:
 duas dimensões nas mesmas coords, cap256, reset de escopo, estado
 final de Start/Stop. Sem transporte real nesta branch.
+
+## Convergência opcional do áudio
+Feature separada experimental-jukebox-audio (implica experimental-jukebox
+e render; não liga música ambiente). O evento Started é único gatilho
+de abrir faixa local via sounds.json ou chave sounds/records/<id>.ogg
+já indexada. Quando não existe, silêncio, não síntese. Stopped cancela.
+Resumed não abre/reinicia uma faixa no perfil estrito até comparação
+real com 1.21.1; o relógio do bloco permanece salvo. Pausa singleplayer
+congela apenas consumo de PCM dos discos e o relógio do World; voltar
+ao Playing mantém a mesma stream, sem reiniciar. O mixer não pausa voz
+de música ambiente junto. Troca de save/dimensão/menu cancela a voz e
+não reaproveita posição de outro mundo. O consumidor retém no máximo
+quatro chaves; descarregar chunk cancela voz que ficou fora do escopo.
+A queda da stream desconecta o receiver da fila sync_channel, portanto o
+produtor bloqueado em send retorna erro e não fica aguardando consumidor.
+A espacialização utiliza a implementação existente da engine, com
+volume de efeitos e mute; distância/ganho/pan/duração exata do Java
+ainda não homologados em instalação local. Não mexe nas texturas ou FPS.
+Fixture de estéreo própria do projeto somente para teste, não empacotada
+como asset de jogo. Sem ativos Mojang no repositório.
