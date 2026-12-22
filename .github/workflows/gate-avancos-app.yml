@@ -1,7 +1,7 @@
 name: "TechCraft: avanços por portal, XP e save isolado"
 on:
   push:
-    branches: [dot/qa-avancos-app, dot/qa-avancos-inventario-slots, dot/qa-avancos-consumo-sono]
+    branches: [dot/qa-avancos-app, dot/qa-avancos-inventario-slots, dot/qa-avancos-consumo-sono, dot/qa-avancos-receita-feita]
 permissions:
   contents: read
 jobs:
@@ -32,6 +32,10 @@ jobs:
         run: |
           $out = cargo test --locked --features render,audio --lib advancement_qa_consumption_sleep_real_finish_only -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
           if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_CONSUME_SLEEP_APP_OK food=1 drinks=3 canceled=4 sleep=1 refused_sleep=2 xp=15 reopens=2 duplicate=0'){throw 'Consumo e sono'}
+      - name: Fabricação real por chave local e receitas ambíguas
+        run: |
+          $out = cargo test --locked --features render,audio --lib advancement_qa_craft_actual_recipe_keys_not_output -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_RECIPE_CRAFTED_APP_OK keys=3 same_output=2 batches=2 blocked=1 ambiguous=2 xp=6 reopens=2 duplicate=0'){throw 'Receita feita'}
       - name: Toast de avanço, fonte local e cinco posições
         run: |
           $out = cargo test --locked --lib advancement_toast_queue_5_slots_5000ms_local_geometry -- --nocapture 2>&1 | ForEach-Object { "$_" }

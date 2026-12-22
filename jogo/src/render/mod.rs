@@ -2351,6 +2351,8 @@ struct App {
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
     #[cfg(test)]
     advancement_fixture:Option<crate::advancement::Catalog>,
+    #[cfg(test)]
+    advancement_recipe_fixture:Option<crate::vanilla_data::VanillaData>,
     recipe_notice: Option<Instant>,
     cursor_stack: Option<ItemStack>,
     mouse_ndc: (f32, f32),
@@ -2640,6 +2642,8 @@ impl App {
             advancement_toasts:Default::default(),
             #[cfg(test)]
             advancement_fixture:None,
+            #[cfg(test)]
+            advancement_recipe_fixture:None,
             recipe_notice: None,
             cursor_stack: None,
             mouse_ndc: (0.0, 0.0),
@@ -7281,6 +7285,19 @@ impl App {
             }
         }
     }
+    fn qa_craft_key(&self)->Option<String>{
+        if self.advancement_session.is_none(){return None;}
+        let data=crate::vanilla_data::global();
+        #[cfg(test)]
+        let data=self.advancement_recipe_fixture.as_ref().or(data);
+        let recipe=self.craft_grid.matched_recipe(&self.recipes)?;
+        let [key]=data?.local_recipe_keys(recipe) else{return None;};
+        Some(key.clone())
+    }
+    fn observe_qa_craft(&mut self,key:Option<&str>){
+        if let Some(key)=key{self.observe_qa_advancement(crate::advancement::Event::RecipeCrafted(key));}
+    }
+
     fn observe_qa_inventory_advancements(&mut self,dt:f32,flush:bool){
         let Some(session)=&mut self.advancement_session else{return;};
         let Some((inventory,mut changed))=session.inventory_changes(&self.survival,&self.items,dt,flush)else{return;};
@@ -7764,10 +7781,25 @@ impl App {
                     return;
                 }
                 if !right_button && ui_shift_pressed(self.mod_keys()) {
-                    for left in self.craft_grid.quick_move_output(
-                        &mut self.survival.inventory, &self.recipes, &self.items,
-                    ) {
-                        self.drop_stack(left, 0.0);
+                    if self.advancement_session.is_some(){
+                        let data=crate::vanilla_data::global();
+                        #[cfg(test)]
+                        let data=self.advancement_recipe_fixture.as_ref().or(data);
+                        let mut made=Vec::<String>::new();
+                        let drops=self.craft_grid.quick_move_output_observed(
+                            &mut self.survival.inventory,&self.recipes,&self.items,|recipe|{
+                                if let Some(data)=data{
+                                    if let [key]=data.local_recipe_keys(recipe){
+                                        if !made.contains(key){made.push(key.clone());}
+                                    }
+                                }
+                            });
+                        for left in drops{self.drop_stack(left,0.);}
+                        for id in &made{self.observe_qa_craft(Some(id));}
+                    }else{
+                        for left in self.craft_grid.quick_move_output(
+                            &mut self.survival.inventory, &self.recipes, &self.items,
+                        ){self.drop_stack(left,0.);}
                     }
                     return;
                 }
@@ -7776,6 +7808,7 @@ impl App {
                 let Some(preview) = self.craft_grid.preview(&self.recipes, &self.items) else {
                     return;
                 };
+                let qa_craft_key=self.qa_craft_key();
                 if right_button {
                     if self.survival.inventory.room_for(&preview, &self.items) >= preview.count {
                         if let Some(result) = self.craft_grid.craft_once_with_remainders(&self.recipes, &self.items)
@@ -7784,6 +7817,7 @@ impl App {
                                 self.drop_stack(left, 0.0);
                             }
                             self.return_craft_overflow(result.overflow);
+                            self.observe_qa_craft(qa_craft_key.as_deref());
                         }
                     }
                 } else {
@@ -7803,6 +7837,7 @@ impl App {
                                 None => self.cursor_stack = Some(result.output),
                             }
                             self.return_craft_overflow(result.overflow);
+                            self.observe_qa_craft(qa_craft_key.as_deref());
                         }
                     }
                 }
@@ -20088,4 +20123,71 @@ fn advancement_qa_consumption_sleep_real_finish_only(){
     assert!(reopen.save_game());assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
     std::fs::remove_dir_all(root).unwrap();
     println!("ADVANCEMENT_CONSUME_SLEEP_APP_OK food=1 drinks=3 canceled=4 sleep=1 refused_sleep=2 xp=15 reopens=2 duplicate=0");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_qa_craft_actual_recipe_keys_not_output(){
+    use crate::{advancement::split_qa_save,advancement_qa,save::PlayerSave,
+        item::{ITEM_STICK,ITEM_PLANKS,ITEM_LOG,ITEM_TORCH,ITEM_STONE}};
+    let root=std::env::temp_dir().join(format!("tc-advance-craft-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&root).unwrap();
+    let reference=root.join("fixture");let recipe_dir=reference.join("data/minecraft/recipe");
+    let advancement_dir=reference.join("data/minecraft/advancement/story");
+    std::fs::create_dir_all(&recipe_dir).unwrap();std::fs::create_dir_all(&advancement_dir).unwrap();
+    let vertical=br#"{"type":"minecraft:crafting_shaped","pattern":["P","P"],"key":{"P":"minecraft:oak_planks"},"result":{"id":"minecraft:stick","count":4}}"#;
+    let horizontal=br#"{"type":"minecraft:crafting_shaped","pattern":["PP"],"key":{"P":"minecraft:oak_planks"},"result":{"id":"minecraft:stick","count":4}}"#;
+    let logs=br#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:oak_log"],"result":{"id":"minecraft:oak_planks","count":4}}"#;
+    let ambiguous=br#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:stick"],"result":{"id":"minecraft:torch","count":1}}"#;
+    for (i,(name,bytes)) in [("qa_vertical",vertical.as_slice()),("qa_horizontal",horizontal.as_slice()),("qa_logs",logs.as_slice()),
+        ("qa_ambig_a",ambiguous.as_slice()),("qa_ambig_b",ambiguous.as_slice())].into_iter().enumerate(){
+        std::fs::write(recipe_dir.join(format!("{name}.json")),bytes).unwrap();
+        let rule=r#"{"criteria":{"crafted":{"trigger":"minecraft:recipe_crafted","conditions":{"recipe_id":"minecraft:RECIPE"}}},"rewards":{"experience":XP}}"#
+            .replace("RECIPE",name).replace("XP",&(i+1).to_string());
+        std::fs::write(advancement_dir.join(format!("{name}.json")),rule).unwrap();
+    }
+    let mut data=crate::vanilla_data::load_from_path(&reference).unwrap();
+    assert_eq!(data.advancements.entries.len(),5);
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA receitas feitas",696,GameMode::Survival.name()).unwrap();
+    let pos=Vec3::new(4.5,162.,4.5);let mut world=World::new(696);world.set_block_quiet(IVec3::new(4,161,4),STONE);
+    save::save_game(&world,&PlayerSave::new(pos,0.,0.,pos,SurvivalState::new()),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());
+    app.load_save_from(&entry.save_path).unwrap();app.recipes=data.recipes.clone();
+    app.advancement_fixture=Some(std::mem::take(&mut data.advancements));app.advancement_recipe_fixture=Some(data);
+    app.screen=ShellScreen::Playing;app.open_ui(2,2);
+    let base=crate::hud::java_inventory_layout(1280,720);
+    let point=|r:crate::hud::Rect|((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+    let click=|a:&mut App,right:bool|{
+        let layout=a.recipe_book_geometry(&base).map(|(inv,_)|inv).unwrap_or(base.clone());
+        a.mouse_ndc=point(layout.output);a.personal_inventory_screen_click(&base,right);
+    };
+    let stock=|a:&mut App,slots:&[(usize,ItemId,u8)]|{
+        for &(i,id,count) in slots{a.craft_grid.cells[i]=Some(ItemStack::new(&a.items,id,count));}
+    };
+    stock(&mut app,&[(0,ITEM_PLANKS,1),(2,ITEM_PLANKS,1)]);
+    assert_eq!(app.craft_grid.preview(&app.recipes,&app.items).unwrap().item,ITEM_STICK);
+    app.cursor_stack=Some(ItemStack::new(&app.items,ITEM_STONE,64));click(&mut app,false);
+    assert_eq!(app.survival.experience.total,0);assert_eq!(app.craft_grid.cells.iter().flatten().count(),2);
+    app.cursor_stack=None;click(&mut app,false);assert_eq!(app.survival.experience.total,1);
+    assert_eq!(app.cursor_stack.unwrap().count,4);app.close_ui();app.open_ui(2,2);
+    stock(&mut app,&[(0,ITEM_PLANKS,1),(1,ITEM_PLANKS,1)]);click(&mut app,true);
+    assert_eq!(app.survival.inventory.count_item(ITEM_STICK),8);assert_eq!(app.survival.experience.total,3);
+    stock(&mut app,&[(0,ITEM_LOG,2)]);app.keys.insert(KeyCode::ShiftLeft);click(&mut app,false);app.keys.remove(&KeyCode::ShiftLeft);
+    assert_eq!(app.survival.inventory.count_item(ITEM_PLANKS),8);assert_eq!(app.survival.experience.total,6);
+    stock(&mut app,&[(0,ITEM_STICK,1)]);click(&mut app,true);
+    assert_eq!(app.survival.inventory.count_item(ITEM_TORCH),1);assert_eq!(app.survival.experience.total,6);
+    app.close_ui();assert!(app.save_game());
+    let (_,progress)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();assert_eq!(progress.obtained.len(),3);
+    let mut reopen=App::build(AudioEngine::silent_for_test);reopen.advancement_scope=Some(root.clone());reopen.current_world=Some(entry.clone());
+    reopen.load_save_from(&entry.save_path).unwrap();reopen.advancement_fixture=app.advancement_fixture.take();
+    reopen.advancement_recipe_fixture=app.advancement_recipe_fixture.take();
+    reopen.recipes=reopen.advancement_recipe_fixture.as_ref().unwrap().recipes.clone();
+    reopen.screen=ShellScreen::Playing;reopen.open_ui(2,2);
+    stock(&mut reopen,&[(0,ITEM_PLANKS,1),(2,ITEM_PLANKS,1)]);click(&mut reopen,false);assert_eq!(reopen.survival.experience.total,6);
+    reopen.close_ui();assert!(reopen.save_game());
+    assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ADVANCEMENT_RECIPE_CRAFTED_APP_OK keys=3 same_output=2 batches=2 blocked=1 ambiguous=2 xp=6 reopens=2 duplicate=0");
 }
