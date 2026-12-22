@@ -145,19 +145,25 @@ fn rabbit_dandelion_app_attract_breed_grow_reopen() {
     let babies:Vec<_>=app.mobs.iter().filter(|m|m.kind==MobKind::Rabbit&&m.is_juvenile()).collect();
     assert_eq!(babies.len(),1);
     let baby_id=babies[0].id;
-    let pos=babies[0].pos;
-    app.player=Player::new(pos+Vec3::new(0.,0.,1.6));
-    app.survival.inventory.selected=0;
-    // Choose a clear ray to the actual smaller baby rather than overlapping parents.
+    // Birth starts at a parent's feet. Keep updating AI with no food lure
+    // until the young animal has an unobstructed interaction ray.
     let mut clear=false;
-    for (dx,dz) in [(0.,1.6),(1.6,0.),(0.,-1.6),(-1.6,0.)] {
-        app.player=Player::new(pos+Vec3::new(dx,0.,dz));
-        let d=pos+Vec3::new(0.,0.15,0.)-app.player.eye();
-        app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
-        if nearest_mob_hit(&app.mobs,app.player.eye(),app.player.look_dir(),4.)
-            .is_some_and(|(i,_)|app.mobs[i].id==baby_id){clear=true;break;}
+    'wait: for _ in 0..240 {
+        let pos=app.mobs.iter().find(|m|m.id==baby_id).unwrap().pos;
+        for (dx,dz) in [(0.,1.6),(1.6,0.),(0.,-1.6),(-1.6,0.)] {
+            app.player=Player::new(pos+Vec3::new(dx,0.,dz));
+            let d=pos+Vec3::new(0.,0.15,0.)-app.player.eye();
+            app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+            if nearest_mob_hit(&app.mobs,app.player.eye(),app.player.look_dir(),4.)
+                .is_some_and(|(i,d)|app.mobs[i].id==baby_id &&
+                    raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).is_none_or(|h|h.distance>=d)){
+                clear=true;break 'wait;
+            }
+        }
+        app.update(0.05);
     }
     assert!(clear);
+    app.survival.inventory.selected=0;
     let left=|app:&App|match breeding::age(app.mobs.iter().find(|m|m.id==baby_id).unwrap(),app.farm_clock){
         AnimalAge::Juvenile{until}=>until-app.farm_clock,_=>panic!("not juvenile")
     };
