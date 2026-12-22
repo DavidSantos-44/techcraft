@@ -232,10 +232,24 @@ impl ChunkPos {
 
 pub(crate) type RiverColumns = [u16; (CHUNK_SIZE * CHUNK_SIZE) as usize];
 
+/// Cache por coluna apenas da altura sólida (não opacidade), com
+/// -2 como "ainda não consultada"; -1 significa coluna sem sólido.
+/// AtomicI16 preserva Send+Sync do Chunk; mutações exigem &mut Chunk.
+/// Dois leitores podem calcular o mesmo resultado sem disputa de estado.
+struct SurfaceCache([std::sync::atomic::AtomicI16;256]);
+impl Default for SurfaceCache {
+    fn default()->Self { Self(std::array::from_fn(|_|std::sync::atomic::AtomicI16::new(-2))) }
+}
+impl Clone for SurfaceCache {
+    fn clone(&self)->Self { Self(std::array::from_fn(|i|std::sync::atomic::AtomicI16::new(
+        self.0[i].load(std::sync::atomic::Ordering::Relaxed)))) }
+}
+
 #[derive(Clone)]
 pub struct Chunk {
     pub pos: ChunkPos,
     blocks: Vec<BlockId>,
+    surface: SurfaceCache,
     /// Proveniência de topo gerado: (Y << 4) | código, 0 = sem marca.
     /// Só ocupa 512 B no heap em chunks com canal corrente.
     river_columns: Option<Box<RiverColumns>>,
@@ -276,6 +290,7 @@ impl Chunk {
         Self {
             pos,
             blocks: vec![AIR; VOLUME],
+            surface: SurfaceCache::default(),
             river_columns: None,
             aquifer_perimeter: None,
             sky_light: vec![0; VOLUME],
@@ -334,10 +349,32 @@ impl Chunk {
                         }
                     }
                 }
+                let cached=self.surface.0[(x+z*CHUNK_SIZE)as usize].get_mut();
+                // Acima ou na superfície pode mudar o primeiro sólido;
+                // abaixo não pode. Geração nova continua sem pré-calcular.
+                if *cached != -2 && y >= i32::from(*cached) {*cached=-2;}
                 self.blocks[i] = id;
                 self.dirty = true;
             }
         }
+    }
+
+    /// Mesmo resultado da busca descendente anterior e exato após edição.
+    pub(crate) fn surface_height(&self,x:i32,z:i32,registry:&BlockRegistry)->i32{
+        debug_assert!((0..CHUNK_SIZE).contains(&x)&&(0..CHUNK_SIZE).contains(&z));
+        let cached=&self.surface.0[(x+z*CHUNK_SIZE)as usize];
+        let value=cached.load(std::sync::atomic::Ordering::Relaxed);
+        if value != -2 {return i32::from(value);}
+        let mut top=-1;
+        'sections: for (section,summary) in self.sections.iter().enumerate().rev(){
+            if summary.non_air==0{continue;}
+            let bottom=section as i32*SECTION_HEIGHT;
+            for y in (bottom..bottom+SECTION_HEIGHT).rev(){
+                if registry.get(self.get(x,y,z)).solid {top=y;break 'sections;}
+            }
+        }
+        cached.store(top as i16,std::sync::atomic::Ordering::Relaxed);
+        top
     }
 
     fn perimeter_index(x: i32, z: i32) -> Option<usize> {
@@ -474,6 +511,7 @@ impl Chunk {
             Some(Self {
                 pos,
                 blocks,
+                surface: SurfaceCache::default(),
                 river_columns: None,
                 aquifer_perimeter: None,
                 sky_light: vec![0; VOLUME],

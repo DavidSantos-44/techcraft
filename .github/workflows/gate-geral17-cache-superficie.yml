@@ -1,0 +1,33 @@
+name: "TechCraft: superfície exata no código Geral16"
+on:
+  push:
+    branches: [dot/qa-geral17-cache-superficie]
+permissions:
+  contents: read
+jobs:
+  surface:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Consultas e edições de terreno, sem alteração de aparência
+        run: |
+          $out = cargo test --locked --release --test dot_altura_superficie -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^SURFACE_COLUMN_CACHE_OK positions=4 queries=1040 rounds=24 exact=1 edits=18 replace=2 old_p50_ns=[0-9]+ new_p50_ns=[0-9]+ old_p95_ns=[0-9]+ new_p95_ns=[0-9]+$')) {throw 'Falhou cache'}
+      - name: Regressões integradas com abelhas e ovelhas
+        run: |
+          $out = @()
+          cargo test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib -- --nocapture --test-threads=1 2>&1 | ForEach-Object { $out+= "$_"; Write-Output $_ }
+          if($LASTEXITCODE -ne 0 -or -not ($out -cmatch '^GENERAL_TEN_FOOTERS_OK sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=7 corrupt=2 legacy=1$')){throw 'Regressões não passaram'}
+      - name: Geração de referência
+        run: |
+          $out = cargo run --locked --release --example dot_bench_custo_cache_superficie 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^SURFACE_GENERATION_OK chunks=27 ns=[0-9]+ digest=17c353ecd7c7d508$')){throw 'Geração divergente'}
