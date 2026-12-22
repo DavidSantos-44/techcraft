@@ -1,0 +1,27 @@
+name: "TechCraft: projeção de náusea da Java (candidata)"
+on:
+  push:
+    branches: ['dot/qa-nausea-camera']
+permissions:
+  contents: read
+jobs:
+  camera:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Rampa de ticks e equivalência da matriz
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --lib nausea_view -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'NAUSEA_RAMP_OK grow_ticks=150 tail_threshold=60 fade_ticks=20 idle_identity=1' -or -not ($out -cmatch '^NAUSEA_MATRIX_OK checks=[1-9][0-9]+ accessibility_zero=1 phase_wrap=1$')) { throw 'Falhou a equivalência da câmera' }
