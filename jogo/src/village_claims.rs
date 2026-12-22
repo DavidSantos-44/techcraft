@@ -52,6 +52,7 @@ pub fn bed_head(world:&World,p:IVec3)->Probe<IVec3>{
 }
 
 fn workstation_probe(world:&World,data:&VillagerData)->Probe<IVec3>{
+    if data.nitwit{return Probe::Missing;}
     let Some(profession)=data.profession else{return Probe::Missing;};
     match block_probe(world,data.workstation){
         Probe::Valid(id) if id==profession.workstation()=>Probe::Valid(data.workstation),
@@ -74,7 +75,7 @@ impl Claims {
     pub fn bed_owner(&self,head:IVec3)->Option<u64>{self.beds.get(&head).copied()}
     pub fn work_owner(&self,pos:IVec3)->Option<u64>{self.work.get(&pos).map(|x|x.0)}
     pub fn owns_work(&self,id:u64,data:&VillagerData)->bool{
-        data.profession.is_some()&&self.work_owner(data.workstation)==Some(id)
+        !data.nitwit&&data.profession.is_some()&&self.work_owner(data.workstation)==Some(id)
     }
     pub fn bed_for(&self,world:&World,id:u64,data:&VillagerData)->Option<IVec3>{
         match bed_head(world,data.bed){
@@ -181,7 +182,7 @@ pub fn reconcile(world:&World,mobs:&mut[Mob],player:Vec3,is_day:bool,dt:f32)->Cl
         if d.claim_timer>0.{continue;}
         let bed=bed_head(world,d.bed);let work=workstation_probe(world,d);
         let need_bed=match bed{Probe::Cold=>false,Probe::Missing=>true,Probe::Valid(p)=>claims.bed_owner(p)!=Some(m.id)};
-        let need_work=is_day&&!juvenile&&match work{Probe::Cold=>false,Probe::Missing=>true,Probe::Valid(p)=>claims.work_owner(p)!=Some(m.id)};
+        let need_work=is_day&&!juvenile&&!d.nitwit&&match work{Probe::Cold=>false,Probe::Missing=>true,Probe::Valid(p)=>claims.work_owner(p)!=Some(m.id)};
         if need_bed||need_work{
             d.claim_timer=SEARCH_DELAY;
             pending.push((i,need_bed,need_work,d.xp,m.id));

@@ -45,6 +45,7 @@ pub fn can_access(w:&World,data:&VillagerData,pos:Vec3)->bool{
 /// Mantém intervalo e aceleração do perfil existente; o novo limite é
 /// independente de estoque, visitas, perda de bloco e reabertura.
 pub fn tick_daily(w:&World,data:&mut VillagerData,pos:Vec3,dt:f32,is_day:bool,clock:DayStamp)->bool{
+    if data.nitwit{return false;}
     if data.uses.iter().all(|&u|u==0){
         data.restock_timer=0.;return false;
     }

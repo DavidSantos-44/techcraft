@@ -370,6 +370,8 @@ pub fn level_for_xp(xp: u32) -> u8 {
 /// no save v11). `Copy` de propósito: sem alocação por entidade.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VillagerData {
+    /// Estado de nitwit distinto de desempregado; V89 externo.
+    pub nitwit: bool,
     pub profession: Option<Profession>,
     pub level: u8,
     /// XP de comércio acumulado (define o nível).
@@ -409,6 +411,7 @@ impl VillagerData {
         village_center: IVec3,
     ) -> Self {
         Self {
+            nitwit:false,
             profession,
             level: 1,
             xp: 0,
@@ -426,6 +429,11 @@ impl VillagerData {
             poi_route:None,
             poi_route_retry:0.,
         }
+    }
+    /// Apenas criação explícita da bancada; sem taxa de spawn inventada.
+    pub fn qa_nitwit(home:IVec3,bed:IVec3,village_center:IVec3)->Self {
+        let mut data=Self::new(None,home,bed,home,village_center);
+        data.nitwit=true;data
     }
 }
 
@@ -579,6 +587,7 @@ pub fn execute_trade(
 }
 
 pub(crate) fn trade_quote(data:&VillagerData,index:usize)->Result<(TradeOffer,u8),TradeError>{
+    if data.nitwit{return Err(TradeError::NoProfession);}
     let p=data.profession.ok_or(TradeError::NoProfession)?;
     let offer=trade_offers(p).get(index).copied().ok_or(TradeError::InvalidOffer)?;
     if data.level<offer.level{return Err(TradeError::LockedLevel);}
@@ -625,6 +634,7 @@ pub(crate) fn tick_restock_when(
     is_day: bool,
     at_workstation: impl FnOnce(&VillagerData) -> bool,
 ) -> bool {
+    if data.nitwit{return false;}
     if data.uses.iter().all(|u| *u == 0) {
         data.restock_timer = 0.0;
         return false;

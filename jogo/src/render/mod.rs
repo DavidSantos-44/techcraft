@@ -710,6 +710,7 @@ struct Gfx {
     drop_layer_limit: u32,
     banner_atlas: Option<(wgpu::Texture, u32, u32)>,
     phantom_tile: Option<u32>,
+    nitwit_local_art: bool,
     #[cfg(feature = "qa-cat-arena")]
     cat_atlas: Option<crate::cat_qa::visual::atlas::CatAtlas>,
     shadow_view: wgpu::TextureView,
@@ -1014,6 +1015,8 @@ impl Gfx {
         let mut atlas_data = crate::texture::generate_atlas();
         let qa_apply = qa_atlas.map(|start| (start.elapsed(), Instant::now()));
         let pack_tiles = crate::texpack::apply_to_atlas(&mut atlas_data);
+        let nitwit_local_art=crate::texpack::global().is_some_and(|p|p.sheet(crate::mob_model::EntitySheet::VillagerNitwit).is_some());
+        if !nitwit_local_art {crate::diag::info("Nitwit QA: arte local indisponivel; modelo neutro sem roupa inventada");}
         if let Some((generated, applied)) = qa_apply {
             crate::diag::info(&format!("Atlas QA: gerar {:.2} ms / aplicar {:.2} ms / {} bytes na base (nao e tempo de frame)",
                 generated.as_secs_f64()*1000., applied.elapsed().as_secs_f64()*1000., atlas_data.len()));
@@ -1561,6 +1564,7 @@ impl Gfx {
             drop_layer_limit,
             banner_atlas: (banner_layers != 0).then_some((atlas_texture, total_layers, banner_layers)),
             phantom_tile,
+            nitwit_local_art,
             #[cfg(feature = "qa-cat-arena")]
             cat_atlas,
             shadow_view,
@@ -6491,6 +6495,7 @@ impl App {
 
     /// Abre o comércio com um aldeão (botão direito nele).
     fn open_trade(&mut self, villager_id: u64) {
+        if self.mobs.iter().any(|m|m.id==villager_id&&m.villager.is_some_and(|d|d.nitwit)){return;}
         self.close_ui();
         self.trade_open = Some(villager_id);
         debug_assert!(self.trade_session.inputs.iter().all(Option::is_none));
@@ -6532,7 +6537,7 @@ impl App {
     }
 
     fn trade_mob_index(&self,id:u64)->Option<usize>{
-        self.mobs.iter().position(|m|m.id==id&&m.villager.is_some()&&m.health>0.0
+        self.mobs.iter().position(|m|m.id==id&&m.villager.is_some_and(|d|!d.nitwit)&&m.health>0.0
             &&(m.pos-self.player.pos).length()<8.0)
     }
 
@@ -11985,7 +11990,7 @@ impl App {
         let is_squid=mob.kind.is_squid();
         let orient=|v:Vec3|if is_squid{rotate_yaw(Vec3::new(v.x,v.y*pc-v.z*ps,v.y*ps+v.z*pc))}else{rotate_yaw(v)};
         let pivot=if mob.kind.is_squid(){Vec3::new(0.,0.4,0.)}else{Vec3::ZERO};
-        for part in crate::mob_model::live_mob_parts(mob, &params) {
+        for part in crate::mob_model::live_mob_parts_with_local_nitwit(mob, &params,self.gfx.as_ref().is_some_and(|g|g.nitwit_local_art)) {
             let color = crate::mob_model::wool_part_tint(mob, &part);
             let tint = std::array::from_fn::<_,3,_>(|i|tint[i]*color[i]);
             for face in crate::mob_model::part_faces(&part) {
@@ -20577,5 +20582,51 @@ mod villager_breed_app_tests{
         assert_eq!(a.mobs.len(),3);
         assert_eq!(a.world.villager_breed.as_ref().unwrap().life(child).age,-23880);
         println!("VILLAGER_BREED_APP_OK outside_qa=0 courtship_reopen=1 birth=1 food=6 baby=1 reopens=2 age_delta=120 duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod villager_nitwit_app_tests{
+    use super::*;
+    #[test]
+    fn villager_nitwit_app_refuses_trade_after_reopening(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-nitwit-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=App::build(AudioEngine::silent_for_test);
+        a.world=World::new(89101);a.base_seed=89101;a.screen=ShellScreen::Playing;a.eco=None;
+        a.current_world=Some(WorldEntry{name:"QA nitwit".into(),slug:"qa-nitwit".into(),dir:root.0.clone(),
+            save_path:path.clone(),seed:Some(89101),mode:None,size_bytes:0,modified_unix:None});
+        for x in 1..=14{for z in 1..=14{for y in 159..=163{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{crate::block::AIR});
+        }}}
+        let beds=[IVec3::new(4,160,10),IVec3::new(6,160,10)];
+        for p in beds{assert!(crate::building::place_bed(&mut a.world,p,0));}
+        let work=IVec3::new(5,160,5);a.world.set_block_quiet(work,crate::block::COMPOSTER);
+        a.player=Player::new(Vec3::new(6.5,160.,4.5));a.spawn=a.player.pos;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,64));
+        for(i,x)in [5.5,7.5].into_iter().enumerate(){
+            let id=91+i as u64;let mut m=Mob::new(MobKind::Villager,Vec3::new(x,160.,6.5),id);m.id=id;
+            m.villager=Some(if i==0{crate::village::VillagerData::qa_nitwit(beds[i],beds[i],beds[i])}
+                else{crate::village::VillagerData::new(None,beds[i],beds[i],beds[i],beds[i])});
+            m.think_timer=1000.;a.mobs.push(m);
+        }
+        let inventory=a.survival.inventory.slots;
+        for i in 0..3{
+            let claims=crate::village_claims::reconcile(&a.world,&mut a.mobs,a.player.pos,true,0.);
+            assert_eq!(claims.work_owner(work),Some(92));
+            assert!(a.mobs[0].villager.unwrap().nitwit&&a.mobs[0].villager.unwrap().profession.is_none());
+            assert!(claims.bed_for(&a.world,91,&a.mobs[0].villager.unwrap()).is_some());
+            assert_eq!(a.trade_mob_index(91),None);a.open_trade(91);assert_eq!(a.trade_open,None);assert!(!a.ui_open);
+            assert_eq!(a.survival.inventory.slots,inventory);
+            a.open_trade(92);assert_eq!(a.trade_open,Some(92));a.close_ui();
+            if i<2{assert!(a.save_game());assert_eq!(save::load_game(&path).unwrap().versao,89);
+                a.load_save_from(&path).unwrap();a.eco=None;}
+        }
+        println!("VILLAGER_NITWIT_APP_OK attempts=3 refused=3 ordinary_trade=3 reopens=2 inventory=unchanged station_other=1");
     }
 }

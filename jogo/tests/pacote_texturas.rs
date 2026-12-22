@@ -2378,3 +2378,30 @@ fn observador_usa_cinco_camadas_locais_distintas() {
     std::fs::remove_dir_all(dir).unwrap();
     println!("OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1");
 }
+
+#[test]
+fn villager_nitwit_local_requires_all_three_sheets_and_composes_once(){
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir=temp_dir("nitwit-local");
+    let root=dir.join("assets/minecraft/textures");
+    for folder in ["entity/villager/type","entity/villager/profession","block"]{
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("block/stone.png"),solid_png(16,16,[20,20,20,255])).unwrap();
+    std::fs::write(root.join("entity/villager/villager.png"),solid_png(64,64,[60,20,10,255])).unwrap();
+    let biome=encode_png_rgba(64,64,|x,_|if x<32{[10,50,20,255]}else{[0,0,0,0]},&[0]);
+    let robe=encode_png_rgba(64,64,|_,y|if y<32{[30,90,60,255]}else{[0,0,0,0]},&[0]);
+    std::fs::write(root.join("entity/villager/type/plains.png"),biome).unwrap();
+    let missing=load_from_path(&dir).unwrap();assert!(missing.sheet(EntitySheet::VillagerNitwit).is_none());
+    let mut atlas=generate_atlas();apply_pack_to_atlas(&missing,&mut atlas);
+    let size=(TILE_SIZE*TILE_SIZE*4)as usize;let base=EntitySheet::VillagerNitwit.layer()as usize*size;
+    assert!(atlas[base..base+size].iter().all(|&a|a==0));
+    std::fs::write(root.join("entity/villager/profession/nitwit.png"),robe).unwrap();
+    let pack=load_from_path(&dir).unwrap();let img=pack.sheet(EntitySheet::VillagerNitwit).unwrap();
+    assert_eq!(img.pixel(1,1),[30,90,60,255]);assert_eq!(img.pixel(1,40),[10,50,20,255]);assert_eq!(img.pixel(40,40),[60,20,10,255]);
+    let mut atlas=generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);assert_eq!(&atlas[base..base+size],img.rgba.as_slice());
+    std::fs::remove_file(root.join("entity/villager/type/plains.png")).unwrap();
+    let missing_biome=load_from_path(&dir).unwrap();assert!(missing_biome.sheet(EntitySheet::VillagerNitwit).is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("VILLAGER_NITWIT_ART_OK layers=3 composed=1 missing_profession=1 missing_biome=1 synthetic=1");
+}

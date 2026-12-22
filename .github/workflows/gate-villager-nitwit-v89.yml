@@ -1,0 +1,72 @@
+name: "TechCraft: nitwit sem posto/comércio e arte local V89"
+on:
+  push:
+    branches: ['dot/qa-aldeao-nitwit-v89']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  nitwit:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Sem profissão, sem comércio, leito, App e arte local
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib --test dot_villager_nitwit --test pacote_texturas villager_nitwit -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            '^VILLAGER_NITWIT_RULES_OK alone_ticks=200 station_other=1 bed=1 sleep=1 trade=0 restock=0 inventory=unchanged$',
+            '^VILLAGER_NITWIT_V89_OK reopens=2 dimension=1 inner84=1 legacy=1 corrupt=5 food=3$',
+            '^VILLAGER_NITWIT_LAYER_OK added=1 geometry=exact uv=exact no_fake_art=1 ordinary=unchanged$',
+            '^VILLAGER_NITWIT_ART_OK layers=3 composed=1 missing_profession=1 missing_biome=1 synthetic=1$',
+            '^VILLAGER_NITWIT_APP_OK attempts=3 refused=3 ordinary_trade=3 reopens=2 inventory=unchanged station_other=1$'
+          )){
+            if($status -ne 0 -or -not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: Quinze rodapés e V84 interno idêntico
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --test dot_integracao_estado_puffer_moldura -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          if($status -ne 0 -or $out -cnotcontains 'VILLAGER_NITWIT_MIXED_FOOTERS_OK nitwit=89 breed=84 inventory=80 restock=62 observer=59 inner_bytes=1 reopens=2'){throw 'Rodapés V89'}
+      - name: Regressões de comércio, leitos, vilas, atlas e modelos
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_aldeao_reivindicacoes --test dot_aldeao_restock_dia --test dot_villager_poi_route --test dot_villager_farm --test dot_villager_breed --test aldeoes --test modelos_mobs --test telas_chefes --test pacote_texturas --test dot_integracao_estado_puffer_moldura
+      - name: Preparar mundo descartável sem sobrescrever
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tc-nitwit-v89'
+          $out=@(cargo +stable run --locked --example dot_qa_villager_nitwit -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'VILLAGER_NITWIT_PREPARE_OK villagers=2 nitwit=1 beds=2 workstation=1 v89=1 reopened=1'){throw 'Preparo falhou'}
+          $file=Get-ChildItem -Path $root -Recurse -Filter mundo.dvxl|Select-Object -First 1
+          if(!$file){throw 'Save ausente'}
+          $h=(Get-FileHash $file.FullName).Hash
+          cargo +stable run --locked --example dot_qa_villager_nitwit -- $root
+          if($LASTEXITCODE -eq 0 -or (Get-FileHash $file.FullName).Hash -cne $h){throw 'Sobrescrita'}
+          Write-Output 'VILLAGER_NITWIT_PREPARE_REFUSAL_OK unchanged=1'
+          exit 0
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

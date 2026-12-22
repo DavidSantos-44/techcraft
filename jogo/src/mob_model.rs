@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,VillagerNitwit,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 36;
+pub const ENTITY_SHEET_COUNT: u32 = 37;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::VillagerNitwit,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -129,7 +129,8 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
-        if self==Self::Squid{tex::TILE_SQUID_SHEET}
+        if self==Self::VillagerNitwit{tex::TILE_VILLAGER_NITWIT_SHEET}
+        else if self==Self::Squid{tex::TILE_SQUID_SHEET}
         else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
         else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
         else if let Some(i)=[Self::Bee,Self::BeeNectar,Self::BeeAngry,Self::BeeAngryNectar].iter().position(|&x|x==self){
@@ -783,6 +784,22 @@ pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<Mo
     let mut parts = mob_parts(mob.kind, params);
     if mob.is_sheared() {
         parts.retain(|part| !matches!(part.tex, PartTex::Sheet { sheet: EntitySheet::SheepFur, .. }));
+    }
+    parts
+}
+
+/// A profissão nitwit tem a mesma topologia e UVs do aldeão
+/// desempregado, mas a folha só é usada quando a composição local
+/// íntegra foi carregada uma vez. Sem arte, mantém modelo neutro;
+/// não cria roupa verde procedimental para alegar fidelidade.
+pub fn live_mob_parts_with_local_nitwit(mob:&crate::mobs::Mob,params:&MobModelParams,local:bool)->Vec<MobPart>{
+    let mut parts=live_mob_parts(mob,params);
+    if local&&mob.kind==MobKind::Villager&&mob.villager.is_some_and(|d|d.nitwit){
+        for part in &mut parts{
+            if let PartTex::Sheet{sheet,..}=&mut part.tex{
+                *sheet=EntitySheet::VillagerNitwit;
+            }
+        }
     }
     parts
 }
@@ -1850,6 +1867,7 @@ pub fn bee_parts(sheet:EntitySheet,time:f32,stung:bool)->Vec<MobPart>{
     out
 }
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
+    if sheet==EntitySheet::VillagerNitwit{return vec![0;64*64*4];}
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
     let parts: Vec<MobPart> = match sheet {

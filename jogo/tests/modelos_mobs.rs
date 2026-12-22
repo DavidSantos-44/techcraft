@@ -381,7 +381,8 @@ fn folha_procedural_pinta_os_retangulos_das_partes() {
         let img = procedural_sheet(sheet);
         assert_eq!(img.len(), 64 * 64 * 4);
         let opaque = img.chunks_exact(4).filter(|px| px[3] > 0).count();
-        assert!(opaque > 400, "{sheet:?} folha procedural quase vazia: {opaque}");
+        if sheet==EntitySheet::VillagerNitwit {assert_eq!(opaque,0,"arte local obrigatória");}
+        else {assert!(opaque > 400, "{sheet:?} folha procedural quase vazia: {opaque}");}
     }
 }
 

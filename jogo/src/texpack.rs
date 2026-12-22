@@ -2758,6 +2758,7 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         (S::Zombie, "entity/zombie/zombie", &[]),
         (S::PigZombie, "entity/piglin/zombified_piglin", &[]),
         (S::VillagerNone, "entity/villager/villager", &["entity/villager/type/plains"]),
+        (S::VillagerNitwit, "entity/villager/villager", &["entity/villager/type/plains", "entity/villager/profession/nitwit"]),
         (S::VillagerFarmer, "entity/villager/villager", &["entity/villager/type/plains", "entity/villager/profession/farmer"]),
         (S::VillagerSmith, "entity/villager/villager", &["entity/villager/type/plains", "entity/villager/profession/toolsmith"]),
         (S::VillagerLibrarian, "entity/villager/villager", &["entity/villager/type/plains", "entity/villager/profession/librarian"]),
@@ -2815,14 +2816,26 @@ fn load_sheets(
             }
         };
         let mut image = base;
+        let mut complete=true;
         for overlay_path in overlays {
             let overlay_loaded = overlay_candidates(overlay_path)
                 .iter()
                 .find_map(|candidate| source.read_image(&texture_rel(candidate)).ok());
             if let Some(overlay) = overlay_loaded {
-                let overlay = overlay.first_frame().scaled(image.width, image.height);
+                let overlay = overlay.first_frame();
+                if sheet==crate::mob_model::EntitySheet::VillagerNitwit&&
+                    (overlay.width!=overlay.height||!overlay.rgba.chunks_exact(4).any(|px|px[3]>0)){
+                    complete=false;continue;
+                }
+                let overlay=overlay.scaled(image.width,image.height);
                 image = image.composite(&overlay);
+            }else if sheet==crate::mob_model::EntitySheet::VillagerNitwit {
+                complete=false;
             }
+        }
+        if !complete {
+            warnings.push("nitwit: folha local incompleta; arte indisponivel".into());
+            continue;
         }
         if sheet == crate::mob_model::EntitySheet::Golem {
             // Folha 128×128 NÃO é reduzida para 64×64 (isso deformava

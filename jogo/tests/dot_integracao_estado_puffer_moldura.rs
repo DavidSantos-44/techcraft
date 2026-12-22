@@ -410,5 +410,32 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
         assert_eq!(loaded.player.unwrap().survival,player.survival);w=loaded.world;
     }
     println!("VILLAGER_BREED_MIXED_FOOTERS_OK breed=84 inventory=80 restock=62 observer=59 inner_bytes=1 reopens=2");
+    let mut nit=Mob::new(MobKind::Villager,vpos+Vec3::new(1.,0.,0.),7002);nit.id=7002;
+    nit.villager=Some(jogo_voxel::village::VillagerData::qa_nitwit(work,work,work));
+    let serialize_pair=|w:&World,mobs:&[Mob]|{
+        let state=VillageState::default();
+        game_to_bytes_extras(w,Some(&player),&SaveExtras{
+            furnaces:&Default::default(),chests:&Default::default(),button_timers:&Default::default(),
+            enchanting:&Default::default(),anvils:&Default::default(),brewing:None,tech:None,
+            village:Some(VillageSave{state:&state,mobs}),endgame:None,structures:None,wither:None,beacons:None})
+    };
+    let mut ordinary=nit;ordinary.villager.as_mut().unwrap().nitwit=false;
+    let baseline=serialize_pair(&w,&[mob,ordinary]);assert_eq!(save_version_of(&baseline),Some(84));
+    for _ in 0..2{
+        let bytes=serialize_pair(&w,&[mob,nit]);assert_eq!(save_version_of(&bytes),Some(89));
+        let footer=bytes.len()-4-12;assert_eq!(&bytes[footer+8..footer+12],b"VNT4");
+        assert_eq!(u32::from_le_bytes(bytes[footer+4..footer+8].try_into().unwrap()),84);
+        let n=u32::from_le_bytes(bytes[footer..footer+4].try_into().unwrap())as usize;
+        let mut inner=bytes[..footer-n].to_vec();inner[4..8].copy_from_slice(&84u32.to_le_bytes());
+        let crc=jogo_voxel::texpack::crc32(&inner);inner.extend_from_slice(&crc.to_le_bytes());assert_eq!(inner,baseline);
+        let loaded=game_from_bytes(&bytes).unwrap();assert!(loaded.village_mobs.iter().find(|v|v.id==nit.id).unwrap().villager.unwrap().nitwit);
+        assert_eq!(loaded.world.villager_breed.as_ref().unwrap().life(mob.id),jogo_voxel::villager_breed::Life{age:6000,food:3});
+        assert_eq!(loaded.world.villager_farm.as_ref().unwrap().inventories[&mob.id],inv);
+        assert_eq!(loaded.world.farm_records(),colored);assert_eq!(loaded.world.bees,colony);
+        assert_eq!(loaded.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+        assert_eq!(loaded.world.item_frames(),&expected);assert_eq!(loaded.world.squid_records(),&rows);
+        assert_eq!(loaded.player.unwrap().survival,player.survival);w=loaded.world;
+    }
+    println!("VILLAGER_NITWIT_MIXED_FOOTERS_OK nitwit=89 breed=84 inventory=80 restock=62 observer=59 inner_bytes=1 reopens=2");
     }
 }
