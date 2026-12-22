@@ -300,3 +300,107 @@ fn provider_diagnostica_vetos_corrente_por_tile() {
     }
     println!("SPRING_PROVIDER_ISOLATION_OK pairs=3 tiles_ready={each_ready} tiles_veto={each_veto} both_individual_ready={both_ready} combined_veto=3");
 }
+
+ 
+// Prova de acesso natural ao terminal já admitido. Nenhuma escavação,
+// voo, novo spawn, câmera da sessão ou alteração do mapa. O ponto de
+// partida é uma entrada seca real na superfície de um dos 50 chunks.
+#[test]
+#[ignore="sonda explícita de acesso natural em três regiões do provider"]
+fn provider_caminhada_natural_nascentes() {
+    use crate::{block::is_full_cube,chunk::WORLD_MIN_Y,math::Vec3,
+        physics::Player,raycast::raycast_solid};
+    use std::collections::VecDeque;
+    type Key=(i32,i32,i32);
+    let key=|p:IVec3| (p.x,p.y,p.z);
+    let pt=|(x,y,z):Key|IVec3::new(x,y,z);
+    let show=|p:IVec3|(p.x,p.y+WORLD_MIN_Y,p.z);
+    let stance=|w:&World,p:IVec3|[p,p+UP,p+DOWN].into_iter().all(|q|w.is_resident(q))
+        && w.get_block(p)==AIR && w.get_block(p+UP)==AIR
+        && w.is_solid(p+DOWN) && is_full_cube(w.get_block(p+DOWN)) && !crate::block::is_fluid(w.get_block(p+DOWN));
+    let visible=|w:&World,p:IVec3,water:IVec3|{
+        let eye=Vec3::new(p.x as f32+0.5,p.y as f32+1.62,p.z as f32+0.5);
+        let target=Vec3::new(water.x as f32+0.5,water.y as f32+0.5,water.z as f32+0.5);
+        let v=target-eye;
+        v.length()<=5. && raycast_solid(w,eye,v.normalized(),v.length()).is_none()
+    };
+    let feet=|p:IVec3|Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5);
+    let cases=[(0u64,PairKey{west:2,z:0}),(7,PairKey{west:2,z:0}),((-1i64) as u64,PairKey{west:4,z:-1})];
+    let mut admitted=0;let mut veto=0;let mut proven=0;let mut no_path=0;let mut rejected=0;
+    for (i,(seed,pair)) in cases.into_iter().enumerate(){
+        let lease=Lease{session:Session{world:200+i as u128,seed,epoch:1},key:pair,serial:1};
+        let start=Instant::now();
+        let terminal=run_worker(lease,false).expect("worker");
+        if terminal.decision!=Decision::Ready {
+            // Jamais recuperar um veto com outra semente/seleção.
+            veto+=1;println!("SPRING_NATURAL_ACCESS_CASE seed={} pair=({},{}) decision={:?} route=Unexamined worker_ms={:.3}",seed as i64,pair.west,pair.z,terminal.decision, start.elapsed().as_secs_f64()*1000.);continue;
+        }
+        admitted+=1;assert!(terminal.valid_for(lease));
+        let mut world=World::new(seed);
+        world.insert_chunks_batch(terminal.chunks.iter().map(|c|c.as_ref().clone()).collect());
+        assert_eq!(world.chunk_count(),50);
+        let before=world_to_bytes(&world);
+        let worker_ms=start.elapsed().as_secs_f64()*1000.;
+        let search=Instant::now();
+        let vertical:Vec<_>=terminal.writes.iter().filter_map(|&(x,y,z,_,_)|{
+            let p=IVec3::new(x,y,z);(water_flow_direction(&world,p).y< -1e-6).then_some(p)
+        }).collect();
+        let mut goals=HashMap::new();
+        for water in vertical.iter().copied(){for dy in -4..=3 {for dz in -4..=4{for dx in -4..=4{
+            let at=water+IVec3::new(dx,dy,dz);
+            if stance(&world,at)&&visible(&world,at,water){goals.entry(key(at)).or_insert(water);}
+        }}}}
+        let mut previous:HashMap<Key,Key>=HashMap::new();
+        let mut queue=VecDeque::new();
+        let mut chunks=world.chunk_positions();chunks.sort_unstable();
+        for cp in chunks {let (ox,oz)=cp.origin();for z in 0..CHUNK_SIZE {for x in 0..CHUNK_SIZE{
+            let (x,z)=(ox+x,oz+z);let h=terrain_height(seed,x,z);
+            let Some(p)=((h+1)..=(h+3)).map(|y|IVec3::new(x,y,z)).find(|&p|stance(&world,p))else{continue;};
+            if previous.insert(key(p),key(p)).is_none(){queue.push_back(p);}
+        }}}
+        let entries=queue.len();let mut visited=0;let mut goal=None;
+        while let Some(p)=queue.pop_front(){
+            visited+=1;if visited>150_000 {break;}
+            if goals.contains_key(&key(p)){goal=Some(p);break;}
+            for side in SIDES {for dy in [0,-1,1]{
+                let q=p+side+IVec3::new(0,dy,0);
+                if previous.contains_key(&key(q))||!stance(&world,q){continue;}
+                let head=if dy>0{Some(p+UP+UP)}else if dy<0{Some(q+UP+UP)}else{None};
+                if head.is_some_and(|at|!world.is_resident(at)||world.get_block(at)!=AIR){continue;}
+                previous.insert(key(q),key(p));queue.push_back(q);
+            }}
+        }
+        let search_ms=search.elapsed().as_secs_f64()*1000.;
+        let Some(goal)=goal else{
+            no_path+=1;assert_eq!(before,world_to_bytes(&world));
+            println!("SPRING_NATURAL_ACCESS_CASE seed={} pair=({},{}) decision=Ready writes={} route={} entries={} goals={} visited={} worker_ms={worker_ms:.3} search_ms={search_ms:.3}",seed as i64,pair.west,pair.z,terminal.writes.len(),if visited>150_000{"Bound"}else{"NoPath"},entries,goals.len(),visited);continue;
+        };
+        let mut route=vec![goal];let mut at=key(goal);
+        while previous[&at]!=at {at=previous[&at];route.push(pt(at));}route.reverse();
+        let water=goals[&key(goal)];
+        let mut player=Player::new(feet(route[0]));let mut ticks=0;let mut success=true;
+        for _ in 0..3{player.update(&world,Vec3::ZERO,false,false,0.05);}
+        for target in route.iter().skip(1).copied(){
+            let mut reached=false;
+            for _ in 0..48{
+                let delta=feet(target)-player.pos;
+                let wish=Vec3::new(delta.x,0.,delta.z)*4.;
+                player.update(&world,wish,delta.y>0.5&&player.on_ground,false,0.05);
+                ticks+=1;
+                if player.in_water||player.head_in_water||player.in_lava||!world.is_resident(player.pos.block_pos()){break;}
+                if (feet(target)-player.pos).length()<0.15&&player.on_ground{reached=true;break;}
+            }
+            if !reached {success=false;break;}
+        }
+        if success {
+            let delta=Vec3::new(water.x as f32+0.5,water.y as f32+0.5,water.z as f32+0.5)-player.eye();
+            success=delta.length()<=5.&&raycast_solid(&world,player.eye(),delta.normalized(),delta.length()).is_none();
+        }
+        assert_eq!(before,world_to_bytes(&world));
+        if success{proven+=1;}else{rejected+=1;}
+        println!("SPRING_NATURAL_ACCESS_CASE seed={} pair=({},{}) decision=Ready writes={} route={} entry={:?} view={:?} water={:?} steps={} ticks={ticks} entries={entries} goals={} visited={visited} worker_ms={worker_ms:.3} search_ms={search_ms:.3}",seed as i64,pair.west,pair.z,terminal.writes.len(),if success{"Walked"}else{"ReplayRejected"},show(route[0]),show(goal),show(water),route.len()-1,goals.len());
+    }
+    assert_eq!(admitted+veto,3);
+    assert_eq!(admitted,proven+no_path+rejected);
+    println!("SPRING_NATURAL_ACCESS_MATRIX_OK regions=3 ready={admitted} veto={veto} walked={proven} no_path={no_path} replay_rejected={rejected} modified_worlds=0");
+}

@@ -1,0 +1,31 @@
+name: "TechCraft: navegação natural em regiões confinadas"
+on:
+  push:
+    branches: ['dot/nascentes-navegacao-natural']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  natural:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Três regiões fixas, veto íntegro e caminhada por colisão
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_caminhada_natural_nascentes -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out | Where-Object { $_ -cmatch '^SPRING_NATURAL_ACCESS_CASE ' }).Count -ne 3 -or -not ($out -cmatch '^SPRING_NATURAL_ACCESS_MATRIX_OK regions=3 ready=[0-3] veto=[0-3] walked=[0-3] no_path=[0-3] replay_rejected=[0-3] modified_worlds=0$')) {throw 'Diagnóstico incompleto'}
