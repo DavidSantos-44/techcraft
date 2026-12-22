@@ -1,7 +1,7 @@
 name: "TechCraft: rota real para cama e estação"
 on:
   push:
-    branches: ['dot/qa-aldeao-rota-poi']
+    branches: ['dot/qa-aldeao-rota-poi', 'dot/qa-aldeao-fila-poi']
 permissions:
   contents: read
 env:
@@ -35,6 +35,7 @@ jobs:
             '^VILLAGER_POI_ROUTE_CHOICE_OK work=1 bed=1 unreachable=2 nodes=[0-9]+ probes=[0-9]+ cells=[0-9]+$',
             '^VILLAGER_POI_ROUTE_BUDGET_OK cold=1 reactivated=1 cold_walk=1 reactivated_walk=1 villagers=24 searches=[0-9]+ nodes=[0-9]+ probes=[0-9]+ cells=[0-9]+ repeated=0$',
             '^VILLAGER_POI_ROUTE_DOOR_OK opened=1 reached=1 no_teleport=1$',
+            '^VILLAGER_POI_ROUTE_FAIR_OK villagers=24 trapped=23 acquired=24 ticks=[0-9]+$',
             '^VILLAGER_POI_ROUTE_APP_OK moving_saved=1 hint_transient=1 detour=1 sleep=1 no_teleport=1 reopens=2 v62=1 ticks=[0-9]+$'
           )){
             if($status -ne 0 -or -not ($out -cmatch $marker)){throw "Faltou $marker"}

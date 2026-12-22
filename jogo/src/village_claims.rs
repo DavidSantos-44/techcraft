@@ -16,6 +16,9 @@ pub const POI_RADIUS:i32=48;
 // Limite de busca nesta adaptação. O retry/backoff e a agenda Java
 // completa ainda não foram portados; não é a duração de um turno.
 const SEARCH_DELAY:f32=2.0;
+// Quem não chegou a ser examinado retorna antes dos pedidos já
+// atendidos; evita que IDs prioritários sem caminho monopolizem a fila.
+const BUDGET_RETRY:f32=0.25;
 pub const MAX_POI_SEARCHES_PER_TICK:u32=4;
 pub const MAX_POI_CELLS_PER_TICK:u32=32_768;
 const MAX_CANDIDATES:usize=8;
@@ -186,7 +189,8 @@ pub fn reconcile(world:&World,mobs:&mut[Mob],player:Vec3,is_day:bool,dt:f32)->Cl
     for (i,need_bed,need_work,_,id) in pending{
         let m=&mut mobs[i];let d=m.villager.as_mut().unwrap();let center=m.pos.block_pos();
         use crate::village_nav::{plan,Purpose,Plan};
-        if need_bed&&claims.searches<MAX_POI_SEARCHES_PER_TICK&&!claims.nav.exhausted(){
+        let mut budget_deferred=false;
+        if need_bed&&claims.searches<MAX_POI_SEARCHES_PER_TICK&&!claims.nav.exhausted()&&claims.search.cells_scanned<MAX_POI_CELLS_PER_TICK{
             claims.searches+=1;
             let (candidate,s)=candidates(world,center,Search::Bed,&claims);add_stats(&mut claims.search,s);
             let points:Vec<_>=candidate.iter().map(|(p,_)|*p).collect();
@@ -194,12 +198,12 @@ pub fn reconcile(world:&World,mobs:&mut[Mob],player:Vec3,is_day:bool,dt:f32)->Cl
                 d.bed=route.target;claims.beds.insert(route.target,id);
                 if !is_day{d.poi_route=Some(route);d.poi_route_retry=0.;}
             }
-        }
+        }else if need_bed{budget_deferred=true;}
         if need_work{
             if d.xp==0{
                 d.profession=None;d.uses=[0;OFFERS_PER_PROFESSION];d.restock_timer=0.;
             }
-            if claims.searches<MAX_POI_SEARCHES_PER_TICK&&!claims.nav.exhausted(){
+            if claims.searches<MAX_POI_SEARCHES_PER_TICK&&!claims.nav.exhausted()&&claims.search.cells_scanned<MAX_POI_CELLS_PER_TICK{
                 claims.searches+=1;
                 let (candidate,s)=candidates(world,center,Search::Work(d.profession),&claims);add_stats(&mut claims.search,s);
                 let points:Vec<_>=candidate.iter().map(|(p,_)|*p).collect();
@@ -208,9 +212,10 @@ pub fn reconcile(world:&World,mobs:&mut[Mob],player:Vec3,is_day:bool,dt:f32)->Cl
                     claims.work.insert(route.target,(id,d.xp));
                     d.poi_route=Some(route);d.poi_route_retry=0.;
                 }
-            }
+            }else{budget_deferred=true;}
             d.target=None;
         }
+        if budget_deferred{d.claim_timer=BUDGET_RETRY;}
     }
     claims
 }

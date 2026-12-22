@@ -147,3 +147,26 @@ fn poi_route_opens_real_door_not_ghost_passage(){
     assert!(jogo_voxel::block::door_info(w.get_block(door)).unwrap().1);
     println!("VILLAGER_POI_ROUTE_DOOR_OK opened=1 reached=1 no_teleport=1");
 }
+
+#[test]
+fn poi_route_budget_does_not_starve_later_ids(){
+    let mut w=room();let trapped=pos(2,8);let near=pos(18,8);
+    for x in 1..=3{for z in 7..=9{if x!=2||z!=8{for y in Y..=Y+3{
+        w.set_block_quiet(IVec3::new(x,y,z),STONE);
+    }}}}
+    let station=IVec3::new(19,Y,8);w.set_block_quiet(station,COMPOSTER);
+    let mut rows=(1..=24).map(|id|{
+        let p=if id==24{near}else{trapped};
+        mob(id,p,p.block_pos(),p.block_pos(),None)
+    }).collect::<Vec<_>>();
+    let mut acquired=0;
+    for tick in 1..=160{
+        let c=reconcile(&w,&mut rows,trapped,true,0.05);
+        assert!(c.searches<=MAX_POI_SEARCHES_PER_TICK&&c.search.cells_scanned<=MAX_POI_CELLS_PER_TICK);
+        assert!(c.nav.nodes<=MAX_NODES_PER_TICK&&c.nav.probes<=MAX_PROBES_PER_TICK);
+        if c.work_owner(station)==Some(24){acquired=tick;break;}
+        assert_eq!(c.work_owner(station),None);
+    }
+    assert!(acquired>0,"aldeão acessível não deve perder sempre o orçamento para os 23 anteriores");
+    println!("VILLAGER_POI_ROUTE_FAIR_OK villagers=24 trapped=23 acquired=24 ticks={acquired}");
+}
