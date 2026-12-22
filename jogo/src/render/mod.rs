@@ -190,6 +190,8 @@ mod horses_ui;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
+#[cfg(feature="experimental-jukebox")]
+mod jukebox_ui;
 mod snapshot_probe;
 mod terrain_probe;
 use shell_ui::{LoadingState, PendingAction, ShellScreen};
@@ -2182,6 +2184,16 @@ struct App {
     startup_error: Option<String>,
     config: Config,
     world: World,
+    #[cfg(feature="experimental-jukebox")]
+    jukebox_tick_acc:f32,
+    #[cfg(feature="experimental-jukebox")]
+    jukebox_events:Vec<crate::jukebox::Playback>,
+    #[cfg(feature="experimental-jukebox")]
+    jukebox_event_overflow:bool,
+    #[cfg(feature="experimental-jukebox-audio")]
+    jukebox_audio_active:Vec<(crate::audio::RecordKey,crate::item::ItemId)>,
+    #[cfg(feature="experimental-jukebox-audio")]
+    jukebox_audio_paused:bool,
     /// Seed base do save (a de cada dimensão é derivada dela).
     base_seed: u64,
     fishing: crate::fishing::Fishing,
@@ -2567,6 +2579,16 @@ impl App {
             brewing: HashMap::new(),
             fluids: FluidSystem::new(),
             redstone: Redstone::new(),
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_tick_acc:0.,
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_events:Vec::new(),
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_event_overflow:false,
+            #[cfg(feature="experimental-jukebox-audio")]
+            jukebox_audio_active:Vec::new(),
+            #[cfg(feature="experimental-jukebox-audio")]
+            jukebox_audio_paused:false,
             tech: TechState::new(),
             village: VillageState::default(),
             endgame: EndgameState::default(),
@@ -4402,6 +4424,8 @@ impl App {
                 self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
             }
         }
+        #[cfg(feature="experimental-jukebox")]
+        if hit.id==crate::jukebox::JUKEBOX_BLOCK{self.eject_jukebox(hit.block);}
         self.world.set_block(hit.block, crate::block::AIR);
         if hit.id == crate::block::END_CRYSTAL {
             self.on_end_crystal_destroyed(hit.block);
@@ -4766,6 +4790,11 @@ impl App {
         // filtro, tirar celula); sem Control o clique abre
         // comercio/tela. Ver crate::keys.
         let sneaking = sneak_pressed(self.mod_keys());
+        #[cfg(feature="experimental-jukebox")]
+        if let Some(block)=hit.filter(|h|h.id==crate::jukebox::JUKEBOX_BLOCK&&!sneaking){
+            if initial_click{self.jukebox_interact(block.block);}
+            return;
+        }
         if let Some(block)=hit.filter(|h|crate::sign::SignPose::from_id(h.id).is_some()){
             if !sneaking {
                 if initial_click{
@@ -7972,6 +8001,8 @@ impl App {
         if let Some(profile)=&self.city_profile {
             profile.accept_resident_sentries(&self.world,&mut self.endgame);
         }
+        #[cfg(feature="experimental-jukebox")]
+        self.resume_jukebox_dimension_audio();
     }
 
     fn replace_city_profile(&mut self, profile: Option<save::end_city_profile::CityProfile>) {
@@ -8048,6 +8079,8 @@ impl App {
         self.detach_vehicle();
         self.stone_plates.release_where(&mut self.world,&mut self.redstone,|_,_|true);
         self.stone_plate_acc=0.0;
+        #[cfg(feature="experimental-jukebox")]
+        {self.prune_jukeboxes();self.stop_jukebox_dimension_audio();}
         let from = self.world.dimension;
         // Garante o destino e guarda o estado atual como inativo dele:
         // troca campo a campo com o estado do destino e renomeia esse
@@ -8595,6 +8628,8 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Inventário do ejetor/dispensador inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        #[cfg(feature="experimental-jukebox")]
+        {self.prune_jukeboxes();self.prune_inactive_jukeboxes();}
         if !self.world.valid_sign_records()||self.inactive.iter().any(|d|!d.world.valid_sign_records()){
             self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
@@ -9056,6 +9091,8 @@ impl App {
                         self.inactive.push(state);
                     }
                 }
+                #[cfg(feature="experimental-jukebox")]
+                self.bind_jukebox_catalogs();
                 self.furnaces = loaded.furnaces;
                 self.world.restore_furnace_lights(&self.furnaces);
                 self.furnace_clock.reset();
@@ -9541,6 +9578,8 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        #[cfg(feature="experimental-jukebox")]
+        if self.screen==ShellScreen::Playing{self.tick_jukeboxes(dt);}
         if self.screen==ShellScreen::Playing&&!self.world.sign_texts().is_empty(){
             self.sign_support_timer+=dt;
             if self.sign_support_timer>=1.{
@@ -13154,6 +13193,8 @@ impl ApplicationHandler for App {
                 } else {
                     self.audio.update(dt);
                 }
+                #[cfg(feature="experimental-jukebox-audio")]
+                self.sync_jukebox_audio(frozen);
                 let cpu_update_ms = t_update.elapsed().as_secs_f32() * 1000.0;
                 let t_stream = Instant::now();
                 if !frozen {
@@ -20211,6 +20252,54 @@ mod sheep_color_app_tests {
         assert_eq!(app.mobs[index].wool_color(),C::Blue);
         println!("GENERAL_MERCHANT_MIXED_APP_OK trades=2 days=2 reopens=2 cap=2 sheep=1 bees=1 signs=1");
         println!("GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1");
+
+        #[cfg(feature="experimental-jukebox")]
+        {
+            use crate::jukebox::{JUKEBOX_BLOCK,SongCatalog,disc_id};
+            let at=IVec3::new(2,170,2);let support=IVec3::new(2,170,5);
+            let face=IVec3::new(0,0,1);let paint_at=support+face;
+            let old=app.world.get_block(at);let old_support=app.world.get_block(support);
+            let old_paint=app.world.get_block(paint_at);
+            app.world.set_block_quiet(at,JUKEBOX_BLOCK);
+            app.world.set_block_quiet(support,STONE);app.world.set_block_quiet(paint_at,crate::block::AIR);
+            let painting=crate::painting::Painting::new(paint_at,face,&crate::painting::Variant{id:"test_own".into(),width:1,height:1}).unwrap();
+            assert!(app.world.place_painting(painting.clone()));
+            let catalog=SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:synthetic","description":"fixture","length_in_seconds":4,"comparator_output":9}"#.to_vec())]);
+            app.world.set_jukebox_catalog(&catalog);
+            let disc=ItemStack::new(&app.items,disc_id("cat").unwrap(),1);
+            let slot=app.survival.inventory.slots[8];let selected=app.survival.inventory.selected;
+            app.survival.inventory.slots[8]=Some(disc);app.survival.inventory.selected=8;
+            app.jukebox_interact(at);assert!(app.survival.inventory.slots[8].is_none());
+            app.survival.inventory.slots[8]=slot;app.survival.inventory.selected=selected;
+            for _ in 0..17{app.tick_jukeboxes(0.05);}
+            assert_eq!(app.world.jukebox_record(at).unwrap().ticks,17);
+            assert!(app.save_game(),"{}",app.error_message);
+            let bytes=std::fs::read(&path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(67));
+            let split=crate::jukebox_archive::split_game(&bytes).unwrap();
+            assert_eq!(save::save_version_of(split.base.as_ref()),Some(63));
+            app.load_save_from(&path).unwrap();app.eco=None;
+            assert_eq!(app.world.jukebox_record(at).unwrap().ticks,17);
+            assert_eq!(app.world.jukebox_record(at).unwrap().stack,disc);
+            assert_eq!(app.world.paintings(),&[painting.clone()]);
+            assert_eq!(app.world.bees,colony);assert_eq!(app.world.sign_texts(),&signs);
+            assert_eq!(app.world.get_block(observer),crate::observer::block(1,false));
+            assert_eq!(app.mobs.iter().find(|m|m.id==7001).unwrap().villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:1}));
+            app.world.set_jukebox_catalog(&catalog);app.jukebox_interact(at);
+            assert!(app.world.jukebox_record(at).is_none());
+            assert_eq!(app.drops.iter().filter(|d|d.stack==disc).count(),1);
+            assert!(app.save_game(),"{}",app.error_message);
+            app.load_save_from(&path).unwrap();app.eco=None;
+            assert_eq!(app.drops.iter().filter(|d|d.stack==disc).count(),1);
+            assert!(app.world.jukebox_record(at).is_none());
+            assert_eq!(app.world.paintings(),&[painting.clone()]);
+            assert_eq!(app.world.bees,colony);assert_eq!(app.world.sign_texts(),&signs);
+            app.drops.retain(|d|d.stack!=disc);
+            assert_eq!(app.world.remove_painting(&painting),Some(painting));
+            app.world.set_block_quiet(at,old);app.world.set_block_quiet(support,old_support);app.world.set_block_quiet(paint_at,old_paint);
+            assert!(app.save_game(),"{}",app.error_message);
+            assert_eq!(save::load_game(&path).unwrap().versao,62);
+            println!("GENERAL_JUKEBOX_MIXED_APP_OK jukebox=67 painting=63 prior=13 elapsed=17 reopens=2 drop=1");
+        }
         // The same App save now contains a real painting and pending
         // ejetor. Reload resumes its two remaining ticks with no duplicate.
         let support=IVec3::new(6,150,6);app.world.set_block_quiet(support,STONE);
@@ -20240,6 +20329,61 @@ mod sheep_color_app_tests {
         let index=app.mobs.iter().position(|m|m.id==37).unwrap();
         assert_eq!(app.mobs[index].wool_color(),C::Blue);
         println!("GENERAL_FOURTEEN_MIXED_APP_OK dispenser=70 painting=63 restock=62 observer=59 pending=1 drops=1 reopens=2 sheep=1 bees=1 signs=1");
+
+        #[cfg(feature="experimental-jukebox")]
+        {
+            use crate::jukebox::{JUKEBOX_BLOCK,SongCatalog,disc_id,Playback};
+            let target=machine+IVec3::new(1,0,0);let sensor=target+IVec3::new(0,0,1);
+            app.world.set_block_quiet(target,JUKEBOX_BLOCK);
+            app.world.set_block_quiet(sensor,crate::observer::block(0,false));
+            let catalog=SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:synthetic","description":"fixture","length_in_seconds":4,"comparator_output":9}"#.to_vec())]);
+            app.world.set_jukebox_catalog(&catalog);
+            let mut disc=ItemStack::new(&app.items,disc_id("cat").unwrap(),1);disc.name=crate::item::ItemName::new("Ejetor do Açude");
+            app.world.dispensers.inventories.get_mut(&machine).unwrap().slots[0]=Some(disc);
+            assert_eq!(app.redstone.toggle_lever(&mut app.world,control),Some(false));app.tick_scoped_redstone(0.);
+            assert_eq!(app.redstone.toggle_lever(&mut app.world,control),Some(true));app.tick_scoped_redstone(0.);
+            for _ in 0..2{app.tick_scoped_redstone(0.05);}
+            assert!(app.world.jukebox_record(target).is_none());assert_eq!(app.world.dispensers.inventories[&machine].slots[0],Some(disc));
+            assert!(app.save_game(),"{}",app.error_message);
+            assert_eq!(save::load_game(&path).unwrap().versao,70);
+            app.load_save_from(&path).unwrap();app.eco=None;app.world.set_jukebox_catalog(&catalog);
+            let _=app.take_jukebox_events();
+            app.tick_scoped_redstone(0.05);assert!(app.world.jukebox_record(target).is_none());
+            app.tick_scoped_redstone(0.05);
+            assert_eq!(app.world.jukebox_record(target).unwrap().stack,disc);assert!(app.world.dispensers.inventories[&machine].slots[0].is_none());
+            let (_,events)=app.take_jukebox_events();
+            assert_eq!(events,vec![Playback::Started{anchor:app.world.jukebox_anchor(target),disc:disc.item}]);
+            assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            app.tick_scoped_redstone(0.05);assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            app.tick_scoped_redstone(0.05);assert_eq!(app.world.get_block(sensor),crate::observer::block(0,true));
+            app.tick_scoped_redstone(0.1);assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            // Occupied recipient cannot consume a second disc: stop music,
+            // release the receiver's 15-power lock and pulse again.
+            assert_eq!(app.redstone.toggle_lever(&mut app.world,control),Some(false));
+            for _ in 0..80{app.tick_jukeboxes(0.05);app.tick_scoped_redstone(0.05);}
+            assert!(!app.world.jukebox_record(target).unwrap().playing);
+            assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            app.world.dispensers.inventories.get_mut(&machine).unwrap().slots[0]=Some(disc);
+            assert_eq!(app.redstone.toggle_lever(&mut app.world,control),Some(true));app.tick_scoped_redstone(0.);
+            for _ in 0..4{app.tick_scoped_redstone(0.05);}
+            assert_eq!(app.world.dispensers.inventories[&machine].slots[0],Some(disc));
+            assert!(!app.drops.iter().any(|d|d.stack==disc));
+            assert_eq!(app.world.jukebox_record(target).unwrap().stack,disc);
+            assert!(app.save_game(),"{}",app.error_message);app.load_save_from(&path).unwrap();app.eco=None;app.world.set_jukebox_catalog(&catalog);
+            assert_eq!(app.world.dispensers.inventories[&machine].slots[0],Some(disc));
+            assert_eq!(app.world.jukebox_record(target).unwrap().stack,disc);
+            assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            app.jukebox_interact(target);
+            assert_eq!(app.drops.iter().filter(|d|d.stack==disc).count(),1);
+            assert!(app.world.jukebox_record(target).is_none());
+            app.tick_scoped_redstone(0.05);assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            app.tick_scoped_redstone(0.05);assert_eq!(app.world.get_block(sensor),crate::observer::block(0,true));
+            app.tick_scoped_redstone(0.1);assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            assert_eq!(app.world.dispensers.inventories[&machine].slots[0],Some(disc));
+            assert_eq!(app.world.bees,colony);assert_eq!(app.world.sign_texts(),&signs);
+            assert_eq!(app.mobs.iter().find(|m|m.id==7001).unwrap().villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:1}));
+            println!("GENERAL_MACHINE_JUKEBOX_APP_OK delay=4 occupied=1 observer=2 stopped=1 reopens=2 drop=1 duplicate=0");
+        }
 
         app.survival.inventory.selected=3;
         app.attack_cooldown=0.; app.mobs[index].health=1.;

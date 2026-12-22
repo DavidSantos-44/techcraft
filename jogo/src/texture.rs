@@ -480,6 +480,15 @@ pub const TILE_OBSERVER_TOP:u16=TILE_OBSERVER_SIDE+1;
 pub const TILE_PAINTING_FIRST:u16=TILE_OBSERVER_TOP+1;
 pub const TILE_PAINTING_BACK:u16=TILE_PAINTING_FIRST+crate::painting::MAX_VARIANTS as u16;
 pub const TILE_PAINTING_ITEM:u16=TILE_PAINTING_BACK+1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_JUKEBOX_SIDE:u16=TILE_PAINTING_ITEM+1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_JUKEBOX_TOP:u16=TILE_JUKEBOX_SIDE+1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_JUKEBOX_DISC_FIRST:u16=TILE_JUKEBOX_TOP+1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_DROPPER_FRONT:u16=TILE_JUKEBOX_DISC_FIRST+crate::jukebox::DISC_NAMES.len() as u16;
+#[cfg(not(feature="experimental-jukebox"))]
 pub const TILE_DROPPER_FRONT:u16=TILE_PAINTING_ITEM+1;
 pub const TILE_DROPPER_VERTICAL:u16=TILE_DROPPER_FRONT+1;
 pub const TILE_DISPENSER_FRONT:u16=TILE_DROPPER_VERTICAL+1;
@@ -4530,6 +4539,27 @@ pub fn generate_atlas() -> Vec<u8> {
             let rgb=if tile==TILE_PAINTING_BACK||edge{[125,89,49,255]}else{[222,215,195,255]};
             out.extend_from_slice(&rgb);
         }}
+    }
+    #[cfg(feature="experimental-jukebox")]
+    {
+        // Marcadores cinza neutros de QA, NÃO textura original.
+        // A fonte local substitui as 21 camadas uma vez ao abrir.
+        for top in [false,true]{
+            for y in 0..TILE_SIZE {for x in 0..TILE_SIZE {
+                let edge=x==0||y==0||x==TILE_SIZE-1||y==TILE_SIZE-1;
+                let value=if edge{90}else if top{155}else{120};
+                out.extend_from_slice(&[value,value,value,255]);
+            }}
+        }
+        for _ in crate::jukebox::DISC_NAMES{
+            for y in 0..TILE_SIZE {for x in 0..TILE_SIZE{
+                let dx=x as f32+0.5-TILE_SIZE as f32/2.;
+                let dy=y as f32+0.5-TILE_SIZE as f32/2.;
+                let d=dx*dx+dy*dy;
+                let value=if d<(TILE_SIZE as f32*0.12).powi(2){155}else{70};
+                out.extend_from_slice(&[value,value,value,if d<(TILE_SIZE as f32*0.44).powi(2){255}else{0}]);
+            }}
+        }
     }
     for tile in TILE_DROPPER_FRONT..=TILE_DISPENSER_VERTICAL {
         for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{

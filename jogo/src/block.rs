@@ -3011,6 +3011,19 @@ impl BlockRegistry {
                 hardness:3.,preferred_tool:Some(ToolKind::Pickaxe),min_tool_tier:1,
                 drop:Some((it::ITEM_OBSERVER,1,1)),xp_drop:(0,0),..stone});
         }
+        #[cfg(feature="experimental-jukebox")]
+        {
+            // Reservas 646–648 seguem vazias. A consulta de
+            // IDs não registrados já devolvia o mesmo Def de ar.
+            // Nenhum item, geração ou conteúdo para estes slots.
+            assert!(r.defs.len()<=crate::jukebox::JUKEBOX_BLOCK.0 as usize);
+            let unknown=r.defs[0];r.defs.resize(crate::jukebox::JUKEBOX_BLOCK.0 as usize,unknown);
+            let planks=r.defs[PLANKS.0 as usize];
+            r.defs.push(BlockDef{name:"toca-discos",colors:[[0.55,0.43,0.33];3],
+                tiles:[tex::TILE_JUKEBOX_TOP,tex::TILE_JUKEBOX_SIDE,tex::TILE_JUKEBOX_SIDE],
+                hardness:2.,preferred_tool:Some(ToolKind::Axe),min_tool_tier:0,
+                drop:Some((crate::jukebox::JUKEBOX_ITEM,1,1)),..planks});
+        }
         while r.defs.len()<crate::dispenser::FIRST.0 as usize{r.defs.push(reserved);}
         for raw in crate::dispenser::FIRST.0..=crate::dispenser::LAST.0 {
             let s=crate::dispenser::state(BlockId(raw)).unwrap();

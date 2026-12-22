@@ -54,6 +54,15 @@ impl App{
     // None means no block inventory; false means a real container rejected the item.
     fn dropper_insert(&mut self,p:IVec3,from:IVec3,one:ItemStack)->Option<bool>{
         let id=self.world.get_block(p);
+        #[cfg(feature="experimental-jukebox")]
+        if id==crate::jukebox::JUKEBOX_BLOCK{
+            self.drain_jukebox_removals();
+            let mut slot=Some(one);
+            let Some(event)=self.world.jukebox_automation_insert(p,&mut slot)else{return Some(false);};
+            debug_assert!(slot.is_none());
+            self.queue_jukebox_event(event);self.redstone.notify(p);
+            return Some(true);
+        }
         if crate::block::is_chest(id){
             let Some(view)=storage::automation_chest_view(&self.world,p)else{return Some(false);};
             for slot in 0..view.len(){

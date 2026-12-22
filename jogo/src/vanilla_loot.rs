@@ -54,6 +54,8 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
     if let Some(c)=crate::dye_palette::DyeColor::from_block(block) {return Some(c.art().block_id);}
     if crate::observer::state(block).is_some(){return Some("observer");}
     if block==crate::block::DANDELION {return Some("dandelion");}
+    #[cfg(feature="experimental-jukebox")]
+    if block==crate::jukebox::JUKEBOX_BLOCK{return Some("jukebox");}
     use crate::block as b;
     let id = match block {
         b::HONEYCOMB_BLOCK=>"honeycomb_block",

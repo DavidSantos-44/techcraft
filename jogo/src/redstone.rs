@@ -63,7 +63,10 @@ pub fn is_source_on(id: BlockId) -> bool {
 
 // A face da tocha de chão que toca o apoio não emite. Mantém
 // a regra atual das outras fontes, sem adicionar orientação a elas.
-fn source_output_to(id: BlockId, source: IVec3, target: IVec3) -> bool {
+fn source_output_to(world:&World,id: BlockId, source: IVec3, target: IVec3) -> bool {
+    #[cfg(feature="experimental-jukebox")]
+    if id==crate::jukebox::JUKEBOX_BLOCK{return world.jukebox_redstone(source)>0;}
+    let _=world;
     is_source_on(id) && (id != REDSTONE_TORCH_ON || target.y >= source.y)
 }
 
@@ -127,7 +130,12 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let (dx,dz)=facing_offset(state.facing);
     let rear=IVec3::new(pos.x-dx,pos.y,pos.z-dz);
     let id=world.get_block(rear);
-    let rear_power=if crate::dispenser::state(id).is_some(){ctx.and_then(|c|world.dispensers.inventories.get(&rear).map(|v|v.analog(c.items))).unwrap_or(0)}else if crate::bee::HivePose::from_id(id).is_some(){world.bees.hives.get(&rear).map_or(0,|h|h.honey)}else if id==crate::block::SHULKER_BOX_QA {
+    let rear_power=if cfg!(feature="experimental-jukebox") && id==crate::jukebox::JUKEBOX_BLOCK {
+        #[cfg(feature="experimental-jukebox")]
+        {world.jukebox_comparator(rear)}
+        #[cfg(not(feature="experimental-jukebox"))]
+        {0}
+    } else if crate::dispenser::state(id).is_some(){ctx.and_then(|c|world.dispensers.inventories.get(&rear).map(|v|v.analog(c.items))).unwrap_or(0)}else if crate::bee::HivePose::from_id(id).is_some(){world.bees.hives.get(&rear).map_or(0,|h|h.honey)}else if id==crate::block::SHULKER_BOX_QA {
         ctx.and_then(|c| {
             let shulker = c.shulker?;
             let from=ChunkPos::from_world(rear.x,rear.z);
@@ -158,7 +166,7 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     } else if crate::block::is_chest(id) {
         ctx.and_then(|c| Some(crate::storage::chest_analog_signal(world, rear, c.chests?, c.items)))
             .unwrap_or(0)
-    } else if source_output_to(id,rear,pos) {15} else if conductor(world,id) {solid_power(world,rear,true)}
+    } else if source_output_to(world,id,rear,pos) {15} else if conductor(world,id) {solid_power(world,rear,true)}
     else {wire_power(id).unwrap_or_else(||diode_output_to(id,rear,pos))};
     let rear_power=if rear_power<15 && conductor(world,id) {
         let behind=IVec3::new(rear.x-dx,rear.y,rear.z-dz);
@@ -178,7 +186,7 @@ fn repeater_input(world: &World, pos: IVec3, state: RepeaterState) -> bool {
     let (dx, dz) = facing_offset(state.facing);
     let source = IVec3::new(pos.x - dx, pos.y, pos.z - dz);
     let id = world.get_block(source);
-    source_output_to(id,source,pos) || wire_power(id).unwrap_or(0) > 0 || diode_output_to(id, source, pos) > 0
+    source_output_to(world,id,source,pos) || wire_power(id).unwrap_or(0) > 0 || diode_output_to(id, source, pos) > 0
         || conductor(world, id) && solid_power(world, source, true) > 0
 }
 
@@ -271,7 +279,7 @@ pub fn power_at(world: &World, pos: IVec3) -> u8 {
     for (dx, dy, dz) in NEIGHBORS {
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
         let id = world.get_block(n);
-        if source_output_to(id,n,pos) {return 15;}
+        if source_output_to(world,id,n,pos) {return 15;}
         best=best.max(diode_output_to(id,n,pos));
         if best==15 {return 15;}
         if let Some(p) = wire_power(id) {
@@ -336,7 +344,7 @@ fn wire_target_power(world: &World, pos: IVec3) -> u8 {
     for (dx, dy, dz) in NEIGHBORS {
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
         let id = world.get_block(n);
-        if source_output_to(id,n,pos) {return 15;}
+        if source_output_to(world,id,n,pos) {return 15;}
         best=best.max(diode_output_to(id,n,pos));
         if best==15 {return 15;}
         if let Some(p) = wire_power(id) {
