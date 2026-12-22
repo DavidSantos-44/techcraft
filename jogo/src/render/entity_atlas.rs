@@ -257,3 +257,32 @@ mod tests{
             SIDE*SIDE,distinct,variants.len(),info.device_type,ms(old[5]),ms(new[5]),ms(old[9]),ms(new[9]));
     }
 }
+
+#[cfg(test)]
+#[test]
+#[ignore="requires disposable nine-wolf world prepared by dot_qa_lobos_variantes"]
+fn wolf_variants_prepared_app_exact_layers_and_reload(){
+    use crate::wolf_variant::{WolfVariant,WolfSkin};use crate::dye_palette::DyeColor;
+    let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_WOLF_VARIANTS_ROOT").unwrap());
+    let entry=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.slug=="qa-nove-lobos-e-coleiras").unwrap();
+    let original=std::fs::read(&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    app.current_world=Some(entry.clone());app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    let mut layers=std::collections::HashSet::new();
+    for v in WolfVariant::ALL{
+        let m=app.mobs.iter().find(|m|m.wolf_variant()==v).unwrap();assert!(m.wolf_tamed()&&m.wolf_sitting());
+        let mut vertices=vec![];app.mob_vertices(&mut vertices,m);
+        let expected=crate::texture::entity_atlas_tile(crate::texture::TILE_WOLF_SHEET+1,v.entity_layer(WolfSkin::Tame,m.wolf_collar()));
+        assert!(!vertices.is_empty()&&vertices.iter().all(|x|x.tile==expected));assert!(layers.insert(expected));
+    }
+    assert_eq!(layers.len(),9);
+    let id=(1u64<<63)|615;let i=|a:&App|a.mobs.iter().position(|m|m.id==id).unwrap();
+    assert_eq!(app.mobs[i(&app)].wolf_variant(),WolfVariant::Striped);
+    app.use_right(true);assert_eq!(app.mobs[i(&app)].wolf_collar(),DyeColor::Blue);
+    assert_eq!(app.held_stack().unwrap().count,8);
+    assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);assert!(app.save_game());
+    app.load_save_from(&entry.save_path).unwrap();
+    assert_eq!(app.mobs[i(&app)].wolf_variant(),WolfVariant::Striped);assert_eq!(app.mobs[i(&app)].wolf_collar(),DyeColor::Blue);
+    assert_eq!(app.held_stack().unwrap().count,8);
+    println!("GENERAL_WOLF_VARIANTS_PREPARED_APP_OK layers=9 dye=1 reopened=1 source_before_save_unchanged=1");
+}
