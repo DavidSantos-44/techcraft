@@ -2210,6 +2210,8 @@ struct App {
     breaking: Breaking,
     drops: Vec<DroppedItem>,
     entity_scratch: Vec<GpuVertex>,
+    #[cfg(feature="qa-hud-scratch")]
+    hud_frame_scratch:Vec<HudVertex>,
     falling: crate::falling_blocks::FallingRuntime,
     boats: crate::boat::BoatFleet,
     carts: crate::minecart::CartFleet,
@@ -2524,6 +2526,8 @@ impl App {
             breaking: Breaking::default(),
             drops: Vec::new(),
             entity_scratch: Vec::new(),
+            #[cfg(feature="qa-hud-scratch")]
+            hud_frame_scratch:Vec::new(),
             falling: crate::falling_blocks::FallingRuntime::default(),
             boats: crate::boat::BoatFleet::default(),
             carts: crate::minecart::CartFleet::default(),
@@ -7792,6 +7796,8 @@ impl App {
     /// (troca de dimensão e carregar save).
     fn reset_streaming_around_player(&mut self) {
         self.entity_scratch = Vec::new();
+        #[cfg(feature="qa-hud-scratch")]
+        {self.hud_frame_scratch=Vec::new();}
         #[cfg(feature = "qa-cat-arena")]
         { self.cat_qa = None; }
         // O bando natural permanece arquivado na superfície ao atravessar
@@ -10373,6 +10379,9 @@ impl App {
 
     // Mesmo caminho da hotbar em RedrawRequested e na bancada.
     fn playing_hotbar_hud(&mut self,aspect:f32,fixed_time:Option<f32>,split_hotbar:&mut bool)->Vec<HudVertex>{
+        self.playing_hotbar_hud_mode(aspect,fixed_time,split_hotbar,cfg!(feature="qa-hud-scratch"))
+    }
+    fn playing_hotbar_hud_mode(&mut self,aspect:f32,fixed_time:Option<f32>,split_hotbar:&mut bool,_reuse:bool)->Vec<HudVertex>{
         let mut hotbar: [SlotView; 9] = [SlotView::default(); 9];
         for (i, slot) in hotbar.iter_mut().enumerate() {
             *slot = self.slot_view(self.survival.inventory.slots[i]);
@@ -10388,7 +10397,11 @@ impl App {
                 slot.accent = Some([c[0], c[1], c[2], 1.0]);
             }
         }
-        let mut hud = self.survival_hud_cache.build(
+        #[cfg(feature="qa-hud-scratch")]
+        let scratch=_reuse.then(||std::mem::take(&mut self.hud_frame_scratch));
+        #[cfg(not(feature="qa-hud-scratch"))]
+        let scratch=None;
+        let mut hud = self.survival_hud_cache.build_with_scratch(
             aspect,
             self.survival.inventory.selected,
             hotbar,
@@ -10408,6 +10421,7 @@ impl App {
             self.survival.armor_points(&self.items),
             crate::hud::HeartStyle::for_effects(&self.survival.effects),
             Some(split_hotbar),
+            scratch,
         );
         if let Some(stack) = self.survival.offhand() {
             crate::hud::push_offhand_slot(
@@ -10427,6 +10441,19 @@ impl App {
             }
         }
         hud
+    }
+
+    #[cfg(feature="qa-hud-scratch")]
+    fn recycle_hud_frame(&mut self,mut hud:Vec<HudVertex>,was_hotbar:bool){
+        // Apenas a HUD de gameplay; GUI/título/troca de mundo e
+        // picos do F3 fechado não deixam memória grande reservada.
+        if !was_hotbar || hud.capacity()>HUD_CAPACITY
+            || (!self.debug_open && hud.capacity()>32768) {
+            self.hud_frame_scratch=Vec::new();
+            return;
+        }
+        hud.clear();
+        self.hud_frame_scratch=hud;
     }
 
     /// Números da tela de debug F3 a partir do estado atual.
@@ -13171,6 +13198,8 @@ impl ApplicationHandler for App {
                     let t_hud = Instant::now();
                     let scene_before = t_hud.duration_since(t_scene);
                     let mut split_hotbar = false;
+                    #[cfg(feature="qa-hud-scratch")]
+                    let mut was_hotbar=false;
                     let mut hud = if self.screen != ShellScreen::Playing {
                         self.shell_hud(aspect)
                     } else if let Some(edit)=self.sign_edit.as_ref() {
@@ -13644,6 +13673,8 @@ impl ApplicationHandler for App {
                         }
                         vertices
                     } else {
+                        #[cfg(feature="qa-hud-scratch")]
+                        {was_hotbar=true;}
                         self.playing_hotbar_hud(aspect,None,&mut split_hotbar)
                     };
                     if self.debug_open && self.screen == ShellScreen::Playing {
@@ -13843,6 +13874,12 @@ impl ApplicationHandler for App {
                         gfx.window.request_redraw();
                     }
                     let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;
+                    #[cfg(feature="qa-hud-scratch")]
+                    let hud_ms={
+                        let t=Instant::now();
+                        self.recycle_hud_frame(hud,was_hotbar);
+                        hud_ms+t.elapsed().as_secs_f32()*1000.
+                    };
                     let t_recycle = Instant::now();
                     self.recycle_entity_frame(entities);
                     let entities_ms = entities_ms + t_recycle.elapsed().as_secs_f32() * 1000.0;
@@ -18714,6 +18751,8 @@ mod entity_scratch_test;
 mod entity_view_test;
 #[cfg(all(test,feature="qa-f3-region-cache"))]
 mod f3_region_test;
+#[cfg(all(test,feature="qa-hud-scratch"))]
+mod hud_scratch_test;
 #[cfg(test)]
 mod sheep_scene_tests;
 

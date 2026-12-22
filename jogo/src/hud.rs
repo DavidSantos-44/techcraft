@@ -2630,9 +2630,20 @@ impl SurvivalHudCache {
         xp_fraction: f32, xp_level: u32, time_secs: f32, hunger_effect: bool,
         absorption: f32, armor_points: u32, heart_style: HeartStyle, split_backdrop: Option<&mut bool>,
     ) -> Vec<HudVertex> {
-        build_survival_hud_inner(aspect, selected, hotbar, health, hunger,
-            break_progress, creative, xp_fraction, xp_level, time_secs,
-            hunger_effect, absorption, armor_points, heart_style, split_backdrop, Some(self))
+        self.build_with_scratch(aspect,selected,hotbar,health,hunger,break_progress,creative,
+            xp_fraction,xp_level,time_secs,hunger_effect,absorption,armor_points,heart_style,split_backdrop,None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn build_with_scratch(
+        &mut self,aspect:f32,selected:usize,hotbar:[SlotView;9],
+        health:f32,hunger:f32,break_progress:Option<f32>,creative:bool,
+        xp_fraction:f32,xp_level:u32,time_secs:f32,hunger_effect:bool,
+        absorption:f32,armor_points:u32,heart_style:HeartStyle,split_backdrop:Option<&mut bool>,
+        scratch:Option<Vec<HudVertex>>,
+    )->Vec<HudVertex>{
+        build_survival_hud_inner(aspect,selected,hotbar,health,hunger,break_progress,creative,
+            xp_fraction,xp_level,time_secs,hunger_effect,absorption,armor_points,heart_style,
+            split_backdrop,Some(self),scratch)
     }
 }
 
@@ -2671,7 +2682,7 @@ pub(crate) fn build_survival_hud_layered(
 ) -> Vec<HudVertex> {
     build_survival_hud_inner(aspect, selected, hotbar, health, hunger,
         break_progress, creative, xp_fraction, xp_level, time_secs,
-        hunger_effect, 0.0, 0, HeartStyle::Normal, split_backdrop, None)
+        hunger_effect, 0.0, 0, HeartStyle::Normal, split_backdrop, None,None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2692,9 +2703,12 @@ fn build_survival_hud_inner(
     heart_style: HeartStyle,
     split_backdrop: Option<&mut bool>,
     mut cache: Option<&mut SurvivalHudCache>,
+    scratch:Option<Vec<HudVertex>>,
 ) -> Vec<HudVertex> {
     let aspect = aspect.max(0.1);
-    let mut v = Vec::with_capacity(8192);
+    let mut v=scratch.unwrap_or_else(||Vec::with_capacity(8192));
+    v.clear();
+    if v.capacity()<8192{v.reserve(8192);}
     push_crosshair(&mut v, aspect);
 
     let (x_start, y_bottom, slot_w, slot_h, gap) = hotbar_geometry(aspect);

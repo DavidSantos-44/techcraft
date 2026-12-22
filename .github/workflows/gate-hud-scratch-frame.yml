@@ -1,0 +1,56 @@
+name: "TechCraft: reutilização da Vec real do HUD"
+on:
+  push:
+    branches: ['dot/qa-hud-scratch-frame']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: HUD real, exato e memória limitada
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-hud-scratch --lib hud_scratch_app_exact_reuses_and_releases -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if($status -ne 0 -or -not ($out -cmatch '^HUD_SCRATCH_APP_OK frames=80 reused=[1-9][0-9]* largest=[1-9][0-9]* cap=262144 close=1 menu=1 overflow=1 world_reset=1 bytes_equal=1$')){throw 'HUD não foi preservado'}
+          $out=@(cargo +stable test --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-hud-scratch --lib hud_scratch_app_cpu_ab -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if($status -ne 0 -or -not ($out -cmatch '^HUD_SCRATCH_CPU label=f3 samples=360 ') -or -not ($out -cmatch '^HUD_SCRATCH_CPU label=hotbar samples=360 ')){throw 'Medições ausentes'}
+      - name: Produto sem ensaio
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio --bin jogo-voxel-david
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: HUD, F3 e regressões
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-hud-scratch --lib -- --test-threads=1
+      - name: Compilar caminho real opt-in
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-hud-scratch --bin jogo-voxel-david
