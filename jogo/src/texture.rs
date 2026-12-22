@@ -456,7 +456,12 @@ pub const TILE_OAK_SIGN:u16=TILE_GLOW_FRAME_BACK+1;
 pub const TILE_OAK_SIGN_SHEET:u16=TILE_OAK_SIGN+1;
 pub const TILE_COLORED_WOOL_FIRST:u16=TILE_OAK_SIGN_SHEET+1;
 pub const TILE_DANDELION:u16=TILE_COLORED_WOOL_FIRST+15;
-pub const ATLAS_LAYERS: u32 = TILE_DANDELION as u32 + 1;
+// Quadros: slots reservados após todos os legados. Apenas arte própria
+// neutra quando não há recurso local; o catálogo decide a colocação.
+pub const TILE_PAINTING_FIRST:u16=TILE_DANDELION+1;
+pub const TILE_PAINTING_BACK:u16=TILE_PAINTING_FIRST+crate::painting::MAX_VARIANTS as u16;
+pub const TILE_PAINTING_ITEM:u16=TILE_PAINTING_BACK+1;
+pub const ATLAS_LAYERS: u32 = TILE_PAINTING_ITEM as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4462,6 +4467,14 @@ pub fn generate_atlas() -> Vec<u8> {
         let mut px=[out[begin+i*4],out[begin+i*4+1],out[begin+i*4+2],out[begin+i*4+3]];
         if px[0]>px[1].saturating_add(25) {px[1]=(px[0] as u16*4/5) as u8;px[2]=px[2]/3;}
         out.extend_from_slice(&px);
+    }
+    // Tela neutra e madeira próprias, não pinturas de terceiros.
+    for tile in TILE_PAINTING_FIRST..=TILE_PAINTING_ITEM{
+        for y in 0..TILE_SIZE as usize{for x in 0..TILE_SIZE as usize{
+            let edge=x<4||y<4||x>=TILE_SIZE as usize-4||y>=TILE_SIZE as usize-4;
+            let rgb=if tile==TILE_PAINTING_BACK||edge{[125,89,49,255]}else{[222,215,195,255]};
+            out.extend_from_slice(&rgb);
+        }}
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out

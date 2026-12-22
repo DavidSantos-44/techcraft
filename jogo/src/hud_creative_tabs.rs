@@ -117,7 +117,7 @@ fn belongs(tab: CreativeTab, def: &ItemDef) -> bool {
         | ITEM_SMOKER | ITEM_CAMPFIRE | ITEM_TORCH | ITEM_LANTERN | ITEM_END_ROD | ITEM_BOOKSHELF
         | ITEM_ENCHANTING_TABLE | ITEM_ANVIL | ITEM_LADDER | ITEM_BED | ITEM_BREWING_STAND
         | ITEM_COMPOSTER | ITEM_GRINDSTONE | ITEM_LECTERN | ITEM_CAULDRON | ITEM_HOPPER
-        | ITEM_BEACON | ITEM_GLOWSTONE | ITEM_CARVED_PUMPKIN | ITEM_JACK_O_LANTERN | ITEM_DRAGON_HEAD)
+        | ITEM_BEACON | ITEM_GLOWSTONE | ITEM_CARVED_PUMPKIN | ITEM_JACK_O_LANTERN | ITEM_DRAGON_HEAD | ITEM_PAINTING)
         || is_block && possible_keys.is_empty();
     let building = is_block && !colored && !function && !natural && !redstone && !food
         || wood || matches!(id, ITEM_STONE | ITEM_DEEPSLATE | ITEM_COBBLESTONE | ITEM_NETHERRACK

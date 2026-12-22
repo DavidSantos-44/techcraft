@@ -2294,6 +2294,7 @@ struct App {
     farm_timer: f32,
     attack_cooldown: f32,
     frame_attack_locked: bool,
+    painting_nonce:u64,
     frame_support_timer: f32,
     /// Animação da mão/item em primeira pessoa (balanço, golpe, pouso).
     viewmodel: ViewmodelAnim,
@@ -2588,6 +2589,7 @@ impl App {
             farm_timer: 0.0,
             attack_cooldown: 0.0,
             frame_attack_locked:false,
+            painting_nonce:0,
             frame_support_timer:0.0,
             viewmodel: ViewmodelAnim::new(),
             particles: ParticleSystem::new(
@@ -3955,6 +3957,7 @@ impl App {
         for f in self.world.explode_item_frames(center,reach,covered){
             self.frame_break_drops(f,creative_attacker);
         }
+        for p in self.world.explode_paintings(center,reach,covered){if !creative_attacker{self.drop_painting(&p);}}
     }
     fn frame_blast_chain(&mut self,destroyed:&[(IVec3,crate::block::BlockId)],radius:i32,creative_attacker:bool){
         for &(pos,id) in destroyed {
@@ -3973,8 +3976,43 @@ impl App {
         if crate::raycast::raycast_selection(&self.world,eye,dir,reach).is_some_and(|h|h.distance<d)
             || nearest_mob_hit(&self.mobs,eye,dir,reach).is_some_and(|(_,distance)|distance<d)
             || self.dragon_ray_hit().is_some_and(|distance|distance<d)
-            || self.wither_ray_hit().is_some_and(|distance|distance<d){return None;}
+            || self.wither_ray_hit().is_some_and(|distance|distance<d)
+            || self.world.paintings().iter().any(|p|p.hit(eye,dir,reach).is_some_and(|distance|distance<d)&&p.supported(&self.world)){return None;}
         Some(f)
+    }
+    fn painting_hit(&self,eye:Vec3,dir:Vec3,reach:f32)->Option<&crate::painting::Painting>{
+        let (p,d)=self.world.paintings().iter().filter_map(|p|p.hit(eye,dir,reach).map(|d|(p,d)))
+            .filter(|(p,_)|p.supported(&self.world)).min_by(|a,b|a.1.total_cmp(&b.1))?;
+        if crate::raycast::raycast_selection(&self.world,eye,dir,reach).is_some_and(|h|h.distance<d)
+            || nearest_mob_hit(&self.mobs,eye,dir,reach).is_some_and(|(_,dist)|dist<d)
+            || self.dragon_ray_hit().is_some_and(|dist|dist<d)||self.wither_ray_hit().is_some_and(|dist|dist<d)
+            || self.world.item_frames().iter().any(|f|f.is_supported(&self.world)&&f.hit(eye,dir,reach).is_some_and(|dist|dist<d)){return None;}
+        Some(p)
+    }
+    fn drop_painting(&mut self,p:&crate::painting::Painting){
+        self.drops.push(DroppedItem::new(ItemStack::new(&self.items,crate::item::ITEM_PAINTING,1),p.center()+p.normal()*0.2,Vec3::ZERO));
+    }
+    fn strike_painting_index(&mut self,index:usize,creative:bool){
+        if let Some(p)=self.world.paintings().get(index).cloned(){if self.world.remove_painting(&p).is_some()&&!creative{self.drop_painting(&p);}}
+    }
+    fn attack_painting(&mut self,eye:Vec3,dir:Vec3)->bool{
+        let reach=if self.survival.mode.is_creative(){5.}else{3.};
+        let Some(p)=self.painting_hit(eye,dir,reach).cloned()else{return false;};
+        self.breaking.reset();
+        if !(self.mouse_left&&self.frame_attack_locked)&&self.world.remove_painting(&p).is_some(){
+            if !self.survival.mode.is_creative(){self.drop_painting(&p);}
+            self.attack_cooldown=0.4;self.frame_attack_locked=self.mouse_left;
+        }
+        true
+    }
+    fn place_painting_at(&mut self,target:crate::raycast::RayHit,variants:&[crate::painting::Variant])->bool{
+        if !self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_PAINTING){return false;}
+        self.painting_nonce=self.painting_nonce.wrapping_add(1);
+        let roll=self.base_seed^self.painting_nonce.wrapping_mul(0x9E37_79B9_7F4A_7C15)^self.start.elapsed().as_nanos() as u64;
+        let Some(p)=crate::painting::choose(&self.world,self.world.paintings(),target.place_pos(),target.normal,variants,roll)else{return false;};
+        if !self.world.place_painting(p){return false;}
+        if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+        true
     }
     fn attack_ship_frame(&mut self, eye: Vec3, dir: Vec3) -> bool {
         let reach=if self.survival.mode.is_creative(){5.0}else{3.0};
@@ -4015,6 +4053,7 @@ impl App {
     }
     fn prune_item_frame_support(&mut self){
         for f in self.world.prune_item_frames(None){self.frame_break_drops(f,false);}
+        for p in self.world.prune_paintings(){self.drop_painting(&p);}
     }
 
     fn update_shulker_sentries(&mut self,targetable:bool,dt:f32) {
@@ -4122,7 +4161,7 @@ impl App {
         if self.attack_cart(eye, dir) || self.attack_boat(eye, dir) || self.attack_horse(eye, dir) || self.attack_cod(eye, dir) {
             return;
         }
-        if self.attack_shulker(eye,dir) || self.attack_ship_frame(eye,dir) { return; }
+        if self.attack_shulker(eye,dir) || self.attack_painting(eye,dir)||self.attack_ship_frame(eye,dir) { return; }
         if self.attack_phantom_qa(eye,dir) { return; }
         if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
             let block_closer = raycast(&self.world, eye, dir, 6.0)
@@ -4665,6 +4704,9 @@ impl App {
         }
         let creative=self.survival.mode.is_creative();
         let reach=if creative { 5.0 } else { 4.5 };
+        if self.painting_hit(self.player.eye(),self.player.look_dir(),reach).is_some(){
+            return self.survival.inventory.pick_block(ItemStack::new(&self.items,crate::item::ITEM_PAINTING,1),creative);
+        }
         let Some(hit)=crate::raycast::raycast_selection(
             &self.world,self.player.eye(),self.player.look_dir(),reach,
         ) else { return false; };
@@ -4683,6 +4725,7 @@ impl App {
             return;
         }
         if self.use_item_frame(eye,dir,initial_click){return;}
+        if self.painting_hit(eye,dir,if self.survival.mode.is_creative(){5.}else{3.}).is_some(){return;}
         let hit = raycast(&self.world, eye, dir, 6.0);
         // Control = agachar e modificador de mundo (forcar bloco,
         // filtro, tirar celula); sem Control o clique abre
@@ -5457,6 +5500,17 @@ impl App {
             }
             if initial_click && self.survival.equip_held_armor(&self.items) {
                 println!("Armadura vestida ({} pontos).", self.survival.armor_points(&self.items));
+                return;
+            }
+            if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_PAINTING){
+                if initial_click{
+                    let reach=if self.survival.mode.is_creative(){5.}else{4.5};
+                    if let Some(pack)=crate::texpack::global().filter(|p|!p.paintings.variants.is_empty()){
+                        if let Some(target)=crate::raycast::raycast_selection(&self.world,eye,dir,reach){
+                            self.place_painting_at(target,&pack.paintings.variants);
+                        }
+                    }else{println!("Quadros: catálogo original indisponível. Nenhum item foi consumido.");}
+                }
                 return;
             }
             if let Some(held_frame)=self.held_stack().filter(|s|matches!(s.item,crate::item::ITEM_ITEM_FRAME|crate::item::ITEM_GLOW_ITEM_FRAME)){
@@ -9025,7 +9079,7 @@ impl App {
                 self.sign_support_timer=0.;self.prune_sign_support(None);
             }
         }
-        if self.screen==ShellScreen::Playing && !self.world.item_frames().is_empty() {
+        if self.screen==ShellScreen::Playing && (!self.world.item_frames().is_empty()||!self.world.paintings().is_empty()) {
             self.frame_support_timer+=dt;
             if self.frame_support_timer>=1.0 {
                 self.frame_support_timer=0.;
@@ -9695,6 +9749,7 @@ impl App {
                         ArrowEvent::HitItemFrame{frame}=>{
                             self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());
                         }
+                        ArrowEvent::HitPainting{index}=>self.strike_painting_index(index,projectile.creative_owner||self.survival.mode.is_creative()),
                         ArrowEvent::HitBlock { recoverable } => {
                             if recoverable {
                                 self.drops.push(DroppedItem::new(
@@ -9808,11 +9863,13 @@ impl App {
                         self.mobs[i].vel=self.mobs[i].vel+(projectile.vel*0.08);
                     }
                     if target.is_none(){
-                        if let ProjectileEvent::HitItemFrame(frame)=event{
-                            self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());
+                        match event {
+                            ProjectileEvent::HitItemFrame(frame)=>{self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());},
+                            ProjectileEvent::HitPainting(index)=>self.strike_painting_index(index,projectile.creative_owner||self.survival.mode.is_creative()),
+                            _=>{}
                         }
                     }
-                    if target.is_some() || matches!(event,ProjectileEvent::HitBlock|ProjectileEvent::HitItemFrame(_)) {
+                    if target.is_some() || matches!(event,ProjectileEvent::HitBlock|ProjectileEvent::HitItemFrame(_)|ProjectileEvent::HitPainting(_)) {
                         if self.eco.is_none() {
                             self.farm_active |= crate::eggs::hatch(
                                 &mut self.mobs,&self.world,projectile.pos,projectile.egg_roll,self.farm_clock
@@ -9822,6 +9879,12 @@ impl App {
                     }
                 }
                 match (projectile.kind, event) {
+                    (ProjectileKind::SkeletonArrow|ProjectileKind::BlazeFireball,ProjectileEvent::HitPainting(index))=>self.strike_painting_index(index,false),
+                    (ProjectileKind::GhastFireball,ProjectileEvent::HitPainting(_))=>self.blast_item_frames(projectile.pos,2.,false),
+                    (ProjectileKind::WitherSkull,ProjectileEvent::HitPainting(index))=>{
+                        let radius=wither_blast_radius(self.settings.difficulty,false);
+                        if radius>0{self.wither_explosion(projectile.pos,radius,true);}else{self.strike_painting_index(index,false);}
+                    }
                     (ProjectileKind::SkeletonArrow|ProjectileKind::BlazeFireball,ProjectileEvent::HitItemFrame(frame))=>{
                         self.strike_item_frame(frame,false);
                     }
@@ -9910,8 +9973,10 @@ impl App {
                         self.try_end_gateway(at);
                     }
                     (ProjectileKind::Pearl, event) => {
-                        if let ProjectileEvent::HitItemFrame(frame)=event{
-                            self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());
+                        match event {
+                            ProjectileEvent::HitItemFrame(frame)=>{self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());},
+                            ProjectileEvent::HitPainting(index)=>self.strike_painting_index(index,projectile.creative_owner||self.survival.mode.is_creative()),
+                            _=>{}
                         }
                         if projectile.pos.y > 1.0 {
                             self.swim_audio.reset();
@@ -10953,6 +11018,41 @@ impl App {
         }
     }
 
+    fn painting_vertices(&self,out:&mut Vec<GpuVertex>){
+        if self.world.paintings().is_empty(){return;}
+        let catalog=crate::texpack::global().map(|p|&p.paintings);
+        for p in self.world.paintings(){
+            let center=p.center();let width=f32::from(p.width);let height=f32::from(p.height);
+            if (center-self.player.pos).length()>48.+width.max(height)||!p.supported(&self.world){continue;}
+            let n=p.normal();let right=p.right();let up=Vec3::new(0.,1.,0.);
+            let tile=catalog.and_then(|c|c.variants.iter().find(|v|v.id==p.variant&&v.width==p.width&&v.height==p.height).and_then(|v|c.slot(&v.id)))
+                .unwrap_or(crate::texture::TILE_PAINTING_FIRST);
+            let light=self.light_at(center);
+            let back=crate::texture::TILE_PAINTING_BACK;
+            let start=out.len();
+            push_box(out,Vec3::ZERO,Vec3::new(-width/2.,-height/2.,-1./32.),Vec3::new(width/2.,height/2.,1./32.),0.,back,back,[1.;3],light);
+            for v in &mut out[start..]{
+                let world=center+right*v.position[0]+up*v.position[1]+n*v.position[2];
+                let normal=right*v.normal[0]+up*v.normal[1]+n*v.normal[2];
+                v.position=[world.x,world.y,world.z];v.normal=[normal.x,normal.y,normal.z];
+            }
+            // Cada bloco da superfície recebe luz própria e a janela UV
+            // correspondente; a arte não se repete nem é reescalada por frame.
+            for dy in 0..p.height{for dx in 0..p.width{
+                let x0=f32::from(dx)-width/2.;let y0=f32::from(dy)-height/2.;
+                let corners=[(x0,y0),(x0+1.,y0),(x0+1.,y0+1.),(x0,y0+1.)];
+                let u0=f32::from(dx)/width;let u1=f32::from(dx+1)/width;
+                let v0=1.-f32::from(dy)/height;let v1=1.-f32::from(dy+1)/height;
+                let uv=[[u0,v0],[u1,v0],[u1,v1],[u0,v1]];
+                let light=self.light_at(center+right*(x0+0.5)+up*(y0+0.5)+n*0.06);
+                for i in [0usize,1,2,0,2,3]{
+                    let pos=center+right*corners[i].0+up*corners[i].1+n*(1./32.+0.0005);
+                    out.push(GpuVertex{position:[pos.x,pos.y,pos.z],normal:[n.x,n.y,n.z],color:[1.;4],uv:uv[i],tile:u32::from(tile),light});
+                }
+            }}
+        }
+    }
+
     fn shulker_vertices(&self, out:&mut Vec<GpuVertex>) {
         let purpur=crate::texture::TILE_PURPUR;
         for guard in &self.endgame.shulkers.guards {
@@ -11095,6 +11195,7 @@ impl App {
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
         self.ship_frame_vertices(&mut out,view);
+        self.painting_vertices(&mut out);
         self.sign_vertices(&mut out,view);
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
@@ -19380,4 +19481,59 @@ mod dyed_wool_app_test {
         assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_WOOL).count(),0);
         println!("DYE_WOOL_APP_OK placed=1 reopened=1 drop_red=1 white=0 support=1");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn painting_app_placement_rotation_wall_hit_arrow_and_save(){
+    use crate::{painting::Variant,item::ITEM_PAINTING};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(63);
+    for x in 8..=9{for y in 160..=161{app.world.set_block_quiet(IVec3::new(x,y,8),STONE);}}
+    app.world.set_block_quiet(IVec3::new(8,158,11),STONE);
+    app.player=Player::new(Vec3::new(8.5,158.88,11.5));
+    app.player.yaw=0.;app.player.pitch=0.;
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.survival.mode=GameMode::Survival;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_PAINTING,2));
+    let catalog=[Variant{id:"small".into(),width:1,height:1},Variant{id:"big".into(),width:2,height:2}];
+    let hit=crate::raycast::raycast_selection(&app.world,app.player.eye(),app.player.look_dir(),4.5).unwrap();
+    assert!(app.place_painting_at(hit,&catalog));
+    assert_eq!(app.held_stack().unwrap().count,1);
+    assert!(!app.place_painting_at(hit,&catalog));
+    let p=app.world.paintings()[0].clone();
+    assert_eq!((p.width,p.height),(2,2));
+    let mut vertices=Vec::new();app.painting_vertices(&mut vertices);
+    assert_eq!(vertices.len(),36+4*6);
+    let front=&vertices[36..];
+    assert!(front.iter().all(|v|v.tile==crate::texture::TILE_PAINTING_FIRST as u32));
+    assert!(front.iter().any(|v|v.uv==[0.,0.])&&front.iter().any(|v|v.uv==[1.,1.]));
+    let path=std::env::temp_dir().join(format!("tc-painting-app-{}",std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let save=path.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA quadros".into(),slug:"qa-quadros".into(),
+        dir:path.clone(),save_path:save.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());
+    let mut loaded=App::build(AudioEngine::silent_for_test);
+    loaded.load_save_from(&save).unwrap();
+    assert_eq!(loaded.world.paintings(),&[p.clone()]);
+    assert_eq!(loaded.survival.inventory.count_item(ITEM_PAINTING),1);
+    let eye=p.center()+p.normal()*2.;
+    let dir=p.normal()*-1.;
+    loaded.survival.mode=GameMode::Creative;
+    assert!(loaded.attack_painting(eye,dir));
+    assert!(loaded.drops.is_empty());
+    loaded.survival.mode=GameMode::Survival;
+    assert!(loaded.world.place_painting(p.clone()));
+    let mut shot=crate::endgame::Projectile::new(crate::endgame::ProjectileKind::PlayerArrow,eye,dir*75.,4.);
+    assert_eq!(crate::bow::step_player_arrow(&mut shot,&loaded.world,&[],0.05),crate::bow::ArrowEvent::HitPainting{index:0});
+    loaded.strike_painting_index(0,false);loaded.strike_painting_index(0,false);
+    assert_eq!(loaded.drops.iter().filter(|d|d.stack.item==ITEM_PAINTING).count(),1);
+    assert!(loaded.world.paintings().is_empty());
+    assert_eq!(loaded.world.get_block(IVec3::new(8,160,8)),STONE);
+    loaded.current_world=app.current_world.clone();assert!(loaded.save_game());
+    let reopened=crate::save::load_game(&save).unwrap();
+    assert!(reopened.world.paintings().is_empty());
+    assert_eq!(reopened.world.drop_records().iter().filter(|d|d.stack.item==ITEM_PAINTING).count(),1);
+    std::fs::remove_dir_all(path).unwrap();
+    println!("PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2");
 }

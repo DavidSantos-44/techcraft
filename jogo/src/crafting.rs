@@ -914,6 +914,7 @@ pub fn recipes() -> Vec<Recipe> {
     // qualquer outra cor. Não introduz receita que consuma corante
     // para manter a mesma cor.
     for source in C::ALL {
+        result.push(Recipe::shaped("quadro",&[&[s,s,s],&[s,Some(source.wool()),s],&[s,s,s]],crate::item::ITEM_PAINTING,1));
         for target in C::ALL {
             if source!=target {
                 result.push(Recipe::shapeless(target.art().wool_name,vec![source.wool(),target.dye()],target.wool(),1));

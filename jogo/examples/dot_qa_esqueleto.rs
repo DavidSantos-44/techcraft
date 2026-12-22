@@ -46,6 +46,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             ProjectileEvent::HitPlayer=>{hit=true;break;},
             ProjectileEvent::HitBlock|ProjectileEvent::Expired=>break,
             ProjectileEvent::HitItemFrame(frame)=>return Err(format!("moldura inesperada no cenário de esqueleto: {frame:?}").into()),
+            ProjectileEvent::HitPainting(i)=>return Err(format!("quadro inesperado no cenário de esqueleto: {i}").into()),
             ProjectileEvent::HitGateway(pos)=>return Err(format!("portal inesperado no cenário de esqueleto: {pos:?}").into()),
             ProjectileEvent::Flying=>{},
         }

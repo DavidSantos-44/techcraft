@@ -1,0 +1,57 @@
+name: "TechCraft: quadros vanilla com arte local"
+on:
+  push:
+    branches: ['dot/quadros-vanilla-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  paintings:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Quadros de parede, arte local, combate e gravação
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib --test pacote_texturas -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          foreach($marker in @('PAINTING_WALL_SAVE_OK orientations=4 max_fit=1 collision=0 overlap=1 unload_preserved=1 drops_once=1 crc=4','PAINTING_VARIANT_OK max_fit=1 ties=2 reduced=1 no_support=1','PAINTING_LOCAL_ART_OK variants=2 tag=1 back=1 item=1 prior_layers=1 rejected=2','PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2','PAINTING_RECIPE_OK colors=16 consumed=9 sign_support=1')){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Regressões de molduras, projéteis, registros e dados Java
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --test dot_integracao_estado_puffer_moldura --test dot_arco --test dot_escudo --test final --test dot_paleta_cores --test dados_vanilla --test modelos_bloco
+      - name: Compilar os demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets
+
+      - name: Preparar sala descartável sem arte de terceiros
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'techcraft-quadros'
+          $out=@(cargo +stable run --locked --example dot_qa_quadros -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'PAINTING_QA_PREPARE_OK walls=3 item=8 local_art=runtime reopened=1'){throw 'Preparador falhou'}
+          $file=Join-Path $root 'mundos/qa-quadros-decorativos/mundo.dvxl'
+          $hash=(Get-FileHash -LiteralPath $file).Hash
+          cargo +stable run --locked --example dot_qa_quadros -- $root
+          if($LASTEXITCODE -eq 0 -or (Get-FileHash -LiteralPath $file).Hash -cne $hash){throw 'Sobrescrita indevida'}
+          Write-Output 'PAINTING_QA_REFUSAL_OK unchanged=1'
+          exit 0
