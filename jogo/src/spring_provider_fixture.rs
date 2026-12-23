@@ -1,0 +1,220 @@
+//! Fornecedor regional experimental. O resultado anterior do piloto fica
+//! imutável: um vizinho só pode ser autorizado pela prova conjunta, inclusive
+//! reabertura, duas ordens de chegada e uma primeira região fria.
+//! Nenhum chunk é inventado para Pending/Veto; não há fallback silencioso.
+use super::*;
+use crate::dimension::Dimension;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Veto {
+    NoContainedSpring,
+    InvalidHalo,
+    Overlap,
+    Arrival { prime: ChunkPos, reopened: bool, reverse: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Request {
+    world: u128,
+    seed: u64,
+    epoch: u64,
+    pos: ChunkPos,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Status {
+    Ready,
+    Pending,
+    Veto(Veto),
+    WrongIdentity,
+}
+
+struct Response {
+    request: Request,
+    chunk: Arc<Chunk>,
+}
+
+struct Provider {
+    world: u128,
+    seed: u64,
+    epoch: u64,
+    center: ChunkPos,
+    initial: PreparedSpringWorld,
+    ready: HashMap<ChunkPos, Arc<Chunk>>,
+    attempted: Option<(ChunkPos, Result<usize, Veto>)>,
+}
+
+fn tile_positions(center: ChunkPos) -> impl Iterator<Item = ChunkPos> {
+    (-2..=2).flat_map(move |dz| (-2..=2).map(move |dx| center.offset(dx,dz)))
+}
+
+impl Provider {
+    fn from_pilot(world: u128, epoch: u64, initial: PreparedSpringWorld) -> Option<Self> {
+        if world == 0 || epoch == 0 || initial.arrival_checks != 6 { return None; }
+        let center = ChunkPos::from_world(initial.spawn.0,initial.spawn.2);
+        let ready: HashMap<_,_> = initial.chunks.iter().map(|c|(c.pos,Arc::new(c.clone()))).collect();
+        if ready.len()!=25 || !tile_positions(center).all(|p|ready.contains_key(&p)) { return None; }
+        Some(Self { world, seed: initial.seed, epoch, center, initial, ready, attempted: None })
+    }
+    fn request(&self,pos:ChunkPos)->Request { Request {world:self.world,seed:self.seed,epoch:self.epoch,pos} }
+    fn status(&self, req: Request)->Status {
+        if req!=self.request(req.pos) {return Status::WrongIdentity;}
+        if self.ready.contains_key(&req.pos) {return Status::Ready;}
+        if let Some((center, Err(reason)))=self.attempted {
+            if center.chebyshev(req.pos)<=2 {return Status::Veto(reason);}
+        }
+        Status::Pending
+    }
+    fn get(&self, req: Request)->Option<Response> {
+        if self.status(req)!=Status::Ready {return None;}
+        Some(Response{request:req,chunk:Arc::clone(self.ready.get(&req.pos)?)})
+    }
+    /// O resultado só entra se ainda corresponder à requisição vigente.
+    /// World mantém a precedência de alterações persistidas pelo jogador.
+    fn publish(&self,w:&mut World,current:Request,response:Response)->bool {
+        current==self.request(current.pos) && current==response.request
+            && w.seed==self.seed && w.dimension==Dimension::Overworld
+            && response.chunk.pos==current.pos
+            && self.ready.get(&current.pos).is_some_and(|c|Arc::ptr_eq(c,&response.chunk))
+            && w.insert_generated_chunk(response.chunk.as_ref().clone())
+    }
+    /// Limite desta bancada: uma expansão axial por perfil. Depois disso,
+    /// outras regiões continuam Pending, não reutilizam uma prova parcial.
+    /// Chamar apenas em worker; a operação é cara e gera uma janela de 169 chunks.
+    fn try_neighbor(&mut self, center:ChunkPos)->Option<Result<usize,Veto>> {
+        let x = self.center.x.abs_diff(center.x);
+        let z = self.center.z.abs_diff(center.z);
+        if !matches!((x,z),(5,0)|(0,5)) {return None;}
+        if let Some((attempted,result))=self.attempted {
+            return (attempted==center).then_some(result);
+        }
+        let result = certify_neighbor(&self.initial,self.center,center)
+            .and_then(|(count,chunks)|{
+                // Verificar todos os slots antes de trocar qualquer handle.
+                if chunks.len()!=25 || !tile_positions(center).all(|p|chunks.contains_key(&p))
+                    || chunks.keys().any(|p|self.ready.contains_key(p)) {return Err(Veto::Overlap);}
+                self.ready.extend(chunks); Ok(count)
+            });
+        self.attempted=Some((center,result));
+        Some(result)
+    }
+}
+
+fn certify_neighbor(initial:&PreparedSpringWorld,center:ChunkPos,neighbor:ChunkPos)
+    ->Result<(usize,HashMap<ChunkPos,Arc<Chunk>>),Veto>
+{
+    let midpoint=ChunkPos::new(center.x+(neighbor.x-center.x)/2,center.z+(neighbor.z-center.z)/2);
+    let cold=if center.x!=neighbor.x {midpoint.offset(0,4)} else {midpoint.offset(4,0)};
+    let seed=initial.seed;
+    let surrounding:Vec<_>=tile_positions(neighbor).map(|p|Arc::new(generate_chunk(seed,p))).collect();
+    let mut original:HashMap<_,_>=surrounding.iter().map(|c|(c.pos,Arc::clone(c))).collect();
+    let plan=region_plan(seed,neighbor,surrounding).map_err(|_|Veto::InvalidHalo)?
+        .ok_or(Veto::NoContainedSpring)?;
+    // Não aloca a janela de prova fria se não há proposta no vizinho.
+    for dz in -6..=6 {for dx in -6..=6 {
+        let pos=midpoint.offset(dx,dz);
+        original.entry(pos).or_insert_with(||Arc::new(generate_chunk(seed,pos)));
+    }}
+    // Os próprios halos de seleção pertencem a tiles distintas; somente
+    // o miolo 3x3 recebe escrita. O piloto anterior não é recalculado.
+    if plan.ready.iter().any(|(p,_)|neighbor.chebyshev(*p)>=2) {return Err(Veto::Overlap);}
+    let mut candidate=original.clone();
+    for chunk in &initial.chunks {
+        if center.chebyshev(chunk.pos)>2 {return Err(Veto::Overlap);}
+        candidate.insert(chunk.pos,Arc::new(chunk.clone()));
+    }
+    plan.apply(seed,&mut candidate).map_err(|_|Veto::InvalidHalo)?;
+    let mut footprint=HashMap::new();
+    for &(x,y,z,b,a) in initial.writes.iter().chain(&plan.proof.writes) {
+        let pos=ChunkPos::from_world(x,z);
+        if original[&pos].get(x.rem_euclid(CHUNK_SIZE),y,z.rem_euclid(CHUNK_SIZE))!=b
+            || footprint.insert(IVec3::new(x,y,z),a).is_some() {return Err(Veto::Overlap);}
+    }
+    let mut checks=0;
+    // A prova da chegada começa de ambos os lados. A terceira primeira
+    // região é fria para AMBOS os miolos, inclusive com os saves reais.
+    for prime in [center,neighbor,cold] {
+        for reopened in [false,true] {
+            if prime==cold && !reopened {continue;}
+            for reverse in [false,true] {
+                if let Err(reason)=compare_real_arrivals(seed,midpoint,6,prime,&original,&candidate,&footprint,reopened,reverse) {
+                    println!("SPRING_PROVIDER_VETO seed={seed} neighbor={neighbor:?} prime={prime:?} reopened={reopened} reverse={reverse} reason={reason:?}");
+                    return Err(Veto::Arrival{prime,reopened,reverse});
+                }
+                checks+=1;
+            }
+        }
+    }
+    assert_eq!(checks,10);
+    println!("SPRING_PROVIDER_PAIR_OK seed={seed} checks={checks} chunks=169 sources={} writes={} neighbor_writes={}",initial.sites+plan.proof.sites.len(),footprint.len(),plan.proof.writes.len());
+    Ok((checks,tile_positions(neighbor).map(|p|(p,Arc::clone(&candidate[&p]))).collect()))
+}
+
+#[test]
+#[ignore="preparação regional real (não altera streaming comum)"]
+fn provider_regional_reabre_sem_dry_fallback_e_sem_republicar_edicao() {
+    let initial=prepare_new_world(0).expect("piloto seed 0 admitido");
+    let mut provider=Provider::from_pilot(42,1,initial).unwrap();
+    let center=provider.center;
+    let east=center.offset(5,0);
+    let west=center.offset(-5,0);
+    let stable=provider.ready.clone();
+    assert_eq!(provider.ready.len(),25);
+    assert_eq!(provider.status(provider.request(east)),Status::Pending);
+    assert!(provider.get(provider.request(east)).is_none());
+    assert!(provider.try_neighbor(center.offset(1,0)).is_none());
+    // Identidade e posição têm de ser exatamente as da requisição.
+    let req=provider.request(center);
+    for wrong in [Request{world:43,..req},Request{seed:1,..req},Request{epoch:2,..req}] {
+        assert_eq!(provider.status(wrong),Status::WrongIdentity);
+        assert!(provider.get(wrong).is_none());
+    }
+    let result=provider.try_neighbor(east).unwrap();
+    assert_eq!(provider.try_neighbor(east),Some(result));
+    assert!(provider.try_neighbor(west).is_none());
+    assert_eq!(provider.status(provider.request(west)),Status::Pending);
+    assert!(stable.iter().all(|(p,c)|Arc::ptr_eq(c,&provider.ready[p])));
+    let (ready,veto,checks)=match result {
+        Ok(n)=>{
+            assert_eq!(n,10);
+            assert_eq!(provider.ready.len(),50);
+            assert!(tile_positions(east).all(|p|provider.status(provider.request(p))==Status::Ready));
+            (25,0,n)
+        },
+        Err(reason)=>{
+            println!("SPRING_PROVIDER_REFUSED reason={reason:?}");
+            assert_eq!(provider.ready.len(),25);
+            for p in tile_positions(east) {
+                assert_eq!(provider.status(provider.request(p)),Status::Veto(reason));
+                assert!(provider.get(provider.request(p)).is_none());
+            }
+            (0,25,0)
+        }
+    };
+    let mut w=World::new(provider.seed);
+    let source=provider.initial.writes.iter().find_map(|&(x,y,z,b,a)|
+        (matches!(b,STONE|DEEPSLATE)&&a==WATER).then_some(IVec3::new(x,y,z))).unwrap();
+    let src=ChunkPos::from_world(source.x,source.z);
+    let src_req=provider.request(src);
+    assert!(!provider.publish(&mut w,Request{epoch:2,..src_req},provider.get(src_req).unwrap()));
+    assert!(!provider.publish(&mut w,provider.request(west),provider.get(src_req).unwrap()));
+    assert_eq!(w.chunk_count(),0);
+    // Exercita a inserção utilizada no streaming real e a máscara de
+    // reabertura DVXL, nunca a força a sobrescrever chunk já editado.
+    assert!(provider.publish(&mut w,src_req,provider.get(src_req).unwrap()));
+    assert_eq!(w.get_block(source),WATER);
+    w.set_block(source,AIR);
+    let saved=world_to_bytes(&w);
+    let mut w=world_from_bytes(&saved).unwrap();
+    let bytes=w.chunk(src).unwrap().blocks().to_vec();
+    assert!(!provider.publish(&mut w,src_req,provider.get(src_req).unwrap()));
+    assert_eq!(w.chunk(src).unwrap().blocks(),bytes);
+    assert_eq!(w.get_block(source),AIR);
+    let mut ordered:Vec<_>=provider.ready.keys().copied().filter(|p|*p!=src).collect();
+    ordered.sort_unstable_by_key(|p|(p.z,p.x));
+    ordered.reverse();
+    for p in ordered {let req=provider.request(p);assert!(provider.publish(&mut w,req,provider.get(req).unwrap()));}
+    assert_eq!(w.get_block(source),AIR);
+    assert_eq!(w.chunk_count(),25+ready);
+    println!("SPRING_PROVIDER_STATE_OK initial=25 adjacent_ready={ready} adjacent_veto={veto} checks={checks} pending=25 identity_refused=3 stale_refused=2 edited_wins=1 reopen=1 initial_unchanged=25");
+}

@@ -1,0 +1,46 @@
+name: "TechCraft: provider regional experimental de nascentes"
+on:
+  push:
+    branches: ['dot/qa-nascentes-provider-region']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  provider:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provider regional, identidade, precedência e prova de chegada
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_regional_reabre_sem_dry_fallback_e_sem_republicar_edicao -- --ignored --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          $state = @($out -cmatch 'SPRING_PROVIDER_STATE_OK initial=25 adjacent_ready=(25|0) adjacent_veto=(25|0) checks=(10|0) pending=25 identity_refused=3 stale_refused=2 edited_wins=1 reopen=1 initial_unchanged=25')
+          if ($status -ne 0 -or $state.Count -ne 1) {throw 'Estado do provider não confirmado'}
+          if (($state[0] -cmatch 'adjacent_ready=25 adjacent_veto=0 checks=10') -and
+              -not ($out -cmatch 'SPRING_PROVIDER_PAIR_OK seed=0 checks=10 chunks=169 sources=[1-9][0-9]* writes=[1-9][0-9]* neighbor_writes=[1-9][0-9]*')) {throw 'Admissão sem prova conjunta'}
+          if (($state[0] -cmatch 'adjacent_ready=0 adjacent_veto=25 checks=0') -and
+              -not ($out -cmatch 'SPRING_PROVIDER_REFUSED reason=')) {throw 'Veto sem diagnóstico'}
+          if (-not ($state[0] -cmatch 'adjacent_ready=25 adjacent_veto=0 checks=10|adjacent_ready=0 adjacent_veto=25 checks=0')) {throw 'Estado parcial inesperado'}
+      - name: Envelope persistente e regressão água original
+        run: cargo +stable test --locked --release --features experimental-natural-springs --lib envelope_perfil_negativos_e_interrupcao_antes_da_publicacao
+      - name: Provar piloto inicial ainda pelo App
+        run: cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib piloto_no_menu_normal_reabre_com_chunks_frios_e_preserva_controle -- --nocapture --test-threads=1
+      - name: Compilar jogo padrão sem provider
+        run: cargo +stable check --locked --lib

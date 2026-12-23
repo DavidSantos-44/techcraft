@@ -511,3 +511,9 @@ mod pilot_matrix {
         println!("SPRING_MATRIX_OK seeds={} admitted={admitted} rejected={rejected}",seeds.len());
     }
 }
+
+// A expansão regional permanece uma bancada privada. Nem o streamer nem o
+// menu comum conhecem este fornecedor; ele não troca o gerador do perfil.
+#[cfg(test)]
+#[path = "spring_provider_fixture.rs"]
+mod spring_provider_fixture;
