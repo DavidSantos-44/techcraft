@@ -543,7 +543,7 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         let appended_model = (tex::TILE_DARK_OAK_LOG_TOP..=tex::TILE_SMOKER_TOP).contains(&spec.tile);
         let appended_palette=(tex::TILE_COLORED_WOOL_FIRST..=tex::TILE_DANDELION).contains(&spec.tile);
         let appended_observer=(tex::TILE_OBSERVER_FRONT..=tex::TILE_OBSERVER_TOP).contains(&spec.tile);
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer,
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer || spec.tile == tex::TILE_BELL_TOP,
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());
@@ -554,6 +554,9 @@ fn tabelas_de_mapeamento_sao_consistentes() {
     assert_eq!(colors,16,"cada lâmina nova deve ter uma origem local exclusiva");
     assert_eq!((tex::TILE_OBSERVER_FRONT..=tex::TILE_OBSERVER_TOP).filter(|t|tiles.contains(t)).count(),5);
 
+
+    assert!(tiles.contains(&tex::TILE_BELL_TOP), "topo do sino exige fonte local");
+    assert!(!tiles.contains(&tex::TILE_BELL_BODY_SHEET), "corpo do sino pertence à folha de entidade");
 
     // Todo nome de ícone existe de verdade no registro de itens
     // (pega erro de digitação no nome PT).
