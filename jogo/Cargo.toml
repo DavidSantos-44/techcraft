@@ -15,6 +15,7 @@ name = "jogo-voxel-david"
 path = "src/main.rs"
 
 [features]
+qa-composter-state = []
 # Bancada de jukebox. Ativação somente no executável de prova.
 experimental-jukebox = []
 # Causa de loot por tipo/tag local, antes da ligação ao solver de projéteis.

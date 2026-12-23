@@ -1,0 +1,33 @@
+name: "TechCraft QA: composter Java 1.21.1 initial state solver"
+on:
+  push:
+    branches: ['dot/qa-composter-core']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Exact supported rates and maturation
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-composter-state composter_java_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'COMPOSTER_CORE_RATES_OK items=32 groups=12/3/12/3/2 first_no_rng=32 boundaries=62 refused=8') -or -not ($out -cmatch 'COMPOSTER_CORE_TICKS_OK levels=9 reserved=8 wait=20 no_early=19 single_ready=1 checked=220 ordinary_registry_unchanged=1')){throw 'composter core'}
+      - name: Feature off common core
+        run: |
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'common core'}
