@@ -2989,6 +2989,7 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         (S::SheepFur, "entity/sheep/sheep_fur", &[]),
         (S::Rabbit, "entity/rabbit/brown", &[]),
         (S::Zombie, "entity/zombie/zombie", &[]),
+        (S::Husk,"entity/zombie/husk",&[]),
         (S::PigZombie, "entity/piglin/zombified_piglin", &[]),
         (S::VillagerNone, "entity/villager/villager", &["entity/villager/type/plains"]),
         (S::VillagerFarmer, "entity/villager/villager", &["entity/villager/type/plains", "entity/villager/profession/farmer"]),
@@ -3816,4 +3817,20 @@ fn slime_local_ball_and_sheets_preserve_prior_atlas(){
     assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_SLIME_BALL).unwrap().1.pixel(0,0),rgba);
     assert_eq!(crate::vanilla_data::vanilla_keys_for("bola de slime"),Some(&["item.minecraft.slime_ball"][..]));
     println!("SLIME_ART_OK layers=3 prefix_exact=1 hotbar=1 inventory=1 creative=1 drop=1 local_sheets=2");
+}
+
+#[cfg(test)]
+#[test]
+fn husk_local_sheet_preserves_prior_atlas(){
+    let root=std::env::temp_dir().join(format!("tc-husk-art-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let pixel=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let path=root.join("assets/minecraft/textures/entity/zombie/husk.png");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,pixel).unwrap();
+    let pack=load_from_path(&root).unwrap();let before=tex::generate_atlas();let mut after=before.clone();apply_pack_to_atlas(&pack,&mut after);
+    let at=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize*tex::TILE_HUSK_SHEET as usize;
+    assert_eq!(before[..at],after[..at]);assert_eq!(&after[at..at+4],&[80,120,40,255]);
+    assert_eq!(crate::mob_model::EntitySheet::Husk.layer(),tex::TILE_HUSK_SHEET);
+    println!("HUSK_ART_OK local_sheet=1 prefix_exact=1");
 }

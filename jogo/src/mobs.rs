@@ -64,6 +64,7 @@ pub enum MobKind {
     Witch,
     Slime,
     MagmaCube,
+    Husk,
 }
 
 impl MobKind {
@@ -203,6 +204,7 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             drop: (ITEM_WOOL, 1, 1),
             extra_drop: Some((ITEM_RAW_MUTTON, 1, 2)),
         },
+        MobKind::Husk => MobDef {kind,name:"zumbi do deserto",burns_in_day:false,..mob_def(MobKind::Zombie)},
         MobKind::Zombie => MobDef {
             kind,
             name: "zumbi",
@@ -519,6 +521,7 @@ pub struct Mob {
     wool_color: crate::dye_palette::DyeColor,
     rng: u64,
     pub(crate) slime:crate::slime::State,
+    pub(crate) husk:crate::husk::Conversion,
     pub(crate) witch: crate::witch::Runtime,
     witch_seen:u8,witch_route:Option<crate::village_nav::RoutePrefix>,witch_retry:f32,
 }
@@ -560,7 +563,7 @@ impl Mob {
             wolf_tamed:false,wolf_sitting:false,
             wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
-            slime:crate::slime::State::default(),
+            slime:crate::slime::State::default(),husk:crate::husk::Conversion::default(),
             witch: crate::witch::Runtime::default(),
             witch_seen:0,witch_route:None,witch_retry:0.,
         }
@@ -759,6 +762,17 @@ impl Mob {
     pub(crate) fn from_slime_record(r:crate::slime::Record)->Self{
         let a=r.floats;let mut m=Self::new_slime(r.kind,Vec3::new(a[0],a[1],a[2]),r.rng,r.state.size).unwrap();
         m.id=r.id;m.rng=r.rng;m.slime=r.state;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
+        m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
+        m.wander_dir=Vec3::new(a[14],0.,a[15]);m
+    }
+    pub(crate) fn husk_record(&self)->Option<crate::husk::Record>{
+        ((self.kind==MobKind::Husk||self.husk.converted)&&self.health>0.).then_some(crate::husk::Record{id:self.id,rng:self.rng,kind:self.kind,state:self.husk,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]})
+    }
+    pub(crate) fn from_husk_record(r:crate::husk::Record)->Self{
+        let a=r.floats;let mut m=Self::new(r.kind,Vec3::new(a[0],a[1],a[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.husk=r.state;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
         m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
         m.wander_dir=Vec3::new(a[14],0.,a[15]);m
     }
@@ -1029,7 +1043,7 @@ impl Mob {
         // Pool vanilla de zumbi: 2,5% sem Saque, uma das três
         // entradas equiprováveis. Só neste fallback, nunca soma
         // com a tabela importada da instalação do jogador.
-        if self.kind == MobKind::Zombie && killed_by_player && self.next_rand() % 1000 < 25 {
+        if matches!(self.kind,MobKind::Zombie|MobKind::Husk) && killed_by_player && self.next_rand() % 1000 < 25 {
             let item = [crate::item::ITEM_IRON_INGOT, crate::item::ITEM_CARROT, crate::item::ITEM_POTATO]
                 [(self.next_rand() % 3) as usize];
             stacks.push(ItemStack::new(registry, item, 1));
@@ -1084,6 +1098,7 @@ pub struct PlayerStrike {
     pub damage: f32,
     pub knockback: Vec3,
     pub wither_secs: f32,
+    pub husk_unarmed:bool,
 }
 
 /// O que aconteceu num passo de IA que a casca precisa aplicar.
@@ -1119,6 +1134,7 @@ pub struct MobOutcome {
     pub creeper_explosions: Vec<Vec3>,
     pub squid_ink:Vec<(Vec3,bool)>,
     pub witch_sounds:Vec<(Vec3,crate::witch::ActionSound)>,
+    pub husk_converted:Vec<Vec3>,
 }
 
 impl MobOutcome {
@@ -1492,9 +1508,27 @@ pub fn update_mobs_weather_with_witch_target(
         .filter_map(|m| m.villager.and_then(|v| v.poi).map(|poi| (poi.kind, poi.pos, m.id)))
         .collect();
 
+    let mut husk_ids=if mobs.iter().any(|m|m.kind==MobKind::Husk){
+        Some(mobs.iter().map(|m|m.id).collect::<std::collections::HashSet<_>>())
+    }else{None};
     mobs.retain_mut(|mob| {
         if mob.kind.is_squid()&&(!world.is_resident(mob.pos.block_pos())||(mob.pos-player_pos).length()>80.){
             return true;
+        }
+        // New entity on conversion, not mutation of the existing health/effects.
+        // Java's converted Zombie has its own ID and defaults, and copies pose.
+        if mob.kind==MobKind::Husk&&mob.health>0.&&world.is_resident(mob.pos.block_pos())&&(mob.pos-player_pos).length()<=80. {
+            let wet=crate::fluid::water_contains_point(world,mob.pos+Vec3::new(0.,1.74,0.));
+            if mob.husk.advance(dt,wet){
+                let ids=husk_ids.as_mut().unwrap();
+                let seed=loop{let seed=mob.next_rand();if ids.insert((seed&!(1<<63))|1){break seed;}};
+                let mut zombie=Mob::new(MobKind::Zombie,mob.pos,seed);
+                zombie.yaw=mob.yaw;
+                zombie.husk.converted=true;
+                outcome.husk_converted.push(mob.pos);
+                *mob=zombie;
+                return true;
+            }
         }
         let def = mob.def();
         mob.age += dt;
@@ -1915,7 +1949,7 @@ pub fn update_mobs_weather_with_witch_target(
         } else {
             // Mob comum: hostil/neutro bravo persegue; resto passeia.
             // Zumbi prefere aldeão mais perto que o jogador (clássico).
-            let villager_target = if mob.kind == MobKind::Zombie {
+            let villager_target = if matches!(mob.kind,MobKind::Zombie|MobKind::Husk) {
                 villagers
                     .iter()
                     .map(|(id, pos)| (*id, *pos, (*pos - mob.pos).length()))
@@ -2205,6 +2239,7 @@ pub fn update_mobs_weather_with_witch_target(
                 source: mob.pos,
                 damage,
                 knockback: dir * 7.0 + Vec3::new(0.0, 3.0, 0.0),
+                husk_unarmed:mob.kind==MobKind::Husk,
                 wither_secs: if mob.kind == MobKind::WitherSkeleton {
                     crate::wither::WITHER_EFFECT_SECS
                 } else { 0.0 },
@@ -2552,7 +2587,7 @@ impl Spawner {
                         continue;
                     }
                 }
-                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf | MobKind::Witch | MobKind::Slime | MobKind::MagmaCube => {
+                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf | MobKind::Witch | MobKind::Slime | MobKind::MagmaCube | MobKind::Husk => {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }

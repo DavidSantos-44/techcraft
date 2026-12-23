@@ -98,6 +98,7 @@ pub struct World {
     wolf_archive:Vec<crate::wolf::WolfRecord>,
     witch_archive:Vec<crate::witch::Record>,
     slime_archive:Vec<crate::slime::Record>,
+    husk_archive:Vec<crate::husk::Record>,
     // Instantâneo do chão por dimensão, separado da lista viva da casca.
     drop_archive: Vec<crate::drops::DroppedItem>,
     orb_archive: Vec<crate::drops::XpOrb>,
@@ -154,7 +155,7 @@ impl World {
             pig_saddle_ids:Vec::new(),
             wolf_archive:Vec::new(),
             witch_archive:Vec::new(),
-            slime_archive:Vec::new(),
+            slime_archive:Vec::new(),husk_archive:Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
             boat_archive: Vec::new(),
@@ -704,6 +705,16 @@ impl World {
         if !crate::slime::valid(rs){return false;}self.slime_archive=rs.to_vec();true
     }
     pub(crate) fn take_slime_records(&mut self)->Vec<crate::slime::Record>{std::mem::take(&mut self.slime_archive)}
+    pub fn set_qa_husks(&mut self,mobs:&[crate::mobs::Mob])->bool{
+        if mobs.iter().any(|m|m.kind!=crate::mobs::MobKind::Husk||m.health<=0.){return false;}
+        self.set_husk_records(&crate::husk::snapshot(mobs))
+    }
+    pub fn qa_husk_count(&self)->usize{self.husk_archive.len()}
+    pub(crate) fn husk_records(&self)->&[crate::husk::Record]{&self.husk_archive}
+    pub(crate) fn set_husk_records(&mut self,rs:&[crate::husk::Record])->bool{
+        if !crate::husk::valid(rs){return false;}self.husk_archive=rs.to_vec();true
+    }
+    pub(crate) fn take_husk_records(&mut self)->Vec<crate::husk::Record>{std::mem::take(&mut self.husk_archive)}
     pub(crate) fn witch_records(&self)->&[crate::witch::Record]{&self.witch_archive}
     pub(crate) fn set_witch_records(&mut self,rs:&[crate::witch::Record])->bool{
         if !crate::witch::valid(rs){return false;}self.witch_archive=rs.to_vec();true

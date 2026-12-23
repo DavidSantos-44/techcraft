@@ -3171,12 +3171,25 @@ impl App {
             self.audio.play_at(sound,listener,right,pos);
         }
     }
+    fn apply_husk_hunger(&mut self,outcome:&crate::mobs::MobOutcome,applied:f32){
+        if applied>0. && !self.survival.is_dead(){
+            let hunger=outcome.player_strikes.iter().filter(|hit|hit.husk_unarmed&&hit.damage>0.).map(|hit|{
+                let effective=self.phantom_timing.as_ref().map(|timing|{
+                    let at=hit.source.block_pos();
+                    crate::phantom_attempt::java_regional_difficulty_at(self.settings.difficulty,timing.clock.day_ticks(),
+                        timing.occupied.at(crate::chunk::ChunkPos::from_world(at.x,at.z),self.world.is_resident(at)))
+                });
+                crate::husk::hunger_ticks(true,true,effective)
+            }).max().unwrap_or(0);
+            if hunger>0{self.survival.effects.apply_java_duration(EffectKind::Hunger,0,hunger as f32/20.);}
+        }
+    }
     fn play_mob_hit_voice(&mut self,kind:MobKind,pos:Vec3,died:bool){
         let (listener,right)=(self.player.eye(),self.right_vec());
         if kind==MobKind::Witch{
             if !died{self.audio.play_at(Sound::WitchHurt,listener,right,pos);}
             // All lethal paths use mob_loot_with_context, exactly one death sound.
-        }else{self.audio.play_at(Self::mob_voice(kind),listener,right,pos);}
+        }else if kind==MobKind::Husk{if !died{self.audio.play_at(Sound::HuskHurt,listener,right,pos);}}else{self.audio.play_at(Self::mob_voice(kind),listener,right,pos);}
     }
     fn mob_voice(kind: MobKind) -> Sound {
         if kind.is_slime(){return Sound::Silence;}
@@ -3188,7 +3201,7 @@ impl App {
             MobKind::Sheep => MobVoice::Sheep,
             MobKind::Rabbit => MobVoice::Rabbit,
             MobKind::Wolf=>MobVoice::Wolf,
-            MobKind::Witch=>MobVoice::Witch,
+            MobKind::Witch=>MobVoice::Witch,MobKind::Husk=>MobVoice::Husk,
             MobKind::Slime|MobKind::MagmaCube=>unreachable!(),
             MobKind::Zombie => MobVoice::Zombie,
             MobKind::Spider => MobVoice::Spider,
@@ -3372,6 +3385,7 @@ impl App {
             let (listener,right)=(self.player.eye(),self.right_vec());
             self.audio.play_at(Sound::WitchDeath,listener,right,pos);
         }
+        if kind==MobKind::Husk{let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::HuskDeath,listener,right,pos);}
         if advancement_player&&killed_by_player&&mob.as_ref().is_some_and(|m|m.health<=0.&&m.kind==kind){
             self.observe_qa_player_kill(crate::advancement::mob_entity_key(kind));
         }
@@ -9230,6 +9244,11 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar slimes. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        if !self.world.set_husk_records(&crate::husk::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_husk_records(&crate::husk::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar zumbis do deserto. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         if !self.world.set_witch_records(&crate::witch::snapshot(&self.mobs))
             || self.inactive.iter_mut().any(|d|!d.world.set_witch_records(&crate::witch::snapshot(&d.mobs))){
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar bruxas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
@@ -9617,6 +9636,7 @@ impl App {
                         let ok=crate::wolf::restore(&mut state.mobs,&state.world.take_wolf_records());debug_assert!(ok);
                         let ok=crate::witch::restore(&mut state.mobs,&state.world.take_witch_records());debug_assert!(ok);
                         let ok=crate::slime::restore(&mut state.mobs,&state.world.take_slime_records());debug_assert!(ok);
+                        let ok=crate::husk::restore(&mut state.mobs,&state.world.take_husk_records());debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -9694,6 +9714,7 @@ impl App {
                 let ok=crate::wolf::restore(&mut self.mobs,&self.world.take_wolf_records());debug_assert!(ok);
                 let ok=crate::witch::restore(&mut self.mobs,&self.world.take_witch_records());debug_assert!(ok);
                 let ok=crate::slime::restore(&mut self.mobs,&self.world.take_slime_records());debug_assert!(ok);
+                let ok=crate::husk::restore(&mut self.mobs,&self.world.take_husk_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -10670,6 +10691,7 @@ impl App {
             },
         );
         self.play_witch_actions(&outcome.witch_sounds);
+        for &pos in &outcome.husk_converted{let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::HuskConvert,listener,right,pos);}
         for &center in &outcome.creeper_ignited {
             let (listener, right) = (self.player.eye(), self.right_vec());
             self.audio.play_at(Sound::CreeperFuse, listener, right, center);
@@ -10691,6 +10713,7 @@ impl App {
                 .survival
                 .damage_reduced(self.hostile_damage(outcome.player_damage), &self.items);
             self.player.knockback = self.player.knockback + outcome.player_knockback;
+            self.apply_husk_hunger(&outcome,applied);
             println!(
                 "Zumbi bateu: -{applied:.0} de vida ({:.0}/20)",
                 self.survival.health
@@ -12918,7 +12941,7 @@ impl App {
         // de ataque acabou de disparar.
         let speed = (mob.vel.x * mob.vel.x + mob.vel.z * mob.vel.z).sqrt();
         let arm_raise = match mob.kind {
-            MobKind::Zombie | MobKind::PigZombie => 1.0,
+            MobKind::Zombie | MobKind::PigZombie | MobKind::Husk => 1.0,
             MobKind::WitherSkeleton => 0.4,
             _ => 0.0,
         };
@@ -22776,3 +22799,4 @@ fn barrel_open_visual_qa_remesh_only_on_viewer_transitions(){
 }
 #[cfg(test)] mod witch_app_test;
 #[cfg(test)] mod slime_app_test;
+#[cfg(test)] mod husk_app_test;

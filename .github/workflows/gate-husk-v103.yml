@@ -1,0 +1,45 @@
+name: "TechCraft: husk QA V103"
+on:
+  push:
+    branches: ['dot/qa-husk-v103']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  husk:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conversão, fome, loot local, V103 e regressões
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib --test sons_externos --test audio --test modelos_mobs -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0) { throw "Falha testes" }
+          foreach ($marker in @('HUSK_CONVERSION_RULES_OK dry_reset=-1 submerged=600 countdown=301 continues_dry=1','HUSK_HUNGER_RULES_OK easy=0 normal=140 hard=280 shield=0 armed=0 unknown=0','HUSK_APP_OK water=1 dry_conversion=1 new_id=1 health=20 sound_event=1 save=103 reopens=2','HUSK_CONTACT_OK unarmed=1 shield=0 normal_hunger_ticks=140','HUSK_HUNGER_APP_OK absent=0 blocked=0 verified_ticks=140','HUSK_V103_OK prior=100 exact=1 restored=1 corruption_refused=1 removal=1','HUSK_ART_OK local_sheet=1 prefix_exact=1','HUSK_LOCAL_LOOT_OK seeds=1024 player_gate=1 rare_pool=1','HUSK_LOCAL_AUDIO_OK events=4 synthetic_fallback=0 distinct=4','SLIME_RULES_OK sizes=3 split=2..4 slimeball=0..2 magma_cream=1/4 jumps=10..29 magma_delay_x4=1','SLIME_LOCAL_LOOT_OK tables=2 sizes=4 seeds=256 frog_branch=0','SLIME_JUMP_CONTACT_OK tiny_damage=0 magma_damage=1 higher_jump=1','SLIME_APP_OK melee=1 size_split=1 child_positions=1 save=100 reopens=1','SLIME_V100_OK prior=95 unchanged=1 records=2 reopens=1 corrupt_refused=1 removal=1','SLIME_ART_OK layers=3 prefix_exact=1 hotbar=1 inventory=1 creative=1 drop=1 local_sheets=2','SLIME_MODEL_OK slime_boxes=5 magma_boxes=9 local_uv=1 squish=1','WITCH_V95_OK inner_equal=1 restored=1 duplicate_refused=1 corrupt_refused=1')) {
+            if ($out -cnotcontains $marker) { throw "Faltou $marker" }
+          }
+      - name: Preparar arena isolada
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP ('husk-qa-' + $env:GITHUB_RUN_ID)
+          $out = @(cargo +stable run --locked --example dot_qa_husks -- $folder)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'HUSK_PREPARE_OK mobs=2 basin=1 save=103 reopens=1') { throw "Falha arena" }

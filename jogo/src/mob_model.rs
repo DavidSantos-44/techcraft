@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,WitchBody,WitchHat,Slime,MagmaCube,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,WitchBody,WitchHat,Slime,MagmaCube,Husk,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 47;
+pub const ENTITY_SHEET_COUNT: u32 = 48;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::WitchBody,EntitySheet::WitchHat,EntitySheet::Slime,EntitySheet::MagmaCube,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::WitchBody,EntitySheet::WitchHat,EntitySheet::Slime,EntitySheet::MagmaCube,EntitySheet::Husk,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -131,6 +131,7 @@ impl EntitySheet {
     pub fn layer(self) -> u16 {
         if self==Self::Slime {tex::TILE_SLIME_SHEET}
         else if self==Self::MagmaCube{tex::TILE_MAGMA_CUBE_SHEET}
+        else if self==Self::Husk{tex::TILE_HUSK_SHEET}
         else if self==Self::WitchBody {tex::TILE_WITCH_BODY}
         else if self==Self::WitchHat {tex::TILE_WITCH_HAT}
         else if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
@@ -1197,9 +1198,9 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             }
             parts
         }
-        Zombie => {
+        Zombie|Husk => {
             let mut parts = humanoid(
-                EntitySheet::Zombie,
+                if kind==Husk{EntitySheet::Husk}else{EntitySheet::Zombie},
                 C_ZOMBIE,
                 C_SHIRT,
                 C_PANTS,
@@ -1208,7 +1209,7 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             );
             // 32px = 2,00 blocos passava da hitbox (1,95) e lia
             // grande demais ao lado do jogador; 0,96 -> 1,92.
-            scale_parts(&mut parts, 0.96);
+            scale_parts(&mut parts, if kind==Husk{0.96*1.0625}else{0.96});
             parts
         }
         PigZombie => {
@@ -1684,7 +1685,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 24] = [
+pub const ALL_MOBS: [MobKind; 25] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1700,7 +1701,7 @@ pub const ALL_MOBS: [MobKind; 24] = [
     MobKind::Cow,
     MobKind::Chicken,
     MobKind::Skeleton,
-    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,
+    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,
 ];
 
 
@@ -2075,7 +2076,7 @@ pub fn wolf_parts(sheet:EntitySheet,sitting:bool,swing:f32)->Vec<MobPart>{
 }
 
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
-    if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat|EntitySheet::Slime|EntitySheet::MagmaCube){return vec![0;64*64*4];}
+    if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat|EntitySheet::Slime|EntitySheet::MagmaCube|EntitySheet::Husk){return vec![0;64*64*4];}
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
     let parts: Vec<MobPart> = match sheet {

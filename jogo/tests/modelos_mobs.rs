@@ -68,8 +68,13 @@ fn todos_os_mobs_tem_modelo_sao_e_tiles_validos() {
         assert!(parts.len() <= 40, "{kind:?} com partes demais: {}", parts.len());
         for part in &parts {
             assert!(part.width() > 0.0 && part.height() > 0.0 && part.depth() > 0.0);
-            assert!((part.tile as u32) < TILE_BASE_COUNT);
-            assert!((part.front_tile as u32) < TILE_BASE_COUNT);
+            if matches!(part.tex,PartTex::Sheet{..}|PartTex::Flat{..}){
+                assert!((part.tile as u32)<tex::ATLAS_LAYERS,"{kind:?} local sheet tile");
+                assert!((part.front_tile as u32)<tex::ATLAS_LAYERS,"{kind:?} local sheet front");
+            }else{
+                assert!((part.tile as u32)<TILE_BASE_COUNT,"{kind:?} fallback tile");
+                assert!((part.front_tile as u32)<TILE_BASE_COUNT,"{kind:?} fallback front");
+            }
             for face in part_faces(part) {
                 for c in face.corners {
                     assert!(c.x.is_finite() && c.y.is_finite() && c.z.is_finite());
@@ -80,12 +85,19 @@ fn todos_os_mobs_tem_modelo_sao_e_tiles_validos() {
         let def = mob_def(kind);
         // Altura visual acompanha a hitbox (orelhas/chapéu/bob podem
         // passar um pouco; nada pode ser o dobro dela).
-        assert!(
+        // O chapéu angular ORIGINAL da bruxa cruza a hitbox (modelo
+        // auditado V95, quatro caixas). Verifica o corpo separadamente.
+        if kind==MobKind::Witch {
+            let body:Vec<_>=parts.iter().copied().filter(|part|!matches!(part.tex,PartTex::Sheet{sheet:EntitySheet::WitchHat,..})).collect();
+            assert_eq!(parts.len()-body.len(),4);
+            assert!(model_bounds(&body).1.y<=def.height+0.45);
+            assert!((2.70..=2.75).contains(&max.y));
+        }else{assert!(
             max.y <= def.height + 0.45,
             "{kind:?} alto demais: {:.2} vs hitbox {:.2}",
             max.y,
             def.height
-        );
+        );}
         assert!(min.y >= -0.45, "{kind:?} afunda demais: {:.2}", min.y);
     }
 }
@@ -381,6 +393,7 @@ fn folha_procedural_pinta_os_retangulos_das_partes() {
         let img = procedural_sheet(sheet);
         assert_eq!(img.len(), 64 * 64 * 4);
         let opaque = img.chunks_exact(4).filter(|px| px[3] > 0).count();
+        if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat|EntitySheet::Slime|EntitySheet::MagmaCube|EntitySheet::Husk){assert_eq!(opaque,0,"local-only sheet");continue;}
         assert!(opaque > 400, "{sheet:?} folha procedural quase vazia: {opaque}");
     }
 }

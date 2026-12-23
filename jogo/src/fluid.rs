@@ -1388,6 +1388,13 @@ pub fn water_contact_body(world: &World, feet: Vec3, radius: f32, height: f32) -
     }, true).1
 }
 
+/// Contact of the eye with the actual water surface; unlike flow_push,
+/// still water counts and an empty upper portion of a flowing cell does not.
+pub fn water_contains_point(world:&World,pos:Vec3)->bool{
+    let cell=pos.block_pos();
+    water_level(world.get_block(cell)).is_some_and(|(amount,_)|pos.y<cell.y as f32+water_height(world,cell,amount))
+}
+
 /// Sonda pontual usada pelo casco e pelas bancadas.
 pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
     let cell = pos.block_pos();
