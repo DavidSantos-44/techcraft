@@ -48,6 +48,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
             ProjectileEvent::HitItemFrame(frame)=>return Err(format!("moldura inesperada no cenário de esqueleto: {frame:?}").into()),
             ProjectileEvent::HitPainting(i)=>return Err(format!("quadro inesperado no cenário de esqueleto: {i}").into()),
             ProjectileEvent::HitGateway(pos)=>return Err(format!("portal inesperado no cenário de esqueleto: {pos:?}").into()),
+            #[cfg(feature="experimental-jukebox-loot")]
+            ProjectileEvent::HitMob(i)=>return Err(format!("mob inesperado sem alvos de mob no cenário de esqueleto: {i}").into()),
             ProjectileEvent::Flying=>{},
         }
     }

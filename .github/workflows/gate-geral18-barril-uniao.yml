@@ -1,7 +1,7 @@
 name: "TechCraft: Geral19 integração barril e 31 rodapés"
 on:
   push:
-    branches: ['dot/qa-geral19-barril']
+    branches: ['dot/qa-geral19-barril-causal']
 permissions:
   contents: read
 env:
