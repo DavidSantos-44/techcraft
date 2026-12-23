@@ -1,0 +1,13 @@
+# Saturação e cegueira para ensopado suspeito — QA headless
+
+Referência factual: cliente oficial Java 1.21.1, SHA-1 30c73b1c5da787909b2f73340419fdf13b9def88, auditado em memória (sem retenção de código, classes ou assets). A regra de Saturation chama FoodData.eat(amplifier+1,1.0), com avaliação a cada tick positivo da duração do efeito instantâneo prolongado; FoodData delega e limita fome a 20, saturação pela fome, e o cálculo de saturação usa fator 2. No ensopado, nível I e 7 ticks positivos, incluindo o último. Não usa sete pulsos instantâneos na ingestão, nem apenas um pulso.
+
+Cegueira de ensopado: 160 ticks. O corretor da neblina usa distância 5 enquanto restarem pelo menos 20 ticks e interpola linearmente para a distância normal no intervalo final, com limites céu (0, 0,8×distância) e terreno (0,25×distância, distância). A referência também consulta o efeito no gate de início de corrida do jogador local e no gate de crítico de ataque. Não foi implementada alteração de corrida já iniciada, outro efeito de neblina, câmera, distância de streaming, render ou HUD. Só devolve os valores e predicados isolados.
+
+O estado QA recebe exclusivamente os efeitos de saturação/cegueira nível I e duração especificada pelas duas receitas auditadas. O contador inteiro de ticks aplica fome/saturação no estado real SurvivalState, admite coexistência, renova a duração de reaplicação sem soma, expira uma vez. O adaptador fracionário existe para a bancada; uma integração futura deve usar o mesmo relógio inteiro do mundo. Entradas inválidas são recusadas sem alterar estado, demais efeitos continuam responsabilidade da lógica anterior.
+
+## Compatibilidade
+
+Formato de transporte de laboratório `SSQ1` é distinto de DVXL e não roteado pelo jogo. Sem estados ativos, o serializador retorna os bytes DVXL originais idênticos. Com estados ativos, conserva todo o payload DVXL e estado/ticks/fração exatos, valida checksum, tamanho e jogador. O leitor normal recusa em vez de apagar efeitos não compreendidos. Reabertura parcial do efeito não duplica pulso, e os demais efeitos, inventário e bytes legados permanecem intactos. Nenhum ID de EffectKind, versão DVXL, item, asset, registro, save pessoal ou rotina de entrega foi alterado. Não criar worlds normais com essa casca.
+
+Gates: 7 pulsos fracionados e inteiros com cap, refresh e creative QA; 160 ticks, neblina estável e transição final, predicados de início de corrida/crítico; coexistência e duas entradas inválidas; dois reopens e fase fracionária, 8 corrupções e 2 jogadores inválidos recusados; registro/receita comum e alimentação anterior preservados. Não é teste de gameplay, tela, Cegueira integrada ou FPS.

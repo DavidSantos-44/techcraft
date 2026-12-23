@@ -143,6 +143,8 @@ pub mod shulker_box_archive;
 pub mod shulker_box_profile;
 mod arrow_pickup_profile;
 pub mod slow_fall_profile;
+#[cfg(all(feature="experimental-suspicious-stew-core",not(feature="render")))]
+pub mod suspicious_stew_effect_profile;
 
 use std::fmt;
 use std::path::Path;

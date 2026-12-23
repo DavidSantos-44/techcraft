@@ -155,6 +155,8 @@ pub mod breath;
 pub mod eating;
 #[cfg(all(feature="experimental-suspicious-stew-core",not(feature="render")))]
 pub mod suspicious_stew_core;
+#[cfg(all(feature="experimental-suspicious-stew-core",not(feature="render")))]
+pub mod suspicious_stew_effects_core;
 pub mod bucket;
 
 pub mod falling_blocks;
