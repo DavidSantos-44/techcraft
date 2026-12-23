@@ -1,0 +1,45 @@
+name: "TechCraft: slimes e cubos de magma QA V100"
+on:
+  push:
+    branches: ['dot/qa-slimes-v100']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  slimes:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Tamanho, divisão, salto, combate, loot local e regressões
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib --test sons_externos -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0) { throw "Falha testes" }
+          foreach ($marker in @('SLIME_RULES_OK sizes=3 split=2..4 slimeball=0..2 magma_cream=1/4 jumps=10..29 magma_delay_x4=1','SLIME_LOCAL_LOOT_OK tables=2 sizes=4 seeds=256 frog_branch=0','SLIME_JUMP_CONTACT_OK tiny_damage=0 magma_damage=1 higher_jump=1','SLIME_APP_OK melee=1 size_split=1 child_positions=1 save=100 reopens=1','SLIME_V100_OK prior=95 unchanged=1 records=2 reopens=1 corrupt_refused=1 removal=1','SLIME_ART_OK layers=3 prefix_exact=1 hotbar=1 inventory=1 creative=1 drop=1 local_sheets=2','SLIME_MODEL_OK slime_boxes=5 magma_boxes=9 local_uv=1 squish=1','WITCH_V95_OK inner_equal=1 restored=1 duplicate_refused=1 corrupt_refused=1')) {
+            if ($out -cnotcontains $marker) { throw "Faltou $marker" }
+          }
+      - name: Preparar arena isolada
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP ('slime-qa-' + $env:GITHUB_RUN_ID)
+          $out = @(cargo +stable run --locked --example dot_qa_slimes -- $folder)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'SLIME_PREPARE_OK mobs=2 size4=2 save=100 reopens=1') { throw "Falha arena" }

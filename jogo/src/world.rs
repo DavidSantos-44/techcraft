@@ -97,6 +97,7 @@ pub struct World {
     pig_saddle_ids: Vec<u64>,
     wolf_archive:Vec<crate::wolf::WolfRecord>,
     witch_archive:Vec<crate::witch::Record>,
+    slime_archive:Vec<crate::slime::Record>,
     // Instantâneo do chão por dimensão, separado da lista viva da casca.
     drop_archive: Vec<crate::drops::DroppedItem>,
     orb_archive: Vec<crate::drops::XpOrb>,
@@ -153,6 +154,7 @@ impl World {
             pig_saddle_ids:Vec::new(),
             wolf_archive:Vec::new(),
             witch_archive:Vec::new(),
+            slime_archive:Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
             boat_archive: Vec::new(),
@@ -692,6 +694,16 @@ impl World {
         self.set_witch_records(&crate::witch::snapshot(mobs))
     }
     pub fn qa_witch_count(&self)->usize{self.witch_archive.len()}
+    pub fn set_qa_slimes(&mut self,mobs:&[crate::mobs::Mob])->bool{
+        if mobs.iter().any(|m|!m.kind.is_slime()||m.health<=0.){return false;}
+        self.set_slime_records(&crate::slime::snapshot(mobs))
+    }
+    pub fn qa_slime_count(&self)->usize{self.slime_archive.len()}
+    pub(crate) fn slime_records(&self)->&[crate::slime::Record]{&self.slime_archive}
+    pub(crate) fn set_slime_records(&mut self,rs:&[crate::slime::Record])->bool{
+        if !crate::slime::valid(rs){return false;}self.slime_archive=rs.to_vec();true
+    }
+    pub(crate) fn take_slime_records(&mut self)->Vec<crate::slime::Record>{std::mem::take(&mut self.slime_archive)}
     pub(crate) fn witch_records(&self)->&[crate::witch::Record]{&self.witch_archive}
     pub(crate) fn set_witch_records(&mut self,rs:&[crate::witch::Record])->bool{
         if !crate::witch::valid(rs){return false;}self.witch_archive=rs.to_vec();true

@@ -6,6 +6,7 @@
 
 pub mod alchemy;
 pub mod witch;
+pub mod slime;
 pub mod ambience;
 pub mod anim;
 pub mod audio;

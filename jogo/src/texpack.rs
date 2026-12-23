@@ -1598,6 +1598,7 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_MELON_SLICE, "item/melon_slice"),
     t!(tex::TILE_MELON_SEEDS, "item/melon_seeds"),
     t!(tex::TILE_MAGMA_CREAM, "item/magma_cream"),
+    t!(tex::TILE_SLIME_BALL,"item/slime_ball"),
     t!(tex::TILE_PUFFERFISH, "item/pufferfish"),
     t!(tex::TILE_RAW_RABBIT, "item/rabbit"),
     t!(tex::TILE_COOKED_RABBIT, "item/cooked_rabbit"),
@@ -2083,6 +2084,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("olho de aranha", "item/spider_eye"),
     i!("olho de aranha fermentado", "item/fermented_spider_eye"),
     i!("creme de magma", "item/magma_cream"),
+    i!("bola de slime","item/slime_ball"),
     i!("pe de coelho", "item/rabbit_foot"),
     i!("pele de coelho", "item/rabbit_hide"),
     i!("verruga infernal", "item/nether_wart"),
@@ -2291,6 +2293,7 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
         (ITEM_COD_BUCKET, "item/cod_bucket"),
         (ITEM_COOKED_COD, "item/cooked_cod"),
         (ITEM_RABBIT_HIDE, "item/rabbit_hide"),
+        (ITEM_SLIME_BALL,"item/slime_ball"),
         (ITEM_CARROT_ON_A_STICK, "item/carrot_on_a_stick"),
         (ITEM_DRAGON_BREATH, "item/dragon_breath"),
         (ITEM_REPEATER, "item/repeater"),
@@ -2972,6 +2975,8 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     vec![
         (S::Pig, "entity/pig/pig", &[]),
         (S::WolfWild,"entity/wolf/wolf",&[]),
+        (S::Slime,"entity/slime/slime",&[]),
+        (S::MagmaCube,"entity/slime/magmacube",&[]),
         (S::WolfTame,"entity/wolf/wolf_tame",&[]),
         (S::WolfAngry,"entity/wolf/wolf_angry",&[]),
         (S::Cow, "entity/cow/cow", &[]),
@@ -3785,4 +3790,30 @@ fn witch_sheet_64x128_retains_each_texel_in_two_local_atlas_layers(){
     }}
     assert!(split_witch_sheet(&img.first_frame()).is_none());
     println!("WITCH_TEXTURE_OK source=64x128 texels=8192 halves=2 loss=0");
+}
+
+#[cfg(test)]
+#[test]
+fn slime_local_ball_and_sheets_preserve_prior_atlas(){
+    let root=std::env::temp_dir().join(format!("tc-slime-art-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let pixel=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for rel in ["item/slime_ball","entity/slime/slime","entity/slime/magmacube"]{
+        let path=root.join(format!("assets/minecraft/textures/{rel}.png"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,pixel).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let before=tex::generate_atlas();let mut after=before.clone();
+    apply_pack_to_atlas(&pack,&mut after);
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    assert_eq!(before[..tex::TILE_SLIME_BALL as usize*bytes],after[..tex::TILE_SLIME_BALL as usize*bytes]);
+    for tile in [tex::TILE_SLIME_BALL,tex::TILE_SLIME_SHEET,tex::TILE_MAGMA_CUBE_SHEET]{
+        let at=tile as usize*bytes;assert_eq!(&after[at..at+4],&rgba);
+    }
+    assert_eq!(pack.item_icon("bola de slime").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("bola de slime").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("bola de slime").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_SLIME_BALL).unwrap().1.pixel(0,0),rgba);
+    assert_eq!(crate::vanilla_data::vanilla_keys_for("bola de slime"),Some(&["item.minecraft.slime_ball"][..]));
+    println!("SLIME_ART_OK layers=3 prefix_exact=1 hotbar=1 inventory=1 creative=1 drop=1 local_sheets=2");
 }

@@ -307,6 +307,7 @@ pub fn discover_and_load(sample_rate: u32) -> Option<SoundPack> {
 /// arquivo é `mob/pig/say`, `mob/zombie/say`, `damage/hit`.
 pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
     match sound {
+        Sound::Silence=>&[],
         Sound::WaterSplash => &["liquid/splash"],
         Sound::SwimStroke => &["liquid/swim"],
         Sound::UnderwaterEnter => &["ambient/underwater/enter"],
@@ -439,6 +440,7 @@ fn step_stems(material: Material) -> &'static [&'static str] {
 /// fixos acima — por isso eles precisam estar certos.
 fn vanilla_events(sound: Sound) -> &'static [&'static str] {
     match sound {
+        Sound::Silence=>&[],
         Sound::WaterSplash => &["entity.player.splash"],
         Sound::SwimStroke => &["entity.player.swim"],
         Sound::UnderwaterEnter => &["ambient.underwater.enter"],
@@ -569,6 +571,7 @@ pub fn sound_label(sound: Sound) -> String {
         }
     }
     match sound {
+        Sound::Silence=>"sem som".into(),
         Sound::WaterSplash => "entrada do corpo na agua".into(),
         Sound::SwimStroke => "bracada".into(),
         Sound::UnderwaterEnter => "submergir".into(),

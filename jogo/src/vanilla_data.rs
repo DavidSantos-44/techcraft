@@ -685,6 +685,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("po de blaze", &["item.minecraft.blaze_powder"]),
     ("lagrima de ghast", &["item.minecraft.ghast_tear"]),
     ("creme de magma", &["item.minecraft.magma_cream"]),
+    ("bola de slime",&["item.minecraft.slime_ball"]),
     ("verruga infernal", &["item.minecraft.nether_wart", "block.minecraft.nether_wart"]),
     ("garrafa de vidro", &["item.minecraft.glass_bottle"]),
     ("garrafa com agua", &["item.minecraft.potion.effect.water"]),

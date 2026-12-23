@@ -3179,6 +3179,7 @@ impl App {
         }else{self.audio.play_at(Self::mob_voice(kind),listener,right,pos);}
     }
     fn mob_voice(kind: MobKind) -> Sound {
+        if kind.is_slime(){return Sound::Silence;}
         Sound::MobAmbient(match kind {
             MobKind::Pig => MobVoice::Pig,
             MobKind::Cow | MobKind::MooshroomRed | MobKind::MooshroomBrown => MobVoice::Cow,
@@ -3188,6 +3189,7 @@ impl App {
             MobKind::Rabbit => MobVoice::Rabbit,
             MobKind::Wolf=>MobVoice::Wolf,
             MobKind::Witch=>MobVoice::Witch,
+            MobKind::Slime|MobKind::MagmaCube=>unreachable!(),
             MobKind::Zombie => MobVoice::Zombie,
             MobKind::Spider => MobVoice::Spider,
             MobKind::Enderman => MobVoice::Enderman,
@@ -3403,6 +3405,9 @@ impl App {
                 roll(&mut ghost)
             }
         };
+        if let Some(m)=mob.as_mut().filter(|m|m.kind.is_slime()){
+            let children=m.split_slime(&self.mobs);self.mobs.extend(children);
+        }
         for stack in stacks {
             self.drops.push(DroppedItem::new(stack, pos + Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 2.0, 0.0)));
         }
@@ -3412,7 +3417,7 @@ impl App {
     #[cfg(feature="experimental-jukebox-loot")]
     fn hit_causal_arrow_mob(&mut self,index:usize,damage:f32,projectile:&Projectile,data:Option<&crate::vanilla_data::VanillaData>){
         let Some(mob)=self.mobs.get_mut(index)else{return;};
-        let died=mob.hurt(damage,projectile.vel);
+        let died=mob.hurt_physical(damage,projectile.vel);
         let (kind,pos)=(mob.kind,mob.pos);
         self.play_mob_hit_voice(kind,pos,died);
         self.particles.burst_hit(projectile.pos,crate::texture::TILE_WOOL);
@@ -3843,7 +3848,7 @@ impl App {
         self.particles
             .burst_hit(hit_pos, crate::texture::TILE_WOOL);
         let mob = &mut self.mobs[index];
-        let died = mob.hurt(damage, dir);
+        let died = mob.hurt_physical(damage, dir);
         let (kind, pos) = (mob.kind, mob.pos);
         self.play_mob_hit_voice(kind,pos,died);
         if self.survival.mode == GameMode::Survival {
@@ -9220,6 +9225,11 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar lulas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        if !self.world.set_slime_records(&crate::slime::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_slime_records(&crate::slime::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar slimes. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         if !self.world.set_witch_records(&crate::witch::snapshot(&self.mobs))
             || self.inactive.iter_mut().any(|d|!d.world.set_witch_records(&crate::witch::snapshot(&d.mobs))){
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar bruxas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
@@ -9606,6 +9616,7 @@ impl App {
                         debug_assert!(ok);
                         let ok=crate::wolf::restore(&mut state.mobs,&state.world.take_wolf_records());debug_assert!(ok);
                         let ok=crate::witch::restore(&mut state.mobs,&state.world.take_witch_records());debug_assert!(ok);
+                        let ok=crate::slime::restore(&mut state.mobs,&state.world.take_slime_records());debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -9682,6 +9693,7 @@ impl App {
                 let ok=crate::squid::restore(&mut self.mobs,&self.world.take_squid_records());debug_assert!(ok);
                 let ok=crate::wolf::restore(&mut self.mobs,&self.world.take_wolf_records());debug_assert!(ok);
                 let ok=crate::witch::restore(&mut self.mobs,&self.world.take_witch_records());debug_assert!(ok);
+                let ok=crate::slime::restore(&mut self.mobs,&self.world.take_slime_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -9883,7 +9895,7 @@ impl App {
                             #[cfg(not(feature="experimental-jukebox-loot"))]
                             {
                             let mob = &mut self.mobs[index];
-                            let died = mob.hurt(damage, projectile.vel);
+                            let died = mob.hurt_physical(damage, projectile.vel);
                             let (kind, pos) = (mob.kind, mob.pos);
                             self.play_mob_hit_voice(kind,pos,died);
                             self.particles.burst_hit(projectile.pos, crate::texture::TILE_WOOL);
@@ -10696,14 +10708,14 @@ impl App {
                 self.eco_projecao.esquecer(eco_id);
             }
             if !morte.juvenile {
-                let ghost = (morte.pig_saddled || morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
+                let ghost = morte.slime.and_then(|(size,rng)|Mob::dead_slime(morte.kind,morte.pos,morte.id,size,rng)).or_else(|| (morte.pig_saddled || morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
                     let mut mob = Mob::new(morte.kind, morte.pos, morte.id);
                     mob.burn_timer = 0.5;
                     mob.restore_sheared(morte.sheared);
                     mob.restore_pig_saddle(morte.pig_saddled);
                     mob.restore_wool_color(morte.wool_color);
                     mob
-                });
+                }));
                 self.mob_loot(morte.kind, morte.pos, ghost, false);
             }
         }
@@ -22763,3 +22775,4 @@ fn barrel_open_visual_qa_remesh_only_on_viewer_transitions(){
     println!("BARREL_OPEN_TRANSITIONS_OK requests=4 idle=0 duplicate=0 switched=2 same_bytes=1 reopened_closed=1 replaced=1 unload=1");
 }
 #[cfg(test)] mod witch_app_test;
+#[cfg(test)] mod slime_app_test;
