@@ -143,7 +143,9 @@ mod tests {
         let has_geral23=std::env::var_os("TECHCRAFT_TEST_GENERAL23_ROOT").as_deref()==Some(root.as_os_str());
         let scenes23=["qa-cardume-de-peixes","qa-bolo-e-comparador"];
         if has_geral23 {expected.extend(scenes23);}
-
+        let has_geral25=std::env::var_os("TECHCRAFT_TEST_GENERAL25_ROOT").as_deref()==Some(root.as_os_str());
+        let scenes25=["qa-janela-de-dano-magico","qa-bloco-redstone"];
+        if has_geral25 {expected.extend(scenes25);}
 
         expected.sort_unstable();
         let mut actual: Vec<_> = entries.iter().map(|entry| entry.slug.as_str()).collect();
@@ -504,6 +506,29 @@ mod tests {
             assert_eq!(fs::read(&school.save_path).unwrap(),school_source);
             assert_eq!(fs::read(&analog.save_path).unwrap(),analog_source);
             println!("GENERAL23_SCENES_MENU_OK worlds=2 switch=4 signed_school=1 ordinary_off=1 source_unchanged=2");
+        }
+
+        if has_geral25 {
+            let magic=entry(scenes25[0]);let magic_source=fs::read(&magic.save_path).unwrap();
+            let redstone=entry(scenes25[1]);let redstone_source=fs::read(&redstone.save_path).unwrap();
+            assert_eq!(crate::save::save_version_of(&redstone_source),Some(111));
+            app.magic_test_root=Some(root.clone());
+            app.load_save_with_phantom_scope(&magic.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+            assert!(app.magic_qa.is_some());
+            assert!(app.mobs.iter().any(|m|m.kind==MobKind::Witch&&m.health>0.));
+            app.load_save_with_phantom_scope(&redstone.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+            assert!(app.magic_qa.is_none());
+            assert_eq!(app.world.get_block(IVec3::new(8,150,8)),crate::block::REDSTONE_BLOCK);
+            assert_eq!(app.world.get_block(IVec3::new(9,150,8)),crate::block::REDSTONE_LAMP_ON);
+            app.load_save_with_phantom_scope(&magic.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+            assert!(app.magic_qa.is_some());
+            app.load_save_with_phantom_scope(&snow.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+            assert!(app.magic_qa.is_none());
+            assert_ne!(app.world.get_block(IVec3::new(8,150,8)),crate::block::REDSTONE_BLOCK);
+            app.magic_test_root=None;
+            assert_eq!(fs::read(&magic.save_path).unwrap(),magic_source);
+            assert_eq!(fs::read(&redstone.save_path).unwrap(),redstone_source);
+            println!("GENERAL25_SCENES_MENU_OK worlds=2 switch=4 signed_magic=1 ordinary_off=1 source_unchanged=2");
         }
 
         // O arquivo que passou pelo lançador também é decodificado de verdade.

@@ -151,6 +151,7 @@ jobs:
             if ($test -ceq 'previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes' -and $out -cnotcontains 'GENERAL22_SCENES_MENU_OK worlds=3 switch=6 source_unchanged=3 isolated=1') {throw 'Cenas Geral22 não abriram'}
             if ($test -ceq 'previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes' -and $out -cnotcontains 'GENERAL22_SIGNED_ROOTS_OK advancement=1 shulker=1 switched=2 sources_unchanged=2') {throw 'Escopos assinados não isolaram'}
             if ($test -ceq 'previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes' -and $out -cnotcontains 'GENERAL23_SCENES_MENU_OK worlds=2 switch=4 signed_school=1 ordinary_off=1 source_unchanged=2') {throw 'Cenas Geral23 não abriram'}
+            if ($test -ceq 'previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes' -and $out -cnotcontains 'GENERAL25_SCENES_MENU_OK worlds=2 switch=4 signed_magic=1 ordinary_off=1 source_unchanged=2') {throw 'Cenas Geral25 não abriram'}
             if ($test -ceq 'previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes' -and $out -cnotcontains 'GENERAL19_MACHINE_MENU_OK stations=6 growth=1 bottle=1 sheep=1 paper=1 helmet=1 elytra=1 source_unchanged=1') {throw 'Máquinas Geral19 não abriram'}
             if ($test -ceq 'previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes' -and
                 $out -cnotcontains 'GENERAL_NEW_SCENES_APP_OK squid=2 signs=2 switch=3 source_unchanged=2') {
