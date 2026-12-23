@@ -8,6 +8,7 @@ pub mod alchemy;
 pub mod witch;
 pub mod slime;
 pub mod husk;
+pub mod cave_spider;
 pub mod ambience;
 pub mod anim;
 pub mod audio;

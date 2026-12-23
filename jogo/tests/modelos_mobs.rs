@@ -393,7 +393,7 @@ fn folha_procedural_pinta_os_retangulos_das_partes() {
         let img = procedural_sheet(sheet);
         assert_eq!(img.len(), 64 * 64 * 4);
         let opaque = img.chunks_exact(4).filter(|px| px[3] > 0).count();
-        if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat|EntitySheet::Slime|EntitySheet::MagmaCube|EntitySheet::Husk){assert_eq!(opaque,0,"local-only sheet");continue;}
+        if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat|EntitySheet::Slime|EntitySheet::MagmaCube|EntitySheet::Husk|EntitySheet::CaveSpider){assert_eq!(opaque,0,"local-only sheet");continue;}
         assert!(opaque > 400, "{sheet:?} folha procedural quase vazia: {opaque}");
     }
 }

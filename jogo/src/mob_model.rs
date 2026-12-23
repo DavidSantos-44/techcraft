@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,WitchBody,WitchHat,Slime,MagmaCube,Husk,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,WitchBody,WitchHat,Slime,MagmaCube,Husk,CaveSpider,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 48;
+pub const ENTITY_SHEET_COUNT: u32 = 49;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::WitchBody,EntitySheet::WitchHat,EntitySheet::Slime,EntitySheet::MagmaCube,EntitySheet::Husk,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::WitchBody,EntitySheet::WitchHat,EntitySheet::Slime,EntitySheet::MagmaCube,EntitySheet::Husk,EntitySheet::CaveSpider,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -116,7 +116,7 @@ impl EntitySheet {
         use EntitySheet::*;
         match self {
             Chicken | Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
-            | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak | HangingSignOak | MooshroomRed | MooshroomBrown | WolfWild | WolfTame | WolfAngry | Slime | MagmaCube => (64.0, 32.0),
+            | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak | HangingSignOak | MooshroomRed | MooshroomBrown | WolfWild | WolfTame | WolfAngry | Slime | MagmaCube | CaveSpider => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
@@ -132,6 +132,7 @@ impl EntitySheet {
         if self==Self::Slime {tex::TILE_SLIME_SHEET}
         else if self==Self::MagmaCube{tex::TILE_MAGMA_CUBE_SHEET}
         else if self==Self::Husk{tex::TILE_HUSK_SHEET}
+        else if self==Self::CaveSpider{tex::TILE_CAVE_SPIDER_SHEET}
         else if self==Self::WitchBody {tex::TILE_WITCH_BODY}
         else if self==Self::WitchHat {tex::TILE_WITCH_HAT}
         else if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
@@ -1391,21 +1392,22 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             scale_parts(&mut parts, 0.98);
             parts
         }
-        Spider => {
+        Spider|CaveSpider => {
             // Abdômen e cefalotórax em caixa direta (na folha o
             // abdômen é 10×8×12 em (0,12), não caixa alta deitada:
             // deitado, topo/flanco caíam em área transparente e
             // abriam buraco atrás e do lado). Mesmos limites de
             // antes; cabeça 8×8×8 com olhos, 8 pernas inclinadas.
+            let sheet=if kind==CaveSpider{EntitySheet::CaveSpider}else{EntitySheet::Spider};
             let mut parts = vec![
                 MobPart::bx(0.0, 6.0, 6.0, 10.0, 8.0, 12.0, tex::TILE_SPIDER, tex::TILE_SPIDER)
-                    .sheet(EntitySheet::Spider, [0.0, 12.0], [10.0, 8.0, 12.0], false, C_SPIDER, Feature::None),
+                    .sheet(sheet, [0.0, 12.0], [10.0, 8.0, 12.0], false, C_SPIDER, Feature::None),
                 MobPart::bx(0.0, 6.0, -3.0, 10.0, 8.0, 8.0, tex::TILE_SPIDER, tex::TILE_SPIDER)
-                    .sheet(EntitySheet::Spider, [0.0, 0.0], [10.0, 8.0, 8.0], false, C_SPIDER, Feature::None),
+                    .sheet(sheet, [0.0, 0.0], [10.0, 8.0, 8.0], false, C_SPIDER, Feature::None),
             ];
             parts.extend(head_parts(
                 vec![MobPart::bx(0.0, 6.0, -10.0, 8.0, 8.0, 8.0, tex::TILE_SPIDER, tex::TILE_SPIDER_FACE)
-                    .sheet(EntitySheet::Spider, [32.0, 4.0], [8.0, 8.0, 8.0], false, C_SPIDER, Feature::Eyes)],
+                    .sheet(sheet, [32.0, 4.0], [8.0, 8.0, 8.0], false, C_SPIDER, Feature::Eyes)],
                 [0.0, 10.0, -6.0],
                 params,
                 0.0,
@@ -1421,7 +1423,7 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
                         side * 8.5, 7.0, z + phase, 12.0, 2.0, 2.0,
                         tex::TILE_SPIDER, tex::TILE_SPIDER,
                     )
-                    .sheet(EntitySheet::Spider, [18.0, 0.0], [16.0, 2.0, 2.0], side > 0.0, C_SPIDER, Feature::None)
+                    .sheet(sheet, [18.0, 0.0], [16.0, 2.0, 2.0], side > 0.0, C_SPIDER, Feature::None)
                     .rotated(
                         Vec3::new(side * 4.0 * PX, 8.0 * PX, (z + phase) * PX),
                         0.0,
@@ -1431,6 +1433,7 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
                     parts.push(leg);
                 }
             }
+            if kind==CaveSpider{scale_parts(&mut parts,0.7);}
             parts
         }
         Blaze => {
@@ -1685,7 +1688,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 25] = [
+pub const ALL_MOBS: [MobKind; 26] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1701,7 +1704,7 @@ pub const ALL_MOBS: [MobKind; 25] = [
     MobKind::Cow,
     MobKind::Chicken,
     MobKind::Skeleton,
-    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,
+    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,MobKind::CaveSpider,
 ];
 
 
@@ -2076,7 +2079,7 @@ pub fn wolf_parts(sheet:EntitySheet,sitting:bool,swing:f32)->Vec<MobPart>{
 }
 
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
-    if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat|EntitySheet::Slime|EntitySheet::MagmaCube|EntitySheet::Husk){return vec![0;64*64*4];}
+    if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat|EntitySheet::Slime|EntitySheet::MagmaCube|EntitySheet::Husk|EntitySheet::CaveSpider){return vec![0;64*64*4];}
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
     let parts: Vec<MobPart> = match sheet {
@@ -2422,4 +2425,17 @@ fn slime_model_local_measured_boxes_and_layers(){
     let normal=model_bounds(&s);let stretched=model_bounds(&slime_parts(false,1.,1));
     assert!(stretched.1.y-stretched.0.y>normal.1.y-normal.0.y);
     println!("SLIME_MODEL_OK slime_boxes=5 magma_boxes=9 local_uv=1 squish=1");
+}
+#[cfg(test)]
+#[test]
+fn cave_spider_model_reuses_same_boxes_at_original_scale(){
+    let params=MobModelParams::idle();
+    let s=mob_parts(MobKind::Spider,&params);let c=mob_parts(MobKind::CaveSpider,&params);
+    assert_eq!(s.len(),11);assert_eq!(c.len(),s.len());
+    for (a,b) in s.iter().zip(c.iter()){
+        assert!((a.min*0.7-b.min).length()<1e-6);assert!((a.max*0.7-b.max).length()<1e-6);
+        assert!(matches!(b.tex,PartTex::Sheet{sheet:EntitySheet::CaveSpider,..}));
+        assert!(part_faces(b).iter().all(|face|face.tile==tex::TILE_CAVE_SPIDER_SHEET));
+    }
+    println!("CAVE_SPIDER_MODEL_OK boxes=11 scale=0.7 local_uv=1");
 }

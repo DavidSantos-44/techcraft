@@ -65,6 +65,7 @@ pub enum MobKind {
     Slime,
     MagmaCube,
     Husk,
+    CaveSpider,
 }
 
 impl MobKind {
@@ -323,6 +324,8 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             drop: (ITEM_ROTTEN_FLESH, 0, 1),
             extra_drop: Some((ITEM_GOLD_NUGGET, 0, 1)),
         },
+        MobKind::CaveSpider => MobDef {kind,name:"aranha das cavernas",max_health:12.,half_width:0.35,height:0.5,
+            drop:(crate::item::ITEM_STRING,0,2),extra_drop:None,..mob_def(MobKind::Spider)},
         MobKind::Spider => MobDef {
             kind,
             name: "aranha",
@@ -522,6 +525,7 @@ pub struct Mob {
     rng: u64,
     pub(crate) slime:crate::slime::State,
     pub(crate) husk:crate::husk::Conversion,
+    cave_climbing:bool,
     pub(crate) witch: crate::witch::Runtime,
     witch_seen:u8,witch_route:Option<crate::village_nav::RoutePrefix>,witch_retry:f32,
 }
@@ -563,7 +567,7 @@ impl Mob {
             wolf_tamed:false,wolf_sitting:false,
             wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
-            slime:crate::slime::State::default(),husk:crate::husk::Conversion::default(),
+            slime:crate::slime::State::default(),husk:crate::husk::Conversion::default(),cave_climbing:false,
             witch: crate::witch::Runtime::default(),
             witch_seen:0,witch_route:None,witch_retry:0.,
         }
@@ -773,6 +777,17 @@ impl Mob {
     pub(crate) fn from_husk_record(r:crate::husk::Record)->Self{
         let a=r.floats;let mut m=Self::new(r.kind,Vec3::new(a[0],a[1],a[2]),r.rng);
         m.id=r.id;m.rng=r.rng;m.husk=r.state;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
+        m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
+        m.wander_dir=Vec3::new(a[14],0.,a[15]);m
+    }
+    pub(crate) fn cave_spider_record(&self)->Option<crate::cave_spider::Record>{
+        (self.kind==MobKind::CaveSpider&&self.health>0.).then_some(crate::cave_spider::Record{id:self.id,rng:self.rng,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]})
+    }
+    pub(crate) fn from_cave_spider_record(r:crate::cave_spider::Record)->Self{
+        let a=r.floats;let mut m=Self::new(MobKind::CaveSpider,Vec3::new(a[0],a[1],a[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
         m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
         m.wander_dir=Vec3::new(a[14],0.,a[15]);m
     }
@@ -1037,6 +1052,9 @@ impl Mob {
         }
         // Candidate fallback, independent of meat cooking. Runtime Java loot
         // still takes precedence and is not supplemented here.
+        if self.kind==MobKind::CaveSpider&&killed_by_player&&self.next_rand()%3==2{
+            stacks.push(ItemStack::new(registry,crate::item::ITEM_SPIDER_EYE,1));
+        }
         if self.kind==MobKind::Rabbit && self.next_rand()%2==0 {
             stacks.push(ItemStack::new(registry,crate::item::ITEM_RABBIT_HIDE,1));
         }
@@ -1099,6 +1117,7 @@ pub struct PlayerStrike {
     pub knockback: Vec3,
     pub wither_secs: f32,
     pub husk_unarmed:bool,
+    pub cave_spider_bite:bool,
 }
 
 /// O que aconteceu num passo de IA que a casca precisa aplicar.
@@ -2167,6 +2186,10 @@ pub fn update_mobs_weather_with_witch_target(
             mob.vel.y = (mob.vel.y - 32.0 * dt).max(-55.0) + flow.y * dt * 6.0;
         }
         if slime_jump{mob.vel.y=crate::slime::jump_velocity(mob.kind,mob.slime.size);}
+        // Java LivingEntity.handleOnClimbable: +/-0.15 blocks/tick
+        // laterally and downward capped at -0.15. Our velocities are blocks/s.
+        let cave_was_climbing=mob.kind==MobKind::CaveSpider&&mob.cave_climbing;
+        if cave_was_climbing{mob.vel=crate::cave_spider::clamp_climb(mob.vel);}
         let before = mob.pos;
         let step_height = if mob.kind.is_village_mob() { 1.02 } else { 0.6 };
         let (pos, vel, on_ground, hit_wall) =
@@ -2174,6 +2197,12 @@ pub fn update_mobs_weather_with_witch_target(
         mob.pos = pos;
         mob.vel = vel;
         if mob.kind.is_slime(){mob.slime.land(on_ground);}
+        if mob.kind==MobKind::CaveSpider{
+            // Spider.tick publishes horizontal collision as climbing; the
+            // previous flag applies to this movement, not a remote wall probe.
+            mob.cave_climbing=hit_wall;
+            if cave_was_climbing&&hit_wall{mob.vel.y=crate::cave_spider::CLIMB_LIFT;}
+        }
         if graze_probe {
             if let Some(request) = crate::shearing::graze_request(mob, world) {
                 outcome.wool_grazes.push(request);
@@ -2181,7 +2210,7 @@ pub fn update_mobs_weather_with_witch_target(
         }
         // Durante a atração não pule uma barreira ao bater nela: use a
         // física existente para degraus e aguarde passagem desobstruída.
-        if hit_wall && on_ground && !mob.kind.is_slime() && wish.length() > 0.0 && !follow_food && courtship.is_none() {
+        if hit_wall && on_ground && !mob.kind.is_slime() && mob.kind!=MobKind::CaveSpider && wish.length() > 0.0 && !follow_food && courtship.is_none() {
             // Aldeão/golem abre porta fechada no caminho em vez de pular
             // contra ela (a casca alterna o bloco).
             let front = (mob.pos + wish * 0.9).block_pos();
@@ -2240,6 +2269,7 @@ pub fn update_mobs_weather_with_witch_target(
                 damage,
                 knockback: dir * 7.0 + Vec3::new(0.0, 3.0, 0.0),
                 husk_unarmed:mob.kind==MobKind::Husk,
+                cave_spider_bite:mob.kind==MobKind::CaveSpider,
                 wither_secs: if mob.kind == MobKind::WitherSkeleton {
                     crate::wither::WITHER_EFFECT_SECS
                 } else { 0.0 },
@@ -2587,7 +2617,7 @@ impl Spawner {
                         continue;
                     }
                 }
-                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf | MobKind::Witch | MobKind::Slime | MobKind::MagmaCube | MobKind::Husk => {
+                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf | MobKind::Witch | MobKind::Slime | MobKind::MagmaCube | MobKind::Husk | MobKind::CaveSpider => {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }

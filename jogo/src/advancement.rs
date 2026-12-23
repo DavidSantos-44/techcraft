@@ -151,13 +151,13 @@ pub fn mob_entity_key(kind:crate::mobs::MobKind)->&'static str{
         Rabbit=>"minecraft:rabbit",Ghast=>"minecraft:ghast",WitherSkeleton=>"minecraft:wither_skeleton",
         Skeleton=>"minecraft:skeleton",Creeper=>"minecraft:creeper",Cow=>"minecraft:cow",
         Chicken=>"minecraft:chicken",Squid=>"minecraft:squid",GlowSquid=>"minecraft:glow_squid",
-        MooshroomRed|MooshroomBrown=>"minecraft:mooshroom",Wolf=>"minecraft:wolf",Witch=>"minecraft:witch",Slime=>"minecraft:slime",MagmaCube=>"minecraft:magma_cube",Husk=>"minecraft:husk",
+        MooshroomRed|MooshroomBrown=>"minecraft:mooshroom",Wolf=>"minecraft:wolf",Witch=>"minecraft:witch",Slime=>"minecraft:slime",MagmaCube=>"minecraft:magma_cube",Husk=>"minecraft:husk",CaveSpider=>"minecraft:cave_spider",
     }
 }
 fn known_entity(entity:&str)->bool{
     use crate::mobs::MobKind::*;
     [Pig,Sheep,Zombie,PigZombie,Villager,Golem,Enderman,Blaze,Spider,Rabbit,Ghast,
-        WitherSkeleton,Skeleton,Creeper,Cow,Chicken,Squid,GlowSquid,MooshroomRed,MooshroomBrown,Wolf,Witch,Slime,MagmaCube,Husk].into_iter().any(|k|mob_entity_key(k)==entity)
+        WitherSkeleton,Skeleton,Creeper,Cow,Chicken,Squid,GlowSquid,MooshroomRed,MooshroomBrown,Wolf,Witch,Slime,MagmaCube,Husk,CaveSpider].into_iter().any(|k|mob_entity_key(k)==entity)
         ||matches!(entity,"minecraft:ender_dragon"|"minecraft:wither"|"minecraft:shulker")
 }
 /// OnKilledCriterion 1.21.1: somente identidade e dimensão da vítima

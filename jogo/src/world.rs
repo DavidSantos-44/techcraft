@@ -99,6 +99,7 @@ pub struct World {
     witch_archive:Vec<crate::witch::Record>,
     slime_archive:Vec<crate::slime::Record>,
     husk_archive:Vec<crate::husk::Record>,
+    cave_spider_archive:Vec<crate::cave_spider::Record>,
     // Instantâneo do chão por dimensão, separado da lista viva da casca.
     drop_archive: Vec<crate::drops::DroppedItem>,
     orb_archive: Vec<crate::drops::XpOrb>,
@@ -155,7 +156,7 @@ impl World {
             pig_saddle_ids:Vec::new(),
             wolf_archive:Vec::new(),
             witch_archive:Vec::new(),
-            slime_archive:Vec::new(),husk_archive:Vec::new(),
+            slime_archive:Vec::new(),husk_archive:Vec::new(),cave_spider_archive:Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
             boat_archive: Vec::new(),
@@ -715,6 +716,16 @@ impl World {
         if !crate::husk::valid(rs){return false;}self.husk_archive=rs.to_vec();true
     }
     pub(crate) fn take_husk_records(&mut self)->Vec<crate::husk::Record>{std::mem::take(&mut self.husk_archive)}
+    pub fn set_qa_cave_spiders(&mut self,mobs:&[crate::mobs::Mob])->bool{
+        if mobs.iter().any(|m|m.kind!=crate::mobs::MobKind::CaveSpider||m.health<=0.){return false;}
+        self.set_cave_spider_records(&crate::cave_spider::snapshot(mobs))
+    }
+    pub fn qa_cave_spider_count(&self)->usize{self.cave_spider_archive.len()}
+    pub(crate) fn cave_spider_records(&self)->&[crate::cave_spider::Record]{&self.cave_spider_archive}
+    pub(crate) fn set_cave_spider_records(&mut self,rs:&[crate::cave_spider::Record])->bool{
+        if !crate::cave_spider::valid(rs){return false;}self.cave_spider_archive=rs.to_vec();true
+    }
+    pub(crate) fn take_cave_spider_records(&mut self)->Vec<crate::cave_spider::Record>{std::mem::take(&mut self.cave_spider_archive)}
     pub(crate) fn witch_records(&self)->&[crate::witch::Record]{&self.witch_archive}
     pub(crate) fn set_witch_records(&mut self,rs:&[crate::witch::Record])->bool{
         if !crate::witch::valid(rs){return false;}self.witch_archive=rs.to_vec();true

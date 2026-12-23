@@ -1054,6 +1054,7 @@ pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool
     }
     // Java 1.20.5+ usa a tag entity_type/ignores_poison_and_regen.
     // Reutiliza a tag local já convertida, sem reler arquivos em jogo.
+    if kind==EffectKind::Poison&&mob.kind==MobKind::CaveSpider{return false;}
     if matches!(kind, EffectKind::Poison | EffectKind::Regeneration) {
         if ignores_poison_and_regen(mob.kind, crate::vanilla_data::global().map(|d| &d.tags)) {
             return false;

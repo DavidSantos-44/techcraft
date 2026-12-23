@@ -3184,6 +3184,11 @@ impl App {
             if hunger>0{self.survival.effects.apply_java_duration(EffectKind::Hunger,0,hunger as f32/20.);}
         }
     }
+    fn apply_cave_spider_poison(&mut self,outcome:&crate::mobs::MobOutcome,applied:f32){
+        let bite=outcome.player_strikes.iter().any(|hit|hit.cave_spider_bite&&hit.damage>0.);
+        let ticks=crate::cave_spider::poison_ticks(applied>0.&&!self.survival.is_dead()&&bite,self.settings.difficulty);
+        if ticks>0{self.survival.effects.apply_java_duration(EffectKind::Poison,0,ticks as f32/20.);}
+    }
     fn play_mob_hit_voice(&mut self,kind:MobKind,pos:Vec3,died:bool){
         let (listener,right)=(self.player.eye(),self.right_vec());
         if kind==MobKind::Witch{
@@ -3204,7 +3209,7 @@ impl App {
             MobKind::Witch=>MobVoice::Witch,MobKind::Husk=>MobVoice::Husk,
             MobKind::Slime|MobKind::MagmaCube=>unreachable!(),
             MobKind::Zombie => MobVoice::Zombie,
-            MobKind::Spider => MobVoice::Spider,
+            MobKind::Spider|MobKind::CaveSpider => MobVoice::Spider,
             MobKind::Enderman => MobVoice::Enderman,
             MobKind::Villager => MobVoice::Villager,
             MobKind::Golem => MobVoice::IronGolem,
@@ -9249,6 +9254,11 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar zumbis do deserto. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        if !self.world.set_cave_spider_records(&crate::cave_spider::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_cave_spider_records(&crate::cave_spider::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar aranhas das cavernas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         if !self.world.set_witch_records(&crate::witch::snapshot(&self.mobs))
             || self.inactive.iter_mut().any(|d|!d.world.set_witch_records(&crate::witch::snapshot(&d.mobs))){
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar bruxas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
@@ -9637,6 +9647,7 @@ impl App {
                         let ok=crate::witch::restore(&mut state.mobs,&state.world.take_witch_records());debug_assert!(ok);
                         let ok=crate::slime::restore(&mut state.mobs,&state.world.take_slime_records());debug_assert!(ok);
                         let ok=crate::husk::restore(&mut state.mobs,&state.world.take_husk_records());debug_assert!(ok);
+                        let ok=crate::cave_spider::restore(&mut state.mobs,&state.world.take_cave_spider_records());debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -9715,6 +9726,7 @@ impl App {
                 let ok=crate::witch::restore(&mut self.mobs,&self.world.take_witch_records());debug_assert!(ok);
                 let ok=crate::slime::restore(&mut self.mobs,&self.world.take_slime_records());debug_assert!(ok);
                 let ok=crate::husk::restore(&mut self.mobs,&self.world.take_husk_records());debug_assert!(ok);
+                let ok=crate::cave_spider::restore(&mut self.mobs,&self.world.take_cave_spider_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -10714,6 +10726,7 @@ impl App {
                 .damage_reduced(self.hostile_damage(outcome.player_damage), &self.items);
             self.player.knockback = self.player.knockback + outcome.player_knockback;
             self.apply_husk_hunger(&outcome,applied);
+            self.apply_cave_spider_poison(&outcome,applied);
             println!(
                 "Zumbi bateu: -{applied:.0} de vida ({:.0}/20)",
                 self.survival.health
@@ -22800,3 +22813,4 @@ fn barrel_open_visual_qa_remesh_only_on_viewer_transitions(){
 #[cfg(test)] mod witch_app_test;
 #[cfg(test)] mod slime_app_test;
 #[cfg(test)] mod husk_app_test;
+#[cfg(test)] mod cave_spider_app_test;
