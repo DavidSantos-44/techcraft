@@ -2779,6 +2779,77 @@ mod natural_spring_menu_tests {
     }
 
     #[test]
+    fn provider_end_return_app_guard_and_abort(){
+        use crate::{chunk::Chunk, spring_runtime::{Identity,Snapshot,PROVIDER_RECIPE},
+            item::ITEM_STONE,save::{PlayerSave,SaveExtras,game_to_bytes_dimensions,game_from_bytes}};
+        use std::{collections::{HashMap,HashSet},sync::Arc};
+        use crate::block::STONE;
+        let seed=7;let cp=ChunkPos::new(0,0);let east=cp.offset(1,0);let west=cp.offset(-1,0);
+        let floor=|p:ChunkPos|{let mut c=Chunk::new(p);for x in 0..16{for z in 0..16{c.set(x,80,z,STONE);}}c.edited=true;c};
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.base_seed=seed;app.world=World::new_dimension(seed,Dimension::Final);
+        app.world.insert_chunk(floor(cp));app.inactive.clear();
+        let mut surface=DimensionState::new(seed,Dimension::Overworld);surface.world.insert_chunk(floor(cp));
+        app.inactive.push(surface);
+        app.player=Player::new(Vec3::new(8.5,81.,8.5));app.player.vel=Vec3::new(1.,2.,3.);
+        app.spawn=Vec3::new(15.85,81.,8.5);
+        app.survival=SurvivalState::new();app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_STONE,3));
+        app.screen=ShellScreen::Playing;app.loading=None;app.config.radius=1;
+        let id=Identity{world:56,seed,profile_epoch:1,recipe:PROVIDER_RECIPE};
+        let ready=HashMap::from([(cp,Arc::new(floor(cp)))]);
+        let (pool,_publisher)=crate::jobs::GenerationPool::with_qa_spring_runtime(Snapshot::qa_certified(id,0,ready,HashSet::from([west])),app.stream_epoch).unwrap();
+        app.generation=pool;
+        let snapshot=|a:&App|{
+            let timers=HashMap::new();
+            let extras=SaveExtras{furnaces:&a.furnaces,chests:&a.chests,button_timers:&timers,
+                enchanting:&a.enchanting,anvils:&a.anvils,tech:None,village:None,endgame:Some(&a.endgame),
+                structures:None,brewing:None,wither:None,beacons:None};
+            let dim_extras:Vec<_>=a.inactive.iter().map(|d|SaveExtras{furnaces:&d.furnaces,chests:&d.chests,
+                button_timers:&timers,enchanting:&d.enchanting,anvils:&d.anvils,tech:None,village:None,
+                endgame:Some(&d.endgame),structures:None,brewing:None,wither:None,beacons:None}).collect();
+            let player=PlayerSave::new(a.player.pos,a.player.yaw,a.player.pitch,a.spawn,a.survival.clone());
+            let others:Vec<_>=a.inactive.iter().zip(&dim_extras).map(|(d,x)|(&d.world,x)).collect();
+            game_to_bytes_dimensions(seed,&a.world,Some(&player),&extras,&others)
+        };
+        let before=snapshot(&app);let epoch=app.stream_epoch;let pose=app.player;let survival=app.survival.clone();
+        for _ in 0..3{
+            app.perform_portal_travel(true);
+            assert_eq!(app.world.dimension,Dimension::Final);assert_eq!(app.player.pos,pose.pos);assert_eq!(app.player.vel,pose.vel);
+            assert_eq!(app.survival,survival);assert_eq!(app.stream_epoch,epoch);
+            assert_eq!(app.screen,ShellScreen::Playing);assert!(app.loading.is_none());
+            assert_eq!(snapshot(&app),before);assert_eq!(app.inactive[0].world.chunk_count(),1);
+        }
+        // Abortar a tentativa não cria transação persistida nem troca de dimensão.
+        // Reabre o codec real, não reata o perfil de produtor automaticamente.
+        let saved=game_from_bytes(&before).unwrap();assert_eq!(saved.dimension,Dimension::Final);
+        let player=saved.player.unwrap();assert_eq!(player.pos,pose.pos);assert_eq!(player.survival,survival);
+        assert_eq!(saved.others.iter().find(|d|d.dimension==Dimension::Overworld).unwrap().world.chunk_count(),1);
+        // Veto da coorte continua ausente. O App não pode consumir sua resposta
+        // para a dimensão inativa enquanto essa rota não existir.
+        app.spawn=Vec3::new(0.15,81.,8.5);let veto_before=snapshot(&app);
+        app.perform_portal_travel(true);assert_eq!(snapshot(&app),veto_before);
+        assert_eq!(app.screen,ShellScreen::Playing);assert!(!app.inactive[0].world.contains_chunk(west));
+        app.spawn=Vec3::new(15.85,81.,8.5);
+        // Fixture explícita: a região chega na memória inativa; não alegar
+        // entrega automática do canal nem persistência de perfil.
+        assert!(app.inactive[0].world.insert_generated_chunk(floor(east)));
+        let expected_spawn=app.spawn;
+        app.perform_portal_travel(true);
+        assert_eq!(app.world.dimension,Dimension::Overworld);assert_eq!(app.player.pos,expected_spawn);
+        assert_eq!(app.player.vel,Vec3::ZERO);assert_eq!(app.survival,survival);
+        assert_eq!(app.world.chunk_count(),2);assert!(!app.world.contains_chunk(west));
+        assert_eq!(app.inactive.len(),1);assert_eq!(app.inactive[0].dimension,Dimension::Final);
+        assert_eq!(app.inactive[0].world.chunk_count(),1);assert_eq!(app.stream_epoch,epoch+1);
+        assert_eq!(app.screen,ShellScreen::Loading);
+        for _ in 0..8{app.shell_after_draw();}
+        assert_eq!(app.screen,ShellScreen::Playing);assert!(app.loading.is_none());
+        let after=game_from_bytes(&snapshot(&app)).unwrap();assert_eq!(after.dimension,Dimension::Overworld);
+        let player=after.player.unwrap();assert_eq!(player.pos,expected_spawn);assert_eq!(player.survival,survival);
+        assert_eq!(after.others.iter().filter(|d|d.dimension==Dimension::Final).count(),1);
+        println!("SPRING_END_RETURN_APP_GUARD_OK pending=3 no_loading=1 abort_codec=1 veto_absent=1 ready=1 swaps=1 chunks=2 items_exact=1 reopens_codec=2");
+    }
+
+    #[test]
     fn piloto_worker_pendente_ou_recusado_nao_publica_arquivo() {
         let root=Scratch(std::env::temp_dir().join(format!("tc-piloto-veto-{}-{}",std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));

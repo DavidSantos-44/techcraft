@@ -7756,6 +7756,22 @@ impl App {
     /// chegada); portal de saída da final -> spawn do principal.
     fn travel_through_final_portal(&mut self) {
         if self.shulker_session.is_some() { return; }
+        #[cfg(feature="experimental-natural-springs")]
+        if self.world.dimension==Dimension::Final && self.generation.has_spring(){
+            use crate::spring_runtime::{end_return_admission,ReturnAdmission};
+            // A associação é da sessão atual; replace_city_profile retira
+            // o canal em qualquer abertura de outro save. Não tratar seed
+            // como identidade suficiente para reatar o perfil no disco.
+            let mut matches=self.inactive.iter().filter(|d|d.dimension==Dimension::Overworld);
+            let dest=matches.next();
+            if matches.next().is_some()||self.generation.spring_terminal_for(self.base_seed)
+                ||end_return_admission(dest.map(|d|&d.world),self.base_seed,self.spawn,|_|false)!=ReturnAdmission::Ready{
+                // A fila de streaming atual só insere na dimensão ativa.
+                // Sem rota vinculada ao mundo inativo, não submetemos aqui;
+                // Veto/Pending ficam na dimensão de origem sem fallback.
+                return;
+            }
+        }
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
         match from {
@@ -10015,20 +10031,23 @@ impl App {
             final_travel || self.survival.mode.is_creative(),
             dt.min(0.1),
         ) {
-            if final_travel {
-                self.travel_through_final_portal();
-            } else {
-                self.travel_through_portal();
-            }
-            // Tela de carregamento simples da troca de dimensão: o
-            // mundo para por alguns frames enquanto os chunks da
-            // chegada entram pelo streaming.
-            let dimension_name = self.world.dimension.name().to_uppercase();
-            self.start_loading(
-                &format!("VIAJANDO PARA {dimension_name}"),
-                PendingAction::Dimension,
-            );
+            self.perform_portal_travel(final_travel);
         }
+    }
+
+    fn perform_portal_travel(&mut self,final_travel:bool) {
+        #[cfg(feature="experimental-natural-springs")]
+        let before=self.world.dimension;
+        if final_travel{self.travel_through_final_portal();}
+        else{self.travel_through_portal();}
+        #[cfg(feature="experimental-natural-springs")]
+        if self.generation.has_spring()&&self.world.dimension==before{
+            // Nem a tela de Loading é autorizada sem uma troca real.
+            // A trava exige sair do portal e entrar de novo após Ready.
+            return;
+        }
+        let dimension_name=self.world.dimension.name().to_uppercase();
+        self.start_loading(&format!("VIAJANDO PARA {dimension_name}"),PendingAction::Dimension);
     }
 
     /// Números da tela de debug F3 a partir do estado atual.

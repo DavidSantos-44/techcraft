@@ -23,6 +23,49 @@ pub(crate) struct Identity {
     pub(crate) recipe:[u8;40],
 }
 
+/// Admissibilidade somente do perfil QA. Não consulta terreno procedural
+/// nem faz swap, não autoriza fallback, não cria chunk e não confunde ar
+/// com ausência. Uma posição existente prevalece sobre decisão de uma
+/// coorte, inclusive por edição anterior. O dono do App deve verificar
+/// também a identidade do save/perfil antes de usar este resultado.
+#[derive(Debug,PartialEq,Eq)]
+pub(crate) enum ReturnAdmission {
+    Ready,
+    Pending(Vec<ChunkPos>),
+    Veto,
+}
+pub(crate) fn end_return_admission(world:Option<&crate::world::World>,seed:u64,
+    spawn:crate::math::Vec3,known_veto:impl Fn(ChunkPos)->bool)->ReturnAdmission{
+    use crate::{dimension::Dimension,math::{Aabb,Vec3},physics::{PLAYER_HALF_WIDTH,PLAYER_HEIGHT,aabb_collides},chunk::WORLD_HEIGHT};
+    use ReturnAdmission::*;
+    let Some(world)=world else {return Veto;};
+    if world.dimension!=Dimension::Overworld || world.seed!=seed
+        || ![spawn.x,spawn.y,spawn.z].into_iter().all(f32::is_finite)
+        || spawn.x.abs()>29_999_983. || spawn.z.abs()>29_999_983.
+        || spawn.y<0.2 || spawn.y+PLAYER_HEIGHT>=WORLD_HEIGHT as f32 {return Veto;}
+    let body=Aabb{min:spawn-Vec3::new(PLAYER_HALF_WIDTH,0.,PLAYER_HALF_WIDTH),
+        max:spawn+Vec3::new(PLAYER_HALF_WIDTH,PLAYER_HEIGHT,PLAYER_HALF_WIDTH)};
+    let min=body.min.block_pos();
+    let max=(body.max-Vec3::new(1e-4,1e-4,1e-4)).block_pos();
+    let a=ChunkPos::from_world(min.x,min.z);let b=ChunkPos::from_world(max.x,max.z);
+    let mut missing=Vec::with_capacity(4);
+    for z in a.z..=b.z{for x in a.x..=b.x{
+        let p=ChunkPos::new(x,z);
+        if !world.contains_chunk(p){
+            if known_veto(p){return Veto;}
+            missing.push(p);
+        }
+    }}
+    if !missing.is_empty(){return Pending(missing);}
+    // Verificação somente de admissibilidade do destino existente.
+    // Um spawn inválido exige a política vanilla de recuperação, não
+    // inventar outro piso/posição enquanto este projeto é experimental.
+    let support=Aabb{min:body.min-Vec3::new(0.,0.2,0.),
+        max:Vec3::new(body.max.x,body.min.y,body.max.z)};
+    if aabb_collides(world,body)||!aabb_collides(world,support){return Veto;}
+    Ready
+}
+
 // Não há construtor público no jogo normal. Os testes primeiro executam
 // a certificação real de 10 provas (fora do App), depois congelam snapshots.
 pub(crate) struct Snapshot {
@@ -230,6 +273,39 @@ impl Drop for SpringLane{
         self.quit.store(true,Ordering::Relaxed);
         if let Some(worker)=self.worker.take(){let _=worker.join();}
     }
+}
+
+#[cfg(test)]
+#[test]
+fn provider_end_return_admission_pure(){
+    use crate::{block::STONE,dimension::Dimension,math::Vec3,world::World,save::world_to_bytes};
+    use ReturnAdmission::*;
+    let seed=7;
+    let spawn=Vec3::new(15.85,81.,15.85);
+    let cp=ChunkPos::new(0,0);let e=cp.offset(1,0);let s=cp.offset(0,1);let se=cp.offset(1,1);
+    let floor=|p:ChunkPos|{let mut c=Chunk::new(p);for x in 0..16{for z in 0..16{c.set(x,80,z,STONE);}}c.edited=true;c};
+    let mut w=World::new(seed);w.insert_chunk(floor(cp));
+    let before=world_to_bytes(&w);
+    assert_eq!(end_return_admission(Some(&w),seed,spawn,|_|false),Pending(vec![e,s,se]));
+    assert_eq!(end_return_admission(Some(&w),seed,spawn,|p|p==s),Veto);
+    assert_eq!(end_return_admission(Some(&w),seed+1,spawn,|_|false),Veto);
+    assert_eq!(end_return_admission(None,seed,spawn,|_|false),Veto);
+    let end=World::new_dimension(seed,Dimension::Final);
+    assert_eq!(end_return_admission(Some(&end),end.seed,spawn,|_|false),Veto);
+    for bad in [Vec3::new(f32::NAN,81.,8.),Vec3::new(30_000_000.,81.,8.),Vec3::new(1.,-1.,1.),Vec3::new(1.,255.,1.)]{
+        assert_eq!(end_return_admission(Some(&w),seed,bad,|_|false),Veto);}
+    assert_eq!(world_to_bytes(&w),before);assert_eq!(w.chunk_count(),1);
+    w.insert_chunk(floor(e));assert_eq!(end_return_admission(Some(&w),seed,spawn,|_|false),Pending(vec![s,se]));
+    w.insert_chunk(floor(s));assert_eq!(end_return_admission(Some(&w),seed,spawn,|_|false),Pending(vec![se]));
+    w.insert_chunk(floor(se));let all=world_to_bytes(&w);
+    assert_eq!(end_return_admission(Some(&w),seed,spawn,|_|false),Ready);
+    // Edição residente prevalece sobre o certificado antigo.
+    assert_eq!(end_return_admission(Some(&w),seed,spawn,|_|true),Ready);
+    assert_eq!(world_to_bytes(&w),all);assert_eq!(w.chunk_count(),4);
+    w.set_block_quiet(spawn.block_pos(),STONE);
+    assert_eq!(end_return_admission(Some(&w),seed,spawn,|_|false),Veto);
+    assert_eq!(end_return_admission(Some(&w),seed,Vec3::new(8.5,150.,8.5),|_|false),Veto);
+    println!("SPRING_END_RETURN_ADMISSION_OK pending=3,2,1 ready=1 veto=1 invalid=9 resident_wins=1 unchanged=1");
 }
 
 #[cfg(test)]

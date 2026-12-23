@@ -1,0 +1,53 @@
+name: "TechCraft QA: admissibilidade de retorno do End"
+on:
+  push:
+    branches: ['dot/qa-nascentes-end-return-admission']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  return_admission:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Admissibilidade pura do corpo e apoio
+        run: |
+          $out=@(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_end_return_admission_pure -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_END_RETURN_ADMISSION_OK pending=3,2,1 ready=1 veto=1 invalid=9 resident_wins=1 unchanged=1')){throw 'Admissibilidade regional falhou'}
+      - name: App real recusa e realiza apenas troca admitida
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib provider_end_return_app_guard_and_abort -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_END_RETURN_APP_GUARD_OK pending=3 no_loading=1 abort_codec=1 veto_absent=1 ready=1 swaps=1 chunks=2 items_exact=1 reopens_codec=2')){throw 'App alterou estado antes da admissão'}
+      - name: Controle App sem feature
+        run: |
+          cargo +stable test --locked --release --features render,audio --lib sobrevivencia_atravessa_sai_e_volta_ao_portal_com_inventario
+          if($LASTEXITCODE -ne 0){throw 'Portal comum regressou'}
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'App comum regressou'}
