@@ -36,6 +36,19 @@ jobs:
       - name: Biblioteca comum rejeita IDs de QA
         working-directory: jogo
         run: cargo +stable test --locked --no-default-features --features qa-nether-lava-levels --test dot_lava_levels_off
+      - name: Bytes legados e recusa idêntica com feature on/off
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $off=@(cargo +stable test --locked --no-default-features --test dot_lava_v113_legacy -- --nocapture)
+          if($LASTEXITCODE -ne 0){throw 'feature off falhou'}
+          $off|Write-Output
+          $on=@(cargo +stable test --locked --no-default-features --features qa-nether-lava-save --test dot_lava_v113_legacy -- --nocapture)
+          if($LASTEXITCODE -ne 0){throw 'feature on falhou'}
+          $on|Write-Output
+          $a=@($off|Where-Object {$_ -match '^LAVA_V113_LEGACY_BYTES '})
+          $b=@($on|Where-Object {$_ -match '^LAVA_V113_LEGACY_BYTES '})
+          if($a.Count -ne 1 -or $b.Count -ne 1 -or $a[0] -cne $b[0]){throw 'Bytes legados divergiram'}
       - name: Checagem demais alvos 
         working-directory: jogo
         run: cargo +stable check --locked --features qa-nether-lava-save --all-targets

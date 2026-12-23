@@ -3,8 +3,11 @@
 Base exata `dot/qa-lava-nether-levels` (78b40702). Referência factual Java
 1.21.1, SHA-1 cliente oficial 30c73b1c5da787909b2f73340419fdf13b9def88:
 atraso base 10/30 ticks, busca de declive 4/2, perda 1/2. Nenhum recurso
-Mojang incorporado. A altura nominal (8 − nível)/9 vem da prova anterior;
+Mojang incorporado. A auditoria adicional do cliente e mappings oficiais conferidos por SHA-1
+em memória confirmou FlowingFluid.getOwnHeight: quantidade dividida por 9;
+LavaFluid.Source.getAmount retorna 8. A altura nominal (8 − nível)/9 dos novos fluxos segue a referência;
 não se declara paridade dos cantos, altura de colunas ou atraso variável.
+A fonte legada conserva 0,875; o nominal Java é 8/9, ajuste isolado futuro.
 
 - A feature `qa-nether-lava-save` não liga o solver por si. Só um Nether
   vazio marcado explicitamente pelo harness usa níveis 975–981.
