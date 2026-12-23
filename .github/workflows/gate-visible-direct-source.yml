@@ -1,0 +1,53 @@
+name: "TechCraft: visibilidade direto das seções publicadas"
+on:
+  push:
+    branches: ['dot/qa-visible-direct-source']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  direct:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Comparação dos três caminhos e listas/bytes idênticos
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,qa-visible-index-queue --lib visible_direct_draw_trace_real -- --ignored --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          if($code -ne 0){throw 'regressao'}
+          $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if(-not ($out -cmatch '^VISIBLE_DIRECT_EXACT_OK worlds=2 radius=6 views=576 opaque=[1-9][0-9]* transparent=[1-9][0-9]* bytes=[1-9][0-9]* outside=4 missing_upload=1 stale_upload=1 stable_sort=1 gpu=0$')){throw 'listas/bytes'}
+          if(@($out|Where-Object {$_ -cmatch '^VISIBLE_DIRECT_CPU dim=.* samples=240 '}).Count -ne 2){throw 'medicoes'}
+      - name: Opt-in exige as duas flags e tem desligado por padrão
+        run: |
+          foreach($mode in @('0,0','1,0','0,1','1,1')){
+            $q,$d=$mode.Split(',')
+            $env:TECHCRAFT_PERF_VISIBLE_QUEUE=$q
+            $env:TECHCRAFT_PERF_VISIBLE_DIRECT=$d
+            $enabled=if($q -eq '1' -and $d -eq '1'){'1'}else{'0'}
+            $out=@(cargo +stable test --locked --release --features render,qa-visible-index-queue --lib visible_direct_requires_both_flags -- --nocapture --test-threads=1)
+            $code=$LASTEXITCODE
+            $out | Write-Output
+            if($code -ne 0 -or -not ($out -cmatch "VISIBLE_DIRECT_FLAGS_OK queue=$q direct=$d enabled=$enabled")){throw 'opt-in'}
+          }
+      - name: Compilação sem feature experimental
+        run: cargo +stable check --locked --features render --all-targets

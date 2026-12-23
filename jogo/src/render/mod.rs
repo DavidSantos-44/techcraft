@@ -13261,6 +13261,13 @@ impl ApplicationHandler for App {
                             active_count,
                             radius,
                             || {
+                                #[cfg(feature="qa-visible-index-queue")]
+                                if crate::occlusion::visible_direct_enabled(){
+                                    return crate::occlusion::visible_sections_from_published(
+                                        eye,gfx_ref.iter().flat_map(|g|g.chunks.iter().map(|(&cp,b)|(cp,&b.connectivity))),
+                                        streamer_ref.active_positions_ref(),
+                                    );
+                                }
                                 let connectivity = gfx_ref
                                     .as_ref()
                                     .map(|g| g.connectivity_map())

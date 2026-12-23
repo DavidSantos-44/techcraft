@@ -70,7 +70,10 @@ impl Scene {
         let eye=Vec3::new(x as f32+0.5,y,z as f32+0.5);
         let a=i as f32*std::f32::consts::TAU/24.;
         let dir=Vec3::new(a.sin(),-0.27,a.cos()).normalized();
-        let f=Frustum::from_view_proj(mat_mul(perspective(1.22,16./9.,0.1,260.),view_matrix(eye,dir)));
+        let settings=Settings::default();
+        let preset=settings.preset.settings();
+        let far=settings.radius as f32*16.*preset.fog_end_frac+160.;
+        let f=Frustum::from_view_proj(mat_mul(perspective(settings.fov_deg.to_radians(),16./9.,0.1,far),view_matrix(eye,dir)));
         (eye,f)
     }
 }
@@ -148,4 +151,80 @@ fn visible_index_draw_trace_real(){
     assert_eq!(total.views,576);assert!(total.opaque>0&&total.transparent>0&&total.bytes>0);
     assert!(total.hits>0&&total.misses>0);
     println!("VISIBLE_DRAW_EXACT_OK worlds=2 radius=6 shadows=1280 views={} opaque={} transparent={} bytes={} cache_hits={} cache_misses={} stable_sort=1 missing_upload=1 gpu=0",total.views,total.opaque,total.transparent,total.bytes,total.hits,total.misses);
+}
+
+#[test]
+#[ignore="medição release com coleta direta dos arrays publicados"]
+fn visible_direct_draw_trace_real(){
+    use crate::occlusion::visible_sections_from_published;
+    let mut totals=[Counters::default(),Counters::default()];
+    for (dim,seed,center) in [(Dimension::Overworld,10972397103727567392,ChunkPos::new(23,-15)),
+        (Dimension::Infernal,23,ChunkPos::new(-2,-3))]{
+        let mut scene=Scene::new(dim,seed,center);
+        let mut elapsed=[Vec::<f64>::new(),Vec::<f64>::new(),Vec::<f64>::new()];
+        for phase in 0..2{
+            if phase==1{
+                scene.active.retain(|p|(p.x+p.z).rem_euclid(5)!=0);
+                // Além dos uploads faltantes, alguns buffers antigos
+                // continuam publicados após perder o estado ativo.
+                scene.published.retain(|p,_|(p.x-p.z).rem_euclid(7)!=0);
+                assert!(scene.active.iter().any(|p|!scene.published.contains_key(p)));
+                assert!(scene.published.keys().any(|p|!scene.active.contains(p)));
+            }
+            for repeat in 0..6{
+                for i in 0..24{
+                    let (eye,frustum)=scene.camera(i);
+                    let run=|mode|{
+                        let t=Instant::now();
+                        let visible=if mode==2{
+                            visible_sections_from_published(eye,scene.published.iter().map(|(&cp,(conn,_))|(cp,conn)),&scene.active)
+                        }else{
+                            // Mesmo orçamento de Gfx::connectivity_map e
+                            // streamer.active_positions no caminho anterior.
+                            let mut conn=HashMap::with_capacity(scene.published.len()*SECTIONS_PER_CHUNK);
+                            for (&cp,(c,_)) in &scene.published{for (i,&v) in c.iter().enumerate(){
+                                conn.insert(SectionPos::new(cp,i),v);
+                            }}
+                            let active=scene.active.clone();
+                            if mode==0{visible_sections_qa::<false>(eye,&conn,&active)}else{visible_sections_qa::<true>(eye,&conn,&active)}
+                        };
+                        let rows=scene.rows(eye,&frustum,&visible);
+                        black_box(&rows);(visible,rows,t.elapsed().as_secs_f64()*1000.)
+                    };
+                    let mut result=[None,None,None];
+                    let start=(i+repeat+phase)%3;
+                    for offset in 0..3{let mode=((start+offset)%3)as usize;result[mode]=Some(run(mode));}
+                    let [(a,rows_a,ta),(b,rows_b,tb),(c,rows_c,tc)]=result.map(Option::unwrap);
+                    assert_eq!(a,b);assert_eq!(b,c);
+                    // Idênticos inclusive ordem e bytes, com os mesmos
+                    // buffers que o outro algoritmo teria selecionado.
+                    verify(rows_a,(rows_b.0.clone(),rows_b.1.clone()),&mut totals[0]);
+                    verify(rows_b,rows_c,&mut totals[1]);
+                    if repeat>0{for (v,t) in elapsed.iter_mut().zip([ta,tb,tc]){v.push(t);}}
+                }
+            }
+            // Fallback fora do mundo ativo, mas ainda com uploads pendentes.
+            let eye=Vec3::new(99999.,80.,-99999.);
+            let c=visible_sections_from_published(eye,scene.published.iter().map(|(&cp,(conn,_))|(cp,conn)),&scene.active);
+            assert_eq!(c.len(),scene.active.len()*SECTIONS_PER_CHUNK);
+            assert_eq!(c,visible_sections_qa::<false>(eye,&scene.connectivity(),&scene.active));
+        }
+        let p=|v:&mut Vec<f64>|{v.sort_by(f64::total_cmp);(v[v.len()/2],v[v.len()*95/100])};
+        let (a50,a95)=p(&mut elapsed[0]);let (b50,b95)=p(&mut elapsed[1]);let (c50,c95)=p(&mut elapsed[2]);
+        println!("VISIBLE_DIRECT_CPU dim={dim:?} samples={} p50_legacy={a50:.5} p50_queue={b50:.5} p50_direct={c50:.5} p95_legacy={a95:.5} p95_queue={b95:.5} p95_direct={c95:.5}",elapsed[0].len());
+    }
+    let [a,b]=totals;
+    assert_eq!(a.views,576);assert_eq!(b.views,576);
+    assert_eq!((a.bytes,a.opaque,a.transparent),(b.bytes,b.opaque,b.transparent));
+    assert!(a.bytes>0&&a.opaque>0&&a.transparent>0);
+    println!("VISIBLE_DIRECT_EXACT_OK worlds=2 radius=6 views={} opaque={} transparent={} bytes={} outside=4 missing_upload=1 stale_upload=1 stable_sort=1 gpu=0",a.views,a.opaque,a.transparent,a.bytes);
+}
+
+#[test]
+fn visible_direct_requires_both_flags(){
+    let on=|name|std::env::var_os(name).as_deref()==Some(std::ffi::OsStr::new("1"));
+    let queue=on("TECHCRAFT_PERF_VISIBLE_QUEUE");
+    let direct=on("TECHCRAFT_PERF_VISIBLE_DIRECT");
+    assert_eq!(crate::occlusion::visible_direct_enabled(),queue&&direct);
+    println!("VISIBLE_DIRECT_FLAGS_OK queue={} direct={} enabled={}",u8::from(queue),u8::from(direct),u8::from(queue&&direct));
 }

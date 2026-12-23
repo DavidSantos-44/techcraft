@@ -271,6 +271,31 @@ fn visible_sections_impl<const DENSE:bool>(
     connectivity: &HashMap<SectionPos, Connectivity>,
     active: &HashSet<ChunkPos>,
 ) -> HashSet<SectionPos> {
+    visible_sections_iter::<DENSE>(camera,connectivity.iter().map(|(&p,&c)|(p,c)),active)
+}
+
+/// Ensaio adicional: preenche a mesma grade diretamente a partir dos
+/// arrays publicados na GPU. Não duplica a BFS, nem usa chunks pendentes
+/// como se estivessem publicados.
+#[cfg(all(feature="qa-visible-index-queue",feature="render"))]
+pub(crate) fn visible_sections_from_published<'a>(
+    camera:Vec3, chunks:impl Iterator<Item=(ChunkPos,&'a [Connectivity;SECTIONS_PER_CHUNK])>,
+    active:&HashSet<ChunkPos>,
+)->HashSet<SectionPos>{
+    visible_sections_iter::<true>(camera,chunks.flat_map(|(cp,conn)|conn.iter().enumerate()
+        .map(move |(i,&c)|(SectionPos::new(cp,i),c))),active)
+}
+
+#[cfg(all(feature="qa-visible-index-queue",feature="render"))]
+pub(crate) fn visible_direct_enabled()->bool{
+    static FLAG:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    visible_index_enabled()&&*FLAG.get_or_init(||std::env::var_os("TECHCRAFT_PERF_VISIBLE_DIRECT").as_deref()==Some(std::ffi::OsStr::new("1")))
+}
+
+fn visible_sections_iter<const DENSE:bool>(
+    camera:Vec3,connectivity:impl Iterator<Item=(SectionPos,Connectivity)>,
+    active:&HashSet<ChunkPos>,
+)->HashSet<SectionPos>{
     let start = SectionPos::from_world(camera);
     let mut visible: HashSet<SectionPos> = HashSet::new();
     if !active.contains(&start.chunk) {
@@ -310,8 +335,8 @@ fn visible_sections_impl<const DENSE:bool>(
     };
     let mut conn_grid = vec![FULLY_CONNECTED; section_count];
     for (pos, conn) in connectivity {
-        if let Some(idx) = index_of(*pos) {
-            conn_grid[idx] = *conn;
+        if let Some(idx) = index_of(pos) {
+            conn_grid[idx] = conn;
         }
     }
     let mut active_grid = vec![false; width * depth];

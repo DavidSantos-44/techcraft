@@ -303,6 +303,10 @@ impl ChunkStreamer {
         self.active.clone()
     }
 
+    #[cfg(all(feature="qa-visible-index-queue",feature="render"))]
+    pub(crate) fn active_positions_ref(&self)->&HashSet<ChunkPos>{&self.active}
+
+
     pub fn pending_count(&self) -> usize {
         self.pending.len() + self.loading.len()
     }
