@@ -195,11 +195,11 @@ fn mesma_seed_mesmos_blocos_dois_historicos_save_e_backup_distintos() {
         .as_nanos();
     let path = std::env::temp_dir().join(format!("techcraft-riv1-{}-{id}.sav", std::process::id()));
     let mut old = World::new(seed);
-    assert!(old.set_cod_records(&[CodRecord {
+    assert!(old.set_cod_records(&[CodRecord {species:jogo_voxel::cod::FishSpecies::Cod,
         id: 1,
         pos: player_pos,
         yaw: 0.,
-        health: 3
+        health: 3,name:None
     }]));
     save_game(&old, &player, &HashMap::new(), &path).unwrap();
     let v21 = fs::read(&path).unwrap();

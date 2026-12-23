@@ -256,6 +256,10 @@ const SHEEP_COLOR_FOOTER:&[u8;4]=b"SCF3";
 pub const SAVE_VERSION_VILLAGER_RESTOCK:u32=62;
 pub const SAVE_VERSION_VILLAGER_INVENTORY:u32=80;
 pub const SAVE_VERSION_VILLAGER_BREED:u32=84;
+pub const SAVE_VERSION_FISH_BUCKET:u32=94;
+mod fish_bucket_profile;
+pub const SAVE_VERSION_FISH_SPECIES:u32=96;
+mod fish_species_profile;
 const VILLAGER_BREED_FOOTER:&[u8;4]=b"VBL4";
 const VILLAGER_BREED_ARCHIVE:&[u8;4]=b"VBL1";
 const VILLAGER_INVENTORY_FOOTER:&[u8;4]=b"VIN8";
@@ -289,14 +293,18 @@ fn supported_save_version(version:u32)->bool{
     if version==crate::jukebox_archive::VERSION{return true;}
     native_save_version(version)||version==SAVE_VERSION_DISPENSER
 }
-// Explicit precedence: V84 -> V80 -> V78 -> 70 -> 67 -> native.
+// Explicit precedence: V96 -> V94 -> V84 -> V80 -> V78 -> 70 -> 67 -> native.
 // Native, machine and jukebox cannot wrap flight or villager state.
 fn supported_pre_farm_version(version:u32)->bool{
     supported_save_version(version)||version==crate::projectile_archive::VERSION
 }
-fn supported_outer_save_version(version:u32)->bool{
+fn supported_pre_fish_version(version:u32)->bool{
     supported_pre_farm_version(version)||matches!(version,SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)
 }
+fn supported_outer_save_version(version:u32)->bool{
+    supported_pre_fish_species_version(version)||version==SAVE_VERSION_FISH_SPECIES
+}
+fn supported_pre_fish_species_version(version:u32)->bool{supported_pre_fish_version(version)||version==SAVE_VERSION_FISH_BUCKET}
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
 const SAVE_FEATURE_CHEST_POSE: u16 = 1;
@@ -652,7 +660,10 @@ fn write_slot(out: &mut Vec<u8>, slot: Option<ItemStack>) {
             out.push(stack.count);
             // Campo de desgaste sempre FFFF para colmeia/ninho;
             // v60 reserva os demais valores desses IDs para identidade.
-            let raw=stack.hive_payload.map(|id|id.get()).unwrap_or_else(||stack.durability.unwrap_or(0xFFFF));
+            // Fish payload has a disjoint, item-specific tagged encoding.
+            // V94 checks every claim and refuses a bare tagged legacy save.
+            let raw=stack.fish_bucket_health.map(|h|0xF100|u16::from(h.get()))
+                .or_else(||stack.hive_payload.map(|id|id.get())).unwrap_or_else(||stack.durability.unwrap_or(0xFFFF));
             out.extend_from_slice(&raw.to_le_bytes());
             out.extend_from_slice(&stack.enchants.pack().to_le_bytes());
             match stack.name {
@@ -859,41 +870,46 @@ impl VanillaSavedSlots<'_> {
 }
 
 
-fn push_hive_claim(out:&mut Vec<ItemStack>,slot:Option<ItemStack>){
-    if let Some(s)=slot.filter(|s|s.hive_payload.is_some()){out.push(s);}
+fn push_component_claim(out:&mut Vec<ItemStack>,slot:Option<ItemStack>,accept:fn(ItemStack)->bool){
+    if let Some(s)=slot.filter(|s|accept(*s)){out.push(s);}
 }
-pub(crate) fn collect_survival_hive_claims(s:&SurvivalState,out:&mut Vec<ItemStack>){
-    push_hive_claim(out,s.offhand());
-    for &slot in s.inventory.slots.iter().chain(&s.armor){push_hive_claim(out,slot);}
-    if let Some(c)=s.ender_storage(){for &slot in &c.slots{push_hive_claim(out,slot);}}
+fn push_hive_claim(out:&mut Vec<ItemStack>,slot:Option<ItemStack>){push_component_claim(out,slot,|s|s.hive_payload.is_some());}
+fn collect_survival_component_claims(s:&SurvivalState,out:&mut Vec<ItemStack>,accept:fn(ItemStack)->bool){
+    push_component_claim(out,s.offhand(),accept);
+    for &slot in s.inventory.slots.iter().chain(&s.armor){push_component_claim(out,slot,accept);}
+    if let Some(c)=s.ender_storage(){for &slot in &c.slots{push_component_claim(out,slot,accept);}}
 }
+pub(crate) fn collect_survival_hive_claims(s:&SurvivalState,out:&mut Vec<ItemStack>){collect_survival_component_claims(s,out,|s|s.hive_payload.is_some());}
 fn player_hive_claims(player:Option<&PlayerSave>,out:&mut Vec<ItemStack>){
     if let Some(p)=player{collect_survival_hive_claims(&p.survival,out);}
 }
-fn dimension_hive_claims(world:&World,slots:&VanillaSavedSlots<'_>,tech:Option<&TechState>,live_drops:Option<&[crate::drops::DroppedItem]>,out:&mut Vec<ItemStack>){
-    for d in live_drops.unwrap_or_else(||world.drop_records()){push_hive_claim(out,Some(d.stack));}
-    for machine in world.dispensers.inventories.values(){for &slot in &machine.slots{push_hive_claim(out,slot);}}
-    if live_drops.is_some(){for &(_,stack) in &world.dispensers.orphaned{push_hive_claim(out,Some(stack));}}
+fn dimension_component_claims(world:&World,slots:&VanillaSavedSlots<'_>,tech:Option<&TechState>,live_drops:Option<&[crate::drops::DroppedItem]>,out:&mut Vec<ItemStack>,accept:fn(ItemStack)->bool,include_extra:bool){
+    for d in live_drops.unwrap_or_else(||world.drop_records()){push_component_claim(out,Some(d.stack),accept);}
+    for machine in world.dispensers.inventories.values(){for &slot in &machine.slots{push_component_claim(out,slot,accept);}}
+    if live_drops.is_some(){for &(_,stack) in &world.dispensers.orphaned{push_component_claim(out,Some(stack),accept);}}
 
-    for f in world.item_frames(){push_hive_claim(out,f.content);}
-    for c in world.campfire_records(){for slot in c.slots.iter().flatten(){push_hive_claim(out,Some(slot.input));}}
-    for c in slots.chests.values(){for &s in &c.slots{push_hive_claim(out,s);}}
-    for f in slots.furnaces.values(){for s in f.inventory_slots(){push_hive_claim(out,s);}}
-    for a in slots.anvils.values(){push_hive_claim(out,a.left);push_hive_claim(out,a.right);}
-    for e in slots.enchanting.values(){push_hive_claim(out,e.item);push_hive_claim(out,e.lapis);}
+    for f in world.item_frames(){push_component_claim(out,f.content,accept);}
+    for c in world.campfire_records(){for slot in c.slots.iter().flatten(){push_component_claim(out,Some(slot.input),accept);}}
+    for c in slots.chests.values(){for &s in &c.slots{push_component_claim(out,s,accept);}}
+    for f in slots.furnaces.values(){for s in f.inventory_slots(){push_component_claim(out,s,accept);}}
+    for a in slots.anvils.values(){push_component_claim(out,a.left,accept);push_component_claim(out,a.right,accept);}
+    for e in slots.enchanting.values(){push_component_claim(out,e.item,accept);push_component_claim(out,e.lapis,accept);}
     if let Some(brewing)=slots.brewing{for b in brewing.values(){
-        push_hive_claim(out,b.ingredient);push_hive_claim(out,b.fuel);for s in b.bottles{push_hive_claim(out,s);}
+        push_component_claim(out,b.ingredient,accept);push_component_claim(out,b.fuel,accept);for s in b.bottles{push_component_claim(out,s,accept);}
     }}
     if let Some(tech)=tech{
-        for m in tech.machines.values(){for s in [m.input,m.fuel,m.output]{push_hive_claim(out,s);}}
-        for c in tech.conduits.values(){push_hive_claim(out,c.item_buffer);}
-        for i in tech.digital.interfaces.values(){push_hive_claim(out,i.buffer);}
+        for m in tech.machines.values(){for s in [m.input,m.fuel,m.output]{push_component_claim(out,s,accept);}}
+        for c in tech.conduits.values(){push_component_claim(out,c.item_buffer,accept);}
+        for i in tech.digital.interfaces.values(){push_component_claim(out,i.buffer,accept);}
         for k in tech.kinetic.nodes.values(){
-            for s in [k.input,k.output,k.hopper_buffer]{push_hive_claim(out,s);}
-            for b in &k.belt_items{push_hive_claim(out,Some(b.stack));}
-            if let Some(tail)=&k.hopper_extra_qa{for &s in tail.iter(){push_hive_claim(out,s);}}
+            for s in [k.input,k.output,k.hopper_buffer]{push_component_claim(out,s,accept);}
+            for b in &k.belt_items{push_component_claim(out,Some(b.stack),accept);}
+            if include_extra{if let Some(tail)=&k.hopper_extra_qa{for &s in tail.iter(){push_component_claim(out,s,accept);}}}
         }
     }
+}
+fn dimension_hive_claims(world:&World,slots:&VanillaSavedSlots<'_>,tech:Option<&TechState>,live_drops:Option<&[crate::drops::DroppedItem]>,out:&mut Vec<ItemStack>){
+    dimension_component_claims(world,slots,tech,live_drops,out,|s|s.hive_payload.is_some(),true);
 }
 pub(crate) fn collect_live_hive_dimension(world:&World,extras:&SaveExtras<'_>,drops:&[crate::drops::DroppedItem],out:&mut Vec<ItemStack>){
     dimension_hive_claims(world,&VanillaSavedSlots::from(extras),extras.tech,Some(drops),out);
@@ -993,7 +1009,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None);
-    wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others)
+    fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,player,extras,others), world,player,extras,others)
 }
 fn wrap_projectiles(base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
     let states=std::iter::once((world,extras)).chain(others.iter().copied())
@@ -1088,7 +1104,7 @@ pub fn game_to_bytes_with_discoveries(
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
 ) -> Result<Vec<u8>,SaveError> {
     let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress)?;
-    Ok(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others))
+    Ok(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,Some(player),extras,others),world,Some(player),extras,others))
 }
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_with_discoveries_inner(
@@ -2101,7 +2117,9 @@ fn read_squid_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [Dime
 
 fn write_cod(out:&mut Vec<u8>, r:&crate::cod::CodRecord) {
     write_vehicle(out,r.id,r.pos,r.yaw);
-    out.push(r.health);
+    // COD1 health byte: 0..3 unchanged; 0xE1..E3 marks a salmon
+    // record explicitly. V96 certifies dimension + ID + species.
+    out.push(match r.species{crate::cod::FishSpecies::Cod=>r.health,crate::cod::FishSpecies::Salmon=>0xE0|r.health});
 }
 
 fn read_cod_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [DimensionSave])->Result<(),SaveError> {
@@ -2111,7 +2129,9 @@ fn read_cod_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [Dimens
         let mut rows=Vec::with_capacity(count);
         for _ in 0..count {
             let (id,pos,yaw)=read_vehicle(payload)?;
-            rows.push(crate::cod::CodRecord{id,pos,yaw,health:payload.u8()?});
+            let raw=payload.u8()?;
+            let (species,health)=match raw{0..=3=>(crate::cod::FishSpecies::Cod,raw),0xE1..=0xE3=>(crate::cod::FishSpecies::Salmon,raw&0x0F),_=>return Err(SaveError::CorruptChunk)};
+            rows.push(crate::cod::CodRecord{species,id,pos,yaw,health,name:None});
         }
         dest.set_cod_records(&rows).then_some(()).ok_or(SaveError::CorruptChunk)
       })
@@ -3069,29 +3089,35 @@ impl<'a> Reader<'a> {
         let item = ItemId(self.u16()?);
         let count = self.u8()?;
         let durability_raw = self.u16()?;
-        let (enchants, name) = if version >= 5 {
+        let (enchants, name, canonical_name, empty_packed) = if version >= 5 {
             let packed = self.u32()?;
             let name_len = self.u8()? as usize;
             let name_bytes = self.take(name_len)?;
             let name = std::str::from_utf8(name_bytes).ok().and_then(ItemName::new);
-            (EnchantSet::unpack(packed), name)
+            (EnchantSet::unpack(packed), name, name.map(|n| n.as_str().as_bytes()==name_bytes).unwrap_or(name_bytes.is_empty()), packed==0)
         } else {
-            (EnchantSet::new(), None)
+            (EnchantSet::new(), None,true,true)
         };
+        if crate::cod::FishSpecies::from_bucket(item).is_some()&&durability_raw!=0xFFFF&&(count!=1||!canonical_name||!empty_packed) {return Err(SaveError::CorruptChunk);}
         if item.is_none() || count == 0 {
             return Ok(None);
         }
         let hive_payload=if crate::hive_bundle::hive_item(item)&&durability_raw!=0xFFFF{
             Some(crate::hive_bundle::HiveBundleId::new(durability_raw).ok_or(SaveError::CorruptChunk)?)
         }else{None};
+        let fish_bucket_health=if crate::cod::FishSpecies::from_bucket(item).is_some()&&durability_raw!=0xFFFF{
+            if durability_raw&0xFF00!=0xF100||count!=1||!enchants.is_empty(){return Err(SaveError::CorruptChunk);}
+            Some(crate::cod::BucketFishHealth::new((durability_raw&0xFF)as u8).ok_or(SaveError::CorruptChunk)?)
+        }else{None};
         Ok(Some(ItemStack {
             item,
             count,
-            durability: if durability_raw == 0xFFFF||hive_payload.is_some() { None } else { Some(durability_raw) },
+            durability: if durability_raw == 0xFFFF||hive_payload.is_some()||fish_bucket_health.is_some() { None } else { Some(durability_raw) },
             enchants,
             name,
             shulker_box: None,
             hive_payload,
+            fish_bucket_health,
         }))
     }
     fn amounts(&mut self) -> Result<Vec<(ItemId, u32)>, SaveError> {
@@ -3217,11 +3243,19 @@ fn apply_villager_breed(loaded:&mut SaveGame,payload:&[u8])->Result<(),SaveError
 }
 fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<SaveGame,SaveError>{
     let (base,payload)=split_villager_inventory(data)?;
-    let mut loaded=game_from_bytes(&base)?;
+    let mut loaded=game_from_bytes_body(&base)?;
     apply_villager_inventory(&mut loaded,payload,allow_breed_food)?;
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    let version=save_version_of(data);
+    if version==Some(SAVE_VERSION_FISH_SPECIES){return fish_species_profile::open(data);}
+    let game=if version==Some(SAVE_VERSION_FISH_BUCKET){fish_bucket_profile::open(data)?}
+        else{let g=game_from_bytes_body(data)?;if fish_bucket_profile::has_claims(&g){return Err(SaveError::CorruptChunk);}g};
+    if fish_species_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
+    Ok(game)
+}
+fn game_from_bytes_body(data:&[u8])->Result<SaveGame,SaveError>{
     if save_version_of(data)==Some(SAVE_VERSION_VILLAGER_BREED){
         let (base,payload)=split_villager_breed(data)?;
         let mut loaded=read_villager_inventory_envelope(&base,true)?;
@@ -3233,7 +3267,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
         let (base,payload)=crate::projectile_archive::split_game(data)?;
         let inner=save_version_of(&base).ok_or(SaveError::BadMagic)?;
         if inner==crate::projectile_archive::VERSION||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
-        let mut loaded=game_from_bytes(&base)?;
+        let mut loaded=game_from_bytes_body(&base)?;
         crate::projectile_archive::restore_game(&mut loaded,payload)?;
         return Ok(loaded);
     }
@@ -5040,7 +5074,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_BARREL|SAVE_VERSION_DISPENSER|SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-jukebox")]
     if save_version_of(bytes)==Some(crate::jukebox_archive::VERSION){game_from_bytes(bytes)?;}
-    if save_version_of(bytes)==Some(crate::projectile_archive::VERSION){game_from_bytes(bytes)?;}
+    if save_version_of(bytes)==Some(crate::projectile_archive::VERSION)||matches!(save_version_of(bytes),Some(SAVE_VERSION_FISH_BUCKET|SAVE_VERSION_FISH_SPECIES)){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
 }
 
@@ -6201,7 +6235,8 @@ fn decoracao_animais_mixed_envelopes_all_twenty_four(){
     assert_eq!(crate::mob_model::EntitySheet::WolfWild.layer(),crate::texture::TILE_WOLF_SHEET);
     assert_eq!(crate::texture::TILE_BARREL_TOP,crate::texture::TILE_DISPENSER_VERTICAL+1);
     assert_eq!(crate::texture::TILE_RABBIT_STEW,crate::texture::TILE_BARREL_OPEN+1);
-    assert_eq!(crate::texture::ATLAS_LAYERS,crate::texture::TILE_BARREL_TOP as u32+4+8);
+    assert_eq!(crate::texture::TILE_SALMON_BUCKET as u32,crate::texture::TILE_BARREL_TOP as u32+4+8);
+    assert_eq!(crate::texture::ATLAS_LAYERS,crate::texture::TILE_BARREL_TOP as u32+4+8+2);
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",
@@ -6450,6 +6485,97 @@ fn decoracao_animais_mixed_envelopes_all_twenty_four(){
                     assert_eq!(next,reopened);reopened=next;
                 }
                 assert_eq!(crate::advancement::wrap_qa_save(reopened,&again).unwrap(),signed);
+                // Extend the *same* 31-footer fixture, including BAR1,
+                // the live projectile and both village archives. Two
+                // item carriers and two live records force FSH1/FSP1.
+                {
+                    use crate::cod::{BucketFishHealth,CodRecord,FishSpecies};
+                    use crate::item::{ITEM_COD_BUCKET,ITEM_SALMON_BUCKET};
+                    let cp=Vec3::new(6.5,151.3,6.5);
+                    let cod=CodRecord{species:FishSpecies::Cod,id:111,pos:cp,yaw:0.,health:2,name:ItemName::new("Nemo")};
+                    let salmon=CodRecord{species:FishSpecies::Salmon,id:112,pos:cp+Vec3::new(1.,0.,0.),yaw:0.4,health:1,name:ItemName::new("Rio")};
+                    assert!(w.cod_records().is_empty());assert!(p.survival.inventory.slots[7].is_none());
+                    assert!(w.dispensers.inventories[&machine].slots[3].is_none());
+                    let mut cb=ItemStack::new(&items,ITEM_COD_BUCKET,1);
+                    cb.name=cod.name;cb.fish_bucket_health=BucketFishHealth::new(2);
+                    let mut sb=ItemStack::new(&items,ITEM_SALMON_BUCKET,1);
+                    sb.name=salmon.name;sb.fish_bucket_health=BucketFishHealth::new(1);
+                    let split_footer=|bytes:&[u8],magic:&[u8;4],inner:u32|{
+                        let f=bytes.len()-16;assert_eq!(&bytes[f+8..f+12],magic);
+                        assert_eq!(u32::from_le_bytes(bytes[f+4..f+8].try_into().unwrap()),inner);
+                        let n=u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;
+                        let mut base=bytes[..f-n].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());
+                        let crc=crc32(&base);base.extend_from_slice(&crc.to_le_bytes());base
+                    };
+                    let mut barrel_content=crate::storage::ChestState::new();barrel_content.slots[5]=Some(cb);
+                    let barrel_slots=HashMap::from([(barrel_pos,barrel_content)]);
+                    let save_with_storage=|w:&World,p:&PlayerSave,mob:&Mob,end:&EndgameState,chests:&HashMap<IVec3,crate::storage::ChestState>|{
+                        let plain=SaveExtras{furnaces:&Default::default(),chests:&Default::default(),button_timers:&Default::default(),
+                            enchanting:&Default::default(),anvils:&Default::default(),brewing:None,tech:None,village:None,endgame:None,structures:None,wither:None,beacons:None};
+                        let e=SaveExtras{village:Some(VillageSave{state:&state,mobs:std::slice::from_ref(mob)}),endgame:Some(end),chests,..plain};
+                        let worlds:Vec<_>=Dimension::ALL.into_iter().filter(|d|*d!=w.dimension).map(|d|World::new_dimension(w.seed,d)).collect();
+                        let others:Vec<_>=worlds.iter().map(|w|(w,&plain)).collect();
+                        game_to_bytes_with_discoveries(w.seed,w,p,&e,&others,&Weather::new(w.seed),None,&Default::default()).unwrap()
+                    };
+                    assert!(w.set_cod_records(&[cod]));p.survival.inventory.slots[7]=Some(cb);
+                    let v94=save_with_storage(&w,&p,&farmer,&end,&barrel_slots);assert_eq!(save_version_of(&v94),Some(94));
+                    let bare84=split_footer(&v94,b"FSF1",84);
+                    assert!(game_from_bytes(&bare84).is_err(),"bare cod payload");
+                    assert!(w.set_cod_records(&[cod,salmon]));
+                    w.dispensers.inventories.get_mut(&machine).unwrap().slots[3]=Some(sb);
+                    let v96=save_with_storage(&w,&p,&farmer,&end,&barrel_slots);assert_eq!(save_version_of(&v96),Some(96));
+                    let inside94=split_footer(&v96,b"FSPF",94);
+                    assert!(game_from_bytes(&inside94).is_err(),"bare salmon claim");
+                    let inside84=split_footer(&inside94,b"FSF1",84);
+                    let (inside80,_)=split_villager_breed(&inside84).unwrap();
+                    let (inside78,_)=split_villager_inventory(&inside80).unwrap();
+                    let (inside70,_)=crate::projectile_archive::split_game(&inside78).unwrap();
+                    let (inside67,_)=split_machine_outer(&inside70).unwrap();
+                    let jbx=crate::jukebox_archive::split_game(&inside67).unwrap();
+                    let native=jbx.base.as_ref();assert_eq!(save_version_of(native),Some(77));
+                    let mut tail=native.len()-4;
+                    for(magic,inner,size)in [(b"BAR1",76,8),(b"WLF1",73,0),(b"PGS1",66,0),(b"MCF4",75,8),(b"POT1",74,8),(b"AST2",72,0),
+                       (b"HSG1",68,8),(b"OAX1",65,8),(b"CHN1",64,8),(b"HNY1",61,8),(b"SGS2",60,0),(b"HVB2",63,0),
+                       (b"PNF1",62,0),(b"VRC2",59,0),(b"OBS1",58,0),(b"SCF3",57,8),(b"BGR2",56,0),(b"BEE2",55,0),
+                       (b"SGN1",54,0),(b"GFI1",53,0),(b"SQI1",52,0),(b"EPH1",51,12),(b"IFM2",50,8),(b"ABS1",49,12)]{
+                        assert_eq!(&native[tail-4..tail],magic);
+                        assert_eq!(u32::from_le_bytes(native[tail-8..tail-4].try_into().unwrap()),inner);
+                        tail-=if size==0{12+u32::from_le_bytes(native[tail-12..tail-8].try_into().unwrap())as usize}else{size};
+                    }
+                    assert_eq!(&native[tail-4..tail],b"FEX1");
+                    // A valid CRC is insufficient to authorize reordered
+                    // or stripped species/name layers.
+                    let mut bad=v96.clone();let n=bad.len();bad[n-12..n-8].copy_from_slice(&96u32.to_le_bytes());
+                    let crc=crc32(&bad[..n-4]);bad[n-4..].copy_from_slice(&crc.to_le_bytes());assert!(game_from_bytes(&bad).is_err());
+                    let avn=crate::advancement::wrap_qa_save(v96.clone(),&progress).unwrap();
+                    assert_eq!(save_version_of(&avn),Some(69));assert!(game_from_bytes(&avn).is_err());
+                    let (mut reopening,got_progress)=crate::advancement::split_qa_save(&avn).unwrap();
+                    assert_eq!(got_progress,progress);assert_eq!(reopening,v96);
+                    for _ in 0..2{
+                        let got=game_from_bytes(&reopening).unwrap();assert_eq!(got.versao,96);
+                        assert_eq!(got.world.cod_records(),&[cod,salmon]);
+                        assert_eq!(got.player.as_ref().unwrap().survival.inventory.slots[7],Some(cb));
+                        assert_eq!(got.world.dispensers.inventories[&machine].slots[3],Some(sb));
+                        assert_eq!(got.world.dispensers.inventories[&machine].slots[2],Some(barrel_item));
+                        assert_eq!(got.world.dispensers.inventories[&machine].slots[0],Some(hive));
+                        assert_eq!(got.world.get_block(barrel_pos),crate::barrel::Facing(4).id());
+                        assert_eq!(got.chests[&barrel_pos].slots[5],Some(cb));
+                        assert_eq!(got.world.jukebox_record(jb).unwrap().ticks,17);
+                        assert_eq!(got.endgame.projectiles.as_slice(),&[flight]);
+                        assert_eq!(got.world.villager_breed.as_ref().unwrap().life(farmer.id),life);
+                        assert_eq!(got.world.villager_farm.as_ref().unwrap().inventories[&farmer.id],stock);
+                        let next=save_with_storage(&got.world,got.player.as_ref().unwrap(),&got.village_mobs[0],&got.endgame,&got.chests);
+                        assert_eq!(next,reopening);reopening=next;
+                    }
+                    assert_eq!(crate::advancement::wrap_qa_save(reopening,&got_progress).unwrap(),avn);
+                    // Remove only the V96 state: exact V94 bytes,
+                    // then remove V94: reproduce untouched Geral19.
+                    assert!(w.set_cod_records(&[cod]));w.dispensers.inventories.get_mut(&machine).unwrap().slots[3]=None;
+                    assert_eq!(save_with_storage(&w,&p,&farmer,&end,&barrel_slots),v94);
+                    assert!(w.set_cod_records(&[]));p.survival.inventory.slots[7]=None;
+                    assert_eq!(save_with(&w,&p,&farmer,&end),all);
+                    println!("GENERAL_FISH_33_FOOTERS_OK advancement=69 species=96 bucket=94 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 reopens=2 corrupt=1 stripped=2 removal=2 barrel_fish=1 exact=1");
+                }
                 w.set_block_quiet(barrel_pos,old_barrel_cell);
                 let carried=save_with(&w,&p,&farmer,&end);
                 let loaded=game_from_bytes(&carried).unwrap();

@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,Salmon,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 43;
+pub const ENTITY_SHEET_COUNT:u32=44;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::Salmon,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -121,6 +121,7 @@ impl EntitySheet {
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
             Bee|BeeNectar|BeeAngry|BeeAngryNectar=>(64.,64.),
+            Salmon=>(32.,32.),
             EndCrystal => (128.0, 64.0),
             Dragon => (256.0, 256.0),
             _ => (64.0, 64.0),
@@ -130,6 +131,7 @@ impl EntitySheet {
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
         if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
+        else if self==Self::Salmon{tex::TILE_SALMON_SHEET}
         else if self==Self::Squid{tex::TILE_SQUID_SHEET}
         else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
         else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
@@ -1974,10 +1976,37 @@ pub fn wolf_parts(sheet:EntitySheet,sitting:bool,swing:f32)->Vec<MobPart>{
     parts
 }
 
+/// Articulação e proporções verificadas na referência Java 1.21.1.
+/// Geometria local do TechCraft, tabela fixa de 8 partes; faces no gerador compartilhado.
+/// A folha já foi convertida uma vez na inicialização.
+pub fn salmon_parts(ticks:f32,wet:bool)->[MobPart;8]{
+    let sheet=EntitySheet::Salmon;let t=tex::TILE_WOOL;
+    let paint=[153,98,98];
+    let box_part=|cx,y,z,w,h,d,uv,size,color|MobPart::bx(cx,y,z,w,h,d,t,t)
+        .sheet(sheet,uv,size,false,color,Feature::None);
+    // Inverte Y do desenho, centraliza o comprimento no espaço do motor.
+    let pivot=Vec3::new(0.,2.5*PX,-1.5*PX);
+    let bend=-(if wet{1.}else{1.3})*0.25*((if wet{1.}else{1.7})*0.6*ticks).sin();
+    [
+        box_part(0.,0.,-5.5,3.,5.,8.,[0.,0.],[3.,5.,8.],paint),
+        box_part(0.,0.,2.5,3.,5.,8.,[0.,13.],[3.,5.,8.],paint).rotated(pivot,0.,bend,0.),
+        box_part(0.,0.5,-11.,2.,4.,3.,[22.,0.],[2.,4.,3.],[115,106,93]),
+        box_part(0.,0.,9.5,0.,5.,6.,[20.,10.],[0.,5.,6.],[105,90,84]).rotated(pivot,0.,bend,0.),
+        box_part(0.,5.,-3.,0.,2.,3.,[2.,1.],[0.,2.,3.],[107,88,76]),
+        box_part(0.,5.,-0.5,0.,2.,4.,[0.,2.],[0.,2.,4.],[107,88,76]).rotated(pivot,0.,bend,0.),
+        // Membrana lateral: a área útil da folha é 2×2; evita amostrar
+        // coordenadas negativas de uma face degenerada do modelo Java.
+        MobPart::bx(-2.5,1.,-8.5,2.,0.,2.,t,t).flat(sheet,[0.,0.,2.,2.],true,[101,83,73])
+            .rotated(Vec3::new(-1.5*PX,1.*PX,-9.5*PX),0.,0.,0.785398),
+        MobPart::bx(2.5,1.,-8.5,2.,0.,2.,t,t).flat(sheet,[2.,0.,2.,2.],false,[101,83,73])
+            .rotated(Vec3::new(1.5*PX,1.*PX,-9.5*PX),0.,0.,-0.785398),
+    ]
+}
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
     let parts: Vec<MobPart> = match sheet {
+        EntitySheet::Salmon=>salmon_parts(0.,true).to_vec(),
         EntitySheet::Bed => {
             let mut v = bed_parts(true);
             v.extend(bed_parts(false));

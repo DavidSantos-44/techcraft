@@ -87,7 +87,7 @@ pub fn decode(base:&[u8],archive:Option<&[u8]>,is_jukebox:impl Fn(Anchor)->bool)
             if name.as_str()!=s{return Err(ArchiveError::InvalidRecord);}
             Some(name)
         };
-        let record=Record{stack:ItemStack{item,count:1,durability:None,enchants,name,shulker_box:None,hive_payload:None},ticks,playing};
+        let record=Record{stack:ItemStack{item,count:1,durability:None,enchants,name,shulker_box:None,hive_payload:None,fish_bucket_health:None},ticks,playing};
         if !a.valid()||!record.valid(){return Err(ArchiveError::InvalidRecord);}
         if !is_jukebox(a){return Err(ArchiveError::Orphan);}
         if boxes.occupied.insert(a,record).is_some(){return Err(ArchiveError::Duplicate);}

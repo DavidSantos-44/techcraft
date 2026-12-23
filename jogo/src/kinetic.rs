@@ -946,7 +946,7 @@ impl KineticState {
             let below=pos+IVec3::new(0,-1,0);
             if let Some(chest)=shulker_hopper_endpoint(world,below,chests,boxes) {
                 for slot in &mut slots {
-                    if let Some(stack)=slot.filter(|&s|crate::shulker_box::valid_contents(s,items)) {
+                    if let Some(stack)=slot.filter(|&s|crate::shulker_box::valid_optional_contents(s,items)) {
                         let one=ItemStack {count:1,..stack};
                         if chest.add(one,items).is_none() {
                             *slot=(stack.count>1).then(||ItemStack {count:stack.count-1,..stack});
@@ -960,7 +960,7 @@ impl KineticState {
             let above=pos+IVec3::new(0,1,0);
             if let Some(chest)=shulker_hopper_endpoint(world,above,chests,boxes) {
                 for src in &mut chest.slots {
-                    if let Some(stack)=src.filter(|&s|crate::shulker_box::valid_contents(s,items)) {
+                    if let Some(stack)=src.filter(|&s|crate::shulker_box::valid_optional_contents(s,items)) {
                         let one=ItemStack {count:1,..stack};
                         if crate::item::add_to_slots(&mut slots,one,items).is_none() {
                             *src=(stack.count>1).then(||ItemStack {count:stack.count-1,..stack});

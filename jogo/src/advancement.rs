@@ -104,15 +104,15 @@ enum Criterion{
     BredAnimal(Option<String>),
     TamedAnimal,
     BrewedPotion,
-    FilledCodBucket,
+    FilledBucket(crate::item::ItemId),
     ShieldProjectileBlocked,
     Unsupported,
 }
 #[derive(Clone,Debug)]
-pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str), Enchanted{item:&'a ItemStack,levels:u32}, FishingCaught(&'a ItemStack), EnteredStronghold, PlayerKilledEntity{entity:&'a str,dimension:Dimension}, BredAnimal{child:&'a str}, TamedAnimal, BrewedPotion, FilledCodBucket, ShieldProjectileBlocked }
-impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6,Self::Enchanted{..}=>7,Self::FishingCaught(_)=>8,Self::EnteredStronghold=>9,Self::PlayerKilledEntity{..}=>10,Self::BredAnimal{..}=>11,Self::TamedAnimal=>12,Self::BrewedPotion=>13,Self::FilledCodBucket=>14,Self::ShieldProjectileBlocked=>15}}}
+pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str), Enchanted{item:&'a ItemStack,levels:u32}, FishingCaught(&'a ItemStack), EnteredStronghold, PlayerKilledEntity{entity:&'a str,dimension:Dimension}, BredAnimal{child:&'a str}, TamedAnimal, BrewedPotion, FilledBucket(crate::item::ItemId), ShieldProjectileBlocked }
+impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6,Self::Enchanted{..}=>7,Self::FishingCaught(_)=>8,Self::EnteredStronghold=>9,Self::PlayerKilledEntity{..}=>10,Self::BredAnimal{..}=>11,Self::TamedAnimal=>12,Self::BrewedPotion=>13,Self::FilledBucket(_)=>14,Self::ShieldProjectileBlocked=>15}}}
 impl Criterion{
-    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Enchanted(..)=>Some(7),Self::Fishing(_)=>Some(8),Self::StrongholdLocation=>Some(9),Self::KilledEntity{..}=>Some(10),Self::BredAnimal(_)=>Some(11),Self::TamedAnimal=>Some(12),Self::BrewedPotion=>Some(13),Self::FilledCodBucket=>Some(14),Self::ShieldProjectileBlocked=>Some(15),Self::Unsupported=>None}}
+    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Enchanted(..)=>Some(7),Self::Fishing(_)=>Some(8),Self::StrongholdLocation=>Some(9),Self::KilledEntity{..}=>Some(10),Self::BredAnimal(_)=>Some(11),Self::TamedAnimal=>Some(12),Self::BrewedPotion=>Some(13),Self::FilledBucket(_)=>Some(14),Self::ShieldProjectileBlocked=>Some(15),Self::Unsupported=>None}}
     fn matches(&self,event:&Event<'_>)->bool{match (self,event){
         (Self::Tick,Event::Tick)=>true,
         (Self::Inventory(p),Event::InventoryChanged{changed,inventory})=>p.matches(*changed,inventory),
@@ -131,7 +131,7 @@ impl Criterion{
         (Self::BredAnimal(rule),Event::BredAnimal{child})=>rule.as_deref().is_none_or(|e|e==*child),
         (Self::TamedAnimal,Event::TamedAnimal)=>true,
         (Self::BrewedPotion,Event::BrewedPotion)=>true,
-        (Self::FilledCodBucket,Event::FilledCodBucket)=>true,
+        (Self::FilledBucket(wanted),Event::FilledBucket(actual))=>wanted==actual,
         (Self::ShieldProjectileBlocked,Event::ShieldProjectileBlocked)=>true,
         _=>false
     }}
@@ -253,11 +253,16 @@ fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Opti
         "minecraft:brewed_potion" if fields(c,&[])=>Some(Criterion::BrewedPotion),
         "minecraft:entity_hurt_player"=>shield_projectile_rule(c),
         // Java 1.21.1 tactical_fishing has four individual criteria.
-        // Only cod capture exists; future fish do not award progress early.
+        // Match the actual captured bucket; other species remain unsupported.
         "minecraft:filled_bucket" if fields(c,&["item"])=>{
             let item=c.get("item")?;
             if !fields(item,&["items"]){return None;}
-            (item.get("items")?.as_str()?=="minecraft:cod_bucket").then_some(Criterion::FilledCodBucket)
+            let bucket=match item.get("items")?.as_str()?{
+                "minecraft:cod_bucket"=>crate::item::ITEM_COD_BUCKET,
+                "minecraft:salmon_bucket"=>crate::item::ITEM_SALMON_BUCKET,
+                _=>return None,
+            };
+            Some(Criterion::FilledBucket(bucket))
         },
         _=>None
     }
@@ -748,7 +753,7 @@ fn container_advancement_exact_cod_and_potion_rules(){
     let rows=vec![
         make("nether/qa_potion","brewed_potion","{}"),
         make("husbandry/qa_cod","filled_bucket",r#"{"item":{"items":"minecraft:cod_bucket"}}"#),
-        make("husbandry/qa_salmon","filled_bucket",r#"{"item":{"items":"minecraft:salmon_bucket"}}"#),
+        make("husbandry/qa_tropical","filled_bucket",r#"{"item":{"items":"minecraft:tropical_fish_bucket"}}"#),
         make("nether/qa_potion_filter","brewed_potion",r#"{"potion":"minecraft:strength"}"#),
         make("husbandry/qa_cod_extra","filled_bucket",r#"{"item":{"items":"minecraft:cod_bucket","count":2}}"#),
     ];
@@ -756,8 +761,8 @@ fn container_advancement_exact_cod_and_potion_rules(){
     let cat=Catalog::new(rows).unwrap();let mut progress=Progress::default();let mut xp=crate::experience::Experience::new();
     assert!(progress.observe_xp(&cat,Event::Tick,&mut xp).is_empty());
     assert_eq!(progress.observe_xp(&cat,Event::BrewedPotion,&mut xp).len(),1);
-    assert_eq!(progress.observe_xp(&cat,Event::FilledCodBucket,&mut xp).len(),1);
-    assert!(progress.observe_xp(&cat,Event::FilledCodBucket,&mut xp).is_empty());
+    assert_eq!(progress.observe_xp(&cat,Event::FilledBucket(crate::item::ITEM_COD_BUCKET),&mut xp).len(),1);
+    assert!(progress.observe_xp(&cat,Event::FilledBucket(crate::item::ITEM_COD_BUCKET),&mut xp).is_empty());
     assert!(progress.observe_xp(&cat,Event::BrewedPotion,&mut xp).is_empty());assert_eq!(xp.total,2);
     println!("ADVANCEMENT_CONTAINER_RULE_OK supported=2 refused=3 repeat=0");
 }
@@ -783,4 +788,22 @@ fn shield_advancement_exact_projectile_blocked_rule(){
     assert_eq!(p.observe_xp(&cat,Event::ShieldProjectileBlocked,&mut xp).len(),1);
     assert!(p.observe_xp(&cat,Event::ShieldProjectileBlocked,&mut xp).is_empty());assert_eq!(xp.total,2);
     println!("ADVANCEMENT_SHIELD_RULE_OK supported=1 refused=4 repeat=0");
+}
+
+#[cfg(test)]
+#[test]
+fn salmon_bucket_advancement_species_not_cod(){
+    let tags=TagBake::default();
+    let make=|id:&str,item:&str|{
+        let conditions=format!(r#"{{"item":{{"items":"minecraft:{item}"}}}}"#);
+        let json=format!(r#"{{"criteria":{{"a":{{"trigger":"minecraft:filled_bucket","conditions":{conditions}}}}},"rewards":{{"experience":2}}}}"#);
+        Advancement::from_local(id,json.as_bytes(),&tags,|_|None).unwrap()
+    };
+    let cat=Catalog::new(vec![make("husbandry/qa_cod","cod_bucket"),make("husbandry/qa_salmon","salmon_bucket")]).unwrap();
+    let mut p=Progress::default();let mut xp=crate::experience::Experience::new();
+    assert_eq!(p.observe_xp(&cat,Event::FilledBucket(crate::item::ITEM_SALMON_BUCKET),&mut xp).len(),1);
+    assert!(p.observe_xp(&cat,Event::FilledBucket(crate::item::ITEM_SALMON_BUCKET),&mut xp).is_empty());
+    assert_eq!(p.observe_xp(&cat,Event::FilledBucket(crate::item::ITEM_COD_BUCKET),&mut xp).len(),1);
+    assert_eq!(xp.total,4);
+    println!("FISH_ADVANCEMENT_SPECIES_OK distinct=2 repeat=0 xp=4");
 }

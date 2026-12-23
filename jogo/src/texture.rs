@@ -532,7 +532,13 @@ pub const TILE_COCOA_STAGE_0:u16=TILE_POISONOUS_POTATO+1;
 pub const TILE_COCOA_STAGE_LAST:u16=TILE_COCOA_STAGE_0+2;
 pub const TILE_COCOA_BEANS:u16=TILE_COCOA_STAGE_LAST+1;
 pub const TILE_COOKIE:u16=TILE_COCOA_BEANS+1;
-pub const ATLAS_LAYERS: u32 = TILE_COOKIE as u32 + 1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_SALMON_BUCKET:u16=765;
+#[cfg(not(feature="experimental-jukebox"))]
+pub const TILE_SALMON_BUCKET:u16=744;
+const _:()=assert!(TILE_SALMON_BUCKET==TILE_COOKIE+1);
+pub const TILE_SALMON_SHEET:u16=TILE_SALMON_BUCKET+1;
+pub const ATLAS_LAYERS:u32=TILE_SALMON_SHEET as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4213,7 +4219,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
         if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
-            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::HangingSignOak | crate::mob_model::EntitySheet::ArmorStand | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry) {
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::HangingSignOak | crate::mob_model::EntitySheet::ArmorStand | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry | crate::mob_model::EntitySheet::Salmon) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4734,6 +4740,19 @@ pub fn generate_atlas() -> Vec<u8> {
             }else{[0;4]};out.extend_from_slice(&px);
         }}
     }
+    // New layers are appended, never renumbering previous world art.
+    // Own fallback sprite; installed Java salmon_bucket replaces it at startup.
+    for y in 0..TILE_SIZE {for x in 0..TILE_SIZE{
+        let (x,y)=((x*16/TILE_SIZE)as i32,(y*16/TILE_SIZE)as i32);
+        let px=match (x,y){
+            (6..=10,7..=8)|(5..=6,6|9)=>[203,91,83,255],
+            (3..=12,4)=>[189,193,201,255],
+            (4|11,5..=12)|(5..=10,13)=>[111,120,135,255],
+            (5..=10,5..=12)=>[47,104,174,255],
+            _=>[0;4],
+        };out.extend_from_slice(&px);
+    }}
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Salmon));
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

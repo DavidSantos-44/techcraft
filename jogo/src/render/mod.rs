@@ -4732,7 +4732,7 @@ impl App {
         let Some(held) = self.held_stack() else { return false };
         if held.item == ITEM_WATER_BUCKET && self.capture_cod() { return true; }
         match held.item {
-            crate::item::ITEM_COD_BUCKET => self.release_cod(hit),
+            crate::item::ITEM_COD_BUCKET|crate::item::ITEM_SALMON_BUCKET => self.release_cod(hit),
             ITEM_BUCKET => {
                 let pos = hit
                     .filter(|h| crate::block::cauldron_level(h.id).is_some())
@@ -5323,7 +5323,7 @@ impl App {
         // célula do alçapão; o caso normal não faz um segundo DDA.
         let hit = if hit.is_some_and(|h| crate::block::is_trapdoor(h.id)||crate::flower_pot::Pot::from_id(h.id).is_some())
             && !matches!(self.held_stack().map(|s| s.item),
-                Some(ITEM_BUCKET | ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET | crate::item::ITEM_COD_BUCKET
+                Some(ITEM_BUCKET | ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET | crate::item::ITEM_COD_BUCKET | crate::item::ITEM_SALMON_BUCKET
                     | ITEM_GLASS_BOTTLE | crate::item::ITEM_WATER_BOTTLE)) {
             raycast_selection(&self.world, eye, dir, 6.0)
         } else { hit };
@@ -14271,7 +14271,7 @@ impl ApplicationHandler for App {
                                                 affordable: self.survival.inventory.count_plain_item(offer.cost_item)
                                                     + self.trade_session.inputs.iter().flatten()
                                                         .filter(|s| s.item==offer.cost_item && s.name.is_none()
-                                                             &&s.durability.is_none()&&s.enchants.is_empty()&&s.shulker_box.is_none())
+                                                             &&s.durability.is_none()&&s.enchants.is_empty()&&s.shulker_box.is_none()&&s.fish_bucket_health.is_none())
                                                         .map(|s|u32::from(s.count)).sum::<u32>()
                                                     >= cost as u32,
                                             }
@@ -22904,7 +22904,9 @@ fn advancement_potion_take_cod_capture_real_app_and_reopens(){
     app.survival.inventory.selected=0;app.player=Player::new(feet);
     let d=fish+Vec3::new(0.,0.12,0.)-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
     app.cod.restore(&[]);assert!(!app.capture_cod());assert_eq!(app.survival.experience.total,2);
-    assert!(app.cod.restore(&[crate::cod::CodRecord{id:1,pos:fish,yaw:0.,health:3}]));
+    let named=crate::item::ItemName::new("Rio").unwrap();
+    let wounded=crate::cod::CodRecord{species:crate::cod::FishSpecies::Cod,id:1,pos:fish,yaw:0.,health:1,name:Some(named)};
+    assert!(app.cod.restore(&[wounded]));
     assert!(app.capture_cod());assert!(app.cod.records().next().is_none());
     assert_eq!(app.survival.inventory.slots[0].unwrap().item,crate::item::ITEM_COD_BUCKET);
     assert_eq!(app.survival.experience.total,4);
@@ -22913,6 +22915,22 @@ fn advancement_potion_take_cod_capture_real_app_and_reopens(){
     app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(catalog());app.eco=None;
     assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);assert_eq!(app.survival.experience.total,4);
     assert!(!app.capture_cod());assert_eq!(app.survival.experience.total,4);
+    let exact=app.survival.inventory.held().unwrap();
+    assert_eq!(exact.fish_bucket_health,crate::cod::BucketFishHealth::new(1));assert_eq!(exact.name,Some(named));
+    app.player=Player::new(feet);let d=fish+Vec3::new(0.,0.12,0.)-app.player.eye();
+    app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    assert!(app.use_bucket(None));assert_eq!(app.survival.inventory.held().unwrap().item,crate::item::ITEM_BUCKET);
+    let released=app.cod.records().next().unwrap();assert_eq!(released.health,1);assert_eq!(released.name,Some(named));
+    app.survival.mode=GameMode::Creative;
+    let source_water=ItemStack::new(&app.items,crate::item::ITEM_WATER_BUCKET,1);
+    app.survival.inventory.slots.fill(Some(stone));app.survival.inventory.slots[0]=Some(source_water);
+    assert!(app.cod.restore(&[wounded]));
+    let drops=app.drops.len();assert!(app.use_bucket(None));assert_eq!(app.survival.inventory.held(),Some(source_water));
+    assert_eq!(app.drops.len(),drops+1);assert_eq!(app.drops.last().unwrap().stack,exact);
+    assert!(app.save_game());app.load_save_from(&entry.save_path).unwrap();app.eco=None;
+    assert_eq!(app.survival.inventory.held(),Some(source_water));
+    assert!(app.drops.iter().any(|d|d.stack==exact));
+    println!("FISH_REAL_APP_OK overflow=1 health=1 name=1 reopens=2");
     println!("ADVANCEMENT_CONTAINER_APP_OK glass=0 full=0 water=1 shift=1 drop=1 cod=1 missed=1 xp=4 reopen=1 duplicate=0");
 }
 

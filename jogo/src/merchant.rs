@@ -26,7 +26,7 @@ pub struct MerchantQuote {
 }
 
 fn plain(s:ItemStack,item:ItemId)->bool{
-    s.item==item&&s.name.is_none()&&s.enchants.is_empty()&&s.durability.is_none()&&s.shulker_box.is_none()
+    s.item==item&&s.name.is_none()&&s.enchants.is_empty()&&s.durability.is_none()&&s.shulker_box.is_none()&&s.fish_bucket_health.is_none()
 }
 
 fn matches_costs(inputs:&[Option<ItemStack>;2],offer:TradeOffer,cost:u8,order:[usize;2])->bool{
