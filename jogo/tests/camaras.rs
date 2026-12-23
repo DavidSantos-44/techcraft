@@ -153,18 +153,33 @@ fn cobre_e_maca() {
 }
 #[test]
 fn custo_local() {
-    let (p, _, _) = plano(7, 0, 0);
-    let mut c = Chunk::new(p);
-    for pos in [p, p.offset(1, 0)] {
-        c.pos = pos;
-        let t = std::time::Instant::now();
-        for _ in 0..10000 {
-            gerar(7, std::hint::black_box(&mut c));
+    use std::time::Instant;
+    for candidato in [false, true] {
+        let mut v = vec![];
+        for lote in 0..21 {
+            let mut blocos: Vec<_> = (0..128)
+                .map(|i| {
+                    let seed = i + 128 * lote;
+                    let (cp, _, _) = plano(seed, -3, 2);
+                    (
+                        seed,
+                        Chunk::new(if candidato { cp } else { cp.offset(1, 0) }),
+                    )
+                })
+                .collect();
+            let inicio = Instant::now();
+            for (seed, chunk) in &mut blocos {
+                gerar(*seed, chunk)
+            }
+            v.push(inicio.elapsed().as_nanos() / 128);
+            assert!(blocos
+                .iter()
+                .all(|(_, c)| c.blocks().contains(&MATRIZ) == candidato));
         }
+        v.sort();
         println!(
-            "sala={} ns/chamada={}",
-            pos == p,
-            t.elapsed().as_nanos() / 10000
+            "candidato {candidato} ns/chunk mediana {} p95 {}",
+            v[10], v[19]
         );
     }
 }
