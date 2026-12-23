@@ -66,7 +66,7 @@ fn add_arena(w:&mut World,a:Layout,items:&ItemRegistry)->(HashMap<IVec3,ChestSta
     w.set_farm_records(&cows).unwrap();
     assert!(w.set_wolf_records(&[WolfRecord{id:WOLF_ID,rng:9,pos:a.feet(4.5,9.5),yaw:0.,
         health:wolf::WILD_HEALTH,anger:0.,tamed:false,sitting:false}]));
-    assert!(w.set_cod_records(&[CodRecord{id:COD_ID,pos:a.cod(),yaw:0.,health:3}]));
+    assert!(w.set_cod_records(&[CodRecord{species:cod::FishSpecies::Cod,id:COD_ID,pos:a.cod(),yaw:0.,health:3,name:None}]));
     let mut chest=ChestState::new();
     for (i,(kind,count)) in [(ITEM_WHEAT,8),(ITEM_BONE,12),(ITEM_WATER_BUCKET,1)].into_iter().enumerate(){
         chest.slots[i]=Some(ItemStack::new(items,kind,count));
