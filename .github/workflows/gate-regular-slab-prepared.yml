@@ -1,0 +1,34 @@
+name: "TechCraft QA: V115 same prepared scene App"
+on:
+  push:
+    branches: ['dot/qa-regular-slab-prepared']
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Generate dry scene and run actual App against its exact bytes
+        run: |
+          $env:TECHCRAFT_TEST_REGULAR_SLAB_PREP_ROOT=Join-Path $env:RUNNER_TEMP ('tc-slab-'+[guid]::NewGuid().ToString('N'))
+          $flags='render,audio,qa-regular-stone-slab,qa-redstone-block,experimental-hidden-effects,experimental-beacon-parity'
+          $out=@(cargo +stable test --locked --lib --features $flags regular_stone_slab_prepare_runtime_scene -- --ignored --nocapture)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REGULAR_SLAB_PREPARE_OK states=3 old=1 slab=2 stone=3 smooth=3 pick=1 table=1 v115=1 inner111=1 source_unchanged=1')){throw 'V115 prep'}
+          $out=@(cargo +stable test --locked --lib --features $flags regular_stone_slab_prepared_app_both_recipes_merge_mine_and_reopen -- --ignored --nocapture)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REGULAR_SLAB_PREPARED_APP_OK recipes=2 regular=6 smooth=6 merged=1 water_refused=1 mined=2 reopens=3 mixed_v111=1 source_hashes=4')){throw 'V115 prepared App'}

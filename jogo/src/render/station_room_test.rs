@@ -709,3 +709,74 @@ fn regular_stone_slab_java_app_place_merge_mine_and_reopen(){
     assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM).map(|d|d.stack.count as u32).sum::<u32>(),2);
     println!("REGULAR_SLAB_APP_OK bottom=1 double=1 top=1 cross_no_merge=1 consumed=4 drop=2 reopens=2 v115=1");
 }
+
+#[cfg(all(feature="qa-regular-stone-slab",feature="qa-redstone-block"))]
+#[test]
+#[ignore="requires regular_stone_slab_prepare_runtime_scene disposable source"]
+fn regular_stone_slab_prepared_app_both_recipes_merge_mine_and_reopen(){
+    use crate::{block::{AIR,WATER,CRAFTING_TABLE,STONE_SLAB_BOTTOM,REDSTONE_BLOCK},
+        item::{ITEM_STONE,ITEM_SMOOTH_STONE,ITEM_STONE_SLAB,ITEM_WOODEN_PICKAXE,ITEM_REDSTONE_BLOCK},
+        regular_stone_slab::{ITEM,BOTTOM,TOP,DOUBLE}};
+    let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_REGULAR_SLAB_PREP_ROOT").unwrap());
+    let source=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.slug=="qa-lajes-pedra").unwrap();
+    let paths=[source.save_path.clone(),source.dir.join("meta.cfg"),root.join("qa-regular-slab-root.txt"),root.join("qa-lajes-redstone-probe.dvxl")];
+    let data=paths.each_ref().map(|p|std::fs::read(p).unwrap());let hashes=data.each_ref().map(|b|crate::updater::sha256_hex(b));
+    let dir=std::env::temp_dir().join(format!("tc-slab-prepared-app-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(dir.clone());let path=dir.join("mundo.dvxl");std::fs::write(&path,&data[0]).unwrap();
+    let entry=WorldEntry{dir:dir.clone(),save_path:path.clone(),..source.clone()};
+    let mut a=App::build(AudioEngine::silent_for_test);a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+    a.screen=ShellScreen::Playing;a.grabbed=true;a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+    let at=|x|IVec3::new(x,150,8);let aim=|a:&mut App,target:Vec3|{let d=target-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+    for (x,id) in [(8,BOTTOM),(9,TOP),(10,DOUBLE),(11,STONE_SLAB_BOTTOM),(14,CRAFTING_TABLE)]{assert_eq!(a.world.get_block(at(x)),id);}
+    assert_eq!(a.survival.inventory.count_item(ITEM),2);assert_eq!(a.survival.inventory.count_item(ITEM_STONE),3);assert_eq!(a.survival.inventory.count_item(ITEM_SMOOTH_STONE),3);
+    a.player=Player::new(Vec3::new(14.5,150.,10.5));a.grabbed=true;aim(&mut a,Vec3::new(14.5,150.5,8.5));a.use_right(true);
+    assert_eq!((a.craft_grid.width,a.craft_grid.height),(3,3));
+    let rect=inventory_layout(a.aspect(),3,3).output;
+    for (input,output,expected) in [(ITEM_STONE,ITEM,8),(ITEM_SMOOTH_STONE,ITEM_STONE_SLAB,6)]{
+        let slot=a.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.item==input)).unwrap();
+        let stack=a.survival.inventory.slots[slot].take().unwrap();assert_eq!(stack.count,3);
+        for i in 0..3{a.craft_grid.cells[i]=Some(ItemStack::new(&a.items,input,1));}
+        a.keys.insert(KeyCode::ShiftLeft);a.mouse_ndc=((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);a.ui_click(false);a.keys.clear();
+        assert_eq!(a.survival.inventory.count_item(output),expected);assert_eq!(a.survival.inventory.count_item(input),0);
+        assert!(a.craft_grid.cells.iter().all(Option::is_none));
+    }
+    a.close_ui();a.grabbed=true;a.survival.inventory.selected=a.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.item==ITEM)).unwrap();
+    a.player=Player::new(Vec3::new(8.5,150.,10.5));aim(&mut a,Vec3::new(8.5,150.49,8.5));a.use_right(true);
+    assert_eq!(a.world.get_block(at(8)),DOUBLE);assert_eq!(a.survival.inventory.count_item(ITEM),7);
+    // Scratch-only water refusal: no new fluid rendering/waterlogging
+    // behavior and no edit to the prepared dry scene itself.
+    a.world.set_block_quiet(at(18),WATER);a.player=Player::new(Vec3::new(18.5,150.,10.5));
+    aim(&mut a,Vec3::new(18.5,149.99,8.5));a.use_right(true);
+    assert_eq!(a.world.get_block(at(18)),WATER);assert_eq!(a.survival.inventory.count_item(ITEM),7);
+    a.world.set_block_quiet(at(18),AIR);
+    a.survival.inventory.selected=a.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.item==ITEM_WOODEN_PICKAXE)).unwrap();
+    a.player=Player::new(Vec3::new(10.5,150.,10.5));aim(&mut a,Vec3::new(10.5,150.5,8.5));a.grabbed=true;a.mouse_left=true;
+    for _ in 0..700{if a.world.get_block(at(10)).is_air(){break;}a.break_tick(0.05);}
+    a.mouse_left=false;assert_eq!(a.world.get_block(at(10)),AIR);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM).map(|d|d.stack.count as u32).sum::<u32>(),2);
+    for _ in 0..2{
+        assert!(a.save_game(),"{}",a.error_message);
+        assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(115));
+        a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+        for (x,id) in [(8,DOUBLE),(9,TOP),(10,AIR),(11,STONE_SLAB_BOTTOM),(18,AIR)]{assert_eq!(a.world.get_block(at(x)),id);}
+        assert_eq!(a.survival.inventory.count_item(ITEM),7);assert_eq!(a.survival.inventory.count_item(ITEM_STONE_SLAB),6);
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM).map(|d|d.stack.count as u32).sum::<u32>(),2);
+    }
+    // Second scratch copy of the exact coexistence probe; preserve V111
+    // and V115 through the actual App save and real load entry too.
+    let mixed=dir.join("mixed.dvxl");std::fs::write(&mixed,&data[3]).unwrap();
+    let mixed_entry=WorldEntry{save_path:mixed.clone(),..entry};
+    a.load_save_in_preview_scope(&mixed,None).unwrap();a.current_world=Some(mixed_entry.clone());a.eco=None;
+    assert_eq!(a.world.get_block(at(13)),REDSTONE_BLOCK);assert_eq!(a.world.get_block(at(10)),DOUBLE);
+    assert_eq!(a.survival.inventory.count_item(ITEM_REDSTONE_BLOCK),2);
+    assert!(a.save_game(),"{}",a.error_message);
+    let bytes=std::fs::read(&mixed).unwrap();assert_eq!(save::save_version_of(&bytes),Some(115));
+    assert_eq!(u32::from_le_bytes(bytes[bytes.len()-12..bytes.len()-8].try_into().unwrap()),111);
+    a.load_save_in_preview_scope(&mixed,None).unwrap();a.current_world=Some(mixed_entry);a.eco=None;
+    assert_eq!(a.world.get_block(at(13)),REDSTONE_BLOCK);assert_eq!(a.world.get_block(at(10)),DOUBLE);assert_eq!(a.survival.inventory.count_item(ITEM_REDSTONE_BLOCK),2);
+    for ((p,b),h) in paths.iter().zip(data.iter()).zip(hashes.iter()){
+        let read=std::fs::read(p).unwrap();assert_eq!(&read,b);assert_eq!(&crate::updater::sha256_hex(&read),h);
+    }
+    println!("REGULAR_SLAB_PREPARED_APP_OK recipes=2 regular=6 smooth=6 merged=1 water_refused=1 mined=2 reopens=3 mixed_v111=1 source_hashes=4");
+}
