@@ -168,6 +168,31 @@ if($IsWindows -or $env:OS -eq 'Windows_NT'){
 Refuse $roots.S 'Link'
 if($IsWindows -or $env:OS -eq 'Windows_NT'){cmd /c rmdir "$link"|Out-Null}else{Remove-Item -LiteralPath $link}
 if((Get-Content -LiteralPath $sentinel -Raw) -cne 'preservado'){throw 'Link alterou controle externo'}
+# Independent optional pair: reject partial or non-T usage, and
+# ignore inherited flags in ordinary main (no packaged root).
+if($env:TC_EXPECT_LIGHT_SCOPE -ceq '1'){
+    Mode T;Set-GeralLaunchRoot $package $exe $roots.T 'T'
+    $env:TECHCRAFT_QA_LIGHT_CLOSURE='1';$env:TECHCRAFT_QA_DIRECT_SKY='1'
+    $r=Raw $roots.T;Write-Output $r.stdout
+    if($r.code -ne 0 -or $r.stdout -cnotmatch 'LIGHT_QA_PROCESS_OK closure=1 direct_sky=1'){throw 'Par luz T não ativado.'}
+    $env:TECHCRAFT_QA_DIRECT_SKY=$null
+    Refuse $roots.T 'Flags'
+    Mode T;Set-GeralLaunchRoot $package $exe $roots.T 'T'
+    $r=Raw $roots.T
+    if($r.code -ne 0 -or $r.stdout -cnotmatch 'LIGHT_QA_PROCESS_OK closure=0 direct_sky=0'){throw 'T legado mudou.'}
+    foreach($mode in @('N','S','M-A','M-B')){
+        Mode $mode;Set-GeralLaunchRoot $package $exe $roots[$mode] $mode
+        $env:TECHCRAFT_QA_LIGHT_CLOSURE='1';$env:TECHCRAFT_QA_DIRECT_SKY='1'
+        Refuse $roots[$mode] 'Flags'
+    }
+    Clear-Mode
+    $env:TECHCRAFT_QA_LIGHT_CLOSURE='1';$env:TECHCRAFT_QA_DIRECT_SKY='1'
+    $env:TECHCRAFT_UPDATE_URL=$null;$env:TECHCRAFT_JAVA_REF=$null
+    $r=Raw $outside;Write-Output $r.stdout
+    if($r.code -ne 0 -or $r.stdout -cnotmatch 'LIGHT_QA_PROCESS_OK closure=0 direct_sky=0'){throw 'Luz de QA vazou ao jogo comum.'}
+    Clear-Mode
+    Write-Output 'GENERAL_LIGHT_SCOPE_OK T_on=1 T_off=1 ordinary_off=1 partial_refused=1 non_t_refused=4'
+}
 foreach($save in $controls.Keys){
     if((Get-FileHash -LiteralPath $save).Hash -cne $controls[$save]){throw 'Probe alterou controle DVXL'}
 }

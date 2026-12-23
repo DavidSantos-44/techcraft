@@ -130,6 +130,10 @@ pub struct World {
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
     external_light_revisions: HashMap<ChunkPos, u64>,
     next_light_revision: u64,
+    #[cfg(feature="qa-light-boundary-closure")]
+    light_repair_pending: std::collections::BTreeSet<ChunkPos>,
+    #[cfg(feature="qa-light-boundary-closure")]
+    light_repair_touched: std::collections::BTreeSet<ChunkPos>,
     mudancas: Vec<MudancaMundo>,
     mudancas_estouraram: bool,
 }
@@ -185,6 +189,10 @@ impl World {
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
+            #[cfg(feature="qa-light-boundary-closure")]
+            light_repair_pending: Default::default(),
+            #[cfg(feature="qa-light-boundary-closure")]
+            light_repair_touched: Default::default(),
             mudancas: Vec::new(),
             mudancas_estouraram: false,
         }
@@ -886,8 +894,12 @@ impl World {
     /// vizinhos já carregados. Vizinho ausente não semeia nada.
     pub fn relight_chunk(&mut self, pos: ChunkPos) {
         if self.chunks.contains_key(&pos) {
+            #[cfg(feature="qa-light-boundary-closure")]
+            let before=self.repair_capture_outer(&[pos]);
             self.bump_external_light_revision(pos);
             self.relight_chunk_inner(pos, None, None);
+            #[cfg(feature="qa-light-boundary-closure")]
+            { self.mark_light_repair(&[pos]); self.mark_light_repair_touched(&[pos]);self.repair_mark_outer(before); }
         }
     }
 
@@ -948,6 +960,107 @@ impl World {
             return false;
         }
         self.chunks.get_mut(&pos).expect("chunk residente").exchange_light(draft);
+        true
+    }
+
+    #[cfg(feature="qa-light-boundary-closure")]
+    fn repair_capture_outer(&self,set:&[ChunkPos])->Vec<(ChunkPos,LightBorders)> {
+        if !crate::fluid::boundary_closure_enabled(){return Vec::new();}
+        let group:HashSet<_>=set.iter().copied().collect();
+        let external:HashSet<_>=set.iter().flat_map(|&p|LIGHT_SIDES.map(|(dx,dz)|p.offset(dx,dz)))
+            .filter(|p|!group.contains(p)&&self.chunks.contains_key(p)).collect();
+        set.iter().filter_map(|&p|self.chunks.get(&p).map(|c|(p,light_faces(c,&external)))).collect()
+    }
+
+    #[cfg(feature="qa-light-boundary-closure")]
+    fn repair_mark_outer(&mut self,before:Vec<(ChunkPos,LightBorders)>) {
+        for (p,faces) in before{
+            let Some(c)=self.chunks.get(&p) else{continue};
+            let neighbors:HashSet<_>=LIGHT_SIDES.into_iter().enumerate().filter_map(|(i,(dx,dz))|
+                (!faces[i].is_empty()).then(||p.offset(-dx,-dz))).collect();
+            if neighbors.is_empty(){continue;}
+            let after=light_faces(c,&neighbors);
+            for (i,(dx,dz)) in LIGHT_SIDES.into_iter().enumerate(){
+                if faces[i]!=after[i]{self.light_repair_pending.insert(p.offset(-dx,-dz));}
+            }
+        }
+    }
+
+    #[cfg(feature="qa-light-boundary-closure")]
+    fn repair_mark_internal(&mut self,phase1:&HashMap<ChunkPos,LightBorders>) {
+        if !crate::fluid::boundary_closure_enabled(){return;}
+        let table=crate::chunk::class_table();
+        for (&p,faces) in phase1 {
+            let Some(src)=self.chunks.get(&p) else{continue;};
+            for (side,(dx,dz)) in LIGHT_SIDES.into_iter().enumerate(){
+                if faces[side].is_empty(){continue;}
+                let np=p.offset(-dx,-dz);
+                let Some(dst)=self.chunks.get(&np) else{continue;};
+                if (0..WORLD_HEIGHT).any(|y| (0..CHUNK_SIZE).any(|t|{
+                    let (sx,sz,tx,tz)=match side{0=>(0,t,15,t),1=>(15,t,0,t),2=>(t,0,t,15),_=>(t,15,t,0)};
+                    let previous=faces[side][(y*CHUNK_SIZE+t) as usize];
+                    let now=src.light(sx,y,sz);
+                    if now==previous{return false;}
+                    if now.0<previous.0||now.1<previous.1{return true;}
+                    let class=crate::chunk::classify(table,dst.get(tx,y,tz));
+                    if class.opaque{return false;}
+                    let current=dst.light(tx,y,tz);
+                    let att=class.light_attenuation.max(1);
+                    now.0.saturating_sub(att)>current.0||now.1.saturating_sub(att)>current.1
+                })){self.light_repair_pending.insert(np);}
+            }
+        }
+    }
+
+    #[cfg(feature="qa-light-boundary-closure")]
+    fn mark_light_repair(&mut self, positions: &[ChunkPos]) {
+        if crate::fluid::boundary_closure_enabled() {
+            self.light_repair_pending.extend(positions.iter().copied());
+        }
+    }
+
+    #[cfg(feature="qa-light-boundary-closure")]
+    pub(crate) fn take_light_repair_pending(&mut self) -> (std::collections::BTreeSet<ChunkPos>,std::collections::BTreeSet<ChunkPos>) {
+        (std::mem::take(&mut self.light_repair_pending),std::mem::take(&mut self.light_repair_touched))
+    }
+
+    #[cfg(feature="qa-light-boundary-closure")]
+    fn mark_light_repair_touched(&mut self,positions:&[ChunkPos]){
+        if crate::fluid::boundary_closure_enabled(){self.light_repair_touched.extend(positions.iter().copied());}
+    }
+
+    /// Reavalia um chunk usando apenas a fronteira imediatamente adjacente.
+    /// Retorna o conjunto de faces de saída alteradas em relação ao
+    /// rascunho anterior (ou luz visível se ainda não há rascunho).
+    #[cfg(feature="qa-light-boundary-closure")]
+    pub(crate) fn boundary_repair_step(
+        &self, pos:ChunkPos, drafts:&HashMap<ChunkPos,LightDraft>, target:&mut LightDraft,
+    )->Option<(bool,u8)> {
+        let chunk=self.chunks.get(&pos)?;
+        let ambient=self.dimension.ambient_sky_light();
+        light::recompute_draft(chunk,target,self.relight_border(pos,None,Some(FirstPass::Complete(drafts)),ambient),ambient);
+        let old=drafts.get(&pos);
+        let (sky,block)=old.map_or((chunk.sky_light(),chunk.block_light()),|(s,b)|(s.as_slice(),b.as_slice()));
+        let changed=sky!=target.0 || block!=target.1;
+        if !changed {return Some((false,0));}
+        let mut faces=0;
+        for side in 0..4 {
+            let (start,stride)=match side {
+                0=>(15,16),1=>(0,16),2=>(240,1),_=>(0,1),
+            };
+            if (0..WORLD_HEIGHT as usize).any(|y| (0..16).any(|t|{
+                let i=y*256+start+t*stride;
+                sky[i]!=target.0[i] || block[i]!=target.1[i]
+            })) {faces|=1<<side;}
+        }
+        Some((true,faces))
+    }
+
+    #[cfg(feature="qa-light-boundary-closure")]
+    pub(crate) fn boundary_repair_publish(&mut self,pos:ChunkPos,mut draft:LightDraft)->bool {
+        let Some(chunk)=self.chunks.get_mut(&pos) else{return false};
+        if chunk.sky_light()==draft.0 && chunk.block_light()==draft.1 {return false}
+        chunk.exchange_light(&mut draft);
         true
     }
 
@@ -1052,6 +1165,8 @@ impl World {
                 set.push(pos);
             }
         }
+        #[cfg(feature="qa-light-boundary-closure")]
+        let before=self.repair_capture_outer(&set);
         let group: HashSet<ChunkPos> = set.iter().copied().collect();
         let mut phase1 = HashMap::new();
         for &pos in &set {
@@ -1061,9 +1176,13 @@ impl World {
                 phase1.insert(pos, light_faces(chunk, &group));
             }
         }
+        #[cfg(feature="qa-light-boundary-closure")]
+        self.mark_light_repair_touched(&set);
         for pos in set {
             self.relight_chunk_inner(pos, None, Some(FirstPass::Borders(&phase1)));
         }
+        #[cfg(feature="qa-light-boundary-closure")]
+        { self.repair_mark_outer(before); self.repair_mark_internal(&phase1); }
     }
 
     /// Recalcula a luz de um chunk e dos 4 vizinhos laterais.
@@ -1100,6 +1219,8 @@ impl World {
             if self.open_barrel.is_some_and(|p| ChunkPos::from_world(p.x,p.z)==pos){self.open_barrel=None;}
             self.next_light_revision += 1;
             self.external_light_revisions.remove(&pos);
+            #[cfg(feature="qa-light-boundary-closure")]
+            self.mark_light_repair(&LIGHT_SIDES.map(|(dx,dz)|pos.offset(dx,dz)));
             if !self.observers.is_empty() {
                 if let Some(c)=&removido {for (p,_) in crate::observer::positions(c){self.observers.remove(p);}}
             }

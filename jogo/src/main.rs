@@ -48,7 +48,13 @@ fn main() {
         if cwd.canonicalize().ok()!=binding.root().canonicalize().ok(){
             eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
         }
-        println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());return;
+        println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());
+        #[cfg(feature="qa-light-boundary-closure")]
+        {
+            let (closure,sky)=jogo_voxel::launch_root::light_qa_modes();
+            println!("LIGHT_QA_PROCESS_OK closure={} direct_sky={}",u8::from(closure),u8::from(sky));
+        }
+        return;
     }
     diag::init_for_launch(binding.is_general().then(||binding.root()));
     diag::set_stage("main: preparando pasta de trabalho");

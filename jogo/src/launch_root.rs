@@ -11,6 +11,7 @@ const ROOT_MARKER:&str="techcraft-geral-root.txt";
 const MAX_HASH_FILE:u64=256*1024*1024;
 const PERF_FLAGS:[&str;5]=["TECHCRAFT_MALHA_PARCIAL","TECHCRAFT_ENTITY_FACE_ARRAY","TECHCRAFT_PERF_HUD_EXATO","TECHCRAFT_PERF_VISIBLE_QUEUE","TECHCRAFT_PERF_FRUSTUM_MASK"];
 const T_ROOT_FLAGS:[&str;7]=["TECHCRAFT_QA_END_NATIVO_ROOT","TECHCRAFT_QA_PHANTOM_ROOT","TECHCRAFT_QA_CAT_ROOT","TECHCRAFT_QA_END_SHIP_DEFERRED_ROOT","TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT","TECHCRAFT_QA_SHULKER_ROOT","TECHCRAFT_QA_AVANCOS"];
+const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_SKY"];
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -29,6 +30,17 @@ pub fn install_process_binding(binding:&Binding)->Result<(),Error>{
 /// manifesto nem confiar em env por conta própria.
 pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
     PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode).map(Binding::root)
+}
+/// Tests and purpose-built headless examples can opt in without the
+/// game main. Once main installs a binding, only authenticated T may
+/// read the light diagnostic flags; inherited normal-mode flags are off.
+#[cfg(feature="qa-light-boundary-closure")]
+pub(crate) fn permits_light_qa_in_process()->bool{
+    PROCESS_BINDING.get().map_or(true, |b|b.is_general()&&b.mode()=="T")
+}
+#[cfg(feature="qa-light-boundary-closure")]
+pub fn light_qa_modes()->(bool,bool){
+    (crate::fluid::boundary_closure_enabled(),crate::light::direct_sky_enabled())
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Error{Path,Link,Manifest,Marker,Flags,Updater,Root,Cwd,Tree,MeshIdentity,Io}
@@ -123,11 +135,13 @@ fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
     let no_n=!env.present("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS")&&!env.present("TECHCRAFT_END_NAVIO_EXIGIR");
     let no_s=!env.present("TECHCRAFT_NASCENTES_NOVO_MUNDO");
     let clean_perf=PERF_FLAGS.iter().all(|f|!env.present(f));
+    let light_pair=T_LIGHT_FLAGS.iter().all(|k|!env.present(k)) ||
+        (cfg!(feature="qa-light-boundary-closure")&&T_LIGHT_FLAGS.iter().all(|k|env.value(k,"1")));
     let good=match mode{
-        "T"=>no_n&&no_s&&clean_perf&&same_path(env,T_ROOT_FLAGS[0],root)&&same_path(env,T_ROOT_FLAGS[1],root)
+        "T"=>no_n&&no_s&&clean_perf&&light_pair&&same_path(env,T_ROOT_FLAGS[0],root)&&same_path(env,T_ROOT_FLAGS[1],root)
             &&T_ROOT_FLAGS.iter().all(|k|!env.present(k)||same_path(env,k,root))
             &&T_BOOL_FLAGS.iter().all(|k|env.value(k,"1"))
-            &&env.qa_keys().all(|k|T_ROOT_FLAGS.contains(&k)||T_BOOL_FLAGS.contains(&k)),
+            &&env.qa_keys().all(|k|T_ROOT_FLAGS.contains(&k)||T_BOOL_FLAGS.contains(&k)||T_LIGHT_FLAGS.contains(&k)),
         "N"=>n&&strict&&no_s&&clean_perf&&env.qa_keys().next().is_none(),
         "S"=>s&&no_n&&clean_perf&&env.qa_keys().next().is_none(),
         "M-A"|"M-B"=>no_n&&no_s&&same_path(env,"TECHCRAFT_QA_MALHA_AB_ROOT",root)

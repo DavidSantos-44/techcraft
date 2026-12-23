@@ -336,6 +336,12 @@ try {
     }else{$env:TECHCRAFT_QA_AVANCOS=$null}
     $env:TECHCRAFT_UPDATE_URL = 'off'
     $env:TECHCRAFT_QA_ICONES = '1'
+    # Correção de luz só na sessão T desta identidade; M continua A/B
+    # com a mesma iluminação, N/S e exe comum não recebem o par.
+    if($manifest.PSObject.Properties['relight_qa'] -and $manifest.relight_qa -ceq $true){
+        $env:TECHCRAFT_QA_LIGHT_CLOSURE='1'
+        $env:TECHCRAFT_QA_DIRECT_SKY='1'
+    }
     if($ProvarProcesso){Invoke-GeralProcessProof $PSScriptRoot $exe $qa 'T';exit 0}
     $game = Start-GeralGame $PSScriptRoot $exe $qa 'T'
     exit $game.ExitCode
