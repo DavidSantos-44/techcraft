@@ -31,8 +31,12 @@ pub(crate) enum RestoreError{Header,Identity,Revision,Checksum,Inner(CohortError
 
 #[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 fn pack_spr3(identity:Identity,d:&Descriptor,world:&World)->Option<Vec<u8>>{
+    pack_spr3_payload(identity,d,&world_to_bytes(world))
+}
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
+fn pack_spr3_payload(identity:Identity,d:&Descriptor,payload:&[u8])->Option<Vec<u8>>{
     if identity.world==0||identity.profile_epoch==0||identity.recipe!=PROVIDER_RECIPE{return None;}
-    let inner=pack(ProfileIdentity{world_id:identity.world,seed:identity.seed},d,&world_to_bytes(world)).ok()?;
+    let inner=pack(ProfileIdentity{world_id:identity.world,seed:identity.seed},d,payload).ok()?;
     let mut bytes=b"SPR3".to_vec();
     bytes.extend_from_slice(&identity.profile_epoch.to_le_bytes());
     bytes.extend_from_slice(&1u64.to_le_bytes());
@@ -118,6 +122,7 @@ impl CertificateCache{
 pub(crate) struct Restored {
     identity:Identity, descriptor:Descriptor, pub(crate) world:World,
     snapshot:Arc<Snapshot>, cancelled:Arc<AtomicBool>, pub(crate) proof_ms:f64, cache_hit:bool,
+    #[cfg(feature="qa-spring-runtime-persistence")] verified_raw:Vec<u8>,
 }
 #[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 impl Restored{
@@ -132,6 +137,14 @@ impl Restored{
     }
     #[cfg(feature="qa-spring-runtime-persistence")]
     pub(crate) fn center(&self)->ChunkPos{self.descriptor.center()}
+    /// O payload exato pertence à prova concluída, não é reconstruído
+    /// pelo World incompleto nem lido de um arquivo que mudou.
+    #[cfg(feature="qa-spring-runtime-persistence")]
+    pub(crate) fn verified_game_payload(&self,raw:&[u8])->Option<&[u8]>{
+        if self.cancelled.load(Ordering::Acquire)||self.verified_raw!=raw{return None;}
+        let (descriptor,payload)=decode_spr3(&self.verified_raw,self.identity).ok()?;
+        (descriptor==self.descriptor).then_some(payload)
+    }
     pub(crate) fn pack(&self)->Option<Vec<u8>>{pack_spr3(self.identity,&self.descriptor,&self.world)}
 }
 #[cfg(any(test,feature="qa-spring-runtime-persistence"))]
@@ -167,7 +180,7 @@ impl Restore {
                 if let Some(cache)=&cache_worker{
                     if let Some(snapshot)=cache.lookup(cache_epoch,identity,&descriptor,&raw){
                         check()?;
-                        return Ok(Restored{identity,descriptor,world,snapshot,cancelled:Arc::clone(&stopped),proof_ms:0.,cache_hit:true});
+                        return Ok(Restored{identity,descriptor,world,snapshot,cancelled:Arc::clone(&stopped),proof_ms:0.,cache_hit:true,#[cfg(feature="qa-spring-runtime-persistence")] verified_raw:raw});
                     }
                 }
                 started.store(true,Ordering::Release);
@@ -189,7 +202,7 @@ impl Restore {
                     check()?;cache.insert_proven(cache_epoch,identity,&descriptor,&raw,&snapshot);
                 }
                 Ok(Restored{identity,descriptor,world,snapshot,cancelled:Arc::clone(&stopped),
-                    proof_ms:start.elapsed().as_secs_f64()*1000.,cache_hit:false})
+                    proof_ms:start.elapsed().as_secs_f64()*1000.,cache_hit:false,#[cfg(feature="qa-spring-runtime-persistence")] verified_raw:raw})
             };
             let result=restore();
             if !stopped.load(Ordering::Acquire){let _=send.try_send(result);}
@@ -225,6 +238,13 @@ impl Produced {
     #[cfg(any(test,feature="qa-spring-runtime-persistence"))]
     pub(crate) fn pack(&self,world:&World)->Option<Vec<u8>>{
         pack_spr3(self.identity,self.descriptor.as_ref()?,world)
+    }
+    #[cfg(feature="qa-spring-runtime-persistence")]
+    pub(crate) fn pack_full_game(&self,payload:&[u8])->Option<Vec<u8>>{
+        if self.cancelled.load(Ordering::Acquire){return None;}
+        let game=crate::save::game_from_bytes(payload).ok()?;
+        if game.base_seed!=self.identity.seed||game.dimension!=Dimension::Overworld||game.player.is_none(){return None;}
+        pack_spr3_payload(self.identity,self.descriptor.as_ref()?,payload)
     }
     #[cfg(any(test,feature="qa-spring-runtime-persistence"))]
     pub(crate) fn reopen(&self,raw:&[u8],identity:Identity)->Option<World>{

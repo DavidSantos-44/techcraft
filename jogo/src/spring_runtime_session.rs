@@ -159,10 +159,13 @@ pub fn run_persistence_probe(seed:u64,world_id:u128,operation:&str)->Result<(),S
     use std::io::Write;
     let scope=Scope::from_process().map_err(|e|format!("Scope({e:?})"))?;
     let identity=Identity{world:world_id,seed,profile_epoch:1,recipe:PROVIDER_RECIPE};
-    if world_id==0||!matches!(operation,"create"|"restore"){return Err("Identity".into());}
+    let full=matches!(operation,"create-full"|"restore-full");
+    if world_id==0||!matches!(operation,"create"|"restore"|"create-full"|"restore-full"){return Err("Identity".into());}
     let id_file=scope.root.join("runtime-world.id");
-    let expected=format!("TC_SPRING_RUNTIME_PERSIST_V1\nrecipe={}\nexe_sha256={}\nworld={world_id:032x}\nseed={seed}\nepoch=1",std::str::from_utf8(&PROVIDER_RECIPE).unwrap(),scope.exe_digest);
-    let slot=scope.root.join("world.spr3");let pending=scope.root.join("world.spr3.pending");
+    let flavor=if full{"TC_SPRING_RUNTIME_PERSIST_FULL_V1"}else{"TC_SPRING_RUNTIME_PERSIST_V1"};
+    let expected=format!("{flavor}\nrecipe={}\nexe_sha256={}\nworld={world_id:032x}\nseed={seed}\nepoch=1",std::str::from_utf8(&PROVIDER_RECIPE).unwrap(),scope.exe_digest);
+    let slot=scope.root.join(if full{"world.full.spr3"}else{"world.spr3"});
+    let pending=scope.root.join(if full{"world.full.spr3.pending"}else{"world.spr3.pending"});
     let recheck=||->Result<(),String>{
         scope.recheck().map_err(|e|format!("Scope({e:?})"))?;
         let raw=read_small(&id_file,512).map_err(|e|format!("Identity({e:?})"))?;
@@ -172,7 +175,7 @@ pub fn run_persistence_probe(seed:u64,world_id:u128,operation:&str)->Result<(),S
     let absent=|p:&Path|matches!(p.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound);
     if !absent(&pending){return Err("Pending".into());}
     let deadline=Instant::now()+Duration::from_secs(180);
-    if operation=="create"{
+    if matches!(operation,"create"|"create-full"){
         if !absent(&slot){return Err("Occupied".into());}
         let initial=prepare_new_world(seed).map_err(|_|"Preparation".to_owned())?;
         let sources:Vec<_>=initial.written_blocks().iter().filter_map(|&(x,y,z,b,a)|
@@ -189,7 +192,13 @@ pub fn run_persistence_probe(seed:u64,world_id:u128,operation:&str)->Result<(),S
             if let Some(result)=producer.take(identity){break result;}std::thread::sleep(Duration::from_millis(5));};
         if !produced.ready||!produced.publish(&publisher)||!matches!(wait_event(&mut pool,deadline).map_err(|_|"Publish")?,Event::Published){return Err("Proof".into());}
         if sources.iter().any(|&p|world.get_block(p)!=AIR)||world.contains_chunk(east){return Err("Precedence".into());}
-        let raw=produced.pack(&world).ok_or("Pack")?;
+        let raw=if full{
+            let payload=full_fixture(&mut world,spawn)?;
+            let hash=sha256_hex(&payload);
+            let bytes=produced.pack_full_game(&payload).ok_or("FullPack")?;
+            println!("SPRING_S4_PAYLOAD_CREATED bytes={} sha256={hash}",payload.len());
+            bytes
+        }else{produced.pack(&world).ok_or("Pack")?};
         drop(pool);drop(producer);recheck()?;
         if !absent(&slot)||!absent(&pending){return Err("Occupied".into());}
         let mut fd=fs::OpenOptions::new().write(true).create_new(true).open(&pending).map_err(|_|"Pending")?;
@@ -209,7 +218,13 @@ pub fn run_persistence_probe(seed:u64,world_id:u128,operation:&str)->Result<(),S
         if let Some(result)=restore.take(identity){break result.map_err(|e|format!("Restore({e:?})"))?;}
         std::thread::sleep(Duration::from_millis(5));};
     recheck()?;
-    if restored.pack().as_ref()!=Some(&raw){return Err("ReopenBytes".into());}
+    if full{
+        let payload=restored.verified_game_payload(&raw).ok_or("FullPayload")?;
+        let game=crate::save::game_from_bytes(payload).map_err(|_|"FullDecode")?;
+        verify_full_fixture(&game,seed)?;
+        if crate::save::world_to_bytes(&game.world)!=crate::save::world_to_bytes(&restored.world){return Err("FullWorld".into());}
+        println!("SPRING_S4_PAYLOAD_REOPEN_OK player=1 inventory=2 exp=27 drops=1 orbs=1 inactive=2 discovery=1 bytes={} sha256={}",payload.len(),sha256_hex(payload));
+    }else if restored.pack().as_ref()!=Some(&raw){return Err("ReopenBytes".into());}
     let center=restored.center();let east=center.offset(5,0);let west=center.offset(-5,0);
     let mut lane=restored.bounded_lane(identity,2).ok_or("Lane")?;
     let mut receive=|pos|->Result<Event,String>{
@@ -243,5 +258,62 @@ pub fn run_persistence_probe(seed:u64,world_id:u128,operation:&str)->Result<(),S
     recheck()?;
     if !absent(&pending)||read_small(&slot,34*1024*1024).map_err(|_|"Read")?!=raw{return Err("SlotChanged".into());}
     println!("SPRING_S3_RESTORE_OK sources_removed={removed} cold_exact=1 veto=1 slot_unchanged=1 worlds_empty=1 sha256={digest} proof_ms={:.3}",restored.proof_ms);
+    Ok(())
+}
+
+// Controle de save COMPLETO, sem janela: usa exatamente o encoder principal
+// do App (inclui progresso e footers), não a projeção world_to_bytes.
+// As dimensões inativas são fixtures de conteúdo, não teste de teleporte.
+#[cfg(feature="qa-spring-runtime-persistence")]
+fn full_player(spawn:(i32,i32,i32))->crate::save::PlayerSave{
+    use crate::{item::{ItemRegistry,ItemStack,ItemName,ITEM_IRON_SWORD,ITEM_BREAD},math::Vec3,survival::SurvivalState};
+    let reg=ItemRegistry::new();let mut survival=SurvivalState::new();
+    let mut sword=ItemStack::new(&reg,ITEM_IRON_SWORD,1);sword.durability=Some(17);sword.name=ItemName::new("S4 controle");
+    survival.inventory.slots[2]=Some(sword);
+    survival.inventory.slots[14]=Some(ItemStack::new(&reg,ITEM_BREAD,7));
+    survival.inventory.set_selected(2);survival.experience.add(27);survival.health=17.;survival.hunger=13.;survival.saturation=3.;
+    let pos=Vec3::new(spawn.0 as f32+0.5,spawn.1 as f32,spawn.2 as f32+0.5);
+    crate::save::PlayerSave::new(pos,1.25,-0.2,pos,survival)
+}
+#[cfg(feature="qa-spring-runtime-persistence")]
+fn full_discovery()->crate::vanilla_data::recipe_discovery::DiscoverySave{
+    use std::collections::{BTreeMap,BTreeSet};
+    crate::vanilla_data::recipe_discovery::DiscoverySave{known:BTreeSet::from(["minecraft:stick".into()]),
+        criteria:BTreeMap::from([("minecraft:recipes/misc/stick".into(),BTreeSet::from(["has_planks".into()]))])}
+}
+#[cfg(feature="qa-spring-runtime-persistence")]
+fn full_fixture(world:&mut World,spawn:(i32,i32,i32))->Result<Vec<u8>,String>{
+    use crate::{dimension::Dimension,block::{NETHERRACK,OBSIDIAN},item::{ItemRegistry,ITEM_APPLE,ItemStack},
+        drops::{DroppedItem,XpOrb},math::Vec3,save::SaveExtras};
+    use std::collections::HashMap;
+    let player=full_player(spawn);let reg=ItemRegistry::new();
+    let pos=player.pos+Vec3::new(2.,0.,0.);
+    let drop=DroppedItem::new(ItemStack::new(&reg,ITEM_APPLE,3),pos,Vec3::ZERO);
+    world.set_drop_records(&[drop],&reg).map_err(|_|"Drop")?;
+    world.set_orb_records(&[XpOrb::new(7,pos)],).map_err(|_|"Orb")?;
+    let mut nether=World::new_dimension(world.seed,Dimension::Infernal);
+    let mut end=World::new_dimension(world.seed,Dimension::Final);
+    nether.set_block_quiet(IVec3::new(4,100,6),NETHERRACK);
+    end.set_block_quiet(IVec3::new(6,100,4),OBSIDIAN);
+    let furnaces=HashMap::new();let chests=HashMap::new();let buttons=HashMap::new();
+    let enchanting=HashMap::new();let anvils=HashMap::new();
+    let extras=SaveExtras{furnaces:&furnaces,chests:&chests,button_timers:&buttons,enchanting:&enchanting,anvils:&anvils,
+        tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    crate::save::game_to_bytes_with_discoveries(world.seed,world,&player,&extras,&[(&nether,&extras),(&end,&extras)],
+        &crate::weather::Weather::new(world.seed),None,&full_discovery()).map_err(|_|"FullEncode".into())
+}
+#[cfg(feature="qa-spring-runtime-persistence")]
+fn verify_full_fixture(game:&crate::save::SaveGame,seed:u64)->Result<(),String>{
+    use crate::{dimension::Dimension,block::{NETHERRACK,OBSIDIAN},item::ITEM_APPLE,math::Vec3};
+    let spawn=crate::generation::find_dry_spawn(seed).ok_or("Spawn")?;
+    let player=full_player(spawn);
+    if game.base_seed!=seed||game.dimension!=Dimension::Overworld||game.player.as_ref()!=Some(&player)
+        ||game.recipe_discovery!=full_discovery()||game.others.len()!=2{return Err("FullPlayer".into());}
+    let nether=game.others.iter().find(|d|d.dimension==Dimension::Infernal).ok_or("Nether")?;
+    let end=game.others.iter().find(|d|d.dimension==Dimension::Final).ok_or("End")?;
+    if nether.world.get_block(IVec3::new(4,100,6))!=NETHERRACK||end.world.get_block(IVec3::new(6,100,4))!=OBSIDIAN{return Err("FullDimensions".into());}
+    let drops=game.world.drop_records();let orbs=game.world.orb_records();let pos=player.pos+Vec3::new(2.,0.,0.);
+    if drops.len()!=1||drops[0].stack.item!=ITEM_APPLE||drops[0].stack.count!=3||drops[0].pos!=pos
+        ||orbs.len()!=1||orbs[0].amount!=7||orbs[0].pos!=pos{return Err("FullGround".into());}
     Ok(())
 }
