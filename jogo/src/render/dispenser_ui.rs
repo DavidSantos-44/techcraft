@@ -1655,3 +1655,155 @@ mod flint_dispenser_tests{
         println!("DISPENSER_FLINT_UNBREAKING_OK samples=32 worn={} spared={} exact=1 player_unchanged=1 invalid_retained=1 reopens=1",worn,spared);
     }
 }
+
+
+#[cfg(test)]
+mod expanded_generic_dispenser_tests{
+    use super::*;
+    use crate::{item::*,enchant::Enchantment};
+    const NEW:[ItemId;81]=[
+        ITEM_BARREL, ITEM_BEEHIVE, ITEM_BEETROOT_SEEDS, ITEM_BEETROOT_SOUP,
+        ITEM_BEE_NEST, ITEM_BOOK, ITEM_BOW, ITEM_BROWN_MUSHROOM,
+        ITEM_CAKE, ITEM_CARROT, ITEM_CARROT_ON_A_STICK, ITEM_CHORUS_FLOWER,
+        ITEM_CHORUS_FRUIT, ITEM_CHORUS_STEM, crate::dye_palette::COCOA_BEANS_ITEM, ITEM_COMPARATOR,
+        ITEM_COMPASS, ITEM_COOKIE, ITEM_INFERNAL_FUNGUS, ITEM_DEAD_BUSH,
+        ITEM_DIAMOND_AXE, ITEM_DIAMOND_HOE, ITEM_DIAMOND_PICKAXE, ITEM_DIAMOND_SHOVEL,
+        ITEM_DIAMOND_SWORD, ITEM_DIRT_PATH, ITEM_DRAGON_BREATH, ITEM_DRAGON_EGG,
+        ITEM_ENCHANTED_BOOK, ITEM_EYE_OF_ENDER, ITEM_ENDER_PEARL, ITEM_END_CRYSTAL,
+        ITEM_FINAL_FRAME, ITEM_FISHING_ROD, ITEM_GLOW_INK_SAC, ITEM_GLOW_ITEM_FRAME,
+        ITEM_HONEY_BOTTLE, ITEM_INK_SAC, ITEM_IRON_AXE, ITEM_IRON_HOE,
+        ITEM_IRON_PICKAXE, ITEM_IRON_SHOVEL, ITEM_IRON_SWORD, ITEM_ITEM_FRAME,
+        ITEM_JACK_O_LANTERN, ITEM_MELON_BLOCK, ITEM_MELON_SEEDS, ITEM_MILK_BUCKET,
+        ITEM_MUSHROOM_STEW, ITEM_INFERNAL_BRICKS, ITEM_NETHER_WART, ITEM_CRIMSON_LEAVES,
+        ITEM_WOODEN_DOOR, ITEM_OAK_HANGING_SIGN, ITEM_OAK_SIGN, ITEM_PAINTING,
+        ITEM_POISONOUS_POTATO, ITEM_FLOWER, ITEM_POTATO, ITEM_PUMPKIN,
+        ITEM_PUMPKIN_PIE, ITEM_PUMPKIN_SEEDS, ITEM_RABBIT_STEW, ITEM_REDSTONE_TORCH,
+        ITEM_BED, ITEM_RED_MUSHROOM, ITEM_REPEATER, ITEM_STONE_AXE,
+        ITEM_STONE_HOE, ITEM_STONE_PICKAXE, ITEM_PRESSURE_PLATE, ITEM_STONE_SHOVEL,
+        ITEM_STONE_SWORD, ITEM_STRING, ITEM_TORCH, ITEM_SEEDS,
+        ITEM_WOODEN_AXE, ITEM_WOODEN_HOE, ITEM_WOODEN_PICKAXE, ITEM_WOODEN_SHOVEL,
+        ITEM_WOODEN_SWORD,
+    ];
+    const REFUSED:[ItemId;13]=[
+        ITEM_CHEST,ITEM_CARVED_PUMPKIN,ITEM_SHIELD,ITEM_DRAGON_HEAD,
+        ITEM_WITHER_SKULL,ITEM_FIREWORK_ROCKET,ITEM_SHULKER_BOX,ITEM_TNT,
+        ITEM_GLOWSTONE,ITEM_HONEYCOMB,ITEM_COD_BUCKET,ITEM_OAK_BOAT,ITEM_MINECART,
+    ];
+    #[test]
+    fn audited_generic_252_every_new_item_in_all_six_facings_real_pulse_and_save(){
+        let seed=crate::hive_bundle::QA_SEED;
+        let mut a=App::build(AudioEngine::silent_for_test);a.base_seed=seed;a.world=World::new(seed);a.eco=None;
+        crate::hive_bundle::mark_arena(&mut a.world);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Survival;
+        a.player=Player::new(Vec3::new(13.5,150.,13.5));a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+        let unique:std::collections::HashSet<_>=NEW.into_iter().collect();assert_eq!(unique.len(),81);
+        assert!(NEW.into_iter().all(dispenser::verified_generic_ejection));
+        assert!(REFUSED.into_iter().all(|id|!dispenser::verified_generic_ejection(id)));
+        let p=IVec3::new(8,150,8);let levers=[IVec3::new(1,0,0),IVec3::new(0,0,-1)];
+        let install=|a:&mut App,pos:IVec3,facing:u8,slot:ItemStack|{
+            let d=crate::observer::offset(facing);
+            let ctrl=if d==levers[1]{levers[0]}else{levers[1]};
+            a.world.set_block_quiet(pos,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing,triggered:false}));
+            for c in levers{a.world.set_block_quiet(pos+c,if c==ctrl{LEVER_OFF}else{crate::block::AIR});}
+            a.world.dispensers.inventories.get_mut(&pos).unwrap().slots[0]=Some(slot);
+            let lever=pos+ctrl;assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));a.tick_scoped_redstone(0.);
+            assert!(a.world.dispensers.records().any(|(p,left,k)|p==pos&&left==200_000&&k==Kind::Dispenser));lever
+        };
+        let reset=|a:&mut App,lever:IVec3|{
+            assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(false));a.tick_scoped_redstone(0.);
+        };
+        let mut expected=Vec::new();
+        let mut tool_count=0;let mut two_count=0;
+        for (i,id) in NEW.into_iter().enumerate(){
+            for facing in 0..6{
+                let mut stack=ItemStack::new(&a.items,id,if a.items.max_stack(id)>1{2}else{1});
+                stack.name=ItemName::new(&format!("QA item {i} face {facing}"));
+                if stack.count==2{two_count+=1;}
+                if let Some(d)=stack.durability{stack.durability=Some(d.saturating_sub(1).max(1));
+                    stack.enchants.set(Enchantment::Unbreaking,1);tool_count+=1;}
+                if id==ITEM_ENCHANTED_BOOK{stack.enchants.set(Enchantment::Protection,2);}
+                let lever=install(&mut a,p,facing,stack);let target=p+crate::observer::offset(facing);
+                let original=a.world.get_block(target);
+                for _ in 0..3{
+                    a.tick_scoped_redstone(0.05);
+                    assert_eq!(a.drops.len(),expected.len());assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(stack));
+                }
+                let mut prospective=a.world.dispensers.clone();prospective.advance(0.05);
+                let random=prospective.random(a.world.seed,p);let one=ItemStack{count:1,..stack};
+                let want=dispenser::ejection(one,p,facing,random);a.tick_scoped_redstone(0.05);
+                assert_eq!(a.drops.len(),expected.len()+1);assert_eq!(a.drops.last(),Some(&want));
+                assert_eq!(a.world.dispensers.inventories[&p].slots[0],(stack.count>1).then(||ItemStack{count:stack.count-1,..stack}));
+                assert_eq!(a.world.get_block(target),original);
+                expected.push(want);reset(&mut a,lever);
+            }
+        }
+        assert_eq!(expected.len(),486);assert!(tool_count>0&&two_count>0);
+        // Unsupported special routes must still neither consume nor eject
+        // even when the selected slot contains a valid named instance.
+        for id in REFUSED{
+            let mut stack=ItemStack::new(&a.items,id,1);stack.name=ItemName::new("QA especial");
+            let lever=install(&mut a,p,2,stack);
+            for _ in 0..4{a.tick_scoped_redstone(0.05);}
+            assert_eq!(a.drops.len(),expected.len());assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(stack));
+            reset(&mut a,lever);
+        }
+        // Two real packed hive payloads are unique carriers, not factory
+        // copies. Transfer from their world block to the machine and drop.
+        let mut hives=Vec::new();
+        for (i,nest) in [false,true].into_iter().enumerate(){
+            let at=IVec3::new(3+i as i32,150,10);
+            a.world.set_block_quiet(at,crate::bee::HivePose{nest,facing:0,full:true}.id());
+            a.world.bees.hives.get_mut(&at).unwrap().honey=crate::bee::HONEY_MAX;
+            let mut stack=crate::hive_bundle::extract(&mut a.world,at,&mut a.survival.hive_bundles,&a.items).unwrap();
+            stack.name=ItemName::new(if nest{"Ninho conservado"}else{"Colmeia conservada"});
+            let id=stack.hive_payload.unwrap();let payload=a.survival.hive_bundles.get(id).unwrap().clone();
+            assert_eq!(payload.honey,crate::bee::HONEY_MAX);
+            let lever=install(&mut a,p,2,stack);
+            for _ in 0..3{a.tick_scoped_redstone(0.05);}
+            let mut prospective=a.world.dispensers.clone();prospective.advance(0.05);
+            let want=dispenser::ejection(stack,p,2,prospective.random(a.world.seed,p));a.tick_scoped_redstone(0.05);
+            assert_eq!(a.drops.last(),Some(&want));expected.push(want);reset(&mut a,lever);hives.push((id,payload));
+        }
+        assert_eq!(expected.len(),488);assert_eq!(a.drops,expected);
+        // One new pending pulse for each direction; V70 stores the two
+        // remaining ticks together with the prior 488 actual drops.
+        let positions=[IVec3::new(4,150,4),IVec3::new(8,150,4),IVec3::new(12,150,4),
+            IVec3::new(4,150,8),IVec3::new(8,150,8),IVec3::new(12,150,8)];
+        let mut pending=Vec::new();
+        for (facing,at) in positions.into_iter().enumerate(){
+            let mut stack=ItemStack::new(&a.items,NEW[facing],1);
+            stack.name=ItemName::new(&format!("QA pendente {facing}"));
+            let _=install(&mut a,at,facing as u8,stack);
+            pending.push((at,facing as u8,stack));
+        }
+        for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.drops,expected);
+        assert_eq!(a.world.dispensers.records().filter(|(_,left,k)|*left==100_000&&*k==Kind::Dispenser).count(),6);
+        let dir=std::env::temp_dir().join(format!("tc-qa-generic252-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-generic252".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+        assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(70));
+        a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+        assert_eq!(a.drops,expected);
+        for &(at,_,stack) in &pending{assert_eq!(a.world.dispensers.inventories[&at].slots[0],Some(stack));}
+        assert_eq!(a.world.dispensers.records().filter(|(_,left,k)|*left==100_000&&*k==Kind::Dispenser).count(),6);
+        a.tick_scoped_redstone(0.05);assert_eq!(a.drops,expected);
+        a.tick_scoped_redstone(0.05);assert_eq!(a.drops.len(),expected.len()+6);
+        for &(at,facing,stack) in &pending{
+            assert!(a.world.dispensers.inventories[&at].slots[0].is_none());
+            let origin=dispenser::ejection(stack,at,facing,0).pos;
+            assert_eq!(a.drops.iter().filter(|d|d.stack==stack&&d.pos==origin).count(),1);
+        }
+        assert_eq!(&a.drops[..expected.len()],expected.as_slice());
+        let final_drops=a.drops.clone();
+        assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry);a.eco=None;
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}assert_eq!(a.drops,final_drops);
+        for (id,payload) in hives{
+            assert_eq!(a.survival.hive_bundles.get(id),Some(&payload));
+            assert_eq!(a.drops.iter().filter(|d|d.stack.hive_payload==Some(id)).count(),1);
+        }
+        println!("DISPENSER_GENERIC_252_APP_OK prior=171 added=81 faces=6 pulses=486 exact=486 tools={tool_count} stacks={two_count} special_retained=13 hive_payloads=2 pending=6 drops=494 reopens=2 duplicate=0");
+    }
+}
