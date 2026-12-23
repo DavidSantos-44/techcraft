@@ -6,17 +6,19 @@ impl App {
     pub(super) fn capture_cod(&mut self) -> bool {
         let eye = self.player.eye();
         let aim = self.player.look_dir();
-        let accepted=self.cod.capture_selected(&self.world,&mut self.survival.inventory,&self.items,eye,aim).is_some();
-        if accepted{self.observe_qa_advancement(crate::advancement::Event::FilledCodBucket);}
-        accepted
+        let Some(result)=self.cod.capture_selected_mode(&self.world,&mut self.survival.inventory,&self.items,eye,aim,self.survival.mode)else{return false;};
+        if let Some(stack)=result.overflow{self.drop_stack(stack,0.0);}
+        self.observe_qa_advancement(crate::advancement::Event::FilledCodBucket);
+        true
     }
 
     pub(super) fn release_cod(&mut self, hit: Option<crate::raycast::RayHit>) -> bool {
         let target = self.bucket_aimed_source().map(|source| source.pos)
             .or_else(|| hit.map(|h| h.place_pos()));
         let Some(pos) = target else { return false; };
-        let Some(result) = self.cod.release_selected(&mut self.world,&mut self.survival.inventory,&self.items,pos)
+        let Some(result) = self.cod.release_selected_mode(&mut self.world,&mut self.survival.inventory,&self.items,pos,self.survival.mode)
         else { return false; };
+        if result.evaporated {self.play_at_block(Sound::WaterEvaporate,pos);}
         if let Some(p) = result.changed {
             self.queue_affected(p);
             self.fluids.notify(p);

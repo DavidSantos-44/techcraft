@@ -1,0 +1,54 @@
+name: "TechCraft: peixe e balde identidade V94"
+on:
+  push:
+    branches: ['dot/qa-peixes-balde-identidade']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  fish_bucket:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Balde, captura, soltura, Creative, save e corrupção
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib --test dot_bacalhau fish_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            'FISH_IDENTITY_OK survival=1 creative_duplicate=2 overflow=1 release=1 reopens=2',
+            'FISH_CODEC_OK corrupt_outer=7 corrupt_slot=6 naked=1 legacy=1',
+            'FISH_STORAGE_OK named_dimension=2 chest=1 drop=1 offhand=1'
+          )){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: App e avanço real, dois reopens, overflow
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib advancement_potion_take_cod_capture_real_app_and_reopens -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          if($status -ne 0 -or $out -cnotcontains 'FISH_REAL_APP_OK overflow=1 health=1 name=1 reopens=2'){throw 'App'}
+      - name: Regressões e chain
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_bacalhau --test dot_backup_versoes --test dot_rio_proveniencia
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

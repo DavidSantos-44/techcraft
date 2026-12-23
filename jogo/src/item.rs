@@ -1576,12 +1576,13 @@ pub struct ItemStack {
     pub name: Option<ItemName>,
     pub shulker_box: Option<crate::shulker_box::BoxId>,
     pub hive_payload:Option<crate::hive_bundle::HiveBundleId>,
+    pub fish_bucket_health:Option<crate::cod::BucketFishHealth>,
 }
 
 impl ItemStack {
     pub fn new(registry: &ItemRegistry, item: ItemId, count: u8) -> Self {
         let durability = registry.get(item).and_then(ItemDef::max_durability);
-        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None, hive_payload:None }
+        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None, hive_payload:None, fish_bucket_health:None }
     }
 
     /// Mesmos dados do item, sem comparar quantidade ou espaço disponível.
@@ -1590,6 +1591,7 @@ impl ItemStack {
             && self.item != ITEM_SHULKER_BOX
             && self.shulker_box.is_none() && other.shulker_box.is_none()
             && self.hive_payload.is_none()&&other.hive_payload.is_none()
+            && self.fish_bucket_health==other.fish_bucket_health
             && self.durability.is_none()
             && other.durability.is_none()
             && self.enchants == other.enchants
@@ -1617,6 +1619,8 @@ pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bo
             && stack.count == 1 && stack.durability.is_none() && stack.enchants.is_empty()))
         && (stack.hive_payload.is_none()||(crate::hive_bundle::hive_item(stack.item)&&stack.count==1
             &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.enchants.is_empty()))
+        && (stack.fish_bucket_health.is_none()||(stack.item==ITEM_COD_BUCKET&&stack.count==1
+            &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.hive_payload.is_none()&&stack.enchants.is_empty()))
         && !stack.name.is_some_and(|name| name.is_empty())
         && durable
 }
@@ -1773,7 +1777,7 @@ impl Inventory {
             return true;
         }
         if found.is_none() && (!creative || desired.item == ITEM_SHULKER_BOX
-            || desired.shulker_box.is_some()||desired.hive_payload.is_some()) { return false; }
+            || desired.shulker_box.is_some()||desired.hive_payload.is_some()||desired.fish_bucket_health.is_some()) { return false; }
         let current=self.selected.min(HOTBAR_SLOTS-1);
         let ordered=|| (0..HOTBAR_SLOTS).map(move |step|(current+step)%HOTBAR_SLOTS);
         let target=ordered().find(|i|self.slots[*i].is_none()).or_else(||
@@ -1847,7 +1851,7 @@ impl Inventory {
             .iter()
             .flatten()
             .filter(|s| {
-                s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()&&s.hive_payload.is_none()
+                s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
             })
             .map(|s| s.count as u32)
             .sum()
@@ -1873,7 +1877,7 @@ impl Inventory {
                     && stack.durability.is_none()
                     && stack.enchants.is_empty()
                     && stack.name.is_none()
-                    && stack.hive_payload.is_none()
+                    && stack.hive_payload.is_none()&&stack.fish_bucket_health.is_none()
                 {
                     let take = (stack.count as u32).min(left);
                     stack.count -= take as u8;

@@ -116,7 +116,7 @@ pub struct Record {pub stack:ItemStack,pub ticks:u32,pub playing:bool}
 impl Record {
     pub(crate) fn valid(self)->bool {
         disc_name(self.stack.item).is_some()&&self.stack.count==1
-            && self.stack.durability.is_none()&&self.stack.shulker_box.is_none()&&self.stack.hive_payload.is_none()
+            && self.stack.durability.is_none()&&self.stack.shulker_box.is_none()&&self.stack.hive_payload.is_none()&&self.stack.fish_bucket_health.is_none()
             && self.stack.name.is_none_or(|n|!n.is_empty())
     }
 }

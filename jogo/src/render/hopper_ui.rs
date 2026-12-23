@@ -1,5 +1,5 @@
 use super::*;
-use crate::{block::HOPPER,item::click_stack_slot,shulker_box::valid_contents};
+use crate::{block::HOPPER,item::click_stack_slot,shulker_box::valid_optional_contents as valid_contents};
 
 impl App {
     fn hopper_qa_resident(&self,pos:IVec3)->bool {

@@ -93,7 +93,7 @@ impl App{
             // Receiving from another block is independent of the hopper's
             // own redstone lock (which stops its pull/push).
             if self.shulker_session.is_none()||!self.streamer.is_active(ChunkPos::from_world(p.x,p.z))
-                ||!crate::shulker_box::valid_contents(one,&self.items){return Some(false);}
+                ||!crate::shulker_box::valid_optional_contents(one,&self.items){return Some(false);}
             self.tech.ensure_kinetic(p);
             let node=self.tech.kinetic.nodes.get_mut(&p).unwrap();
             let mut slots=node.hopper_slots_qa();let empty=slots.iter().all(Option::is_none);
@@ -104,7 +104,7 @@ impl App{
             return Some(true);
         }
         if id==crate::block::SHULKER_BOX_QA{
-            if !self.streamer.is_active(ChunkPos::from_world(p.x,p.z))||!crate::shulker_box::valid_contents(one,&self.items){return Some(false);}
+            if !self.streamer.is_active(ChunkPos::from_world(p.x,p.z))||!crate::shulker_box::valid_optional_contents(one,&self.items){return Some(false);}
             let Some(session)=self.shulker_session.as_mut()else{return Some(false);};
             let anchor=crate::shulker_box::BoxAnchor{dimension:self.world.dimension,pos:p};
             let Some(chest)=session.boxes.placed_chest_mut(anchor)else{return Some(false);};

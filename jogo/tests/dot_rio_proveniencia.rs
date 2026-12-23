@@ -199,7 +199,7 @@ fn mesma_seed_mesmos_blocos_dois_historicos_save_e_backup_distintos() {
         id: 1,
         pos: player_pos,
         yaw: 0.,
-        health: 3
+        health: 3,name:None
     }]));
     save_game(&old, &player, &HashMap::new(), &path).unwrap();
     let v21 = fs::read(&path).unwrap();
