@@ -224,6 +224,19 @@ pub fn random_tick(
     attempts: usize,
     rng: &mut FarmRng,
 ) -> Vec<IVec3> {
+    random_tick_inner(world,center,attempts,rng,false)
+}
+
+/// Somente perfil QA regional: uma árvore de muda não pode fabricar
+/// chunk vazio numa região ainda Pending. A via normal acima não muda.
+#[cfg(feature="experimental-natural-springs")]
+pub(crate) fn random_tick_resident(
+    world:&mut World,center:IVec3,attempts:usize,rng:&mut FarmRng,
+)->Vec<IVec3>{
+    random_tick_inner(world,center,attempts,rng,true)
+}
+
+fn random_tick_inner(world:&mut World,center:IVec3,attempts:usize,rng:&mut FarmRng,resident_only:bool)->Vec<IVec3>{
     let mut changed = Vec::new();
     for _ in 0..attempts {
         let pos = IVec3::new(
@@ -274,7 +287,7 @@ pub fn random_tick(
             }
         } else if id == SAPLING {
             if rng.next() % 6 == 0 {
-                if let Some(edits) = tree_edits(world, pos, false) {
+                if let Some(edits) = tree_edits(world, pos, resident_only) {
                     changed.extend(commit_tree(world, edits));
                 }
             }
@@ -549,4 +562,37 @@ pub(crate) fn chorus_flower_support(world:&World,pos:IVec3) -> ChorusSupport {
     }
     if let Some(chunk)=pending { return Deferred(chunk); }
     if stems==1 && !blocked { Supported } else { Unsupported }
+}
+
+
+#[cfg(all(test,feature="experimental-natural-springs"))]
+#[test]
+fn provider_pending_tree_core_resident_random_tick(){
+    let pos=IVec3::new(15,81,8);let center=ChunkPos::from_world(pos.x,pos.z);
+    let east=center.offset(1,0);
+    let make=||{
+        let mut w=World::new(0);
+        w.set_block_quiet(pos+IVec3::new(0,-1,0),DIRT);
+        w.set_block_quiet(pos,SAPLING);
+        w
+    };
+    // Seed fixa da própria FarmRng: primeira posição exatamente center,
+    // primeira chance de crescimento aceita. Não modifica RNG do jogo.
+    let rng_seed=146116;
+    let mut legacy=make();
+    let changed=random_tick(&mut legacy,pos,1,&mut FarmRng::new(rng_seed));
+    assert!(!changed.is_empty());assert!(legacy.contains_chunk(east));
+    let mut qa=make();let before=qa.chunk(center).unwrap().blocks().to_vec();
+    let rejected=random_tick_resident(&mut qa,pos,1,&mut FarmRng::new(rng_seed));
+    assert!(rejected.is_empty());assert_eq!(qa.chunk_count(),1);
+    assert_eq!(qa.chunk(center).unwrap().blocks(),before);assert_eq!(qa.get_block(pos),SAPLING);
+    assert!(qa.insert_generated_chunk(crate::chunk::Chunk::new(east)));
+    let grew=random_tick_resident(&mut qa,pos,1,&mut FarmRng::new(rng_seed));
+    assert_eq!(changed,grew);
+    for p in [center,east]{
+        let a=legacy.chunk(p).unwrap();let b=qa.chunk(p).unwrap();
+        assert_eq!(a.blocks(),b.blocks());assert_eq!(a.sky_light(),b.sky_light());assert_eq!(a.block_light(),b.block_light());
+    }
+    assert_eq!(qa.get_block(pos),LOG);
+    println!("SPRING_PENDING_TREE_CORE_OK deferred=1 ready_growth={} legacy=1 chunks=2 identical=1",grew.len());
 }

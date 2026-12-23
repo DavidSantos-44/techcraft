@@ -1,0 +1,54 @@
+name: "TechCraft QA: fronteira regional unificada"
+on:
+  push:
+    branches: ['dot/qa-nascentes-pending-unified']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  unified:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Guardas core e App combinados
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib provider_pending -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw 'Guardas falharam'}
+          foreach($marker in @('SPRING_PENDING_UNIFIED_APP_OK revisions=3 pending=8 veto=1 ready=2 chunks=3 no_partial=1 no_consumption=2 walk_exact=10 grown=57 placed=1','SPRING_PENDING_TREE_APP_OK','SPRING_PENDING_MOVEMENT_APP_OK','SPRING_PENDING_INTERACTION_OK','SPRING_PENDING_TREE_CORE_OK','SPRING_PENDING_MOVEMENT_CORE_OK')){if(-not ($out -cmatch $marker)){throw "Marcador ausente: $marker"}}
+      - name: Cache certificado, cancelamento e restauração independente
+        run: |
+          foreach($case in @('provider_certificate_cache_reopen_exact_raw_only','provider_background_cancel_live_worker_releases_permit','provider_spr3_independent_restore_two_reopens')){
+            cargo +stable test --locked --release --features experimental-natural-springs --lib $case -- --ignored --nocapture --test-threads=1
+            if($LASTEXITCODE -ne 0){throw "Certificado/cancelamento/restauração falhou: $case"}
+          }
+      - name: Física e App comum
+        run: |
+          cargo +stable test --locked --release --test criativo_mouse_voo --test dot_agua_java_empurrao --test dot_voo_streaming
+          if($LASTEXITCODE -ne 0){throw 'Física normal regressou'}
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'App padrão regressou'}

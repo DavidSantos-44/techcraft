@@ -2718,6 +2718,22 @@ impl App {
         self.queue_affected_many(&changed);
     }
 
+    fn farm_tick_at(&mut self,center:IVec3,attempts:usize)->Vec<IVec3>{
+        #[cfg(feature="experimental-natural-springs")]
+        if self.world.dimension==Dimension::Overworld&&self.generation.has_spring(){
+            return crate::farming::random_tick_resident(&mut self.world,center,attempts,&mut self.farm_rng);
+        }
+        random_tick(&mut self.world,center,attempts,&mut self.farm_rng)
+    }
+
+    fn update_player_movement(&mut self,wish:Vec3,jump:bool,down:bool,dt:f32)->bool{
+        #[cfg(feature="experimental-natural-springs")]
+        if self.world.dimension==Dimension::Overworld&&self.generation.has_spring(){
+            return self.player.update_with_resident_guard(&self.world,wish,jump,down,dt);
+        }
+        self.player.update_with_jump_event(&self.world,wish,jump,down,dt)
+    }
+
     fn plan_streaming(&mut self) {
         let center = ChunkPos::from_world(
             self.player.pos.x.floor() as i32,
@@ -4249,7 +4265,21 @@ impl App {
         crate::bucket::source_in_sight(&self.world, self.player.eye(), self.player.look_dir())
     }
 
+    // Perfil QA certificado: ausência não é ar editável. A proteção
+    // fica antes da transação/inventário, não apenas no set_block
+    // (que sozinho produziria item consumido sem colocar o bloco).
+    #[cfg(feature="experimental-natural-springs")]
+    fn spring_interaction_ready(&self,pos:IVec3)->bool{
+        self.world.dimension!=Dimension::Overworld||!self.generation.has_spring()||self.world.is_resident(pos)
+    }
+
     fn apply_bucket_action(&mut self, action: crate::bucket::BucketAction) -> bool {
+        #[cfg(feature="experimental-natural-springs")]
+        {
+            use crate::bucket::BucketAction::*;
+            let pos=match action {Collect(p)|Pour(p)|FillBottle(p)|PourBottle(p)=>p};
+            if !self.spring_interaction_ready(pos){return false;}
+        }
         let Some(result) = crate::bucket::use_selected(
             &mut self.world, &mut self.survival.inventory, &self.items,
             self.survival.mode, action,
@@ -5325,6 +5355,8 @@ impl App {
                         return;
                     }
                 }
+                #[cfg(feature="experimental-natural-springs")]
+                if !self.spring_interaction_ready(pos){return;}
                 // Não colocar bloco sólido dentro do próprio jogador.
                 let solid_at = |app: &Self, at: IVec3, id: BlockId| -> bool {
                     app.world.registry.get(id).solid
@@ -5347,6 +5379,8 @@ impl App {
                 if block == BED_FOOT {
                     let (dx, dz) = crate::block::facing_offset(facing);
                     let head = IVec3::new(pos.x + dx, pos.y, pos.z + dz);
+                    #[cfg(feature="experimental-natural-springs")]
+                    if !self.spring_interaction_ready(head){return;}
                     if solid_at(self, pos, block) || solid_at(self, head, block) {
                         return;
                     }
@@ -5360,6 +5394,8 @@ impl App {
                 }
                 if block == DOOR_LOWER_CLOSED {
                     let upper = IVec3::new(pos.x, pos.y + 1, pos.z);
+                    #[cfg(feature="experimental-natural-springs")]
+                    if !self.spring_interaction_ready(upper){return;}
                     if solid_at(self, pos, block) || solid_at(self, upper, block) {
                         return;
                     }
@@ -8893,7 +8929,7 @@ impl App {
         self.close_invalid_horse_equipment();
         let on_horse = self.update_horses(dt);
         let ground_jump = !in_boat && !in_cart && !on_horse
-            && self.player.update_with_jump_event(&self.world, wish, jump, down, dt);
+            && self.update_player_movement(wish,jump,down,dt);
         let moved = self.player.pos - before;
         if !in_boat && !in_cart && !on_horse && !self.player.seated && !self.player.flying
             && !self.survival.is_dead() {
@@ -9878,7 +9914,7 @@ impl App {
         if self.farm_timer >= 0.2 && self.world.dimension != Dimension::Final {
             self.farm_timer = 0.0;
             let center = self.player.pos.block_pos();
-            let changed = random_tick(&mut self.world, center, 128, &mut self.farm_rng);
+            let changed = self.farm_tick_at(center,128);
             self.queue_affected_many(&changed);
         }
         if self.world.dimension == Dimension::Overworld {

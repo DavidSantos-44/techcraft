@@ -27,6 +27,8 @@ impl App {
     }
 
     pub(super) fn place_shulker_box(&mut self,pos:IVec3) {
+        #[cfg(feature="experimental-natural-springs")]
+        if !self.spring_interaction_ready(pos){return;}
         if self.player.aabb().intersects(Aabb::block(pos)) { return; }
         let Some(session)=self.shulker_session.as_mut() else { return; };
         let selected=self.survival.inventory.selected;

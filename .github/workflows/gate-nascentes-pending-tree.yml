@@ -1,0 +1,51 @@
+name: "TechCraft QA: árvore natural aguarda região Pending"
+on:
+  push:
+    branches: ['dot/qa-nascentes-pending-tree']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  tree:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Árvore do random tick natural com fronteira faltante
+        run: |
+          $out=@(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_pending_tree_core_resident_random_tick -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_PENDING_TREE_CORE_OK deferred=1 ready_growth=57 legacy=1 chunks=2 identical=1')){throw 'Árvore criou chunk ou ficou parcial'}
+      - name: App real com Pending e chegada Ready
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib provider_pending_tree_app_random_tick_after_ready -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_PENDING_TREE_APP_OK pending=1 created=0 partial=0 sapling=1 arrived=1 grown=57 legacy=1 exact_buffers=1')){throw 'App alterou terreno Pending'}
+      - name: App padrão sem feature
+        run: |
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'App comum regressou'}
