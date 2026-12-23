@@ -9179,7 +9179,12 @@ impl App {
             dim.world.flush_observer_brewing();
             dim.drops.extend(std::mem::take(&mut dim.world.dispensers.orphaned).into_iter().map(|(p,s)|DroppedItem::from_block(s,p)));
         }
-        if !self.world.dispensers.valid(&self.world,&self.items)||self.inactive.iter().any(|d|!d.world.dispensers.valid(&d.world,&self.items)){
+        // The signed shulker profile proves the machine BoxId binding
+        // before writing V105. Ordinary snapshots still reject any bound
+        // packed box at this early validation step.
+        let packed_machine_scope=self.shulker_session.is_some();
+        if !self.world.dispensers.valid_with_packed(&self.world,&self.items,packed_machine_scope)
+            ||self.inactive.iter().any(|d|!d.world.dispensers.valid_with_packed(&d.world,&self.items,packed_machine_scope)){
             self.show_error("NÃO DEU PARA SALVAR","Inventário do ejetor/dispensador inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
