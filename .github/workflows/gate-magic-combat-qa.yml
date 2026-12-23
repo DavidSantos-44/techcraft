@@ -1,0 +1,43 @@
+name: "TechCraft: duelo magico QA"
+on:
+  push:
+    branches: ['dot/qa-magic-combat-window']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  magic:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Núcleo e App real
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib --features render,experimental-jukebox-loot magic_ -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0) { throw "Falha magic: $status" }
+          foreach ($marker in @('MAGIC_QA_CORE_OK resistance=4.8 difference=4.8 witch=1.8 credit100=1 unknown=1','MAGIC_QA_APP_OK real_projectiles=1 resistance=1 protection=1 armor_wear=0 difference=1 at10=1 witch=1 reopen_reset=1 unknown_xp=0 player_xp=5','DAMAGE_MAGIC_WINDOW_OK refused=1 diff=5 unknown_preserved=1 player=1 heal_no_damage=1 nbt_transient=1')) {
+            if ($out -cnotcontains $marker) { throw "Faltou $marker" }
+          }
+      - name: Arena descartável
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP ('magic-combat-qa-' + $env:GITHUB_RUN_ID)
+          $out = @(cargo +stable run --locked --example dot_qa_magic_combat -- $dir)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'MAGIC_QA_PREPARE_OK signature=1 witch=1 potions=8 armor=1 reopens=1') { throw "Falha arena" }

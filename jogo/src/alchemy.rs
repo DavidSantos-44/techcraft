@@ -1058,31 +1058,54 @@ pub fn apply_potion_to_player(survival: &mut SurvivalState, spec: PotionSpec, fa
         return;
     };
     if kind.is_instant() {
-        let amount = spec.instant_amount() * factor.clamp(0.0, 1.0);
-        match kind {
-            EffectKind::Healing => {
-                survival.health = (survival.health + amount).min(crate::survival::MAX_HEALTH);
-            }
-            EffectKind::Harming => {
-                survival.damage(amount);
-            }
-            _ => {}
-        }
+        // Java's indirect instantaneous application rounds at the point
+        // of applying the effect, not before the distance multiplier.
+        let delta=instant_health_delta(kind,amplifier,factor,false);
+        if delta>0. {survival.health=(survival.health+delta).min(crate::survival::MAX_HEALTH);}
+        else if delta<0. {survival.damage(-delta);}
     } else {
         survival.apply_player_effect(kind, amplifier, duration * factor.clamp(0.0, 1.0));
     }
 }
 
-/// Cura instantânea soma vida, dano instantâneo subtrai. Em mortos-vivos
-/// os papéis se invertem, não só o sinal: a cura vale 4/8 e o dano 6/12.
+/// Java's magic damage source depends on presence of the direct entity;
+/// owner is separate from the direct cloud/potion. Unknown owner must
+/// remain unknown, never be silently converted to Player.
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum InstantSource {
+    Magic,
+    IndirectMagic { owner: crate::endgame::ProjectileOrigin },
+}
+#[derive(Debug,Clone,Copy,PartialEq)]
+pub enum InstantOutcome {
+    Heal(f32),
+    Damage { amount:f32, source:InstantSource },
+}
+/// Verified Java 1.21.1 HealOrHarmMobEffect arithmetic for the four
+/// canonical potions (amplifier 0/1). Arbitrary custom levels are outside
+/// the supported registry. Use factor=1 for effect ticks, factor=.5 for
+/// AreaEffectCloud's instantaneous path, and the splash solver's factor
+/// for thrown potions. No special protection/kill attribution is
+/// implied by this calculation alone.
+pub fn instant_outcome(kind:EffectKind,amplifier:u8,factor:f64,inverted:bool,source:InstantSource)->Option<InstantOutcome>{
+    if !kind.is_instant()||amplifier>1||!factor.is_finite()||!(0.0..=1.0).contains(&factor){return None;}
+    let heals=(kind==EffectKind::Healing)!=inverted;
+    let nominal=(if heals{4u32}else{6u32})<<amplifier;
+    let amount=(factor*f64::from(nominal)+0.5) as u32 as f32;
+    Some(if heals{InstantOutcome::Heal(amount)}else{InstantOutcome::Damage{amount,source}})
+}
 fn instant_health_delta(kind: EffectKind, amplifier: u8, factor: f32, undead: bool) -> f32 {
-    if !factor.is_finite() || !kind.is_instant() {
-        return 0.0;
+    match instant_outcome(kind,amplifier,f64::from(factor),undead,InstantSource::Magic){
+        Some(InstantOutcome::Heal(n))=>n,Some(InstantOutcome::Damage{amount,..})=>-amount,None=>0.,
     }
-    let heals = (kind == EffectKind::Healing) != undead;
-    let strength = if amplifier == 0 { 1.0 } else { 2.0 };
-    let amount = ((if heals { 4.0 } else { 6.0 }) * strength * factor.clamp(0.0, 1.0)).round();
-    if heals { amount } else { -amount }
+}
+
+/// LivingEntity.isInvertedHealAndHarm uses the local entity-type tag.
+/// Java 1.21.1 vanilla tag points at undead; fallback is restricted to
+/// the six undead kinds currently represented by ordinary Mob.
+fn inverted_heal_and_harm(kind:MobKind,tags:Option<&crate::vanilla_data::TagBake>)->bool{
+    tags.and_then(|t|t.get("entity_type","inverted_healing_and_harm"))
+        .map_or_else(||matches!(kind,MobKind::Zombie|MobKind::Husk|MobKind::PigZombie|MobKind::Skeleton|MobKind::Stray|MobKind::WitherSkeleton),|tag|tag.mobs.contains(&kind))
 }
 
 fn ignores_poison_and_regen(kind: MobKind, tags: Option<&crate::vanilla_data::TagBake>) -> bool {
@@ -1131,8 +1154,7 @@ pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool
         }
     }
     if kind.is_instant() {
-        let undead = matches!(mob.kind, MobKind::Zombie | MobKind::Husk | MobKind::PigZombie |
-            MobKind::Skeleton | MobKind::Stray | MobKind::WitherSkeleton);
+        let undead=inverted_heal_and_harm(mob.kind,crate::vanilla_data::global().map(|d|&d.tags));
         let delta = instant_health_delta(kind, amplifier, factor, undead);
         if delta > 0.0 {
             mob.health = (mob.health + delta).min(mob.def().max_health);
@@ -1198,7 +1220,7 @@ pub fn apply_arrow_effect_to_mob(mob:&mut Mob,e:crate::tipped_arrow::ArrowEffect
     if e.kind==EffectKind::Poison&&mob.kind==MobKind::CaveSpider{return false;}
     if matches!(e.kind,EffectKind::Poison|EffectKind::Regeneration)&&ignores_poison_and_regen(mob.kind,crate::vanilla_data::global().map(|d|&d.tags)){return false;}
     if e.kind.is_instant(){
-        let undead=matches!(mob.kind,MobKind::Zombie|MobKind::Husk|MobKind::PigZombie|MobKind::Skeleton|MobKind::Stray|MobKind::WitherSkeleton);
+        let undead=inverted_heal_and_harm(mob.kind,crate::vanilla_data::global().map(|d|&d.tags));
         let delta=instant_health_delta(e.kind,e.amplifier,1.,undead);
         if delta>0.{mob.health=(mob.health+delta).min(mob.def().max_health);false}
         else{mob.hurt(-delta*if mob.kind==MobKind::Witch{0.15}else{1.},Vec3::ZERO)}
@@ -1256,4 +1278,59 @@ fn dragon_breath_remainder_at_archive_cap(){
     assert_eq!(loaded.brewing[&at].ingredient.unwrap().item,ITEM_GLASS_BOTTLE);
     assert_eq!(loaded.world.drop_records().iter().filter(|d|d.stack.item==ITEM_GLASS_BOTTLE).count(),1);
     println!("BREATH_REMAINDER_CAP_OK limit=4096 deferred_idle=1 deferred_active=1 reopens=2 remainder_drop=1 remainder_slot=1 contested=1 lost=0");
+}
+
+#[cfg(test)]
+mod instant_java_tests{
+    use super::*;
+    use crate::endgame::ProjectileOrigin;
+    #[test]
+    fn instant_java_amount_and_attribution(){
+        use InstantOutcome::*;
+        use InstantSource::*;
+        let sources=[Magic,IndirectMagic{owner:ProjectileOrigin::Player},IndirectMagic{owner:ProjectileOrigin::Unknown}];
+        for source in sources{
+            for (kind,inverted,heal) in [(EffectKind::Healing,false,true),(EffectKind::Harming,true,true),(EffectKind::Harming,false,false),(EffectKind::Healing,true,false)]{
+                for amp in 0..=1{
+                    let base=(if heal{4u32}else{6u32})<<amp;
+                    for n in 0..=128{
+                        let factor=f64::from(n)/128.;
+                        let expected=((factor*f64::from(base))+0.5).floor() as f32;
+                        let outcome=instant_outcome(kind,amp,factor,inverted,source);
+                        assert_eq!(outcome,Some(if heal{Heal(expected)}else{Damage{amount:expected,source}}));
+                    }
+                }
+            }
+        }
+        assert_eq!(instant_outcome(EffectKind::Harming,1,0.5,false,Magic),Some(Damage{amount:6.,source:Magic}));
+        assert_eq!(instant_outcome(EffectKind::Healing,0,0.5,true,Magic),Some(Damage{amount:3.,source:Magic}));
+        assert_eq!(instant_outcome(EffectKind::Harming,0,0.5,true,Magic),Some(Heal(2.)));
+        for bad in [-1.,f64::NAN,f64::INFINITY,1.1]{assert_eq!(instant_outcome(EffectKind::Healing,0,bad,false,Magic),None);}
+        assert_eq!(instant_outcome(EffectKind::Poison,0,1.,false,Magic),None);
+        assert_eq!(instant_outcome(EffectKind::Healing,2,1.,false,Magic),None);
+        println!("INSTANT_CORE_OK cases=3096 sources=3 inversion=1 cloud_factor=.5 custom_refused=1");
+    }
+    #[test]
+    fn instant_local_inversion_tag(){
+        use crate::vanilla_data::{TagBake,ResolvedTag};
+        for kind in [MobKind::Zombie,MobKind::Husk,MobKind::PigZombie,MobKind::Skeleton,MobKind::Stray,MobKind::WitherSkeleton]{
+            assert!(inverted_heal_and_harm(kind,None));
+        }
+        assert!(!inverted_heal_and_harm(MobKind::Cow,None));
+        let mut tags=TagBake::default();let mut tag=ResolvedTag::default();tag.mobs.insert(MobKind::Cow);
+        tags.by_key.insert("entity_type/inverted_healing_and_harm".into(),tag);
+        assert!(inverted_heal_and_harm(MobKind::Cow,Some(&tags)));
+        assert!(!inverted_heal_and_harm(MobKind::Zombie,Some(&tags)));
+        println!("INSTANT_INVERSION_TAG_OK fallback=6 local_override=2");
+    }
+    #[test]
+    fn instant_player_rounds_like_java(){
+        let mut p=SurvivalState::new();p.mode=crate::survival::GameMode::Survival;p.health=10.;
+        let spec=|kind|PotionSpec{kind:PotionKind::Effect(kind),variant:PotionVariant::Base,splash:true};
+        apply_potion_to_player(&mut p,spec(EffectKind::Healing),0.13);assert_eq!(p.health,11.);
+        apply_potion_to_player(&mut p,spec(EffectKind::Harming),0.24);assert_eq!(p.health,10.);
+        apply_potion_to_player(&mut p,spec(EffectKind::Healing),0.1);assert_eq!(p.health,10.);
+        apply_potion_to_player(&mut p,spec(EffectKind::Healing),f32::NAN);assert_eq!(p.health,10.);
+        println!("INSTANT_PLAYER_ROUND_OK healing=.13 damage=.24 below_half=1 nan_refused=1");
+    }
 }

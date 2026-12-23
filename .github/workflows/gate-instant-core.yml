@@ -1,0 +1,31 @@
+name: "TechCraft: cura e dano instantaneos QA core"
+on:
+  push:
+    branches: ['dot/qa-instant-core']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  core:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Testes de núcleo sem codegen App
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0) { throw "Falha core: $status" }
+          foreach ($marker in @('INSTANT_CORE_OK cases=3096 sources=3 inversion=1 cloud_factor=.5 custom_refused=1','INSTANT_PLAYER_ROUND_OK healing=.13 damage=.24 below_half=1 nan_refused=1','INSTANT_INVERSION_TAG_OK fallback=6 local_override=2')) {
+            if ($out -cnotcontains $marker) { throw "Faltou $marker" }
+          }
