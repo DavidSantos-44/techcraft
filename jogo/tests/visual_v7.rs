@@ -63,14 +63,31 @@ fn todos_os_mobs_dentro_da_hitbox_apos_polimento() {
         if kind == MobKind::Villager {
             params.profession = Some(Profession::Farmer);
         }
-        let (min, max) = model_bounds(&mob_parts(kind, &params));
+        let model=mob_parts(kind, &params);
+        let (min,max)=model_bounds(&model);
         let def = mob_def(kind);
-        assert!(
-            max.y <= def.height + 0.45, // orelhas do coelho/chapéu passam da hitbox
-            "{kind:?} alto demais: {:.2} vs hitbox {:.2}",
-            max.y,
-            def.height
-        );
+        if kind==MobKind::Witch {
+            // Java 1.21.1: WitchModel has ten body boxes and four hat
+            // boxes; WitchRenderer scales the geometry by 15/16. The
+            // tall hat is cosmetic and must not enlarge the collision box.
+            let (hat,body):(Vec<_>,Vec<_>)=model.iter().copied().partition(|p|
+                matches!(p.tex,PartTex::Sheet{sheet:EntitySheet::WitchHat,..}));
+            assert_eq!((hat.len(),body.len()),(4,10));
+            let (body_min,body_max)=model_bounds(&body);
+            let (_,hat_max)=model_bounds(&hat);
+            assert!((def.height-1.95).abs()<1e-6);
+            assert!((body_max.y-34.0/16.0*0.9375).abs()<0.005);
+            assert!(body_min.y.abs()<0.02 && body_max.y<=def.height+0.45);
+            assert!((hat_max.y-2.56).abs()<0.025,"witch hat height {}",hat_max.y);
+            assert_eq!(max.y,hat_max.y);
+        }else{
+            assert!(
+                max.y <= def.height + 0.45, // orelhas do coelho/chapéu passam da hitbox
+                "{kind:?} alto demais: {:.2} vs hitbox {:.2}",
+                max.y,
+                def.height
+            );
+        }
         assert!(min.y >= -0.30, "{kind:?} afunda: {:.2}", min.y);
         // Largura contida (aranha/ghast eram os piores).
         assert!(

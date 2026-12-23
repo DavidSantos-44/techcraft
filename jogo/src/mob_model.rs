@@ -875,8 +875,11 @@ impl WitchModelPose{
 }
 fn witch_box(sheet:EntitySheet,uv:[f32;2],min:Vec3,size:Vec3,inflate:f32,mirror:bool,chain:&[WitchModelPose])->MobPart{
     let center=chain.iter().fold(min+size*0.5,|v,p|p.point(v));
-    let center=Vec3::new(center.x,24.-center.y,center.z)*PX;
-    let half=(size*0.5+Vec3::new(inflate,inflate,inflate))*PX;
+    // Java 1.21.1 WitchRenderer.scale: 0.9375 on all three axes.
+    // Keep texture-space UV dimensions and collision box unchanged.
+    let rendered_px=PX*0.9375;
+    let center=Vec3::new(center.x,24.-center.y,center.z)*rendered_px;
+    let half=(size*0.5+Vec3::new(inflate,inflate,inflate))*rendered_px;
     let axis=|axis:Vec3|{let j=Vec3::new(axis.x,-axis.y,axis.z);let j=chain.iter().fold(j,|v,p|p.rotate(v));Vec3::new(j.x,-j.y,j.z)};
     let x=axis(Vec3::new(1.,0.,0.));let y=axis(Vec3::new(0.,1.,0.));let z=axis(Vec3::new(0.,0.,1.));
     let pitch=(-z.y).clamp(-1.,1.).asin();
