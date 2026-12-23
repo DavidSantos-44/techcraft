@@ -338,6 +338,11 @@ impl HorseFleet {
         self.ridden = Some(id);
         true
     }
+    /// Teste conservador de ocupação por corpo vivo para uma máquina
+    /// cujo slot/elegibilidade do cavalo ainda não está representado.
+    pub(crate) fn has_live_body_intersection(&self,area:crate::math::Aabb)->bool{
+        self.rows.iter().any(|h|h.health>0.&&vehicle::body(h.pos,HALF,HEIGHT).intersects(area))
+    }
     /// Usa a caixa de interação existente e seleciona apenas um slot
     /// de equipamento vazio. O chamador resolve (ou recusa) ambiguidades.
     pub(crate) fn equipment_candidates(&self, area: crate::math::Aabb, slot:HorseEquipmentSlot) -> impl Iterator<Item=HorseRecord> + '_ {

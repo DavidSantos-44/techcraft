@@ -1,0 +1,50 @@
+name: "QA: dispensador genérico 252 itens"
+on:
+  push:
+    branches: ['dot/qa-dispensador-genericos-252']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: 81 novos em seis sentidos, estoque, recusa, componentes e reabertura
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib audited_generic_252_every_new_item_in_all_six_facings_real_pulse_and_save -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_GENERIC_252_APP_OK prior=171 added=81 faces=6 pulses=486 exact=486 tools=132 stacks=306 special_retained=13 hive_payloads=2 pending=6 drops=494 reopens=2 duplicate=0')){throw 'Catálogo ampliado inválido'}
+      - name: Catálogo anterior, automações, projectile V78 e save de 31 camadas
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib dispenser -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_GENERIC_CATALOG_OK verified=171 prior=96 extended=75 special_refused=20 faces=6 one_per_pulse=171 exact_stack_origin=171')){throw 'Catálogo anterior'}
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1')){throw '31 rodapés'}
+          cargo +stable check --locked --features render,audio,experimental-jukebox-loot --all-targets
+          if($LASTEXITCODE -ne 0){throw 'all targets'}
+          cargo +stable check --locked --features render,audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'common targets'}

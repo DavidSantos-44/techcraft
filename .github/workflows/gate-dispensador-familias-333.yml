@@ -1,0 +1,59 @@
+name: "QA: dispensador 333 itens e variantes"
+on:
+  push:
+    branches: ['dot/qa-dispensador-familias-333']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Variantes com feature, ejeção, potions, discos e save
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib ordinary_color_drink_disc_families_pulse_eject_exact_and_keep_specials -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_GENERIC_FAMILIES_APP_OK prior=252 total=333 dyes=16 colored_wool=15 drinks=31 discs=19 faces=6 pulses=486 dirt_potions=186 splash_retained=32 water_retained=1 disc_no_insert=1 pending=6 drops=493 reopens=2 duplicate=0')){throw 'Famílias 333'}
+      - name: Catálogo 252, regressão das rotas e 31 rodapés
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib dispenser -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @(
+            'DISPENSER_GENERIC_CATALOG_OK verified=171 prior=96 extended=75 special_refused=20 faces=6 one_per_pulse=171 exact_stack_origin=171',
+            'DISPENSER_GENERIC_252_APP_OK prior=171 added=81 faces=6 pulses=486 exact=486 tools=132 stacks=306 special_retained=13 hive_payloads=2 pending=6 drops=494 reopens=2 duplicate=0'
+          )){if($status -ne 0 -or -not ($out -cmatch [regex]::Escape($marker))){throw "Ausente $marker"}}
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1')){throw '31 rodapés'}
+      - name: Sem feature de jukebox, jogo comum mantém 314 IDs
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib ordinary_color_drink_disc_families_pulse_eject_exact_and_keep_specials -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_GENERIC_FAMILIES_APP_OK prior=252 total=314 dyes=16 colored_wool=15 drinks=31 discs=0 faces=6 pulses=372 dirt_potions=186 splash_retained=32 water_retained=1 disc_no_insert=0 pending=6 drops=378 reopens=2 duplicate=0')){throw 'Famílias 314'}
+          cargo +stable check --locked --features render,audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'common targets'}
+          cargo +stable check --locked --features render,audio,experimental-jukebox-loot --all-targets
+          if($LASTEXITCODE -ne 0){throw 'all targets'}

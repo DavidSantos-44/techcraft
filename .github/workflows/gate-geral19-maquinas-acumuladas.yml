@@ -1,0 +1,83 @@
+name: "QA Geral19 acumulada: máquinas, 333 itens e V98"
+on:
+  push:
+    branches: ['dot/qa-geral19-maquinas-acumuladas']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TC_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Catálogo 171+81+81, escudo, suporte, projétil e máquinas anteriores
+        run: |
+          $out=@(cargo +stable test --locked --features $env:TC_FEATURES --lib dispenser -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw 'App acumulado'}
+          foreach($marker in @(
+            'DISPENSER_CUMULATIVE_APP_OK same_save=1 behaviors=5 pending=5 reopens=2 drops=2 duplicate=0',
+            'DISPENSER_GENERIC_CATALOG_OK verified=171 prior=96 extended=75 special_refused=20 faces=6 one_per_pulse=171 exact_stack_origin=171',
+            'DISPENSER_GENERIC_252_APP_OK prior=171 added=81 faces=6 pulses=486 exact=486 tools=132 stacks=306 special_retained=12 shield_special=1 hive_payloads=2 pending=6 drops=494 reopens=2 duplicate=0',
+            'DISPENSER_GENERIC_FAMILIES_APP_OK prior=252 total=333 dyes=16 colored_wool=15 drinks=31 discs=19 faces=6 pulses=486 dirt_potions=186 splash_retained=32 water_retained=1 disc_no_insert=1 pending=6 drops=493 reopens=2 duplicate=0',
+            'DISPENSER_SHIELD_APP_OK empty_offhand=1 full_inventory=1 armless_overlap=1 armless_drop=1 empty_drop=1 occupied_drop=2 mob_conflict=1 horse_conflict=1 dropper=1 named_wear=1 pending=3 reopens=3 duplicate=0',
+            'DISPENSER_STAND_APP_OK rotations=6 placed=5 exact_pose=5 down_conflict=1 block=1 fluid=1 stand_conflict=1 mob_conflict=1 player_conflict=1 horse_conflict=1 metadata_retained=1 unsigned_retained=1 dropper=1 pending=14 reopens=2 duplicate=0',
+            'ARROW_PICKUP_V98_APP_OK pulse=4 source_count=2 metadata=1 unchanged_flight=1 exact_ground=1 full_refusal=1 pickup=1 reopens=3 downgrade=70 duplicate=0',
+            'DISPENSER_SADDLE_APP_OK pig=1 horse_plain=1 named_pig_plain_drop=1 juvenile_untamed_drop=1 empty_drop=1 occupied_drop=2 named_horse_retained=1 ambiguous_retained=1 dropper=1 pending=7 reopens=2 duplicate=0',
+            'DISPENSER_HORSE_ARMOR_APP_OK variants=4 named_retained=1 ambiguous_retained=1 untamed_drop=1 empty_drop=1 pig_drop=1 occupied_drop=1 pending=9 reopens=2 exact=1 duplicate=0',
+            'DISPENSER_FLINT_APP_OK campfire=2 portal=1 feed_dropper=1 delayed=1 break=2 lit_retained=2 unsupported_retained=2 food_exact=1 survival=1 creative_machine=1 reopens=2 duplicate=0'
+          )){if(-not ($out -cmatch [regex]::Escape($marker))){throw "Ausente $marker"}}
+      - name: 32 rodapés, V98, funil e máquinas no mesmo save
+        run: |
+          foreach($item in @(
+            @('arrow_pickup','ARROW_PICKUP_V98_CORE_OK dimensions=3 metadata=3 plain=2 malformed=10 exact_v78=1 reencode=1 downgraded=1'),
+            @('decoracao_animais_mixed_envelopes_all_twenty_four','GENERAL_ARROW_PICKUP_32_FOOTERS_OK advancement=69 breed=84 farm=80 pickup=98 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 downgrade=1'),
+            @('qa_hopper_machine_notifications_and_pending_pulse_survive_reopen','GENERAL19_MACHINE_EXTENSION_OK same_save=1 hopper=1 pig=1 horse_armor=1 flint=1 pending=3 reopens=2 named_wear=1 previous_paper=2 preserved_box=1 v37_to36=1 duplicate=0')
+          )){
+            $out=@(cargo +stable test --locked --features $env:TC_FEATURES --lib $($item[0]) -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE
+            $out | Write-Output
+            if($status -ne 0 -or -not ($out -cmatch [regex]::Escape($item[1]))){throw "Gate inválido $($item[0])"}
+          }
+      - name: Cena seis rotas sem alterar o arquivo de origem
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP ('qa-maquinas-acumuladas-'+[guid]::NewGuid().ToString('N'))
+          $out=@(cargo +stable run --locked --features $env:TC_FEATURES --example dot_qa_ejetor -- $root)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GENERAL19_MACHINE_PREPARE_OK stations=6 wheat=1 water=1 sheep=1 paper=1 helmet=1 elytra=1 reopened=1')){throw 'Preparador'}
+          $env:TECHCRAFT_TEST_GENERAL19_MACHINE_ROOT=$root
+          $out=@(cargo +stable test --locked --features $env:TC_FEATURES --lib general19_machine_prepared_scene_real_app -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GENERAL19_MACHINE_MENU_OK stations=6 growth=1 bottle=1 sheep=1 paper=1 helmet=1 elytra=1 source_unchanged=1')){throw 'Cena'}
+      - name: Jogo comum sem jukebox e compilação de todos os alvos
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib ordinary_color_drink_disc_families_pulse_eject_exact_and_keep_specials -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_GENERIC_FAMILIES_APP_OK prior=252 total=314 dyes=16 colored_wool=15 drinks=31 discs=0 faces=6 pulses=372 dirt_potions=186 splash_retained=32 water_retained=1 disc_no_insert=0 pending=6 drops=378 reopens=2 duplicate=0')){throw 'Catálogo sem feature'}
+          cargo +stable check --locked --features render,audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'common targets'}
+          cargo +stable check --locked --features $env:TC_FEATURES --all-targets
+          if($LASTEXITCODE -ne 0){throw 'all targets'}
