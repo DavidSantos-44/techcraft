@@ -1,5 +1,6 @@
 use super::*;
-use crate::{dispenser::{self,Kind},storage,item::{click_stack_slot,ITEM_STONE,ITEM_COBBLESTONE,ITEM_DIRT,ITEM_DIAMOND,ITEM_REDSTONE,ITEM_STICK}};
+use crate::{dispenser::{self,Kind},storage,item::click_stack_slot};
+#[cfg(test)] use crate::item::{ITEM_STONE,ITEM_DIAMOND};
 
 impl App{
     pub(super) fn open_dispenser(&mut self,p:IVec3){
@@ -169,6 +170,31 @@ impl App{
         }
         None
     }
+    /// Dispenser armor transfer is not the player right-click swap.
+    /// Some(false) is a known empty candidate list (Java fallback ejection).
+    /// None conservatively refuses a case whose entity equipment/order is
+    /// not represented by TechCraft, rather than consuming or misdirecting.
+    fn equip_dispensed_armor(&mut self,target:IVec3,one:ItemStack)->Option<bool>{
+        let idx=self.items.get(one.item)?.armor?.slot as usize;
+        if one.count!=1||!crate::shulker_box::valid_contents(one,&self.items){return None;}
+        let area=crate::math::Aabb::block(target);
+        if self.mobs.iter().any(|m|m.health>0.&&m.aabb().intersects(area)){return None;}
+        let player=!self.survival.is_dead()&&self.player.aabb().intersects(area)&&self.survival.armor[idx].is_none();
+        let stands=self.world.armor_stands();
+        if stands.iter().any(|s|s.aabb().intersects(area))&&!crate::armor_stand::qa_scope(&self.world){return None;}
+        let mut eligible=stands.iter().enumerate().filter(|(_,s)|self.world.is_resident(s.pos.block_pos())&&s.aabb().intersects(area)&&s.armor[idx].is_none());
+        let stand=eligible.next().map(|(i,_)|i);
+        // Cross-type or multiple candidate ordering is not represented by
+        // the common entity registry; don't invent the first recipient.
+        if eligible.next().is_some()||(player&&stand.is_some()){return None;}
+        if player{self.survival.armor[idx]=Some(one);return Some(true);}
+        if let Some(i)=stand{
+            let mut held=Some(one);
+            if self.world.armor_stands_mut()[i].interact_qa(&mut held,1.,false,&self.items)&&held.is_none(){return Some(true);}
+            return None;
+        }
+        Some(false)
+    }
     pub(super) fn perform_dispense_events(&mut self){
         self.drain_dispenser_orphans();
         for (p,kind) in self.redstone.take_dispense_events(){
@@ -214,6 +240,21 @@ impl App{
                         if let Some(item)=(crate::block::cauldron_level(self.world.get_block(target)).is_none()).then(||crate::fluid::fill_bucket(&mut self.world,target)).flatten(){
                             replacement=Some(item);self.queue_affected(target);self.fluids.notify(target);self.redstone.notify(target);true
                         }else{self.drops.push(dispenser::ejection(one,p,state.facing,random));true}
+                    }else if one.item==crate::item::ITEM_BONE_MEAL{
+                        // Same approved player growth transaction. The front
+                        // block is the entire target; valid saplings/crops
+                        // consume even when their growth roll/space fails.
+                        // Mature/invalid targets do not eject or consume.
+                        use crate::farming::{apply_bone_meal,BoneMealResult};
+                        let growth=apply_bone_meal(&mut self.world,target,&mut self.farm_rng);
+                        if growth.consumes(){
+                            self.particles.burst_place(target,crate::texture::TILE_LEAVES);
+                            if let BoneMealResult::Grew(changed)=growth{
+                                self.queue_affected_many(&changed);
+                                for pos in changed{self.redstone.notify(pos);self.fluids.notify(pos);}
+                            }
+                            true
+                        }else{false}
                     }else if one.item==crate::item::ITEM_GLASS_BOTTLE{
                         if crate::bee::HivePose::from_id(self.world.get_block(target)).is_some_and(|h|h.full){
                             let mut colony=std::mem::take(&mut self.world.bees);
@@ -233,7 +274,13 @@ impl App{
                         }
                     }else if one.item==crate::item::ITEM_SHEARS{
                         worn_tool=self.dispense_shears(target,one,random);worn_tool.is_some()
-                    }else if matches!(one.item,ITEM_STONE|ITEM_COBBLESTONE|ITEM_DIRT|ITEM_DIAMOND|ITEM_REDSTONE|ITEM_STICK){
+                    }else if matches!(one.item,crate::item::ITEM_IRON_HELMET|crate::item::ITEM_IRON_CHESTPLATE|crate::item::ITEM_IRON_LEGGINGS|crate::item::ITEM_IRON_BOOTS){
+                        match self.equip_dispensed_armor(target,one){
+                            Some(true)=>true,
+                            Some(false)=>{self.drops.push(dispenser::ejection(one,p,state.facing,random));true},
+                            None=>false,
+                        }
+                    }else if dispenser::verified_generic_ejection(one.item){
                         self.drops.push(dispenser::ejection(one,p,state.facing,random));true
                     }else{false}
                 }
@@ -728,5 +775,325 @@ mod bottle_dispenser_tests{
         assert_eq!(count(&a,p,ITEM_WATER_BOTTLE),1);assert_eq!(count(&a,flow,ITEM_WATER_BOTTLE),1);assert_eq!(count(&a,overflow,ITEM_GLASS_BOTTLE),17);
         assert_eq!(total(&a,ITEM_WATER_BOTTLE),1);assert_eq!(total(&a,ITEM_GLASS_BOTTLE),3);assert_eq!(count(&a,hive,ITEM_HONEY_BOTTLE),1);
         println!("DISPENSER_BOTTLE_APP_OK source=1 flowing=1 honey=1 split=1 overflow=1 fallback=2 dropper=1 reopens=2 anger=0 duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod bone_meal_dispenser_tests{
+    use super::*;
+    use crate::{block::{AIR,FARMLAND,WHEAT_2,WHEAT_3,BEETROOT_0,SAPLING,LOG},
+        item::ITEM_BONE_MEAL,farming::{FarmRng,apply_bone_meal,BoneMealResult}};
+    fn install(a:&mut App,p:IVec3,kind:Kind,facing:u8,lever:IVec3,count:u8){
+        a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind,facing,triggered:false}));
+        a.world.set_block_quiet(lever,LEVER_OFF);
+        a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(ItemStack::new(&a.items,ITEM_BONE_MEAL,count));
+    }
+    fn power(a:&mut App,lever:IVec3,on:bool){
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(on));
+        a.tick_scoped_redstone(0.);
+    }
+    fn pulse(a:&mut App,lever:IVec3){
+        power(a,lever,true);for _ in 0..4{a.tick_scoped_redstone(0.05);}
+    }
+    fn remaining(a:&App,p:IVec3)->u8{
+        a.world.dispensers.inventories[&p].slots[0].map_or(0,|s|s.count)
+    }
+    #[test]
+    fn dispenser_bone_meal_pulse_save_mature_blocked_and_dropper(){
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(92);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Creative;
+        a.player=Player::new(Vec3::new(12.5,151.,2.5));a.eco=None;
+        let p=IVec3::new(4,150,4);let target=p+IVec3::new(1,0,0);let lever=p+IVec3::new(0,0,-1);
+        a.world.set_block_quiet(target+IVec3::new(0,-1,0),FARMLAND);a.world.set_block_quiet(target,WHEAT_2);
+        install(&mut a,p,Kind::Dispenser,2,lever,3);let light=a.world.get_light(target);
+        power(&mut a,lever,true);for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert_eq!(remaining(&a,p),3);assert_eq!(a.world.get_block(target),WHEAT_2);
+        let dir=std::env::temp_dir().join(format!("tc-qa-bone-dispenser-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-bone-dispenser".into(),dir:dir.clone(),save_path:path.clone(),
+            seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+        assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(70));
+        a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        let light_reopen=a.world.get_light(target);
+        a.tick_scoped_redstone(0.05);assert_eq!(remaining(&a,p),3);
+        a.tick_scoped_redstone(0.05);assert_eq!(remaining(&a,p),2);assert_eq!(a.world.get_block(target),WHEAT_3);
+        // A Creative player does not grant infinite fertiliser to a machine.
+        assert!(a.survival.mode.is_creative());assert_eq!(a.world.get_light(target),light_reopen);
+        let _=light;
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}assert_eq!(remaining(&a,p),2);
+        power(&mut a,lever,false);pulse(&mut a,lever);
+        assert_eq!(a.world.get_block(target),WHEAT_3);assert_eq!(remaining(&a,p),2);assert!(a.drops.is_empty());
+        // Obstructed sapling remains valid nourishment: consumes one even
+        // if the roll/space fails, without modifying a single block.
+        let blocked=IVec3::new(8,150,4);let sap=blocked+IVec3::new(1,0,0);let ctrl=blocked+IVec3::new(0,0,-1);
+        a.world.set_block_quiet(sap+IVec3::new(0,-1,0),crate::block::DIRT);a.world.set_block_quiet(sap,SAPLING);
+        a.world.set_block_quiet(sap+IVec3::new(0,1,0),STONE);
+        install(&mut a,blocked,Kind::Dispenser,2,ctrl,2);
+        a.farm_rng=FarmRng::new(6);pulse(&mut a,ctrl);
+        assert_eq!(remaining(&a,blocked),1);assert_eq!(a.world.get_block(sap),SAPLING);
+        assert_eq!(a.world.get_block(sap+IVec3::new(0,1,0)),STONE);assert!(a.drops.is_empty());
+        // Downward machine, same real crop transaction; upward blocked
+        // target is not fertilizable and keeps the full stack.
+        let down=IVec3::new(8,152,8);let dst=down+IVec3::new(0,-1,0);let cd=down+IVec3::new(1,0,0);
+        a.world.set_block_quiet(dst+IVec3::new(0,-1,0),FARMLAND);a.world.set_block_quiet(dst,WHEAT_2);
+        install(&mut a,down,Kind::Dispenser,5,cd,1);pulse(&mut a,cd);
+        assert_eq!(remaining(&a,down),0);assert_eq!(a.world.get_block(dst),WHEAT_3);
+        let up=IVec3::new(12,150,4);let u=up+IVec3::new(0,1,0);let cu=up+IVec3::new(1,0,0);
+        a.world.set_block_quiet(u,STONE);install(&mut a,up,Kind::Dispenser,4,cu,1);pulse(&mut a,cu);
+        assert_eq!(remaining(&a,up),1);assert_eq!(a.world.get_block(u),STONE);assert!(a.drops.is_empty());
+        // Ejetor does not apply fertiliser to the plant.
+        let dropper=IVec3::new(4,150,10);let plant=dropper+IVec3::new(1,0,0);let c=dropper+IVec3::new(0,0,-1);
+        a.world.set_block_quiet(plant+IVec3::new(0,-1,0),FARMLAND);a.world.set_block_quiet(plant,BEETROOT_0);
+        install(&mut a,dropper,Kind::Dropper,2,c,1);pulse(&mut a,c);
+        assert_eq!(remaining(&a,dropper),0);assert_eq!(a.world.get_block(plant),BEETROOT_0);
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_BONE_MEAL).map(|d|d.stack.count).sum::<u8>(),1);
+        a.current_world=Some(entry);assert!(a.save_game(),"{}",a.error_message);
+        a.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!(remaining(&a,p),2);assert_eq!(remaining(&a,blocked),1);assert_eq!(remaining(&a,down),0);assert_eq!(remaining(&a,up),1);
+        assert_eq!(a.world.get_block(target),WHEAT_3);assert_eq!(a.world.get_block(dst),WHEAT_3);assert_eq!(a.world.get_block(sap),SAPLING);
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_BONE_MEAL).map(|d|d.stack.count).sum::<u8>(),1);
+        println!("DISPENSER_BONE_MEAL_APP_OK delay=4 valid=3 mature=1 blocked_consumed=1 upward_invalid=1 dropper=1 creative=1 reopens=2 duplicate=0");
+    }
+    #[test]
+    fn dispenser_bone_meal_tree_matches_approved_growth_and_light(){
+        let seed=92;let p=IVec3::new(9,150,10);let target=p+IVec3::new(1,0,0);let lever=p+IVec3::new(0,0,-1);
+        let init=|w:&mut World|{
+            for x in 5..=14{for z in 5..=14{for y in 150..=170{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+            w.set_block_quiet(target+IVec3::new(0,-1,0),crate::block::DIRT);w.set_block_quiet(target,SAPLING);
+            w.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:true}));
+            w.set_block_quiet(lever,crate::block::LEVER_ON);
+        };
+        let mut oracle=World::new(seed);init(&mut oracle);
+        let changed=match apply_bone_meal(&mut oracle,target,&mut FarmRng::new(6)){
+            BoneMealResult::Grew(changed)=>changed,other=>panic!("fixture de árvore: {other:?}"),
+        };
+        let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(seed);init(&mut app.world);
+        app.screen=ShellScreen::Playing;app.grabbed=true;app.farm_rng=FarmRng::new(6);
+        // Replace state without removing the machine inventory.
+        install(&mut app,p,Kind::Dispenser,2,lever,1);pulse(&mut app,lever);
+        assert_eq!(remaining(&app,p),0);assert_eq!(app.world.get_block(target),LOG);
+        let mut checked=0;
+        for x in 5..=14{for z in 5..=14{for y in 148..=170{
+            let q=IVec3::new(x,y,z);
+            assert_eq!(app.world.get_block(q),oracle.get_block(q),"block {q:?}");
+            assert_eq!(app.world.get_light(q),oracle.get_light(q),"light {q:?}");
+            checked+=1;
+        }}}
+        for &q in &changed{assert_eq!(app.world.get_block(q),oracle.get_block(q));}
+        assert!(app.drops.is_empty());
+        println!("DISPENSER_BONE_MEAL_TREE_OK changed={} cells={} exact_block_light=1",changed.len(),checked);
+    }
+}
+
+#[cfg(test)]
+mod audited_generic_dispenser_tests{
+    use super::*;
+    use crate::{block::{AIR,CHEST},item::{ItemId,ITEM_PAPER,ITEM_HONEYCOMB,ITEM_CHEST,ITEM_FLINT_AND_STEEL,ITEM_FIREWORK_ROCKET,ITEM_BONE_MEAL,ITEM_SHEARS,ITEM_GLASS_BOTTLE,ITEM_ARMOR_STAND,ITEM_OAK_BOAT,ITEM_MINECART,ITEM_ELYTRA,ITEM_SADDLE,ITEM_TNT,ITEM_ARROW}};
+    #[test]
+    fn all_audited_generics_use_exact_one_item_and_six_exit_origins(){
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(96);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Creative;
+        a.player=Player::new(Vec3::new(12.5,151.,2.5));a.eco=None;
+        let p=IVec3::new(8,150,8);let lever=p+IVec3::new(0,0,-1);
+        a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:false}));
+        a.world.set_block_quiet(lever,LEVER_OFF);
+        let items=(0..1024).map(ItemId).filter(|id|dispenser::verified_generic_ejection(*id)).collect::<Vec<_>>();
+        assert_eq!(items.len(),96);assert!(items.iter().all(|&id|a.items.get(id).is_some()));
+        for id in [ITEM_CHEST,ITEM_HONEYCOMB,ITEM_FLINT_AND_STEEL,ITEM_FIREWORK_ROCKET,ITEM_BONE_MEAL,ITEM_SHEARS,ITEM_GLASS_BOTTLE,ITEM_ARMOR_STAND,ITEM_OAK_BOAT,ITEM_MINECART,ITEM_ELYTRA,ITEM_SADDLE,ITEM_TNT,ITEM_BUCKET,ITEM_WATER_BUCKET,ITEM_LAVA_BUCKET,ITEM_ARROW,crate::item::ITEM_EGG,ItemId(1023)]{assert!(!dispenser::verified_generic_ejection(id),"special {id:?}");}
+        let mut faces=[0;6];
+        for (i,item) in items.into_iter().enumerate(){
+            let facing=(i%6) as u8;faces[facing as usize]+=1;
+            a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing,triggered:false}));
+            let qty=a.items.max_stack(item).min(2);assert!(qty>0);
+            let original=ItemStack{name:crate::item::ItemName::new("Pilha QA"),..ItemStack::new(&a.items,item,qty)};
+            a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(original);
+            assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));a.tick_scoped_redstone(0.);
+            for _ in 0..3{a.tick_scoped_redstone(0.05);}assert!(a.drops.is_empty());assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(original));
+            a.tick_scoped_redstone(0.05);assert_eq!(a.drops.len(),1);
+            let one=ItemStack{count:1,..original};let random=a.world.dispensers.random(a.world.seed,p);
+            let expected=dispenser::ejection(one,p,facing,random);
+            assert_eq!(a.drops[0].stack,expected.stack);assert_eq!(a.drops[0].pos,expected.pos);assert_eq!(a.drops[0].vel,expected.vel);
+            assert_eq!(a.world.dispensers.inventories[&p].slots[0],(qty>1).then_some(ItemStack{count:qty-1,..original}));
+            a.tick_scoped_redstone(0.05);assert_eq!(a.drops.len(),1);
+            assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(false));a.tick_scoped_redstone(0.);a.drops.clear();
+        }
+        assert_eq!(faces,[16;6]);
+        println!("DISPENSER_GENERIC_CATALOG_OK verified=96 new=90 special_refused=19 faces=6 one_per_pulse=96 exact_stack_origin=96");
+    }
+    #[test]
+    fn generic_dispense_vs_dropper_receiver_reopen_and_special_fail_closed(){
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(97);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Creative;
+        a.player=Player::new(Vec3::new(12.5,151.,2.5));a.eco=None;
+        let p=IVec3::new(4,150,4);let dp=IVec3::new(10,150,4);let special=IVec3::new(4,150,10);
+        let face=IVec3::new(1,0,0);let ctrl=IVec3::new(0,0,-1);
+        let paper=ItemStack{name:crate::item::ItemName::new("Folha QA"),..ItemStack::new(&a.items,ITEM_PAPER,3)};
+        let honey=ItemStack::new(&a.items,ITEM_HONEYCOMB,3);
+        for (at,kind,stack) in [(p,Kind::Dispenser,paper),(dp,Kind::Dropper,paper),(special,Kind::Dispenser,honey)]{
+            a.world.set_block_quiet(at+face,if at==special{AIR}else{CHEST});a.world.set_block_quiet(at+ctrl,LEVER_OFF);
+            a.world.set_block_quiet(at,dispenser::block(dispenser::State{kind,facing:2,triggered:false}));
+            a.world.dispensers.inventories.get_mut(&at).unwrap().slots[0]=Some(stack);
+        }
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,p+ctrl),Some(true));a.tick_scoped_redstone(0.);for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        let dir=std::env::temp_dir().join(format!("tc-qa-generic-dispenser-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-generic-dispenser".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();
+        a.tick_scoped_redstone(0.05);assert!(a.drops.is_empty());a.tick_scoped_redstone(0.05);
+        let expected=ItemStack{count:1,..paper};assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack,expected);
+        assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(ItemStack{count:2,..paper}));
+        assert!(a.chests.get(&(p+face)).is_none_or(|c|c.slots.iter().all(Option::is_none)));
+        for at in [dp,special]{assert_eq!(a.redstone.toggle_lever(&mut a.world,at+ctrl),Some(true));a.tick_scoped_redstone(0.);for _ in 0..4{a.tick_scoped_redstone(0.05);}}
+        assert_eq!(a.drops.len(),1);assert_eq!(a.chests[&(dp+face)].slots[0],Some(expected));
+        assert_eq!(a.world.dispensers.inventories[&dp].slots[0],Some(ItemStack{count:2,..paper}));assert_eq!(a.world.dispensers.inventories[&special].slots[0],Some(honey));
+        a.current_world=Some(entry);assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack,expected);
+        assert_eq!(a.chests[&(dp+face)].slots[0],Some(expected));assert_eq!(a.world.dispensers.inventories[&special].slots[0],Some(honey));
+        assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(ItemStack{count:2,..paper}));assert_eq!(a.world.dispensers.inventories[&dp].slots[0],Some(ItemStack{count:2,..paper}));
+        println!("DISPENSER_GENERIC_RECEIVER_OK dispenser_drop=1 dropper_insert=1 special_retained=1 named=1 pending=1 reopens=2 duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod armor_dispenser_tests{
+    use super::*;
+    use crate::{armor_stand::{QA_SEED,mark_arena,Stand},item::{ITEM_IRON_HELMET,ITEM_IRON_CHESTPLATE,ITEM_IRON_BOOTS,ITEM_IRON_LEGGINGS,ITEM_STICK},enchant::Enchantment};
+    #[test]
+    fn armor_dispense_player_and_stand_empty_slot_fallback_and_reopen(){
+        // A signed QA world must persist its real base seed, not App::build's default.
+        let mut a=App::build(AudioEngine::silent_for_test);a.base_seed=QA_SEED;a.world=World::new(QA_SEED);mark_arena(&mut a.world);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Creative;a.eco=None;
+        let p=IVec3::new(4,150,4);let sp=IVec3::new(8,150,8);let mp=IVec3::new(4,150,12);let empty=IVec3::new(12,150,8);let eject=IVec3::new(12,150,4);
+        let face=IVec3::new(1,0,0);let ctrl=IVec3::new(0,0,-1);
+        let center=|at:IVec3|Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);
+        a.player=Player::new(center(p+face));
+        for at in [p,sp,mp,empty,eject]{a.world.set_block_quiet(at+face+IVec3::new(0,-1,0),STONE);}
+        assert!(a.world.place_armor_stand_qa(Stand::new(center(sp+face),0.).unwrap(),a.player.aabb()));
+        let named=|a:&App,item|{let mut st=ItemStack::new(&a.items,item,1);st.durability=st.durability.map(|d|d-7);st.name=crate::item::ItemName::new("Armadura QA");st.enchants.set(Enchantment::Protection,2);st};
+        let helmet=named(&a,ITEM_IRON_HELMET);let chest=named(&a,ITEM_IRON_CHESTPLATE);let boots=named(&a,ITEM_IRON_BOOTS);let leggings=named(&a,ITEM_IRON_LEGGINGS);
+        let backpack=ItemStack::new(&a.items,ITEM_STICK,2);a.survival.inventory.slots[0]=Some(backpack);
+        for (at,kind,stack) in [(p,Kind::Dispenser,helmet),(sp,Kind::Dispenser,chest),(mp,Kind::Dispenser,leggings),(empty,Kind::Dispenser,boots),(eject,Kind::Dropper,boots)]{
+            a.world.set_block_quiet(at,dispenser::block(dispenser::State{kind,facing:2,triggered:false}));a.world.set_block_quiet(at+ctrl,LEVER_OFF);
+            a.world.dispensers.inventories.get_mut(&at).unwrap().slots[0]=Some(stack);
+        }
+        let pulse=|a:&mut App,at|{assert_eq!(a.redstone.toggle_lever(&mut a.world,at+ctrl),Some(true));a.tick_scoped_redstone(0.);for _ in 0..4{a.tick_scoped_redstone(0.05);}};
+        let reset=|a:&mut App,at|{assert_eq!(a.redstone.toggle_lever(&mut a.world,at+ctrl),Some(false));a.tick_scoped_redstone(0.);};
+        // Real save mid-pulse; equipment not applied before tick four.
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,p+ctrl),Some(true));a.tick_scoped_redstone(0.);for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert!(a.survival.armor[0].is_none());assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(helmet));
+        let dir=std::env::temp_dir().join(format!("tc-qa-armor-dispenser-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-armor-dispenser".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        assert_eq!((a.base_seed,a.world.seed),(QA_SEED,QA_SEED));assert!(crate::armor_stand::qa_scope(&a.world));
+        assert_eq!(a.world.armor_stands()[0].pos,center(sp+face));assert!(a.world.is_resident(sp+face));
+        a.tick_scoped_redstone(0.05);assert!(a.survival.armor[0].is_none());a.tick_scoped_redstone(0.05);
+        assert_eq!(a.survival.armor[0],Some(helmet));assert!(a.world.dispensers.inventories[&p].slots[0].is_none());assert!(a.drops.is_empty());
+        assert!(a.survival.mode.is_creative());assert_eq!(a.survival.inventory.slots[0],Some(backpack));
+        // The occupied helmet slot must not be swapped or discarded. Java
+        // default fallback dispenses the second exact item into the world.
+        let helmet2=ItemStack{durability:Some(13),..helmet};a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(helmet2);
+        reset(&mut a,p);pulse(&mut a,p);assert_eq!(a.survival.armor[0],Some(helmet));assert_eq!(a.drops[0].stack,helmet2);
+        pulse(&mut a,sp);assert_eq!(a.world.armor_stands()[0].armor[1],Some(chest));assert!(a.world.dispensers.inventories[&sp].slots[0].is_none());
+        let chest2=ItemStack{durability:Some(17),..chest};a.world.dispensers.inventories.get_mut(&sp).unwrap().slots[0]=Some(chest2);
+        reset(&mut a,sp);pulse(&mut a,sp);assert_eq!(a.world.armor_stands()[0].armor[1],Some(chest));assert_eq!(a.drops[1].stack,chest2);
+        // Unsupported living target: retain, never pretend to equip or fall
+        // back past the mob. Known empty cell: normal item ejection.
+        a.mobs.push(Mob::new(MobKind::Zombie,center(mp+face),101));pulse(&mut a,mp);
+        assert_eq!(a.world.dispensers.inventories[&mp].slots[0],Some(leggings));assert_eq!(a.drops.len(),2);
+        pulse(&mut a,empty);assert_eq!(a.drops[2].stack,boots);assert!(a.world.dispensers.inventories[&empty].slots[0].is_none());
+        // Global ordering of two equally eligible cross-type recipients is
+        // not represented: conservative retention, no invented assignment.
+        a.player=Player::new(center(sp+face));
+        a.world.dispensers.inventories.get_mut(&sp).unwrap().slots[0]=Some(leggings);
+        reset(&mut a,sp);pulse(&mut a,sp);
+        assert_eq!(a.world.dispensers.inventories[&sp].slots[0],Some(leggings));
+        assert!(a.survival.armor[2].is_none()&&a.world.armor_stands()[0].armor[2].is_none());assert_eq!(a.drops.len(),3);
+        // Same boots and an empty player slot, but ejetor has no equip action.
+        a.player=Player::new(center(eject+face));pulse(&mut a,eject);assert!(a.survival.armor[3].is_none());assert_eq!(a.drops[3].stack,boots);
+        assert_eq!(a.survival.inventory.slots[0],Some(backpack));assert_eq!(a.drops.len(),4);
+        a.current_world=Some(entry);assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!((a.base_seed,a.world.seed),(QA_SEED,QA_SEED));assert!(crate::armor_stand::qa_scope(&a.world));
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.survival.armor[0],Some(helmet));assert_eq!(a.world.armor_stands()[0].armor[1],Some(chest));assert!(a.survival.armor[3].is_none());
+        assert_eq!(a.survival.inventory.slots[0],Some(backpack));assert_eq!(a.world.dispensers.inventories[&mp].slots[0],Some(leggings));
+        assert_eq!(a.drops.iter().filter(|d|d.stack==helmet2).count(),1);assert_eq!(a.drops.iter().filter(|d|d.stack==chest2).count(),1);assert_eq!(a.drops.iter().filter(|d|d.stack==boots).count(),2);assert_eq!(a.drops.len(),4);
+        println!("DISPENSER_ARMOR_APP_OK player=1 stand=1 occupied_drop=2 empty_drop=1 unmodeled_retained=1 ambiguous_retained=1 dropper=1 named_enchanted=1 pending=1 reopens=2 duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod cumulative_dispenser_tests {
+    use super::*;
+    use crate::{
+        block::{STONE, WATER, FARMLAND, WHEAT_2, WHEAT_3},
+        item::{ITEM_BONE_MEAL, ITEM_GLASS_BOTTLE, ITEM_WATER_BOTTLE, ITEM_SHEARS, ITEM_PAPER, ITEM_IRON_HELMET, ITEM_STICK},
+        dye_palette::DyeColor,
+    };
+    #[test]
+    fn five_machine_behaviors_share_one_saved_pulse_without_double_dispatch() {
+        let seed=crate::armor_stand::QA_SEED;
+        let mut a=App::build(AudioEngine::silent_for_test);
+        a.base_seed=seed;a.world=World::new(seed);crate::armor_stand::mark_arena(&mut a.world);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;a.survival.mode=GameMode::Creative;
+        let ps=[IVec3::new(2,150,4),IVec3::new(6,150,4),IVec3::new(10,150,4),IVec3::new(2,150,10),IVec3::new(6,150,10)];
+        let face=IVec3::new(1,0,0);let ctrl=IVec3::new(0,0,-1);
+        let target=ps.map(|p|p+face);
+        let pos=|p:IVec3|Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5);
+        a.player=Player::new(pos(target[4]));
+        for p in target {a.world.set_block_quiet(p+IVec3::new(0,-1,0),STONE);}
+        a.world.set_block_quiet(target[0]+IVec3::new(0,-1,0),FARMLAND);
+        a.world.set_block_quiet(target[0],WHEAT_2);
+        a.world.set_block_quiet(target[1],WATER);
+        let mut sheep=Mob::new(MobKind::Sheep,pos(target[2]),123);
+        sheep.restore_wool_color(DyeColor::Blue);sheep.farm_kept=true;a.mobs=vec![sheep];
+        let mut shears=ItemStack::new(&a.items,ITEM_SHEARS,1);shears.durability=Some(2);
+        let paper=ItemStack{name:crate::item::ItemName::new("Papel cumulativo"),..ItemStack::new(&a.items,ITEM_PAPER,2)};
+        let helmet=ItemStack::new(&a.items,ITEM_IRON_HELMET,1);
+        let stacks=[ItemStack::new(&a.items,ITEM_BONE_MEAL,2),ItemStack::new(&a.items,ITEM_GLASS_BOTTLE,1),shears,paper,helmet];
+        let player_stack=ItemStack::new(&a.items,ITEM_STICK,2);a.survival.inventory.slots[0]=Some(player_stack);
+        for (p,s) in ps.into_iter().zip(stacks) {
+            a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:false}));
+            a.world.set_block_quiet(p+ctrl,LEVER_OFF);
+            a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(s);
+            assert_eq!(a.redstone.toggle_lever(&mut a.world,p+ctrl),Some(true));a.tick_scoped_redstone(0.);
+        }
+        for _ in 0..2 {a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.drops.len(),0);assert!(a.survival.armor[0].is_none());
+        assert_eq!(a.world.get_block(target[0]),WHEAT_2);
+        for (p,s) in ps.into_iter().zip(stacks) {assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(s));}
+        let dir=std::env::temp_dir().join(format!("tc-qa-cumulative-dispenser-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-cumulative-dispenser".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+        a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        assert!(crate::armor_stand::qa_scope(&a.world));
+        a.tick_scoped_redstone(0.05);assert!(a.drops.is_empty()&&a.survival.armor[0].is_none());
+        a.tick_scoped_redstone(0.05);
+        let check=|a:&App|{
+            assert_eq!(a.world.get_block(target[0]),WHEAT_3);assert_eq!(a.world.get_block(target[1]),WATER);
+            assert_eq!(a.world.dispensers.inventories[&ps[0]].slots[0],Some(ItemStack{count:1,..stacks[0]}));
+            assert_eq!(a.world.dispensers.inventories[&ps[1]].slots[0],Some(ItemStack::new(&a.items,ITEM_WATER_BOTTLE,1)));
+            assert_eq!(a.world.dispensers.inventories[&ps[2]].slots[0],Some(ItemStack{durability:Some(1),..shears}));
+            assert_eq!(a.world.dispensers.inventories[&ps[3]].slots[0],Some(ItemStack{count:1,..paper}));
+            assert_eq!(a.world.dispensers.inventories[&ps[4]].slots[0],None);
+            assert_eq!(a.survival.armor[0],Some(helmet));assert_eq!(a.survival.inventory.slots[0],Some(player_stack));
+            assert!(a.mobs.iter().any(|m|m.kind==MobKind::Sheep&&m.is_sheared()));
+            assert_eq!(a.drops.len(),2);
+            assert_eq!(a.drops.iter().filter(|d|d.stack==ItemStack{count:1,..paper}).count(),1);
+            assert_eq!(a.drops.iter().filter(|d|d.stack.item==DyeColor::Blue.wool()).count(),1);
+        };
+        check(&a);
+        a.current_world=Some(entry);assert!(a.save_game(),"{}",a.error_message);
+        a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        for _ in 0..8 {a.tick_scoped_redstone(0.05);}
+        check(&a);
+        println!("DISPENSER_CUMULATIVE_APP_OK same_save=1 behaviors=5 pending=5 reopens=2 drops=2 duplicate=0");
     }
 }
