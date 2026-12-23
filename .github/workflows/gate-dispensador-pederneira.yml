@@ -1,0 +1,52 @@
+name: 'TechCraft: dispensador acende fogueira e portal'
+on:
+  push:
+    branches: ['dot/qa-dispensador-pederneira']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Pederneira, alimentação atrasada, desgaste e Unbreaking
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo test --locked --features render,audio,experimental-jukebox-audio --lib flint_dispenser_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_FLINT_APP_OK campfire=2 portal=1 feed_dropper=1 delayed=1 break=2 lit_retained=2 unsupported_retained=2 food_exact=1 survival=1 creative_machine=1 reopens=2 duplicate=0') -or -not ($out -cmatch 'DISPENSER_FLINT_UNBREAKING_OK samples=32 worn=[1-9][0-9]* spared=[1-9][0-9]* exact=1 player_unchanged=1 invalid_retained=1 reopens=1')){throw 'Pederneira App inválida'}
+      - name: Portal em dois eixos, duas dimensões, recusas
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo test --locked --lib dispenser_portal_qa_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_PORTAL_CORE_OK axes=2 dimensions=2 valid=4 middle_refused=4 end_refused=1 cross_refused=1 repeated=4')){throw 'Portal de pederneira inválido'}
+      - name: Regressões de máquinas, portais, fogueira e saves
+        working-directory: jogo
+        run: |
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib dispenser -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib tests_travessia_portal_real -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --test dot_fogueira --test dot_drops_save --test survival
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Compilação comum sem feature de jukebox
+        working-directory: jogo
+        run: cargo check --locked --features render,audio
