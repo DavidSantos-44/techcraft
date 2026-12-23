@@ -182,3 +182,127 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+impl App {
+    pub(super) fn tick_scoped_tech(&mut self,dt:f32)->Vec<IVec3>{
+            let mut tech = std::mem::replace(&mut self.tech, TechState::new());
+            let report = if let Some(session)=&mut self.shulker_session {
+                tech.tick_shulker_qa(&mut self.world,&mut self.chests,&mut session.boxes,dt.min(0.1),&self.items,
+                    |cp|self.streamer.is_active(cp))
+            } else {
+                tech.tick(&mut self.world,&mut self.chests,&mut self.furnaces,dt.min(0.1),&self.items)
+            };
+            self.tech = tech;
+            let mut dirty=report.changed_inventories;
+            dirty.sort_unstable_by_key(|p|(p.x,p.y,p.z));
+            dirty.dedup();
+            for &pos in &dirty { self.redstone.notify_chest_inventory(&self.world,pos); }
+            for pos in report.changed_blocks {
+                self.queue_affected(pos);
+                self.redstone.notify(pos);
+                self.fluids.notify(pos);
+            }
+            if report.fuses_burned > 0 {
+                println!(
+                    "Sobrecarga: {} fusivel(is) queimado(s). Maquina de tier baixo em voltagem alta recusa energia (sem explosao); troque com fio de cobre.",
+                    report.fuses_burned
+                );
+            }
+            dirty
+    }
+
+}
+
+#[cfg(test)]
+mod machine_hopper_app_tests{
+    use super::*;
+    use crate::{
+        block::{HOPPER,LEVER_ON,LEVER_OFF,STONE,comparator_block,comparator_state},
+        dispenser::{self,Kind},item::{ITEM_PAPER,ITEM_CHEST,ITEM_SHULKER_SHELL},
+        save::shulker_box_profile::{self,QA_SLUG},shulker_box::ShulkerBoxes,
+    };
+    #[test]
+    fn qa_hopper_machine_notifications_and_pending_pulse_survive_reopen(){
+        let root=std::env::temp_dir().join(format!("tc-hopper-machine-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&root).unwrap();let _guard=Guard(root.clone());
+        let dir=root.join("mundos").join(QA_SLUG);std::fs::create_dir_all(&dir).unwrap();
+        let path=dir.join(crate::shell::WORLD_SAVE_FILE);
+        let items=ItemRegistry::new();let mut world=World::new(784);
+        for x in 2..=13{for z in 2..=13{world.set_block_quiet(IVec3::new(x,148,z),STONE);}}
+        let ma=IVec3::new(8,150,8);let ha=ma+IVec3::new(0,1,0);let out=ma+IVec3::new(0,-1,0);
+        let mb=IVec3::new(4,150,4);let hb=mb+IVec3::new(0,1,0);
+        let lock=hb+IVec3::new(-1,0,0);let trigger=mb+IVec3::new(0,0,-1);
+        let comp=ma+IVec3::new(0,0,1);let observer=comp+IVec3::new(1,0,0);
+        for p in [ha,hb,out]{world.set_block_quiet(p,HOPPER);}
+        for p in [ma,mb]{world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:false}));}
+        world.set_block_quiet(comp+IVec3::new(0,-1,0),STONE);world.set_block_quiet(comp,comparator_block(1,false,0));
+        world.set_block_quiet(observer,crate::observer::block(3,false));
+        world.set_block_quiet(lock,LEVER_ON);world.set_block_quiet(trigger,LEVER_OFF);
+        let mut boxes=ShulkerBoxes::default();let mut ingredients=[Some(ItemStack::new(&items,ITEM_SHULKER_SHELL,1)),
+            Some(ItemStack::new(&items,ITEM_CHEST,1)),Some(ItemStack::new(&items,ITEM_SHULKER_SHELL,1))];
+        let mut packed=Some(boxes.craft_packed(&mut ingredients,&items).unwrap());
+        let box_pos=IVec3::new(12,150,12);world.set_block_quiet(box_pos+IVec3::new(0,-1,0),STONE);
+        let box_id=boxes.place_from_slot(&mut world,box_pos,&mut packed,&items).unwrap();
+        let feet=Vec3::new(11.5,150.,4.5);
+        let player=save::PlayerSave::new(feet,0.,-0.1,feet,SurvivalState::new());
+        let inner=save::game_to_bytes(&world,Some(&player),&HashMap::new());
+        let bytes=shulker_box_profile::seal(&inner,&boxes,&[],&items).unwrap();assert_eq!(save::save_version_of(&bytes),Some(36));
+        std::fs::write(&path,bytes).unwrap();
+        let entry=WorldEntry{name:"QA".into(),slug:QA_SLUG.into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        let mut a=App::build(AudioEngine::silent_for_test);
+        a.load_save_in_preview_scopes(&path,None,Some(&root)).unwrap();a.current_world=Some(entry.clone());
+        assert!(a.streamer.is_active(ChunkPos::from_world(ma.x,ma.z)));
+        a.tech.ensure_kinetic(ha);a.tech.ensure_kinetic(hb);
+        let named=|name:&str|ItemStack{name:crate::item::ItemName::new(name),..ItemStack::new(&items,ITEM_PAPER,1)};
+        let paper_a=named("Papel comparador");let paper_b=named("Papel pulso");
+        a.tech.kinetic.nodes.get_mut(&ha).unwrap().store_hopper_slots_qa([None,None,None,None,Some(paper_a)]);
+        a.tech.kinetic.nodes.get_mut(&hb).unwrap().store_hopper_slots_qa([None,None,None,None,Some(paper_b)]);
+        let signal=|a:&App|comparator_state(a.world.get_block(comp)).unwrap().output;
+        let watching=|a:&App|a.world.get_block(observer)==crate::observer::block(3,true);
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}
+        assert_eq!(signal(&a),0);assert!(!watching(&a));
+        // Actual App tech tick notifies precisely the changed endpoint and
+        // hopper. The locked second hopper never contributes a notification.
+        assert_eq!(a.tick_scoped_tech(0.05),vec![ma,ha]);
+        assert_eq!(a.world.dispensers.inventories[&ma].slots[0],Some(paper_a));
+        assert!(a.world.dispensers.inventories[&mb].slots[0].is_none());
+        let settle=|a:&mut App|{
+            let(mut seen,mut was)=(0,false);
+            for _ in 0..12{a.tick_scoped_redstone(0.05);let now=watching(a);if now&&!was{seen+=1;}was=now;}
+            assert!(!was);seen
+        };
+        assert_eq!(settle(&mut a),1);assert_eq!(signal(&a),1);
+        for _ in 0..12{assert!(a.tick_scoped_tech(0.05).is_empty());a.tick_scoped_redstone(0.05);assert!(!watching(&a));}
+        // Pull out the same named stack via a real hopper beneath the
+        // dispenser; comparator falls to zero and observer pulses once.
+        a.tech.ensure_kinetic(out);
+        assert_eq!(a.tick_scoped_tech(0.05),vec![out,ma]);
+        assert_eq!(a.tech.kinetic.nodes[&out].hopper_slots_qa()[0],Some(paper_a));
+        assert!(a.world.dispensers.inventories[&ma].slots[0].is_none());
+        assert_eq!(settle(&mut a),1);assert_eq!(signal(&a),0);
+        for _ in 0..12{assert!(a.tick_scoped_tech(0.05).is_empty());a.tick_scoped_redstone(0.05);assert!(!watching(&a));}
+        // Dispenser chooses at its four-tick deadline, not at activation.
+        // Save at t2 while the hopper remains locked and item still in slot5.
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,trigger),Some(true));a.tick_scoped_redstone(0.);
+        for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert!(a.drops.is_empty()&&a.world.dispensers.inventories[&mb].slots[0].is_none());
+        assert_eq!(a.tech.kinetic.nodes[&hb].hopper_slots_qa()[4],Some(paper_b));
+        assert!(a.save_game(),"{}",a.error_message);assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(37));
+        a.load_save_in_preview_scopes(&path,None,Some(&root)).unwrap();a.current_world=Some(entry.clone());
+        assert_eq!(a.tech.kinetic.nodes[&hb].hopper_slots_qa()[4],Some(paper_b));
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lock),Some(false));a.tick_scoped_redstone(0.);
+        assert_eq!(a.tick_scoped_tech(0.05),vec![mb,hb]);a.tick_scoped_redstone(0.05);
+        assert!(a.drops.is_empty());assert_eq!(a.world.dispensers.inventories[&mb].slots[0],Some(paper_b));
+        assert!(a.tick_scoped_tech(0.05).is_empty());a.tick_scoped_redstone(0.05);
+        assert!(a.world.dispensers.inventories[&mb].slots[0].is_none());assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack,paper_b);
+        assert!(a.save_game(),"{}",a.error_message);assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(36));
+        a.load_save_in_preview_scopes(&path,None,Some(&root)).unwrap();a.current_world=Some(entry);
+        for _ in 0..12{assert!(a.tick_scoped_tech(0.05).is_empty());a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack,paper_b);
+        assert_eq!(a.tech.kinetic.nodes[&out].hopper_slots_qa()[0],Some(paper_a));
+        assert!(a.world.dispensers.inventories[&ma].slots[0].is_none()&&a.world.dispensers.inventories[&mb].slots[0].is_none());
+        assert!(a.shulker_session.as_ref().unwrap().boxes.contents(box_id).is_some());assert_eq!(signal(&a),0);
+        println!("HOPPER_MACHINE_APP_OK push=2 pull=1 slot5=1 comparator_rise=1 comparator_fall=1 observer_pulses=2 idle_no_notice=1 pending=1 reopens=2 v37_to36=1 exact_stack=1 duplicate=0");
+    }
+}
