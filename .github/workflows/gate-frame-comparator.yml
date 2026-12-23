@@ -1,0 +1,40 @@
+name: "QA comparador: moldura do End"
+on:
+  push:
+    branches: ['dot/qa-frame-comparator']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Núcleo, quatro faces, olho e cadência
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,experimental-hidden-effects --lib frame_comparator -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'FRAME_COMPARATOR_CORE_OK faces=4 eyes=4 empty=8 side_zero=4 delay_ticks=2 reopens=4 exact=4') -or -not($out -cmatch 'FRAME_COMPARATOR_APP_OK eye_consumed=1 eye_count=1 initial=0 final=15 delay_ticks=2 reopens=1 portal_unchanged=1 duplicate=0')){throw 'Moldura/comparador invalido'}
+      - name: Regressões redstone e comparadores
+        run: |
+          cargo +stable test --locked --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,experimental-hidden-effects --lib redstone -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Regressao'}

@@ -130,7 +130,11 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let (dx,dz)=facing_offset(state.facing);
     let rear=IVec3::new(pos.x-dx,pos.y,pos.z-dz);
     let id=world.get_block(rear);
-    let rear_power=if cfg!(feature="experimental-jukebox") && id==crate::jukebox::JUKEBOX_BLOCK {
+    // The End frame has its own analog state, not a weak/strong
+    // redstone source. Both states override the rear input.
+    let rear_power=if crate::block::is_final_frame(id){
+        if id==crate::block::FINAL_FRAME_EYE{15}else{0}
+    }else if cfg!(feature="experimental-jukebox") && id==crate::jukebox::JUKEBOX_BLOCK {
         #[cfg(feature="experimental-jukebox")]
         {world.jukebox_comparator(rear)}
         #[cfg(not(feature="experimental-jukebox"))]
@@ -1454,4 +1458,34 @@ fn abelhas_qa_comparador_le_seis_niveis_sem_contar_ocupantes(){
         assert_eq!(comparator_target(&w,pos,state,None),level);
     }
     println!("BEES_QA_COMPARATOR_OK levels=6 occupants_ignored=2");
+}
+
+#[cfg(test)]
+#[test]
+fn frame_comparator_four_faces_eye_states_and_reopen(){
+    use crate::block::{FINAL_FRAME,FINAL_FRAME_EYE,STONE,REDSTONE_LAMP_OFF,REDSTONE_LAMP_ON};
+    let mut w=World::new(28114);let mut r=Redstone::new();
+    for facing in 0..4u8{
+        let p=IVec3::new(7+facing as i32*7,150,8);let(dx,dz)=facing_offset(facing);let d=IVec3::new(dx,0,dz);
+        let cmp=p+d;let lamp=cmp+d;let side=cmp+IVec3::new(dz,0,-dx);
+        for at in [p,cmp,lamp,side]{w.set_block_quiet(at+IVec3::new(0,-1,0),STONE);}
+        w.set_block_quiet(p,FINAL_FRAME);w.set_block_quiet(cmp,comparator_block(facing,false,0));
+        w.set_block_quiet(lamp,REDSTONE_LAMP_OFF);w.set_block_quiet(side,FINAL_FRAME_EYE);
+        let output=|w:&World|comparator_state(w.get_block(cmp)).unwrap().output;
+        r.notify(p);r.notify(cmp);for _ in 0..3{r.tick(&mut w,0.05);}
+        assert_eq!(output(&w),0);assert_eq!(w.get_block(lamp),REDSTONE_LAMP_OFF);
+        w.set_block(p,FINAL_FRAME_EYE);r.notify(p);r.tick(&mut w,0.);
+        r.tick(&mut w,0.05);assert_eq!(output(&w),0);
+        r.tick(&mut w,0.05);assert_eq!(output(&w),15);assert_eq!(w.get_block(lamp),REDSTONE_LAMP_ON);
+        let bytes=crate::save::game_to_bytes(&w,None,&HashMap::new());
+        let reopened=crate::save::game_from_bytes(&bytes).unwrap();
+        assert_eq!(reopened.world.get_block(p),FINAL_FRAME_EYE);assert_eq!(output(&reopened.world),15);
+        assert_eq!(crate::save::game_to_bytes(&reopened.world,None,&HashMap::new()),bytes);
+        w=reopened.world;r=Redstone::new();
+        w.set_block(p,FINAL_FRAME);r.notify(p);r.tick(&mut w,0.);
+        r.tick(&mut w,0.05);assert_eq!(output(&w),15);
+        r.tick(&mut w,0.05);assert_eq!(output(&w),0);assert_eq!(w.get_block(lamp),REDSTONE_LAMP_OFF);
+        assert_eq!(w.get_block(side),FINAL_FRAME_EYE);
+    }
+    println!("FRAME_COMPARATOR_CORE_OK faces=4 eyes=4 empty=8 side_zero=4 delay_ticks=2 reopens=4 exact=4");
 }

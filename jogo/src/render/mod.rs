@@ -5688,6 +5688,7 @@ impl App {
             {
                 if let Some(outcome) = insert_eye(&mut self.world, hit.block) {
                     self.queue_affected(hit.block);
+                    self.redstone.notify(hit.block);
                     for dz in -2..=2 {
                         for dx in -2..=2 {
                             self.queue_affected(IVec3::new(
