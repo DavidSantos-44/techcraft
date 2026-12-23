@@ -322,6 +322,10 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     ] {
         push(block, name, vec![("type", kind)]);
     }
+    if crate::regular_stone_slab::enabled(){
+        push(crate::regular_stone_slab::BOTTOM,"stone_slab",vec![("type","bottom"),("waterlogged","false")]);
+        push(crate::regular_stone_slab::TOP,"stone_slab",vec![("type","top"),("waterlogged","false")]);
+    }
     // Escadas retas (sem estado de canto interno/externo nosso).
     for id in 64..72u16 {
         let block = BlockId(id);

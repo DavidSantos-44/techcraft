@@ -48,6 +48,7 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    if crate::regular_stone_slab::state(block).is_some(){return Some("stone_slab");}
     if let Some(s)=crate::cave_vine::State::from_id(block){return Some(s.model());}
     if crate::sweet_berry::age(block).is_some(){return Some("sweet_berry_bush");}
     if let Some(pot)=crate::flower_pot::Pot::from_id(block){return Some(pot.model());}
@@ -189,7 +190,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
                 // Cama (pé/cabeça x direção), porta, lajes, escadas.
                 34..=41 => Some("red_bed"),
                 58..=60 => Some("oak_slab"),
-                61..=63 => Some("stone_slab"),
+                61..=63 => Some(if crate::regular_stone_slab::enabled(){"smooth_stone_slab"}else{"stone_slab"}),
                 64..=67 => Some("oak_stairs"),
                 68..=71 => Some("cobblestone_stairs"),
                 // Redstone: fio, tocha, alavanca, botão, lâmpada.
@@ -228,6 +229,7 @@ pub fn block_vanilla_map() -> Vec<(BlockId, &'static str)> {
 /// cama, metade da porta, tipo da laje, TNT não instável, camada
 /// de neve única, composteira vazia.
 pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
+    if let Some(half)=crate::regular_stone_slab::state(block){return vec![("type",["bottom","top","double"][half as usize]),("waterlogged","false")];}
     if let Some(s)=crate::cave_vine::State::from_id(block){return vec![("berries",s.berry_property())];}
     if let Some(a)=crate::sweet_berry::age(block){return vec![("age",["0","1","2","3"][a as usize])];}
     use crate::block as b;

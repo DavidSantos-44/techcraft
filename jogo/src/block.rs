@@ -1234,6 +1234,7 @@ pub fn slab_block(stone: bool, position: u8) -> BlockId {
 
 /// Laje da estrutura para render/seleção; sem fundir com pedra ou madeira.
 pub fn slab_half(id: BlockId) -> Option<u8> {
+    if let Some(half)=crate::regular_stone_slab::state(id){return Some(half);}
     match id {
         PURPUR_SLAB => Some(0),
         PURPUR_SLAB_TOP => Some(1),
@@ -1730,6 +1731,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
 }
 
 const fn is_full_cube_reference(id: BlockId) -> bool {
+    if crate::regular_stone_slab::enabled() && matches!(id.0,990|991){return false;}
     !matches!(
         id.0,
         21          // tocha
@@ -3162,6 +3164,20 @@ impl BlockRegistry {
             r.defs.push(BlockDef{name:"trepadeira de caverna",solid:false,opaque:false,emission:s.emission(),light_attenuation:1,
                 colors:[[0.54,0.68,0.28];3],tiles:[s.tile();3],hardness:0.,preferred_tool:None,min_tool_tier:0,
                 drop:if s.berries{Some((it::ITEM_GLOW_BERRIES,1,1))}else{None},xp_drop:(0,0),..stone});
+        }
+        if crate::regular_stone_slab::enabled(){
+            // Legacy IDs retain materials, shapes, loot and serialized
+            // identity. QA changes only the labels to disambiguate.
+            for raw in 61..=63usize{
+                r.defs[raw].name=if raw==63{"laje dupla de pedra lisa"}else{crate::regular_stone_slab::SMOOTH_NAME};
+            }
+            while r.defs.len()<crate::regular_stone_slab::BOTTOM.0 as usize{r.defs.push(reserved);}
+            for half in 0..3{
+                let def=if half==2{base("laje dupla de pedra comum",[0.52,0.52,0.55],tex::TILE_STONE)}
+                    else{custom(crate::regular_stone_slab::REGULAR_NAME,[0.52,0.52,0.55],tex::TILE_STONE,true)};
+                let count=if half==2{2}else{1};
+                r.defs.push(convert(def.hardness(2.0).tool(ToolKind::Pickaxe,1).drop(crate::regular_stone_slab::ITEM,count,count)));
+            }
         }
         r
     }

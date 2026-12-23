@@ -6333,6 +6333,16 @@ impl App {
                         return;
                     }
                 }
+                if block == crate::regular_stone_slab::BOTTOM && crate::regular_stone_slab::enabled()
+                    && !self.player.aabb().intersects(Aabb::block(hit.block))
+                    && crate::regular_stone_slab::merge(&mut self.world,hit.block,hit.normal.y,hit_frac_y)
+                {
+                    self.queue_affected(hit.block);
+                    self.redstone.notify(hit.block);
+                    self.play_at_block(Sound::BlockPlace(material_for_block(block)),hit.block);
+                    consume(self);
+                    return;
+                }
                 if block == crate::block::PURPUR_SLAB {
                     let completes = match self.world.get_block(hit.block) {
                         crate::block::PURPUR_SLAB => hit.normal.y > 0 || (hit.normal.y == 0 && hit_frac_y >= 0.5),
@@ -6427,6 +6437,8 @@ impl App {
                     crate::block::slab_block(false, slab_placement(hit.normal.y, hit_frac_y))
                 } else if block == STONE_SLAB_BOTTOM {
                     crate::block::slab_block(true, slab_placement(hit.normal.y, hit_frac_y))
+                } else if block == crate::regular_stone_slab::BOTTOM && crate::regular_stone_slab::enabled() {
+                    crate::regular_stone_slab::block(slab_placement(hit.normal.y,hit_frac_y)).expect("QA slab half")
                 } else if block == WOOD_STAIRS {
                     stairs_placement(false, facing)
                 } else if block == STONE_STAIRS {
@@ -6505,6 +6517,8 @@ impl App {
                 // Correntes waterlogged exigem coexistência de bloco/fluido;
                 // por ora recusamos sem consumir, jamais substituímos água.
                 if crate::block::chain_axis(placed).is_some()&&(!current.is_air()||!self.world.is_resident(pos)){return;}
+                // QA supports only dry regular slab states, never deletes liquid to place one.
+                if crate::regular_stone_slab::state(placed).is_some()&&(!current.is_air()||!self.world.is_resident(pos)){return;}
                 if current.is_air() || is_fluid(current) {
                     if placed == crate::block::CHORUS_FLOWER
                         && (!current.is_air() || !crate::farming::chorus_flower_supported(&self.world,pos))
@@ -13652,7 +13666,8 @@ fn push_dropped_item_bounded(
             return;
         }
         let [top, side, bottom] = blocks.get(placed).tiles;
-        if matches!(placed, crate::block::STONE_SLAB_BOTTOM | crate::block::WOOD_SLAB_BOTTOM) {
+        if matches!(placed, crate::block::STONE_SLAB_BOTTOM | crate::block::WOOD_SLAB_BOTTOM)
+            ||crate::regular_stone_slab::state(placed)==Some(0) {
             let first = out.len();
             push_box_yaw_tiles(out, center, Vec3::new(min.x,-0.07,min.z), Vec3::new(max.x,0.07,max.z),
                 yaw, [top,bottom,side,side,side,side], [1.;3], light);

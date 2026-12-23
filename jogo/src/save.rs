@@ -142,6 +142,7 @@ pub mod end_city_profile;
 pub mod shulker_box_archive;
 pub mod shulker_box_profile;
 mod arrow_pickup_profile;
+mod regular_slab_profile;
 pub mod slow_fall_profile;
 
 use std::fmt;
@@ -339,6 +340,7 @@ fn supported_pre_fish_version(version:u32)->bool{supported_pre_lingering_version
 // The disk API can encounter the two new top-level wrappers, never use
 // this predicate for checking an older wrapper's inner version.
 fn supported_disk_version(version:u32)->bool{
+    if version==regular_slab_profile::VERSION{return crate::regular_stone_slab::enabled();}
     #[cfg(feature="experimental-hidden-effects")]
     if version==SAVE_VERSION_HIDDEN_EFFECTS{return true;}
     #[cfg(feature="experimental-beacon-parity")]
@@ -1104,7 +1106,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
         out[4..8].copy_from_slice(&SAVE_VERSION_HIDDEN_EFFECTS.to_le_bytes());
         let crc=crc32(&out);out.extend_from_slice(&crc.to_le_bytes());
     }
-    out
+    regular_slab_profile::wrap(out,world,player,extras,others)
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
     let worlds=||std::iter::once(world).chain(others.iter().map(|(w,_)|*w));
@@ -3279,6 +3281,7 @@ impl<'a> Reader<'a> {
             (EnchantSet::new(), None,true,true)
         };
         if crate::cod::FishSpecies::from_bucket(item).is_some()&&durability_raw!=0xFFFF&&(count!=1||!canonical_name||!empty_packed) {return Err(SaveError::CorruptChunk);}
+        if item==crate::regular_stone_slab::ITEM && (count==0||!canonical_name||!empty_packed||durability_raw!=0xFFFF){return Err(SaveError::CorruptChunk);}
         if item.is_none() || count == 0 {
             return Ok(None);
         }
@@ -3428,7 +3431,14 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
-    let game=game_from_bytes_outer(data)?;
+    let game=if save_version_of(data)==Some(regular_slab_profile::VERSION){
+        if !crate::regular_stone_slab::enabled(){return Err(SaveError::UnsupportedVersion(regular_slab_profile::VERSION));}
+        regular_slab_profile::open(data)?
+    }else{
+        let g=game_from_bytes_outer(data)?;
+        if regular_slab_profile::has_claims(&g){return Err(SaveError::CorruptChunk);}
+        g
+    };
     if !crate::tipped_arrow::valid_loaded_flight(&game)||!crate::lingering::valid_loaded_flight(&game){return Err(SaveError::CorruptChunk);}
     Ok(game)
 }
@@ -3575,7 +3585,7 @@ fn read_beacon_effects(data:&[u8])->Result<SaveGame,SaveError>{
         let payload=&body[start..footer];if !payload.starts_with(HIDDEN_EFFECTS_ARCHIVE){return Err(SaveError::CorruptChunk);}
         let mut base=body[..start].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());
         let crc=crc32(&base);base.extend_from_slice(&crc.to_le_bytes());
-        let mut game=game_from_bytes(&base)?;
+        let mut game=game_from_bytes_outer(&base)?;
         let player=game.player.as_mut().ok_or(SaveError::CorruptChunk)?;
         if player.survival.hidden_effects.is_some(){return Err(SaveError::CorruptChunk);}
         let mut r=Reader{data:payload,at:4};let count=r.u32()? as usize;
@@ -3605,7 +3615,7 @@ fn read_beacon_effects(data:&[u8])->Result<SaveGame,SaveError>{
         if !payload.starts_with(BEACON_SELECTION_ARCHIVE){return Err(SaveError::CorruptChunk);}
         let mut base=body[..start].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());
         let crc=crc32(&base);base.extend_from_slice(&crc.to_le_bytes());
-        let mut game=game_from_bytes(&base)?;
+        let mut game=game_from_bytes_outer(&base)?;
         let mut r=Reader{data:payload,at:4};
         let count=r.u32()? as usize;
         if count==0||count>MAX_BEACON_SELECTIONS||size!=8+15*count{return Err(SaveError::CorruptChunk);}
@@ -5481,6 +5491,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 }
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    if save_version_of(bytes)==Some(regular_slab_profile::VERSION){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-hidden-effects")]
     if save_version_of(bytes)==Some(SAVE_VERSION_HIDDEN_EFFECTS){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-beacon-parity")]

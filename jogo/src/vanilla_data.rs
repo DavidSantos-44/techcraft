@@ -574,6 +574,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("porta de madeira", &["block.minecraft.oak_door"]),
     ("laje de madeira", &["block.minecraft.oak_slab"]),
     ("laje de pedra", &["block.minecraft.stone_slab", "block.minecraft.smooth_stone_slab"]),
+    (crate::regular_stone_slab::SMOOTH_NAME, &["block.minecraft.smooth_stone_slab"]),
+    (crate::regular_stone_slab::REGULAR_NAME, &["block.minecraft.stone_slab"]),
     ("escada de madeira", &["block.minecraft.oak_stairs"]),
     ("escada de pedra", &["block.minecraft.cobblestone_stairs"]),
     ("estante de livros", &["block.minecraft.bookshelf"]),
@@ -4041,4 +4043,16 @@ fn enchanted_golden_apple_audit_real_chest(){
     let registry=ItemRegistry::new();
     let count=(0..65536).filter(|&seed|table.roll(&crate::vanilla_loot::LootContext::new(seed),&registry,&|_|None).iter().any(|s|s.item==crate::item::ITEM_ENCHANTED_GOLDEN_APPLE)).count();
     assert!(count>0);println!("ENCHANTED_GOLDEN_APPLE_REAL_LOOT_OK temple_positive={count}/65536");
+}
+
+#[cfg(all(test,feature="qa-regular-stone-slab"))]
+#[test]
+fn regular_stone_slab_local_id_mapping_no_alias_collision(){
+    let resolver=IdResolver::new();
+    assert_eq!(resolver.item("stone_slab"),Some(crate::regular_stone_slab::ITEM));
+    assert_eq!(resolver.item("smooth_stone_slab"),Some(crate::item::ITEM_STONE_SLAB));
+    assert_eq!(resolver.item("cobblestone_slab"),None);assert_eq!(resolver.item("sandstone_slab"),None);
+    let regular=resolver.blocks_by_vanilla_id.get("stone_slab").unwrap();
+    assert_eq!(regular,&vec![crate::regular_stone_slab::BOTTOM,crate::regular_stone_slab::TOP,crate::regular_stone_slab::DOUBLE]);
+    println!("REGULAR_SLAB_LOCAL_ID_OK exact=2 block_states=3 alias_refused=2");
 }

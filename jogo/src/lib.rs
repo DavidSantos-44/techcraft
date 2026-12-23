@@ -178,3 +178,5 @@ pub mod armor_stand;
 pub mod flower_pot;
 pub mod barrel;
 pub mod note_block;
+
+pub mod regular_stone_slab;

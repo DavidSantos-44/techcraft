@@ -1,0 +1,40 @@
+name: "TechCraft QA: regular vs smooth stone slab V115"
+on:
+  push:
+    branches: ['dot/qa-regular-stone-slab']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Core, local identities, native V115 and live App
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,qa-regular-stone-slab,experimental-hidden-effects,experimental-beacon-parity regular_stone_slab_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REGULAR_SLAB_CORE_OK old=3 new=3 recipes=2 yields=6 merge_cases=8 cross_refused=4 geometry=3 texture=stone old_texture=smooth holes=49') -or -not ($out -cmatch 'REGULAR_SLAB_LOCAL_ID_OK exact=2 block_states=3 alias_refused=2') -or -not ($out -cmatch 'REGULAR_SLAB_ART_OK materials=2 tiles=3 icon_distinct=1 old_icon_exact=1 atlas_len_exact=1 synthetic=1') -or -not ($out -cmatch 'REGULAR_SLAB_V115_OK block_only=1 item_only=1 mixed=1 states=3 exact=1 removed_legacy=1 stripped_refused=1 corrupt=9 unsupported_shulker=1') -or -not ($out -cmatch 'REGULAR_SLAB_CARRIERS_OK slots=7 inventory=1 ender=1 chest=1 machine=1 hopper=1 drop=1 frame=1 exact=1') -or -not ($out -cmatch 'REGULAR_SLAB_APP_OK bottom=1 double=1 top=1 cross_no_merge=1 consumed=4 drop=2 reopens=2 v115=1')){throw 'regular slab integration'}
+      - name: Actual off readers same native fixture
+        run: |
+          $env:TECHCRAFT_TEST_REGULAR_SLAB_ROOT=Join-Path $env:RUNNER_TEMP ('tc-slab-'+[guid]::NewGuid().ToString('N'))
+          cargo +stable test --locked --lib --features render,audio,qa-regular-stone-slab,experimental-hidden-effects,experimental-beacon-parity regular_stone_slab_v115_off_fixture -- --ignored --nocapture
+          if($LASTEXITCODE -ne 0){throw 'fixture'}
+          foreach($feature in @('','qa-regular-stone-slab')){
+              $opts=@();if($feature){$opts=@('--features',$feature)}
+              $out=@(cargo +stable run --locked @opts --example dot_qa_regular_slab_off -- $env:TECHCRAFT_TEST_REGULAR_SLAB_ROOT)
+              $status=$LASTEXITCODE;$out|Write-Output
+              if($status -ne 0 -or -not ($out -cmatch ("REGULAR_SLAB_OFF_OK feature="+[int]([bool]$feature)+" registry=941 item_absent=1 legacy_recipe=1 exact=1 refused=3 source_unchanged=4"))){throw 'off reader'}
+          }
