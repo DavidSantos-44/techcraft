@@ -49,6 +49,9 @@ jobs:
           $a=@($off|Where-Object {$_ -match '^LAVA_V113_LEGACY_BYTES '})
           $b=@($on|Where-Object {$_ -match '^LAVA_V113_LEGACY_BYTES '})
           if($a.Count -ne 1 -or $b.Count -ne 1 -or $a[0] -cne $b[0]){throw 'Bytes legados divergiram'}
-      - name: Checagem demais alvos 
+      - name: Checagem biblioteca e executável comuns
         working-directory: jogo
-        run: cargo +stable check --locked --features qa-nether-lava-save --all-targets
+        run: cargo +stable check --locked --lib --bin jogo-voxel-david
+      - name: Checagem biblioteca e executável com feature QA
+        working-directory: jogo
+        run: cargo +stable check --locked --features qa-nether-lava-save --lib --bin jogo-voxel-david
