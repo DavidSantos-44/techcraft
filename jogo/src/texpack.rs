@@ -1636,6 +1636,11 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_RABBIT_STEW,"item/rabbit_stew"),
     (tex::TILE_PUMPKIN_PIE,"item/pumpkin_pie"),
     (tex::TILE_POISONOUS_POTATO,"item/poisonous_potato"),
+    (tex::TILE_COCOA_STAGE_0,"block/cocoa_stage0"),
+    (tex::TILE_COCOA_STAGE_0+1,"block/cocoa_stage1"),
+    (tex::TILE_COCOA_STAGE_LAST,"block/cocoa_stage2"),
+    (tex::TILE_COCOA_BEANS,"item/cocoa_beans"),
+    (tex::TILE_COOKIE,"item/cookie"),
     (tex::TILE_POWERED_RAIL_OFF, "block/powered_rail"),
     (tex::TILE_POWERED_RAIL_ON, "block/powered_rail_on"),
     (tex::TILE_DETECTOR_RAIL_OFF, "block/detector_rail"),
@@ -1826,6 +1831,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("corante preto", "item/black_dye"),
     i!("dente-de-leao", "block/dandelion"),
     i!("graos de cacau", "item/cocoa_beans"),
+    i!("biscoito", "item/cookie"),
     // Ferramentas e armadura.
     i!("picareta de madeira", "item/wooden_pickaxe"),
     i!("machado de madeira", "item/wooden_axe"),
@@ -2132,6 +2138,7 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
     use crate::item::*;
     &[
         (ITEM_RABBIT_STEW,"item/rabbit_stew"),(ITEM_PUMPKIN_PIE,"item/pumpkin_pie"),(ITEM_POISONOUS_POTATO,"item/poisonous_potato"),
+        (ITEM_COOKIE,"item/cookie"),(crate::dye_palette::COCOA_BEANS_ITEM,"item/cocoa_beans"),
         (ITEM_OAK_BOAT, "item/oak_boat"),
         (ITEM_MINECART, "item/minecart"),
         (ITEM_BEETROOT, "item/beetroot"),
@@ -3494,4 +3501,24 @@ fn poisonous_potato_local_item_all_five_paths(){
     assert_eq!(crate::vanilla_data::vanilla_keys_for("batata venenosa"),Some(&["item.minecraft.poisonous_potato"][..]));
     std::fs::remove_dir_all(tmp).unwrap();
     println!("POISONOUS_POTATO_ART_OK tile=1 hotbar=1 inventory=1 creative=1 drop=1 name=1");
+}
+
+#[cfg(test)]
+#[test]
+fn cocoa_cookie_local_art_all_paths(){
+    let tmp=std::env::temp_dir().join(format!("tc-cocoa-art-{}",std::process::id()));
+    let pixels=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for asset in ["item/cookie","item/cocoa_beans","block/cocoa_stage0","block/cocoa_stage1","block/cocoa_stage2"]{
+        let p=tmp.join(texture_rel(asset));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,pixels).unwrap();
+    }
+    let pack=load_from_path(&tmp).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for tile in tex::TILE_COCOA_STAGE_0..=tex::TILE_COOKIE{let i=tile as usize*n;assert_eq!(&atlas[i..i+4],&rgba);}
+    for (item,name) in [(crate::item::ITEM_COOKIE,"biscoito"),(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau")]{
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==item).unwrap().1.pixel(0,0),rgba);
+    }
+    std::fs::remove_dir_all(tmp).unwrap();println!("COCOA_COOKIE_ART_OK block_stages=3 items=2 item_paths_each=5 synthetic=1");
 }

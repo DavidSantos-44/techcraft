@@ -1,0 +1,62 @@
+name: "TechCraft: cacau e biscoito QA"
+on:
+  push:
+    branches: ['dot/qa-cacau-biscoito']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App, plantio, alimentação, arte, estados e loot
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena --lib --test dot_cacau --test survival --test dot_batata_venenosa --test pacote_texturas --test modelos_bloco --test dados_vanilla --test loot_tags_receitas --test agua_vanilla -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw 'Bateria cacau falhou'}
+          foreach($marker in @(
+            'COCOA_STATES_OK states=12 support=4 obstruction=1 cold=1 wrong_log=2 bone_meal=8 mature_refused=4 no_fortune=12 exact_save=1 indirect_removed=4 duplicate=0',
+            'COOKIE_RECIPE_OK horizontal_rows=3 output=8 vertical_refused=1 small_refused=1 brown_dye=1 book=1',
+            'COCOA_LOCAL_FIXTURE_OK states=12 mapped_quads=24 local_loot=12 synthetic=1',
+            'COCOA_RANDOM_TICK_OK dark=1 changes=2 mature_stable=1 own_scheduler=1',
+            'COCOA_FLOW_OK mature=1 log_unchanged=1 duplicate=0',
+            'COCOA_COOKIE_APP_OK plant=1 creative_free=1 bone_meal=2 mature_refused=1 harvest=3 indirect=1 reopens=2 duplicate=0 craft=8 consume=1 nutrition=2 saturation=0.4 existing_versions=16,49',
+            'COCOA_COOKIE_ART_OK block_stages=3 items=2 item_paths_each=5 synthetic=1',
+            'POISONOUS_POTATO_APP_OK nutrition=2 saturation=1.2 poison_ticks=100 chance=60 own_rng_samples=1024 counter_saved=1 reopened=1'
+           )){
+            if(-not (($out -join "`n").Contains($marker))){throw "Faltou $marker"}
+          }
+      - name: Preparar mundo isolado sem sobrescrever
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'techcraft-cocoa-scene'
+          $out=@(cargo +stable run --locked --example dot_qa_cacau -- $root)
+          if($LASTEXITCODE -ne 0 -or -not (($out -join "`n").Contains('COCOA_PREPARE_OK blank_log=1 ripe=1 beans=2 meal=4 wheat=4 table=1 hunger=8 reopened=1 source_unchanged=1'))){throw 'Preparo cacau falhou'}
+          $out|Write-Output
+          $save=Get-ChildItem -LiteralPath $root -Recurse -Filter mundo.dvxl
+          if(@($save).Count -ne 1){throw 'mundo inesperado'}
+          $h=(Get-FileHash $save.FullName).Hash
+          cargo +stable run --locked --example dot_qa_cacau -- $root
+          if($LASTEXITCODE -eq 0 -or (Get-FileHash $save.FullName).Hash -cne $h){throw 'Preparo sobrescreveu'}
+      - name: Todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena --all-targets

@@ -241,6 +241,8 @@ pub fn random_tick(
                     changed.push(pos);
                 }
             }
+        } else if let Some(s)=crate::cocoa::State::from_id(id){
+            if s.age<2&&rng.next()%5==0&&crate::cocoa::grow(world,pos){changed.push(pos);}
         } else if let Some((base, stage)) = crop_stage(id) {
             // Verruga cresce sem luz (dimensão infernal); cenoura e
             // melancia pedem luz como o trigo. Caule maduro produz
@@ -334,6 +336,9 @@ pub fn apply_bone_meal(world: &mut World, pos: IVec3, rng: &mut FarmRng) -> Bone
         return Invalid;
     }
     let id = world.get_block(pos);
+    if crate::cocoa::State::from_id(id).is_some(){
+        return if crate::cocoa::grow(world,pos){Grew(vec![pos])}else{Invalid};
+    }
     let below = world.get_block(IVec3::new(pos.x, pos.y - 1, pos.z));
     if id == SAPLING {
         if !matches!(below, DIRT | GRASS) {

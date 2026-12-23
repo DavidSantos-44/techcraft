@@ -53,6 +53,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
     }
     if let Some(c)=crate::dye_palette::DyeColor::from_block(block) {return Some(c.art().block_id);}
     if crate::observer::state(block).is_some(){return Some("observer");}
+    if crate::cocoa::State::from_id(block).is_some(){return Some("cocoa");}
     if block==crate::block::DANDELION {return Some("dandelion");}
     use crate::block as b;
     let id = match block {
@@ -216,6 +217,7 @@ pub fn block_vanilla_map() -> Vec<(BlockId, &'static str)> {
 /// de neve única, composteira vazia.
 pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
     use crate::block as b;
+    if let Some(s)=crate::cocoa::State::from_id(block){return s.properties().to_vec();}
     if let Some(s)=crate::observer::state(block){
         return vec![("facing",match s.facing{0=>"north",1=>"south",2=>"east",3=>"west",4=>"up",_=>"down"}),
             ("powered",if s.powered{"true"}else{"false"})];

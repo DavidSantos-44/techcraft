@@ -167,7 +167,7 @@ pub enum Material {
 
 pub fn material_for_block(id: BlockId) -> Material {
     if crate::block::is_chest(id)||crate::sign::SignPose::from_id(id).is_some() { return Material::Wood; }
-    if crate::bee::HivePose::from_id(id).is_some(){return Material::Wood;}
+    if crate::bee::HivePose::from_id(id).is_some()||crate::cocoa::State::from_id(id).is_some(){return Material::Wood;}
     if id==crate::block::PUMPKIN || crate::pumpkin::face(id).is_some()
         || crate::block::crop_stage(id).is_some_and(|(base,_)|base==crate::block::PUMPKIN_STEM_0) {
         return Material::Leaves;

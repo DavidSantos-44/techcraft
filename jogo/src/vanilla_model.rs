@@ -241,6 +241,10 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(DEAD_BUSH, "dead_bush", vec![]);
     push(SUGAR_CANE, "sugar_cane", vec![]);
     push(INFERNAL_FUNGUS, "crimson_fungus", vec![]);
+    for raw in crate::cocoa::FIRST.0..=crate::cocoa::LAST.0{
+        let b=BlockId(raw);let s=crate::cocoa::State::from_id(b).unwrap();
+        push(b,"cocoa",s.properties().to_vec());
+    }
     // Idades escolhidas para casar com os tiles de estágio que já
     // usávamos (trigo 0/2/5/7, cenoura 0/2/4/7, verruga 0..3).
     for stage in 0..4u8 {

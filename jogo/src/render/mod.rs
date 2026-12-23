@@ -3827,6 +3827,14 @@ impl App {
     }
 
     fn pop_unsupported(&mut self, below: IVec3) {
+        for (at,id) in crate::cocoa::lost_support(&mut self.world,below){
+            self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+            let def=*self.world.registry.get(id);
+            // Perder o apoio é destruição indireta, não colheita criativa.
+            for s in block_drops(id,&def,at,None,&self.items,None,false){
+                self.drops.push(DroppedItem::from_block(s,at));
+            }
+        }
         let lost=self.world.update_frames_at_edit(below);
         for f in lost { self.frame_break_drops(f,false); }
         self.prune_sign_support(Some(below));
@@ -5487,6 +5495,21 @@ impl App {
             // Sementes, cenoura, batata e melancia plantam na terra arada;
             // verruga infernal planta na areia de almas.
             let held_item = self.held_stack().map(|stack| stack.item);
+            if held_item==Some(crate::dye_palette::COCOA_BEANS_ITEM){
+                if initial_click{
+                    if let Some((pos,s))=crate::cocoa::placement(&self.world,hit.block,hit.normal){
+                        let (a,b)=s.bounds();let o=Vec3::new(pos.x as f32,pos.y as f32,pos.z as f32);
+                        let pod=crate::math::Aabb{min:o+Vec3::new(a[0],a[1],a[2]),max:o+Vec3::new(b[0],b[1],b[2])};
+                        if pod.intersects(self.player.aabb()) {return;}
+                        self.world.set_block(pos,s.id());
+                        self.queue_affected(pos);self.redstone.notify(pos);self.fluids.notify(pos);
+                        self.play_at_block(Sound::BlockPlace(crate::audio::Material::Wood),pos);
+                        self.viewmodel.trigger_swing();
+                        if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                    }
+                }
+                return;
+            }
             let planting = match held_item {
                 Some(ITEM_SEEDS) | Some(ITEM_CARROT) | Some(ITEM_MELON_SEEDS)
                 | Some(crate::item::ITEM_POTATO)
@@ -20445,3 +20468,6 @@ fn painting_app_placement_rotation_wall_hit_arrow_and_save(){
 
 #[cfg(test)]
 mod rabbit_stew_tests;
+
+#[cfg(test)]
+mod cocoa_app_tests;

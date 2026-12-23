@@ -266,6 +266,7 @@ pub const ITEM_COOKED_RABBIT: ItemId = ItemId(482);
 pub const ITEM_RABBIT_STEW:ItemId=ItemId(783);
 pub const ITEM_PUMPKIN_PIE:ItemId=ItemId(784);
 pub const ITEM_POISONOUS_POTATO:ItemId=ItemId(785);
+pub const ITEM_COOKIE:ItemId=ItemId(787);
 pub const ITEM_STRING: ItemId = ItemId(483);
 pub const ITEM_MELON_BLOCK: ItemId = ItemId(484);
 // Chefe wither/farol/voo (485..493; poções começam em 500).
@@ -673,6 +674,9 @@ impl ItemRegistry {
         add(ItemDef{id:ITEM_POISONOUS_POTATO,name:"batata venenosa",max_stack:64,
             places:None,tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:1.2}),
             color:[0.55,0.68,0.26],tile:tex::TILE_POISONOUS_POTATO});
+        add(ItemDef{id:ITEM_COOKIE,name:"biscoito",max_stack:64,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:0.4}),
+            color:[0.72,0.47,0.23],tile:tex::TILE_COOKIE});
         add(ItemDef {
             id: ITEM_MUSHROOM_STEW, name: "ensopado de cogumelos", max_stack: 1,
             places: None, tool: None, armor: None,
@@ -1387,7 +1391,7 @@ impl ItemRegistry {
         }
         add(ItemDef{places:Some(crate::block::DANDELION),..material(crate::dye_palette::DANDELION_ITEM,
             "dente-de-leao",[0.82,0.74,0.16],tex::TILE_DANDELION)});
-        add(material(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau",[0.48,0.28,0.12],tex::TILE_WOOL));
+        add(material(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau",[0.48,0.28,0.12],tex::TILE_COCOA_BEANS));
 
         add(ItemDef{places:Some(crate::observer::FIRST),..material(ITEM_OBSERVER,"observador",[0.48,0.48,0.49],tex::TILE_OBSERVER_FRONT)});
         add(material(ITEM_PAINTING,"quadro",[0.67,0.49,0.31],tex::TILE_PAINTING_ITEM));
@@ -1425,6 +1429,7 @@ impl ItemRegistry {
     pub fn pick_item_for_block(&self, block: BlockId) -> Option<ItemId> {
         use crate::block as b;
         if block.is_air() || b::fluid_info(block).is_some() { return None; }
+        if crate::cocoa::State::from_id(block).is_some(){return Some(crate::dye_palette::COCOA_BEANS_ITEM);}
         if let Some(id)=self.item_for_block(block) { return Some(id); }
         if b::is_chest(block) { return Some(ITEM_CHEST); }
         if b::is_bed(block) { return Some(ITEM_BED); }

@@ -87,7 +87,7 @@ fn belongs(tab: CreativeTab, def: &ItemDef) -> bool {
             || k.ends_with("_banner") || k.ends_with("_bed"));
     let wood = matches!(id, ITEM_LOG | ITEM_SPRUCE_LOG | ITEM_JUNGLE_LOG | ITEM_ACACIA_LOG
         | ITEM_DARK_OAK_LOG | ITEM_CRIMSON_STEM);
-    let natural = wood || id==crate::dye_palette::DANDELION_ITEM || matches!(id, ITEM_GRASS | ITEM_DIRT | ITEM_STONE | ITEM_DEEPSLATE
+    let natural = wood || id==crate::dye_palette::COCOA_BEANS_ITEM || id==crate::dye_palette::DANDELION_ITEM || matches!(id, ITEM_GRASS | ITEM_DIRT | ITEM_STONE | ITEM_DEEPSLATE
         | ITEM_SAND | ITEM_GRAVEL | ITEM_OBSIDIAN | ITEM_NETHERRACK | ITEM_SOUL_SAND
         | ITEM_MAGMA | ITEM_VOID_STONE | ITEM_SNOW_BLOCK | ITEM_ICE | ITEM_SNOWBALL
         | ITEM_LEAVES | ITEM_SPRUCE_LEAVES | ITEM_JUNGLE_LEAVES | ITEM_ACACIA_LEAVES
