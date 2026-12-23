@@ -10493,13 +10493,7 @@ impl App {
             if self.world.villager_breed.is_some(){self.tick_villager_breed(sun>0.02);}
             if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
             self.world.tick_armor_stands_qa(0.05);
-            if self.farm_active {
-                let particles = &mut self.particles;
-                self.farm_active = crate::breeding::advance_with_births(
-                    &mut self.mobs, &self.world, self.farm_clock, self.eco.is_none(),
-                    |pos| { particles.burst_hearts(pos, crate::anim::HeartBurst::Birth); },
-                );
-            }
+            if self.farm_active { self.tick_livestock_births(); }
         }
         if self.settings.difficulty.hostile_cap() == 0 {
             self.mobs.retain(|mob| mob.kind != MobKind::Creeper);
@@ -11795,6 +11789,20 @@ impl App {
         }
         self.queue_affected(p);self.redstone.notify(p);true
     }
+    fn tick_livestock_births(&mut self){
+        let tracking=self.advancement_session.is_some();
+        let mut births=Vec::new();
+        let particles=&mut self.particles;
+        self.farm_active=crate::breeding::advance_with_birth_events(
+            &mut self.mobs,&self.world,self.farm_clock,self.eco.is_none(),
+            |pos,kind|{
+                particles.burst_hearts(pos,crate::anim::HeartBurst::Birth);
+                if tracking{births.push(kind);}
+            });
+        for kind in births{
+            self.observe_qa_advancement(crate::advancement::Event::BredAnimal{child:crate::advancement::mob_entity_key(kind)});
+        }
+    }
     fn tick_bees_qa(&mut self,targetable:bool){
         let mut colony=std::mem::take(&mut self.world.bees);
         let target=(targetable&&self.settings.difficulty!=crate::shell::Difficulty::Peaceful).then(||self.player.eye());
@@ -11803,7 +11811,10 @@ impl App {
         let result=colony.tick_active_qa(&mut self.world,self.day.is_day(),!self.weather.kind.is_precipitating(),target,tempt,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));
         self.world.bees=colony;
         for p in result.changed{self.queue_affected(p);self.redstone.notify(p);}
-        for p in result.births{self.particles.burst_hearts(p,crate::anim::HeartBurst::Birth);}
+        for p in result.births{
+            self.particles.burst_hearts(p,crate::anim::HeartBurst::Birth);
+            self.observe_qa_advancement(crate::advancement::Event::BredAnimal{child:"minecraft:bee"});
+        }
         if result.stings>0{
             let raw=self.hostile_damage(2.0*result.stings as f32);
             let (damage,_)=self.survival.damage_reduced(raw,&self.items);
@@ -22535,4 +22546,74 @@ fn advancement_kill_app_real_melee_environment_and_reopen(){
     assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,completed);
     std::fs::remove_dir_all(root).unwrap();
     println!("ADVANCEMENT_KILL_APP_OK partial=1 player=3 environmental=1 xp=5 reopens=1 repeated_reward=0");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_livestock_and_wolf_real_player_use_and_reopen(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,save::PlayerSave,vanilla_data::TagBake};
+    let tags=TagBake::default();
+    let make=|id:&str,trigger:&str,conditions:&str|{
+        let json=format!(r#"{{"criteria":{{"event":{{"trigger":"minecraft:{trigger}","conditions":{conditions}}}}},"rewards":{{"experience":2}}}}"#);
+        Advancement::from_local(id,json.as_bytes(),&tags,|_|None).unwrap()
+    };
+    let catalog=||Catalog::new(vec![
+        make("husbandry/qa_birth","bred_animals","{}"),
+        make("husbandry/qa_cow","bred_animals",r#"{"child":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type":"minecraft:cow"}}]}"#),
+        make("husbandry/qa_tame","tame_animal","{}"),
+    ]).unwrap();
+    let seed=34;let feet=Vec3::new(5.5,160.,8.5);let a=Vec3::new(5.5,160.,5.5);let b=Vec3::new(7.,160.,5.5);
+    let mut world=World::new(seed);
+    for x in 2..14{for z in 2..12{for y in 159..164{world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else{crate::block::AIR});}}}
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-adv-animals-{}-{nonce}",std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(root.clone());
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA avanço criação",seed,GameMode::Survival.name()).unwrap();
+    let mut survival=SurvivalState::new();survival.mode=GameMode::Survival;
+    let items=ItemRegistry::new();
+    survival.inventory.slots[0]=Some(ItemStack::new(&items,crate::item::ITEM_WHEAT,2));
+    survival.inventory.slots[1]=Some(ItemStack::new(&items,crate::item::ITEM_BONE,3));
+    save::save_game(&world,&PlayerSave::new(feet,0.,0.,feet,survival),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();
+    app.advancement_fixture=Some(catalog());app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.mobs.clear();
+    app.mobs.push(Mob::new(MobKind::Cow,a,101));app.mobs.push(Mob::new(MobKind::Cow,b,103));
+    let aim=|app:&mut App,p:Vec3,h:f32|{
+        app.player=Player::new(p+Vec3::new(0.,0.,2.5));
+        let d=p+Vec3::new(0.,h,0.)-app.player.eye();
+        app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    aim(&mut app,a,0.8);app.use_right(true);
+    assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_WHEAT),1);
+    for _ in 0..crate::breeding::COURTSHIP_TICKS{ app.farm_clock+=1;app.tick_livestock_births(); }
+    assert!(app.advancement_session.as_ref().unwrap().progress.obtained.is_empty());
+    aim(&mut app,b,0.8);app.use_right(true);
+    assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_WHEAT),0);
+    for _ in 0..crate::breeding::COURTSHIP_TICKS-1{app.farm_clock+=1;app.tick_livestock_births();}
+    assert!(app.advancement_session.as_ref().unwrap().progress.obtained.is_empty());
+    app.farm_clock+=1;app.tick_livestock_births();
+    assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Cow&&m.is_juvenile()).count(),1);
+    assert_eq!(app.survival.experience.total,4);
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress.obtained.len(),2);
+    assert!(app.save_game());let first=app.advancement_session.as_ref().unwrap().progress.clone();
+    assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,first);
+    app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(catalog());app.eco=None;
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.survival.inventory.selected=1;
+    let wolf=Vec3::new(10.5,160.,6.5);app.mobs.push(Mob::new(MobKind::Wolf,wolf,9));
+    aim(&mut app,wolf,0.4);app.use_right(true);
+    assert!(!app.mobs.iter().find(|m|m.kind==MobKind::Wolf).unwrap().wolf_tamed());
+    assert_eq!(app.survival.experience.total,4);
+    app.use_right(true);
+    assert!(app.mobs.iter().find(|m|m.kind==MobKind::Wolf).unwrap().wolf_tamed());
+    assert_eq!(app.survival.experience.total,6);assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_BONE),1);
+    assert!(app.save_game());let second=app.advancement_session.as_ref().unwrap().progress.clone();assert_eq!(second.obtained.len(),3);
+    app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(catalog());app.eco=None;
+    for _ in 0..20{app.farm_clock+=1;app.tick_livestock_births();}
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress,second);
+    assert_eq!(app.survival.experience.total,6);
+    assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Cow&&m.is_juvenile()).count(),1);
+    println!("ADVANCEMENT_ANIMAL_APP_OK feeds=2 before_birth=0 births=1 tame_fail=1 tame=1 xp=6 reopens=2 duplicate=0");
 }

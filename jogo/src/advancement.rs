@@ -101,13 +101,15 @@ enum Criterion{
     Fishing(crate::vanilla_data::recipe_discovery::Predicate),
     StrongholdLocation,
     KilledEntity{entity:Option<String>,dimension:Option<Dimension>},
+    BredAnimal(Option<String>),
+    TamedAnimal,
     Unsupported,
 }
 #[derive(Clone,Debug)]
-pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str), Enchanted{item:&'a ItemStack,levels:u32}, FishingCaught(&'a ItemStack), EnteredStronghold, PlayerKilledEntity{entity:&'a str,dimension:Dimension} }
-impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6,Self::Enchanted{..}=>7,Self::FishingCaught(_)=>8,Self::EnteredStronghold=>9,Self::PlayerKilledEntity{..}=>10}}}
+pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str), Enchanted{item:&'a ItemStack,levels:u32}, FishingCaught(&'a ItemStack), EnteredStronghold, PlayerKilledEntity{entity:&'a str,dimension:Dimension}, BredAnimal{child:&'a str}, TamedAnimal }
+impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6,Self::Enchanted{..}=>7,Self::FishingCaught(_)=>8,Self::EnteredStronghold=>9,Self::PlayerKilledEntity{..}=>10,Self::BredAnimal{..}=>11,Self::TamedAnimal=>12}}}
 impl Criterion{
-    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Enchanted(..)=>Some(7),Self::Fishing(_)=>Some(8),Self::StrongholdLocation=>Some(9),Self::KilledEntity{..}=>Some(10),Self::Unsupported=>None}}
+    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Enchanted(..)=>Some(7),Self::Fishing(_)=>Some(8),Self::StrongholdLocation=>Some(9),Self::KilledEntity{..}=>Some(10),Self::BredAnimal(_)=>Some(11),Self::TamedAnimal=>Some(12),Self::Unsupported=>None}}
     fn matches(&self,event:&Event<'_>)->bool{match (self,event){
         (Self::Tick,Event::Tick)=>true,
         (Self::Inventory(p),Event::InventoryChanged{changed,inventory})=>p.matches(*changed,inventory),
@@ -123,6 +125,8 @@ impl Criterion{
         (Self::StrongholdLocation,Event::EnteredStronghold)=>true,
         (Self::KilledEntity{entity,dimension},Event::PlayerKilledEntity{entity:actual,dimension:at})=>
             entity.as_deref().is_none_or(|e|e==*actual)&&dimension.is_none_or(|d|d==*at),
+        (Self::BredAnimal(rule),Event::BredAnimal{child})=>rule.as_deref().is_none_or(|e|e==*child),
+        (Self::TamedAnimal,Event::TamedAnimal)=>true,
         _=>false
     }}
 }
@@ -178,6 +182,19 @@ fn killed_entity(c:&Json)->Option<Criterion>{
     };
     Some(Criterion::KilledEntity{entity:Some(entity),dimension})
 }
+/// Java 1.21.1: only the simple player-fed birth and represented child species.
+fn bred_animal(c:&Json)->Option<Criterion>{
+    if !fields(c,&["child"]){return None;}
+    let Some(raw)=c.get("child")else{return Some(Criterion::BredAnimal(None));};
+    let [p]=raw.as_arr()? else{return None;};
+    if !fields(p,&["condition","entity","predicate"])||p.get("condition")?.as_str()? != "minecraft:entity_properties"
+        ||p.get("entity")?.as_str()? != "this"{return None;}
+    let predicate=p.get("predicate")?;
+    if !fields(predicate,&["type"]){return None;}
+    let species=key(predicate.get("type")?.as_str()?)?;
+    matches!(species.as_str(),"minecraft:pig"|"minecraft:sheep"|"minecraft:rabbit"|"minecraft:cow"|"minecraft:chicken"|"minecraft:mooshroom"|"minecraft:bee")
+        .then_some(Criterion::BredAnimal(Some(species)))
+}
 fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Option<Criterion>{
     if !fields(j,&["trigger","conditions"]){return None;}
     let empty=Json::Obj(Vec::new());
@@ -213,6 +230,8 @@ fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Opti
             crate::vanilla_data::recipe_discovery::predicate(c.get("item")?,tags,resolve)?)),
         "minecraft:location"=>stronghold_location(c),
         "minecraft:player_killed_entity"=>killed_entity(c),
+        "minecraft:bred_animals"=>bred_animal(c),
+        "minecraft:tame_animal" if fields(c,&[])=>Some(Criterion::TamedAnimal),
         _=>None
     }
 }
@@ -300,7 +319,7 @@ impl Advancement{
 #[derive(Debug,Default)]
 pub struct Catalog{
     pub entries:Vec<Advancement>,
-    indices:[Vec<(usize,usize)>;11],
+    indices:[Vec<(usize,usize)>;13],
 }
 impl Catalog{
     pub fn new(mut entries:Vec<Advancement>)->Option<Self>{
@@ -314,7 +333,7 @@ impl Catalog{
             let mut seen=BTreeSet::new();let mut next=a.parent.as_ref();
             while let Some(p)=next{if !seen.insert(p)||p==&a.id{return None;}next=index.get(p).and_then(|a|a.parent.as_ref());}
         }
-        let mut indices:[Vec<(usize,usize)>;11]=Default::default();
+        let mut indices:[Vec<(usize,usize)>;13]=Default::default();
         for (i,a) in entries.iter().enumerate(){for (j,(_,c)) in a.criteria.iter().enumerate(){if let Some(kind)=c.index(){indices[kind].push((i,j));}}}
         Some(Self{entries,indices})
     }
@@ -663,4 +682,30 @@ fn player_kill_criterion_local_type_dimension_and_refuse_damage_conditions(){
     assert_eq!(xp.total,6);
     assert_eq!(Progress::decode(&p.encode().unwrap()).unwrap(),p);
     println!("ADVANCEMENT_KILL_RULE_OK supported=3 refused=5 dimension=1 repeat=0 xp=6");
+}
+
+#[cfg(test)]
+#[test]
+fn player_animal_criteria_breed_child_and_tame_refuse_unknown(){
+    let tags=TagBake::default();
+    let make=|id:&str,trigger:&str,conditions:&str|{
+        let json=format!(r#"{{"criteria":{{"a":{{"trigger":"minecraft:{trigger}","conditions":{conditions}}}}},"rewards":{{"experience":2}}}}"#);
+        Advancement::from_local(id,json.as_bytes(),&tags,|_|None).unwrap()
+    };
+    let rules=vec![
+        make("husbandry/qa_breed","bred_animals","{}"),
+        make("husbandry/qa_cow","bred_animals",r#"{"child":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type":"minecraft:cow"}}]}"#),
+        make("husbandry/qa_tame","tame_animal","{}"),
+        make("husbandry/qa_unmodeled","bred_animals",r#"{"child":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type":"minecraft:axolotl"}}]}"#),
+        make("husbandry/qa_parent","bred_animals",r#"{"parent":[]}"#),
+        make("husbandry/qa_tame_extra","tame_animal",r#"{"entity":[]}"#),
+    ];
+    assert_eq!(rules.iter().map(|a|a.supported_criteria()).sum::<usize>(),3);
+    let catalog=Catalog::new(rules).unwrap();let mut p=Progress::default();let mut xp=crate::experience::Experience::new();
+    assert_eq!(p.observe_xp(&catalog,Event::BredAnimal{child:"minecraft:bee"},&mut xp).len(),1);assert_eq!(xp.total,2);
+    assert_eq!(p.observe_xp(&catalog,Event::BredAnimal{child:"minecraft:cow"},&mut xp).len(),1);assert_eq!(xp.total,4);
+    assert_eq!(p.observe_xp(&catalog,Event::TamedAnimal,&mut xp).len(),1);assert_eq!(xp.total,6);
+    assert!(p.observe_xp(&catalog,Event::BredAnimal{child:"minecraft:cow"},&mut xp).is_empty());
+    assert!(p.observe_xp(&catalog,Event::TamedAnimal,&mut xp).is_empty());assert_eq!(xp.total,6);
+    println!("ADVANCEMENT_ANIMAL_RULE_OK supported=3 refused=3 species=2 tame=1 repeat=0");
 }

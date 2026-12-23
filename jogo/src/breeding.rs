@@ -251,7 +251,7 @@ pub fn tick(mobs: &mut Vec<Mob>, world: &World, now: u64) -> usize {
             grid.push(i, mob.pos);
         }
     }
-    birth_at_contact(mobs, world, now, &grid, kept, &mut |_| {})
+    birth_at_contact(mobs, world, now, &grid, kept, &mut |_,_| {})
 }
 
 fn birth_at_contact(
@@ -260,7 +260,7 @@ fn birth_at_contact(
     now: u64,
     grid: &LoveGrid,
     kept: usize,
-    on_birth: &mut impl FnMut(Vec3),
+    on_birth: &mut impl FnMut(Vec3,MobKind),
 ) -> usize {
     let mut births = 0;
     let capacity = crate::farm_save::CAP.saturating_sub(kept);
@@ -319,7 +319,7 @@ fn birth_at_contact(
         let event_pos = baby.pos + Vec3::new(0.0, baby.def().height + 0.18, 0.0);
         mobs.push(baby);
         births += 1;
-        on_birth(event_pos);
+        on_birth(event_pos,child_kind);
     }
     births
 }
@@ -376,6 +376,14 @@ pub fn advance_with_births(
     pairing_enabled: bool,
     mut on_birth: impl FnMut(Vec3),
 ) -> bool {
+    advance_with_birth_events(mobs,world,now,pairing_enabled,|pos,_|on_birth(pos))
+}
+
+/// Same authoritative birth, with the exact committed child kind.
+pub fn advance_with_birth_events(
+    mobs:&mut Vec<Mob>,world:&World,now:u64,pairing_enabled:bool,
+    mut on_birth:impl FnMut(Vec3,MobKind),
+)->bool {
     let mut active = false;
     let mut grid = LoveGrid::default();
     let mut kept = 0;
