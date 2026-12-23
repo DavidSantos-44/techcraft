@@ -1,0 +1,46 @@
+name: 'TechCraft: dispensador equipa armadura de cavalo'
+on:
+  push:
+    branches: ['dot/qa-dispensador-armadura-cavalo']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Quatro armaduras de cavalo e regressão de sela
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          foreach($pair in @(
+            @('horse_armor_dispenser_tests','DISPENSER_HORSE_ARMOR_APP_OK variants=4 named_retained=1 ambiguous_retained=1 untamed_drop=1 empty_drop=1 pig_drop=1 occupied_drop=1 pending=9 reopens=2 exact=1 duplicate=0'),
+            @('saddle_dispenser_tests','DISPENSER_SADDLE_APP_OK pig=1 horse_plain=1 named_pig_plain_drop=1 juvenile_untamed_drop=1 empty_drop=1 occupied_drop=2 named_horse_retained=1 ambiguous_retained=1 dropper=1 pending=7 reopens=2 duplicate=0')
+          )){
+            $out=@(cargo test --locked --features render,audio,experimental-jukebox-audio --lib $pair[0] -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE
+            $out | Write-Output
+            if($status -ne 0 -or -not ($out -cmatch ([regex]::Escape($pair[1])))){throw "Equipamento inválido: $($pair[0])"}
+          }
+      - name: Regressões de máquinas e montarias
+        working-directory: jogo
+        run: |
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib dispenser -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib horse -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --test dot_porco_montaria --test dot_curral_codec --test dot_drops_save
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
