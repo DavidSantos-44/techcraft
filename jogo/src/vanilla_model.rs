@@ -253,6 +253,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(DEAD_BUSH, "dead_bush", vec![]);
     push(SUGAR_CANE, "sugar_cane", vec![]);
     push(INFERNAL_FUNGUS, "crimson_fungus", vec![]);
+    for a in 0..=3{push(crate::sweet_berry::id(a),"sweet_berry_bush",vec![("age",["0","1","2","3"][a as usize])]);}
     for raw in crate::cocoa::FIRST.0..=crate::cocoa::LAST.0{
         let b=BlockId(raw);let s=crate::cocoa::State::from_id(b).unwrap();
         push(b,"cocoa",s.properties().to_vec());

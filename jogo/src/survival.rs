@@ -93,6 +93,9 @@ pub struct SurvivalState {
     lava_timer: f32,
     burn_timer: f32,
     cactus_cooldown: f32,
+    berry_cooldown: f32,
+    berry_tick_time:f32,
+    berry_tick_motion:crate::math::Vec3,
     suffocation_cooldown: f32,
     campfire_cooldown: f32,
 }
@@ -129,6 +132,9 @@ impl SurvivalState {
             lava_timer: 0.0,
             burn_timer: 0.0,
             cactus_cooldown: 0.0,
+            berry_cooldown:0.,
+            berry_tick_time:0.,
+            berry_tick_motion:crate::math::Vec3::ZERO,
             suffocation_cooldown: 0.0,
             campfire_cooldown: 0.0,
         }
@@ -399,6 +405,22 @@ impl SurvivalState {
     /// Ambiente por frame: lava machuca e acende, fogo queima por
     /// tempo, água apaga e enche o ar, cabeça submersa gasta ar e
     /// afoga. Devolve o dano aplicado neste passo (para a casca avisar).
+    /// Amostra a locomoção física em ticks de 50 ms; cooldown local
+    /// compartilha a aproximação de invulnerabilidade usada pelo cacto.
+    pub fn tick_sweet_berry(&mut self,age:Option<u8>,moved:crate::math::Vec3,dt:f32,items:&ItemRegistry)->f32{
+        if self.mode.is_creative()||self.is_dead()||!dt.is_finite()||dt<=0.{return 0.}
+        let dt=dt.min(0.05);self.berry_cooldown=(self.berry_cooldown-dt).max(0.);
+        if age.is_none_or(|a|a==0){self.berry_tick_time=0.;self.berry_tick_motion=crate::math::Vec3::ZERO;return 0.}
+        self.berry_tick_time+=dt;self.berry_tick_motion=self.berry_tick_motion+moved;
+        if self.berry_tick_time+0.000001<0.05{return 0.}
+        self.berry_tick_time=(self.berry_tick_time-0.05).max(0.);
+        let motion=std::mem::replace(&mut self.berry_tick_motion,crate::math::Vec3::ZERO);
+        if self.berry_cooldown<=0.000001&&crate::sweet_berry::movement_hurts(age,motion){
+            self.berry_cooldown=0.5;return self.damage_reduced(1.,items).0
+        }
+        0.
+    }
+
     pub fn tick_environment(
         &mut self,
         dt: f32,
@@ -1149,6 +1171,10 @@ pub fn block_drops_with(
         return vec![ItemStack::new(registry,item,count)];
     }
     if let Some(pot)=crate::flower_pot::Pot::from_id(block){return pot.drops(registry);}
+    if let Some(a)=crate::sweet_berry::age(block){
+        let fortune=held.map(|s|s.enchants.level(Enchantment::Fortune)).unwrap_or(0);
+        return crate::sweet_berry::fallback_drops(a,loot_seed(pos,block),u16::from(fortune),registry);
+    }
     // Fallback próprio completo (comportamento anterior à v-dados).
     let mut out = Vec::new();
     if let Some((crate::block::BEETROOT_0,stage))=crate::block::crop_stage(block) {

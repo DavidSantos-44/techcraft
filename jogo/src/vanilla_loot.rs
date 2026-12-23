@@ -48,6 +48,7 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    if crate::sweet_berry::age(block).is_some(){return Some("sweet_berry_bush");}
     if let Some(pot)=crate::flower_pot::Pot::from_id(block){return Some(pot.model());}
     if block==crate::block::CLAY{return Some("clay");}
     if let Some(p)=crate::sign::SignPose::from_id(block){
@@ -225,6 +226,7 @@ pub fn block_vanilla_map() -> Vec<(BlockId, &'static str)> {
 /// cama, metade da porta, tipo da laje, TNT não instável, camada
 /// de neve única, composteira vazia.
 pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
+    if let Some(a)=crate::sweet_berry::age(block){return vec![("age",["0","1","2","3"][a as usize])];}
     use crate::block as b;
     if let Some(s)=crate::cocoa::State::from_id(block){return s.properties().to_vec();}
     if let Some(s)=crate::observer::state(block){

@@ -983,7 +983,7 @@ pub fn is_crop(id: BlockId) -> bool {
 
 /// Planta fina sem colisão (arbusto seco, grama alta, flor).
 pub fn is_plant(id: BlockId) -> bool {
-    id == DEAD_BUSH || id == TALL_GRASS || id == FLOWER || id == DANDELION || is_small_mushroom(id)
+    id == DEAD_BUSH || id == TALL_GRASS || id == FLOWER || id == DANDELION || is_small_mushroom(id) || crate::sweet_berry::age(id).is_some()
 }
 
 pub fn is_small_mushroom(id: BlockId) -> bool {
@@ -1290,6 +1290,7 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    if let Some(a)=crate::sweet_berry::age(id){return vec![crate::sweet_berry::bounds(a)];}
     if let Some(pot)=crate::flower_pot::Pot::from_id(id){return vec![pot.bounds_qa()];}
     if let Some(s)=crate::cocoa::State::from_id(id){return vec![s.bounds()];}
     // A placa usa a mesma caixa fina da seleção. Sua definição não
@@ -1767,6 +1768,7 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 684..=719 // placas suspensas secas
         | 756..=764 // vasos de flor secos
         | 821..=832 // cacau: três idades e quatro faces
+        | 883..=886 // arbusto de bagas, quatro idades
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -3136,6 +3138,14 @@ impl BlockRegistry {
                 colors:[[0.57,0.35,0.16];3],tiles:[s.tile();3],hardness:0.2,
                 preferred_tool:Some(ToolKind::Axe),min_tool_tier:0,
                 drop:Some((crate::dye_palette::COCOA_BEANS_ITEM,s.count(),s.count())),xp_drop:(0,0),..stone});
+        }
+        // 833..882 reservados aos candidatos nota/peixes.
+        while r.defs.len()<crate::sweet_berry::FIRST.0 as usize{r.defs.push(reserved);}
+        for a in 0..=3{
+            let tile=crate::sweet_berry::tile(a);
+            r.defs.push(BlockDef{name:"arbusto de bagas doces",solid:false,opaque:false,light_attenuation:1,
+                colors:[[0.38,0.64,0.24];3],tiles:[tile;3],hardness:0.,preferred_tool:None,
+                min_tool_tier:0,drop:None,xp_drop:(0,0),..stone});
         }
         r
     }

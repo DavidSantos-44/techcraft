@@ -1,0 +1,64 @@
+name: "TechCraft QA: arbusto de bagas doces"
+on:
+  push:
+    branches: ['dot/qa-bagas-doces']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App, atlas, auxílio de som local
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-jukebox-audio,experimental-jukebox-loot'
+          $out=@(cargo test --locked --features $features --lib sweet_berry -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'SWEET_BERRY_APP_OK planted=1 stages=4 harvests=2 mature_meal_preserved=1 repeat=0 nutrition=2 saturation=0.4 support_removed=1 reopens=2',
+            'SWEET_BERRY_SOUND_OK local_event=1 absent_silent=1',
+            'SWEET_BERRY_ART_OK stages=4 item_paths=5 synthetic=1'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Falha no App/arte'}
+      - name: Estados, growth, contato, loot e regressões
+        run: |
+          $out=@(cargo test --locked --test dot_bagas_doces --test dot_cacto_jogador --test dot_cacau --test agua_vanilla --test modelos_bloco -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'SWEET_BERRY_CORE_OK stages=4 supports=3 wrong_refused=1 bone_meal=9 mature_refused=3 manual_ranges=4 zero_immature=1 fortune=3 exact_save=1',
+            'SWEET_BERRY_DAMAGE_OK immature=0 vertical=0 stationary=0 moving=2 split_tick=1 cooldown_ticks=10 creative=0 tangent=0',
+            'SWEET_BERRY_RANDOM_OK dark_refused=1 wrong_rolls=4 grows=3 mature_refused=1',
+            'SWEET_BERRY_LOCAL_OK states=4 quads=4 loot=4 synthetic=1'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Falha no núcleo/regressões'}
+      - name: Rodapés e alvos da convergência
+        run: |
+          $features='render,audio,experimental-jukebox-audio,experimental-jukebox-loot,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          cargo test --locked --features $features --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Rodapés'}
+          cargo check --locked --all-targets --features $features
