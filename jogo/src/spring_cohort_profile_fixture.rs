@@ -16,6 +16,13 @@ pub(super) struct Descriptor {center:ChunkPos,neighbor:ChunkPos,checks:u8,initia
 pub(super) enum CohortError {Legacy,Tag,Version,Recipe,Descriptor,Identity,Truncated,TooLarge,Checksum,Inner(EnvelopeError),Admission,ProofMismatch}
 
 impl Descriptor {
+    pub(super) fn neighbor(&self)->ChunkPos{self.neighbor}
+    pub(super) fn center(&self)->ChunkPos{self.center}
+    pub(super) fn qa_wrong_footprint(&self)->Self{
+        let mut copy=self.clone();
+        copy.footprint.replace_range(0..1,if &copy.footprint[..1]=="0"{"1"}else{"0"});
+        copy
+    }
     fn valid(&self)->bool {
         let x=self.center.x.abs_diff(self.neighbor.x);let z=self.center.z.abs_diff(self.neighbor.z);
         [self.center.x,self.center.z,self.neighbor.x,self.neighbor.z].iter().all(|c|c.unsigned_abs()<=1_874_900)

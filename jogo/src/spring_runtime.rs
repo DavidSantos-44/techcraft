@@ -111,7 +111,18 @@ impl SpringLane {
     // que o snapshot não consegue resolver; nunca executa prova no lane.
     pub(crate) fn new_with_demand(snapshot:Arc<Snapshot>,stream_epoch:u64,
         demand:Option<Box<dyn Fn(ChunkPos)+Send>>)->Option<(Self,Publisher)>{
-        if !snapshot.valid() || snapshot.revision!=0 {return None;}
+        Self::new_inner(snapshot,stream_epoch,demand,0)
+    }
+    // Somente QA: a coorte já foi recomputada após reabrir SPR3.
+    // A revisão persistida continua 1, a época/serial de transporte
+    // pertencem à nova sessão, não à sessão que gravou o save.
+    #[cfg(test)]
+    pub(crate) fn new_restored(snapshot:Arc<Snapshot>,stream_epoch:u64)->Option<(Self,Publisher)>{
+        Self::new_inner(snapshot,stream_epoch,None,1)
+    }
+    fn new_inner(snapshot:Arc<Snapshot>,stream_epoch:u64,demand:Option<Box<dyn Fn(ChunkPos)+Send>>,
+        initial_revision:u64)->Option<(Self,Publisher)>{
+        if !snapshot.valid() || snapshot.revision!=initial_revision {return None;}
         let identity=snapshot.identity;
         let (tx,requests)=mpsc::sync_channel::<Message>(MAX_IN_FLIGHT+2);
         let (results,rx)=mpsc::sync_channel::<Reply>(MAX_IN_FLIGHT+2);
@@ -160,7 +171,7 @@ impl SpringLane {
             }
         }).ok()?;
         let publisher=Publisher(tx.clone());
-        Some((Self{identity,epoch:stream_epoch,serial:0,revision:0,tx,rx,peeked:None,
+        Some((Self{identity,epoch:stream_epoch,serial:0,revision:initial_revision,tx,rx,peeked:None,
             outstanding:HashMap::with_capacity(MAX_IN_FLIGHT),latest:HashMap::with_capacity(MAX_IN_FLIGHT),
             closed:false,quit,worker:Some(worker)},publisher))
     }

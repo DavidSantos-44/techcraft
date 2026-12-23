@@ -1,0 +1,49 @@
+name: "TechCraft QA: recuperação independente de SPR3"
+on:
+  push:
+    branches: ['dot/qa-nascentes-spr3-restore']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  restore:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Duas recuperações independentes com negativas e edições preservadas
+        run: |
+          $out=@(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_spr3_independent_restore_two_reopens -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_RESTORE_INDEPENDENT_OK reopens=2 certified=50 invalid_early=8 mismatch=1 cancelled=1 busy=1 stale=1 unknown=2 removed=2 edits=2 original=1')){throw 'Recuperação não preservou identidade/edições'}
+      - name: Controle de transporte e código padrão
+        run: |
+          cargo +stable test --locked --release --features experimental-natural-springs --lib provider_channel_
+          if($LASTEXITCODE -ne 0){throw 'Transporte anterior regressou'}
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'Núcleo comum regressou'}
+          cargo +stable check --locked --lib --features experimental-natural-springs
+          if($LASTEXITCODE -ne 0){throw 'Feature opt-in regressou'}
