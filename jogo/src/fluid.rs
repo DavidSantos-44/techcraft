@@ -138,7 +138,7 @@ impl FluidSystem {
         self.qa_canonical.as_ref().map_or([0;6],|s|s.stats)
     }
     #[cfg(test)]
-    fn qa_arrival_light(&mut self,world:&World,pos:ChunkPos){
+    pub(crate) fn qa_arrival_light(&mut self,world:&World,pos:ChunkPos){
         if self.qa_canonical.is_some(){
             let (x,z)=pos.origin();self.queue_light(world,IVec3::new(x,0,z));
         }

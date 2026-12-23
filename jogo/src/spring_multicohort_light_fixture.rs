@@ -16,6 +16,9 @@ struct Replay{
     all_blocks:Option<Vec<u16>>,
     qa_metrics:[usize;6],
     p50_us:f64,p95_us:f64,light_cpu_ms:f64,
+    simulation_ms:f64,
+    meta:Option<Vec<(Option<[u16;256]>,Option<[u128;60]>)>>,
+    currents:Vec<(IVec3,BlockId,crate::math::Vec3)>,
 }
 fn surface(w:&World,positions:&[ChunkPos])->(Vec<u8>,Vec<u16>){
     let cap=positions.len()*((WORLD_HEIGHT-SURFACE_MIN)*CHUNK_SIZE*CHUNK_SIZE)as usize;
@@ -33,22 +36,29 @@ fn replay(seed:u64,positions:&[ChunkPos],prime:ChunkPos,cache:&HashMap<ChunkPos,
     replay_mode(seed,positions,prime,cache,early,natural_mask,units,None)
 }
 fn replay_mode(seed:u64,positions:&[ChunkPos],prime:ChunkPos,cache:&HashMap<ChunkPos,Arc<Chunk>>,early:&[ChunkPos],natural_mask:bool,units:Option<usize>,mode:Option<u8>)->Replay{
+    replay_order(seed,positions,prime,cache,early,natural_mask,units,mode,true,false,&[])
+}
+fn replay_order(seed:u64,positions:&[ChunkPos],prime:ChunkPos,cache:&HashMap<ChunkPos,Arc<Chunk>>,early:&[ChunkPos],natural_mask:bool,
+    units:Option<usize>,mode:Option<u8>,reopened:bool,reverse:bool,points:&[IVec3])->Replay{
     let started=Instant::now();
-    let edited:Vec<_>=early.iter().map(|p|{
+    let edited:Vec<_>=early.iter().filter(|_|reopened).map(|p|{
         let mut c=cache[p].as_ref().clone();
         if natural_mask{c.edited=true;}else{assert!(c.edited);}
         c
     }).collect();
     let mut world=if edited.is_empty(){World::new(seed)}else{World::spring_probe_from_chunks(seed,edited)};
-    world=world_from_bytes(&world_to_bytes(&world)).unwrap();
-    assert_eq!(world.chunk_count(),early.len());
+    if reopened{world=world_from_bytes(&world_to_bytes(&world)).unwrap();assert_eq!(world.chunk_count(),early.len());}
     let mut fluid=FluidSystem::new();
     if mode==Some(1){fluid.qa_enable_canonical_light();}
     let initial:Vec<_>=tile_positions(prime).collect();
     for &pos in &initial{if !world.contains_chunk(pos){world.insert_chunk(cache[&pos].as_ref().clone());}}
-    for &pos in &initial{fluid.notify_primed_chunk_border(&world,pos);fluid.notify_reopened_chunk_interior(&world,pos);}
+    for &pos in &initial{
+        if reopened{fluid.notify_primed_chunk_border(&world,pos);fluid.notify_reopened_chunk_interior(&world,pos);}
+        else if mode==Some(1){fluid.qa_arrival_light(&world,pos);}
+    }
     let mut late:Vec<_>=positions.iter().copied().filter(|p|!initial.contains(p)).collect();
     late.sort_unstable_by_key(|p|(p.chebyshev(prime),p.dist2(prime),p.x,p.z));
+    if reverse{late.reverse();}
     let mut trace=Vec::new();let mut schedule=Vec::new();let mut ticks=0;let mut samples=Vec::new();
     for tick in 0..late.len()*5+STEPS+REGION_EXTRA_TICKS{
         if tick%5==0{if let Some(&pos)=late.get(tick/5){
@@ -71,6 +81,9 @@ fn replay_mode(seed:u64,positions:&[ChunkPos],prime:ChunkPos,cache:&HashMap<Chun
     }
     assert_eq!(world.chunk_count(),positions.len());
     assert!(fluid.spring_probe_quiescent()&&fluid.light_backlog()==0);
+    let simulation_ms=started.elapsed().as_secs_f64()*1000.;
+    let meta=mode.map(|_|positions.iter().map(|p|{let c=world.chunk(*p).unwrap();(c.river_columns().copied(),c.aquifer_perimeter().copied())}).collect());
+    let currents=points.iter().map(|&p|(p,world.get_block(p),water_flow_direction(&world,p))).collect();
     let (light,blocks)=surface(&world,positions);
     let all_light=mode.map(|_|{
         let mut all=Vec::new();for &pos in positions{let c=world.chunk(pos).unwrap();
@@ -88,7 +101,7 @@ fn replay_mode(seed:u64,positions:&[ChunkPos],prime:ChunkPos,cache:&HashMap<Chun
     let all_relit=mode.map(|_|{let mut all=Vec::new();for &p in positions{let c=world.chunk(p).unwrap();all.extend(c.sky_light().iter().zip(c.block_light()).map(|(&s,&b)|(s<<4)|b));}all});
     assert!(blocks==blocks_after,"relight alterou bloco");
     println!("SPRING_MULTI_LIGHT_REPLAY early={} natural_mask={} units={units:?} schedule={} ticks={ticks} surface={} full_ms={full_ms:.3} elapsed_ms={:.3}",early.len(),u8::from(natural_mask),schedule.len(),light.len(),started.elapsed().as_secs_f64()*1000.);
-    Replay{light,blocks,relit,updates:trace,schedule,ticks,full_ms,all_light,all_relit,all_blocks,qa_metrics,p50_us,p95_us,light_cpu_ms}
+    Replay{light,blocks,relit,updates:trace,schedule,ticks,full_ms,all_light,all_relit,all_blocks,qa_metrics,p50_us,p95_us,light_cpu_ms,simulation_ms,meta,currents}
 }
 fn at_index(positions:&[ChunkPos],index:usize)->IVec3{
     let n=CHUNK_SIZE as usize;
@@ -251,4 +264,90 @@ fn canonical_intrinsic_glowstone_removal_and_revision(){
     let sample=|w:&World|[a,b].iter().flat_map(|&p|{let c=w.chunk(p).unwrap();c.sky_light().iter().zip(c.block_light()).map(|(&s,&b)|(s<<4)|b)}).collect::<Vec<_>>();
     let before=sample(&world);world.relight_positions(&[a,b]);assert_eq!(before,sample(&world));
     println!("SPRING_CANONICAL_GLOW_OK neighbor=14>0 stale=0 final_exact=1");
+}
+
+/// Recertificação GLOBAL offline com candidato canônico. Mesmo contrato
+/// do S6 (todos os miolos, frio, reabertura e ambas ordens) e também
+/// referência canônica de luz TOTAL antes de qualquer relight diagnóstico.
+/// Não admite em runtime se custo observado estoura orçamento.
+#[test]
+#[ignore="14 chegadas reais multicorte e frio/edição, scheduler canônico QA"]
+fn multicohort_canonical_global_fourteen_arrivals(){
+    let identity=Identity{world:91,seed:0,profile_epoch:1,recipe:PROVIDER_RECIPE};
+    let initial=prepare_new_world(0).unwrap();let center=ChunkPos::from_world(initial.spawn().0,initial.spawn().2);
+    let east=center.offset(5,0);let third=east.offset(5,0);
+    let mut provider=Provider::from_pilot(91,1,initial).unwrap();assert_eq!(provider.try_neighbor(east),Some(Ok(10)));
+    let started=Instant::now();
+    let (mid,radius,cold)=global_geometry(&[center,east,third]).unwrap();
+    let positions:Vec<_>=(-radius..=radius).flat_map(|z|(-radius..=radius).map(move|x|mid.offset(x,z))).collect();
+    assert_eq!(positions.len(),361);
+    let natural:HashMap<_,_>=positions.iter().map(|&p|(p,Arc::new(generate_chunk(0,p)))).collect();
+    let plan=region_plan(0,third,tile_positions(third).map(|p|Arc::clone(&natural[&p])).collect()).unwrap().unwrap();
+    let mut proposal=natural.clone();for (&p,c) in &provider.ready{proposal.insert(p,Arc::clone(c));}
+    plan.apply(0,&mut proposal).unwrap();
+    let mut early:Vec<_>=proposal.iter().filter_map(|(&p,c)|c.edited.then_some(p)).collect();early.sort_unstable();
+    let mut footprint=HashMap::new();let mut point_set=HashSet::new();
+    let per=(WORLD_HEIGHT*CHUNK_SIZE*CHUNK_SIZE)as usize;let n=CHUNK_SIZE as usize;
+    for (index,&pos) in positions.iter().enumerate(){let (ox,oz)=pos.origin();
+        for (i,(&a,&b)) in natural[&pos].blocks().iter().zip(proposal[&pos].blocks()).enumerate(){
+            if a==b{continue;}assert!(is_water(b));let p=IVec3::new(ox+(i%n)as i32,(i/(n*n))as i32,oz+(i/n%n)as i32);
+            footprint.insert(index*per+i,(p,a.0,b.0));
+            for dy in -1..=1{for dz in -1..=1{for dx in -1..=1{point_set.insert(p+IVec3::new(dx,dy,dz));}}}
+        }
+    }
+    let mut points:Vec<_>=point_set.into_iter().collect();points.sort_unstable_by_key(|p|(p.x,p.y,p.z));
+    let touched:HashSet<_>=footprint.values().map(|(p,_,_)|*p).collect();
+    let prep_ms=started.elapsed().as_secs_f64()*1000.;let mut simulation_ms=prep_ms;let mut checks=0;let mut peak=0;let mut max_p95:f64=0.;
+    for prime in [center,east,third,cold]{
+        for reopened in [false,true]{
+            if prime==cold&&!reopened{continue;}
+            for reverse in [false,true]{
+                let units=if checks%2==0{1}else{32};
+                let a=replay_order(0,&positions,prime,&natural,&[],false,Some(units),Some(1),reopened,reverse,&points);
+                let b=replay_order(0,&positions,prime,&proposal,&early,false,Some(units),Some(1),reopened,reverse,&points);
+                assert!(a.updates==b.updates,"histórico fluido divergente");
+                assert!(b.updates.iter().flat_map(|(_,v)|v).all(|&(x,y,z,_)|!touched.contains(&IVec3::new(x,y,z))),"footprint moveu");
+                assert!(a.meta==b.meta,"metadados rio/aquífero divergentes");
+                assert!(a.light==b.light&&a.blocks==b.blocks,"superfície divergente");
+                assert!(a.all_light==a.all_relit&&b.all_light==b.all_relit,"não canônico");
+                for (i,(&x,&y)) in a.all_blocks.as_ref().unwrap().iter().zip(b.all_blocks.as_ref().unwrap()).enumerate(){
+                    if let Some(&(_,old,new))=footprint.get(&i){assert_eq!((old,new),(x,y));}else{assert_eq!(x,y);}
+                }
+                for (&(p,id,flow),&(other,_,other_flow)) in a.currents.iter().zip(&b.currents){
+                    assert_eq!(p,other);if !touched.contains(&p)&&is_water(id){assert_eq!(flow,other_flow);}
+                }
+                checks+=1;simulation_ms+=a.simulation_ms+b.simulation_ms;
+                peak=peak.max(a.qa_metrics[0]).max(b.qa_metrics[0]);max_p95=max_p95.max(a.p95_us).max(b.p95_us);
+                println!("SPRING_CANONICAL_GLOBAL_CHECK n={checks} prime={prime:?} reopened={reopened} reverse={reverse} units={units} writes={} ticks={},{} all_light_canonical=1",footprint.len(),a.ticks,b.ticks);
+            }
+        }
+    }
+    assert_eq!(checks,14);
+    // O orçamento de admissão é conservador: se a própria simulação sem
+    // comparação/cópia já excede o teto, runtime permanece Veto.
+    let offline_ms=started.elapsed().as_secs_f64()*1000.;
+    let budget_ok=offline_ms<=ADMISSION_BUDGET.as_secs_f64()*1000.;
+    let mut ready=provider.ready.clone();
+    ready.extend(tile_positions(third).map(|p|(p,Arc::clone(&proposal[&p]))));
+    assert_eq!(ready.len(),75);
+    let (mut lane,_)=SpringLane::new(Snapshot::qa_certified(identity,0,ready,HashSet::new()),1).unwrap();
+    let poll=|lane:&mut SpringLane,p:ChunkPos|{
+        assert!(lane.submit(0,p));let start=Instant::now();
+        loop{if let Some(Event::Ready(c))=lane.poll(){break c;}assert!(start.elapsed()<Duration::from_secs(5));std::thread::sleep(Duration::from_millis(1));}
+    };
+    let mut world=World::new(0);
+    assert!(world.insert_generated_chunk(poll(&mut lane,center)));
+    let (x,z)=center.origin();let edit=IVec3::new(x+8,210,z+8);world.set_block_quiet(edit,crate::block::GLOWSTONE);
+    assert!(!world.insert_generated_chunk(poll(&mut lane,center)));assert_eq!(world.get_block(edit),crate::block::GLOWSTONE);
+    let cold_chunk=poll(&mut lane,third);let expected=cold_chunk.clone();
+    assert!(world.insert_generated_chunk(cold_chunk));assert!(world.remove_chunk(third).is_some());
+    assert!(exact(&expected,&poll(&mut lane,third)));
+    // Se caro, a única decisão autorizada à sessão continua sem terceiro.
+    if !budget_ok{
+        let veto=tile_positions(third).collect();
+        let (mut runtime,_)=SpringLane::new(Snapshot::qa_certified(identity,0,provider.ready.clone(),veto),1).unwrap();
+        assert!(runtime.submit(0,third));let waited=Instant::now();
+        loop{if let Some(event)=runtime.poll(){assert!(matches!(event,Event::Veto(p)if p==third));break;}assert!(waited.elapsed()<Duration::from_secs(5));}
+    }
+    println!("SPRING_CANONICAL_GLOBAL_OK checks=14 writes={} offline_ready=3 cold_exact=1 edit_wins=1 full_light=1 solver_unchanged=1 budget_ok={} simulation_ms={simulation_ms:.3} offline_ms={offline_ms:.3} budget_ms=25000 peak_cache_bytes={peak} max_p95_us={max_p95:.3} runtime_admitted=0",footprint.len(),u8::from(budget_ok));
 }
