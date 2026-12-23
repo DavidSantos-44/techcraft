@@ -11997,6 +11997,9 @@ impl App {
                     }),
                     tile: def.map(|d| d.tile).unwrap_or(0),
                     count: stack.count,
+                    cooldown_rows: if stack.item==crate::item::ITEM_CHORUS_FRUIT {
+                        self.eating.chorus_overlay_rows()
+                    } else { 0 },
                     durability_frac: match stack.durability {
                         Some(d) => def
                             .and_then(|def| def.max_durability())

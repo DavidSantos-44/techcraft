@@ -884,6 +884,7 @@ impl App {
         self.phantom_qa = None;
         self.phantom_clock_trial = None;
         self.attack_cooldown = 0.0;
+        self.eating = crate::eating::EatingUse::default();
         self.furnace_clock.reset();
         self.boats = crate::boat::BoatFleet::default();
         self.carts = crate::minecart::CartFleet::default();

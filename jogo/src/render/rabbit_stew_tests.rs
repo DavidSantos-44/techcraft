@@ -413,3 +413,41 @@ fn chorus_cooldown_app_failed_teleport_and_hotbar_switch(){
     assert_eq!(app.chorus_counter,2);assert_eq!(app.world.chunk_count(),1);
     println!("CHORUS_COOLDOWN_APP_OK ticks=20 failed_teleport=1 slots=2 uses=2 chunks=1");
 }
+
+#[test]
+fn chorus_overlay_app_new_world_slot_and_dimension(){
+    use crate::{item::{ITEM_CHORUS_FRUIT,ITEM_BREAD},chunk::Chunk};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new_dimension(204,Dimension::Final);
+    app.world.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
+    app.player=Player::new(Vec3::new(8.5,50.,8.5));app.player.pitch=0.7;
+    app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;app.survival.hunger=20.;
+    for slot in [0,1,9]{app.survival.inventory.slots[slot]=Some(ItemStack::new(&app.items,ITEM_CHORUS_FRUIT,2));}
+    app.survival.inventory.slots[2]=Some(ItemStack::new(&app.items,ITEM_BREAD,2));
+    app.survival.inventory.selected=0;
+    let rows=|a:&App,slot|a.slot_view(a.survival.inventory.slots[slot]).cooldown_rows;
+    assert_eq!(rows(&app,0),0);app.mouse_right=true;app.use_right(true);assert!(app.eating.is_active());
+    for _ in 0..EAT_TICKS{app.tick_eating(0.05);}
+    app.mouse_right=false;assert_eq!(rows(&app,0),16);assert_eq!(rows(&app,1),16);assert_eq!(rows(&app,9),16);assert_eq!(rows(&app,2),0);
+    app.select_hotbar(1);assert_eq!(rows(&app,1),16);
+    app.swap_to_dimension(Dimension::Infernal);assert_eq!(rows(&app,1),16);
+    assert_eq!(app.world.dimension,Dimension::Infernal);
+    for _ in 0..10{app.tick_eating(0.05);}
+    assert_eq!(rows(&app,0),8);assert_eq!(rows(&app,9),8);assert_eq!(rows(&app,2),0);
+    for _ in 0..10{app.tick_eating(0.05);}
+    assert_eq!(rows(&app,0),0);
+    app.survival.mode=GameMode::Creative;app.mouse_right=true;app.grabbed=true;
+    // Start and complete directly through the continuous-use state;
+    // teleport is not relevant to verifying session reset.
+    assert!(app.eating.begin(&app.survival,&app.items));
+    for _ in 0..EAT_TICKS{app.eating.advance(0.05,true,&mut app.survival,&app.items);}
+    assert_eq!(rows(&app,1),16);
+    app.new_game(205,GameMode::Creative,(8,150,8));
+    assert_eq!(app.eating.chorus_remaining_ticks(),0);
+    assert!(!app.eating.is_active());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_CHORUS_FRUIT,1));
+    assert_eq!(rows(&app,0),0);
+    assert!(app.eating.begin(&app.survival,&app.items));
+    println!("CHORUS_OVERLAY_APP_OK slots=3 unrelated=1 dimension=1 ticks=20 new_world_reset=1");
+}

@@ -2689,3 +2689,33 @@ fn advancement_unregistered_icon_uses_only_local_model_art(){
     assert!(data.advancements.entries.iter().all(|a|a.icon.is_none()),"visual-only não registra item");
     std::fs::remove_dir_all(root).unwrap();println!("ADVANCEMENT_UNREGISTERED_ICON_OK local_model=1 missing=1 traversal=1 registry_unchanged=1");
 }
+
+#[test]
+fn chorus_overlay_java_inventory_16px_exact_no_asset(){
+    use jogo_voxel::hud::{build_java_inventory_ui_with_pack,java_inventory_layout,SlotView,IconKind};
+    let dir=temp_dir("chorus-overlay");
+    let jar=dir.join("synthetic.zip");
+    std::fs::write(&jar,encode_zip(&[("assets/minecraft/textures/gui/container/inventory.png",0,
+        solid_png(256,256,[101,101,101,255]))])).unwrap();
+    let pack=load_from_path(&jar).unwrap();let layout=java_inventory_layout(1280,720);
+    let mut slots=[SlotView::default();36];
+    slots[0]=SlotView::new(IconKind::Generic,[0.6,0.1,0.6,1.],2);
+    slots[1]=SlotView::new(IconKind::Generic,[0.3,0.4,0.5,1.],2);
+    let draw=|items:&[SlotView;36]|build_java_inventory_ui_with_pack(16./9.,&layout,items,&[SlotView::default();4],
+        SlotView::default(),&[SlotView::default();5],None,(-0.99,-0.99),&pack).unwrap();
+    let color=[1.,1.,1.,127./255.];
+    let before=draw(&slots);assert!(!before.iter().any(|v|v.color==color));
+    let r=layout.inventory[0];
+    for rows in [16,8,1,0]{
+        slots[0].cooldown_rows=rows;
+        let mesh=draw(&slots);
+        let overlay:Vec<_>=mesh.iter().filter(|v|v.color==color).copied().collect();
+        if rows==0{assert_eq!(mesh,before);continue;}
+        assert_eq!(overlay.len(),6);
+        assert_eq!(overlay[0].position,[r.0,r.1]);
+        assert_eq!(overlay[2].position,[r.2,r.1+(r.3-r.1)*f32::from(rows)/16.]);
+        assert_eq!(mesh.into_iter().filter(|v|v.color!=color).collect::<Vec<_>>(),before);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("CHORUS_OVERLAY_JAVA_INVENTORY_OK full=16 half=8 last=1 zero=0 others_unchanged=1");
+}

@@ -37,3 +37,24 @@ fn chorus_creative_cooldown_and_fractional_ticks(){
     assert_eq!(e.chorus_remaining_ticks(),0);assert!(e.begin(&p,&r));
     println!("CHORUS_CREATIVE_COOLDOWN_OK ticks=20 no_consume=1 fractional=1");
 }
+
+#[test]
+fn chorus_overlay_full_fractional_half_last_and_empty(){
+    let r=ItemRegistry::new();let mut p=SurvivalState::new();p.mode=GameMode::Creative;
+    p.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_CHORUS_FRUIT,1));
+    let mut e=EatingUse::default();assert_eq!(e.chorus_overlay_rows(),0);
+    assert!(e.begin(&p,&r));for _ in 0..EAT_TICKS{e.advance(0.05,true,&mut p,&r);}
+    assert_eq!(e.chorus_overlay_rows(),16);
+    for elapsed in 1..=20{
+        // At each half tick and full tick, match the quantized reference independently
+        // using exact integer half-tick units, avoiding floating rounding in the oracle.
+        for half in 0..2{
+            e.advance(0.025,false,&mut p,&r);
+            let remaining=40-(elapsed-1)*2-half-1;
+            let expect=((16*remaining+39)/40) as u8;
+            assert_eq!(e.chorus_overlay_rows(),expect,"elapsed={elapsed} half={half}");
+        }
+    }
+    assert_eq!(e.chorus_overlay_rows(),0);
+    println!("CHORUS_OVERLAY_ROWS_OK steps=40 full=16 half=8 last=1 empty=0");
+}

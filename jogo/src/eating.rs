@@ -70,6 +70,14 @@ impl EatingUse {
     /// o uso, trocar de slot ou modo não apaga o relógio.
     pub fn chorus_remaining_ticks(&self)->u8{self.chorus_ticks}
 
+    /// Altura da decoração de cooldown Java em pixels lógicos do ícone 16x16.
+    /// Quantizamos aqui para preservar a chave de cache da hotbar entre passos.
+    pub fn chorus_overlay_rows(&self)->u8{
+        if self.chorus_ticks==0{return 0;}
+        let remaining=(f64::from(self.chorus_ticks)-self.chorus_fraction).max(0.);
+        (16.*remaining/f64::from(CHORUS_COOLDOWN_TICKS)).ceil().clamp(0.,16.) as u8
+    }
+
     fn tick_chorus_cooldown(&mut self,dt:f32){
         if self.chorus_ticks==0 || !dt.is_finite() || dt<=0.{return;}
         self.chorus_fraction+=f64::from(dt.min(MAX_STEP_SECS as f32))*20.;
