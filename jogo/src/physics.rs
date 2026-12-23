@@ -56,6 +56,27 @@ pub struct Player {
     pub rocket_timer: f32,
 }
 
+// Verifica a união da caixa inicial e deslocada: mesmo impulso grande
+// não salta uma coluna Pending entre dois chunks Ready. Não depende do
+// Y (acima do mundo ainda há coluna), não consulta blocos, não cria
+// colisão falsa e não ajusta posição retroativamente.
+fn resident_sweep(world:&World,bb:Aabb,dx:f32,dz:f32)->bool{
+    if ![bb.min.x,bb.min.z,bb.max.x,bb.max.z,dx,dz].iter().all(|v|v.is_finite()){return false;}
+    let lo_x=bb.min.x.min(bb.min.x+dx).floor()as i32;
+    let lo_z=bb.min.z.min(bb.min.z+dz).floor()as i32;
+    let hi_x=(bb.max.x.max(bb.max.x+dx)-1e-4).floor()as i32;
+    let hi_z=(bb.max.z.max(bb.max.z+dz)-1e-4).floor()as i32;
+    let lo=crate::chunk::ChunkPos::from_world(lo_x,lo_z);
+    let hi=crate::chunk::ChunkPos::from_world(hi_x,hi_z);
+    // Entrada artificial/extrema não vira laço de milhões de chunks.
+    // No frame real dt<=0.05 e a varredura normal cobre 1–4 colunas.
+    if lo.x.abs_diff(hi.x)>64||lo.z.abs_diff(hi.z)>64{return false;}
+    for z in lo.z..=hi.z{for x in lo.x..=hi.x{
+        if !world.contains_chunk(crate::chunk::ChunkPos::new(x,z)){return false;}
+    }}
+    true
+}
+
 /// A escada ocupa a célula dos pés para efeitos de subir/frear;
 /// a lâmina fina serve à mira e não define onde o jogador pode agarrar.
 #[inline]
@@ -225,6 +246,21 @@ impl Player {
         &mut self, world: &World, wish: Vec3, jump: bool, down: bool, dt: f32,
         profile: Option<crate::slow_fall::DescentProfile>,
     ) -> bool {
+        self.update_inner(world,wish,jump,down,dt,profile,false)
+    }
+
+    /// Bancada de mundo certificado: eixo horizontal não atravessa
+    /// coluna ausente; se pose inicial já está em região ausente,
+    /// suspende a física até chegar terreno (sem piso/teleporte).
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn update_with_resident_guard(
+        &mut self,world:&World,wish:Vec3,jump:bool,down:bool,dt:f32,
+    )->bool{
+        self.update_inner(world,wish,jump,down,dt,None,true)
+    }
+    fn update_inner(&mut self,world:&World,wish:Vec3,jump:bool,down:bool,dt:f32,
+        profile:Option<crate::slow_fall::DescentProfile>,resident_only:bool)->bool{
+        if resident_only&&!resident_sweep(world,self.aabb(),0.,0.){return false;}
         let mut ground_jump = false;
         let dt = dt.min(0.05); // trava de segurança contra travada longa
         let body = self.fluid_at(world, 0.4);
@@ -353,8 +389,12 @@ impl Player {
             keep_sneaking_on_support(world, self.aabb(), &mut delta);
         }
         self.on_ground = false;
-        self.move_axis(world, 0, delta.x);
-        self.move_axis(world, 2, delta.z);
+        if resident_only&&!resident_sweep(world,self.aabb(),delta.x,0.){
+            self.vel.x=0.;
+        }else{self.move_axis(world,0,delta.x);}
+        if resident_only&&!resident_sweep(world,self.aabb(),0.,delta.z){
+            self.vel.z=0.;
+        }else{self.move_axis(world,2,delta.z);}
         let mut dy = delta.y;
         let mut caught = false;
         // A física pode cair mais de uma célula em um frame. Varra
@@ -532,4 +572,50 @@ pub(crate) fn aabb_collides(world: &World, bb: Aabb) -> bool {
         }
     }
     false
+}
+
+#[cfg(all(test,feature="experimental-natural-springs"))]
+#[test]
+fn provider_pending_movement_core_no_teleport_or_fake_floor(){
+    use crate::chunk::{Chunk,ChunkPos};
+    let floor=|pos:ChunkPos|{
+        let mut c=Chunk::new(pos);for x in 0..16{for z in 0..16{c.set(x,80,z,crate::block::STONE);}}c
+    };
+    let center=ChunkPos::new(0,0);let east=center.offset(1,0);let far=center.offset(2,0);
+    let mut world=World::new(0);world.insert_chunk(floor(center));world.insert_chunk(floor(far));
+    let start=Player::new(Vec3::new(15.5,81.,8.5));let mut normal=start;let mut guarded=start;
+    let wish=Vec3::new(1.,0.,0.);
+    for _ in 0..10{normal.update(&world,wish,false,false,0.05);guarded.update_with_resident_guard(&world,wish,false,false,0.05);}
+    assert!(normal.pos.x>16.&&normal.pos.y<81.);
+    assert!(guarded.pos.x+PLAYER_HALF_WIDTH<16.001);assert_eq!(guarded.pos.y,81.);assert!(guarded.on_ground);
+    assert_eq!(world.chunk_count(),2);assert!(!world.contains_chunk(east));
+    // O movimento tangencial e a gravidade no chão residente continuam.
+    let z=guarded.pos.z;
+    guarded.update_with_resident_guard(&world,Vec3::new(1.,0.,1.),false,false,0.05);
+    assert!(guarded.pos.z>z);assert_eq!(guarded.pos.y,81.);
+    // Voo acima do piso: travar X não cria chão nem bloqueia subir.
+    let mut fly=Player::new(Vec3::new(15.5,100.,8.5));fly.flying=true;
+    fly.update_with_resident_guard(&world,wish,true,false,0.05);
+    assert!(fly.pos.x+PLAYER_HALF_WIDTH<16.001);assert!(fly.pos.y>100.);assert!(!fly.on_ground);
+    // Impulso atravessaria a coluna faltante e pousaria numa Ready:
+    // varredura rejeita o caminho, não só o destino final.
+    let mut impulse=start;impulse.knockback.x=500.;
+    impulse.update_with_resident_guard(&world,wish,false,false,0.05);
+    assert!(impulse.pos.x+PLAYER_HALF_WIDTH<16.001);
+    // Pose inicialmente ausente: suspende sem inventar suporte ou mover.
+    let mut missing=Player::new(Vec3::new(18.5,90.,8.5));missing.vel.y=-5.;
+    let before=missing;
+    missing.update_with_resident_guard(&world,wish,false,false,0.05);
+    assert_eq!(missing.pos,before.pos);assert_eq!(missing.vel,before.vel);assert_eq!(missing.on_ground,before.on_ground);
+    // Ready real: retoma física comum, mesmos bits na mesma pose.
+    assert!(world.insert_generated_chunk(floor(east)));
+    let mut reference=guarded;
+    for _ in 0..10{
+        reference.update(&world,wish,false,false,0.05);
+        guarded.update_with_resident_guard(&world,wish,false,false,0.05);
+        assert_eq!(guarded.pos,reference.pos);assert_eq!(guarded.vel,reference.vel);assert_eq!(guarded.on_ground,reference.on_ground);
+    }
+    assert!(guarded.pos.x>16.);assert_eq!(guarded.pos.y,81.);
+    missing.update_with_resident_guard(&world,wish,false,false,0.05);assert!(missing.pos.y<before.pos.y);
+    println!("SPRING_PENDING_MOVEMENT_CORE_OK legacy=1 walk=1 diagonal=1 fly=1 swept_gap=1 missing_pause=1 ready_resume=1 normal_exact=10 no_chunk=1");
 }

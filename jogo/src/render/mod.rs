@@ -2718,6 +2718,14 @@ impl App {
         self.queue_affected_many(&changed);
     }
 
+    fn update_player_movement(&mut self,wish:Vec3,jump:bool,down:bool,dt:f32)->bool{
+        #[cfg(feature="experimental-natural-springs")]
+        if self.world.dimension==Dimension::Overworld&&self.generation.has_spring(){
+            return self.player.update_with_resident_guard(&self.world,wish,jump,down,dt);
+        }
+        self.player.update_with_jump_event(&self.world,wish,jump,down,dt)
+    }
+
     fn plan_streaming(&mut self) {
         let center = ChunkPos::from_world(
             self.player.pos.x.floor() as i32,
@@ -8893,7 +8901,7 @@ impl App {
         self.close_invalid_horse_equipment();
         let on_horse = self.update_horses(dt);
         let ground_jump = !in_boat && !in_cart && !on_horse
-            && self.player.update_with_jump_event(&self.world, wish, jump, down, dt);
+            && self.update_player_movement(wish,jump,down,dt);
         let moved = self.player.pos - before;
         if !in_boat && !in_cart && !on_horse && !self.player.seated && !self.player.flying
             && !self.survival.is_dead() {

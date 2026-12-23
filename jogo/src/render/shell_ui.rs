@@ -2779,6 +2779,54 @@ mod natural_spring_menu_tests {
     }
 
     #[test]
+    fn provider_pending_movement_app_resume_after_ready(){
+        use crate::{chunk::Chunk,streaming::{FrameBudget,StreamConfig,ChunkStreamer},
+            spring_runtime::{Identity,Snapshot,PROVIDER_RECIPE}};
+        use std::{collections::{HashMap,HashSet},sync::Arc};
+        let center=ChunkPos::new(0,0);let east=center.offset(1,0);
+        let floor=|p:ChunkPos|{let mut c=Chunk::new(p);for x in 0..16{for z in 0..16{c.set(x,80,z,crate::block::STONE);}}c};
+        let initial=floor(center);
+        let make=|app:&mut App|{
+            app.world=World::new(0);app.world.insert_chunk(initial.clone());
+            app.screen=ShellScreen::Playing;app.config.radius=1;app.config.load_budget=16;
+            app.streamer=ChunkStreamer::new(StreamConfig{radius:1,unload_margin:1,load_budget:16});
+            app.player=Player::new(Vec3::new(15.5,81.,8.5));
+        };
+        let wish=Vec3::new(1.,0.,0.);
+        let mut legacy=App::build(AudioEngine::silent_for_test);make(&mut legacy);
+        for _ in 0..10{legacy.update_player_movement(wish,false,false,0.05);}
+        assert!(legacy.player.pos.x>16.&&legacy.player.pos.y<81.);
+        let mut qa=App::build(AudioEngine::silent_for_test);make(&mut qa);
+        let id=Identity{world:42,seed:0,profile_epoch:1,recipe:PROVIDER_RECIPE};
+        let ready=HashMap::from([(center,Arc::new(initial))]);
+        let (pool,publisher)=crate::jobs::GenerationPool::with_qa_spring_runtime(Snapshot::qa_certified(id,0,ready.clone(),HashSet::new()),qa.stream_epoch).unwrap();
+        qa.generation=pool;
+        let drain=|app:&mut App|{
+            let start=Instant::now();let mut inserted=0;
+            while app.generation.has_stream_work(){
+                let mut budget=FrameBudget::new([true,false,false],[3.5,0.4,1.3]);
+                inserted+=app.insert_ready(&mut budget);assert!(start.elapsed()<Duration::from_secs(10));std::thread::yield_now();
+            }
+            inserted
+        };
+        qa.plan_streaming();assert_eq!(drain(&mut qa),0);assert_eq!(qa.streamer.pending_count(),8);
+        for _ in 0..10{qa.update_player_movement(wish,false,false,0.05);}
+        assert!(qa.player.pos.x+crate::physics::PLAYER_HALF_WIDTH<16.001);assert_eq!(qa.player.pos.y,81.);assert!(qa.player.on_ground);
+        assert_eq!(qa.world.chunk_count(),1);assert!(!qa.world.contains_chunk(east));assert_eq!(qa.streamer.pending_count(),8);
+        let mut next=ready;next.insert(east,Arc::new(floor(east)));
+        assert!(publisher.try_publish(Snapshot::qa_certified(id,1,next,HashSet::new())));
+        let start=Instant::now();while !qa.generation.has_stream_work(){assert!(start.elapsed()<Duration::from_secs(5));std::thread::yield_now();}
+        assert_eq!(drain(&mut qa),0);qa.plan_streaming();assert_eq!(drain(&mut qa),1);
+        let mut reference=qa.player;
+        for _ in 0..10{
+            reference.update(&qa.world,wish,false,false,0.05);qa.update_player_movement(wish,false,false,0.05);
+            assert_eq!(reference.pos,qa.player.pos);assert_eq!(reference.vel,qa.player.vel);assert_eq!(reference.on_ground,qa.player.on_ground);
+        }
+        assert!(qa.player.pos.x>16.);assert_eq!(qa.player.pos.y,81.);
+        println!("SPRING_PENDING_MOVEMENT_APP_OK legacy=1 waiting_steps=10 no_chunk=1 ready=1 resumed_steps=10 exact=1");
+    }
+
+    #[test]
     fn piloto_worker_pendente_ou_recusado_nao_publica_arquivo() {
         let root=Scratch(std::env::temp_dir().join(format!("tc-piloto-veto-{}-{}",std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
