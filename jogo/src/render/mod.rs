@@ -4829,7 +4829,10 @@ impl App {
             return;
         }
         let remaining = remaining - dt;
-        if remaining > 0.0 {
+        // 40 passos f32 de 0,05 deixam um resíduo de ~0,8 µs no mel.
+        // A tolerância só corrige essa bebida, sem mudar a cadência das demais.
+        let eps=if item==crate::item::ITEM_HONEY_BOTTLE {1e-6}else{0.0};
+        if remaining > eps {
             self.drink = Some((slot, item, remaining));
             return;
         }

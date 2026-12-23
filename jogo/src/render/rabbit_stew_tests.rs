@@ -266,3 +266,50 @@ fn beetroot_soup_app_shapeless_full_inventory_and_two_reopens(){
     std::fs::remove_dir_all(root).unwrap();
     println!("BEETROOT_SOUP_APP_OK placements=252 invalid_recipe_refused=3 full_craft_refused=1 full_hunger_refused=1 stack=1 hunger=6 saturation=7.2 bowl=1 full_inventory=1 reopens=2 same_version=1");
 }
+
+#[test]
+fn honey_bottle_app_exact_ticks_container_and_poison_only(){
+    use crate::{alchemy::EffectKind,item::{ITEM_HONEY_BOTTLE,ITEM_GLASS_BOTTLE}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(723);
+    app.world.set_block_quiet(IVec3::new(8,149,8),crate::block::GRASS);
+    app.player=Player::new(Vec3::new(8.5,150.,8.5));app.player.pitch=0.9;
+    app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;
+    app.survival.inventory.slots.fill(Some(ItemStack::new(&app.items,ITEM_STONE,64)));
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_HONEY_BOTTLE,2));app.survival.inventory.selected=0;
+    app.survival.hunger=12.;app.survival.saturation=0.;
+    app.survival.effects.apply(EffectKind::Poison,0,10.);app.survival.effects.apply(EffectKind::Regeneration,0,10.);
+    assert_eq!(app.items.max_stack(ITEM_HONEY_BOTTLE),16);
+    assert!(!app.eating.begin(&app.survival,&app.items));assert!(!app.survival.eat_selected(&app.items));
+    app.mouse_right=true;app.use_right(true);assert!(app.drink.is_some());
+    for _ in 0..20{app.drink_tick(0.05);}
+    app.mouse_right=false;app.drink_tick(0.05);assert!(app.drink.is_none());assert_eq!(app.held_stack().unwrap().count,2);
+    assert!(app.survival.effects.has(EffectKind::Poison));assert!(app.drops.is_empty());
+    app.mouse_right=true;app.use_right(true);
+    for _ in 0..39{app.drink_tick(0.05);}
+    assert!(app.drink.is_some());assert_eq!(app.held_stack().unwrap().count,2);assert_eq!(app.survival.hunger,12.);
+    app.drink_tick(0.05);app.mouse_right=false;
+    assert!(app.drink.is_none());assert_eq!(app.held_stack().unwrap().count,1);
+    assert_eq!((app.survival.hunger,app.survival.saturation),(18.,1.2));
+    assert!(!app.survival.effects.has(EffectKind::Poison));assert!(app.survival.effects.has(EffectKind::Regeneration));
+    assert_eq!(app.drops.len(),1);assert_eq!(app.drops[0].stack,ItemStack::new(&app.items,ITEM_GLASS_BOTTLE,1));
+    // A última garrafa vale mesmo com fome cheia e devolve o vidro na própria vaga.
+    app.survival.hunger=20.;app.mouse_right=true;app.use_right(true);
+    for _ in 0..40{app.drink_tick(0.05);}
+    app.mouse_right=false;assert!(app.drink.is_none());
+    assert_eq!(app.held_stack().unwrap().item,ITEM_GLASS_BOTTLE);assert_eq!(app.drops.len(),1);
+    let root=std::env::temp_dir().join(format!("tc-honey-bottle-app-{}",std::process::id()));std::fs::create_dir(&root).unwrap();let path=root.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA mel".into(),slug:"qa-mel".into(),dir:root.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());app.load_save_from(&path).unwrap();
+    assert_eq!(app.held_stack().unwrap().item,ITEM_GLASS_BOTTLE);assert_eq!(app.drops.len(),1);
+    assert_eq!(app.drops[0].stack,ItemStack::new(&app.items,ITEM_GLASS_BOTTLE,1));
+    std::fs::remove_dir_all(root).unwrap();
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Creative;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_HONEY_BOTTLE,1));
+    app.survival.effects.apply(EffectKind::Poison,0,10.);
+    app.mouse_right=true;app.use_right(true);for _ in 0..40{app.drink_tick(0.05);}
+    app.mouse_right=false;assert_eq!(app.held_stack().unwrap().item,ITEM_HONEY_BOTTLE);
+    assert_eq!(app.drops.len(),1);assert!(!app.survival.effects.has(EffectKind::Poison));
+    println!("HONEY_BOTTLE_APP_OK stack=16 cancel=1 shortcut_refused=1 ticks=40 poison_only=1 glass_drop=1 glass_held=1 reopen=1 creative_no_dup=1");
+}

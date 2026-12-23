@@ -547,7 +547,10 @@ impl SurvivalState {
         let Some(stack) = self.inventory.slots.get(self.inventory.selected).copied().flatten() else {
             return false;
         };
-        stack.count > 0 && registry.get(stack.item).is_some_and(|d| d.food.is_some())
+        stack.count > 0
+            // Mel usa somente a rota de gole, com recipiente e remoção de veneno.
+            && stack.item != crate::item::ITEM_HONEY_BOTTLE
+            && registry.get(stack.item).is_some_and(|d| d.food.is_some())
             && (self.hunger < MAX_HUNGER || matches!(stack.item, crate::item::ITEM_GOLDEN_APPLE | crate::item::ITEM_CHORUS_FRUIT))
             && (registry.food_remainder(stack.item).is_none() || stack.count == 1)
     }

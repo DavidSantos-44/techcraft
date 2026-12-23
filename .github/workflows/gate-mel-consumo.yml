@@ -1,0 +1,42 @@
+name: "TechCraft QA: garrafa de mel sem perda de recipiente"
+on:
+  push:
+    branches: ['dot/qa-mel-consumo']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App mel e regressão de colheita
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-jukebox-audio,experimental-jukebox-loot'
+          $out=@(cargo test --locked --features $features --lib honey_bottle_app_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if(-not ($out -cmatch ([regex]::Escape('HONEY_BOTTLE_APP_OK stack=16 cancel=1 shortcut_refused=1 ticks=40 poison_only=1 glass_drop=1 glass_held=1 reopen=1 creative_no_dup=1')))){throw 'Prova de mel ausente'}
+          if($status -ne 0){throw 'Mel'}
+          cargo test --locked --features $features --lib abelhas_qa_app_colhe_favo_garrafa_e_cura_veneno -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Abelhas'}
+      - name: Regressão de comida e maçã comum
+        run: cargo test --locked --test dot_comer --test dot_maca_absorcao
