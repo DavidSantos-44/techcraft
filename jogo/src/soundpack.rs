@@ -420,7 +420,7 @@ fn place_stems(material: Material) -> &'static [&'static str] {
 fn step_stems(material: Material) -> &'static [&'static str] {
     match material {
         Material::Earth | Material::Leaves => &["step/grass", "step/gravel"],
-        Material::BerryBush=>&[],
+        Material::BerryBush=>&["step/grass","step/gravel"],
         Material::Sand => &["step/sand", "step/gravel"],
         Material::Wood => &["step/wood"],
         Material::Stone => &["step/stone"],
@@ -516,7 +516,8 @@ fn block_events(material: Material, action: usize) -> &'static [&'static str] {
     match (material, action) {
         (Material::BerryBush,0)=>&["block.sweet_berry_bush.break"],
         (Material::BerryBush,1)=>&["block.sweet_berry_bush.place"],
-        (Material::BerryBush,_)=>&[],
+        (Material::BerryBush,2)=>&["block.grass.hit"],
+        (Material::BerryBush,_)=>&["block.grass.step"],
         (Material::Earth | Material::Leaves, 0) => &["block.grass.break"],
         (Material::Earth | Material::Leaves, 1) => &["block.grass.place"],
         (Material::Earth | Material::Leaves, 2) => &["block.grass.hit"],
@@ -2319,6 +2320,8 @@ fn sweet_berry_pick_uses_local_event_or_silence(){
     assert_eq!(candidate_stems(Sound::BerryHurt),&["entity/player/hurt/berrybush_hurt"]);
     assert_eq!(candidate_stems(Sound::BlockBreak(Material::BerryBush)),&["block/sweet_berry_bush/break"]);
     assert_eq!(candidate_stems(Sound::BlockPlace(Material::BerryBush)),&["block/sweet_berry_bush/place"]);
+    assert_eq!(vanilla_events(Sound::BlockHit(Material::BerryBush)),&["block.grass.hit"]);
+    assert_eq!(vanilla_events(Sound::Step(Material::BerryBush)),&["block.grass.step"]);
     assert!(crate::audio::synth(Sound::BerryPick,44100,1).is_empty());
     assert_eq!(vanilla_events(Sound::BlockBreak(Material::BerryBush)),&["block.sweet_berry_bush.break"]);
     assert_eq!(vanilla_events(Sound::BlockPlace(Material::BerryBush)),&["block.sweet_berry_bush.place"]);

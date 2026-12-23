@@ -35,7 +35,8 @@ há mudança de versão/formato de save.
 - Sons verificados na inscrição Java: SWEET_BERRY_BUSH_BREAK, PLACE,
   PICK_BERRIES e PLAYER_HURT_SWEET_BERRY_BUSH. Os stems também foram confirmados no índice oficial 17 SHA-1
   c1feca4b523888876f22164a64feb377e463085f; usa apenas arquivos locais.
-  Recurso faltante fica silencioso. Hit/step não são inventados.
+  Recurso faltante fica silencioso. SoundType.v usa GRASS_HIT,
+  GRASS_STEP e GRASS_FALL; reaproveita os mesmos eventos locais de grama.
 
 Teste apenas no ramo QA, sem launcher, sem updater e sem geração comum.
 A prova do modelo/loot real requer JAR local autorizado e nunca copia
