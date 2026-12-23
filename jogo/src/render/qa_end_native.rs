@@ -138,7 +138,7 @@ mod tests {
             "qa-zumbis-do-deserto","qa-aranhas-das-cavernas","qa-ejetor-escudo-e-suporte"];
         if has_geral21 {expected.extend(scenes21);}
         let has_geral22=std::env::var_os("TECHCRAFT_TEST_GENERAL22_ROOT").as_deref()==Some(root.as_os_str());
-        let scenes22=["qa-flechas-com-efeitos-e-esqueleto-errante","qa-caixa-shulker","qa-pocoes-persistentes-e-flechas"];
+        let scenes22=["qa-flechas-com-efeitos-e-esqueleto-erran","qa-caixa-shulker","qa-pocoes-persistentes-e-flechas"];
         if has_geral22 {expected.extend(scenes22);}
 
 
@@ -461,7 +461,7 @@ mod tests {
                 let e=entry(slug);let source=fs::read(&e.save_path).unwrap();
                 app.load_save_with_phantom_scope(&e.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
                 match slug{
-                    "qa-flechas-com-efeitos-e-esqueleto-errante"=>{
+                    "qa-flechas-com-efeitos-e-esqueleto-erran"=>{
                         assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Stray).count(),1);
                         assert_eq!(app.survival.inventory.count_item(crate::tipped_arrow::item_for_key("slowness").unwrap()),8);
                         assert!(app.shulker_session.is_none());},

@@ -1,7 +1,7 @@
 # Cenas novas em pastas descartáveis, nenhuma gravação em mundos pessoais.
 function Add-Geral22Scenes([string]$QaRoot,[string]$Examples,[string]$TempRoot) {
     $spec = @(
-        @('dot_qa_strays','qa-flechas-com-efeitos-e-esqueleto-errante','TIPPED_PREPARE_OK stray=1 tipped=16 save=106 reopens=1'),
+        @('dot_qa_strays','qa-flechas-com-efeitos-e-esqueleto-erran','TIPPED_PREPARE_OK stray=1 tipped=16 save=106 reopens=1'),
         @('dot_qa_shulker_maquinas','qa-caixa-shulker','GENERAL_SHULKER_MACHINE_PREPARE_OK slots=27 named=1 droppers=2 chest=1 reopened=1 ordinary_refused=1 source_unchanged=1'),
         @('dot_qa_lingering','qa-pocoes-persistentes-e-flechas','LINGERING_PREPARE_OK bottles=3 arrows=16 fuel=2 cloud=1 save=108 reopens=1')
     )

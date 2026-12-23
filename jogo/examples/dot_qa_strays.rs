@@ -20,6 +20,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let v=stray.pos+Vec3::new(0.,1.,0.)-Player::new(feet).eye();
     let player=PlayerSave::new(feet,(-v.x).atan2(-v.z),v.y.atan2(v.x.hypot(v.z)),feet,state);
     let entry=create_world_entry(&worlds,"QA flechas com efeitos e esqueleto errante",906,GameMode::Survival.name())?;
+    // Shell slugs are limited to 40 characters, including accents normalized.
+    assert_eq!(entry.slug,"qa-flechas-com-efeitos-e-esqueleto-erran");
     save_game(&world,&player,&HashMap::new(),&entry.save_path)?;
     let got=load_game(&entry.save_path)?;assert_eq!(got.versao,106);assert_eq!(got.world.qa_stray_count(),1);
     assert_eq!(got.player.as_ref().unwrap().survival.inventory.slots[1].unwrap().item,tipped_arrow::item_for_key("slowness").unwrap());
