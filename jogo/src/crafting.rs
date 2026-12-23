@@ -993,6 +993,21 @@ pub fn recipes() -> Vec<Recipe> {
         result.push(Recipe::shaped("bloco de redstone",&[&[r;3],&[r;3],&[r;3]],crate::item::ITEM_REDSTONE_BLOCK,1));
         result.push(Recipe::shapeless("po de redstone",vec![crate::item::ITEM_REDSTONE_BLOCK],ITEM_REDSTONE,9));
     }
+    #[cfg(feature="qa-camaras")]
+    {
+        use crate::camara_desafio as cd;
+        result.push(Recipe::shaped("Maça de impacto", &[&[Some(cd::NUCLEO)], &[Some(cd::HASTE)]], cd::MACA, 1));
+        for (i, extra) in [(0,ITEM_STONE_BRICKS),(8,ITEM_IRON_INGOT),(16,ITEM_WOODEN_DOOR),
+            (24,ITEM_GLOWSTONE),(32,ITEM_PLANKS),(64,ITEM_SMOOTH_STONE),(72,ITEM_STONE),
+            (80,ITEM_COBBLESTONE),(81,ITEM_QUARTZ),(82,ITEM_FLINT)] {
+            result.push(Recipe::shapeless(cd::nome(i), vec![ITEM_COPPER_PLATE,extra],
+                ItemId(cd::BASE+i), 1));
+        }
+        for i in (0..80).filter(|&i| i%8 < 4 && cd::fechado(i)==i) {
+            result.push(Recipe::shapeless(cd::nome(i),vec![ItemId(cd::BASE+i),crate::item::ITEM_HONEYCOMB],
+                ItemId(cd::BASE+i+4),1));
+        }
+    }
     result
 }
 

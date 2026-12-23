@@ -4,6 +4,8 @@
 //! blocos, geração, meshing, física/colisão, raycast e salvamento.
 //! A janela/GPU (`render`, feature opcional) é só uma casca sobre este núcleo.
 
+#[cfg(feature="qa-camaras")]
+pub mod camara_desafio;
 pub mod alchemy;
 pub mod damage_window;
 pub mod instant_pending;

@@ -1,0 +1,276 @@
+use super::*;
+use crate::{
+    alchemy::EffectKind,
+    mobs::{Mob, MobKind},
+    physics::Player,
+    redstone::Redstone,
+    survival::SurvivalState,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Disparo {
+    Vento,
+    Esporo,
+    Chuva,
+}
+#[derive(Clone, Copy)]
+struct Tiro {
+    pos: Vec3,
+    passo: Vec3,
+    vida: u8,
+    tipo: Disparo,
+}
+#[derive(Default)]
+pub struct Arena {
+    tempo: f32,
+    sala: Option<(i32, i32)>,
+    ids: Vec<(u64, Disparo)>,
+    tiros: Vec<Tiro>,
+    relogio: u32,
+}
+pub fn impacto(altura: f32, densidade: u8) -> f32 {
+    if altura <= 1.5 {
+        return 6.;
+    }
+    6. + altura.min(3.) * 4.
+        + (altura - 3.).clamp(0., 5.) * 2.
+        + (altura - 8.).max(0.)
+        + altura * 0.5 * densidade.min(5) as f32
+}
+impl Estado {
+    pub fn perfil(&self, id: u64) -> Option<(Disparo, bool)> {
+        let a = &self.arena;
+        let tipo = a.ids.iter().find(|e| e.0 == id)?.1;
+        Some((tipo, self.salas.get(&a.sala?)?.sombrio))
+    }
+    pub fn rastros(&self) -> impl Iterator<Item = (Vec3, u16)> + '_ {
+        self.arena.tiros.iter().map(|t| {
+            (
+                t.pos,
+                tile(match t.tipo {
+                    Disparo::Vento => 88,
+                    Disparo::Esporo => 3,
+                    Disparo::Chuva => 83,
+                }),
+            )
+        })
+    }
+    pub fn morte(&mut self, id: u64) -> Vec<(ItemId, u8)> {
+        let a = &mut self.arena;
+        let Some(i) = a.ids.iter().position(|e| e.0 == id) else {
+            return vec![];
+        };
+        let (_, tipo) = a.ids.swap_remove(i);
+        let mut drops = vec![(
+            if tipo == Disparo::Vento {
+                HASTE
+            } else {
+                ITEM_BROWN_MUSHROOM
+            },
+            1,
+        )];
+        if let Some(recompensa) = self.salas.get_mut(&a.sala.unwrap()).and_then(Ciclo::baixa) {
+            drops.extend(recompensa)
+        }
+        drops
+    }
+}
+pub fn aplicar(tipo: Disparo, p: &mut Player, s: &mut SurvivalState, dir: Vec3) {
+    match tipo {
+        Disparo::Vento => {
+            p.knockback = dir * 9.;
+            p.vel.y = 6.;
+        }
+        Disparo::Esporo => s.effects.apply(EffectKind::Poison, 0, 4.),
+        Disparo::Chuva => s.effects.apply(EffectKind::Slowness, 1, 5.),
+    }
+}
+fn vento(w: &mut World, r: &mut Redstone, v: IVec3, edits: &mut Vec<IVec3>) {
+    let b = w.get_block(v);
+    if let Some(n) = usar(b, false) {
+        w.set_block_quiet(v, n);
+        edits.push(v);
+    } else if r.toggle_lever(w, v).is_some()
+        || r.press_button(w, v)
+        || crate::building::toggle_door(w, v).is_some()
+        || crate::building::toggle_trapdoor(w, v).is_some()
+    {
+        edits.push(v)
+    }
+}
+// Uma única arena residente. Uma entidade descarregada volta para a fila;
+// somente mortes confirmadas dão crédito. Nunca percorre chunks distantes.
+pub fn tick(
+    w: &mut World,
+    p: &mut Player,
+    s: &mut SurvivalState,
+    mobs: &mut Vec<Mob>,
+    r: &mut Redstone,
+    dt: f32,
+) -> Vec<IVec3> {
+    let mut edits = vec![];
+    let estado = &mut w.camaras;
+    estado.arena.tempo += dt.min(0.25);
+    if estado.arena.tempo < 0.05 {
+        return edits;
+    }
+    estado.arena.tempo -= 0.05;
+    estado.tick = estado.tick.saturating_add(1);
+    estado.agouro = estado.agouro.saturating_sub(1);
+    let sala = local(w, p.pos);
+    let atual = sala.map(|(c, _)| (c.x, c.z));
+    if w.camaras.arena.sala != atual {
+        let a = &mut w.camaras.arena;
+        if let Some(k) = a.sala {
+            if let Some(c) = w.camaras.salas.get_mut(&k) {
+                c.restantes += c.vivos;
+                c.vivos = 0;
+            }
+            mobs.retain(|m| !a.ids.iter().any(|e| e.0 == m.id));
+        }
+        a.sala = atual;
+        a.ids.clear();
+        a.tiros.clear();
+    }
+    let Some((cp, y)) = sala else { return edits };
+    let (x, z) = (cp.x * 16, cp.z * 16);
+    let mx = if plano(w.seed, cp.x.div_euclid(16), cp.z.div_euclid(16)).2 {
+        7
+    } else {
+        8
+    };
+    if w.get_block(IVec3::new(x + mx, y + 1, z + 5)) != MATRIZ {
+        return edits;
+    }
+    let e = &mut w.camaras;
+    let c = e.salas.entry((cp.x, cp.z)).or_default();
+    c.espera = c.recarga_em(e.tick - 1);
+    c.ultimo_tick = e.tick;
+    let a = &mut e.arena;
+    a.relogio = a.relogio.wrapping_add(1);
+    if c.espera == 0 && e.pressagio {
+        e.pressagio = false;
+        e.agouro = 12000;
+    }
+    c.entrar(1, e.agouro > 0);
+    if c.onda() {
+        let vento = c.restantes % 2 == 1;
+        let pos = Vec3::new(
+            x as f32 + if vento { 5.5 } else { 10.5 },
+            (y + 1) as f32,
+            z as f32 + 4.5,
+        );
+        let mut mob = Mob::new(
+            if vento {
+                MobKind::Spider
+            } else {
+                MobKind::Zombie
+            },
+            pos,
+            0x4ca0000000000001 + (a.relogio as u64) * 2,
+        );
+        if c.sombrio {
+            mob.health *= 1.5;
+        }
+        a.ids.push((
+            mob.id,
+            if vento {
+                Disparo::Vento
+            } else {
+                Disparo::Esporo
+            },
+        ));
+        mobs.push(mob);
+    }
+    if a.relogio % 10 == 0 {
+        a.ids.retain(|&(id, tipo)| {
+            let Some(m) = mobs.iter_mut().find(|m| m.id == id) else {
+                c.vivos -= 1;
+                c.restantes += 1;
+                return false;
+            };
+            if a.relogio % 60 == 0 {
+                let pos = m.pos + Vec3::new(0., 0.75, 0.);
+                let dir = (p.eye() - pos).normalized();
+                if tipo == Disparo::Vento {
+                    m.vel = dir * 4.;
+                    m.vel.y = 7.;
+                }
+                a.tiros.push(Tiro {
+                    pos,
+                    passo: dir * 0.55,
+                    vida: 35,
+                    tipo,
+                });
+            }
+            true
+        });
+    }
+    if c.sombrio && a.relogio % 100 == 0 {
+        a.tiros.push(Tiro {
+            pos: p.eye() + Vec3::new(0., 2., 0.),
+            passo: Vec3::new(0., -0.3, 0.),
+            vida: 15,
+            tipo: Disparo::Chuva,
+        })
+    }
+    let mut tiros = std::mem::take(&mut a.tiros);
+    tiros.retain_mut(|t| {
+        t.pos = t.pos + t.passo;
+        t.vida -= 1;
+        let v = t.pos.block_pos();
+        if w.is_solid(v) || w.get_block(v) != AIR && t.tipo == Disparo::Vento {
+            if t.tipo == Disparo::Vento {
+                vento(w, r, v, &mut edits)
+            }
+            return false;
+        }
+        if (t.pos - (p.pos + Vec3::new(0., 1., 0.))).length() < 0.86 {
+            aplicar(t.tipo, p, s, t.passo.normalized());
+            return false;
+        }
+        t.vida != 0
+    });
+    w.camaras.arena.tiros = tiros;
+    if w.camaras.arena.relogio % 1200 == 0 {
+        for (dx, dz) in [(3, 3), (3, 7), (12, 3), (12, 7)] {
+            let v = IVec3::new(x + dx, y + 1, z + dz);
+            let b = w.get_block(v);
+            if oxidar(b) != b {
+                w.set_block_quiet(v, oxidar(b));
+                edits.push(v);
+            }
+        }
+    }
+    edits
+}
+
+pub fn golpe(
+    mob: &mut Mob,
+    dir: Vec3,
+    stack: ItemStack,
+    p: &mut Player,
+    pico: &mut f32,
+    bonus: f32,
+) -> bool {
+    use crate::enchant::Enchantment::*;
+    let queda = if p.vel.y < 0. && !p.flying && !p.in_water && !p.on_ground {
+        *pico - p.pos.y
+    } else {
+        0.
+    };
+    let dano = (impacto(queda, stack.enchants.level(Densidade)) + bonus).max(0.);
+    let antes = mob.health;
+    let armadura = crate::slime::armor(mob.kind, mob.slime.size);
+    let efetiva = (armadura / 5.).max(armadura - dano / 2.).min(20.);
+    let reducao = efetiva / 25. * (1. - 0.15 * stack.enchants.level(Ruptura) as f32);
+    let morreu = mob.hurt(dano * (1. - reducao), dir);
+    if queda > 1.5 && mob.health < antes {
+        *pico = p.pos.y;
+        let vento = stack.enchants.level(Ventania);
+        if vento > 0 {
+            p.vel.y = 7. + vento as f32 * 2.;
+        }
+    }
+    morreu
+}

@@ -1312,6 +1312,8 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    #[cfg(feature="qa-camaras")]
+    if let Some(bounds) = crate::camara_desafio::folha(id) { return vec![bounds]; }
     if let Some(s)=crate::cave_vine::State::from_id(id){return vec![s.bounds()];}
     if let Some(a)=crate::sweet_berry::age(id){return vec![crate::sweet_berry::bounds(a)];}
     if let Some(pot)=crate::flower_pot::Pot::from_id(id){return vec![pot.bounds_qa()];}
@@ -1749,6 +1751,8 @@ pub fn is_full_cube(id: BlockId) -> bool {
 }
 
 const fn is_full_cube_reference(id: BlockId) -> bool {
+    #[cfg(feature="qa-camaras")]
+    if crate::camara_desafio::folha(id).is_some() { return false; }
     !matches!(
         id.0,
         21          // tocha
@@ -3188,6 +3192,25 @@ impl BlockRegistry {
             r.defs.resize(REDSTONE_BLOCK.0 as usize,r.defs[0]);
             r.defs.push(convert(base("bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)
                 .hardness(5.0).tool(ToolKind::Pickaxe,1).drop(it::ITEM_REDSTONE_BLOCK,1,1)));
+        }
+        #[cfg(feature="qa-camaras")]
+        {
+            use crate::camara_desafio as cd;
+            assert!(r.defs.len() <= cd::BASE as usize);
+            r.defs.resize(cd::BASE as usize, r.defs[0]);
+            for i in 0..86 {
+                let aberto = matches!(i / 8, 5 | 7);
+                let vazado = i / 8 == 1 || cd::folha(BlockId(cd::BASE+i)).is_some();
+                r.defs.push(BlockDef {
+                    name: cd::nome(i), solid: !aberto, opaque: !vazado,
+                    light_attenuation: if vazado { 1 } else { 15 },
+                    tiles: [cd::tile(i); 3], breakable: i < 83,
+                    emission: match i { 48..=55 => 15 - (i % 4) as u8 * 4, 83..=85 => 6, _ => 0 },
+                    drop: (i < 83).then_some((it::ItemId(cd::BASE + cd::fechado(i)), 1, 1)),
+                    ..stone
+                });
+            }
+            r.defs.extend_from_within((cd::BASE+16) as usize..(cd::BASE+64) as usize);
         }
         r
     }

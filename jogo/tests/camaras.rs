@@ -1,0 +1,341 @@
+#![cfg(feature = "qa-camaras")]
+use jogo_voxel::{
+    alchemy::EffectKind,
+    camara_desafio::{combate::*, *},
+    chunk::Chunk,
+    item::*,
+    math::Vec3,
+    physics::Player,
+    redstone::Redstone,
+    save::{world_from_bytes, world_to_bytes},
+    survival::SurvivalState,
+    world::World,
+};
+fn mundo() -> (World, Player) {
+    let (p, y, _) = plano(7, 0, 0);
+    let mut w = World::new(7);
+    let mut chunk = Chunk::new(p);
+    gerar(7, &mut chunk);
+    chunk.edited = true;
+    w.insert_chunk(chunk);
+    (
+        w,
+        Player::new(Vec3::new(
+            (p.x * 16 + 8) as f32 + 0.5,
+            (y + 3) as f32,
+            (p.z * 16 + 13) as f32 + 0.5,
+        )),
+    )
+}
+#[test]
+fn geracao() {
+    for seed in [0, 7, u64::MAX] {
+        let (p, _, _) = plano(seed, -1, 2);
+        let (mut a, mut b) = (Chunk::new(p), Chunk::new(p));
+        gerar(seed, &mut a);
+        gerar(seed, &mut b);
+        assert_eq!(a.blocks(), b.blocks());
+        for id in [MATRIZ, COFRE, ECLIPSE] {
+            assert_eq!(a.blocks().iter().filter(|&&b| b == id).count(), 1);
+        }
+        let mut outro = Chunk::new(p.offset(1, 0));
+        gerar(seed, &mut outro);
+        assert!(!outro.blocks().contains(&MATRIZ));
+    }
+    assert_ne!(plano(7, 0, 0), plano(8, 0, 0));
+}
+#[test]
+fn ondas() {
+    for escuro in [false, true] {
+        let mut c = Ciclo::default();
+        c.entrar(1, escuro);
+        c.entrar(1, escuro);
+        c.entrar(2, false);
+        assert_eq!(c.restantes, if escuro { 10 } else { 8 });
+        for _ in 0..200 {
+            c.onda();
+        }
+        assert_eq!(c.vivos, 3);
+        let mut loot = vec![];
+        for _ in 0..500 {
+            c.onda();
+            if let Some(l) = c.baixa() {
+                loot.push(l);
+                break;
+            }
+        }
+        assert_eq!(
+            loot,
+            vec![[(if escuro { SOMBRIA } else { CHAVE }, 2), (ITEM_BREAD, 2)]]
+        );
+        assert_eq!(c.espera, 36000);
+        assert!(c.baixa().is_none());
+        for _ in 0..RECARGA {
+            c.entrar(1, false);
+            assert!(!c.onda());
+        }
+        c.entrar(1, false);
+        assert!(c.onda());
+    }
+}
+#[test]
+fn cofre() {
+    let mut c = Ciclo::default();
+    assert!(c.abrir(1, true, CHAVE).is_none());
+    assert!(c.abrir(1, false, CHAVE).is_some());
+    assert!(c.abrir(1, false, CHAVE).is_none());
+    assert!(c.abrir(2, false, CHAVE).is_some());
+    assert_eq!(c.abrir(1, true, SOMBRIA).unwrap()[0], (NUCLEO, 1));
+}
+#[test]
+fn reabrir() {
+    let (mut w, p) = mundo();
+    let (cp, _) = local(&w, p.pos).unwrap();
+    let k = (cp.x, cp.z);
+    let c = w.camaras.salas.entry(k).or_default();
+    c.entrar(1, true);
+    assert!(c.onda());
+    c.abrir(1, false, CHAVE).unwrap();
+    let mut bytes = world_to_bytes(&w);
+    let mut w = world_from_bytes(&bytes).unwrap();
+    let c = w.camaras.salas.get_mut(&k).unwrap();
+    assert!(c.sombrio);
+    assert_eq!((c.restantes, c.vivos), (8, 0));
+    assert!(c.abrir(1, false, CHAVE).is_none());
+    while c.espera == 0 {
+        c.onda();
+        c.baixa();
+    }
+    assert_eq!(
+        world_from_bytes(&world_to_bytes(&w)).unwrap().camaras.salas[&k].espera,
+        RECARGA
+    );
+    bytes[20] ^= 1;
+    assert!(world_from_bytes(&bytes).is_err());
+}
+#[test]
+fn arena() {
+    let (mut w, mut p) = mundo();
+    let mut s = SurvivalState::new();
+    let mut m = vec![];
+    let mut r = Redstone::new();
+    w.camaras.pressagio = true;
+    for _ in 0..60 {
+        tick(&mut w, &mut p, &mut s, &mut m, &mut r, 0.05);
+    }
+    assert!(w.camaras.agouro > 0 && !w.camaras.pressagio);
+    assert_eq!(m.len(), 2);
+    assert!(m[0].vel.y > 0.);
+    assert_eq!(w.camaras.morte(m[0].id), vec![(HASTE, 1)]);
+    assert_eq!(w.camaras.morte(m[1].id), vec![(ITEM_BROWN_MUSHROOM, 1)]);
+    assert!(w.camaras.morte(m[0].id).is_empty());
+    aplicar(Disparo::Vento, &mut p, &mut s, Vec3::new(1., 0., 0.));
+    assert!(p.knockback.x > 0.);
+    aplicar(Disparo::Esporo, &mut p, &mut s, Vec3::new(1., 0., 0.));
+    assert!(s.effects.has(EffectKind::Poison));
+}
+#[test]
+fn cobre_e_maca() {
+    let b = jogo_voxel::block::BlockId(BASE + 24);
+    let ligado = usar(b, false).unwrap();
+    assert_eq!(usar(ligado, false), Some(b));
+    let cera = usar(b, true).unwrap();
+    assert_eq!(oxidar(cera), cera);
+    assert_ne!(oxidar(b), b);
+    let r = ItemRegistry::new();
+    for i in r.ids() {
+        assert_eq!(r.ids().filter(|&j| j == i).count(), 1);
+    }
+    assert!(r.get(MACA).is_some());
+    assert_eq!(impacto(0., 0), 6.);
+    assert_eq!(impacto(9., 0), 29.);
+    assert!(impacto(9., 3) > impacto(9., 0));
+}
+#[test]
+fn custo_local() {
+    use std::time::Instant;
+    for candidato in [false, true] {
+        let mut v = vec![];
+        for lote in 0..21 {
+            let mut blocos: Vec<_> = (0..128)
+                .map(|i| {
+                    let seed = i + 128 * lote;
+                    let (cp, _, _) = plano(seed, -3, 2);
+                    (
+                        seed,
+                        Chunk::new(if candidato { cp } else { cp.offset(1, 0) }),
+                    )
+                })
+                .collect();
+            let inicio = Instant::now();
+            for (seed, chunk) in &mut blocos {
+                gerar(*seed, chunk)
+            }
+            v.push(inicio.elapsed().as_nanos() / 128);
+            assert!(blocos
+                .iter()
+                .all(|(_, c)| c.blocks().contains(&MATRIZ) == candidato));
+        }
+        v.sort();
+        println!(
+            "candidato {candidato} ns/chunk mediana {} p95 {}",
+            v[10], v[19]
+        );
+    }
+}
+#[test]
+fn encantamentos_e_modelos() {
+    use jogo_voxel::{
+        enchant::{can_enchant, EnchantSet, Enchantment::*},
+        mob_model::{camara::partes, model_bounds, MobModelParams},
+        mobs::{Mob, MobKind},
+    };
+    let r = ItemRegistry::new();
+    let mut maca = ItemStack::new(&r, MACA, 1);
+    for enc in [Densidade, Ruptura, Ventania] {
+        assert!(can_enchant(maca, enc, &r));
+        assert!(!can_enchant(
+            ItemStack::new(&r, ITEM_IRON_SWORD, 1),
+            enc,
+            &r
+        ));
+        maca.enchants.set(enc, enc.def().max_level);
+    }
+    assert!(Densidade.conflicts(Ruptura));
+    assert_eq!(EnchantSet::unpack(maca.enchants.pack()), maca.enchants);
+    maca.enchants.set(Ruptura, 0);
+    let mut mob = Mob::new(MobKind::Zombie, Vec3::ZERO, 11);
+    let mut p = Player::new(Vec3::ZERO);
+    p.vel.y = -5.;
+    p.flying = false;
+    p.on_ground = false;
+    let mut pico = 6.;
+    assert!(golpe(
+        &mut mob,
+        Vec3::new(1., 0., 0.),
+        maca,
+        &mut p,
+        &mut pico,
+        0.
+    ));
+    assert!(p.vel.y > 0.);
+    assert_eq!(pico, 0.);
+    for tipo in [Disparo::Vento, Disparo::Esporo] {
+        let pose = MobModelParams::idle();
+        let base = partes(tipo, &pose, 0., false);
+        let escuro = partes(tipo, &pose, 0., true);
+        assert!(base.len() < escuro.len());
+        let (min, max) = model_bounds(&base);
+        assert!(min.y >= -0.05 && max.y <= 2.);
+    }
+}
+#[test]
+fn recarga_distante_e_retorno() {
+    let (mut w, mut p) = mundo();
+    let (cp, _) = local(&w, p.pos).unwrap();
+    let k = (cp.x, cp.z);
+    let mut s = SurvivalState::new();
+    let mut m = vec![];
+    let mut r = Redstone::new();
+    let origem = p.pos;
+    tick(&mut w, &mut p, &mut s, &mut m, &mut r, 0.05);
+    assert_eq!(m.len(), 1);
+    p.pos = Vec3::ZERO;
+    tick(&mut w, &mut p, &mut s, &mut m, &mut r, 0.05);
+    assert!(m.is_empty());
+    assert_eq!(w.camaras.salas[&k].restantes, 6);
+    let c = w.camaras.salas.get_mut(&k).unwrap();
+    c.restantes = 0;
+    c.vivos = 1;
+    c.baixa().unwrap();
+    for _ in 0..RECARGA {
+        tick(&mut w, &mut p, &mut s, &mut m, &mut r, 0.05);
+    }
+    p.pos = origem;
+    tick(&mut w, &mut p, &mut s, &mut m, &mut r, 0.05);
+    assert_eq!(m.len(), 1);
+}
+#[test]
+fn sinal_e_encerado() {
+    use jogo_voxel::{
+        block::{BlockId, LEVER_OFF, LEVER_ON},
+        math::IVec3,
+    };
+    let (mut w, p) = mundo();
+    let pos = p.pos.block_pos();
+    let fonte = pos + IVec3::new(1, 0, 0);
+    let mut r = Redstone::new();
+    let off = BlockId(BASE + 24 + 4);
+    w.set_block_quiet(pos, off);
+    for (b, luz) in [
+        (LEVER_ON, 15),
+        (LEVER_OFF, 15),
+        (LEVER_ON, 0),
+        (LEVER_OFF, 0),
+    ] {
+        w.set_block_quiet(fonte, b);
+        r.notify(fonte);
+        r.tick(&mut w, 0.05);
+        let id = w.get_block(pos);
+        assert_eq!(w.registry.get(id).emission, luz);
+        assert_eq!(oxidar(id), id);
+    }
+    assert_eq!(w.get_block(pos), off);
+    let porta = BlockId(BASE + 16);
+    let aberta = sinal(porta, true).unwrap();
+    assert!(!w.registry.get(aberta).solid);
+    assert_eq!(sinal(aberta, false), Some(porta));
+}
+#[test]
+fn arte_e_receitas() {
+    use jogo_voxel::{
+        crafting::{find_recipe, recipes},
+        texture::{atlas_layers, generate_atlas, TILE_SIZE},
+    };
+    let a = generate_atlas();
+    assert_eq!(
+        a.len(),
+        (atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize
+    );
+    assert_eq!(pixel(8, 7, 7)[3], 0);
+    let rs = recipes();
+    for r in rs
+        .iter()
+        .filter(|r| r.output.0 >= BASE && r.output.0 <= PRESSAGIO.0)
+    {
+        let (cells, w, h) = if r.pattern.is_empty() {
+            (
+                r.ingredients.iter().copied().map(Some).collect::<Vec<_>>(),
+                2,
+                1,
+            )
+        } else {
+            (r.pattern.clone(), r.width, r.height)
+        };
+        assert_eq!(find_recipe(&rs, &cells, w, h).unwrap().output, r.output);
+    }
+}
+#[test]
+fn custo_tick() {
+    let (mut w, mut p) = mundo();
+    let (cp, _) = local(&w, p.pos).unwrap();
+    let k = (cp.x, cp.z);
+    let mut s = SurvivalState::new();
+    let mut m = vec![];
+    let mut r = Redstone::new();
+    let origem = p.pos;
+    for (nome, pos) in [("fora", Vec3::ZERO), ("arena", origem)] {
+        p.pos = pos;
+        let mut amostras = Vec::new();
+        for _ in 0..9 {
+            let inicio = std::time::Instant::now();
+            for _ in 0..10000 {
+                std::hint::black_box(tick(&mut w, &mut p, &mut s, &mut m, &mut r, 0.05));
+            }
+            amostras.push(inicio.elapsed().as_nanos() / 10000);
+        }
+        amostras.sort();
+        println!("{nome} mediana ns/tick={}", amostras[4]);
+    }
+    assert_eq!(w.camaras.salas[&k].vivos, 2);
+}

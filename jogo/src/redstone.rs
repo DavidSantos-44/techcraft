@@ -277,6 +277,8 @@ fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
 }
 
 fn can_read_redstone(id: BlockId) -> bool {
+    #[cfg(feature="qa-camaras")]
+    if crate::camara_desafio::condutor(id) { return true; }
     is_wire(id) || repeater_state(id).is_some() || comparator_state(id).is_some() || powered_rail_state(id).is_some()
         || activator_rail_state(id).is_some() || piston_info(id).is_some()
         || crate::note_block::is_note(id) || crate::dispenser::state(id).is_some() || door_info(id).is_some() || torch_lit(id).is_some() || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
@@ -1219,6 +1221,15 @@ impl Redstone {
                     crate::block::DETECTOR_RAIL_OFF
                 };
                 world.set_block_quiet(pos, id);
+                changed.push(pos);
+                return true;
+            }
+            return false;
+        }
+        #[cfg(feature="qa-camaras")]
+        if crate::camara_desafio::condutor(id) {
+            if let Some(target) = crate::camara_desafio::sinal(id, power_at(world,pos)>0) {
+                world.set_block_quiet(pos,target);
                 changed.push(pos);
                 return true;
             }

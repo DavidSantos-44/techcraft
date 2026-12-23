@@ -73,6 +73,8 @@ fn light_faces(chunk: &Chunk, group: &HashSet<ChunkPos>) -> LightBorders {
 }
 
 pub struct World {
+    #[cfg(feature="qa-camaras")]
+    pub camaras: crate::camara_desafio::Estado,
     /// Seed de geração **desta** dimensão (derivada da seed base).
     pub seed: u64,
     /// Qual dimensão este mundo é (principal ou infernal).
@@ -162,6 +164,8 @@ impl World {
             pig_saddle_ids:Vec::new(),
             wolf_archive:Vec::new(),
             armadillo_archive:Vec::new(),
+            #[cfg(feature="qa-camaras")]
+            camaras: Default::default(),
             witch_archive:Vec::new(),
             slime_archive:Vec::new(),husk_archive:Vec::new(),cave_spider_archive:Vec::new(),stray_archive:Vec::new(),
             drop_archive: Vec::new(),
