@@ -11,6 +11,21 @@ pub const MOVEMENT_ATTRIBUTE: f32 = 0.25;
 pub const DRINK_TICKS: u8 = 32;
 pub const THROW_PERIOD_TICKS: u8 = 60;
 pub const THROW_RADIUS: f32 = 10.;
+pub const SIGHT_STOP_TICKS:u8=5;
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum ActionSound{Drink,Throw}
+
+/// Java RangedAttackGoal stores seeTime and cooldown as transient AI state.
+/// Zero at entry means no timer (original negative state); 1 means fire this tick.
+/// The cooldown is reset even if the Witch is drinking; loss of sight on the
+/// firing tick arms a new timer on the next update.
+pub fn attack_due(left:&mut u8,seen:&mut u8,visible:bool)->bool{
+    *seen=if visible{seen.saturating_add(1).min(SIGHT_STOP_TICKS)}else{0};
+    if *left==0{*left=THROW_PERIOD_TICKS;return false;}
+    *left-=1;
+    if *left==0&&visible{*left=THROW_PERIOD_TICKS;true}else{false}
+}
+pub fn stop_navigation(distance_squared:f32,seen:u8)->bool{distance_squared<=THROW_RADIUS*THROW_RADIUS&&seen>=SIGHT_STOP_TICKS}
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Drink { WaterBreathing, FireResistance, Healing, Swiftness }
@@ -56,6 +71,25 @@ pub fn choose_throw(horizontal:f32,target_health:f32,effects:&EffectSet,mut roll
     else if target_health>=8.&&!effects.has(E::Poison){E::Poison}
     else if horizontal<=3.&&!effects.has(E::Weakness)&&roll()<0.25{E::Weakness}
     else{E::Harming}
+}
+/// Vanilla Projectile.getMovementToShoot: normalizes once, adds three
+/// independent triangular offsets of width 0.0172275*8, then scales
+/// by 0.75 block/tick. TechCraft RNG has its own sequence, not Java's.
+pub fn throw_velocity(direction:crate::math::Vec3,mut uniform:impl FnMut()->f64)->crate::math::Vec3{
+    let d=direction.normalized();let mut tri=||((uniform()-uniform())*0.0172275*8.)as f32;
+    (d+crate::math::Vec3::new(tri(),tri(),tri()))*15.
+}
+/// Java splash ellipse query inflates the potion AABB 4,2,4 and then
+/// rejects entity-position distance²>=16. Direct hit gets full potency.
+pub fn impact_factor(center:crate::math::Vec3,pos:crate::math::Vec3,height:f32,direct:bool,spec:PotionSpec)->Option<f32>{
+    if pos.y>center.y+2.125||pos.y+height<center.y-2.125{return None;}
+    let delta=pos-center;let squared=delta.dot(delta);
+    if squared>=16.{return None;}
+    let factor=if direct{1.}else{1.-squared.sqrt()*0.25};
+    let Some((kind,_,duration))=spec.effect()else{return None;};
+    if kind.is_instant(){return Some(factor);}
+    let ticks=(duration*20.*factor).round();
+    if ticks<=20.{None}else{Some(ticks/(duration*20.))}
 }
 pub fn splash_item(effect:E)->ItemId{
     potion_item(PotionSpec{kind:PotionKind::Effect(effect),variant:PotionVariant::Base,splash:true})
@@ -104,7 +138,7 @@ mod tests{
 pub struct Target { pub pos:crate::math::Vec3,pub velocity:crate::math::Vec3,pub health:f32,pub effects:EffectSet }
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct Runtime { pub drink:DrinkState,pub attack_left:u8,pub clock:f32 }
-impl Default for Runtime {fn default()->Self{Self{drink:DrinkState::default(),attack_left:THROW_PERIOD_TICKS,clock:0.}}}
+impl Default for Runtime {fn default()->Self{Self{drink:DrinkState::default(),attack_left:0,clock:0.}}}
 
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub(crate) struct Record {pub id:u64,pub rng:u64,pub runtime:Runtime,pub effects:EffectSet,pub floats:[f32;15]}
@@ -232,4 +266,46 @@ mod archive_tests {
         assert!(!w.set_witch_records(&malformed));assert_eq!(w.witch_records(),rs);
         println!("WITCH_V95_OK inner_equal=1 restored=1 duplicate_refused=1 corrupt_refused=1");
     }
+}
+
+#[cfg(test)]
+mod ranged_goal_tests{
+    use super::*;
+    #[test]
+    fn java_ranged_goal_timer_and_five_tick_visibility(){
+        let mut left=0;let mut seen=0;
+        assert!(!attack_due(&mut left,&mut seen,true));assert_eq!(left,60);
+        for _ in 0..3{assert!(!attack_due(&mut left,&mut seen,true));}
+        assert_eq!(seen,4);assert!(!stop_navigation(100.,seen));
+        assert!(!attack_due(&mut left,&mut seen,true));assert!(stop_navigation(100.,seen));
+        assert!(!stop_navigation(100.001,seen));
+        for _ in 0..55{assert!(!attack_due(&mut left,&mut seen,true));}
+        assert_eq!(left,1);
+        assert!(attack_due(&mut left,&mut seen,true));assert_eq!(left,60);
+        // Expired behind wall does not attack; timer restarts next AI tick.
+        left=1;assert!(!attack_due(&mut left,&mut seen,false));assert_eq!((left,seen),(0,0));
+        assert!(!attack_due(&mut left,&mut seen,true));assert_eq!((left,seen),(60,1));
+        println!("WITCH_RANGED_GOAL_OK first_delay=60 visibility_stop=5 radius=10 lost_sight_reset=1 drinking_timer=60");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn witch_projectile_20hz_constants_and_splash_cutoff(){
+    use crate::{world::World,math::{Vec3,IVec3},endgame::{Projectile,ProjectileOrigin,WitchImpact,step_witch_splash},mobs::MobKind};
+    let mut world=World::new(9);let start=Vec3::new(5.5,150.,5.5);
+    world.set_block_quiet(IVec3::new(5,149,5),crate::block::STONE);
+    let speed=throw_velocity(Vec3::new(1.,0.,0.),||0.5);assert_eq!(speed,Vec3::new(15.,0.,0.));
+    let mut p=Projectile::splash(start,speed,splash_item(E::Poison)).with_origin(ProjectileOrigin::Mob{kind:MobKind::Witch,id:1});
+    for _ in 0..4{assert_eq!(step_witch_splash(&mut p,&world,None,&[],0.01),WitchImpact::Flying);assert_eq!(p.pos,start);}
+    assert_eq!(step_witch_splash(&mut p,&world,None,&[],0.01),WitchImpact::Flying);
+    assert_eq!(p.pos,start+Vec3::new(0.75,0.,0.));assert!((p.vel.x-14.85).abs()<1e-5);assert_eq!(p.vel.y,-1.);
+    assert_eq!(step_witch_splash(&mut p,&world,None,&[],0.05),WitchImpact::Flying);
+    assert!((p.pos.x-(start.x+0.75+14.85*0.05)).abs()<1e-5);assert!((p.pos.y-(start.y-0.05)).abs()<1e-5);
+    assert!((p.vel.y+1.99).abs()<1e-5);
+    let spec=PotionSpec{kind:PotionKind::Effect(E::Poison),variant:PotionVariant::Base,splash:false};
+    assert_eq!(impact_factor(start,start+Vec3::new(2.,0.,0.),1.8,true,spec),Some(1.));
+    assert_eq!(impact_factor(start,start+Vec3::new(2.,0.,0.),1.8,false,spec),Some(0.5));
+    assert_eq!(impact_factor(start,start+Vec3::new(3.95,0.,0.),1.8,false,spec),None);
+    println!("WITCH_PROJECTILE_OK step=20hz speed=15 air_drag=0.99 gravity=1 direct=1 cutoff_ticks=20");
 }

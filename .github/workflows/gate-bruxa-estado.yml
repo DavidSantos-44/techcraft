@@ -1,0 +1,46 @@
+name: "TechCraft: bruxa QA estados, navegação e arte local"
+on:
+  push:
+    branches: ['dot/qa-bruxa-navegacao-som']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  witch-state:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Estados e regressões
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib --test sons_externos -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0) { throw "Falha testes" }
+          foreach ($marker in @('WITCH_V95_OK inner_equal=1 restored=1 duplicate_refused=1 corrupt_refused=1','WITCH_RANGED_GOAL_OK first_delay=60 visibility_stop=5 radius=10 lost_sight_reset=1 drinking_timer=60','WITCH_ROUTE_APP_OK wall=1 detour=1 teleport=0 attack=1','WITCH_DRINK_AUDIO_APP_OK drink=1 throw_during=0 cooldown=60 heal=4 voice_fallback=0','WITCH_PROJECTILE_OK step=20hz speed=15 air_drag=0.99 gravity=1 direct=1 cutoff_ticks=20','WITCH_TEXTURE_OK source=64x128 texels=8192 halves=2 loss=0','WITCH_MODEL_OK boxes=14 hat=4 body=10 changed_nose_mole=2 local_layers=2','WITCH_LOCAL_AUDIO_OK local_events=5 synthesized=0 distinct_paths=5')) {
+            if ($out -cnotcontains $marker) { throw "Faltou $marker" }
+          }
+          if (-not ($out -cmatch '^WITCH_APP_OK throw=1 poison=1 drink=32 heal=4 save=95 redstone=[4-8] xp=5 reopens=1$')) { throw "Faltou App V95 loot" }
+      - name: Preparar mundo descartável e reabrir
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP ('witch-qa-' + $env:GITHUB_RUN_ID)
+          $out = @(cargo +stable run --locked --example dot_qa_bruxa -- $folder)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'WITCH_PREPARE_OK witches=1 save=95 reopens=1') { throw "Falha arena" }

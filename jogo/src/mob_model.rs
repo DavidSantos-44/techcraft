@@ -831,6 +831,7 @@ fn humanoid(
 
 /// Malha do indivíduo: a pele permanece ao retirar a camada de lã.
 pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<MobPart> {
+    if mob.kind==MobKind::Witch{return witch_parts(params,mob.id,mob.witch.drink.active.is_some());}
     if mob.kind==MobKind::Wolf{
         let sheet=if mob.wolf_tamed(){EntitySheet::WolfTame}else if mob.wolf_angered(){EntitySheet::WolfAngry}else{EntitySheet::WolfWild};
         return wolf_parts(sheet,mob.wolf_sitting(),params.swing);
@@ -852,35 +853,75 @@ pub fn wool_part_tint(mob: &crate::mobs::Mob, part: &MobPart) -> [f32;3] {
     { mob.wool_color().rgb() } else { [1.;3] }
 }
 
+
+/// Java model coordinates are pixel units with Y pointing down; named child
+/// transforms are applied in local hierarchy. Only Witch uses this helper.
+/// Euler angles are converted once per visible Witch part to the existing
+/// MobPart renderer rotation order (Z, X, Y), without changing other mobs.
+#[derive(Clone,Copy)]
+struct WitchModelPose{offset:Vec3,angles:Vec3}
+impl WitchModelPose{
+    fn new(offset:Vec3,angles:Vec3)->Self{Self{offset,angles}}
+    fn rotate(self,v:Vec3)->Vec3{
+        let v=rotate(v,self.angles.x,0.,0.);
+        let v=rotate(v,0.,self.angles.y,0.);
+        rotate(v,0.,0.,self.angles.z)
+    }
+    fn point(self,v:Vec3)->Vec3{self.rotate(v)+self.offset}
+}
+fn witch_box(sheet:EntitySheet,uv:[f32;2],min:Vec3,size:Vec3,inflate:f32,mirror:bool,chain:&[WitchModelPose])->MobPart{
+    let center=chain.iter().fold(min+size*0.5,|v,p|p.point(v));
+    let center=Vec3::new(center.x,24.-center.y,center.z)*PX;
+    let half=(size*0.5+Vec3::new(inflate,inflate,inflate))*PX;
+    let axis=|axis:Vec3|{let j=Vec3::new(axis.x,-axis.y,axis.z);let j=chain.iter().fold(j,|v,p|p.rotate(v));Vec3::new(j.x,-j.y,j.z)};
+    let x=axis(Vec3::new(1.,0.,0.));let y=axis(Vec3::new(0.,1.,0.));let z=axis(Vec3::new(0.,0.,1.));
+    let pitch=(-z.y).clamp(-1.,1.).asin();
+    let (yaw,roll)=if pitch.cos().abs()>1e-5 {(z.x.atan2(z.z),x.y.atan2(y.y))}
+        else{((-x.z).atan2(x.x),0.)};
+    MobPart::new(center-half,center+half,tex::TILE_VILLAGER_ROBE,tex::TILE_VILLAGER_ROBE)
+        .sheet(sheet,uv,[size.x,size.y,size.z],mirror,[255;3],Feature::None)
+        .rotated(center,pitch,yaw,roll)
+}
+fn witch_parts(params:&MobModelParams,id:u64,drinking:bool)->Vec<MobPart>{
+    let v=Vec3::new;let zero=Vec3::ZERO;let body=EntitySheet::WitchBody;let hat=EntitySheet::WitchHat;
+    let mut parts=Vec::with_capacity(14);
+    let head=WitchModelPose::new(zero,v(params.pose.head_pitch,params.pose.head_yaw,0.));
+    parts.push(witch_box(body,[0.,0.],v(-4.,-10.,-4.),v(8.,10.,8.),0.,false,&[head]));
+    // Java setupAnim computes frequency from entity id mod 10. The
+    // TechCraft stable entity id replaces Java's runtime sequence only.
+    let phase=params.age*20.*0.01*(id%10)as f32;
+    let nose=if drinking{WitchModelPose::new(v(0.,1.,-1.5),v(-0.9,0.,0.))}
+        else{WitchModelPose::new(v(0.,-2.,0.),v(phase.sin()*4.5f32.to_radians(),0.,phase.cos()*2.5f32.to_radians()))};
+    parts.push(witch_box(body,[24.,0.],v(-1.,-1.,-6.),v(2.,4.,2.),0.,false,&[nose,head]));
+    let mole=WitchModelPose::new(v(0.,-2.,0.),zero);
+    parts.push(witch_box(body,[0.,0.],v(0.,3.,-6.75),v(1.,1.,1.),-0.25,false,&[mole,nose,head]));
+    let h1=WitchModelPose::new(v(-5.,-10.03125,-5.),zero);
+    let h2=WitchModelPose::new(v(1.75,-4.,2.),v(-0.05235988,0.,0.02617994));
+    let h3=WitchModelPose::new(v(1.75,-4.,2.),v(-0.10471976,0.,0.05235988));
+    let h4=WitchModelPose::new(v(1.75,-2.,2.),v(-0.20943952,0.,0.10471976));
+    parts.push(witch_box(hat,[0.,0.],zero,v(10.,2.,10.),0.,false,&[h1,head]));
+    parts.push(witch_box(hat,[0.,12.],zero,v(7.,4.,7.),0.,false,&[h2,h1,head]));
+    parts.push(witch_box(hat,[0.,23.],zero,v(4.,4.,4.),0.,false,&[h3,h2,h1,head]));
+    parts.push(witch_box(hat,[0.,31.],zero,v(1.,2.,1.),0.25,false,&[h4,h3,h2,h1,head]));
+    parts.push(witch_box(body,[16.,20.],v(-4.,0.,-3.),v(8.,12.,6.),0.,false,&[]));
+    parts.push(witch_box(body,[0.,38.],v(-4.,0.,-3.),v(8.,20.,6.),0.5,false,&[]));
+    let arms=WitchModelPose::new(v(0.,3.,-1.),v(-0.75,0.,0.));
+    parts.push(witch_box(body,[44.,22.],v(-8.,-2.,-2.),v(4.,8.,4.),0.,false,&[arms]));
+    parts.push(witch_box(body,[44.,22.],v(4.,-2.,-2.),v(4.,8.,4.),0.,true,&[arms]));
+    parts.push(witch_box(body,[40.,38.],v(-4.,2.,-2.),v(8.,4.,4.),0.,false,&[arms]));
+    for (x,angle,mirror) in [(-2.,params.pose.leg_l,false),(2.,params.pose.leg_r,true)]{
+        let leg=WitchModelPose::new(v(x,12.,0.),v(-angle,0.,0.));
+        parts.push(witch_box(body,[0.,22.],v(-2.,0.,-2.),v(4.,12.,4.),0.,mirror,&[leg]));
+    }
+    parts
+}
+
 /// O modelo completo de um mob, em coordenadas locais.
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
     match kind {
         Wolf=>wolf_parts(EntitySheet::WolfWild,false,params.swing),
-        Witch=>{
-            let body=EntitySheet::WitchBody;let hat=EntitySheet::WitchHat;
-            let robe=[91,51,117];let skin=[143,111,94];
-            let part=|cx,cy,cz,w,h,d,sheet,uv,shade,feature|MobPart::bx(cx,cy,cz,w,h,d,tex::TILE_VILLAGER_ROBE,tex::TILE_VILLAGER_ROBE)
-                .sheet(sheet,uv,[w,h,d],false,shade,feature);
-            let mut parts=vec![
-                part(-2.,0.,0.,4.,12.,4.,body,[0.,22.],robe,Feature::None).limb(params.pose.leg_l),
-                part(2.,0.,0.,4.,12.,4.,body,[0.,22.],robe,Feature::None).limb(params.pose.leg_r),
-                part(0.,12.,0.,8.,12.,6.,body,[16.,20.],robe,Feature::None),
-                part(0.,4.,0.,8.,18.,6.,body,[0.,38.],robe,Feature::None),
-                part(0.,16.,-3.6,8.,4.,4.,body,[40.,24.],robe,Feature::None),
-            ];
-            // Two local atlas halves retain one source texel per texel.
-            let head=vec![
-                part(0.,24.,0.,8.,10.,8.,body,[0.,0.],skin,Feature::Face),
-                part(0.,25.,-5.,2.,4.,2.,body,[24.,0.],skin,Feature::None),
-                part(0.,34.03125,0.,10.,2.,10.,hat,[0.,0.],robe,Feature::None),
-                part(0.25,36.,0.5,7.,4.,7.,hat,[0.,12.],robe,Feature::None),
-                part(0.5,40.,1.,4.,4.,4.,hat,[0.,23.],robe,Feature::None),
-                part(0.75,44.,1.5,1.,2.,1.,hat,[0.,31.],robe,Feature::None),
-            ];
-            parts.extend(head_parts(head,[0.,24.,0.],params,0.));
-            parts
-        }
+        Witch=>witch_parts(params,1,false),
 
         Squid|GlowSquid=>{
             let sheet=if kind==Squid{EntitySheet::Squid}else{EntitySheet::GlowSquid};
@@ -2317,4 +2358,23 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
     }
 
     canvas
+}
+
+#[cfg(test)]
+#[test]
+fn witch_model_local_halves_hierarchy_and_drinking_pose(){
+    let mut params=MobModelParams::idle();params.age=2.;
+    let normal=witch_parts(&params,7117,false);let drink=witch_parts(&params,7117,true);
+    assert_eq!(normal.len(),14);assert_eq!(drink.len(),14);
+    let layers=normal.iter().filter_map(|p|match p.tex{PartTex::Sheet{sheet,..}=>Some(sheet),_=>None}).collect::<Vec<_>>();
+    assert_eq!(layers.iter().filter(|&&s|s==EntitySheet::WitchHat).count(),4);
+    assert_eq!(layers.iter().filter(|&&s|s==EntitySheet::WitchBody).count(),10);
+    for (i,(a,b)) in normal.iter().zip(&drink).enumerate(){
+        assert_eq!(a.width(),b.width());
+        let fa=part_faces(a);let fb=part_faces(b);
+        assert!(fa.iter().chain(&fb).all(|f|f.uvs.iter().all(|uv|uv.iter().all(|x|x.is_finite()&&(0.0..=1.0).contains(x)))));
+        if i==1||i==2{assert_ne!(fa[2].corners,fb[2].corners);}
+        else{assert_eq!(fa[2].corners,fb[2].corners);}
+    }
+    println!("WITCH_MODEL_OK boxes=14 hat=4 body=10 changed_nose_mole=2 local_layers=2");
 }

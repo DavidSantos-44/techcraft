@@ -3020,6 +3020,11 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     ]
 }
 
+fn split_witch_sheet(img:&Image)->Option<(Image,Image)>{
+    if img.width==0||img.width.checked_mul(2)!=Some(img.height){return None;}
+    Some((img.crop_frac([0.,0.,1.,0.5]).scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE),
+        img.crop_frac([0.,0.5,1.,0.5]).scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE)))
+}
 fn load_sheets(
     source: &Source,
     warnings: &mut Vec<String>,
@@ -3028,9 +3033,7 @@ fn load_sheets(
     // Witch is a 64x128 sheet, NOT an animated 64x64 strip.
     // Read once; split at exact source pixel boundary; preserve both halves.
     if let Ok(img)=source.read_image(&texture_rel("entity/witch")){
-        if img.width>0&&img.height==img.width*2 {
-            let top=img.crop_frac([0.,0.,1.,0.5]).scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE);
-            let bottom=img.crop_frac([0.,0.5,1.,0.5]).scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE);
+        if let Some((top,bottom))=split_witch_sheet(&img){
             sheets.insert(crate::mob_model::EntitySheet::WitchBody,top);
             sheets.insert(crate::mob_model::EntitySheet::WitchHat,bottom);
         }
@@ -3764,4 +3767,22 @@ fn barrel_open_local_texture_and_missing_asset_falls_back_closed(){
     assert_eq!(&atlas2[b..b+bytes],image.rgba.as_slice());assert_eq!(atlas[..b],atlas2[..b]);
     std::fs::remove_dir_all(root).unwrap();
     println!("BARREL_OPEN_TEXTURE_OK local=1 missing_closed_copy=1 prior_layers_exact=1");
+}
+
+
+#[cfg(test)]
+#[test]
+fn witch_sheet_64x128_retains_each_texel_in_two_local_atlas_layers(){
+    let mut rgba=Vec::with_capacity(64*128*4);
+    for y in 0..128u8{for x in 0..64u8{rgba.extend_from_slice(&[x,y,x^y,255]);}}
+    let img=Image{width:64,height:128,rgba};
+    let (body,hat)=split_witch_sheet(&img).unwrap();
+    assert_eq!((body.width,body.height),(64,64));
+    assert_eq!((hat.width,hat.height),(64,64));
+    for y in 0..64{for x in 0..64{
+        assert_eq!(body.pixel(x,y),img.pixel(x,y));
+        assert_eq!(hat.pixel(x,y),img.pixel(x,y+64));
+    }}
+    assert!(split_witch_sheet(&img.first_frame()).is_none());
+    println!("WITCH_TEXTURE_OK source=64x128 texels=8192 halves=2 loss=0");
 }

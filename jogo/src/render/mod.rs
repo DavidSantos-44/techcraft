@@ -3164,6 +3164,20 @@ impl App {
 
     /// Voz da espécie do mob (sons externos por espécie; antes
     /// era porco p/ todo passivo e zumbi p/ todo hostil).
+    fn play_witch_actions(&mut self,events:&[(Vec3,crate::witch::ActionSound)]){
+        let (listener,right)=(self.player.eye(),self.right_vec());
+        for &(pos,action) in events{
+            let sound=match action{crate::witch::ActionSound::Drink=>Sound::WitchDrink,crate::witch::ActionSound::Throw=>Sound::WitchThrow};
+            self.audio.play_at(sound,listener,right,pos);
+        }
+    }
+    fn play_mob_hit_voice(&mut self,kind:MobKind,pos:Vec3,died:bool){
+        let (listener,right)=(self.player.eye(),self.right_vec());
+        if kind==MobKind::Witch{
+            if !died{self.audio.play_at(Sound::WitchHurt,listener,right,pos);}
+            // All lethal paths use mob_loot_with_context, exactly one death sound.
+        }else{self.audio.play_at(Self::mob_voice(kind),listener,right,pos);}
+    }
     fn mob_voice(kind: MobKind) -> Sound {
         Sound::MobAmbient(match kind {
             MobKind::Pig => MobVoice::Pig,
@@ -3352,6 +3366,10 @@ impl App {
     }
     fn mob_loot_with_context(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool,advancement_player:bool,
         _cause:Option<crate::vanilla_loot::LootDamageCause>,data:Option<&crate::vanilla_data::VanillaData>){
+        if kind==MobKind::Witch {
+            let (listener,right)=(self.player.eye(),self.right_vec());
+            self.audio.play_at(Sound::WitchDeath,listener,right,pos);
+        }
         if advancement_player&&killed_by_player&&mob.as_ref().is_some_and(|m|m.health<=0.&&m.kind==kind){
             self.observe_qa_player_kill(crate::advancement::mob_entity_key(kind));
         }
@@ -3396,8 +3414,7 @@ impl App {
         let Some(mob)=self.mobs.get_mut(index)else{return;};
         let died=mob.hurt(damage,projectile.vel);
         let (kind,pos)=(mob.kind,mob.pos);
-        let (listener,right)=(self.player.eye(),self.right_vec());
-        self.audio.play_at(Self::mob_voice(kind),listener,right,pos);
+        self.play_mob_hit_voice(kind,pos,died);
         self.particles.burst_hit(projectile.pos,crate::texture::TILE_WOOL);
         if died{
             let mob=self.mobs.remove(index);
@@ -3828,8 +3845,7 @@ impl App {
         let mob = &mut self.mobs[index];
         let died = mob.hurt(damage, dir);
         let (kind, pos) = (mob.kind, mob.pos);
-        let (listener, right) = (self.player.eye(), self.right_vec());
-        self.audio.play_at(Self::mob_voice(kind), listener, right, pos);
+        self.play_mob_hit_voice(kind,pos,died);
         if self.survival.mode == GameMode::Survival {
             crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
             self.survival.add_exhaustion(0.1);
@@ -4850,9 +4866,9 @@ impl App {
         self.splash_impact_attributed(center,item,false);
     }
     fn splash_impact_attributed(&mut self, center: Vec3, item: crate::item::ItemId,advancement_player:bool) {
-        self.splash_impact_context(center,item,advancement_player,None,false);
+        self.splash_impact_context(center,item,advancement_player,None,false,None);
     }
-    fn splash_impact_context(&mut self,center:Vec3,item:crate::item::ItemId,advancement_player:bool,witch_owner:Option<u64>,direct_player:bool){
+    fn splash_impact_context(&mut self,center:Vec3,item:crate::item::ItemId,advancement_player:bool,witch_owner:Option<u64>,direct_player:bool,direct_mob:Option<u64>){
         let Some(mut spec) = potion_spec(item) else { return };
         // Java 1.21.1 uses the base duration, scaled by impact distance,
         // not the old global 75% splash multiplier. Restrict to Witch.
@@ -4861,8 +4877,12 @@ impl App {
         if self.survival.mode == GameMode::Survival && !self.survival.is_dead() {
             let player_center = self.player.pos + Vec3::new(0.0, 0.9, 0.0);
             let dist = (player_center - center).length();
-            if dist <= SPLASH_RADIUS {
-                apply_potion_to_player(&mut self.survival, spec, if direct_player {1.}else{splash_factor(dist)});
+            if witch_owner.is_some(){
+                if let Some(f)=crate::witch::impact_factor(center,self.player.pos,1.8,direct_player,spec){
+                    apply_potion_to_player(&mut self.survival,spec,f);
+                }
+            }else if dist <= SPLASH_RADIUS {
+                apply_potion_to_player(&mut self.survival, spec, splash_factor(dist));
             }
         }
         let boss_death = self.wither.as_mut().and_then(|boss| {
@@ -4875,7 +4895,9 @@ impl App {
         }
         // Índices de trás para frente: remover morto não desloca os
         // que ainda faltam aplicar.
-        let mut targets = splash_targets(center, &self.mobs);
+        let mut targets=if witch_owner.is_some(){
+            self.mobs.iter().enumerate().filter_map(|(i,m)|crate::witch::impact_factor(center,m.pos,m.def().height,direct_mob==Some(m.id),spec).map(|f|(i,f))).collect()
+        }else{splash_targets(center,&self.mobs)};
         targets.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
         for (index, factor) in targets {
             if index >= self.mobs.len() {
@@ -9863,8 +9885,7 @@ impl App {
                             let mob = &mut self.mobs[index];
                             let died = mob.hurt(damage, projectile.vel);
                             let (kind, pos) = (mob.kind, mob.pos);
-                            let (listener, right) = (self.player.eye(), self.right_vec());
-                            self.audio.play_at(Self::mob_voice(kind), listener, right, pos);
+                            self.play_mob_hit_voice(kind,pos,died);
                             self.particles.burst_hit(projectile.pos, crate::texture::TILE_WOOL);
                             if died {
                                 let mob = self.mobs.remove(index);
@@ -9939,6 +9960,22 @@ impl App {
                     }
                     continue;
                 }
+                if let crate::endgame::ProjectileOrigin::Mob{kind:MobKind::Witch,id}=projectile.origin{
+                    if projectile.kind==ProjectileKind::SplashPotion{
+                        use crate::endgame::{WitchImpact,step_witch_splash};
+                        let player=targetable.then(||self.player.aabb());
+                        let impact=step_witch_splash(&mut projectile,&self.world,player,&self.mobs,dt);
+                        match impact{
+                            WitchImpact::Flying=>self.endgame.projectiles.push(projectile),
+                            WitchImpact::Expired=>{},
+                            _=>if let Some(item)=projectile.item{
+                                self.splash_impact_context(projectile.pos,item,false,Some(id),impact==WitchImpact::Player,
+                                    match impact{WitchImpact::Mob(id)=>Some(id),_=>None});
+                            },
+                        }
+                        continue;
+                    }
+                }
                 // Arremessável também quebra ao bater num mob.
                 if projectile.kind == ProjectileKind::SplashPotion && projectile.age > 0.15 {
                     let hit_mob = self.mobs.iter().any(|mob| {
@@ -9949,7 +9986,7 @@ impl App {
                     if hit_mob {
                         if let Some(item) = projectile.item {
                             let witch_owner=match projectile.origin{crate::endgame::ProjectileOrigin::Mob{kind:MobKind::Witch,id}=>Some(id),_=>None};
-                            self.splash_impact_context(projectile.pos,item,projectile.origin==crate::endgame::ProjectileOrigin::Player,witch_owner,false);
+                            self.splash_impact_context(projectile.pos,item,projectile.origin==crate::endgame::ProjectileOrigin::Player,witch_owner,false,None);
                         }
                         continue;
                     }
@@ -10091,7 +10128,7 @@ impl App {
                         if let Some(item) = projectile.item {
                             let witch_owner=match projectile.origin{crate::endgame::ProjectileOrigin::Mob{kind:MobKind::Witch,id}=>Some(id),_=>None};
                             self.splash_impact_context(projectile.pos,item,projectile.origin==crate::endgame::ProjectileOrigin::Player,witch_owner,
-                                witch_owner.is_some()&&event==ProjectileEvent::HitPlayer);
+                                witch_owner.is_some()&&event==ProjectileEvent::HitPlayer,None);
                         }
                     }
                     (ProjectileKind::Eye, _) => {
@@ -10620,6 +10657,7 @@ impl App {
                 });
             },
         );
+        self.play_witch_actions(&outcome.witch_sounds);
         for &center in &outcome.creeper_ignited {
             let (listener, right) = (self.player.eye(), self.right_vec());
             self.audio.play_at(Sound::CreeperFuse, listener, right, center);

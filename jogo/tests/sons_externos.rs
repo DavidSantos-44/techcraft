@@ -282,7 +282,7 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra e folhas (4); mais o clique legado
     // random/click = 11 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 81);
+    assert_eq!(pack.events_total(), 86);
     assert_eq!(pack.events_covered(), 11);
     assert!(!pack.has_rain());
 
@@ -828,7 +828,7 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: cobertura tem que ser 81/81 (antes: clique UI
+    // 1.21.1: cobertura tem que ser 86/86, incluindo cinco sons de bruxa (antes: clique UI
     // caía no procedural por procurar random/click, e mob era
     // só porco/zumbi genéricos.
     let dir = TempDir::new("completo");
@@ -881,6 +881,11 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         "sons/sounds/mob/cow/say1.ogg",
         "sons/sounds/mob/chicken/say1.ogg",
         "sons/sounds/mob/wolf/bark1.ogg",
+        "sons/sounds/entity/witch/ambient1.ogg",
+        "sons/sounds/entity/witch/drink1.ogg",
+        "sons/sounds/entity/witch/throw1.ogg",
+        "sons/sounds/entity/witch/hurt1.ogg",
+        "sons/sounds/entity/witch/death1.ogg",
         "sons/sounds/item/bucket/fill1.ogg",
         "sons/sounds/item/bucket/empty1.ogg",
         "sons/sounds/item/bucket/fill_lava1.ogg",
@@ -897,10 +902,10 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
     }
     let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
     assert_eq!(pack.events_covered(), pack.events_total());
-    assert_eq!(pack.events_total(), 81);
+    assert_eq!(pack.events_total(), 86);
     assert!(pack.has_rain());
     let report = pack.procedural_report().join("\n");
-    assert!(report.contains("todos os 81 eventos"), "{report}");
+    assert!(report.contains("todos os 86 eventos"), "{report}");
 }
 
 #[test]
@@ -1183,4 +1188,26 @@ fn barril_open_close_usam_eventos_locais_distintos_e_ausencia_silenciosa(){
     assert!(jogo_voxel::audio::synth(Sound::BarrelOpen,RATE,1).is_empty());
     assert!(jogo_voxel::audio::synth(Sound::BarrelClose,RATE,1).is_empty());
     println!("BARREL_LOCAL_AUDIO_OK open=1 close=1 chest_unchanged=1 volume=2 direct_stem=1 missing_close=1 silence=2");
+}
+
+#[test]
+fn bruxa_eventos_locais_separados_e_fallback_silencioso(){
+    use jogo_voxel::audio::MobVoice;
+    let dir=TempDir::new("witch-audio");
+    // Fixture generated from our test tone, never Minecraft audio.
+    let pairs=[
+        (Sound::MobAmbient(MobVoice::Witch),"ambient1"),
+        (Sound::WitchDrink,"drink1"),(Sound::WitchThrow,"throw1"),
+        (Sound::WitchHurt,"hurt1"),(Sound::WitchDeath,"death1"),
+    ];
+    for (sound,file) in pairs{
+        dir.write(&format!("pack/assets/minecraft/sounds/entity/witch/{file}.ogg"),FIXTURE_OGG);
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,file) in pairs{
+        assert_eq!(p.chosen_file(sound,0).as_deref(),Some(format!("sounds/entity/witch/{file}.ogg").as_str()));
+        let (samples,_)=p.samples_for(sound,0).unwrap();assert!(!samples.is_empty());
+    }
+    println!("WITCH_LOCAL_AUDIO_OK local_events=5 synthesized=0 distinct_paths=5");
 }

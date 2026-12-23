@@ -511,6 +511,7 @@ pub struct Mob {
     wool_color: crate::dye_palette::DyeColor,
     rng: u64,
     pub(crate) witch: crate::witch::Runtime,
+    witch_seen:u8,witch_route:Option<crate::village_nav::RoutePrefix>,witch_retry:f32,
 }
 
 impl Mob {
@@ -551,6 +552,7 @@ impl Mob {
             wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
             witch: crate::witch::Runtime::default(),
+            witch_seen:0,witch_route:None,witch_retry:0.,
         }
     }
 
@@ -725,24 +727,30 @@ impl Mob {
             let ctx=DrinkContext{eyes_in_water:crate::block::is_water(world.get_block(eyes.block_pos())),
                 burning_or_recent_fire:self.burn_timer>0.,health:self.health,
                 target_distance_squared:target.map(|t|(t.pos-self.pos).dot(t.pos-self.pos))};
-            if let Some(drink)=choose_drink(ctx,&effects,||self.rand_f32()){self.witch.drink.begin(drink);}
+            if let Some(drink)=choose_drink(ctx,&effects,||self.rand_f32()){
+                self.witch.drink.begin(drink);out.witch_sounds.push((self.pos,ActionSound::Drink));
+            }
         }
         if let Some(target)=target{
             let from=self.pos+Vec3::new(0.,1.52,0.);
             let aim=target.pos+Vec3::new(0.,0.52,0.);
-            let sight=aim-from;
-            if self.witch.attack_left>0{self.witch.attack_left-=1;}
-            if self.witch.attack_left==0&&sight.length()<=THROW_RADIUS&&sight.length()>0.01{
-                if self.witch.drink.active.is_none()&&crate::raycast::raycast_solid(world,from,sight,sight.length()).is_none(){
-                    self.witch.attack_left=THROW_PERIOD_TICKS;
+            let eye=self.pos+Vec3::new(0.,1.62,0.);
+            let sight=target.pos+Vec3::new(0.,1.62,0.)-eye;
+            let visible=sight.length()>0.01&&crate::raycast::raycast_collision(world,eye,sight,sight.length()).is_none();
+            if attack_due(&mut self.witch.attack_left,&mut self.witch_seen,visible){
+                if self.witch.drink.active.is_none(){
+                    out.witch_sounds.push((self.pos,ActionSound::Throw));
                     let predicted=target.pos+target.velocity*0.05-self.pos;
                     let horizontal=Vec3::new(predicted.x,0.,predicted.z).length();
                     let selected=choose_throw(horizontal,target.health,&target.effects,||self.rand_f32());
-                    let dir=Vec3::new(predicted.x,aim.y-self.pos.y+horizontal*0.2,predicted.z).normalized();
-                    out.projectiles.push(Projectile::splash(from,dir*15.,splash_item(selected))
+                    let dir=Vec3::new(predicted.x,aim.y-self.pos.y+horizontal*0.2,predicted.z);
+                    let velocity=throw_velocity(dir,||((self.next_rand()>>11)as f64)*(1.0/(1u64<<53)as f64));
+                    out.projectiles.push(Projectile::splash(from,velocity,splash_item(selected))
                         .with_origin(crate::endgame::ProjectileOrigin::Mob{kind:MobKind::Witch,id:self.id}));
                 }
             }
+        }else{
+            self.witch_seen=0;self.witch.attack_left=0;self.witch_route=None;self.witch_retry=0.;
         }
     }
 
@@ -1042,6 +1050,7 @@ pub struct MobOutcome {
     /// O mob já foi removido, sem evento de morte nem drop.
     pub creeper_explosions: Vec<Vec3>,
     pub squid_ink:Vec<(Vec3,bool)>,
+    pub witch_sounds:Vec<(Vec3,crate::witch::ActionSound)>,
 }
 
 impl MobOutcome {
@@ -1404,6 +1413,7 @@ pub fn update_mobs_weather_with_witch_target(
     // Camas/estações são reivindicações duráveis derivadas da memória
     // dos aldeões; novos donos reservam no mesmo passo, não no próximo.
     let mut claims=crate::village_claims::reconcile(world,mobs,player_pos,is_day,dt);
+    let mut witch_nav=crate::village_nav::NavBudget::default();
     // POIs já reservados neste passo (v13): (tipo, posição, dono).
     // A decisão da rotina confere a capacidade antes de reservar —
     // dois aldeões não disputam a mesma vaga de plantação/mercado.
@@ -1869,7 +1879,21 @@ pub fn update_mobs_weather_with_witch_target(
                 if mob.kind == MobKind::Creeper {
                     wish = if mob.creeper_fuse_secs > 0.0 { Vec3::ZERO } else { toward_player };
                 } else if mob.kind == MobKind::Witch {
-                    wish=if mob.witch.drink.active.is_some()||dist_player<=crate::witch::THROW_RADIUS {Vec3::ZERO}else{toward_player};
+                    // Same stop criterion from Java: five consecutive visible ticks
+                    // AND squared distance <= attack-radius squared. Navigation
+                    // uses the shared bounded collision solver, with doors closed.
+                    if mob.witch.drink.active.is_some()||crate::witch::stop_navigation(to_player.dot(to_player),mob.witch_seen){
+                        mob.witch_route=None;wish=Vec3::ZERO;
+                    }else if mob.witch_seen>0{
+                        // Unobstructed direction; existing physics and step solver.
+                        mob.witch_route=None;wish=toward_player;
+                    }else{
+                        use crate::village_nav::{Follow,Purpose,follow};
+                        wish=match follow(world,mob.pos,player_pos.block_pos(),Purpose::Pursuit,
+                            &mut mob.witch_route,&mut mob.witch_retry,dt,&mut witch_nav){
+                            Follow::Move(dir)=>dir,_=>Vec3::ZERO,
+                        };
+                    }
                 } else if mob.kind == MobKind::Skeleton {
                     let horizontal = Vec3::new(to_player.x, 0.0, to_player.z).length();
                     wish = if horizontal < 5.0 {
@@ -1993,7 +2017,7 @@ pub fn update_mobs_weather_with_witch_target(
         if let Some((target_id, dir)) = strike {
             outcome.mob_hits.push((target_id, (def.damage + mob.effects.attack_bonus()).max(0.0), dir));
         }
-        if mob.kind == MobKind::Skeleton && mob.state == MobState::Chase {
+        if matches!(mob.kind,MobKind::Skeleton|MobKind::Witch) && mob.state == MobState::Chase {
             mob.yaw = (-to_player.x).atan2(-to_player.z);
         } else if wish.length() > 0.0 {
             mob.yaw = (-wish.x).atan2(-wish.z);

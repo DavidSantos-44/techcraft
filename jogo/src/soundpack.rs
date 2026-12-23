@@ -335,6 +335,10 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
         Sound::Chest => &["block/chest/open", "random/chestopen"],
         Sound::BarrelOpen=>&["block/barrel/open"],
         Sound::BarrelClose=>&["block/barrel/close"],
+        Sound::WitchDrink=>&["entity/witch/drink"],
+        Sound::WitchThrow=>&["entity/witch/throw"],
+        Sound::WitchHurt=>&["entity/witch/hurt"],
+        Sound::WitchDeath=>&["entity/witch/death"],
         Sound::Thunder => &["ambient/weather/thunder"],
         Sound::Portal => &["portal/portal", "portal/travel"],
         Sound::Explosion => &["random/explode"],
@@ -367,7 +371,7 @@ fn mob_stems(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::Sheep => &["mob/sheep/say"],
         MobVoice::Rabbit => &["mob/rabbit/idle"],
         MobVoice::Wolf => &["mob/wolf/bark","mob/wolf/pant"],
-        MobVoice::Witch => &["mob/witch/idle"],
+        MobVoice::Witch => &["entity/witch/ambient"],
         MobVoice::Zombie => &["mob/zombie/say"],
         MobVoice::Spider => &["mob/spider/say"],
         MobVoice::Enderman => &["mob/endermen/idle"],
@@ -459,6 +463,10 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
         // https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/sound/SoundEvents.html
         Sound::BarrelOpen=>&["block.barrel.open"],
         Sound::BarrelClose=>&["block.barrel.close"],
+        Sound::WitchDrink=>&["entity.witch.drink"],
+        Sound::WitchThrow=>&["entity.witch.throw"],
+        Sound::WitchHurt=>&["entity.witch.hurt"],
+        Sound::WitchDeath=>&["entity.witch.death"],
         Sound::Thunder => &["entity.lightning_bolt.thunder", "ambient.weather.thunder"],
         Sound::Portal => &["block.portal.ambient", "block.portal.travel"],
         Sound::Explosion => &["entity.generic.explode"],
@@ -583,6 +591,10 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::Chest => "bau".into(),
         Sound::BarrelOpen=>"barril abrindo".into(),
         Sound::BarrelClose=>"barril fechando".into(),
+        Sound::WitchDrink=>"bruxa bebendo".into(),
+        Sound::WitchThrow=>"bruxa arremessando".into(),
+        Sound::WitchHurt=>"bruxa ferida".into(),
+        Sound::WitchDeath=>"bruxa morrendo".into(),
         Sound::MachineHum => "maquina".into(),
         Sound::Thunder => "trovao".into(),
         Sound::AmbientDay => "ambiente dia".into(),
@@ -648,6 +660,7 @@ fn mappable_sounds() -> Vec<Sound> {
         Sound::Chest,
         Sound::BarrelOpen,
         Sound::BarrelClose,
+        Sound::WitchDrink,Sound::WitchThrow,Sound::WitchHurt,Sound::WitchDeath,
         Sound::Thunder,
         Sound::Portal,
         Sound::Explosion,
@@ -1115,7 +1128,7 @@ impl SoundPack {
                 continue;
             }
             let label = sound_label(sound);
-            if matches!(sound,Sound::BarrelOpen|Sound::BarrelClose){silencio_sem_recurso.push(label);continue;}
+            if matches!(sound,Sound::BarrelOpen|Sound::BarrelClose|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::MobAmbient(MobVoice::Witch)){silencio_sem_recurso.push(label);continue;}
             if self.sounds_json.is_empty() {
                 sem_arquivo.push(label);
             } else if vanilla_events(sound)
