@@ -25,6 +25,8 @@ qa-f3-region-cache = []
 qa-hud-scratch = []
 qa-entity-face-array = []
 qa-visible-index-queue = []
+# Ensaio isolado de seis planos; side-only permanece intocado.
+qa-frustum-positive-mask = []
 # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
 qa-mesh-sections = []
 experimental-mesh-sections-app = ["qa-mesh-sections", "render"]

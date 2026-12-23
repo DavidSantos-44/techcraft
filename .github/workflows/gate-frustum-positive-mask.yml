@@ -1,0 +1,69 @@
+name: "TechCraft QA: seleção exata do vértice do frustum"
+on:
+  push:
+    branches: ['dot/qa-frustum-positive-mask']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  frustum:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Math real sem janela, equivalência e flag por processo
+        shell: pwsh
+        run: |
+          $exe=Join-Path $env:RUNNER_TEMP 'techcraft-frustum-qa.exe'
+          rustc +stable -O --test --edition=2021 --cfg 'feature="qa-frustum-positive-mask"' jogo/qa/frustum-mask-headless.rs -o $exe
+          if($LASTEXITCODE -ne 0){throw 'Math isolado não compilou'}
+          $out=@(& $exe qa_frustum_mask_exact --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'FRUSTUM_MASK_EXACT_OK special=120098 views=240 sections=307680 .*order=1 legacy=1 side_path=unchanged')){throw 'Máscara não é exata'}
+          foreach($mode in @('unset','0','1','other')){
+            if($mode -ceq 'unset'){Remove-Item Env:TECHCRAFT_PERF_FRUSTUM_MASK -ErrorAction SilentlyContinue}
+            else{$env:TECHCRAFT_PERF_FRUSTUM_MASK=$mode}
+            $expected=if($mode -ceq '1'){1}else{0}
+            $out=@(& $exe qa_frustum_mask_runtime_mode --nocapture)
+            $status=$LASTEXITCODE
+            $out|Write-Output
+            if($status -ne 0 -or -not ($out -cmatch "FRUSTUM_MASK_RUNTIME_OK enabled=$expected")){throw "Flag indevida: $mode"}
+          }
+          Remove-Item Env:TECHCRAFT_PERF_FRUSTUM_MASK -ErrorAction SilentlyContinue
+          $out=@(& $exe qa_frustum_mask_cpu_proxy --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or @($out|Where-Object{$_ -cmatch 'FRUSTUM_MASK_CPU scene=.* includes_construction=1 .*proxy=1'}).Count -ne 2){throw 'Proxy CPU ausente'}
+          $plain=Join-Path $env:RUNNER_TEMP 'techcraft-frustum-legacy.exe'
+          rustc +stable -O --test --edition=2021 jogo/qa/frustum-mask-headless.rs -o $plain
+          if($LASTEXITCODE -ne 0){throw 'Caminho sem feature não compilou'}
+          $env:TECHCRAFT_PERF_FRUSTUM_MASK='1'
+          $out=@(& $plain no_feature_uses_old_frustum --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          Remove-Item Env:TECHCRAFT_PERF_FRUSTUM_MASK -ErrorAction SilentlyContinue
+          if($status -ne 0 -or -not ($out -cmatch 'FRUSTUM_MASK_NO_FEATURE_OK bytes=96 legacy=1')){throw 'Flag escapou da feature'}
+      - name: Listas reais do encoder e ordem da sombra exatas
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-frustum-positive-mask --lib qa_full_frustum_draw_order_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'FRUSTUM_RENDER_ORDER_OK views=36 .*opaque=1 transparent=1 shadow=1 stable=1')){throw 'Ordem de desenho alterada'}
+          cargo +stable check --locked --features render,audio,qa-frustum-positive-mask --all-targets
+          if($LASTEXITCODE -ne 0){throw 'Modo QA não compilou'}
+          cargo +stable check --locked --features render,audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'Modo sem feature não compilou'}
