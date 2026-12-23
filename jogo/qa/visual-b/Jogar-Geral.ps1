@@ -118,7 +118,7 @@ function Try-Prepare-Ship([string]$Tool, [string]$Java, [string]$QaRoot) {
 try {
     if($ProvarProcesso){Assert-GeralProcessProof $PSScriptRoot; if($CheckOnly -or $PrepararSemAbrir){throw "Prova exige caminho real."}}
     Get-ChildItem Env:|Where-Object {$_.Name -like 'TECHCRAFT_QA_*'}|ForEach-Object {Remove-Item -LiteralPath ("Env:" + $_.Name)}
-    $malhaFlags=@('TECHCRAFT_MALHA_PARCIAL','TECHCRAFT_ENTITY_FACE_ARRAY','TECHCRAFT_PERF_HUD_EXATO','TECHCRAFT_PERF_VISIBLE_QUEUE','TECHCRAFT_PERF_FRUSTUM_MASK','TECHCRAFT_QA_MALHA_AB_ROOT','TECHCRAFT_QA_MALHA_AB_MODE')
+    $malhaFlags=@('TECHCRAFT_MALHA_PARCIAL','TECHCRAFT_ENTITY_FACE_ARRAY','TECHCRAFT_PERF_HUD_EXATO','TECHCRAFT_PERF_VISIBLE_QUEUE','TECHCRAFT_PERF_FRUSTUM_MASK','TECHCRAFT_PERF_SNAPSHOT_HALO','TECHCRAFT_QA_MALHA_AB_ROOT','TECHCRAFT_QA_MALHA_AB_MODE')
     foreach ($flag in $malhaFlags) { Remove-Item -LiteralPath ("Env:" + $flag) -ErrorAction SilentlyContinue }
     if (-not $MalhaAB) {
         if (@($malhaFlags | Where-Object {Test-Path -LiteralPath ("Env:" + $_)}).Count -ne 0) { throw 'Malha parcial herdada fora da bancada.' }

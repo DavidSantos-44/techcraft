@@ -145,6 +145,12 @@ impl Probe {
         let _=writeln!(out,"visible_queue={}",crate::occlusion::visible_index_enabled() as u8);
         #[cfg(feature="qa-frustum-positive-mask")]
         let _=writeln!(out,"frustum_mask={}",crate::math::qa_frustum_mask_enabled() as u8);
+        #[cfg(feature="qa-snapshot-halo")]
+        {
+            let _=writeln!(out,"snapshot_halo={}",crate::meshing::snapshot_direct_halo_enabled() as u8);
+            let _=writeln!(out,"{}",crate::meshing::snapshot_halo_report());
+            let _=writeln!(out,"M A/B composto: halo, malha, entidades, HUD, fila e frustum; não separa efeito no FPS.");
+        }
         if let Some([h50,h95,f50,f95])=self.steady_hud.summarize(){
             let _=writeln!(out,"HUD_F3_STEADY_OK samples=120 warmup=60 cpu_hud_p50_ms={h50:.3} cpu_hud_p95_ms={h95:.3} interval_p50_ms={f50:.3} interval_p95_ms={f95:.3}");
         }

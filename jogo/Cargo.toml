@@ -29,6 +29,7 @@ qa-visible-index-queue = []
 qa-wolf-entity-atlas = ["render"]
 # Ensaio isolado de seis planos; side-only permanece intocado.
 qa-frustum-positive-mask = []
+qa-snapshot-halo = []
 qa-light-boundary-closure = []
 # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
 qa-mesh-sections = []
@@ -124,3 +125,7 @@ required-features = ["experimental-jukebox"]
 [[example]]
 name = "dot_qa_farol_efeitos"
 required-features = ["experimental-beacon-parity"]
+
+[[example]]
+name = "dot_qa_snapshot_halo_prepare"
+required-features = ["qa-snapshot-halo"]

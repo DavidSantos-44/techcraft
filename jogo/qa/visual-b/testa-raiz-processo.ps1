@@ -21,6 +21,7 @@ Set-Content -LiteralPath $helper -Value 'fixture helper não executado' -Encodin
 $helperSha=(Get-FileHash -LiteralPath $helper).Hash
 $manifestPath=Join-Path $package 'previa-manifesto.json'
 $manifest=@{tipo='previa-geral-23';fonte=$source;sha256=$exeSha;navio_preparador_sha256=$helperSha}
+if($env:TC_EXPECT_SNAPSHOT_HALO -ceq '1'){$manifest.snapshot_halo_qa=$true}
 $manifest|ConvertTo-Json|Set-Content -LiteralPath $manifestPath -Encoding utf8
 $manifestOriginal=Get-Content -LiteralPath $manifestPath -Raw
 $m=Geral-Manifest $package $exe
@@ -52,7 +53,7 @@ $initial=(Get-FileHash -LiteralPath (Join-Path $roots['M-A'] 'mundos/controle/mu
 function Clear-Mode {
     Clear-GeralLaunchRoot
     Get-ChildItem Env:|Where-Object {$_.Name -like 'TECHCRAFT_QA_*'}|ForEach-Object {Remove-Item -LiteralPath ("Env:"+$_.Name)}
-    foreach($key in @('TECHCRAFT_END_NAVIO_NOVOS_MUNDOS','TECHCRAFT_END_NAVIO_EXIGIR','TECHCRAFT_NASCENTES_NOVO_MUNDO','TECHCRAFT_MALHA_PARCIAL','TECHCRAFT_ENTITY_FACE_ARRAY','TECHCRAFT_PERF_HUD_EXATO','TECHCRAFT_PERF_VISIBLE_QUEUE','TECHCRAFT_PERF_FRUSTUM_MASK')){
+    foreach($key in @('TECHCRAFT_END_NAVIO_NOVOS_MUNDOS','TECHCRAFT_END_NAVIO_EXIGIR','TECHCRAFT_NASCENTES_NOVO_MUNDO','TECHCRAFT_MALHA_PARCIAL','TECHCRAFT_ENTITY_FACE_ARRAY','TECHCRAFT_PERF_HUD_EXATO','TECHCRAFT_PERF_VISIBLE_QUEUE','TECHCRAFT_PERF_FRUSTUM_MASK','TECHCRAFT_PERF_SNAPSHOT_HALO')){
         Remove-Item -LiteralPath ("Env:"+$key) -ErrorAction SilentlyContinue
     }
     $env:TECHCRAFT_UPDATE_URL='off'
@@ -80,6 +81,7 @@ function Mode([string]$mode) {
                 $env:TECHCRAFT_PERF_HUD_EXATO='1'
                 $env:TECHCRAFT_PERF_VISIBLE_QUEUE='1'
                 $env:TECHCRAFT_PERF_FRUSTUM_MASK='1'
+                if($env:TC_EXPECT_SNAPSHOT_HALO -ceq '1'){$env:TECHCRAFT_PERF_SNAPSHOT_HALO='1'}
             }
         }
     }
@@ -105,6 +107,10 @@ foreach($mode in @('T','N','S','M-A','M-B')){
     $line=Get-Content -LiteralPath $stdout -Raw
     Write-Output $line
     if($p.ExitCode -ne 0 -or $line -cnotmatch ("TECHCRAFT_LAUNCH_ROOT_OK mode="+$mode+" root=")){throw "Binding $mode falhou"}
+    if($env:TC_EXPECT_SNAPSHOT_HALO -ceq '1'){
+        $expected=if($mode -ceq 'M-B'){'1'}else{'0'}
+        if($line -cnotmatch ("SNAPSHOT_HALO_SCOPE enabled="+$expected)){throw "Snapshot halo vazou para $mode"}
+    }
 }
 # Normal, sem flags: mantém exe-dir apesar de cwd fora do pacote.
 Clear-Mode
@@ -192,6 +198,35 @@ if($env:TC_EXPECT_LIGHT_SCOPE -ceq '1'){
     if($r.code -ne 0 -or $r.stdout -cnotmatch 'LIGHT_QA_PROCESS_OK closure=0 direct_sky=0'){throw 'Luz de QA vazou ao jogo comum.'}
     Clear-Mode
     Write-Output 'GENERAL_LIGHT_SCOPE_OK T_on=1 T_off=1 ordinary_off=1 partial_refused=1 non_t_refused=4'
+}
+if($env:TC_EXPECT_SNAPSHOT_HALO -ceq '1'){
+    foreach($mode in @('T','N','S','M-A')){
+        Mode $mode;Set-GeralLaunchRoot $package $exe $roots[$mode] $mode
+        $env:TECHCRAFT_PERF_SNAPSHOT_HALO='1'
+        Refuse $roots[$mode] 'Flags'
+    }
+    Mode M-B;Set-GeralLaunchRoot $package $exe $roots['M-B'] 'M-B'
+    $env:TECHCRAFT_PERF_SNAPSHOT_HALO=$null
+    Refuse $roots['M-B'] 'Flags'
+    $env:TECHCRAFT_PERF_SNAPSHOT_HALO='0'
+    Refuse $roots['M-B'] 'Flags'
+    Clear-Mode
+    $env:TECHCRAFT_PERF_SNAPSHOT_HALO='1'
+    $env:TECHCRAFT_UPDATE_URL=$null;$env:TECHCRAFT_JAVA_REF=$null
+    $r=Raw $outside;Write-Output $r.stdout
+    if($r.code -ne 0 -or $r.stdout -cnotmatch 'SNAPSHOT_HALO_SCOPE enabled=0'){throw 'Halo vazou ao modo normal.'}
+    # Manifesto anterior sem capacidade mantém M-B antigo.
+    $manifest.Remove('snapshot_halo_qa')
+    $manifest|ConvertTo-Json|Set-Content -LiteralPath $manifestPath -Encoding utf8
+    Mode M-B;Set-GeralLaunchRoot $package $exe $roots['M-B'] 'M-B'
+    $env:TECHCRAFT_PERF_SNAPSHOT_HALO=$null
+    $r=Raw $roots['M-B']
+    if($r.code -ne 0 -or $r.stdout -cnotmatch 'SNAPSHOT_HALO_SCOPE enabled=0'){throw 'M-B legado mudou.'}
+    $env:TECHCRAFT_PERF_SNAPSHOT_HALO='1'
+    Refuse $roots['M-B'] 'Flags'
+    Set-Content -LiteralPath $manifestPath -Value $manifestOriginal -Encoding utf8 -NoNewline
+    Clear-Mode
+    Write-Output 'GENERAL_SNAPSHOT_HALO_SCOPE_OK M_B_on=1 ordinary_off=1 non_b_refused=4 missing_wrong_refused=2 legacy_off=1 legacy_inherited_refused=1'
 }
 foreach($save in $controls.Keys){
     if((Get-FileHash -LiteralPath $save).Hash -cne $controls[$save]){throw 'Probe alterou controle DVXL'}

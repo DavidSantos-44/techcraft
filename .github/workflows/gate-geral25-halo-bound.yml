@@ -1,0 +1,86 @@
+name: "TechCraft QA: halo autenticado M-B sobre Geral25"
+on:
+  push:
+    branches: ['dot/qa-geral25-halo-bound']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  bound:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Núcleo e preparador local, mesmo código de preparação
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --features qa-snapshot-halo,qa-light-boundary-closure,qa-redstone-block --bin jogo-voxel-david --example dot_qa_snapshot_halo_prepare
+          if ($LASTEXITCODE -ne 0) {throw 'Build do processo local'}
+          python qa/visual-b/testa-raiz-snapshot-halo.py target/debug/jogo-voxel-david.exe target/debug/examples/dot_qa_snapshot_halo_prepare.exe
+          if ($LASTEXITCODE -ne 0) {throw 'Processo autenticado/disco'}
+      - name: Equivalência da captura e regressões com flags 0/1
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          foreach($mode in @('0','1')){
+            $env:TECHCRAFT_PERF_SNAPSHOT_HALO=$mode
+            cargo +stable test --locked --features qa-snapshot-halo --test dot_snapshot_halo -- --nocapture
+            if($LASTEXITCODE -ne 0){throw "Snapshot divergente modo $mode"}
+            cargo +stable test --locked --features qa-snapshot-halo --test agua_vanilla -- --nocapture
+            if($LASTEXITCODE -ne 0){throw "Água divergente modo $mode"}
+          }
+      - name: App com o conjunto M A/B e contador real
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,audio,experimental-mesh-sections-app,qa-snapshot-halo,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,qa-visible-index-queue,qa-frustum-positive-mask,qa-light-boundary-closure,qa-redstone-block'
+          cargo +stable build --locked --features $features --bin jogo-voxel-david --example dot_qa_malha_ab
+          if($LASTEXITCODE -ne 0){throw 'App ou preparador'}
+          cargo +stable test --locked --features $features --lib snapshot_halo_probe_actual_dispatch_counters -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Contador App'}
+          $env:TC_EXPECT_LIGHT_SCOPE='1';$env:TC_EXPECT_SNAPSHOT_HALO='1'
+          $out=@(& pwsh -NoProfile -File qa/visual-b/testa-raiz-processo.ps1 -GameExe (Resolve-Path target/debug/jogo-voxel-david.exe))
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^GENERAL_SNAPSHOT_HALO_SCOPE_OK ')){throw 'Processo App'}
+      - name: Launcher real M-A/M-B, preparação nova sem pacote publicado
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP ('halo-bound-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root|Out-Null
+          try{
+            $exe=Join-Path $root 'TechCraft-Visual-B.exe'
+            $prep=Join-Path $root 'Preparar-Malha-AB.exe'
+            $launcher=Join-Path $root 'Jogar-Malha-AB.ps1'
+            Copy-Item target/debug/jogo-voxel-david.exe $exe
+            Copy-Item target/debug/examples/dot_qa_malha_ab.exe $prep
+            Copy-Item qa/visual-b/Jogar-Malha-AB.ps1 $launcher
+            Copy-Item qa/visual-b/Liga-Raiz-Geral.ps1 $root
+            $jar=Join-Path $root 'fixture.jar'
+            Set-Content -LiteralPath $jar -Value 'fixture de caminho e hash; não é asset' -Encoding ascii -NoNewline
+            @{tipo='previa-geral-25';fonte=$env:GITHUB_SHA;sha256=(Get-FileHash -LiteralPath $exe).Hash;
+              malha_helper_sha256=(Get-FileHash -LiteralPath $launcher).Hash;malha_preparador_sha256=(Get-FileHash -LiteralPath $prep).Hash;snapshot_halo_qa=$true} |
+              ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'previa-manifesto.json') -Encoding utf8
+            $env:TECHCRAFT_GERAL_PROVA_ROOT=$root
+            $env:TECHCRAFT_PERF_SNAPSHOT_HALO='1'
+            $out=@(& pwsh -NoProfile -File $launcher -GameExe $exe -SceneExe $prep -JavaJar $jar -ProvarProcesso)
+            $status=$LASTEXITCODE;$out|Write-Output
+            if($status -ne 0 -or $out -cnotcontains 'MESH_AB_COPY_OK identical=1 fresh=2 updater=off' -or
+               $out -cnotcontains 'MESH_AB_HALO_PREP_CLEAN_OK' -or
+               $out -cnotcontains 'GENERAL_LAUNCH_ENTRY_OK mode=M-A writes=0 log=0' -or
+               $out -cnotcontains 'GENERAL_LAUNCH_ENTRY_OK mode=M-B writes=0 log=0' -or
+               -not ($out -cmatch 'SNAPSHOT_HALO_SCOPE enabled=0') -or -not ($out -cmatch 'SNAPSHOT_HALO_SCOPE enabled=1')){
+                throw 'Launcher real M A/B não comprovado.'
+            }
+          }finally{
+            $env:TECHCRAFT_GERAL_PROVA_ROOT=$null
+            $env:TECHCRAFT_PERF_SNAPSHOT_HALO=$null
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }

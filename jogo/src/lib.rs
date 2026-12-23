@@ -91,7 +91,7 @@ pub mod nausea_view;
 pub mod meshing;
 #[cfg(feature = "qa-mesh-sections")]
 pub mod mesh_publication_probe;
-#[cfg(feature = "experimental-mesh-sections-app")]
+#[cfg(any(feature = "experimental-mesh-sections-app",feature="qa-snapshot-halo"))]
 pub mod mesh_ab_scene;
 pub mod mob_model;
 pub mod mobs;
