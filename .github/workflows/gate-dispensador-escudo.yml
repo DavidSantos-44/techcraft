@@ -1,0 +1,52 @@
+name: "QA: dispensador equipa escudo no offhand"
+on:
+  push:
+    branches: ['dot/qa-dispensador-escudo']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Offhand vazio, ocupado, armless, conflito e três reaberturas
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib shield_machine_empty_offhand_occupied_armless_conflict_exact_fallback_and_save -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_SHIELD_APP_OK empty_offhand=1 full_inventory=1 armless_overlap=1 armless_drop=1 empty_drop=1 occupied_drop=2 mob_conflict=1 horse_conflict=1 dropper=1 named_wear=1 pending=3 reopens=3 duplicate=0')){throw 'App escudo'}
+      - name: Regressão armaduras, élitros, montarias, escudo e 31 rodapés
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib dispenser -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_ARMOR_APP_OK player=1 stand=1 occupied_drop=2 empty_drop=1 unmodeled_retained=1 ambiguous_retained=1 dropper=1 named_enchanted=1 pending=1 reopens=2 duplicate=0')){throw 'Regressão armadura'}
+          cargo +stable test --locked --features render,audio,experimental-jukebox-loot --test dot_escudo --test dot_arco --test final
+          if($LASTEXITCODE -ne 0){throw 'Regressões de escudo'}
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1')){throw '31 rodapés'}
+          cargo +stable check --locked --features render,audio,experimental-jukebox-loot --all-targets
+          if($LASTEXITCODE -ne 0){throw 'all targets'}
+          cargo +stable check --locked --features render,audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'common targets'}

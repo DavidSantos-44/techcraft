@@ -179,13 +179,28 @@ impl App{
     /// None conservatively refuses a case whose entity equipment/order is
     /// not represented by TechCraft, rather than consuming or misdirecting.
     fn equip_dispensed_armor(&mut self,target:IVec3,one:ItemStack)->Option<bool>{
-        let idx=self.items.get(one.item)?.armor?.slot as usize;
+        let shield=one.item==crate::item::ITEM_SHIELD;
+        let armor_index=if shield{None}else{Some(self.items.get(one.item)?.armor?.slot as usize)};
         if one.count!=1||!crate::shulker_box::valid_contents(one,&self.items){return None;}
         let area=crate::math::Aabb::block(target);
         if self.mobs.iter().any(|m|m.health>0.&&m.aabb().intersects(area)){return None;}
-        let player=!self.survival.is_dead()&&self.player.aabb().intersects(area)&&self.survival.armor[idx].is_none();
+        let player_in_front=!self.survival.is_dead()&&self.player.aabb().intersects(area);
         let stands=self.world.armor_stands();
         if stands.iter().any(|s|s.aabb().intersects(area))&&!crate::armor_stand::qa_scope(&self.world){return None;}
+        // ShieldItem registers ArmorItem behavior and selects OFFHAND in
+        // Java 1.21.1. Player.canTakeItem requires that slot to be empty;
+        // ArmorStand.isDisabled refuses hand slots when arms are hidden.
+        // Our stands only represent armless variants. Other living body
+        // equipment/order (including horse) cannot be inferred: retain.
+        let Some(idx)=armor_index else{
+            if self.horses.has_live_body_intersection(area){return None;}
+            if player_in_front&&self.survival.offhand().is_none(){
+                self.survival.set_offhand(Some(one),&self.items).ok()?;
+                return Some(true);
+            }
+            return Some(false);
+        };
+        let player=player_in_front&&self.survival.armor[idx].is_none();
         let mut eligible=stands.iter().enumerate().filter(|(_,s)|self.world.is_resident(s.pos.block_pos())&&s.aabb().intersects(area)&&s.armor[idx].is_none());
         let stand=eligible.next().map(|(i,_)|i);
         // Cross-type or multiple candidate ordering is not represented by
@@ -348,7 +363,7 @@ impl App{
                     }else if one.item==crate::item::ITEM_SHEARS{
                         worn_tool=self.dispense_shears(target,one,random);worn_tool.is_some()
                     // Java 1.21.1 registers ElytraItem with the same ArmorItem behavior.
-                    }else if matches!(one.item,crate::item::ITEM_IRON_HELMET|crate::item::ITEM_IRON_CHESTPLATE|crate::item::ITEM_IRON_LEGGINGS|crate::item::ITEM_IRON_BOOTS|crate::item::ITEM_ELYTRA){
+                    }else if matches!(one.item,crate::item::ITEM_IRON_HELMET|crate::item::ITEM_IRON_CHESTPLATE|crate::item::ITEM_IRON_LEGGINGS|crate::item::ITEM_IRON_BOOTS|crate::item::ITEM_ELYTRA|crate::item::ITEM_SHIELD){
                         match self.equip_dispensed_armor(target,one){
                             Some(true)=>true,
                             Some(false)=>{self.drops.push(dispenser::ejection(one,p,state.facing,random));true},
@@ -1653,5 +1668,105 @@ mod flint_dispenser_tests{
         for _ in 0..4{a.tick_scoped_redstone(0.05);}
         assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(invalid));assert_eq!(a.world.get_block(c),CAMPFIRE_UNLIT);
         println!("DISPENSER_FLINT_UNBREAKING_OK samples=32 worn={} spared={} exact=1 player_unchanged=1 invalid_retained=1 reopens=1",worn,spared);
+    }
+}
+
+#[cfg(test)]
+mod shield_dispenser_tests{
+    use super::*;
+    use crate::{armor_stand::{Stand,QA_SEED,mark_arena},item::{ITEM_SHIELD,ITEM_STICK,ITEM_PAPER,ItemName},enchant::Enchantment};
+    #[test]
+    fn shield_machine_empty_offhand_occupied_armless_conflict_exact_fallback_and_save(){
+        let mut a=App::build(AudioEngine::silent_for_test);a.base_seed=QA_SEED;a.world=World::new(QA_SEED);
+        mark_arena(&mut a.world);a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;
+        a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+        let p=IVec3::new(4,150,4);let s=IVec3::new(8,150,4);let e=IVec3::new(12,150,4);
+        let c=IVec3::new(8,150,8);let d=IVec3::new(4,150,8);let h=IVec3::new(12,150,8);
+        let face=IVec3::new(1,0,0);let ctrl=IVec3::new(0,0,-1);
+        let feet=|at:IVec3|Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);
+        a.player=Player::new(Vec3::new(13.5,150.,13.5));
+        for at in [p,s,e,c,d,h]{a.world.set_block_quiet(at+face+IVec3::new(0,-1,0),STONE);}
+        // Both local stands are armless (empty armor, no hidden hand).
+        // The player overlaps the first stand only after valid placement.
+        for at in [p,s]{assert!(a.world.place_armor_stand_qa(Stand::new(feet(at+face),0.).unwrap(),a.player.aabb()));}
+        a.player=Player::new(feet(p+face));
+        let named=|a:&App,name:&str|{
+            let mut stack=ItemStack::new(&a.items,ITEM_SHIELD,1);
+            stack.name=ItemName::new(name);stack.durability=stack.durability.map(|n|n-7);
+            stack.enchants.set(Enchantment::Unbreaking,2);stack
+        };
+        let player_shield=named(&a,"Escudo jogador");
+        let stand_shield=named(&a,"Escudo suporte");
+        let empty_shield=named(&a,"Escudo sem alvo");
+        let occupied_shield=named(&a,"Escudo ocupado");
+        let conflict_shield=named(&a,"Escudo conflito");
+        let dropper_shield=named(&a,"Escudo ejetor");
+        let horse_shield=named(&a,"Escudo cavalo");
+        let full=ItemStack::new(&a.items,ITEM_STICK,64);a.survival.inventory.slots=[Some(full);36];
+        let paper=ItemStack{name:ItemName::new("Mao ocupada"),..ItemStack::new(&a.items,ITEM_PAPER,1)};
+        let install=|a:&mut App,at:IVec3,kind:Kind,stack:ItemStack|{
+            a.world.set_block_quiet(at,dispenser::block(dispenser::State{kind,facing:2,triggered:false}));
+            a.world.set_block_quiet(at+ctrl,LEVER_OFF);a.world.dispensers.inventories.get_mut(&at).unwrap().slots[0]=Some(stack);
+        };
+        let power=|a:&mut App,at:IVec3,on:bool|{
+            assert_eq!(a.redstone.toggle_lever(&mut a.world,at+ctrl),Some(on));a.tick_scoped_redstone(0.);
+        };
+        let pulse=|a:&mut App,at:IVec3|{power(a,at,true);for _ in 0..4{a.tick_scoped_redstone(0.05);}};
+        for (at,stack) in [(p,player_shield),(s,stand_shield),(e,empty_shield)]{install(&mut a,at,Kind::Dispenser,stack);power(&mut a,at,true);}
+        for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert!(a.survival.offhand().is_none()&&a.drops.is_empty());
+        assert_eq!(a.world.dispensers.records().filter(|(_,left,k)|*left==100_000&&*k==Kind::Dispenser).count(),3);
+        let dir=std::env::temp_dir().join(format!("tc-shield-dispenser-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-shield-dispenser".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+        a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+        assert!(crate::armor_stand::qa_scope(&a.world));
+        assert_eq!(a.world.dispensers.records().filter(|(_,left,k)|*left==100_000&&*k==Kind::Dispenser).count(),3);
+        a.tick_scoped_redstone(0.05);assert!(a.survival.offhand().is_none()&&a.drops.is_empty());
+        a.tick_scoped_redstone(0.05);
+        assert_eq!(a.survival.offhand(),Some(player_shield));
+        assert_eq!(a.survival.inventory.slots,[Some(full);36]);assert_eq!(a.survival.armor,[None;4]);
+        assert!(a.world.armor_stands().iter().all(|s|s.armor==[None;4]));
+        assert_eq!(a.drops.len(),2);
+        for stack in [stand_shield,empty_shield]{assert_eq!(a.drops.iter().filter(|d|d.stack==stack).count(),1);}
+        assert!([p,s,e].into_iter().all(|at|a.world.dispensers.inventories[&at].slots[0].is_none()));
+        assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+        assert_eq!(a.survival.offhand(),Some(player_shield));assert_eq!(a.survival.inventory.slots,[Some(full);36]);
+        // Occupied offhand retains the equipped shield; exact new stack
+        // is ejected normally. A non-shield occupant also blocks swapping.
+        power(&mut a,p,false);a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(occupied_shield);pulse(&mut a,p);
+        assert_eq!(a.survival.offhand(),Some(player_shield));assert_eq!(a.drops.iter().filter(|d|d.stack==occupied_shield).count(),1);
+        // Move the first shield to a fixture inventory slot, keeping it
+        // as the exact same stack while testing a different offhand item.
+        a.survival.inventory.slots[0]=a.survival.offhand();a.survival.set_offhand(Some(paper),&a.items).unwrap();
+        power(&mut a,p,false);a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(occupied_shield);pulse(&mut a,p);
+        assert_eq!(a.survival.offhand(),Some(paper));assert_eq!(a.drops.iter().filter(|d|d.stack==occupied_shield).count(),2);
+        a.survival.inventory.slots[1]=a.survival.offhand();a.survival.set_offhand(None,&a.items).unwrap();
+        // Unmodeled living entity overlap conservatively refuses instead
+        // of guessing Java candidate order or inventing an equipment slot.
+        a.player=Player::new(feet(c+face));let mob=Mob::new(MobKind::Zombie,feet(c+face),5501);a.mobs.push(mob);
+        install(&mut a,c,Kind::Dispenser,conflict_shield);pulse(&mut a,c);
+        assert!(a.survival.offhand().is_none());assert_eq!(a.world.dispensers.inventories[&c].slots[0],Some(conflict_shield));
+        assert_eq!(a.drops.len(),4);a.mobs.retain(|m|m.id!=5501);
+        // Separate horse registry also cannot silently become an eligible
+        // hand recipient. Its empty saddle/armor do not imply offhand.
+        a.player=Player::new(feet(h+face));
+        assert!(a.horses.restore(&[crate::horse::HorseRecord{id:5502,pos:feet(h+face),yaw:0.,temper:0,tamed:true,saddled:false,health:20.,armor:None}]));
+        install(&mut a,h,Kind::Dispenser,horse_shield);pulse(&mut a,h);
+        assert!(a.survival.offhand().is_none());assert_eq!(a.world.dispensers.inventories[&h].slots[0],Some(horse_shield));assert_eq!(a.drops.len(),4);
+        a.player=Player::new(feet(d+face));
+        install(&mut a,d,Kind::Dropper,dropper_shield);pulse(&mut a,d);
+        assert!(a.survival.offhand().is_none());assert_eq!(a.drops.len(),5);assert_eq!(a.drops.last().unwrap().stack,dropper_shield);
+        let final_drops=a.drops.clone();assert!(a.save_game(),"{}",a.error_message);
+        a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry);a.eco=None;
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}
+        assert!(a.survival.offhand().is_none());assert_eq!(a.survival.inventory.slots[0],Some(player_shield));
+        assert_eq!(a.survival.inventory.slots[1],Some(paper));assert_eq!(a.drops,final_drops);
+        assert_eq!(a.world.dispensers.inventories[&c].slots[0],Some(conflict_shield));
+        assert_eq!(a.world.dispensers.inventories[&h].slots[0],Some(horse_shield));
+        assert!(a.world.armor_stands().iter().all(|s|s.armor==[None;4]));assert_eq!(a.horses.records()[0].id,5502);
+        println!("DISPENSER_SHIELD_APP_OK empty_offhand=1 full_inventory=1 armless_overlap=1 armless_drop=1 empty_drop=1 occupied_drop=2 mob_conflict=1 horse_conflict=1 dropper=1 named_wear=1 pending=3 reopens=3 duplicate=0");
     }
 }
