@@ -464,6 +464,16 @@ fn collect_world_draw_lists<'a, T: 'a>(
     (opaque, transparent)
 }
 
+// O mesmo sort estável do encoder, inclusive empates de distância.
+fn sort_world_opaque<T>(list:&mut [(f32,ChunkPos,&T)]){
+    list.sort_by(|a,b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+}
+fn sort_world_transparent<T>(list:&mut [(f32,&T)]){
+    list.sort_by(|a,b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+}
+#[cfg(all(test,feature="qa-visible-index-queue"))]
+mod visible_index_draw_tests;
+
 #[cfg(test)]
 mod draw_collection_tests {
     use super::*;
@@ -2064,7 +2074,7 @@ impl Gfx {
             });
             let (mut opaque, mut transparent) = collect_world_draw_lists(sections, camera,
                 |sp, bounds| visible.is_none_or(|set| set.contains(&sp)) && frustum.intersects_aabb(bounds));
-            opaque.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            sort_world_opaque(&mut opaque);
             let mut drawn_chunks: HashSet<ChunkPos> = HashSet::new();
             for (_, pos, (vb, ib, count)) in opaque {
                 pass.set_vertex_buffer(0, vb.slice(..));
@@ -2095,7 +2105,7 @@ impl Gfx {
 
             // 2) Translúcidos por seção, do mais longe para o mais perto
             //    (ordenação por seção; dentro dela ainda não ordena).
-            transparent.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            sort_world_transparent(&mut transparent);
             pass.set_pipeline(&self.transparent_pipeline);
             for (_, (vb, ib, count)) in transparent {
                 pass.set_vertex_buffer(0, vb.slice(..));
