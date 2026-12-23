@@ -4356,6 +4356,8 @@ fn slime_local_ball_and_sheets_preserve_prior_atlas(){
     assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_SLIME_BALL).unwrap().1.pixel(0,0),rgba);
     assert_eq!(crate::vanilla_data::vanilla_keys_for("bola de slime"),Some(&["item.minecraft.slime_ball"][..]));
     println!("SLIME_ATLAS_PREFIX_OK old_layers={} new_layers=3 prior_bytes={} changed=0",tex::TILE_SLIME_BALL,tex::TILE_SLIME_BALL as usize*bytes);
+    let hand=crate::viewmodel::SpriteAtlas::com_pacote(&after,Some(&pack));
+    assert!(!hand.itens[&crate::item::ITEM_SLIME_BALL].malha.is_empty());
     println!("SLIME_ART_OK layers=3 prefix_exact=1 hotbar=1 inventory=1 creative=1 drop=1 local_sheets=2");
 }
 
