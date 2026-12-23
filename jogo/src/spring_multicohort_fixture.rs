@@ -249,3 +249,6 @@ fn multicohort_real_third_budget_and_exact_cache(){
     assert!(!world.insert_generated_chunk(c));assert_eq!(world.get_block(at),crate::block::GLOWSTONE);
     println!("SPRING_MULTI_THIRD_OK ready={third_ready} terminal={} reason={reason} checks={checks} window={window} admission_ms={ms:.3} budget_ms=25000 initial=50 edits=1 cold_or_veto=1 jobs=1 dedup=1 cache_hits={hits} cache_misses={misses} cache_peak={cache_peak} cache_bytes={cache_bytes}",25-third_ready);
 }
+
+#[path = "spring_multicohort_light_fixture.rs"]
+mod spring_multicohort_light_fixture;
