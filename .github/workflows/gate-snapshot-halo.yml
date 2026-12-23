@@ -1,0 +1,66 @@
+name: "TechCraft QA: snapshot halo residente exato"
+on:
+  push:
+    branches: ['dot/qa-snapshot-halo']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  snapshot:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Snapshot completo e malha bitwise, flag-off
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_PERF_SNAPSHOT_HALO='0'
+          cargo +stable test --locked --release --features qa-snapshot-halo --test dot_snapshot_halo -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Controle legado'}
+      - name: Snapshot completo e malha bitwise, flag-on
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_PERF_SNAPSHOT_HALO='1'
+          cargo +stable test --locked --release --features qa-snapshot-halo --test dot_snapshot_halo -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Snapshot divergente'}
+          cargo +stable test --locked --release --features qa-snapshot-halo --test agua_vanilla -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Regressão água'}
+          cargo +stable test --locked --release --features qa-snapshot-halo --test perf_visual snapshot_ -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Regressão captura/thread'}
+      - name: Perfil do caminho antigo e único A/B release
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_PERF_SNAPSHOT_HALO='0'
+          cargo +stable test --locked --release --features qa-snapshot-halo --test dot_snapshot_halo snapshot_profile_before -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Perfil incompleto'}
+          $env:TECHCRAFT_PERF_SNAPSHOT_HALO='1'
+          $out=@(cargo +stable test --locked --release --features qa-snapshot-halo --test dot_snapshot_halo snapshot_worker_ab -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0) {throw 'A/B falhou'}
+          $primary=@($out|Where-Object {$_ -cmatch '^SNAPSHOT_HALO_AB resident=true '})
+          $counter=@($out|Where-Object {$_ -cmatch '^SNAPSHOT_HALO_AB resident=false '})
+          if($primary.Count -ne 1 -or $counter.Count -ne 1){throw 'A/B incompleto'}
+          $m=[regex]::Match($primary[0],'gain_pct=(-?[0-9]+\.[0-9]+)')
+          $n=[regex]::Match($counter[0],'gain_pct=(-?[0-9]+\.[0-9]+)')
+          if(!$m.Success -or !$n.Success){throw 'Métrica ausente'}
+          $a=[double]::Parse($m.Groups[1].Value,[Globalization.CultureInfo]::InvariantCulture)
+          $b=[double]::Parse($n.Groups[1].Value,[Globalization.CultureInfo]::InvariantCulture)
+          if($a -lt 10 -or $b -lt -5){throw 'Candidato abaixo do critério de CPU'}
+      - name: Núcleo normal e App opt-in
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --lib
+          if ($LASTEXITCODE -ne 0) {throw 'Núcleo normal'}
+          cargo +stable check --locked --features qa-snapshot-halo,render,audio --bin jogo-voxel-david
+          if ($LASTEXITCODE -ne 0) {throw 'App opt-in'}

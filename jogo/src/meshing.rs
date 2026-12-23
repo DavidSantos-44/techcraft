@@ -518,6 +518,24 @@ pub struct ChunkSnapshot {
 }
 
 const PAD: i32 = CHUNK_SIZE + 2;
+#[cfg(feature="qa-snapshot-halo")]
+#[derive(Default,Clone,Copy,Debug)]
+pub struct SnapshotCaptureProfile {
+    pub resolve_ns:u64,
+    pub allocate_ns:u64,
+    pub interior_ns:u64,
+    pub halo_ns:u64,
+    pub metadata_ns:u64,
+    pub resident_neighbors:u8,
+}
+#[cfg(feature="qa-snapshot-halo")]
+fn ns_since(t:std::time::Instant)->u64{t.elapsed().as_nanos().min(u64::MAX as u128) as u64}
+#[cfg(feature="qa-snapshot-halo")]
+fn snapshot_direct_halo_enabled()->bool{
+    static MODE:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    *MODE.get_or_init(||std::env::var("TECHCRAFT_PERF_SNAPSHOT_HALO").as_deref()==Ok("1"))
+}
+
 
 impl ChunkSnapshot {
     fn index(x: i32, y: i32, z: i32) -> usize {
@@ -591,25 +609,82 @@ impl ChunkSnapshot {
             let id = neighbor(p);
             let (sky, block) = neighbor_light(p);
             Some((id, sky, block))
-        }, |x, y, z| neighbor_light(IVec3::new(ox + x, y, oz + z)))
+        }, |x, y, z| neighbor_light(IVec3::new(ox + x, y, oz + z)),
+            #[cfg(feature="qa-snapshot-halo")]
+            None,
+        )
     }
 
     /// Caminho do renderer: resolve oito vizinhos uma vez, depois lê
     /// bloco e ambos os canais no mesmo índice durante a cópia do halo.
     pub fn capture_world(chunk: &Chunk, world: &crate::world::World, tint_seed: Option<u64>) -> Self {
+        Self::capture_world_sampled(chunk,world,tint_seed,
+            #[cfg(feature="qa-snapshot-halo")]
+            snapshot_direct_halo_enabled(),
+            #[cfg(feature="qa-snapshot-halo")]
+            None,
+        )
+    }
+
+    #[cfg(feature="qa-snapshot-halo")]
+    #[doc(hidden)]
+    pub fn capture_world_profile_qa(chunk:&Chunk,world:&crate::world::World,tint_seed:Option<u64>)->(Self,SnapshotCaptureProfile){
+        let mut profile=SnapshotCaptureProfile::default();
+        let snap=Self::capture_world_sampled(chunk,world,tint_seed,false,Some(&mut profile));
+        (snap,profile)
+    }
+
+    #[cfg(feature="qa-snapshot-halo")]
+    #[doc(hidden)]
+    pub fn capture_world_halo_qa(chunk:&Chunk,world:&crate::world::World,tint_seed:Option<u64>,enabled:bool)->Self{
+        Self::capture_world_sampled(chunk,world,tint_seed,enabled,None)
+    }
+
+    fn capture_world_sampled(chunk:&Chunk,world:&crate::world::World,tint_seed:Option<u64>,
+        #[cfg(feature="qa-snapshot-halo")] direct:bool,
+        #[cfg(feature="qa-snapshot-halo")] mut profile: Option<&mut SnapshotCaptureProfile>,
+    )->Self {
+        #[cfg(feature="qa-snapshot-halo")]
+        let resolve=profile.as_ref().map(|_|std::time::Instant::now());
         let neighbors: [Option<&Chunk>; 9] = std::array::from_fn(|i| {
             if i == 4 { return None; }
             world.chunk(chunk.pos.offset(i as i32 % 3 - 1, i as i32 / 3 - 1))
         });
         let empty_sky = world.dimension.ambient_sky_light().unwrap_or(15);
-        let mut snapshot = Self::capture_sampled(chunk, tint_seed, |x, y, z| {
-            let ix = if x < 0 { 0 } else if x >= CHUNK_SIZE { 2 } else { 1 };
-            let iz = if z < 0 { 0 } else if z >= CHUNK_SIZE { 2 } else { 1 };
-            let neighbor = neighbors[ix + 3 * iz]?;
-            let i = Chunk::cell_index(x.rem_euclid(CHUNK_SIZE), y, z.rem_euclid(CHUNK_SIZE));
-            Some((neighbor.blocks()[i], neighbor.sky_light()[i], neighbor.block_light()[i]))
-        }, |_, _, _| (empty_sky, 0));
+        #[cfg(feature="qa-snapshot-halo")]
+        if let (Some(p),Some(t))=(profile.as_deref_mut(),resolve){
+            p.resolve_ns=ns_since(t);p.resident_neighbors=neighbors.iter().filter(|x|x.is_some()).count() as u8;
+        }
+        // A falta de qualquer vizinho conserva integralmente a
+        // captura antiga, inclusive o espelhamento de fluido.
+        macro_rules! sampled {
+            () => { Self::capture_sampled(chunk, tint_seed, |x, y, z| {
+                let ix = if x < 0 { 0 } else if x >= CHUNK_SIZE { 2 } else { 1 };
+                let iz = if z < 0 { 0 } else if z >= CHUNK_SIZE { 2 } else { 1 };
+                let neighbor = neighbors[ix + 3 * iz]?;
+                let i = Chunk::cell_index(x.rem_euclid(CHUNK_SIZE), y, z.rem_euclid(CHUNK_SIZE));
+                Some((neighbor.blocks()[i], neighbor.sky_light()[i], neighbor.block_light()[i]))
+            }, |_, _, _| (empty_sky, 0),
+                #[cfg(feature="qa-snapshot-halo")]
+                profile.as_deref_mut(),
+            ) }
+        }
+        #[cfg(feature="qa-snapshot-halo")]
+        let mut snapshot=if direct && profile.is_none(){
+            match neighbors {
+                [Some(nw),Some(n),Some(ne),Some(w),None,Some(e),Some(sw),Some(s),Some(se)]=>{
+                    Self::capture_resident_halo(chunk,tint_seed,[nw,n,ne,w,e,sw,s,se])
+                }
+                _=>sampled!(),
+            }
+        }else{sampled!()};
+        #[cfg(not(feature="qa-snapshot-halo"))]
+        let mut snapshot=sampled!();
+        #[cfg(feature="qa-snapshot-halo")]
+        let metadata=profile.as_ref().map(|_|std::time::Instant::now());
         snapshot.copy_lit_furnaces_from(world);
+        #[cfg(feature="qa-snapshot-halo")]
+        if let (Some(p),Some(t))=(profile,metadata){p.metadata_ns=ns_since(t);}
         snapshot
     }
 
@@ -619,15 +694,11 @@ impl ChunkSnapshot {
         self.lit_furnaces.extend_from_slice(world.lit_furnace_cells(self.pos));
     }
 
-    fn capture_sampled<
-        S: Fn(i32, i32, i32) -> Option<(BlockId, u8, u8)>,
-        M: Fn(i32, i32, i32) -> (u8, u8),
-    >(
-        chunk: &Chunk,
-        tint_seed: Option<u64>,
-        sample: S,
-        missing_light: M,
-    ) -> Self {
+    fn capture_interior(chunk:&Chunk,tint_seed:Option<u64>,
+        #[cfg(feature="qa-snapshot-halo")] mut profile:Option<&mut SnapshotCaptureProfile>
+    )->Self {
+        #[cfg(feature="qa-snapshot-halo")]
+        let allocated=profile.as_ref().map(|_|std::time::Instant::now());
         let volume = (PAD * WORLD_HEIGHT * PAD) as usize;
         let mut snap = Self {
             pos: chunk.pos,
@@ -640,6 +711,10 @@ impl ChunkSnapshot {
             lit_furnaces: Vec::new(),
             open_barrel: None,
         };
+        #[cfg(feature="qa-snapshot-halo")]
+        if let (Some(p),Some(t))=(profile.as_deref_mut(),allocated){p.allocate_ns=ns_since(t);}
+        #[cfg(feature="qa-snapshot-halo")]
+        let interior=profile.as_ref().map(|_|std::time::Instant::now());
         // Interior: cada linha (y, z) do chunk é contígua nos dois
         // layouts, então copia com memcpy em vez de célula a célula.
         let (src_blocks, src_sky, src_block) =
@@ -655,6 +730,71 @@ impl ChunkSnapshot {
                     .copy_from_slice(&src_block[src..src + row]);
             }
         }
+        #[cfg(feature="qa-snapshot-halo")]
+        if let (Some(p),Some(t))=(profile.as_deref_mut(),interior){p.interior_ns=ns_since(t);}
+        snap
+    }
+
+    /// Borda inteiramente residente: os 8 chunks já foram resolvidos.
+    /// Copia os mesmos 3 canais, as linhas Z de 16 contíguas,
+    /// as colunas X com stride fixo e os quatro cantos exatamente uma vez.
+    #[cfg(feature="qa-snapshot-halo")]
+    fn capture_resident_halo(chunk:&Chunk,tint_seed:Option<u64>,neighbors:[&Chunk;8])->Self{
+        let [nw,n,ne,w,e,sw,s,se]=neighbors;
+        let mut snap=Self::capture_interior(chunk,tint_seed,None);
+        // Todas as contas são índices fixos dos dois layouts densos;
+        // não há consulta de coordenada de mundo, lookup ou rem_euclid.
+        #[inline]
+        fn cell(snap:&mut ChunkSnapshot,dst:usize,neighbor:&Chunk,src:usize){
+            snap.blocks[dst]=neighbor.blocks()[src];
+            snap.sky_light[dst]=neighbor.sky_light()[src];
+            snap.block_light[dst]=neighbor.block_light()[src];
+        }
+        #[inline]
+        fn row(snap:&mut ChunkSnapshot,dst:usize,neighbor:&Chunk,src:usize){
+            let len=CHUNK_SIZE as usize;
+            snap.blocks[dst..dst+len].copy_from_slice(&neighbor.blocks()[src..src+len]);
+            snap.sky_light[dst..dst+len].copy_from_slice(&neighbor.sky_light()[src..src+len]);
+            snap.block_light[dst..dst+len].copy_from_slice(&neighbor.block_light()[src..src+len]);
+        }
+        let size=CHUNK_SIZE as usize;
+        let pad=PAD as usize;
+        let edge=size-1;
+        for y in 0..WORLD_HEIGHT as usize{
+            let dst=y*pad*pad;
+            let src=y*size*size;
+            row(&mut snap,dst+1,n,src+edge*size);
+            row(&mut snap,dst+(pad-1)*pad+1,s,src);
+            for z in 0..size{
+                let d=dst+(z+1)*pad;
+                let q=src+z*size;
+                cell(&mut snap,d,w,q+edge);
+                cell(&mut snap,d+pad-1,e,q);
+            }
+            cell(&mut snap,dst,nw,src+edge*size+edge);
+            cell(&mut snap,dst+pad-1,ne,src+edge*size);
+            cell(&mut snap,dst+(pad-1)*pad,sw,src+edge);
+            cell(&mut snap,dst+pad*pad-1,se,src);
+        }
+        snap
+    }
+
+    fn capture_sampled<
+        S: Fn(i32, i32, i32) -> Option<(BlockId, u8, u8)>,
+        M: Fn(i32, i32, i32) -> (u8, u8),
+    >(
+        chunk: &Chunk,
+        tint_seed: Option<u64>,
+        sample: S,
+        missing_light: M,
+        #[cfg(feature="qa-snapshot-halo")] mut profile:Option<&mut SnapshotCaptureProfile>,
+    ) -> Self {
+        let mut snap=Self::capture_interior(chunk,tint_seed,
+            #[cfg(feature="qa-snapshot-halo")]
+            profile.as_deref_mut(),
+        );
+        #[cfg(feature="qa-snapshot-halo")]
+        let halo=profile.as_ref().map(|_|std::time::Instant::now());
         // Borda de 1 bloco: laterais x=-1/16 em toda linha z, e as
         // linhas z=-1/16 inteiras (cantos incluídos uma vez só).
         let border_cell = |snap: &mut Self, x: i32, y: i32, z: i32| {
@@ -696,6 +836,8 @@ impl ChunkSnapshot {
                 border_cell(&mut snap, x, y, CHUNK_SIZE);
             }
         }
+        #[cfg(feature="qa-snapshot-halo")]
+        if let (Some(p),Some(t))=(profile,halo){p.halo_ns=ns_since(t);}
         snap
     }
 
