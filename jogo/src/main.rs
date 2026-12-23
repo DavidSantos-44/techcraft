@@ -29,6 +29,19 @@ fn fatal(message: &str) -> ! {
 fn main() {
     use jogo_voxel::launch_root::{select_process,install_process_binding,CHECK_ARG};
     let check=std::env::args_os().skip(1).eq([std::ffi::OsString::from(CHECK_ARG)]);
+    #[cfg(feature="qa-nether-lava-save")]
+    let lava_probe=std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-lava-v113-probe")]);
+    #[cfg(feature="qa-nether-lava-save")]
+    let lava_prepare=std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-lava-v113-prepare")]);
+    #[cfg(feature="qa-nether-lava-save")]
+    let lava_probe_early=std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-lava-v113-probe-early")]);
+    // QA diagnostic deliberately tests bad initialization order. It
+    // touches only the in-memory table, never paths, logs or saves.
+    #[cfg(feature="qa-nether-lava-save")]
+    if lava_probe_early{
+        let _=jogo_voxel::block::BlockRegistry::new();
+        let _=jogo_voxel::chunk::Chunk::new(jogo_voxel::chunk::ChunkPos::new(0,0));
+    }
     // Validação antes de qualquer log/config/save. Um lançamento
     // geral inválido jamais cai na pasta do executável.
     let binding=match select_process(){
@@ -42,6 +55,12 @@ fn main() {
     }
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
+    }
+    #[cfg(feature="qa-nether-lava-save")]
+    if lava_probe||lava_prepare||lava_probe_early{
+        let result=if lava_prepare{jogo_voxel::lava_runtime::prepare_scene()}else{jogo_voxel::lava_runtime::process_probe()};
+        if let Err(e)=result{eprintln!("LAVA_RUNTIME_REFUSED {e}");std::process::exit(1);}
+        return;
     }
     if check{
         let cwd=std::env::current_dir().expect("cwd verificado");

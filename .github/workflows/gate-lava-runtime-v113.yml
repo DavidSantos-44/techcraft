@@ -1,0 +1,47 @@
+name: "TechCraft QA: V113 lava runtime autenticado"
+on:
+  push:
+    branches: ['dot/qa-lava-runtime-v113']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  runtime:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Executável headless feature-on e matriz de processo
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --no-default-features --features qa-nether-lava-save --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'build runtime'}
+          $out=@(python qa/lava-v113/process_scope.py target/debug/jogo-voxel-david.exe)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'LAVA_RUNTIME_MATRIX_OK') -or -not ($out -cmatch 'LAVA_RUNTIME_CODEC_REJECT_OK')){throw 'runtime não comprovado'}
+      - name: Regressões core e água, feature-on sem binding
+        working-directory: jogo
+        run: cargo +stable test --locked --no-default-features --features qa-nether-lava-save --lib --test dot_lava_runtime_off --test dot_backup_versoes --test dot_rio_proveniencia
+      - name: Biblioteca comum feature-off
+        working-directory: jogo
+        run: cargo +stable test --locked --no-default-features --test dot_lava_runtime_off
+      - name: Checa lib e bin comuns
+        working-directory: jogo
+        run: cargo +stable check --locked --lib --bin jogo-voxel-david
+      - name: Checa lib e bin render com QA
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,qa-nether-lava-save --lib --bin jogo-voxel-david

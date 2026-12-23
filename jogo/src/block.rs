@@ -187,6 +187,10 @@ pub const WATER_FALLING: BlockId = BlockId(123);
 /// Lava correndo nível 1..3 = 124..127; caindo = 127.
 pub const LAVA_FLOWING: BlockId = BlockId(124);
 pub const LAVA_FALLING: BlockId = BlockId(127);
+#[cfg(feature="qa-nether-lava-save")]
+pub const LAVA_NETHER_LEVEL_FIRST: BlockId = BlockId(975);
+#[cfg(feature="qa-nether-lava-save")]
+pub const LAVA_NETHER_LEVEL_LAST: BlockId = BlockId(981);
 // Dimensão infernal (IDs 128..): rocha/minérios próprios, árvore e
 // fungo carmesim, bloco de quartzo e o interior do portal em dois
 // eixos (plano ao longo de X = fino em Z; ao longo de Z = fino em X).
@@ -1115,6 +1119,9 @@ pub fn fluid_info(id: BlockId) -> Option<(FluidKind, u8, bool)> {
         LAVA => Some((FluidKind::Lava, 0, false)),
         WATER_FALLING => Some((FluidKind::Water, 1, true)),
         LAVA_FALLING => Some((FluidKind::Lava, 1, true)),
+        #[cfg(feature="qa-nether-lava-save")]
+        _ if crate::lava_runtime::extended(id)&&crate::lava_runtime::enabled() =>
+            Some((FluidKind::Lava,(id.0-LAVA_NETHER_LEVEL_FIRST.0+1)as u8,false)),
         _ if (WATER_FLOWING.0..WATER_FLOWING.0 + 7).contains(&id.0) => {
             Some((FluidKind::Water, (id.0 - WATER_FLOWING.0 + 1) as u8, false))
         }
@@ -1143,6 +1150,8 @@ pub fn fluid_max_level(kind: FluidKind) -> u8 {
 /// Altura visual 0..1 do fluido (fonte/caindo quase cheios).
 pub fn fluid_height(id: BlockId) -> Option<f32> {
     let (kind, level, falling) = fluid_info(id)?;
+    #[cfg(feature="qa-nether-lava-save")]
+    if crate::lava_runtime::extended(id){return Some((8-level)as f32/9.);}
     if level == 0 || falling { return Some(0.875); }
     let max = fluid_max_level(kind) as f32;
     Some(0.875 - (level as f32 - 1.0) * (0.75 / max))
@@ -1726,7 +1735,11 @@ pub fn is_full_cube(id: BlockId) -> bool {
         }
         table
     };
-    TABLE.get(id.0 as usize).copied().unwrap_or_else(|| is_full_cube_reference(id))
+    TABLE.get(id.0 as usize).copied().unwrap_or_else(|| {
+        #[cfg(feature="qa-nether-lava-save")]
+        if crate::lava_runtime::extended(id)&&crate::lava_runtime::enabled(){return false;}
+        is_full_cube_reference(id)
+    })
 }
 
 const fn is_full_cube_reference(id: BlockId) -> bool {
@@ -3162,6 +3175,13 @@ impl BlockRegistry {
             r.defs.push(BlockDef{name:"trepadeira de caverna",solid:false,opaque:false,emission:s.emission(),light_attenuation:1,
                 colors:[[0.54,0.68,0.28];3],tiles:[s.tile();3],hardness:0.,preferred_tool:None,min_tool_tier:0,
                 drop:if s.berries{Some((it::ITEM_GLOW_BERRIES,1,1))}else{None},xp_drop:(0,0),..stone});
+        }
+        #[cfg(feature="qa-nether-lava-save")]
+        if crate::lava_runtime::enabled(){
+            let fluid=r.defs[LAVA_FLOWING.0 as usize];
+            while r.defs.len()<LAVA_NETHER_LEVEL_FIRST.0 as usize{r.defs.push(reserved);}
+            assert_eq!(r.defs.len(),LAVA_NETHER_LEVEL_FIRST.0 as usize,"reserved lava IDs collide");
+            for _ in LAVA_NETHER_LEVEL_FIRST.0..=LAVA_NETHER_LEVEL_LAST.0{r.defs.push(fluid);}
         }
         r
     }

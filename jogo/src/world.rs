@@ -78,6 +78,8 @@ pub struct World {
     /// Qual dimensão este mundo é (principal ou infernal).
     pub dimension: Dimension,
     pub registry: BlockRegistry,
+    #[cfg(feature="qa-nether-lava-save")]
+    qa_nether_lava: bool,
     /// Ativado só pela bancada que grava VRC2; mundo legado fica None.
     pub restock_clock: Option<crate::village_restock::DayStamp>,
     /// Inventário privado e lavoura somente no mundo QA marcado.
@@ -135,6 +137,31 @@ pub struct World {
 }
 
 impl World {
+    /// Dedicated QA mode; existing populated worlds cannot enroll.
+    #[cfg(feature="qa-nether-lava-save")]
+    pub fn enable_nether_lava_qa(&mut self)->bool{
+        if !crate::lava_runtime::enabled()||self.dimension!=Dimension::Infernal||!self.chunks.is_empty(){return false;}
+        self.qa_nether_lava=true;true
+    }
+    #[cfg(feature="qa-nether-lava-save")]
+    pub fn nether_lava_qa(&self)->bool{self.qa_nether_lava&&self.dimension==Dimension::Infernal}
+    #[cfg(feature="qa-nether-lava-save")]
+    pub(crate) fn restore_nether_lava_qa(&mut self)->bool{
+        if !crate::lava_runtime::enabled()||self.dimension!=Dimension::Infernal{return false;}
+        self.qa_nether_lava=true;true
+    }
+    // Placeholder shares emission/opacity and nonzero flow; masks and
+    // lighting remain valid when restoring the exact block identity.
+    #[cfg(feature="qa-nether-lava-save")]
+    pub(crate) fn restore_nether_lava_cell(&mut self,p:IVec3,b:BlockId)->bool{
+        if !self.nether_lava_qa()||!(0..WORLD_HEIGHT).contains(&p.y)||
+            !(crate::block::LAVA_NETHER_LEVEL_FIRST.0..=crate::block::LAVA_NETHER_LEVEL_LAST.0).contains(&b.0){return false;}
+        let Some(c)=self.chunks.get_mut(&ChunkPos::from_world(p.x,p.z))else{return false;};
+        let x=p.x.rem_euclid(CHUNK_SIZE);let z=p.z.rem_euclid(CHUNK_SIZE);
+        if c.get(x,p.y,z)!=crate::block::LAVA_FLOWING{return false;}
+        c.set(x,p.y,z,b);true
+    }
+
     /// Mundo principal com a seed base.
     pub fn new(seed: u64) -> Self {
         Self::new_dimension(seed, Dimension::Overworld)
@@ -146,6 +173,8 @@ impl World {
             seed: dimension.seed_for(base_seed),
             dimension,
             registry: BlockRegistry::new(),
+            #[cfg(feature="qa-nether-lava-save")]
+            qa_nether_lava:false,
             restock_clock: None,
             villager_farm:None,
             villager_breed:None,
@@ -847,6 +876,10 @@ impl World {
     }
 
     pub fn insert_chunk(&mut self, chunk: Chunk) {
+        #[cfg(feature="qa-nether-lava-save")]
+        if crate::lava_runtime::enabled()&&!self.nether_lava_qa()&&chunk.section_summaries().iter().any(|s|s.any_id(crate::lava_runtime::extended))&&
+            chunk.blocks().iter().copied().any(crate::lava_runtime::extended){return;}
+
         let pos = chunk.pos;
         self.replace_observer_chunk(&chunk);
         self.chunks.insert(pos, chunk);
@@ -859,6 +892,11 @@ impl World {
     /// áreas. Inserir um a um relightava os mesmos vizinhos repetidos
     /// (4 chunks vizinhos = 20 relights de chunk; em lote, ~8).
     pub fn insert_chunks_batch(&mut self, chunks: Vec<Chunk>) {
+        #[cfg(feature="qa-nether-lava-save")]
+        let chunks=if crate::lava_runtime::enabled()&&!self.nether_lava_qa(){chunks.into_iter().filter(|c|
+            !c.section_summaries().iter().any(|s|s.any_id(crate::lava_runtime::extended))||
+            !c.blocks().iter().copied().any(crate::lava_runtime::extended)).collect()}else{chunks};
+
         let mut positions: Vec<ChunkPos> = Vec::new();
         for chunk in chunks {
             let pos = chunk.pos;
@@ -1247,6 +1285,8 @@ impl World {
     /// Coloca bloco; cria o chunk (vazio, sem geração) se ainda não existir,
     /// para edição nunca falhar silenciosamente. Retorna o bloco anterior.
     pub fn set_block(&mut self, p: IVec3, id: BlockId) -> BlockId {
+        #[cfg(feature="qa-nether-lava-save")]
+        if crate::lava_runtime::extended(id)&&!self.nether_lava_qa(){return self.get_block(p);}
         if !(0..WORLD_HEIGHT).contains(&p.y) {
             return AIR;
         }
@@ -1296,6 +1336,8 @@ impl World {
     /// religa uma vez no fim com `relight_positions`. Sem isso, cada
     /// célula de água espalhando religava vários chunks inteiros.
     pub fn set_block_quiet(&mut self, p: IVec3, id: BlockId) -> BlockId {
+        #[cfg(feature="qa-nether-lava-save")]
+        if crate::lava_runtime::extended(id)&&!self.nether_lava_qa(){return self.get_block(p);}
         if !(0..WORLD_HEIGHT).contains(&p.y) {
             return AIR;
         }
