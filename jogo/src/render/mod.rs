@@ -2736,7 +2736,15 @@ impl App {
         // Pede geração às threads até o teto de trabalhos em voo; a
         // thread principal nunca gera chunk (só o prime do spawn/save).
         let room = self.config.load_budget.saturating_sub(self.generation.in_flight());
+        #[cfg(feature="experimental-natural-springs")]
+        let room=if self.world.dimension==Dimension::Overworld {
+            self.generation.spring_room().map_or(room,|limit|room.min(limit))
+        }else{room};
         let plan = self.streamer.plan(&mut self.world, center, room);
+        #[cfg(feature="experimental-natural-springs")]
+        if self.world.dimension==Dimension::Overworld&&self.generation.has_spring(){
+            for &pos in &plan.cancelled{self.generation.cancel_spring(pos);}
+        }
         if !plan.unloaded.is_empty() {
             let changes = self.stone_plates.release_where(&mut self.world,&mut self.redstone,
                 |p,_| !self.streamer.is_active(ChunkPos::from_world(p.x,p.z)));
@@ -2764,6 +2772,18 @@ impl App {
             self.mesh_queue.retain(|pos| self.mesh_queued.contains(pos));
         }
         for pos in plan.load_requests {
+            #[cfg(feature="experimental-natural-springs")]
+            if self.world.dimension==Dimension::Overworld{
+                if let Some(submitted)=self.generation.submit_spring(self.world.seed,pos){
+                    if !submitted{
+                        // A fila de controle pode estar cheia neste frame.
+                        // Canal fechado é terminal, não geração padrão.
+                        if self.generation.spring_terminal_for(self.world.seed){self.streamer.defer_load(pos,true);}
+                        else{self.streamer.retry_load(pos);}
+                    }
+                    continue;
+                }
+            }
             self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
         }
         for pos in plan.loaded {
@@ -2789,7 +2809,41 @@ impl App {
         let mut inserted = 0;
         let mut discarded = 0;
         while inserted < self.config.insert_budget && budget.allow(StreamQueue::Insert) {
+            #[cfg(not(feature="experimental-natural-springs"))]
             let Some((dimension, seed, chunk)) = self.generation.try_recv() else { break };
+            #[cfg(feature="experimental-natural-springs")]
+            let (dimension,seed,chunk)={
+                use crate::{jobs::StreamGeneration,spring_runtime::Event};
+                match self.generation.try_recv_stream(){
+                    None=>break,
+                    Some(StreamGeneration::Standard(d,s,c))=>{
+                        // Um provider instalado nunca recebe fallback seco
+                        // da fila comum, nem mesmo uma resposta antiga.
+                        if d==Dimension::Overworld&&self.generation.has_spring(){
+                            discarded+=1;if discarded>8{break;}continue;
+                        }
+                        (d,s,c)
+                    }
+                    Some(StreamGeneration::Spring(Event::Ready(c))) if self.world.dimension==Dimension::Overworld=>{
+                        (Dimension::Overworld,self.world.seed,c)
+                    }
+                    Some(StreamGeneration::Spring(event))=>{
+                        // Não gasta uma unidade de inserção: nenhum bloco
+                        // é inserido. Mesmo teto de descartes por frame.
+                        if self.world.dimension==Dimension::Overworld{
+                            match event{
+                                Event::Pending(p)=>self.streamer.defer_load(p,false),
+                                Event::Veto(p)=>self.streamer.defer_load(p,true),
+                                Event::Retry(p)=>self.streamer.retry_load(p),
+                                Event::Published=>self.streamer.wake_deferred(),
+                                Event::Closed=>self.streamer.close_deferred(),
+                                _=>{}
+                            }
+                        }
+                        discarded+=1;if discarded>8{break;}continue;
+                    }
+                }
+            };
             if dimension != self.world.dimension || seed != self.world.seed {
                 discarded += 1;
                 if discarded > 8 { break; }
@@ -7483,6 +7537,8 @@ impl App {
         self.campfire_view.clear();
         self.falling.suspend_all();
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
+        #[cfg(feature="experimental-natural-springs")]
+        self.generation.reset_spring_epoch(self.stream_epoch);
         self.streamer = ChunkStreamer::new(StreamConfig {
             radius: self.config.radius,
             unload_margin: 1,
@@ -7507,7 +7563,13 @@ impl App {
             }
         }
         self.ensure_inner_gateway();
-        for pos in self.streamer.prime(&mut self.world, center, 2) {
+        #[cfg(not(feature="experimental-natural-springs"))]
+        let primed=self.streamer.prime(&mut self.world,center,2);
+        #[cfg(feature="experimental-natural-springs")]
+        let primed=if self.world.dimension==Dimension::Overworld&&self.generation.has_spring(){
+            self.streamer.prime_resident_only(&self.world,center,2)
+        }else{self.streamer.prime(&mut self.world,center,2)};
+        for pos in primed {
             self.check_chorus_support_on_arrival(pos);
             self.falling.loaded(&self.world, pos);
             self.fluids.notify_primed_chunk_border(&self.world, pos);
@@ -7523,6 +7585,11 @@ impl App {
     }
 
     fn replace_city_profile(&mut self, profile: Option<save::end_city_profile::CityProfile>) {
+        // Nunca leva o canal de uma assinatura de save para outra, nem
+        // mesmo quando a seed coincide. Perfil persistido ainda não
+        // tem binding de produção (não reativa automaticamente).
+        #[cfg(feature="experimental-natural-springs")]
+        if self.generation.has_spring(){self.generation=GenerationPool::new(3);}
         // Pools duram uma sessão inteira, nunca reaproveitam resultados
         // de outro save da mesma seed se um dos dois é opt-in.
         if let Some(session)=&profile {
@@ -7653,6 +7720,10 @@ impl App {
     /// portal correspondente do outro lado ou constrói um 4x5 novo lá.
     fn travel_through_portal(&mut self) {
         if self.shulker_session.is_some() { return; }
+        // A prova finita não autoriza create_portal síncrono em uma
+        // região ainda Pending; o canal QA não abre essa rota.
+        #[cfg(feature="experimental-natural-springs")]
+        if self.generation.has_spring(){return;}
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
         let target_dimension = from.other();
@@ -12259,8 +12330,12 @@ impl ApplicationHandler for App {
                     // impede o STR de disputar com o desenho.
                     self.plan_streaming();
                     self.collect_mesh_results();
+                    #[cfg(not(feature="experimental-natural-springs"))]
+                    let insert_eligible = self.generation.in_flight() > 0;
+                    #[cfg(feature="experimental-natural-springs")]
+                    let insert_eligible = self.generation.has_stream_work();
                     let eligible = [
-                        self.generation.in_flight() > 0,
+                        insert_eligible,
                         !self.mesh_ready.is_empty(),
                         !self.mesh_queue.is_empty()
                             && self.meshing.in_flight() < self.config.settings().mesh_in_flight,

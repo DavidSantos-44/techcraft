@@ -2573,6 +2573,212 @@ mod natural_spring_menu_tests {
     }
 
     #[test]
+    #[ignore="App QA provider real: coorte já certificada, espera e publicação assíncrona sem dry fallback"]
+    fn provider_runtime_app_pending_wake_sem_fallback_e_reabre() {
+        use crate::{chunk::{CHUNK_SIZE,WORLD_HEIGHT}, generation::generate_chunk,
+            streaming::FrameBudget,spring_runtime::{Identity,Snapshot,PROVIDER_RECIPE}};
+        use std::{collections::{HashMap,HashSet},sync::Arc};
+        let root=Scratch(std::env::temp_dir().join(format!("tc-provider-runtime-{}-{}",std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
+        let worlds=root.0.join("mundo-nascentes-piloto").join(WORLDS_DIR);
+        std::fs::create_dir_all(&worlds).unwrap();
+        // Esta certificação custa segundos e ocorre FORA de qualquer frame,
+        // antes de criar o canal leve. Nenhum worker do canal chama a prova.
+        let start=Instant::now();
+        let (prepared,ready,footprint)=crate::spring_pilot::qa_provider_app_fixture();
+        let proof_ms=start.elapsed().as_secs_f64()*1000.;
+        let seed=prepared.seed();let spawn=prepared.spawn();
+        let center=ChunkPos::from_world(spawn.0,spawn.2);let east=center.offset(5,0);
+        let first:HashMap<_,_>=ready.iter().filter(|(p,_)|center.chebyshev(**p)<=2)
+            .map(|(&p,c)|(p,Arc::clone(c))).collect();
+        assert_eq!(first.len(),25);assert_eq!(ready.len(),50);assert_eq!(footprint.len(),155);
+        let natural:HashMap<_,_>=ready.keys().map(|&p|(p,Arc::new(generate_chunk(seed,p)))).collect();
+        let mut control=App::build(AudioEngine::silent_for_test);
+        let mut trial=App::build(AudioEngine::silent_for_test);
+        for app in [&mut control,&mut trial]{app.config.radius=2;app.config.load_budget=1;}
+        assert!(control.create_world_from_menu(&worlds,"Controle",seed,GameMode::Survival,None,None,false).unwrap());
+        control.screen=ShellScreen::Playing;
+        trial.publish_spring_world(&worlds,"Coorte",seed,GameMode::Survival,None,prepared);
+        assert_eq!(trial.screen,ShellScreen::Playing);
+        let control_entry=control.current_world.clone().unwrap();let entry=trial.current_world.clone().unwrap();
+        let control_file=std::fs::read(&control_entry.save_path).unwrap();
+        let old_spawn=trial.player.pos;assert_eq!(control.player.pos,old_spawn);
+        let identity=Identity{world:42,seed,profile_epoch:1,recipe:PROVIDER_RECIPE};
+        let first=Snapshot::qa_certified(identity,0,first,HashSet::new());
+        let (pool,publisher)=crate::jobs::GenerationPool::with_qa_spring_runtime(first,trial.stream_epoch).unwrap();
+        trial.generation=pool;
+        control.generation=crate::jobs::GenerationPool::with_qa_spring_ready(seed,natural);
+        for app in [&mut control,&mut trial]{
+            let (ox,oz)=east.origin();app.player.pos.x=ox as f32+8.5;app.player.pos.z=oz as f32+8.5;
+            app.player.vel=Vec3::ZERO;
+        }
+        let insert=|app:&mut App| {
+            let mut budget=FrameBudget::new([app.generation.has_stream_work(),false,false],[3.5,0.4,1.3]);
+            app.insert_ready(&mut budget)
+        };
+        let start=Instant::now();let mut pending=0;
+        // O App realmente pede cada chunk ao canal; a região inicial
+        // ainda não permite preencher o vizinho. Nenhuma malha seca.
+        while pending<25{
+            trial.plan_streaming();assert_eq!(trial.generation.in_flight(),1);
+            loop{
+                assert_eq!(insert(&mut trial),0);
+                if trial.generation.in_flight()==0{break;}
+                assert!(start.elapsed()<Duration::from_secs(20));
+                std::thread::yield_now();
+            }
+            pending+=1;
+        }
+        assert_eq!(trial.streamer.pending_count(),25);
+        let eastern=|app:&App|(-2..=2).flat_map(move|dz|(-2..=2).map(move|dx|east.offset(dx,dz)))
+            .filter(|p|app.world.contains_chunk(*p)||app.streamer.is_active(*p)||app.mesh_queued.contains(p)).count();
+        assert_eq!(eastern(&trial),0);
+        // Sessenta e quatro frames com um worker completamente ocioso;
+        // nenhuma reemissão/rebuild por Pending sem mudança de revisão.
+        let mut costs=Vec::new();
+        for _ in 0..64{
+            let t=Instant::now();trial.plan_streaming();
+            assert_eq!(trial.generation.in_flight(),0);
+            assert_eq!(insert(&mut trial),0);
+            costs.push(t.elapsed().as_secs_f64()*1000.);
+        }
+        costs.sort_by(|a,b|a.total_cmp(b));
+        assert_eq!(eastern(&trial),0);
+        // Uma identidade estrangeira não acorda as vinte e cinco posições.
+        let wrong=Snapshot::qa_certified(Identity{world:43,..identity},1,ready.clone(),HashSet::new());
+        assert!(publisher.try_publish(wrong));
+        let wait_for_ack=|app:&mut App| {
+            let start=Instant::now();
+            while !app.generation.has_stream_work(){
+                assert!(start.elapsed()<Duration::from_secs(10));std::thread::yield_now();
+            }
+            assert_eq!(app.generation.in_flight(),0);
+            assert_eq!(insert(app),0);
+        };
+        wait_for_ack(&mut trial);trial.plan_streaming();assert_eq!(trial.generation.in_flight(),0);
+        assert_eq!(eastern(&trial),0);
+        let next=Snapshot::qa_certified(identity,1,ready,HashSet::new());
+        assert!(publisher.try_publish(next));wait_for_ack(&mut trial);
+        let arrived=|app:&mut App|{
+            app.plan_streaming();assert_eq!(app.generation.in_flight(),1);
+            let start=Instant::now();
+            loop{
+                if insert(app)==1{break;}
+                assert!(start.elapsed()<Duration::from_secs(20));std::thread::yield_now();
+            }
+        };
+        let same_tick=|left:&mut App,right:&mut App|{
+            let a=left.fluids.tick(&mut left.world,0.05);let b=right.fluids.tick(&mut right.world,0.05);
+            assert!(!b.iter().any(|p|footprint.contains_key(p)));
+            let edits=|points:Vec<IVec3>,world:&World|{
+                let mut v:Vec<_>=points.into_iter().map(|p|(p.x,p.y,p.z,world.get_block(p).0)).collect();v.sort_unstable();v
+            };
+            assert_eq!(edits(a,&left.world),edits(b,&right.world));
+            left.fluids.process_light(&mut left.world,Some(east));right.fluids.process_light(&mut right.world,Some(east));
+        };
+        for _ in 0..25{
+            arrived(&mut control);arrived(&mut trial);
+            assert_eq!(control.streamer.active_positions(),trial.streamer.active_positions());
+            for _ in 0..5{same_tick(&mut control,&mut trial);}
+        }
+        for _ in 0..1200{same_tick(&mut control,&mut trial);}
+        assert!(control.fluids.spring_probe_quiescent()&&trial.fluids.spring_probe_quiescent());
+        assert_eq!(control.fluids.light_backlog(),0);assert_eq!(trial.fluids.light_backlog(),0);
+        assert_eq!(trial.generation.in_flight(),0);assert_eq!(trial.streamer.pending_count(),0);
+        for dz in -2..=2{for dx in -2..=2{
+            let pos=east.offset(dx,dz);
+            assert!(trial.streamer.is_active(pos)&&trial.mesh_queued.contains(&pos));
+            let ca=control.world.chunk(pos).unwrap();let cb=trial.world.chunk(pos).unwrap();
+            assert_eq!(ca.river_columns().unwrap_or(&[0;256]),cb.river_columns().unwrap_or(&[0;256]));
+            assert_eq!(ca.aquifer_perimeter().unwrap_or(&[0;60]),cb.aquifer_perimeter().unwrap_or(&[0;60]));
+            let (ox,oz)=pos.origin();let n=CHUNK_SIZE as usize;
+            for (i,(&a,&b)) in ca.blocks().iter().zip(cb.blocks()).enumerate(){
+                let p=IVec3::new(ox+(i%n)as i32,(i/(n*n))as i32,oz+(i/n%n)as i32);
+                assert_eq!(b,footprint.get(&p).copied().unwrap_or(a));
+            }
+            for y in 112..WORLD_HEIGHT{for z in 0..CHUNK_SIZE{for x in 0..CHUNK_SIZE{
+                assert_eq!(ca.light(x,y,z),cb.light(x,y,z));
+            }}}
+        }}
+        let save_pos=trial.player.pos;
+        // Nem prime síncrono pode inventar chunks fora da coorte.
+        let unknown=east.offset(100,0);let (ox,oz)=unknown.origin();
+        trial.player.pos.x=ox as f32+8.5;trial.player.pos.z=oz as f32+8.5;
+        let count=trial.world.chunk_count();trial.reset_streaming_around_player();
+        assert_eq!(trial.world.chunk_count(),count);assert_eq!(trial.streamer.active_count(),0);
+        trial.player.pos=save_pos;trial.reset_streaming_around_player();
+        assert_eq!(trial.streamer.active_count(),25);
+        for (&p,&id) in &footprint{assert_eq!(trial.world.get_block(p),id);}
+        assert!(trial.save_game(),"{}",trial.error_message);
+        // A mudança de save, mesmo seed, invalida identidade e canal.
+        trial.open_world(control_entry.clone());
+        assert_eq!(trial.screen,ShellScreen::Playing);assert!(!trial.generation.has_spring());
+        assert_eq!(std::fs::read(&control_entry.save_path).unwrap(),control_file);
+        // Reabertura do piloto conserva os chunks editados. Não liga
+        // automaticamente o provider (não há binding persistido real).
+        trial.open_world(entry.clone());assert_eq!(trial.screen,ShellScreen::Playing);
+        assert!(!trial.generation.has_spring());
+        for (&p,&id) in &footprint{assert_eq!(trial.world.get_block(p),id);}
+        trial.player.pos=old_spawn;trial.reset_streaming_around_player();
+        for _ in 0..1200{trial.fluids.tick(&mut trial.world,0.05);trial.fluids.process_light(&mut trial.world,Some(center));}
+        for (&p,&id) in &footprint{assert_eq!(trial.world.get_block(p),id);}
+        println!("SPRING_RUNTIME_APP_OK seed=0 pending=25 idle_frames=64 foreign=1 publications=1 arrived=25 meshes=25 writes=155 ticks=1325 prime_unknown=0 reopens=2 control_unchanged=1");
+        println!("SPRING_RUNTIME_APP_CPU proof_off_frame_ms={proof_ms:.3} pending_idle_p50_ms={:.4} p95_ms={:.4} max_ms={:.4}",costs[32],costs[60],costs[63]);
+    }
+
+    #[test]
+    fn provider_runtime_app_cancel_veto_and_same_position_ticket(){
+        use crate::{chunk::Chunk,streaming::{FrameBudget,StreamConfig,ChunkStreamer},
+            spring_runtime::{Identity,Snapshot,PROVIDER_RECIPE}};
+        use std::{collections::{HashMap,HashSet},sync::Arc};
+        // Controle sintético do transporte, não certificado de terreno.
+        // Posiciona o App sobre uma World vazia descartável sem prime.
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(0);
+        app.config.radius=1;app.config.load_budget=2;
+        app.streamer=ChunkStreamer::new(StreamConfig{radius:1,unload_margin:1,load_budget:2});
+        app.screen=ShellScreen::Playing;
+        let center=ChunkPos::new(8,8);let far=center.offset(20,0);
+        let identity=Identity{world:1,seed:0,profile_epoch:1,recipe:PROVIDER_RECIPE};
+        let mut initial=HashMap::new();initial.insert(center,Arc::new(Chunk::new(center)));
+        let veto=center.offset(1,0);
+        let snapshot=Snapshot::qa_certified(identity,0,initial,HashSet::from([veto]));
+        let (pool,_publisher)=crate::jobs::GenerationPool::with_qa_spring_runtime(snapshot,app.stream_epoch).unwrap();
+        app.generation=pool;
+        let move_to=|app:&mut App,pos:ChunkPos|{let (x,z)=pos.origin();app.player.pos.x=x as f32+8.5;app.player.pos.z=z as f32+8.5;app.player.vel=Vec3::ZERO;};
+        let drain=|app:&mut App| {
+            let start=Instant::now();let mut inserted=0;
+            while app.generation.in_flight()>0{
+                let mut budget=FrameBudget::new([true,false,false],[3.5,0.4,1.3]);
+                inserted+=app.insert_ready(&mut budget);
+                assert!(start.elapsed()<Duration::from_secs(10));
+                std::thread::yield_now();
+            }
+            inserted
+        };
+        move_to(&mut app,center);app.plan_streaming();assert_eq!(app.generation.in_flight(),2);
+        move_to(&mut app,far);app.plan_streaming();assert_eq!(app.generation.in_flight(),2);
+        move_to(&mut app,center);app.plan_streaming();assert_eq!(app.generation.in_flight(),2);
+        // Ambos pedidos da primeira visita foram cancelados mesmo que
+        // já estivessem na fila de resposta. Não reutiliza a autorização.
+        assert_eq!(drain(&mut app),0);
+        assert_eq!(app.world.chunk_count(),0);
+        // Nova visita pede novamente; a mesma posição certificada agora entra.
+        let mut inserted=0;let start=Instant::now();
+        loop {
+            app.plan_streaming();let in_flight=app.generation.in_flight();
+            if in_flight==0{break;}
+            inserted+=drain(&mut app);
+            assert!(start.elapsed()<Duration::from_secs(10));
+        }
+        assert_eq!(inserted,1);assert_eq!(app.world.chunk_count(),1);
+        assert!(app.world.contains_chunk(center));assert!(!app.world.contains_chunk(veto));
+        assert_eq!(app.streamer.pending_count(),8);
+        for _ in 0..32{app.plan_streaming();assert_eq!(app.generation.in_flight(),0);}
+        println!("SPRING_RUNTIME_APP_STALE_OK cancelled=2 reissued=1 ready=1 veto=1 pending=7 idle_frames=32");
+    }
+
+    #[test]
     fn piloto_worker_pendente_ou_recusado_nao_publica_arquivo() {
         let root=Scratch(std::env::temp_dir().join(format!("tc-piloto-veto-{}-{}",std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));

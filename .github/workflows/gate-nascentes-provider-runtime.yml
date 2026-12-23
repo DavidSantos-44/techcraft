@@ -1,0 +1,76 @@
+name: "TechCraft QA: canal regional e streaming sem fallback pendente"
+on:
+  push:
+    branches: ['dot/qa-nascentes-provider-runtime']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  runtime:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Canal, planner e custo limitado sem GPU
+        run: |
+          $out=@(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'SPRING_RUNTIME_BOUND_OK cap=16 over=1 wrong=1 duplicate=1 returned=16 inflight=0',
+            'SPRING_RUNTIME_CHANNEL_OK pending=1 ready=3 veto=1 stale=2 publications=1 rejected=4 inflight=0',
+            'SPRING_RUNTIME_PLANNER_OK deferred=9 idle_frames=64 edited=1 wake=7 veto=1 cancelled=7',
+            'SPRING_RUNTIME_PLANNER_CPU_OK radius=6 positions=169 frames=256 requests=0'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Canal ou planner regressou'}
+      - name: App real suspende Pending, recebe publicação e conserva prova de água
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib provider_runtime_app_ -- --include-ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'SPRING_RUNTIME_APP_OK seed=0 pending=25 idle_frames=64 foreign=1 publications=1 arrived=25 meshes=25 writes=155 ticks=1325 prime_unknown=0 reopens=2 control_unchanged=1',
+            'SPRING_RUNTIME_APP_STALE_OK cancelled=2 reissued=1 ready=1 veto=1 pending=7 idle_frames=32',
+            'SPRING_RUNTIME_APP_CPU proof_off_frame_ms='
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'App real de provider falhou'}
+      - name: Controle normal e água aprovada (sem feature)
+        run: |
+          cargo +stable test --locked --release --test base3 streaming_assincrono_plano_e_cancelamento
+          if($LASTEXITCODE -ne 0){throw 'Streaming normal regressou'}
+          cargo +stable test --locked --release --test base3 threads_de_geracao_entregam_chunk_igual_ao_sincrono
+          if($LASTEXITCODE -ne 0){throw 'Geração normal regressou'}
+          cargo +stable test --locked --release --test dot_rio_continuidade --test dot_rio_proveniencia --test dot_aquiferos_profundos --test dot_agua_java_referencia --test dot_agua_laminar_java --test dot_agua_java_empurrao
+          if($LASTEXITCODE -ne 0){throw 'Água externa regressou'}
+      - name: Compilar o jogo sem provider e com feature ainda inativa
+        run: |
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'Núcleo comum regressou'}
+          cargo +stable check --locked --features render,audio,experimental-natural-springs --lib
+          if($LASTEXITCODE -ne 0){throw 'Feature opt-in regressou'}

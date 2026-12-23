@@ -253,6 +253,12 @@ pub struct StreamPlan {
     pub pending: usize,
 }
 
+#[cfg(feature="experimental-natural-springs")]
+#[derive(Default)]
+struct DeferredLoads {
+    pending:HashSet<ChunkPos>,
+    veto:HashSet<ChunkPos>,
+}
 pub struct ChunkStreamer {
     config: StreamConfig,
     center: Option<ChunkPos>,
@@ -262,6 +268,8 @@ pub struct ChunkStreamer {
     active: HashSet<ChunkPos>,
     loading: HashSet<ChunkPos>,
     pending: VecDeque<ChunkPos>,
+    #[cfg(feature="experimental-natural-springs")]
+    deferred:Option<DeferredLoads>,
 }
 
 impl ChunkStreamer {
@@ -273,6 +281,8 @@ impl ChunkStreamer {
             active: HashSet::new(),
             loading: HashSet::new(),
             pending: VecDeque::new(),
+            #[cfg(feature="experimental-natural-springs")]
+            deferred:None,
         }
     }
 
@@ -304,7 +314,45 @@ impl ChunkStreamer {
     }
 
     pub fn pending_count(&self) -> usize {
-        self.pending.len() + self.loading.len()
+        let count=self.pending.len()+self.loading.len();
+        #[cfg(feature="experimental-natural-springs")]
+        if let Some(deferred)=&self.deferred{return count+deferred.pending.len()+deferred.veto.len();}
+        count
+    }
+
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn defer_load(&mut self,pos:ChunkPos,veto:bool){
+        if !self.loading.remove(&pos){return;}
+        let deferred=self.deferred.get_or_insert_with(DeferredLoads::default);
+        if veto{deferred.veto.insert(pos);}else{deferred.pending.insert(pos);}
+    }
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn retry_load(&mut self,pos:ChunkPos){
+        if self.loading.remove(&pos){self.center=None;}
+    }
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn wake_deferred(&mut self){
+        if let Some(deferred)=&mut self.deferred{
+            if !deferred.pending.is_empty(){deferred.pending.clear();self.center=None;}
+        }
+    }
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn close_deferred(&mut self){
+        // Canal interrompido não tem substituto. Retém as posições
+        // faltantes em Veto até a sessão terminar.
+        let deferred=self.deferred.get_or_insert_with(DeferredLoads::default);
+        deferred.veto.extend(self.loading.drain());deferred.veto.extend(deferred.pending.drain());
+    }
+
+    /// Prime do perfil certificado: NÃO gera chunks faltando na main.
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn prime_resident_only(&mut self,world:&World,center:ChunkPos,radius:i32)->Vec<ChunkPos>{
+        let mut loaded=Vec::new();
+        for dz in -radius..=radius{for dx in -radius..=radius{
+            let pos=center.offset(dx,dz);
+            if world.contains_chunk(pos)&&self.active.insert(pos){self.loading.remove(&pos);loaded.push(pos);}
+        }}
+        self.center=None;loaded
     }
 
     /// Carrega de uma vez uma área pequena ao redor do centro (spawn /
@@ -333,6 +381,8 @@ impl ChunkStreamer {
             for dx in -r..=r {
                 let pos = center.offset(dx, dz);
                 if !self.active.contains(&pos) && !self.loading.contains(&pos) {
+                    #[cfg(feature="experimental-natural-springs")]
+                    if self.deferred.as_ref().is_some_and(|d|d.pending.contains(&pos)||d.veto.contains(&pos)){continue;}
                     wanted.push(pos);
                 }
             }
@@ -377,6 +427,17 @@ impl ChunkStreamer {
             .collect();
         for pos in &cancelled {
             self.loading.remove(pos);
+        }
+        #[cfg(feature="experimental-natural-springs")]
+        if let Some(deferred)=&mut self.deferred{
+            let mut resident=false;let radius=self.config.radius;
+            for slots in [&mut deferred.pending,&mut deferred.veto]{
+                slots.retain(|p|{
+                    if world.contains_chunk(*p){resident=true;false}
+                    else{p.chebyshev(center)<=radius}
+                });
+            }
+            if resident{self.center=None;}
         }
         if self.center != Some(center) {
             self.center = Some(center);
@@ -423,7 +484,7 @@ impl ChunkStreamer {
             }
             budget -= 1;
         }
-        plan.pending = self.pending.len() + self.loading.len();
+        plan.pending = self.pending_count();
         plan
     }
 
@@ -461,4 +522,69 @@ impl ChunkStreamer {
         report.pending = self.pending.len() + self.loading.len();
         report
     }
+}
+
+#[cfg(all(test,feature="experimental-natural-springs"))]
+#[test]
+fn provider_deferred_planner_preserves_edited_priority_no_retry_before_wake(){
+    let center=ChunkPos::new(0,0);
+    let mut w=World::new(0);
+    let mut s=ChunkStreamer::new(StreamConfig{radius:1,unload_margin:1,load_budget:9});
+    let plan=s.plan(&mut w,center,9);
+    assert_eq!(plan.load_requests.len(),9);
+    for &p in &plan.load_requests{s.defer_load(p,p==center);}
+    assert_eq!(s.pending_count(),9);
+    assert_eq!(s.loading.len(),0);
+    for _ in 0..64{
+        let p=s.plan(&mut w,center,9);assert!(p.load_requests.is_empty());
+    }
+    assert_eq!(w.chunk_count(),0);
+    // Uma edição persistida aparece enquanto a prova está pendente:
+    // prioridade absoluta, sem pedir chunk novo.
+    let edited=center.offset(1,0);
+    let mut saved=crate::chunk::Chunk::new(edited);saved.edited=true;w.insert_chunk(saved);
+    let plan=s.plan(&mut w,center,9);
+    assert_eq!(plan.loaded,vec![edited]);assert!(plan.load_requests.is_empty());
+    assert!(s.is_active(edited));
+    s.wake_deferred();
+    let plan=s.plan(&mut w,center,9);
+    assert_eq!(plan.load_requests.len(),7);assert!(!plan.load_requests.contains(&center));
+    assert!(!plan.load_requests.contains(&edited));
+    // Uma resposta tardia não pode completar depois que o jogador saiu.
+    let next=center.offset(5,0);
+    let p=s.plan(&mut w,next,9);
+    assert_eq!(p.cancelled.len(),7);
+    for old in plan.load_requests{assert!(!s.complete_load(old));}
+    assert_eq!(p.load_requests.len(),9);
+    println!("SPRING_RUNTIME_PLANNER_OK deferred=9 idle_frames=64 edited=1 wake=7 veto=1 cancelled=7");
+}
+
+#[cfg(all(test,feature="experimental-natural-springs"))]
+#[test]
+fn provider_deferred_planner_bounded_cpu_at_bonito_radius(){
+    // Comparação isolada do custo de planejamento: nenhum worker, mesh,
+    // GPU ou prova de terreno. Mesmo raio e 169 posições em espera.
+    let center=ChunkPos::new(16,16);
+    let cfg=StreamConfig{radius:6,unload_margin:1,load_budget:169};
+    let mut normal=ChunkStreamer::new(cfg);let mut pending=ChunkStreamer::new(cfg);
+    let mut control=World::new(0);let mut trial=World::new(0);
+    let a=normal.plan(&mut control,center,169);let b=pending.plan(&mut trial,center,169);
+    assert_eq!(a,b);assert_eq!(b.load_requests.len(),169);
+    for p in b.load_requests{pending.defer_load(p,false);}
+    let sample=|streamer:&mut ChunkStreamer,world:&mut World|{
+        let mut samples=Vec::with_capacity(256);
+        for _ in 0..256{
+            let start=Instant::now();
+            let plan=streamer.plan(world,center,6);
+            samples.push(start.elapsed().as_secs_f64()*1000.);
+            assert_eq!(plan.pending,169);assert!(plan.load_requests.is_empty());assert!(plan.loaded.is_empty());
+        }
+        samples.sort_by(|a,b|a.total_cmp(b));(samples[128],samples[243],samples[255])
+    };
+    let normal_cpu=sample(&mut normal,&mut control);
+    let pending_cpu=sample(&mut pending,&mut trial);
+    assert_eq!(control.chunk_count(),0);assert_eq!(trial.chunk_count(),0);
+    assert_eq!(normal.loading.len(),169);assert_eq!(pending.loading.len(),0);
+    println!("SPRING_RUNTIME_PLANNER_CPU_OK radius=6 positions=169 frames=256 requests=0 normal_p50_ms={:.5} normal_p95_ms={:.5} pending_p50_ms={:.5} pending_p95_ms={:.5} pending_max_ms={:.5}",
+        normal_cpu.0,normal_cpu.1,pending_cpu.0,pending_cpu.1,pending_cpu.2);
 }
