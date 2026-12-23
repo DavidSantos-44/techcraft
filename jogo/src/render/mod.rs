@@ -9815,6 +9815,7 @@ impl App {
                             // A block is not a hostile mob: no difficulty
                             // multiplier and no player ownership/XP.
                             if self.try_shield_block(projectile.vel*-1.,damage){
+                                self.observe_qa_advancement(crate::advancement::Event::ShieldProjectileBlocked);
                                 let direction=projectile.vel.normalized();
                                 projectile.pos=projectile.pos-direction*0.06;
                                 projectile.vel=projectile.vel*-0.10;
@@ -10002,6 +10003,7 @@ impl App {
                     }
                     (ProjectileKind::SkeletonArrow, ProjectileEvent::HitPlayer) => {
                         if self.try_shield_block(projectile.vel * -1.0, self.hostile_damage(projectile.damage)) {
+                            self.observe_qa_advancement(crate::advancement::Event::ShieldProjectileBlocked);
                             if projectile.deflect_skeleton_arrow() {
                                 self.endgame.projectiles.push(projectile);
                             }
@@ -22690,4 +22692,62 @@ fn advancement_potion_take_cod_capture_real_app_and_reopens(){
     assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);assert_eq!(app.survival.experience.total,4);
     assert!(!app.capture_cod());assert_eq!(app.survival.experience.total,4);
     println!("ADVANCEMENT_CONTAINER_APP_OK glass=0 full=0 water=1 shift=1 drop=1 cod=1 missed=1 xp=4 reopen=1 duplicate=0");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_shield_real_arrows_melee_refused_and_reopen(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,save::PlayerSave,vanilla_data::TagBake,endgame::ProjectileOrigin};
+    let tags=TagBake::default();
+    let catalog=||Catalog::new(vec![Advancement::from_local("story/qa_shield",br#"{"criteria":{"a":{"trigger":"minecraft:entity_hurt_player","conditions":{"damage":{"type":{"tags":[{"expected":true,"id":"minecraft:is_projectile"}]},"blocked":true}}}},"rewards":{"experience":2}}"#,&tags,|_|None).unwrap()]).unwrap();
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-adv-shield-{}-{nonce}",std::process::id()));std::fs::create_dir(&root).unwrap();
+    struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(root.clone());let seed=34;let feet=Vec3::new(5.5,160.,7.5);
+    let mut world=World::new(seed);
+    for x in 2..10{for z in 2..13{for y in 159..164{world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else{crate::block::AIR});}}}
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA avanço escudo",seed,GameMode::Survival.name()).unwrap();
+    let mut survival=SurvivalState::new();survival.mode=GameMode::Survival;let r=ItemRegistry::new();
+    survival.inventory.slots[0]=Some(ItemStack::new(&r,crate::item::ITEM_SHIELD,1));
+    save::save_game(&world,&PlayerSave::new(feet,0.,0.,feet,survival),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(catalog());app.screen=ShellScreen::Playing;app.eco=None;app.grabbed=true;app.mobs.clear();
+    app.settings.difficulty=crate::shell::Difficulty::Normal;
+    let shoot=|a:&mut App,kind:ProjectileKind,front:bool,origin:ProjectileOrigin|{
+        let dz=if front{-2.5}else{2.5};
+        let p=feet+Vec3::new(0.,0.9,dz);
+        let vel=Vec3::new(0.,0.,-dz.signum()*50.);
+        a.endgame.projectiles.push(Projectile::new(kind,p,vel,4.).with_origin(origin));
+        for _ in 0..5{a.tick_projectiles(0.05,true);}
+        a.endgame.projectiles.clear();
+    };
+    let owner=ProjectileOrigin::Mob{kind:MobKind::Skeleton,id:11};
+    app.player=Player::new(feet);
+    assert!(app.shield.begin_in_hand(&app.survival,crate::shield::ShieldHand::Main));
+    for _ in 0..5{app.shield.advance_hands(&app.survival,0.05);}
+    // Melee uses the same shield helper and does not count.
+    assert!(app.try_shield_block(Vec3::new(0.,0.,-1.),4.));assert_eq!(app.survival.experience.total,0);
+    // Rear arrow lands despite the raised shield and must not count.
+    let hp=app.survival.health;
+    shoot(&mut app,ProjectileKind::SkeletonArrow,false,owner);
+    assert!(app.survival.health<hp);assert_eq!(app.survival.experience.total,0);
+    let hp=app.survival.health;
+    shoot(&mut app,ProjectileKind::SkeletonArrow,true,owner);
+    assert_eq!(app.survival.health,hp);assert_eq!(app.survival.experience.total,2);
+    let progress=app.advancement_session.as_ref().unwrap().progress.clone();
+    let saved_shield=app.held_stack().unwrap();
+    assert!(app.save_game());assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(catalog());app.eco=None;app.screen=ShellScreen::Playing;app.player=Player::new(feet);app.mobs.clear();
+    assert_eq!(app.held_stack().unwrap(),saved_shield);
+    assert!(app.shield.begin_in_hand(&app.survival,crate::shield::ShieldHand::Main));
+    for _ in 0..5{app.shield.advance_hands(&app.survival,0.05);}
+    let hp=app.survival.health;
+    shoot(&mut app,ProjectileKind::DispenserArrow,true,ProjectileOrigin::Dispenser{pos:IVec3::new(5,160,4)});
+    assert_eq!(app.survival.health,hp);assert_eq!(app.survival.experience.total,2);
+    assert_ne!(app.held_stack().unwrap(),saved_shield);
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);
+    assert!(app.save_game());app.load_save_from(&entry.save_path).unwrap();
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);
+    assert_eq!(app.survival.experience.total,2);
+    println!("ADVANCEMENT_SHIELD_APP_OK melee=0 back=0 skeleton=1 dispenser=1 xp=2 reopens=2 duplicate=0");
 }

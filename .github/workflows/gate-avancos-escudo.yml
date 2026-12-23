@@ -1,0 +1,46 @@
+name: "TechCraft QA: avanço de escudo contra flechas reais"
+on:
+  push:
+    branches: ['dot/qa-geral19-avancos-escudo']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Bloqueio real, sem crédito por costas ou melee
+        run: |
+          $features='render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $out=@(cargo test --locked --features $features --lib --test dot_escudo --test dot_esqueleto --test dot_arco --test dot_drops_save -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'ADVANCEMENT_SHIELD_RULE_OK supported=1 refused=4 repeat=0',
+            'ADVANCEMENT_SHIELD_APP_OK melee=0 back=0 skeleton=1 dispenser=1 xp=2 reopens=2 duplicate=0',
+            'ADVANCEMENT_CONTAINER_APP_OK glass=0 full=0 water=1 shift=1 drop=1 cod=1 missed=1 xp=4 reopen=1 duplicate=0',
+            'ADVANCEMENT_ANIMAL_APP_OK feeds=2 before_birth=0 births=1 tame_fail=1 tame=1 xp=6 reopens=2 duplicate=0',
+            'GENERAL_PROJECTILE_30_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 native=76 exact=1 reopens=2 reversed=1 removal=1'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Regressão de escudo/avanços'}
+      - name: Todos os alvos
+        run: cargo check --locked --all-targets --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array
