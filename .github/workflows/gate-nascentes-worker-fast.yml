@@ -1,0 +1,55 @@
+name: "TechCraft QA: worker regional A/B completo"
+on:
+  push:
+    branches: ['dot/qa-nascentes-worker-fast']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  combined:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: A/B real do App, traces e bytes do save
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib provider_background_app_qa_worker_ab -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_WORKER_AB.*trace_equal=true save_equal=true')){throw 'Worker A/B divergiu ou ficou abaixo do limiar'}
+      - name: Restore independente com segunda reabertura fast
+        run: |
+          $out=@(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_spr3_independent_restore_two_reopens -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_RESTORE_INDEPENDENT_OK reopens=2 certified=50 invalid_early=8 mismatch=1 cancelled=1 busy=1 stale=1 unknown=2 removed=2 edits=2 original=1')){throw 'Restore combinado regressou'}
+      - name: Canal e controles comuns
+        run: |
+          cargo +stable test --locked --release --features experimental-natural-springs --lib provider_channel_
+          if($LASTEXITCODE -ne 0){throw 'Canal regressou'}
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'Núcleo normal regressou'}
+          cargo +stable check --locked --lib --features experimental-natural-springs
+          if($LASTEXITCODE -ne 0){throw 'Feature opt-in regressou'}

@@ -114,6 +114,24 @@ impl LightTarget<'_> {
     fn block_light_mut(&mut self) -> &mut [u8] { self.block }
 }
 
+#[cfg(all(test,feature="experimental-natural-springs"))]
+thread_local!{
+    static QA_LIGHT_PROFILE:std::cell::Cell<Option<(usize,[f64;6])>>=const{std::cell::Cell::new(None)};
+    static QA_BORDER_FAST:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+}
+#[cfg(all(test,feature="experimental-natural-springs"))]
+pub(crate) fn qa_border_fast(value:bool){QA_BORDER_FAST.with(|p|p.set(value));}
+#[cfg(all(test,feature="experimental-natural-springs"))]
+pub(crate) fn qa_light_profile_values()->Option<(usize,[f64;6])>{QA_LIGHT_PROFILE.with(|p|p.get())}
+#[cfg(all(test,feature="experimental-natural-springs"))]
+pub(crate) fn qa_light_profile_start(){QA_LIGHT_PROFILE.with(|p|p.set(Some((0,[0.;6]))));}
+#[cfg(all(test,feature="experimental-natural-springs"))]
+pub(crate) fn qa_light_profile_finish()->(usize,[f64;6]){QA_LIGHT_PROFILE.with(|p|p.take().unwrap())}
+#[cfg(all(test,feature="experimental-natural-springs"))]
+fn qa_stamp(profile:bool)->Option<std::time::Instant>{profile.then(std::time::Instant::now)}
+#[cfg(all(test,feature="experimental-natural-springs"))]
+fn qa_ms(t:Option<std::time::Instant>)->f64{t.map_or(0.,|t|t.elapsed().as_secs_f64()*1000.)}
+
 fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     mut chunk: LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
@@ -122,11 +140,16 @@ fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     ambient_sky: Option<u8>,
     reset: bool,
 ) {
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    let (profile,mut phases)=(QA_LIGHT_PROFILE.with(|p|p.get().is_some()),[0.;6]);
+    #[cfg(all(test,feature="experimental-natural-springs"))] let t=qa_stamp(profile);
     if reset {
         chunk.sky_light_mut().fill(0);
         chunk.block_light_mut().fill(0);
     }
 
+    #[cfg(all(test,feature="experimental-natural-springs"))] {phases[0]=qa_ms(t);}
+    #[cfg(all(test,feature="experimental-natural-springs"))] let t=qa_stamp(profile);
     // --- sementes ---
     // Pilha em vez de fila: o ponto fixo da propagação não depende
     // da ordem, e Vec como pilha é o caminho mais barato.
@@ -139,11 +162,22 @@ fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
         seed_sky(&mut chunk, summaries, &mut sky_queue);
     }
 
+    #[cfg(all(test,feature="experimental-natural-springs"))] {phases[1]=qa_ms(t);}
+    #[cfg(all(test,feature="experimental-natural-springs"))] let t=qa_stamp(profile);
     seed_emissives(&mut chunk, summaries, &mut block_queue);
+    #[cfg(all(test,feature="experimental-natural-springs"))] {phases[2]=qa_ms(t);}
+    #[cfg(all(test,feature="experimental-natural-springs"))] let t=qa_stamp(profile);
     seed_border(&mut chunk, summaries, ox, oz, &border, &mut sky_queue, &mut block_queue);
-
+    #[cfg(all(test,feature="experimental-natural-springs"))] {phases[3]=qa_ms(t);}
+    #[cfg(all(test,feature="experimental-natural-springs"))] let t=qa_stamp(profile);
     propagate(&mut chunk, &mut sky_queue, true);
+    #[cfg(all(test,feature="experimental-natural-springs"))] {phases[4]=qa_ms(t);}
+    #[cfg(all(test,feature="experimental-natural-springs"))] let t=qa_stamp(profile);
     propagate(&mut chunk, &mut block_queue, false);
+    #[cfg(all(test,feature="experimental-natural-springs"))] {
+        phases[5]=qa_ms(t);
+        if profile{QA_LIGHT_PROFILE.with(|p|{let (count,mut totals)=p.get().unwrap();for i in 0..6{totals[i]+=phases[i];}p.set(Some((count+1,totals)));});}
+    }
 }
 
 /// Fatia de luz de uma seção: as 16 camadas da seção são contíguas
@@ -309,6 +343,10 @@ fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     sky_queue: &mut Vec<(i32, i32, i32)>,
     block_queue: &mut Vec<(i32, i32, i32)>,
 ) {
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    if QA_BORDER_FAST.with(|p|p.get()){
+        return seed_border_fast(chunk,summaries,ox,oz,border,sky_queue,block_queue);
+    }
     let table = class_table();
     for (section, summary) in summaries.iter().enumerate() {
         if summary.all_opaque() {
@@ -398,6 +436,72 @@ fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
             block_queue.push((lx, y, lz));
         }
     }
+}
+
+// Somente bancada A/B. Mesma iteração de perímetro, mesmas chamadas
+// e ordem de sementes; elimina array temporário de 3 direções por voxel.
+#[cfg(all(test,feature="experimental-natural-springs"))]
+fn seed_border_fast<F:Fn(IVec3)->(BlockId,u8,u8)>(
+    chunk:&mut LightTarget<'_>,summaries:&[SectionSummary;SECTIONS_PER_CHUNK],
+    ox:i32,oz:i32,border:&F,sky_queue:&mut Vec<(i32,i32,i32)>,block_queue:&mut Vec<(i32,i32,i32)>
+){
+    let table=class_table();
+    let mut cell=|lx:i32,y:i32,lz:i32|{
+        let i=Chunk::cell_index(lx,y,lz);
+        let class=classify(table,chunk.blocks[i]);if class.opaque{return;}
+        let att=class.light_attenuation.max(1);
+        let mut sky=chunk.sky[i];let mut block=chunk.block[i];
+        let at=(lx,y,lz);
+        let mut apply=|nx:i32,ny:i32,nz:i32|{
+            let (_,ns,nb)=border(IVec3::new(ox+nx,ny,oz+nz));
+            let ns=ns.saturating_sub(att);
+            if ns>sky{sky=ns;sky_queue.push(at);}
+            let nb=nb.saturating_sub(att);
+            if nb>block{block=nb;block_queue.push(at);}
+        };
+        if lx==0{apply(-1,y,lz);}
+        if lx==CHUNK_SIZE-1{apply(CHUNK_SIZE,y,lz);}
+        if lz==0{apply(lx,y,-1);}
+        if lz==CHUNK_SIZE-1{apply(lx,y,CHUNK_SIZE);}
+        if y==0{apply(lx,-1,lz);}
+        if y==WORLD_HEIGHT-1{apply(lx,WORLD_HEIGHT,lz);}
+        chunk.sky[i]=sky;chunk.block[i]=block;
+    };
+    for (section,summary) in summaries.iter().enumerate(){
+        if summary.all_opaque(){continue;}
+        let y0=section as i32*SECTION_HEIGHT;
+        for lx in [0,CHUNK_SIZE-1]{for y in y0..y0+SECTION_HEIGHT{for lz in 0..CHUNK_SIZE{cell(lx,y,lz);}}}
+        for lz in [0,CHUNK_SIZE-1]{for y in y0..y0+SECTION_HEIGHT{for lx in 1..CHUNK_SIZE-1{cell(lx,y,lz);}}}
+    }
+}
+
+#[cfg(all(test,feature="experimental-natural-springs"))]
+#[test]
+fn provider_border_seed_exact_calls_queues_and_buffers(){
+    let mut queried=0usize;
+    for pos in [crate::chunk::ChunkPos::new(-2,3),crate::chunk::ChunkPos::new(0,0),crate::chunk::ChunkPos::new(10,8)]{
+        let terrain=crate::generation::generate_chunk(0,pos);let (ox,oz)=pos.origin();
+        let block=terrain.blocks();
+        let summary=terrain.section_summaries();
+        let run=|fast:bool|{
+            let mut sky=vec![0;block.len()];let mut blocklight=vec![0;block.len()];
+            // Céu parcial não-zero e sementes de bloco variadas.
+            for i in (0..sky.len()).step_by(19){sky[i]=7;blocklight[i]=3;}
+            let mut sq=vec![(0,0,0)];let mut bq=vec![(1,1,1)];
+            let calls=std::cell::RefCell::new(Vec::new());
+            let border=|p:IVec3|{
+                calls.borrow_mut().push(p);
+                (crate::block::AIR,((p.x*7+p.y*3+p.z*11).rem_euclid(16))as u8,((p.x*3+p.y*11+p.z*5).rem_euclid(16))as u8)
+            };
+            let mut target=LightTarget{blocks:block,sky:&mut sky,block:&mut blocklight};
+            if fast{seed_border_fast(&mut target,summary,ox,oz,&border,&mut sq,&mut bq);}
+            else{seed_border(&mut target,summary,ox,oz,&border,&mut sq,&mut bq);}
+            (sky,blocklight,sq,bq,calls.into_inner())
+        };
+        let a=run(false);let b=run(true);assert_eq!(a,b);queried+=a.4.len();
+    }
+    assert!(queried>0);
+    println!("SPRING_BORDER_EXACT_OK chunks=3 queries={queried} buffers=6 queues=6 identical=1");
 }
 
 fn propagate(chunk: &mut LightTarget<'_>, queue: &mut Vec<(i32, i32, i32)>, sky: bool) {

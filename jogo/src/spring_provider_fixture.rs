@@ -110,6 +110,10 @@ impl Provider {
     }
 }
 
+thread_local!{
+    static BORDER_CASES:std::cell::RefCell<Option<Vec<(usize,[f64;6])>>> = const{std::cell::RefCell::new(None)};
+    static WORKER_CASES:std::cell::RefCell<Option<Vec<f64>>> = const{std::cell::RefCell::new(None)};
+}
 fn certify_neighbor(initial:&PreparedSpringWorld,center:ChunkPos,neighbor:ChunkPos,cancelled:&dyn Fn()->bool)
     ->Result<(usize,HashMap<ChunkPos,Arc<Chunk>>),Veto>
 {
@@ -156,11 +160,19 @@ fn certify_neighbor(initial:&PreparedSpringWorld,center:ChunkPos,neighbor:ChunkP
         for reopened in [false,true] {
             if prime==cold && !reopened {continue;}
             for reverse in [false,true] {
+                let profile=BORDER_CASES.with(|v|v.borrow().is_some());
+                let start=if profile{crate::light::qa_light_profile_values()}else{None};
+                let worker_start=WORKER_CASES.with(|v|v.borrow().is_some()).then(std::time::Instant::now);
                 if let Err(reason)=compare_real_arrivals_window(seed,midpoint,6,prime,&original,&candidate,&footprint,reopened,reverse,STEPS+REGION_EXTRA_TICKS,cancelled) {
                     if reason==ArrivalFailure::Cancelled{return Err(Veto::Cancelled);}
                     println!("SPRING_PROVIDER_VETO seed={seed} neighbor={neighbor:?} prime={prime:?} reopened={reopened} reverse={reverse} reason={reason:?}");
                     return Err(Veto::Arrival{prime,reopened,reverse});
                 }
+                if let Some((count,old))=start{
+                    let (new_count,new)=crate::light::qa_light_profile_values().unwrap();
+                    BORDER_CASES.with(|v|v.borrow_mut().as_mut().unwrap().push((new_count-count,std::array::from_fn(|i|new[i]-old[i]))));
+                }
+                if let Some(t)=worker_start{WORKER_CASES.with(|v|v.borrow_mut().as_mut().unwrap().push(t.elapsed().as_secs_f64()*1000.));}
                 checks+=1;
             }
         }
@@ -340,4 +352,113 @@ fn provider_cancellation_never_caches_partial_or_veto(){
     assert_eq!(veto.try_neighbor(veto.center.offset(-5,0)),Some(Err(Veto::NoContainedSpring)));
     assert_eq!(veto.ready.len(),25);
     println!("SPRING_COOPERATIVE_CANCEL_OK checkpoints=230 pending=25 immutable=25 retry=50 genuine_veto=1 cancelled_work_ms={elapsed:.3}");
+}
+
+#[test]
+fn provider_final_slices_exact_first_error() {
+    let pos=ChunkPos::new(-2,3);let (ox,oz)=pos.origin();
+    let p=|x,y,z|IVec3::new(ox+x,y,oz+z);
+    let mut original_chunk=Chunk::new(pos);
+    original_chunk.set(3,4,5,STONE);
+    original_chunk.set(4,4,5,STONE);
+    let original=HashMap::from([(pos,Arc::new(original_chunk.clone()))]);
+    let footprint=HashMap::from([(p(3,4,5),WATER),(p(4,4,5),WATER),
+        (p(0,-1,0),WATER),(p(0,WORLD_HEIGHT,0),WATER)]);
+    let mut candidate=original_chunk.clone();
+    candidate.set(3,4,5,WATER);candidate.set(4,4,5,WATER);
+    let world=|c:Chunk|World::spring_probe_from_chunks(0,vec![c]);
+    let check=|a:Chunk,b:Chunk,expected:Result<(),ArrivalFailure>|{
+        let a=world(a);let b=world(b);
+        let old=verify_final_arrivals(&a,&b,&original,&footprint,false,&||false);
+        let new=verify_final_arrivals(&a,&b,&original,&footprint,true,&||false);
+        assert_eq!(old,new);assert_eq!(new,expected);
+    };
+    check(original_chunk.clone(),candidate.clone(),Ok(()));
+    for xyz in [(0,0,0),(2,4,5),(3,4,5),(4,4,5),(5,4,5),(15,WORLD_HEIGHT-1,15)] {
+        let (x,y,z)=xyz;let mut bad=candidate.clone();bad.set(x,y,z,DIRT);
+        check(original_chunk.clone(),bad,Err(ArrivalFailure::FinalBlock{at:p(x,y,z)}));
+    }
+    let mut a=original_chunk.clone();a.set(3,4,5,DIRT);
+    let mut b=candidate.clone();b.set(5,4,5,DIRT);
+    check(a,b,Err(ArrivalFailure::FinalBlock{at:p(3,4,5)}));
+    let mut b=candidate;b.set(2,4,5,DIRT);b.set(3,4,5,DIRT);
+    check(original_chunk,b,Err(ArrivalFailure::FinalBlock{at:p(2,4,5)}));
+    println!("SPRING_FINAL_SLICES_EXACT_OK correct=1 errors=8 adjacent=2 out_of_y=2 negative_chunk=1");
+}
+
+#[test]
+#[ignore="A/B final de dez chegadas reais na janela 169; solver inalterado"]
+fn provider_final_slices_ab_ten_real_arrivals(){
+    use std::time::Instant;
+    let mut provider=Provider::from_pilot(42,1,prepare_new_world(0).unwrap()).unwrap();
+    let center=provider.center.offset(5,0);
+    FINAL_VERIFY_AB.with(|v|*v.borrow_mut()=Some(Vec::new()));
+    let start=Instant::now();
+    assert_eq!(provider.try_neighbor(center),Some(Ok(10)));
+    let total_ms=start.elapsed().as_secs_f64()*1000.;
+    let pairs=FINAL_VERIFY_AB.with(|v|v.borrow_mut().take().unwrap());
+    assert_eq!(pairs.len(),10);assert_eq!(provider.ready.len(),50);
+    let mut old:Vec<_>=pairs.iter().map(|p|p.0).collect();
+    let mut new:Vec<_>=pairs.iter().map(|p|p.1).collect();
+    old.sort_by(f64::total_cmp);new.sort_by(f64::total_cmp);
+    let old_p50=(old[4]+old[5])/2.;let new_p50=(new[4]+new[5])/2.;
+    let gain=1.-new_p50/old_p50;
+    for (i,(a,b)) in pairs.iter().enumerate(){println!("SPRING_FINAL_SLICES_PAIR case={i} old_ms={a:.3} new_ms={b:.3}");}
+    println!("SPRING_FINAL_SLICES_CPU_OK cases=10 chunks=169 old_p50_ms={old_p50:.3} new_p50_ms={new_p50:.3} gain_pct={:.2} old_max_ms={:.3} new_max_ms={:.3} combined_proof_ms={total_ms:.3}",gain*100.,old[9],new[9]);
+    assert!(gain>=0.15,"ganho mínimo de 15% apenas no verificador final");
+    assert!(new[9]<=old[9],"sem piorar pior amostra");
+}
+
+#[test]
+#[ignore="perfil interno de relight durante prova seed0"]
+fn provider_proof_light_hotspot(){
+    use crate::light::{qa_light_profile_start,qa_light_profile_finish};
+    let mut p=Provider::from_pilot(42,1,prepare_new_world(0).unwrap()).unwrap();
+    qa_light_profile_start();
+    let t=std::time::Instant::now();
+    assert_eq!(p.try_neighbor(p.center.offset(5,0)),Some(Ok(10)));
+    let total=t.elapsed().as_secs_f64()*1000.;
+    let (calls,times)=qa_light_profile_finish();
+    for (name,ms) in ["reset","sky_seed","emissive_seed","border_seed","sky_propagate","block_propagate"].into_iter().zip(times){
+        println!("SPRING_LIGHT_HOTSPOT phase={name} ms={ms:.3}");
+    }
+    println!("SPRING_LIGHT_HOTSPOT_OK calls={calls} full_proof_ms={total:.3}");
+}
+
+#[test]
+#[ignore="A/B seed_border de dez chegadas reais mais veto"]
+fn provider_border_seed_ab_ten_arrivals(){
+    use crate::light::{qa_light_profile_start,qa_light_profile_finish,qa_border_fast};
+    let run=|fast:bool|{
+        let mut p=Provider::from_pilot(42,1,prepare_new_world(0).unwrap()).unwrap();
+        qa_border_fast(fast);qa_light_profile_start();
+        BORDER_CASES.with(|v|*v.borrow_mut()=Some(Vec::new()));
+        BORDER_TRACE.with(|v|*v.borrow_mut()=Some(Vec::new()));
+        let t=std::time::Instant::now();
+        assert_eq!(p.try_neighbor(p.center.offset(5,0)),Some(Ok(10)));
+        let total=t.elapsed().as_secs_f64()*1000.;
+        let stats=qa_light_profile_finish();qa_border_fast(false);
+        let cases=BORDER_CASES.with(|v|v.borrow_mut().take().unwrap());
+        let trace=BORDER_TRACE.with(|v|v.borrow_mut().take().unwrap());
+        assert_eq!(cases.len(),10);assert_eq!(trace.len(),10);
+        (p,cases,trace,stats,total)
+    };
+    let (a,old,a_trace,a_stats,a_ms)=run(false);
+    let (b,new,b_trace,b_stats,b_ms)=run(true);
+    assert_eq!(a.ready.len(),50);assert_eq!(b.ready.len(),50);
+    for (pos,aa) in &a.ready{
+        let bb=&b.ready[pos];assert_eq!(aa.blocks(),bb.blocks());assert_eq!(aa.sky_light(),bb.sky_light());
+        assert_eq!(aa.block_light(),bb.block_light());assert_eq!(aa.river_columns(),bb.river_columns());
+        assert_eq!(aa.aquifer_perimeter(),bb.aquifer_perimeter());
+    }
+    let p50=|rows:Vec<(usize,[f64;6])>|{let mut v:Vec<_>=rows.iter().map(|a|a.1[3]).collect();v.sort_by(f64::total_cmp);(v[4]+v[5])/2.};
+    let (old,new)=(p50(old),p50(new));let gain=1.-new/old;
+    let trace_equal=a_trace==b_trace;
+    println!("SPRING_BORDER_AB old_p50_ms={old:.3} new_p50_ms={new:.3} gain_pct={:.2} old_calls={} new_calls={} old_proof_ms={a_ms:.3} new_proof_ms={b_ms:.3} trace_equal={trace_equal}",gain*100.,a_stats.0,b_stats.0);
+    let mut veto=Provider::from_pilot(43,1,prepare_new_world(0).unwrap()).unwrap();
+    qa_border_fast(true);
+    assert_eq!(veto.try_neighbor(veto.center.offset(-5,0)),Some(Err(Veto::NoContainedSpring)));
+    qa_border_fast(false);assert_eq!(veto.ready.len(),25);
+    println!("SPRING_BORDER_VETO_OK ready=25");
+    assert!(gain>=0.15);assert!(trace_equal);
 }

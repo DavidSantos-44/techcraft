@@ -2729,6 +2729,9 @@ mod natural_spring_menu_tests {
     #[test]
     #[ignore="QA: worker de prova sob demanda e associação descartável"]
     fn provider_background_app_real_pending_bounded() {
+        let _=run_provider_background(false,false);
+    }
+    fn run_provider_background(fast:bool,measure:bool)->(f64,f64,Vec<f64>,Vec<(usize,String,String)>,Vec<u8>){
         use crate::{spring_runtime::{Identity,PROVIDER_RECIPE},spring_pilot::Producer,streaming::FrameBudget};
         let root=Scratch(std::env::temp_dir().join(format!("tc-provider-background-{}-{}",std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
@@ -2741,7 +2744,7 @@ mod natural_spring_menu_tests {
             .then_some(IVec3::new(x,y,z))).collect();
         assert_eq!(removed.len(),2);
         let identity=Identity{world:42,seed:0,profile_epoch:7,recipe:PROVIDER_RECIPE};
-        let (producer,snapshot)=Producer::new(identity,prepared.clone()).unwrap();
+        let (producer,snapshot)=Producer::new_mode(identity,prepared.clone(),fast,measure).unwrap();
         assert!(Producer::new(Identity{world:43,..identity},prepared.clone()).is_none(),"limite global de um worker");
         assert!(Producer::new(Identity{seed:1,..identity},prepared.clone()).is_none());
         let mut trial=App::build(AudioEngine::silent_for_test);
@@ -2815,7 +2818,23 @@ mod natural_spring_menu_tests {
         assert_eq!(std::fs::read(&original_save.save_path).unwrap(),original_file);
         costs.sort_by(|a,b|a.total_cmp(b));
         println!("SPRING_BACKGROUND_APP_OK queue=1 workers=1 accepted=1 duplicate=24 pending=25 active=25 generated=24 resident=1 edit=1 removed=2 identity=3 corrupt=2 cancelled=1 source_unchanged=1");
-        println!("SPRING_BACKGROUND_CPU_OK proof_ms={:.3} frames={} frame_p95_ms={:.4} frame_max_ms={:.4}",produced.proof_ms,costs.len(),costs[costs.len()*95/100],costs[costs.len()-1]);
+        let poll_p95=costs[costs.len()*95/100];
+        println!("SPRING_BACKGROUND_CPU_OK proof_ms={:.3} frames={} frame_p95_ms={poll_p95:.4} frame_max_ms={:.4}",produced.proof_ms,costs.len(),costs[costs.len()-1]);
+        (produced.proof_ms,poll_p95,produced.cases.clone(),produced.trace.clone(),raw)
+    }
+
+    #[test]
+    #[ignore="A/B worker QA real com slices e border opt-in"]
+    fn provider_background_app_qa_worker_ab(){
+        let (old_ms,old_poll,old_cases,old_trace,old_raw)=run_provider_background(false,true);
+        let (new_ms,new_poll,new_cases,new_trace,new_raw)=run_provider_background(true,true);
+        assert_eq!(old_cases.len(),10);assert_eq!(new_cases.len(),10);
+        assert_eq!(old_trace.len(),10);assert_eq!(new_trace.len(),10);
+        let trace_equal=old_trace==new_trace;let save_equal=old_raw==new_raw;
+        let p50=|mut v:Vec<f64>|{v.sort_by(f64::total_cmp);(v[4]+v[5])/2.};
+        let (old,new)=(p50(old_cases),p50(new_cases));let gain=1.-new/old;
+        println!("SPRING_WORKER_AB old_case_p50_ms={old:.3} new_case_p50_ms={new:.3} gain_pct={:.2} old_proof_ms={old_ms:.3} new_proof_ms={new_ms:.3} old_poll_p95_ms={old_poll:.4} new_poll_p95_ms={new_poll:.4} trace_equal={trace_equal} save_equal={save_equal}",gain*100.);
+        assert!(gain>=0.15);assert!(trace_equal&&save_equal);
     }
 
     #[test]

@@ -181,6 +181,100 @@ fn compare_real_arrivals(
     {compare_real_arrivals_window(seed,origin,radius,prime,original,prepared,footprint,reopened,reverse,STEPS).map(|_|())}
 }
 
+// Verificação final independente da prova de fluxo; mantém a ordem
+// original de chunks, metadados, luz e primeiro voxel divergente.
+fn verify_final_arrivals(a:&World,b:&World,original:&HashMap<ChunkPos,Arc<Chunk>>,
+    footprint:&HashMap<IVec3,BlockId>, #[cfg(test)] slices:bool, #[cfg(test)] cancelled:&dyn Fn()->bool)->Result<(),ArrivalFailure>{
+    #[cfg(test)]
+    let index=if slices{Some(index_final_footprint(footprint))}else{None};
+    for &pos in original.keys() {
+        #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
+        let ca=a.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
+        let cb=b.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
+        let (ox,oz)=pos.origin();
+        // As correntes de rios naturais e a proveniência das bordas
+        // não são IDs de blocos: precisam sobreviver inclusive ao codec.
+        if ca.river_columns().unwrap_or(&[0;256])!=cb.river_columns().unwrap_or(&[0;256])
+            || ca.aquifer_perimeter().unwrap_or(&[0;60])!=cb.aquifer_perimeter().unwrap_or(&[0;60]) {
+            return Err(ArrivalFailure::WaterMetadata {chunk:pos});
+        }
+        // A nascente está abaixo do Y interno 60. Preserva inclusive
+        // a luz que chega à água de superfície e ao relevo (SEA_LEVEL=127).
+        for y in 112..WORLD_HEIGHT { for z in 0..CHUNK_SIZE { for x in 0..CHUNK_SIZE {
+            if ca.light(x,y,z)!=cb.light(x,y,z) {return Err(ArrivalFailure::SurfaceLight {at:IVec3::new(ox+x,y,oz+z)});}
+        }}}
+        #[cfg(test)]
+        if let Some(index)=&index {
+            verify_final_slices(pos,ca.blocks(),cb.blocks(),original[&pos].blocks(),
+                index.get(&pos).map(Vec::as_slice).unwrap_or(&[]))?;
+            continue;
+        }
+        for (i,(&x,&y)) in ca.blocks().iter().zip(cb.blocks()).enumerate() {
+            let n=CHUNK_SIZE as usize;
+            let p=IVec3::new(ox+(i%n) as i32,(i/(n*n)) as i32,oz+(i/n%n) as i32);
+            if let Some(&expected)=footprint.get(&p) {
+                if y!=expected || x!=original[&pos].get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)) {return Err(ArrivalFailure::FinalBlock {at:p});}
+            } else if x!=y {
+                return Err(ArrivalFailure::FinalBlock {at:p});
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn index_final_footprint(footprint:&HashMap<IVec3,BlockId>)->HashMap<ChunkPos,Vec<(usize,BlockId)>>{
+    let n=CHUNK_SIZE as usize;
+    let mut index:HashMap<_,Vec<_>>=HashMap::new();
+    for (&p,&expected) in footprint {
+        // A referência só visita Y interno válido, inclusive para chaves fora.
+        if !(0..WORLD_HEIGHT).contains(&p.y){continue;}
+        let i=p.y as usize*n*n+p.z.rem_euclid(CHUNK_SIZE) as usize*n+p.x.rem_euclid(CHUNK_SIZE) as usize;
+        index.entry(ChunkPos::from_world(p.x,p.z)).or_default().push((i,expected));
+    }
+    for v in index.values_mut(){v.sort_unstable_by_key(|&(i,_)|i);}
+    index
+}
+
+#[cfg(test)]
+fn verify_final_slices(pos:ChunkPos,a:&[BlockId],b:&[BlockId],original:&[BlockId],
+    indices:&[(usize,BlockId)])->Result<(),ArrivalFailure>{
+    let fail=|i:usize|{
+        let n=CHUNK_SIZE as usize;let (ox,oz)=pos.origin();
+        ArrivalFailure::FinalBlock{at:IVec3::new(ox+(i%n)as i32,(i/(n*n))as i32,oz+(i/n%n)as i32)}
+    };
+    // Chunk fixo; index vem de posição, não dados de cliente. Ainda
+    // preserva o zip anterior caso um fixture forneça comprimentos distintos.
+    let end=a.len().min(b.len());
+    let mut cursor=0;
+    let segment=|start:usize,end:usize|->Result<(),ArrivalFailure>{
+        let left=&a[start..end];let right=&b[start..end];
+        if left!=right {
+            let i=left.iter().zip(right).position(|(x,y)|x!=y).unwrap();
+            return Err(fail(start+i));
+        }
+        Ok(())
+    };
+    for &(i,expected) in indices {
+        if i>=end{break;}
+        segment(cursor,i)?;
+        if b[i]!=expected||a[i]!=original[i]{return Err(fail(i));}
+        cursor=i+1;
+    }
+    segment(cursor,end)
+}
+
+#[cfg(test)]
+thread_local!{
+    // None: caminho anterior. Some: A/B por chegada real, alterna ordem.
+    static FINAL_VERIFY_AB:std::cell::RefCell<Option<Vec<(f64,f64)>>> = const {std::cell::RefCell::new(None)};
+    static FINAL_VERIFY_FAST:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+}
+
+#[cfg(test)]
+thread_local!{
+    static BORDER_TRACE:std::cell::RefCell<Option<Vec<(usize,String,String)>>> = const{std::cell::RefCell::new(None)};
+}
 fn compare_real_arrivals_window(
     seed:u64, origin:ChunkPos, radius:i32, prime:ChunkPos,
     original:&HashMap<ChunkPos, Arc<Chunk>>,
@@ -293,31 +387,24 @@ fn compare_real_arrivals_window(
             baseline_quiescent:fa.spring_probe_quiescent(),candidate_quiescent:fb.spring_probe_quiescent(),
         });
     }
-    for &pos in original.keys() {
-        #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
-        let ca=a.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
-        let cb=b.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
-        let (ox,oz)=pos.origin();
-        // As correntes de rios naturais e a proveniência das bordas
-        // não são IDs de blocos: precisam sobreviver inclusive ao codec.
-        if ca.river_columns().unwrap_or(&[0;256])!=cb.river_columns().unwrap_or(&[0;256])
-            || ca.aquifer_perimeter().unwrap_or(&[0;60])!=cb.aquifer_perimeter().unwrap_or(&[0;60]) {
-            return Err(ArrivalFailure::WaterMetadata {chunk:pos});
-        }
-        // A nascente está abaixo do Y interno 60. Preserva inclusive
-        // a luz que chega à água de superfície e ao relevo (SEA_LEVEL=127).
-        for y in 112..WORLD_HEIGHT { for z in 0..CHUNK_SIZE { for x in 0..CHUNK_SIZE {
-            if ca.light(x,y,z)!=cb.light(x,y,z) {return Err(ArrivalFailure::SurfaceLight {at:IVec3::new(ox+x,y,oz+z)});}
-        }}}
-        for (i,(&x,&y)) in ca.blocks().iter().zip(cb.blocks()).enumerate() {
-            let n=CHUNK_SIZE as usize;
-            let p=IVec3::new(ox+(i%n) as i32,(i/(n*n)) as i32,oz+(i/n%n) as i32);
-            if let Some(&expected)=footprint.get(&p) {
-                if y!=expected || x!=original[&pos].get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)) {return Err(ArrivalFailure::FinalBlock {at:p});}
-            } else if x!=y {
-                return Err(ArrivalFailure::FinalBlock {at:p});
-            }
-        }
+    #[cfg(not(test))]
+    verify_final_arrivals(&a,&b,original,footprint)?;
+    #[cfg(test)]
+    {
+        let sample=FINAL_VERIFY_AB.with(|v|v.borrow().as_ref().map(Vec::len));
+        if let Some(sample)=sample {
+            let measure=|slices|{
+                let start=std::time::Instant::now();
+                let result=verify_final_arrivals(&a,&b,original,footprint,slices,cancelled);
+                (result,start.elapsed().as_secs_f64()*1000.)
+            };
+            let ((baseline,old),(candidate,new))=if sample%2==0 {
+                let a=measure(false);let b=measure(true);(a,b)
+            }else{let b=measure(true);let a=measure(false);(a,b)};
+            assert_eq!(baseline,candidate);
+            FINAL_VERIFY_AB.with(|v|v.borrow_mut().as_mut().unwrap().push((old,new)));
+            candidate?;
+        }else{verify_final_arrivals(&a,&b,original,footprint,FINAL_VERIFY_FAST.with(|v|v.get()),cancelled)?;}
     }
     // O vetor de fluxo lê vizinhos laterais, diagonais e acima/abaixo.
     // Fora da vizinhança da proposta, terreno e metadados iguais já
@@ -338,6 +425,20 @@ fn compare_real_arrivals_window(
     if count>original_horizon {
         #[cfg(test)]
         println!("SPRING_ARRIVAL_EXTENSION_OK seed={seed} ticks={count} original={original_horizon} max={horizon}");
+    }
+    #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
+    #[cfg(test)] if BORDER_TRACE.with(|v|v.borrow().is_some()){
+        let mut positions:Vec<_>=original.keys().copied().collect();positions.sort_unstable();
+        let digest=|w:&World|{
+            let mut bytes=Vec::new();
+            for &pos in &positions{
+                let c=w.chunk(pos).unwrap();
+                for &id in c.blocks(){bytes.extend_from_slice(&id.0.to_le_bytes());}
+                bytes.extend_from_slice(c.sky_light());bytes.extend_from_slice(c.block_light());
+            }
+            crate::updater::sha256_hex(&bytes)
+        };
+        BORDER_TRACE.with(|v|v.borrow_mut().as_mut().unwrap().push((count,digest(&a),digest(&b))));
     }
     Ok(count)
 }

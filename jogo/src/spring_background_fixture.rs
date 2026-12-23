@@ -64,6 +64,9 @@ struct Restore {
 }
 impl Restore {
     fn start(raw:Vec<u8>,identity:Identity)->Result<Self,RestoreError>{
+        Self::start_mode(raw,identity,false)
+    }
+    fn start_mode(raw:Vec<u8>,identity:Identity,fast:bool)->Result<Self,RestoreError>{
         if raw.len()<84||raw.len()>MAX_SPR3{return Err(RestoreError::Header);}
         if identity.world==0||identity.profile_epoch==0||identity.recipe!=PROVIDER_RECIPE{return Err(RestoreError::Identity);}
         let permit=Permit::acquire().ok_or(RestoreError::Busy)?;
@@ -84,6 +87,8 @@ impl Restore {
                 check()?;
                 let mut provider=Provider::from_pilot(identity.world,identity.profile_epoch,initial).ok_or(RestoreError::Admission)?;
                 if provider.center!=descriptor.center(){return Err(RestoreError::Admission);}
+                // Opt-in explícito apenas desta thread QA; piloto inicial permanece referência.
+                FINAL_VERIFY_FAST.with(|v|v.set(fast));crate::light::qa_border_fast(fast);
                 match provider.try_neighbor_cancellable(descriptor.neighbor(),&||stopped.load(Ordering::Acquire)){
                     Some(Ok(10))=>(),
                     Some(Err(Veto::Cancelled))=>return Err(RestoreError::Cancelled),
@@ -117,6 +122,8 @@ pub(crate) struct Produced {
     cancelled:Arc<AtomicBool>,
     pub(crate) proof_ms:f64,
     pub(crate) ready:bool,
+    pub(crate) cases:Vec<f64>,
+    pub(crate) trace:Vec<(usize,String,String)>,
 }
 impl Produced {
     pub(crate) fn publish(&self,publisher:&Publisher)->bool{!self.cancelled.load(Ordering::Acquire)&&publisher.try_publish(Arc::clone(&self.snapshot))}
@@ -147,6 +154,9 @@ pub(crate) struct Producer{
 }
 impl Producer {
     pub(crate) fn new(identity:Identity,initial:PreparedSpringWorld)->Option<(Self,Arc<Snapshot>)>{
+        Self::new_mode(identity,initial,false,false)
+    }
+    pub(crate) fn new_mode(identity:Identity,initial:PreparedSpringWorld,fast:bool,measure:bool)->Option<(Self,Arc<Snapshot>)>{
         if identity.seed!=initial.seed || identity.recipe!=PROVIDER_RECIPE{return None;}
         let mut provider=Provider::from_pilot(identity.world,identity.profile_epoch,initial)?;
         let permit=Permit::acquire()?;
@@ -159,8 +169,15 @@ impl Producer {
             let _permit=permit;
             if rx.recv().is_err()||stopped.load(Ordering::Acquire){return;}
             stage.store(3,Ordering::Release); // prova realmente iniciada
+            FINAL_VERIFY_FAST.with(|v|v.set(fast));crate::light::qa_border_fast(fast);
+            if measure{
+                WORKER_CASES.with(|v|*v.borrow_mut()=Some(Vec::new()));
+                BORDER_TRACE.with(|v|*v.borrow_mut()=Some(Vec::new()));
+            }
             let start=Instant::now();
             let Some(decision)=provider.try_neighbor_cancellable(center,&||stopped.load(Ordering::Acquire))else{return;};
+            let cases=WORKER_CASES.with(|v|v.borrow_mut().take().unwrap_or_default());
+            let trace=BORDER_TRACE.with(|v|v.borrow_mut().take().unwrap_or_default());
             if stopped.load(Ordering::Acquire)||decision==Err(Veto::Cancelled){return;}
             let ready=decision==Ok(10);
             let descriptor=if ready {Descriptor::from_provider(&provider).ok()}else{None};
@@ -171,7 +188,7 @@ impl Producer {
             let proof_ms=start.elapsed().as_secs_f64()*1000.;
             if !stopped.load(Ordering::Acquire){
                 stage.store(2,Ordering::Release);
-                let _=tx.try_send(Produced{snapshot,descriptor,identity,cancelled:Arc::clone(&stopped),proof_ms,ready});
+                let _=tx.try_send(Produced{snapshot,descriptor,identity,cancelled:Arc::clone(&stopped),proof_ms,ready,cases,trace});
             }
         }).ok()?;
         Some((Self{identity,center,state,cancelled,requests,results,accepted:Arc::new(AtomicUsize::new(0)),
@@ -348,7 +365,7 @@ fn provider_spr3_independent_restore_two_reopens(){
     first.world.set_block(second_edit,crate::block::GLOWSTONE);
     let raw2=first.pack().unwrap();let first_ms=first.proof_ms;drop(lane);drop(first);
 
-    let mut r=Restore::start(raw2,identity).unwrap();
+    let mut r=Restore::start_mode(raw2,identity,true).unwrap();
     let mut second=receive(&mut r,identity).unwrap();drop(r);wait_free();
     let (mut lane,publish)=second.lane(identity,3).unwrap();
     assert!(publish.try_publish(stale));let start=Instant::now();
