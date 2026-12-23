@@ -1,0 +1,51 @@
+name: "TechCraft QA: interação sem chunk vazio em Pending"
+on:
+  push:
+    branches: ['dot/qa-nascentes-pending-interaction']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  interaction:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Clique real em Pending, Veto, residente e Ready
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib provider_pending_interaction_does_not_create_empty_edited_chunk -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_PENDING_INTERACTION_OK legacy=1 pending_refused=4 veto_refused=1 no_chunk=1 no_consumption=1 resident=3 ready_after=1 drops=0')){throw 'Interação fabricou fallback ou consumiu item'}
+      - name: Controles de input e transporte
+        run: |
+          cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib tests_agachar_uso_vanilla
+          if($LASTEXITCODE -ne 0){throw 'Input normal regressou'}
+          cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib tests_mira_alcapao
+          if($LASTEXITCODE -ne 0){throw 'Mira normal regressou'}
+          cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib provider_runtime_app_cancel_veto_and_same_position_ticket
+          if($LASTEXITCODE -ne 0){throw 'Canal regressou'}
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'App comum sem feature regressou'}

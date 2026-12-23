@@ -4249,7 +4249,21 @@ impl App {
         crate::bucket::source_in_sight(&self.world, self.player.eye(), self.player.look_dir())
     }
 
+    // Perfil QA certificado: ausência não é ar editável. A proteção
+    // fica antes da transação/inventário, não apenas no set_block
+    // (que sozinho produziria item consumido sem colocar o bloco).
+    #[cfg(feature="experimental-natural-springs")]
+    fn spring_interaction_ready(&self,pos:IVec3)->bool{
+        self.world.dimension!=Dimension::Overworld||!self.generation.has_spring()||self.world.is_resident(pos)
+    }
+
     fn apply_bucket_action(&mut self, action: crate::bucket::BucketAction) -> bool {
+        #[cfg(feature="experimental-natural-springs")]
+        {
+            use crate::bucket::BucketAction::*;
+            let pos=match action {Collect(p)|Pour(p)|FillBottle(p)|PourBottle(p)=>p};
+            if !self.spring_interaction_ready(pos){return false;}
+        }
         let Some(result) = crate::bucket::use_selected(
             &mut self.world, &mut self.survival.inventory, &self.items,
             self.survival.mode, action,
@@ -5325,6 +5339,8 @@ impl App {
                         return;
                     }
                 }
+                #[cfg(feature="experimental-natural-springs")]
+                if !self.spring_interaction_ready(pos){return;}
                 // Não colocar bloco sólido dentro do próprio jogador.
                 let solid_at = |app: &Self, at: IVec3, id: BlockId| -> bool {
                     app.world.registry.get(id).solid
@@ -5347,6 +5363,8 @@ impl App {
                 if block == BED_FOOT {
                     let (dx, dz) = crate::block::facing_offset(facing);
                     let head = IVec3::new(pos.x + dx, pos.y, pos.z + dz);
+                    #[cfg(feature="experimental-natural-springs")]
+                    if !self.spring_interaction_ready(head){return;}
                     if solid_at(self, pos, block) || solid_at(self, head, block) {
                         return;
                     }
@@ -5360,6 +5378,8 @@ impl App {
                 }
                 if block == DOOR_LOWER_CLOSED {
                     let upper = IVec3::new(pos.x, pos.y + 1, pos.z);
+                    #[cfg(feature="experimental-natural-springs")]
+                    if !self.spring_interaction_ready(upper){return;}
                     if solid_at(self, pos, block) || solid_at(self, upper, block) {
                         return;
                     }

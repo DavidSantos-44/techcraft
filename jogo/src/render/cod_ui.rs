@@ -13,6 +13,8 @@ impl App {
         let target = self.bucket_aimed_source().map(|source| source.pos)
             .or_else(|| hit.map(|h| h.place_pos()));
         let Some(pos) = target else { return false; };
+        #[cfg(feature="experimental-natural-springs")]
+        if !self.spring_interaction_ready(pos){return false;}
         let Some(result) = self.cod.release_selected(&mut self.world,&mut self.survival.inventory,&self.items,pos)
         else { return false; };
         if let Some(p) = result.changed {

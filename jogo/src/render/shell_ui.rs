@@ -2779,6 +2779,109 @@ mod natural_spring_menu_tests {
     }
 
     #[test]
+    fn provider_pending_interaction_does_not_create_empty_edited_chunk(){
+        use crate::{chunk::Chunk,streaming::{FrameBudget,StreamConfig,ChunkStreamer},
+            spring_runtime::{Identity,Snapshot,PROVIDER_RECIPE},item::{ITEM_STONE,ITEM_BED}};
+        use std::{collections::{HashMap,HashSet},sync::Arc};
+        use crate::block::{AIR,STONE};
+        let center=ChunkPos::new(0,0);let pending=center.offset(0,1);let veto=center.offset(0,-1);
+        // Controle sintético da fronteira e do input real, não prova de
+        // terreno. Mantém a geometria deliberadamente simples e fixa.
+        let mut chunk=Chunk::new(center);
+        for x in 0..16{for z in 0..16{chunk.set(x,80,z,STONE);}}
+        for (x,z) in [(8,15),(8,0),(7,13),(9,9)]{chunk.set(x,82,z,STONE);}
+        let initialize=|app:&mut App|{
+            app.world=World::new(0);app.world.insert_chunk(chunk.clone());
+            app.survival=SurvivalState::new();app.screen=ShellScreen::Playing;
+            app.config.radius=1;app.config.load_budget=16;
+            app.streamer=ChunkStreamer::new(StreamConfig{radius:1,unload_margin:1,load_budget:16});
+        };
+        let aim=|app:&mut App,pos:Vec3,yaw:f32,pitch:f32,expected:IVec3|{
+            app.player=Player::new(pos);app.player.yaw=yaw;app.player.pitch=pitch;
+            let hit=crate::raycast::raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).unwrap();
+            assert_eq!(hit.place_pos(),expected,"mira real diferente: {hit:?}");
+        };
+        let use_item=|app:&mut App,item:crate::item::ItemId,count:u8|{
+            let s=ItemStack::new(&app.items,item,count);
+            app.survival.inventory.slots[0]=Some(s);
+            app.use_right(true);
+            s
+        };
+        let missing=IVec3::new(8,82,16);let rejected=IVec3::new(8,82,-1);
+        // Reproduzir o comportamento legado sem perfil (intocado por QA).
+        let mut legacy=App::build(AudioEngine::silent_for_test);initialize(&mut legacy);
+        aim(&mut legacy,Vec3::new(8.5,81.,18.5),0.,0.,missing);
+        use_item(&mut legacy,ITEM_STONE,3);
+        assert_eq!(legacy.world.get_block(missing),STONE);
+        assert_eq!(legacy.held_stack().unwrap().count,2);assert!(legacy.world.contains_chunk(pending));
+        drop(legacy);
+
+        let mut app=App::build(AudioEngine::silent_for_test);initialize(&mut app);
+        let identity=Identity{world:41,seed:0,profile_epoch:1,recipe:PROVIDER_RECIPE};
+        let ready=HashMap::from([(center,Arc::new(chunk))]);
+        let snapshot=Snapshot::qa_certified(identity,0,ready.clone(),HashSet::from([veto]));
+        let (pool,publisher)=crate::jobs::GenerationPool::with_qa_spring_runtime(snapshot,app.stream_epoch).unwrap();
+        app.generation=pool;app.player=Player::new(Vec3::new(8.5,81.,8.5));
+        let drain=|app:&mut App|{
+            let start=Instant::now();let mut inserted=0;
+            while app.generation.has_stream_work(){
+                let mut budget=FrameBudget::new([true,false,false],[3.5,0.4,1.3]);
+                inserted+=app.insert_ready(&mut budget);
+                assert!(start.elapsed()<Duration::from_secs(10));std::thread::yield_now();
+            }
+            inserted
+        };
+        app.plan_streaming();assert_eq!(drain(&mut app),0);assert_eq!(app.streamer.pending_count(),8);
+        let before=app.world.chunk(center).unwrap().blocks().to_vec();
+        let edited=app.world.chunk(center).unwrap().edited;
+        for item in [ITEM_STONE,ITEM_BED,ITEM_WATER_BUCKET]{
+            aim(&mut app,Vec3::new(8.5,81.,18.5),0.,0.,missing);
+            let held=use_item(&mut app,item,1);
+            assert_eq!(app.held_stack(),Some(held));assert!(!app.world.contains_chunk(pending));
+        }
+        aim(&mut app,Vec3::new(8.5,81.,-3.5),std::f32::consts::PI,0.,rejected);
+        let held=use_item(&mut app,ITEM_STONE,2);
+        assert_eq!(app.held_stack(),Some(held));assert!(!app.world.contains_chunk(veto));
+        // Cama com pé residente e cabeça na região Pending.
+        let foot=IVec3::new(10,81,15);
+        aim(&mut app,Vec3::new(10.5,83.,13.5),std::f32::consts::PI,-1.15,foot);
+        let held=use_item(&mut app,ITEM_BED,1);
+        assert_eq!(app.held_stack(),Some(held));assert_eq!(app.world.get_block(foot),AIR);
+        assert!(!app.world.contains_chunk(pending));
+        assert_eq!(app.world.chunk_count(),1);assert_eq!(app.world.chunk(center).unwrap().blocks(),before);
+        assert_eq!(app.world.chunk(center).unwrap().edited,edited);
+        assert_eq!(app.streamer.pending_count(),8);assert!(app.drops.is_empty());
+
+        // A mesma ação em uma célula residente ainda coloca/consome.
+        let resident=IVec3::new(7,82,14);
+        aim(&mut app,Vec3::new(7.5,81.,15.5),0.,0.,resident);
+        use_item(&mut app,ITEM_STONE,3);
+        assert_eq!(app.world.get_block(resident),STONE);assert_eq!(app.held_stack().unwrap().count,2);
+        let water=IVec3::new(9,82,10);
+        aim(&mut app,Vec3::new(9.5,81.,12.5),0.,0.,water);
+        use_item(&mut app,ITEM_WATER_BUCKET,1);
+        assert_eq!(app.world.get_block(water),crate::block::WATER);
+        assert_eq!(app.held_stack().unwrap().item,ITEM_BUCKET);
+        let bed=IVec3::new(10,81,13);
+        aim(&mut app,Vec3::new(10.5,83.,11.5),std::f32::consts::PI,-1.15,bed);
+        use_item(&mut app,ITEM_BED,1);
+        assert!(crate::block::is_bed(app.world.get_block(bed)));
+        assert!(crate::block::is_bed_head(app.world.get_block(bed+IVec3::new(0,0,1))));
+        assert!(app.held_stack().is_none());
+
+        let mut next=ready;next.insert(pending,Arc::new(Chunk::new(pending)));
+        assert!(publisher.try_publish(Snapshot::qa_certified(identity,1,next,HashSet::from([veto]))));
+        let start=Instant::now();while !app.generation.has_stream_work(){assert!(start.elapsed()<Duration::from_secs(5));std::thread::yield_now();}
+        assert_eq!(drain(&mut app),0);
+        app.player=Player::new(Vec3::new(8.5,81.,8.5));app.plan_streaming();
+        assert_eq!(drain(&mut app),1);assert!(app.world.contains_chunk(pending));assert!(!app.world.contains_chunk(veto));
+        aim(&mut app,Vec3::new(8.5,81.,18.5),0.,0.,missing);
+        use_item(&mut app,ITEM_STONE,3);
+        assert_eq!(app.world.get_block(missing),STONE);assert_eq!(app.held_stack().unwrap().count,2);
+        println!("SPRING_PENDING_INTERACTION_OK legacy=1 pending_refused=4 veto_refused=1 no_chunk=1 no_consumption=1 resident=3 ready_after=1 drops=0");
+    }
+
+    #[test]
     fn piloto_worker_pendente_ou_recusado_nao_publica_arquivo() {
         let root=Scratch(std::env::temp_dir().join(format!("tc-piloto-veto-{}-{}",std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
