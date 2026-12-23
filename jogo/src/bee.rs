@@ -152,6 +152,20 @@ impl Colony{
         }
         Some(safe)
     }
+    /// Machine harvest: a full hive releases its occupants with no player
+    /// attacker. It does not make external or already-angry bees neutral.
+    /// Uses the same emergency exit placement as the approved colony runtime.
+    pub fn harvest_dispenser(&mut self,w:&mut World,p:IVec3)->bool{
+        let Some(pose)=HivePose::from_id(w.get_block(p))else{return false;};
+        if !pose.full||self.hives.get(&p).is_none_or(|h|h.honey!=HONEY_MAX){return false;}
+        if !self.set_level(w,p,0){return false;}
+        let exit=pose.exit(p);
+        let at=if w.is_solid(exit){center(p)+Vec3::new(0.,1.,0.)}else{center(exit)};
+        for bee in self.bees.iter_mut().filter(|b|b.hive==Some(p)&&b.phase==Phase::Inside){
+            bee.pos=at;bee.phase=Phase::Seek;bee.timer=0;
+        }
+        true
+    }
     pub fn age(&self,id:u32)->AnimalAge{self.ages.get(&id).map_or(AnimalAge::Adult,|a|a.state.at(a.clock))}
     pub fn juvenile(&self,id:u32)->bool{self.ages.get(&id).is_some_and(|a|a.juvenile())}
     /// Flores já presentes no registro integrado.

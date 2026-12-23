@@ -1,0 +1,51 @@
+name: "TechCraft QA: automações de dispensador na Geral19 cumulativa"
+on:
+  push:
+    branches: ['dot/qa-geral19-automacoes']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Cinco transações com mecanismos, barril, voo e avanços
+        run: |
+          $features='render,audio,experimental-jukebox-audio,experimental-jukebox-loot,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $out=@(cargo test --locked --features $features --lib --test dot_escudo --test dot_ovos --test dot_drops_save --test dot_bacalhau --test alquimia --test jukebox_arrow_causal --test jukebox_disc_loot -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'DISPENSER_CUMULATIVE_APP_OK same_save=1 behaviors=5 pending=5 reopens=2 drops=2 duplicate=0',
+            'PROJECTILE_FLIGHT_APP_OK arrow=1 egg=1 exact_drop=1 origin=2 reopens=4 duplicate=0 legacy=2',
+            'BARREL_DROPPER_RECIPIENT_OK covered=1 inserted=1 full_refused=1 adjacent_chest_untouched=1',
+            'GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1',
+            'JUKEBOX_BARREL_CAUSAL_APP_OK flight=78 native=77 disc=67 reopens=2 covered=1 named=1 xp=0 duplicate=0 fixture_only=1',
+            'CAUSAL_ADVANCEMENT_ORIGIN_OK known=1 unknown=1 dispenser=1 no_unknown_credit=1',
+            'ADVANCEMENT_ANIMAL_APP_OK feeds=2 before_birth=0 births=1 tame_fail=1 tame=1 xp=6 reopens=2 duplicate=0',
+            'ADVANCEMENT_CONTAINER_APP_OK glass=0 full=0 water=1 shift=1 drop=1 cod=1 missed=1 xp=4 reopen=1 duplicate=0'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Regressão de automação'}
+      - name: Check all targets with causal feature
+        run: cargo check --locked --all-targets --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array
+      - name: Default without causal feature
+        run: cargo check --locked --all-targets --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array
