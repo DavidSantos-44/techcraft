@@ -1,5 +1,7 @@
-param([switch]$CheckOnly, [switch]$PrepararSemAbrir, [switch]$MundoNovo, [switch]$NascentesPiloto, [switch]$MalhaAB)
+param([switch]$CheckOnly, [switch]$PrepararSemAbrir, [switch]$MundoNovo, [switch]$NascentesPiloto, [switch]$MalhaAB, [switch]$ProvarProcesso)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Liga-Raiz-Geral.ps1')
+Clear-GeralLaunchRoot
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Compatible([string]$Path) {
@@ -114,6 +116,8 @@ function Try-Prepare-Ship([string]$Tool, [string]$Java, [string]$QaRoot) {
 }
 
 try {
+    if($ProvarProcesso){Assert-GeralProcessProof $PSScriptRoot; if($CheckOnly -or $PrepararSemAbrir){throw "Prova exige caminho real."}}
+    Get-ChildItem Env:|Where-Object {$_.Name -like 'TECHCRAFT_QA_*'}|ForEach-Object {Remove-Item -LiteralPath ("Env:" + $_.Name)}
     $malhaFlags=@('TECHCRAFT_MALHA_PARCIAL','TECHCRAFT_ENTITY_FACE_ARRAY','TECHCRAFT_PERF_HUD_EXATO','TECHCRAFT_PERF_VISIBLE_QUEUE','TECHCRAFT_PERF_FRUSTUM_MASK','TECHCRAFT_QA_MALHA_AB_ROOT','TECHCRAFT_QA_MALHA_AB_MODE')
     foreach ($flag in $malhaFlags) { Remove-Item -LiteralPath ("Env:" + $flag) -ErrorAction SilentlyContinue }
     if (-not $MalhaAB) {
@@ -188,8 +192,15 @@ try {
             }
         }
         if ($CheckOnly) { Write-Output 'GENERAL_MESH_AB_PREFLIGHT_OK'; exit 0 }
+        if (-not $PrepararSemAbrir) {
+            $manifest=Geral-Manifest $PSScriptRoot $exe
+            Assert-GeralHelper $PSScriptRoot $helper 'malha_helper_sha256' $manifest
+            Assert-GeralHelper $PSScriptRoot $prep 'malha_preparador_sha256' $manifest
+        }
         if ($PrepararSemAbrir) {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $helper -GameExe $exe -SceneExe $prep -JavaJar $java -PrepararSemAbrir
+        } elseif($ProvarProcesso){
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $helper -GameExe $exe -SceneExe $prep -JavaJar $java -ProvarProcesso
         } else {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $helper -GameExe $exe -SceneExe $prep -JavaJar $java
         }
@@ -251,8 +262,17 @@ try {
             }
             exit 0
         }
-        $game = Start-Process -FilePath $exe -WorkingDirectory $normal -Wait -PassThru
+        if($ProvarProcesso){Invoke-GeralProcessProof $PSScriptRoot $exe $normal $(if($NascentesPiloto){'S'}else{'N'});exit 0}
+        $game = Start-GeralGame $PSScriptRoot $exe $normal $(if($NascentesPiloto){'S'}else{'N'})
         exit $game.ExitCode
+    }
+    if(-not $CheckOnly -and -not $PrepararSemAbrir){
+        # Autenticar antes de qualquer auxiliar que possa preparar save.
+        $manifest=Geral-Manifest $PSScriptRoot $exe
+        Assert-GeralHelper $PSScriptRoot $phantom 'phantom_sha256' $manifest
+        if(Test-Path -LiteralPath $ship -PathType Leaf){Assert-GeralHelper $PSScriptRoot $ship 'navio_preparador_sha256' $manifest}
+        if(Test-Path -LiteralPath $trail -PathType Leaf){Assert-GeralHelper $PSScriptRoot $trail 'travessia_preparador_sha256' $manifest}
+        Set-GeralLaunchRoot $PSScriptRoot $exe $qa 'T'
     }
     & $phantom '--check-natural' $java $qa
     if ($LASTEXITCODE -ne 0) { throw 'A bancada do phantom nao reconheceu a textura da sua instalacao Java.' }
@@ -316,7 +336,8 @@ try {
     }else{$env:TECHCRAFT_QA_AVANCOS=$null}
     $env:TECHCRAFT_UPDATE_URL = 'off'
     $env:TECHCRAFT_QA_ICONES = '1'
-    $game = Start-Process -FilePath $exe -WorkingDirectory $qa -Wait -PassThru
+    if($ProvarProcesso){Invoke-GeralProcessProof $PSScriptRoot $exe $qa 'T';exit 0}
+    $game = Start-GeralGame $PSScriptRoot $exe $qa 'T'
     exit $game.ExitCode
 } catch {
     Write-Host $_.Exception.Message

@@ -27,14 +27,35 @@ fn fatal(message: &str) -> ! {
 }
 
 fn main() {
-    // Log desde o primeiro instante, ao lado do executavel, com panic
-    // hook: se fechar sozinho de novo, o jogo.log conta o que houve.
-    diag::init();
+    use jogo_voxel::launch_root::{select_process,install_process_binding,CHECK_ARG};
+    let check=std::env::args_os().skip(1).eq([std::ffi::OsString::from(CHECK_ARG)]);
+    // Validação antes de qualquer log/config/save. Um lançamento
+    // geral inválido jamais cai na pasta do executável.
+    let binding=match select_process(){
+        Ok(binding)=>binding,
+        Err(reason)=>{eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED {reason:?}");std::process::exit(1);}
+    };
+    if binding.is_general()||check {
+        if std::env::set_current_dir(binding.root()).is_err(){
+            eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
+        }
+    }
+    if install_process_binding(&binding).is_err(){
+        eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
+    }
+    if check{
+        let cwd=std::env::current_dir().expect("cwd verificado");
+        if cwd.canonicalize().ok()!=binding.root().canonicalize().ok(){
+            eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
+        }
+        println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());return;
+    }
+    diag::init_for_launch(binding.is_general().then(||binding.root()));
     diag::set_stage("main: preparando pasta de trabalho");
-
-    // Mundos/configuracoes ficam ao lado do .exe, nao onde o atalho ou
-    // o terminal por acaso apontarem.
-    if let Some(dir) = diag::exe_dir() {
+    if binding.is_general(){
+        diag::info(&format!("raiz geral autenticada: {}",binding.root().display()));
+    }else if let Some(dir) = diag::exe_dir() {
+        // Caminho legado: conserva o fallback de cwd somente no modo comum.
         match std::env::set_current_dir(&dir) {
             Ok(()) => diag::info(&format!("pasta de trabalho: {}", dir.display())),
             Err(e) => diag::warn(&format!(

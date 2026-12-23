@@ -52,6 +52,7 @@ pub mod chunk;
 pub mod crafting;
 pub mod compass;
 pub mod diag;
+pub mod launch_root;
 pub mod digital;
 pub mod dimension;
 pub mod ecossistema;

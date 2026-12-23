@@ -1,0 +1,47 @@
+name: "TechCraft QA: raiz real do processo T/N/S/M"
+on:
+  push:
+    branches: ['dot/qa-geral24-launch-root']
+permissions:
+  contents: read
+jobs:
+  roots:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Mesmo main real, variante sem janela para prova
+        run: |
+          cargo +stable build --locked --release --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Falha build headless'}
+      - name: Launchers e processo real
+        run: |
+          $exe=if($IsWindows){'target/release/jogo-voxel-david.exe'}else{'target/release/jogo-voxel-david'}
+          $out=@(& pwsh -NoProfile -File qa/visual-b/testa-raiz-processo.ps1 -GameExe (Get-Item -LiteralPath $exe).FullName)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GENERAL_LAUNCH_PROCESS_OK modes=5 normal=1 refused=14 link=1 helper_hash=1 saves_unchanged=1 no_log=1')){throw 'Raiz real não comprovada'}
+      - name: App comum e features da prévia
+        run: |
+          cargo +stable check --locked --lib --features render,audio,experimental-natural-springs,experimental-mesh-sections-app
+          if($LASTEXITCODE -ne 0){throw 'App regressou'}

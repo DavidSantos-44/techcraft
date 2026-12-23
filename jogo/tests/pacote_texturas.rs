@@ -1881,6 +1881,7 @@ fn criativo_audita_todos_os_ids_e_resolve_modelos_sem_painel_pessoal() {
         ("assets/minecraft/textures/item/idle.png",0,solid_png(16,16,idle)),
         ("assets/minecraft/textures/item/potion.png",0,solid_png(16,16,[0,0,0,0])),
         ("assets/minecraft/textures/item/splash_potion.png",0,solid_png(16,16,[0,0,0,0])),
+        ("assets/minecraft/textures/item/lingering_potion.png",0,solid_png(16,16,[0,0,0,0])),
         ("assets/minecraft/textures/item/potion_overlay.png",0,solid_png(16,16,[255;4])),
         ("assets/minecraft/textures/block/sand.png",0,solid_png(16,16,[187,159,70,255])),
     ];
