@@ -1,0 +1,5 @@
+# Prova QA: quatro tipos ordinários adicionados, 337 com jukebox
+
+Cliente e mapeamentos oficiais Java 1.21.1 verificados em memória (SHA1 `30c73b1c5da787909b2f73340419fdf13b9def88` e `2244b6f072256667bcd9a73df124d6c58de77992`). Escama de tatu é Item; bagas doces/luminosas são ItemNameBlockItem; bloco musical é BlockItem. Nenhum dos quatro tem registro no boot do dispensador, tipo de projétil ou registro especializado na hierarquia. Escova tem registro explícito apesar de BrushItem; balde de salmão é MobBucketItem com registro explícito; armadura de lobo é AnimalArmorItem e registra comportamento no construtor. Esses três continuam fora da rota genérica.
+
+Prova App: cada ID ordinário nas seis faces, uma unidade nomeada por pulso, três ticks sem alteração, quarto ejeta na posição/velocidade exatas do helper existente, bloco frontal intacto e sobra preservada. Três especiais permanecem sem consumo, inclusive pendência gravada/reaberta com desgaste e saúde do peixe. Duas reaberturas, mesmos 40 estados de save da Geral20, sem novo envelope nem assets externos. Sem pacote ou atualização.

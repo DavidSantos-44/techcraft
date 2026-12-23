@@ -105,8 +105,9 @@ A bancada App verifica cada um dos 81 ids novos nas seis orientações,
 quatro ticks até a ejeção de exatamente uma unidade; quando há mais uma
 unidade disponível, ela permanece no slot. A pilha conserva nome, desgaste
 e encantamentos representáveis; colmeia/ninho com identidade real é
-transferido para drop sem duplicar o registro. Treze casos especiais
-continuam retidos, e seis pulsos pendentes cruzam a primeira reabertura.
+transferido para drop sem duplicar o registro. Na bancada original, treze casos especiais
+continuavam retidos. Na união posterior, escudo ganha handler específico:
+12 ficam retidos, todos os treze ficam fora da classificação genérica, e seis pulsos pendentes cruzam a primeira reabertura.
 
 Nenhuma mudança no tick, física, geometria, saves ou atualizador; a única
 mudança de produção é a lista explícita consultada uma vez na ativação.

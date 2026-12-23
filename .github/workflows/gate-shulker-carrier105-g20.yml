@@ -1,0 +1,60 @@
+name: "QA Geral20 corrigida: carrier shulker V105"
+on:
+  push:
+    branches: ['dot/qa-shulker-carrier105-g20']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TC_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Carrier exato, validação do perfil, caminho de App e reaberturas
+        run: |
+          foreach($item in @(
+            @('shulker105_codec','SHULKER_MACHINE_V105_CORE_OK canonical=1 malformed=13 duplicate=3 legacy_exact=1 preserve_slot=1'),
+            @('packed_shulker_machine_carrier_app','SHULKER_MACHINE_V105_APP_OK slots=27 named=1 shift=1 click=1 pending=1 machine_full=1 chest_full=1 nested_refused=1 hopper_retained=1 cap_retained=1 dispenser_retained=1 ejection=1 orphan=1 reopens=4 hopper_tail=1 downgrade=37/36 crc=1 duplicate=0')
+          )){
+            $out=@(cargo +stable test --locked --features $env:TC_FEATURES --lib $($item[0]) -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE
+            $out | Write-Output
+            if($status -ne 0 -or -not ($out -cmatch [regex]::Escape($item[1]))){throw "Gate inválido $($item[0])"}
+          }
+      - name: Regressões de máquinas e perfil assinado
+        run: |
+          cargo +stable test --locked --features $env:TC_FEATURES --lib dispenser -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Máquinas'}
+          cargo +stable test --locked --features $env:TC_FEATURES --lib shulker -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Shulkers'}
+          $out=@(cargo +stable test --locked --features $env:TC_FEATURES --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('GENERAL_SHULKER_V105_NATIVE39_OK carrier=105 native=39 advancement_separate=69 box_slots=27 fish=1 note=1 exact=1 reopens=2 ordinary_refused=1 restored=1','GENERAL_NOTE_WITCH_MACHINE_ANIMAL_FISH_40_FOOTERS_OK hidden=92 species=96 bucket=94 witch=95 pickup=98 note=93 armor=88 advancement=69 exact=1 reopens=2 removal=1')){if($status -ne 0 -or -not($out -cmatch [regex]::Escape($marker))){throw "Ausente $marker"}}
+      - name: Jogo comum e todos os alvos
+        run: |
+          cargo +stable test --locked --features render,audio --lib shulker105_codec -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Comum'}
+          cargo +stable check --locked --all-targets --features $env:TC_FEATURES
+          if($LASTEXITCODE -ne 0){throw 'Alvos QA'}
+          cargo +stable check --locked --lib --bins --tests --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'Alvos comuns'}

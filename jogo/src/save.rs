@@ -962,16 +962,19 @@ fn live_hive_claims(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras<'
     for (w,e) in others{dimension_hive_claims(w,&VanillaSavedSlots::from(*e),e.tech,None,&mut out);}
     out
 }
-fn validate_live_hives(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Result<(),SaveError>{
+fn validate_live_hives_mode(packed:bool,player:Option<&PlayerSave>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Result<(),SaveError>{
     let claims=live_hive_claims(player,world,extras,others);
     let valid=player.map_or(claims.is_empty(),|p|p.survival.hive_bundles.validate_claims(claims));
     if !valid{return Err(SaveError::CorruptChunk);}
     let items=ItemRegistry::new();
     for w in std::iter::once(world).chain(others.iter().map(|(w,_)|*w)){
         if !w.bees.hive_names.is_empty()&&!w.bees.valid(w){return Err(SaveError::CorruptChunk);}
-        if !w.dispensers.valid(w,&items){return Err(SaveError::CorruptChunk);}
+        if !w.dispensers.valid_with_packed(w,&items,packed){return Err(SaveError::CorruptChunk);}
     }
     Ok(())
+}
+fn validate_live_hives(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Result<(),SaveError>{
+    validate_live_hives_mode(false,player,world,extras,others)
 }
 pub(crate) fn validate_hive_bundle_game(game:&SaveGame,boxes:Option<&crate::shulker_box::ShulkerBoxes>)->Result<(),SaveError>{
     let mut claims=Vec::new();
@@ -1047,7 +1050,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     weather: &Weather,
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
-    let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None);
+    let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None,false);
     wrap_beacon_effects(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(crate::witch::wrap(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),world,player,extras,others), world,player,extras,others),world,player,extras,others)
 }
 #[allow(unused_variables,unused_mut)]
@@ -1185,18 +1188,32 @@ pub fn game_to_bytes_with_discoveries(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
 ) -> Result<Vec<u8>,SaveError> {
-    let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress)?;
+    game_to_bytes_with_discoveries_mode(base_seed,world,player,extras,others,weather,ecossistema,progress,false)
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn game_to_bytes_shulker_projection(
+    base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
+    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
+) -> Result<Vec<u8>,SaveError> {
+    game_to_bytes_with_discoveries_mode(base_seed,world,player,extras,others,weather,ecossistema,progress,true)
+}
+#[allow(clippy::too_many_arguments)]
+fn game_to_bytes_with_discoveries_mode(
+    base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
+    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,packed:bool,
+) -> Result<Vec<u8>,SaveError> {
+    let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress,packed)?;
     Ok(wrap_beacon_effects(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(crate::witch::wrap(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others))
 }
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_with_discoveries_inner(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
-    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
+    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave, packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
-    validate_live_hives(Some(player),world,extras,others)?;
+    validate_live_hives_mode(packed,Some(player),world,extras,others)?;
     let encoded=if progress.known.is_empty() && progress.criteria.is_empty() { None }
         else { Some(progress.encode().ok_or(SaveError::CorruptChunk)?) };
-    let base=game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref());
+    let base=game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref(),packed);
     #[cfg(feature="experimental-jukebox")]
     {
         use crate::jukebox::Jukeboxes;
@@ -1229,7 +1246,7 @@ fn game_to_bytes_with_discoveries_inner(
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_body(
     base_seed:u64, world:&World, player:Option<&PlayerSave>, extras:&SaveExtras,
-    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, discovery:Option<&[u8]>,
+    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, discovery:Option<&[u8]>, packed:bool,
 ) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
@@ -1827,7 +1844,7 @@ fn game_to_bytes_body(
         for (dim,p,id,timer,inv) in entries{
             out.push(dim);for n in [p.x,p.y,p.z]{out.extend_from_slice(&n.to_le_bytes());}
             out.extend_from_slice(&id.0.to_le_bytes());out.extend_from_slice(&timer.unwrap_or(u32::MAX).to_le_bytes());
-            for slot in inv.slots{write_slot(&mut out,slot);}
+            for slot in inv.slots{write_slot(&mut out,slot.filter(|s|!packed||s.shulker_box.is_none()));}
         }
         let len=(out.len()-start)as u32;let inner:[u8;4]=out[4..8].try_into().unwrap();
         out.extend_from_slice(&len.to_le_bytes());out.extend_from_slice(&inner);out.extend_from_slice(b"DPT1");
@@ -6837,15 +6854,16 @@ fn cumulative_forty_save_footers_fixture(){
                     pp.survival.apply_player_effect(EffectKind::Speed,1,17.);
                     assert!(pp.survival.hidden_effects.is_some());
                     let mut plain_player=pp.clone();plain_player.survival.hidden_effects=None;
-                    let encode=|w:&World,p:&PlayerSave,mob:&Mob,end:&EndgameState,beacon:BeaconState|{
+                    let encode_mode=|w:&World,p:&PlayerSave,mob:&Mob,end:&EndgameState,beacon:BeaconState,packed:bool|{
                         let beacons=HashMap::from([(pos,beacon)]);
                         let plain=SaveExtras{furnaces:&Default::default(),chests:&Default::default(),button_timers:&Default::default(),
                             enchanting:&Default::default(),anvils:&Default::default(),brewing:None,tech:None,village:None,endgame:None,structures:None,wither:None,beacons:None};
                         let e=SaveExtras{village:Some(VillageSave{state:&state,mobs:std::slice::from_ref(mob)}),endgame:Some(end),beacons:Some(&beacons),..plain};
                         let worlds:Vec<_>=Dimension::ALL.into_iter().filter(|d|*d!=w.dimension).map(|d|World::new_dimension(w.seed,d)).collect();
                         let others:Vec<_>=worlds.iter().map(|w|(w,&plain)).collect();
-                        game_to_bytes_with_discoveries(w.seed,w,p,&e,&others,&Weather::new(w.seed),None,&Default::default()).unwrap()
+                        game_to_bytes_with_discoveries_mode(w.seed,w,p,&e,&others,&Weather::new(w.seed),None,&Default::default(),packed).unwrap()
                     };
+                    let encode=|w:&World,p:&PlayerSave,mob:&Mob,end:&EndgameState,beacon:BeaconState|encode_mode(w,p,mob,end,beacon,false);
                     let before=encode(&w,&plain_player,&farmer,&end,legacy);
                     let only_beacon=encode(&w,&plain_player,&farmer,&end,selected);
                     let cumulative=encode(&w,&pp,&farmer,&end,selected);
@@ -7087,6 +7105,37 @@ fn cumulative_forty_save_footers_fixture(){
                         let next=encode(&got.world,got.player.as_ref().unwrap(),&got.village_mobs[0],&got.endgame,got.beacons[&pos]);
                         assert_eq!(next,all93);let again=crate::advancement::wrap_qa_save(next,&pr).unwrap();assert_eq!(again,signed93);signed93=again;
                     }
+                    // Compose V105 with the exact native 39-outer chain.
+                    // AVN1 (69) is separately scoped by its own signed QA
+                    // profile above; do not pretend the two session roots
+                    // can be opened together by the normal App.
+                    let mut box_store=crate::shulker_box::ShulkerBoxes::default();
+                    let box_id=box_store.create_packed().unwrap();
+                    let mut packed=ItemStack::new(&items,crate::item::ITEM_SHULKER_BOX,1);
+                    packed.shulker_box=Some(box_id);packed.name=crate::item::ItemName::new("Carga 39");
+                    let contents=std::array::from_fn(|i|Some(ItemStack::new(&items,crate::item::ITEM_DIAMOND,(i+1)as u8)));
+                    box_store.records.get_mut(&box_id).unwrap().chest.slots=contents;
+                    assert!(w.dispensers.inventories[&machine].slots[6].is_none());
+                    w.dispensers.inventories.get_mut(&machine).unwrap().slots[6]=Some(packed);
+                    let rows=shulker_box_profile::collect_machine_carriers([&w],&items).unwrap();
+                    let projected=encode_mode(&w,&fish_player,&farmer,&extra,selected,true);
+                    assert_eq!(projected,all93);
+                    let signed105=shulker_box_profile::seal_with_machines(&projected,&box_store,&[],&[],&rows,&items).unwrap();
+                    assert_eq!(save_version_of(&signed105),Some(105));assert!(game_from_bytes(&signed105).is_err());
+                    for _ in 0..2{
+                        let (got,boxes)=shulker_box_profile::open(&signed105,&items).unwrap();
+                        assert_eq!(got.world.dispensers.inventories[&machine].slots[6],Some(packed));
+                        assert_eq!(got.world.dispensers.inventories[&machine].slots[3],Some(sb));
+                        assert_eq!(got.world.dispensers.inventories[&machine].slots[8],Some(note_item));
+                        assert_eq!(boxes.contents(box_id).unwrap().slots,contents);
+                        let projected=encode_mode(&got.world,got.player.as_ref().unwrap(),&got.village_mobs[0],&got.endgame,got.beacons[&pos],true);
+                        assert_eq!(projected,all93);
+                        let rows=shulker_box_profile::collect_machine_carriers([&got.world],&items).unwrap();
+                        assert_eq!(shulker_box_profile::seal_with_machines(&projected,&boxes,&[],&[],&rows,&items).unwrap(),signed105);
+                    }
+                    w.dispensers.inventories.get_mut(&machine).unwrap().slots[6]=None;
+                    assert_eq!(encode(&w,&fish_player,&farmer,&extra,selected),all93);
+                    println!("GENERAL_SHULKER_V105_NATIVE39_OK carrier=105 native=39 advancement_separate=69 box_slots=27 fish=1 note=1 exact=1 reopens=2 ordinary_refused=1 restored=1");
                     w.set_block_quiet(note_pos,old_note);w.dispensers.inventories.get_mut(&machine).unwrap().slots[8]=None;
                     assert_eq!(encode(&w,&fish_player,&farmer,&extra,selected),all95);
                     println!("GENERAL_NOTE_WITCH_MACHINE_ANIMAL_FISH_40_FOOTERS_OK hidden=92 species=96 bucket=94 witch=95 pickup=98 note=93 armor=88 advancement=69 exact=1 reopens=2 removal=1");
