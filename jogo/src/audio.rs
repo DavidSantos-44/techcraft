@@ -168,7 +168,7 @@ pub enum Material {
 pub fn material_for_block(id: BlockId) -> Material {
     #[cfg(feature="experimental-jukebox")]
     if id==crate::jukebox::JUKEBOX_BLOCK{return Material::Wood;}
-    if crate::barrel::is_barrel(id)||crate::block::is_chest(id)||crate::sign::SignPose::from_id(id).is_some() { return Material::Wood; }
+    if crate::note_block::is_note(id)||crate::barrel::is_barrel(id)||crate::block::is_chest(id)||crate::sign::SignPose::from_id(id).is_some() { return Material::Wood; }
     if crate::block::chain_axis(id).is_some(){return Material::Metal;}
     if id!=crate::block::LOG&&crate::block::oak_log_state(id).is_some(){return Material::Wood;}
     if crate::bee::HivePose::from_id(id).is_some()||crate::cocoa::State::from_id(id).is_some(){return Material::Wood;}
@@ -316,6 +316,7 @@ pub enum Sound {
     /// Eventos Java separados, somente com recurso local; ausência fica silenciosa.
     BarrelOpen,
     BarrelClose,
+    NoteBlock(crate::note_block::Instrument,u8),
     /// Fornalha/máquina trabalhando por perto (zumbido discreto).
     MachineHum,
     Thunder,
@@ -583,7 +584,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.30, 0.07, 0.35, 0.30, 50.0);
             out
         }
-        Sound::BarrelOpen|Sound::BarrelClose=>Vec::new(),
+        Sound::BarrelOpen|Sound::BarrelClose|Sound::NoteBlock(..)=>Vec::new(),
         Sound::MachineHum => {
             // Zumbido discreto de 1 s (tocado em loop espaçado, baixo).
             let mut out = s.buffer(1.0);

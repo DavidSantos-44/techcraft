@@ -427,7 +427,10 @@ pub const TILE_PUMPKIN_SEEDS: u16 = TILE_JACK_FACE + 1;
 pub const TILE_SMOKER_SIDE: u16 = TILE_PUMPKIN_SEEDS + 1;
 pub const TILE_SMOKER_TOP: u16 = TILE_SMOKER_SIDE + 1;
 pub const WATER_ANIM_FRAMES: u16 = 32;
-pub const TILE_WATER_STILL_BASE: u16 = TILE_SMOKER_TOP + 1;
+// Âncora equivalente para limitar a profundidade de consultas const em
+// crates consumidores. A asserção garante que nenhum índice mudou.
+pub const TILE_WATER_STILL_BASE: u16 = TILE_HEART_PARTICLE + 50 + crate::compass::FRAMES as u16;
+const _: () = assert!(TILE_WATER_STILL_BASE == TILE_SMOKER_TOP + 1);
 pub const TILE_WATER_FLOW_BASE: u16 = TILE_WATER_STILL_BASE + WATER_ANIM_FRAMES;
 pub const WATER_FLOW_FACE_FLAG: u32 = 1 << 20;
 pub const WATER_FLOW_REPEAT_FLAG: u32 = 1 << 21;
@@ -532,7 +535,14 @@ pub const TILE_COCOA_STAGE_0:u16=TILE_POISONOUS_POTATO+1;
 pub const TILE_COCOA_STAGE_LAST:u16=TILE_COCOA_STAGE_0+2;
 pub const TILE_COCOA_BEANS:u16=TILE_COCOA_STAGE_LAST+1;
 pub const TILE_COOKIE:u16=TILE_COCOA_BEANS+1;
-pub const ATLAS_LAYERS: u32 = TILE_COOKIE as u32 + 1;
+// Âncora após o atlas de cacau; nenhum índice anterior é movido.
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_NOTE_BLOCK:u16=765;
+#[cfg(not(feature="experimental-jukebox"))]
+pub const TILE_NOTE_BLOCK:u16=744;
+const _:()=assert!(TILE_NOTE_BLOCK==TILE_COOKIE+1);
+pub const TILE_NOTE_PARTICLE:u16=TILE_NOTE_BLOCK+1;
+pub const ATLAS_LAYERS:u32=TILE_NOTE_PARTICLE as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4734,6 +4744,11 @@ pub fn generate_atlas() -> Vec<u8> {
             }else{[0;4]};out.extend_from_slice(&px);
         }}
     }
+    // Append somente; o prefixo do atlas Geral19 permanece byte a byte.
+    let tile_bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+    debug_assert_eq!(out.len(),TILE_NOTE_BLOCK as usize*tile_bytes);
+    let planks=TILE_PLANKS as usize*tile_bytes;out.extend_from_within(planks..planks+tile_bytes);
+    out.resize(out.len()+tile_bytes,0);
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

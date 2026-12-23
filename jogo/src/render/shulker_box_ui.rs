@@ -9,6 +9,7 @@ impl App {
         });
         let changed=self.redstone.tick_with_shulker_boxes(&mut self.world,dt,&self.furnaces,&self.chests,&self.items,scoped);
         self.perform_dispense_events();
+        for event in self.redstone.take_note_events(){self.play_note_event(event);}
         changed
     }
 

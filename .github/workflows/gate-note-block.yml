@@ -1,0 +1,61 @@
+name: "TechCraft QA: bloco musical, estado nativo e áudio local"
+on:
+  push:
+    branches: ['dot/qa-geral19-note-instruments']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  note:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Estado, redstone, interação real, áudio local, modelos e 32 rodapés
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue'
+          $out=@(cargo +stable test --locked --features $features --no-fail-fast --lib --test livro_receitas --test audio --test sons_externos --test pacote_texturas --test modelos_bloco --test survival --test final -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw 'Regressões'}
+          foreach($marker in @('NOTE_POWER_OK','NOTE_APP_OK','NOTE_APP_INSTRUMENTS_OK','NOTE_INSTRUMENTS total=','NOTE_PARTICLE_OK','NOTE_LOCAL_AUDIO_OK','NOTE_LOCAL_TEXTURE_OK','NOTE_LOCAL_MODEL_OK','NOTE_APP_ART_OK','NOTE_GERAL_RECIPE_OK','GENERAL_NOTE_32_FOOTERS_OK','GENERAL_BARREL_31_FOOTERS_OK','COCOA_COOKIE_APP_OK','COCOA_COLD_APP_OK','COCOA_PISTON_APP_OK','COCOA_COOKIE_ART_OK','ATLAS_REQUIRED_EXACT_OK')){
+            if(-not ($out|Where-Object{$_.Contains($marker)})){throw "Faltou $marker"}
+          }
+      - name: Preparar mundo QA musical descartável
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $dir=Join-Path $env:RUNNER_TEMP ("tc-note-qa-"+[guid]::NewGuid().ToString())
+          $out=@(cargo +stable run --locked --features render,audio,experimental-jukebox-audio --example dot_qa_nota -- $dir)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out|Where-Object{$_.Contains('NOTE_GERAL_PREPARE_OK')})){throw 'Preparador musical'}
+          $save=Get-ChildItem $dir -Recurse -Filter mundo.dvxl|Select-Object -First 1
+          $hash=(Get-FileHash $save.FullName).Hash
+          cargo +stable run --locked --features render,audio,experimental-jukebox-audio --example dot_qa_nota -- $dir
+          $refused=$LASTEXITCODE
+          if($refused -eq 0 -or (Get-FileHash $save.FullName).Hash -ne $hash){throw 'Preparador sobrescreveu'}
+          Write-Output 'NOTE_GERAL_PREPARE_REFUSAL_OK source_unchanged=1'
+          Remove-Item -Recurse -Force $dir
+          exit 0
+      - name: Compilar todos os alvos sem e com jukebox
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue --all-targets
+          if($LASTEXITCODE -ne 0){throw 'alvos pacote'}
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets
+          if($LASTEXITCODE -ne 0){throw 'alvos sem jukebox'}

@@ -507,6 +507,7 @@ pub fn chain_from_normal(normal:crate::math::IVec3)->Option<BlockId>{
 pub const FLOWER_POT:BlockId=BlockId(crate::flower_pot::FIRST);
 pub const CLAY:BlockId=BlockId(796);
 pub const BARREL:BlockId=BlockId(crate::barrel::FIRST);
+pub const NOTE_BLOCK:BlockId=BlockId(crate::note_block::FIRST);
 pub fn beehive_front_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
     let h=crate::bee::HivePose::from_id(id)?;
     let (x,z)=facing_offset(h.facing);
@@ -3137,6 +3138,12 @@ impl BlockRegistry {
                 preferred_tool:Some(ToolKind::Axe),min_tool_tier:0,
                 drop:Some((crate::dye_palette::COCOA_BEANS_ITEM,s.count(),s.count())),xp_drop:(0,0),..stone});
         }
+        debug_assert_eq!(r.defs.len(),crate::note_block::FIRST as usize);
+        for _ in crate::note_block::FIRST..=crate::note_block::LAST {
+            r.defs.push(convert(base("bloco musical",[0.63,0.47,0.31],tex::TILE_NOTE_BLOCK)
+                .hardness(0.8).tool(ToolKind::Axe,0).drop(it::ITEM_NOTE_BLOCK,1,1)));
+        }
+        debug_assert_eq!(r.defs.len(),crate::note_block::LAST as usize+1);
         r
     }
 

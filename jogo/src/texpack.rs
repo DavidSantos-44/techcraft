@@ -1737,6 +1737,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_BARREL_SIDE,"block/barrel_side"),
     (tex::TILE_BARREL_BOTTOM,"block/barrel_bottom"),
     (tex::TILE_BARREL_OPEN,"block/barrel_top_open"),
+    (tex::TILE_NOTE_BLOCK,"block/note_block"),
     (tex::TILE_BEE_NEST_TOP,"block/bee_nest_top"),
     (tex::TILE_BEE_NEST_SIDE,"block/bee_nest_side"),
     (tex::TILE_BEE_NEST_BOTTOM,"block/bee_nest_bottom"),
@@ -1980,6 +1981,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("corante vermelho", "item/red_dye"),
     i!("corante preto", "item/black_dye"),
     i!("dente-de-leao", "block/dandelion"),
+    ib!("bloco musical", "block/note_block", "block/note_block"),
     i!("graos de cacau", "item/cocoa_beans"),
     i!("biscoito", "item/cookie"),
     // Ferramentas e armadura.
@@ -3293,6 +3295,10 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     ) {
         tiles.insert(tex::TILE_HEART_PARTICLE, heart.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
     }
+    // note.json Java 1.21.1 aponta para minecraft:note.
+    if let Some(note) = build_spec_image(&source, &["particle/note"], None, None, None, &mut report.warnings) {
+        tiles.insert(tex::TILE_NOTE_PARTICLE,note.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+    }
     if let Some(arrow) = build_spec_image(
         &source, &["item/arrow"], None, None, None, &mut report.warnings,
     ) {
@@ -3623,6 +3629,10 @@ pub fn apply_pack_for_terrain_ab(pack: &TexturePack, atlas: &mut [u8], procedura
         }
         applied += 1;
     }
+    if !pack.tiles.contains_key(&tex::TILE_NOTE_BLOCK) {
+        let from=tex::TILE_PLANKS as usize*tile_bytes;let to=tex::TILE_NOTE_BLOCK as usize*tile_bytes;
+        if from+tile_bytes<=atlas.len()&&to+tile_bytes<=atlas.len(){atlas.copy_within(from..from+tile_bytes,to);}
+    }
     if !pack.tiles.contains_key(&tex::TILE_BARREL_OPEN) {
         let from=tex::TILE_BARREL_TOP as usize*tile_bytes;let to=tex::TILE_BARREL_OPEN as usize*tile_bytes;
         if from+tile_bytes<=atlas.len()&&to+tile_bytes<=atlas.len(){atlas.copy_within(from..from+tile_bytes,to);}
@@ -3849,4 +3859,30 @@ fn poisonous_potato_local_item_all_five_paths(){
     assert_eq!(crate::vanilla_data::vanilla_keys_for("batata venenosa"),Some(&["item.minecraft.poisonous_potato"][..]));
     std::fs::remove_dir_all(tmp).unwrap();
     println!("POISONOUS_POTATO_ART_OK tile=1 hotbar=1 inventory=1 creative=1 drop=1 name=1");
+}
+
+#[cfg(test)]
+#[test]
+fn note_block_local_texture_and_prior_atlas_exact(){
+    let root=std::env::temp_dir().join(format!("note-local-{}",std::process::id()));
+    let local=root.join(texture_rel("block/note_block"));let plank=root.join(texture_rel("block/oak_planks"));
+    std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,16,141,40,253,15,0,3,74,1,226,84,156,61,133,0,0,0,0,73,69,78,68,174,66,96,130];
+    std::fs::write(&plank,png).unwrap();
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let a=tex::TILE_PLANKS as usize*bytes;let b=tex::TILE_NOTE_BLOCK as usize*bytes;
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&load_from_path(&root).unwrap(),&mut atlas);
+    assert_eq!(atlas[a..a+bytes],atlas[b..b+bytes]);
+    let note_layer=tex::TILE_NOTE_PARTICLE as usize*bytes;
+    assert!(atlas[note_layer..note_layer+bytes].iter().all(|&v|v==0));
+    std::fs::write(&local,png).unwrap();
+    let note=root.join(texture_rel("particle/note"));std::fs::create_dir_all(note.parent().unwrap()).unwrap();std::fs::write(note,png).unwrap();
+    let pack=load_from_path(&root).unwrap();let mut atlas2=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas2);
+    assert_eq!(&atlas2[b..b+bytes],pack.tile(tex::TILE_NOTE_BLOCK).unwrap().rgba.as_slice());assert_eq!(atlas[..b],atlas2[..b]);
+    assert_eq!(&atlas2[note_layer..note_layer+bytes],pack.tile(tex::TILE_NOTE_PARTICLE).unwrap().rgba.as_slice());
+    assert!(pack.item_icon("bloco musical").is_some());
+    assert!(pack.inventory_icon("bloco musical").is_some());
+    assert!(pack.inventory_model_sprite("bloco musical").is_some());
+    assert!(pack.creative_model_sprite("bloco musical").is_some());
+    std::fs::remove_dir_all(root).unwrap();
+    println!("NOTE_LOCAL_TEXTURE_OK local=1 missing_planks=1 prior_layers_exact=1 hotbar=1 inventory=1 creative=1");
 }

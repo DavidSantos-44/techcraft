@@ -92,6 +92,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::SAPLING => "oak_sapling",
         id if b::is_chest(id) => "chest",
         id if crate::barrel::is_barrel(id) => "barrel",
+        id if crate::note_block::is_note(id) => "note_block",
         b::WOOL => "white_wool",
         b::BOOKSHELF => "bookshelf",
         b::ENCHANTING_TABLE => "enchanting_table",

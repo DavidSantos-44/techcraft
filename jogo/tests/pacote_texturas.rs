@@ -547,7 +547,7 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         let appended_jukebox=(tex::TILE_JUKEBOX_SIDE..=tex::TILE_JUKEBOX_DISC_FIRST+jogo_voxel::jukebox::DISC_NAMES.len() as u16-1).contains(&spec.tile);
         #[cfg(not(feature="experimental-jukebox"))]
         let appended_jukebox=false;
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile) || (tex::TILE_BARREL_TOP..=tex::TILE_BARREL_OPEN).contains(&spec.tile),
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile) || (tex::TILE_BARREL_TOP..=tex::TILE_NOTE_BLOCK).contains(&spec.tile),
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());
