@@ -1468,7 +1468,7 @@ mod box_hopper_tests {
         top.slots[0]=Some(pick);
         let mut chests=HashMap::from([(p(103),top)]);
         tech.ensure_kinetic(p(102));
-        assert_eq!(tech.tick_shulker_qa(&world,&mut chests,&mut boxes,0.05,&items,|_|true).items_moved,1);
+        assert_eq!(tech.tick_shulker_qa(&mut world,&mut chests,&mut boxes,0.05,&items,|_|true).items_moved,1);
         assert!(chests[&p(103)].is_empty());
         assert_eq!(tech.kinetic.nodes[&p(102)].hopper_buffer,Some(pick));
         let extras=SaveExtras {furnaces:&HashMap::new(),chests:&chests,button_timers:&HashMap::new(),
@@ -1479,7 +1479,7 @@ mod box_hopper_tests {
         let (mut loaded,mut boxes)=profile::open(&sealed,&items).unwrap();
         assert_eq!(loaded.tech.kinetic.nodes[&p(102)].hopper_buffer,Some(pick));
         for _ in 0..40 {
-            loaded.tech.tick_shulker_qa(&loaded.world,&mut loaded.chests,&mut boxes,0.05,&items,|_|true);
+            loaded.tech.tick_shulker_qa(&mut loaded.world,&mut loaded.chests,&mut boxes,0.05,&items,|_|true);
         }
         assert_eq!(boxes.contents(id).unwrap().slots.iter().flatten().copied().collect::<Vec<_>>(),[pick]);
         assert!(loaded.tech.kinetic.nodes[&p(102)].hopper_buffer.is_none());
@@ -1506,7 +1506,7 @@ mod box_hopper_tests {
         for (dst,stack) in chest.slots.iter_mut().zip(expected) { *dst=Some(stack); }
         let mut chests=HashMap::from([(source,chest)]);
         tech.ensure_kinetic(hopper);
-        for _ in 0..70 {tech.tick_shulker_qa(&world,&mut chests,&mut boxes,0.05,&items,|_|true);}
+        for _ in 0..70 {tech.tick_shulker_qa(&mut world,&mut chests,&mut boxes,0.05,&items,|_|true);}
         assert_eq!(tech.kinetic.nodes[&hopper].hopper_slots_qa(),
             [Some(expected[0]),Some(expected[1]),Some(expected[2]),Some(expected[3]),Some(expected[4])]);
         assert_eq!(chests[&source].slots[5],Some(expected[5]));
@@ -1532,7 +1532,7 @@ mod box_hopper_tests {
 
         let dest=p(102);
         model.world.set_block_quiet(dest,CHEST);
-        for _ in 0..90 {model.tech.tick_shulker_qa(&model.world,&mut model.chests,&mut boxes,0.05,&items,|_|true);}
+        for _ in 0..90 {model.tech.tick_shulker_qa(&mut model.world,&mut model.chests,&mut boxes,0.05,&items,|_|true);}
         assert!(model.chests[&source].is_empty());
         assert_eq!(model.chests[&dest].slots.iter().flatten().count(),6);
         for stack in expected { assert!(model.chests[&dest].slots.contains(&Some(stack))); }
