@@ -294,6 +294,7 @@ impl MobVoice {
 /// Um evento sonoro do jogo. A síntese de cada um vive em `synth`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sound {
+    Silence,
     BlockBreak(Material),
     BlockPlace(Material),
     /// Batida repetida enquanto quebra (mais curta e baixa que o fim).
@@ -585,7 +586,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.30, 0.07, 0.35, 0.30, 50.0);
             out
         }
-        Sound::BarrelOpen|Sound::BarrelClose|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath=>Vec::new(),
+        Sound::Silence|Sound::BarrelOpen|Sound::BarrelClose|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath=>Vec::new(),
         Sound::MachineHum => {
             // Zumbido discreto de 1 s (tocado em loop espaçado, baixo).
             let mut out = s.buffer(1.0);

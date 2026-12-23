@@ -274,6 +274,7 @@ pub const ITEM_CARROT: ItemId = ItemId(476);
 pub const ITEM_MELON_SLICE: ItemId = ItemId(477);
 pub const ITEM_MELON_SEEDS: ItemId = ItemId(478);
 pub const ITEM_MAGMA_CREAM: ItemId = ItemId(479);
+pub const ITEM_SLIME_BALL: ItemId = ItemId(794);
 pub const ITEM_PUFFERFISH: ItemId = ItemId(480);
 pub const ITEM_RAW_RABBIT: ItemId = ItemId(481);
 pub const ITEM_COOKED_RABBIT: ItemId = ItemId(482);
@@ -1205,6 +1206,7 @@ impl ItemRegistry {
             (ITEM_PUMPKIN_SEEDS, "sementes de abobora", 64, [0.66, 0.60, 0.36], tex::TILE_PUMPKIN_SEEDS),
             (ITEM_MELON_SEEDS, "sementes de melancia", 64, [0.22, 0.18, 0.12], tex::TILE_MELON_SEEDS),
             (ITEM_MAGMA_CREAM, "creme de magma", 64, [0.92, 0.44, 0.14], tex::TILE_MAGMA_CREAM),
+            (ITEM_SLIME_BALL,"bola de slime",64,[0.47,0.77,0.36],tex::TILE_SLIME_BALL),
             (ITEM_PUFFERFISH, "baiacu", 64, [0.85, 0.68, 0.28], tex::TILE_PUFFERFISH),
             (ITEM_STRING, "linha", 64, [0.90, 0.90, 0.88], tex::TILE_STRING),
         ] {

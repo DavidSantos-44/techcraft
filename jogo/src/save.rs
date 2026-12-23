@@ -993,7 +993,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None);
-    crate::witch::wrap(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),std::iter::once(world).chain(others.iter().map(|(w,_)|*w)))
+    crate::slime::wrap(crate::witch::wrap(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w)))
 }
 fn wrap_projectiles(base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
     let states=std::iter::once((world,extras)).chain(others.iter().copied())
@@ -1088,7 +1088,7 @@ pub fn game_to_bytes_with_discoveries(
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
 ) -> Result<Vec<u8>,SaveError> {
     let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress)?;
-    Ok(crate::witch::wrap(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))))
+    Ok(crate::slime::wrap(crate::witch::wrap(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))))
 }
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_with_discoveries_inner(
@@ -3222,6 +3222,13 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    if save_version_of(data)==Some(crate::slime::VERSION){
+        let (base,payload)=crate::slime::split(data)?;
+        let version=save_version_of(&base).ok_or(SaveError::BadMagic)?;
+        if !supported_outer_save_version(version)&&version!=crate::witch::VERSION{return Err(SaveError::CorruptChunk);}
+        let mut game=game_from_bytes(&base)?;crate::slime::restore_save(&mut game,payload)?;return Ok(game);
+    }
+
     if save_version_of(data)==Some(crate::witch::VERSION){
         let (base,payload)=crate::witch::split(data)?;
         let version=save_version_of(&base).ok_or(SaveError::BadMagic)?;
@@ -5047,7 +5054,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_BARREL|SAVE_VERSION_DISPENSER|SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-jukebox")]
     if save_version_of(bytes)==Some(crate::jukebox_archive::VERSION){game_from_bytes(bytes)?;}
-    if matches!(save_version_of(bytes),Some(crate::projectile_archive::VERSION|crate::witch::VERSION)){game_from_bytes(bytes)?;}
+    if matches!(save_version_of(bytes),Some(crate::projectile_archive::VERSION|crate::witch::VERSION|crate::slime::VERSION)){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
 }
 
@@ -5056,7 +5063,7 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) 
     use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 
     let next = save_version_of(bytes).ok_or(SaveError::BadMagic)?;
-    if !supported_outer_save_version(next) && next!=crate::witch::VERSION && !experimental.contains(&next) {
+    if !supported_outer_save_version(next) && next!=crate::witch::VERSION && next!=crate::slime::VERSION && !experimental.contains(&next) {
         return Err(SaveError::UnsupportedVersion(next));
     }
     match File::open(path) {
@@ -5064,7 +5071,7 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) 
             let mut header = [0u8; 8];
             old.read_exact(&mut header)?;
             let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
-            if !supported_outer_save_version(previous) && previous!=crate::witch::VERSION && !experimental.contains(&previous) {
+            if !supported_outer_save_version(previous) && previous!=crate::witch::VERSION && previous!=crate::slime::VERSION && !experimental.contains(&previous) {
                 return Err(SaveError::UnsupportedVersion(previous));
             }
             if previous != next {
@@ -6214,7 +6221,10 @@ fn decoracao_animais_mixed_envelopes_all_twenty_four(){
     assert_eq!(crate::texture::TILE_WITCH_HAT,crate::texture::TILE_WITCH_BODY+1);
     assert_eq!(crate::mob_model::EntitySheet::WitchBody.layer(),crate::texture::TILE_WITCH_BODY);
     assert_eq!(crate::mob_model::EntitySheet::WitchHat.layer(),crate::texture::TILE_WITCH_HAT);
-    assert_eq!(crate::texture::ATLAS_LAYERS,crate::texture::TILE_BARREL_TOP as u32+4+8+2);
+    assert_eq!(crate::texture::TILE_SLIME_BALL,crate::texture::TILE_WITCH_HAT+1);
+    assert_eq!(crate::texture::TILE_SLIME_SHEET,crate::texture::TILE_SLIME_BALL+1);
+    assert_eq!(crate::texture::TILE_MAGMA_CUBE_SHEET,crate::texture::TILE_SLIME_SHEET+1);
+    assert_eq!(crate::texture::ATLAS_LAYERS,crate::texture::TILE_BARREL_TOP as u32+4+8+2+3);
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",
@@ -6503,6 +6513,35 @@ fn decoracao_animais_mixed_envelopes_all_twenty_four(){
                 let mixed2=save_with(&got.world,got.player.as_ref().unwrap(),&got.village_mobs[0],&got.endgame);
                 assert_eq!(mixed2,mixed);
                 end.projectiles.pop();
+                let slime=Mob::new_slime(MobKind::Slime,Vec3::new(12.5,171.,10.5),10001,4).unwrap();
+                let slime_records=crate::slime::snapshot(&[slime]);
+                assert!(w.set_slime_records(&slime_records));
+                let v100=save_with(&w,&p,&farmer,&end);
+                assert_eq!(save_version_of(&v100),Some(100));
+                let (inside100,payload100)=crate::slime::split(&v100).unwrap();
+                assert_eq!(inside100,v95);assert!(!payload100.is_empty());
+                let signed100=crate::advancement::wrap_qa_save(v100.clone(),&progress).unwrap();
+                assert_eq!(save_version_of(&signed100),Some(69));
+                assert!(game_from_bytes(&signed100).is_err());
+                let (mut again100,progress100)=crate::advancement::split_qa_save(&signed100).unwrap();
+                assert_eq!(progress100,progress);
+                for _ in 0..2{
+                    let got=game_from_bytes(&again100).unwrap();assert_eq!(got.versao,100);
+                    assert_eq!(got.world.slime_records(),slime_records);
+                    assert_eq!(got.world.witch_records(),witch_records);
+                    assert_eq!(got.world.get_block(barrel_pos),crate::barrel::Facing(4).id());
+                    assert_eq!(got.world.dispensers.inventories[&machine].slots[2],Some(barrel_item));
+                    assert_eq!(got.world.jukebox_record(jb).unwrap().ticks,17);
+                    assert_eq!(got.endgame.projectiles.as_slice(),&[flight]);
+                    assert_eq!(got.world.villager_breed.as_ref().unwrap().life(farmer.id),life);
+                    assert_eq!(got.world.villager_farm.as_ref().unwrap().inventories[&farmer.id],stock);
+                    let next=save_with(&got.world,got.player.as_ref().unwrap(),&got.village_mobs[0],&got.endgame);
+                    assert_eq!(next,again100);again100=next;
+                }
+                assert_eq!(crate::advancement::wrap_qa_save(again100,&progress100).unwrap(),signed100);
+                assert!(w.set_slime_records(&[]));
+                assert_eq!(save_with(&w,&p,&farmer,&end),v95);
+                println!("GENERAL_SLIME_33_FOOTERS_OK advancement=69 slime=100 witch=95 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 removal=1");
                 assert!(w.set_witch_records(&[]));
                 assert_eq!(save_with(&w,&p,&farmer,&end),all);
                 println!("GENERAL_WITCH_32_FOOTERS_OK advancement=69 witch=95 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 witch_shot=1 removal=1");
