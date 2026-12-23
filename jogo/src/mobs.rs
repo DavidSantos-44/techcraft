@@ -799,10 +799,39 @@ impl Mob {
         registry: &ItemRegistry,
         killed_by_player: bool,
     ) -> (Vec<ItemStack>, u32) {
+        let cause=crate::vanilla_loot::LootDamageCause{
+            attacker:killed_by_player.then_some(crate::vanilla_loot::LootActor::Player),
+            // O chamador legado não especifica flecha/ataque direto.
+            direct:None,
+        };
+        self.death_loot_damage(data,registry,killed_by_player,cause)
+    }
+
+    /// Entrada explícita para o futuro solver: quem causou o dano
+    /// é distinto da flecha. Não inventa identidade nem crédito de XP.
+    #[cfg(feature="experimental-jukebox-loot")]
+    pub fn death_loot_with_cause(
+        &mut self,
+        data:Option<&crate::vanilla_data::VanillaData>,
+        registry:&ItemRegistry,
+        killed_by_player:bool,
+        cause:crate::vanilla_loot::LootDamageCause,
+    )->(Vec<ItemStack>,u32){
+        let (stacks,xp)=self.death_loot_damage(data,registry,killed_by_player,cause);
+        (stacks,if killed_by_player{xp}else{0})
+    }
+    fn death_loot_damage(
+        &mut self,
+        data:Option<&crate::vanilla_data::VanillaData>,
+        registry:&ItemRegistry,
+        killed_by_player:bool,
+        cause:crate::vanilla_loot::LootDamageCause,
+    )->(Vec<ItemStack>,u32){
         if self.is_juvenile() { return (Vec::new(), 0); }
         if let Some(table) = data.and_then(|d| d.mob_loot(self.kind)) {
             let mut ctx = crate::vanilla_loot::LootContext::new(self.next_rand());
             ctx.killed_by_player = killed_by_player;
+            ctx.damage=cause;
             ctx.has_entity = true;
             // Pegando fogo: queimando no sol (burn_timer correndo)
             // é o sinal que temos; `furnace_smelt` assa a carne.

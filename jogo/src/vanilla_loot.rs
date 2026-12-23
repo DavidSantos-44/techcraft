@@ -383,6 +383,34 @@ pub const ALL_CHESTS: [ChestLootKind; 5] = [
 // Contexto e sorteio
 // ------------------------------------------------------------------
 
+/// Identidade da entidade causadora, distinta do projétil direto.
+/// Não inferir tipo a partir de `killed_by_player` ou `has_entity`.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum LootActor { Player, Mob(MobKind), Arrow }
+impl LootActor{
+    #[cfg(feature="experimental-jukebox-loot")]
+    fn vanilla_type(self)->&'static str{
+        match self{Self::Player=>"player",Self::Mob(kind)=>mob_vanilla_id(kind),Self::Arrow=>"arrow"}
+    }
+}
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub struct LootDamageCause{
+    pub attacker:Option<LootActor>,
+    pub direct:Option<LootActor>,
+}
+
+/// Arrow attribution from the origin frozen by the projectile producer,
+/// not its visual kind or the existence of a shooter near the impact.
+#[cfg(feature="experimental-jukebox-loot")]
+pub fn arrow_loot_cause(origin:crate::endgame::ProjectileOrigin)->(LootDamageCause,bool){
+    use crate::endgame::ProjectileOrigin;
+    let attacker=match origin{
+        ProjectileOrigin::Player=>Some(LootActor::Player),
+        ProjectileOrigin::Mob{kind,..}=>Some(LootActor::Mob(kind)),
+        _=>None,
+    };
+    (LootDamageCause{attacker,direct:Some(LootActor::Arrow)},attacker==Some(LootActor::Player))
+}
 /// Tudo que uma loot table pode consultar no nosso jogo. Fora
 /// daqui (bioma, hora, clima...) não existe no nosso mundo: tabela
 /// que pede isso não converte e cai no fallback próprio.
@@ -398,6 +426,7 @@ pub struct LootContext {
     /// mas a semântica está pronta se ele entrar.
     pub looting: u8,
     pub killed_by_player: bool,
+    pub damage:LootDamageCause,
     /// Raio da explosão que destruiu, se foi explosão.
     pub explosion_radius: Option<f32>,
     /// Item na mão (ferramenta) de quem causou, se houver.
@@ -419,6 +448,7 @@ impl LootContext {
             silk_touch: false,
             looting: 0,
             killed_by_player: false,
+            damage:LootDamageCause::default(),
             explosion_radius: None,
             tool: None,
             on_fire: false,
@@ -546,6 +576,10 @@ impl EnchantedChance {
     }
 }
 
+#[cfg(feature="experimental-jukebox-loot")]
+#[derive(Clone,Copy,Debug)]
+enum EntitySubject{Attacker,DirectAttacker}
+
 #[derive(Clone, Debug)]
 enum Condition {
     SurvivesExplosion,
@@ -564,6 +598,8 @@ enum Condition {
     BlockStateProperty(Vec<(String, String)>),
     /// `entity_properties` reduzido ao que sabemos responder.
     Entity { on_fire: Option<bool>, is_attacker: bool },
+    #[cfg(feature="experimental-jukebox-loot")]
+    EntityType{subject:EntitySubject,types:Vec<String>},
     /// Nunca verdadeiro no nosso universo (ex.: dano de fogo de
     /// encantamento que não temos), sem derrubar a tabela.
     Never,
@@ -619,6 +655,14 @@ impl Condition {
                     None => ctx.has_entity,
                 }
             }
+            #[cfg(feature="experimental-jukebox-loot")]
+            Condition::EntityType{subject,types}=>{
+                let actor=match subject{
+                    EntitySubject::Attacker=>ctx.damage.attacker,
+                    EntitySubject::DirectAttacker=>ctx.damage.direct,
+                };
+                actor.is_some_and(|a|types.binary_search_by(|s|s.as_str().cmp(a.vanilla_type())).is_ok())
+            }
             Condition::Never => false,
         }
     }
@@ -669,6 +713,10 @@ enum EntryKind {
     Empty,
     /// Tag resolvida por completo: escolhe um membro uniforme.
     Tag(Vec<ItemId>),
+    #[cfg(feature="experimental-jukebox-loot")]
+    TagExpanded(Vec<ItemId>),
+    #[cfg(feature="experimental-jukebox-loot")]
+    TagAll(Vec<ItemId>),
     Nested(Box<LootTable>),
     Alternatives(Vec<LootEntry>),
     Group(Vec<LootEntry>),
@@ -770,7 +818,7 @@ impl LootTable {
                 let total_weight: i64 = eligible
                     .iter()
                     .map(|entry| entry.effective_weight(ctx))
-                    .sum();
+                    .fold(0,i64::saturating_add);
                 if total_weight <= 0 {
                     continue;
                 }
@@ -795,7 +843,10 @@ impl LootTable {
 impl LootEntry {
     fn effective_weight(&self, ctx: &LootContext) -> i64 {
         let luck = enchant_level(ctx, EnchantKind::Looting) as i64;
-        (self.weight + self.quality * luck).max(0)
+        let base=self.weight.saturating_add(self.quality.saturating_mul(luck)).max(0);
+        #[cfg(feature="experimental-jukebox-loot")]
+        if let EntryKind::TagExpanded(items)=&self.kind{return base.saturating_mul(items.len() as i64);}
+        base
     }
 
     fn produce(
@@ -815,6 +866,15 @@ impl LootEntry {
                     stacks.push((items[index], 1));
                 }
             }
+            #[cfg(feature="experimental-jukebox-loot")]
+            EntryKind::TagExpanded(items)=>{
+                if !items.is_empty(){
+                    let index=rng.range_i64(0,items.len() as i64-1) as usize;
+                    stacks.push((items[index],1));
+                }
+            }
+            #[cfg(feature="experimental-jukebox-loot")]
+            EntryKind::TagAll(items)=>stacks.extend(items.iter().map(|&id|(id,1))),
             EntryKind::Nested(table) => table.roll_into(ctx, rng, smelt, &mut stacks),
             EntryKind::Alternatives(children) => {
                 for child in children {
@@ -1081,6 +1141,38 @@ impl Converter<'_> {
         }
     }
 
+    #[cfg(feature="experimental-jukebox-loot")]
+    fn entity_type_condition(&self,subject:EntitySubject,value:&Json)->Result<Condition,String>{
+        fn canonical(s:&str)->Option<&str>{
+            let s=s.strip_prefix("minecraft:").unwrap_or(s);
+            (!s.is_empty()&&s.len()<=128&&s.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'_'|b'-'|b'.'|b'/'))
+                &&!s.split('/').any(|p|p.is_empty()||p==".."||p==".")).then_some(s)
+        }
+        let ids:Vec<&str>=match value{
+            Json::Str(id)=>vec![id.as_str()],
+            Json::Arr(ids)=>ids.iter().map(|v|v.as_str().ok_or("tipo de entidade inválido".to_string())).collect::<Result<_,_>>()?,
+            _=>return Err("tipo de entidade não é id/tag/lista".into()),
+        };
+        if ids.is_empty()||ids.len()>128{return Err("lista de tipos de entidade vazia/grande".into());}
+        let mut types=Vec::new();
+        for id in ids{
+            if let Some(tag)=id.strip_prefix('#'){
+                let tag=canonical(tag).ok_or("tag de entidade inválida")?;
+                let resolved=self.resolver.tags.as_ref().and_then(|t|t.get("entity_type",tag))
+                    .ok_or_else(||format!("tag entity_type/{tag} ausente"))?;
+                if resolved.incomplete{return Err(format!("tag entity_type/{tag} incompleta"));}
+                if types.len().saturating_add(resolved.raw_ids.len())>1024{return Err("expansão de entidades acima do teto".into());}
+                for raw in &resolved.raw_ids{
+                    types.push(canonical(raw).ok_or("id cru de entidade inválido")?.to_owned());
+                }
+            }else{
+                types.push(canonical(id).ok_or("id de entidade inválido")?.to_owned());
+            }
+        }
+        types.sort();types.dedup();
+        if types.is_empty(){return Err("tag de entidade vazia".into());}
+        Ok(Condition::EntityType{subject,types})
+    }
     /// `entity_properties`: só aceitamos o que sabemos responder —
     /// presença de entidade (`this {}`) e `flags.is_on_fire`.
     /// Qualquer outra chave (equipamento, efeito, localização...)
@@ -1088,19 +1180,39 @@ impl Converter<'_> {
     fn entity_condition(&self, json: &Json) -> Result<Condition, String> {
         let entity = json.get("entity").and_then(|v| v.as_str()).unwrap_or("this");
         let predicate = json.get("predicate");
+        #[cfg(feature="experimental-jukebox-loot")]
+        if predicate.is_some_and(|p|!matches!(p,Json::Obj(_))){return Err("predicado de entidade inválido".into());}
         let mut on_fire = None;
+        #[cfg(feature="experimental-jukebox-loot")]
+        let mut type_predicate=None;
         if let Some(Json::Obj(map)) = predicate {
+            #[cfg(feature="experimental-jukebox-loot")]
+            if map.iter().any(|(k,_)|k=="type")&&map.iter().map(|(k,_)|k).collect::<HashSet<_>>().len()!=map.len(){return Err("predicado de entidade duplicado".into());}
             for (key, value) in map {
                 match key.as_str() {
+                    #[cfg(feature="experimental-jukebox-loot")]
+                    "type"=>{
+                        let subject=match entity{
+                            "attacker"=>EntitySubject::Attacker,
+                            "direct_attacker"=>EntitySubject::DirectAttacker,
+                            _=>return Err(format!("entidade {entity} sem equivalente")),
+                        };
+                        type_predicate=Some(self.entity_type_condition(subject,value)?);
+                    }
                     "flags" => {
                         if let Json::Obj(flags) = value {
                             for (flag, flag_value) in flags {
                                 if flag == "is_on_fire" {
                                     on_fire = flag_value.as_bool();
+                                    #[cfg(feature="experimental-jukebox-loot")]
+                                    if on_fire.is_none(){return Err("flag is_on_fire inválida".into());}
                                 } else {
                                     return Err(format!("flag de entidade {flag} sem equivalente"));
                                 }
                             }
+                        }else{
+                            #[cfg(feature="experimental-jukebox-loot")]
+                            return Err("flags de entidade inválidas".into());
                         }
                     }
                     // Equipamento com encantamento que não temos
@@ -1119,6 +1231,11 @@ impl Converter<'_> {
                     }
                 }
             }
+        }
+        #[cfg(feature="experimental-jukebox-loot")]
+        if let Some(typed)=type_predicate{
+            if on_fire.is_some(){return Err("fogo do atacante sem equivalente".into());}
+            return Ok(typed);
         }
         match entity {
             // `this` na tabela de mob é o morto; em bloco, quem
@@ -1143,6 +1260,23 @@ impl Converter<'_> {
         let Some(predicate) = json.get("predicate") else {
             return Err("damage_source_properties sem predicate".into());
         };
+        #[cfg(feature="experimental-jukebox-loot")]
+        if let Json::Obj(map)=predicate{
+            // Suporta somente causa efetivamente modelada. Outras
+            // propriedades do dano não viram equivalentes aproximados.
+            if !map.is_empty()&&map.iter().all(|(k,_)|matches!(k.as_str(),"source_entity"|"direct_entity")){
+                if map.len()>2||map.iter().map(|(k,_)|k).collect::<HashSet<_>>().len()!=map.len(){return Err("causa duplicada".into());}
+                let mut terms=Vec::new();
+                for (key,value) in map{
+                    let Json::Obj(entity)=value else{return Err("predicado da causa inválido".into());};
+                    if entity.len()!=1{return Err("predicado da causa sem equivalente".into());}
+                    let typed=value.get("type").ok_or("causa sem tipo")?;
+                    let subject=if key=="source_entity"{EntitySubject::Attacker}else{EntitySubject::DirectAttacker};
+                    terms.push(self.entity_type_condition(subject,typed)?);
+                }
+                return Ok(Condition::AllOf(terms));
+            }
+        }
         let text = format!("{predicate:?}");
         if text.contains("fire_aspect") || text.contains("smelts_loot") {
             Ok(Condition::Never)
@@ -1215,6 +1349,8 @@ impl Converter<'_> {
     /// inteira cai no fallback).
     fn tag_items(&self, tag: &str) -> Result<HashSet<ItemId>, String> {
         let name = strip_namespace(tag);
+        #[cfg(feature="experimental-jukebox-loot")]
+        if tag.contains(':')&&!tag.starts_with("minecraft:"){return Err("namespace da tag item não suportado".into());}
         let bake = self
             .resolver
             .tags
@@ -1223,6 +1359,8 @@ impl Converter<'_> {
         let resolved = bake
             .get("item", name)
             .ok_or_else(|| format!("tag item/{name} ausente"))?;
+        #[cfg(feature="experimental-jukebox-loot")]
+        if resolved.incomplete{return Err(format!("tag item/{name} incompleta"));}
         if resolved.unmapped > 0 {
             return Err(format!(
                 "tag item/{name} tem {} valores sem equivalente",
@@ -1355,6 +1493,16 @@ impl Converter<'_> {
                 if items.is_empty() {
                     return Err(format!("tag {} vazia para nós", strip_namespace(name)));
                 }
+                #[cfg(feature="experimental-jukebox-loot")]
+                {
+                    match json.get("expand"){
+                        Some(Json::Bool(true))=>EntryKind::TagExpanded(items),
+                        Some(Json::Bool(false))=>EntryKind::TagAll(items),
+                        Some(_)=>return Err("expand de tag inválido".into()),
+                        None=>EntryKind::Tag(items),
+                    }
+                }
+                #[cfg(not(feature="experimental-jukebox-loot"))]
                 EntryKind::Tag(items)
             }
             "loot_table" => {

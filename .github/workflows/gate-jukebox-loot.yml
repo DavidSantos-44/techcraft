@@ -1,0 +1,39 @@
+name: "TechCraft: loot de discos por causa/tag local (núcleo)"
+on:
+  push:
+    branches: ['dot/qa-jukebox-loot-cause']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  loot:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Causa, tipo/tag local, pesos e recusa de fonte ausente
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features experimental-jukebox-loot --test jukebox_disc_loot -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_LOOT_CAUSE_OK skeleton=256 discs_each=1 tag_members=3 controls=128 xp_nonplayer=0 fixture_only=1' -or $out -cnotcontains 'JUKEBOX_LOOT_DAMAGE_OK skeleton_arrow=1 negatives=4 distinct_direct=1 attacker_only=1 list=1' -or $out -cnotcontains 'JUKEBOX_LOOT_EXPAND_OK rolls=4096 equal_members=4 unexpanded=3' -or $out -cnotcontains 'JUKEBOX_LOOT_FAIL_CLOSED_OK invalid=4 no_installation=1 fallback_disc=0') {throw 'Loot causal local incompleto'}
+      - name: Regressão das tags, loot, dados e esqueleto aprovado (sem mudar projéteis)
+        working-directory: jogo
+        run: cargo +stable test --locked --features experimental-jukebox-loot --test loot_tags_receitas --test dados_vanilla --test dot_esqueleto
+      - name: Regressão sem feature de loot experimental
+        working-directory: jogo
+        run: cargo +stable test --locked --test loot_tags_receitas --test dot_esqueleto
