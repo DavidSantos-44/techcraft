@@ -379,3 +379,51 @@ fn comida_contaminada_no_app_reabre_com_fome_e_leite_remove() {
     assert_eq!(crate::hud::HeartStyle::for_effects(&app.survival.effects),crate::hud::HeartStyle::Normal);
     println!("GENERAL_14_ARMOR_APP_OK equipped=6 poison=1 milk=2 kept=6 reopens=4");
 }
+
+#[test]
+fn cake_comparator_live_app_right_click_and_reopens(){
+    use crate::block::{CAKE,STONE,AIR,comparator_block,comparator_state,REDSTONE_LAMP_OFF,REDSTONE_LAMP_ON};
+    let mut a=App::build(AudioEngine::silent_for_test);let seed=28301;
+    a.base_seed=seed;a.world=World::new(seed);a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;
+    a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+    let p=IVec3::new(7,150,7);let cmp=p+IVec3::new(1,0,0);let lamp=cmp+IVec3::new(1,0,0);
+    for x in 5..=10{for z in 5..=11{a.world.set_block_quiet(IVec3::new(x,149,z),STONE);
+        for y in 150..=153{a.world.set_block_quiet(IVec3::new(x,y,z),AIR);}
+    }}
+    a.player=Player::new(Vec3::new(7.88,150.,9.5));
+    a.world.set_block_quiet(p,CAKE);a.world.set_block_quiet(cmp,comparator_block(2,false,0));a.world.set_block_quiet(lamp,REDSTONE_LAMP_OFF);
+    a.redstone.notify(p);a.redstone.notify(cmp);a.tick_scoped_redstone(0.);
+    let output=|a:&App|comparator_state(a.world.get_block(cmp)).unwrap().output;
+    a.tick_scoped_redstone(0.05);assert_eq!(output(&a),0);
+    a.tick_scoped_redstone(0.05);assert_eq!(output(&a),14);
+    assert_eq!(a.world.get_block(lamp),REDSTONE_LAMP_ON);
+    let aim=|a:&mut App|{
+        let d=Vec3::new(7.88,150.25,7.5)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    aim(&mut a);a.survival.hunger=20.;a.use_right(true);
+    assert_eq!(a.world.get_block(p),CAKE);assert_eq!(output(&a),14);
+    let dir=std::env::temp_dir().join(format!("tc-cake-comparator-{}",std::process::id()));
+    struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+    let entry=WorldEntry{name:"QA".into(),slug:"qa-cake-comparator".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    a.current_world=Some(entry.clone());
+    for bite in 1..=7u8{
+        aim(&mut a);a.survival.hunger=10.;a.use_right(true);
+        assert_eq!(a.world.get_block(p),crate::block::cake_block(bite).unwrap_or(AIR),"click {bite}");
+        assert_eq!(a.survival.hunger,12.);
+        a.tick_scoped_redstone(0.);assert_eq!(output(&a),16-2*bite);
+        a.tick_scoped_redstone(0.05);assert_eq!(output(&a),16-2*bite);
+        a.tick_scoped_redstone(0.05);assert_eq!(output(&a),14-2*bite);
+        let next=if bite==7{REDSTONE_LAMP_OFF}else{REDSTONE_LAMP_ON};assert_eq!(a.world.get_block(lamp),next);
+        if bite==3||bite==7{
+            assert!(a.save_game(),"{}",a.error_message);
+            a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+            for _ in 0..4{a.tick_scoped_redstone(0.05);}
+            assert_eq!(output(&a),14-2*bite);assert_eq!(a.world.get_block(p),crate::block::cake_block(bite).unwrap_or(AIR));
+            assert_eq!(a.world.get_block(lamp),next);
+        }
+    }
+    assert!(a.drops.is_empty());
+    println!("CAKE_COMPARATOR_APP_OK bites=7 initial=14 final=0 full_refused=1 delay_ticks=2 reopens=2 drops=0");
+}
