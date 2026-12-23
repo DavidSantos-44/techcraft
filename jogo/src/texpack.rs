@@ -4414,6 +4414,8 @@ fn slime_local_ball_and_sheets_preserve_prior_atlas(){
     assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_SLIME_BALL).unwrap().1.pixel(0,0),rgba);
     assert_eq!(crate::vanilla_data::vanilla_keys_for("bola de slime"),Some(&["item.minecraft.slime_ball"][..]));
     println!("SLIME_ATLAS_PREFIX_OK old_layers={} new_layers=3 prior_bytes={} changed=0",tex::TILE_SLIME_BALL,tex::TILE_SLIME_BALL as usize*bytes);
+    let hand=crate::viewmodel::SpriteAtlas::com_pacote(&after,Some(&pack));
+    assert!(!hand.itens[&crate::item::ITEM_SLIME_BALL].malha.is_empty());
     println!("SLIME_ART_OK layers=3 prefix_exact=1 hotbar=1 inventory=1 creative=1 drop=1 local_sheets=2");
 }
 
@@ -4470,6 +4472,8 @@ fn tipped_arrow_local_head_tint_and_base_preserve_prior(){
     let stride=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let at=tex::TILE_TIPPED_ARROW_FIRST as usize*stride;
     assert_eq!(before[..at],after[..at]);let layer=tex::TILE_TIPPED_ARROW_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
     assert_eq!(&after[layer as usize*stride..layer as usize*stride+4],&expected);
+    let hand=crate::viewmodel::SpriteAtlas::com_pacote(&after,Some(&pack));
+    for d in crate::item::ItemRegistry::new().all().iter().filter(|d|crate::tipped_arrow::definition(d.id).is_some()){assert!(!hand.itens[&d.id].malha.is_empty());}
     println!("TIPPED_ART_OK head_tinted=1 base_original=1 prefix_exact=1 inventory=1 creative=1 drop=1");
 }
 
@@ -4516,5 +4520,7 @@ fn lingering_local_bottle_particle_frames_and_atlas(){
     let mut earlier=before.clone();apply_pack_to_atlas(&old,&mut earlier);
     let at=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize*tex::TILE_LINGERING_FIRST as usize;
     assert_eq!(earlier[..at],after[..at]);
+    let hand=crate::viewmodel::SpriteAtlas::com_pacote(&after,Some(&pack));
+    for id in crate::lingering::ids(){assert!(!hand.itens[&id].malha.is_empty());}
     println!("LINGERING_ART_OK bottle=1 effect_frames=8 missing_fail_closed=1 prefix_exact=1");
 }
