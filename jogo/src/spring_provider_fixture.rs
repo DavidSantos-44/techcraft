@@ -297,3 +297,7 @@ pub(super) fn app_ready_pair()->(PreparedSpringWorld,HashMap<ChunkPos,Arc<Chunk>
 
 #[path = "spring_cohort_profile_fixture.rs"]
 mod spring_cohort_profile_fixture;
+
+#[cfg(feature="render")]
+#[path = "spring_background_fixture.rs"]
+pub(crate) mod spring_background_fixture;

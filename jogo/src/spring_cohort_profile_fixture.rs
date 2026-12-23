@@ -11,9 +11,9 @@ const MAX_INNER:usize=32*1024*1024+1024;
 const DIGEST:usize=64;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-struct Descriptor {center:ChunkPos,neighbor:ChunkPos,checks:u8,initial:u32,adjacent:u32,footprint:String}
+pub(super) struct Descriptor {center:ChunkPos,neighbor:ChunkPos,checks:u8,initial:u32,adjacent:u32,footprint:String}
 #[derive(Debug,PartialEq,Eq)]
-enum CohortError {Legacy,Tag,Version,Recipe,Descriptor,Identity,Truncated,TooLarge,Checksum,Inner(EnvelopeError),Admission,ProofMismatch}
+pub(super) enum CohortError {Legacy,Tag,Version,Recipe,Descriptor,Identity,Truncated,TooLarge,Checksum,Inner(EnvelopeError),Admission,ProofMismatch}
 
 impl Descriptor {
     fn valid(&self)->bool {
@@ -25,7 +25,7 @@ impl Descriptor {
     }
     /// Só Ready comprovado gera identidade. O hash inclui estado natural,
     /// estado proposto e posição, com ordenação canônica sem mapa aleatório.
-    fn from_provider(provider:&Provider)->Result<Self,CohortError>{
+    pub(super) fn from_provider(provider:&Provider)->Result<Self,CohortError>{
         let Some((neighbor,Ok(10)))=provider.attempted else{return Err(CohortError::Admission);};
         if provider.ready.len()!=50{return Err(CohortError::Admission);}
         let mut cells=Vec::new();let mut initial=0;let mut adjacent=0;
@@ -60,7 +60,7 @@ fn check_anchor(profile:ProfileIdentity,d:&Descriptor)->Result<(),CohortError>{
     Ok(())
 }
 
-fn pack(profile:ProfileIdentity,d:&Descriptor,payload:&[u8])->Result<Vec<u8>,CohortError>{
+pub(super) fn pack(profile:ProfileIdentity,d:&Descriptor,payload:&[u8])->Result<Vec<u8>,CohortError>{
     check_anchor(profile,d)?;
     let inner=encode(profile,payload).map_err(CohortError::Inner)?;
     let mut out=Vec::new();out.extend_from_slice(TAG);out.push(1);out.extend_from_slice(RECIPE);
@@ -71,7 +71,7 @@ fn pack(profile:ProfileIdentity,d:&Descriptor,payload:&[u8])->Result<Vec<u8>,Coh
     let hash=sha256_hex(&out);out.extend_from_slice(hash.as_bytes());Ok(out)
 }
 
-fn unpack(bytes:&[u8],expected:ProfileIdentity)->Result<(Descriptor,&[u8]),CohortError>{
+pub(super) fn unpack(bytes:&[u8],expected:ProfileIdentity)->Result<(Descriptor,&[u8]),CohortError>{
     if bytes.starts_with(b"SPR1")||bytes.starts_with(b"DVXL"){return Err(CohortError::Legacy);}
     if bytes.len()<HEADER+DIGEST{return Err(CohortError::Truncated);}
     if &bytes[..4]!=TAG{return Err(CohortError::Tag);}
@@ -93,7 +93,7 @@ fn unpack(bytes:&[u8],expected:ProfileIdentity)->Result<(Descriptor,&[u8]),Cohor
     Ok((descriptor,inner))
 }
 
-fn require_same(provider:&Provider,d:&Descriptor)->Result<(),CohortError>{
+pub(super) fn require_same(provider:&Provider,d:&Descriptor)->Result<(),CohortError>{
     if Descriptor::from_provider(provider)?!=*d{return Err(CohortError::ProofMismatch);}
     Ok(())
 }

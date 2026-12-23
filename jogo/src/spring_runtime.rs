@@ -104,6 +104,13 @@ pub(crate) struct SpringLane {
 
 impl SpringLane {
     pub(crate) fn new(snapshot:Arc<Snapshot>,stream_epoch:u64)->Option<(Self,Publisher)>{
+        Self::new_with_demand(snapshot,stream_epoch,None)
+    }
+
+    // O gancho existe exclusivamente na bancada e recebe apenas pedidos
+    // que o snapshot não consegue resolver; nunca executa prova no lane.
+    pub(crate) fn new_with_demand(snapshot:Arc<Snapshot>,stream_epoch:u64,
+        demand:Option<Box<dyn Fn(ChunkPos)+Send>>)->Option<(Self,Publisher)>{
         if !snapshot.valid() || snapshot.revision!=0 {return None;}
         let identity=snapshot.identity;
         let (tx,requests)=mpsc::sync_channel::<Message>(MAX_IN_FLIGHT+2);
@@ -124,7 +131,10 @@ impl SpringLane {
                             // no worker. A main consome o Chunk por movimento.
                             Decision::Ready(c.as_ref().clone())
                         }else if current.veto.contains(&ticket.pos){Decision::Veto}
-                        else{Decision::Pending};
+                        else{
+                            if let Some(demand)=&demand{demand(ticket.pos);}
+                            Decision::Pending
+                        };
                         Reply::Chunk{ticket,revision:current.revision,decision}
                     }
                     Message::Publish(next)=>{

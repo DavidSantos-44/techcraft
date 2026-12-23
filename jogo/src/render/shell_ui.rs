@@ -2727,6 +2727,98 @@ mod natural_spring_menu_tests {
     }
 
     #[test]
+    #[ignore="QA: worker de prova sob demanda e associação descartável"]
+    fn provider_background_app_real_pending_bounded() {
+        use crate::{spring_runtime::{Identity,PROVIDER_RECIPE},spring_pilot::Producer,streaming::FrameBudget};
+        let root=Scratch(std::env::temp_dir().join(format!("tc-provider-background-{}-{}",std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
+        let worlds=root.0.join("mundo-nascentes-piloto").join(WORLDS_DIR);
+        std::fs::create_dir_all(&worlds).unwrap();
+        let prepared=crate::spring_pilot::prepare_new_world(0).unwrap();
+        let spawn=prepared.spawn();let center=ChunkPos::from_world(spawn.0,spawn.2);let east=center.offset(5,0);
+        let removed:Vec<_>=prepared.written_blocks().iter().filter_map(|&(x,y,z,b,a)|
+            (matches!(b,crate::block::STONE|crate::block::DEEPSLATE)&&a==crate::block::WATER)
+            .then_some(IVec3::new(x,y,z))).collect();
+        assert_eq!(removed.len(),2);
+        let identity=Identity{world:42,seed:0,profile_epoch:7,recipe:PROVIDER_RECIPE};
+        let (producer,snapshot)=Producer::new(identity,prepared.clone()).unwrap();
+        assert!(Producer::new(Identity{world:43,..identity},prepared.clone()).is_none(),"limite global de um worker");
+        assert!(Producer::new(Identity{seed:1,..identity},prepared.clone()).is_none());
+        let mut trial=App::build(AudioEngine::silent_for_test);
+        trial.config.radius=2;trial.config.load_budget=1;
+        trial.publish_spring_world(&worlds,"Sob demanda",0,GameMode::Survival,None,prepared);
+        assert_eq!(trial.screen,ShellScreen::Playing);
+        let original_save=trial.current_world.clone().unwrap();
+        let original_file=std::fs::read(&original_save.save_path).unwrap();
+        for &p in &removed{trial.world.set_block(p,crate::block::AIR);trial.fluids.notify(p);}
+        let (pool,publisher)=crate::jobs::GenerationPool::with_qa_spring_demand(snapshot,trial.stream_epoch,producer.demand()).unwrap();
+        trial.generation=pool;
+        assert_eq!(producer.stats(),(0,0));
+        let (ox,oz)=east.origin();trial.player.pos.x=ox as f32+8.5;trial.player.pos.z=oz as f32+8.5;
+        let insert=|app:&mut App|{
+            let mut budget=FrameBudget::new([app.generation.has_stream_work(),false,false],[3.5,0.4,1.3]);
+            app.insert_ready(&mut budget)
+        };
+        let start=Instant::now();
+        for _ in 0..25{
+            trial.plan_streaming();assert_eq!(trial.generation.in_flight(),1);
+            while trial.generation.in_flight()!=0{
+                assert_eq!(insert(&mut trial),0);assert!(start.elapsed()<Duration::from_secs(30));
+                std::thread::yield_now();
+            }
+        }
+        assert_eq!(trial.streamer.pending_count(),25);
+        assert_eq!(producer.stats(),(1,24));
+        let eastern=|app:&App|(-2..=2).flat_map(move|dz|(-2..=2).map(move|dx|east.offset(dx,dz)))
+            .filter(|p|app.streamer.is_active(*p)).count();
+        assert_eq!(eastern(&trial),0);
+        let mut costs=Vec::new();
+        let produced=loop{
+            let now=Instant::now();trial.plan_streaming();assert_eq!(insert(&mut trial),0);
+            costs.push(now.elapsed().as_secs_f64()*1000.);
+            assert_eq!(trial.streamer.pending_count(),25);
+            assert!(producer.take(Identity{world:43,..identity}).is_none());
+            if let Some(p)=producer.take(identity){break p;}
+            assert!(start.elapsed()<Duration::from_secs(180));
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(produced.ready);
+        assert!(produced.publish(&publisher));
+        while !trial.generation.has_stream_work(){std::thread::yield_now();}
+        assert_eq!(insert(&mut trial),0);
+        // Uma posição editada enquanto a prova rodava não deve ser sobrescrita.
+        let pos=east.offset(2,2);let (x,z)=pos.origin();
+        let edited=IVec3::new(x+8,210,z+8);
+        assert!(trial.world.insert_generated_chunk(crate::generation::generate_chunk(0,pos)));
+        trial.world.set_block(edited,crate::block::GLOWSTONE);
+        let start=Instant::now();
+        let mut arrived=0;
+        while eastern(&trial)<25{
+            trial.plan_streaming();arrived+=insert(&mut trial);
+            assert!(start.elapsed()<Duration::from_secs(30));std::thread::yield_now();
+        }
+        assert_eq!(arrived,24);
+        assert_eq!(trial.world.get_block(edited),crate::block::GLOWSTONE);
+        for _ in 0..1200{trial.fluids.tick(&mut trial.world,0.05);trial.fluids.process_light(&mut trial.world,Some(center));}
+        for &p in &removed{assert!(!crate::block::is_water(trial.world.get_block(p)));}
+        let raw=produced.pack(&trial.world).unwrap();
+        assert!(produced.verifies(&raw,identity));
+        let reopened=produced.reopen(&raw,identity).unwrap();
+        assert_eq!(reopened.get_block(edited),crate::block::GLOWSTONE);
+        for &p in &removed{assert!(!crate::block::is_water(reopened.get_block(p)));}
+        assert!(!produced.verifies(&raw,Identity{world:43,..identity}));
+        assert!(!produced.verifies(&raw,Identity{profile_epoch:8,..identity}));
+        assert!(!produced.verifies(&raw,Identity{seed:1,..identity}));
+        let mut corrupt=raw.clone();corrupt[30]^=1;assert!(!produced.verifies(&corrupt,identity));
+        assert!(!produced.verifies(&raw[..raw.len()-1],identity));
+        producer.cancel();assert!(!produced.publish(&publisher));assert!(producer.take(identity).is_none());
+        assert_eq!(std::fs::read(&original_save.save_path).unwrap(),original_file);
+        costs.sort_by(|a,b|a.total_cmp(b));
+        println!("SPRING_BACKGROUND_APP_OK queue=1 workers=1 accepted=1 duplicate=24 pending=25 active=25 generated=24 resident=1 edit=1 removed=2 identity=3 corrupt=2 cancelled=1 source_unchanged=1");
+        println!("SPRING_BACKGROUND_CPU_OK proof_ms={:.3} frames={} frame_p95_ms={:.4} frame_max_ms={:.4}",produced.proof_ms,costs.len(),costs[costs.len()*95/100],costs[costs.len()-1]);
+    }
+
+    #[test]
     fn provider_runtime_app_cancel_veto_and_same_position_ticket(){
         use crate::{chunk::Chunk,streaming::{FrameBudget,StreamConfig,ChunkStreamer},
             spring_runtime::{Identity,Snapshot,PROVIDER_RECIPE}};

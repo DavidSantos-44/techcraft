@@ -66,6 +66,7 @@ pub struct SpringPilotTiming {
     pub cold_admission_ms: f64,
 }
 
+#[cfg_attr(test, derive(Clone))]
 pub struct PreparedSpringWorld {
     seed: u64,
     spawn: (i32, i32, i32),
@@ -546,3 +547,6 @@ mod spring_provider_fixture;
 pub(crate) fn qa_provider_app_fixture()->(PreparedSpringWorld,HashMap<ChunkPos,Arc<Chunk>>,HashMap<IVec3,BlockId>) {
     spring_provider_fixture::app_ready_pair()
 }
+
+#[cfg(all(test,feature="render"))]
+pub(crate) use spring_provider_fixture::spring_background_fixture::Producer;

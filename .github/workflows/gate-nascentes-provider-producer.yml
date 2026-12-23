@@ -1,0 +1,56 @@
+name: "TechCraft QA: produtor regional sob demanda"
+on:
+  push:
+    branches: ['dot/qa-nascentes-provider-producer']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  producer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Prova real sob demanda e associação sem fallback
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib provider_background_app_real_pending_bounded -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'SPRING_PROVIDER_PAIR_OK seed=0 checks=10 chunks=169 sources=3 writes=155 neighbor_writes=62',
+            'SPRING_BACKGROUND_APP_OK queue=1 workers=1 accepted=1 duplicate=24 pending=25 active=25 generated=24 resident=1 edit=1 removed=2 identity=3 corrupt=2 cancelled=1 source_unchanged=1',
+            'SPRING_BACKGROUND_CPU_OK proof_ms='
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Produtor/associação regressou'}
+      - name: Transporte e controle normal
+        run: |
+          cargo +stable test --locked --release --features experimental-natural-springs --lib provider_ -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Canal ou planner regressou'}
+          cargo +stable test --locked --release --test base3 streaming_assincrono_plano_e_cancelamento
+          if($LASTEXITCODE -ne 0){throw 'Streaming normal regressou'}
+          cargo +stable test --locked --release --test dot_rio_continuidade --test dot_rio_proveniencia --test dot_aquiferos_profundos --test dot_agua_java_referencia --test dot_agua_laminar_java --test dot_agua_java_empurrao
+          if($LASTEXITCODE -ne 0){throw 'Água externa regressou'}
