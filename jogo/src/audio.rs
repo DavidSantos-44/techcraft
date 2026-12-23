@@ -158,6 +158,7 @@ pub enum Material {
     Sand,
     Wood,
     Leaves,
+    BerryBush,
     Stone,
     Glass,
     Metal,
@@ -172,6 +173,7 @@ pub fn material_for_block(id: BlockId) -> Material {
     if crate::block::chain_axis(id).is_some(){return Material::Metal;}
     if id!=crate::block::LOG&&crate::block::oak_log_state(id).is_some(){return Material::Wood;}
     if crate::bee::HivePose::from_id(id).is_some()||crate::cocoa::State::from_id(id).is_some(){return Material::Wood;}
+    if crate::sweet_berry::age(id).is_some(){return Material::BerryBush;}
     if id==crate::block::PUMPKIN || crate::pumpkin::face(id).is_some()
         || crate::block::crop_stage(id).is_some_and(|(base,_)|base==crate::block::PUMPKIN_STEM_0) {
         return Material::Leaves;
@@ -316,6 +318,8 @@ pub enum Sound {
     /// Eventos Java separados, somente com recurso local; ausência fica silenciosa.
     BarrelOpen,
     BarrelClose,
+    BerryPick,
+    BerryHurt,
     /// Fornalha/máquina trabalhando por perto (zumbido discreto).
     MachineHum,
     Thunder,
@@ -449,7 +453,7 @@ fn material_params(material: Material) -> (f32, f32, f32, f32) {
         Material::Earth => (0.10, 0.85, 26.0, 90.0),
         Material::Sand => (0.35, 0.55, 20.0, 140.0),
         Material::Wood => (0.22, 0.75, 30.0, 180.0),
-        Material::Leaves => (0.55, 0.45, 34.0, 320.0),
+        Material::Leaves | Material::BerryBush => (0.55, 0.45, 34.0, 320.0),
         Material::Stone => (0.45, 0.80, 38.0, 240.0),
         Material::Glass => (0.85, 0.50, 16.0, 1900.0),
         Material::Metal => (0.60, 0.65, 14.0, 620.0),
@@ -472,6 +476,7 @@ fn normalize(out: &mut [f32], peak: f32) {
 /// Sintetiza um som. `seed` muda a variação; o mesmo seed repete igual
 /// (útil para teste), seeds diferentes nunca soam idênticos.
 pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
+    if matches!(sound,Sound::BlockBreak(Material::BerryBush)|Sound::BlockPlace(Material::BerryBush)|Sound::BlockHit(Material::BerryBush)|Sound::Step(Material::BerryBush)){return Vec::new();}
     let mut s = Synth::new(sample_rate, seed);
     let mut out = match sound {
         Sound::BlockBreak(material) => {
@@ -583,7 +588,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.30, 0.07, 0.35, 0.30, 50.0);
             out
         }
-        Sound::BarrelOpen|Sound::BarrelClose=>Vec::new(),
+        Sound::BarrelOpen|Sound::BarrelClose|Sound::BerryPick|Sound::BerryHurt=>Vec::new(),
         Sound::MachineHum => {
             // Zumbido discreto de 1 s (tocado em loop espaçado, baixo).
             let mut out = s.buffer(1.0);

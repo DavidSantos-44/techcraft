@@ -280,10 +280,10 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     assert_eq!(pack.files_indexed(), 4);
     // Cobertura com os troncos alternativos: dig/stone cobre
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
-    // bater/pisar terra e folhas (4); mais o clique legado
-    // random/click = 11 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 81);
-    assert_eq!(pack.events_covered(), 11);
+    // bater/pisar terra, folhas e arbusto (6); mais o clique legado
+    // random/click = 13 dos eventos totais, sem contar chuva.
+    assert_eq!(pack.events_total(), 87);
+    assert_eq!(pack.events_covered(), 13);
     assert!(!pack.has_rain());
 
     // Variante numerada sorteada pelo seed: as duas aparecem.
@@ -828,7 +828,7 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: cobertura tem que ser 81/81 (antes: clique UI
+    // 1.21.1: cobertura tem que ser 87/87 (antes: clique UI
     // caía no procedural por procurar random/click, e mob era
     // só porco/zumbi genéricos.
     let dir = TempDir::new("completo");
@@ -855,6 +855,10 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         "sons/sounds/block/chest/open.ogg",
         "sons/sounds/block/barrel/open1.ogg",
         "sons/sounds/block/barrel/close1.ogg",
+        "sons/sounds/block/sweet_berry_bush/break1.ogg",
+        "sons/sounds/block/sweet_berry_bush/place1.ogg",
+        "sons/sounds/item/sweet_berries/pick_from_bush1.ogg",
+        "sons/sounds/entity/player/hurt/berrybush_hurt1.ogg",
         "sons/sounds/ambient/weather/thunder1.ogg",
         "sons/sounds/ambient/weather/rain1.ogg",
         "sons/sounds/portal/portal.ogg",
@@ -897,10 +901,10 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
     }
     let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
     assert_eq!(pack.events_covered(), pack.events_total());
-    assert_eq!(pack.events_total(), 81);
+    assert_eq!(pack.events_total(), 87);
     assert!(pack.has_rain());
     let report = pack.procedural_report().join("\n");
-    assert!(report.contains("todos os 81 eventos"), "{report}");
+    assert!(report.contains("todos os 87 eventos"), "{report}");
 }
 
 #[test]
@@ -1183,4 +1187,32 @@ fn barril_open_close_usam_eventos_locais_distintos_e_ausencia_silenciosa(){
     assert!(jogo_voxel::audio::synth(Sound::BarrelOpen,RATE,1).is_empty());
     assert!(jogo_voxel::audio::synth(Sound::BarrelClose,RATE,1).is_empty());
     println!("BARREL_LOCAL_AUDIO_OK open=1 close=1 chest_unchanged=1 volume=2 direct_stem=1 missing_close=1 silence=2");
+}
+
+
+#[test]
+fn sweet_berry_local_audio_exact_stems_and_grass_reuse(){
+    let dir=TempDir::new("sweet-berry-audio");
+    let paths=[
+      (Sound::BerryPick,"item/sweet_berries/pick_from_bush1"),
+      (Sound::BerryHurt,"entity/player/hurt/berrybush_hurt1"),
+      (Sound::BlockBreak(Material::BerryBush),"block/sweet_berry_bush/break1"),
+      (Sound::BlockPlace(Material::BerryBush),"block/sweet_berry_bush/place1"),
+      (Sound::BlockHit(Material::BerryBush),"step/grass1"),
+      (Sound::Step(Material::BerryBush),"step/grass1"),
+    ];
+    for (_,path) in paths{dir.write(&format!("pack/sounds/{path}.ogg"),FIXTURE_OGG);}
+    dir.write("pack/sounds/dig/grass1.ogg",FIXTURE_OGG);
+    dir.write("pack/sounds/damage/hit1.ogg",FIXTURE_OGG);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,path) in paths{
+        assert_eq!(p.chosen_file(sound,0),Some(format!("sounds/{path}.ogg")));
+        assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    let missing=TempDir::new("sweet-berry-missing-pick");
+    missing.write("pack/sounds/dig/grass1.ogg",FIXTURE_OGG);
+    let p=load_from_path(&missing.path().join("pack"),RATE).unwrap();
+    assert!(p.chosen_file(Sound::BerryPick,0).is_none());
+    println!("SWEET_BERRY_LOCAL_AUDIO_OK exact=4 grass_reuse=2 decoded=6 missing_silent=1");
 }

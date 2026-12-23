@@ -532,7 +532,9 @@ pub const TILE_COCOA_STAGE_0:u16=TILE_POISONOUS_POTATO+1;
 pub const TILE_COCOA_STAGE_LAST:u16=TILE_COCOA_STAGE_0+2;
 pub const TILE_COCOA_BEANS:u16=TILE_COCOA_STAGE_LAST+1;
 pub const TILE_COOKIE:u16=TILE_COCOA_BEANS+1;
-pub const ATLAS_LAYERS: u32 = TILE_COOKIE as u32 + 1;
+pub const TILE_SWEET_BERRY_FIRST:u16=TILE_COOKIE+1;
+pub const TILE_SWEET_BERRIES:u16=TILE_SWEET_BERRY_FIRST+4;
+pub const ATLAS_LAYERS: u32 = TILE_SWEET_BERRIES as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4734,6 +4736,18 @@ pub fn generate_atlas() -> Vec<u8> {
             }else{[0;4]};out.extend_from_slice(&px);
         }}
     }
+    // Fallback neutro próprio, arte original carregada em runtime.
+    for a in 0..=4{for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let px=if a==4{
+            if [(5,6),(10,6),(8,11)].iter().any(|&(cx,cy)|(x-cx)*(x-cx)+(y-cy)*(y-cy)<=5){[155,32,38,255]}else{[0;4]}
+        }else{
+            let stem=(6..=9).contains(&x)&&y>=3;
+            let leaf=y>=2&&(x-7).abs()<=((y+2)/2).min(7)&&((x+y)%5!=0);
+            if a>=2&&leaf&&(x*3+y*7)%17<if a==3{4}else{2}{[155,32,38,255]}
+            else if stem{[83,59,30,255]}else if leaf{[65,104,44,255]}else{[0;4]}
+        };out.extend_from_slice(&px);
+    }}}
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

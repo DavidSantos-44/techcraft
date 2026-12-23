@@ -4046,6 +4046,16 @@ impl App {
             }
             return;
         }
+        if crate::sweet_berry::age(id).is_some(){
+            if self.world.is_resident(below)&&!crate::sweet_berry::support(&self.world,above){
+                self.world.set_block(above,crate::block::AIR);self.queue_affected(above);self.redstone.notify(above);self.fluids.notify(above);
+                let def=*self.world.registry.get(id);
+                for stack in block_drops(id,&def,above,None,&self.items,None,false){
+                    self.drops.push(DroppedItem::from_block(stack,above));
+                }
+            }
+            return;
+        }
         let mushroom = crate::block::is_small_mushroom(id);
         if !mushroom && !needs_support(id) && !needs_floor_support(id)
             && crate::block::cake_bites(id).is_none()
@@ -5373,6 +5383,18 @@ impl App {
                     return;
                 }
             }
+            if !sneaking&&crate::sweet_berry::age(hit.id).is_some_and(|a|
+                a>1&&(a==3||!self.held_stack().is_some_and(|st|st.item==crate::item::ITEM_BONE_MEAL))){
+                if initial_click&&hit.distance<=if self.survival.mode.is_creative(){5.}else{4.5}{
+                    let roll=self.farm_rng.next();
+                    if let Some(count)=crate::sweet_berry::harvest(&mut self.world,hit.block,roll){
+                        self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_SWEET_BERRIES,count),hit.block));
+                        self.queue_affected(hit.block);self.redstone.notify(hit.block);self.fluids.notify(hit.block);
+                        self.play_at_block(Sound::BerryPick,hit.block);self.viewmodel.trigger_swing();
+                    }
+                }
+                return;
+            }
             if initial_click && !sneaking && crate::campfire::is_campfire(hit.id)
                 && self.use_campfire(hit.block) { return; }
             if initial_click && !sneaking
@@ -6214,6 +6236,7 @@ impl App {
                         println!("Cogumelo precisa de um apoio firme em local escuro.");
                         return;
                     }
+                    if crate::sweet_berry::age(placed).is_some()&&(!current.is_air()||!crate::sweet_berry::support(&self.world,pos)){return;}
                     // Planta/cacto/camada de neve precisam de apoio sólido.
                     if crate::block::is_plant(placed)
                         || placed == crate::block::CACTUS
@@ -10878,9 +10901,12 @@ impl App {
         let raining_on_player = self.world.dimension == Dimension::Overworld
             && self.weather.raining_at(player_biome)
             && exposed_to_sky(&self.world, self.player.eye().block_pos());
-        let touching_cactus = !self.survival.mode.is_creative()
-            && !self.survival.is_dead()
-            && self.player.touches_cactus(&self.world);
+        let (cactus,berry)=if !self.survival.is_dead()&&(!self.survival.mode.is_creative()||!self.player.flying){
+            self.player.plant_contacts(&self.world)
+        }else{(false,None)};
+        self.player.berry_contact=berry;
+        let touching_cactus=!self.survival.mode.is_creative()&&cactus;
+        let berry_damage=self.survival.tick_sweet_berry(if self.player.flying{None}else{berry},moved,dt,&self.items);
         self.survival.tick_environment_rain(
             dt.min(0.1),
             self.player.in_water,
@@ -11111,7 +11137,8 @@ impl App {
         // máquinas, chefe e dano. Tudo espaçado e com teto de vozes
         // no mixer; sem dispositivo é silêncio sem custo relevante.
         self.audio.update(dt);
-        if self.survival.health < self.audio_prev_health - 0.01
+        if berry_damage>0.&&!self.survival.is_dead(){self.audio.play(Sound::BerryHurt,0.9);}
+        else if self.survival.health < self.audio_prev_health - 0.01
             && !self.survival.is_dead()
         {
             self.audio.play(Sound::Hurt, 0.9);
@@ -23091,3 +23118,6 @@ mod rabbit_stew_tests;
 
 #[cfg(test)]
 mod cocoa_app_tests;
+
+#[cfg(test)]
+mod sweet_berry_app_tests;
