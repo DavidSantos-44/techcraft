@@ -6,6 +6,7 @@
 
 pub mod alchemy;
 pub mod damage_window;
+pub mod instant_pending;
 pub mod witch;
 pub mod slime;
 pub mod husk;
