@@ -40,14 +40,28 @@ impl FishSpecies{
 /// Saúde persistida pelo componente de balde. Ausência no item legado
 /// representa balde de catálogo (peixe saudável por padrão).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BucketFishHealth{health:std::num::NonZeroU8,variant:Option<crate::tropical_fish::TropicalVariant>}
+pub struct BucketFishHealth(std::num::NonZeroU16);
 impl BucketFishHealth {
-    pub fn new(health:u8)->Option<Self>{if (1..=3).contains(&health){Some(Self{health:std::num::NonZeroU8::new(health)?,variant:None})}else{None}}
-    pub fn get(self)->u8{self.health.get()}
-    pub fn tropical(health:u8,variant:crate::tropical_fish::TropicalVariant)->Option<Self>{Some(Self{variant:Some(variant),..Self::new(health)?})}
-    pub fn variant(self)->Option<crate::tropical_fish::TropicalVariant>{self.variant}
-    pub fn compatible(self,item:ItemId)->bool{FishSpecies::from_bucket(item).is_some()&&(item==ITEM_TROPICAL_FISH_BUCKET)==self.variant.is_some()}
-    pub(crate) fn encode(self)->u16{match self.variant{None=>0xF100|u16::from(self.get()),Some(v)=>0x8000|(v.index()*3+u16::from(self.get()-1))}}
+    // Internal value is the typed on-disk discriminator. NonZeroU16
+    // preserves the compact 2-byte Option niche; no per-stack heap cost.
+    pub fn new(health:u8)->Option<Self>{
+        if !(1..=3).contains(&health){return None;}
+        Some(Self(std::num::NonZeroU16::new(0xF100|u16::from(health))?))
+    }
+    pub fn get(self)->u8{
+        let raw=self.0.get();
+        if raw&0xFF00==0xF100{(raw&0xFF)as u8}else{((raw-0x8000)%3+1)as u8}
+    }
+    pub fn tropical(health:u8,variant:crate::tropical_fish::TropicalVariant)->Option<Self>{
+        if !(1..=3).contains(&health){return None;}
+        Some(Self(std::num::NonZeroU16::new(0x8000|(variant.index()*3+u16::from(health-1)))?))
+    }
+    pub fn variant(self)->Option<crate::tropical_fish::TropicalVariant>{
+        let raw=self.0.get();
+        if (0x8000..=0xA3FF).contains(&raw){crate::tropical_fish::TropicalVariant::from_index((raw-0x8000)/3)}else{None}
+    }
+    pub fn compatible(self,item:ItemId)->bool{FishSpecies::from_bucket(item).is_some()&&(item==ITEM_TROPICAL_FISH_BUCKET)==self.variant().is_some()}
+    pub(crate) fn encode(self)->u16{self.0.get()}
     pub(crate) fn decode(raw:u16,item:ItemId)->Option<Self>{
         if item==ITEM_TROPICAL_FISH_BUCKET{
             if !(0x8000..=0xA3FF).contains(&raw){return None;}

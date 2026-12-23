@@ -49,6 +49,7 @@ mod tests{
         for raw in [2,6<<8,16<<16,16<<24,u32::MAX]{assert_eq!(TropicalVariant::from_packed(raw),None);}
         assert_eq!(TropicalVariant::from_index(3072),None);
         use crate::{cod::BucketFishHealth,item::{ITEM_COD_BUCKET,ITEM_TROPICAL_FISH_BUCKET}};
+        assert_eq!(std::mem::size_of::<Option<BucketFishHealth>>(),2);
         let mut slots=std::collections::HashSet::new();
         for i in 0..TropicalVariant::COUNT{for hp in 1..=3{
             let v=TropicalVariant::from_index(i).unwrap();let h=BucketFishHealth::tropical(hp,v).unwrap();let raw=h.encode();

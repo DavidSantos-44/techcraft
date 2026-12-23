@@ -740,7 +740,7 @@ fn container_advancement_exact_cod_and_potion_rules(){
     let rows=vec![
         make("nether/qa_potion","brewed_potion","{}"),
         make("husbandry/qa_cod","filled_bucket",r#"{"item":{"items":"minecraft:cod_bucket"}}"#),
-        make("husbandry/qa_tropical","filled_bucket",r#"{"item":{"items":"minecraft:tropical_fish_bucket"}}"#),
+        make("husbandry/qa_tadpole_unimplemented","filled_bucket",r#"{"item":{"items":"minecraft:tadpole_bucket"}}"#),
         make("nether/qa_potion_filter","brewed_potion",r#"{"potion":"minecraft:strength"}"#),
         make("husbandry/qa_cod_extra","filled_bucket",r#"{"item":{"items":"minecraft:cod_bucket","count":2}}"#),
     ];
