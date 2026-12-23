@@ -163,8 +163,10 @@ pub mod pressure_plate;
 pub mod spring_pilot;
 #[cfg(feature = "experimental-natural-springs")]
 mod spring_runtime;
-#[cfg(all(test,feature = "experimental-natural-springs"))]
+#[cfg(any(all(test,feature = "experimental-natural-springs"),feature="qa-spring-runtime-persistence"))]
 mod spring_profile_fixture;
+#[cfg(feature="qa-spring-runtime-session")]
+pub mod spring_runtime_session;
 
 pub mod dye_palette;
 pub mod bee;

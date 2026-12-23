@@ -27,6 +27,10 @@ fn fatal(message: &str) -> ! {
 }
 
 fn main() {
+    // A sessão de processo QA não é um modo de janela do jogo.
+    if std::env::var_os("TECHCRAFT_NASCENTES_RUNTIME_SESSION").is_some_and(|v|!v.is_empty()){
+        eprintln!("SPRING_RUNTIME_SESSION_GAME_REFUSED");std::process::exit(1);
+    }
     // Log desde o primeiro instante, ao lado do executavel, com panic
     // hook: se fechar sozinho de novo, o jogo.log conta o que houve.
     diag::init();

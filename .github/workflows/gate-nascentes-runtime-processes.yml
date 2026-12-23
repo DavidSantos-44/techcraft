@@ -1,0 +1,49 @@
+name: "TechCraft QA: S2/S3 processos descartáveis"
+on:
+  push:
+    branches: ['dot/qa-nascentes-runtime-processes']
+permissions:
+  contents: read
+jobs:
+  process:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Compilar processos reais e jogo headless
+        run: |
+          cargo +stable build --locked --release --features qa-spring-runtime-persistence --example dot_probe_spring_runtime --example dot_probe_spring_persist --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Build S2/S3 falhou'}
+      - name: Prova de identidade, vazão, reabertura em processos distintos
+        run: |
+          $ext=if($IsWindows){'.exe'}else{''}
+          $out=@(& pwsh -NoProfile -File qa/testa-nascentes-processos.ps1 -S2Exe (Get-Item "target/release/examples/dot_probe_spring_runtime$ext").FullName -S3Exe (Get-Item "target/release/examples/dot_probe_spring_persist$ext").FullName -GameExe (Get-Item "target/release/jogo-voxel-david$ext").FullName)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_S23_PROCESS_MATRIX_OK')){throw 'Processos não comprovados'}
+      - name: Default-off e controle comum
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao --test dot_voo_streaming
+          if($LASTEXITCODE -ne 0){throw 'Água/streaming comuns regressaram'}
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'App comum regressou'}

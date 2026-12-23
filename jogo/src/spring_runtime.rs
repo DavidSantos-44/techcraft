@@ -34,12 +34,12 @@ pub(crate) struct Snapshot {
     veto:HashSet<ChunkPos>,
 }
 impl Snapshot {
-    #[cfg(test)]
+    #[cfg(any(test,feature="qa-spring-runtime-session"))]
     pub(crate) fn qa_certified(identity:Identity,revision:u64,ready:HashMap<ChunkPos,Arc<Chunk>>,veto:HashSet<ChunkPos>)->Arc<Self>{
         let snapshot=Arc::new(Self{identity,revision,ready,veto});
         assert!(snapshot.valid());snapshot
     }
-    #[cfg(test)]
+    #[cfg(any(test,feature="qa-spring-runtime-persistence"))]
     pub(crate) fn qa_payload_bytes(&self)->usize {
         self.ready.values().map(|c|
             std::mem::size_of_val(c.blocks())+c.sky_light().len()+c.block_light().len()
@@ -119,17 +119,29 @@ impl SpringLane {
     // que o snapshot não consegue resolver; nunca executa prova no lane.
     pub(crate) fn new_with_demand(snapshot:Arc<Snapshot>,stream_epoch:u64,
         demand:Option<Box<dyn Fn(ChunkPos)+Send>>)->Option<(Self,Publisher)>{
-        Self::new_inner(snapshot,stream_epoch,demand,0)
+        Self::new_inner(snapshot,stream_epoch,demand,0,None)
     }
     // Somente QA: a coorte já foi recomputada após reabrir SPR3.
     // A revisão persistida continua 1, a época/serial de transporte
     // pertencem à nova sessão, não à sessão que gravou o save.
-    #[cfg(test)]
+    #[cfg(any(test,feature="qa-spring-runtime-persistence"))]
     pub(crate) fn new_restored(snapshot:Arc<Snapshot>,stream_epoch:u64)->Option<(Self,Publisher)>{
-        Self::new_inner(snapshot,stream_epoch,None,1)
+        Self::new_inner(snapshot,stream_epoch,None,1,None)
+    }
+    #[cfg(feature="qa-spring-runtime-session")]
+    pub(crate) fn new_bounded(snapshot:Arc<Snapshot>,epoch:u64,demand:Box<dyn Fn(ChunkPos)+Send>,center:ChunkPos,east:ChunkPos)->Option<(Self,Publisher)>{
+        if east!=center.offset(5,0)||!snapshot.veto.is_empty()||snapshot.ready.len()!=25
+            ||!snapshot.ready.keys().all(|p|center.chebyshev(*p)<=2){return None;}
+        Self::new_inner(snapshot,epoch,Some(demand),0,Some((center,east)))
+    }
+    #[cfg(feature="qa-spring-runtime-persistence")]
+    pub(crate) fn new_bounded_restored(snapshot:Arc<Snapshot>,epoch:u64,center:ChunkPos,east:ChunkPos)->Option<(Self,Publisher)>{
+        if east!=center.offset(5,0)||!snapshot.veto.is_empty()||snapshot.ready.len()!=50
+            ||!snapshot.ready.keys().all(|p|center.chebyshev(*p)<=2||east.chebyshev(*p)<=2){return None;}
+        Self::new_inner(snapshot,epoch,None,1,Some((center,east)))
     }
     fn new_inner(snapshot:Arc<Snapshot>,stream_epoch:u64,demand:Option<Box<dyn Fn(ChunkPos)+Send>>,
-        initial_revision:u64)->Option<(Self,Publisher)>{
+        initial_revision:u64,bounded:Option<(ChunkPos,ChunkPos)>)->Option<(Self,Publisher)>{
         if !snapshot.valid() || snapshot.revision!=initial_revision {return None;}
         let identity=snapshot.identity;
         let (tx,requests)=mpsc::sync_channel::<Message>(MAX_IN_FLIGHT+2);
@@ -149,7 +161,7 @@ impl SpringLane {
                             // A cópia potencialmente grande acontece somente
                             // no worker. A main consome o Chunk por movimento.
                             Decision::Ready(c.as_ref().clone())
-                        }else if current.veto.contains(&ticket.pos){Decision::Veto}
+                        }else if current.veto.contains(&ticket.pos)||bounded.is_some_and(|(center,east)|center.chebyshev(ticket.pos)>2&&east.chebyshev(ticket.pos)>2){Decision::Veto}
                         else{
                             if let Some(demand)=&demand{demand(ticket.pos);}
                             Decision::Pending

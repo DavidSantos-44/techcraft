@@ -109,7 +109,7 @@ impl FluidSystem {
 
     /// Diagnóstico da bancada: conserva ordem e atraso restantes; não
     /// consulta no frame, não modifica fila, não força quiescência.
-    #[cfg(all(test, feature = "qa-spring-probe"))]
+    #[cfg(any(all(test, feature = "qa-spring-probe"),feature="qa-spring-runtime-session"))]
     pub(crate) fn spring_probe_pending_snapshot(&self, world:&World)->(Vec<(IVec3,u64,BlockId)>,Vec<ChunkPos>) {
         let cells=self.queue.iter().take(8).map(|&(p,due)|
             (p,due.saturating_sub(self.tick_count),world.get_block(p))).collect();
@@ -118,7 +118,7 @@ impl FluidSystem {
     /// Uma janela adicional de observação não está autorizada por
     /// contagens iguais. Exige as mesmas posições, ordem, atrasos e
     /// cursores de retomada, além da mesma fila de luz vazia.
-    #[cfg(all(test, feature = "qa-spring-probe"))]
+    #[cfg(any(all(test, feature = "qa-spring-probe"),feature="qa-spring-runtime-session"))]
     pub(crate) fn spring_probe_same_pending(&self,other:&Self,world:&World,other_world:&World)->bool {
         self.tick_count==other.tick_count && self.accumulator.to_bits()==other.accumulator.to_bits()
             && self.queue.len()==other.queue.len()

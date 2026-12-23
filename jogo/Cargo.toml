@@ -42,6 +42,8 @@ qa-cat-arena = []
 # Bancada isolada de fluidos sem iluminação; não incluída na prévia.
 qa-spring-probe = []
 experimental-natural-springs = ["qa-spring-probe"]
+qa-spring-runtime-session = ["experimental-natural-springs"]
+qa-spring-runtime-persistence = ["qa-spring-runtime-session"]
 # Ensaio: opt-in para mundo novo normal; não liga debug/F7.
 experimental-end-new-world = []
 # Ensaio do farol: regras, transação e estado explícitos separados do legado.
@@ -113,3 +115,11 @@ required-features = ["experimental-mesh-sections-app"]
 [[example]]
 name = "dot_qa_jukebox"
 required-features = ["experimental-jukebox"]
+
+[[example]]
+name = "dot_probe_spring_runtime"
+required-features = ["qa-spring-runtime-session"]
+
+[[example]]
+name = "dot_probe_spring_persist"
+required-features = ["qa-spring-runtime-persistence"]

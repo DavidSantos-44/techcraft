@@ -4,9 +4,15 @@
 //! A sessão só aceita resultados da própria identidade; cancelamento
 //! impede entrega, sem aguardar a prova; cancelamento cooperativo preserva Ready anterior.
 use super::*;
-use super::spring_cohort_profile_fixture::{Descriptor,CohortError,pack,unpack,require_same};
-use crate::{spring_runtime::{Identity,Snapshot,Publisher,SpringLane,PROVIDER_RECIPE},spring_profile_fixture::ProfileIdentity};
-use std::sync::{atomic::{AtomicU8,AtomicBool,AtomicUsize,AtomicU64,Ordering},mpsc,Mutex};
+use super::spring_cohort_profile_fixture::Descriptor;
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
+use super::spring_cohort_profile_fixture::{CohortError,pack,unpack,require_same};
+use crate::spring_runtime::{Identity,Snapshot,Publisher,PROVIDER_RECIPE};
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
+use crate::{spring_runtime::SpringLane,spring_profile_fixture::ProfileIdentity};
+use std::sync::{atomic::{AtomicU8,AtomicBool,AtomicUsize,Ordering},mpsc};
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
+use std::sync::{atomic::AtomicU64,Mutex};
 use std::time::Instant;
 
 // Mesmo que a sessão seja abandonada no meio da prova, outra sessão
@@ -17,10 +23,13 @@ impl Drop for Permit{fn drop(&mut self){PROOF_WORKER.store(false,Ordering::Relea
 impl Permit{
     fn acquire()->Option<Self>{PROOF_WORKER.compare_exchange(false,true,Ordering::AcqRel,Ordering::Acquire).ok().map(|_|Self)}
 }
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 const MAX_SPR3:usize=34*1024*1024;
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 #[derive(Debug,PartialEq,Eq)]
-enum RestoreError{Header,Identity,Revision,Checksum,Inner(CohortError),Admission,Cancelled,Busy,Worker,World}
+pub(crate) enum RestoreError{Header,Identity,Revision,Checksum,Inner(CohortError),Admission,Cancelled,Busy,Worker,World}
 
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 fn pack_spr3(identity:Identity,d:&Descriptor,world:&World)->Option<Vec<u8>>{
     if identity.world==0||identity.profile_epoch==0||identity.recipe!=PROVIDER_RECIPE{return None;}
     let inner=pack(ProfileIdentity{world_id:identity.world,seed:identity.seed},d,&world_to_bytes(world)).ok()?;
@@ -31,6 +40,7 @@ fn pack_spr3(identity:Identity,d:&Descriptor,world:&World)->Option<Vec<u8>>{
     bytes.extend_from_slice(crate::updater::sha256_hex(&bytes).as_bytes());
     Some(bytes)
 }
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 fn decode_spr3(raw:&[u8],identity:Identity)->Result<(Descriptor,&[u8]),RestoreError>{
     // Validação dos bytes e da identidade antes de qualquer prova de
     // geração. O checksum é integridade, não autenticação contra quem
@@ -49,15 +59,19 @@ fn decode_spr3(raw:&[u8],identity:Identity)->Result<(Descriptor,&[u8]),RestoreEr
 // SPR3 iguais ao documento previamente validado e provado. Não armazena
 // World mutável. Só o worker toca o mutex; cancelar apenas muda epoch.
 // Após encerrar o processo/cache, nenhuma confiança é restaurada do disco.
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 const MAX_CACHED_RAW:usize=8*1024*1024;
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 struct CertificateEntry{
     epoch:u64,identity:Identity,descriptor:Descriptor,raw:Vec<u8>,snapshot:Arc<Snapshot>,
 }
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 struct CertificateCache{
     epoch:AtomicU64,slot:Mutex<Option<CertificateEntry>>,
     hits:AtomicUsize,misses:AtomicUsize,inserts:AtomicUsize,evictions:AtomicUsize,
     payload:AtomicUsize,peak_payload:AtomicUsize,
 }
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 impl CertificateCache{
     fn new()->Arc<Self>{
         Arc::new(Self{epoch:AtomicU64::new(1),slot:Mutex::new(None),hits:AtomicUsize::new(0),
@@ -100,23 +114,34 @@ impl CertificateCache{
 // Recuperação independente do objeto Produced (QA). O slot persistido
 // ainda é SPR3/SPR2/DVXL intacto, a prova pesada e os checksums ocorrem
 // numa thread e o resultado não entra no lane antes da verificação.
-struct Restored {
-    identity:Identity, descriptor:Descriptor, world:World,
-    snapshot:Arc<Snapshot>, cancelled:Arc<AtomicBool>, proof_ms:f64, cache_hit:bool,
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
+pub(crate) struct Restored {
+    identity:Identity, descriptor:Descriptor, pub(crate) world:World,
+    snapshot:Arc<Snapshot>, cancelled:Arc<AtomicBool>, pub(crate) proof_ms:f64, cache_hit:bool,
 }
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 impl Restored{
     fn lane(&self,expected:Identity,stream_epoch:u64)->Option<(SpringLane,Publisher)>{
         if expected!=self.identity||self.cancelled.load(Ordering::Acquire){return None;}
         SpringLane::new_restored(Arc::clone(&self.snapshot),stream_epoch)
     }
-    fn pack(&self)->Option<Vec<u8>>{pack_spr3(self.identity,&self.descriptor,&self.world)}
+    #[cfg(feature="qa-spring-runtime-persistence")]
+    pub(crate) fn bounded_lane(&self,expected:Identity,epoch:u64)->Option<SpringLane>{
+        if expected!=self.identity||self.cancelled.load(Ordering::Acquire){return None;}
+        SpringLane::new_bounded_restored(Arc::clone(&self.snapshot),epoch,self.descriptor.center(),self.descriptor.neighbor()).map(|(lane,_)|lane)
+    }
+    #[cfg(feature="qa-spring-runtime-persistence")]
+    pub(crate) fn center(&self)->ChunkPos{self.descriptor.center()}
+    pub(crate) fn pack(&self)->Option<Vec<u8>>{pack_spr3(self.identity,&self.descriptor,&self.world)}
 }
-struct Restore {
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
+pub(crate) struct Restore {
     identity:Identity, cancelled:Arc<AtomicBool>, proof_started:Arc<AtomicBool>,
     results:mpsc::Receiver<Result<Restored,RestoreError>>, taken:bool, cache:Option<Arc<CertificateCache>>,
 }
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 impl Restore {
-    fn start(raw:Vec<u8>,identity:Identity)->Result<Self,RestoreError>{
+    pub(crate) fn start(raw:Vec<u8>,identity:Identity)->Result<Self,RestoreError>{
         Self::start_inner(raw,identity,None)
     }
     fn start_cached(raw:Vec<u8>,identity:Identity,cache:Arc<CertificateCache>)->Result<Self,RestoreError>{
@@ -171,21 +196,23 @@ impl Restore {
         }).map_err(|_|RestoreError::Worker)?;
         Ok(Self{identity,cancelled,proof_started,results,taken:false,cache})
     }
-    fn take(&mut self,expected:Identity)->Option<Result<Restored,RestoreError>>{
+    pub(crate) fn take(&mut self,expected:Identity)->Option<Result<Restored,RestoreError>>{
         if self.taken||expected!=self.identity||self.cancelled.load(Ordering::Acquire){return None;}
         let result=self.results.try_recv().ok()?;
         self.taken=true;Some(result)
     }
-    fn cancel(&self){
+    pub(crate) fn cancel(&self){
         if !self.cancelled.swap(true,Ordering::AcqRel){
             if let Some(cache)=&self.cache{cache.invalidate();}
         }
     }
 }
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 impl Drop for Restore{fn drop(&mut self){if !self.taken{self.cancel();}}}
 
 pub(crate) struct Produced {
     snapshot:Arc<Snapshot>,
+    #[cfg(any(test,feature="qa-spring-runtime-persistence"))]
     descriptor:Option<Descriptor>,
     identity:Identity,
     cancelled:Arc<AtomicBool>,
@@ -195,14 +222,17 @@ pub(crate) struct Produced {
 impl Produced {
     pub(crate) fn publish(&self,publisher:&Publisher)->bool{!self.cancelled.load(Ordering::Acquire)&&publisher.try_publish(Arc::clone(&self.snapshot))}
     // Executar fora do frame. Esta é associação QA a um DVXL, não save comum.
+    #[cfg(any(test,feature="qa-spring-runtime-persistence"))]
     pub(crate) fn pack(&self,world:&World)->Option<Vec<u8>>{
         pack_spr3(self.identity,self.descriptor.as_ref()?,world)
     }
+    #[cfg(any(test,feature="qa-spring-runtime-persistence"))]
     pub(crate) fn reopen(&self,raw:&[u8],identity:Identity)->Option<World>{
         if !self.verifies(raw,identity){return None;}
         let (_,inner)=unpack(&raw[20..raw.len()-64],ProfileIdentity{world_id:identity.world,seed:identity.seed}).ok()?;
         world_from_bytes(inner).ok()
     }
+    #[cfg(any(test,feature="qa-spring-runtime-persistence"))]
     pub(crate) fn verifies(&self,raw:&[u8],identity:Identity)->bool{
         if identity!=self.identity{return false;}
         let Some(expected)=self.descriptor.as_ref()else{return false;};
@@ -245,7 +275,7 @@ impl Producer {
             let proof_ms=start.elapsed().as_secs_f64()*1000.;
             if !stopped.load(Ordering::Acquire){
                 stage.store(2,Ordering::Release);
-                let _=tx.try_send(Produced{snapshot,descriptor,identity,cancelled:Arc::clone(&stopped),proof_ms,ready});
+                let _=tx.try_send(Produced{snapshot,#[cfg(any(test,feature="qa-spring-runtime-persistence"))] descriptor,identity,cancelled:Arc::clone(&stopped),proof_ms,ready});
             }
         }).ok()?;
         Some((Self{identity,center,state,cancelled,requests,results,accepted:Arc::new(AtomicUsize::new(0)),

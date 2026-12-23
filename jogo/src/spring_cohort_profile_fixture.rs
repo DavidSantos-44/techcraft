@@ -2,18 +2,25 @@
 //! Registra a coorte admitida como uma identidade imutável, nunca uma
 //! promessa de que o próximo tile foi preparado. O SPR1 real fica intacto.
 use super::*;
-use crate::{spring_profile_fixture::{ProfileIdentity,EnvelopeError,encode,decode},updater::sha256_hex};
+use crate::updater::sha256_hex;
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
+use crate::spring_profile_fixture::{ProfileIdentity,EnvelopeError,encode,decode};
 
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 const TAG:&[u8;4]=b"SPR2";
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 const RECIPE:&[u8;40]=&crate::spring_runtime::PROVIDER_RECIPE;
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 const HEADER:usize=142;
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 const MAX_INNER:usize=32*1024*1024+1024;
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 const DIGEST:usize=64;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub(super) struct Descriptor {center:ChunkPos,neighbor:ChunkPos,checks:u8,initial:u32,adjacent:u32,footprint:String}
 #[derive(Debug,PartialEq,Eq)]
-pub(super) enum CohortError {Legacy,Tag,Version,Recipe,Descriptor,Identity,Truncated,TooLarge,Checksum,Inner(EnvelopeError),Admission,ProofMismatch}
+pub(super) enum CohortError {Legacy,Tag,Version,Recipe,Descriptor,Identity,Truncated,TooLarge,Checksum,#[cfg(any(test,feature="qa-spring-runtime-persistence"))] Inner(EnvelopeError),Admission,ProofMismatch}
 
 impl Descriptor {
     pub(super) fn neighbor(&self)->ChunkPos{self.neighbor}
@@ -59,6 +66,7 @@ impl Descriptor {
     }
 }
 
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 fn check_anchor(profile:ProfileIdentity,d:&Descriptor)->Result<(),CohortError>{
     if profile.world_id==0{return Err(CohortError::Identity);}
     if !d.valid(){return Err(CohortError::Descriptor);}
@@ -67,6 +75,7 @@ fn check_anchor(profile:ProfileIdentity,d:&Descriptor)->Result<(),CohortError>{
     Ok(())
 }
 
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 pub(super) fn pack(profile:ProfileIdentity,d:&Descriptor,payload:&[u8])->Result<Vec<u8>,CohortError>{
     check_anchor(profile,d)?;
     let inner=encode(profile,payload).map_err(CohortError::Inner)?;
@@ -78,6 +87,7 @@ pub(super) fn pack(profile:ProfileIdentity,d:&Descriptor,payload:&[u8])->Result<
     let hash=sha256_hex(&out);out.extend_from_slice(hash.as_bytes());Ok(out)
 }
 
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 pub(super) fn unpack(bytes:&[u8],expected:ProfileIdentity)->Result<(Descriptor,&[u8]),CohortError>{
     if bytes.starts_with(b"SPR1")||bytes.starts_with(b"DVXL"){return Err(CohortError::Legacy);}
     if bytes.len()<HEADER+DIGEST{return Err(CohortError::Truncated);}
@@ -100,11 +110,13 @@ pub(super) fn unpack(bytes:&[u8],expected:ProfileIdentity)->Result<(Descriptor,&
     Ok((descriptor,inner))
 }
 
+#[cfg(any(test,feature="qa-spring-runtime-persistence"))]
 pub(super) fn require_same(provider:&Provider,d:&Descriptor)->Result<(),CohortError>{
     if Descriptor::from_provider(provider)?!=*d{return Err(CohortError::ProofMismatch);}
     Ok(())
 }
 
+#[cfg(test)]
 fn rehydrate(profile:ProfileIdentity,epoch:u64,d:&Descriptor)->Result<Provider,CohortError>{
     check_anchor(profile,d)?;
     let initial=prepare_new_world(profile.seed).map_err(|_|CohortError::Admission)?;

@@ -143,6 +143,13 @@ impl GenerationPool {
         let (lane,publisher)=crate::spring_runtime::SpringLane::new_with_demand(snapshot,epoch,Some(demand))?;
         let mut pool=Self::new(1);pool.spring=Some(lane);Some((pool,publisher))
     }
+    #[cfg(feature="qa-spring-runtime-session")]
+    pub(crate) fn with_runtime_probe(snapshot:Arc<crate::spring_runtime::Snapshot>,epoch:u64,
+        demand:Box<dyn Fn(ChunkPos)+Send>,center:ChunkPos,east:ChunkPos)
+        ->Option<(Self,crate::spring_runtime::Publisher)>{
+        let (lane,publisher)=crate::spring_runtime::SpringLane::new_bounded(snapshot,epoch,demand,center,east)?;
+        let mut pool=Self::new(1);pool.spring=Some(lane);Some((pool,publisher))
+    }
     #[cfg(feature="experimental-natural-springs")]
     pub(crate) fn has_spring(&self)->bool{self.spring.is_some()}
     #[cfg(feature="experimental-natural-springs")]

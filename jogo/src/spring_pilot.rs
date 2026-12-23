@@ -43,7 +43,7 @@ impl std::fmt::Display for SpringPilotError {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArrivalFailure {
-    #[cfg(test)] Cancelled,
+    #[cfg(any(test,feature="qa-spring-runtime-session"))] Cancelled,
     MissingChunk(ChunkPos),
     SaveCodec,
     FootprintMoved { tick: usize, at: IVec3 },
@@ -67,7 +67,7 @@ pub struct SpringPilotTiming {
     pub cold_admission_ms: f64,
 }
 
-#[cfg_attr(test, derive(Clone))]
+#[cfg_attr(any(test,feature="qa-spring-runtime-session"), derive(Clone))]
 pub struct PreparedSpringWorld {
     seed: u64,
     spawn: (i32, i32, i32),
@@ -175,9 +175,9 @@ fn compare_real_arrivals(
     prepared:&HashMap<ChunkPos, Arc<Chunk>>,
     footprint:&HashMap<IVec3,BlockId>, reopened:bool, reverse:bool,
 )->Result<(),ArrivalFailure> {
-    #[cfg(test)]
+    #[cfg(any(test,feature="qa-spring-runtime-session"))]
     {compare_real_arrivals_window(seed,origin,radius,prime,original,prepared,footprint,reopened,reverse,STEPS,&||false).map(|_|())}
-    #[cfg(not(test))]
+    #[cfg(not(any(test,feature="qa-spring-runtime-session")))]
     {compare_real_arrivals_window(seed,origin,radius,prime,original,prepared,footprint,reopened,reverse,STEPS).map(|_|())}
 }
 
@@ -186,9 +186,9 @@ fn compare_real_arrivals_window(
     original:&HashMap<ChunkPos, Arc<Chunk>>,
     prepared:&HashMap<ChunkPos, Arc<Chunk>>,
     footprint:&HashMap<IVec3,BlockId>, reopened:bool, reverse:bool, settle_ticks:usize,
-    #[cfg(test)] cancelled:&dyn Fn()->bool,
+    #[cfg(any(test,feature="qa-spring-runtime-session"))] cancelled:&dyn Fn()->bool,
 )->Result<usize,ArrivalFailure> {
-    #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
+    #[cfg(any(test,feature="qa-spring-runtime-session"))] if cancelled(){return Err(ArrivalFailure::Cancelled);}
     let initial:Vec<_>=(-2..=2).flat_map(|dz|(-2..=2).map(move |dx|prime.offset(dx,dz))).collect();
     if let Some(&pos)=initial.iter().find(|p|!original.contains_key(p) || !prepared.contains_key(p)) {
         return Err(ArrivalFailure::MissingChunk(pos));
@@ -225,9 +225,9 @@ fn compare_real_arrivals_window(
         Some((w,fluid))
     };
     let (mut a,mut fa)=make(original,false).ok_or(ArrivalFailure::SaveCodec)?;
-    #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
+    #[cfg(any(test,feature="qa-spring-runtime-session"))] if cancelled(){return Err(ArrivalFailure::Cancelled);}
     let (mut b,mut fb)=make(prepared,true).ok_or(ArrivalFailure::SaveCodec)?;
-    #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
+    #[cfg(any(test,feature="qa-spring-runtime-session"))] if cancelled(){return Err(ArrivalFailure::Cancelled);}
     let arrive=|world:&mut World,fluid:&mut FluidSystem,cache:&HashMap<ChunkPos,Arc<Chunk>>,pos:ChunkPos|{
         if world.insert_generated_chunk(cache[&pos].as_ref().clone()) {
             fluid.notify_chunk_border(world,pos);
@@ -248,7 +248,7 @@ fn compare_real_arrivals_window(
     let original_horizon=late.len()*5+STEPS;
     let horizon=late.len()*5+settle_ticks;
     for tick in 0..horizon {
-        #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
+        #[cfg(any(test,feature="qa-spring-runtime-session"))] if cancelled(){return Err(ArrivalFailure::Cancelled);}
         if tick%5==0 {
             if let Some(&pos)=late.get(tick/5) {
                 arrive(&mut a,&mut fa,original,pos);
@@ -279,12 +279,12 @@ fn compare_real_arrivals_window(
         // regional, a segunda janela verifica cascatas naturais longas;
         // não aceita diferença na agenda ou luz ainda pendente na fronteira
         // original, nem um único tick diferente de histórico.
-        #[cfg(test)]
+        #[cfg(any(test,feature="qa-spring-runtime-session"))]
         if tick+1==original_horizon && horizon>original_horizon
             && !fa.spring_probe_same_pending(&fb,&a,&b) {break;}
     }
     if !settled || count==0 {
-        #[cfg(test)]
+        #[cfg(any(test,feature="qa-spring-runtime-session"))]
         println!("SPRING_ARRIVAL_PENDING_SNAPSHOT horizon={horizon} baseline={:?} candidate={:?}",
             fa.spring_probe_pending_snapshot(&a),fb.spring_probe_pending_snapshot(&b));
         return Err(ArrivalFailure::Pending {
@@ -294,7 +294,7 @@ fn compare_real_arrivals_window(
         });
     }
     for &pos in original.keys() {
-        #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
+        #[cfg(any(test,feature="qa-spring-runtime-session"))] if cancelled(){return Err(ArrivalFailure::Cancelled);}
         let ca=a.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
         let cb=b.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
         let (ox,oz)=pos.origin();
@@ -336,7 +336,7 @@ fn compare_real_arrivals_window(
         }
     }
     if count>original_horizon {
-        #[cfg(test)]
+        #[cfg(any(test,feature="qa-spring-runtime-session"))]
         println!("SPRING_ARRIVAL_EXTENSION_OK seed={seed} ticks={count} original={original_horizon} max={horizon}");
     }
     Ok(count)
@@ -549,7 +549,7 @@ mod pilot_matrix {
 
 // A expansão regional permanece uma bancada privada. Nem o streamer nem o
 // menu comum conhecem este fornecedor; ele não troca o gerador do perfil.
-#[cfg(test)]
+#[cfg(any(test,feature="qa-spring-runtime-session"))]
 #[path = "spring_provider_fixture.rs"]
 mod spring_provider_fixture;
 
@@ -558,5 +558,8 @@ pub(crate) fn qa_provider_app_fixture()->(PreparedSpringWorld,HashMap<ChunkPos,A
     spring_provider_fixture::app_ready_pair()
 }
 
-#[cfg(all(test,feature="render"))]
+#[cfg(any(all(test,feature="render"),feature="qa-spring-runtime-session"))]
 pub(crate) use spring_provider_fixture::spring_background_fixture::Producer;
+
+#[cfg(feature="qa-spring-runtime-persistence")]
+pub(crate) use spring_provider_fixture::spring_background_fixture::Restore;

@@ -1,0 +1,247 @@
+//! QA de processo real: escopo isolado, nunca App/menu/mundo comum.
+use crate::{chunk::{Chunk,ChunkPos},jobs::{GenerationPool,StreamGeneration},
+    spring_runtime::{Identity,Event,PROVIDER_RECIPE},spring_pilot::{prepare_new_world,Producer},
+    world::World,updater::sha256_hex,math::IVec3,block::{STONE,DIRT}};
+use std::{fs,path::{Path,PathBuf},time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
+pub const ROOT_NAME:&str="mundo-nascentes-runtime-piloto";
+pub const FLAG:&str="TECHCRAFT_NASCENTES_RUNTIME_SESSION";
+const MARKER_NAME:&str="runtime-nascentes.qa";
+const MAX_EXE_BYTES:u64=128*1024*1024;
+#[derive(Debug,PartialEq,Eq)]
+pub enum ScopeError{Flags,Path,Links,Updater,Marker,Occupied,Io,Changed}
+#[derive(Debug,PartialEq,Eq)]
+pub enum ProbeError{Scope(ScopeError),Preparation,Identity,Channel,Timeout,Proof,WrongEvent,Abort}
+impl From<ScopeError> for ProbeError{fn from(e:ScopeError)->Self{Self::Scope(e)}}
+#[derive(Clone,Copy)]
+struct Flags{pilot:bool,probe:bool,updater_off:bool,conflicting:bool}
+impl Flags{
+    fn process()->Self{
+        let on=|name|std::env::var_os(name).as_deref()==Some(std::ffi::OsStr::new("1"));
+        Self{pilot:on("TECHCRAFT_NASCENTES_NOVO_MUNDO"),probe:on(FLAG),
+            updater_off:std::env::var_os("TECHCRAFT_UPDATE_URL").as_deref()==Some(std::ffi::OsStr::new("off")),
+            conflicting:std::env::vars_os().any(|(k,v)|k.to_string_lossy().starts_with("TECHCRAFT_QA_")&&!v.is_empty())
+            ||["TECHCRAFT_END_NAVIO_NOVOS_MUNDOS","TECHCRAFT_END_NAVIO_EXIGIR"].iter().any(|k|std::env::var_os(k).is_some_and(|v|!v.is_empty()))}
+    }
+    fn valid(self)->bool{self.pilot&&self.probe&&self.updater_off&&!self.conflicting}
+}
+fn linked(m:&fs::Metadata)->bool{
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;m.file_type().is_symlink()||m.file_attributes()&0x400!=0}
+    #[cfg(not(windows))]{m.file_type().is_symlink()}
+}
+fn real(path:&Path,dir:bool)->Result<(),ScopeError>{
+    let m=path.symlink_metadata().map_err(|_|ScopeError::Path)?;
+    if linked(&m){return Err(ScopeError::Links);}
+    if (dir&&!m.is_dir())||(!dir&&!m.is_file()){return Err(ScopeError::Path);}Ok(())
+}
+fn read_small(path:&Path,max:u64)->Result<Vec<u8>,ScopeError>{
+    real(path,false)?;
+    if fs::metadata(path).map_err(|_|ScopeError::Io)?.len()>max{return Err(ScopeError::Path);}
+    let bytes=fs::read(path).map_err(|_|ScopeError::Io)?;
+    if bytes.len()as u64>max{return Err(ScopeError::Path);}Ok(bytes)
+}
+fn marker_text(exe_digest:&str)->String{
+    format!("TC_SPRING_RUNTIME_VOLATILE_V1\nrecipe={}\nexe_sha256={exe_digest}",std::str::from_utf8(&PROVIDER_RECIPE).unwrap())
+}
+fn marker_normalized(raw:&[u8])->Result<String,ScopeError>{
+    let s=std::str::from_utf8(raw).map_err(|_|ScopeError::Marker)?.replace("\r\n","\n");
+    Ok(s.strip_suffix('\n').unwrap_or(&s).to_owned())
+}
+struct Scope{exe:PathBuf,root:PathBuf,worlds:PathBuf,marker:Vec<u8>,exe_digest:String}
+impl Scope{
+    fn validate(exe:&Path,cwd:&Path,flags:Flags)->Result<Self,ScopeError>{
+        if !flags.valid(){return Err(ScopeError::Flags);}
+        real(exe,false)?;real(cwd,true)?;
+        let exe=exe.canonicalize().map_err(|_|ScopeError::Path)?;
+        let package=exe.parent().ok_or(ScopeError::Path)?;
+        let root=package.join(ROOT_NAME);real(&root,true)?;
+        if cwd.canonicalize().map_err(|_|ScopeError::Path)?!=root.canonicalize().map_err(|_|ScopeError::Path)?{return Err(ScopeError::Path);}
+        let worlds=root.join("mundos");real(&worlds,true)?;
+        if worlds.canonicalize().map_err(|_|ScopeError::Path)?!=root.canonicalize().map_err(|_|ScopeError::Path)?.join("mundos"){return Err(ScopeError::Links);}
+        if fs::read_dir(&worlds).map_err(|_|ScopeError::Io)?.next().is_some(){return Err(ScopeError::Occupied);}
+        let updater=read_small(&root.join("atualizador.txt"),64)?;
+        if std::str::from_utf8(&updater).map_err(|_|ScopeError::Updater)?.trim()!="off"{return Err(ScopeError::Updater);}
+        let marker=read_small(&root.join(MARKER_NAME),512)?;
+        let exe_digest=sha256_hex(&read_small(&exe,MAX_EXE_BYTES)?);
+        if marker_normalized(&marker)?!=marker_text(&exe_digest){return Err(ScopeError::Marker);}
+        Ok(Self{exe,root,worlds,marker,exe_digest})
+    }
+    fn from_process()->Result<Self,ScopeError>{
+        Self::validate(&std::env::current_exe().map_err(|_|ScopeError::Path)?,
+            &std::env::current_dir().map_err(|_|ScopeError::Path)?,Flags::process())
+    }
+    fn recheck(&self)->Result<(),ScopeError>{
+        let other=Self::from_process()?;
+        if self.exe!=other.exe||self.root!=other.root||self.worlds!=other.worlds
+            ||self.marker!=other.marker||self.exe_digest!=other.exe_digest{return Err(ScopeError::Changed);}
+        Ok(())
+    }
+}
+fn session_identity(scope:&Scope,seed:u64)->Result<Identity,ProbeError>{
+    let time=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_|ProbeError::Identity)?.as_nanos();
+    let bytes=format!("{}|{}|{}|{time}|{seed}",scope.root.display(),scope.exe_digest,std::process::id());
+    let digest=sha256_hex(bytes.as_bytes());
+    let world=u128::from_str_radix(&digest[..32],16).map_err(|_|ProbeError::Identity)?;
+    if world==0{return Err(ProbeError::Identity);}
+    Ok(Identity{world,seed,profile_epoch:1,recipe:PROVIDER_RECIPE})
+}
+fn wait_event(pool:&mut GenerationPool,deadline:Instant)->Result<Event,ProbeError>{
+    loop{
+        if Instant::now()>=deadline{return Err(ProbeError::Timeout);}
+        if let Some(event)=pool.try_recv_stream(){return match event{
+            StreamGeneration::Spring(e)=>Ok(e),StreamGeneration::Standard(..)=>Err(ProbeError::WrongEvent)
+        };}
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+fn submit(pool:&mut GenerationPool,seed:u64,pos:ChunkPos,deadline:Instant)->Result<Event,ProbeError>{
+    if pool.submit_spring(seed,pos)!=Some(true){return Err(ProbeError::Channel);}
+    wait_event(pool,deadline)
+}
+fn ready(event:Event,pos:ChunkPos)->Result<Chunk,ProbeError>{
+    match event{Event::Ready(c)if c.pos==pos=>Ok(c),_=>Err(ProbeError::WrongEvent)}
+}
+fn same(a:&Chunk,b:&Chunk)->bool{
+    a.pos==b.pos&&a.blocks()==b.blocks()&&a.sky_light()==b.sky_light()&&a.block_light()==b.block_light()
+}
+pub fn run_process_probe(seed:u64,abort:bool)->Result<(),ProbeError>{
+    let scope=Scope::from_process()?;
+    let identity=session_identity(&scope,seed)?;
+    let initial=prepare_new_world(seed).map_err(|_|ProbeError::Preparation)?;
+    scope.recheck()?;
+    let spawn=initial.spawn();let center=ChunkPos::from_world(spawn.0,spawn.2);
+    let east=center.offset(5,0);let west=center.offset(-5,0);
+    let expected=initial.initial_chunks().iter().find(|c|c.pos==center).ok_or(ProbeError::Preparation)?.clone();
+    let (producer,first)=Producer::new(identity,initial).ok_or(ProbeError::Proof)?;
+    let (mut pool,publisher)=GenerationPool::with_runtime_probe(first,1,producer.demand(),center,east).ok_or(ProbeError::Channel)?;
+    let mut world=World::new(seed);let deadline=Instant::now()+Duration::from_secs(180);
+    let first=ready(submit(&mut pool,seed,center,deadline)?,center)?;
+    if !same(&first,&expected)||!world.insert_generated_chunk(first){return Err(ProbeError::WrongEvent);}
+    if !matches!(submit(&mut pool,seed,west,deadline)?,Event::Veto(p)if p==west){return Err(ProbeError::WrongEvent);}
+    if !matches!(submit(&mut pool,seed,east,deadline)?,Event::Pending(p)if p==east)||world.contains_chunk(east){return Err(ProbeError::WrongEvent);}
+    if abort{
+        producer.cancel();
+        if producer.take(identity).is_some()||world.contains_chunk(east){return Err(ProbeError::Abort);}
+        drop(pool);drop(producer);scope.recheck()?;
+        println!("SPRING_S2_PROCESS_ABORT_OK ready=1 pending=1 veto=1 cancelled=1 no_files=1");return Ok(());
+    }
+    let produced=loop{
+        if Instant::now()>=deadline{return Err(ProbeError::Timeout);}
+        if let Some(produced)=producer.take(identity){break produced;}
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    scope.recheck()?;
+    if !produced.publish(&publisher)||!matches!(wait_event(&mut pool,deadline)?,Event::Published){return Err(ProbeError::Proof);}
+    let next=submit(&mut pool,seed,east,deadline)?;
+    if !produced.ready{
+        if !matches!(next,Event::Veto(p)if p==east)||world.contains_chunk(east){return Err(ProbeError::WrongEvent);}
+        scope.recheck()?;println!("SPRING_S2_PROCESS_VETO_OK ready=1 pending=1 veto=2 fallback=0 no_files=1");return Ok(());
+    }
+    let next=ready(next,east)?;let cold=next.clone();
+    if !world.insert_generated_chunk(next)||world.remove_chunk(east).is_none(){return Err(ProbeError::WrongEvent);}
+    let next=ready(submit(&mut pool,seed,east,deadline)?,east)?;
+    if !same(&next,&cold)||!world.insert_generated_chunk(next){return Err(ProbeError::WrongEvent);}
+    let (x,z)=center.origin();let edited=IVec3::new(x+8,250,z+8);
+    let replacement=if world.get_block(edited)==STONE{DIRT}else{STONE};
+    world.set_block_quiet(edited,replacement);
+    let again=ready(submit(&mut pool,seed,center,deadline)?,center)?;
+    if world.insert_generated_chunk(again)||world.get_block(edited)!=replacement||world.contains_chunk(west)||world.chunk_count()!=2
+        ||pool.in_flight()!=0||producer.stats().0!=1{return Err(ProbeError::WrongEvent);}
+    drop(pool);drop(producer);scope.recheck()?;
+    println!("SPRING_S2_PROCESS_OK ready=2 pending=1 veto=1 cold_exact=1 edit_wins=1 proof_jobs=1 chunks=2 fallback=0 no_files=1 probe_ms={:.3}",produced.proof_ms);
+    Ok(())
+}
+
+// Processo S3: identidade esperada fora do envelope, slot descartável
+// criado uma vez; reaberturas são leituras e reprovam pending interrompido.
+#[cfg(feature="qa-spring-runtime-persistence")]
+pub fn run_persistence_probe(seed:u64,world_id:u128,operation:&str)->Result<(),String>{
+    use crate::{block::{AIR,WATER,DEEPSLATE},spring_pilot::Restore};
+    use std::io::Write;
+    let scope=Scope::from_process().map_err(|e|format!("Scope({e:?})"))?;
+    let identity=Identity{world:world_id,seed,profile_epoch:1,recipe:PROVIDER_RECIPE};
+    if world_id==0||!matches!(operation,"create"|"restore"){return Err("Identity".into());}
+    let id_file=scope.root.join("runtime-world.id");
+    let expected=format!("TC_SPRING_RUNTIME_PERSIST_V1\nrecipe={}\nexe_sha256={}\nworld={world_id:032x}\nseed={seed}\nepoch=1",std::str::from_utf8(&PROVIDER_RECIPE).unwrap(),scope.exe_digest);
+    let slot=scope.root.join("world.spr3");let pending=scope.root.join("world.spr3.pending");
+    let recheck=||->Result<(),String>{
+        scope.recheck().map_err(|e|format!("Scope({e:?})"))?;
+        let raw=read_small(&id_file,512).map_err(|e|format!("Identity({e:?})"))?;
+        if marker_normalized(&raw).map_err(|_|"Identity".to_owned())?!=expected{return Err("Identity".into());}Ok(())
+    };
+    recheck()?;
+    let absent=|p:&Path|matches!(p.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound);
+    if !absent(&pending){return Err("Pending".into());}
+    let deadline=Instant::now()+Duration::from_secs(180);
+    if operation=="create"{
+        if !absent(&slot){return Err("Occupied".into());}
+        let initial=prepare_new_world(seed).map_err(|_|"Preparation".to_owned())?;
+        let sources:Vec<_>=initial.written_blocks().iter().filter_map(|&(x,y,z,b,a)|
+            (matches!(b,STONE|DEEPSLATE)&&a==WATER).then_some(IVec3::new(x,y,z))).collect();
+        if sources.is_empty(){return Err("NoSources".into());}
+        let spawn=initial.spawn();let center=ChunkPos::from_world(spawn.0,spawn.2);let east=center.offset(5,0);
+        let mut world=World::new(seed);
+        for chunk in initial.initial_chunks(){if !world.insert_generated_chunk(chunk.clone()){return Err("Initial".into());}}
+        for &p in &sources{if world.set_block(p,AIR)!=WATER{return Err("Edit".into());}}
+        let (producer,first)=Producer::new(identity,initial).ok_or("Producer")?;
+        let (mut pool,publisher)=GenerationPool::with_runtime_probe(first,1,producer.demand(),center,east).ok_or("Pool")?;
+        if !matches!(submit(&mut pool,seed,east,deadline).map_err(|_|"Request")?,Event::Pending(p)if p==east){return Err("PendingEvent".into());}
+        let produced=loop{if Instant::now()>=deadline{return Err("Timeout".into());}
+            if let Some(result)=producer.take(identity){break result;}std::thread::sleep(Duration::from_millis(5));};
+        if !produced.ready||!produced.publish(&publisher)||!matches!(wait_event(&mut pool,deadline).map_err(|_|"Publish")?,Event::Published){return Err("Proof".into());}
+        if sources.iter().any(|&p|world.get_block(p)!=AIR)||world.contains_chunk(east){return Err("Precedence".into());}
+        let raw=produced.pack(&world).ok_or("Pack")?;
+        drop(pool);drop(producer);recheck()?;
+        if !absent(&slot)||!absent(&pending){return Err("Occupied".into());}
+        let mut fd=fs::OpenOptions::new().write(true).create_new(true).open(&pending).map_err(|_|"Pending")?;
+        fd.write_all(&raw).and_then(|_|fd.sync_all()).map_err(|_|"Write")?;drop(fd);
+        recheck()?;
+        // Um único writer cooperativo; não é proteção contra writer hostil.
+        if !absent(&slot){return Err("Occupied".into());}
+        fs::rename(&pending,&slot).map_err(|_|"Publish")?;
+        recheck()?;
+        println!("SPRING_S3_CREATE_OK sources_removed={} pending=1 ready=1 bytes={} sha256={} worlds_empty=1 proof_ms={:.3}",sources.len(),raw.len(),sha256_hex(&raw),produced.proof_ms);
+        return Ok(());
+    }
+    let raw=read_small(&slot,34*1024*1024).map_err(|e|format!("Slot({e:?})"))?;
+    let digest=sha256_hex(&raw);
+    let mut restore=Restore::start(raw.clone(),identity).map_err(|e|format!("Restore({e:?})"))?;
+    let mut restored=loop{if Instant::now()>=deadline{restore.cancel();return Err("Timeout".into());}
+        if let Some(result)=restore.take(identity){break result.map_err(|e|format!("Restore({e:?})"))?;}
+        std::thread::sleep(Duration::from_millis(5));};
+    recheck()?;
+    if restored.pack().as_ref()!=Some(&raw){return Err("ReopenBytes".into());}
+    let center=restored.center();let east=center.offset(5,0);let west=center.offset(-5,0);
+    let mut lane=restored.bounded_lane(identity,2).ok_or("Lane")?;
+    let mut receive=|pos|->Result<Event,String>{
+        if !lane.submit(seed,pos){return Err("Request".into());}
+        loop{if Instant::now()>=deadline{return Err("Timeout".into());}
+            if let Some(event)=lane.poll(){return Ok(event);}std::thread::sleep(Duration::from_millis(1));}
+    };
+    let mut removed=0;
+    for dz in -2..=2{for dx in -2..=2{
+        let pos=center.offset(dx,dz);
+        let chunk=ready(receive(pos)?,pos).map_err(|_|"Ready")?;
+        if restored.world.contains_chunk(pos){
+            let natural=crate::generation::generate_chunk(seed,pos);
+            let (ox,oz)=pos.origin();let n=crate::chunk::CHUNK_SIZE as usize;
+            for (i,(&b,&a)) in natural.blocks().iter().zip(chunk.blocks()).enumerate(){
+                if matches!(b,STONE|DEEPSLATE)&&a==WATER{
+                    let p=IVec3::new(ox+(i%n)as i32,(i/(n*n))as i32,oz+(i/n%n)as i32);
+                    if restored.world.get_block(p)!=AIR{return Err("SourceResurrected".into());}removed+=1;
+                }
+            }
+        }
+        let exists=restored.world.contains_chunk(pos);
+        if restored.world.insert_generated_chunk(chunk)==exists{return Err("Precedence".into());}
+    }}
+    if removed==0{return Err("NoEdits".into());}
+    let cold=ready(receive(east)?,east).map_err(|_|"Ready")?;
+    if restored.world.contains_chunk(east)||!restored.world.insert_generated_chunk(cold.clone()){return Err("Cold".into());}
+    restored.world.remove_chunk(east).ok_or("Cold")?;
+    let again=ready(receive(east)?,east).map_err(|_|"Ready")?;
+    if !same(&again,&cold)||!matches!(receive(west)?,Event::Veto(p)if p==west)||restored.world.contains_chunk(west){return Err("ColdOrVeto".into());}
+    recheck()?;
+    if !absent(&pending)||read_small(&slot,34*1024*1024).map_err(|_|"Read")?!=raw{return Err("SlotChanged".into());}
+    println!("SPRING_S3_RESTORE_OK sources_removed={removed} cold_exact=1 veto=1 slot_unchanged=1 worlds_empty=1 sha256={digest} proof_ms={:.3}",restored.proof_ms);
+    Ok(())
+}
