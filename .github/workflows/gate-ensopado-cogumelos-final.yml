@@ -1,0 +1,45 @@
+name: "TechCraft QA: ensopado de cogumelos e tigela"
+on:
+  push:
+    branches: ['dot/qa-ensopado-cogumelos-final']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App real e todas as superfícies do item
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-jukebox-audio,experimental-jukebox-loot'
+          $out=@(cargo test --locked --features $features --lib mushroom_stew -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'MUSHROOM_STEW_APP_OK placements=24 same_mushroom_refused=2 full_craft_refused=1 full_hunger_refused=1 stack=1 hunger=6 saturation=7.2 bowl=1 full_inventory=1 reopens=2 same_version=1',
+            'MUSHROOM_STEW_ART_OK items=2 paths_each=5 synthetic=1 atlas_unchanged=1'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Ensopado'}
+      - name: Núcleo e mooshroom
+        run: cargo test --locked --test dot_cogumelos --test dot_comer --test dot_mooshroom

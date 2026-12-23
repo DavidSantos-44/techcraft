@@ -154,3 +154,55 @@ fn poisonous_potato_app_effect_and_saved_counter(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("POISONOUS_POTATO_APP_OK nutrition=2 saturation=1.2 poison_ticks=100 chance=60 own_rng_samples=1024 counter_saved=1 reopened=1");
 }
+
+#[test]
+fn mushroom_stew_app_shapeless_full_inventory_and_two_reopens(){
+    use crate::item::ITEM_MUSHROOM_STEW;
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(625);
+    app.world.set_block_quiet(IVec3::new(8,149,8),crate::block::GRASS);
+    app.player=Player::new(Vec3::new(8.5,150.,8.5));app.player.pitch=0.9;
+    app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;
+    let mut placements=0;
+    for a in 0..4{for b in 0..4{for c in 0..4{
+        if a==b||a==c||b==c{continue}
+        let mut grid=crate::crafting::CraftingGrid::new(2,2);
+        for (slot,id) in [(a,ITEM_BROWN_MUSHROOM),(b,ITEM_RED_MUSHROOM),(c,ITEM_BOWL)]{grid.cells[slot]=Some(ItemStack::new(&app.items,id,1));}
+        let out=grid.craft_once_with_remainders(&app.recipes,&app.items).unwrap();
+        assert_eq!(out.output,ItemStack::new(&app.items,ITEM_MUSHROOM_STEW,1));assert!(out.overflow.is_empty());
+        assert!(grid.cells.iter().all(Option::is_none));placements+=1;
+    }}}
+    assert_eq!(placements,24);
+    for wrong in [ITEM_RED_MUSHROOM,ITEM_BROWN_MUSHROOM]{
+        let mut g=crate::crafting::CraftingGrid::new(2,2);
+        for (i,id) in [wrong,wrong,ITEM_BOWL].into_iter().enumerate(){g.cells[i]=Some(ItemStack::new(&app.items,id,1));}
+        assert!(g.preview(&app.recipes,&app.items).is_none());
+    }
+    app.craft_grid=crate::crafting::CraftingGrid::new(2,2);
+    for (i,id) in [ITEM_BROWN_MUSHROOM,ITEM_RED_MUSHROOM,ITEM_BOWL].into_iter().enumerate(){app.craft_grid.cells[i]=Some(ItemStack::new(&app.items,id,1));}
+    let stone=ItemStack::new(&app.items,ITEM_STONE,64);app.survival.inventory.slots.fill(Some(stone));app.survival.inventory.selected=0;
+    let before=app.craft_grid.clone();assert!(app.craft_grid.quick_move_output(&mut app.survival.inventory,&app.recipes,&app.items).is_empty());assert_eq!(app.craft_grid,before);
+    app.survival.inventory.slots[0]=None;app.craft_grid.quick_move_output(&mut app.survival.inventory,&app.recipes,&app.items);
+    assert!(app.craft_grid.cells.iter().all(Option::is_none));assert_eq!(app.held_stack(),Some(ItemStack::new(&app.items,ITEM_MUSHROOM_STEW,1)));
+    assert_eq!(app.items.max_stack(ITEM_MUSHROOM_STEW),1);
+    app.survival.hunger=20.;app.mouse_right=true;app.use_right(true);assert!(!app.eating.is_active());
+    app.mouse_right=false;app.survival.hunger=8.;app.survival.saturation=0.;
+    let root=std::env::temp_dir().join(format!("tc-mushroom-stew-app-{}",std::process::id()));std::fs::create_dir(&root).unwrap();let path=root.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA ensopado cogumelos".into(),slug:"qa-ensopado-cogumelos".into(),dir:root.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());let version=save::load_game(&path).unwrap().versao;app.load_save_from(&path).unwrap();
+    assert_eq!(app.held_stack().unwrap().item,ITEM_MUSHROOM_STEW);
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;app.mouse_right=true;app.use_right(true);assert!(app.eating.is_active());
+    let inventory=app.survival.inventory.slots;
+    for _ in 1..EAT_TICKS{app.tick_eating(0.05);}
+    assert_eq!(app.survival.inventory.slots,inventory);assert_eq!(app.survival.hunger,8.);
+    app.tick_eating(0.05);app.mouse_right=false;
+    assert_eq!(app.held_stack(),Some(ItemStack::new(&app.items,ITEM_BOWL,1)));
+    assert_eq!(app.survival.hunger,14.);assert!((app.survival.saturation-7.2).abs()<1e-6);
+    assert_eq!(app.survival.inventory.slots[1..],inventory[1..]);assert!(app.drops.is_empty());
+    assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,version);app.load_save_from(&path).unwrap();
+    assert_eq!(app.held_stack().unwrap().item,ITEM_BOWL);assert_eq!(app.survival.inventory.count_item(ITEM_MUSHROOM_STEW),0);
+    assert_eq!(app.survival.inventory.count_item(ITEM_BOWL),1);assert_eq!(app.survival.inventory.slots[1..],inventory[1..]);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("MUSHROOM_STEW_APP_OK placements=24 same_mushroom_refused=2 full_craft_refused=1 full_hunger_refused=1 stack=1 hunger=6 saturation=7.2 bowl=1 full_inventory=1 reopens=2 same_version=1");
+}
