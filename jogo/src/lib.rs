@@ -60,6 +60,8 @@ pub mod digital;
 pub mod dimension;
 pub mod ecossistema;
 pub mod endgame;
+#[cfg(feature="qa-pearl-kinematics")]
+pub mod pearl_kinematics;
 mod projectile_archive;
 pub mod end_city;
 pub mod end_city_scene;
