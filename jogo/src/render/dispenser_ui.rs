@@ -1134,7 +1134,10 @@ mod flint_dispenser_tests{
         a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;a.survival.mode=GameMode::Survival;
         a.player=Player::new(Vec3::new(14.5,150.,14.5));
         let pc=IVec3::new(3,150,3);let camp=pc+IVec3::new(1,0,0);
-        let pp=IVec3::new(8,150,7);let ignition=pp+IVec3::new(0,0,1);let feeder=pp+IVec3::new(0,1,0);
+        let pp=IVec3::new(8,150,7);let ignition=pp+IVec3::new(0,0,1);
+        // Horizontal feed: a powered dispenser/dropper directly above would
+        // legitimately trigger the lower dispenser via quasi-connectivity.
+        let feeder=pp+IVec3::new(0,0,-1);
         let invalid=IVec3::new(12,150,3);let ground=invalid+IVec3::new(1,0,0);
         let tnt=IVec3::new(2,150,11);let charge=tnt+IVec3::new(1,0,0);
         let cc=pc+IVec3::new(0,0,-1);let cp=pp+IVec3::new(-1,0,0);let cf=feeder+IVec3::new(1,0,0);
@@ -1158,7 +1161,7 @@ mod flint_dispenser_tests{
         a.world.set_block_quiet(charge,TNT);
         for (p,kind,facing,lever,stack) in [
             (pc,Kind::Dispenser,2,cc,Some(tool)),(pp,Kind::Dispenser,1,cp,None),
-            (feeder,Kind::Dropper,5,cf,Some(portal_tool)),(invalid,Kind::Dispenser,2,ci,Some(untouched)),(tnt,Kind::Dispenser,2,ct,Some(untouched))
+            (feeder,Kind::Dropper,1,cf,Some(portal_tool)),(invalid,Kind::Dispenser,2,ci,Some(untouched)),(tnt,Kind::Dispenser,2,ct,Some(untouched))
         ]{
             a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind,facing,triggered:false}));
             a.world.set_block_quiet(lever,LEVER_OFF);a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=stack;
@@ -1166,7 +1169,10 @@ mod flint_dispenser_tests{
         let power=|a:&mut App,lever,on|{assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(on));a.tick_scoped_redstone(0.);};
         power(&mut a,cc,true);power(&mut a,cf,true);
         for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert!(!dispenser::state(a.world.get_block(pp)).unwrap().triggered);
+        assert!(!a.world.dispensers.records().any(|(p,_,_)|p==pp));
         power(&mut a,cp,true);
+        assert!(a.world.dispensers.records().any(|(p,left,_)|p==pp&&left==200000));
         assert_eq!(a.world.get_block(camp),CAMPFIRE_UNLIT);assert!(a.world.get_block(ignition).is_air());
         let dir=std::env::temp_dir().join(format!("tc-qa-flint-dispenser-{}",std::process::id()));
         struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
@@ -1174,6 +1180,8 @@ mod flint_dispenser_tests{
         let entry=WorldEntry{name:"QA".into(),slug:"qa-flint-dispenser".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
         a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
         a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        assert!(frame.is_valid(&a.world,false));assert_eq!(crate::dimension::find_frame(&a.world,ignition),Some(frame));
+        assert!(a.world.dispensers.records().any(|(p,left,_)|p==pp&&left==200000));
         a.tick_scoped_redstone(0.05);assert_eq!(a.world.get_block(camp),CAMPFIRE_UNLIT);
         assert!(a.world.dispensers.inventories[&pp].slots[0].is_none());
         a.tick_scoped_redstone(0.05);
@@ -1209,7 +1217,8 @@ mod flint_dispenser_tests{
     }
     #[test]
     fn machine_flint_unbreaking_uses_owned_ticket_and_persists_tool(){
-        let seed=74125;let mut a=App::build(AudioEngine::silent_for_test);a.base_seed=seed;a.world=World::new(seed);
+        // Both outcomes occur for this deterministic fixture before and after reopen.
+        let seed=74122;let mut a=App::build(AudioEngine::silent_for_test);a.base_seed=seed;a.world=World::new(seed);
         a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;a.survival.mode=GameMode::Creative;
         let p=IVec3::new(4,150,4);let c=p+IVec3::new(1,0,0);let lever=p+IVec3::new(0,0,-1);
         a.player=Player::new(Vec3::new(14.5,150.,14.5));
