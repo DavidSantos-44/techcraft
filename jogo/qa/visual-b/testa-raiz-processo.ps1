@@ -150,6 +150,8 @@ $manifest.sha256='0'*64
 $manifest|ConvertTo-Json|Set-Content -LiteralPath $manifestPath -Encoding utf8
 Refuse $roots.N 'Manifest'
 Set-Content -LiteralPath $manifestPath -Value $manifestOriginal -Encoding utf8 -NoNewline
+# Restore the in-memory fixture too: later legacy-capability check serializes it.
+$manifest.sha256=$exeSha
 Mode T;Set-GeralLaunchRoot $package $exe $roots.T 'T'
 $env:TECHCRAFT_QA_CAT_ROOT=$roots.N
 Refuse $roots.T 'Flags'
