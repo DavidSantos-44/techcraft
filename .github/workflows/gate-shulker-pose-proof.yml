@@ -1,0 +1,39 @@
+name: "QA diagnóstico shulker: geometria e tampa"
+on:
+  push:
+    branches: ['dot/qa-shulker-pose-proof']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Prova pura e colisões das formas de mundo
+        run: |
+          $out=@(cargo +stable test --locked --lib shulker_java -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @(
+            'SHULKER_POSE_GEOMETRY_OK directions=6 placements=12 full=6 protrusions=6 epsilon=1e-6 open_ticks=10 close_ticks=10 raw_push=6',
+            'SHULKER_POSE_SHAPES_OK actual_world=1 faces=6 allowed=8 blocked=16 legacy_body=1 entity_not_claimed=1',
+            'SHULKER_POSE_LID_OK keyframes=5 travel_pixels=8 travel_blocks=0.5 twist_degrees=270 directions=6 no_gpu_claim=1'
+          )){if($status -ne 0 -or -not ($out -cmatch [regex]::Escape($marker))){throw "Ausente $marker"}}

@@ -110,6 +110,8 @@ pub mod survival;
 pub mod slow_fall;
 pub mod shulker;
 pub mod shulker_box;
+#[cfg(test)]
+mod shulker_pose_probe;
 pub mod ship_treasure;
 pub mod shield;
 pub mod tech;
