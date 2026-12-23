@@ -1184,3 +1184,24 @@ fn barril_open_close_usam_eventos_locais_distintos_e_ausencia_silenciosa(){
     assert!(jogo_voxel::audio::synth(Sound::BarrelClose,RATE,1).is_empty());
     println!("BARREL_LOCAL_AUDIO_OK open=1 close=1 chest_unchanged=1 volume=2 direct_stem=1 missing_close=1 silence=2");
 }
+
+#[test]
+fn note_block_local_event_fixed_pitch_no_jitter_and_no_synthetic_fallback(){
+    use jogo_voxel::note_block::Instrument as I;
+    let dir=TempDir::new("note-local");
+    dir.write("pack/assets/minecraft/sounds/custom/note.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds.json",br#"{ "block.note_block.harp":{"sounds":[{"name":"custom/note","volume":0.75}]}, "block.note_block.imitate.ender_dragon":{"sounds":["custom/note"]} }"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    let (low,g0)=p.samples_for(Sound::NoteBlock(I::Harp,0),0).unwrap();
+    let (mid,g1)=p.samples_for(Sound::NoteBlock(I::Harp,12),7).unwrap();
+    let (high,g2)=p.samples_for(Sound::NoteBlock(I::Harp,24),19).unwrap();
+    assert_eq!([g0,g1,g2],[0.75;3]);
+    assert!((low.len()as isize-2*mid.len()as isize).abs()<=2);
+    assert!((mid.len()as isize-2*high.len()as isize).abs()<=2);
+    assert_eq!(p.samples_for(Sound::NoteBlock(I::Harp,0),44),Some((low,0.75)));
+    assert_eq!(p.samples_for(Sound::NoteBlock(I::Dragon,0),1),p.samples_for(Sound::NoteBlock(I::Dragon,24),2));
+    assert!(p.samples_for(Sound::NoteBlock(I::Bass,12),0).is_none());
+    assert!(p.samples_for(Sound::NoteBlock(I::Harp,25),0).is_none());
+    assert!(jogo_voxel::audio::synth(Sound::NoteBlock(I::Harp,12),RATE,0).is_empty());
+    println!("NOTE_LOCAL_AUDIO_OK semitone=25 octaves=2 no_jitter=1 head_unpitched=1 missing=1 invalid=1 fixture_only=1");
+}

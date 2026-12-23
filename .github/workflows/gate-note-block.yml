@@ -1,0 +1,44 @@
+name: "TechCraft QA: bloco musical, estado nativo e áudio local"
+on:
+  push:
+    branches: ['dot/qa-note-block']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  note:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Estado, redstone, interação real, áudio local, modelos e 32 rodapés
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio'
+          $out=@(cargo +stable test --locked --features $features --no-fail-fast --lib --test livro_receitas --test audio --test sons_externos --test pacote_texturas --test modelos_bloco --test survival --test final -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw 'Regressões'}
+          foreach($marker in @('NOTE_POWER_OK','NOTE_APP_OK','NOTE_LOCAL_AUDIO_OK','NOTE_LOCAL_TEXTURE_OK','NOTE_LOCAL_MODEL_OK','GENERAL_NOTE_32_FOOTERS_OK','GENERAL_BARREL_31_FOOTERS_OK')){
+            if(-not ($out|Where-Object{$_.Contains($marker)})){throw "Faltou $marker"}
+          }
+      - name: Compilar todos os alvos sem e com jukebox
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-jukebox-audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'alvos pacote'}
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets
+          if($LASTEXITCODE -ne 0){throw 'alvos sem jukebox'}

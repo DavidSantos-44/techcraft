@@ -160,6 +160,7 @@ impl ModelBake {
 
     /// Quads bakeados do bloco, se ele converteu.
     pub fn quads(&self, id: BlockId) -> Option<&[BakedQuad]> {
+        let id=if crate::note_block::is_note(id){crate::block::NOTE_BLOCK}else{id};
         self.by_block
             .get(id.0 as usize)
             .and_then(|entry| entry.as_deref())
@@ -233,6 +234,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     for n in 0..=8u8{let pot=crate::flower_pot::Pot(n);push(pot.id(),pot.model(),vec![]);}
     push(crate::block::CLAY,"clay",vec![]);
     for i in 0..6 {let f=crate::barrel::Facing(i);push(f.id(),"barrel",vec![("facing",f.name()),("open","false")]);}
+    push(crate::block::NOTE_BLOCK,"note_block",vec![]);
     push(crate::block::DANDELION,"dandelion",vec![]);
     for face in 0..6 {
         let name=match face{4=>"up",5=>"down",_=>facing_name(face)};

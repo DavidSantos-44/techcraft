@@ -307,6 +307,7 @@ pub fn discover_and_load(sample_rate: u32) -> Option<SoundPack> {
 /// arquivo é `mob/pig/say`, `mob/zombie/say`, `damage/hit`.
 pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
     match sound {
+        Sound::NoteBlock(..)=>&[],
         Sound::WaterSplash => &["liquid/splash"],
         Sound::SwimStroke => &["liquid/swim"],
         Sound::UnderwaterEnter => &["ambient/underwater/enter"],
@@ -434,6 +435,7 @@ fn step_stems(material: Material) -> &'static [&'static str] {
 /// fixos acima — por isso eles precisam estar certos.
 fn vanilla_events(sound: Sound) -> &'static [&'static str] {
     match sound {
+        Sound::NoteBlock(i,_)=>i.event(),
         Sound::WaterSplash => &["entity.player.splash"],
         Sound::SwimStroke => &["entity.player.swim"],
         Sound::UnderwaterEnter => &["ambient.underwater.enter"],
@@ -559,6 +561,7 @@ pub fn sound_label(sound: Sound) -> String {
         }
     }
     match sound {
+        Sound::NoteBlock(i,_)=>format!("bloco musical {:?}",i),
         Sound::WaterSplash => "entrada do corpo na agua".into(),
         Sound::SwimStroke => "bracada".into(),
         Sound::UnderwaterEnter => "submergir".into(),
@@ -655,6 +658,7 @@ fn mappable_sounds() -> Vec<Sound> {
         Sound::ShieldBreak,
         Sound::Boss,
     ]);
+    sounds.extend(crate::note_block::Instrument::ALL.into_iter().map(|i|Sound::NoteBlock(i,12)));
     sounds.extend(MobVoice::ALL.into_iter().map(Sound::MobAmbient));
     sounds
 }
@@ -1069,6 +1073,8 @@ pub struct SoundPack {
     /// Cache de decodificação: `None` = arquivo quebrado (fallback
     /// procedural sem tentar de novo nem repetir o aviso).
     cache: HashMap<String, Option<Arc<Vec<f32>>>>,
+    note_cache:HashMap<(String,u32),Vec<f32>>,
+    note_cache_frames:usize,
     warnings: Vec<String>,
     /// Linhas de diagnóstico da carga (avaliação de cada índice
     /// da instalação/zip, mescla, sounds.json escolhido): vão
@@ -1113,7 +1119,7 @@ impl SoundPack {
                 continue;
             }
             let label = sound_label(sound);
-            if matches!(sound,Sound::BarrelOpen|Sound::BarrelClose){silencio_sem_recurso.push(label);continue;}
+            if matches!(sound,Sound::BarrelOpen|Sound::BarrelClose|Sound::NoteBlock(..)){silencio_sem_recurso.push(label);continue;}
             if self.sounds_json.is_empty() {
                 sem_arquivo.push(label);
             } else if vanilla_events(sound)
@@ -1873,6 +1879,7 @@ pub fn load_from_path(path: &Path, sample_rate: u32) -> Result<SoundPack, String
         zip,
         sounds_json,
         cache: HashMap::new(),
+        note_cache:HashMap::new(),note_cache_frames:0,
         warnings,
         diagnostics,
         decode_failures: Vec::new(),
@@ -2227,6 +2234,18 @@ impl SoundPack {
             let Some(base) = self.decoded(&pick.logical, &label) else {
                 continue;
             };
+            if let Sound::NoteBlock(i,n)=sound {
+                if n>=crate::note_block::NOTES{return None;}
+                let pitch=pick.pitch*if i.tunable(){crate::note_block::pitch(n)}else{1.};
+                let gain=pick.volume*event_gain(sound);
+                let key=(pick.logical.clone(),pitch.to_bits());
+                if let Some(wave)=self.note_cache.get(&key){return Some((wave.clone(),gain));}
+                let wave=pitched(&base,pitch);
+                if self.note_cache.len()<256&&self.note_cache_frames+wave.len()<=8*1024*1024 {
+                    self.note_cache_frames+=wave.len();self.note_cache.insert(key,wave.clone());
+                }
+                return Some((wave,gain));
+            }
             // Variação determinística a partir do seed (bits altos,
             // para não correlacionar com a escolha da variante).
             let mut rng = crate::audio::AudioRng::new(seed ^ 0x50_4e_44_50_41_43_4b_21);

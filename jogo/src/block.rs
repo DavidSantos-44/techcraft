@@ -507,6 +507,7 @@ pub fn chain_from_normal(normal:crate::math::IVec3)->Option<BlockId>{
 pub const FLOWER_POT:BlockId=BlockId(crate::flower_pot::FIRST);
 pub const CLAY:BlockId=BlockId(796);
 pub const BARREL:BlockId=BlockId(crate::barrel::FIRST);
+pub const NOTE_BLOCK:BlockId=BlockId(crate::note_block::FIRST);
 pub fn beehive_front_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
     let h=crate::bee::HivePose::from_id(id)?;
     let (x,z)=facing_offset(h.facing);
@@ -3125,6 +3126,14 @@ impl BlockRegistry {
         for _ in 797..=802 {r.defs.push(convert(Def{tiles:[tex::TILE_BARREL_TOP,tex::TILE_BARREL_SIDE,tex::TILE_BARREL_BOTTOM],
             ..base("barril",[0.64,0.49,0.27],tex::TILE_BARREL_SIDE)}.hardness(2.5).tool(ToolKind::Axe,0).drop(it::ITEM_BARREL,1,1)));}
         debug_assert_eq!(r.defs.len(),crate::barrel::LAST as usize+1);
+        for _ in r.defs.len()..crate::note_block::FIRST as usize {
+            r.defs.push(convert(custom("reserva isolada",[0.,0.,0.],tex::TILE_STONE,false)));
+        }
+        for _ in crate::note_block::FIRST..=crate::note_block::LAST {
+            r.defs.push(convert(base("bloco musical",[0.63,0.47,0.31],tex::TILE_NOTE_BLOCK)
+                .hardness(0.8).tool(ToolKind::Axe,0).drop(it::ITEM_NOTE_BLOCK,1,1)));
+        }
+        debug_assert_eq!(r.defs.len(),crate::note_block::LAST as usize+1);
         r
     }
 

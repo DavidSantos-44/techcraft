@@ -2321,6 +2321,7 @@ struct App {
     farm_timer: f32,
     attack_cooldown: f32,
     frame_attack_locked: bool,
+    note_attack_target:Option<IVec3>,
     painting_nonce:u64,
     armor_stand_attack_locked:bool,
     frame_support_timer: f32,
@@ -2642,7 +2643,7 @@ impl App {
             farm_rng: FarmRng::new(SEED),
             farm_timer: 0.0,
             attack_cooldown: 0.0,
-            frame_attack_locked:false,
+            frame_attack_locked:false,note_attack_target:None,
             painting_nonce:0,
             armor_stand_attack_locked:false,
             frame_support_timer:0.0,
@@ -4317,7 +4318,7 @@ impl App {
         self.attack_cooldown = (self.attack_cooldown - dt).max(0.0);
         if !self.mouse_left || !self.grabbed || self.ui_open {
             self.egg_attack_locked = false;
-            self.frame_attack_locked=false;self.armor_stand_attack_locked=false;
+            self.frame_attack_locked=false;self.armor_stand_attack_locked=false;self.note_attack_target=None;
             self.breaking.reset();
             return;
         }
@@ -4364,9 +4365,15 @@ impl App {
         }
         let Some(hit) = raycast_selection(&self.world, self.player.eye(), self.player.look_dir(), 6.0)
         else {
-            self.breaking.reset();
+            self.breaking.reset();self.note_attack_target=None;
             return;
         };
+        if crate::note_block::is_note(hit.id) {
+            if self.note_attack_target!=Some(hit.block){
+                self.note_attack_target=Some(hit.block);
+                if let Some(event)=crate::note_block::event(&self.world,hit.block){self.play_at_block(Sound::NoteBlock(event.instrument,event.note),event.at);}
+            }
+        }else{self.note_attack_target=None;}
         if hit.id == crate::block::DRAGON_EGG && self.survival.mode == GameMode::Survival {
             self.breaking.reset();
             if !self.egg_attack_locked {
@@ -5673,6 +5680,12 @@ impl App {
             // ela é usada pela rotina de colocação logo abaixo.
             let use_block = !sneaking || (self.survival.mode != GameMode::Creative
                 && self.held_stack().is_none() && self.survival.offhand().is_none());
+            if use_block&&crate::note_block::is_note(hit.id)
+                && !(hit.normal==IVec3::new(0,1,0)&&self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_DRAGON_HEAD))
+            {
+                if initial_click{if let Some(event)=crate::note_block::tune(&mut self.world,hit.block){self.play_at_block(Sound::NoteBlock(event.instrument,event.note),event.at);}}
+                return;
+            }
             if initial_click && use_block {
                 if hit.id == CRAFTING_TABLE {
                     self.open_ui(3, 3);
@@ -6149,6 +6162,9 @@ impl App {
                     } else if placed == crate::block::ENDER_CHEST {
                         placed = crate::storage::ender_chest_block(ChestFacing::from_look(dir));
                         self.world.set_block(pos, placed);
+                    } else if crate::note_block::is_note(placed){
+                        if !crate::note_block::qa_scope(&self.world)||crate::block::is_fluid(self.world.get_block(pos)){return;}
+                        placed=crate::block::NOTE_BLOCK;self.world.set_block(pos,placed);
                     } else if crate::barrel::is_barrel(placed){
                         if !crate::barrel::qa_scope(&self.world)||crate::block::is_fluid(self.world.get_block(pos)){return;}
                         let Some(facing)=crate::barrel::Facing::from_look_qa(dir)else{return;};
@@ -9641,7 +9657,7 @@ impl App {
                 self.refresh_piston_edits();
                 self.breaking.reset();
                 self.attack_cooldown = 0.0;
-                self.frame_attack_locked=false;self.armor_stand_attack_locked=false;
+                self.frame_attack_locked=false;self.armor_stand_attack_locked=false;self.note_attack_target=None;
                 self.frame_support_timer=0.;
                 self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
                 self.recipe_notice=None;
@@ -13765,7 +13781,7 @@ impl ApplicationHandler for App {
                     } else {
                         match button {
                             MouseButton::Left => {
-                                if !self.mouse_left { self.egg_attack_locked = false; }
+                                if !self.mouse_left { self.egg_attack_locked = false; self.note_attack_target=None; }
                                 self.mouse_left = true;
                             }
                             MouseButton::Middle => { self.pick_look_block(); }
@@ -22645,4 +22661,44 @@ fn barrel_open_visual_qa_remesh_only_on_viewer_transitions(){
     app.close_ui();app.open_chest(at);assert!(app.world.open_barrel_cell(cp).is_some());
     let chunk=app.world.remove_chunk(cp).unwrap();assert_eq!(app.world.open_barrel_cell(cp),None);drop(chunk);
     println!("BARREL_OPEN_TRANSITIONS_OK requests=4 idle=0 duplicate=0 switched=2 same_bytes=1 reopened_closed=1 replaced=1 unload=1");
+}
+
+#[cfg(test)]
+#[test]
+fn note_block_qa_app_click_hold_save_power_drop(){
+    use crate::{note_block::{self as note,QA_SEED,Instrument,State},block::AIR,item::{ITEM_NOTE_BLOCK,ITEM_IRON_AXE}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);app.base_seed=QA_SEED;note::mark_arena(&mut app.world);
+    app.survival.mode=GameMode::Survival;app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    let support=IVec3::new(8,150,7);let at=support+IVec3::new(0,0,1);
+    for x in 6..=10{for z in 6..=13{for y in 149..=155{app.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{AIR});}}}
+    app.world.set_block_quiet(support,STONE);app.world.set_block_quiet(at+IVec3::new(0,-1,0),crate::block::GOLD_BLOCK);
+    app.player=Player::new(Vec3::new(8.5,150.,11.5));
+    let aim=|app:&mut App,p:Vec3|{let d=p-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+    let musical=|app:&mut App|app.audio.drain_test_events().into_iter().filter(|s|matches!(s,Sound::NoteBlock(..))).collect::<Vec<_>>();
+    aim(&mut app,Vec3::new(8.5,150.5,8.0));app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_NOTE_BLOCK,1));app.survival.inventory.selected=0;
+    app.use_right(true);assert_eq!(note::state(app.world.get_block(at)),Some(State{note:0,powered:false}));assert!(app.survival.inventory.held().is_none());
+    aim(&mut app,Vec3::new(8.5,150.5,9.0));app.use_right(true);
+    for _ in 0..12{app.use_right(false);}
+    assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::Bell,1)]);
+    assert_eq!(note::state(app.world.get_block(at)),Some(State{note:1,powered:false}));
+    app.mouse_left=true;for _ in 0..3{app.break_tick(0.001);}
+    assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::Bell,1)]);
+    app.mouse_left=false;app.break_tick(0.);assert_eq!(note::state(app.world.get_block(at)).unwrap().note,1);
+    let lever=at+IVec3::new(1,0,0);app.world.set_block_quiet(lever,crate::block::LEVER_OFF);
+    assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(true));app.tick_scoped_redstone(0.05);
+    assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::Bell,1)]);
+    let dir=std::env::temp_dir().join(format!("tc-note-app-{}",std::process::id()));std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA Musical".into(),slug:"qa-musical".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,93);
+    app.load_save_from(&path).unwrap();app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;
+    assert_eq!(note::state(app.world.get_block(at)),Some(State{note:1,powered:true}));
+    for _ in 0..5{app.tick_scoped_redstone(0.05);}assert!(musical(&mut app).is_empty());
+    assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(false));app.tick_scoped_redstone(0.05);assert!(musical(&mut app).is_empty());
+    assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(true));app.tick_scoped_redstone(0.05);assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::Bell,1)]);
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_AXE,1));aim(&mut app,Vec3::new(8.5,150.5,9.0));app.mouse_left=true;
+    for _ in 0..120{if app.world.get_block(at).is_air(){break;}app.break_tick(0.05);}
+    assert_eq!(app.world.get_block(at),AIR);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_NOTE_BLOCK).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("NOTE_APP_OK place=1 right=1 hold=12 left=1 power=2 falling=0 reopen=1 drop=1");
 }

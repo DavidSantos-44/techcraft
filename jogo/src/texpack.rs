@@ -1729,6 +1729,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_BARREL_SIDE,"block/barrel_side"),
     (tex::TILE_BARREL_BOTTOM,"block/barrel_bottom"),
     (tex::TILE_BARREL_OPEN,"block/barrel_top_open"),
+    (tex::TILE_NOTE_BLOCK,"block/note_block"),
     (tex::TILE_BEE_NEST_TOP,"block/bee_nest_top"),
     (tex::TILE_BEE_NEST_SIDE,"block/bee_nest_side"),
     (tex::TILE_BEE_NEST_BOTTOM,"block/bee_nest_bottom"),
@@ -3609,6 +3610,10 @@ pub fn apply_pack_for_terrain_ab(pack: &TexturePack, atlas: &mut [u8], procedura
         }
         applied += 1;
     }
+    if !pack.tiles.contains_key(&tex::TILE_NOTE_BLOCK) {
+        let from=tex::TILE_PLANKS as usize*tile_bytes;let to=tex::TILE_NOTE_BLOCK as usize*tile_bytes;
+        if from+tile_bytes<=atlas.len()&&to+tile_bytes<=atlas.len(){atlas.copy_within(from..from+tile_bytes,to);}
+    }
     if !pack.tiles.contains_key(&tex::TILE_BARREL_OPEN) {
         let from=tex::TILE_BARREL_TOP as usize*tile_bytes;let to=tex::TILE_BARREL_OPEN as usize*tile_bytes;
         if from+tile_bytes<=atlas.len()&&to+tile_bytes<=atlas.len(){atlas.copy_within(from..from+tile_bytes,to);}
@@ -3754,4 +3759,22 @@ fn barrel_open_local_texture_and_missing_asset_falls_back_closed(){
     assert_eq!(&atlas2[b..b+bytes],image.rgba.as_slice());assert_eq!(atlas[..b],atlas2[..b]);
     std::fs::remove_dir_all(root).unwrap();
     println!("BARREL_OPEN_TEXTURE_OK local=1 missing_closed_copy=1 prior_layers_exact=1");
+}
+
+#[cfg(test)]
+#[test]
+fn note_block_local_texture_and_prior_atlas_exact(){
+    let root=std::env::temp_dir().join(format!("note-local-{}",std::process::id()));
+    let local=root.join(texture_rel("block/note_block"));let plank=root.join(texture_rel("block/oak_planks"));
+    std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,16,141,40,253,15,0,3,74,1,226,84,156,61,133,0,0,0,0,73,69,78,68,174,66,96,130];
+    std::fs::write(&plank,png).unwrap();
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let a=tex::TILE_PLANKS as usize*bytes;let b=tex::TILE_NOTE_BLOCK as usize*bytes;
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&load_from_path(&root).unwrap(),&mut atlas);
+    assert_eq!(atlas[a..a+bytes],atlas[b..b+bytes]);
+    std::fs::write(&local,png).unwrap();
+    let pack=load_from_path(&root).unwrap();let mut atlas2=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas2);
+    assert_eq!(&atlas2[b..b+bytes],pack.tile(tex::TILE_NOTE_BLOCK).unwrap().rgba.as_slice());assert_eq!(atlas[..b],atlas2[..b]);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("NOTE_LOCAL_TEXTURE_OK local=1 missing_planks=1 prior_layers_exact=1");
 }

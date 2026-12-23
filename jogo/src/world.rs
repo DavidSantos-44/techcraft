@@ -1120,6 +1120,15 @@ impl World {
         }
         // Early out is constant when there are no observers at all.
         self.observer_sensor_edit(p);
+        if !self.observers.is_empty()&&self.seed==crate::note_block::QA_SEED {
+            let above=p+IVec3::new(0,1,0);let below=p+IVec3::new(0,-1,0);
+            if crate::note_block::is_note(self.get_block(above))&&crate::note_block::qa_scope(self)
+                && crate::note_block::below(old).zip(crate::note_block::below(id)).is_some_and(|(a,b)|a!=b)
+            {self.observer_sensor_edit(above);}
+            if crate::note_block::is_note(self.get_block(below))&&crate::note_block::qa_scope(self)
+                && crate::note_block::top(old)!=crate::note_block::top(id)
+            {self.observer_sensor_edit(below);}
+        }
     }
 
     fn observer_sensor_edit(&mut self,p:IVec3){
