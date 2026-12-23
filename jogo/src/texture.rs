@@ -575,7 +575,10 @@ pub const TILE_STRAY_BODY:u16=TILE_TIPPED_ARROW_FIRST+12;
 pub const TILE_STRAY_CLOTHING:u16=TILE_STRAY_BODY+1;
 pub const TILE_LINGERING_FIRST:u16=TILE_STRAY_CLOTHING+1;
 pub const TILE_LINGERING_PARTICLE_FIRST:u16=TILE_LINGERING_FIRST+12;
-pub const ATLAS_LAYERS:u32=TILE_LINGERING_PARTICLE_FIRST as u32+8;
+pub const ATLAS_LEGACY_LAYERS:u32=TILE_LINGERING_PARTICLE_FIRST as u32+8;
+#[cfg(all(feature="experimental-suspicious-stew-stack",not(feature="render")))]
+pub const TILE_SUSPICIOUS_STEW_QA:u16=ATLAS_LEGACY_LAYERS as u16;
+pub const ATLAS_LAYERS:u32=ATLAS_LEGACY_LAYERS+cfg!(all(feature="experimental-suspicious-stew-stack",not(feature="render"))) as u32;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4880,6 +4883,8 @@ pub fn generate_atlas() -> Vec<u8> {
     out.resize(out.len()+2*tile_bytes,0);
     out.resize(out.len()+12*tile_bytes,0);
     out.resize(out.len()+8*tile_bytes,0);
+    #[cfg(all(feature="experimental-suspicious-stew-stack",not(feature="render")))]
+    out.resize(out.len()+tile_bytes,0); // local art only, no substitute
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

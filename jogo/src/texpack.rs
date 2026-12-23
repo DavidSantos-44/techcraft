@@ -1682,6 +1682,8 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_RED_MUSHROOM, "block/red_mushroom"),
     (tex::TILE_BOWL, "item/bowl"),
     (tex::TILE_MUSHROOM_STEW, "item/mushroom_stew"),
+    #[cfg(all(feature="experimental-suspicious-stew-stack",not(feature="render")))]
+    (tex::TILE_SUSPICIOUS_STEW_QA,"item/suspicious_stew"),
     (tex::TILE_RABBIT_STEW,"item/rabbit_stew"),
     (tex::TILE_PUMPKIN_PIE,"item/pumpkin_pie"),
     (tex::TILE_POISONOUS_POTATO,"item/poisonous_potato"),
@@ -2064,6 +2066,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("cogumelo vermelho", "block/red_mushroom"),
     i!("tigela", "item/bowl"),
     i!("ensopado de cogumelos", "item/mushroom_stew"),
+    #[cfg(all(feature="experimental-suspicious-stew-stack",not(feature="render")))]
+    i!("ensopado suspeito","item/suspicious_stew"),
     i!("beterraba","item/beetroot"),
     i!("sopa de beterraba","item/beetroot_soup"),
     i!("sementes de beterraba","item/beetroot_seeds"),
@@ -2322,6 +2326,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
 // These sprites patch the two inventory menus only. The atlas and
 // item_icons used by the approved hotbar and held items stay unchanged.
 const MENU_FLAT_ICONS: &[(&str, &str)] = &[
+    #[cfg(all(feature="experimental-suspicious-stew-stack",not(feature="render")))]
+    ("ensopado suspeito","item/suspicious_stew"),
     ("escama de tatu","item/armadillo_scute"),("pincel","item/brush"),("armadura de lobo","item/wolf_armor"),
     ("barco de carvalho", "item/oak_boat"),
     ("carrinho de mina", "item/minecart"),
@@ -2362,6 +2368,8 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
         (ITEM_LANTERN, "item/lantern"),
         (ITEM_SHULKER_BOX, "entity/shulker/shulker"),
         (ITEM_MUSHROOM_STEW,"item/mushroom_stew"),(ITEM_BOWL,"item/bowl"),
+        #[cfg(all(feature="experimental-suspicious-stew-stack",not(feature="render")))]
+        (crate::suspicious_stew_stack::ITEM_SUSPICIOUS_STEW,"item/suspicious_stew"),
     ]
 };
 
@@ -4523,4 +4531,28 @@ fn lingering_local_bottle_particle_frames_and_atlas(){
     let hand=crate::viewmodel::SpriteAtlas::com_pacote(&after,Some(&pack));
     for id in crate::lingering::ids(){assert!(!hand.itens[&id].malha.is_empty());}
     println!("LINGERING_ART_OK bottle=1 effect_frames=8 missing_fail_closed=1 prefix_exact=1");
+}
+
+#[cfg(all(test,feature="experimental-suspicious-stew-stack",not(feature="render")))]
+#[test]
+fn suspicious_stew_stack_local_art_paths(){
+    let root=std::env::temp_dir().join(format!("tc-suspicious-stew-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let path=root.join(texture_rel("item/suspicious_stew"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(&path,png).unwrap();
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let i=tex::TILE_SUSPICIOUS_STEW_QA as usize*n;
+    assert_eq!(i,tex::ATLAS_LEGACY_LAYERS as usize*n);assert_eq!(&atlas[i..i+n],vec![0;n].as_slice());
+    let prefix=atlas[..i].to_vec();
+    apply_pack_to_atlas(&pack,&mut atlas);
+    assert_eq!(&atlas[..i],prefix.as_slice());assert_eq!(&atlas[i..i+4],&rgba);
+    assert_eq!(pack.item_icon("ensopado suspeito").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("ensopado suspeito").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("ensopado suspeito").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::suspicious_stew_stack::ITEM_SUSPICIOUS_STEW).unwrap().1.pixel(0,0),rgba);
+    std::fs::remove_file(&path).unwrap();
+    // No fallback from mushroom stew or any procedural replacement.
+    let pack=load_from_path(&root).unwrap();
+    assert!(pack.item_icon("ensopado suspeito").is_none());assert!(pack.tile(tex::TILE_SUSPICIOUS_STEW_QA).is_none());
+    std::fs::remove_dir_all(root).unwrap();
+    println!("STEW_STACK_ART_OK paths=5 prefix_unchanged=1 missing_refused=1 synthetic=1");
 }

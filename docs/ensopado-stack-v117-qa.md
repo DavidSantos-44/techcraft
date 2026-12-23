@@ -1,0 +1,17 @@
+# Ensopado suspeito: stack com componente, consumo e transporte V117 (QA)
+
+Prova factual do cliente oficial Java 1.21.1 SHA-1 30c73b1c5da787909b2f73340419fdf13b9def88 concluída em memória, sem retenção de código/assets: ensopado usa nutrição 6, modificador de saturação 0,6 (fome ganha 7,2 de saturação pela fórmula), tigela como resto da comida; duração padrão 1,6 s, 32 ticks, pilha máxima 1. As 14 flores/9 componentes de efeito de receita estão no núcleo anterior, e saturação/cegueira nos testes correspondentes. Não há conversão de código Java no repositório.
+
+A feature `experimental-suspicious-stew-stack` só compila no headless. A fábrica explícita de registro QA contém o item 795, mas `ItemRegistry::new` continua sem ele, inclusive com a feature. A comida não é cadastrada na rota normal: apenas o carrier validado pode consumi-la. Cada unidade guarda um ItemStack canônico + componente único da receita, incluindo nome permitido pelo sistema existente. Flores diferentes com mesmo efeito/duração são equivalentes; efeitos diferentes ou nome diferente não são. Não funde, máximo 1. Grade real debita quatro células apenas depois de validar o destino reservado.
+
+A bancada reserva slots do inventário do jogador somente quando o slot real está vazio; a unidade e seu componente se movem juntas, não passam pelo inventário comum. Consumo Survival exige fome abaixo de 20, slot da hotbar e identidade exata; seleção, nome/componente, morte, soltura ou conflito cancelam. No 32º tick debita uma unidade, devolve uma tigela ao mesmo slot, nutrição/efeito. Saturação e cegueira permanecem no estado QA; demais efeitos usam o caminho anterior de efeito jogador nível I. Sem implementação Creative, mão secundária, loot, vários componentes, cursor/baú/drop/máquina ou App.
+
+## V117 seletivo — perímetro estreito
+
+O envelope DVXL V117 é chamado apenas por funções QA explícitas, jamais integrado ao despachante do jogo. Contém bytes DVXL canônicos da bancada, claims ordenados dos slots vazios (efeito/duração/nome), relógio do efeito QA. Com nenhum claim/efeito, bytes legados idênticos e nenhuma reivindicação é interpretada. Com claims ativos, leitor normal/antigo recusa a versão. O perímetro aceita apenas mundo descartável vazio sem chunks/molduras em todas dimensões e projeção que recomponha bytes idênticos com escritor simples; extras não representados, slots ocupados ou raw item 795 em inventário/equipamento são rejeitados. Não abre saves pessoais para inserir claims. Dois reopens preservam componente, nome, item anterior, fase do pulso; teste de saída sem claims retorna DVXL normal. EffectKind 19/20 reservados, mas nenhum valor novo foi registrado nem interpretado nos saves legados.
+
+## Arte
+
+Mapeamento local de `assets/minecraft/textures/item/suspicious_stew.png` em cinco saídas da bancada: atlas anexado, hotbar, inventário, criativo e drop sprite. Uma camada QA transparente quando fonte ausente, sem ícone substituto, sem redistribuição. Prefixo anterior byte-idêntico. O teste usa PNG sintético do projeto, não prova de tela.
+
+Gate: nove identidades/mesmo e diferente componente/nome, dois crafts e duas recusas, 31+1 ticks e três cancelamentos, dois reopens, duas tigelas, sete pulsos incluindo fase fracionária, oito corrupções e três conflitos de perímetro; ID legado desconhecido não reivindicado, cinco caminhos de arte local, registry padrão desligado e regressões. Não promover App ou release sem autorização de perímetro e prova de todos os portadores.

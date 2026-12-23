@@ -1,0 +1,66 @@
+name: "TechCraft QA: ensopado suspeito stack e V117"
+on:
+  push:
+    branches: ['dot/qa-ensopado-stack-v117']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Stack QA, receita real, débito, consumo
+        run: |
+          $out=@(cargo test --locked --no-default-features --features experimental-suspicious-stew-stack --test dot_suspicious_stew_stack --test dot_suspicious_stew_core --test dot_suspicious_stew_effects -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($m in @(
+            'STEW_STACK_REGISTRY_DEFAULT_OFF_OK id795=0',
+            'STEW_STACK_IDENTITY_OK effects=9 same_component=1 different=1 name=1 stack1=1 crafts=2 refusals=2',
+            'STEW_STACK_CONSUME_OK ticks=32 bowl=1 nutrition=6 saturation=7.2 cancel=3 duplicate=0',
+            'SUSPICIOUS_STEW_FLOWERS_OK flowers=14 effects=9 permutations=336',
+            'STEW_SATURATION_OK ticks=7 exact_last=1 cap=1 refresh=1 creative=1',
+            'STEW_BLINDNESS_OK ticks=160 stable=140 transition=20 sprint_gate=1 crit_gate=1'
+          )){
+            if(-not ($out -cmatch [regex]::Escape($m))){throw "Missing $m"}
+          }
+          if($status -ne 0){throw 'Stack'}
+      - name: V117 e arte local
+        run: |
+          $out=@(cargo test --locked --no-default-features --features experimental-suspicious-stew-stack --lib suspicious_stew_stack -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($m in @(
+            'STEW_STACK_V117_OK claims=2 reopens=2 bowls=2 pulse7=1 phase=1 legacy_exact=1 old_refused=1',
+            'STEW_STACK_V117_REFUSALS_OK corrupt=8 scope=3 legacy_unknown_unclaimed=1',
+            'STEW_STACK_ART_OK paths=5 prefix_unchanged=1 missing_refused=1 synthetic=1'
+          )){
+            if(-not ($out -cmatch [regex]::Escape($m))){throw "Missing $m"}
+          }
+          if($status -ne 0){throw 'V117'}
+      - name: Registro e comida padrão
+        run: |
+          $out=@(cargo test --locked --no-default-features --test dot_suspicious_stew_stack --test dot_suspicious_stew_core --test dot_comer -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if(-not ($out -cmatch [regex]::Escape('STEW_STACK_REGISTRY_DEFAULT_OFF_OK id795=0'))){throw 'Registro'}
+          if($status -ne 0){throw 'Default'}

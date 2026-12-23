@@ -1489,6 +1489,19 @@ impl ItemRegistry {
         Self { defs }
     }
 
+    #[cfg(all(feature="experimental-suspicious-stew-stack",not(feature="render")))]
+    pub fn suspicious_stew_qa_registry()->Self{
+        let mut registry=Self::new();
+        let id=crate::suspicious_stew_stack::ITEM_SUSPICIOUS_STEW;
+        assert!(registry.get(id).is_none());
+        // Food remains deliberately unregistered in the ordinary consumption
+        // route: only the validated QA carrier has its required component.
+        registry.defs.push(ItemDef{id,name:"ensopado suspeito",max_stack:1,
+            places:None,tool:None,armor:None,food:None,color:[0.69,0.42,0.24],
+            tile:crate::texture::TILE_SUSPICIOUS_STEW_QA});
+        registry
+    }
+
     pub fn get(&self, id: ItemId) -> Option<&ItemDef> {
         self.defs.iter().find(|d| d.id == id)
     }

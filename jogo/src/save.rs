@@ -145,6 +145,8 @@ mod arrow_pickup_profile;
 pub mod slow_fall_profile;
 #[cfg(all(feature="experimental-suspicious-stew-core",not(feature="render")))]
 pub mod suspicious_stew_effect_profile;
+#[cfg(all(feature="experimental-suspicious-stew-stack",not(feature="render")))]
+pub mod suspicious_stew_stack_profile;
 
 use std::fmt;
 use std::path::Path;
