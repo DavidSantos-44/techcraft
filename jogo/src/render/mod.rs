@@ -9870,7 +9870,7 @@ impl App {
                         ArrowEvent::HitBlock { recoverable } => {
                             if recoverable {
                                 self.drops.push(DroppedItem::new(
-                                    ItemStack::new(&self.items, crate::item::ITEM_ARROW, 1),
+                                    projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items, crate::item::ITEM_ARROW, 1)),
                                     projectile.pos, Vec3::ZERO,
                                 ));
                             }
@@ -9890,7 +9890,7 @@ impl App {
                                 self.pop_unsupported(pos);
                             }
                             if recoverable {
-                                let arrow=ItemStack::new(&self.items,crate::item::ITEM_ARROW,1);
+                                let arrow=projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items,crate::item::ITEM_ARROW,1));
                                 self.drops.push(DroppedItem::new(arrow,projectile.pos,Vec3::ZERO));
                             }
                         }

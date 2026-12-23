@@ -219,6 +219,16 @@ mod registry_tests{
     }
 }
 
+/// Java 1.21.1 ArrowItem.asProjectile supplies a copyWithCount(1)
+/// to the arrow constructor. Only non-default pickup data needs a V98
+/// record; plain arrows keep the identical V78 code and save layout.
+pub(crate) fn arrow_pickup_metadata(stack:ItemStack,items:&ItemRegistry)->Option<Option<ItemStack>>{
+    if stack.item!=crate::item::ITEM_ARROW||stack.count!=1||stack.durability.is_some()
+        ||stack.hive_payload.is_some()||stack.shulker_box.is_some()
+        ||!crate::item::persistable_stack(stack,items){return None;}
+    Some((stack!=ItemStack::new(items,crate::item::ITEM_ARROW,1)).then_some(stack))
+}
+
 /// Dispenser-native projectile; never converted into a generic dropped
 /// item. The six directions share one launch path, without a player owner.
 pub fn projectile(item:ItemId,p:IVec3,facing:u8,random:u64)->Option<crate::endgame::Projectile>{

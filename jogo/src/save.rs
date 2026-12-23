@@ -141,6 +141,7 @@
 pub mod end_city_profile;
 pub mod shulker_box_archive;
 pub mod shulker_box_profile;
+mod arrow_pickup_profile;
 pub mod slow_fall_profile;
 
 use std::fmt;
@@ -289,10 +290,10 @@ fn supported_save_version(version:u32)->bool{
     if version==crate::jukebox_archive::VERSION{return true;}
     native_save_version(version)||version==SAVE_VERSION_DISPENSER
 }
-// Explicit precedence: V84 -> V80 -> V78 -> 70 -> 67 -> native.
+// Explicit precedence: V84 -> V80 -> V98 -> V78 -> 70 -> 67 -> native.
 // Native, machine and jukebox cannot wrap flight or villager state.
 fn supported_pre_farm_version(version:u32)->bool{
-    supported_save_version(version)||version==crate::projectile_archive::VERSION
+    supported_save_version(version)||version==crate::projectile_archive::VERSION||version==arrow_pickup_profile::VERSION
 }
 fn supported_outer_save_version(version:u32)->bool{
     supported_pre_farm_version(version)||matches!(version,SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)
@@ -996,9 +997,10 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others)
 }
 fn wrap_projectiles(base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
-    let states=std::iter::once((world,extras)).chain(others.iter().copied())
-        .filter_map(|(w,e)|e.endgame.map(|s|(w.dimension,s)));
-    crate::projectile_archive::wrap_game(base,states)
+    let states:Vec<_>=std::iter::once((world,extras)).chain(others.iter().copied())
+        .filter_map(|(w,e)|e.endgame.map(|s|(w.dimension,s))).collect();
+    let flight=crate::projectile_archive::wrap_game(base,states.iter().copied());
+    arrow_pickup_profile::wrap_game(flight,states)
 }
 
 // The v70 machine payload remains outermost. The v67 digest is over the
@@ -3229,6 +3231,12 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
         loaded.versao=SAVE_VERSION_VILLAGER_BREED;return Ok(loaded);
     }
     if save_version_of(data)==Some(SAVE_VERSION_VILLAGER_INVENTORY){return read_villager_inventory_envelope(data,false);}
+    if save_version_of(data)==Some(arrow_pickup_profile::VERSION){
+        let (base,payload)=arrow_pickup_profile::split_game(data)?;
+        let mut loaded=game_from_bytes(&base)?;
+        arrow_pickup_profile::restore_game(&mut loaded,payload)?;
+        return Ok(loaded);
+    }
     if save_version_of(data)==Some(crate::projectile_archive::VERSION){
         let (base,payload)=crate::projectile_archive::split_game(data)?;
         let inner=save_version_of(&base).ok_or(SaveError::BadMagic)?;
@@ -5040,7 +5048,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_BARREL|SAVE_VERSION_DISPENSER|SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-jukebox")]
     if save_version_of(bytes)==Some(crate::jukebox_archive::VERSION){game_from_bytes(bytes)?;}
-    if save_version_of(bytes)==Some(crate::projectile_archive::VERSION){game_from_bytes(bytes)?;}
+    if matches!(save_version_of(bytes),Some(crate::projectile_archive::VERSION|arrow_pickup_profile::VERSION)){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
 }
 
@@ -6450,6 +6458,37 @@ fn decoracao_animais_mixed_envelopes_all_twenty_four(){
                     assert_eq!(next,reopened);reopened=next;
                 }
                 assert_eq!(crate::advancement::wrap_qa_save(reopened,&again).unwrap(),signed);
+                // Independent extension of the same 31-layer fixture:
+                // V98 is inserted exclusively above V78. Existing plain
+                // physical vectors and native/machine bytes are unchanged.
+                {
+                    let mut extra=end.clone();
+                    let mut arrow=Projectile::new(ProjectileKind::DispenserArrow,Vec3::new(9.5,171.,8.5),
+                        Vec3::new(12.,0.25,0.),3.).with_origin(ProjectileOrigin::Dispenser{pos:machine});
+                    arrow.recoverable=true;extra.projectiles.push(arrow);
+                    let plain=save_with(&w,&p,&farmer,&extra);
+                    let named=ItemStack{name:crate::item::ItemName::new("Flecha 32"),..ItemStack::new(&items,crate::item::ITEM_ARROW,1)};
+                    extra.projectiles[1].arrow_pickup=Some(named);
+                    let all98=save_with(&w,&p,&farmer,&extra);
+                    let (v80_98,_)=split_villager_breed(&all98).unwrap();
+                    let (v98,_)=split_villager_inventory(&v80_98).unwrap();assert_eq!(save_version_of(&v98),Some(98));
+                    let (inside78,_)=arrow_pickup_profile::split_game(&v98).unwrap();
+                    let (plain80,_)=split_villager_breed(&plain).unwrap();
+                    let (plain78,_)=split_villager_inventory(&plain80).unwrap();
+                    assert_eq!(inside78,plain78);
+                    let signed98=crate::advancement::wrap_qa_save(all98.clone(),&progress).unwrap();
+                    assert!(game_from_bytes(&signed98).is_err());let (mut restored,read_progress)=crate::advancement::split_qa_save(&signed98).unwrap();
+                    assert_eq!(read_progress,progress);
+                    for _ in 0..2{
+                        let back=game_from_bytes(&restored).unwrap();assert_eq!(back.endgame.projectiles,extra.projectiles);
+                        let next=save_with(&back.world,back.player.as_ref().unwrap(),&back.village_mobs[0],&back.endgame);
+                        assert_eq!(next,restored);restored=next;
+                    }
+                    extra.projectiles[1].arrow_pickup=None;
+                    assert_eq!(save_with(&w,&p,&farmer,&extra),plain);
+                    assert_eq!(crate::advancement::wrap_qa_save(restored,&read_progress).unwrap(),signed98);
+                    println!("GENERAL_ARROW_PICKUP_32_FOOTERS_OK advancement=69 breed=84 farm=80 pickup=98 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 downgrade=1");
+                }
                 w.set_block_quiet(barrel_pos,old_barrel_cell);
                 let carried=save_with(&w,&p,&farmer,&end);
                 let loaded=game_from_bytes(&carried).unwrap();

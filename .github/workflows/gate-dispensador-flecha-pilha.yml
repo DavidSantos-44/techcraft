@@ -1,0 +1,62 @@
+name: "QA: flecha de dispensador preserva pilha de recuperação"
+on:
+  push:
+    branches: ['dot/qa-dispensador-flecha-pilha']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: V98 canônico, três dimensões e App pulso, impacto, coleta e save
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib arrow_pickup -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw 'Flecha V98 inválida'}
+          foreach($marker in @(
+            'ARROW_PICKUP_V98_CORE_OK dimensions=3 metadata=3 plain=2 malformed=10 exact_v78=1 reencode=1 downgraded=1',
+            'ARROW_PICKUP_V98_APP_OK pulse=4 source_count=2 metadata=1 unchanged_flight=1 exact_ground=1 full_refusal=1 pickup=1 reopens=3 downgrade=70 duplicate=0'
+          )){if(-not ($out -cmatch [regex]::Escape($marker))){throw "Ausente: $marker"}}
+      - name: 32 rodapés opcionais e V78 original
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw '32 camadas inválidas'}
+          foreach($marker in @(
+            'GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1',
+            'GENERAL_ARROW_PICKUP_32_FOOTERS_OK advancement=69 breed=84 farm=80 pickup=98 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 downgrade=1'
+          )){if(-not ($out -cmatch [regex]::Escape($marker))){throw "Ausente: $marker"}}
+          cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib projectile -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Regressão V78'}
+      - name: Dispensador, mecânica de flecha, ouro causal e saves
+        run: |
+          cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib dispenser -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Regressão dispensador'}
+          cargo +stable test --locked --features render,audio,experimental-jukebox-loot --test dot_arco --test dot_escudo --test jukebox_arrow_causal --test final
+          if($LASTEXITCODE -ne 0){throw 'Regressão alvos'}
+          cargo +stable check --locked --features render,audio,experimental-jukebox-loot --all-targets
+          if($LASTEXITCODE -ne 0){throw 'all targets'}
+          cargo +stable check --locked --features render,audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'common targets'}

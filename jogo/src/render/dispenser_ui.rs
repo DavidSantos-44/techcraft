@@ -298,6 +298,10 @@ impl App{
                             // rather than silently consume a lost projectile.
                             false
                         }else{
+                            if shot.kind==ProjectileKind::DispenserArrow{
+                                let Some(pickup)=dispenser::arrow_pickup_metadata(one,&self.items)else{continue;};
+                                shot.arrow_pickup=pickup;
+                            }
                             if shot.kind==ProjectileKind::DispenserEgg{
                                 self.egg_nonce=self.egg_nonce.wrapping_add(1);
                                 shot.egg_roll=crate::eggs::hatch_roll(self.base_seed^random,self.egg_nonce);
@@ -1653,5 +1657,82 @@ mod flint_dispenser_tests{
         for _ in 0..4{a.tick_scoped_redstone(0.05);}
         assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(invalid));assert_eq!(a.world.get_block(c),CAMPFIRE_UNLIT);
         println!("DISPENSER_FLINT_UNBREAKING_OK samples=32 worn={} spared={} exact=1 player_unchanged=1 invalid_retained=1 reopens=1",worn,spared);
+    }
+}
+
+#[cfg(test)]
+mod arrow_pickup_app_tests{
+    use super::*;
+    use crate::{endgame::ProjectileOrigin,item::{ITEM_ARROW,ITEM_STICK,ItemName},
+        enchant::Enchantment,save::save_version_of};
+    #[test]
+    fn dispenser_named_arrow_pulse_v98_ground_pickup_full_inventory_and_reopen(){
+        let seed=98102;let mut app=App::build(AudioEngine::silent_for_test);
+        app.base_seed=seed;app.world=World::new(seed);app.eco=None;
+        app.screen=ShellScreen::Playing;app.survival.mode=GameMode::Survival;app.grabbed=true;
+        app.settings.difficulty=crate::shell::Difficulty::Peaceful;
+        app.player=Player::new(Vec3::new(12.5,150.,2.5));
+        for x in 2..=14{for z in 2..=14{
+            app.world.set_block_quiet(IVec3::new(x,149,z),STONE);
+            for y in 150..=153{app.world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+        }}
+        for y in 150..=152{for z in 3..=10{app.world.set_block_quiet(IVec3::new(8,y,z),STONE);}}
+        let p=IVec3::new(4,150,4);let lever=p+IVec3::new(0,0,-1);
+        app.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:false}));
+        app.world.set_block_quiet(lever,LEVER_OFF);
+        let mut named=ItemStack{name:ItemName::new("Flecha recuperada"),..ItemStack::new(&app.items,ITEM_ARROW,1)};
+        named.enchants.set(Enchantment::Unbreaking,2);
+        app.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(ItemStack{count:2,..named});
+        let full=ItemStack::new(&app.items,ITEM_STICK,64);app.survival.inventory.slots=[Some(full);36];
+        assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(true));app.tick_scoped_redstone(0.);
+        for _ in 0..3{app.tick_scoped_redstone(0.05);assert!(app.endgame.projectiles.is_empty());}
+        let mut prospective=app.world.dispensers.clone();prospective.advance(0.05);
+        let random=prospective.random(app.world.seed,p);
+        let expected_plain=dispenser::projectile(ITEM_ARROW,p,2,random).unwrap();
+        app.tick_scoped_redstone(0.05);
+        assert_eq!(app.world.dispensers.inventories[&p].slots[0],Some(named));
+        assert_eq!(app.endgame.projectiles.len(),1);
+        let shot=app.endgame.projectiles[0];assert_eq!(shot.arrow_pickup,Some(named));
+        let mut physical=shot;physical.arrow_pickup=None;assert_eq!(physical,expected_plain);
+        assert_eq!(shot.origin,ProjectileOrigin::Dispenser{pos:p});
+        app.tick_projectiles(0.05,false);assert_eq!(app.endgame.projectiles.len(),1);
+        let mid=app.endgame.projectiles[0];
+        let dir=std::env::temp_dir().join(format!("tc-arrow-pickup-v98-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-arrow-pickup-v98".into(),dir:dir.clone(),save_path:path.clone(),
+            seed:None,mode:None,size_bytes:0,modified_unix:None};
+        app.current_world=Some(entry.clone());assert!(app.save_game(),"{}",app.error_message);
+        let bytes=std::fs::read(&path).unwrap();assert_eq!(save_version_of(&bytes),Some(98));
+        let settle=|a:&mut App|{
+            for _ in 0..24{if a.endgame.projectiles.is_empty(){break;}a.tick_projectiles(0.05,false);}
+            assert!(a.endgame.projectiles.is_empty());assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack,named);
+        };
+        settle(&mut app);let expected=app.drops[0];
+        app.load_save_in_preview_scope(&path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;
+        assert_eq!(app.endgame.projectiles.as_slice(),&[mid]);assert!(app.drops.is_empty());
+        settle(&mut app);assert_eq!(app.drops[0].pos,expected.pos);assert_eq!(app.drops[0].stack,expected.stack);
+        assert!(app.save_game(),"{}",app.error_message);assert_eq!(save_version_of(&std::fs::read(&path).unwrap()),Some(70));
+        app.load_save_in_preview_scope(&path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;
+        assert_eq!(app.drops.len(),1);assert_eq!(app.drops[0].stack,named);
+        for _ in 0..12{
+            let near=app.drops[0].pos-Vec3::new(0.,0.8,0.);
+            assert_eq!(update_drops(&mut app.drops,&app.world,near,&mut app.survival.inventory,&app.items,0.05),0);
+        }
+        assert_eq!(app.survival.inventory.slots,[Some(full);36]);assert_eq!(app.drops[0].stack,named);
+        app.survival.inventory.slots[0]=None;
+        for _ in 0..12{
+            if app.drops.is_empty(){break;}
+            let near=app.drops[0].pos-Vec3::new(0.,0.8,0.);
+            update_drops(&mut app.drops,&app.world,near,&mut app.survival.inventory,&app.items,0.05);
+        }
+        assert!(app.drops.is_empty());assert_eq!(app.survival.inventory.slots[0],Some(named));
+        assert_eq!(app.world.dispensers.inventories[&p].slots[0],Some(named));
+        assert!(app.save_game(),"{}",app.error_message);assert_eq!(save_version_of(&std::fs::read(&path).unwrap()),Some(70));
+        app.load_save_in_preview_scope(&path,None).unwrap();app.current_world=Some(entry);app.eco=None;
+        for _ in 0..12{app.tick_scoped_redstone(0.05);app.tick_projectiles(0.05,false);}
+        assert!(app.drops.is_empty());assert!(app.endgame.projectiles.is_empty());
+        assert_eq!(app.survival.inventory.slots[0],Some(named));assert_eq!(app.world.dispensers.inventories[&p].slots[0],Some(named));
+        println!("ARROW_PICKUP_V98_APP_OK pulse=4 source_count=2 metadata=1 unchanged_flight=1 exact_ground=1 full_refusal=1 pickup=1 reopens=3 downgrade=70 duplicate=0");
     }
 }
