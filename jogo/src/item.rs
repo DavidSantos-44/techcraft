@@ -282,6 +282,7 @@ pub const ITEM_PUMPKIN_PIE:ItemId=ItemId(784);
 pub const ITEM_POISONOUS_POTATO:ItemId=ItemId(785);
 pub const ITEM_COOKIE:ItemId=ItemId(787);
 pub const ITEM_SWEET_BERRIES:ItemId=ItemId(791);
+pub const ITEM_GLOW_BERRIES:ItemId=ItemId(792);
 pub const ITEM_STRING: ItemId = ItemId(483);
 pub const ITEM_MELON_BLOCK: ItemId = ItemId(484);
 // Chefe wither/farol/voo (485..493; poções começam em 500).
@@ -696,6 +697,10 @@ impl ItemRegistry {
         add(ItemDef{id:ITEM_SWEET_BERRIES,name:"bagas doces",max_stack:64,
             places:Some(crate::sweet_berry::FIRST),tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:0.4}),
             color:[0.72,0.11,0.20],tile:tex::TILE_SWEET_BERRIES});
+        add(ItemDef{id:ITEM_GLOW_BERRIES,name:"bagas luminosas",max_stack:64,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:0.4}),
+            color:[0.95,0.75,0.17],tile:tex::TILE_GLOW_BERRIES});
+
 
         add(ItemDef {
             id: ITEM_MUSHROOM_STEW, name: "ensopado de cogumelos", max_stack: 1,
@@ -1479,6 +1484,7 @@ impl ItemRegistry {
         use crate::block as b;
         if block.is_air() || b::fluid_info(block).is_some() { return None; }
         if let Some(pot)=crate::flower_pot::Pot::from_id(block){return Some(pot.pick());}
+        if crate::cave_vine::State::from_id(block).is_some(){return Some(ITEM_GLOW_BERRIES);}
         if crate::sweet_berry::age(block).is_some(){return Some(ITEM_SWEET_BERRIES);}
         if crate::cocoa::State::from_id(block).is_some(){return Some(crate::dye_palette::COCOA_BEANS_ITEM);}
         if let Some(id)=self.item_for_block(block) { return Some(id); }

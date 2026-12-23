@@ -1692,6 +1692,11 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_SWEET_BERRY_FIRST+2,"block/sweet_berry_bush_stage2"),
     (tex::TILE_SWEET_BERRY_FIRST+3,"block/sweet_berry_bush_stage3"),
     (tex::TILE_SWEET_BERRIES,"item/sweet_berries"),
+    (tex::TILE_CAVE_VINE_FIRST,"block/cave_vines"),
+    (tex::TILE_CAVE_VINE_FIRST+1,"block/cave_vines_lit"),
+    (tex::TILE_CAVE_VINE_FIRST+2,"block/cave_vines_plant"),
+    (tex::TILE_CAVE_VINE_FIRST+3,"block/cave_vines_plant_lit"),
+    (tex::TILE_GLOW_BERRIES,"item/glow_berries"),
     (tex::TILE_POWERED_RAIL_OFF, "block/powered_rail"),
     (tex::TILE_POWERED_RAIL_ON, "block/powered_rail_on"),
     (tex::TILE_DETECTOR_RAIL_OFF, "block/detector_rail"),
@@ -1988,6 +1993,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("graos de cacau", "item/cocoa_beans"),
     i!("biscoito", "item/cookie"),
     i!("bagas doces","item/sweet_berries"),
+    i!("bagas luminosas","item/glow_berries"),
     // Ferramentas e armadura.
     i!("picareta de madeira", "item/wooden_pickaxe"),
     i!("machado de madeira", "item/wooden_axe"),
@@ -2301,7 +2307,7 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
     use crate::item::*;
     &[
         (ITEM_RABBIT_STEW,"item/rabbit_stew"),(ITEM_PUMPKIN_PIE,"item/pumpkin_pie"),(ITEM_POISONOUS_POTATO,"item/poisonous_potato"),
-        (ITEM_COOKIE,"item/cookie"),(ITEM_SWEET_BERRIES,"item/sweet_berries"),(crate::dye_palette::COCOA_BEANS_ITEM,"item/cocoa_beans"),
+        (ITEM_COOKIE,"item/cookie"),(ITEM_SWEET_BERRIES,"item/sweet_berries"),(ITEM_GLOW_BERRIES,"item/glow_berries"),(crate::dye_palette::COCOA_BEANS_ITEM,"item/cocoa_beans"),
         (ITEM_OAK_BOAT, "item/oak_boat"),
         (ITEM_MINECART, "item/minecart"),
         (ITEM_BEETROOT, "item/beetroot"),
@@ -3873,4 +3879,22 @@ fn sweet_berry_local_art_all_paths(){
     assert_eq!(pack.creative_model_sprite("bagas doces").unwrap().rects[0].color,rgba);
     assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_SWEET_BERRIES).unwrap().1.pixel(0,0),rgba);
     std::fs::remove_dir_all(root).unwrap();println!("SWEET_BERRY_ART_OK stages=4 item_paths=5 synthetic=1");
+}
+
+#[cfg(test)]
+#[test]
+fn glow_vine_local_art_all_paths(){
+    let root=std::env::temp_dir().join(format!("tc-vine-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for name in ["item/glow_berries","block/cave_vines","block/cave_vines_lit","block/cave_vines_plant","block/cave_vines_plant_lit"]{
+        let p=root.join(texture_rel(name));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for tile in tex::TILE_CAVE_VINE_FIRST..=tex::TILE_GLOW_BERRIES{let i=tile as usize*n;assert_eq!(&atlas[i..i+4],&rgba);}
+    assert_eq!(pack.item_icon("bagas luminosas").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("bagas luminosas").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("bagas luminosas").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_GLOW_BERRIES).unwrap().1.pixel(0,0),rgba);
+    std::fs::remove_dir_all(root).unwrap();println!("GLOW_VINE_ART_OK models=4 item_paths=5 synthetic=1");
 }

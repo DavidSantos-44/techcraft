@@ -393,6 +393,7 @@ fn break_stems(material: Material) -> &'static [&'static str] {
         // Terra/grama e folhas: o vanilla usa o grupo "grass".
         Material::Earth | Material::Leaves => &["dig/grass", "dig/gravel"],
         Material::BerryBush=>&["block/sweet_berry_bush/break"],
+        Material::CaveVine=>&[],
         Material::Sand => &["dig/sand", "dig/gravel"],
         Material::Wood => &["dig/wood"],
         Material::Stone => &["dig/stone"],
@@ -421,6 +422,7 @@ fn step_stems(material: Material) -> &'static [&'static str] {
     match material {
         Material::Earth | Material::Leaves => &["step/grass", "step/gravel"],
         Material::BerryBush=>&["step/grass","step/gravel"],
+        Material::CaveVine=>&[],
         Material::Sand => &["step/sand", "step/gravel"],
         Material::Wood => &["step/wood"],
         Material::Stone => &["step/stone"],
@@ -514,6 +516,7 @@ fn mob_events(voice: MobVoice) -> &'static [&'static str] {
 /// e tecido no wool (legado: cloth), como no vanilla.
 fn block_events(material: Material, action: usize) -> &'static [&'static str] {
     match (material, action) {
+        (Material::CaveVine,_)=>&[],
         (Material::BerryBush,0)=>&["block.sweet_berry_bush.break"],
         (Material::BerryBush,1)=>&["block.sweet_berry_bush.place"],
         (Material::BerryBush,2)=>&["block.grass.hit"],
@@ -563,6 +566,7 @@ pub fn sound_label(sound: Sound) -> String {
             Material::Wood => "madeira",
             Material::Leaves => "folhas",
             Material::BerryBush=>"arbusto de bagas",
+            Material::CaveVine=>"trepadeira de caverna",
             Material::Stone => "pedra",
             Material::Glass => "vidro",
             Material::Metal => "metal",

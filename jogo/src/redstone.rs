@@ -412,7 +412,7 @@ fn piston_plan(world: &World, base: IVec3, facing: u8)
         // Mesma água-fonte substituível do pistão anterior. Não movemos
         // armazenamento, lava, nem células de corrente como se fossem cubos.
         if id == AIR || id == WATER { return Ok((blocks, distance-1, None)); }
-        if id==crate::block::DRAGON_EGG||crate::cocoa::State::from_id(id).is_some(){
+        if id==crate::block::DRAGON_EGG||crate::cocoa::State::from_id(id).is_some()||crate::sweet_berry::age(id).is_some()||crate::cave_vine::State::from_id(id).is_some(){
             return Ok((blocks,distance-1,Some((pos,id))));
         }
         if distance > PISTON_PUSH_LIMIT || !piston_movable(id) { return Err(distance); }
@@ -472,7 +472,7 @@ pub struct Redstone {
     honey_watches:HashMap<IVec3,Vec<IVec3>>,
     honey_moves:Vec<(IVec3,IVec3)>,
     dispense_events:Vec<(IVec3,crate::dispenser::Kind)>,
-    piston_cocoa: Vec<(IVec3,BlockId)>,
+    piston_plants: Vec<(IVec3,BlockId)>,
 }
 
 impl Default for Redstone {
@@ -502,7 +502,7 @@ impl Redstone {
             piston_eggs: Vec::new(),
             honey_watches:HashMap::new(),honey_moves:Vec::new(),
             dispense_events:Vec::new(),
-            piston_cocoa: Vec::new(),
+            piston_plants: Vec::new(),
         }
     }
 
@@ -1011,7 +1011,7 @@ impl Redstone {
     /// sem avisar a cada estágio de intensidade de um fio.
     pub fn piston_edits(&self) -> &[IVec3] { &self.piston_edits }
     pub(crate) fn take_piston_eggs(&mut self) -> Vec<IVec3> { std::mem::take(&mut self.piston_eggs) }
-    pub(crate) fn take_piston_cocoa(&mut self)->Vec<(IVec3,BlockId)>{std::mem::take(&mut self.piston_cocoa)}
+    pub(crate) fn take_piston_plants(&mut self)->Vec<(IVec3,BlockId)>{std::mem::take(&mut self.piston_plants)}
 
     pub(crate) fn take_honey_moves(&mut self)->Vec<(IVec3,IVec3)>{std::mem::take(&mut self.honey_moves)}
     fn clear_piston_watch(&mut self, base: IVec3) {
@@ -1261,7 +1261,7 @@ impl Redstone {
                         self.apply_piston_edits(world,&edits[..n+2],changed);
                         if let Some((at,id))=fragile{
                             if id==crate::block::DRAGON_EGG{self.piston_eggs.push(at);}
-                            else{self.piston_cocoa.push((at,id));}
+                            else{self.piston_plants.push((at,id));}
                         }
                     }
                     Err(len)=>self.watch_piston(pos,facing,len),

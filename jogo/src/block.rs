@@ -998,6 +998,7 @@ pub fn is_small_mushroom(id: BlockId) -> bool {
 /// discard pelo alpha da textura), não no translúcido com blend.
 pub fn is_cross_plant(id: BlockId) -> bool {
     is_plant(id)
+        || crate::cave_vine::State::from_id(id).is_some()
         || wheat_stage(id).is_some()
         || is_crop(id)
         || id == SAPLING
@@ -1290,6 +1291,7 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    if let Some(s)=crate::cave_vine::State::from_id(id){return vec![s.bounds()];}
     if let Some(a)=crate::sweet_berry::age(id){return vec![crate::sweet_berry::bounds(a)];}
     if let Some(pot)=crate::flower_pot::Pot::from_id(id){return vec![pot.bounds_qa()];}
     if let Some(s)=crate::cocoa::State::from_id(id){return vec![s.bounds()];}
@@ -1769,6 +1771,7 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 756..=764 // vasos de flor secos
         | 821..=832 // cacau: três idades e quatro faces
         | 883..=886 // arbusto de bagas, quatro idades
+        | 887..=940 // trepadeira de bagas luminosas, ponta/corpo
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -3146,6 +3149,12 @@ impl BlockRegistry {
             r.defs.push(BlockDef{name:"arbusto de bagas doces",solid:false,opaque:false,light_attenuation:1,
                 colors:[[0.38,0.64,0.24];3],tiles:[tile;3],hardness:0.,preferred_tool:None,
                 min_tool_tier:0,drop:None,xp_drop:(0,0),..stone});
+        }
+        for raw in crate::cave_vine::FIRST.0..=crate::cave_vine::LAST.0{
+            let s=crate::cave_vine::State::from_id(BlockId(raw)).unwrap();
+            r.defs.push(BlockDef{name:"trepadeira de caverna",solid:false,opaque:false,emission:s.emission(),light_attenuation:1,
+                colors:[[0.54,0.68,0.28];3],tiles:[s.tile();3],hardness:0.,preferred_tool:None,min_tool_tier:0,
+                drop:if s.berries{Some((it::ITEM_GLOW_BERRIES,1,1))}else{None},xp_drop:(0,0),..stone});
         }
         r
     }

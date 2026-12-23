@@ -159,6 +159,7 @@ pub enum Material {
     Wood,
     Leaves,
     BerryBush,
+    CaveVine,
     Stone,
     Glass,
     Metal,
@@ -174,6 +175,7 @@ pub fn material_for_block(id: BlockId) -> Material {
     if id!=crate::block::LOG&&crate::block::oak_log_state(id).is_some(){return Material::Wood;}
     if crate::bee::HivePose::from_id(id).is_some()||crate::cocoa::State::from_id(id).is_some(){return Material::Wood;}
     if crate::sweet_berry::age(id).is_some(){return Material::BerryBush;}
+    if crate::cave_vine::State::from_id(id).is_some(){return Material::CaveVine;}
     if id==crate::block::PUMPKIN || crate::pumpkin::face(id).is_some()
         || crate::block::crop_stage(id).is_some_and(|(base,_)|base==crate::block::PUMPKIN_STEM_0) {
         return Material::Leaves;
@@ -453,7 +455,7 @@ fn material_params(material: Material) -> (f32, f32, f32, f32) {
         Material::Earth => (0.10, 0.85, 26.0, 90.0),
         Material::Sand => (0.35, 0.55, 20.0, 140.0),
         Material::Wood => (0.22, 0.75, 30.0, 180.0),
-        Material::Leaves | Material::BerryBush => (0.55, 0.45, 34.0, 320.0),
+        Material::Leaves | Material::BerryBush | Material::CaveVine => (0.55, 0.45, 34.0, 320.0),
         Material::Stone => (0.45, 0.80, 38.0, 240.0),
         Material::Glass => (0.85, 0.50, 16.0, 1900.0),
         Material::Metal => (0.60, 0.65, 14.0, 620.0),
@@ -476,7 +478,7 @@ fn normalize(out: &mut [f32], peak: f32) {
 /// Sintetiza um som. `seed` muda a variação; o mesmo seed repete igual
 /// (útil para teste), seeds diferentes nunca soam idênticos.
 pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
-    if matches!(sound,Sound::BlockBreak(Material::BerryBush)|Sound::BlockPlace(Material::BerryBush)|Sound::BlockHit(Material::BerryBush)|Sound::Step(Material::BerryBush)){return Vec::new();}
+    if matches!(sound,Sound::BlockBreak(Material::BerryBush)|Sound::BlockPlace(Material::BerryBush)|Sound::BlockHit(Material::BerryBush)|Sound::Step(Material::BerryBush)|Sound::BlockBreak(Material::CaveVine)|Sound::BlockPlace(Material::CaveVine)|Sound::BlockHit(Material::CaveVine)|Sound::Step(Material::CaveVine)){return Vec::new();}
     let mut s = Synth::new(sample_rate, seed);
     let mut out = match sound {
         Sound::BlockBreak(material) => {

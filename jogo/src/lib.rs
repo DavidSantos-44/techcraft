@@ -49,6 +49,7 @@ pub mod experience;
 pub mod farming;
 pub mod cocoa;
 pub mod sweet_berry;
+pub mod cave_vine;
 pub mod farm_save;
 pub mod fishing;
 pub mod flight;

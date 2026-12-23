@@ -3857,11 +3857,11 @@ impl App {
             let item = ItemStack::new(&self.items, crate::item::ITEM_DRAGON_EGG, 1);
             self.drops.push(DroppedItem::from_block(item,pos));
         }
-        // A vagem destruída é o voxel antigo, mesmo que a fileira
-        // tenha deslocado um bloco para a célula. Usa o loot local
-        // sem reconstituir idade, e consome o evento uma vez.
-        let cocoa=self.redstone.take_piston_cocoa();
-        for (at,id) in cocoa{
+        // Planta destruída pelo terminal do pistão é o voxel antigo,
+        // inclusive idade/fruto, mesmo que o local já tenha sido
+        // ocupado pela fileira. Um evento consumido uma única vez.
+        let plants=self.redstone.take_piston_plants();
+        for (at,id) in plants{
             let def=*self.world.registry.get(id);
             for s in block_drops(id,&def,at,None,&self.items,None,false){
                 self.drops.push(DroppedItem::from_block(s,at));
@@ -3971,6 +3971,16 @@ impl App {
     }
 
     fn pop_unsupported(&mut self, below: IVec3) {
+        // A coluna pendente trabalha apenas perto de uma edição real.
+        let up=below+IVec3::new(0,1,0);let down=below+IVec3::new(0,-1,0);
+        if crate::cave_vine::State::from_id(self.world.get_block(up)).is_some()||
+           crate::cave_vine::State::from_id(self.world.get_block(down)).is_some(){
+            let (changed,lost)=crate::cave_vine::reconcile_edit(&mut self.world,below,self.farm_rng.next());
+            self.queue_affected_many(&changed);
+            for q in changed{self.redstone.notify(q);self.fluids.notify(q);}
+            for (q,id) in lost{let def=*self.world.registry.get(id);
+                for st in block_drops(id,&def,q,None,&self.items,None,false){self.drops.push(DroppedItem::from_block(st,q));}}
+        }
         let cocoa=crate::cocoa::lost_support(&mut self.world,below);
         self.finish_cocoa_lost(cocoa);
         let lost=self.world.update_frames_at_edit(below);
@@ -5371,6 +5381,35 @@ impl App {
                         self.viewmodel.trigger_swing();
                     }
                     return;
+                }
+            }
+            if let Some(vine)=crate::cave_vine::State::from_id(hit.id){
+                let reach=if self.survival.mode.is_creative(){5.}else{4.5};
+                if !sneaking&&vine.berries{
+                    if initial_click&&hit.distance<=reach&&crate::cave_vine::harvest(&mut self.world,hit.block){
+                        self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_GLOW_BERRIES,1),hit.block));
+                        self.queue_affected(hit.block);self.redstone.notify(hit.block);self.fluids.notify(hit.block);
+                        self.play_at_block(Sound::BerryPick,hit.block);self.viewmodel.trigger_swing();
+                    }
+                    return;
+                }
+                if initial_click&&hit.distance<=reach&&self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_SHEARS)
+                    &&crate::cave_vine::trim(&mut self.world,hit.block){
+                    damage_held_tool(&mut self.survival,&self.items);
+                    self.queue_affected(hit.block);self.redstone.notify(hit.block);
+                    self.viewmodel.trigger_swing();return;
+                }
+            }
+            if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_GLOW_BERRIES){
+                let pos=hit.place_pos();let reach=if self.survival.mode.is_creative(){5.}else{4.5};
+                if initial_click&&hit.distance<=reach&&self.world.get_block(pos).is_air()&&crate::cave_vine::supported(&self.world,pos){
+                    let changed=crate::cave_vine::place(&mut self.world,pos,self.farm_rng.next());
+                    if !changed.is_empty(){
+                        if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                        self.queue_affected_many(&changed);
+                        for q in changed{self.redstone.notify(q);self.fluids.notify(q);}
+                        self.viewmodel.trigger_swing();return;
+                    }
                 }
             }
             if !sneaking&&crate::sweet_berry::age(hit.id).is_some_and(|a|
@@ -22938,3 +22977,6 @@ mod cocoa_app_tests;
 
 #[cfg(test)]
 mod sweet_berry_app_tests;
+
+#[cfg(test)]
+mod cave_vine_app_tests;
