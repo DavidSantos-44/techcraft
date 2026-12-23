@@ -283,15 +283,26 @@ mod machine_hopper_app_tests{
         assert_eq!(settle(&mut a),1);assert_eq!(signal(&a),0);
         for _ in 0..12{assert!(a.tick_scoped_tech(0.05).is_empty());a.tick_scoped_redstone(0.05);assert!(!watching(&a));}
         // Dispenser chooses at its four-tick deadline, not at activation.
-        // Save at t2 while the hopper remains locked and item still in slot5.
+        // An adjacent lock above the machine also powers the dispenser
+        // through vanilla quasi-connectivity. Release it first and settle
+        // the falling edge without a kinetic tick; the actual slot5 item
+        // remains untouched. Then create a new independent pulse.
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lock),Some(false));a.tick_scoped_redstone(0.);
+        for _ in 0..4{a.tick_scoped_redstone(0.05);}
+        assert!(!dispenser::state(a.world.get_block(mb)).unwrap().triggered);
+        assert!(!a.world.dispensers.records().any(|(p,_,_)|p==mb));
+        assert_eq!(a.tech.kinetic.nodes[&hb].hopper_slots_qa()[4],Some(paper_b));
+        // Save at t2 with the item still in slot5.
         assert_eq!(a.redstone.toggle_lever(&mut a.world,trigger),Some(true));a.tick_scoped_redstone(0.);
+        assert!(a.world.dispensers.records().any(|(p,left,k)|p==mb&&left==200_000&&k==Kind::Dispenser));
         for _ in 0..2{a.tick_scoped_redstone(0.05);}
         assert!(a.drops.is_empty()&&a.world.dispensers.inventories[&mb].slots[0].is_none());
+        assert!(a.world.dispensers.records().any(|(p,left,k)|p==mb&&left==100_000&&k==Kind::Dispenser));
         assert_eq!(a.tech.kinetic.nodes[&hb].hopper_slots_qa()[4],Some(paper_b));
         assert!(a.save_game(),"{}",a.error_message);assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(37));
         a.load_save_in_preview_scopes(&path,None,Some(&root)).unwrap();a.current_world=Some(entry.clone());
         assert_eq!(a.tech.kinetic.nodes[&hb].hopper_slots_qa()[4],Some(paper_b));
-        assert_eq!(a.redstone.toggle_lever(&mut a.world,lock),Some(false));a.tick_scoped_redstone(0.);
+        assert!(a.world.dispensers.records().any(|(p,left,k)|p==mb&&left==100_000&&k==Kind::Dispenser));
         assert_eq!(a.tick_scoped_tech(0.05),vec![mb,hb]);a.tick_scoped_redstone(0.05);
         assert!(a.drops.is_empty());assert_eq!(a.world.dispensers.inventories[&mb].slots[0],Some(paper_b));
         assert!(a.tick_scoped_tech(0.05).is_empty());a.tick_scoped_redstone(0.05);
