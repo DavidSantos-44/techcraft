@@ -1,0 +1,38 @@
+name: "TechCraft: identidade persistível da coorte regional (fixture)"
+on:
+  push:
+    branches: ['dot/qa-nascentes-provider-persist']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  persist:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Coorte reconstituída, fonte removida e perfil estrito
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib coorte_perfil_persistivel_reabre_sem_inventar_tile_ou_fonte -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch 'SPRING_COHORT_PROFILE_OK seed=0 region_writes=93,62 edited_wins=3 arrived=47 stale=1 removed=2 drain_ticks=[0-9]+ wrong=2 invalid=9 footprint_mismatch=1 legacy=2 unknown=1 reopens=2')) {throw 'Identidade e drenagem regional não comprovadas'}
+      - name: SPR1 anterior continua intacto
+        run: cargo +stable test --locked --release --features experimental-natural-springs --lib envelope_perfil_negativos_e_interrupcao_antes_da_publicacao
+      - name: Jogo padrão sem fixture
+        run: cargo +stable check --locked --lib

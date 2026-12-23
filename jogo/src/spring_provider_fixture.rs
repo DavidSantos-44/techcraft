@@ -294,3 +294,6 @@ pub(super) fn app_ready_pair()->(PreparedSpringWorld,HashMap<ChunkPos,Arc<Chunk>
     assert_eq!(footprint.len(),155);
     (provider.initial,provider.ready,footprint)
 }
+
+#[path = "spring_cohort_profile_fixture.rs"]
+mod spring_cohort_profile_fixture;

@@ -14,14 +14,14 @@ const DIGEST:usize=64;
 const MAX_PAYLOAD:usize=32*1024*1024; // limite desta bancada, não do jogo
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-struct ProfileIdentity {world_id:u128,seed:u64}
+pub(crate) struct ProfileIdentity {pub(crate) world_id:u128,pub(crate) seed:u64}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum EnvelopeError {BadTag,UnknownVersion,UnknownProfile,UnknownRecipe,WrongIdentity,WrongWorld,Truncated,TooLarge,Checksum,Dvxl,Path,Io,Pending,Legacy}
+pub(crate) enum EnvelopeError {BadTag,UnknownVersion,UnknownProfile,UnknownRecipe,WrongIdentity,WrongWorld,Truncated,TooLarge,Checksum,Dvxl,Path,Io,Pending,Legacy}
 
 impl ProfileIdentity {
     fn valid(self)->bool {self.world_id!=0}
 }
-fn encode(profile:ProfileIdentity,payload:&[u8])->Result<Vec<u8>,EnvelopeError> {
+pub(crate) fn encode(profile:ProfileIdentity,payload:&[u8])->Result<Vec<u8>,EnvelopeError> {
     if !profile.valid(){return Err(EnvelopeError::WrongIdentity);}
     if payload.len()>MAX_PAYLOAD{return Err(EnvelopeError::TooLarge);}
     let world=world_from_bytes(payload).map_err(|_|EnvelopeError::Dvxl)?;
@@ -32,7 +32,7 @@ fn encode(profile:ProfileIdentity,payload:&[u8])->Result<Vec<u8>,EnvelopeError> 
     assert_eq!(out.len(),HEADER);out.extend_from_slice(payload);
     out.extend_from_slice(sha256_hex(&out).as_bytes());Ok(out)
 }
-fn decode(bytes:&[u8],expected:ProfileIdentity)->Result<&[u8],EnvelopeError> {
+pub(crate) fn decode(bytes:&[u8],expected:ProfileIdentity)->Result<&[u8],EnvelopeError> {
     if bytes.starts_with(b"DVXL") {return Err(EnvelopeError::Legacy);}
     if bytes.len()<HEADER+DIGEST{return Err(EnvelopeError::Truncated);}
     if &bytes[..4]!=TAG{return Err(EnvelopeError::BadTag);}
