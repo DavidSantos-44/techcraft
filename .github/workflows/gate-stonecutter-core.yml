@@ -1,0 +1,29 @@
+name: "TechCraft QA: stonecutter core local recipes"
+on:
+  push:
+    branches: ['dot/qa-stonecutter-core']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Local exact recipes and transactional output
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-stonecutter-core stonecutter_core_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'STONECUTTER_CORE_OK recipes=6 alias_refused=7 cursor_atomic=1 shift_units=2 partial_refused=1 close_exact=1 stale_refused=1') -or -not ($out -cmatch 'STONECUTTER_LOCAL_OK seen=6 dedup=1 rejected=4 no_fallback=1 no_other_recipe=1 synthetic=1')){throw 'stonecutter core'}
