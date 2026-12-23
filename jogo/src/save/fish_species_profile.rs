@@ -8,7 +8,7 @@ const MAX_ROWS:usize=crate::cod::ARCHIVE_CAP*3;
 const MAX_BYTES:usize=16+MAX_ROWS*6;
 fn salmon(s:ItemStack)->bool{s.item==crate::item::ITEM_SALMON_BUCKET}
 fn species_rows<'a>(worlds:impl Iterator<Item=&'a World>)->Vec<(u8,u32,FishSpecies)>{
-    let mut rows:Vec<_>=worlds.flat_map(|w|w.cod_records().iter().filter(|r|r.species!=FishSpecies::Cod)
+    let mut rows:Vec<_>=worlds.flat_map(|w|w.cod_records().iter().filter(|r|r.species==FishSpecies::Salmon)
         .map(move|r|(w.dimension.id(),r.id,r.species))).collect();
     rows.sort_unstable_by_key(|(dim,id,_)|(*dim,*id));rows
 }
@@ -48,7 +48,7 @@ pub(super) fn open(data:&[u8])->Result<SaveGame,SaveError>{
     let items=ItemRegistry::new();if claims.into_iter().any(|s|!crate::item::persistable_stack(s,&items)){return Err(SaveError::CorruptChunk);}
     let mut previous=None;let mut decoded=Vec::with_capacity(rows);
     for _ in 0..rows{
-        let dim=r.u8()?;let id=r.u32()?;let species=FishSpecies::from_id(r.u8()?).filter(|s|*s!=FishSpecies::Cod).ok_or(SaveError::CorruptChunk)?;
+        let dim=r.u8()?;let id=r.u32()?;let species=FishSpecies::from_id(r.u8()?).filter(|s|*s==FishSpecies::Salmon).ok_or(SaveError::CorruptChunk)?;
         if previous.is_some_and(|k|k>=(dim,id)){return Err(SaveError::CorruptChunk);}
         previous=Some((dim,id));decoded.push((dim,id,species));
     }

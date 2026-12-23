@@ -1704,6 +1704,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_SMOKER_LIT, "block/smoker_front_on"),
     (tex::TILE_COD_BUCKET, "item/cod_bucket"),
     (tex::TILE_SALMON_BUCKET,"item/salmon_bucket"),
+    (tex::TILE_PUFFERFISH_BUCKET,"item/pufferfish_bucket"),
     (tex::TILE_SALMON, "item/salmon"),
     (tex::TILE_COOKED_SALMON, "item/cooked_salmon"),
     (tex::TILE_COOKED_COD, "item/cooked_cod"),
@@ -2063,6 +2064,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("bacalhau assado", "item/cooked_cod"),
     i!("salmão cru", "item/salmon"),
     i!("balde de salmão","item/salmon_bucket"),
+    i!("balde de baiacu","item/pufferfish_bucket"),
     i!("salmão assado", "item/cooked_salmon"),
     i!("peixe tropical", "item/tropical_fish"),
     i!("osso", "item/bone"),
@@ -2288,6 +2290,7 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
         (ITEM_SADDLE, "item/saddle"),
         (ITEM_COD_BUCKET, "item/cod_bucket"),
         (ITEM_SALMON_BUCKET,"item/salmon_bucket"),
+        (ITEM_PUFFERFISH_BUCKET,"item/pufferfish_bucket"),
         (ITEM_COOKED_COD, "item/cooked_cod"),
         (ITEM_RABBIT_HIDE, "item/rabbit_hide"),
         (ITEM_CARROT_ON_A_STICK, "item/carrot_on_a_stick"),
@@ -2971,6 +2974,7 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     vec![
         (S::Pig, "entity/pig/pig", &[]),
         (S::Salmon,"entity/fish/salmon",&[]),
+        (S::Pufferfish,"entity/fish/pufferfish",&[]),
         (S::WolfWild,"entity/wolf/wolf",&[]),
         (S::WolfTame,"entity/wolf/wolf_tame",&[]),
         (S::WolfAngry,"entity/wolf/wolf_angry",&[]),
@@ -3760,4 +3764,43 @@ fn salmon_local_sheet_bucket_and_routes_without_assets(){
     }
     std::fs::remove_dir_all(root).unwrap();
     println!("FISH_SALMON_ART_OK appended=2 old_layers=exact sheet=1 icon=1 hand=1 drop=1 parts=8");
+}
+
+#[cfg(test)]
+#[test]
+fn puffer_local_sheet_bucket_and_routes_without_assets(){
+    use crate::{mob_model::{EntitySheet,puffer_parts,part_faces},item::{ITEM_PUFFERFISH_BUCKET,ItemRegistry}};
+    let root=std::env::temp_dir().join(format!("techcraft-puffer-art-{}",std::process::id()));
+    let pix_a=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,216,231,166,241,31,0,5,30,2,44,109,81,226,41,0,0,0,0,73,69,78,68,174,66,96,130];
+    let pix_b=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,144,11,200,251,15,0,3,72,1,220,133,51,148,223,0,0,0,0,73,69,78,68,174,66,96,130];
+    for (path,png) in [("item/pufferfish_bucket",pix_a),("entity/fish/pufferfish",pix_b)]{
+        let p=root.join(texture_rel(path));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let mut atlas=tex::generate_atlas();
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let slice=|tile:u16|tile as usize*bytes..(tile as usize+1)*bytes;
+    let previous=atlas[..slice(tex::TILE_PUFFERFISH_BUCKET).start].to_vec();
+    assert_eq!(tex::TILE_PUFFERFISH_BUCKET,tex::TILE_SALMON_SHEET+1);
+    assert_eq!(tex::TILE_PUFFERFISH_SHEET,tex::TILE_PUFFERFISH_BUCKET+1);
+    assert_ne!(atlas[slice(tex::TILE_COD_BUCKET)],atlas[slice(tex::TILE_PUFFERFISH_BUCKET)]);
+    assert_eq!(ItemRegistry::new().get(ITEM_PUFFERFISH_BUCKET).unwrap().tile,tex::TILE_PUFFERFISH_BUCKET);
+    assert_eq!(pack.item_icon("balde de baiacu").unwrap().pixel(0,0),[190,70,40,255]);
+    assert_eq!(pack.sheet(EntitySheet::Pufferfish).unwrap().pixel(0,0),[30,80,110,255]);
+    apply_pack_to_atlas(&pack,&mut atlas);assert_eq!(&atlas[..slice(tex::TILE_PUFFERFISH_BUCKET).start],&previous);
+    assert_eq!(&atlas[slice(tex::TILE_PUFFERFISH_BUCKET).start..slice(tex::TILE_PUFFERFISH_BUCKET).start+4],&[190,70,40,255]);
+    assert_eq!(&atlas[slice(tex::TILE_PUFFERFISH_SHEET).start..slice(tex::TILE_PUFFERFISH_SHEET).start+4],&[30,80,110,255]);
+    let sprites=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));
+    let hand=sprites.itens[&ITEM_PUFFERFISH_BUCKET].camada;let drop=sprites.drop_layers[&ITEM_PUFFERFISH_BUCKET]as u32;
+    for layer in [hand,drop]{let start=(layer-sprites.primeira_camada)as usize*bytes;assert_eq!(&sprites.camadas[start..start+4],&[190,70,40,255]);}
+    use crate::pufferfish::PuffState;
+    for (state,count) in [(PuffState::Small,6),(PuffState::Medium,11),(PuffState::Full,13)]{
+        let (parts,n)=puffer_parts(state,3.);assert_eq!(n,count);
+        for p in parts.into_iter().take(n){
+            for face in part_faces(&p){assert_eq!(face.tile,tex::TILE_PUFFERFISH_SHEET);
+                assert!(face.uvs.iter().flatten().all(|v|v.is_finite()&&(0.0..=1.0).contains(v)),"{state:?} {:?}",face.uvs);
+            }
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    println!("PUFFER_ART_OK appended=2 old_layers=exact sheet=1 icon=1 hand=1 drop=1 states=6_11_13");
 }

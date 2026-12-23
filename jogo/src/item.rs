@@ -390,6 +390,7 @@ pub const ITEM_LADDER: ItemId = ItemId(637);
 pub const ITEM_CAMPFIRE: ItemId = ItemId(638);
 pub const ITEM_COD_BUCKET: ItemId = ItemId(639);
 pub const ITEM_SALMON_BUCKET:ItemId=ItemId(789);
+pub const ITEM_PUFFERFISH_BUCKET:ItemId=ItemId(793);
 pub const ITEM_PUMPKIN_SEEDS: ItemId = ItemId(640);
 pub const ITEM_PUMPKIN: ItemId = ItemId(641);
 pub const ITEM_CARVED_PUMPKIN: ItemId = ItemId(642);
@@ -660,6 +661,7 @@ impl ItemRegistry {
         add(ItemDef { max_stack: 1, ..material(ITEM_SADDLE,"sela",[0.58,0.33,0.16],tex::TILE_SADDLE) });
         add(ItemDef { max_stack:1, ..material(ITEM_COD_BUCKET,"balde de bacalhau",[0.55,0.66,0.70],tex::TILE_COD_BUCKET) });
         add(ItemDef {max_stack:1,..material(ITEM_SALMON_BUCKET,"balde de salmão",[0.65,0.48,0.42],tex::TILE_SALMON_BUCKET)});
+        add(ItemDef{max_stack:1,..material(ITEM_PUFFERFISH_BUCKET,"balde de baiacu",[0.75,0.62,0.34],tex::TILE_PUFFERFISH_BUCKET)});
         add(material(ITEM_LADDER,"escada de mao",[0.63,0.45,0.24],tex::TILE_LADDER));
         add(ItemDef {
             places: Some(crate::block::CAMPFIRE_LIT),

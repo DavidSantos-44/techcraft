@@ -56,6 +56,25 @@ impl App {
         for dead in self.cod.tick(&self.world,self.player.pos,dt) {
             self.drop_cod(dead);
         }
+        let player=(self.survival.mode==GameMode::Survival&&!self.survival.is_dead()).then(||self.player.aabb());
+        let hits=self.cod.puff_tick(&self.world,self.player.pos,dt,player,&self.mobs,self.settings.difficulty);
+        for hit in hits{
+            use crate::alchemy::EffectKind;
+            if let Some(id)=hit.target{
+                if let Some(m)=self.mobs.iter_mut().find(|m|m.id==id&&m.health>0.){
+                    // No player-credit or fake retaliation: existing mob
+                    // death pass handles the unowned contact damage.
+                    m.health-=hit.damage*m.effects.resistance_factor();
+                    m.hurt_timer=0.35;
+                    if m.health>0.&&crate::pufferfish::mob_poisonable(m.kind){m.effects.apply_java_periodic(EffectKind::Poison,0,hit.poison_ticks);}
+                }
+            }else if !self.try_shield_block(hit.source-self.player.pos,hit.damage){
+                let (applied,_)=self.survival.damage_reduced(hit.damage,&self.items);
+                if applied>0.{self.survival.add_exhaustion(0.1);
+                    if !self.survival.is_dead(){self.survival.effects.apply_java_periodic(EffectKind::Poison,0,hit.poison_ticks);}
+                }
+            }
+        }
     }
 
     pub(super) fn cod_vertices(&self,out:&mut Vec<GpuVertex>,time:f32) {
@@ -64,6 +83,11 @@ impl App {
             let d=fish.pos-self.player.pos;
             if fish.health==0 || d.dot(d)>1600.0 || !self.world.is_resident(fish.pos.block_pos()) {continue;}
             let light=self.light_at(fish.pos+Vec3::new(0.0,0.14,0.0));
+            if fish.species==FishSpecies::Pufferfish{
+                let (parts,n)=crate::mob_model::puffer_parts(fish.puff,time*20.);
+                self.boss_vertices(out,&parts[..n],fish.pos,fish.yaw,[1.;3],light);
+                continue;
+            }
             if fish.species==FishSpecies::Salmon{
                 self.boss_vertices(out,&crate::mob_model::salmon_parts(time*20.0,wet),fish.pos,fish.yaw,[1.;3],light);
                 continue;
@@ -98,8 +122,8 @@ fn salmon_bucket_real_app_both_species_and_model(){
     for x in 3..=13{for z in 3..=13{for y in 159..164{
         world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else if y==160&&(5..=11).contains(&x)&&(4..=7).contains(&z){crate::block::WATER}else{crate::block::AIR});
     }}}
-    let cod=CodRecord{species:FishSpecies::Cod,id:1,pos:Vec3::new(6.5,160.3,5.5),yaw:0.,health:2,name:ItemName::new("Nemo")};
-    let salmon=CodRecord{species:FishSpecies::Salmon,id:2,pos:Vec3::new(10.5,160.3,5.5),yaw:0.,health:1,name:ItemName::new("Rio")};
+    let cod=CodRecord{species:FishSpecies::Cod,puff:crate::pufferfish::PuffState::Small,id:1,pos:Vec3::new(6.5,160.3,5.5),yaw:0.,health:2,name:ItemName::new("Nemo")};
+    let salmon=CodRecord{species:FishSpecies::Salmon,puff:crate::pufferfish::PuffState::Small,id:2,pos:Vec3::new(10.5,160.3,5.5),yaw:0.,health:1,name:ItemName::new("Rio")};
     assert!(world.set_cod_records(&[cod,salmon]));
     let feet=Vec3::new(10.5,160.,9.5);
     let mut survival=SurvivalState::new();survival.mode=GameMode::Creative;
@@ -142,4 +166,68 @@ fn salmon_bucket_real_app_both_species_and_model(){
     assert_eq!(art.len(),8*36);assert!(art.iter().all(|v|v.tile==crate::texture::TILE_SALMON_SHEET as u32));
     assert_eq!(app.survival.experience.total,4);
     println!("FISH_SALMON_APP_OK species=2 buckets=2 xp=4 creative=1 reopens=2 model_parts=8");
+}
+
+#[cfg(test)]
+#[test]
+fn puffer_bucket_real_app_puff_sting_and_reopens(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,save::PlayerSave,vanilla_data::TagBake,
+        cod::{CodRecord,BucketFishHealth},pufferfish::PuffState,item::{ITEM_PUFFERFISH_BUCKET,ITEM_WATER_BUCKET,ItemName},alchemy::EffectKind};
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-puffer-{}-{nonce}",std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(root.clone());let seed=55;
+    let mut world=World::new(seed);
+    for x in 3..=13{for z in 3..=13{for y in 159..164{
+        world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else if y==160&&(5..=11).contains(&x)&&(4..=7).contains(&z){crate::block::WATER}else{crate::block::AIR});
+    }}}
+    let puffer=CodRecord{species:FishSpecies::Pufferfish,puff:PuffState::Full,id:1,pos:Vec3::new(8.5,160.3,5.5),yaw:0.,health:2,name:ItemName::new("Bola")};
+    assert!(world.set_cod_records(&[puffer]));
+    let feet=Vec3::new(8.5,160.,8.5);
+    let mut survival=SurvivalState::new();survival.mode=GameMode::Creative;
+    let items=ItemRegistry::new();let water=ItemStack::new(&items,ITEM_WATER_BUCKET,1);survival.inventory.slots[0]=Some(water);
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA baiacu",seed,GameMode::Creative.name()).unwrap();
+    save::save_game(&world,&PlayerSave::new(feet,0.,0.,feet,survival),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let catalog=||{
+        let tags=TagBake::default();
+        Catalog::new(vec![Advancement::from_local("husbandry/qa_puffer",
+            br#"{"criteria":{"a":{"trigger":"minecraft:filled_bucket","conditions":{"item":{"items":"minecraft:pufferfish_bucket"}}}},"rewards":{"experience":2}}"#,&tags,|_|None).unwrap()]).unwrap()
+    };
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();
+    app.advancement_fixture=Some(catalog());app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.settings.difficulty=crate::shell::Difficulty::Normal;
+    let aim=|app:&mut App,target:Vec3|{
+        app.player=Player::new(Vec3::new(target.x,160.,8.5));let d=target+Vec3::new(0.,0.15,0.)-app.player.eye();
+        app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    aim(&mut app,puffer.pos);assert!(app.use_bucket(None));assert_eq!(app.survival.inventory.held(),Some(water));
+    assert_eq!(app.survival.experience.total,2);assert!(app.cod.records().next().is_none());
+    let bucket=app.survival.inventory.slots.iter().flatten().find(|s|s.item==ITEM_PUFFERFISH_BUCKET).copied().unwrap();
+    assert_eq!(bucket.name,puffer.name);assert_eq!(bucket.fish_bucket_health,BucketFishHealth::new(2));
+    assert!(app.save_game());let (base,progress)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();
+    assert_eq!(save::save_version_of(&base),Some(save::SAVE_VERSION_PUFFERFISH));assert_eq!(progress.obtained.len(),1);
+    app.load_save_from(&entry.save_path).unwrap();app.eco=None;app.advancement_fixture=Some(catalog());
+    app.survival.inventory.selected=app.survival.inventory.slots.iter().position(|s|*s==Some(bucket)).unwrap();
+    aim(&mut app,puffer.pos);assert!(app.use_bucket(None));assert_eq!(app.survival.inventory.held(),Some(bucket));
+    let r=*app.cod.records().next().unwrap();assert_eq!(r.puff,PuffState::Small);assert_eq!(r.name,puffer.name);assert_eq!(r.health,2);
+    // Isolated one-cell water basin; threat ignores LOS, contact is
+    // outside the expanded player box until the deliberate approach.
+    let c=r.pos.block_pos();
+    for p in [IVec3::new(1,0,0),IVec3::new(-1,0,0),IVec3::new(0,0,1),IVec3::new(0,0,-1)]{
+        for y in 0..=1{app.world.set_block_quiet(c+p+IVec3::new(0,y,0),crate::block::STONE);}
+    }
+    app.survival.mode=GameMode::Survival;app.player=Player::new(Vec3::new(r.pos.x+1.9,r.pos.y-0.3,r.pos.z));
+    for _ in 0..41{app.update_cod(0.05);}
+    let full=*app.cod.records().next().unwrap();
+    assert_eq!(full.puff,PuffState::Full);assert_eq!(app.survival.health,20.);
+    app.player=Player::new(full.pos+Vec3::new(0.9,-0.3,0.));app.update_cod(0.05);
+    assert_eq!(app.survival.health,17.);assert_eq!(app.survival.effects.get(EffectKind::Poison).unwrap().remaining,6.);
+    assert!(app.save_game());app.load_save_from(&entry.save_path).unwrap();app.eco=None;
+    let live=app.cod.records().next().unwrap();assert_eq!(live.puff,PuffState::Full);assert_eq!(live.name,puffer.name);assert_eq!(live.health,2);
+    assert_eq!(app.survival.experience.total,2);assert_eq!(app.survival.effects.get(EffectKind::Poison).unwrap().remaining,6.);
+    let mut art=Vec::new();app.cod_vertices(&mut art,0.3);assert_eq!(art.len(),13*36);
+    assert!(art.iter().all(|v|v.tile==crate::texture::TILE_PUFFERFISH_SHEET as u32));
+    println!("PUFFER_REAL_APP_OK capture=1 release_small=1 full41=1 damage=3 poison=120 xp=2 reopens=2 model=13");
 }

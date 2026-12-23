@@ -21,6 +21,7 @@ pub mod boat;
 mod vehicle;
 pub mod minecart;
 pub mod cod;
+pub mod pufferfish;
 pub mod squid;
 pub mod sign;
 pub mod cat_spawn;

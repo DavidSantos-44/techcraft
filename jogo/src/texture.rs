@@ -518,7 +518,9 @@ pub const TILE_DISPENSER_FRONT:u16=TILE_DROPPER_VERTICAL+1;
 pub const TILE_DISPENSER_VERTICAL:u16=TILE_DISPENSER_FRONT+1;
 pub const TILE_SALMON_BUCKET:u16=TILE_DISPENSER_VERTICAL+1;
 pub const TILE_SALMON_SHEET:u16=TILE_SALMON_BUCKET+1;
-pub const ATLAS_LAYERS:u32=TILE_SALMON_SHEET as u32+1;
+pub const TILE_PUFFERFISH_BUCKET:u16=TILE_SALMON_SHEET+1;
+pub const TILE_PUFFERFISH_SHEET:u16=TILE_PUFFERFISH_BUCKET+1;
+pub const ATLAS_LAYERS:u32=TILE_PUFFERFISH_SHEET as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4194,7 +4196,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
         if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
-            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::HangingSignOak | crate::mob_model::EntitySheet::ArmorStand | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry | crate::mob_model::EntitySheet::Salmon) {
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::HangingSignOak | crate::mob_model::EntitySheet::ArmorStand | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry | crate::mob_model::EntitySheet::Salmon | crate::mob_model::EntitySheet::Pufferfish) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4680,6 +4682,18 @@ pub fn generate_atlas() -> Vec<u8> {
         };out.extend_from_slice(&px);
     }}
     out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Salmon));
+    // Original local é carregado no início; este glifo próprio só é fallback.
+    for y in 0..TILE_SIZE {for x in 0..TILE_SIZE{
+        let (x,y)=((x*16/TILE_SIZE)as i32,(y*16/TILE_SIZE)as i32);
+        let px=match (x,y){
+            (6..=9,7..=10)|(5|10,8..=9)|(7|8,6|11)=>[221,177,57,255],
+            (3..=12,4)=>[189,193,201,255],
+            (4|11,5..=12)|(5..=10,13)=>[111,120,135,255],
+            (5..=10,5..=12)=>[47,104,174,255],
+            _=>[0;4],
+        };out.extend_from_slice(&px);
+    }}
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Pufferfish));
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

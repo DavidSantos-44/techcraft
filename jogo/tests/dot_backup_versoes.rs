@@ -48,7 +48,7 @@ fn guarda_bytes_de_cada_versao_antes_de_gravar_18_19_20_21() {
             }
             21=>{
                 w.set_block_quiet(IVec3::new(10,81,8),WATER);
-                assert!(w.set_cod_records(&[CodRecord{species:jogo_voxel::cod::FishSpecies::Cod,id:1,pos:Vec3::new(10.5,81.2,8.5),yaw:0.0,health:3,name:None}]));
+                assert!(w.set_cod_records(&[CodRecord{species:jogo_voxel::cod::FishSpecies::Cod,puff:jogo_voxel::pufferfish::PuffState::Small,id:1,pos:Vec3::new(10.5,81.2,8.5),yaw:0.0,health:3,name:None}]));
             }
             _=>unreachable!(),
         }

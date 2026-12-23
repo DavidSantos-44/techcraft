@@ -245,6 +245,7 @@ fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Opti
             let bucket=match item.get("items")?.as_str()?{
                 "minecraft:cod_bucket"=>crate::item::ITEM_COD_BUCKET,
                 "minecraft:salmon_bucket"=>crate::item::ITEM_SALMON_BUCKET,
+                "minecraft:pufferfish_bucket"=>crate::item::ITEM_PUFFERFISH_BUCKET,
                 _=>return None,
             };
             Some(Criterion::FilledBucket(bucket))

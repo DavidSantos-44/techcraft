@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,Salmon,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,Salmon,Pufferfish,
 }
 
-pub const ENTITY_SHEET_COUNT:u32=44;
+pub const ENTITY_SHEET_COUNT:u32=45;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::Salmon,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::Salmon,EntitySheet::Pufferfish,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -121,7 +121,7 @@ impl EntitySheet {
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
             Bee|BeeNectar|BeeAngry|BeeAngryNectar=>(64.,64.),
-            Salmon=>(32.,32.),
+            Salmon|Pufferfish=>(32.,32.),
             EndCrystal => (128.0, 64.0),
             Dragon => (256.0, 256.0),
             _ => (64.0, 64.0),
@@ -132,6 +132,7 @@ impl EntitySheet {
     pub fn layer(self) -> u16 {
         if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
         else if self==Self::Salmon{tex::TILE_SALMON_SHEET}
+        else if self==Self::Pufferfish{tex::TILE_PUFFERFISH_SHEET}
         else if self==Self::Squid{tex::TILE_SQUID_SHEET}
         else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
         else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
@@ -607,7 +608,12 @@ pub fn part_faces(part: &MobPart) -> [MobFace; 6] {
                 }
             }
             PartTex::Sheet { sheet, uv, size, mirror } => {
-                let (x, y, rw, rh, flip) = box_uv_rect(uv, size, mirror, face_idx);
+                let (x, y, rw, rh, flip) = if sheet==EntitySheet::Pufferfish&&size[2]==0. {
+                    // Só as duas faces verticais existem: amostrar a área
+                    // útil da primeira, sem deixar UV degenera cruzar a folha.
+                    if matches!(face_idx,2|3){(uv[0],uv[1],size[0],size[1],face_idx==3)}
+                    else{(uv[0],uv[1],0.,0.,false)}
+                }else{box_uv_rect(uv,size,mirror,face_idx)};
                 let (sw, sh) = sheet.size();
                 // Margem de meio texel da camada: mip não vaza do
                 // retângulo vizinho da folha.
@@ -2002,11 +2008,80 @@ pub fn salmon_parts(ticks:f32,wet:bool)->[MobPart;8]{
             .rotated(Vec3::new(1.5*PX,1.*PX,-9.5*PX),0.,0.,-0.785398),
     ]
 }
+/// Dimensões, pivôs e folhas de cada estágio auditados em Java 1.21.1.
+/// Tabela de formas, conversão para o sistema local Y-up. Sem assets embutidos.
+#[derive(Clone,Copy)]
+struct PuffShape{uv:[f32;2],origin:[f32;3],size:[f32;3],pivot:[f32;3],rotation:[f32;3],fin:i8}
+const fn puff_shape(uv:[f32;2],origin:[f32;3],size:[f32;3],pivot:[f32;3],rotation:[f32;3],fin:i8)->PuffShape{
+    PuffShape{uv,origin,size,pivot,rotation,fin}
+}
+const P0:[f32;3]=[0.;3];
+const Q:f32=std::f32::consts::FRAC_PI_4;
+const PUFF_SMALL:[PuffShape;6]=[
+ puff_shape([0.,27.],[-1.5,-2.,-1.5],[3.,2.,3.],[0.,23.,0.],P0,0),
+ puff_shape([24.,6.],[-1.5,0.,-1.5],[1.,1.,1.],[0.,20.,0.],P0,0),
+ puff_shape([28.,6.],[0.5,0.,-1.5],[1.,1.,1.],[0.,20.,0.],P0,0),
+ puff_shape([-3.,0.],[-1.5,0.,0.],[3.,0.,3.],[0.,22.,1.5],P0,0),
+ puff_shape([25.,0.],[-1.,0.,0.],[1.,0.,2.],[-1.5,22.,-1.5],P0,-1),
+ puff_shape([25.,0.],[0.,0.,0.],[1.,0.,2.],[1.5,22.,-1.5],P0,1),
+];
+const PUFF_MID:[PuffShape;11]=[
+ puff_shape([12.,22.],[-2.5,-5.,-2.5],[5.,5.,5.],[0.,22.,0.],P0,0),
+ puff_shape([24.,0.],[-2.,0.,0.],[2.,0.,2.],[-2.5,17.,-1.5],P0,-1),
+ puff_shape([24.,3.],[0.,0.,0.],[2.,0.,2.],[2.5,17.,-1.5],P0,1),
+ puff_shape([15.,16.],[-2.5,-1.,0.],[5.,1.,1.],[0.,17.,-2.5],[Q,0.,0.],0),
+ puff_shape([10.,16.],[-2.5,-1.,-1.],[5.,1.,1.],[0.,17.,2.5],[-Q,0.,0.],0),
+ puff_shape([8.,16.],[-1.,-5.,0.],[1.,5.,1.],[-2.5,22.,-2.5],[0.,-Q,0.],0),
+ puff_shape([8.,16.],[-1.,-5.,0.],[1.,5.,1.],[-2.5,22.,2.5],[0.,Q,0.],0),
+ puff_shape([4.,16.],[0.,-5.,0.],[1.,5.,1.],[2.5,22.,2.5],[0.,-Q,0.],0),
+ puff_shape([0.,16.],[0.,-5.,0.],[1.,5.,1.],[2.5,22.,-2.5],[0.,Q,0.],0),
+ puff_shape([8.,22.],[0.,0.,0.],[1.,1.,1.],[0.5,22.,2.5],[Q,0.,0.],0),
+ puff_shape([17.,21.],[-2.5,0.,0.],[5.,1.,1.],[0.,22.,-2.5],[-Q,0.,0.],0),
+];
+const PUFF_FULL:[PuffShape;13]=[
+ puff_shape([0.,0.],[-4.,-8.,-4.],[8.,8.,8.],[0.,22.,0.],P0,0),
+ puff_shape([24.,0.],[-2.,0.,-1.],[2.,1.,2.],[-4.,15.,-2.],P0,-1),
+ puff_shape([24.,3.],[0.,0.,-1.],[2.,1.,2.],[4.,15.,-2.],P0,1),
+ puff_shape([15.,17.],[-4.,-1.,0.],[8.,1.,0.],[0.,14.,-4.],[Q,0.,0.],0),
+ puff_shape([14.,16.],[-4.,-1.,0.],[8.,1.,1.],[0.,14.,0.],P0,0),
+ puff_shape([23.,18.],[-4.,-1.,0.],[8.,1.,0.],[0.,14.,4.],[-Q,0.,0.],0),
+ puff_shape([5.,17.],[-1.,-8.,0.],[1.,8.,0.],[-4.,22.,-4.],[0.,-Q,0.],0),
+ puff_shape([1.,17.],[0.,-8.,0.],[1.,8.,0.],[4.,22.,-4.],[0.,Q,0.],0),
+ puff_shape([15.,20.],[-4.,0.,0.],[8.,1.,0.],[0.,22.,-4.],[-Q,0.,0.],0),
+ puff_shape([15.,20.],[-4.,0.,0.],[8.,1.,0.],[0.,22.,0.],P0,0),
+ puff_shape([15.,20.],[-4.,0.,0.],[8.,1.,0.],[0.,22.,4.],[Q,0.,0.],0),
+ puff_shape([9.,17.],[-1.,-8.,0.],[1.,8.,0.],[-4.,22.,4.],[0.,Q,0.],0),
+ puff_shape([9.,17.],[0.,-8.,0.],[1.,8.,0.],[4.,22.,4.],[0.,-Q,0.],0),
+];
+pub fn puffer_parts(state:crate::pufferfish::PuffState,ticks:f32)->([MobPart;13],usize){
+    use crate::pufferfish::PuffState;
+    let defs:&[PuffShape]=match state{PuffState::Small=>&PUFF_SMALL,PuffState::Medium=>&PUFF_MID,PuffState::Full=>&PUFF_FULL};
+    let model=|d:PuffShape|{
+        let [x,y,z]=d.origin;let [w,h,l]=d.size;let [px,py,pz]=d.pivot;
+        let sheet=EntitySheet::Pufferfish;let tile=tex::TILE_WOOL;
+        let paint=if d.fin!=0{[88,143,172]}else{[216,169,66]};
+        let mut part=MobPart::bx(px+x+w*0.5,24.-(py+y+h),pz+z+l*0.5,w,h,l,tile,tile);
+        if h==0.{
+            // O rect útil de membrana é o topo; zero-height não amostra
+            // o deslocamento negativo de uma face degenerada.
+            part=part.flat(sheet,[d.uv[0]+l,d.uv[1],w,l],false,paint);
+        }else{part=part.sheet(sheet,d.uv,d.size,false,paint,Feature::None);}
+        let roll=if d.fin!=0{-(d.fin as f32)*(0.2-0.4*(0.2*ticks).sin())}else{-d.rotation[2]};
+        part.rotated(Vec3::new(px*PX,(24.-py)*PX,pz*PX),-d.rotation[0],d.rotation[1],roll)
+    };
+    (std::array::from_fn(|i|model(defs.get(i).copied().unwrap_or(defs[0]))),defs.len())
+}
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
     let parts: Vec<MobPart> = match sheet {
         EntitySheet::Salmon=>salmon_parts(0.,true).to_vec(),
+        EntitySheet::Pufferfish=>{
+            use crate::pufferfish::PuffState;
+            [PuffState::Small,PuffState::Medium,PuffState::Full].into_iter().flat_map(|state|{
+                let (parts,n)=puffer_parts(state,0.);parts.into_iter().take(n)
+            }).collect()
+        },
         EntitySheet::Bed => {
             let mut v = bed_parts(true);
             v.extend(bed_parts(false));
