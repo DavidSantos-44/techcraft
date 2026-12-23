@@ -274,7 +274,8 @@ impl App{
                         }
                     }else if one.item==crate::item::ITEM_SHEARS{
                         worn_tool=self.dispense_shears(target,one,random);worn_tool.is_some()
-                    }else if matches!(one.item,crate::item::ITEM_IRON_HELMET|crate::item::ITEM_IRON_CHESTPLATE|crate::item::ITEM_IRON_LEGGINGS|crate::item::ITEM_IRON_BOOTS){
+                    // Java 1.21.1 registers ElytraItem with the same ArmorItem behavior.
+                    }else if matches!(one.item,crate::item::ITEM_IRON_HELMET|crate::item::ITEM_IRON_CHESTPLATE|crate::item::ITEM_IRON_LEGGINGS|crate::item::ITEM_IRON_BOOTS|crate::item::ITEM_ELYTRA){
                         match self.equip_dispensed_armor(target,one){
                             Some(true)=>true,
                             Some(false)=>{self.drops.push(dispenser::ejection(one,p,state.facing,random));true},
@@ -901,8 +902,8 @@ mod audited_generic_dispenser_tests{
         a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:false}));
         a.world.set_block_quiet(lever,LEVER_OFF);
         let items=(0..1024).map(ItemId).filter(|id|dispenser::verified_generic_ejection(*id)).collect::<Vec<_>>();
-        assert_eq!(items.len(),96);assert!(items.iter().all(|&id|a.items.get(id).is_some()));
-        for id in [ITEM_CHEST,ITEM_HONEYCOMB,ITEM_FLINT_AND_STEEL,ITEM_FIREWORK_ROCKET,ITEM_BONE_MEAL,ITEM_SHEARS,ITEM_GLASS_BOTTLE,ITEM_ARMOR_STAND,ITEM_OAK_BOAT,ITEM_MINECART,ITEM_ELYTRA,ITEM_SADDLE,ITEM_TNT,ITEM_BUCKET,ITEM_WATER_BUCKET,ITEM_LAVA_BUCKET,ITEM_ARROW,crate::item::ITEM_EGG,ItemId(1023)]{assert!(!dispenser::verified_generic_ejection(id),"special {id:?}");}
+        assert_eq!(items.len(),171);assert!(items.iter().all(|&id|a.items.get(id).is_some()));
+        for id in [ITEM_CHEST,ITEM_HONEYCOMB,ITEM_FLINT_AND_STEEL,ITEM_FIREWORK_ROCKET,ITEM_BONE_MEAL,ITEM_SHEARS,ITEM_GLASS_BOTTLE,ITEM_ARMOR_STAND,ITEM_OAK_BOAT,ITEM_MINECART,ITEM_ELYTRA,ITEM_SADDLE,ITEM_TNT,ITEM_BUCKET,ITEM_WATER_BUCKET,ITEM_LAVA_BUCKET,ITEM_ARROW,crate::item::ITEM_EGG,crate::item::ITEM_GLOWSTONE,ItemId(1023)]{assert!(!dispenser::verified_generic_ejection(id),"special {id:?}");}
         let mut faces=[0;6];
         for (i,item) in items.into_iter().enumerate(){
             let facing=(i%6) as u8;faces[facing as usize]+=1;
@@ -920,8 +921,8 @@ mod audited_generic_dispenser_tests{
             a.tick_scoped_redstone(0.05);assert_eq!(a.drops.len(),1);
             assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(false));a.tick_scoped_redstone(0.);a.drops.clear();
         }
-        assert_eq!(faces,[16;6]);
-        println!("DISPENSER_GENERIC_CATALOG_OK verified=96 new=90 special_refused=19 faces=6 one_per_pulse=96 exact_stack_origin=96");
+        assert_eq!(faces,[29,29,29,28,28,28]);
+        println!("DISPENSER_GENERIC_CATALOG_OK verified=171 prior=96 extended=75 special_refused=20 faces=6 one_per_pulse=171 exact_stack_origin=171");
     }
     #[test]
     fn generic_dispense_vs_dropper_receiver_reopen_and_special_fail_closed(){
@@ -1095,5 +1096,73 @@ mod cumulative_dispenser_tests {
         for _ in 0..8 {a.tick_scoped_redstone(0.05);}
         check(&a);
         println!("DISPENSER_CUMULATIVE_APP_OK same_save=1 behaviors=5 pending=5 reopens=2 drops=2 duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod elytra_dispenser_tests {
+    use super::*;
+    use crate::{armor_stand::{QA_SEED,mark_arena,Stand},item::{ITEM_ELYTRA,ITEM_IRON_CHESTPLATE,ITEM_STICK},enchant::Enchantment};
+    #[test]
+    fn elytra_equips_empty_chest_slot_not_inventory_and_preserves_wear_in_save() {
+        let mut a=App::build(AudioEngine::silent_for_test);a.base_seed=QA_SEED;a.world=World::new(QA_SEED);mark_arena(&mut a.world);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Survival;a.eco=None;
+        let ps=[IVec3::new(4,150,4),IVec3::new(8,150,8),IVec3::new(12,150,4),IVec3::new(4,150,12)];
+        let face=IVec3::new(1,0,0);let ctrl=IVec3::new(0,0,-1);let target=ps.map(|p|p+face);
+        let pos=|p:IVec3|Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5);
+        a.player=Player::new(pos(target[0]));
+        for p in target {a.world.set_block_quiet(p+IVec3::new(0,-1,0),STONE);}
+        assert!(a.world.place_armor_stand_qa(Stand::new(pos(target[1]),0.).unwrap(),a.player.aabb()));
+        let sticks=ItemStack::new(&a.items,ITEM_STICK,64);a.survival.inventory.slots.fill(Some(sticks));
+        let mut wings=ItemStack::new(&a.items,ITEM_ELYTRA,1);wings.durability=Some(1);
+        wings.name=crate::item::ItemName::new("Elitros gastos");wings.enchants.set(Enchantment::Unbreaking,2);
+        let stand_wings=ItemStack{durability:Some(101),..wings};
+        let ordinary=ItemStack{durability:Some(432),..wings};
+        assert_eq!(a.items.get(ITEM_ELYTRA).unwrap().armor.unwrap().slot,crate::item::ArmorSlot::Chestplate);
+        for p in ps {
+            a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:false}));
+            a.world.set_block_quiet(p+ctrl,LEVER_OFF);
+        }
+        let put=|a:&mut App,p,stack|{a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(stack);};
+        let power=|a:&mut App,p,on|{assert_eq!(a.redstone.toggle_lever(&mut a.world,p+ctrl),Some(on));a.tick_scoped_redstone(0.);};
+        let pulse=|a:&mut App,p|{power(a,p,true);for _ in 0..4 {a.tick_scoped_redstone(0.05);}};
+        for (p,s) in ps.into_iter().take(3).zip([wings,stand_wings,ordinary]){put(&mut a,p,s);power(&mut a,p,true);}
+        for _ in 0..2 {a.tick_scoped_redstone(0.05);}
+        assert!(a.survival.armor[1].is_none()&&a.world.armor_stands()[0].armor[1].is_none()&&a.drops.is_empty());
+        let dir=std::env::temp_dir().join(format!("tc-qa-elytra-dispenser-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-elytra-dispenser".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+        a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;assert!(crate::armor_stand::qa_scope(&a.world));
+        a.tick_scoped_redstone(0.05);assert!(a.survival.armor[1].is_none()&&a.drops.is_empty());
+        a.tick_scoped_redstone(0.05);
+        assert_eq!(a.survival.armor[1],Some(wings));assert!(!a.elytra_equipped_usable());
+        assert_eq!(a.world.armor_stands()[0].armor[1],Some(stand_wings));
+        assert_eq!(a.survival.inventory.slots,[Some(sticks);36]);assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack,ordinary);
+        // An occupied chest slot refuses replacement; default item ejection retains exact components.
+        let replacement=ItemStack{durability:Some(331),..wings};
+        power(&mut a,ps[0],false);put(&mut a,ps[0],replacement);pulse(&mut a,ps[0]);
+        assert_eq!(a.survival.armor[1],Some(wings));assert_eq!(a.drops.len(),2);assert_eq!(a.drops[1].stack,replacement);
+        let chestplate=ItemStack::new(&a.items,ITEM_IRON_CHESTPLATE,1);a.survival.armor[1]=Some(chestplate);
+        power(&mut a,ps[0],false);put(&mut a,ps[0],replacement);pulse(&mut a,ps[0]);
+        assert_eq!(a.survival.armor[1],Some(chestplate));assert_eq!(a.drops.len(),3);assert_eq!(a.drops[2].stack,replacement);
+        // Zero durability is not a valid stored stack in TechCraft. The
+        // corrupted in-memory input is rejected, never consumed or ejected;
+        // remaining durability one is legal equipment, but prevents flight.
+        a.player=Player::new(pos(target[3]));a.survival.armor[1]=None;
+        let invalid=ItemStack{durability:Some(0),..wings};put(&mut a,ps[3],invalid);pulse(&mut a,ps[3]);
+        assert_eq!(a.world.dispensers.inventories[&ps[3]].slots[0],Some(invalid));
+        assert!(a.survival.armor[1].is_none());assert_eq!(a.drops.len(),3);
+        power(&mut a,ps[3],false);let usable=ItemStack{durability:Some(2),..wings};put(&mut a,ps[3],usable);pulse(&mut a,ps[3]);
+        assert_eq!(a.survival.armor[1],Some(usable));assert!(a.elytra_equipped_usable());
+        a.current_world=Some(entry);assert!(a.save_game(),"{}",a.error_message);
+        a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.survival.armor[1],Some(usable));assert!(a.elytra_equipped_usable());assert_eq!(a.survival.inventory.slots,[Some(sticks);36]);
+        assert_eq!(a.world.armor_stands()[0].armor[1],Some(stand_wings));assert!(ps.into_iter().all(|p|a.world.dispensers.inventories[&p].slots[0].is_none()));
+        assert_eq!(a.drops.len(),3);assert_eq!(a.drops.iter().filter(|d|d.stack==ordinary).count(),1);
+        assert_eq!(a.drops.iter().filter(|d|d.stack==replacement).count(),2);
+        println!("DISPENSER_ELYTRA_APP_OK player=2 stand=1 full_inventory=1 occupied=2 empty_drop=1 worn_1=1 usable_2=1 invalid_0_retained=1 exact=1 reopens=2 duplicate=0");
     }
 }
