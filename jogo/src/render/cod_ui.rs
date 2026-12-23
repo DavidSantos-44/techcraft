@@ -309,3 +309,73 @@ fn tropical_real_app_two_patterns_and_reopens(){
     }
     println!("TROPICAL_REAL_APP_OK capture=2 release=2 patterns=2 health=2 names=2 reopens=2 xp=2 parts=5_6");
 }
+
+#[cfg(test)]
+#[test]
+fn school_real_app_reacquires_after_reopen_and_capture_detaches(){
+    use crate::{cod::CodRecord,pufferfish::PuffState,item::{ITEM_WATER_BUCKET,ITEM_SALMON_BUCKET,ItemName},save::PlayerSave};
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-school-{}-{nonce}",std::process::id()));
+    std::fs::create_dir(&root).unwrap();struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(root.clone());let seed=62;
+    let mut world=World::new(seed);
+    for x in 3..=13{for z in 3..=13{for y in 159..165{
+        world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else if (160..=162).contains(&y)&&(5..=11).contains(&x)&&(5..=11).contains(&z){crate::block::WATER}else{crate::block::AIR});
+    }}}
+    let records:[CodRecord;3]=std::array::from_fn(|i|CodRecord{species:FishSpecies::Salmon,puff:PuffState::Small,tropical:None,id:i as u32+1,
+        pos:Vec3::new(6.5+i as f32*2.,160.3,8.5),yaw:0.,health:2,name:ItemName::new(["Um","Dois","Tres"][i])});
+    assert!(world.set_cod_records(&records));
+    let feet=Vec3::new(8.5,160.,12.5);
+    let mut survival=SurvivalState::new();survival.mode=GameMode::Creative;
+    let items=ItemRegistry::new();let water=ItemStack::new(&items,ITEM_WATER_BUCKET,1);survival.inventory.slots[0]=Some(water);
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA cardume",seed,GameMode::Creative.name()).unwrap();
+    save::save_game(&world,&PlayerSave::new(feet,0.,0.,feet,survival),&Default::default(),&entry.save_path).unwrap();
+    crate::advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());
+    app.load_save_from(&entry.save_path).unwrap();app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;
+    assert!(app.cod.school_metrics_qa().is_none());
+    app.cod.set_schooling_qa(true);
+    let mut max_step=0f32;
+    let gather=|app:&mut App,max_step:&mut f32|->(u32,u32,usize){
+        let mut previous:[Vec3;3]=std::array::from_fn(|i|app.cod.records().find(|r|r.id==i as u32+1).unwrap().pos);
+        for t in 1..=240{
+            app.update_cod(0.1);
+            for i in 0..3{let p=app.cod.records().find(|r|r.id==i as u32+1).unwrap().pos;
+                *max_step=(*max_step).max((p-previous[i]).length());previous[i]=p;}
+            if let Some((follower,leader))=(1..=3).find_map(|id|app.cod.school_leader_qa(id).map(|leader|(id,leader))){
+                assert!(app.cod.school_size_qa(leader).unwrap()>=2);
+                assert_eq!(app.cod.records().find(|r|r.id==follower).unwrap().species,FishSpecies::Salmon);
+                return (follower,leader,t);
+            }
+        }
+        panic!("cardume não adquiriu em 240 passos");
+    };
+    let (_,_,first)=gather(&mut app,&mut max_step);
+    assert!(app.save_game());app.load_save_from(&entry.save_path).unwrap();app.eco=None;app.cod.set_schooling_qa(true);
+    for id in 1..=3{assert_eq!(app.cod.school_leader_qa(id),None);assert_eq!(app.cod.school_size_qa(id),Some(1));}
+    let (_,leader,second)=gather(&mut app,&mut max_step);
+    let record=*app.cod.records().find(|r|r.id==leader).unwrap();
+    let followers:Vec<_>=(1..=3).filter(|&id|app.cod.school_leader_qa(id)==Some(leader)).collect();assert!(!followers.is_empty());
+    // Real player ray and bucket. Try clear directions without moving the
+    // fish or forging the hit result.
+    let mut aimed=false;
+    for angle in 0..16{
+        let a=angle as f32*std::f32::consts::TAU/16.;
+        let target=record.pos+Vec3::new(0.,0.15,0.);
+        let eye=target+Vec3::new(a.cos()*2.1,0.,a.sin()*2.1);
+        app.player=Player::new(eye-Vec3::new(0.,1.62,0.));
+        let d=target-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        if app.cod.target(&app.world,app.player.eye(),app.player.look_dir(),4.5)==Some(leader){aimed=true;break;}
+    }
+    assert!(aimed,"líder visível para balde");
+    assert!(app.use_bucket(None));assert_eq!(app.survival.inventory.held(),Some(water));
+    assert!(!app.cod.records().any(|r|r.id==leader));
+    for id in followers{assert_eq!(app.cod.school_leader_qa(id),None);}
+    let bucket=app.survival.inventory.slots.iter().flatten().find(|s|s.item==ITEM_SALMON_BUCKET).unwrap();
+    assert_eq!(bucket.name,record.name);assert_eq!(bucket.fish_bucket_health.unwrap().get(),record.health);
+    assert!(app.save_game());app.load_save_from(&entry.save_path).unwrap();app.eco=None;
+    assert_eq!(app.cod.records().filter(|r|r.species==FishSpecies::Salmon).count(),2);
+    assert!(app.survival.inventory.slots.iter().flatten().any(|s|s.item==ITEM_SALMON_BUCKET&&s.name==record.name));
+    assert!(max_step<=0.094);
+    println!("SCHOOL_REAL_APP_OK acquired=2 capture=1 persisted=2 reopens=2 transient=1 max_step={max_step:.6} first={first} second={second}");
+}
