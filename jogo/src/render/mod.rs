@@ -4794,8 +4794,44 @@ impl App {
 
     /// Poção na mão: arremessável voa como projétil; de beber começa
     /// o gole cronometrado (conclui em `drink_tick`).
+    fn tick_lingering_clouds(&mut self,dt:f32){
+        let player_alive=self.survival.mode==GameMode::Survival&&!self.survival.is_dead();
+        let player_bb=self.player.aabb();
+        let survival=&mut self.survival;let mobs=&mut self.mobs;let world=&self.world;
+        let particles=&mut self.particles;let eye=self.player.eye();
+        let art=crate::texpack::global().is_some_and(|p|p.lingering_particles_present());
+        self.endgame.lingering.tick_with_visual(dt,|cloud|{
+            let Some((kind,amp,ticks))=crate::lingering::effect(cloud.item)else{return;};
+            if player_alive&&cloud.offer(0,player_bb){survival.effects.apply_java_duration(kind,amp,ticks as f32/20.);cloud.consume(0);}
+            for mob in mobs.iter_mut(){
+                if !cloud.alive(){break;}
+                if world.is_resident(mob.pos.block_pos())&&crate::alchemy::lingering_mob_eligible(mob,kind)&&cloud.offer(mob.id,mob.aabb()){
+                    mob.effects.apply_java_duration(kind,amp,ticks as f32/20.);cloud.consume(mob.id);
+                }
+            }
+        },|cloud|{
+            if art&&(cloud.pos-eye).length()<48.{
+                if let Some(d)=crate::lingering::definition(cloud.item){
+                    let color=crate::tipped_arrow::color(d.kind).unwrap().map(|v|v as f32/255.);
+                    particles.emit_lingering_cloud(cloud.pos,cloud.radius,cloud.waiting(),color);
+                }
+            }
+        });
+    }
     fn use_potion(&mut self) -> bool {
         let Some(held) = self.held_stack() else { return false };
+        if crate::lingering::definition(held.item).is_some(){
+            let nonce=self.endgame.lingering.launch_nonce();
+            let mut seq=0u64;
+            let seed=self.base_seed^nonce.wrapping_mul(0x9e3779b97f4a7c15);
+            let velocity=crate::lingering::launch_velocity(self.player.yaw,self.player.pitch,self.player.vel,self.player.on_ground,||{
+                seq+=1;let bits=crate::eggs::hatch_roll(seed,seq);(bits>>11)as f64/(1u64<<53)as f64
+            });
+            self.endgame.projectiles.push(Projectile::splash(self.player.eye()-Vec3::new(0.,0.1,0.),velocity,held.item).with_origin(crate::endgame::ProjectileOrigin::Player));
+            if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+            self.audio.play(Sound::LingeringThrow,0.5);
+            return true;
+        }
         let Some(spec) = potion_spec(held.item) else { return false };
         if spec.splash {
             let eye = self.player.eye();
@@ -10018,6 +10054,16 @@ impl App {
                     }
                     continue;
                 }
+                if projectile.kind==ProjectileKind::SplashPotion&&projectile.item.is_some_and(|i|crate::lingering::definition(i).is_some()){
+                    use crate::endgame::{WitchImpact,step_thrown_potion};
+                    let impact=step_thrown_potion(&mut projectile,&self.world,None,&self.mobs,None,dt);
+                    match impact{
+                        WitchImpact::Flying=>self.endgame.projectiles.push(projectile),
+                        WitchImpact::Expired=>{},
+                        _=>if let Some(item)=projectile.item{self.audio.play(Sound::LingeringBreak,0.5);self.endgame.lingering.emit(projectile.pos,item);},
+                    }
+                    continue;
+                }
                 if let crate::endgame::ProjectileOrigin::Mob{kind:MobKind::Witch,id}=projectile.origin{
                     if projectile.kind==ProjectileKind::SplashPotion{
                         use crate::endgame::{WitchImpact,step_witch_splash};
@@ -10906,6 +10952,7 @@ impl App {
             }
         }
         self.tick_projectiles(dt,targetable);
+        self.tick_lingering_clouds(dt);
         // Vazio abaixo da ilha final (e de qualquer mundo): dano contínuo
         // no survival; criativo volta para a chegada/spawn.
         if self.player.pos.y < -8.0 {
@@ -11048,10 +11095,10 @@ impl App {
         self.tick_regular_furnaces(dt);
         // Suportes preparam mesmo com a tela fechada (20 s por passo).
         let mut brewed = 0;
-        for state in self.brewing.values_mut() {
-            if state.tick(dt.min(0.1)) {
-                brewed += 1;
-            }
+        for (pos,state) in self.brewing.iter_mut() {
+            let (finished,remainder)=state.tick_with_remainder(dt.min(0.1));
+            if finished{brewed+=1;}
+            if let Some(stack)=remainder{self.drops.push(DroppedItem::from_block(stack,*pos));}
         }
         if brewed > 0 {
             self.audio.play(Sound::UiClick, 0.8);
@@ -12752,9 +12799,9 @@ impl App {
                     out.push(GpuVertex {
                         position: [p.x,p.y,p.z],
                         normal: [n.x,n.y,n.z],
-                        color: [1.0,1.0,1.0,1.0],
+                        color: if particle.is_lingering_effect(){[particle.tint[0],particle.tint[1],particle.tint[2],1.]}else{[1.0,1.0,1.0,1.0]},
                         uv: quad.uv[index],
-                        tile: u32::from(particle.tile),
+                        tile: u32::from(particle.particle_frame_tile()),
                         light: [1.0,1.0],
                     });
                 }
@@ -22829,3 +22876,4 @@ fn barrel_open_visual_qa_remesh_only_on_viewer_transitions(){
 #[cfg(test)] mod husk_app_test;
 #[cfg(test)] mod cave_spider_app_test;
 #[cfg(test)] mod tipped_arrow_app_test;
+#[cfg(test)] mod lingering_app_test;

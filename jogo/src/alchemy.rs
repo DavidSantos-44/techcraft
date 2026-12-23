@@ -692,7 +692,7 @@ pub fn potion_spec(item: ItemId) -> Option<PotionSpec> {
 }
 
 pub fn is_potion(item: ItemId) -> bool {
-    potion_spec(item).is_some()
+    potion_spec(item).is_some()||crate::lingering::definition(item).is_some()
 }
 
 /// Item que representa a poção no inventário (água de beber tem ID
@@ -725,6 +725,7 @@ pub fn is_brewing_ingredient(item: ItemId) -> bool {
             | ITEM_REDSTONE
             | ITEM_GLOWSTONE_DUST
             | ITEM_GUNPOWDER
+            | crate::item::ITEM_DRAGON_BREATH
     )
 }
 
@@ -736,6 +737,13 @@ pub fn is_bottle(item: ItemId) -> bool {
 /// Um passo de preparo: garrafa + ingrediente → garrafa nova, ou
 /// `None` se a combinação não faz nada (ingrediente não é consumido).
 pub fn brew_step(bottle: ItemId, ingredient: ItemId) -> Option<ItemId> {
+    if ingredient==crate::item::ITEM_DRAGON_BREATH{return crate::lingering::from_splash(bottle);}
+    if crate::lingering::definition(bottle).is_some(){
+        // Only reference-verified lingering container conversion is
+        // enabled in this front. Other ingredient mixes need their exact
+        // Java potion table; do not inherit approximate legacy mixes.
+        return None;
+    }
     let spec = potion_spec(bottle)?;
     let out = |kind: PotionKind, variant: PotionVariant, splash: bool| {
         let next = PotionSpec { kind, variant, splash };
@@ -894,20 +902,30 @@ impl BrewingStandState {
     /// preparo (para som/aviso da casca). Conservação: ingrediente e
     /// carga só são gastos na conclusão, e só garrafa que transforma
     /// muda — as outras ficam intactas.
-    pub fn tick(&mut self, dt: f32) -> bool {
-        self.tick_with_rule(dt, brew_step)
+    pub fn tick(&mut self,dt:f32)->bool{
+        // This legacy API has no world position to drop a remainder.
+        // Never silently discard a bottle from a multi-item ingredient.
+        if self.ingredient.is_some_and(|s|s.item==crate::item::ITEM_DRAGON_BREATH&&s.count>1){return false;}
+        self.tick_with_remainder(dt).0
+    }
+    pub fn tick_with_remainder(&mut self,dt:f32)->(bool,Option<ItemStack>){
+        self.tick_with_rule_remainder(dt,brew_step)
     }
 
     pub(crate) fn tick_with_rule(
         &mut self, dt: f32, step: impl Fn(ItemId, ItemId) -> Option<ItemId> + Copy,
     ) -> bool {
+        if self.ingredient.is_some_and(|s|s.item==crate::item::ITEM_DRAGON_BREATH&&s.count>1){return false;}
+        self.tick_with_rule_remainder(dt,step).0
+    }
+    fn tick_with_rule_remainder(&mut self,dt:f32,step:impl Fn(ItemId,ItemId)->Option<ItemId>+Copy)->(bool,Option<ItemStack>){
         if dt <= 0.0 {
-            return false;
+            return (false,None);
         }
         if self.ingredient_changed() || !self.can_brew_with(step) {
             self.brew_remaining = 0.0;
             self.brewing_ingredient = None;
-            return false;
+            return (false,None);
         }
         if self.brew_remaining <= 0.0 {
             // Começando: se não há carga, consome 1 pó de blaze do
@@ -926,12 +944,12 @@ impl BrewingStandState {
         }
         self.brew_remaining -= dt;
         if self.brew_remaining > 0.0 {
-            return false;
+            return (false,None);
         }
         self.brew_remaining = 0.0;
         self.brewing_ingredient = None;
-        let Some(ingredient) = self.ingredient else { return false };
-        let mut transformed = false;
+        let Some(ingredient) = self.ingredient else { return (false,None) };
+        let mut transformed = false;let mut remainder=None;
         for bottle in self.bottles.iter_mut() {
             if let Some(stack) = bottle {
                 // Pilha com mais de 1 garrafa nunca transforma: a tela
@@ -949,12 +967,14 @@ impl BrewingStandState {
             self.fuel_charges = self.fuel_charges.saturating_sub(1);
             if let Some(ing) = self.ingredient.as_mut() {
                 ing.count -= 1;
-                if ing.count == 0 {
-                    self.ingredient = None;
-                }
+                if ingredient.item==crate::item::ITEM_DRAGON_BREATH{
+                    let bottle=ItemStack{item:crate::item::ITEM_GLASS_BOTTLE,count:1,durability:None,enchants:crate::enchant::EnchantSet::new(),name:None,shulker_box:None,hive_payload:None};
+                    if ing.count==0{self.ingredient=Some(bottle);}else{remainder=Some(bottle);}
+                }else if ing.count==0{self.ingredient=None;}
+
             }
         }
-        transformed
+        (transformed,remainder)
     }
 
     /// Tudo que cai ao quebrar o suporte (ingrediente, combustível e
@@ -1133,4 +1153,10 @@ pub fn apply_arrow_effect_to_mob(mob:&mut Mob,e:crate::tipped_arrow::ArrowEffect
         if delta>0.{mob.health=(mob.health+delta).min(mob.def().max_health);false}
         else{mob.hurt(-delta*if mob.kind==MobKind::Witch{0.15}else{1.},Vec3::ZERO)}
     }else{mob.effects.apply_java_duration(e.kind,e.amplifier,e.ticks as f32/20.);false}
+}
+
+/// Lingering cloud checks target eligibility before consuming radius.
+pub fn lingering_mob_eligible(mob:&Mob,kind:EffectKind)->bool{
+    mob.health>0.&&mob.health.is_finite()&&!(kind==EffectKind::Poison&&matches!(mob.kind,MobKind::Spider|MobKind::CaveSpider))
+    &&!(matches!(kind,EffectKind::Poison|EffectKind::Regeneration)&&ignores_poison_and_regen(mob.kind,crate::vanilla_data::global().map(|d|&d.tags)))
 }

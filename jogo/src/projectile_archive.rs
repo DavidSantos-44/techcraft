@@ -82,7 +82,7 @@ fn valid_projectile(p:Projectile)->bool{
         &&p.pos.x.abs()<=30_000_010.&&p.pos.z.abs()<=30_000_010.&&p.pos.y.abs()<=1_000_000.
         &&p.vel.length()<=1000.&&(0.0..=100_000.).contains(&p.damage)
         &&p.lifetime>0.&&p.lifetime<=3600.&&p.age>=0.&&p.age<=p.lifetime
-        &&if p.kind==K::SplashPotion{p.item.and_then(crate::alchemy::potion_spec).is_some_and(|s|s.splash)}else{p.item.is_none()}
+        &&if p.kind==K::SplashPotion{p.item.is_some_and(|item|crate::alchemy::potion_spec(item).is_some_and(|s|s.splash)||(p.origin==O::Player&&crate::lingering::definition(item).is_some()))}else{p.item.is_none()}
 }
 fn put_projectile(out:&mut Vec<u8>,p:Projectile){
     out.push(kind_code(p.kind));out.push(u8::from(p.recoverable)|u8::from(p.creative_owner)<<1);

@@ -949,6 +949,9 @@ pub enum ProjectileEvent {
 pub enum WitchImpact{Flying,Expired,Block,Player,Mob(u64)}
 pub fn step_witch_splash(p:&mut Projectile,world:&World,player:Option<Aabb>,mobs:&[crate::mobs::Mob],dt:f32)->WitchImpact{
     let owner=match p.origin{ProjectileOrigin::Mob{kind:crate::mobs::MobKind::Witch,id}=>id,_=>return WitchImpact::Expired};
+    step_thrown_potion(p,world,player,mobs,Some(owner),dt)
+}
+pub(crate) fn step_thrown_potion(p:&mut Projectile,world:&World,player:Option<Aabb>,mobs:&[crate::mobs::Mob],owner:Option<u64>,dt:f32)->WitchImpact{
     if p.kind!=ProjectileKind::SplashPotion||!dt.is_finite()||dt<=0.{return WitchImpact::Flying;}
     let before=(p.age*20.+0.0001).floor();
     p.age+=dt.min(0.05);
@@ -963,7 +966,7 @@ pub fn step_witch_splash(p:&mut Projectile,world:&World,player:Option<Aabb>,mobs
     if let Some(d)=player.and_then(|bb|ray_hit_aabb(bb,p.pos,ray,distance)){
         if d<distance{impact=WitchImpact::Player;distance=d;}
     }
-    for m in mobs.iter().filter(|m|m.id!=owner&&m.health>0.&&m.health.is_finite()&&world.is_resident(m.pos.block_pos())){
+    for m in mobs.iter().filter(|m|Some(m.id)!=owner&&m.health>0.&&m.health.is_finite()&&world.is_resident(m.pos.block_pos())){
         if let Some(d)=ray_hit_aabb(m.aabb(),p.pos,ray,distance){
             if d<distance{impact=WitchImpact::Mob(m.id);distance=d;}
         }
@@ -1430,6 +1433,7 @@ pub struct EndgameState {
     pub boss: Option<DragonBoss>,
     pub projectiles: Vec<Projectile>,
     pub dragon_breath: crate::breath::BreathField,
+    pub lingering:crate::lingering::Clouds,
     pub crystal_link: CrystalLink,
     pub gateway_cooldown: f32,
     pub shulkers: crate::shulker::Sentries,
@@ -1443,7 +1447,7 @@ impl Default for EndgameState {
             crystal_mask: (1u16 << CRYSTAL_COUNT) - 1,
             boss: None,
             projectiles: Vec::new(),
-            dragon_breath: crate::breath::BreathField::default(),
+            dragon_breath: crate::breath::BreathField::default(),lingering:crate::lingering::Clouds::default(),
             crystal_link: CrystalLink::default(),
             gateway_cooldown: 0.0,
             shulkers: crate::shulker::Sentries::default(),

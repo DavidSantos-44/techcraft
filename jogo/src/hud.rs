@@ -3607,7 +3607,13 @@ fn push_java_item_tooltip_with_data(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32
             let seconds=e.ticks/20;format!("{name}{rank} ({}:{:02})",seconds/60,seconds%60)
         }
     });
-    let lore=arrow_lore.as_deref().or(lore);
+    let lingering_lore=view.name.and_then(crate::lingering::item_for_name).and_then(crate::lingering::effect).map(|(kind,amp,ticks)|{
+        let key=crate::tipped_arrow::effect_translation_key(kind);
+        let name=data.and_then(|d|d.display_name(key)).unwrap_or(kind.name());
+        let rank=match amp{0=>"",1=>" II",3=>" IV",_=>""};let seconds=ticks/20;
+        format!("{name}{rank} ({}:{:02})",seconds/60,seconds%60)
+    });
+    let lore=arrow_lore.as_deref().or(lingering_lore.as_deref()).or(lore);
     let enchantments=view.enchantments.iter().map(|(e,level)| {
         let name=data.and_then(|data|data.display_name(e.translation_key())).unwrap_or(e.def().name);
         let level=match level { 1=>"I",2=>"II",3=>"III",4=>"IV",5=>"V",_=>"?" };

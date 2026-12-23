@@ -10,6 +10,7 @@ pub mod slime;
 pub mod husk;
 pub mod cave_spider;
 pub mod tipped_arrow;
+pub mod lingering;
 pub mod ambience;
 pub mod anim;
 pub mod audio;

@@ -9,6 +9,17 @@ const HEIGHT: f32 = 0.5;
 const BOTTLE_REACH: f32 = 2.0;
 const BOTTLE_SHRINK: f32 = 0.5;
 
+/// Shared Java AreaEffectCloud spatial test: thin AABB and horizontal
+/// center radius. Dragon breath uses exactly its previous geometry.
+pub(crate) fn cloud_bounds(pos:Vec3,radius:f32)->Aabb{
+    Aabb{min:pos-Vec3::new(radius,0.,radius),max:pos+Vec3::new(radius,HEIGHT,radius)}
+}
+pub(crate) fn cloud_contact(pos:Vec3,radius:f32,target:Aabb)->bool{
+    if !cloud_bounds(pos,radius).intersects(target){return false;}
+    let x=(target.min.x+target.max.x)*0.5-pos.x;
+    let z=(target.min.z+target.max.z)*0.5-pos.z;
+    x*x+z*z<=radius*radius
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BreathSource {
     Fireball,
@@ -98,13 +109,7 @@ impl DragonBreath {
         }
     }
 
-    pub fn bounds(self) -> Aabb {
-        Aabb {
-            min: self.pos - Vec3::new(self.radius, 0.0, self.radius),
-            max: self.pos + Vec3::new(self.radius, HEIGHT, self.radius),
-        }
-    }
-
+    pub fn bounds(self)->Aabb{cloud_bounds(self.pos,self.radius)}
     /// Prazo de reaplicação é independente por vítima e por nuvem.
     /// O chamador guarda o marco junto ao identificador da vítima.
     pub fn damage_at(self, target: Aabb, next_allowed: &mut u16) -> Option<f32> {
@@ -112,13 +117,8 @@ impl DragonBreath {
             || self.is_waiting()
             || self.age % CHECK_TICKS != 0
             || self.age < *next_allowed
-            || !self.bounds().intersects(target)
+            || !cloud_contact(self.pos,self.radius,target)
         {
-            return None;
-        }
-        let x = (target.min.x + target.max.x) * 0.5 - self.pos.x;
-        let z = (target.min.z + target.max.z) * 0.5 - self.pos.z;
-        if x * x + z * z > self.radius * self.radius {
             return None;
         }
         *next_allowed = self.age + REAPPLICATION_TICKS;

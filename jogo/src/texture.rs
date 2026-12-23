@@ -534,7 +534,9 @@ pub const TILE_CAVE_SPIDER_SHEET:u16=TILE_HUSK_SHEET+1;
 pub const TILE_TIPPED_ARROW_FIRST:u16=TILE_CAVE_SPIDER_SHEET+1;
 pub const TILE_STRAY_BODY:u16=TILE_TIPPED_ARROW_FIRST+12;
 pub const TILE_STRAY_CLOTHING:u16=TILE_STRAY_BODY+1;
-pub const ATLAS_LAYERS:u32=TILE_STRAY_CLOTHING as u32+1;
+pub const TILE_LINGERING_FIRST:u16=TILE_STRAY_CLOTHING+1;
+pub const TILE_LINGERING_PARTICLE_FIRST:u16=TILE_LINGERING_FIRST+12;
+pub const ATLAS_LAYERS:u32=TILE_LINGERING_PARTICLE_FIRST as u32+8;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4704,6 +4706,8 @@ pub fn generate_atlas() -> Vec<u8> {
     // Tipped arrows: 12 effect tints, no fabricated local art.
     out.resize(out.len()+12*tile_bytes,0);
     out.resize(out.len()+2*tile_bytes,0);
+    out.resize(out.len()+12*tile_bytes,0);
+    out.resize(out.len()+8*tile_bytes,0);
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

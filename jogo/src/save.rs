@@ -993,7 +993,11 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None);
-    wrap_arrow_metadata(crate::cave_spider::wrap(crate::husk::wrap(crate::slime::wrap(crate::witch::wrap(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),world,extras,others)
+    wrap_lingering(wrap_arrow_metadata(crate::cave_spider::wrap(crate::husk::wrap(crate::slime::wrap(crate::witch::wrap(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),world,extras,others),world,extras,others)
+}
+fn wrap_lingering(base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
+    let states=std::iter::once((world,extras)).chain(others.iter().copied()).filter_map(|(w,e)|e.endgame.map(|s|(w.dimension,s)));
+    crate::lingering::wrap(base,states)
 }
 fn wrap_arrow_metadata(base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
     let states=std::iter::once((world,extras)).chain(others.iter().copied()).filter_map(|(w,e)|e.endgame.map(|s|(w.dimension,s)));
@@ -1092,7 +1096,7 @@ pub fn game_to_bytes_with_discoveries(
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
 ) -> Result<Vec<u8>,SaveError> {
     let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress)?;
-    Ok(wrap_arrow_metadata(crate::cave_spider::wrap(crate::husk::wrap(crate::slime::wrap(crate::witch::wrap(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),world,extras,others))
+    Ok(wrap_lingering(wrap_arrow_metadata(crate::cave_spider::wrap(crate::husk::wrap(crate::slime::wrap(crate::witch::wrap(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),std::iter::once(world).chain(others.iter().map(|(w,_)|*w))),world,extras,others),world,extras,others))
 }
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_with_discoveries_inner(
@@ -3226,6 +3230,12 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    if save_version_of(data)==Some(crate::lingering::VERSION){
+        let (base,payload)=crate::lingering::split(data)?;
+        let version=save_version_of(&base).ok_or(SaveError::CorruptChunk)?;
+        if !supported_outer_save_version(version)&&version!=crate::witch::VERSION&&version!=crate::slime::VERSION&&version!=crate::husk::VERSION&&version!=crate::cave_spider::VERSION&&version!=crate::tipped_arrow::VERSION{return Err(SaveError::CorruptChunk);}
+        let mut game=game_from_bytes(&base)?;crate::lingering::restore_save(&mut game,payload)?;return Ok(game);
+    }
     if save_version_of(data)==Some(crate::tipped_arrow::VERSION){
         let (base,payload)=crate::tipped_arrow::split(data)?;
         let version=save_version_of(&base).ok_or(SaveError::CorruptChunk)?;
@@ -5076,7 +5086,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_BARREL|SAVE_VERSION_DISPENSER|SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-jukebox")]
     if save_version_of(bytes)==Some(crate::jukebox_archive::VERSION){game_from_bytes(bytes)?;}
-    if matches!(save_version_of(bytes),Some(crate::projectile_archive::VERSION|crate::witch::VERSION|crate::slime::VERSION|crate::husk::VERSION|crate::cave_spider::VERSION|crate::tipped_arrow::VERSION)){game_from_bytes(bytes)?;}
+    if matches!(save_version_of(bytes),Some(crate::projectile_archive::VERSION|crate::witch::VERSION|crate::slime::VERSION|crate::husk::VERSION|crate::cave_spider::VERSION|crate::tipped_arrow::VERSION|crate::lingering::VERSION)){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
 }
 
@@ -5085,7 +5095,7 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) 
     use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 
     let next = save_version_of(bytes).ok_or(SaveError::BadMagic)?;
-    if !supported_outer_save_version(next) && next!=crate::witch::VERSION && next!=crate::slime::VERSION && next!=crate::husk::VERSION && next!=crate::cave_spider::VERSION && next!=crate::tipped_arrow::VERSION && !experimental.contains(&next) {
+    if !supported_outer_save_version(next) && next!=crate::witch::VERSION && next!=crate::slime::VERSION && next!=crate::husk::VERSION && next!=crate::cave_spider::VERSION && next!=crate::tipped_arrow::VERSION && next!=crate::lingering::VERSION && !experimental.contains(&next) {
         return Err(SaveError::UnsupportedVersion(next));
     }
     match File::open(path) {
@@ -5093,7 +5103,7 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) 
             let mut header = [0u8; 8];
             old.read_exact(&mut header)?;
             let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
-            if !supported_outer_save_version(previous) && previous!=crate::witch::VERSION && previous!=crate::slime::VERSION && previous!=crate::husk::VERSION && previous!=crate::cave_spider::VERSION && previous!=crate::tipped_arrow::VERSION && !experimental.contains(&previous) {
+            if !supported_outer_save_version(previous) && previous!=crate::witch::VERSION && previous!=crate::slime::VERSION && previous!=crate::husk::VERSION && previous!=crate::cave_spider::VERSION && previous!=crate::tipped_arrow::VERSION && previous!=crate::lingering::VERSION && !experimental.contains(&previous) {
                 return Err(SaveError::UnsupportedVersion(previous));
             }
             if previous != next {
@@ -6244,7 +6254,7 @@ fn decoracao_animais_mixed_envelopes_all_twenty_four(){
     assert_eq!(crate::texture::TILE_SLIME_BALL,crate::texture::TILE_WITCH_HAT+1);
     assert_eq!(crate::texture::TILE_SLIME_SHEET,crate::texture::TILE_SLIME_BALL+1);
     assert_eq!(crate::texture::TILE_MAGMA_CUBE_SHEET,crate::texture::TILE_SLIME_SHEET+1);
-    assert_eq!(crate::texture::ATLAS_LAYERS,crate::texture::TILE_BARREL_TOP as u32+25);
+    assert_eq!(crate::texture::ATLAS_LAYERS,crate::texture::TILE_BARREL_TOP as u32+45);
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",

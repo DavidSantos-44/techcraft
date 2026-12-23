@@ -971,6 +971,13 @@ pub fn recipes() -> Vec<Recipe> {
         recipe.initial_planks=Some((true,true));
         result.push(recipe);
     }
+    // Vanilla crafting_special_tippedarrow: eight normal arrows
+    // surrounding one lingering potion in an exact 3x3 grid.
+    let a=Some(crate::item::ITEM_ARROW);
+    for potion in crate::lingering::ids(){
+        let out=crate::lingering::tipped(potion).unwrap();
+        result.push(Recipe::shaped("flecha com efeito",&[&[a,a,a],&[a,Some(potion),a],&[a,a,a]],out,8));
+    }
     result
 }
 

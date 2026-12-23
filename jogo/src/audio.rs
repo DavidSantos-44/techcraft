@@ -318,7 +318,7 @@ pub enum Sound {
     /// Eventos Java separados, somente com recurso local; ausência fica silenciosa.
     BarrelOpen,
     BarrelClose,
-    WitchDrink,WitchThrow,WitchHurt,WitchDeath,HuskHurt,HuskDeath,HuskConvert,StrayHurt,StrayDeath,
+    WitchDrink,WitchThrow,WitchHurt,WitchDeath,HuskHurt,HuskDeath,HuskConvert,StrayHurt,StrayDeath,LingeringThrow,LingeringBreak,
     /// Fornalha/máquina trabalhando por perto (zumbido discreto).
     MachineHum,
     Thunder,
@@ -586,7 +586,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.30, 0.07, 0.35, 0.30, 50.0);
             out
         }
-        Sound::Silence|Sound::BarrelOpen|Sound::BarrelClose|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath=>Vec::new(),
+        Sound::Silence|Sound::BarrelOpen|Sound::BarrelClose|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak=>Vec::new(),
         Sound::MachineHum => {
             // Zumbido discreto de 1 s (tocado em loop espaçado, baixo).
             let mut out = s.buffer(1.0);

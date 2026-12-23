@@ -2598,6 +2598,9 @@ impl TexturePack {
         self.tiles.get(&tile)
     }
 
+    pub fn lingering_particles_present(&self)->bool{
+        (0..8).all(|i|self.tiles.contains_key(&(tex::TILE_LINGERING_PARTICLE_FIRST+i)))
+    }
     pub fn item_icon(&self, name: &str) -> Option<&Image> {
         self.item_icons.get(name)
     }
@@ -3370,6 +3373,19 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.tiles_loaded = tiles.len();
 
     let mut item_icons: HashMap<&'static str, Image> = HashMap::new();
+    let mut lingering_local:HashMap<u16,Image>=HashMap::new();
+    if let (Ok(overlay),Ok(base))=(source.read_image(&texture_rel("item/potion_overlay")),source.read_image(&texture_rel("item/lingering_potion"))){
+        let overlay=overlay.first_frame();let base=base.first_frame().scaled(overlay.width,overlay.height);
+        for id in crate::lingering::ids(){
+            let d=crate::lingering::definition(id).unwrap();let name=crate::lingering::name(id).unwrap();
+            let tile=tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
+            let image=lingering_local.entry(tile).or_insert_with(||overlay.tinted(crate::tipped_arrow::color(d.kind).unwrap()).composite(&base));
+            tiles.entry(tile).or_insert_with(||image.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+            item_icons.insert(name,image.scaled(16,16));
+        }
+    }
+    let particle_frames:Option<Vec<_>>=(0..8).map(|i|source.read_image(&texture_rel(&format!("particle/effect_{}",7-i))).ok().map(|img|img.first_frame().scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE))).collect();
+    if let Some(frames)=particle_frames{for (i,img) in frames.into_iter().enumerate(){tiles.insert(tex::TILE_LINGERING_PARTICLE_FIRST+i as u16,img);}}
     // Java item model: layer0 tinted head, then uncolored layer1 base.
     // Compose each distinct effect color once, not once per frame.
     let mut tipped_local:HashMap<u16,Image>=HashMap::new();
@@ -3447,6 +3463,10 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         let tile=tex::TILE_TIPPED_ARROW_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
         if let Some(img)=tipped_local.get(&tile){drop_icons.push((crate::item::ItemId(crate::tipped_arrow::FIRST+i as u16),img.clone()));}
     }
+    for id in crate::lingering::ids(){
+        let d=crate::lingering::definition(id).unwrap();let tile=tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
+        if let Some(img)=lingering_local.get(&tile){drop_icons.push((id,img.clone()));}
+    }
     let mut hud = load_hud_sprites(&source, &mut report.warnings);
     if hud.inventory_panel.is_some() || hud.creative_personal_panel.is_some() { hud.inventory_portrait = portrait::load(&source); }
     report.hud_loaded = hud.loaded_names();
@@ -3490,6 +3510,13 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             // pre-existing packed atlas UV/capacity.
             sprite.atlas_image=None;sprite.atlas_uv=None;
             inventory_models.insert(d.name,sprite);
+        }
+    }
+    for id in crate::lingering::ids(){
+        let d=crate::lingering::definition(id).unwrap();let name=crate::lingering::name(id).unwrap();
+        let tile=tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
+        if let Some(mut sprite)=lingering_local.get(&tile).and_then(|img|inventory_models::finish(img.scaled_nearest(16,16))){
+            sprite.atlas_image=None;sprite.atlas_uv=None;inventory_models.insert(name,sprite);
         }
     }
     let menu_icon_atlas = pack_menu_icon_atlas(&mut inventory_models);
@@ -3921,4 +3948,34 @@ fn stray_local_two_sheets_preserve_prior(){
     let stride=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let at=tex::TILE_STRAY_BODY as usize*stride;
     assert_eq!(before[..at],after[..at]);assert_eq!(&after[at..at+4],&[80,120,40,255]);assert_eq!(&after[at+stride..at+stride+4],&[20,10,180,255]);
     println!("STRAY_ART_OK sheets=2 prefix_exact=1 distinct=1");
+}
+
+
+#[cfg(test)]
+#[test]
+fn lingering_local_bottle_particle_frames_and_atlas(){
+    let root=std::env::temp_dir().join(format!("tc-lingering-art-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let folder=root.join("assets/minecraft/textures/item");std::fs::create_dir_all(&folder).unwrap();
+    let overlay=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,8,6,0,0,0,114,182,13,36,0,0,0,16,73,68,65,84,120,156,99,248,15,4,12,32,0,99,0,0,87,186,7,249,172,152,168,44,0,0,0,0,73,69,78,68,174,66,96,130u8];let body=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,8,6,0,0,0,114,182,13,36,0,0,0,18,73,68,65,84,120,156,99,96,0,130,128,10,141,255,12,48,6,0,25,103,3,223,21,85,135,223,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    std::fs::write(folder.join("potion_overlay.png"),overlay).unwrap();std::fs::write(folder.join("lingering_potion.png"),body).unwrap();
+    let particles=root.join("assets/minecraft/textures/particle");std::fs::create_dir_all(&particles).unwrap();
+    for i in 0..8{std::fs::write(particles.join(format!("effect_{i}.png")),overlay).unwrap();}
+    let pack=load_from_path(&root).unwrap();assert!(pack.lingering_particles_present());
+    let item=crate::lingering::ids().find(|&i|crate::lingering::effect(i).is_some_and(|(k,_,ticks)|k==crate::alchemy::EffectKind::Slowness&&ticks==450)).unwrap();
+    let name=crate::lingering::name(item).unwrap();let icon=pack.item_icon(name).unwrap();
+    assert_eq!(icon.pixel(0,0),[139,175,224,255]);assert_eq!(icon.pixel(15,0),[80,120,40,255]);
+    assert!(pack.inventory_model_sprite(name).is_some());assert!(pack.creative_model_sprite(name).is_some());assert!(pack.drop_icons.iter().any(|(id,_)|*id==item));
+    // The potion_overlay fixture also supplies an ORIGINAL overlay to
+    // existing potion specs; compare with same pack minus lingering
+    // bottle and particles, rather than blank atlas.
+    let before=tex::generate_atlas();let mut after=before.clone();apply_pack_to_atlas(&pack,&mut after);
+    std::fs::remove_file(folder.join("lingering_potion.png")).unwrap();
+    std::fs::remove_file(particles.join("effect_0.png")).unwrap();
+    let old=load_from_path(&root).unwrap();assert!(!old.lingering_particles_present());assert!(old.item_icon(name).is_none());
+    let mut earlier=before.clone();apply_pack_to_atlas(&old,&mut earlier);
+    let at=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize*tex::TILE_LINGERING_FIRST as usize;
+    assert_eq!(earlier[..at],after[..at]);
+    println!("LINGERING_ART_OK bottle=1 effect_frames=8 missing_fail_closed=1 prefix_exact=1");
 }
