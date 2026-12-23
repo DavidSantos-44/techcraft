@@ -1487,8 +1487,9 @@ impl ItemRegistry {
             let d=crate::lingering::definition(id).unwrap();let name=crate::lingering::name(id).unwrap();
             add(ItemDef{max_stack:1,..material(id,name,crate::tipped_arrow::color(d.kind).unwrap().map(|v|v as f32/255.),tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap())});
         }
-        #[cfg(feature="qa-redstone-block")]
-        add(ItemDef{places:Some(crate::block::REDSTONE_BLOCK),..material(ITEM_REDSTONE_BLOCK,"bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)});
+        if crate::block::qa_redstone_block_enabled(){
+            add(ItemDef{places:Some(crate::block::REDSTONE_BLOCK),..material(ITEM_REDSTONE_BLOCK,"bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)});
+        }
         Self { defs }
     }
 

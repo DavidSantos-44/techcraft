@@ -576,7 +576,9 @@ pub const TILE_STRAY_CLOTHING:u16=TILE_STRAY_BODY+1;
 pub const TILE_LINGERING_FIRST:u16=TILE_STRAY_CLOTHING+1;
 pub const TILE_LINGERING_PARTICLE_FIRST:u16=TILE_LINGERING_FIRST+12;
 pub const TILE_REDSTONE_BLOCK:u16=TILE_LINGERING_PARTICLE_FIRST+8;
-pub const ATLAS_LAYERS:u32=TILE_REDSTONE_BLOCK as u32+cfg!(feature="qa-redstone-block") as u32;
+/// Legacy static prefix. QA's optional extra layer is obtained at runtime.
+pub const ATLAS_LAYERS:u32=TILE_REDSTONE_BLOCK as u32;
+pub fn atlas_layers()->u32{ATLAS_LAYERS+crate::block::qa_redstone_block_enabled() as u32}
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4220,7 +4222,7 @@ pub(crate) fn inventory_procedural_tile(tile: u16) -> Option<crate::texpack::Ima
 /// vez na inicialização. Cada texel do desenho 32×32 vira 2×2 com o
 /// detalhe fino de `detail64`.
 pub fn generate_atlas() -> Vec<u8> {
-    let mut out = Vec::with_capacity((ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
+    let mut out = Vec::with_capacity((atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     for layer in 0..TILE_COUNT {
         // Resolve camada -> (tile real, variante). Variante muda só a
         // semente do ruído: mesma paleta/estrutura, desenho diferente.
@@ -4882,9 +4884,10 @@ pub fn generate_atlas() -> Vec<u8> {
     out.resize(out.len()+12*tile_bytes,0);
     out.resize(out.len()+8*tile_bytes,0);
     // Own neutral placeholder, local Java texture replaces it once.
-    #[cfg(feature="qa-redstone-block")]
-    for _ in 0..(TILE_SIZE*TILE_SIZE){out.extend_from_slice(&[171,22,26,255]);}
-    debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
+    if crate::block::qa_redstone_block_enabled(){
+        for _ in 0..(TILE_SIZE*TILE_SIZE){out.extend_from_slice(&[171,22,26,255]);}
+    }
+    debug_assert_eq!(out.len(), (atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }
 

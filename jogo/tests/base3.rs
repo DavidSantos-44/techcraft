@@ -176,7 +176,7 @@ fn brilho_da_face_noite_mantem_tocha() {
 #[test]
 fn texturas_procedurais_atlas_e_mips() {
     let atlas = generate_atlas();
-    assert_eq!(atlas.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
+    assert_eq!(atlas.len(), (jogo_voxel::texture::atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     assert_eq!(atlas, generate_atlas(), "atlas tem que ser determinístico");
 
     let tile_bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;

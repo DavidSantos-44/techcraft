@@ -70,7 +70,7 @@ fn atlas_64x64_com_todos_os_tiles_e_rachaduras() {
     assert_eq!(VARIANT_BASE, TILE_BASE_COUNT);
     assert_eq!(TILE_COUNT, TILE_BASE_COUNT + VARIANT_TILES.len() as u32 * 3);
     let atlas = generate_atlas();
-    assert_eq!(atlas.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
+    assert_eq!(atlas.len(), (jogo_voxel::texture::atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     // Nenhum tile vazio nem magenta de "tile desconhecido".
     for tile in 0..TILE_COUNT as u16 {
         assert!(

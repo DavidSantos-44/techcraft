@@ -1,0 +1,91 @@
+name: "QA V111: scope runtime T and same executable common"
+on:
+  push:
+    branches: ['dot/qa-redstone-block-runtime']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Um exe real em seis processos, autorização e atlas prefix
+        run: |
+          cargo +stable build --locked --features qa-redstone-block --example dot_qa_redstone_runtime
+          if($LASTEXITCODE -ne 0){throw 'Build'}
+          $exe=(Resolve-Path target/debug/examples/dot_qa_redstone_runtime.exe).Path
+          $root=Join-Path $env:RUNNER_TEMP ('rsb-runtime-'+[guid]::NewGuid().ToString())
+          $qa=Join-Path $root qa
+          $normal=Join-Path $root normal
+          New-Item -ItemType Directory -Path $qa,$normal | Out-Null
+          $marker=Join-Path $qa 'qa-redstone-block-root.txt'
+          'TECHCRAFT QA REDSTONE BLOCK ROOT 1' | Set-Content -Encoding ascii -LiteralPath $marker
+          $fixture=Join-Path $root 'fixture.dvxl'
+          function Probe([string]$cwd,[string]$mode,[string]$label){
+            Push-Location $cwd
+            try {
+              $prefix=Join-Path $root ($label+'.bin')
+              $out=@(& $exe $mode $fixture $prefix)
+              $status=$LASTEXITCODE
+              $out | Write-Output
+              if($status -ne 0 -or -not($out -cmatch ('REDSTONE_RUNTIME_OK on='+[int]($mode -ceq 'on')))){throw $label}
+            } finally { Pop-Location }
+          }
+          try {
+            $env:TECHCRAFT_QA_REDSTONE_BLOCK='1'
+            $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$qa
+            Probe $qa on T
+            Probe $normal off wrongcwd
+            $env:TECHCRAFT_QA_REDSTONE_BLOCK=$null
+            $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$null
+            Probe $normal off normal
+            Probe $qa off noenv
+            $env:TECHCRAFT_QA_REDSTONE_BLOCK='0'
+            $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$qa
+            Probe $qa off flag0
+            $env:TECHCRAFT_QA_REDSTONE_BLOCK='1'
+            'INVALID' | Set-Content -Encoding ascii -LiteralPath $marker
+            Probe $qa off invalidmarker
+            $hash=(Get-FileHash -LiteralPath (Join-Path $root 'T.bin')).Hash
+            foreach($label in @('wrongcwd','normal','noenv','flag0','invalidmarker')){
+              if((Get-FileHash -LiteralPath (Join-Path $root ($label+'.bin'))).Hash -cne $hash){throw 'Prefixo atlas divergiu'}
+            }
+            Write-Output "REDSTONE_RUNTIME_MATRIX_OK on=1 off=5 prefix=6 exact=1 hash=$hash"
+          } finally {
+            $env:TECHCRAFT_QA_REDSTONE_BLOCK=$null
+            $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$null
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
+      - name: Tests cfg(test) preserve V111 e App
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,experimental-hidden-effects,qa-redstone-block --lib redstone_block_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'REDSTONE_BLOCK_CORE_OK') -or -not($out -cmatch 'REDSTONE_BLOCK_V111_OK') -or -not($out -cmatch 'REDSTONE_BLOCK_CARRIERS_OK') -or -not($out -cmatch 'REDSTONE_BLOCK_APP_OK')){throw 'Regressao V111'}
+      - name: Compilar normal e QA
+        run: |
+          cargo +stable check --locked --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,experimental-hidden-effects,qa-redstone-block --lib --bins --tests
+          if($LASTEXITCODE -ne 0){throw 'QA'}
+          cargo +stable check --locked --lib --bins --tests
+          if($LASTEXITCODE -ne 0){throw 'Normal'}

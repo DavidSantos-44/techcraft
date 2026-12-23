@@ -54,7 +54,7 @@ const NEIGHBORS: [(i32, i32, i32); 6] = [
 
 /// Este bloco é fonte ligada? Emite 15.
 pub fn is_source_on(id: BlockId) -> bool {
-    (cfg!(feature="qa-redstone-block")&&id==crate::block::REDSTONE_BLOCK)
+    (id==crate::block::REDSTONE_BLOCK&&crate::block::qa_redstone_block_enabled())
         || id == LEVER_ON
         || id == BUTTON_ON
         || id == crate::block::STONE_PLATE_ON
@@ -178,7 +178,7 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let lateral=|side| {
         let p=IVec3::new(pos.x+side*dz,pos.y,pos.z-side*dx);
         let id=world.get_block(p);
-        if cfg!(feature="qa-redstone-block")&&id==crate::block::REDSTONE_BLOCK{15}
+        if id==crate::block::REDSTONE_BLOCK&&crate::block::qa_redstone_block_enabled(){15}
         else{wire_power(id).unwrap_or_else(||diode_output_to(id,p,pos))}
     };
     comparator_evaluate(rear_power,lateral(-1),lateral(1),state.subtract)
@@ -223,7 +223,7 @@ fn connected_wire_side(world: &World, pos: IVec3, facing: u8) -> bool {
         return comp.facing / 2 == facing / 2;
     }
     if let Some(s)=crate::observer::state(id){return s.facing==facing;}
-    (cfg!(feature="qa-redstone-block")&&id==crate::block::REDSTONE_BLOCK)
+    (id==crate::block::REDSTONE_BLOCK&&crate::block::qa_redstone_block_enabled())
         || is_wire(id) || matches!(id, LEVER_OFF | LEVER_ON | BUTTON_OFF | BUTTON_ON |
         REDSTONE_TORCH_ON | crate::block::REDSTONE_TORCH_OFF)
         || detector_rail_state(id).is_some()

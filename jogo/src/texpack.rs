@@ -1849,6 +1849,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
 /// geometria própria (nunca textura errada silenciosa).
 pub fn tile_for_texture_path(path: &str) -> Option<u16> {
     for spec in TILE_SPECS {
+        if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
         if spec.paths.contains(&path) {
             return Some(spec.tile);
         }
@@ -3329,12 +3330,13 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     let source = Source::open(path)?;
     let mut report = PackReport {
         source: path.display().to_string(),
-        tiles_mapped: TILE_SPECS.len() + POTION_TINTS.len() * 2 + 1,
-        items_mapped: ITEM_ICON_SPECS.len(),
+        tiles_mapped: TILE_SPECS.iter().filter(|s|s.tile!=tex::TILE_REDSTONE_BLOCK||crate::block::qa_redstone_block_enabled()).count() + POTION_TINTS.len() * 2 + 1,
+        items_mapped: ITEM_ICON_SPECS.iter().filter(|s|s.name!="bloco de redstone"||crate::block::qa_redstone_block_enabled()).count(),
         ..Default::default()
     };
     let mut tiles: HashMap<u16, Image> = HashMap::new();
     for spec in TILE_SPECS {
+        if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
         match build_spec_image(&source, spec.paths, spec.tint, spec.overlay, spec.crop, &mut report.warnings) {
             Some(image) => {
                 tiles.insert(spec.tile, image.scaled(tex::TILE_SIZE, tex::TILE_SIZE));
@@ -3477,6 +3479,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
 
     let mut inventory_cubes = HashMap::new();
     for spec in ITEM_ICON_SPECS {
+        if spec.name=="bloco de redstone"&&!crate::block::qa_redstone_block_enabled(){continue;}
         if let Some(image) =
             build_spec_image(&source, spec.paths, spec.tint, spec.overlay, spec.crop, &mut report.warnings)
         {
@@ -3814,7 +3817,7 @@ mod ender_chest_art_tests {
         let bytes = (tex::TILE_SIZE * tex::TILE_SIZE * 4) as usize;
         let prev = EntitySheet::Chest.layer() as usize * bytes;
         let ender = EntitySheet::EnderChest.layer() as usize * bytes;
-        assert_eq!(atlas.len(), tex::ATLAS_LAYERS as usize * bytes);
+        assert_eq!(atlas.len(), tex::atlas_layers() as usize * bytes);
         let following = atlas[ender+bytes..].to_vec();
         let old_chest = atlas[prev..prev+bytes].to_vec();
         assert_ne!(old_chest, atlas[ender..ender+bytes]);

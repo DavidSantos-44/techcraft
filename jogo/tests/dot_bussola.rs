@@ -85,7 +85,7 @@ fn ferro_em_cruz_e_redstone_produzem_uma_unica_bussola() {
 fn fallback_tem_32_camadas_panorama_e_cor_certa_na_ponta() {
     let atlas = generate_atlas();
     let stride = (TILE_SIZE * TILE_SIZE * 4) as usize;
-    assert_eq!(atlas.len(), ATLAS_LAYERS as usize * stride);
+    assert_eq!(atlas.len(), jogo_voxel::texture::atlas_layers() as usize * stride);
     let mut distinct = std::collections::HashSet::new();
     for frame in 0..FRAMES {
         let t = usize::from(tile(frame)) * stride;

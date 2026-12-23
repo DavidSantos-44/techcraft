@@ -114,6 +114,9 @@ function Try-Prepare-Ship([string]$Tool, [string]$Java, [string]$QaRoot) {
 }
 
 try {
+    # These may never be inherited by M/N/S or a package lacking the T scene.
+    $env:TECHCRAFT_QA_REDSTONE_BLOCK = $null
+    $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT = $null
     $malhaFlags=@('TECHCRAFT_MALHA_PARCIAL','TECHCRAFT_ENTITY_FACE_ARRAY','TECHCRAFT_PERF_HUD_EXATO','TECHCRAFT_PERF_VISIBLE_QUEUE','TECHCRAFT_QA_MALHA_AB_ROOT','TECHCRAFT_QA_MALHA_AB_MODE')
     foreach ($flag in $malhaFlags) { Remove-Item -LiteralPath ("Env:" + $flag) -ErrorAction SilentlyContinue }
     if (-not $MalhaAB) {
@@ -282,7 +285,31 @@ try {
     }
     $env:TECHCRAFT_QA_SHULKER_ROOT = $shulkerRoot
     if ($shulkerRoot -and $env:TECHCRAFT_QA_SHULKER_ROOT -cne $qa) { throw 'Raiz shulker não vinculada à sessão T.' }
+    # Only T, only the signed disposable root and its real prepared scene.
+    $redstoneRootMarker=Join-Path $qa 'qa-redstone-block-root.txt'
+    $redstoneScene=Join-Path $worlds 'qa-bloco-redstone'
+    $markerExists=Test-Path -LiteralPath $redstoneRootMarker
+    $sceneExists=Test-Path -LiteralPath $redstoneScene
+    if ($markerExists -ne $sceneExists) { throw 'Cena de redstone sem marcador correspondente.' }
+    if ($markerExists) {
+        $marker=Get-Item -LiteralPath $redstoneRootMarker -Force
+        $dir=Get-Item -LiteralPath $redstoneScene -Force
+        if ($marker.PSIsContainer -or ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            -not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-Content -LiteralPath $redstoneRootMarker -Raw).Trim() -cne 'TECHCRAFT QA REDSTONE BLOCK ROOT 1') {
+            throw 'Raiz ou marcador de bloco de redstone inválido.'
+        }
+        foreach ($name in @('meta.cfg','mundo.dvxl')) {
+            $file=Get-Item -LiteralPath (Join-Path $redstoneScene $name) -Force
+            if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Save de redstone fora da cena descartável.'
+            }
+        }
+        $env:TECHCRAFT_QA_REDSTONE_BLOCK = '1'
+        $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT = $qa
+    }
     if ($PrepararSemAbrir) {
+        Write-Output ("GENERAL_REDSTONE_ROOT_MODE enabled="+[int]($env:TECHCRAFT_QA_REDSTONE_BLOCK -ceq '1' -and $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT -ceq $qa))
         $packageMode = [int]$deferred
         Write-Output "GENERAL_TRAIL_MENU_MODE deferred=$packageMode"
         Write-Output ("GENERAL_SHIP_MENU_MODE deferred=" + [int]$shipDeferred)

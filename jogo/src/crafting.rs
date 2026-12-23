@@ -989,8 +989,7 @@ pub fn recipes() -> Vec<Recipe> {
         let out=crate::lingering::tipped(potion).unwrap();
         result.push(Recipe::shaped("flecha com efeito",&[&[a,a,a],&[a,Some(potion),a],&[a,a,a]],out,8));
     }
-    #[cfg(feature="qa-redstone-block")]
-    {
+    if crate::block::qa_redstone_block_enabled(){
         result.push(Recipe::shaped("bloco de redstone",&[&[r;3],&[r;3],&[r;3]],crate::item::ITEM_REDSTONE_BLOCK,1));
         result.push(Recipe::shapeless("po de redstone",vec![crate::item::ITEM_REDSTONE_BLOCK],ITEM_REDSTONE,9));
     }

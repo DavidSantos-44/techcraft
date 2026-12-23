@@ -104,7 +104,7 @@ mod tests{
         let app=App::build(AudioEngine::silent_for_test);
         assert_eq!(crate::texture::TILE_ARMADILLO_SCUTE,crate::texture::TILE_WOLF_COLLAR_FIRST);
         assert_eq!(crate::texture::TILE_PUFFERFISH_BUCKET,crate::texture::TILE_GLOW_BERRIES+1);
-        assert_eq!(crate::texture::ATLAS_LAYERS,crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+cfg!(feature="qa-redstone-block") as u32);
+        assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+crate::block::qa_redstone_block_enabled() as u32);
         for variant in WolfVariant::ALL{
             let pos=Vec3::new(8.5,150.,8.5);
             let mut wolf=Mob::new_wolf_variant(pos,9,variant);
@@ -146,7 +146,7 @@ mod tests{
         let instance=Instance::new(InstanceDescriptor{backends:util::backend_bits_from_env().unwrap_or(Backends::PRIMARY),..Default::default()});
         let adapter=pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).unwrap();
         let caps=adapter.limits();let info=adapter.get_info();
-        let static_layers=crate::texture::ATLAS_LAYERS;
+        let static_layers=crate::texture::atlas_layers();
         let integrated_layers=static_layers+162;
         assert!(caps.max_texture_array_layers>=integrated_layers);
         let mut limits=Limits::downlevel_defaults().using_resolution(caps.clone());limits.max_texture_array_layers=integrated_layers;

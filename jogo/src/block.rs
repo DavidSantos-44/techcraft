@@ -263,6 +263,38 @@ pub const FINAL_FRAME: BlockId = BlockId(187);
 pub const FINAL_FRAME_EYE: BlockId = BlockId(188);
 /// QA reserved, separate ItemId970; 941..945 reserved for shulker directions.
 pub const REDSTONE_BLOCK:BlockId=BlockId(946);
+
+/// Process-local QA authorization, fixed at the first registry/atlas
+/// access. A normal executable (even built with the QA feature) remains
+/// off; only a signed disposable working root may enable the inventory.
+pub fn qa_redstone_block_enabled()->bool{
+    #[cfg(not(feature="qa-redstone-block"))]
+    {false}
+    #[cfg(feature="qa-redstone-block")]
+    {
+        static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+        *ENABLED.get_or_init(||{
+            let flag=std::env::var_os("TECHCRAFT_QA_REDSTONE_BLOCK");
+            let root=std::env::var_os("TECHCRAFT_QA_REDSTONE_BLOCK_ROOT");
+            // Existing internal unit fixtures need no filesystem handoff.
+            // The integration/example/executable library is not cfg(test).
+            #[cfg(test)]
+            if flag.is_none()&&root.is_none(){return true;}
+            if flag.as_deref()!=Some(std::ffi::OsStr::new("1")){return false;}
+            let Some(root)=root.map(std::path::PathBuf::from)else{return false;};
+            let Ok(meta)=std::fs::symlink_metadata(&root)else{return false;};
+            if !meta.is_dir()||meta.file_type().is_symlink(){return false;}
+            let Ok(canonical)=root.canonicalize()else{return false;};
+            let Some(cwd)=std::env::current_dir().ok().and_then(|p|p.canonicalize().ok())else{return false;};
+            if cwd!=canonical{return false;}
+            let marker=canonical.join("qa-redstone-block-root.txt");
+            let Ok(meta)=std::fs::symlink_metadata(&marker)else{return false;};
+            meta.is_file()&&!meta.file_type().is_symlink()&&meta.len()<=64
+                &&std::fs::read_to_string(marker).is_ok_and(|s|s.trim()=="TECHCRAFT QA REDSTONE BLOCK ROOT 1")
+        })
+    }
+}
+
 pub const FINAL_PORTAL: BlockId = BlockId(189);
 pub const END_CRYSTAL: BlockId = BlockId(190);
 pub const CHORUS_STEM: BlockId = BlockId(191);
@@ -3165,8 +3197,7 @@ impl BlockRegistry {
                 colors:[[0.54,0.68,0.28];3],tiles:[s.tile();3],hardness:0.,preferred_tool:None,min_tool_tier:0,
                 drop:if s.berries{Some((it::ITEM_GLOW_BERRIES,1,1))}else{None},xp_drop:(0,0),..stone});
         }
-        #[cfg(feature="qa-redstone-block")]
-        {
+        if qa_redstone_block_enabled(){
             debug_assert_eq!(r.defs.len(),941);
             // Reserved 941..945 have precisely the previous unknown-ID fallback.
             r.defs.resize(REDSTONE_BLOCK.0 as usize,r.defs[0]);
