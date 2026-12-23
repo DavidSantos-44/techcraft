@@ -1,0 +1,41 @@
+name: 'TechCraft: dispensador equipa élitros'
+on:
+  push:
+    branches: ['dot/qa-dispensador-elytra']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Equipar élitros no jogador e suporte, desgaste e inventário lotado
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo test --locked --features render,audio,experimental-jukebox-audio --lib elytra_dispenser_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_ELYTRA_APP_OK player=2 stand=1 full_inventory=1 occupied=2 empty_drop=1 worn_1=1 usable_2=1 invalid_0_retained=1 exact=1 reopens=2 duplicate=0')){throw 'Elitros App inválidos'}
+      - name: Regressões de máquinas, suporte e armadura
+        working-directory: jogo
+        run: |
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib dispenser -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib suporte_armadura_qa -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --test survival --test dot_escudo --test dot_drops_save
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
