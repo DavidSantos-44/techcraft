@@ -218,12 +218,12 @@ impl SurvivalState {
         self.absorption = 0.0;
     }
 
-    fn grant_golden_apple_absorption(&mut self) {
-        // Reaplicações repõem os quatro pontos, não somam quatro a cada maçã.
+    fn grant_golden_apple_absorption(&mut self, amplifier:u8) {
+        // Reaplicações repõem até o teto do nível, sem somar escudos.
         let before = self.absorption();
-        self.effects.apply(EffectKind::Absorption, 0, 120.0);
-        if self.effects.has(EffectKind::Absorption) {
-            self.absorption = before.max(4.0);
+        self.effects.apply(EffectKind::Absorption, amplifier, 120.0);
+        if self.effects.amplifier(EffectKind::Absorption)==Some(amplifier) {
+            self.absorption = before.max(4.0*(f32::from(amplifier)+1.));
         }
     }
 
@@ -548,7 +548,7 @@ impl SurvivalState {
             return false;
         };
         stack.count > 0 && registry.get(stack.item).is_some_and(|d| d.food.is_some())
-            && (self.hunger < MAX_HUNGER || matches!(stack.item, crate::item::ITEM_GOLDEN_APPLE | crate::item::ITEM_CHORUS_FRUIT))
+            && (self.hunger < MAX_HUNGER || matches!(stack.item, crate::item::ITEM_GOLDEN_APPLE | crate::item::ITEM_ENCHANTED_GOLDEN_APPLE | crate::item::ITEM_CHORUS_FRUIT))
             && (registry.food_remainder(stack.item).is_none() || stack.count == 1)
     }
 
@@ -572,7 +572,13 @@ impl SurvivalState {
         // Java 1.21.1: regeneração II por 100 ticks, absorção I por 2400.
         if stack.item == crate::item::ITEM_GOLDEN_APPLE {
             self.effects.apply_java_periodic(EffectKind::Regeneration, 1, 100);
-            self.grant_golden_apple_absorption();
+            self.grant_golden_apple_absorption(0);
+        }
+        if stack.item == crate::item::ITEM_ENCHANTED_GOLDEN_APPLE {
+            self.effects.apply_java_periodic(EffectKind::Regeneration,1,400);
+            self.effects.apply(EffectKind::Resistance,0,300.);
+            self.effects.apply(EffectKind::FireResistance,0,300.);
+            self.grant_golden_apple_absorption(3);
         }
         if stack.item == crate::item::ITEM_SPIDER_EYE {
             // Java 1.21.1: veneno I por 100 ticks, chance 100%.

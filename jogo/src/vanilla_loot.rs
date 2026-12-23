@@ -1867,3 +1867,24 @@ fn shulker_audita_probabilidade_no_jar_local() {
     }
     println!("amostra de {N} sementes por nível: {counts:?}");
 }
+
+#[cfg(test)]
+#[test]
+fn enchanted_golden_apple_local_loot_only_no_invented_fallback(){
+    use crate::item::ITEM_ENCHANTED_GOLDEN_APPLE;
+    let fixture=br#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:enchanted_golden_apple"}]}]}"#;
+    let registry=ItemRegistry::new();
+    let absent=bake_loot(&[],&IdResolver::new());assert!(absent.chest_table(ChestLootKind::DesertTemple).is_none());
+    let raw=[("chests/desert_pyramid".into(),fixture.to_vec())];
+    let mut resolver=IdResolver::new();
+    assert!(bake_loot(&raw,&resolver).chest_table(ChestLootKind::DesertTemple).is_none());
+    // Injeção explícita somente no teste; nunca no resolvedor de mundos comuns.
+    resolver.by_vanilla_id.insert("enchanted_golden_apple".into(),"maca dourada encantada");
+    let baked=bake_loot(&raw,&resolver);
+    let table=baked.chest_table(ChestLootKind::DesertTemple).unwrap();
+    for seed in 0..32{
+        assert_eq!(table.roll(&LootContext::new(seed),&registry,&|_|None),vec![ItemStack::new(&registry,ITEM_ENCHANTED_GOLDEN_APPLE,1)]);
+    }
+    assert!(baked.chest_table(ChestLootKind::ShipwreckSupply).is_none());
+    println!("ENCHANTED_GOLDEN_APPLE_LOOT_OK fixture=32 absent=2 normal_disabled=1 no_fallback=1");
+}

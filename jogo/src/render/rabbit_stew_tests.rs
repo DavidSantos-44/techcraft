@@ -266,3 +266,29 @@ fn beetroot_soup_app_shapeless_full_inventory_and_two_reopens(){
     std::fs::remove_dir_all(root).unwrap();
     println!("BEETROOT_SOUP_APP_OK placements=252 invalid_recipe_refused=3 full_craft_refused=1 full_hunger_refused=1 stack=1 hunger=6 saturation=7.2 bowl=1 full_inventory=1 reopens=2 same_version=1");
 }
+
+#[test]
+fn enchanted_golden_apple_app_consumes_and_saves_four_effects(){
+    use crate::{alchemy::EffectKind,item::ITEM_ENCHANTED_GOLDEN_APPLE};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(797);
+    app.world.set_block_quiet(IVec3::new(8,149,8),crate::block::GRASS);
+    app.player=Player::new(Vec3::new(8.5,150.,8.5));app.player.pitch=0.9;
+    app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_ENCHANTED_GOLDEN_APPLE,2));
+    app.survival.inventory.selected=0;app.survival.hunger=20.;app.survival.saturation=0.;
+    app.mouse_right=true;app.use_right(true);assert!(app.eating.is_active());
+    for _ in 1..EAT_TICKS{app.tick_eating(0.05);assert_eq!(app.survival.absorption(),0.);}
+    app.tick_eating(0.05);app.mouse_right=false;
+    assert_eq!(app.held_stack().unwrap().count,1);assert_eq!(app.survival.absorption(),16.);
+    assert_eq!(app.survival.effects.amplifier(EffectKind::Absorption),Some(3));
+    let (applied,_)=app.survival.damage_reduced(5.,&app.items);assert!((applied-4.).abs()<1e-6);
+    assert_eq!(app.survival.absorption(),12.);
+    let effects=app.survival.effects.clone();
+    let root=std::env::temp_dir().join(format!("tc-enchanted-golden-app-{}",std::process::id()));std::fs::create_dir(&root).unwrap();let path=root.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA maca encantada".into(),slug:"qa-maca-encantada".into(),dir:root.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());app.load_save_from(&path).unwrap();assert_eq!(app.survival.absorption(),12.);
+    assert_eq!(app.survival.effects,effects);assert_eq!(app.held_stack().unwrap().item,ITEM_ENCHANTED_GOLDEN_APPLE);
+    assert_eq!(app.held_stack().unwrap().count,1);std::fs::remove_dir_all(root).unwrap();
+    println!("ENCHANTED_GOLDEN_APPLE_APP_OK full_hunger=1 eat=32 effects=4 shield_before=16 shield_after=12 reopen=1");
+}

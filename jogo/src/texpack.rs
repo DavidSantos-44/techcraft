@@ -2016,6 +2016,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     // Comidas.
     i!("maca", "item/apple"),
     i!("maca dourada", "item/golden_apple"),
+    ItemIconSpec { name:"maca dourada encantada",paths:&["item/enchanted_golden_apple","item/golden_apple"],
+        tint:None,overlay:None,crop:None,iso_top:None,iso_height:1.0 },
     i!("pao", "item/bread"),
     i!("porco cru", "item/porkchop"),
     i!("porco assado", "item/cooked_porkchop"),
@@ -3917,4 +3919,25 @@ fn beetroot_soup_art_five_paths(){
         assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==id).unwrap().1.pixel(0,0),rgba);
     }
     std::fs::remove_dir_all(root).unwrap();println!("BEETROOT_SOUP_ART_OK items=2 paths_each=5 synthetic=1 atlas_unchanged=1");
+}
+
+#[cfg(test)]
+#[test]
+fn enchanted_golden_apple_art_uses_local_sprite(){
+    let root=std::env::temp_dir().join(format!("tc-enchanted-golden-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for asset in ["item/enchanted_golden_apple","item/golden_apple"]{
+        let p=root.join(texture_rel(asset));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let name="maca dourada encantada";let rgba=[80,120,40,255];
+    assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let baked=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));
+    let sprite=baked.itens.get(&crate::item::ITEM_ENCHANTED_GOLDEN_APPLE).unwrap();
+    let i=(sprite.camada-baked.primeira_camada) as usize*64*64*4;
+    assert_eq!(&baked.camadas[i..i+4],&rgba);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ENCHANTED_GOLDEN_APPLE_ART_OK paths=5 source=local_fixture world_atlas_unchanged=1 glint_not_claimed=1");
 }

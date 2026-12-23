@@ -154,3 +154,59 @@ fn save_preserva_absorcao_parcial_e_leite_tira_sem_dobrar() {
     assert_eq!(q.exhaustion,p.exhaustion);
     println!("ABSORPTION_SAVE_OK shield=2.5 rest=1 hunger=1 milk=1 reopens=2");
 }
+
+#[test]
+fn enchanted_golden_apple_registry_duration_shield_and_save(){
+    use jogo_voxel::item::ITEM_ENCHANTED_GOLDEN_APPLE as APPLE;
+    let items=ItemRegistry::new();let def=items.get(APPLE).unwrap();
+    assert_eq!(def.id.0,797);assert_eq!(def.max_stack,64);
+    assert!(!jogo_voxel::crafting::recipes().iter().any(|r|r.output==APPLE));
+    let food=def.food.unwrap();assert_eq!((food.hunger,food.saturation),(4,9.6));
+    let mut p=SurvivalState::new();p.health=10.;p.hunger=16.;p.saturation=0.;
+    p.inventory.slots[0]=Some(ItemStack::new(&items,APPLE,2));
+    let mut eat=EatingUse::default();assert!(eat.begin(&p,&items));
+    for _ in 1..EAT_TICKS{assert!(eat.advance(0.05,true,&mut p,&items).is_none());assert_eq!(p.absorption(),0.);}
+    assert!(eat.advance(0.05,true,&mut p,&items).is_some());
+    assert_eq!(p.inventory.held().unwrap().count,1);assert_eq!((p.hunger,p.saturation),(20.,9.6));
+    for (k,amp,secs) in [(EffectKind::Regeneration,1,20.),(EffectKind::Resistance,0,300.),
+        (EffectKind::FireResistance,0,300.),(EffectKind::Absorption,3,120.)]{
+        let e=p.effects.get(k).unwrap();assert_eq!((e.amplifier,e.remaining),(amp,secs));
+    }
+    assert_eq!(p.absorption(),16.);
+    assert!((p.damage_reduced(5.,&items).0-4.).abs()<1e-6);assert_eq!(p.absorption(),12.);
+    assert_eq!(p.health,10.);
+    let pos=Vec3::new(0.5,90.,0.5);let w=World::new(797);
+    let encode=|s|game_to_bytes(&w,Some(&PlayerSave::new(pos,0.,0.,pos,s)),&Default::default());
+    let bytes=encode(p.clone());let mut q=game_from_bytes(&bytes).unwrap().player.unwrap().survival;
+    assert_eq!(q.effects,p.effects);assert_eq!(q.absorption(),12.);assert_eq!(q.inventory.held(),p.inventory.held());
+    assert_eq!(encode(q.clone()),bytes);
+    assert!(q.can_eat_selected(&items));assert!(q.eat_selected(&items));assert_eq!(q.absorption(),16.);
+    assert!(q.inventory.held().is_none());
+    q.damage(5.);apple(&mut q,&items);assert_eq!(q.effects.amplifier(EffectKind::Absorption),Some(3));assert_eq!(q.absorption(),11.);
+    q.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_MILK_BUCKET,1));
+    assert_eq!(finish_drinking(&mut q,&items),BucketUse::Applied);
+    assert_eq!(q.absorption(),0.);assert!(q.effects.is_empty());
+    let q=game_from_bytes(&encode(q)).unwrap().player.unwrap().survival;assert_eq!(q.inventory.held().unwrap().item,ITEM_BUCKET);
+    assert_eq!(q.absorption(),0.);assert!(q.effects.is_empty());
+    println!("ENCHANTED_GOLDEN_APPLE_CORE_OK stack=64 recipes=0 eat=32 nutrition=4 saturation=9.6 regen=400 resistance=6000 fire=6000 absorption=2400 shield=16 reopens=2");
+}
+
+#[test]
+fn enchanted_golden_apple_expires_four_effects_and_protects_fire(){
+    use jogo_voxel::item::ITEM_ENCHANTED_GOLDEN_APPLE;
+    let items=ItemRegistry::new();let mut p=SurvivalState::new();p.health=10.;
+    p.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_ENCHANTED_GOLDEN_APPLE,1));
+    assert!(p.eat_selected(&items));
+    assert_eq!(p.tick_environment_rain(0.5,false,false,true,false,false,&items),0.);
+    assert_eq!(p.absorption(),16.);
+    for _ in 0..399{p.tick(0.05);}
+    assert!(p.effects.has(EffectKind::Regeneration));
+    p.tick(0.05);assert!(!p.effects.has(EffectKind::Regeneration));
+    for _ in 400..2399{p.tick(0.05);}
+    assert_eq!(p.absorption(),16.);p.tick(0.05);assert_eq!(p.absorption(),0.);
+    for _ in 2400..5999{p.tick(0.05);}
+    assert!(p.effects.has(EffectKind::FireResistance));assert!(p.effects.has(EffectKind::Resistance));
+    p.tick(0.05);assert!(!p.effects.has(EffectKind::FireResistance));assert!(!p.effects.has(EffectKind::Resistance));
+    assert!(p.tick_environment_rain(0.5,false,false,true,false,false,&items)>0.);
+    println!("ENCHANTED_GOLDEN_APPLE_EXPIRY_OK regen=400 absorption=2400 fire=6000 resistance=6000 lava=immune_then_damage");
+}

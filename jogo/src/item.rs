@@ -219,6 +219,7 @@ pub const ITEM_GRINDSTONE: ItemId = ItemId(425);
 pub const ITEM_LECTERN: ItemId = ItemId(426);
 pub const ITEM_BREWING_STAND: ItemId = ItemId(427);
 pub const ITEM_GOLDEN_APPLE: ItemId = ItemId(428);
+pub const ITEM_ENCHANTED_GOLDEN_APPLE: ItemId = ItemId(797);
 pub const ITEM_DIRT_PATH: ItemId = ItemId(429);
 // Dimensão final/progressão (430+): pérola/vara/pó/olho/fruta/ovo e
 // itens dos blocos novos em 440+ (places explícito, sem colisão).
@@ -1131,6 +1132,19 @@ impl ItemRegistry {
             armor: None,
             food: Some(FoodDef { hunger: 4, saturation: 9.6 }),
             color: [0.98, 0.78, 0.18],
+            tile: tex::TILE_GOLDEN_APPLE,
+        });
+
+        add(ItemDef {
+            id: ITEM_ENCHANTED_GOLDEN_APPLE,
+            name: "maca dourada encantada",
+            max_stack: 64,
+            places: None,
+            tool: None,
+            armor: None,
+            food: Some(FoodDef { hunger: 4, saturation: 9.6 }),
+            color: [0.98, 0.78, 0.18],
+            // O desenho local do item é resolvido por nome, sem deslocar tiles do mundo.
             tile: tex::TILE_GOLDEN_APPLE,
         });
 
