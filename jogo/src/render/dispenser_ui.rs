@@ -581,7 +581,8 @@ mod armor_dispenser_tests{
     use crate::{armor_stand::{QA_SEED,mark_arena,Stand},item::{ITEM_IRON_HELMET,ITEM_IRON_CHESTPLATE,ITEM_IRON_BOOTS,ITEM_IRON_LEGGINGS,ITEM_STICK},enchant::Enchantment};
     #[test]
     fn armor_dispense_player_and_stand_empty_slot_fallback_and_reopen(){
-        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(QA_SEED);mark_arena(&mut a.world);
+        // A signed QA world must persist its real base seed, not App::build's default.
+        let mut a=App::build(AudioEngine::silent_for_test);a.base_seed=QA_SEED;a.world=World::new(QA_SEED);mark_arena(&mut a.world);
         a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Creative;a.eco=None;
         let p=IVec3::new(4,150,4);let sp=IVec3::new(8,150,8);let mp=IVec3::new(4,150,12);let empty=IVec3::new(12,150,8);let eject=IVec3::new(12,150,4);
         let face=IVec3::new(1,0,0);let ctrl=IVec3::new(0,0,-1);
@@ -606,6 +607,8 @@ mod armor_dispenser_tests{
         std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
         let entry=WorldEntry{name:"QA".into(),slug:"qa-armor-dispenser".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
         a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        assert_eq!((a.base_seed,a.world.seed),(QA_SEED,QA_SEED));assert!(crate::armor_stand::qa_scope(&a.world));
+        assert_eq!(a.world.armor_stands()[0].pos,center(sp+face));assert!(a.world.is_resident(sp+face));
         a.tick_scoped_redstone(0.05);assert!(a.survival.armor[0].is_none());a.tick_scoped_redstone(0.05);
         assert_eq!(a.survival.armor[0],Some(helmet));assert!(a.world.dispensers.inventories[&p].slots[0].is_none());assert!(a.drops.is_empty());
         assert!(a.survival.mode.is_creative());assert_eq!(a.survival.inventory.slots[0],Some(backpack));
@@ -632,6 +635,7 @@ mod armor_dispenser_tests{
         a.player=Player::new(center(eject+face));pulse(&mut a,eject);assert!(a.survival.armor[3].is_none());assert_eq!(a.drops[3].stack,boots);
         assert_eq!(a.survival.inventory.slots[0],Some(backpack));assert_eq!(a.drops.len(),4);
         a.current_world=Some(entry);assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!((a.base_seed,a.world.seed),(QA_SEED,QA_SEED));assert!(crate::armor_stand::qa_scope(&a.world));
         for _ in 0..8{a.tick_scoped_redstone(0.05);}
         assert_eq!(a.survival.armor[0],Some(helmet));assert_eq!(a.world.armor_stands()[0].armor[1],Some(chest));assert!(a.survival.armor[3].is_none());
         assert_eq!(a.survival.inventory.slots[0],Some(backpack));assert_eq!(a.world.dispensers.inventories[&mp].slots[0],Some(leggings));
