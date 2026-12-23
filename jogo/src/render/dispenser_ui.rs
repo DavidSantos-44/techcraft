@@ -558,8 +558,8 @@ mod audited_generic_dispenser_tests{
         a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:false}));
         a.world.set_block_quiet(lever,LEVER_OFF);
         let items=(0..1024).map(ItemId).filter(|id|dispenser::verified_generic_ejection(*id)).collect::<Vec<_>>();
-        assert_eq!(items.len(),96);assert!(items.iter().all(|&id|a.items.get(id).is_some()));
-        for id in [ITEM_CHEST,ITEM_HONEYCOMB,ITEM_FLINT_AND_STEEL,ITEM_FIREWORK_ROCKET,ITEM_BONE_MEAL,ITEM_SHEARS,ITEM_GLASS_BOTTLE,ITEM_ARMOR_STAND,ITEM_OAK_BOAT,ITEM_MINECART,ITEM_ELYTRA,ITEM_SADDLE,ITEM_TNT,ITEM_BUCKET,ITEM_WATER_BUCKET,ITEM_LAVA_BUCKET,ITEM_ARROW,crate::item::ITEM_EGG,ItemId(1023)]{assert!(!dispenser::verified_generic_ejection(id),"special {id:?}");}
+        assert_eq!(items.len(),171);assert!(items.iter().all(|&id|a.items.get(id).is_some()));
+        for id in [ITEM_CHEST,ITEM_HONEYCOMB,ITEM_FLINT_AND_STEEL,ITEM_FIREWORK_ROCKET,ITEM_BONE_MEAL,ITEM_SHEARS,ITEM_GLASS_BOTTLE,ITEM_ARMOR_STAND,ITEM_OAK_BOAT,ITEM_MINECART,ITEM_ELYTRA,ITEM_SADDLE,ITEM_TNT,ITEM_BUCKET,ITEM_WATER_BUCKET,ITEM_LAVA_BUCKET,ITEM_ARROW,crate::item::ITEM_EGG,crate::item::ITEM_GLOWSTONE,ItemId(1023)]{assert!(!dispenser::verified_generic_ejection(id),"special {id:?}");}
         let mut faces=[0;6];
         for (i,item) in items.into_iter().enumerate(){
             let facing=(i%6) as u8;faces[facing as usize]+=1;
@@ -577,8 +577,8 @@ mod audited_generic_dispenser_tests{
             a.tick_scoped_redstone(0.05);assert_eq!(a.drops.len(),1);
             assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(false));a.tick_scoped_redstone(0.);a.drops.clear();
         }
-        assert_eq!(faces,[16;6]);
-        println!("DISPENSER_GENERIC_CATALOG_OK verified=96 new=90 special_refused=19 faces=6 one_per_pulse=96 exact_stack_origin=96");
+        assert_eq!(faces,[29,29,29,28,28,28]);
+        println!("DISPENSER_GENERIC_CATALOG_OK verified=171 prior=96 extended=75 special_refused=20 faces=6 one_per_pulse=171 exact_stack_origin=171");
     }
     #[test]
     fn generic_dispense_vs_dropper_receiver_reopen_and_special_fail_closed(){
