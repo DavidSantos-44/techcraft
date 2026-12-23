@@ -1,0 +1,49 @@
+name: "TechCraft: efeito oculto do jogador e arquivo V92"
+on:
+  push:
+    branches: ['dot/qa-hidden-effects-v92']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Relógio fracionário, bebida real, farol, V92 e duas limpezas
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-hidden-effects --lib hidden_effects -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^\r\n]*? \.\.\. ', '' })
+          if ($status -ne 0 -or $out -cnotcontains 'HIDDEN_EFFECTS_CLOCK_OK partitions=2 phase=1 promotion=340 residual=3260 sparse=1 clear=1' -or $out -cnotcontains 'HIDDEN_EFFECTS_REGEN_OK partitions=2 actual_heals=2 hidden_heals=0 residual=25' -or $out -cnotcontains 'HIDDEN_EFFECTS_V92_OK layers=4 phase=1 dimensions=2 inner83=1 reencode=1 malformed=7 cleared=83' -or $out -cnotcontains 'HIDDEN_EFFECTS_APP_OK orders=2 drink=2 payment=2 phase=2 reopens=6 promotion=340 residual=3260 milk=1 respawn=1 no_resurrect=2 original_kept=2') {throw 'Hidden effect runtime or V92 regression'}
+      - name: Preserve original beacon transaction and audit
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-hidden-effects --lib beacon -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^\r\n]*? \.\.\. ', '' })
+          if ($status -ne 0 -or $out -cnotcontains 'BEACON_OVERLAP_FRONTIER_OK cases=2058 orders=6 equal=1 hidden=1 invalid=2' -or $out -cnotcontains 'BEACON_OVERLAP_APP_OK red=2 orders=2 real_pulses=2 restore_ticks=340 residual=3260 no_parallel=1 clear=2 fixture_only=1' -or $out -cnotcontains 'BEACON_SESSION_APP_OK cancel_return=1 q_drop=1 full_drop=1 paid=1 no_repeat=1 previous_state=1' -or $out -cnotcontains 'BEACON_SELECTION_V83_OK dimensions=2 legacy_exact=1 reencode_exact=1 malformed=5') {throw 'Beacon regression'}
+      - name: Save antigo e sobrevivência com e sem feature
+        working-directory: jogo
+        run: |
+          cargo +stable test --locked --features experimental-hidden-effects --test wither_farol_voo --test dot_integracao_estado_puffer_moldura --test dot_efeitos_expiracao --test dot_efeitos_java --test dot_comer
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          cargo +stable test --locked --test wither_farol_voo --test dot_efeitos_expiracao --test dot_efeitos_java --test dot_comer

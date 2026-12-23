@@ -87,6 +87,8 @@ pub struct SurvivalState {
     pub use_counter: u64,
     /// Efeitos de poção ativos (persistem no save v14 com o tempo restante).
     pub effects: EffectSet,
+    #[cfg(feature="experimental-hidden-effects")]
+    pub(crate) hidden_effects:Option<Box<crate::hidden_effects::HiddenEffects>>,
     /// Temporizadores internos de regeneração/fome (segundos).
     regen_timer: f64,
     starve_timer: f32,
@@ -124,6 +126,8 @@ impl SurvivalState {
             air_timer: MAX_AIR_SECONDS,
             use_counter: 0,
             effects: EffectSet::new(),
+            #[cfg(feature="experimental-hidden-effects")]
+            hidden_effects:None,
             regen_timer: 0.0,
             starve_timer: 0.0,
             lava_timer: 0.0,
@@ -208,8 +212,40 @@ impl SurvivalState {
     }
 
     pub fn clear_effects(&mut self) {
+        #[cfg(feature="experimental-hidden-effects")]
+        {self.hidden_effects=None;}
         self.effects.clear();
         self.absorption = 0.0;
+    }
+
+    /// Central application for player potion/beacon effects. Other builds
+    /// retain precisely the original EffectSet application.
+    pub fn apply_player_effect(&mut self,kind:EffectKind,amplifier:u8,duration:f32){
+        #[cfg(feature="experimental-hidden-effects")]
+        {
+            if let Some(hidden)=self.hidden_effects.as_mut(){
+                hidden.retain_matching(&self.effects);
+                let handled=hidden.offer(&mut self.effects,kind,amplifier,duration);
+                if hidden.is_empty(){self.hidden_effects=None;}
+                if handled{return;}
+            }else{
+                let mut hidden=crate::hidden_effects::HiddenEffects::default();
+                if hidden.offer(&mut self.effects,kind,amplifier,duration){
+                    self.hidden_effects=Some(Box::new(hidden));return;
+                }
+            }
+        }
+        self.effects.apply_java_duration(kind,amplifier,duration);
+    }
+    fn tick_player_effects(&mut self,dt:f32)->Vec<(EffectKind,u32)>{
+        #[cfg(feature="experimental-hidden-effects")]
+        if let Some(hidden)=self.hidden_effects.as_mut(){
+            hidden.retain_matching(&self.effects);
+            let pulses=self.effects.tick_using(dt,|kind|hidden.advance_kind(kind,dt));
+            if hidden.is_empty(){self.hidden_effects=None;}
+            return pulses;
+        }
+        self.effects.tick(dt)
     }
 
     fn grant_golden_apple_absorption(&mut self) {
@@ -230,7 +266,7 @@ impl SurvivalState {
         // mas pulso de regeneração/veneno só age no survival. Veneno
         // não derruba abaixo de 1 de vida (clássico).
         let hunger_level = self.effects.amplifier(EffectKind::Hunger);
-        for (kind, pulses) in self.effects.tick(dt) {
+        for (kind, pulses) in self.tick_player_effects(dt) {
             if kind == EffectKind::Absorption && self.absorption <= 0.0 {
                 // Java retira o efeito no primeiro tick após consumir o escudo.
                 self.effects.remove(EffectKind::Absorption);
@@ -549,7 +585,7 @@ impl SurvivalState {
         self.saturation = (self.saturation + food.saturation).min(self.hunger);
         // Java 1.21.1: regeneração II por 100 ticks, absorção I por 2400.
         if stack.item == crate::item::ITEM_GOLDEN_APPLE {
-            self.effects.apply_java_periodic(EffectKind::Regeneration, 1, 100);
+            self.apply_player_effect(EffectKind::Regeneration, 1, 5.0);
             self.grant_golden_apple_absorption();
         }
         if stack.item == crate::item::ITEM_SPIDER_EYE {

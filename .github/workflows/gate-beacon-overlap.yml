@@ -1,0 +1,41 @@
+name: "TechCraft: efeito do farol ocultando/restaurando poção (QA)"
+on:
+  push:
+    branches: ['dot/qa-beacon-overlap']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Ordem da sobreposição, restauração real no App e regressão de sessão
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-beacon-overlap --lib beacon -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          # libtest serial output prefixes the first println of a test.
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^\r\n]*? \.\.\. ', '' })
+          if ($status -ne 0 -or $out -cnotcontains 'BEACON_OVERLAP_FRONTIER_OK cases=2058 orders=6 equal=1 hidden=1 invalid=2' -or $out -cnotcontains 'BEACON_OVERLAP_PERIODIC_OK visible_pulses=1 hidden_pulses=0 promoted=75 remove=1 clear=1' -or $out -cnotcontains 'BEACON_OVERLAP_APP_OK red=2 orders=2 real_pulses=2 restore_ticks=340 residual=3260 no_parallel=1 clear=2 fixture_only=1' -or $out -cnotcontains 'BEACON_SESSION_APP_OK cancel_return=1 q_drop=1 full_drop=1 paid=1 no_repeat=1 previous_state=1' -or $out -cnotcontains 'BEACON_PARITY_APP_OK payments=3 creative=1 rejections=4 primary=1 upgraded=1 high_y=1 cold_preserved=1 reopens=2 removal=1') {throw 'Overlap or beacon transaction regression'}
+      - name: Save v83, efeitos e farol sem alteração de formato
+        working-directory: jogo
+        run: cargo +stable test --locked --features experimental-beacon-overlap --test wither_farol_voo --test dot_integracao_estado_puffer_moldura --test dot_efeitos_expiracao --test dot_efeitos_java
+      - name: Default sem recursos experimentais
+        working-directory: jogo
+        run: cargo +stable check --locked --lib

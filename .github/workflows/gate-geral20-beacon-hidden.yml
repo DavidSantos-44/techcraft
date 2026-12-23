@@ -1,0 +1,59 @@
+name: "TechCraft: farol e efeitos ocultos cumulativos Geral20"
+on:
+  push:
+    branches: ['dot/qa-geral20-efeitos-ocultos']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  QA_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects'
+jobs:
+  cumulative:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar 33 rodapés reais, farol, bebida, leite e morte
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $all=@()
+          foreach ($filter in @('decoracao_animais_mixed_envelopes_all_twenty_four','hidden_effects','beacon')) {
+            $out=@(cargo +stable test --locked --features $env:QA_FEATURES --lib $filter -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE
+            $out | Write-Output
+            if ($status -ne 0) { throw "Falha $filter" }
+            $all += @($out | ForEach-Object { $_ -creplace '^test [^\r\n]*? \.\.\. ', '' })
+          }
+          foreach ($marker in @(
+            'GENERAL_BEACON_HIDDEN_33_FOOTERS_OK advancement=69 hidden=92 beacon=83 inner=84 exact=1 reopens=2 reorder=1 duplicate=1 removal=1',
+            'HIDDEN_EFFECTS_CLOCK_OK partitions=2 phase=1 promotion=340 residual=3260 sparse=1 clear=1',
+            'HIDDEN_EFFECTS_REGEN_OK partitions=2 actual_heals=2 hidden_heals=0 residual=25',
+            'HIDDEN_EFFECTS_V92_OK layers=4 phase=1 dimensions=2 inner83=1 reencode=1 malformed=7 cleared=83',
+            'HIDDEN_EFFECTS_APP_OK orders=2 drink=2 payment=2 phase=2 reopens=6 promotion=340 residual=3260 milk=1 respawn=1 no_resurrect=2 original_kept=2',
+            'BEACON_OVERLAP_FRONTIER_OK cases=2058 orders=6 equal=1 hidden=1 invalid=2',
+            'BEACON_OVERLAP_APP_OK red=2 orders=2 real_pulses=2 restore_ticks=340 residual=3260 no_parallel=1 clear=2 fixture_only=1',
+            'BEACON_SESSION_APP_OK cancel_return=1 q_drop=1 full_drop=1 paid=1 no_repeat=1 previous_state=1',
+            'BEACON_SELECTION_V83_OK dimensions=2 legacy_exact=1 reencode_exact=1 malformed=5')) {
+            if ($all -cnotcontains $marker) { throw "Marcador ausente: $marker" }
+          }
+      - name: Regressão cumulativa completa
+        working-directory: jogo
+        run: cargo +stable test --locked --features $env:QA_FEATURES --lib --tests -- --test-threads=1
+      - name: Compilar todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features $env:QA_FEATURES --all-targets
+      - name: Fluxos antigos sem a feature
+        working-directory: jogo
+        run: cargo +stable test --locked --test wither_farol_voo --test dot_efeitos_expiracao --test dot_efeitos_java --test dot_comer

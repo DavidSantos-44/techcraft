@@ -13,6 +13,12 @@ pub mod advancement_qa;
 pub mod advancement_view;
 pub mod swim_audio;
 pub mod beacon;
+#[cfg(feature="experimental-beacon-parity")]
+pub mod beacon_session;
+#[cfg(feature="experimental-beacon-overlap")]
+pub mod beacon_overlap;
+#[cfg(feature="experimental-hidden-effects")]
+pub mod hidden_effects;
 pub mod biome;
 pub mod block;
 pub mod building;

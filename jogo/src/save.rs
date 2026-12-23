@@ -262,6 +262,23 @@ const VILLAGER_INVENTORY_FOOTER:&[u8;4]=b"VIN8";
 const VILLAGER_INVENTORY_ARCHIVE:&[u8;4]=b"VIN1";
 const VILLAGER_RESTOCK_FOOTER:&[u8;4]=b"VRC2";
 const VILLAGER_RESTOCK_ARCHIVE:&[u8;4]=b"VRC1";
+// Reserved QA envelope: only explicit beacon secondary choices.
+#[cfg(feature="experimental-beacon-parity")]
+pub const SAVE_VERSION_BEACON_SELECTION:u32=83;
+#[cfg(feature="experimental-beacon-parity")]
+const BEACON_SELECTION_ARCHIVE:&[u8;4]=b"BCS1";
+#[cfg(feature="experimental-beacon-parity")]
+const BEACON_SELECTION_FOOTER:&[u8;4]=b"BCS2";
+#[cfg(feature="experimental-beacon-parity")]
+const MAX_BEACON_SELECTIONS:usize=16384;
+#[cfg(feature="experimental-hidden-effects")]
+pub const SAVE_VERSION_HIDDEN_EFFECTS:u32=92;
+#[cfg(feature="experimental-hidden-effects")]
+const HIDDEN_EFFECTS_ARCHIVE:&[u8;4]=b"HEF1";
+#[cfg(feature="experimental-hidden-effects")]
+const HIDDEN_EFFECTS_FOOTER:&[u8;4]=b"HEF2";
+#[cfg(feature="experimental-hidden-effects")]
+const MAX_HIDDEN_EFFECTS_BYTES:usize=8+6*(1+8+2+256*5);
 pub const SAVE_VERSION_PAINTINGS:u32=63;
 const PAINTING_FOOTER:&[u8;4]=b"PNF1";
 const PAINTING_ARCHIVE:&[u8;4]=b"PNT1";
@@ -296,6 +313,15 @@ fn supported_pre_farm_version(version:u32)->bool{
 }
 fn supported_outer_save_version(version:u32)->bool{
     supported_pre_farm_version(version)||matches!(version,SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)
+}
+// The disk API can encounter the two new top-level wrappers, never use
+// this predicate for checking an older wrapper's inner version.
+fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="experimental-hidden-effects")]
+    if version==SAVE_VERSION_HIDDEN_EFFECTS{return true;}
+    #[cfg(feature="experimental-beacon-parity")]
+    if version==SAVE_VERSION_BEACON_SELECTION{return true;}
+    supported_outer_save_version(version)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -993,7 +1019,49 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None);
-    wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others)
+    wrap_beacon_effects(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,player,extras,others)
+}
+#[allow(unused_variables,unused_mut)]
+fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
+    #[cfg(feature="experimental-beacon-parity")]
+    {
+        let mut selected:Vec<_>=std::iter::once((world,extras)).chain(others.iter().copied())
+            .flat_map(|(w,e)|e.beacons.into_iter().flat_map(|map|map.iter())
+                .filter_map(move |(pos,state)|state.explicit_secondary.map(|choice|(w.dimension.id(),*pos,state.effect,choice))))
+            .collect();
+        selected.sort_by_key(|(d,p,_,_)|(*d,p.x,p.y,p.z));
+        if !selected.is_empty(){
+            out.truncate(out.len()-4);
+            let start=out.len();out.extend_from_slice(BEACON_SELECTION_ARCHIVE);
+            out.extend_from_slice(&(selected.len() as u32).to_le_bytes());
+            for (dim,pos,primary,secondary) in selected{
+                out.push(dim);for n in [pos.x,pos.y,pos.z]{out.extend_from_slice(&n.to_le_bytes());}
+                out.push(primary.map(|e|e.id()).unwrap_or(255));
+                out.push(match secondary{crate::beacon::BeaconSecondary::None=>0,crate::beacon::BeaconSecondary::Regeneration=>1,crate::beacon::BeaconSecondary::Upgrade=>2});
+            }
+            let size=(out.len()-start) as u32;
+            let inner:[u8;4]=out[4..8].try_into().unwrap();
+            out.extend_from_slice(&size.to_le_bytes());out.extend_from_slice(&inner);out.extend_from_slice(BEACON_SELECTION_FOOTER);
+            out[4..8].copy_from_slice(&SAVE_VERSION_BEACON_SELECTION.to_le_bytes());
+            let crc=crc32(&out);out.extend_from_slice(&crc.to_le_bytes());
+        }
+    }
+    #[cfg(feature="experimental-hidden-effects")]
+    if let Some(hidden)=player.and_then(|p|p.survival.hidden_effects.as_deref()){
+        out.truncate(out.len()-4);
+        let start=out.len();out.extend_from_slice(HIDDEN_EFFECTS_ARCHIVE);
+        out.extend_from_slice(&(hidden.tracks.len()as u32).to_le_bytes());
+        for track in &hidden.tracks{
+            out.push(track.kind.id());out.extend_from_slice(&track.phase.to_bits().to_le_bytes());
+            out.extend_from_slice(&(track.layers.len()as u16).to_le_bytes());
+            for layer in &track.layers{out.push(layer.amplifier);out.extend_from_slice(&layer.ticks.to_le_bytes());}
+        }
+        let size=(out.len()-start)as u32;let inner:[u8;4]=out[4..8].try_into().unwrap();
+        out.extend_from_slice(&size.to_le_bytes());out.extend_from_slice(&inner);out.extend_from_slice(HIDDEN_EFFECTS_FOOTER);
+        out[4..8].copy_from_slice(&SAVE_VERSION_HIDDEN_EFFECTS.to_le_bytes());
+        let crc=crc32(&out);out.extend_from_slice(&crc.to_le_bytes());
+    }
+    out
 }
 fn wrap_projectiles(base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
     let states=std::iter::once((world,extras)).chain(others.iter().copied())
@@ -1088,7 +1156,7 @@ pub fn game_to_bytes_with_discoveries(
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
 ) -> Result<Vec<u8>,SaveError> {
     let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress)?;
-    Ok(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others))
+    Ok(wrap_beacon_effects(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,Some(player),extras,others))
 }
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_with_discoveries_inner(
@@ -3222,6 +3290,10 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="experimental-beacon-parity")]
+    if save_version_of(data)==Some(SAVE_VERSION_BEACON_SELECTION){return read_beacon_effects(data);}
+    #[cfg(feature="experimental-hidden-effects")]
+    if save_version_of(data)==Some(SAVE_VERSION_HIDDEN_EFFECTS){return read_beacon_effects(data);}
     if save_version_of(data)==Some(SAVE_VERSION_VILLAGER_BREED){
         let (base,payload)=split_villager_breed(data)?;
         let mut loaded=read_villager_inventory_envelope(&base,true)?;
@@ -3276,6 +3348,78 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     }
     #[cfg(not(feature="experimental-jukebox"))]
     game_from_bytes_inner(data)
+}
+#[cfg(feature="experimental-beacon-parity")]
+fn read_beacon_effects(data:&[u8])->Result<SaveGame,SaveError>{
+    if data.len()<12{return Err(SaveError::Truncated);}
+    let (body,crc_bytes)=data.split_at(data.len()-4);
+    if crc32(body)!=u32::from_le_bytes(crc_bytes.try_into().unwrap()){return Err(SaveError::ChecksumMismatch);}
+    if body.get(..4)!=Some(MAGIC){return Err(SaveError::BadMagic);}
+    let actual_version=u32::from_le_bytes(body[4..8].try_into().unwrap());
+    #[cfg(feature="experimental-hidden-effects")]
+    if actual_version==SAVE_VERSION_HIDDEN_EFFECTS{
+        let footer=body.len().checked_sub(12).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        if &body[footer+8..]!=HIDDEN_EFFECTS_FOOTER{return Err(SaveError::CorruptChunk);}
+        let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap())as usize;
+        if !(29..=MAX_HIDDEN_EFFECTS_BYTES).contains(&size){return Err(SaveError::CorruptChunk);}
+        let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
+        if inner<SAVE_VERSION||!(supported_outer_save_version(inner)||inner==SAVE_VERSION_BEACON_SELECTION){return Err(SaveError::CorruptChunk);}
+        let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        let payload=&body[start..footer];if !payload.starts_with(HIDDEN_EFFECTS_ARCHIVE){return Err(SaveError::CorruptChunk);}
+        let mut base=body[..start].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());
+        let crc=crc32(&base);base.extend_from_slice(&crc.to_le_bytes());
+        let mut game=game_from_bytes(&base)?;
+        let player=game.player.as_mut().ok_or(SaveError::CorruptChunk)?;
+        if player.survival.hidden_effects.is_some(){return Err(SaveError::CorruptChunk);}
+        let mut r=Reader{data:payload,at:4};let count=r.u32()? as usize;
+        if !(1..=6).contains(&count){return Err(SaveError::CorruptChunk);}
+        let mut hidden=crate::hidden_effects::HiddenEffects::default();
+        for _ in 0..count{
+            let kind=EffectKind::from_id(r.u8()?).ok_or(SaveError::CorruptChunk)?;
+            let phase=f64::from_bits(r.u64()?);let n=r.u16()? as usize;
+            if !(2..=256).contains(&n){return Err(SaveError::CorruptChunk);}
+            let mut layers=Vec::with_capacity(n);
+            for _ in 0..n{layers.push(crate::beacon_overlap::Layer{amplifier:r.u8()?,ticks:r.u32()?});}
+            hidden.tracks.push(crate::hidden_effects::Track{kind,phase,layers});
+        }
+        if r.at!=size||!hidden.valid_for(&player.survival.effects){return Err(SaveError::CorruptChunk);}
+        player.survival.hidden_effects=Some(Box::new(hidden));game.versao=SAVE_VERSION_HIDDEN_EFFECTS;return Ok(game);
+    }
+    #[cfg(feature="experimental-beacon-parity")]
+    if actual_version==SAVE_VERSION_BEACON_SELECTION{
+        let footer=body.len().checked_sub(12).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        if &body[footer+8..]!=BEACON_SELECTION_FOOTER{return Err(SaveError::CorruptChunk);}
+        let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap())as usize;
+        if !(23..=8+15*MAX_BEACON_SELECTIONS).contains(&size){return Err(SaveError::CorruptChunk);}
+        let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
+        if inner<SAVE_VERSION||!supported_outer_save_version(inner){return Err(SaveError::CorruptChunk);}
+        let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        let payload=&body[start..footer];
+        if !payload.starts_with(BEACON_SELECTION_ARCHIVE){return Err(SaveError::CorruptChunk);}
+        let mut base=body[..start].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());
+        let crc=crc32(&base);base.extend_from_slice(&crc.to_le_bytes());
+        let mut game=game_from_bytes(&base)?;
+        let mut r=Reader{data:payload,at:4};
+        let count=r.u32()? as usize;
+        if count==0||count>MAX_BEACON_SELECTIONS||size!=8+15*count{return Err(SaveError::CorruptChunk);}
+        let mut previous=None;
+        for _ in 0..count{
+            let dim=r.u8()?;let pos=IVec3::new(r.i32()?,r.i32()?,r.i32()?);
+            let key=(dim,pos.x,pos.y,pos.z);
+            if previous.is_some_and(|prev|prev>=key)||!(0..crate::chunk::WORLD_HEIGHT).contains(&pos.y){return Err(SaveError::CorruptChunk);}
+            previous=Some(key);
+            let primary=EffectKind::from_id(r.u8()?).filter(|e|crate::beacon::primary_min_level(*e).is_some()).ok_or(SaveError::CorruptChunk)?;
+            let secondary=match r.u8()?{0=>crate::beacon::BeaconSecondary::None,1=>crate::beacon::BeaconSecondary::Regeneration,2=>crate::beacon::BeaconSecondary::Upgrade,_=>return Err(SaveError::CorruptChunk)};
+            let (world,map)=if dim==game.dimension.id(){(&game.world,&mut game.beacons)}
+                else{let state=game.others.iter_mut().find(|d|d.dimension.id()==dim).ok_or(SaveError::CorruptChunk)?;(&state.world,&mut state.beacons)};
+            if world.is_resident(pos)&&world.get_block(pos)!=crate::block::BEACON{return Err(SaveError::CorruptChunk);}
+            let state=map.get_mut(&pos).ok_or(SaveError::CorruptChunk)?;
+            if state.effect!=Some(primary)||state.secondary_regen!=(secondary==crate::beacon::BeaconSecondary::Regeneration)||state.explicit_secondary.is_some(){return Err(SaveError::CorruptChunk);}
+            state.explicit_secondary=Some(secondary);
+        }
+        game.versao=SAVE_VERSION_BEACON_SELECTION;return Ok(game);
+    }
+    Err(SaveError::UnsupportedVersion(actual_version))
 }
 fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
     if data.len() < 4 + 4 {
@@ -5007,6 +5151,8 @@ if version >= 7 {
                         EffectKind::from_id(effect_id)
                     },
                     secondary_regen,
+                    #[cfg(feature="experimental-beacon-parity")]
+                    explicit_secondary:None,
                 },
             );
         }
@@ -5036,6 +5182,10 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 }
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="experimental-hidden-effects")]
+    if save_version_of(bytes)==Some(SAVE_VERSION_HIDDEN_EFFECTS){game_from_bytes(bytes)?;}
+    #[cfg(feature="experimental-beacon-parity")]
+    if save_version_of(bytes)==Some(SAVE_VERSION_BEACON_SELECTION){game_from_bytes(bytes)?;}
     // Valida o novo envelope antes de renomear; formato de mundo comum intacto.
     if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_BARREL|SAVE_VERSION_DISPENSER|SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-jukebox")]
@@ -5049,7 +5199,7 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) 
     use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 
     let next = save_version_of(bytes).ok_or(SaveError::BadMagic)?;
-    if !supported_outer_save_version(next) && !experimental.contains(&next) {
+    if !supported_disk_version(next) && !experimental.contains(&next) {
         return Err(SaveError::UnsupportedVersion(next));
     }
     match File::open(path) {
@@ -5057,7 +5207,7 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) 
             let mut header = [0u8; 8];
             old.read_exact(&mut header)?;
             let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
-            if !supported_outer_save_version(previous) && !experimental.contains(&previous) {
+            if !supported_disk_version(previous) && !experimental.contains(&previous) {
                 return Err(SaveError::UnsupportedVersion(previous));
             }
             if previous != next {
@@ -6450,6 +6600,67 @@ fn decoracao_animais_mixed_envelopes_all_twenty_four(){
                     assert_eq!(next,reopened);reopened=next;
                 }
                 assert_eq!(crate::advancement::wrap_qa_save(reopened,&again).unwrap(),signed);
+                #[cfg(feature="experimental-hidden-effects")]
+                {
+                    // Exercise both wrappers over the actual 31-footer state,
+                    // not a synthetic version header. AVN1 remains outside.
+                    use crate::beacon::{BeaconState,BeaconSelection,BeaconSecondary};
+                    let pos=IVec3::new(10,195,10);
+                    let old_cell=w.get_block(pos);
+                    w.set_block_quiet(pos,crate::block::BEACON);
+                    let selected=BeaconState::selected(BeaconSelection{primary:EffectKind::Speed,secondary:BeaconSecondary::Upgrade});
+                    let legacy=BeaconState{explicit_secondary:None,..selected};
+                    let mut pp=p.clone();
+                    pp.survival.apply_player_effect(EffectKind::Speed,0,180.);
+                    pp.survival.apply_player_effect(EffectKind::Speed,1,17.);
+                    assert!(pp.survival.hidden_effects.is_some());
+                    let mut plain_player=pp.clone();plain_player.survival.hidden_effects=None;
+                    let encode=|w:&World,p:&PlayerSave,mob:&Mob,end:&EndgameState,beacon:BeaconState|{
+                        let beacons=HashMap::from([(pos,beacon)]);
+                        let plain=SaveExtras{furnaces:&Default::default(),chests:&Default::default(),button_timers:&Default::default(),
+                            enchanting:&Default::default(),anvils:&Default::default(),brewing:None,tech:None,village:None,endgame:None,structures:None,wither:None,beacons:None};
+                        let e=SaveExtras{village:Some(VillageSave{state:&state,mobs:std::slice::from_ref(mob)}),endgame:Some(end),beacons:Some(&beacons),..plain};
+                        let worlds:Vec<_>=Dimension::ALL.into_iter().filter(|d|*d!=w.dimension).map(|d|World::new_dimension(w.seed,d)).collect();
+                        let others:Vec<_>=worlds.iter().map(|w|(w,&plain)).collect();
+                        game_to_bytes_with_discoveries(w.seed,w,p,&e,&others,&Weather::new(w.seed),None,&Default::default()).unwrap()
+                    };
+                    let before=encode(&w,&plain_player,&farmer,&end,legacy);
+                    let only_beacon=encode(&w,&plain_player,&farmer,&end,selected);
+                    let cumulative=encode(&w,&pp,&farmer,&end,selected);
+                    assert_eq!(save_version_of(&before),Some(84));
+                    assert_eq!(save_version_of(&only_beacon),Some(83));
+                    assert_eq!(save_version_of(&cumulative),Some(92));
+                    let strip=|bytes:&[u8],magic:&[u8;4]|{
+                        let foot=bytes.len()-16;
+                        assert_eq!(&bytes[foot+8..foot+12],magic);
+                        let len=u32::from_le_bytes(bytes[foot..foot+4].try_into().unwrap())as usize;
+                        let mut inner=bytes[..foot-len].to_vec();inner[4..8].copy_from_slice(&bytes[foot+4..foot+8]);
+                        let crc=crc32(&inner);inner.extend_from_slice(&crc.to_le_bytes());inner
+                    };
+                    assert_eq!(strip(&cumulative,HIDDEN_EFFECTS_FOOTER),only_beacon);
+                    assert_eq!(strip(&only_beacon,BEACON_SELECTION_FOOTER),before);
+                    let signed=crate::advancement::wrap_qa_save(cumulative.clone(),&progress).unwrap();
+                    let (mut recovered,pr)=crate::advancement::split_qa_save(&signed).unwrap();assert_eq!(pr,progress);
+                    for _ in 0..2{
+                        let got=game_from_bytes(&recovered).unwrap();
+                        assert_eq!(got.versao,92);
+                        assert_eq!(got.beacons[&pos],selected);
+                        assert_eq!(got.player.as_ref().unwrap().survival.hidden_effects,pp.survival.hidden_effects);
+                        assert_eq!(got.endgame.projectiles.as_slice(),&[flight]);
+                        assert_eq!(got.world.jukebox_record(jb).unwrap().ticks,17);
+                        assert_eq!(got.world.dispensers.inventories[&machine].slots[2],Some(barrel_item));
+                        let next=encode(&got.world,got.player.as_ref().unwrap(),&got.village_mobs[0],&got.endgame,got.beacons[&pos]);
+                        assert_eq!(next,recovered);recovered=next;
+                    }
+                    assert_eq!(crate::advancement::wrap_qa_save(recovered,&pr).unwrap(),signed);
+                    let mut bad=only_beacon.clone();let n=bad.len();bad[n-12..n-8].copy_from_slice(&92u32.to_le_bytes());
+                    let crc=crc32(&bad[..n-4]);bad[n-4..].copy_from_slice(&crc.to_le_bytes());assert!(game_from_bytes(&bad).is_err());
+                    let mut duplicate=cumulative.clone();let n=duplicate.len();duplicate[n-12..n-8].copy_from_slice(&92u32.to_le_bytes());
+                    let crc=crc32(&duplicate[..n-4]);duplicate[n-4..].copy_from_slice(&crc.to_le_bytes());assert!(game_from_bytes(&duplicate).is_err());
+                    w.set_block_quiet(pos,old_cell);
+                    assert_eq!(save_with(&w,&p,&farmer,&end),all);
+                    println!("GENERAL_BEACON_HIDDEN_33_FOOTERS_OK advancement=69 hidden=92 beacon=83 inner=84 exact=1 reopens=2 reorder=1 duplicate=1 removal=1");
+                }
                 w.set_block_quiet(barrel_pos,old_barrel_cell);
                 let carried=save_with(&w,&p,&farmer,&end);
                 let loaded=game_from_bytes(&carried).unwrap();
@@ -6639,4 +6850,90 @@ fn barrel_save_marker_required(){
  let n=bytes.len();let mut stripped=bytes[..n-12].to_vec();let inner:&[u8]=&bytes[n-12..n-8];stripped[4..8].copy_from_slice(inner);let crc=crc32(&stripped);stripped.extend_from_slice(&crc.to_le_bytes());
  assert!(game_from_bytes(&stripped).is_err());
  println!("BARREL_SAVE_OK version=77 exact_reencode=1 downgrade_refused=1");
+}
+
+#[cfg(all(test,feature="experimental-beacon-parity"))]
+#[test]
+fn beacon_selection_v83_mixed_preserves_inner_and_refuses_invalid(){
+    use crate::{beacon::{BeaconSelection,BeaconSecondary,BeaconState},block::BEACON};
+    let mut world=World::new(83);let mut nether=World::new_dimension(83,Dimension::Infernal);
+    let a=IVec3::new(8,190,8);let b=IVec3::new(9,190,8);
+    world.set_block_quiet(a,BEACON);nether.set_block_quiet(b,BEACON);
+    let one=BeaconSelection{primary:EffectKind::Leaping,secondary:BeaconSecondary::None};
+    let two=BeaconSelection{primary:EffectKind::Haste,secondary:BeaconSecondary::Regeneration};
+    let legacy_one=BeaconState{effect:Some(one.primary),secondary_regen:false,explicit_secondary:None};
+    let legacy_two=BeaconState{effect:Some(two.primary),secondary_regen:true,explicit_secondary:None};
+    let f=HashMap::new();let c=HashMap::new();let t=HashMap::new();let e=HashMap::new();let an=HashMap::new();
+    let encode=|first:BeaconState,second:BeaconState|{
+        let active=HashMap::from([(a,first)]);let inactive=HashMap::from([(b,second)]);
+        let extras=|beacons|SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&an,
+            tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:Some(beacons)};
+        game_to_bytes_dimensions(83,&world,None,&extras(&active),&[(&nether,&extras(&inactive))])
+    };
+    let legacy=encode(legacy_one,legacy_two);let new=encode(BeaconState::selected(one),BeaconState::selected(two));
+    assert_ne!(save_version_of(&legacy),Some(83));assert_eq!(save_version_of(&new),Some(83));
+    let old=game_from_bytes(&legacy).unwrap();assert_eq!(old.beacons.get(&a),Some(&legacy_one));
+    let loaded=game_from_bytes(&new).unwrap();
+    assert_eq!(loaded.beacons.get(&a).unwrap().selection(),Some(one));
+    assert_eq!(loaded.others[0].beacons.get(&b).unwrap().selection(),Some(two));
+    assert_eq!(new,encode(loaded.beacons[&a],loaded.others[0].beacons[&b]));
+    let footer=new.len()-16;let size=u32::from_le_bytes(new[footer..footer+4].try_into().unwrap())as usize;
+    let start=footer-size;
+    let mut inner=new[..start].to_vec();inner[4..8].copy_from_slice(&new[footer+4..footer+8]);let checksum=crc32(&inner);inner.extend_from_slice(&checksum.to_le_bytes());
+    assert_eq!(legacy,inner);
+    for (offset,replacement) in [(start+8,7),(start+8+13,255),(start+8+14,9),(footer+4,83)]{
+        let mut bad=new.clone();bad[offset]=replacement;let n=bad.len()-4;let crc=crc32(&bad[..n]);bad[n..].copy_from_slice(&crc.to_le_bytes());assert!(game_from_bytes(&bad).is_err());
+    }
+    // Duplicate anchor even with recomputed checksum is refused.
+    let mut duplicate=new.clone();let first=new[start+8..start+23].to_vec();duplicate[start+23..start+38].copy_from_slice(&first);
+    let n=duplicate.len()-4;let crc=crc32(&duplicate[..n]);duplicate[n..].copy_from_slice(&crc.to_le_bytes());assert!(game_from_bytes(&duplicate).is_err());
+    println!("BEACON_SELECTION_V83_OK dimensions=2 legacy_exact=1 reencode_exact=1 malformed=5");
+}
+
+#[cfg(all(test,feature="experimental-hidden-effects"))]
+#[test]
+fn hidden_effects_v92_mixed_v83_and_malformed(){
+    use crate::{beacon::{BeaconSelection,BeaconSecondary,BeaconState},block::BEACON};
+    let mut world=World::new(83);let mut nether=World::new_dimension(83,Dimension::Infernal);
+    let a=IVec3::new(8,190,8);let b=IVec3::new(9,190,8);
+    world.set_block_quiet(a,BEACON);nether.set_block_quiet(b,BEACON);
+    let first=BeaconState::selected(BeaconSelection{primary:EffectKind::Speed,secondary:BeaconSecondary::Upgrade});
+    let second=BeaconState::selected(BeaconSelection{primary:EffectKind::Haste,secondary:BeaconSecondary::None});
+    let active=HashMap::from([(a,first)]);let inactive=HashMap::from([(b,second)]);
+    let f=HashMap::new();let c=HashMap::new();let t=HashMap::new();let e=HashMap::new();let an=HashMap::new();
+    let extras=|beacons|SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&an,
+        tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:Some(beacons)};
+    let mut state=SurvivalState::new();
+    state.apply_player_effect(EffectKind::Speed,0,180.);state.apply_player_effect(EffectKind::Speed,1,17.);
+    state.apply_player_effect(EffectKind::Regeneration,0,45.);state.apply_player_effect(EffectKind::Regeneration,1,22.);
+    state.tick(0.025);
+    assert!(state.hidden_effects.as_ref().unwrap().valid_for(&state.effects));
+    let p=PlayerSave::new(Vec3::new(8.5,190.,8.5),0.,0.,Vec3::new(8.5,190.,8.5),state);
+    let encode=|p:&PlayerSave|game_to_bytes_dimensions(83,&world,Some(p),&extras(&active),&[(&nether,&extras(&inactive))]);
+    let new=encode(&p);assert_eq!(save_version_of(&new),Some(92));
+    let loaded=game_from_bytes(&new).unwrap();
+    assert_eq!(loaded.versao,92);assert_eq!(loaded.beacons.get(&a),Some(&first));assert_eq!(loaded.others[0].beacons.get(&b),Some(&second));
+    let loaded_p=loaded.player.unwrap();
+    assert_eq!(loaded_p.survival.hidden_effects,p.survival.hidden_effects);
+    assert_eq!(loaded_p.survival.effects,p.survival.effects);
+    assert_eq!(new,encode(&loaded_p));
+    let mut legacy=p.clone();legacy.survival.hidden_effects=None;
+    let legacy=encode(&legacy);assert_eq!(save_version_of(&legacy),Some(83));
+    let footer=new.len()-16;let size=u32::from_le_bytes(new[footer..footer+4].try_into().unwrap())as usize;
+    let start=footer-size;let mut inner=new[..start].to_vec();inner[4..8].copy_from_slice(&new[footer+4..footer+8]);
+    let checksum=crc32(&inner);inner.extend_from_slice(&checksum.to_le_bytes());assert_eq!(inner,legacy);
+    // Valid original CRC cannot hide malformed kind, layer count, phase,
+    // active amp, dominated ordering, duplicate kind or recursive v92.
+    let first_track=start+8;let second_track=first_track+21;
+    for (offset,bytes) in [(first_track,vec![255]),(first_track+1,f64::NAN.to_bits().to_le_bytes().to_vec()),
+        (first_track+9,vec![1,0]),(first_track+11,vec![77]),(first_track+17,vec![1,0,0,0]),
+        (second_track,vec![new[first_track]]),(footer+4,92u32.to_le_bytes().to_vec())]{
+        let mut bad=new.clone();bad[offset..offset+bytes.len()].copy_from_slice(&bytes);
+        let n=bad.len()-4;let crc=crc32(&bad[..n]);bad[n..].copy_from_slice(&crc.to_le_bytes());
+        assert!(game_from_bytes(&bad).is_err(),"offset {offset}");
+    }
+    let mut reopened=loaded_p.survival;reopened.clear_effects();assert!(reopened.hidden_effects.is_none());
+    let cleared=PlayerSave::new(p.pos,p.yaw,p.pitch,p.spawn,reopened);
+    assert_eq!(save_version_of(&encode(&cleared)),Some(83));
+    println!("HIDDEN_EFFECTS_V92_OK layers=4 phase=1 dimensions=2 inner83=1 reencode=1 malformed=7 cleared=83");
 }
