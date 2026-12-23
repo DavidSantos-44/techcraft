@@ -131,7 +131,7 @@ if ($geral15) {
 }
 if ($geral18) {
     . (Join-Path $PSScriptRoot 'prepare-geral18-scenes.ps1')
-    $g18 = Add-Geral18Scenes $qa $examples $env:RUNNER_TEMP
+    $g18 = Add-Geral18Scenes $qa $examples $env:RUNNER_TEMP -Ampliada:$geral19
     if($g18.Worlds.Count -ne 16 -or $g18.Hashes.Count -ne 34){throw 'Lista Geral18 inesperada'}
     $newScenes += $g18.Worlds
     foreach($r in $g18.Hashes.Keys){$newSceneHashes["qa-end-nativo/$r"]=$g18.Hashes[$r]}
