@@ -248,6 +248,29 @@ pub fn visible_sections(
     connectivity: &HashMap<SectionPos, Connectivity>,
     active: &HashSet<ChunkPos>,
 ) -> HashSet<SectionPos> {
+    #[cfg(feature="qa-visible-index-queue")]
+    if visible_index_enabled(){return visible_sections_impl::<true>(camera,connectivity,active);}
+    visible_sections_impl::<false>(camera,connectivity,active)
+}
+
+// Força apenas a implementação da mesma BFS em ensaio; a flag real
+// continua OnceLock e nunca precisa ser alterada dentro do processo.
+#[cfg(all(test,feature="qa-visible-index-queue",feature="render"))]
+pub(crate) fn visible_sections_qa<const DENSE:bool>(
+    camera:Vec3,connectivity:&HashMap<SectionPos,Connectivity>,active:&HashSet<ChunkPos>,
+)->HashSet<SectionPos>{visible_sections_impl::<DENSE>(camera,connectivity,active)}
+
+#[cfg(feature="qa-visible-index-queue")]
+fn visible_index_enabled()->bool {
+    static FLAG:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    *FLAG.get_or_init(||std::env::var_os("TECHCRAFT_PERF_VISIBLE_QUEUE").as_deref()==Some(std::ffi::OsStr::new("1")))
+}
+
+fn visible_sections_impl<const DENSE:bool>(
+    camera: Vec3,
+    connectivity: &HashMap<SectionPos, Connectivity>,
+    active: &HashSet<ChunkPos>,
+) -> HashSet<SectionPos> {
     let start = SectionPos::from_world(camera);
     let mut visible: HashSet<SectionPos> = HashSet::new();
     if !active.contains(&start.chunk) {
@@ -297,6 +320,10 @@ pub fn visible_sections(
         let cz = (chunk.z - min_z) as usize;
         active_grid[cz * width + cx] = true;
     }
+    #[cfg(feature="qa-visible-index-queue")]
+    if DENSE{
+        return dense_visible(index_of(start).expect("câmera ativa"),min_x,min_z,width,depth,&conn_grid,&active_grid);
+    }
     // visited_from[seção] = máscara das faces de entrada já processadas
     // (bit 6 = entrada livre, seção da câmera). Reentrar por outra face
     // pode abrir saídas novas, então processa de novo.
@@ -341,6 +368,49 @@ pub fn visible_sections(
                     queue.push_back((next, Some(exit ^ 1)));
                 }
             }
+        }
+    }
+    visible
+}
+
+
+#[cfg(feature="qa-visible-index-queue")]
+fn dense_visible(start:usize,min_x:i32,min_z:i32,width:usize,depth:usize,
+    conn_grid:&[Connectivity],active_grid:&[bool])->HashSet<SectionPos>{
+    let mut discovered=vec![0u8;conn_grid.len()];
+    let mut queue=VecDeque::<(usize,u8)>::new();
+    // Marcar estado ao enfileirar impede duplicata, mas não confunde
+    // entradas distintas na mesma seção conectada.
+    discovered[start]=1<<6;queue.push_back((start,6));
+    while let Some((idx,entry))=queue.pop_front(){
+        let cp=idx/SECTIONS_PER_CHUNK;let section=idx%SECTIONS_PER_CHUNK;
+        let cx=cp%width;let cz=cp/width;
+        let conn=conn_grid[idx];
+        let allowed=if entry==6{
+            if conn==0{63}else{(0..6).fold(0u64,|acc,face|acc|(conn>>(6*face)))&63}
+        }else{(conn>>(6*entry))&63};
+        // Cada vizinho tem a mesma face de entrada (exit ^ 1).
+        // Bounds testado antes de formar índice (sem wrap x/z/y).
+        let mut add=|next:usize,exit:u8| {
+            let entry=exit^1;let bit=1u8<<entry;
+            if discovered[next]&bit==0{
+                discovered[next]|=bit;queue.push_back((next,entry));
+            }
+        };
+        if allowed&1!=0&&cx>0&&active_grid[cp-1]{add(idx-SECTIONS_PER_CHUNK,0);}
+        if allowed&2!=0&&cx+1<width&&active_grid[cp+1]{add(idx+SECTIONS_PER_CHUNK,1);}
+        if allowed&4!=0&&section>0{add(idx-1,2);}
+        if allowed&8!=0&&section+1<SECTIONS_PER_CHUNK{add(idx+1,3);}
+        if allowed&16!=0&&cz>0&&active_grid[cp-width]{add(idx-width*SECTIONS_PER_CHUNK,4);}
+        if allowed&32!=0&&cz+1<depth&&active_grid[cp+width]{add(idx+width*SECTIONS_PER_CHUNK,5);}
+    }
+    // Emite cada seção alcançada uma vez. Draw lists percorrem chunks
+    // e consultam membership, não a ordem aleatória desta HashSet.
+    let mut visible=HashSet::with_capacity(discovered.iter().filter(|&&b|b!=0).count());
+    for (idx,&mask) in discovered.iter().enumerate(){
+        if mask!=0{
+            let cp=idx/SECTIONS_PER_CHUNK;
+            visible.insert(SectionPos::new(ChunkPos::new(min_x+(cp%width) as i32,min_z+(cp/width) as i32),idx%SECTIONS_PER_CHUNK));
         }
     }
     visible
@@ -393,5 +463,103 @@ impl VisibleCache {
     /// Esquece o resultado (troca de dimensão/mundo/preset).
     pub fn invalidate(&mut self) {
         self.key = None;
+    }
+}
+
+#[cfg(all(test,feature="qa-visible-index-queue"))]
+mod dense_tests{
+    use super::*;
+    use crate::{dimension::Dimension,generation::{generate_chunk_for,terrain_height}};
+    use std::{hint::black_box,time::Instant};
+    type Scene=(HashMap<SectionPos,Connectivity>,HashSet<ChunkPos>,Vec<Vec3>);
+    fn scene(dim:Dimension,seed:u64,center:ChunkPos)->Scene{
+        let reg=BlockRegistry::new();
+        let mut conn=HashMap::new();let mut active=HashSet::new();
+        for dz in -6..=6{for dx in -6..=6{
+            let cp=center.offset(dx,dz);active.insert(cp);
+            let chunk=generate_chunk_for(dim,seed,cp);
+            for (i,c) in chunk_connectivity(&chunk,&reg).into_iter().enumerate(){conn.insert(SectionPos::new(cp,i),c);}
+        }}
+        let (ox,oz)=center.origin();let mut views=Vec::new();
+        for i in 0..120{
+            let x=ox+(i%12-6)*16+3;
+            let z=oz+(i/12-5)*16+7;
+            let ground=terrain_height(seed,x,z) as f32;
+            let y=match i%3{0=>ground+5.,1=>37.,_=>120.};
+            views.push(Vec3::new(x as f32+0.5,y,z as f32+0.5));
+        }
+        (conn,active,views)
+    }
+    fn assert_equal(c:Vec3,conn:&HashMap<SectionPos,Connectivity>,active:&HashSet<ChunkPos>)->usize{
+        let a=visible_sections_impl::<false>(c,conn,active);
+        let b=visible_sections_impl::<true>(c,conn,active);
+        assert_eq!(a,b,"camera {c:?}");
+        a.len()
+    }
+    #[test]
+    fn visible_index_real_and_adversarial_sets(){
+        let mut views=0;let mut total=0;
+        for (dim,seed,center) in [(Dimension::Overworld,10972397103727567392,ChunkPos::new(23,-15)),
+            (Dimension::Infernal,23,ChunkPos::new(-2,-3))]{
+            let (mut conn,mut active,cameras)=scene(dim,seed,center);
+            for &eye in &cameras{total+=assert_equal(eye,&conn,&active);views+=1;}
+            // Buracos, vizinhos sem conectividade ainda meshada e
+            // câmera fora do mundo devem permanecer conservadores.
+            active.retain(|p|(p.x+p.z).rem_euclid(5)!=0);
+            conn.retain(|sp,_|sp.section%3!=0);
+            for &eye in cameras.iter().step_by(4){total+=assert_equal(eye,&conn,&active);views+=1;}
+            let eye=Vec3::new(99999.,80.,-99999.);
+            assert_eq!(assert_equal(eye,&conn,&active),active.len()*SECTIONS_PER_CHUNK);
+        }
+        // Matrizes assimétricas arbitrárias: mais geral que a
+        // conectividade real, força reentrada por faces diferentes.
+        let mut active=HashSet::new();let mut conn=HashMap::new();
+        for z in -3..=3{for x in -3..=3{
+            let cp=ChunkPos::new(x,z);
+            if (x+z).rem_euclid(4)==0{continue;}
+            active.insert(cp);
+            for i in 0..SECTIONS_PER_CHUNK{
+                let k=(x as u64).wrapping_mul(0x9E37_79B9)^((z as u64).rotate_left(19))^i as u64;
+                let mask=k.wrapping_mul(0xD6E8FEB86659FD93)&FULLY_CONNECTED;
+                conn.insert(SectionPos::new(cp,i),mask);
+            }
+        }}
+        for y in [0.,17.,100.,255.]{for x in [-47.,-1.,16.,47.]{for z in [-47.,-1.,16.,47.]{
+            total+=assert_equal(Vec3::new(x,y,z),&conn,&active);views+=1;
+        }}}
+        assert!(total>0);
+        // Cache acerto conserva Rc; troca versão, raio/seção invalida.
+        let mut cache=VisibleCache::default();
+        let eye=Vec3::new(-1.,80.,-1.);
+        let a=cache.get_or_compute(eye,1,active.len(),6,||visible_sections_impl::<true>(eye,&conn,&active));
+        let b=cache.get_or_compute(eye,1,active.len(),6,||panic!("cache miss indevido"));
+        assert!(std::rc::Rc::ptr_eq(&a,&b));
+        let c=cache.get_or_compute(eye,2,active.len(),6,||visible_sections_impl::<true>(eye,&conn,&active));
+        assert_eq!(a,c);assert!(!std::rc::Rc::ptr_eq(&a,&c));
+        println!("VISIBLE_INDEX_EXACT_OK real_views=300 synthetic_views=64 total={total} outside=2 cache=1");
+    }
+    #[test]
+    #[ignore="release CPU recomputações em terreno gerado"]
+    fn visible_index_cpu_real(){
+        for (dim,seed,center) in [(Dimension::Overworld,10972397103727567392,ChunkPos::new(23,-15)),
+            (Dimension::Infernal,23,ChunkPos::new(-2,-3))]{
+            let (conn,active,cameras)=scene(dim,seed,center);
+            let(mut ta,mut tb)=(Vec::new(),Vec::new());
+            for repeat in 0..3{
+                for (i,&eye) in cameras.iter().enumerate(){
+                    let one=|dense:bool|{
+                        let t=Instant::now();
+                        let x=if dense{visible_sections_impl::<true>(eye,&conn,&active)}else{visible_sections_impl::<false>(eye,&conn,&active)};
+                        let ms=t.elapsed().as_secs_f64()*1000.;black_box(&x);(x,ms)
+                    };
+                    let((a,x),(b,y))=if (i+repeat)%2==0{(one(false),one(true))}else{let b=one(true);(one(false),b)};
+                    assert_eq!(a,b);
+                    if repeat>0{ta.push(x);tb.push(y);}
+                }
+            }
+            let p=|v:&mut Vec<f64>|{v.sort_by(f64::total_cmp);(v[119],v[227])};
+            let(a50,a95)=p(&mut ta);let(b50,b95)=p(&mut tb);
+            println!("VISIBLE_INDEX_CPU dim={dim:?} samples=240 p50_old={a50:.5} p50_new={b50:.5} p95_old={a95:.5} p95_new={b95:.5}");
+        }
     }
 }
