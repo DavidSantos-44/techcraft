@@ -10,5 +10,8 @@ fn main(){
     }}
     assert_eq!(c.profiles().count(),64);assert_eq!(positive,13);assert_eq!(entries,20);
     assert!(c.river_profile(Biome::River).is_some());assert!(c.river_profile(Biome::Ocean).is_none());assert!(c.river_profile(Biome::DeepOcean).is_none());
+    assert!(c.reduced_water_ambient("river")&&c.reduced_water_ambient("frozen_river"));
+    assert_eq!(c.profiles().filter(|(id,_)|c.reduced_water_ambient(id)).count(),2);
+    println!("SALMON_REDUCED_TAG_OK river=1 frozen=1 all_others=0 veto=0.98");
     println!("FISH_SPAWN_LOCAL_OK biomes=64 positive=13 entries=20 river_equivalent=1 oceans_ambiguous=2 sha256=verified natural=off");
 }

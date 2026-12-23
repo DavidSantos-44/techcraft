@@ -28,3 +28,5 @@ Equivalência restrita: River do TechCraft é um rótulo de canal hidrológico, 
 
 ## Provas
 Testes core sintéticos cobrem catálogo, ordem/pesos/grupos, recusa SHA/versão, classes indevidas, JSON malformado, 12 rótulos ambíguos, banda de 14 alturas, fluxo nas três células, exceção lush, chunk frio/dimensão errada, cap inicial/local, distância24/64 e spawn central, dados de contexto ausentes. O exemplo de auditoria lê o client oficial verificado no executor apenas para a prova, que é removido após leitura. O CI não obtém ou distribui client original e não executa spawn. Não comprova equivalência completa de scheduler, FPS ou visual no Acer.
+
+Complemento auditado na etapa posterior do planner: as tags oficiais reduce_water_ambient_spawns e is_river (client e server) adicionam o mesmo veto de 98% na seleção ponderada para river e frozen_river. A equivalência de perfil agora exige também igualdade nessa tag. Veja QA-SALMAO-PLANNER-JAVA-1.21.1.md. O oráculo continua sem spawn.

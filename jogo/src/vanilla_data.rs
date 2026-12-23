@@ -3956,11 +3956,13 @@ pub(crate) fn read_fish_spawn_local_entries(path:&Path)->Result<Vec<(String,Vec<
     if size!=LEN||digest.finalize_hex()!=SHA{return Err("hash da referência Java 1.21.1 não confere".into());}
     const PREFIX:&str="data/minecraft/worldgen/biome/";
     const TAG:&str="data/minecraft/tags/worldgen/biome/allows_tropical_fish_spawns_at_any_height.json";
+    const REDUCED:&str="data/minecraft/tags/worldgen/biome/reduce_water_ambient_spawns.json";
+    const RIVER:&str="data/minecraft/tags/worldgen/biome/is_river.json";
     let mut out=Vec::new();let mut seen=std::collections::HashSet::new();
     for (name,entry) in index{
         let is_biome=name.strip_prefix(PREFIX).and_then(|n|n.strip_suffix(".json")).is_some_and(|n|
             !n.is_empty()&&n.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_'));
-        if name!="version.json"&&name!=TAG&&!is_biome{continue;}
+        if name!="version.json"&&name!=TAG&&name!=REDUCED&&name!=RIVER&&!is_biome{continue;}
         if !seen.insert(name.clone()){return Err("bioma/tag/version duplicado".into());}
         const CAP:u64=128*1024;
         if entry.compressed_size>CAP||entry.uncompressed_size>CAP{return Err("entrada de spawn excede limite".into());}

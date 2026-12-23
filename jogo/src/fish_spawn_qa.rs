@@ -3,8 +3,11 @@
 use crate::{biome::Biome,block::is_water,cod::FishSpecies,dimension::Dimension,
     math::IVec3,vanilla_data::{Json,parse_json},world::World};
 use std::{collections::{BTreeMap,BTreeSet},path::Path};
+pub mod salmon_plan;
 const PREFIX:&str="data/minecraft/worldgen/biome/";
 const TAG:&str="data/minecraft/tags/worldgen/biome/allows_tropical_fish_spawns_at_any_height.json";
+const REDUCED:&str="data/minecraft/tags/worldgen/biome/reduce_water_ambient_spawns.json";
+const RIVER_TAG:&str="data/minecraft/tags/worldgen/biome/is_river.json";
 pub const WATER_AMBIENT_CAP:u32=20;
 pub const SPAWN_CHUNK_DIVISOR:u32=289;
 pub const MIN_PLAYER_DISTANCE_SQ:f64=576.;
@@ -13,7 +16,7 @@ pub const MAX_PLAYER_DISTANCE_SQ:f64=4096.;
 pub struct SpawnRow{pub species:FishSpecies,pub weight:u32,pub min:u8,pub max:u8}
 #[derive(Debug)]
 pub struct FishSpawnCatalog{
-    biomes:BTreeMap<String,Vec<SpawnRow>>,any_height:BTreeSet<String>,
+    biomes:BTreeMap<String,Vec<SpawnRow>>,any_height:BTreeSet<String>,reduced:BTreeSet<String>,
 }
 fn unique<'a>(node:&'a Json,key:&str)->Result<&'a Json,String>{
     let obj=node.as_obj().ok_or_else(||format!("{key}: esperado objeto"))?;
@@ -56,8 +59,24 @@ fn parse_biome(bytes:&[u8])->Result<Vec<SpawnRow>,String>{
     if total>i32::MAX as u64{return Err("peso total fora do intervalo Java".into());}
     Ok(rows)
 }
+fn parse_tag(bytes:&[u8])->Result<BTreeSet<String>,String>{
+    let j=parse_json(bytes)?;let mut set=BTreeSet::new();
+    for val in unique(&j,"values")?.as_arr().ok_or("tag não é array")?{
+        let id=val.as_str().ok_or("tag complexa não suportada")?.strip_prefix("minecraft:").ok_or("namespace não suportado")?;
+        if !valid_id(id)||!set.insert(id.to_owned()){return Err("id de tag inválido ou duplicado".into());}
+    }
+    Ok(set)
+}
+fn resolve_reduced(bytes:&[u8],river:&BTreeSet<String>)->Result<BTreeSet<String>,String>{
+    let j=parse_json(bytes)?;let mut out=BTreeSet::new();
+    for value in unique(&j,"values")?.as_arr().ok_or("tag redução não é array")?{
+        let id=value.as_str().ok_or("tag redução complexa não suportada")?;
+        if id=="#minecraft:is_river"{out.extend(river.iter().cloned());}
+        else{let id=id.strip_prefix("minecraft:").filter(|s|valid_id(s)).ok_or("tag aninhada desconhecida")?;out.insert(id.to_owned());}
+    }Ok(out)
+}
 fn parse_catalog(pieces:Vec<(String,Vec<u8>)>)->Result<FishSpawnCatalog,String>{
-    let mut biomes=BTreeMap::new();let mut any_height=None;let mut version=false;
+    let mut biomes=BTreeMap::new();let mut any_height=None;let mut reduced=None;let mut rivers=None;let mut version=false;
     for (path,bytes) in pieces{
         if path=="version.json"{
             if version{return Err("version duplicada".into());}
@@ -68,12 +87,13 @@ fn parse_catalog(pieces:Vec<(String,Vec<u8>)>)->Result<FishSpawnCatalog,String>{
             version=true;
         }else if path==TAG{
             if any_height.is_some(){return Err("tag duplicada".into());}
-            let j=parse_json(&bytes)?;let mut set=BTreeSet::new();
-            for val in unique(&j,"values")?.as_arr().ok_or("tag não é array")?{
-                let id=val.as_str().ok_or("tag complexa não suportada")?.strip_prefix("minecraft:").ok_or("namespace não suportado")?;
-                if !valid_id(id)||!set.insert(id.to_owned()){return Err("id de tag inválido ou duplicado".into());}
-            }
-            any_height=Some(set);
+            any_height=Some(parse_tag(&bytes)?);
+        }else if path==REDUCED{
+            if reduced.is_some(){return Err("tag de redução duplicada".into());}
+            reduced=Some(bytes);
+        }else if path==RIVER_TAG{
+            if rivers.is_some(){return Err("tag is_river duplicada".into());}
+            rivers=Some(parse_tag(&bytes)?);
         }else{
             let id=path.strip_prefix(PREFIX).and_then(|p|p.strip_suffix(".json")).filter(|id|valid_id(id)).ok_or("caminho de bioma inválido")?;
             if biomes.insert(id.to_owned(),parse_biome(&bytes)?).is_some(){return Err("bioma duplicado".into());}
@@ -81,8 +101,10 @@ fn parse_catalog(pieces:Vec<(String,Vec<u8>)>)->Result<FishSpawnCatalog,String>{
     }
     if !version||biomes.len()!=64{return Err("catálogo Java 1.21.1 incompleto".into());}
     let tag=any_height.ok_or("tag de altura ausente")?;
-    if tag.iter().any(|id|!biomes.contains_key(id)){return Err("tag referencia bioma desconhecido".into());}
-    Ok(FishSpawnCatalog{biomes,any_height:tag})
+    let rivers=rivers.ok_or("tag is_river ausente")?;
+    let reduced=resolve_reduced(&reduced.ok_or("tag de redução ausente")?,&rivers)?;
+    if tag.iter().chain(reduced.iter()).chain(rivers.iter()).any(|id|!biomes.contains_key(id)){return Err("tag referencia bioma desconhecido".into());}
+    Ok(FishSpawnCatalog{biomes,any_height:tag,reduced})
 }
 fn valid_id(s:&str)->bool{!s.is_empty()&&s.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_')}
 impl FishSpawnCatalog{
@@ -90,6 +112,7 @@ impl FishSpawnCatalog{
     pub fn profiles(&self)->impl Iterator<Item=(&str,&[SpawnRow])>{self.biomes.iter().map(|(s,r)|(s.as_str(),r.as_slice()))}
     pub fn rows(&self,id:&str)->Option<&[SpawnRow]>{self.biomes.get(id).map(Vec::as_slice)}
     pub fn allows_tropical_any_height(&self,id:&str)->bool{self.any_height.contains(id)}
+    pub fn reduced_water_ambient(&self,id:&str)->bool{self.reduced.contains(id)}
     /// Only the aquatic profile is equivalent, not either Java climate ID.
     /// Both river / frozen_river must exist and match byte-for-byte in
     /// semantic rows and any-height tag. Other TechCraft labels are unknown.
@@ -97,6 +120,7 @@ impl FishSpawnCatalog{
         if biome!=Biome::River{return None;}
         let river=self.rows("river")?;let frozen=self.rows("frozen_river")?;
         if river==frozen&&self.allows_tropical_any_height("river")==self.allows_tropical_any_height("frozen_river")
+            &&self.reduced_water_ambient("river")==self.reduced_water_ambient("frozen_river")
             &&!river.is_empty(){Some(river)}else{None}
     }
     /// Weighted row and requested group size, not the number of successful
@@ -151,14 +175,18 @@ fn dist2(a:[f64;3],b:[f64;3])->Option<f64>{
 /// Exact Java spawn coordinates: (x+.5,y,z+.5). Nearest spawn-eligible
 /// player's position and shared-spawn position must be supplied; this does
 /// not approximate spectator/ticket selection.
-pub fn distance_gate(p:IVec3,nearest:Option<[f64;3]>,shared_spawn:Option<IVec3>)->Result<(),Refusal>{
+pub(crate) fn pre_selection_distance_gate(p:IVec3,nearest:Option<[f64;3]>,shared_spawn:Option<IVec3>)->Result<f64,Refusal>{
     let a=[f64::from(p.x)+0.5,f64::from(p.y),f64::from(p.z)+0.5];
     let d=dist2(a,nearest.ok_or(Refusal::Unknown)?).ok_or(Refusal::Unknown)?;
     let s=shared_spawn.ok_or(Refusal::Unknown)?;
     let center=[f64::from(s.x)+0.5,f64::from(s.y)+0.5,f64::from(s.z)+0.5];
     let spawn_d=dist2(a,center).ok_or(Refusal::Unknown)?;
-    if d<=MIN_PLAYER_DISTANCE_SQ||d>MAX_PLAYER_DISTANCE_SQ||spawn_d<MIN_PLAYER_DISTANCE_SQ{return Err(Refusal::Distance);}
-    Ok(())
+    if d<=MIN_PLAYER_DISTANCE_SQ||spawn_d<MIN_PLAYER_DISTANCE_SQ{return Err(Refusal::Distance);}
+    Ok(d)
+}
+pub fn distance_gate(p:IVec3,nearest:Option<[f64;3]>,shared_spawn:Option<IVec3>)->Result<(),Refusal>{
+    let d=pre_selection_distance_gate(p,nearest,shared_spawn)?;
+    if d>MAX_PLAYER_DISTANCE_SQ{return Err(Refusal::Distance);}Ok(())
 }
 /// Explicit external gates, not inferred from local chunk residency.
 /// A missing proof prevents a positive diagnostic result.
@@ -179,10 +207,12 @@ mod tests{
     const SALMON:&str=r#"{"type":"minecraft:salmon","weight":7,"minCount":1,"maxCount":3}"#;
     const TROPICAL:&str=r#"{"type":"minecraft:tropical_fish","weight":11,"minCount":5,"maxCount":5}"#;
     fn row_json(rows:&str)->Vec<u8>{format!(r#"{{"spawners":{{"water_ambient":[{rows}]}},"spawn_costs":{{}}}}"#).into_bytes()}
-    fn pieces()->Vec<(String,Vec<u8>)>{
+    pub(super) fn pieces()->Vec<(String,Vec<u8>)>{
         let mut pieces=vec![
             ("version.json".into(),br#"{"id":"1.21.1","world_version":3955,"pack_version":{"data":48},"stable":true}"#.to_vec()),
-            (TAG.into(),br#"{"values":["minecraft:lush_caves"]}"#.to_vec())];
+            (TAG.into(),br#"{"values":["minecraft:lush_caves"]}"#.to_vec()),
+            (RIVER_TAG.into(),br#"{"values":["minecraft:river","minecraft:frozen_river"]}"#.to_vec()),
+            (REDUCED.into(),br##"{"values":["#minecraft:is_river"]}"##.to_vec())];
         for (n,r) in [("river",SALMON),("frozen_river",SALMON),("ocean",COD),("warm_ocean",TROPICAL),("lush_caves",TROPICAL)]{
             pieces.push((format!("{PREFIX}{n}.json"),row_json(r)));
         }

@@ -1,0 +1,46 @@
+name: "TechCraft: planner QA salmao NaturalSpawner"
+on:
+  push:
+    branches: ['dot/qa-salmao-grupo-planner']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  planner:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Ordem, draws, cap, grupo, rio e chunks residentes
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --no-default-features --lib salmon_plan_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            '^SALMON_PLAN_PACK_OK packs=2 traces=6 selected=2 cluster=5 initial_cap19=not_clipped groups=2_3 same_y=1 save=exact chunks=unchanged$',
+            '^SALMON_PLAN_ORDER_OK veto=0.98 threshold_pass=1 far_after_select=1 late_group1_attempt3=1 tag_mismatch=refused$',
+            '^SALMON_PLAN_RESIDENT_OK heightmap=top_plus1 start0=refused solid=refused cold_chunk=refused callback=0 biome_reads=0 cap=refused unknown=refused save=exact$',
+            '^SALMON_PLAN_RIVER_OK observed=1 planned=1 spawn=0 seed=0 x=-?[0-9]+ z=-?[0-9]+ chunks=unchanged$'
+          )){
+            if($status -ne 0 -or -not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: Regressões do catálogo e core
+        working-directory: jogo
+        run: cargo +stable test --locked --no-default-features --lib --test dot_peixe_tropical --test dot_baiacu_vivo --test dot_baiacu --test dot_bacalhau --test dot_backup_versoes --test dot_rio_proveniencia --test modelos_mobs --test telas_chefes
+      - name: Verificar demais alvos sem codegen App
+        working-directory: jogo
+        run: cargo +stable check --locked --no-default-features --all-targets
