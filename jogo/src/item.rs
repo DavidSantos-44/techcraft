@@ -277,6 +277,10 @@ pub const ITEM_MAGMA_CREAM: ItemId = ItemId(479);
 pub const ITEM_PUFFERFISH: ItemId = ItemId(480);
 pub const ITEM_RAW_RABBIT: ItemId = ItemId(481);
 pub const ITEM_COOKED_RABBIT: ItemId = ItemId(482);
+pub const ITEM_RABBIT_STEW:ItemId=ItemId(783);
+pub const ITEM_PUMPKIN_PIE:ItemId=ItemId(784);
+pub const ITEM_POISONOUS_POTATO:ItemId=ItemId(785);
+pub const ITEM_COOKIE:ItemId=ItemId(787);
 pub const ITEM_STRING: ItemId = ItemId(483);
 pub const ITEM_MELON_BLOCK: ItemId = ItemId(484);
 // Chefe wither/farol/voo (485..493; poções começam em 500).
@@ -500,7 +504,7 @@ impl ItemRegistry {
     /// Recipiente devolvido após ingerir uma comida de recipiente único.
     pub fn food_remainder(&self, item: ItemId) -> Option<ItemId> {
         match item {
-            ITEM_MUSHROOM_STEW | ITEM_BEETROOT_SOUP => Some(ITEM_BOWL),
+            ITEM_MUSHROOM_STEW | ITEM_BEETROOT_SOUP | ITEM_RABBIT_STEW => Some(ITEM_BOWL),
             _ => None,
         }
     }
@@ -674,6 +678,20 @@ impl ItemRegistry {
                 id, name, max_stack: 64, places: Some(block), tool: None, armor: None, food: None, color, tile,
             });
         }
+        // Vanilla Java 1.21.1 item components: one bowl, nutrition 10,
+        // saturation 12.0, consuming it returns the same empty bowl.
+        add(ItemDef{id:ITEM_RABBIT_STEW,name:"ensopado de coelho",max_stack:1,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:10,saturation:12.}),
+            color:[0.76,0.48,0.27],tile:tex::TILE_RABBIT_STEW});
+        add(ItemDef{id:ITEM_PUMPKIN_PIE,name:"torta de abobora",max_stack:64,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:8,saturation:4.8}),
+            color:[0.86,0.48,0.16],tile:tex::TILE_PUMPKIN_PIE});
+        add(ItemDef{id:ITEM_POISONOUS_POTATO,name:"batata venenosa",max_stack:64,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:1.2}),
+            color:[0.55,0.68,0.26],tile:tex::TILE_POISONOUS_POTATO});
+        add(ItemDef{id:ITEM_COOKIE,name:"biscoito",max_stack:64,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:0.4}),
+            color:[0.72,0.47,0.23],tile:tex::TILE_COOKIE});
         add(ItemDef {
             id: ITEM_MUSHROOM_STEW, name: "ensopado de cogumelos", max_stack: 1,
             places: None, tool: None, armor: None,
@@ -1400,7 +1418,7 @@ impl ItemRegistry {
         }
         add(ItemDef{places:Some(crate::block::DANDELION),..material(crate::dye_palette::DANDELION_ITEM,
             "dente-de-leao",[0.82,0.74,0.16],tex::TILE_DANDELION)});
-        add(material(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau",[0.48,0.28,0.12],tex::TILE_WOOL));
+        add(material(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau",[0.48,0.28,0.12],tex::TILE_COCOA_BEANS));
         #[cfg(feature="experimental-jukebox")]
         {
             add(ItemDef{places:Some(crate::jukebox::JUKEBOX_BLOCK),..material(
@@ -1456,6 +1474,7 @@ impl ItemRegistry {
         use crate::block as b;
         if block.is_air() || b::fluid_info(block).is_some() { return None; }
         if let Some(pot)=crate::flower_pot::Pot::from_id(block){return Some(pot.pick());}
+        if crate::cocoa::State::from_id(block).is_some(){return Some(crate::dye_palette::COCOA_BEANS_ITEM);}
         if let Some(id)=self.item_for_block(block) { return Some(id); }
         if b::is_chest(block) { return Some(ITEM_CHEST); }
         if crate::barrel::is_barrel(block){return Some(ITEM_BARREL);}

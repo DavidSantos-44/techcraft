@@ -1,0 +1,68 @@
+name: "TechCraft QA: Geral19 cacau e alimentos"
+on:
+  push:
+    branches: ['dot/qa-geral19-cacau']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Sobrevivência, rodapés, causal, recursos e regressão de água/pistão
+        run: |
+          $features='render,audio,experimental-jukebox-audio,experimental-jukebox-loot,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $out=@(cargo test --locked --features $features --lib --test dot_cacau --test dot_batata_venenosa --test modelos_bloco --test dot_pistao_cadeia --test agua_vanilla -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'COCOA_COOKIE_APP_OK plant=1 creative_free=1 bone_meal=2 mature_refused=1 harvest=3 indirect=1 reopens=2 duplicate=0 craft=8 consume=1 nutrition=2 saturation=0.4 existing_versions=16,49',
+            'COCOA_COLD_APP_OK pending=1 removed=1 drops=3 reopen=1 duplicate=0',
+            'COCOA_PISTON_APP_OK ages=3 prefix=0,1,12 drops=1,1,3 reopens=1 duplicate=0 log_unchanged=1',
+            'COCOA_COOKIE_ART_OK block_stages=3 items=2 item_paths_each=5 synthetic=1',
+            'RABBIT_STEW_APP_OK recipes=2 ingredients_each=5 raw_refused=1 full_craft_refused=1 nutrition=10 saturation=12 bowl=1 full_inventory=1 reopens=2 same_save_version=1',
+            'PUMPKIN_PIE_APP_OK placements_2x2=24 carved_refused=1 full_hunger_refused=1 nutrition=8 saturation=4.8 stack=64 consumed=1 reopens=2 same_save_version=1',
+            'POISONOUS_POTATO_APP_OK nutrition=2 saturation=1.2 poison_ticks=100 chance=60 own_rng_samples=1024 counter_saved=1 reopened=1',
+            'POISONOUS_POTATO_LOOT_OK stages=4 mature_only=1 local_table=1 chance=2',
+            'GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1',
+            'JUKEBOX_BARREL_CAUSAL_APP_OK flight=78 native=77 disc=67 reopens=2 covered=1 named=1 xp=0 duplicate=0 fixture_only=1'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Regressão na convergência do cacau'}
+      - name: Preparador único, reabertura e recusa de sobrescrita
+        run: |
+          $dir=Join-Path $env:RUNNER_TEMP 'tc-geral19-cacau-teste'
+          $out=@(cargo run --locked --example dot_qa_cacau -- $dir)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not (($out -join "`n").Contains('COCOA_PREPARE_OK blank_log=1 ripe=1 beans=2 meal=4 wheat=4 table=1 hunger=8 reopened=1 source_unchanged=1'))){throw 'Preparador cacau'}
+          $files=@(Get-ChildItem -Recurse -File $dir -Filter *.dvxl)
+          if($files.Count -ne 1){throw 'Save preparado ausente'}
+          $hash=(Get-FileHash -Algorithm SHA256 $files[0].FullName).Hash
+          cargo run --locked --example dot_qa_cacau -- $dir
+          if($LASTEXITCODE -eq 0){throw 'Permitiu pasta existente'}
+          if((Get-FileHash -Algorithm SHA256 $files[0].FullName).Hash -ne $hash){throw 'Sobrescreveu prova anterior'}
+          Write-Output 'GENERAL_COCOA_PREPARE_OK worlds=1 source_unchanged=1 no_overwrite=1'
+          exit 0
+      - name: Compilar todos alvos integrados
+        run: cargo check --locked --all-targets --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array

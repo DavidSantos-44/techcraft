@@ -2892,7 +2892,7 @@ impl App {
             self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
         }
         for pos in plan.loaded {
-            self.check_chorus_support_on_arrival(pos);
+            self.check_block_support_on_arrival(pos);
             self.falling.loaded(&self.world, pos);
             if self.shulker_session.is_some() {
                 self.redstone.revalidate_powered_rails(&self.world,pos);
@@ -2926,7 +2926,7 @@ impl App {
                 // Um gateway pode ter preparado o terreno enquanto a
                 // geração assíncrona estava em voo. Preserve o residente.
                 self.world.insert_generated_chunk(chunk);
-                self.check_chorus_support_on_arrival(pos);
+                self.check_block_support_on_arrival(pos);
                 if let Some(profile)=&self.city_profile {
                     profile.accept_sentries(pos,&self.world,&mut self.endgame);
                 }
@@ -3857,6 +3857,16 @@ impl App {
             let item = ItemStack::new(&self.items, crate::item::ITEM_DRAGON_EGG, 1);
             self.drops.push(DroppedItem::from_block(item,pos));
         }
+        // A vagem destruída é o voxel antigo, mesmo que a fileira
+        // tenha deslocado um bloco para a célula. Usa o loot local
+        // sem reconstituir idade, e consome o evento uma vez.
+        let cocoa=self.redstone.take_piston_cocoa();
+        for (at,id) in cocoa{
+            let def=*self.world.registry.get(id);
+            for s in block_drops(id,&def,at,None,&self.items,None,false){
+                self.drops.push(DroppedItem::from_block(s,at));
+            }
+        }
         for pos in edits {
             self.fluids.notify(pos);
             self.check_chorus_neighbors(pos);
@@ -3907,6 +3917,23 @@ impl App {
         }
     }
 
+    fn check_block_support_on_arrival(&mut self,at:ChunkPos){
+        self.check_chorus_support_on_arrival(at);
+        let lost=crate::cocoa::lost_on_arrival(&mut self.world,at);
+        self.finish_cocoa_lost(lost);
+    }
+
+    fn finish_cocoa_lost(&mut self,lost:Vec<(IVec3,BlockId)>){
+        for (at,id) in lost{
+            self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+            let def=*self.world.registry.get(id);
+            // Perder o apoio é destruição indireta, não colheita criativa.
+            for s in block_drops(id,&def,at,None,&self.items,None,false){
+                self.drops.push(DroppedItem::from_block(s,at));
+            }
+        }
+    }
+
     fn check_chorus_support_on_arrival(&mut self, at:ChunkPos) {
         for flower in self.world.take_chorus_support(at) {
             self.check_chorus_flower(flower,true);
@@ -3944,6 +3971,8 @@ impl App {
     }
 
     fn pop_unsupported(&mut self, below: IVec3) {
+        let cocoa=crate::cocoa::lost_support(&mut self.world,below);
+        self.finish_cocoa_lost(cocoa);
         let lost=self.world.update_frames_at_edit(below);
         for f in lost { self.frame_break_drops(f,false); }
         self.prune_sign_support(Some(below));
@@ -5822,6 +5851,21 @@ impl App {
             // Sementes, cenoura, batata e melancia plantam na terra arada;
             // verruga infernal planta na areia de almas.
             let held_item = self.held_stack().map(|stack| stack.item);
+            if held_item==Some(crate::dye_palette::COCOA_BEANS_ITEM){
+                if initial_click{
+                    if let Some((pos,s))=crate::cocoa::placement(&self.world,hit.block,hit.normal){
+                        let (a,b)=s.bounds();let o=Vec3::new(pos.x as f32,pos.y as f32,pos.z as f32);
+                        let pod=crate::math::Aabb{min:o+Vec3::new(a[0],a[1],a[2]),max:o+Vec3::new(b[0],b[1],b[2])};
+                        if pod.intersects(self.player.aabb()) {return;}
+                        self.world.set_block(pos,s.id());
+                        self.queue_affected(pos);self.redstone.notify(pos);self.fluids.notify(pos);
+                        self.play_at_block(Sound::BlockPlace(crate::audio::Material::Wood),pos);
+                        self.viewmodel.trigger_swing();
+                        if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                    }
+                }
+                return;
+            }
             let planting = match held_item {
                 Some(ITEM_SEEDS) | Some(ITEM_CARROT) | Some(ITEM_MELON_SEEDS)
                 | Some(crate::item::ITEM_POTATO)
@@ -8478,7 +8522,7 @@ impl App {
         }
         self.ensure_inner_gateway();
         for pos in self.streamer.prime(&mut self.world, center, 2) {
-            self.check_chorus_support_on_arrival(pos);
+            self.check_block_support_on_arrival(pos);
             self.falling.loaded(&self.world, pos);
             self.fluids.notify_primed_chunk_border(&self.world, pos);
             self.fluids.notify_reopened_chunk_interior(&self.world, pos);
@@ -22859,3 +22903,8 @@ fn advancement_potion_take_cod_capture_real_app_and_reopens(){
     assert!(!app.capture_cod());assert_eq!(app.survival.experience.total,4);
     println!("ADVANCEMENT_CONTAINER_APP_OK glass=0 full=0 water=1 shift=1 drop=1 cod=1 missed=1 xp=4 reopen=1 duplicate=0");
 }
+#[cfg(test)]
+mod rabbit_stew_tests;
+
+#[cfg(test)]
+mod cocoa_app_tests;

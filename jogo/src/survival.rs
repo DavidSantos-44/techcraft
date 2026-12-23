@@ -565,12 +565,13 @@ impl SurvivalState {
         }
         // Java 1.21.1: frango cru 30%, carne podre 80%, ambos
         // com Fome I por 600 ticks. Só sortear após consumo confirmado.
-        let hunger_chance = match stack.item {
+        let status_chance = match stack.item {
             crate::item::ITEM_RAW_CHICKEN => 30,
             crate::item::ITEM_ROTTEN_FLESH => 80,
+            crate::item::ITEM_POISONOUS_POTATO => 60,
             _ => 0,
         };
-        if hunger_chance != 0 {
+        if status_chance != 0 {
             // Aleatoriedade determinística por uso, com sal separado
             // de ferramentas/armaduras; o contador já é salvo.
             let mut bits = self.enchant_seed
@@ -580,8 +581,10 @@ impl SurvivalState {
             bits = (bits ^ (bits >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
             bits = (bits ^ (bits >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
             bits ^= bits >> 31;
-            if (bits % 100) < hunger_chance {
-                self.effects.apply(EffectKind::Hunger, 0, 30.0);
+            if (bits % 100) < status_chance {
+                if stack.item==crate::item::ITEM_POISONOUS_POTATO{
+                    self.effects.apply_java_periodic(EffectKind::Poison,0,100);
+                }else{self.effects.apply(EffectKind::Hunger, 0, 30.0);}
             }
         }
         true
