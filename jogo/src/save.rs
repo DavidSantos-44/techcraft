@@ -6207,7 +6207,12 @@ fn decoracao_animais_mixed_envelopes_all_twenty_four(){
     assert_eq!(crate::texture::TILE_MOOSHROOM_RED_SHEET,crate::texture::TILE_BRICK_ITEM+1);
     assert_eq!(crate::mob_model::EntitySheet::WolfWild.layer(),crate::texture::TILE_WOLF_SHEET);
     assert_eq!(crate::texture::TILE_BARREL_TOP,crate::texture::TILE_DISPENSER_VERTICAL+1);
-    assert_eq!(crate::texture::ATLAS_LAYERS,crate::texture::TILE_BARREL_TOP as u32+4);
+    assert_eq!(crate::texture::TILE_BARREL_OPEN,crate::texture::TILE_BARREL_TOP+3);
+    assert_eq!(crate::texture::TILE_WITCH_BODY,crate::texture::TILE_BARREL_OPEN+1);
+    assert_eq!(crate::texture::TILE_WITCH_HAT,crate::texture::TILE_WITCH_BODY+1);
+    assert_eq!(crate::mob_model::EntitySheet::WitchBody.layer(),crate::texture::TILE_WITCH_BODY);
+    assert_eq!(crate::mob_model::EntitySheet::WitchHat.layer(),crate::texture::TILE_WITCH_HAT);
+    assert_eq!(crate::texture::ATLAS_LAYERS,crate::texture::TILE_BARREL_TOP as u32+6);
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",
