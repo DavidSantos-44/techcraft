@@ -381,8 +381,7 @@ impl PortalFrame {
 /// Procura uma moldura válida com o interior cobrindo `ignition`
 /// (a célula onde o isqueiro acende). Prefere a menor moldura que
 /// casa, nos dois eixos. None = não há moldura (isqueiro não faz nada).
-pub fn find_frame(world: &World, ignition: IVec3) -> Option<PortalFrame> {
-    let mut best: Option<PortalFrame> = None;
+fn visit_frames(world: &World, ignition: IVec3, mut visit:impl FnMut(PortalFrame)->bool) {
     for axis in [PortalAxis::X, PortalAxis::Z] {
         for width in PORTAL_MIN_WIDTH..=PORTAL_MAX_SIZE {
             for height in PORTAL_MIN_HEIGHT..=PORTAL_MAX_SIZE {
@@ -403,29 +402,55 @@ pub fn find_frame(world: &World, ignition: IVec3) -> Option<PortalFrame> {
                             ),
                         };
                         let frame = PortalFrame { axis, min, width, height };
-                        if frame.is_valid(world, false) {
-                            let area = width * height;
-                            if best.map(|b| area < b.width * b.height).unwrap_or(true) {
-                                best = Some(frame);
-                            }
-                        }
+                        if frame.is_valid(world, false) && !visit(frame){return;}
                     }
                 }
             }
         }
     }
+}
+
+pub fn find_frame(world: &World, ignition: IVec3) -> Option<PortalFrame> {
+    let mut best:Option<PortalFrame>=None;
+    visit_frames(world,ignition,|frame|{
+        let area=frame.width*frame.height;
+        if best.map(|b|area<b.width*b.height).unwrap_or(true){best=Some(frame);}
+        true
+    });
     best
+}
+
+fn fill_portal_frame(world:&mut World,frame:PortalFrame)->PortalFrame {
+    let block=frame.axis.portal_block();
+    for cell in frame.interior_cells(){world.set_block(cell,block);}
+    frame
 }
 
 /// Acende o portal cuja moldura cobre `ignition`: preenche o interior
 /// com o bloco de portal do eixo. Devolve a moldura acesa.
 pub fn ignite_portal(world: &mut World, ignition: IVec3) -> Option<PortalFrame> {
-    let frame = find_frame(world, ignition)?;
-    let block = frame.axis.portal_block();
-    for cell in frame.interior_cells() {
-        world.set_block(cell, block);
-    }
-    Some(frame)
+    let frame=find_frame(world,ignition)?;
+    Some(fill_portal_frame(world,frame))
+}
+
+/// Dispenser places fire in its exact front block in Java 1.21.1;
+/// a portal is then formed by the original on-place behavior. Fire itself
+/// is unrepresented here, so only the already-supported dry, unique
+/// frame with an obsidian floor is admitted. No probing neighboring
+/// ignition cells, no unloaded writes, no assumption about larger or
+/// intersecting frames.
+pub(crate) fn ignite_dispenser_portal_qa(world:&mut World,ignition:IVec3)->Option<PortalFrame>{
+    if world.dimension==Dimension::Final||!world.is_resident(ignition)
+        ||!world.get_block(ignition).is_air()
+        ||world.get_block(ignition+IVec3::new(0,-1,0))!=OBSIDIAN{return None;}
+    let mut frame=None;let mut ambiguous=false;
+    visit_frames(world,ignition,|candidate|{
+        if frame.is_some(){ambiguous=true;false}else{frame=Some(candidate);true}
+    });
+    if ambiguous{return None;}
+    let frame=frame?;
+    if !frame.interior_cells().iter().all(|&p|world.is_resident(p)){return None;}
+    Some(fill_portal_frame(world,frame))
 }
 
 /// Moldura do portal aceso que contém `cell`, se o interior estiver
@@ -796,4 +821,39 @@ impl PortalTravel {
 pub fn player_in_portal(world: &World, pos: Vec3) -> bool {
     is_portal(world.get_block(pos.block_pos()))
         || is_portal(world.get_block((pos + Vec3::new(0.0, 1.0, 0.0)).block_pos()))
+}
+
+#[cfg(test)]
+mod dispenser_portal_qa_tests{
+    use super::*;
+    fn frame(world:&mut World,axis:PortalAxis,min:IVec3)->PortalFrame{
+        let f=PortalFrame{axis,min,width:4,height:5};
+        for i in -1..=f.interior_width(){
+            for y in -1..=f.interior_height(){
+                let edge=i==-1||i==f.interior_width()||y==-1||y==f.interior_height();
+                world.set_block_quiet(f.interior_cell(i,y),if edge{OBSIDIAN}else{AIR});
+            }
+        }
+        f
+    }
+    #[test]
+    fn dispenser_portal_supported_both_axes_dimensions_refuses_middle_end_cross(){
+        for dim in [Dimension::Overworld,Dimension::Infernal]{
+            for axis in [PortalAxis::X,PortalAxis::Z]{
+                let mut w=World::new_dimension(81,dim);let min=IVec3::new(8,150,8);
+                let f=frame(&mut w,axis,min);
+                assert!(ignite_dispenser_portal_qa(&mut w,min+IVec3::new(0,1,0)).is_none());
+                assert_eq!(ignite_dispenser_portal_qa(&mut w,min),Some(f));
+                assert!(f.interior_cells().iter().all(|&p|w.get_block(p)==f.axis.portal_block()));
+                assert!(ignite_dispenser_portal_qa(&mut w,min).is_none());
+            }
+        }
+        let min=IVec3::new(8,150,8);
+        let mut w=World::new_dimension(81,Dimension::Final);let f=frame(&mut w,PortalAxis::X,min);
+        assert!(ignite_dispenser_portal_qa(&mut w,min).is_none());assert!(f.interior_cells().iter().all(|&p|w.get_block(p).is_air()));
+        let mut w=World::new(81);let a=frame(&mut w,PortalAxis::X,min);let b=frame(&mut w,PortalAxis::Z,min);
+        assert!(a.is_valid(&w,false)&&b.is_valid(&w,false));
+        assert!(ignite_dispenser_portal_qa(&mut w,min).is_none());assert!(w.get_block(min).is_air());
+        println!("DISPENSER_PORTAL_CORE_OK axes=2 dimensions=2 valid=4 middle_refused=4 end_refused=1 cross_refused=1 repeated=4");
+    }
 }
