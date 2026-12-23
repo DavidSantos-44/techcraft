@@ -1,0 +1,40 @@
+name: "TechCraft QA: sete níveis de lava Nether (headless)"
+on:
+  push:
+    branches: ['dot/qa-lava-nether-levels']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  lava:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Prova real isolada dos sete níveis
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features qa-nether-lava-levels --lib fluid:: -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'LAVA_LEVELS_DIAGNOSTIC_OK nether=7 overworld=3 end=3 dry=3 new_ids=7 cfg_test=1 save=off')){throw 'Sete níveis não comprovados'}
+      - name: Biblioteca normal recusa feature de diagnóstico
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features qa-nether-lava-levels --test dot_lava_levels_off -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'LAVA_LEVELS_RUNTIME_OFF_OK registry=941 ids_absent=7 nether_legacy=3')){throw 'Diagnóstico vazou à biblioteca normal'}

@@ -51,6 +51,35 @@ fn delay_ticks(kind: FluidKind, dimension: Dimension) -> u64 {
     }
 }
 
+// Diagnóstico com os IDs novos restrito ao compilado de teste. O
+// binário e o codec continuam a reconhecer apenas o formato legado.
+fn scheduled_max_level(world: &World, kind: FluidKind) -> u8 {
+    #[cfg(all(test, feature="qa-nether-lava-levels"))]
+    if kind == FluidKind::Lava && world.dimension == Dimension::Infernal {
+        return 7;
+    }
+    let _ = world;
+    fluid_max_level(kind)
+}
+
+fn scheduled_fluid_block(world: &World, kind: FluidKind, level: u8, falling: bool) -> BlockId {
+    #[cfg(all(test, feature="qa-nether-lava-levels"))]
+    if kind == FluidKind::Lava && world.dimension == Dimension::Infernal && level > 0 && !falling {
+        return BlockId(crate::block::LAVA_NETHER_LEVEL_FIRST.0 + u16::from(level.clamp(1,7)) - 1);
+    }
+    let _ = world;
+    fluid_block(kind, level, falling)
+}
+
+fn needs_qa_level_recode(world: &World, old: BlockId, kind: FluidKind, desired: u8) -> bool {
+    #[cfg(all(test, feature="qa-nether-lava-levels"))]
+    if kind == FluidKind::Lava && world.dimension == Dimension::Infernal {
+        return old != scheduled_fluid_block(world, kind, desired, false);
+    }
+    let _ = (world, old, kind, desired);
+    false
+}
+
 /// Grupo de chunks aguardando relight, em duas fases (ver
 /// `World::relight_chunk_phase1/phase2`): fase 1 calcula rascunho
 /// sem semear do próprio grupo (mata luz fantasma) sem tocar a luz
@@ -813,11 +842,11 @@ impl FluidSystem {
                     }
                     Some(best) => {
                         let desired = best + 1;
-                        if desired > fluid_max_level(kind) {
+                        if desired > scheduled_max_level(world, kind) {
                             self.set(world, pos, BlockId::AIR, changed);
                             return;
                         }
-                        if desired != level || falling {
+                        if desired != level || falling || needs_qa_level_recode(world, id, kind, desired) {
                             // Nível vai direto ao desejado, nos dois
                             // sentidos (vanilla recalcula a
                             // quantidade pelo melhor vizinho).
@@ -837,7 +866,7 @@ impl FluidSystem {
                             // nível que o doador escreveria — que é
                             // exatamente o desejado por esse doador,
                             // com o predicado do doador acima.
-                            self.set(world, pos, fluid_block(kind, desired, false), changed);
+                            self.set(world, pos, scheduled_fluid_block(world, kind, desired, false), changed);
                             return;
                         }
                     }
@@ -868,7 +897,7 @@ impl FluidSystem {
         // embaixo): no ar a coluna cai reta, sem lençol lateral a cada
         // altura — o restart de 7 níveis nasce no pé da queda.
         let can_spread_side = donor_can_spread_side(world, pos, kind);
-        if !can_spread_side || level >= fluid_max_level(kind) {
+        if !can_spread_side || level >= scheduled_max_level(world, kind) {
             return;
         }
         let next_level = if falling { 1 } else { level + 1 };
@@ -881,13 +910,13 @@ impl FluidSystem {
             }
             let side_id = world.get_block(side);
             if side_id.is_air() || water_breaks_plant(side_id) {
-                self.set(world, side, fluid_block(kind, next_level, false), changed);
+                self.set(world, side, scheduled_fluid_block(world, kind, next_level, false), changed);
                 self.enqueue(side, delay);
             } else if let Some((k, l, _)) = fluid_info(side_id) {
                 if k != kind {
                     self.enqueue(side, 0); // interação resolve lá
                 } else if l > next_level && l > 0 {
-                    self.set(world, side, fluid_block(kind, next_level, false), changed);
+                    self.set(world, side, scheduled_fluid_block(world, kind, next_level, false), changed);
                     self.enqueue(side, delay);
                 }
             }
@@ -1125,7 +1154,7 @@ fn fronteira_ativa(
                 None => return !absent_neighbor,
                 Some(best) => {
                     let desired = best + 1;
-                    if desired > fluid_max_level(kind) || desired != level || falling {
+                    if desired > scheduled_max_level(world, kind) || desired != level || falling || needs_qa_level_recode(world, id, kind, desired) {
                         return true;
                     }
                 }
@@ -1145,7 +1174,7 @@ fn fronteira_ativa(
     }
     let can_spread_side = world.registry.get(below_id).solid
         || matches!(fluid_info(below_id), Some((k, 0, _)) if k == kind);
-    if !can_spread_side || level >= fluid_max_level(kind) {
+    if !can_spread_side || level >= scheduled_max_level(world, kind) {
         return false;
     }
     let next_level = if falling { 1 } else { level + 1 };
@@ -1584,6 +1613,49 @@ mod testes {
             assert_eq!(fluid_downhill_routes(&w, source, FluidKind::Water), 3);
         }
         println!("LAVA_ROUTE_LIMIT_OK dimensions=3 direct=3 ties=3 distant=3 actual_spread=3 water_routes=3");
+    }
+
+    #[cfg(feature="qa-nether-lava-levels")]
+    #[test]
+    fn lava_nether_seven_levels_real_solver_qa_only() {
+        use crate::block::{fluid_height, LAVA_NETHER_LEVEL_FIRST, LAVA_NETHER_LEVEL_LAST};
+        let source = IVec3::new(8, 100, 8);
+        for dimension in Dimension::ALL {
+            let mut world = World::new_dimension(7, dimension);
+            for x in -1..=17 { for z in 0..=16 {
+                world.set_block_quiet(IVec3::new(x, 99, z), STONE);
+            }}
+            world.set_block_quiet(source, LAVA);
+            let mut f = FluidSystem::new();
+            f.notify(source);
+            for _ in 0..240 { f.tick(&mut world, 0.05); }
+            let max = if dimension == Dimension::Infernal { 7 } else { 3 };
+            for i in 1..=8 {
+                let id = world.get_block(source + IVec3::new(i,0,0));
+                if i <= max {
+                    assert_eq!(fluid_info(id),Some((FluidKind::Lava,i as u8,false)));
+                    if dimension == Dimension::Infernal {
+                        assert_eq!(id.0,LAVA_NETHER_LEVEL_FIRST.0+i as u16-1);
+                        assert_eq!(fluid_height(id),Some((8-i) as f32/9.));
+                        assert_eq!(world.registry.get(id).emission,15);
+                        assert!(!crate::block::is_full_cube(id));
+                        assert_eq!(crate::block::shape_boxes(id)[0].1[1],(8-i) as f32/9.);
+                    } else {
+                        assert_eq!(id,fluid_block(FluidKind::Lava,i as u8,false));
+                    }
+                } else { assert!(id.is_air()); }
+            }
+            assert_eq!(world.get_block(source),LAVA);
+            // Removing the only source must dry all seven levels.
+            world.set_block_quiet(source,BlockId::AIR);
+            f.notify(source);
+            for _ in 0..600 { f.tick(&mut world,0.05); }
+            for i in 0..=8 {
+                assert!(world.get_block(source+IVec3::new(i,0,0)).is_air(), "residual lava {dimension:?} {i}");
+            }
+        }
+        assert_eq!(LAVA_NETHER_LEVEL_LAST.0-LAVA_NETHER_LEVEL_FIRST.0,6);
+        println!("LAVA_LEVELS_DIAGNOSTIC_OK nether=7 overworld=3 end=3 dry=3 new_ids=7 cfg_test=1 save=off");
     }
 
     fn aguas(world: &World) -> Vec<IVec3> {

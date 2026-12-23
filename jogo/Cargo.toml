@@ -29,6 +29,8 @@ qa-visible-index-queue = []
 qa-wolf-entity-atlas = ["render"]
 # Ensaio isolado de seis planos; side-only permanece intocado.
 qa-frustum-positive-mask = []
+# Diagnóstico headless: sete níveis de lava apenas em cfg(test), sem App/save.
+qa-nether-lava-levels = []
 # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
 qa-mesh-sections = []
 experimental-mesh-sections-app = ["qa-mesh-sections", "render"]
