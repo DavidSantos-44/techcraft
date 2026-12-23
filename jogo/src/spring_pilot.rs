@@ -541,3 +541,8 @@ mod pilot_matrix {
 #[cfg(test)]
 #[path = "spring_provider_fixture.rs"]
 mod spring_provider_fixture;
+
+#[cfg(all(test,feature="render"))]
+pub(crate) fn qa_provider_app_fixture()->(PreparedSpringWorld,HashMap<ChunkPos,Arc<Chunk>>,HashMap<IVec3,BlockId>) {
+    spring_provider_fixture::app_ready_pair()
+}

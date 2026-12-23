@@ -82,6 +82,24 @@ impl GenerationPool {
         Self { requests: Some(req_tx), results: res_rx, in_flight: 0, workers: handles }
     }
 
+    /// Pool real de canal e worker, somente teste da coorte já certificada.
+    /// Nunca fornece terreno fallback. O teste limita o planejador ao tile
+    /// Ready; uma requisição fora dele é uma falha da bancada, não chunk vazio.
+    #[cfg(all(test,feature="experimental-natural-springs",feature="render"))]
+    pub(crate) fn with_qa_spring_ready(seed:u64,ready:std::collections::HashMap<ChunkPos,Arc<Chunk>>)->Self {
+        let (req_tx,req_rx)=channel::<(Dimension,u64,ChunkPos)>();
+        let (res_tx,res_rx)=channel::<(Dimension,u64,Chunk)>();
+        let worker=std::thread::spawn(move|| {
+            while let Ok((dimension,requested_seed,pos))=req_rx.recv() {
+                assert_eq!(dimension,Dimension::Overworld);
+                assert_eq!(requested_seed,seed);
+                let chunk=ready.get(&pos).expect("planner pediu tile não certificado");
+                if res_tx.send((dimension,requested_seed,chunk.as_ref().clone())).is_err(){break;}
+            }
+        });
+        Self{requests:Some(req_tx),results:res_rx,in_flight:0,workers:vec![worker]}
+    }
+
     /// Pool dimensionado pela máquina: metade dos núcleos lógicos,
     /// entre 1 e 4 — gerar chunk não pode roubar a thread do jogo.
     pub fn for_this_machine() -> Self {

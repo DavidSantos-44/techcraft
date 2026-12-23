@@ -2471,6 +2471,108 @@ mod natural_spring_menu_tests {
     }
 
     #[test]
+    #[ignore="prova a chegada real do App com 25 chunks regionais previamente certificados"]
+    fn provider_regional_chegada_app_preserva_fonte_e_save() {
+        use crate::{chunk::{CHUNK_SIZE,WORLD_HEIGHT}, generation::generate_chunk,streaming::FrameBudget};
+        let root=Scratch(std::env::temp_dir().join(format!("tc-provider-app-{}-{}",std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
+        let worlds=root.0.join("mundo-nascentes-piloto").join(WORLDS_DIR);
+        std::fs::create_dir_all(&worlds).unwrap();
+        let (prepared,ready,footprint)=crate::spring_pilot::qa_provider_app_fixture();
+        let seed=prepared.seed();let spawn=prepared.spawn();
+        let center=ChunkPos::from_world(spawn.0,spawn.2);let east=center.offset(5,0);
+        assert_eq!(ready.len(),50);assert_eq!(footprint.len(),155);
+        let natural:std::collections::HashMap<_,_>=ready.keys().map(|&p|(p,std::sync::Arc::new(generate_chunk(seed,p)))).collect();
+        let mut control=App::build(AudioEngine::silent_for_test);
+        let mut trial=App::build(AudioEngine::silent_for_test);
+        // Um pedido por vez para comparar a mesma ordem real de prioridade
+        // e a mesma cadência por chegada, sem depender do tempo de worker.
+        for app in [&mut control,&mut trial] {
+            app.config.radius=2;app.config.load_budget=1;
+        }
+        assert!(control.create_world_from_menu(&worlds,"Controle",seed,GameMode::Survival,None,None,false).unwrap());
+        control.screen=ShellScreen::Playing;
+        trial.publish_spring_world(&worlds,"Coorte",seed,GameMode::Survival,None,prepared);
+        assert_eq!(trial.screen,ShellScreen::Playing);
+        let control_entry=control.current_world.clone().unwrap();let entry=trial.current_world.clone().unwrap();
+        let control_file=std::fs::read(&control_entry.save_path).unwrap();
+        assert_eq!(control.player.pos,trial.player.pos);
+        assert_eq!(control.world.chunk_count(),25);assert_eq!(trial.world.chunk_count(),25);
+        let old_spawn=trial.player.pos;
+        control.generation=crate::jobs::GenerationPool::with_qa_spring_ready(seed,natural);
+        trial.generation=crate::jobs::GenerationPool::with_qa_spring_ready(seed,ready);
+        for app in [&mut control,&mut trial] {
+            let (ox,oz)=east.origin();app.player.pos.x=ox as f32+8.5;app.player.pos.z=oz as f32+8.5;
+            app.player.vel=Vec3::ZERO;
+        }
+        let arrived=|app:&mut App| {
+            app.plan_streaming();
+            assert_eq!(app.generation.in_flight(),1);
+            let start=Instant::now();
+            loop {
+                let mut budget=FrameBudget::new([true,false,false],[3.5,0.4,1.3]);
+                if app.insert_ready(&mut budget)==1 {break;}
+                assert!(start.elapsed()<Duration::from_secs(20),"timeout de chegada no App");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let same_tick=|left:&mut App,right:&mut App| {
+            let a=left.fluids.tick(&mut left.world,0.05);let b=right.fluids.tick(&mut right.world,0.05);
+            assert!(!b.iter().any(|p|footprint.contains_key(p)),"a chegada mexeu na nascente preparada");
+            let edits=|points:Vec<IVec3>,world:&World|{
+                let mut v:Vec<_>=points.into_iter().map(|p|(p.x,p.y,p.z,world.get_block(p).0)).collect();
+                v.sort_unstable();v
+            };
+            assert_eq!(edits(a,&left.world),edits(b,&right.world),"histórico de água mudou na chegada real");
+            left.fluids.process_light(&mut left.world,Some(east));
+            right.fluids.process_light(&mut right.world,Some(east));
+        };
+        for _ in 0..25 {
+            arrived(&mut control);arrived(&mut trial);
+            assert_eq!(control.streamer.active_positions(),trial.streamer.active_positions());
+            for _ in 0..5 {same_tick(&mut control,&mut trial);}
+        }
+        for _ in 0..1200 {same_tick(&mut control,&mut trial);}
+        assert!(control.fluids.spring_probe_quiescent()&&trial.fluids.spring_probe_quiescent());
+        assert_eq!(control.fluids.light_backlog(),0);assert_eq!(trial.fluids.light_backlog(),0);
+        for dz in -2..=2 {for dx in -2..=2 {
+            let pos=east.offset(dx,dz);assert!(trial.streamer.is_active(pos));
+            assert!(trial.mesh_queued.contains(&pos)&&control.mesh_queued.contains(&pos));
+            let ca=control.world.chunk(pos).unwrap();let cb=trial.world.chunk(pos).unwrap();
+            assert_eq!(ca.river_columns().unwrap_or(&[0;256]),cb.river_columns().unwrap_or(&[0;256]));
+            assert_eq!(ca.aquifer_perimeter().unwrap_or(&[0;60]),cb.aquifer_perimeter().unwrap_or(&[0;60]));
+            let (ox,oz)=pos.origin();let n=CHUNK_SIZE as usize;
+            for (i,(&a,&b)) in ca.blocks().iter().zip(cb.blocks()).enumerate(){
+                let p=IVec3::new(ox+(i%n)as i32,(i/(n*n))as i32,oz+(i/n%n)as i32);
+                assert_eq!(b,footprint.get(&p).copied().unwrap_or(a));
+            }
+            for y in 112..WORLD_HEIGHT {for z in 0..CHUNK_SIZE {for x in 0..CHUNK_SIZE {
+                assert_eq!(ca.light(x,y,z),cb.light(x,y,z));
+            }}}
+        }}
+        for (&p,&id) in &footprint {assert_eq!(trial.world.get_block(p),id);}
+        let initial_edited:Vec<_>=trial.world.chunks().filter(|c|c.edited&&center.chebyshev(c.pos)<=2).map(|c|c.pos).collect();
+        // Só conta os chunks que o piloto preparou originalmente: a
+        // água natural pode ter editado outros slots na borda da rota.
+        let initial_edited:Vec<_>=initial_edited.into_iter().filter(|pos|
+            footprint.keys().any(|p|ChunkPos::from_world(p.x,p.z)==*pos)).collect();
+        assert_eq!(initial_edited.len(),3);
+        assert!(initial_edited.iter().all(|p|!trial.streamer.is_active(*p)));
+        assert!(trial.save_game(),"{}",trial.error_message);drop(trial);
+        let mut reopened=App::build(AudioEngine::silent_for_test);reopened.config.radius=2;
+        reopened.open_world(entry.clone());assert_eq!(reopened.screen,ShellScreen::Playing,"{}",reopened.error_message);
+        assert!(initial_edited.iter().all(|p|!reopened.streamer.is_active(*p)));
+        for (&p,&id) in &footprint {assert_eq!(reopened.world.get_block(p),id);}
+        reopened.player.pos=old_spawn;reopened.reset_streaming_around_player();
+        assert!(initial_edited.iter().all(|p|reopened.streamer.is_active(*p)));
+        for _ in 0..1200 {reopened.fluids.tick(&mut reopened.world,0.05);reopened.fluids.process_light(&mut reopened.world,Some(center));}
+        for (&p,&id) in &footprint {assert_eq!(reopened.world.get_block(p),id);}
+        assert!(reopened.save_game(),"{}",reopened.error_message);
+        assert_eq!(std::fs::read(&control_entry.save_path).unwrap(),control_file);
+        println!("SPRING_PROVIDER_APP_OK seed={seed} arrived=25 meshes_queued=25 writes={} ticks=1325 reopen=1 return=1 cold_initial=3 control_unchanged=1",footprint.len());
+    }
+
+    #[test]
     fn piloto_worker_pendente_ou_recusado_nao_publica_arquivo() {
         let root=Scratch(std::env::temp_dir().join(format!("tc-piloto-veto-{}-{}",std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));

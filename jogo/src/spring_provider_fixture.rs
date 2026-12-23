@@ -274,3 +274,23 @@ fn provider_regional_matriz_cardinal() {
     }
     println!("SPRING_PROVIDER_CARDINAL_COMPLETE accepted={accepted:?}");
 }
+
+#[cfg(feature="render")]
+pub(super) fn app_ready_pair()->(PreparedSpringWorld,HashMap<ChunkPos,Arc<Chunk>>,HashMap<IVec3,BlockId>) {
+    let mut provider=Provider::from_pilot(91,1,prepare_new_world(0).unwrap()).unwrap();
+    let east=provider.center.offset(5,0);
+    assert_eq!(provider.try_neighbor(east),Some(Ok(10)));
+    let mut footprint=HashMap::new();
+    for (pos,c) in &provider.ready {
+        let natural=generate_chunk(provider.seed,*pos);
+        let (ox,oz)=pos.origin();let n=CHUNK_SIZE as usize;
+        for (i,(&b,&a)) in natural.blocks().iter().zip(c.blocks()).enumerate() {
+            if a!=b {
+                let p=IVec3::new(ox+(i%n)as i32,(i/(n*n))as i32,oz+(i/n%n)as i32);
+                assert!(is_water(a));assert!(footprint.insert(p,a).is_none());
+            }
+        }
+    }
+    assert_eq!(footprint.len(),155);
+    (provider.initial,provider.ready,footprint)
+}
