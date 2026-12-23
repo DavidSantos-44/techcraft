@@ -340,7 +340,7 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
         Sound::WitchThrow=>&["entity/witch/throw"],
         Sound::WitchHurt=>&["entity/witch/hurt"],
         Sound::WitchDeath=>&["entity/witch/death"],
-        Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert=>&[],
+        Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath=>&[],
         Sound::Thunder => &["ambient/weather/thunder"],
         Sound::Portal => &["portal/portal", "portal/travel"],
         Sound::Explosion => &["random/explode"],
@@ -374,7 +374,7 @@ fn mob_stems(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::Rabbit => &["mob/rabbit/idle"],
         MobVoice::Wolf => &["mob/wolf/bark","mob/wolf/pant"],
         MobVoice::Witch => &["entity/witch/ambient"],
-        MobVoice::Husk=>&[],
+        MobVoice::Husk|MobVoice::Stray=>&[],
         MobVoice::Zombie => &["mob/zombie/say"],
         MobVoice::Spider => &["mob/spider/say"],
         MobVoice::Enderman => &["mob/endermen/idle"],
@@ -471,7 +471,7 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
         Sound::WitchThrow=>&["entity.witch.throw"],
         Sound::WitchHurt=>&["entity.witch.hurt"],
         Sound::WitchDeath=>&["entity.witch.death"],
-        Sound::HuskHurt=>&["entity.husk.hurt"],Sound::HuskDeath=>&["entity.husk.death"],Sound::HuskConvert=>&["entity.husk.converted_to_zombie"],
+        Sound::HuskHurt=>&["entity.husk.hurt"],Sound::HuskDeath=>&["entity.husk.death"],Sound::HuskConvert=>&["entity.husk.converted_to_zombie"],Sound::StrayHurt=>&["entity.stray.hurt"],Sound::StrayDeath=>&["entity.stray.death"],
         Sound::Thunder => &["entity.lightning_bolt.thunder", "ambient.weather.thunder"],
         Sound::Portal => &["block.portal.ambient", "block.portal.travel"],
         Sound::Explosion => &["entity.generic.explode"],
@@ -502,6 +502,7 @@ fn mob_events(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::Wolf => &["entity.wolf.ambient"],
         MobVoice::Witch => &["entity.witch.ambient"],
         MobVoice::Husk=>&["entity.husk.ambient"],
+        MobVoice::Stray=>&["entity.stray.ambient"],
         MobVoice::Zombie => &["entity.zombie.ambient"],
         MobVoice::Spider => &["entity.spider.ambient"],
         MobVoice::Enderman => &["entity.enderman.ambient"],
@@ -602,7 +603,7 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::WitchThrow=>"bruxa arremessando".into(),
         Sound::WitchHurt=>"bruxa ferida".into(),
         Sound::WitchDeath=>"bruxa morrendo".into(),
-        Sound::HuskHurt=>"husk ferido".into(),Sound::HuskDeath=>"husk morrendo".into(),Sound::HuskConvert=>"husk convertido".into(),
+        Sound::HuskHurt=>"husk ferido".into(),Sound::HuskDeath=>"husk morrendo".into(),Sound::HuskConvert=>"husk convertido".into(),Sound::StrayHurt=>"stray ferido".into(),Sound::StrayDeath=>"stray morrendo".into(),
         Sound::MachineHum => "maquina".into(),
         Sound::Thunder => "trovao".into(),
         Sound::AmbientDay => "ambiente dia".into(),
@@ -668,7 +669,7 @@ fn mappable_sounds() -> Vec<Sound> {
         Sound::Chest,
         Sound::BarrelOpen,
         Sound::BarrelClose,
-        Sound::WitchDrink,Sound::WitchThrow,Sound::WitchHurt,Sound::WitchDeath,Sound::HuskHurt,Sound::HuskDeath,Sound::HuskConvert,
+        Sound::WitchDrink,Sound::WitchThrow,Sound::WitchHurt,Sound::WitchDeath,Sound::HuskHurt,Sound::HuskDeath,Sound::HuskConvert,Sound::StrayHurt,Sound::StrayDeath,
         Sound::Thunder,
         Sound::Portal,
         Sound::Explosion,
@@ -1136,7 +1137,7 @@ impl SoundPack {
                 continue;
             }
             let label = sound_label(sound);
-            if matches!(sound,Sound::BarrelOpen|Sound::BarrelClose|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::MobAmbient(MobVoice::Witch|MobVoice::Husk)){silencio_sem_recurso.push(label);continue;}
+            if matches!(sound,Sound::BarrelOpen|Sound::BarrelClose|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::MobAmbient(MobVoice::Witch|MobVoice::Husk|MobVoice::Stray)){silencio_sem_recurso.push(label);continue;}
             if self.sounds_json.is_empty() {
                 sem_arquivo.push(label);
             } else if vanilla_events(sound)

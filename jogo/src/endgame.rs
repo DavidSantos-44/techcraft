@@ -863,6 +863,7 @@ pub struct Projectile {
     pub lifetime: f32,
     /// Item da poção, só para `SplashPotion` (qual efeito aplicar).
     pub item: Option<crate::item::ItemId>,
+    pub arrow_effect:Option<crate::tipped_arrow::ArrowEffect>,
     pub egg_roll: u64,
     pub recoverable: bool,
     /// A autoria criativa fica no disparo: alterar modo enquanto a
@@ -877,7 +878,7 @@ impl Projectile {
             ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg | ProjectileKind::DispenserEgg | ProjectileKind::DispenserSnowball => 5.0,
             _ => 6.0,
         };
-        Self { kind, origin:ProjectileOrigin::Unknown, pos, vel, damage, age: 0.0, lifetime, item: None, egg_roll: 0, recoverable: false, creative_owner:false }
+        Self { kind, origin:ProjectileOrigin::Unknown, pos, vel, damage, age: 0.0, lifetime, item: None, arrow_effect:None, egg_roll: 0, recoverable: false, creative_owner:false }
     }
 
     pub fn with_origin(mut self,origin:ProjectileOrigin)->Self{self.origin=origin;self}

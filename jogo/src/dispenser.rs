@@ -162,7 +162,7 @@ mod registry_tests{
 /// item. The six directions share one launch path, without a player owner.
 pub fn projectile(item:ItemId,p:IVec3,facing:u8,random:u64)->Option<crate::endgame::Projectile>{
     use crate::{endgame::{Projectile,ProjectileKind},item::{ITEM_ARROW,ITEM_EGG,ITEM_SNOWBALL}};
-    let kind=match item{ITEM_ARROW=>ProjectileKind::DispenserArrow,ITEM_EGG=>ProjectileKind::DispenserEgg,
+    let kind=match item{ITEM_ARROW=>ProjectileKind::DispenserArrow,other if crate::tipped_arrow::definition(other).is_some()=>ProjectileKind::DispenserArrow,ITEM_EGG=>ProjectileKind::DispenserEgg,
         ITEM_SNOWBALL=>ProjectileKind::DispenserSnowball,_=>return None};
     let delta=crate::observer::offset(facing);
     let direction=Vec3::new(delta.x as f32,delta.y as f32,delta.z as f32);
@@ -179,6 +179,7 @@ pub fn projectile(item:ItemId,p:IVec3,facing:u8,random:u64)->Option<crate::endga
     let launch=(direction+Vec3::new(0.,0.1,0.)).normalized()+Vec3::new(triangular(0),triangular(1),triangular(2));
     let mut shot=Projectile::new(kind,center+direction*0.7,launch*22.,if kind==ProjectileKind::DispenserArrow{3.}else{0.}).with_origin(crate::endgame::ProjectileOrigin::Dispenser{pos:p});
     shot.recoverable=kind==ProjectileKind::DispenserArrow;
+    shot.arrow_effect=crate::tipped_arrow::effect(item);
     // The owner is a block, never a creative player.
     shot.creative_owner=false;
     Some(shot)

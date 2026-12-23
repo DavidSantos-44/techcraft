@@ -282,7 +282,7 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra e folhas (4); mais o clique legado
     // random/click = 11 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 90);
+    assert_eq!(pack.events_total(), 93);
     assert_eq!(pack.events_covered(), 11);
     assert!(!pack.has_rain());
 
@@ -828,7 +828,7 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: cobertura tem que ser 90/90, incluindo cinco sons de bruxa e quatro de husk (antes: clique UI
+    // 1.21.1: cobertura tem que ser 93/93, incluindo cinco sons de bruxa e quatro de husk (antes: clique UI
     // caía no procedural por procurar random/click, e mob era
     // só porco/zumbi genéricos.
     let dir = TempDir::new("completo");
@@ -903,13 +903,14 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
     for name in ["ambient","hurt","death","converted_to_zombie"]{
         dir.write(&format!("sons/sounds/custom/husk/{name}.ogg"),FIXTURE_OGG);
     }
-    dir.write("sons/sounds.json",br#"{"entity.husk.ambient":{"sounds":["custom/husk/ambient"]},"entity.husk.hurt":{"sounds":["custom/husk/hurt"]},"entity.husk.death":{"sounds":["custom/husk/death"]},"entity.husk.converted_to_zombie":{"sounds":["custom/husk/converted_to_zombie"]}}"#);
+    for name in ["ambient","hurt","death"]{dir.write(&format!("sons/sounds/custom/stray/{name}.ogg"),FIXTURE_OGG);}
+    dir.write("sons/sounds.json",br#"{"entity.husk.ambient":{"sounds":["custom/husk/ambient"]},"entity.husk.hurt":{"sounds":["custom/husk/hurt"]},"entity.husk.death":{"sounds":["custom/husk/death"]},"entity.husk.converted_to_zombie":{"sounds":["custom/husk/converted_to_zombie"]},"entity.stray.ambient":{"sounds":["custom/stray/ambient"]},"entity.stray.hurt":{"sounds":["custom/stray/hurt"]},"entity.stray.death":{"sounds":["custom/stray/death"]}}"#);
     let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
     assert_eq!(pack.events_covered(), pack.events_total());
-    assert_eq!(pack.events_total(), 90);
+    assert_eq!(pack.events_total(), 93);
     assert!(pack.has_rain());
     let report = pack.procedural_report().join("\n");
-    assert!(report.contains("todos os 90 eventos"), "{report}");
+    assert!(report.contains("todos os 93 eventos"), "{report}");
 }
 
 #[test]
@@ -1231,4 +1232,21 @@ fn husk_eventos_originais_sem_sintese(){
         assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
     }
     println!("HUSK_LOCAL_AUDIO_OK events=4 synthetic_fallback=0 distinct=4");
+}
+#[test]
+fn stray_eventos_locais_sem_sintese(){
+    use jogo_voxel::audio::MobVoice;
+    let dir=TempDir::new("stray-audio");
+    let pairs=[(Sound::MobAmbient(MobVoice::Stray),"ambient"),(Sound::StrayHurt,"hurt"),(Sound::StrayDeath,"death")];
+    for (sound,name) in pairs{
+        dir.write(&format!("pack/assets/minecraft/sounds/custom/stray/{name}.ogg"),FIXTURE_OGG);
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    dir.write("pack/assets/minecraft/sounds.json",br#"{"entity.stray.ambient":{"sounds":["custom/stray/ambient"]},"entity.stray.hurt":{"sounds":["custom/stray/hurt"]},"entity.stray.death":{"sounds":["custom/stray/death"]}}"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,name) in pairs{
+        assert_eq!(p.chosen_file(sound,0).as_deref(),Some(format!("sounds/custom/stray/{name}.ogg").as_str()));
+        assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
+    }
+    println!("STRAY_AUDIO_OK events=3 synthesized=0");
 }

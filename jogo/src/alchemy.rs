@@ -1018,7 +1018,7 @@ fn instant_health_delta(kind: EffectKind, amplifier: u8, factor: f32, undead: bo
 fn ignores_poison_and_regen(kind: MobKind, tags: Option<&crate::vanilla_data::TagBake>) -> bool {
     tags.and_then(|t| t.get("entity_type", "ignores_poison_and_regen"))
         .map_or_else(|| matches!(kind, MobKind::Zombie | MobKind::Husk | MobKind::PigZombie |
-            MobKind::Skeleton | MobKind::WitherSkeleton), |tag| tag.mobs.contains(&kind))
+            MobKind::Skeleton | MobKind::Stray | MobKind::WitherSkeleton), |tag| tag.mobs.contains(&kind))
 }
 
 #[cfg(test)]
@@ -1062,7 +1062,7 @@ pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool
     }
     if kind.is_instant() {
         let undead = matches!(mob.kind, MobKind::Zombie | MobKind::Husk | MobKind::PigZombie |
-            MobKind::Skeleton | MobKind::WitherSkeleton);
+            MobKind::Skeleton | MobKind::Stray | MobKind::WitherSkeleton);
         let delta = instant_health_delta(kind, amplifier, factor, undead);
         if delta > 0.0 {
             mob.health = (mob.health + delta).min(mob.def().max_health);
@@ -1112,4 +1112,25 @@ pub fn splash_targets(center: Vec3, mobs: &[Mob]) -> Vec<(usize, f32)> {
             (dist <= SPLASH_RADIUS).then(|| (i, splash_factor(dist)))
         })
         .collect()
+}
+/// Tipped-arrow potion effect after an accepted damage event. Reuses
+/// the existing status/instant effect engine rather than brewing math.
+pub fn apply_arrow_effect_to_player(survival:&mut SurvivalState,e:crate::tipped_arrow::ArrowEffect){
+    if !crate::tipped_arrow::valid(e)||survival.is_dead(){return;}
+    if e.kind.is_instant(){
+        let delta=instant_health_delta(e.kind,e.amplifier,1.,false);
+        if delta>0.{survival.health=(survival.health+delta).min(crate::survival::MAX_HEALTH);}
+        else if delta<0.{survival.damage(-delta);}
+    }else{survival.effects.apply_java_duration(e.kind,e.amplifier,e.ticks as f32/20.);}
+}
+pub fn apply_arrow_effect_to_mob(mob:&mut Mob,e:crate::tipped_arrow::ArrowEffect)->bool{
+    if !crate::tipped_arrow::valid(e)||mob.health<=0.{return false;}
+    if e.kind==EffectKind::Poison&&mob.kind==MobKind::CaveSpider{return false;}
+    if matches!(e.kind,EffectKind::Poison|EffectKind::Regeneration)&&ignores_poison_and_regen(mob.kind,crate::vanilla_data::global().map(|d|&d.tags)){return false;}
+    if e.kind.is_instant(){
+        let undead=matches!(mob.kind,MobKind::Zombie|MobKind::Husk|MobKind::PigZombie|MobKind::Skeleton|MobKind::Stray|MobKind::WitherSkeleton);
+        let delta=instant_health_delta(e.kind,e.amplifier,1.,undead);
+        if delta>0.{mob.health=(mob.health+delta).min(mob.def().max_health);false}
+        else{mob.hurt(-delta*if mob.kind==MobKind::Witch{0.15}else{1.},Vec3::ZERO)}
+    }else{mob.effects.apply_java_duration(e.kind,e.amplifier,e.ticks as f32/20.);false}
 }

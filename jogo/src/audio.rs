@@ -226,12 +226,12 @@ pub enum MobVoice {
     ZombifiedPiglin,
     Cow,
     Chicken,
-    Squid,GlowSquid,Wolf,Witch,Husk,
+    Squid,GlowSquid,Wolf,Witch,Husk,Stray,
 }
 
 impl MobVoice {
     /// Todas as espécies com voz própria (cobertura/log/teste).
-    pub const ALL: [MobVoice; 21] = [
+    pub const ALL: [MobVoice; 22] = [
         MobVoice::Pig,
         MobVoice::Sheep,
         MobVoice::Rabbit,
@@ -247,7 +247,7 @@ impl MobVoice {
         MobVoice::Creeper,
         MobVoice::ZombifiedPiglin,
         MobVoice::Cow,
-        MobVoice::Chicken,MobVoice::Squid,MobVoice::GlowSquid,MobVoice::Wolf,MobVoice::Witch,MobVoice::Husk,
+        MobVoice::Chicken,MobVoice::Squid,MobVoice::GlowSquid,MobVoice::Wolf,MobVoice::Witch,MobVoice::Husk,MobVoice::Stray,
     ];
 
     pub fn label(self) -> &'static str {
@@ -256,7 +256,7 @@ impl MobVoice {
             MobVoice::Cow => "vaca",
             MobVoice::Chicken => "galinha",
             MobVoice::Wolf=>"lobo",
-            MobVoice::Witch=>"bruxa",MobVoice::Husk=>"zumbi do deserto",
+            MobVoice::Witch=>"bruxa",MobVoice::Husk=>"zumbi do deserto",MobVoice::Stray=>"esqueleto errante",
             MobVoice::Squid=>"lula",MobVoice::GlowSquid=>"lula brilhante",
             MobVoice::Sheep => "ovelha",
             MobVoice::Rabbit => "coelho",
@@ -286,7 +286,7 @@ impl MobVoice {
                 | MobVoice::WitherSkeleton
                 | MobVoice::Skeleton
                 | MobVoice::Creeper
-                | MobVoice::ZombifiedPiglin | MobVoice::Witch | MobVoice::Husk
+                | MobVoice::ZombifiedPiglin | MobVoice::Witch | MobVoice::Husk | MobVoice::Stray
         )
     }
 }
@@ -318,7 +318,7 @@ pub enum Sound {
     /// Eventos Java separados, somente com recurso local; ausência fica silenciosa.
     BarrelOpen,
     BarrelClose,
-    WitchDrink,WitchThrow,WitchHurt,WitchDeath,HuskHurt,HuskDeath,HuskConvert,
+    WitchDrink,WitchThrow,WitchHurt,WitchDeath,HuskHurt,HuskDeath,HuskConvert,StrayHurt,StrayDeath,
     /// Fornalha/máquina trabalhando por perto (zumbido discreto).
     MachineHum,
     Thunder,
@@ -586,7 +586,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.30, 0.07, 0.35, 0.30, 50.0);
             out
         }
-        Sound::Silence|Sound::BarrelOpen|Sound::BarrelClose|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert=>Vec::new(),
+        Sound::Silence|Sound::BarrelOpen|Sound::BarrelClose|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath=>Vec::new(),
         Sound::MachineHum => {
             // Zumbido discreto de 1 s (tocado em loop espaçado, baixo).
             let mut out = s.buffer(1.0);
@@ -644,7 +644,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
                 MobVoice::Sheep => (520.0, 430.0, 0.45),
                 MobVoice::Rabbit => (900.0, 700.0, 0.22),
                 MobVoice::Wolf => (180.0,130.0,0.3),
-                MobVoice::Witch | MobVoice::Husk => return Vec::new(),
+                MobVoice::Witch | MobVoice::Husk | MobVoice::Stray => return Vec::new(),
                 MobVoice::Villager => (220.0, 180.0, 0.40),
                 MobVoice::IronGolem => (90.0, 70.0, 0.50),
                 MobVoice::Zombie => (130.0, 85.0, 0.55),

@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,WitchBody,WitchHat,Slime,MagmaCube,Husk,CaveSpider,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,WitchBody,WitchHat,Slime,MagmaCube,Husk,CaveSpider,StrayBody,StrayClothing,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 49;
+pub const ENTITY_SHEET_COUNT: u32 = 51;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::WitchBody,EntitySheet::WitchHat,EntitySheet::Slime,EntitySheet::MagmaCube,EntitySheet::Husk,EntitySheet::CaveSpider,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::WitchBody,EntitySheet::WitchHat,EntitySheet::Slime,EntitySheet::MagmaCube,EntitySheet::Husk,EntitySheet::CaveSpider,EntitySheet::StrayBody,EntitySheet::StrayClothing,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -116,7 +116,7 @@ impl EntitySheet {
         use EntitySheet::*;
         match self {
             Chicken | Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
-            | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak | HangingSignOak | MooshroomRed | MooshroomBrown | WolfWild | WolfTame | WolfAngry | Slime | MagmaCube | CaveSpider => (64.0, 32.0),
+            | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak | HangingSignOak | MooshroomRed | MooshroomBrown | WolfWild | WolfTame | WolfAngry | Slime | MagmaCube | CaveSpider | StrayBody | StrayClothing => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
@@ -133,6 +133,8 @@ impl EntitySheet {
         else if self==Self::MagmaCube{tex::TILE_MAGMA_CUBE_SHEET}
         else if self==Self::Husk{tex::TILE_HUSK_SHEET}
         else if self==Self::CaveSpider{tex::TILE_CAVE_SPIDER_SHEET}
+        else if self==Self::StrayBody{tex::TILE_STRAY_BODY}
+        else if self==Self::StrayClothing{tex::TILE_STRAY_CLOTHING}
         else if self==Self::WitchBody {tex::TILE_WITCH_BODY}
         else if self==Self::WitchHat {tex::TILE_WITCH_HAT}
         else if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
@@ -1501,8 +1503,8 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             ));
             parts
         }
-        Skeleton => {
-            let sheet = EntitySheet::Skeleton;
+        Skeleton|Stray => {
+            let sheet = if kind==Stray{EntitySheet::StrayBody}else{EntitySheet::Skeleton};
             let bone = [202, 200, 181];
             let tile = tex::TILE_BONE;
             let mut parts = Vec::with_capacity(6);
@@ -1525,6 +1527,35 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
                     .sheet(sheet, [0.0, 0.0], [8.0, 8.0, 8.0], false, bone, Feature::Face)],
                 [0.0, 24.0, 0.0], params, 0.0,
             ));
+            if kind==Stray{
+                // Java LayerDefinitions: Stray outer layer is the humanoid
+                // mesh at dilation 0.25 px, 64x32. Hat adds 0.5 px.
+                // Copy the existing skeleton's pivots/rotations as the
+                // SkeletonClothingLayer does; do not create a second AI pose.
+                let inflate=|mut p:MobPart,n:f32|{
+                    let v=Vec3::new(n*PX,n*PX,n*PX);p.min=p.min-v;p.max=p.max+v;p
+                };
+                let mut hat=parts[5];hat.tex=PartTex::Sheet{sheet:EntitySheet::StrayBody,uv:[32.,0.],size:[8.,8.,8.],mirror:false};
+                parts.push(inflate(hat,0.5));
+                let cloth=EntitySheet::StrayClothing;
+                let mut overlays=Vec::with_capacity(7);
+                for (i,(x,mirror)) in [(-2.,false),(2.,true)].into_iter().enumerate(){
+                    overlays.push(MobPart::bx(x,0.,0.,4.,12.,4.,tile,tile)
+                        .sheet(cloth,[0.,16.],[4.,12.,4.],mirror,bone,Feature::None));
+                    // rotations copied below
+                    let _=i;
+                }
+                overlays.push(MobPart::bx(0.,12.,0.,8.,12.,4.,tile,tile).sheet(cloth,[16.,16.],[8.,12.,4.],false,bone,Feature::None));
+                for (x,mirror) in [(-6.,false),(6.,true)]{
+                    overlays.push(MobPart::bx(x,12.,0.,4.,12.,4.,tile,tile).sheet(cloth,[40.,16.],[4.,12.,4.],mirror,bone,Feature::None));
+                }
+                overlays.push(MobPart::bx(0.,24.,0.,8.,8.,8.,tile,tile).sheet(cloth,[0.,0.],[8.,8.,8.],false,bone,Feature::None));
+                overlays.push(MobPart::bx(0.,24.,0.,8.,8.,8.,tile,tile).sheet(cloth,[32.,0.],[8.,8.,8.],false,bone,Feature::None));
+                for (i,mut p) in overlays.into_iter().enumerate(){
+                    let base=parts[i];p.pivot=base.pivot;p.pitch=base.pitch;p.yaw=base.yaw;p.roll=base.roll;
+                    parts.push(inflate(p,if i==6{0.75}else{0.25}));
+                }
+            }
             parts
         }
         WitherSkeleton => {
@@ -1688,7 +1719,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 26] = [
+pub const ALL_MOBS: [MobKind; 27] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1704,7 +1735,7 @@ pub const ALL_MOBS: [MobKind; 26] = [
     MobKind::Cow,
     MobKind::Chicken,
     MobKind::Skeleton,
-    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,MobKind::CaveSpider,
+    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,MobKind::CaveSpider,MobKind::Stray,
 ];
 
 
@@ -2079,7 +2110,7 @@ pub fn wolf_parts(sheet:EntitySheet,sitting:bool,swing:f32)->Vec<MobPart>{
 }
 
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
-    if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat|EntitySheet::Slime|EntitySheet::MagmaCube|EntitySheet::Husk|EntitySheet::CaveSpider){return vec![0;64*64*4];}
+    if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat|EntitySheet::Slime|EntitySheet::MagmaCube|EntitySheet::Husk|EntitySheet::CaveSpider|EntitySheet::StrayBody|EntitySheet::StrayClothing){return vec![0;64*64*4];}
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
     let parts: Vec<MobPart> = match sheet {
@@ -2438,4 +2469,16 @@ fn cave_spider_model_reuses_same_boxes_at_original_scale(){
         assert!(part_faces(b).iter().all(|face|face.tile==tex::TILE_CAVE_SPIDER_SHEET));
     }
     println!("CAVE_SPIDER_MODEL_OK boxes=11 scale=0.7 local_uv=1");
+}
+#[cfg(test)]
+#[test]
+fn stray_original_clothing_dilation_and_layers(){
+    let parts=mob_parts(MobKind::Stray,&MobModelParams::idle());
+    assert_eq!(parts.len(),14);
+    assert!(parts[..7].iter().all(|p|matches!(p.tex,PartTex::Sheet{sheet:EntitySheet::StrayBody,..})));
+    assert!(parts[7..].iter().all(|p|matches!(p.tex,PartTex::Sheet{sheet:EntitySheet::StrayClothing,..})));
+    assert!((parts[7].width()-4.5*PX).abs()<1e-5);
+    assert!((parts[13].width()-9.5*PX).abs()<1e-5);
+    assert_eq!(parts[13].pivot,parts[6].pivot);
+    println!("STRAY_MODEL_OK body=7 clothing=7 dilation=0.25 hat=0.75");
 }

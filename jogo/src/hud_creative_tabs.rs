@@ -107,7 +107,7 @@ fn belongs(tab: CreativeTab, def: &ItemDef) -> bool {
         | ITEM_FISHING_ROD | ITEM_COMPASS | ITEM_ELYTRA | ITEM_FIREWORK_ROCKET | ITEM_SADDLE
         | ITEM_OAK_BOAT | ITEM_MINECART | ITEM_RAIL | ITEM_POWERED_RAIL | ITEM_DETECTOR_RAIL
         | ITEM_ACTIVATOR_RAIL | ITEM_ENDER_PEARL | ITEM_EYE_OF_ENDER);
-    let combat = def.armor.is_some() || def.tool.is_some_and(|t| matches!(t.kind, ToolKind::Sword | ToolKind::Axe))
+    let combat = crate::tipped_arrow::definition(id).is_some() || def.armor.is_some() || def.tool.is_some_and(|t| matches!(t.kind, ToolKind::Sword | ToolKind::Axe))
         || matches!(id, ITEM_BOW | ITEM_ARROW | ITEM_SHIELD | ITEM_LEATHER_HORSE_ARMOR
         | ITEM_IRON_HORSE_ARMOR | ITEM_GOLDEN_HORSE_ARMOR | ITEM_DIAMOND_HORSE_ARMOR
         | ITEM_TNT | ITEM_END_CRYSTAL | ITEM_SNOWBALL | ITEM_FIREWORK_ROCKET);

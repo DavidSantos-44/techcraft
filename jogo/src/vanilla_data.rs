@@ -417,6 +417,32 @@ fn utf8_len(first: u8) -> usize {
 // ------------------------------------------------------------------
 
 pub const NAME_MAP: &[(&str, &[&str])] = &[
+    ("flecha de regeneracao", &["item.minecraft.tipped_arrow.effect.regeneration"]),
+    ("flecha de regeneracao longa", &["item.minecraft.tipped_arrow.effect.regeneration"]),
+    ("flecha de regeneracao ii", &["item.minecraft.tipped_arrow.effect.regeneration"]),
+    ("flecha de forca", &["item.minecraft.tipped_arrow.effect.strength"]),
+    ("flecha de forca longa", &["item.minecraft.tipped_arrow.effect.strength"]),
+    ("flecha de forca ii", &["item.minecraft.tipped_arrow.effect.strength"]),
+    ("flecha de velocidade", &["item.minecraft.tipped_arrow.effect.swiftness"]),
+    ("flecha de velocidade longa", &["item.minecraft.tipped_arrow.effect.swiftness"]),
+    ("flecha de velocidade ii", &["item.minecraft.tipped_arrow.effect.swiftness"]),
+    ("flecha de resistencia ao fogo", &["item.minecraft.tipped_arrow.effect.fire_resistance"]),
+    ("flecha de resistencia ao fogo longa", &["item.minecraft.tipped_arrow.effect.fire_resistance"]),
+    ("flecha de visao noturna", &["item.minecraft.tipped_arrow.effect.night_vision"]),
+    ("flecha de visao noturna longa", &["item.minecraft.tipped_arrow.effect.night_vision"]),
+    ("flecha de respiracao aquatica", &["item.minecraft.tipped_arrow.effect.water_breathing"]),
+    ("flecha de respiracao aquatica longa", &["item.minecraft.tipped_arrow.effect.water_breathing"]),
+    ("flecha de fraqueza", &["item.minecraft.tipped_arrow.effect.weakness"]),
+    ("flecha de fraqueza longa", &["item.minecraft.tipped_arrow.effect.weakness"]),
+    ("flecha de veneno", &["item.minecraft.tipped_arrow.effect.poison"]),
+    ("flecha de veneno longa", &["item.minecraft.tipped_arrow.effect.poison"]),
+    ("flecha de veneno ii", &["item.minecraft.tipped_arrow.effect.poison"]),
+    ("flecha de lentidao", &["item.minecraft.tipped_arrow.effect.slowness"]),
+    ("flecha de lentidao longa", &["item.minecraft.tipped_arrow.effect.slowness"]),
+    ("flecha de lentidao iv", &["item.minecraft.tipped_arrow.effect.slowness"]),
+    ("flecha de salto", &["item.minecraft.tipped_arrow.effect.leaping"]),
+    ("flecha de salto longa", &["item.minecraft.tipped_arrow.effect.leaping"]),
+    ("flecha de salto ii", &["item.minecraft.tipped_arrow.effect.leaping"]),
     #[cfg(feature="experimental-jukebox")]
     ("toca-discos",&["block.minecraft.jukebox"]),
     #[cfg(feature="experimental-jukebox")]

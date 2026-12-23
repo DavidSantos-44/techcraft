@@ -3194,7 +3194,7 @@ impl App {
         if kind==MobKind::Witch{
             if !died{self.audio.play_at(Sound::WitchHurt,listener,right,pos);}
             // All lethal paths use mob_loot_with_context, exactly one death sound.
-        }else if kind==MobKind::Husk{if !died{self.audio.play_at(Sound::HuskHurt,listener,right,pos);}}else{self.audio.play_at(Self::mob_voice(kind),listener,right,pos);}
+        }else if kind==MobKind::Husk{if !died{self.audio.play_at(Sound::HuskHurt,listener,right,pos);}}else if kind==MobKind::Stray{if !died{self.audio.play_at(Sound::StrayHurt,listener,right,pos);}}else{self.audio.play_at(Self::mob_voice(kind),listener,right,pos);}
     }
     fn mob_voice(kind: MobKind) -> Sound {
         if kind.is_slime(){return Sound::Silence;}
@@ -3216,7 +3216,7 @@ impl App {
             MobKind::Blaze => MobVoice::Blaze,
             MobKind::Ghast => MobVoice::Ghast,
             MobKind::WitherSkeleton => MobVoice::WitherSkeleton,
-            MobKind::Skeleton => MobVoice::Skeleton,
+            MobKind::Skeleton => MobVoice::Skeleton,MobKind::Stray=>MobVoice::Stray,
             MobKind::Creeper => MobVoice::Creeper,
             MobKind::PigZombie => MobVoice::ZombifiedPiglin,
         })
@@ -3391,6 +3391,7 @@ impl App {
             self.audio.play_at(Sound::WitchDeath,listener,right,pos);
         }
         if kind==MobKind::Husk{let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::HuskDeath,listener,right,pos);}
+        if kind==MobKind::Stray{let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::StrayDeath,listener,right,pos);}
         if advancement_player&&killed_by_player&&mob.as_ref().is_some_and(|m|m.health<=0.&&m.kind==kind){
             self.observe_qa_player_kill(crate::advancement::mob_entity_key(kind));
         }
@@ -3436,7 +3437,9 @@ impl App {
     #[cfg(feature="experimental-jukebox-loot")]
     fn hit_causal_arrow_mob(&mut self,index:usize,damage:f32,projectile:&Projectile,data:Option<&crate::vanilla_data::VanillaData>){
         let Some(mob)=self.mobs.get_mut(index)else{return;};
-        let died=mob.hurt_physical(damage,projectile.vel);
+        let before=mob.health;
+        let mut died=mob.hurt_physical(damage,projectile.vel);
+        if !died&&mob.health<before{if let Some(e)=projectile.arrow_effect{died=crate::alchemy::apply_arrow_effect_to_mob(mob,e);}}
         let (kind,pos)=(mob.kind,mob.pos);
         self.play_mob_hit_voice(kind,pos,died);
         self.particles.burst_hit(projectile.pos,crate::texture::TILE_WOOL);
@@ -9259,6 +9262,11 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar aranhas das cavernas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        if !self.world.set_stray_records(&crate::tipped_arrow::snapshot_strays(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_stray_records(&crate::tipped_arrow::snapshot_strays(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar esqueletos errantes. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         if !self.world.set_witch_records(&crate::witch::snapshot(&self.mobs))
             || self.inactive.iter_mut().any(|d|!d.world.set_witch_records(&crate::witch::snapshot(&d.mobs))){
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar bruxas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
@@ -9648,6 +9656,7 @@ impl App {
                         let ok=crate::slime::restore(&mut state.mobs,&state.world.take_slime_records());debug_assert!(ok);
                         let ok=crate::husk::restore(&mut state.mobs,&state.world.take_husk_records());debug_assert!(ok);
                         let ok=crate::cave_spider::restore(&mut state.mobs,&state.world.take_cave_spider_records());debug_assert!(ok);
+                        let ok=crate::tipped_arrow::restore_strays(&mut state.mobs,&state.world.take_stray_records());debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -9727,6 +9736,7 @@ impl App {
                 let ok=crate::slime::restore(&mut self.mobs,&self.world.take_slime_records());debug_assert!(ok);
                 let ok=crate::husk::restore(&mut self.mobs,&self.world.take_husk_records());debug_assert!(ok);
                 let ok=crate::cave_spider::restore(&mut self.mobs,&self.world.take_cave_spider_records());debug_assert!(ok);
+                let ok=crate::tipped_arrow::restore_strays(&mut self.mobs,&self.world.take_stray_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -9884,7 +9894,7 @@ impl App {
                         ArrowEvent::HitBlock { recoverable } => {
                             if recoverable {
                                 self.drops.push(DroppedItem::new(
-                                    ItemStack::new(&self.items, crate::item::ITEM_ARROW, 1),
+                                    ItemStack::new(&self.items, projectile.arrow_effect.and_then(|e|e.item).unwrap_or(crate::item::ITEM_ARROW), 1),
                                     projectile.pos, Vec3::ZERO,
                                 ));
                             }
@@ -9904,7 +9914,7 @@ impl App {
                                 self.pop_unsupported(pos);
                             }
                             if recoverable {
-                                let arrow=ItemStack::new(&self.items,crate::item::ITEM_ARROW,1);
+                                let arrow=ItemStack::new(&self.items,projectile.arrow_effect.and_then(|e|e.item).unwrap_or(crate::item::ITEM_ARROW),1);
                                 self.drops.push(DroppedItem::new(arrow,projectile.pos,Vec3::ZERO));
                             }
                         }
@@ -9928,7 +9938,9 @@ impl App {
                             #[cfg(not(feature="experimental-jukebox-loot"))]
                             {
                             let mob = &mut self.mobs[index];
-                            let died = mob.hurt_physical(damage, projectile.vel);
+                            let before=mob.health;
+                            let mut died = mob.hurt_physical(damage, projectile.vel);
+                            if !died&&mob.health<before{if let Some(e)=projectile.arrow_effect{died=crate::alchemy::apply_arrow_effect_to_mob(mob,e);}}
                             let (kind, pos) = (mob.kind, mob.pos);
                             self.play_mob_hit_voice(kind,pos,died);
                             self.particles.burst_hit(projectile.pos, crate::texture::TILE_WOOL);
@@ -9951,6 +9963,7 @@ impl App {
                             }else{
                                 let (applied,_)=self.survival.damage_reduced(damage,&self.items);
                                 if applied>0.{
+                                    if let Some(e)=projectile.arrow_effect{crate::alchemy::apply_arrow_effect_to_player(&mut self.survival,e);}
                                     self.player.knockback=self.player.knockback+Vec3::new(projectile.vel.x,0.,projectile.vel.z).normalized()*1.8;
                                     self.audio.play(Sound::Hurt,0.55);
                                 }
@@ -10164,6 +10177,7 @@ impl App {
                             self.hostile_damage(projectile.damage), &self.items,
                         );
                         if applied > 0.0 {
+                            if let Some(e)=projectile.arrow_effect{crate::alchemy::apply_arrow_effect_to_player(&mut self.survival,e);}
                             let dir = Vec3::new(projectile.vel.x,0.0,projectile.vel.z).normalized();
                             self.player.knockback = self.player.knockback + dir * 1.8;
                             self.audio.play(Sound::Hurt, 0.55);
@@ -12399,7 +12413,7 @@ impl App {
                 ProjectileKind::Pearl => crate::texture::TILE_ENDER_PEARL,
                 ProjectileKind::Egg | ProjectileKind::DispenserEgg => self.items.get(crate::item::ITEM_EGG).map_or(crate::texture::TILE_SAND,|def|def.tile),
                 ProjectileKind::DispenserSnowball=>self.items.get(crate::item::ITEM_SNOWBALL).map_or(crate::texture::TILE_SNOW,|def|def.tile),
-                ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow | ProjectileKind::DispenserArrow => crate::texture::TILE_ARROW,
+                ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow | ProjectileKind::DispenserArrow => projectile.arrow_effect.and_then(|e|crate::tipped_arrow::color_index(e.kind)).map_or(crate::texture::TILE_ARROW,|i|crate::texture::TILE_TIPPED_ARROW_FIRST+i),
                 ProjectileKind::WitherSkull => crate::texture::TILE_WITHER_SKULL,
                 ProjectileKind::SplashPotion => projectile
                     .item
@@ -22814,3 +22828,4 @@ fn barrel_open_visual_qa_remesh_only_on_viewer_transitions(){
 #[cfg(test)] mod slime_app_test;
 #[cfg(test)] mod husk_app_test;
 #[cfg(test)] mod cave_spider_app_test;
+#[cfg(test)] mod tipped_arrow_app_test;
