@@ -575,7 +575,8 @@ pub const TILE_STRAY_BODY:u16=TILE_TIPPED_ARROW_FIRST+12;
 pub const TILE_STRAY_CLOTHING:u16=TILE_STRAY_BODY+1;
 pub const TILE_LINGERING_FIRST:u16=TILE_STRAY_CLOTHING+1;
 pub const TILE_LINGERING_PARTICLE_FIRST:u16=TILE_LINGERING_FIRST+12;
-pub const ATLAS_LAYERS:u32=TILE_LINGERING_PARTICLE_FIRST as u32+8;
+pub const TILE_REDSTONE_BLOCK:u16=TILE_LINGERING_PARTICLE_FIRST+8;
+pub const ATLAS_LAYERS:u32=TILE_REDSTONE_BLOCK as u32+cfg!(feature="qa-redstone-block") as u32;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4880,6 +4881,9 @@ pub fn generate_atlas() -> Vec<u8> {
     out.resize(out.len()+2*tile_bytes,0);
     out.resize(out.len()+12*tile_bytes,0);
     out.resize(out.len()+8*tile_bytes,0);
+    // Own neutral placeholder, local Java texture replaces it once.
+    #[cfg(feature="qa-redstone-block")]
+    for _ in 0..(TILE_SIZE*TILE_SIZE){out.extend_from_slice(&[171,22,26,255]);}
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

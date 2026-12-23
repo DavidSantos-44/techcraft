@@ -1,0 +1,46 @@
+name: "QA redstone block 946/970 V111"
+on:
+  push:
+    branches: ['dot/qa-redstone-block111']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Núcleo V111 e App real
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,experimental-hidden-effects,qa-redstone-block --lib redstone_block_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'REDSTONE_BLOCK_CORE_OK') -or -not($out -cmatch 'REDSTONE_BLOCK_V111_OK') -or -not($out -cmatch 'REDSTONE_BLOCK_CARRIERS_OK') -or -not($out -cmatch 'REDSTONE_BLOCK_APP_OK')){throw 'V111 ou App invalido'}
+      - name: Regressões redstone e save
+        run: |
+          cargo +stable test --locked --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,experimental-hidden-effects,qa-redstone-block --lib redstone -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Regressao'}
+          cargo +stable test --locked --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,experimental-hidden-effects,qa-redstone-block --lib save -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Regressao de save'}
+      - name: Flag desligada
+        run: |
+          cargo +stable check --locked --lib --bins --tests
+          if($LASTEXITCODE -ne 0){throw 'Comum'}

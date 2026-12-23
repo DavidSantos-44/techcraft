@@ -379,3 +379,49 @@ fn comida_contaminada_no_app_reabre_com_fome_e_leite_remove() {
     assert_eq!(crate::hud::HeartStyle::for_effects(&app.survival.effects),crate::hud::HeartStyle::Normal);
     println!("GENERAL_14_ARMOR_APP_OK equipped=6 poison=1 milk=2 kept=6 reopens=4");
 }
+
+#[cfg(feature="qa-redstone-block")]
+#[test]
+fn redstone_block_qa_live_craft_place_power_break_and_reopen(){
+    use crate::{block::{REDSTONE_BLOCK,STONE,AIR,REDSTONE_LAMP_OFF,REDSTONE_LAMP_ON},
+        item::{ITEM_REDSTONE_BLOCK,ITEM_REDSTONE,ITEM_WOODEN_PICKAXE}};
+    let mut a=App::build(AudioEngine::silent_for_test);let seed=28313;
+    a.base_seed=seed;a.world=World::new(seed);a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;
+    a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+    let p=IVec3::new(8,150,8);let lamp=p+IVec3::new(1,0,0);let solid=p+IVec3::new(-1,0,0);let indirect=solid+IVec3::new(-1,0,0);
+    for x in 5..=11{for z in 6..=12{a.world.set_block_quiet(IVec3::new(x,149,z),STONE);
+        for y in 150..=153{a.world.set_block_quiet(IVec3::new(x,y,z),AIR);}
+    }}
+    a.world.set_block_quiet(lamp,REDSTONE_LAMP_OFF);a.world.set_block_quiet(solid,STONE);a.world.set_block_quiet(indirect,REDSTONE_LAMP_OFF);
+    a.open_ui(3,3);a.keys.insert(KeyCode::ShiftLeft);
+    a.craft_grid.cells.fill(Some(ItemStack::new(&a.items,ITEM_REDSTONE,1)));
+    let rect=inventory_layout(a.aspect(),3,3).output;a.mouse_ndc=((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);
+    a.ui_click(false);assert_eq!(a.survival.inventory.count_item(ITEM_REDSTONE_BLOCK),1);assert!(a.craft_grid.cells.iter().all(Option::is_none));
+    a.close_ui();a.keys.clear();a.grabbed=true;
+    a.survival.inventory.selected=a.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.item==ITEM_REDSTONE_BLOCK)).unwrap();
+    a.player=Player::new(Vec3::new(8.5,150.,10.5));
+    let aim=Vec3::new(8.5,149.99,8.5)-a.player.eye();a.player.yaw=(-aim.x).atan2(-aim.z);a.player.pitch=aim.y.atan2(aim.x.hypot(aim.z));
+    a.use_right(true);assert_eq!(a.world.get_block(p),REDSTONE_BLOCK);assert_eq!(a.survival.inventory.count_item(ITEM_REDSTONE_BLOCK),0);
+    a.tick_scoped_redstone(0.05);assert_eq!(a.world.get_block(lamp),REDSTONE_LAMP_ON);assert_eq!(a.world.get_block(indirect),REDSTONE_LAMP_OFF);
+    let dir=std::env::temp_dir().join(format!("tc-redstone-block-{}",std::process::id()));
+    struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+    let entry=WorldEntry{name:"QA".into(),slug:"qa-redstone-block".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+    assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(111));
+    a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+    assert_eq!(a.world.get_block(p),REDSTONE_BLOCK);assert_eq!(a.world.get_block(lamp),REDSTONE_LAMP_ON);
+    a.survival.inventory.selected=0;a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_WOODEN_PICKAXE,1));
+    let aim=Vec3::new(8.5,150.5,8.5)-a.player.eye();a.player.yaw=(-aim.x).atan2(-aim.z);a.player.pitch=aim.y.atan2(aim.x.hypot(aim.z));
+    a.grabbed=true;a.mouse_left=true;
+    for _ in 0..700{if a.world.get_block(p).is_air(){break;}a.break_tick(0.05);}
+    a.mouse_left=false;assert_eq!(a.world.get_block(p),AIR);a.tick_scoped_redstone(0.05);
+    assert_eq!(a.world.get_block(lamp),REDSTONE_LAMP_OFF);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_REDSTONE_BLOCK).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    assert!(a.save_game(),"{}",a.error_message);
+    assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(111));
+    a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry);a.eco=None;
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_REDSTONE_BLOCK).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    assert_eq!(a.world.get_block(p),AIR);assert_eq!(a.world.get_block(lamp),REDSTONE_LAMP_OFF);
+    println!("REDSTONE_BLOCK_APP_OK craft=1 consumed=1 lamp_direct=1 indirect_off=1 mine_wood=1 drop_exact=1 reopens=2 v111=2");
+}
