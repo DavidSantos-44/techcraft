@@ -1157,8 +1157,18 @@ fn fila_de_luz_nao_reaplica_rascunho_apos_edicao_ou_reentrada() {
         fluids.notify(fonte);
         run(&mut world, &mut fluids, 1);
         let chunk = ChunkPos::new(0, 0);
-        assert_eq!(fluids.light_backlog(), 4);
-        assert!(fluids.process_light_units(&mut world, Some(chunk), 2).is_empty());
+        let closure=cfg!(feature="qa-light-boundary-closure")
+            && std::env::var("TECHCRAFT_QA_LIGHT_CLOSURE").as_deref()==Ok("1");
+        // O legado conta duas fases por chunk. O fechamento conta
+        // pendências reais de ponto fixo, portanto interrompa a primeira
+        // unidade em ambos os caminhos sem supor a mesma unidade.
+        if closure {
+            assert!(fluids.light_backlog()>0);
+            assert!(fluids.process_light_units(&mut world, Some(chunk), 1).is_empty());
+        } else {
+            assert_eq!(fluids.light_backlog(), 4);
+            assert!(fluids.process_light_units(&mut world, Some(chunk), 2).is_empty());
+        }
         assert_eq!(world.get_light(vizinho).1, 14);
         if recarregar {
             let mut anterior = world.remove_chunk(chunk).unwrap();
@@ -1169,7 +1179,13 @@ fn fila_de_luz_nao_reaplica_rascunho_apos_edicao_ou_reentrada() {
         }
         assert_eq!(world.get_light(vizinho).1, 0);
         let mut notificacoes = Vec::new();
-        for _ in 0..8 {
+        // Duas regiões, no máximo 15 níveis que podem cruzar a
+        // fronteira; mais duas publicações de rascunho. O teto antigo
+        // de 8 unidades chunk-fase permanece EXATAMENTE no legado.
+        let max_units=if closure{32}else{8};
+        let mut units=0;
+        for _ in 0..max_units {
+            units+=1;
             notificacoes.extend(fluids.process_light_units(&mut world, Some(chunk), 1));
             assert_eq!(world.get_light(vizinho).1, 0, "rascunho voltou a acender");
             if fluids.light_backlog() == 0 {
@@ -1178,6 +1194,7 @@ fn fila_de_luz_nao_reaplica_rascunho_apos_edicao_ou_reentrada() {
         }
         assert_eq!(fluids.light_backlog(), 0);
         assert_eq!(notificacoes.len(), 2);
+        println!("LIGHT_NON_MESH_CONTRACT closure={closure} reload={recarregar} units={units}/{max_units} notified={} before=14 after=0",notificacoes.len());
         assert!(notificacoes.contains(&chunk) && notificacoes.contains(&chunk.offset(1, 0)));
     }
 }

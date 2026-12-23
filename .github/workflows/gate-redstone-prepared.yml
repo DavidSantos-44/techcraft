@@ -1,0 +1,51 @@
+name: "TechCraft QA: V111 prepared scene and authenticated process"
+on:
+  push:
+    branches: ['dot/qa-redstone-prepared']
+permissions:
+  contents: read
+jobs:
+  roots:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Prepare real scene with test-only binary
+        run: |
+          $env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT=Join-Path $env:RUNNER_TEMP ('tc-rsb-'+[guid]::NewGuid().ToString('N'))
+          "TECHCRAFT_TEST_REDSTONE_PREP_ROOT=$env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $out=@(cargo +stable test --locked --lib --features qa-redstone-block redstone_block_prepare_disposable_scene -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REDSTONE_BLOCK_PREPARE_OK stations=2 block=1 lamps_on=1 lamps_off=3 dust=9 pick=1 table=1 v111=1 reopened=1 source_unchanged=1')){throw 'prepare scene'}
+      - name: Real main same exe across five launch modes
+        run: |
+          cargo +stable build --locked --release --bin jogo-voxel-david --features qa-redstone-block
+          if($LASTEXITCODE -ne 0){throw 'build'}
+          $exe=(Get-Item -LiteralPath target/release/jogo-voxel-david.exe).FullName
+          $out=@(& pwsh -NoProfile -File qa/visual-b/testa-raiz-redstone.ps1 -GameExe $exe -RedstonePrepRoot $env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REDSTONE_AUTH_DVXL_OK on=1 off=6 source_unchanged=1') -or -not ($out -cmatch 'REDSTONE_AUTH_PROCESS_OK on=1 off=6 inherited_normal_off=1 invalid_pair=4 invalid_fixture=2 non_t_refused=4') -or -not ($out -cmatch 'GENERAL_LAUNCH_PROCESS_OK modes=5 normal=1 refused=14 link=1 helper_hash=1 saves_unchanged=1 no_log=1')){throw 'process auth'}
+      - name: Core V111 and actual App craft, mine, reopen
+        run: |
+          cargo +stable test --locked --lib --features render,audio,qa-redstone-block,experimental-hidden-effects,experimental-beacon-parity redstone_block_ -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'V111 App'}
+          $out=@(cargo +stable test --locked --lib --features render,audio,qa-redstone-block,experimental-hidden-effects,experimental-beacon-parity redstone_block_prepared_scene_app_craft_mine_and_reopen -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REDSTONE_PREPARED_APP_OK mined=1 crafted=1 placed=1 direct=1 indirect_off=2 reopens=2 source_unchanged=1')){throw 'Prepared App'}
+      - name: Feature-off regular game
+        run: |
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'normal game'}

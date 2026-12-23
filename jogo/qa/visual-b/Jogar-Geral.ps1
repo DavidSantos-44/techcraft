@@ -302,8 +302,23 @@ try {
     }
     $env:TECHCRAFT_QA_SHULKER_ROOT = $shulkerRoot
     if ($shulkerRoot -and $env:TECHCRAFT_QA_SHULKER_ROOT -cne $qa) { throw 'Raiz shulker não vinculada à sessão T.' }
+    # V111 only in T and only with both fixture and dedicated marker.
+    $rsbMarker=Join-Path $qa 'qa-redstone-block-root.txt'
+    $rsbWorld=Join-Path $worlds 'qa-bloco-redstone'
+    if ((Test-Path -LiteralPath $rsbMarker) -or (Test-Path -LiteralPath $rsbWorld)) {
+        $scene=Get-Item -LiteralPath $rsbWorld -Force
+        if(-not $scene.PSIsContainer -or ($scene.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Cena bloco redstone inválida.'}
+        foreach($path in @($rsbMarker,(Join-Path $rsbWorld 'meta.cfg'),(Join-Path $rsbWorld 'mundo.dvxl'))){
+            $file=Get-Item -LiteralPath $path -Force
+            if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Arquivo bloco redstone inválido.'}
+        }
+        if((Get-Content -LiteralPath $rsbMarker -Raw).Trim() -cne 'TECHCRAFT QA REDSTONE BLOCK ROOT 1'){throw 'Marcador bloco redstone inválido.'}
+        $env:TECHCRAFT_QA_REDSTONE_BLOCK='1'
+        $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$qa
+    }
     if ($PrepararSemAbrir) {
         $packageMode = [int]$deferred
+        Write-Output ("GENERAL_REDSTONE_ROOT_MODE enabled="+[int]($env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT -ceq $qa))
         Write-Output "GENERAL_TRAIL_MENU_MODE deferred=$packageMode"
         Write-Output ("GENERAL_SHIP_MENU_MODE deferred=" + [int]$shipDeferred)
         Write-Output ("GENERAL_SHULKER_ROOT_MODE enabled=" + [int]($env:TECHCRAFT_QA_SHULKER_ROOT -ceq $qa))

@@ -374,7 +374,7 @@ fn sprite_do_item(def: &ItemDef, atlas: &[u8], pack: Option<&crate::texpack::Tex
 /// mesmo registry/categoria usado no bake, sem pedir margem fixa.
 pub(crate) fn required_atlas_layers()->u32{
     let registry=ItemRegistry::new();
-    required_atlas_layers_for(crate::texture::ATLAS_LAYERS,&registry)
+    required_atlas_layers_for(crate::texture::atlas_layers(),&registry)
 }
 fn required_atlas_layers_for(base:u32,registry:&ItemRegistry)->u32{
     base + u32::try_from(registry.all().iter().filter(|def|categoria(def)!=Categoria::Bloco).count())
@@ -389,7 +389,7 @@ impl SpriteAtlas {
 
     pub(crate) fn com_pacote(atlas: &[u8], pack: Option<&crate::texpack::TexturePack>) -> Self {
         let registry = ItemRegistry::new();
-        let primeira_camada = crate::texture::ATLAS_LAYERS;
+        let primeira_camada = crate::texture::atlas_layers();
         let mut camadas = Vec::new();
         let mut itens = HashMap::new();
         let mut malhas_geradas = 0usize;
@@ -563,7 +563,7 @@ mod adapter_atlas_limit_tests{
     #[test]
     fn required_layers_match_exact_bake_and_future_base(){
         let registry=ItemRegistry::new();
-        let base=crate::texture::ATLAS_LAYERS;
+        let base=crate::texture::atlas_layers();
         let data=crate::texture::generate_atlas();
         let sprite=SpriteAtlas::com_pacote(&data,None);
         let need=required_atlas_layers();

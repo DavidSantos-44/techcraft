@@ -153,7 +153,7 @@ fn itens_modelo_e_atlas_originais() {
     assert_ne!(procedural_sheet(EntitySheet::Skeleton), procedural_sheet(EntitySheet::WitherSkeleton));
     assert_eq!(EntitySheet::Skeleton.layer(), TILE_HEART_PARTICLE + 1);
     let atlas = generate_atlas();
-    assert_eq!(atlas.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
+    assert_eq!(atlas.len(), (jogo_voxel::texture::atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     let pixels = &atlas[(u32::from(TILE_ARROW) * TILE_SIZE * TILE_SIZE * 4) as usize..];
     assert!(pixels.chunks_exact(4).any(|p| p[3] == 0));
     assert!(pixels.chunks_exact(4).any(|p| p[3] == 255));

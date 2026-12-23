@@ -49,6 +49,54 @@ fn main() {
             eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
         }
         println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());
+        #[cfg(feature="qa-redstone-block")]
+        {
+            use jogo_voxel::{block::{qa_redstone_block_enabled,REDSTONE_BLOCK,BlockRegistry},item::{ItemRegistry,ITEM_REDSTONE_BLOCK},texture};
+            let enabled=qa_redstone_block_enabled();
+            let blocks=BlockRegistry::new();
+            let items=ItemRegistry::new();
+            let registered=items.get(ITEM_REDSTONE_BLOCK).is_some();
+            let block=blocks.get(REDSTONE_BLOCK).drop==Some((ITEM_REDSTONE_BLOCK,1,1));
+            let recipe=jogo_voxel::crafting::recipes().iter().any(|r|r.output==ITEM_REDSTONE_BLOCK);
+            assert_eq!((registered,block,recipe),(enabled,enabled,enabled));
+            use jogo_voxel::{world::World,save::{game_to_bytes,game_from_bytes,save_version_of,SaveError}};
+            let mut v111=World::new(28312);
+            let at=jogo_voxel::math::IVec3::new(7,150,7);
+            if enabled{
+                v111.set_block(at,REDSTONE_BLOCK);
+                let bytes=game_to_bytes(&v111,None,&std::collections::HashMap::new());
+                assert_eq!(save_version_of(&bytes),Some(111));
+                let got=game_from_bytes(&bytes).unwrap();
+                assert_eq!(got.world.get_block(at),REDSTONE_BLOCK);
+                assert_eq!(game_to_bytes(&got.world,None,&std::collections::HashMap::new()),bytes);
+            }else{
+                let mut bytes=game_to_bytes(&v111,None,&std::collections::HashMap::new());
+                bytes[4..8].copy_from_slice(&111u32.to_le_bytes());
+                assert!(matches!(game_from_bytes(&bytes),Err(SaveError::UnsupportedVersion(111))));
+            }
+            println!("REDSTONE_ROOT_SCOPE enabled={} layers={} item={} block={} recipe={} save={}",u8::from(enabled),texture::atlas_layers(),u8::from(registered),u8::from(block),u8::from(recipe),if enabled{"v111"}else{"refused"});
+            // Optional check-only control copied by the CI harness, not
+            // an authorization source and never loaded during gameplay.
+            let probe=binding.root().join("qa-redstone-probe.dvxl");
+            if probe.exists(){
+                let meta=std::fs::symlink_metadata(&probe).expect("real probe");
+                assert!(meta.is_file()&&!meta.file_type().is_symlink()&&meta.len()<=256*1024*1024);
+                #[cfg(windows)]
+                {use std::os::windows::fs::MetadataExt;assert_eq!(meta.file_attributes()&0x400,0);}
+                let bytes=std::fs::read(&probe).expect("read-only probe");
+                assert_eq!(save_version_of(&bytes),Some(111));
+                if enabled{
+                    let scene=binding.root().join("mundos/qa-bloco-redstone/mundo.dvxl");
+                    assert_eq!(std::fs::read(scene).unwrap(),bytes,"same prepared DVXL");
+                    let game=game_from_bytes(&bytes).unwrap();
+                    assert_eq!(game.world.get_block(jogo_voxel::math::IVec3::new(8,150,8)),REDSTONE_BLOCK);
+                    assert_eq!(game.player.as_ref().unwrap().survival.inventory.count_item(jogo_voxel::item::ITEM_REDSTONE),9);
+                }else{
+                    assert!(matches!(game_from_bytes(&bytes),Err(SaveError::UnsupportedVersion(111))));
+                }
+                println!("REDSTONE_ROOT_DVXL enabled={} same_fixture=1 version=111 {}",u8::from(enabled),if enabled{"opened"}else{"refused"});
+            }
+        }
         #[cfg(feature="qa-light-boundary-closure")]
         {
             let (closure,sky)=jogo_voxel::launch_root::light_qa_modes();

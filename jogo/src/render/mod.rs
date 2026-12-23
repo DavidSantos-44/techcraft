@@ -9972,6 +9972,7 @@ impl App {
                 self.close_ui();
                 self.farm_clock = 0;
                 self.farm_acc = 0.0;
+                self.eating=crate::eating::EatingUse::default(); // sessão nova; cooldown não é salvo
                 self.base_seed = loaded.base_seed;
                 // Um save guarda o ponto de renascer do jogador, que
                 // pode ser uma cama. Refaça o spawn original uma vez
@@ -12046,6 +12047,9 @@ impl App {
                     }),
                     tile: def.map(|d| d.tile).unwrap_or(0),
                     count: stack.count,
+                    cooldown_rows: if stack.item==crate::item::ITEM_CHORUS_FRUIT {
+                        self.eating.chorus_overlay_rows()
+                    } else { 0 },
                     durability_frac: match stack.durability {
                         Some(d) => def
                             .and_then(|def| def.max_durability())

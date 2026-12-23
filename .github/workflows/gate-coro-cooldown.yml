@@ -1,0 +1,57 @@
+name: "TechCraft QA: cooldown e teleporte de fruta do coro"
+on:
+  push:
+    branches: ['dot/qa-coro-cooldown']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Núcleo de cooldown, alimentos e destino
+        run: |
+          $out=@(cargo test --locked --no-default-features --test dot_chorus_cooldown --test dot_comer -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'CHORUS_COOLDOWN_OK ticks=20 slot_shared=1 other_food_allowed=1 cancel_preserved=1 eaten=2',
+            'CHORUS_CREATIVE_COOLDOWN_OK ticks=20 no_consume=1 fractional=1'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Cooldown'}
+          $out=@(cargo test --locked --no-default-features --lib tests_fruta_coro -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if(-not ($out -cmatch ([regex]::Escape('CHORUS_JAVA_ATTEMPTS_OK attempts=16 early=4 samples=4096 vertical=16 continuous=1')))){throw 'Amostragem do coro'}
+          if($status -ne 0){throw 'Destino'}
+      - name: App real, End existente e troca de slot
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-jukebox-audio,experimental-jukebox-loot'
+          $out=@(cargo test --locked --features $features --lib chorus_cooldown_app -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if(-not ($out -cmatch ([regex]::Escape('CHORUS_COOLDOWN_APP_OK ticks=20 failed_teleport=1 slots=2 uses=2 chunks=1')))){throw 'App cooldown'}
+          if($status -ne 0){throw 'App'}
+          cargo test --locked --features $features --lib fruta_coro_app -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'End existente'}

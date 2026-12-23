@@ -671,7 +671,7 @@ fn mel_modelo_local_duas_camadas_e_tiles_relativos(){
     assert_eq!(tile_for_texture_path("block/honey_block_side"),Some(t::TILE_HONEY_BLOCK_SIDE));
     assert_eq!(reg.get(HONEY_BLOCK).tiles,[t::TILE_HONEY_BLOCK_TOP,t::TILE_HONEY_BLOCK_SIDE,t::TILE_HONEY_BLOCK_BOTTOM]);
     assert!(reg.get(HONEY_BLOCK).alpha<1.&&!reg.get(HONEY_BLOCK).opaque&&reg.get(HONEY_BLOCK).solid);
-    let atlas=t::generate_atlas();assert_eq!(atlas.len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+    let atlas=t::generate_atlas();assert_eq!(atlas.len(),(t::atlas_layers()*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
     let offset=t::TILE_HONEY_BLOCK_TOP as usize*(t::TILE_SIZE*t::TILE_SIZE*4)as usize;
     assert!(atlas[offset+3]>0&&atlas[offset+3]<255);
     println!("HONEY_LOCAL_MODEL_OK layers=2 quads=12 tiles=3 alpha=1 atlas_append=1");
@@ -699,7 +699,7 @@ fn corrente_modelo_local_eixos_textura_e_atlas(){
     }
     assert_eq!(tile_for_texture_path("block/chain"),Some(t::TILE_CHAIN_BLOCK));
     assert_eq!(tile_for_texture_path("item/chain"),Some(t::TILE_CHAIN_ITEM));
-    let atlas=t::generate_atlas();assert_eq!(atlas.len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+    let atlas=t::generate_atlas();assert_eq!(atlas.len(),(t::atlas_layers()*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
     for tile in [t::TILE_CHAIN_BLOCK,t::TILE_CHAIN_ITEM]{
         let offset=tile as usize*(t::TILE_SIZE*t::TILE_SIZE*4)as usize;
         let bytes=&atlas[offset..offset+(t::TILE_SIZE*t::TILE_SIZE*4)as usize];
@@ -724,7 +724,7 @@ fn carvalho_descascado_modelo_local_eixos(){
     }
     assert_eq!(tile_for_texture_path("block/stripped_oak_log"),Some(t::TILE_STRIPPED_OAK_SIDE));
     assert_eq!(tile_for_texture_path("block/stripped_oak_log_top"),Some(t::TILE_STRIPPED_OAK_TOP));
-    assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+    assert_eq!(t::generate_atlas().len(),(t::atlas_layers()*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
     println!("OAK_LOCAL_MODEL_OK states=5 quads_each=6 distinct_end_side=1 old_log_unmapped=1 atlas_append=1");
 }
 
@@ -743,7 +743,7 @@ fn vaso_qa_modelos_locais_variantes(){
     assert_eq!(tile_for_texture_path("block/flower_pot"),Some(t::TILE_FLOWER_POT));
     assert_eq!(tile_for_texture_path("block/clay"),Some(t::TILE_CLAY));
     assert!(BlockRegistry::new().get(CLAY).solid);
-    assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+    assert_eq!(t::generate_atlas().len(),(t::atlas_layers()*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
     println!("FLOWER_POT_LOCAL_MODEL_QA_OK states=9 empty_quads=6 filled_quads=8 clay=1 atlas_append=1");
 }
 
@@ -818,7 +818,7 @@ fn barrel_open_models_six_faces(){
  assert_eq!(tile_for_texture_path("block/barrel_top"),Some(t::TILE_BARREL_TOP));
  assert_eq!(tile_for_texture_path("block/barrel_side"),Some(t::TILE_BARREL_SIDE));
  assert_eq!(tile_for_texture_path("block/barrel_bottom"),Some(t::TILE_BARREL_BOTTOM));
- assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+ assert_eq!(t::generate_atlas().len(),(t::atlas_layers()*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
  assert_eq!(tile_for_texture_path("block/barrel_top_open"),Some(t::TILE_BARREL_OPEN));
  println!("BARREL_LOCAL_MODEL_OK states=6 quads_each=6 tiles=3 atlas_append=1");
  println!("BARREL_OPEN_MODELS_OK poses=6 open_faces=6 total_models=12 local_texture=1");

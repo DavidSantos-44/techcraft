@@ -2266,6 +2266,8 @@ pub struct SlotView {
     pub color: Option<[f32; 4]>,
     pub count: u8,
     pub durability_frac: Option<f32>,
+    /// Linhas lógicas de decoração cooldown (0..16); zero não desenha.
+    pub cooldown_rows:u8,
     /// Encantado: moldura roxa brilhante + faíscas no slot.
     pub enchanted: bool,
     /// Desenho do item (ver `classify_icon` para o mapeamento a
@@ -3025,6 +3027,15 @@ fn push_slot_contents_style(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotVi
         }
     }
     push_slot_details(verts,rect,view,aspect);
+    push_cooldown_overlay(verts,icon_rect,view);
+}
+
+/// Decoração Java: retângulo branco ARGB 0x7fffffff ancorado na base
+/// do ícone lógico 16x16; restante arredondado para cima.
+fn push_cooldown_overlay(v:&mut Vec<HudVertex>,rect:Rect,view:SlotView){
+    if view.cooldown_rows==0 || view.color.is_none(){return;}
+    let rows=view.cooldown_rows.min(16);
+    push_quad(v,rect.0,rect.1,rect.2,rect.1+(rect.3-rect.1)*f32::from(rows)/16.,[1.,1.,1.,127./255.]);
 }
 
 fn push_slot_details(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32) {
@@ -3207,7 +3218,7 @@ pub fn build_creative_personal_tabbed_ui(
         let h=(items.inventory[0].3-items.inventory[0].1)*0.5;
         let r=(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h);
         if let Some(pack)=pack { push_java_inventory_item(&mut v,r,view,aspect,pack); }
-        else { push_catalog_item(&mut v,r,view,None); }
+        else { push_catalog_item(&mut v,r,view,None); push_cooldown_overlay(&mut v,r,view); }
     } else if let (Some(view),Some(pack))=(hovered,pack) {
         push_java_item_tooltip(&mut v,items.panel,136.,mouse,view,pack,aspect);
     }
@@ -3467,6 +3478,7 @@ fn build_inventory_ui_timed_with_pack(
         let dy = (rect.3-rect.1)*0.11;
         push_menu_item_visual(&mut v, (rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy), view, pack);
         push_slot_details(&mut v, rect, view, aspect);
+        push_cooldown_overlay(&mut v,(rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy),view);
     };
     for (&rect,&view) in layout.inventory.iter().zip(inventory) {
         slot(rect, view, false);
@@ -3574,6 +3586,7 @@ fn push_java_inventory_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, 
             push_number(v,view.count,rect.2,rect.1+dy,7.*dy/5.,aspect,[1.,1.,1.,1.]);
         }
     }
+    push_cooldown_overlay(v,rect,view);
 }
 
 /// Tooltip de item nas telas Java. Posicionamento em pixels lógicos
@@ -4157,6 +4170,7 @@ fn push_creative_slot(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect
     let dy = (rect.3-rect.1)*0.055;
     push_catalog_item(v,(rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy),view,pack);
     push_slot_details(v,rect,view,aspect);
+    push_cooldown_overlay(v,(rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy),view);
 }
 
 pub fn build_creative_ui(
@@ -4332,6 +4346,7 @@ pub fn build_creative_tabbed_ui(
         let rx = x+half/aspect;
         push_catalog_item(&mut v,(x-half/aspect,y-half,rx,y+half),view,pack);
         push_number(&mut v,view.count,rx,y-half,0.0075,aspect,[1.,1.,1.,0.98]);
+        push_cooldown_overlay(&mut v,(x-half/aspect,y-half,rx,y+half),view);
     }
     #[cfg(feature="experimental-jukebox")]
     if cursor.is_none(){
@@ -5883,6 +5898,7 @@ fn push_cursor_with_icon(
             );
             icon(verts, rect, view);
             push_number(verts, view.count, rect.2 - 0.002 / aspect, rect.1 + 0.002, 0.0075, aspect, [1.0, 1.0, 1.0, 0.98]);
+            push_cooldown_overlay(verts,rect,view);
         }
     }
 }
@@ -6866,6 +6882,7 @@ pub fn build_merchant_ui_with_pack(
         let dy = (rect.3 - rect.1) * 0.11;
         push_menu_item_visual(v, (rect.0+dx, rect.1+dy, rect.2-dx, rect.3-dy), view, pack);
         push_slot_details(v, rect, view, aspect);
+        push_cooldown_overlay(v,(rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy),view);
     };
     let mut v = Vec::with_capacity(4096);
     push_screen_veil(&mut v);
@@ -7293,4 +7310,35 @@ pub fn sign_edit_hud(edit:&crate::sign::EditSign,aspect:f32)->Vec<HudVertex>{
     push_quad(&mut out,SIGN_DONE.0,SIGN_DONE.1,SIGN_DONE.2,SIGN_DONE.3,[0.35,0.35,0.35,1.]);
     push_text_centered(&mut out,"Concluído",0.,-0.632,0.026,aspect,[1.;4]);
     out
+}
+
+#[cfg(test)]
+mod chorus_overlay_geometry_tests{
+    use super::*;
+    #[test]
+    fn chorus_overlay_hotbar_cached_exact_and_vanishes(){
+        let rect=(0.,0.,1.,1.);
+        let mut slot=SlotView::new(IconKind::Generic,[0.6,0.2,0.6,1.],2);
+        let mut cache=HudSlotCache::default();
+        let mut base=Vec::new();
+        push_hotbar_slot(&mut base,rect,slot,1.,true,Some(&mut cache));
+        let color=[1.,1.,1.,127./255.];
+        assert!(!base.iter().any(|v|v.color==color));
+        for rows in [16,8,1,0]{
+            slot.cooldown_rows=rows;
+            let mut mesh=Vec::new();
+            push_hotbar_slot(&mut mesh,rect,slot,1.,true,Some(&mut cache));
+            let mut repeat=Vec::new();
+            push_hotbar_slot(&mut repeat,rect,slot,1.,true,Some(&mut cache));
+            assert_eq!(mesh,repeat);
+            if rows==0{assert_eq!(mesh,base);continue;}
+            assert_eq!(mesh.len(),base.len()+6);
+            assert_eq!(&mesh[..base.len()],base.as_slice());
+            let overlay=&mesh[base.len()..];
+            assert!(overlay.iter().all(|v|v.color==color));
+            assert_eq!(overlay[0].position,[0.11,0.11]);
+            assert_eq!(overlay[2].position,[0.89,0.11+(0.89-0.11)*f32::from(rows)/16.]);
+        }
+        println!("CHORUS_OVERLAY_HOTBAR_OK quads=1 cache=1 zero_identical=1");
+    }
 }

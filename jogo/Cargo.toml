@@ -51,6 +51,8 @@ experimental-end-new-world = []
 experimental-beacon-parity = []
 experimental-beacon-overlap = ["experimental-beacon-parity"]
 experimental-hidden-effects = ["experimental-beacon-overlap"]
+# Reserved redstone block IDs and save profile; diagnostics only.
+qa-redstone-block = []
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
 # então `cargo test` roda rápido e sem GPU em qualquer máquina.
 render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]
@@ -116,3 +118,9 @@ required-features = ["experimental-mesh-sections-app"]
 [[example]]
 name = "dot_qa_jukebox"
 required-features = ["experimental-jukebox"]
+
+# A bancada importa BeaconSelection/BeaconSecondary, que existem
+# somente com esta feature. O Cargo não deve compilar o alvo desligado.
+[[example]]
+name = "dot_qa_farol_efeitos"
+required-features = ["experimental-beacon-parity"]

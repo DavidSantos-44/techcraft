@@ -46,3 +46,33 @@ fn magic_real_window_resistance_and_save(){
  let mut c=arena();c.mobs[0].health=0.5;hit(&mut c,false,false,ProjectileOrigin::Player);assert!(c.mobs.is_empty());assert_eq!(c.orbs.iter().map(|o|o.amount).sum::<u32>(),5);
  println!("MAGIC_QA_APP_OK real_projectiles=1 resistance=1 protection=1 armor_wear=0 difference=1 at10=1 witch=1 reopen_reset=1 unknown_xp=0 player_xp=5 signed_root=1 ordinary_off=1");
 }
+
+#[test]
+#[ignore="requires signed magic scene from assembled General25 copy"]
+fn magic_prepared_package_scene_opens_signed_room(){
+    use crate::magic_combat_qa::{ROOT_MARKER,WORLD_MARKER,WORLD_SLUG};
+    let source=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL25_ROOT").unwrap());
+    let src_room=source.join("mundos").join(WORLD_SLUG);
+    let src_save=src_room.join(crate::shell::WORLD_SAVE_FILE);
+    let original=std::fs::read(&src_save).unwrap();
+    let dir=std::env::temp_dir().join(format!("tc-magic-general-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&dir).unwrap();let _cleanup=Scratch(dir.clone());
+    let room=dir.join("mundos").join(WORLD_SLUG);std::fs::create_dir_all(&room).unwrap();
+    let path=room.join(crate::shell::WORLD_SAVE_FILE);
+    std::fs::write(&path,&original).unwrap();
+    std::fs::copy(source.join(ROOT_MARKER),dir.join(ROOT_MARKER)).unwrap();
+    std::fs::copy(src_room.join(WORLD_MARKER),room.join(WORLD_MARKER)).unwrap();
+    std::fs::copy(src_room.join("meta.cfg"),room.join("meta.cfg")).unwrap();
+    let mut a=App::build(AudioEngine::silent_for_test);a.magic_test_root=Some(dir.clone());
+    a.load_save_in_preview_scope(&path,None).unwrap();
+    assert!(a.magic_qa.is_some());assert_eq!(a.world.seed,SEED);
+    assert!(a.mobs.iter().any(|m|m.id==WITCH_ID&&m.kind==MobKind::Witch&&m.health>0.));
+    let potions=a.survival.inventory.slots.iter().flatten().filter(|s|potion_spec(s.item).is_some_and(|p|p.splash))
+        .map(|s|u32::from(s.count)).sum::<u32>();
+    assert_eq!(potions,8);assert!(a.survival.armor.iter().flatten().any(|s|s.item==crate::item::ITEM_IRON_CHESTPLATE));
+    let mut normal=App::build(AudioEngine::silent_for_test);normal.load_save_in_preview_scope(&path,None).unwrap();
+    assert!(normal.magic_qa.is_none());
+    assert_eq!(std::fs::read(&src_save).unwrap(),original);assert_eq!(std::fs::read(&path).unwrap(),original);
+    println!("GENERAL25_MAGIC_PACKAGE_APP_OK source_unchanged=1 signed=1 ordinary_off=1 witch=1 potions=8 armor=1");
+}

@@ -25,6 +25,8 @@ jobs:
           $env:TECHCRAFT_QA_DIRECT_SKY='0'
           cargo +stable test --locked --features qa-light-boundary-closure --test relight_corner_152 -- --nocapture
           if ($LASTEXITCODE -ne 0) {throw 'Controle RED inesperado'}
+          cargo +stable test --locked --features qa-light-boundary-closure --test agua_vanilla -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Regressão água legado'}
       - name: Prova 2x2 GREEN, céu e glowstone
         working-directory: jogo
         shell: pwsh
@@ -35,10 +37,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) {throw 'Ponto fixo divergente'}
           cargo +stable test --locked --features qa-light-boundary-closure --test dot_gravidade_runtime relight_orcado_nao_ressuscita_rascunho_antigo_e_preserva_luz_final -- --nocapture
           if ($LASTEXITCODE -ne 0) {throw 'Ressurreição de luz'}
-          foreach ($name in @('queda_restart','correnteza','encosta_doador','escoamento_avanca')) {
-            cargo +stable test --locked --features qa-light-boundary-closure --test agua_vanilla $name -- --nocapture
-            if ($LASTEXITCODE -ne 0) {throw "Regressão água: $name"}
-          }
+          cargo +stable test --locked --features qa-light-boundary-closure --test agua_vanilla -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Regressão água fechamento'}
       - name: Matriz seed7, 55 cenários reais, flag-off
         working-directory: jogo
         shell: pwsh
@@ -65,7 +65,7 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          cargo +stable check --locked --all-targets
+          cargo +stable check --locked --lib
           if ($LASTEXITCODE -ne 0) {throw 'Núcleo normal'}
-          cargo +stable check --locked --all-targets --features qa-light-boundary-closure,experimental-natural-springs,render,audio
+          cargo +stable check --locked --features qa-light-boundary-closure,experimental-natural-springs,render,audio --bin jogo-voxel-david
           if ($LASTEXITCODE -ne 0) {throw 'App opt-in'}

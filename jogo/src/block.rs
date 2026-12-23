@@ -261,6 +261,25 @@ pub const STONE_BRICKS: BlockId = BlockId(185);
 pub const VOID_STONE: BlockId = BlockId(186);
 pub const FINAL_FRAME: BlockId = BlockId(187);
 pub const FINAL_FRAME_EYE: BlockId = BlockId(188);
+/// QA reserved, separate ItemId970; 941..945 reserved for shulker directions.
+pub const REDSTONE_BLOCK:BlockId=BlockId(946);
+
+/// Process-local QA authorization, fixed at the first registry/atlas
+/// access. A normal executable (even built with the QA feature) remains
+/// off; only a signed disposable working root may enable the inventory.
+pub fn qa_redstone_block_enabled()->bool{
+    #[cfg(not(feature="qa-redstone-block"))]
+    {false}
+    #[cfg(feature="qa-redstone-block")]
+    {
+        #[cfg(test)]
+        if std::env::var_os("TECHCRAFT_QA_REDSTONE_BLOCK").is_none()&&std::env::var_os("TECHCRAFT_QA_REDSTONE_BLOCK_ROOT").is_none(){
+            return true;
+        }
+        crate::launch_root::authenticated_redstone_scope()
+    }
+}
+
 pub const FINAL_PORTAL: BlockId = BlockId(189);
 pub const END_CRYSTAL: BlockId = BlockId(190);
 pub const CHORUS_STEM: BlockId = BlockId(191);
@@ -3162,6 +3181,13 @@ impl BlockRegistry {
             r.defs.push(BlockDef{name:"trepadeira de caverna",solid:false,opaque:false,emission:s.emission(),light_attenuation:1,
                 colors:[[0.54,0.68,0.28];3],tiles:[s.tile();3],hardness:0.,preferred_tool:None,min_tool_tier:0,
                 drop:if s.berries{Some((it::ITEM_GLOW_BERRIES,1,1))}else{None},xp_drop:(0,0),..stone});
+        }
+        if qa_redstone_block_enabled(){
+            debug_assert_eq!(r.defs.len(),941);
+            // Reserved 941..945 have precisely the previous unknown-ID fallback.
+            r.defs.resize(REDSTONE_BLOCK.0 as usize,r.defs[0]);
+            r.defs.push(convert(base("bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)
+                .hardness(5.0).tool(ToolKind::Pickaxe,1).drop(it::ITEM_REDSTONE_BLOCK,1,1)));
         }
         r
     }

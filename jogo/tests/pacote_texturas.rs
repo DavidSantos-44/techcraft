@@ -547,16 +547,21 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         let appended_jukebox=(tex::TILE_JUKEBOX_SIDE..=tex::TILE_JUKEBOX_DISC_FIRST+jogo_voxel::jukebox::DISC_NAMES.len() as u16-1).contains(&spec.tile);
         #[cfg(not(feature="experimental-jukebox"))]
         let appended_jukebox=false;
-        // Slime é o único slot novo desta tabela nesta rodada;
-        // os demais materiais novos vêm de EXTRA_EXACT_TILES e
-        // carregadores de entidade. Não liberalizar a faixa inteira.
+        // Slots posteriores com contrato explícito. O redstone é
+        // reconhecido no mapa declarativo, mas a resolução de arte
+        // continua bloqueada se a sessão QA não o registrou.
+        // Não liberalizar a faixa inteira.
         let appended_slime = spec.tile == tex::TILE_SLIME_BALL
             && spec.paths == ["item/slime_ball"];
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_slime || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile) || (tex::TILE_BARREL_TOP..=tex::TILE_NOTE_BLOCK).contains(&spec.tile),
+        let reserved_redstone=spec.tile==tex::TILE_REDSTONE_BLOCK
+            && spec.paths==["block/redstone_block"];
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || reserved_redstone || appended_slime || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile) || (tex::TILE_BARREL_TOP..=tex::TILE_NOTE_BLOCK).contains(&spec.tile),
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());
     }
+    assert_eq!(jogo_voxel::texpack::tile_for_texture_path("block/redstone_block"),
+        jogo_voxel::block::qa_redstone_block_enabled().then_some(tex::TILE_REDSTONE_BLOCK));
     assert!(TILE_SPECS.len() >= 140, "cobertura de tiles: {}", TILE_SPECS.len());
     let colors=(tex::TILE_COLORED_WOOL_FIRST..=tex::TILE_DANDELION)
         .filter(|tile|tiles.contains(tile)).count();
@@ -577,7 +582,14 @@ fn tabelas_de_mapeamento_sao_consistentes() {
     let names: HashSet<&str> = registry.ids().filter_map(|id| registry.get(id)).map(|def| def.name).collect();
     let mut icon_names = HashSet::new();
     for spec in ITEM_ICON_SPECS {
-        assert!(names.contains(spec.name), "ícone p/ item inexistente: {}", spec.name);
+        let redstone_scope_icon=spec.name=="bloco de redstone"
+            && spec.paths==["block/redstone_block"] && spec.iso_top==Some("block/redstone_block")
+            && spec.iso_height==1.0;
+        if redstone_scope_icon {
+            assert_eq!(names.contains(spec.name),jogo_voxel::block::qa_redstone_block_enabled());
+        } else {
+            assert!(names.contains(spec.name), "ícone p/ item inexistente: {}", spec.name);
+        }
         assert!(icon_names.insert(spec.name), "ícone duplicado: {}", spec.name);
     }
     assert!(ITEM_ICON_SPECS.len() >= 140, "cobertura de ícones: {}", ITEM_ICON_SPECS.len());
@@ -969,7 +981,7 @@ fn agua_local_preserva_32_quadros_e_nao_troca_atlas_legado() {
     std::fs::write(blocks.join("water_still.png"),strip(false)).unwrap();
     let pack = jogo_voxel::texpack::load_from_path(&dir).unwrap();
     let mut atlas = tex::generate_atlas();
-    assert_eq!(atlas.len(), (tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4) as usize);
+    assert_eq!(atlas.len(), (tex::atlas_layers()*tex::TILE_SIZE*tex::TILE_SIZE*4) as usize);
     let before = atlas.clone();
     jogo_voxel::texpack::apply_pack_to_atlas(&pack,&mut atlas);
     let stride = (tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
@@ -2424,7 +2436,7 @@ fn observador_usa_cinco_camadas_locais_distintas() {
         assert_eq!(pack.tile(tile).unwrap().pixel(0,0),[11+i as u8,77,199,255]);
     }
     let atlas=tex::generate_atlas();
-    assert_eq!(atlas.len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    assert_eq!(atlas.len(),(tex::atlas_layers()*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
     std::fs::remove_dir_all(dir).unwrap();
     println!("OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1");
 }
@@ -2520,7 +2532,7 @@ fn placa_suspensa_qa_arte_local_append(){
     assert_eq!(pack.sheet(EntitySheet::HangingSignOak).unwrap().pixel(0,0),[190,145,81,255]);
     assert_eq!(tex::TILE_HANGING_OAK_ITEM,tex::TILE_STRIPPED_OAK_TOP+1);
     assert_eq!(EntitySheet::HangingSignOak.layer(),tex::TILE_HANGING_OAK_ITEM+1);
-    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    assert_eq!(tex::generate_atlas().len(),(tex::atlas_layers()*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
     std::fs::remove_dir_all(dir).unwrap();
     println!("HANGING_QA_ART_OK item=1 sheet=1 append=1");
 }
@@ -2538,7 +2550,7 @@ fn suporte_armadura_qa_local_sheet_and_item(){
     assert_eq!(pack.sheet(EntitySheet::ArmorStand).unwrap().pixel(0,0),[190,145,81,255]);
     assert_eq!(tex::TILE_ARMOR_STAND_ITEM,tex::TILE_HANGING_OAK_SHEET+1);
     assert_eq!(EntitySheet::ArmorStand.layer(),tex::TILE_ARMOR_STAND_ITEM+1);
-    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    assert_eq!(tex::generate_atlas().len(),(tex::atlas_layers()*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
     std::fs::remove_dir_all(dir).unwrap();
     println!("ARMOR_STAND_ART_QA_OK item=1 sheet=1 append=1");
 }
@@ -2638,7 +2650,7 @@ fn ejetor_dispensador_textura_local_quatro_laminas(){
     for (i,tile) in (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).enumerate(){
         assert_eq!(pack.tile(tile).unwrap().pixel(0,0),[41+i as u8,108,192,255]);
     }
-    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    assert_eq!(tex::generate_atlas().len(),(tex::atlas_layers()*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
     std::fs::remove_dir_all(dir).unwrap();println!("DROPPER_ART_OK tiles=4 distinct=4 atlas=1");
 }
 
@@ -2694,4 +2706,34 @@ fn advancement_unregistered_icon_uses_only_local_model_art(){
     assert!(data.advancement_visual("minecraft:qa_missing").is_none());assert!(data.advancement_visual("minecraft:../outside").is_none());
     assert!(data.advancements.entries.iter().all(|a|a.icon.is_none()),"visual-only não registra item");
     std::fs::remove_dir_all(root).unwrap();println!("ADVANCEMENT_UNREGISTERED_ICON_OK local_model=1 missing=1 traversal=1 registry_unchanged=1");
+}
+
+#[test]
+fn chorus_overlay_java_inventory_16px_exact_no_asset(){
+    use jogo_voxel::hud::{build_java_inventory_ui_with_pack,java_inventory_layout,SlotView,IconKind};
+    let dir=temp_dir("chorus-overlay");
+    let jar=dir.join("synthetic.zip");
+    std::fs::write(&jar,encode_zip(&[("assets/minecraft/textures/gui/container/inventory.png",0,
+        solid_png(256,256,[101,101,101,255]))])).unwrap();
+    let pack=load_from_path(&jar).unwrap();let layout=java_inventory_layout(1280,720);
+    let mut slots=[SlotView::default();36];
+    slots[0]=SlotView::new(IconKind::Generic,[0.6,0.1,0.6,1.],2);
+    slots[1]=SlotView::new(IconKind::Generic,[0.3,0.4,0.5,1.],2);
+    let draw=|items:&[SlotView;36]|build_java_inventory_ui_with_pack(16./9.,&layout,items,&[SlotView::default();4],
+        SlotView::default(),&[SlotView::default();5],None,(-0.99,-0.99),&pack).unwrap();
+    let color=[1.,1.,1.,127./255.];
+    let before=draw(&slots);assert!(!before.iter().any(|v|v.color==color));
+    let r=layout.inventory[0];
+    for rows in [16,8,1,0]{
+        slots[0].cooldown_rows=rows;
+        let mesh=draw(&slots);
+        let overlay:Vec<_>=mesh.iter().filter(|v|v.color==color).copied().collect();
+        if rows==0{assert_eq!(mesh,before);continue;}
+        assert_eq!(overlay.len(),6);
+        assert_eq!(overlay[0].position,[r.0,r.1]);
+        assert_eq!(overlay[2].position,[r.2,r.1+(r.3-r.1)*f32::from(rows)/16.]);
+        assert_eq!(mesh.into_iter().filter(|v|v.color!=color).collect::<Vec<_>>(),before);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("CHORUS_OVERLAY_JAVA_INVENTORY_OK full=16 half=8 last=1 zero=0 others_unchanged=1");
 }

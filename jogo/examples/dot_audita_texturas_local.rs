@@ -28,7 +28,7 @@ fn main() {
     assert!(changed>0 && differences.iter().all(|layer|allowed.contains(layer)));
     assert!(differences.iter().any(|&layer|layer==tex::TILE_STONE));
     println!("{}x{}, {} layers, {} mip levels, {} bytes in mip 0; {} mapped tiles, {} changed layers.",
-        tex::TILE_SIZE,tex::TILE_SIZE,tex::ATLAS_LAYERS,tex::MIP_LEVELS,procedural.len(),count,changed);
+        tex::TILE_SIZE,tex::TILE_SIZE,tex::atlas_layers(),tex::MIP_LEVELS,procedural.len(),count,changed);
     let terrain=[
         ("pedra",tex::TILE_STONE),("terra",tex::TILE_DIRT),("areia",tex::TILE_SAND),
         ("grama topo",tex::TILE_GRASS_TOP),("grama lateral",tex::TILE_GRASS_SIDE),
