@@ -872,7 +872,7 @@ impl FluidSystem {
             return;
         }
         let next_level = if falling { 1 } else { level + 1 };
-        let routes = if kind == FluidKind::Water { vanilla_water_routes(world, pos) } else { 15 };
+        let routes = fluid_downhill_routes(world, pos, kind);
         for (i, d) in DIRS4.into_iter().enumerate() {
             if routes & (1 << i) == 0 { continue; }
             let side = pos + d;
@@ -895,11 +895,16 @@ impl FluidSystem {
     }
 }
 
-/// Preferência de descida da água Java 1.21.1 para os blocos já
-/// simulados (bloco inteiro, ar, plantas e água). Uma saída imediata
-/// custa zero; a busca testa até quatro passos adicionais no plano.
-/// Empates mantêm todas as saídas; sem queda, todos os lados livres.
-fn vanilla_water_routes(world: &World, center: IVec3) -> u8 {
+/// Preferência de descida para os tipos de bloco já simulados.
+/// Água mantém a busca original de quatro passos. A lava consulta
+/// quatro no Nether e dois nas demais dimensões, conforme Java 1.21.1.
+/// A interação com o fluido oposto e o modelo de altura permanecem
+/// separados; não se simula aqui a substituição de novos blockstates.
+fn fluid_downhill_routes(world: &World, center: IVec3, kind: FluidKind) -> u8 {
+    let limit = match (kind, world.dimension) {
+        (FluidKind::Lava, d) if d != Dimension::Infernal => 2,
+        _ => 4,
+    };
     const RADIUS: i32 = 5;
     const SIZE: usize = 11;
     const EMPTY: u8 = 255;
@@ -908,12 +913,12 @@ fn vanilla_water_routes(world: &World, center: IVec3) -> u8 {
         if !world.is_resident(p) { return false; }
         let b = world.get_block(p);
         b.is_air() || water_breaks_plant(b)
-            || matches!(fluid_info(b), Some((FluidKind::Water, 1..=7, _)))
+            || matches!(fluid_info(b), Some((k, 1..=7, _)) if k == kind)
     };
     let mut initial = 0u8;
     for (i, d) in DIRS4.into_iter().enumerate() {
         let p = center + d;
-        if passable(p) || matches!(fluid_info(world.get_block(p)), Some((FluidKind::Lava, _, _))) {
+        if passable(p) || (kind == FluidKind::Water && matches!(fluid_info(world.get_block(p)), Some((FluidKind::Lava, _, _)))) {
             initial |= 1 << i;
         }
     }
@@ -927,7 +932,7 @@ fn vanilla_water_routes(world: &World, center: IVec3) -> u8 {
             let below = IVec3::new(p.x, p.y - 1, p.z);
             if world.is_resident(below) {
                 let b = world.get_block(below);
-                if b.is_air() || water_breaks_plant(b) || matches!(fluid_info(b), Some((FluidKind::Water, _, _))) {
+                if b.is_air() || water_breaks_plant(b) || matches!(fluid_info(b), Some((k, _, _)) if k == kind) {
                     2
                 } else { 1 }
             } else { 1 }
@@ -958,7 +963,7 @@ fn vanilla_water_routes(world: &World, center: IVec3) -> u8 {
     let mut routes = 0;
     for (i,d) in DIRS4.into_iter().enumerate() {
         if initial & (1 << i) == 0 { continue; }
-        let cost = distance(center + d, center, 1, closest.min(4), &mut tile);
+        let cost = distance(center + d, center, 1, closest.min(limit), &mut tile);
         if cost < closest { closest = cost; routes = 0; }
         if cost == closest { routes |= 1 << i; }
     }
@@ -1539,6 +1544,46 @@ mod testes {
             assert!(matches!(fluid_info(world.get_block(opening)), Some((FluidKind::Lava, 1, _))));
         }
         println!("LAVA_BASE_DELAY_OK dimensions=3 horizontal=3 vertical=3 neighbor_edit=3 nether=10 overworld=30 end=30 water=5");
+    }
+
+    #[test]
+    fn lava_route_limit_prefers_nearest_drop_without_touching_water() {
+        let source = IVec3::new(7, 100, 7);
+        for dimension in Dimension::ALL {
+            let mut w = World::new_dimension(7, dimension);
+            // Flat support, with a single descent four horizontal
+            // cells east: three steps after the first neighbor.
+            for x in 1..14 { for z in 1..14 {
+                w.set_block_quiet(IVec3::new(x, 99, z), STONE);
+            }}
+            let drop = source + IVec3::new(4, -1, 0);
+            w.set_block_quiet(drop, BlockId::AIR);
+            w.set_block_quiet(source, LAVA);
+            let expected = if dimension == Dimension::Infernal { 1 } else { 15 };
+            assert_eq!(fluid_downhill_routes(&w, source, FluidKind::Lava), expected);
+            let mut f = FluidSystem::new();
+            f.notify(source);
+            f.tick(&mut w, 0.05);
+            for (i, d) in DIRS4.into_iter().enumerate() {
+                assert_eq!(crate::block::is_lava(w.get_block(source + d)), expected & (1 << i) != 0);
+            }
+            // Fresh layout. Immediate descent is preferred over the
+            // distant one and equally near descents keep both sides.
+            let mut w = World::new_dimension(7, dimension);
+            for x in 1..14 { for z in 1..14 {
+                w.set_block_quiet(IVec3::new(x, 99, z), STONE);
+            }}
+            w.set_block_quiet(source, LAVA);
+            w.set_block_quiet(source + IVec3::new(1,-1,0), BlockId::AIR);
+            assert_eq!(fluid_downhill_routes(&w, source, FluidKind::Lava), 1);
+            w.set_block_quiet(source + IVec3::new(-1,-1,0), BlockId::AIR);
+            assert_eq!(fluid_downhill_routes(&w, source, FluidKind::Lava), 3);
+            // Water is still 4 in all dimensions; no water simulation
+            // in Nether, but route selection itself has not changed.
+            w.set_block_quiet(source, WATER);
+            assert_eq!(fluid_downhill_routes(&w, source, FluidKind::Water), 3);
+        }
+        println!("LAVA_ROUTE_LIMIT_OK dimensions=3 direct=3 ties=3 distant=3 actual_spread=3 water_routes=3");
     }
 
     fn aguas(world: &World) -> Vec<IVec3> {

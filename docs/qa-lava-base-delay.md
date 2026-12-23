@@ -19,3 +19,16 @@ com ausência de avanço antes do prazo nas três dimensões.
 O alcance da lava, atenuação por distância, seleção de rota e atraso
 extra variável do Java ainda não são comprovados por este recorte.
 Não é uma alegação de paridade completa de lava, nem de FPS.
+
+## Seleção da descida
+O mesmo levantamento factual confirmou `LavaFluid.getSlopeFindDistance`
+4 no Nether, 2 nas demais dimensões. O solver usa agora a busca
+limitada já existente para escolher a descida da lava nos tipos de
+bloco implementados. Água conserva raio 4, a mesma regra de passagem
+e as mesmas condições de empate. O teste de rampa prova seleção de
+queda a quatro células no Nether, ausência de preferência fora do
+Nether quando quatro células excedem o raio, saída imediata e empate.
+
+O alcance horizontal da lava continua em três células (IDs antigos),
+de modo que a escolha da direção não equivale ainda a alcance físico
+completo em sete células no Nether. Nenhum novo ID ou save é criado.

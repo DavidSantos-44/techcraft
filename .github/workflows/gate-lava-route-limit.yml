@@ -1,0 +1,37 @@
+name: "TechCraft QA: cadência e preferência de descida da lava"
+on:
+  push:
+    branches: ['dot/qa-lava-route-limit']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  lava:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Cadência de lava real e regressões de água
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --no-default-features --lib fluid:: -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'LAVA_BASE_DELAY_OK dimensions=3 horizontal=3 vertical=3 neighbor_edit=3 nether=10 overworld=30 end=30 water=5')){throw 'Cadência ou regressão de água falhou'}
+          if(-not ($out -cmatch 'LAVA_ROUTE_LIMIT_OK dimensions=3 direct=3 ties=3 distant=3 actual_spread=3 water_routes=3')){throw 'Preferência de descida não comprovada'}
+          cargo +stable test --locked --no-default-features --test agua_vanilla -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Regressão da água'}
+          cargo +stable check --locked --features render,audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'App não compilou'}
