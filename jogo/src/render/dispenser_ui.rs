@@ -134,6 +134,39 @@ impl App{
     pub(super) fn drain_dispenser_orphans(&mut self){
         self.drops.extend(std::mem::take(&mut self.world.dispensers.orphaned).into_iter().map(|(p,s)|DroppedItem::from_block(s,p)));
     }
+    /// Java 1.21.1's saddle behavior checks the single front block for
+    /// an adult, alive, not-yet-saddled eligible entity. Pig uses a bool
+    /// (the supplied stack is ignored by its equip method); horses store
+    /// the actual stack. The current horse record only represents a plain
+    /// saddle. Unknown entity sorting and named horse gear are fail-closed.
+    fn equip_dispensed_saddle(&mut self,target:IVec3,one:ItemStack)->Option<bool>{
+        if self.eco.is_some()||one.count!=1||!crate::shulker_box::valid_contents(one,&self.items){return None;}
+        let area=crate::math::Aabb::block(target);
+        let pig={
+            let mut candidates=self.mobs.iter().enumerate().filter(|(_,m)|m.kind==MobKind::Pig
+                &&m.health>0.&&!m.is_juvenile()&&!m.pig_saddled()&&m.aabb().intersects(area));
+            let first=candidates.next().map(|(i,_)|i);
+            if candidates.next().is_some(){return None;}first
+        };
+        let horse={
+            let mut candidates=self.horses.saddle_candidates(area);
+            let first=candidates.next();
+            if candidates.next().is_some(){return None;}first
+        };
+        if pig.is_some()&&horse.is_some(){return None;}
+        if let Some(i)=pig{
+            let m=&self.mobs[i];
+            if !self.world.is_resident(m.pos.block_pos())||m.eco_id.is_some()
+                ||(!m.farm_kept&&self.mobs.iter().filter(|m|m.farm_kept).count()>=crate::farm_save::CAP){return None;}
+            if self.mobs[i].saddle_pig(){self.farm_active=true;return Some(true);}
+            return None;
+        }
+        if let Some(h)=horse{
+            if !self.world.is_resident(h.pos.block_pos())||one!=ItemStack::new(&self.items,crate::item::ITEM_SADDLE,1){return None;}
+            return self.horses.equip_saddle(h.id).then_some(true);
+        }
+        Some(false)
+    }
     pub(super) fn perform_dispense_events(&mut self){
         self.drain_dispenser_orphans();
         for (p,kind) in self.redstone.take_dispense_events(){
@@ -178,6 +211,12 @@ impl App{
                         if let Some(item)=(crate::block::cauldron_level(self.world.get_block(target)).is_none()).then(||crate::fluid::fill_bucket(&mut self.world,target)).flatten(){
                             replacement=Some(item);self.queue_affected(target);self.fluids.notify(target);self.redstone.notify(target);true
                         }else{self.drops.push(dispenser::ejection(one,p,state.facing,random));true}
+                    }else if one.item==crate::item::ITEM_SADDLE{
+                        match self.equip_dispensed_saddle(target,one){
+                            Some(true)=>true,
+                            Some(false)=>{self.drops.push(dispenser::ejection(one,p,state.facing,random));true},
+                            None=>false,
+                        }
                     }else if matches!(one.item,ITEM_STONE|ITEM_COBBLESTONE|ITEM_DIRT|ITEM_DIAMOND|ITEM_REDSTONE|ITEM_STICK){
                         self.drops.push(dispenser::ejection(one,p,state.facing,random));true
                     }else{false}
@@ -541,5 +580,75 @@ mod general_machine_painting_tests{
             assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(false));app.tick_scoped_redstone(0.);
         }
         println!("GENERAL_MACHINE_PAINTING_HIT_OK arrow=1 snowball=1 drops=2 support=1 creative_owner=0");
+    }
+}
+
+#[cfg(test)]
+mod saddle_dispenser_tests {
+    use super::*;
+    use crate::{horse::HorseRecord,item::ITEM_SADDLE,breeding::AnimalAge};
+    #[test]
+    fn saddle_machine_adults_and_metadata_preserve_or_refuse_through_save() {
+        let seed=74122;let mut a=App::build(AudioEngine::silent_for_test);a.base_seed=seed;a.world=World::new(seed);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;a.survival.mode=GameMode::Creative;
+        a.player=Player::new(Vec3::new(14.5,150.,14.5));
+        let ps=[IVec3::new(2,150,2),IVec3::new(6,150,2),IVec3::new(10,150,2),IVec3::new(2,150,7),IVec3::new(6,150,7),IVec3::new(10,150,7),IVec3::new(2,150,12)];
+        let face=IVec3::new(1,0,0);let ctrl=IVec3::new(0,0,-1);let target=ps.map(|p|p+face);
+        let pos=|p:IVec3|Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5);
+        for p in target {a.world.set_block_quiet(p+IVec3::new(0,-1,0),STONE);}
+        let plain=ItemStack::new(&a.items,ITEM_SADDLE,1);
+        let named=|name:&str|ItemStack{name:crate::item::ItemName::new(name),..plain};
+        let stacks=[named("Sela porco"),plain,named("Sela filhote"),named("Sela cavalo"),named("Sela empate"),named("Sela vazia"),named("Sela ejetor")];
+        let player_stack=plain;a.survival.inventory.slots[0]=Some(player_stack);
+        for (i,p) in [(0,501),(2,502),(4,504),(6,506)]{
+            let mut pig=Mob::new(MobKind::Pig,pos(target[i]),p);
+            pig.farm_kept=true;if i==2{pig.breeding=AnimalAge::Juvenile{until:1000};}a.mobs.push(pig);
+        }
+        let horses=[(1,601,true),(2,602,false),(3,603,true),(4,604,true)].map(|(i,id,tamed)|HorseRecord{id,pos:pos(target[i]),yaw:0.,temper:0,tamed,saddled:false,health:20.,armor:None});
+        assert!(a.horses.restore(&horses));
+        let power=|a:&mut App,p,on|{assert_eq!(a.redstone.toggle_lever(&mut a.world,p+ctrl),Some(on));a.tick_scoped_redstone(0.);};
+        for (i,p) in ps.into_iter().enumerate(){
+            let kind=if i==6{Kind::Dropper}else{Kind::Dispenser};
+            a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind,facing:2,triggered:false}));
+            a.world.set_block_quiet(p+ctrl,LEVER_OFF);a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(stacks[i]);power(&mut a,p,true);
+        }
+        for _ in 0..2 {a.tick_scoped_redstone(0.05);}
+        assert!(a.mobs.iter().all(|m|!m.pig_saddled())&&a.horses.records().iter().all(|h|!h.saddled)&&a.drops.is_empty());
+        let dir=std::env::temp_dir().join(format!("tc-qa-saddle-dispenser-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-saddle-dispenser".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+        a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        a.tick_scoped_redstone(0.05);assert!(a.mobs.iter().all(|m|!m.pig_saddled())&&a.drops.is_empty());
+        a.tick_scoped_redstone(0.05);
+        let check=|a:&App|{
+            assert_eq!(a.mobs.iter().filter(|m|m.pig_saddled()).map(|m|m.id).collect::<Vec<_>>(),vec![501]);
+            assert_eq!(a.horses.records().iter().filter(|h|h.saddled).map(|h|h.id).collect::<Vec<_>>(),vec![601]);
+            for i in [0,1,2,5,6]{assert!(a.world.dispensers.inventories[&ps[i]].slots[0].is_none());}
+            for i in [3,4]{assert_eq!(a.world.dispensers.inventories[&ps[i]].slots[0],Some(stacks[i]));}
+            for i in [2,5,6]{assert_eq!(a.drops.iter().filter(|d|d.stack==stacks[i]).count(),1);}
+            assert!(a.survival.mode.is_creative());assert_eq!(a.survival.inventory.slots[0],Some(player_stack));
+        };
+        check(&a);assert_eq!(a.drops.len(),3);
+        // Vanilla Pig uses boolean saddle state, so its recovered saddle
+        // is plain even when the exact consumed input had a custom name.
+        let mut pig=*a.mobs.iter().find(|m|m.id==501).unwrap();
+        let (loot,_)=pig.death_loot_all(&a.items);
+        assert_eq!(loot.iter().filter(|s|s.item==ITEM_SADDLE).copied().collect::<Vec<_>>(),vec![plain]);
+        // Already saddled pig is not eligible: default ejection with name.
+        power(&mut a,ps[0],false);a.world.dispensers.inventories.get_mut(&ps[0]).unwrap().slots[0]=Some(stacks[0]);power(&mut a,ps[0],true);
+        for _ in 0..4{a.tick_scoped_redstone(0.05);}assert_eq!(a.drops.len(),4);assert_eq!(a.drops.iter().filter(|d|d.stack==stacks[0]).count(),1);
+        // Occupied horse is not eligible, so even a named saddle falls
+        // back to exact item ejection rather than the named equip refusal.
+        let occupied_horse=named("Sela cavalo ocupado");
+        power(&mut a,ps[1],false);a.world.dispensers.inventories.get_mut(&ps[1]).unwrap().slots[0]=Some(occupied_horse);power(&mut a,ps[1],true);
+        for _ in 0..4{a.tick_scoped_redstone(0.05);}assert_eq!(a.drops.len(),5);assert_eq!(a.drops.iter().filter(|d|d.stack==occupied_horse).count(),1);
+        a.current_world=Some(entry);assert!(a.save_game(),"{}",a.error_message);
+        a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}
+        check(&a);assert_eq!(a.drops.len(),5);assert_eq!(a.drops.iter().filter(|d|d.stack==stacks[0]).count(),1);assert_eq!(a.drops.iter().filter(|d|d.stack==occupied_horse).count(),1);
+        assert_eq!(a.world.pig_saddle_ids(),&[501]);
+        println!("DISPENSER_SADDLE_APP_OK pig=1 horse_plain=1 named_pig_plain_drop=1 juvenile_untamed_drop=1 empty_drop=1 occupied_drop=2 named_horse_retained=1 ambiguous_retained=1 dropper=1 pending=7 reopens=2 duplicate=0");
     }
 }
