@@ -279,6 +279,14 @@ pub struct Chunk {
     // persistidos o popula. Não entra no arquivo nem no snapshot.
     pub(crate) reopened_flow_mask: u16,
     pub(crate) reopened_flow_cursor: u16,
+    // Metadados exclusivamente transitórios da bancada de geração de
+    // cacau. Chunks persistidos jamais reconstituem uma intenção velha.
+    #[cfg(feature="qa-natural-cocoa")]
+    pub(crate) cocoa_qa_seed:Option<u64>,
+    #[cfg(feature="qa-natural-cocoa")]
+    pub(crate) cocoa_qa_fresh:bool,
+    #[cfg(feature="qa-natural-cocoa")]
+    pub(crate) cocoa_qa_pending:Option<Box<[(crate::math::IVec3,crate::cocoa::State)]>>,
 }
 
 impl Chunk {
@@ -301,6 +309,12 @@ impl Chunk {
             edited: false,
             reopened_flow_mask: 0,
             reopened_flow_cursor: 0,
+            #[cfg(feature="qa-natural-cocoa")]
+            cocoa_qa_seed:None,
+            #[cfg(feature="qa-natural-cocoa")]
+            cocoa_qa_fresh:false,
+            #[cfg(feature="qa-natural-cocoa")]
+            cocoa_qa_pending:None,
         }
     }
 
@@ -522,6 +536,12 @@ impl Chunk {
                 edited: true,
                 reopened_flow_mask,
                 reopened_flow_cursor: 0,
+            #[cfg(feature="qa-natural-cocoa")]
+            cocoa_qa_seed:None,
+            #[cfg(feature="qa-natural-cocoa")]
+            cocoa_qa_fresh:false,
+            #[cfg(feature="qa-natural-cocoa")]
+            cocoa_qa_pending:None,
             })
         } else {
             None

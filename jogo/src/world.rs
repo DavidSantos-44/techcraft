@@ -85,6 +85,8 @@ pub struct World {
     lit_furnace_cells: HashMap<ChunkPos, Vec<[i32; 3]>>,
     end_city_plan: Option<Arc<EndCityWorkerPlan>>,
     chorus_pending_support: HashMap<ChunkPos,Vec<IVec3>>,
+    #[cfg(feature="qa-natural-cocoa")]
+    cocoa_qa:bool,
     // Cópia validada, atualizada só ao salvar/carregar curral.
     // Vazio para saves antigos e para mundo sem animais persistentes.
     farm_archive: Vec<u8>,
@@ -129,6 +131,8 @@ impl World {
             lit_furnace_cells: HashMap::new(),
             end_city_plan: None,
             chorus_pending_support: HashMap::new(),
+            #[cfg(feature="qa-natural-cocoa")]
+            cocoa_qa:false,
             farm_archive: Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
@@ -189,6 +193,69 @@ impl World {
         self.chorus_pending_support.remove(&at).unwrap_or_default()
     }
 
+    /// Somente uma bancada pode criar esse perfil. Nenhuma chamada no
+    /// launcher normal; nenhum sinal em saves ou na geração padrão.
+    #[cfg(feature="qa-natural-cocoa")]
+    pub(crate) fn new_cocoa_qa(seed:u64)->Self{
+        let mut w=Self::new(seed);w.cocoa_qa=true;w
+    }
+    /// A bancada já conhece a identidade/seed do mundo recém-criado.
+    /// Reabrir só pode restaurar a intenção com voxels editados
+    /// autoritativos. A UI normal não chama este método.
+    #[cfg(feature="qa-natural-cocoa")]
+    pub(crate) fn rebind_cocoa_qa(&mut self,expected_seed:u64)->bool{
+        if self.dimension!=Dimension::Overworld||self.seed!=expected_seed
+            ||self.chunks.values().any(|c|!c.edited){return false;}
+        self.cocoa_qa=true;true
+    }
+    #[cfg(feature="qa-natural-cocoa")]
+    fn accept_cocoa_qa_chunk(&self,c:&Chunk)->bool{
+        match c.cocoa_qa_seed{
+            Some(seed)=>self.cocoa_qa&&self.dimension==Dimension::Overworld&&self.seed==seed&&c.cocoa_qa_fresh&&!c.edited&&!self.contains_chunk(c.pos),
+            None=>!self.cocoa_qa||c.edited,
+        }
+    }
+    /// Processa exclusivamente a chegada, nunca um tick/frame.
+    /// Cada célula target conserva preferência ordenada até todas as
+    /// opções anteriores serem resolvidas. Não escolhe por ordem do
+    /// trabalhador. Edição invalida a intenção; não ressuscitamos.
+    #[cfg(feature="qa-natural-cocoa")]
+    fn resolve_cocoa_qa_arrival(&mut self,at:ChunkPos){
+        for cp in [at,at.offset(1,0),at.offset(-1,0),at.offset(0,1),at.offset(0,-1)]{
+            let Some(target)=self.chunks.get_mut(&cp)else{continue;};
+            let Some(plan)=target.cocoa_qa_pending.take()else{continue;};
+            if target.edited||target.cocoa_qa_seed!=Some(self.seed){continue;}
+            let mut pending=Vec::new();
+            let mut i=0;
+            while i<plan.len(){
+                let p=plan[i].0;let mut end=i+1;
+                while end<plan.len()&&plan[end].0==p{end+=1;}
+                if self.get_block(p)==AIR{
+                    for j in i..end{
+                        let (_,s)=plan[j];let q=s.support(p);
+                        let sc=ChunkPos::from_world(q.x,q.z);
+                        let Some(log)=self.chunks.get(&sc)else{
+                            // Melhor candidato ainda não resolvido:
+                            // não adiantamos um candidato concorrente.
+                            pending.extend_from_slice(&plan[j..end]);break;
+                        };
+                        if log.edited||log.cocoa_qa_seed!=Some(self.seed)||self.get_block(q)!=crate::block::JUNGLE_LOG{continue;}
+                        let (x,z)=cp.origin();
+                        if let Some(target)=self.chunks.get_mut(&cp){
+                            target.set(p.x-x,p.y,p.z-z,s.id());
+                            // Não é edição persistente. O relight/mesh
+                            // de chegada abrange os dois vizinhos.
+                            self.registrar(MudancaMundo::Edicao(p));
+                        }
+                        break;
+                    }
+                }
+                i=end;
+            }
+            if !pending.is_empty(){self.chunks.get_mut(&cp).unwrap().cocoa_qa_pending=Some(pending.into_boxed_slice());}
+        }
+    }
+
     fn register_end_city_arrival(&mut self, pos: ChunkPos) {
         if let Some(plan) = self.end_city_plan.as_ref().filter(|plan| plan.has_markers_near(pos)).cloned() {
             plan.install_markers_on_arrival(pos, self);
@@ -198,6 +265,8 @@ impl World {
     /// Aceita resultado de geração somente se um portal/streaming ainda
     /// não trouxe o chunk: nunca sobrescreve blocos editados residentes.
     pub fn insert_generated_chunk(&mut self, chunk: Chunk) -> bool {
+        #[cfg(feature="qa-natural-cocoa")]
+        if !self.accept_cocoa_qa_chunk(&chunk){return false;}
         if self.contains_chunk(chunk.pos) {
             return false;
         }
@@ -709,9 +778,15 @@ impl World {
     }
 
     pub fn insert_chunk(&mut self, chunk: Chunk) {
+        #[cfg(feature="qa-natural-cocoa")]
+        if !self.accept_cocoa_qa_chunk(&chunk){return;}
+        #[cfg(feature="qa-natural-cocoa")]
+        let chunk={let mut chunk=chunk;chunk.cocoa_qa_fresh=false;chunk};
         let pos = chunk.pos;
         self.replace_observer_chunk(&chunk);
         self.chunks.insert(pos, chunk);
+        #[cfg(feature="qa-natural-cocoa")]
+        if self.cocoa_qa{self.resolve_cocoa_qa_arrival(pos);}
         // A luz atravessa a borda: o chunk novo e os vizinhos recalculam.
         self.relight_area(pos);
         self.register_end_city_arrival(pos);
@@ -723,6 +798,10 @@ impl World {
     pub fn insert_chunks_batch(&mut self, chunks: Vec<Chunk>) {
         let mut positions: Vec<ChunkPos> = Vec::new();
         for chunk in chunks {
+            #[cfg(feature="qa-natural-cocoa")]
+            if !self.accept_cocoa_qa_chunk(&chunk){continue;}
+            #[cfg(feature="qa-natural-cocoa")]
+            let chunk={let mut chunk=chunk;chunk.cocoa_qa_fresh=false;chunk};
             let pos = chunk.pos;
             self.replace_observer_chunk(&chunk);
             self.chunks.insert(pos, chunk);
@@ -737,6 +816,10 @@ impl World {
                     positions.push(p);
                 }
             }
+        }
+        #[cfg(feature="qa-natural-cocoa")]
+        if self.cocoa_qa{
+            for &pos in &positions{if self.contains_chunk(pos){self.resolve_cocoa_qa_arrival(pos);}}
         }
         self.relight_positions(&positions);
         if self.end_city_plan.is_some() {
@@ -997,7 +1080,12 @@ impl World {
     /// Garante que o chunk existe, gerando o terreno se for novo.
     pub fn ensure_chunk(&mut self, pos: ChunkPos) -> &mut Chunk {
         if !self.chunks.contains_key(&pos) {
-            let chunk = EndCityWorkerPlan::generate_for(self.end_city_plan.as_deref(), self.dimension, self.seed, pos);
+            #[cfg(feature="qa-natural-cocoa")]
+            let chunk=if self.cocoa_qa&&self.dimension==Dimension::Overworld{crate::generation::generate_chunk_cocoa_qa(self.seed,pos)}else{
+                EndCityWorkerPlan::generate_for(self.end_city_plan.as_deref(),self.dimension,self.seed,pos)
+            };
+            #[cfg(not(feature="qa-natural-cocoa"))]
+            let chunk=EndCityWorkerPlan::generate_for(self.end_city_plan.as_deref(),self.dimension,self.seed,pos);
             self.insert_chunk(chunk);
         }
         self.chunks.get_mut(&pos).expect("chunk recém-inserido")
@@ -1118,6 +1206,8 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        #[cfg(feature="qa-natural-cocoa")]
+        {chunk.cocoa_qa_seed=None;chunk.cocoa_qa_fresh=false;chunk.cocoa_qa_pending=None;}
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         // Luz localizada: chunks afetados + vizinhos deles (a luz anda no
@@ -1163,6 +1253,8 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        #[cfg(feature="qa-natural-cocoa")]
+        {chunk.cocoa_qa_seed=None;chunk.cocoa_qa_fresh=false;chunk.cocoa_qa_pending=None;}
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         old
@@ -1271,4 +1363,107 @@ impl World {
         let lz = z.rem_euclid(CHUNK_SIZE);
         chunk.surface_height(lx,lz,&self.registry)
     }
+}
+
+#[cfg(all(test,feature="qa-natural-cocoa"))]
+mod cocoa_qa_provider_tests{
+ use super::*;
+ use crate::{cocoa::State,block::JUNGLE_LOG,generation::{generate_chunk_cocoa_qa,generate_cocoa_region_probe},jobs::GenerationPool,streaming::{ChunkStreamer,StreamConfig}};
+ fn tagged(seed:u64,cp:ChunkPos,plan:Vec<(IVec3,State)>)->Chunk{
+    let mut c=Chunk::new(cp);c.cocoa_qa_seed=Some(seed);c.cocoa_qa_fresh=true;
+    if !plan.is_empty(){c.cocoa_qa_pending=Some(plan.into_boxed_slice());}c
+ }
+ #[test]
+ fn cocoa_provider_preference_pending_scope_and_edits(){
+    let seed=72u64;let t=ChunkPos::new(1,1);let n=ChunkPos::new(1,0);let wcp=ChunkPos::new(0,1);
+    let pod=IVec3::new(16,110,16);let high=State{age:1,facing:0};let low=State{age:2,facing:3};
+    let plan=vec![(pod,high),(pod,low)];
+    let target=tagged(seed,t,plan.clone());let mut north=tagged(seed,n,vec![]);north.set(0,110,15,JUNGLE_LOG);
+    let mut west=tagged(seed,wcp,vec![]);west.set(15,110,0,JUNGLE_LOG);
+    let mut ordinary=World::new(seed);assert!(!ordinary.insert_generated_chunk(target.clone()));assert!(!ordinary.contains_chunk(t));
+    let mut qa=World::new_cocoa_qa(seed);let wrong_seed=tagged(seed+1,t,plan.clone());assert!(!qa.insert_generated_chunk(wrong_seed));
+    assert!(!qa.insert_generated_chunk(Chunk::new(t)));
+    // Lower preference arrived first: still awaiting higher priority.
+    assert!(qa.insert_generated_chunk(target.clone()));assert!(qa.insert_generated_chunk(west.clone()));
+    assert_eq!(qa.get_block(pod),AIR);assert_eq!(qa.chunk(t).unwrap().cocoa_qa_pending.as_ref().unwrap().len(),2);
+    assert!(qa.insert_generated_chunk(north.clone()));assert_eq!(qa.get_block(pod),high.id());
+    assert!(qa.chunk(t).unwrap().cocoa_qa_pending.is_none());assert!(!qa.chunk(t).unwrap().edited);
+    assert!(!qa.insert_generated_chunk(target.clone()));
+    // Edited target is authoritative even after another worker sends
+    // the old chunk. No intent is saved and no natural duplicate.
+    qa.set_block(pod,AIR);assert!(qa.chunk(t).unwrap().edited);
+    assert!(!qa.insert_generated_chunk(target.clone()));assert_eq!(qa.get_block(pod),AIR);
+    let root=std::env::temp_dir().join(format!("tc-cocoa-provider-save-{}",std::process::id()));std::fs::create_dir(&root).unwrap();
+    let path=root.join("mundo.dvxl");crate::save::save_world(&qa,&path).unwrap();
+    let saved=std::fs::read(&path).unwrap();let mut reopened=crate::save::load_world(&path).unwrap();
+    assert_eq!(reopened.get_block(pod),AIR);assert!(reopened.chunk(t).unwrap().cocoa_qa_seed.is_none());
+    assert!(!reopened.rebind_cocoa_qa(seed+1));assert!(reopened.rebind_cocoa_qa(seed));
+    assert!(!reopened.insert_generated_chunk(target.clone()));assert!(reopened.insert_generated_chunk(north.clone()));assert!(reopened.insert_generated_chunk(west.clone()));
+    assert_eq!(reopened.get_block(pod),AIR);crate::save::save_world(&reopened,&path).unwrap();assert_eq!(std::fs::read(&path).unwrap(),saved);
+    std::fs::remove_dir_all(root).unwrap();
+    // Higher candidate support was edited before arrival. Wait only
+    // until lower candidate can use its still-natural support.
+    let mut qa=World::new_cocoa_qa(seed);let mut edited=Chunk::new(n);edited.edited=true;edited.set(0,110,15,JUNGLE_LOG);
+    qa.insert_chunk(edited);assert!(qa.insert_generated_chunk(target.clone()));assert_eq!(qa.get_block(pod),AIR);
+    assert!(qa.insert_generated_chunk(west.clone()));assert_eq!(qa.get_block(pod),low.id());
+    // A target edit cancels queued intentions immediately, before
+    // either support even arrives.
+    let mut qa=World::new_cocoa_qa(seed);assert!(qa.insert_generated_chunk(target));
+    qa.set_block(pod,crate::block::STONE);assert!(qa.chunk(t).unwrap().cocoa_qa_pending.is_none());
+    assert!(qa.insert_generated_chunk(north));assert!(qa.insert_generated_chunk(west));assert_eq!(qa.get_block(pod),crate::block::STONE);
+    println!("COCOA_PROVIDER_SCOPE_OK default_refused=1 wrong_seed=1 missing_profile=1 priority_wait=1 edited_target=2 edited_support=1 stale_refused=1 reopen=1 exact_save=1 no_resurrection=1");
+ }
+ #[test]
+ fn cocoa_provider_actual_workers_prime_and_edited_border(){
+    let seed=20261212;let center=ChunkPos::new(70,34);
+    let mut coords=Vec::new();for z in -3..=3{for x in -3..=3{coords.push(center.offset(x,z));}}
+    let (expected,expected_seams)=generate_cocoa_region_probe(seed,&coords).unwrap();assert_eq!(expected_seams,3);
+    let mut async_world=World::new_cocoa_qa(seed);let mut pool=GenerationPool::with_cocoa_qa_preview(2,seed);
+    for &p in &coords{pool.submit_dimension(Dimension::Overworld,seed,p);}
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(35);
+    let mut returned=0;
+    while pool.in_flight()>0{
+        if let Some((dim,s,c))=pool.try_recv(){
+            assert_eq!(dim,Dimension::Overworld);assert_eq!(s,seed);assert!(async_world.insert_generated_chunk(c));returned+=1;
+        }else{assert!(std::time::Instant::now()<deadline);std::thread::sleep(std::time::Duration::from_millis(2));}
+    }
+    assert_eq!(returned,coords.len());drop(pool);
+    let mut sync_world=World::new_cocoa_qa(seed);let mut streamer=ChunkStreamer::new(StreamConfig::default());
+    assert_eq!(streamer.prime(&mut sync_world,center,3).len(),49);
+    // Natural additions remain unedited. Full voxel equality against
+    // finite cohort proof holds for arbitrary worker completion order.
+    let mut total=0;let mut seam=Vec::new();
+    for cp in &coords{
+        let a=async_world.chunk(*cp).unwrap();let b=sync_world.chunk(*cp).unwrap();
+        assert_eq!(a.blocks(),b.blocks());assert_eq!(a.blocks(),expected[cp].blocks());
+        assert!(!a.edited&&!b.edited);let (ox,oz)=cp.origin();
+        for y in 0..WORLD_HEIGHT{for z in 0..CHUNK_SIZE{for x in 0..CHUNK_SIZE{
+            if let Some(s)=State::from_id(a.get(x,y,z)){
+                total+=1;let p=IVec3::new(ox+x,y,oz+z);let q=s.support(p);
+                assert_eq!(async_world.get_block(q),JUNGLE_LOG);
+                if ChunkPos::from_world(q.x,q.z)!=*cp{seam.push((p,q));}
+            }
+        }}}
+    }
+    assert_eq!((total,seam.len()),(64,3));
+    // Re-light after the complete resident set, preserving exactly the
+    // lighting order in both actual worker and sync prime paths.
+    async_world.relight_positions(&coords);sync_world.relight_positions(&coords);
+    for cp in &coords{
+        let a=async_world.chunk(*cp).unwrap();let b=sync_world.chunk(*cp).unwrap();
+        assert_eq!(a.sky_light(),b.sky_light());assert_eq!(a.block_light(),b.block_light());
+    }
+    let (p,q)=seam[0];
+    // A future stale generation of a target is rejected when a saved
+    // edit has removed the real support. Never inserts air as source.
+    let tc=ChunkPos::from_world(p.x,p.z);let sc=ChunkPos::from_world(q.x,q.z);
+    let cached=async_world.remove_chunk(tc).unwrap();async_world.set_block(q,AIR);
+    // Uma unidade que já chegou não é uma resposta nova de worker.
+    // Cache de intenção não admite chunk que antes resolveu a costura.
+    assert!(!async_world.insert_generated_chunk(cached));assert!(!async_world.contains_chunk(tc));
+    assert!(async_world.insert_generated_chunk(generate_chunk_cocoa_qa(seed,tc)));
+    assert_ne!(async_world.get_block(p),expected[&tc].get(p.x-tc.origin().0,p.y,p.z-tc.origin().1));assert_eq!(async_world.get_block(p),AIR);
+    assert_eq!(async_world.get_block(q),AIR);assert!(async_world.chunk(sc).unwrap().edited);
+    println!("COCOA_PROVIDER_STREAM_OK workers=2 chunks=49 voxels=3211264 cocoa=64 seam=3 prime_equal=1 full_light_equal=1 edited_support=1 consumed_cache_refused=1 stale_no_regen=1 default_off=1");
+ }
 }

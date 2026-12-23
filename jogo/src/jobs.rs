@@ -36,16 +36,20 @@ impl GenerationPool {
     /// Pool com `workers` threads (limitado a 1–8). Para o Ryzen 5 5600H
     /// do David (6 núcleos/12 threads), 4 deixa folga para o jogo e o SO.
     pub fn new(workers: usize) -> Self {
-        Self::with_profile(workers, None)
+        Self::with_profile(workers, None,None)
     }
 
     /// Só para uma sessão descartável de QA. O plano é fixo durante a
     /// vida do pool, para não misturar respostas de dois perfis na fila.
     pub fn with_end_city_preview(workers: usize, plan: Arc<EndCityWorkerPlan>) -> Self {
-        Self::with_profile(workers, Some(plan))
+        Self::with_profile(workers, Some(plan),None)
     }
 
-    fn with_profile(workers: usize, city_plan: Option<Arc<EndCityWorkerPlan>>) -> Self {
+    #[cfg(feature="qa-natural-cocoa")]
+    pub(crate) fn with_cocoa_qa_preview(workers:usize,seed:u64)->Self{
+        Self::with_profile(workers,None,Some(seed))
+    }
+    fn with_profile(workers: usize, city_plan: Option<Arc<EndCityWorkerPlan>>, _cocoa_seed:Option<u64>) -> Self {
         let workers = workers.clamp(1, 8);
         let (req_tx, req_rx) = channel::<(Dimension, u64, ChunkPos)>();
         let (res_tx, res_rx) = channel::<(Dimension, u64, Chunk)>();
@@ -68,6 +72,11 @@ impl GenerationPool {
                         };
                         match job {
                             Ok((dimension, seed, pos)) => {
+                                #[cfg(feature="qa-natural-cocoa")]
+                                let chunk=if _cocoa_seed==Some(seed)&&dimension==Dimension::Overworld{
+                                    crate::generation::generate_chunk_cocoa_qa(seed,pos)
+                                }else{EndCityWorkerPlan::generate_for(city_plan.as_deref(),dimension,seed,pos)};
+                                #[cfg(not(feature="qa-natural-cocoa"))]
                                 let chunk = EndCityWorkerPlan::generate_for(city_plan.as_deref(), dimension, seed, pos);
                                 if res_tx.send((dimension, seed, chunk)).is_err() {
                                     break; // jogo fechando

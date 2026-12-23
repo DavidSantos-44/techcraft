@@ -947,6 +947,19 @@ fn cocoa_tree_candidates(seed:u64,x:i32,y:i32,z:i32,shape:&TreeShape)->Vec<(IVec
 pub fn generate_chunk_cocoa_probe(seed:u64,pos:ChunkPos)->Chunk{
     generate_chunk_river::<true,true,true,true>(seed,pos)
 }
+/// Resultado de worker para o perfil QA explícito, com intenções
+/// somente da célula-alvo neste chunk. Não há perfil em chunks comuns.
+#[cfg(feature="qa-natural-cocoa")]
+pub(crate) fn generate_chunk_cocoa_qa(seed:u64,pos:ChunkPos)->Chunk{
+    let mut plan=Vec::new();
+    let mut chunk=generate_chunk_river_plan::<true,true,true,true>(seed,pos,Some(&mut plan));
+    plan.sort_unstable_by_key(|(p,s)|{let q=s.support(*p);(p.x,p.y,p.z,q.z,q.x,s.age)});
+    plan.dedup();
+    chunk.cocoa_qa_seed=Some(seed);chunk.cocoa_qa_fresh=true;
+    if !plan.is_empty(){chunk.cocoa_qa_pending=Some(plan.into_boxed_slice());}
+    chunk
+}
+
 /// Coorte finita de chunks novos completamente gerados: vagens que
 /// cruzam uma costura só são admitidas depois de comprovar os dois
 /// voxels, ambos em chunks não editados. Sem materializar um terceiro

@@ -24,3 +24,21 @@ A inscrição oficial do bloco Java 1.21.1 usa PushReaction.DESTROY, força de q
 ## Costura de geração em coorte de chunks novos (QA)
 
 A fase de geração pura entrega a intenção da vagem cuja célula e tronco caem em chunks distintos, com o alvo como único dono. A bancada generate_cocoa_region_probe() materializa no máximo 49 chunks novos, e uma segunda fase confere o tronco real, ar real e que os dois chunks não foram editados. Candidato sem vizinho, com apoio perdido, alvo ocupado ou chunk editado é recusado. Ordena propostas por célula e apoio para que executar as ordens de geração opostas produza o mesmo estado. No conjunto de 49 chunks (seed 20261212, centro 70,34), ficaram 64 vagens totais, 3 atravessando costuras, e 3.211.264 voxels comparados com o baseline; todo delta autorizado é vagem nova em ar. A iluminação inteira e as ordens opostas são idênticas. Ainda é uma bancada, não um provider conectado ao streaming comum.
+
+## Provider explícito de geração QA (não integrado ao menu)
+
+Com feature `qa-natural-cocoa`, somente o construtor interno de mundo e o
+pool explicitamente vinculados à seed usam intenções de decoração do cacau.
+A geração comum continua desligada, inclusive quando compilada com a feature.
+O cache de intenções é mantido apenas em chunks com candidatos; resolução
+somente na chegada, por no máximo cinco chunks-alvo, sem trabalho por frame.
+A edição real do alvo ou suporte prevalece; uma intenção de maior prioridade
+ainda sem suporte residente espera, resultados obsoletos não substituem
+chunks residentes e um pacote já consumido não pode ser reinserido como novo.
+A iluminação permanece a mesma; a notificação de geometria acompanha a
+chegada. O teste de 49 chunks interliga dois workers, prime real, 3 fronteiras,
+3.211.264 blocos, 64 cacaueiros, relight e edição. Uma segunda prova usa
+persistência normal de edições e rebind explícito da mesma seed em QA.
+O perfil **não** é serializado, nem ativado no menu ou mundo comum; não é
+distribuído nesta etapa, e ainda exige persistência/autenticação de perfil
+QA e teste de sessão App antes de qualquer integração de lançamento.
