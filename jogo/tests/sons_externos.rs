@@ -282,7 +282,7 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra e folhas (4); mais o clique legado
     // random/click = 11 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 79);
+    assert_eq!(pack.events_total(), 81);
     assert_eq!(pack.events_covered(), 11);
     assert!(!pack.has_rain());
 
@@ -529,7 +529,9 @@ fn motor_usa_externo_e_mantem_fallback() {
     dir.write("sons/sounds/ambient/weather/rain1.ogg", FIXTURE_OGG);
     let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
 
-    let mut engine = AudioEngine::new(dir.path().join("audio.cfg"));
+    // Prova o motor/mixer real, sem depender de saída física do executor.
+    let mut engine = AudioEngine::without_output_for_qa(dir.path().join("audio.cfg"));
+    assert!(!engine.output_active);
     engine.attach_sound_pack(pack);
     assert!(engine.sound_pack_source().is_some());
 
@@ -826,9 +828,9 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: cobertura tem que ser 79/79 (antes: clique UI
+    // 1.21.1: cobertura tem que ser 81/81 (antes: clique UI
     // caía no procedural por procurar random/click, e mob era
-    // só porco/zumbi genéricos).
+    // só porco/zumbi genéricos.
     let dir = TempDir::new("completo");
     for rel in [
         "sons/sounds/dig/grass1.ogg",
@@ -851,6 +853,8 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         "sons/sounds/random/click_stereo.ogg",
         "sons/sounds/block/wooden_door/open1.ogg",
         "sons/sounds/block/chest/open.ogg",
+        "sons/sounds/block/barrel/open1.ogg",
+        "sons/sounds/block/barrel/close1.ogg",
         "sons/sounds/ambient/weather/thunder1.ogg",
         "sons/sounds/ambient/weather/rain1.ogg",
         "sons/sounds/portal/portal.ogg",
@@ -893,10 +897,10 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
     }
     let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
     assert_eq!(pack.events_covered(), pack.events_total());
-    assert_eq!(pack.events_total(), 79);
+    assert_eq!(pack.events_total(), 81);
     assert!(pack.has_rain());
     let report = pack.procedural_report().join("\n");
-    assert!(report.contains("todos os 79 eventos"), "{report}");
+    assert!(report.contains("todos os 81 eventos"), "{report}");
 }
 
 #[test]
@@ -925,7 +929,9 @@ fn audio_balde_asset_cache_e_fallback_sem_terceiros() {
     dir.write("parcial/sounds/random/click.ogg", FIXTURE_OGG);
     let mut partial = load_from_path(&dir.path().join("parcial"), RATE).unwrap();
     assert!(partial.samples_for(Sound::BucketFill(FluidKind::Water), 17).is_none());
-    let mut engine = AudioEngine::new(dir.path().join("audio.cfg"));
+    // Prova o motor/mixer real, sem depender de saída física do executor.
+    let mut engine = AudioEngine::without_output_for_qa(dir.path().join("audio.cfg"));
+    assert!(!engine.output_active);
     engine.attach_sound_pack(partial);
     engine.play(Sound::BucketFill(FluidKind::Water), 1.0);
     assert_eq!(engine.active_voices(), 1, "usa fallback procedural");
@@ -1143,4 +1149,38 @@ fn jukebox_pause_preserva_pcm_e_nao_congela_ambiente(){
     assert!(mixer.has_loop(false));mixer.stop_all_records();
     assert_eq!(mixer.record_frames(key),None);assert!(mixer.has_loop(false));
     println!("MUSIC_RECORD_PAUSE_OK first=1 paused_frames=4096 resumed=2 pcm_exact=1 ambient_kept=1 stopped=1");
+}
+
+#[test]
+fn barril_open_close_usam_eventos_locais_distintos_e_ausencia_silenciosa(){
+    // Reusa o seno próprio da fixture; nenhum asset original é incluído.
+    let dir=TempDir::new("barrel-audio");
+    dir.write("pack/assets/minecraft/sounds/custom/barrel_open.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds/custom/barrel_close.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds/block/chest/open.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds.json",br#"{
+       "block.barrel.open":{"sounds":[{"name":"custom/barrel_open","volume":0.75}]},
+       "block.barrel.close":{"sounds":[{"name":"custom/barrel_close","volume":0.50}]}
+    }"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    assert_eq!(p.chosen_file(Sound::BarrelOpen,0).as_deref(),Some("sounds/custom/barrel_open.ogg"));
+    assert_eq!(p.chosen_file(Sound::BarrelClose,0).as_deref(),Some("sounds/custom/barrel_close.ogg"));
+    assert_eq!(p.chosen_file(Sound::Chest,0).as_deref(),Some("sounds/block/chest/open.ogg"));
+    let (open,g0)=p.samples_for(Sound::BarrelOpen,0).unwrap();let (close,g1)=p.samples_for(Sound::BarrelClose,0).unwrap();
+    assert!(!open.is_empty()&&!close.is_empty());
+    // O motor aplica o mesmo ganho aleatório determinístico por seed aos
+    // dois eventos (0,92..1,00); o volume do manifesto preserva a razão.
+    assert!((0.69..=0.75).contains(&g0));assert!((0.46..=0.50).contains(&g1));
+    assert!((g0/g1-1.5).abs()<0.0001);
+    let missing=TempDir::new("barrel-missing-close");
+    missing.write("pack/sounds/block/barrel/open1.ogg",FIXTURE_OGG);
+    missing.write("pack/sounds/block/chest/open.ogg",FIXTURE_OGG);
+    let p=load_from_path(&missing.path().join("pack"),RATE).unwrap();
+    assert_eq!(p.chosen_file(Sound::BarrelOpen,0).as_deref(),Some("sounds/block/barrel/open1.ogg"));
+    assert!(p.chosen_file(Sound::BarrelClose,0).is_none());
+    let report=p.procedural_report();assert!(report.iter().any(|line|line.contains("silencio por falta de recurso local")&&line.contains("barril fechando")));
+    assert!(!report.iter().any(|line|line.starts_with("procedural")&&line.contains("barril fechando")));
+    assert!(jogo_voxel::audio::synth(Sound::BarrelOpen,RATE,1).is_empty());
+    assert!(jogo_voxel::audio::synth(Sound::BarrelClose,RATE,1).is_empty());
+    println!("BARREL_LOCAL_AUDIO_OK open=1 close=1 chest_unchanged=1 volume=2 direct_stem=1 missing_close=1 silence=2");
 }

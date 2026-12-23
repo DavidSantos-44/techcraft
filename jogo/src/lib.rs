@@ -156,3 +156,4 @@ pub mod oak_strip;
 pub mod hanging_sign;
 pub mod armor_stand;
 pub mod flower_pot;
+pub mod barrel;

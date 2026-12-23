@@ -120,6 +120,7 @@ pub const ITEM_CLAY_BALL:ItemId=ItemId(774);
 pub const ITEM_CLAY:ItemId=ItemId(775);
 pub const ITEM_DROPPER:ItemId=ItemId(766);
 pub const ITEM_DISPENSER:ItemId=ItemId(767);
+pub const ITEM_BARREL:ItemId=ItemId(776);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
 pub const ITEM_BUCKET: ItemId = ItemId(125);
@@ -760,6 +761,7 @@ impl ItemRegistry {
         add(material(ITEM_BRICK,"tijolo",[0.70,0.34,0.20],tex::TILE_BRICK_ITEM));
         add(material(ITEM_CLAY_BALL,"bola de argila",[0.65,0.68,0.70],tex::TILE_CLAY_BALL));
         add(ItemDef{places:Some(crate::block::CLAY),..material(ITEM_CLAY,"argila",[0.62,0.66,0.70],tex::TILE_CLAY)});
+        add(ItemDef{places:Some(crate::block::BARREL),..material(ITEM_BARREL,"barril",[0.64,0.49,0.27],tex::TILE_BARREL_SIDE)});
         add(ItemDef{max_stack:16,places:Some(crate::block::OAK_SIGN_FIRST),..material(ITEM_OAK_SIGN,"placa de carvalho",[0.68,0.50,0.29],tex::TILE_OAK_SIGN)});
         add(material(ITEM_SUGAR, "acucar", [0.96, 0.96, 0.94], tex::TILE_WOOL));
         add(material(ITEM_QUARTZ, "quartzo", [0.94, 0.90, 0.84], tex::TILE_QUARTZ_BLOCK));
@@ -1433,6 +1435,7 @@ impl ItemRegistry {
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
         if crate::block::chain_axis(block).is_some(){return Some(ITEM_CHAIN);}
         if let Some((stripped,_))=crate::block::oak_log_state(block){return Some(if stripped{ITEM_STRIPPED_OAK_LOG}else{ITEM_LOG});}
+        if crate::barrel::is_barrel(block){return Some(ITEM_BARREL);}
         if let Some(pose)=crate::bee::HivePose::from_id(block){return Some(if pose.nest{ITEM_BEE_NEST}else{ITEM_BEEHIVE});}
         if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
         if crate::block::dragon_head_pose(block).is_some() { return Some(ITEM_DRAGON_HEAD); }
@@ -1455,6 +1458,7 @@ impl ItemRegistry {
         if let Some(pot)=crate::flower_pot::Pot::from_id(block){return Some(pot.pick());}
         if let Some(id)=self.item_for_block(block) { return Some(id); }
         if b::is_chest(block) { return Some(ITEM_CHEST); }
+        if crate::barrel::is_barrel(block){return Some(ITEM_BARREL);}
         if b::is_bed(block) { return Some(ITEM_BED); }
         if b::is_anvil(block) { return Some(ITEM_ANVIL); }
         if b::door_info(block).is_some() { return Some(ITEM_WOODEN_DOOR); }

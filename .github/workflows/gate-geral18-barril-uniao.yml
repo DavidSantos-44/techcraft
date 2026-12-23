@@ -1,0 +1,78 @@
+name: "TechCraft: Geral19 integração barril e 31 rodapés"
+on:
+  push:
+    branches: ['dot/qa-geral19-barril']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  cumulative:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Barril, 31 rodapés, trajetória, aldeões e avanços coexistem
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio'
+          $out=@(cargo +stable test --locked --features $features --no-fail-fast --lib --test livro_receitas --test audio --test sons_externos --test pacote_texturas --test modelos_bloco --test survival --test final --test regressao_mundo_viewmodel --test dot_caixa_shulker --test dot_shulker_perfil --test dot_integracao_estado_puffer_moldura -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw 'Regressões'}
+          foreach($marker in @(
+            'BARREL_CORE_QA_OK recipe=1 faces=6 fuel=15 covered=1 adjacent_single=1 hopper_in=1 hopper_out=1 comparator=1_to_0 version=77 reopened=1',
+            'BARREL_APP_QA_OK placed=1 covered=1 slots=27 inserted=3 reopened=1 barrel_drop=1 content_drop=3',
+            'BARREL_OPEN_TRANSITIONS_OK requests=4 idle=0 duplicate=0 switched=2 same_bytes=1 reopened_closed=1 replaced=1 unload=1',
+            'BARREL_OPEN_MESH_OK closed=8 mixed_closed=4 open=4 restored=8 isolated=1 fallback=1 stale_snapshot=1',
+            'BARREL_OPEN_TEXTURE_OK local=1 missing_closed_copy=1 prior_layers_exact=1',
+            'BARREL_OPEN_MODELS_OK poses=6 open_faces=6 total_models=12 local_texture=1',
+            'BARREL_AUDIO_APP_OK open=2 close=2 duplicate=0 switch_order=1 no_local_voice=0 chest_unchanged=1 world_bytes_same=1',
+            'BARREL_LOCAL_AUDIO_OK open=1 close=1 chest_unchanged=1 volume=2 direct_stem=1 missing_close=1 silence=2',
+            'BARREL_SAVE_OK version=77 exact_reencode=1 downgrade_refused=1',
+            'BARREL_DROPPER_RECIPIENT_OK covered=1 inserted=1 full_refused=1 adjacent_chest_untouched=1',
+            'NATIVE_TWENTY_SIX_FOOTERS_OK',
+            'GENERAL_ADVANCEMENT_27_FOOTERS_OK',
+            'GENERAL_BARREL_28_FOOTERS_OK outer=69 machine=70 jukebox=67 barrel=77 native=76 prior=27 exact=1 carrier=1 old_restored=1',
+            'GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1',
+            'GENERAL_PROJECTILE_30_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 native=76 exact=1 reopens=2 reversed=1 removal=1',
+            'PROJECTILE_FLIGHT_APP_OK arrow=1 egg=1 exact_drop=1 origin=2 reopens=4 duplicate=0 legacy=2',
+            'ADVANCEMENT_V78_ORIGIN_OK known=1 unknown=1 dispenser=1 legacy_loot=1',
+            'VILLAGER_FARM_APP_OK harvest=1 planted=1 consumed=1 conserved=1 reopens=2 v80=1',
+            'VILLAGER_BREED_APP_OK outside_qa=0 courtship_reopen=1 birth=1 food=6 baby=1 reopens=2 age_delta=120 duplicate=0'
+          )){
+            if(-not ($out|Where-Object{$_.Contains($marker)})){throw "Faltou $marker"}
+          }
+      - name: Barril preparado sem substituir arquivos
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $dst=Join-Path $env:RUNNER_TEMP "tc-barril-geral19-$env:GITHUB_RUN_ID"
+          $out=@(cargo +stable run --locked --example dot_qa_barril -- $dst)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'BARREL_PREPARE_QA_OK forms=6 covered=1 hopper=1 stores=8 version=77 reopened=1'){throw 'Barril arena'}
+          $save=@(Get-ChildItem $dst -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+          if($save.Count -ne 1){throw 'Save não identificado'}
+          $hash=(Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+          $refusal=Start-Process -FilePath (Resolve-Path target/debug/examples/dot_qa_barril.exe) -ArgumentList @('"' + $dst + '"') -Wait -PassThru -NoNewWindow
+          if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'Sobrescrita'}
+          Write-Output 'BARREL_PREPARE_REFUSAL_OK unchanged=1'
+      - name: Compilar alvos sem e com pacote
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'alvos pacote'}
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets
+          if($LASTEXITCODE -ne 0){throw 'alvos sem jukebox'}

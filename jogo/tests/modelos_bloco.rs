@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 161+16+1+12+1+3+5+10+24); // Paleta, dente-de-leão, observador.
+    assert_eq!(block_mappings().len(), 161+16+1+12+1+3+5+10+24+6); // Paleta, dente-de-leão, observador.
     for color in jogo_voxel::dye_palette::DyeColor::ALL {
         assert!(block_mappings().iter().any(|m|m.block==color.block()&&m.blockstate==color.art().block_id));
     }
@@ -783,4 +783,39 @@ fn dropper_dispenser_all_24_local_states_and_fallback(){
         }
     }}}
     println!("DROPPER_MODEL_OK states=24 quads=144 fallback=24");
+}
+
+#[test]
+fn barrel_open_models_six_faces(){
+ use jogo_voxel::{barrel::Facing,texture as t,texpack::tile_for_texture_path};
+ let mut models=fixture_models();let mut variants=Vec::new();
+ let normals=[(2,-1),(2,1),(0,1),(0,-1),(1,1),(1,-1)];
+ for i in 0..6{
+    let f=Facing(i);let name=format!("block/test_barrel_{i}");
+    let texs=normals.iter().map(|&(a,s)|match f.tile(a,s){t::TILE_BARREL_TOP=>"barrel_top",t::TILE_BARREL_BOTTOM=>"barrel_bottom",_=>"barrel_side"});
+    let texs=Facing::NAMES.iter().zip(texs).map(|(face,t)|format!(r#""{face}":"block/{t}""#)).collect::<Vec<_>>().join(",");
+    models.insert(name.clone(),json(&format!(r#"{{"parent":"block/cube","textures":{{{texs}}}}}"#)));
+    variants.push(format!(r#""facing={},open=false":{{"model":"{name}"}}"#,f.name()));
+    let open_name=format!("block/test_barrel_open_{i}");
+    models.insert(open_name.clone(),json(&format!(r#"{{"parent":"block/cube","textures":{{{}}}}}"#,texs.replace("barrel_top","barrel_top_open"))));
+    variants.push(format!(r#""facing={},open=true":{{"model":"{open_name}"}}"#,f.name()));
+
+ }
+ let states=HashMap::from([("barrel".into(),json(&format!(r#"{{"variants":{{{}}}}}"#,variants.join(","))))]);
+ let registry=BlockRegistry::new();let bake=bake_models(&states,&models,registry.len());
+ for i in 0..6{
+    let f=Facing(i);let q=bake.quads(f.id()).unwrap();assert_eq!(q.len(),6);
+    for q in q{let axis=q.normal.iter().position(|x|x.abs()>0.5).unwrap();assert_eq!(q.tile,f.tile(axis,q.normal[axis] as i32));}
+    let open=bake.barrel_open(f.id()).unwrap();assert_eq!(open.len(),6);
+    for q in open{let axis=q.normal.iter().position(|x|x.abs()>0.5).unwrap();let expected=f.tile(axis,q.normal[axis] as i32);assert_eq!(q.tile,if expected==t::TILE_BARREL_TOP{t::TILE_BARREL_OPEN}else{expected});}
+
+ }
+ assert_eq!(tile_for_texture_path("block/barrel_top"),Some(t::TILE_BARREL_TOP));
+ assert_eq!(tile_for_texture_path("block/barrel_side"),Some(t::TILE_BARREL_SIDE));
+ assert_eq!(tile_for_texture_path("block/barrel_bottom"),Some(t::TILE_BARREL_BOTTOM));
+ assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+ assert_eq!(tile_for_texture_path("block/barrel_top_open"),Some(t::TILE_BARREL_OPEN));
+ println!("BARREL_LOCAL_MODEL_OK states=6 quads_each=6 tiles=3 atlas_append=1");
+ println!("BARREL_OPEN_MODELS_OK poses=6 open_faces=6 total_models=12 local_texture=1");
+
 }

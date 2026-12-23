@@ -128,7 +128,7 @@ fn bind_dimension(
     let dimension = world.dimension;
     let dim = dimension.id();
     for (&p,chest) in chests {
-        if chest.slots.iter().flatten().any(|s|s.item==ITEM_SHULKER_BOX) && !is_chest(world.get_block(p)) {
+        if chest.slots.iter().flatten().any(|s|s.item==ITEM_SHULKER_BOX) && !(is_chest(world.get_block(p))||crate::barrel::is_barrel(world.get_block(p))) {
             return Err(corrupt());
         }
         for (i,slot) in chest.slots.iter_mut().enumerate() {

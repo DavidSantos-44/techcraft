@@ -63,7 +63,7 @@ impl App{
             self.queue_jukebox_event(event);self.redstone.notify(p);
             return Some(true);
         }
-        if crate::block::is_chest(id){
+        if crate::block::is_chest(id)||crate::barrel::is_barrel(id){
             let Some(view)=storage::automation_chest_view(&self.world,p)else{return Some(false);};
             for slot in 0..view.len(){
                 let (pos,i)=view.locate(slot).unwrap();
@@ -81,7 +81,7 @@ impl App{
             let f=self.furnaces.entry(p).or_default();
             let slot=if from.y>p.y{
                 &mut f.input
-            }else if from.y==p.y&&(crate::furnace::fuel_burn_secs(one.item)>0.||one.item==ITEM_BUCKET&&f.fuel.is_none()){
+            }else if from.y==p.y&&(crate::furnace::fuel_burn_secs(one.item)>0.||one.item==crate::item::ITEM_BARREL||one.item==ITEM_BUCKET&&f.fuel.is_none()){
                 &mut f.fuel
             }else{return Some(false);};
             let ok=dispenser::insert_one(slot,one,&self.items);
@@ -617,4 +617,25 @@ mod projectile_persistence_app_tests{
         assert!(reopened.world.dispensers.inventories[&egg_at].slots[0].is_none());
         println!("PROJECTILE_FLIGHT_APP_OK arrow=1 egg=1 exact_drop=1 origin=2 reopens=4 duplicate=0 legacy=2");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dropper_barrel_recipient_and_adjacent_chest_independent(){
+    use super::*;
+    use crate::barrel::{self,Facing};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(barrel::QA_SEED);barrel::mark_arena(&mut app.world);app.eco=None;
+    let at=IVec3::new(8,150,8);let from=at+IVec3::new(0,0,1);
+    let other=at+IVec3::new(1,0,0);
+    app.world.set_block_quiet(at,Facing(1).id());
+    app.world.set_block_quiet(other,crate::block::CHEST);
+    app.world.set_block_quiet(at+IVec3::new(0,1,0),STONE);
+    let one=ItemStack::new(&app.items,ITEM_DIAMOND,1);
+    assert_eq!(app.dropper_insert(at,from,one),Some(true));
+    assert_eq!(app.chests[&at].slots[0],Some(one));assert!(!app.chests.contains_key(&other));
+    let full=Some(ItemStack::new(&app.items,ITEM_DIAMOND,64));app.chests.get_mut(&at).unwrap().slots.fill(full);
+    assert_eq!(app.dropper_insert(at,from,one),Some(false));assert!(!app.chests.contains_key(&other));
+    assert!(app.drops.is_empty());
+    println!("BARREL_DROPPER_RECIPIENT_OK covered=1 inserted=1 full_refused=1 adjacent_chest_untouched=1");
 }

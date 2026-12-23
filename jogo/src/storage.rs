@@ -281,6 +281,7 @@ pub fn chest_pose(id:crate::block::BlockId)->Option<ChestPose> {
 }
 
 pub fn world_chest_view(world:&crate::world::World, pos:IVec3)->Option<ChestView> {
+    if world.is_resident(pos)&&crate::barrel::is_barrel(world.get_block(pos)){return Some(ChestView{first:pos,second:None});}
     let pose=|p|chest_pose(world.get_block(p));
     let own=pose(pos)?;
     let prior=match own.half {ChestHalf::Single=>None,
@@ -295,6 +296,7 @@ pub fn world_chest_view(world:&crate::world::World, pos:IVec3)->Option<ChestView
 
 /// Transferência automática não requer abrir a tampa.
 pub(crate) fn automation_chest_view(world:&crate::world::World,pos:IVec3)->Option<ChestView>{
+    if world.is_resident(pos)&&crate::barrel::is_barrel(world.get_block(pos)){return Some(ChestView{first:pos,second:None});}
     let Opened{view,own}=resolve_pair(pos,&|p|chest_pose(world.get_block(p)))?;
     if chest_mate_offset(own).is_some_and(|d|!world.is_resident(pos+d)){return None;}
     Some(view)
@@ -305,6 +307,10 @@ pub(crate) fn automation_chest_view(world:&crate::world::World,pos:IVec3)->Optio
 pub fn chest_analog_signal(world: &crate::world::World, pos: IVec3,
     states: &HashMap<IVec3, ChestState>, items: &ItemRegistry) -> u8
 {
+    if world.is_resident(pos)&&crate::barrel::is_barrel(world.get_block(pos)){
+        let weight=states.get(&pos).into_iter().flat_map(|s|s.slots.iter().copied().flatten()).map(|s|crate::item::analog_stack_weight(s,items)).sum();
+        return crate::item::inventory_analog_signal(weight,CHEST_SLOTS as u32);
+    }
     let pose = |p| chest_pose(world.get_block(p));
     let Some(Opened { view, own }) = resolve_pair(pos, &pose) else { return 0 };
     if chest_mate_offset(own).is_some_and(|d| !world.is_resident(pos + d)) { return 0; }

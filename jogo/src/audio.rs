@@ -168,7 +168,7 @@ pub enum Material {
 pub fn material_for_block(id: BlockId) -> Material {
     #[cfg(feature="experimental-jukebox")]
     if id==crate::jukebox::JUKEBOX_BLOCK{return Material::Wood;}
-    if crate::block::is_chest(id)||crate::sign::SignPose::from_id(id).is_some() { return Material::Wood; }
+    if crate::barrel::is_barrel(id)||crate::block::is_chest(id)||crate::sign::SignPose::from_id(id).is_some() { return Material::Wood; }
     if crate::block::chain_axis(id).is_some(){return Material::Metal;}
     if id!=crate::block::LOG&&crate::block::oak_log_state(id).is_some(){return Material::Wood;}
     if crate::bee::HivePose::from_id(id).is_some(){return Material::Wood;}
@@ -313,6 +313,9 @@ pub enum Sound {
     UiClick,
     Door,
     Chest,
+    /// Eventos Java separados, somente com recurso local; ausência fica silenciosa.
+    BarrelOpen,
+    BarrelClose,
     /// Fornalha/máquina trabalhando por perto (zumbido discreto).
     MachineHum,
     Thunder,
@@ -580,6 +583,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.30, 0.07, 0.35, 0.30, 50.0);
             out
         }
+        Sound::BarrelOpen|Sound::BarrelClose=>Vec::new(),
         Sound::MachineHum => {
             // Zumbido discreto de 1 s (tocado em loop espaçado, baixo).
             let mut out = s.buffer(1.0);
@@ -1123,10 +1127,12 @@ pub struct AudioEngine {
     pub output_active: bool,
     /// Sons externos locais do David (`soundpack.rs`), se houver
     /// pacote ao lado do executável. Evento sem arquivo no pacote
-    /// cai para a síntese procedural, como sempre.
+    /// cai no fallback definido pelo evento (barril: silêncio).
     sound_pack: Option<crate::soundpack::SoundPack>,
     #[cfg(feature="experimental-local-music")]
     local_music_qa: bool,
+    #[cfg(test)]
+    test_events:Vec<Sound>,
 }
 
 impl AudioEngine {
@@ -1175,6 +1181,16 @@ impl AudioEngine {
         engine
     }
 
+    /// Motor com mixer/configuração normais, opt-in sem backend nem
+    /// descoberta global. As provas de pacotes injetam seus próprios
+    /// recursos: não dependem de WASAPI/ALSA ou do dispositivo do host.
+    /// O caminho de produção `new` continua abrindo a saída real.
+    #[doc(hidden)]
+    pub fn without_output_for_qa(config_path: std::path::PathBuf) -> Self {
+        let config=AudioConfig::load(&config_path);
+        Self::with_config(config_path,config)
+    }
+
     fn with_config(config_path: std::path::PathBuf, config: AudioConfig) -> Self {
         Self {
             config,
@@ -1188,6 +1204,8 @@ impl AudioEngine {
             sound_pack: None,
             #[cfg(feature="experimental-local-music")]
             local_music_qa:false,
+            #[cfg(test)]
+            test_events:Vec::new(),
         }
     }
 
@@ -1298,9 +1316,13 @@ impl AudioEngine {
         if total <= 0.001 {
             return;
         }
+        #[cfg(test)] {
+            if self.test_events.len()==64{self.test_events.remove(0);}
+            self.test_events.push(sound);
+        }
         let seed = self.next_seed();
         // Som externo do David se o pacote tiver o evento; senão
-        // (ou arquivo quebrado) a síntese procedural de sempre.
+        // (ou arquivo quebrado) o fallback definido pelo evento.
         // Volume/mudo/pan/atenuação são os mesmos nos dois caminhos.
         let external = self
             .sound_pack
@@ -1408,6 +1430,9 @@ impl AudioEngine {
     }
 
     /// Vozes tocando agora (diagnóstico/teste).
+    #[cfg(test)]
+    pub(crate) fn drain_test_events(&mut self)->Vec<Sound>{std::mem::take(&mut self.test_events)}
+
     pub fn active_voices(&self) -> usize {
         self.mixer.lock().map(|mixer| mixer.active_voices()).unwrap_or(0)
     }
