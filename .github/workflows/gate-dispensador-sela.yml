@@ -1,0 +1,41 @@
+name: 'TechCraft: dispensador equipa sela'
+on:
+  push:
+    branches: ['dot/qa-dispensador-sela']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Sela em porco/cavalo e rejeições com persistência
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo test --locked --features render,audio,experimental-jukebox-audio --lib saddle_dispenser_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_SADDLE_APP_OK pig=1 horse_plain=1 named_pig_plain_drop=1 juvenile_untamed_drop=1 empty_drop=1 occupied_drop=2 named_horse_retained=1 ambiguous_retained=1 dropper=1 pending=7 reopens=2 duplicate=0')){throw 'Sela App inválida'}
+      - name: Regressões de máquinas e montarias
+        working-directory: jogo
+        run: |
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib dispenser -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib pig_ -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --test dot_porco_montaria --test dot_curral_codec --test dot_drops_save
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
