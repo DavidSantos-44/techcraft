@@ -634,3 +634,27 @@ fn redstone_block_prepared_scene_app_craft_mine_and_reopen(){
     assert_eq!(std::fs::read(&source.save_path).unwrap(),original);
     println!("REDSTONE_PREPARED_APP_OK mined=1 crafted=1 placed=1 direct=1 indirect_off=2 reopens=2 source_unchanged=1");
 }
+
+#[test]
+fn lectern_java_recipe_real_app_output_and_debit(){
+    use crate::item::{ITEM_WOOD_SLAB,ITEM_BOOKSHELF,ITEM_LECTERN};
+    let mut a=App::build(AudioEngine::silent_for_test);
+    a.world=World::new(28421);a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;
+    a.survival.mode=GameMode::Survival;
+    a.open_ui(3,3);a.keys.insert(KeyCode::ShiftLeft);
+    let slab=Some(ITEM_WOOD_SLAB);let book=Some(ITEM_BOOKSHELF);
+    let grid=[slab,slab,slab,None,book,None,None,slab,None];
+    a.craft_grid.cells=grid.iter().map(|id|id.map(|i|ItemStack::new(&a.items,i,1))).collect();
+    let rect=inventory_layout(a.aspect(),3,3).output;
+    a.mouse_ndc=((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);
+    a.craft_grid.cells[8]=Some(ItemStack::new(&a.items,ITEM_WOOD_SLAB,1));
+    let invalid=a.craft_grid.clone();
+    a.ui_click(false);
+    assert_eq!(a.craft_grid,invalid);assert_eq!(a.survival.inventory.count_item(ITEM_LECTERN),0);
+    a.craft_grid.cells[8]=None;
+    a.ui_click(false);
+    assert_eq!(a.survival.inventory.count_item(ITEM_LECTERN),1);assert!(a.craft_grid.cells.iter().all(Option::is_none));
+    assert!(a.drops.is_empty());a.ui_click(false);
+    assert_eq!(a.survival.inventory.count_item(ITEM_LECTERN),1);
+    println!("LECTERN_JAVA_APP_OK extra_refused=1 crafted=1 consumed=5 duplicate=0 drops=0");
+}
