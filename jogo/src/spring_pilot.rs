@@ -43,6 +43,7 @@ impl std::fmt::Display for SpringPilotError {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArrivalFailure {
+    #[cfg(test)] Cancelled,
     MissingChunk(ChunkPos),
     SaveCodec,
     FootprintMoved { tick: usize, at: IVec3 },
@@ -174,7 +175,10 @@ fn compare_real_arrivals(
     prepared:&HashMap<ChunkPos, Arc<Chunk>>,
     footprint:&HashMap<IVec3,BlockId>, reopened:bool, reverse:bool,
 )->Result<(),ArrivalFailure> {
-    compare_real_arrivals_window(seed,origin,radius,prime,original,prepared,footprint,reopened,reverse,STEPS).map(|_|())
+    #[cfg(test)]
+    {compare_real_arrivals_window(seed,origin,radius,prime,original,prepared,footprint,reopened,reverse,STEPS,&||false).map(|_|())}
+    #[cfg(not(test))]
+    {compare_real_arrivals_window(seed,origin,radius,prime,original,prepared,footprint,reopened,reverse,STEPS).map(|_|())}
 }
 
 fn compare_real_arrivals_window(
@@ -182,7 +186,9 @@ fn compare_real_arrivals_window(
     original:&HashMap<ChunkPos, Arc<Chunk>>,
     prepared:&HashMap<ChunkPos, Arc<Chunk>>,
     footprint:&HashMap<IVec3,BlockId>, reopened:bool, reverse:bool, settle_ticks:usize,
+    #[cfg(test)] cancelled:&dyn Fn()->bool,
 )->Result<usize,ArrivalFailure> {
+    #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
     let initial:Vec<_>=(-2..=2).flat_map(|dz|(-2..=2).map(move |dx|prime.offset(dx,dz))).collect();
     if let Some(&pos)=initial.iter().find(|p|!original.contains_key(p) || !prepared.contains_key(p)) {
         return Err(ArrivalFailure::MissingChunk(pos));
@@ -219,7 +225,9 @@ fn compare_real_arrivals_window(
         Some((w,fluid))
     };
     let (mut a,mut fa)=make(original,false).ok_or(ArrivalFailure::SaveCodec)?;
+    #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
     let (mut b,mut fb)=make(prepared,true).ok_or(ArrivalFailure::SaveCodec)?;
+    #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
     let arrive=|world:&mut World,fluid:&mut FluidSystem,cache:&HashMap<ChunkPos,Arc<Chunk>>,pos:ChunkPos|{
         if world.insert_generated_chunk(cache[&pos].as_ref().clone()) {
             fluid.notify_chunk_border(world,pos);
@@ -240,6 +248,7 @@ fn compare_real_arrivals_window(
     let original_horizon=late.len()*5+STEPS;
     let horizon=late.len()*5+settle_ticks;
     for tick in 0..horizon {
+        #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
         if tick%5==0 {
             if let Some(&pos)=late.get(tick/5) {
                 arrive(&mut a,&mut fa,original,pos);
@@ -285,6 +294,7 @@ fn compare_real_arrivals_window(
         });
     }
     for &pos in original.keys() {
+        #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
         let ca=a.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
         let cb=b.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
         let (ox,oz)=pos.origin();

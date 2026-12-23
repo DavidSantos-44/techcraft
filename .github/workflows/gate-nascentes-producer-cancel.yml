@@ -1,0 +1,51 @@
+name: "TechCraft QA: cancelamento cooperativo de provas"
+on:
+  push:
+    branches: ['dot/qa-nascentes-producer-cancel']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  cancel:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Provas cancelada e completa, sem veto ou cache parcial
+        run: |
+          $out=@(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_cancellation_never_caches_partial_or_veto -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_COOPERATIVE_CANCEL_OK checkpoints=230 pending=25 immutable=25 retry=50 genuine_veto=1')){throw "Prova cancelada não preservou perfil"}
+          $out=@(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_background_cancel_live_worker_releases_permit -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_COOPERATIVE_WORKER_OK started=1 cancelled=1 stale=1 next_world=1 cap=1')){throw "Worker não encerrou"}
+      - name: App completo de produtor
+        run: |
+          cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib provider_background_app_real_pending_bounded -- --ignored --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Produtor normal regressou'}
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'Núcleo comum regressou'}

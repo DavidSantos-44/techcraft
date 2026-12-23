@@ -11,6 +11,7 @@ const REGION_EXTRA_TICKS:usize=30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Veto {
+    Cancelled,
     NoContainedSpring,
     InvalidHalo,
     Overlap,
@@ -86,36 +87,48 @@ impl Provider {
     /// outras regiões continuam Pending, não reutilizam uma prova parcial.
     /// Chamar apenas em worker; a operação é cara e gera uma janela de 169 chunks.
     fn try_neighbor(&mut self, center:ChunkPos)->Option<Result<usize,Veto>> {
+        self.try_neighbor_cancellable(center,&||false)
+    }
+    fn try_neighbor_cancellable(&mut self,center:ChunkPos,cancelled:&dyn Fn()->bool)->Option<Result<usize,Veto>> {
+        if cancelled(){return Some(Err(Veto::Cancelled));}
         let x = self.center.x.abs_diff(center.x);
         let z = self.center.z.abs_diff(center.z);
         if !matches!((x,z),(5,0)|(0,5)) {return None;}
         if let Some((attempted,result))=self.attempted {
             return (attempted==center).then_some(result);
         }
-        let result = certify_neighbor(&self.initial,self.center,center)
+        let result = certify_neighbor(&self.initial,self.center,center,cancelled)
             .and_then(|(count,chunks)|{
+                if cancelled(){return Err(Veto::Cancelled);}
                 // Verificar todos os slots antes de trocar qualquer handle.
                 if chunks.len()!=25 || !tile_positions(center).all(|p|chunks.contains_key(&p))
                     || chunks.keys().any(|p|self.ready.contains_key(p)) {return Err(Veto::Overlap);}
                 self.ready.extend(chunks); Ok(count)
             });
-        self.attempted=Some((center,result));
+        if result!=Err(Veto::Cancelled){self.attempted=Some((center,result));}
         Some(result)
     }
 }
 
-fn certify_neighbor(initial:&PreparedSpringWorld,center:ChunkPos,neighbor:ChunkPos)
+fn certify_neighbor(initial:&PreparedSpringWorld,center:ChunkPos,neighbor:ChunkPos,cancelled:&dyn Fn()->bool)
     ->Result<(usize,HashMap<ChunkPos,Arc<Chunk>>),Veto>
 {
     let midpoint=ChunkPos::new(center.x+(neighbor.x-center.x)/2,center.z+(neighbor.z-center.z)/2);
     let cold=if center.x!=neighbor.x {midpoint.offset(0,4)} else {midpoint.offset(4,0)};
     let seed=initial.seed;
-    let surrounding:Vec<_>=tile_positions(neighbor).map(|p|Arc::new(generate_chunk(seed,p))).collect();
+    let mut surrounding=Vec::with_capacity(25);
+    for p in tile_positions(neighbor){
+        if cancelled(){return Err(Veto::Cancelled);}
+        surrounding.push(Arc::new(generate_chunk(seed,p)));
+    }
     let mut original:HashMap<_,_>=surrounding.iter().map(|c|(c.pos,Arc::clone(c))).collect();
-    let plan=region_plan(seed,neighbor,surrounding).map_err(|_|Veto::InvalidHalo)?
-        .ok_or(Veto::NoContainedSpring)?;
+    if cancelled(){return Err(Veto::Cancelled);}
+    let plan=region_plan(seed,neighbor,surrounding).map_err(|_|Veto::InvalidHalo)?;
+    if cancelled(){return Err(Veto::Cancelled);}
+    let plan=plan.ok_or(Veto::NoContainedSpring)?;
     // Não aloca a janela de prova fria se não há proposta no vizinho.
     for dz in -6..=6 {for dx in -6..=6 {
+        if cancelled(){return Err(Veto::Cancelled);}
         let pos=midpoint.offset(dx,dz);
         original.entry(pos).or_insert_with(||Arc::new(generate_chunk(seed,pos)));
     }}
@@ -127,7 +140,9 @@ fn certify_neighbor(initial:&PreparedSpringWorld,center:ChunkPos,neighbor:ChunkP
         if center.chebyshev(chunk.pos)>2 {return Err(Veto::Overlap);}
         candidate.insert(chunk.pos,Arc::new(chunk.clone()));
     }
+    if cancelled(){return Err(Veto::Cancelled);}
     plan.apply(seed,&mut candidate).map_err(|_|Veto::InvalidHalo)?;
+    if cancelled(){return Err(Veto::Cancelled);}
     let mut footprint=HashMap::new();
     for &(x,y,z,b,a) in initial.writes.iter().chain(&plan.proof.writes) {
         let pos=ChunkPos::from_world(x,z);
@@ -141,7 +156,8 @@ fn certify_neighbor(initial:&PreparedSpringWorld,center:ChunkPos,neighbor:ChunkP
         for reopened in [false,true] {
             if prime==cold && !reopened {continue;}
             for reverse in [false,true] {
-                if let Err(reason)=compare_real_arrivals_window(seed,midpoint,6,prime,&original,&candidate,&footprint,reopened,reverse,STEPS+REGION_EXTRA_TICKS) {
+                if let Err(reason)=compare_real_arrivals_window(seed,midpoint,6,prime,&original,&candidate,&footprint,reopened,reverse,STEPS+REGION_EXTRA_TICKS,cancelled) {
+                    if reason==ArrivalFailure::Cancelled{return Err(Veto::Cancelled);}
                     println!("SPRING_PROVIDER_VETO seed={seed} neighbor={neighbor:?} prime={prime:?} reopened={reopened} reverse={reverse} reason={reason:?}");
                     return Err(Veto::Arrival{prime,reopened,reverse});
                 }
@@ -298,6 +314,30 @@ pub(super) fn app_ready_pair()->(PreparedSpringWorld,HashMap<ChunkPos,Arc<Chunk>
 #[path = "spring_cohort_profile_fixture.rs"]
 mod spring_cohort_profile_fixture;
 
-#[cfg(feature="render")]
 #[path = "spring_background_fixture.rs"]
 pub(crate) mod spring_background_fixture;
+
+
+#[test]
+#[ignore="cancelamento cooperativo no começo e durante prova real"]
+fn provider_cancellation_never_caches_partial_or_veto(){
+    let mut provider=Provider::from_pilot(42,1,prepare_new_world(0).unwrap()).unwrap();
+    let east=provider.center.offset(5,0);
+    let before=provider.ready.clone();
+    let calls=std::cell::Cell::new(0usize);
+    let start=std::time::Instant::now();
+    assert_eq!(provider.try_neighbor_cancellable(east,&||{
+        calls.set(calls.get()+1);calls.get()>=230
+    }),Some(Err(Veto::Cancelled)));
+    assert_eq!(calls.get(),230);
+    let elapsed=start.elapsed().as_secs_f64()*1000.;
+    assert_eq!(provider.ready.len(),25);assert!(provider.attempted.is_none());
+    assert!(provider.ready.iter().all(|(p,c)|Arc::ptr_eq(c,&before[p])));
+    assert!(tile_positions(east).all(|p|provider.status(provider.request(p))==Status::Pending));
+    assert_eq!(provider.try_neighbor(east),Some(Ok(10)));
+    assert_eq!(provider.ready.len(),50);
+    let mut veto=Provider::from_pilot(43,1,prepare_new_world(0).unwrap()).unwrap();
+    assert_eq!(veto.try_neighbor(veto.center.offset(-5,0)),Some(Err(Veto::NoContainedSpring)));
+    assert_eq!(veto.ready.len(),25);
+    println!("SPRING_COOPERATIVE_CANCEL_OK checkpoints=230 pending=25 immutable=25 retry=50 genuine_veto=1 cancelled_work_ms={elapsed:.3}");
+}

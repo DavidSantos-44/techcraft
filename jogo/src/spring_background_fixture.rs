@@ -76,9 +76,10 @@ impl Producer {
         std::thread::Builder::new().name("qa-spring-proof".into()).spawn(move||{
             let _permit=permit;
             if rx.recv().is_err()||stopped.load(Ordering::Acquire){return;}
+            stage.store(3,Ordering::Release); // prova realmente iniciada
             let start=Instant::now();
-            let Some(decision)=provider.try_neighbor(center)else{return;};
-            if stopped.load(Ordering::Acquire){return;}
+            let Some(decision)=provider.try_neighbor_cancellable(center,&||stopped.load(Ordering::Acquire))else{return;};
+            if stopped.load(Ordering::Acquire)||decision==Err(Veto::Cancelled){return;}
             let ready=decision==Ok(10);
             let descriptor=if ready {Descriptor::from_provider(&provider).ok()}else{None};
             // Se a associação falhar, não publicar artefato parcialmente certificado.
@@ -120,3 +121,36 @@ impl Producer {
     }
 }
 impl Drop for Producer{fn drop(&mut self){self.cancel();}}
+
+#[test]
+#[ignore="cancelar worker QA em execução e recuperar a licença global"]
+fn provider_background_cancel_live_worker_releases_permit(){
+    let initial=prepare_new_world(0).unwrap();
+    let identity=Identity{world:42,seed:0,profile_epoch:1,recipe:PROVIDER_RECIPE};
+    let (producer,_snapshot)=Producer::new(identity,initial.clone()).unwrap();
+    let pos=producer.center;producer.demand()(pos);
+    let start=Instant::now();
+    while producer.state.load(Ordering::Acquire)!=3{
+        assert!(start.elapsed()<std::time::Duration::from_secs(5));
+        std::thread::yield_now();
+    }
+    let cancel=Instant::now();
+    producer.cancel();
+    let cancel_ms=cancel.elapsed().as_secs_f64()*1000.;
+    while PROOF_WORKER.load(Ordering::Acquire){
+        assert!(cancel.elapsed()<std::time::Duration::from_secs(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let exit_ms=cancel.elapsed().as_secs_f64()*1000.;
+    assert!(producer.take(identity).is_none());
+    assert!(producer.take(Identity{world:43,..identity}).is_none());
+    let foreign=Identity{world:43,..identity};
+    let (next,_)=Producer::new(foreign,initial).unwrap();
+    assert!(next.take(identity).is_none());
+    next.cancel();
+    while PROOF_WORKER.load(Ordering::Acquire){
+        assert!(cancel.elapsed()<std::time::Duration::from_secs(5));
+        std::thread::yield_now();
+    }
+    println!("SPRING_COOPERATIVE_WORKER_OK started=1 cancelled=1 stale=1 next_world=1 cap=1 cancel_ms={cancel_ms:.4} worker_exit_ms={exit_ms:.3}");
+}
