@@ -71,7 +71,7 @@ impl App{
 fn stonecutter_ui_real_app_local_click_shift_and_save(){
     use crate::item::{ITEM_PURPUR_BLOCK,ITEM_PURPUR_SLAB,ITEM_STONE,ITEM_PURPUR_STAIRS};
     let root=std::env::temp_dir().join(format!("tc-stonecutter-app-{}",std::process::id()));
-    struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
     std::fs::create_dir(&root).unwrap();let _clean=Clean(root.clone());
     let data_path=root.join("data/minecraft/recipe");std::fs::create_dir_all(&data_path).unwrap();
     let mut source=Vec::new();
