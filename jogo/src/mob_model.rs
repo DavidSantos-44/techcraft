@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,WitchBody,WitchHat,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 43;
+pub const ENTITY_SHEET_COUNT: u32 = 45;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::WitchBody,EntitySheet::WitchHat,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -129,7 +129,9 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
-        if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
+        if self==Self::WitchBody {tex::TILE_WITCH_BODY}
+        else if self==Self::WitchHat {tex::TILE_WITCH_HAT}
+        else if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
         else if self==Self::Squid{tex::TILE_SQUID_SHEET}
         else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
         else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
@@ -855,6 +857,31 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
     match kind {
         Wolf=>wolf_parts(EntitySheet::WolfWild,false,params.swing),
+        Witch=>{
+            let body=EntitySheet::WitchBody;let hat=EntitySheet::WitchHat;
+            let robe=[91,51,117];let skin=[143,111,94];
+            let part=|cx,cy,cz,w,h,d,sheet,uv,shade,feature|MobPart::bx(cx,cy,cz,w,h,d,tex::TILE_VILLAGER_ROBE,tex::TILE_VILLAGER_ROBE)
+                .sheet(sheet,uv,[w,h,d],false,shade,feature);
+            let mut parts=vec![
+                part(-2.,0.,0.,4.,12.,4.,body,[0.,22.],robe,Feature::None).limb(params.pose.leg_l),
+                part(2.,0.,0.,4.,12.,4.,body,[0.,22.],robe,Feature::None).limb(params.pose.leg_r),
+                part(0.,12.,0.,8.,12.,6.,body,[16.,20.],robe,Feature::None),
+                part(0.,4.,0.,8.,18.,6.,body,[0.,38.],robe,Feature::None),
+                part(0.,16.,-3.6,8.,4.,4.,body,[40.,24.],robe,Feature::None),
+            ];
+            // Two local atlas halves retain one source texel per texel.
+            let head=vec![
+                part(0.,24.,0.,8.,10.,8.,body,[0.,0.],skin,Feature::Face),
+                part(0.,25.,-5.,2.,4.,2.,body,[24.,0.],skin,Feature::None),
+                part(0.,34.03125,0.,10.,2.,10.,hat,[0.,0.],robe,Feature::None),
+                part(0.25,36.,0.5,7.,4.,7.,hat,[0.,12.],robe,Feature::None),
+                part(0.5,40.,1.,4.,4.,4.,hat,[0.,23.],robe,Feature::None),
+                part(0.75,44.,1.5,1.,2.,1.,hat,[0.,31.],robe,Feature::None),
+            ];
+            parts.extend(head_parts(head,[0.,24.,0.],params,0.));
+            parts
+        }
+
         Squid|GlowSquid=>{
             let sheet=if kind==Squid{EntitySheet::Squid}else{EntitySheet::GlowSquid};
             let color=if kind==Squid{[55,69,93]}else{[55,199,169]};
@@ -1584,7 +1611,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 21] = [
+pub const ALL_MOBS: [MobKind; 22] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1600,7 +1627,7 @@ pub const ALL_MOBS: [MobKind; 21] = [
     MobKind::Cow,
     MobKind::Chicken,
     MobKind::Skeleton,
-    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,
+    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Witch,
 ];
 
 
@@ -1975,6 +2002,7 @@ pub fn wolf_parts(sheet:EntitySheet,sitting:bool,swing:f32)->Vec<MobPart>{
 }
 
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
+    if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat){return vec![0;64*64*4];}
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
     let parts: Vec<MobPart> = match sheet {

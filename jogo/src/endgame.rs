@@ -1087,7 +1087,8 @@ fn step_projectile_inner(
         }
         projectile.pos = projectile.pos + delta;
         if player_targetable
-            && matches!(projectile.kind, ProjectileKind::BlazeFireball | ProjectileKind::DragonFireball | ProjectileKind::GhastFireball | ProjectileKind::WitherSkull)
+            && (matches!(projectile.kind, ProjectileKind::BlazeFireball | ProjectileKind::DragonFireball | ProjectileKind::GhastFireball | ProjectileKind::WitherSkull)
+                ||matches!(projectile.origin,ProjectileOrigin::Mob{kind:crate::mobs::MobKind::Witch,..}))
         {
             let center = player_pos + Vec3::new(0.0, 0.9, 0.0);
             if (projectile.pos - center).length() < 0.9 {

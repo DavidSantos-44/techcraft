@@ -3025,6 +3025,16 @@ fn load_sheets(
     warnings: &mut Vec<String>,
 ) -> HashMap<crate::mob_model::EntitySheet, Image> {
     let mut sheets = HashMap::new();
+    // Witch is a 64x128 sheet, NOT an animated 64x64 strip.
+    // Read once; split at exact source pixel boundary; preserve both halves.
+    if let Ok(img)=source.read_image(&texture_rel("entity/witch")){
+        if img.width>0&&img.height==img.width*2 {
+            let top=img.crop_frac([0.,0.,1.,0.5]).scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE);
+            let bottom=img.crop_frac([0.,0.5,1.,0.5]).scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE);
+            sheets.insert(crate::mob_model::EntitySheet::WitchBody,top);
+            sheets.insert(crate::mob_model::EntitySheet::WitchHat,bottom);
+        }
+    }
     for (sheet, base_path, overlays) in sheet_specs() {
         let base = match source.read_image(&texture_rel(base_path)).or_else(|error| {
             if !error.starts_with("ausente") {
