@@ -1,0 +1,50 @@
+name: "QA: suporte de armadura ordinário do dispensador"
+on:
+  push:
+    branches: ['dot/qa-dispensador-suporte']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Poses exatas, recusa de componentes e colisão, reabertura
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib dispenser_stand_exact_five_poses_and_conservative_obstructions_save -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_STAND_APP_OK rotations=6 placed=5 exact_pose=5 down_conflict=1 block=1 fluid=1 stand_conflict=1 mob_conflict=1 player_conflict=1 horse_conflict=1 metadata_retained=1 unsigned_retained=1 dropper=1 pending=14 reopens=2 duplicate=0')){throw 'App suporte'}
+      - name: Regressões do suporte, máquinas e 31 rodapés
+        run: |
+          cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib armor_stand -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Suporte anterior'}
+          cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib dispenser -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Máquina anterior'}
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-loot --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1')){throw '31 rodapés'}
+          cargo +stable check --locked --features render,audio,experimental-jukebox-loot --all-targets
+          if($LASTEXITCODE -ne 0){throw 'all targets'}
+          cargo +stable check --locked --features render,audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'common targets'}

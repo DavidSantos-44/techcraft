@@ -268,6 +268,27 @@ impl App{
         damage_held_tool(&mut carrier,&self.items);
         Some(carrier.inventory.slots[0])
     }
+    // Plain ArmorStand only. Original EntityType config copies custom
+    // name/entity components, which our armless Stand record cannot.
+    // The exact spawn pose is admitted only in our existing dry signed
+    // stand scope and when its full local collision box is representable.
+    fn dispense_armor_stand(&mut self,target:IVec3,facing:u8,one:ItemStack)->bool{
+        if self.eco.is_some()||!crate::armor_stand::qa_scope(&self.world)
+            ||one!=ItemStack::new(&self.items,crate::item::ITEM_ARMOR_STAND,1){return false;}
+        let Some(stand)=crate::armor_stand::Stand::from_dispenser_qa(target,facing)else{return false;};
+        let area=stand.aabb();
+        if self.mobs.iter().any(|m|m.health>0.&&m.aabb().intersects(area))
+            ||self.horses.has_live_body_intersection(area)
+            ||self.boats.records().any(|b|crate::vehicle::body(b.pos,crate::boat::HALF_WIDTH,crate::boat::HEIGHT).intersects(area))
+            ||self.carts.records().any(|c|crate::vehicle::body(c.pos,crate::minecart::HALF_WIDTH,crate::minecart::HEIGHT).intersects(area))
+            ||self.wither.as_ref().is_some_and(|boss|boss.aabb().intersects(area))
+            ||self.endgame.boss.is_some()||!self.endgame.shulkers.guards.is_empty()
+            ||self.world.bees.bees.iter().any(|b|b.phase!=crate::bee::Phase::Inside&&(b.pos-stand.pos).length()<3.){return false;}
+        // Existing placement transaction also checks actual block collision
+        // (including fluid/residency), player, stands and cap. No adjustment
+        // of target Y or invented entity record on failure.
+        self.world.place_armor_stand_qa(stand,self.player.aabb())
+    }
     pub(super) fn perform_dispense_events(&mut self){
         self.drain_dispenser_orphans();
         for (p,kind) in self.redstone.take_dispense_events(){
@@ -354,6 +375,8 @@ impl App{
                             Some(false)=>{self.drops.push(dispenser::ejection(one,p,state.facing,random));true},
                             None=>false,
                         }
+                    }else if one.item==crate::item::ITEM_ARMOR_STAND{
+                        self.dispense_armor_stand(target,state.facing,one)
                     }else if one.item==crate::item::ITEM_SADDLE{
                         match self.equip_dispensed_saddle(target,one){
                             Some(true)=>true,
@@ -1653,5 +1676,105 @@ mod flint_dispenser_tests{
         for _ in 0..4{a.tick_scoped_redstone(0.05);}
         assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(invalid));assert_eq!(a.world.get_block(c),CAMPFIRE_UNLIT);
         println!("DISPENSER_FLINT_UNBREAKING_OK samples=32 worn={} spared={} exact=1 player_unchanged=1 invalid_retained=1 reopens=1",worn,spared);
+    }
+}
+
+#[cfg(test)]
+mod dispenser_stand_placement_tests{
+    use super::*;
+    use crate::{armor_stand::{Stand,QA_SEED,mark_arena},item::{ITEM_ARMOR_STAND,ItemName},
+        block::{AIR,WATER},enchant::Enchantment};
+    #[test]
+    fn dispenser_stand_exact_five_poses_and_conservative_obstructions_save(){
+        let mut a=App::build(AudioEngine::silent_for_test);a.base_seed=QA_SEED;a.world=World::new(QA_SEED);
+        mark_arena(&mut a.world);a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;
+        a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+        a.player=Player::new(Vec3::new(14.5,151.,14.5));
+        let machines=[IVec3::new(4,151,4),IVec3::new(8,151,4),IVec3::new(12,151,4),
+            IVec3::new(4,151,8),IVec3::new(8,150,8),IVec3::new(12,153,8)];
+        let rots=[0,8,12,4,12,12];
+        let plain=ItemStack::new(&a.items,ITEM_ARMOR_STAND,1);
+        let double=ItemStack{count:2,..plain};
+        let mut named=ItemStack{name:ItemName::new("Suporte com nome"),..plain};
+        named.enchants.set(Enchantment::Unbreaking,1);
+        let blocked=IVec3::new(4,151,12);let water=IVec3::new(8,151,12);let special=IVec3::new(12,151,12);
+        let occupied=IVec3::new(4,151,16);let mob=IVec3::new(8,151,16);let player=IVec3::new(12,151,16);
+        let dropper=IVec3::new(4,151,20);let horse=IVec3::new(8,151,20);
+        let face=IVec3::new(1,0,0);let pos=|p:IVec3|Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5);
+        // Direct conversion is valid for all six orientation values, but
+        // down faces an obstacle in ordinary full-block geometry.
+        for (i,p) in machines.into_iter().enumerate(){
+            let at=p+crate::observer::offset(i as u8);
+            let st=Stand::from_dispenser_qa(at,i as u8).unwrap();
+            assert_eq!(st.pos,pos(at));assert_eq!(st.rotation,rots[i]);assert_eq!(st.armor,[None;4]);assert_eq!(st.vertical,0.);
+            a.world.set_block_quiet(at+IVec3::new(0,-1,0),STONE);
+            a.world.set_block_quiet(at,AIR);a.world.set_block_quiet(at+IVec3::new(0,1,0),AIR);
+        }
+        assert!(Stand::from_dispenser_qa(machines[0],6).is_none());
+        for p in [blocked,water,special,occupied,mob,player,dropper,horse]{
+            let at=p+face;
+            a.world.set_block_quiet(at+IVec3::new(0,-1,0),STONE);
+            a.world.set_block_quiet(at,AIR);a.world.set_block_quiet(at+IVec3::new(0,1,0),AIR);
+        }
+        a.world.set_block_quiet(blocked+face+IVec3::new(0,1,0),STONE);
+        a.world.set_block_quiet(water+face,WATER);
+        let existing=Stand::new(pos(occupied+face),0.).unwrap();
+        assert!(a.world.place_armor_stand_qa(existing.clone(),a.player.aabb()));
+        let mut pig=Mob::new(MobKind::Pig,pos(mob+face),7701);pig.farm_kept=true;a.mobs.push(pig);
+        assert!(a.horses.restore(&[crate::horse::HorseRecord{id:7702,pos:pos(horse+face),yaw:0.,temper:0,tamed:true,saddled:false,health:20.,armor:None}]));
+        a.player=Player::new(pos(player+face));
+        let install=|a:&mut App,p:IVec3,facing:u8,kind:Kind,stack:ItemStack|{
+            let ctrl=if facing==0{IVec3::new(1,0,0)}else{IVec3::new(0,0,-1)};
+            a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind,facing,triggered:false}));
+            a.world.set_block_quiet(p+ctrl,LEVER_OFF);
+            a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(stack);
+            assert_eq!(a.redstone.toggle_lever(&mut a.world,p+ctrl),Some(true));a.tick_scoped_redstone(0.);
+        };
+        for (i,p) in machines.into_iter().enumerate(){install(&mut a,p,i as u8,Kind::Dispenser,double);}
+        for p in [blocked,water,occupied,mob,player,horse]{install(&mut a,p,2,Kind::Dispenser,double);}
+        install(&mut a,special,2,Kind::Dispenser,named);
+        install(&mut a,dropper,2,Kind::Dropper,named);
+        for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.world.armor_stands(),&[existing.clone()]);assert!(a.drops.is_empty());
+        assert_eq!(a.world.dispensers.records().filter(|(_,left,_)|*left==100_000).count(),14);
+        let dir=std::env::temp_dir().join(format!("tc-qa-stand-dispense-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-stand-dispense".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+        assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(70));
+        a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+        assert!(crate::armor_stand::qa_scope(&a.world));
+        assert_eq!(a.world.dispensers.records().filter(|(_,left,_)|*left==100_000).count(),14);
+        a.tick_scoped_redstone(0.05);assert_eq!(a.world.armor_stands(),&[existing.clone()]);assert!(a.drops.is_empty());
+        a.tick_scoped_redstone(0.05);
+        let verify=|a:&App|{
+            assert_eq!(a.world.armor_stands().len(),6);
+            assert_eq!(a.world.armor_stands().iter().filter(|v|**v==existing).count(),1);
+            for (i,p) in machines.into_iter().enumerate().take(5){
+                let at=p+crate::observer::offset(i as u8);
+                let wanted=Stand::from_dispenser_qa(at,i as u8).unwrap();
+                assert_eq!(a.world.armor_stands().iter().filter(|st|**st==wanted).count(),1,"face {i}");
+                assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(plain));
+            }
+            for p in [machines[5],blocked,water,occupied,mob,player,horse]{
+                assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(double),"retained {p:?}");
+            }
+            assert_eq!(a.world.dispensers.inventories[&special].slots[0],Some(named));
+            assert!(a.world.dispensers.inventories[&dropper].slots[0].is_none());
+            assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack,named);
+        };
+        verify(&a);let before=a.world.armor_stands().to_vec();
+        assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry);a.eco=None;
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}verify(&a);assert_eq!(a.world.armor_stands(),before.as_slice());
+        // Unsigned ordinary worlds still have no represented stand state.
+        let mut normal=App::build(AudioEngine::silent_for_test);normal.base_seed=42;normal.world=World::new(42);normal.eco=None;
+        normal.screen=ShellScreen::Playing;normal.grabbed=true;let p=IVec3::new(4,151,4);
+        normal.world.set_block_quiet(p+face+IVec3::new(0,-1,0),STONE);
+        install(&mut normal,p,2,Kind::Dispenser,double);
+        for _ in 0..4{normal.tick_scoped_redstone(0.05);}
+        assert!(normal.world.armor_stands().is_empty()&&normal.drops.is_empty());
+        assert_eq!(normal.world.dispensers.inventories[&p].slots[0],Some(double));
+        println!("DISPENSER_STAND_APP_OK rotations=6 placed=5 exact_pose=5 down_conflict=1 block=1 fluid=1 stand_conflict=1 mob_conflict=1 player_conflict=1 horse_conflict=1 metadata_retained=1 unsigned_retained=1 dropper=1 pending=14 reopens=2 duplicate=0");
     }
 }

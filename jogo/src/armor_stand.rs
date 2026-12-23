@@ -34,6 +34,15 @@ impl Stand{
         let rotation=(((yaw+std::f32::consts::PI)*16./std::f32::consts::TAU).round()as i32).rem_euclid(16)as u8;
         Some(Self{pos,rotation,armor:[None;4],vertical:0.,hit_window:0})
     }
+    /// Dispenser Java 1.21.1: EntityType spawn with align=false/invert=false
+    /// at the front block, then Direction.toYRot. Local front is -Z,
+    /// so local yaw = PI - Java yaw. Both vertical directions have
+    /// data2d=-1, hence Java yaw=270° and local rotation=12.
+    pub(crate) fn from_dispenser_qa(target:IVec3,facing:u8)->Option<Self>{
+        let rotation=match facing{0=>0,1=>8,2=>12,3=>4,4|5=>12,_=>return None};
+        let pos=Vec3::new(target.x as f32+0.5,target.y as f32,target.z as f32+0.5);
+        Some(Self{pos,rotation,armor:[None;4],vertical:0.,hit_window:0})
+    }
     pub fn yaw(&self)->f32{self.rotation as f32*std::f32::consts::TAU/16.}
     pub fn aabb(&self)->Aabb{
         let r=WIDTH_QA/2.;
