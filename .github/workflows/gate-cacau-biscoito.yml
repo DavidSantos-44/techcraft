@@ -57,6 +57,8 @@ jobs:
           $h=(Get-FileHash $save.FullName).Hash
           cargo +stable run --locked --example dot_qa_cacau -- $root
           if($LASTEXITCODE -eq 0 -or (Get-FileHash $save.FullName).Hash -cne $h){throw 'Preparo sobrescreveu'}
+          Write-Output 'COCOA_PREPARE_REFUSAL_OK hash_unchanged=1'
+          exit 0
       - name: Todos os alvos
         working-directory: jogo
         run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena --all-targets
