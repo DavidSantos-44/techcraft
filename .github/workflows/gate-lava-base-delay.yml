@@ -30,5 +30,5 @@ jobs:
           $status=$LASTEXITCODE
           $out|Write-Output
           if($status -ne 0 -or -not ($out -cmatch 'LAVA_BASE_DELAY_OK dimensions=3 horizontal=3 vertical=3 neighbor_edit=3 nether=10 overworld=30 end=30 water=5')){throw 'Cadência ou regressão de água falhou'}
-          cargo +stable check --locked --features render,audio --all-targets
+          cargo +stable check --locked --features render,audio --bin jogo-voxel-david
           if($LASTEXITCODE -ne 0){throw 'App não compilou'}

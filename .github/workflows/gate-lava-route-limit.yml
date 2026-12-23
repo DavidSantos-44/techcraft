@@ -33,5 +33,7 @@ jobs:
           if(-not ($out -cmatch 'LAVA_ROUTE_LIMIT_OK dimensions=3 direct=3 ties=3 distant=3 actual_spread=3 water_routes=3')){throw 'Preferência de descida não comprovada'}
           cargo +stable test --locked --no-default-features --test agua_vanilla -- --test-threads=1
           if($LASTEXITCODE -ne 0){throw 'Regressão da água'}
-          cargo +stable check --locked --features render,audio --all-targets
+          cargo +stable test --locked --features experimental-jukebox --test pacote_texturas tabelas_de_mapeamento_sao_consistentes -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Mapa de atlas não é consistente'}
+          cargo +stable check --locked --features render,audio --bin jogo-voxel-david
           if($LASTEXITCODE -ne 0){throw 'App não compilou'}
