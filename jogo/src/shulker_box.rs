@@ -202,6 +202,8 @@ impl ShulkerBoxes {
 }
 
 pub(crate) fn valid_contents(stack: ItemStack, items: &ItemRegistry) -> bool {
+    #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+    if crate::suspicious_stew_real_stack::involves(stack){return false;}
     stack.item != SHULKER_BOX_ITEM && stack.shulker_box.is_none() && persistable_stack(stack,items)
 }
 

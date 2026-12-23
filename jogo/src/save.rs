@@ -147,6 +147,8 @@ pub mod slow_fall_profile;
 pub mod suspicious_stew_effect_profile;
 #[cfg(all(feature="experimental-suspicious-stew-stack",not(feature="render")))]
 pub mod suspicious_stew_stack_profile;
+#[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+pub mod suspicious_stew_real_profile;
 
 use std::fmt;
 use std::path::Path;
@@ -706,6 +708,8 @@ fn write_slot(out: &mut Vec<u8>, slot: Option<ItemStack>) {
             out.push(0);
         }
         Some(stack) => {
+            #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+            assert!(stack.stew_payload.is_none(),"Stew payload requires explicit V117 carrier projection");
             out.extend_from_slice(&stack.item.0.to_le_bytes());
             out.push(stack.count);
             // Campo de desgaste sempre FFFF para colmeia/ninho;
@@ -3302,6 +3306,8 @@ impl<'a> Reader<'a> {
             shulker_box: None,
             hive_payload,
             fish_bucket_health,
+            #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+            stew_payload:None,
         }))
     }
     fn amounts(&mut self) -> Result<Vec<(ItemId, u32)>, SaveError> {

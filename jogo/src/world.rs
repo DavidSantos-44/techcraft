@@ -426,6 +426,8 @@ impl World {
     }
 
     pub fn insert_frame_item(&mut self, frame:crate::item_frame::ItemFrame, mut stack:crate::item::ItemStack, items:&crate::item::ItemRegistry)->bool {
+        #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+        if crate::suspicious_stew_real_stack::involves(stack){return false;}
         use crate::item_frame::FrameState;
         if frame.state!=FrameState::Empty || stack.count==0 || stack.shulker_box.is_some()||stack.hive_payload.is_some()&&stack.count!=1{return false;}
         stack.count=1;

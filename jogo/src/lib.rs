@@ -159,6 +159,8 @@ pub mod suspicious_stew_core;
 pub mod suspicious_stew_effects_core;
 #[cfg(all(feature="experimental-suspicious-stew-stack",not(feature="render")))]
 pub mod suspicious_stew_stack;
+#[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+pub mod suspicious_stew_real_stack;
 pub mod bucket;
 
 pub mod falling_blocks;

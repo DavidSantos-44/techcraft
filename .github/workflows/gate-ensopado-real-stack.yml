@@ -1,0 +1,70 @@
+name: "TechCraft QA: componente real ItemStack e transporte STW2 V117"
+on:
+  push:
+    branches: ['dot/qa-ensopado-real-stack']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Transferências e reopens reais
+        run: |
+          $out=@(cargo test --locked --no-default-features --features experimental-suspicious-stew-real-stack --test dot_suspicious_stew_real_stack --test dot_suspicious_stew_stack -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($m in @(
+            'STEW_REAL_STACK_DEFAULT_REGISTRY_OFF_OK id795=0 stack_bytes=',
+            'STEW_REAL_TRANSFER_OK cursor=1 chest=1 shift=1 offhand=1 drop=1 pickup=1 same=1 distinct=1 unstackable=1 malformed=4 unsupported=1',
+            'STEW_REAL_V117_OK carriers=5 reopens=2 after_move=1 legacy_exact=1 old_refused=1',
+            'STEW_REAL_REFUSALS_OK unsupported=4 corrupt=2 writer_refused=1 legacy_raw_unclaimed=1',
+            'STEW_STACK_CONSUME_OK ticks=32 bowl=1 nutrition=6 saturation=7.2 cancel=3 duplicate=0'
+          )){
+            if(-not ($out -cmatch [regex]::Escape($m))){throw "Missing $m"}
+          }
+          if($status -ne 0){throw 'Transfer'}
+      - name: STW1 e STW2 não reinterpretados
+        run: |
+          $out=@(cargo test --locked --no-default-features --features experimental-suspicious-stew-real-stack --lib suspicious_stew_real_profile -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if(-not ($out -cmatch [regex]::Escape('STEW_REAL_WIRE_REFUSALS_OK corrupt=8 predecessor_isolated=1'))){throw 'Wire'}
+          if($status -ne 0){throw 'Wire'}
+          $out=@(cargo test --locked --no-default-features --features experimental-suspicious-stew-real-stack --lib suspicious_stew_stack -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($m in @(
+            'STEW_STACK_V117_OK claims=2 reopens=2 bowls=2 pulse7=1 phase=1 legacy_exact=1 old_refused=1',
+            'STEW_STACK_V117_REFUSALS_OK corrupt=8 scope=3 legacy_unknown_unclaimed=1',
+            'STEW_STACK_ART_OK paths=5 prefix_unchanged=1 missing_refused=1 synthetic=1'
+          )){
+            if(-not ($out -cmatch [regex]::Escape($m))){throw "Missing $m"}
+          }
+          if($status -ne 0){throw 'Predecessor'}
+      - name: Default sem novo componente
+        run: |
+          $out=@(cargo test --locked --no-default-features --test dot_suspicious_stew_real_stack --test dot_suspicious_stew_stack --test dot_comer -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if(-not ($out -cmatch 'STEW_REAL_STACK_DEFAULT_REGISTRY_OFF_OK id795=0 stack_bytes=48')){throw 'Registro'}
+          if($status -ne 0){throw 'Default'}

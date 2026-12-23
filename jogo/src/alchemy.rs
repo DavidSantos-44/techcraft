@@ -1018,7 +1018,7 @@ impl BrewingStandState {
             if let Some(ing) = self.ingredient.as_mut() {
                 ing.count -= 1;
                 if ingredient.item==crate::item::ITEM_DRAGON_BREATH{
-                    let bottle=ItemStack{item:crate::item::ITEM_GLASS_BOTTLE,count:1,durability:None,enchants:crate::enchant::EnchantSet::new(),name:None,shulker_box:None,hive_payload:None,fish_bucket_health:None};
+                    let bottle=ItemStack{item:crate::item::ITEM_GLASS_BOTTLE,count:1,durability:None,enchants:crate::enchant::EnchantSet::new(),name:None,shulker_box:None,hive_payload:None,fish_bucket_health:None,#[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))] stew_payload:None};
                     if ing.count==0{self.ingredient=Some(bottle);}else{remainder=Some(bottle);}
                 }else if ing.count==0{self.ingredient=None;}
 

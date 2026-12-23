@@ -1669,16 +1669,22 @@ pub struct ItemStack {
     pub shulker_box: Option<crate::shulker_box::BoxId>,
     pub hive_payload:Option<crate::hive_bundle::HiveBundleId>,
     pub fish_bucket_health:Option<crate::cod::BucketFishHealth>,
+    #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+    pub stew_payload:Option<crate::suspicious_stew_real_stack::StewPayload>,
 }
 
 impl ItemStack {
     pub fn new(registry: &ItemRegistry, item: ItemId, count: u8) -> Self {
         let durability = registry.get(item).and_then(ItemDef::max_durability);
-        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None, hive_payload:None, fish_bucket_health:None }
+        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None, hive_payload:None, fish_bucket_health:None, #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))] stew_payload:None }
     }
 
     /// Mesmos dados do item, sem comparar quantidade ou espaço disponível.
     fn stackable_with(&self, other: &Self) -> bool {
+        #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+        if crate::suspicious_stew_real_stack::involves(*self)||crate::suspicious_stew_real_stack::involves(*other){
+            return crate::suspicious_stew_real_stack::same_components(*self,*other);
+        }
         self.item == other.item
             && self.item != ITEM_SHULKER_BOX
             && self.shulker_box.is_none() && other.shulker_box.is_none()
@@ -1692,6 +1698,8 @@ impl ItemStack {
 
     /// Pilha com dados idênticos e espaço para mais (ferramenta não funde).
     pub fn can_merge(&self, other: &ItemStack, registry: &ItemRegistry) -> bool {
+        #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+        if crate::suspicious_stew_real_stack::involves(*self)||crate::suspicious_stew_real_stack::involves(*other){return false;}
         self.stackable_with(other) && self.count < registry.max_stack(self.item)
     }
 
@@ -1700,6 +1708,10 @@ impl ItemStack {
 
 /// Regra comum dos slots persistidos fora do inventário legado.
 pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bool {
+    #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+    if crate::suspicious_stew_real_stack::involves(stack){
+        return crate::suspicious_stew_real_stack::valid(stack,registry);
+    }
     let Some(def) = registry.get(stack.item) else { return false; };
     let durable = match stack.durability {
         None => true, // preserva pilhas legadas sem desgaste explícito
@@ -1726,6 +1738,8 @@ pub fn click_stack_slot(
     right_button: bool,
     registry: &ItemRegistry,
 ) -> Option<ItemStack> {
+    #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+    if [*slot,cursor].into_iter().flatten().any(|s|crate::suspicious_stew_real_stack::involves(s)&&!crate::suspicious_stew_real_stack::valid(s,registry)){return cursor;}
     match (*slot, cursor) {
         (None, None) => None,
         (Some(stack), None) => {
@@ -1796,6 +1810,8 @@ pub fn add_to_slots(
     mut stack: ItemStack,
     registry: &ItemRegistry,
 ) -> Option<ItemStack> {
+    #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+    if crate::suspicious_stew_real_stack::involves(stack)&&!crate::suspicious_stew_real_stack::valid(stack,registry){return Some(stack);}
     if stack.count == 0 {
         return None;
     }
@@ -1861,6 +1877,8 @@ impl Inventory {
     /// Seleciona a pilha existente ou a traz do inventário. Só o
     /// Criativo pode obter um bloco que ainda não carrega.
     pub fn pick_block(&mut self, desired: ItemStack, creative: bool) -> bool {
+        #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+        if crate::suspicious_stew_real_stack::involves(desired){return false;}
         let found=self.slots.iter().position(|slot| {
             slot.is_some_and(|stack| ItemStack { count:desired.count, ..stack }==desired)
         });
@@ -1898,6 +1916,8 @@ impl Inventory {
 
     /// Quanto de `stack` caberia (para coleta parcial de drop).
     pub fn room_for(&self, stack: &ItemStack, registry: &ItemRegistry) -> u8 {
+        #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+        if crate::suspicious_stew_real_stack::involves(*stack)&&!crate::suspicious_stew_real_stack::valid(*stack,registry){return 0;}
         let max = registry.max_stack(stack.item);
         let mut room = 0u16;
         for slot in self.slots.iter() {
@@ -1914,6 +1934,8 @@ impl Inventory {
 
     /// Consome `count` do slot (colocar bloco, comer). True se consumiu.
     pub fn consume_from(&mut self, slot: usize, count: u8) -> bool {
+        #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+        if self.slots.get(slot).copied().flatten().is_some_and(crate::suspicious_stew_real_stack::involves){return false;}
         match self.slots.get_mut(slot) {
             Some(Some(stack)) if stack.count >= count => {
                 stack.count -= count;
@@ -1939,10 +1961,14 @@ impl Inventory {
     /// nome): é o que comércio pode consumir sem comer ferramenta
     /// encantada do jogador por engano.
     pub fn count_plain_item(&self, item: ItemId) -> u32 {
+        #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+        if item==crate::suspicious_stew_stack::ITEM_SUSPICIOUS_STEW{return 0;}
         self.slots
             .iter()
             .flatten()
             .filter(|s| {
+                #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+                if crate::suspicious_stew_real_stack::involves(**s){return false;}
                 s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
             })
             .map(|s| s.count as u32)
@@ -1965,6 +1991,8 @@ impl Inventory {
                 break;
             }
             if let Some(stack) = slot {
+                #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+                if crate::suspicious_stew_real_stack::involves(*stack){continue;}
                 if stack.item == item
                     && stack.durability.is_none()
                     && stack.enchants.is_empty()

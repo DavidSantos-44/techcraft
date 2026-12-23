@@ -17,8 +17,12 @@ impl StewStack {
         if !Flower::ALL.into_iter().any(|f|f.spec()==spec)
             ||registry.get(ITEM_SUSPICIOUS_STEW).is_none_or(|d|d.max_stack!=1){return None;}
         let mut base=ItemStack::new(registry,ITEM_SUSPICIOUS_STEW,1);base.name=name;
+        #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+        {base.stew_payload=Some(crate::suspicious_stew_real_stack::StewPayload::new(spec)?);}
         Some(Self{base,spec})
     }
+    #[cfg(all(feature="experimental-suspicious-stew-real-stack",not(feature="render")))]
+    pub fn into_item(self)->ItemStack{self.base}
     pub fn item(self)->ItemId{self.base.item}
     pub fn count(self)->u8{self.base.count}
     pub fn name(self)->Option<ItemName>{self.base.name}
