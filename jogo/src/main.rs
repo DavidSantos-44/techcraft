@@ -75,6 +75,27 @@ fn main() {
                 assert!(matches!(game_from_bytes(&bytes),Err(SaveError::UnsupportedVersion(111))));
             }
             println!("REDSTONE_ROOT_SCOPE enabled={} layers={} item={} block={} recipe={} save={}",u8::from(enabled),texture::atlas_layers(),u8::from(registered),u8::from(block),u8::from(recipe),if enabled{"v111"}else{"refused"});
+            // Optional check-only control copied by the CI harness, not
+            // an authorization source and never loaded during gameplay.
+            let probe=binding.root().join("qa-redstone-probe.dvxl");
+            if probe.exists(){
+                let meta=std::fs::symlink_metadata(&probe).expect("real probe");
+                assert!(meta.is_file()&&!meta.file_type().is_symlink()&&meta.len()<=256*1024*1024);
+                #[cfg(windows)]
+                {use std::os::windows::fs::MetadataExt;assert_eq!(meta.file_attributes()&0x400,0);}
+                let bytes=std::fs::read(&probe).expect("read-only probe");
+                assert_eq!(save_version_of(&bytes),Some(111));
+                if enabled{
+                    let scene=binding.root().join("mundos/qa-bloco-redstone/mundo.dvxl");
+                    assert_eq!(std::fs::read(scene).unwrap(),bytes,"same prepared DVXL");
+                    let game=game_from_bytes(&bytes).unwrap();
+                    assert_eq!(game.world.get_block(jogo_voxel::math::IVec3::new(8,150,8)),REDSTONE_BLOCK);
+                    assert_eq!(game.player.as_ref().unwrap().survival.inventory.count_item(jogo_voxel::item::ITEM_REDSTONE),9);
+                }else{
+                    assert!(matches!(game_from_bytes(&bytes),Err(SaveError::UnsupportedVersion(111))));
+                }
+                println!("REDSTONE_ROOT_DVXL enabled={} same_fixture=1 version=111 {}",u8::from(enabled),if enabled{"opened"}else{"refused"});
+            }
         }
         return;
     }

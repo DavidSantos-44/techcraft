@@ -147,3 +147,60 @@ fn redstone_block_v111_native_carrier_matrix(){
     assert_eq!(game_to_bytes_extras(&got.world,got.player.as_ref(),&loaded_extra),bytes);
     println!("REDSTONE_BLOCK_CARRIERS_OK slots=7 inventory=1 ender=1 chest=1 machine=1 hopper=1 drop=1 frame=1 exact=1");
 }
+
+// The preparer is test-only. The distributed executable never acquires
+// an unauthenticated setup flag or a bypass to the process binding.
+#[cfg(all(test,feature="qa-redstone-block"))]
+#[test]
+#[ignore="requires a new disposable TECHCRAFT_TEST_REDSTONE_PREP_ROOT"]
+fn redstone_block_prepare_disposable_scene(){
+    use crate::{block::{AIR,STONE,CRAFTING_TABLE,REDSTONE_BLOCK,REDSTONE_LAMP_ON,REDSTONE_LAMP_OFF},
+        item::{ITEM_REDSTONE,ITEM_WOODEN_PICKAXE},chunk::ChunkPos,redstone::Redstone,
+        shell::create_world_entry,survival::GameMode,physics::Player};
+    let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_REDSTONE_PREP_ROOT").expect("explicit disposable path"));
+    assert!(root.is_absolute());
+    std::fs::create_dir(&root).expect("new directory only; never overwrite");
+    let mut world=World::new(28313);
+    for x in 4..=24{for z in 4..=15{for y in 149..=156{
+        world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{AIR});
+    }}}
+    let mut redstone=Redstone::new();
+    // Two identical stations. First has the source installed, second
+    // remains empty so the player can craft and place their own source.
+    for x in [8,18]{
+        let p=IVec3::new(x,150,8);
+        let lamp=p+IVec3::new(1,0,0);
+        let solid=p+IVec3::new(-1,0,0);
+        let indirect=solid+IVec3::new(-1,0,0);
+        world.set_block_quiet(lamp,REDSTONE_LAMP_OFF);
+        world.set_block_quiet(solid,STONE);
+        world.set_block_quiet(indirect,REDSTONE_LAMP_OFF);
+        if x==8{world.set_block(p,REDSTONE_BLOCK);}
+        for at in [p,lamp,solid,indirect]{redstone.notify(at);}
+    }
+    world.set_block_quiet(IVec3::new(14,150,11),CRAFTING_TABLE);
+    for _ in 0..4{redstone.tick(&mut world,0.05);}
+    assert_eq!(world.get_block(IVec3::new(9,150,8)),REDSTONE_LAMP_ON);
+    for x in [6,16,19]{assert_eq!(world.get_block(IVec3::new(x,150,8)),REDSTONE_LAMP_OFF);}
+    world.relight_positions(&[ChunkPos::new(0,0),ChunkPos::new(1,0)]);
+    let feet=Vec3::new(8.5,150.,10.5);let aim=Vec3::new(8.5,150.5,8.5)-Player::new(feet).eye();
+    let mut state=SurvivalState::new();state.mode=GameMode::Survival;
+    let items=ItemRegistry::new();
+    state.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_WOODEN_PICKAXE,1));
+    state.inventory.slots[1]=Some(ItemStack::new(&items,ITEM_REDSTONE,9));
+    let entry=create_world_entry(&root.join("mundos"),"QA bloco redstone",28313,GameMode::Survival.name()).unwrap();
+    assert_eq!(entry.slug,"qa-bloco-redstone");
+    save_game(&world,&PlayerSave::new(feet,(-aim.x).atan2(-aim.z),aim.y.atan2(aim.x.hypot(aim.z)),feet,state),
+        &HashMap::new(),&entry.save_path).unwrap();
+    let original=std::fs::read(&entry.save_path).unwrap();
+    assert_eq!(save_version_of(&original),Some(VERSION));
+    let loaded=load_game(&entry.save_path).unwrap();
+    assert_eq!(loaded.world.get_block(IVec3::new(8,150,8)),REDSTONE_BLOCK);
+    assert_eq!(loaded.world.get_block(IVec3::new(18,150,8)),AIR);
+    assert_eq!(loaded.world.get_block(IVec3::new(9,150,8)),REDSTONE_LAMP_ON);
+    assert_eq!(loaded.player.as_ref().unwrap().survival.inventory.count_item(ITEM_REDSTONE),9);
+    assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
+    // Marker emitted last, only after persisted version/reopen verifies.
+    std::fs::write(root.join("qa-redstone-block-root.txt"),"TECHCRAFT QA REDSTONE BLOCK ROOT 1").unwrap();
+    println!("REDSTONE_BLOCK_PREPARE_OK stations=2 block=1 lamps_on=1 lamps_off=3 dust=9 pick=1 table=1 v111=1 reopened=1 source_unchanged=1");
+}

@@ -1,6 +1,6 @@
 # Prova real do executável headless, do MESMO main e Start-GeralGame
 # usados pelo pacote. Não executa janela nem lê/escreve save do usuário.
-param([Parameter(Mandatory=$true)][string]$GameExe)
+param([Parameter(Mandatory=$true)][string]$GameExe,[Parameter(Mandatory=$true)][string]$RedstonePrepRoot)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Liga-Raiz-Geral.ps1')
 $base=Join-Path ([IO.Path]::GetTempPath()) ('tc-launch-root-'+[guid]::NewGuid().ToString('N'))
@@ -39,6 +39,11 @@ $roots=@{
     'M-B'=(Join-Path $pair 'B')
 }
 $controls=@{}
+$fixtureSave=Join-Path $RedstonePrepRoot "mundos/qa-bloco-redstone/mundo.dvxl"
+$fixtureHash=(Get-FileHash -LiteralPath $fixtureSave).Hash
+$packageProbe=Join-Path $package "qa-redstone-probe.dvxl"
+Copy-Item -LiteralPath $fixtureSave -Destination $packageProbe
+$controls[$packageProbe]=$fixtureHash
 foreach($mode in @('T','N','S','M-A','M-B')){
     $root=$roots[$mode];$world=Join-Path $root 'mundos/controle'
     New-Item -ItemType Directory -Path $world -Force|Out-Null
@@ -46,6 +51,9 @@ foreach($mode in @('T','N','S','M-A','M-B')){
     $save=Join-Path $world 'mundo.dvxl'
     Set-Content -LiteralPath $save -Value $(if($mode.StartsWith('M-')){'controle M igual'}else{"controle $mode"}) -Encoding ascii -NoNewline
     $controls[$save]=(Get-FileHash -LiteralPath $save).Hash
+    $probe=Join-Path $root "qa-redstone-probe.dvxl"
+    Copy-Item -LiteralPath $fixtureSave -Destination $probe
+    $controls[$probe]=$fixtureHash
 }
 $initial=(Get-FileHash -LiteralPath (Join-Path $roots['M-A'] 'mundos/controle/mundo.dvxl')).Hash
 @("save_inicial_sha256=$initial","exe_sha256=$exeSha","java_sha256=$jarSha","ordem=AB")|Set-Content -LiteralPath (Join-Path $pair 'identidade.txt') -Encoding ascii
@@ -104,7 +112,7 @@ foreach($mode in @('T','N','S','M-A','M-B')){
     $p=Start-GeralGame $package $exe $root $mode -CheckProcess -Stdout $stdout -Stderr $stderr
     $line=Get-Content -LiteralPath $stdout -Raw
     Write-Output $line
-    if($p.ExitCode -ne 0 -or $line -cnotmatch ("TECHCRAFT_LAUNCH_ROOT_OK mode="+$mode+" root=") -or $line -cnotmatch "REDSTONE_ROOT_SCOPE enabled=0 layers=836 item=0 block=0 recipe=0 save=refused"){throw "Binding $mode falhou"}
+    if($p.ExitCode -ne 0 -or $line -cnotmatch ("TECHCRAFT_LAUNCH_ROOT_OK mode="+$mode+" root=") -or $line -cnotmatch "REDSTONE_ROOT_SCOPE enabled=0 layers=836 item=0 block=0 recipe=0 save=refused" -or $line -cnotmatch "REDSTONE_ROOT_DVXL enabled=0 same_fixture=1 version=111 refused"){throw "Binding $mode falhou"}
 }
 # Normal, sem flags: mantém exe-dir apesar de cwd fora do pacote.
 Clear-Mode
@@ -117,16 +125,17 @@ New-Item -ItemType Directory -Path $scene -Force|Out-Null
 $marker=Join-Path $roots.T 'qa-redstone-block-root.txt'
 $fixture='TECHCRAFT QA REDSTONE BLOCK ROOT 1'
 Set-Content -LiteralPath $marker -Value $fixture -Encoding ascii -NoNewline
-Set-Content -LiteralPath (Join-Path $scene 'meta.cfg') -Value 'fixture identidade; não é save' -Encoding ascii -NoNewline
-Set-Content -LiteralPath (Join-Path $scene 'mundo.dvxl') -Value 'fixture só caminho; sem dados reais' -Encoding ascii -NoNewline
+Copy-Item -LiteralPath (Join-Path $RedstonePrepRoot 'mundos/qa-bloco-redstone/meta.cfg') -Destination (Join-Path $scene 'meta.cfg')
+Copy-Item -LiteralPath $fixtureSave -Destination (Join-Path $scene 'mundo.dvxl')
+$controls[(Join-Path $scene 'mundo.dvxl')]=$fixtureHash
 $env:TECHCRAFT_QA_REDSTONE_BLOCK='1'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots.T
 $r=Raw $roots.T
-if($r.code -ne 0 -or $r.stdout -cnotmatch 'mode=normal root=' -or $r.stdout -cnotmatch 'REDSTONE_ROOT_SCOPE enabled=0 layers=836 item=0 block=0 recipe=0 save=refused'){throw 'Legado aceitou autorização herdada'}
+if($r.code -ne 0 -or $r.stdout -cnotmatch 'mode=normal root=' -or $r.stdout -cnotmatch 'REDSTONE_ROOT_SCOPE enabled=0 layers=836 item=0 block=0 recipe=0 save=refused' -or $r.stdout -cnotmatch 'REDSTONE_ROOT_DVXL enabled=0 same_fixture=1 version=111 refused'){throw 'Legado aceitou autorização herdada'}
 Mode T;Set-GeralLaunchRoot $package $exe $roots.T 'T'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK='1';$env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots.T
 $r=Raw $roots.T;Write-Output $r.stdout
-if($r.code -ne 0 -or $r.stdout -cnotmatch 'REDSTONE_ROOT_SCOPE enabled=1 layers=837 item=1 block=1 recipe=1 save=v111'){throw 'T não ativou V111'}
+if($r.code -ne 0 -or $r.stdout -cnotmatch 'REDSTONE_ROOT_SCOPE enabled=1 layers=837 item=1 block=1 recipe=1 save=v111' -or $r.stdout -cnotmatch 'REDSTONE_ROOT_DVXL enabled=1 same_fixture=1 version=111 opened'){throw 'T não ativou V111'}
 $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$null;Refuse $roots.T 'Flags'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots.T;$env:TECHCRAFT_QA_REDSTONE_BLOCK=$null;Refuse $roots.T 'Flags'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK='0';Refuse $roots.T 'Flags'
@@ -135,12 +144,14 @@ $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots.T
 Set-Content -LiteralPath $marker -Value 'alterado' -Encoding ascii -NoNewline;Refuse $roots.T 'Flags'
 Set-Content -LiteralPath $marker -Value $fixture -Encoding ascii -NoNewline
 Remove-Item -LiteralPath (Join-Path $scene 'meta.cfg');Refuse $roots.T 'Flags'
-Set-Content -LiteralPath (Join-Path $scene 'meta.cfg') -Value 'fixture identidade; não é save' -Encoding ascii -NoNewline
+Copy-Item -LiteralPath (Join-Path $RedstonePrepRoot 'mundos/qa-bloco-redstone/meta.cfg') -Destination (Join-Path $scene 'meta.cfg')
 foreach($mode in @('N','S','M-A','M-B')){
     Mode $mode;Set-GeralLaunchRoot $package $exe $roots[$mode] $mode
     $env:TECHCRAFT_QA_REDSTONE_BLOCK='1';$env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots[$mode]
     Refuse $roots[$mode] 'Flags'
 }
+if((Get-FileHash -LiteralPath $fixtureSave).Hash -cne $fixtureHash){throw 'Fonte V111 alterada'}
+Write-Output 'REDSTONE_AUTH_DVXL_OK on=1 off=6 source_unchanged=1'
 Write-Output 'REDSTONE_AUTH_PROCESS_OK on=1 off=6 inherited_normal_off=1 invalid_pair=4 invalid_fixture=2 non_t_refused=4'
 # Provas negativas do processo, sem depender de preflight PowerShell.
 Mode T;Set-GeralLaunchRoot $package $exe $roots.T 'T'
