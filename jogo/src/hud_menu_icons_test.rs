@@ -71,7 +71,14 @@ fn menus_pegam_sprites_locais_sem_mudar_o_icone_da_barra() {
         assert_eq!(menu.rects, dense.rects);
         assert_eq!(menu.rects[0].color, [21, 88, 117, 255]);
         assert!(empty_pack.inventory_model_sprite(name).is_none());
-        assert!(pack.item_icon(name).is_none(), "hotbar: {name}");
+        // The food front now intentionally loads all three beetroot
+        // icons from Java for hotbar/hand/menu/drop. Other entries keep
+        // their pre-existing menu-only behavior and the empty pack
+        // must never manufacture a purported local sprite.
+        assert!(empty_pack.item_icon(name).is_none());
+        if matches!(id,ITEM_BEETROOT|ITEM_BEETROOT_SEEDS|ITEM_BEETROOT_SOUP){
+            assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),[21,88,117,255],"hotbar: {name}");
+        }else{assert!(pack.item_icon(name).is_none(),"hotbar: {name}");}
 
         let mut view = SlotView::new(IconKind::Generic, [1., 0., 0., 1.], 1);
         view.name = Some(name);
