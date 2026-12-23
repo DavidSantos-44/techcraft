@@ -389,6 +389,7 @@ pub const ITEM_SADDLE: ItemId = ItemId(636);
 pub const ITEM_LADDER: ItemId = ItemId(637);
 pub const ITEM_CAMPFIRE: ItemId = ItemId(638);
 pub const ITEM_COD_BUCKET: ItemId = ItemId(639);
+pub const ITEM_SALMON_BUCKET:ItemId=ItemId(789);
 pub const ITEM_PUMPKIN_SEEDS: ItemId = ItemId(640);
 pub const ITEM_PUMPKIN: ItemId = ItemId(641);
 pub const ITEM_CARVED_PUMPKIN: ItemId = ItemId(642);
@@ -658,6 +659,7 @@ impl ItemRegistry {
         });
         add(ItemDef { max_stack: 1, ..material(ITEM_SADDLE,"sela",[0.58,0.33,0.16],tex::TILE_SADDLE) });
         add(ItemDef { max_stack:1, ..material(ITEM_COD_BUCKET,"balde de bacalhau",[0.55,0.66,0.70],tex::TILE_COD_BUCKET) });
+        add(ItemDef {max_stack:1,..material(ITEM_SALMON_BUCKET,"balde de salmão",[0.65,0.48,0.42],tex::TILE_SALMON_BUCKET)});
         add(material(ITEM_LADDER,"escada de mao",[0.63,0.45,0.24],tex::TILE_LADDER));
         add(ItemDef {
             places: Some(crate::block::CAMPFIRE_LIT),
@@ -1619,7 +1621,7 @@ pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bo
             && stack.count == 1 && stack.durability.is_none() && stack.enchants.is_empty()))
         && (stack.hive_payload.is_none()||(crate::hive_bundle::hive_item(stack.item)&&stack.count==1
             &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.enchants.is_empty()))
-        && (stack.fish_bucket_health.is_none()||(stack.item==ITEM_COD_BUCKET&&stack.count==1
+        && (stack.fish_bucket_health.is_none()||(crate::cod::FishSpecies::from_bucket(stack.item).is_some()&&stack.count==1
             &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.hive_payload.is_none()&&stack.enchants.is_empty()))
         && !stack.name.is_some_and(|name| name.is_empty())
         && durable

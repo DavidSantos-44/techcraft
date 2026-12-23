@@ -208,5 +208,5 @@ pub(crate) fn valid_contents(stack: ItemStack, items: &ItemRegistry) -> bool {
 /// V36/V37 optional profiles have no V94 fish envelope of their own.
 /// Reject the new payload at every entry instead of silently downgrading.
 pub(crate) fn valid_optional_contents(stack:ItemStack,items:&ItemRegistry)->bool{
-    stack.fish_bucket_health.is_none()&&valid_contents(stack,items)
+    stack.fish_bucket_health.is_none()&&stack.item!=crate::item::ITEM_SALMON_BUCKET&&valid_contents(stack,items)
 }

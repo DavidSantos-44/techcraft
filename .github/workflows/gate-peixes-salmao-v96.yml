@@ -1,0 +1,50 @@
+name: "TechCraft: salmao e bacalhau V96"
+on:
+  push:
+    branches: ['dot/qa-peixes-salmao-v96']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  salmon:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Duas espécies, App, avanço, arte local e V96
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib --test dot_bacalhau salmon_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            'FISH_SPECIES_V96_OK species=2 survival=1 creative=2 loot=1 reopens=3 stripped=1 corrupt=7 legacy94=1',
+            'FISH_ADVANCEMENT_SPECIES_OK distinct=2 repeat=0 xp=4',
+            'FISH_SALMON_ART_OK appended=2 old_layers=exact sheet=1 icon=1 hand=1 drop=1 parts=8',
+            'FISH_SALMON_APP_OK species=2 buckets=2 xp=4 creative=1 reopens=2 model_parts=8',
+            'FISH_SALMON_STORAGE_OK same_id_dims=2 chest=1 drop=1 offhand=1 plain_marker=1'
+          )){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Identidade V94 e avanço anterior
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test dot_bacalhau fish_ -- --test-threads=1
+      - name: Regressões de mundo, recursos, atlas e chain
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_bacalhau --test dot_backup_versoes --test dot_rio_proveniencia --test telas_chefes --test modelos_mobs
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

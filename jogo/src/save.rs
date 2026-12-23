@@ -257,6 +257,8 @@ pub const SAVE_VERSION_VILLAGER_INVENTORY:u32=80;
 pub const SAVE_VERSION_VILLAGER_BREED:u32=84;
 pub const SAVE_VERSION_FISH_BUCKET:u32=94;
 mod fish_bucket_profile;
+pub const SAVE_VERSION_FISH_SPECIES:u32=96;
+mod fish_species_profile;
 const VILLAGER_BREED_FOOTER:&[u8;4]=b"VBL4";
 const VILLAGER_BREED_ARCHIVE:&[u8;4]=b"VBL1";
 const VILLAGER_INVENTORY_FOOTER:&[u8;4]=b"VIN8";
@@ -299,8 +301,9 @@ fn supported_pre_fish_version(version:u32)->bool{
     supported_pre_farm_version(version)||matches!(version,SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)
 }
 fn supported_outer_save_version(version:u32)->bool{
-    supported_pre_fish_version(version)||version==SAVE_VERSION_FISH_BUCKET
+    supported_pre_fish_species_version(version)||version==SAVE_VERSION_FISH_SPECIES
 }
+fn supported_pre_fish_species_version(version:u32)->bool{supported_pre_fish_version(version)||version==SAVE_VERSION_FISH_BUCKET}
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
 const SAVE_FEATURE_CHEST_POSE: u16 = 1;
@@ -1000,7 +1003,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None);
-    fish_bucket_profile::wrap_game(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,player,extras,others)
+    fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,player,extras,others), world,player,extras,others)
 }
 fn wrap_projectiles(base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
     let states=std::iter::once((world,extras)).chain(others.iter().copied())
@@ -1095,7 +1098,7 @@ pub fn game_to_bytes_with_discoveries(
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
 ) -> Result<Vec<u8>,SaveError> {
     let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress)?;
-    Ok(fish_bucket_profile::wrap_game(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,Some(player),extras,others))
+    Ok(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,Some(player),extras,others),world,Some(player),extras,others))
 }
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_with_discoveries_inner(
@@ -2096,7 +2099,9 @@ fn read_squid_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [Dime
 
 fn write_cod(out:&mut Vec<u8>, r:&crate::cod::CodRecord) {
     write_vehicle(out,r.id,r.pos,r.yaw);
-    out.push(r.health);
+    // COD1 health byte: 0..3 unchanged; 0xE1..E3 marks a salmon
+    // record explicitly. V96 certifies dimension + ID + species.
+    out.push(match r.species{crate::cod::FishSpecies::Cod=>r.health,crate::cod::FishSpecies::Salmon=>0xE0|r.health});
 }
 
 fn read_cod_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [DimensionSave])->Result<(),SaveError> {
@@ -2106,7 +2111,9 @@ fn read_cod_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [Dimens
         let mut rows=Vec::with_capacity(count);
         for _ in 0..count {
             let (id,pos,yaw)=read_vehicle(payload)?;
-            rows.push(crate::cod::CodRecord{id,pos,yaw,health:payload.u8()?,name:None});
+            let raw=payload.u8()?;
+            let (species,health)=match raw{0..=3=>(crate::cod::FishSpecies::Cod,raw),0xE1..=0xE3=>(crate::cod::FishSpecies::Salmon,raw&0x0F),_=>return Err(SaveError::CorruptChunk)};
+            rows.push(crate::cod::CodRecord{species,id,pos,yaw,health,name:None});
         }
         dest.set_cod_records(&rows).then_some(()).ok_or(SaveError::CorruptChunk)
       })
@@ -3073,14 +3080,14 @@ impl<'a> Reader<'a> {
         } else {
             (EnchantSet::new(), None,true,true)
         };
-        if item==crate::item::ITEM_COD_BUCKET&&durability_raw!=0xFFFF&&(count!=1||!canonical_name||!empty_packed) {return Err(SaveError::CorruptChunk);}
+        if crate::cod::FishSpecies::from_bucket(item).is_some()&&durability_raw!=0xFFFF&&(count!=1||!canonical_name||!empty_packed) {return Err(SaveError::CorruptChunk);}
         if item.is_none() || count == 0 {
             return Ok(None);
         }
         let hive_payload=if crate::hive_bundle::hive_item(item)&&durability_raw!=0xFFFF{
             Some(crate::hive_bundle::HiveBundleId::new(durability_raw).ok_or(SaveError::CorruptChunk)?)
         }else{None};
-        let fish_bucket_health=if item==crate::item::ITEM_COD_BUCKET&&durability_raw!=0xFFFF{
+        let fish_bucket_health=if crate::cod::FishSpecies::from_bucket(item).is_some()&&durability_raw!=0xFFFF{
             if durability_raw&0xFF00!=0xF100||count!=1||!enchants.is_empty(){return Err(SaveError::CorruptChunk);}
             Some(crate::cod::BucketFishHealth::new((durability_raw&0xFF)as u8).ok_or(SaveError::CorruptChunk)?)
         }else{None};
@@ -3223,9 +3230,11 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
-    if save_version_of(data)==Some(SAVE_VERSION_FISH_BUCKET){return fish_bucket_profile::open(data);}
-    let game=game_from_bytes_body(data)?;
-    if fish_bucket_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
+    let version=save_version_of(data);
+    if version==Some(SAVE_VERSION_FISH_SPECIES){return fish_species_profile::open(data);}
+    let game=if version==Some(SAVE_VERSION_FISH_BUCKET){fish_bucket_profile::open(data)?}
+        else{let g=game_from_bytes_body(data)?;if fish_bucket_profile::has_claims(&g){return Err(SaveError::CorruptChunk);}g};
+    if fish_species_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
     Ok(game)
 }
 fn game_from_bytes_body(data:&[u8])->Result<SaveGame,SaveError>{
@@ -5029,7 +5038,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_DISPENSER|SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-jukebox")]
     if save_version_of(bytes)==Some(crate::jukebox_archive::VERSION){game_from_bytes(bytes)?;}
-    if save_version_of(bytes)==Some(crate::projectile_archive::VERSION)||save_version_of(bytes)==Some(SAVE_VERSION_FISH_BUCKET){game_from_bytes(bytes)?;}
+    if save_version_of(bytes)==Some(crate::projectile_archive::VERSION)||matches!(save_version_of(bytes),Some(SAVE_VERSION_FISH_BUCKET|SAVE_VERSION_FISH_SPECIES)){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
 }
 

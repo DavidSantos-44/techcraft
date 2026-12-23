@@ -4666,7 +4666,7 @@ impl App {
         let Some(held) = self.held_stack() else { return false };
         if held.item == ITEM_WATER_BUCKET && self.capture_cod() { return true; }
         match held.item {
-            crate::item::ITEM_COD_BUCKET => self.release_cod(hit),
+            crate::item::ITEM_COD_BUCKET|crate::item::ITEM_SALMON_BUCKET => self.release_cod(hit),
             ITEM_BUCKET => {
                 let pos = hit
                     .filter(|h| crate::block::cauldron_level(h.id).is_some())
@@ -5257,7 +5257,7 @@ impl App {
         // célula do alçapão; o caso normal não faz um segundo DDA.
         let hit = if hit.is_some_and(|h| crate::block::is_trapdoor(h.id)||crate::flower_pot::Pot::from_id(h.id).is_some())
             && !matches!(self.held_stack().map(|s| s.item),
-                Some(ITEM_BUCKET | ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET | crate::item::ITEM_COD_BUCKET
+                Some(ITEM_BUCKET | ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET | crate::item::ITEM_COD_BUCKET | crate::item::ITEM_SALMON_BUCKET
                     | ITEM_GLASS_BOTTLE | crate::item::ITEM_WATER_BOTTLE)) {
             raycast_selection(&self.world, eye, dir, 6.0)
         } else { hit };
@@ -22681,7 +22681,7 @@ fn advancement_potion_take_cod_capture_real_app_and_reopens(){
     let d=fish+Vec3::new(0.,0.12,0.)-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
     app.cod.restore(&[]);assert!(!app.capture_cod());assert_eq!(app.survival.experience.total,2);
     let named=crate::item::ItemName::new("Rio").unwrap();
-    let wounded=crate::cod::CodRecord{id:1,pos:fish,yaw:0.,health:1,name:Some(named)};
+    let wounded=crate::cod::CodRecord{species:crate::cod::FishSpecies::Cod,id:1,pos:fish,yaw:0.,health:1,name:Some(named)};
     assert!(app.cod.restore(&[wounded]));
     assert!(app.capture_cod());assert!(app.cod.records().next().is_none());
     assert_eq!(app.survival.inventory.slots[0].unwrap().item,crate::item::ITEM_COD_BUCKET);

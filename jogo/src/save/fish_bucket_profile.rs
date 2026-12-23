@@ -9,28 +9,28 @@ const FOOT:&[u8;4]=b"FSF1";
 const MAX_ROWS:usize=crate::cod::ARCHIVE_CAP*3;
 const MAX_BYTES:usize=4+4+4+4+MAX_ROWS*(1+4+1+crate::item::ITEM_NAME_BYTES);
 
-fn fish(s:ItemStack)->bool{s.fish_bucket_health.is_some()}
-fn live_claims(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras,others:&[(&World,&SaveExtras)])->Vec<ItemStack>{
+fn fish(s:ItemStack)->bool{s.item==crate::item::ITEM_COD_BUCKET&&s.fish_bucket_health.is_some()}
+pub(super) fn live_claims(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras,others:&[(&World,&SaveExtras)],accept:fn(ItemStack)->bool)->Vec<ItemStack>{
     let mut claims=Vec::new();
-    if let Some(p)=player{collect_survival_component_claims(&p.survival,&mut claims,fish);}
+    if let Some(p)=player{collect_survival_component_claims(&p.survival,&mut claims,accept);}
     for (w,e) in std::iter::once((world,extras)).chain(others.iter().copied()){
-        dimension_component_claims(w,&VanillaSavedSlots::from(e),e.tech,None,&mut claims,fish,false);
+        dimension_component_claims(w,&VanillaSavedSlots::from(e),e.tech,None,&mut claims,accept,false);
     }
     claims
 }
-fn loaded_claims(game:&SaveGame)->Vec<ItemStack>{
+pub(super) fn loaded_claims(game:&SaveGame,accept:fn(ItemStack)->bool)->Vec<ItemStack>{
     let mut claims=Vec::new();
-    if let Some(p)=game.player.as_ref(){collect_survival_component_claims(&p.survival,&mut claims,fish);}
+    if let Some(p)=game.player.as_ref(){collect_survival_component_claims(&p.survival,&mut claims,accept);}
     let slots=VanillaSavedSlots{furnaces:&game.furnaces,chests:&game.chests,enchanting:&game.enchanting,anvils:&game.anvils,brewing:Some(&game.brewing)};
-    dimension_component_claims(&game.world,&slots,Some(&game.tech),None,&mut claims,fish,false);
+    dimension_component_claims(&game.world,&slots,Some(&game.tech),None,&mut claims,accept,false);
     for d in &game.others{
         let slots=VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)};
-        dimension_component_claims(&d.world,&slots,Some(&d.tech),None,&mut claims,fish,false);
+        dimension_component_claims(&d.world,&slots,Some(&d.tech),None,&mut claims,accept,false);
     }
     claims
 }
-pub(super) fn has_claims(game:&SaveGame)->bool{!loaded_claims(game).is_empty()}
-fn claims_signature(claims:&[ItemStack])->(u32,u32){
+pub(super) fn has_claims(game:&SaveGame)->bool{!loaded_claims(game,fish).is_empty()}
+pub(super) fn claims_signature(claims:&[ItemStack])->(u32,u32){
     // Deterministic multiset of complete payload bytes; slot ownership is
     // preserved by the inner save itself. Multiple identical buckets are legal.
     let mut rows:Vec<Vec<u8>>=claims.iter().map(|&stack|{let mut b=Vec::new();write_slot(&mut b,Some(stack));b}).collect();
@@ -40,7 +40,7 @@ fn claims_signature(claims:&[ItemStack])->(u32,u32){
     (claims.len()as u32,crc32(&bytes))
 }
 pub(super) fn wrap_game(mut base:Vec<u8>,world:&World,player:Option<&PlayerSave>,extras:&SaveExtras,others:&[(&World,&SaveExtras)])->Vec<u8>{
-    let claims=live_claims(player,world,extras,others);
+    let claims=live_claims(player,world,extras,others,fish);
     let mut names:Vec<_>=std::iter::once(world).chain(others.iter().map(|(w,_)|*w))
         .flat_map(|w|w.cod_records().iter().filter_map(move|r|r.name.map(|name|(w.dimension.id(),r.id,name)))).collect();
     if claims.is_empty()&&names.is_empty(){return base;}
@@ -82,7 +82,7 @@ pub(super) fn open(data:&[u8])->Result<SaveGame,SaveError>{
     if r.take(4)?!=TAG{return Err(SaveError::CorruptChunk);}
     let count=r.u32()?;let signature=r.u32()?;let rows=r.u32()?as usize;
     if rows>MAX_ROWS||(rows==0&&count==0){return Err(SaveError::CorruptChunk);}
-    let claims=loaded_claims(&game);
+    let claims=loaded_claims(&game,fish);
     if claims_signature(&claims)!=(count,signature){return Err(SaveError::CorruptChunk);}
     let reg=ItemRegistry::new();
     if claims.into_iter().any(|s|!crate::item::persistable_stack(s,&reg)){return Err(SaveError::CorruptChunk);}
