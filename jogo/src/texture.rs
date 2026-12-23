@@ -427,7 +427,10 @@ pub const TILE_PUMPKIN_SEEDS: u16 = TILE_JACK_FACE + 1;
 pub const TILE_SMOKER_SIDE: u16 = TILE_PUMPKIN_SEEDS + 1;
 pub const TILE_SMOKER_TOP: u16 = TILE_SMOKER_SIDE + 1;
 pub const WATER_ANIM_FRAMES: u16 = 32;
-pub const TILE_WATER_STILL_BASE: u16 = TILE_SMOKER_TOP + 1;
+// Âncora equivalente para limitar a profundidade de consultas const em
+// crates consumidores. A asserção garante que nenhum índice mudou.
+pub const TILE_WATER_STILL_BASE: u16 = TILE_HEART_PARTICLE + 50 + crate::compass::FRAMES as u16;
+const _: () = assert!(TILE_WATER_STILL_BASE == TILE_SMOKER_TOP + 1);
 pub const TILE_WATER_FLOW_BASE: u16 = TILE_WATER_STILL_BASE + WATER_ANIM_FRAMES;
 pub const WATER_FLOW_FACE_FLAG: u32 = 1 << 20;
 pub const WATER_FLOW_REPEAT_FLAG: u32 = 1 << 21;

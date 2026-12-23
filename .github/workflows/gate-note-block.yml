@@ -1,7 +1,7 @@
 name: "TechCraft QA: bloco musical, estado nativo e áudio local"
 on:
   push:
-    branches: ['dot/qa-note-block']
+    branches: ['dot/qa-note-block', 'dot/qa-note-block-compiler']
 permissions:
   contents: read
 env:
