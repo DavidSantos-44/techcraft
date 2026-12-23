@@ -3190,6 +3190,13 @@ impl App {
         self.audio.play_at(sound, listener, right, pos);
     }
 
+    fn play_note_event(&mut self,event:crate::note_block::Play){
+        self.play_at_block(Sound::NoteBlock(event.instrument,event.note),event.at);
+        if event.instrument.tunable() && crate::texpack::global().is_some_and(|p|p.tile(crate::texture::TILE_NOTE_PARTICLE).is_some()){
+            self.particles.spawn_note(event.at,event.note);
+        }
+    }
+
     fn cycle_preset(&mut self) {
         self.config.preset = self.config.preset.next();
         let settings = self.config.settings();
@@ -4371,7 +4378,7 @@ impl App {
         if crate::note_block::is_note(hit.id) {
             if self.note_attack_target!=Some(hit.block){
                 self.note_attack_target=Some(hit.block);
-                if let Some(event)=crate::note_block::event(&self.world,hit.block){self.play_at_block(Sound::NoteBlock(event.instrument,event.note),event.at);}
+                if let Some(event)=crate::note_block::event(&self.world,hit.block){self.play_note_event(event);}
             }
         }else{self.note_attack_target=None;}
         if hit.id == crate::block::DRAGON_EGG && self.survival.mode == GameMode::Survival {
@@ -5681,9 +5688,9 @@ impl App {
             let use_block = !sneaking || (self.survival.mode != GameMode::Creative
                 && self.held_stack().is_none() && self.survival.offhand().is_none());
             if use_block&&crate::note_block::is_note(hit.id)
-                && !(hit.normal==IVec3::new(0,1,0)&&self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_DRAGON_HEAD))
+                && !(hit.normal==IVec3::new(0,1,0)&&self.held_stack().is_some_and(|s|matches!(s.item,crate::item::ITEM_DRAGON_HEAD|crate::item::ITEM_WITHER_SKULL)))
             {
-                if initial_click{if let Some(event)=crate::note_block::tune(&mut self.world,hit.block){self.play_at_block(Sound::NoteBlock(event.instrument,event.note),event.at);}}
+                if initial_click{if let Some(event)=crate::note_block::tune(&mut self.world,hit.block){self.play_note_event(event);}}
                 return;
             }
             if initial_click && use_block {
@@ -12598,7 +12605,7 @@ impl App {
                     out.push(GpuVertex {
                         position: [p.x,p.y,p.z],
                         normal: [n.x,n.y,n.z],
-                        color: [1.0,1.0,1.0,1.0],
+                        color: [particle.tint[0],particle.tint[1],particle.tint[2],1.0],
                         uv: quad.uv[index],
                         tile: u32::from(particle.tile),
                         light: [1.0,1.0],
@@ -22695,6 +22702,23 @@ fn note_block_qa_app_click_hold_save_power_drop(){
     for _ in 0..5{app.tick_scoped_redstone(0.05);}assert!(musical(&mut app).is_empty());
     assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(false));app.tick_scoped_redstone(0.05);assert!(musical(&mut app).is_empty());
     assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(true));app.tick_scoped_redstone(0.05);assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::Bell,1)]);
+    // A mesma interação real depois de reabrir/trocar suporte.
+    let above=at+IVec3::new(0,1,0);let below=at+IVec3::new(0,-1,0);
+    app.world.set_block_quiet(below,crate::block::IRON_BLOCK);app.use_right(true);
+    assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::IronXylophone,2)]);
+    app.player=Player::new(Vec3::new(8.5,152.,9.5));aim(&mut app,Vec3::new(8.5,151.,8.5));
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_WITHER_SKULL,1));
+    app.use_right(true);assert_eq!(app.world.get_block(above),crate::block::WITHER_SKULL);assert!(app.survival.inventory.held().is_none());
+    app.player=Player::new(Vec3::new(8.5,150.,11.5));aim(&mut app,Vec3::new(8.5,150.5,9.0));app.use_right(true);
+    assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::WitherSkeleton,12)]);
+    app.world.set_block_quiet(above,crate::block::GLASS);app.use_right(true);
+    assert!(musical(&mut app).is_empty());assert_eq!(note::state(app.world.get_block(at)).unwrap().note,4);
+    app.world.set_block_quiet(above,AIR);
+    let cp=crate::chunk::ChunkPos::from_world(at.x,at.z);let chunk=app.world.remove_chunk(cp).unwrap();
+    assert!(note::event(&app.world,at).is_none());assert!(note::tune(&mut app.world,at).is_none());
+    app.world.insert_chunk(chunk);assert_eq!(note::event(&app.world,at).unwrap().instrument,Instrument::IronXylophone);
+    assert!(musical(&mut app).is_empty());
+    println!("NOTE_APP_INSTRUMENTS_OK iron=1 skull=1 glass_muted=1 cold=1 restored=1");
     app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_AXE,1));aim(&mut app,Vec3::new(8.5,150.5,9.0));app.mouse_left=true;
     for _ in 0..120{if app.world.get_block(at).is_air(){break;}app.break_tick(0.05);}
     assert_eq!(app.world.get_block(at),AIR);

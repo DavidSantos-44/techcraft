@@ -1213,9 +1213,25 @@ fn note_block_local_event_fixed_pitch_no_jitter_and_no_synthetic_fallback(){
     assert!((low.len()as isize-2*mid.len()as isize).abs()<=2);
     assert!((mid.len()as isize-2*high.len()as isize).abs()<=2);
     assert_eq!(p.samples_for(Sound::NoteBlock(I::Harp,0),44),Some((low,0.75)));
+    // Todos os 25 semitons: comprimento reamostrado segundo a razão
+    // musical independente, ganho constante e duas seeds equivalentes.
+    for n in 0..25u8{
+        let want=(mid.len() as f64 / 2f64.powf((f64::from(n)-12.)/12.)).round() as isize;
+        let a=p.samples_for(Sound::NoteBlock(I::Harp,n),1).unwrap();
+        assert!((a.0.len() as isize-want).abs()<=2,"nota {n}");
+        assert_eq!(a.1,0.75);assert_eq!(p.samples_for(Sound::NoteBlock(I::Harp,n),31),Some(a));
+    }
     assert_eq!(p.samples_for(Sound::NoteBlock(I::Dragon,0),1),p.samples_for(Sound::NoteBlock(I::Dragon,24),2));
     assert!(p.samples_for(Sound::NoteBlock(I::Bass,12),0).is_none());
     assert!(p.samples_for(Sound::NoteBlock(I::Harp,25),0).is_none());
     assert!(jogo_voxel::audio::synth(Sound::NoteBlock(I::Harp,12),RATE,0).is_empty());
-    println!("NOTE_LOCAL_AUDIO_OK semitone=25 octaves=2 no_jitter=1 head_unpitched=1 missing=1 invalid=1 fixture_only=1");
+    let all=I::ALL.into_iter().map(|i|format!("\"{}\":{{\"sounds\":[\"custom/note\"]}}",i.event()[0])).collect::<Vec<_>>().join(",");
+    dir.write("pack/assets/minecraft/sounds.json",format!("{{{all}}}").as_bytes());
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for i in I::ALL{let a=p.samples_for(Sound::NoteBlock(i,0),1).unwrap();let b=p.samples_for(Sound::NoteBlock(i,24),2).unwrap();
+        if i.tunable(){assert!((a.0.len()as isize-4*b.0.len()as isize).abs()<=4);}
+        else{assert_eq!(a,b);}
+        assert!(jogo_voxel::audio::synth(Sound::NoteBlock(i,12),RATE,0).is_empty());
+    }
+    println!("NOTE_LOCAL_AUDIO_OK semitone=25 octaves=2 no_jitter=1 head_unpitched=1 missing=1 invalid=1 fixture_only=1 instruments={}",I::ALL.len());
 }

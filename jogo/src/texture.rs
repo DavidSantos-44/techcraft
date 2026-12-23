@@ -524,7 +524,8 @@ pub const TILE_BARREL_SIDE:u16=TILE_BARREL_TOP+1;
 pub const TILE_BARREL_BOTTOM:u16=TILE_BARREL_SIDE+1;
 pub const TILE_BARREL_OPEN:u16=TILE_BARREL_BOTTOM+1;
 pub const TILE_NOTE_BLOCK:u16=TILE_BARREL_OPEN+1;
-pub const ATLAS_LAYERS:u32=TILE_NOTE_BLOCK as u32+1;
+pub const TILE_NOTE_PARTICLE:u16=TILE_NOTE_BLOCK+1;
+pub const ATLAS_LAYERS:u32=TILE_NOTE_PARTICLE as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4687,6 +4688,8 @@ pub fn generate_atlas() -> Vec<u8> {
     out.extend_from_within(start..start+tile_bytes);
     // Sem arquivo local, reutiliza tábuas existentes em vez de inventar arte.
     let planks=TILE_PLANKS as usize*tile_bytes;out.extend_from_within(planks..planks+tile_bytes);
+    // Sem sprite local, a camada fica transparente; não há desenho inventado.
+    out.resize(out.len()+tile_bytes,0);
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

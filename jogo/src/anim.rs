@@ -320,17 +320,20 @@ impl Particle {
         self.tile == crate::texture::TILE_HEART_PARTICLE
     }
 
+    pub fn is_note(&self)->bool{self.tile==crate::texture::TILE_NOTE_PARTICLE}
+
     /// O sprite permanece de frente para a câmera; UV de textura recortada
     /// e triângulos CCW [0,1,2] / [0,2,3]. Fragmentos usam o cubo legado.
     pub fn heart_quad(&self, eye: Vec3) -> Option<ParticleQuad> {
-        if !self.is_heart() {
+        if !self.is_heart() && !self.is_note() {
             return None;
         }
         let view = eye - self.pos;
         let normal = if view.dot(view) > 0.001 { view.normalized() } else { Vec3::new(0.0, 0.0, 1.0) };
         let right = Vec3::new(normal.z, 0.0, -normal.x).normalized();
         let right = if right == Vec3::ZERO { Vec3::new(1.0, 0.0, 0.0) } else { right };
-        let half = (self.size * self.alpha() * 0.5).max(0.004);
+        let scale=if self.is_note(){(self.life_frac()*32.0).clamp(0.0,1.0)}else{self.alpha()};
+        let half = (self.size * scale * 0.5).max(0.004);
         let up = normal.cross(right) * half;
         let right = right * half;
         Some(ParticleQuad {
@@ -738,6 +741,19 @@ impl ParticleSystem {
             self.push(p);
         }
         count
+    }
+
+    /// Nota local Java 1.21.1: uma partícula por evento musical, 6 ticks,
+    /// fase cromática note/24, sem som adicional/duplicação de estado.
+    pub fn spawn_note(&mut self, at:crate::math::IVec3, note:u8)->bool {
+        if note>=crate::note_block::NOTES{return false;}
+        let phase=note as f32/24.;
+        let tint=[0.,1./3.,2./3.].map(|offset|((phase+offset)*std::f32::consts::TAU).sin().mul_add(0.65,0.35).max(0.));
+        // O tamanho visual e deslocamento sub-tick adaptam-se ao pool
+        // contínuo existente; nenhum sprite sintetizado.
+        self.push(Particle{pos:Vec3::new(at.x as f32+0.5,at.y as f32+1.2,at.z as f32+0.5),
+            vel:Vec3::new(0.,4.,0.),tile:crate::texture::TILE_NOTE_PARTICLE,tint,age:0.,life:0.3,
+            size:0.36,gravity:0.,drag:-0.66f32.ln()*20.})
     }
 
     /// Avança todas as partículas (gravidade + arrasto + morte por idade).

@@ -1122,12 +1122,18 @@ impl World {
         self.observer_sensor_edit(p);
         if !self.observers.is_empty()&&self.seed==crate::note_block::QA_SEED {
             let above=p+IVec3::new(0,1,0);let below=p+IVec3::new(0,-1,0);
-            if crate::note_block::is_note(self.get_block(above))&&crate::note_block::qa_scope(self)
-                && crate::note_block::below(old).zip(crate::note_block::below(id)).is_some_and(|(a,b)|a!=b)
-            {self.observer_sensor_edit(above);}
-            if crate::note_block::is_note(self.get_block(below))&&crate::note_block::qa_scope(self)
-                && crate::note_block::top(old)!=crate::note_block::top(id)
-            {self.observer_sensor_edit(below);}
+            if crate::note_block::is_note(self.get_block(above))&&crate::note_block::qa_scope(self) {
+                let cover=self.get_block(above+IVec3::new(0,1,0));
+                if crate::note_block::selected(old,cover).zip(crate::note_block::selected(id,cover)).is_some_and(|(a,b)|a!=b){
+                    self.observer_sensor_edit(above);
+                }
+            }
+            if crate::note_block::is_note(self.get_block(below))&&crate::note_block::qa_scope(self) {
+                let base=self.get_block(below+IVec3::new(0,-1,0));
+                if crate::note_block::selected(base,old).zip(crate::note_block::selected(base,id)).is_some_and(|(a,b)|a!=b){
+                    self.observer_sensor_edit(below);
+                }
+            }
         }
     }
 

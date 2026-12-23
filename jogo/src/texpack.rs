@@ -3280,6 +3280,10 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     ) {
         tiles.insert(tex::TILE_HEART_PARTICLE, heart.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
     }
+    // note.json Java 1.21.1 aponta para minecraft:note.
+    if let Some(note) = build_spec_image(&source, &["particle/note"], None, None, None, &mut report.warnings) {
+        tiles.insert(tex::TILE_NOTE_PARTICLE,note.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+    }
     if let Some(arrow) = build_spec_image(
         &source, &["item/arrow"], None, None, None, &mut report.warnings,
     ) {
@@ -3772,9 +3776,13 @@ fn note_block_local_texture_and_prior_atlas_exact(){
     let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let a=tex::TILE_PLANKS as usize*bytes;let b=tex::TILE_NOTE_BLOCK as usize*bytes;
     let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&load_from_path(&root).unwrap(),&mut atlas);
     assert_eq!(atlas[a..a+bytes],atlas[b..b+bytes]);
+    let note_layer=tex::TILE_NOTE_PARTICLE as usize*bytes;
+    assert!(atlas[note_layer..note_layer+bytes].iter().all(|&v|v==0));
     std::fs::write(&local,png).unwrap();
+    let note=root.join(texture_rel("particle/note"));std::fs::create_dir_all(note.parent().unwrap()).unwrap();std::fs::write(note,png).unwrap();
     let pack=load_from_path(&root).unwrap();let mut atlas2=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas2);
     assert_eq!(&atlas2[b..b+bytes],pack.tile(tex::TILE_NOTE_BLOCK).unwrap().rgba.as_slice());assert_eq!(atlas[..b],atlas2[..b]);
+    assert_eq!(&atlas2[note_layer..note_layer+bytes],pack.tile(tex::TILE_NOTE_PARTICLE).unwrap().rgba.as_slice());
     std::fs::remove_dir_all(root).unwrap();
     println!("NOTE_LOCAL_TEXTURE_OK local=1 missing_planks=1 prior_layers_exact=1");
 }

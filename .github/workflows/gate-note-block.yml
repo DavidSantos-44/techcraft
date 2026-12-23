@@ -1,7 +1,7 @@
 name: "TechCraft QA: bloco musical, estado nativo e áudio local"
 on:
   push:
-    branches: ['dot/qa-note-block', 'dot/qa-note-block-compiler', 'dot/qa-note-block-coverage']
+    branches: ['dot/qa-note-block', 'dot/qa-note-block-compiler', 'dot/qa-note-block-coverage', 'dot/qa-note-block-instruments']
 permissions:
   contents: read
 env:
@@ -31,7 +31,7 @@ jobs:
           $status=$LASTEXITCODE
           $out|Write-Output
           if($status -ne 0){throw 'Regressões'}
-          foreach($marker in @('NOTE_POWER_OK','NOTE_APP_OK','NOTE_LOCAL_AUDIO_OK','NOTE_LOCAL_TEXTURE_OK','NOTE_LOCAL_MODEL_OK','GENERAL_NOTE_32_FOOTERS_OK','GENERAL_BARREL_31_FOOTERS_OK')){
+          foreach($marker in @('NOTE_POWER_OK','NOTE_APP_OK','NOTE_APP_INSTRUMENTS_OK','NOTE_INSTRUMENTS total=','NOTE_PARTICLE_OK','NOTE_LOCAL_AUDIO_OK','NOTE_LOCAL_TEXTURE_OK','NOTE_LOCAL_MODEL_OK','GENERAL_NOTE_32_FOOTERS_OK','GENERAL_BARREL_31_FOOTERS_OK')){
             if(-not ($out|Where-Object{$_.Contains($marker)})){throw "Faltou $marker"}
           }
       - name: Compilar todos os alvos sem e com jukebox
