@@ -154,3 +154,35 @@ fn cocoa_flow_breaks_one_pod_without_removing_log(){
     assert!(fluids.take_broken_plants().is_empty());
     println!("COCOA_FLOW_OK mature=1 log_unchanged=1 duplicate=0");
 }
+
+#[test]
+fn cocoa_cross_chunk_arrivals_do_not_invent_air_or_duplicate(){
+    use jogo_voxel::chunk::{Chunk,ChunkPos};
+    let near=ChunkPos::new(0,0);let far=ChunkPos::new(1,0);
+    let log=IVec3::new(15,150,8);let pod=IVec3::new(16,150,8);
+    let id=State{age:2,facing:3}.id();
+    let pair=|with_log:bool|{
+        let mut a=Chunk::new(near);let mut b=Chunk::new(far);
+        if with_log{a.set(15,150,8,JUNGLE_LOG);}
+        b.set(0,150,8,id);(a,b)
+    };
+    // Valid pairs survive both orderings. Missing chunk is Deferred,
+    // never air. No transient creation or new save format is needed.
+    for reverse in [false,true]{
+        let mut w=World::new(72);let (a,b)=pair(true);
+        if reverse{w.insert_chunk(b);assert!(cocoa::lost_on_arrival(&mut w,far).is_empty());assert_eq!(w.get_block(pod),id);w.insert_chunk(a);}
+        else{w.insert_chunk(a);assert!(cocoa::lost_on_arrival(&mut w,near).is_empty());w.insert_chunk(b);}
+        assert!(cocoa::lost_on_arrival(&mut w,if reverse{near}else{far}).is_empty());assert_eq!(w.get_block(pod),id);
+        // A natural pod's chunk can be cold. Remove the actual support
+        // and re-insert its unchanged chunk; only now drop the pod.
+        let cold=w.remove_chunk(far).expect("candidato natural não editado");
+        w.set_block(log,AIR);assert!(cocoa::lost_support(&mut w,log).is_empty());
+        w.insert_chunk(cold);assert_eq!(cocoa::lost_on_arrival(&mut w,far),vec![(pod,id)]);assert_eq!(w.get_block(pod),AIR);
+        assert!(cocoa::lost_on_arrival(&mut w,far).is_empty());
+    }
+    // Save/reopen ordering can present pod first with a missing log.
+    let mut w=World::new(72);let (a,b)=pair(false);w.insert_chunk(b);
+    assert!(cocoa::lost_on_arrival(&mut w,far).is_empty());assert_eq!(w.get_block(pod),id);
+    w.insert_chunk(a);assert_eq!(cocoa::lost_on_arrival(&mut w,near),vec![(pod,id)]);assert!(cocoa::lost_on_arrival(&mut w,far).is_empty());
+    println!("COCOA_COLD_SUPPORT_OK valid_orders=2 missing_pending=1 removal=3 duplicate=0");
+}

@@ -2826,7 +2826,7 @@ impl App {
             self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
         }
         for pos in plan.loaded {
-            self.check_chorus_support_on_arrival(pos);
+            self.check_block_support_on_arrival(pos);
             self.falling.loaded(&self.world, pos);
             if self.shulker_session.is_some() {
                 self.redstone.revalidate_powered_rails(&self.world,pos);
@@ -2860,7 +2860,7 @@ impl App {
                 // Um gateway pode ter preparado o terreno enquanto a
                 // geração assíncrona estava em voo. Preserve o residente.
                 self.world.insert_generated_chunk(chunk);
-                self.check_chorus_support_on_arrival(pos);
+                self.check_block_support_on_arrival(pos);
                 if let Some(profile)=&self.city_profile {
                     profile.accept_sentries(pos,&self.world,&mut self.endgame);
                 }
@@ -3790,6 +3790,23 @@ impl App {
         }
     }
 
+    fn check_block_support_on_arrival(&mut self,at:ChunkPos){
+        self.check_chorus_support_on_arrival(at);
+        let lost=crate::cocoa::lost_on_arrival(&mut self.world,at);
+        self.finish_cocoa_lost(lost);
+    }
+
+    fn finish_cocoa_lost(&mut self,lost:Vec<(IVec3,BlockId)>){
+        for (at,id) in lost{
+            self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+            let def=*self.world.registry.get(id);
+            // Perder o apoio é destruição indireta, não colheita criativa.
+            for s in block_drops(id,&def,at,None,&self.items,None,false){
+                self.drops.push(DroppedItem::from_block(s,at));
+            }
+        }
+    }
+
     fn check_chorus_support_on_arrival(&mut self, at:ChunkPos) {
         for flower in self.world.take_chorus_support(at) {
             self.check_chorus_flower(flower,true);
@@ -3827,14 +3844,8 @@ impl App {
     }
 
     fn pop_unsupported(&mut self, below: IVec3) {
-        for (at,id) in crate::cocoa::lost_support(&mut self.world,below){
-            self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
-            let def=*self.world.registry.get(id);
-            // Perder o apoio é destruição indireta, não colheita criativa.
-            for s in block_drops(id,&def,at,None,&self.items,None,false){
-                self.drops.push(DroppedItem::from_block(s,at));
-            }
-        }
+        let cocoa=crate::cocoa::lost_support(&mut self.world,below);
+        self.finish_cocoa_lost(cocoa);
         let lost=self.world.update_frames_at_edit(below);
         for f in lost { self.frame_break_drops(f,false); }
         self.prune_sign_support(Some(below));
@@ -7955,7 +7966,7 @@ impl App {
         }
         self.ensure_inner_gateway();
         for pos in self.streamer.prime(&mut self.world, center, 2) {
-            self.check_chorus_support_on_arrival(pos);
+            self.check_block_support_on_arrival(pos);
             self.falling.loaded(&self.world, pos);
             self.fluids.notify_primed_chunk_border(&self.world, pos);
             self.fluids.notify_reopened_chunk_interior(&self.world, pos);

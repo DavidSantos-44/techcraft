@@ -73,3 +73,40 @@ pub fn lost_support(w:&mut World,p:IVec3)->Vec<(IVec3,BlockId)>{
     }
     lost
 }
+
+/// Reconciliar vagens ao inserir/reativar chunk. A máscara da seção
+/// elimina o caminho em chunks sem cacau (dois testes de palavra).
+/// Se faltar o apoio, espera sua chegada; nunca trata ausência
+/// de chunk como ar. Não há fila volátil para perder ao salvar.
+pub fn lost_on_arrival(w:&mut World,arrived:crate::chunk::ChunkPos)->Vec<(IVec3,BlockId)>{
+    use crate::chunk::{ChunkPos,CHUNK_SIZE,SECTION_HEIGHT};
+    let mut candidates=Vec::new();
+    let neighbors=[(0,0),(1,0),(-1,0),(0,1),(0,-1)];
+    for (dx,dz) in neighbors {
+        let cp=arrived.offset(dx,dz);
+        let Some(chunk)=w.chunk(cp)else{continue;};
+        let (ox,oz)=cp.origin();
+        for (si,summary) in chunk.section_summaries().iter().enumerate(){
+            // 821..831 são a cauda da palavra 12; 832 é o bit 0 de 13.
+            const A:usize=FIRST.0 as usize/64;const B:usize=LAST.0 as usize/64;
+            const MASK_A:u64=u64::MAX<<(FIRST.0%64);const MASK_B:u64=(1u64<<(LAST.0%64+1))-1;
+            if summary.id_mask[A]&MASK_A==0&&summary.id_mask[B]&MASK_B==0{continue;}
+            let first_y=si as i32*SECTION_HEIGHT;
+            let (xmin,xmax,zmin,zmax)=match(dx,dz){
+                (1,0)=>(0,1,0,CHUNK_SIZE),(-1,0)=>(CHUNK_SIZE-1,CHUNK_SIZE,0,CHUNK_SIZE),
+                (0,1)=>(0,CHUNK_SIZE,0,1),(0,-1)=>(0,CHUNK_SIZE,CHUNK_SIZE-1,CHUNK_SIZE),
+                _=>(0,CHUNK_SIZE,0,CHUNK_SIZE),
+            };
+            for y in first_y..first_y+SECTION_HEIGHT{for z in zmin..zmax{for x in xmin..xmax{
+                let id=chunk.get(x,y,z);let Some(s)=State::from_id(id)else{continue;};
+                let p=IVec3::new(ox+x,y,oz+z);let q=s.support(p);
+                if cp!=arrived&&ChunkPos::from_world(q.x,q.z)!=arrived{continue;}
+                if support(w,p,s)==Some(false){candidates.push((p,id));}
+            }}}
+        }
+    }
+    // A leitura acima não muda o apoio. Cada vagem tem coordenada
+    // única em um dos cinco chunks, nenhuma dupla inserção.
+    for &(p,_) in &candidates{w.set_block(p,AIR);}
+    candidates
+}

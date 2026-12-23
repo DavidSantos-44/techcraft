@@ -57,3 +57,30 @@ fn cocoa_app_plant_grow_harvest_craft_eat_and_reopen(){
     std::fs::remove_dir_all(root).unwrap();
     println!("COCOA_COOKIE_APP_OK plant=1 creative_free=1 bone_meal=2 mature_refused=1 harvest=3 indirect=1 reopens=2 duplicate=0 craft=8 consume=1 nutrition=2 saturation=0.4 existing_versions=16,49");
 }
+
+#[test]
+fn cocoa_app_cold_support_arrives_and_drops_once_after_save(){
+    use crate::chunk::Chunk;
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(72);app.base_seed=72;app.eco=None;
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.survival.mode=GameMode::Survival;
+    let near=ChunkPos::new(0,0);let far=ChunkPos::new(1,0);let pod=IVec3::new(16,150,8);
+    let mut b=Chunk::new(far);b.set(0,150,8,State{age:2,facing:3}.id());b.set(1,148,8,STONE);
+    app.world.insert_chunk(b);app.player=Player::new(Vec3::new(17.5,149.,8.5));
+    app.check_block_support_on_arrival(far);assert_eq!(app.world.get_block(pod),State{age:2,facing:3}.id());assert!(app.drops.is_empty());
+    // The support chunk was modified while cold; when it arrives,
+    // the attached block is removed rather than waiting for a random tick.
+    let mut a=Chunk::new(near);a.edited=true;app.world.insert_chunk(a);
+    app.check_block_support_on_arrival(near);app.check_block_support_on_arrival(far);
+    assert_eq!(app.world.get_block(pod),crate::block::AIR);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==BEANS).map(|d|d.stack.count as u32).sum::<u32>(),3);
+    let root=std::env::temp_dir().join(format!("tc-cocoa-cold-app-{}",std::process::id()));std::fs::create_dir(&root).unwrap();
+    let path=root.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA apoio frio cacau".into(),slug:"qa-cacau-frio".into(),dir:root.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game(),"{}",app.error_message);app.load_save_from(&path).unwrap();app.eco=None;
+    app.check_block_support_on_arrival(near);app.check_block_support_on_arrival(far);
+    assert_eq!(app.world.get_block(pod),crate::block::AIR);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==BEANS).map(|d|d.stack.count as u32).sum::<u32>(),3);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("COCOA_COLD_APP_OK pending=1 removed=1 drops=3 reopen=1 duplicate=0");
+}

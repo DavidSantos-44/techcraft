@@ -1,0 +1,45 @@
+name: "TechCraft: apoio do cacau em fronteira fria"
+on:
+  push:
+    branches: ['dot/qa-cacau-apoio-frio']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  support:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Chegadas reais, drops, codec e regressão de plantas
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,qa-natural-cocoa --lib --test dot_cacau --test agua_vanilla --test arvores_vanilla -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw 'Regressão apoio cacau'}
+          foreach($marker in @(
+            'COCOA_COLD_SUPPORT_OK valid_orders=2 missing_pending=1 removal=3 duplicate=0',
+            'COCOA_COLD_APP_OK pending=1 removed=1 drops=3 reopen=1 duplicate=0',
+            'COCOA_COOKIE_APP_OK plant=1 creative_free=1 bone_meal=2 mature_refused=1 harvest=3 indirect=1 reopens=2 duplicate=0 craft=8 consume=1 nutrition=2 saturation=0.4 existing_versions=16,49',
+            'COCOA_NATURAL_PROBE_OK anchors=10000 giant_refused=10000 candidates=6023'
+          )){
+            if(-not (($out -join "`n").Contains($marker))){throw "Faltou $marker"}
+          }
+      - name: Todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,qa-natural-cocoa --all-targets
