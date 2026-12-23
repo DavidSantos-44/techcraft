@@ -13,11 +13,13 @@ const PERF_FLAGS:[&str;5]=["TECHCRAFT_MALHA_PARCIAL","TECHCRAFT_ENTITY_FACE_ARRA
 const T_ROOT_FLAGS:[&str;7]=["TECHCRAFT_QA_END_NATIVO_ROOT","TECHCRAFT_QA_PHANTOM_ROOT","TECHCRAFT_QA_CAT_ROOT","TECHCRAFT_QA_END_SHIP_DEFERRED_ROOT","TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT","TECHCRAFT_QA_SHULKER_ROOT","TECHCRAFT_QA_AVANCOS"];
 const RSB_FLAG:&str="TECHCRAFT_QA_REDSTONE_BLOCK";
 const RSB_ROOT:&str="TECHCRAFT_QA_REDSTONE_BLOCK_ROOT";
+const LAVA_FLAG:&str="TECHCRAFT_QA_LAVA_V113";
+const LAVA_ROOT:&str="TECHCRAFT_QA_LAVA_V113_ROOT";
 const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_SKY"];
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,lava:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -37,6 +39,12 @@ pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
 pub fn authenticated_redstone_scope()->bool{
     PROCESS_BINDING.get().is_some_and(|b|b.mode()=="T"&&b.redstone)
 }
+/// Lava capability is captured only after manifest, pair of flags and
+/// complete dedicated fixture were all verified by select().
+pub fn authenticated_lava_scope()->bool{
+    PROCESS_BINDING.get().is_some_and(|b|b.mode()=="T"&&b.lava)
+}
+
 /// Tests and purpose-built headless examples can opt in without the
 /// game main. Once main installs a binding, only authenticated T may
 /// read the light diagnostic flags; inherited normal-mode flags are off.
@@ -84,7 +92,7 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,source:String,exe:String}
+struct Manifest{kind:String,source:String,exe:String,lava:bool}
 fn manifest(package:&Path)->Result<Manifest,Error>{
     let raw=read(&package.join("previa-manifesto.json"),16*1024)?;
     let raw=raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
@@ -93,7 +101,9 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     let kind=field("tipo")?;let source=field("fonte")?;let exe=field("sha256")?;
     let version=kind.strip_prefix("previa-geral-").and_then(|v|v.parse::<u16>().ok()).ok_or(Error::Manifest)?;
     if version<23||!hex(&source,40)||!hex(&exe,64){return Err(Error::Manifest);}
-    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase()})
+    let lava=match json.get("lava_qa"){None=>false,Some(v)=>v.as_bool().ok_or(Error::Manifest)?};
+    if lava&&version<26{return Err(Error::Manifest);}
+    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),lava})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.exe)
@@ -141,7 +151,24 @@ fn redstone_scope(env:&Env,root:&Path)->bool{
         &&real(&root.join("mundos/qa-bloco-redstone/meta.cfg"),false).is_ok()
         &&real(&root.join("mundos/qa-bloco-redstone/mundo.dvxl"),false).is_ok()
 }
-fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
+fn lava_header(path:&Path)->bool{
+    use std::io::Read;
+    if real(path,false).is_err(){return false;}
+    let mut bytes=[0u8;8];
+    fs::File::open(path).and_then(|mut f|f.read_exact(&mut bytes)).is_ok()&&
+        &bytes[..4]==b"DVXL"&&u32::from_le_bytes(bytes[4..8].try_into().unwrap())==113
+}
+fn lava_scope(env:&Env,root:&Path,capability:bool)->bool{
+    if !cfg!(feature="qa-nether-lava-save")||!capability||
+        !env.value(LAVA_FLAG,"1")||!same_path(env,LAVA_ROOT,root){return false;}
+    let world=root.join("mundos/qa-lava-nether-v113");
+    read(&root.join("qa-lava-v113-root.txt"),64).ok().as_deref()==Some(b"TECHCRAFT QA LAVA V113 ROOT 1\n")
+        &&real(&world,true).is_ok()
+        &&read(&world.join("qa-lava-v113-world.txt"),64).ok().as_deref()==Some(b"TECHCRAFT QA LAVA V113 WORLD 1\n")
+        &&real(&world.join("meta.cfg"),false).is_ok()
+        &&lava_header(&world.join("mundo.dvxl"))
+}
+fn flags(env:&Env,mode:&str,root:&Path,lava_cap:bool)->Result<(),Error>{
     if !env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION"){return Err(Error::Flags);}
     let n=env.value("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS","1");
     let strict=env.value("TECHCRAFT_END_NAVIO_EXIGIR","1");
@@ -156,7 +183,8 @@ fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
             &&T_ROOT_FLAGS.iter().all(|k|!env.present(k)||same_path(env,k,root))
             &&T_BOOL_FLAGS.iter().all(|k|env.value(k,"1"))
             &&(!env.present(RSB_FLAG)&&!env.present(RSB_ROOT)||redstone_scope(env,root))
-            &&env.qa_keys().all(|k|T_ROOT_FLAGS.contains(&k)||T_BOOL_FLAGS.contains(&k)||T_LIGHT_FLAGS.contains(&k)||matches!(k,RSB_FLAG|RSB_ROOT)),
+            &&(if lava_cap{lava_scope(env,root,true)}else{!env.present(LAVA_FLAG)&&!env.present(LAVA_ROOT)})
+            &&env.qa_keys().all(|k|T_ROOT_FLAGS.contains(&k)||T_BOOL_FLAGS.contains(&k)||T_LIGHT_FLAGS.contains(&k)||matches!(k,RSB_FLAG|RSB_ROOT|LAVA_FLAG|LAVA_ROOT)),
         "N"=>n&&strict&&no_s&&clean_perf&&env.qa_keys().next().is_none(),
         "S"=>s&&no_n&&clean_perf&&env.qa_keys().next().is_none(),
         "M-A"|"M-B"=>no_n&&no_s&&same_path(env,"TECHCRAFT_QA_MALHA_AB_ROOT",root)
@@ -204,7 +232,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,lava:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -224,10 +252,11 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let found=text(&read(&root.join(ROOT_MARKER),1024)?)?;
     if found.strip_suffix('\n').unwrap_or(&found)!=marker(&m,mode,&relative){return Err(Error::Marker);}
     tree(&root)?;
-    flags(env,mode,&root)?;
+    flags(env,mode,&root,m.lava)?;
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,&m.exe,env)?;}
     let redstone=mode=="T"&&redstone_scope(env,&root);
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone})
+    let lava=mode=="T"&&lava_scope(env,&root,m.lava);
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,lava})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())

@@ -145,6 +145,9 @@ mod tests {
         if has_geral23 {expected.extend(scenes23);}
 
 
+        let has_geral26=std::env::var_os("TECHCRAFT_TEST_GENERAL26_ROOT").as_deref()==Some(root.as_os_str());
+        let scenes26=["qa-lava-nether-v113"];
+        if has_geral26 {expected.extend(scenes26);}
         expected.sort_unstable();
         let mut actual: Vec<_> = entries.iter().map(|entry| entry.slug.as_str()).collect();
         actual.sort_unstable();

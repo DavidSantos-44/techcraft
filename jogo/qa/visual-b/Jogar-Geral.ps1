@@ -4,6 +4,41 @@ $ErrorActionPreference = 'Stop'
 Clear-GeralLaunchRoot
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+# Capability is optional. A complete stage can be inspected before
+# manifesto assembly, but only a real manifest can set runtime flags.
+function Test-LavaStage([string]$qa,[string]$worlds,$manifest,[bool]$preparing) {
+    $scene=Join-Path $worlds 'qa-lava-nether-v113'
+    $rootMarker=Join-Path $qa 'qa-lava-v113-root.txt'
+    $worldMarker=Join-Path $scene 'qa-lava-v113-world.txt'
+    $property=if($manifest){$manifest.PSObject.Properties['lava_qa']}else{$null}
+    if($property -and $property.Value -isnot [bool]){throw 'Capability V113 inválida.'}
+    $cap=[bool]($property -and $property.Value)
+    if($cap){
+        if($manifest.tipo -cmatch '^previa-geral-([0-9]+)$'){$version=[int]$Matches[1]}else{throw 'Capability V113 exige Geral26+.'}
+        if($version -lt 26){throw 'Capability V113 exige Geral26+.'}
+    }
+    $present=(Test-Path -LiteralPath $scene) -or (Test-Path -LiteralPath $rootMarker)
+    if(-not $cap -and -not $present){return 0}
+    if(-not $cap -and -not $preparing){throw 'Cena V113 não consta no manifesto.'}
+    $null=Geral-Real $scene $true
+    foreach($p in @($rootMarker,$worldMarker,(Join-Path $scene 'meta.cfg'),(Join-Path $scene 'mundo.dvxl'))){$null=Geral-Real $p $false}
+    if([Convert]::ToBase64String([IO.File]::ReadAllBytes($rootMarker)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("TECHCRAFT QA LAVA V113 ROOT 1`n")) -or
+       [Convert]::ToBase64String([IO.File]::ReadAllBytes($worldMarker)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("TECHCRAFT QA LAVA V113 WORLD 1`n"))){throw 'Marcador V113 inválido.'}
+    $file=[IO.File]::OpenRead((Join-Path $scene 'mundo.dvxl'))
+    try{$head=New-Object byte[] 8;if($file.Read($head,0,8) -ne 8 -or [Text.Encoding]::ASCII.GetString($head,0,4) -cne 'DVXL' -or [BitConverter]::ToUInt32($head,4) -ne 113){throw 'Save V113 inválido.'}}finally{$file.Dispose()}
+    if($cap){return 2}else{return 1}
+}
+
+function Set-LavaStageFlags([int]$mode,[string]$qa) {
+    if($mode -eq 2){
+        $env:TECHCRAFT_QA_LAVA_V113='1'
+        $env:TECHCRAFT_QA_LAVA_V113_ROOT=$qa
+    }else{
+        Remove-Item Env:TECHCRAFT_QA_LAVA_V113 -ErrorAction SilentlyContinue
+        Remove-Item Env:TECHCRAFT_QA_LAVA_V113_ROOT -ErrorAction SilentlyContinue
+    }
+}
+
 function Compatible([string]$Path) {
     if (-not $Path -or [IO.Path]::GetExtension($Path) -ine '.jar' -or
         -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return }
@@ -266,14 +301,16 @@ try {
         $game = Start-GeralGame $PSScriptRoot $exe $normal $(if($NascentesPiloto){'S'}else{'N'})
         exit $game.ExitCode
     }
+    $lavaMode=0
     if(-not $CheckOnly -and -not $PrepararSemAbrir){
         # Autenticar antes de qualquer auxiliar que possa preparar save.
         $manifest=Geral-Manifest $PSScriptRoot $exe
+        $lavaMode=Test-LavaStage $qa $worlds $manifest $false
         Assert-GeralHelper $PSScriptRoot $phantom 'phantom_sha256' $manifest
         if(Test-Path -LiteralPath $ship -PathType Leaf){Assert-GeralHelper $PSScriptRoot $ship 'navio_preparador_sha256' $manifest}
         if(Test-Path -LiteralPath $trail -PathType Leaf){Assert-GeralHelper $PSScriptRoot $trail 'travessia_preparador_sha256' $manifest}
         Set-GeralLaunchRoot $PSScriptRoot $exe $qa 'T'
-    }
+    }elseif($PrepararSemAbrir){$lavaMode=Test-LavaStage $qa $worlds $null $true}
     & $phantom '--check-natural' $java $qa
     if ($LASTEXITCODE -ne 0) { throw 'A bancada do phantom nao reconheceu a textura da sua instalacao Java.' }
     if ($CheckOnly) { Write-Output 'GENERAL_PREFLIGHT_OK'; exit 0 }
@@ -316,7 +353,9 @@ try {
         $env:TECHCRAFT_QA_REDSTONE_BLOCK='1'
         $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$qa
     }
+    Set-LavaStageFlags $lavaMode $qa
     if ($PrepararSemAbrir) {
+        Write-Output ("GENERAL_LAVA_ROOT_MODE candidate="+[int]($lavaMode -eq 1)+" enabled="+[int]($lavaMode -eq 2))
         $packageMode = [int]$deferred
         Write-Output ("GENERAL_REDSTONE_ROOT_MODE enabled="+[int]($env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT -ceq $qa))
         Write-Output "GENERAL_TRAIL_MENU_MODE deferred=$packageMode"

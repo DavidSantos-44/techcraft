@@ -7,7 +7,8 @@ param(
     [switch]$IncluirCaverna,
     [switch]$IncluirEstacoes,
     [switch]$PreparadoresDebug,
-    [string]$RedstoneStage
+    [string]$RedstoneStage,
+    [string]$LavaStage
 )
 $ErrorActionPreference = 'Stop'
 $geral11 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-11'
@@ -27,6 +28,9 @@ $geral22 = $geral21 -and ($previewVersion -ge 22)
 $geral23 = $geral22 -and ($previewVersion -ge 23)
 $geral24 = $geral23 -and ($previewVersion -ge 24)
 $geral25 = $geral24 -and ($previewVersion -ge 25)
+$geral26 = $geral25 -and ($previewVersion -ge 26)
+if($LavaStage -and -not $geral26){throw "V113 exige Geral26+ explícita."}
+if($geral26 -and -not $LavaStage){throw "Falta o stage V113 do grupo Geral26."}
 $candidataMalha = $geral15 -and $env:GITHUB_REF_NAME -ceq 'dot/qa-geral15-malha-ab'
 $candidataMundoNovo = $env:GITHUB_REF_NAME -cin @('dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito') -or $geral15
 $candidataLivro = $env:GITHUB_REF_NAME -ceq 'dot/qa-geral-livro-bigorna' -or $candidataMundoNovo
@@ -188,6 +192,13 @@ if($geral25){
     $newScenes += $g25.Worlds
     foreach($r in $g25.Hashes.Keys){$newSceneHashes["qa-end-nativo/$r"]=$g25.Hashes[$r]}
 }
+if($geral26){
+    . (Join-Path $PSScriptRoot 'prepare-geral26-scenes.ps1')
+    $g26=Add-Geral26Scenes $qa $LavaStage
+    if($g26.Worlds.Count -ne 1 -or $g26.Hashes.Count -ne 4){throw 'Lista Geral26/V113 inesperada'}
+    $newScenes += $g26.Worlds
+    foreach($r in $g26.Hashes.Keys){$newSceneHashes["qa-end-nativo/$r"]=$g26.Hashes[$r]}
+}
 foreach ($file in @('Jogar-Geral.cmd','Jogar-Geral.ps1','Liga-Raiz-Geral.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $OutputRoot
 }
@@ -249,6 +260,7 @@ if ($geral22) { $env:TECHCRAFT_QA_SHULKER_ROOT='controle-herdado' }
 $prepared = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -PrepararSemAbrir)
 if ($LASTEXITCODE -ne 0 -or -not ($prepared -cmatch '^END_GENERAL_READY seed=')) { throw ('Falhou o preparo local do navio: ' + ($prepared -join '; ')) }
 if($geral25 -and $prepared -cnotcontains 'GENERAL_REDSTONE_ROOT_MODE enabled=1'){throw 'Cena V111 não autorizada em T.'}
+if($geral26 -and $prepared -cnotcontains 'GENERAL_LAVA_ROOT_MODE candidate=1 enabled=0'){throw 'Cena V113 não validada para futura autenticação.'}
 if ($geral15 -and $prepared -cnotcontains 'GENERAL_MESH_OPTIN_CLEAN_OK') { throw 'T aceitou malha herdada.' }
 $path = Join-Path $copy 'qa-end-nativo/mundos/qa-navio-do-end/mundo.dvxl'
 $hash = (Get-FileHash -LiteralPath $path).Hash
@@ -501,6 +513,10 @@ if ($geral15) {
                                     if($geral25){
                                         "TECHCRAFT_TEST_GENERAL25_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
                                         Write-Output 'GENERAL25_NEW_SCENES_PACKAGE_OK worlds=2 files=7 unchanged=1'
+                                        if($geral26){
+                                            "TECHCRAFT_TEST_GENERAL26_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+                                            Write-Output 'GENERAL26_LAVA_SCENE_PACKAGE_OK worlds=1 files=4 unchanged=1'
+                                        }
                                     }
                                 }
                             }
@@ -733,9 +749,12 @@ if($geral25){
         'S continua piloto, não é alegação de geração subterrânea completa. Assets Java somente da instalação local.'
     )
 }
+if($geral26){
+    $guide += 'T > QA lava Nether V113: do degrau, despeje o balde no piso. A lava deve chegar a sete blocos em passos de 10 ticks. Salve/reabra, recolha a fonte e espere secar. N/S/M continuam sem V113.'
+}
 $guide | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
-$packageKind = if ($geral25) { 'previa-geral-25' } elseif ($geral24) { 'previa-geral-24' } elseif ($geral23) { 'previa-geral-23' } elseif ($geral22) { 'previa-geral-22' } elseif ($geral21) { 'previa-geral-21' } elseif ($geral20) { 'previa-geral-20' } elseif ($geral19) { 'previa-geral-19' } elseif ($geral18) { 'previa-geral-18' } elseif ($geral17) { 'previa-geral-17' } elseif ($candidata16) { 'candidata-geral16-pacote' } elseif ($geral16) { 'previa-geral-16' } elseif ($candidataMalha) { 'candidata-geral15-malha-ab' } elseif ($geral15) { 'previa-geral-15' } elseif ($candidataMundoNovo) { 'candidata-mundo-novo' } elseif ($geral11) { 'previa-geral-11' } elseif ($candidataLivro) { 'candidata-livro-bigorna' } elseif ($geral10) { 'previa-geral-10' } elseif ($candidataNavio) { 'candidata-navio-opcional' } elseif ($geral9) { 'previa-geral-9' } elseif ($IncluirCaverna) { 'candidata-sobrevivencia-caverna' } elseif ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
+$packageKind = if ($geral26) { 'previa-geral-'+$previewVersion } elseif ($geral25) { 'previa-geral-25' } elseif ($geral24) { 'previa-geral-24' } elseif ($geral23) { 'previa-geral-23' } elseif ($geral22) { 'previa-geral-22' } elseif ($geral21) { 'previa-geral-21' } elseif ($geral20) { 'previa-geral-20' } elseif ($geral19) { 'previa-geral-19' } elseif ($geral18) { 'previa-geral-18' } elseif ($geral17) { 'previa-geral-17' } elseif ($candidata16) { 'candidata-geral16-pacote' } elseif ($geral16) { 'previa-geral-16' } elseif ($candidataMalha) { 'candidata-geral15-malha-ab' } elseif ($geral15) { 'previa-geral-15' } elseif ($candidataMundoNovo) { 'candidata-mundo-novo' } elseif ($geral11) { 'previa-geral-11' } elseif ($candidataLivro) { 'candidata-livro-bigorna' } elseif ($geral10) { 'previa-geral-10' } elseif ($candidataNavio) { 'candidata-navio-opcional' } elseif ($geral9) { 'previa-geral-9' } elseif ($IncluirCaverna) { 'candidata-sobrevivencia-caverna' } elseif ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
 $identity = @{tipo=$packageKind;fonte=$env:GITHUB_SHA;sha256=$binaryHash;
     phantom_sha256=(Get-FileHash -LiteralPath (Join-Path $OutputRoot 'dot_qa_phantom.exe')).Hash;
     navio_preparador_sha256=(Get-FileHash -LiteralPath (Join-Path $OutputRoot 'Preparar-Navio.exe')).Hash}
@@ -747,6 +766,7 @@ if ($geral15) {
     $identity.malha_preparador_sha256=(Get-FileHash -LiteralPath (Join-Path $OutputRoot 'Preparar-Malha-AB.exe')).Hash
 }
 if($geral25){$identity.relight_qa=$true}
+if($geral26){$identity.lava_qa=$true}
 $identity | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','Liga-Raiz-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
     'dot_qa_phantom.exe','LEIA-TESTE.txt','previa-manifesto.json','qa-end-nativo/atualizador.txt')
@@ -771,6 +791,7 @@ if ($geral15) { foreach ($slug in $newScenes) {
 if ($geral18) { $expected += @('qa-end-nativo/qa-avancos-root.txt','qa-end-nativo/mundos/qa-avancos/qa-avancos-world.txt') }
 if($geral23){$expected+=@('qa-end-nativo/qa-cardume-root.txt','qa-end-nativo/mundos/qa-cardume-de-peixes/qa-cardume-world.txt')}
 if($geral25){$expected+=@('qa-end-nativo/qa-magic-root.txt','qa-end-nativo/mundos/qa-janela-de-dano-magico/qa-magic-world.txt','qa-end-nativo/qa-redstone-block-root.txt')}
+if($geral26){$expected+=@('qa-end-nativo/qa-lava-v113-root.txt','qa-end-nativo/mundos/qa-lava-nether-v113/qa-lava-v113-world.txt')}
 $files = @(Get-ChildItem -LiteralPath $OutputRoot -Recurse -File -Force)
 if ($files.Count -ne $expected.Count) { throw 'Quantidade inesperada de arquivos na previa geral.' }
 foreach ($relative in $expected) {
