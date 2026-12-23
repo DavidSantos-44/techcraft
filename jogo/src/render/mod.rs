@@ -13196,7 +13196,9 @@ fn push_dropped_item_bounded(
         // models of actual blocks with inventory projections.
         crate::item::ITEM_SHULKER_BOX => None, // item-entidade, não é o sprite plano do casco
         _ if def.places.is_none()
-            || matches!(def.id, crate::item::ITEM_REDSTONE | crate::item::ITEM_CAKE) =>
+            || matches!(def.id, crate::item::ITEM_REDSTONE | crate::item::ITEM_CAKE
+                | crate::item::ITEM_SWEET_BERRIES
+                | crate::item::ITEM_BROWN_MUSHROOM | crate::item::ITEM_RED_MUSHROOM) =>
         {
             let atlas = crate::viewmodel::sprite_atlas();
             atlas.drop_layers.get(&def.id).copied().filter(|&tile| u32::from(tile) < drop_layer_limit).or_else(|| {

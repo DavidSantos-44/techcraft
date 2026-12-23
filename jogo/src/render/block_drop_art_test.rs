@@ -411,7 +411,15 @@ fn drop_exclusivo_reusa_pixels_locais_sem_deslocar_atlas_da_mao() {
         return;
     };
     if verify {
-        assert_eq!(atlas.drop_layers.len(), 13);
+        use crate::item::*;
+        for id in [ITEM_OAK_BOAT,ITEM_MINECART,ITEM_BEETROOT,ITEM_BEETROOT_SEEDS,ITEM_BEETROOT_SOUP,
+            ITEM_SADDLE,ITEM_COD_BUCKET,ITEM_COOKED_COD,ITEM_RABBIT_HIDE,ITEM_CARROT_ON_A_STICK,
+            ITEM_DRAGON_BREATH,ITEM_REPEATER,ITEM_COMPARATOR,ITEM_CAMPFIRE,ITEM_LANTERN,ITEM_SHULKER_BOX,
+            ITEM_RABBIT_STEW,ITEM_PUMPKIN_PIE,ITEM_POISONOUS_POTATO,ITEM_COOKIE,ITEM_SWEET_BERRIES,
+            ITEM_GLOW_BERRIES,crate::dye_palette::COCOA_BEANS_ITEM]{
+            assert!(atlas.drop_layers.contains_key(&id),"JAR local sem sprite obrigatório: {id:?}");
+        }
+        assert_eq!(atlas.drop_layers.len(),pack.drop_icons.len());
     }
     let mut out = Vec::new();
     for (id, image) in &pack.drop_icons {
@@ -447,4 +455,21 @@ fn caixa_shulker_fechada_sem_faces_internas_ou_sobrepostas() {
         assert!((lo == -0.5 && hi == -0.25) || (lo == -0.25 && hi == 0.5));
         assert!(side.uvs.iter().flatten().all(|&coord| (0.0..=1.0).contains(&coord)));
     }
+}
+
+#[test]
+fn flora_food_drop_is_item_sprite_not_placed_plant(){
+    use crate::item::{ITEM_SWEET_BERRIES,ITEM_GLOW_BERRIES,ITEM_BROWN_MUSHROOM,ITEM_RED_MUSHROOM};
+    let registry=crate::item::ItemRegistry::new();let blocks=crate::block::BlockRegistry::new();
+    let atlas=crate::viewmodel::sprite_atlas();let mut out=Vec::new();
+    for id in [ITEM_SWEET_BERRIES,ITEM_GLOW_BERRIES,ITEM_BROWN_MUSHROOM,ITEM_RED_MUSHROOM]{
+        let def=registry.get(id).unwrap();assert_eq!(def.places.is_some(),id!=ITEM_GLOW_BERRIES);
+        let tile=atlas.drop_layers.get(&id).copied().map(u32::from)
+            .unwrap_or_else(||atlas.itens.get(&id).unwrap().camada);
+        out.clear();push_dropped_item(&mut out,Some(def),&blocks,None,Vec3::ZERO,0.3,[0.7,0.1]);
+        assert_eq!(out.len(),12,"{}",def.name);
+        assert!(out.iter().all(|v|v.tile==tile&&v.light==[0.7,0.1]));
+        assert!(out[..6].iter().zip(&out[6..]).all(|(a,b)|a.normal==b.normal.map(|x|-x)));
+    }
+    println!("FLORA_FOOD_DROP_OK species=4 faces=2 plant_unchanged=1");
 }
