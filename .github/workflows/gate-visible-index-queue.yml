@@ -1,7 +1,7 @@
 name: "TechCraft: BFS visibilidade índices exatos"
 on:
   push:
-    branches: ['dot/qa-visible-index-queue']
+    branches: ['dot/qa-visible-index-queue','dot/qa-visible-render-trace']
 permissions:
   contents: read
 env:
@@ -45,3 +45,32 @@ jobs:
           if($code -ne 0){throw 'bench'}
           $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
           if(@($out|Where-Object {$_ -cmatch '^VISIBLE_INDEX_CPU dim='}).Count -ne 2){throw 'medicoes'}
+  draw:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Listas reais, bytes e cache com o preset intacto
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,qa-visible-index-queue --lib visible_index_draw_trace_real -- --ignored --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          if($code -ne 0){throw 'regressao no renderer'}
+          $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if(-not ($out -cmatch '^VISIBLE_DRAW_EXACT_OK worlds=2 radius=6 shadows=1280 views=576 opaque=[1-9][0-9]* transparent=[1-9][0-9]* bytes=[1-9][0-9]* cache_hits=[1-9][0-9]* cache_misses=[1-9][0-9]* stable_sort=1 missing_upload=1 gpu=0$')){throw 'listas, bytes ou cache'}
+          if(@($out|Where-Object {$_ -cmatch '^VISIBLE_DRAW_CPU dim=.* samples=240 '}).Count -ne 2){throw 'medicoes CPU'}
+      - name: Compilação padrão sem feature experimental
+        run: cargo +stable check --locked --features render --all-targets

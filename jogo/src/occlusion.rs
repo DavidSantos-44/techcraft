@@ -253,6 +253,13 @@ pub fn visible_sections(
     visible_sections_impl::<false>(camera,connectivity,active)
 }
 
+// Força apenas a implementação da mesma BFS em ensaio; a flag real
+// continua OnceLock e nunca precisa ser alterada dentro do processo.
+#[cfg(all(test,feature="qa-visible-index-queue",feature="render"))]
+pub(crate) fn visible_sections_qa<const DENSE:bool>(
+    camera:Vec3,connectivity:&HashMap<SectionPos,Connectivity>,active:&HashSet<ChunkPos>,
+)->HashSet<SectionPos>{visible_sections_impl::<DENSE>(camera,connectivity,active)}
+
 #[cfg(feature="qa-visible-index-queue")]
 fn visible_index_enabled()->bool {
     static FLAG:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
