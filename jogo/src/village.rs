@@ -128,7 +128,17 @@ impl Profession {
     }
 
     pub fn from_workstation(block: BlockId) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| p.workstation() == block)
+        match workstation_candidate(block) {
+            Some(WorkstationCandidate::Implemented(profession)) => Some(profession),
+            _ => None,
+        }
+    }
+
+    /// Resolve a estação por identidade lógica, não pela orientação
+    /// canônica usada ao construir uma casa. A profissão só é ativa
+    /// quando há implementação integral de trocas e reposição.
+    pub fn matches_workstation(self, block: BlockId) -> bool {
+        Self::from_workstation(block) == Some(self)
     }
 
     pub fn id(self) -> u8 {
@@ -142,6 +152,29 @@ impl Profession {
 
     pub fn from_id(id: u8) -> Option<Self> {
         Self::ALL.get(id as usize).copied()
+    }
+}
+
+/// Classificação para auditoria de POIs. Um candidato não implementado
+/// nunca entra nas buscas de profissão ativa, nem recebe ID de save.
+/// A relação barril/pescador é confirmada na documentação oficial:
+/// https://www.minecraft.net/en-us/article/block-week--barrel
+/// As tabelas de trocas Java 1.21.1 ainda precisam de comprovação exata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkstationCandidate {
+    Implemented(Profession),
+    FishermanPending,
+}
+pub fn workstation_candidate(block: BlockId) -> Option<WorkstationCandidate> {
+    use Profession::*;
+    use WorkstationCandidate::*;
+    match block {
+        COMPOSTER => Some(Implemented(Farmer)),
+        GRINDSTONE => Some(Implemented(Smith)),
+        LECTERN => Some(Implemented(Librarian)),
+        BREWING_STAND => Some(Implemented(Cleric)),
+        id if crate::barrel::is_barrel(id) => Some(FishermanPending),
+        _ => None,
     }
 }
 

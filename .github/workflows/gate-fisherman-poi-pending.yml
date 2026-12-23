@@ -1,0 +1,38 @@
+name: "TechCraft QA: catálogo POI pescador sem profissão incompleta"
+on:
+  push:
+    branches: ['dot/qa-fisherman-poi-pending']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  poi:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: POIs ativos, seis orientações candidatas e reposição recusada
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo test --locked --test dot_villager_poi_route --test dot_villager_farm --test dot_villager_breed -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'FISHERMAN_POI_PENDING_OK orientations=6 legacy_ids=4 block_domain=65536 no_claim=6 supported_claim=1 locked_stock=1 save_id=none')){throw 'Regressão de classificação/POI'}
+      - name: Comércio, descanso e regressões do App
+        working-directory: jogo
+        run: cargo test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,experimental-jukebox-audio --lib villager -- --nocapture --test-threads=1
+      - name: Compilar alvos sem renumerar profissões
+        working-directory: jogo
+        run: cargo check --locked --all-targets --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,experimental-jukebox-audio
