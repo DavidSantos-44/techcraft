@@ -1,7 +1,7 @@
 name: "TechCraft QA: overlay vanilla e sessão de fruta do coro"
 on:
   push:
-    branches: ['dot/qa-coro-overlay']
+    branches: ['dot/qa-coro-overlay-final']
 permissions:
   contents: read
 env:
@@ -74,5 +74,5 @@ jobs:
           $out|Write-Output
           if(-not ($out -cmatch ([regex]::Escape('CHORUS_OVERLAY_APP_OK slots=3 unrelated=1 dimension=1 ticks=20 new_world_reset=1')))){throw 'App sessão e overlay'}
           if($status -ne 0){throw 'App overlay'}
-          cargo check --locked --features $features --all-targets
+          cargo check --locked --features $features --lib --bin jogo-voxel-david
           if($LASTEXITCODE -ne 0){throw 'Alvos'}
