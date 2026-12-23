@@ -4480,6 +4480,11 @@ impl App {
                 self.breaking.reset();return;
             }
         }
+        if self.shulker_session.is_some()&&self.world.dispensers.inventories.get(&hit.block).is_some_and(|inv|
+            inv.slots.iter().flatten().any(|s|s.shulker_box.is_some())
+            && self.drops.len()+inv.slots.iter().flatten().count()+1>crate::drops::DROP_ARCHIVE_LIMIT){
+            self.breaking.reset();return;
+        }
         if hit.id==crate::block::SHULKER_BOX_QA {
             self.break_shulker_box(hit.block);
             self.breaking.reset();
@@ -9370,11 +9375,12 @@ impl App {
             save::shulker_box_profile::collect_bindings(&player,
                 std::iter::once((&self.world,&self.chests)).chain(self.inactive.iter().map(|s|(&s.world,&s.chests))))
                 .and_then(|bindings| {
-                    let inner = save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                    let machines=save::shulker_box_profile::collect_machine_carriers(std::iter::once(&self.world).chain(self.inactive.iter().map(|s|&s.world)),&self.items)?;
+                    let inner = save::game_to_bytes_shulker_projection(self.base_seed,&self.world,&player,&extras,
                         &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())?;
                     let hoppers=save::shulker_box_profile::collect_hopper_extensions(
                         std::iter::once((&self.world,&self.tech)).chain(self.inactive.iter().map(|s|(&s.world,&s.tech))))?;
-                    session.write(&save_path,&inner,&bindings,&hoppers,&self.items)
+                    session.write_with_machines(&save_path,&inner,&bindings,&hoppers,&machines,&self.items)
                 }).map_err(|e|e.to_string())
         } else if let Some(profile)=&self.city_profile {
             if !profile.matches_save_path(&save_path) {

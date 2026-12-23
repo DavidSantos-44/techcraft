@@ -908,16 +908,19 @@ fn live_hive_claims(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras<'
     for (w,e) in others{dimension_hive_claims(w,&VanillaSavedSlots::from(*e),e.tech,None,&mut out);}
     out
 }
-fn validate_live_hives(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Result<(),SaveError>{
+fn validate_live_hives_mode(packed:bool,player:Option<&PlayerSave>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Result<(),SaveError>{
     let claims=live_hive_claims(player,world,extras,others);
     let valid=player.map_or(claims.is_empty(),|p|p.survival.hive_bundles.validate_claims(claims));
     if !valid{return Err(SaveError::CorruptChunk);}
     let items=ItemRegistry::new();
     for w in std::iter::once(world).chain(others.iter().map(|(w,_)|*w)){
         if !w.bees.hive_names.is_empty()&&!w.bees.valid(w){return Err(SaveError::CorruptChunk);}
-        if !w.dispensers.valid(w,&items){return Err(SaveError::CorruptChunk);}
+        if !w.dispensers.valid_with_packed(w,&items,packed){return Err(SaveError::CorruptChunk);}
     }
     Ok(())
+}
+fn validate_live_hives(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Result<(),SaveError>{
+    validate_live_hives_mode(false,player,world,extras,others)
 }
 pub(crate) fn validate_hive_bundle_game(game:&SaveGame,boxes:Option<&crate::shulker_box::ShulkerBoxes>)->Result<(),SaveError>{
     let mut claims=Vec::new();
@@ -993,7 +996,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     weather: &Weather,
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
-    let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None);
+    let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None,false);
     wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others)
 }
 fn wrap_projectiles(base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -1089,18 +1092,27 @@ pub fn game_to_bytes_with_discoveries(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
 ) -> Result<Vec<u8>,SaveError> {
-    let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress)?;
+    let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress,false)?;
+    Ok(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others))
+}
+// Exclusively for signed shulker profile; V105 restores the projected slots.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn game_to_bytes_shulker_projection(
+    base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
+    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
+) -> Result<Vec<u8>,SaveError> {
+    let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress,true)?;
     Ok(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others))
 }
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_with_discoveries_inner(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
-    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
+    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave, packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
-    validate_live_hives(Some(player),world,extras,others)?;
+    validate_live_hives_mode(packed,Some(player),world,extras,others)?;
     let encoded=if progress.known.is_empty() && progress.criteria.is_empty() { None }
         else { Some(progress.encode().ok_or(SaveError::CorruptChunk)?) };
-    let base=game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref());
+    let base=game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref(),packed);
     #[cfg(feature="experimental-jukebox")]
     {
         use crate::jukebox::Jukeboxes;
@@ -1133,7 +1145,7 @@ fn game_to_bytes_with_discoveries_inner(
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_body(
     base_seed:u64, world:&World, player:Option<&PlayerSave>, extras:&SaveExtras,
-    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, discovery:Option<&[u8]>,
+    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, discovery:Option<&[u8]>, packed:bool,
 ) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
@@ -1685,7 +1697,7 @@ fn game_to_bytes_body(
         for (dim,p,id,timer,inv) in entries{
             out.push(dim);for n in [p.x,p.y,p.z]{out.extend_from_slice(&n.to_le_bytes());}
             out.extend_from_slice(&id.0.to_le_bytes());out.extend_from_slice(&timer.unwrap_or(u32::MAX).to_le_bytes());
-            for slot in inv.slots{write_slot(&mut out,slot);}
+            for slot in inv.slots{write_slot(&mut out,slot.filter(|s|!packed||s.shulker_box.is_none()));}
         }
         let len=(out.len()-start)as u32;let inner:[u8;4]=out[4..8].try_into().unwrap();
         out.extend_from_slice(&len.to_le_bytes());out.extend_from_slice(&inner);out.extend_from_slice(b"DPT1");

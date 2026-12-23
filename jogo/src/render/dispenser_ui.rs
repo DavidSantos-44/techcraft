@@ -15,16 +15,18 @@ impl App{
     pub(super) fn dispenser_click(&mut self,p:IVec3,right:bool){
         let Some(hit)=chest_hit_test(&self.dispenser_layout(),self.mouse_ndc)else{return;};
         let shift=ui_shift_pressed(self.mod_keys())&&self.cursor_stack.is_none();
+        let allowed=|stack:ItemStack| stack.item!=crate::item::ITEM_SHULKER_BOX&&stack.shulker_box.is_none() ||
+            stack.item==crate::item::ITEM_SHULKER_BOX&&stack.count==1&&crate::item::persistable_stack(stack,&self.items)
+            &&stack.shulker_box.is_some_and(|id|self.shulker_session.as_ref().is_some_and(|s|s.boxes.owner(id)==Some(crate::shulker_box::BoxOwner::Packed)));
         let Some(inv)=self.world.dispensers.inventories.get_mut(&p)else{self.close_ui();return;};
         match hit{
             ChestHit::Chest(i) if shift=>{storage::shift_transfer(&mut inv.slots,i,&mut self.survival.inventory.slots,&self.items);}
             ChestHit::Inventory(i) if shift=>{
-                // Packed shulker identity is not supported by the v70 footer.
-                if self.survival.inventory.slots[i].is_some_and(|s|s.shulker_box.is_some()){return;}
+                if self.survival.inventory.slots[i].is_some_and(|s|!allowed(s)){return;}
                 storage::shift_transfer(&mut self.survival.inventory.slots,i,&mut inv.slots,&self.items);
             }
             ChestHit::Chest(i)=>{
-                if self.cursor_stack.is_some_and(|s|s.shulker_box.is_some()){return;}
+                if self.cursor_stack.is_some_and(|s|!allowed(s)){return;}
                 self.cursor_stack=click_stack_slot(&mut inv.slots[i],self.cursor_stack.take(),right,&self.items);
             }
             ChestHit::Inventory(i)=>{self.cursor_stack=self.survival.inventory.click_slot(i,self.cursor_stack.take(),right,&self.items);}
@@ -133,7 +135,12 @@ impl App{
         None
     }
     pub(super) fn drain_dispenser_orphans(&mut self){
-        self.drops.extend(std::mem::take(&mut self.world.dispensers.orphaned).into_iter().map(|(p,s)|DroppedItem::from_block(s,p)));
+        let orphaned=std::mem::take(&mut self.world.dispensers.orphaned);
+        for (p,s) in orphaned {
+            if s.shulker_box.is_some()&&self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT{
+                self.world.dispensers.orphaned.push((p,s));
+            }else{self.drops.push(DroppedItem::from_block(s,p));}
+        }
     }
     // Machine-owned tool transaction reuses the approved animal interactions
     // (including Unbreaking). The temporary inventory is not the player and
@@ -318,7 +325,27 @@ impl App{
             let Some((slot,one))=self.world.dispensers.inventories.get(&p).and_then(|inv|{
                 let slot=inv.choose(random)?;Some((slot,inv.one(slot)?))
             })else{continue;};
-            if one.shulker_box.is_some(){continue;}
+            if one.item==crate::item::ITEM_SHULKER_BOX || one.shulker_box.is_some(){
+                if kind!=Kind::Dropper||one.item!=crate::item::ITEM_SHULKER_BOX||!crate::item::persistable_stack(one,&self.items)
+                    ||!one.shulker_box.is_some_and(|id|self.shulker_session.as_ref().is_some_and(|s|s.boxes.owner(id)==Some(crate::shulker_box::BoxOwner::Packed))){continue;}
+                let target_id=self.world.get_block(target);
+                #[cfg(feature="experimental-jukebox")]
+                if target_id==crate::jukebox::JUKEBOX_BLOCK{continue;}
+                // Only represented carriers can accept the packed record. In particular,
+                // a furnace top or five-slot hopper must not erase the BoxId.
+                let accepted=if crate::block::is_chest(target_id)||crate::barrel::is_barrel(target_id)||dispenser::state(target_id).is_some(){
+                    self.dropper_insert(target,p,one)==Some(true)
+                }else if target_id==crate::block::HOPPER||target_id==crate::block::SHULKER_BOX_QA||target_id==crate::block::BREWING_STAND||FurnaceKind::from_block(target_id).is_some(){
+                    false
+                }else if self.drops.len()<crate::drops::DROP_ARCHIVE_LIMIT{
+                    self.drops.push(dispenser::ejection(one,p,state.facing,random));true
+                }else{false};
+                if accepted{
+                    self.world.dispensers.inventories.get_mut(&p).expect("source machine").consume(slot);
+                    self.redstone.notify_furnace_inventory(&self.world,p);
+                }
+                continue;
+            }
             let mut replacement=None;
             let mut worn_tool=None;
             let used=match kind{
@@ -2267,5 +2294,119 @@ mod family_generic_dispenser_tests{
         for _ in 0..8{a.tick_scoped_redstone(0.05);}assert_eq!(a.drops,final_drops);
         println!("DISPENSER_GENERIC_FAMILIES_APP_OK prior=252 total={} dyes=16 colored_wool=15 drinks=31 discs={} faces=6 pulses={} dirt_potions=186 splash_retained=32 water_retained=1 disc_no_insert={} pending=6 drops={} reopens=2 duplicate=0",
             252+variants.len(),discs,variants.len()*6,u8::from(discs>0),a.drops.len());
+    }
+}
+
+#[cfg(test)]
+mod shulker_carrier_105_tests{
+    use crate::block::{AIR,STONE};
+    use super::*;
+    use crate::{item::{ITEM_SHULKER_BOX,ItemName},shulker_box::{ShulkerBoxes,BoxOwner,BoxAnchor},save::shulker_box_profile::{self,QA_SLUG,MACHINE_VERSION}};
+    #[test]
+    fn packed_shulker_machine_carrier_app(){
+        let root=std::env::temp_dir().join(format!("tc-shulker105-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&root).unwrap();let _g=Guard(root.clone());
+        let dir=root.join("mundos").join(QA_SLUG);std::fs::create_dir_all(&dir).unwrap();
+        let path=dir.join(crate::shell::WORLD_SAVE_FILE);
+        let items=ItemRegistry::new();let mut world=World::new(781);
+        for x in 2..=13{for z in 2..=13{world.set_block_quiet(IVec3::new(x,149,z),STONE);}}
+        let a=IVec3::new(6,150,7);let b=a+IVec3::new(0,0,-1);let c=b+IVec3::new(0,0,-1);
+        let lever=a+IVec3::new(-1,0,0);let lever_b=b+IVec3::new(1,0,0);
+        for p in [a,b]{world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dropper,facing:0,triggered:false}));}
+        for p in [lever,lever_b]{world.set_block_quiet(p,crate::block::LEVER_OFF);}
+        world.set_block_quiet(c,crate::block::CHEST);
+        let hp=IVec3::new(3,150,11);world.set_block_quiet(hp,crate::block::HOPPER);
+        let mut boxes=ShulkerBoxes::default();let id=boxes.create_packed().unwrap();
+        let other=boxes.create_packed().unwrap();let anchor=BoxAnchor{dimension:world.dimension,pos:IVec3::new(11,150,5)};
+        let mut other_stack=ItemStack::new(&items,ITEM_SHULKER_BOX,1);other_stack.shulker_box=Some(other);
+        boxes.place_from_slot(&mut world,anchor.pos,&mut Some(other_stack),&items).unwrap();
+        let content=std::array::from_fn(|i|Some(ItemStack::new(&items,ITEM_DIAMOND,(i+1)as u8)));
+        boxes.records.get_mut(&id).unwrap().chest.slots=content;
+        let mut packed=ItemStack::new(&items,ITEM_SHULKER_BOX,1);packed.shulker_box=Some(id);packed.name=ItemName::new("Carga exata");
+        let mut s=SurvivalState::new();s.inventory.slots[0]=Some(packed);
+        let feet=Vec3::new(8.5,150.,8.5);
+        let player=save::PlayerSave::new(feet,0.,-0.1,feet,s);
+        let inner=save::game_to_bytes(&world,Some(&player),&HashMap::new());
+        let bindings=[shulker_box_profile::Binding::from_slot(shulker_box_profile::Carrier::Inventory(0),Some(packed)).unwrap().unwrap()];
+        let file=shulker_box_profile::seal(&inner,&boxes,&bindings,&items).unwrap();
+        std::fs::write(&path,&file).unwrap();
+        let entry=WorldEntry{name:"QA".into(),slug:QA_SLUG.into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        let open=||{let mut app=App::build(AudioEngine::silent_for_test);app.load_save_in_preview_scopes(&path,None,Some(&root)).unwrap();app.current_world=Some(entry.clone());app};
+        let mut app=open();
+        let paper=Some(ItemStack::new(&items,crate::item::ITEM_PAPER,13));
+        app.tech.ensure_kinetic(hp);app.tech.kinetic.nodes.get_mut(&hp).unwrap().store_hopper_slots_qa([None,None,None,None,paper]);
+        let point=|(l,b,r,t):(f32,f32,f32,f32)|((l+r)*0.5,(b+t)*0.5);
+        app.open_dispenser(a);app.mouse_ndc=point(app.dispenser_layout().inventory[0]);
+        app.keys.insert(KeyCode::ShiftLeft);app.dispenser_click(a,false);app.keys.clear();
+        assert!(app.survival.inventory.slots[0].is_none());assert_eq!(app.world.dispensers.inventories[&a].slots[0],Some(packed));
+        app.close_ui();
+        let full=Some(ItemStack::new(&app.items,ITEM_STONE,64));
+        app.world.dispensers.inventories.get_mut(&b).unwrap().slots.fill(full);
+        let pulse=|app:&mut App,p:IVec3|{assert_eq!(app.redstone.toggle_lever(&mut app.world,p),Some(true));app.tick_scoped_redstone(0.);
+            for _ in 0..4{app.tick_scoped_redstone(0.05);}
+            assert_eq!(app.redstone.toggle_lever(&mut app.world,p),Some(false));app.tick_scoped_redstone(0.);};
+        pulse(&mut app,lever);
+        assert_eq!(app.world.dispensers.inventories[&a].slots[0],Some(packed));assert!(app.drops.is_empty());
+        app.world.dispensers.inventories.get_mut(&b).unwrap().slots=[None;9];
+        assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(true));app.tick_scoped_redstone(0.);
+        app.tick_scoped_redstone(0.05);app.tick_scoped_redstone(0.05);
+        assert!(app.save_game(),"{}",app.error_message);
+        let bytes=std::fs::read(&path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(MACHINE_VERSION));
+        assert!(save::game_from_bytes(&bytes).is_err());let mut corrupted=bytes.clone();corrupted[30]^=1;
+        assert!(shulker_box_profile::open(&corrupted,&items).is_err());
+        let (model,box_store)=shulker_box_profile::open(&bytes,&items).unwrap();
+        assert_eq!(model.world.dispensers.inventories[&a].slots[0],Some(packed));
+        assert_eq!(box_store.contents(id).unwrap().slots,content);
+        assert_eq!(model.tech.kinetic.nodes[&hp].hopper_slots_qa()[4],paper);
+        let mut app=open();
+        for _ in 0..2{app.tick_scoped_redstone(0.05);}
+        assert!(app.world.dispensers.inventories[&a].slots[0].is_none());assert_eq!(app.world.dispensers.inventories[&b].slots[0],Some(packed));
+        assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(false));app.tick_scoped_redstone(0.);
+        // Existing correctly represented chest recipient: a full one retains.
+        app.chests.entry(c).or_default().slots.fill(full);
+        pulse(&mut app,lever_b);assert_eq!(app.world.dispensers.inventories[&b].slots[0],Some(packed));assert!(app.drops.is_empty());
+        app.chests.get_mut(&c).unwrap().slots[26]=None;
+        pulse(&mut app,lever_b);assert_eq!(app.chests[&c].slots[26],Some(packed));assert!(app.world.dispensers.inventories[&b].slots[0].is_none());
+        assert!(app.save_game(),"{}",app.error_message);
+        assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(37));
+        let mut app=open();
+        assert_eq!(app.tech.kinetic.nodes[&hp].hopper_slots_qa()[4],paper);
+        app.tech.kinetic.nodes.get_mut(&hp).unwrap().store_hopper_slots_qa([None;5]);
+        let exact=app.chests.get_mut(&c).unwrap().slots[26].take().unwrap();assert_eq!(exact,packed);
+        app.survival.inventory.slots[0]=Some(exact);
+        app.open_dispenser(b);app.mouse_ndc=point(app.dispenser_layout().inventory[0]);app.dispenser_click(b,false);
+        app.mouse_ndc=point(app.dispenser_layout().chest[3]);app.dispenser_click(b,false);assert!(app.cursor_stack.is_none());app.close_ui();
+        assert_eq!(app.world.dispensers.inventories[&b].slots[3],Some(packed));
+        app.chests.remove(&c);app.world.set_block_quiet(c,AIR);
+        let recipient=app.shulker_session.as_mut().unwrap().boxes.break_into_drop(&mut app.world,anchor.pos,&app.items).unwrap().stack;
+        app.shulker_session.as_mut().unwrap().boxes.place_from_slot(&mut app.world,c,&mut Some(recipient),&app.items).unwrap();
+        pulse(&mut app,lever_b);assert_eq!(app.world.dispensers.inventories[&b].slots[3],Some(packed));
+        assert!(app.shulker_session.as_ref().unwrap().boxes.contents(other).unwrap().slots.iter().all(Option::is_none));
+        let recipient=app.shulker_session.as_mut().unwrap().boxes.break_into_drop(&mut app.world,c,&app.items).unwrap().stack;
+        app.survival.inventory.slots[1]=Some(recipient);
+        app.world.set_block_quiet(c,crate::block::HOPPER);
+        pulse(&mut app,lever_b);assert_eq!(app.world.dispensers.inventories[&b].slots[3],Some(packed));
+        app.world.set_block_quiet(c,AIR);
+        app.drops.resize(crate::drops::DROP_ARCHIVE_LIMIT,DroppedItem::from_block(full.unwrap(),c));
+        pulse(&mut app,lever_b);assert_eq!(app.world.dispensers.inventories[&b].slots[3],Some(packed));
+        assert_eq!(app.drops.len(),crate::drops::DROP_ARCHIVE_LIMIT);app.drops.clear();
+        pulse(&mut app,lever_b);
+        assert!(app.world.dispensers.inventories[&b].slots[3].is_none());assert_eq!(app.drops.iter().filter(|d|d.stack==packed).count(),1);
+        assert!(app.save_game(),"{}",app.error_message);assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(36));
+        let mut app=open();assert_eq!(app.drops.iter().filter(|d|d.stack==packed).count(),1);
+        assert_eq!(app.shulker_session.as_ref().unwrap().boxes.contents(id).unwrap().slots,content);
+        assert_eq!(app.shulker_session.as_ref().unwrap().boxes.owner(id),Some(BoxOwner::Packed));
+        let exact=app.drops.pop().unwrap().stack;
+        app.world.set_block_quiet(b,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:0,triggered:false}));
+        app.world.dispensers.inventories.get_mut(&b).unwrap().slots[0]=Some(exact);
+        pulse(&mut app,lever_b);assert_eq!(app.world.dispensers.inventories[&b].slots[0],Some(packed));
+        assert!(app.drops.is_empty());
+        // Existing machine edit/orphan transaction keeps BoxId and contents.
+        app.world.set_block_quiet(b,AIR);app.drain_dispenser_orphans();assert_eq!(app.drops.iter().filter(|d|d.stack==packed).count(),1);
+        assert!(app.save_game(),"{}",app.error_message);let app=open();
+        assert_eq!(app.drops.iter().filter(|d|d.stack==packed).count(),1);
+        assert_eq!(app.shulker_session.as_ref().unwrap().boxes.contents(id).unwrap().slots,content);
+        println!("SHULKER_MACHINE_V105_APP_OK slots=27 named=1 shift=1 click=1 pending=1 machine_full=1 chest_full=1 nested_refused=1 hopper_retained=1 cap_retained=1 dispenser_retained=1 ejection=1 orphan=1 reopens=4 hopper_tail=1 downgrade=37/36 crc=1 duplicate=0");
     }
 }

@@ -83,10 +83,11 @@ impl Machines{
         if u64::from(left)>DELAY_US||self.pending.contains_key(&p){return false;}
         let at=self.clock+u64::from(left);self.pending.insert(p,(at,kind));self.due.insert(Deadline::new(at,p));true
     }
-    pub fn valid(&self,world:&crate::world::World,items:&ItemRegistry)->bool{
+    pub fn valid(&self,world:&crate::world::World,items:&ItemRegistry)->bool{self.valid_with_packed(world,items,false)}
+    pub(crate) fn valid_with_packed(&self,world:&crate::world::World,items:&ItemRegistry,packed:bool)->bool{
         self.orphaned.is_empty()&&self.inventories.len()<=100_000
         &&self.inventories.iter().all(|(&p,i)|state(world.get_block(p)).is_some()&&world.is_resident(p)
-            &&i.slots.iter().flatten().all(|s|crate::item::persistable_stack(*s,items)&&s.shulker_box.is_none()))
+            &&i.slots.iter().flatten().all(|s|crate::item::persistable_stack(*s,items)&&(s.shulker_box.is_none()||packed)))
         &&self.pending.iter().all(|(&p,&(at,k))|self.inventories.contains_key(&p)&&state(world.get_block(p)).is_some_and(|s|s.kind==k)
             &&at.saturating_sub(self.clock)<=DELAY_US)
     }

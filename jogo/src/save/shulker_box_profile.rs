@@ -20,7 +20,43 @@ const CAP_BOX_BYTES: usize = MAX_BOXES * (18 + 27 * 265) + 16;
 const CAP_PROFILE_36: usize = CAP_INNER+CAP_BOX_BYTES+MAX_BOXES*20+24;
 const HOPPER_VERSION: u32 = 37;
 const CAP_HOPPER_ROWS: usize = 8192;
-const CAP_PROFILE: usize = CAP_PROFILE_36 + CAP_HOPPER_ROWS*(13+4*265) + 20;
+pub const MACHINE_VERSION:u32=105;
+const CAP_PROFILE_37: usize = CAP_PROFILE_36 + CAP_HOPPER_ROWS*(13+4*265) + 20;
+const CAP_PROFILE: usize = CAP_PROFILE_37 + MAX_BOXES*(20+265)+16;
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct MachineCarrier {dim:u8,pos:IVec3,slot:u8,block:crate::block::BlockId,stack:ItemStack}
+impl MachineCarrier { fn key(&self)->(u8,i32,i32,i32,u8){(self.dim,self.pos.x,self.pos.y,self.pos.z,self.slot)} }
+pub(crate) fn collect_machine_carriers<'a>(worlds:impl IntoIterator<Item=&'a World>,items:&ItemRegistry)->Result<Vec<MachineCarrier>,SaveError>{
+    let mut rows=Vec::new();
+    for w in worlds { for (&pos,inv) in &w.dispensers.inventories {
+        for (slot,stack) in inv.slots.iter().enumerate() {
+            let Some(stack)=*stack else{continue;};
+            if stack.item!=ITEM_SHULKER_BOX && stack.shulker_box.is_none(){continue;}
+            if !valid_machine_stack(stack,items)||!w.is_resident(pos)||crate::dispenser::state(w.get_block(pos)).is_none(){return Err(corrupt());}
+            rows.push(MachineCarrier{dim:w.dimension.id(),pos,slot:slot as u8,block:w.get_block(pos),stack});
+        }
+    }}
+    rows.sort_unstable_by_key(MachineCarrier::key);
+    if rows.len()>MAX_BOXES||rows.windows(2).any(|x|x[0].key()>=x[1].key()){return Err(corrupt());}Ok(rows)
+}
+fn valid_machine_stack(stack:ItemStack,items:&ItemRegistry)->bool{
+    stack.item==ITEM_SHULKER_BOX&&stack.shulker_box.is_some()&&stack.count==1&&stack.durability.is_none()
+        &&stack.enchants.is_empty()&&crate::item::persistable_stack(stack,items)
+}
+fn apply_machines(model:&mut SaveGame,rows:&[MachineCarrier],items:&ItemRegistry,claims:&mut Vec<(BoxId,BoxOwner)>)->Result<(),SaveError>{
+    if rows.len()>MAX_BOXES||rows.windows(2).any(|x|x[0].key()>=x[1].key()){return Err(corrupt());}
+    // No raw box may leak through the projected DPT1, even on legacy signed profiles.
+    let worlds=std::iter::once(&model.world).chain(model.others.iter().map(|d|&d.world));
+    if worlds.flat_map(|w|w.dispensers.inventories.values()).flat_map(|i|i.slots.iter().flatten()).any(|s|s.item==ITEM_SHULKER_BOX||s.shulker_box.is_some()){return Err(corrupt());}
+    for row in rows {
+        if !valid_machine_stack(row.stack,items){return Err(corrupt());}
+        let w=if model.dimension.id()==row.dim {&mut model.world}else{&mut model.others.iter_mut().find(|d|d.dimension.id()==row.dim).ok_or_else(corrupt)?.world};
+        if !w.is_resident(row.pos)||w.get_block(row.pos)!=row.block||crate::dispenser::state(row.block).is_none(){return Err(corrupt());}
+        let slot=w.dispensers.inventories.get_mut(&row.pos).and_then(|inv|inv.slots.get_mut(row.slot as usize)).ok_or_else(corrupt)?;
+        if slot.is_some(){return Err(corrupt());}*slot=Some(row.stack);
+        claims.push((row.stack.shulker_box.ok_or_else(corrupt)?,BoxOwner::Packed));
+    }Ok(())
+}
 
 /// Quatro slots adicionais; o primeiro continua no nó legado.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -160,7 +196,7 @@ fn forbid(slots: impl IntoIterator<Item=Option<ItemStack>>) -> Result<(),SaveErr
     if slots.into_iter().flatten().any(|s|s.item==ITEM_SHULKER_BOX) { Err(corrupt()) } else { Ok(()) }
 }
 
-fn bind_game(game: &mut SaveGame, boxes: &ShulkerBoxes, bindings: &[Binding], items:&ItemRegistry)
+fn bind_game(game: &mut SaveGame, boxes: &ShulkerBoxes, bindings: &[Binding], machines:&[MachineCarrier], items:&ItemRegistry)
     -> Result<Vec<(BoxId,BoxOwner)>,SaveError>
 {
     if bindings.len() > MAX_BOXES { return Err(corrupt()); }
@@ -188,6 +224,7 @@ fn bind_game(game: &mut SaveGame, boxes: &ShulkerBoxes, bindings: &[Binding], it
     }
     bind_one!(&mut *game);
     for other in &mut game.others { bind_one!(other); }
+    apply_machines(game,machines,items,&mut got)?;
     if !pending.is_empty() || !boxes.validate_claims(got.iter().copied()) { return Err(corrupt()); }
     Ok(got)
 }
@@ -232,7 +269,7 @@ pub fn seal(inner:&[u8], boxes:&ShulkerBoxes, bindings:&[Binding], items:&ItemRe
 {
     if inner.len() > CAP_INNER { return Err(corrupt()); }
     let mut model = game_from_bytes(inner)?;
-    let claims = bind_game(&mut model,boxes,bindings,items)?;
+    let claims = bind_game(&mut model,boxes,bindings,&[],items)?;
     super::validate_hive_bundle_game(&model,Some(boxes))?;
     let payload = shulker_box_archive::encode(boxes,claims)?;
     if payload.is_empty() { return Ok(inner.to_vec()); }
@@ -272,9 +309,56 @@ pub fn seal_with_hoppers(inner:&[u8],boxes:&ShulkerBoxes,bindings:&[Binding],
     Ok(out)
 }
 
+pub(crate) fn seal_with_machines(inner:&[u8],boxes:&ShulkerBoxes,bindings:&[Binding],hoppers:&[HopperExtension],machines:&[MachineCarrier],items:&ItemRegistry)->Result<Vec<u8>,SaveError>{
+    if machines.is_empty(){return seal_with_hoppers(inner,boxes,bindings,hoppers,items);}
+    if inner.len()>CAP_INNER||bindings.len()+machines.len()>MAX_BOXES{return Err(corrupt());}
+    let mut model=game_from_bytes(inner)?;
+    let claims=bind_game(&mut model,boxes,bindings,machines,items)?;
+    apply_hoppers(&mut model,hoppers,items)?;
+    super::validate_hive_bundle_game(&model,Some(boxes))?;
+    let archive=shulker_box_archive::encode(boxes,claims)?;
+    let mut out=b"DVXL".to_vec();
+    for n in [MACHINE_VERSION,inner.len()as u32,archive.len()as u32,bindings.len()as u32,hoppers.len()as u32,machines.len()as u32]{out.extend_from_slice(&n.to_le_bytes());}
+    let mut ordered=bindings.to_vec();ordered.sort_unstable_by_key(|b|b.carrier);
+    for b in ordered{write_binding(&mut out,b);}
+    for row in hoppers{out.push(row.dimension);for n in [row.pos.x,row.pos.y,row.pos.z]{out.extend_from_slice(&n.to_le_bytes());}for slot in row.tail{write_slot(&mut out,slot);}}
+    for row in machines{
+        out.push(row.dim);for n in [row.pos.x,row.pos.y,row.pos.z]{out.extend_from_slice(&n.to_le_bytes());}
+        out.push(row.slot);out.extend_from_slice(&row.block.0.to_le_bytes());out.extend_from_slice(&row.stack.shulker_box.unwrap().get().to_le_bytes());write_slot(&mut out,Some(row.stack));
+    }
+    out.extend_from_slice(&archive);out.extend_from_slice(inner);out.extend_from_slice(&crc32(&out).to_le_bytes());Ok(out)
+}
+fn open_105(bytes:&[u8],items:&ItemRegistry)->Result<(SaveGame,ShulkerBoxes),SaveError>{
+    if bytes.len()<32||bytes.len()>CAP_PROFILE{return Err(corrupt());}
+    let (payload,crc)=bytes.split_at(bytes.len()-4);
+    if crc32(payload)!=u32::from_le_bytes(crc.try_into().unwrap()){return Err(SaveError::ChecksumMismatch);}
+    let mut r=Reader{data:payload,at:8};let inner_len=r.u32()?as usize;let box_len=r.u32()?as usize;
+    let n=r.u32()?as usize;let h=r.u32()?as usize;let m=r.u32()?as usize;
+    if inner_len>CAP_INNER||box_len==0||box_len>CAP_BOX_BYTES||n>MAX_BOXES||m==0||m>MAX_BOXES-n||h>CAP_HOPPER_ROWS{return Err(corrupt());}
+    let mut bindings=Vec::with_capacity(n);for _ in 0..n{let b=read_binding(&mut r)?;if bindings.last().is_some_and(|last:&Binding|last.carrier>=b.carrier){return Err(corrupt());}bindings.push(b);}
+    let mut hoppers=Vec::with_capacity(h);
+    let mut canonical=Vec::with_capacity(265);
+    for _ in 0..h{
+        let dimension=r.u8()?;let pos=r.ivec3(0)?;let mut tail=[None;4];
+        for slot in &mut tail{let start=r.at;*slot=r.slot(5)?;canonical.clear();write_slot(&mut canonical,*slot);if r.data[start..r.at]!=canonical{return Err(corrupt());}}
+        hoppers.push(HopperExtension{dimension,pos,tail});
+    }
+    let mut machines=Vec::with_capacity(m);
+    for _ in 0..m{
+        let dim=r.u8()?;let pos=r.ivec3(0)?;let slot=r.u8()?;let block=crate::block::BlockId(r.u16()?);let id=BoxId::new(r.u32()?).ok_or_else(corrupt)?;
+        let start=r.at;let mut stack=r.slot(70)?.ok_or_else(corrupt)?;canonical.clear();write_slot(&mut canonical,Some(stack));if r.data[start..r.at]!=canonical{return Err(corrupt());}
+        stack.shulker_box=Some(id);machines.push(MachineCarrier{dim,pos,slot,block,stack});
+    }
+    let boxes=shulker_box_archive::decode_unbound(r.take(box_len)?,items)?;
+    let mut model=game_from_bytes(r.take(inner_len)?)?;
+    if r.at!=payload.len(){return Err(corrupt());}
+    bind_game(&mut model,&boxes,&bindings,&machines,items)?;apply_hoppers(&mut model,&hoppers,items)?;
+    super::validate_hive_bundle_game(&model,Some(&boxes))?;Ok((model,boxes))
+}
 pub fn open(bytes:&[u8], items:&ItemRegistry) -> Result<(SaveGame,ShulkerBoxes),SaveError> {
+    if super::save_version_of(bytes)==Some(MACHINE_VERSION){return open_105(bytes,items);}
     if super::save_version_of(bytes)!=Some(HOPPER_VERSION) { return open_36(bytes,items); }
-    if bytes.len()<20 || bytes.len()>CAP_PROFILE {return Err(corrupt());}
+    if bytes.len()<20 || bytes.len()>CAP_PROFILE_37 {return Err(corrupt());}
     let (payload,crc)=bytes.split_at(bytes.len()-4);
     if crc32(payload)!=u32::from_le_bytes(crc.try_into().unwrap()) {return Err(SaveError::ChecksumMismatch);}
     let mut r=Reader{data:payload,at:8};
@@ -324,7 +408,7 @@ fn open_36(bytes:&[u8], items:&ItemRegistry) -> Result<(SaveGame,ShulkerBoxes),S
     let boxes = shulker_box_archive::decode_unbound(r.take(box_len)?,items)?;
     let mut model = game_from_bytes(r.take(inner_len)?)?;
     if r.at!=payload.len() { return Err(corrupt()); }
-    bind_game(&mut model,&boxes,&bindings,items)?;
+    bind_game(&mut model,&boxes,&bindings,&[],items)?;
     super::validate_hive_bundle_game(&model,Some(&boxes))?;
     Ok((model,boxes))
 }
@@ -373,12 +457,15 @@ impl QaSession {
         hoppers:&[HopperExtension],items:&ItemRegistry)
         -> Result<(),SaveError>
     {
+        self.write_with_machines(path,inner,bindings,hoppers,&[],items)
+    }
+    pub(crate) fn write_with_machines(&mut self,path:&std::path::Path,inner:&[u8],bindings:&[Binding],hoppers:&[HopperExtension],machines:&[MachineCarrier],items:&ItemRegistry)->Result<(),SaveError>{
         use std::io::{Read,Write};
         if !is_qa_save(path,&self.root) || path.canonicalize()?!=self.path
             || game_from_bytes(inner)?.base_seed!=self.base_seed
         { return Err(corrupt()); }
-        let bytes = seal_with_hoppers(inner,&self.boxes,bindings,hoppers,items)?;
-        if !matches!(super::save_version_of(&bytes),Some(VERSION | HOPPER_VERSION)) { return Err(corrupt()); }
+        let bytes=seal_with_machines(inner,&self.boxes,bindings,hoppers,machines,items)?;
+        if !matches!(super::save_version_of(&bytes),Some(VERSION | HOPPER_VERSION | MACHINE_VERSION)) { return Err(corrupt()); }
         let parent = self.path.parent().ok_or_else(corrupt)?;
         let temp = parent.join(TEMP_FILE);
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
@@ -424,4 +511,54 @@ pub fn collect_bindings<'a>(
     }
     if out.len()>MAX_BOXES { return Err(corrupt()); }
     Ok(out)
+}
+
+#[cfg(test)]
+mod machine_carrier_tests{
+    use super::*;
+    use crate::{dispenser::{self,Kind,State},item::{ITEM_DIAMOND,ItemName},math::Vec3,survival::SurvivalState};
+    #[test]
+    fn shulker105_codec_canonical_unique_and_legacy(){
+        let items=ItemRegistry::new();let mut world=World::new(117);
+        let p=IVec3::new(4,150,5);let q=p+IVec3::new(1,0,0);
+        let block=dispenser::block(State{kind:Kind::Dropper,facing:0,triggered:false});
+        for pos in [p,q]{world.set_block_quiet(pos,block);}
+        let keep=Some(ItemStack::new(&items,ITEM_DIAMOND,9));world.dispensers.inventories.get_mut(&q).unwrap().slots[0]=keep;
+        let feet=Vec3::new(4.5,151.,5.5);let player=super::super::PlayerSave::new(feet,0.,0.,feet,SurvivalState::new());
+        let inner=super::super::game_to_bytes(&world,Some(&player),&HashMap::new());
+        let mut boxes=ShulkerBoxes::default();let id=boxes.create_packed().unwrap();
+        let mut packed=ItemStack::new(&items,ITEM_SHULKER_BOX,1);packed.shulker_box=Some(id);packed.name=ItemName::new("Baú original");
+        let row=MachineCarrier{dim:world.dimension.id(),pos:p,slot:0,block,stack:packed};
+        let content=Some(ItemStack::new(&items,ITEM_DIAMOND,23));boxes.records.get_mut(&id).unwrap().chest.slots[26]=content;
+        let bytes=seal_with_machines(&inner,&boxes,&[],&[],&[row],&items).unwrap();
+        assert_eq!(super::super::save_version_of(&bytes),Some(MACHINE_VERSION));
+        let (model,archived)=open(&bytes,&items).unwrap();
+        assert_eq!(model.world.dispensers.inventories[&p].slots[0],Some(packed));
+        assert_eq!(model.world.dispensers.inventories[&q].slots[0],keep);
+        assert_eq!(archived.contents(id).unwrap().slots[26],content);
+        assert_eq!(seal_with_machines(&inner,&archived,&[],&[],&[row],&items).unwrap(),bytes);
+        for broken in [
+            MachineCarrier{slot:9,..row},MachineCarrier{pos:q,..row},MachineCarrier{dim:99,..row},
+            MachineCarrier{block:dispenser::block(State{kind:Kind::Dispenser,facing:0,triggered:false}),..row},
+            MachineCarrier{stack:ItemStack{shulker_box:None,..packed},..row},
+            MachineCarrier{stack:ItemStack{count:2,..packed},..row},
+            MachineCarrier{pos:p+IVec3::new(0,1,0),..row},
+        ]{assert!(seal_with_machines(&inner,&boxes,&[],&[],&[broken],&items).is_err());}
+        assert!(seal_with_machines(&inner,&boxes,&[],&[],&[row,row],&items).is_err());
+        assert!(seal_with_machines(&inner,&boxes,&[],&[],&[row,MachineCarrier{slot:1,..row}],&items).is_err());
+        // Re-check malformed decoded row despite a valid CRC.
+        for offset in [28usize,41,42,44,48,50]{
+            let mut corrupt_bytes=bytes.clone();corrupt_bytes[offset]^=0x80;
+            let end=corrupt_bytes.len()-4;let crc=crc32(&corrupt_bytes[..end]);corrupt_bytes[end..].copy_from_slice(&crc.to_le_bytes());
+            assert!(open(&corrupt_bytes,&items).is_err(),"offset {offset}");
+        }
+        let mut player=player;player.survival.inventory.slots[0]=Some(packed);
+        let legacy_inner=super::super::game_to_bytes(&world,Some(&player),&HashMap::new());
+        let old=[Binding{carrier:Carrier::Inventory(0),box_id:id}];
+        assert!(seal_with_machines(&legacy_inner,&boxes,&old,&[],&[row],&items).is_err());
+        let legacy=seal(&legacy_inner,&boxes,&old,&items).unwrap();
+        assert_eq!(seal_with_machines(&legacy_inner,&boxes,&old,&[],&[],&items).unwrap(),legacy);
+        assert_eq!(super::super::save_version_of(&legacy),Some(36));
+        println!("SHULKER_MACHINE_V105_CORE_OK canonical=1 malformed=13 duplicate=3 legacy_exact=1 preserve_slot=1");
+    }
 }
