@@ -118,7 +118,7 @@ impl<'a> Reader<'a>{
         let item=self.u16()?;let item=(item!=u16::MAX).then_some(ItemId(item));
         let egg_roll=self.u64()?;let tag=self.u8()?;let id=self.u64()?;let anchor=self.pos()?;
         let origin=origin_from(tag,id,anchor).ok_or(SaveError::CorruptChunk)?;
-        let p=Projectile{kind,origin,pos,vel,damage,age,lifetime,item,arrow_pickup:None,arrow_effect:None,egg_roll,recoverable:flags&1!=0,creative_owner:flags&2!=0};
+        let p=Projectile{kind,origin,pos,vel,damage,age,lifetime,item,arrow_pickup:None,arrow_effect:None,eye_flight:None,egg_roll,recoverable:flags&1!=0,creative_owner:flags&2!=0};
         valid_projectile(p).then_some(p).ok_or(SaveError::CorruptChunk)
     }
     fn bolt(&mut self)->Result<Bolt,SaveError>{

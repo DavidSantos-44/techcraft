@@ -881,6 +881,7 @@ impl App {
     fn new_game_with_initial(&mut self, seed:u64, mode:GameMode,
         (spawn_x,spawn_y,spawn_z):(i32,i32,i32), initial:Option<Vec<crate::chunk::Chunk>>) {
         self.magic_qa=None;
+        self.eye_qa=false;
         self.phantom_timing = None;
         self.phantom_qa = None;
         self.phantom_clock_trial = None;

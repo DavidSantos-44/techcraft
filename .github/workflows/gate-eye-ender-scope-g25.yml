@@ -1,0 +1,66 @@
+name: "TechCraft: olho do ender V116 cena T autenticada QA"
+on:
+  push:
+    branches: ['dot/qa-eye-ender-v116-escopo-g25']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  eye_scope:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: App real e coexistência V111/V116
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,experimental-jukebox-loot,qa-redstone-block eye_ -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw "Falha Eye: $status"}
+          foreach($marker in @('EYE_V116_V111_OK inner111=1 block=1 flight=1 counter=1 exact=1','EYE_V116_OK prior78=1 inner_exact=1 legacy=1 named=1 reopens=2 new_roll=1 corrupt_refused=1','EYE_FRAME_FILLED_OK throw=0 consume=0 roll=0 empty_insert=1')){
+             if($out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+          if(-not ($out|Where-Object {$_ -match '^EYE_APP_OK clicks=\d+ dropped=[1-9]\d* broken=[1-9]\d* named=1 two_reopens=1 duplicate=0 signed=1 ordinary_off=1$'})){throw 'Faltou App real assinado'}
+      - name: Preparar quatro arquivos e aplicar hashes de cópia
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $stage=Join-Path $env:RUNNER_TEMP ('eye-stage-' + $env:GITHUB_RUN_ID)
+          $out=@(cargo +stable run --locked --example dot_qa_eye_ender -- $stage)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'EYE_PREPARE_OK overworld=1 eyes=32 named=1 counter0=1 reopens=1 signed_root=1 signed_world=1 frame=12'){throw 'Falha prepare Eye'}
+          $target=Join-Path $env:RUNNER_TEMP ('eye-root-' + $env:GITHUB_RUN_ID)
+          New-Item -ItemType Directory -Path (Join-Path $target 'mundos')|Out-Null
+          . qa/visual-b/prepare-eye-ender-scene.ps1
+          $scene=Add-EyeEnderScene $target $stage
+          if($scene.Worlds.Count -ne 1 -or $scene.Hashes.Count -ne 4){throw 'Falha assembly Eye'}
+          "TECHCRAFT_TEST_EYE_ROOT=$target" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TECHCRAFT_TEST_EYE_STAGE=$stage" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Scene prepared App source unchanged
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,experimental-jukebox-loot,qa-redstone-block eye_prepared_scene_exact_menu_and_source_unchanged -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'EYE_PREPARED_APP_OK slug=qa-olhos-do-ender signed=1 ordinary_off=1 eyes32=1 frame=1 source_unchanged=1'){throw 'Falha entrada cena Eye'}
+      - name: Processo real do main autenticado
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --features qa-redstone-block --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Falha executável de prova'}
+          $out=@(& pwsh -NoProfile -File qa/visual-b/testa-raiz-processo.ps1 -GameExe (Join-Path $PWD 'target/debug/jogo-voxel-david.exe') -EyeStage $env:TECHCRAFT_TEST_EYE_STAGE)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'EYE_AUTH_PROCESS_OK T_on=1 normal_off=1 non_t_off=4 manifest_off=1 marker_off=1 source_unchanged=1'){throw 'Falha autenticação real Eye'}

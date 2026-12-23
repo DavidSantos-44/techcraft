@@ -60,6 +60,8 @@ pub mod digital;
 pub mod dimension;
 pub mod ecossistema;
 pub mod endgame;
+pub mod eye_ender;
+pub mod eye_ender_scope;
 mod projectile_archive;
 pub mod end_city;
 pub mod end_city_scene;

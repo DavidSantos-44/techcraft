@@ -17,7 +17,7 @@ const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,eye:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -34,6 +34,9 @@ pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
     PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode).map(Binding::root)
 }
 /// Immutable permission captured only by select() after all checks.
+pub fn authenticated_eye_root()->Option<&'static Path>{
+    PROCESS_BINDING.get().filter(|b|b.mode()=="T"&&b.eye).map(Binding::root)
+}
 pub fn authenticated_redstone_scope()->bool{
     PROCESS_BINDING.get().is_some_and(|b|b.mode()=="T"&&b.redstone)
 }
@@ -84,7 +87,7 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,source:String,exe:String}
+struct Manifest{kind:String,source:String,exe:String,eye:bool}
 fn manifest(package:&Path)->Result<Manifest,Error>{
     let raw=read(&package.join("previa-manifesto.json"),16*1024)?;
     let raw=raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
@@ -93,7 +96,8 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     let kind=field("tipo")?;let source=field("fonte")?;let exe=field("sha256")?;
     let version=kind.strip_prefix("previa-geral-").and_then(|v|v.parse::<u16>().ok()).ok_or(Error::Manifest)?;
     if version<23||!hex(&source,40)||!hex(&exe,64){return Err(Error::Manifest);}
-    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase()})
+    let eye=match json.get("eye_qa"){None=>false,Some(x)=>x.as_bool().ok_or(Error::Manifest)?};
+    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),eye})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.exe)
@@ -204,7 +208,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,eye:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -227,7 +231,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     flags(env,mode,&root)?;
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,&m.exe,env)?;}
     let redstone=mode=="T"&&redstone_scope(env,&root);
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone})
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,eye:mode=="T"&&m.eye})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())

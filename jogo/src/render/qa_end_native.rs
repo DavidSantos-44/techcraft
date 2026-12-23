@@ -143,6 +143,8 @@ mod tests {
         let has_geral23=std::env::var_os("TECHCRAFT_TEST_GENERAL23_ROOT").as_deref()==Some(root.as_os_str());
         let scenes23=["qa-cardume-de-peixes","qa-bolo-e-comparador"];
         if has_geral23 {expected.extend(scenes23);}
+        let has_eye_qa=std::env::var_os("TECHCRAFT_TEST_EYE_ROOT").as_deref()==Some(root.as_os_str());
+        if has_eye_qa{expected.push("qa-olhos-do-ender");}
 
 
         expected.sort_unstable();

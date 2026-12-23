@@ -867,6 +867,7 @@ pub struct Projectile {
     /// Não participa de dano, física ou decisão de colisão.
     pub(crate) arrow_pickup: Option<crate::item::ItemStack>,
     pub arrow_effect:Option<crate::tipped_arrow::ArrowEffect>,
+    pub eye_flight:Option<crate::eye_ender::Flight>,
     pub egg_roll: u64,
     pub recoverable: bool,
     /// A autoria criativa fica no disparo: alterar modo enquanto a
@@ -881,7 +882,7 @@ impl Projectile {
             ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg | ProjectileKind::DispenserEgg | ProjectileKind::DispenserSnowball => 5.0,
             _ => 6.0,
         };
-        Self { kind, origin:ProjectileOrigin::Unknown, pos, vel, damage, age: 0.0, lifetime, item: None, arrow_pickup:None, arrow_effect:None, egg_roll: 0, recoverable: false, creative_owner:false }
+        Self { kind, origin:ProjectileOrigin::Unknown, pos, vel, damage, age: 0.0, lifetime, item: None, arrow_pickup:None, arrow_effect:None, eye_flight:None, egg_roll: 0, recoverable: false, creative_owner:false }
     }
 
     pub fn with_origin(mut self,origin:ProjectileOrigin)->Self{self.origin=origin;self}
@@ -1435,6 +1436,7 @@ pub struct EndgameState {
     pub crystal_mask: u16,
     pub boss: Option<DragonBoss>,
     pub projectiles: Vec<Projectile>,
+    pub eye_counter:u64,
     pub dragon_breath: crate::breath::BreathField,
     pub lingering:crate::lingering::Clouds,
     pub crystal_link: CrystalLink,
@@ -1450,6 +1452,7 @@ impl Default for EndgameState {
             crystal_mask: (1u16 << CRYSTAL_COUNT) - 1,
             boss: None,
             projectiles: Vec::new(),
+            eye_counter:0,
             dragon_breath: crate::breath::BreathField::default(),lingering:crate::lingering::Clouds::default(),
             crystal_link: CrystalLink::default(),
             gateway_cooldown: 0.0,

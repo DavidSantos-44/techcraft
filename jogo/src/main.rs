@@ -102,6 +102,13 @@ fn main() {
             let (closure,sky)=jogo_voxel::launch_root::light_qa_modes();
             println!("LIGHT_QA_PROCESS_OK closure={} direct_sky={}",u8::from(closure),u8::from(sky));
         }
+        {
+            let scene=binding.root().join("mundos").join(jogo_voxel::eye_ender_scope::WORLD_SLUG).join(jogo_voxel::shell::WORLD_SAVE_FILE);
+            let enabled=if jogo_voxel::launch_root::authenticated_eye_root().is_some() && scene.is_file(){
+                jogo_voxel::save::load_game(&scene).is_ok_and(|g|jogo_voxel::eye_ender_scope::open_authenticated(&scene,&g))
+            }else{false};
+            println!("EYE_ROOT_SCOPE enabled={} mode={}",u8::from(enabled),binding.mode());
+        }
         return;
     }
     diag::init_for_launch(binding.is_general().then(||binding.root()));

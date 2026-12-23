@@ -1,6 +1,6 @@
 # Prova real do executável headless, do MESMO main e Start-GeralGame
 # usados pelo pacote. Não executa janela nem lê/escreve save do usuário.
-param([Parameter(Mandatory=$true)][string]$GameExe)
+param([Parameter(Mandatory=$true)][string]$GameExe,[string]$EyeStage)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Liga-Raiz-Geral.ps1')
 $base=Join-Path ([IO.Path]::GetTempPath()) ('tc-launch-root-'+[guid]::NewGuid().ToString('N'))
@@ -21,6 +21,7 @@ Set-Content -LiteralPath $helper -Value 'fixture helper não executado' -Encodin
 $helperSha=(Get-FileHash -LiteralPath $helper).Hash
 $manifestPath=Join-Path $package 'previa-manifesto.json'
 $manifest=@{tipo='previa-geral-23';fonte=$source;sha256=$exeSha;navio_preparador_sha256=$helperSha}
+if($EyeStage){$manifest.eye_qa=$true}
 $manifest|ConvertTo-Json|Set-Content -LiteralPath $manifestPath -Encoding utf8
 $manifestOriginal=Get-Content -LiteralPath $manifestPath -Raw
 $m=Geral-Manifest $package $exe
@@ -97,6 +98,17 @@ function Refuse([string]$cwd,[string]$reason) {
     Write-Output $r.stderr
     if($r.code -ne 1 -or $r.stderr -cnotmatch ("TECHCRAFT_LAUNCH_ROOT_REFUSED "+$reason)){throw "Processo não recusou $reason"}
 }
+if($EyeStage){
+    . (Join-Path $PSScriptRoot 'prepare-eye-ender-scene.ps1')
+    $eyeSource=@{}
+    foreach($rel in @('qa-eye-ender-root.txt','mundos/qa-olhos-do-ender/qa-eye-ender-world.txt','mundos/qa-olhos-do-ender/meta.cfg','mundos/qa-olhos-do-ender/mundo.dvxl')){
+        $eyeSource[$rel]=(Get-FileHash -LiteralPath (Join-Path $EyeStage $rel)).Hash
+    }
+    $null=Add-EyeEnderScene $roots.T $EyeStage
+    # Same signed scene in ordinary executable root must remain off.
+    New-Item -ItemType Directory -Path (Join-Path $package 'mundos') -Force|Out-Null
+    $null=Add-EyeEnderScene $package $EyeStage
+}
 foreach($mode in @('T','N','S','M-A','M-B')){
     Mode $mode
     $root=$roots[$mode]
@@ -105,11 +117,40 @@ foreach($mode in @('T','N','S','M-A','M-B')){
     $line=Get-Content -LiteralPath $stdout -Raw
     Write-Output $line
     if($p.ExitCode -ne 0 -or $line -cnotmatch ("TECHCRAFT_LAUNCH_ROOT_OK mode="+$mode+" root=")){throw "Binding $mode falhou"}
+    if($EyeStage){
+        $expectedEye=if($mode -ceq 'T'){1}else{0}
+        if($line -cnotmatch ("EYE_ROOT_SCOPE enabled="+$expectedEye+" mode="+$mode)){throw "Escopo Eye incorreto: $mode"}
+    }
 }
 # Normal, sem flags: mantém exe-dir apesar de cwd fora do pacote.
 Clear-Mode
 $env:TECHCRAFT_UPDATE_URL=$null;$env:TECHCRAFT_JAVA_REF=$null
 $r=Raw $outside;Write-Output $r.stdout
+if($EyeStage){
+    if($r.stdout -cnotmatch 'EYE_ROOT_SCOPE enabled=0 mode=normal'){throw 'Eye comum escapou da autorização'}
+    foreach($rpath in $eyeSource.Keys){
+        if((Get-FileHash -LiteralPath (Join-Path $EyeStage $rpath)).Hash -cne $eyeSource[$rpath] -or
+           (Get-FileHash -LiteralPath (Join-Path $roots.T $rpath)).Hash -cne $eyeSource[$rpath] -or
+           (Get-FileHash -LiteralPath (Join-Path $package $rpath)).Hash -cne $eyeSource[$rpath]){throw 'Fonte ou copia Eye modificada'}
+    }
+    # Authenticated T with the identical scene but manifest flag absent.
+    $manifest.Remove('eye_qa');$manifest|ConvertTo-Json|Set-Content -LiteralPath $manifestPath -Encoding utf8
+    Mode T;Set-GeralLaunchRoot $package $exe $roots.T 'T'
+    $negative=Raw $roots.T
+    if($negative.code -ne 0 -or $negative.stdout -cnotmatch 'EYE_ROOT_SCOPE enabled=0 mode=T'){throw 'Eye aceitou manifesto sem flag'}
+    Set-Content -LiteralPath $manifestPath -Value $manifestOriginal -Encoding utf8 -NoNewline
+    $manifest.eye_qa=$true
+    # Same bound process, missing per-world marker fails closed.
+    $roomMarker=Join-Path $roots.T 'mundos/qa-olhos-do-ender/qa-eye-ender-world.txt'
+    Remove-Item -LiteralPath $roomMarker
+    Mode T;Set-GeralLaunchRoot $package $exe $roots.T 'T'
+    $negative=Raw $roots.T
+    if($negative.code -ne 0 -or $negative.stdout -cnotmatch 'EYE_ROOT_SCOPE enabled=0 mode=T'){throw 'Eye aceitou cena sem marker'}
+    Copy-Item -LiteralPath (Join-Path $EyeStage 'mundos/qa-olhos-do-ender/qa-eye-ender-world.txt') -Destination $roomMarker
+    if((Get-FileHash -LiteralPath $roomMarker).Hash -cne $eyeSource['mundos/qa-olhos-do-ender/qa-eye-ender-world.txt']){throw 'Marker Eye mudou'}
+    Write-Output 'EYE_AUTH_PROCESS_OK T_on=1 normal_off=1 non_t_off=4 manifest_off=1 marker_off=1 source_unchanged=1'
+    Clear-Mode
+}
 if($r.code -ne 0 -or $r.stdout -cnotmatch 'TECHCRAFT_LAUNCH_ROOT_OK mode=normal root=' -or $r.stdout -notmatch ([regex]::Escape((Split-Path -Leaf $package)))){throw 'Modo comum não preservou exe-dir'}
 # Provas negativas do processo, sem depender de preflight PowerShell.
 Mode T;Set-GeralLaunchRoot $package $exe $roots.T 'T'

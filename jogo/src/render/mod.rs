@@ -87,7 +87,7 @@ use crate::farming::{
 use crate::furnace::{is_furnace_fuel, FurnaceClock, FurnaceKind, FurnaceState, FURNACE_STEP_SECS};
 use crate::endgame::{
     build_exit_portal, chorus_teleport_target, crystal_explosion_damage, crystal_index_at,
-    crystal_positions, eye_throw_velocity, infernal_fortress_center, insert_eye, locator_hint,
+    crystal_positions, infernal_fortress_center, insert_eye, locator_hint,
     activate_outer_island_chests_with_chest_events, nearest_stronghold, player_in_final_portal, ray_hit_aabb,
     update_dragon,
     EndgameState, Projectile, ProjectileEvent, ProjectileKind, FINAL_ARRIVAL,
@@ -2490,6 +2490,8 @@ struct App {
     advancement_scope:Option<std::path::PathBuf>,
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
+    eye_qa:bool,
+    #[cfg(test)] eye_test_root:Option<std::path::PathBuf>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
     advancement_screen:Option<crate::hud::advancement_screen::Screen>,
@@ -2812,6 +2814,8 @@ impl App {
             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
             advancement_session:None,
             magic_qa:None,
+            eye_qa:false,
+            #[cfg(test)] eye_test_root:None,
             #[cfg(test)] magic_test_root:None,
             advancement_toasts:Default::default(),
             advancement_screen:None,
@@ -5449,19 +5453,28 @@ impl App {
         // direção da fortaleza mais perto e cai como item de volta.
         if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_EYE_OF_ENDER) {
             let aiming_frame = hit.map(|h| h.id) == Some(crate::block::FINAL_FRAME);
+            if self.eye_qa&&hit.map(|h|h.id)==Some(crate::block::FINAL_FRAME_EYE){return;}
             if !aiming_frame {
                 if self.world.dimension != Dimension::Overworld {
                     println!("O olho do vazio so localiza a fortaleza no mundo principal (F3 mostra a dica da dimensao atual).");
                     return;
                 }
                 let (target, _) = nearest_stronghold(self.base_seed, self.player.pos);
-                let vel = eye_throw_velocity(self.player.pos, target);
-                self.endgame.projectiles.push(Projectile::new(
-                    ProjectileKind::Eye,
-                    eye + dir * 0.6,
-                    vel,
-                    0.0,
-                ).with_origin(crate::endgame::ProjectileOrigin::Player));
+                if self.eye_qa {
+                    if !crate::eye_ender_scope::scope(&self.world){return;}
+                    let start=crate::chunk::ChunkPos::from_world(self.player.pos.x.floor()as i32,self.player.pos.z.floor()as i32);
+                    let goal=crate::chunk::ChunkPos::from_world(target.x,target.z);
+                    if start.x.abs_diff(goal.x)>100||start.z.abs_diff(goal.z)>100||self.endgame.projectiles.len()>=64{return;}
+                    let bb=self.player.aabb();
+                    let from=Vec3::new(self.player.pos.x,(bb.min.y+bb.max.y)*0.5,self.player.pos.z);
+                    let held=self.held_stack().unwrap();
+                    let Some(projectile)=crate::eye_ender::launch(self.world.seed,&mut self.endgame.eye_counter,from,target,held)else{return;};
+                    self.endgame.projectiles.push(projectile);
+                    self.audio.play(Sound::EyeLaunch,1.0);
+                } else {
+                    let vel=crate::endgame::eye_throw_velocity(self.player.pos,target);
+                    self.endgame.projectiles.push(Projectile::new(ProjectileKind::Eye,eye+dir*0.6,vel,0.).with_origin(crate::endgame::ProjectileOrigin::Player));
+                }
                 if self.survival.mode == GameMode::Survival {
                     let slot = self.survival.inventory.selected;
                     self.survival.inventory.consume_from(slot, 1);
@@ -9943,6 +9956,11 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[allow(unused_mut)]
+                let mut eye_authorized=crate::eye_ender_scope::open_authenticated(path,&loaded);
+                #[cfg(test)]
+                if let Some(root)=self.eye_test_root.as_ref(){eye_authorized=crate::eye_ender_scope::open_for_root(root,path,&loaded);}
+                if crate::eye_ender_scope::has_state(&loaded)&&!eye_authorized{return Err("V116 reservado à cena T autenticada do olho do Ender".into());}
                 #[cfg(feature = "qa-cat-arena")]
                 let cat_session = self.load_cat_qa(path, &loaded.world)?;
                 let natural_session = natural_day_fraction.is_some();
@@ -9988,6 +10006,7 @@ impl App {
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
+                self.eye_qa=eye_authorized;
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){
@@ -10274,9 +10293,29 @@ impl App {
         if !self.endgame.projectiles.is_empty() {
             let mut projectiles = std::mem::take(&mut self.endgame.projectiles);
             if projectiles.len() > 64 {
-                projectiles.drain(..projectiles.len() - 64);
+                let mut excess=projectiles.len()-64;
+                projectiles.retain(|p|{if excess>0&&p.eye_flight.is_none(){excess-=1;false}else{true}});
             }
             for mut projectile in projectiles {
+                if projectile.eye_flight.is_some(){
+                    if !self.eye_qa{self.endgame.projectiles.push(projectile);continue;}
+                    match crate::eye_ender::step(&mut projectile,dt,self.drops.len()<crate::drops::DROP_ARCHIVE_LIMIT){
+                        Some(crate::eye_ender::Step::Flying)=>self.endgame.projectiles.push(projectile),
+                        Some(crate::eye_ender::Step::Drop)=>{
+                            let (listener,right)=(self.player.eye(),self.right_vec());
+                            self.audio.play_at(Sound::EyeDeath,listener,right,projectile.pos);
+                            let mut stack=ItemStack::new(&self.items,ITEM_EYE_OF_ENDER,1);stack.name=projectile.eye_flight.unwrap().name;
+                            self.drops.push(DroppedItem::new(stack,projectile.pos,Vec3::new(0.,1.,0.)));
+                        },
+                        Some(crate::eye_ender::Step::Break)=>{
+                            let (listener,right)=(self.player.eye(),self.right_vec());
+                            self.audio.play_at(Sound::EyeDeath,listener,right,projectile.pos);
+                        },
+                        Some(crate::eye_ender::Step::Expired)=>{},
+                        None=>unreachable!("typed eye flight"),
+                    }
+                    continue;
+                }
                 if matches!(projectile.kind,ProjectileKind::PlayerArrow|ProjectileKind::DispenserArrow) {
                     let player_arrow=projectile.kind==ProjectileKind::PlayerArrow;
                     #[cfg(feature="experimental-jukebox-loot")]
@@ -16538,6 +16577,7 @@ mod tests_entrada_end_real {
         assert_eq!(app.survival.inventory.count_item(ITEM_EYE_OF_ENDER), 1);
         assert_eq!(app.endgame.projectiles.len(), 1);
         let p = app.endgame.projectiles[0];
+        assert!(p.eye_flight.is_none());assert_eq!(app.endgame.eye_counter,0);
         let (target, _) = nearest_stronghold(SEED, feet);
         let toward = center_of(target) - feet;
         let dxz = Vec3::new(toward.x, 0., toward.z).normalized();
@@ -23896,3 +23936,5 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+#[cfg(test)] mod eye_ender_app_test;
