@@ -1,0 +1,43 @@
+name: "TechCraft QA: alga, apoio e conversão fonte"
+on:
+  push:
+    branches: ['dot/qa-kelp-agua-apoio']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: QA headless World descartável e processamento
+        run: |
+          $out=@(cargo test --locked --no-default-features --features experimental-kelp-core --test dot_kelp_water_qa --test dot_kelp_core -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'KELP_WATER_QA_OK support=7 veto=6 source_converted=10 chain=3 rehead=1 support_break=2 lateral_manual_veto=1 lateral_growth=1 age_limit=25 control_unchanged=2 external_edit=1 no_registry_save=1',
+            'KELP_CORE_QA_OK ages=26 body=1 growth_chance=0.14 chain=26 recipes=3 invalid=3 fixture_xp=1 furnace=20 smoker=20 campfire=600 compact=9 eat=16 no_placement_save=1'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Kelp QA'}
+      - name: Default preservado
+        run: cargo test --locked --no-default-features --test dot_kelp_core --test dot_comer

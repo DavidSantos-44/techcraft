@@ -28,14 +28,14 @@ fn kelp_core_processing_and_bounded_growth(){
         let state=State::Head(age);
         assert_eq!(State::decode(state.id().unwrap()),Some(state));
         assert_eq!(placement_age(age),if age==25{None}else{Some(state)});
-        for water in [WaterTarget::Source,WaterTarget::Falling]{
+        for water in [WaterTarget::Source,WaterTarget::Falling,WaterTarget::Horizontal]{
             let grow=random_growth(state,water,0.13999);
             if age==25{assert!(grow.is_none());}else{
                 assert_eq!(grow,Some(Growth{previous:State::Body,next:State::Head(age+1),source_water:true}));
             }
             assert!(random_growth(state,water,0.14).is_none());
         }
-        for water in [WaterTarget::Horizontal,WaterTarget::Dry,WaterTarget::Unknown]{
+        for water in [WaterTarget::Dry,WaterTarget::Unknown]{
             assert!(random_growth(state,water,0.0).is_none());
         }
     }
