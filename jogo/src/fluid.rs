@@ -72,6 +72,12 @@ pub(crate) fn boundary_closure_enabled()->bool {
 
 #[cfg(feature="qa-light-boundary-closure")]
 #[derive(Default)]
+struct BoundaryNotifications {
+    order:Vec<ChunkPos>,
+    seen:HashSet<ChunkPos>,
+}
+#[cfg(feature="qa-light-boundary-closure")]
+#[derive(Default)]
 struct BoundaryRepair {
     queue:VecDeque<ChunkPos>,
     queued:HashSet<ChunkPos>,
@@ -79,16 +85,36 @@ struct BoundaryRepair {
     scratch:(Vec<u8>,Vec<u8>),
     publish:VecDeque<ChunkPos>,
     published:Vec<ChunkPos>,
+    // Contrato histórico da API não seletiva: grupo inteiro, mesmo
+    // quando o rascunho é idêntico. Só o caminho !FOR_MESH instancia
+    // a caixa/coleções; o App seletivo mantém apenas um ponteiro nulo.
+    notifications:Option<Box<BoundaryNotifications>>,
     units:u64,
     neighbor_wakes:u64,
     legacy_units:u64,
 }
 #[cfg(feature="qa-light-boundary-closure")]
 impl BoundaryRepair {
-    fn enqueue(&mut self,pos:ChunkPos,world:&World) {
-        if world.contains_chunk(pos)&&self.queued.insert(pos){self.queue.push_back(pos);}
+    fn enqueue<const FOR_MESH:bool>(&mut self,pos:ChunkPos,world:&World) {
+        if world.contains_chunk(pos)&&self.queued.insert(pos){
+            self.queue.push_back(pos);
+            if !FOR_MESH {
+                let group=self.notifications.get_or_insert_with(||Box::new(BoundaryNotifications::default()));
+                if group.seen.insert(pos){group.order.push(pos);}
+            }
+        }
     }
-    fn take_units(&mut self,world:&mut World,pending:&mut VecDeque<ChunkPos>,max:usize)->Vec<ChunkPos> {
+    fn finish<const FOR_MESH:bool>(&mut self,world:&World)->Vec<ChunkPos>{
+        if FOR_MESH {
+            return std::mem::take(&mut self.published);
+        }
+        self.published.clear();
+        let Some(group)=self.notifications.take() else{return Vec::new()};
+        let mut done=group.order;
+        done.retain(|&pos|world.contains_chunk(pos));
+        done
+    }
+    fn take_units<const FOR_MESH:bool>(&mut self,world:&mut World,pending:&mut VecDeque<ChunkPos>,max:usize)->Vec<ChunkPos> {
         if max==0{return Vec::new()}
         let (external,touched)=world.take_light_repair_pending();
         // Mudanças externas são notificadas pela geometria e pelas
@@ -98,12 +124,12 @@ impl BoundaryRepair {
             self.publish.clear();
             self.drafts.retain(|p,_|world.contains_chunk(*p));
         }
-        for p in external.into_iter().chain(pending.drain(..)){self.enqueue(p,world);}
+        for p in external.into_iter().chain(pending.drain(..)){self.enqueue::<FOR_MESH>(p,world);}
         for pos in touched {
             for p in [pos,pos.offset(1,0),pos.offset(-1,0),pos.offset(0,1),pos.offset(0,-1)] {
                 // Um rascunho pode ter lido uma versão síncrona antiga.
                 // Sem rascunho, a face real já foi conferida no World.
-                if self.drafts.contains_key(&p){self.enqueue(p,world);}
+                if self.drafts.contains_key(&p){self.enqueue::<FOR_MESH>(p,world);}
             }
         }
         for _ in 0..max {
@@ -117,7 +143,7 @@ impl BoundaryRepair {
                 for (side,(dx,dz)) in [(1,0),(-1,0),(0,1),(0,-1)].into_iter().enumerate(){
                     if faces&(1<<side)!=0 {
                         let prior=self.queue.len();
-                        self.enqueue(pos.offset(dx,dz),world);
+                        self.enqueue::<FOR_MESH>(pos.offset(dx,dz),world);
                         self.neighbor_wakes+=u64::from(self.queue.len()!=prior);
                     }
                 }
@@ -127,12 +153,19 @@ impl BoundaryRepair {
                     keys.sort_unstable();
                     self.publish.extend(keys);
                 }
-                let Some(pos)=self.publish.pop_front() else {return std::mem::take(&mut self.published)};
+                let Some(pos)=self.publish.pop_front() else {return self.finish::<FOR_MESH>(world)};
                 if let Some(draft)=self.drafts.remove(&pos){
                     if world.boundary_repair_publish(pos,draft)&&!self.published.contains(&pos){self.published.push(pos);}
                 }
-                if self.publish.is_empty() {return std::mem::take(&mut self.published)}
+                if self.publish.is_empty() {return self.finish::<FOR_MESH>(world)}
             }
+        }
+        // Sem publicação quando os canais eram iguais: se a última
+        // unidade consumiu a fila exatamente no orçamento, entregue
+        // aqui; backlog==0 não pode deixar a notificação para o futuro.
+        // No caminho seletivo isto é removido em monomorfização.
+        if !FOR_MESH && self.queue.is_empty() && self.drafts.is_empty(){
+            return self.finish::<FOR_MESH>(world);
         }
         Vec::new()
     }
@@ -252,7 +285,7 @@ impl FluidSystem {
     ) -> Vec<ChunkPos> {
         #[cfg(feature="qa-light-boundary-closure")]
         if boundary_closure_enabled(){
-            let result=self.boundary_repair.take_units(world,&mut self.light_pending,max_units);
+            let result=self.boundary_repair.take_units::<FOR_MESH>(world,&mut self.light_pending,max_units);
             if max_units>0 {self.light_queued.clear();}
             return result;
         }

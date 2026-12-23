@@ -87,3 +87,22 @@ durante relight também passou na bancada local.
 Não é prova de frequência de nascentes nem autorização para relaxar
 veto. Não substitui gate Windows ou teste visual Acer. Mantém piloto
 e modo normal desligados; publicação somente ramo QA.
+
+## Delta do contrato de notificações não seletivas
+
+`process_light_units` e o caminho não seletivo mantêm a notificação
+do grupo inteiro, incluindo canais que ficaram byte-idênticos. O
+rastreamento é deduplicado, residente e entregue na própria unidade
+que encerra o lote mesmo quando não há rascunho a publicar. A caixa
+de notificações só é instanciada em `!FOR_MESH`; o caminho seletivo
+continua notificando apenas alterações e não executa o rastreamento.
+Não mudou nenhum cálculo de luz, água, orçamento ou fila seletiva.
+
+O teste histórico de reentrada/edição conserva backlog inicial 4 e
+interrupção após 2 unidades no legado; o fechamento conta trabalho
+real, interrompe após uma unidade com backlog positivo e, no recorte
+fechado de dois chunks, permite 32 unidades (15 níveis por região
+mais duas publicações). Resultado Linux: 19/32 nas duas situações do
+fechamento, 4/8 no legado; 2 notificações exatas, 14→0 e sem ressurgir
+em nenhum passo, backlog final0. Suite integral `agua_vanilla`: 26/26
+em ambos os modos e um teste de medição manual ignorado em cada.
