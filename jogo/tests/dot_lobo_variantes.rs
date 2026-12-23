@@ -15,7 +15,7 @@ fn nine_variants_rules_and_exact_legacy_save(){
         for color in C::ALL{assert!(layers.insert(variant.entity_layer(S::Tame,color)));}
     }
     assert_eq!(layers.len(),162);assert_eq!(layers.iter().copied().max(),Some(161));
-    let base=WolfRecord{id:700,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:40.,anger:0.,tamed:true,sitting:true,collar:C::Red,variant:V::Pale};
+    let base=WolfRecord{id:700,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:40.,anger:0.,tamed:true,sitting:true,collar:C::Red,variant:V::Pale,armor:None};
     let mut w=World::new(114);
     let mut old=Vec::new();
     for collar in C::ALL{

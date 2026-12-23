@@ -109,7 +109,7 @@ fn belongs(tab: CreativeTab, def: &ItemDef) -> bool {
         | ITEM_ACTIVATOR_RAIL | ITEM_ENDER_PEARL | ITEM_EYE_OF_ENDER);
     let combat = def.armor.is_some() || def.tool.is_some_and(|t| matches!(t.kind, ToolKind::Sword | ToolKind::Axe))
         || matches!(id, ITEM_BOW | ITEM_ARROW | ITEM_SHIELD | ITEM_LEATHER_HORSE_ARMOR
-        | ITEM_IRON_HORSE_ARMOR | ITEM_GOLDEN_HORSE_ARMOR | ITEM_DIAMOND_HORSE_ARMOR
+        | ITEM_IRON_HORSE_ARMOR | ITEM_GOLDEN_HORSE_ARMOR | ITEM_DIAMOND_HORSE_ARMOR | ITEM_WOLF_ARMOR
         | ITEM_TNT | ITEM_END_CRYSTAL | ITEM_SNOWBALL | ITEM_FIREWORK_ROCKET);
     let drink = id == ITEM_MILK_BUCKET || crate::alchemy::is_potion(id);
     let food = def.food.is_some() || drink || matches!(id, ITEM_CAKE);
@@ -171,6 +171,7 @@ mod tests {
         assert!(crate::alchemy::all_potions().into_iter()
             .all(|potion| has(Food, crate::alchemy::potion_item(potion))));
         assert!(has(Search, ITEM_DIAMOND) && !has(Personal, ITEM_DIAMOND));
+        assert!(has(Combat,ITEM_WOLF_ARMOR)&&!has(Ingredients,ITEM_WOLF_ARMOR)&&has(Tools,ITEM_BRUSH)&&has(Ingredients,ITEM_ARMADILLO_SCUTE));
         let all = creative_offers(&items, "", &str::trim);
         let shown: Vec<_> = CREATIVE_TABS.into_iter().filter(|&tab| tab != Search)
             .flat_map(|tab| creative_tab_offers(&items, tab, "", &str::trim)).collect();

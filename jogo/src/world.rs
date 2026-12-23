@@ -96,6 +96,7 @@ pub struct World {
     farm_archive: Vec<u8>,
     pig_saddle_ids: Vec<u64>,
     wolf_archive:Vec<crate::wolf::WolfRecord>,
+    armadillo_archive:Vec<crate::armadillo::ArmadilloRecord>,
     // Instantâneo do chão por dimensão, separado da lista viva da casca.
     drop_archive: Vec<crate::drops::DroppedItem>,
     orb_archive: Vec<crate::drops::XpOrb>,
@@ -151,6 +152,7 @@ impl World {
             farm_archive: Vec::new(),
             pig_saddle_ids:Vec::new(),
             wolf_archive:Vec::new(),
+            armadillo_archive:Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
             boat_archive: Vec::new(),
@@ -684,6 +686,12 @@ impl World {
         std::mem::take(&mut self.campfire_archive)
     }
 
+    pub fn set_armadillo_records(&mut self,records:&[crate::armadillo::ArmadilloRecord])->bool{
+        if !crate::armadillo::valid(records){return false;}
+        self.armadillo_archive=records.to_vec();true
+    }
+    pub fn armadillo_records(&self)->&[crate::armadillo::ArmadilloRecord]{&self.armadillo_archive}
+    pub fn take_armadillo_records(&mut self)->Vec<crate::armadillo::ArmadilloRecord>{std::mem::take(&mut self.armadillo_archive)}
     pub fn set_wolf_records(&mut self,records:&[crate::wolf::WolfRecord])->bool{
         if !crate::wolf::valid(records){return false;}
         self.wolf_archive=records.to_vec();true

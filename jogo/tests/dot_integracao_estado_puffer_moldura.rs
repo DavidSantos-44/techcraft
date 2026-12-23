@@ -488,7 +488,7 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
     // WLF1 is a genuinely independent envelope; exact inner v73
     // can be restored and validated, all fifteen lower footers intact.
     let inner73=first.as_ref().unwrap().clone();
-    let pet=jogo_voxel::wolf::WolfRecord{id:3011,rng:9,pos:Vec3::new(8.5,163.,8.5),yaw:0.,health:40.,anger:0.,tamed:true,sitting:true,collar:jogo_voxel::dye_palette::DyeColor::Red,variant:jogo_voxel::wolf_variant::WolfVariant::Pale};
+    let pet=jogo_voxel::wolf::WolfRecord{id:3011,rng:9,pos:Vec3::new(8.5,163.,8.5),yaw:0.,health:40.,anger:0.,tamed:true,sitting:true,collar:jogo_voxel::dye_palette::DyeColor::Red,variant:jogo_voxel::wolf_variant::WolfVariant::Pale,armor:None};
     let wild=jogo_voxel::wolf::WolfRecord{id:3013,rng:11,health:7.,anger:12.,tamed:false,sitting:false,..pet};
     let wolves=[pet,wild];assert!(world.set_wolf_records(&wolves));
     for _ in 0..2{

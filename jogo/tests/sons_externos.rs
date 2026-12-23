@@ -282,7 +282,7 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra e folhas (4); mais o clique legado
     // random/click = 11 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 81);
+    assert_eq!(pack.events_total(), 82);
     assert_eq!(pack.events_covered(), 11);
     assert!(!pack.has_rain());
 
@@ -828,7 +828,7 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: cobertura tem que ser 81/81 (antes: clique UI
+    // 1.21.1: cobertura tem que ser 82/82 (antes: clique UI
     // caía no procedural por procurar random/click, e mob era
     // só porco/zumbi genéricos.
     let dir = TempDir::new("completo");
@@ -895,12 +895,16 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
     ] {
         dir.write(rel, FIXTURE_OGG);
     }
+    // O evento do tatu usa o sounds.json local, sem adivinhar o tronco
+    // do arquivo. Esta amostra é sintetizada pela fixture do projeto.
+    dir.write("sons/sounds/qa/armadillo.ogg", FIXTURE_OGG);
+    dir.write("sons/sounds.json", br#"{"entity.armadillo.ambient":{"sounds":["qa/armadillo"]}}"#);
     let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
     assert_eq!(pack.events_covered(), pack.events_total());
-    assert_eq!(pack.events_total(), 81);
+    assert_eq!(pack.events_total(), 82);
     assert!(pack.has_rain());
     let report = pack.procedural_report().join("\n");
-    assert!(report.contains("todos os 81 eventos"), "{report}");
+    assert!(report.contains("todos os 82 eventos"), "{report}");
 }
 
 #[test]

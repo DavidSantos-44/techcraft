@@ -194,6 +194,7 @@ mod pigs_ui;
 mod wolf_ui;
 #[cfg(feature="qa-wolf-entity-atlas")]
 mod entity_atlas;
+mod armadillo_ui;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
@@ -2544,6 +2545,15 @@ struct App {
     updater: crate::updater::UpdateInbox,
 }
 
+impl App{
+    fn update_armadillo_threats_qa(&mut self,dt:f32){
+        let world=&self.world;
+        let extra=self.wither.iter().filter(|w|w.health>0.&&world.is_resident(w.pos.block_pos())).map(|w|w.pos)
+            .chain(self.phantom_qa.iter().flat_map(|e|e.undead_threat_positions(world)));
+        crate::armadillo::update_threats_with_extra(&mut self.mobs,world,self.player.pos,
+            self.player.sprinting||self.pig_mount.is_some()||self.horses.ridden().is_some()||self.boats.ridden().is_some()||self.carts.ridden().is_some(),dt,extra);
+    }
+}
 impl App {
     fn new() -> Self {
         let mut app = Self::build(|| AudioEngine::new(std::path::PathBuf::from("audio.cfg")));
@@ -3223,7 +3233,7 @@ impl App {
             MobKind::Squid=>MobVoice::Squid,MobKind::GlowSquid=>MobVoice::GlowSquid,
             MobKind::Sheep => MobVoice::Sheep,
             MobKind::Rabbit => MobVoice::Rabbit,
-            MobKind::Wolf=>MobVoice::Wolf,
+            MobKind::Wolf=>MobVoice::Wolf,MobKind::Armadillo=>MobVoice::Armadillo,
             MobKind::Zombie => MobVoice::Zombie,
             MobKind::Spider => MobVoice::Spider,
             MobKind::Enderman => MobVoice::Enderman,
@@ -5318,6 +5328,7 @@ impl App {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
                 if !block_closer && self.try_use_pig(index){return;}
                 if !block_closer && self.use_wolf_qa(index){return;}
+                if !block_closer && self.use_armadillo_qa(index){return;}
                 if !block_closer && self.eco.is_none() && self.mobs[index].kind == MobKind::Sheep
                     && self.held_stack().is_some_and(|item| crate::dye_palette::DyeColor::from_dye(item.item).is_some())
                 {
@@ -9359,6 +9370,12 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar os lobos. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        let arm_clock=self.farm_clock;
+        if !self.world.set_armadillo_records(&crate::armadillo::snapshot(&self.mobs,arm_clock))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_armadillo_records(&crate::armadillo::snapshot(&d.mobs,arm_clock))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar tatus. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         let now = self.farm_clock;
         let archive = |world: &mut World, mobs: &[Mob]| {
             world.set_farm_records(&crate::farm_save::snapshot(mobs, now))?;
@@ -9734,6 +9751,7 @@ impl App {
                         let ok=crate::squid::restore(&mut state.mobs,&state.world.take_squid_records());
                         debug_assert!(ok);
                         let ok=crate::wolf::restore(&mut state.mobs,&state.world.take_wolf_records());debug_assert!(ok);
+                        let ok=crate::armadillo::restore(&mut state.mobs,&state.world.take_armadillo_records(),0);debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -9809,6 +9827,7 @@ impl App {
                 Self::restore_pig_saddles(&mut self.mobs,self.world.pig_saddle_ids());self.pig_mount=None;
                 let ok=crate::squid::restore(&mut self.mobs,&self.world.take_squid_records());debug_assert!(ok);
                 let ok=crate::wolf::restore(&mut self.mobs,&self.world.take_wolf_records());debug_assert!(ok);
+                let ok=crate::armadillo::restore(&mut self.mobs,&self.world.take_armadillo_records(),0);debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -10720,6 +10739,7 @@ impl App {
         let precipitating = self.world.dimension == Dimension::Overworld
             && self.weather.kind.is_precipitating()
             && self.weather.intensity > 0.35;
+        self.update_armadillo_threats_qa(dt);
         self.farm_acc += dt.min(0.1);
         while self.farm_acc >= 0.05 {
             self.farm_acc -= 0.05;
@@ -11645,7 +11665,7 @@ impl App {
                                         ToolKindHint::Shovel
                                     }
                                     crate::block::ToolKind::Hoe => ToolKindHint::Hoe,
-                                    crate::block::ToolKind::Igniter | crate::block::ToolKind::Shears => {
+                                    crate::block::ToolKind::Igniter | crate::block::ToolKind::Shears | crate::block::ToolKind::Brush => {
                                         ToolKindHint::Other
                                     }
                                 }),

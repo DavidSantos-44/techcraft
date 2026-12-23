@@ -26,7 +26,7 @@ pub fn scene()->(World,PlayerSave){
         }
     }}
     world.relight_positions(&[cp]);
-    let wolf=WolfRecord{id:WOLF_ID,rng:9,pos:Vec3::new(8.5,(y+1)as f32,8.5),yaw:0.,health:wolf::WILD_HEALTH,anger:0.,tamed:false,sitting:false,collar:jogo_voxel::dye_palette::DyeColor::Red,variant:jogo_voxel::wolf_variant::WolfVariant::Pale};
+    let wolf=WolfRecord{id:WOLF_ID,rng:9,pos:Vec3::new(8.5,(y+1)as f32,8.5),yaw:0.,health:wolf::WILD_HEALTH,anger:0.,tamed:false,sitting:false,collar:jogo_voxel::dye_palette::DyeColor::Red,variant:jogo_voxel::wolf_variant::WolfVariant::Pale,armor:None};
     assert!(world.set_wolf_records(&[wolf]));
     let feet=wolf.pos+Vec3::new(0.,0.,2.5);
     let d=wolf.pos+Vec3::new(0.,0.4,0.)-Player::new(feet).eye();

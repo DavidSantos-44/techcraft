@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,Armadillo,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 43;
+pub const ENTITY_SHEET_COUNT: u32 = 44;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::Armadillo,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -130,6 +130,7 @@ impl EntitySheet {
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
         if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
+        else if self==Self::Armadillo{tex::TILE_ARMADILLO_SHEET}
         else if self==Self::Squid{tex::TILE_SQUID_SHEET}
         else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
         else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
@@ -829,6 +830,7 @@ fn humanoid(
 
 /// Malha do indivíduo: a pele permanece ao retirar a camada de lã.
 pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<MobPart> {
+    if mob.kind==MobKind::Armadillo{return armadillo_parts(mob.armadillo_rolled(),params.swing);}
     if mob.kind==MobKind::Wolf{
         let sheet=if mob.wolf_tamed(){EntitySheet::WolfTame}else if mob.wolf_angered(){EntitySheet::WolfAngry}else{EntitySheet::WolfWild};
         return wolf_parts(sheet,mob.wolf_sitting(),params.swing);
@@ -854,6 +856,7 @@ pub fn wool_part_tint(mob: &crate::mobs::Mob, part: &MobPart) -> [f32;3] {
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
     match kind {
+        Armadillo=>armadillo_parts(false,params.swing),
         Wolf=>wolf_parts(EntitySheet::WolfWild,false,params.swing),
         Squid|GlowSquid=>{
             let sheet=if kind==Squid{EntitySheet::Squid}else{EntitySheet::GlowSquid};
@@ -1584,7 +1587,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 21] = [
+pub const ALL_MOBS: [MobKind; 22] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1600,7 +1603,7 @@ pub const ALL_MOBS: [MobKind; 21] = [
     MobKind::Cow,
     MobKind::Chicken,
     MobKind::Skeleton,
-    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,
+    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,
 ];
 
 
@@ -1974,6 +1977,22 @@ pub fn wolf_parts(sheet:EntitySheet,sitting:bool,swing:f32)->Vec<MobPart>{
     parts
 }
 
+/// Candidate model; shell hides head and feet when curled. UV calibration
+/// against the player's Java installation is still pending.
+fn armadillo_parts(rolled:bool,swing:f32)->Vec<MobPart>{
+    let t=tex::TILE_WOOL;let sheet=EntitySheet::Armadillo;let brown=[157,113,88];
+    let mut parts=vec![MobPart::bx(0.,if rolled{0.}else{3.},0.,9.,8.,11.,t,t)
+        .sheet(sheet,[0.,0.],[9.,8.,11.],false,brown,Feature::None)];
+    if !rolled{
+        parts.push(MobPart::bx(0.,3.,-6.8,5.,5.,5.,t,t).sheet(sheet,[0.,24.],[5.,5.,5.],false,[171,125,99],Feature::Eyes));
+        for (i,(x,z)) in [(-2.6,-3.),(2.6,-3.),(-2.6,3.),(2.6,3.)].into_iter().enumerate(){
+            parts.push(MobPart::bx(x,0.,z,2.,3.,2.,t,t).sheet(sheet,[24.,25.],[2.,3.,2.],x>0.,brown,Feature::None)
+                .limb(if i==0||i==3{swing}else{-swing}));
+        }
+        parts.push(MobPart::bx(0.,4.,6.5,2.,2.,5.,t,t).sheet(sheet,[34.,25.],[2.,2.,5.],false,brown,Feature::None));
+    }
+    parts
+}
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
@@ -1988,6 +2007,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
         EntitySheet::SignOak=>sign_parts(false),
         EntitySheet::HangingSignOak=>hanging_sign_parts(crate::hanging_sign::HangingPose::Wall{facing:0}),
         EntitySheet::ArmorStand=>armor_stand_parts_qa(),
+        EntitySheet::Armadillo=>armadillo_parts(false,0.),
         EntitySheet::WolfWild|EntitySheet::WolfTame|EntitySheet::WolfAngry=>wolf_parts(sheet,false,0.),
         EntitySheet::Bee|EntitySheet::BeeNectar|EntitySheet::BeeAngry|EntitySheet::BeeAngryNectar=>bee_parts(sheet,0.,false),
         EntitySheet::EndCrystal => crystal_parts(),

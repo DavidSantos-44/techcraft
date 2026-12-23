@@ -61,12 +61,13 @@ pub fn accepts_food(kind: MobKind, item: ItemId) -> bool {
             | crate::item::ITEM_PUMPKIN_SEEDS | crate::item::ITEM_BEETROOT_SEEDS),
         // Generic ITEM_FLOWER is not a dandelion.
         MobKind::Rabbit => matches!(item, ITEM_CARROT | ITEM_GOLDEN_CARROT | crate::dye_palette::DANDELION_ITEM),
+        MobKind::Armadillo=>item==crate::item::ITEM_SPIDER_EYE,
         _ => false,
     }
 }
 
-const LIVESTOCK_KINDS: [MobKind; 7] = [
-    MobKind::Pig, MobKind::Sheep, MobKind::Rabbit, MobKind::Cow, MobKind::Chicken,MobKind::MooshroomRed,MobKind::MooshroomBrown,
+const LIVESTOCK_KINDS: [MobKind; 8] = [
+    MobKind::Pig, MobKind::Sheep, MobKind::Rabbit, MobKind::Cow, MobKind::Chicken,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Armadillo,
 ];
 
 /// Prefiltro único para não sondar o chunk do jogador nem a atração em
@@ -80,7 +81,7 @@ fn same_species(a:MobKind,b:MobKind)->bool{a==b||(a.is_mooshroom()&&b.is_mooshro
 fn live_livestock(mob: &Mob) -> bool {
     mob.health.is_finite() && mob.health > 0.0
         && mob.eco_id.is_none()
-        && LIVESTOCK_KINDS.contains(&mob.kind)
+        && LIVESTOCK_KINDS.contains(&mob.kind)&&!mob.armadillo_rolled()
         && mob.pos.x.is_finite()
         && mob.pos.y.is_finite()
         && mob.pos.z.is_finite()
@@ -264,9 +265,13 @@ fn birth_at_contact(
 ) -> usize {
     let mut births = 0;
     let capacity = crate::farm_save::CAP.saturating_sub(kept);
+    let mut armadillos=if grid.indices.iter().any(|&i|mobs[i].kind==MobKind::Armadillo){
+        mobs.iter().filter(|m|m.kind==MobKind::Armadillo&&m.health>0.).count()
+    }else{0};
     for &i in &grid.indices {
         if births == capacity { break; }
         let a = &mobs[i];
+        if a.kind==MobKind::Armadillo&&armadillos>=crate::armadillo::CAP{continue;}
         if !a.breeding.ready(now) {
             continue;
         }
@@ -317,6 +322,7 @@ fn birth_at_contact(
         mobs[i].courtship_target = None;
         mobs[j].courtship_target = None;
         let event_pos = baby.pos + Vec3::new(0.0, baby.def().height + 0.18, 0.0);
+        if baby.kind==MobKind::Armadillo{armadillos+=1;}
         mobs.push(baby);
         births += 1;
         on_birth(event_pos,child_kind);

@@ -32,6 +32,7 @@ pub enum ToolKind {
     Igniter,
     /// Tesoura: tosquia e ferramentas de coleta; não é espada.
     Shears,
+    Brush,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

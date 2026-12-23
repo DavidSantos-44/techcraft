@@ -3,7 +3,7 @@ use jogo_voxel::{wolf::{self,WolfRecord},math::Vec3,mobs::MobKind,
     farm_save::FarmRecord,dye_palette::DyeColor,world::World,save};
 #[test]
 fn wolf_record_independent_legacy_and_colored_sheep(){
-    let r=WolfRecord{id:701,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:40.,anger:0.,tamed:true,sitting:true,collar:DyeColor::Red,variant:WolfVariant::Pale};
+    let r=WolfRecord{id:701,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:40.,anger:0.,tamed:true,sitting:true,collar:DyeColor::Red,variant:WolfVariant::Pale,armor:None};
     let wild=WolfRecord{id:703,rng:11,health:7.,anger:15.,tamed:false,sitting:false,..r};
     let rows=[r,wild];let encoded=wolf::encode(&rows).unwrap();assert_eq!(encoded.len(),6+41*2);
     assert_eq!(wolf::decode(&encoded).unwrap(),rows);
@@ -27,7 +27,7 @@ fn wolf_record_independent_legacy_and_colored_sheep(){
 #[test]
 fn wolf_collar_codec_all_colors_and_red_exact_downgrade(){
     let mut world=World::new(99);
-    let base=WolfRecord{id:701,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:40.,anger:0.,tamed:true,sitting:true,collar:DyeColor::Red,variant:WolfVariant::Pale};
+    let base=WolfRecord{id:701,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:40.,anger:0.,tamed:true,sitting:true,collar:DyeColor::Red,variant:WolfVariant::Pale,armor:None};
     assert!(world.set_wolf_records(&[base]));
     let original=save::game_to_bytes(&world,None,&std::collections::HashMap::new());
     assert_eq!(save::game_from_bytes(&original).unwrap().versao,76);

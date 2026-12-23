@@ -23,7 +23,7 @@ pub fn scene()->(World,PlayerSave){
     world.relight_positions(&[cp]);
     let records=WolfVariant::ALL.into_iter().enumerate().map(|(i,variant)|WolfRecord{
         id:(1u64<<63)|(601+(i as u64)*2),rng:900+i as u64,pos:Vec3::new(3.5+(i%3)as f32*4.,(y+1)as f32,3.5+(i/3)as f32*4.),
-        yaw:0.,health:40.,anger:0.,tamed:true,sitting:true,collar:DyeColor::ALL[i],variant}).collect::<Vec<_>>();
+        yaw:0.,health:40.,anger:0.,tamed:true,sitting:true,collar:DyeColor::ALL[i],variant,armor:None}).collect::<Vec<_>>();
     assert!(world.set_wolf_records(&records));
     let feet=Vec3::new(7.5,(y+1)as f32,13.5);
     let d=records[7].pos+Vec3::new(0.,0.4,0.)-Player::new(feet).eye();

@@ -161,7 +161,7 @@ pub fn mob_entity_key(kind:crate::mobs::MobKind)->&'static str{
         Rabbit=>"minecraft:rabbit",Ghast=>"minecraft:ghast",WitherSkeleton=>"minecraft:wither_skeleton",
         Skeleton=>"minecraft:skeleton",Creeper=>"minecraft:creeper",Cow=>"minecraft:cow",
         Chicken=>"minecraft:chicken",Squid=>"minecraft:squid",GlowSquid=>"minecraft:glow_squid",
-        MooshroomRed|MooshroomBrown=>"minecraft:mooshroom",Wolf=>"minecraft:wolf",
+        MooshroomRed|MooshroomBrown=>"minecraft:mooshroom",Wolf=>"minecraft:wolf",Armadillo=>"minecraft:armadillo",
     }
 }
 fn known_entity(entity:&str)->bool{

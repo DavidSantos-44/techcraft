@@ -996,6 +996,14 @@ fn wear_held_tool(state: &mut SurvivalState, registry: &ItemRegistry, melee: boo
         return false;
     };
     let points = if melee && tool.kind == ToolKind::Pickaxe { 2 } else { 1 };
+    damage_held_tool_points(state,registry,points)
+}
+/// Reuse the same Unbreaking rolls and inventory mutation for multi-point uses.
+pub(crate) fn damage_held_tool_points(state:&mut SurvivalState,registry:&ItemRegistry,points:u16)->bool{
+    if state.mode.is_creative(){return false;}
+    let slot=state.inventory.selected;
+    let Some(stack)=state.inventory.slots[slot]else{return false;};
+    if registry.get(stack.item).and_then(|d|d.tool).is_none(){return false;}
     let level = stack.enchants.level(Enchantment::Unbreaking);
     let wear = (0..points).filter(|_| {
         let spares = unbreaking_spares(level, state.use_counter);

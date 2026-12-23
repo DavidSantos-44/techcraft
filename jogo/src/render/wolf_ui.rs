@@ -12,6 +12,24 @@ impl App{
             self.mobs[index].set_wolf_collar(color);
             return true;
         }
+        // Singleplayer only: every tamed wolf belongs to this player.
+        if let Some(s)=held.filter(|s|s.item==crate::item::ITEM_WOLF_ARMOR){
+            if self.mobs[index].wolf_equip_armor(s)&&self.survival.mode==GameMode::Survival{
+                let slot=self.survival.inventory.selected;
+                self.survival.inventory.slots[slot]=None;
+            }
+            return true;
+        }
+        if held.is_some_and(|s|s.item==crate::item::ITEM_SHEARS){
+            if let Some(armor)=self.mobs[index].wolf_remove_armor(){
+                let p=self.mobs[index].pos+Vec3::new(0.,0.45,0.);
+                self.drops.push(DroppedItem::new(armor,p,Vec3::new(0.,1.8,0.)));
+                damage_held_tool(&mut self.survival,&self.items);
+            }
+            return true;
+        }
+        // Repair amount still requires Java 1.21.1 reference, never consume scute yet.
+        if held.is_some_and(|s|s.item==crate::item::ITEM_ARMADILLO_SCUTE){return true;}
         let result=if held.is_some_and(|s|s.item==crate::item::ITEM_BONE){
             if !mob.wolf_can_tame(){return true;}
             if self.survival.mode==GameMode::Survival&&!self.survival.inventory.consume_from(self.survival.inventory.selected,1){
@@ -201,4 +219,48 @@ fn wolf_prepared_app_tame_and_reopen() {
     assert!(app.mobs[i(&app)].wolf_tamed()&&app.mobs[i(&app)].wolf_sitting());
     assert_eq!(app.mobs[i(&app)].health,40.);assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_BONE),10);
     println!("GENERAL_WOLF_PREPARED_APP_OK failed=1 tamed=1 follow=1 sit=1 health=40 reopened=1 before_save_unchanged=1");
+}
+
+#[cfg(test)]
+#[test]
+fn wolf_armor_app_equip_shear_and_reload(){
+    use crate::item::{ITEM_WOLF_ARMOR,ITEM_SHEARS,ITEM_ARMADILLO_SCUTE,ItemName};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(117);
+    for x in 1..=14{for z in 1..=14{app.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);}}
+    let p=Vec3::new(8.5,150.,8.5);app.mobs=vec![Mob::new(MobKind::Wolf,p,9)];
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;app.player=Player::new(p+Vec3::new(0.,0.,2.2));
+    let d=p+Vec3::new(0.,0.4,0.)-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    let mut armor=ItemStack::new(&app.items,ITEM_WOLF_ARMOR,1);
+    assert_eq!(armor.durability,Some(64));armor.durability=Some(39);armor.name=ItemName::new("Guardião");
+    app.survival.inventory.slots[0]=Some(armor);app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,ITEM_SHEARS,1));
+    app.survival.inventory.slots[2]=Some(ItemStack::new(&app.items,ITEM_WOLF_ARMOR,1));
+    app.survival.inventory.slots[3]=Some(ItemStack::new(&app.items,ITEM_ARMADILLO_SCUTE,2));
+    app.survival.inventory.selected=0;app.use_right(true);
+    assert_eq!(app.held_stack(),Some(armor));assert!(app.mobs[0].wolf_armor().is_none());
+    app.mobs[0].wolf_attempt_tame();app.mobs[0].wolf_attempt_tame();assert!(app.mobs[0].wolf_tamed());
+    app.use_right(true);assert!(app.held_stack().is_none());assert_eq!(app.mobs[0].wolf_armor(),Some(armor));
+    app.survival.inventory.selected=2;app.use_right(true);assert_eq!(app.held_stack().unwrap().durability,Some(64));
+    assert_eq!(app.mobs[0].wolf_armor(),Some(armor));
+    app.survival.inventory.selected=3;app.use_right(true);assert_eq!(app.held_stack().unwrap().count,2);
+    let dir=std::env::temp_dir().join(format!("techcraft-wolf-armor-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA armadura lobo".into(),slug:"qa-armadura-lobo".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,88);
+    app.load_save_from(&path).unwrap();let i=app.mobs.iter().position(|m|m.id==9).unwrap();
+    assert_eq!(app.mobs[i].wolf_armor(),Some(armor));
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;app.survival.inventory.selected=1;
+    let durability=app.held_stack().unwrap().durability.unwrap();app.use_right(true);
+    assert_eq!(app.held_stack().unwrap().durability,Some(durability-1));
+    assert!(app.mobs[i].wolf_armor().is_none());assert_eq!(app.drops.iter().filter(|d|d.stack==armor).count(),1);
+    app.use_right(true);assert_eq!(app.held_stack().unwrap().durability,Some(durability-1));
+    assert_eq!(app.drops.iter().filter(|d|d.stack==armor).count(),1);assert!(app.save_game());
+    assert_eq!(save::load_game(&path).unwrap().versao,76);
+    app.load_save_from(&path).unwrap();assert_eq!(app.drops.iter().filter(|d|d.stack==armor).count(),1);
+    let i=app.mobs.iter().position(|m|m.id==9).unwrap();assert!(app.mobs[i].wolf_armor().is_none());
+    app.survival.mode=GameMode::Creative;app.survival.inventory.selected=2;assert!(app.use_wolf_qa(i));
+    assert_eq!(app.held_stack().unwrap().durability,Some(64));assert!(app.mobs[i].wolf_armor().is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("WOLF_ARMOR_APP_OK wild_refused=1 equipped=1 named_wear=39 reload=2 shear_drop=1 repeat_refused=1 creative=1");
 }

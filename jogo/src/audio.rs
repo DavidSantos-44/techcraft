@@ -226,12 +226,12 @@ pub enum MobVoice {
     ZombifiedPiglin,
     Cow,
     Chicken,
-    Squid,GlowSquid,Wolf,
+    Squid,GlowSquid,Wolf,Armadillo,
 }
 
 impl MobVoice {
     /// Todas as espécies com voz própria (cobertura/log/teste).
-    pub const ALL: [MobVoice; 19] = [
+    pub const ALL: [MobVoice; 20] = [
         MobVoice::Pig,
         MobVoice::Sheep,
         MobVoice::Rabbit,
@@ -247,7 +247,7 @@ impl MobVoice {
         MobVoice::Creeper,
         MobVoice::ZombifiedPiglin,
         MobVoice::Cow,
-        MobVoice::Chicken,MobVoice::Squid,MobVoice::GlowSquid,MobVoice::Wolf,
+        MobVoice::Chicken,MobVoice::Squid,MobVoice::GlowSquid,MobVoice::Wolf,MobVoice::Armadillo,
     ];
 
     pub fn label(self) -> &'static str {
@@ -255,7 +255,7 @@ impl MobVoice {
             MobVoice::Pig => "porco",
             MobVoice::Cow => "vaca",
             MobVoice::Chicken => "galinha",
-            MobVoice::Wolf=>"lobo",
+            MobVoice::Wolf=>"lobo",MobVoice::Armadillo=>"tatu",
             MobVoice::Squid=>"lula",MobVoice::GlowSquid=>"lula brilhante",
             MobVoice::Sheep => "ovelha",
             MobVoice::Rabbit => "coelho",
@@ -641,6 +641,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
                 MobVoice::Sheep => (520.0, 430.0, 0.45),
                 MobVoice::Rabbit => (900.0, 700.0, 0.22),
                 MobVoice::Wolf => (180.0,130.0,0.3),
+                MobVoice::Armadillo=>(140.,65.,0.15),
                 MobVoice::Villager => (220.0, 180.0, 0.40),
                 MobVoice::IronGolem => (90.0, 70.0, 0.50),
                 MobVoice::Zombie => (130.0, 85.0, 0.55),
