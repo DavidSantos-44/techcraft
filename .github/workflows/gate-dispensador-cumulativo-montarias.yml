@@ -1,0 +1,57 @@
+name: 'TechCraft: sete rotas, 171 genéricos, élitros e montarias'
+on:
+  push:
+    branches: ['dot/qa-native26-automacoes-montarias']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  cumulative:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App em cinco rotas, save comum e regressão dos 26 rodapés
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo test --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array --no-fail-fast --lib --test dot_tesoura --test dot_integracao_rio_tesoura --test dot_mooshroom --test dot_curral_codec --test dot_porco_montaria --test dot_drops_save --test dot_escudo --test survival --test cinetica --test tech --test dot_redstone_solidos --test dot_repetidor --test dot_comparador_bau --test dot_comparador_forno --test dot_shulker_perfil --test jukebox_world_save --test pacote_texturas --test modelos_bloco --test final -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw 'Regressão cumulativa de automação'}
+          foreach($marker in @(
+            'DISPENSER_BONE_MEAL_APP_OK delay=4 valid=3 mature=1 blocked_consumed=1 upward_invalid=1 dropper=1 creative=1 reopens=2 duplicate=0',
+            'DISPENSER_BONE_MEAL_TREE_OK',
+            'DISPENSER_SHEARS_APP_OK sheep=1 mooshroom=1 wool_color=1 tool_broke=1 juvenile=0 outside=0 ineffective_wear=0 player_unchanged=1 reopens=2 duplicate=0',
+            'DISPENSER_HIVE_SHEARS_OK combs=3 bees=2 emergency=1 angry=0 precedence=1 nectar=1 ineffective_wear=0',
+            'DISPENSER_BOTTLE_APP_OK source=1 flowing=1 honey=1 split=1 overflow=1 fallback=2 dropper=1 reopens=2 anger=0 duplicate=0',
+            'DISPENSER_GENERIC_CATALOG_OK verified=171 prior=96 extended=75 special_refused=20 faces=6 one_per_pulse=171 exact_stack_origin=171',
+            'DISPENSER_GENERIC_RECEIVER_OK dispenser_drop=1 dropper_insert=1 special_retained=1 named=1 pending=1 reopens=2 duplicate=0',
+            'DISPENSER_ARMOR_APP_OK player=1 stand=1 occupied_drop=2 empty_drop=1 unmodeled_retained=1 ambiguous_retained=1 dropper=1 named_enchanted=1 pending=1 reopens=2 duplicate=0',
+            'DISPENSER_ELYTRA_APP_OK player=2 stand=1 full_inventory=1 occupied=2 empty_drop=1 worn_1=1 usable_2=1 invalid_0_retained=1 exact=1 reopens=2 duplicate=0',
+            'DISPENSER_CUMULATIVE_APP_OK same_save=1 behaviors=5 pending=5 reopens=2 drops=2 duplicate=0',
+            'DISPENSER_SADDLE_APP_OK pig=1 horse_plain=1 named_pig_plain_drop=1 juvenile_untamed_drop=1 empty_drop=1 occupied_drop=2 named_horse_retained=1 ambiguous_retained=1 dropper=1 pending=7 reopens=2 duplicate=0',
+            'DISPENSER_HORSE_ARMOR_APP_OK variants=4 named_retained=1 ambiguous_retained=1 untamed_drop=1 empty_drop=1 pig_drop=1 occupied_drop=1 pending=9 reopens=2 exact=1 duplicate=0',
+            'NATIVE_TWENTY_SIX_FOOTERS_OK outer=70 jukebox=67 native=76 prior=24 reopens=2 exact=1 corrupt=4 hive_claim=1 duplicate=1 removal=2',
+            'NATIVE_MACHINE_JUKEBOX_APP_OK outer=70 jukebox=67 native=76 wolf=1 honey=1 hive_ui=1 unique_claim=1 reopens=1',
+            'GENERAL_MACHINE_PAINTING_HIT_OK arrow=1 snowball=1 drops=2 support=1 creative_owner=0'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+      - name: Verificar demais alvos
+        working-directory: jogo
+        run: cargo check --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array --all-targets
+      - name: Compilação comum sem jukebox ou bancadas
+        working-directory: jogo
+        run: cargo check --locked --features render,audio
