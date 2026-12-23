@@ -90,8 +90,10 @@ fn todos_os_mobs_tem_modelo_sao_e_tiles_validos() {
         if kind==MobKind::Witch {
             let body:Vec<_>=parts.iter().copied().filter(|part|!matches!(part.tex,PartTex::Sheet{sheet:EntitySheet::WitchHat,..})).collect();
             assert_eq!(parts.len()-body.len(),4);
-            assert!(model_bounds(&body).1.y<=def.height+0.45);
-            assert!((2.70..=2.75).contains(&max.y));
+            // WitchRenderer 1.21.1 applies 15/16 on all axes; UV and
+            // collision height remain independent of that render scale.
+            assert!((model_bounds(&body).1.y-34.0/16.0*0.9375).abs()<0.005);
+            assert!((max.y-2.56).abs()<0.025,"witch hat height {}",max.y);
         }else{assert!(
             max.y <= def.height + 0.45,
             "{kind:?} alto demais: {:.2} vs hitbox {:.2}",
