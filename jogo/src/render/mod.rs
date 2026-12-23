@@ -192,6 +192,8 @@ mod horses_ui;
 mod jukebox_causal_app_tests;
 mod pigs_ui;
 mod wolf_ui;
+#[cfg(feature="qa-wolf-entity-atlas")]
+mod entity_atlas;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
@@ -375,6 +377,20 @@ impl From<&crate::meshing::Vertex> for GpuVertex {
     fn from(v:&crate::meshing::Vertex)->Self {
         Self {position:v.position,normal:v.normal,color:v.color,uv:v.uv,tile:v.tile,light:v.light}
     }
+}
+
+fn wolf_render_tile(mob:&Mob,base:u16)->u32{
+    #[cfg(feature="qa-wolf-entity-atlas")]
+    if mob.kind==MobKind::Wolf{
+        use crate::wolf_variant::WolfSkin;
+        let skin=if mob.wolf_tamed(){WolfSkin::Tame}else if mob.wolf_angered(){WolfSkin::Angry}else{WolfSkin::Wild};
+        return crate::texture::entity_atlas_tile(base,mob.wolf_variant().entity_layer(skin,mob.wolf_collar()));
+    }
+    #[cfg(not(feature="qa-wolf-entity-atlas"))]
+    if mob.wolf_tamed()&&base==crate::texture::TILE_WOLF_SHEET+1{
+        return crate::texture::wolf_collar_tile(mob.wolf_collar())as u32;
+    }
+    base as u32
 }
 
 
@@ -704,6 +720,8 @@ struct Gfx {
     qa_gpu_identity: String,
     pipeline: wgpu::RenderPipeline,
     transparent_pipeline: wgpu::RenderPipeline,
+    #[cfg(feature="qa-wolf-entity-atlas")]
+    entity_atlas:entity_atlas::EntityAtlasPipeline,
     hud_pipeline: wgpu::RenderPipeline,
     menu_icon_pipeline: Option<(wgpu::RenderPipeline,wgpu::BindGroup)>,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -1342,6 +1360,12 @@ impl Gfx {
                 cache: None,
             })
         };
+        #[cfg(feature="qa-wolf-entity-atlas")]
+        let entity_atlas={
+            let pack=crate::texpack::global().ok_or("QA atlas de lobos exige Minecraft Java local")?;
+            let images=crate::texpack::load_wolf_variant_atlas_qa(&pack.source_path)?;
+            entity_atlas::EntityAtlasPipeline::new(&device,&queue,format,&images,&uniform_buffer,&atlas_view,&atlas_sampler,&shadow_view,&shadow_sampler)?
+        };
         let pipeline =
             make_world_pipeline("voxel-opaco", wgpu::BlendState::REPLACE, true, Some(wgpu::Face::Back));
         // Translúcido: blend, sem escrever profundidade (senão a água esconde
@@ -1570,6 +1594,8 @@ impl Gfx {
             qa_gpu_identity: mesh_ab::gpu_stamp(&info, max_layers, sprite_atlas.uv_debug_camada+1, total_layers+banner_layers),
             pipeline,
             transparent_pipeline,
+            #[cfg(feature="qa-wolf-entity-atlas")]
+            entity_atlas,
             hud_pipeline,
             menu_icon_pipeline,
             shadow_pipeline,
@@ -1763,6 +1789,9 @@ impl Gfx {
                 },
             ],
         });
+        #[cfg(feature="qa-wolf-entity-atlas")]
+        self.entity_atlas.rebind(&self.device,&self.uniform_buffer,&self.atlas_view,&atlas_sampler,&self.shadow_view,&shadow_sampler);
+
     }
 
     fn make_depth(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
@@ -2090,8 +2119,18 @@ impl Gfx {
 
             // 1b) Itens dropados: cubinhos com o mesmo pipeline do mundo.
             if entity_count > 0 {
+                #[cfg(feature="qa-wolf-entity-atlas")]
+                {
+                    pass.set_pipeline(&self.entity_atlas.pipeline);
+                    pass.set_bind_group(0,&self.entity_atlas.bind_group,&[]);
+                }
                 pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
                 pass.draw(0..entity_count as u32, 0..1);
+                #[cfg(feature="qa-wolf-entity-atlas")]
+                {
+                    pass.set_pipeline(&self.pipeline);
+                    pass.set_bind_group(0,&self.bind_group,&[]);
+                }
             }
 
             // 1c) Céu depois dos opacos (LessEqual em z=1: só onde não
@@ -13035,6 +13074,7 @@ impl App {
             let faces=crate::mob_model::part_faces(&part);
             for face in faces {
                 let n = orient(face.normal);
+                let tile=wolf_render_tile(mob,face.tile);
                 // UV de folha da face (retângulo exato na folha de
                 // entidade) ou tile inteiro p/ partes sem folha.
                 let uvs = face.uvs;
@@ -13051,7 +13091,7 @@ impl App {
                             1.0,
                         ],
                         uv: uvs[i],
-                        tile: face.tile as u32,
+                        tile,
                         light,
                     });
                 }

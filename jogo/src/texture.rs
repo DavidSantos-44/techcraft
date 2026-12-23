@@ -532,7 +532,16 @@ pub const TILE_COCOA_STAGE_0:u16=TILE_POISONOUS_POTATO+1;
 pub const TILE_COCOA_STAGE_LAST:u16=TILE_COCOA_STAGE_0+2;
 pub const TILE_COCOA_BEANS:u16=TILE_COCOA_STAGE_LAST+1;
 pub const TILE_COOKIE:u16=TILE_COCOA_BEANS+1;
-pub const ATLAS_LAYERS: u32 = TILE_COOKIE as u32 + 1;
+/// The sixteen tamed skins are pre-composited at startup from the local mask.
+pub const TILE_WOLF_COLLAR_FIRST:u16=TILE_COOKIE+1;
+#[cfg(not(feature="qa-wolf-entity-atlas"))]
+pub const ATLAS_LAYERS:u32=TILE_WOLF_COLLAR_FIRST as u32+16;
+#[cfg(feature="qa-wolf-entity-atlas")]
+pub const ATLAS_LAYERS:u32=TILE_WOLF_COLLAR_FIRST as u32;
+/// Low 16 bits stay the original base tile; flow flags 20/21 remain untouched.
+pub const ENTITY_ATLAS_FLAG:u32=1<<23;
+pub const fn entity_atlas_tile(base:u16,layer:u8)->u32{base as u32|ENTITY_ATLAS_FLAG|((layer as u32)<<24)}
+pub const fn wolf_collar_tile(color:crate::dye_palette::DyeColor)->u16{TILE_WOLF_COLLAR_FIRST+color as u16}
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4733,6 +4742,12 @@ pub fn generate_atlas() -> Vec<u8> {
                 [111,62,31,255]
             }else{[0;4]};out.extend_from_slice(&px);
         }}
+    }
+    // If the player's local mask is unavailable, retain a neutral fallback.
+    #[cfg(not(feature="qa-wolf-entity-atlas"))]
+    {
+        let wolf=crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::WolfTame);
+        for _ in crate::dye_palette::DyeColor::ALL{out.extend_from_slice(&wolf);}
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out

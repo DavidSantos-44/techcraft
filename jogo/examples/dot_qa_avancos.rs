@@ -65,7 +65,7 @@ fn add_arena(w:&mut World,a:Layout,items:&ItemRegistry)->(HashMap<IVec3,ChestSta
         juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:DyeColor::White,egg_seconds_left:None});
     w.set_farm_records(&cows).unwrap();
     assert!(w.set_wolf_records(&[WolfRecord{id:WOLF_ID,rng:9,pos:a.feet(4.5,9.5),yaw:0.,
-        health:wolf::WILD_HEALTH,anger:0.,tamed:false,sitting:false}]));
+        health:wolf::WILD_HEALTH,anger:0.,tamed:false,sitting:false,collar:jogo_voxel::dye_palette::DyeColor::Red,variant:jogo_voxel::wolf_variant::WolfVariant::Pale}]));
     assert!(w.set_cod_records(&[CodRecord{id:COD_ID,pos:a.cod(),yaw:0.,health:3}]));
     let mut chest=ChestState::new();
     for (i,(kind,count)) in [(ITEM_WHEAT,8),(ITEM_BONE,12),(ITEM_WATER_BUCKET,1)].into_iter().enumerate(){

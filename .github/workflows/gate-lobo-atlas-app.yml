@@ -1,0 +1,61 @@
+name: "TechCraft: atlas de lobos e pipeline App QA"
+on:
+  push:
+    branches: ['dot/qa-lobo-atlas-app']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App real vértices/codec e regressão visual
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out = @(cargo +stable test --locked --features qa-wolf-entity-atlas,audio,qa-end-native,qa-cat-arena --lib --test dot_lobo --test dot_lobo_variantes --test modelos_mobs --test visual_ceu --test perf_visual -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'ENTITY_ATLAS_APP_VERTICES_OK variants=9 colors=16 static_removed=16 terrain_shader_unchanged=1'){throw "vértices App"}
+          if ($out -cnotcontains 'WOLF_VARIANTS_LOCAL_ART_OK skins=27 layers=162 colors=16 missing_rejected=1'){throw "arte local"}
+      - name: Feature compila todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features qa-wolf-entity-atlas,audio,qa-end-native,qa-cat-arena --all-targets
+      - name: Sem feature compila todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena --all-targets
+  offscreen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      WGPU_BACKEND: vulkan
+      XDG_RUNTIME_DIR: /tmp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Render real wgpu, shader de mundo, transparência e entidades
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --features qa-wolf-entity-atlas --lib entity_atlas_actual_world_pipeline_pixel_exact -- --ignored --nocapture | tee /tmp/wolf-app-gpu.txt
+          grep -F 'draws_each=3 terrain_same=1 transparent_same=1 bytes_exact=1' /tmp/wolf-app-gpu.txt

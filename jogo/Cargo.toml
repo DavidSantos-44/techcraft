@@ -25,6 +25,8 @@ qa-f3-region-cache = []
 qa-hud-scratch = []
 qa-entity-face-array = []
 qa-visible-index-queue = []
+# Isolated App experiment; requires all local Java wolf sheets. Default off.
+qa-wolf-entity-atlas = ["render"]
 # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
 qa-mesh-sections = []
 experimental-mesh-sections-app = ["qa-mesh-sections", "render"]

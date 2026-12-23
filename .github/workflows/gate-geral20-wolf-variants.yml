@@ -1,0 +1,92 @@
+name: "TechCraft: lobos com 33 rodapés e atlas independente Geral20"
+on:
+  push:
+    branches: ['dot/qa-geral20-lobos']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  QA_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas'
+jobs:
+  cumulative:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: WLF1, WLF2 e WLF3 sob os 33 rodapés reais
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features $env:QA_FEATURES --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture --test-threads=1)
+          $rc=$LASTEXITCODE
+          $out|Write-Output
+          if ($rc -ne 0 -or -not (($out -join "`n").Contains('GENERAL_WOLF_ALT_33_FOOTERS_OK collar=79 variants=82 legacy=76 above=92 advancement=69 reopens=4 downgrade_exact=1'))) {throw 'WLF cumulativo'}
+          if (-not (($out -join "`n").Contains('GENERAL_BEACON_HIDDEN_33_FOOTERS_OK advancement=69 hidden=92 beacon=83 inner=84 exact=1 reopens=2 reorder=1 duplicate=1 removal=1'))) {throw '33 anteriores'}
+      - name: Vértices reais, 27 folhas, nove variantes e cobertura de coleiras
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features $env:QA_FEATURES --lib wolf -- --nocapture --test-threads=1)
+          $rc=$LASTEXITCODE
+          $out|Write-Output
+          if($rc -ne 0 -or -not (($out -join "`n").Contains('ENTITY_ATLAS_APP_VERTICES_OK variants=9 colors=16 static_removed=16 terrain_shader_unchanged=1')) -or -not (($out -join "`n").Contains('WOLF_VARIANTS_LOCAL_ART_OK skins=27 layers=162 colors=16 missing_rejected=1'))) {throw 'Arte local'}
+          cargo +stable test --locked --features $env:QA_FEATURES --test dot_lobo --test dot_lobo_variantes --test modelos_mobs -- --nocapture
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Preparador e cópia descartável na mesma build
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP "techcraft-geral20-wolf-variants"
+          $out=@(cargo +stable run --locked --features $env:QA_FEATURES --example dot_qa_lobos_variantes -- $root)
+          $rc=$LASTEXITCODE
+          $out|Write-Output
+          if($rc -ne 0 -or -not (($out -join "`n").Contains('GENERAL_WOLF_VARIANTS_PREPARE_OK variants=9 collars=9 seated=9 version=82 source_unchanged=1'))){throw 'Preparador'}
+          $env:TECHCRAFT_TEST_GENERAL_WOLF_VARIANTS_ROOT=$root
+          $out=@(cargo +stable test --locked --features $env:QA_FEATURES --lib wolf_variants_prepared_app_exact_layers_and_reload -- --ignored --nocapture)
+          $rc=$LASTEXITCODE
+          $out|Write-Output
+          if($rc -ne 0 -or -not (($out -join "`n").Contains('GENERAL_WOLF_VARIANTS_PREPARED_APP_OK layers=9 dye=1 reopened=1 source_before_save_unchanged=1'))){throw 'App cena'}
+      - name: Regressão cumulativa
+        working-directory: jogo
+        run: cargo +stable test --locked --features $env:QA_FEATURES --lib --tests -- --test-threads=1
+      - name: Todos os alvos, modo com e sem atlas separado
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --features $env:QA_FEATURES --all-targets
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          $fallback=$env:QA_FEATURES.Replace(',qa-wolf-entity-atlas','')
+          cargo +stable check --locked --features $fallback --all-targets
+  pixels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      WGPU_BACKEND: vulkan
+      XDG_RUNTIME_DIR: /tmp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Pixels do mundo, transparência e entidades
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --features "$QA_FEATURES" --lib entity_atlas_actual_world_pipeline_pixel_exact -- --ignored --nocapture | tee /tmp/geral20-wolf-pixels
+          grep -F 'draws_each=3 terrain_same=1 transparent_same=1 bytes_exact=1' /tmp/geral20-wolf-pixels
