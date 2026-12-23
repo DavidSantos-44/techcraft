@@ -183,6 +183,8 @@ mod shell_ui;
 mod qa_end_native;
 mod shulker_box_ui;
 mod dispenser_ui;
+#[cfg(all(test,feature="qa-stonecutter-core"))]
+mod stonecutter_qa_ui;
 mod hopper_ui;
 mod ender_chest_ui;
 mod boats_ui;
@@ -2459,6 +2461,8 @@ struct App {
     /// Posição do baú aberto, se a tela atual for dele.
     chest_open: Option<IVec3>,
     dispenser_open:Option<IVec3>,
+    #[cfg(all(test,feature="qa-stonecutter-core"))]
+    stonecutter_qa:Option<stonecutter_qa_ui::Session>,
     enchant_open: Option<IVec3>,
     anvil_open: Option<IVec3>,
     brewing_open: Option<IVec3>,
@@ -2788,6 +2792,8 @@ impl App {
             furnace_open: None,
             chest_open: None,
             dispenser_open:None,
+            #[cfg(all(test,feature="qa-stonecutter-core"))]
+            stonecutter_qa:None,
             enchant_open: None,
             anvil_open: None,
             brewing_open: None,
@@ -3426,6 +3432,12 @@ impl App {
     }
 
     fn scroll_wheel(&mut self, delta: MouseScrollDelta) {
+        #[cfg(all(test,feature="qa-stonecutter-core"))]
+        if self.stonecutter_qa.is_some(){
+            let vertical=match delta{MouseScrollDelta::LineDelta(_,y)=>-f64::from(y),MouseScrollDelta::PixelDelta(p)=>-p.y/40.};
+            if vertical.is_finite(){self.stonecutter_qa_scroll(vertical.round()as i32);}
+            self.hotbar_scroll_remainder=0.;return;
+        }
         if self.advancement_screen.is_some(){return;}
         let vertical = match delta {
             MouseScrollDelta::LineDelta(_, y) => -f64::from(y),
@@ -7558,6 +7570,10 @@ impl App {
             return;
         }
         self.ui_open = false;
+        #[cfg(all(test,feature="qa-stonecutter-core"))]
+        if let Some(mut session)=self.stonecutter_qa.take(){
+            if let Some(left)=session.station.close(&self.items,&mut self.survival.inventory){self.drop_stack(left,0.);}
+        }
         self.advancement_screen=None;
         if let Some(edit)=self.sign_edit.take(){
             self.world.set_sign_text(edit.at,edit.id,edit.side,edit.text);
@@ -7619,6 +7635,7 @@ impl App {
             && self.terminal_open.is_none()
             && self.cpu_open.is_none()
             && self.trade_open.is_none()
+            && !self.stonecutter_qa_open()
     }
 
     /// Catálogo criativo já filtrado pela busca (nome oficial do
@@ -7763,6 +7780,9 @@ impl App {
     }
 
     fn drop_key(&mut self) {
+        #[cfg(all(test,feature="qa-stonecutter-core"))]
+        if self.stonecutter_qa_open(){return;} // no Q output semantics claimed in this QA
+
         if !self.ui_open {
             let all = drop_stack_pressed(self.mod_keys());
             self.drop_selected(all);
@@ -8647,6 +8667,8 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        #[cfg(all(test,feature="qa-stonecutter-core"))]
+        if self.stonecutter_qa.is_some(){self.stonecutter_qa_click(right_button);return;}
         if let Some(screen)=&mut self.advancement_screen{
             if !right_button{
                 let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
@@ -14346,6 +14368,8 @@ impl ApplicationHandler for App {
                         1.0 - position.y as f32 / h * 2.0,
                     );
                     self.trade_scroll_drag();
+                    #[cfg(all(test,feature="qa-stonecutter-core"))]
+                    self.stonecutter_qa_drag();
                     if let Some(screen)=&mut self.advancement_screen{
                         screen.move_mouse(w as u32,h as u32,self.mouse_ndc);
                     }
@@ -14386,6 +14410,8 @@ impl ApplicationHandler for App {
                 ElementState::Released => match button {
                     MouseButton::Left => {
                         self.trade_session.scrolling=false;
+                        #[cfg(all(test,feature="qa-stonecutter-core"))]
+                        if let Some(session)=&mut self.stonecutter_qa{session.scroll.drag=false;}
                         if let Some(screen)=&mut self.advancement_screen{screen.release();}
                         self.mouse_left = false;
                         self.egg_attack_locked = false;
@@ -14805,6 +14831,8 @@ impl ApplicationHandler for App {
                         )).unwrap_or_else(||build_enchant_ui(
                             aspect,&layout,&inventory_views,item,lapis,&option_views,power,cursor,self.mouse_ndc,
                         ))
+                    } else if self.stonecutter_qa_open() {
+                        self.stonecutter_qa_vertices()
                     } else if self.ui_open && self.anvil_open.is_some() {
                         let pos = self.anvil_open.expect("conferido acima");
                         let (layout,pack) = self.anvil_layout_for();
@@ -23896,3 +23924,10 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+
+#[cfg(not(all(test,feature="qa-stonecutter-core")))]
+impl App{
+    #[inline(always)] const fn stonecutter_qa_open(&self)->bool{false}
+    #[inline(always)] fn stonecutter_qa_vertices(&self)->Vec<HudVertex>{Vec::new()}
+}

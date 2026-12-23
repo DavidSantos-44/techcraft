@@ -1162,6 +1162,8 @@ pub struct VanillaData {
     /// Fundições convertidas: entrada -> saída/XP.
     pub smelting: Vec<(ItemId, SmeltRecipe)>,
     pub campfire_cooking: Vec<(ItemId, crate::campfire::CookRecipe)>,
+    #[cfg(all(test,feature="qa-stonecutter-core"))]
+    pub stonecutting: crate::stonecutter_core::Catalog,
     /// Arquivos de receita vistos / pulados (sem equivalente nosso,
     /// tipo não suportado, JSON quebrado...).
     pub recipes_seen: usize,
@@ -1220,6 +1222,8 @@ impl VanillaData {
     }
 
     pub fn is_empty(&self) -> bool {
+        #[cfg(all(test,feature="qa-stonecutter-core"))]
+        if !self.stonecutting.is_empty(){return false;}
         self.names_by_our.is_empty()
             && self.recipes.is_empty()
             && self.jukebox_songs.is_empty()
@@ -1755,6 +1759,10 @@ fn bake_recipes(data: &mut VanillaData, files: &[(String, Vec<u8>)], resolver: &
     for (name, bytes) in files {
         data.recipes_seen += 1;
         let json=parse_json(bytes).ok();
+        #[cfg(all(test,feature="qa-stonecutter-core"))]
+        if let Some(row)=json.as_ref().and_then(crate::stonecutter_core::Recipe::from_java_json){
+            data.stonecutting.insert(row);continue;
+        }
         let converted = json.as_ref().and_then(|json|convert_recipe(resolver,json));
         match converted {
             Some(Converted::Crafting(recipe)) => {
@@ -4042,4 +4050,51 @@ fn enchanted_golden_apple_audit_real_chest(){
     let registry=ItemRegistry::new();
     let count=(0..65536).filter(|&seed|table.roll(&crate::vanilla_loot::LootContext::new(seed),&registry,&|_|None).iter().any(|s|s.item==crate::item::ITEM_ENCHANTED_GOLDEN_APPLE)).count();
     assert!(count>0);println!("ENCHANTED_GOLDEN_APPLE_REAL_LOOT_OK temple_positive={count}/65536");
+}
+
+#[cfg(all(test,feature="qa-stonecutter-core"))]
+#[test]
+fn stonecutter_core_local_bake_exact_and_no_fallback(){
+    let mut data=VanillaData::default();let resolver=IdResolver::new();
+    let files=vec![
+        ("data/minecraft/recipe/purpur_slab_from_purpur_block_stonecutting.json".into(),br#"{"type":"minecraft:stonecutting","ingredient":{"item":"minecraft:purpur_block"},"result":{"id":"minecraft:purpur_slab","count":2}}"#.to_vec()),
+        ("data/minecraft/recipe/copy.json".into(),br#"{"type":"minecraft:stonecutting","ingredient":{"item":"minecraft:purpur_block"},"result":{"id":"minecraft:purpur_slab","count":2}}"#.to_vec()),
+        ("data/minecraft/recipe/wrong_yield.json".into(),br#"{"type":"minecraft:stonecutting","ingredient":{"item":"minecraft:purpur_block"},"result":{"id":"minecraft:purpur_slab","count":3}}"#.to_vec()),
+        ("data/minecraft/recipe/alias.json".into(),br#"{"type":"minecraft:stonecutting","ingredient":{"item":"minecraft:quartz_block"},"result":{"id":"minecraft:quartz_slab","count":2}}"#.to_vec()),
+        ("data/minecraft/recipe/tag.json".into(),br#"{"type":"minecraft:stonecutting","ingredient":{"tag":"minecraft:stone_tool_materials"},"result":{"id":"minecraft:cobblestone_wall","count":1}}"#.to_vec()),
+        ("data/minecraft/recipe/wrong_namespace.json".into(),br#"{"type":"other:stonecutting","ingredient":{"item":"minecraft:purpur_block"},"result":{"id":"minecraft:purpur_slab","count":2}}"#.to_vec()),
+    ];
+    bake_recipes(&mut data,&files,&resolver);
+    let r=ItemRegistry::new();let input=crate::item::ItemStack::new(&r,crate::item::ITEM_PURPUR_BLOCK,1);
+    assert_eq!(data.stonecutting.for_input(Some(input)).count(),1);
+    assert_eq!((data.recipes_seen,data.recipes_skipped),(6,4));
+    assert!(data.recipes.is_empty());assert!(data.smelting.is_empty());assert!(data.campfire_cooking.is_empty());
+    assert_eq!(VanillaData::default().stonecutting.for_input(Some(input)).count(),0);
+    println!("STONECUTTER_LOCAL_OK seen=6 dedup=1 rejected=4 no_fallback=1 no_other_recipe=1 synthetic=1");
+}
+
+
+#[cfg(all(test,feature="qa-stonecutter-core"))]
+#[test]
+fn stonecutter_core_real_local_directory_only_recipe(){
+    let root=std::env::temp_dir().join(format!("tc-stonecutter-local-directory-{}",std::process::id()));
+    let path=root.join("data/minecraft/recipe/purpur_slab_from_purpur_block_stonecutting.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let fixture=br#"{"type":"minecraft:stonecutting","ingredient":{"item":"minecraft:purpur_block"},"result":{"id":"minecraft:purpur_slab","count":2}}"#;
+    std::fs::write(&path,fixture).unwrap();
+    let data=load_from_path(&root).unwrap();
+    let reg=ItemRegistry::new();let input=crate::item::ItemStack::new(&reg,crate::item::ITEM_PURPUR_BLOCK,3);
+    assert_eq!(data.stonecutting.for_input(Some(input)).count(),1);
+    let recipe=data.stonecutting.for_input(Some(input)).next().unwrap();
+    let mut station=crate::stonecutter_core::Station::default();station.input=Some(input);
+    assert!(station.choose(&data.stonecutting,recipe));
+    assert_eq!(station.preview(&data.stonecutting,&reg),Some(crate::item::ItemStack::new(&reg,crate::item::ITEM_PURPUR_SLAB,2)));
+    let mut named=input;named.name=crate::item::ItemName::new("Purpur QA");
+    station.input=Some(named);assert!(station.preview(&data.stonecutting,&reg).is_none());
+    let mut full=crate::item::Inventory::new();full.slots.fill(Some(crate::item::ItemStack::new(&reg,crate::item::ITEM_STONE,64)));
+    assert_eq!(station.close(&reg,&mut full),Some(named));assert!(station.input.is_none());
+    assert_eq!(std::fs::read(&path).unwrap(),fixture);
+    std::fs::remove_file(&path).unwrap();assert!(load_from_path(&root).is_err());
+    println!("STONECUTTER_DIRECTORY_OK only_recipe=1 preview=2 named_refused=1 close_named_exact=1 missing_refused=1 source_unchanged=1 synthetic=1");
 }
