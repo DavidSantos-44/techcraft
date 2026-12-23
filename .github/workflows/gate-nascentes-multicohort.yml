@@ -1,0 +1,48 @@
+name: "TechCraft QA: terceira coorte global com orçamento"
+on:
+  push:
+    branches: ['dot/qa-nascentes-multicohort']
+permissions:
+  contents: read
+jobs:
+  cohort:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Planner exato, limites e coordenadas negativas
+        run: |
+          $out=@(cargo +stable test --locked --release --features qa-spring-runtime-session --lib multicohort_tile_planner_exact_signed_boundaries -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_MULTI_PLANNER_OK')){throw 'Planner multicorte falhou'}
+      - name: Coorte real, prova de composição global e cache A/B
+        run: |
+          $out=@(cargo +stable test --locked --release --features qa-spring-runtime-session --lib multicohort_real_third_budget_and_exact_cache -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_MULTI_CACHE_AB_OK.*exact=2535 peak=169') -or -not ($out -cmatch 'SPRING_MULTI_THIRD_OK|SPRING_MULTI_NO_PROPOSAL_OK')){throw 'Diagnóstico multicorte falhou'}
+      - name: Controle água comum sem feature
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao --test dot_voo_streaming
+          if($LASTEXITCODE -ne 0){throw 'Água/streaming comum regressaram'}

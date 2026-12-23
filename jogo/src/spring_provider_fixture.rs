@@ -341,3 +341,7 @@ fn provider_cancellation_never_caches_partial_or_veto(){
     assert_eq!(veto.ready.len(),25);
     println!("SPRING_COOPERATIVE_CANCEL_OK checkpoints=230 pending=25 immutable=25 retry=50 genuine_veto=1 cancelled_work_ms={elapsed:.3}");
 }
+
+#[cfg(test)]
+#[path = "spring_multicohort_fixture.rs"]
+mod spring_multicohort_fixture;
