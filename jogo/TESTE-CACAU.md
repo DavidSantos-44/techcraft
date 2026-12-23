@@ -20,3 +20,7 @@ Ao inserir ou reativar um chunk, consulta a máscara de IDs já mantida pelas se
 ## Cacau no terminal de pistão
 
 A inscrição oficial do bloco Java 1.21.1 usa PushReaction.DESTROY, força de quebra 0,2 e tag mineable/axe. O pistão comum desta frente destrói a vagem no terminal da fileira (até 12 blocos móveis antes dela), preserva o estado original em evento consumido uma única vez e produz seu loot local conforme idade. O ovo do dragão conserva seu caminho anterior. Três idades foram exercitadas com 0, 1 e 12 pedras, respectivamente; o apoio de tronco ao lado ficou intacto e a fileira reabriu sem novo drop. Não amplia os tipos de pistão atualmente representados.
+
+## Costura de geração em coorte de chunks novos (QA)
+
+A fase de geração pura entrega a intenção da vagem cuja célula e tronco caem em chunks distintos, com o alvo como único dono. A bancada generate_cocoa_region_probe() materializa no máximo 49 chunks novos, e uma segunda fase confere o tronco real, ar real e que os dois chunks não foram editados. Candidato sem vizinho, com apoio perdido, alvo ocupado ou chunk editado é recusado. Ordena propostas por célula e apoio para que executar as ordens de geração opostas produza o mesmo estado. No conjunto de 49 chunks (seed 20261212, centro 70,34), ficaram 64 vagens totais, 3 atravessando costuras, e 3.211.264 voxels comparados com o baseline; todo delta autorizado é vagem nova em ar. A iluminação inteira e as ordens opostas são idênticas. Ainda é uma bancada, não um provider conectado ao streaming comum.

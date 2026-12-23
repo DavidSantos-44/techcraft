@@ -1,0 +1,38 @@
+name: "TechCraft: prova regional de cacau na costura"
+on:
+  push:
+    branches: ['dot/qa-cacau-costura']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  seam:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Coorte real, permutação, recusa de edição e luminosidade
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features qa-natural-cocoa --lib cocoa_seam_ -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not (($out -join "`n").Contains('COCOA_SEAM_CORE_OK missing=1 edited=2 lost_log=1 occupied=1 admit=1 duplicate=0')) -or -not (($out -join "`n").Contains('COCOA_SEAM_REGION_OK chunks=49 voxels=3211264 total_cocoa=64 seam=3 order_equal=1 light_equal=1 default_off=1'))){throw 'Costura cacau falhou'}
+      - name: Prova anterior regionais e fluxo de água
+        working-directory: jogo
+        run: cargo +stable test --locked --features qa-natural-cocoa --lib cocoa_generation_reference
+      - name: Compatibilidade da geração comum sem feature
+        working-directory: jogo
+        run: cargo +stable test --locked --test arvores_vanilla

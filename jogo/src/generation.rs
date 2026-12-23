@@ -947,6 +947,44 @@ fn cocoa_tree_candidates(seed:u64,x:i32,y:i32,z:i32,shape:&TreeShape)->Vec<(IVec
 pub fn generate_chunk_cocoa_probe(seed:u64,pos:ChunkPos)->Chunk{
     generate_chunk_river::<true,true,true,true>(seed,pos)
 }
+/// Coorte finita de chunks novos completamente gerados: vagens que
+/// cruzam uma costura só são admitidas depois de comprovar os dois
+/// voxels, ambos em chunks não editados. Sem materializar um terceiro
+/// chunk nem inventar ar. O resultado independe da ordem das chegadas.
+#[cfg(feature="qa-natural-cocoa")]
+pub fn generate_cocoa_region_probe(seed:u64,positions:&[ChunkPos])->Option<(std::collections::HashMap<ChunkPos,Chunk>,usize)>{
+    // Bancada de até 49 chunks, nunca é chamada pelo streaming comum.
+    if positions.is_empty()||positions.len()>49{return None;}
+    let mut coords=positions.to_vec();coords.sort_unstable_by_key(|p|(p.x,p.z));coords.dedup();
+    let mut chunks=std::collections::HashMap::with_capacity(coords.len());let mut candidates=Vec::new();
+    for p in coords{
+        let c=generate_chunk_river_plan::<true,true,true,true>(seed,p,Some(&mut candidates));
+        chunks.insert(p,c);
+    }
+    let added=apply_cocoa_seam_plan(&mut chunks,&mut candidates);
+    Some((chunks,added))
+}
+#[cfg(feature="qa-natural-cocoa")]
+fn apply_cocoa_seam_plan(chunks:&mut std::collections::HashMap<ChunkPos,Chunk>,plan:&mut Vec<(IVec3,crate::cocoa::State)>)->usize{
+    // Ordena por célula e apoio: a mesma hipótese ganha se duas árvores
+    // oferecem o mesmo espaço, não importa a ordem de threads/chunks.
+    plan.sort_unstable_by_key(|(p,s)|{let q=s.support(*p);(p.x,p.y,p.z,q.z,q.x,s.age)});
+    plan.dedup();
+    let mut count=0;
+    for &(p,s) in plan.iter(){
+        let q=s.support(p);let a=ChunkPos::from_world(p.x,p.z);let b=ChunkPos::from_world(q.x,q.z);
+        if a==b{continue;}
+        let Some(log)=chunks.get(&b)else{continue;};
+        let (bx,bz)=b.origin();
+        if log.edited||log.get(q.x-bx,q.y,q.z-bz)!=JUNGLE_LOG{continue;}
+        let Some(target)=chunks.get_mut(&a)else{continue;};
+        let (ax,az)=a.origin();
+        if target.edited||target.get(p.x-ax,p.y,p.z-az)!=AIR{continue;}
+        target.set(p.x-ax,p.y,p.z-az,s.id());count+=1;
+    }
+    count
+}
+
 
 const DEEP_LAVA_CEILING: i32 = 9;
 
@@ -970,6 +1008,11 @@ fn cool_generated_vertical_contact(chunk: &mut Chunk) {
 fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool, const COCOA:bool>(
     seed: u64, pos: ChunkPos,
 ) -> Chunk {
+    generate_chunk_river_plan::<CONTINUITY,NATURAL_COOL,CLEAN_FALL_MARGIN,COCOA>(seed,pos,None)
+}
+fn generate_chunk_river_plan<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool, const COCOA:bool>(
+    seed:u64,pos:ChunkPos,cocoa_plan:Option<&mut Vec<(IVec3,crate::cocoa::State)>>,
+)->Chunk{
     let mut chunk = Chunk::new(pos);
     let (ox, oz) = pos.origin();
     // Estruturas que alcançam este chunk, calculadas uma vez: servem
@@ -1598,6 +1641,15 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
     }
 
     if COCOA {
+        if let Some(plan)=cocoa_plan{
+            // Só a célula-alvo desta coordenada de chunk entra no
+            // plano de costura. O halo pode referenciar a mesma
+            // árvore, mas não há dois donos da célula-alvo.
+            plan.extend(cocoa_candidates.iter().copied().filter(|(p,s)|{
+                let q=s.support(*p);Chunk::in_bounds(p.x-ox,p.y,p.z-oz)
+                    && ChunkPos::from_world(q.x,q.z)!=pos
+            }));
+        }
         // Depois de todas as estruturas/plantas: nunca apagamos outro
         // voxel, nem supomos tronco além de uma fronteira não materializada.
         // A versão de produção requer resolução de borda antes de ligar.
@@ -2562,5 +2614,56 @@ mod cocoa_generation_probe_tests{
     let (pos,first)=last.unwrap();let repeated=generate_chunk_cocoa_probe(seed,pos);
     assert_eq!(first.blocks(),repeated.blocks());assert_eq!(first.sky_light(),repeated.sky_light());assert_eq!(first.block_light(),repeated.block_light());
     println!("COCOA_NATURAL_PROBE_OK anchors=10000 giant_refused=10000 candidates={count} ages={ages:?} side={side:?} chunks={chunks} voxels={voxels} cocoa_only={changed} light_equal=1 same_chunk_support=1 default_off=1 center={center:?}");
+ }
+}
+
+#[cfg(all(test,feature="qa-natural-cocoa"))]
+mod cocoa_seam_probe_tests{
+ use super::*;
+ use std::collections::HashMap;
+ #[test]
+ fn cocoa_seam_pair_rejects_missing_or_edited_and_is_idempotent(){
+    let a=ChunkPos::new(0,0);let b=ChunkPos::new(1,0);let log=IVec3::new(15,110,8);
+    let pod=IVec3::new(16,110,8);let state=crate::cocoa::State{age:2,facing:3};
+    let mut x=Chunk::new(a);x.set(15,110,8,JUNGLE_LOG);let y=Chunk::new(b);
+    let mut plan=vec![(pod,state),(pod,state)];let mut chunks=HashMap::new();chunks.insert(a,x.clone());
+    assert_eq!(apply_cocoa_seam_plan(&mut chunks,&mut plan),0);assert!(!chunks.contains_key(&b));
+    chunks.insert(b,y.clone());assert_eq!(apply_cocoa_seam_plan(&mut chunks,&mut plan),1);
+    assert_eq!(chunks[&b].get(0,110,8),state.id());assert_eq!(chunks[&a].get(15,110,8),JUNGLE_LOG);
+    assert_eq!(apply_cocoa_seam_plan(&mut chunks,&mut plan),0);
+    chunks.insert(b,y.clone());chunks.get_mut(&a).unwrap().edited=true;
+    assert_eq!(apply_cocoa_seam_plan(&mut chunks,&mut plan),0);
+    chunks.insert(a,x.clone());chunks.get_mut(&b).unwrap().edited=true;
+    assert_eq!(apply_cocoa_seam_plan(&mut chunks,&mut plan),0);
+    chunks.insert(b,y.clone());chunks.get_mut(&a).unwrap().set(15,110,8,AIR);
+    assert_eq!(apply_cocoa_seam_plan(&mut chunks,&mut plan),0);
+    chunks.insert(a,x);chunks.get_mut(&b).unwrap().set(0,110,8,STONE);
+    assert_eq!(apply_cocoa_seam_plan(&mut chunks,&mut plan),0);
+    assert_eq!(chunks[&b].get(0,110,8),STONE);
+    assert_eq!((log,state.support(pod)),(log,log));
+    println!("COCOA_SEAM_CORE_OK missing=1 edited=2 lost_log=1 occupied=1 admit=1 duplicate=0");
+ }
+ #[test]
+ fn cocoa_seam_real_region_preserves_terrain_light_and_order(){
+    let seed=20261212;let center=ChunkPos::new(70,34);
+    let mut coords=Vec::new();for z in -3..=3{for x in -3..=3{coords.push(center.offset(x,z));}}
+    let (forward,seams)=generate_cocoa_region_probe(seed,&coords).unwrap();assert!(seams>0,"no real seam in fixture");
+    coords.reverse();let (reverse,n)=generate_cocoa_region_probe(seed,&coords).unwrap();assert_eq!(n,seams);
+    let mut count=0;let mut assigned=0;
+    for cp in &coords{
+       let a=&forward[cp];let b=&reverse[cp];let base=generate_chunk(seed,*cp);
+       assert_eq!(a.blocks(),b.blocks());assert_eq!(a.sky_light(),b.sky_light());assert_eq!(a.block_light(),b.block_light());
+       assert_eq!(a.sky_light(),base.sky_light());assert_eq!(a.block_light(),base.block_light());
+       let (ox,oz)=cp.origin();
+       for y in 0..WORLD_HEIGHT{for z in 0..CHUNK_SIZE{for x in 0..CHUNK_SIZE{
+           let old=base.get(x,y,z);let id=a.get(x,y,z);if old==id{continue;}
+           let s=crate::cocoa::State::from_id(id).unwrap();assert_eq!(old,AIR);count+=1;
+           let p=IVec3::new(ox+x,y,oz+z);let q=s.support(p);let target=ChunkPos::from_world(q.x,q.z);
+           let (qx,qz)=target.origin();assert_eq!(forward[&target].get(q.x-qx,q.y,q.z-qz),JUNGLE_LOG);
+           if target!=*cp{assigned+=1;}
+       }}}
+    }
+    assert_eq!(assigned,seams);assert!(count>=assigned);
+    println!("COCOA_SEAM_REGION_OK chunks={} voxels={} total_cocoa={count} seam={seams} order_equal=1 light_equal=1 default_off=1",coords.len(),coords.len()*(CHUNK_SIZE*CHUNK_SIZE*WORLD_HEIGHT)as usize);
  }
 }
