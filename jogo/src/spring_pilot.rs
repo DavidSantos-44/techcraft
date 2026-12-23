@@ -264,6 +264,10 @@ thread_local!{
     static FINAL_VERIFY_AB:std::cell::RefCell<Option<Vec<(f64,f64)>>> = const {std::cell::RefCell::new(None)};
 }
 
+#[cfg(test)]
+thread_local!{
+    static BORDER_TRACE:std::cell::RefCell<Option<Vec<(usize,String,String)>>> = const{std::cell::RefCell::new(None)};
+}
 fn compare_real_arrivals_window(
     seed:u64, origin:ChunkPos, radius:i32, prime:ChunkPos,
     original:&HashMap<ChunkPos, Arc<Chunk>>,
@@ -409,6 +413,19 @@ fn compare_real_arrivals_window(
     if count>original_horizon {
         #[cfg(test)]
         println!("SPRING_ARRIVAL_EXTENSION_OK seed={seed} ticks={count} original={original_horizon} max={horizon}");
+    }
+    #[cfg(test)] if BORDER_TRACE.with(|v|v.borrow().is_some()){
+        let mut positions:Vec<_>=original.keys().copied().collect();positions.sort_unstable();
+        let digest=|w:&World|{
+            let mut bytes=Vec::new();
+            for &pos in &positions{
+                let c=w.chunk(pos).unwrap();
+                for &id in c.blocks(){bytes.extend_from_slice(&id.0.to_le_bytes());}
+                bytes.extend_from_slice(c.sky_light());bytes.extend_from_slice(c.block_light());
+            }
+            crate::updater::sha256_hex(&bytes)
+        };
+        BORDER_TRACE.with(|v|v.borrow_mut().as_mut().unwrap().push((count,digest(&a),digest(&b))));
     }
     Ok(count)
 }

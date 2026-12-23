@@ -1,0 +1,55 @@
+name: "TechCraft QA: semeadura de borda de luz exata"
+on:
+  push:
+    branches: ['dot/qa-nascentes-light-hotspot']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  border:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Chamadas e filas exatas, prova real e ganho CPU
+        run: |
+          $out=@(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_border_seed_ -- --include-ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'SPRING_BORDER_EXACT_OK chunks=3 queries=28029 buffers=6 queues=6 identical=1',
+            'SPRING_PROVIDER_PAIR_OK seed=0 checks=10 chunks=169 sources=3 writes=155 neighbor_writes=62',
+            'SPRING_BORDER_VETO_OK ready=25',
+            'trace_equal=true'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Prova, exatidão ou limiar CPU falhou'}
+      - name: Núcleo comum e feature sem teste inalterados
+        run: |
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'Núcleo comum regressou'}
+          cargo +stable check --locked --lib --features experimental-natural-springs
+          if($LASTEXITCODE -ne 0){throw 'Feature opt-in regressou'}
