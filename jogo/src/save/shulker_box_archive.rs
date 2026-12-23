@@ -18,7 +18,7 @@ const MAX_RECORD: usize = 18 + CHEST_SLOTS * (10 + u8::MAX as usize);
 pub fn encode(boxes: &ShulkerBoxes, claims: impl IntoIterator<Item=(BoxId,BoxOwner)>)
     -> Result<Vec<u8>,SaveError>
 {
-    if !boxes.validate_claims(claims)||boxes.records.values().any(|row|row.chest.slots.iter().flatten().any(|s|s.fish_bucket_health.is_some()||s.item==crate::item::ITEM_SALMON_BUCKET||s.item==crate::item::ITEM_PUFFERFISH_BUCKET||s.item==crate::item::ITEM_TROPICAL_FISH_BUCKET||s.item==crate::item::ITEM_REDSTONE_BLOCK)) { return Err(SaveError::CorruptChunk); }
+    if !boxes.validate_claims(claims)||boxes.records.values().any(|row|row.chest.slots.iter().flatten().any(|s|s.fish_bucket_health.is_some()||s.item==crate::item::ITEM_SALMON_BUCKET||s.item==crate::item::ITEM_PUFFERFISH_BUCKET||s.item==crate::item::ITEM_TROPICAL_FISH_BUCKET||s.item==crate::item::ITEM_REDSTONE_BLOCK||s.item==crate::regular_stone_slab::ITEM)) { return Err(SaveError::CorruptChunk); }
     // Sem caixas, nenhum byte / nenhum aumento de versão no envelope futuro.
     if boxes.records.is_empty() && boxes.next == 1 { return Ok(Vec::new()); }
     let mut out = Vec::new();

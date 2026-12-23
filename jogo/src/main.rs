@@ -97,6 +97,42 @@ fn main() {
                 println!("REDSTONE_ROOT_DVXL enabled={} same_fixture=1 version=111 {}",u8::from(enabled),if enabled{"opened"}else{"refused"});
             }
         }
+        #[cfg(feature="qa-regular-stone-slab")]
+        {
+            use jogo_voxel::{regular_stone_slab as slab,block::{AIR,BlockId,BlockRegistry,REDSTONE_BLOCK},
+                item::{ItemRegistry,ITEM_STONE,ITEM_STONE_SLAB,ITEM_SMOOTH_STONE,ITEM_REDSTONE_BLOCK},save::{game_from_bytes,game_to_bytes,save_version_of,SaveError}};
+            let enabled=slab::enabled();let redstone=jogo_voxel::block::qa_redstone_block_enabled();
+            let items=ItemRegistry::new();let reg=BlockRegistry::new();
+            assert_eq!(items.get(slab::ITEM).is_some(),enabled);
+            assert_eq!(reg.len(),if enabled{993}else if redstone{947}else{941});
+            assert_eq!(reg.get(REDSTONE_BLOCK).drop==Some((ITEM_REDSTONE_BLOCK,1,1)),redstone);
+            for raw in 975..=981{assert_eq!(reg.get(BlockId(raw)),reg.get(AIR));}
+            for raw in 990..=992{assert_eq!(reg.get(BlockId(raw)).drop.is_some(),enabled);}
+            let recipes=jogo_voxel::crafting::recipes();
+            let ordinary=jogo_voxel::crafting::find_recipe(&recipes,&[Some(ITEM_STONE);3],3,1).unwrap();
+            assert_eq!((ordinary.output,ordinary.output_count),(if enabled{slab::ITEM}else{ITEM_STONE_SLAB},6));
+            assert_eq!(jogo_voxel::crafting::find_recipe(&recipes,&[Some(ITEM_SMOOTH_STONE);3],3,1).is_some_and(|r|r.output==ITEM_STONE_SLAB&&r.output_count==6),enabled);
+            println!("REGULAR_SLAB_ROOT_SCOPE enabled={} redstone={} registry={} item={} lava_holes=7 recipe={}",u8::from(enabled),u8::from(redstone),reg.len(),u8::from(enabled),if enabled{"split"}else{"legacy"});
+            for (name,mixed) in [("qa-lajes-probe.dvxl",false),("qa-lajes-redstone-probe.dvxl",true)]{
+                let probe=binding.root().join(name);if !probe.exists(){continue;}
+                let meta=std::fs::symlink_metadata(&probe).expect("real probe");assert!(meta.is_file()&&!meta.file_type().is_symlink()&&meta.len()<=256*1024*1024);
+                #[cfg(windows)]{use std::os::windows::fs::MetadataExt;assert_eq!(meta.file_attributes()&0x400,0);}
+                let bytes=std::fs::read(&probe).unwrap();assert_eq!(save_version_of(&bytes),Some(115));
+                let accepted=enabled&&(!mixed||redstone);
+                if accepted{
+                    if !mixed{assert_eq!(std::fs::read(binding.root().join("mundos/qa-lajes-pedra/mundo.dvxl")).unwrap(),bytes);}
+                    let got=game_from_bytes(&bytes).unwrap();
+                    for (x,id) in [(8,slab::BOTTOM),(9,slab::TOP),(10,slab::DOUBLE)]{assert_eq!(got.world.get_block(jogo_voxel::math::IVec3::new(x,150,8)),id);}
+                    assert_eq!(got.player.as_ref().unwrap().survival.inventory.count_item(slab::ITEM),2);
+                    if mixed{assert_eq!(got.world.get_block(jogo_voxel::math::IVec3::new(13,150,8)),REDSTONE_BLOCK);assert_eq!(u32::from_le_bytes(bytes[bytes.len()-12..bytes.len()-8].try_into().unwrap()),111);}
+                    // Both wrappers must yield the same native bytes.
+                    assert_eq!(game_to_bytes(&got.world,got.player.as_ref(),&std::collections::HashMap::new()),bytes);
+                }else if !enabled{assert!(matches!(game_from_bytes(&bytes),Err(SaveError::UnsupportedVersion(115))));}
+                else{assert!(game_from_bytes(&bytes).is_err(),"V111 scope absent");}
+                assert_eq!(std::fs::read(&probe).unwrap(),bytes);
+                println!("REGULAR_SLAB_ROOT_DVXL mixed={} enabled={} redstone={} accepted={} same_fixture=1 unchanged=1",u8::from(mixed),u8::from(enabled),u8::from(redstone),u8::from(accepted));
+            }
+        }
         #[cfg(feature="qa-light-boundary-closure")]
         {
             let (closure,sky)=jogo_voxel::launch_root::light_qa_modes();

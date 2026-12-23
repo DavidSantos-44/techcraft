@@ -3510,6 +3510,14 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             item_icons.insert(spec.name, icon);
         }
     }
+    if crate::regular_stone_slab::enabled(){
+        if let Some(icon)=item_icons.get("laje de pedra").cloned(){
+            item_icons.insert(crate::regular_stone_slab::SMOOTH_NAME,icon);
+        }
+        if let Some(stone)=build_spec_image(&source,&["block/stone"],None,None,None,&mut report.warnings){
+            item_icons.insert(crate::regular_stone_slab::REGULAR_NAME,iso_block_icon(&stone,&stone,0.5));
+        }
+    }
     // Baú e cama não têm item/ no pacote dele (cama é entidade;
     // `item/red_bed` não existe no textures.zip): compõe o ícone
     // da folha de entidade — frente do baú com tampa+fecho, topo
@@ -4530,4 +4538,25 @@ fn lingering_local_bottle_particle_frames_and_atlas(){
     let hand=crate::viewmodel::SpriteAtlas::com_pacote(&after,Some(&pack));
     for id in crate::lingering::ids(){assert!(!hand.itens[&id].malha.is_empty());}
     println!("LINGERING_ART_OK bottle=1 effect_frames=8 missing_fail_closed=1 prefix_exact=1");
+}
+
+#[cfg(all(test,feature="qa-regular-stone-slab"))]
+#[test]
+fn regular_stone_slab_local_material_and_icon_paths(){
+    let root=std::env::temp_dir().join(format!("tc-regular-slab-art-{}",std::process::id()));
+    let stone=[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 240, 14, 141, 255, 15, 0, 3, 237, 1, 255, 246, 165, 211, 131, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+    let smooth=[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 216, 183, 160, 226, 63, 0, 6, 204, 2, 214, 73, 38, 124, 15, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+    for (name,bytes) in [("block/stone",stone.as_slice()),("block/smooth_stone",smooth.as_slice()),("block/smooth_stone_slab_side",smooth.as_slice())]{
+        let p=root.join(texture_rel(name));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,bytes).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();
+    assert_eq!(pack.tile(tex::TILE_STONE).unwrap().pixel(0,0),[75,85,95,255]);
+    assert_eq!(pack.tile(tex::TILE_SMOOTH_STONE).unwrap().pixel(0,0),[190,160,120,255]);
+    assert_eq!(pack.tile(tex::TILE_SMOOTH_STONE_SLAB_SIDE).unwrap().pixel(0,0),[190,160,120,255]);
+    let regular=pack.item_icon(crate::regular_stone_slab::REGULAR_NAME).unwrap();
+    let smooth=pack.item_icon(crate::regular_stone_slab::SMOOTH_NAME).unwrap();
+    assert_ne!(regular.rgba,smooth.rgba);
+    assert_eq!(smooth.rgba,pack.item_icon("laje de pedra").unwrap().rgba);
+    let mut atlas=tex::generate_atlas();let len=atlas.len();apply_pack_to_atlas(&pack,&mut atlas);assert_eq!(atlas.len(),len);
+    std::fs::remove_dir_all(root).unwrap();println!("REGULAR_SLAB_ART_OK materials=2 tiles=3 icon_distinct=1 old_icon_exact=1 atlas_len_exact=1 synthetic=1");
 }

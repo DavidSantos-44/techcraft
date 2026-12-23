@@ -589,7 +589,10 @@ impl ItemRegistry {
         add(block_item(ITEM_BED, "cama", [0.78, 0.20, 0.20], tex::TILE_BED_SIDE));
         add(block_item(ITEM_WOODEN_DOOR, "porta de madeira", [0.72, 0.58, 0.34], tex::TILE_DOOR_LOWER));
         add(block_item(ITEM_WOOD_SLAB, "laje de madeira", [0.72, 0.58, 0.34], tex::TILE_PLANKS));
-        add(block_item(ITEM_STONE_SLAB, "laje de pedra", [0.58, 0.58, 0.61], tex::TILE_SMOOTH_STONE));
+        add(block_item(ITEM_STONE_SLAB, if crate::regular_stone_slab::enabled(){crate::regular_stone_slab::SMOOTH_NAME}else{"laje de pedra"}, [0.58, 0.58, 0.61], tex::TILE_SMOOTH_STONE));
+        if crate::regular_stone_slab::enabled(){
+            add(ItemDef{places:Some(crate::regular_stone_slab::BOTTOM),..block_item(crate::regular_stone_slab::ITEM,crate::regular_stone_slab::REGULAR_NAME,[0.52,0.52,0.55],tex::TILE_STONE)});
+        }
         add(block_item(ITEM_WOOD_STAIRS, "escada de madeira", [0.72, 0.58, 0.34], tex::TILE_PLANKS));
         add(block_item(ITEM_STONE_STAIRS, "escada de pedra", [0.45, 0.45, 0.47], tex::TILE_COBBLESTONE));
         // Faixa 400..: item e bloco têm números diferentes (colisão
@@ -1507,6 +1510,7 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        if crate::regular_stone_slab::state(block).is_some(){return Some(crate::regular_stone_slab::ITEM);}
         if crate::block::chain_axis(block).is_some(){return Some(ITEM_CHAIN);}
         if let Some((stripped,_))=crate::block::oak_log_state(block){return Some(if stripped{ITEM_STRIPPED_OAK_LOG}else{ITEM_LOG});}
         if crate::barrel::is_barrel(block){return Some(ITEM_BARREL);}

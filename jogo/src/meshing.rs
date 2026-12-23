@@ -1429,7 +1429,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     push_rail(&mut mesh, [ox + x, y, oz + z], shape, id, light);
                     continue;
                 }
-                let seam_boxes = (crate::block::stairs_info(id).is_some() || crate::block::slab_info(id).is_some())
+                let seam_boxes = (crate::block::stairs_info(id).is_some() || crate::block::slab_info(id).is_some() || crate::regular_stone_slab::state(id).is_some())
                     .then_some(boxes.as_slice());
                 for &(mut min, mut max) in &boxes {
                     // O tile recortado da lanterna não chega sozinho ao

@@ -658,3 +658,54 @@ fn lectern_java_recipe_real_app_output_and_debit(){
     assert_eq!(a.survival.inventory.count_item(ITEM_LECTERN),1);
     println!("LECTERN_JAVA_APP_OK extra_refused=1 crafted=1 consumed=5 duplicate=0 drops=0");
 }
+
+#[cfg(feature="qa-regular-stone-slab")]
+#[test]
+fn regular_stone_slab_java_app_place_merge_mine_and_reopen(){
+    use crate::{block::{STONE,AIR,STONE_SLAB_BOTTOM},item::ITEM_WOODEN_PICKAXE,
+        regular_stone_slab::{ITEM,BOTTOM,TOP,DOUBLE}};
+    let mut a=App::build(AudioEngine::silent_for_test);let seed=28443;
+    a.base_seed=seed;a.world=World::new(seed);a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;
+    a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+    for x in 5..=15{for z in 5..=14{a.world.set_block_quiet(IVec3::new(x,149,z),STONE);
+        for y in 150..=155{a.world.set_block_quiet(IVec3::new(x,y,z),AIR);}
+    }}
+    let p=IVec3::new(8,150,8);let q=IVec3::new(11,151,8);let old=IVec3::new(14,150,8);
+    a.world.set_block_quiet(q+IVec3::new(0,1,0),STONE);
+    a.world.set_block_quiet(old,STONE_SLAB_BOTTOM);
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM,4));
+    a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_WOODEN_PICKAXE,1));
+    a.survival.inventory.selected=0;
+    let aim=|a:&mut App,at:Vec3|{let d=at-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+    a.player=Player::new(Vec3::new(8.5,150.,10.5));
+    aim(&mut a,Vec3::new(8.5,149.99,8.5));a.use_right(true);
+    assert_eq!(a.world.get_block(p),BOTTOM);assert_eq!(a.survival.inventory.count_item(ITEM),3);
+    aim(&mut a,Vec3::new(8.5,150.49,8.5));a.use_right(true);
+    assert_eq!(a.world.get_block(p),DOUBLE);assert_eq!(a.survival.inventory.count_item(ITEM),2);
+    a.player=Player::new(Vec3::new(11.5,150.,10.5));
+    aim(&mut a,Vec3::new(11.5,152.01,8.5));a.use_right(true);
+    assert_eq!(a.world.get_block(q),TOP);assert_eq!(a.survival.inventory.count_item(ITEM),1);
+    a.player=Player::new(Vec3::new(14.5,150.,10.5));
+    aim(&mut a,Vec3::new(14.5,150.49,8.5));a.use_right(true);
+    assert_eq!(a.world.get_block(old),STONE_SLAB_BOTTOM);assert_eq!(a.world.get_block(old+IVec3::new(0,1,0)),BOTTOM);
+    assert_eq!(a.survival.inventory.count_item(ITEM),0);
+    let dir=std::env::temp_dir().join(format!("tc-regular-slab-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    std::fs::create_dir(&dir).unwrap();let _clean=Clean(dir.clone());let path=dir.join("mundo.dvxl");
+    let entry=WorldEntry{name:"QA".into(),slug:"qa-regular-slab".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+    assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(115));
+    a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+    assert_eq!(a.world.get_block(p),DOUBLE);assert_eq!(a.world.get_block(q),TOP);
+    assert_eq!(a.world.get_block(old),STONE_SLAB_BOTTOM);assert_eq!(a.world.get_block(old+IVec3::new(0,1,0)),BOTTOM);
+    a.player=Player::new(Vec3::new(8.5,150.,10.5));a.survival.inventory.selected=1;
+    aim(&mut a,Vec3::new(8.5,150.5,8.5));a.grabbed=true;a.mouse_left=true;
+    for _ in 0..700{if a.world.get_block(p).is_air(){break;}a.break_tick(0.05);}
+    a.mouse_left=false;assert_eq!(a.world.get_block(p),AIR);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM).map(|d|d.stack.count as u32).sum::<u32>(),2);
+    assert!(a.save_game(),"{}",a.error_message);
+    a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry);a.eco=None;
+    assert_eq!(a.world.get_block(q),TOP);assert_eq!(a.world.get_block(old),STONE_SLAB_BOTTOM);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM).map(|d|d.stack.count as u32).sum::<u32>(),2);
+    println!("REGULAR_SLAB_APP_OK bottom=1 double=1 top=1 cross_no_merge=1 consumed=4 drop=2 reopens=2 v115=1");
+}

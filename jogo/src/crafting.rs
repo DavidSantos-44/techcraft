@@ -277,7 +277,8 @@ pub fn recipes() -> Vec<Recipe> {
             3,
         ),
         Recipe::shaped("laje de madeira", &[&[p, p, p]], ITEM_WOOD_SLAB, 6),
-        Recipe::shaped("laje de pedra", &[&[st, st, st]], ITEM_STONE_SLAB, 6),
+        Recipe::shaped(if crate::regular_stone_slab::enabled(){crate::regular_stone_slab::REGULAR_NAME}else{"laje de pedra"},
+            &[&[st, st, st]], if crate::regular_stone_slab::enabled(){crate::regular_stone_slab::ITEM}else{ITEM_STONE_SLAB}, 6),
         Recipe::shaped(
             "escada de madeira",
             &[&[p, n, n], &[p, p, n], &[p, p, p]],
@@ -988,6 +989,10 @@ pub fn recipes() -> Vec<Recipe> {
     for potion in crate::lingering::ids(){
         let out=crate::lingering::tipped(potion).unwrap();
         result.push(Recipe::shaped("flecha com efeito",&[&[a,a,a],&[a,Some(potion),a],&[a,a,a]],out,8));
+    }
+    if crate::regular_stone_slab::enabled(){
+        let smooth=Some(ITEM_SMOOTH_STONE);
+        result.push(Recipe::shaped(crate::regular_stone_slab::SMOOTH_NAME,&[&[smooth,smooth,smooth]],ITEM_STONE_SLAB,6));
     }
     if crate::block::qa_redstone_block_enabled(){
         result.push(Recipe::shaped("bloco de redstone",&[&[r;3],&[r;3],&[r;3]],crate::item::ITEM_REDSTONE_BLOCK,1));

@@ -1,0 +1,54 @@
+name: "TechCraft QA: authenticated regular slab V115 + V111"
+on:
+  push:
+    branches: ['dot/qa-regular-slab-runtime']
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: V111 and V115 native claims, live App and dry scene preparation
+        run: |
+          $flags='render,audio,qa-regular-stone-slab,qa-redstone-block,experimental-hidden-effects,experimental-beacon-parity'
+          $out=@(cargo +stable test --locked --lib --features $flags regular_stone_slab_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REGULAR_SLAB_COEXIST_OK v115=1 inner111=1 states=3 named=2 exact=1 downgrade111=1 stripped_refused=1 lava_holes=7') -or -not ($out -cmatch 'REGULAR_SLAB_APP_OK') -or -not ($out -cmatch 'REGULAR_SLAB_CARRIERS_OK')){throw 'V115 app'}
+          $out=@(cargo +stable test --locked --lib --features $flags redstone_block_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0){throw 'V111 regression'}
+          $env:TECHCRAFT_TEST_REGULAR_SLAB_PREP_ROOT=Join-Path $env:RUNNER_TEMP ('tc-slab-'+[guid]::NewGuid().ToString('N'))
+          $env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT=Join-Path $env:RUNNER_TEMP ('tc-rsb-'+[guid]::NewGuid().ToString('N'))
+          foreach($k in @('TECHCRAFT_TEST_REGULAR_SLAB_PREP_ROOT','TECHCRAFT_TEST_REDSTONE_PREP_ROOT')){"$k=$([Environment]::GetEnvironmentVariable($k))"|Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append}
+          $out=@(cargo +stable test --locked --lib --features $flags regular_stone_slab_prepare_runtime_scene -- --ignored --nocapture)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REGULAR_SLAB_PREPARE_OK states=3 old=1 slab=2 stone=3 smooth=3 pick=1 table=1 v115=1 inner111=1 source_unchanged=1')){throw 'V115 prep'}
+          $out=@(cargo +stable test --locked --lib --features $flags redstone_block_prepare_disposable_scene -- --ignored --nocapture)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REDSTONE_BLOCK_PREPARE_OK')){throw 'V111 prep'}
+      - name: Real authenticated main with independent capabilities
+        run: |
+          cargo +stable build --locked --release --bin jogo-voxel-david --features qa-regular-stone-slab,qa-redstone-block
+          if($LASTEXITCODE -ne 0){throw 'build'}
+          $exe=(Get-Item -LiteralPath target/release/jogo-voxel-david.exe).FullName
+          $out=@(& pwsh -NoProfile -File qa/visual-b/testa-raiz-lajes.ps1 -GameExe $exe -RedstonePrepRoot $env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT -SlabPrepRoot $env:TECHCRAFT_TEST_REGULAR_SLAB_PREP_ROOT)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REGULAR_SLAB_AUTH_PROCESS_OK none=6 slab_only=1 redstone_only=1 both=1 invalid_pair=4 invalid_fixture=2 non_t_refused=4 v115=1 v111=1 mixed=1 lava_holes=7 hashes_exact=1')){throw 'process auth'}
+      - name: Feature-off ordinary game check
+        run: |
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'normal game'}
