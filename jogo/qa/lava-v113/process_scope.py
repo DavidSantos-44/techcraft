@@ -2,6 +2,7 @@
 import hashlib,json,os,pathlib as P,shutil,subprocess,sys,tempfile
 
 exe=P.Path(sys.argv[1]).resolve()
+app_mode="--app" in sys.argv[2:]
 source="de89b9436563ee93e5e8bd8e66a7f83af32307d0"
 clean={k:v for k,v in os.environ.items() if not k.startswith("TECHCRAFT_")}
 magic=b"TECHCRAFT QA LAVA V113 ROOT 1\n"
@@ -50,6 +51,7 @@ with tempfile.TemporaryDirectory(prefix="tc-lava-v113-scope-") as temp:
         assert (world/"mundo.dvxl").read_bytes()==original
     world_marker_path=signed.parent/"qa-lava-v113-world.txt";world_marker_path.write_bytes(b"wrong")
     run(t,te,probe,"LAVA_RUNTIME_WORLD_MARKER_REFUSED");assert signed.read_bytes()==original
+    if app_mode:run(t,te,"--techcraft-lava-v113-app-probe","LAVA_APP_REFUSED",1);assert signed.read_bytes()==original
     world_marker_path.write_bytes(world_marker)
     early=run(t,te,"--techcraft-lava-v113-probe-early","LAVA_RUNTIME_OUTSIDE_T_OK")
     assert "LAVA_RUNTIME_SCOPE_OK on=0 registry=941 classify=0" in early
@@ -62,5 +64,10 @@ with tempfile.TemporaryDirectory(prefix="tc-lava-v113-scope-") as temp:
     assert legacy(off)==legacy(on),(legacy(off),legacy(on))
     # Signed source after two saves remains valid, dry and marked.
     assert signed.read_bytes()==original
+    if app_mode:
+        run(n,ne,"--techcraft-lava-v113-app-probe","LAVA_APP_REFUSED",1)
+        run(t,te,"--techcraft-lava-v113-app-probe","LAVA_APP_T_OK")
+        assert (t/"mundos"/"qa-controle-agua-v113"/"mundo.dvxl").is_file()
+        print("LAVA_APP_PROCESS_MATRIX_OK valid_T=1 wrong_marker=1 N_refused=1",flush=True)
     assert not list(pkg.rglob("jogo.log"))
     print("LAVA_RUNTIME_MATRIX_OK T=1 N=1 S=1 normal=1 missing_root=1 bad_world=1 wrong_binding=1 early=1 overwrite=1 reopens=2 exact_cycle=1 legacy_exact_sha=1 no_log=1",flush=True)

@@ -31,6 +31,8 @@ fn main() {
     let check=std::env::args_os().skip(1).eq([std::ffi::OsString::from(CHECK_ARG)]);
     #[cfg(feature="qa-nether-lava-save")]
     let lava_probe=std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-lava-v113-probe")]);
+    #[cfg(all(feature="qa-nether-lava-save",feature="render"))]
+    let lava_app_probe=std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-lava-v113-app-probe")]);
     #[cfg(feature="qa-nether-lava-save")]
     let lava_prepare=std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-lava-v113-prepare")]);
     #[cfg(feature="qa-nether-lava-save")]
@@ -55,6 +57,11 @@ fn main() {
     }
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
+    }
+    #[cfg(all(feature="qa-nether-lava-save",feature="render"))]
+    if lava_app_probe{
+        if let Err(e)=jogo_voxel::render::qa_lava_v113_app_probe(){eprintln!("LAVA_APP_REFUSED {e}");std::process::exit(1);}
+        return;
     }
     #[cfg(feature="qa-nether-lava-save")]
     if lava_probe||lava_prepare||lava_probe_early{

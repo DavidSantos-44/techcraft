@@ -39,6 +39,13 @@ pub fn is_signed_path(path:&Path)->bool{
         marker(&dir.join(WORLD_MARKER),WORLD_MAGIC)&&
         p.canonicalize().ok().zip(path.canonicalize().ok()).is_some_and(|(a,b)|a==b)&&real(path,false)
 }
+/// The App can discover only the already authenticated dedicated scene.
+pub fn signed_scene_path()->Option<PathBuf>{
+    let p=expected(live_root()?);is_signed_path(&p).then_some(p)
+}
+pub(crate) fn marked_game(g:&SaveGame)->bool{
+    std::iter::once(&g.world).chain(g.others.iter().map(|d|&d.world)).any(World::nether_lava_qa)
+}
 pub(crate) fn validate_game(g:&SaveGame)->Result<(),SaveError>{
     if !enabled()||g.versao!=SAVE_VERSION_NETHER_LAVA||g.base_seed!=SEED||g.player.is_none(){return Err(SaveError::CorruptChunk);}
     let mut worlds=std::iter::once(&g.world).chain(g.others.iter().map(|d|&d.world));
@@ -76,7 +83,8 @@ fn fixture()->(World,save::PlayerSave){
     for x in -1..=17{for z in 0..=16{w.set_block_quiet(IVec3::new(x,99,z),STONE);}}
     let mut state=crate::survival::SurvivalState::new();
     state.inventory.slots[0]=Some(crate::item::ItemStack::new(&crate::item::ItemRegistry::new(),crate::item::ITEM_LAVA_BUCKET,1));
-    let pos=Vec3::new(8.5,100.,11.5);
+    for x in 6..=10{for z in 11..=12{w.set_block_quiet(IVec3::new(x,100,z),STONE);}}
+    let pos=Vec3::new(8.5,101.,11.5);
     (w,save::PlayerSave::new(pos,0.,-0.24,pos,state))
 }
 /// New fixture only, via executable authenticated as T. No overwrite.

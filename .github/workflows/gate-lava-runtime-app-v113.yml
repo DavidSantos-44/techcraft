@@ -1,0 +1,42 @@
+name: "TechCraft QA: V113 lava App T"
+on:
+  push:
+    branches: ['dot/qa-lava-runtime-app-v113']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Render App real, prova de cliques e save no T autenticado
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --features render,qa-nether-lava-save --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'build App runtime'}
+          $out=@(python qa/lava-v113/process_scope.py target/debug/jogo-voxel-david.exe --app)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'LAVA_RUNTIME_MATRIX_OK') -or -not ($out -cmatch 'LAVA_APP_T_OK input=6 nether_levels=7 nether_delay=10 water_levels=7 water_delay=5 overworld_lava_levels=3 overworld_lava_delay=30') -or -not ($out -cmatch 'LAVA_APP_PROCESS_MATRIX_OK')){throw 'App não comprovado'}
+      - name: Regressões core e água aprovada
+        working-directory: jogo
+        run: cargo +stable test --locked --no-default-features --features qa-nether-lava-save --lib --test dot_lava_runtime_off --test dot_backup_versoes --test dot_rio_proveniencia
+      - name: Feature-off biblioteca e bin render
+        working-directory: jogo
+        run: cargo +stable check --locked --features render --lib --bin jogo-voxel-david
