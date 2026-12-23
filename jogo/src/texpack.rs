@@ -2042,6 +2042,12 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("calca de ferro", "item/iron_leggings"),
     i!("botas de ferro", "item/iron_boots"),
     // Comidas.
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    i!("alga","item/kelp"),
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    i!("alga seca","item/dried_kelp"),
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    i!("bloco de alga seca","block/dried_kelp_top"),
     i!("maca", "item/apple"),
     i!("maca dourada", "item/golden_apple"),
     ItemIconSpec { name:"maca dourada encantada",paths:&["item/enchanted_golden_apple","item/golden_apple"],

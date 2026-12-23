@@ -1,0 +1,43 @@
+name: "TechCraft QA: núcleo headless de kelp"
+on:
+  push:
+    branches: ['dot/qa-kelp-core']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Núcleo QA, sem render ou save
+        run: |
+          $out=@(cargo test --locked --no-default-features --features experimental-kelp-core --test dot_kelp_core -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if(-not ($out -cmatch ([regex]::Escape('KELP_CORE_QA_OK ages=26 body=1 growth_chance=0.14 chain=26 recipes=3 invalid=3 fixture_xp=1 furnace=20 smoker=20 campfire=600 compact=9 eat=16 no_placement_save=1')))){throw 'Kelp QA'}
+          if($status -ne 0){throw 'Kelp core'}
+      - name: Normal não habilita novo conteúdo
+        run: |
+          $out=@(cargo test --locked --no-default-features --test dot_kelp_core --test dot_comer -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if(-not ($out -cmatch ([regex]::Escape('KELP_NORMAL_DISABLED_OK items=3 recipes=0 fuel=0')))){throw 'Kelp normal'}
+          if($status -ne 0){throw 'Regressao normal'}

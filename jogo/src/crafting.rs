@@ -989,6 +989,11 @@ pub fn recipes() -> Vec<Recipe> {
         let out=crate::lingering::tipped(potion).unwrap();
         result.push(Recipe::shaped("flecha com efeito",&[&[a,a,a],&[a,Some(potion),a],&[a,a,a]],out,8));
     }
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    {
+        let dried=Some(crate::item::ITEM_DRIED_KELP);
+        result.push(Recipe::shaped("bloco de alga seca",&[&[dried;3],&[dried;3],&[dried;3]],crate::item::ITEM_DRIED_KELP_BLOCK,1));
+    }
     result
 }
 

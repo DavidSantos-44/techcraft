@@ -8,6 +8,12 @@ use crate::{
 
 pub const EAT_TICKS: u32 = 32;
 pub const EAT_SECS: f64 = EAT_TICKS as f64 / 20.0;
+fn duration(item:ItemId)->f64 {
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    if item==crate::item::ITEM_DRIED_KELP {return crate::kelp_core::DRIED_EAT_TICKS as f64/20.;}
+    let _=item;
+    EAT_SECS
+}
 // Um frame longo não pode concluir a ação sozinho após pausa, foco
 // perdido ou carregamento. O chamador ainda cancela nesses eventos.
 const MAX_STEP_SECS: f64 = 0.10;
@@ -52,7 +58,7 @@ impl EatingUse {
     }
 
     pub fn progress(&self) -> f32 {
-        self.0.map_or(0.0, |active| (active.elapsed / EAT_SECS) as f32)
+        self.0.map_or(0.0, |active| (active.elapsed / duration(active.stack.item)) as f32)
     }
 
     pub fn cancel(&mut self) {
@@ -78,7 +84,7 @@ impl EatingUse {
         if dt.is_finite() && dt > 0.0 {
             p.elapsed += f64::from(dt).min(MAX_STEP_SECS);
         }
-        if p.elapsed + TIME_EPS < EAT_SECS {
+        if p.elapsed + TIME_EPS < duration(p.stack.item) {
             return None;
         }
         let p = self.0.take()?;

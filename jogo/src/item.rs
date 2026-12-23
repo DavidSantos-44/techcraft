@@ -286,6 +286,10 @@ pub const ITEM_POISONOUS_POTATO:ItemId=ItemId(785);
 pub const ITEM_COOKIE:ItemId=ItemId(787);
 pub const ITEM_SWEET_BERRIES:ItemId=ItemId(791);
 pub const ITEM_GLOW_BERRIES:ItemId=ItemId(792);
+// Reservados: sem registro no App ou em builds comuns até V112.
+pub const ITEM_KELP:ItemId=ItemId(971);
+pub const ITEM_DRIED_KELP:ItemId=ItemId(972);
+pub const ITEM_DRIED_KELP_BLOCK:ItemId=ItemId(973);
 pub const ITEM_STRING: ItemId = ItemId(483);
 pub const ITEM_MELON_BLOCK: ItemId = ItemId(484);
 // Chefe wither/farol/voo (485..493; poções começam em 500).
@@ -695,6 +699,14 @@ impl ItemRegistry {
         }
         // Vanilla Java 1.21.1 item components: one bowl, nutrition 10,
         // saturation 12.0, consuming it returns the same empty bowl.
+        #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+        {
+            add(material(ITEM_KELP,"alga", [0.19,0.38,0.16], tex::TILE_LEAVES));
+            add(ItemDef{id:ITEM_DRIED_KELP,name:"alga seca",max_stack:64,places:None,tool:None,armor:None,
+                food:Some(FoodDef{hunger:1,saturation:0.6}),color:[0.28,0.32,0.16],tile:tex::TILE_LEAVES});
+            // Material QA temporário: bloco colocado exige V112 e água/proveniência.
+            add(material(ITEM_DRIED_KELP_BLOCK,"bloco de alga seca",[0.28,0.32,0.16],tex::TILE_LEAVES));
+        }
         add(ItemDef{id:ITEM_RABBIT_STEW,name:"ensopado de coelho",max_stack:1,
             places:None,tool:None,armor:None,food:Some(FoodDef{hunger:10,saturation:12.}),
             color:[0.76,0.48,0.27],tile:tex::TILE_RABBIT_STEW});

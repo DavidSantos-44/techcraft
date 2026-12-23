@@ -109,6 +109,11 @@ pub fn own_recipe(input: ItemId) -> Option<CookRecipe> {
 }
 
 pub(crate) fn recipe_valid(input: ItemId, recipe: CookRecipe, registry: &ItemRegistry) -> bool {
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    if input==crate::item::ITEM_KELP || recipe.output==crate::item::ITEM_DRIED_KELP {
+        return registry.get(input).is_some() && registry.get(recipe.output).is_some()
+            && crate::kelp_core::valid_cooking(crate::kelp_core::Machine::Campfire,input,recipe.output,1,f64::from(recipe.ticks),None);
+    }
     input != recipe.output
         && (1..=MAX_RECIPE_TICKS).contains(&recipe.ticks)
         && registry.get(input).is_some_and(|d| d.food.is_some())

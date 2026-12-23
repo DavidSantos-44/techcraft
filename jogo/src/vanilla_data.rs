@@ -771,6 +771,12 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("calca de ferro", &["item.minecraft.iron_leggings"]),
     ("botas de ferro", &["item.minecraft.iron_boots"]),
     // Comidas.
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    ("alga", &["item.minecraft.kelp"]),
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    ("alga seca", &["item.minecraft.dried_kelp"]),
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    ("bloco de alga seca", &["block.minecraft.dried_kelp_block"]),
     ("maca", &["item.minecraft.apple"]),
     ("pao", &["item.minecraft.bread"]),
     ("maca dourada", &["item.minecraft.golden_apple"]),
@@ -1160,6 +1166,8 @@ pub struct VanillaData {
     recipe_categories: HashMap<String, Option<RecipeBookCategory>>,
     /// Fundições convertidas: entrada -> saída/XP.
     pub smelting: Vec<(ItemId, SmeltRecipe)>,
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    pub kelp_smoking:Option<SmeltRecipe>,
     pub campfire_cooking: Vec<(ItemId, crate::campfire::CookRecipe)>,
     /// Arquivos de receita vistos / pulados (sem equivalente nosso,
     /// tipo não suportado, JSON quebrado...).
@@ -1628,10 +1636,17 @@ enum Converted {
     Crafting(Recipe),
     Smelting(ItemId, SmeltRecipe),
     Campfire(ItemId, crate::campfire::CookRecipe),
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    KelpSmoking(SmeltRecipe),
 }
 
 /// Converte um arquivo de receita. `None` = tipo não suportado ou
 /// algum id sem equivalente nosso (receita pulada, sem chute).
+#[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+fn kelp_exact_result_count(json:&Json)->bool{
+    json.get("result").and_then(|result|result.get("count"))
+        .is_none_or(|count|count.as_f64()==Some(1.))
+}
 fn convert_recipe(resolver: &IdResolver, json: &Json) -> Option<Converted> {
     let kind = json.get("type").and_then(Json::as_str)?;
     let kind = kind.strip_prefix("minecraft:").unwrap_or(kind);
@@ -1705,7 +1720,15 @@ fn convert_recipe(resolver: &IdResolver, json: &Json) -> Option<Converted> {
         }
         "smelting" => {
             let input = resolver.ingredient(json.get("ingredient")?)?;
-            let (output, _) = resolver.result(json.get("result")?)?;
+            let (output, count) = resolver.result(json.get("result")?)?;
+            #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+            if input==crate::item::ITEM_KELP || output==crate::item::ITEM_DRIED_KELP {
+                if !kelp_exact_result_count(json) || !crate::kelp_core::valid_cooking(crate::kelp_core::Machine::Furnace,input,output,count,
+                    json.get("cookingtime").and_then(Json::as_f64)?,json.get("experience").and_then(Json::as_f64)){
+                    return None;
+                }
+            }
+            let _=count;
             let xp = json
                 .get("experience")
                 .and_then(Json::as_f64)
@@ -1713,9 +1736,23 @@ fn convert_recipe(resolver: &IdResolver, json: &Json) -> Option<Converted> {
                 .unwrap_or(0.0);
             Some(Converted::Smelting(input, SmeltRecipe { output, xp }))
         }
+        #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+        "smoking" => {
+            let input=resolver.ingredient(json.get("ingredient")?)?;
+            let (output,count)=resolver.result(json.get("result")?)?;
+            let xp=json.get("experience").and_then(Json::as_f64)?;
+            if !kelp_exact_result_count(json) || !crate::kelp_core::valid_cooking(crate::kelp_core::Machine::Smoker,input,output,count,
+                json.get("cookingtime").and_then(Json::as_f64)?,Some(xp)){return None;}
+            Some(Converted::KelpSmoking(SmeltRecipe{output,xp:xp as f32}))
+        }
         "campfire_cooking" => {
             let input=resolver.ingredient(json.get("ingredient")?)?;
             let (output,count)=resolver.result(json.get("result")?)?;
+            #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+            if input==crate::item::ITEM_KELP || output==crate::item::ITEM_DRIED_KELP {
+                if !kelp_exact_result_count(json) || !crate::kelp_core::valid_cooking(crate::kelp_core::Machine::Campfire,input,output,count,
+                    json.get("cookingtime").and_then(Json::as_f64)?,json.get("experience").and_then(Json::as_f64)){return None;}
+            }
             let ticks=json.get("cookingtime").and_then(Json::as_f64)
                 .unwrap_or(f64::from(crate::campfire::COOK_TICKS));
             if input==output || count!=1 || ticks.fract()!=0.
@@ -1751,6 +1788,8 @@ fn bake_recipes(data: &mut VanillaData, files: &[(String, Vec<u8>)], resolver: &
     let mut seen_signatures: HashSet<String> = HashSet::new();
     let mut seen_smelting: HashSet<ItemId> = HashSet::new();
     let mut seen_campfire = HashSet::new();
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    let mut seen_kelp_smoking=false;
     for (name, bytes) in files {
         data.recipes_seen += 1;
         let json=parse_json(bytes).ok();
@@ -1770,11 +1809,22 @@ fn bake_recipes(data: &mut VanillaData, files: &[(String, Vec<u8>)], resolver: &
             Some(Converted::Smelting(input, recipe)) => {
                 if seen_smelting.insert(input) {
                     data.smelting.push((input, recipe));
+                } else {
+                    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+                    if input==crate::item::ITEM_KELP {data.smelting.retain(|(id,_)|*id!=input);}
                 }
+            }
+            #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+            Some(Converted::KelpSmoking(recipe))=>{
+                if seen_kelp_smoking {data.kelp_smoking=None;}
+                else{seen_kelp_smoking=true;data.kelp_smoking=Some(recipe);}
             }
             Some(Converted::Campfire(input,recipe)) => {
                 if seen_campfire.insert(input) {
                     data.campfire_cooking.push((input,recipe));
+                } else {
+                    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+                    if input==crate::item::ITEM_KELP {data.campfire_cooking.retain(|(id,_)|*id!=input);}
                 }
             }
             None => data.recipes_skipped += 1,

@@ -113,6 +113,8 @@ impl FurnaceKind {
         match self {
             Self::Furnace => smelt_recipe(input),
             Self::Smoker => match input {
+                #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+                crate::item::ITEM_KELP=>crate::vanilla_data::global().and_then(|d|d.kelp_smoking),
                 ITEM_RAW_PORK | ITEM_RAW_CHICKEN | ITEM_RAW_BEEF | ITEM_RAW_MUTTON
                 | ITEM_COD | ITEM_SALMON | ITEM_RAW_RABBIT | crate::item::ITEM_POTATO => own_smelt_recipe(input),
                 _ => None,
@@ -140,6 +142,8 @@ pub fn is_fuel(item: ItemId) -> bool {
 pub const LAVA_BUCKET_BURN_SECS: f32 = 100.0 * COOK_SECS;
 
 pub fn furnace_fuel_burn_secs(item: ItemId) -> f32 {
+    #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+    if item==crate::item::ITEM_DRIED_KELP_BLOCK {return crate::kelp_core::DRIED_BLOCK_BURN_SECS;}
     if item==crate::item::ITEM_BARREL {1.5*COOK_SECS} else if item == crate::item::ITEM_LAVA_BUCKET {
         LAVA_BUCKET_BURN_SECS
     } else {

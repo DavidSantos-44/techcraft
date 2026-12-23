@@ -177,3 +177,6 @@ pub mod armor_stand;
 pub mod flower_pot;
 pub mod barrel;
 pub mod note_block;
+
+#[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
+pub mod kelp_core;
