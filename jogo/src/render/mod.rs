@@ -22691,3 +22691,115 @@ fn advancement_potion_take_cod_capture_real_app_and_reopens(){
     assert!(!app.capture_cod());assert_eq!(app.survival.experience.total,4);
     println!("ADVANCEMENT_CONTAINER_APP_OK glass=0 full=0 water=1 shift=1 drop=1 cod=1 missed=1 xp=4 reopen=1 duplicate=0");
 }
+
+#[cfg(test)]
+#[test]
+#[ignore="requer cópia descartável da cena ampliada de avanços"]
+fn advancement_prepared_scene_arena_real_routes_and_reopen(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},vanilla_data::TagBake,
+        item::{ITEM_WHEAT,ITEM_BONE,ITEM_WATER_BUCKET,ITEM_WATER_BOTTLE,ITEM_COD_BUCKET}};
+    let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_ADVANCEMENT_ARENA_ROOT").unwrap());
+    let entries=crate::shell::list_worlds(&root.join("mundos"));
+    assert_eq!(entries.len(),1);
+    let entry=entries.iter().find(|e|e.slug=="qa-avancos").unwrap().clone();
+    let source=std::fs::read(&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;
+    let tags=TagBake::default();let make=|id:&str,trigger:&str,conditions:&str|{
+        let json=format!(r#"{{"criteria":{{"event":{{"trigger":"minecraft:{trigger}","conditions":{conditions}}}}},"rewards":{{"experience":1}}}}"#);
+        Advancement::from_local(id,json.as_bytes(),&tags,|_|None).unwrap()
+    };
+    let catalog=||Catalog::new(vec![
+        make("husbandry/qa_birth","bred_animals","{}"),
+        make("husbandry/qa_tame","tame_animal","{}"),
+        make("husbandry/qa_cod","filled_bucket",r#"{"item":{"items":"minecraft:cod_bucket"}}"#),
+        make("nether/qa_potion","brewed_potion","{}"),
+    ]).unwrap();
+    app.advancement_fixture=Some(catalog());
+    assert!(app.advancement_session.as_ref().unwrap().progress.obtained.is_empty());
+    assert!(app.survival.inventory.slots.iter().all(Option::is_none));
+    let spawn=app.player.pos;
+    let base=spawn.block_pos()+IVec3::new(0,0,-1);
+    let at=|x:i32,y:i32,z:i32|base+IVec3::new(x,y,z);
+    let feet=|x:f32,z:f32|Vec3::new(base.x as f32+x,base.y as f32,base.z as f32+z);
+    let aim=|app:&mut App,target:Vec3|{
+        let d=target-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    let walk=|app:&mut App,target:Vec3|{
+        for _ in 0..260{
+            let d=Vec3::new(target.x-app.player.pos.x,0.,target.z-app.player.pos.z);
+            if d.length()<0.18{break;}
+            app.player.update(&app.world,d.normalized(),false,false,0.05);
+        }
+        assert!((app.player.pos-target).length()<0.35,"route blocked {:?} -> {:?}",app.player.pos,target);
+    };
+    let center=|r:(f32,f32,f32,f32)|((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+    let select=|app:&mut App,id|{
+        let slot=app.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter().position(|s|s.is_some_and(|s|s.item==id)).unwrap();
+        app.survival.inventory.set_selected(slot);
+    };
+    let chest=at(-2,0,3);let stand=at(3,0,3);
+    walk(&mut app,feet(0.5,4.5));aim(&mut app,feet(-1.5,3.5)+Vec3::new(0.,0.5,0.));
+    app.use_right(true);assert_eq!(app.chest_open,Some(chest));
+    let (layout,_)=app.chest_layout_for(false);app.keys.insert(KeyCode::ShiftLeft);
+    for i in 0..3{app.mouse_ndc=center(layout.chest[i]);app.chest_click(chest,false);}
+    app.keys.remove(&KeyCode::ShiftLeft);app.close_ui();app.grabbed=true;
+    for (kind,count) in [(ITEM_WHEAT,8),(ITEM_BONE,12),(ITEM_WATER_BUCKET,1)]{
+        assert_eq!(app.survival.inventory.count_item(kind),count);
+    }
+    assert!(app.chests[&chest].is_empty());
+    app.survival.inventory.set_selected(8); // mão vazia para abrir os portões
+    let cow_gate=at(-2,0,6);
+    walk(&mut app,feet(-1.5,4.5));aim(&mut app,feet(-1.5,6.5)+Vec3::new(0.,0.8,0.));
+    app.use_right(true);assert_eq!(crate::block::gate_info(app.world.get_block(cow_gate)),Some((true,0)));
+    walk(&mut app,feet(-1.5,7.4));select(&mut app,ITEM_WHEAT);
+    let cows=app.mobs.iter().filter(|m|m.kind==MobKind::Cow).map(|m|m.pos).collect::<Vec<_>>();
+    assert_eq!(cows.len(),2);
+    for p in cows{aim(&mut app,p+Vec3::new(0.,0.65,0.));app.use_right(true);}
+    assert_eq!(app.survival.inventory.count_item(ITEM_WHEAT),6);
+    for _ in 0..crate::breeding::COURTSHIP_TICKS{app.farm_clock+=1;app.tick_livestock_births();}
+    assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Cow&&m.is_juvenile()).count(),1);
+    assert_eq!(app.survival.experience.total,1);
+    walk(&mut app,feet(-1.5,4.5));app.survival.inventory.set_selected(8);
+    aim(&mut app,feet(-1.5,6.5)+Vec3::new(0.,0.8,0.));
+    // User can return through the gate; keep this open during the test so
+    // its selection is not confused with the adjacent fence at this angle.
+    let wolf_gate=at(4,0,6);
+    walk(&mut app,feet(4.5,4.5));aim(&mut app,feet(4.5,6.5)+Vec3::new(0.,0.8,0.));
+    app.use_right(true);assert_eq!(crate::block::gate_info(app.world.get_block(wolf_gate)),Some((true,0)));
+    walk(&mut app,feet(4.5,7.4));select(&mut app,ITEM_BONE);
+    let wolf=app.mobs.iter().find(|m|m.kind==MobKind::Wolf).unwrap().pos;
+    aim(&mut app,wolf+Vec3::new(0.,0.4,0.));
+    let mut attempts=0;
+    for _ in 0..12{
+        if app.mobs.iter().find(|m|m.kind==MobKind::Wolf).unwrap().wolf_tamed(){break;}
+        app.use_right(true);attempts+=1;
+    }
+    assert!(app.mobs.iter().find(|m|m.kind==MobKind::Wolf).unwrap().wolf_tamed());
+    assert!(attempts>0);assert_eq!(app.survival.experience.total,2);
+    walk(&mut app,feet(4.5,4.5));app.survival.inventory.set_selected(8);
+    walk(&mut app,feet(1.5,4.5));aim(&mut app,feet(3.5,3.5)+Vec3::new(0.,0.4,0.));
+    app.use_right(true);assert_eq!(app.brewing_open,Some(stand));
+    let (layout,_)=app.brewing_layout_for();app.mouse_ndc=center(layout.bottles[0]);app.keys.insert(KeyCode::ShiftLeft);
+    app.brewing_click(stand,false);app.keys.remove(&KeyCode::ShiftLeft);app.close_ui();app.grabbed=true;
+    assert_eq!(app.survival.inventory.count_item(ITEM_WATER_BOTTLE),1);assert_eq!(app.survival.experience.total,3);
+    walk(&mut app,feet(8.5,4.5));walk(&mut app,feet(8.5,10.5));select(&mut app,ITEM_WATER_BUCKET);
+    let cod=app.cod.records().next().unwrap().pos;
+    aim(&mut app,cod+Vec3::new(0.,0.12,0.));
+    // Same player path as a right click: no direct insertion into inventory.
+    app.use_right(true);
+    assert_eq!(app.survival.inventory.count_item(ITEM_COD_BUCKET),1);assert_eq!(app.survival.experience.total,4);
+    assert!(app.cod.records().next().is_none());
+    let progress=app.advancement_session.as_ref().unwrap().progress.clone();assert_eq!(progress.obtained.len(),4);
+    assert_eq!(std::fs::read(&entry.save_path).unwrap(),source);
+    walk(&mut app,feet(8.5,4.5));walk(&mut app,feet(0.5,4.5));walk(&mut app,spawn);
+    assert!(app.save_game());assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(catalog());app.eco=None;
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);assert_eq!(app.survival.experience.total,4);
+    assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Cow&&m.is_juvenile()).count(),1);
+    assert!(app.mobs.iter().find(|m|m.kind==MobKind::Wolf).unwrap().wolf_tamed());
+    assert!(app.brewing[&stand].bottles[0].is_none());assert!(app.cod.records().next().is_none());
+    assert_eq!(app.survival.inventory.count_item(ITEM_COD_BUCKET),1);
+    println!("ADVANCEMENT_ARENA_APP_OK chest=3 feeds=2 calf=1 tame=1 potion=1 cod=1 xp=4 walk=1 reopens=1 source_unchanged=1");
+}
