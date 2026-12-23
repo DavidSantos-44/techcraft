@@ -735,7 +735,7 @@ pub fn recipes() -> Vec<Recipe> {
         ),
         Recipe::shaped(
             "atril",
-            &[&[Some(ITEM_WOOD_SLAB), Some(ITEM_WOOD_SLAB), Some(ITEM_WOOD_SLAB)], &[n, Some(ITEM_BOOKSHELF), n], &[Some(ITEM_WOOD_SLAB), n, Some(ITEM_WOOD_SLAB)]],
+            &[&[Some(ITEM_WOOD_SLAB), Some(ITEM_WOOD_SLAB), Some(ITEM_WOOD_SLAB)], &[n, Some(ITEM_BOOKSHELF), n], &[n, Some(ITEM_WOOD_SLAB), n]],
             ITEM_LECTERN,
             1,
         ),
@@ -1316,4 +1316,37 @@ pub fn take_menu_stacks(
     stacks.extend(scratch.iter_mut().filter_map(Option::take));
     stacks.extend(cursor.take());
     stacks
+}
+
+#[cfg(test)]
+#[test]
+fn lectern_java_four_slabs_exact_grid_and_transaction(){
+    // Mojang, Taking Inventory: Lectern, 2023-11-23: four slabs,
+    // three across the top, one underneath the central bookshelf.
+    let recipes=recipes();let items=ItemRegistry::new();
+    let slab=Some(ITEM_WOOD_SLAB);let book=Some(ITEM_BOOKSHELF);
+    let grid=[slab,slab,slab,None,book,None,None,slab,None];
+    let hit=|g:&[Option<ItemId>]|find_recipe(&recipes,g,3,3).is_some_and(|r|r.output==ITEM_LECTERN);
+    let recipe=find_recipe(&recipes,&grid,3,3).unwrap();
+    assert_eq!((recipe.output,recipe.output_count,recipe.width,recipe.height),(ITEM_LECTERN,1,3,3));
+    assert_eq!(grid.iter().flatten().filter(|&&id|id==ITEM_WOOD_SLAB).count(),4);
+    for i in [0,1,2,4,7]{let mut bad=grid;bad[i]=None;assert!(!hit(&bad));}
+    for i in [3,5,6,8]{
+        for extra in [ITEM_WOOD_SLAB,ITEM_BOOKSHELF,ITEM_STONE]{let mut bad=grid;bad[i]=Some(extra);assert!(!hit(&bad));}
+    }
+    for i in [6,8]{let mut bad=grid;bad[7]=None;bad[i]=slab;assert!(!hit(&bad));}
+    let old=[slab,slab,slab,None,book,None,slab,None,slab];
+    assert!(!hit(&old));
+    assert!(find_recipe(&recipes,&[slab,slab,book,slab],2,2).is_none_or(|r|r.output!=ITEM_LECTERN));
+    let mut c=CraftingGrid::new(3,3);c.cells=grid.iter().map(|id|id.map(|id|ItemStack::new(&items,id,2))).collect();
+    let before=c.clone();assert_eq!(c.preview(&recipes,&items).unwrap().item,ITEM_LECTERN);assert_eq!(c,before);
+    for remaining in [1,0]{
+        let hit=c.craft_once_with_remainders(&recipes,&items).unwrap();
+        assert_eq!((hit.output.item,hit.output.count),(ITEM_LECTERN,1));assert!(hit.overflow.is_empty());
+        for (slot,id) in c.cells.iter().zip(grid){assert_eq!(*slot,id.and_then(|i|if remaining==0{None}else{Some(ItemStack::new(&items,i,remaining))}));}
+    }
+    assert!(c.craft_once(&recipes,&items).is_none());
+    c.cells=old.iter().map(|id|id.map(|id|ItemStack::new(&items,id,1))).collect();let before=c.clone();
+    assert!(c.craft_once(&recipes,&items).is_none());assert_eq!(c,before);
+    println!("LECTERN_JAVA_RECIPE_OK slabs=4 bookshelf=1 exact=1 missing=5 extra=12 misplaced=2 old_refused=1 small_refused=1 crafts=2 preview_no_debit=1");
 }

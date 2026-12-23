@@ -1,0 +1,29 @@
+name: "TechCraft QA: Java lectern recipe four slabs"
+on:
+  push:
+    branches: ['dot/qa-lectern-recipe']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Exact shaped recipe and actual GUI transaction
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,experimental-hidden-effects,experimental-beacon-parity lectern_java_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'LECTERN_JAVA_RECIPE_OK slabs=4 bookshelf=1 exact=1 missing=5 extra=12 misplaced=2 old_refused=1 small_refused=1 crafts=2 preview_no_debit=1') -or -not ($out -cmatch 'LECTERN_JAVA_APP_OK extra_refused=1 crafted=1 consumed=5 duplicate=0 drops=0')){throw 'lectern recipe'}
