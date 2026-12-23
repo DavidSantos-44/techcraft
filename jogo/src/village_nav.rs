@@ -14,7 +14,7 @@ const MAX_PROBES_PER_ROUTE:u32=2048;
 const ROUTE_PREFIX:usize=10;
 const MAX_POS_RADIUS:i32=48;
 
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Purpose{Bed,Work}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Purpose{Bed,Work,Pursuit}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Hash)]
 struct Node{x:i32,y4:i32,z:i32}
 impl Node{
@@ -59,26 +59,26 @@ pub enum Plan{Found(RoutePrefix),NoPath,Deferred}
 
 struct Walker<'a>{
     world:&'a World,budget:&'a mut NavBudget,probe_start:u32,
-    cache:HashMap<IVec3,Vec<Aabb>>,limited:bool,
+    cache:HashMap<IVec3,Vec<Aabb>>,limited:bool,purpose:Purpose,
 }
 impl Walker<'_>{
     fn clear(&mut self,pos:Vec3)->bool{
         if self.budget.probes-self.probe_start>=MAX_PROBES_PER_ROUTE||!self.budget.probe(){
             self.limited=true;return false;
         }
-        let body=mob_def(MobKind::Villager);
+        let body=mob_def(if self.purpose==Purpose::Pursuit{MobKind::Witch}else{MobKind::Villager});
         let bb=Aabb{min:Vec3::new(pos.x-body.half_width,pos.y,pos.z-body.half_width),
             max:Vec3::new(pos.x+body.half_width,pos.y+body.height,pos.z+body.half_width)};
         let lo=bb.min.block_pos();let hi=(bb.max-Vec3::new(1e-4,1e-4,1e-4)).block_pos();
         for y in lo.y..=hi.y{for z in lo.z..=hi.z{for x in lo.x..=hi.x{
             let p=IVec3::new(x,y,z);
             if !self.world.is_resident(p){return false;}
-            let w=self.world;
+            let w=self.world;let may_open=self.purpose!=Purpose::Pursuit;
             let shapes=self.cache.entry(p).or_insert_with(||{
                 // A IA já abre portas no choque. Planeja pela forma
                 // aberta apenas se as duas metades da porta existem.
                 let id=w.get_block(p);
-                if let Some((upper,false,facing))=door_info(id).filter(|_| !crate::block::door_powered(id)){
+                if let Some((upper,false,facing))=door_info(id).filter(|_| may_open&&!crate::block::door_powered(id)){
                     let other=IVec3::new(x,y+if upper{-1}else{1},z);
                     if w.is_resident(other)&&door_info(w.get_block(other))==Some((!upper,false,facing)){
                         return shape_boxes(door_block(upper,true,facing)).into_iter().map(|(lo,hi)|{
@@ -118,13 +118,13 @@ fn horizontal_sq(pos:Vec3,target:IVec3)->f32{
 /// Posição efetivamente próxima e sem parede entre corpo e POI.
 pub fn at_access(world:&World,pos:Vec3,target:IVec3,purpose:Purpose)->bool{
     let h=horizontal_sq(pos,target);let dy=(pos.y-target.y as f32).abs();
-    let (radius,dy_limit,hit_y)=match purpose{Purpose::Bed=>(1.4,0.75,0.35),Purpose::Work=>(1.8,1.02,0.5)};
+    let (radius,dy_limit,hit_y)=match purpose{Purpose::Bed=>(1.4,0.75,0.35),Purpose::Work=>(1.8,1.02,0.5),Purpose::Pursuit=>(1.4,1.02,0.9)};
     if h+dy*dy>=radius*radius||dy>dy_limit||!world.is_resident(target)||!world.is_resident(pos.block_pos()){return false;}
     let eye=pos+Vec3::new(0.,0.9,0.);let end=Vec3::new(target.x as f32+0.5,target.y as f32+hit_y,target.z as f32+0.5);
     let ray=end-eye;
     match crate::raycast::raycast_solid(world,eye,ray,ray.length()+0.05){
-        Some(hit)=>hit.block==target||(purpose==Purpose::Bed&&crate::village_claims::bed_head(world,hit.block)==crate::village_claims::Probe::Valid(target)),
-        None=>purpose==Purpose::Bed,
+        Some(hit)=>purpose!=Purpose::Pursuit&&(hit.block==target||(purpose==Purpose::Bed&&crate::village_claims::bed_head(world,hit.block)==crate::village_claims::Probe::Valid(target))),
+        None=>purpose!=Purpose::Work,
     }
 }
 fn goal(world:&World,n:Node,targets:&[IVec3],purpose:Purpose)->Option<IVec3>{
@@ -142,7 +142,7 @@ fn heuristic(n:Node,targets:&[IVec3])->u32{
 pub fn plan(world:&World,start:Vec3,targets:&[IVec3],purpose:Purpose,budget:&mut NavBudget)->Plan{
     if targets.is_empty(){return Plan::NoPath;}
     let node_start=budget.nodes;let probe_start=budget.probes;
-    let mut walker=Walker{world,budget,probe_start,cache:HashMap::new(),limited:false};
+    let mut walker=Walker{world,budget,probe_start,cache:HashMap::new(),limited:false,purpose};
     let raw=Node::from(start);
     let Some(from)=[0,1,-1,2,-2,3,-3].into_iter().filter_map(|dy|raw.shifted(0,dy,0)).find(|&n|walker.ground(n))else{
         return if walker.limited{Plan::Deferred}else{Plan::NoPath};
@@ -210,12 +210,12 @@ pub fn follow(world:&World,pos:Vec3,target:IVec3,purpose:Purpose,route:&mut Opti
     let waypoint=r.waypoint();
     // Revalidate only the current waypoint, not the entire route.
     // Stops horizontal movement at a chunk that became cold.
-    let probe_start=budget.probes;let mut walker=Walker{world,budget,probe_start,cache:HashMap::new(),limited:false};
+    let probe_start=budget.probes;let mut walker=Walker{world,budget,probe_start,cache:HashMap::new(),limited:false,purpose};
     if !walker.ground(r.next){*route=None;*retry=0.25;return Follow::Wait;}
     // O painel fechado pode estar na borda distante da célula; o
     // detector genérico de choque olha adiante e pode ultrapassá-lo.
     // Solicita a abertura real antes de avançar na célula da porta.
-    for cell in [waypoint.block_pos(),pos.block_pos()] {
+    if purpose!=Purpose::Pursuit {for cell in [waypoint.block_pos(),pos.block_pos()] {
         for dy in [0,1] {
             let lower=cell+IVec3::new(0,dy,0);
             if let Some((false,false,facing))=door_info(world.get_block(lower)){
@@ -227,6 +227,7 @@ pub fn follow(world:&World,pos:Vec3,target:IVec3,purpose:Purpose,route:&mut Opti
                 }
             }
         }
+    }
     }
     let horizontal=Vec3::new(waypoint.x-pos.x,0.,waypoint.z-pos.z);let d=horizontal.length();
     if d<=0.001 {Follow::Wait}else{Follow::Move(horizontal*(1./d)*(d/0.35).min(1.))}

@@ -5,6 +5,7 @@
 //! A janela/GPU (`render`, feature opcional) é só uma casca sobre este núcleo.
 
 pub mod alchemy;
+pub mod witch;
 pub mod ambience;
 pub mod anim;
 pub mod audio;

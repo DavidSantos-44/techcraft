@@ -41,6 +41,7 @@ fn origin_parts(o:O)->(u8,u64,IVec3){
         O::Mob{kind:MobKind::Blaze,id}=>(3,id,zero),
         O::Mob{kind:MobKind::Ghast,id}=>(4,id,zero),
         O::Dispenser{pos}=>(5,0,pos),O::Dragon=>(6,0,zero),O::Wither=>(7,0,zero),
+        O::Mob{kind:MobKind::Witch,id}=>(8,id,zero),
         O::Mob{..}=>(255,0,zero), // unsupported producer must fail validation before file write
     }
 }
@@ -54,6 +55,7 @@ fn origin_from(code:u8,id:u64,pos:IVec3)->Option<O>{
         (1,0,p) if p==zero=>O::Player,
         (2,id,p) if p==zero=>O::Mob{kind:MobKind::Skeleton,id},
         (3,id,p) if p==zero=>O::Mob{kind:MobKind::Blaze,id},
+        (8,id,p) if p==zero=>O::Mob{kind:MobKind::Witch,id},
         (4,id,p) if p==zero=>O::Mob{kind:MobKind::Ghast,id},
         (5,0,p) if valid_block(p)=>O::Dispenser{pos:p},
         (6,0,p) if p==zero=>O::Dragon,
@@ -68,6 +70,7 @@ fn valid_projectile(p:Projectile)->bool{
         (K::SkeletonArrow,O::Mob{kind:MobKind::Skeleton,..})=>true,
         (K::BlazeFireball,O::Mob{kind:MobKind::Blaze,..})=>true,
         (K::GhastFireball,O::Mob{kind:MobKind::Ghast,..})=>true,
+        (K::SplashPotion,O::Mob{kind:MobKind::Witch,..})=>true,
         (K::DispenserArrow|K::DispenserEgg|K::DispenserSnowball,O::Dispenser{pos})=>valid_block(pos),
         (K::DragonFireball,O::Dragon)|(K::WitherSkull,O::Wither)=>true,
         _=>false,

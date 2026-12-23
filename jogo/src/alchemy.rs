@@ -1067,7 +1067,7 @@ pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool
             mob.health = (mob.health + delta).min(mob.def().max_health);
             false
         } else {
-            mob.hurt(-delta, Vec3::ZERO)
+            mob.hurt(-delta*if mob.kind==MobKind::Witch{0.15}else{1.}, Vec3::ZERO)
         }
     } else {
         mob.effects.apply_java_duration(kind, amplifier, duration * factor.clamp(0.0, 1.0));

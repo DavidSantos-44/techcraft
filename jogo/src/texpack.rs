@@ -3034,11 +3034,24 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     ]
 }
 
+fn split_witch_sheet(img:&Image)->Option<(Image,Image)>{
+    if img.width==0||img.width.checked_mul(2)!=Some(img.height){return None;}
+    Some((img.crop_frac([0.,0.,1.,0.5]).scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE),
+        img.crop_frac([0.,0.5,1.,0.5]).scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE)))
+}
 fn load_sheets(
     source: &Source,
     warnings: &mut Vec<String>,
 ) -> HashMap<crate::mob_model::EntitySheet, Image> {
     let mut sheets = HashMap::new();
+    // Witch is a 64x128 sheet, NOT an animated 64x64 strip.
+    // Read once; split at exact source pixel boundary; preserve both halves.
+    if let Ok(img)=source.read_image(&texture_rel("entity/witch")){
+        if let Some((top,bottom))=split_witch_sheet(&img){
+            sheets.insert(crate::mob_model::EntitySheet::WitchBody,top);
+            sheets.insert(crate::mob_model::EntitySheet::WitchHat,bottom);
+        }
+    }
     for (sheet, base_path, overlays) in sheet_specs() {
         let base = match source.read_image(&texture_rel(base_path)).or_else(|error| {
             if !error.starts_with("ausente") {
@@ -3849,4 +3862,39 @@ fn poisonous_potato_local_item_all_five_paths(){
     assert_eq!(crate::vanilla_data::vanilla_keys_for("batata venenosa"),Some(&["item.minecraft.poisonous_potato"][..]));
     std::fs::remove_dir_all(tmp).unwrap();
     println!("POISONOUS_POTATO_ART_OK tile=1 hotbar=1 inventory=1 creative=1 drop=1 name=1");
+
+}
+
+#[cfg(test)]
+#[test]
+fn witch_sheet_64x128_retains_each_texel_in_two_local_atlas_layers(){
+    let mut rgba=Vec::with_capacity(64*128*4);
+    for y in 0..128u8{for x in 0..64u8{rgba.extend_from_slice(&[x,y,x^y,255]);}}
+    let img=Image{width:64,height:128,rgba};
+    let (body,hat)=split_witch_sheet(&img).unwrap();
+    assert_eq!((body.width,body.height),(64,64));
+    assert_eq!((hat.width,hat.height),(64,64));
+    for y in 0..64{for x in 0..64{
+        assert_eq!(body.pixel(x,y),img.pixel(x,y));
+        assert_eq!(hat.pixel(x,y),img.pixel(x,y+64));
+    }}
+    assert!(split_witch_sheet(&img.first_frame()).is_none());
+    let mut pack=TexturePack{report:PackReport::default(),source_path:PathBuf::new(),
+        tiles:HashMap::new(),item_icons:HashMap::new(),drop_icons:Vec::new(),
+        inventory_cubes:HashMap::new(),inventory_models:HashMap::new(),
+        menu_icon_atlas:None,compass_hud:Vec::new(),hud:HudSprites::default(),
+        sheets:HashMap::new(),paintings:crate::painting::Catalog::default()};
+    let mut before=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut before);
+    let mut after=before.clone();
+    pack.sheets.insert(crate::mob_model::EntitySheet::WitchBody,body.clone());
+    pack.sheets.insert(crate::mob_model::EntitySheet::WitchHat,hat.clone());
+    apply_pack_to_atlas(&pack,&mut after);
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let prefix=tex::TILE_WITCH_BODY as usize*bytes;
+    assert_eq!(tex::TILE_COOKIE+1,tex::TILE_WITCH_BODY);
+    assert_eq!(before[..prefix],after[..prefix]);
+    assert_eq!(&after[prefix..prefix+bytes],&body.rgba);
+    assert_eq!(&after[prefix+bytes..prefix+2*bytes],&hat.rgba);
+    println!("WITCH_ATLAS_PREFIX_OK old_layers={} new_layers=2 prior_bytes={prefix} changed=0",tex::TILE_WITCH_BODY);
+    println!("WITCH_TEXTURE_OK source=64x128 texels=8192 halves=2 loss=0");
 }

@@ -940,6 +940,39 @@ pub enum ProjectileEvent {
     Expired,
 }
 
+/// Witch-owned thrown potion only. Java ThrowableProjectile advances
+/// position before applying drag (.99 air/.8 water) and potion gravity
+/// .05 blocks/tick²; all movement is driven by 20 Hz ticks. The same
+/// world shape and mob/player ray helpers as existing projectiles are used.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum WitchImpact{Flying,Expired,Block,Player,Mob(u64)}
+pub fn step_witch_splash(p:&mut Projectile,world:&World,player:Option<Aabb>,mobs:&[crate::mobs::Mob],dt:f32)->WitchImpact{
+    let owner=match p.origin{ProjectileOrigin::Mob{kind:crate::mobs::MobKind::Witch,id}=>id,_=>return WitchImpact::Expired};
+    if p.kind!=ProjectileKind::SplashPotion||!dt.is_finite()||dt<=0.{return WitchImpact::Flying;}
+    let before=(p.age*20.+0.0001).floor();
+    p.age+=dt.min(0.05);
+    if p.age>=p.lifetime{return WitchImpact::Expired;}
+    if (p.age*20.+0.0001).floor()<=before{return WitchImpact::Flying;}
+    let delta=p.vel*0.05;let length=delta.length();
+    if length<=1e-6{p.vel.y-=1.;return WitchImpact::Flying;}
+    let ray=delta*(1./length);
+    let block=crate::raycast::raycast_collision(world,p.pos,ray,length);
+    let mut impact=if block.is_some(){WitchImpact::Block}else{WitchImpact::Flying};
+    let mut distance=block.map_or(length,|b|b.distance);
+    if let Some(d)=player.and_then(|bb|ray_hit_aabb(bb,p.pos,ray,distance)){
+        if d<distance{impact=WitchImpact::Player;distance=d;}
+    }
+    for m in mobs.iter().filter(|m|m.id!=owner&&m.health>0.&&m.health.is_finite()&&world.is_resident(m.pos.block_pos())){
+        if let Some(d)=ray_hit_aabb(m.aabb(),p.pos,ray,distance){
+            if d<distance{impact=WitchImpact::Mob(m.id);distance=d;}
+        }
+    }
+    if impact!=WitchImpact::Flying{p.pos=p.pos+ray*distance;return impact;}
+    let wet=crate::block::is_water(world.get_block(p.pos.block_pos()));
+    p.pos=p.pos+delta;p.vel=p.vel*if wet{0.8}else{0.99};p.vel.y-=1.;
+    WitchImpact::Flying
+}
+
 /// Avança um projétil um passo (colisão simples por célula sólida e
 /// distância ao jogador). A casca aplica dano/drop/teleporte.
 pub fn step_projectile(
@@ -1087,7 +1120,8 @@ fn step_projectile_inner(
         }
         projectile.pos = projectile.pos + delta;
         if player_targetable
-            && matches!(projectile.kind, ProjectileKind::BlazeFireball | ProjectileKind::DragonFireball | ProjectileKind::GhastFireball | ProjectileKind::WitherSkull)
+            && (matches!(projectile.kind, ProjectileKind::BlazeFireball | ProjectileKind::DragonFireball | ProjectileKind::GhastFireball | ProjectileKind::WitherSkull)
+                ||matches!(projectile.origin,ProjectileOrigin::Mob{kind:crate::mobs::MobKind::Witch,..}))
         {
             let center = player_pos + Vec3::new(0.0, 0.9, 0.0);
             if (projectile.pos - center).length() < 0.9 {
