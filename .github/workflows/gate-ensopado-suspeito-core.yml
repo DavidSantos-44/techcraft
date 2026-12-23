@@ -1,0 +1,48 @@
+name: "TechCraft QA: núcleo factual do ensopado suspeito"
+on:
+  push:
+    branches: ['dot/qa-ensopado-suspeito-core']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Core factual e ausência de registro
+        run: |
+          $out=@(cargo test --locked --no-default-features --features experimental-suspicious-stew-core --test dot_suspicious_stew_core -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($m in @(
+            'SUSPICIOUS_STEW_FLOWERS_OK flowers=14 effects=9 permutations=336',
+            'SUSPICIOUS_STEW_GRID_OK existing_flowers=2 permutations=96 refusals=7 writes=0',
+            'SUSPICIOUS_STEW_REGISTRY_OFF_OK ordinary_stew=1 new_recipe=0 new_item=0'
+          )){
+            if(-not ($out -cmatch [regex]::Escape($m))){throw "Missing $m"}
+          }
+          if($status -ne 0){throw 'Core'}
+          $out=@(cargo test --locked --no-default-features --test dot_suspicious_stew_core --test dot_comer -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if(-not ($out -cmatch [regex]::Escape('SUSPICIOUS_STEW_REGISTRY_OFF_OK ordinary_stew=1 new_recipe=0 new_item=0'))){throw 'Registro'}
+          if($status -ne 0){throw 'Default'}
