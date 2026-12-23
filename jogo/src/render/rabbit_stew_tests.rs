@@ -206,3 +206,63 @@ fn mushroom_stew_app_shapeless_full_inventory_and_two_reopens(){
     std::fs::remove_dir_all(root).unwrap();
     println!("MUSHROOM_STEW_APP_OK placements=24 same_mushroom_refused=2 full_craft_refused=1 full_hunger_refused=1 stack=1 hunger=6 saturation=7.2 bowl=1 full_inventory=1 reopens=2 same_version=1");
 }
+
+#[test]
+fn beetroot_soup_app_shapeless_full_inventory_and_two_reopens(){
+    use crate::item::{ITEM_BEETROOT_SOUP,ITEM_BEETROOT};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(635);
+    app.world.set_block_quiet(IVec3::new(8,149,8),crate::block::GRASS);
+    app.player=Player::new(Vec3::new(8.5,150.,8.5));app.player.pitch=0.9;
+    app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;
+    let mut placements=0;
+    for empty_a in 0..9 { for empty_b in empty_a+1..9 { for bowl in 0..9 {
+        if bowl==empty_a || bowl==empty_b {continue}
+        let mut g=crate::crafting::CraftingGrid::new(3,3);
+        for slot in 0..9{
+            if slot==empty_a || slot==empty_b{continue}
+            g.cells[slot]=Some(ItemStack::new(&app.items,if slot==bowl{ITEM_BOWL}else{ITEM_BEETROOT},1));
+        }
+        let result=g.craft_once_with_remainders(&app.recipes,&app.items).unwrap();
+        assert_eq!(result.output,ItemStack::new(&app.items,ITEM_BEETROOT_SOUP,1));
+        assert!(result.overflow.is_empty());assert!(g.cells.iter().all(Option::is_none));placements+=1;
+    }}}
+    assert_eq!(placements,252);
+    for count in [5,7]{let mut g=crate::crafting::CraftingGrid::new(3,3);
+        g.cells[8]=Some(ItemStack::new(&app.items,ITEM_BOWL,1));
+        for slot in 0..count{g.cells[slot]=Some(ItemStack::new(&app.items,ITEM_BEETROOT,1));}
+        assert!(g.preview(&app.recipes,&app.items).is_none());
+    }
+    let mut small=crate::crafting::CraftingGrid::new(2,2);
+    small.cells[0]=Some(ItemStack::new(&app.items,ITEM_BOWL,1));
+    for i in 1..4{small.cells[i]=Some(ItemStack::new(&app.items,ITEM_BEETROOT,2));}
+    assert!(small.preview(&app.recipes,&app.items).is_none());
+    app.craft_grid=crate::crafting::CraftingGrid::new(3,3);
+    for slot in 0..6{app.craft_grid.cells[slot]=Some(ItemStack::new(&app.items,ITEM_BEETROOT,1));}
+    app.craft_grid.cells[8]=Some(ItemStack::new(&app.items,ITEM_BOWL,1));
+    let stone=ItemStack::new(&app.items,ITEM_STONE,64);app.survival.inventory.slots.fill(Some(stone));app.survival.inventory.selected=0;
+    let before=app.craft_grid.clone();assert!(app.craft_grid.quick_move_output(&mut app.survival.inventory,&app.recipes,&app.items).is_empty());assert_eq!(app.craft_grid,before);
+    app.survival.inventory.slots[0]=None;app.craft_grid.quick_move_output(&mut app.survival.inventory,&app.recipes,&app.items);
+    assert!(app.craft_grid.cells.iter().all(Option::is_none));assert_eq!(app.held_stack(),Some(ItemStack::new(&app.items,ITEM_BEETROOT_SOUP,1)));
+    assert_eq!(app.items.max_stack(ITEM_BEETROOT_SOUP),1);
+    app.survival.hunger=20.;app.mouse_right=true;app.use_right(true);assert!(!app.eating.is_active());
+    app.mouse_right=false;app.survival.hunger=8.;app.survival.saturation=0.;
+    let root=std::env::temp_dir().join(format!("tc-beetroot-soup-app-{}",std::process::id()));std::fs::create_dir(&root).unwrap();let path=root.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA sopa beterraba".into(),slug:"qa-sopa-beterraba".into(),dir:root.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());let version=save::load_game(&path).unwrap().versao;app.load_save_from(&path).unwrap();
+    assert_eq!(app.held_stack().unwrap().item,ITEM_BEETROOT_SOUP);
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;app.mouse_right=true;app.use_right(true);assert!(app.eating.is_active());
+    let inventory=app.survival.inventory.slots;
+    for _ in 1..EAT_TICKS{app.tick_eating(0.05);}
+    assert_eq!(app.survival.inventory.slots,inventory);assert_eq!(app.survival.hunger,8.);
+    app.tick_eating(0.05);app.mouse_right=false;
+    assert_eq!(app.held_stack(),Some(ItemStack::new(&app.items,ITEM_BOWL,1)));
+    assert_eq!(app.survival.hunger,14.);assert!((app.survival.saturation-7.2).abs()<1e-6);
+    assert_eq!(app.survival.inventory.slots[1..],inventory[1..]);assert!(app.drops.is_empty());
+    assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,version);app.load_save_from(&path).unwrap();
+    assert_eq!(app.held_stack().unwrap().item,ITEM_BOWL);assert_eq!(app.survival.inventory.count_item(ITEM_BEETROOT_SOUP),0);
+    assert_eq!(app.survival.inventory.count_item(ITEM_BOWL),1);assert_eq!(app.survival.inventory.slots[1..],inventory[1..]);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("BEETROOT_SOUP_APP_OK placements=252 invalid_recipe_refused=3 full_craft_refused=1 full_hunger_refused=1 stack=1 hunger=6 saturation=7.2 bowl=1 full_inventory=1 reopens=2 same_version=1");
+}

@@ -2034,6 +2034,9 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("cogumelo vermelho", "block/red_mushroom"),
     i!("tigela", "item/bowl"),
     i!("ensopado de cogumelos", "item/mushroom_stew"),
+    i!("beterraba","item/beetroot"),
+    i!("sopa de beterraba","item/beetroot_soup"),
+    i!("sementes de beterraba","item/beetroot_seeds"),
     i!("ensopado de coelho","item/rabbit_stew"),
     i!("torta de abobora","item/pumpkin_pie"),
     i!("batata venenosa","item/poisonous_potato"),
@@ -3894,4 +3897,24 @@ fn mushroom_stew_bowl_art_five_paths(){
         assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==id).unwrap().1.pixel(0,0),rgba);
     }
     std::fs::remove_dir_all(root).unwrap();println!("MUSHROOM_STEW_ART_OK items=2 paths_each=5 synthetic=1 atlas_unchanged=1");
+}
+
+#[cfg(test)]
+#[test]
+fn beetroot_soup_art_five_paths(){
+    let root=std::env::temp_dir().join(format!("tc-beetroot-soup-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for name in ["item/beetroot_soup","item/beetroot","item/beetroot_seeds"]{
+        let p=root.join(texture_rel(name));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for (id,name,tile) in [(crate::item::ITEM_BEETROOT_SOUP,"sopa de beterraba",tex::TILE_BEETROOT_SOUP),(crate::item::ITEM_BEETROOT,"beterraba",tex::TILE_BEETROOT_ITEM)]{
+        let i=tile as usize*n;assert_eq!(&atlas[i..i+4],&rgba);
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==id).unwrap().1.pixel(0,0),rgba);
+    }
+    std::fs::remove_dir_all(root).unwrap();println!("BEETROOT_SOUP_ART_OK items=2 paths_each=5 synthetic=1 atlas_unchanged=1");
 }
