@@ -338,6 +338,12 @@ impl HorseFleet {
         self.ridden = Some(id);
         true
     }
+    /// Usa a mesma caixa de interação do cavalo para identificar candidatos
+    /// ao pulso de um dispensador, sem inventar uma segunda geometria.
+    pub(crate) fn saddle_candidates(&self, area: crate::math::Aabb) -> impl Iterator<Item=HorseRecord> + '_ {
+        self.rows.iter().copied().filter(move |h|h.health>0.&&h.tamed&&!h.saddled
+            &&vehicle::body(h.pos, HALF, HEIGHT).intersects(area))
+    }
     /// Retorna true uma vez: chamador só então consome a sela.
     pub fn equip_saddle(&mut self, id: HorseId) -> bool {
         let Some(h) = self.rows.iter_mut().find(|h| h.id == id && h.health > 0.) else {
