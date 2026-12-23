@@ -287,9 +287,9 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             aggro_range: 32.0,
             burns_in_day: false,
             xp: (5, 5),
-            // Pérola garantida nesta fase contida (progressão não pode
-            // depender de sorteio raro para abrir a dimensão final).
-            drop: (ITEM_ENDER_PEARL, 1, 1),
+            // Sem Saque: o fallback sorteia 0 ou 1 pérola. A tabela
+            // da instalação local continua tendo precedência.
+            drop: (ITEM_ENDER_PEARL, 0, 1),
             extra_drop: None,
         },
         MobKind::Blaze => MobDef {
@@ -1329,7 +1329,18 @@ fn enderman_teleport_target(mob: &mut Mob, world: &World, player_pos: Vec3) -> O
             let below = IVec3::new(x, ground, z);
             let free = (1..=3).all(|dy| !world.is_solid(IVec3::new(x, ground + dy, z)));
             if world.is_solid(below) && free {
-                return Some(Vec3::new(x as f32 + 0.5, ground as f32 + 1.0, z as f32 + 0.5));
+                let feet = Vec3::new(x as f32 + 0.5, ground as f32 + 1.0, z as f32 + 0.5);
+                let def = mob.def();
+                let body = Aabb {
+                    min: feet - Vec3::new(def.half_width, 0.0, def.half_width),
+                    max: feet + Vec3::new(def.half_width, def.height, def.half_width),
+                };
+                // Água não é obstáculo sólido, mas não é um destino
+                // válido para o enderman. Reusa o contato real, sem
+                // calcular corrente nem modificar o solver.
+                if !crate::fluid::water_contact(world, body, false).0 {
+                    return Some(feet);
+                }
             }
         }
     }
@@ -2764,4 +2775,114 @@ pub fn nearest_mob_hit(
         }
     }
     best
+}
+
+#[cfg(test)]
+mod qa_enderman_water_and_pearl {
+    use super::*;
+    use crate::{block::{BlockId, AIR, STONE, WATER, WATER_FALLING, WATER_FLOWING},
+        chunk::{Chunk, ChunkPos}};
+
+    fn arena(fluid: BlockId) -> World {
+        let mut world = World::new_dimension(214, Dimension::Final);
+        for cz in -1..=0 {
+            for cx in -1..=0 {
+                let mut chunk = Chunk::new(ChunkPos::new(cx, cz));
+                for z in 0..16 {
+                    for x in 0..16 {
+                        chunk.set(x, 32, z, STONE);
+                        chunk.set(x, 33, z, fluid);
+                    }
+                }
+                world.insert_chunk(chunk);
+            }
+        }
+        world
+    }
+
+    #[test]
+    fn enderman_dry_teleport_never_accepts_water() {
+        let player = Vec3::new(0.5, 33.0, 0.5);
+        let dry = arena(AIR);
+        let source = arena(WATER);
+        let flowing = arena(WATER_FLOWING);
+        let falling = arena(WATER_FALLING);
+        let mut mixed = arena(WATER);
+        for z in -16..16 {
+            for x in 0..16 { mixed.set_block_quiet(IVec3::new(x,33,z), AIR); }
+        }
+        let mut mixed_dry=0;
+        for seed in 1..=64 {
+            let mut mob = Mob::new(MobKind::Enderman, player, seed);
+            let destination = enderman_teleport_target(&mut mob, &dry, player)
+                .expect("dry platform must remain available");
+            assert_eq!(destination.y, 33.0);
+            let mut mob2 = Mob::new(MobKind::Enderman, player, seed);
+            assert_eq!(enderman_teleport_target(&mut mob2, &dry, player), Some(destination));
+            let mut mixed_mob = Mob::new(MobKind::Enderman, player, seed);
+            if let Some(at) = enderman_teleport_target(&mut mixed_mob, &mixed, player) {
+                assert!(at.x >= 0.0);
+                mixed_dry+=1;
+            }
+            for world in [&source, &flowing, &falling] {
+                let mut wet_mob = Mob::new(MobKind::Enderman, player, seed);
+                assert_eq!(enderman_teleport_target(&mut wet_mob, world, player), None,
+                    "teleported into water, seed {seed}");
+            }
+        }
+        assert!(mixed_dry>=60);
+        println!("ENDERMAN_TELEPORT_DRY_OK seeds=64 wet_refused=192 mixed_dry={mixed_dry}");
+    }
+
+    #[test]
+    fn fallback_pearls_are_zero_or_one_without_looting() {
+        let registry = ItemRegistry::new();
+        let pos = Vec3::new(0.0, 64.0, 0.0);
+        let mut counts = [[0usize; 2]; 2];
+        for (i, attribution) in [false, true].into_iter().enumerate() {
+            for seed in 1..=4096 {
+                let mut mob = Mob::new(MobKind::Enderman, pos, seed);
+                let (stacks, _) = mob.death_loot_with(None, &registry, attribution);
+                assert!(stacks.len() <= 1);
+                let n = stacks.first().map_or(0, |stack| {
+                    assert_eq!(stack.item, ITEM_ENDER_PEARL);
+                    assert_eq!(stack.count, 1);
+                    1
+                });
+                counts[i][n] += 1;
+            }
+            assert!((1843..=2253).contains(&counts[i][1]), "fallback must permit zero pearls: {counts:?}");
+        }
+        assert_eq!(counts[0], counts[1], "base drop not player-only");
+        println!("ENDERMAN_PEARL_FALLBACK_OK trials=8192 zero={} one={}", counts[0][0]+counts[1][0], counts[0][1]+counts[1][1]);
+    }
+}
+
+#[cfg(test)]
+mod qa_enderman_local_loot_authority {
+    use super::*;
+    #[test]
+    fn explicit_local_table_never_receives_fallback_pearls() {
+        // Dados sintéticos, não uma cópia da tabela da Mojang; o teste
+        // prova precedência de um catálogo local válido.
+        let root=std::env::temp_dir().join(format!("tc-enderman-loot-{}",std::process::id()));
+        let path=root.join("data/minecraft/loot_table/entities");
+        std::fs::create_dir_all(&path).unwrap();
+        let data_file=path.join("enderman.json");
+        let fixture=br#"{"type":"minecraft:entity","pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stick"}]}]}"#;
+        std::fs::write(&data_file, fixture).unwrap();
+        let data=crate::vanilla_data::load_from_path(&root).unwrap();
+        assert!(data.mob_loot(MobKind::Enderman).is_some());
+        let registry=ItemRegistry::new();
+        for seed in 1..=128 {
+            let mut mob=Mob::new(MobKind::Enderman,Vec3::ZERO,seed);
+            let (stacks,_)=mob.death_loot_with(Some(&data),&registry,true);
+            assert_eq!(stacks.len(),1);
+            assert_eq!(stacks[0].item,crate::item::ITEM_STICK);
+            assert_eq!(stacks[0].count,1);
+        }
+        assert_eq!(std::fs::read(&data_file).unwrap(),fixture);
+        std::fs::remove_dir_all(root).unwrap();
+        println!("ENDERMAN_LOCAL_LOOT_OK trials=128 fallback_added=0 source_unchanged=1");
+    }
 }

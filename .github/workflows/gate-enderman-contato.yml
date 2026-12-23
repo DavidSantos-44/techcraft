@@ -1,0 +1,43 @@
+name: "TechCraft: Enderman destino seco e saque-base"
+on:
+  push:
+    branches: ["dot/qa-enderman-contato"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Três provas de Enderman e catálogo local
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --lib qa_enderman -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0){throw "Falha Enderman"}
+          foreach($marker in @('ENDERMAN_TELEPORT_DRY_OK seeds=64 wet_refused=192 mixed_dry=64','ENDERMAN_PEARL_FALLBACK_OK trials=8192 zero=4098 one=4094','ENDERMAN_LOCAL_LOOT_OK trials=128 fallback_added=0 source_unchanged=1')){
+            if(-not ($out -match $marker)){throw "Faltou $marker"}
+          }
+      - name: Controle água e iluminação QA on/off
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --lib fluid:: -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw "Regressão água comum"}
+          cargo +stable test --locked --features qa-light-boundary-closure --lib fluid:: -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw "Regressão água/luz"}

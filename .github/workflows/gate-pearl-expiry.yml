@@ -1,0 +1,46 @@
+name: "TechCraft: pérola só teleporta em impacto"
+on:
+  push:
+    branches: ["dot/qa-pearl-expiry"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App base, seis expirações e três impactos
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render qa_pearl_expiry -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0){throw "App base falhou"}
+          if(-not ($out -match 'PEARL_EXPIRY_APP_OK cases=6 moved=0 hurt=0 duplicate=0')){throw "faltou prova expiração"}
+          if(-not ($out -match 'PEARL_IMPACT_APP_OK cases=3 underground=1 consume=1')){throw "faltou prova impacto"}
+      - name: App cumulativo e regressão de gateway
+        shell: pwsh
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          foreach($test in @('qa_pearl_expiry','tests_gateway_jogavel')){
+            $out=@(cargo +stable test --locked --lib --features $features $test -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$out|Write-Output
+            if($status -ne 0){throw "Falhou $test"}
+            if($test -eq 'qa_pearl_expiry' -and (-not ($out -match 'PEARL_EXPIRY_APP_OK'))){throw "Faltou marker cumulativo"}
+            if($test -eq 'tests_gateway_jogavel' -and (-not ($out -match '3 passed; 0 failed'))){throw "Faltou gateway"}
+          }
