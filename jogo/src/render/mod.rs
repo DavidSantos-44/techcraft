@@ -11096,9 +11096,7 @@ impl App {
         // Suportes preparam mesmo com a tela fechada (20 s por passo).
         let mut brewed = 0;
         for (pos,state) in self.brewing.iter_mut() {
-            let (finished,remainder)=state.tick_with_remainder(dt.min(0.1));
-            if finished{brewed+=1;}
-            if let Some(stack)=remainder{self.drops.push(DroppedItem::from_block(stack,*pos));}
+            if state.tick_in_world(dt.min(0.1),*pos,&mut self.drops){brewed+=1;}
         }
         if brewed > 0 {
             self.audio.play(Sound::UiClick, 0.8);
