@@ -95,6 +95,20 @@ impl Machines{
         x=(x^(x>>30)).wrapping_mul(0xbf58476d1ce4e5b9);x=(x^(x>>27)).wrapping_mul(0x94d049bb133111eb);x^(x>>31)
     }
 }
+/// Fixture/preparador local: inicializa um slot vazio de máquina já
+/// residente. Não cria inventário e não sobrescreve item existente.
+#[doc(hidden)]
+pub fn prepare_inventory_slot_qa(world:&mut crate::world::World,p:IVec3,index:usize,stack:ItemStack,items:&ItemRegistry)->bool{
+    if !world.is_resident(p)||state(world.get_block(p)).is_none()||stack.shulker_box.is_some()
+        || !crate::item::persistable_stack(stack,items){return false;}
+    let Some(slot)=world.dispensers.inventories.get_mut(&p).and_then(|i|i.slots.get_mut(index))else{return false;};
+    if slot.is_some(){return false;}*slot=Some(stack);true
+}
+#[doc(hidden)]
+pub fn inventory_slot_qa(world:&crate::world::World,p:IVec3,index:usize)->Option<ItemStack>{
+    world.dispensers.inventories.get(&p)?.slots.get(index).copied().flatten()
+}
+
 pub fn insert_one(slot:&mut Option<ItemStack>,one:ItemStack,items:&ItemRegistry)->bool{
     debug_assert_eq!(one.count,1);
     if let Some(s)=slot{
@@ -136,6 +150,25 @@ pub(crate) fn verified_generic_ejection(item:ItemId)->bool{
         |ITEM_ANVIL|ITEM_OBSIDIAN|ITEM_SUGAR_CANE|ITEM_IRON_BLOCK|ITEM_COAL_ORE
         |ITEM_HONEYCOMB_BLOCK|ITEM_HONEY_BLOCK|ITEM_CHAIN|ITEM_STRIPPED_OAK_LOG|ITEM_OBSERVER
         |ITEM_FLOWER_POT|ITEM_CLAY|ITEM_REDSTONE|ITEM_FURNACE|ITEM_DROPPER|ITEM_DISPENSER
+        |ITEM_ACACIA_LEAVES|ITEM_ACACIA_LOG|ITEM_ACTIVATOR_RAIL|ITEM_BEACON
+        |ITEM_BOWL|ITEM_BREWING_STAND|ITEM_CACTUS|ITEM_CAMPFIRE
+        |ITEM_CAULDRON|ITEM_COBBLESTONE_WALL|ITEM_COMPOSTER|ITEM_COPPER_ORE
+        |ITEM_CRIMSON_STEM|ITEM_DARK_OAK_LEAVES|ITEM_DARK_OAK_LOG|ITEM_DEEPSLATE_COAL_ORE
+        |ITEM_DEEPSLATE_COPPER_ORE|ITEM_DEEPSLATE_DIAMOND_ORE|ITEM_DEEPSLATE_EMERALD_ORE|ITEM_DEEPSLATE_GOLD_ORE
+        |ITEM_DEEPSLATE_IRON_ORE|ITEM_DEEPSLATE_LAPIS_ORE|ITEM_DEEPSLATE_REDSTONE_ORE|ITEM_DETECTOR_RAIL
+        |ITEM_DIAMOND_BLOCK|ITEM_DIAMOND_ORE|ITEM_EMERALD_BLOCK|ITEM_EMERALD_ORE
+        |ITEM_ENDER_CHEST|ITEM_END_ROD|ITEM_END_STONE_BRICKS|ITEM_GLISTENING_MELON
+        |ITEM_GOLDEN_CARROT|ITEM_GOLD_BLOCK|ITEM_GOLD_NUGGET|ITEM_GOLD_ORE
+        |ITEM_GRINDSTONE|ITEM_HOPPER|ITEM_ICE|ITEM_IRON_NUGGET
+        |ITEM_IRON_ORE|ITEM_JUNGLE_LEAVES|ITEM_JUNGLE_LOG|ITEM_LADDER
+        |ITEM_LANTERN|ITEM_LAPIS_ORE|ITEM_LECTERN|ITEM_MAGENTA_GLASS
+        |ITEM_MAGMA|ITEM_MOSSY_COBBLESTONE|ITEM_NETHERRACK|ITEM_QUARTZ_ORE
+        |ITEM_NETHER_STAR|ITEM_OAK_FENCE|ITEM_OAK_FENCE_GATE|ITEM_OAK_TRAPDOOR
+        |ITEM_POPPED_CHORUS_FRUIT|ITEM_POWERED_RAIL|ITEM_PURPUR_BLOCK|ITEM_PURPUR_PILLAR
+        |ITEM_PURPUR_SLAB|ITEM_PURPUR_STAIRS|ITEM_QUARTZ_BLOCK|ITEM_RAIL
+        |ITEM_REDSTONE_ORE|ITEM_ROTTEN_FLESH|ITEM_SANDSTONE|ITEM_SHULKER_SHELL
+        |ITEM_SMOKER|ITEM_SNOW_BLOCK|ITEM_SOUL_SAND|ITEM_SPRUCE_LEAVES
+        |ITEM_SPRUCE_LOG|ITEM_SPRUCE_PLANKS|ITEM_STONE_BRICKS
     )
 }
 pub fn ejection(stack:ItemStack,p:IVec3,facing:u8,random:u64)->DroppedItem{

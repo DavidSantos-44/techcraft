@@ -31,6 +31,8 @@ function Add-Geral18Scenes([string]$QaRoot,[string]$Examples,[string]$Scratch) {
     )
     $hashes=@{}
     $worlds=@()
+    $machineScene19=$false
+    $arena19=$false
     foreach($scene in $scenes){
         $tool=Get-Item -LiteralPath (Join-Path $Examples ($scene[0]+'.exe')) -Force
         if($tool.PSIsContainer -or ($tool.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Preparador inválido $($scene[0])"}
@@ -42,6 +44,20 @@ function Add-Geral18Scenes([string]$QaRoot,[string]$Examples,[string]$Scratch) {
         $status=$LASTEXITCODE
         $output | ForEach-Object { Write-Host $_ }
         if($status -ne 0 -or $output -cnotcontains $scene[2]){throw "Não ficou pronto: $($scene[1])"}
+        if($env:GITHUB_REF_NAME -ceq 'dot/previa-geral-19'){
+            if($scene[1] -ceq 'qa-ejetor-e-dispensador'){
+                if($output -cnotcontains 'GENERAL19_MACHINE_PREPARE_OK stations=6 wheat=1 water=1 sheep=1 paper=1 helmet=1 elytra=1 reopened=1'){
+                    throw 'As seis estações Geral19 não foram preparadas.'
+                }
+                $machineScene19=$true
+            }
+            if($scene[1] -ceq 'qa-avancos'){
+                if($output -cnotcontains 'ADVANCEMENT_ARENA_PREPARE_OK worlds=1 cows=2 wolf=1 cod=1 chest=3 potion=1 walk=1 portal_unchanged=1 reopened=1 source_unchanged=1'){
+                    throw 'A arena ampliada Geral19 não foi preparada.'
+                }
+                $arena19=$true
+            }
+        }
         $stageItem=Get-Item -LiteralPath $stage -Force
         if(-not $stageItem.PSIsContainer -or ($stageItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Stage inválido'}
         $relative=@("mundos/$($scene[1])/meta.cfg","mundos/$($scene[1])/mundo.dvxl")
@@ -68,5 +84,5 @@ function Add-Geral18Scenes([string]$QaRoot,[string]$Examples,[string]$Scratch) {
         $worlds+= $scene[1]
     }
     Write-Host "GENERAL18_SCENES_ASSEMBLED_OK worlds=$($worlds.Count) files=$($hashes.Count)"
-    return [pscustomobject]@{Worlds=$worlds;Hashes=$hashes}
+    return [pscustomobject]@{Worlds=$worlds;Hashes=$hashes;MachineScene19=$machineScene19;Arena19=$arena19}
 }

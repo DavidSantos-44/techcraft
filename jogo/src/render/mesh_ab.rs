@@ -141,6 +141,8 @@ impl Probe {
         if let Some(gfx)=&app.gfx{let _=writeln!(out,"{}",gfx.qa_gpu_identity);}
         let _=writeln!(out,"faces_array={}",crate::mob_model::part_faces_direct_array() as u8);
         let _=writeln!(out,"hud_exato={}",crate::perf::hud_exact_runtime_enabled() as u8);
+        #[cfg(feature="qa-visible-index-queue")]
+        let _=writeln!(out,"visible_queue={}",crate::occlusion::visible_index_enabled() as u8);
         if let Some([h50,h95,f50,f95])=self.steady_hud.summarize(){
             let _=writeln!(out,"HUD_F3_STEADY_OK samples=120 warmup=60 cpu_hud_p50_ms={h50:.3} cpu_hud_p95_ms={h95:.3} interval_p50_ms={f50:.3} interval_p95_ms={f95:.3}");
         }

@@ -106,6 +106,29 @@ mod tests {
             if enabled { expected.push(slug); }
         }
         if has_geral17{expected.extend(["qa-observador","qa-reposicao-diaria","qa-quadros-decorativos"]);}
+        let has_geral18=std::env::var_os("TECHCRAFT_TEST_GENERAL18_ROOT").as_deref()==Some(root.as_os_str());
+        if has_geral18 {
+            expected.extend([
+                "qa-reivindicacoes-da-vila",
+                "qa-coguvacas-e-ensopado",
+                "qa-alimentos-do-curral",
+                "qa-montaria-de-porco",
+                "qa-lobo-e-domesticacao",
+                "qa-colmeia-toque-suave",
+                "qa-placas-cor-brilho-e-cera",
+                "qa-bloco-de-mel",
+                "qa-correntes-de-ferro",
+                "qa-carvalho-descascado",
+                "qa-placa-suspensa-seca",
+                "qa-suporte-de-armadura",
+                "qa-argila-e-vasos",
+                "qa-ejetor-e-dispensador",
+                "qa-toca-discos",
+                "qa-avancos",
+            ]);
+        }
+        let has_geral19=std::env::var_os("TECHCRAFT_TEST_GENERAL19_ROOT").as_deref()==Some(root.as_os_str());
+        if has_geral19 { expected.extend(["qa-barris","qa-cacau-e-biscoito"]); }
         expected.sort_unstable();
         let mut actual: Vec<_> = entries.iter().map(|entry| entry.slug.as_str()).collect();
         actual.sort_unstable();
@@ -329,6 +352,33 @@ mod tests {
                 assert_eq!(fs::read(&e.save_path).unwrap(),source);
             }
             println!("GENERAL17_SCENES_MENU_OK observers=3 villagers=2 paintings=8 switch=4 source_unchanged=3");
+        }
+
+        if has_geral19 {
+            let barrel=entry("qa-barris");let cocoa=entry("qa-cacau-e-biscoito");
+            let sources=[&barrel,&cocoa].map(|e|fs::read(&e.save_path).unwrap());
+            app.load_save_with_phantom_scope(&barrel.save_path,Some(&root),None,Some(&root),true).unwrap();
+            let covered=IVec3::new(3,150,5);
+            assert_eq!(app.world.get_block(covered),crate::barrel::Facing(0).id());
+            assert_eq!(app.world.get_block(covered+IVec3::new(0,1,0)),crate::block::STONE);
+            assert_eq!(app.chests[&covered].slots[0].unwrap().count,1);
+            app.open_chest(covered);assert_eq!(app.chest_open,Some(covered));app.close_ui();
+            app.load_save_with_phantom_scope(&cocoa.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert_eq!(app.world.get_block(IVec3::new(5,152,8)),crate::cocoa::State{age:2,facing:0}.id());
+            assert_eq!(app.survival.inventory.count_item(crate::dye_palette::COCOA_BEANS_ITEM),2);
+            assert_eq!(app.survival.hunger,8.);
+            app.load_save_with_phantom_scope(&snow.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert_eq!(app.survival.inventory.count_item(crate::dye_palette::COCOA_BEANS_ITEM),0);
+            for (e,source) in [&barrel,&cocoa].into_iter().zip(sources){assert_eq!(fs::read(&e.save_path).unwrap(),source);}
+            println!("GENERAL19_SCENES_MENU_OK barrel=1 cacao=1 switch=3 source_unchanged=2");
+            let machine=entry("qa-ejetor-e-dispensador");
+            let source=fs::read(&machine.save_path).unwrap();
+            app.load_save_with_phantom_scope(&machine.save_path,Some(&root),None,Some(&root),true).unwrap();
+            super::super::dispenser_ui::verify_prepared_machine_app(&mut app);
+            assert_eq!(fs::read(&machine.save_path).unwrap(),source);
+            app.load_save_with_phantom_scope(&snow.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert!(app.survival.armor.iter().all(Option::is_none));
+            println!("GENERAL19_MACHINE_MENU_OK stations=6 growth=1 bottle=1 sheep=1 paper=1 helmet=1 elytra=1 source_unchanged=1");
         }
 
         // O arquivo que passou pelo lançador também é decodificado de verdade.

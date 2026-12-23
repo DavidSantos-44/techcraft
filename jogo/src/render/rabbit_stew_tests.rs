@@ -1,0 +1,156 @@
+use super::*;
+use crate::item::{ITEM_RABBIT_STEW,ITEM_COOKED_RABBIT,ITEM_RAW_RABBIT,ITEM_BAKED_POTATO,ITEM_BOWL,ITEM_CARROT,ITEM_BROWN_MUSHROOM,ITEM_RED_MUSHROOM,ITEM_STONE};
+use crate::eating::EAT_TICKS;
+
+#[test]
+fn rabbit_stew_app_crafts_eats_reopens_full_inventory(){
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(118);
+    app.world.set_block_quiet(IVec3::new(8,149,8),crate::block::GRASS);
+    app.player=Player::new(Vec3::new(8.5,150.,8.5));app.player.pitch=0.9;
+    app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;
+    let setup=|mushroom|[ITEM_BOWL,ITEM_CARROT,mushroom,ITEM_BAKED_POTATO,ITEM_COOKED_RABBIT];
+    for mushroom in [ITEM_BROWN_MUSHROOM,ITEM_RED_MUSHROOM]{
+        let mut grid=crate::crafting::CraftingGrid::new(3,3);
+        for (i,id) in [0usize,2,4,6,8].into_iter().zip(setup(mushroom)){
+            grid.cells[i]=Some(ItemStack::new(&app.items,id,1));
+        }
+        let out=grid.craft_once(&app.recipes,&app.items).unwrap();
+        assert_eq!(out,ItemStack::new(&app.items,ITEM_RABBIT_STEW,1));
+        assert!(grid.cells.iter().all(Option::is_none));
+    }
+    let mut wrong=crate::crafting::CraftingGrid::new(3,3);
+    for (i,id) in [0usize,2,4,6,8].into_iter().zip(setup(ITEM_RED_MUSHROOM)){
+        wrong.cells[i]=Some(ItemStack::new(&app.items,id,1));
+    }
+    wrong.cells[8]=Some(ItemStack::new(&app.items,ITEM_RAW_RABBIT,1));
+    assert!(wrong.preview(&app.recipes,&app.items).is_none());
+    app.craft_grid=crate::crafting::CraftingGrid::new(3,3);
+    for (i,id) in [0usize,2,4,6,8].into_iter().zip(setup(ITEM_BROWN_MUSHROOM)){
+        app.craft_grid.cells[i]=Some(ItemStack::new(&app.items,id,1));
+    }
+    let stone=ItemStack::new(&app.items,ITEM_STONE,64);
+    app.survival.inventory.slots.fill(Some(stone));
+    let before=app.craft_grid.clone();
+    assert!(app.craft_grid.quick_move_output(&mut app.survival.inventory,&app.recipes,&app.items).is_empty());
+    assert_eq!(app.craft_grid,before);
+    app.survival.inventory.selected=0;app.survival.inventory.slots[0]=None;
+    assert!(app.craft_grid.quick_move_output(&mut app.survival.inventory,&app.recipes,&app.items).is_empty());
+    assert!(app.craft_grid.cells.iter().all(Option::is_none));
+    assert_eq!(app.held_stack().unwrap().item,ITEM_RABBIT_STEW);
+    assert_eq!(app.items.max_stack(ITEM_RABBIT_STEW),1);
+    app.survival.hunger=5.;app.survival.saturation=0.;
+    let dir=std::env::temp_dir().join(format!("techcraft-ensopado-coelho-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA ensopado coelho".into(),slug:"qa-ensopado-coelho".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());let version=save::load_game(&path).unwrap().versao;
+    app.load_save_from(&path).unwrap();assert_eq!(app.held_stack().unwrap().item,ITEM_RABBIT_STEW);
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    let original=app.survival.inventory.slots;
+    app.mouse_right=true;app.use_right(true);assert!(app.eating.is_active());
+    for _ in 1..EAT_TICKS{app.tick_eating(0.05);}
+    assert_eq!(app.survival.inventory.slots,original);assert_eq!(app.survival.hunger,5.);
+    app.tick_eating(0.05);app.mouse_right=false;
+    assert_eq!(app.held_stack(),Some(ItemStack::new(&app.items,ITEM_BOWL,1)));
+    assert_eq!(app.survival.hunger,15.);assert_eq!(app.survival.saturation,12.);
+    assert!(app.survival.inventory.slots[1..].iter().all(|s|*s==Some(stone)));
+    assert!(app.drops.is_empty());assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,version);
+    app.load_save_from(&path).unwrap();assert_eq!(app.held_stack().unwrap().item,ITEM_BOWL);
+    assert_eq!((app.survival.hunger,app.survival.saturation),(15.,12.));
+    assert_eq!(app.survival.inventory.count_item(ITEM_RABBIT_STEW),0);
+    assert_eq!(app.survival.inventory.count_item(ITEM_BOWL),1);
+    assert!(app.survival.inventory.slots[1..].iter().all(|s|*s==Some(stone)));
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("RABBIT_STEW_APP_OK recipes=2 ingredients_each=5 raw_refused=1 full_craft_refused=1 nutrition=10 saturation=12 bowl=1 full_inventory=1 reopens=2 same_save_version=1");
+}
+
+#[test]
+fn pumpkin_pie_app_shapeless_eat_stack_save(){
+    use crate::item::{ITEM_PUMPKIN_PIE,ITEM_PUMPKIN,ITEM_CARVED_PUMPKIN,ITEM_SUGAR,ITEM_EGG};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(118);
+    app.world.set_block_quiet(IVec3::new(8,149,8),crate::block::GRASS);
+    app.player=Player::new(Vec3::new(8.5,150.,8.5));app.player.pitch=0.9;
+    app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;
+    // All 24 placements of three distinct ingredients in the 2x2 grid.
+    let mut placements=0;
+    for a in 0..4{for b in 0..4{for c in 0..4{
+        if a==b||a==c||b==c{continue;}
+        let mut grid=crate::crafting::CraftingGrid::new(2,2);
+        for (slot,id) in [(a,ITEM_PUMPKIN),(b,ITEM_SUGAR),(c,ITEM_EGG)]{
+            grid.cells[slot]=Some(ItemStack::new(&app.items,id,1));
+        }
+        assert_eq!(grid.craft_once(&app.recipes,&app.items).unwrap(),ItemStack::new(&app.items,ITEM_PUMPKIN_PIE,1));
+        assert!(grid.cells.iter().all(Option::is_none));placements+=1;
+    }}}
+    assert_eq!(placements,24);
+    let mut bad=crate::crafting::CraftingGrid::new(2,2);
+    for (i,id) in [ITEM_CARVED_PUMPKIN,ITEM_SUGAR,ITEM_EGG].into_iter().enumerate(){bad.cells[i]=Some(ItemStack::new(&app.items,id,1));}
+    assert!(bad.preview(&app.recipes,&app.items).is_none());
+    assert_eq!(app.items.max_stack(ITEM_PUMPKIN_PIE),64);
+    assert!(app.items.food_remainder(ITEM_PUMPKIN_PIE).is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_PUMPKIN_PIE,2));app.survival.inventory.selected=0;
+    app.survival.hunger=20.;app.mouse_right=true;app.use_right(true);assert!(!app.eating.is_active());
+    app.mouse_right=false;app.survival.hunger=3.;app.survival.saturation=0.;
+    let dir=std::env::temp_dir().join(format!("techcraft-torta-abobora-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA torta abobora".into(),slug:"qa-torta-abobora".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());let version=save::load_game(&path).unwrap().versao;
+    app.load_save_from(&path).unwrap();app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    assert_eq!(app.held_stack().unwrap().count,2);
+    app.mouse_right=true;app.use_right(true);assert!(app.eating.is_active());
+    for _ in 1..EAT_TICKS{app.tick_eating(0.05);}
+    assert_eq!(app.held_stack().unwrap().count,2);app.tick_eating(0.05);app.mouse_right=false;
+    assert_eq!(app.held_stack().unwrap().count,1);
+    assert_eq!(app.survival.hunger,11.);assert!((app.survival.saturation-4.8).abs()<1e-6);
+    assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,version);
+    app.load_save_from(&path).unwrap();assert_eq!(app.held_stack().unwrap().count,1);
+    assert_eq!(app.held_stack().unwrap().item,ITEM_PUMPKIN_PIE);assert_eq!(app.survival.hunger,11.);
+    assert!((app.survival.saturation-4.8).abs()<1e-6);assert_eq!(app.survival.inventory.count_item(ITEM_BOWL),0);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("PUMPKIN_PIE_APP_OK placements_2x2=24 carved_refused=1 full_hunger_refused=1 nutrition=8 saturation=4.8 stack=64 consumed=1 reopens=2 same_save_version=1");
+}
+
+#[test]
+fn poisonous_potato_app_effect_and_saved_counter(){
+    use crate::{item::ITEM_POISONOUS_POTATO,alchemy::EffectKind,survival::SurvivalState};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(118);
+    app.world.set_block_quiet(IVec3::new(8,149,8),crate::block::GRASS);
+    app.player=Player::new(Vec3::new(8.5,150.,8.5));app.player.pitch=0.9;
+    app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;app.survival.hunger=3.;app.survival.saturation=0.;
+    let mut poison_count=0;let mut example=None;
+    for seed in 1..=1024{
+        let mut st=SurvivalState::new();st.mode=GameMode::Survival;st.hunger=3.;st.saturation=0.;
+        st.enchant_seed=seed;st.use_counter=0;
+        st.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_POISONOUS_POTATO,1));st.inventory.selected=0;
+        assert!(st.eat_selected(&app.items));assert_eq!(st.use_counter,1);
+        assert_eq!(st.hunger,5.);assert!((st.saturation-1.2).abs()<1e-6);
+        if let Some(effect)=st.effects.get(EffectKind::Poison){
+            assert_eq!(effect.amplifier,0);assert!((effect.remaining-5.).abs()<1e-6);
+            poison_count+=1;example.get_or_insert(seed);
+        }
+    }
+    assert!((540..680).contains(&poison_count),"observed {poison_count}/1024");
+    app.survival.enchant_seed=example.unwrap();app.survival.use_counter=0;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_POISONOUS_POTATO,2));app.survival.inventory.selected=0;
+    app.mouse_right=true;app.use_right(true);assert!(app.eating.is_active());
+    for _ in 1..EAT_TICKS{app.tick_eating(0.05);}
+    assert_eq!(app.survival.use_counter,0);assert!(!app.survival.effects.has(EffectKind::Poison));
+    app.tick_eating(0.05);app.mouse_right=false;
+    assert_eq!(app.held_stack().unwrap().count,1);assert_eq!(app.survival.use_counter,1);
+    let effect=app.survival.effects.get(EffectKind::Poison).unwrap();assert_eq!(effect.amplifier,0);assert!((effect.remaining-5.).abs()<1e-6);
+    let dir=std::env::temp_dir().join(format!("techcraft-batata-venenosa-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA batata venenosa".into(),slug:"qa-batata-venenosa".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());app.load_save_from(&path).unwrap();
+    assert_eq!(app.held_stack().unwrap().item,ITEM_POISONOUS_POTATO);assert_eq!(app.held_stack().unwrap().count,1);
+    assert_eq!(app.survival.use_counter,1);assert_eq!(app.survival.hunger,5.);
+    assert_eq!(app.survival.effects.amplifier(EffectKind::Poison),Some(0));
+    assert!((app.survival.effects.get(EffectKind::Poison).unwrap().remaining-5.).abs()<1e-6);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("POISONOUS_POTATO_APP_OK nutrition=2 saturation=1.2 poison_ticks=100 chance=60 own_rng_samples=1024 counter_saved=1 reopened=1");
+}

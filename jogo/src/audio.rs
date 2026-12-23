@@ -171,7 +171,7 @@ pub fn material_for_block(id: BlockId) -> Material {
     if crate::barrel::is_barrel(id)||crate::block::is_chest(id)||crate::sign::SignPose::from_id(id).is_some() { return Material::Wood; }
     if crate::block::chain_axis(id).is_some(){return Material::Metal;}
     if id!=crate::block::LOG&&crate::block::oak_log_state(id).is_some(){return Material::Wood;}
-    if crate::bee::HivePose::from_id(id).is_some(){return Material::Wood;}
+    if crate::bee::HivePose::from_id(id).is_some()||crate::cocoa::State::from_id(id).is_some(){return Material::Wood;}
     if id==crate::block::PUMPKIN || crate::pumpkin::face(id).is_some()
         || crate::block::crop_stage(id).is_some_and(|(base,_)|base==crate::block::PUMPKIN_STEM_0) {
         return Material::Leaves;

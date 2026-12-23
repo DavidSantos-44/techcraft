@@ -1010,7 +1010,7 @@ pub fn is_cross_plant(id: BlockId) -> bool {
 /// trigo/cenoura/caule de melancia/verruga, muda, cana e fungo.
 /// Folha/tronco/cacto/melancia são sólidos ou waterloggables: ficam.
 pub fn water_breaks_plant(id: BlockId) -> bool {
-    is_cross_plant(id)
+    is_cross_plant(id)||crate::cocoa::State::from_id(id).is_some()
 }
 /// Folha de qualquer árvore (drop de muda/maçã e tint de bioma).
 pub fn is_leaves(id: BlockId) -> bool {
@@ -1291,6 +1291,7 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
     if let Some(pot)=crate::flower_pot::Pot::from_id(id){return vec![pot.bounds_qa()];}
+    if let Some(s)=crate::cocoa::State::from_id(id){return vec![s.bounds()];}
     // A placa usa a mesma caixa fina da seleção. Sua definição não
     // é sólida, então collision_shape_boxes continua sem colisão.
     if let Some(pose)=crate::sign::SignPose::from_id(id) {
@@ -1765,6 +1766,7 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 646..=648 // correntes de ferro, três eixos
         | 684..=719 // placas suspensas secas
         | 756..=764 // vasos de flor secos
+        | 821..=832 // cacau: três idades e quatro faces
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -3125,6 +3127,16 @@ impl BlockRegistry {
         for _ in 797..=802 {r.defs.push(convert(Def{tiles:[tex::TILE_BARREL_TOP,tex::TILE_BARREL_SIDE,tex::TILE_BARREL_BOTTOM],
             ..base("barril",[0.64,0.49,0.27],tex::TILE_BARREL_SIDE)}.hardness(2.5).tool(ToolKind::Axe,0).drop(it::ITEM_BARREL,1,1)));}
         debug_assert_eq!(r.defs.len(),crate::barrel::LAST as usize+1);
+        // IDs 803..820 permanecem reservados para integração com outras
+        // frentes, não são novos blocos jogáveis.
+        while r.defs.len()<crate::cocoa::FIRST.0 as usize{r.defs.push(reserved);}
+        for raw in crate::cocoa::FIRST.0..=crate::cocoa::LAST.0{
+            let s=crate::cocoa::State::from_id(BlockId(raw)).unwrap();
+            r.defs.push(BlockDef{name:"cacau",opaque:false,light_attenuation:1,
+                colors:[[0.57,0.35,0.16];3],tiles:[s.tile();3],hardness:0.2,
+                preferred_tool:Some(ToolKind::Axe),min_tool_tier:0,
+                drop:Some((crate::dye_palette::COCOA_BEANS_ITEM,s.count(),s.count())),xp_drop:(0,0),..stone});
+        }
         r
     }
 

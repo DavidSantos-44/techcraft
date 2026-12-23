@@ -105,13 +105,14 @@ enum Criterion{
     TamedAnimal,
     BrewedPotion,
     FilledCodBucket,
+    ShieldProjectileBlocked,
     Unsupported,
 }
 #[derive(Clone,Debug)]
-pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str), Enchanted{item:&'a ItemStack,levels:u32}, FishingCaught(&'a ItemStack), EnteredStronghold, PlayerKilledEntity{entity:&'a str,dimension:Dimension}, BredAnimal{child:&'a str}, TamedAnimal, BrewedPotion, FilledCodBucket }
-impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6,Self::Enchanted{..}=>7,Self::FishingCaught(_)=>8,Self::EnteredStronghold=>9,Self::PlayerKilledEntity{..}=>10,Self::BredAnimal{..}=>11,Self::TamedAnimal=>12,Self::BrewedPotion=>13,Self::FilledCodBucket=>14}}}
+pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str), Enchanted{item:&'a ItemStack,levels:u32}, FishingCaught(&'a ItemStack), EnteredStronghold, PlayerKilledEntity{entity:&'a str,dimension:Dimension}, BredAnimal{child:&'a str}, TamedAnimal, BrewedPotion, FilledCodBucket, ShieldProjectileBlocked }
+impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6,Self::Enchanted{..}=>7,Self::FishingCaught(_)=>8,Self::EnteredStronghold=>9,Self::PlayerKilledEntity{..}=>10,Self::BredAnimal{..}=>11,Self::TamedAnimal=>12,Self::BrewedPotion=>13,Self::FilledCodBucket=>14,Self::ShieldProjectileBlocked=>15}}}
 impl Criterion{
-    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Enchanted(..)=>Some(7),Self::Fishing(_)=>Some(8),Self::StrongholdLocation=>Some(9),Self::KilledEntity{..}=>Some(10),Self::BredAnimal(_)=>Some(11),Self::TamedAnimal=>Some(12),Self::BrewedPotion=>Some(13),Self::FilledCodBucket=>Some(14),Self::Unsupported=>None}}
+    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Enchanted(..)=>Some(7),Self::Fishing(_)=>Some(8),Self::StrongholdLocation=>Some(9),Self::KilledEntity{..}=>Some(10),Self::BredAnimal(_)=>Some(11),Self::TamedAnimal=>Some(12),Self::BrewedPotion=>Some(13),Self::FilledCodBucket=>Some(14),Self::ShieldProjectileBlocked=>Some(15),Self::Unsupported=>None}}
     fn matches(&self,event:&Event<'_>)->bool{match (self,event){
         (Self::Tick,Event::Tick)=>true,
         (Self::Inventory(p),Event::InventoryChanged{changed,inventory})=>p.matches(*changed,inventory),
@@ -131,6 +132,7 @@ impl Criterion{
         (Self::TamedAnimal,Event::TamedAnimal)=>true,
         (Self::BrewedPotion,Event::BrewedPotion)=>true,
         (Self::FilledCodBucket,Event::FilledCodBucket)=>true,
+        (Self::ShieldProjectileBlocked,Event::ShieldProjectileBlocked)=>true,
         _=>false
     }}
 }
@@ -199,6 +201,18 @@ fn bred_animal(c:&Json)->Option<Criterion>{
     matches!(species.as_str(),"minecraft:pig"|"minecraft:sheep"|"minecraft:rabbit"|"minecraft:cow"|"minecraft:chicken"|"minecraft:mooshroom"|"minecraft:bee")
         .then_some(Criterion::BredAnimal(Some(species)))
 }
+/// Exact Java 1.21.1 story/deflect_arrow damage predicate. Reject
+/// unrelated damage conditions, tags, and missing/false blocked status.
+fn shield_projectile_rule(c:&Json)->Option<Criterion>{
+    if !fields(c,&["damage"]){return None;}
+    let d=c.get("damage")?;
+    if !fields(d,&["type","blocked"])||d.get("blocked")?.as_bool()!=Some(true){return None;}
+    let t=d.get("type")?;
+    if !fields(t,&["tags"]){return None;}
+    let [tag]=t.get("tags")?.as_arr()? else{return None;};
+    if !fields(tag,&["id","expected"])||tag.get("expected")?.as_bool()!=Some(true){return None;}
+    (tag.get("id")?.as_str()?=="minecraft:is_projectile").then_some(Criterion::ShieldProjectileBlocked)
+}
 fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Option<Criterion>{
     if !fields(j,&["trigger","conditions"]){return None;}
     let empty=Json::Obj(Vec::new());
@@ -237,6 +251,7 @@ fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Opti
         "minecraft:bred_animals"=>bred_animal(c),
         "minecraft:tame_animal" if fields(c,&[])=>Some(Criterion::TamedAnimal),
         "minecraft:brewed_potion" if fields(c,&[])=>Some(Criterion::BrewedPotion),
+        "minecraft:entity_hurt_player"=>shield_projectile_rule(c),
         // Java 1.21.1 tactical_fishing has four individual criteria.
         // Only cod capture exists; future fish do not award progress early.
         "minecraft:filled_bucket" if fields(c,&["item"])=>{
@@ -331,7 +346,7 @@ impl Advancement{
 #[derive(Debug,Default)]
 pub struct Catalog{
     pub entries:Vec<Advancement>,
-    indices:[Vec<(usize,usize)>;15],
+    indices:[Vec<(usize,usize)>;16],
 }
 impl Catalog{
     pub fn new(mut entries:Vec<Advancement>)->Option<Self>{
@@ -345,7 +360,7 @@ impl Catalog{
             let mut seen=BTreeSet::new();let mut next=a.parent.as_ref();
             while let Some(p)=next{if !seen.insert(p)||p==&a.id{return None;}next=index.get(p).and_then(|a|a.parent.as_ref());}
         }
-        let mut indices:[Vec<(usize,usize)>;15]=Default::default();
+        let mut indices:[Vec<(usize,usize)>;16]=Default::default();
         for (i,a) in entries.iter().enumerate(){for (j,(_,c)) in a.criteria.iter().enumerate(){if let Some(kind)=c.index(){indices[kind].push((i,j));}}}
         Some(Self{entries,indices})
     }
@@ -745,4 +760,27 @@ fn container_advancement_exact_cod_and_potion_rules(){
     assert!(progress.observe_xp(&cat,Event::FilledCodBucket,&mut xp).is_empty());
     assert!(progress.observe_xp(&cat,Event::BrewedPotion,&mut xp).is_empty());assert_eq!(xp.total,2);
     println!("ADVANCEMENT_CONTAINER_RULE_OK supported=2 refused=3 repeat=0");
+}
+
+#[cfg(test)]
+#[test]
+fn shield_advancement_exact_projectile_blocked_rule(){
+    let tags=TagBake::default();
+    let cases=[
+        ("exact",r#"{"damage":{"type":{"tags":[{"expected":true,"id":"minecraft:is_projectile"}]},"blocked":true}}"#),
+        ("not_blocked",r#"{"damage":{"type":{"tags":[{"expected":true,"id":"minecraft:is_projectile"}]},"blocked":false}}"#),
+        ("other_tag",r#"{"damage":{"type":{"tags":[{"expected":true,"id":"minecraft:is_fire"}]},"blocked":true}}"#),
+        ("other_condition",r#"{"damage":{"type":{"tags":[{"expected":true,"id":"minecraft:is_projectile"}]},"blocked":true,"taken":{"min":2}}}"#),
+        ("inverted",r#"{"damage":{"type":{"tags":[{"expected":false,"id":"minecraft:is_projectile"}]},"blocked":true}}"#),
+    ];
+    let entries=cases.into_iter().map(|(id,c)|{
+        let json=format!(r#"{{"criteria":{{"a":{{"trigger":"minecraft:entity_hurt_player","conditions":{c}}}}},"rewards":{{"experience":2}}}}"#);
+        Advancement::from_local(&format!("story/{id}"),json.as_bytes(),&tags,|_|None).unwrap()
+    }).collect::<Vec<_>>();
+    assert_eq!(entries.iter().map(|a|a.supported_criteria()).sum::<usize>(),1);
+    let cat=Catalog::new(entries).unwrap();let mut p=Progress::default();let mut xp=crate::experience::Experience::new();
+    assert!(p.observe_xp(&cat,Event::Tick,&mut xp).is_empty());
+    assert_eq!(p.observe_xp(&cat,Event::ShieldProjectileBlocked,&mut xp).len(),1);
+    assert!(p.observe_xp(&cat,Event::ShieldProjectileBlocked,&mut xp).is_empty());assert_eq!(xp.total,2);
+    println!("ADVANCEMENT_SHIELD_RULE_OK supported=1 refused=4 repeat=0");
 }

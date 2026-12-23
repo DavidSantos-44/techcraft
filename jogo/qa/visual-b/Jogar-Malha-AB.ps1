@@ -58,6 +58,12 @@ try {
       ("ordem="+$(if($PrimeiroB){'BA'}else{'AB'}))) | Set-Content -LiteralPath (Join-Path $pair 'identidade.txt') -Encoding ascii
     Write-Output 'MESH_AB_COPY_OK identical=1 fresh=2 updater=off'
     if($PrepararSemAbrir){Write-Output $pair;exit 0}
+    $manifestPath=Join-Path $package 'previa-manifesto.json'
+    $withQueue=$false
+    if(Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+        $manifest=Get-Content -LiteralPath (RealFile $manifestPath) -Raw | ConvertFrom-Json
+        $withQueue=$manifest.tipo -ceq 'previa-geral-19'
+    }
     Get-ChildItem Env: | Where-Object {$_.Name -like 'TECHCRAFT_QA_*'} |
         ForEach-Object {Remove-Item -LiteralPath ('Env:'+$_.Name)}
     foreach($name in @('TECHCRAFT_END_NAVIO_NOVOS_MUNDOS','TECHCRAFT_END_NAVIO_EXIGIR','TECHCRAFT_NASCENTES_NOVO_MUNDO','TECHCRAFT_SNAPSHOT_ANTIGO','TECHCRAFT_MEDIR_SNAPSHOT','TECHCRAFT_ECOSSISTEMA','TEXTURAS_MINECRAFT','DADOS_MINECRAFT')) {
@@ -75,6 +81,7 @@ try {
         $env:TECHCRAFT_MALHA_PARCIAL=if($mode -ceq 'B'){'1'}else{$null}
         $env:TECHCRAFT_ENTITY_FACE_ARRAY=if($mode -ceq 'B'){'1'}else{$null}
         $env:TECHCRAFT_PERF_HUD_EXATO=if($mode -ceq 'B'){'1'}else{$null}
+        $env:TECHCRAFT_PERF_VISIBLE_QUEUE=if($withQueue -and $mode -ceq 'B'){'1'}else{$null}
         Write-Host "Bancada ${mode}: aguarde as 12 edicoes automaticas. Nao mova a camera. Feche o jogo quando o titulo indicar medicao pronta."
         $game=Start-Process -FilePath $exe -WorkingDirectory $root -Wait -PassThru
         if($game.ExitCode -ne 0){throw "Bancada $mode encerrou com erro."}
@@ -83,6 +90,10 @@ try {
         $hudExpected=if($mode -ceq 'B'){'hud_exato=1'}else{'hud_exato=0'}
         if(-not (Test-Path -LiteralPath $report -PathType Leaf)){throw "Bancada $mode nao gravou relatorio."}
         $lines=@(Get-Content -LiteralPath $report)
+        if ($withQueue) {
+            $visibleExpected=if($mode -ceq 'B'){'visible_queue=1'}else{'visible_queue=0'}
+            if($lines -cnotcontains $visibleExpected){throw "Bancada $mode não confirmou fila de visibilidade."}
+        }
         $steady=@($lines | Where-Object {$_ -cmatch '^HUD_F3_STEADY_OK samples=120 warmup=60 cpu_hud_p50_ms=[0-9]+\.[0-9]{3} cpu_hud_p95_ms=[0-9]+\.[0-9]{3} interval_p50_ms=[0-9]+\.[0-9]{3} interval_p95_ms=[0-9]+\.[0-9]{3}$'})
         if($lines -cnotcontains 'MESH_AB_RUN_OK edits=12 final_air=1' -or
             $lines -cnotcontains $arrayExpected -or $lines -cnotcontains $hudExpected -or $steady.Count -ne 1) {

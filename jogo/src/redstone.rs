@@ -402,7 +402,7 @@ fn piston_cell(base: IVec3, facing: u8, distance: usize) -> IVec3 {
 
 // Erro carrega o comprimento já examinado, incluindo o obstáculo.
 fn piston_plan(world: &World, base: IVec3, facing: u8)
-    -> Result<([BlockId; PISTON_PUSH_LIMIT], usize, Option<IVec3>), usize>
+    -> Result<([BlockId; PISTON_PUSH_LIMIT], usize, Option<(IVec3,BlockId)>), usize>
 {
     let mut blocks = [AIR; PISTON_PUSH_LIMIT];
     for distance in 1..=PISTON_PUSH_LIMIT+1 {
@@ -412,7 +412,9 @@ fn piston_plan(world: &World, base: IVec3, facing: u8)
         // Mesma água-fonte substituível do pistão anterior. Não movemos
         // armazenamento, lava, nem células de corrente como se fossem cubos.
         if id == AIR || id == WATER { return Ok((blocks, distance-1, None)); }
-        if id == crate::block::DRAGON_EGG { return Ok((blocks,distance-1,Some(pos))); }
+        if id==crate::block::DRAGON_EGG||crate::cocoa::State::from_id(id).is_some(){
+            return Ok((blocks,distance-1,Some((pos,id))));
+        }
         if distance > PISTON_PUSH_LIMIT || !piston_movable(id) { return Err(distance); }
         blocks[distance-1] = id;
     }
@@ -470,6 +472,7 @@ pub struct Redstone {
     honey_watches:HashMap<IVec3,Vec<IVec3>>,
     honey_moves:Vec<(IVec3,IVec3)>,
     dispense_events:Vec<(IVec3,crate::dispenser::Kind)>,
+    piston_cocoa: Vec<(IVec3,BlockId)>,
 }
 
 impl Default for Redstone {
@@ -499,6 +502,7 @@ impl Redstone {
             piston_eggs: Vec::new(),
             honey_watches:HashMap::new(),honey_moves:Vec::new(),
             dispense_events:Vec::new(),
+            piston_cocoa: Vec::new(),
         }
     }
 
@@ -1007,6 +1011,7 @@ impl Redstone {
     /// sem avisar a cada estágio de intensidade de um fio.
     pub fn piston_edits(&self) -> &[IVec3] { &self.piston_edits }
     pub(crate) fn take_piston_eggs(&mut self) -> Vec<IVec3> { std::mem::take(&mut self.piston_eggs) }
+    pub(crate) fn take_piston_cocoa(&mut self)->Vec<(IVec3,BlockId)>{std::mem::take(&mut self.piston_cocoa)}
 
     pub(crate) fn take_honey_moves(&mut self)->Vec<(IVec3,IVec3)>{std::mem::take(&mut self.honey_moves)}
     fn clear_piston_watch(&mut self, base: IVec3) {
@@ -1243,7 +1248,7 @@ impl Redstone {
                     return false;
                 }
                 match piston_plan(world,pos,facing) {
-                    Ok((blocks,len,egg)) => {
+                    Ok((blocks,len,fragile)) => {
                         self.clear_piston_watch(pos);
                         let mut edits=[(pos,AIR);PISTON_PUSH_LIMIT+2];
                         let mut n=0;
@@ -1254,7 +1259,10 @@ impl Redstone {
                         edits[n]=(front,piston_block(2,facing));
                         edits[n+1]=(pos,piston_block(1,facing));
                         self.apply_piston_edits(world,&edits[..n+2],changed);
-                        if let Some(egg) = egg { self.piston_eggs.push(egg); }
+                        if let Some((at,id))=fragile{
+                            if id==crate::block::DRAGON_EGG{self.piston_eggs.push(at);}
+                            else{self.piston_cocoa.push((at,id));}
+                        }
                     }
                     Err(len)=>self.watch_piston(pos,facing,len),
                 }

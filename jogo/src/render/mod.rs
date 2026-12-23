@@ -2902,7 +2902,7 @@ impl App {
             self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
         }
         for pos in plan.loaded {
-            self.check_chorus_support_on_arrival(pos);
+            self.check_block_support_on_arrival(pos);
             self.falling.loaded(&self.world, pos);
             if self.shulker_session.is_some() {
                 self.redstone.revalidate_powered_rails(&self.world,pos);
@@ -2936,7 +2936,7 @@ impl App {
                 // Um gateway pode ter preparado o terreno enquanto a
                 // geração assíncrona estava em voo. Preserve o residente.
                 self.world.insert_generated_chunk(chunk);
-                self.check_chorus_support_on_arrival(pos);
+                self.check_block_support_on_arrival(pos);
                 if let Some(profile)=&self.city_profile {
                     profile.accept_sentries(pos,&self.world,&mut self.endgame);
                 }
@@ -3867,6 +3867,16 @@ impl App {
             let item = ItemStack::new(&self.items, crate::item::ITEM_DRAGON_EGG, 1);
             self.drops.push(DroppedItem::from_block(item,pos));
         }
+        // A vagem destruída é o voxel antigo, mesmo que a fileira
+        // tenha deslocado um bloco para a célula. Usa o loot local
+        // sem reconstituir idade, e consome o evento uma vez.
+        let cocoa=self.redstone.take_piston_cocoa();
+        for (at,id) in cocoa{
+            let def=*self.world.registry.get(id);
+            for s in block_drops(id,&def,at,None,&self.items,None,false){
+                self.drops.push(DroppedItem::from_block(s,at));
+            }
+        }
         for pos in edits {
             self.fluids.notify(pos);
             self.check_chorus_neighbors(pos);
@@ -3917,6 +3927,23 @@ impl App {
         }
     }
 
+    fn check_block_support_on_arrival(&mut self,at:ChunkPos){
+        self.check_chorus_support_on_arrival(at);
+        let lost=crate::cocoa::lost_on_arrival(&mut self.world,at);
+        self.finish_cocoa_lost(lost);
+    }
+
+    fn finish_cocoa_lost(&mut self,lost:Vec<(IVec3,BlockId)>){
+        for (at,id) in lost{
+            self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+            let def=*self.world.registry.get(id);
+            // Perder o apoio é destruição indireta, não colheita criativa.
+            for s in block_drops(id,&def,at,None,&self.items,None,false){
+                self.drops.push(DroppedItem::from_block(s,at));
+            }
+        }
+    }
+
     fn check_chorus_support_on_arrival(&mut self, at:ChunkPos) {
         for flower in self.world.take_chorus_support(at) {
             self.check_chorus_flower(flower,true);
@@ -3954,6 +3981,8 @@ impl App {
     }
 
     fn pop_unsupported(&mut self, below: IVec3) {
+        let cocoa=crate::cocoa::lost_support(&mut self.world,below);
+        self.finish_cocoa_lost(cocoa);
         let lost=self.world.update_frames_at_edit(below);
         for f in lost { self.frame_break_drops(f,false); }
         self.prune_sign_support(Some(below));
@@ -5832,6 +5861,21 @@ impl App {
             // Sementes, cenoura, batata e melancia plantam na terra arada;
             // verruga infernal planta na areia de almas.
             let held_item = self.held_stack().map(|stack| stack.item);
+            if held_item==Some(crate::dye_palette::COCOA_BEANS_ITEM){
+                if initial_click{
+                    if let Some((pos,s))=crate::cocoa::placement(&self.world,hit.block,hit.normal){
+                        let (a,b)=s.bounds();let o=Vec3::new(pos.x as f32,pos.y as f32,pos.z as f32);
+                        let pod=crate::math::Aabb{min:o+Vec3::new(a[0],a[1],a[2]),max:o+Vec3::new(b[0],b[1],b[2])};
+                        if pod.intersects(self.player.aabb()) {return;}
+                        self.world.set_block(pos,s.id());
+                        self.queue_affected(pos);self.redstone.notify(pos);self.fluids.notify(pos);
+                        self.play_at_block(Sound::BlockPlace(crate::audio::Material::Wood),pos);
+                        self.viewmodel.trigger_swing();
+                        if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                    }
+                }
+                return;
+            }
             let planting = match held_item {
                 Some(ITEM_SEEDS) | Some(ITEM_CARROT) | Some(ITEM_MELON_SEEDS)
                 | Some(crate::item::ITEM_POTATO)
@@ -8488,7 +8532,7 @@ impl App {
         }
         self.ensure_inner_gateway();
         for pos in self.streamer.prime(&mut self.world, center, 2) {
-            self.check_chorus_support_on_arrival(pos);
+            self.check_block_support_on_arrival(pos);
             self.falling.loaded(&self.world, pos);
             self.fluids.notify_primed_chunk_border(&self.world, pos);
             self.fluids.notify_reopened_chunk_interior(&self.world, pos);
@@ -9886,6 +9930,7 @@ impl App {
                             // A block is not a hostile mob: no difficulty
                             // multiplier and no player ownership/XP.
                             if self.try_shield_block(projectile.vel*-1.,damage){
+                                self.observe_qa_advancement(crate::advancement::Event::ShieldProjectileBlocked);
                                 let direction=projectile.vel.normalized();
                                 projectile.pos=projectile.pos-direction*0.06;
                                 projectile.vel=projectile.vel*-0.10;
@@ -10080,6 +10125,7 @@ impl App {
                     }
                     (ProjectileKind::SkeletonArrow, ProjectileEvent::HitPlayer) => {
                         if self.try_shield_block(projectile.vel * -1.0, self.hostile_damage(projectile.damage)) {
+                            self.observe_qa_advancement(crate::advancement::Event::ShieldProjectileBlocked);
                             if projectile.deflect_skeleton_arrow() {
                                 self.endgame.projectiles.push(projectile);
                             }
@@ -22869,3 +22915,179 @@ fn advancement_potion_take_cod_capture_real_app_and_reopens(){
     assert!(!app.capture_cod());assert_eq!(app.survival.experience.total,4);
     println!("ADVANCEMENT_CONTAINER_APP_OK glass=0 full=0 water=1 shift=1 drop=1 cod=1 missed=1 xp=4 reopen=1 duplicate=0");
 }
+
+#[cfg(test)]
+#[test]
+#[ignore="requer cópia descartável da cena ampliada de avanços"]
+fn advancement_prepared_scene_arena_real_routes_and_reopen(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},vanilla_data::TagBake,
+        item::{ITEM_WHEAT,ITEM_BONE,ITEM_WATER_BUCKET,ITEM_WATER_BOTTLE,ITEM_COD_BUCKET}};
+    let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_ADVANCEMENT_ARENA_ROOT").unwrap());
+    let entries=crate::shell::list_worlds(&root.join("mundos"));
+    assert_eq!(entries.len(),1);
+    let entry=entries.iter().find(|e|e.slug=="qa-avancos").unwrap().clone();
+    let source=std::fs::read(&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;
+    let tags=TagBake::default();let make=|id:&str,trigger:&str,conditions:&str|{
+        let json=format!(r#"{{"criteria":{{"event":{{"trigger":"minecraft:{trigger}","conditions":{conditions}}}}},"rewards":{{"experience":1}}}}"#);
+        Advancement::from_local(id,json.as_bytes(),&tags,|_|None).unwrap()
+    };
+    let catalog=||Catalog::new(vec![
+        make("husbandry/qa_birth","bred_animals","{}"),
+        make("husbandry/qa_tame","tame_animal","{}"),
+        make("husbandry/qa_cod","filled_bucket",r#"{"item":{"items":"minecraft:cod_bucket"}}"#),
+        make("nether/qa_potion","brewed_potion","{}"),
+    ]).unwrap();
+    app.advancement_fixture=Some(catalog());
+    assert!(app.advancement_session.as_ref().unwrap().progress.obtained.is_empty());
+    assert!(app.survival.inventory.slots.iter().all(Option::is_none));
+    let spawn=app.player.pos;
+    let base=spawn.block_pos()+IVec3::new(0,0,-1);
+    let at=|x:i32,y:i32,z:i32|base+IVec3::new(x,y,z);
+    let feet=|x:f32,z:f32|Vec3::new(base.x as f32+x,base.y as f32,base.z as f32+z);
+    let aim=|app:&mut App,target:Vec3|{
+        let d=target-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    let walk=|app:&mut App,target:Vec3|{
+        for _ in 0..260{
+            let d=Vec3::new(target.x-app.player.pos.x,0.,target.z-app.player.pos.z);
+            if d.length()<0.18{break;}
+            app.player.update(&app.world,d.normalized(),false,false,0.05);
+        }
+        assert!((app.player.pos-target).length()<0.35,"route blocked {:?} -> {:?}",app.player.pos,target);
+    };
+    let center=|r:(f32,f32,f32,f32)|((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+    let select=|app:&mut App,id|{
+        let slot=app.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter().position(|s|s.is_some_and(|s|s.item==id)).unwrap();
+        app.survival.inventory.set_selected(slot);
+    };
+    let chest=at(-2,0,3);let stand=at(3,0,3);
+    walk(&mut app,feet(0.5,4.5));aim(&mut app,feet(-1.5,3.5)+Vec3::new(0.,0.5,0.));
+    app.use_right(true);assert_eq!(app.chest_open,Some(chest));
+    let (layout,_)=app.chest_layout_for(false);app.keys.insert(KeyCode::ShiftLeft);
+    for i in 0..3{app.mouse_ndc=center(layout.chest[i]);app.chest_click(chest,false);}
+    app.keys.remove(&KeyCode::ShiftLeft);app.close_ui();app.grabbed=true;
+    for (kind,count) in [(ITEM_WHEAT,8),(ITEM_BONE,12),(ITEM_WATER_BUCKET,1)]{
+        assert_eq!(app.survival.inventory.count_item(kind),count);
+    }
+    assert!(app.chests[&chest].is_empty());
+    app.survival.inventory.set_selected(8); // mão vazia para abrir os portões
+    let cow_gate=at(-2,0,6);
+    walk(&mut app,feet(-1.5,4.5));aim(&mut app,feet(-1.5,6.5)+Vec3::new(0.,0.8,0.));
+    app.use_right(true);assert_eq!(crate::block::gate_info(app.world.get_block(cow_gate)),Some((true,0)));
+    walk(&mut app,feet(-1.5,7.4));select(&mut app,ITEM_WHEAT);
+    let cows=app.mobs.iter().filter(|m|m.kind==MobKind::Cow).map(|m|m.pos).collect::<Vec<_>>();
+    assert_eq!(cows.len(),2);
+    for p in cows{aim(&mut app,p+Vec3::new(0.,0.65,0.));app.use_right(true);}
+    assert_eq!(app.survival.inventory.count_item(ITEM_WHEAT),6);
+    for _ in 0..crate::breeding::COURTSHIP_TICKS{app.farm_clock+=1;app.tick_livestock_births();}
+    assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Cow&&m.is_juvenile()).count(),1);
+    assert_eq!(app.survival.experience.total,1);
+    walk(&mut app,feet(-1.5,4.5));app.survival.inventory.set_selected(8);
+    aim(&mut app,feet(-1.5,6.5)+Vec3::new(0.,0.8,0.));
+    // User can return through the gate; keep this open during the test so
+    // its selection is not confused with the adjacent fence at this angle.
+    let wolf_gate=at(4,0,6);
+    walk(&mut app,feet(4.5,4.5));aim(&mut app,feet(4.5,6.5)+Vec3::new(0.,0.8,0.));
+    app.use_right(true);assert_eq!(crate::block::gate_info(app.world.get_block(wolf_gate)),Some((true,0)));
+    walk(&mut app,feet(4.5,7.4));select(&mut app,ITEM_BONE);
+    let wolf=app.mobs.iter().find(|m|m.kind==MobKind::Wolf).unwrap().pos;
+    aim(&mut app,wolf+Vec3::new(0.,0.4,0.));
+    let mut attempts=0;
+    for _ in 0..12{
+        if app.mobs.iter().find(|m|m.kind==MobKind::Wolf).unwrap().wolf_tamed(){break;}
+        app.use_right(true);attempts+=1;
+    }
+    assert!(app.mobs.iter().find(|m|m.kind==MobKind::Wolf).unwrap().wolf_tamed());
+    assert!(attempts>0);assert_eq!(app.survival.experience.total,2);
+    walk(&mut app,feet(4.5,4.5));app.survival.inventory.set_selected(8);
+    walk(&mut app,feet(1.5,4.5));aim(&mut app,feet(3.5,3.5)+Vec3::new(0.,0.4,0.));
+    app.use_right(true);assert_eq!(app.brewing_open,Some(stand));
+    let (layout,_)=app.brewing_layout_for();app.mouse_ndc=center(layout.bottles[0]);app.keys.insert(KeyCode::ShiftLeft);
+    app.brewing_click(stand,false);app.keys.remove(&KeyCode::ShiftLeft);app.close_ui();app.grabbed=true;
+    assert_eq!(app.survival.inventory.count_item(ITEM_WATER_BOTTLE),1);assert_eq!(app.survival.experience.total,3);
+    walk(&mut app,feet(8.5,4.5));walk(&mut app,feet(8.5,10.5));select(&mut app,ITEM_WATER_BUCKET);
+    let cod=app.cod.records().next().unwrap().pos;
+    aim(&mut app,cod+Vec3::new(0.,0.12,0.));
+    // Same player path as a right click: no direct insertion into inventory.
+    app.use_right(true);
+    assert_eq!(app.survival.inventory.count_item(ITEM_COD_BUCKET),1);assert_eq!(app.survival.experience.total,4);
+    assert!(app.cod.records().next().is_none());
+    let progress=app.advancement_session.as_ref().unwrap().progress.clone();assert_eq!(progress.obtained.len(),4);
+    assert_eq!(std::fs::read(&entry.save_path).unwrap(),source);
+    walk(&mut app,feet(8.5,4.5));walk(&mut app,feet(0.5,4.5));walk(&mut app,spawn);
+    assert!(app.save_game());assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(catalog());app.eco=None;
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);assert_eq!(app.survival.experience.total,4);
+    assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Cow&&m.is_juvenile()).count(),1);
+    assert!(app.mobs.iter().find(|m|m.kind==MobKind::Wolf).unwrap().wolf_tamed());
+    assert!(app.brewing[&stand].bottles[0].is_none());assert!(app.cod.records().next().is_none());
+    assert_eq!(app.survival.inventory.count_item(ITEM_COD_BUCKET),1);
+    println!("ADVANCEMENT_ARENA_APP_OK chest=3 feeds=2 calf=1 tame=1 potion=1 cod=1 xp=4 walk=1 reopens=1 source_unchanged=1");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_shield_real_arrows_melee_refused_and_reopen(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,save::PlayerSave,vanilla_data::TagBake,endgame::ProjectileOrigin};
+    let tags=TagBake::default();
+    let catalog=||Catalog::new(vec![Advancement::from_local("story/qa_shield",br#"{"criteria":{"a":{"trigger":"minecraft:entity_hurt_player","conditions":{"damage":{"type":{"tags":[{"expected":true,"id":"minecraft:is_projectile"}]},"blocked":true}}}},"rewards":{"experience":2}}"#,&tags,|_|None).unwrap()]).unwrap();
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-adv-shield-{}-{nonce}",std::process::id()));std::fs::create_dir(&root).unwrap();
+    struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(root.clone());let seed=34;let feet=Vec3::new(5.5,160.,7.5);
+    let mut world=World::new(seed);
+    for x in 2..10{for z in 2..13{for y in 159..164{world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else{crate::block::AIR});}}}
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA avanço escudo",seed,GameMode::Survival.name()).unwrap();
+    let mut survival=SurvivalState::new();survival.mode=GameMode::Survival;let r=ItemRegistry::new();
+    survival.inventory.slots[0]=Some(ItemStack::new(&r,crate::item::ITEM_SHIELD,1));
+    save::save_game(&world,&PlayerSave::new(feet,0.,0.,feet,survival),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(catalog());app.screen=ShellScreen::Playing;app.eco=None;app.grabbed=true;app.mobs.clear();
+    app.settings.difficulty=crate::shell::Difficulty::Normal;
+    let shoot=|a:&mut App,kind:ProjectileKind,front:bool,origin:ProjectileOrigin|{
+        let dz=if front{-2.5}else{2.5};
+        let p=feet+Vec3::new(0.,0.9,dz);
+        let vel=Vec3::new(0.,0.,-dz.signum()*50.);
+        a.endgame.projectiles.push(Projectile::new(kind,p,vel,4.).with_origin(origin));
+        for _ in 0..5{a.tick_projectiles(0.05,true);}
+        a.endgame.projectiles.clear();
+    };
+    let owner=ProjectileOrigin::Mob{kind:MobKind::Skeleton,id:11};
+    app.player=Player::new(feet);
+    assert!(app.shield.begin_in_hand(&app.survival,crate::shield::ShieldHand::Main));
+    for _ in 0..5{app.shield.advance_hands(&app.survival,0.05);}
+    // Melee uses the same shield helper and does not count.
+    assert!(app.try_shield_block(Vec3::new(0.,0.,-1.),4.));assert_eq!(app.survival.experience.total,0);
+    // Rear arrow lands despite the raised shield and must not count.
+    let hp=app.survival.health;
+    shoot(&mut app,ProjectileKind::SkeletonArrow,false,owner);
+    assert!(app.survival.health<hp);assert_eq!(app.survival.experience.total,0);
+    let hp=app.survival.health;
+    shoot(&mut app,ProjectileKind::SkeletonArrow,true,owner);
+    assert_eq!(app.survival.health,hp);assert_eq!(app.survival.experience.total,2);
+    let progress=app.advancement_session.as_ref().unwrap().progress.clone();
+    let saved_shield=app.held_stack().unwrap();
+    assert!(app.save_game());assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(catalog());app.eco=None;app.screen=ShellScreen::Playing;app.player=Player::new(feet);app.mobs.clear();
+    assert_eq!(app.held_stack().unwrap(),saved_shield);
+    assert!(app.shield.begin_in_hand(&app.survival,crate::shield::ShieldHand::Main));
+    for _ in 0..5{app.shield.advance_hands(&app.survival,0.05);}
+    let hp=app.survival.health;
+    shoot(&mut app,ProjectileKind::DispenserArrow,true,ProjectileOrigin::Dispenser{pos:IVec3::new(5,160,4)});
+    assert_eq!(app.survival.health,hp);assert_eq!(app.survival.experience.total,2);
+    assert_ne!(app.held_stack().unwrap(),saved_shield);
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);
+    assert!(app.save_game());app.load_save_from(&entry.save_path).unwrap();
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);
+    assert_eq!(app.survival.experience.total,2);
+    println!("ADVANCEMENT_SHIELD_APP_OK melee=0 back=0 skeleton=1 dispenser=1 xp=2 reopens=2 duplicate=0");
+}
+
+#[cfg(test)]
+mod rabbit_stew_tests;
+
+#[cfg(test)]
+mod cocoa_app_tests;

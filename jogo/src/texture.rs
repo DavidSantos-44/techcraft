@@ -520,7 +520,14 @@ pub const TILE_BARREL_TOP:u16=TILE_DISPENSER_VERTICAL+1;
 pub const TILE_BARREL_SIDE:u16=TILE_BARREL_TOP+1;
 pub const TILE_BARREL_BOTTOM:u16=TILE_BARREL_SIDE+1;
 pub const TILE_BARREL_OPEN:u16=TILE_BARREL_BOTTOM+1;
-pub const ATLAS_LAYERS:u32=TILE_BARREL_OPEN as u32+1;
+pub const TILE_RABBIT_STEW:u16=TILE_BARREL_OPEN+1;
+pub const TILE_PUMPKIN_PIE:u16=TILE_RABBIT_STEW+1;
+pub const TILE_POISONOUS_POTATO:u16=TILE_PUMPKIN_PIE+1;
+pub const TILE_COCOA_STAGE_0:u16=TILE_POISONOUS_POTATO+1;
+pub const TILE_COCOA_STAGE_LAST:u16=TILE_COCOA_STAGE_0+2;
+pub const TILE_COCOA_BEANS:u16=TILE_COCOA_STAGE_LAST+1;
+pub const TILE_COOKIE:u16=TILE_COCOA_BEANS+1;
+pub const ATLAS_LAYERS: u32 = TILE_COOKIE as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4681,6 +4688,47 @@ pub fn generate_atlas() -> Vec<u8> {
     let tile_bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
     let start=TILE_BARREL_TOP as usize*tile_bytes;
     out.extend_from_within(start..start+tile_bytes);
+    // Neutral project-owned bowl fallback; original art comes from local pack.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);let d=(x-7).abs();
+        let rgba=if (5..=12).contains(&y)&&d<=(15-y).min(6){
+            if y<=7&&d<6{[184,123,66,255]}else{[121,76,37,255]}
+        }else{[0,0,0,0]};
+        out.extend_from_slice(&rgba);
+    }}
+    // Neutral project-authored fallback for pie, distinct from soup.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let rgba=if (3..=12).contains(&y)&&(3..=12).contains(&x)&&(x-7).abs()+(y-7).abs()<9{
+            if y>=10||x==3||x==12{[166,99,37,255]}else{[226,134,37,255]}
+        }else{[0,0,0,0]};
+        out.extend_from_slice(&rgba);
+    }}
+    // Own neutral fallback, original food sprite imported from local pack.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let rgba=if (3..=12).contains(&x)&&(4..=11).contains(&y)&&(x-7).abs()+(y-7).abs()<8{
+            if (x+2*y)%5==0{[96,119,43,255]}else{[155,163,63,255]}
+        }else{[0,0,0,0]};out.extend_from_slice(&rgba);
+    }}
+    // Fallback autoral neutro. O modelo/UV e arte original vêm do pack local.
+    for color in [[55u8,107,43],[127,94,47],[180,105,39]]{
+        for y in 0..TILE_SIZE{for x in 0..TILE_SIZE{
+            let n=((x/4+y/4)%4) as u8;
+            out.extend_from_slice(&[color[0]+n*3,color[1]+n*3,color[2]+n,255]);
+        }}
+    }
+    for cookie in [false,true]{
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+            let d=(x-7)*(x-7)+(y-7)*(y-7);
+            let px=if cookie&&d<=36{
+                if (x*3+y*7)%13==0{[78,44,20,255]}else{[180,122,63,255]}
+            }else if !cookie&&(((x-5)*(x-5)+(y-6)*(y-6)*2)<16||((x-10)*(x-10)+(y-10)*(y-10)*2)<14){
+                [111,62,31,255]
+            }else{[0;4]};out.extend_from_slice(&px);
+        }}
+    }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

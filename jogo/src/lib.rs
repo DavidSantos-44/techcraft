@@ -47,6 +47,7 @@ pub mod drops;
 pub mod enchant;
 pub mod experience;
 pub mod farming;
+pub mod cocoa;
 pub mod farm_save;
 pub mod fishing;
 pub mod flight;

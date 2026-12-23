@@ -55,6 +55,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
     }
     if let Some(c)=crate::dye_palette::DyeColor::from_block(block) {return Some(c.art().block_id);}
     if crate::observer::state(block).is_some(){return Some("observer");}
+    if crate::cocoa::State::from_id(block).is_some(){return Some("cocoa");}
     if block==crate::block::DANDELION {return Some("dandelion");}
     #[cfg(feature="experimental-jukebox")]
     if block==crate::jukebox::JUKEBOX_BLOCK{return Some("jukebox");}
@@ -175,6 +176,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         state if b::comparator_state(state).is_some() => "comparator",
         b::CAMPFIRE_LIT | b::CAMPFIRE_UNLIT => "campfire",
         _ if (b::BEETROOT_0.0..=b::BEETROOT_LAST.0).contains(&block.0) => "beetroots",
+        _ if (b::POTATO_0.0..=b::POTATO_LAST.0).contains(&block.0) => "potatoes",
         _ => {
             return match block.0 {
                 // Trigo/cenoura/verruga: estágios nossos.
@@ -224,6 +226,7 @@ pub fn block_vanilla_map() -> Vec<(BlockId, &'static str)> {
 /// de neve única, composteira vazia.
 pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
     use crate::block as b;
+    if let Some(s)=crate::cocoa::State::from_id(block){return s.properties().to_vec();}
     if let Some(s)=crate::observer::state(block){
         return vec![("facing",match s.facing{0=>"north",1=>"south",2=>"east",3=>"west",4=>"up",_=>"down"}),
             ("powered",if s.powered{"true"}else{"false"})];
@@ -236,6 +239,9 @@ pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
         218 => vec![("age", "2")],
         219 => vec![("age", "3")],
         220..=222 => vec![("age", "0")],
+        // Only equivalent maturity is exposed (four visual stages vs 8 Java ages).
+        _ if block==b::POTATO_LAST => vec![("age","7")],
+        _ if (b::POTATO_0.0..b::POTATO_LAST.0).contains(&block.0) => vec![("age","0")],
         293 => vec![("age", "0")],
         297 => vec![("facing", "north"),("waterlogged","false")],
         298 => vec![("facing", "south"),("waterlogged","false")],
