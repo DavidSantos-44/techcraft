@@ -106,7 +106,7 @@ impl App{
             self.redstone.notify_furnace_inventory(&self.world,p);
             return Some(true);
         }
-        if id==crate::block::SHULKER_BOX_QA{
+        if crate::shulker_pose::is_box(id){
             if !self.streamer.is_active(ChunkPos::from_world(p.x,p.z))||!crate::shulker_box::valid_optional_contents(one,&self.items){return Some(false);}
             let Some(session)=self.shulker_session.as_mut()else{return Some(false);};
             let anchor=crate::shulker_box::BoxAnchor{dimension:self.world.dimension,pos:p};
@@ -335,7 +335,7 @@ impl App{
                 // a furnace top or five-slot hopper must not erase the BoxId.
                 let accepted=if crate::block::is_chest(target_id)||crate::barrel::is_barrel(target_id)||dispenser::state(target_id).is_some(){
                     self.dropper_insert(target,p,one)==Some(true)
-                }else if target_id==crate::block::HOPPER||target_id==crate::block::SHULKER_BOX_QA||target_id==crate::block::BREWING_STAND||FurnaceKind::from_block(target_id).is_some(){
+                }else if target_id==crate::block::HOPPER||crate::shulker_pose::is_box(target_id)||target_id==crate::block::BREWING_STAND||FurnaceKind::from_block(target_id).is_some(){
                     false
                 }else if self.drops.len()<crate::drops::DROP_ARCHIVE_LIMIT{
                     self.drops.push(dispenser::ejection(one,p,state.facing,random));true

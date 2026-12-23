@@ -88,6 +88,9 @@ pub struct World {
     // Estado visual derivado do combustível, não vai para o save.
     // Único visualizador local; estado derivado, nunca serializado.
     open_barrel: Option<IVec3>,
+    #[cfg(feature="experimental-shulker-lid")]
+    pub(crate) shulker_lids:crate::shulker_pose::LidStates,
+
     lit_furnace_cells: HashMap<ChunkPos, Vec<[i32; 3]>>,
     end_city_plan: Option<Arc<EndCityWorkerPlan>>,
     chorus_pending_support: HashMap<ChunkPos,Vec<IVec3>>,
@@ -147,6 +150,8 @@ impl World {
             villager_breed:None,
             chunks: HashMap::new(),
             open_barrel: None,
+            #[cfg(feature="experimental-shulker-lid")]
+            shulker_lids:Default::default(),
             lit_furnace_cells: HashMap::new(),
             end_city_plan: None,
             chorus_pending_support: HashMap::new(),
@@ -1050,6 +1055,8 @@ impl World {
     }
 
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Chunk> {
+        #[cfg(feature="experimental-shulker-lid")]
+        self.shulker_lids.remove_chunk(pos);
         let removido = self.chunks.remove(&pos);
         if removido.is_some() {
             if self.open_barrel.is_some_and(|p| ChunkPos::from_world(p.x,p.z)==pos){self.open_barrel=None;}
@@ -1191,6 +1198,8 @@ impl World {
     }
 
     fn replace_observer_chunk(&mut self,chunk:&Chunk){
+        #[cfg(feature="experimental-shulker-lid")]
+        self.shulker_lids.remove_chunk(chunk.pos);
         if let Some(old)=self.chunks.get(&chunk.pos){
             if !self.observers.is_empty(){
                 for (p,_) in crate::observer::positions(old){self.observers.remove(p);}
@@ -1210,6 +1219,9 @@ impl World {
             return old;
         }
         if self.open_barrel==Some(p){self.open_barrel=None;}
+        #[cfg(feature="experimental-shulker-lid")]
+        if crate::shulker_pose::is_box(old){self.shulker_lids.remove(p);}
+
         if crate::bee::HivePose::from_id(old).is_some() && crate::bee::HivePose::from_id(id).is_none(){
             let mut bees=std::mem::take(&mut self.bees);bees.remove(self,p,true);self.bees=bees;
         }else if crate::bee::HivePose::from_id(old).is_none() && crate::bee::HivePose::from_id(id).is_some(){
@@ -1259,6 +1271,9 @@ impl World {
             return old;
         }
         if self.open_barrel==Some(p){self.open_barrel=None;}
+        #[cfg(feature="experimental-shulker-lid")]
+        if crate::shulker_pose::is_box(old){self.shulker_lids.remove(p);}
+
         if crate::bee::HivePose::from_id(old).is_some() && crate::bee::HivePose::from_id(id).is_none(){
             let mut bees=std::mem::take(&mut self.bees);bees.remove(self,p,true);self.bees=bees;
         }else if crate::bee::HivePose::from_id(old).is_none() && crate::bee::HivePose::from_id(id).is_some(){
@@ -1356,6 +1371,19 @@ impl World {
                 boxes.push(shape);
             }
         }
+        #[cfg(feature="experimental-shulker-lid")]
+        if !self.shulker_lids.is_empty(){
+            // UP protrusion is already included by the existing below
+            // extension loop. Other five neighbors may enter this cell.
+            for f in [0,1,2,3,5] {
+                let n=crate::observer::offset(f);let source=p+IVec3::new(-n.x,-n.y,-n.z);
+                if let Some(lid)=self.shulker_lids.get(source){
+                    if lid.current>0.&&crate::shulker_pose::face(self.get_block(source))==Some(f){
+                        if let Some(body)=crate::shulker_pose::body(source,f,lid.current){boxes.push(body);}
+                    }
+                }
+            }
+        }
         boxes
     }
 
@@ -1363,6 +1391,12 @@ impl World {
         let id = self.get_block(p);
         if !self.registry.get(id).solid {
             return Vec::new();
+        }
+        #[cfg(feature="experimental-shulker-lid")]
+        if let Some(face)=crate::shulker_pose::face(id){
+            if let Some(lid)=self.shulker_lids.get(p){
+                return crate::shulker_pose::body(p,face,lid.current).into_iter().collect();
+            }
         }
         if id==crate::block::HONEY_BLOCK&&crate::honey::qa_scope(self){return vec![crate::honey::shape_qa(p)];}
         // Cerca/muro/portão fechado colidem até 1,5 (ver

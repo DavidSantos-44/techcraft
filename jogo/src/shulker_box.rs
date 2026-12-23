@@ -62,6 +62,11 @@ impl ShulkerBoxes {
     }
 
     pub fn at(&self, anchor: BoxAnchor) -> Option<BoxId> { self.placed.get(&anchor).copied() }
+    #[cfg(feature="experimental-shulker-lid")]
+    pub(crate) fn placed_count(&self)->usize{self.placed.len()}
+    #[cfg(feature="experimental-shulker-lid")]
+    pub(crate) fn placed_anchors(&self)->impl Iterator<Item=BoxAnchor>+'_ {self.placed.keys().copied()}
+
 
     pub fn create_packed(&mut self) -> Result<BoxId,BoxError> {
         if self.records.len() >= MAX_BOXES { return Err(BoxError::Capacity); }
@@ -114,6 +119,14 @@ impl ShulkerBoxes {
     pub fn place_from_slot(&mut self, world: &mut crate::world::World, pos: IVec3,
         slot: &mut Option<ItemStack>, items: &ItemRegistry) -> Result<BoxId,BoxError>
     {
+        self.place_from_slot_facing(world,pos,crate::shulker_pose::UP,slot,items)
+    }
+
+    /// QA test/fixture carrier, not yet wired to player or dispenser
+    /// placement. The old public entry keeps UP and its original bytes.
+    pub(crate) fn place_from_slot_facing(&mut self,world:&mut crate::world::World,pos:IVec3,facing:u8,
+        slot:&mut Option<ItemStack>,items:&ItemRegistry)->Result<BoxId,BoxError>{
+        let block=crate::shulker_pose::block(facing).ok_or(BoxError::Invalid)?;
         let stack = slot.ok_or(BoxError::Invalid)?;
         let id = stack.shulker_box.ok_or(BoxError::Invalid)?;
         // O perfil ainda não representa nome no bloco de destino.
@@ -122,7 +135,7 @@ impl ShulkerBoxes {
         }
         if !world.is_resident(pos) || world.get_block(pos)!=crate::block::AIR { return Err(BoxError::Occupied); }
         self.place(id,BoxAnchor {dimension:world.dimension,pos})?;
-        world.set_block(pos,crate::block::SHULKER_BOX_QA);
+        world.set_block(pos,block);
         *slot = None;
         Ok(id)
     }
@@ -132,7 +145,7 @@ impl ShulkerBoxes {
     pub fn break_into_drop(&mut self, world: &mut crate::world::World, pos: IVec3, items: &ItemRegistry)
         -> Result<crate::drops::DroppedItem,BoxError>
     {
-        if world.get_block(pos)!=crate::block::SHULKER_BOX_QA { return Err(BoxError::WrongOwner); }
+        if !crate::shulker_pose::is_box(world.get_block(pos)) { return Err(BoxError::WrongOwner); }
         let id = self.pack(BoxAnchor {dimension:world.dimension,pos})?;
         world.set_block(pos,crate::block::AIR);
         Ok(crate::drops::DroppedItem::from_block(Self::carrier(id,items),pos))

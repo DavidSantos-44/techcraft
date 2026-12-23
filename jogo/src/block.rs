@@ -92,6 +92,8 @@ impl BlockDef {
 #[derive(Clone)]
 pub struct BlockRegistry {
     defs: Vec<BlockDef>,
+    #[cfg(feature="experimental-shulker-lid")]
+    shulker_model_external:bool,
 }
 
 // IDs estáveis: fazem parte do formato de save. Não reordenar; só acrescentar.
@@ -1869,7 +1871,10 @@ impl Def {
 impl BlockRegistry {
     pub fn new() -> Self {
         use crate::texture as tex;
-        let mut r = Self { defs: Vec::new() };
+        let mut r = Self { defs: Vec::new(),
+            #[cfg(feature="experimental-shulker-lid")]
+            shulker_model_external:false,
+        };
         let convert = |d: Def| BlockDef {
                 name: d.name,
                 solid: d.solid,
@@ -3163,9 +3168,18 @@ impl BlockRegistry {
                 colors:[[0.54,0.68,0.28];3],tiles:[s.tile();3],hardness:0.,preferred_tool:None,min_tool_tier:0,
                 drop:if s.berries{Some((it::ITEM_GLOW_BERRIES,1,1))}else{None},xp_drop:(0,0),..stone});
         }
+        debug_assert_eq!(r.defs.len(),crate::shulker_pose::NORTH.0 as usize);
+        let old_shulker=*r.get(SHULKER_BOX_QA);
+        for _ in crate::shulker_pose::NORTH.0..=crate::shulker_pose::DOWN.0{r.defs.push(old_shulker);}
         r
     }
 
+    #[cfg(feature="experimental-shulker-lid")]
+    pub(crate) fn set_shulker_model_external(&mut self,value:bool){self.shulker_model_external=value;}
+    #[cfg(feature="experimental-shulker-lid")]
+    pub(crate) fn external_shulker(&self,id:BlockId)->bool{self.shulker_model_external&&crate::shulker_pose::is_box(id)}
+    #[cfg(feature="experimental-shulker-lid")]
+    pub(crate) fn external_shulker_enabled(&self)->bool{self.shulker_model_external}
     pub fn get(&self, id: BlockId) -> &BlockDef {
         // ID desconhecido (save de versão futura) vira ar em vez de crashar.
         self.defs.get(id.0 as usize).unwrap_or(&self.defs[0])

@@ -135,7 +135,7 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
         {world.jukebox_comparator(rear)}
         #[cfg(not(feature="experimental-jukebox"))]
         {0}
-    } else if crate::dispenser::state(id).is_some(){ctx.and_then(|c|world.dispensers.inventories.get(&rear).map(|v|v.analog(c.items))).unwrap_or(0)}else if crate::bee::HivePose::from_id(id).is_some(){world.bees.hives.get(&rear).map_or(0,|h|h.honey)}else if id==crate::block::SHULKER_BOX_QA {
+    } else if crate::dispenser::state(id).is_some(){ctx.and_then(|c|world.dispensers.inventories.get(&rear).map(|v|v.analog(c.items))).unwrap_or(0)}else if crate::bee::HivePose::from_id(id).is_some(){world.bees.hives.get(&rear).map_or(0,|h|h.honey)}else if crate::shulker_pose::is_box(id) {
         ctx.and_then(|c| {
             let shulker = c.shulker?;
             let from=ChunkPos::from_world(rear.x,rear.z);

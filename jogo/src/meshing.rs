@@ -963,6 +963,8 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         c[u] = i as i32;
                         c[v] = j as i32;
                         let id = get(c);
+                        #[cfg(feature="experimental-shulker-lid")]
+                        if registry.external_shulker(id){continue;}
                         if id.is_air()
                             || models.map(|m| m.has_model(id)).unwrap_or(false)
                             || !is_full_cube(id)
@@ -1136,6 +1138,8 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
                 let id = get([x, y, z]);
+                #[cfg(feature="experimental-shulker-lid")]
+                if registry.external_shulker(id){continue;}
                 if id.is_air() {
                     continue;
                 }

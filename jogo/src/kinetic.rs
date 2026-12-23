@@ -1173,7 +1173,7 @@ fn shulker_hopper_endpoint_slots<'a>(
         // Only live registered machines have a real nine-slot inventory.
         // Never synthesize a container when the block or record is absent.
         world.dispensers.inventories.get_mut(&pos).map(|inv|&mut inv.slots[..])
-    }else if block==crate::block::SHULKER_BOX_QA {
+    }else if crate::shulker_pose::is_box(block) {
         boxes.placed_chest_mut(crate::shulker_box::BoxAnchor {dimension:world.dimension,pos})
             .map(|chest|&mut chest.slots[..])
     }else if crate::block::is_chest(block)||crate::barrel::is_barrel(block) {

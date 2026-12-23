@@ -4634,7 +4634,7 @@ impl App {
             && self.drops.len()+inv.slots.iter().flatten().count()+1>crate::drops::DROP_ARCHIVE_LIMIT){
             self.breaking.reset();return;
         }
-        if hit.id==crate::block::SHULKER_BOX_QA {
+        if crate::shulker_pose::is_box(hit.id) {
             self.break_shulker_box(hit.block);
             self.breaking.reset();
             return;
@@ -5268,7 +5268,7 @@ impl App {
             if initial_click {self.open_hopper_qa(block.block);}
             return;
         }
-        if let Some(block) = hit.filter(|h|h.id==crate::block::SHULKER_BOX_QA) {
+        if let Some(block) = hit.filter(|h|crate::shulker_pose::is_box(h.id)) {
             if !sneaking {
                 if initial_click { self.open_shulker_box(block.block); }
                 return;
@@ -7429,6 +7429,8 @@ impl App {
         }
         self.chest_open = None;
         self.dispenser_open=None;
+        #[cfg(feature="experimental-shulker-lid")]
+        if let Some(p)=self.shulker_box_open{self.world.shulker_lids.set_open(p,false);}
         self.shulker_box_open = None;
         self.hopper_qa_open = None;
         self.horse_equipment_open = None;
@@ -9822,6 +9824,10 @@ impl App {
                 self.compass_time = 0.0;
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
+                #[cfg(feature="experimental-shulker-lid")]
+                for world in std::iter::once(&mut loaded.world).chain(loaded.others.iter_mut().map(|d|&mut d.world)){
+                    world.registry.set_shulker_model_external(self.shulker_session.as_ref().is_some_and(|s|s.boxes.placed_count()<=crate::shulker_pose::QA_MODEL_CAP));
+                }
                 self.advancement_session=advancement_session;
                 self.advancement_toasts.clear();
                 self.advancement_screen=None;
@@ -12547,6 +12553,8 @@ impl App {
         self.bee_vertices_qa(&mut out,view);
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
+        #[cfg(feature="experimental-shulker-lid")]
+        self.append_shulker_world_vertices(&mut out,view);
         self.append_phantom_qa_vertices(&mut out,time);
         #[cfg(feature = "qa-cat-arena")]
         self.append_cat_qa_vertices(&mut out);

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap,HashMap};
 
 use super::{crc32,game_from_bytes,write_slot,Reader,SaveError,SaveGame,shulker_box_archive};
 use crate::{
-    block::{is_chest,SHULKER_BOX_QA},
+    block::is_chest,
     chunk::CHUNK_SIZE,
     item::{ItemRegistry,ItemStack,ITEM_SHULKER_BOX},
     math::IVec3,
@@ -181,7 +181,7 @@ fn bind_dimension(
     let width = CHUNK_SIZE as usize;
     for chunk in world.chunks() {
         for (idx,&block) in chunk.blocks().iter().enumerate() {
-            if block != SHULKER_BOX_QA { continue; }
+            if !crate::shulker_pose::is_box(block) { continue; }
             let x = chunk.pos.x.checked_mul(CHUNK_SIZE).and_then(|x|x.checked_add((idx%width) as i32));
             let z = chunk.pos.z.checked_mul(CHUNK_SIZE).and_then(|z|z.checked_add((idx/width%width) as i32));
             let pos = IVec3::new(x.ok_or_else(corrupt)?,(idx/(width*width)) as i32,z.ok_or_else(corrupt)?);
