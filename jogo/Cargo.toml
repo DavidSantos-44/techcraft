@@ -31,6 +31,7 @@ qa-wolf-entity-atlas = ["render"]
 qa-frustum-positive-mask = []
 # Diagnóstico headless: sete níveis de lava apenas em cfg(test), sem App/save.
 qa-nether-lava-levels = []
+qa-nether-lava-save = ["qa-nether-lava-levels"]
 # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
 qa-mesh-sections = []
 experimental-mesh-sections-app = ["qa-mesh-sections", "render"]

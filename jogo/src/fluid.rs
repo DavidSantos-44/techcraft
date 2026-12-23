@@ -51,11 +51,18 @@ fn delay_ticks(kind: FluidKind, dimension: Dimension) -> u64 {
     }
 }
 
-// Diagnóstico com os IDs novos restrito ao compilado de teste. O
-// binário e o codec continuam a reconhecer apenas o formato legado.
+// Legacy test feature stays intact; runtime feature needs world scope.
+fn qa_lava_enabled(world:&World)->bool{
+    #[cfg(feature="qa-nether-lava-save")]
+    {return world.nether_lava_qa();}
+    #[cfg(all(not(feature="qa-nether-lava-save"),test,feature="qa-nether-lava-levels"))]
+    {return world.dimension==Dimension::Infernal;}
+    #[allow(unreachable_code)]
+    {let _=world;false}
+}
 fn scheduled_max_level(world: &World, kind: FluidKind) -> u8 {
-    #[cfg(all(test, feature="qa-nether-lava-levels"))]
-    if kind == FluidKind::Lava && world.dimension == Dimension::Infernal {
+    #[cfg(any(all(test, feature="qa-nether-lava-levels"),feature="qa-nether-lava-save"))]
+    if kind == FluidKind::Lava && qa_lava_enabled(world) {
         return 7;
     }
     let _ = world;
@@ -63,8 +70,8 @@ fn scheduled_max_level(world: &World, kind: FluidKind) -> u8 {
 }
 
 fn scheduled_fluid_block(world: &World, kind: FluidKind, level: u8, falling: bool) -> BlockId {
-    #[cfg(all(test, feature="qa-nether-lava-levels"))]
-    if kind == FluidKind::Lava && world.dimension == Dimension::Infernal && level > 0 && !falling {
+    #[cfg(any(all(test, feature="qa-nether-lava-levels"),feature="qa-nether-lava-save"))]
+    if kind == FluidKind::Lava && qa_lava_enabled(world) && level > 0 && !falling {
         return BlockId(crate::block::LAVA_NETHER_LEVEL_FIRST.0 + u16::from(level.clamp(1,7)) - 1);
     }
     let _ = world;
@@ -72,8 +79,8 @@ fn scheduled_fluid_block(world: &World, kind: FluidKind, level: u8, falling: boo
 }
 
 fn needs_qa_level_recode(world: &World, old: BlockId, kind: FluidKind, desired: u8) -> bool {
-    #[cfg(all(test, feature="qa-nether-lava-levels"))]
-    if kind == FluidKind::Lava && world.dimension == Dimension::Infernal {
+    #[cfg(any(all(test, feature="qa-nether-lava-levels"),feature="qa-nether-lava-save"))]
+    if kind == FluidKind::Lava && qa_lava_enabled(world) {
         return old != scheduled_fluid_block(world, kind, desired, false);
     }
     let _ = (world, old, kind, desired);
@@ -1622,6 +1629,8 @@ mod testes {
         let source = IVec3::new(8, 100, 8);
         for dimension in Dimension::ALL {
             let mut world = World::new_dimension(7, dimension);
+            #[cfg(feature="qa-nether-lava-save")]
+            if dimension==Dimension::Infernal{assert!(world.enable_nether_lava_qa());}
             for x in -1..=17 { for z in 0..=16 {
                 world.set_block_quiet(IVec3::new(x, 99, z), STONE);
             }}

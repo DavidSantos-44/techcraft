@@ -270,6 +270,9 @@ pub const SAVE_VERSION_FISH_SPECIES:u32=96;
 mod fish_species_profile;
 pub const SAVE_VERSION_PUFFERFISH:u32=99;
 pub const SAVE_VERSION_TROPICAL_FISH:u32=102;
+pub const SAVE_VERSION_NETHER_LAVA:u32=113;
+#[cfg(feature="qa-nether-lava-save")]
+mod nether_lava_profile;
 mod puffer_profile;
 mod tropical_profile;
 const VILLAGER_BREED_FOOTER:&[u8;4]=b"VBL4";
@@ -339,6 +342,8 @@ fn supported_pre_fish_version(version:u32)->bool{supported_pre_lingering_version
 // The disk API can encounter the two new top-level wrappers, never use
 // this predicate for checking an older wrapper's inner version.
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-nether-lava-save")]
+    if version==SAVE_VERSION_NETHER_LAVA{return true;}
     #[cfg(feature="experimental-hidden-effects")]
     if version==SAVE_VERSION_HIDDEN_EFFECTS{return true;}
     #[cfg(feature="experimental-beacon-parity")]
@@ -979,6 +984,7 @@ fn validate_live_hives_mode(packed:bool,player:Option<&PlayerSave>,world:&World,
     if !valid{return Err(SaveError::CorruptChunk);}
     let items=ItemRegistry::new();
     for w in std::iter::once(world).chain(others.iter().map(|(w,_)|*w)){
+        validate_live_chunk_ids(w)?;
         if !w.bees.hive_names.is_empty()&&!w.bees.valid(w){return Err(SaveError::CorruptChunk);}
         if !w.dispensers.valid_with_packed(w,&items,packed){return Err(SaveError::CorruptChunk);}
     }
@@ -1062,7 +1068,14 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None,false);
-    wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,player,extras,others), world,player,extras,others),world,player,extras,others),world,player,extras,others),world,player,extras,others)
+    wrap_nether_lava(wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,player,extras,others), world,player,extras,others),world,player,extras,others),world,player,extras,others),world,player,extras,others),world,others)
+}
+#[allow(unused_variables)]
+fn wrap_nether_lava(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras)])->Vec<u8>{
+    #[cfg(feature="qa-nether-lava-save")]
+    {return nether_lava_profile::wrap(base,world,others);}
+    #[allow(unreachable_code)]
+    base
 }
 #[allow(unused_variables,unused_mut)]
 fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -1226,7 +1239,7 @@ fn game_to_bytes_with_discoveries_mode(
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
     let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress,packed)?;
-    Ok(wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others))
+    Ok(wrap_nether_lava(wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,others))
 }
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_with_discoveries_inner(
@@ -2626,6 +2639,8 @@ for chunk in chunks {
     let mut runs: Vec<(u32, u16)> = Vec::new();
     for &b in chunk.blocks() {
         let b = if b == crate::block::STONE_PLATE_ON { crate::block::STONE_PLATE_OFF } else { b };
+        #[cfg(feature="qa-nether-lava-save")]
+        let b=nether_lava_profile::project(world,b);
         match runs.last_mut() {
             Some((count, id)) if *id == b.0 => *count += 1,
             _ => runs.push((1, b.0)),
@@ -3428,6 +3443,8 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-nether-lava-save")]
+    if save_version_of(data)==Some(SAVE_VERSION_NETHER_LAVA){return nether_lava_profile::open(data);}
     let game=game_from_bytes_outer(data)?;
     if !crate::tipped_arrow::valid_loaded_flight(&game)||!crate::lingering::valid_loaded_flight(&game){return Err(SaveError::CorruptChunk);}
     Ok(game)
@@ -4879,6 +4896,27 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
     Ok(result)
 }
 
+fn native_chunk_id(world:&World,id:BlockId)->bool{
+    // Unknown IDs must not reach the registry's air fallback. Extended
+    // IDs occur only in the V113 footer, never in native chunk RLE.
+    !(975..=981).contains(&id.0)&&usize::from(id.0)<world.registry.len()&&
+        (id.0==0||world.registry.get(id).name!=world.registry.get(BlockId::AIR).name)
+}
+fn validate_live_chunk_ids(world:&World)->Result<(),SaveError>{
+    // Conservative section-mask prefilter; scan only potentially
+    // invalid sections, and accept stale bits if the cells are valid.
+    let valid=|b:BlockId|{
+        #[cfg(feature="qa-nether-lava-save")]
+        if world.nether_lava_qa()&&nether_lava_profile::extended(b){return true;}
+        native_chunk_id(world,b)
+    };
+    for c in world.chunks().filter(|c|c.edited){
+        for (i,sec) in c.section_summaries().iter().enumerate(){
+            if sec.any_id(|b|!valid(b))&&c.blocks()[i*crate::chunk::SECTION_VOLUME..(i+1)*crate::chunk::SECTION_VOLUME].iter().any(|&b|!valid(b)){return Err(SaveError::CorruptChunk);}
+        }
+    }
+    Ok(())
+}
 fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<u16, SaveError> {
     let mut chunk_features = 0;
     let chunk_count = r.u32()?;
@@ -4898,6 +4936,7 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<u
         for _ in 0..run_count {
             let count = r.u32()? as usize;
             let id = BlockId(r.u16()?);
+            if !native_chunk_id(world,id)||count==0{return Err(SaveError::CorruptChunk);}
             let id = if id == crate::block::STONE_PLATE_ON { crate::block::STONE_PLATE_OFF } else { id };
             if count != 0 {chunk_features |= save_feature_bits(id.0);}
             if blocks.len() + count > expected_volume {
@@ -5481,6 +5520,8 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 }
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-nether-lava-save")]
+    if save_version_of(bytes)==Some(SAVE_VERSION_NETHER_LAVA){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-hidden-effects")]
     if save_version_of(bytes)==Some(SAVE_VERSION_HIDDEN_EFFECTS){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-beacon-parity")]
@@ -5506,6 +5547,7 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) 
             let mut header = [0u8; 8];
             old.read_exact(&mut header)?;
             let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
+            if previous==SAVE_VERSION_NETHER_LAVA&&next!=previous{return Err(SaveError::UnsupportedVersion(previous));}
             if !supported_disk_version(previous) && !experimental.contains(&previous) {
                 return Err(SaveError::UnsupportedVersion(previous));
             }
@@ -5618,6 +5660,7 @@ pub(crate) fn save_advancement_qa(root:&Path,path:&Path,base:Vec<u8>,
 
 
 fn validate_basic_hives(world:&World,player:Option<&PlayerSave>,furnaces:&HashMap<IVec3,FurnaceState>)->Result<(),SaveError>{
+    validate_live_chunk_ids(world)?;
     let chests=HashMap::new();let enchanting=HashMap::new();let anvils=HashMap::new();
     let slots=VanillaSavedSlots{furnaces,chests:&chests,enchanting:&enchanting,anvils:&anvils,brewing:None};
     let mut claims=Vec::new();player_hive_claims(player,&mut claims);dimension_hive_claims(world,&slots,None,None,&mut claims);

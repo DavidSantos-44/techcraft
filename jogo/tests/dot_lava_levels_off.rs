@@ -1,3 +1,4 @@
+#![cfg(not(feature="qa-nether-lava-save"))]
 //! A lib is compiled as a normal dependency of this integration test:
 //! even a mistaken feature selection must not admit the diagnostic IDs.
 use jogo_voxel::{

@@ -1,0 +1,41 @@
+name: "TechCraft QA: lava Nether V113"
+on:
+  push:
+    branches: ['dot/qa-lava-nether-v113']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  lava:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Solver, save V113, refusas e dimensão inativa
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --no-default-features --features qa-nether-lava-save --test dot_lava_v113 -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'LAVA_V113_SOLVER_OK') -or -not ($out -cmatch 'LAVA_V113_REJECT_OK') -or -not ($out -cmatch 'LAVA_V113_INACTIVE_OK')){throw 'V113 não comprovado'}
+      - name: Regressão core e água com feature V113
+        working-directory: jogo
+        run: cargo +stable test --locked --no-default-features --features qa-nether-lava-save --lib --test dot_backup_versoes --test dot_rio_proveniencia
+      - name: Biblioteca comum rejeita IDs de QA
+        working-directory: jogo
+        run: cargo +stable test --locked --no-default-features --features qa-nether-lava-levels --test dot_lava_levels_off
+      - name: Checagem demais alvos 
+        working-directory: jogo
+        run: cargo +stable check --locked --features qa-nether-lava-save --all-targets

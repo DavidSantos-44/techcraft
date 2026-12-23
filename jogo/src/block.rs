@@ -187,11 +187,10 @@ pub const WATER_FALLING: BlockId = BlockId(123);
 /// Lava correndo nível 1..3 = 124..127; caindo = 127.
 pub const LAVA_FLOWING: BlockId = BlockId(124);
 pub const LAVA_FALLING: BlockId = BlockId(127);
-/// IDs reservados para a quantidade de lava no Nether. Não são
-/// reconhecidos no executável nem no codec antes do futuro gate.
-#[cfg(all(test, feature="qa-nether-lava-levels"))]
+/// IDs da quantidade de lava no Nether, restritos à bancada QA.
+#[cfg(any(all(test, feature="qa-nether-lava-levels"), feature="qa-nether-lava-save"))]
 pub const LAVA_NETHER_LEVEL_FIRST: BlockId = BlockId(975);
-#[cfg(all(test, feature="qa-nether-lava-levels"))]
+#[cfg(any(all(test, feature="qa-nether-lava-levels"), feature="qa-nether-lava-save"))]
 pub const LAVA_NETHER_LEVEL_LAST: BlockId = BlockId(981);
 // Dimensão infernal (IDs 128..): rocha/minérios próprios, árvore e
 // fungo carmesim, bloco de quartzo e o interior do portal em dois
@@ -1121,7 +1120,7 @@ pub fn fluid_info(id: BlockId) -> Option<(FluidKind, u8, bool)> {
         LAVA => Some((FluidKind::Lava, 0, false)),
         WATER_FALLING => Some((FluidKind::Water, 1, true)),
         LAVA_FALLING => Some((FluidKind::Lava, 1, true)),
-        #[cfg(all(test, feature="qa-nether-lava-levels"))]
+        #[cfg(any(all(test, feature="qa-nether-lava-levels"), feature="qa-nether-lava-save"))]
         _ if (LAVA_NETHER_LEVEL_FIRST.0..=LAVA_NETHER_LEVEL_LAST.0).contains(&id.0) =>
             Some((FluidKind::Lava, (id.0-LAVA_NETHER_LEVEL_FIRST.0+1) as u8, false)),
         _ if (WATER_FLOWING.0..WATER_FLOWING.0 + 7).contains(&id.0) => {
@@ -1152,7 +1151,7 @@ pub fn fluid_max_level(kind: FluidKind) -> u8 {
 /// Altura visual 0..1 do fluido (fonte/caindo quase cheios).
 pub fn fluid_height(id: BlockId) -> Option<f32> {
     let (kind, level, falling) = fluid_info(id)?;
-    #[cfg(all(test, feature="qa-nether-lava-levels"))]
+    #[cfg(any(all(test, feature="qa-nether-lava-levels"), feature="qa-nether-lava-save"))]
     if (LAVA_NETHER_LEVEL_FIRST.0..=LAVA_NETHER_LEVEL_LAST.0).contains(&id.0) {
         return Some((8-level) as f32 / 9.);
     }
@@ -1743,7 +1742,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
 }
 
 const fn is_full_cube_reference(id: BlockId) -> bool {
-    #[cfg(all(test, feature="qa-nether-lava-levels"))]
+    #[cfg(any(all(test, feature="qa-nether-lava-levels"), feature="qa-nether-lava-save"))]
     if id.0 >= LAVA_NETHER_LEVEL_FIRST.0 && id.0 <= LAVA_NETHER_LEVEL_LAST.0 {
         return false;
     }
@@ -3180,7 +3179,7 @@ impl BlockRegistry {
                 colors:[[0.54,0.68,0.28];3],tiles:[s.tile();3],hardness:0.,preferred_tool:None,min_tool_tier:0,
                 drop:if s.berries{Some((it::ITEM_GLOW_BERRIES,1,1))}else{None},xp_drop:(0,0),..stone});
         }
-        #[cfg(all(test, feature="qa-nether-lava-levels"))]
+        #[cfg(any(all(test, feature="qa-nether-lava-levels"), feature="qa-nether-lava-save"))]
         {
             // Só tabela do teste; não reivindica as lacunas de outras frentes.
             let fluid = r.defs[LAVA_FLOWING.0 as usize];
