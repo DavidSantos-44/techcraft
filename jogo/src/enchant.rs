@@ -27,9 +27,16 @@ pub enum Enchantment {
     SilkTouch = 3,
     Sharpness = 4,
     Protection = 5,
+    #[cfg(feature="qa-camaras")]
+    Densidade = 6,
+    #[cfg(feature="qa-camaras")]
+    Ruptura = 7,
+    #[cfg(feature="qa-camaras")]
+    Ventania = 8,
+
 }
 
-pub const ENCHANT_COUNT: usize = 6;
+pub const ENCHANT_COUNT: usize = if cfg!(feature="qa-camaras") { 9 } else { 6 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnchantTarget {
@@ -61,6 +68,12 @@ pub const ENCHANT_DEFS: [EnchantDef; ENCHANT_COUNT] = [
     EnchantDef { enchant: Enchantment::SilkTouch, name: "Toque Suave", short: "TOQUE", max_level: 1, target: EnchantTarget::Tool, weight: 1, min_power: 15 },
     EnchantDef { enchant: Enchantment::Sharpness, name: "Afiação", short: "AFIA", max_level: 5, target: EnchantTarget::Weapon, weight: 10, min_power: 1 },
     EnchantDef { enchant: Enchantment::Protection, name: "Proteção", short: "PROT", max_level: 4, target: EnchantTarget::Armor, weight: 10, min_power: 1 },
+    #[cfg(feature="qa-camaras")]
+    EnchantDef { enchant: Enchantment::Densidade, name: "Densidade", short: "DENS", max_level: 5, target: EnchantTarget::Weapon, weight: 2, min_power: 10 },
+    #[cfg(feature="qa-camaras")]
+    EnchantDef { enchant: Enchantment::Ruptura, name: "Ruptura", short: "RUPT", max_level: 4, target: EnchantTarget::Weapon, weight: 2, min_power: 10 },
+    #[cfg(feature="qa-camaras")]
+    EnchantDef { enchant: Enchantment::Ventania, name: "Ventania", short: "VENT", max_level: 3, target: EnchantTarget::Weapon, weight: 2, min_power: 10 },
 ];
 
 impl Enchantment {
@@ -69,6 +82,12 @@ impl Enchantment {
     }
     pub fn translation_key(self) -> &'static str {
         match self {
+            #[cfg(feature="qa-camaras")]
+            Self::Densidade=>"techcraft.maca.densidade",
+            #[cfg(feature="qa-camaras")]
+            Self::Ruptura=>"techcraft.maca.ruptura",
+            #[cfg(feature="qa-camaras")]
+            Self::Ventania=>"techcraft.maca.ventania",
             Self::Efficiency=>"enchantment.minecraft.efficiency",
             Self::Unbreaking=>"enchantment.minecraft.unbreaking",
             Self::Fortune=>"enchantment.minecraft.fortune",
@@ -82,6 +101,10 @@ impl Enchantment {
     }
     /// Fortuna e Toque Suave se excluem (clássico).
     pub fn conflicts(self, other: Self) -> bool {
+        #[cfg(feature="qa-camaras")]
+        if matches!((self,other),(Self::Densidade,Self::Ruptura)|(Self::Ruptura,Self::Densidade)) {
+            return true;
+        }
         matches!(
             (self, other),
             (Self::Fortune, Self::SilkTouch) | (Self::SilkTouch, Self::Fortune)
@@ -123,7 +146,9 @@ impl EnchantSet {
     pub fn pack(&self) -> u32 {
         let mut out = 0u32;
         for (i, &l) in self.levels.iter().enumerate() {
-            out |= (l as u32 & 0xF) << (i * 4);
+            // Os seis IDs anteriores conservam os 24 bits inferiores.
+            let shift = match i { 7 => 27, 8 => 30, _ => i * 4 };
+            out |= (l as u32) << shift;
         }
         out
     }
@@ -131,7 +156,10 @@ impl EnchantSet {
         let mut set = Self::new();
         for i in 0..ENCHANT_COUNT {
             if let Some(enchant) = Enchantment::from_index(i) {
-                set.set(enchant, ((packed >> (i * 4)) & 0xF) as u8);
+                let (shift, mask) = match i {
+                    6 => (24,7), 7 => (27,7), 8 => (30,3), _ => (i*4,15)
+                };
+                set.set(enchant, ((packed >> shift) & mask) as u8);
             }
         }
         set
@@ -165,6 +193,12 @@ pub fn can_enchant(stack: ItemStack, enchant: Enchantment, registry: &ItemRegist
     let Some(def) = registry.get(stack.item) else { return false };
     if stack.item == ITEM_BOOK {
         return true; // armazenar na mesa não depende do alvo final
+    }
+    #[cfg(feature="qa-camaras")]
+    {
+        let especial = matches!(enchant, Enchantment::Densidade | Enchantment::Ruptura | Enchantment::Ventania);
+        if stack.item == crate::camara_desafio::MACA { return especial || enchant == Enchantment::Unbreaking; }
+        if especial { return false; }
     }
     match enchant.def().target {
         EnchantTarget::Tool => matches!(
@@ -282,6 +316,8 @@ fn level_for(enchant: Enchantment, modified: u32) -> u8 {
     // Cada nível extra pede ~8 de nível modificado a mais.
     let step = match enchant {
         Enchantment::Efficiency | Enchantment::Sharpness => 8,
+        #[cfg(feature="qa-camaras")]
+        Enchantment::Densidade | Enchantment::Ruptura | Enchantment::Ventania => 8,
         Enchantment::Protection => 10,
         Enchantment::Unbreaking => 12,
         Enchantment::Fortune => 14,

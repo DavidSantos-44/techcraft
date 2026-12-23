@@ -58,6 +58,11 @@ fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoo
                 crate::math::Aabb { min: off + Vec3::new(a[0],a[1],a[2]), max: off + Vec3::new(b[0],b[1],b[2]) }
             })
         } else { None };
+        #[cfg(feature="qa-camaras")]
+        let shape = shape.or_else(|| crate::camara_desafio::folha(id).map(|(a,b)| {
+            let off = Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);
+            crate::math::Aabb { min: off+Vec3::new(a[0],a[1],a[2]), max: off+Vec3::new(b[0],b[1],b[2]) }
+        }));
         if let Some(box_shape) = shape {
             let distance = crate::endgame::ray_hit_aabb(box_shape,origin,dir,max_dist)
                 .filter(|d| *d >= entry - 1e-5 && *d <= exit + 1e-5)?;

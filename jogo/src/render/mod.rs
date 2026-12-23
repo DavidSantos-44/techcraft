@@ -3512,6 +3512,12 @@ impl App {
     }
     fn mob_loot_with_context(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool,advancement_player:bool,
         _cause:Option<crate::vanilla_loot::LootDamageCause>,data:Option<&crate::vanilla_data::VanillaData>){
+        #[cfg(feature="qa-camaras")]
+        if let Some(m) = &mob {
+            for (id,n) in self.world.camaras.morte(m.id) {
+                self.drop_stack(ItemStack::new(&self.items,id,n), 1.);
+            }
+        }
         if kind==MobKind::Witch {
             let (listener,right)=(self.player.eye(),self.right_vec());
             self.audio.play_at(Sound::WitchDeath,listener,right,pos);
@@ -4039,10 +4045,18 @@ impl App {
             (attack_damage(self.held_stack(), &self.items) + self.survival.effects.attack_bonus())
                 .max(0.0)
         };
+        #[cfg(feature="qa-camaras")]
+        let maca = self.held_stack().filter(|s|s.item==crate::camara_desafio::MACA && !self.survival.mode.is_creative());
         let hit_pos = self.mobs[index].pos + Vec3::new(0.0, 0.9, 0.0);
         self.particles
             .burst_hit(hit_pos, crate::texture::TILE_WOOL);
         let mob = &mut self.mobs[index];
+        #[cfg(feature="qa-camaras")]
+        let died = if let Some(stack) = maca {
+            crate::camara_desafio::combate::golpe(mob,dir,stack,&mut self.player,
+                &mut self.fall_peak_y,self.survival.effects.attack_bonus())
+        } else { mob.hurt_physical(damage,dir) };
+        #[cfg(not(feature="qa-camaras"))]
         let died = mob.hurt_physical(damage, dir);
         let (kind, pos) = (mob.kind, mob.pos);
         self.play_mob_hit_voice(kind,pos,died);
@@ -5310,6 +5324,38 @@ impl App {
         self.survival.inventory.pick_block(stack,creative)
     }
 
+    #[cfg(feature="qa-camaras")]
+    fn usar_camara(&mut self, hit: Option<crate::raycast::RayHit>) -> bool {
+        use crate::camara_desafio as cd;
+        let item = self.held_stack().map(|s|s.item);
+        let slot = self.survival.inventory.selected;
+        if item == Some(cd::PRESSAGIO) {
+            self.world.camaras.pressagio = true;
+            self.survival.inventory.consume_from(slot,1);
+            return true;
+        }
+        let Some(h) = hit else { return false };
+        if matches!(h.id,cd::COFRE|cd::ECLIPSE) {
+            if let (Some(chave),Some((p,_))) = (item, cd::local(&self.world,self.player.pos)) {
+                let ciclo = self.world.camaras.salas.entry((p.x,p.z)).or_default();
+                if let Some(loot) = ciclo.abrir(1,h.id==cd::ECLIPSE,chave) {
+                    self.survival.inventory.consume_from(slot,1);
+                    for (id,n) in loot { self.drop_stack(ItemStack::new(&self.items,id,n),1.); }
+                }
+            }
+            return true;
+        }
+        let cera = item == Some(crate::item::ITEM_HONEYCOMB);
+        if let Some(n) = cd::usar(h.id,cera) {
+            self.world.set_block_quiet(h.block,n);
+            if cera { self.survival.inventory.consume_from(slot,1); }
+            self.fluids.notify_external_voxel_light(&mut self.world,&[h.block]);
+            self.queue_affected_many(&[h.block]);
+            return true;
+        }
+        false
+    }
+
     fn use_right(&mut self, initial_click: bool) {
         let eye = self.player.eye();
         let dir = self.player.look_dir();
@@ -5325,6 +5371,8 @@ impl App {
         if self.painting_hit(eye,dir,if self.survival.mode.is_creative(){5.}else{3.}).is_some(){return;}
         if self.use_armor_stand_qa(eye,dir,initial_click){return;}
         let hit = raycast(&self.world, eye, dir, 6.0);
+        #[cfg(feature="qa-camaras")]
+        if initial_click && self.usar_camara(hit) { return; }
         if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_ARMOR_STAND){
             if initial_click{
                 if let Some(h)=hit.filter(|h|h.normal==IVec3::new(0,1,0)&&h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
@@ -11341,6 +11389,18 @@ impl App {
                 self.endgame.boss = Some(boss);
             }
         }
+        #[cfg(feature="qa-camaras")]
+        if targetable {
+            let edits = crate::camara_desafio::combate::tick(&mut self.world, &mut self.player,
+                &mut self.survival, &mut self.mobs, &mut self.redstone, dt);
+            for (pos,tile) in self.world.camaras.rastros() {
+                self.particles.spawn_burst(pos,tile,1,0.2,0.,0.08);
+            }
+            if !edits.is_empty() {
+                self.fluids.notify_external_voxel_light(&mut self.world,&edits);
+                self.queue_affected_many(&edits);
+            }
+        }
         self.tick_projectiles(dt,targetable);
         self.tick_lingering_clouds(dt);
         // Vazio abaixo da ilha final (e de qualquer mundo): dano contínuo
@@ -11503,6 +11563,10 @@ impl App {
         // (fio, lâmpada, pistão) pede remesh do chunk afetado.
         {
             let changed = self.tick_scoped_redstone(dt.min(0.1));
+            #[cfg(feature="qa-camaras")]
+            if changed.iter().any(|&p|crate::camara_desafio::condutor(self.world.get_block(p))) {
+                self.fluids.notify_external_voxel_light(&mut self.world,&changed);
+            }
             self.refresh_piston_edits();
             for &pos in &changed {
                 if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
@@ -13442,7 +13506,13 @@ impl App {
         let is_squid=mob.kind.is_squid();
         let orient=|v:Vec3|if is_squid{rotate_yaw(Vec3::new(v.x,v.y*pc-v.z*ps,v.y*ps+v.z*pc))}else{rotate_yaw(v)};
         let pivot=if mob.kind.is_squid(){Vec3::new(0.,0.4,0.)}else{Vec3::ZERO};
-        for part in crate::mob_model::live_mob_parts(mob, &params) {
+        let padrao = || crate::mob_model::live_mob_parts(mob, &params);
+        #[cfg(feature="qa-camaras")]
+        let partes = self.world.camaras.perfil(mob.id).map_or_else(padrao, |(tipo,escuro)|
+            crate::mob_model::camara::partes(tipo,&params,animation_time,escuro));
+        #[cfg(not(feature="qa-camaras"))]
+        let partes = padrao();
+        for part in partes {
             let color = crate::mob_model::wool_part_tint(mob, &part);
             let tint = std::array::from_fn::<_,3,_>(|i|tint[i]*color[i]);
             let faces=crate::mob_model::part_faces(&part);

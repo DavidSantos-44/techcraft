@@ -1490,6 +1490,23 @@ impl ItemRegistry {
         if crate::block::qa_redstone_block_enabled(){
             add(ItemDef{places:Some(crate::block::REDSTONE_BLOCK),..material(ITEM_REDSTONE_BLOCK,"bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)});
         }
+        #[cfg(feature="qa-camaras")]
+        {
+            use crate::camara_desafio as cd;
+            for i in (0..83).filter(|&i| cd::fechado(i) == i) {
+                add(ItemDef { places: Some(crate::block::BlockId(cd::BASE + i)),
+                    ..material(ItemId(cd::BASE + i), cd::nome(i), [0.55;3], cd::tile(i)) });
+            }
+            for (i, name) in cd::ITENS.into_iter().enumerate() {
+                let id = ItemId(cd::CHAVE.0 + i as u16);
+                add(ItemDef {
+                    tool: (id == cd::MACA).then_some(ToolDef {
+                        kind: ToolKind::Sword, tier: 3, speed: 1., max_durability: 500, attack_damage: 6.,
+                    }),
+                    max_stack: if id == cd::MACA { 1 } else { 64 },
+                    ..material(id, name, [0.7;3], cd::tile(86 + i as u16)) });
+            }
+        }
         Self { defs }
     }
 

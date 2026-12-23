@@ -854,6 +854,9 @@ fn humanoid(
     parts
 }
 
+#[cfg(feature="qa-camaras")]
+pub mod camara;
+
 /// Malha do indivíduo: a pele permanece ao retirar a camada de lã.
 pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<MobPart> {
     if mob.kind==MobKind::Armadillo{return armadillo_parts(mob.armadillo_rolled(),params.swing);}
