@@ -39,7 +39,6 @@ try{
     $new=(Get-FileHash -LiteralPath $slot).Hash
     if($new -cne $prepared -or (Test-Path -LiteralPath $pending)){throw 'Commit não coincide com preparação'}
     Write-Output (Run-Full 'restore-advanced' 0 'SPRING_S5_RESTORE_ADVANCED_OK dry=2')
-    if((Get-FileHash -LiteralPath $slot).Hash -cne $new -or (Test-Path -LiteralPath $pending)
-        -or @(Get-ChildItem -LiteralPath (Join-Path $root 'mundos') -Force).Count -ne 0){throw 'Reabertura alterou slot'}
+    if((Get-FileHash -LiteralPath $slot).Hash -cne $new -or (Test-Path -LiteralPath $pending) -or @(Get-ChildItem -LiteralPath (Join-Path $root 'mundos') -Force).Count -ne 0){throw 'Reabertura alterou slot'}
     Write-Output "SPRING_S5_PROCESS_MATRIX_OK aborted=1 old_exact=1 pending_refused=1 commit=1 staged_equals_commit=1 advanced_reopen=1 dry=2 slot_exact=1 worlds_empty=1 old_sha256=$old new_sha256=$new"
 }finally{Remove-Item -LiteralPath $base -Recurse -Force}
