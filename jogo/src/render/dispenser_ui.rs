@@ -149,7 +149,7 @@ impl App{
             if candidates.next().is_some(){return None;}first
         };
         let horse={
-            let mut candidates=self.horses.saddle_candidates(area);
+            let mut candidates=self.horses.equipment_candidates(area, crate::horse::HorseEquipmentSlot::Saddle);
             let first=candidates.next();
             if candidates.next().is_some(){return None;}first
         };
@@ -164,6 +164,23 @@ impl App{
         if let Some(h)=horse{
             if !self.world.is_resident(h.pos.block_pos())||one!=ItemStack::new(&self.items,crate::item::ITEM_SADDLE,1){return None;}
             return self.horses.equip_saddle(h.id).then_some(true);
+        }
+        Some(false)
+    }
+    /// Same eligible tamed-body-slot transaction as the Java 1.21.1
+    /// handler. A horse record stores the armor kind only, so named or
+    /// otherwise non-factory stacks cannot be equipped without loss.
+    fn equip_dispensed_horse_armor(&mut self,target:IVec3,one:ItemStack,armor:crate::horse::HorseArmor)->Option<bool>{
+        if self.eco.is_some()||one.count!=1||!crate::shulker_box::valid_contents(one,&self.items){return None;}
+        let area=crate::math::Aabb::block(target);
+        let horse={
+            let mut candidates=self.horses.equipment_candidates(area,crate::horse::HorseEquipmentSlot::Armor);
+            let first=candidates.next();
+            if candidates.next().is_some(){return None;}first
+        };
+        if let Some(h)=horse{
+            if !self.world.is_resident(h.pos.block_pos())||one!=ItemStack::new(&self.items,armor.item(),1){return None;}
+            return self.horses.equip_armor(h.id,armor).then_some(true);
         }
         Some(false)
     }
@@ -213,6 +230,12 @@ impl App{
                         }else{self.drops.push(dispenser::ejection(one,p,state.facing,random));true}
                     }else if one.item==crate::item::ITEM_SADDLE{
                         match self.equip_dispensed_saddle(target,one){
+                            Some(true)=>true,
+                            Some(false)=>{self.drops.push(dispenser::ejection(one,p,state.facing,random));true},
+                            None=>false,
+                        }
+                    }else if let Some(armor)=crate::horse::HorseArmor::from_item(one.item){
+                        match self.equip_dispensed_horse_armor(target,one,armor){
                             Some(true)=>true,
                             Some(false)=>{self.drops.push(dispenser::ejection(one,p,state.facing,random));true},
                             None=>false,
@@ -650,5 +673,63 @@ mod saddle_dispenser_tests {
         check(&a);assert_eq!(a.drops.len(),5);assert_eq!(a.drops.iter().filter(|d|d.stack==stacks[0]).count(),1);assert_eq!(a.drops.iter().filter(|d|d.stack==occupied_horse).count(),1);
         assert_eq!(a.world.pig_saddle_ids(),&[501]);
         println!("DISPENSER_SADDLE_APP_OK pig=1 horse_plain=1 named_pig_plain_drop=1 juvenile_untamed_drop=1 empty_drop=1 occupied_drop=2 named_horse_retained=1 ambiguous_retained=1 dropper=1 pending=7 reopens=2 duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod horse_armor_dispenser_tests {
+    use super::*;
+    use crate::{horse::{HorseRecord,HorseArmor},item::ITEM_STICK};
+    #[test]
+    fn horse_body_armor_four_variants_and_exact_fallback_or_refuse() {
+        let seed=74123;let mut a=App::build(AudioEngine::silent_for_test);a.base_seed=seed;a.world=World::new(seed);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;a.survival.mode=GameMode::Creative;
+        a.player=Player::new(Vec3::new(14.5,150.,14.5));
+        let ps=[IVec3::new(2,150,2),IVec3::new(6,150,2),IVec3::new(10,150,2),IVec3::new(2,150,7),IVec3::new(6,150,7),IVec3::new(10,150,7),IVec3::new(2,150,12),IVec3::new(6,150,12),IVec3::new(10,150,12)];
+        let face=IVec3::new(1,0,0);let ctrl=IVec3::new(0,0,-1);let target=ps.map(|p|p+face);
+        let pos=|p:IVec3|Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5);
+        for p in target {a.world.set_block_quiet(p+IVec3::new(0,-1,0),STONE);}
+        let types=[HorseArmor::Leather,HorseArmor::Iron,HorseArmor::Gold,HorseArmor::Diamond];
+        let plain=|kind:HorseArmor|ItemStack::new(&a.items,kind.item(),1);
+        let named=|kind:HorseArmor,name:&str|ItemStack{name:crate::item::ItemName::new(name),..plain(kind)};
+        let stacks=[plain(types[0]),plain(types[1]),plain(types[2]),plain(types[3]),named(types[0],"Armadura nomeada"),named(types[1],"Armadura empate"),named(types[2],"Armadura selvagem"),named(types[3],"Armadura sem alvo"),named(types[0],"Armadura porco")];
+        let occupied=named(types[3],"Armadura ocupada");
+        let player_stack=ItemStack::new(&a.items,ITEM_STICK,2);a.survival.inventory.slots[0]=Some(player_stack);
+        let mut pig=Mob::new(MobKind::Pig,pos(target[8]),510);pig.farm_kept=true;a.mobs=vec![pig];
+        let horses=[(0,701,true),(1,702,true),(2,703,true),(3,704,true),(4,705,true),(5,706,true),(5,707,true),(6,708,false)].map(|(i,id,tamed)|HorseRecord{id,pos:pos(target[i]),yaw:0.,temper:0,tamed,saddled:false,health:20.,armor:None});
+        assert!(a.horses.restore(&horses));
+        let power=|a:&mut App,p,on|{assert_eq!(a.redstone.toggle_lever(&mut a.world,p+ctrl),Some(on));a.tick_scoped_redstone(0.);};
+        for (i,p) in ps.into_iter().enumerate(){
+            a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:false}));
+            a.world.set_block_quiet(p+ctrl,LEVER_OFF);a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(stacks[i]);power(&mut a,p,true);
+        }
+        for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert!(a.horses.records().iter().all(|h|h.armor.is_none()));assert!(a.drops.is_empty());
+        let dir=std::env::temp_dir().join(format!("tc-qa-horse-armor-dispenser-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-horse-armor-dispenser".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+        a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        a.tick_scoped_redstone(0.05);assert!(a.horses.records().iter().all(|h|h.armor.is_none()));assert!(a.drops.is_empty());
+        a.tick_scoped_redstone(0.05);
+        let check=|a:&App|{
+            for (i,k) in types.into_iter().enumerate(){assert_eq!(a.horses.records().iter().find(|h|h.id==701+i as u32).unwrap().armor,Some(k));}
+            assert_eq!(a.horses.records().iter().filter(|h|h.armor.is_some()).count(),4);
+            for i in [0,1,2,3,6,7,8]{assert!(a.world.dispensers.inventories[&ps[i]].slots[0].is_none());}
+            for i in [4,5]{assert_eq!(a.world.dispensers.inventories[&ps[i]].slots[0],Some(stacks[i]));}
+            for i in [6,7,8]{assert_eq!(a.drops.iter().filter(|d|d.stack==stacks[i]).count(),1);}
+            assert_eq!(a.survival.inventory.slots[0],Some(player_stack));assert!(a.survival.mode.is_creative());
+        };
+        check(&a);assert_eq!(a.drops.len(),3);
+        // Occupied armor slot is no longer eligible, so reject replacement
+        // but eject the entire named item intact even with another kind.
+        power(&mut a,ps[0],false);a.world.dispensers.inventories.get_mut(&ps[0]).unwrap().slots[0]=Some(occupied);power(&mut a,ps[0],true);
+        for _ in 0..4{a.tick_scoped_redstone(0.05);}check(&a);assert_eq!(a.drops.len(),4);assert_eq!(a.drops.iter().filter(|d|d.stack==occupied).count(),1);
+        a.current_world=Some(entry);assert!(a.save_game(),"{}",a.error_message);
+        a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}
+        check(&a);assert_eq!(a.drops.len(),4);assert_eq!(a.drops.iter().filter(|d|d.stack==occupied).count(),1);
+        println!("DISPENSER_HORSE_ARMOR_APP_OK variants=4 named_retained=1 ambiguous_retained=1 untamed_drop=1 empty_drop=1 pig_drop=1 occupied_drop=1 pending=9 reopens=2 exact=1 duplicate=0");
     }
 }
