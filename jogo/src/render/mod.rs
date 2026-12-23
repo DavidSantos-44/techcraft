@@ -540,6 +540,55 @@ mod draw_collection_tests {
     }
 
 
+    #[cfg(feature="qa-frustum-positive-mask")]
+    #[test]
+    fn qa_full_frustum_draw_order_exact(){
+        let mut input=Vec::<Input>::new();
+        for x in -6..=6{for z in -6..=6{for section in 0..SECTIONS_PER_CHUNK{
+            let id=input.len()as u32;
+            let quads=if id%7==0{0}else{1+(id as usize%53)};
+            input.push((ChunkPos::new(x,z),section,quads,(id%5!=0).then_some(id),
+                (id%3==0).then_some(id+4096)));
+        }}}
+        let mut draws=0;
+        let mut shadows=0;
+        for frame in 0..36usize{
+            let camera=Vec3::new(8.+(frame as f32*0.21).sin()*16.,100.+(frame%11)as f32,8.);
+            let angle=frame as f32*std::f32::consts::TAU/36.;
+            let f=Frustum::from_view_proj(mat_mul(perspective(1.22,16./9.,0.1,180.),
+                view_matrix(camera,Vec3::new(angle.sin(),-0.27,angle.cos()).normalized())));
+            let visible=|p:SectionPos| (p.chunk.x+p.chunk.z+p.section as i32).rem_euclid(5)!=0;
+            let mut legacy=fresh(&input,camera,|sp,bounds|visible(sp)&&f.intersects_aabb(bounds));
+            let mut off=crate::math::with_full_frustum_mode!(&f,false,|clip|
+                fresh(&input,camera,|sp,bounds|visible(sp)&&clip.intersects_aabb(bounds)));
+            let mut on=crate::math::with_full_frustum_mode!(&f,true,|clip|
+                fresh(&input,camera,|sp,bounds|visible(sp)&&clip.intersects_aabb(bounds)));
+            assert_eq!(legacy,off);assert_eq!(legacy,on);
+            ordered(&mut legacy);ordered(&mut off);ordered(&mut on);
+            assert_eq!(legacy,off);assert_eq!(legacy,on);draws+=legacy.0.len()+legacy.1.len();
+            let sun=Vec3::new(0.31+angle.sin()*0.12,0.8,0.41).normalized();
+            let light=Frustum::from_view_proj(light_space_matrix(camera,sun,128.,0.2));
+            // Same caster selection, center key and stable order as Gfx.
+            let collect=|visible:&mut dyn FnMut(Aabb)->bool|{
+                let mut list=Vec::new();
+                for (cp,section,_,solid,_) in &input{
+                    let Some(id)=solid else{continue;};
+                    let (min,max)=SectionPos::new(*cp,*section).bounds();
+                    if !visible(Aabb{min,max}){continue;}
+                    let center=Vec3::new((min.x+max.x)/2.,(min.y+max.y)/2.,(min.z+max.z)/2.);
+                    list.push((center.dot(sun),*id));
+                }
+                list.sort_by(|a,b|b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+                list
+            };
+            let a=collect(&mut |v|light.intersects_aabb(v));
+            let b=crate::math::with_full_frustum_mode!(&light,false,|clip|collect(&mut |v|clip.intersects_aabb(v)));
+            let c=crate::math::with_full_frustum_mode!(&light,true,|clip|collect(&mut |v|clip.intersects_aabb(v)));
+            assert_eq!(a,b);assert_eq!(a,c);shadows+=a.len();
+        }
+        println!("FRUSTUM_RENDER_ORDER_OK views=36 terrain_draws={draws} shadow_draws={shadows} opaque=1 transparent=1 shadow=1 stable=1");
+    }
+
     #[test]
     fn draw_lists_keep_real_terrain_order_on_a_camera_trace() {
         use crate::{
@@ -2038,22 +2087,25 @@ impl Gfx {
             // test descarta cedo o que está atrás (copa de floresta
             // vista do sol tem overdraw enorme em ordem qualquer).
             let sun = Vec3::new(uniforms.sun_dir[0], uniforms.sun_dir[1], uniforms.sun_dir[2]);
-            let mut casters: Vec<(f32, &BufferPair)> = Vec::new();
-            for (pos, buffers) in self.chunks.iter() {
-                for (section, sec) in buffers.sections.iter().enumerate() {
-                    let Some(pair) = &sec.opaque else { continue };
-                    let (min, max) = SectionPos::new(*pos, section).bounds();
-                    if !light_frustum.intersects_aabb(Aabb { min, max }) {
-                        continue;
+            let mut casters=crate::math::with_full_frustum!(&light_frustum,|clip|{
+                let mut casters: Vec<(f32, &BufferPair)> = Vec::new();
+                for (pos, buffers) in self.chunks.iter() {
+                    for (section, sec) in buffers.sections.iter().enumerate() {
+                        let Some(pair) = &sec.opaque else { continue };
+                        let (min, max) = SectionPos::new(*pos, section).bounds();
+                        if !clip.intersects_aabb(Aabb { min, max }) {
+                            continue;
+                        }
+                        let center = Vec3::new(
+                            (min.x + max.x) / 2.0,
+                            (min.y + max.y) / 2.0,
+                            (min.z + max.z) / 2.0,
+                        );
+                        casters.push((center.dot(sun), pair));
                     }
-                    let center = Vec3::new(
-                        (min.x + max.x) / 2.0,
-                        (min.y + max.y) / 2.0,
-                        (min.z + max.z) / 2.0,
-                    );
-                    casters.push((center.dot(sun), pair));
                 }
-            }
+                casters
+            });
             casters.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
             for (_, (vb, ib, count)) in casters {
                 pass.set_vertex_buffer(0, vb.slice(..));
@@ -2104,8 +2156,9 @@ impl Gfx {
                     (pos, section, sec.quads, sec.opaque.as_ref(), sec.transparent.as_ref())
                 })
             });
-            let (mut opaque, mut transparent) = collect_world_draw_lists(sections, camera,
-                |sp, bounds| visible.is_none_or(|set| set.contains(&sp)) && frustum.intersects_aabb(bounds));
+            let (mut opaque, mut transparent) = crate::math::with_full_frustum!(&frustum,|clip|
+                collect_world_draw_lists(sections, camera,
+                    |sp, bounds| visible.is_none_or(|set| set.contains(&sp)) && clip.intersects_aabb(bounds)));
             sort_world_opaque(&mut opaque);
             let mut drawn_chunks: HashSet<ChunkPos> = HashSet::new();
             for (_, pos, (vb, ib, count)) in opaque {
@@ -5688,6 +5741,7 @@ impl App {
             {
                 if let Some(outcome) = insert_eye(&mut self.world, hit.block) {
                     self.queue_affected(hit.block);
+                    self.redstone.notify(hit.block);
                     for dz in -2..=2 {
                         for dx in -2..=2 {
                             self.queue_affected(IVec3::new(
@@ -9923,8 +9977,15 @@ impl App {
                 debug_assert!(restored, "o leitor de save já validou HOR1");
                 let restored = self.campfires.restore(&self.world.take_campfire_records(),&self.items);
                 debug_assert!(restored, "o leitor de save já validou CFI1");
+                // The school graph is transient and cannot leak across saves.
+                // T supplies a root only for disposable QA; a regular world
+                // with the same seed remains on the ordinary path.
+                self.cod.set_schooling_qa(false);
                 let restored = self.cod.restore(&self.world.take_cod_records());
                 debug_assert!(restored, "o leitor de save já validou COD1");
+                if self.world.dimension==Dimension::Overworld&&root.is_some_and(|r|crate::cod::school_qa_is_save(r,path)){
+                    self.cod.set_schooling_qa(true);
+                }
                 self.player.seated = false;
                 self.particles.clear();
                 // Âncoras de copa são do mundo anterior: fora, sem
@@ -11377,9 +11438,7 @@ impl App {
         // Suportes preparam mesmo com a tela fechada (20 s por passo).
         let mut brewed = 0;
         for (pos,state) in self.brewing.iter_mut() {
-            let (finished,remainder)=state.tick_with_remainder(dt.min(0.1));
-            if finished{brewed+=1;}
-            if let Some(stack)=remainder{self.drops.push(DroppedItem::from_block(stack,*pos));}
+            if state.tick_in_world(dt.min(0.1),*pos,&mut self.drops){brewed+=1;}
         }
         if brewed > 0 {
             self.audio.play(Sound::UiClick, 0.8);

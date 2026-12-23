@@ -64,9 +64,11 @@ try {
     if($PrepararSemAbrir){Write-Output $pair;exit 0}
     $manifestPath=Join-Path $package 'previa-manifesto.json'
     $withQueue=$false
+    $withFrustum=$false
     if(Test-Path -LiteralPath $manifestPath -PathType Leaf) {
         $manifest=Get-Content -LiteralPath (RealFile $manifestPath) -Raw | ConvertFrom-Json
-        $withQueue=$manifest.tipo -cin @('previa-geral-19','previa-geral-20','previa-geral-21','previa-geral-22')
+        $withQueue=$manifest.tipo -cin @('previa-geral-19','previa-geral-20','previa-geral-21','previa-geral-22','previa-geral-23')
+        $withFrustum=$manifest.tipo -ceq 'previa-geral-23'
     }
     foreach($name in @('TECHCRAFT_END_NAVIO_NOVOS_MUNDOS','TECHCRAFT_END_NAVIO_EXIGIR','TECHCRAFT_NASCENTES_NOVO_MUNDO','TECHCRAFT_SNAPSHOT_ANTIGO','TECHCRAFT_MEDIR_SNAPSHOT','TECHCRAFT_ECOSSISTEMA','TEXTURAS_MINECRAFT','DADOS_MINECRAFT')) {
         Remove-Item -LiteralPath ('Env:'+$name) -ErrorAction SilentlyContinue
@@ -84,6 +86,7 @@ try {
         $env:TECHCRAFT_ENTITY_FACE_ARRAY=if($mode -ceq 'B'){'1'}else{$null}
         $env:TECHCRAFT_PERF_HUD_EXATO=if($mode -ceq 'B'){'1'}else{$null}
         $env:TECHCRAFT_PERF_VISIBLE_QUEUE=if($withQueue -and $mode -ceq 'B'){'1'}else{$null}
+        $env:TECHCRAFT_PERF_FRUSTUM_MASK=if($withFrustum -and $mode -ceq 'B'){'1'}else{$null}
         Write-Host "Bancada ${mode}: aguarde as 12 edicoes automaticas. Nao mova a camera. Feche o jogo quando o titulo indicar medicao pronta."
         $game=Start-Process -FilePath $exe -WorkingDirectory $root -Wait -PassThru
         if($game.ExitCode -ne 0){throw "Bancada $mode encerrou com erro."}
@@ -95,6 +98,10 @@ try {
         if ($withQueue) {
             $visibleExpected=if($mode -ceq 'B'){'visible_queue=1'}else{'visible_queue=0'}
             if($lines -cnotcontains $visibleExpected){throw "Bancada $mode não confirmou fila de visibilidade."}
+        }
+        if($withFrustum){
+            $frustumExpected=if($mode -ceq 'B'){'frustum_mask=1'}else{'frustum_mask=0'}
+            if($lines -cnotcontains $frustumExpected){throw "Bancada $mode não confirmou o frustum de seis planos."}
         }
         $steady=@($lines | Where-Object {$_ -cmatch '^HUD_F3_STEADY_OK samples=120 warmup=60 cpu_hud_p50_ms=[0-9]+\.[0-9]{3} cpu_hud_p95_ms=[0-9]+\.[0-9]{3} interval_p50_ms=[0-9]+\.[0-9]{3} interval_p95_ms=[0-9]+\.[0-9]{3}$'})
         if($lines -cnotcontains 'MESH_AB_RUN_OK edits=12 final_air=1' -or

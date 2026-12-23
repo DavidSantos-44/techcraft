@@ -44,7 +44,7 @@ function Add-Geral18Scenes([string]$QaRoot,[string]$Examples,[string]$Scratch) {
         $status=$LASTEXITCODE
         $output | ForEach-Object { Write-Host $_ }
         if($status -ne 0 -or $output -cnotcontains $scene[2]){throw "Não ficou pronto: $($scene[1])"}
-        if($env:GITHUB_REF_NAME -cin @('dot/previa-geral-19','dot/previa-geral-20','dot/previa-geral-21','dot/previa-geral-22')){
+        if($env:GITHUB_REF_NAME -cin @('dot/previa-geral-19','dot/previa-geral-20','dot/previa-geral-21','dot/previa-geral-22','dot/previa-geral-23')){
             if($scene[1] -ceq 'qa-ejetor-e-dispensador'){
                 if($output -cnotcontains 'GENERAL19_MACHINE_PREPARE_OK stations=6 wheat=1 water=1 sheep=1 paper=1 helmet=1 elytra=1 reopened=1'){
                     throw 'As seis estações Geral19 não foram preparadas.'

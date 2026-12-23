@@ -379,3 +379,153 @@ fn comida_contaminada_no_app_reabre_com_fome_e_leite_remove() {
     assert_eq!(crate::hud::HeartStyle::for_effects(&app.survival.effects),crate::hud::HeartStyle::Normal);
     println!("GENERAL_14_ARMOR_APP_OK equipped=6 poison=1 milk=2 kept=6 reopens=4");
 }
+
+#[test]
+fn cake_comparator_live_app_right_click_and_reopens(){
+    use crate::block::{CAKE,STONE,AIR,comparator_block,comparator_state,REDSTONE_LAMP_OFF,REDSTONE_LAMP_ON};
+    let mut a=App::build(AudioEngine::silent_for_test);let seed=28301;
+    a.base_seed=seed;a.world=World::new(seed);a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;
+    a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+    let p=IVec3::new(7,150,7);let cmp=p+IVec3::new(1,0,0);let lamp=cmp+IVec3::new(1,0,0);
+    for x in 5..=10{for z in 5..=11{a.world.set_block_quiet(IVec3::new(x,149,z),STONE);
+        for y in 150..=153{a.world.set_block_quiet(IVec3::new(x,y,z),AIR);}
+    }}
+    a.player=Player::new(Vec3::new(7.88,150.,9.5));
+    a.world.set_block_quiet(p,CAKE);a.world.set_block_quiet(cmp,comparator_block(2,false,0));a.world.set_block_quiet(lamp,REDSTONE_LAMP_OFF);
+    a.redstone.notify(p);a.redstone.notify(cmp);a.tick_scoped_redstone(0.);
+    let output=|a:&App|comparator_state(a.world.get_block(cmp)).unwrap().output;
+    a.tick_scoped_redstone(0.05);assert_eq!(output(&a),0);
+    a.tick_scoped_redstone(0.05);assert_eq!(output(&a),14);
+    assert_eq!(a.world.get_block(lamp),REDSTONE_LAMP_ON);
+    let aim=|a:&mut App|{
+        let d=Vec3::new(7.88,150.25,7.5)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    aim(&mut a);a.survival.hunger=20.;a.use_right(true);
+    assert_eq!(a.world.get_block(p),CAKE);assert_eq!(output(&a),14);
+    let dir=std::env::temp_dir().join(format!("tc-cake-comparator-{}",std::process::id()));
+    struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+    let entry=WorldEntry{name:"QA".into(),slug:"qa-cake-comparator".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    a.current_world=Some(entry.clone());
+    for bite in 1..=7u8{
+        aim(&mut a);a.survival.hunger=10.;a.use_right(true);
+        assert_eq!(a.world.get_block(p),crate::block::cake_block(bite).unwrap_or(AIR),"click {bite}");
+        assert_eq!(a.survival.hunger,12.);
+        a.tick_scoped_redstone(0.);assert_eq!(output(&a),16-2*bite);
+        a.tick_scoped_redstone(0.05);assert_eq!(output(&a),16-2*bite);
+        a.tick_scoped_redstone(0.05);assert_eq!(output(&a),14-2*bite);
+        let next=if bite==7{REDSTONE_LAMP_OFF}else{REDSTONE_LAMP_ON};assert_eq!(a.world.get_block(lamp),next);
+        if bite==3||bite==7{
+            assert!(a.save_game(),"{}",a.error_message);
+            a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+            for _ in 0..4{a.tick_scoped_redstone(0.05);}
+            assert_eq!(output(&a),14-2*bite);assert_eq!(a.world.get_block(p),crate::block::cake_block(bite).unwrap_or(AIR));
+            assert_eq!(a.world.get_block(lamp),next);
+        }
+    }
+    assert!(a.drops.is_empty());
+    println!("CAKE_COMPARATOR_APP_OK bites=7 initial=14 final=0 full_refused=1 delay_ticks=2 reopens=2 drops=0");
+}
+
+#[test]
+#[ignore="requires disposable scene dot_qa_bolo_comparador"]
+fn general23_cake_prepared_scene_analog_line_and_reopen(){
+    use crate::block::{CAKE,AIR,comparator_state,wire_power,REDSTONE_LAMP_ON};
+    let source_root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_CAKE_COMPARATOR_ROOT").unwrap());
+    let source=crate::shell::list_worlds(&source_root.join("mundos")).into_iter().find(|e|e.slug=="qa-bolo-e-comparador").unwrap();
+    let original=std::fs::read(&source.save_path).unwrap();
+    let dir=std::env::temp_dir().join(format!("tc-g23-cake-scene-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(dir.clone());let path=dir.join("mundo.dvxl");std::fs::write(&path,&original).unwrap();
+    let entry=WorldEntry{dir,save_path:path.clone(),..source.clone()};
+    let mut a=App::build(AudioEngine::silent_for_test);a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+    a.screen=ShellScreen::Playing;a.grabbed=true;a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+    let cake=IVec3::new(7,150,7);let cmp=IVec3::new(8,150,7);
+    let output=|a:&App|comparator_state(a.world.get_block(cmp)).unwrap().output;
+    let verify_line=|a:&App,power:u8|{
+        for i in 0..14i32{
+            let expected=power.saturating_sub(i as u8);
+            assert_eq!(wire_power(a.world.get_block(IVec3::new(9+i,150,7))),Some(expected));
+            assert_eq!(a.world.get_block(IVec3::new(9+i,150,8))==REDSTONE_LAMP_ON,expected>0);
+        }
+    };
+    assert_eq!(a.survival.hunger,2.);assert_eq!(output(&a),14);verify_line(&a,14);
+    for bite in 1..=7u8{
+        let v=Vec3::new(7.88,150.25,7.5)-a.player.eye();a.player.yaw=(-v.x).atan2(-v.z);a.player.pitch=v.y.atan2(v.x.hypot(v.z));
+        a.use_right(true);assert_eq!(a.world.get_block(cake),crate::block::cake_block(bite).unwrap_or(AIR));
+        assert_eq!(a.survival.hunger,2.+2.*f32::from(bite));
+        a.tick_scoped_redstone(0.);assert_eq!(output(&a),16-2*bite);
+        a.tick_scoped_redstone(0.05);assert_eq!(output(&a),16-2*bite);
+        a.tick_scoped_redstone(0.05);assert_eq!(output(&a),14-2*bite);
+        for _ in 0..20{a.tick_scoped_redstone(0.05);}verify_line(&a,14-2*bite);
+        if bite==3||bite==7{
+            assert!(a.save_game(),"{}",a.error_message);
+            a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+            assert_eq!(output(&a),14-2*bite);verify_line(&a,14-2*bite);
+        }
+    }
+    assert!(a.world.get_block(cake).is_air());assert!(a.drops.is_empty());
+    // The second station is a complete but empty End-frame ring.
+    use crate::{block::{FINAL_FRAME,FINAL_FRAME_EYE,REDSTONE_LAMP_OFF},endgame::final_portal_cells,item::ITEM_EYE_OF_ENDER};
+    let center=IVec3::new(8,148,21);let frame=IVec3::new(8,150,19);
+    let frame_cmp=IVec3::new(8,150,18);let frame_lamp=IVec3::new(8,150,17);
+    assert_eq!(a.world.get_block(frame),FINAL_FRAME);assert_eq!(comparator_state(a.world.get_block(frame_cmp)).unwrap().output,0);
+    assert_eq!(a.world.get_block(frame_lamp),REDSTONE_LAMP_OFF);
+    a.player=Player::new(Vec3::new(8.5,150.,21.5));let aim=Vec3::new(8.5,150.6,19.5)-a.player.eye();
+    a.player.yaw=(-aim.x).atan2(-aim.z);a.player.pitch=aim.y.atan2(aim.x.hypot(aim.z));
+    a.survival.inventory.selected=1;assert_eq!(a.held_stack().unwrap().item,ITEM_EYE_OF_ENDER);
+    a.use_right(true);assert_eq!(a.world.get_block(frame),FINAL_FRAME_EYE);
+    assert_eq!(a.survival.inventory.count_item(ITEM_EYE_OF_ENDER),0);
+    a.tick_scoped_redstone(0.);a.tick_scoped_redstone(0.05);
+    assert_eq!(comparator_state(a.world.get_block(frame_cmp)).unwrap().output,0);
+    a.tick_scoped_redstone(0.05);assert_eq!(comparator_state(a.world.get_block(frame_cmp)).unwrap().output,15);
+    assert_eq!(a.world.get_block(frame_lamp),REDSTONE_LAMP_ON);
+    assert!(final_portal_cells(center).into_iter().all(|p|a.world.get_block(p)==AIR));
+    assert!(a.save_game(),"{}",a.error_message);
+    a.load_save_in_preview_scope(&path,None).unwrap();
+    assert_eq!(a.world.get_block(frame),FINAL_FRAME_EYE);
+    assert_eq!(comparator_state(a.world.get_block(frame_cmp)).unwrap().output,15);
+    assert!(final_portal_cells(center).into_iter().all(|p|a.world.get_block(p)==AIR));
+    assert_eq!(std::fs::read(&source.save_path).unwrap(),original);
+    println!("GENERAL_CAKE_COMPARATOR_SCENE_OK bites=7 initial=14 final=0 line=14 delay=2 frame0to15=1 reopens=3 source_unchanged=1");
+}
+
+#[test]
+fn frame_comparator_real_eye_click_persists_no_portal_side_effect(){
+    use crate::{block::{FINAL_FRAME,FINAL_FRAME_EYE,STONE,AIR,comparator_block,comparator_state,REDSTONE_LAMP_OFF,REDSTONE_LAMP_ON},
+        endgame::{final_frame_positions,final_portal_cells,final_portal_eye_count},item::ITEM_EYE_OF_ENDER};
+    let mut a=App::build(AudioEngine::silent_for_test);let seed=28302;
+    a.base_seed=seed;a.world=World::new(seed);a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;
+    a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+    let center=IVec3::new(8,148,8);let p=IVec3::new(8,150,6);let cmp=p+IVec3::new(0,0,-1);let lamp=cmp+IVec3::new(0,0,-1);
+    for x in 4..=12{for z in 3..=12{a.world.set_block_quiet(IVec3::new(x,149,z),STONE);for y in 150..=153{a.world.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+    for at in final_frame_positions(center){a.world.set_block_quiet(at,FINAL_FRAME);}
+    a.world.set_block_quiet(cmp,comparator_block(0,false,0));a.world.set_block_quiet(lamp,REDSTONE_LAMP_OFF);
+    a.player=Player::new(Vec3::new(8.5,150.,8.5));
+    let aim=Vec3::new(8.5,150.6,6.5)-a.player.eye();a.player.yaw=(-aim.x).atan2(-aim.z);a.player.pitch=aim.y.atan2(aim.x.hypot(aim.z));
+    assert_eq!(raycast(&a.world,a.player.eye(),a.player.look_dir(),6.).unwrap().block,p);
+    let output=|a:&App|comparator_state(a.world.get_block(cmp)).unwrap().output;
+    a.redstone.notify(cmp);for _ in 0..3{a.tick_scoped_redstone(0.05);}
+    assert_eq!(output(&a),0);assert_eq!(a.world.get_block(lamp),REDSTONE_LAMP_OFF);
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_EYE_OF_ENDER,1));a.survival.inventory.selected=0;
+    a.use_right(true);assert_eq!(a.world.get_block(p),FINAL_FRAME_EYE);
+    assert_eq!(a.survival.inventory.count_item(ITEM_EYE_OF_ENDER),0);assert_eq!(final_portal_eye_count(&a.world,center),1);
+    assert!(final_portal_cells(center).iter().all(|&at|a.world.get_block(at)==AIR));
+    a.tick_scoped_redstone(0.);assert_eq!(output(&a),0);
+    a.tick_scoped_redstone(0.05);assert_eq!(output(&a),0);
+    a.tick_scoped_redstone(0.05);assert_eq!(output(&a),15);assert_eq!(a.world.get_block(lamp),REDSTONE_LAMP_ON);
+    let dir=std::env::temp_dir().join(format!("tc-frame-comparator-{}",std::process::id()));
+    struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+    let entry=WorldEntry{name:"QA".into(),slug:"qa-frame-comparator".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+    a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry);a.eco=None;
+    for _ in 0..4{a.tick_scoped_redstone(0.05);}
+    assert_eq!(a.world.get_block(p),FINAL_FRAME_EYE);assert_eq!(output(&a),15);assert_eq!(a.world.get_block(lamp),REDSTONE_LAMP_ON);
+    assert_eq!(a.survival.inventory.count_item(ITEM_EYE_OF_ENDER),0);assert_eq!(final_portal_eye_count(&a.world,center),1);
+    assert!(final_portal_cells(center).iter().all(|&at|a.world.get_block(at)==AIR));
+    assert!(a.endgame.projectiles.is_empty());assert!(a.drops.is_empty());
+    println!("FRAME_COMPARATOR_APP_OK eye_consumed=1 eye_count=1 initial=0 final=15 delay_ticks=2 reopens=1 portal_unchanged=1 duplicate=0");
+}

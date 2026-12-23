@@ -943,22 +943,38 @@ impl BrewingStandState {
         self.tick_with_remainder(dt).0
     }
     pub fn tick_with_remainder(&mut self,dt:f32)->(bool,Option<ItemStack>){
-        self.tick_with_rule_remainder(dt,brew_step)
+        self.tick_with_rule_remainder(dt,brew_step,true)
     }
 
     pub(crate) fn tick_with_rule(
         &mut self, dt: f32, step: impl Fn(ItemId, ItemId) -> Option<ItemId> + Copy,
     ) -> bool {
         if self.ingredient.is_some_and(|s|s.item==crate::item::ITEM_DRAGON_BREATH&&s.count>1){return false;}
-        self.tick_with_rule_remainder(dt,step).0
+        self.tick_with_rule_remainder(dt,step,true).0
     }
-    fn tick_with_rule_remainder(&mut self,dt:f32,step:impl Fn(ItemId,ItemId)->Option<ItemId>+Copy)->(bool,Option<ItemStack>){
+    /// Own the ground-remainder transaction. At the save archive cap,
+    /// defer stacked dragon breath; do not consume fuel/breath, change
+    /// bottles or create an unsavable drop. No capacity is needed when
+    /// the ingredient slot itself receives the last empty glass bottle.
+    pub fn tick_in_world(&mut self,dt:f32,pos:crate::math::IVec3,drops:&mut Vec<crate::drops::DroppedItem>)->bool{
+        let room=drops.len()<crate::drops::DROP_ARCHIVE_LIMIT;
+        let (done,remainder)=self.tick_with_rule_remainder(dt,brew_step,room);
+        if let Some(stack)=remainder{
+            debug_assert!(room);
+            drops.push(crate::drops::DroppedItem::from_block(stack,pos));
+        }
+        done
+    }
+    fn tick_with_rule_remainder(&mut self,dt:f32,step:impl Fn(ItemId,ItemId)->Option<ItemId>+Copy,room:bool)->(bool,Option<ItemStack>){
         if dt <= 0.0 {
             return (false,None);
         }
         if self.ingredient_changed() || !self.can_brew_with(step) {
             self.brew_remaining = 0.0;
             self.brewing_ingredient = None;
+            return (false,None);
+        }
+        if !room&&self.ingredient.is_some_and(|s|s.item==crate::item::ITEM_DRAGON_BREATH&&s.count>1){
             return (false,None);
         }
         if self.brew_remaining <= 0.0 {
@@ -1193,4 +1209,51 @@ pub fn apply_arrow_effect_to_mob(mob:&mut Mob,e:crate::tipped_arrow::ArrowEffect
 pub fn lingering_mob_eligible(mob:&Mob,kind:EffectKind)->bool{
     mob.health>0.&&mob.health.is_finite()&&!(kind==EffectKind::Poison&&matches!(mob.kind,MobKind::Spider|MobKind::CaveSpider))
     &&!(matches!(kind,EffectKind::Poison|EffectKind::Regeneration)&&ignores_poison_and_regen(mob.kind,crate::vanilla_data::global().map(|d|&d.tags)))
+}
+
+#[cfg(test)]
+#[test]
+fn dragon_breath_remainder_at_archive_cap(){
+    use crate::{block::BREWING_STAND,drops::{DroppedItem,DROP_ARCHIVE_LIMIT},item::{ItemRegistry,ITEM_DRAGON_BREATH,ITEM_GLASS_BOTTLE,ITEM_ARROW},
+        math::IVec3,world::World,save::{SaveExtras,game_to_bytes_extras,game_from_bytes}};
+    use std::collections::HashMap;
+    let reg=ItemRegistry::new();let at=IVec3::new(1,150,1);
+    let splash=potion_item(PotionSpec{kind:PotionKind::Effect(EffectKind::Slowness),variant:PotionVariant::Base,splash:true});
+    let mut stand=BrewingStandState::new();stand.ingredient=Some(ItemStack::new(&reg,ITEM_DRAGON_BREATH,2));
+    stand.fuel=Some(ItemStack::new(&reg,ITEM_BLAZE_POWDER,1));stand.bottles[0]=Some(ItemStack::new(&reg,splash,1));
+    let mut drops=vec![DroppedItem::from_block(ItemStack::new(&reg,ITEM_ARROW,1),at);DROP_ARCHIVE_LIMIT];
+    let initial=stand;for _ in 0..410{assert!(!stand.tick_in_world(0.05,at,&mut drops));}
+    assert_eq!(stand,initial);assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);
+    // Start one brew, then the last available record is occupied by a
+    // distinct producer. The in-progress brew must freeze, not reset.
+    drops.pop();assert!(!stand.tick_in_world(10.,at,&mut drops));assert!(stand.brew_remaining>0.);
+    drops.push(DroppedItem::from_block(ItemStack::new(&reg,ITEM_ARROW,1),at));let pending=stand;
+    for _ in 0..410{assert!(!stand.tick_in_world(0.05,at,&mut drops));}
+    assert_eq!(stand,pending);assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);
+    let mut world=World::new(908);world.set_block_quiet(at,BREWING_STAND);
+    world.set_drop_records(&drops,&reg).unwrap();
+    let save_roundtrip=|world:&World,stand:BrewingStandState|{
+        let brewing=HashMap::from([(at,stand)]);
+        let furnaces=HashMap::new();let chests=HashMap::new();let buttons=HashMap::new();let enchanting=HashMap::new();let anvils=HashMap::new();
+        let extras=SaveExtras{furnaces:&furnaces,chests:&chests,button_timers:&buttons,enchanting:&enchanting,anvils:&anvils,
+            tech:None,village:None,endgame:None,structures:None,brewing:Some(&brewing),wither:None,beacons:None};
+        game_from_bytes(&game_to_bytes_extras(world,None,&extras)).unwrap()
+    };
+    let mut loaded=save_roundtrip(&world,stand);assert_eq!(loaded.world.drop_records().len(),DROP_ARCHIVE_LIMIT);
+    stand=loaded.brewing[&at];assert_eq!(stand,pending);
+    drops=loaded.world.take_drop_records();drops.pop();assert!(stand.tick_in_world(10.1,at,&mut drops));
+    assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);assert_eq!(drops.last().unwrap().stack.item,ITEM_GLASS_BOTTLE);
+    assert_eq!(stand.ingredient.unwrap().count,1);
+    assert!(crate::lingering::definition(stand.bottles[0].unwrap().item).is_some());
+    let mut rival=initial;assert!(!rival.tick_in_world(BREW_SECS+0.1,at+IVec3::new(1,0,0),&mut drops));
+    assert_eq!(rival,initial);assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);
+    // Last breath replaces the ingredient slot even at capacity; it
+    // must not be blocked or emit a second drop.
+    stand.bottles[0]=Some(ItemStack::new(&reg,splash,1));assert!(stand.tick_in_world(BREW_SECS+0.1,at,&mut drops));
+    assert_eq!(stand.ingredient.unwrap().item,ITEM_GLASS_BOTTLE);assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);
+    world.set_drop_records(&drops,&reg).unwrap();let loaded=save_roundtrip(&world,stand);
+    assert_eq!(loaded.world.drop_records().len(),DROP_ARCHIVE_LIMIT);
+    assert_eq!(loaded.brewing[&at].ingredient.unwrap().item,ITEM_GLASS_BOTTLE);
+    assert_eq!(loaded.world.drop_records().iter().filter(|d|d.stack.item==ITEM_GLASS_BOTTLE).count(),1);
+    println!("BREATH_REMAINDER_CAP_OK limit=4096 deferred_idle=1 deferred_active=1 reopens=2 remainder_drop=1 remainder_slot=1 contested=1 lost=0");
 }

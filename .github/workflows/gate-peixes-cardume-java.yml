@@ -1,0 +1,48 @@
+name: "TechCraft: cardume Java 1.21.1 QA"
+on:
+  push:
+    branches: ['dot/qa-peixes-cardume-java']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  school:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Cardume, alcance, relógio, movimento e App real
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app'
+          $out=@(cargo +stable test --locked --features $features --lib school_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            '^SCHOOL_CAPS_OK cod=8 salmon=5 tropical=8 puffer_excluded=4 delay=100_110 class=3 max_checks=[0-9]+$',
+            '^SCHOOL_RANGE_SAVE_OK range=11 boundary_out=1 refresh=5 detached=3 save=byte_exact restore=unlinked$',
+            '^SCHOOL_WALL_OK frames=40 max_step=[0-9.]+ cross=0 teleport=0 off_alloc=0$',
+            '^SCHOOL_REAL_APP_OK acquired=2 capture=1 persisted=2 reopens=2 transient=1 max_step=[0-9.]+ first=[0-9]+ second=[0-9]+$'
+          )){
+            if($status -ne 0 -or -not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: Regressão V102, V99, V96, V94, saves e rios
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_peixe_tropical --test dot_baiacu_vivo --test dot_baiacu --test dot_bacalhau --test dot_backup_versoes --test dot_rio_proveniencia --test modelos_mobs --test telas_chefes
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

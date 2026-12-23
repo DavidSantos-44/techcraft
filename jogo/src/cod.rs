@@ -14,6 +14,36 @@ use crate::{
     world::World,
 };
 use std::collections::{HashSet,HashMap};
+mod school;
+pub use school::SchoolMetrics;
+/// Only the disposable school scene, selected by T, may opt in.
+/// Signatures are separate from all normal DVXL data and other QA profiles.
+pub const SCHOOL_QA_SLUG:&str="qa-cardume-de-peixes";
+pub const SCHOOL_QA_ROOT_MARKER:&str="qa-cardume-root.txt";
+pub const SCHOOL_QA_WORLD_MARKER:&str="qa-cardume-world.txt";
+const SCHOOL_ROOT_MAGIC:&[u8]=b"TECHCRAFT QA SCHOOL ROOT 1\n";
+const SCHOOL_WORLD_MAGIC:&[u8]=b"TECHCRAFT QA SCHOOL WORLD 1\n";
+fn school_qa_path(root:&std::path::Path,path:&std::path::Path)->Option<(std::path::PathBuf,std::path::PathBuf)>{
+    let root=root.canonicalize().ok()?;let path=path.canonicalize().ok()?;
+    let dir=root.join("mundos").join(SCHOOL_QA_SLUG);
+    if path!=dir.join(crate::shell::WORLD_SAVE_FILE){return None;}
+    Some((root,dir))
+}
+pub fn school_qa_sign_new(root:&std::path::Path,path:&std::path::Path)->std::io::Result<()>{
+    use std::io::{ErrorKind,Write};
+    let(root,dir)=school_qa_path(root,path).ok_or(ErrorKind::InvalidInput)?;
+    let root_marker=root.join(SCHOOL_QA_ROOT_MARKER);let world_marker=dir.join(SCHOOL_QA_WORLD_MARKER);
+    let mut out=std::fs::OpenOptions::new().write(true).create_new(true).open(&root_marker)?;out.write_all(SCHOOL_ROOT_MAGIC)?;
+    let result=(||{let mut out=std::fs::OpenOptions::new().write(true).create_new(true).open(world_marker)?;out.write_all(SCHOOL_WORLD_MAGIC)})();
+    if result.is_err(){let _=std::fs::remove_file(root_marker);}result
+}
+pub fn school_qa_is_save(root:&std::path::Path,path:&std::path::Path)->bool{
+    let Some((root,dir))=school_qa_path(root,path)else{return false;};
+    let marker=|p:std::path::PathBuf,magic:&[u8]|std::fs::symlink_metadata(&p).is_ok_and(|m|m.file_type().is_file()&&m.len()==magic.len()as u64)
+        &&std::fs::read(p).ok().as_deref()==Some(magic);
+    marker(root.join(SCHOOL_QA_ROOT_MARKER),SCHOOL_ROOT_MAGIC)&&marker(dir.join(SCHOOL_QA_WORLD_MARKER),SCHOOL_WORLD_MAGIC)
+}
+
 pub const ARCHIVE_CAP: usize = 4096;
 const LIVE_CAP: usize = 512;
 const NATURAL: u32 = 0x8000_0000;
@@ -116,6 +146,7 @@ pub struct CodFleet {
     puff_cursor:usize,
     player_sting:StingCooldown,
     mob_stings:HashMap<u64,StingCooldown>,
+    school:Option<Box<school::SchoolRuntime>>,
 }
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct PufferSting{pub target:Option<u64>,pub damage:f32,pub poison_ticks:u32,pub source:Vec3}
@@ -208,6 +239,17 @@ fn fish_can_move(world:&World,p:Vec3,species:FishSpecies,puff:PuffState)->bool{
     submerged_state(world,p,species,puff)
 }
 impl CodFleet {
+    /// Explicit QA opt-in only; all ordinary worlds keep the prior fleet.
+    /// The flag is runtime state, never written into any save.
+    pub fn set_schooling_qa(&mut self,enabled:bool){
+        if enabled&&self.school.is_none(){let mut state=Box::<school::SchoolRuntime>::default();state.sync(&self.fish,self.epoch);self.school=Some(state);}
+        else if !enabled{self.school=None;}
+    }
+    pub fn school_leader_qa(&self,id:u32)->Option<u32>{self.school.as_ref()?.leader(id)}
+    pub fn school_size_qa(&self,id:u32)->Option<u8>{self.school.as_ref()?.size(id)}
+    pub fn school_target_qa(&self,id:u32)->Option<Vec3>{self.school.as_ref()?.target(id)}
+    pub fn school_metrics_qa(&self)->Option<SchoolMetrics>{Some(self.school.as_ref()?.metrics)}
+    fn sync_school(&mut self){if let Some(s)=&mut self.school{s.sync(&self.fish,self.epoch);}}
     pub fn records(&self) -> impl Iterator<Item = &CodRecord> {
         self.fish.iter().map(|f| &f.record)
     }
@@ -264,6 +306,7 @@ impl CodFleet {
                 self.placed += 1;
             }
         }
+        if let Some(s)=&mut self.school{s.reset(&self.fish,self.epoch);}
         true
     }
     pub fn spawn_chunk(&mut self, world: &World, chunk: ChunkPos) -> usize {
@@ -305,10 +348,12 @@ impl CodFleet {
                 count += 1;
             }
         }
+        if count>0{self.sync_school();}
         count
     }
     pub fn unload_chunk(&mut self, c: ChunkPos) {
-        self.fish.retain(|f| f.home != Some(c));
+        let before=self.fish.len();self.fish.retain(|f| f.home != Some(c));
+        if before!=self.fish.len(){self.sync_school();}
     }
     pub fn target(&self, w: &World, eye: Vec3, dir: Vec3, reach: f32) -> Option<u32> {
         vehicle::target(
@@ -371,6 +416,7 @@ impl CodFleet {
         } else if self.removed.len() + self.placed < ARCHIVE_CAP {
             self.removed.insert(r.id);
         }
+        self.sync_school();
         r
     }
     pub fn hurt(&mut self, id: u32, damage: u8) -> Option<CodRecord> {
@@ -445,6 +491,7 @@ impl CodFleet {
             dry_steps: 0,
                     puff_clock:PuffClock::default(),
         });
+        self.sync_school();
         if !mode.is_creative(){inventory.slots[slot] = Some(ItemStack::new(reg, ITEM_BUCKET, 1));}
         Some(CodRelease {
             id: next,
@@ -514,11 +561,11 @@ impl CodFleet {
                 break;
             }
             let i = self.cursor % self.fish.len();
-            let f = &mut self.fish[i];
             self.cursor = i + 1;
-            if (f.record.pos - near).length() > 32. || !w.is_resident(f.record.pos.block_pos()) {
-                continue;
-            }
+            let r=self.fish[i].record;
+            if (r.pos-near).length()>32.||!w.is_resident(r.pos.block_pos()){continue;}
+            let school_target=if let Some(s)=&mut self.school{s.update(&self.fish,i,w,self.epoch)}else{None};
+            let f = &mut self.fish[i];
             if !fish_wet(w,f.record.pos,f.record.species,f.record.puff) {
                 f.dry_steps = f.dry_steps.saturating_add(1);
                 if f.dry_steps >= 50 && (f.dry_steps - 50) % 10 == 0 {
@@ -531,6 +578,23 @@ impl CodFleet {
                 continue;
             }
             f.dry_steps = 0;
+            if let Some(target)=school_target{
+                // Same step budget as the old swimmer. A collision or dry
+                // destination refuses the step. Water-bound Java A* is not
+                // claimed; no instant move, wall bypass or teleport.
+                let delta=target-f.record.pos;
+                let len=delta.length();
+                if len>1e-5{
+                    let step=delta*(0.09_f32.min(len)/len);
+                    let q=f.record.pos+step;
+                    if !f.home.is_some_and(|c|ChunkPos::from_world(q.block_pos().x,q.block_pos().z)!=c)
+                        &&fish_can_move(w,q,f.record.species,f.record.puff){
+                        f.record.pos=q;
+                        if step.x.abs()+step.z.abs()>1e-5{f.record.yaw=(-step.x).atan2(-step.z).rem_euclid(std::f32::consts::TAU);}
+                    }
+                }
+                continue;
+            }
             let a = (mix(f.heading ^ (self.epoch / 24)) % 32) as f32 * std::f32::consts::TAU / 32.;
             for (n, y) in [
                 (0, 0.),

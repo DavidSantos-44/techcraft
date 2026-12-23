@@ -140,6 +140,9 @@ mod tests {
         let has_geral22=std::env::var_os("TECHCRAFT_TEST_GENERAL22_ROOT").as_deref()==Some(root.as_os_str());
         let scenes22=["qa-flechas-com-efeitos-e-esqueleto-erran","qa-caixa-shulker","qa-pocoes-persistentes-e-flechas"];
         if has_geral22 {expected.extend(scenes22);}
+        let has_geral23=std::env::var_os("TECHCRAFT_TEST_GENERAL23_ROOT").as_deref()==Some(root.as_os_str());
+        let scenes23=["qa-cardume-de-peixes","qa-bolo-e-comparador"];
+        if has_geral23 {expected.extend(scenes23);}
 
 
         expected.sort_unstable();
@@ -482,6 +485,25 @@ mod tests {
                 assert!(!app.mobs.iter().any(|m|m.kind==MobKind::Stray));
             }
             println!("GENERAL22_SCENES_MENU_OK worlds=3 switch=6 source_unchanged=3 isolated=1");
+        }
+
+        if has_geral23{
+            let school=entry(scenes23[0]);let school_source=fs::read(&school.save_path).unwrap();
+            app.load_save_with_phantom_scope(&school.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+            assert!(app.cod.school_metrics_qa().is_some());assert_eq!(app.cod.records().count(),10);
+            assert!(app.cod.records().all(|r|app.cod.school_leader_qa(r.id).is_none()));
+            let analog=entry(scenes23[1]);let analog_source=fs::read(&analog.save_path).unwrap();
+            app.load_save_with_phantom_scope(&analog.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+            assert!(app.cod.school_metrics_qa().is_none());
+            assert_eq!(crate::block::comparator_state(app.world.get_block(IVec3::new(8,150,7))).unwrap().output,14);
+            assert_eq!(crate::block::comparator_state(app.world.get_block(IVec3::new(8,150,18))).unwrap().output,0);
+            app.load_save_with_phantom_scope(&school.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+            assert!(app.cod.school_metrics_qa().is_some());assert_eq!(app.cod.records().count(),10);
+            app.load_save_with_phantom_scope(&snow.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+            assert!(app.cod.school_metrics_qa().is_none());assert_eq!(app.cod.records().count(),0);
+            assert_eq!(fs::read(&school.save_path).unwrap(),school_source);
+            assert_eq!(fs::read(&analog.save_path).unwrap(),analog_source);
+            println!("GENERAL23_SCENES_MENU_OK worlds=2 switch=4 signed_school=1 ordinary_off=1 source_unchanged=2");
         }
 
         // O arquivo que passou pelo lançador também é decodificado de verdade.
