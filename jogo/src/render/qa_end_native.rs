@@ -106,6 +106,27 @@ mod tests {
             if enabled { expected.push(slug); }
         }
         if has_geral17{expected.extend(["qa-observador","qa-reposicao-diaria","qa-quadros-decorativos"]);}
+        let has_geral18=std::env::var_os("TECHCRAFT_TEST_GENERAL18_ROOT").as_deref()==Some(root.as_os_str());
+        if has_geral18 {
+            expected.extend([
+                "qa-reivindicacoes-da-vila",
+                "qa-coguvacas-e-ensopado",
+                "qa-alimentos-do-curral",
+                "qa-montaria-de-porco",
+                "qa-lobo-e-domesticacao",
+                "qa-colmeia-toque-suave",
+                "qa-placas-cor-brilho-e-cera",
+                "qa-bloco-de-mel",
+                "qa-correntes-de-ferro",
+                "qa-carvalho-descascado",
+                "qa-placa-suspensa-seca",
+                "qa-suporte-de-armadura",
+                "qa-argila-e-vasos",
+                "qa-ejetor-e-dispensador",
+                "qa-toca-discos",
+                "qa-avancos",
+            ]);
+        }
         expected.sort_unstable();
         let mut actual: Vec<_> = entries.iter().map(|entry| entry.slug.as_str()).collect();
         actual.sort_unstable();
