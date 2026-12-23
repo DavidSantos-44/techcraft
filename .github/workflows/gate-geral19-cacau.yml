@@ -1,7 +1,7 @@
 name: "TechCraft QA: Geral19 cacau e alimentos"
 on:
   push:
-    branches: ['dot/qa-geral19-cacau']
+    branches: ['dot/qa-geral19-cacau-ci']
 permissions:
   contents: read
 env:

@@ -520,7 +520,14 @@ pub const TILE_BARREL_TOP:u16=TILE_DISPENSER_VERTICAL+1;
 pub const TILE_BARREL_SIDE:u16=TILE_BARREL_TOP+1;
 pub const TILE_BARREL_BOTTOM:u16=TILE_BARREL_SIDE+1;
 pub const TILE_BARREL_OPEN:u16=TILE_BARREL_BOTTOM+1;
-pub const TILE_RABBIT_STEW:u16=TILE_BARREL_OPEN+1;
+// Âncora numérica verificada para cortar a cadeia de queries de
+// constantes do rustc nos consumidores externos. A asserção obriga
+// que o prefixo anterior continue idêntico em ambas as features.
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_RABBIT_STEW:u16=757;
+#[cfg(not(feature="experimental-jukebox"))]
+pub const TILE_RABBIT_STEW:u16=736;
+const _:()=assert!(TILE_RABBIT_STEW==TILE_BARREL_OPEN+1);
 pub const TILE_PUMPKIN_PIE:u16=TILE_RABBIT_STEW+1;
 pub const TILE_POISONOUS_POTATO:u16=TILE_PUMPKIN_PIE+1;
 pub const TILE_COCOA_STAGE_0:u16=TILE_POISONOUS_POTATO+1;
