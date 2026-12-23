@@ -64,6 +64,80 @@ struct LightJob {
     phase2_draft: (Vec<u8>, Vec<u8>),
 }
 
+#[cfg(feature="qa-light-boundary-closure")]
+pub(crate) fn boundary_closure_enabled()->bool {
+    static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("TECHCRAFT_QA_LIGHT_CLOSURE").as_deref()==Ok("1"))
+}
+
+#[cfg(feature="qa-light-boundary-closure")]
+#[derive(Default)]
+struct BoundaryRepair {
+    queue:VecDeque<ChunkPos>,
+    queued:HashSet<ChunkPos>,
+    drafts:HashMap<ChunkPos,(Vec<u8>,Vec<u8>)>,
+    scratch:(Vec<u8>,Vec<u8>),
+    publish:VecDeque<ChunkPos>,
+    published:Vec<ChunkPos>,
+    units:u64,
+    neighbor_wakes:u64,
+    legacy_units:u64,
+}
+#[cfg(feature="qa-light-boundary-closure")]
+impl BoundaryRepair {
+    fn enqueue(&mut self,pos:ChunkPos,world:&World) {
+        if world.contains_chunk(pos)&&self.queued.insert(pos){self.queue.push_back(pos);}
+    }
+    fn take_units(&mut self,world:&mut World,pending:&mut VecDeque<ChunkPos>,max:usize)->Vec<ChunkPos> {
+        if max==0{return Vec::new()}
+        let (external,touched)=world.take_light_repair_pending();
+        // Mudanças externas são notificadas pela geometria e pelas
+        // faces síncronas realmente alteradas. Não invalide rascunhos
+        // independentes: reavalie somente a dependência alterada.
+        if !pending.is_empty()||!external.is_empty()||!touched.is_empty(){
+            self.publish.clear();
+            self.drafts.retain(|p,_|world.contains_chunk(*p));
+        }
+        for p in external.into_iter().chain(pending.drain(..)){self.enqueue(p,world);}
+        for pos in touched {
+            for p in [pos,pos.offset(1,0),pos.offset(-1,0),pos.offset(0,1),pos.offset(0,-1)] {
+                // Um rascunho pode ter lido uma versão síncrona antiga.
+                // Sem rascunho, a face real já foi conferida no World.
+                if self.drafts.contains_key(&p){self.enqueue(p,world);}
+            }
+        }
+        for _ in 0..max {
+            if let Some(pos)=self.queue.pop_front(){
+                self.queued.remove(&pos);
+                self.units+=1;
+                let Some((changed,faces))=world.boundary_repair_step(pos,&self.drafts,&mut self.scratch) else{self.drafts.remove(&pos);continue;};
+                if !changed {continue;}
+                let next=std::mem::take(&mut self.scratch);
+                self.scratch=self.drafts.insert(pos,next).unwrap_or_default();
+                for (side,(dx,dz)) in [(1,0),(-1,0),(0,1),(0,-1)].into_iter().enumerate(){
+                    if faces&(1<<side)!=0 {
+                        let prior=self.queue.len();
+                        self.enqueue(pos.offset(dx,dz),world);
+                        self.neighbor_wakes+=u64::from(self.queue.len()!=prior);
+                    }
+                }
+            } else {
+                if self.publish.is_empty() {
+                    let mut keys:Vec<_>=self.drafts.keys().copied().collect();
+                    keys.sort_unstable();
+                    self.publish.extend(keys);
+                }
+                let Some(pos)=self.publish.pop_front() else {return std::mem::take(&mut self.published)};
+                if let Some(draft)=self.drafts.remove(&pos){
+                    if world.boundary_repair_publish(pos,draft)&&!self.published.contains(&pos){self.published.push(pos);}
+                }
+                if self.publish.is_empty() {return std::mem::take(&mut self.published)}
+            }
+        }
+        Vec::new()
+    }
+    fn backlog(&self)->usize { self.queue.len()+self.drafts.len() }
+}
 #[derive(Default)]
 pub struct FluidSystem {
     queue: VecDeque<(IVec3, u64)>,
@@ -83,6 +157,8 @@ pub struct FluidSystem {
     light_pending: VecDeque<ChunkPos>,
     light_queued: HashSet<ChunkPos>,
     light_active: Option<LightJob>,
+    #[cfg(feature="qa-light-boundary-closure")]
+    boundary_repair: BoundaryRepair,
     last_mesh_epoch: Option<u64>,
     /// Somente chunks do save já ativados pelo streamer. Um tick que
     /// pode atualizar fluido também recupera até 784 voxels de um
@@ -112,6 +188,8 @@ impl FluidSystem {
     /// número que diz se a luz está atrasando: com o orçamento por frame ele
     /// tem que voltar a zero entre um espalhamento e outro.
     pub fn light_backlog(&self) -> usize {
+        #[cfg(feature="qa-light-boundary-closure")]
+        if boundary_closure_enabled(){return self.light_pending.len()+self.boundary_repair.backlog();}
         let active = self.light_active.as_ref().map_or(0, |job| {
             let done = (job.phase as usize - 1) * job.positions.len() + job.next;
             job.positions.len() * 2 - done
@@ -172,6 +250,12 @@ impl FluidSystem {
     fn process_light_units_inner<const FOR_MESH: bool>(
         &mut self, world: &mut World, center: Option<ChunkPos>, max_units: usize,
     ) -> Vec<ChunkPos> {
+        #[cfg(feature="qa-light-boundary-closure")]
+        if boundary_closure_enabled(){
+            let result=self.boundary_repair.take_units(world,&mut self.light_pending,max_units);
+            if max_units>0 {self.light_queued.clear();}
+            return result;
+        }
         let mut done = Vec::new();
         let mut units = 0;
         // Mudança externa (edição, luz síncrona, carregamento) invalida
@@ -227,6 +311,8 @@ impl FluidSystem {
             }
             job.next += 1;
             units += 1;
+            #[cfg(feature="qa-light-boundary-closure")]
+            { self.boundary_repair.legacy_units+=1; }
             if job.phase == 1 {
                 if let Some(result) = world.relight_chunk_phase1(pos, &job.group) {
                     job.phase1.insert(pos, result);
@@ -256,6 +342,9 @@ impl FluidSystem {
         }
         done
     }
+
+    #[cfg(feature="qa-light-boundary-closure")]
+    pub fn boundary_repair_metrics(&self)->(u64,u64){(self.boundary_repair.units+self.boundary_repair.legacy_units,self.boundary_repair.neighbor_wakes)}
 
     /// Marca chunk (+ vizinhos residentes) para relight orçado.
     /// Vizinho ausente não entra: ao carregar, a inserção religa a

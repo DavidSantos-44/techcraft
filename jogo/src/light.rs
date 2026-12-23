@@ -136,6 +136,13 @@ fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     if let Some(ambient) = ambient_sky {
         seed_ambient(&mut chunk, summaries, ambient);
     } else {
+        #[cfg(feature="qa-light-boundary-closure")]
+        if direct_sky_enabled() {
+            seed_sky_impl::<true>(&mut chunk, summaries, &mut sky_queue);
+        } else {
+            seed_sky(&mut chunk, summaries, &mut sky_queue);
+        }
+        #[cfg(not(feature="qa-light-boundary-closure"))]
         seed_sky(&mut chunk, summaries, &mut sky_queue);
     }
 
@@ -189,10 +196,25 @@ fn seed_sky(
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     queue: &mut Vec<(i32, i32, i32)>,
 ) {
+    seed_sky_impl::<false>(chunk,summaries,queue);
+}
+
+#[cfg(feature="qa-light-boundary-closure")]
+fn direct_sky_enabled()->bool {
+    static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("TECHCRAFT_QA_DIRECT_SKY").as_deref()==Ok("1"))
+}
+
+fn seed_sky_impl<const SIDE_SEEDS:bool>(
+    chunk: &mut LightTarget<'_>,
+    summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
+    queue: &mut Vec<(i32, i32, i32)>,
+) {
     let table = class_table();
     // Coluna (x + z*16) ainda sem teto opaco acima.
     let mut open = [true; (CHUNK_SIZE * CHUNK_SIZE) as usize];
     let mut open_count = open.len();
+    let mut direct_bottom=[0i32;(CHUNK_SIZE*CHUNK_SIZE) as usize];
     for section in (0..SECTIONS_PER_CHUNK).rev() {
         if open_count == 0 {
             break;
@@ -226,6 +248,9 @@ fn seed_sky(
             continue;
         }
         if summary.all_opaque() {
+            if SIDE_SEEDS {
+                for (col,&is_open) in open.iter().enumerate(){if is_open{direct_bottom[col]=y_top;}}
+            }
             // A célula aberta mais funda de cada coluna é a logo
             // acima desta seção (se existir dentro do mundo).
             if y_top < WORLD_HEIGHT {
@@ -251,6 +276,7 @@ fn seed_sky(
             for y in (y0..y_top).rev() {
                 let i = Chunk::cell_index(lx, y, lz);
                 if classify(table, blocks[i]).opaque {
+                    if SIDE_SEEDS {direct_bottom[col]=y+1;}
                     // Semente: a célula aberta logo acima do teto
                     // (pode estar na seção de cima, já preenchida).
                     if y + 1 < WORLD_HEIGHT {
@@ -266,6 +292,31 @@ fn seed_sky(
                 }
             }
         }
+    }
+    if SIDE_SEEDS {
+        // Uma coluna de 15 preenchida não é atravessada pela fila, pois
+        // propagate só visita aumentos. Semeie apenas o intervalo de
+        // diferença entre colunas vizinhas (não os 256*256 voxels).
+        let (blocks,sky)=chunk.blocks_and_light_mut(true);
+        for z in 0..CHUNK_SIZE {for x in 0..CHUNK_SIZE {
+            let a=(x+z*CHUNK_SIZE) as usize;
+            for (nx,nz) in [(x+1,z),(x,z+1)] {
+                if nx>=CHUNK_SIZE||nz>=CHUNK_SIZE{continue;}
+                let b=(nx+nz*CHUNK_SIZE) as usize;
+                let (bottom,top,dx,dz)=match direct_bottom[a].cmp(&direct_bottom[b]){
+                    std::cmp::Ordering::Less=>(direct_bottom[a],direct_bottom[b],nx,nz),
+                    std::cmp::Ordering::Greater=>(direct_bottom[b],direct_bottom[a],x,z),
+                    std::cmp::Ordering::Equal=>continue,
+                };
+                for y in bottom..top {
+                    let i=Chunk::cell_index(dx,y,dz);
+                    let class=classify(table,blocks[i]);
+                    if class.opaque{continue;}
+                    let incoming=MAX_LIGHT.saturating_sub(class.light_attenuation.max(1));
+                    if incoming>sky[i] {sky[i]=incoming;queue.push((dx,y,dz));}
+                }
+            }
+        }}
     }
 }
 

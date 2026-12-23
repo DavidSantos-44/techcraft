@@ -357,3 +357,206 @@ mod pilot_tests {
         println!("SPRING_PILOT_COLD_AB_OK seed={} chunks=169 writes={} reopens=1 orders=2",p.seed,p.writes.len());
     }
 }
+
+#[cfg(all(test, feature="qa-light-boundary-closure"))]
+fn closure_compare_real_arrivals(
+    seed:u64, origin:ChunkPos, radius:i32, prime:ChunkPos,
+    original:&HashMap<ChunkPos, Arc<Chunk>>,
+    prepared:&HashMap<ChunkPos, Arc<Chunk>>,
+    footprint:&HashMap<IVec3,BlockId>, reopened:bool, reverse:bool, archive_control:bool, budget:(usize,usize),
+)->Result<(),ArrivalFailure> {
+    let initial:Vec<_>=(-2..=2).flat_map(|dz|(-2..=2).map(move |dx|prime.offset(dx,dz))).collect();
+    if let Some(&pos)=initial.iter().find(|p|!original.contains_key(p) || !prepared.contains_key(p)) {
+        return Err(ArrivalFailure::MissingChunk(pos));
+    }
+    let mut late:Vec<_>=(-radius..=radius).flat_map(|dz|(-radius..=radius)
+        .map(move |dx|origin.offset(dx,dz))).filter(|p|!initial.contains(p)).collect();
+    late.sort_unstable_by_key(|p| (p.chebyshev(prime),p.dist2(prime),p.x,p.z));
+    if reverse {late.reverse();}
+    // Reabrir pelo codec real conserva a máscara de derivados e a
+    // proveniência dos aquíferos. Não usamos Chunk::from_blocks como
+    // substituto do save aqui.
+    let make = |chunks:&HashMap<ChunkPos, Arc<Chunk>>, candidate:bool| {
+        let mut w=World::new(seed);
+        let mut fluid=FluidSystem::new();
+        if reopened {
+            if candidate || archive_control {
+                let edited:Vec<_>=chunks.values().filter(|c|c.edited).map(|c|c.as_ref().clone()).collect();
+                if edited.is_empty() {return None;}
+                w=World::spring_probe_from_chunks(seed,edited);
+                w=world_from_bytes(&world_to_bytes(&w)).ok()?;
+            } else {
+                w=world_from_bytes(&world_to_bytes(&w)).ok()?;
+            }
+            for &pos in &initial {
+                if !w.contains_chunk(pos) {w.insert_chunk(chunks[&pos].as_ref().clone());}
+            }
+            for &pos in &initial {
+                fluid.notify_primed_chunk_border(&w,pos);
+                fluid.notify_reopened_chunk_interior(&w,pos);
+            }
+        } else {
+            for &pos in &initial {w.insert_chunk(chunks[&pos].as_ref().clone());}
+        }
+        Some((w,fluid))
+    };
+    let (mut a,mut fa)=make(original,false).ok_or(ArrivalFailure::SaveCodec)?;
+    let (mut b,mut fb)=make(prepared,true).ok_or(ArrivalFailure::SaveCodec)?;
+    let arrive=|world:&mut World,fluid:&mut FluidSystem,cache:&HashMap<ChunkPos,Arc<Chunk>>,pos:ChunkPos|{
+        if world.insert_generated_chunk(cache[&pos].as_ref().clone()) {
+            fluid.notify_chunk_border(world,pos);
+        } else if fluid.notify_reopened_chunk_interior(world,pos) {
+            fluid.notify_primed_chunk_border(world,pos);
+        }
+    };
+    let updates=|points:Vec<IVec3>,w:&World| {
+        let mut v:Vec<_>=points.into_iter().map(|p|(p.x,p.y,p.z,w.get_block(p).0)).collect();
+        v.sort_unstable(); v.dedup(); v
+    };
+    let mut relight_ms=0.0;
+    let mut settled=false;
+    let mut count=0;
+    // O limite da prova original (1.200 ticks) começa depois da
+    // última chegada. No recorte frio, 144 regiões entram em ~720
+    // ticks; usar 1.200 totais encurtava a janela de estabilização
+    // para <500, tanto no terreno original quanto no candidato.
+    let horizon=late.len()*5+STEPS;
+    for tick in 0..horizon {
+        if tick%5==0 {
+            if let Some(&pos)=late.get(tick/5) {
+                arrive(&mut a,&mut fa,original,pos);
+                arrive(&mut b,&mut fb,prepared,pos);
+            }
+        }
+        let left=fa.tick(&mut a,0.05);
+        let right=fb.tick(&mut b,0.05);
+        // O histórico de cada bloco por tick precisa ser igual, não
+        // basta a contagem de água. Não é permitido reativar a nascente.
+        if let Some(&at)=right.iter().find(|p|footprint.contains_key(p)) {
+            return Err(ArrivalFailure::FootprintMoved {tick,at});
+        }
+        let expected=updates(left,&a);let actual=updates(right,&b);
+        if expected!=actual {
+            let first=expected.iter().zip(&actual).find(|(a,b)|a!=b).map(|(a,b)|*a.min(b))
+                .or_else(||expected.get(actual.len()).or_else(||actual.get(expected.len())).copied());
+            return Err(ArrivalFailure::History {tick,baseline:expected.len(),candidate:actual.len(),first});
+        }
+        let t=std::time::Instant::now();
+        if budget.0==0 { fa.process_light(&mut a,Some(prime)); fb.process_light(&mut b,Some(prime)); }
+        else { fa.process_light_units_for_mesh(&mut a,Some(prime),budget.0); fb.process_light_units_for_mesh(&mut b,Some(prime),budget.1); }
+        relight_ms+=t.elapsed().as_secs_f64()*1000.;
+        count+=1;
+        if tick>=late.len()*5 && fa.spring_probe_quiescent() && fb.spring_probe_quiescent()
+            && fa.light_backlog()==0 && fb.light_backlog()==0 {
+            settled=true; break;
+        }
+    }
+    if !settled || count==0 {
+        return Err(ArrivalFailure::Pending {
+            ticks:count,late_chunks:late.len(),baseline_fluid:fa.pending(),candidate_fluid:fb.pending(),
+            baseline_light:fa.light_backlog(),candidate_light:fb.light_backlog(),
+            baseline_quiescent:fa.spring_probe_quiescent(),candidate_quiescent:fb.spring_probe_quiescent(),
+        });
+    }
+    println!("CLOSURE_SEED7_METRIC ticks={count} backlog={}/{} relight_ms={relight_ms:.3} units={:?}/{:?}",fa.light_backlog(),fb.light_backlog(),fa.boundary_repair_metrics(),fb.boundary_repair_metrics());
+    for &pos in original.keys() {
+        let ca=a.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
+        let cb=b.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
+        let (ox,oz)=pos.origin();
+        // As correntes de rios naturais e a proveniência das bordas
+        // não são IDs de blocos: precisam sobreviver inclusive ao codec.
+        if ca.river_columns().unwrap_or(&[0;256])!=cb.river_columns().unwrap_or(&[0;256])
+            || ca.aquifer_perimeter().unwrap_or(&[0;60])!=cb.aquifer_perimeter().unwrap_or(&[0;60]) {
+            return Err(ArrivalFailure::WaterMetadata {chunk:pos});
+        }
+        // A nascente está abaixo do Y interno 60. Preserva inclusive
+        // a luz que chega à água de superfície e ao relevo (SEA_LEVEL=127).
+        for y in 112..WORLD_HEIGHT { for z in 0..CHUNK_SIZE { for x in 0..CHUNK_SIZE {
+            if ca.light(x,y,z)!=cb.light(x,y,z) {return Err(ArrivalFailure::SurfaceLight {at:IVec3::new(ox+x,y,oz+z)});}
+        }}}
+        for (i,(&x,&y)) in ca.blocks().iter().zip(cb.blocks()).enumerate() {
+            let n=CHUNK_SIZE as usize;
+            let p=IVec3::new(ox+(i%n) as i32,(i/(n*n)) as i32,oz+(i/n%n) as i32);
+            if let Some(&expected)=footprint.get(&p) {
+                if y!=expected || x!=original[&pos].get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)) {return Err(ArrivalFailure::FinalBlock {at:p});}
+            } else if x!=y {
+                return Err(ArrivalFailure::FinalBlock {at:p});
+            }
+        }
+    }
+    // O vetor de fluxo lê vizinhos laterais, diagonais e acima/abaixo.
+    // Fora da vizinhança da proposta, terreno e metadados iguais já
+    // tornam os vetores iguais. Aqui cobrimos também a água anterior
+    // que talvez pudesse ter uma direção diferente sem mudar o bloco.
+    let mut neighborhood=HashSet::new();
+    for &p in footprint.keys() {
+        for dy in -1..=1 {for dz in -1..=1 {for dx in -1..=1 {
+            neighborhood.insert(p+IVec3::new(dx,dy,dz));
+        }}}
+    }
+    for at in neighborhood {
+        if !footprint.contains_key(&at) && is_water(a.get_block(at))
+            && water_flow_direction(&a,at)!=water_flow_direction(&b,at) {
+            return Err(ArrivalFailure::Current {at});
+        }
+    }
+    Ok(())
+}
+
+
+#[cfg(all(test, feature="qa-light-boundary-closure"))]
+mod closure_seed7 {
+    use super::*;
+    #[test]
+    #[ignore="real seed 7 diagnostic, 169 chunks per arm"]
+    fn corner_budget_seed7_matrix() {
+        let seed=7;
+        let tiles=[Tile{x:2,z:0},Tile{x:3,z:0}];
+        let center=tiles[0].owner().offset(2,0);
+        let mut original=HashMap::new();
+        let mut plans=Vec::new();
+        for tile in tiles {
+            let base:Vec<_>=chunks_at(seed,tile.owner()).into_iter().map(Arc::new).collect();
+            for c in &base {assert!(original.insert(c.pos,Arc::clone(c)).is_none());}
+            if let Some(p)=tile_plan(seed,tile,base).unwrap(){plans.push(p);}
+        }
+        assert_eq!(plans.len(),1);assert_eq!(plans[0].tile,tiles[0]);
+        let writes=&plans[0].spring.proof.writes;
+        assert_eq!(writes.len(),21);
+        let sources:Vec<_>=plans[0].spring.proof.sites.iter().map(|m|m.origin).collect();
+        assert_eq!(sources.len(),2);assert!(sources.contains(&IVec3::new(184,30,59))&&sources.contains(&IVec3::new(217,29,61)));
+        let footprint=writes.iter().map(|&(x,y,z,_,id)|(IVec3::new(x,y,z),id)).collect();
+        for tile in tiles {for dz in -3..=3 {for dx in -3..=3 {let p=tile.owner().offset(dx,dz); original.entry(p).or_insert_with(||Arc::new(generate_chunk(seed,p)));}}}
+        let mut prepared=stage_surrounded_regions(seed,&original,&[&plans[0]]).unwrap();
+        for dz in -6..=6 {for dx in -6..=6 {let p=center.offset(dx,dz);
+            if !original.contains_key(&p){let c=Arc::new(generate_chunk(seed,p));original.insert(p,Arc::clone(&c));prepared.insert(p,c);}
+        }}
+        assert_eq!(original.len(),169);assert_eq!(prepared.len(),169);
+        let mut archived=original.clone();
+        for c in prepared.values().filter(|c|c.edited) {let mut base=original[&c.pos].as_ref().clone();assert!(!base.edited);base.edited=true;archived.insert(c.pos,Arc::new(base));}
+        let all=std::env::var("TECHCRAFT_QA_LIGHT_MATRIX").as_deref()==Ok("55");
+        let enabled=crate::fluid::boundary_closure_enabled();
+        let mut count=0;let mut good=0;
+        let empty=HashMap::new();
+        for case in 0..3 {
+            let (a,b,fp,archive_control)=match case{0=>(&original,&prepared,&footprint,false),1=>(&original,&archived,&empty,false),_=>(&archived,&archived,&empty,true)};
+            let budgets=if all {vec![(0,0),(1,1),(2,2),(4,4),(8,8),(1,4),(4,1)]} else {vec![(1,4),(4,1)]};
+            for &budget in &budgets {
+                let scenarios=if all {if case==0{vec![(true,true,false),(true,true,true),(false,false,true)]}else{vec![(true,true,false),(true,true,true)]}}
+                    else {if case==0{vec![(true,true,true),(false,false,true)]}else{vec![(true,true,true)]}};
+                for (reopened,cold,reverse) in scenarios {
+                    let prime=if cold{center.offset(0,4)}else{center};
+                    let t=std::time::Instant::now();
+                    let result=closure_compare_real_arrivals(seed,center,6,prime,a,b,fp,reopened,reverse,archive_control,budget);
+                    count+=1;good+=usize::from(result.is_ok());
+                    println!("CLOSURE_SEED7_CASE enabled={enabled} case={case} reopen={reopened} cold={cold} reverse={reverse} budget={budget:?} outcome={result:?} total_ms={:.3}",t.elapsed().as_secs_f64()*1000.);
+                }
+            }
+            if all {for _ in 0..2{let t=std::time::Instant::now();let r=closure_compare_real_arrivals(seed,center,6,center.offset(0,4),a,b,fp,true,true,archive_control,(0,0));count+=1;good+=usize::from(r.is_ok());
+                println!("CLOSURE_SEED7_CASE enabled={enabled} case={case} wall rep outcome={r:?} total_ms={:.3}",t.elapsed().as_secs_f64()*1000.);}}
+        }
+        assert_eq!(count,if all{55}else{8});
+        println!("CLOSURE_SEED7_RESULT enabled={enabled} good={good}/{count}");
+        if enabled {assert_eq!(good,count);}
+    }
+}
