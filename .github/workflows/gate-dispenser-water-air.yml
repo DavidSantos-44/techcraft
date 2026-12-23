@@ -1,0 +1,40 @@
+name: "QA dispensador: garrafa de agua frente ao ar"
+on:
+  push:
+    branches: ['dot/qa-dispenser-water-air']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Seis faces, duas reaberturas e pulse pendente
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,experimental-hidden-effects,experimental-dispenser-water-air --lib water_bottle_air_fallback_six_faces_pending_and_two_reopens -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'WATER_BOTTLE_AIR_APP_OK faces=6 exact_named=6 dirt_retained=1 pending=7 reopens=2 duplicate=0')){throw 'Garrafa invalida'}
+      - name: Regressao catalogo e arremessaveis recusados
+        run: |
+          cargo +stable test --locked --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,experimental-hidden-effects,experimental-dispenser-water-air --lib dispenser_ui -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Regressao'}

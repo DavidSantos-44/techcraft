@@ -410,6 +410,12 @@ impl App{
                         }
                     }else if one.item==crate::item::ITEM_FLINT_AND_STEEL{
                         worn_tool=self.dispense_flint(target,one,random);worn_tool.is_some()
+                    }else if cfg!(feature="experimental-dispenser-water-air")
+                        &&one.item==crate::item::ITEM_WATER_BOTTLE&&self.world.get_block(target)==crate::block::AIR{
+                        // Java 1.21.1 POTION handler delegates to the default ejector
+                        // outside CONVERTABLE_TO_MUD. AIR is proven; unknown terrain
+                        // stays retained until the conversion tag and mud are implemented.
+                        self.drops.push(dispenser::ejection(one,p,state.facing,random));true
                     }else if dispenser::verified_generic_ejection(one.item){
                         self.drops.push(dispenser::ejection(one,p,state.facing,random));true
                     }else{false}
@@ -2361,4 +2367,57 @@ mod geral20_generic_dispenser_tests{
         for &(at,stack) in &retained{assert_eq!(a.world.dispensers.inventories[&at].slots[0],Some(stack));}
         println!("DISPENSER_GERAL20_ORDINARY_APP_OK added=4 total={total} faces=6 pulses=24 named=24 special_retained=6 pending=7 drops=28 reopens=2 duplicate=0");
     }
+}
+
+
+#[cfg(all(test,feature="experimental-dispenser-water-air"))]
+#[test]
+fn water_bottle_air_fallback_six_faces_pending_and_two_reopens(){
+    use crate::{block::{AIR,DIRT},item::{ITEM_WATER_BOTTLE,ItemName}};
+    let seed=42033;let mut a=App::build(AudioEngine::silent_for_test);
+    a.base_seed=seed;a.world=World::new(seed);a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;
+    a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+    a.player=Player::new(Vec3::new(13.5,150.,13.5));
+    let install=|a:&mut App,pos:IVec3,facing:u8,terrain:crate::block::BlockId,stack:ItemStack|{
+        let d=crate::observer::offset(facing);let c=if d==IVec3::new(1,0,0){IVec3::new(0,0,-1)}else{IVec3::new(1,0,0)};
+        a.world.set_block_quiet(pos+d,terrain);
+        a.world.set_block_quiet(pos,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing,triggered:false}));
+        a.world.set_block_quiet(pos+c,LEVER_OFF);
+        a.world.dispensers.inventories.get_mut(&pos).unwrap().slots[0]=Some(stack);
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,pos+c),Some(true));a.tick_scoped_redstone(0.);
+    };
+    let mut cases=Vec::new();
+    for face in 0..6{
+        let pos=IVec3::new(3+4*(face as i32%3),150,3+5*(face as i32/3));
+        let stack=ItemStack{name:ItemName::new(&format!("Agua QA face {face}")),..ItemStack::new(&a.items,ITEM_WATER_BOTTLE,1)};
+        install(&mut a,pos,face,AIR,stack);cases.push((pos,face,stack));
+    }
+    let blocked=IVec3::new(3,150,13);
+    let stack=ItemStack{name:ItemName::new("Agua QA terra"),..ItemStack::new(&a.items,ITEM_WATER_BOTTLE,1)};
+    install(&mut a,blocked,4,DIRT,stack);
+    for _ in 0..2{a.tick_scoped_redstone(0.05);}
+    assert!(a.drops.is_empty());
+    assert_eq!(a.world.dispensers.records().filter(|(_,left,k)|*left==100_000&&*k==Kind::Dispenser).count(),7);
+    let dir=std::env::temp_dir().join(format!("tc-qawater-air-{}",std::process::id()));
+    struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+    let entry=WorldEntry{name:"QA".into(),slug:"qa-water-bottle-air".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+    a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+    assert_eq!(a.world.dispensers.records().filter(|(_,left,k)|*left==100_000&&*k==Kind::Dispenser).count(),7);
+    for &(pos,_,pile) in &cases{assert_eq!(a.world.dispensers.inventories[&pos].slots[0],Some(pile));}
+    a.tick_scoped_redstone(0.05);assert!(a.drops.is_empty());a.tick_scoped_redstone(0.05);
+    assert_eq!(a.drops.len(),6);assert!(a.endgame.projectiles.is_empty());
+    for &(pos,face,pile) in &cases{
+        assert_eq!(a.world.get_block(pos+crate::observer::offset(face)),AIR);
+        assert_eq!(a.world.dispensers.inventories[&pos].slots[0],None);
+        assert_eq!(a.drops.iter().filter(|d|d.stack==pile&&d.pos==dispenser::ejection(pile,pos,face,0).pos).count(),1);
+    }
+    assert_eq!(a.world.get_block(blocked+crate::observer::offset(4)),DIRT);
+    assert_eq!(a.world.dispensers.inventories[&blocked].slots[0],Some(stack));
+    let drops=a.drops.clone();assert!(a.save_game(),"{}",a.error_message);
+    a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry);a.eco=None;
+    for _ in 0..8{a.tick_scoped_redstone(0.05);}
+    assert_eq!(a.drops,drops);assert_eq!(a.world.dispensers.inventories[&blocked].slots[0],Some(stack));
+    println!("WATER_BOTTLE_AIR_APP_OK faces=6 exact_named=6 dirt_retained=1 pending=7 reopens=2 duplicate=0");
 }
