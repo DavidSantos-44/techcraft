@@ -10632,31 +10632,7 @@ impl App {
         self.drink_tick(dt.min(0.1));
         // Tech unificada: rede localizada com orçamento por tick;
         // fluido que o conduíte colocou/tirou pede remesh e aviso.
-        {
-            let mut tech = std::mem::replace(&mut self.tech, TechState::new());
-            let report = if let Some(session)=&mut self.shulker_session {
-                tech.tick_shulker_qa(&self.world,&mut self.chests,&mut session.boxes,dt.min(0.1),&self.items,
-                    |cp|self.streamer.is_active(cp))
-            } else {
-                tech.tick(&mut self.world,&mut self.chests,&mut self.furnaces,dt.min(0.1),&self.items)
-            };
-            self.tech = tech;
-            let mut dirty=report.changed_inventories;
-            dirty.sort_unstable_by_key(|p|(p.x,p.y,p.z));
-            dirty.dedup();
-            for pos in dirty { self.redstone.notify_chest_inventory(&self.world,pos); }
-            for pos in report.changed_blocks {
-                self.queue_affected(pos);
-                self.redstone.notify(pos);
-                self.fluids.notify(pos);
-            }
-            if report.fuses_burned > 0 {
-                println!(
-                    "Sobrecarga: {} fusivel(is) queimado(s). Maquina de tier baixo em voltagem alta recusa energia (sem explosao); troque com fio de cobre.",
-                    report.fuses_burned
-                );
-            }
-        }
+        let _=self.tick_scoped_tech(dt);
         // Redstone: fila localizada com orçamento; bloco que mudou
         // (fio, lâmpada, pistão) pede remesh do chunk afetado.
         {
