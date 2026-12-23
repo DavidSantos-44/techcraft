@@ -6,7 +6,9 @@ impl App {
     pub(super) fn capture_cod(&mut self) -> bool {
         let eye = self.player.eye();
         let aim = self.player.look_dir();
-        self.cod.capture_selected(&self.world,&mut self.survival.inventory,&self.items,eye,aim).is_some()
+        let accepted=self.cod.capture_selected(&self.world,&mut self.survival.inventory,&self.items,eye,aim).is_some();
+        if accepted{self.observe_qa_advancement(crate::advancement::Event::FilledCodBucket);}
+        accepted
     }
 
     pub(super) fn release_cod(&mut self, hit: Option<crate::raycast::RayHit>) -> bool {

@@ -7410,6 +7410,14 @@ impl App {
         self.world.note_observer_brewing(pos,before,after);
     }
 
+    // Java 1.21.1 observes PotionSlot.onTake, not brewing completion.
+    // Water and awkward carry a potion type, empty glass does not.
+    fn observe_potion_taken(&mut self,stack:Option<ItemStack>){
+        if stack.is_some_and(|s|s.count==1&&crate::alchemy::potion_spec(s.item).is_some()){
+            self.observe_qa_advancement(crate::advancement::Event::BrewedPotion);
+        }
+    }
+
     fn brewing_drop(&mut self, pos: IVec3, all: bool) -> Option<ItemStack> {
         if self.world.get_block(pos) != crate::block::BREWING_STAND {
             self.close_ui();
@@ -7417,7 +7425,8 @@ impl App {
         }
         let (layout, _) = self.brewing_layout_for();
         let before=self.brewing_observer_mask(pos);
-        let slot = match brewing_hit_test(&layout, self.mouse_ndc)? {
+        let hit=brewing_hit_test(&layout,self.mouse_ndc)?;
+        let slot = match hit {
             BrewingHit::Inventory(i) => &mut self.survival.inventory.slots[i],
             BrewingHit::Ingredient => &mut self.brewing.get_mut(&pos)?.ingredient,
             BrewingHit::Fuel => &mut self.brewing.get_mut(&pos)?.fuel,
@@ -7425,6 +7434,7 @@ impl App {
         };
         let stack=take_for_drop(slot, all);
         self.notify_brewing_observer_mask(pos,before);
+        if matches!(hit,BrewingHit::Bottle(_)){self.observe_potion_taken(stack);}
         stack
     }
 
@@ -7516,16 +7526,18 @@ impl App {
             }
             BrewingHit::Bottle(index) => {
                 let mut state = self.brewing.remove(&pos).unwrap_or_default();
+                let mut taken=None;
                 if shift {
                     if let Some(stack) = state.bottles[index].take() {
                         if let Some(leftover) = self.survival.inventory.add(stack, &self.items) {
                             state.bottles[index] = Some(leftover);
-                        }
+                        }else{taken=Some(stack);}
                     }
                 } else {
                     match (self.cursor_stack, state.bottles[index]) {
                         (None, _) => {
                             self.cursor_stack = state.bottles[index].take();
+                            taken=self.cursor_stack;
                         }
                         (Some(cursor), None) if is_bottle(cursor.item) => {
                             // Sempre 1 garrafa no slot, mesmo com pilha
@@ -7542,11 +7554,13 @@ impl App {
                             if is_bottle(cursor.item) && cursor.count == 1 =>
                         {
                             self.cursor_stack = state.bottles[index].replace(cursor);
+                            if self.cursor_stack!=Some(cursor){taken=self.cursor_stack;}
                         }
                         _ => {}
                     }
                 }
                 self.brewing.insert(pos, state);
+                self.observe_potion_taken(taken);
             }
         }
         self.notify_brewing_observer_mask(pos,before);
@@ -22616,4 +22630,64 @@ fn advancement_livestock_and_wolf_real_player_use_and_reopen(){
     assert_eq!(app.survival.experience.total,6);
     assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Cow&&m.is_juvenile()).count(),1);
     println!("ADVANCEMENT_ANIMAL_APP_OK feeds=2 before_birth=0 births=1 tame_fail=1 tame=1 xp=6 reopens=2 duplicate=0");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_potion_take_cod_capture_real_app_and_reopens(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,save::PlayerSave,vanilla_data::TagBake};
+    let tags=TagBake::default();let make=|id:&str,trigger:&str,conditions:&str|{
+        let json=format!(r#"{{"criteria":{{"a":{{"trigger":"minecraft:{trigger}","conditions":{conditions}}}}},"rewards":{{"experience":2}}}}"#);
+        Advancement::from_local(id,json.as_bytes(),&tags,|_|None).unwrap()
+    };
+    let catalog=||Catalog::new(vec![make("nether/qa_potion","brewed_potion","{}"),
+        make("husbandry/qa_cod","filled_bucket",r#"{"item":{"items":"minecraft:cod_bucket"}}"#)]).unwrap();
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-adv-containers-{}-{nonce}",std::process::id()));std::fs::create_dir(&root).unwrap();
+    struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(root.clone());let seed=34;
+    let stand=IVec3::new(4,160,4);let fish=Vec3::new(8.5,160.2,5.5);let feet=Vec3::new(8.5,160.,8.5);
+    let mut world=World::new(seed);
+    for x in 2..12{for z in 2..12{for y in 159..164{world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else{crate::block::AIR});}}}
+    world.set_block_quiet(stand,crate::block::BREWING_STAND);world.set_block_quiet(fish.block_pos(),crate::block::WATER);
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA avanço recipientes",seed,GameMode::Survival.name()).unwrap();
+    let mut survival=SurvivalState::new();survival.mode=GameMode::Survival;
+    save::save_game(&world,&PlayerSave::new(feet,0.,0.,feet,survival),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();
+    app.advancement_fixture=Some(catalog());app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;
+    let layout=brewing_layout(app.aspect());let center=|r:(f32,f32,f32,f32)|((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+    let stone=ItemStack::new(&app.items,crate::item::ITEM_STONE,64);
+    let water=ItemStack::new(&app.items,crate::item::ITEM_WATER_BOTTLE,1);
+    let empty=ItemStack::new(&app.items,crate::item::ITEM_GLASS_BOTTLE,1);
+    app.brewing.entry(stand).or_default().bottles[0]=Some(empty);
+    app.mouse_ndc=center(layout.bottles[0]);app.brewing_click_at(stand,&layout,false);
+    assert_eq!(app.cursor_stack.take(),Some(empty));assert_eq!(app.survival.experience.total,0);
+    app.brewing.get_mut(&stand).unwrap().bottles[0]=Some(water);
+    // Shift with no room must not count a take or award.
+    app.survival.inventory.slots.fill(Some(stone));app.keys.insert(KeyCode::ShiftLeft);
+    app.brewing_click_at(stand,&layout,false);assert_eq!(app.brewing[&stand].bottles[0],Some(water));
+    assert_eq!(app.survival.experience.total,0);app.keys.remove(&KeyCode::ShiftLeft);
+    // Clicking an actual potion type (water) awards, even without brewing.
+    app.brewing_click_at(stand,&layout,false);assert_eq!(app.cursor_stack.take(),Some(water));
+    assert_eq!(app.survival.experience.total,2);
+    app.brewing.get_mut(&stand).unwrap().bottles[1]=Some(water);app.survival.inventory.slots[0]=None;
+    app.mouse_ndc=center(layout.bottles[1]);app.keys.insert(KeyCode::ShiftLeft);app.brewing_click_at(stand,&layout,false);app.keys.remove(&KeyCode::ShiftLeft);
+    assert_eq!(app.survival.inventory.slots[0],Some(water));assert_eq!(app.survival.experience.total,2);
+    app.brewing.get_mut(&stand).unwrap().bottles[2]=Some(water);app.mouse_ndc=center(layout.bottles[2]);
+    assert_eq!(app.brewing_drop(stand,true),Some(water));assert_eq!(app.survival.experience.total,2);
+    app.survival.inventory.slots.fill(None);app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_WATER_BUCKET,1));
+    app.survival.inventory.selected=0;app.player=Player::new(feet);
+    let d=fish+Vec3::new(0.,0.12,0.)-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    app.cod.restore(&[]);assert!(!app.capture_cod());assert_eq!(app.survival.experience.total,2);
+    assert!(app.cod.restore(&[crate::cod::CodRecord{id:1,pos:fish,yaw:0.,health:3}]));
+    assert!(app.capture_cod());assert!(app.cod.records().next().is_none());
+    assert_eq!(app.survival.inventory.slots[0].unwrap().item,crate::item::ITEM_COD_BUCKET);
+    assert_eq!(app.survival.experience.total,4);
+    let progress=app.advancement_session.as_ref().unwrap().progress.clone();assert_eq!(progress.obtained.len(),2);
+    assert!(app.save_game());assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(catalog());app.eco=None;
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);assert_eq!(app.survival.experience.total,4);
+    assert!(!app.capture_cod());assert_eq!(app.survival.experience.total,4);
+    println!("ADVANCEMENT_CONTAINER_APP_OK glass=0 full=0 water=1 shift=1 drop=1 cod=1 missed=1 xp=4 reopen=1 duplicate=0");
 }
