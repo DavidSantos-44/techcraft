@@ -17,6 +17,7 @@ impl App{
         }else{return false;};
         match result{
             WolfUse::Tamed=>{
+                self.observe_qa_advancement(crate::advancement::Event::TamedAnimal);
                 self.particles.burst_hearts(self.mobs[index].pos+Vec3::new(0.,1.0,0.),crate::anim::HeartBurst::Fed);
                 true
             }

@@ -167,6 +167,7 @@ impl App {
         match self.horses.tick(&self.world,action,dt) {
             RidingEvent::Bucked(pos) => { self.leave_horse(pos); return true; }
             RidingEvent::Tamed => {
+                self.observe_qa_advancement(crate::advancement::Event::TamedAnimal);
                 if let Some(seat) = self.horses.rider_position() {
                     self.particles.burst_hearts(seat,crate::anim::HeartBurst::Fed);
                 }
