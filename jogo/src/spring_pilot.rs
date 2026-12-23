@@ -173,6 +173,15 @@ fn compare_real_arrivals(
     prepared:&HashMap<ChunkPos, Arc<Chunk>>,
     footprint:&HashMap<IVec3,BlockId>, reopened:bool, reverse:bool,
 )->Result<(),ArrivalFailure> {
+    compare_real_arrivals_window(seed,origin,radius,prime,original,prepared,footprint,reopened,reverse,STEPS).map(|_|())
+}
+
+fn compare_real_arrivals_window(
+    seed:u64, origin:ChunkPos, radius:i32, prime:ChunkPos,
+    original:&HashMap<ChunkPos, Arc<Chunk>>,
+    prepared:&HashMap<ChunkPos, Arc<Chunk>>,
+    footprint:&HashMap<IVec3,BlockId>, reopened:bool, reverse:bool, settle_ticks:usize,
+)->Result<usize,ArrivalFailure> {
     let initial:Vec<_>=(-2..=2).flat_map(|dz|(-2..=2).map(move |dx|prime.offset(dx,dz))).collect();
     if let Some(&pos)=initial.iter().find(|p|!original.contains_key(p) || !prepared.contains_key(p)) {
         return Err(ArrivalFailure::MissingChunk(pos));
@@ -227,7 +236,8 @@ fn compare_real_arrivals(
     // última chegada. No recorte frio, 144 regiões entram em ~720
     // ticks; usar 1.200 totais encurtava a janela de estabilização
     // para <500, tanto no terreno original quanto no candidato.
-    let horizon=late.len()*5+STEPS;
+    let original_horizon=late.len()*5+STEPS;
+    let horizon=late.len()*5+settle_ticks;
     for tick in 0..horizon {
         if tick%5==0 {
             if let Some(&pos)=late.get(tick/5) {
@@ -255,8 +265,18 @@ fn compare_real_arrivals(
             && fa.light_backlog()==0 && fb.light_backlog()==0 {
             settled=true; break;
         }
+        // O piloto existente mantém STEPS sem alteração. Na bancada
+        // regional, a segunda janela verifica cascatas naturais longas;
+        // não aceita diferença na agenda ou luz ainda pendente na fronteira
+        // original, nem um único tick diferente de histórico.
+        #[cfg(test)]
+        if tick+1==original_horizon && horizon>original_horizon
+            && !fa.spring_probe_same_pending(&fb,&a,&b) {break;}
     }
     if !settled || count==0 {
+        #[cfg(test)]
+        println!("SPRING_ARRIVAL_PENDING_SNAPSHOT horizon={horizon} baseline={:?} candidate={:?}",
+            fa.spring_probe_pending_snapshot(&a),fb.spring_probe_pending_snapshot(&b));
         return Err(ArrivalFailure::Pending {
             ticks:count,late_chunks:late.len(),baseline_fluid:fa.pending(),candidate_fluid:fb.pending(),
             baseline_light:fa.light_backlog(),candidate_light:fb.light_backlog(),
@@ -304,7 +324,11 @@ fn compare_real_arrivals(
             return Err(ArrivalFailure::Current {at});
         }
     }
-    Ok(())
+    if count>original_horizon {
+        #[cfg(test)]
+        println!("SPRING_ARRIVAL_EXTENSION_OK seed={seed} ticks={count} original={original_horizon} max={horizon}");
+    }
+    Ok(count)
 }
 
 #[cfg(test)]

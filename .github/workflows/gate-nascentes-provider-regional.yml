@@ -25,22 +25,40 @@ jobs:
           workspaces: jogo
           shared-key: techcraft-windows
           save-if: 'false'
+      - name: Guardas da extensão de janela, sem modificar o solver
+        run: cargo +stable test --locked --release --features experimental-natural-springs --lib spring_probe_extensao_exige_agenda_exata
       - name: Provider regional, identidade, precedência e prova de chegada
         shell: pwsh
         run: |
           $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_regional_reabre_sem_dry_fallback_e_sem_republicar_edicao -- --ignored --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
-          $state = @($out -cmatch 'SPRING_PROVIDER_STATE_OK initial=25 adjacent_ready=(25|0) adjacent_veto=(25|0) checks=(10|0) pending=25 identity_refused=3 stale_refused=2 edited_wins=1 reopen=1 initial_unchanged=25')
-          if ($status -ne 0 -or $state.Count -ne 1) {throw 'Estado do provider não confirmado'}
-          if (($state[0] -cmatch 'adjacent_ready=25 adjacent_veto=0 checks=10') -and
-              -not ($out -cmatch 'SPRING_PROVIDER_PAIR_OK seed=0 checks=10 chunks=169 sources=[1-9][0-9]* writes=[1-9][0-9]* neighbor_writes=[1-9][0-9]*')) {throw 'Admissão sem prova conjunta'}
-          if (($state[0] -cmatch 'adjacent_ready=0 adjacent_veto=25 checks=0') -and
-              -not ($out -cmatch 'SPRING_PROVIDER_REFUSED reason=')) {throw 'Veto sem diagnóstico'}
-          if (-not ($state[0] -cmatch 'adjacent_ready=25 adjacent_veto=0 checks=10|adjacent_ready=0 adjacent_veto=25 checks=0')) {throw 'Estado parcial inesperado'}
-      - name: Envelope persistente e regressão água original
-        run: cargo +stable test --locked --release --features experimental-natural-springs --lib envelope_perfil_negativos_e_interrupcao_antes_da_publicacao
+          if ($status -ne 0 -or -not ($out -cmatch 'SPRING_PROVIDER_STATE_OK initial=25 adjacent_ready=25 adjacent_veto=0 checks=10 pending=25 identity_refused=3 stale_refused=2 edited_wins=1 reopen=1 initial_unchanged=25')) {throw 'Coorte real não admitida'}
+          if (-not ($out -cmatch 'SPRING_PROVIDER_PAIR_OK seed=0 checks=10 chunks=169 sources=3 writes=155 neighbor_writes=62')) {throw 'Admissão sem prova conjunta'}
+          if (-not ($out -cmatch 'SPRING_ARRIVAL_EXTENSION_OK seed=0 ticks=(192[1-9]|193[0-9]|194[0-9]|1950) original=1920 max=1950')) {throw 'Retomada limitada não comprovada'}
+      - name: Veto dos outros vizinhos cardinais e ausência de fallback
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_regional_matriz_cardinal -- --ignored --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('SPRING_PROVIDER_CARDINAL dx=-5 dz=0 result=Err(NoContainedSpring)','SPRING_PROVIDER_CARDINAL dx=0 dz=-5 result=Err(NoContainedSpring)','SPRING_PROVIDER_CARDINAL dx=0 dz=5 result=Err(NoContainedSpring)','SPRING_PROVIDER_CARDINAL_COMPLETE accepted=None')) {
+            if (-not ($out -cmatch ([regex]::Escape($marker)))) {throw "Veto não comprovado: $marker"}
+          }
+          if ($status -ne 0) {throw 'Matriz falhou'}
+      - name: Envelope persistente e drenagem após edição
+        run: |
+          cargo +stable test --locked --release --features experimental-natural-springs --lib envelope_perfil_negativos_e_interrupcao_antes_da_publicacao
+          if ($LASTEXITCODE -ne 0) {throw 'Envelope regressou'}
+          cargo +stable test --locked --release --features experimental-natural-springs --lib perfil_nascente_reabre_edicao_precede_geracao_e_epoca -- --ignored --nocapture
+      - name: Regressões de água externa previamente aprovada
+        run: cargo +stable test --locked --release --features experimental-natural-springs --test dot_rio_continuidade --test dot_rio_proveniencia --test dot_aquiferos_profundos --test dot_agua_java_referencia --test dot_agua_laminar_java --test dot_agua_java_empurrao
       - name: Provar piloto inicial ainda pelo App
-        run: cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib piloto_no_menu_normal_reabre_com_chunks_frios_e_preserva_controle -- --nocapture --test-threads=1
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib piloto_no_menu_normal_reabre_com_chunks_frios_e_preserva_controle -- --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch 'SPRING_PILOT_APP_OK seed=0 writes=93 edited=3 reopens=2 cold=1 control_unchanged=1')) {throw 'Piloto inicial regressou'}
       - name: Compilar jogo padrão sem provider
         run: cargo +stable check --locked --lib

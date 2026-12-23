@@ -5,6 +5,10 @@
 use super::*;
 use crate::dimension::Dimension;
 
+// Apenas observação da prova: no máximo uma cadência de lava já definida
+// pelo solver. Não altera o relógio nem o orçamento do jogo.
+const REGION_EXTRA_TICKS:usize=30;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Veto {
     NoContainedSpring,
@@ -137,7 +141,7 @@ fn certify_neighbor(initial:&PreparedSpringWorld,center:ChunkPos,neighbor:ChunkP
         for reopened in [false,true] {
             if prime==cold && !reopened {continue;}
             for reverse in [false,true] {
-                if let Err(reason)=compare_real_arrivals(seed,midpoint,6,prime,&original,&candidate,&footprint,reopened,reverse) {
+                if let Err(reason)=compare_real_arrivals_window(seed,midpoint,6,prime,&original,&candidate,&footprint,reopened,reverse,STEPS+REGION_EXTRA_TICKS) {
                     println!("SPRING_PROVIDER_VETO seed={seed} neighbor={neighbor:?} prime={prime:?} reopened={reopened} reverse={reverse} reason={reason:?}");
                     return Err(Veto::Arrival{prime,reopened,reverse});
                 }
@@ -170,6 +174,7 @@ fn provider_regional_reabre_sem_dry_fallback_e_sem_republicar_edicao() {
         assert!(provider.get(wrong).is_none());
     }
     let result=provider.try_neighbor(east).unwrap();
+    assert_eq!(result,Ok(10),"a coorte seed 0 leste tem prova conjunta real");
     assert_eq!(provider.try_neighbor(east),Some(result));
     assert!(provider.try_neighbor(west).is_none());
     assert_eq!(provider.status(provider.request(west)),Status::Pending);
@@ -217,4 +222,55 @@ fn provider_regional_reabre_sem_dry_fallback_e_sem_republicar_edicao() {
     assert_eq!(w.get_block(source),AIR);
     assert_eq!(w.chunk_count(),25+ready);
     println!("SPRING_PROVIDER_STATE_OK initial=25 adjacent_ready={ready} adjacent_veto={veto} checks={checks} pending=25 identity_refused=3 stale_refused=2 edited_wins=1 reopen=1 initial_unchanged=25");
+}
+
+#[test]
+#[ignore="matriz real de outros vizinhos cardinais; primeira admissão ou nenhum"]
+fn provider_regional_matriz_cardinal() {
+    let mut accepted = None;
+    for (dx,dz) in [(-5,0),(0,-5),(0,5)] {
+        let initial=prepare_new_world(0).expect("piloto seed 0");
+        let center=ChunkPos::from_world(initial.spawn.0,initial.spawn.2);
+        let mut provider=Provider::from_pilot(100+(dx+5) as u128*11+(dz+5) as u128,1,initial).unwrap();
+        let neighbor=center.offset(dx,dz);
+        let before=provider.ready.clone();
+        let result=provider.try_neighbor(neighbor).unwrap();
+        assert!(before.iter().all(|(p,c)|Arc::ptr_eq(c,&provider.ready[p])));
+        println!("SPRING_PROVIDER_CARDINAL dx={dx} dz={dz} result={result:?}");
+        if let Ok(checks)=result {
+            assert_eq!(checks,10);
+            assert_eq!(provider.ready.len(),50);
+            let mut w=World::new(provider.seed);
+            let mut arrived=0;
+            let mut order:Vec<_>=provider.ready.keys().copied().collect();
+            order.sort_unstable_by_key(|p| (p.z,p.x));
+            order.reverse();
+            for p in order {
+                let req=provider.request(p);
+                assert!(provider.publish(&mut w,req,provider.get(req).unwrap()));arrived+=1;
+            }
+            assert_eq!(arrived,50);
+            let before:HashMap<_,_>=w.chunks().filter(|c|c.edited).map(|c|(c.pos,c.blocks().to_vec())).collect();
+            let bytes=world_to_bytes(&w);
+            let mut restored=world_from_bytes(&bytes).unwrap();
+            let mut protected=0;
+            for &p in provider.ready.keys() {
+                let req=provider.request(p);
+                if before.contains_key(&p) {
+                    assert!(!provider.publish(&mut restored,req,provider.get(req).unwrap()));protected+=1;
+                } else {
+                    assert!(provider.publish(&mut restored,req,provider.get(req).unwrap()));
+                }
+            }
+            assert_eq!(restored.chunk_count(),50);
+            assert_eq!(protected,before.len());
+            assert!(before.iter().all(|(p,ids)|restored.chunk(*p).unwrap().blocks()==ids));
+            println!("SPRING_PROVIDER_READY_REOPEN_OK dx={dx} dz={dz} arrived={arrived} edited_protected={protected} checks={checks}");
+            accepted=Some((dx,dz));break;
+        } else {
+            assert_eq!(provider.ready.len(),25);
+            assert!(tile_positions(neighbor).all(|p|matches!(provider.status(provider.request(p)),Status::Veto(_)) && provider.get(provider.request(p)).is_none()));
+        }
+    }
+    println!("SPRING_PROVIDER_CARDINAL_COMPLETE accepted={accepted:?}");
 }
