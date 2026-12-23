@@ -1063,7 +1063,13 @@ mod audited_generic_dispenser_tests{
         let p=IVec3::new(8,150,8);let lever=p+IVec3::new(0,0,-1);
         a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:false}));
         a.world.set_block_quiet(lever,LEVER_OFF);
-        let items=(0..1024).map(ItemId).filter(|id|dispenser::verified_generic_ejection(*id)).collect::<Vec<_>>();
+        let all=(0..1024).map(ItemId).filter(|id|dispenser::verified_generic_ejection(*id)).collect::<Vec<_>>();
+        assert_eq!(all.len(),252);assert!(all.iter().all(|&id|a.items.get(id).is_some()));
+        // Keep the original 171-case regression intact. The explicitly
+        // enumerated 81 additions have their own all-six-pulses App test.
+        let added=&super::expanded_generic_dispenser_tests::NEW;
+        assert!(added.iter().all(|id|all.contains(id)));
+        let items=all.into_iter().filter(|id|!added.contains(id)).collect::<Vec<_>>();
         assert_eq!(items.len(),171);assert!(items.iter().all(|&id|a.items.get(id).is_some()));
         for id in [ITEM_CHEST,ITEM_HONEYCOMB,ITEM_FLINT_AND_STEEL,ITEM_FIREWORK_ROCKET,ITEM_BONE_MEAL,ITEM_SHEARS,ITEM_GLASS_BOTTLE,ITEM_ARMOR_STAND,ITEM_OAK_BOAT,ITEM_MINECART,ITEM_ELYTRA,ITEM_SADDLE,ITEM_TNT,ITEM_BUCKET,ITEM_WATER_BUCKET,ITEM_LAVA_BUCKET,ITEM_ARROW,crate::item::ITEM_EGG,crate::item::ITEM_GLOWSTONE,ItemId(1023)]{assert!(!dispenser::verified_generic_ejection(id),"special {id:?}");}
         let mut faces=[0;6];
@@ -1661,7 +1667,7 @@ mod flint_dispenser_tests{
 mod expanded_generic_dispenser_tests{
     use super::*;
     use crate::{item::*,enchant::Enchantment};
-    const NEW:[ItemId;81]=[
+    pub(super) const NEW:[ItemId;81]=[
         ITEM_BARREL, ITEM_BEEHIVE, ITEM_BEETROOT_SEEDS, ITEM_BEETROOT_SOUP,
         ITEM_BEE_NEST, ITEM_BOOK, ITEM_BOW, ITEM_BROWN_MUSHROOM,
         ITEM_CAKE, ITEM_CARROT, ITEM_CARROT_ON_A_STICK, ITEM_CHORUS_FLOWER,
