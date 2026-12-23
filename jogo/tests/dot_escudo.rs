@@ -113,12 +113,16 @@ fn dano_baixo_e_criativo_preservam_uso_e_quebra_e_unica() {
 fn agregado_inclui_os_dois_sem_escudo_e_preserva_so_o_golpe_de_tras() {
     let r = ItemRegistry::new();
     let from_front = PlayerStrike {
+        husk_unarmed:false,
+        cave_spider_bite:false,
         source: NORTH,
         damage: 4.,
         knockback: SOUTH * 7.,
         wither_secs: 6.,
     };
     let from_back = PlayerStrike {
+        husk_unarmed:false,
+        cave_spider_bite:false,
         source: SOUTH,
         damage: 2.,
         knockback: NORTH * 7.,

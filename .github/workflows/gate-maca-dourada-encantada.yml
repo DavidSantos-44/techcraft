@@ -1,0 +1,56 @@
+name: "TechCraft QA: maçã dourada encantada"
+on:
+  push:
+    branches: ['dot/qa-maca-dourada-encantada']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App real, loot fechado e arte local
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-jukebox-audio,experimental-jukebox-loot'
+          $out=@(cargo test --locked --features $features --lib enchanted_golden_apple -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'ENCHANTED_GOLDEN_APPLE_APP_OK full_hunger=1 eat=32 effects=4 shield_before=16 shield_after=12 reopen=1',
+            'ENCHANTED_GOLDEN_APPLE_ART_OK paths=5 source=local_fixture world_atlas_unchanged=1 glint_not_claimed=1',
+            'ENCHANTED_GOLDEN_APPLE_LOOT_OK fixture=32 absent=2 normal_disabled=1 no_fallback=1'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Maçã encantada'}
+      - name: Núcleo, efeitos, save e regressão maçã comum
+        run: |
+          $out=@(cargo test --locked --test dot_maca_absorcao -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'ENCHANTED_GOLDEN_APPLE_CORE_OK stack=64 recipes=0 eat=32 nutrition=4 saturation=9.6 regen=400 resistance=6000 fire=6000 absorption=2400 shield=16 reopens=2',
+            'ENCHANTED_GOLDEN_APPLE_EXPIRY_OK regen=400 absorption=2400 fire=6000 resistance=6000 lava=immune_then_damage'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Efeitos'}

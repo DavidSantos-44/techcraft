@@ -220,6 +220,7 @@ pub const ITEM_GRINDSTONE: ItemId = ItemId(425);
 pub const ITEM_LECTERN: ItemId = ItemId(426);
 pub const ITEM_BREWING_STAND: ItemId = ItemId(427);
 pub const ITEM_GOLDEN_APPLE: ItemId = ItemId(428);
+pub const ITEM_ENCHANTED_GOLDEN_APPLE: ItemId = ItemId(797);
 pub const ITEM_DIRT_PATH: ItemId = ItemId(429);
 // Dimensão final/progressão (430+): pérola/vara/pó/olho/fruta/ovo e
 // itens dos blocos novos em 440+ (places explícito, sem colisão).
@@ -275,6 +276,7 @@ pub const ITEM_CARROT: ItemId = ItemId(476);
 pub const ITEM_MELON_SLICE: ItemId = ItemId(477);
 pub const ITEM_MELON_SEEDS: ItemId = ItemId(478);
 pub const ITEM_MAGMA_CREAM: ItemId = ItemId(479);
+pub const ITEM_SLIME_BALL: ItemId = ItemId(794);
 pub const ITEM_PUFFERFISH: ItemId = ItemId(480);
 pub const ITEM_RAW_RABBIT: ItemId = ItemId(481);
 pub const ITEM_COOKED_RABBIT: ItemId = ItemId(482);
@@ -401,6 +403,8 @@ pub const ITEM_LADDER: ItemId = ItemId(637);
 pub const ITEM_CAMPFIRE: ItemId = ItemId(638);
 pub const ITEM_COD_BUCKET: ItemId = ItemId(639);
 pub const ITEM_SALMON_BUCKET:ItemId=ItemId(789);
+pub const ITEM_PUFFERFISH_BUCKET:ItemId=ItemId(793);
+pub const ITEM_TROPICAL_FISH_BUCKET:ItemId=ItemId(796);
 pub const ITEM_PUMPKIN_SEEDS: ItemId = ItemId(640);
 pub const ITEM_PUMPKIN: ItemId = ItemId(641);
 pub const ITEM_CARVED_PUMPKIN: ItemId = ItemId(642);
@@ -672,6 +676,8 @@ impl ItemRegistry {
         add(ItemDef { max_stack: 1, ..material(ITEM_SADDLE,"sela",[0.58,0.33,0.16],tex::TILE_SADDLE) });
         add(ItemDef { max_stack:1, ..material(ITEM_COD_BUCKET,"balde de bacalhau",[0.55,0.66,0.70],tex::TILE_COD_BUCKET) });
         add(ItemDef {max_stack:1,..material(ITEM_SALMON_BUCKET,"balde de salmão",[0.65,0.48,0.42],tex::TILE_SALMON_BUCKET)});
+        add(ItemDef{max_stack:1,..material(ITEM_PUFFERFISH_BUCKET,"balde de baiacu",[0.75,0.62,0.34],tex::TILE_PUFFERFISH_BUCKET)});
+        add(ItemDef{max_stack:1,..material(ITEM_TROPICAL_FISH_BUCKET,"balde de peixe tropical",[0.9,0.45,0.2],tex::TILE_TROPICAL_FISH_BUCKET)});
         add(material(ITEM_LADDER,"escada de mao",[0.63,0.45,0.24],tex::TILE_LADDER));
         add(ItemDef {
             places: Some(crate::block::CAMPFIRE_LIT),
@@ -1152,6 +1158,19 @@ impl ItemRegistry {
             tile: tex::TILE_GOLDEN_APPLE,
         });
 
+        add(ItemDef {
+            id: ITEM_ENCHANTED_GOLDEN_APPLE,
+            name: "maca dourada encantada",
+            max_stack: 64,
+            places: None,
+            tool: None,
+            armor: None,
+            food: Some(FoodDef { hunger: 4, saturation: 9.6 }),
+            color: [0.98, 0.78, 0.18],
+            // O desenho local do item é resolvido por nome, sem deslocar tiles do mundo.
+            tile: tex::TILE_GOLDEN_APPLE,
+        });
+
         // Biomas/clima/estruturas: bloco colocável com places explícito;
         // bola de neve é material (empilha 16, como no clássico).
         for (id, name, places, color, tile) in [
@@ -1228,6 +1247,7 @@ impl ItemRegistry {
             (ITEM_PUMPKIN_SEEDS, "sementes de abobora", 64, [0.66, 0.60, 0.36], tex::TILE_PUMPKIN_SEEDS),
             (ITEM_MELON_SEEDS, "sementes de melancia", 64, [0.22, 0.18, 0.12], tex::TILE_MELON_SEEDS),
             (ITEM_MAGMA_CREAM, "creme de magma", 64, [0.92, 0.44, 0.14], tex::TILE_MAGMA_CREAM),
+            (ITEM_SLIME_BALL,"bola de slime",64,[0.47,0.77,0.36],tex::TILE_SLIME_BALL),
             (ITEM_PUFFERFISH, "baiacu", 64, [0.85, 0.68, 0.28], tex::TILE_PUFFERFISH),
             (ITEM_STRING, "linha", 64, [0.90, 0.90, 0.88], tex::TILE_STRING),
         ] {
@@ -1669,7 +1689,7 @@ pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bo
             && stack.count == 1 && stack.durability.is_none() && stack.enchants.is_empty()))
         && (stack.hive_payload.is_none()||(crate::hive_bundle::hive_item(stack.item)&&stack.count==1
             &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.enchants.is_empty()))
-        && (stack.fish_bucket_health.is_none()||(crate::cod::FishSpecies::from_bucket(stack.item).is_some()&&stack.count==1
+        && (stack.fish_bucket_health.is_none()||(stack.fish_bucket_health.is_some_and(|h|h.compatible(stack.item))&&stack.count==1
             &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.hive_payload.is_none()&&stack.enchants.is_empty()))
         && !stack.name.is_some_and(|name| name.is_empty())
         && durable

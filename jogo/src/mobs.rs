@@ -63,9 +63,14 @@ pub enum MobKind {
     Wolf,
     Armadillo,
     Witch,
+    Slime,
+    MagmaCube,
+    Husk,
+    CaveSpider,
 }
 
 impl MobKind {
+    pub fn is_slime(self)->bool{matches!(self,Self::Slime|Self::MagmaCube)}
     pub fn is_squid(self)->bool{matches!(self,Self::Squid|Self::GlowSquid)}
     pub fn is_mooshroom(self)->bool{matches!(self,Self::MooshroomRed|Self::MooshroomBrown)}
     pub fn is_bovine(self)->bool{self==Self::Cow||self.is_mooshroom()}
@@ -116,6 +121,11 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             half_width:0.35,height:0.65,hostile:false,neutral:false,home:Dimension::Overworld,
             damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,burns_in_day:false,
             xp:(1,3),drop:(crate::item::ITEM_ARMADILLO_SCUTE,0,0),extra_drop:None},
+        MobKind::Slime|MobKind::MagmaCube=>MobDef{kind,name:if kind==MobKind::Slime{"slime"}else{"cubo de magma"},
+            max_health:1.,speed:3.,half_width:crate::slime::SMALL_WIDTH*0.5,height:crate::slime::SMALL_WIDTH,
+            hostile:true,neutral:false,home:if kind==MobKind::Slime{Dimension::Overworld}else{Dimension::Infernal},
+            damage:crate::slime::damage(kind,1),attack_range:0.,attack_cooldown_secs:0.5,
+            aggro_range:16.,burns_in_day:false,xp:(1,1),drop:(if kind==MobKind::Slime{crate::item::ITEM_SLIME_BALL}else{crate::item::ITEM_MAGMA_CREAM},0,0),extra_drop:None},
         MobKind::Witch=>MobDef{kind,name:"bruxa",max_health:crate::witch::HEALTH,speed:2.5,
             half_width:crate::witch::WIDTH/2.,height:crate::witch::HEIGHT,hostile:true,neutral:false,
             home:Dimension::Overworld,damage:0.,attack_range:crate::witch::THROW_RADIUS,attack_cooldown_secs:3.,
@@ -200,6 +210,7 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             drop: (ITEM_WOOL, 1, 1),
             extra_drop: Some((ITEM_RAW_MUTTON, 1, 2)),
         },
+        MobKind::Husk => MobDef {kind,name:"zumbi do deserto",burns_in_day:false,..mob_def(MobKind::Zombie)},
         MobKind::Zombie => MobDef {
             kind,
             name: "zumbi",
@@ -318,6 +329,8 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             drop: (ITEM_ROTTEN_FLESH, 0, 1),
             extra_drop: Some((ITEM_GOLD_NUGGET, 0, 1)),
         },
+        MobKind::CaveSpider => MobDef {kind,name:"aranha das cavernas",max_health:12.,half_width:0.35,height:0.5,
+            drop:(crate::item::ITEM_STRING,0,2),extra_drop:None,..mob_def(MobKind::Spider)},
         MobKind::Spider => MobDef {
             kind,
             name: "aranha",
@@ -517,6 +530,9 @@ pub struct Mob {
     armadillo_roll_left:f32,
     wool_color: crate::dye_palette::DyeColor,
     rng: u64,
+    pub(crate) slime:crate::slime::State,
+    pub(crate) husk:crate::husk::Conversion,
+    cave_climbing:bool,
     pub(crate) witch: crate::witch::Runtime,
     witch_seen:u8,witch_route:Option<crate::village_nav::RoutePrefix>,witch_retry:f32,
 }
@@ -559,6 +575,7 @@ impl Mob {
             armadillo_roll_left:0.,
             wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
+            slime:crate::slime::State::default(),husk:crate::husk::Conversion::default(),cave_climbing:false,
             witch: crate::witch::Runtime::default(),
             witch_seen:0,witch_route:None,witch_retry:0.,
         }
@@ -607,11 +624,21 @@ impl Mob {
     }
 
     pub fn visual_scale(&self) -> f32 {
+        if self.kind.is_slime(){return self.slime.size as f32;}
         if self.is_juvenile() { 0.55 } else { 1.0 }
     }
 
     pub fn def(&self) -> MobDef {
         let mut def = mob_def(self.kind);
+        if self.kind.is_slime(){
+            let n=self.slime.size;
+            def.max_health=crate::slime::max_health(n);
+            // Use the same engine movement conversion used by existing mobs;
+            // Java attribute is documented and measured separately.
+            def.speed=10.*crate::slime::move_attribute(n);
+            def.damage=crate::slime::damage(self.kind,n);
+            def.xp=(n as u32,n as u32);
+        }
         if self.kind==MobKind::Wolf&&self.wolf_tamed{def.max_health=crate::wolf::TAMED_HEALTH;def.neutral=false;}
         let scale = self.visual_scale();
         def.half_width *= scale;
@@ -754,6 +781,69 @@ impl Mob {
         Some(1 + (self.next_rand() % 3) as u8)
     }
 
+    pub fn new_slime(kind:MobKind,pos:Vec3,seed:u64,size:u8)->Option<Self>{
+        if !kind.is_slime()||!crate::slime::valid_size(size){return None;}
+        let mut m=Self::new(kind,pos,seed);m.slime.size=size;m.health=crate::slime::max_health(size);Some(m)
+    }
+    pub fn slime_size(&self)->Option<u8>{self.kind.is_slime().then_some(self.slime.size)}
+    pub(crate) fn dead_slime(kind:MobKind,pos:Vec3,id:u64,size:u8,rng:u64)->Option<Self>{
+        let mut m=Self::new_slime(kind,pos,rng,size)?;m.id=id;m.rng=rng;m.health=0.;Some(m)
+    }
+    pub(crate) fn split_slime(&mut self,existing:&[Mob])->Vec<Mob>{
+        if !self.kind.is_slime()||self.health>0.||self.slime.size<=1{return Vec::new();}
+        let count=crate::slime::split_count(self.slime.size,self.next_rand()as u32);
+        let mut children=Vec::with_capacity(count as usize);
+        for i in 0..count{
+            let pos=crate::slime::child_position(self.pos,self.slime.size,i);
+            let seed=loop{let seed=self.next_rand();let id=(seed&!(1<<63))|1;
+                if id!=self.id&&!existing.iter().chain(&children).any(|m:&Mob|m.id==id){break seed;}};
+            let mut child=Self::new_slime(self.kind,pos,seed,self.slime.size/2).unwrap();
+            child.yaw=self.rand_f32()*std::f32::consts::TAU;
+            children.push(child);
+        }
+        children
+    }
+    /// Armor applies only to physical attacks; no change to magic, fire or
+    /// environmental damage sources. Other species retain their prior path.
+    pub fn hurt_physical(&mut self,damage:f32,dir:Vec3)->bool{
+        let a=crate::slime::armor(self.kind,self.slime.size);
+        let effective=if a>0.{damage*(1.-(a/5.).max(a-damage/2.).min(20.)/25.)}else{damage};
+        self.hurt(effective,dir)
+    }
+
+    pub(crate) fn slime_record(&self)->Option<crate::slime::Record>{
+        (self.kind.is_slime()&&self.health>0.).then_some(crate::slime::Record{id:self.id,rng:self.rng,kind:self.kind,state:self.slime,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]})
+    }
+    pub(crate) fn from_slime_record(r:crate::slime::Record)->Self{
+        let a=r.floats;let mut m=Self::new_slime(r.kind,Vec3::new(a[0],a[1],a[2]),r.rng,r.state.size).unwrap();
+        m.id=r.id;m.rng=r.rng;m.slime=r.state;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
+        m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
+        m.wander_dir=Vec3::new(a[14],0.,a[15]);m
+    }
+    pub(crate) fn husk_record(&self)->Option<crate::husk::Record>{
+        ((self.kind==MobKind::Husk||self.husk.converted)&&self.health>0.).then_some(crate::husk::Record{id:self.id,rng:self.rng,kind:self.kind,state:self.husk,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]})
+    }
+    pub(crate) fn from_husk_record(r:crate::husk::Record)->Self{
+        let a=r.floats;let mut m=Self::new(r.kind,Vec3::new(a[0],a[1],a[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.husk=r.state;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
+        m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
+        m.wander_dir=Vec3::new(a[14],0.,a[15]);m
+    }
+    pub(crate) fn cave_spider_record(&self)->Option<crate::cave_spider::Record>{
+        (self.kind==MobKind::CaveSpider&&self.health>0.).then_some(crate::cave_spider::Record{id:self.id,rng:self.rng,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]})
+    }
+    pub(crate) fn from_cave_spider_record(r:crate::cave_spider::Record)->Self{
+        let a=r.floats;let mut m=Self::new(MobKind::CaveSpider,Vec3::new(a[0],a[1],a[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
+        m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
+        m.wander_dir=Vec3::new(a[14],0.,a[15]);m
+    }
     pub(crate) fn witch_record(&self)->Option<crate::witch::Record>{
         (self.kind==MobKind::Witch&&self.health>0.).then_some(crate::witch::Record{
             id:self.id,rng:self.rng,runtime:self.witch,effects:self.effects,
@@ -948,6 +1038,7 @@ impl Mob {
             ctx.killed_by_player = killed_by_player;
             ctx.damage=cause;
             ctx.has_entity = true;
+            ctx.slime_size=self.slime_size();
             // Pegando fogo: queimando no sol (burn_timer correndo)
             // é o sinal que temos; `furnace_smelt` assa a carne.
             ctx.on_fire = self.burn_timer > 0.0;
@@ -966,7 +1057,7 @@ impl Mob {
             } else {
                 def.xp.0
             };
-            return (stacks,if self.kind.is_squid()&&!killed_by_player{0}else{xp});
+            return (stacks,if (self.kind.is_squid()||self.kind.is_slime())&&!killed_by_player{0}else{xp});
         }
         self.death_loot_own(registry, killed_by_player)
     }
@@ -976,6 +1067,11 @@ impl Mob {
     fn death_loot_own(&mut self, registry: &ItemRegistry, killed_by_player: bool) -> (Vec<ItemStack>, u32) {
         let def = self.def();
         let mut stacks = Vec::new();
+        if self.kind.is_slime(){
+            let n=crate::slime::fallback_loot(self.kind,self.slime.size,self.next_rand()as u32);
+            if n>0{stacks.push(ItemStack::new(registry,def.drop.0,n));}
+            return (stacks,if killed_by_player{self.slime.size as u32}else{0});
+        }
         for (item, min, max) in [Some(def.drop), def.extra_drop].into_iter().flatten() {
             if self.sheared && item == ITEM_WOOL {
                 continue;
@@ -1009,13 +1105,16 @@ impl Mob {
         }
         // Candidate fallback, independent of meat cooking. Runtime Java loot
         // still takes precedence and is not supplemented here.
+        if self.kind==MobKind::CaveSpider&&killed_by_player&&self.next_rand()%3==2{
+            stacks.push(ItemStack::new(registry,crate::item::ITEM_SPIDER_EYE,1));
+        }
         if self.kind==MobKind::Rabbit && self.next_rand()%2==0 {
             stacks.push(ItemStack::new(registry,crate::item::ITEM_RABBIT_HIDE,1));
         }
         // Pool vanilla de zumbi: 2,5% sem Saque, uma das três
         // entradas equiprováveis. Só neste fallback, nunca soma
         // com a tabela importada da instalação do jogador.
-        if self.kind == MobKind::Zombie && killed_by_player && self.next_rand() % 1000 < 25 {
+        if matches!(self.kind,MobKind::Zombie|MobKind::Husk) && killed_by_player && self.next_rand() % 1000 < 25 {
             let item = [crate::item::ITEM_IRON_INGOT, crate::item::ITEM_CARROT, crate::item::ITEM_POTATO]
                 [(self.next_rand() % 3) as usize];
             stacks.push(ItemStack::new(registry, item, 1));
@@ -1037,6 +1136,7 @@ impl Mob {
 /// Morte de mob num passo de IA (identidade + tipo + posição).
 #[derive(Clone, Copy, Debug)]
 pub struct MorteMob {
+    pub slime:Option<(u8,u64)>,
     pub pig_saddled:bool,
     pub wool_color: crate::dye_palette::DyeColor,
     pub sheared: bool,
@@ -1069,6 +1169,8 @@ pub struct PlayerStrike {
     pub damage: f32,
     pub knockback: Vec3,
     pub wither_secs: f32,
+    pub husk_unarmed:bool,
+    pub cave_spider_bite:bool,
 }
 
 /// O que aconteceu num passo de IA que a casca precisa aplicar.
@@ -1104,6 +1206,7 @@ pub struct MobOutcome {
     pub creeper_explosions: Vec<Vec3>,
     pub squid_ink:Vec<(Vec3,bool)>,
     pub witch_sounds:Vec<(Vec3,crate::witch::ActionSound)>,
+    pub husk_converted:Vec<Vec3>,
 }
 
 impl MobOutcome {
@@ -1227,9 +1330,11 @@ pub fn apply_mob_hits(
     let mut deaths = Vec::new();
     for (id, damage, dir) in hits {
         if let Some(index) = mobs.iter().position(|m| m.id == *id) {
-            if mobs[index].hurt(*damage, *dir) {
+            if mobs[index].hurt_physical(*damage, *dir) {
                 let mut mob = mobs.remove(index);
-                let (stacks, xp) = mob.death_loot_all(registry);
+                let (stacks,xp)=if mob.kind.is_slime(){mob.death_loot_with(crate::vanilla_data::global(),registry,false)}
+                    else{mob.death_loot_all(registry)};
+                if mob.kind.is_slime(){let children=mob.split_slime(mobs);mobs.extend(children);}
                 deaths.push((mob.eco_id, mob.kind, mob.pos, stacks, xp));
             }
         }
@@ -1475,9 +1580,27 @@ pub fn update_mobs_weather_with_witch_target(
         .filter_map(|m| m.villager.and_then(|v| v.poi).map(|poi| (poi.kind, poi.pos, m.id)))
         .collect();
 
+    let mut husk_ids=if mobs.iter().any(|m|m.kind==MobKind::Husk){
+        Some(mobs.iter().map(|m|m.id).collect::<std::collections::HashSet<_>>())
+    }else{None};
     mobs.retain_mut(|mob| {
         if mob.kind.is_squid()&&(!world.is_resident(mob.pos.block_pos())||(mob.pos-player_pos).length()>80.){
             return true;
+        }
+        // New entity on conversion, not mutation of the existing health/effects.
+        // Java's converted Zombie has its own ID and defaults, and copies pose.
+        if mob.kind==MobKind::Husk&&mob.health>0.&&world.is_resident(mob.pos.block_pos())&&(mob.pos-player_pos).length()<=80. {
+            let wet=crate::fluid::water_contains_point(world,mob.pos+Vec3::new(0.,1.74,0.));
+            if mob.husk.advance(dt,wet){
+                let ids=husk_ids.as_mut().unwrap();
+                let seed=loop{let seed=mob.next_rand();if ids.insert((seed&!(1<<63))|1){break seed;}};
+                let mut zombie=Mob::new(MobKind::Zombie,mob.pos,seed);
+                zombie.yaw=mob.yaw;
+                zombie.husk.converted=true;
+                outcome.husk_converted.push(mob.pos);
+                *mob=zombie;
+                return true;
+            }
         }
         let def = mob.def();
         mob.age += dt;
@@ -1508,7 +1631,7 @@ pub fn update_mobs_weather_with_witch_target(
         }
         if mob.health <= 0.0 {
             outcome.deaths.push(MorteMob {
-                pig_saddled:mob.pig_saddled(),
+                slime:mob.slime_size().map(|n|(n,mob.rng)),                pig_saddled:mob.pig_saddled(),
                 juvenile: mob.is_juvenile(),
                 sheared: mob.is_sheared(),
                 wool_color: mob.wool_color(),
@@ -1582,7 +1705,7 @@ pub fn update_mobs_weather_with_witch_target(
             if !world.is_resident(mob.pos.block_pos()){return true;}
             mob.tick_squid(world,dt);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             return true;
@@ -1624,6 +1747,7 @@ pub fn update_mobs_weather_with_witch_target(
                     mob.hurt_timer = 0.35;
                     if mob.health <= 0.0 {
                         outcome.deaths.push(MorteMob {
+                            slime:mob.slime_size().map(|n|(n,mob.rng)),
                 pig_saddled:mob.pig_saddled(),
                 juvenile: mob.is_juvenile(),
                 sheared: mob.is_sheared(),
@@ -1898,7 +2022,7 @@ pub fn update_mobs_weather_with_witch_target(
         } else {
             // Mob comum: hostil/neutro bravo persegue; resto passeia.
             // Zumbi prefere aldeão mais perto que o jogador (clássico).
-            let villager_target = if mob.kind == MobKind::Zombie {
+            let villager_target = if matches!(mob.kind,MobKind::Zombie|MobKind::Husk) {
                 villagers
                     .iter()
                     .map(|(id, pos)| (*id, *pos, (*pos - mob.pos).length()))
@@ -2079,6 +2203,13 @@ pub fn update_mobs_weather_with_witch_target(
 
         // Física: gravidade, andar, pular bloco de 1 de altura se barrado.
         // Knockback decai em vez de ser apagado pelo controle direto.
+        let mut slime_jump=false;
+        if mob.kind.is_slime(){
+            let mut state=mob.slime;
+            slime_jump=state.advance(dt,mob.kind,mob.state==MobState::Chase,||mob.next_rand()as u32);
+            if state.grounded&&!slime_jump{wish=Vec3::ZERO;mob.vel.x=0.;mob.vel.z=0.;}
+            mob.slime=state;
+        }
         let speed = if mob.kind==MobKind::Witch&&mob.witch.drink.active.is_some(){0.}
             else{def.speed * speed_scale * mob.effects.speed_multiplier()};
         // Correnteza empurra mob também (fonte parada, não); quem
@@ -2108,12 +2239,24 @@ pub fn update_mobs_weather_with_witch_target(
         } else {
             mob.vel.y = (mob.vel.y - 32.0 * dt).max(-55.0) + flow.y * dt * 6.0;
         }
+        if slime_jump{mob.vel.y=crate::slime::jump_velocity(mob.kind,mob.slime.size);}
+        // Java LivingEntity.handleOnClimbable: +/-0.15 blocks/tick
+        // laterally and downward capped at -0.15. Our velocities are blocks/s.
+        let cave_was_climbing=mob.kind==MobKind::CaveSpider&&mob.cave_climbing;
+        if cave_was_climbing{mob.vel=crate::cave_spider::clamp_climb(mob.vel);}
         let before = mob.pos;
         let step_height = if mob.kind.is_village_mob() { 1.02 } else { 0.6 };
         let (pos, vel, on_ground, hit_wall) =
             move_aabb(world, mob.pos, mob.vel, def.half_width, def.height, dt, step_height);
         mob.pos = pos;
         mob.vel = vel;
+        if mob.kind.is_slime(){mob.slime.land(on_ground);}
+        if mob.kind==MobKind::CaveSpider{
+            // Spider.tick publishes horizontal collision as climbing; the
+            // previous flag applies to this movement, not a remote wall probe.
+            mob.cave_climbing=hit_wall;
+            if cave_was_climbing&&hit_wall{mob.vel.y=crate::cave_spider::CLIMB_LIFT;}
+        }
         if graze_probe {
             if let Some(request) = crate::shearing::graze_request(mob, world) {
                 outcome.wool_grazes.push(request);
@@ -2121,7 +2264,7 @@ pub fn update_mobs_weather_with_witch_target(
         }
         // Durante a atração não pule uma barreira ao bater nela: use a
         // física existente para degraus e aguarde passagem desobstruída.
-        if hit_wall && on_ground && wish.length() > 0.0 && !follow_food && courtship.is_none() {
+        if hit_wall && on_ground && !mob.kind.is_slime() && mob.kind!=MobKind::CaveSpider && wish.length() > 0.0 && !follow_food && courtship.is_none() {
             // Aldeão/golem abre porta fechada no caminho em vez de pular
             // contra ela (a casca alterna o bloco).
             let front = (mob.pos + wish * 0.9).block_pos();
@@ -2161,7 +2304,15 @@ pub fn update_mobs_weather_with_witch_target(
         if (def.hostile || mob.aggro_timer > 0.0)
             && player_targetable
             && !matches!(mob.kind, MobKind::Skeleton | MobKind::Creeper | MobKind::Wolf | MobKind::Witch)
-            && dist_player <= def.attack_range
+            && if mob.kind.is_slime(){
+                let player=Aabb{min:player_pos+Vec3::new(-0.3,0.,-0.3),max:player_pos+Vec3::new(0.3,1.8,0.3)};
+                let eye=mob.pos+Vec3::new(0.,def.height*0.625,0.);
+                let sight=player_pos+Vec3::new(0.,1.62,0.)-eye;
+                // Slime playerTouch must originate in physical contact;
+                // no arbitrary radius-based melee before touching.
+                def.damage>0.&&mob.aabb().intersects(player)
+                    &&crate::raycast::raycast_collision(world,eye,sight,sight.length()).is_none()
+            }else{dist_player<=def.attack_range}
             && mob.attack_cooldown <= 0.0
         {
             mob.attack_cooldown = def.attack_cooldown_secs;
@@ -2171,6 +2322,8 @@ pub fn update_mobs_weather_with_witch_target(
                 source: mob.pos,
                 damage,
                 knockback: dir * 7.0 + Vec3::new(0.0, 3.0, 0.0),
+                husk_unarmed:mob.kind==MobKind::Husk,
+                cave_spider_bite:mob.kind==MobKind::CaveSpider,
                 wither_secs: if mob.kind == MobKind::WitherSkeleton {
                     crate::wither::WITHER_EFFECT_SECS
                 } else { 0.0 },
@@ -2518,7 +2671,7 @@ impl Spawner {
                         continue;
                     }
                 }
-                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf | MobKind::Armadillo | MobKind::Witch => {
+                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf | MobKind::Armadillo | MobKind::Witch | MobKind::Slime | MobKind::MagmaCube | MobKind::Husk | MobKind::CaveSpider => {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }

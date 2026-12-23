@@ -103,7 +103,8 @@ mod tests{
     fn actual_app_wolf_variant_vertices_tag_layers_without_static_growth(){
         let app=App::build(AudioEngine::silent_for_test);
         assert_eq!(crate::texture::TILE_ARMADILLO_SCUTE,crate::texture::TILE_WOLF_COLLAR_FIRST);
-        assert_eq!(crate::texture::ATLAS_LAYERS,crate::texture::TILE_GLOW_BERRIES as u32+1);
+        assert_eq!(crate::texture::TILE_PUFFERFISH_BUCKET,crate::texture::TILE_GLOW_BERRIES+1);
+        assert_eq!(crate::texture::ATLAS_LAYERS,crate::texture::TILE_CAVE_SPIDER_SHEET as u32+1);
         for variant in WolfVariant::ALL{
             let pos=Vec3::new(8.5,150.,8.5);
             let mut wolf=Mob::new_wolf_variant(pos,9,variant);

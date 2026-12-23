@@ -150,3 +150,22 @@ fn cross_drop_contiguo_save_e_atlas_sem_renomear_preexistentes() {
     assert_ne!(tile(TILE_RED_MUSHROOM), tile(TILE_BROWN_MUSHROOM));
     assert_ne!(tile(TILE_BOWL), tile(TILE_MUSHROOM_STEW));
 }
+
+#[test]
+#[ignore="usa somente o JAR Java local fornecido pelo jogador"]
+fn mushroom_stew_real_local_recipe_1211(){
+    let path=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_STEW_JAVA").unwrap());
+    let data=jogo_voxel::vanilla_data::load_from_path(&path).unwrap();let r=ItemRegistry::new();
+    let recipe=data.recipes.iter().find(|recipe|recipe.output==ITEM_MUSHROOM_STEW).unwrap();
+    assert!(data.local_recipe_keys(recipe).iter().any(|k|k.ends_with("mushroom_stew")));
+    let mut placements=0;
+    for a in 0..4{for b in 0..4{for c in 0..4{
+        if a==b||a==c||b==c{continue}
+        let mut g=CraftingGrid::new(2,2);
+        for (slot,id) in [(a,ITEM_BROWN_MUSHROOM),(b,ITEM_RED_MUSHROOM),(c,ITEM_BOWL)]{
+            g.cells[slot]=Some(ItemStack::new(&r,id,1));
+        }
+        assert_eq!(g.craft_once(&data.recipes,&r).unwrap(),ItemStack::new(&r,ITEM_MUSHROOM_STEW,1));placements+=1;
+    }}}
+    assert_eq!(placements,24);println!("MUSHROOM_STEW_REAL_RECIPE_OK placements=24");
+}

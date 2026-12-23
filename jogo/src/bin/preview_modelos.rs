@@ -31,7 +31,7 @@ fn params_for(kind: MobKind) -> MobModelParams {
     let mut p = MobModelParams::idle();
     match kind {
         // Braços esticados como no jogo.
-        MobKind::Zombie | MobKind::PigZombie => {
+        MobKind::Zombie | MobKind::Husk | MobKind::PigZombie => {
             p.pose.arm_l = 1.45;
             p.pose.arm_r = 1.45;
         }

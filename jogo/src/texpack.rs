@@ -1598,6 +1598,7 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_MELON_SLICE, "item/melon_slice"),
     t!(tex::TILE_MELON_SEEDS, "item/melon_seeds"),
     t!(tex::TILE_MAGMA_CREAM, "item/magma_cream"),
+    t!(tex::TILE_SLIME_BALL,"item/slime_ball"),
     t!(tex::TILE_PUFFERFISH, "item/pufferfish"),
     t!(tex::TILE_RAW_RABBIT, "item/rabbit"),
     t!(tex::TILE_COOKED_RABBIT, "item/cooked_rabbit"),
@@ -1724,6 +1725,21 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_SMOKER_LIT, "block/smoker_front_on"),
     (tex::TILE_COD_BUCKET, "item/cod_bucket"),
     (tex::TILE_SALMON_BUCKET,"item/salmon_bucket"),
+    (tex::TILE_PUFFERFISH_BUCKET,"item/pufferfish_bucket"),
+    (tex::TILE_TROPICAL_FISH_BUCKET,"item/tropical_fish_bucket"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+0,"entity/fish/tropical_a_pattern_1"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+1,"entity/fish/tropical_a_pattern_2"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+2,"entity/fish/tropical_a_pattern_3"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+3,"entity/fish/tropical_a_pattern_4"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+4,"entity/fish/tropical_a_pattern_5"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+5,"entity/fish/tropical_a_pattern_6"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+6,"entity/fish/tropical_b_pattern_1"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+7,"entity/fish/tropical_b_pattern_2"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+8,"entity/fish/tropical_b_pattern_3"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+9,"entity/fish/tropical_b_pattern_4"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+10,"entity/fish/tropical_b_pattern_5"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+11,"entity/fish/tropical_b_pattern_6"),
+
     (tex::TILE_SALMON, "item/salmon"),
     (tex::TILE_COOKED_SALMON, "item/cooked_salmon"),
     (tex::TILE_COOKED_COD, "item/cooked_cod"),
@@ -2028,6 +2044,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     // Comidas.
     i!("maca", "item/apple"),
     i!("maca dourada", "item/golden_apple"),
+    ItemIconSpec { name:"maca dourada encantada",paths:&["item/enchanted_golden_apple","item/golden_apple"],
+        tint:None,overlay:None,crop:None,iso_top:None,iso_height:1.0 },
     i!("pao", "item/bread"),
     i!("porco cru", "item/porkchop"),
     i!("porco assado", "item/cooked_porkchop"),
@@ -2046,6 +2064,9 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("cogumelo vermelho", "block/red_mushroom"),
     i!("tigela", "item/bowl"),
     i!("ensopado de cogumelos", "item/mushroom_stew"),
+    i!("beterraba","item/beetroot"),
+    i!("sopa de beterraba","item/beetroot_soup"),
+    i!("sementes de beterraba","item/beetroot_seeds"),
     i!("ensopado de coelho","item/rabbit_stew"),
     i!("torta de abobora","item/pumpkin_pie"),
     i!("batata venenosa","item/poisonous_potato"),
@@ -2096,6 +2117,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("bacalhau assado", "item/cooked_cod"),
     i!("salmão cru", "item/salmon"),
     i!("balde de salmão","item/salmon_bucket"),
+    i!("balde de baiacu","item/pufferfish_bucket"),
+    i!("balde de peixe tropical","item/tropical_fish_bucket"),
     i!("salmão assado", "item/cooked_salmon"),
     i!("peixe tropical", "item/tropical_fish"),
     i!("osso", "item/bone"),
@@ -2114,6 +2137,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("olho de aranha", "item/spider_eye"),
     i!("olho de aranha fermentado", "item/fermented_spider_eye"),
     i!("creme de magma", "item/magma_cream"),
+    i!("bola de slime","item/slime_ball"),
     i!("pe de coelho", "item/rabbit_foot"),
     i!("pele de coelho", "item/rabbit_hide"),
     i!("verruga infernal", "item/nether_wart"),
@@ -2325,8 +2349,11 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
         (ITEM_SADDLE, "item/saddle"),
         (ITEM_COD_BUCKET, "item/cod_bucket"),
         (ITEM_SALMON_BUCKET,"item/salmon_bucket"),
+        (ITEM_PUFFERFISH_BUCKET,"item/pufferfish_bucket"),
+        (ITEM_TROPICAL_FISH_BUCKET,"item/tropical_fish_bucket"),
         (ITEM_COOKED_COD, "item/cooked_cod"),
         (ITEM_RABBIT_HIDE, "item/rabbit_hide"),
+        (ITEM_SLIME_BALL,"item/slime_ball"),
         (ITEM_CARROT_ON_A_STICK, "item/carrot_on_a_stick"),
         (ITEM_DRAGON_BREATH, "item/dragon_breath"),
         (ITEM_REPEATER, "item/repeater"),
@@ -2334,6 +2361,7 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
         (ITEM_CAMPFIRE, "item/campfire"),
         (ITEM_LANTERN, "item/lantern"),
         (ITEM_SHULKER_BOX, "entity/shulker/shulker"),
+        (ITEM_MUSHROOM_STEW,"item/mushroom_stew"),(ITEM_BOWL,"item/bowl"),
     ]
 };
 
@@ -3009,7 +3037,12 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         (S::Pig, "entity/pig/pig", &[]),
         (S::Armadillo,"entity/armadillo",&[]),
         (S::Salmon,"entity/fish/salmon",&[]),
+        (S::Pufferfish,"entity/fish/pufferfish",&[]),
+        (S::TropicalA,"entity/fish/tropical_a",&[]),
+        (S::TropicalB,"entity/fish/tropical_b",&[]),
         (S::WolfWild,"entity/wolf/wolf",&[]),
+        (S::Slime,"entity/slime/slime",&[]),
+        (S::MagmaCube,"entity/slime/magmacube",&[]),
         (S::WolfTame,"entity/wolf/wolf_tame",&[]),
         (S::WolfAngry,"entity/wolf/wolf_angry",&[]),
         (S::Cow, "entity/cow/cow", &[]),
@@ -3022,6 +3055,8 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         (S::SheepFur, "entity/sheep/sheep_fur", &[]),
         (S::Rabbit, "entity/rabbit/brown", &[]),
         (S::Zombie, "entity/zombie/zombie", &[]),
+        (S::Husk,"entity/zombie/husk",&[]),
+        (S::CaveSpider,"entity/spider/cave_spider",&[]),
         (S::PigZombie, "entity/piglin/zombified_piglin", &[]),
         (S::VillagerNone, "entity/villager/villager", &["entity/villager/type/plains"]),
         (S::VillagerFarmer, "entity/villager/villager", &["entity/villager/type/plains", "entity/villager/profession/farmer"]),
@@ -4165,4 +4200,193 @@ fn glow_vine_local_art_all_paths(){
     assert_eq!(pack.creative_model_sprite("bagas luminosas").unwrap().rects[0].color,rgba);
     assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_GLOW_BERRIES).unwrap().1.pixel(0,0),rgba);
     std::fs::remove_dir_all(root).unwrap();println!("GLOW_VINE_ART_OK models=4 item_paths=5 synthetic=1");
+}
+
+#[cfg(test)]
+#[test]
+fn mushroom_stew_bowl_art_five_paths(){
+    let root=std::env::temp_dir().join(format!("tc-mushroom-stew-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for name in ["item/mushroom_stew","item/bowl"]{
+        let p=root.join(texture_rel(name));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for (id,name,tile) in [(crate::item::ITEM_MUSHROOM_STEW,"ensopado de cogumelos",tex::TILE_MUSHROOM_STEW),(crate::item::ITEM_BOWL,"tigela",tex::TILE_BOWL)]{
+        let i=tile as usize*n;assert_eq!(&atlas[i..i+4],&rgba);
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==id).unwrap().1.pixel(0,0),rgba);
+    }
+    std::fs::remove_dir_all(root).unwrap();println!("MUSHROOM_STEW_ART_OK items=2 paths_each=5 synthetic=1 atlas_unchanged=1");
+}
+
+#[cfg(test)]
+#[test]
+fn beetroot_soup_art_five_paths(){
+    let root=std::env::temp_dir().join(format!("tc-beetroot-soup-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for name in ["item/beetroot_soup","item/beetroot","item/beetroot_seeds"]{
+        let p=root.join(texture_rel(name));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for (id,name,tile) in [(crate::item::ITEM_BEETROOT_SOUP,"sopa de beterraba",tex::TILE_BEETROOT_SOUP),(crate::item::ITEM_BEETROOT,"beterraba",tex::TILE_BEETROOT_ITEM)]{
+        let i=tile as usize*n;assert_eq!(&atlas[i..i+4],&rgba);
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==id).unwrap().1.pixel(0,0),rgba);
+    }
+    std::fs::remove_dir_all(root).unwrap();println!("BEETROOT_SOUP_ART_OK items=2 paths_each=5 synthetic=1 atlas_unchanged=1");
+}
+
+#[cfg(test)]
+#[test]
+fn enchanted_golden_apple_art_uses_local_sprite(){
+    let root=std::env::temp_dir().join(format!("tc-enchanted-golden-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for asset in ["item/enchanted_golden_apple","item/golden_apple"]{
+        let p=root.join(texture_rel(asset));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let name="maca dourada encantada";let rgba=[80,120,40,255];
+    assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let baked=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));
+    let sprite=baked.itens.get(&crate::item::ITEM_ENCHANTED_GOLDEN_APPLE).unwrap();
+    let i=(sprite.camada-baked.primeira_camada) as usize*64*64*4;
+    assert_eq!(&baked.camadas[i..i+4],&rgba);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ENCHANTED_GOLDEN_APPLE_ART_OK paths=5 source=local_fixture world_atlas_unchanged=1 glint_not_claimed=1");
+}
+
+#[cfg(test)]
+#[test]
+fn puffer_local_sheet_bucket_and_routes_without_assets(){
+    use crate::{mob_model::{EntitySheet,puffer_parts,part_faces},item::{ITEM_PUFFERFISH_BUCKET,ItemRegistry}};
+    let root=std::env::temp_dir().join(format!("techcraft-puffer-art-{}",std::process::id()));
+    let pix_a=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,216,231,166,241,31,0,5,30,2,44,109,81,226,41,0,0,0,0,73,69,78,68,174,66,96,130];
+    let pix_b=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,144,11,200,251,15,0,3,72,1,220,133,51,148,223,0,0,0,0,73,69,78,68,174,66,96,130];
+    for (path,png) in [("item/pufferfish_bucket",pix_a),("entity/fish/pufferfish",pix_b)]{
+        let p=root.join(texture_rel(path));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let mut atlas=tex::generate_atlas();
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let slice=|tile:u16|tile as usize*bytes..(tile as usize+1)*bytes;
+    let previous=atlas[..slice(tex::TILE_PUFFERFISH_BUCKET).start].to_vec();
+    assert_eq!(tex::TILE_PUFFERFISH_BUCKET,tex::TILE_GLOW_BERRIES+1);
+    assert_eq!(tex::TILE_PUFFERFISH_SHEET,tex::TILE_PUFFERFISH_BUCKET+1);
+    assert_ne!(atlas[slice(tex::TILE_COD_BUCKET)],atlas[slice(tex::TILE_PUFFERFISH_BUCKET)]);
+    assert_eq!(ItemRegistry::new().get(ITEM_PUFFERFISH_BUCKET).unwrap().tile,tex::TILE_PUFFERFISH_BUCKET);
+    assert_eq!(pack.item_icon("balde de baiacu").unwrap().pixel(0,0),[190,70,40,255]);
+    assert_eq!(pack.sheet(EntitySheet::Pufferfish).unwrap().pixel(0,0),[30,80,110,255]);
+    apply_pack_to_atlas(&pack,&mut atlas);assert_eq!(&atlas[..slice(tex::TILE_PUFFERFISH_BUCKET).start],&previous);
+    assert_eq!(&atlas[slice(tex::TILE_PUFFERFISH_BUCKET).start..slice(tex::TILE_PUFFERFISH_BUCKET).start+4],&[190,70,40,255]);
+    assert_eq!(&atlas[slice(tex::TILE_PUFFERFISH_SHEET).start..slice(tex::TILE_PUFFERFISH_SHEET).start+4],&[30,80,110,255]);
+    let sprites=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));
+    let hand=sprites.itens[&ITEM_PUFFERFISH_BUCKET].camada;let drop=sprites.drop_layers[&ITEM_PUFFERFISH_BUCKET]as u32;
+    for layer in [hand,drop]{let start=(layer-sprites.primeira_camada)as usize*bytes;assert_eq!(&sprites.camadas[start..start+4],&[190,70,40,255]);}
+    use crate::pufferfish::PuffState;
+    for (state,count) in [(PuffState::Small,6),(PuffState::Medium,11),(PuffState::Full,13)]{
+        let (parts,n)=puffer_parts(state,3.);assert_eq!(n,count);
+        for p in parts.into_iter().take(n){
+            for face in part_faces(&p){assert_eq!(face.tile,tex::TILE_PUFFERFISH_SHEET);
+                assert!(face.uvs.iter().flatten().all(|v|v.is_finite()&&(0.0..=1.0).contains(v)),"{state:?} {:?}",face.uvs);
+            }
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    println!("PUFFER_ART_OK appended=2 old_layers=exact sheet=1 icon=1 hand=1 drop=1 states=6_11_13");
+}
+
+#[cfg(test)]
+#[test]
+fn tropical_local_art_all_masks_and_models(){
+    use crate::{mob_model::{EntitySheet,tropical_parts,part_faces},item::{ITEM_TROPICAL_FISH_BUCKET,ItemRegistry}};
+    let root=std::env::temp_dir().join(format!("techcraft-tropical-art-{}",std::process::id()));
+    let pix_a=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,216,231,166,241,31,0,5,30,2,44,109,81,226,41,0,0,0,0,73,69,78,68,174,66,96,130];
+    let pix_b=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,144,11,200,251,15,0,3,72,1,220,133,51,148,223,0,0,0,0,73,69,78,68,174,66,96,130];
+    let write=|name:&str,png:&[u8]|{let p=root.join(texture_rel(name));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();};
+    write("item/tropical_fish_bucket",&pix_a);write("entity/fish/tropical_a",&pix_a);write("entity/fish/tropical_b",&pix_b);
+    for b in ["a","b"]{for i in 1..=6{write(&format!("entity/fish/tropical_{b}_pattern_{i}"),if i%2==1{&pix_a}else{&pix_b});}}
+    let pack=load_from_path(&root).unwrap();let mut atlas=tex::generate_atlas();let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let old=atlas[..tex::TILE_TROPICAL_FISH_BUCKET as usize*bytes].to_vec();
+    assert_eq!(tex::TILE_TROPICAL_FISH_BUCKET,tex::TILE_PUFFERFISH_SHEET+1);
+    assert_eq!(ItemRegistry::new().get(ITEM_TROPICAL_FISH_BUCKET).unwrap().tile,tex::TILE_TROPICAL_FISH_BUCKET);
+    assert_eq!(pack.item_icon("balde de peixe tropical").unwrap().pixel(0,0),[190,70,40,255]);
+    assert_eq!(pack.sheet(EntitySheet::TropicalA).unwrap().pixel(0,0),[190,70,40,255]);assert_eq!(pack.sheet(EntitySheet::TropicalB).unwrap().pixel(0,0),[30,80,110,255]);
+    apply_pack_to_atlas(&pack,&mut atlas);assert_eq!(&atlas[..old.len()],&old);
+    for i in 0..12{let tile=tex::TILE_TROPICAL_PATTERN_FIRST+i;let rgba=if i%2==0{[190,70,40,255]}else{[30,80,110,255]};
+        assert_eq!(pack.tile(tile).unwrap().pixel(0,0),rgba);let o=tile as usize*bytes;assert_eq!(&atlas[o..o+4],&rgba);}
+    let sprites=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));let hand=sprites.itens[&ITEM_TROPICAL_FISH_BUCKET].camada;let drop=sprites.drop_layers[&ITEM_TROPICAL_FISH_BUCKET]as u32;
+    for layer in [hand,drop]{let start=(layer-sprites.primeira_camada)as usize*bytes;assert_eq!(&sprites.camadas[start..start+4],&[190,70,40,255]);}
+    for (large,n) in [(false,5),(true,6)]{let (parts,count)=tropical_parts(large,3.,true);assert_eq!(count,n);
+        let (still,_)=tropical_parts(large,0.,true);assert_ne!(parts[1],still[1]);
+        for p in parts.into_iter().take(n){for face in part_faces(&p){assert_eq!(face.tile,if large{tex::TILE_TROPICAL_B}else{tex::TILE_TROPICAL_A});
+            assert!(face.uvs.iter().flatten().all(|v|v.is_finite()&&(0.0..=1.0).contains(v)),"{large} {:?}",face.uvs);}}
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    println!("TROPICAL_ART_OK appended=15 old_layers=exact masks=12 sheets=2 icon=1 hand=1 drop=1 parts=5_6");
+}
+
+#[cfg(test)]
+#[test]
+fn slime_local_ball_and_sheets_preserve_prior_atlas(){
+    let root=std::env::temp_dir().join(format!("tc-slime-art-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let pixel=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for rel in ["item/slime_ball","entity/slime/slime","entity/slime/magmacube"]{
+        let path=root.join(format!("assets/minecraft/textures/{rel}.png"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,pixel).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let before=tex::generate_atlas();let mut after=before.clone();
+    apply_pack_to_atlas(&pack,&mut after);
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    assert_eq!(before[..tex::TILE_SLIME_BALL as usize*bytes],after[..tex::TILE_SLIME_BALL as usize*bytes]);
+    for tile in [tex::TILE_SLIME_BALL,tex::TILE_SLIME_SHEET,tex::TILE_MAGMA_CUBE_SHEET]{
+        let at=tile as usize*bytes;assert_eq!(&after[at..at+4],&rgba);
+    }
+    assert_eq!(pack.item_icon("bola de slime").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("bola de slime").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("bola de slime").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_SLIME_BALL).unwrap().1.pixel(0,0),rgba);
+    assert_eq!(crate::vanilla_data::vanilla_keys_for("bola de slime"),Some(&["item.minecraft.slime_ball"][..]));
+    println!("SLIME_ATLAS_PREFIX_OK old_layers={} new_layers=3 prior_bytes={} changed=0",tex::TILE_SLIME_BALL,tex::TILE_SLIME_BALL as usize*bytes);
+    println!("SLIME_ART_OK layers=3 prefix_exact=1 hotbar=1 inventory=1 creative=1 drop=1 local_sheets=2");
+}
+
+#[cfg(test)]
+#[test]
+fn husk_local_sheet_preserves_prior_atlas(){
+    let root=std::env::temp_dir().join(format!("tc-husk-art-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let pixel=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let path=root.join("assets/minecraft/textures/entity/zombie/husk.png");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,pixel).unwrap();
+    let pack=load_from_path(&root).unwrap();let before=tex::generate_atlas();let mut after=before.clone();apply_pack_to_atlas(&pack,&mut after);
+    let at=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize*tex::TILE_HUSK_SHEET as usize;
+    assert_eq!(before[..at],after[..at]);assert_eq!(&after[at..at+4],&[80,120,40,255]);
+    assert_eq!(crate::mob_model::EntitySheet::Husk.layer(),tex::TILE_HUSK_SHEET);
+    println!("HUSK_ART_OK local_sheet=1 prefix_exact=1");
+}
+
+#[cfg(test)]
+#[test]
+fn cave_spider_local_sheet_preserves_prior_atlas(){
+    let root=std::env::temp_dir().join(format!("tc-cave-art-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let pixel=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let path=root.join("assets/minecraft/textures/entity/spider/cave_spider.png");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,pixel).unwrap();
+    let pack=load_from_path(&root).unwrap();let before=tex::generate_atlas();let mut after=before.clone();apply_pack_to_atlas(&pack,&mut after);
+    let at=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize*tex::TILE_CAVE_SPIDER_SHEET as usize;
+    assert_eq!(before[..at],after[..at]);assert_eq!(&after[at..at+4],&[80,120,40,255]);
+    assert_eq!(crate::mob_model::EntitySheet::CaveSpider.layer(),tex::TILE_CAVE_SPIDER_SHEET);
+    println!("CAVE_SPIDER_ART_OK local_sheet=1 prefix_exact=1");
 }

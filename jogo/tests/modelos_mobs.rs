@@ -85,8 +85,8 @@ fn todos_os_mobs_tem_modelo_sao_e_tiles_validos() {
         let def = mob_def(kind);
         // Altura visual acompanha a hitbox (orelhas/chapéu/bob podem
         // passar um pouco; nada pode ser o dobro dela).
-        // O chapéu original da bruxa (quatro caixas auditadas) supera
-        // a altura da hitbox; o corpo continua limitado como os demais.
+        // O chapéu angular ORIGINAL da bruxa cruza a hitbox (modelo
+        // auditado V95, quatro caixas). Verifica o corpo separadamente.
         if kind==MobKind::Witch {
             let body:Vec<_>=parts.iter().copied().filter(|part|!matches!(part.tex,PartTex::Sheet{sheet:EntitySheet::WitchHat,..})).collect();
             assert_eq!(parts.len()-body.len(),4);
@@ -393,7 +393,7 @@ fn folha_procedural_pinta_os_retangulos_das_partes() {
         let img = procedural_sheet(sheet);
         assert_eq!(img.len(), 64 * 64 * 4);
         let opaque = img.chunks_exact(4).filter(|px| px[3] > 0).count();
-        if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat){assert_eq!(opaque,0,"folha somente do recurso local");continue;}
+        if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat|EntitySheet::Slime|EntitySheet::MagmaCube|EntitySheet::Husk|EntitySheet::CaveSpider){assert_eq!(opaque,0,"local-only sheet");continue;}
         assert!(opaque > 400, "{sheet:?} folha procedural quase vazia: {opaque}");
     }
 }

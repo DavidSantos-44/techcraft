@@ -18,8 +18,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         for y in 160..=164{w.set_block_quiet(IVec3::new(x,y,z),if y==160{if pool{WATER}else{STONE}}else{AIR});}
     }}
     w.relight_positions(&[cp]);
-    let cod=CodRecord{species:FishSpecies::Cod,id:1,pos:Vec3::new(5.5,160.3,5.5),yaw:0.,health:2,name:ItemName::new("Nemo")};
-    let salmon=CodRecord{species:FishSpecies::Salmon,id:2,pos:Vec3::new(10.5,160.3,5.5),yaw:0.,health:1,name:ItemName::new("Rio")};
+    let cod=CodRecord{species:FishSpecies::Cod,puff:jogo_voxel::pufferfish::PuffState::Small,tropical:None,id:1,pos:Vec3::new(5.5,160.3,5.5),yaw:0.,health:2,name:ItemName::new("Nemo")};
+    let salmon=CodRecord{species:FishSpecies::Salmon,puff:jogo_voxel::pufferfish::PuffState::Small,tropical:None,id:2,pos:Vec3::new(10.5,160.3,5.5),yaw:0.,health:1,name:ItemName::new("Rio")};
     assert!(submerged(&w,cod.pos)&&submerged(&w,salmon.pos));assert!(w.set_cod_records(&[cod,salmon]));
     let feet=Vec3::new(10.5,161.,8.5);let p=Player::new(feet);let d=salmon.pos+Vec3::new(0.,0.12,0.)-p.eye();
     let mut state=SurvivalState::new();state.mode=GameMode::Survival;let items=ItemRegistry::new();

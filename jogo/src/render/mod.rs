@@ -3233,14 +3233,33 @@ impl App {
             self.audio.play_at(sound,listener,right,pos);
         }
     }
+    fn apply_husk_hunger(&mut self,outcome:&crate::mobs::MobOutcome,applied:f32){
+        if applied>0. && !self.survival.is_dead(){
+            let hunger=outcome.player_strikes.iter().filter(|hit|hit.husk_unarmed&&hit.damage>0.).map(|hit|{
+                let effective=self.phantom_timing.as_ref().map(|timing|{
+                    let at=hit.source.block_pos();
+                    crate::phantom_attempt::java_regional_difficulty_at(self.settings.difficulty,timing.clock.day_ticks(),
+                        timing.occupied.at(crate::chunk::ChunkPos::from_world(at.x,at.z),self.world.is_resident(at)))
+                });
+                crate::husk::hunger_ticks(true,true,effective)
+            }).max().unwrap_or(0);
+            if hunger>0{self.survival.effects.apply_java_duration(EffectKind::Hunger,0,hunger as f32/20.);}
+        }
+    }
+    fn apply_cave_spider_poison(&mut self,outcome:&crate::mobs::MobOutcome,applied:f32){
+        let bite=outcome.player_strikes.iter().any(|hit|hit.cave_spider_bite&&hit.damage>0.);
+        let ticks=crate::cave_spider::poison_ticks(applied>0.&&!self.survival.is_dead()&&bite,self.settings.difficulty);
+        if ticks>0{self.survival.effects.apply_java_duration(EffectKind::Poison,0,ticks as f32/20.);}
+    }
     fn play_mob_hit_voice(&mut self,kind:MobKind,pos:Vec3,died:bool){
         let (listener,right)=(self.player.eye(),self.right_vec());
         if kind==MobKind::Witch{
             if !died{self.audio.play_at(Sound::WitchHurt,listener,right,pos);}
             // All lethal paths use mob_loot_with_context, exactly one death sound.
-        }else{self.audio.play_at(Self::mob_voice(kind),listener,right,pos);}
+        }else if kind==MobKind::Husk{if !died{self.audio.play_at(Sound::HuskHurt,listener,right,pos);}}else{self.audio.play_at(Self::mob_voice(kind),listener,right,pos);}
     }
     fn mob_voice(kind: MobKind) -> Sound {
+        if kind.is_slime(){return Sound::Silence;}
         Sound::MobAmbient(match kind {
             MobKind::Pig => MobVoice::Pig,
             MobKind::Cow | MobKind::MooshroomRed | MobKind::MooshroomBrown => MobVoice::Cow,
@@ -3249,9 +3268,10 @@ impl App {
             MobKind::Sheep => MobVoice::Sheep,
             MobKind::Rabbit => MobVoice::Rabbit,
             MobKind::Wolf=>MobVoice::Wolf,MobKind::Armadillo=>MobVoice::Armadillo,
-            MobKind::Witch=>MobVoice::Witch,
+            MobKind::Witch=>MobVoice::Witch,MobKind::Husk=>MobVoice::Husk,
+            MobKind::Slime|MobKind::MagmaCube=>unreachable!(),
             MobKind::Zombie => MobVoice::Zombie,
-            MobKind::Spider => MobVoice::Spider,
+            MobKind::Spider|MobKind::CaveSpider => MobVoice::Spider,
             MobKind::Enderman => MobVoice::Enderman,
             MobKind::Villager => MobVoice::Villager,
             MobKind::Golem => MobVoice::IronGolem,
@@ -3439,6 +3459,7 @@ impl App {
             let (listener,right)=(self.player.eye(),self.right_vec());
             self.audio.play_at(Sound::WitchDeath,listener,right,pos);
         }
+        if kind==MobKind::Husk{let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::HuskDeath,listener,right,pos);}
         if advancement_player&&killed_by_player&&mob.as_ref().is_some_and(|m|m.health<=0.&&m.kind==kind){
             self.observe_qa_player_kill(crate::advancement::mob_entity_key(kind));
         }
@@ -3472,6 +3493,9 @@ impl App {
                 roll(&mut ghost)
             }
         };
+        if let Some(m)=mob.as_mut().filter(|m|m.kind.is_slime()){
+            let children=m.split_slime(&self.mobs);self.mobs.extend(children);
+        }
         for stack in stacks {
             self.drops.push(DroppedItem::new(stack, pos + Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 2.0, 0.0)));
         }
@@ -3481,7 +3505,7 @@ impl App {
     #[cfg(feature="experimental-jukebox-loot")]
     fn hit_causal_arrow_mob(&mut self,index:usize,damage:f32,projectile:&Projectile,data:Option<&crate::vanilla_data::VanillaData>){
         let Some(mob)=self.mobs.get_mut(index)else{return;};
-        let died=mob.hurt(damage,projectile.vel);
+        let died=mob.hurt_physical(damage,projectile.vel);
         let (kind,pos)=(mob.kind,mob.pos);
         self.play_mob_hit_voice(kind,pos,died);
         self.particles.burst_hit(projectile.pos,crate::texture::TILE_WOOL);
@@ -3959,7 +3983,7 @@ impl App {
         self.particles
             .burst_hit(hit_pos, crate::texture::TILE_WOOL);
         let mob = &mut self.mobs[index];
-        let died = mob.hurt(damage, dir);
+        let died = mob.hurt_physical(damage, dir);
         let (kind, pos) = (mob.kind, mob.pos);
         self.play_mob_hit_voice(kind,pos,died);
         if self.survival.mode == GameMode::Survival {
@@ -4881,7 +4905,7 @@ impl App {
         let Some(held) = self.held_stack() else { return false };
         if held.item == ITEM_WATER_BUCKET && self.capture_cod() { return true; }
         match held.item {
-            crate::item::ITEM_COD_BUCKET|crate::item::ITEM_SALMON_BUCKET => self.release_cod(hit),
+            crate::item::ITEM_COD_BUCKET|crate::item::ITEM_SALMON_BUCKET|crate::item::ITEM_PUFFERFISH_BUCKET|crate::item::ITEM_TROPICAL_FISH_BUCKET => self.release_cod(hit),
             ITEM_BUCKET => {
                 let pos = hit
                     .filter(|h| crate::block::cauldron_level(h.id).is_some())
@@ -4978,7 +5002,9 @@ impl App {
             return;
         }
         let remaining = remaining - dt;
-        if remaining > 0.0 {
+        // 32 ticks de leite/poções ou 40 de mel a 20 Hz deixam
+        // resíduo f32 inferior a 1 µs. Não atrasar o término em um tick.
+        if remaining > 1e-6 {
             self.drink = Some((slot, item, remaining));
             return;
         }
@@ -5486,7 +5512,7 @@ impl App {
         // célula do alçapão; o caso normal não faz um segundo DDA.
         let hit = if hit.is_some_and(|h| crate::block::is_trapdoor(h.id)||crate::flower_pot::Pot::from_id(h.id).is_some())
             && !matches!(self.held_stack().map(|s| s.item),
-                Some(ITEM_BUCKET | ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET | crate::item::ITEM_COD_BUCKET | crate::item::ITEM_SALMON_BUCKET
+                Some(ITEM_BUCKET | ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET | crate::item::ITEM_COD_BUCKET | crate::item::ITEM_SALMON_BUCKET | crate::item::ITEM_PUFFERFISH_BUCKET | crate::item::ITEM_TROPICAL_FISH_BUCKET
                     | ITEM_GLASS_BOTTLE | crate::item::ITEM_WATER_BOTTLE)) {
             raycast_selection(&self.world, eye, dir, 6.0)
         } else { hit };
@@ -9480,6 +9506,21 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar lulas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        if !self.world.set_slime_records(&crate::slime::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_slime_records(&crate::slime::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar slimes. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
+        if !self.world.set_husk_records(&crate::husk::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_husk_records(&crate::husk::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar zumbis do deserto. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
+        if !self.world.set_cave_spider_records(&crate::cave_spider::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_cave_spider_records(&crate::cave_spider::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar aranhas das cavernas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         if !self.world.set_witch_records(&crate::witch::snapshot(&self.mobs))
             || self.inactive.iter_mut().any(|d|!d.world.set_witch_records(&crate::witch::snapshot(&d.mobs))){
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar bruxas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
@@ -9873,6 +9914,9 @@ impl App {
                         let ok=crate::wolf::restore(&mut state.mobs,&state.world.take_wolf_records());debug_assert!(ok);
                         let ok=crate::armadillo::restore(&mut state.mobs,&state.world.take_armadillo_records(),0);debug_assert!(ok);
                         let ok=crate::witch::restore(&mut state.mobs,&state.world.take_witch_records());debug_assert!(ok);
+                        let ok=crate::slime::restore(&mut state.mobs,&state.world.take_slime_records());debug_assert!(ok);
+                        let ok=crate::husk::restore(&mut state.mobs,&state.world.take_husk_records());debug_assert!(ok);
+                        let ok=crate::cave_spider::restore(&mut state.mobs,&state.world.take_cave_spider_records());debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -9950,6 +9994,9 @@ impl App {
                 let ok=crate::wolf::restore(&mut self.mobs,&self.world.take_wolf_records());debug_assert!(ok);
                 let ok=crate::armadillo::restore(&mut self.mobs,&self.world.take_armadillo_records(),0);debug_assert!(ok);
                 let ok=crate::witch::restore(&mut self.mobs,&self.world.take_witch_records());debug_assert!(ok);
+                let ok=crate::slime::restore(&mut self.mobs,&self.world.take_slime_records());debug_assert!(ok);
+                let ok=crate::husk::restore(&mut self.mobs,&self.world.take_husk_records());debug_assert!(ok);
+                let ok=crate::cave_spider::restore(&mut self.mobs,&self.world.take_cave_spider_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -10151,7 +10198,7 @@ impl App {
                             #[cfg(not(feature="experimental-jukebox-loot"))]
                             {
                             let mob = &mut self.mobs[index];
-                            let died = mob.hurt(damage, projectile.vel);
+                            let died = mob.hurt_physical(damage, projectile.vel);
                             let (kind, pos) = (mob.kind, mob.pos);
                             self.play_mob_hit_voice(kind,pos,died);
                             self.particles.burst_hit(projectile.pos, crate::texture::TILE_WOOL);
@@ -10923,6 +10970,7 @@ impl App {
             },
         );
         self.play_witch_actions(&outcome.witch_sounds);
+        for &pos in &outcome.husk_converted{let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::HuskConvert,listener,right,pos);}
         for &center in &outcome.creeper_ignited {
             let (listener, right) = (self.player.eye(), self.right_vec());
             self.audio.play_at(Sound::CreeperFuse, listener, right, center);
@@ -10944,6 +10992,8 @@ impl App {
                 .survival
                 .damage_reduced(self.hostile_damage(outcome.player_damage), &self.items);
             self.player.knockback = self.player.knockback + outcome.player_knockback;
+            self.apply_husk_hunger(&outcome,applied);
+            self.apply_cave_spider_poison(&outcome,applied);
             println!(
                 "Zumbi bateu: -{applied:.0} de vida ({:.0}/20)",
                 self.survival.health
@@ -10961,14 +11011,14 @@ impl App {
                 self.eco_projecao.esquecer(eco_id);
             }
             if !morte.juvenile {
-                let ghost = (morte.pig_saddled || morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
+                let ghost = morte.slime.and_then(|(size,rng)|Mob::dead_slime(morte.kind,morte.pos,morte.id,size,rng)).or_else(|| (morte.pig_saddled || morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
                     let mut mob = Mob::new(morte.kind, morte.pos, morte.id);
                     mob.burn_timer = 0.5;
                     mob.restore_sheared(morte.sheared);
                     mob.restore_pig_saddle(morte.pig_saddled);
                     mob.restore_wool_color(morte.wool_color);
                     mob
-                });
+                }));
                 self.mob_loot(morte.kind, morte.pos, ghost, false);
             }
         }
@@ -13164,7 +13214,7 @@ impl App {
         // de ataque acabou de disparar.
         let speed = (mob.vel.x * mob.vel.x + mob.vel.z * mob.vel.z).sqrt();
         let arm_raise = match mob.kind {
-            MobKind::Zombie | MobKind::PigZombie => 1.0,
+            MobKind::Zombie | MobKind::PigZombie | MobKind::Husk => 1.0,
             MobKind::WitherSkeleton => 0.4,
             _ => 0.0,
         };
@@ -13378,7 +13428,9 @@ fn push_dropped_item_bounded(
         // models of actual blocks with inventory projections.
         crate::item::ITEM_SHULKER_BOX => None, // item-entidade, não é o sprite plano do casco
         _ if def.places.is_none()
-            || matches!(def.id, crate::item::ITEM_REDSTONE | crate::item::ITEM_CAKE) =>
+            || matches!(def.id, crate::item::ITEM_REDSTONE | crate::item::ITEM_CAKE
+                | crate::item::ITEM_SWEET_BERRIES
+                | crate::item::ITEM_BROWN_MUSHROOM | crate::item::ITEM_RED_MUSHROOM) =>
         {
             let atlas = crate::viewmodel::sprite_atlas();
             atlas.drop_layers.get(&def.id).copied().filter(|&tile| u32::from(tile) < drop_layer_limit).or_else(|| {
@@ -23141,7 +23193,7 @@ fn advancement_potion_take_cod_capture_real_app_and_reopens(){
     let d=fish+Vec3::new(0.,0.12,0.)-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
     app.cod.restore(&[]);assert!(!app.capture_cod());assert_eq!(app.survival.experience.total,2);
     let named=crate::item::ItemName::new("Rio").unwrap();
-    let wounded=crate::cod::CodRecord{species:crate::cod::FishSpecies::Cod,id:1,pos:fish,yaw:0.,health:1,name:Some(named)};
+    let wounded=crate::cod::CodRecord{species:crate::cod::FishSpecies::Cod,puff:crate::pufferfish::PuffState::Small,tropical:None,id:1,pos:fish,yaw:0.,health:1,name:Some(named)};
     assert!(app.cod.restore(&[wounded]));
     assert!(app.capture_cod());assert!(app.cod.records().next().is_none());
     assert_eq!(app.survival.inventory.slots[0].unwrap().item,crate::item::ITEM_COD_BUCKET);
@@ -23652,3 +23704,6 @@ fn note_block_qa_app_click_hold_save_power_drop(){
 
 #[cfg(test)]
 mod cave_vine_app_tests;
+#[cfg(test)] mod slime_app_test;
+#[cfg(test)] mod husk_app_test;
+#[cfg(test)] mod cave_spider_app_test;

@@ -175,3 +175,24 @@ fn vila_tem_fileira_de_beterraba_na_horta_existente() {
         assert_eq!(entries.get(&IVec3::new(p.x, p.y - 1, p.z)), Some(&FARMLAND));
     }
 }
+
+#[test]
+#[ignore="usa somente o JAR Java local fornecido pelo jogador"]
+fn beetroot_soup_real_local_recipe_1211(){
+    let path=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_STEW_JAVA").unwrap());
+    let data=jogo_voxel::vanilla_data::load_from_path(&path).unwrap();let r=ItemRegistry::new();
+    let recipe=data.recipes.iter().find(|recipe|recipe.output==ITEM_BEETROOT_SOUP).unwrap();
+    assert!(data.local_recipe_keys(recipe).iter().any(|k|k.ends_with("beetroot_soup")));
+    let mut placements=0;
+    for a in 0..9{for b in a+1..9{for bowl in 0..9{
+        if bowl==a || bowl==b {continue}
+        let mut g=CraftingGrid::new(3,3);
+        for slot in 0..9{
+            if slot==a || slot==b{continue}
+            g.cells[slot]=Some(ItemStack::new(&r,if slot==bowl{ITEM_BOWL}else{ITEM_BEETROOT},1));
+        }
+        assert_eq!(g.craft_once(&data.recipes,&r).unwrap(),ItemStack::new(&r,ITEM_BEETROOT_SOUP,1));
+        placements+=1;
+    }}}
+    assert_eq!(placements,252);println!("BEETROOT_SOUP_REAL_RECIPE_OK placements=252");
+}

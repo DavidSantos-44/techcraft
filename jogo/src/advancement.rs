@@ -161,13 +161,13 @@ pub fn mob_entity_key(kind:crate::mobs::MobKind)->&'static str{
         Rabbit=>"minecraft:rabbit",Ghast=>"minecraft:ghast",WitherSkeleton=>"minecraft:wither_skeleton",
         Skeleton=>"minecraft:skeleton",Creeper=>"minecraft:creeper",Cow=>"minecraft:cow",
         Chicken=>"minecraft:chicken",Squid=>"minecraft:squid",GlowSquid=>"minecraft:glow_squid",
-        MooshroomRed|MooshroomBrown=>"minecraft:mooshroom",Wolf=>"minecraft:wolf",Armadillo=>"minecraft:armadillo",Witch=>"minecraft:witch",
+        MooshroomRed|MooshroomBrown=>"minecraft:mooshroom",Wolf=>"minecraft:wolf",Armadillo=>"minecraft:armadillo",Witch=>"minecraft:witch",Slime=>"minecraft:slime",MagmaCube=>"minecraft:magma_cube",Husk=>"minecraft:husk",CaveSpider=>"minecraft:cave_spider",
     }
 }
 fn known_entity(entity:&str)->bool{
     use crate::mobs::MobKind::*;
     [Pig,Sheep,Zombie,PigZombie,Villager,Golem,Enderman,Blaze,Spider,Rabbit,Ghast,
-        WitherSkeleton,Skeleton,Creeper,Cow,Chicken,Squid,GlowSquid,MooshroomRed,MooshroomBrown,Wolf,Witch].into_iter().any(|k|mob_entity_key(k)==entity)
+        WitherSkeleton,Skeleton,Creeper,Cow,Chicken,Squid,GlowSquid,MooshroomRed,MooshroomBrown,Wolf,Witch,Slime,MagmaCube,Husk,CaveSpider].into_iter().any(|k|mob_entity_key(k)==entity)
         ||matches!(entity,"minecraft:ender_dragon"|"minecraft:wither"|"minecraft:shulker")
 }
 /// OnKilledCriterion 1.21.1: somente identidade e dimensão da vítima
@@ -260,6 +260,8 @@ fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Opti
             let bucket=match item.get("items")?.as_str()?{
                 "minecraft:cod_bucket"=>crate::item::ITEM_COD_BUCKET,
                 "minecraft:salmon_bucket"=>crate::item::ITEM_SALMON_BUCKET,
+                "minecraft:pufferfish_bucket"=>crate::item::ITEM_PUFFERFISH_BUCKET,
+                "minecraft:tropical_fish_bucket"=>crate::item::ITEM_TROPICAL_FISH_BUCKET,
                 _=>return None,
             };
             Some(Criterion::FilledBucket(bucket))
@@ -753,7 +755,7 @@ fn container_advancement_exact_cod_and_potion_rules(){
     let rows=vec![
         make("nether/qa_potion","brewed_potion","{}"),
         make("husbandry/qa_cod","filled_bucket",r#"{"item":{"items":"minecraft:cod_bucket"}}"#),
-        make("husbandry/qa_tropical","filled_bucket",r#"{"item":{"items":"minecraft:tropical_fish_bucket"}}"#),
+        make("husbandry/qa_tadpole_unimplemented","filled_bucket",r#"{"item":{"items":"minecraft:tadpole_bucket"}}"#),
         make("nether/qa_potion_filter","brewed_potion",r#"{"potion":"minecraft:strength"}"#),
         make("husbandry/qa_cod_extra","filled_bucket",r#"{"item":{"items":"minecraft:cod_bucket","count":2}}"#),
     ];

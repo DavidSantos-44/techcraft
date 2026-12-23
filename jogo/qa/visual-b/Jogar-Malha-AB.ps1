@@ -62,7 +62,7 @@ try {
     $withQueue=$false
     if(Test-Path -LiteralPath $manifestPath -PathType Leaf) {
         $manifest=Get-Content -LiteralPath (RealFile $manifestPath) -Raw | ConvertFrom-Json
-        $withQueue=$manifest.tipo -cin @('previa-geral-19','previa-geral-20')
+        $withQueue=$manifest.tipo -cin @('previa-geral-19','previa-geral-20','previa-geral-21')
     }
     Get-ChildItem Env: | Where-Object {$_.Name -like 'TECHCRAFT_QA_*'} |
         ForEach-Object {Remove-Item -LiteralPath ('Env:'+$_.Name)}

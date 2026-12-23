@@ -1051,7 +1051,7 @@ fn instant_health_delta(kind: EffectKind, amplifier: u8, factor: f32, undead: bo
 
 fn ignores_poison_and_regen(kind: MobKind, tags: Option<&crate::vanilla_data::TagBake>) -> bool {
     tags.and_then(|t| t.get("entity_type", "ignores_poison_and_regen"))
-        .map_or_else(|| matches!(kind, MobKind::Zombie | MobKind::PigZombie |
+        .map_or_else(|| matches!(kind, MobKind::Zombie | MobKind::Husk | MobKind::PigZombie |
             MobKind::Skeleton | MobKind::WitherSkeleton), |tag| tag.mobs.contains(&kind))
 }
 
@@ -1088,13 +1088,14 @@ pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool
     }
     // Java 1.20.5+ usa a tag entity_type/ignores_poison_and_regen.
     // Reutiliza a tag local já convertida, sem reler arquivos em jogo.
+    if kind==EffectKind::Poison&&mob.kind==MobKind::CaveSpider{return false;}
     if matches!(kind, EffectKind::Poison | EffectKind::Regeneration) {
         if ignores_poison_and_regen(mob.kind, crate::vanilla_data::global().map(|d| &d.tags)) {
             return false;
         }
     }
     if kind.is_instant() {
-        let undead = matches!(mob.kind, MobKind::Zombie | MobKind::PigZombie |
+        let undead = matches!(mob.kind, MobKind::Zombie | MobKind::Husk | MobKind::PigZombie |
             MobKind::Skeleton | MobKind::WitherSkeleton);
         let delta = instant_health_delta(kind, amplifier, factor, undead);
         if delta > 0.0 {

@@ -133,6 +133,10 @@ mod tests {
         let scenes20=["qa-farol-e-efeitos-sobrepostos","qa-nove-lobos-e-coleiras","qa-tatu-e-filhote","qa-salmao-e-bacalhau",
             "qa-bruxa","qa-bloco-musical","qa-bagas-doces-e-luminosas"];
         if has_geral20 {expected.extend(scenes20);}
+        let has_geral21=std::env::var_os("TECHCRAFT_TEST_GENERAL21_ROOT").as_deref()==Some(root.as_os_str());
+        let scenes21=["qa-cozinha-e-efeitos","qa-baiacu-e-peixes-tropicais","qa-slimes-e-cubos-de-magma",
+            "qa-zumbis-do-deserto","qa-aranhas-das-cavernas","qa-ejetor-escudo-e-suporte"];
+        if has_geral21 {expected.extend(scenes21);}
 
         expected.sort_unstable();
         let mut actual: Vec<_> = entries.iter().map(|entry| entry.slug.as_str()).collect();
@@ -407,6 +411,31 @@ mod tests {
                 assert!(!app.mobs.iter().any(|m|matches!(m.kind,MobKind::Armadillo|MobKind::Witch)));
             }
             println!("GENERAL20_SCENES_MENU_OK worlds=7 switch=14 source_unchanged=7 isolated=1");
+        }
+
+        if has_geral21{
+            for slug in scenes21{
+                let e=entry(slug);let source=fs::read(&e.save_path).unwrap();
+                app.load_save_with_phantom_scope(&e.save_path,Some(&root),None,Some(&root),true).unwrap();
+                match slug{
+                    "qa-cozinha-e-efeitos"=>{assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_HONEY_BOTTLE),2);
+                        assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_ENCHANTED_GOLDEN_APPLE),2);},
+                    "qa-baiacu-e-peixes-tropicais"=>{assert_eq!(app.cod.records().count(),3);
+                        assert_eq!(app.cod.records().filter(|r|r.species==crate::cod::FishSpecies::Tropical).count(),2);},
+                    "qa-slimes-e-cubos-de-magma"=>{assert_eq!(app.mobs.iter().filter(|m|m.kind.is_slime()).count(),2);},
+                    "qa-zumbis-do-deserto"=>{assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Husk).count(),2);},
+                    "qa-aranhas-das-cavernas"=>{assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::CaveSpider).count(),2);},
+                    "qa-ejetor-escudo-e-suporte"=>{assert!(crate::armor_stand::qa_scope(&app.world));assert!(app.survival.offhand().is_none());
+                        assert_eq!(app.world.dispensers.inventories[&IVec3::new(4,150,4)].slots[0].unwrap().item,crate::item::ITEM_SHIELD);},
+                    _=>unreachable!(),
+                }
+                assert_eq!(fs::read(&e.save_path).unwrap(),source);
+                app.load_save_with_phantom_scope(&snow.save_path,Some(&root),None,Some(&root),true).unwrap();
+                assert!(app.beacons.is_empty());assert_eq!(app.cod.records().count(),0);
+                assert!(!app.mobs.iter().any(|m|m.kind.is_slime()||matches!(m.kind,MobKind::Husk|MobKind::CaveSpider)));
+                assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_ENCHANTED_GOLDEN_APPLE),0);
+            }
+            println!("GENERAL21_SCENES_MENU_OK worlds=6 switch=12 source_unchanged=6 isolated=1");
         }
 
         // O arquivo que passou pelo lançador também é decodificado de verdade.

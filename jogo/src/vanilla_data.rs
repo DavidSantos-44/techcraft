@@ -669,6 +669,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("fatia de melancia reluzente", &["item.minecraft.glistering_melon_slice"]),
     ("balde de bacalhau", &["item.minecraft.cod_bucket"]),
     ("balde de salmão", &["item.minecraft.salmon_bucket"]),
+    ("balde de baiacu", &["item.minecraft.pufferfish_bucket"]),
+    ("balde de peixe tropical", &["item.minecraft.tropical_fish_bucket"]),
     ("sela", &["item.minecraft.saddle"]),
     ("cenoura", &["item.minecraft.carrot", "block.minecraft.carrots"]),
     ("cenoura dourada", &["item.minecraft.golden_carrot"]),
@@ -686,6 +688,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("po de blaze", &["item.minecraft.blaze_powder"]),
     ("lagrima de ghast", &["item.minecraft.ghast_tear"]),
     ("creme de magma", &["item.minecraft.magma_cream"]),
+    ("bola de slime",&["item.minecraft.slime_ball"]),
     ("verruga infernal", &["item.minecraft.nether_wart", "block.minecraft.nether_wart"]),
     ("garrafa de vidro", &["item.minecraft.glass_bottle"]),
     ("garrafa com agua", &["item.minecraft.potion.effect.water"]),
@@ -719,6 +722,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("maca", &["item.minecraft.apple"]),
     ("pao", &["item.minecraft.bread"]),
     ("maca dourada", &["item.minecraft.golden_apple"]),
+    ("maca dourada encantada", &["item.minecraft.enchanted_golden_apple"]),
     ("bola de neve", &["item.minecraft.snowball"]),
     ("polvora", &["item.minecraft.gunpowder"]),
     ("elitros", &["item.minecraft.elytra"]),
@@ -1414,7 +1418,8 @@ impl IdResolver {
                     if let Some(id) = key.strip_prefix(prefix) {
                         // Poção tem ID genérico; um livro encantado exige
                         // componentes que este resolvedor de IDs não lê.
-                        if id.contains('.') || id == "enchanted_book" {
+                        if id.contains('.') || id == "enchanted_book" || id == "enchanted_golden_apple" {
+                            // Maçã encantada: inventário QA sem loot comum até validar a fonte local real.
                             continue;
                         }
                         by_vanilla_id.entry(id.to_string()).or_insert(our_name);
@@ -3378,6 +3383,7 @@ pub const OWN_DISPLAY_NAMES: &[(&str, &str)] = &[
     ("pao", "Pão"),
     ("maca", "Maçã"),
     ("maca dourada", "Maçã dourada"),
+    ("maca dourada encantada", "Maçã dourada encantada"),
     ("carvao", "Carvão"),
     ("carvao vegetal", "Carvão vegetal"),
     ("pa de madeira", "Pá de madeira"),
@@ -3965,4 +3971,22 @@ mod dye_resolution_test {
         assert_eq!(resolver.blocks("dandelion"),Some([DANDELION_BLOCK].as_slice()));
         println!("DYE_RESOLVER_OK wool=16 dyes=16 distinct_flowers=2");
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore="requer o JAR original local; audita fonte do templo sem habilitar loot"]
+fn enchanted_golden_apple_audit_real_chest(){
+    let path=std::env::var_os("TECHCRAFT_JAVA_REF").expect("caminho local do JAR");
+    let pieces=read_pieces(std::path::Path::new(&path)).unwrap();
+    let (_,bytes)=pieces.loot.iter().find(|(key,_)|key=="chests/desert_pyramid").expect("loot original templo");
+    let raw=std::str::from_utf8(bytes).unwrap();assert!(raw.contains("\"minecraft:enchanted_golden_apple\""));
+    let mut resolver=IdResolver::new();
+    assert!(!resolver.by_vanilla_id.contains_key("enchanted_golden_apple"));
+    resolver.by_vanilla_id.insert("enchanted_golden_apple".into(),"maca dourada encantada");
+    let data=crate::vanilla_loot::bake_loot(&pieces.loot,&resolver);
+    let table=data.chest_table(crate::vanilla_loot::ChestLootKind::DesertTemple).expect("tabela real inteira convertida");
+    let registry=ItemRegistry::new();
+    let count=(0..65536).filter(|&seed|table.roll(&crate::vanilla_loot::LootContext::new(seed),&registry,&|_|None).iter().any(|s|s.item==crate::item::ITEM_ENCHANTED_GOLDEN_APPLE)).count();
+    assert!(count>0);println!("ENCHANTED_GOLDEN_APPLE_REAL_LOOT_OK temple_positive={count}/65536");
 }

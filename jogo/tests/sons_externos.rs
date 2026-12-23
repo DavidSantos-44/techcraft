@@ -282,7 +282,7 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra, folhas e arbusto (6); mais o clique legado
     // random/click = 13 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 93+jogo_voxel::note_block::Instrument::ALL.len());
+    assert_eq!(pack.events_total(), 97+jogo_voxel::note_block::Instrument::ALL.len());
     assert_eq!(pack.events_covered(), 13);
     for i in jogo_voxel::note_block::Instrument::ALL { assert!(pack.chosen_file(Sound::NoteBlock(i,12),0).is_none()); }
     assert!(!pack.has_rain());
@@ -829,7 +829,7 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: 93 eventos anteriores mais uma amostra por instrumento.
+    // 97 eventos anteriores mais uma amostra por instrumento.
     let dir = TempDir::new("completo");
     for rel in [
         "sons/sounds/dig/grass1.ogg",
@@ -904,14 +904,18 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         dir.write(rel, FIXTURE_OGG);
     }
     use jogo_voxel::note_block::Instrument;
-    let entries=Instrument::ALL.into_iter().enumerate().map(|(n,i)|{
+    let mut entries=Instrument::ALL.into_iter().enumerate().map(|(n,i)|{
         dir.write(&format!("sons/sounds/fixture/note_{n}.ogg"),FIXTURE_OGG);
         format!("\"{}\":{{\"sounds\":[\"fixture/note_{n}\"]}}",i.event()[0])
     }).collect::<Vec<_>>().join(",");
     dir.write("sons/sounds/qa/armadillo.ogg", FIXTURE_OGG);
+    for name in ["ambient","hurt","death","converted_to_zombie"]{
+        dir.write(&format!("sons/sounds/custom/husk/{name}.ogg"),FIXTURE_OGG);
+        entries.push_str(&format!(",\"entity.husk.{name}\":{{\"sounds\":[\"custom/husk/{name}\"]}}"));
+    }
     dir.write("sons/sounds.json",format!(r#"{{"entity.armadillo.ambient":{{"sounds":["qa/armadillo"]}},{entries}}}"#).as_bytes());
     let mut pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
-    let expected=93+Instrument::ALL.len();
+    let expected=97+Instrument::ALL.len();
     assert_eq!(pack.events_covered(), pack.events_total());
     assert_eq!(pack.events_total(), expected);
     assert!(pack.has_rain());
@@ -1289,4 +1293,22 @@ fn note_block_local_event_fixed_pitch_no_jitter_and_no_synthetic_fallback(){
         assert!(jogo_voxel::audio::synth(Sound::NoteBlock(i,12),RATE,0).is_empty());
     }
     println!("NOTE_LOCAL_AUDIO_OK semitone=25 octaves=2 no_jitter=1 head_unpitched=1 missing=1 invalid=1 fixture_only=1 instruments={}",I::ALL.len());
+}
+
+#[test]
+fn husk_eventos_originais_sem_sintese(){
+    use jogo_voxel::audio::MobVoice;
+    let dir=TempDir::new("husk-audio");
+    let pairs=[(Sound::MobAmbient(MobVoice::Husk),"ambient"),(Sound::HuskHurt,"hurt"),(Sound::HuskDeath,"death"),(Sound::HuskConvert,"converted_to_zombie")];
+    for (sound,name) in pairs{
+        dir.write(&format!("pack/assets/minecraft/sounds/custom/husk/{name}.ogg"),FIXTURE_OGG);
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    dir.write("pack/assets/minecraft/sounds.json",br#"{"entity.husk.ambient":{"sounds":["custom/husk/ambient"]},"entity.husk.hurt":{"sounds":["custom/husk/hurt"]},"entity.husk.death":{"sounds":["custom/husk/death"]},"entity.husk.converted_to_zombie":{"sounds":["custom/husk/converted_to_zombie"]}}"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,name) in pairs{
+        assert_eq!(p.chosen_file(sound,0).as_deref(),Some(format!("sounds/custom/husk/{name}.ogg").as_str()));
+        assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
+    }
+    println!("HUSK_LOCAL_AUDIO_OK events=4 synthetic_fallback=0 distinct=4");
 }

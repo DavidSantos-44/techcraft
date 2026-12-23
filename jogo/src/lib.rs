@@ -6,6 +6,9 @@
 
 pub mod alchemy;
 pub mod witch;
+pub mod slime;
+pub mod husk;
+pub mod cave_spider;
 pub mod ambience;
 pub mod anim;
 pub mod audio;
@@ -28,6 +31,8 @@ pub mod boat;
 mod vehicle;
 pub mod minecart;
 pub mod cod;
+pub mod pufferfish;
+pub mod tropical_fish;
 pub mod squid;
 pub mod sign;
 pub mod cat_spawn;

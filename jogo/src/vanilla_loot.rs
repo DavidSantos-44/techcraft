@@ -299,6 +299,7 @@ pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
         MobKind::GlowSquid => "glow_squid",
         MobKind::Wolf => "wolf",MobKind::Armadillo=>"armadillo",
         MobKind::Witch => "witch",
+        MobKind::Slime=>"slime",MobKind::MagmaCube=>"magma_cube",MobKind::Husk=>"husk",MobKind::CaveSpider=>"cave_spider",
     }
 }
 
@@ -326,11 +327,12 @@ pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
         "glow_squid" => MobKind::GlowSquid,
         "wolf" => MobKind::Wolf,"armadillo"=>MobKind::Armadillo,
         "witch" => MobKind::Witch,
+        "slime"=>MobKind::Slime,"magma_cube"=>MobKind::MagmaCube,"husk"=>MobKind::Husk,"cave_spider"=>MobKind::CaveSpider,
         _ => return None,
     })
 }
 
-pub const ALL_MOBS: [MobKind; 23] = [
+pub const ALL_MOBS: [MobKind; 27] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Zombie,
@@ -347,7 +349,7 @@ pub const ALL_MOBS: [MobKind; 23] = [
     MobKind::Chicken,
     MobKind::Skeleton,
     MobKind::Creeper,
-    MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,
+    MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,MobKind::CaveSpider,
 ];
 
 /// Baús de estrutura nossos e a tabela vanilla correspondente.
@@ -450,6 +452,7 @@ pub struct LootContext {
     /// Há uma entidade causadora (jogador/mob) — `entity_properties
     /// this {}`. Explosão e bloco sem suporte não têm.
     pub has_entity: bool,
+    pub slime_size:Option<u8>,
     pub block_props: Vec<(&'static str, &'static str)>,
 }
 
@@ -467,6 +470,7 @@ impl LootContext {
             tool: None,
             on_fire: false,
             has_entity: false,
+            slime_size:None,
             block_props: Vec::new(),
         }
     }
@@ -612,6 +616,7 @@ enum Condition {
     BlockStateProperty(Vec<(String, String)>),
     /// `entity_properties` reduzido ao que sabemos responder.
     Entity { on_fire: Option<bool>, is_attacker: bool },
+    SlimeSize{min:u8,max:u8},
     #[cfg(feature="experimental-jukebox-loot")]
     EntityType{subject:EntitySubject,types:Vec<String>},
     /// Nunca verdadeiro no nosso universo (ex.: dano de fogo de
@@ -660,6 +665,7 @@ impl Condition {
                     .iter()
                     .any(|(k, v)| k == key && v == value)
             }),
+            Condition::SlimeSize{min,max}=>ctx.slime_size.is_some_and(|n|n>=*min&&n<=*max),
             Condition::Entity { on_fire, is_attacker } => {
                 if *is_attacker && !ctx.has_entity {
                     return false;
@@ -1196,6 +1202,27 @@ impl Converter<'_> {
         let predicate = json.get("predicate");
         #[cfg(feature="experimental-jukebox-loot")]
         if predicate.is_some_and(|p|!matches!(p,Json::Obj(_))){return Err("predicado de entidade inválido".into());}
+        if entity=="this"{
+            if let Some(Json::Obj(fields))=predicate{
+                if fields.len()==1&&fields[0].0=="type_specific"{
+                    let Json::Obj(parts)=&fields[0].1 else{return Err("type_specific inválido".into());};
+                    if parts.len()!=2||fields[0].1.get("type").and_then(Json::as_str)!=Some("minecraft:slime"){return Err("type_specific sem equivalente".into());}
+                    let n=|j:&Json|j.as_f64().filter(|x|x.is_finite()&&x.fract()==0.&&(1. ..=127.).contains(x)).map(|x|x as u8).ok_or("tamanho slime inválido");
+                    let (min,max)=match fields[0].1.get("size"){
+                        Some(Json::Num(_))=>{let x=n(fields[0].1.get("size").unwrap())?;(x,x)},
+                        Some(Json::Obj(bounds))=>{
+                            if bounds.is_empty()||bounds.iter().any(|(k,_)|k!="min"&&k!="max")||bounds.len()>2{return Err("faixa slime inválida".into());}
+                            let min=fields[0].1.get("size").unwrap().get("min").map(n).transpose()?.unwrap_or(1);
+                            let max=fields[0].1.get("size").unwrap().get("max").map(n).transpose()?.unwrap_or(127);
+                            (min,max)
+                        },
+                        _=>return Err("size slime ausente".into()),
+                    };
+                    if min>max{return Err("faixa slime invertida".into());}
+                    return Ok(Condition::SlimeSize{min,max});
+                }
+            }
+        }
         let mut on_fire = None;
         #[cfg(feature="experimental-jukebox-loot")]
         let mut type_predicate=None;
@@ -1274,6 +1301,24 @@ impl Converter<'_> {
         let Some(predicate) = json.get("predicate") else {
             return Err("damage_source_properties sem predicate".into());
         };
+        // Frog is not a modeled source yet. Official slime/magma loot
+        // contains a frog-only branch; refuse unknown fields and only mark
+        // precisely the absent frog/variant predicate as impossible.
+        if let Json::Obj(root)=predicate{
+            if root.len()==1&&root[0].0=="source_entity"{
+                let entity=&root[0].1;
+                if entity.get("type").and_then(Json::as_str)==Some("minecraft:frog"){
+                    if let Json::Obj(fields)=entity{
+                        if fields.len()==1{return Ok(Condition::Never);}
+                        if fields.len()==2&&entity.get("type_specific").is_some_and(|v|
+                            matches!(v,Json::Obj(p)if p.len()==2&&v.get("type").and_then(Json::as_str)==Some("minecraft:frog")
+                            &&matches!(v.get("variant").and_then(Json::as_str),Some("minecraft:warm"|"minecraft:cold"|"minecraft:temperate")))){
+                            return Ok(Condition::Never);
+                        }
+                    }
+                }
+            }
+        }
         #[cfg(feature="experimental-jukebox-loot")]
         if let Json::Obj(map)=predicate{
             // Suporta somente causa efetivamente modelada. Outras
@@ -1493,11 +1538,31 @@ impl Converter<'_> {
         let kind = match kind_id {
             "item" => {
                 let id = json.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                let item = self
-                    .resolver
-                    .item(id)
-                    .ok_or_else(|| format!("item {} sem equivalente", strip_namespace(id)))?;
-                EntryKind::Item(item)
+                if let Some(item)=self.resolver.item(id){EntryKind::Item(item)}
+                else{
+                    // In the local magma cube table, frog-only lamps are
+                    // unreachable until frog actors/variants exist. Leave
+                    // their exact Never condition attached, not an
+                    // equivalent item or a dropped condition.
+                    let expected=match strip_namespace(id){
+                        "pearlescent_froglight"=>Some("minecraft:warm"),
+                        "verdant_froglight"=>Some("minecraft:cold"),
+                        "ochre_froglight"=>Some("minecraft:temperate"),_=>None,
+                    };
+                    let frog_only=expected.is_some_and(|variant| matches!(json.get("conditions"),Some(Json::Arr(terms)) if terms.iter().any(|t|{
+                        let Some(p)=t.get("predicate")else{return false;};
+                        let Some(source)=p.get("source_entity")else{return false;};
+                        t.get("condition").and_then(Json::as_str)==Some("minecraft:damage_source_properties")
+                            &&matches!(p,Json::Obj(entries)if entries.len()==1)
+                            &&matches!(source,Json::Obj(entries)if entries.len()==2)
+                            &&source.get("type").and_then(Json::as_str)==Some("minecraft:frog")
+                            &&source.get("type_specific").is_some_and(|v|matches!(v,Json::Obj(entries)if entries.len()==2)
+                                &&v.get("type").and_then(Json::as_str)==Some("minecraft:frog")
+                                &&v.get("variant").and_then(Json::as_str)==Some(variant))
+                    })));
+                    if !frog_only{return Err(format!("item {} sem equivalente",strip_namespace(id)));}
+                    EntryKind::Empty
+                }
             }
             "empty" => EntryKind::Empty,
             "tag" => {
@@ -1871,4 +1936,25 @@ fn shulker_audita_probabilidade_no_jar_local() {
         assert!((n as f64 / N as f64 - p).abs() < 0.012);
     }
     println!("amostra de {N} sementes por nível: {counts:?}");
+}
+
+#[cfg(test)]
+#[test]
+fn enchanted_golden_apple_local_loot_only_no_invented_fallback(){
+    use crate::item::ITEM_ENCHANTED_GOLDEN_APPLE;
+    let fixture=br#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:enchanted_golden_apple"}]}]}"#;
+    let registry=ItemRegistry::new();
+    let absent=bake_loot(&[],&IdResolver::new());assert!(absent.chest_table(ChestLootKind::DesertTemple).is_none());
+    let raw=[("chests/desert_pyramid".into(),fixture.to_vec())];
+    let mut resolver=IdResolver::new();
+    assert!(bake_loot(&raw,&resolver).chest_table(ChestLootKind::DesertTemple).is_none());
+    // Injeção explícita somente no teste; nunca no resolvedor de mundos comuns.
+    resolver.by_vanilla_id.insert("enchanted_golden_apple".into(),"maca dourada encantada");
+    let baked=bake_loot(&raw,&resolver);
+    let table=baked.chest_table(ChestLootKind::DesertTemple).unwrap();
+    for seed in 0..32{
+        assert_eq!(table.roll(&LootContext::new(seed),&registry,&|_|None),vec![ItemStack::new(&registry,ITEM_ENCHANTED_GOLDEN_APPLE,1)]);
+    }
+    assert!(baked.chest_table(ChestLootKind::ShipwreckSupply).is_none());
+    println!("ENCHANTED_GOLDEN_APPLE_LOOT_OK fixture=32 absent=2 normal_disabled=1 no_fallback=1");
 }

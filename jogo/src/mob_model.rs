@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,Armadillo,Salmon,WitchBody,WitchHat,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,Armadillo,Salmon,WitchBody,WitchHat,Pufferfish,TropicalA,TropicalB,Slime,MagmaCube,Husk,CaveSpider,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 47;
+pub const ENTITY_SHEET_COUNT: u32 = 54;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::Armadillo,EntitySheet::Salmon,EntitySheet::WitchBody,EntitySheet::WitchHat,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::Armadillo,EntitySheet::Salmon,EntitySheet::WitchBody,EntitySheet::WitchHat,EntitySheet::Pufferfish,EntitySheet::TropicalA,EntitySheet::TropicalB,EntitySheet::Slime,EntitySheet::MagmaCube,EntitySheet::Husk,EntitySheet::CaveSpider,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -116,12 +116,12 @@ impl EntitySheet {
         use EntitySheet::*;
         match self {
             Chicken | Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
-            | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak | HangingSignOak | MooshroomRed | MooshroomBrown | WolfWild | WolfTame | WolfAngry => (64.0, 32.0),
+            | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak | HangingSignOak | MooshroomRed | MooshroomBrown | WolfWild | WolfTame | WolfAngry | Slime | MagmaCube | CaveSpider => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
             Bee|BeeNectar|BeeAngry|BeeAngryNectar=>(64.,64.),
-            Salmon=>(32.,32.),
+            Salmon|Pufferfish|TropicalA|TropicalB=>(32.,32.),
             EndCrystal => (128.0, 64.0),
             Dragon => (256.0, 256.0),
             _ => (64.0, 64.0),
@@ -130,11 +130,18 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
-        if self==Self::WitchBody {tex::TILE_WITCH_BODY}
+        if self==Self::Slime {tex::TILE_SLIME_SHEET}
+        else if self==Self::MagmaCube{tex::TILE_MAGMA_CUBE_SHEET}
+        else if self==Self::Husk{tex::TILE_HUSK_SHEET}
+        else if self==Self::CaveSpider{tex::TILE_CAVE_SPIDER_SHEET}
+        else if self==Self::WitchBody {tex::TILE_WITCH_BODY}
         else if self==Self::WitchHat {tex::TILE_WITCH_HAT}
         else if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
         else if self==Self::Armadillo{tex::TILE_ARMADILLO_SHEET}
         else if self==Self::Salmon{tex::TILE_SALMON_SHEET}
+        else if self==Self::Pufferfish{tex::TILE_PUFFERFISH_SHEET}
+        else if self==Self::TropicalA{tex::TILE_TROPICAL_A}
+        else if self==Self::TropicalB{tex::TILE_TROPICAL_B}
         else if self==Self::Squid{tex::TILE_SQUID_SHEET}
         else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
         else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
@@ -610,7 +617,20 @@ pub fn part_faces(part: &MobPart) -> [MobFace; 6] {
                 }
             }
             PartTex::Sheet { sheet, uv, size, mirror } => {
-                let (x, y, rw, rh, flip) = box_uv_rect(uv, size, mirror, face_idx);
+                let (x, y, rw, rh, flip) = if sheet==EntitySheet::Pufferfish&&size[2]==0. {
+                    // Só as duas faces verticais existem: amostrar a área
+                    // útil da primeira, sem deixar UV degenera cruzar a folha.
+                    if matches!(face_idx,2|3){(uv[0],uv[1],size[0],size[1],face_idx==3)}
+                    else{(uv[0],uv[1],0.,0.,false)}
+                }else if matches!(sheet,EntitySheet::TropicalA|EntitySheet::TropicalB)&&(size[0]==0.||size[2]==0.){
+                    let (u,v)=(uv[0],uv[1]);
+                    let (w,h,d)=(size[0],size[1],size[2]);
+                    if w==0.{
+                        if matches!(face_idx,4|5){(u,v+d,d,h,face_idx==5)}
+                        else{(u,v+d,0.,0.,false)}
+                    }else if face_idx==2{(u,v,w,h,false)}else if face_idx==3{(u+w,v,w,h,false)}
+                    else{(u,v,0.,0.,false)}
+                }else{box_uv_rect(uv,size,mirror,face_idx)};
                 let (sw, sh) = sheet.size();
                 // Margem de meio texel da camada: mip não vaza do
                 // retângulo vizinho da folha.
@@ -835,6 +855,7 @@ fn humanoid(
 /// Malha do indivíduo: a pele permanece ao retirar a camada de lã.
 pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<MobPart> {
     if mob.kind==MobKind::Armadillo{return armadillo_parts(mob.armadillo_rolled(),params.swing);}
+    if mob.kind.is_slime(){return slime_parts(mob.kind==MobKind::MagmaCube,mob.slime.squash,mob.slime.size);}
     if mob.kind==MobKind::Witch{return witch_parts(params,mob.id,mob.witch.drink.active.is_some());}
     if mob.kind==MobKind::Wolf{
         let sheet=if mob.wolf_tamed(){EntitySheet::WolfTame}else if mob.wolf_angered(){EntitySheet::WolfAngry}else{EntitySheet::WolfWild};
@@ -920,6 +941,34 @@ fn witch_parts(params:&MobModelParams,id:u64,drinking:bool)->Vec<MobPart>{
     parts
 }
 
+/// Local Java 64x32 sheet with the measured box layout. The gel layer
+/// uses the current shared entity material (no separate translucent pass yet).
+fn slime_parts(magma:bool,squash:f32,size:u8)->Vec<MobPart>{
+    let sheet=if magma{EntitySheet::MagmaCube}else{EntitySheet::Slime};
+    let part=|x,y,z,w,h,d,uv|MobPart::bx(x,y,z,w,h,d,tex::TILE_SLIME_BALL,tex::TILE_SLIME_BALL)
+        .sheet(sheet,uv,[w,h,d],false,[255;3],Feature::None);
+    let mut out=if magma{
+        let mut parts=vec![part(0.,2.,0.,4.,4.,4.,[0.,16.])];
+        for i in 0..8 {
+            let uv=match i{2=>[24.,10.],3=>[24.,19.],_=>[0.,i as f32]};
+            let shift=(4.-i as f32)*squash.max(0.)*1.7;
+            parts.push(part(0.,7.-i as f32+shift,0.,8.,1.,8.,uv));
+        }
+        parts
+    }else{
+        vec![part(0.,1.,0.,6.,6.,6.,[0.,16.]),
+            part(-2.25,4.,-2.5,2.,2.,2.,[32.,0.]),
+            part(2.25,4.,-2.5,2.,2.,2.,[32.,4.]),
+            part(0.5,2.,-3.,1.,1.,1.,[32.,8.]),
+            part(0.,0.,0.,8.,8.,8.,[0.,0.])]
+    };
+    let k=1./(1.+squash/(size as f32*0.5+1.)).max(0.1);
+    for p in &mut out{
+        let scale=|v:Vec3|Vec3::new(v.x*k,v.y/k,v.z*k);
+        p.min=scale(p.min);p.max=scale(p.max);p.pivot=scale(p.pivot);
+    }
+    out
+}
 /// O modelo completo de um mob, em coordenadas locais.
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
@@ -927,6 +976,7 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
         Armadillo=>armadillo_parts(false,params.swing),
         Wolf=>wolf_parts(EntitySheet::WolfWild,false,params.swing),
         Witch=>witch_parts(params,1,false),
+        Slime=>slime_parts(false,0.,1),MagmaCube=>slime_parts(true,0.,1),
 
         Squid|GlowSquid=>{
             let sheet=if kind==Squid{EntitySheet::Squid}else{EntitySheet::GlowSquid};
@@ -1170,9 +1220,9 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             }
             parts
         }
-        Zombie => {
+        Zombie|Husk => {
             let mut parts = humanoid(
-                EntitySheet::Zombie,
+                if kind==Husk{EntitySheet::Husk}else{EntitySheet::Zombie},
                 C_ZOMBIE,
                 C_SHIRT,
                 C_PANTS,
@@ -1181,7 +1231,7 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             );
             // 32px = 2,00 blocos passava da hitbox (1,95) e lia
             // grande demais ao lado do jogador; 0,96 -> 1,92.
-            scale_parts(&mut parts, 0.96);
+            scale_parts(&mut parts, if kind==Husk{0.96*1.0625}else{0.96});
             parts
         }
         PigZombie => {
@@ -1363,21 +1413,22 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             scale_parts(&mut parts, 0.98);
             parts
         }
-        Spider => {
+        Spider|CaveSpider => {
             // Abdômen e cefalotórax em caixa direta (na folha o
             // abdômen é 10×8×12 em (0,12), não caixa alta deitada:
             // deitado, topo/flanco caíam em área transparente e
             // abriam buraco atrás e do lado). Mesmos limites de
             // antes; cabeça 8×8×8 com olhos, 8 pernas inclinadas.
+            let sheet=if kind==CaveSpider{EntitySheet::CaveSpider}else{EntitySheet::Spider};
             let mut parts = vec![
                 MobPart::bx(0.0, 6.0, 6.0, 10.0, 8.0, 12.0, tex::TILE_SPIDER, tex::TILE_SPIDER)
-                    .sheet(EntitySheet::Spider, [0.0, 12.0], [10.0, 8.0, 12.0], false, C_SPIDER, Feature::None),
+                    .sheet(sheet, [0.0, 12.0], [10.0, 8.0, 12.0], false, C_SPIDER, Feature::None),
                 MobPart::bx(0.0, 6.0, -3.0, 10.0, 8.0, 8.0, tex::TILE_SPIDER, tex::TILE_SPIDER)
-                    .sheet(EntitySheet::Spider, [0.0, 0.0], [10.0, 8.0, 8.0], false, C_SPIDER, Feature::None),
+                    .sheet(sheet, [0.0, 0.0], [10.0, 8.0, 8.0], false, C_SPIDER, Feature::None),
             ];
             parts.extend(head_parts(
                 vec![MobPart::bx(0.0, 6.0, -10.0, 8.0, 8.0, 8.0, tex::TILE_SPIDER, tex::TILE_SPIDER_FACE)
-                    .sheet(EntitySheet::Spider, [32.0, 4.0], [8.0, 8.0, 8.0], false, C_SPIDER, Feature::Eyes)],
+                    .sheet(sheet, [32.0, 4.0], [8.0, 8.0, 8.0], false, C_SPIDER, Feature::Eyes)],
                 [0.0, 10.0, -6.0],
                 params,
                 0.0,
@@ -1393,7 +1444,7 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
                         side * 8.5, 7.0, z + phase, 12.0, 2.0, 2.0,
                         tex::TILE_SPIDER, tex::TILE_SPIDER,
                     )
-                    .sheet(EntitySheet::Spider, [18.0, 0.0], [16.0, 2.0, 2.0], side > 0.0, C_SPIDER, Feature::None)
+                    .sheet(sheet, [18.0, 0.0], [16.0, 2.0, 2.0], side > 0.0, C_SPIDER, Feature::None)
                     .rotated(
                         Vec3::new(side * 4.0 * PX, 8.0 * PX, (z + phase) * PX),
                         0.0,
@@ -1403,6 +1454,7 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
                     parts.push(leg);
                 }
             }
+            if kind==CaveSpider{scale_parts(&mut parts,0.7);}
             parts
         }
         Blaze => {
@@ -1657,7 +1709,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 23] = [
+pub const ALL_MOBS: [MobKind; 27] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1673,7 +1725,7 @@ pub const ALL_MOBS: [MobKind; 23] = [
     MobKind::Cow,
     MobKind::Chicken,
     MobKind::Skeleton,
-    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,
+    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,MobKind::CaveSpider,
 ];
 
 
@@ -2090,12 +2142,106 @@ pub fn salmon_parts(ticks:f32,wet:bool)->[MobPart;8]{
             .rotated(Vec3::new(1.5*PX,1.*PX,-9.5*PX),0.,0.,-0.785398),
     ]
 }
+/// Dimensões, pivôs e folhas de cada estágio auditados em Java 1.21.1.
+/// Tabela de formas, conversão para o sistema local Y-up. Sem assets embutidos.
+#[derive(Clone,Copy)]
+struct PuffShape{uv:[f32;2],origin:[f32;3],size:[f32;3],pivot:[f32;3],rotation:[f32;3],fin:i8}
+const fn puff_shape(uv:[f32;2],origin:[f32;3],size:[f32;3],pivot:[f32;3],rotation:[f32;3],fin:i8)->PuffShape{
+    PuffShape{uv,origin,size,pivot,rotation,fin}
+}
+const P0:[f32;3]=[0.;3];
+const Q:f32=std::f32::consts::FRAC_PI_4;
+const PUFF_SMALL:[PuffShape;6]=[
+ puff_shape([0.,27.],[-1.5,-2.,-1.5],[3.,2.,3.],[0.,23.,0.],P0,0),
+ puff_shape([24.,6.],[-1.5,0.,-1.5],[1.,1.,1.],[0.,20.,0.],P0,0),
+ puff_shape([28.,6.],[0.5,0.,-1.5],[1.,1.,1.],[0.,20.,0.],P0,0),
+ puff_shape([-3.,0.],[-1.5,0.,0.],[3.,0.,3.],[0.,22.,1.5],P0,0),
+ puff_shape([25.,0.],[-1.,0.,0.],[1.,0.,2.],[-1.5,22.,-1.5],P0,-1),
+ puff_shape([25.,0.],[0.,0.,0.],[1.,0.,2.],[1.5,22.,-1.5],P0,1),
+];
+const PUFF_MID:[PuffShape;11]=[
+ puff_shape([12.,22.],[-2.5,-5.,-2.5],[5.,5.,5.],[0.,22.,0.],P0,0),
+ puff_shape([24.,0.],[-2.,0.,0.],[2.,0.,2.],[-2.5,17.,-1.5],P0,-1),
+ puff_shape([24.,3.],[0.,0.,0.],[2.,0.,2.],[2.5,17.,-1.5],P0,1),
+ puff_shape([15.,16.],[-2.5,-1.,0.],[5.,1.,1.],[0.,17.,-2.5],[Q,0.,0.],0),
+ puff_shape([10.,16.],[-2.5,-1.,-1.],[5.,1.,1.],[0.,17.,2.5],[-Q,0.,0.],0),
+ puff_shape([8.,16.],[-1.,-5.,0.],[1.,5.,1.],[-2.5,22.,-2.5],[0.,-Q,0.],0),
+ puff_shape([8.,16.],[-1.,-5.,0.],[1.,5.,1.],[-2.5,22.,2.5],[0.,Q,0.],0),
+ puff_shape([4.,16.],[0.,-5.,0.],[1.,5.,1.],[2.5,22.,2.5],[0.,-Q,0.],0),
+ puff_shape([0.,16.],[0.,-5.,0.],[1.,5.,1.],[2.5,22.,-2.5],[0.,Q,0.],0),
+ puff_shape([8.,22.],[0.,0.,0.],[1.,1.,1.],[0.5,22.,2.5],[Q,0.,0.],0),
+ puff_shape([17.,21.],[-2.5,0.,0.],[5.,1.,1.],[0.,22.,-2.5],[-Q,0.,0.],0),
+];
+const PUFF_FULL:[PuffShape;13]=[
+ puff_shape([0.,0.],[-4.,-8.,-4.],[8.,8.,8.],[0.,22.,0.],P0,0),
+ puff_shape([24.,0.],[-2.,0.,-1.],[2.,1.,2.],[-4.,15.,-2.],P0,-1),
+ puff_shape([24.,3.],[0.,0.,-1.],[2.,1.,2.],[4.,15.,-2.],P0,1),
+ puff_shape([15.,17.],[-4.,-1.,0.],[8.,1.,0.],[0.,14.,-4.],[Q,0.,0.],0),
+ puff_shape([14.,16.],[-4.,-1.,0.],[8.,1.,1.],[0.,14.,0.],P0,0),
+ puff_shape([23.,18.],[-4.,-1.,0.],[8.,1.,0.],[0.,14.,4.],[-Q,0.,0.],0),
+ puff_shape([5.,17.],[-1.,-8.,0.],[1.,8.,0.],[-4.,22.,-4.],[0.,-Q,0.],0),
+ puff_shape([1.,17.],[0.,-8.,0.],[1.,8.,0.],[4.,22.,-4.],[0.,Q,0.],0),
+ puff_shape([15.,20.],[-4.,0.,0.],[8.,1.,0.],[0.,22.,-4.],[-Q,0.,0.],0),
+ puff_shape([15.,20.],[-4.,0.,0.],[8.,1.,0.],[0.,22.,0.],P0,0),
+ puff_shape([15.,20.],[-4.,0.,0.],[8.,1.,0.],[0.,22.,4.],[Q,0.,0.],0),
+ puff_shape([9.,17.],[-1.,-8.,0.],[1.,8.,0.],[-4.,22.,4.],[0.,Q,0.],0),
+ puff_shape([9.,17.],[0.,-8.,0.],[1.,8.,0.],[4.,22.,4.],[0.,-Q,0.],0),
+];
+pub fn puffer_parts(state:crate::pufferfish::PuffState,ticks:f32)->([MobPart;13],usize){
+    use crate::pufferfish::PuffState;
+    let defs:&[PuffShape]=match state{PuffState::Small=>&PUFF_SMALL,PuffState::Medium=>&PUFF_MID,PuffState::Full=>&PUFF_FULL};
+    let model=|d:PuffShape|{
+        let [x,y,z]=d.origin;let [w,h,l]=d.size;let [px,py,pz]=d.pivot;
+        let sheet=EntitySheet::Pufferfish;let tile=tex::TILE_WOOL;
+        let paint=if d.fin!=0{[88,143,172]}else{[216,169,66]};
+        let mut part=MobPart::bx(px+x+w*0.5,24.-(py+y+h),pz+z+l*0.5,w,h,l,tile,tile);
+        if h==0.{
+            // O rect útil de membrana é o topo; zero-height não amostra
+            // o deslocamento negativo de uma face degenerada.
+            part=part.flat(sheet,[d.uv[0]+l,d.uv[1],w,l],false,paint);
+        }else{part=part.sheet(sheet,d.uv,d.size,false,paint,Feature::None);}
+        let roll=if d.fin!=0{-(d.fin as f32)*(0.2-0.4*(0.2*ticks).sin())}else{-d.rotation[2]};
+        part.rotated(Vec3::new(px*PX,(24.-py)*PX,pz*PX),-d.rotation[0],d.rotation[1],roll)
+    };
+    (std::array::from_fn(|i|model(defs.get(i).copied().unwrap_or(defs[0]))),defs.len())
+}
+/// Two geometries from the 1.21.1 reference. Same fixed-width staging
+/// array and UVs for the base and pattern pass; no allocation per fish.
+pub fn tropical_parts(large:bool,ticks:f32,wet:bool)->([MobPart;6],usize){
+    let sheet=if large{EntitySheet::TropicalB}else{EntitySheet::TropicalA};
+    let y=if large{19.}else{22.};
+    let h=if large{6.}else{3.};
+    let fin_y=if large{20.}else{22.5};
+    let top_y=if large{16.}else{20.5};
+    let tile=tex::TILE_WOOL;
+    let mk=|uv:[f32;2],o:[f32;3],size:[f32;3],pivot:[f32;3],yaw:f32|{
+        let [x,dy,z]=o;let [w,h,d]=size;let [px,py,pz]=pivot;
+        MobPart::bx(px+x+w*0.5,24.-(py+dy+h),pz+z+d*0.5,w,h,d,tile,tile)
+            .sheet(sheet,uv,size,false,[212,212,212],Feature::None)
+            .rotated(Vec3::new(px*PX,(24.-py)*PX,pz*PX),0.,yaw,0.)
+    };
+    let wag=-0.45*(0.6*ticks).sin()*if wet{1.}else{1.5};
+    let body=mk([0.,if large{20.}else{0.}],[-1.,-h/2.,-3.],[2.,h,6.],[0.,y,0.],0.);
+    let tail=mk(if large{[21.,16.]}else{[22.,-6.]},[0.,-h/2.,0.],[0.,h,if large{5.}else{6.}],[0.,y,3.],wag);
+    let right=mk([2.,16.],[-2.,if large{0.}else{-1.},0.],[2.,2.,0.],[-1.,fin_y,0.],std::f32::consts::FRAC_PI_4);
+    let left=mk([2.,12.],[0.,if large{0.}else{-1.},0.],[2.,2.,0.],[1.,fin_y,0.],-std::f32::consts::FRAC_PI_4);
+    let top=mk(if large{[20.,11.]}else{[10.,-5.]},[0.,if large{-4.}else{-3.},0.],[0.,if large{4.}else{3.},6.],[0.,top_y,-3.],0.);
+    let bottom=mk([20.,21.],[0.,0.,0.],[0.,4.,6.],[0.,22.,-3.],0.);
+    ([body,tail,right,left,top,bottom],if large{6}else{5})
+}
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
-    if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat){return vec![0;64*64*4];}
+    if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat|EntitySheet::Slime|EntitySheet::MagmaCube|EntitySheet::Husk|EntitySheet::CaveSpider){return vec![0;64*64*4];}
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
     let parts: Vec<MobPart> = match sheet {
         EntitySheet::Salmon=>salmon_parts(0.,true).to_vec(),
+        EntitySheet::TropicalA|EntitySheet::TropicalB=>{let (parts,n)=tropical_parts(sheet==EntitySheet::TropicalB,0.,true);parts[..n].to_vec()},
+        EntitySheet::Pufferfish=>{
+            use crate::pufferfish::PuffState;
+            [PuffState::Small,PuffState::Medium,PuffState::Full].into_iter().flat_map(|state|{
+                let (parts,n)=puffer_parts(state,0.);parts.into_iter().take(n)
+            }).collect()
+        },
         EntitySheet::Bed => {
             let mut v = bed_parts(true);
             v.extend(bed_parts(false));
@@ -2427,4 +2573,29 @@ fn witch_model_local_halves_hierarchy_and_drinking_pose(){
         else{assert_eq!(fa[2].corners,fb[2].corners);}
     }
     println!("WITCH_MODEL_OK boxes=14 hat=4 body=10 changed_nose_mole=2 local_layers=2");
+}
+#[cfg(test)]
+#[test]
+fn slime_model_local_measured_boxes_and_layers(){
+    let s=slime_parts(false,0.,1);let m=slime_parts(true,0.,1);
+    assert_eq!(s.len(),5);assert_eq!(m.len(),9);
+    for (parts,sheet) in [(&s,EntitySheet::Slime),(&m,EntitySheet::MagmaCube)]{
+        assert!(parts.iter().flat_map(part_faces).all(|f|f.tile==sheet.layer()&&f.uvs.iter().flatten().all(|v|v.is_finite()&&(0.0..=1.0).contains(v))));
+    }
+    let normal=model_bounds(&s);let stretched=model_bounds(&slime_parts(false,1.,1));
+    assert!(stretched.1.y-stretched.0.y>normal.1.y-normal.0.y);
+    println!("SLIME_MODEL_OK slime_boxes=5 magma_boxes=9 local_uv=1 squish=1");
+}
+#[cfg(test)]
+#[test]
+fn cave_spider_model_reuses_same_boxes_at_original_scale(){
+    let params=MobModelParams::idle();
+    let s=mob_parts(MobKind::Spider,&params);let c=mob_parts(MobKind::CaveSpider,&params);
+    assert_eq!(s.len(),11);assert_eq!(c.len(),s.len());
+    for (a,b) in s.iter().zip(c.iter()){
+        assert!((a.min*0.7-b.min).length()<1e-6);assert!((a.max*0.7-b.max).length()<1e-6);
+        assert!(matches!(b.tex,PartTex::Sheet{sheet:EntitySheet::CaveSpider,..}));
+        assert!(part_faces(b).iter().all(|face|face.tile==tex::TILE_CAVE_SPIDER_SHEET));
+    }
+    println!("CAVE_SPIDER_MODEL_OK boxes=11 scale=0.7 local_uv=1");
 }
