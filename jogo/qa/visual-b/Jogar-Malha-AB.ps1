@@ -8,6 +8,8 @@ param(
     [switch]$PrimeiroB
 )
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Liga-Raiz-Geral.ps1')
+Clear-GeralLaunchRoot
 function RealFile([string]$Path) {
     $f=Get-Item -LiteralPath $Path -Force
     if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Arquivo fora da bancada.'}
@@ -29,6 +31,11 @@ try {
         if((Split-Path -Parent $file) -ine $package){throw 'Use os executaveis do mesmo pacote geral.'}
     }
     if([IO.Path]::GetExtension($jar) -ine '.jar'){throw 'Referencia Java invalida.'}
+    if(-not $PrepararSemAbrir){
+        $manifest=Geral-Manifest $package $exe
+        Assert-GeralHelper $package (Join-Path $package "Jogar-Malha-AB.ps1") 'malha_helper_sha256' $manifest
+        Assert-GeralHelper $package $scene 'malha_preparador_sha256' $manifest
+    }
     $pair=Join-Path $package ('malha-ab-'+[Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $pair | Out-Null
     $a=Join-Path $pair 'A'
@@ -67,8 +74,10 @@ try {
     $withFrustum=$false
     if(Test-Path -LiteralPath $manifestPath -PathType Leaf) {
         $manifest=Get-Content -LiteralPath (RealFile $manifestPath) -Raw | ConvertFrom-Json
-        $withQueue=$manifest.tipo -cin @('previa-geral-19','previa-geral-20','previa-geral-21','previa-geral-22','previa-geral-23')
-        $withFrustum=$manifest.tipo -ceq 'previa-geral-23'
+        if($manifest.tipo -cmatch '^previa-geral-([0-9]+)$'){
+            $withQueue=[int]$Matches[1] -ge 19
+            $withFrustum=[int]$Matches[1] -ge 23
+        }
     }
     foreach($name in @('TECHCRAFT_END_NAVIO_NOVOS_MUNDOS','TECHCRAFT_END_NAVIO_EXIGIR','TECHCRAFT_NASCENTES_NOVO_MUNDO','TECHCRAFT_SNAPSHOT_ANTIGO','TECHCRAFT_MEDIR_SNAPSHOT','TECHCRAFT_ECOSSISTEMA','TEXTURAS_MINECRAFT','DADOS_MINECRAFT')) {
         Remove-Item -LiteralPath ('Env:'+$name) -ErrorAction SilentlyContinue
@@ -88,7 +97,7 @@ try {
         $env:TECHCRAFT_PERF_VISIBLE_QUEUE=if($withQueue -and $mode -ceq 'B'){'1'}else{$null}
         $env:TECHCRAFT_PERF_FRUSTUM_MASK=if($withFrustum -and $mode -ceq 'B'){'1'}else{$null}
         Write-Host "Bancada ${mode}: aguarde as 12 edicoes automaticas. Nao mova a camera. Feche o jogo quando o titulo indicar medicao pronta."
-        $game=Start-Process -FilePath $exe -WorkingDirectory $root -Wait -PassThru
+        $game=Start-GeralGame $package $exe $root "M-$mode"
         if($game.ExitCode -ne 0){throw "Bancada $mode encerrou com erro."}
         $report=Join-Path $root 'resultado-malha.txt'
         $arrayExpected=if($mode -ceq 'B'){'faces_array=1'}else{'faces_array=0'}

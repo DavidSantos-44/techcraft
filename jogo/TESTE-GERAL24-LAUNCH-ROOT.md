@@ -1,0 +1,10 @@
+# Raiz real da prévia geral (QA, não publicação)
+
+Falha reproduzida por inspeção: `Jogar-Geral.ps1` fornecia WorkingDirectory, mas o main sempre substituía pela pasta do executável. O preflight anterior não executava o main. Esta alteração não altera solver, conteúdo, save codec nem comportamento comum sem flags.
+
+- T, N e S são filhos diretos reais do pacote; M-A/B são filhos do par único `malha-ab-<guid>`. A raiz real, cwd e manifesto devem corresponder; o hash do exe e marcador imutável de identidade ligam modo/pacote/raiz. Updater off no arquivo e env. M confere ainda Java e save inicial.
+- A árvore da raiz é verificada (32768 entradas, profundidade 12), sem links/reparse. Auxiliares T e M têm hashes no manifesto e são verificados antes da preparação de saves real. Os exemplos `dot_qa_navio_geral`, `dot_qa_travessia_end`, `dot_qa_phantom` e `dot_qa_malha_ab` usam caminhos explícitos, não trocam cwd.
+- O executável valida antes de abrir log/config/save. Erro explícito, exit 1, sem fallback. O log de modo geral fica na raiz validada. O carregamento dos recursos locais Java continua independente.
+- O marcador é criado na primeira abertura real, nunca substituído em discrepância. Não é assinatura remota nem proteção contra um adversário que reescreva simultaneamente exe + manifesto + marcador, hardlinks ou alteração concorrente da árvore depois da validação. Escopo QA local descartável, não sandbox de segurança.
+- `--techcraft-launch-root-check` executa o mesmo main, valida e muda cwd, confirma cwd real e sai antes de janela/log/saves. `testa-raiz-processo.ps1` usa o mesmo `Start-GeralGame` que os lançadores, 5 modos, comum sem flags, 14 recusas, junction/symlink e auxiliares alterados. Os saves são controles sintéticos, não mundos pessoais. Linux headless local (mesmo main, Python): 5 modos + comum, 14 recusas, 5 controles intactos, sem log. CI Windows/PowerShell necessário para certificar o launcher real.
+- Isso não comprova abertura de janela, FPS, comportamento visual, nem solução da issue #77. Nenhum pacote entregue, updater permanece off.

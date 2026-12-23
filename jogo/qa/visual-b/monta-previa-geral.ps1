@@ -173,7 +173,7 @@ if ($geral23) {
     $newScenes += $g23.Worlds
     foreach($r in $g23.Hashes.Keys){$newSceneHashes["qa-end-nativo/$r"]=$g23.Hashes[$r]}
 }
-foreach ($file in @('Jogar-Geral.cmd','Jogar-Geral.ps1')) {
+foreach ($file in @('Jogar-Geral.cmd','Jogar-Geral.ps1','Liga-Raiz-Geral.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $OutputRoot
 }
 if ($geral15) {
@@ -691,13 +691,18 @@ if($geral23){
 $guide | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
 $packageKind = if ($geral23) { 'previa-geral-23' } elseif ($geral22) { 'previa-geral-22' } elseif ($geral21) { 'previa-geral-21' } elseif ($geral20) { 'previa-geral-20' } elseif ($geral19) { 'previa-geral-19' } elseif ($geral18) { 'previa-geral-18' } elseif ($geral17) { 'previa-geral-17' } elseif ($candidata16) { 'candidata-geral16-pacote' } elseif ($geral16) { 'previa-geral-16' } elseif ($candidataMalha) { 'candidata-geral15-malha-ab' } elseif ($geral15) { 'previa-geral-15' } elseif ($candidataMundoNovo) { 'candidata-mundo-novo' } elseif ($geral11) { 'previa-geral-11' } elseif ($candidataLivro) { 'candidata-livro-bigorna' } elseif ($geral10) { 'previa-geral-10' } elseif ($candidataNavio) { 'candidata-navio-opcional' } elseif ($geral9) { 'previa-geral-9' } elseif ($IncluirCaverna) { 'candidata-sobrevivencia-caverna' } elseif ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
-$identity = @{tipo=$packageKind;fonte=$env:GITHUB_SHA;sha256=$binaryHash}
+$identity = @{tipo=$packageKind;fonte=$env:GITHUB_SHA;sha256=$binaryHash;
+    phantom_sha256=(Get-FileHash -LiteralPath (Join-Path $OutputRoot 'dot_qa_phantom.exe')).Hash;
+    navio_preparador_sha256=(Get-FileHash -LiteralPath (Join-Path $OutputRoot 'Preparar-Navio.exe')).Hash}
+if(Test-Path -LiteralPath (Join-Path $OutputRoot 'Preparar-Travessia.exe') -PathType Leaf){
+    $identity.travessia_preparador_sha256=(Get-FileHash -LiteralPath (Join-Path $OutputRoot 'Preparar-Travessia.exe')).Hash
+}
 if ($geral15) {
     $identity.malha_helper_sha256=(Get-FileHash -LiteralPath (Join-Path $OutputRoot 'Jogar-Malha-AB.ps1')).Hash
     $identity.malha_preparador_sha256=(Get-FileHash -LiteralPath (Join-Path $OutputRoot 'Preparar-Malha-AB.exe')).Hash
 }
 $identity | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
-$expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
+$expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','Liga-Raiz-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
     'dot_qa_phantom.exe','LEIA-TESTE.txt','previa-manifesto.json','qa-end-nativo/atualizador.txt')
 if ($IncluirTravessia) { $expected += 'Preparar-Travessia.exe' }
 foreach ($slug in @('qa-texturas-no-mundo','qa-texturas-no-criativo','qa-phantom-relogio','qa-arvores-na-neve','qa-nascente-subterranea')) {

@@ -1,0 +1,96 @@
+# Binding local do pacote. O executável repete as verificações de raiz
+# antes de abrir log, configurações ou saves. Não é assinatura remota.
+function Clear-GeralLaunchRoot {
+    foreach($key in @('TECHCRAFT_GERAL_LAUNCH_MODE','TECHCRAFT_GERAL_LAUNCH_ROOT','TECHCRAFT_NASCENTES_RUNTIME_SESSION')){
+        Remove-Item -LiteralPath ("Env:"+$key) -ErrorAction SilentlyContinue
+    }
+}
+function Geral-Real([string]$path,[bool]$directory) {
+    $item=Get-Item -LiteralPath $path -Force
+    if($item.PSIsContainer -ne $directory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Raiz geral: arquivo ou pasta não real.'}
+    return $item.FullName
+}
+function Geral-Manifest([string]$package,[string]$exe) {
+    $package=Geral-Real $package $true
+    $exe=Geral-Real $exe $false
+    if((Split-Path -Parent $exe) -ine $package){throw 'Raiz geral: executável fora do pacote.'}
+    $path=Geral-Real (Join-Path $package 'previa-manifesto.json') $false
+    $m=Get-Content -LiteralPath $path -Raw|ConvertFrom-Json
+    if($m.tipo -cmatch '^previa-geral-([0-9]+)$'){$version=[int]$Matches[1]}else{throw 'Raiz geral: tipo de manifesto inválido.'}
+    if($version -lt 23 -or $m.fonte -notmatch '^[0-9a-f]{40}$' -or $m.sha256 -notmatch '^[0-9a-f]{64}$'){
+        throw 'Raiz geral: manifesto inválido.'
+    }
+    if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $m.sha256){throw 'Raiz geral: executável diferente do manifesto.'}
+    return $m
+}
+function Assert-GeralHelper([string]$package,[string]$path,[string]$field,$manifest) {
+    $path=Geral-Real $path $false
+    if((Split-Path -Parent $path) -ine (Geral-Real $package $true)){throw 'Auxiliar fora do pacote geral.'}
+    $digest=$manifest.PSObject.Properties[$field].Value
+    if($digest -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $digest){
+        throw "Auxiliar $field diferente do manifesto."
+    }
+}
+function Geral-Tree([string]$root) {
+    $pending=New-Object System.Collections.Stack
+    $pending.Push(@($root,0));$count=0
+    while($pending.Count -gt 0){
+        $row=$pending.Pop();if($row[1] -gt 12){throw 'Raiz geral: árvore profunda demais.'}
+        foreach($item in (Get-ChildItem -LiteralPath $row[0] -Force)){
+            $count++;if($count -gt 32768 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Raiz geral: atalho ou árvore inválida.'}
+            if($item.PSIsContainer){$pending.Push(@($item.FullName,($row[1]+1)))}
+        }
+    }
+}
+function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string]$mode) {
+    $package=Geral-Real $package $true
+    $root=Geral-Real $root $true
+    $m=Geral-Manifest $package $exe
+    $relative=switch -CaseSensitive ($mode) {
+        'T' {'qa-end-nativo'}
+        'N' {'mundo-livre'}
+        'S' {'mundo-nascentes-piloto'}
+        {$_ -cin @('M-A','M-B')} {
+            $pair=Geral-Real (Split-Path -Parent $root) $true
+            if((Split-Path -Parent $pair) -ine $package -or (Split-Path -Leaf $pair) -cnotmatch '^malha-ab-[0-9a-fA-F]{32}$'){throw 'Raiz M fora do pacote.'}
+            $sub=if($mode -ceq 'M-A'){'A'}else{'B'}
+            if((Split-Path -Leaf $root) -cne $sub){throw 'Modo M não corresponde à raiz.'}
+            (Split-Path -Leaf $pair)+'/'+$sub
+        }
+        default {throw 'Modo geral inválido.'}
+    }
+    if((Join-Path $package ($relative.Replace([char]'/',[IO.Path]::DirectorySeparatorChar))) -ine $root){throw 'Raiz geral fora do pacote.'}
+    $null=Geral-Real (Join-Path $root 'mundos') $true
+    $updater=Geral-Real (Join-Path $root 'atualizador.txt') $false
+    if((Get-Content -LiteralPath $updater -Raw).Trim() -cne 'off'){throw 'Atualizador do root geral precisa estar off.'}
+    Geral-Tree $root
+    $marker=Join-Path $root 'techcraft-geral-root.txt'
+    $body="TECHCRAFT GERAL ROOT 1`nmode=$mode`ntipo=$($m.tipo)`nsource=$($m.fonte.ToLowerInvariant())`nexe_sha256=$($m.sha256.ToLowerInvariant())`nrelative=$relative"
+    if(Test-Path -LiteralPath $marker){
+        $null=Geral-Real $marker $false
+        $existing=(Get-Content -LiteralPath $marker -Raw).Replace("`r`n","`n")
+        if($existing.EndsWith("`n")){$existing=$existing.Substring(0,$existing.Length-1)}
+        if($existing -cne $body){throw 'Root geral pertence a outra identidade; nenhum marker foi substituído.'}
+    }else{
+        # Nunca sobrescreve marker/identidade de uma sessão anterior.
+        $bytes=[Text.Encoding]::UTF8.GetBytes($body)
+        $stream=[IO.File]::Open($marker,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+    }
+    $env:TECHCRAFT_GERAL_LAUNCH_MODE=$mode
+    $env:TECHCRAFT_GERAL_LAUNCH_ROOT=$root
+}
+
+# Único spawn de jogo usado pelos modos gerais e pela prova de processo.
+function Start-GeralGame([string]$package,[string]$exe,[string]$root,[string]$mode,
+    [switch]$CheckProcess,[string]$Stdout,[string]$Stderr) {
+    Set-GeralLaunchRoot $package $exe $root $mode
+    $spawnArgs=@{FilePath=$exe;WorkingDirectory=$root;Wait=$true;PassThru=$true}
+    if($CheckProcess){
+        if(-not $Stdout -or -not $Stderr){throw 'Prova requer arquivos de saída separados.'}
+        $spawnArgs.ArgumentList=@('--techcraft-launch-root-check')
+        $spawnArgs.RedirectStandardOutput=$Stdout
+        $spawnArgs.RedirectStandardError=$Stderr
+    }
+    return (Start-Process @spawnArgs)
+}
