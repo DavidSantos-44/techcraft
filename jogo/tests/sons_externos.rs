@@ -281,9 +281,14 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // Cobertura com os troncos alternativos: dig/stone cobre
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra e folhas (4); mais o clique legado
-    // random/click = 11 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 81);
+    // random/click = 11 eventos cobertos. Notas só com sounds.json
+    // e o OGG local correspondente, não entram nesse fallback legado.
+    use jogo_voxel::note_block::Instrument;
+    assert_eq!(pack.events_total(), 81 + Instrument::ALL.len());
     assert_eq!(pack.events_covered(), 11);
+    for i in Instrument::ALL {
+        assert!(pack.chosen_file(Sound::NoteBlock(i,12),0).is_none());
+    }
     assert!(!pack.has_rain());
 
     // Variante numerada sorteada pelo seed: as duas aparecem.
@@ -828,9 +833,8 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: cobertura tem que ser 81/81 (antes: clique UI
-    // caía no procedural por procurar random/click, e mob era
-    // só porco/zumbi genéricos.
+    // 1.21.1: 81 eventos anteriores mais um arquivo por instrumento
+    // musical do registro. Fixture própria; nenhuma mídia do jogo original.
     let dir = TempDir::new("completo");
     for rel in [
         "sons/sounds/dig/grass1.ogg",
@@ -895,12 +899,22 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
     ] {
         dir.write(rel, FIXTURE_OGG);
     }
-    let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
+    use jogo_voxel::note_block::Instrument;
+    let entries=Instrument::ALL.into_iter().enumerate().map(|(n,i)|{
+        dir.write(&format!("sons/sounds/fixture/note_{n}.ogg"),FIXTURE_OGG);
+        format!("\"{}\":{{\"sounds\":[\"fixture/note_{n}\"]}}",i.event()[0])
+    }).collect::<Vec<_>>().join(",");
+    dir.write("sons/sounds.json",format!("{{{entries}}}").as_bytes());
+    let mut pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
+    let expected=81+Instrument::ALL.len();
     assert_eq!(pack.events_covered(), pack.events_total());
-    assert_eq!(pack.events_total(), 81);
+    assert_eq!(pack.events_total(), expected);
     assert!(pack.has_rain());
+    for (n,i) in Instrument::ALL.into_iter().enumerate(){
+        assert_eq!(pack.chosen_file(Sound::NoteBlock(i,12),0),Some(format!("sounds/fixture/note_{n}.ogg")));
+    }
     let report = pack.procedural_report().join("\n");
-    assert!(report.contains("todos os 81 eventos"), "{report}");
+    assert!(report.contains(&format!("todos os {expected} eventos")), "{report}");
 }
 
 #[test]
