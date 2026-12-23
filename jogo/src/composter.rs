@@ -23,9 +23,10 @@ pub const CHANCES:&[(ItemId,f32)]=&[
     (ITEM_WHEAT,0.65),(ITEM_APPLE,0.65),(ITEM_BEETROOT,0.65),
     (ITEM_CARROT,0.65),(ITEM_POTATO,0.65),(ITEM_PUMPKIN,0.65),
     (ITEM_CARVED_PUMPKIN,0.65),(ITEM_MELON_BLOCK,0.65),
-    (ITEM_BROWN_MUSHROOM,0.65),(ITEM_RED_MUSHROOM,0.65),
+    (ITEM_BROWN_MUSHROOM,0.65),(ITEM_RED_MUSHROOM,0.65),(ITEM_FLOWER,0.65),
+    (ITEM_INFERNAL_FUNGUS,0.65),
     (ITEM_NETHER_WART,0.65),(crate::dye_palette::COCOA_BEANS_ITEM,0.65),
-    (ITEM_BREAD,0.85),(ITEM_BAKED_POTATO,0.85),(ITEM_COOKIE,0.85),
+    (ITEM_BREAD,0.85),(ITEM_BAKED_POTATO,0.85),(ITEM_COOKIE,0.85),(ITEM_CRIMSON_LEAVES,0.85),
     (ITEM_CAKE,1.0),(ITEM_PUMPKIN_PIE,1.0),
 ];
 
@@ -104,11 +105,11 @@ mod tests{
                 assert_eq!(s.attempt(id,||threshold),Attempt::Accepted{raised:false});assert_eq!(s.level(),1);boundaries+=1;
             }
         }
-        assert_eq!(counts,[12,3,12,3,2]);
-        for id in [ITEM_STONE,ITEM_POISONOUS_POTATO,ITEM_DEAD_BUSH,ITEM_RAW_PORK,ITEM_COD,ITEM_BONE_MEAL,ITEM_TALL_GRASS,ITEM_CRIMSON_LEAVES]{
+        assert_eq!(counts,[12,3,14,4,2]);
+        for id in [ITEM_STONE,ITEM_POISONOUS_POTATO,ITEM_DEAD_BUSH,ITEM_RAW_PORK,ITEM_COD,ITEM_BONE_MEAL,ITEM_TALL_GRASS]{
             let mut s=State::default();assert_eq!(s.attempt(id,||panic!("rejected item drew RNG")),Attempt::Refused);assert_eq!(s.level(),0);
         }
-        println!("COMPOSTER_CORE_RATES_OK items={} groups=12/3/12/3/2 first_no_rng=32 boundaries={boundaries} refused=8",CHANCES.len());
+        println!("COMPOSTER_CORE_RATES_OK items={} groups=12/3/14/4/2 first_no_rng=35 boundaries={boundaries} refused=7",CHANCES.len());
     }
     #[test]
     fn composter_java_twenty_ticks_and_reserved_ids(){
@@ -138,4 +139,20 @@ mod tests{
         for _ in 0..100{assert!(!s.tick());}
         println!("COMPOSTER_CORE_TICKS_OK levels=9 reserved=8 wait=20 no_early=19 single_ready=1 checked=220 ordinary_registry_unchanged=1");
     }
+}
+
+/// V114 is a test-only native codec proof; even a non-test application
+/// compiled with the core feature has no permission to use reserved IDs.
+pub(crate) fn native_qa_enabled()->bool{cfg!(test)}
+
+#[cfg(test)]
+pub(crate) fn store_qa(world:&mut crate::world::World,pos:crate::math::IVec3,state:State){
+    assert!(native_qa_enabled()&&(0..crate::chunk::WORLD_HEIGHT).contains(&pos.y));
+    world.set_block_quiet(pos,state.block());
+    if state.level()==7{world.qa_composters_pending.insert(pos,state.pending_ticks());}
+    else{world.qa_composters_pending.remove(&pos);}
+}
+#[cfg(test)]
+pub(crate) fn load_qa(world:&crate::world::World,pos:crate::math::IVec3)->Option<State>{
+    State::checked(level_of(world.get_block(pos))?,world.qa_composters_pending.get(&pos).copied().unwrap_or(0))
 }

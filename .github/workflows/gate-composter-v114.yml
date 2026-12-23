@@ -1,0 +1,40 @@
+name: "TechCraft QA: composter V114 native state proof, runtime off"
+on:
+  push:
+    branches: ['dot/qa-composter-v114']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Solver and native V114
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-composter-state composter_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'COMPOSTER_CORE_RATES_OK items=35 groups=12/3/14/4/2 first_no_rng=35 boundaries=68 refused=7') -or -not ($out -cmatch 'COMPOSTER_V114_OK native=10 levels=8 timers=3 dimensions=3 negative_chunk=1 reopens=2 exact=2 legacy_exact=1 stripped_refused=1 corrupt=10') -or -not ($out -cmatch 'COMPOSTER_V114_BAD_TIMER_OK missing=1 stale=1')){throw 'V114'}
+      - name: Real off readers with identical fixture
+        run: |
+          $env:TECHCRAFT_TEST_COMPOSTER_ROOT=Join-Path $env:RUNNER_TEMP ('tc-composter-'+[guid]::NewGuid().ToString('N'))
+          cargo +stable test --locked --lib --features qa-composter-state composter_v114_prepare_off_fixture -- --ignored --nocapture
+          if($LASTEXITCODE -ne 0){throw 'fixture'}
+          foreach($feature in @('','qa-composter-state')){
+              $opts=@();if($feature){$opts=@('--features',$feature)}
+              $out=@(cargo +stable run --locked @opts --example dot_qa_composter_off -- $env:TECHCRAFT_TEST_COMPOSTER_ROOT)
+              $status=$LASTEXITCODE;$out|Write-Output
+              if($status -ne 0 -or -not ($out -cmatch ("COMPOSTER_V114_OFF_OK feature="+[int]([bool]$feature)+" legacy_exact=1 refused=2 source_unchanged=3"))){throw 'off reader'}
+          }

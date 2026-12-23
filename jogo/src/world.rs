@@ -116,6 +116,8 @@ pub struct World {
     item_frames: Vec<crate::item_frame::ItemFrame>,
     paintings: Vec<crate::painting::Painting>,
     sign_texts:HashMap<IVec3,crate::sign::SignText>,
+    #[cfg(feature="qa-composter-state")]
+    pub(crate) qa_composters_pending:HashMap<IVec3,u8>,
     pub(crate) observers:crate::observer::ObserverQueue,
     armor_stands:Vec<crate::armor_stand::Stand>,
     pub(crate) dispensers:crate::dispenser::Machines,
@@ -173,6 +175,8 @@ impl World {
             item_frames: Vec::new(),
             paintings: Vec::new(),
             sign_texts:HashMap::new(),
+            #[cfg(feature="qa-composter-state")]
+            qa_composters_pending:HashMap::new(),
             observers:Default::default(),
             armor_stands:Vec::new(),
             dispensers:Default::default(),
@@ -1254,6 +1258,8 @@ impl World {
         if old == id {
             return old;
         }
+        #[cfg(feature="qa-composter-state")]
+        if !self.qa_composters_pending.is_empty(){self.qa_composters_pending.remove(&p);}
         if self.open_barrel==Some(p){self.open_barrel=None;}
         if crate::bee::HivePose::from_id(old).is_some() && crate::bee::HivePose::from_id(id).is_none(){
             let mut bees=std::mem::take(&mut self.bees);bees.remove(self,p,true);self.bees=bees;
@@ -1303,6 +1309,8 @@ impl World {
         if old == id {
             return old;
         }
+        #[cfg(feature="qa-composter-state")]
+        if !self.qa_composters_pending.is_empty(){self.qa_composters_pending.remove(&p);}
         if self.open_barrel==Some(p){self.open_barrel=None;}
         if crate::bee::HivePose::from_id(old).is_some() && crate::bee::HivePose::from_id(id).is_none(){
             let mut bees=std::mem::take(&mut self.bees);bees.remove(self,p,true);self.bees=bees;
