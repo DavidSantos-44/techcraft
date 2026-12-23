@@ -159,8 +159,10 @@ pub fn run_persistence_probe(seed:u64,world_id:u128,operation:&str)->Result<(),S
     use std::io::Write;
     let scope=Scope::from_process().map_err(|e|format!("Scope({e:?})"))?;
     let identity=Identity{world:world_id,seed,profile_epoch:1,recipe:PROVIDER_RECIPE};
-    let full=matches!(operation,"create-full"|"restore-full");
-    if world_id==0||!matches!(operation,"create"|"restore"|"create-full"|"restore-full"){return Err("Identity".into());}
+    let advance=matches!(operation,"advance-full"|"abort-advance-full");
+    let advanced=operation=="restore-advanced";
+    let full=matches!(operation,"create-full"|"restore-full")||advance||advanced;
+    if world_id==0||!(full||matches!(operation,"create"|"restore")){return Err("Identity".into());}
     let id_file=scope.root.join("runtime-world.id");
     let flavor=if full{"TC_SPRING_RUNTIME_PERSIST_FULL_V1"}else{"TC_SPRING_RUNTIME_PERSIST_V1"};
     let expected=format!("{flavor}\nrecipe={}\nexe_sha256={}\nworld={world_id:032x}\nseed={seed}\nepoch=1",std::str::from_utf8(&PROVIDER_RECIPE).unwrap(),scope.exe_digest);
@@ -218,12 +220,14 @@ pub fn run_persistence_probe(seed:u64,world_id:u128,operation:&str)->Result<(),S
         if let Some(result)=restore.take(identity){break result.map_err(|e|format!("Restore({e:?})"))?;}
         std::thread::sleep(Duration::from_millis(5));};
     recheck()?;
+    let mut full_game=None;
     if full{
         let payload=restored.verified_game_payload(&raw).ok_or("FullPayload")?;
         let game=crate::save::game_from_bytes(payload).map_err(|_|"FullDecode")?;
-        verify_full_fixture(&game,seed)?;
+        verify_full_fixture(&game,seed,advanced)?;
         if crate::save::world_to_bytes(&game.world)!=crate::save::world_to_bytes(&restored.world){return Err("FullWorld".into());}
-        println!("SPRING_S4_PAYLOAD_REOPEN_OK player=1 inventory=2 exp=27 drops=1 orbs=1 inactive=2 discovery=1 bytes={} sha256={}",payload.len(),sha256_hex(payload));
+        println!("SPRING_S4_PAYLOAD_REOPEN_OK player=1 inventory=2 exp={} drops=1 orbs=1 inactive=2 discovery=1 bytes={} sha256={}",if advanced{30}else{27},payload.len(),sha256_hex(payload));
+        full_game=Some(game);
     }else if restored.pack().as_ref()!=Some(&raw){return Err("ReopenBytes".into());}
     let center=restored.center();let east=center.offset(5,0);let west=center.offset(-5,0);
     let mut lane=restored.bounded_lane(identity,2).ok_or("Lane")?;
@@ -232,7 +236,8 @@ pub fn run_persistence_probe(seed:u64,world_id:u128,operation:&str)->Result<(),S
         loop{if Instant::now()>=deadline{return Err("Timeout".into());}
             if let Some(event)=lane.poll(){return Ok(event);}std::thread::sleep(Duration::from_millis(1));}
     };
-    let mut removed=0;
+    let mut removed=0;let mut removed_positions=Vec::new();
+    let mut fluid=(advance||advanced).then(crate::fluid::FluidSystem::new);
     for dz in -2..=2{for dx in -2..=2{
         let pos=center.offset(dx,dz);
         let chunk=ready(receive(pos)?,pos).map_err(|_|"Ready")?;
@@ -242,14 +247,74 @@ pub fn run_persistence_probe(seed:u64,world_id:u128,operation:&str)->Result<(),S
             for (i,(&b,&a)) in natural.blocks().iter().zip(chunk.blocks()).enumerate(){
                 if matches!(b,STONE|DEEPSLATE)&&a==WATER{
                     let p=IVec3::new(ox+(i%n)as i32,(i/(n*n))as i32,oz+(i/n%n)as i32);
-                    if restored.world.get_block(p)!=AIR{return Err("SourceResurrected".into());}removed+=1;
+                    if if advanced{crate::block::is_water(restored.world.get_block(p))}else{restored.world.get_block(p)!=AIR}{return Err("SourceResurrected".into());}
+                    removed+=1;removed_positions.push(p);
                 }
             }
         }
         let exists=restored.world.contains_chunk(pos);
         if restored.world.insert_generated_chunk(chunk)==exists{return Err("Precedence".into());}
+        if let Some(fluid)=&mut fluid{
+            if exists{fluid.notify_reopened_chunk_interior(&restored.world,pos);}
+            fluid.notify_primed_chunk_border(&restored.world,pos);
+        }
     }}
     if removed==0{return Err("NoEdits".into());}
+    if advance||advanced{
+        let fluid=fluid.as_mut().ok_or("Fluid")?;
+        let mut arrived=0;let mut blocked=0;
+        for dz in -2..=2{for dx in -2..=2{
+            let pos=east.offset(dx,dz);let chunk=ready(receive(pos)?,pos).map_err(|_|"Ready")?;
+            if restored.world.insert_generated_chunk(chunk){arrived+=1;}else{
+                blocked+=1;fluid.notify_reopened_chunk_interior(&restored.world,pos);
+            }
+            fluid.notify_primed_chunk_border(&restored.world,pos);
+        }}
+        if restored.world.chunk_count()!=50||arrived+blocked!=25||!matches!(receive(west)?,Event::Veto(p)if p==west){return Err("AdvanceRegion".into());}
+        let mut ticks=0;
+        for _ in 0..1200{ticks+=1;fluid.tick(&mut restored.world,0.05);fluid.process_light(&mut restored.world,Some(center));
+            if fluid.spring_probe_quiescent()&&fluid.light_backlog()==0{break;}}
+        if !fluid.spring_probe_quiescent()||fluid.light_backlog()!=0
+            ||removed_positions.iter().any(|&p|crate::block::is_water(restored.world.get_block(p))){return Err("Drain".into());}
+        let (ox,oz)=east.origin();let edit=IVec3::new(ox+8,210,oz+8);
+        if advanced{
+            if restored.world.get_block(edit)!=crate::block::GLOWSTONE{return Err("AdvanceEdit".into());}
+            recheck()?;
+            if !absent(&pending)||read_small(&slot,34*1024*1024).map_err(|_|"Read")?!=raw{return Err("SlotChanged".into());}
+            println!("SPRING_S5_RESTORE_ADVANCED_OK dry={removed} ticks={ticks} east_edit=1 exp=30 slot_exact=1 worlds_empty=1 sha256={digest}");
+            return Ok(());
+        }
+        if restored.world.get_block(edit)==crate::block::GLOWSTONE{return Err("AlreadyEdited".into());}
+        restored.world.set_block(edit,crate::block::GLOWSTONE);
+        let mut game=full_game.take().ok_or("FullGame")?;
+        game.world=std::mem::replace(&mut restored.world,World::new(seed));
+        let player=game.player.as_mut().ok_or("Player")?;
+        advance_player(player)?;
+        let payload=encode_loaded_game(&game)?;
+        let next=restored.repack_full_game(&payload).ok_or("Repack")?;
+        if next==raw{return Err("Unchanged".into());}
+        let decoded=crate::save::game_from_bytes(&payload).map_err(|_|"DecodeNext")?;
+        verify_full_fixture(&decoded,seed,true)?;
+        if decoded.world.get_block(edit)!=crate::block::GLOWSTONE{return Err("EditLost".into());}
+        recheck()?;
+        if !absent(&pending)||read_small(&slot,34*1024*1024).map_err(|_|"Read")?!=raw{return Err("SlotChanged".into());}
+        let mut fd=fs::OpenOptions::new().write(true).create_new(true).open(&pending).map_err(|_|"Pending")?;
+        fd.write_all(&next).and_then(|_|fd.sync_all()).map_err(|_|"Write")?;drop(fd);
+        recheck()?;
+        if read_small(&pending,34*1024*1024).map_err(|_|"ReadPending")?!=next
+            ||read_small(&slot,34*1024*1024).map_err(|_|"Read")?!=raw{return Err("SlotChanged".into());}
+        if operation=="abort-advance-full"{
+            println!("SPRING_S5_ABORT_UPDATE_OK old_exact=1 pending=1 dry={removed} ticks={ticks} worlds_empty=1");
+            return Ok(());
+        }
+        // Único writer cooperativo; substitui documento completo de uma vez.
+        // Falha antes de rename nunca publica estado parcial; pending fica.
+        fs::rename(&pending,&slot).map_err(|_|"Update")?;
+        recheck()?;
+        if !absent(&pending)||read_small(&slot,34*1024*1024).map_err(|_|"Read")?!=next{return Err("PublishChanged".into());}
+        println!("SPRING_S5_UPDATE_OK dry={removed} ticks={ticks} east_edit=1 exp=30 old_sha256={digest} new_sha256={} worlds_empty=1",sha256_hex(&next));
+        return Ok(());
+    }
     let cold=ready(receive(east)?,east).map_err(|_|"Ready")?;
     if restored.world.contains_chunk(east)||!restored.world.insert_generated_chunk(cold.clone()){return Err("Cold".into());}
     restored.world.remove_chunk(east).ok_or("Cold")?;
@@ -303,10 +368,11 @@ fn full_fixture(world:&mut World,spawn:(i32,i32,i32))->Result<Vec<u8>,String>{
         &crate::weather::Weather::new(world.seed),None,&full_discovery()).map_err(|_|"FullEncode".into())
 }
 #[cfg(feature="qa-spring-runtime-persistence")]
-fn verify_full_fixture(game:&crate::save::SaveGame,seed:u64)->Result<(),String>{
+fn verify_full_fixture(game:&crate::save::SaveGame,seed:u64,advanced:bool)->Result<(),String>{
     use crate::{dimension::Dimension,block::{NETHERRACK,OBSIDIAN},item::ITEM_APPLE,math::Vec3};
     let spawn=crate::generation::find_dry_spawn(seed).ok_or("Spawn")?;
-    let player=full_player(spawn);
+    let mut player=full_player(spawn);
+    if advanced{advance_player(&mut player)?;}
     if game.base_seed!=seed||game.dimension!=Dimension::Overworld||game.player.as_ref()!=Some(&player)
         ||game.recipe_discovery!=full_discovery()||game.others.len()!=2{return Err("FullPlayer".into());}
     let nether=game.others.iter().find(|d|d.dimension==Dimension::Infernal).ok_or("Nether")?;
@@ -316,4 +382,29 @@ fn verify_full_fixture(game:&crate::save::SaveGame,seed:u64)->Result<(),String>{
     if drops.len()!=1||drops[0].stack.item!=ITEM_APPLE||drops[0].stack.count!=3||drops[0].pos!=pos
         ||orbs.len()!=1||orbs[0].amount!=7||orbs[0].pos!=pos{return Err("FullGround".into());}
     Ok(())
+}
+
+#[cfg(feature="qa-spring-runtime-persistence")]
+fn advance_player(player:&mut crate::save::PlayerSave)->Result<(),String>{
+    use crate::item::ITEM_BREAD;
+    let bread=player.survival.inventory.slots[14].as_mut().ok_or("Bread")?;
+    if bread.item!=ITEM_BREAD||bread.count!=7||player.survival.experience.total!=27{return Err("PriorPlayer".into());}
+    bread.count-=1;player.survival.experience.add(3);Ok(())
+}
+#[cfg(feature="qa-spring-runtime-persistence")]
+fn encode_loaded_game(game:&crate::save::SaveGame)->Result<Vec<u8>,String>{
+    use crate::save::{SaveExtras,VillageSave};
+    let player=game.player.as_ref().ok_or("Player")?;
+    let extras=SaveExtras{furnaces:&game.furnaces,chests:&game.chests,button_timers:&game.button_timers,
+        enchanting:&game.enchanting,anvils:&game.anvils,tech:Some(&game.tech),
+        village:Some(VillageSave{state:&game.village_state,mobs:&game.village_mobs}),
+        endgame:Some(&game.endgame),structures:Some(&game.structures),brewing:Some(&game.brewing),
+        wither:game.wither.as_ref(),beacons:Some(&game.beacons)};
+    let other_extras:Vec<_>=game.others.iter().map(|d|SaveExtras{furnaces:&d.furnaces,chests:&d.chests,
+        button_timers:&d.button_timers,enchanting:&d.enchanting,anvils:&d.anvils,tech:Some(&d.tech),
+        village:Some(VillageSave{state:&d.village_state,mobs:&d.village_mobs}),endgame:Some(&d.endgame),
+        structures:Some(&d.structures),brewing:Some(&d.brewing),wither:d.wither.as_ref(),beacons:Some(&d.beacons)}).collect();
+    let others:Vec<_>=game.others.iter().zip(&other_extras).map(|(d,e)|(&d.world,e)).collect();
+    crate::save::game_to_bytes_with_discoveries(game.base_seed,&game.world,player,&extras,&others,
+        &game.weather,game.ecossistema.as_deref(),&game.recipe_discovery).map_err(|_|"FullEncode".into())
 }

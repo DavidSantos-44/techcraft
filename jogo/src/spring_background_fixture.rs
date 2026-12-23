@@ -145,6 +145,15 @@ impl Restored{
         let (descriptor,payload)=decode_spr3(&self.verified_raw,self.identity).ok()?;
         (descriptor==self.descriptor).then_some(payload)
     }
+    #[cfg(feature="qa-spring-runtime-persistence")]
+    pub(crate) fn repack_full_game(&self,payload:&[u8])->Option<Vec<u8>>{
+        if self.cancelled.load(Ordering::Acquire){return None;}
+        let game=crate::save::game_from_bytes(payload).ok()?;
+        if game.base_seed!=self.identity.seed||game.dimension!=Dimension::Overworld||game.player.is_none(){return None;}
+        let raw=pack_spr3_payload(self.identity,&self.descriptor,payload)?;
+        let (d,inner)=decode_spr3(&raw,self.identity).ok()?;
+        (d==self.descriptor&&inner==payload).then_some(raw)
+    }
     pub(crate) fn pack(&self)->Option<Vec<u8>>{pack_spr3(self.identity,&self.descriptor,&self.world)}
 }
 #[cfg(any(test,feature="qa-spring-runtime-persistence"))]
