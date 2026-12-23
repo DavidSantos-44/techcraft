@@ -172,7 +172,18 @@ fn mapa_de_nomes_so_tem_nome_que_existe() {
     assert!(NAME_MAP.len() > 150, "mapa deveria ser amplo: {}", NAME_MAP.len());
     let mut seen: HashSet<&str> = HashSet::new();
     for (our_name, keys) in NAME_MAP {
-        assert!(known.contains(our_name), "nome nosso inexistente no mapa: {our_name}");
+        // O catálogo estático inclui uma identidade de QA, mas o
+        // registro normal só a materializa no root T autenticado.
+        // Não relaxar para nomes arbitrários: ID e chave exatos.
+        if *our_name == "bloco de redstone" {
+            assert_eq!(*keys, ["block.minecraft.redstone_block"]);
+            let enabled=jogo_voxel::block::qa_redstone_block_enabled();
+            assert_eq!(known.contains(our_name),enabled);
+            assert_eq!(items.get(jogo_voxel::item::ITEM_REDSTONE_BLOCK).is_some(),enabled);
+            assert_eq!(blocks.get(jogo_voxel::block::REDSTONE_BLOCK).name==*our_name,enabled);
+        } else {
+            assert!(known.contains(our_name), "nome nosso inexistente no mapa: {our_name}");
+        }
         assert!(seen.insert(our_name), "nome duplicado no mapa: {our_name}");
         assert!(!keys.is_empty());
         for key in *keys {

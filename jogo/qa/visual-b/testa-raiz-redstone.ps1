@@ -1,6 +1,12 @@
 # Prova real do executável headless, do MESMO main e Start-GeralGame
 # usados pelo pacote. Não executa janela nem lê/escreve save do usuário.
-param([Parameter(Mandatory=$true)][string]$GameExe,[Parameter(Mandatory=$true)][string]$RedstonePrepRoot)
+param(
+    [Parameter(Mandatory=$true)][string]$GameExe,
+    [Parameter(Mandatory=$true)][string]$RedstonePrepRoot,
+    [ValidateRange(1,4096)][int]$ExpectedBaseLayers=836
+)
+$offLayerProof="REDSTONE_ROOT_SCOPE enabled=0 layers=$ExpectedBaseLayers item=0 block=0 recipe=0 save=refused"
+$onLayerProof="REDSTONE_ROOT_SCOPE enabled=1 layers=$($ExpectedBaseLayers+1) item=1 block=1 recipe=1 save=v111"
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Liga-Raiz-Geral.ps1')
 $base=Join-Path ([IO.Path]::GetTempPath()) ('tc-launch-root-'+[guid]::NewGuid().ToString('N'))
@@ -112,7 +118,7 @@ foreach($mode in @('T','N','S','M-A','M-B')){
     $p=Start-GeralGame $package $exe $root $mode -CheckProcess -Stdout $stdout -Stderr $stderr
     $line=Get-Content -LiteralPath $stdout -Raw
     Write-Output $line
-    if($p.ExitCode -ne 0 -or $line -cnotmatch ("TECHCRAFT_LAUNCH_ROOT_OK mode="+$mode+" root=") -or $line -cnotmatch "REDSTONE_ROOT_SCOPE enabled=0 layers=836 item=0 block=0 recipe=0 save=refused" -or $line -cnotmatch "REDSTONE_ROOT_DVXL enabled=0 same_fixture=1 version=111 refused"){throw "Binding $mode falhou"}
+    if($p.ExitCode -ne 0 -or $line -cnotmatch ("TECHCRAFT_LAUNCH_ROOT_OK mode="+$mode+" root=") -or $line -cnotmatch $offLayerProof -or $line -cnotmatch "REDSTONE_ROOT_DVXL enabled=0 same_fixture=1 version=111 refused"){throw "Binding $mode falhou"}
 }
 # Normal, sem flags: mantém exe-dir apesar de cwd fora do pacote.
 Clear-Mode
@@ -131,11 +137,11 @@ $controls[(Join-Path $scene 'mundo.dvxl')]=$fixtureHash
 $env:TECHCRAFT_QA_REDSTONE_BLOCK='1'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots.T
 $r=Raw $roots.T
-if($r.code -ne 0 -or $r.stdout -cnotmatch 'mode=normal root=' -or $r.stdout -cnotmatch 'REDSTONE_ROOT_SCOPE enabled=0 layers=836 item=0 block=0 recipe=0 save=refused' -or $r.stdout -cnotmatch 'REDSTONE_ROOT_DVXL enabled=0 same_fixture=1 version=111 refused'){throw 'Legado aceitou autorização herdada'}
+if($r.code -ne 0 -or $r.stdout -cnotmatch 'mode=normal root=' -or $r.stdout -cnotmatch $offLayerProof -or $r.stdout -cnotmatch 'REDSTONE_ROOT_DVXL enabled=0 same_fixture=1 version=111 refused'){throw 'Legado aceitou autorização herdada'}
 Mode T;Set-GeralLaunchRoot $package $exe $roots.T 'T'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK='1';$env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots.T
 $r=Raw $roots.T;Write-Output $r.stdout
-if($r.code -ne 0 -or $r.stdout -cnotmatch 'REDSTONE_ROOT_SCOPE enabled=1 layers=837 item=1 block=1 recipe=1 save=v111' -or $r.stdout -cnotmatch 'REDSTONE_ROOT_DVXL enabled=1 same_fixture=1 version=111 opened'){throw 'T não ativou V111'}
+if($r.code -ne 0 -or $r.stdout -cnotmatch $onLayerProof -or $r.stdout -cnotmatch 'REDSTONE_ROOT_DVXL enabled=1 same_fixture=1 version=111 opened'){throw 'T não ativou V111'}
 $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$null;Refuse $roots.T 'Flags'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots.T;$env:TECHCRAFT_QA_REDSTONE_BLOCK=$null;Refuse $roots.T 'Flags'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK='0';Refuse $roots.T 'Flags'

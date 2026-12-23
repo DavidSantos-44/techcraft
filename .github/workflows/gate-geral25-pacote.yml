@@ -210,7 +210,7 @@ jobs:
           $out|Write-Output
           if($status -ne 0 -or -not ($out -cmatch 'GENERAL_LAUNCH_PROCESS_OK modes=5 normal=1 refused=14 link=1 helper_hash=1 saves_unchanged=1 no_log=1')){throw 'Raiz real do executável release não comprovada'}
           if(-not ($out -cmatch 'GENERAL_LIGHT_SCOPE_OK T_on=1 T_off=1 ordinary_off=1 partial_refused=1 non_t_refused=4')){throw 'Escopo luz não comprovado'}
-          $out=@(& pwsh -NoProfile -File jogo/qa/visual-b/testa-raiz-redstone.ps1 -GameExe $exe -RedstonePrepRoot $env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT)
+          $out=@(& pwsh -NoProfile -File jogo/qa/visual-b/testa-raiz-redstone.ps1 -GameExe $exe -RedstonePrepRoot $env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT -ExpectedBaseLayers 841)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not ($out -cmatch 'REDSTONE_AUTH_DVXL_OK on=1 off=6 source_unchanged=1')){throw 'Escopo V111 não comprovado'}
       - name: Percorrer entrada real do pacote em cópia descartável
