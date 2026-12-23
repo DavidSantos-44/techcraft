@@ -951,6 +951,19 @@ impl World {
         true
     }
 
+    /// Candidato de QA: calcula fase2 sem publicar, preservando a
+    /// borda/fase1 exata. O lote só troca vetores se ainda vigente.
+    #[cfg(test)]
+    pub(crate) fn qa_stage_light_phase2(&self,pos:ChunkPos,phase1:&HashMap<ChunkPos,(Vec<u8>,Vec<u8>)>,draft:&mut(Vec<u8>,Vec<u8>))->bool{
+        let Some(chunk)=self.chunks.get(&pos) else{return false;};
+        let ambient=self.dimension.ambient_sky_light();
+        light::recompute_draft(chunk,draft,self.relight_border(pos,None,Some(FirstPass::Complete(phase1)),ambient),ambient);
+        chunk.sky_light()!=draft.0||chunk.block_light()!=draft.1
+    }
+    #[cfg(test)]
+    pub(crate) fn qa_commit_light_phase2(&mut self,pos:ChunkPos,draft:&mut(Vec<u8>,Vec<u8>)){
+        self.chunks.get_mut(&pos).expect("lote ainda residente").exchange_light(draft);
+    }
     pub(crate) fn external_light_epoch(&self) -> u64 {
         self.next_light_revision
     }

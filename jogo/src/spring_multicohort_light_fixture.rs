@@ -11,6 +11,9 @@ struct Replay{
     schedule:Vec<(usize,usize,usize,usize)>,
     ticks:usize,
     full_ms:f64,
+    all_light:Option<Vec<u8>>,
+    qa_metrics:[usize;4],
+    p50_us:f64,p95_us:f64,light_cpu_ms:f64,
 }
 fn surface(w:&World,positions:&[ChunkPos])->(Vec<u8>,Vec<u16>){
     let cap=positions.len()*((WORLD_HEIGHT-SURFACE_MIN)*CHUNK_SIZE*CHUNK_SIZE)as usize;
@@ -25,6 +28,9 @@ fn surface(w:&World,positions:&[ChunkPos])->(Vec<u8>,Vec<u16>){
     (light,blocks)
 }
 fn replay(seed:u64,positions:&[ChunkPos],prime:ChunkPos,cache:&HashMap<ChunkPos,Arc<Chunk>>,early:&[ChunkPos],natural_mask:bool,units:Option<usize>)->Replay{
+    replay_mode(seed,positions,prime,cache,early,natural_mask,units,None)
+}
+fn replay_mode(seed:u64,positions:&[ChunkPos],prime:ChunkPos,cache:&HashMap<ChunkPos,Arc<Chunk>>,early:&[ChunkPos],natural_mask:bool,units:Option<usize>,mode:Option<u8>)->Replay{
     let started=Instant::now();
     let edited:Vec<_>=early.iter().map(|p|{
         let mut c=cache[p].as_ref().clone();
@@ -35,12 +41,13 @@ fn replay(seed:u64,positions:&[ChunkPos],prime:ChunkPos,cache:&HashMap<ChunkPos,
     world=world_from_bytes(&world_to_bytes(&world)).unwrap();
     assert_eq!(world.chunk_count(),early.len());
     let mut fluid=FluidSystem::new();
+    if let Some(mode)=mode{fluid.qa_set_light_mode(mode);}
     let initial:Vec<_>=tile_positions(prime).collect();
     for &pos in &initial{if !world.contains_chunk(pos){world.insert_chunk(cache[&pos].as_ref().clone());}}
     for &pos in &initial{fluid.notify_primed_chunk_border(&world,pos);fluid.notify_reopened_chunk_interior(&world,pos);}
     let mut late:Vec<_>=positions.iter().copied().filter(|p|!initial.contains(p)).collect();
     late.sort_unstable_by_key(|p|(p.chebyshev(prime),p.dist2(prime),p.x,p.z));
-    let mut trace=Vec::new();let mut schedule=Vec::new();let mut ticks=0;
+    let mut trace=Vec::new();let mut schedule=Vec::new();let mut ticks=0;let mut samples=Vec::new();
     for tick in 0..late.len()*5+STEPS+REGION_EXTRA_TICKS{
         if tick%5==0{if let Some(&pos)=late.get(tick/5){
             if world.insert_generated_chunk(cache[&pos].as_ref().clone()){fluid.notify_chunk_border(&world,pos);}
@@ -51,10 +58,11 @@ fn replay(seed:u64,positions:&[ChunkPos],prime:ChunkPos,cache:&HashMap<ChunkPos,
             let mut v:Vec<_>=changed.into_iter().map(|p|(p.x,p.y,p.z,world.get_block(p).0)).collect();
             v.sort_unstable();v.dedup();trace.push((tick,v));
         }
-        let before=fluid.light_backlog();
+        let before=fluid.light_backlog();let step=Instant::now();
         let done=if let Some(units)=units{fluid.process_light_units_for_mesh(&mut world,Some(prime),units)}
             else{fluid.process_light(&mut world,Some(prime))};
         let after=fluid.light_backlog();
+        if mode.is_some()&&(before!=0||after!=0||!done.is_empty()){samples.push(step.elapsed().as_secs_f64()*1e6);}
         if before!=0||after!=0||!done.is_empty(){schedule.push((tick,before,after,done.len()));}
         ticks+=1;
         if tick>=late.len()*5&&fluid.spring_probe_quiescent()&&fluid.light_backlog()==0{break;}
@@ -62,12 +70,21 @@ fn replay(seed:u64,positions:&[ChunkPos],prime:ChunkPos,cache:&HashMap<ChunkPos,
     assert_eq!(world.chunk_count(),positions.len());
     assert!(fluid.spring_probe_quiescent()&&fluid.light_backlog()==0);
     let (light,blocks)=surface(&world,positions);
+    let all_light=mode.map(|_|{
+        let mut all=Vec::new();for &pos in positions{let c=world.chunk(pos).unwrap();
+            all.extend(c.sky_light().iter().zip(c.block_light()).map(|(&s,&b)|(s<<4)|b));}
+        all
+    });
+    let qa_metrics=fluid.qa_light_metrics();let light_cpu_ms=samples.iter().sum::<f64>()/1000.;
+    samples.sort_by(f64::total_cmp);
+    let pct=|n:usize|samples.get(samples.len().saturating_sub(1)*n/100).copied().unwrap_or(0.);
+    let (p50_us,p95_us)=(pct(50),pct(95));
     let t=Instant::now();world.relight_positions(positions);
     let full_ms=t.elapsed().as_secs_f64()*1000.;
     let (relit,blocks_after)=surface(&world,positions);
     assert!(blocks==blocks_after,"relight alterou bloco");
     println!("SPRING_MULTI_LIGHT_REPLAY early={} natural_mask={} units={units:?} schedule={} ticks={ticks} surface={} full_ms={full_ms:.3} elapsed_ms={:.3}",early.len(),u8::from(natural_mask),schedule.len(),light.len(),started.elapsed().as_secs_f64()*1000.);
-    Replay{light,blocks,relit,updates:trace,schedule,ticks,full_ms}
+    Replay{light,blocks,relit,updates:trace,schedule,ticks,full_ms,all_light,qa_metrics,p50_us,p95_us,light_cpu_ms}
 }
 fn at_index(positions:&[ChunkPos],index:usize)->IVec3{
     let n=CHUNK_SIZE as usize;
@@ -150,4 +167,57 @@ fn multicohort_surface_light_order_codec_or_sources(){
     let reproduced=matches!(original,Err(ArrivalFailure::SurfaceLight{..}))||!ab.is_empty()||!ab1.is_empty();
     println!("SPRING_MULTI_LIGHT_DIAGNOSTIC_OK reproduced={} natural_schedule_diff={} timed_ab={} fixed_ab={} fixed_ac={} fixed_cb={} no_solver_change=1",
         u8::from(reproduced),schedule_diff.len(),ab.len(),ab1.len(),ac1.len(),cb1.len());
+}
+
+// Candidato test-only: 1 estágio atômico de phase2, 2 também revoga
+// rascunhos que leram um bloco cujo fluido mudou a classe luminosa.
+#[test]
+#[ignore="relight candidato com agendas 1/32, água e blocos intactos"]
+fn multicohort_light_atomic_invalidation_candidate(){
+    let seed=0;let center=ChunkPos::new(10,2);let mid=center.offset(5,0);let radius=9;
+    let positions:Vec<_>=(-radius..=radius).flat_map(|z|(-radius..=radius).map(move|x|mid.offset(x,z))).collect();
+    let natural:HashMap<_,_>=positions.iter().map(|&p|(p,Arc::new(generate_chunk(seed,p)))).collect();
+    let mut accepted=None;
+    let legacy1=replay_mode(seed,&positions,center,&natural,&[],false,Some(1),Some(0));
+    let legacy32=replay_mode(seed,&positions,center,&natural,&[],false,Some(32),Some(0));
+    assert!(legacy1.blocks==legacy32.blocks&&legacy1.updates==legacy32.updates);
+    let baseline_diff=mismatch(legacy1.all_light.as_ref().unwrap(),legacy32.all_light.as_ref().unwrap()).len();
+    let baseline_surface=mismatch(&legacy1.light,&legacy32.light).len();
+    assert!(baseline_diff>0&&baseline_surface>0,"controle conhecido deve diferir");
+    println!("SPRING_LIGHT_CANDIDATE_BASE all_diff={baseline_diff} surface_diff={baseline_surface} p50_1_us={:.3} p95_1_us={:.3} p50_32_us={:.3} p95_32_us={:.3} cpu_1_ms={:.3} cpu_32_ms={:.3} peak_1={} peak_32={} invalid_1={} invalid_32={}",
+        legacy1.p50_us,legacy1.p95_us,legacy32.p50_us,legacy32.p95_us,legacy1.light_cpu_ms,legacy32.light_cpu_ms,legacy1.qa_metrics[0],legacy32.qa_metrics[0],legacy1.qa_metrics[1],legacy32.qa_metrics[1]);
+    for mode in [1,2]{
+        let a=replay_mode(seed,&positions,center,&natural,&[],false,Some(1),Some(mode));
+        let b=replay_mode(seed,&positions,center,&natural,&[],false,Some(32),Some(mode));
+        assert!(a.updates==b.updates&&a.updates==legacy1.updates&&a.blocks==b.blocks&&a.blocks==legacy1.blocks);
+        let diff=mismatch(a.all_light.as_ref().unwrap(),b.all_light.as_ref().unwrap()).len();
+        let surface_diff=mismatch(&a.light,&b.light).len();
+        let canonical_a=mismatch(&a.light,&legacy1.relit).len();let canonical_b=mismatch(&b.light,&legacy1.relit).len();
+        println!("SPRING_LIGHT_CANDIDATE_RESULT mode={mode} all_diff={diff} surface_diff={surface_diff} canonical_a={canonical_a} canonical_b={canonical_b} p50_1_us={:.3} p95_1_us={:.3} p50_32_us={:.3} p95_32_us={:.3} cpu_1_ms={:.3} cpu_32_ms={:.3} peak_1={} peak_32={} invalid_1={} invalid_32={} publish_1={} publish_32={} ticks={},{}",
+            a.p50_us,a.p95_us,b.p50_us,b.p95_us,a.light_cpu_ms,b.light_cpu_ms,a.qa_metrics[0],b.qa_metrics[0],a.qa_metrics[1],b.qa_metrics[1],a.qa_metrics[3],b.qa_metrics[3],a.ticks,b.ticks);
+        if diff==0&&canonical_a==0&&canonical_b==0&&accepted.is_none(){accepted=Some(mode);}
+    }
+    println!("SPRING_LIGHT_CANDIDATE_DIAGNOSTIC_OK accepted={} baseline_diff={baseline_diff} solver_unchanged=1 default_off=1",accepted.unwrap_or(0));
+}
+#[test]
+fn light_atomic_invalidation_glowstone_and_water_clock(){
+    use crate::{block::{AIR,GLOWSTONE,SAND},falling_blocks::FallingRuntime};
+    for mode in [0,1,2]{
+        let (mut world,mut runtime,mut fluids)=(World::new(7),FallingRuntime::default(),FluidSystem::new());
+        fluids.qa_set_light_mode(mode);
+        let a=ChunkPos::new(0,0);let b=ChunkPos::new(1,0);
+        world.insert_chunk(Chunk::new(a));world.insert_chunk(Chunk::new(b));
+        let glow=IVec3::new(15,79,8);let source=IVec3::new(16,84,8);let base=IVec3::new(16,78,8);
+        world.set_block_quiet(glow,GLOWSTONE);world.set_block_quiet(source,SAND);world.set_block_quiet(base,STONE);
+        world.relight_positions(&[a,b]);assert_eq!(world.get_light(glow).1,15);
+        assert_eq!(world.get_light(IVec3::new(16,79,7)).1,13);
+        fluids.notify_external_voxel_light(&mut world,&[glow]);fluids.process_light_units_for_mesh(&mut world,Some(b),1);
+        world.set_block_quiet(glow,AIR);fluids.notify_external_voxel_light(&mut world,&[glow]);runtime.notice(&world,source,true);
+        for _ in 0..80{let step=runtime.advance(&mut world,0.05,|_|true);
+            fluids.notify_external_voxel_light(&mut world,&step.changed);fluids.process_light_units_for_mesh(&mut world,Some(b),1);}
+        assert_eq!(fluids.light_backlog(),0);assert_eq!(world.get_block(IVec3::new(16,79,8)),SAND);assert_eq!(world.get_light(glow).1,0);
+        let sample=|w:&World|(14..=17).flat_map(|x|(77..86).map(move|y|w.get_light(IVec3::new(x,y,8)))).collect::<Vec<_>>();
+        let before=sample(&world);world.relight_positions(&[a,b]);assert_eq!(sample(&world),before);
+    }
+    println!("SPRING_LIGHT_CANDIDATE_GLOW_OK modes=3 removed=1 no_resurrection=1 final_exact=1");
 }

@@ -62,6 +62,8 @@ struct LightJob {
     /// não houve edições/carga/saída desde o grupo anterior.
     can_skip_mesh: bool,
     phase2_draft: (Vec<u8>, Vec<u8>),
+    #[cfg(test)]
+    qa_phase2_pending:Vec<(ChunkPos,(Vec<u8>,Vec<u8>))>,
 }
 
 #[derive(Default)]
@@ -88,6 +90,10 @@ pub struct FluidSystem {
     /// pode atualizar fluido também recupera até 784 voxels de um
     /// interior e adiciona no máximo 64 candidatos à fila normal.
     reopened_interior: VecDeque<ChunkPos>,
+    #[cfg(test)] qa_light_mode:u8,
+    // peak payload draft, cancellations, completed groups, applied chunks
+    #[cfg(test)] qa_light_stats:[usize;4],
+    #[cfg(test)] qa_light_measure:bool,
 }
 
 impl FluidSystem {
@@ -95,6 +101,12 @@ impl FluidSystem {
         Self::default()
     }
 
+    #[cfg(test)]
+    pub(crate) fn qa_set_light_mode(&mut self,mode:u8){
+        assert!(mode<=2&&self.light_backlog()==0);self.qa_light_mode=mode;self.qa_light_measure=true;
+    }
+    #[cfg(test)]
+    pub(crate) fn qa_light_metrics(&self)->[usize;4]{self.qa_light_stats}
     pub fn pending(&self) -> usize {
         self.queue.len()
     }
@@ -209,6 +221,7 @@ impl FluidSystem {
             job.revisions.iter().any(|&(pos, rev)| world.external_light_revision(pos) != rev)
         }) {
             if let Some(job) = self.light_active.take() {
+                #[cfg(test)] if self.qa_light_measure{self.qa_light_stats[1]+=1;}
                 self.last_mesh_epoch = None;
                 for pos in job.positions {
                     if world.contains_chunk(pos) && self.light_queued.insert(pos) {
@@ -246,6 +259,7 @@ impl FluidSystem {
                     next: 0,
                     can_skip_mesh: FOR_MESH && self.last_mesh_epoch == Some(world.external_light_epoch()),
                     phase2_draft: (Vec::new(), Vec::new()),
+                    #[cfg(test)] qa_phase2_pending:Vec::new(),
                 });
             }
             let job = self.light_active.as_mut().expect("grupo ativo");
@@ -259,12 +273,26 @@ impl FluidSystem {
                 if let Some(result) = world.relight_chunk_phase1(pos, &job.group) {
                     job.phase1.insert(pos, result);
                 }
-            } else if FOR_MESH && job.can_skip_mesh {
-                if world.relight_chunk_phase2_compare(pos, &job.phase1, &mut job.phase2_draft) {
-                    job.can_skip_mesh = false;
-                }
             } else {
-                world.relight_chunk_phase2(pos, &job.phase1);
+                #[cfg(test)]
+                let atomic=if self.qa_light_mode!=0{
+                    if world.qa_stage_light_phase2(pos,&job.phase1,&mut job.phase2_draft){
+                        job.qa_phase2_pending.push((pos,std::mem::take(&mut job.phase2_draft)));
+                        job.can_skip_mesh=false;
+                    }
+                    true
+                }else{false};
+                #[cfg(not(test))] let atomic=false;
+                if !atomic{
+                    if FOR_MESH&&job.can_skip_mesh{
+                        if world.relight_chunk_phase2_compare(pos,&job.phase1,&mut job.phase2_draft){job.can_skip_mesh=false;}
+                    }else{world.relight_chunk_phase2(pos,&job.phase1);}
+                }
+            }
+            #[cfg(test)] if self.qa_light_measure{
+                let payload=(job.phase1.len()+job.qa_phase2_pending.len())*((crate::chunk::CHUNK_SIZE*crate::chunk::CHUNK_SIZE*crate::chunk::WORLD_HEIGHT)as usize)*2
+                    +job.phase2_draft.0.capacity()+job.phase2_draft.1.capacity();
+                self.qa_light_stats[0]=self.qa_light_stats[0].max(payload);
             }
             if job.next == job.positions.len() {
                 if job.phase == 1 {
@@ -273,6 +301,13 @@ impl FluidSystem {
                 } else {
                     // Entrega a invalidação da malha no frame em que
                     // publica a última unidade, inclusive se esgotar o teto.
+                    #[cfg(test)] if self.qa_light_measure{
+                        self.qa_light_stats[2]+=1;
+                        if self.qa_light_mode!=0{
+                            self.qa_light_stats[3]+=job.qa_phase2_pending.len();
+                            for (pos,draft) in &mut job.qa_phase2_pending{world.qa_commit_light_phase2(*pos,draft);}
+                        }
+                    }
                     let epoch = world.external_light_epoch();
                     if !FOR_MESH || !job.can_skip_mesh || self.last_mesh_epoch != Some(epoch) {
                         done.extend(job.positions.iter().copied());
@@ -688,6 +723,10 @@ impl FluidSystem {
         if (old_def.opaque, old_def.emission, old_def.light_attenuation)
             != (new_def.opaque, new_def.emission, new_def.light_attenuation)
         {
+            // Variante 2: alterações do próprio fluido também invalidam
+            // rascunhos que leram o chunk. Não altera ticks, blocos ou fila
+            // de água; só a agenda da iluminação, exclusivamente QA.
+            #[cfg(test)] if self.qa_light_mode==2{world.bump_external_light_revision(ChunkPos::from_world(pos.x,pos.z));}
             self.queue_light(world, pos);
         }
         world.set_block_quiet(pos, id);
