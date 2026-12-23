@@ -1,0 +1,55 @@
+name: 'TechCraft: funil QA alimenta e extrai do dispensador'
+on:
+  push:
+    branches: ['dot/qa-funil-dispensador']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Endpoint cinco slots, lock e rejeições
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo test --locked --lib machine_hopper_endpoint_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'HOPPER_MACHINE_ENDPOINT_CORE_OK push=2 pull=1 slot5=1 cooldown=8 lock=1 full=2 invalid=1 missing=1 inactive=1 exact=1 dirty_only_move=1')){throw 'Endpoint inválido'}
+      - name: App comparador, observer e disparo pendente com save
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo test --locked --features render,audio,experimental-jukebox-audio --lib machine_hopper_app_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'HOPPER_MACHINE_APP_OK push=2 pull=1 slot5=1 comparator_rise=1 comparator_fall=1 observer_pulses=2 idle_no_notice=1 pending=1 reopens=2 v37_to36=1 exact_stack=1 duplicate=0')){throw 'Funil App inválido'}
+      - name: Regressão de caixas, ejetores, funil legado e comparadores
+        working-directory: jogo
+        run: |
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib box_hopper_tests -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib recipient_tests -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --test dot_shulker_perfil --test dot_comparador_bau --test dot_comparador_forno --test cinetica --test tech --test dot_drops_save
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Demais alvos com a sessão QA e compilação comum
+        working-directory: jogo
+        run: |
+          cargo check --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array --all-targets
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo check --locked --features render,audio
