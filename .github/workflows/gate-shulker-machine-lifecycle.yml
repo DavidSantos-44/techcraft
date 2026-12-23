@@ -1,0 +1,36 @@
+name: "QA V105: ciclo do drop de caixa"
+on:
+  push:
+    branches: ['dot/qa-shulker-machine-lifecycle']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Ejetor, coleta, prazo, vazio e arquivo exato
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,experimental-hidden-effects --lib shulker_machine_ejected_lifecycle_pickup_expiry_void -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'SHULKER_MACHINE_LIFECYCLE_OK pulses=4 ejected=3 picked=1 expiry=1 void=1 preserved=1 retired=2 reopens=1 duplicate=0')){throw 'Ciclo inválido'}
