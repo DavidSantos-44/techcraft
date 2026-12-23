@@ -299,7 +299,7 @@ pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
         MobKind::GlowSquid => "glow_squid",
         MobKind::Wolf => "wolf",MobKind::Armadillo=>"armadillo",
         MobKind::Witch => "witch",
-        MobKind::Slime=>"slime",MobKind::MagmaCube=>"magma_cube",MobKind::Husk=>"husk",MobKind::CaveSpider=>"cave_spider",
+        MobKind::Slime=>"slime",MobKind::MagmaCube=>"magma_cube",MobKind::Husk=>"husk",MobKind::CaveSpider=>"cave_spider",MobKind::Stray=>"stray",
     }
 }
 
@@ -327,12 +327,12 @@ pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
         "glow_squid" => MobKind::GlowSquid,
         "wolf" => MobKind::Wolf,"armadillo"=>MobKind::Armadillo,
         "witch" => MobKind::Witch,
-        "slime"=>MobKind::Slime,"magma_cube"=>MobKind::MagmaCube,"husk"=>MobKind::Husk,"cave_spider"=>MobKind::CaveSpider,
+        "slime"=>MobKind::Slime,"magma_cube"=>MobKind::MagmaCube,"husk"=>MobKind::Husk,"cave_spider"=>MobKind::CaveSpider,"stray"=>MobKind::Stray,
         _ => return None,
     })
 }
 
-pub const ALL_MOBS: [MobKind; 27] = [
+pub const ALL_MOBS: [MobKind; 28] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Zombie,
@@ -349,7 +349,7 @@ pub const ALL_MOBS: [MobKind; 27] = [
     MobKind::Chicken,
     MobKind::Skeleton,
     MobKind::Creeper,
-    MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,MobKind::CaveSpider,
+    MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,MobKind::CaveSpider,MobKind::Stray,
 ];
 
 /// Baús de estrutura nossos e a tabela vanilla correspondente.
@@ -710,7 +710,7 @@ fn enchant_kind(id: &str) -> EnchantKind {
 enum LootFunction {
     SetCount(NumberProvider, bool), // provider, add
     ApplyBonus { enchantment: EnchantKind, formula: BonusFormula },
-    EnchantedCountIncrease { enchantment: EnchantKind, count: NumberProvider },
+    EnchantedCountIncrease { enchantment: EnchantKind, count: NumberProvider, limit:Option<i64> },
     ExplosionDecay,
     FurnaceSmelt,
     LimitCount { min: Option<i64>, max: Option<i64> },
@@ -979,13 +979,14 @@ fn apply_functions(
                     };
                 }
             }
-            LootFunction::EnchantedCountIncrease { enchantment, count } => {
+            LootFunction::EnchantedCountIncrease { enchantment, count, limit } => {
                 let level = enchant_level(ctx, *enchantment) as f64;
                 if level <= 0.0 {
                     continue;
                 }
                 for stack in stacks.iter_mut() {
                     stack.1 += (count.roll(rng) * level).round() as i64;
+                    if let Some(limit)=limit{stack.1=stack.1.min(*limit);}
                 }
             }
             LootFunction::ExplosionDecay => {
@@ -1496,6 +1497,7 @@ impl Converter<'_> {
                     json.get("enchantment").and_then(|v| v.as_str()).unwrap_or(""),
                 ),
                 count: self.number(json.get("count"))?,
+                limit:json.get("limit").and_then(|v|v.as_f64()).map(|v|v.round()as i64).filter(|&v|v>0),
             },
             "explosion_decay" => LootFunction::ExplosionDecay,
             "furnace_smelt" => LootFunction::FurnaceSmelt,
@@ -1535,10 +1537,28 @@ impl Converter<'_> {
             .and_then(|v| v.as_str())
             .map(strip_namespace)
             .ok_or("entrada sem tipo")?;
+        // Resolve constant, unconditional PotionContents at bake time.
+        // Unknown/custom/conditional tipped arrows remain unsupported rather
+        // than silently becoming a regular arrow or losing their metadata.
+        let tipped=kind_id=="item"&&json.get("name").and_then(Json::as_str).is_some_and(|id|strip_namespace(id)=="tipped_arrow");
+        let mut tipped_functions=None;
+        let tipped_item=if tipped{
+            let Some(Json::Arr(functions))=json.get("functions")else{return Err("tipped_arrow sem set_potion".into());};
+            let mut potion=None;let mut other=Vec::new();
+            for f in functions{
+                if f.get("function").and_then(Json::as_str).is_some_and(|id|strip_namespace(id)=="set_potion"){
+                    if potion.is_some()||f.get("conditions").is_some(){return Err("set_potion dinamica/duplicada".into());}
+                    potion=f.get("id").and_then(Json::as_str).and_then(crate::tipped_arrow::item_for_key);
+                    if potion.is_none(){return Err("pocao tipped desconhecida".into());}
+                }else{other.push(f.clone());}
+            }
+            tipped_functions=Some(Json::Arr(other));
+            Some(potion.ok_or("tipped_arrow sem conteudo")?)
+        }else{None};
         let kind = match kind_id {
             "item" => {
                 let id = json.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                if let Some(item)=self.resolver.item(id){EntryKind::Item(item)}
+                if let Some(item)=tipped_item.or_else(||self.resolver.item(id)){EntryKind::Item(item)}
                 else{
                     // In the local magma cube table, frog-only lamps are
                     // unreachable until frog actors/variants exist. Leave
@@ -1629,7 +1649,7 @@ impl Converter<'_> {
                 .unwrap_or(0.0)
                 .round() as i64,
             conditions: self.conditions(json.get("conditions"))?,
-            functions: self.functions(json.get("functions"))?,
+            functions: self.functions(tipped_functions.as_ref().or_else(||json.get("functions")))?,
         })
     }
 

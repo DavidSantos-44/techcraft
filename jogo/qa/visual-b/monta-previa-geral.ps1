@@ -10,14 +10,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $geral11 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-11'
-$geral15 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-15','dot/qa-geral15-malha-ab','dot/previa-geral-16','dot/qa-geral16-pacote','dot/previa-geral-17','dot/previa-geral-18','dot/previa-geral-19','dot/previa-geral-20','dot/previa-geral-21')
-$geral16 = $geral15 -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-16','dot/qa-geral16-pacote','dot/previa-geral-17','dot/previa-geral-18','dot/previa-geral-19','dot/previa-geral-20','dot/previa-geral-21')
+$geral15 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-15','dot/qa-geral15-malha-ab','dot/previa-geral-16','dot/qa-geral16-pacote','dot/previa-geral-17','dot/previa-geral-18','dot/previa-geral-19','dot/previa-geral-20','dot/previa-geral-21','dot/previa-geral-22')
+$geral16 = $geral15 -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-16','dot/qa-geral16-pacote','dot/previa-geral-17','dot/previa-geral-18','dot/previa-geral-19','dot/previa-geral-20','dot/previa-geral-21','dot/previa-geral-22')
 $candidata16 = $geral16 -and $env:GITHUB_REF_NAME -ceq 'dot/qa-geral16-pacote'
-$geral17 = $geral16 -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-17','dot/previa-geral-18','dot/previa-geral-19','dot/previa-geral-20','dot/previa-geral-21')
-$geral18 = $geral17 -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-18','dot/previa-geral-19','dot/previa-geral-20','dot/previa-geral-21')
-$geral19 = $geral18 -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-19','dot/previa-geral-20','dot/previa-geral-21')
-$geral20 = $geral19 -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-20','dot/previa-geral-21')
-$geral21 = $geral20 -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-21'
+$geral17 = $geral16 -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-17','dot/previa-geral-18','dot/previa-geral-19','dot/previa-geral-20','dot/previa-geral-21','dot/previa-geral-22')
+$geral18 = $geral17 -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-18','dot/previa-geral-19','dot/previa-geral-20','dot/previa-geral-21','dot/previa-geral-22')
+$geral19 = $geral18 -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-19','dot/previa-geral-20','dot/previa-geral-21','dot/previa-geral-22')
+$geral20 = $geral19 -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-20','dot/previa-geral-21','dot/previa-geral-22')
+$geral21 = $geral20 -and $env:GITHUB_REF_NAME -cin @('dot/previa-geral-21','dot/previa-geral-22')
+$geral22 = $geral21 -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-22'
 $candidataMalha = $geral15 -and $env:GITHUB_REF_NAME -ceq 'dot/qa-geral15-malha-ab'
 $candidataMundoNovo = $env:GITHUB_REF_NAME -cin @('dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito') -or $geral15
 $candidataLivro = $env:GITHUB_REF_NAME -ceq 'dot/qa-geral-livro-bigorna' -or $candidataMundoNovo
@@ -157,6 +158,13 @@ if ($geral21) {
     $newScenes += $g21.Worlds
     foreach ($r in $g21.Hashes.Keys) { $newSceneHashes["qa-end-nativo/$r"]=$g21.Hashes[$r] }
 }
+if ($geral22) {
+    . (Join-Path $PSScriptRoot 'prepare-geral22-scenes.ps1')
+    $g22 = Add-Geral22Scenes $qa $examples $env:RUNNER_TEMP
+    if ($g22.Worlds.Count -ne 3 -or $g22.Hashes.Count -ne 6) { throw 'Lista Geral22 inesperada' }
+    $newScenes += $g22.Worlds
+    foreach ($r in $g22.Hashes.Keys) { $newSceneHashes["qa-end-nativo/$r"]=$g22.Hashes[$r] }
+}
 foreach ($file in @('Jogar-Geral.cmd','Jogar-Geral.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $OutputRoot
 }
@@ -213,6 +221,7 @@ if ($geral15) {
     $env:TECHCRAFT_QA_MALHA_AB_ROOT='controle-herdado'
     $env:TECHCRAFT_QA_MALHA_AB_MODE='B'
 }
+if ($geral22) { $env:TECHCRAFT_QA_SHULKER_ROOT='controle-herdado' }
 $prepared = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -PrepararSemAbrir)
 if ($LASTEXITCODE -ne 0 -or -not ($prepared -cmatch '^END_GENERAL_READY seed=')) { throw ('Falhou o preparo local do navio: ' + ($prepared -join '; ')) }
 if ($geral15 -and $prepared -cnotcontains 'GENERAL_MESH_OPTIN_CLEAN_OK') { throw 'T aceitou malha herdada.' }
@@ -301,6 +310,7 @@ if ($candidataMundoNovo) {
         if ($LASTEXITCODE -ne 0 -or $mPrep -cnotcontains 'MESH_AB_COPY_OK identical=1 fresh=2 updater=off') {
             throw 'Modo M nao preparou A/B isolados.'
         }
+        if ($geral22 -and $mPrep -cnotcontains 'MESH_AB_SCOPE_CLEAN_OK qa=0 shulker=0') { throw 'M aceitou raiz shulker herdada.' }
         $mPair = @(Get-ChildItem -LiteralPath $copy -Directory -Filter 'malha-ab-*')
         if ($mPair.Count -ne 1) { throw 'Quantidade de pares M inesperada.' }
         $ma = @(Get-ChildItem -LiteralPath (Join-Path $mPair[0].FullName 'A') -Recurse -Filter 'mundo.dvxl')
@@ -329,6 +339,10 @@ if ($candidataMundoNovo) {
 @("TECHCRAFT_TEST_GENERAL_ROOT=$(Join-Path $copy 'qa-end-nativo')",
   "TECHCRAFT_TEST_GENERAL_JAVA=$EndFixture",
   "TECHCRAFT_TEST_SPRING_ROOT=$(Join-Path $copy 'qa-end-nativo')") | Out-File -LiteralPath $env:GITHUB_ENV -Append
+if ($geral22 -and ($prepared -cnotcontains 'GENERAL_SHULKER_ROOT_MODE enabled=1' -or $again -cnotcontains 'GENERAL_SHULKER_ROOT_MODE enabled=1')) {
+    throw 'O lançador T não validou a raiz shulker.'
+}
+if ($geral22) { $env:TECHCRAFT_QA_SHULKER_ROOT=$null; Write-Output 'GENERAL22_SHULKER_SCOPE_PACKAGE_OK T=1 N=0 S=0 M=0' }
 if ($IncluirTravessia) {
     if ($prepared -cnotcontains 'END_TRAIL_QA_READY seed=6 fresh=true' -or $again -cnotcontains 'END_TRAIL_QA_READY seed=6 fresh=false' -or
         $prepared -cnotcontains 'GENERAL_TRAIL_MENU_MODE deferred=0' -or $again -cnotcontains 'GENERAL_TRAIL_MENU_MODE deferred=0') {
@@ -447,6 +461,12 @@ if ($geral15) {
                             }
                             "TECHCRAFT_TEST_GENERAL21_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
                             Write-Output 'GENERAL21_NEW_SCENES_PACKAGE_OK worlds=6 files=12 unchanged=1'
+                            if ($geral22) {
+                                "TECHCRAFT_TEST_GENERAL22_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+                                "TECHCRAFT_TEST_GENERAL_SHULKER_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+                                "TECHCRAFT_TEST_GENERAL_LINGERING_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+                                Write-Output 'GENERAL22_NEW_SCENES_PACKAGE_OK worlds=3 files=6 unchanged=1'
+                            }
                         }
                     }
                 }
@@ -461,7 +481,7 @@ $geral9 = $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $Inc
 $geral10 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-10'
 $candidataNavio = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/qa-geral-navio-opcional'
 if ($IncluirEstacoes -and -not ($geral10 -or $candidataNavio -or $candidataLivro -or $geral11)) { throw 'A sala de estações exige o pacote geral completo.' }
-$title = if ($geral21) { 'PREVIA GERAL 21 TECHCRAFT - ALIMENTOS, PEIXES E CRIATURAS' } elseif ($geral20) { 'PREVIA GERAL 20 TECHCRAFT - EFEITOS, ANIMAIS, BRUXA, BAGAS E SOM' } elseif ($geral19) { 'PREVIA GERAL 19 TECHCRAFT - AVANCOS, BARRIS, CACAU E MECANISMOS' } elseif ($geral18) { 'PREVIA GERAL 18 TECHCRAFT - PROGRESSO, ANIMAIS, MECANISMOS E DESEMPENHO' } elseif ($geral17) { 'PREVIA GERAL 17 TECHCRAFT - COMERCIO, OBSERVADOR E QUADROS' } elseif ($candidata16) { 'CANDIDATA GERAL 16 TECHCRAFT - ABELHAS' } elseif ($geral16) { 'PREVIA GERAL 16 TECHCRAFT - ABELHAS, OVELHAS E DESEMPENHO' } elseif ($candidataMalha) { 'CANDIDATA GERAL 15 TECHCRAFT - MALHA A/B' } elseif ($geral15) { 'PREVIA GERAL 15 TECHCRAFT - LULAS, MOLDURAS LUMINOSAS E PLACAS' } elseif ($candidataMundoNovo) { 'CANDIDATA TECHCRAFT - MUNDO NOVO E DESEMPENHO' } elseif ($geral11) { 'PREVIA GERAL 11 TECHCRAFT - MESA E BIGORNA' } elseif ($candidataLivro) { 'CANDIDATA TECHCRAFT - MESA E BIGORNA' } elseif ($geral10) { 'PREVIA GERAL 10 TECHCRAFT - RECIPIENTES E BIGORNA' } elseif ($candidataNavio) { 'CANDIDATA TECHCRAFT - NAVIO OPCIONAL' } elseif ($geral9) { 'PREVIA GERAL 9 TECHCRAFT - CAVERNA PROFUNDA E SOBREVIVENCIA' } elseif ($geral8) { 'PREVIA GERAL 8 TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirGato) { 'CANDIDATA TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirTravessia) { 'CANDIDATA TECHCRAFT - END E TERRENO' } else { 'PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA' }
+$title = if ($geral22) { 'PREVIA GERAL 22 TECHCRAFT - FLECHAS, POCOES E CAIXAS SHULKER' } elseif ($geral21) { 'PREVIA GERAL 21 TECHCRAFT - ALIMENTOS, PEIXES E CRIATURAS' } elseif ($geral20) { 'PREVIA GERAL 20 TECHCRAFT - EFEITOS, ANIMAIS, BRUXA, BAGAS E SOM' } elseif ($geral19) { 'PREVIA GERAL 19 TECHCRAFT - AVANCOS, BARRIS, CACAU E MECANISMOS' } elseif ($geral18) { 'PREVIA GERAL 18 TECHCRAFT - PROGRESSO, ANIMAIS, MECANISMOS E DESEMPENHO' } elseif ($geral17) { 'PREVIA GERAL 17 TECHCRAFT - COMERCIO, OBSERVADOR E QUADROS' } elseif ($candidata16) { 'CANDIDATA GERAL 16 TECHCRAFT - ABELHAS' } elseif ($geral16) { 'PREVIA GERAL 16 TECHCRAFT - ABELHAS, OVELHAS E DESEMPENHO' } elseif ($candidataMalha) { 'CANDIDATA GERAL 15 TECHCRAFT - MALHA A/B' } elseif ($geral15) { 'PREVIA GERAL 15 TECHCRAFT - LULAS, MOLDURAS LUMINOSAS E PLACAS' } elseif ($candidataMundoNovo) { 'CANDIDATA TECHCRAFT - MUNDO NOVO E DESEMPENHO' } elseif ($geral11) { 'PREVIA GERAL 11 TECHCRAFT - MESA E BIGORNA' } elseif ($candidataLivro) { 'CANDIDATA TECHCRAFT - MESA E BIGORNA' } elseif ($geral10) { 'PREVIA GERAL 10 TECHCRAFT - RECIPIENTES E BIGORNA' } elseif ($candidataNavio) { 'CANDIDATA TECHCRAFT - NAVIO OPCIONAL' } elseif ($geral9) { 'PREVIA GERAL 9 TECHCRAFT - CAVERNA PROFUNDA E SOBREVIVENCIA' } elseif ($geral8) { 'PREVIA GERAL 8 TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirGato) { 'CANDIDATA TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirTravessia) { 'CANDIDATA TECHCRAFT - END E TERRENO' } else { 'PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA' }
 $guide = @($title,
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
@@ -628,9 +648,21 @@ if ($geral21) {
         'Novos mobs permanecem em cenários preparados; outros mundos continuam no menu. Atualizador off, saves pessoais separados.'
     )
 }
+if ($geral22) {
+    $guide = @(
+        $title,
+        'Extraia em pasta nova e abra Jogar-Geral.cmd. Java local; nenhum asset embutido.',
+        'T = cenários, N = mundo livre, S = piloto de nascentes, M = desempenho.',
+        '1. T > QA flechas com efeitos e esqueleto errante: use arco e flechas de lentidão/veneno. Confira a lentidão do esqueleto errante.',
+        '2. T > QA Caixa Shulker: coloque a Carga exata no ejetor A, salve/reabra, acione as duas alavancas em sequência. Retire a caixa do baú, coloque-a no chão e confira as 27 pilhas nomeadas.',
+        '3. T > QA pocoes persistentes e flechas: lance uma poção, observe a nuvem, aproxime-se; fabrique flechas com a poção no centro e 8 flechas à volta. Use o suporte e o pó de blaze para preparar com sopro do dragão.',
+        '4. T > QA bruxa: proporção original do corpo/chapéu corrigida; M: A/B mantendo câmera e qualidade.',
+        'Caixa shulker assinada somente no cenário QA. Poções persistentes temporizadas; instantâneos pendentes. Atualizador off, saves pessoais separados.'
+    )
+}
 $guide | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
-$packageKind = if ($geral21) { 'previa-geral-21' } elseif ($geral20) { 'previa-geral-20' } elseif ($geral19) { 'previa-geral-19' } elseif ($geral18) { 'previa-geral-18' } elseif ($geral17) { 'previa-geral-17' } elseif ($candidata16) { 'candidata-geral16-pacote' } elseif ($geral16) { 'previa-geral-16' } elseif ($candidataMalha) { 'candidata-geral15-malha-ab' } elseif ($geral15) { 'previa-geral-15' } elseif ($candidataMundoNovo) { 'candidata-mundo-novo' } elseif ($geral11) { 'previa-geral-11' } elseif ($candidataLivro) { 'candidata-livro-bigorna' } elseif ($geral10) { 'previa-geral-10' } elseif ($candidataNavio) { 'candidata-navio-opcional' } elseif ($geral9) { 'previa-geral-9' } elseif ($IncluirCaverna) { 'candidata-sobrevivencia-caverna' } elseif ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
+$packageKind = if ($geral22) { 'previa-geral-22' } elseif ($geral21) { 'previa-geral-21' } elseif ($geral20) { 'previa-geral-20' } elseif ($geral19) { 'previa-geral-19' } elseif ($geral18) { 'previa-geral-18' } elseif ($geral17) { 'previa-geral-17' } elseif ($candidata16) { 'candidata-geral16-pacote' } elseif ($geral16) { 'previa-geral-16' } elseif ($candidataMalha) { 'candidata-geral15-malha-ab' } elseif ($geral15) { 'previa-geral-15' } elseif ($candidataMundoNovo) { 'candidata-mundo-novo' } elseif ($geral11) { 'previa-geral-11' } elseif ($candidataLivro) { 'candidata-livro-bigorna' } elseif ($geral10) { 'previa-geral-10' } elseif ($candidataNavio) { 'candidata-navio-opcional' } elseif ($geral9) { 'previa-geral-9' } elseif ($IncluirCaverna) { 'candidata-sobrevivencia-caverna' } elseif ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
 $identity = @{tipo=$packageKind;fonte=$env:GITHUB_SHA;sha256=$binaryHash}
 if ($geral15) {
     $identity.malha_helper_sha256=(Get-FileHash -LiteralPath (Join-Path $OutputRoot 'Jogar-Malha-AB.ps1')).Hash

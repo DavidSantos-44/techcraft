@@ -570,7 +570,12 @@ pub const TILE_SLIME_SHEET:u16=TILE_SLIME_BALL+1;
 pub const TILE_MAGMA_CUBE_SHEET:u16=TILE_SLIME_SHEET+1;
 pub const TILE_HUSK_SHEET:u16=TILE_MAGMA_CUBE_SHEET+1;
 pub const TILE_CAVE_SPIDER_SHEET:u16=TILE_HUSK_SHEET+1;
-pub const ATLAS_LAYERS:u32=TILE_CAVE_SPIDER_SHEET as u32+1;
+pub const TILE_TIPPED_ARROW_FIRST:u16=TILE_CAVE_SPIDER_SHEET+1;
+pub const TILE_STRAY_BODY:u16=TILE_TIPPED_ARROW_FIRST+12;
+pub const TILE_STRAY_CLOTHING:u16=TILE_STRAY_BODY+1;
+pub const TILE_LINGERING_FIRST:u16=TILE_STRAY_CLOTHING+1;
+pub const TILE_LINGERING_PARTICLE_FIRST:u16=TILE_LINGERING_FIRST+12;
+pub const ATLAS_LAYERS:u32=TILE_LINGERING_PARTICLE_FIRST as u32+8;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4251,7 +4256,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
         if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
-            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::HangingSignOak | crate::mob_model::EntitySheet::ArmorStand | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry | crate::mob_model::EntitySheet::Armadillo | crate::mob_model::EntitySheet::Salmon | crate::mob_model::EntitySheet::WitchBody | crate::mob_model::EntitySheet::WitchHat | crate::mob_model::EntitySheet::Pufferfish | crate::mob_model::EntitySheet::TropicalA | crate::mob_model::EntitySheet::TropicalB | crate::mob_model::EntitySheet::Slime | crate::mob_model::EntitySheet::MagmaCube | crate::mob_model::EntitySheet::Husk | crate::mob_model::EntitySheet::CaveSpider) {
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::HangingSignOak | crate::mob_model::EntitySheet::ArmorStand | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry | crate::mob_model::EntitySheet::Armadillo | crate::mob_model::EntitySheet::Salmon | crate::mob_model::EntitySheet::WitchBody | crate::mob_model::EntitySheet::WitchHat | crate::mob_model::EntitySheet::Pufferfish | crate::mob_model::EntitySheet::TropicalA | crate::mob_model::EntitySheet::TropicalB | crate::mob_model::EntitySheet::Slime | crate::mob_model::EntitySheet::MagmaCube | crate::mob_model::EntitySheet::Husk | crate::mob_model::EntitySheet::CaveSpider | crate::mob_model::EntitySheet::StrayBody | crate::mob_model::EntitySheet::StrayClothing) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4870,6 +4875,11 @@ pub fn generate_atlas() -> Vec<u8> {
     out.resize(out.len()+3*tile_bytes,0);
     // Husk and Cave Spider: original sheets only, blank if absent.
     out.resize(out.len()+2*tile_bytes,0);
+    // Tipped arrows: 12 effect tints, no fabricated local art.
+    out.resize(out.len()+12*tile_bytes,0);
+    out.resize(out.len()+2*tile_bytes,0);
+    out.resize(out.len()+12*tile_bytes,0);
+    out.resize(out.len()+8*tile_bytes,0);
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

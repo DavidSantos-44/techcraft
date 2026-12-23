@@ -42,6 +42,7 @@ fn origin_parts(o:O)->(u8,u64,IVec3){
         O::Mob{kind:MobKind::Ghast,id}=>(4,id,zero),
         O::Dispenser{pos}=>(5,0,pos),O::Dragon=>(6,0,zero),O::Wither=>(7,0,zero),
         O::Mob{kind:MobKind::Witch,id}=>(8,id,zero),
+        O::Mob{kind:MobKind::Stray,id}=>(9,id,zero),
         O::Mob{..}=>(255,0,zero), // unsupported producer must fail validation before file write
     }
 }
@@ -56,6 +57,7 @@ fn origin_from(code:u8,id:u64,pos:IVec3)->Option<O>{
         (2,id,p) if p==zero=>O::Mob{kind:MobKind::Skeleton,id},
         (3,id,p) if p==zero=>O::Mob{kind:MobKind::Blaze,id},
         (8,id,p) if p==zero=>O::Mob{kind:MobKind::Witch,id},
+        (9,id,p) if p==zero=>O::Mob{kind:MobKind::Stray,id},
         (4,id,p) if p==zero=>O::Mob{kind:MobKind::Ghast,id},
         (5,0,p) if valid_block(p)=>O::Dispenser{pos:p},
         (6,0,p) if p==zero=>O::Dragon,
@@ -67,7 +69,7 @@ fn valid_projectile(p:Projectile)->bool{
     let valid_origin=match (p.kind,p.origin){
         (_,O::Unknown)=>true, // legacy/dedicated fixture; production producers are explicit
         (K::PlayerArrow|K::Pearl|K::Egg|K::Eye|K::SplashPotion,O::Player)=>true,
-        (K::SkeletonArrow,O::Mob{kind:MobKind::Skeleton,..})=>true,
+        (K::SkeletonArrow,O::Mob{kind:MobKind::Skeleton|MobKind::Stray,..})=>true,
         (K::BlazeFireball,O::Mob{kind:MobKind::Blaze,..})=>true,
         (K::GhastFireball,O::Mob{kind:MobKind::Ghast,..})=>true,
         (K::SplashPotion,O::Mob{kind:MobKind::Witch,..})=>true,
@@ -80,7 +82,7 @@ fn valid_projectile(p:Projectile)->bool{
         &&p.pos.x.abs()<=30_000_010.&&p.pos.z.abs()<=30_000_010.&&p.pos.y.abs()<=1_000_000.
         &&p.vel.length()<=1000.&&(0.0..=100_000.).contains(&p.damage)
         &&p.lifetime>0.&&p.lifetime<=3600.&&p.age>=0.&&p.age<=p.lifetime
-        &&if p.kind==K::SplashPotion{p.item.and_then(crate::alchemy::potion_spec).is_some_and(|s|s.splash)}else{p.item.is_none()}
+        &&if p.kind==K::SplashPotion{p.item.is_some_and(|item|crate::alchemy::potion_spec(item).is_some_and(|s|s.splash)||(p.origin==O::Player&&crate::lingering::definition(item).is_some()))}else{p.item.is_none()}
 }
 fn put_projectile(out:&mut Vec<u8>,p:Projectile){
     out.push(kind_code(p.kind));out.push(u8::from(p.recoverable)|u8::from(p.creative_owner)<<1);
@@ -116,7 +118,7 @@ impl<'a> Reader<'a>{
         let item=self.u16()?;let item=(item!=u16::MAX).then_some(ItemId(item));
         let egg_roll=self.u64()?;let tag=self.u8()?;let id=self.u64()?;let anchor=self.pos()?;
         let origin=origin_from(tag,id,anchor).ok_or(SaveError::CorruptChunk)?;
-        let p=Projectile{kind,origin,pos,vel,damage,age,lifetime,item,arrow_pickup:None,egg_roll,recoverable:flags&1!=0,creative_owner:flags&2!=0};
+        let p=Projectile{kind,origin,pos,vel,damage,age,lifetime,item,arrow_pickup:None,arrow_effect:None,egg_roll,recoverable:flags&1!=0,creative_owner:flags&2!=0};
         valid_projectile(p).then_some(p).ok_or(SaveError::CorruptChunk)
     }
     fn bolt(&mut self)->Result<Bolt,SaveError>{

@@ -282,7 +282,7 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra, folhas e arbusto (6); mais o clique legado
     // random/click = 13 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 97+jogo_voxel::note_block::Instrument::ALL.len());
+    assert_eq!(pack.events_total(), 102+jogo_voxel::note_block::Instrument::ALL.len());
     assert_eq!(pack.events_covered(), 13);
     for i in jogo_voxel::note_block::Instrument::ALL { assert!(pack.chosen_file(Sound::NoteBlock(i,12),0).is_none()); }
     assert!(!pack.has_rain());
@@ -829,7 +829,7 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 97 eventos anteriores mais uma amostra por instrumento.
+    // 102 eventos anteriores mais um por instrumento musical.
     let dir = TempDir::new("completo");
     for rel in [
         "sons/sounds/dig/grass1.ogg",
@@ -913,9 +913,17 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         dir.write(&format!("sons/sounds/custom/husk/{name}.ogg"),FIXTURE_OGG);
         entries.push_str(&format!(",\"entity.husk.{name}\":{{\"sounds\":[\"custom/husk/{name}\"]}}"));
     }
+    for name in ["ambient","hurt","death"]{
+        dir.write(&format!("sons/sounds/custom/stray/{name}.ogg"),FIXTURE_OGG);
+        entries.push_str(&format!(",\"entity.stray.{name}\":{{\"sounds\":[\"custom/stray/{name}\"]}}"));
+    }
+    for (event,name) in [("entity.lingering_potion.throw","throw"),("entity.splash_potion.break","break")]{
+        dir.write(&format!("sons/sounds/custom/lingering/{name}.ogg"),FIXTURE_OGG);
+        entries.push_str(&format!(",\"{event}\":{{\"sounds\":[\"custom/lingering/{name}\"]}}"));
+    }
     dir.write("sons/sounds.json",format!(r#"{{"entity.armadillo.ambient":{{"sounds":["qa/armadillo"]}},{entries}}}"#).as_bytes());
     let mut pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
-    let expected=97+Instrument::ALL.len();
+    let expected=102+Instrument::ALL.len();
     assert_eq!(pack.events_covered(), pack.events_total());
     assert_eq!(pack.events_total(), expected);
     assert!(pack.has_rain());
@@ -1311,4 +1319,38 @@ fn husk_eventos_originais_sem_sintese(){
         assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
     }
     println!("HUSK_LOCAL_AUDIO_OK events=4 synthetic_fallback=0 distinct=4");
+}
+#[test]
+fn stray_eventos_locais_sem_sintese(){
+    use jogo_voxel::audio::MobVoice;
+    let dir=TempDir::new("stray-audio");
+    let pairs=[(Sound::MobAmbient(MobVoice::Stray),"ambient"),(Sound::StrayHurt,"hurt"),(Sound::StrayDeath,"death")];
+    for (sound,name) in pairs{
+        dir.write(&format!("pack/assets/minecraft/sounds/custom/stray/{name}.ogg"),FIXTURE_OGG);
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    dir.write("pack/assets/minecraft/sounds.json",br#"{"entity.stray.ambient":{"sounds":["custom/stray/ambient"]},"entity.stray.hurt":{"sounds":["custom/stray/hurt"]},"entity.stray.death":{"sounds":["custom/stray/death"]}}"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,name) in pairs{
+        assert_eq!(p.chosen_file(sound,0).as_deref(),Some(format!("sounds/custom/stray/{name}.ogg").as_str()));
+        assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
+    }
+    println!("STRAY_AUDIO_OK events=3 synthesized=0");
+}
+
+#[test]
+fn lingering_sons_locais_sem_sintese(){
+    let dir=TempDir::new("lingering-audio");
+    let pairs=[(Sound::LingeringThrow,"throw"),(Sound::LingeringBreak,"break")];
+    for (sound,name) in pairs{
+        dir.write(&format!("pack/assets/minecraft/sounds/custom/lingering/{name}.ogg"),FIXTURE_OGG);
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    dir.write("pack/assets/minecraft/sounds.json",br#"{"entity.lingering_potion.throw":{"sounds":["custom/lingering/throw"]},"entity.splash_potion.break":{"sounds":["custom/lingering/break"]}}"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,name) in pairs{
+        assert_eq!(p.chosen_file(sound,0).as_deref(),Some(format!("sounds/custom/lingering/{name}.ogg").as_str()));
+        assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
+    }
+    println!("LINGERING_AUDIO_OK events=2 synthesized=0");
 }

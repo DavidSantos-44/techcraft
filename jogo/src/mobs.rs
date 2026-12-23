@@ -67,6 +67,7 @@ pub enum MobKind {
     MagmaCube,
     Husk,
     CaveSpider,
+    Stray,
 }
 
 impl MobKind {
@@ -381,6 +382,7 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             drop: (crate::item::ITEM_GUNPOWDER, 0, 2),
             extra_drop: None,
         },
+        MobKind::Stray=>MobDef{kind,name:"esqueleto errante",height:1.99,..mob_def(MobKind::Skeleton)},
         MobKind::Skeleton => MobDef {
             kind, name: "esqueleto", max_health: 20.0, speed: 2.5,
             half_width: 0.30, height: 2.0, hostile: true, neutral: false,
@@ -844,6 +846,17 @@ impl Mob {
         m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
         m.wander_dir=Vec3::new(a[14],0.,a[15]);m
     }
+    pub(crate) fn stray_record(&self)->Option<crate::tipped_arrow::StrayRecord>{
+        (self.kind==MobKind::Stray&&self.health>0.).then_some(crate::tipped_arrow::StrayRecord{body:crate::cave_spider::Record{id:self.id,rng:self.rng,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]},shoot:self.shoot_cooldown})
+    }
+    pub(crate) fn from_stray_record(r:crate::tipped_arrow::StrayRecord)->Self{
+        let shoot=r.shoot;let r=r.body;let a=r.floats;let mut m=Self::new(MobKind::Stray,Vec3::new(a[0],a[1],a[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
+        m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
+        m.wander_dir=Vec3::new(a[14],0.,a[15]);m.shoot_cooldown=shoot;m
+    }
     pub(crate) fn witch_record(&self)->Option<crate::witch::Record>{
         (self.kind==MobKind::Witch&&self.health>0.).then_some(crate::witch::Record{
             id:self.id,rng:self.rng,runtime:self.witch,effects:self.effects,
@@ -1105,6 +1118,9 @@ impl Mob {
         }
         // Candidate fallback, independent of meat cooking. Runtime Java loot
         // still takes precedence and is not supplemented here.
+        if self.kind==MobKind::Stray&&killed_by_player&&self.next_rand()%2==1{
+            if let Some(item)=crate::tipped_arrow::item_for_key("slowness"){stacks.push(ItemStack::new(registry,item,1));}
+        }
         if self.kind==MobKind::CaveSpider&&killed_by_player&&self.next_rand()%3==2{
             stacks.push(ItemStack::new(registry,crate::item::ITEM_SPIDER_EYE,1));
         }
@@ -2072,7 +2088,7 @@ pub fn update_mobs_weather_with_witch_target(
                             Follow::Move(dir)=>dir,_=>Vec3::ZERO,
                         };
                     }
-                } else if mob.kind == MobKind::Skeleton {
+                } else if matches!(mob.kind,MobKind::Skeleton|MobKind::Stray) {
                     let horizontal = Vec3::new(to_player.x, 0.0, to_player.z).length();
                     wish = if horizontal < 5.0 {
                         toward_player * -1.0
@@ -2093,7 +2109,9 @@ pub fn update_mobs_weather_with_witch_target(
                             && crate::raycast::raycast_solid(world, from, sight, sight.length()).is_none()
                         {
                             mob.shoot_cooldown = 1.5;
-                            outcome.projectiles.push(Projectile::skeleton_arrow(from, target).with_origin(crate::endgame::ProjectileOrigin::Mob{kind:mob.kind,id:mob.id}));
+                            let mut arrow=Projectile::skeleton_arrow(from,target).with_origin(crate::endgame::ProjectileOrigin::Mob{kind:mob.kind,id:mob.id});
+                            if mob.kind==MobKind::Stray{arrow.arrow_effect=Some(crate::tipped_arrow::stray_effect());}
+                            outcome.projectiles.push(arrow);
                         }
                     }
                 } else if mob.kind == MobKind::Ghast {
@@ -2195,7 +2213,7 @@ pub fn update_mobs_weather_with_witch_target(
         if let Some((target_id, dir)) = strike {
             outcome.mob_hits.push((target_id, (def.damage + mob.effects.attack_bonus()).max(0.0), dir));
         }
-        if matches!(mob.kind,MobKind::Skeleton|MobKind::Witch) && mob.state == MobState::Chase {
+        if matches!(mob.kind,MobKind::Skeleton|MobKind::Stray|MobKind::Witch) && mob.state == MobState::Chase {
             mob.yaw = (-to_player.x).atan2(-to_player.z);
         } else if wish.length() > 0.0 {
             mob.yaw = (-wish.x).atan2(-wish.z);
@@ -2303,7 +2321,7 @@ pub fn update_mobs_weather_with_witch_target(
         // Golpe no jogador com cooldown.
         if (def.hostile || mob.aggro_timer > 0.0)
             && player_targetable
-            && !matches!(mob.kind, MobKind::Skeleton | MobKind::Creeper | MobKind::Wolf | MobKind::Witch)
+            && !matches!(mob.kind, MobKind::Skeleton | MobKind::Stray | MobKind::Creeper | MobKind::Wolf | MobKind::Witch)
             && if mob.kind.is_slime(){
                 let player=Aabb{min:player_pos+Vec3::new(-0.3,0.,-0.3),max:player_pos+Vec3::new(0.3,1.8,0.3)};
                 let eye=mob.pos+Vec3::new(0.,def.height*0.625,0.);
@@ -2671,7 +2689,7 @@ impl Spawner {
                         continue;
                     }
                 }
-                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf | MobKind::Armadillo | MobKind::Witch | MobKind::Slime | MobKind::MagmaCube | MobKind::Husk | MobKind::CaveSpider => {
+                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf | MobKind::Armadillo | MobKind::Witch | MobKind::Slime | MobKind::MagmaCube | MobKind::Husk | MobKind::CaveSpider | MobKind::Stray => {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }

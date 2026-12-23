@@ -3256,7 +3256,7 @@ impl App {
         if kind==MobKind::Witch{
             if !died{self.audio.play_at(Sound::WitchHurt,listener,right,pos);}
             // All lethal paths use mob_loot_with_context, exactly one death sound.
-        }else if kind==MobKind::Husk{if !died{self.audio.play_at(Sound::HuskHurt,listener,right,pos);}}else{self.audio.play_at(Self::mob_voice(kind),listener,right,pos);}
+        }else if kind==MobKind::Husk{if !died{self.audio.play_at(Sound::HuskHurt,listener,right,pos);}}else if kind==MobKind::Stray{if !died{self.audio.play_at(Sound::StrayHurt,listener,right,pos);}}else{self.audio.play_at(Self::mob_voice(kind),listener,right,pos);}
     }
     fn mob_voice(kind: MobKind) -> Sound {
         if kind.is_slime(){return Sound::Silence;}
@@ -3278,7 +3278,7 @@ impl App {
             MobKind::Blaze => MobVoice::Blaze,
             MobKind::Ghast => MobVoice::Ghast,
             MobKind::WitherSkeleton => MobVoice::WitherSkeleton,
-            MobKind::Skeleton => MobVoice::Skeleton,
+            MobKind::Skeleton => MobVoice::Skeleton,MobKind::Stray=>MobVoice::Stray,
             MobKind::Creeper => MobVoice::Creeper,
             MobKind::PigZombie => MobVoice::ZombifiedPiglin,
         })
@@ -3460,6 +3460,7 @@ impl App {
             self.audio.play_at(Sound::WitchDeath,listener,right,pos);
         }
         if kind==MobKind::Husk{let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::HuskDeath,listener,right,pos);}
+        if kind==MobKind::Stray{let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::StrayDeath,listener,right,pos);}
         if advancement_player&&killed_by_player&&mob.as_ref().is_some_and(|m|m.health<=0.&&m.kind==kind){
             self.observe_qa_player_kill(crate::advancement::mob_entity_key(kind));
         }
@@ -3505,7 +3506,9 @@ impl App {
     #[cfg(feature="experimental-jukebox-loot")]
     fn hit_causal_arrow_mob(&mut self,index:usize,damage:f32,projectile:&Projectile,data:Option<&crate::vanilla_data::VanillaData>){
         let Some(mob)=self.mobs.get_mut(index)else{return;};
-        let died=mob.hurt_physical(damage,projectile.vel);
+        let before=mob.health;
+        let mut died=mob.hurt_physical(damage,projectile.vel);
+        if !died&&mob.health<before{if let Some(e)=projectile.arrow_effect{died=crate::alchemy::apply_arrow_effect_to_mob(mob,e);}}
         let (kind,pos)=(mob.kind,mob.pos);
         self.play_mob_hit_voice(kind,pos,died);
         self.particles.burst_hit(projectile.pos,crate::texture::TILE_WOOL);
@@ -4653,6 +4656,11 @@ impl App {
                 self.breaking.reset();return;
             }
         }
+        if self.shulker_session.is_some()&&self.world.dispensers.inventories.get(&hit.block).is_some_and(|inv|
+            inv.slots.iter().flatten().any(|s|s.shulker_box.is_some())
+            && self.drops.len()+inv.slots.iter().flatten().count()+1>crate::drops::DROP_ARCHIVE_LIMIT){
+            self.breaking.reset();return;
+        }
         if hit.id==crate::block::SHULKER_BOX_QA {
             self.break_shulker_box(hit.block);
             self.breaking.reset();
@@ -4962,8 +4970,44 @@ impl App {
 
     /// Poção na mão: arremessável voa como projétil; de beber começa
     /// o gole cronometrado (conclui em `drink_tick`).
+    fn tick_lingering_clouds(&mut self,dt:f32){
+        let player_alive=self.survival.mode==GameMode::Survival&&!self.survival.is_dead();
+        let player_bb=self.player.aabb();
+        let survival=&mut self.survival;let mobs=&mut self.mobs;let world=&self.world;
+        let particles=&mut self.particles;let eye=self.player.eye();
+        let art=crate::texpack::global().is_some_and(|p|p.lingering_particles_present());
+        self.endgame.lingering.tick_with_visual(dt,|cloud|{
+            let Some((kind,amp,ticks))=crate::lingering::effect(cloud.item)else{return;};
+            if player_alive&&cloud.offer(0,player_bb){survival.effects.apply_java_duration(kind,amp,ticks as f32/20.);cloud.consume(0);}
+            for mob in mobs.iter_mut(){
+                if !cloud.alive(){break;}
+                if world.is_resident(mob.pos.block_pos())&&crate::alchemy::lingering_mob_eligible(mob,kind)&&cloud.offer(mob.id,mob.aabb()){
+                    mob.effects.apply_java_duration(kind,amp,ticks as f32/20.);cloud.consume(mob.id);
+                }
+            }
+        },|cloud|{
+            if art&&(cloud.pos-eye).length()<48.{
+                if let Some(d)=crate::lingering::definition(cloud.item){
+                    let color=crate::tipped_arrow::color(d.kind).unwrap().map(|v|v as f32/255.);
+                    particles.emit_lingering_cloud(cloud.pos,cloud.radius,cloud.waiting(),color);
+                }
+            }
+        });
+    }
     fn use_potion(&mut self) -> bool {
         let Some(held) = self.held_stack() else { return false };
+        if crate::lingering::definition(held.item).is_some(){
+            let nonce=self.endgame.lingering.launch_nonce();
+            let mut seq=0u64;
+            let seed=self.base_seed^nonce.wrapping_mul(0x9e3779b97f4a7c15);
+            let velocity=crate::lingering::launch_velocity(self.player.yaw,self.player.pitch,self.player.vel,self.player.on_ground,||{
+                seq+=1;let bits=crate::eggs::hatch_roll(seed,seq);(bits>>11)as f64/(1u64<<53)as f64
+            });
+            self.endgame.projectiles.push(Projectile::splash(self.player.eye()-Vec3::new(0.,0.1,0.),velocity,held.item).with_origin(crate::endgame::ProjectileOrigin::Player));
+            if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+            self.audio.play(Sound::LingeringThrow,0.5);
+            return true;
+        }
         let Some(spec) = potion_spec(held.item) else { return false };
         if spec.splash {
             let eye = self.player.eye();
@@ -9422,7 +9466,12 @@ impl App {
             dim.world.flush_observer_brewing();
             dim.drops.extend(std::mem::take(&mut dim.world.dispensers.orphaned).into_iter().map(|(p,s)|DroppedItem::from_block(s,p)));
         }
-        if !self.world.dispensers.valid(&self.world,&self.items)||self.inactive.iter().any(|d|!d.world.dispensers.valid(&d.world,&self.items)){
+        // The signed shulker profile proves the machine BoxId binding
+        // before writing V105. Ordinary snapshots still reject any bound
+        // packed box at this early validation step.
+        let packed_machine_scope=self.shulker_session.is_some();
+        if !self.world.dispensers.valid_with_packed(&self.world,&self.items,packed_machine_scope)
+            ||self.inactive.iter().any(|d|!d.world.dispensers.valid_with_packed(&d.world,&self.items,packed_machine_scope)){
             self.show_error("NÃO DEU PARA SALVAR","Inventário do ejetor/dispensador inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
@@ -9519,6 +9568,11 @@ impl App {
         if !self.world.set_cave_spider_records(&crate::cave_spider::snapshot(&self.mobs))
             ||self.inactive.iter_mut().any(|d|!d.world.set_cave_spider_records(&crate::cave_spider::snapshot(&d.mobs))){
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar aranhas das cavernas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
+        if !self.world.set_stray_records(&crate::tipped_arrow::snapshot_strays(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_stray_records(&crate::tipped_arrow::snapshot_strays(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar esqueletos errantes. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
         if !self.world.set_witch_records(&crate::witch::snapshot(&self.mobs))
@@ -9644,11 +9698,12 @@ impl App {
             save::shulker_box_profile::collect_bindings(&player,
                 std::iter::once((&self.world,&self.chests)).chain(self.inactive.iter().map(|s|(&s.world,&s.chests))))
                 .and_then(|bindings| {
-                    let inner = save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                    let machines=save::shulker_box_profile::collect_machine_carriers(std::iter::once(&self.world).chain(self.inactive.iter().map(|s|&s.world)),&self.items)?;
+                    let inner = save::game_to_bytes_shulker_projection(self.base_seed,&self.world,&player,&extras,
                         &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())?;
                     let hoppers=save::shulker_box_profile::collect_hopper_extensions(
                         std::iter::once((&self.world,&self.tech)).chain(self.inactive.iter().map(|s|(&s.world,&s.tech))))?;
-                    session.write(&save_path,&inner,&bindings,&hoppers,&self.items)
+                    session.write_with_machines(&save_path,&inner,&bindings,&hoppers,&machines,&self.items)
                 }).map_err(|e|e.to_string())
         } else if let Some(profile)=&self.city_profile {
             if !profile.matches_save_path(&save_path) {
@@ -9917,6 +9972,7 @@ impl App {
                         let ok=crate::slime::restore(&mut state.mobs,&state.world.take_slime_records());debug_assert!(ok);
                         let ok=crate::husk::restore(&mut state.mobs,&state.world.take_husk_records());debug_assert!(ok);
                         let ok=crate::cave_spider::restore(&mut state.mobs,&state.world.take_cave_spider_records());debug_assert!(ok);
+                        let ok=crate::tipped_arrow::restore_strays(&mut state.mobs,&state.world.take_stray_records());debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -9997,6 +10053,7 @@ impl App {
                 let ok=crate::slime::restore(&mut self.mobs,&self.world.take_slime_records());debug_assert!(ok);
                 let ok=crate::husk::restore(&mut self.mobs,&self.world.take_husk_records());debug_assert!(ok);
                 let ok=crate::cave_spider::restore(&mut self.mobs,&self.world.take_cave_spider_records());debug_assert!(ok);
+                let ok=crate::tipped_arrow::restore_strays(&mut self.mobs,&self.world.take_stray_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -10154,7 +10211,7 @@ impl App {
                         ArrowEvent::HitBlock { recoverable } => {
                             if recoverable {
                                 self.drops.push(DroppedItem::new(
-                                    projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items, crate::item::ITEM_ARROW, 1)),
+                                    projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items, projectile.arrow_effect.and_then(|e|e.item).unwrap_or(crate::item::ITEM_ARROW), 1)),
                                     projectile.pos, Vec3::ZERO,
                                 ));
                             }
@@ -10174,7 +10231,7 @@ impl App {
                                 self.pop_unsupported(pos);
                             }
                             if recoverable {
-                                let arrow=projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items,crate::item::ITEM_ARROW,1));
+                                let arrow=projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items,projectile.arrow_effect.and_then(|e|e.item).unwrap_or(crate::item::ITEM_ARROW),1));
                                 self.drops.push(DroppedItem::new(arrow,projectile.pos,Vec3::ZERO));
                             }
                         }
@@ -10198,7 +10255,9 @@ impl App {
                             #[cfg(not(feature="experimental-jukebox-loot"))]
                             {
                             let mob = &mut self.mobs[index];
-                            let died = mob.hurt_physical(damage, projectile.vel);
+                            let before=mob.health;
+                            let mut died = mob.hurt_physical(damage, projectile.vel);
+                            if !died&&mob.health<before{if let Some(e)=projectile.arrow_effect{died=crate::alchemy::apply_arrow_effect_to_mob(mob,e);}}
                             let (kind, pos) = (mob.kind, mob.pos);
                             self.play_mob_hit_voice(kind,pos,died);
                             self.particles.burst_hit(projectile.pos, crate::texture::TILE_WOOL);
@@ -10222,6 +10281,7 @@ impl App {
                             }else{
                                 let (applied,_)=self.survival.damage_reduced(damage,&self.items);
                                 if applied>0.{
+                                    if let Some(e)=projectile.arrow_effect{crate::alchemy::apply_arrow_effect_to_player(&mut self.survival,e);}
                                     self.player.knockback=self.player.knockback+Vec3::new(projectile.vel.x,0.,projectile.vel.z).normalized()*1.8;
                                     self.audio.play(Sound::Hurt,0.55);
                                 }
@@ -10273,6 +10333,16 @@ impl App {
                         }
                         let item=if projectile.kind==ProjectileKind::DispenserEgg{crate::item::ITEM_EGG}else{crate::item::ITEM_SNOWBALL};
                         if let Some(def)=self.items.get(item){self.particles.burst_hit(projectile.pos,def.tile);}
+                    }
+                    continue;
+                }
+                if projectile.kind==ProjectileKind::SplashPotion&&projectile.item.is_some_and(|i|crate::lingering::definition(i).is_some()){
+                    use crate::endgame::{WitchImpact,step_thrown_potion};
+                    let impact=step_thrown_potion(&mut projectile,&self.world,None,&self.mobs,None,dt);
+                    match impact{
+                        WitchImpact::Flying=>self.endgame.projectiles.push(projectile),
+                        WitchImpact::Expired=>{},
+                        _=>if let Some(item)=projectile.item{self.audio.play(Sound::LingeringBreak,0.5);self.endgame.lingering.emit(projectile.pos,item);},
                     }
                     continue;
                 }
@@ -10436,6 +10506,7 @@ impl App {
                             self.hostile_damage(projectile.damage), &self.items,
                         );
                         if applied > 0.0 {
+                            if let Some(e)=projectile.arrow_effect{crate::alchemy::apply_arrow_effect_to_player(&mut self.survival,e);}
                             let dir = Vec3::new(projectile.vel.x,0.0,projectile.vel.z).normalized();
                             self.player.knockback = self.player.knockback + dir * 1.8;
                             self.audio.play(Sound::Hurt, 0.55);
@@ -11159,6 +11230,7 @@ impl App {
             }
         }
         self.tick_projectiles(dt,targetable);
+        self.tick_lingering_clouds(dt);
         // Vazio abaixo da ilha final (e de qualquer mundo): dano contínuo
         // no survival; criativo volta para a chegada/spawn.
         if self.player.pos.y < -8.0 {
@@ -11304,10 +11376,10 @@ impl App {
         self.tick_regular_furnaces(dt);
         // Suportes preparam mesmo com a tela fechada (20 s por passo).
         let mut brewed = 0;
-        for state in self.brewing.values_mut() {
-            if state.tick(dt.min(0.1)) {
-                brewed += 1;
-            }
+        for (pos,state) in self.brewing.iter_mut() {
+            let (finished,remainder)=state.tick_with_remainder(dt.min(0.1));
+            if finished{brewed+=1;}
+            if let Some(stack)=remainder{self.drops.push(DroppedItem::from_block(stack,*pos));}
         }
         if brewed > 0 {
             self.audio.play(Sound::UiClick, 0.8);
@@ -12659,7 +12731,7 @@ impl App {
                 ProjectileKind::Pearl => crate::texture::TILE_ENDER_PEARL,
                 ProjectileKind::Egg | ProjectileKind::DispenserEgg => self.items.get(crate::item::ITEM_EGG).map_or(crate::texture::TILE_SAND,|def|def.tile),
                 ProjectileKind::DispenserSnowball=>self.items.get(crate::item::ITEM_SNOWBALL).map_or(crate::texture::TILE_SNOW,|def|def.tile),
-                ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow | ProjectileKind::DispenserArrow => crate::texture::TILE_ARROW,
+                ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow | ProjectileKind::DispenserArrow => projectile.arrow_effect.and_then(|e|crate::tipped_arrow::color_index(e.kind)).map_or(crate::texture::TILE_ARROW,|i|crate::texture::TILE_TIPPED_ARROW_FIRST+i),
                 ProjectileKind::WitherSkull => crate::texture::TILE_WITHER_SKULL,
                 ProjectileKind::SplashPotion => projectile
                     .item
@@ -13000,7 +13072,7 @@ impl App {
                         normal: [n.x,n.y,n.z],
                         color: [particle.tint[0],particle.tint[1],particle.tint[2],1.0],
                         uv: quad.uv[index],
-                        tile: u32::from(particle.tile),
+                        tile: u32::from(particle.particle_frame_tile()),
                         light: [1.0,1.0],
                     });
                 }
@@ -23707,3 +23779,5 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod slime_app_test;
 #[cfg(test)] mod husk_app_test;
 #[cfg(test)] mod cave_spider_app_test;
+#[cfg(test)] mod tipped_arrow_app_test;
+#[cfg(test)] mod lingering_app_test;

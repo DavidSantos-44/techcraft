@@ -83,10 +83,11 @@ impl Machines{
         if u64::from(left)>DELAY_US||self.pending.contains_key(&p){return false;}
         let at=self.clock+u64::from(left);self.pending.insert(p,(at,kind));self.due.insert(Deadline::new(at,p));true
     }
-    pub fn valid(&self,world:&crate::world::World,items:&ItemRegistry)->bool{
+    pub fn valid(&self,world:&crate::world::World,items:&ItemRegistry)->bool{self.valid_with_packed(world,items,false)}
+    pub(crate) fn valid_with_packed(&self,world:&crate::world::World,items:&ItemRegistry,packed:bool)->bool{
         self.orphaned.is_empty()&&self.inventories.len()<=100_000
         &&self.inventories.iter().all(|(&p,i)|state(world.get_block(p)).is_some()&&world.is_resident(p)
-            &&i.slots.iter().flatten().all(|s|crate::item::persistable_stack(*s,items)&&s.shulker_box.is_none()))
+            &&i.slots.iter().flatten().all(|s|crate::item::persistable_stack(*s,items)&&(s.shulker_box.is_none()||packed)))
         &&self.pending.iter().all(|(&p,&(at,k))|self.inventories.contains_key(&p)&&state(world.get_block(p)).is_some_and(|s|s.kind==k)
             &&at.saturating_sub(self.clock)<=DELAY_US)
     }
@@ -203,6 +204,9 @@ pub(crate) fn verified_generic_ejection(item:ItemId)->bool{
         |ITEM_STONE_SWORD|ITEM_STRING|ITEM_TORCH|ITEM_SEEDS
         |ITEM_WOODEN_AXE|ITEM_WOODEN_HOE|ITEM_WOODEN_PICKAXE|ITEM_WOODEN_SHOVEL
         |ITEM_WOODEN_SWORD
+        // Java 1.21.1: newly present ordinary items; BRUSH, SALMON_BUCKET
+        // and WOLF_ARMOR register specialized behaviors and remain out.
+        |ITEM_ARMADILLO_SCUTE|ITEM_GLOW_BERRIES|ITEM_SWEET_BERRIES|ITEM_NOTE_BLOCK
     )
 }
 pub fn ejection(stack:ItemStack,p:IVec3,facing:u8,random:u64)->DroppedItem{
@@ -257,17 +261,17 @@ mod registry_tests{
 /// to the arrow constructor. Only non-default pickup data needs a V98
 /// record; plain arrows keep the identical V78 code and save layout.
 pub(crate) fn arrow_pickup_metadata(stack:ItemStack,items:&ItemRegistry)->Option<Option<ItemStack>>{
-    if stack.item!=crate::item::ITEM_ARROW||stack.count!=1||stack.durability.is_some()
+    if !crate::tipped_arrow::is_ammo(stack.item)||stack.count!=1||stack.durability.is_some()
         ||stack.hive_payload.is_some()||stack.shulker_box.is_some()
         ||!crate::item::persistable_stack(stack,items){return None;}
-    Some((stack!=ItemStack::new(items,crate::item::ITEM_ARROW,1)).then_some(stack))
+    Some((stack!=ItemStack::new(items,stack.item,1)).then_some(stack))
 }
 
 /// Dispenser-native projectile; never converted into a generic dropped
 /// item. The six directions share one launch path, without a player owner.
 pub fn projectile(item:ItemId,p:IVec3,facing:u8,random:u64)->Option<crate::endgame::Projectile>{
     use crate::{endgame::{Projectile,ProjectileKind},item::{ITEM_ARROW,ITEM_EGG,ITEM_SNOWBALL}};
-    let kind=match item{ITEM_ARROW=>ProjectileKind::DispenserArrow,ITEM_EGG=>ProjectileKind::DispenserEgg,
+    let kind=match item{ITEM_ARROW=>ProjectileKind::DispenserArrow,other if crate::tipped_arrow::definition(other).is_some()=>ProjectileKind::DispenserArrow,ITEM_EGG=>ProjectileKind::DispenserEgg,
         ITEM_SNOWBALL=>ProjectileKind::DispenserSnowball,_=>return None};
     let delta=crate::observer::offset(facing);
     let direction=Vec3::new(delta.x as f32,delta.y as f32,delta.z as f32);
@@ -284,6 +288,7 @@ pub fn projectile(item:ItemId,p:IVec3,facing:u8,random:u64)->Option<crate::endga
     let launch=(direction+Vec3::new(0.,0.1,0.)).normalized()+Vec3::new(triangular(0),triangular(1),triangular(2));
     let mut shot=Projectile::new(kind,center+direction*0.7,launch*22.,if kind==ProjectileKind::DispenserArrow{3.}else{0.}).with_origin(crate::endgame::ProjectileOrigin::Dispenser{pos:p});
     shot.recoverable=kind==ProjectileKind::DispenserArrow;
+    shot.arrow_effect=crate::tipped_arrow::effect(item);
     // The owner is a block, never a creative player.
     shot.creative_owner=false;
     Some(shot)

@@ -137,6 +137,10 @@ mod tests {
         let scenes21=["qa-cozinha-e-efeitos","qa-baiacu-e-peixes-tropicais","qa-slimes-e-cubos-de-magma",
             "qa-zumbis-do-deserto","qa-aranhas-das-cavernas","qa-ejetor-escudo-e-suporte"];
         if has_geral21 {expected.extend(scenes21);}
+        let has_geral22=std::env::var_os("TECHCRAFT_TEST_GENERAL22_ROOT").as_deref()==Some(root.as_os_str());
+        let scenes22=["qa-flechas-com-efeitos-e-esqueleto-errante","qa-caixa-shulker","qa-pocoes-persistentes-e-flechas"];
+        if has_geral22 {expected.extend(scenes22);}
+
 
         expected.sort_unstable();
         let mut actual: Vec<_> = entries.iter().map(|entry| entry.slug.as_str()).collect();
@@ -436,6 +440,48 @@ mod tests {
                 assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_ENCHANTED_GOLDEN_APPLE),0);
             }
             println!("GENERAL21_SCENES_MENU_OK worlds=6 switch=12 source_unchanged=6 isolated=1");
+        }
+
+        if has_geral22{
+            // Reproduce T's simultaneous root authorizations, but never
+            // combine the two signed save formats in one session.
+            app.advancement_scope=Some(root.clone());
+            let advances=entry("qa-avancos");let advances_bytes=fs::read(&advances.save_path).unwrap();
+            let shulker=entry("qa-caixa-shulker");let shulker_bytes=fs::read(&shulker.save_path).unwrap();
+            app.load_save_with_phantom_scope(&advances.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+            assert!(app.advancement_session.is_some()&&app.shulker_session.is_none());
+            app.load_save_with_phantom_scope(&shulker.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+            assert!(app.shulker_session.is_some()&&app.advancement_session.is_none());
+            app.load_save_with_phantom_scope(&advances.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+            assert!(app.advancement_session.is_some()&&app.shulker_session.is_none());
+            assert_eq!(fs::read(&advances.save_path).unwrap(),advances_bytes);
+            assert_eq!(fs::read(&shulker.save_path).unwrap(),shulker_bytes);
+            println!("GENERAL22_SIGNED_ROOTS_OK advancement=1 shulker=1 switched=2 sources_unchanged=2");
+            for slug in scenes22{
+                let e=entry(slug);let source=fs::read(&e.save_path).unwrap();
+                app.load_save_with_phantom_scope(&e.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+                match slug{
+                    "qa-flechas-com-efeitos-e-esqueleto-errante"=>{
+                        assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Stray).count(),1);
+                        assert_eq!(app.survival.inventory.count_item(crate::tipped_arrow::item_for_key("slowness").unwrap()),8);
+                        assert!(app.shulker_session.is_none());},
+                    "qa-caixa-shulker"=>{
+                        let p=app.survival.inventory.slots[0].unwrap();assert_eq!(p.item,crate::item::ITEM_SHULKER_BOX);
+                        let store=&app.shulker_session.as_ref().unwrap().boxes;
+                        assert_eq!(store.contents(p.shulker_box.unwrap()).unwrap().slots.iter().flatten().count(),27);
+                        assert!(app.advancement_session.is_none());},
+                    "qa-pocoes-persistentes-e-flechas"=>{
+                        assert_eq!(app.endgame.lingering.clouds.len(),1);
+                        assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_BLAZE_POWDER),2);
+                        assert!(app.shulker_session.is_none());},
+                    _=>unreachable!(),
+                }
+                assert_eq!(fs::read(&e.save_path).unwrap(),source);
+                app.load_save_with_phantom_scope(&snow.save_path,Some(&root),Some(&root),Some(&root),true).unwrap();
+                assert!(app.shulker_session.is_none()&&app.advancement_session.is_none()&&app.endgame.lingering.clouds.is_empty());
+                assert!(!app.mobs.iter().any(|m|m.kind==MobKind::Stray));
+            }
+            println!("GENERAL22_SCENES_MENU_OK worlds=3 switch=6 source_unchanged=3 isolated=1");
         }
 
         // O arquivo que passou pelo lançador também é decodificado de verdade.

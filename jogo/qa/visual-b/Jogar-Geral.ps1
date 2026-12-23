@@ -268,17 +268,31 @@ try {
     # processo filho. A próxima abertura limpa a negativa anterior.
     $deferred = $trailResult -ccontains 'END_TRAIL_QA_DEFERRED'
     $env:TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT = if ($deferred) { $qa } else { $null }
+    # Só T autoriza a cena de caixa shulker, com caminho canônico no App.
+    $shulkerRoot = $null
+    $shulkerScene = Join-Path $worlds 'qa-caixa-shulker'
+    if (Test-Path -LiteralPath $shulkerScene) {
+        $dir = Get-Item -LiteralPath $shulkerScene -Force
+        if (-not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Cena de caixa shulker fora da raiz QA.' }
+        foreach ($name in @('mundo.dvxl','meta.cfg')) {
+            $file = Get-Item -LiteralPath (Join-Path $shulkerScene $name) -Force
+            if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Arquivo da caixa shulker inválido.' }
+        }
+        $shulkerRoot = $qa
+    }
+    $env:TECHCRAFT_QA_SHULKER_ROOT = $shulkerRoot
+    if ($shulkerRoot -and $env:TECHCRAFT_QA_SHULKER_ROOT -cne $qa) { throw 'Raiz shulker não vinculada à sessão T.' }
     if ($PrepararSemAbrir) {
         $packageMode = [int]$deferred
         Write-Output "GENERAL_TRAIL_MENU_MODE deferred=$packageMode"
         Write-Output ("GENERAL_SHIP_MENU_MODE deferred=" + [int]$shipDeferred)
+        Write-Output ("GENERAL_SHULKER_ROOT_MODE enabled=" + [int]($env:TECHCRAFT_QA_SHULKER_ROOT -ceq $qa))
         exit 0
     }
     $env:TECHCRAFT_JAVA_REF = $java
     $env:TEXTURAS_MINECRAFT = $null
     $env:TECHCRAFT_QA_TERRENO = $null
     $env:TECHCRAFT_QA_CIDADE_STREAMING_ROOT = $null
-    $env:TECHCRAFT_QA_SHULKER_ROOT = $null
     $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS = $null
     $env:TECHCRAFT_END_NAVIO_EXIGIR = $null
     $env:TECHCRAFT_NASCENTES_NOVO_MUNDO = $null

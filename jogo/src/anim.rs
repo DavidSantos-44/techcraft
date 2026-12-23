@@ -324,15 +324,21 @@ impl Particle {
 
     /// O sprite permanece de frente para a câmera; UV de textura recortada
     /// e triângulos CCW [0,1,2] / [0,2,3]. Fragmentos usam o cubo legado.
+    pub fn is_lingering_effect(&self)->bool{
+        self.tile==crate::texture::TILE_LINGERING_PARTICLE_FIRST
+    }
+    pub fn particle_frame_tile(&self)->u16{
+        if self.is_lingering_effect(){crate::texture::TILE_LINGERING_PARTICLE_FIRST+(self.life_frac()*7.).floor().min(7.) as u16}else{self.tile}
+    }
     pub fn heart_quad(&self, eye: Vec3) -> Option<ParticleQuad> {
-        if !self.is_heart() && !self.is_note() {
+        if !self.is_heart() && !self.is_note() && !self.is_lingering_effect() {
             return None;
         }
         let view = eye - self.pos;
         let normal = if view.dot(view) > 0.001 { view.normalized() } else { Vec3::new(0.0, 0.0, 1.0) };
         let right = Vec3::new(normal.z, 0.0, -normal.x).normalized();
         let right = if right == Vec3::ZERO { Vec3::new(1.0, 0.0, 0.0) } else { right };
-        let scale=if self.is_note(){(self.life_frac()*32.0).clamp(0.0,1.0)}else{self.alpha()};
+        let scale=if self.is_note(){(self.life_frac()*32.0).clamp(0.0,1.0)}else if self.is_lingering_effect(){1.}else{self.alpha()};
         let half = (self.size * scale * 0.5).max(0.004);
         let up = normal.cross(right) * half;
         let right = right * half;
@@ -485,6 +491,32 @@ impl ParticleSystem {
 
     /// Insere uma partícula pronta (efeitos especiais da casca).
     /// Devolve `false` se o pool está cheio.
+    /// Original entity_effect sprite family; Java AreaEffectCloud samples
+    /// uniformly inside a disk, ceil(pi*r²), two waiting samples on half
+    /// of the ticks. Existing pool/culling remains the quality budget.
+    pub fn emit_lingering_cloud(&mut self,pos:Vec3,radius:f32,waiting:bool,color:[f32;3]){
+        if waiting&&self.next_f32()<0.5{return;}
+        let count=if waiting{2}else{(std::f32::consts::PI*radius*radius).ceil()as usize};
+        let r=if waiting{0.2}else{radius};
+        for _ in 0..count{
+            if self.particles.len()>=self.cap{break;}
+            let angle=self.next_f32()*std::f32::consts::TAU;let distance=r*self.next_f32().sqrt();
+            let tint=if waiting&&self.next_f32()<0.5{[1.;3]}else{color};
+            // SpellParticle's ctor: perturbed initial vector, normalize,
+            // random amplitude, vertical +.1, then .1 horizontal/.2
+            // vertical multipliers for zero supplied velocity.
+            let base=Vec3::new(0.5-self.next_f32()+self.next_signed()*0.4,self.next_signed()*0.4,
+                0.5-self.next_f32()+self.next_signed()*0.4).normalized();
+            let speed=(self.next_f32()+self.next_f32()+1.)*0.15*0.4;
+            let vel=Vec3::new(base.x*speed*0.1,(base.y*speed+0.1)*0.2,base.z*speed*0.1)*20.;
+            let life=(8./(0.2+0.8*self.next_f32())).floor()/20.;
+            let size=0.15*(1.+self.next_f32());
+            // Original .96 friction per tick and negative gravity .1,
+            // converted to the existing frame-based pool units.
+            self.spawn_particle(Particle{pos:pos+Vec3::new(angle.cos()*distance,0.,angle.sin()*distance),
+                vel,tile:crate::texture::TILE_LINGERING_PARTICLE_FIRST,tint,age:0.,life,size,gravity:-1.6,drag:0.8164399});
+        }
+    }
     pub fn spawn_particle(&mut self, p: Particle) -> bool {
         self.push(p)
     }
@@ -991,4 +1023,20 @@ pub fn sway_offset(pos: Vec3, time: f32, strength: f32) -> Vec3 {
 pub fn foliage_sway_weight(height_frac: f32) -> f32 {
     let h = clamp01(height_frac);
     h * h
+}
+#[cfg(test)]
+#[test]
+fn lingering_particles_use_original_frame_range_and_pool(){
+    let mut ps=ParticleSystem::new(16,908);
+    ps.emit_lingering_cloud(Vec3::new(0.,10.,0.),3.,false,[139./255.,175./255.,224./255.]);
+    assert_eq!(ps.len(),16,"potential 29 original samples constrained by existing pool");
+    for p in ps.particles(){
+        assert!(p.is_lingering_effect());
+        assert_eq!(p.particle_frame_tile(),crate::texture::TILE_LINGERING_PARTICLE_FIRST);
+        assert!((0.4..=2.0).contains(&p.life));
+        assert!((0.15..=0.30).contains(&p.size));
+        assert!(p.heart_quad(Vec3::new(3.,12.,4.)).is_some());
+        assert!((p.pos-Vec3::new(0.,10.,0.)).length()<=3.00001);
+    }
+    println!("LINGERING_PARTICLE_OK pool16=1 radius=3 lifetime=8..40ticks billboard=1");
 }

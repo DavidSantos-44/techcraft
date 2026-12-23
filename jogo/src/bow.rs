@@ -4,7 +4,7 @@ use crate::{
     drops::overlaps_solid,
     block::{is_water, END_CRYSTAL},
     endgame::{ray_hit_aabb, DragonBoss, DragonPhase, Projectile, ProjectileKind},
-    item::{Inventory, ItemStack, BOW_MAX_DURABILITY, ITEM_ARROW, ITEM_BOW},
+    item::{Inventory, ItemStack, BOW_MAX_DURABILITY, ITEM_BOW},
     math::{IVec3, Vec3, Aabb},
     mobs::Mob,
     raycast::raycast_collision,
@@ -83,6 +83,8 @@ impl BowDraw {
         let power = (charge * charge + 2.0 * charge) / 3.0;
         let mut arrow = Projectile::new(ProjectileKind::PlayerArrow, eye, look * (30.0 * power / len), 1.0 + 8.0 * power).with_origin(crate::endgame::ProjectileOrigin::Player);
         arrow.creative_owner=mode.is_creative();
+        let ammo=ammo_slot(inventory).and_then(|slot|inventory.slots[slot].map(|s|s.item));
+        arrow.arrow_effect=ammo.and_then(crate::tipped_arrow::effect);
         if !mode.is_creative() {
             let slot = ammo_slot(inventory)?;
             if !inventory.consume_from(slot, 1) {
@@ -104,7 +106,7 @@ fn still_equipped(draw: &Draw, inventory: &Inventory, mode: GameMode) -> bool {
 }
 
 fn ammo_slot(inventory: &Inventory) -> Option<usize> {
-    inventory.slots.iter().position(|slot| slot.is_some_and(|s| s.item == ITEM_ARROW && s.count > 0))
+    inventory.slots.iter().position(|slot| slot.is_some_and(|s| crate::tipped_arrow::is_ammo(s.item) && s.count > 0))
 }
 
 #[derive(Debug, PartialEq)]

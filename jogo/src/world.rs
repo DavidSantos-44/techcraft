@@ -101,6 +101,7 @@ pub struct World {
     slime_archive:Vec<crate::slime::Record>,
     husk_archive:Vec<crate::husk::Record>,
     cave_spider_archive:Vec<crate::cave_spider::Record>,
+    stray_archive:Vec<crate::tipped_arrow::StrayRecord>,
     // Instantâneo do chão por dimensão, separado da lista viva da casca.
     drop_archive: Vec<crate::drops::DroppedItem>,
     orb_archive: Vec<crate::drops::XpOrb>,
@@ -158,7 +159,7 @@ impl World {
             wolf_archive:Vec::new(),
             armadillo_archive:Vec::new(),
             witch_archive:Vec::new(),
-            slime_archive:Vec::new(),husk_archive:Vec::new(),cave_spider_archive:Vec::new(),
+            slime_archive:Vec::new(),husk_archive:Vec::new(),cave_spider_archive:Vec::new(),stray_archive:Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
             boat_archive: Vec::new(),
@@ -734,6 +735,16 @@ impl World {
         if !crate::cave_spider::valid(rs){return false;}self.cave_spider_archive=rs.to_vec();true
     }
     pub(crate) fn take_cave_spider_records(&mut self)->Vec<crate::cave_spider::Record>{std::mem::take(&mut self.cave_spider_archive)}
+    pub fn set_qa_strays(&mut self,mobs:&[crate::mobs::Mob])->bool{
+        if mobs.iter().any(|m|m.kind!=crate::mobs::MobKind::Stray||m.health<=0.){return false;}
+        self.set_stray_records(&crate::tipped_arrow::snapshot_strays(mobs))
+    }
+    pub fn qa_stray_count(&self)->usize{self.stray_archive.len()}
+    pub(crate) fn stray_records(&self)->&[crate::tipped_arrow::StrayRecord]{&self.stray_archive}
+    pub(crate) fn set_stray_records(&mut self,rs:&[crate::tipped_arrow::StrayRecord])->bool{
+        if !crate::tipped_arrow::valid_strays(rs){return false;}self.stray_archive=rs.to_vec();true
+    }
+    pub(crate) fn take_stray_records(&mut self)->Vec<crate::tipped_arrow::StrayRecord>{std::mem::take(&mut self.stray_archive)}
     pub(crate) fn witch_records(&self)->&[crate::witch::Record]{&self.witch_archive}
     pub(crate) fn set_witch_records(&mut self,rs:&[crate::witch::Record])->bool{
         if !crate::witch::valid(rs){return false;}self.witch_archive=rs.to_vec();true

@@ -33,6 +33,10 @@ try {
     New-Item -ItemType Directory -Path $pair | Out-Null
     $a=Join-Path $pair 'A'
     $b=Join-Path $pair 'B'
+    Get-ChildItem Env: | Where-Object {$_.Name -like 'TECHCRAFT_QA_*'} |
+        ForEach-Object {Remove-Item -LiteralPath ('Env:'+$_.Name)}
+    if (@(Get-ChildItem Env: | Where-Object {$_.Name -like 'TECHCRAFT_QA_*'}).Count -ne 0) { throw 'QA herdado na preparação M.' }
+    Write-Output 'MESH_AB_SCOPE_CLEAN_OK qa=0 shulker=0'
     & $scene $a
     if($LASTEXITCODE -ne 0){throw 'Preparador da bancada falhou.'}
     if(Test-Path -LiteralPath $b){throw 'Raiz B precisa ser nova.'}
@@ -62,10 +66,8 @@ try {
     $withQueue=$false
     if(Test-Path -LiteralPath $manifestPath -PathType Leaf) {
         $manifest=Get-Content -LiteralPath (RealFile $manifestPath) -Raw | ConvertFrom-Json
-        $withQueue=$manifest.tipo -cin @('previa-geral-19','previa-geral-20','previa-geral-21')
+        $withQueue=$manifest.tipo -cin @('previa-geral-19','previa-geral-20','previa-geral-21','previa-geral-22')
     }
-    Get-ChildItem Env: | Where-Object {$_.Name -like 'TECHCRAFT_QA_*'} |
-        ForEach-Object {Remove-Item -LiteralPath ('Env:'+$_.Name)}
     foreach($name in @('TECHCRAFT_END_NAVIO_NOVOS_MUNDOS','TECHCRAFT_END_NAVIO_EXIGIR','TECHCRAFT_NASCENTES_NOVO_MUNDO','TECHCRAFT_SNAPSHOT_ANTIGO','TECHCRAFT_MEDIR_SNAPSHOT','TECHCRAFT_ECOSSISTEMA','TEXTURAS_MINECRAFT','DADOS_MINECRAFT')) {
         Remove-Item -LiteralPath ('Env:'+$name) -ErrorAction SilentlyContinue
     }

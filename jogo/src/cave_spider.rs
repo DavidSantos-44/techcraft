@@ -18,19 +18,20 @@ pub(crate) struct Record{
     pub floats:[f32;16],
 }
 pub(crate) fn snapshot(mobs:&[Mob])->Vec<Record>{mobs.iter().filter_map(|m|m.cave_spider_record()).collect()}
-pub(crate) fn valid(records:&[Record])->bool{
+pub(crate) fn valid(records:&[Record])->bool{valid_for(records,12.)}
+pub(crate) fn valid_for(records:&[Record],max_health:f32)->bool{
     if records.len()>256{return false;}
     let mut ids=std::collections::HashSet::new();
     records.iter().all(|r|r.id!=0&&r.rng!=0&&ids.insert(r.id)
         &&r.floats.into_iter().all(f32::is_finite)&&r.floats[0].abs()<=30_000_010.&&r.floats[2].abs()<=30_000_010.
-        &&r.floats[1].abs()<=1_000_000.&&r.floats[7]>0.&&r.floats[7]<=12.
+        &&r.floats[1].abs()<=1_000_000.&&r.floats[7]>0.&&r.floats[7]<=max_health
         &&r.floats[8..14].iter().all(|&v|v>=0.)&&r.effects.iter().all(|e|!e.kind.is_instant()&&e.remaining.is_finite()&&e.remaining>0.&&e.tick_accum.is_finite()&&e.tick_accum>=0.))
 }
 pub(crate) fn restore(mobs:&mut Vec<Mob>,records:&[Record])->bool{
     if !valid(records)||records.iter().any(|r|mobs.iter().any(|m|m.id==r.id)){return false;}
     mobs.extend(records.iter().copied().map(Mob::from_cave_spider_record));true
 }
-fn encode(records:&[Record],out:&mut Vec<u8>){
+pub(crate) fn encode(records:&[Record],out:&mut Vec<u8>){
     out.extend_from_slice(&(records.len()as u16).to_le_bytes());
     for r in records{
         out.extend_from_slice(&r.id.to_le_bytes());out.extend_from_slice(&r.rng.to_le_bytes());
@@ -39,7 +40,7 @@ fn encode(records:&[Record],out:&mut Vec<u8>){
         for e in r.effects.iter(){out.push(e.kind.id());out.push(e.amplifier);out.extend_from_slice(&e.remaining.to_le_bytes());out.extend_from_slice(&e.tick_accum.to_le_bytes());}
     }
 }
-struct Reader<'a>{bytes:&'a[u8],at:usize}
+pub(crate) struct Reader<'a>{pub(crate) bytes:&'a[u8],pub(crate) at:usize}
 impl<'a> Reader<'a>{
     fn take(&mut self,n:usize)->Result<&'a[u8],SaveError>{let end=self.at.checked_add(n).ok_or(SaveError::CorruptChunk)?;let b=self.bytes.get(self.at..end).ok_or(SaveError::Truncated)?;self.at=end;Ok(b)}
     fn u8(&mut self)->Result<u8,SaveError>{Ok(self.take(1)?[0])}
@@ -47,7 +48,8 @@ impl<'a> Reader<'a>{
     fn u32(&mut self)->Result<u32,SaveError>{Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))}
     fn u64(&mut self)->Result<u64,SaveError>{Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))}
     fn f32(&mut self)->Result<f32,SaveError>{Ok(f32::from_le_bytes(self.take(4)?.try_into().unwrap()))}
-    fn records(&mut self)->Result<Vec<Record>,SaveError>{
+    fn records(&mut self)->Result<Vec<Record>,SaveError>{self.records_for(12.)}
+    pub(crate) fn records_for(&mut self,max_health:f32)->Result<Vec<Record>,SaveError>{
         let n=self.u16()?as usize;if n==0||n>256{return Err(SaveError::CorruptChunk);}
         let mut rows=Vec::with_capacity(n);
         for _ in 0..n{
@@ -63,7 +65,7 @@ impl<'a> Reader<'a>{
             if !effects.restore_java_periodic_mask(mask){return Err(SaveError::CorruptChunk);}
             rows.push(Record{id,rng,effects,floats});
         }
-        if !valid(&rows){return Err(SaveError::CorruptChunk);}Ok(rows)
+        if !valid_for(&rows,max_health){return Err(SaveError::CorruptChunk);}Ok(rows)
     }
 }
 pub(crate) fn wrap(mut base:Vec<u8>,worlds:impl IntoIterator<Item=impl std::borrow::Borrow<World>>)->Vec<u8>{

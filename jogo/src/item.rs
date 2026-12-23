@@ -525,7 +525,7 @@ impl ItemRegistry {
     pub fn crafting_remainder(&self, ingredient: ItemId) -> Option<ItemId> {
         match ingredient {
             ITEM_MILK_BUCKET => Some(ITEM_BUCKET),
-            ITEM_HONEY_BOTTLE=>Some(ITEM_GLASS_BOTTLE),
+            ITEM_HONEY_BOTTLE|ITEM_DRAGON_BREATH=>Some(ITEM_GLASS_BOTTLE),
             _ => None,
         }
     }
@@ -1477,6 +1477,15 @@ impl ItemRegistry {
         }
         add(ItemDef{places:Some(crate::observer::FIRST),..material(ITEM_OBSERVER,"observador",[0.48,0.48,0.49],tex::TILE_OBSERVER_FRONT)});
         add(material(ITEM_PAINTING,"quadro",[0.67,0.49,0.31],tex::TILE_PAINTING_ITEM));
+        for (i,d) in crate::tipped_arrow::DEFS.iter().enumerate(){
+            if d.kind.is_instant(){continue;}
+            let color=crate::tipped_arrow::color_index(d.kind).unwrap();
+            add(material(ItemId(crate::tipped_arrow::FIRST+i as u16),d.name,crate::tipped_arrow::color(d.kind).unwrap().map(|v|v as f32/255.),tex::TILE_TIPPED_ARROW_FIRST+color));
+        }
+        for id in crate::lingering::ids(){
+            let d=crate::lingering::definition(id).unwrap();let name=crate::lingering::name(id).unwrap();
+            add(ItemDef{max_stack:1,..material(id,name,crate::tipped_arrow::color(d.kind).unwrap().map(|v|v as f32/255.),tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap())});
+        }
         Self { defs }
     }
 
