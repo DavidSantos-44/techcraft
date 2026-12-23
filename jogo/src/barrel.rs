@@ -55,7 +55,7 @@ fn barrel_storage_core_qa(){
  let mut tech=TechState::new();tech.ensure_kinetic(inlet);
  let mut r=Redstone::new();let mut boxes=crate::shulker_box::ShulkerBoxes::default();let furnaces=HashMap::new();let active=|_|true;let mut seen=false;
  for _ in 0..30{
-    let report=tech.tick_shulker_qa(&w,&mut chests,&mut boxes,0.05,&items,active);
+    let report=tech.tick_shulker_qa(&mut w,&mut chests,&mut boxes,0.05,&items,active);
     for p in report.changed_inventories{r.notify_chest_inventory(&w,p);}
     r.tick_with_shulker_boxes(&mut w,0.05,&furnaces,&chests,&items,None);
     seen|=comparator_state(w.get_block(cmp)).unwrap().output==1;
@@ -71,7 +71,7 @@ fn barrel_storage_core_qa(){
  let mut w=back.world;let mut chests=back.chests;let mut tech=back.tech;
  w.set_block_quiet(outlet,HOPPER);tech.ensure_kinetic(outlet);
  for _ in 0..30{
-    let report=tech.tick_shulker_qa(&w,&mut chests,&mut boxes,0.05,&items,active);
+    let report=tech.tick_shulker_qa(&mut w,&mut chests,&mut boxes,0.05,&items,active);
     for p in report.changed_inventories{r.notify_chest_inventory(&w,p);}
     r.tick_with_shulker_boxes(&mut w,0.05,&furnaces,&chests,&items,None);
  }

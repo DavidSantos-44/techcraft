@@ -1,0 +1,87 @@
+name: "QA Geral19: máquinas, montarias, pederneira e funil"
+on:
+  push:
+    branches: ['dot/qa-geral19-maquinas-expandidas']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TC_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Cinco rotas, élitros, montarias, pederneira, funil e save cumulativo
+        run: |
+          $out=@(cargo +stable test --locked --features $env:TC_FEATURES --lib dispenser -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw 'Regressão das máquinas.'}
+          foreach($marker in @(
+            'DISPENSER_CUMULATIVE_APP_OK same_save=1 behaviors=5 pending=5 reopens=2 drops=2 duplicate=0',
+            'DISPENSER_GENERIC_CATALOG_OK verified=171 prior=96 extended=75 special_refused=20 faces=6 one_per_pulse=171 exact_stack_origin=171',
+            'DISPENSER_ELYTRA_APP_OK player=2 stand=1 full_inventory=1 occupied=2 empty_drop=1 worn_1=1 usable_2=1 invalid_0_retained=1 exact=1 reopens=2 duplicate=0',
+            'DISPENSER_SADDLE_APP_OK pig=1 horse_plain=1 named_pig_plain_drop=1 juvenile_untamed_drop=1 empty_drop=1 occupied_drop=2 named_horse_retained=1 ambiguous_retained=1 dropper=1 pending=7 reopens=2 duplicate=0',
+            'DISPENSER_HORSE_ARMOR_APP_OK variants=4 named_retained=1 ambiguous_retained=1 untamed_drop=1 empty_drop=1 pig_drop=1 occupied_drop=1 pending=9 reopens=2 exact=1 duplicate=0',
+            'DISPENSER_FLINT_APP_OK campfire=2 portal=1 feed_dropper=1 delayed=1 break=2 lit_retained=2 unsupported_retained=2 food_exact=1 survival=1 creative_machine=1 reopens=2 duplicate=0',
+            'DISPENSER_FLINT_UNBREAKING_OK samples=32 worn=14 spared=18 exact=1 player_unchanged=1 invalid_retained=1 reopens=1',
+            'DISPENSER_PORTAL_CORE_OK axes=2 dimensions=2 valid=4 middle_refused=4 end_refused=1 cross_refused=1 repeated=4'
+          )){if(-not ($out -cmatch [regex]::Escape($marker))){throw "Ausente: $marker"}}
+          $out=@(cargo +stable test --locked --features $env:TC_FEATURES --lib qa_hopper_machine_notifications_and_pending_pulse_survive_reopen -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw 'App funil.'}
+          foreach($marker in @(
+            'HOPPER_MACHINE_APP_OK push=2 pull=1 slot5=1 comparator_rise=1 comparator_fall=1 observer_pulses=2 idle_no_notice=1 pending=1 reopens=2 v37_to36=1 exact_stack=1 duplicate=0',
+            'GENERAL19_MACHINE_EXTENSION_OK same_save=1 hopper=1 pig=1 horse_armor=1 flint=1 pending=3 reopens=2 named_wear=1 previous_paper=2 preserved_box=1 v37_to36=1 duplicate=0'
+          )){if(-not ($out -cmatch [regex]::Escape($marker))){throw "Ausente: $marker"}}
+      - name: 31 rodapés, barril, endpoint e transporte legado
+        run: |
+          foreach($item in @(
+            @('decoracao_animais_mixed_envelopes_all_twenty_four','GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1'),
+            @('barrel_storage_core_qa','BARREL_CORE_QA_OK recipe=1 faces=6 fuel=15 covered=1 adjacent_single=1 hopper_in=1 hopper_out=1 comparator=1_to_0 version=77 reopened=1'),
+            @('five_slots_machine_endpoints_push_pull_lock_cooldown_full_and_invalid','HOPPER_MACHINE_ENDPOINT_CORE_OK push=2 pull=1 slot5=1 cooldown=8 lock=1 full=2 invalid=1 missing=1 inactive=1 exact=1 dirty_only_move=1')
+          )){
+            $out=@(cargo +stable test --locked --features $env:TC_FEATURES --lib $($item[0]) -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE
+            $out | Write-Output
+            if($status -ne 0 -or -not ($out -cmatch [regex]::Escape($item[1]))){throw "Gate inválido: $($item[0])"}
+          }
+          cargo +stable test --locked --features $env:TC_FEATURES --test cinetica --test tech --test dot_shulker_perfil --test dot_fogueira --test dot_portal_cantos --test dot_escudo
+          if($LASTEXITCODE -ne 0){throw 'Regressão dos alvos.'}
+      - name: Cena existente de seis rotas, origem não alterada
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP ('geral19-maquinas-'+[guid]::NewGuid().ToString('N'))
+          $out=@(cargo +stable run --locked --features $env:TC_FEATURES --example dot_qa_ejetor -- $root)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GENERAL19_MACHINE_PREPARE_OK stations=6 wheat=1 water=1 sheep=1 paper=1 helmet=1 elytra=1 reopened=1')){throw 'Preparador.'}
+          $env:TECHCRAFT_TEST_GENERAL19_MACHINE_ROOT=$root
+          $out=@(cargo +stable test --locked --features $env:TC_FEATURES --lib general19_machine_prepared_scene_real_app -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GENERAL19_MACHINE_MENU_OK stations=6 growth=1 bottle=1 sheep=1 paper=1 helmet=1 elytra=1 source_unchanged=1')){throw 'Cena existente.'}
+      - name: Todos os alvos e compilação normal
+        run: |
+          cargo +stable check --locked --features $env:TC_FEATURES --all-targets
+          if($LASTEXITCODE -ne 0){throw 'all targets'}
+          cargo +stable check --locked --features render,audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'common targets'}

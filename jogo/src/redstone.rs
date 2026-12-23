@@ -1374,7 +1374,7 @@ mod box_comparator_tests {
         let mut seen=false;
         let furnaces=HashMap::new();
         for _ in 0..20 {
-            let report=tech.tick_shulker_qa(&world,&mut chests,&mut boxes,0.05,&items,active);
+            let report=tech.tick_shulker_qa(&mut world,&mut chests,&mut boxes,0.05,&items,active);
             for pos in report.changed_inventories {
                 assert!(pos==source || pos==center || pos==inlet);
                 r.notify_chest_inventory(&world,pos);
@@ -1386,7 +1386,7 @@ mod box_comparator_tests {
         assert!(seen && world.get_block(center)==SHULKER_BOX_QA);
         tech.ensure_kinetic(outlet);
         for _ in 0..20 {
-            let report=tech.tick_shulker_qa(&world,&mut chests,&mut boxes,0.05,&items,active);
+            let report=tech.tick_shulker_qa(&mut world,&mut chests,&mut boxes,0.05,&items,active);
             for pos in report.changed_inventories {
                 assert!(pos==center || pos==sink || pos==outlet);
                 r.notify_chest_inventory(&world,pos);
