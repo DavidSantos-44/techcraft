@@ -1,0 +1,47 @@
+name: "TechCraft QA: cache RAM de certificado de nascentes"
+on:
+  push:
+    branches: ['dot/qa-nascentes-certificate-cache']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  cache:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Certificado real e cache de bytes exatos
+        run: |
+          $out=@(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_certificate_cache_reopen_exact_raw_only -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_CERTIFICATE_CACHE_OK cap=1 hits=2 misses=3 edits_invalidate=1 revision_refused=1 foreign_miss=1 cancel=2 fresh_miss=1')){throw 'Cache não preservou escopo/identidade'}
+      - name: Controle normal sem cache
+        run: |
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'Núcleo comum regressou'}
+          cargo +stable check --locked --lib --features experimental-natural-springs
+          if($LASTEXITCODE -ne 0){throw 'Feature opt-in regressou'}

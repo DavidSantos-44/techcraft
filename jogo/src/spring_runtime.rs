@@ -37,6 +37,12 @@ impl Snapshot {
         let snapshot=Arc::new(Self{identity,revision,ready,veto});
         assert!(snapshot.valid());snapshot
     }
+    #[cfg(test)]
+    pub(crate) fn qa_payload_bytes(&self)->usize {
+        self.ready.values().map(|c|
+            std::mem::size_of_val(c.blocks())+c.sky_light().len()+c.block_light().len()
+        ).sum()
+    }
     fn valid(&self)->bool {
         self.identity.world!=0&&self.identity.profile_epoch!=0&&self.identity.recipe==PROVIDER_RECIPE
             && self.ready.len()+self.veto.len()<=MAX_DECISIONS

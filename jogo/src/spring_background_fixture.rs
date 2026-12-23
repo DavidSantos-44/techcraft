@@ -6,7 +6,7 @@
 use super::*;
 use super::spring_cohort_profile_fixture::{Descriptor,CohortError,pack,unpack,require_same};
 use crate::{spring_runtime::{Identity,Snapshot,Publisher,SpringLane,PROVIDER_RECIPE},spring_profile_fixture::ProfileIdentity};
-use std::sync::{atomic::{AtomicU8,AtomicBool,AtomicUsize,Ordering},mpsc};
+use std::sync::{atomic::{AtomicU8,AtomicBool,AtomicUsize,AtomicU64,Ordering},mpsc,Mutex};
 use std::time::Instant;
 
 // Mesmo que a sessão seja abandonada no meio da prova, outra sessão
@@ -44,12 +44,65 @@ fn decode_spr3(raw:&[u8],identity:Identity)->Result<(Descriptor,&[u8]),RestoreEr
     unpack(&body[20..],ProfileIdentity{world_id:identity.world,seed:identity.seed}).map_err(RestoreError::Inner)
 }
 
+// Certificado em RAM, propriedade da bancada de uma sessão. Nenhum
+// lookup por hash apenas: exige identidade, descriptor e TODOS os bytes
+// SPR3 iguais ao documento previamente validado e provado. Não armazena
+// World mutável. Só o worker toca o mutex; cancelar apenas muda epoch.
+// Após encerrar o processo/cache, nenhuma confiança é restaurada do disco.
+const MAX_CACHED_RAW:usize=8*1024*1024;
+struct CertificateEntry{
+    epoch:u64,identity:Identity,descriptor:Descriptor,raw:Vec<u8>,snapshot:Arc<Snapshot>,
+}
+struct CertificateCache{
+    epoch:AtomicU64,slot:Mutex<Option<CertificateEntry>>,
+    hits:AtomicUsize,misses:AtomicUsize,inserts:AtomicUsize,evictions:AtomicUsize,
+    payload:AtomicUsize,peak_payload:AtomicUsize,
+}
+impl CertificateCache{
+    fn new()->Arc<Self>{
+        Arc::new(Self{epoch:AtomicU64::new(1),slot:Mutex::new(None),hits:AtomicUsize::new(0),
+            misses:AtomicUsize::new(0),inserts:AtomicUsize::new(0),evictions:AtomicUsize::new(0),
+            payload:AtomicUsize::new(0),peak_payload:AtomicUsize::new(0)})
+    }
+    fn invalidate(&self){let _=self.epoch.fetch_update(Ordering::AcqRel,Ordering::Acquire,|x|x.checked_add(1));}
+    fn epoch(&self)->u64{self.epoch.load(Ordering::Acquire)}
+    fn lookup(&self,epoch:u64,identity:Identity,d:&Descriptor,raw:&[u8])->Option<Arc<Snapshot>>{
+        let mut slot=self.slot.lock().ok()?;
+        if self.epoch()==epoch&&slot.as_ref().is_some_and(|e|
+            e.epoch==epoch&&e.identity==identity&&e.descriptor==*d&&e.raw==raw){
+            self.hits.fetch_add(1,Ordering::Relaxed);
+            return slot.as_ref().map(|e|Arc::clone(&e.snapshot));
+        }
+        self.misses.fetch_add(1,Ordering::Relaxed);
+        if slot.take().is_some(){self.evictions.fetch_add(1,Ordering::Relaxed);}
+        self.payload.store(0,Ordering::Release);
+        None
+    }
+    fn insert_proven(&self,epoch:u64,identity:Identity,d:&Descriptor,raw:&[u8],snapshot:&Arc<Snapshot>){
+        if raw.len()>MAX_CACHED_RAW{return;}
+        let Ok(mut slot)=self.slot.lock()else{return;};
+        if self.epoch()!=epoch||epoch==u64::MAX{return;}
+        let bytes=raw.len()+snapshot.qa_payload_bytes();
+        if slot.replace(CertificateEntry{epoch,identity,descriptor:d.clone(),raw:raw.to_vec(),snapshot:Arc::clone(snapshot)}).is_some(){
+            self.evictions.fetch_add(1,Ordering::Relaxed);
+        }
+        self.inserts.fetch_add(1,Ordering::Relaxed);
+        self.payload.store(bytes,Ordering::Release);
+        self.peak_payload.fetch_max(bytes,Ordering::Relaxed);
+    }
+    fn stats(&self)->[usize;6]{
+        [self.hits.load(Ordering::Relaxed),self.misses.load(Ordering::Relaxed),
+            self.inserts.load(Ordering::Relaxed),self.evictions.load(Ordering::Relaxed),
+            self.payload.load(Ordering::Acquire),self.peak_payload.load(Ordering::Relaxed)]
+    }
+}
+
 // Recuperação independente do objeto Produced (QA). O slot persistido
 // ainda é SPR3/SPR2/DVXL intacto, a prova pesada e os checksums ocorrem
 // numa thread e o resultado não entra no lane antes da verificação.
 struct Restored {
     identity:Identity, descriptor:Descriptor, world:World,
-    snapshot:Arc<Snapshot>, cancelled:Arc<AtomicBool>, proof_ms:f64,
+    snapshot:Arc<Snapshot>, cancelled:Arc<AtomicBool>, proof_ms:f64, cache_hit:bool,
 }
 impl Restored{
     fn lane(&self,expected:Identity,stream_epoch:u64)->Option<(SpringLane,Publisher)>{
@@ -60,16 +113,24 @@ impl Restored{
 }
 struct Restore {
     identity:Identity, cancelled:Arc<AtomicBool>, proof_started:Arc<AtomicBool>,
-    results:mpsc::Receiver<Result<Restored,RestoreError>>, taken:bool,
+    results:mpsc::Receiver<Result<Restored,RestoreError>>, taken:bool, cache:Option<Arc<CertificateCache>>,
 }
 impl Restore {
     fn start(raw:Vec<u8>,identity:Identity)->Result<Self,RestoreError>{
+        Self::start_inner(raw,identity,None)
+    }
+    fn start_cached(raw:Vec<u8>,identity:Identity,cache:Arc<CertificateCache>)->Result<Self,RestoreError>{
+        Self::start_inner(raw,identity,Some(cache))
+    }
+    fn start_inner(raw:Vec<u8>,identity:Identity,cache:Option<Arc<CertificateCache>>)->Result<Self,RestoreError>{
         if raw.len()<84||raw.len()>MAX_SPR3{return Err(RestoreError::Header);}
         if identity.world==0||identity.profile_epoch==0||identity.recipe!=PROVIDER_RECIPE{return Err(RestoreError::Identity);}
         let permit=Permit::acquire().ok_or(RestoreError::Busy)?;
         let cancelled=Arc::new(AtomicBool::new(false));let stopped=Arc::clone(&cancelled);
         let proof_started=Arc::new(AtomicBool::new(false));let started=Arc::clone(&proof_started);
         let (send,results)=mpsc::sync_channel(1);
+        let cache_worker=cache.clone();
+        let cache_epoch=cache_worker.as_ref().map(|c|c.epoch()).unwrap_or(0);
         std::thread::Builder::new().name("qa-spring-restore".into()).spawn(move||{
             let _permit=permit;
             let check=||if stopped.load(Ordering::Acquire){Err(RestoreError::Cancelled)}else{Ok(())};
@@ -78,6 +139,12 @@ impl Restore {
                 let (descriptor,inner)=decode_spr3(&raw,identity)?;
                 let world=world_from_bytes(inner).map_err(|_|RestoreError::World)?;
                 check()?;
+                if let Some(cache)=&cache_worker{
+                    if let Some(snapshot)=cache.lookup(cache_epoch,identity,&descriptor,&raw){
+                        check()?;
+                        return Ok(Restored{identity,descriptor,world,snapshot,cancelled:Arc::clone(&stopped),proof_ms:0.,cache_hit:true});
+                    }
+                }
                 started.store(true,Ordering::Release);
                 let start=Instant::now();
                 let initial=prepare_new_world(identity.seed).map_err(|_|RestoreError::Admission)?;
@@ -93,20 +160,27 @@ impl Restore {
                 require_same(&provider,&descriptor).map_err(RestoreError::Inner)?;
                 check()?;
                 let snapshot=Snapshot::qa_certified(identity,1,provider.ready,HashSet::new());
+                if let Some(cache)=&cache_worker{
+                    check()?;cache.insert_proven(cache_epoch,identity,&descriptor,&raw,&snapshot);
+                }
                 Ok(Restored{identity,descriptor,world,snapshot,cancelled:Arc::clone(&stopped),
-                    proof_ms:start.elapsed().as_secs_f64()*1000.})
+                    proof_ms:start.elapsed().as_secs_f64()*1000.,cache_hit:false})
             };
             let result=restore();
             if !stopped.load(Ordering::Acquire){let _=send.try_send(result);}
         }).map_err(|_|RestoreError::Worker)?;
-        Ok(Self{identity,cancelled,proof_started,results,taken:false})
+        Ok(Self{identity,cancelled,proof_started,results,taken:false,cache})
     }
     fn take(&mut self,expected:Identity)->Option<Result<Restored,RestoreError>>{
         if self.taken||expected!=self.identity||self.cancelled.load(Ordering::Acquire){return None;}
         let result=self.results.try_recv().ok()?;
         self.taken=true;Some(result)
     }
-    fn cancel(&self){self.cancelled.store(true,Ordering::Release);}
+    fn cancel(&self){
+        if !self.cancelled.swap(true,Ordering::AcqRel){
+            if let Some(cache)=&self.cache{cache.invalidate();}
+        }
+    }
 }
 impl Drop for Restore{fn drop(&mut self){if !self.taken{self.cancel();}}}
 
@@ -360,4 +434,95 @@ fn provider_spr3_independent_restore_two_reopens(){
     assert_eq!(second.world.get_block(second_edit),crate::block::GLOWSTONE);
     assert_eq!(raw,original);assert!(blocked1>=1&&blocked2>=blocked1);
     println!("SPRING_RESTORE_INDEPENDENT_OK reopens=2 certified=50 invalid_early=8 mismatch=1 cancelled=1 busy=1 stale=1 unknown=2 removed=2 edits=2 original=1 arrived={arrived1},{arrived2} blocked={blocked1},{blocked2} ticks={ticks1},{ticks2} proof_ms={first_ms:.3},{:.3}",second.proof_ms);
+}
+
+#[test]
+#[ignore="cache RAM de certificado verdadeiro, dois hits e edição/revisão/cancelamento"]
+fn provider_certificate_cache_reopen_exact_raw_only(){
+    let identity=Identity{world:42,seed:0,profile_epoch:7,recipe:PROVIDER_RECIPE};
+    let initial=prepare_new_world(0).unwrap();let center=ChunkPos::from_world(initial.spawn.0,initial.spawn.2);
+    let east=center.offset(5,0);let (ox,oz)=center.origin();let edit=IVec3::new(ox+4,210,oz+4);
+    let removed:Vec<_>=initial.written_blocks().iter().filter_map(|&(x,y,z,b,a)|
+        (matches!(b,STONE|DEEPSLATE)&&a==WATER).then_some(IVec3::new(x,y,z))).collect();
+    let mut world=World::new(0);
+    for chunk in initial.initial_chunks(){world.insert_chunk(chunk.clone());}
+    for &p in &removed{world.set_block(p,AIR);}
+    world.set_block(edit,crate::block::GLOWSTONE);
+    let (producer,_)=Producer::new(identity,initial).unwrap();producer.demand()(east);
+    let start=Instant::now();
+    let produced=loop{
+        if let Some(p)=producer.take(identity){break p;}
+        assert!(start.elapsed()<std::time::Duration::from_secs(180));std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let raw=produced.pack(&world).unwrap();
+    assert!(raw.len()<MAX_CACHED_RAW);
+    drop(produced);drop(producer);drop(world);
+    let wait_free=||{
+        let start=Instant::now();while PROOF_WORKER.load(Ordering::Acquire){
+            assert!(start.elapsed()<std::time::Duration::from_secs(15));std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };wait_free();
+    let cache=CertificateCache::new();
+    let reopen=|raw:Vec<u8>,expected_hit:bool|{
+        let t=Instant::now();let mut r=Restore::start_cached(raw,identity,Arc::clone(&cache)).unwrap();
+        let restored=loop{
+            if let Some(result)=r.take(identity){break result.unwrap();}
+            assert!(t.elapsed()<std::time::Duration::from_secs(180));std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        let ms=t.elapsed().as_secs_f64()*1000.;
+        assert_eq!(restored.cache_hit,expected_hit);
+        assert_eq!(r.proof_started.load(Ordering::Acquire),!expected_hit);
+        assert_eq!(restored.world.get_block(edit),crate::block::GLOWSTONE);
+        for &p in &removed{assert!(!is_water(restored.world.get_block(p)));}
+        let before=world_to_bytes(&restored.world);
+        drop(r);wait_free();
+        (restored,ms,before)
+    };
+    let (first,miss1,first_bytes)=reopen(raw.clone(),false);
+    let (mut second,hit1,second_bytes)=reopen(raw.clone(),true);
+    assert_eq!(first_bytes,second_bytes);assert!(Arc::ptr_eq(&first.snapshot,&second.snapshot));
+    assert_eq!(cache.stats()[..4],[1,1,1,0]);
+    assert_eq!(cache.stats()[4],raw.len()+first.snapshot.qa_payload_bytes());
+    assert!(second.lane(identity,2).is_some());
+    // Edição muda o raw: certificado anterior não é reutilizado, mesmo
+    // descriptor/identidade. Após prova, novo raw pode ser reaberto.
+    let edit2=IVec3::new(ox+5,210,oz+5);
+    second.world.set_block(edit2,crate::block::GLOWSTONE);
+    let edited_raw=second.pack().unwrap();assert_ne!(raw,edited_raw);
+    drop(first);drop(second);
+    let (third,miss2,third_bytes)=reopen(edited_raw.clone(),false);
+    let (fourth,hit2,fourth_bytes)=reopen(edited_raw.clone(),true);
+    assert_eq!(third_bytes,fourth_bytes);assert!(Arc::ptr_eq(&third.snapshot,&fourth.snapshot));
+    assert_eq!(fourth.world.get_block(edit2),crate::block::GLOWSTONE);
+    assert_eq!(cache.stats()[..4],[2,2,2,1]);
+    assert_eq!(cache.stats()[4],edited_raw.len()+fourth.snapshot.qa_payload_bytes());
+    let peak=cache.stats()[5];
+    // Revisão incompatível e mesma seed/outro mundo não devem usar o slot.
+    let mut bad=edited_raw.clone();bad[12..20].copy_from_slice(&2u64.to_le_bytes());
+    bad.truncate(bad.len()-64);bad.extend_from_slice(crate::updater::sha256_hex(&bad).as_bytes());
+    let mut invalid=Restore::start_cached(bad,identity,Arc::clone(&cache)).unwrap();
+    let t=Instant::now();loop{
+        if let Some(result)=invalid.take(identity){assert!(matches!(result,Err(RestoreError::Revision)));break;}
+        assert!(t.elapsed()<std::time::Duration::from_secs(5));std::thread::yield_now();
+    }
+    assert!(!invalid.proof_started.load(Ordering::Acquire));drop(invalid);wait_free();
+    let foreign=Identity{world:43,..identity};
+    let foreign_raw=pack_spr3(foreign,&fourth.descriptor,&fourth.world).unwrap();
+    drop(third);drop(fourth);
+    let mut other=Restore::start_cached(foreign_raw,foreign,Arc::clone(&cache)).unwrap();
+    let t=Instant::now();
+    while !other.proof_started.load(Ordering::Acquire){
+        assert!(t.elapsed()<std::time::Duration::from_secs(5));std::thread::yield_now();
+    }
+    assert_eq!(cache.stats()[..4],[2,3,2,2]);assert_eq!(cache.stats()[4],0);
+    other.cancel();assert!(other.take(foreign).is_none());drop(other);wait_free();
+    // Cache de processo novo/descartado: sem dados persistidos de confiança.
+    let fresh=CertificateCache::new();
+    let mut cold=Restore::start_cached(edited_raw,identity,Arc::clone(&fresh)).unwrap();
+    let t=Instant::now();while !cold.proof_started.load(Ordering::Acquire){
+        assert!(t.elapsed()<std::time::Duration::from_secs(5));std::thread::yield_now();
+    }
+    assert_eq!(fresh.stats()[..4],[0,1,0,0]);cold.cancel();assert!(cold.take(identity).is_none());drop(cold);wait_free();
+    assert!(hit1<miss1&&hit2<miss2);
+    println!("SPRING_CERTIFICATE_CACHE_OK cap=1 hits=2 misses=3 edits_invalidate=1 revision_refused=1 foreign_miss=1 cancel=2 fresh_miss=1 peak_payload_bytes={peak} miss_ms={miss1:.3},{miss2:.3} hit_ms={hit1:.3},{hit2:.3}");
 }
