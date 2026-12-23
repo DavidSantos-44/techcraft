@@ -84,3 +84,37 @@ fn cocoa_app_cold_support_arrives_and_drops_once_after_save(){
     std::fs::remove_dir_all(root).unwrap();
     println!("COCOA_COLD_APP_OK pending=1 removed=1 drops=3 reopen=1 duplicate=0");
 }
+
+#[test]
+fn cocoa_piston_destroys_varying_age_and_keeps_prefix_and_save(){
+    use crate::block::{piston_block,piston_info,LEVER_ON};
+    for (age,prefix,count) in [(0u8,0,1u32),(1,1,1),(2,12,3)]{
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(72);a.base_seed=72;a.eco=None;
+        a.survival.mode=GameMode::Survival;a.screen=ShellScreen::Playing;
+        let base=IVec3::new(4,150,8);let front=base+IVec3::new(1,0,0);
+        let pod=base+IVec3::new(prefix+1,0,0);let log=pod+IVec3::new(0,0,-1);let lever=base+IVec3::new(0,0,1);
+        a.world.set_block_quiet(base,piston_block(0,2));
+        for i in 1..=prefix{a.world.set_block_quiet(base+IVec3::new(i,0,0),STONE);}
+        a.world.set_block_quiet(log,crate::block::JUNGLE_LOG);a.world.set_block_quiet(pod,State{age,facing:0}.id());
+        a.world.set_block_quiet(lever,LEVER_ON);a.redstone.notify(base);
+        a.redstone.tick(&mut a.world,0.05);a.refresh_piston_edits();a.refresh_piston_edits();
+        assert_eq!(piston_info(a.world.get_block(base)),Some((1,2)));
+        assert_eq!(piston_info(a.world.get_block(front)),Some((2,2)));
+        for i in 2..=prefix+1{assert_eq!(a.world.get_block(base+IVec3::new(i,0,0)),STONE);}
+        assert_eq!(a.world.get_block(log),crate::block::JUNGLE_LOG);assert!(State::from_id(a.world.get_block(pod)).is_none());
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==BEANS).map(|d|d.stack.count as u32).sum::<u32>(),count);
+        for _ in 0..8{a.redstone.tick(&mut a.world,0.05);a.refresh_piston_edits();}
+        assert_eq!(a.drops.len(),1);
+        if age==2{
+            let root=std::env::temp_dir().join(format!("tc-cocoa-piston-{}",std::process::id()));std::fs::create_dir(&root).unwrap();
+            let path=root.join("mundo.dvxl");a.current_world=Some(crate::shell::WorldEntry{name:"QA pistão cacau".into(),slug:"qa-cacau-pistao".into(),dir:root.clone(),
+                save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+            assert!(a.save_game(),"{}",a.error_message);a.load_save_from(&path).unwrap();a.eco=None;
+            for _ in 0..8{a.redstone.tick(&mut a.world,0.05);a.refresh_piston_edits();}
+            assert_eq!(a.drops.iter().filter(|d|d.stack.item==BEANS).map(|d|d.stack.count as u32).sum::<u32>(),3);
+            assert_eq!(a.world.get_block(pod),STONE);assert_eq!(a.world.get_block(log),crate::block::JUNGLE_LOG);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+    println!("COCOA_PISTON_APP_OK ages=3 prefix=0,1,12 drops=1,1,3 reopens=1 duplicate=0 log_unchanged=1");
+}

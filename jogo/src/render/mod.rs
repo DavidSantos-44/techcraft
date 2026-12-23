@@ -3740,6 +3740,16 @@ impl App {
             let item = ItemStack::new(&self.items, crate::item::ITEM_DRAGON_EGG, 1);
             self.drops.push(DroppedItem::from_block(item,pos));
         }
+        // A vagem destruída é o voxel antigo, mesmo que a fileira
+        // tenha deslocado um bloco para a célula. Usa o loot local
+        // sem reconstituir idade, e consome o evento uma vez.
+        let cocoa=self.redstone.take_piston_cocoa();
+        for (at,id) in cocoa{
+            let def=*self.world.registry.get(id);
+            for s in block_drops(id,&def,at,None,&self.items,None,false){
+                self.drops.push(DroppedItem::from_block(s,at));
+            }
+        }
         for pos in edits {
             self.fluids.notify(pos);
             self.check_chorus_neighbors(pos);

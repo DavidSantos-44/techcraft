@@ -1,0 +1,43 @@
+name: "TechCraft: pistão quebra cacau sem duplicar"
+on:
+  push:
+    branches: ['dot/qa-cacau-pistao']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  piston:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Pistão real, três idades, limite de 12, drops e reabertura
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,qa-natural-cocoa'
+          $out=@(cargo +stable test --locked --features $features --lib cocoa -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not (($out -join "`n").Contains('COCOA_PISTON_APP_OK ages=3 prefix=0,1,12 drops=1,1,3 reopens=1 duplicate=0 log_unchanged=1'))){throw 'Pistão cacau falhou'}
+          cargo +stable test --locked --features $features --lib ovo_dragao_pistao -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Regressão ovo'}
+      - name: Fileira, bloqueios, reativação, fluxo e loot
+        working-directory: jogo
+        run: cargo +stable test --locked --features qa-natural-cocoa --test dot_pistao_cadeia --test dot_cacau --test agua_vanilla
+      - name: Todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,qa-natural-cocoa --all-targets

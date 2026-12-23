@@ -16,3 +16,7 @@ O arquivo oficial jungle_tree Java tem decorator de cacau com probabilidade 0,2;
 ## Apoio de vagem em fronteira de chunk carregado depois
 
 Ao inserir ou reativar um chunk, consulta a máscara de IDs já mantida pelas seções (duas palavras por seção, até cinco chunks; nenhuma varredura de células nas seções sem cacau). Somente a vagem sem apoio de madeira real é removida quando os dois lados estão residentes. Se um chunk faltar, não presume ar. A chegada em qualquer ordem mantém o par válido; se o tronco foi destruído enquanto a vagem natural estava fria, remove e gera o drop apenas uma vez quando ela volta. Não precisa de uma fila efêmera nem de versão nova do save. Neste ramo, a prova de geração natural continua restrita a apoio e alvo no mesmo chunk; a próxima etapa é planejar vagens de borda sem inventar tronco.
+
+## Cacau no terminal de pistão
+
+A inscrição oficial do bloco Java 1.21.1 usa PushReaction.DESTROY, força de quebra 0,2 e tag mineable/axe. O pistão comum desta frente destrói a vagem no terminal da fileira (até 12 blocos móveis antes dela), preserva o estado original em evento consumido uma única vez e produz seu loot local conforme idade. O ovo do dragão conserva seu caminho anterior. Três idades foram exercitadas com 0, 1 e 12 pedras, respectivamente; o apoio de tronco ao lado ficou intacto e a fileira reabriu sem novo drop. Não amplia os tipos de pistão atualmente representados.
