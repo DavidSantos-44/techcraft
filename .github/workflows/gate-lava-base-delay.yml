@@ -1,0 +1,34 @@
+name: "TechCraft QA: cadência base da lava"
+on:
+  push:
+    branches: ['dot/qa-lava-base-delay']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  lava:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Cadência de lava real e regressões de água
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --no-default-features --lib fluid:: -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'LAVA_BASE_DELAY_OK dimensions=3 horizontal=3 vertical=3 neighbor_edit=3 nether=10 overworld=30 end=30 water=5')){throw 'Cadência ou regressão de água falhou'}
+          cargo +stable check --locked --features render,audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'App não compilou'}

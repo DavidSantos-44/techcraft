@@ -10,7 +10,8 @@
 //!   água sobre apoio viram fonte nova (água infinita clássica);
 //! - lava fonte + água = obsidiana; lava correndo + água de lado =
 //!   pedregulho; água por cima de lava correndo = pedra;
-//! - água atualiza a cada 0,25 s, lava a cada 1,5 s, com teto de
+//! - água atualiza a cada 0,25 s; lava a cada 0,5 s no Nether e
+//!   1,5 s nas demais dimensões, com teto de
 //!   posições processadas por tick — lago grande não trava o frame.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -21,6 +22,7 @@ use crate::block::{
     COBBLESTONE, LAVA, OBSIDIAN, STONE, WATER,
 };
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, SECTION_HEIGHT, SECTIONS_PER_CHUNK, WORLD_HEIGHT};
+use crate::dimension::Dimension;
 use crate::item::{ItemId, ITEM_BUCKET, ITEM_LAVA_BUCKET, ITEM_WATER_BUCKET};
 use crate::math::{IVec3, Vec3};
 use crate::world::World;
@@ -37,12 +39,14 @@ pub const FLUID_BUDGET_PER_TICK: usize = 256;
 pub const LIGHT_BUDGET_MS: f32 = 0.5;
 const WATER_DELAY_TICKS: u64 = 5; // 0,25 s
 const LAVA_DELAY_TICKS: u64 = 30; // 1,5 s
+const NETHER_LAVA_DELAY_TICKS: u64 = 10; // 0,5 s
 
 /// Atraso entre passos do fluido, em ticks de jogo (vanilla:
-/// água 5, lava 30 no mundo normal).
-fn delay_ticks(kind: FluidKind) -> u64 {
+/// água 5, lava 10 no Nether e 30 nas demais dimensões).
+fn delay_ticks(kind: FluidKind, dimension: Dimension) -> u64 {
     match kind {
         FluidKind::Water => WATER_DELAY_TICKS,
+        FluidKind::Lava if dimension == Dimension::Infernal => NETHER_LAVA_DELAY_TICKS,
         FluidKind::Lava => LAVA_DELAY_TICKS,
     }
 }
@@ -665,15 +669,15 @@ impl FluidSystem {
         world.set_block_quiet(pos, id);
         changed.push(pos);
         // Reavaliação dos vizinhos espera o atraso do fluido
-        // (água 5 ticks, lava 30): notificar com atraso zero aqui
+        // (água 5 ticks, lava 10/30 conforme a dimensão): notificar com atraso zero aqui
         // anulava o `delay` do espalhamento e a água avançava uma
         // célula por tick de jogo (20/s em vez dos 4/s do vanilla).
         // Só célula de fluido entra na fila — célula comum só
         // acordaria vizinho de fluido, atalho que também furava o
         // atraso. Interação água×lava e evaporação seguem rápidas.
         let delay = match (fluid_info(old), fluid_info(id)) {
-            (_, Some((kind, _, _))) => delay_ticks(kind),
-            (Some((kind, _, _)), None) if id.is_air() => delay_ticks(kind),
+            (_, Some((kind, _, _))) => delay_ticks(kind, world.dimension),
+            (Some((kind, _, _)), None) if id.is_air() => delay_ticks(kind, world.dimension),
             _ => 0,
         };
         if is_fluid(id) {
@@ -705,7 +709,7 @@ impl FluidSystem {
                 if let Some((neighbor_kind, _, _)) =
                     fluid_info(world.get_block(pos + d))
                 {
-                    self.enqueue(pos + d, delay_ticks(neighbor_kind));
+                    self.enqueue(pos + d, delay_ticks(neighbor_kind, world.dimension));
                 }
             }
             return;
@@ -846,7 +850,7 @@ impl FluidSystem {
         }
 
         // Espalha: primeiro para baixo (caindo), senão para os lados.
-        let delay = delay_ticks(kind);
+        let delay = delay_ticks(kind, world.dimension);
         let below = IVec3::new(pos.x, pos.y - 1, pos.z);
         let below_id = world.get_block(below);
         if below_id.is_air() || water_breaks_plant(below_id) {
@@ -1477,6 +1481,64 @@ mod testes {
             }
         }
         world
+    }
+
+    /// Base delay, not complete Java lava simulation: a placed source
+    /// already notified by the engine spreads on the next tick, then
+    /// each new cell waits the dimension-specific base delay.
+    #[test]
+    fn lava_base_delay_horizontal_vertical_and_neighbor_edit() {
+        for dimension in Dimension::ALL {
+            let delay = if dimension == Dimension::Infernal { 10 } else { 30 };
+            assert_eq!(delay_ticks(FluidKind::Lava, dimension), delay);
+            assert_eq!(delay_ticks(FluidKind::Water, dimension), 5);
+            for vertical in [false, true] {
+                let mut world = World::new_dimension(7, dimension);
+                let source = IVec3::new(7, 100, 7);
+                for x in 1..14 {
+                    for z in 1..14 {
+                        world.set_block_quiet(IVec3::new(x, 95, z), STONE);
+                        if !vertical {
+                            world.set_block_quiet(IVec3::new(x, 99, z), STONE);
+                        }
+                    }
+                }
+                let step = if vertical { IVec3::new(0, -1, 0) } else { IVec3::new(1, 0, 0) };
+                let first = source + step;
+                let second = first + step;
+                world.set_block_quiet(source, LAVA);
+                let mut fluids = FluidSystem::new();
+                fluids.notify(source);
+                fluids.tick(&mut world, 0.05);
+                assert!(matches!(fluid_info(world.get_block(first)), Some((FluidKind::Lava, 1, _))));
+                assert!(world.get_block(second).is_air());
+                for _ in 1..delay {
+                    fluids.tick(&mut world, 0.05);
+                    assert!(world.get_block(second).is_air(), "{dimension:?} {vertical}: premature second cell");
+                }
+                fluids.tick(&mut world, 0.05);
+                assert!(matches!(fluid_info(world.get_block(second)), Some((FluidKind::Lava, _, _))));
+            }
+            // Explicit edit of a solid neighbor schedules the source with
+            // the same base delay; no bypass via a non-fluid notification.
+            let mut world = World::new_dimension(7, dimension);
+            let source = IVec3::new(7, 100, 7);
+            let opening = source + IVec3::new(1, 0, 0);
+            for d in DIRS6 { world.set_block_quiet(source + d, STONE); }
+            world.set_block_quiet(source, LAVA);
+            world.set_block_quiet(opening, BlockId::AIR);
+            let mut fluids = FluidSystem::new();
+            fluids.notify(opening);
+            fluids.tick(&mut world, 0.05);
+            assert!(world.get_block(opening).is_air());
+            for _ in 1..delay {
+                fluids.tick(&mut world, 0.05);
+                assert!(world.get_block(opening).is_air());
+            }
+            fluids.tick(&mut world, 0.05);
+            assert!(matches!(fluid_info(world.get_block(opening)), Some((FluidKind::Lava, 1, _))));
+        }
+        println!("LAVA_BASE_DELAY_OK dimensions=3 horizontal=3 vertical=3 neighbor_edit=3 nether=10 overworld=30 end=30 water=5");
     }
 
     fn aguas(world: &World) -> Vec<IVec3> {
