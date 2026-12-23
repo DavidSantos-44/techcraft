@@ -1,7 +1,7 @@
 name: "TechCraft: visibilidade direto das seções publicadas"
 on:
   push:
-    branches: ['dot/qa-visible-direct-source']
+    branches: ['dot/qa-visible-direct-source','dot/qa-visible-direct-chunk-copy']
 permissions:
   contents: read
 env:
@@ -35,7 +35,7 @@ jobs:
           $out|Write-Output
           if($code -ne 0){throw 'regressao'}
           $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
-          if(-not ($out -cmatch '^VISIBLE_DIRECT_EXACT_OK worlds=2 radius=6 views=576 opaque=[1-9][0-9]* transparent=[1-9][0-9]* bytes=[1-9][0-9]* outside=4 missing_upload=1 stale_upload=1 stable_sort=1 gpu=0$')){throw 'listas/bytes'}
+          if(-not ($out -cmatch '^VISIBLE_DIRECT_EXACT_OK worlds=2 radius=6 views=576 opaque=[1-9][0-9]* transparent=[1-9][0-9]* bytes=[1-9][0-9]* outside=4 missing_upload=1 stale_upload=1 stable_sort=1 chunk_copy=1 gpu=0$')){throw 'listas/bytes'}
           if(@($out|Where-Object {$_ -cmatch '^VISIBLE_DIRECT_CPU dim=.* samples=240 '}).Count -ne 2){throw 'medicoes'}
       - name: Opt-in exige as duas flags e tem desligado por padrão
         run: |

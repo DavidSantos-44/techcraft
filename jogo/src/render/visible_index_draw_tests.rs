@@ -217,7 +217,7 @@ fn visible_direct_draw_trace_real(){
     assert_eq!(a.views,576);assert_eq!(b.views,576);
     assert_eq!((a.bytes,a.opaque,a.transparent),(b.bytes,b.opaque,b.transparent));
     assert!(a.bytes>0&&a.opaque>0&&a.transparent>0);
-    println!("VISIBLE_DIRECT_EXACT_OK worlds=2 radius=6 views={} opaque={} transparent={} bytes={} outside=4 missing_upload=1 stale_upload=1 stable_sort=1 gpu=0",a.views,a.opaque,a.transparent,a.bytes);
+    println!("VISIBLE_DIRECT_EXACT_OK worlds=2 radius=6 views={} opaque={} transparent={} bytes={} outside=4 missing_upload=1 stale_upload=1 stable_sort=1 chunk_copy=1 gpu=0",a.views,a.opaque,a.transparent,a.bytes);
 }
 
 #[test]

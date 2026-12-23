@@ -271,7 +271,11 @@ fn visible_sections_impl<const DENSE:bool>(
     connectivity: &HashMap<SectionPos, Connectivity>,
     active: &HashSet<ChunkPos>,
 ) -> HashSet<SectionPos> {
-    visible_sections_iter::<DENSE>(camera,connectivity.iter().map(|(&p,&c)|(p,c)),active)
+    visible_sections_fill::<DENSE>(camera,active,|layout,grid|{
+        for (&pos,&conn) in connectivity{
+            if let Some(idx)=layout.index_of(pos){grid[idx]=conn;}
+        }
+    })
 }
 
 /// Ensaio adicional: preenche a mesma grade diretamente a partir dos
@@ -282,8 +286,15 @@ pub(crate) fn visible_sections_from_published<'a>(
     camera:Vec3, chunks:impl Iterator<Item=(ChunkPos,&'a [Connectivity;SECTIONS_PER_CHUNK])>,
     active:&HashSet<ChunkPos>,
 )->HashSet<SectionPos>{
-    visible_sections_iter::<true>(camera,chunks.flat_map(|(cp,conn)|conn.iter().enumerate()
-        .map(move |(i,&c)|(SectionPos::new(cp,i),c))),active)
+    // As 16 seções de um chunk já estão contíguas na grade e no
+    // publisher. Calcula a origem uma vez, em vez de 16 indexações.
+    visible_sections_fill::<true>(camera,active,|layout,grid|{
+        for (cp,conn) in chunks{
+            if let Some(base)=layout.index_of(SectionPos::new(cp,0)){
+                grid[base..base+SECTIONS_PER_CHUNK].copy_from_slice(conn);
+            }
+        }
+    })
 }
 
 #[cfg(all(feature="qa-visible-index-queue",feature="render"))]
@@ -292,9 +303,20 @@ pub(crate) fn visible_direct_enabled()->bool{
     visible_index_enabled()&&*FLAG.get_or_init(||std::env::var_os("TECHCRAFT_PERF_VISIBLE_DIRECT").as_deref()==Some(std::ffi::OsStr::new("1")))
 }
 
-fn visible_sections_iter<const DENSE:bool>(
-    camera:Vec3,connectivity:impl Iterator<Item=(SectionPos,Connectivity)>,
-    active:&HashSet<ChunkPos>,
+#[derive(Clone,Copy)]
+struct DenseLayout{min_x:i32,min_z:i32,width:usize,depth:usize}
+impl DenseLayout{
+    #[inline]
+    fn index_of(self,pos:SectionPos)->Option<usize>{
+        let cx=pos.chunk.x-self.min_x;
+        let cz=pos.chunk.z-self.min_z;
+        if cx<0||cz<0||cx as usize>=self.width||cz as usize>=self.depth{return None;}
+        Some(((cz as usize*self.width+cx as usize)*SECTIONS_PER_CHUNK)+pos.section)
+    }
+}
+fn visible_sections_fill<const DENSE:bool>(
+    camera:Vec3,active:&HashSet<ChunkPos>,
+    fill:impl FnOnce(DenseLayout,&mut [Connectivity]),
 )->HashSet<SectionPos>{
     let start = SectionPos::from_world(camera);
     let mut visible: HashSet<SectionPos> = HashSet::new();
@@ -325,20 +347,10 @@ fn visible_sections_iter<const DENSE:bool>(
     let width = (max_x - min_x + 1).max(1) as usize;
     let depth = (max_z - min_z + 1).max(1) as usize;
     let section_count = width * depth * SECTIONS_PER_CHUNK;
-    let index_of = |pos: SectionPos| -> Option<usize> {
-        let cx = pos.chunk.x - min_x;
-        let cz = pos.chunk.z - min_z;
-        if cx < 0 || cz < 0 || cx as usize >= width || cz as usize >= depth {
-            return None;
-        }
-        Some(((cz as usize * width + cx as usize) * SECTIONS_PER_CHUNK) + pos.section)
-    };
-    let mut conn_grid = vec![FULLY_CONNECTED; section_count];
-    for (pos, conn) in connectivity {
-        if let Some(idx) = index_of(pos) {
-            conn_grid[idx] = conn;
-        }
-    }
+    let layout=DenseLayout{min_x,min_z,width,depth};
+    let index_of=|pos|layout.index_of(pos);
+    let mut conn_grid=vec![FULLY_CONNECTED;section_count];
+    fill(layout,&mut conn_grid);
     let mut active_grid = vec![false; width * depth];
     for chunk in active {
         let cx = (chunk.x - min_x) as usize;
