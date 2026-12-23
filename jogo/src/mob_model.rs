@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,Salmon,Pufferfish,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,Salmon,Pufferfish,TropicalA,TropicalB,
 }
 
-pub const ENTITY_SHEET_COUNT:u32=45;
+pub const ENTITY_SHEET_COUNT:u32=47;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::Salmon,EntitySheet::Pufferfish,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::Salmon,EntitySheet::Pufferfish,EntitySheet::TropicalA,EntitySheet::TropicalB,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -121,7 +121,7 @@ impl EntitySheet {
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
             Bee|BeeNectar|BeeAngry|BeeAngryNectar=>(64.,64.),
-            Salmon|Pufferfish=>(32.,32.),
+            Salmon|Pufferfish|TropicalA|TropicalB=>(32.,32.),
             EndCrystal => (128.0, 64.0),
             Dragon => (256.0, 256.0),
             _ => (64.0, 64.0),
@@ -133,6 +133,8 @@ impl EntitySheet {
         if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
         else if self==Self::Salmon{tex::TILE_SALMON_SHEET}
         else if self==Self::Pufferfish{tex::TILE_PUFFERFISH_SHEET}
+        else if self==Self::TropicalA{tex::TILE_TROPICAL_A}
+        else if self==Self::TropicalB{tex::TILE_TROPICAL_B}
         else if self==Self::Squid{tex::TILE_SQUID_SHEET}
         else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
         else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
@@ -613,6 +615,14 @@ pub fn part_faces(part: &MobPart) -> [MobFace; 6] {
                     // útil da primeira, sem deixar UV degenera cruzar a folha.
                     if matches!(face_idx,2|3){(uv[0],uv[1],size[0],size[1],face_idx==3)}
                     else{(uv[0],uv[1],0.,0.,false)}
+                }else if matches!(sheet,EntitySheet::TropicalA|EntitySheet::TropicalB)&&(size[0]==0.||size[2]==0.){
+                    let (u,v)=(uv[0],uv[1]);
+                    let (w,h,d)=(size[0],size[1],size[2]);
+                    if w==0.{
+                        if matches!(face_idx,4|5){(u,v+d,d,h,face_idx==5)}
+                        else{(u,v+d,0.,0.,false)}
+                    }else if face_idx==2{(u,v,w,h,false)}else if face_idx==3{(u+w,v,w,h,false)}
+                    else{(u,v,0.,0.,false)}
                 }else{box_uv_rect(uv,size,mirror,face_idx)};
                 let (sw, sh) = sheet.size();
                 // Margem de meio texel da camada: mip não vaza do
@@ -2071,11 +2081,36 @@ pub fn puffer_parts(state:crate::pufferfish::PuffState,ticks:f32)->([MobPart;13]
     };
     (std::array::from_fn(|i|model(defs.get(i).copied().unwrap_or(defs[0]))),defs.len())
 }
+/// Two geometries from the 1.21.1 reference. Same fixed-width staging
+/// array and UVs for the base and pattern pass; no allocation per fish.
+pub fn tropical_parts(large:bool,ticks:f32,wet:bool)->([MobPart;6],usize){
+    let sheet=if large{EntitySheet::TropicalB}else{EntitySheet::TropicalA};
+    let y=if large{19.}else{22.};
+    let h=if large{6.}else{3.};
+    let fin_y=if large{20.}else{22.5};
+    let top_y=if large{16.}else{20.5};
+    let tile=tex::TILE_WOOL;
+    let mk=|uv:[f32;2],o:[f32;3],size:[f32;3],pivot:[f32;3],yaw:f32|{
+        let [x,dy,z]=o;let [w,h,d]=size;let [px,py,pz]=pivot;
+        MobPart::bx(px+x+w*0.5,24.-(py+dy+h),pz+z+d*0.5,w,h,d,tile,tile)
+            .sheet(sheet,uv,size,false,[212,212,212],Feature::None)
+            .rotated(Vec3::new(px*PX,(24.-py)*PX,pz*PX),0.,yaw,0.)
+    };
+    let wag=-0.45*(0.6*ticks).sin()*if wet{1.}else{1.5};
+    let body=mk([0.,if large{20.}else{0.}],[-1.,-h/2.,-3.],[2.,h,6.],[0.,y,0.],0.);
+    let tail=mk(if large{[21.,16.]}else{[22.,-6.]},[0.,-h/2.,0.],[0.,h,if large{5.}else{6.}],[0.,y,3.],wag);
+    let right=mk([2.,16.],[-2.,if large{0.}else{-1.},0.],[2.,2.,0.],[-1.,fin_y,0.],std::f32::consts::FRAC_PI_4);
+    let left=mk([2.,12.],[0.,if large{0.}else{-1.},0.],[2.,2.,0.],[1.,fin_y,0.],-std::f32::consts::FRAC_PI_4);
+    let top=mk(if large{[20.,11.]}else{[10.,-5.]},[0.,if large{-4.}else{-3.},0.],[0.,if large{4.}else{3.},6.],[0.,top_y,-3.],0.);
+    let bottom=mk([20.,21.],[0.,0.,0.],[0.,4.,6.],[0.,22.,-3.],0.);
+    ([body,tail,right,left,top,bottom],if large{6}else{5})
+}
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
     let parts: Vec<MobPart> = match sheet {
         EntitySheet::Salmon=>salmon_parts(0.,true).to_vec(),
+        EntitySheet::TropicalA|EntitySheet::TropicalB=>{let (parts,n)=tropical_parts(sheet==EntitySheet::TropicalB,0.,true);parts[..n].to_vec()},
         EntitySheet::Pufferfish=>{
             use crate::pufferfish::PuffState;
             [PuffState::Small,PuffState::Medium,PuffState::Full].into_iter().flat_map(|state|{

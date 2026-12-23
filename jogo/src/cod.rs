@@ -6,7 +6,7 @@ use crate::{
     chunk::ChunkPos,
     dimension::Dimension,
     fluid::{pour_bucket, PourOutcome},
-    item::{Inventory, ItemName, ItemRegistry, ItemStack, ItemId, ITEM_BUCKET, ITEM_COD_BUCKET, ITEM_WATER_BUCKET, ITEM_SALMON_BUCKET, ITEM_PUFFERFISH_BUCKET, ITEM_COD, ITEM_SALMON, ITEM_PUFFERFISH},
+    item::{Inventory, ItemName, ItemRegistry, ItemStack, ItemId, ITEM_BUCKET, ITEM_COD_BUCKET, ITEM_WATER_BUCKET, ITEM_SALMON_BUCKET, ITEM_PUFFERFISH_BUCKET, ITEM_TROPICAL_FISH_BUCKET, ITEM_TROPICAL_FISH, ITEM_COD, ITEM_SALMON, ITEM_PUFFERFISH},
     survival::GameMode,
     math::{Aabb,IVec3, Vec3},
     pufferfish::{PuffState,PuffClock,StingCooldown},
@@ -26,30 +26,42 @@ const PUFF_DT:f32=0.05;
 /// Uma frota, um orçamento de simulação; só os dados variam por espécie.
 #[repr(u8)]
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
-pub enum FishSpecies{#[default] Cod=0,Salmon=1,Pufferfish=2}
+pub enum FishSpecies{#[default] Cod=0,Salmon=1,Pufferfish=2,Tropical=3}
 impl FishSpecies{
-    pub fn from_id(n:u8)->Option<Self>{match n{0=>Some(Self::Cod),1=>Some(Self::Salmon),2=>Some(Self::Pufferfish),_=>None}}
-    pub fn from_bucket(item:ItemId)->Option<Self>{match item{ITEM_COD_BUCKET=>Some(Self::Cod),ITEM_SALMON_BUCKET=>Some(Self::Salmon),ITEM_PUFFERFISH_BUCKET=>Some(Self::Pufferfish),_=>None}}
-    pub fn bucket(self)->ItemId{match self{Self::Cod=>ITEM_COD_BUCKET,Self::Salmon=>ITEM_SALMON_BUCKET,Self::Pufferfish=>ITEM_PUFFERFISH_BUCKET}}
-    pub fn loot(self)->ItemId{match self{Self::Cod=>ITEM_COD,Self::Salmon=>ITEM_SALMON,Self::Pufferfish=>ITEM_PUFFERFISH}}
+    pub fn from_id(n:u8)->Option<Self>{match n{0=>Some(Self::Cod),1=>Some(Self::Salmon),2=>Some(Self::Pufferfish),3=>Some(Self::Tropical),_=>None}}
+    pub fn from_bucket(item:ItemId)->Option<Self>{match item{ITEM_COD_BUCKET=>Some(Self::Cod),ITEM_SALMON_BUCKET=>Some(Self::Salmon),ITEM_PUFFERFISH_BUCKET=>Some(Self::Pufferfish),ITEM_TROPICAL_FISH_BUCKET=>Some(Self::Tropical),_=>None}}
+    pub fn bucket(self)->ItemId{match self{Self::Cod=>ITEM_COD_BUCKET,Self::Salmon=>ITEM_SALMON_BUCKET,Self::Pufferfish=>ITEM_PUFFERFISH_BUCKET,Self::Tropical=>ITEM_TROPICAL_FISH_BUCKET}}
+    pub fn loot(self)->ItemId{match self{Self::Cod=>ITEM_COD,Self::Salmon=>ITEM_SALMON,Self::Pufferfish=>ITEM_PUFFERFISH,Self::Tropical=>ITEM_TROPICAL_FISH}}
     pub fn body(self)->(f32,f32){self.body_for(PuffState::Small)}
-    pub fn body_for(self,puff:PuffState)->(f32,f32){match self{Self::Cod=>(HALF,HEIGHT),Self::Salmon=>(0.35,0.4),Self::Pufferfish=>puff.body()}}
+    pub fn body_for(self,puff:PuffState)->(f32,f32){match self{Self::Cod=>(HALF,HEIGHT),Self::Salmon=>(0.35,0.4),Self::Pufferfish=>puff.body(),Self::Tropical=>(0.25,0.4)}}
 }
 
 
 /// Saúde persistida pelo componente de balde. Ausência no item legado
 /// representa balde de catálogo (peixe saudável por padrão).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BucketFishHealth(std::num::NonZeroU8);
+pub struct BucketFishHealth{health:std::num::NonZeroU8,variant:Option<crate::tropical_fish::TropicalVariant>}
 impl BucketFishHealth {
-    pub fn new(health:u8)->Option<Self>{if (1..=3).contains(&health){Some(Self(std::num::NonZeroU8::new(health)?))}else{None}}
-    pub fn get(self)->u8{self.0.get()}
+    pub fn new(health:u8)->Option<Self>{if (1..=3).contains(&health){Some(Self{health:std::num::NonZeroU8::new(health)?,variant:None})}else{None}}
+    pub fn get(self)->u8{self.health.get()}
+    pub fn tropical(health:u8,variant:crate::tropical_fish::TropicalVariant)->Option<Self>{Some(Self{variant:Some(variant),..Self::new(health)?})}
+    pub fn variant(self)->Option<crate::tropical_fish::TropicalVariant>{self.variant}
+    pub fn compatible(self,item:ItemId)->bool{FishSpecies::from_bucket(item).is_some()&&(item==ITEM_TROPICAL_FISH_BUCKET)==self.variant.is_some()}
+    pub(crate) fn encode(self)->u16{match self.variant{None=>0xF100|u16::from(self.get()),Some(v)=>0x8000|(v.index()*3+u16::from(self.get()-1))}}
+    pub(crate) fn decode(raw:u16,item:ItemId)->Option<Self>{
+        if item==ITEM_TROPICAL_FISH_BUCKET{
+            if !(0x8000..=0xA3FF).contains(&raw){return None;}
+            let payload=raw-0x8000;
+            Self::tropical((payload%3+1)as u8,crate::tropical_fish::TropicalVariant::from_index(payload/3)?)
+        }else if raw&0xFF00==0xF100{Self::new((raw&0xFF)as u8)}else{None}
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CodRecord {
     pub species:FishSpecies,
     pub puff:PuffState,
+    pub tropical:Option<crate::tropical_fish::TropicalVariant>,
     pub id: u32,
     pub pos: Vec3,
     pub yaw: f32,
@@ -132,6 +144,7 @@ pub fn validate_records(rows: &[CodRecord]) -> bool {
                 && ((r.id & NATURAL == 0) == (r.health > 0))
                 && (r.id&NATURAL==0||r.species==FishSpecies::Cod)
                 && (r.species==FishSpecies::Pufferfish||r.puff==PuffState::Small)
+                && ((r.species==FishSpecies::Tropical)==r.tropical.is_some())
                 && vehicle::finite(r.pos)
                 && r.pos.x.abs() <= 30_000_000.
                 && r.pos.z.abs() <= 30_000_000.
@@ -199,6 +212,7 @@ impl CodFleet {
         rows.extend(self.removed.iter().map(|&id| CodRecord {
             species:FishSpecies::Cod,
             puff:PuffState::Small,
+            tropical:None,
             id,
             pos: Vec3::ZERO,
             yaw: 0.,
@@ -262,6 +276,7 @@ impl CodFleet {
                     record: CodRecord {
                         species:FishSpecies::Cod,
                         puff:PuffState::Small,
+                        tropical:None,
                         id,
                         pos: p,
                         yaw: 0.,
@@ -328,7 +343,7 @@ impl CodFleet {
         if id&NATURAL!=0&&self.removed.len()+self.placed>=ARCHIVE_CAP{return None;}
         let record=self.fish[i].record;
         let mut filled=ItemStack::new(reg,record.species.bucket(),1);
-        filled.fish_bucket_health=Some(BucketFishHealth::new(record.health)?);
+        filled.fish_bucket_health=Some(match record.tropical{Some(v)=>BucketFishHealth::tropical(record.health,v)?,None=>BucketFishHealth::new(record.health)?});
         filled.name=record.name;
         self.remove_at(i);
         let overflow=if mode.is_creative(){inventory.add(filled,reg)}else{inventory.slots[slot]=Some(filled);None};
@@ -375,6 +390,15 @@ impl CodFleet {
             .last_released
             .checked_add(1)
             .filter(|id| *id < NATURAL)?;
+        let tropical=if species==FishSpecies::Tropical{
+            Some(held.fish_bucket_health.and_then(BucketFishHealth::variant).unwrap_or_else(||{
+                let mut rng=mix(w.seed as u64^u64::from(next)^0x741f_c2a0);
+                crate::tropical_fish::untagged(|n|{
+                    let n=u64::from(n);let limit=u64::MAX-u64::MAX%n;
+                    loop{rng=mix(rng);if rng<limit{break (rng%n)as u32;}}
+                })
+            }))
+        }else{None};
         let p = Vec3::new(b.x as f32 + 0.5, b.y as f32 + 0.3, b.z as f32 + 0.5);
         let before = w.get_block(b);
         let already = submerged_species(w,p,species);
@@ -395,6 +419,7 @@ impl CodFleet {
             record: CodRecord {
                 species,
                 puff:PuffState::Small,
+                tropical,
                 id: next,
                 pos: p,
                 yaw: 0.,

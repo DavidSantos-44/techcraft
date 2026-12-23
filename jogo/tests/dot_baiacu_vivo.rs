@@ -14,7 +14,7 @@ fn world()->World{
     }}w
 }
 fn record(id:u32,species:FishSpecies,puff:PuffState,health:u8)->CodRecord{
-    CodRecord{species,puff,id,pos:POS,yaw:0.,health,name:ItemName::new(match species{FishSpecies::Cod=>"Nemo",FishSpecies::Salmon=>"Rio",FishSpecies::Pufferfish=>"Bola"})}
+    CodRecord{species,puff,tropical:None,id,pos:POS,yaw:0.,health,name:ItemName::new(match species{FishSpecies::Cod=>"Nemo",FishSpecies::Salmon=>"Rio",FishSpecies::Pufferfish=>"Bola",FishSpecies::Tropical=>"Tropical"})}
 }
 fn player_at(x:f32)->Aabb{Aabb{min:Vec3::new(x-0.3,80.,8.2),max:Vec3::new(x+0.3,81.8,8.8)}}
 fn inv(reg:&ItemRegistry,item:ItemId)->Inventory{

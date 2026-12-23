@@ -83,6 +83,22 @@ impl App {
             let d=fish.pos-self.player.pos;
             if fish.health==0 || d.dot(d)>1600.0 || !self.world.is_resident(fish.pos.block_pos()) {continue;}
             let light=self.light_at(fish.pos+Vec3::new(0.0,0.14,0.0));
+            if let Some(variant)=fish.tropical{
+                let (parts,n)=crate::mob_model::tropical_parts(variant.body()==1,time*20.,wet);
+                let start=out.len();
+                let base=variant.base().rgb();let paint=variant.paint().rgb();
+                self.boss_vertices(out,&parts[..n],fish.pos,fish.yaw,base,light);
+                let end=out.len();
+                // Duplicate only tropical-fish vertices. Overlay samples
+                // the same UVs, cutout alpha and local pattern sheet.
+                out.extend_from_within(start..end);
+                let layer=crate::texture::TILE_TROPICAL_PATTERN_FIRST as u32+u32::from(variant.body())*6+u32::from(variant.pattern());
+                for v in &mut out[end..]{
+                    v.tile=layer;
+                    for i in 0..3{v.color[i]*=paint[i]/base[i];v.position[i]+=v.normal[i]*0.0005;}
+                }
+                continue;
+            }
             if fish.species==FishSpecies::Pufferfish{
                 let (parts,n)=crate::mob_model::puffer_parts(fish.puff,time*20.);
                 self.boss_vertices(out,&parts[..n],fish.pos,fish.yaw,[1.;3],light);
@@ -122,8 +138,8 @@ fn salmon_bucket_real_app_both_species_and_model(){
     for x in 3..=13{for z in 3..=13{for y in 159..164{
         world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else if y==160&&(5..=11).contains(&x)&&(4..=7).contains(&z){crate::block::WATER}else{crate::block::AIR});
     }}}
-    let cod=CodRecord{species:FishSpecies::Cod,puff:crate::pufferfish::PuffState::Small,id:1,pos:Vec3::new(6.5,160.3,5.5),yaw:0.,health:2,name:ItemName::new("Nemo")};
-    let salmon=CodRecord{species:FishSpecies::Salmon,puff:crate::pufferfish::PuffState::Small,id:2,pos:Vec3::new(10.5,160.3,5.5),yaw:0.,health:1,name:ItemName::new("Rio")};
+    let cod=CodRecord{species:FishSpecies::Cod,puff:crate::pufferfish::PuffState::Small,tropical:None,id:1,pos:Vec3::new(6.5,160.3,5.5),yaw:0.,health:2,name:ItemName::new("Nemo")};
+    let salmon=CodRecord{species:FishSpecies::Salmon,puff:crate::pufferfish::PuffState::Small,tropical:None,id:2,pos:Vec3::new(10.5,160.3,5.5),yaw:0.,health:1,name:ItemName::new("Rio")};
     assert!(world.set_cod_records(&[cod,salmon]));
     let feet=Vec3::new(10.5,160.,9.5);
     let mut survival=SurvivalState::new();survival.mode=GameMode::Creative;
@@ -182,7 +198,7 @@ fn puffer_bucket_real_app_puff_sting_and_reopens(){
     for x in 3..=13{for z in 3..=13{for y in 159..164{
         world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else if y==160&&(5..=11).contains(&x)&&(4..=7).contains(&z){crate::block::WATER}else{crate::block::AIR});
     }}}
-    let puffer=CodRecord{species:FishSpecies::Pufferfish,puff:PuffState::Full,id:1,pos:Vec3::new(8.5,160.3,5.5),yaw:0.,health:2,name:ItemName::new("Bola")};
+    let puffer=CodRecord{species:FishSpecies::Pufferfish,puff:PuffState::Full,tropical:None,id:1,pos:Vec3::new(8.5,160.3,5.5),yaw:0.,health:2,name:ItemName::new("Bola")};
     assert!(world.set_cod_records(&[puffer]));
     let feet=Vec3::new(8.5,160.,8.5);
     let mut survival=SurvivalState::new();survival.mode=GameMode::Creative;
@@ -230,4 +246,66 @@ fn puffer_bucket_real_app_puff_sting_and_reopens(){
     let mut art=Vec::new();app.cod_vertices(&mut art,0.3);assert_eq!(art.len(),13*36);
     assert!(art.iter().all(|v|v.tile==crate::texture::TILE_PUFFERFISH_SHEET as u32));
     println!("PUFFER_REAL_APP_OK capture=1 release_small=1 full41=1 damage=3 poison=120 xp=2 reopens=2 model=13");
+}
+
+#[cfg(test)]
+#[test]
+fn tropical_real_app_two_patterns_and_reopens(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,save::PlayerSave,vanilla_data::TagBake,
+        cod::{CodRecord,BucketFishHealth},pufferfish::PuffState,tropical_fish::TropicalVariant,dye_palette::DyeColor as C,
+        item::{ITEM_TROPICAL_FISH_BUCKET,ITEM_WATER_BUCKET,ItemName}};
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-tropical-{}-{nonce}",std::process::id()));
+    std::fs::create_dir(&root).unwrap();struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(root.clone());let seed=57;
+    let mut world=World::new(seed);
+    for x in 3..=13{for z in 3..=13{for y in 159..164{
+        world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else if y==160&&(5..=11).contains(&x)&&(4..=7).contains(&z){crate::block::WATER}else{crate::block::AIR});
+    }}}
+    let small=TropicalVariant::new(0,4,C::Pink,C::Cyan).unwrap();
+    let large=TropicalVariant::new(1,5,C::Orange,C::Blue).unwrap();
+    let make=|id,x,variant,name|CodRecord{species:FishSpecies::Tropical,puff:PuffState::Small,tropical:Some(variant),id,pos:Vec3::new(x,160.3,5.5),yaw:0.,health:2,name:ItemName::new(name)};
+    let a=make(1,6.5,small,"Rosa");let b=make(2,10.5,large,"Azul");assert!(world.set_cod_records(&[a,b]));
+    let feet=Vec3::new(8.5,160.,8.5);
+    let mut survival=SurvivalState::new();survival.mode=GameMode::Creative;
+    let items=ItemRegistry::new();let water=ItemStack::new(&items,ITEM_WATER_BUCKET,1);survival.inventory.slots[0]=Some(water);
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA tropical",seed,GameMode::Creative.name()).unwrap();
+    save::save_game(&world,&PlayerSave::new(feet,0.,0.,feet,survival),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let catalog=||{
+        let tags=TagBake::default();
+        Catalog::new(vec![Advancement::from_local("husbandry/qa_tropical",
+            br#"{"criteria":{"a":{"trigger":"minecraft:filled_bucket","conditions":{"item":{"items":"minecraft:tropical_fish_bucket"}}}},"rewards":{"experience":2}}"#,&tags,|_|None).unwrap()]).unwrap()
+    };
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();
+    app.advancement_fixture=Some(catalog());app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;
+    let aim=|app:&mut App,target:Vec3|{
+        app.player=Player::new(Vec3::new(target.x,160.,8.5));let d=target+Vec3::new(0.,0.15,0.)-app.player.eye();
+        app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    for r in [a,b]{aim(&mut app,r.pos);assert!(app.use_bucket(None));assert_eq!(app.survival.inventory.held(),Some(water));}
+    assert_eq!(app.survival.experience.total,2);assert_eq!(app.cod.records().count(),0);
+    let buckets:Vec<_>=app.survival.inventory.slots.iter().flatten().filter(|s|s.item==ITEM_TROPICAL_FISH_BUCKET).copied().collect();
+    assert_eq!(buckets.len(),2);
+    for r in [a,b]{assert!(buckets.iter().any(|s|s.name==r.name&&s.fish_bucket_health==BucketFishHealth::tropical(r.health,r.tropical.unwrap())));}
+    assert!(app.save_game());let (base,progress)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();
+    assert_eq!(save::save_version_of(&base),Some(save::SAVE_VERSION_TROPICAL_FISH));assert_eq!(progress.obtained.len(),1);
+    app.load_save_from(&entry.save_path).unwrap();app.eco=None;app.advancement_fixture=Some(catalog());
+    for r in [a,b]{
+        app.survival.inventory.selected=app.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.name==r.name&&s.item==ITEM_TROPICAL_FISH_BUCKET)).unwrap();
+        aim(&mut app,r.pos);assert!(app.use_bucket(None));
+    }
+    assert_eq!(app.cod.records().count(),2);
+    for r in [a,b]{assert!(app.cod.records().any(|x|x.name==r.name&&x.tropical==r.tropical&&x.health==r.health));}
+    assert!(app.save_game());app.load_save_from(&entry.save_path).unwrap();app.eco=None;
+    let mut art=Vec::new();app.cod_vertices(&mut art,0.3);
+    assert_eq!(art.len(),(5+6)*36*2);
+    for (v,n) in [(small,5usize),(large,6usize)]{
+        let base=if v.body()==0{crate::texture::TILE_TROPICAL_A}else{crate::texture::TILE_TROPICAL_B}as u32;
+        let pattern=crate::texture::TILE_TROPICAL_PATTERN_FIRST as u32+u32::from(v.body())*6+u32::from(v.pattern());
+        assert_eq!(art.iter().filter(|x|x.tile==base).count(),n*36);
+        assert_eq!(art.iter().filter(|x|x.tile==pattern).count(),n*36);
+    }
+    println!("TROPICAL_REAL_APP_OK capture=2 release=2 patterns=2 health=2 names=2 reopens=2 xp=2 parts=5_6");
 }

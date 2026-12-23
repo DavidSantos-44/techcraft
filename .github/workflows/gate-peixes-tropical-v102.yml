@@ -1,0 +1,87 @@
+name: "TechCraft: peixe tropical V102"
+on:
+  push:
+    branches: ['dot/qa-peixes-tropical-v102']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  integration:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: dc0ee993f8581f9635d8c8d962fb39ad18f3b5c4
+          path: baseline-v99
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Alvo isolado do candidato
+        shell: pwsh
+        run: |
+          $target=Join-Path $env:RUNNER_TEMP 'tc-tropical-target'
+          "CARGO_TARGET_DIR=$target" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Atlas base exato, ambas as configurações
+        shell: pwsh
+        run: |
+          @'
+          fn main(){let atlas=jogo_voxel::texture::generate_atlas();
+          let path=std::env::args_os().nth(1).unwrap();
+          std::fs::write(path,&atlas).unwrap();
+          println!("V99_ATLAS_BASE layers={} bytes={}",jogo_voxel::texture::ATLAS_LAYERS,atlas.len());}
+          '@ | Set-Content -Encoding utf8 baseline-v99/jogo/examples/qa_atlas_base_hash.rs
+          foreach($mode in @('default','jukebox')){
+            $base=Join-Path $env:RUNNER_TEMP ("v99-$mode-base.bin")
+            $candidate=Join-Path $env:RUNNER_TEMP ("v99-$mode-prefix.bin")
+            [string[]]$features=if($mode -eq 'jukebox'){@('--features','experimental-jukebox')}else{@('--no-default-features')}
+            # Keep the original checkout and candidate crate artifacts disjoint.
+            $env:CARGO_TARGET_DIR=Join-Path $env:RUNNER_TEMP "tc-v99-atlas-baseline"
+            Push-Location baseline-v99/jogo
+            cargo +stable run --locked @features --example qa_atlas_base_hash -- $base
+            $status=$LASTEXITCODE
+            Pop-Location
+            if($status -ne 0){throw "base $mode"}
+            $env:CARGO_TARGET_DIR=Join-Path $env:RUNNER_TEMP "tc-tropical-target"
+            Push-Location jogo
+            cargo +stable run --locked @features --example dot_qa_v99_atlas_prefix -- $candidate
+            $status=$LASTEXITCODE
+            Pop-Location
+            if($status -ne 0){throw "prefix $mode"}
+            $a=(Get-FileHash $base -Algorithm SHA256).Hash
+            $b=(Get-FileHash $candidate -Algorithm SHA256).Hash
+            if($a -cne $b -or (Get-Item $base).Length -ne (Get-Item $candidate).Length){throw "atlas antigo mudou $mode"}
+            Write-Output "V99_ATLAS_PREFIX_OK mode=$mode sha256=$a appended=15"
+            Remove-Item $base,$candidate
+          }
+      - name: Peixe tropical, App, V102 e arte local
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app'
+          $out=@(cargo +stable test --locked --features $features --lib --test dot_peixe_tropical tropical_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            'TROPICAL_VARIANTS_OK combinations=3072 payloads=9216 malformed=6 legacy=exact',
+            'TROPICAL_GENERIC_OK common=22 random=3072 branch=90_10 natural=off',
+            'TROPICAL_V102_OK live=2 bucket=1 health=1 name=1 creative=1 generic=1 reopens=2 corrupt=9 stripped=2 prior99=exact',
+            'TROPICAL_STORAGE_OK dims_same_id=2 chest=2 drop=1 offhand=1 plain=guard',
+            'TROPICAL_ART_OK appended=15 old_layers=exact masks=12 sheets=2 icon=1 hand=1 drop=1 parts=5_6',
+            'TROPICAL_REAL_APP_OK capture=2 release=2 patterns=2 health=2 names=2 reopens=2 xp=2 parts=5_6'
+          )){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Regressões da integração
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_peixe_tropical --test dot_baiacu_vivo --test dot_baiacu --test dot_bacalhau --test dot_backup_versoes --test dot_rio_proveniencia --test telas_chefes --test modelos_mobs
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

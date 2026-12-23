@@ -231,7 +231,7 @@ fn fish_identity_two_reopens_and_creative_repeats(){
     let mut w=tank();
     let mut f=CodFleet::default();
     let name=ItemName::new("Nemo").unwrap();
-    let fish=CodRecord{species:jogo_voxel::cod::FishSpecies::Cod,puff:jogo_voxel::pufferfish::PuffState::Small,id:1,pos:Vec3::new(8.5,80.3,8.5),yaw:0.,health:1,name:Some(name)};
+    let fish=CodRecord{species:jogo_voxel::cod::FishSpecies::Cod,puff:jogo_voxel::pufferfish::PuffState::Small,tropical:None,id:1,pos:Vec3::new(8.5,80.3,8.5),yaw:0.,health:1,name:Some(name)};
     assert!(f.restore(&[fish]));
     let mut player=SurvivalState::new();
     player.inventory=inv(&reg,ITEM_WATER_BUCKET);
@@ -288,7 +288,7 @@ fn fish_codec_refuses_wrong_marker_and_stripped_outer(){
     use jogo_voxel::cod::{BucketFishHealth,CodRecord};
     let reg=ItemRegistry::new();
     let mut w=tank();
-    assert!(w.set_cod_records(&[CodRecord{species:jogo_voxel::cod::FishSpecies::Cod,puff:jogo_voxel::pufferfish::PuffState::Small,id:9,pos:Vec3::new(8.5,80.3,8.5),yaw:0.,health:2,name:ItemName::new("Rio")}]));
+    assert!(w.set_cod_records(&[CodRecord{species:jogo_voxel::cod::FishSpecies::Cod,puff:jogo_voxel::pufferfish::PuffState::Small,tropical:None,id:9,pos:Vec3::new(8.5,80.3,8.5),yaw:0.,health:2,name:ItemName::new("Rio")}]));
     let mut s=SurvivalState::new();
     let legacy=game_to_bytes(&tank(),Some(&PlayerSave::new(EYE,0.,0.,EYE,s.clone())),&Default::default());
     assert_eq!(legacy,game_to_bytes(&game_from_bytes(&legacy).unwrap().world,game_from_bytes(&legacy).unwrap().player.as_ref(),&Default::default()));
@@ -324,7 +324,7 @@ fn fish_payload_across_dimensions_storage_and_drop(){
     let mut w=tank();
     let mut e=World::new_dimension(9,Dimension::Final);
     let (name_a,name_b)=(ItemName::new("Um"),ItemName::new("Dois"));
-    let named=|name|CodRecord{species:jogo_voxel::cod::FishSpecies::Cod,puff:jogo_voxel::pufferfish::PuffState::Small,id:7,pos:EYE,yaw:0.,health:1,name};
+    let named=|name|CodRecord{species:jogo_voxel::cod::FishSpecies::Cod,puff:jogo_voxel::pufferfish::PuffState::Small,tropical:None,id:7,pos:EYE,yaw:0.,health:1,name};
     assert!(w.set_cod_records(&[named(name_a)]));assert!(e.set_cod_records(&[named(name_b)]));
     let mut bucket=ItemStack::new(&reg,ITEM_COD_BUCKET,1);bucket.name=name_b;bucket.fish_bucket_health=BucketFishHealth::new(2);
     let pos=IVec3::new(10,81,10);e.set_block_quiet(pos,jogo_voxel::block::CHEST);
@@ -352,8 +352,8 @@ fn salmon_and_cod_same_fleet_distinct_buckets_v96_two_reopens(){
     use jogo_voxel::{cod::{CodRecord,FishSpecies,BucketFishHealth},survival::GameMode,save::{SAVE_VERSION_FISH_BUCKET,SAVE_VERSION_FISH_SPECIES}};
     let reg=ItemRegistry::new();assert_eq!(reg.max_stack(ITEM_SALMON_BUCKET),1);
     let mut w=tank();let mut f=CodFleet::default();
-    let cod=CodRecord{species:FishSpecies::Cod,puff:jogo_voxel::pufferfish::PuffState::Small,id:1,pos:Vec3::new(8.5,80.3,8.5),yaw:0.,health:2,name:ItemName::new("Nemo")};
-    let salmon=CodRecord{species:FishSpecies::Salmon,puff:jogo_voxel::pufferfish::PuffState::Small,id:2,pos:Vec3::new(10.5,80.3,8.5),yaw:0.,health:1,name:ItemName::new("Rio")};
+    let cod=CodRecord{species:FishSpecies::Cod,puff:jogo_voxel::pufferfish::PuffState::Small,tropical:None,id:1,pos:Vec3::new(8.5,80.3,8.5),yaw:0.,health:2,name:ItemName::new("Nemo")};
+    let salmon=CodRecord{species:FishSpecies::Salmon,puff:jogo_voxel::pufferfish::PuffState::Small,tropical:None,id:2,pos:Vec3::new(10.5,80.3,8.5),yaw:0.,health:1,name:ItemName::new("Rio")};
     assert!(w.set_cod_records(&[cod,salmon]));
     let start=world_to_bytes(&w);assert_eq!(save_version_of(&start),Some(SAVE_VERSION_FISH_SPECIES));
     let loaded=game_from_bytes(&start).unwrap();assert_eq!(loaded.world.cod_records(),&[cod,salmon]);
@@ -414,8 +414,8 @@ fn salmon_plain_bucket_v96_storage_and_legacy_refusal(){
     use std::collections::HashMap;
     use jogo_voxel::{save::{SaveExtras,game_to_bytes_dimensions_weather_ecossistema,SAVE_VERSION_FISH_SPECIES},weather::Weather,cod::{CodRecord,FishSpecies,BucketFishHealth},drops::DroppedItem,storage::ChestState};
     let reg=ItemRegistry::new();let mut w=tank();let mut e=World::new_dimension(9,Dimension::Final);
-    let cod=CodRecord{species:FishSpecies::Cod,puff:jogo_voxel::pufferfish::PuffState::Small,id:7,pos:EYE,yaw:0.,health:2,name:None};
-    let salmon=CodRecord{species:FishSpecies::Salmon,puff:jogo_voxel::pufferfish::PuffState::Small,id:7,pos:EYE,yaw:0.,health:1,name:None};
+    let cod=CodRecord{species:FishSpecies::Cod,puff:jogo_voxel::pufferfish::PuffState::Small,tropical:None,id:7,pos:EYE,yaw:0.,health:2,name:None};
+    let salmon=CodRecord{species:FishSpecies::Salmon,puff:jogo_voxel::pufferfish::PuffState::Small,tropical:None,id:7,pos:EYE,yaw:0.,health:1,name:None};
     assert!(w.set_cod_records(&[cod]));assert!(e.set_cod_records(&[salmon]));
     let plain=ItemStack::new(&reg,ITEM_SALMON_BUCKET,1);
     let mut wounded=plain;wounded.fish_bucket_health=BucketFishHealth::new(1);wounded.name=ItemName::new("Rio");

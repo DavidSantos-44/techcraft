@@ -1705,6 +1705,20 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_COD_BUCKET, "item/cod_bucket"),
     (tex::TILE_SALMON_BUCKET,"item/salmon_bucket"),
     (tex::TILE_PUFFERFISH_BUCKET,"item/pufferfish_bucket"),
+    (tex::TILE_TROPICAL_FISH_BUCKET,"item/tropical_fish_bucket"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+0,"entity/fish/tropical_a_pattern_1"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+1,"entity/fish/tropical_a_pattern_2"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+2,"entity/fish/tropical_a_pattern_3"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+3,"entity/fish/tropical_a_pattern_4"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+4,"entity/fish/tropical_a_pattern_5"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+5,"entity/fish/tropical_a_pattern_6"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+6,"entity/fish/tropical_b_pattern_1"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+7,"entity/fish/tropical_b_pattern_2"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+8,"entity/fish/tropical_b_pattern_3"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+9,"entity/fish/tropical_b_pattern_4"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+10,"entity/fish/tropical_b_pattern_5"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+11,"entity/fish/tropical_b_pattern_6"),
+
     (tex::TILE_SALMON, "item/salmon"),
     (tex::TILE_COOKED_SALMON, "item/cooked_salmon"),
     (tex::TILE_COOKED_COD, "item/cooked_cod"),
@@ -2065,6 +2079,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("salmão cru", "item/salmon"),
     i!("balde de salmão","item/salmon_bucket"),
     i!("balde de baiacu","item/pufferfish_bucket"),
+    i!("balde de peixe tropical","item/tropical_fish_bucket"),
     i!("salmão assado", "item/cooked_salmon"),
     i!("peixe tropical", "item/tropical_fish"),
     i!("osso", "item/bone"),
@@ -2291,6 +2306,7 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
         (ITEM_COD_BUCKET, "item/cod_bucket"),
         (ITEM_SALMON_BUCKET,"item/salmon_bucket"),
         (ITEM_PUFFERFISH_BUCKET,"item/pufferfish_bucket"),
+        (ITEM_TROPICAL_FISH_BUCKET,"item/tropical_fish_bucket"),
         (ITEM_COOKED_COD, "item/cooked_cod"),
         (ITEM_RABBIT_HIDE, "item/rabbit_hide"),
         (ITEM_CARROT_ON_A_STICK, "item/carrot_on_a_stick"),
@@ -2975,6 +2991,8 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         (S::Pig, "entity/pig/pig", &[]),
         (S::Salmon,"entity/fish/salmon",&[]),
         (S::Pufferfish,"entity/fish/pufferfish",&[]),
+        (S::TropicalA,"entity/fish/tropical_a",&[]),
+        (S::TropicalB,"entity/fish/tropical_b",&[]),
         (S::WolfWild,"entity/wolf/wolf",&[]),
         (S::WolfTame,"entity/wolf/wolf_tame",&[]),
         (S::WolfAngry,"entity/wolf/wolf_angry",&[]),
@@ -3803,4 +3821,34 @@ fn puffer_local_sheet_bucket_and_routes_without_assets(){
     }
     std::fs::remove_dir_all(root).unwrap();
     println!("PUFFER_ART_OK appended=2 old_layers=exact sheet=1 icon=1 hand=1 drop=1 states=6_11_13");
+}
+
+#[cfg(test)]
+#[test]
+fn tropical_local_art_all_masks_and_models(){
+    use crate::{mob_model::{EntitySheet,tropical_parts,part_faces},item::{ITEM_TROPICAL_FISH_BUCKET,ItemRegistry}};
+    let root=std::env::temp_dir().join(format!("techcraft-tropical-art-{}",std::process::id()));
+    let pix_a=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,216,231,166,241,31,0,5,30,2,44,109,81,226,41,0,0,0,0,73,69,78,68,174,66,96,130];
+    let pix_b=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,144,11,200,251,15,0,3,72,1,220,133,51,148,223,0,0,0,0,73,69,78,68,174,66,96,130];
+    let write=|name:&str,png:&[u8]|{let p=root.join(texture_rel(name));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();};
+    write("item/tropical_fish_bucket",&pix_a);write("entity/fish/tropical_a",&pix_a);write("entity/fish/tropical_b",&pix_b);
+    for b in ["a","b"]{for i in 1..=6{write(&format!("entity/fish/tropical_{b}_pattern_{i}"),if i%2==1{&pix_a}else{&pix_b});}}
+    let pack=load_from_path(&root).unwrap();let mut atlas=tex::generate_atlas();let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let old=atlas[..tex::TILE_TROPICAL_FISH_BUCKET as usize*bytes].to_vec();
+    assert_eq!(tex::TILE_TROPICAL_FISH_BUCKET,tex::TILE_PUFFERFISH_SHEET+1);
+    assert_eq!(ItemRegistry::new().get(ITEM_TROPICAL_FISH_BUCKET).unwrap().tile,tex::TILE_TROPICAL_FISH_BUCKET);
+    assert_eq!(pack.item_icon("balde de peixe tropical").unwrap().pixel(0,0),[190,70,40,255]);
+    assert_eq!(pack.sheet(EntitySheet::TropicalA).unwrap().pixel(0,0),[190,70,40,255]);assert_eq!(pack.sheet(EntitySheet::TropicalB).unwrap().pixel(0,0),[30,80,110,255]);
+    apply_pack_to_atlas(&pack,&mut atlas);assert_eq!(&atlas[..old.len()],&old);
+    for i in 0..12{let tile=tex::TILE_TROPICAL_PATTERN_FIRST+i;let rgba=if i%2==0{[190,70,40,255]}else{[30,80,110,255]};
+        assert_eq!(pack.tile(tile).unwrap().pixel(0,0),rgba);let o=tile as usize*bytes;assert_eq!(&atlas[o..o+4],&rgba);}
+    let sprites=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));let hand=sprites.itens[&ITEM_TROPICAL_FISH_BUCKET].camada;let drop=sprites.drop_layers[&ITEM_TROPICAL_FISH_BUCKET]as u32;
+    for layer in [hand,drop]{let start=(layer-sprites.primeira_camada)as usize*bytes;assert_eq!(&sprites.camadas[start..start+4],&[190,70,40,255]);}
+    for (large,n) in [(false,5),(true,6)]{let (parts,count)=tropical_parts(large,3.,true);assert_eq!(count,n);
+        let (still,_)=tropical_parts(large,0.,true);assert_ne!(parts[1],still[1]);
+        for p in parts.into_iter().take(n){for face in part_faces(&p){assert_eq!(face.tile,if large{tex::TILE_TROPICAL_B}else{tex::TILE_TROPICAL_A});
+            assert!(face.uvs.iter().flatten().all(|v|v.is_finite()&&(0.0..=1.0).contains(v)),"{large} {:?}",face.uvs);}}
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    println!("TROPICAL_ART_OK appended=15 old_layers=exact masks=12 sheets=2 icon=1 hand=1 drop=1 parts=5_6");
 }
