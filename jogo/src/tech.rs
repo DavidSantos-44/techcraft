@@ -710,7 +710,7 @@ impl TechState {
     /// No mundo QA só o funil físico está ligado. As outras rotas
     /// não podem transportar componentes de caixa até serem auditadas.
     pub(crate) fn tick_shulker_qa(
-        &mut self,world:&World,chests:&mut HashMap<IVec3,ChestState>,
+        &mut self,world:&mut World,chests:&mut HashMap<IVec3,ChestState>,
         boxes:&mut crate::shulker_box::ShulkerBoxes,dt:f32,items:&ItemRegistry,
         active:impl Fn(crate::chunk::ChunkPos)->bool,
     ) -> TechTickReport {

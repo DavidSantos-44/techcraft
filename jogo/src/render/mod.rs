@@ -95,7 +95,7 @@ use crate::endgame::{
 #[cfg(not(feature="experimental-jukebox-loot"))]
 use crate::endgame::step_projectile;
 use crate::mobs::{
-    aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, update_mobs_weather_with_plate_probe, Mob, MobKind,
+    aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, Mob, MobKind,
     Spawner,
 };
 use crate::ecossistema::{Ambiente, Cause as EcoCause, ClienteEco, Projecao};
@@ -192,6 +192,9 @@ mod horses_ui;
 mod jukebox_causal_app_tests;
 mod pigs_ui;
 mod wolf_ui;
+#[cfg(feature="qa-wolf-entity-atlas")]
+mod entity_atlas;
+mod armadillo_ui;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
@@ -375,6 +378,20 @@ impl From<&crate::meshing::Vertex> for GpuVertex {
     fn from(v:&crate::meshing::Vertex)->Self {
         Self {position:v.position,normal:v.normal,color:v.color,uv:v.uv,tile:v.tile,light:v.light}
     }
+}
+
+fn wolf_render_tile(mob:&Mob,base:u16)->u32{
+    #[cfg(feature="qa-wolf-entity-atlas")]
+    if mob.kind==MobKind::Wolf{
+        use crate::wolf_variant::WolfSkin;
+        let skin=if mob.wolf_tamed(){WolfSkin::Tame}else if mob.wolf_angered(){WolfSkin::Angry}else{WolfSkin::Wild};
+        return crate::texture::entity_atlas_tile(base,mob.wolf_variant().entity_layer(skin,mob.wolf_collar()));
+    }
+    #[cfg(not(feature="qa-wolf-entity-atlas"))]
+    if mob.wolf_tamed()&&base==crate::texture::TILE_WOLF_SHEET+1{
+        return crate::texture::wolf_collar_tile(mob.wolf_collar())as u32;
+    }
+    base as u32
 }
 
 
@@ -704,6 +721,8 @@ struct Gfx {
     qa_gpu_identity: String,
     pipeline: wgpu::RenderPipeline,
     transparent_pipeline: wgpu::RenderPipeline,
+    #[cfg(feature="qa-wolf-entity-atlas")]
+    entity_atlas:entity_atlas::EntityAtlasPipeline,
     hud_pipeline: wgpu::RenderPipeline,
     menu_icon_pipeline: Option<(wgpu::RenderPipeline,wgpu::BindGroup)>,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -1342,6 +1361,12 @@ impl Gfx {
                 cache: None,
             })
         };
+        #[cfg(feature="qa-wolf-entity-atlas")]
+        let entity_atlas={
+            let pack=crate::texpack::global().ok_or("QA atlas de lobos exige Minecraft Java local")?;
+            let images=crate::texpack::load_wolf_variant_atlas_qa(&pack.source_path)?;
+            entity_atlas::EntityAtlasPipeline::new(&device,&queue,format,&images,&uniform_buffer,&atlas_view,&atlas_sampler,&shadow_view,&shadow_sampler)?
+        };
         let pipeline =
             make_world_pipeline("voxel-opaco", wgpu::BlendState::REPLACE, true, Some(wgpu::Face::Back));
         // Translúcido: blend, sem escrever profundidade (senão a água esconde
@@ -1570,6 +1595,8 @@ impl Gfx {
             qa_gpu_identity: mesh_ab::gpu_stamp(&info, max_layers, sprite_atlas.uv_debug_camada+1, total_layers+banner_layers),
             pipeline,
             transparent_pipeline,
+            #[cfg(feature="qa-wolf-entity-atlas")]
+            entity_atlas,
             hud_pipeline,
             menu_icon_pipeline,
             shadow_pipeline,
@@ -1763,6 +1790,9 @@ impl Gfx {
                 },
             ],
         });
+        #[cfg(feature="qa-wolf-entity-atlas")]
+        self.entity_atlas.rebind(&self.device,&self.uniform_buffer,&self.atlas_view,&atlas_sampler,&self.shadow_view,&shadow_sampler);
+
     }
 
     fn make_depth(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
@@ -2090,8 +2120,18 @@ impl Gfx {
 
             // 1b) Itens dropados: cubinhos com o mesmo pipeline do mundo.
             if entity_count > 0 {
+                #[cfg(feature="qa-wolf-entity-atlas")]
+                {
+                    pass.set_pipeline(&self.entity_atlas.pipeline);
+                    pass.set_bind_group(0,&self.entity_atlas.bind_group,&[]);
+                }
                 pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
                 pass.draw(0..entity_count as u32, 0..1);
+                #[cfg(feature="qa-wolf-entity-atlas")]
+                {
+                    pass.set_pipeline(&self.pipeline);
+                    pass.set_bind_group(0,&self.bind_group,&[]);
+                }
             }
 
             // 1c) Céu depois dos opacos (LessEqual em z=1: só onde não
@@ -2337,6 +2377,7 @@ struct App {
     farm_timer: f32,
     attack_cooldown: f32,
     frame_attack_locked: bool,
+    note_attack_target:Option<IVec3>,
     painting_nonce:u64,
     armor_stand_attack_locked:bool,
     frame_support_timer: f32,
@@ -2505,6 +2546,15 @@ struct App {
     updater: crate::updater::UpdateInbox,
 }
 
+impl App{
+    fn update_armadillo_threats_qa(&mut self,dt:f32){
+        let world=&self.world;
+        let extra=self.wither.iter().filter(|w|w.health>0.&&world.is_resident(w.pos.block_pos())).map(|w|w.pos)
+            .chain(self.phantom_qa.iter().flat_map(|e|e.undead_threat_positions(world)));
+        crate::armadillo::update_threats_with_extra(&mut self.mobs,world,self.player.pos,
+            self.player.sprinting||self.pig_mount.is_some()||self.horses.ridden().is_some()||self.boats.ridden().is_some()||self.carts.ridden().is_some(),dt,extra);
+    }
+}
 impl App {
     fn new() -> Self {
         let mut app = Self::build(|| AudioEngine::new(std::path::PathBuf::from("audio.cfg")));
@@ -2658,7 +2708,7 @@ impl App {
             farm_rng: FarmRng::new(SEED),
             farm_timer: 0.0,
             attack_cooldown: 0.0,
-            frame_attack_locked:false,
+            frame_attack_locked:false,note_attack_target:None,
             painting_nonce:0,
             armor_stand_attack_locked:false,
             frame_support_timer:0.0,
@@ -3176,6 +3226,20 @@ impl App {
 
     /// Voz da espécie do mob (sons externos por espécie; antes
     /// era porco p/ todo passivo e zumbi p/ todo hostil).
+    fn play_witch_actions(&mut self,events:&[(Vec3,crate::witch::ActionSound)]){
+        let (listener,right)=(self.player.eye(),self.right_vec());
+        for &(pos,action) in events{
+            let sound=match action{crate::witch::ActionSound::Drink=>Sound::WitchDrink,crate::witch::ActionSound::Throw=>Sound::WitchThrow};
+            self.audio.play_at(sound,listener,right,pos);
+        }
+    }
+    fn play_mob_hit_voice(&mut self,kind:MobKind,pos:Vec3,died:bool){
+        let (listener,right)=(self.player.eye(),self.right_vec());
+        if kind==MobKind::Witch{
+            if !died{self.audio.play_at(Sound::WitchHurt,listener,right,pos);}
+            // All lethal paths use mob_loot_with_context, exactly one death sound.
+        }else{self.audio.play_at(Self::mob_voice(kind),listener,right,pos);}
+    }
     fn mob_voice(kind: MobKind) -> Sound {
         Sound::MobAmbient(match kind {
             MobKind::Pig => MobVoice::Pig,
@@ -3184,7 +3248,8 @@ impl App {
             MobKind::Squid=>MobVoice::Squid,MobKind::GlowSquid=>MobVoice::GlowSquid,
             MobKind::Sheep => MobVoice::Sheep,
             MobKind::Rabbit => MobVoice::Rabbit,
-            MobKind::Wolf=>MobVoice::Wolf,
+            MobKind::Wolf=>MobVoice::Wolf,MobKind::Armadillo=>MobVoice::Armadillo,
+            MobKind::Witch=>MobVoice::Witch,
             MobKind::Zombie => MobVoice::Zombie,
             MobKind::Spider => MobVoice::Spider,
             MobKind::Enderman => MobVoice::Enderman,
@@ -3203,6 +3268,13 @@ impl App {
         let pos = Vec3::new(block.x as f32 + 0.5, block.y as f32 + 0.5, block.z as f32 + 0.5);
         let (listener, right) = (self.player.eye(), self.right_vec());
         self.audio.play_at(sound, listener, right, pos);
+    }
+
+    fn play_note_event(&mut self,event:crate::note_block::Play){
+        self.play_at_block(Sound::NoteBlock(event.instrument,event.note),event.at);
+        if event.instrument.tunable() && crate::texpack::global().is_some_and(|p|p.tile(crate::texture::TILE_NOTE_PARTICLE).is_some()){
+            self.particles.spawn_note(event.at,event.note);
+        }
     }
 
     fn cycle_preset(&mut self) {
@@ -3363,6 +3435,10 @@ impl App {
     }
     fn mob_loot_with_context(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool,advancement_player:bool,
         _cause:Option<crate::vanilla_loot::LootDamageCause>,data:Option<&crate::vanilla_data::VanillaData>){
+        if kind==MobKind::Witch {
+            let (listener,right)=(self.player.eye(),self.right_vec());
+            self.audio.play_at(Sound::WitchDeath,listener,right,pos);
+        }
         if advancement_player&&killed_by_player&&mob.as_ref().is_some_and(|m|m.health<=0.&&m.kind==kind){
             self.observe_qa_player_kill(crate::advancement::mob_entity_key(kind));
         }
@@ -3407,8 +3483,7 @@ impl App {
         let Some(mob)=self.mobs.get_mut(index)else{return;};
         let died=mob.hurt(damage,projectile.vel);
         let (kind,pos)=(mob.kind,mob.pos);
-        let (listener,right)=(self.player.eye(),self.right_vec());
-        self.audio.play_at(Self::mob_voice(kind),listener,right,pos);
+        self.play_mob_hit_voice(kind,pos,died);
         self.particles.burst_hit(projectile.pos,crate::texture::TILE_WOOL);
         if died{
             let mob=self.mobs.remove(index);
@@ -3886,8 +3961,7 @@ impl App {
         let mob = &mut self.mobs[index];
         let died = mob.hurt(damage, dir);
         let (kind, pos) = (mob.kind, mob.pos);
-        let (listener, right) = (self.player.eye(), self.right_vec());
-        self.audio.play_at(Self::mob_voice(kind), listener, right, pos);
+        self.play_mob_hit_voice(kind,pos,died);
         if self.survival.mode == GameMode::Survival {
             crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
             self.survival.add_exhaustion(0.1);
@@ -3916,11 +3990,11 @@ impl App {
             let item = ItemStack::new(&self.items, crate::item::ITEM_DRAGON_EGG, 1);
             self.drops.push(DroppedItem::from_block(item,pos));
         }
-        // A vagem destruída é o voxel antigo, mesmo que a fileira
-        // tenha deslocado um bloco para a célula. Usa o loot local
-        // sem reconstituir idade, e consome o evento uma vez.
-        let cocoa=self.redstone.take_piston_cocoa();
-        for (at,id) in cocoa{
+        // Planta destruída pelo terminal do pistão é o voxel antigo,
+        // inclusive idade/fruto, mesmo que o local já tenha sido
+        // ocupado pela fileira. Um evento consumido uma única vez.
+        let plants=self.redstone.take_piston_plants();
+        for (at,id) in plants{
             let def=*self.world.registry.get(id);
             for s in block_drops(id,&def,at,None,&self.items,None,false){
                 self.drops.push(DroppedItem::from_block(s,at));
@@ -4030,6 +4104,16 @@ impl App {
     }
 
     fn pop_unsupported(&mut self, below: IVec3) {
+        // A coluna pendente trabalha apenas perto de uma edição real.
+        let up=below+IVec3::new(0,1,0);let down=below+IVec3::new(0,-1,0);
+        if crate::cave_vine::State::from_id(self.world.get_block(up)).is_some()||
+           crate::cave_vine::State::from_id(self.world.get_block(down)).is_some(){
+            let (changed,lost)=crate::cave_vine::reconcile_edit(&mut self.world,below,self.farm_rng.next());
+            self.queue_affected_many(&changed);
+            for q in changed{self.redstone.notify(q);self.fluids.notify(q);}
+            for (q,id) in lost{let def=*self.world.registry.get(id);
+                for st in block_drops(id,&def,q,None,&self.items,None,false){self.drops.push(DroppedItem::from_block(st,q));}}
+        }
         let cocoa=crate::cocoa::lost_support(&mut self.world,below);
         self.finish_cocoa_lost(cocoa);
         let lost=self.world.update_frames_at_edit(below);
@@ -4092,6 +4176,16 @@ impl App {
             if crate::flower_pot::qa_scope(&self.world)&&self.world.is_resident(below)&&!crate::flower_pot::Pot::support(&self.world,above){
                 self.world.set_block(above,crate::block::AIR);self.queue_affected(above);self.redstone.notify(above);self.fluids.notify(above);
                 if self.survival.mode==GameMode::Survival{for stack in pot.drops(&self.items){self.drops.push(DroppedItem::from_block(stack,above));}}
+            }
+            return;
+        }
+        if crate::sweet_berry::age(id).is_some(){
+            if self.world.is_resident(below)&&!crate::sweet_berry::support(&self.world,above){
+                self.world.set_block(above,crate::block::AIR);self.queue_affected(above);self.redstone.notify(above);self.fluids.notify(above);
+                let def=*self.world.registry.get(id);
+                for stack in block_drops(id,&def,above,None,&self.items,None,false){
+                    self.drops.push(DroppedItem::from_block(stack,above));
+                }
             }
             return;
         }
@@ -4432,7 +4526,7 @@ impl App {
         self.attack_cooldown = (self.attack_cooldown - dt).max(0.0);
         if !self.mouse_left || !self.grabbed || self.ui_open {
             self.egg_attack_locked = false;
-            self.frame_attack_locked=false;self.armor_stand_attack_locked=false;
+            self.frame_attack_locked=false;self.armor_stand_attack_locked=false;self.note_attack_target=None;
             self.breaking.reset();
             return;
         }
@@ -4479,9 +4573,15 @@ impl App {
         }
         let Some(hit) = raycast_selection(&self.world, self.player.eye(), self.player.look_dir(), 6.0)
         else {
-            self.breaking.reset();
+            self.breaking.reset();self.note_attack_target=None;
             return;
         };
+        if crate::note_block::is_note(hit.id) {
+            if self.note_attack_target!=Some(hit.block){
+                self.note_attack_target=Some(hit.block);
+                if let Some(event)=crate::note_block::event(&self.world,hit.block){self.play_note_event(event);}
+            }
+        }else{self.note_attack_target=None;}
         if hit.id == crate::block::DRAGON_EGG && self.survival.mode == GameMode::Survival {
             self.breaking.reset();
             if !self.egg_attack_locked {
@@ -4781,7 +4881,7 @@ impl App {
         let Some(held) = self.held_stack() else { return false };
         if held.item == ITEM_WATER_BUCKET && self.capture_cod() { return true; }
         match held.item {
-            crate::item::ITEM_COD_BUCKET => self.release_cod(hit),
+            crate::item::ITEM_COD_BUCKET|crate::item::ITEM_SALMON_BUCKET => self.release_cod(hit),
             ITEM_BUCKET => {
                 let pos = hit
                     .filter(|h| crate::block::cauldron_level(h.id).is_some())
@@ -4937,12 +5037,22 @@ impl App {
         self.splash_impact_attributed(center,item,false);
     }
     fn splash_impact_attributed(&mut self, center: Vec3, item: crate::item::ItemId,advancement_player:bool) {
-        let Some(spec) = potion_spec(item) else { return };
+        self.splash_impact_context(center,item,advancement_player,None,false,None);
+    }
+    fn splash_impact_context(&mut self,center:Vec3,item:crate::item::ItemId,advancement_player:bool,witch_owner:Option<u64>,direct_player:bool,direct_mob:Option<u64>){
+        let Some(mut spec) = potion_spec(item) else { return };
+        // Java 1.21.1 uses the base duration, scaled by impact distance,
+        // not the old global 75% splash multiplier. Restrict to Witch.
+        if witch_owner.is_some(){spec.splash=false;}
         self.audio.play(Sound::UiClick, 0.9);
         if self.survival.mode == GameMode::Survival && !self.survival.is_dead() {
             let player_center = self.player.pos + Vec3::new(0.0, 0.9, 0.0);
             let dist = (player_center - center).length();
-            if dist <= SPLASH_RADIUS {
+            if witch_owner.is_some(){
+                if let Some(f)=crate::witch::impact_factor(center,self.player.pos,1.8,direct_player,spec){
+                    apply_potion_to_player(&mut self.survival,spec,f);
+                }
+            }else if dist <= SPLASH_RADIUS {
                 apply_potion_to_player(&mut self.survival, spec, splash_factor(dist));
             }
         }
@@ -4956,17 +5066,20 @@ impl App {
         }
         // Índices de trás para frente: remover morto não desloca os
         // que ainda faltam aplicar.
-        let mut targets = splash_targets(center, &self.mobs);
+        let mut targets=if witch_owner.is_some(){
+            self.mobs.iter().enumerate().filter_map(|(i,m)|crate::witch::impact_factor(center,m.pos,m.def().height,direct_mob==Some(m.id),spec).map(|f|(i,f))).collect()
+        }else{splash_targets(center,&self.mobs)};
         targets.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
         for (index, factor) in targets {
             if index >= self.mobs.len() {
                 continue;
             }
+            if witch_owner==Some(self.mobs[index].id) && spec.kind==PotionKind::Effect(EffectKind::Harming){continue;}
             let died = apply_potion_to_mob(&mut self.mobs[index], spec, factor);
             if died {
                 let mob = self.mobs.remove(index);
                 let (kind, pos) = (mob.kind, mob.pos);
-                self.mob_loot_attributed(kind,pos,Some(mob),true,true,advancement_player);
+                self.mob_loot_attributed(kind,pos,Some(mob),witch_owner.is_none(),witch_owner.is_none(),advancement_player);
             }
         }
         println!("Pocao arremessavel quebrou: {}.", spec.name());
@@ -5279,6 +5392,7 @@ impl App {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
                 if !block_closer && self.try_use_pig(index){return;}
                 if !block_closer && self.use_wolf_qa(index){return;}
+                if !block_closer && self.use_armadillo_qa(index){return;}
                 if !block_closer && self.eco.is_none() && self.mobs[index].kind == MobKind::Sheep
                     && self.held_stack().is_some_and(|item| crate::dye_palette::DyeColor::from_dye(item.item).is_some())
                 {
@@ -5372,7 +5486,7 @@ impl App {
         // célula do alçapão; o caso normal não faz um segundo DDA.
         let hit = if hit.is_some_and(|h| crate::block::is_trapdoor(h.id)||crate::flower_pot::Pot::from_id(h.id).is_some())
             && !matches!(self.held_stack().map(|s| s.item),
-                Some(ITEM_BUCKET | ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET | crate::item::ITEM_COD_BUCKET
+                Some(ITEM_BUCKET | ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET | crate::item::ITEM_COD_BUCKET | crate::item::ITEM_SALMON_BUCKET
                     | ITEM_GLASS_BOTTLE | crate::item::ITEM_WATER_BOTTLE)) {
             raycast_selection(&self.world, eye, dir, 6.0)
         } else { hit };
@@ -5421,6 +5535,47 @@ impl App {
                     }
                     return;
                 }
+            }
+            if let Some(vine)=crate::cave_vine::State::from_id(hit.id){
+                let reach=if self.survival.mode.is_creative(){5.}else{4.5};
+                if !sneaking&&vine.berries{
+                    if initial_click&&hit.distance<=reach&&crate::cave_vine::harvest(&mut self.world,hit.block){
+                        self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_GLOW_BERRIES,1),hit.block));
+                        self.queue_affected(hit.block);self.redstone.notify(hit.block);self.fluids.notify(hit.block);
+                        self.play_at_block(Sound::BerryPick,hit.block);self.viewmodel.trigger_swing();
+                    }
+                    return;
+                }
+                if initial_click&&hit.distance<=reach&&self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_SHEARS)
+                    &&crate::cave_vine::trim(&mut self.world,hit.block){
+                    damage_held_tool(&mut self.survival,&self.items);
+                    self.queue_affected(hit.block);self.redstone.notify(hit.block);
+                    self.viewmodel.trigger_swing();return;
+                }
+            }
+            if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_GLOW_BERRIES){
+                let pos=hit.place_pos();let reach=if self.survival.mode.is_creative(){5.}else{4.5};
+                if initial_click&&hit.distance<=reach&&self.world.get_block(pos).is_air()&&crate::cave_vine::supported(&self.world,pos){
+                    let changed=crate::cave_vine::place(&mut self.world,pos,self.farm_rng.next());
+                    if !changed.is_empty(){
+                        if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                        self.queue_affected_many(&changed);
+                        for q in changed{self.redstone.notify(q);self.fluids.notify(q);}
+                        self.viewmodel.trigger_swing();return;
+                    }
+                }
+            }
+            if !sneaking&&crate::sweet_berry::age(hit.id).is_some_and(|a|
+                a>1&&(a==3||!self.held_stack().is_some_and(|st|st.item==crate::item::ITEM_BONE_MEAL))){
+                if initial_click&&hit.distance<=if self.survival.mode.is_creative(){5.}else{4.5}{
+                    let roll=self.farm_rng.next();
+                    if let Some(count)=crate::sweet_berry::harvest(&mut self.world,hit.block,roll){
+                        self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_SWEET_BERRIES,count),hit.block));
+                        self.queue_affected(hit.block);self.redstone.notify(hit.block);self.fluids.notify(hit.block);
+                        self.play_at_block(Sound::BerryPick,hit.block);self.viewmodel.trigger_swing();
+                    }
+                }
+                return;
             }
             if initial_click && !sneaking && crate::campfire::is_campfire(hit.id)
                 && self.use_campfire(hit.block) { return; }
@@ -5788,6 +5943,12 @@ impl App {
             // ela é usada pela rotina de colocação logo abaixo.
             let use_block = !sneaking || (self.survival.mode != GameMode::Creative
                 && self.held_stack().is_none() && self.survival.offhand().is_none());
+            if use_block&&crate::note_block::is_note(hit.id)
+                && !(hit.normal==IVec3::new(0,1,0)&&self.held_stack().is_some_and(|s|matches!(s.item,crate::item::ITEM_DRAGON_HEAD|crate::item::ITEM_WITHER_SKULL)))
+            {
+                if initial_click{if let Some(event)=crate::note_block::tune(&mut self.world,hit.block){self.play_note_event(event);}}
+                return;
+            }
             if initial_click && use_block {
                 if hit.id == CRAFTING_TABLE {
                     self.open_ui(3, 3);
@@ -6263,6 +6424,7 @@ impl App {
                         println!("Cogumelo precisa de um apoio firme em local escuro.");
                         return;
                     }
+                    if crate::sweet_berry::age(placed).is_some()&&(!current.is_air()||!crate::sweet_berry::support(&self.world,pos)){return;}
                     // Planta/cacto/camada de neve precisam de apoio sólido.
                     if crate::block::is_plant(placed)
                         || placed == crate::block::CACTUS
@@ -6279,6 +6441,9 @@ impl App {
                     } else if placed == crate::block::ENDER_CHEST {
                         placed = crate::storage::ender_chest_block(ChestFacing::from_look(dir));
                         self.world.set_block(pos, placed);
+                    } else if crate::note_block::is_note(placed){
+                        if !crate::note_block::qa_scope(&self.world)||crate::block::is_fluid(self.world.get_block(pos)){return;}
+                        placed=crate::block::NOTE_BLOCK;self.world.set_block(pos,placed);
                     } else if crate::barrel::is_barrel(placed){
                         if !crate::barrel::qa_scope(&self.world)||crate::block::is_fluid(self.world.get_block(pos)){return;}
                         let Some(facing)=crate::barrel::Facing::from_look_qa(dir)else{return;};
@@ -9315,9 +9480,20 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar lulas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        if !self.world.set_witch_records(&crate::witch::snapshot(&self.mobs))
+            || self.inactive.iter_mut().any(|d|!d.world.set_witch_records(&crate::witch::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar bruxas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         if !self.world.set_wolf_records(&crate::wolf::snapshot(&self.mobs))
             ||self.inactive.iter_mut().any(|d|!d.world.set_wolf_records(&crate::wolf::snapshot(&d.mobs))){
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar os lobos. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
+        let arm_clock=self.farm_clock;
+        if !self.world.set_armadillo_records(&crate::armadillo::snapshot(&self.mobs,arm_clock))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_armadillo_records(&crate::armadillo::snapshot(&d.mobs,arm_clock))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar tatus. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
         let now = self.farm_clock;
@@ -9695,6 +9871,8 @@ impl App {
                         let ok=crate::squid::restore(&mut state.mobs,&state.world.take_squid_records());
                         debug_assert!(ok);
                         let ok=crate::wolf::restore(&mut state.mobs,&state.world.take_wolf_records());debug_assert!(ok);
+                        let ok=crate::armadillo::restore(&mut state.mobs,&state.world.take_armadillo_records(),0);debug_assert!(ok);
+                        let ok=crate::witch::restore(&mut state.mobs,&state.world.take_witch_records());debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -9770,6 +9948,8 @@ impl App {
                 Self::restore_pig_saddles(&mut self.mobs,self.world.pig_saddle_ids());self.pig_mount=None;
                 let ok=crate::squid::restore(&mut self.mobs,&self.world.take_squid_records());debug_assert!(ok);
                 let ok=crate::wolf::restore(&mut self.mobs,&self.world.take_wolf_records());debug_assert!(ok);
+                let ok=crate::armadillo::restore(&mut self.mobs,&self.world.take_armadillo_records(),0);debug_assert!(ok);
+                let ok=crate::witch::restore(&mut self.mobs,&self.world.take_witch_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -9793,7 +9973,7 @@ impl App {
                 self.refresh_piston_edits();
                 self.breaking.reset();
                 self.attack_cooldown = 0.0;
-                self.frame_attack_locked=false;self.armor_stand_attack_locked=false;
+                self.frame_attack_locked=false;self.armor_stand_attack_locked=false;self.note_attack_target=None;
                 self.frame_support_timer=0.;
                 self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
                 self.recipe_notice=None;
@@ -9927,7 +10107,7 @@ impl App {
                         ArrowEvent::HitBlock { recoverable } => {
                             if recoverable {
                                 self.drops.push(DroppedItem::new(
-                                    ItemStack::new(&self.items, crate::item::ITEM_ARROW, 1),
+                                    projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items, crate::item::ITEM_ARROW, 1)),
                                     projectile.pos, Vec3::ZERO,
                                 ));
                             }
@@ -9947,7 +10127,7 @@ impl App {
                                 self.pop_unsupported(pos);
                             }
                             if recoverable {
-                                let arrow=ItemStack::new(&self.items,crate::item::ITEM_ARROW,1);
+                                let arrow=projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items,crate::item::ITEM_ARROW,1));
                                 self.drops.push(DroppedItem::new(arrow,projectile.pos,Vec3::ZERO));
                             }
                         }
@@ -9973,8 +10153,7 @@ impl App {
                             let mob = &mut self.mobs[index];
                             let died = mob.hurt(damage, projectile.vel);
                             let (kind, pos) = (mob.kind, mob.pos);
-                            let (listener, right) = (self.player.eye(), self.right_vec());
-                            self.audio.play_at(Self::mob_voice(kind), listener, right, pos);
+                            self.play_mob_hit_voice(kind,pos,died);
                             self.particles.burst_hit(projectile.pos, crate::texture::TILE_WOOL);
                             if died {
                                 let mob = self.mobs.remove(index);
@@ -10050,15 +10229,33 @@ impl App {
                     }
                     continue;
                 }
+                if let crate::endgame::ProjectileOrigin::Mob{kind:MobKind::Witch,id}=projectile.origin{
+                    if projectile.kind==ProjectileKind::SplashPotion{
+                        use crate::endgame::{WitchImpact,step_witch_splash};
+                        let player=targetable.then(||self.player.aabb());
+                        let impact=step_witch_splash(&mut projectile,&self.world,player,&self.mobs,dt);
+                        match impact{
+                            WitchImpact::Flying=>self.endgame.projectiles.push(projectile),
+                            WitchImpact::Expired=>{},
+                            _=>if let Some(item)=projectile.item{
+                                self.splash_impact_context(projectile.pos,item,false,Some(id),impact==WitchImpact::Player,
+                                    match impact{WitchImpact::Mob(id)=>Some(id),_=>None});
+                            },
+                        }
+                        continue;
+                    }
+                }
                 // Arremessável também quebra ao bater num mob.
                 if projectile.kind == ProjectileKind::SplashPotion && projectile.age > 0.15 {
                     let hit_mob = self.mobs.iter().any(|mob| {
+                        if matches!(projectile.origin,crate::endgame::ProjectileOrigin::Mob{kind:MobKind::Witch,id} if id==mob.id){return false;}
                         let center = mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0);
                         (center - projectile.pos).length() < 0.9 + mob.def().half_width
                     });
                     if hit_mob {
                         if let Some(item) = projectile.item {
-                            self.splash_impact_attributed(projectile.pos,item,projectile.origin==crate::endgame::ProjectileOrigin::Player);
+                            let witch_owner=match projectile.origin{crate::endgame::ProjectileOrigin::Mob{kind:MobKind::Witch,id}=>Some(id),_=>None};
+                            self.splash_impact_context(projectile.pos,item,projectile.origin==crate::endgame::ProjectileOrigin::Player,witch_owner,false,None);
                         }
                         continue;
                     }
@@ -10197,9 +10394,11 @@ impl App {
                             self.audio.play(Sound::Hurt, 0.55);
                         }
                     }
-                    (ProjectileKind::SplashPotion, _) => {
+                    (ProjectileKind::SplashPotion, event) => {
                         if let Some(item) = projectile.item {
-                            self.splash_impact_attributed(projectile.pos,item,projectile.origin==crate::endgame::ProjectileOrigin::Player);
+                            let witch_owner=match projectile.origin{crate::endgame::ProjectileOrigin::Mob{kind:MobKind::Witch,id}=>Some(id),_=>None};
+                            self.splash_impact_context(projectile.pos,item,projectile.origin==crate::endgame::ProjectileOrigin::Player,witch_owner,
+                                witch_owner.is_some()&&event==ProjectileEvent::HitPlayer,None);
                         }
                     }
                     (ProjectileKind::Eye, _) => {
@@ -10681,6 +10880,7 @@ impl App {
         let precipitating = self.world.dimension == Dimension::Overworld
             && self.weather.kind.is_precipitating()
             && self.weather.intensity > 0.35;
+        self.update_armadillo_threats_qa(dt);
         self.farm_acc += dt.min(0.1);
         while self.farm_acc >= 0.05 {
             self.farm_acc -= 0.05;
@@ -10706,7 +10906,7 @@ impl App {
         // Atualizar antes da IA também cobre amanhecer após dormir.
         self.sync_villager_restock_day();
         let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
-        let mut outcome = update_mobs_weather_with_plate_probe(
+        let mut outcome = crate::mobs::update_mobs_weather_with_witch_target(
             &mut self.mobs,
             &self.world,
             self.player.pos,
@@ -10715,12 +10915,14 @@ impl App {
             dt,
             precipitating,
             held_food,
+            (self.settings.difficulty!=crate::shell::Difficulty::Peaceful).then_some(crate::witch::Target{pos:self.player.pos,velocity:self.player.vel,health:self.survival.health,effects:self.survival.effects}),
             |mob| if plate_ticks>0 && active(mob.pos.block_pos()) {
                 crate::pressure_plate::contacts(&self.world,mob.aabb(),|cell| {
                     if active(cell) { plate_contacts.insert(cell); }
                 });
             },
         );
+        self.play_witch_actions(&outcome.witch_sounds);
         for &center in &outcome.creeper_ignited {
             let (listener, right) = (self.player.eye(), self.right_vec());
             self.audio.play_at(Sound::CreeperFuse, listener, right, center);
@@ -10935,9 +11137,12 @@ impl App {
         let raining_on_player = self.world.dimension == Dimension::Overworld
             && self.weather.raining_at(player_biome)
             && exposed_to_sky(&self.world, self.player.eye().block_pos());
-        let touching_cactus = !self.survival.mode.is_creative()
-            && !self.survival.is_dead()
-            && self.player.touches_cactus(&self.world);
+        let (cactus,berry)=if !self.survival.is_dead()&&(!self.survival.mode.is_creative()||!self.player.flying){
+            self.player.plant_contacts(&self.world)
+        }else{(false,None)};
+        self.player.berry_contact=berry;
+        let touching_cactus=!self.survival.mode.is_creative()&&cactus;
+        let berry_damage=self.survival.tick_sweet_berry(if self.player.flying{None}else{berry},moved,dt,&self.items);
         self.survival.tick_environment_rain(
             dt.min(0.1),
             self.player.in_water,
@@ -11061,35 +11266,7 @@ impl App {
         self.drink_tick(dt.min(0.1));
         // Tech unificada: rede localizada com orçamento por tick;
         // fluido que o conduíte colocou/tirou pede remesh e aviso.
-        {
-            let mut tech = std::mem::replace(&mut self.tech, TechState::new());
-            let report = if let Some(session)=&mut self.shulker_session {
-                tech.tick_shulker_qa(&self.world,&mut self.chests,&mut session.boxes,dt.min(0.1),&self.items,
-                    |cp|self.streamer.is_active(cp))
-            } else if crate::barrel::qa_scope(&self.world) {
-                let mut no_boxes=crate::shulker_box::ShulkerBoxes::default();
-                tech.tick_shulker_qa(&self.world,&mut self.chests,&mut no_boxes,dt.min(0.1),&self.items,
-                    |cp|self.streamer.is_active(cp))
-            } else {
-                tech.tick(&mut self.world,&mut self.chests,&mut self.furnaces,dt.min(0.1),&self.items)
-            };
-            self.tech = tech;
-            let mut dirty=report.changed_inventories;
-            dirty.sort_unstable_by_key(|p|(p.x,p.y,p.z));
-            dirty.dedup();
-            for pos in dirty { self.redstone.notify_chest_inventory(&self.world,pos); }
-            for pos in report.changed_blocks {
-                self.queue_affected(pos);
-                self.redstone.notify(pos);
-                self.fluids.notify(pos);
-            }
-            if report.fuses_burned > 0 {
-                println!(
-                    "Sobrecarga: {} fusivel(is) queimado(s). Maquina de tier baixo em voltagem alta recusa energia (sem explosao); troque com fio de cobre.",
-                    report.fuses_burned
-                );
-            }
-        }
+        self.tick_scoped_tech(dt);
         // Redstone: fila localizada com orçamento; bloco que mudou
         // (fio, lâmpada, pistão) pede remesh do chunk afetado.
         {
@@ -11168,7 +11345,8 @@ impl App {
         // máquinas, chefe e dano. Tudo espaçado e com teto de vozes
         // no mixer; sem dispositivo é silêncio sem custo relevante.
         self.audio.update(dt);
-        if self.survival.health < self.audio_prev_health - 0.01
+        if berry_damage>0.&&!self.survival.is_dead(){self.audio.play(Sound::BerryHurt,0.9);}
+        else if self.survival.health < self.audio_prev_health - 0.01
             && !self.survival.is_dead()
         {
             self.audio.play(Sound::Hurt, 0.9);
@@ -11606,7 +11784,7 @@ impl App {
                                         ToolKindHint::Shovel
                                     }
                                     crate::block::ToolKind::Hoe => ToolKindHint::Hoe,
-                                    crate::block::ToolKind::Igniter | crate::block::ToolKind::Shears => {
+                                    crate::block::ToolKind::Igniter | crate::block::ToolKind::Shears | crate::block::ToolKind::Brush => {
                                         ToolKindHint::Other
                                     }
                                 }),
@@ -12770,7 +12948,7 @@ impl App {
                     out.push(GpuVertex {
                         position: [p.x,p.y,p.z],
                         normal: [n.x,n.y,n.z],
-                        color: [1.0,1.0,1.0,1.0],
+                        color: [particle.tint[0],particle.tint[1],particle.tint[2],1.0],
                         uv: quad.uv[index],
                         tile: u32::from(particle.tile),
                         light: [1.0,1.0],
@@ -13035,6 +13213,7 @@ impl App {
             let faces=crate::mob_model::part_faces(&part);
             for face in faces {
                 let n = orient(face.normal);
+                let tile=wolf_render_tile(mob,face.tile);
                 // UV de folha da face (retângulo exato na folha de
                 // entidade) ou tile inteiro p/ partes sem folha.
                 let uvs = face.uvs;
@@ -13051,7 +13230,7 @@ impl App {
                             1.0,
                         ],
                         uv: uvs[i],
-                        tile: face.tile as u32,
+                        tile,
                         light,
                     });
                 }
@@ -13953,7 +14132,7 @@ impl ApplicationHandler for App {
                     } else {
                         match button {
                             MouseButton::Left => {
-                                if !self.mouse_left { self.egg_attack_locked = false; }
+                                if !self.mouse_left { self.egg_attack_locked = false; self.note_attack_target=None; }
                                 self.mouse_left = true;
                             }
                             MouseButton::Middle => { self.pick_look_block(); }
@@ -14328,7 +14507,7 @@ impl ApplicationHandler for App {
                                                 affordable: self.survival.inventory.count_plain_item(offer.cost_item)
                                                     + self.trade_session.inputs.iter().flatten()
                                                         .filter(|s| s.item==offer.cost_item && s.name.is_none()
-                                                             &&s.durability.is_none()&&s.enchants.is_empty()&&s.shulker_box.is_none())
+                                                             &&s.durability.is_none()&&s.enchants.is_empty()&&s.shulker_box.is_none()&&s.fish_bucket_health.is_none())
                                                         .map(|s|u32::from(s.count)).sum::<u32>()
                                                     >= cost as u32,
                                             }
@@ -22961,7 +23140,9 @@ fn advancement_potion_take_cod_capture_real_app_and_reopens(){
     app.survival.inventory.selected=0;app.player=Player::new(feet);
     let d=fish+Vec3::new(0.,0.12,0.)-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
     app.cod.restore(&[]);assert!(!app.capture_cod());assert_eq!(app.survival.experience.total,2);
-    assert!(app.cod.restore(&[crate::cod::CodRecord{id:1,pos:fish,yaw:0.,health:3}]));
+    let named=crate::item::ItemName::new("Rio").unwrap();
+    let wounded=crate::cod::CodRecord{species:crate::cod::FishSpecies::Cod,id:1,pos:fish,yaw:0.,health:1,name:Some(named)};
+    assert!(app.cod.restore(&[wounded]));
     assert!(app.capture_cod());assert!(app.cod.records().next().is_none());
     assert_eq!(app.survival.inventory.slots[0].unwrap().item,crate::item::ITEM_COD_BUCKET);
     assert_eq!(app.survival.experience.total,4);
@@ -22970,6 +23151,22 @@ fn advancement_potion_take_cod_capture_real_app_and_reopens(){
     app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(catalog());app.eco=None;
     assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);assert_eq!(app.survival.experience.total,4);
     assert!(!app.capture_cod());assert_eq!(app.survival.experience.total,4);
+    let exact=app.survival.inventory.held().unwrap();
+    assert_eq!(exact.fish_bucket_health,crate::cod::BucketFishHealth::new(1));assert_eq!(exact.name,Some(named));
+    app.player=Player::new(feet);let d=fish+Vec3::new(0.,0.12,0.)-app.player.eye();
+    app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    assert!(app.use_bucket(None));assert_eq!(app.survival.inventory.held().unwrap().item,crate::item::ITEM_BUCKET);
+    let released=app.cod.records().next().unwrap();assert_eq!(released.health,1);assert_eq!(released.name,Some(named));
+    app.survival.mode=GameMode::Creative;
+    let source_water=ItemStack::new(&app.items,crate::item::ITEM_WATER_BUCKET,1);
+    app.survival.inventory.slots.fill(Some(stone));app.survival.inventory.slots[0]=Some(source_water);
+    assert!(app.cod.restore(&[wounded]));
+    let drops=app.drops.len();assert!(app.use_bucket(None));assert_eq!(app.survival.inventory.held(),Some(source_water));
+    assert_eq!(app.drops.len(),drops+1);assert_eq!(app.drops.last().unwrap().stack,exact);
+    assert!(app.save_game());app.load_save_from(&entry.save_path).unwrap();app.eco=None;
+    assert_eq!(app.survival.inventory.held(),Some(source_water));
+    assert!(app.drops.iter().any(|d|d.stack==exact));
+    println!("FISH_REAL_APP_OK overflow=1 health=1 name=1 reopens=2");
     println!("ADVANCEMENT_CONTAINER_APP_OK glass=0 full=0 water=1 shift=1 drop=1 cod=1 missed=1 xp=4 reopen=1 duplicate=0");
 }
 
@@ -23341,3 +23538,117 @@ fn hidden_effects_v92_app_drink_beacon_save_milk_death(){
     assert!(milk_checked&&death_checked);
     println!("HIDDEN_EFFECTS_APP_OK orders=2 drink=2 payment=2 phase=2 reopens=6 promotion=340 residual=3260 milk=1 respawn=1 no_resurrect=2 original_kept=2");
 }
+
+
+// Prepared, disposable world: actual potion/milk interaction and save
+// while a lower amplifier is hidden by the preconfigured beacon.
+#[cfg(all(test,feature="experimental-hidden-effects"))]
+#[test]
+#[ignore="requires disposable farol/efeitos world prepared by dot_qa_farol_efeitos"]
+fn beacon_effects_prepared_app_walk_and_restore(){
+    use crate::{beacon::{beacon_level,covers_player},item::{ITEM_GLASS_BOTTLE,ITEM_BUCKET}};
+    let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_BEACON_EFFECTS_ROOT").unwrap());
+    let entry=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.slug=="qa-farol-e-efeitos-sobrepostos").unwrap();
+    let original=std::fs::read(&entry.save_path).unwrap();
+    let pos=IVec3::new(8,194,8);let k=EffectKind::Speed;
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    app.current_world=Some(entry.clone());app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    assert_eq!(beacon_level(&app.world,pos),4);assert!(covers_player(4,pos,app.player.aabb()));
+    assert!(app.survival.effects.is_empty());
+    app.beacon_timer=0.;app.beacon_tick(0.05);
+    assert_eq!(app.survival.effects.amplifier(k),Some(1));
+    app.survival.inventory.selected=0;app.mouse_right=true;
+    assert!(app.use_potion());app.drink_tick(DRINK_SECS+0.01);
+    assert_eq!(app.held_stack().unwrap().item,ITEM_GLASS_BOTTLE);
+    assert_eq!(app.survival.effects.amplifier(k),Some(1));
+    assert!(app.survival.hidden_effects.is_some());
+    // Verify every floor cell in the actual prepared balcony before moving
+    // to its gold outside marker. The App uses real AABB for beacon reach.
+    for x in 14..=61{assert_ne!(app.world.get_block(IVec3::new(x,190,8)),crate::block::AIR);}
+    app.player.pos=Vec3::new(61.5,191.,8.5);
+    assert!(!covers_player(4,pos,app.player.aabb()));
+    assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
+    assert!(app.save_game());assert_eq!(crate::save::save_version_of(&std::fs::read(&entry.save_path).unwrap()),Some(92));
+    app.load_save_in_preview_scope(&entry.save_path,None).unwrap();app.eco=None;
+    assert!(app.survival.hidden_effects.is_some());
+    for _ in 0..341{app.survival.tick(0.05);}
+    assert_eq!(app.survival.effects.amplifier(k),Some(0));assert!(app.survival.hidden_effects.is_none());
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;app.mouse_right=true;
+    app.survival.inventory.selected=1;
+    app.use_right(true);assert!(app.drink.is_some());app.drink_tick(DRINK_SECS+0.01);
+    assert_eq!(app.held_stack().unwrap().item,ITEM_BUCKET);assert!(app.survival.effects.is_empty());
+    app.current_world=Some(entry.clone());assert!(app.save_game());
+    assert_eq!(crate::save::save_version_of(&std::fs::read(&entry.save_path).unwrap()),Some(83));
+    app.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert!(app.survival.effects.is_empty());
+    println!("GENERAL_BEACON_EFFECTS_PREPARED_APP_OK level=4 radius=50 potion=1 hidden=1 restored=1 milk=1 reopens=2 source_before_save_unchanged=1");
+}
+#[cfg(test)]
+mod sweet_berry_app_tests;
+#[cfg(test)] mod witch_app_test;
+#[cfg(test)]
+#[test]
+fn note_block_qa_app_click_hold_save_power_drop(){
+    use crate::{note_block::{self as note,QA_SEED,Instrument,State},block::AIR,item::{ITEM_NOTE_BLOCK,ITEM_IRON_AXE}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);app.base_seed=QA_SEED;note::mark_arena(&mut app.world);
+    app.survival.mode=GameMode::Survival;app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    let support=IVec3::new(8,150,7);let at=support+IVec3::new(0,0,1);
+    for x in 6..=10{for z in 6..=13{for y in 149..=155{app.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{AIR});}}}
+    app.world.set_block_quiet(support,STONE);app.world.set_block_quiet(at+IVec3::new(0,-1,0),crate::block::GOLD_BLOCK);
+    app.player=Player::new(Vec3::new(8.5,150.,11.5));
+    let aim=|app:&mut App,p:Vec3|{let d=p-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+    let musical=|app:&mut App|app.audio.drain_test_events().into_iter().filter(|s|matches!(s,Sound::NoteBlock(..))).collect::<Vec<_>>();
+    aim(&mut app,Vec3::new(8.5,150.5,8.0));app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_NOTE_BLOCK,1));app.survival.inventory.selected=0;
+    let tile=u32::from(crate::texture::TILE_NOTE_BLOCK);
+    let (hand,_)=app.viewmodel_vertices(16./9.,0.);
+    assert_eq!(hand.iter().filter(|v|v.tile==tile).count(),36);
+    let mut drop_art=Vec::new();
+    push_dropped_item(&mut drop_art,app.items.get(ITEM_NOTE_BLOCK),&app.world.registry,None,Vec3::new(0.,1.,0.),0.,[1.,1.]);
+    assert_eq!(drop_art.len(),36);assert!(drop_art.iter().all(|v|v.tile==tile));
+    println!("NOTE_APP_ART_OK hand=36 drop=36 tile={tile}");
+    app.use_right(true);assert_eq!(note::state(app.world.get_block(at)),Some(State{note:0,powered:false}));assert!(app.survival.inventory.held().is_none());
+    aim(&mut app,Vec3::new(8.5,150.5,9.0));app.use_right(true);
+    for _ in 0..12{app.use_right(false);}
+    assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::Bell,1)]);
+    assert_eq!(note::state(app.world.get_block(at)),Some(State{note:1,powered:false}));
+    app.mouse_left=true;for _ in 0..3{app.break_tick(0.001);}
+    assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::Bell,1)]);
+    app.mouse_left=false;app.break_tick(0.);assert_eq!(note::state(app.world.get_block(at)).unwrap().note,1);
+    let lever=at+IVec3::new(1,0,0);app.world.set_block_quiet(lever,crate::block::LEVER_OFF);
+    assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(true));app.tick_scoped_redstone(0.05);
+    assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::Bell,1)]);
+    let dir=std::env::temp_dir().join(format!("tc-note-app-{}",std::process::id()));std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA Musical".into(),slug:"qa-musical".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,93);
+    app.load_save_from(&path).unwrap();app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;
+    assert_eq!(note::state(app.world.get_block(at)),Some(State{note:1,powered:true}));
+    for _ in 0..5{app.tick_scoped_redstone(0.05);}assert!(musical(&mut app).is_empty());
+    assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(false));app.tick_scoped_redstone(0.05);assert!(musical(&mut app).is_empty());
+    assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(true));app.tick_scoped_redstone(0.05);assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::Bell,1)]);
+    // A mesma interação real depois de reabrir/trocar suporte.
+    let above=at+IVec3::new(0,1,0);let below=at+IVec3::new(0,-1,0);
+    app.world.set_block_quiet(below,crate::block::IRON_BLOCK);app.use_right(true);
+    assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::IronXylophone,2)]);
+    app.player=Player::new(Vec3::new(8.5,152.,9.5));aim(&mut app,Vec3::new(8.5,151.,8.5));
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_WITHER_SKULL,1));
+    app.use_right(true);assert_eq!(app.world.get_block(above),crate::block::WITHER_SKULL);assert!(app.survival.inventory.held().is_none());
+    app.player=Player::new(Vec3::new(8.5,150.,11.5));aim(&mut app,Vec3::new(8.5,150.5,9.0));app.use_right(true);
+    assert_eq!(musical(&mut app),vec![Sound::NoteBlock(Instrument::WitherSkeleton,12)]);
+    app.world.set_block_quiet(above,crate::block::GLASS);app.use_right(true);
+    assert!(musical(&mut app).is_empty());assert_eq!(note::state(app.world.get_block(at)).unwrap().note,4);
+    app.world.set_block_quiet(above,AIR);
+    let cp=crate::chunk::ChunkPos::from_world(at.x,at.z);let chunk=app.world.remove_chunk(cp).unwrap();
+    assert!(note::event(&app.world,at).is_none());assert!(note::tune(&mut app.world,at).is_none());
+    app.world.insert_chunk(chunk);assert_eq!(note::event(&app.world,at).unwrap().instrument,Instrument::IronXylophone);
+    assert!(musical(&mut app).is_empty());
+    println!("NOTE_APP_INSTRUMENTS_OK iron=1 skull=1 glass_muted=1 cold=1 restored=1");
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_AXE,1));aim(&mut app,Vec3::new(8.5,150.5,9.0));app.mouse_left=true;
+    for _ in 0..120{if app.world.get_block(at).is_air(){break;}app.break_tick(0.05);}
+    assert_eq!(app.world.get_block(at),AIR);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_NOTE_BLOCK).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("NOTE_APP_OK place=1 right=1 hold=12 left=1 power=2 falling=0 reopen=1 drop=1");
+}
+
+#[cfg(test)]
+mod cave_vine_app_tests;

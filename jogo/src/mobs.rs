@@ -61,6 +61,8 @@ pub enum MobKind {
     MooshroomRed,
     MooshroomBrown,
     Wolf,
+    Armadillo,
+    Witch,
 }
 
 impl MobKind {
@@ -110,6 +112,14 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             burns_in_day:false,xp:(1,3),drop:(if kind==MobKind::Squid{crate::item::ITEM_INK_SAC}else{crate::item::ITEM_GLOW_INK_SAC},1,3),
             extra_drop:None,
         },
+        MobKind::Armadillo=>MobDef{kind,name:"tatu",max_health:crate::armadillo::HEALTH,speed:1.6,
+            half_width:0.35,height:0.65,hostile:false,neutral:false,home:Dimension::Overworld,
+            damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,burns_in_day:false,
+            xp:(1,3),drop:(crate::item::ITEM_ARMADILLO_SCUTE,0,0),extra_drop:None},
+        MobKind::Witch=>MobDef{kind,name:"bruxa",max_health:crate::witch::HEALTH,speed:2.5,
+            half_width:crate::witch::WIDTH/2.,height:crate::witch::HEIGHT,hostile:true,neutral:false,
+            home:Dimension::Overworld,damage:0.,attack_range:crate::witch::THROW_RADIUS,attack_cooldown_secs:3.,
+            aggro_range:16.,burns_in_day:false,xp:(5,5),drop:(crate::item::ITEM_REDSTONE,4,8),extra_drop:None},
         MobKind::Wolf=>MobDef{kind,name:"lobo",max_health:crate::wolf::WILD_HEALTH,speed:2.0,
             half_width:0.3,height:0.85,hostile:false,neutral:true,home:Dimension::Overworld,
             damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:16.,burns_in_day:false,
@@ -502,9 +512,13 @@ pub struct Mob {
     sheared: bool,
     pig_saddled: bool,
     pub(crate) pig_controlled: bool,
-    wolf_tamed:bool,wolf_sitting:bool,
+    wolf_tamed:bool,wolf_sitting:bool,wolf_collar:crate::dye_palette::DyeColor,wolf_variant:crate::wolf_variant::WolfVariant,
+    wolf_armor:Option<crate::item::ItemStack>,
+    armadillo_roll_left:f32,
     wool_color: crate::dye_palette::DyeColor,
     rng: u64,
+    pub(crate) witch: crate::witch::Runtime,
+    witch_seen:u8,witch_route:Option<crate::village_nav::RoutePrefix>,witch_retry:f32,
 }
 
 impl Mob {
@@ -541,9 +555,12 @@ impl Mob {
             eco_id: None,
             sheared: false,
             pig_saddled: false,pig_controlled:false,
-            wolf_tamed:false,wolf_sitting:false,
+            wolf_tamed:false,wolf_sitting:false,wolf_collar:crate::dye_palette::DyeColor::Red,wolf_variant:crate::wolf_variant::WolfVariant::Pale,wolf_armor:None,
+            armadillo_roll_left:0.,
             wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
+            witch: crate::witch::Runtime::default(),
+            witch_seen:0,witch_route:None,witch_retry:0.,
         }
     }
 
@@ -638,8 +655,53 @@ impl Mob {
         self.pos=pos;self.vel=vel;
         let moved=self.pos-prior;self.walk_phase+=moved.x.hypot(moved.z)*2.2;
     }
+    pub fn armadillo_rolled(&self)->bool{self.kind==MobKind::Armadillo&&self.armadillo_roll_left>0.}
+    pub(crate) fn armadillo_record(&self,now:u64)->Option<crate::armadillo::ArmadilloRecord>{
+        let left=|until:u64|until.saturating_sub(now).min(u16::MAX as u64)as u16;
+        let (juvenile_ticks,cooldown_ticks)=match crate::breeding::age(self,now){
+            crate::breeding::AnimalAge::Juvenile{until}=>(left(until),0),
+            crate::breeding::AnimalAge::Cooldown{until}=>(0,left(until)),
+            _=>(0,0),
+        };
+        (self.kind==MobKind::Armadillo&&self.health>0.).then_some(crate::armadillo::ArmadilloRecord{
+            id:self.id,rng:self.rng,pos:self.pos,yaw:self.yaw,health:self.health,roll_left:self.armadillo_roll_left,juvenile_ticks,cooldown_ticks})
+    }
+    pub(crate) fn from_armadillo_record(r:crate::armadillo::ArmadilloRecord,now:u64)->Self{
+        let mut m=Self::new(MobKind::Armadillo,r.pos,r.rng);m.id=r.id;m.rng=r.rng;m.yaw=r.yaw;
+        m.health=r.health;m.armadillo_roll_left=r.roll_left;
+        m.breeding=if r.juvenile_ticks>0{crate::breeding::AnimalAge::Juvenile{until:now.saturating_add(u64::from(r.juvenile_ticks))}}
+            else if r.cooldown_ticks>0{crate::breeding::AnimalAge::Cooldown{until:now.saturating_add(u64::from(r.cooldown_ticks))}}
+            else{crate::breeding::AnimalAge::Adult};
+        m.farm_kept=m.breeding!=crate::breeding::AnimalAge::Adult;m
+    }
+    pub(crate) fn armadillo_threat_tick(&mut self,threat:bool,grounded:bool,dt:f32){
+        if self.kind!=MobKind::Armadillo{return;}
+        if !grounded{self.armadillo_roll_left=0.;}
+        else if threat{self.armadillo_roll_left=crate::armadillo::CLEAR_SECS;}
+        else if self.armadillo_roll_left<=dt+1e-5{self.armadillo_roll_left=0.;}
+        else{self.armadillo_roll_left-=dt;}
+        if self.armadillo_rolled(){self.state=MobState::Idle;self.vel.x=0.;self.vel.z=0.;}
+    }
     pub fn wolf_tamed(&self)->bool{self.kind==MobKind::Wolf&&self.wolf_tamed}
+    pub fn wolf_variant(&self)->crate::wolf_variant::WolfVariant{self.wolf_variant}
+    /// QA fixture only: natural spawning stays disabled.
+    pub fn new_wolf_variant(pos:Vec3,seed:u64,variant:crate::wolf_variant::WolfVariant)->Self{
+        let mut m=Self::new(MobKind::Wolf,pos,seed);m.wolf_variant=variant;m
+    }
+    pub fn wolf_collar(&self)->crate::dye_palette::DyeColor{self.wolf_collar}
+    pub(crate) fn set_wolf_collar(&mut self,color:crate::dye_palette::DyeColor){
+        debug_assert!(self.wolf_tamed());self.wolf_collar=color;
+    }
     pub fn wolf_sitting(&self)->bool{self.wolf_tamed()&&self.wolf_sitting}
+    pub fn wolf_armor(&self)->Option<crate::item::ItemStack>{if self.kind==MobKind::Wolf{self.wolf_armor}else{None}}
+    pub(crate) fn wolf_equip_armor(&mut self,s:crate::item::ItemStack)->bool{
+        if !self.wolf_tamed()||self.health<=0.||self.is_juvenile()||self.eco_id.is_some()||self.wolf_armor.is_some()||!crate::wolf::valid_armor(s){return false;}
+        self.wolf_armor=Some(s);true
+    }
+    pub(crate) fn wolf_remove_armor(&mut self)->Option<crate::item::ItemStack>{
+        if !self.wolf_tamed()||self.health<=0.||self.eco_id.is_some(){return None;}
+        self.wolf_armor.take()
+    }
     pub fn wolf_angered(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&self.aggro_timer>0.}
     pub fn wolf_can_tame(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&!self.wolf_angered()&&self.health>0.}
     pub(crate) fn wolf_attempt_tame(&mut self)->crate::wolf::WolfUse{
@@ -661,11 +723,11 @@ impl Mob {
     pub(crate) fn wolf_record(&self)->Option<crate::wolf::WolfRecord>{
         (self.kind==MobKind::Wolf&&self.health>0.).then_some(crate::wolf::WolfRecord{
             id:self.id,rng:self.rng,pos:self.pos,yaw:self.yaw,health:self.health,
-            anger:self.aggro_timer,tamed:self.wolf_tamed,sitting:self.wolf_sitting})
+            anger:self.aggro_timer,tamed:self.wolf_tamed,sitting:self.wolf_sitting,collar:self.wolf_collar,variant:self.wolf_variant,armor:self.wolf_armor})
     }
     pub(crate) fn from_wolf_record(r:crate::wolf::WolfRecord)->Self{
         let mut m=Self::new(MobKind::Wolf,r.pos,r.rng);m.id=r.id;m.rng=r.rng;m.yaw=r.yaw;
-        m.health=r.health;m.aggro_timer=r.anger;m.wolf_tamed=r.tamed;m.wolf_sitting=r.sitting;m
+        m.health=r.health;m.aggro_timer=r.anger;m.wolf_tamed=r.tamed;m.wolf_sitting=r.sitting;m.wolf_collar=r.collar;m.wolf_variant=r.variant;m.wolf_armor=r.armor;m
     }
     pub fn wool_color(&self) -> crate::dye_palette::DyeColor { self.wool_color }
 
@@ -690,6 +752,59 @@ impl Mob {
         }
         self.sheared = true;
         Some(1 + (self.next_rand() % 3) as u8)
+    }
+
+    pub(crate) fn witch_record(&self)->Option<crate::witch::Record>{
+        (self.kind==MobKind::Witch&&self.health>0.).then_some(crate::witch::Record{
+            id:self.id,rng:self.rng,runtime:self.witch,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.wander_dir.x,self.wander_dir.z],
+        })
+    }
+    pub(crate) fn from_witch_record(r:crate::witch::Record)->Self{
+        let a=r.floats;let mut m=Self::new(MobKind::Witch,Vec3::new(a[0],a[1],a[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.witch=r.runtime;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];
+        m.health=a[7];m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.wander_dir=Vec3::new(a[13],0.,a[14]);m
+    }
+
+    fn tick_witch(&mut self,world:&World,dt:f32,target:Option<crate::witch::Target>,out:&mut MobOutcome){
+        use crate::witch::*;
+        self.witch.clock+=dt;
+        if self.witch.clock+1e-6<0.05{return;}
+        self.witch.clock=(self.witch.clock-0.05).max(0.);
+        let effects=self.effects;
+        if self.witch.drink.active.is_some(){
+            if let Some(done)=self.witch.drink.tick(){crate::alchemy::apply_potion_to_mob(self,done.spec(),1.);}
+        }else{
+            let eyes=self.pos+Vec3::new(0.,1.62,0.);
+            let ctx=DrinkContext{eyes_in_water:crate::block::is_water(world.get_block(eyes.block_pos())),
+                burning_or_recent_fire:self.burn_timer>0.,health:self.health,
+                target_distance_squared:target.map(|t|(t.pos-self.pos).dot(t.pos-self.pos))};
+            if let Some(drink)=choose_drink(ctx,&effects,||self.rand_f32()){
+                self.witch.drink.begin(drink);out.witch_sounds.push((self.pos,ActionSound::Drink));
+            }
+        }
+        if let Some(target)=target{
+            let from=self.pos+Vec3::new(0.,1.52,0.);
+            let aim=target.pos+Vec3::new(0.,0.52,0.);
+            let eye=self.pos+Vec3::new(0.,1.62,0.);
+            let sight=target.pos+Vec3::new(0.,1.62,0.)-eye;
+            let visible=sight.length()>0.01&&crate::raycast::raycast_collision(world,eye,sight,sight.length()).is_none();
+            if attack_due(&mut self.witch.attack_left,&mut self.witch_seen,visible){
+                if self.witch.drink.active.is_none(){
+                    out.witch_sounds.push((self.pos,ActionSound::Throw));
+                    let predicted=target.pos+target.velocity*0.05-self.pos;
+                    let horizontal=Vec3::new(predicted.x,0.,predicted.z).length();
+                    let selected=choose_throw(horizontal,target.health,&target.effects,||self.rand_f32());
+                    let dir=Vec3::new(predicted.x,aim.y-self.pos.y+horizontal*0.2,predicted.z);
+                    let velocity=throw_velocity(dir,||((self.next_rand()>>11)as f64)*(1.0/(1u64<<53)as f64));
+                    out.projectiles.push(Projectile::splash(from,velocity,splash_item(selected))
+                        .with_origin(crate::endgame::ProjectileOrigin::Mob{kind:MobKind::Witch,id:self.id}));
+                }
+            }
+        }else{
+            self.witch_seen=0;self.witch.attack_left=0;self.witch_route=None;self.witch_retry=0.;
+        }
     }
 
     fn next_rand(&mut self) -> u64 {
@@ -885,6 +1000,13 @@ impl Mob {
                 stacks.push(ItemStack::new(registry, item, count));
             }
         }
+        if self.kind==MobKind::Witch{
+            let items=[crate::item::ITEM_GLOWSTONE_DUST,crate::item::ITEM_SUGAR,crate::item::ITEM_SPIDER_EYE,
+                crate::item::ITEM_GLASS_BOTTLE,crate::item::ITEM_GUNPOWDER,crate::item::ITEM_STICK,crate::item::ITEM_STICK];
+            let rolls=1+self.next_rand()%3;
+            for _ in 0..rolls{let item=items[(self.next_rand()%7)as usize];let count=(self.next_rand()%3)as u8;
+                if count>0 {stacks.push(ItemStack::new(registry,item,count));}}
+        }
         // Candidate fallback, independent of meat cooking. Runtime Java loot
         // still takes precedence and is not supplemented here.
         if self.kind==MobKind::Rabbit && self.next_rand()%2==0 {
@@ -981,6 +1103,7 @@ pub struct MobOutcome {
     /// O mob já foi removido, sem evento de morte nem drop.
     pub creeper_explosions: Vec<Vec3>,
     pub squid_ink:Vec<(Vec3,bool)>,
+    pub witch_sounds:Vec<(Vec3,crate::witch::ActionSound)>,
 }
 
 impl MobOutcome {
@@ -1308,8 +1431,18 @@ pub fn update_mobs_weather_with_plate_probe(
     dt: f32,
     precipitating: bool,
     held_food: Option<ItemId>,
-    mut plate_contact: impl FnMut(&Mob),
+    plate_contact: impl FnMut(&Mob),
 ) -> MobOutcome {
+    update_mobs_weather_with_witch_target(mobs,world,player_pos,player_targetable,sun_elevation,dt,precipitating,held_food,None,plate_contact)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update_mobs_weather_with_witch_target(
+    mobs:&mut Vec<Mob>, world:&World, player_pos:Vec3, player_targetable:bool,
+    sun_elevation:f32, dt:f32, precipitating:bool, held_food:Option<ItemId>,
+    witch_target:Option<crate::witch::Target>,
+    mut plate_contact:impl FnMut(&Mob),
+)->MobOutcome{
     let dt = dt.min(0.05);
     let held_food = held_food.filter(|&item| {
         crate::breeding::is_livestock_food(item)
@@ -1333,6 +1466,7 @@ pub fn update_mobs_weather_with_plate_probe(
     // Camas/estações são reivindicações duráveis derivadas da memória
     // dos aldeões; novos donos reservam no mesmo passo, não no próximo.
     let mut claims=crate::village_claims::reconcile(world,mobs,player_pos,is_day,dt);
+    let mut witch_nav=crate::village_nav::NavBudget::default();
     // POIs já reservados neste passo (v13): (tipo, posição, dono).
     // A decisão da rotina confere a capacidade antes de reservar —
     // dois aldeões não disputam a mesma vaga de plantação/mercado.
@@ -1361,7 +1495,7 @@ pub fn update_mobs_weather_with_plate_probe(
                 }
                 EffectKind::Poison => {
                     if mob.health > 1.0 {
-                        mob.health = (mob.health - pulses as f32).max(1.0);
+                        mob.health = (mob.health - pulses as f32*if mob.kind==MobKind::Witch{0.15}else{1.}).max(1.0);
                         mob.hurt_timer = 0.35;
                     }
                 }
@@ -1391,6 +1525,10 @@ pub fn update_mobs_weather_with_plate_probe(
         }
         let to_player = player_pos - mob.pos;
         let dist_player = to_player.length();
+        if mob.kind==MobKind::Witch && world.is_resident(mob.pos.block_pos()){
+            let target=witch_target.filter(|_|player_targetable && dist_player<=def.aggro_range);
+            mob.tick_witch(world,dt,target,&mut outcome);
+        }
         let courtship = mob.courtship_target.filter(|&target| {
             let delta = target - mob.pos;
             matches!(mob.breeding, crate::breeding::AnimalAge::InLove { .. })
@@ -1410,7 +1548,7 @@ pub fn update_mobs_weather_with_plate_probe(
                 && mob.aggro_timer <= 0.0
                 && dist_player <= FOOD_FOLLOW_RANGE
                 && to_player.y.abs() <= FOOD_FOLLOW_MAX_DY
-                && crate::breeding::accepts_food(mob.kind, item)
+                && crate::breeding::accepts_food(mob.kind,item)&&!mob.armadillo_rolled()
                 && world.is_resident(mob.pos.block_pos())
         });
         if (mob.state == MobState::FollowFood && !follow_food)
@@ -1425,10 +1563,10 @@ pub fn update_mobs_weather_with_plate_probe(
                 mob.vel.z = 0.0;
             }
         }
-        if (mob.farm_kept||mob.kind.is_squid()||mob.kind==MobKind::Wolf) && !world.is_resident(mob.pos.block_pos()) {
+        if (mob.farm_kept||mob.kind.is_squid()||matches!(mob.kind,MobKind::Wolf|MobKind::Armadillo)) && !world.is_resident(mob.pos.block_pos()) {
             return true; // o curral não some quando seu chunk sai do streaming
         }
-        if mob.kind.is_village_mob() || mob.farm_kept || mob.kind.is_squid() || mob.kind==MobKind::Wolf {
+        if mob.kind.is_village_mob() || mob.farm_kept || mob.kind.is_squid() || matches!(mob.kind,MobKind::Wolf|MobKind::Armadillo) {
             if dist_player > 80.0 {
                 return true; // longe: congela, mas não some
             }
@@ -1514,7 +1652,8 @@ pub fn update_mobs_weather_with_plate_probe(
         let mut strike: Option<(u64, Vec3)> = None;
         let mut graze_probe = false;
 
-        if mob.wolf_tamed() {
+        if mob.armadillo_rolled(){mob.state=MobState::Idle;mob.vel.x=0.;mob.vel.z=0.;}
+        else if mob.wolf_tamed() {
             if mob.wolf_sitting(){
                 mob.state=MobState::Idle;
                 if mob.hurt_timer<=0.{mob.vel.x=0.;mob.vel.z=0.;}
@@ -1793,6 +1932,22 @@ pub fn update_mobs_weather_with_plate_probe(
                 let toward_player = Vec3::new(to_player.x, 0.0, to_player.z).normalized();
                 if mob.kind == MobKind::Creeper {
                     wish = if mob.creeper_fuse_secs > 0.0 { Vec3::ZERO } else { toward_player };
+                } else if mob.kind == MobKind::Witch {
+                    // Same stop criterion from Java: five consecutive visible ticks
+                    // AND squared distance <= attack-radius squared. Navigation
+                    // uses the shared bounded collision solver, with doors closed.
+                    if mob.witch.drink.active.is_some()||crate::witch::stop_navigation(to_player.dot(to_player),mob.witch_seen){
+                        mob.witch_route=None;wish=Vec3::ZERO;
+                    }else if mob.witch_seen>0{
+                        // Unobstructed direction; existing physics and step solver.
+                        mob.witch_route=None;wish=toward_player;
+                    }else{
+                        use crate::village_nav::{Follow,Purpose,follow};
+                        wish=match follow(world,mob.pos,player_pos.block_pos(),Purpose::Pursuit,
+                            &mut mob.witch_route,&mut mob.witch_retry,dt,&mut witch_nav){
+                            Follow::Move(dir)=>dir,_=>Vec3::ZERO,
+                        };
+                    }
                 } else if mob.kind == MobKind::Skeleton {
                     let horizontal = Vec3::new(to_player.x, 0.0, to_player.z).length();
                     wish = if horizontal < 5.0 {
@@ -1916,7 +2071,7 @@ pub fn update_mobs_weather_with_plate_probe(
         if let Some((target_id, dir)) = strike {
             outcome.mob_hits.push((target_id, (def.damage + mob.effects.attack_bonus()).max(0.0), dir));
         }
-        if mob.kind == MobKind::Skeleton && mob.state == MobState::Chase {
+        if matches!(mob.kind,MobKind::Skeleton|MobKind::Witch) && mob.state == MobState::Chase {
             mob.yaw = (-to_player.x).atan2(-to_player.z);
         } else if wish.length() > 0.0 {
             mob.yaw = (-wish.x).atan2(-wish.z);
@@ -1924,7 +2079,8 @@ pub fn update_mobs_weather_with_plate_probe(
 
         // Física: gravidade, andar, pular bloco de 1 de altura se barrado.
         // Knockback decai em vez de ser apagado pelo controle direto.
-        let speed = def.speed * speed_scale * mob.effects.speed_multiplier();
+        let speed = if mob.kind==MobKind::Witch&&mob.witch.drink.active.is_some(){0.}
+            else{def.speed * speed_scale * mob.effects.speed_multiplier()};
         // Correnteza empurra mob também (fonte parada, não); quem
         // voa não é empurrado. O knockback desconta o fluxo do
         // passo anterior para não acumular empurrão sobre empurrão.
@@ -2004,7 +2160,7 @@ pub fn update_mobs_weather_with_plate_probe(
         // Golpe no jogador com cooldown.
         if (def.hostile || mob.aggro_timer > 0.0)
             && player_targetable
-            && !matches!(mob.kind, MobKind::Skeleton | MobKind::Creeper | MobKind::Wolf)
+            && !matches!(mob.kind, MobKind::Skeleton | MobKind::Creeper | MobKind::Wolf | MobKind::Witch)
             && dist_player <= def.attack_range
             && mob.attack_cooldown <= 0.0
         {
@@ -2362,7 +2518,7 @@ impl Spawner {
                         continue;
                     }
                 }
-                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf => {
+                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf | MobKind::Armadillo | MobKind::Witch => {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }

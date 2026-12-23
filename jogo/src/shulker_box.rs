@@ -150,7 +150,7 @@ impl ShulkerBoxes {
     /// permite caixas aninhadas, nem por rotas sem interface.
     pub fn insert(&mut self, anchor: BoxAnchor, stack: ItemStack, items: &ItemRegistry) -> Option<ItemStack> {
         let Some(id) = self.at(anchor) else { return Some(stack); };
-        if !valid_contents(stack,items) { return Some(stack); }
+        if !valid_optional_contents(stack,items) { return Some(stack); }
         self.records.get_mut(&id).expect("índice validado").chest.add(stack,items)
     }
 
@@ -158,7 +158,7 @@ impl ShulkerBoxes {
         items: &ItemRegistry) -> Option<ItemStack>
     {
         let Some(id) = self.at(anchor) else { return cursor; };
-        if cursor.is_some_and(|s| !valid_contents(s,items)) { return cursor; }
+        if cursor.is_some_and(|s| !valid_optional_contents(s,items)) { return cursor; }
         self.records.get_mut(&id).expect("índice validado").chest.click_slot(slot,cursor,right,items)
     }
 
@@ -190,7 +190,7 @@ impl ShulkerBoxes {
         if next == 0 || records.len() > MAX_BOXES { return Err(BoxError::Invalid); }
         let mut placed = HashMap::new();
         for (&id,row) in &records {
-            if id.get() >= next || row.chest.slots.iter().flatten().any(|&s| !valid_contents(s,items)) {
+            if id.get() >= next || row.chest.slots.iter().flatten().any(|&s| !valid_optional_contents(s,items)) {
                 return Err(BoxError::Invalid);
             }
             if let BoxOwner::Placed(anchor) = row.owner {
@@ -203,4 +203,10 @@ impl ShulkerBoxes {
 
 pub(crate) fn valid_contents(stack: ItemStack, items: &ItemRegistry) -> bool {
     stack.item != SHULKER_BOX_ITEM && stack.shulker_box.is_none() && persistable_stack(stack,items)
+}
+
+/// V36/V37 optional profiles have no V94 fish envelope of their own.
+/// Reject the new payload at every entry instead of silently downgrading.
+pub(crate) fn valid_optional_contents(stack:ItemStack,items:&ItemRegistry)->bool{
+    stack.fish_bucket_health.is_none()&&stack.item!=crate::item::ITEM_SALMON_BUCKET&&valid_contents(stack,items)
 }

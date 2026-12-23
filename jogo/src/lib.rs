@@ -5,6 +5,7 @@
 //! A janela/GPU (`render`, feature opcional) é só uma casca sobre este núcleo.
 
 pub mod alchemy;
+pub mod witch;
 pub mod ambience;
 pub mod anim;
 pub mod audio;
@@ -33,6 +34,8 @@ pub mod cat_spawn;
 pub mod cat_village;
 pub mod cat_qa;
 pub mod wolf;
+pub mod wolf_variant;
+pub mod armadillo;
 #[cfg(feature = "qa-cat-arena")]
 pub mod cat_arena;
 pub mod horse;
@@ -54,6 +57,8 @@ pub mod enchant;
 pub mod experience;
 pub mod farming;
 pub mod cocoa;
+pub mod sweet_berry;
+pub mod cave_vine;
 pub mod farm_save;
 pub mod fishing;
 pub mod flight;
@@ -164,3 +169,4 @@ pub mod hanging_sign;
 pub mod armor_stand;
 pub mod flower_pot;
 pub mod barrel;
+pub mod note_block;

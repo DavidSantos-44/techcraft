@@ -129,6 +129,11 @@ mod tests {
         }
         let has_geral19=std::env::var_os("TECHCRAFT_TEST_GENERAL19_ROOT").as_deref()==Some(root.as_os_str());
         if has_geral19 { expected.extend(["qa-barris","qa-cacau-e-biscoito"]); }
+        let has_geral20=std::env::var_os("TECHCRAFT_TEST_GENERAL20_ROOT").as_deref()==Some(root.as_os_str());
+        let scenes20=["qa-farol-e-efeitos-sobrepostos","qa-nove-lobos-e-coleiras","qa-tatu-e-filhote","qa-salmao-e-bacalhau",
+            "qa-bruxa","qa-bloco-musical","qa-bagas-doces-e-luminosas"];
+        if has_geral20 {expected.extend(scenes20);}
+
         expected.sort_unstable();
         let mut actual: Vec<_> = entries.iter().map(|entry| entry.slug.as_str()).collect();
         actual.sort_unstable();
@@ -379,6 +384,29 @@ mod tests {
             app.load_save_with_phantom_scope(&snow.save_path,Some(&root),None,Some(&root),true).unwrap();
             assert!(app.survival.armor.iter().all(Option::is_none));
             println!("GENERAL19_MACHINE_MENU_OK stations=6 growth=1 bottle=1 sheep=1 paper=1 helmet=1 elytra=1 source_unchanged=1");
+        }
+
+        if has_geral20{
+            for slug in scenes20{
+                let e=entry(slug);let source=fs::read(&e.save_path).unwrap();
+                app.load_save_with_phantom_scope(&e.save_path,Some(&root),None,Some(&root),true).unwrap();
+                match slug{
+                    "qa-farol-e-efeitos-sobrepostos"=>{assert_eq!(app.beacons.len(),1);assert_eq!(crate::beacon::beacon_level(&app.world,IVec3::new(8,194,8)),4);},
+                    "qa-nove-lobos-e-coleiras"=>{assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Wolf).count(),9);},
+                    "qa-tatu-e-filhote"=>{assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Armadillo).count(),2);},
+                    "qa-salmao-e-bacalhau"=>{assert_eq!(app.cod.records().count(),2);},
+                    "qa-bruxa"=>{assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Witch).count(),1);},
+                    "qa-bloco-musical"=>assert!(crate::note_block::qa_scope(&app.world)),
+                    "qa-bagas-doces-e-luminosas"=>assert!(crate::cave_vine::State::from_id(app.world.get_block(IVec3::new(4,152,4))).is_some()),
+                    _=>unreachable!(),
+                }
+                assert_eq!(fs::read(&e.save_path).unwrap(),source);
+                app.load_save_with_phantom_scope(&snow.save_path,Some(&root),None,Some(&root),true).unwrap();
+                assert!(app.beacons.is_empty());
+                assert_eq!(app.cod.records().count(),0);
+                assert!(!app.mobs.iter().any(|m|matches!(m.kind,MobKind::Armadillo|MobKind::Witch)));
+            }
+            println!("GENERAL20_SCENES_MENU_OK worlds=7 switch=14 source_unchanged=7 isolated=1");
         }
 
         // O arquivo que passou pelo lançador também é decodificado de verdade.

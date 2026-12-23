@@ -169,6 +169,29 @@ pub(crate) fn verified_generic_ejection(item:ItemId)->bool{
         |ITEM_REDSTONE_ORE|ITEM_ROTTEN_FLESH|ITEM_SANDSTONE|ITEM_SHULKER_SHELL
         |ITEM_SMOKER|ITEM_SNOW_BLOCK|ITEM_SOUL_SAND|ITEM_SPRUCE_LEAVES
         |ITEM_SPRUCE_LOG|ITEM_SPRUCE_PLANKS|ITEM_STONE_BRICKS
+        // Mais 81 registros 1.21.1: Items e Blocks, interface e
+        // cadeia de construtores auditados. Sem registro especial.
+        |ITEM_BARREL|ITEM_BEEHIVE|ITEM_BEETROOT_SEEDS|ITEM_BEETROOT_SOUP
+        |ITEM_BEE_NEST|ITEM_BOOK|ITEM_BOW|ITEM_BROWN_MUSHROOM
+        |ITEM_CAKE|ITEM_CARROT|ITEM_CARROT_ON_A_STICK|ITEM_CHORUS_FLOWER
+        |ITEM_CHORUS_FRUIT|ITEM_CHORUS_STEM|crate::dye_palette::COCOA_BEANS_ITEM|ITEM_COMPARATOR
+        |ITEM_COMPASS|ITEM_COOKIE|ITEM_INFERNAL_FUNGUS|ITEM_DEAD_BUSH
+        |ITEM_DIAMOND_AXE|ITEM_DIAMOND_HOE|ITEM_DIAMOND_PICKAXE|ITEM_DIAMOND_SHOVEL
+        |ITEM_DIAMOND_SWORD|ITEM_DIRT_PATH|ITEM_DRAGON_BREATH|ITEM_DRAGON_EGG
+        |ITEM_ENCHANTED_BOOK|ITEM_EYE_OF_ENDER|ITEM_ENDER_PEARL|ITEM_END_CRYSTAL
+        |ITEM_FINAL_FRAME|ITEM_FISHING_ROD|ITEM_GLOW_INK_SAC|ITEM_GLOW_ITEM_FRAME
+        |ITEM_HONEY_BOTTLE|ITEM_INK_SAC|ITEM_IRON_AXE|ITEM_IRON_HOE
+        |ITEM_IRON_PICKAXE|ITEM_IRON_SHOVEL|ITEM_IRON_SWORD|ITEM_ITEM_FRAME
+        |ITEM_JACK_O_LANTERN|ITEM_MELON_BLOCK|ITEM_MELON_SEEDS|ITEM_MILK_BUCKET
+        |ITEM_MUSHROOM_STEW|ITEM_INFERNAL_BRICKS|ITEM_NETHER_WART|ITEM_CRIMSON_LEAVES
+        |ITEM_WOODEN_DOOR|ITEM_OAK_HANGING_SIGN|ITEM_OAK_SIGN|ITEM_PAINTING
+        |ITEM_POISONOUS_POTATO|ITEM_FLOWER|ITEM_POTATO|ITEM_PUMPKIN
+        |ITEM_PUMPKIN_PIE|ITEM_PUMPKIN_SEEDS|ITEM_RABBIT_STEW|ITEM_REDSTONE_TORCH
+        |ITEM_BED|ITEM_RED_MUSHROOM|ITEM_REPEATER|ITEM_STONE_AXE
+        |ITEM_STONE_HOE|ITEM_STONE_PICKAXE|ITEM_PRESSURE_PLATE|ITEM_STONE_SHOVEL
+        |ITEM_STONE_SWORD|ITEM_STRING|ITEM_TORCH|ITEM_SEEDS
+        |ITEM_WOODEN_AXE|ITEM_WOODEN_HOE|ITEM_WOODEN_PICKAXE|ITEM_WOODEN_SHOVEL
+        |ITEM_WOODEN_SWORD
     )
 }
 pub fn ejection(stack:ItemStack,p:IVec3,facing:u8,random:u64)->DroppedItem{
@@ -217,6 +240,16 @@ mod registry_tests{
         for (i,&n) in seen.iter().enumerate(){if [0,3,8].contains(&i){assert!((2800..3200).contains(&n));}else{assert_eq!(n,0);}}
         println!("DROPPER_REGISTRY_OK states=24 facings=6 comparator=15 random_slots=3");
     }
+}
+
+/// Java 1.21.1 ArrowItem.asProjectile supplies a copyWithCount(1)
+/// to the arrow constructor. Only non-default pickup data needs a V98
+/// record; plain arrows keep the identical V78 code and save layout.
+pub(crate) fn arrow_pickup_metadata(stack:ItemStack,items:&ItemRegistry)->Option<Option<ItemStack>>{
+    if stack.item!=crate::item::ITEM_ARROW||stack.count!=1||stack.durability.is_some()
+        ||stack.hive_payload.is_some()||stack.shulker_box.is_some()
+        ||!crate::item::persistable_stack(stack,items){return None;}
+    Some((stack!=ItemStack::new(items,crate::item::ITEM_ARROW,1)).then_some(stack))
 }
 
 /// Dispenser-native projectile; never converted into a generic dropped

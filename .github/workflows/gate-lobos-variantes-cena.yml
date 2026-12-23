@@ -1,0 +1,44 @@
+name: "TechCraft: cena nove lobos QA"
+on:
+  push:
+    branches: ['dot/qa-lobos-variantes-cena']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Preparar e abrir mundo descartável pelo App
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP "techcraft-nine-wolf-qa"
+          $out=@(cargo +stable run --locked --example dot_qa_lobos_variantes -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not (($out -join "`n").Contains('GENERAL_WOLF_VARIANTS_PREPARE_OK variants=9 collars=9 seated=9 version=82 source_unchanged=1'))){throw "preparador"}
+          $env:TECHCRAFT_TEST_GENERAL_WOLF_VARIANTS_ROOT=$root
+          $out=@(cargo +stable test --locked --features qa-wolf-entity-atlas,audio,qa-end-native,qa-cat-arena --lib wolf_variants_prepared_app_exact_layers_and_reload -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not (($out -join "`n").Contains('GENERAL_WOLF_VARIANTS_PREPARED_APP_OK layers=9 dye=1 reopened=1 source_before_save_unchanged=1'))){throw "App"}
+      - name: Todos os alvos com e sem atlas de entidades
+        working-directory: jogo
+        run: |
+          cargo +stable check --locked --features qa-wolf-entity-atlas,audio,qa-end-native,qa-cat-arena --all-targets
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena --all-targets

@@ -1,0 +1,83 @@
+name: "TechCraft: Geral19 mais peixe V94/V96 (33 rodapes)"
+on:
+  push:
+    branches: ['dot/qa-geral19-peixes-v96']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  integration:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 801f7f0d6b8b7787c8b1e0ff7d763f954b49e8c8
+          path: baseline-g19
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Alvo isolado do candidato
+        shell: pwsh
+        run: |
+          $target=Join-Path $env:RUNNER_TEMP 'tc-g19-fish-target'
+          "CARGO_TARGET_DIR=$target" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Atlas base exato, ambas as configurações
+        shell: pwsh
+        run: |
+          @'
+          fn main(){let atlas=jogo_voxel::texture::generate_atlas();
+          let path=std::env::args_os().nth(1).unwrap();
+          std::fs::write(path,&atlas).unwrap();
+          println!("G19_ATLAS_BASE layers={} bytes={}",jogo_voxel::texture::ATLAS_LAYERS,atlas.len());}
+          '@ | Set-Content -Encoding utf8 baseline-g19/jogo/examples/qa_atlas_base_hash.rs
+          foreach($mode in @('default','jukebox')){
+            $base=Join-Path $env:RUNNER_TEMP ("g19-$mode-base.bin")
+            $candidate=Join-Path $env:RUNNER_TEMP ("g19-$mode-prefix.bin")
+            [string[]]$features=if($mode -eq 'jukebox'){@('--features','experimental-jukebox')}else{@('--no-default-features')}
+            # Keep the original checkout and candidate crate artifacts disjoint.
+            $env:CARGO_TARGET_DIR=Join-Path $env:RUNNER_TEMP "tc-g19-atlas-baseline"
+            Push-Location baseline-g19/jogo
+            cargo +stable run --locked @features --example qa_atlas_base_hash -- $base
+            $status=$LASTEXITCODE
+            Pop-Location
+            if($status -ne 0){throw "base $mode"}
+            $env:CARGO_TARGET_DIR=Join-Path $env:RUNNER_TEMP "tc-g19-fish-target"
+            Push-Location jogo
+            cargo +stable run --locked @features --example dot_qa_g19_atlas_prefix -- $candidate
+            $status=$LASTEXITCODE
+            Pop-Location
+            if($status -ne 0){throw "prefix $mode"}
+            $a=(Get-FileHash $base -Algorithm SHA256).Hash
+            $b=(Get-FileHash $candidate -Algorithm SHA256).Hash
+            if($a -cne $b -or (Get-Item $base).Length -ne (Get-Item $candidate).Length){throw "atlas antigo mudou $mode"}
+            Write-Output "GENERAL19_ATLAS_PREFIX_OK mode=$mode sha256=$a appended=2"
+            Remove-Item $base,$candidate
+          }
+      - name: Cadeia completa V96 e AVN1 com mesmo estado
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app'
+          $out=@(cargo +stable test --locked --features $features --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            'GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1',
+            'GENERAL_FISH_33_FOOTERS_OK advancement=69 species=96 bucket=94 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 reopens=2 corrupt=1 stripped=2 removal=2 barrel_fish=1 exact=1'
+          )){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Regressões da integração
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_bacalhau --test dot_backup_versoes --test dot_rio_proveniencia --test telas_chefes --test modelos_mobs
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

@@ -6,7 +6,8 @@ use crate::{
     chunk::ChunkPos,
     dimension::Dimension,
     fluid::{pour_bucket, PourOutcome},
-    item::{Inventory, ItemRegistry, ItemStack, ITEM_BUCKET, ITEM_COD_BUCKET, ITEM_WATER_BUCKET},
+    item::{Inventory, ItemName, ItemRegistry, ItemStack, ItemId, ITEM_BUCKET, ITEM_COD_BUCKET, ITEM_WATER_BUCKET, ITEM_SALMON_BUCKET, ITEM_COD, ITEM_SALMON},
+    survival::GameMode,
     math::{IVec3, Vec3},
     vehicle,
     world::World,
@@ -19,17 +20,48 @@ const HALF: f32 = 0.19;
 const HEIGHT: f32 = 0.24;
 const DT: f32 = 0.1;
 
+/// Uma frota, um orçamento de simulação; só os dados variam por espécie.
+#[repr(u8)]
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub enum FishSpecies{#[default] Cod=0,Salmon=1}
+impl FishSpecies{
+    pub fn from_id(n:u8)->Option<Self>{match n{0=>Some(Self::Cod),1=>Some(Self::Salmon),_=>None}}
+    pub fn from_bucket(item:ItemId)->Option<Self>{match item{ITEM_COD_BUCKET=>Some(Self::Cod),ITEM_SALMON_BUCKET=>Some(Self::Salmon),_=>None}}
+    pub fn bucket(self)->ItemId{match self{Self::Cod=>ITEM_COD_BUCKET,Self::Salmon=>ITEM_SALMON_BUCKET}}
+    pub fn loot(self)->ItemId{match self{Self::Cod=>ITEM_COD,Self::Salmon=>ITEM_SALMON}}
+    pub fn body(self)->(f32,f32){match self{Self::Cod=>(HALF,HEIGHT),Self::Salmon=>(0.35,0.4)}}
+}
+
+
+/// Saúde persistida pelo componente de balde. Ausência no item legado
+/// representa balde de catálogo (peixe saudável por padrão).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BucketFishHealth(std::num::NonZeroU8);
+impl BucketFishHealth {
+    pub fn new(health:u8)->Option<Self>{if (1..=3).contains(&health){Some(Self(std::num::NonZeroU8::new(health)?))}else{None}}
+    pub fn get(self)->u8{self.0.get()}
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CodRecord {
+    pub species:FishSpecies,
     pub id: u32,
     pub pos: Vec3,
     pub yaw: f32,
     pub health: u8,
+    pub name: Option<ItemName>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CodCapture {
+    pub id:u32,
+    pub item:ItemId,
+    pub overflow:Option<ItemStack>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CodRelease {
     pub id: u32,
     pub changed: Option<IVec3>,
+    pub evaporated:bool,
 }
 #[derive(Clone, Copy)]
 struct Cod {
@@ -82,7 +114,9 @@ pub fn validate_records(rows: &[CodRecord]) -> bool {
             r.id != 0
                 && ids.insert(r.id)
                 && r.health <= 3
+                && !r.name.is_some_and(|n|n.is_empty()||r.health==0)
                 && ((r.id & NATURAL == 0) == (r.health > 0))
+                && (r.id&NATURAL==0||r.species==FishSpecies::Cod)
                 && vehicle::finite(r.pos)
                 && r.pos.x.abs() <= 30_000_000.
                 && r.pos.z.abs() <= 30_000_000.
@@ -90,14 +124,16 @@ pub fn validate_records(rows: &[CodRecord]) -> bool {
                 && r.yaw.is_finite()
         })
 }
-pub fn submerged(world: &World, p: Vec3) -> bool {
+pub fn submerged(world:&World,p:Vec3)->bool{submerged_species(world,p,FishSpecies::Cod)}
+pub fn submerged_species(world:&World,p:Vec3,species:FishSpecies)->bool{
+    let (half,height)=species.body();
     if !vehicle::finite(p) {
         return false;
     }
-    let axis = [-HALF, HALF];
+    let axis = [-half, half];
     axis.into_iter().all(|dx| {
         axis.into_iter().all(|dz| {
-            [0., HEIGHT].into_iter().all(|dy| {
+            [0., height].into_iter().all(|dy| {
                 let at = p + Vec3::new(dx, dy, dz);
                 let b = at.block_pos();
                 if !world.is_resident(b) {
@@ -118,6 +154,11 @@ impl CodFleet {
     pub fn records(&self) -> impl Iterator<Item = &CodRecord> {
         self.fish.iter().map(|f| &f.record)
     }
+    // The renderer reuses wetness from the simulation, not a second
+    // world query per fish per frame.
+    pub fn render_records(&self)->impl Iterator<Item=(&CodRecord,bool)>{
+        self.fish.iter().map(|f|(&f.record,f.dry_steps==0))
+    }
     pub fn archive(&self) -> Vec<CodRecord> {
         let mut rows: Vec<_> = self
             .fish
@@ -126,10 +167,12 @@ impl CodFleet {
             .map(|f| f.record)
             .collect();
         rows.extend(self.removed.iter().map(|&id| CodRecord {
+            species:FishSpecies::Cod,
             id,
             pos: Vec3::ZERO,
             yaw: 0.,
             health: 0,
+            name: None,
         }));
         rows.sort_unstable_by_key(|r| r.id);
         rows
@@ -183,10 +226,12 @@ impl CodFleet {
             if submerged(world, p) {
                 self.fish.push(Cod {
                     record: CodRecord {
+                        species:FishSpecies::Cod,
                         id,
                         pos: p,
                         yaw: 0.,
                         health: 3,
+                        name: None,
                     },
                     home: Some(chunk),
                     heading: h,
@@ -209,13 +254,13 @@ impl CodFleet {
             self.fish
                 .iter()
                 .filter(|f| {
-                    (f.record.pos - eye).length() <= reach + 1. && submerged(w, f.record.pos)
+                    (f.record.pos - eye).length() <= reach + 1. && f.record.health>0
                 })
                 .map(|f| {
                     (
                         f.record.id,
                         f.record.pos,
-                        vehicle::body(f.record.pos, HALF, HEIGHT),
+                        {let (half,height)=f.record.species.body();vehicle::body(f.record.pos,half,height)},
                     )
                 }),
         )
@@ -228,20 +273,30 @@ impl CodFleet {
         eye: Vec3,
         dir: Vec3,
     ) -> Option<u32> {
-        let slot = inventory.selected;
-        if inventory.slots.get(slot).copied().flatten()?
-            != ItemStack::new(reg, ITEM_WATER_BUCKET, 1)
-        {
-            return None;
-        }
-        let id = self.target(w, eye, dir, 4.5)?;
-        let i = self.fish.iter().position(|f| f.record.id == id)?;
-        if id & NATURAL != 0 && self.removed.len() + self.placed >= ARCHIVE_CAP {
-            return None;
-        }
+        self.capture_selected_mode(w,inventory,reg,eye,dir,GameMode::Survival).map(|r|r.id)
+    }
+    /// 1.21.1 Bucketable calls createFilledResult(..., false).
+    /// Infinite materials keep their source bucket and add (or drop)
+    /// the output even if a matching bucket already exists.
+    pub fn capture_selected_mode(
+        &mut self,w:&World,inventory:&mut Inventory,reg:&ItemRegistry,
+        eye:Vec3,dir:Vec3,mode:GameMode,
+    )->Option<CodCapture>{
+        let slot=inventory.selected;
+        let held=inventory.slots.get(slot).copied().flatten()?;
+        if held.item!=ITEM_WATER_BUCKET||held.count!=1||!crate::item::persistable_stack(held,reg)
+            ||held.hive_payload.is_some()||held.shulker_box.is_some()||held.fish_bucket_health.is_some()
+            ||held.durability.is_some()||!held.enchants.is_empty(){return None;}
+        let id=self.target(w,eye,dir,4.5)?;
+        let i=self.fish.iter().position(|f|f.record.id==id)?;
+        if id&NATURAL!=0&&self.removed.len()+self.placed>=ARCHIVE_CAP{return None;}
+        let record=self.fish[i].record;
+        let mut filled=ItemStack::new(reg,record.species.bucket(),1);
+        filled.fish_bucket_health=Some(BucketFishHealth::new(record.health)?);
+        filled.name=record.name;
         self.remove_at(i);
-        inventory.slots[slot] = Some(ItemStack::new(reg, ITEM_COD_BUCKET, 1));
-        Some(id)
+        let overflow=if mode.is_creative(){inventory.add(filled,reg)}else{inventory.slots[slot]=Some(filled);None};
+        Some(CodCapture{id,item:filled.item,overflow})
     }
     fn remove_at(&mut self, i: usize) -> CodRecord {
         let r = self.fish.swap_remove(i).record;
@@ -265,9 +320,14 @@ impl CodFleet {
         reg: &ItemRegistry,
         b: IVec3,
     ) -> Option<CodRelease> {
+        self.release_selected_mode(w,inventory,reg,b,GameMode::Survival)
+    }
+    pub fn release_selected_mode(&mut self,w:&mut World,inventory:&mut Inventory,reg:&ItemRegistry,b:IVec3,mode:GameMode)->Option<CodRelease>{
         let slot = inventory.selected;
-        if inventory.slots.get(slot).copied().flatten()? != ItemStack::new(reg, ITEM_COD_BUCKET, 1)
-            || w.dimension.water_evaporates()
+        let held=inventory.slots.get(slot).copied().flatten()?;
+        let species=FishSpecies::from_bucket(held.item)?;
+        if held.count!=1||!crate::item::persistable_stack(held,reg)
+            ||held.shulker_box.is_some()||held.hive_payload.is_some()||held.durability.is_some()||!held.enchants.is_empty()
             || !w.is_resident(b)
             || self.removed.len() + self.placed >= ARCHIVE_CAP
             || self.fish.len() >= LIVE_CAP
@@ -280,31 +340,36 @@ impl CodFleet {
             .filter(|id| *id < NATURAL)?;
         let p = Vec3::new(b.x as f32 + 0.5, b.y as f32 + 0.3, b.z as f32 + 0.5);
         let before = w.get_block(b);
-        let already = submerged(w, p);
-        if !already
-            && (!(before.is_air() || is_water(before))
-                || pour_bucket(w, b, ITEM_WATER_BUCKET) != Some(PourOutcome::Placed))
-        {
-            return None;
-        }
-        debug_assert!(submerged(w, p));
+        let already = submerged_species(w,p,species);
+        let (changed,evaporated)=if already {(None,false)}else{
+            if !(before.is_air()||is_water(before)){return None;}
+            match pour_bucket(w,b,ITEM_WATER_BUCKET)?{
+                PourOutcome::Placed=>(Some(b),false),
+                PourOutcome::Evaporated=>(None,true),
+            }
+        };
+        // A successful ultra-warm pour still spawns the bucket entity.
+        // Do not create water or change the approved fluid solver.
+        debug_assert!(evaporated||submerged_species(w,p,species));
         self.last_released = next;
         self.placed += 1;
         self.fish.push(Cod {
             record: CodRecord {
+                species,
                 id: next,
                 pos: p,
                 yaw: 0.,
-                health: 3,
+                health: held.fish_bucket_health.map_or(3,BucketFishHealth::get),
+                name: held.name,
             },
             home: None,
             heading: mix(u64::from(next)),
             dry_steps: 0,
         });
-        inventory.slots[slot] = Some(ItemStack::new(reg, ITEM_BUCKET, 1));
+        if !mode.is_creative(){inventory.slots[slot] = Some(ItemStack::new(reg, ITEM_BUCKET, 1));}
         Some(CodRelease {
             id: next,
-            changed: (!already).then_some(b),
+            changed,evaporated,
         })
     }
     /// 10 Hz, no máximo oito peixes/frame; nenhuma consulta de mundo vazia.
@@ -330,7 +395,7 @@ impl CodFleet {
             if (f.record.pos - near).length() > 32. || !w.is_resident(f.record.pos.block_pos()) {
                 continue;
             }
-            if !submerged(w, f.record.pos) {
+            if !submerged_species(w,f.record.pos,f.record.species) {
                 f.dry_steps = f.dry_steps.saturating_add(1);
                 if f.dry_steps >= 50 && (f.dry_steps - 50) % 10 == 0 {
                     f.record.health -= 1;
@@ -361,7 +426,7 @@ impl CodFleet {
                 {
                     continue;
                 }
-                if submerged(w, q) {
+                if submerged_species(w,q,f.record.species) {
                     f.record.pos = q;
                     f.record.yaw = heading.rem_euclid(std::f32::consts::TAU);
                     break;

@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 161+16+1+12+1+3+5+10+24+6+12); // Paleta, dente-de-leão, observador.
+    assert_eq!(block_mappings().len(), 161+16+1+12+1+3+5+10+24+6+12+4+1+54); // Paleta, dente-de-leão, observador.
     for color in jogo_voxel::dye_palette::DyeColor::ALL {
         assert!(block_mappings().iter().any(|m|m.block==color.block()&&m.blockstate==color.art().block_id));
     }
@@ -462,6 +462,11 @@ fn is_full_cube_equivale_shape_boxes() {
     for id in 0..registry.len() as u16 {
         let block = BlockId(id);
         let full = shape_boxes(block) == vec![([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
+        // A idade madura do arbusto tem seleção unitária em Java,
+        // mas o bloco não tem colisão/oclusão e continua sendo planta.
+        if jogo_voxel::sweet_berry::age(block)==Some(3){
+            assert!(full);assert!(!registry.get(block).solid);assert!(!is_full_cube(block));continue;
+        }
         assert_eq!(is_full_cube(block), full, "divergência no bloco {id}");
     }
 }
@@ -818,4 +823,19 @@ fn barrel_open_models_six_faces(){
  println!("BARREL_LOCAL_MODEL_OK states=6 quads_each=6 tiles=3 atlas_append=1");
  println!("BARREL_OPEN_MODELS_OK poses=6 open_faces=6 total_models=12 local_texture=1");
 
+}
+
+#[test]
+fn note_block_all_states_alias_one_local_model(){
+    use jogo_voxel::{note_block as note,texture as t,texpack::tile_for_texture_path};
+    let models=HashMap::from([
+      ("block/cube_all".into(),json(r##"{"parent":"block/cube","textures":{"down":"#all","up":"#all","north":"#all","south":"#all","west":"#all","east":"#all"}}"##)),
+      ("block/cube".into(),fixture_models()["block/cube"].clone()),
+      ("block/note_block".into(),json(r#"{"parent":"block/cube_all","textures":{"all":"block/note_block"}}"#))]);
+    let states=HashMap::from([("note_block".into(),json(r#"{"variants":{"":{"model":"block/note_block"}}}"#))]);
+    let bake=bake_models(&states,&models,BlockRegistry::new().len());
+    let base=bake.quads(BlockId(note::FIRST)).unwrap();assert_eq!(base.len(),6);assert!(base.iter().all(|q|q.tile==t::TILE_NOTE_BLOCK));
+    for id in note::FIRST..=note::LAST{assert_eq!(bake.quads(BlockId(id)).unwrap(),base);}
+    assert_eq!(tile_for_texture_path("block/note_block"),Some(t::TILE_NOTE_BLOCK));
+    println!("NOTE_LOCAL_MODEL_OK states=50 shared=1 quads=6 fixture_only=1");
 }

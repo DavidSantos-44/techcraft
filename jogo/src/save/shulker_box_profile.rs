@@ -41,7 +41,7 @@ pub fn collect_hopper_extensions<'a>(
     for (world,tech) in worlds {
         for (&pos,node) in &tech.kinetic.nodes {
             let Some(&tail)=node.hopper_extra_qa.as_deref() else { continue; };
-            if world.get_block(pos)!=crate::block::HOPPER || rows.len()>=CAP_HOPPER_ROWS {
+            if world.get_block(pos)!=crate::block::HOPPER || rows.len()>=CAP_HOPPER_ROWS||tail.iter().flatten().any(|s|s.fish_bucket_health.is_some()||s.item==crate::item::ITEM_SALMON_BUCKET) {
                 return Err(corrupt());
             }
             rows.push(HopperExtension {dimension:world.dimension.id(),pos,tail});
@@ -57,7 +57,7 @@ fn apply_hoppers(model:&mut SaveGame,rows:&[HopperExtension],items:&ItemRegistry
     }
     for entry in rows {
         if entry.tail.iter().all(Option::is_none)
-            || entry.tail.iter().flatten().any(|&stack|!crate::shulker_box::valid_contents(stack,items)) {
+            || entry.tail.iter().flatten().any(|&stack|!crate::shulker_box::valid_optional_contents(stack,items)) {
             return Err(corrupt());
         }
         let (world,tech)=if model.dimension.id()==entry.dimension {

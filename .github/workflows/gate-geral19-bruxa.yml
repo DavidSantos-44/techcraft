@@ -1,0 +1,46 @@
+name: "TechCraft: Geral19 + bruxa V95 (32 rodapés)"
+on:
+  push:
+    branches: ['dot/qa-geral19-bruxa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  witch-general:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Estados, 32 rodapés, arte e regressões Geral19
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue --lib --test sons_externos -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0) { throw "Falha regressões" }
+          foreach ($marker in @('GENERAL_WITCH_32_FOOTERS_OK advancement=69 witch=95 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 witch_shot=1 removal=1','GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1','WITCH_ATLAS_PREFIX_OK old_layers=765 new_layers=2 prior_bytes=12533760 changed=0','WITCH_V95_OK inner_equal=1 restored=1 duplicate_refused=1 corrupt_refused=1','WITCH_RANGED_GOAL_OK first_delay=60 visibility_stop=5 radius=10 lost_sight_reset=1 drinking_timer=60','WITCH_ROUTE_APP_OK wall=1 detour=1 teleport=0 attack=1','WITCH_DRINK_AUDIO_APP_OK drink=1 throw_during=0 cooldown=60 heal=4 voice_fallback=0','WITCH_PROJECTILE_OK step=20hz speed=15 air_drag=0.99 gravity=1 direct=1 cutoff_ticks=20','WITCH_TEXTURE_OK source=64x128 texels=8192 halves=2 loss=0','WITCH_MODEL_OK boxes=14 hat=4 body=10 changed_nose_mole=2 local_layers=2','WITCH_LOCAL_AUDIO_OK local_events=5 synthesized=0 distinct_paths=5')) {
+            if ($out -cnotcontains $marker) { throw "Faltou $marker" }
+          }
+          if (-not ($out -cmatch '^WITCH_APP_OK throw=1 poison=1 drink=32 heal=4 save=95 redstone=[4-8] xp=5 reopens=1$')) { throw "Falha App V95 loot" }
+      - name: Preparar e reabrir arena descartável
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP ('witch-general-' + $env:GITHUB_RUN_ID)
+          $out = @(cargo +stable run --locked --features experimental-jukebox-loot --example dot_qa_bruxa -- $folder)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'WITCH_PREPARE_OK witches=1 save=95 reopens=1') { throw "Falha arena" }

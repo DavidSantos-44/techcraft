@@ -29,6 +29,7 @@ pub struct Player {
     pub on_ground: bool,
     pub on_ladder: bool,
     pub on_honey_slide:bool,
+    pub(crate) berry_contact:Option<u8>,
     /// Câmera mais baixa quando sentado no barco.
     pub seated: bool,
     pub flying: bool,
@@ -75,6 +76,7 @@ impl Player {
             on_ground: false,
             on_ladder: false,
             on_honey_slide:false,
+            berry_contact:None,
             seated: false,
             flying: false,
             in_water: false,
@@ -141,23 +143,28 @@ impl Player {
     /// O dano vem da entrada do corpo na célula, não do centro
     /// dos pés/olhos. Um contato só na face externa não basta.
     pub fn touches_cactus(&self, world: &World) -> bool {
+        self.plant_contacts(world).0
+    }
+
+    /// Mesma varredura de contato existente, com os estados de bagas.
+    pub(crate) fn plant_contacts(&self,world:&World)->(bool,Option<u8>){
         let body = self.aabb();
         let lo = body.min.block_pos();
         let hi = body.max.block_pos();
+        let mut cactus=false;let mut berry=None;
         for y in lo.y..=hi.y {
             if body.max.y <= y as f32 { continue; }
             for z in lo.z..=hi.z {
                 if body.max.z <= z as f32 { continue; }
                 for x in lo.x..=hi.x {
-                    if body.max.x > x as f32
-                        && world.get_block(IVec3::new(x, y, z)) == crate::block::CACTUS
-                    {
-                        return true;
-                    }
+                    if body.max.x <= x as f32 {continue}
+                    let id=world.get_block(IVec3::new(x,y,z));
+                    cactus|=id==crate::block::CACTUS;
+                    if let Some(a)=crate::sweet_berry::age(id){berry=Some(berry.map_or(a,|b:u8|b.max(a)));}
                 }
             }
         }
-        false
+        (cactus,berry)
     }
 
     /// A natação usa uma amostra antes do movimento. Para amortecer a
@@ -352,6 +359,11 @@ impl Player {
         }
 
         let mut delta = self.vel * dt;
+        // Estado de contato do frame anterior: o Java aplica a
+        // multiplicação de movimento na próxima chamada de move.
+        if self.berry_contact.is_some()&&!self.flying{
+            delta.x*=0.8;delta.y*=0.75;delta.z*=0.8;
+        }
         if self.sneaking && self.on_ground && can_climb && ladder.is_none()
             && delta.y <= 0.0 && (delta.x != 0.0 || delta.z != 0.0)
         {

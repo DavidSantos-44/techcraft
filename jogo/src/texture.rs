@@ -427,7 +427,10 @@ pub const TILE_PUMPKIN_SEEDS: u16 = TILE_JACK_FACE + 1;
 pub const TILE_SMOKER_SIDE: u16 = TILE_PUMPKIN_SEEDS + 1;
 pub const TILE_SMOKER_TOP: u16 = TILE_SMOKER_SIDE + 1;
 pub const WATER_ANIM_FRAMES: u16 = 32;
-pub const TILE_WATER_STILL_BASE: u16 = TILE_SMOKER_TOP + 1;
+// Âncora equivalente para limitar a profundidade de consultas const em
+// crates consumidores. A asserção garante que nenhum índice mudou.
+pub const TILE_WATER_STILL_BASE: u16 = TILE_HEART_PARTICLE + 50 + crate::compass::FRAMES as u16;
+const _: () = assert!(TILE_WATER_STILL_BASE == TILE_SMOKER_TOP + 1);
 pub const TILE_WATER_FLOW_BASE: u16 = TILE_WATER_STILL_BASE + WATER_ANIM_FRAMES;
 pub const WATER_FLOW_FACE_FLAG: u32 = 1 << 20;
 pub const WATER_FLOW_REPEAT_FLAG: u32 = 1 << 21;
@@ -532,7 +535,30 @@ pub const TILE_COCOA_STAGE_0:u16=TILE_POISONOUS_POTATO+1;
 pub const TILE_COCOA_STAGE_LAST:u16=TILE_COCOA_STAGE_0+2;
 pub const TILE_COCOA_BEANS:u16=TILE_COCOA_STAGE_LAST+1;
 pub const TILE_COOKIE:u16=TILE_COCOA_BEANS+1;
-pub const ATLAS_LAYERS: u32 = TILE_COOKIE as u32 + 1;
+/// The sixteen tamed skins are pre-composited at startup from the local mask.
+pub const TILE_WOLF_COLLAR_FIRST:u16=TILE_COOKIE+1;
+#[cfg(not(feature="qa-wolf-entity-atlas"))]
+pub const TILE_ARMADILLO_SCUTE:u16=TILE_WOLF_COLLAR_FIRST+16;
+#[cfg(feature="qa-wolf-entity-atlas")]
+pub const TILE_ARMADILLO_SCUTE:u16=TILE_WOLF_COLLAR_FIRST;
+/// Low 16 bits stay the original base tile; flow flags 20/21 remain untouched.
+pub const ENTITY_ATLAS_FLAG:u32=1<<23;
+pub const fn entity_atlas_tile(base:u16,layer:u8)->u32{base as u32|ENTITY_ATLAS_FLAG|((layer as u32)<<24)}
+pub const fn wolf_collar_tile(color:crate::dye_palette::DyeColor)->u16{TILE_WOLF_COLLAR_FIRST+color as u16}
+pub const TILE_BRUSH:u16=TILE_ARMADILLO_SCUTE+1;
+pub const TILE_ARMADILLO_SHEET:u16=TILE_BRUSH+1;
+pub const TILE_WOLF_ARMOR_ITEM:u16=TILE_ARMADILLO_SHEET+1;
+pub const TILE_SALMON_BUCKET:u16=TILE_WOLF_ARMOR_ITEM+1;
+pub const TILE_SALMON_SHEET:u16=TILE_SALMON_BUCKET+1;
+pub const TILE_SWEET_BERRY_FIRST:u16=TILE_SALMON_SHEET+1;
+pub const TILE_SWEET_BERRIES:u16=TILE_SWEET_BERRY_FIRST+4;
+pub const TILE_WITCH_BODY:u16=TILE_SWEET_BERRIES+1;
+pub const TILE_WITCH_HAT:u16=TILE_WITCH_BODY+1;
+pub const TILE_NOTE_BLOCK:u16=TILE_WITCH_HAT+1;
+pub const TILE_NOTE_PARTICLE:u16=TILE_NOTE_BLOCK+1;
+pub const TILE_CAVE_VINE_FIRST:u16=TILE_NOTE_PARTICLE+1;
+pub const TILE_GLOW_BERRIES:u16=TILE_CAVE_VINE_FIRST+4;
+pub const ATLAS_LAYERS: u32 = TILE_GLOW_BERRIES as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4213,7 +4239,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
         if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
-            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::HangingSignOak | crate::mob_model::EntitySheet::ArmorStand | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry) {
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::HangingSignOak | crate::mob_model::EntitySheet::ArmorStand | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry | crate::mob_model::EntitySheet::Armadillo | crate::mob_model::EntitySheet::Salmon | crate::mob_model::EntitySheet::WitchBody | crate::mob_model::EntitySheet::WitchHat) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4734,6 +4760,74 @@ pub fn generate_atlas() -> Vec<u8> {
             }else{[0;4]};out.extend_from_slice(&px);
         }}
     }
+    // If the player's local mask is unavailable, retain a neutral fallback.
+    #[cfg(not(feature="qa-wolf-entity-atlas"))]
+    {
+        let wolf=crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::WolfTame);
+        for _ in crate::dye_palette::DyeColor::ALL{out.extend_from_slice(&wolf);}
+    }
+    // Project-authored neutral fallback icons; local original art overrides these.
+    for brush in [false,true]{
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+            let rgba=if brush {
+                let d=x+y-15;
+                if d.abs()<=1&&x<10{[139,86,47,255]}
+                else if (10..=14).contains(&x)&&(1..=7).contains(&y)&&d.abs()<=3{[194,157,120,255]}
+                else{[0,0,0,0]}
+            }else if (3..=12).contains(&x)&&(3..=12).contains(&y)&&(x-7).abs()+(y-7).abs()<9{
+                [142,95,72,255]
+            }else{[0,0,0,0]};
+            out.extend_from_slice(&rgba);
+        }}
+    }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Armadillo));
+    // Original neutral project fallback; local item artwork overrides it.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let a=if (3..=12).contains(&x)&&(4..=9).contains(&y)||((3..=5).contains(&x)||(10..=12).contains(&x))&&(10..=13).contains(&y){[150,103,79,255]}else{[0,0,0,0]};
+        out.extend_from_slice(&a);
+    }}
+    // New layers are appended, never renumbering previous world art.
+    // Own fallback sprite; installed Java salmon_bucket replaces it at startup.
+    for y in 0..TILE_SIZE {for x in 0..TILE_SIZE{
+        let (x,y)=((x*16/TILE_SIZE)as i32,(y*16/TILE_SIZE)as i32);
+        let px=match (x,y){
+            (6..=10,7..=8)|(5..=6,6|9)=>[203,91,83,255],
+            (3..=12,4)=>[189,193,201,255],
+            (4|11,5..=12)|(5..=10,13)=>[111,120,135,255],
+            (5..=10,5..=12)=>[47,104,174,255],
+            _=>[0;4],
+        };out.extend_from_slice(&px);
+    }}
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Salmon));
+    // Fallback neutro próprio, arte original carregada em runtime.
+    for a in 0..=4{for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let px=if a==4{
+            if [(5,6),(10,6),(8,11)].iter().any(|&(cx,cy)|(x-cx)*(x-cx)+(y-cy)*(y-cy)<=5){[155,32,38,255]}else{[0;4]}
+        }else{
+            let stem=(6..=9).contains(&x)&&y>=3;
+            let leaf=y>=2&&(x-7).abs()<=((y+2)/2).min(7)&&((x+y)%5!=0);
+            if a>=2&&leaf&&(x*3+y*7)%17<if a==3{4}else{2}{[155,32,38,255]}
+            else if stem{[83,59,30,255]}else if leaf{[65,104,44,255]}else{[0;4]}
+        };out.extend_from_slice(&px);
+    }}}
+    // No local witch textures: transparent, not fabricated.
+    out.resize(out.len()+2*tile_bytes,0);
+    // Append somente; o prefixo do atlas Geral19 permanece byte a byte.
+    let tile_bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+    debug_assert_eq!(out.len(),TILE_NOTE_BLOCK as usize*tile_bytes);
+    let planks=TILE_PLANKS as usize*tile_bytes;out.extend_from_within(planks..planks+tile_bytes);
+    out.resize(out.len()+tile_bytes,0);
+    // Fallback neutro próprio (quatro plantas e um item).
+    for a in 0..=4{for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let fruit=[(5,6),(10,9),(7,13)].iter().any(|&(cx,cy)|(x-cx)*(x-cx)+(y-cy)*(y-cy)<=3);
+        let leaf=(x-7).abs()<=2||((x-7).abs()<6&&(x+y)%7<2);
+        let px=if (a==4||a%2==1)&&fruit{[235,187,45,255]}
+            else if a!=4&&leaf{[72,116,44,255]}else{[0;4]};out.extend_from_slice(&px);
+    }}}
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

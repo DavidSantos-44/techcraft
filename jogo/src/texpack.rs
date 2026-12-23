@@ -1669,6 +1669,8 @@ pub const TILE_SPECS: &[TileSpec] = &[
 // Materiais importados em resolução nativa, acessíveis tanto no
 // atlas quanto no resolvedor de modelos (uma tabela, não dois mapas).
 const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
+    (tex::TILE_ARMADILLO_SCUTE,"item/armadillo_scute"),(tex::TILE_BRUSH,"item/brush"),
+    (tex::TILE_WOLF_ARMOR_ITEM,"item/wolf_armor"),
     (tex::TILE_POTATO_CROP_0, "block/potatoes_stage0"),
     (tex::TILE_POTATO_CROP_0 + 1, "block/potatoes_stage1"),
     (tex::TILE_POTATO_CROP_0 + 2, "block/potatoes_stage2"),
@@ -1687,6 +1689,16 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_COCOA_STAGE_LAST,"block/cocoa_stage2"),
     (tex::TILE_COCOA_BEANS,"item/cocoa_beans"),
     (tex::TILE_COOKIE,"item/cookie"),
+    (tex::TILE_SWEET_BERRY_FIRST,"block/sweet_berry_bush_stage0"),
+    (tex::TILE_SWEET_BERRY_FIRST+1,"block/sweet_berry_bush_stage1"),
+    (tex::TILE_SWEET_BERRY_FIRST+2,"block/sweet_berry_bush_stage2"),
+    (tex::TILE_SWEET_BERRY_FIRST+3,"block/sweet_berry_bush_stage3"),
+    (tex::TILE_SWEET_BERRIES,"item/sweet_berries"),
+    (tex::TILE_CAVE_VINE_FIRST,"block/cave_vines"),
+    (tex::TILE_CAVE_VINE_FIRST+1,"block/cave_vines_lit"),
+    (tex::TILE_CAVE_VINE_FIRST+2,"block/cave_vines_plant"),
+    (tex::TILE_CAVE_VINE_FIRST+3,"block/cave_vines_plant_lit"),
+    (tex::TILE_GLOW_BERRIES,"item/glow_berries"),
     (tex::TILE_POWERED_RAIL_OFF, "block/powered_rail"),
     (tex::TILE_POWERED_RAIL_ON, "block/powered_rail_on"),
     (tex::TILE_DETECTOR_RAIL_OFF, "block/detector_rail"),
@@ -1711,6 +1723,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_FURNACE_LIT, "block/furnace_front_on"),
     (tex::TILE_SMOKER_LIT, "block/smoker_front_on"),
     (tex::TILE_COD_BUCKET, "item/cod_bucket"),
+    (tex::TILE_SALMON_BUCKET,"item/salmon_bucket"),
     (tex::TILE_SALMON, "item/salmon"),
     (tex::TILE_COOKED_SALMON, "item/cooked_salmon"),
     (tex::TILE_COOKED_COD, "item/cooked_cod"),
@@ -1737,6 +1750,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_BARREL_SIDE,"block/barrel_side"),
     (tex::TILE_BARREL_BOTTOM,"block/barrel_bottom"),
     (tex::TILE_BARREL_OPEN,"block/barrel_top_open"),
+    (tex::TILE_NOTE_BLOCK,"block/note_block"),
     (tex::TILE_BEE_NEST_TOP,"block/bee_nest_top"),
     (tex::TILE_BEE_NEST_SIDE,"block/bee_nest_side"),
     (tex::TILE_BEE_NEST_BOTTOM,"block/bee_nest_bottom"),
@@ -1963,6 +1977,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("disco creator music box","item/music_disc_creator_music_box"),
     #[cfg(feature="experimental-jukebox")]
     i!("disco precipice","item/music_disc_precipice"),
+    i!("escama de tatu","item/armadillo_scute"),i!("pincel","item/brush"),i!("armadura de lobo","item/wolf_armor"),
     i!("corante branco", "item/white_dye"),
     i!("corante laranja", "item/orange_dye"),
     i!("corante magenta", "item/magenta_dye"),
@@ -1980,8 +1995,11 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("corante vermelho", "item/red_dye"),
     i!("corante preto", "item/black_dye"),
     i!("dente-de-leao", "block/dandelion"),
+    ib!("bloco musical", "block/note_block", "block/note_block"),
     i!("graos de cacau", "item/cocoa_beans"),
     i!("biscoito", "item/cookie"),
+    i!("bagas doces","item/sweet_berries"),
+    i!("bagas luminosas","item/glow_berries"),
     // Ferramentas e armadura.
     i!("picareta de madeira", "item/wooden_pickaxe"),
     i!("machado de madeira", "item/wooden_axe"),
@@ -2077,6 +2095,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("bacalhau cru", "item/cod"),
     i!("bacalhau assado", "item/cooked_cod"),
     i!("salmão cru", "item/salmon"),
+    i!("balde de salmão","item/salmon_bucket"),
     i!("salmão assado", "item/cooked_salmon"),
     i!("peixe tropical", "item/tropical_fish"),
     i!("osso", "item/bone"),
@@ -2279,6 +2298,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
 // These sprites patch the two inventory menus only. The atlas and
 // item_icons used by the approved hotbar and held items stay unchanged.
 const MENU_FLAT_ICONS: &[(&str, &str)] = &[
+    ("escama de tatu","item/armadillo_scute"),("pincel","item/brush"),("armadura de lobo","item/wolf_armor"),
     ("barco de carvalho", "item/oak_boat"),
     ("carrinho de mina", "item/minecart"),
     ("sela", "item/saddle"),
@@ -2295,7 +2315,8 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
     use crate::item::*;
     &[
         (ITEM_RABBIT_STEW,"item/rabbit_stew"),(ITEM_PUMPKIN_PIE,"item/pumpkin_pie"),(ITEM_POISONOUS_POTATO,"item/poisonous_potato"),
-        (ITEM_COOKIE,"item/cookie"),(crate::dye_palette::COCOA_BEANS_ITEM,"item/cocoa_beans"),
+        (ITEM_COOKIE,"item/cookie"),(ITEM_SWEET_BERRIES,"item/sweet_berries"),(ITEM_GLOW_BERRIES,"item/glow_berries"),(crate::dye_palette::COCOA_BEANS_ITEM,"item/cocoa_beans"),
+        (ITEM_ARMADILLO_SCUTE,"item/armadillo_scute"),(ITEM_BRUSH,"item/brush"),(ITEM_WOLF_ARMOR,"item/wolf_armor"),
         (ITEM_OAK_BOAT, "item/oak_boat"),
         (ITEM_MINECART, "item/minecart"),
         (ITEM_BEETROOT, "item/beetroot"),
@@ -2303,6 +2324,7 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
         (ITEM_BEETROOT_SOUP, "item/beetroot_soup"),
         (ITEM_SADDLE, "item/saddle"),
         (ITEM_COD_BUCKET, "item/cod_bucket"),
+        (ITEM_SALMON_BUCKET,"item/salmon_bucket"),
         (ITEM_COOKED_COD, "item/cooked_cod"),
         (ITEM_RABBIT_HIDE, "item/rabbit_hide"),
         (ITEM_CARROT_ON_A_STICK, "item/carrot_on_a_stick"),
@@ -2985,6 +3007,8 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     use crate::mob_model::EntitySheet as S;
     vec![
         (S::Pig, "entity/pig/pig", &[]),
+        (S::Armadillo,"entity/armadillo",&[]),
+        (S::Salmon,"entity/fish/salmon",&[]),
         (S::WolfWild,"entity/wolf/wolf",&[]),
         (S::WolfTame,"entity/wolf/wolf_tame",&[]),
         (S::WolfAngry,"entity/wolf/wolf_angry",&[]),
@@ -3034,17 +3058,31 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     ]
 }
 
+fn split_witch_sheet(img:&Image)->Option<(Image,Image)>{
+    if img.width==0||img.width.checked_mul(2)!=Some(img.height){return None;}
+    Some((img.crop_frac([0.,0.,1.,0.5]).scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE),
+        img.crop_frac([0.,0.5,1.,0.5]).scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE)))
+}
 fn load_sheets(
     source: &Source,
     warnings: &mut Vec<String>,
 ) -> HashMap<crate::mob_model::EntitySheet, Image> {
     let mut sheets = HashMap::new();
+    // Witch is a 64x128 sheet, NOT an animated 64x64 strip.
+    // Read once; split at exact source pixel boundary; preserve both halves.
+    if let Ok(img)=source.read_image(&texture_rel("entity/witch")){
+        if let Some((top,bottom))=split_witch_sheet(&img){
+            sheets.insert(crate::mob_model::EntitySheet::WitchBody,top);
+            sheets.insert(crate::mob_model::EntitySheet::WitchHat,bottom);
+        }
+    }
     for (sheet, base_path, overlays) in sheet_specs() {
         let base = match source.read_image(&texture_rel(base_path)).or_else(|error| {
             if !error.starts_with("ausente") {
                 return Err(error);
             }
             match sheet {
+                crate::mob_model::EntitySheet::Armadillo=>source.read_image(&texture_rel("entity/armadillo/armadillo")),
                 crate::mob_model::EntitySheet::Cow => source.read_image(&texture_rel("entity/cow/temperate_cow")),
                 crate::mob_model::EntitySheet::Chicken => source.read_image(&texture_rel("entity/chicken/temperate_chicken")),
                 _ => Err(error),
@@ -3293,6 +3331,10 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     ) {
         tiles.insert(tex::TILE_HEART_PARTICLE, heart.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
     }
+    // note.json Java 1.21.1 aponta para minecraft:note.
+    if let Some(note) = build_spec_image(&source, &["particle/note"], None, None, None, &mut report.warnings) {
+        tiles.insert(tex::TILE_NOTE_PARTICLE,note.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+    }
     if let Some(arrow) = build_spec_image(
         &source, &["item/arrow"], None, None, None, &mut report.warnings,
     ) {
@@ -3460,6 +3502,18 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.inventory_models_loaded = inventory_models.len() - report.inventory_placement_icons;
 
     let sheets = load_sheets(&source, &mut report.warnings);
+    #[cfg(not(feature="qa-wolf-entity-atlas"))]
+    if let Some(base)=sheets.get(&crate::mob_model::EntitySheet::WolfTame){
+        // Transparent collar sheet from the local installation, never bundled.
+        // Compose all 16 colors once. No overlay geometry or per-frame conversion.
+        let mask=source.read_image(&texture_rel("entity/wolf/wolf_collar")).ok()
+            .map(|image|image.first_frame().scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+        if mask.is_none(){report.warnings.push("máscara local da coleira do lobo ausente".into());}
+        for color in crate::dye_palette::DyeColor::ALL{
+            let image=mask.as_ref().map_or_else(||base.clone(),|mask|base.composite(&mask.tinted(color.art().rgb)));
+            tiles.insert(tex::wolf_collar_tile(color),image);
+        }
+    }
     if let Some(ender) = sheets.get(&crate::mob_model::EntitySheet::EnderChest) {
         item_icons.insert("baú do Ender", chest_icon(ender));
     }
@@ -3623,6 +3677,10 @@ pub fn apply_pack_for_terrain_ab(pack: &TexturePack, atlas: &mut [u8], procedura
         }
         applied += 1;
     }
+    if !pack.tiles.contains_key(&tex::TILE_NOTE_BLOCK) {
+        let from=tex::TILE_PLANKS as usize*tile_bytes;let to=tex::TILE_NOTE_BLOCK as usize*tile_bytes;
+        if from+tile_bytes<=atlas.len()&&to+tile_bytes<=atlas.len(){atlas.copy_within(from..from+tile_bytes,to);}
+    }
     if !pack.tiles.contains_key(&tex::TILE_BARREL_OPEN) {
         let from=tex::TILE_BARREL_TOP as usize*tile_bytes;let to=tex::TILE_BARREL_OPEN as usize*tile_bytes;
         if from+tile_bytes<=atlas.len()&&to+tile_bytes<=atlas.len(){atlas.copy_within(from..from+tile_bytes,to);}
@@ -3734,11 +3792,27 @@ fn wolf_local_pale_sheets_are_distinct(){
         let file=tmp.join(texture_rel(name));std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file,bytes).unwrap();
     }
+    let mask=tmp.join(texture_rel("entity/wolf/wolf_collar"));
+    std::fs::write(mask,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,14,73,68,65,84,120,156,99,248,15,4,12,64,0,0,25,239,3,253,108,200,148,8,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
     let pack=load_from_path(&tmp).unwrap();let mut atlas=tex::generate_atlas();let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
     apply_pack_to_atlas(&pack,&mut atlas);
     for (_,sheet,rgba,_) in &cases{
         assert_eq!(pack.sheet(*sheet).unwrap().pixel(0,0),*rgba);
         let off=sheet.layer()as usize*bytes;assert_eq!(&atlas[off..off+4],rgba);
+    }
+    #[cfg(not(feature="qa-wolf-entity-atlas"))]
+    {
+    for color in crate::dye_palette::DyeColor::ALL{
+        let tile=tex::wolf_collar_tile(color);
+        let [r,g,b]=color.art().rgb;
+        let image=pack.tile(tile).unwrap();
+        assert_eq!(image.pixel(0,0),[r,g,b,255]);
+        assert_eq!(image.pixel(63,0),[120,40,80,255]);
+        let off=tile as usize*bytes;
+        assert_eq!(&atlas[off..off+4],&[r,g,b,255]);
+        assert_eq!(&atlas[off+63*4..off+64*4],&[120,40,80,255]);
+    }
+    println!("WOLF_COLLAR_ART_OK colors=16 base_preserved=16 startup_only=1");
     }
     std::fs::remove_dir_all(tmp).unwrap();
     println!("WOLF_LOCAL_ART_OK sheets=3");
@@ -3831,6 +3905,26 @@ fn pumpkin_pie_local_item_all_five_paths(){
     println!("PUMPKIN_PIE_ART_OK tile=1 hotbar=1 inventory=1 creative=1 drop=1 name=1");
 }
 
+/// Independent QA loader for the eventual entity-only texture array.
+/// Only called by the opt-in App QA feature. Refuses an incomplete local Java catalogue
+/// rather than replacing one variant with another. No third-party art bundled.
+pub fn load_wolf_variant_atlas_qa(path:&Path)->Result<Vec<Image>,String>{
+    use crate::{dye_palette::DyeColor,wolf_variant::{WolfSkin,WolfVariant}};
+    let source=Source::open(path)?;
+    let mask=source.read_image(&texture_rel("entity/wolf/wolf_collar"))?
+        .first_frame().scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE);
+    let mut tiles=Vec::with_capacity(162);
+    for variant in WolfVariant::ALL{
+        let load=|skin|->Result<Image,String>{Ok(source.read_image(&texture_rel(&variant.texture_path(skin)))?
+            .first_frame().scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE))};
+        tiles.push(load(WolfSkin::Wild)?);
+        tiles.push(load(WolfSkin::Angry)?);
+        let tame=load(WolfSkin::Tame)?;
+        for collar in DyeColor::ALL{tiles.push(tame.composite(&mask.tinted(collar.art().rgb)));}
+    }
+    debug_assert_eq!(tiles.len(),162);Ok(tiles)
+}
+
 #[cfg(test)]
 #[test]
 fn poisonous_potato_local_item_all_five_paths(){
@@ -3849,4 +3943,226 @@ fn poisonous_potato_local_item_all_five_paths(){
     assert_eq!(crate::vanilla_data::vanilla_keys_for("batata venenosa"),Some(&["item.minecraft.poisonous_potato"][..]));
     std::fs::remove_dir_all(tmp).unwrap();
     println!("POISONOUS_POTATO_ART_OK tile=1 hotbar=1 inventory=1 creative=1 drop=1 name=1");
+
+}
+
+#[cfg(test)]
+#[test]
+fn witch_sheet_64x128_retains_each_texel_in_two_local_atlas_layers(){
+    let mut rgba=Vec::with_capacity(64*128*4);
+    for y in 0..128u8{for x in 0..64u8{rgba.extend_from_slice(&[x,y,x^y,255]);}}
+    let img=Image{width:64,height:128,rgba};
+    let (body,hat)=split_witch_sheet(&img).unwrap();
+    assert_eq!((body.width,body.height),(64,64));
+    assert_eq!((hat.width,hat.height),(64,64));
+    for y in 0..64{for x in 0..64{
+        assert_eq!(body.pixel(x,y),img.pixel(x,y));
+        assert_eq!(hat.pixel(x,y),img.pixel(x,y+64));
+    }}
+    assert!(split_witch_sheet(&img.first_frame()).is_none());
+    let mut pack=TexturePack{report:PackReport::default(),source_path:PathBuf::new(),
+        tiles:HashMap::new(),item_icons:HashMap::new(),drop_icons:Vec::new(),
+        inventory_cubes:HashMap::new(),inventory_models:HashMap::new(),
+        menu_icon_atlas:None,compass_hud:Vec::new(),hud:HudSprites::default(),
+        sheets:HashMap::new(),paintings:crate::painting::Catalog::default()};
+    let mut before=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut before);
+    let mut after=before.clone();
+    pack.sheets.insert(crate::mob_model::EntitySheet::WitchBody,body.clone());
+    pack.sheets.insert(crate::mob_model::EntitySheet::WitchHat,hat.clone());
+    apply_pack_to_atlas(&pack,&mut after);
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let prefix=tex::TILE_WITCH_BODY as usize*bytes;
+    assert_eq!(tex::TILE_SWEET_BERRIES+1,tex::TILE_WITCH_BODY);
+    assert_eq!(before[..prefix],after[..prefix]);
+    assert_eq!(&after[prefix..prefix+bytes],&body.rgba);
+    assert_eq!(&after[prefix+bytes..prefix+2*bytes],&hat.rgba);
+    println!("WITCH_ATLAS_PREFIX_OK old_layers={} new_layers=2 prior_bytes={prefix} changed=0",tex::TILE_WITCH_BODY);
+    println!("WITCH_TEXTURE_OK source=64x128 texels=8192 halves=2 loss=0");
+}
+
+#[cfg(test)]
+#[test]
+fn wolf_variant_local_27_skins_and_162_layers(){
+    use crate::{wolf_variant::{WolfVariant as V,WolfSkin as S},dye_palette::DyeColor as C};
+    let tmp=std::env::temp_dir().join(format!("techcraft-lobo-variantes-{}",std::process::id()));
+    let fixture:[&[u8];27]=[
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,144,115,219,242,31,0,3,182,2,24,162,76,143,34,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,80,246,220,248,31,0,3,205,2,29,112,74,225,234,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,240,89,247,31,0,3,228,2,34,137,60,58,100,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,245,95,253,31,0,3,251,2,39,198,164,57,32,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,48,10,90,241,31,0,4,18,2,44,155,127,86,20,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,48,15,93,250,31,0,4,41,2,49,146,18,40,16,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,176,137,88,244,31,0,4,64,2,54,160,229,72,225,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,112,140,158,255,31,0,4,87,2,59,75,219,208,13,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,112,139,155,243,31,0,4,110,2,64,76,151,175,127,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,240,78,156,249,31,0,4,133,2,69,35,170,125,224,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,72,153,246,31,0,4,156,2,74,110,203,51,228,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,77,159,252,31,0,4,179,2,79,5,56,213,48,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,136,202,154,240,31,0,4,202,2,84,191,12,79,148,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,136,207,237,253,15,0,4,225,2,89,123,166,36,181,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,72,41,232,250,15,0,4,248,2,94,74,225,239,195,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,200,44,110,255,15,0,5,15,2,99,113,64,78,86,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,200,43,107,249,15,0,5,38,2,104,158,95,188,38,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,40,174,108,252,15,0,5,61,2,109,189,155,106,247,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,168,168,169,251,15,0,5,84,2,114,21,107,144,251,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,168,173,175,254,15,0,5,107,2,119,148,246,165,182,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,104,106,170,248,15,0,5,130,2,124,42,62,204,111,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,104,111,45,253,15,0,5,153,2,129,184,16,232,116,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,232,233,40,250,15,0,5,176,2,134,111,229,64,150,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,152,216,157,255,31,0,5,199,2,139,64,17,230,8,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,152,214,151,243,31,0,5,222,2,144,71,33,26,53,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,152,61,49,243,63,0,5,245,2,149,208,190,179,176,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,88,48,37,237,63,0,6,12,2,154,174,65,120,36,0,0,0,0,73,69,78,68,174,66,96,130],
+    ];
+    let colors:[[u8;4];27]=[[30,70,180,255],[35,73,177,255],[40,76,174,255],[45,79,171,255],[50,82,168,255],[55,85,165,255],[60,88,162,255],[65,91,159,255],[70,94,156,255],[75,97,153,255],[80,100,150,255],[85,103,147,255],[90,106,144,255],[95,109,141,255],[100,112,138,255],[105,115,135,255],[110,118,132,255],[115,121,129,255],[120,124,126,255],[125,127,123,255],[130,130,120,255],[135,133,117,255],[140,136,114,255],[145,139,111,255],[150,142,108,255],[155,145,105,255],[160,148,102,255]];
+    for v in V::ALL{for skin in S::ALL{
+        let path=tmp.join(texture_rel(&v.texture_path(skin)));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path,fixture[v as usize*3+skin as usize]).unwrap();
+    }}
+    let mask=tmp.join(texture_rel("entity/wolf/wolf_collar"));
+    std::fs::write(&mask,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,14,73,68,65,84,120,156,99,248,15,4,12,64,0,0,25,239,3,253,108,200,148,8,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let atlas=load_wolf_variant_atlas_qa(&tmp).unwrap();assert_eq!(atlas.len(),162);
+    for v in V::ALL{for skin in S::ALL{for collar in C::ALL{
+        let image=&atlas[v.entity_layer(skin,collar)as usize];
+        let base=colors[v as usize*3+skin as usize];
+        assert_eq!(image.pixel(63,0),base);
+        if skin==S::Tame{
+            let [r,g,b]=collar.art().rgb;assert_eq!(image.pixel(0,0),[r,g,b,255]);
+        }else{assert_eq!(image.pixel(0,0),base);}
+    }}}
+    std::fs::remove_file(tmp.join(texture_rel(&V::Snowy.texture_path(S::Angry)))).unwrap();
+    assert!(load_wolf_variant_atlas_qa(&tmp).is_err(),"missing variant must not use pale fallback");
+    std::fs::remove_dir_all(tmp).unwrap();
+    println!("WOLF_VARIANTS_LOCAL_ART_OK skins=27 layers=162 colors=16 missing_rejected=1");
+}
+
+#[cfg(test)]
+#[test]
+fn armadillo_local_sheet_and_item_sprites(){
+    let tmp=std::env::temp_dir().join(format!("techcraft-tatu-art-{}",std::process::id()));
+    let path=tmp.join(texture_rel("entity/armadillo"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let path=tmp.join(texture_rel("item/brush"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,112,75,105,250,15,0,4,76,2,44,160,157,71,181,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let path=tmp.join(texture_rel("item/armadillo_scute"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,168,8,208,248,15,0,4,36,1,240,183,238,60,203,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let path=tmp.join(texture_rel("item/wolf_armor"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let pack=load_from_path(&tmp).unwrap();
+    for (id,name,tile,rgba) in [
+        (crate::item::ITEM_ARMADILLO_SCUTE,"escama de tatu",tex::TILE_ARMADILLO_SCUTE,[120,80,40,255]),
+        (crate::item::ITEM_BRUSH,"pincel",tex::TILE_BRUSH,[70,100,130,255]),
+        (crate::item::ITEM_WOLF_ARMOR,"armadura de lobo",tex::TILE_WOLF_ARMOR_ITEM,[40,80,120,255]) ]{
+        assert_eq!(pack.tile(tile).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==id).unwrap().1.pixel(0,0),rgba);
+    }
+    assert_eq!(crate::vanilla_data::vanilla_keys_for("armadura de lobo"),Some(&["item.minecraft.wolf_armor"][..]));
+    println!("WOLF_ARMOR_ITEM_ART_OK items=3 tile=3 hotbar=3 inventory=3 creative=3 drop=3 name=1");
+    assert_eq!(pack.sheet(crate::mob_model::EntitySheet::Armadillo).unwrap().pixel(0,0),[40,80,120,255]);
+    assert_eq!(pack.tile(tex::TILE_BRUSH).unwrap().pixel(0,0),[70,100,130,255]);
+    assert_eq!(pack.tile(tex::TILE_ARMADILLO_SCUTE).unwrap().pixel(0,0),[120,80,40,255]);
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for (tile,rgba) in [(tex::TILE_ARMADILLO_SHEET,[40,80,120,255]),(tex::TILE_BRUSH,[70,100,130,255]),(tex::TILE_ARMADILLO_SCUTE,[120,80,40,255])]{
+        let off=tile as usize*n;assert_eq!(&atlas[off..off+4],&rgba);
+    }
+    std::fs::remove_dir_all(tmp).unwrap();println!("ARMADILLO_LOCAL_ART_OK sheet=1 sprites=2");
+}
+
+#[cfg(test)]
+#[test]
+fn salmon_local_sheet_bucket_and_routes_without_assets(){
+    use crate::{mob_model::{EntitySheet,salmon_parts,part_faces},item::{ITEM_SALMON_BUCKET,ItemRegistry}};
+    let root=std::env::temp_dir().join(format!("techcraft-salmon-art-{}",std::process::id()));
+    let pix_a=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,216,231,166,241,31,0,5,30,2,44,109,81,226,41,0,0,0,0,73,69,78,68,174,66,96,130];
+    let pix_b=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,144,11,200,251,15,0,3,72,1,220,133,51,148,223,0,0,0,0,73,69,78,68,174,66,96,130];
+    for (path,png) in [("item/salmon_bucket",pix_a),("entity/fish/salmon",pix_b)]{
+        let p=root.join(texture_rel(path));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let mut atlas=tex::generate_atlas();
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let slice=|tile:u16|tile as usize*bytes..(tile as usize+1)*bytes;
+    let previous=atlas[..slice(tex::TILE_SALMON_BUCKET).start].to_vec();
+    assert_eq!(tex::TILE_SALMON_BUCKET,tex::TILE_WOLF_ARMOR_ITEM+1);
+    assert_eq!(tex::TILE_SALMON_SHEET,tex::TILE_SALMON_BUCKET+1);
+    assert_ne!(atlas[slice(tex::TILE_COD_BUCKET)],atlas[slice(tex::TILE_SALMON_BUCKET)]);
+    assert_eq!(ItemRegistry::new().get(ITEM_SALMON_BUCKET).unwrap().tile,tex::TILE_SALMON_BUCKET);
+    assert_eq!(pack.item_icon("balde de salmão").unwrap().pixel(0,0),[190,70,40,255]);
+    assert_eq!(pack.sheet(EntitySheet::Salmon).unwrap().pixel(0,0),[30,80,110,255]);
+    apply_pack_to_atlas(&pack,&mut atlas);assert_eq!(&atlas[..slice(tex::TILE_SALMON_BUCKET).start],&previous);
+    assert_eq!(&atlas[slice(tex::TILE_SALMON_BUCKET).start..slice(tex::TILE_SALMON_BUCKET).start+4],&[190,70,40,255]);
+    assert_eq!(&atlas[slice(tex::TILE_SALMON_SHEET).start..slice(tex::TILE_SALMON_SHEET).start+4],&[30,80,110,255]);
+    let sprites=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));
+    let hand=sprites.itens[&ITEM_SALMON_BUCKET].camada;let drop=sprites.drop_layers[&ITEM_SALMON_BUCKET]as u32;
+    for layer in [hand,drop]{let start=(layer-sprites.primeira_camada)as usize*bytes;assert_eq!(&sprites.camadas[start..start+4],&[190,70,40,255]);}
+    let still=salmon_parts(0.,true);let swim=salmon_parts(3.,true);assert_ne!(still[1],swim[1]);assert_eq!(still[0],swim[0]);
+    for p in swim{
+        for face in part_faces(&p){assert_eq!(face.tile,tex::TILE_SALMON_SHEET);
+            assert!(face.uvs.iter().flatten().all(|v|v.is_finite()&&(0.0..=1.0).contains(v)));
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    println!("FISH_SALMON_ART_OK appended=2 old_layers=exact sheet=1 icon=1 hand=1 drop=1 parts=8");
+}
+
+#[cfg(test)]
+#[test]
+fn sweet_berry_local_art_all_paths(){
+    let root=std::env::temp_dir().join(format!("tc-berry-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for path in ["item/sweet_berries","block/sweet_berry_bush_stage0","block/sweet_berry_bush_stage1","block/sweet_berry_bush_stage2","block/sweet_berry_bush_stage3"]{
+        let p=root.join(texture_rel(path));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for tile in tex::TILE_SWEET_BERRY_FIRST..=tex::TILE_SWEET_BERRIES{let i=tile as usize*n;assert_eq!(&atlas[i..i+4],&rgba);}
+    assert_eq!(pack.item_icon("bagas doces").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("bagas doces").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("bagas doces").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_SWEET_BERRIES).unwrap().1.pixel(0,0),rgba);
+    std::fs::remove_dir_all(root).unwrap();println!("SWEET_BERRY_ART_OK stages=4 item_paths=5 synthetic=1");
+}
+
+#[cfg(test)]
+#[test]
+fn note_block_local_texture_and_prior_atlas_exact(){
+    let root=std::env::temp_dir().join(format!("note-local-{}",std::process::id()));
+    let local=root.join(texture_rel("block/note_block"));let plank=root.join(texture_rel("block/oak_planks"));
+    std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,16,141,40,253,15,0,3,74,1,226,84,156,61,133,0,0,0,0,73,69,78,68,174,66,96,130];
+    std::fs::write(&plank,png).unwrap();
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let a=tex::TILE_PLANKS as usize*bytes;let b=tex::TILE_NOTE_BLOCK as usize*bytes;
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&load_from_path(&root).unwrap(),&mut atlas);
+    assert_eq!(atlas[a..a+bytes],atlas[b..b+bytes]);
+    let note_layer=tex::TILE_NOTE_PARTICLE as usize*bytes;
+    assert!(atlas[note_layer..note_layer+bytes].iter().all(|&v|v==0));
+    std::fs::write(&local,png).unwrap();
+    let note=root.join(texture_rel("particle/note"));std::fs::create_dir_all(note.parent().unwrap()).unwrap();std::fs::write(note,png).unwrap();
+    let pack=load_from_path(&root).unwrap();let mut atlas2=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas2);
+    assert_eq!(&atlas2[b..b+bytes],pack.tile(tex::TILE_NOTE_BLOCK).unwrap().rgba.as_slice());assert_eq!(atlas[..b],atlas2[..b]);
+    assert_eq!(&atlas2[note_layer..note_layer+bytes],pack.tile(tex::TILE_NOTE_PARTICLE).unwrap().rgba.as_slice());
+    assert!(pack.item_icon("bloco musical").is_some());
+    assert!(pack.inventory_icon("bloco musical").is_some());
+    assert!(pack.inventory_model_sprite("bloco musical").is_some());
+    assert!(pack.creative_model_sprite("bloco musical").is_some());
+    std::fs::remove_dir_all(root).unwrap();
+    println!("NOTE_LOCAL_TEXTURE_OK local=1 missing_planks=1 prior_layers_exact=1 hotbar=1 inventory=1 creative=1");
+}
+
+#[cfg(test)]
+#[test]
+fn glow_vine_local_art_all_paths(){
+    let root=std::env::temp_dir().join(format!("tc-vine-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for name in ["item/glow_berries","block/cave_vines","block/cave_vines_lit","block/cave_vines_plant","block/cave_vines_plant_lit"]{
+        let p=root.join(texture_rel(name));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for tile in tex::TILE_CAVE_VINE_FIRST..=tex::TILE_GLOW_BERRIES{let i=tile as usize*n;assert_eq!(&atlas[i..i+4],&rgba);}
+    assert_eq!(pack.item_icon("bagas luminosas").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("bagas luminosas").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("bagas luminosas").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_GLOW_BERRIES).unwrap().1.pixel(0,0),rgba);
+    std::fs::remove_dir_all(root).unwrap();println!("GLOW_VINE_ART_OK models=4 item_paths=5 synthetic=1");
 }

@@ -73,6 +73,21 @@ pub fn world_shader() -> &'static str {
     })
 }
 
+/// Dedicated entity draw only. The existing world shader stays byte-for-byte
+/// unchanged. Same gradients and sampler, exactly one texture sample.
+#[cfg(feature="qa-wolf-entity-atlas")]
+pub fn entity_atlas_shader()->&'static str{
+    static SOURCE:std::sync::OnceLock<String>=std::sync::OnceLock::new();
+    SOURCE.get_or_init(||world_shader()
+        .replace("@group(0) @binding(4) var shadow_sampler: sampler_comparison;",
+            "@group(0) @binding(4) var shadow_sampler: sampler_comparison;\n@group(0) @binding(5) var entity_atlas: texture_2d_array<f32>;")
+        .replace("grad_y: vec2<f32>) -> vec4<f32> {\n    var gx", "grad_y: vec2<f32>, separate: bool) -> vec4<f32> {\n    var gx")
+        .replace("return textureSampleGrad(atlas, atlas_sampler, uv, i32(layer), gx * 0.82, gy * 0.82);",
+            "if (separate) { return textureSampleGrad(entity_atlas, atlas_sampler, uv, i32(layer), gx * 0.82, gy * 0.82); }\n    return textureSampleGrad(atlas, atlas_sampler, uv, i32(layer), gx * 0.82, gy * 0.82);")
+        .replace("let tex = sample_atlas(sample_uv, layer, grad_x, grad_y);",
+            "let separate = (in.tile & 8388608u) != 0u;\n    let sample_layer = select(layer, in.tile >> 24u, separate);\n    let tex = sample_atlas(sample_uv, sample_layer, grad_x, grad_y, separate);"))
+}
+
 const WORLD_TEMPLATE: &str = r#"
 struct Uniforms {
     mvp: mat4x4<f32>,

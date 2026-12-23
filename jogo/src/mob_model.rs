@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,HangingSignOak,ArmorStand,MooshroomRed,MooshroomBrown,WolfWild,WolfTame,WolfAngry,Armadillo,Salmon,WitchBody,WitchHat,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 43;
+pub const ENTITY_SHEET_COUNT: u32 = 47;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::HangingSignOak,EntitySheet::ArmorStand,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,EntitySheet::WolfWild,EntitySheet::WolfTame,EntitySheet::WolfAngry,EntitySheet::Armadillo,EntitySheet::Salmon,EntitySheet::WitchBody,EntitySheet::WitchHat,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -121,6 +121,7 @@ impl EntitySheet {
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
             Bee|BeeNectar|BeeAngry|BeeAngryNectar=>(64.,64.),
+            Salmon=>(32.,32.),
             EndCrystal => (128.0, 64.0),
             Dragon => (256.0, 256.0),
             _ => (64.0, 64.0),
@@ -129,7 +130,11 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
-        if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
+        if self==Self::WitchBody {tex::TILE_WITCH_BODY}
+        else if self==Self::WitchHat {tex::TILE_WITCH_HAT}
+        else if let Some(i)=[Self::WolfWild,Self::WolfTame,Self::WolfAngry].iter().position(|&x|x==self){tex::TILE_WOLF_SHEET+i as u16}
+        else if self==Self::Armadillo{tex::TILE_ARMADILLO_SHEET}
+        else if self==Self::Salmon{tex::TILE_SALMON_SHEET}
         else if self==Self::Squid{tex::TILE_SQUID_SHEET}
         else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
         else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
@@ -829,6 +834,8 @@ fn humanoid(
 
 /// Malha do indivíduo: a pele permanece ao retirar a camada de lã.
 pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<MobPart> {
+    if mob.kind==MobKind::Armadillo{return armadillo_parts(mob.armadillo_rolled(),params.swing);}
+    if mob.kind==MobKind::Witch{return witch_parts(params,mob.id,mob.witch.drink.active.is_some());}
     if mob.kind==MobKind::Wolf{
         let sheet=if mob.wolf_tamed(){EntitySheet::WolfTame}else if mob.wolf_angered(){EntitySheet::WolfAngry}else{EntitySheet::WolfWild};
         return wolf_parts(sheet,mob.wolf_sitting(),params.swing);
@@ -850,11 +857,77 @@ pub fn wool_part_tint(mob: &crate::mobs::Mob, part: &MobPart) -> [f32;3] {
     { mob.wool_color().rgb() } else { [1.;3] }
 }
 
+
+/// Java model coordinates are pixel units with Y pointing down; named child
+/// transforms are applied in local hierarchy. Only Witch uses this helper.
+/// Euler angles are converted once per visible Witch part to the existing
+/// MobPart renderer rotation order (Z, X, Y), without changing other mobs.
+#[derive(Clone,Copy)]
+struct WitchModelPose{offset:Vec3,angles:Vec3}
+impl WitchModelPose{
+    fn new(offset:Vec3,angles:Vec3)->Self{Self{offset,angles}}
+    fn rotate(self,v:Vec3)->Vec3{
+        let v=rotate(v,self.angles.x,0.,0.);
+        let v=rotate(v,0.,self.angles.y,0.);
+        rotate(v,0.,0.,self.angles.z)
+    }
+    fn point(self,v:Vec3)->Vec3{self.rotate(v)+self.offset}
+}
+fn witch_box(sheet:EntitySheet,uv:[f32;2],min:Vec3,size:Vec3,inflate:f32,mirror:bool,chain:&[WitchModelPose])->MobPart{
+    let center=chain.iter().fold(min+size*0.5,|v,p|p.point(v));
+    let center=Vec3::new(center.x,24.-center.y,center.z)*PX;
+    let half=(size*0.5+Vec3::new(inflate,inflate,inflate))*PX;
+    let axis=|axis:Vec3|{let j=Vec3::new(axis.x,-axis.y,axis.z);let j=chain.iter().fold(j,|v,p|p.rotate(v));Vec3::new(j.x,-j.y,j.z)};
+    let x=axis(Vec3::new(1.,0.,0.));let y=axis(Vec3::new(0.,1.,0.));let z=axis(Vec3::new(0.,0.,1.));
+    let pitch=(-z.y).clamp(-1.,1.).asin();
+    let (yaw,roll)=if pitch.cos().abs()>1e-5 {(z.x.atan2(z.z),x.y.atan2(y.y))}
+        else{((-x.z).atan2(x.x),0.)};
+    MobPart::new(center-half,center+half,tex::TILE_VILLAGER_ROBE,tex::TILE_VILLAGER_ROBE)
+        .sheet(sheet,uv,[size.x,size.y,size.z],mirror,[255;3],Feature::None)
+        .rotated(center,pitch,yaw,roll)
+}
+fn witch_parts(params:&MobModelParams,id:u64,drinking:bool)->Vec<MobPart>{
+    let v=Vec3::new;let zero=Vec3::ZERO;let body=EntitySheet::WitchBody;let hat=EntitySheet::WitchHat;
+    let mut parts=Vec::with_capacity(14);
+    let head=WitchModelPose::new(zero,v(params.pose.head_pitch,params.pose.head_yaw,0.));
+    parts.push(witch_box(body,[0.,0.],v(-4.,-10.,-4.),v(8.,10.,8.),0.,false,&[head]));
+    // Java setupAnim computes frequency from entity id mod 10. The
+    // TechCraft stable entity id replaces Java's runtime sequence only.
+    let phase=params.age*20.*0.01*(id%10)as f32;
+    let nose=if drinking{WitchModelPose::new(v(0.,1.,-1.5),v(-0.9,0.,0.))}
+        else{WitchModelPose::new(v(0.,-2.,0.),v(phase.sin()*4.5f32.to_radians(),0.,phase.cos()*2.5f32.to_radians()))};
+    parts.push(witch_box(body,[24.,0.],v(-1.,-1.,-6.),v(2.,4.,2.),0.,false,&[nose,head]));
+    let mole=WitchModelPose::new(v(0.,-2.,0.),zero);
+    parts.push(witch_box(body,[0.,0.],v(0.,3.,-6.75),v(1.,1.,1.),-0.25,false,&[mole,nose,head]));
+    let h1=WitchModelPose::new(v(-5.,-10.03125,-5.),zero);
+    let h2=WitchModelPose::new(v(1.75,-4.,2.),v(-0.05235988,0.,0.02617994));
+    let h3=WitchModelPose::new(v(1.75,-4.,2.),v(-0.10471976,0.,0.05235988));
+    let h4=WitchModelPose::new(v(1.75,-2.,2.),v(-0.20943952,0.,0.10471976));
+    parts.push(witch_box(hat,[0.,0.],zero,v(10.,2.,10.),0.,false,&[h1,head]));
+    parts.push(witch_box(hat,[0.,12.],zero,v(7.,4.,7.),0.,false,&[h2,h1,head]));
+    parts.push(witch_box(hat,[0.,23.],zero,v(4.,4.,4.),0.,false,&[h3,h2,h1,head]));
+    parts.push(witch_box(hat,[0.,31.],zero,v(1.,2.,1.),0.25,false,&[h4,h3,h2,h1,head]));
+    parts.push(witch_box(body,[16.,20.],v(-4.,0.,-3.),v(8.,12.,6.),0.,false,&[]));
+    parts.push(witch_box(body,[0.,38.],v(-4.,0.,-3.),v(8.,20.,6.),0.5,false,&[]));
+    let arms=WitchModelPose::new(v(0.,3.,-1.),v(-0.75,0.,0.));
+    parts.push(witch_box(body,[44.,22.],v(-8.,-2.,-2.),v(4.,8.,4.),0.,false,&[arms]));
+    parts.push(witch_box(body,[44.,22.],v(4.,-2.,-2.),v(4.,8.,4.),0.,true,&[arms]));
+    parts.push(witch_box(body,[40.,38.],v(-4.,2.,-2.),v(8.,4.,4.),0.,false,&[arms]));
+    for (x,angle,mirror) in [(-2.,params.pose.leg_l,false),(2.,params.pose.leg_r,true)]{
+        let leg=WitchModelPose::new(v(x,12.,0.),v(-angle,0.,0.));
+        parts.push(witch_box(body,[0.,22.],v(-2.,0.,-2.),v(4.,12.,4.),0.,mirror,&[leg]));
+    }
+    parts
+}
+
 /// O modelo completo de um mob, em coordenadas locais.
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
     match kind {
+        Armadillo=>armadillo_parts(false,params.swing),
         Wolf=>wolf_parts(EntitySheet::WolfWild,false,params.swing),
+        Witch=>witch_parts(params,1,false),
+
         Squid|GlowSquid=>{
             let sheet=if kind==Squid{EntitySheet::Squid}else{EntitySheet::GlowSquid};
             let color=if kind==Squid{[55,69,93]}else{[55,199,169]};
@@ -1584,7 +1657,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 21] = [
+pub const ALL_MOBS: [MobKind; 23] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1600,7 +1673,7 @@ pub const ALL_MOBS: [MobKind; 21] = [
     MobKind::Cow,
     MobKind::Chicken,
     MobKind::Skeleton,
-    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,
+    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,
 ];
 
 
@@ -1974,10 +2047,55 @@ pub fn wolf_parts(sheet:EntitySheet,sitting:bool,swing:f32)->Vec<MobPart>{
     parts
 }
 
+/// Candidate model; shell hides head and feet when curled. UV calibration
+/// against the player's Java installation is still pending.
+fn armadillo_parts(rolled:bool,swing:f32)->Vec<MobPart>{
+    let t=tex::TILE_WOOL;let sheet=EntitySheet::Armadillo;let brown=[157,113,88];
+    let mut parts=vec![MobPart::bx(0.,if rolled{0.}else{3.},0.,9.,8.,11.,t,t)
+        .sheet(sheet,[0.,0.],[9.,8.,11.],false,brown,Feature::None)];
+    if !rolled{
+        parts.push(MobPart::bx(0.,3.,-6.8,5.,5.,5.,t,t).sheet(sheet,[0.,24.],[5.,5.,5.],false,[171,125,99],Feature::Eyes));
+        for (i,(x,z)) in [(-2.6,-3.),(2.6,-3.),(-2.6,3.),(2.6,3.)].into_iter().enumerate(){
+            parts.push(MobPart::bx(x,0.,z,2.,3.,2.,t,t).sheet(sheet,[24.,25.],[2.,3.,2.],x>0.,brown,Feature::None)
+                .limb(if i==0||i==3{swing}else{-swing}));
+        }
+        parts.push(MobPart::bx(0.,4.,6.5,2.,2.,5.,t,t).sheet(sheet,[34.,25.],[2.,2.,5.],false,brown,Feature::None));
+    }
+    parts
+}
+
+/// Articulação e proporções verificadas na referência Java 1.21.1.
+/// Geometria local do TechCraft, tabela fixa de 8 partes; faces no gerador compartilhado.
+/// A folha já foi convertida uma vez na inicialização.
+pub fn salmon_parts(ticks:f32,wet:bool)->[MobPart;8]{
+    let sheet=EntitySheet::Salmon;let t=tex::TILE_WOOL;
+    let paint=[153,98,98];
+    let box_part=|cx,y,z,w,h,d,uv,size,color|MobPart::bx(cx,y,z,w,h,d,t,t)
+        .sheet(sheet,uv,size,false,color,Feature::None);
+    // Inverte Y do desenho, centraliza o comprimento no espaço do motor.
+    let pivot=Vec3::new(0.,2.5*PX,-1.5*PX);
+    let bend=-(if wet{1.}else{1.3})*0.25*((if wet{1.}else{1.7})*0.6*ticks).sin();
+    [
+        box_part(0.,0.,-5.5,3.,5.,8.,[0.,0.],[3.,5.,8.],paint),
+        box_part(0.,0.,2.5,3.,5.,8.,[0.,13.],[3.,5.,8.],paint).rotated(pivot,0.,bend,0.),
+        box_part(0.,0.5,-11.,2.,4.,3.,[22.,0.],[2.,4.,3.],[115,106,93]),
+        box_part(0.,0.,9.5,0.,5.,6.,[20.,10.],[0.,5.,6.],[105,90,84]).rotated(pivot,0.,bend,0.),
+        box_part(0.,5.,-3.,0.,2.,3.,[2.,1.],[0.,2.,3.],[107,88,76]),
+        box_part(0.,5.,-0.5,0.,2.,4.,[0.,2.],[0.,2.,4.],[107,88,76]).rotated(pivot,0.,bend,0.),
+        // Membrana lateral: a área útil da folha é 2×2; evita amostrar
+        // coordenadas negativas de uma face degenerada do modelo Java.
+        MobPart::bx(-2.5,1.,-8.5,2.,0.,2.,t,t).flat(sheet,[0.,0.,2.,2.],true,[101,83,73])
+            .rotated(Vec3::new(-1.5*PX,1.*PX,-9.5*PX),0.,0.,0.785398),
+        MobPart::bx(2.5,1.,-8.5,2.,0.,2.,t,t).flat(sheet,[2.,0.,2.,2.],false,[101,83,73])
+            .rotated(Vec3::new(1.5*PX,1.*PX,-9.5*PX),0.,0.,-0.785398),
+    ]
+}
 pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
+    if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat){return vec![0;64*64*4];}
     // Peças que usam esta folha (mobs e chefes): a folha procedural
     // pinta exatamente os retângulos que o modelo amostra.
     let parts: Vec<MobPart> = match sheet {
+        EntitySheet::Salmon=>salmon_parts(0.,true).to_vec(),
         EntitySheet::Bed => {
             let mut v = bed_parts(true);
             v.extend(bed_parts(false));
@@ -1988,6 +2106,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
         EntitySheet::SignOak=>sign_parts(false),
         EntitySheet::HangingSignOak=>hanging_sign_parts(crate::hanging_sign::HangingPose::Wall{facing:0}),
         EntitySheet::ArmorStand=>armor_stand_parts_qa(),
+        EntitySheet::Armadillo=>armadillo_parts(false,0.),
         EntitySheet::WolfWild|EntitySheet::WolfTame|EntitySheet::WolfAngry=>wolf_parts(sheet,false,0.),
         EntitySheet::Bee|EntitySheet::BeeNectar|EntitySheet::BeeAngry|EntitySheet::BeeAngryNectar=>bee_parts(sheet,0.,false),
         EntitySheet::EndCrystal => crystal_parts(),
@@ -2289,4 +2408,23 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
     }
 
     canvas
+}
+
+#[cfg(test)]
+#[test]
+fn witch_model_local_halves_hierarchy_and_drinking_pose(){
+    let mut params=MobModelParams::idle();params.age=2.;
+    let normal=witch_parts(&params,7117,false);let drink=witch_parts(&params,7117,true);
+    assert_eq!(normal.len(),14);assert_eq!(drink.len(),14);
+    let layers=normal.iter().filter_map(|p|match p.tex{PartTex::Sheet{sheet,..}=>Some(sheet),_=>None}).collect::<Vec<_>>();
+    assert_eq!(layers.iter().filter(|&&s|s==EntitySheet::WitchHat).count(),4);
+    assert_eq!(layers.iter().filter(|&&s|s==EntitySheet::WitchBody).count(),10);
+    for (i,(a,b)) in normal.iter().zip(&drink).enumerate(){
+        assert_eq!(a.width(),b.width());
+        let fa=part_faces(a);let fb=part_faces(b);
+        assert!(fa.iter().chain(&fb).all(|f|f.uvs.iter().all(|uv|uv.iter().all(|x|x.is_finite()&&(0.0..=1.0).contains(x)))));
+        if i==1||i==2{assert_ne!(fa[2].corners,fb[2].corners);}
+        else{assert_eq!(fa[2].corners,fb[2].corners);}
+    }
+    println!("WITCH_MODEL_OK boxes=14 hat=4 body=10 changed_nose_mole=2 local_layers=2");
 }

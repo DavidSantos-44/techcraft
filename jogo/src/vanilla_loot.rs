@@ -48,6 +48,8 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    if let Some(s)=crate::cave_vine::State::from_id(block){return Some(s.model());}
+    if crate::sweet_berry::age(block).is_some(){return Some("sweet_berry_bush");}
     if let Some(pot)=crate::flower_pot::Pot::from_id(block){return Some(pot.model());}
     if block==crate::block::CLAY{return Some("clay");}
     if let Some(p)=crate::sign::SignPose::from_id(block){
@@ -92,6 +94,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::SAPLING => "oak_sapling",
         id if b::is_chest(id) => "chest",
         id if crate::barrel::is_barrel(id) => "barrel",
+        id if crate::note_block::is_note(id) => "note_block",
         b::WOOL => "white_wool",
         b::BOOKSHELF => "bookshelf",
         b::ENCHANTING_TABLE => "enchanting_table",
@@ -225,6 +228,8 @@ pub fn block_vanilla_map() -> Vec<(BlockId, &'static str)> {
 /// cama, metade da porta, tipo da laje, TNT não instável, camada
 /// de neve única, composteira vazia.
 pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
+    if let Some(s)=crate::cave_vine::State::from_id(block){return vec![("berries",s.berry_property())];}
+    if let Some(a)=crate::sweet_berry::age(block){return vec![("age",["0","1","2","3"][a as usize])];}
     use crate::block as b;
     if let Some(s)=crate::cocoa::State::from_id(block){return s.properties().to_vec();}
     if let Some(s)=crate::observer::state(block){
@@ -292,7 +297,8 @@ pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
         MobKind::Ghast => "ghast",
         MobKind::Squid => "squid",
         MobKind::GlowSquid => "glow_squid",
-        MobKind::Wolf => "wolf",
+        MobKind::Wolf => "wolf",MobKind::Armadillo=>"armadillo",
+        MobKind::Witch => "witch",
     }
 }
 
@@ -318,12 +324,13 @@ pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
         "ghast" => MobKind::Ghast,
         "squid" => MobKind::Squid,
         "glow_squid" => MobKind::GlowSquid,
-        "wolf" => MobKind::Wolf,
+        "wolf" => MobKind::Wolf,"armadillo"=>MobKind::Armadillo,
+        "witch" => MobKind::Witch,
         _ => return None,
     })
 }
 
-pub const ALL_MOBS: [MobKind; 21] = [
+pub const ALL_MOBS: [MobKind; 23] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Zombie,
@@ -340,7 +347,7 @@ pub const ALL_MOBS: [MobKind; 21] = [
     MobKind::Chicken,
     MobKind::Skeleton,
     MobKind::Creeper,
-    MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,
+    MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,
 ];
 
 /// Baús de estrutura nossos e a tabela vanilla correspondente.

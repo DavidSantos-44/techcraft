@@ -121,6 +121,7 @@ pub const ITEM_CLAY:ItemId=ItemId(775);
 pub const ITEM_DROPPER:ItemId=ItemId(766);
 pub const ITEM_DISPENSER:ItemId=ItemId(767);
 pub const ITEM_BARREL:ItemId=ItemId(776);
+pub const ITEM_NOTE_BLOCK:ItemId=ItemId(788);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
 pub const ITEM_BUCKET: ItemId = ItemId(125);
@@ -281,6 +282,8 @@ pub const ITEM_RABBIT_STEW:ItemId=ItemId(783);
 pub const ITEM_PUMPKIN_PIE:ItemId=ItemId(784);
 pub const ITEM_POISONOUS_POTATO:ItemId=ItemId(785);
 pub const ITEM_COOKIE:ItemId=ItemId(787);
+pub const ITEM_SWEET_BERRIES:ItemId=ItemId(791);
+pub const ITEM_GLOW_BERRIES:ItemId=ItemId(792);
 pub const ITEM_STRING: ItemId = ItemId(483);
 pub const ITEM_MELON_BLOCK: ItemId = ItemId(484);
 // Chefe wither/farol/voo (485..493; poções começam em 500).
@@ -325,6 +328,9 @@ pub const ITEM_DARK_OAK_LEAVES: ItemId = ItemId(601);
 pub const ITEM_FISHING_ROD: ItemId = ItemId(605);
 pub const ITEM_COD: ItemId = ItemId(606);
 pub const ITEM_COOKED_COD: ItemId = ItemId(607);
+pub const ITEM_ARMADILLO_SCUTE:ItemId=ItemId(777);
+pub const ITEM_BRUSH:ItemId=ItemId(778);
+pub const ITEM_WOLF_ARMOR:ItemId=ItemId(781);
 pub const ITEM_SHEARS: ItemId = ItemId(608);
 pub const SHEARS_DURABILITY: u16 = 238;
 
@@ -394,6 +400,7 @@ pub const ITEM_SADDLE: ItemId = ItemId(636);
 pub const ITEM_LADDER: ItemId = ItemId(637);
 pub const ITEM_CAMPFIRE: ItemId = ItemId(638);
 pub const ITEM_COD_BUCKET: ItemId = ItemId(639);
+pub const ITEM_SALMON_BUCKET:ItemId=ItemId(789);
 pub const ITEM_PUMPKIN_SEEDS: ItemId = ItemId(640);
 pub const ITEM_PUMPKIN: ItemId = ItemId(641);
 pub const ITEM_CARVED_PUMPKIN: ItemId = ItemId(642);
@@ -484,6 +491,7 @@ impl ItemDef {
             ITEM_FISHING_ROD => return Some(64),
             ITEM_BOW => return Some(BOW_MAX_DURABILITY),
             ITEM_SHIELD => return Some(SHIELD_MAX_DURABILITY),
+            ITEM_WOLF_ARMOR => return Some(crate::wolf::ARMOR_DURABILITY),
             _ => {}
         }
         self.tool.map(|t| t.max_durability).or_else(|| self.armor.map(|a| a.max_durability))
@@ -663,6 +671,7 @@ impl ItemRegistry {
         });
         add(ItemDef { max_stack: 1, ..material(ITEM_SADDLE,"sela",[0.58,0.33,0.16],tex::TILE_SADDLE) });
         add(ItemDef { max_stack:1, ..material(ITEM_COD_BUCKET,"balde de bacalhau",[0.55,0.66,0.70],tex::TILE_COD_BUCKET) });
+        add(ItemDef {max_stack:1,..material(ITEM_SALMON_BUCKET,"balde de salmão",[0.65,0.48,0.42],tex::TILE_SALMON_BUCKET)});
         add(material(ITEM_LADDER,"escada de mao",[0.63,0.45,0.24],tex::TILE_LADDER));
         add(ItemDef {
             places: Some(crate::block::CAMPFIRE_LIT),
@@ -692,6 +701,14 @@ impl ItemRegistry {
         add(ItemDef{id:ITEM_COOKIE,name:"biscoito",max_stack:64,
             places:None,tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:0.4}),
             color:[0.72,0.47,0.23],tile:tex::TILE_COOKIE});
+        add(ItemDef{id:ITEM_SWEET_BERRIES,name:"bagas doces",max_stack:64,
+            places:Some(crate::sweet_berry::FIRST),tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:0.4}),
+            color:[0.72,0.11,0.20],tile:tex::TILE_SWEET_BERRIES});
+        add(ItemDef{id:ITEM_GLOW_BERRIES,name:"bagas luminosas",max_stack:64,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:0.4}),
+            color:[0.95,0.75,0.17],tile:tex::TILE_GLOW_BERRIES});
+
+
         add(ItemDef {
             id: ITEM_MUSHROOM_STEW, name: "ensopado de cogumelos", max_stack: 1,
             places: None, tool: None, armor: None,
@@ -780,6 +797,7 @@ impl ItemRegistry {
         add(material(ITEM_CLAY_BALL,"bola de argila",[0.65,0.68,0.70],tex::TILE_CLAY_BALL));
         add(ItemDef{places:Some(crate::block::CLAY),..material(ITEM_CLAY,"argila",[0.62,0.66,0.70],tex::TILE_CLAY)});
         add(ItemDef{places:Some(crate::block::BARREL),..material(ITEM_BARREL,"barril",[0.64,0.49,0.27],tex::TILE_BARREL_SIDE)});
+        add(ItemDef{places:Some(crate::block::NOTE_BLOCK),..material(ITEM_NOTE_BLOCK,"bloco musical",[0.63,0.47,0.31],tex::TILE_NOTE_BLOCK)});
         add(ItemDef{max_stack:16,places:Some(crate::block::OAK_SIGN_FIRST),..material(ITEM_OAK_SIGN,"placa de carvalho",[0.68,0.50,0.29],tex::TILE_OAK_SIGN)});
         add(material(ITEM_SUGAR, "acucar", [0.96, 0.96, 0.94], tex::TILE_WOOL));
         add(material(ITEM_QUARTZ, "quartzo", [0.94, 0.90, 0.84], tex::TILE_QUARTZ_BLOCK));
@@ -903,6 +921,11 @@ impl ItemRegistry {
             color: [0.72, 0.73, 0.77],
             tile: tex::TILE_IRON_BLOCK,
         });
+        add(material(ITEM_ARMADILLO_SCUTE,"escama de tatu",[0.58,0.39,0.28],tex::TILE_ARMADILLO_SCUTE));
+        add(ItemDef{id:ITEM_BRUSH,name:"pincel",max_stack:1,places:None,
+            tool:Some(ToolDef{kind:ToolKind::Brush,tier:0,speed:1.,max_durability:crate::armadillo::BRUSH_DURABILITY,attack_damage:1.}),
+            armor:None,food:None,color:[0.68,0.44,0.24],tile:tex::TILE_BRUSH});
+        add(ItemDef{id:ITEM_WOLF_ARMOR,name:"armadura de lobo",max_stack:1,places:None,tool:None,armor:None,food:None,color:[0.62,0.43,0.31],tile:tex::TILE_WOLF_ARMOR_ITEM});
         // Baldes não empilham (clássico: balde cheio é 1; vazio empilha
         // 16 — aqui 16 também, para a troca na mão ser simples).
         for (id, name, max_stack, color, tile) in [
@@ -1454,6 +1477,7 @@ impl ItemRegistry {
         if crate::block::chain_axis(block).is_some(){return Some(ITEM_CHAIN);}
         if let Some((stripped,_))=crate::block::oak_log_state(block){return Some(if stripped{ITEM_STRIPPED_OAK_LOG}else{ITEM_LOG});}
         if crate::barrel::is_barrel(block){return Some(ITEM_BARREL);}
+        if crate::note_block::is_note(block){return Some(ITEM_NOTE_BLOCK);}
         if let Some(pose)=crate::bee::HivePose::from_id(block){return Some(if pose.nest{ITEM_BEE_NEST}else{ITEM_BEEHIVE});}
         if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
         if crate::block::dragon_head_pose(block).is_some() { return Some(ITEM_DRAGON_HEAD); }
@@ -1474,10 +1498,13 @@ impl ItemRegistry {
         use crate::block as b;
         if block.is_air() || b::fluid_info(block).is_some() { return None; }
         if let Some(pot)=crate::flower_pot::Pot::from_id(block){return Some(pot.pick());}
+        if crate::cave_vine::State::from_id(block).is_some(){return Some(ITEM_GLOW_BERRIES);}
+        if crate::sweet_berry::age(block).is_some(){return Some(ITEM_SWEET_BERRIES);}
         if crate::cocoa::State::from_id(block).is_some(){return Some(crate::dye_palette::COCOA_BEANS_ITEM);}
         if let Some(id)=self.item_for_block(block) { return Some(id); }
         if b::is_chest(block) { return Some(ITEM_CHEST); }
         if crate::barrel::is_barrel(block){return Some(ITEM_BARREL);}
+        if crate::note_block::is_note(block){return Some(ITEM_NOTE_BLOCK);}
         if b::is_bed(block) { return Some(ITEM_BED); }
         if b::is_anvil(block) { return Some(ITEM_ANVIL); }
         if b::door_info(block).is_some() { return Some(ITEM_WOODEN_DOOR); }
@@ -1599,12 +1626,13 @@ pub struct ItemStack {
     pub name: Option<ItemName>,
     pub shulker_box: Option<crate::shulker_box::BoxId>,
     pub hive_payload:Option<crate::hive_bundle::HiveBundleId>,
+    pub fish_bucket_health:Option<crate::cod::BucketFishHealth>,
 }
 
 impl ItemStack {
     pub fn new(registry: &ItemRegistry, item: ItemId, count: u8) -> Self {
         let durability = registry.get(item).and_then(ItemDef::max_durability);
-        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None, hive_payload:None }
+        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None, hive_payload:None, fish_bucket_health:None }
     }
 
     /// Mesmos dados do item, sem comparar quantidade ou espaço disponível.
@@ -1613,6 +1641,7 @@ impl ItemStack {
             && self.item != ITEM_SHULKER_BOX
             && self.shulker_box.is_none() && other.shulker_box.is_none()
             && self.hive_payload.is_none()&&other.hive_payload.is_none()
+            && self.fish_bucket_health==other.fish_bucket_health
             && self.durability.is_none()
             && other.durability.is_none()
             && self.enchants == other.enchants
@@ -1640,6 +1669,8 @@ pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bo
             && stack.count == 1 && stack.durability.is_none() && stack.enchants.is_empty()))
         && (stack.hive_payload.is_none()||(crate::hive_bundle::hive_item(stack.item)&&stack.count==1
             &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.enchants.is_empty()))
+        && (stack.fish_bucket_health.is_none()||(crate::cod::FishSpecies::from_bucket(stack.item).is_some()&&stack.count==1
+            &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.hive_payload.is_none()&&stack.enchants.is_empty()))
         && !stack.name.is_some_and(|name| name.is_empty())
         && durable
 }
@@ -1796,7 +1827,7 @@ impl Inventory {
             return true;
         }
         if found.is_none() && (!creative || desired.item == ITEM_SHULKER_BOX
-            || desired.shulker_box.is_some()||desired.hive_payload.is_some()) { return false; }
+            || desired.shulker_box.is_some()||desired.hive_payload.is_some()||desired.fish_bucket_health.is_some()) { return false; }
         let current=self.selected.min(HOTBAR_SLOTS-1);
         let ordered=|| (0..HOTBAR_SLOTS).map(move |step|(current+step)%HOTBAR_SLOTS);
         let target=ordered().find(|i|self.slots[*i].is_none()).or_else(||
@@ -1870,7 +1901,7 @@ impl Inventory {
             .iter()
             .flatten()
             .filter(|s| {
-                s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()&&s.hive_payload.is_none()
+                s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
             })
             .map(|s| s.count as u32)
             .sum()
@@ -1896,7 +1927,7 @@ impl Inventory {
                     && stack.durability.is_none()
                     && stack.enchants.is_empty()
                     && stack.name.is_none()
-                    && stack.hive_payload.is_none()
+                    && stack.hive_payload.is_none()&&stack.fish_bucket_health.is_none()
                 {
                     let take = (stack.count as u32).min(left);
                     stack.count -= take as u8;

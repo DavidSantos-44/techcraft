@@ -208,7 +208,7 @@ pub fn repeater_locked(world: &World, pos: IVec3) -> bool {
 
 fn conductor(world: &World, id: BlockId) -> bool {
     let def = world.registry.get(id);
-    def.solid && def.opaque && crate::block::is_full_cube(id) && (!can_read_redstone(id)||crate::dispenser::state(id).is_some())&&crate::observer::state(id).is_none()
+    def.solid && def.opaque && crate::block::is_full_cube(id) && (!can_read_redstone(id)||crate::dispenser::state(id).is_some()||crate::note_block::is_note(id))&&crate::observer::state(id).is_none()
 }
 
 fn connected_wire_side(world: &World, pos: IVec3, facing: u8) -> bool {
@@ -269,7 +269,7 @@ fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
 fn can_read_redstone(id: BlockId) -> bool {
     is_wire(id) || repeater_state(id).is_some() || comparator_state(id).is_some() || powered_rail_state(id).is_some()
         || activator_rail_state(id).is_some() || piston_info(id).is_some()
-        || crate::dispenser::state(id).is_some() || door_info(id).is_some() || torch_lit(id).is_some() || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
+        || crate::note_block::is_note(id) || crate::dispenser::state(id).is_some() || door_info(id).is_some() || torch_lit(id).is_some() || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
 }
 
 /// Sinal que uma posição recebe dos vizinhos (0–15): maior fonte/fio
@@ -381,7 +381,7 @@ pub const PISTON_PUSH_LIMIT: usize = 12;
 fn piston_movable(id: BlockId) -> bool {
     if crate::bee::HivePose::from_id(id).is_some(){return false;}
     use crate::block as b;
-    b::is_log(id) || b::is_leaves(id)
+    crate::note_block::is_note(id)||b::is_log(id) || b::is_leaves(id)
         || (b::COAL_ORE.0..=b::DIAMOND_ORE.0).contains(&id.0)
         || (b::EMERALD_ORE.0..=b::DEEPSLATE_EMERALD_ORE.0).contains(&id.0)
         || matches!(id, b::GRASS | b::DIRT | b::STONE | b::SAND | b::GRAVEL
@@ -412,7 +412,7 @@ fn piston_plan(world: &World, base: IVec3, facing: u8)
         // Mesma água-fonte substituível do pistão anterior. Não movemos
         // armazenamento, lava, nem células de corrente como se fossem cubos.
         if id == AIR || id == WATER { return Ok((blocks, distance-1, None)); }
-        if id==crate::block::DRAGON_EGG||crate::cocoa::State::from_id(id).is_some(){
+        if id==crate::block::DRAGON_EGG||crate::cocoa::State::from_id(id).is_some()||crate::sweet_berry::age(id).is_some()||crate::cave_vine::State::from_id(id).is_some(){
             return Ok((blocks,distance-1,Some((pos,id))));
         }
         if distance > PISTON_PUSH_LIMIT || !piston_movable(id) { return Err(distance); }
@@ -472,7 +472,8 @@ pub struct Redstone {
     honey_watches:HashMap<IVec3,Vec<IVec3>>,
     honey_moves:Vec<(IVec3,IVec3)>,
     dispense_events:Vec<(IVec3,crate::dispenser::Kind)>,
-    piston_cocoa: Vec<(IVec3,BlockId)>,
+    note_events:Vec<crate::note_block::Play>,
+    piston_plants: Vec<(IVec3,BlockId)>,
 }
 
 impl Default for Redstone {
@@ -501,8 +502,8 @@ impl Redstone {
             piston_edits: Vec::new(),
             piston_eggs: Vec::new(),
             honey_watches:HashMap::new(),honey_moves:Vec::new(),
-            dispense_events:Vec::new(),
-            piston_cocoa: Vec::new(),
+            dispense_events:Vec::new(),note_events:Vec::new(),
+            piston_plants: Vec::new(),
         }
     }
 
@@ -616,6 +617,7 @@ impl Redstone {
                 && summary.id_mask[REPEATER_FIRST.0 as usize / 64] & repeaters == 0
                 && summary.id_mask[crate::block::REDSTONE_WIRE.0 as usize / 64] & wires_and_devices == 0
                 && !comparator_present && !has_doors
+                && !(world.seed==crate::note_block::QA_SEED&&summary.any_id(crate::note_block::is_note))
             {
                 continue;
             }
@@ -955,7 +957,7 @@ impl Redstone {
 
     fn tick_inner(&mut self,world:&mut World,dt:f32,ctx:ComparatorContext<'_>)->Vec<IVec3> {
         let mut changed = Vec::new();
-        self.dispense_events.clear();
+        self.dispense_events.clear();self.note_events.clear();
         world.dispensers.advance(dt);
         let mut machine_work=0;
         while machine_work<self.budget_per_tick {
@@ -1005,13 +1007,14 @@ impl Redstone {
         changed
     }
 
+    pub(crate) fn take_note_events(&mut self)->Vec<crate::note_block::Play>{std::mem::take(&mut self.note_events)}
     pub(crate) fn take_dispense_events(&mut self)->Vec<(IVec3,crate::dispenser::Kind)>{std::mem::take(&mut self.dispense_events)}
 
     /// Apenas eventos do pistão deste tick, para reavaliar fluido e apoio
     /// sem avisar a cada estágio de intensidade de um fio.
     pub fn piston_edits(&self) -> &[IVec3] { &self.piston_edits }
     pub(crate) fn take_piston_eggs(&mut self) -> Vec<IVec3> { std::mem::take(&mut self.piston_eggs) }
-    pub(crate) fn take_piston_cocoa(&mut self)->Vec<(IVec3,BlockId)>{std::mem::take(&mut self.piston_cocoa)}
+    pub(crate) fn take_piston_plants(&mut self)->Vec<(IVec3,BlockId)>{std::mem::take(&mut self.piston_plants)}
 
     pub(crate) fn take_honey_moves(&mut self)->Vec<(IVec3,IVec3)>{std::mem::take(&mut self.honey_moves)}
     fn clear_piston_watch(&mut self, base: IVec3) {
@@ -1078,6 +1081,15 @@ impl Redstone {
         let id = world.get_block(pos);
         if (!self.piston_blocked.is_empty()||!self.honey_watches.is_empty()) && piston_info(id).is_none() {
             self.clear_piston_watch(pos);
+        }
+        if let Some(mut s)=crate::note_block::state(id){
+            if !crate::note_block::qa_scope(world){return false;}
+            let powered=power_at(world,pos)>0;
+            if powered!=s.powered&&(powered||door_inputs_resident(world,pos)){
+                s.powered=powered;world.set_block_quiet(pos,crate::note_block::block(s));
+                if powered{if let Some(event)=crate::note_block::event(world,pos){self.note_events.push(event);}}
+            }
+            return false;
         }
         if let Some(mut s)=crate::dispenser::state(id) {
             let upper=pos+IVec3::new(0,1,0);
@@ -1261,7 +1273,7 @@ impl Redstone {
                         self.apply_piston_edits(world,&edits[..n+2],changed);
                         if let Some((at,id))=fragile{
                             if id==crate::block::DRAGON_EGG{self.piston_eggs.push(at);}
-                            else{self.piston_cocoa.push((at,id));}
+                            else{self.piston_plants.push((at,id));}
                         }
                     }
                     Err(len)=>self.watch_piston(pos,facing,len),
@@ -1374,7 +1386,7 @@ mod box_comparator_tests {
         let mut seen=false;
         let furnaces=HashMap::new();
         for _ in 0..20 {
-            let report=tech.tick_shulker_qa(&world,&mut chests,&mut boxes,0.05,&items,active);
+            let report=tech.tick_shulker_qa(&mut world,&mut chests,&mut boxes,0.05,&items,active);
             for pos in report.changed_inventories {
                 assert!(pos==source || pos==center || pos==inlet);
                 r.notify_chest_inventory(&world,pos);
@@ -1386,7 +1398,7 @@ mod box_comparator_tests {
         assert!(seen && world.get_block(center)==SHULKER_BOX_QA);
         tech.ensure_kinetic(outlet);
         for _ in 0..20 {
-            let report=tech.tick_shulker_qa(&world,&mut chests,&mut boxes,0.05,&items,active);
+            let report=tech.tick_shulker_qa(&mut world,&mut chests,&mut boxes,0.05,&items,active);
             for pos in report.changed_inventories {
                 assert!(pos==center || pos==sink || pos==outlet);
                 r.notify_chest_inventory(&world,pos);

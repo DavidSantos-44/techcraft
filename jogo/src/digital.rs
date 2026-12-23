@@ -115,7 +115,7 @@ pub fn cell_tier_for_item(item: ItemId) -> Option<u8> {
 
 /// Pilha simples pode entrar na rede? (Sem metadado para perder.)
 pub fn is_storable(stack: &ItemStack) -> bool {
-    stack.item != crate::item::ITEM_SHULKER_BOX && stack.shulker_box.is_none() && stack.hive_payload.is_none()
+    stack.item != crate::item::ITEM_SHULKER_BOX && stack.shulker_box.is_none() && stack.hive_payload.is_none()&&stack.fish_bucket_health.is_none()
         && stack.durability.is_none() && stack.enchants.is_empty() && stack.name.is_none()
 }
 

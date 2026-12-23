@@ -32,6 +32,7 @@ pub enum ToolKind {
     Igniter,
     /// Tesoura: tosquia e ferramentas de coleta; não é espada.
     Shears,
+    Brush,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -507,6 +508,7 @@ pub fn chain_from_normal(normal:crate::math::IVec3)->Option<BlockId>{
 pub const FLOWER_POT:BlockId=BlockId(crate::flower_pot::FIRST);
 pub const CLAY:BlockId=BlockId(796);
 pub const BARREL:BlockId=BlockId(crate::barrel::FIRST);
+pub const NOTE_BLOCK:BlockId=BlockId(crate::note_block::FIRST);
 pub fn beehive_front_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
     let h=crate::bee::HivePose::from_id(id)?;
     let (x,z)=facing_offset(h.facing);
@@ -983,7 +985,7 @@ pub fn is_crop(id: BlockId) -> bool {
 
 /// Planta fina sem colisão (arbusto seco, grama alta, flor).
 pub fn is_plant(id: BlockId) -> bool {
-    id == DEAD_BUSH || id == TALL_GRASS || id == FLOWER || id == DANDELION || is_small_mushroom(id)
+    id == DEAD_BUSH || id == TALL_GRASS || id == FLOWER || id == DANDELION || is_small_mushroom(id) || crate::sweet_berry::age(id).is_some()
 }
 
 pub fn is_small_mushroom(id: BlockId) -> bool {
@@ -998,6 +1000,7 @@ pub fn is_small_mushroom(id: BlockId) -> bool {
 /// discard pelo alpha da textura), não no translúcido com blend.
 pub fn is_cross_plant(id: BlockId) -> bool {
     is_plant(id)
+        || crate::cave_vine::State::from_id(id).is_some()
         || wheat_stage(id).is_some()
         || is_crop(id)
         || id == SAPLING
@@ -1290,6 +1293,8 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    if let Some(s)=crate::cave_vine::State::from_id(id){return vec![s.bounds()];}
+    if let Some(a)=crate::sweet_berry::age(id){return vec![crate::sweet_berry::bounds(a)];}
     if let Some(pot)=crate::flower_pot::Pot::from_id(id){return vec![pot.bounds_qa()];}
     if let Some(s)=crate::cocoa::State::from_id(id){return vec![s.bounds()];}
     // A placa usa a mesma caixa fina da seleção. Sua definição não
@@ -1767,6 +1772,8 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 684..=719 // placas suspensas secas
         | 756..=764 // vasos de flor secos
         | 821..=832 // cacau: três idades e quatro faces
+        | 883..=886 // arbusto de bagas, quatro idades
+        | 887..=940 // trepadeira de bagas luminosas, ponta/corpo
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -3136,6 +3143,25 @@ impl BlockRegistry {
                 colors:[[0.57,0.35,0.16];3],tiles:[s.tile();3],hardness:0.2,
                 preferred_tool:Some(ToolKind::Axe),min_tool_tier:0,
                 drop:Some((crate::dye_palette::COCOA_BEANS_ITEM,s.count(),s.count())),xp_drop:(0,0),..stone});
+        }
+        debug_assert_eq!(r.defs.len(),crate::note_block::FIRST as usize);
+        for _ in crate::note_block::FIRST..=crate::note_block::LAST {
+            r.defs.push(convert(base("bloco musical",[0.63,0.47,0.31],tex::TILE_NOTE_BLOCK)
+                .hardness(0.8).tool(ToolKind::Axe,0).drop(it::ITEM_NOTE_BLOCK,1,1)));
+        }
+        debug_assert_eq!(r.defs.len(),crate::note_block::LAST as usize+1);
+        // Os estados de bagas seguem os 50 estados do bloco musical.
+        for a in 0..=3{
+            let tile=crate::sweet_berry::tile(a);
+            r.defs.push(BlockDef{name:"arbusto de bagas doces",solid:false,opaque:false,light_attenuation:1,
+                colors:[[0.38,0.64,0.24];3],tiles:[tile;3],hardness:0.,preferred_tool:None,
+                min_tool_tier:0,drop:None,xp_drop:(0,0),..stone});
+        }
+        for raw in crate::cave_vine::FIRST.0..=crate::cave_vine::LAST.0{
+            let s=crate::cave_vine::State::from_id(BlockId(raw)).unwrap();
+            r.defs.push(BlockDef{name:"trepadeira de caverna",solid:false,opaque:false,emission:s.emission(),light_attenuation:1,
+                colors:[[0.54,0.68,0.28];3],tiles:[s.tile();3],hardness:0.,preferred_tool:None,min_tool_tier:0,
+                drop:if s.berries{Some((it::ITEM_GLOW_BERRIES,1,1))}else{None},xp_drop:(0,0),..stone});
         }
         r
     }

@@ -280,10 +280,11 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     assert_eq!(pack.files_indexed(), 4);
     // Cobertura com os troncos alternativos: dig/stone cobre
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
-    // bater/pisar terra e folhas (4); mais o clique legado
-    // random/click = 11 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 81);
-    assert_eq!(pack.events_covered(), 11);
+    // bater/pisar terra, folhas e arbusto (6); mais o clique legado
+    // random/click = 13 dos eventos totais, sem contar chuva.
+    assert_eq!(pack.events_total(), 93+jogo_voxel::note_block::Instrument::ALL.len());
+    assert_eq!(pack.events_covered(), 13);
+    for i in jogo_voxel::note_block::Instrument::ALL { assert!(pack.chosen_file(Sound::NoteBlock(i,12),0).is_none()); }
     assert!(!pack.has_rain());
 
     // Variante numerada sorteada pelo seed: as duas aparecem.
@@ -828,9 +829,7 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: cobertura tem que ser 81/81 (antes: clique UI
-    // caía no procedural por procurar random/click, e mob era
-    // só porco/zumbi genéricos.
+    // 1.21.1: 93 eventos anteriores mais uma amostra por instrumento.
     let dir = TempDir::new("completo");
     for rel in [
         "sons/sounds/dig/grass1.ogg",
@@ -855,6 +854,10 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         "sons/sounds/block/chest/open.ogg",
         "sons/sounds/block/barrel/open1.ogg",
         "sons/sounds/block/barrel/close1.ogg",
+        "sons/sounds/block/sweet_berry_bush/break1.ogg",
+        "sons/sounds/block/sweet_berry_bush/place1.ogg",
+        "sons/sounds/item/sweet_berries/pick_from_bush1.ogg",
+        "sons/sounds/entity/player/hurt/berrybush_hurt1.ogg",
         "sons/sounds/ambient/weather/thunder1.ogg",
         "sons/sounds/ambient/weather/rain1.ogg",
         "sons/sounds/portal/portal.ogg",
@@ -881,6 +884,11 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         "sons/sounds/mob/cow/say1.ogg",
         "sons/sounds/mob/chicken/say1.ogg",
         "sons/sounds/mob/wolf/bark1.ogg",
+        "sons/sounds/entity/witch/ambient1.ogg",
+        "sons/sounds/entity/witch/drink1.ogg",
+        "sons/sounds/entity/witch/throw1.ogg",
+        "sons/sounds/entity/witch/hurt1.ogg",
+        "sons/sounds/entity/witch/death1.ogg",
         "sons/sounds/item/bucket/fill1.ogg",
         "sons/sounds/item/bucket/empty1.ogg",
         "sons/sounds/item/bucket/fill_lava1.ogg",
@@ -895,12 +903,23 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
     ] {
         dir.write(rel, FIXTURE_OGG);
     }
-    let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
+    use jogo_voxel::note_block::Instrument;
+    let entries=Instrument::ALL.into_iter().enumerate().map(|(n,i)|{
+        dir.write(&format!("sons/sounds/fixture/note_{n}.ogg"),FIXTURE_OGG);
+        format!("\"{}\":{{\"sounds\":[\"fixture/note_{n}\"]}}",i.event()[0])
+    }).collect::<Vec<_>>().join(",");
+    dir.write("sons/sounds/qa/armadillo.ogg", FIXTURE_OGG);
+    dir.write("sons/sounds.json",format!(r#"{{"entity.armadillo.ambient":{{"sounds":["qa/armadillo"]}},{entries}}}"#).as_bytes());
+    let mut pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
+    let expected=93+Instrument::ALL.len();
     assert_eq!(pack.events_covered(), pack.events_total());
-    assert_eq!(pack.events_total(), 81);
+    assert_eq!(pack.events_total(), expected);
     assert!(pack.has_rain());
+    for (n,i) in Instrument::ALL.into_iter().enumerate(){
+        assert_eq!(pack.chosen_file(Sound::NoteBlock(i,12),0),Some(format!("sounds/fixture/note_{n}.ogg")));
+    }
     let report = pack.procedural_report().join("\n");
-    assert!(report.contains("todos os 81 eventos"), "{report}");
+    assert!(report.contains(&format!("todos os {expected} eventos")), "{report}");
 }
 
 #[test]
@@ -1183,4 +1202,91 @@ fn barril_open_close_usam_eventos_locais_distintos_e_ausencia_silenciosa(){
     assert!(jogo_voxel::audio::synth(Sound::BarrelOpen,RATE,1).is_empty());
     assert!(jogo_voxel::audio::synth(Sound::BarrelClose,RATE,1).is_empty());
     println!("BARREL_LOCAL_AUDIO_OK open=1 close=1 chest_unchanged=1 volume=2 direct_stem=1 missing_close=1 silence=2");
+}
+
+
+#[test]
+fn sweet_berry_local_audio_exact_stems_and_grass_reuse(){
+    let dir=TempDir::new("sweet-berry-audio");
+    let paths=[
+      (Sound::BerryPick,"item/sweet_berries/pick_from_bush1"),
+      (Sound::BerryHurt,"entity/player/hurt/berrybush_hurt1"),
+      (Sound::BlockBreak(Material::BerryBush),"block/sweet_berry_bush/break1"),
+      (Sound::BlockPlace(Material::BerryBush),"block/sweet_berry_bush/place1"),
+      (Sound::BlockHit(Material::BerryBush),"step/grass1"),
+      (Sound::Step(Material::BerryBush),"step/grass1"),
+    ];
+    for (_,path) in paths{dir.write(&format!("pack/sounds/{path}.ogg"),FIXTURE_OGG);}
+    dir.write("pack/sounds/dig/grass1.ogg",FIXTURE_OGG);
+    dir.write("pack/sounds/damage/hit1.ogg",FIXTURE_OGG);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,path) in paths{
+        assert_eq!(p.chosen_file(sound,0),Some(format!("sounds/{path}.ogg")));
+        assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    let missing=TempDir::new("sweet-berry-missing-pick");
+    missing.write("pack/sounds/dig/grass1.ogg",FIXTURE_OGG);
+    let p=load_from_path(&missing.path().join("pack"),RATE).unwrap();
+    assert!(p.chosen_file(Sound::BerryPick,0).is_none());
+    println!("SWEET_BERRY_LOCAL_AUDIO_OK exact=4 grass_reuse=2 decoded=6 missing_silent=1");
+}
+
+#[test]
+fn bruxa_eventos_locais_separados_e_fallback_silencioso(){
+    use jogo_voxel::audio::MobVoice;
+    let dir=TempDir::new("witch-audio");
+    // Fixture generated from our test tone, never Minecraft audio.
+    let pairs=[
+        (Sound::MobAmbient(MobVoice::Witch),"ambient1"),
+        (Sound::WitchDrink,"drink1"),(Sound::WitchThrow,"throw1"),
+        (Sound::WitchHurt,"hurt1"),(Sound::WitchDeath,"death1"),
+    ];
+    for (sound,file) in pairs{
+        dir.write(&format!("pack/assets/minecraft/sounds/entity/witch/{file}.ogg"),FIXTURE_OGG);
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,file) in pairs{
+        assert_eq!(p.chosen_file(sound,0).as_deref(),Some(format!("sounds/entity/witch/{file}.ogg").as_str()));
+        let (samples,_)=p.samples_for(sound,0).unwrap();assert!(!samples.is_empty());
+    }
+    println!("WITCH_LOCAL_AUDIO_OK local_events=5 synthesized=0 distinct_paths=5");
+}
+
+#[test]
+fn note_block_local_event_fixed_pitch_no_jitter_and_no_synthetic_fallback(){
+    use jogo_voxel::note_block::Instrument as I;
+    let dir=TempDir::new("note-local");
+    dir.write("pack/assets/minecraft/sounds/custom/note.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds.json",br#"{ "block.note_block.harp":{"sounds":[{"name":"custom/note","volume":0.75}]}, "block.note_block.imitate.ender_dragon":{"sounds":["custom/note"]} }"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    let (low,g0)=p.samples_for(Sound::NoteBlock(I::Harp,0),0).unwrap();
+    let (mid,g1)=p.samples_for(Sound::NoteBlock(I::Harp,12),7).unwrap();
+    let (high,g2)=p.samples_for(Sound::NoteBlock(I::Harp,24),19).unwrap();
+    assert_eq!([g0,g1,g2],[0.75;3]);
+    assert!((low.len()as isize-2*mid.len()as isize).abs()<=2);
+    assert!((mid.len()as isize-2*high.len()as isize).abs()<=2);
+    assert_eq!(p.samples_for(Sound::NoteBlock(I::Harp,0),44),Some((low,0.75)));
+    // Todos os 25 semitons: comprimento reamostrado segundo a razão
+    // musical independente, ganho constante e duas seeds equivalentes.
+    for n in 0..25u8{
+        let want=(mid.len() as f64 / 2f64.powf((f64::from(n)-12.)/12.)).round() as isize;
+        let a=p.samples_for(Sound::NoteBlock(I::Harp,n),1).unwrap();
+        assert!((a.0.len() as isize-want).abs()<=2,"nota {n}");
+        assert_eq!(a.1,0.75);assert_eq!(p.samples_for(Sound::NoteBlock(I::Harp,n),31),Some(a));
+    }
+    assert_eq!(p.samples_for(Sound::NoteBlock(I::Dragon,0),1),p.samples_for(Sound::NoteBlock(I::Dragon,24),2));
+    assert!(p.samples_for(Sound::NoteBlock(I::Bass,12),0).is_none());
+    assert!(p.samples_for(Sound::NoteBlock(I::Harp,25),0).is_none());
+    assert!(jogo_voxel::audio::synth(Sound::NoteBlock(I::Harp,12),RATE,0).is_empty());
+    let all=I::ALL.into_iter().map(|i|format!("\"{}\":{{\"sounds\":[\"custom/note\"]}}",i.event()[0])).collect::<Vec<_>>().join(",");
+    dir.write("pack/assets/minecraft/sounds.json",format!("{{{all}}}").as_bytes());
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for i in I::ALL{let a=p.samples_for(Sound::NoteBlock(i,0),1).unwrap();let b=p.samples_for(Sound::NoteBlock(i,24),2).unwrap();
+        if i.tunable(){assert!((a.0.len()as isize-4*b.0.len()as isize).abs()<=4);}
+        else{assert_eq!(a,b);}
+        assert!(jogo_voxel::audio::synth(Sound::NoteBlock(i,12),RATE,0).is_empty());
+    }
+    println!("NOTE_LOCAL_AUDIO_OK semitone=25 octaves=2 no_jitter=1 head_unpitched=1 missing=1 invalid=1 fixture_only=1 instruments={}",I::ALL.len());
 }

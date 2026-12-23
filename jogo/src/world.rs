@@ -96,6 +96,8 @@ pub struct World {
     farm_archive: Vec<u8>,
     pig_saddle_ids: Vec<u64>,
     wolf_archive:Vec<crate::wolf::WolfRecord>,
+    armadillo_archive:Vec<crate::armadillo::ArmadilloRecord>,
+    witch_archive:Vec<crate::witch::Record>,
     // Instantâneo do chão por dimensão, separado da lista viva da casca.
     drop_archive: Vec<crate::drops::DroppedItem>,
     orb_archive: Vec<crate::drops::XpOrb>,
@@ -151,6 +153,8 @@ impl World {
             farm_archive: Vec::new(),
             pig_saddle_ids:Vec::new(),
             wolf_archive:Vec::new(),
+            armadillo_archive:Vec::new(),
+            witch_archive:Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
             boat_archive: Vec::new(),
@@ -684,6 +688,23 @@ impl World {
         std::mem::take(&mut self.campfire_archive)
     }
 
+    pub fn set_armadillo_records(&mut self,records:&[crate::armadillo::ArmadilloRecord])->bool{
+        if !crate::armadillo::valid(records){return false;}
+        self.armadillo_archive=records.to_vec();true
+    }
+    pub fn armadillo_records(&self)->&[crate::armadillo::ArmadilloRecord]{&self.armadillo_archive}
+    pub fn take_armadillo_records(&mut self)->Vec<crate::armadillo::ArmadilloRecord>{std::mem::take(&mut self.armadillo_archive)}
+    /// For a disposable prepared QA world; normal generation never calls this.
+    pub fn set_qa_witches(&mut self,mobs:&[crate::mobs::Mob])->bool{
+        if mobs.iter().any(|m|m.kind!=crate::mobs::MobKind::Witch||m.health<=0.){return false;}
+        self.set_witch_records(&crate::witch::snapshot(mobs))
+    }
+    pub fn qa_witch_count(&self)->usize{self.witch_archive.len()}
+    pub(crate) fn witch_records(&self)->&[crate::witch::Record]{&self.witch_archive}
+    pub(crate) fn set_witch_records(&mut self,rs:&[crate::witch::Record])->bool{
+        if !crate::witch::valid(rs){return false;}self.witch_archive=rs.to_vec();true
+    }
+    pub(crate) fn take_witch_records(&mut self)->Vec<crate::witch::Record>{std::mem::take(&mut self.witch_archive)}
     pub fn set_wolf_records(&mut self,records:&[crate::wolf::WolfRecord])->bool{
         if !crate::wolf::valid(records){return false;}
         self.wolf_archive=records.to_vec();true
@@ -1120,6 +1141,21 @@ impl World {
         }
         // Early out is constant when there are no observers at all.
         self.observer_sensor_edit(p);
+        if !self.observers.is_empty()&&self.seed==crate::note_block::QA_SEED {
+            let above=p+IVec3::new(0,1,0);let below=p+IVec3::new(0,-1,0);
+            if crate::note_block::is_note(self.get_block(above))&&crate::note_block::qa_scope(self) {
+                let cover=self.get_block(above+IVec3::new(0,1,0));
+                if crate::note_block::selected(old,cover).zip(crate::note_block::selected(id,cover)).is_some_and(|(a,b)|a!=b){
+                    self.observer_sensor_edit(above);
+                }
+            }
+            if crate::note_block::is_note(self.get_block(below))&&crate::note_block::qa_scope(self) {
+                let base=self.get_block(below+IVec3::new(0,-1,0));
+                if crate::note_block::selected(base,old).zip(crate::note_block::selected(base,id)).is_some_and(|(a,b)|a!=b){
+                    self.observer_sensor_edit(below);
+                }
+            }
+        }
     }
 
     fn observer_sensor_edit(&mut self,p:IVec3){

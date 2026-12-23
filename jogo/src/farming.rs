@@ -201,7 +201,7 @@ impl FarmRng {
     pub fn new(seed: u64) -> Self {
         Self(seed ^ 0xFA12_9E37 | 1)
     }
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x >> 12;
         x ^= x << 25;
@@ -241,6 +241,12 @@ pub fn random_tick(
                     changed.push(pos);
                 }
             }
+        } else if crate::cave_vine::State::from_id(id).is_some(){
+            if crate::cave_vine::can_grow(world,pos){
+                let roll=rng.next();if roll%10==0{changed.extend(crate::cave_vine::grow(world,pos,roll,rng.next()));}
+            }
+        } else if crate::sweet_berry::age(id).is_some(){
+            if crate::sweet_berry::randomly_grow(world,pos,rng.next()){changed.push(pos);}
         } else if let Some(s)=crate::cocoa::State::from_id(id){
             if s.age<2&&rng.next()%5==0&&crate::cocoa::grow(world,pos){changed.push(pos);}
         } else if let Some((base, stage)) = crop_stage(id) {
@@ -336,6 +342,12 @@ pub fn apply_bone_meal(world: &mut World, pos: IVec3, rng: &mut FarmRng) -> Bone
         return Invalid;
     }
     let id = world.get_block(pos);
+    if crate::cave_vine::State::from_id(id).is_some(){
+        return if crate::cave_vine::bonemeal(world,pos){Grew(vec![pos])}else{Invalid};
+    }
+    if crate::sweet_berry::age(id).is_some(){
+        return if crate::sweet_berry::grow(world,pos){Grew(vec![pos])}else{Invalid};
+    }
     if crate::cocoa::State::from_id(id).is_some(){
         return if crate::cocoa::grow(world,pos){Grew(vec![pos])}else{Invalid};
     }

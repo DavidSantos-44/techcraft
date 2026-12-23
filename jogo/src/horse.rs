@@ -338,6 +338,13 @@ impl HorseFleet {
         self.ridden = Some(id);
         true
     }
+    /// Usa a caixa de interação existente e seleciona apenas um slot
+    /// de equipamento vazio. O chamador resolve (ou recusa) ambiguidades.
+    pub(crate) fn equipment_candidates(&self, area: crate::math::Aabb, slot:HorseEquipmentSlot) -> impl Iterator<Item=HorseRecord> + '_ {
+        self.rows.iter().copied().filter(move |h|h.health>0.&&h.tamed
+            &&(match slot{HorseEquipmentSlot::Saddle=>!h.saddled,HorseEquipmentSlot::Armor=>h.armor.is_none()})
+            &&vehicle::body(h.pos, HALF, HEIGHT).intersects(area))
+    }
     /// Retorna true uma vez: chamador só então consome a sela.
     pub fn equip_saddle(&mut self, id: HorseId) -> bool {
         let Some(h) = self.rows.iter_mut().find(|h| h.id == id && h.health > 0.) else {

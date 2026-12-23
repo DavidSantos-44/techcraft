@@ -160,6 +160,7 @@ impl ModelBake {
 
     /// Quads bakeados do bloco, se ele converteu.
     pub fn quads(&self, id: BlockId) -> Option<&[BakedQuad]> {
+        let id=if crate::note_block::is_note(id){crate::block::NOTE_BLOCK}else{id};
         self.by_block
             .get(id.0 as usize)
             .and_then(|entry| entry.as_deref())
@@ -233,6 +234,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     for n in 0..=8u8{let pot=crate::flower_pot::Pot(n);push(pot.id(),pot.model(),vec![]);}
     push(crate::block::CLAY,"clay",vec![]);
     for i in 0..6 {let f=crate::barrel::Facing(i);push(f.id(),"barrel",vec![("facing",f.name()),("open","false")]);}
+    push(crate::block::NOTE_BLOCK,"note_block",vec![]);
     push(crate::block::DANDELION,"dandelion",vec![]);
     for face in 0..6 {
         let name=match face{4=>"up",5=>"down",_=>facing_name(face)};
@@ -253,6 +255,8 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(DEAD_BUSH, "dead_bush", vec![]);
     push(SUGAR_CANE, "sugar_cane", vec![]);
     push(INFERNAL_FUNGUS, "crimson_fungus", vec![]);
+    for raw in crate::cave_vine::FIRST.0..=crate::cave_vine::LAST.0{let id=BlockId(raw);let s=crate::cave_vine::State::from_id(id).unwrap();push(id,s.model(),vec![("berries",s.berry_property())]);}
+    for a in 0..=3{push(crate::sweet_berry::id(a),"sweet_berry_bush",vec![("age",["0","1","2","3"][a as usize])]);}
     for raw in crate::cocoa::FIRST.0..=crate::cocoa::LAST.0{
         let b=BlockId(raw);let s=crate::cocoa::State::from_id(b).unwrap();
         push(b,"cocoa",s.properties().to_vec());
