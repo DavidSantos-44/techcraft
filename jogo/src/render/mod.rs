@@ -2383,6 +2383,7 @@ struct App {
     recipe_discovery: crate::vanilla_data::recipe_discovery::DiscoverySession,
     advancement_scope:Option<std::path::PathBuf>,
     advancement_session:Option<crate::advancement_qa::Session>,
+    magic_qa:Option<crate::magic_combat_qa::Trial>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
     advancement_screen:Option<crate::hud::advancement_screen::Screen>,
     #[cfg(test)]
@@ -2694,6 +2695,7 @@ impl App {
             recipe_discovery: Default::default(),
             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
             advancement_session:None,
+            magic_qa:None,
             advancement_toasts:Default::default(),
             advancement_screen:None,
             #[cfg(test)]
@@ -4930,6 +4932,26 @@ impl App {
     }
     fn splash_impact_attributed(&mut self, center: Vec3, item: crate::item::ItemId,advancement_player:bool) {
         self.splash_impact_context(center,item,advancement_player,None,false,None);
+    }
+    fn magic_qa_splash(&mut self,center:Vec3,spec:crate::alchemy::PotionSpec,origin:crate::endgame::ProjectileOrigin,impact:crate::endgame::WitchImpact){
+        use crate::{alchemy::{instant_outcome,InstantSource},endgame::WitchImpact,magic_combat_qa::WITCH_ID};
+        let Some((kind,amp,_))=spec.effect() else{return;};
+        let Some(trial)=self.magic_qa.as_mut() else{return;};
+        let source=InstantSource::IndirectMagic{owner:origin};
+        if let Some(f)=crate::witch::impact_factor(center,self.player.pos,1.8,impact==WitchImpact::Player,spec){
+            if let Some(out)=instant_outcome(kind,amp,f64::from(f),false,source){trial.apply_player(&mut self.survival,out);}
+        }
+        let mut death=None;
+        if let Some(i)=self.mobs.iter().position(|m|m.kind==MobKind::Witch&&m.id==WITCH_ID){
+            let mob=&mut self.mobs[i];
+            if let Some(f)=crate::witch::impact_factor(center,mob.pos,mob.def().height,impact==WitchImpact::Mob(mob.id),spec){
+                if let Some(out)=instant_outcome(kind,amp,f64::from(f),false,source){
+                    let report=trial.apply_witch(mob,out);if report.died{death=Some((i,report));}
+                }
+            }
+        }
+        if let Some((i,report))=death{let mob=self.mobs.remove(i);self.mob_loot_attributed(mob.kind,mob.pos,Some(mob),report.player_credit,report.player_credit,report.player_cause);}
+        self.audio.play(Sound::UiClick,0.9);
     }
     fn splash_impact_context(&mut self,center:Vec3,item:crate::item::ItemId,advancement_player:bool,witch_owner:Option<u64>,direct_player:bool,direct_mob:Option<u64>){
         let Some(mut spec) = potion_spec(item) else { return };
@@ -8631,6 +8653,7 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
+        self.magic_qa=None;
         if self.shulker_session.is_some() { return; }
         if self.world.dimension == target {
             return;
@@ -9629,6 +9652,7 @@ impl App {
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
+                self.magic_qa=None;
                 self.advancement_toasts.clear();
                 self.advancement_screen=None;
                 self.shulker_box_open=None;
@@ -9893,6 +9917,9 @@ impl App {
         self.tick_projectiles_with_loot(dt,targetable,data);
     }
     fn tick_projectiles_with_loot(&mut self,dt:f32,targetable:bool,_loot_data:Option<&crate::vanilla_data::VanillaData>){
+        if crate::magic_combat_qa::scope(&self.world){
+            self.magic_qa.get_or_insert_with(Default::default).tick(dt);
+        }else{self.magic_qa=None;}
         // Projéteis da dimensão (blaze/dragão/olho/pérola).
         if !self.endgame.projectiles.is_empty() {
             let mut projectiles = std::mem::take(&mut self.endgame.projectiles);
@@ -10061,6 +10088,22 @@ impl App {
                         WitchImpact::Flying=>self.endgame.projectiles.push(projectile),
                         WitchImpact::Expired=>{},
                         _=>if let Some(item)=projectile.item{self.audio.play(Sound::LingeringBreak,0.5);self.endgame.lingering.emit(projectile.pos,item);},
+                    }
+                    continue;
+                }
+                if self.magic_qa.is_some()&&projectile.kind==ProjectileKind::SplashPotion
+                    &&projectile.item.and_then(potion_spec).and_then(|s|s.effect()).is_some_and(|(kind,_,_)|kind.is_instant()){
+                    use crate::endgame::{ProjectileOrigin,WitchImpact,step_thrown_potion};
+                    let origin=projectile.origin;
+                    let owner=match origin{ProjectileOrigin::Mob{kind:MobKind::Witch,id}=>Some(id),_=>None};
+                    let player=(targetable&&origin!=ProjectileOrigin::Player).then(||self.player.aabb());
+                    let impact=step_thrown_potion(&mut projectile,&self.world,player,&self.mobs,owner,dt);
+                    match impact{
+                        WitchImpact::Flying=>self.endgame.projectiles.push(projectile),
+                        WitchImpact::Expired=>{},
+                        _=>if let Some(spec)=projectile.item.and_then(potion_spec){
+                            self.magic_qa_splash(projectile.pos,spec,origin,impact);
+                        }
                     }
                     continue;
                 }
@@ -22875,3 +22918,5 @@ fn barrel_open_visual_qa_remesh_only_on_viewer_transitions(){
 #[cfg(test)] mod cave_spider_app_test;
 #[cfg(test)] mod tipped_arrow_app_test;
 #[cfg(test)] mod lingering_app_test;
+
+#[cfg(test)] mod magic_combat_qa_test;
