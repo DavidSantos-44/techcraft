@@ -13,7 +13,7 @@
 //! dos chunks; árvore/copa cruza a borda igual dos dois lados.
 
 use crate::block::{
-    is_leaves, BlockId, BlockRegistry, BEDROCK, COAL_ORE, COPPER_ORE, CRIMSON_LEAVES, CRIMSON_STEM,
+    is_leaves, BlockId, BlockRegistry, AIR, BEDROCK, COAL_ORE, COPPER_ORE, CRIMSON_LEAVES, CRIMSON_STEM,
     DEEPSLATE, DIAMOND_ORE, DIRT, GLOWSTONE, GOLD_ORE, GRASS, GRAVEL, INFERNAL_FUNGUS,
     IRON_ORE, LAPIS_ORE, LAVA, LEAVES, LOG, MAGMA, NETHERRACK, QUARTZ_ORE, REDSTONE_ORE,
     SAND, SOUL_SAND, STONE, SUGAR_CANE, WATER, CHORUS_FLOWER, CHORUS_STEM, END_CRYSTAL,
@@ -30,6 +30,7 @@ use crate::geography::{base_slope, river_at, RiverInfo, DEEPSLATE_Y};
 use crate::dimension::Dimension;
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, WORLD_HEIGHT};
 use crate::light;
+use crate::math::IVec3;
 
 pub use crate::geography::{find_spawn, terrain_height, water_body_at, SEA_LEVEL};
 
@@ -918,7 +919,33 @@ fn river_seams(
 }
 
 pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
-    generate_chunk_river::<true, true, true>(seed, pos)
+    generate_chunk_river::<true, true, true, false>(seed, pos)
+}
+
+// Prova experimental: mesmas regras locais de proporção e idade da
+// referência, com hash determinístico próprio (não a sequência Java).
+fn cocoa_tree_candidates(seed:u64,x:i32,y:i32,z:i32,shape:&TreeShape)->Vec<(IVec3,crate::cocoa::State)>{
+    if shape.trunk_width!=1 || rand3(seed^0xC0C0_A01,x,y,z)>=0.2{return Vec::new();}
+    let mut out=Vec::with_capacity(12);
+    for &(dx,dy,dz) in &shape.logs{
+        if dy>2{continue;}
+        let log=IVec3::new(x+dx,y+dy,z+dz);
+        for (facing,d) in crate::cocoa::OFFSETS.into_iter().enumerate(){
+            let p=log+IVec3::new(-d.x,0,-d.z);
+            let face_seed=seed^0xC0C0_A02^(facing as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            if rand3(face_seed,x,y+dy,z)<=0.25{
+                let age=(hash3(face_seed^0xC0C0_A03,p.x,p.y,p.z)%3)as u8;
+                out.push((p,crate::cocoa::State{age,facing:facing as u8}));
+            }
+        }
+    }
+    out
+}
+/// Não usado pelo streaming comum; permite provar o delta de uma
+/// geração integral sem mudar as chamadas, saves ou mundos antigos.
+#[cfg(feature="qa-natural-cocoa")]
+pub fn generate_chunk_cocoa_probe(seed:u64,pos:ChunkPos)->Chunk{
+    generate_chunk_river::<true,true,true,true>(seed,pos)
 }
 
 const DEEP_LAVA_CEILING: i32 = 9;
@@ -940,7 +967,7 @@ fn cool_generated_vertical_contact(chunk: &mut Chunk) {
 }
 
 // CONTINUITY=false só é instanciado pela comparação automatizada.
-fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool>(
+fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool, const COCOA:bool>(
     seed: u64, pos: ChunkPos,
 ) -> Chunk {
     let mut chunk = Chunk::new(pos);
@@ -1366,6 +1393,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
         }
     }
 
+    let mut cocoa_candidates=Vec::<(IVec3,crate::cocoa::State)>::new();
     // Halo assimétrico: em tronco 2×2 a copa de raio 3 vai de
     // -3 a +4 a partir da âncora (canto mínimo do tronco). Dentro de vila/estrutura não nasce árvore (copa
     // sobre telhado/caminho ficaria flutuando).
@@ -1409,6 +1437,11 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     let species=if giant {TreeSpecies::GiantJungle}else{TreeSpecies::Jungle};
                     let shape = tree_shape(seed, species, wx, wz);
                     stamp_tree(&mut chunk, ox, oz, wx, ground + 1, wz, &shape, log, leaves);
+                    if COCOA&&!giant{
+                        // A configuração jungle_tree Java 1.21.1 tem
+                        // decorator 0.2; mega_jungle_tree não o tem.
+                        cocoa_candidates.extend(cocoa_tree_candidates(seed,wx,ground+1,wz,&shape));
+                    }
                 }
                 Biome::DarkForest => {
                     if ground+11 >= WORLD_HEIGHT || ![(1,0),(0,1),(1,1)].into_iter().all(|(dx,dz)| {
@@ -1564,6 +1597,19 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
         }
     }
 
+    if COCOA {
+        // Depois de todas as estruturas/plantas: nunca apagamos outro
+        // voxel, nem supomos tronco além de uma fronteira não materializada.
+        // A versão de produção requer resolução de borda antes de ligar.
+        for (p,state) in cocoa_candidates{
+            let q=state.support(p);
+            if Chunk::in_bounds(p.x-ox,p.y,p.z-oz)&&Chunk::in_bounds(q.x-ox,q.y,q.z-oz)
+                && chunk.get(p.x-ox,p.y,p.z-oz)==AIR
+                && chunk.get(q.x-ox,q.y,q.z-oz)==JUNGLE_LOG{
+                chunk.set(p.x-ox,p.y,p.z-oz,state.id());
+            }
+        }
+    }
     if NATURAL_COOL {
         cool_generated_vertical_contact(&mut chunk);
     }
@@ -2205,10 +2251,10 @@ mod rio_continuidade_ab {
         let (mut changed,mut protected,mut ice,mut sea,mut lake) = (0,0,0,0,0);
         let mut max_cut = 0;
         for (seed,p) in chunks() {
-            let before = generate_chunk_river::<false, true, false>(seed,p);
+            let before = generate_chunk_river::<false, true, false, false>(seed,p);
             // Isola apenas a incisão do eixo, sem a limpeza separada
             // de células avulsas da cascata (gate em dot_agua_java_referencia).
-            let after = generate_chunk_river::<true, true, false>(seed,p);
+            let after = generate_chunk_river::<true, true, false, false>(seed,p);
             let (ox,oz) = p.origin();
             for z in 0..16 { for x in 0..16 {
                 let c = river_at(seed,ox+x,oz+z);
@@ -2250,7 +2296,7 @@ mod rio_continuidade_ab {
         let clear = || RIVER_GRADE_CACHE.get_or_init(Default::default).lock().unwrap().clear();
         let percentile=|v:&[u128],q:usize|v[(v.len()-1)*q/100] as f64 / 1e6;
         let (a,b)=(
-            |s,p| { let t=Instant::now(); black_box(generate_chunk_river::<false, true, false>(s,p)); t.elapsed().as_nanos() },
+            |s,p| { let t=Instant::now(); black_box(generate_chunk_river::<false, true, false, false>(s,p)); t.elapsed().as_nanos() },
             |s,p| { let t=Instant::now(); black_box(generate_chunk(s,p)); t.elapsed().as_nanos() },
         );
         // Aquecer geografia (custo comum), separar cache de costura.
@@ -2329,7 +2375,7 @@ fn muda_so_a_lava_ja_tocada_pela_agua_e_igual_ao_solver() {
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let p = ChunkPos::new(dx, dz);
-                let a = generate_chunk_river::<true, false, true>(seed, p);
+                let a = generate_chunk_river::<true, false, true, false>(seed, p);
                 let b = generate_chunk(seed, p);
                 assert!(!b.edited);
                 let (ox, oz) = p.origin();
@@ -2465,4 +2511,56 @@ mod end_chunk_bounds_gate {
         let o=describe(&mut old);let n=describe(&mut new);
         println!("A/B {}/{} chamadas: P50 antigo/novo {} / {} ns, P95 {} / {} ns",old.len(),new.len(),o.0,n.0,o.1,n.1);
     }
+}
+
+#[cfg(all(test,feature="qa-natural-cocoa"))]
+mod cocoa_generation_probe_tests{
+ use super::*;
+ #[test]
+ fn cocoa_generation_reference_distribution_and_safe_real_chunks(){
+    // 10k anchors: Java tree gate 0.2 and side gate 0.25, 12
+    // possible faces per small tree. Hash isn't Java RNG sequence.
+    let mut ages=[0usize;3];let mut side=[0usize;4];let mut count=0usize;
+    for x in 0..10000{
+        let shape=tree_shape(72,TreeSpecies::Jungle,x,0);
+        let candidate=cocoa_tree_candidates(72,x,100,0,&shape);
+        for (p,s) in candidate{
+            assert!((100..=102).contains(&p.y));
+            let support=s.support(p);assert_eq!((support.x,support.z),(x,0));
+            ages[s.age as usize]+=1;side[s.facing as usize]+=1;count+=1;
+        }
+        let giant=tree_shape(72,TreeSpecies::GiantJungle,x,0);
+        assert!(cocoa_tree_candidates(72,x,100,0,&giant).is_empty());
+    }
+    assert!((5400..6600).contains(&count),"{count}");
+    assert!(ages.iter().all(|&n|(1550..2450).contains(&n)),"{ages:?}");
+    assert!(side.iter().all(|&n|(1100..1900).contains(&n)),"{side:?}");
+    let seed=20261212;
+    let center=ChunkPos::new(70,34); // seed de regressão, coordenada quente/úmida verificada
+    let (cx,cz)=center.origin();
+    assert_eq!(crate::biome::biome_at(seed,cx,cz),Biome::Jungle);
+    let mut changed=0;let mut chunks=0;let mut voxels=0;let mut last=None;
+    'chunks:for dz in -3..=3{for dx in -3..=3{
+        let pos=center.offset(dx,dz);let base=generate_chunk(seed,pos);let pilot=generate_chunk_cocoa_probe(seed,pos);
+        let (ox,oz)=pos.origin();chunks+=1;voxels+=base.blocks().len();
+        for y in 0..WORLD_HEIGHT{for z in 0..CHUNK_SIZE{for x in 0..CHUNK_SIZE{
+            let old=base.get(x,y,z);let new=pilot.get(x,y,z);
+            assert!(crate::cocoa::State::from_id(old).is_none());
+            if old==new{continue;}
+            let state=crate::cocoa::State::from_id(new).expect("único delta permitido é cacau");
+            assert_eq!(old,AIR);let at=IVec3::new(ox+x,y,oz+z);let q=state.support(at);
+            assert!(Chunk::in_bounds(q.x-ox,q.y,q.z-oz));assert_eq!(pilot.get(q.x-ox,q.y,q.z-oz),JUNGLE_LOG);
+            let base_y=terrain_height(seed,q.x,q.z)+1;assert!((0..=2).contains(&(q.y-base_y)));
+            assert_eq!(crate::biome::biome_at(seed,q.x,q.z),Biome::Jungle);changed+=1;
+        }}}
+        // Toda luz permanece igual: o cacau não é opaco/emissor.
+        assert_eq!(base.sky_light(),pilot.sky_light());assert_eq!(base.block_light(),pilot.block_light());
+        last=Some((pos,pilot));
+        if changed>=6{break 'chunks;}
+    }}
+    assert!(changed>=1,"sem cacau observado em {chunks} chunks em {center:?}");
+    let (pos,first)=last.unwrap();let repeated=generate_chunk_cocoa_probe(seed,pos);
+    assert_eq!(first.blocks(),repeated.blocks());assert_eq!(first.sky_light(),repeated.sky_light());assert_eq!(first.block_light(),repeated.block_light());
+    println!("COCOA_NATURAL_PROBE_OK anchors=10000 giant_refused=10000 candidates={count} ages={ages:?} side={side:?} chunks={chunks} voxels={voxels} cocoa_only={changed} light_equal=1 same_chunk_support=1 default_off=1 center={center:?}");
+ }
 }

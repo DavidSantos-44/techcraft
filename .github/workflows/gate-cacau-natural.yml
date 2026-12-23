@@ -1,0 +1,38 @@
+name: "TechCraft: prova de geração natural de cacau (somente QA)"
+on:
+  push:
+    branches: ['dot/qa-cacau-natural']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Prova original, delta de voxels, iluminação e default off
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features qa-natural-cocoa --lib cocoa_generation_reference -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not (($out -join "`n").Contains('COCOA_NATURAL_PROBE_OK anchors=10000 giant_refused=10000 candidates=6023 ages=[2014, 1964, 2045] side=[1555, 1424, 1567, 1477] chunks=18 voxels=1179648 cocoa_only=8 light_equal=1 same_chunk_support=1 default_off=1'))){throw 'Cacau natural não comprovado'}
+      - name: Estado e fluxo de água com feature
+        working-directory: jogo
+        run: cargo +stable test --locked --features qa-natural-cocoa --test dot_cacau --test agua_vanilla
+      - name: Geração comum sem feature
+        working-directory: jogo
+        run: cargo +stable test --locked --test arvores_vanilla

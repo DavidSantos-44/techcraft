@@ -8,3 +8,7 @@
 - Modelos de bloco e sprites vêm da instalação local em runtime; atlas/cache único, 5 novas camadas (3 estágios e 2 itens). Arte neutra própria na falta do pack, como o restante do projeto.
 
 Teste no cenário preparado: colocar, duas aplicações de farinha, quebrar, fabricar biscoito, comer, salvar/reabrir. Para prova com arquivo original local sem embutir, executar `TECHCRAFT_TEST_COCOA_JAVA=<jar> cargo test --locked --test dot_cacau cocoa_reference_actual_local_1211 -- --ignored --nocapture`.
+
+## Prova separada de geração natural (não ativa no jogo comum)
+
+O arquivo oficial jungle_tree Java tem decorator de cacau com probabilidade 0,2; as variantes de arbusto, árvore gigante e sem cipó não. O método do decorator limita os troncos considerados aos três níveis inferiores, usa chance ≤0,25 por face horizontal, exige ar e sorteia idade 0–2. A prova qa-natural-cocoa usa a distribuição verificada em TreeSpecies::Jungle (árvore pequena), com hash próprio. A geração comum não muda nem mesmo com esta feature: só o ponto de entrada generate_chunk_cocoa_probe() da bancada chama a versão experimental. Ela nunca substitui um voxel existente e exige apoio de tronco real no mesmo chunk, após todas as estruturas/plantas. Ainda não cobre a face que cruza uma borda fria; não será ligada à geração comum até que o suporte seja resolvido sem reaparecimento indevido de vagens em saves editados.
