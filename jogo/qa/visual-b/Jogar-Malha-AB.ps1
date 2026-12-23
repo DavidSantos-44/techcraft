@@ -46,6 +46,9 @@ try {
         ForEach-Object {Remove-Item -LiteralPath ('Env:'+$_.Name)}
     if (@(Get-ChildItem Env: | Where-Object {$_.Name -like 'TECHCRAFT_QA_*'}).Count -ne 0) { throw 'QA herdado na preparação M.' }
     Write-Output 'MESH_AB_SCOPE_CLEAN_OK qa=0 shulker=0'
+    Remove-Item -LiteralPath Env:TECHCRAFT_PERF_SNAPSHOT_HALO -ErrorAction SilentlyContinue
+    if(Test-Path -LiteralPath Env:TECHCRAFT_PERF_SNAPSHOT_HALO){throw 'Halo herdado no preparador.'}
+    Write-Output 'MESH_AB_HALO_PREP_CLEAN_OK'
     & $scene $a
     if($LASTEXITCODE -ne 0){throw 'Preparador da bancada falhou.'}
     if(Test-Path -LiteralPath $b){throw 'Raiz B precisa ser nova.'}
@@ -74,11 +77,13 @@ try {
     $manifestPath=Join-Path $package 'previa-manifesto.json'
     $withQueue=$false
     $withFrustum=$false
+    $withHalo=$false
     if(Test-Path -LiteralPath $manifestPath -PathType Leaf) {
         $manifest=Get-Content -LiteralPath (RealFile $manifestPath) -Raw | ConvertFrom-Json
         if($manifest.tipo -cmatch '^previa-geral-([0-9]+)$'){
             $withQueue=[int]$Matches[1] -ge 19
             $withFrustum=[int]$Matches[1] -ge 23
+            $withHalo=($manifest.snapshot_halo_qa -is [bool] -and $manifest.snapshot_halo_qa)
         }
     }
     foreach($name in @('TECHCRAFT_END_NAVIO_NOVOS_MUNDOS','TECHCRAFT_END_NAVIO_EXIGIR','TECHCRAFT_NASCENTES_NOVO_MUNDO','TECHCRAFT_SNAPSHOT_ANTIGO','TECHCRAFT_MEDIR_SNAPSHOT','TECHCRAFT_ECOSSISTEMA','TEXTURAS_MINECRAFT','DADOS_MINECRAFT')) {
@@ -98,7 +103,19 @@ try {
         $env:TECHCRAFT_PERF_HUD_EXATO=if($mode -ceq 'B'){'1'}else{$null}
         $env:TECHCRAFT_PERF_VISIBLE_QUEUE=if($withQueue -and $mode -ceq 'B'){'1'}else{$null}
         $env:TECHCRAFT_PERF_FRUSTUM_MASK=if($withFrustum -and $mode -ceq 'B'){'1'}else{$null}
-        if($ProvarProcesso){Invoke-GeralProcessProof $package $exe $root "M-$mode";continue}
+        $env:TECHCRAFT_PERF_SNAPSHOT_HALO=if($withHalo -and $mode -ceq 'B'){'1'}else{$null}
+        if($ProvarProcesso){
+            $proof=@(Invoke-GeralProcessProof $package $exe $root "M-$mode")
+            $proof|Write-Output
+            if($withHalo){
+                $want=if($mode -ceq 'B'){'1'}else{'0'}
+                if(-not ($proof -cmatch ("SNAPSHOT_HALO_SCOPE enabled="+$want+" measurement=1")) -or
+                   -not ($proof -cmatch 'SNAPSHOT_HALO_PROCESS_DISPATCH_OK resident=1 missing=1 exact=2')){
+                    throw "Binding ou dispatch halo $mode falhou."
+                }
+            }
+            continue
+        }
         Write-Host "Bancada ${mode}: aguarde as 12 edicoes automaticas. Nao mova a camera. Feche o jogo quando o titulo indicar medicao pronta."
         $game=Start-GeralGame $package $exe $root "M-$mode"
         if($game.ExitCode -ne 0){throw "Bancada $mode encerrou com erro."}
@@ -114,6 +131,19 @@ try {
         if($withFrustum){
             $frustumExpected=if($mode -ceq 'B'){'frustum_mask=1'}else{'frustum_mask=0'}
             if($lines -cnotcontains $frustumExpected){throw "Bancada $mode não confirmou o frustum de seis planos."}
+        }
+        if($withHalo){
+            $haloExpected=if($mode -ceq 'B'){'snapshot_halo=1'}else{'snapshot_halo=0'}
+            if($lines -cnotcontains $haloExpected){throw "Bancada $mode não confirmou halo residente."}
+            $halo=@($lines | Where-Object {$_ -cmatch '^SNAPSHOT_HALO_APP composite=1 total=[0-9]+ resident=[0-9]+ direct=[0-9]+ missing=[0-9]+ legacy=[0-9]+ resident_samples=[0-9]+ resident_p50_ms=[0-9]+\.[0-9]{3} resident_p95_ms=[0-9]+\.[0-9]{3}$'})
+            if($halo.Count -ne 1){throw "Bancada $mode não gravou contadores de captura."}
+            $m=[regex]::Match($halo[0],'total=(\d+) resident=(\d+) direct=(\d+) missing=(\d+) legacy=(\d+) resident_samples=(\d+)')
+            if(!$m.Success){throw "Bancada $mode não tem contadores válidos."}
+            $total=[long]$m.Groups[1].Value;$resident=[long]$m.Groups[2].Value;$direct=[long]$m.Groups[3].Value
+            $missing=[long]$m.Groups[4].Value;$legacy=[long]$m.Groups[5].Value;$samples=[long]$m.Groups[6].Value
+            $expectedDirect=if($mode -ceq 'B'){$resident}else{0}
+            if($resident -le 0 -or $samples -le 0 -or $samples -gt $resident -or $total -ne ($resident+$missing) -or $direct -ne $expectedDirect -or $legacy -ne ($total-$direct)){throw "Bancada $mode contagem real de halo inválida."}
+            Write-Output $halo[0]
         }
         $steady=@($lines | Where-Object {$_ -cmatch '^HUD_F3_STEADY_OK samples=120 warmup=60 cpu_hud_p50_ms=[0-9]+\.[0-9]{3} cpu_hud_p95_ms=[0-9]+\.[0-9]{3} interval_p50_ms=[0-9]+\.[0-9]{3} interval_p95_ms=[0-9]+\.[0-9]{3}$'})
         if($lines -cnotcontains 'MESH_AB_RUN_OK edits=12 final_air=1' -or

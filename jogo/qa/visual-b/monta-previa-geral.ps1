@@ -7,6 +7,7 @@ param(
     [switch]$IncluirCaverna,
     [switch]$IncluirEstacoes,
     [switch]$PreparadoresDebug,
+    [switch]$IncluirSnapshotHalo,
     [string]$RedstoneStage
 )
 $ErrorActionPreference = 'Stop'
@@ -27,6 +28,7 @@ $geral22 = $geral21 -and ($previewVersion -ge 22)
 $geral23 = $geral22 -and ($previewVersion -ge 23)
 $geral24 = $geral23 -and ($previewVersion -ge 24)
 $geral25 = $geral24 -and ($previewVersion -ge 25)
+if($IncluirSnapshotHalo -and -not $geral15){throw 'Halo requer bancada M assinada.'}
 $candidataMalha = $geral15 -and $env:GITHUB_REF_NAME -ceq 'dot/qa-geral15-malha-ab'
 $candidataMundoNovo = $env:GITHUB_REF_NAME -cin @('dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito') -or $geral15
 $candidataLivro = $env:GITHUB_REF_NAME -ceq 'dot/qa-geral-livro-bigorna' -or $candidataMundoNovo
@@ -242,6 +244,7 @@ if ($geral15) {
     $env:TECHCRAFT_PERF_HUD_EXATO='1'
     if ($geral19) {$env:TECHCRAFT_PERF_VISIBLE_QUEUE='1'}
     if ($geral23) {$env:TECHCRAFT_PERF_FRUSTUM_MASK='1'}
+    if ($IncluirSnapshotHalo) {$env:TECHCRAFT_PERF_SNAPSHOT_HALO='1'}
     $env:TECHCRAFT_QA_MALHA_AB_ROOT='controle-herdado'
     $env:TECHCRAFT_QA_MALHA_AB_MODE='B'
 }
@@ -357,6 +360,7 @@ if ($candidataMundoNovo) {
         $env:TECHCRAFT_PERF_HUD_EXATO=$null
         $env:TECHCRAFT_PERF_VISIBLE_QUEUE=$null
         $env:TECHCRAFT_PERF_FRUSTUM_MASK=$null
+        $env:TECHCRAFT_PERF_SNAPSHOT_HALO=$null
         $env:TECHCRAFT_QA_MALHA_AB_ROOT=$null
         $env:TECHCRAFT_QA_MALHA_AB_MODE=$null
         Write-Output 'GENERAL_MESH_AB_PACKAGE_OK copies=2 identical=1 qa_unchanged=1 normal_unchanged=1 pilot_unchanged=1 updater=off'
@@ -747,6 +751,7 @@ if ($geral15) {
     $identity.malha_preparador_sha256=(Get-FileHash -LiteralPath (Join-Path $OutputRoot 'Preparar-Malha-AB.exe')).Hash
 }
 if($geral25){$identity.relight_qa=$true}
+if($IncluirSnapshotHalo){$identity.snapshot_halo_qa=$true}
 $identity | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','Liga-Raiz-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
     'dot_qa_phantom.exe','LEIA-TESTE.txt','previa-manifesto.json','qa-end-nativo/atualizador.txt')

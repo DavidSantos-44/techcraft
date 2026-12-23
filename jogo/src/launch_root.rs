@@ -9,6 +9,7 @@ pub const ROOT_ENV:&str="TECHCRAFT_GERAL_LAUNCH_ROOT";
 pub const CHECK_ARG:&str="--techcraft-launch-root-check";
 const ROOT_MARKER:&str="techcraft-geral-root.txt";
 const MAX_HASH_FILE:u64=256*1024*1024;
+const SNAPSHOT_HALO_FLAG:&str="TECHCRAFT_PERF_SNAPSHOT_HALO";
 const PERF_FLAGS:[&str;5]=["TECHCRAFT_MALHA_PARCIAL","TECHCRAFT_ENTITY_FACE_ARRAY","TECHCRAFT_PERF_HUD_EXATO","TECHCRAFT_PERF_VISIBLE_QUEUE","TECHCRAFT_PERF_FRUSTUM_MASK"];
 const T_ROOT_FLAGS:[&str;7]=["TECHCRAFT_QA_END_NATIVO_ROOT","TECHCRAFT_QA_PHANTOM_ROOT","TECHCRAFT_QA_CAT_ROOT","TECHCRAFT_QA_END_SHIP_DEFERRED_ROOT","TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT","TECHCRAFT_QA_SHULKER_ROOT","TECHCRAFT_QA_AVANCOS"];
 const RSB_FLAG:&str="TECHCRAFT_QA_REDSTONE_BLOCK";
@@ -17,7 +18,7 @@ const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,snapshot_halo:bool,snapshot_halo_measure:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -43,6 +44,15 @@ pub fn authenticated_redstone_scope()->bool{
 #[cfg(feature="qa-light-boundary-closure")]
 pub(crate) fn permits_light_qa_in_process()->bool{
     PROCESS_BINDING.get().map_or(true, |b|b.is_general()&&b.mode()=="T")
+}
+/// Opt-in signed only for M-B with a declared manifest capability.
+#[cfg(feature="qa-snapshot-halo")]
+pub(crate) fn permits_snapshot_halo_in_process()->bool{
+    PROCESS_BINDING.get().map_or(true,|b|b.is_general()&&b.mode()=="M-B"&&b.snapshot_halo)
+}
+#[cfg(feature="qa-snapshot-halo")]
+pub(crate) fn permits_snapshot_halo_measurement()->bool{
+    PROCESS_BINDING.get().is_some_and(|b|b.is_general()&&matches!(b.mode(),"M-A"|"M-B")&&b.snapshot_halo_measure)
 }
 #[cfg(feature="qa-light-boundary-closure")]
 pub fn light_qa_modes()->(bool,bool){
@@ -84,7 +94,7 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,source:String,exe:String}
+struct Manifest{kind:String,source:String,exe:String,snapshot_halo:bool}
 fn manifest(package:&Path)->Result<Manifest,Error>{
     let raw=read(&package.join("previa-manifesto.json"),16*1024)?;
     let raw=raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
@@ -93,7 +103,8 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     let kind=field("tipo")?;let source=field("fonte")?;let exe=field("sha256")?;
     let version=kind.strip_prefix("previa-geral-").and_then(|v|v.parse::<u16>().ok()).ok_or(Error::Manifest)?;
     if version<23||!hex(&source,40)||!hex(&exe,64){return Err(Error::Manifest);}
-    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase()})
+    let snapshot_halo=match json.get("snapshot_halo_qa"){None=>false,Some(x)=>x.as_bool().ok_or(Error::Manifest)?};
+    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),snapshot_halo})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.exe)
@@ -141,14 +152,16 @@ fn redstone_scope(env:&Env,root:&Path)->bool{
         &&real(&root.join("mundos/qa-bloco-redstone/meta.cfg"),false).is_ok()
         &&real(&root.join("mundos/qa-bloco-redstone/mundo.dvxl"),false).is_ok()
 }
-fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
+fn flags(env:&Env,mode:&str,root:&Path,halo_manifest:bool)->Result<(),Error>{
     if !env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION"){return Err(Error::Flags);}
     let n=env.value("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS","1");
     let strict=env.value("TECHCRAFT_END_NAVIO_EXIGIR","1");
     let s=env.value("TECHCRAFT_NASCENTES_NOVO_MUNDO","1");
     let no_n=!env.present("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS")&&!env.present("TECHCRAFT_END_NAVIO_EXIGIR");
     let no_s=!env.present("TECHCRAFT_NASCENTES_NOVO_MUNDO");
-    let clean_perf=PERF_FLAGS.iter().all(|f|!env.present(f));
+    let clean_perf=PERF_FLAGS.iter().all(|f|!env.present(f))&&!env.present(SNAPSHOT_HALO_FLAG);
+    let halo_b=if halo_manifest {cfg!(feature="qa-snapshot-halo")&&env.value(SNAPSHOT_HALO_FLAG,"1")}
+        else{!env.present(SNAPSHOT_HALO_FLAG)};
     let light_pair=T_LIGHT_FLAGS.iter().all(|k|!env.present(k)) ||
         (cfg!(feature="qa-light-boundary-closure")&&T_LIGHT_FLAGS.iter().all(|k|env.value(k,"1")));
     let good=match mode{
@@ -162,7 +175,7 @@ fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
         "M-A"|"M-B"=>no_n&&no_s&&same_path(env,"TECHCRAFT_QA_MALHA_AB_ROOT",root)
             &&env.value("TECHCRAFT_QA_MALHA_AB_MODE",if mode=="M-A"{"A"}else{"B"})
             &&env.qa_keys().all(|k|matches!(k,"TECHCRAFT_QA_MALHA_AB_ROOT"|"TECHCRAFT_QA_MALHA_AB_MODE"))
-            &&if mode=="M-A"{clean_perf}else{PERF_FLAGS.iter().all(|f|env.value(f,"1"))},
+            &&if mode=="M-A"{clean_perf}else{PERF_FLAGS.iter().all(|f|env.value(f,"1"))&&halo_b},
         _=>false,
     };
     if !good{return Err(Error::Flags);}
@@ -204,7 +217,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,snapshot_halo:false,snapshot_halo_measure:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -224,10 +237,12 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let found=text(&read(&root.join(ROOT_MARKER),1024)?)?;
     if found.strip_suffix('\n').unwrap_or(&found)!=marker(&m,mode,&relative){return Err(Error::Marker);}
     tree(&root)?;
-    flags(env,mode,&root)?;
+    flags(env,mode,&root,m.snapshot_halo)?;
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,&m.exe,env)?;}
     let redstone=mode=="T"&&redstone_scope(env,&root);
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone})
+    let snapshot_halo=mode=="M-B"&&m.snapshot_halo&&cfg!(feature="qa-snapshot-halo")&&env.value(SNAPSHOT_HALO_FLAG,"1");
+    let snapshot_halo_measure=matches!(mode,"M-A"|"M-B")&&m.snapshot_halo&&cfg!(feature="qa-snapshot-halo");
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,snapshot_halo,snapshot_halo_measure})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())

@@ -102,6 +102,37 @@ fn main() {
             let (closure,sky)=jogo_voxel::launch_root::light_qa_modes();
             println!("LIGHT_QA_PROCESS_OK closure={} direct_sky={}",u8::from(closure),u8::from(sky));
         }
+        #[cfg(feature="qa-snapshot-halo")]
+        {
+            use jogo_voxel::{meshing::{self,ChunkSnapshot},chunk::{Chunk,ChunkPos},world::World};
+            let enabled=meshing::snapshot_direct_halo_enabled();
+            let measured=meshing::snapshot_halo_measurement_enabled();
+            println!("SNAPSHOT_HALO_SCOPE enabled={} measurement={}",u8::from(enabled),u8::from(measured));
+            if measured {
+                // Processo real e binding instalado: duas capturas
+                // em memória, uma 8/8 e outra ausente. Não abre saves.
+                let mut world=World::new(7);
+                let center=ChunkPos::new(0,0);
+                let chunks=(-1..=1).flat_map(|z|(-1..=1).map(move|x|{
+                    let mut c=Chunk::new(center.offset(x,z));
+                    c.set(0,128,0,jogo_voxel::block::STONE);
+                    c.set(15,127,15,jogo_voxel::block::WATER);
+                    c
+                })).collect();
+                world.insert_chunks_batch(chunks);
+                for missing in [false,true]{
+                    if missing{world.remove_chunk(center.offset(1,0));}
+                    let c=world.chunk(center).unwrap();
+                    let reference=ChunkSnapshot::capture_world_halo_qa(c,&world,Some(7),false);
+                    let actual=ChunkSnapshot::capture_world(c,&world,Some(7));
+                    assert!(actual==reference);
+                }
+                let report=meshing::snapshot_halo_report();
+                assert!(report.contains(&format!("total=2 resident=1 direct={} missing=1 legacy={} resident_samples=1",u8::from(enabled),2-u8::from(enabled))));
+                println!("{report}");
+                println!("SNAPSHOT_HALO_PROCESS_DISPATCH_OK resident=1 missing=1 exact=2");
+            }
+        }
         return;
     }
     diag::init_for_launch(binding.is_general().then(||binding.root()));
