@@ -326,7 +326,7 @@ pub enum Sound {
     BerryHurt,
     WitchDrink,WitchThrow,WitchHurt,WitchDeath,
     NoteBlock(crate::note_block::Instrument,u8),
-    HuskHurt,HuskDeath,HuskConvert,StrayHurt,StrayDeath,LingeringThrow,LingeringBreak,
+    HuskHurt,HuskDeath,HuskConvert,StrayHurt,StrayDeath,LingeringThrow,LingeringBreak,EyeLaunch,EyeDeath,
     /// Fornalha/máquina trabalhando por perto (zumbido discreto).
     MachineHum,
     Thunder,
@@ -595,7 +595,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.30, 0.07, 0.35, 0.30, 50.0);
             out
         }
-        Sound::Silence|Sound::BarrelOpen|Sound::BarrelClose|Sound::BerryPick|Sound::BerryHurt|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak|Sound::NoteBlock(..)=>Vec::new(),
+        Sound::Silence|Sound::BarrelOpen|Sound::BarrelClose|Sound::BerryPick|Sound::BerryHurt|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak|Sound::EyeLaunch|Sound::EyeDeath|Sound::NoteBlock(..)=>Vec::new(),
         Sound::MachineHum => {
             // Zumbido discreto de 1 s (tocado em loop espaçado, baixo).
             let mut out = s.buffer(1.0);

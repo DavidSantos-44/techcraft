@@ -282,7 +282,7 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra, folhas e arbusto (6); mais o clique legado
     // random/click = 13 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 102+jogo_voxel::note_block::Instrument::ALL.len());
+    assert_eq!(pack.events_total(), 104+jogo_voxel::note_block::Instrument::ALL.len());
     assert_eq!(pack.events_covered(), 13);
     for i in jogo_voxel::note_block::Instrument::ALL { assert!(pack.chosen_file(Sound::NoteBlock(i,12),0).is_none()); }
     assert!(!pack.has_rain());
@@ -921,9 +921,13 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         dir.write(&format!("sons/sounds/custom/lingering/{name}.ogg"),FIXTURE_OGG);
         entries.push_str(&format!(",\"{event}\":{{\"sounds\":[\"custom/lingering/{name}\"]}}"));
     }
+    for name in ["launch","death"]{
+        dir.write(&format!("sons/sounds/custom/eye/{name}.ogg"),FIXTURE_OGG);
+        entries.push_str(&format!(",\"entity.ender_eye.{name}\":{{\"sounds\":[\"custom/eye/{name}\"]}}"));
+    }
     dir.write("sons/sounds.json",format!(r#"{{"entity.armadillo.ambient":{{"sounds":["qa/armadillo"]}},{entries}}}"#).as_bytes());
     let mut pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
-    let expected=102+Instrument::ALL.len();
+    let expected=104+Instrument::ALL.len();
     assert_eq!(pack.events_covered(), pack.events_total());
     assert_eq!(pack.events_total(), expected);
     assert!(pack.has_rain());
@@ -1353,4 +1357,20 @@ fn lingering_sons_locais_sem_sintese(){
         assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
     }
     println!("LINGERING_AUDIO_OK events=2 synthesized=0");
+}
+
+#[test]
+fn eye_local_launch_and_end_no_synth(){
+    let dir=TempDir::new("eye-audio");let pairs=[(Sound::EyeLaunch,"launch"),(Sound::EyeDeath,"death")];
+    for (sound,name) in pairs{
+        dir.write(&format!("pack/assets/minecraft/sounds/custom/eye/{name}.ogg"),FIXTURE_OGG);
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    dir.write("pack/assets/minecraft/sounds.json",br#"{"entity.ender_eye.launch":{"sounds":["custom/eye/launch"]},"entity.ender_eye.death":{"sounds":["custom/eye/death"]}}"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for(sound,name)in pairs{
+        assert_eq!(p.chosen_file(sound,0).as_deref(),Some(format!("sounds/custom/eye/{name}.ogg").as_str()));
+        assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
+    }
+    println!("EYE_LOCAL_AUDIO_OK events=2 synthesized=0");
 }

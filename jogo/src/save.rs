@@ -340,6 +340,7 @@ fn supported_pre_fish_version(version:u32)->bool{supported_pre_lingering_version
 // The disk API can encounter the two new top-level wrappers, never use
 // this predicate for checking an older wrapper's inner version.
 fn supported_disk_version(version:u32)->bool{
+    if version==crate::eye_ender::VERSION{return true;}
     if crate::block::qa_redstone_block_enabled() && version==redstone_block_profile::VERSION{return true;}
     #[cfg(feature="experimental-hidden-effects")]
     if version==SAVE_VERSION_HIDDEN_EFFECTS{return true;}
@@ -1064,7 +1065,9 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None,false);
-    wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,player,extras,others), world,player,extras,others),world,player,extras,others),world,player,extras,others),world,player,extras,others)
+    let base=wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,player,extras,others), world,player,extras,others),world,player,extras,others),world,player,extras,others),world,player,extras,others);
+    let states=std::iter::once((world,extras)).chain(others.iter().copied()).filter_map(|(w,e)|e.endgame.map(|s|(w.dimension,s)));
+    crate::eye_ender::wrap(base,states)
 }
 #[allow(unused_variables,unused_mut)]
 fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -1229,7 +1232,9 @@ fn game_to_bytes_with_discoveries_mode(
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
     let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress,packed)?;
-    Ok(wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others))
+    let base=wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others);
+    let states=std::iter::once((world,extras)).chain(others.iter().copied()).filter_map(|(w,e)|e.endgame.map(|s|(w.dimension,s)));
+    Ok(crate::eye_ender::wrap(base,states))
 }
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_with_discoveries_inner(
@@ -3431,6 +3436,12 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    if save_version_of(data)==Some(crate::eye_ender::VERSION){
+        let (base,payload)=crate::eye_ender::split(data)?;
+        let inner=save_version_of(&base).ok_or(SaveError::CorruptChunk)?;
+        if inner==crate::eye_ender::VERSION||!supported_disk_version(inner){return Err(SaveError::CorruptChunk);}
+        let mut game=game_from_bytes(&base)?;crate::eye_ender::restore(&mut game,payload)?;return Ok(game);
+    }
     let game=if save_version_of(data)==Some(redstone_block_profile::VERSION){
         if !crate::block::qa_redstone_block_enabled(){return Err(SaveError::UnsupportedVersion(redstone_block_profile::VERSION));}
         redstone_block_profile::open(data)?
@@ -5500,7 +5511,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_WOLF_COLLARS|SAVE_VERSION_WOLF_VARIANTS|SAVE_VERSION_ARMADILLOS|SAVE_VERSION_ARMADILLO_AGES|SAVE_VERSION_WOLF_ARMOR|SAVE_VERSION_BARREL|SAVE_VERSION_NOTE_BLOCK|SAVE_VERSION_DISPENSER|SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-jukebox")]
     if save_version_of(bytes)==Some(crate::jukebox_archive::VERSION){game_from_bytes(bytes)?;}
-    if matches!(save_version_of(bytes),Some(crate::projectile_archive::VERSION|arrow_pickup_profile::VERSION|SAVE_VERSION_FISH_BUCKET|SAVE_VERSION_FISH_SPECIES|crate::witch::VERSION|SAVE_VERSION_PUFFERFISH|SAVE_VERSION_TROPICAL_FISH|crate::slime::VERSION|crate::husk::VERSION|crate::cave_spider::VERSION|crate::tipped_arrow::VERSION|crate::lingering::VERSION)){game_from_bytes(bytes)?;}
+    if matches!(save_version_of(bytes),Some(crate::projectile_archive::VERSION|arrow_pickup_profile::VERSION|SAVE_VERSION_FISH_BUCKET|SAVE_VERSION_FISH_SPECIES|crate::witch::VERSION|SAVE_VERSION_PUFFERFISH|SAVE_VERSION_TROPICAL_FISH|crate::slime::VERSION|crate::husk::VERSION|crate::cave_spider::VERSION|crate::tipped_arrow::VERSION|crate::lingering::VERSION|crate::eye_ender::VERSION)){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
 }
 

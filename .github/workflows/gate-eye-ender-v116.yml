@@ -1,0 +1,62 @@
+name: "TechCraft: olho do ender QA V116"
+on:
+  push:
+    branches: ['dot/qa-eye-ender-v116']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  eye:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Núcleo e App real
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,experimental-jukebox-loot eye_ -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw "Falha olhos: $status"}
+          foreach($marker in @('EYE_CAP_OK deferred=20 preserved=1 released=1','EYE_ROLL_FLIGHT_OK groups=1024 reject_max=1 sample=100000 broken=20078 far12_y8=1 near_exact=1 life81=1','EYE_V116_OK prior78=1 inner_exact=1 legacy=1 named=1 reopens=2 new_roll=1 corrupt_refused=1')){
+            if($out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+          if(-not ($out | Where-Object {$_ -match '^EYE_APP_OK clicks=\d+ dropped=[1-9]\d* broken=[1-9]\d* named=1 two_reopens=1 duplicate=0$'})){throw "Faltou prova App"}
+      - name: Moldura preservada
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,experimental-jukebox-loot clica_todos_os_olhos -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'EYE_FRAME_FILLED_OK throw=0 consume=0 roll=0'){throw "Falha moldura"}
+          cargo +stable test --locked --lib --features render,experimental-jukebox-loot olho_jogado_do_spawn -- --nocapture
+          if($LASTEXITCODE -ne 0){throw "Falha olho e direção"}
+      - name: Sons locais
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --test sons_externos -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'EYE_LOCAL_AUDIO_OK events=2 synthesized=0'){throw "Falha sons"}
+      - name: Arena descartável
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $dir=Join-Path $env:RUNNER_TEMP ('eye-ender-qa-' + $env:GITHUB_RUN_ID)
+          $out=@(cargo +stable run --locked --example dot_qa_eye_ender -- $dir)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'EYE_PREPARE_OK ordinary_overworld=1 eyes=32 named=1 counter0=1 reopens=1'){throw "Falha arena"}

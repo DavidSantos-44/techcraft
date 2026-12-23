@@ -87,7 +87,7 @@ use crate::farming::{
 use crate::furnace::{is_furnace_fuel, FurnaceClock, FurnaceKind, FurnaceState, FURNACE_STEP_SECS};
 use crate::endgame::{
     build_exit_portal, chorus_teleport_target, crystal_explosion_damage, crystal_index_at,
-    crystal_positions, eye_throw_velocity, infernal_fortress_center, insert_eye, locator_hint,
+    crystal_positions, infernal_fortress_center, insert_eye, locator_hint,
     activate_outer_island_chests_with_chest_events, nearest_stronghold, player_in_final_portal, ray_hit_aabb,
     update_dragon,
     EndgameState, Projectile, ProjectileEvent, ProjectileKind, FINAL_ARRIVAL,
@@ -5449,19 +5449,24 @@ impl App {
         // direção da fortaleza mais perto e cai como item de volta.
         if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_EYE_OF_ENDER) {
             let aiming_frame = hit.map(|h| h.id) == Some(crate::block::FINAL_FRAME);
+            if hit.map(|h|h.id)==Some(crate::block::FINAL_FRAME_EYE){return;}
             if !aiming_frame {
                 if self.world.dimension != Dimension::Overworld {
                     println!("O olho do vazio so localiza a fortaleza no mundo principal (F3 mostra a dica da dimensao atual).");
                     return;
                 }
                 let (target, _) = nearest_stronghold(self.base_seed, self.player.pos);
-                let vel = eye_throw_velocity(self.player.pos, target);
-                self.endgame.projectiles.push(Projectile::new(
-                    ProjectileKind::Eye,
-                    eye + dir * 0.6,
-                    vel,
-                    0.0,
-                ).with_origin(crate::endgame::ProjectileOrigin::Player));
+                let start=crate::chunk::ChunkPos::from_world(self.player.pos.x.floor()as i32,self.player.pos.z.floor()as i32);
+                let goal=crate::chunk::ChunkPos::from_world(target.x,target.z);
+                // Vanilla asks for a structure within a radius of 100
+                // chunks; conservative guard for our existing locator.
+                if start.x.abs_diff(goal.x)>100||start.z.abs_diff(goal.z)>100||self.endgame.projectiles.len()>=64{return;}
+                let bb=self.player.aabb();
+                let from=Vec3::new(self.player.pos.x,(bb.min.y+bb.max.y)*0.5,self.player.pos.z);
+                let held=self.held_stack().unwrap();
+                let Some(projectile)=crate::eye_ender::launch(self.world.seed,&mut self.endgame.eye_counter,from,target,held)else{return;};
+                self.endgame.projectiles.push(projectile);
+                self.audio.play(Sound::EyeLaunch,1.0);
                 if self.survival.mode == GameMode::Survival {
                     let slot = self.survival.inventory.selected;
                     self.survival.inventory.consume_from(slot, 1);
@@ -10274,9 +10279,28 @@ impl App {
         if !self.endgame.projectiles.is_empty() {
             let mut projectiles = std::mem::take(&mut self.endgame.projectiles);
             if projectiles.len() > 64 {
-                projectiles.drain(..projectiles.len() - 64);
+                let mut excess=projectiles.len()-64;
+                projectiles.retain(|p|{if excess>0&&p.eye_flight.is_none(){excess-=1;false}else{true}});
             }
             for mut projectile in projectiles {
+                if projectile.eye_flight.is_some(){
+                    match crate::eye_ender::step(&mut projectile,dt,self.drops.len()<crate::drops::DROP_ARCHIVE_LIMIT){
+                        Some(crate::eye_ender::Step::Flying)=>self.endgame.projectiles.push(projectile),
+                        Some(crate::eye_ender::Step::Drop)=>{
+                            let (listener,right)=(self.player.eye(),self.right_vec());
+                            self.audio.play_at(Sound::EyeDeath,listener,right,projectile.pos);
+                            let mut stack=ItemStack::new(&self.items,ITEM_EYE_OF_ENDER,1);stack.name=projectile.eye_flight.unwrap().name;
+                            self.drops.push(DroppedItem::new(stack,projectile.pos,Vec3::new(0.,1.,0.)));
+                        },
+                        Some(crate::eye_ender::Step::Break)=>{
+                            let (listener,right)=(self.player.eye(),self.right_vec());
+                            self.audio.play_at(Sound::EyeDeath,listener,right,projectile.pos);
+                        },
+                        Some(crate::eye_ender::Step::Expired)=>{},
+                        None=>unreachable!("typed eye flight"),
+                    }
+                    continue;
+                }
                 if matches!(projectile.kind,ProjectileKind::PlayerArrow|ProjectileKind::DispenserArrow) {
                     let player_arrow=projectile.kind==ProjectileKind::PlayerArrow;
                     #[cfg(feature="experimental-jukebox-loot")]
@@ -16451,6 +16475,14 @@ mod tests_entrada_end_real {
                 .projectiles
                 .iter()
                 .any(|p| p.kind == ProjectileKind::Eye));
+            if inserted==1 && eyes>1 {
+                let count=app.survival.inventory.count_item(ITEM_EYE_OF_ENDER);
+                app.use_right(true);
+                assert_eq!(app.survival.inventory.count_item(ITEM_EYE_OF_ENDER),count);
+                assert_eq!(app.endgame.eye_counter,0);
+                assert!(app.endgame.projectiles.is_empty());
+                println!("EYE_FRAME_FILLED_OK throw=0 consume=0 roll=0");
+            }
             let active = final_portal_cells(c)
                 .into_iter()
                 .filter(|&p| app.world.get_block(p) == FINAL_PORTAL)
@@ -16537,7 +16569,10 @@ mod tests_entrada_end_real {
         app.use_right(true);
         assert_eq!(app.survival.inventory.count_item(ITEM_EYE_OF_ENDER), 1);
         assert_eq!(app.endgame.projectiles.len(), 1);
-        let p = app.endgame.projectiles[0];
+        let mut p = app.endgame.projectiles[0];
+        assert_eq!(p.vel,Vec3::ZERO);
+        assert!(p.eye_flight.is_some());
+        assert_eq!(crate::eye_ender::step(&mut p,0.05,true),Some(crate::eye_ender::Step::Flying));
         let (target, _) = nearest_stronghold(SEED, feet);
         let toward = center_of(target) - feet;
         let dxz = Vec3::new(toward.x, 0., toward.z).normalized();
@@ -23896,3 +23931,5 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+#[cfg(test)] mod eye_ender_app_test;
