@@ -917,12 +917,12 @@ impl KineticState {
         }
     }
 
-    /// Rota QA de funil para estoques físicos (baú/caixa). Reusa o
+    /// Rota QA de funil para estoques físicos (baú/caixa/dispensador/ejetor). Reusa o
     /// buffer e o cooldown persistidos do funil. Sem conduíte, correia,
     /// redes digitais, máquinas ou procura global de blocos.
     pub(crate) fn tick_shulker_hoppers(
         &mut self,
-        world:&World,
+        world:&mut World,
         chests:&mut HashMap<IVec3,ChestState>,
         boxes:&mut crate::shulker_box::ShulkerBoxes,
         items:&ItemRegistry,
@@ -944,11 +944,11 @@ impl KineticState {
             let before=moved;
             let mut slots=node.hopper_slots_qa();
             let below=pos+IVec3::new(0,-1,0);
-            if let Some(chest)=shulker_hopper_endpoint(world,below,chests,boxes) {
+            if let Some(endpoint)=shulker_hopper_endpoint_slots(world,below,chests,boxes) {
                 for slot in &mut slots {
                     if let Some(stack)=slot.filter(|&s|crate::shulker_box::valid_contents(s,items)) {
                         let one=ItemStack {count:1,..stack};
-                        if chest.add(one,items).is_none() {
+                        if crate::item::add_to_slots(endpoint,one,items).is_none() {
                             *slot=(stack.count>1).then(||ItemStack {count:stack.count-1,..stack});
                             changed_inventory.push(below);
                             moved+=1;
@@ -958,8 +958,8 @@ impl KineticState {
                 }
             }
             let above=pos+IVec3::new(0,1,0);
-            if let Some(chest)=shulker_hopper_endpoint(world,above,chests,boxes) {
-                for src in &mut chest.slots {
+            if let Some(endpoint)=shulker_hopper_endpoint_slots(world,above,chests,boxes) {
+                for src in endpoint {
                     if let Some(stack)=src.filter(|&s|crate::shulker_box::valid_contents(s,items)) {
                         let one=ItemStack {count:1,..stack};
                         if crate::item::add_to_slots(&mut slots,one,items).is_none() {
@@ -1163,17 +1163,22 @@ impl KineticState {
     }
 }
 
-fn shulker_hopper_endpoint<'a>(
-    world:&World,pos:IVec3,chests:&'a mut HashMap<IVec3,ChestState>,
+fn shulker_hopper_endpoint_slots<'a>(
+    world:&'a mut World,pos:IVec3,chests:&'a mut HashMap<IVec3,ChestState>,
     boxes:&'a mut crate::shulker_box::ShulkerBoxes,
-) -> Option<&'a mut ChestState> {
+) -> Option<&'a mut [Option<ItemStack>]> {
     if !world.is_resident(pos) { return None; }
     let block=world.get_block(pos);
-    if block==crate::block::SHULKER_BOX_QA {
+    if crate::dispenser::state(block).is_some(){
+        // Only live registered machines have a real nine-slot inventory.
+        // Never synthesize a container when the block or record is absent.
+        world.dispensers.inventories.get_mut(&pos).map(|inv|&mut inv.slots[..])
+    }else if block==crate::block::SHULKER_BOX_QA {
         boxes.placed_chest_mut(crate::shulker_box::BoxAnchor {dimension:world.dimension,pos})
-    } else if crate::block::is_chest(block) {
-        Some(chests.entry(pos).or_default())
-    } else { None }
+            .map(|chest|&mut chest.slots[..])
+    }else if crate::block::is_chest(block) {
+        Some(&mut chests.entry(pos).or_default().slots[..])
+    }else{None}
 }
 
 fn take_one(slot: &mut Option<ItemStack>, wanted: Option<ItemId>) -> Option<ItemStack> {
@@ -1379,15 +1384,15 @@ mod box_hopper_tests {
         chests.insert(p(104),top);
         let mut state=KineticState::default();
         for y in [103,101] {state.nodes.insert(p(y),KineticNodeState::default());}
-        assert_eq!(state.tick_shulker_hoppers(&world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),1);
+        assert_eq!(state.tick_shulker_hoppers(&mut world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),1);
         assert_eq!(state.nodes[&p(103)].hopper_buffer,Some(pick));
         for _ in 0..8 {
-            assert_eq!(state.tick_shulker_hoppers(&world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),0);
+            assert_eq!(state.tick_shulker_hoppers(&mut world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),0);
         }
-        assert_eq!(state.tick_shulker_hoppers(&world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),2);
+        assert_eq!(state.tick_shulker_hoppers(&mut world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),2);
         let middle=boxes.at(anchor(102)).unwrap();
         assert_eq!(boxes.contents(middle).unwrap().slots[0],Some(pick));
-        for _ in 0..80 { state.tick_shulker_hoppers(&world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()); }
+        for _ in 0..80 { state.tick_shulker_hoppers(&mut world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()); }
         assert!(chests[&p(104)].is_empty());
         assert!(boxes.contents(middle).unwrap().is_empty());
         assert!(state.nodes.values().all(|n|n.hopper_buffer.is_none()));
@@ -1426,7 +1431,7 @@ mod box_hopper_tests {
             hopper_buffer:Some(plain),hopper_extra_qa:Some(Box::new([Some(full);4])),
             ..KineticNodeState::default()
         });
-        assert_eq!(state.tick_shulker_hoppers(&world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),0);
+        assert_eq!(state.tick_shulker_hoppers(&mut world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),0);
         assert_eq!(state.nodes[&p(102)].hopper_buffer,Some(plain));
         assert_eq!(chests[&p(103)].slots[1],Some(named));
         assert_eq!(boxes.contents(id).unwrap().slots,[Some(full);27]);
@@ -1435,11 +1440,11 @@ mod box_hopper_tests {
         world.set_block_quiet(lever,LEVER_ON);
         assert!(crate::redstone::power_at(&world,p(102))>0);
         assert_eq!(boxes.extract_one(anchor(101),0).unwrap().count,1);
-        assert_eq!(state.tick_shulker_hoppers(&world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),0);
+        assert_eq!(state.tick_shulker_hoppers(&mut world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),0);
         world.set_block_quiet(lever,LEVER_OFF);
-        assert_eq!(state.tick_shulker_hoppers(&world,&mut chests,&mut boxes,&items,&|_|false,&mut Vec::new()),0);
+        assert_eq!(state.tick_shulker_hoppers(&mut world,&mut chests,&mut boxes,&items,&|_|false,&mut Vec::new()),0);
         assert_eq!(state.nodes[&p(102)].hopper_buffer,Some(plain));
-        assert_eq!(state.tick_shulker_hoppers(&world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),2);
+        assert_eq!(state.tick_shulker_hoppers(&mut world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),2);
         assert_eq!(boxes.contents(id).unwrap().slots[0],Some(full));
         assert_eq!(state.nodes[&p(102)].hopper_buffer,Some(named));
         assert_eq!(chests[&p(103)].slots[0],Some(portable));
@@ -1535,4 +1540,58 @@ mod box_hopper_tests {
         assert!(profile::collect_hopper_extensions([(&model.world,&model.tech)]).unwrap().is_empty());
     }
 
+}
+
+#[cfg(test)]
+mod machine_hopper_endpoint_tests{
+    use super::*;
+    use crate::{block::{LEVER_ON,LEVER_OFF},dispenser::{self,Kind},item::{ITEM_IRON_PICKAXE,ITEM_DIAMOND,ITEM_STONE,ITEM_PAPER,ITEM_SHULKER_BOX},enchant::Enchantment};
+    #[test]
+    fn five_slots_machine_endpoints_push_pull_lock_cooldown_full_and_invalid(){
+        let items=ItemRegistry::new();let mut world=World::new(783);
+        let hp=IVec3::new(5,151,5);let below=hp+IVec3::new(0,-1,0);let above=hp+IVec3::new(0,1,0);let lock=hp+IVec3::new(1,0,0);
+        world.set_block_quiet(hp,HOPPER);
+        for (p,kind) in [(below,Kind::Dispenser),(above,Kind::Dropper)]{
+            world.set_block_quiet(p,dispenser::block(dispenser::State{kind,facing:2,triggered:false}));
+        }
+        let mut pick=ItemStack::new(&items,ITEM_IRON_PICKAXE,1);pick.durability=Some(31);
+        pick.name=crate::item::ItemName::new("Picareta QA");pick.enchants.set(Enchantment::Unbreaking,2);
+        let paper=ItemStack{name:crate::item::ItemName::new("Papel QA"),..ItemStack::new(&items,ITEM_PAPER,1)};
+        world.dispensers.inventories.get_mut(&above).unwrap().slots[0]=Some(paper);
+        let mut state=KineticState::default();
+        state.ensure_node(hp);state.nodes.get_mut(&hp).unwrap().store_hopper_slots_qa([None,None,None,None,Some(pick)]);
+        let mut chests=HashMap::new();let mut boxes=crate::shulker_box::ShulkerBoxes::default();
+        let mut dirty=Vec::new();
+        let tick=|state:&mut KineticState,world:&mut World,chests:&mut HashMap<IVec3,ChestState>,boxes:&mut crate::shulker_box::ShulkerBoxes,dirty:&mut Vec<IVec3>|{
+            state.tick_shulker_hoppers(world,chests,boxes,&items,&|_|true,dirty)
+        };
+        assert_eq!(tick(&mut state,&mut world,&mut chests,&mut boxes,&mut dirty),2);
+        assert_eq!(dirty,vec![below,above,hp]);assert_eq!(state.nodes[&hp].hopper_slots_qa(),[Some(paper),None,None,None,None]);
+        assert_eq!(world.dispensers.inventories[&below].slots[0],Some(pick));assert!(world.dispensers.inventories[&above].slots[0].is_none());
+        for _ in 0..8{dirty.clear();assert_eq!(tick(&mut state,&mut world,&mut chests,&mut boxes,&mut dirty),0);assert!(dirty.is_empty());}
+        dirty.clear();assert_eq!(tick(&mut state,&mut world,&mut chests,&mut boxes,&mut dirty),1);
+        assert_eq!(dirty,vec![below,hp]);assert_eq!(world.dispensers.inventories[&below].slots[1],Some(paper));
+        assert_eq!(state.nodes[&hp].hopper_slots_qa(),[None;5]);
+        world.set_block_quiet(lock,LEVER_ON);world.dispensers.inventories.get_mut(&above).unwrap().slots[0]=Some(pick);
+        for _ in 0..10{dirty.clear();assert_eq!(tick(&mut state,&mut world,&mut chests,&mut boxes,&mut dirty),0);assert!(dirty.is_empty());}
+        assert_eq!(world.dispensers.inventories[&above].slots[0],Some(pick));assert_eq!(state.nodes[&hp].hopper_cooldown,0);
+        world.set_block_quiet(lock,LEVER_OFF);
+        let full=Some(ItemStack::new(&items,ITEM_STONE,64));world.dispensers.inventories.get_mut(&below).unwrap().slots.fill(full);
+        let filled=Some(ItemStack::new(&items,ITEM_DIAMOND,64));state.nodes.get_mut(&hp).unwrap().store_hopper_slots_qa([filled;5]);
+        dirty.clear();assert_eq!(tick(&mut state,&mut world,&mut chests,&mut boxes,&mut dirty),0);assert!(dirty.is_empty());
+        assert_eq!(world.dispensers.inventories[&below].slots,[full;9]);assert_eq!(world.dispensers.inventories[&above].slots[0],Some(pick));
+        assert_eq!(state.nodes[&hp].hopper_slots_qa(),[filled;5]);
+        // A packed/unsupported shulker item cannot enter this endpoint;
+        // missing machine record or inactive/out-of-range cell is not a chest.
+        let invalid=ItemStack::new(&items,ITEM_SHULKER_BOX,1);
+        world.dispensers.inventories.get_mut(&above).unwrap().slots[0]=Some(invalid);
+        world.dispensers.inventories.remove(&below);
+        state.nodes.get_mut(&hp).unwrap().store_hopper_slots_qa([None,None,None,None,Some(pick)]);
+        dirty.clear();assert_eq!(tick(&mut state,&mut world,&mut chests,&mut boxes,&mut dirty),0);assert!(dirty.is_empty());
+        assert_eq!(world.dispensers.inventories[&above].slots[0],Some(invalid));assert_eq!(state.nodes[&hp].hopper_slots_qa()[4],Some(pick));
+        assert!(shulker_hopper_endpoint_slots(&mut world,IVec3::new(5,-1,5),&mut chests,&mut boxes).is_none());
+        assert_eq!(state.tick_shulker_hoppers(&mut world,&mut chests,&mut boxes,&items,&|_|false,&mut dirty),0);assert!(dirty.is_empty());
+        assert!(chests.is_empty());
+        println!("HOPPER_MACHINE_ENDPOINT_CORE_OK push=2 pull=1 slot5=1 cooldown=8 lock=1 full=2 invalid=1 missing=1 inactive=1 exact=1 dirty_only_move=1");
+    }
 }
