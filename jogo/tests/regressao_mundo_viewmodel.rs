@@ -120,7 +120,7 @@ fn pose_da_mao_dentro_da_tela_nos_extremos() {
 #[test]
 fn atlas_cabe_no_limite_de_camadas_e_variantes_dentro_do_atlas() {
     // Testa o atlas completo com a reserva verificada pelo renderer.
-    assert!(ATLAS_LAYERS + 256 <= 2048, "atlas com {ATLAS_LAYERS} camadas");
+    assert!(jogo_voxel::texture::atlas_layers() + 256 <= 2048, "atlas com {ATLAS_LAYERS} camadas");
     let shader = jogo_voxel::shaders::world_shader();
     for tile in VARIANT_TILES {
         for hash in 0..64u32 {

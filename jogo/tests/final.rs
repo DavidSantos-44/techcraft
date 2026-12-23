@@ -94,7 +94,7 @@ fn receitas_e_registros_da_progressao_final() {
     assert_eq!(items.item_for_block(INFERNAL_BRICKS), Some(ITEM_INFERNAL_BRICKS));
 
     let atlas = generate_atlas();
-    assert_eq!(atlas.len(), ATLAS_LAYERS as usize * TILE_SIZE as usize * TILE_SIZE as usize * 4);
+    assert_eq!(atlas.len(), jogo_voxel::texture::atlas_layers() as usize * TILE_SIZE as usize * TILE_SIZE as usize * 4);
     let start = TILE_FINAL_PORTAL as usize * TILE_SIZE as usize * TILE_SIZE as usize * 4;
     let tile = &atlas[start..start + TILE_SIZE as usize * TILE_SIZE as usize * 4];
     assert!(tile.iter().any(|&b| b != tile[0]), "tile do portal final não é chapado");

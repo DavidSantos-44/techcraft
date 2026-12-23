@@ -45,7 +45,7 @@ fn paleta_registro_luz_modelo_drop_e_save() {
     let found:HashSet<u32>=mesh.vertices.iter().map(|v|v.tile).collect();
     assert!(tile.iter().all(|&id|found.contains(&u32::from(id))));
     let atlas=generate_atlas();
-    assert_eq!(atlas.len(),(ATLAS_LAYERS*TILE_SIZE*TILE_SIZE*4) as usize);
+    assert_eq!(atlas.len(),(jogo_voxel::texture::atlas_layers()*TILE_SIZE*TILE_SIZE*4) as usize);
     let n=TILE_SIZE as usize*TILE_SIZE as usize*4;
     let mut colors=HashSet::new();
     for t in tile {colors.insert(&atlas[t as usize*n..(t as usize+1)*n]);}

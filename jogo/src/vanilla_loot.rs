@@ -153,6 +153,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::GOLD_BLOCK => "gold_block",
         b::DIAMOND_BLOCK => "diamond_block",
         b::EMERALD_BLOCK => "emerald_block",
+        b::REDSTONE_BLOCK if b::qa_redstone_block_enabled() => "redstone_block",
         // Novos minérios: cada variante na sua loot table própria
         // (Toque Suave devolve a variante, não o minério de pedra).
         b::EMERALD_ORE => "emerald_ore",

@@ -964,7 +964,7 @@ fn agua_local_preserva_32_quadros_e_nao_troca_atlas_legado() {
     std::fs::write(blocks.join("water_still.png"),strip(false)).unwrap();
     let pack = jogo_voxel::texpack::load_from_path(&dir).unwrap();
     let mut atlas = tex::generate_atlas();
-    assert_eq!(atlas.len(), (tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4) as usize);
+    assert_eq!(atlas.len(), (tex::atlas_layers()*tex::TILE_SIZE*tex::TILE_SIZE*4) as usize);
     let before = atlas.clone();
     jogo_voxel::texpack::apply_pack_to_atlas(&pack,&mut atlas);
     let stride = (tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
@@ -2418,7 +2418,7 @@ fn observador_usa_cinco_camadas_locais_distintas() {
         assert_eq!(pack.tile(tile).unwrap().pixel(0,0),[11+i as u8,77,199,255]);
     }
     let atlas=tex::generate_atlas();
-    assert_eq!(atlas.len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    assert_eq!(atlas.len(),(tex::atlas_layers()*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
     std::fs::remove_dir_all(dir).unwrap();
     println!("OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1");
 }
@@ -2514,7 +2514,7 @@ fn placa_suspensa_qa_arte_local_append(){
     assert_eq!(pack.sheet(EntitySheet::HangingSignOak).unwrap().pixel(0,0),[190,145,81,255]);
     assert_eq!(tex::TILE_HANGING_OAK_ITEM,tex::TILE_STRIPPED_OAK_TOP+1);
     assert_eq!(EntitySheet::HangingSignOak.layer(),tex::TILE_HANGING_OAK_ITEM+1);
-    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    assert_eq!(tex::generate_atlas().len(),(tex::atlas_layers()*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
     std::fs::remove_dir_all(dir).unwrap();
     println!("HANGING_QA_ART_OK item=1 sheet=1 append=1");
 }
@@ -2532,7 +2532,7 @@ fn suporte_armadura_qa_local_sheet_and_item(){
     assert_eq!(pack.sheet(EntitySheet::ArmorStand).unwrap().pixel(0,0),[190,145,81,255]);
     assert_eq!(tex::TILE_ARMOR_STAND_ITEM,tex::TILE_HANGING_OAK_SHEET+1);
     assert_eq!(EntitySheet::ArmorStand.layer(),tex::TILE_ARMOR_STAND_ITEM+1);
-    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    assert_eq!(tex::generate_atlas().len(),(tex::atlas_layers()*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
     std::fs::remove_dir_all(dir).unwrap();
     println!("ARMOR_STAND_ART_QA_OK item=1 sheet=1 append=1");
 }
@@ -2632,7 +2632,7 @@ fn ejetor_dispensador_textura_local_quatro_laminas(){
     for (i,tile) in (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).enumerate(){
         assert_eq!(pack.tile(tile).unwrap().pixel(0,0),[41+i as u8,108,192,255]);
     }
-    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    assert_eq!(tex::generate_atlas().len(),(tex::atlas_layers()*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
     std::fs::remove_dir_all(dir).unwrap();println!("DROPPER_ART_OK tiles=4 distinct=4 atlas=1");
 }
 

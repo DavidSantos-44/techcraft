@@ -1613,6 +1613,8 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_GOLD_BLOCK, "block/gold_block"),
     t!(tex::TILE_DIAMOND_BLOCK, "block/diamond_block"),
     t!(tex::TILE_EMERALD_BLOCK, "block/emerald_block"),
+    #[cfg(feature="qa-redstone-block")]
+    t!(tex::TILE_REDSTONE_BLOCK, "block/redstone_block"),
     tc!(tex::TILE_WITHER_SKELETON, "entity/skeleton/wither_skeleton", WITHER_ARM),
     tc!(tex::TILE_WITHER_SKELETON_FACE, "entity/skeleton/wither_skeleton", FACE_64X32),
     tc!(tex::TILE_WITHER_BOSS_FACE, "entity/wither/wither", FACE_64),
@@ -1847,6 +1849,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
 /// geometria própria (nunca textura errada silenciosa).
 pub fn tile_for_texture_path(path: &str) -> Option<u16> {
     for spec in TILE_SPECS {
+        if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
         if spec.paths.contains(&path) {
             return Some(spec.tile);
         }
@@ -2253,6 +2256,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     ib!("bloco de ouro", "block/gold_block", "block/gold_block"),
     ib!("bloco de diamante", "block/diamond_block", "block/diamond_block"),
     ib!("bloco de esmeralda", "block/emerald_block", "block/emerald_block"),
+    #[cfg(feature="qa-redstone-block")]
+    ib!("bloco de redstone", "block/redstone_block", "block/redstone_block"),
     ib!("tijolos de pedra", "block/stone_bricks", "block/stone_bricks"),
     ib!("pedra do vazio", "block/end_stone", "block/end_stone"),
     ib!("tijolos infernais", "block/nether_bricks", "block/nether_bricks"),
@@ -3325,12 +3330,13 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     let source = Source::open(path)?;
     let mut report = PackReport {
         source: path.display().to_string(),
-        tiles_mapped: TILE_SPECS.len() + POTION_TINTS.len() * 2 + 1,
-        items_mapped: ITEM_ICON_SPECS.len(),
+        tiles_mapped: TILE_SPECS.iter().filter(|s|s.tile!=tex::TILE_REDSTONE_BLOCK||crate::block::qa_redstone_block_enabled()).count() + POTION_TINTS.len() * 2 + 1,
+        items_mapped: ITEM_ICON_SPECS.iter().filter(|s|s.name!="bloco de redstone"||crate::block::qa_redstone_block_enabled()).count(),
         ..Default::default()
     };
     let mut tiles: HashMap<u16, Image> = HashMap::new();
     for spec in TILE_SPECS {
+        if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
         match build_spec_image(&source, spec.paths, spec.tint, spec.overlay, spec.crop, &mut report.warnings) {
             Some(image) => {
                 tiles.insert(spec.tile, image.scaled(tex::TILE_SIZE, tex::TILE_SIZE));
@@ -3473,6 +3479,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
 
     let mut inventory_cubes = HashMap::new();
     for spec in ITEM_ICON_SPECS {
+        if spec.name=="bloco de redstone"&&!crate::block::qa_redstone_block_enabled(){continue;}
         if let Some(image) =
             build_spec_image(&source, spec.paths, spec.tint, spec.overlay, spec.crop, &mut report.warnings)
         {
@@ -3810,7 +3817,7 @@ mod ender_chest_art_tests {
         let bytes = (tex::TILE_SIZE * tex::TILE_SIZE * 4) as usize;
         let prev = EntitySheet::Chest.layer() as usize * bytes;
         let ender = EntitySheet::EnderChest.layer() as usize * bytes;
-        assert_eq!(atlas.len(), tex::ATLAS_LAYERS as usize * bytes);
+        assert_eq!(atlas.len(), tex::atlas_layers() as usize * bytes);
         let following = atlas[ender+bytes..].to_vec();
         let old_chest = atlas[prev..prev+bytes].to_vec();
         assert_ne!(old_chest, atlas[ender..ender+bytes]);

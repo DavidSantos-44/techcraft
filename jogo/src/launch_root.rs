@@ -11,10 +11,12 @@ const ROOT_MARKER:&str="techcraft-geral-root.txt";
 const MAX_HASH_FILE:u64=256*1024*1024;
 const PERF_FLAGS:[&str;5]=["TECHCRAFT_MALHA_PARCIAL","TECHCRAFT_ENTITY_FACE_ARRAY","TECHCRAFT_PERF_HUD_EXATO","TECHCRAFT_PERF_VISIBLE_QUEUE","TECHCRAFT_PERF_FRUSTUM_MASK"];
 const T_ROOT_FLAGS:[&str;7]=["TECHCRAFT_QA_END_NATIVO_ROOT","TECHCRAFT_QA_PHANTOM_ROOT","TECHCRAFT_QA_CAT_ROOT","TECHCRAFT_QA_END_SHIP_DEFERRED_ROOT","TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT","TECHCRAFT_QA_SHULKER_ROOT","TECHCRAFT_QA_AVANCOS"];
+const RSB_FLAG:&str="TECHCRAFT_QA_REDSTONE_BLOCK";
+const RSB_ROOT:&str="TECHCRAFT_QA_REDSTONE_BLOCK_ROOT";
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -29,6 +31,10 @@ pub fn install_process_binding(binding:&Binding)->Result<(),Error>{
 /// manifesto nem confiar em env por conta própria.
 pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
     PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode).map(Binding::root)
+}
+/// Immutable permission captured only by select() after all checks.
+pub fn authenticated_redstone_scope()->bool{
+    PROCESS_BINDING.get().is_some_and(|b|b.mode()=="T"&&b.redstone)
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Error{Path,Link,Manifest,Marker,Flags,Updater,Root,Cwd,Tree,MeshIdentity,Io}
@@ -115,6 +121,14 @@ fn tree(root:&Path)->Result<(),Error>{
 fn same_path(env:&Env,n:&str,root:&Path)->bool{
     env.path(n).is_some_and(|p|p.is_absolute()&&real(&p,true).is_ok()&&canonical(&p).is_ok_and(|p|p==root))
 }
+fn redstone_scope(env:&Env,root:&Path)->bool{
+    cfg!(feature="qa-redstone-block")&&env.value(RSB_FLAG,"1")&&same_path(env,RSB_ROOT,root)
+        &&read(&root.join("qa-redstone-block-root.txt"),64).ok().and_then(|b|text(&b).ok())
+            .is_some_and(|s|s.trim()=="TECHCRAFT QA REDSTONE BLOCK ROOT 1")
+        &&real(&root.join("mundos/qa-bloco-redstone"),true).is_ok()
+        &&real(&root.join("mundos/qa-bloco-redstone/meta.cfg"),false).is_ok()
+        &&real(&root.join("mundos/qa-bloco-redstone/mundo.dvxl"),false).is_ok()
+}
 fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
     if !env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION"){return Err(Error::Flags);}
     let n=env.value("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS","1");
@@ -127,7 +141,8 @@ fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
         "T"=>no_n&&no_s&&clean_perf&&same_path(env,T_ROOT_FLAGS[0],root)&&same_path(env,T_ROOT_FLAGS[1],root)
             &&T_ROOT_FLAGS.iter().all(|k|!env.present(k)||same_path(env,k,root))
             &&T_BOOL_FLAGS.iter().all(|k|env.value(k,"1"))
-            &&env.qa_keys().all(|k|T_ROOT_FLAGS.contains(&k)||T_BOOL_FLAGS.contains(&k)),
+            &&(!env.present(RSB_FLAG)&&!env.present(RSB_ROOT)||redstone_scope(env,root))
+            &&env.qa_keys().all(|k|T_ROOT_FLAGS.contains(&k)||T_BOOL_FLAGS.contains(&k)||matches!(k,RSB_FLAG|RSB_ROOT)),
         "N"=>n&&strict&&no_s&&clean_perf&&env.qa_keys().next().is_none(),
         "S"=>s&&no_n&&clean_perf&&env.qa_keys().next().is_none(),
         "M-A"|"M-B"=>no_n&&no_s&&same_path(env,"TECHCRAFT_QA_MALHA_AB_ROOT",root)
@@ -175,7 +190,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -197,7 +212,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     tree(&root)?;
     flags(env,mode,&root)?;
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,&m.exe,env)?;}
-    Ok(Binding{mode:Some(mode.to_owned()),root})
+    let redstone=mode=="T"&&redstone_scope(env,&root);
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())

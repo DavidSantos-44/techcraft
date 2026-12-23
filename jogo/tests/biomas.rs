@@ -55,7 +55,7 @@ fn registros_bioma_ids_append_only_e_receitas() {
     // lisa e defumador) apontam a camadas anexadas ao atlas completo.
     let atlas = generate_atlas();
     let stride = (TILE_SIZE * TILE_SIZE * 4) as usize;
-    assert_eq!(atlas.len(), ATLAS_LAYERS as usize * stride);
+    assert_eq!(atlas.len(), jogo_voxel::texture::atlas_layers() as usize * stride);
     for id in 0..blocks.len() {
         let def = blocks.get(BlockId(u16::try_from(id).unwrap()));
         for &tile in &def.tiles {

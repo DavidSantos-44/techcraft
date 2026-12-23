@@ -54,7 +54,8 @@ const NEIGHBORS: [(i32, i32, i32); 6] = [
 
 /// Este bloco é fonte ligada? Emite 15.
 pub fn is_source_on(id: BlockId) -> bool {
-    id == LEVER_ON
+    (id==crate::block::REDSTONE_BLOCK&&crate::block::qa_redstone_block_enabled())
+        || id == LEVER_ON
         || id == BUTTON_ON
         || id == crate::block::STONE_PLATE_ON
         || id == REDSTONE_TORCH_ON
@@ -184,7 +185,8 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let lateral=|side| {
         let p=IVec3::new(pos.x+side*dz,pos.y,pos.z-side*dx);
         let id=world.get_block(p);
-        wire_power(id).unwrap_or_else(||diode_output_to(id,p,pos))
+        if id==crate::block::REDSTONE_BLOCK&&crate::block::qa_redstone_block_enabled(){15}
+        else{wire_power(id).unwrap_or_else(||diode_output_to(id,p,pos))}
     };
     comparator_evaluate(rear_power,lateral(-1),lateral(1),state.subtract)
 }
@@ -228,7 +230,8 @@ fn connected_wire_side(world: &World, pos: IVec3, facing: u8) -> bool {
         return comp.facing / 2 == facing / 2;
     }
     if let Some(s)=crate::observer::state(id){return s.facing==facing;}
-    is_wire(id) || matches!(id, LEVER_OFF | LEVER_ON | BUTTON_OFF | BUTTON_ON |
+    (id==crate::block::REDSTONE_BLOCK&&crate::block::qa_redstone_block_enabled())
+        || is_wire(id) || matches!(id, LEVER_OFF | LEVER_ON | BUTTON_OFF | BUTTON_ON |
         REDSTONE_TORCH_ON | crate::block::REDSTONE_TORCH_OFF)
         || detector_rail_state(id).is_some()
         || crate::block::is_stone_plate(id)
@@ -1542,4 +1545,45 @@ fn frame_comparator_four_faces_eye_states_and_reopen(){
         assert_eq!(w.get_block(side),FINAL_FRAME_EYE);
     }
     println!("FRAME_COMPARATOR_CORE_OK faces=4 eyes=4 empty=8 side_zero=4 delay_ticks=2 reopens=4 exact=4");
+}
+
+#[cfg(all(test,feature="qa-redstone-block"))]
+#[test]
+fn redstone_block_qa_six_weak_faces_no_solid_leak_and_recipes(){
+    use crate::{block::{REDSTONE_BLOCK,STONE,REDSTONE_LAMP_OFF,REDSTONE_LAMP_ON},
+        item::{ITEM_REDSTONE_BLOCK,ITEM_REDSTONE},crafting::{recipes,find_recipe}};
+    let items=ItemRegistry::new();
+    assert_eq!(items.get(ITEM_REDSTONE_BLOCK).unwrap().places,Some(REDSTONE_BLOCK));
+    assert_eq!(items.item_for_block(REDSTONE_BLOCK),Some(ITEM_REDSTONE_BLOCK));
+    assert!(items.ids().filter(|&i|i==ITEM_REDSTONE_BLOCK).count()==1);
+    let mut w=World::new(28311);
+    let def=*w.registry.get(REDSTONE_BLOCK);
+    assert!(def.solid&&def.opaque);assert_eq!(def.emission,0);
+    assert_eq!(def.drop,Some((ITEM_REDSTONE_BLOCK,1,1)));
+    assert_eq!(def.tiles,[crate::texture::TILE_REDSTONE_BLOCK;3]);
+    for raw in 941..=945{assert_eq!(w.registry.get(BlockId(raw)),w.registry.get(AIR));}
+    let rs=recipes();let full=[Some(ITEM_REDSTONE);9];
+    let made=find_recipe(&rs,&full,3,3).unwrap();assert_eq!((made.output,made.output_count),(ITEM_REDSTONE_BLOCK,1));
+    let back=find_recipe(&rs,&[Some(ITEM_REDSTONE_BLOCK)],1,1).unwrap();assert_eq!((back.output,back.output_count),(ITEM_REDSTONE,9));
+    let mut incomplete=full;incomplete[8]=None;assert!(find_recipe(&rs,&incomplete,3,3).is_none());
+    let p=IVec3::new(8,150,8);let mut r=Redstone::new();
+    for dx in -3..=3{for dy in -3..=3{for dz in -3..=3{w.set_block_quiet(p+IVec3::new(dx,dy,dz),AIR);}}}
+    w.set_block(p,REDSTONE_BLOCK);
+    for &(dx,dy,dz) in &NEIGHBORS{
+        let d=IVec3::new(dx,dy,dz);let adjacent=p+d;
+        assert!(source_output_to(&w,REDSTONE_BLOCK,p,adjacent));assert_eq!(power_at(&w,adjacent),15);
+        assert_eq!(wire_target_power(&w,adjacent),15);
+        w.set_block_quiet(adjacent,STONE);assert_eq!(solid_power(&w,adjacent,true),0);assert_eq!(power_at(&w,adjacent+d),0);
+        w.set_block_quiet(adjacent,AIR);
+    }
+    for &(dx,dy,dz) in &NEIGHBORS{w.set_block_quiet(p+IVec3::new(dx,dy,dz),REDSTONE_LAMP_OFF);}
+    r.notify(p);r.tick(&mut w,0.05);
+    for &(dx,dy,dz) in &NEIGHBORS{assert_eq!(w.get_block(p+IVec3::new(dx,dy,dz)),REDSTONE_LAMP_ON);}
+    w.set_block(p,AIR);r.notify(p);r.tick(&mut w,0.05);
+    for &(dx,dy,dz) in &NEIGHBORS{assert_eq!(w.get_block(p+IVec3::new(dx,dy,dz)),REDSTONE_LAMP_OFF);}
+    let cmp=IVec3::new(20,150,8);w.set_block_quiet(cmp+IVec3::new(0,0,1),REDSTONE_BLOCK);
+    w.set_block_quiet(cmp+IVec3::new(-1,0,0),comparator_block(2,false,14));
+    for subtract in [false,true]{assert_eq!(comparator_target(&w,cmp,ComparatorState{facing:2,subtract,output:0},None),0);}
+    w.set_block_quiet(cmp,repeater_block(2,1,false));assert!(!repeater_locked(&w,cmp));
+    println!("REDSTONE_BLOCK_CORE_OK block=946 item=970 recipe=9 inverse=9 weak_faces=6 solids_unpowered=6 lamps_on_off=12 comparator_side=2 no_repeater_lock=1 reserved_holes=5");
 }

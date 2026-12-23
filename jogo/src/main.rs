@@ -48,7 +48,35 @@ fn main() {
         if cwd.canonicalize().ok()!=binding.root().canonicalize().ok(){
             eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
         }
-        println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());return;
+        println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());
+        #[cfg(feature="qa-redstone-block")]
+        {
+            use jogo_voxel::{block::{qa_redstone_block_enabled,REDSTONE_BLOCK,BlockRegistry},item::{ItemRegistry,ITEM_REDSTONE_BLOCK},texture};
+            let enabled=qa_redstone_block_enabled();
+            let blocks=BlockRegistry::new();
+            let items=ItemRegistry::new();
+            let registered=items.get(ITEM_REDSTONE_BLOCK).is_some();
+            let block=blocks.get(REDSTONE_BLOCK).drop==Some((ITEM_REDSTONE_BLOCK,1,1));
+            let recipe=jogo_voxel::crafting::recipes().iter().any(|r|r.output==ITEM_REDSTONE_BLOCK);
+            assert_eq!((registered,block,recipe),(enabled,enabled,enabled));
+            use jogo_voxel::{world::World,save::{game_to_bytes,game_from_bytes,save_version_of,SaveError}};
+            let mut v111=World::new(28312);
+            let at=jogo_voxel::math::IVec3::new(7,150,7);
+            if enabled{
+                v111.set_block(at,REDSTONE_BLOCK);
+                let bytes=game_to_bytes(&v111,None,&std::collections::HashMap::new());
+                assert_eq!(save_version_of(&bytes),Some(111));
+                let got=game_from_bytes(&bytes).unwrap();
+                assert_eq!(got.world.get_block(at),REDSTONE_BLOCK);
+                assert_eq!(game_to_bytes(&got.world,None,&std::collections::HashMap::new()),bytes);
+            }else{
+                let mut bytes=game_to_bytes(&v111,None,&std::collections::HashMap::new());
+                bytes[4..8].copy_from_slice(&111u32.to_le_bytes());
+                assert!(matches!(game_from_bytes(&bytes),Err(SaveError::UnsupportedVersion(111))));
+            }
+            println!("REDSTONE_ROOT_SCOPE enabled={} layers={} item={} block={} recipe={} save={}",u8::from(enabled),texture::atlas_layers(),u8::from(registered),u8::from(block),u8::from(recipe),if enabled{"v111"}else{"refused"});
+        }
+        return;
     }
     diag::init_for_launch(binding.is_general().then(||binding.root()));
     diag::set_stage("main: preparando pasta de trabalho");

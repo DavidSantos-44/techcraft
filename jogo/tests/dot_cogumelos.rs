@@ -145,7 +145,7 @@ fn cross_drop_contiguo_save_e_atlas_sem_renomear_preexistentes() {
     assert_eq!(w.get_block(IVec3::new(9, TOP.y, TOP.z)), RED_MUSHROOM);
     let atlas = generate_atlas();
     let stride = (TILE_SIZE * TILE_SIZE * 4) as usize;
-    assert_eq!(atlas.len(), ATLAS_LAYERS as usize * stride);
+    assert_eq!(atlas.len(), jogo_voxel::texture::atlas_layers() as usize * stride);
     let tile = |t: u16| &atlas[t as usize * stride..(t as usize + 1) * stride];
     assert_ne!(tile(TILE_RED_MUSHROOM), tile(TILE_BROWN_MUSHROOM));
     assert_ne!(tile(TILE_BOWL), tile(TILE_MUSHROOM_STEW));

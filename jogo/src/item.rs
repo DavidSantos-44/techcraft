@@ -298,6 +298,7 @@ pub const ITEM_BONE: ItemId = ItemId(490);
 pub const ITEM_GOLD_BLOCK: ItemId = ItemId(491);
 pub const ITEM_DIAMOND_BLOCK: ItemId = ItemId(492);
 pub const ITEM_EMERALD_BLOCK: ItemId = ItemId(493);
+pub const ITEM_REDSTONE_BLOCK:ItemId=ItemId(970);
 // Novos minérios (584..593): faixa logo após as poções (500..584,
 // ver alchemy.rs) — o número do bloco (234..243) colide com
 // ferramentas/armadura, então o `places` é explícito, como nos
@@ -1485,6 +1486,9 @@ impl ItemRegistry {
         for id in crate::lingering::ids(){
             let d=crate::lingering::definition(id).unwrap();let name=crate::lingering::name(id).unwrap();
             add(ItemDef{max_stack:1,..material(id,name,crate::tipped_arrow::color(d.kind).unwrap().map(|v|v as f32/255.),tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap())});
+        }
+        if crate::block::qa_redstone_block_enabled(){
+            add(ItemDef{places:Some(crate::block::REDSTONE_BLOCK),..material(ITEM_REDSTONE_BLOCK,"bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)});
         }
         Self { defs }
     }

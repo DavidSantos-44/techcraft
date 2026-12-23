@@ -613,6 +613,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("arenito", &["block.minecraft.sandstone"]),
     ("bloco de diamante", &["block.minecraft.diamond_block"]),
     ("bloco de esmeralda", &["block.minecraft.emerald_block"]),
+    ("bloco de redstone", &["block.minecraft.redstone_block"]),
     ("bloco de neve", &["block.minecraft.snow_block"]),
     ("bloco de ouro", &["block.minecraft.gold_block"]),
     ("cacto", &["block.minecraft.cactus"]),
