@@ -385,3 +385,31 @@ fn prepared_kitchen_crafts_food_drinks_and_reopens(){
     assert!(app.save_game());app.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert!(app.survival.effects.is_empty());
     println!("GENERAL_FOOD_KITCHEN_APP_OK soups=2 bowls=4 honey=1 glass=1 poison_removed=1 apple=1 milk=1 reopens=2 source_before_save_unchanged=1");
 }
+
+#[test]
+fn chorus_cooldown_app_failed_teleport_and_hotbar_switch(){
+    use crate::{item::ITEM_CHORUS_FRUIT,chunk::Chunk};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new_dimension(204,Dimension::Final);
+    app.world.insert_chunk(Chunk::new(ChunkPos::new(0,0))); // vazio sem apoio
+    app.player=Player::new(Vec3::new(8.5,50.,8.5));app.player.pitch=0.7;
+    app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;app.survival.hunger=20.;
+    for slot in 0..2{app.survival.inventory.slots[slot]=Some(ItemStack::new(&app.items,ITEM_CHORUS_FRUIT,2));}
+    app.survival.inventory.selected=0;
+    let origin=app.player.pos;
+    app.mouse_right=true;app.use_right(true);assert!(app.eating.is_active());
+    for _ in 0..EAT_TICKS{app.tick_eating(0.05);}
+    app.mouse_right=false;
+    assert_eq!(app.player.pos,origin);assert_eq!(app.held_stack().unwrap().count,1);assert_eq!(app.eating.chorus_remaining_ticks(),20);
+    app.select_hotbar(1);app.mouse_right=true;app.use_right(true);
+    assert!(!app.eating.is_active());app.mouse_right=false;
+    for _ in 0..19{app.tick_eating(0.05);}
+    app.mouse_right=true;app.use_right(true);assert!(!app.eating.is_active());app.mouse_right=false;
+    app.tick_eating(0.05);assert_eq!(app.eating.chorus_remaining_ticks(),0);
+    app.mouse_right=true;app.use_right(true);assert!(app.eating.is_active());
+    for _ in 0..EAT_TICKS{app.tick_eating(0.05);}
+    assert_eq!(app.held_stack().unwrap().count,1);assert_eq!(app.player.pos,origin);
+    assert_eq!(app.chorus_counter,2);assert_eq!(app.world.chunk_count(),1);
+    println!("CHORUS_COOLDOWN_APP_OK ticks=20 failed_teleport=1 slots=2 uses=2 chunks=1");
+}

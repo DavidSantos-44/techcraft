@@ -8,6 +8,7 @@ use crate::{
 
 pub const EAT_TICKS: u32 = 32;
 pub const EAT_SECS: f64 = EAT_TICKS as f64 / 20.0;
+pub const CHORUS_COOLDOWN_TICKS:u8=20;
 // Um frame longo não pode concluir a ação sozinho após pausa, foco
 // perdido ou carregamento. O chamador ainda cancela nesses eventos.
 const MAX_STEP_SECS: f64 = 0.10;
@@ -29,34 +30,53 @@ struct Active {
 }
 
 #[derive(Debug, Default)]
-pub struct EatingUse(Option<Active>);
+pub struct EatingUse {
+    active:Option<Active>,
+    chorus_ticks:u8,
+    chorus_fraction:f64,
+}
 
 impl EatingUse {
     pub fn begin(&mut self, state: &SurvivalState, registry: &ItemRegistry) -> bool {
-        if self.0.is_some() {
+        if self.active.is_some() {
             return false;
         }
         let slot = state.inventory.selected;
         let Some(stack) = state.inventory.slots.get(slot).copied().flatten() else {
             return false;
         };
-        if !eligible(state, registry, stack) {
+        if !eligible(state, registry, stack)
+            || (stack.item==ITEM_CHORUS_FRUIT && self.chorus_ticks!=0)
+        {
             return false;
         }
-        self.0 = Some(Active { slot, stack, mode: state.mode, elapsed: 0.0 });
+        self.active = Some(Active { slot, stack, mode: state.mode, elapsed: 0.0 });
         true
     }
 
     pub fn is_active(&self) -> bool {
-        self.0.is_some()
+        self.active.is_some()
     }
 
     pub fn progress(&self) -> f32 {
-        self.0.map_or(0.0, |active| (active.elapsed / EAT_SECS) as f32)
+        self.active.map_or(0.0, |active| (active.elapsed / EAT_SECS) as f32)
     }
 
     pub fn cancel(&mut self) {
-        self.0 = None;
+        self.active = None;
+    }
+
+    /// O cooldown Java pertence ao tipo do item, não ao slot. Cancelar
+    /// o uso, trocar de slot ou modo não apaga o relógio.
+    pub fn chorus_remaining_ticks(&self)->u8{self.chorus_ticks}
+
+    fn tick_chorus_cooldown(&mut self,dt:f32){
+        if self.chorus_ticks==0 || !dt.is_finite() || dt<=0.{return;}
+        self.chorus_fraction+=f64::from(dt.min(MAX_STEP_SECS as f32))*20.;
+        let whole=(self.chorus_fraction+TIME_EPS).floor() as u8;
+        self.chorus_fraction=(self.chorus_fraction-f64::from(whole)).max(0.);
+        self.chorus_ticks=self.chorus_ticks.saturating_sub(whole);
+        if self.chorus_ticks==0{self.chorus_fraction=0.;}
     }
 
     /// O resultado é terminal e só sai uma vez. Para comer mais uma
@@ -65,7 +85,8 @@ impl EatingUse {
         &mut self, dt: f32, held_and_allowed: bool,
         state: &mut SurvivalState, registry: &ItemRegistry,
     ) -> Option<EatingCompletion> {
-        let p = self.0.as_mut()?;
+        self.tick_chorus_cooldown(dt);
+        let p = self.active.as_mut()?;
         if !held_and_allowed
             || p.mode != state.mode
             || p.slot != state.inventory.selected
@@ -81,10 +102,14 @@ impl EatingUse {
         if p.elapsed + TIME_EPS < EAT_SECS {
             return None;
         }
-        let p = self.0.take()?;
+        let p = self.active.take()?;
         let consumed = !p.mode.is_creative();
         if consumed && !state.eat_selected(registry) {
             return None;
+        }
+        if p.stack.item==ITEM_CHORUS_FRUIT{
+            self.chorus_ticks=CHORUS_COOLDOWN_TICKS;
+            self.chorus_fraction=0.;
         }
         Some(EatingCompletion { item: p.stack.item, consumed })
     }

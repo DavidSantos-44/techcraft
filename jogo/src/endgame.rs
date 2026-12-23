@@ -1485,27 +1485,31 @@ impl EndgameState {
     }
 }
 
-/// Teleporte da fruta do coro. Preserva a amostragem existente até
-/// validar a distribuição da edição Java. Cada coluna sorteada desce
-/// ao primeiro apoio, sem atravessá-lo para procurar outro abaixo.
-pub fn chorus_teleport_target(world: &World, player_pos: Vec3, seed: u64) -> Option<Vec3> {
-    if ![player_pos.x,player_pos.y,player_pos.z].into_iter().all(f32::is_finite) {
-        return None;
-    }
-    let start=player_pos.block_pos();
-    for attempt in 0..24u64 {
-        let h=hash_seed(seed,0xC040_7E1E,attempt);
-        let feet=IVec3::new(
-            start.x.saturating_add((h%17) as i32-8),
-            start.y.saturating_add(((h>>16)%9) as i32-4),
-            start.z.saturating_add(((h>>8)%17) as i32-8),
-        );
-        if let Some(dest)=chorus_landing_in_column(world,feet) { return Some(dest); }
-    }
-    None
+/// Java 1.21.1 ChorusFruitItem: até 16 tentativas; cada horizontal
+/// sorteia double em [0,1) e aplica (r-0,5)*16, vertical nextInt(16)-8.
+/// O hash local não afirma sequência Java idêntica. A segurança da
+/// coluna e o não-carregamento de chunks permanecem regras existentes.
+pub const CHORUS_ATTEMPTS:u64=16;
+fn chorus_attempt(origin:Vec3,seed:u64,attempt:u64)->Vec3{
+    let unit=|h:u64| ((h>>11) as f64)*(1.0/((1u64<<53) as f64));
+    let x=(unit(hash_seed(seed,0xC040_7E1E,attempt))-0.5)*16.;
+    let z=(unit(hash_seed(seed,0xC040_7E1F,attempt))-0.5)*16.;
+    let dy=(hash_seed(seed,0xC040_7E20,attempt)&15) as i32-8;
+    Vec3::new((f64::from(origin.x)+x)as f32,origin.y+dy as f32,(f64::from(origin.z)+z)as f32)
+}
+fn chorus_choose(origin:Vec3,seed:u64,mut landing:impl FnMut(Vec3)->Option<Vec3>)->Option<Vec3>{
+    if ![origin.x,origin.y,origin.z].into_iter().all(f32::is_finite){return None;}
+    (0..CHORUS_ATTEMPTS).find_map(|attempt|landing(chorus_attempt(origin,seed,attempt)))
+}
+pub fn chorus_teleport_target(world:&World,player_pos:Vec3,seed:u64)->Option<Vec3>{
+    chorus_choose(player_pos,seed,|sample|chorus_landing_precise(world,sample.block_pos(),sample.x,sample.z))
 }
 
-fn chorus_landing_in_column(world:&World, mut feet:IVec3)->Option<Vec3> {
+#[cfg(test)]
+fn chorus_landing_in_column(world:&World,feet:IVec3)->Option<Vec3>{
+    chorus_landing_precise(world,feet,feet.x as f32+0.5,feet.z as f32+0.5)
+}
+fn chorus_landing_precise(world:&World,mut feet:IVec3,x:f32,z:f32)->Option<Vec3>{
     use crate::block::is_fluid;
     use crate::chunk::WORLD_HEIGHT;
     use crate::physics::{aabb_collides,PLAYER_HALF_WIDTH,PLAYER_HEIGHT};
@@ -1514,12 +1518,23 @@ fn chorus_landing_in_column(world:&World, mut feet:IVec3)->Option<Vec3> {
     while feet.y>0 {
         let below=feet+IVec3::new(0,-1,0);
         if world.is_solid(below) {
-            let a=world.get_block(feet);
-            let b=world.get_block(feet+IVec3::new(0,1,0));
+            let a=world.get_block(feet);let b=world.get_block(feet+IVec3::new(0,1,0));
             if [a,b].into_iter().any(|id| id==FINAL_PORTAL || is_fluid(id)) { return None; }
-            let pos=Vec3::new(feet.x as f32+0.5,feet.y as f32,feet.z as f32+0.5);
+            let pos=Vec3::new(x,feet.y as f32,z);
             let body=Aabb { min:pos-Vec3::new(PLAYER_HALF_WIDTH,0.,PLAYER_HALF_WIDTH),
                 max:pos+Vec3::new(PLAYER_HALF_WIDTH,PLAYER_HEIGHT,PLAYER_HALF_WIDTH) };
+            // Offset contínuo pode cruzar a costura de uma coluna.
+            // Não entrar em célula fria, água ou portal adjacente.
+            for bx in body.min.x.floor() as i32..=body.max.x.floor() as i32 {
+                for bz in body.min.z.floor() as i32..=body.max.z.floor() as i32 {
+                    for by in body.min.y.floor() as i32..=body.max.y.floor() as i32 {
+                        let at=IVec3::new(bx,by,bz);
+                        if !world.is_resident(at){return None;}
+                        let id=world.get_block(at);
+                        if id==FINAL_PORTAL || is_fluid(id){return None;}
+                    }
+                }
+            }
             return (!aabb_collides(world,body)).then_some(pos);
         }
         feet.y-=1;
@@ -1532,6 +1547,28 @@ mod tests_fruta_coro {
     use super::*;
     use crate::block::{OAK_FENCE, STONE, WATER};
     use crate::chunk::Chunk;
+
+    #[test]
+    fn chorus_java_attempt_count_and_offsets(){
+        let origin=Vec3::new(2.25,100.,-3.75);
+        let mut visited=0;
+        assert!(chorus_choose(origin,99,|_|{visited+=1;None}).is_none());
+        assert_eq!(visited,16);
+        visited=0;
+        let success=chorus_choose(origin,99,|sample|{visited+=1;(visited==4).then_some(sample)});
+        assert_eq!(visited,4);assert_eq!(success,Some(chorus_attempt(origin,99,3)));
+        let mut vertical=[false;16];let mut continuous=0usize;
+        for seed in 0..256{for attempt in 0..CHORUS_ATTEMPTS{
+            let p=chorus_attempt(origin,seed,attempt);
+            assert!((-8. ..8.).contains(&(p.x-origin.x)));
+            assert!((-8. ..8.).contains(&(p.z-origin.z)));
+            let y=(p.y-origin.y) as i32;
+            assert_eq!(p.y-origin.y,y as f32);assert!((-8..=7).contains(&y));vertical[(y+8)as usize]=true;
+            if p.x.fract()!=0.5 && p.z.fract()!=0.5{continuous+=1;}
+        }}
+        assert!(vertical.into_iter().all(|v|v));assert!(continuous>4000);
+        println!("CHORUS_JAVA_ATTEMPTS_OK attempts=16 early=4 samples=4096 vertical=16 continuous=1");
+    }
 
     #[test]
     fn fruta_busca_apoio_abaixo_em_colunas_ja_carregadas_sem_teleportar_no_vazio() {
