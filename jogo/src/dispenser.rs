@@ -130,6 +130,17 @@ pub fn face_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
 /// The table is consulted only once per activation (no per-frame scan).
 pub(crate) fn verified_generic_ejection(item:ItemId)->bool{
     use crate::item::*;
+    // Every local color is a proven Java DyeItem or wool BlockItem;
+    // white wool was already covered by the explicit catalog.
+    if crate::dye_palette::DyeColor::from_dye(item).is_some()
+        ||crate::dye_palette::DyeColor::from_wool(item).is_some(){return true;}
+    // Java PotionItem has a dedicated handler, but for non-water contents
+    // it immediately delegates to DefaultDispenseItemBehavior.dispense.
+    // Water may convert blocks in CONVERTABLE_TO_MUD (not represented
+    // here), and projectile potions have their own behavior: retain.
+    if crate::alchemy::potion_spec(item).is_some_and(|s|!s.splash&&s.kind!=crate::alchemy::PotionKind::Water){return true;}
+    #[cfg(feature="experimental-jukebox")]
+    if crate::jukebox::disc_name(item).is_some(){return true;}
     matches!(item,
         ITEM_COAL|ITEM_CHARCOAL|ITEM_RAW_COPPER|ITEM_RAW_IRON|ITEM_RAW_GOLD
         |ITEM_LAPIS|ITEM_DIAMOND|ITEM_IRON_INGOT|ITEM_COPPER_INGOT|ITEM_GOLD_INGOT
@@ -192,6 +203,9 @@ pub(crate) fn verified_generic_ejection(item:ItemId)->bool{
         |ITEM_STONE_SWORD|ITEM_STRING|ITEM_TORCH|ITEM_SEEDS
         |ITEM_WOODEN_AXE|ITEM_WOODEN_HOE|ITEM_WOODEN_PICKAXE|ITEM_WOODEN_SHOVEL
         |ITEM_WOODEN_SWORD
+        // Java 1.21.1: newly present ordinary items; BRUSH, SALMON_BUCKET
+        // and WOLF_ARMOR register specialized behaviors and remain out.
+        |ITEM_ARMADILLO_SCUTE|ITEM_GLOW_BERRIES|ITEM_SWEET_BERRIES|ITEM_NOTE_BLOCK
     )
 }
 pub fn ejection(stack:ItemStack,p:IVec3,facing:u8,random:u64)->DroppedItem{
