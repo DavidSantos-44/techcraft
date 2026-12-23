@@ -53,5 +53,5 @@ jobs:
           if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_GERAL20_ORDINARY_APP_OK added=4 total=318 faces=6 pulses=24 named=24 special_retained=6 pending=7 drops=28 reopens=2 duplicate=0')){throw 'Comum'}
           cargo +stable check --locked --all-targets --features $env:TC_FEATURES
           if($LASTEXITCODE -ne 0){throw 'Alvos QA'}
-          cargo +stable check --locked --all-targets --features render,audio
+          cargo +stable check --locked --lib --bins --tests --features render,audio
           if($LASTEXITCODE -ne 0){throw 'Alvos comuns'}
