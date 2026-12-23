@@ -2779,6 +2779,58 @@ mod natural_spring_menu_tests {
     }
 
     #[test]
+    fn provider_pending_tree_app_random_tick_after_ready(){
+        use crate::{chunk::Chunk,streaming::{FrameBudget,StreamConfig,ChunkStreamer},
+            spring_runtime::{Identity,Snapshot,PROVIDER_RECIPE},farming::FarmRng};
+        use std::{collections::{HashMap,HashSet},sync::Arc};
+        let pos=IVec3::new(15,81,8);let center=ChunkPos::from_world(pos.x,pos.z);let east=center.offset(1,0);
+        let mut chunk=Chunk::new(center);
+        chunk.set(15,80,8,crate::block::DIRT);chunk.set(15,81,8,crate::block::SAPLING);
+        let make=|app:&mut App|{
+            app.world=World::new(0);app.world.insert_chunk(chunk.clone());
+            app.screen=ShellScreen::Playing;app.config.radius=1;app.config.load_budget=16;
+            app.streamer=ChunkStreamer::new(StreamConfig{radius:1,unload_margin:1,load_budget:16});
+            app.player=Player::new(Vec3::new(8.5,81.,8.5));app.farm_rng=FarmRng::new(146116);
+        };
+        let mut legacy=App::build(AudioEngine::silent_for_test);make(&mut legacy);
+        let changed=legacy.farm_tick_at(pos,1);assert!(!changed.is_empty());assert!(legacy.world.contains_chunk(east));
+        let mut qa=App::build(AudioEngine::silent_for_test);make(&mut qa);
+        let identity=Identity{world:42,seed:0,profile_epoch:1,recipe:PROVIDER_RECIPE};
+        let ready=HashMap::from([(center,Arc::new(chunk))]);
+        let snapshot=Snapshot::qa_certified(identity,0,ready.clone(),HashSet::new());
+        let (pool,publisher)=crate::jobs::GenerationPool::with_qa_spring_runtime(snapshot,qa.stream_epoch).unwrap();
+        qa.generation=pool;
+        let drain=|app:&mut App|{
+            let start=Instant::now();let mut inserted=0;
+            while app.generation.has_stream_work(){
+                let mut budget=FrameBudget::new([true,false,false],[3.5,0.4,1.3]);
+                inserted+=app.insert_ready(&mut budget);
+                assert!(start.elapsed()<Duration::from_secs(10));std::thread::yield_now();
+            }
+            inserted
+        };
+        qa.plan_streaming();assert_eq!(drain(&mut qa),0);assert_eq!(qa.streamer.pending_count(),8);
+        let before=qa.world.chunk(center).unwrap().blocks().to_vec();let edited=qa.world.chunk(center).unwrap().edited;
+        assert!(qa.farm_tick_at(pos,1).is_empty());assert_eq!(qa.world.chunk_count(),1);
+        assert_eq!(qa.world.chunk(center).unwrap().blocks(),before);assert_eq!(qa.world.chunk(center).unwrap().edited,edited);
+        assert_eq!(qa.world.get_block(pos),crate::block::SAPLING);assert!(!qa.world.contains_chunk(east));
+        assert_eq!(qa.streamer.pending_count(),8);
+        let mut next=ready;next.insert(east,Arc::new(Chunk::new(east)));
+        assert!(publisher.try_publish(Snapshot::qa_certified(identity,1,next,HashSet::new())));
+        let start=Instant::now();while !qa.generation.has_stream_work(){assert!(start.elapsed()<Duration::from_secs(5));std::thread::yield_now();}
+        assert_eq!(drain(&mut qa),0);qa.plan_streaming();assert_eq!(drain(&mut qa),1);assert_eq!(qa.world.chunk_count(),2);
+        // Repetir a mesma tentativa válida do RNG, não acelerar timer.
+        qa.farm_rng=FarmRng::new(146116);
+        let grew=qa.farm_tick_at(pos,1);assert_eq!(grew,changed);
+        for cp in [center,east]{
+            let a=legacy.world.chunk(cp).unwrap();let b=qa.world.chunk(cp).unwrap();
+            assert_eq!(a.blocks(),b.blocks());assert_eq!(a.sky_light(),b.sky_light());assert_eq!(a.block_light(),b.block_light());
+        }
+        assert_eq!(qa.world.get_block(pos),crate::block::LOG);
+        println!("SPRING_PENDING_TREE_APP_OK pending=1 created=0 partial=0 sapling=1 arrived=1 grown={} legacy=1 exact_buffers=1",grew.len());
+    }
+
+    #[test]
     fn piloto_worker_pendente_ou_recusado_nao_publica_arquivo() {
         let root=Scratch(std::env::temp_dir().join(format!("tc-piloto-veto-{}-{}",std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));

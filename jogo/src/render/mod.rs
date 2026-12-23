@@ -2718,6 +2718,14 @@ impl App {
         self.queue_affected_many(&changed);
     }
 
+    fn farm_tick_at(&mut self,center:IVec3,attempts:usize)->Vec<IVec3>{
+        #[cfg(feature="experimental-natural-springs")]
+        if self.world.dimension==Dimension::Overworld&&self.generation.has_spring(){
+            return crate::farming::random_tick_resident(&mut self.world,center,attempts,&mut self.farm_rng);
+        }
+        random_tick(&mut self.world,center,attempts,&mut self.farm_rng)
+    }
+
     fn plan_streaming(&mut self) {
         let center = ChunkPos::from_world(
             self.player.pos.x.floor() as i32,
@@ -9878,7 +9886,7 @@ impl App {
         if self.farm_timer >= 0.2 && self.world.dimension != Dimension::Final {
             self.farm_timer = 0.0;
             let center = self.player.pos.block_pos();
-            let changed = random_tick(&mut self.world, center, 128, &mut self.farm_rng);
+            let changed = self.farm_tick_at(center,128);
             self.queue_affected_many(&changed);
         }
         if self.world.dimension == Dimension::Overworld {
