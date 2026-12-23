@@ -1,0 +1,45 @@
+name: "TechCraft: oraculo QA spawn aquatic Java 1.21.1"
+on:
+  push:
+    branches: ['dot/qa-peixes-spawn-java']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  spawn:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Catálogo sintético, cap, água, altura e distância
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --no-default-features --lib fish_spawn_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            'FISH_SPAWN_CATALOG_OK synthetic=64 weighted_draws=14 river=1 ambiguous=12 malformed=11 hash_guard=1',
+            'FISH_SPAWN_GEOMETRY_OK band=14 boundaries_refused=2 water_layers=3 flowing=3 lush=1 high_low=1 cold_chunk=1 dimension=1',
+            'FISH_SPAWN_GATES_OK cap=20 divisor=289 local=20 distance=24_64 spawn=24 missing=refused'
+          )){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Regressões core, peixes, água, saves e modelos
+        working-directory: jogo
+        run: cargo +stable test --locked --no-default-features --lib --test dot_peixe_tropical --test dot_baiacu_vivo --test dot_baiacu --test dot_bacalhau --test dot_backup_versoes --test dot_rio_proveniencia --test modelos_mobs --test telas_chefes
+      - name: Verificar App e todos os alvos sem executar codegen pesado
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio --all-targets

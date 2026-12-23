@@ -3937,3 +3937,34 @@ mod dye_resolution_test {
         println!("DYE_RESOLVER_OK wool=16 dyes=16 distinct_flowers=2");
     }
 }
+
+/// QA de peixes: lê apenas o client Java 1.21.1 oficial explicitamente
+/// fornecido. Hash calculado no mesmo File indexado; nada é extraído ao
+/// disco ou empacotado. Sem fallback para zip, modpack ou outra versão.
+pub(crate) fn read_fish_spawn_local_entries(path:&Path)->Result<Vec<(String,Vec<u8>)>,String>{
+    use std::io::{Read,Seek,SeekFrom};
+    // SHA256 derivado do client com SHA1 do manifesto oficial conferido.
+    const LEN:u64=26_836_906;
+    const SHA:&str="499f6897d1837516680f3114072d8106e11c9adcd933fe5cf051b551089b0c99";
+    let meta=path.metadata().map_err(|e|e.to_string())?;
+    if !meta.is_file()||meta.len()!=LEN{return Err("referência Java 1.21.1 oficial ausente ou tamanho diferente".into());}
+    let (mut file,index)=zip_index(path)?;
+    file.seek(SeekFrom::Start(0)).map_err(|e|e.to_string())?;
+    let mut digest=crate::updater::Sha256::new();let mut buf=[0u8;64*1024];let mut size=0u64;
+    loop{let n=file.read(&mut buf).map_err(|e|e.to_string())?;if n==0{break;}size+=n as u64;
+        if size>LEN{return Err("referência mudou durante leitura".into());}digest.update(&buf[..n]);}
+    if size!=LEN||digest.finalize_hex()!=SHA{return Err("hash da referência Java 1.21.1 não confere".into());}
+    const PREFIX:&str="data/minecraft/worldgen/biome/";
+    const TAG:&str="data/minecraft/tags/worldgen/biome/allows_tropical_fish_spawns_at_any_height.json";
+    let mut out=Vec::new();let mut seen=std::collections::HashSet::new();
+    for (name,entry) in index{
+        let is_biome=name.strip_prefix(PREFIX).and_then(|n|n.strip_suffix(".json")).is_some_and(|n|
+            !n.is_empty()&&n.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_'));
+        if name!="version.json"&&name!=TAG&&!is_biome{continue;}
+        if !seen.insert(name.clone()){return Err("bioma/tag/version duplicado".into());}
+        const CAP:u64=128*1024;
+        if entry.compressed_size>CAP||entry.uncompressed_size>CAP{return Err("entrada de spawn excede limite".into());}
+        out.push((name,extract_zip_entry(&mut file,&entry,CAP)?));
+    }
+    Ok(out)
+}
