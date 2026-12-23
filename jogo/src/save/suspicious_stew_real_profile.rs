@@ -4,22 +4,19 @@
 use super::{crc32,game_from_bytes,game_to_bytes,save_version_of,SaveError,SaveGame,PlayerSave};
 use crate::{item::{ItemStack,ItemRegistry,ItemName,INVENTORY_SLOTS,ITEM_NAME_BYTES},
     suspicious_stew_stack::StewStack,suspicious_stew_core::{StewSpec,StewEffect},
-    suspicious_stew_real_stack as real,storage::{ChestState,CHEST_SLOTS},
+    suspicious_stew_real_stack as real,suspicious_stew_effects_core::StewEffects,storage::CHEST_SLOTS,
     drops::{DroppedItem,ground_state_valid},world::World,math::Vec3};
 pub const VERSION:u32=117;
 const MAGIC:&[u8;4]=b"STW2";
 const PREFIX:usize=18;
+const EFFECTS_FLAG:u16=0x8000;
+const EFFECTS_LEN:usize=12;
 const MAX_INNER:usize=16*1024*1024;
-const MAX_DROPS:usize=64;
+const MAX_DROPS:usize=real::MAX_DROPS;
 const MAX_RECORDS:usize=INVENTORY_SLOTS+1+1+CHEST_SLOTS+MAX_DROPS;
 
-#[derive(Clone,Debug,Default,PartialEq)]
-pub struct Carriers {
-    pub cursor:Option<ItemStack>,
-    pub chest:ChestState,
-    pub drops:Vec<DroppedItem>,
-}
-pub struct Opened{pub inner:Vec<u8>,pub game:SaveGame,pub carriers:Carriers}
+pub use real::Carriers;
+pub struct Opened{pub inner:Vec<u8>,pub game:SaveGame,pub carriers:Carriers,pub effects:StewEffects}
 
 fn code(e:StewEffect)->u8{match e{
     StewEffect::Saturation=>0,StewEffect::NightVision=>1,StewEffect::FireResistance=>2,StewEffect::Blindness=>3,
@@ -45,8 +42,16 @@ fn put(records:&mut Vec<u8>,tag:u8,index:u8,stack:ItemStack,registry:&ItemRegist
 /// Explicitly creates a scratch empty world from seed; not an arbitrary
 /// world save, so no unenumerated block/machine/structure carriers can leak.
 pub fn seal(seed:u64,player:&PlayerSave,carriers:&Carriers,unsupported:&[Option<ItemStack>])->Result<Vec<u8>,SaveError>{
-    if player.survival.inventory.selected>=9||unsupported.iter().any(Option::is_some)||unsupported_player(player)||carriers.drops.len()>MAX_DROPS{return Err(SaveError::CorruptChunk);}
+    seal_with_effects(seed,player,carriers,unsupported,StewEffects::default())
+}
+/// The original STW2 representation is byte-identical without active
+/// effects. The high count bit is reserved for the explicit 12-byte
+/// effect clock; the predecessor reader rejects this count as oversized.
+pub fn seal_with_effects(seed:u64,player:&PlayerSave,carriers:&Carriers,unsupported:&[Option<ItemStack>],effects:StewEffects)->Result<Vec<u8>,SaveError>{
     let registry=ItemRegistry::suspicious_stew_qa_registry();
+    if !carriers.valid_scope(&registry,unsupported)||!real::player_carriers_valid(&player.survival,&registry)||(!effects.is_empty()&&!StewEffects::valid_player(&player.survival)){
+        return Err(SaveError::CorruptChunk);
+    }
     let normal=ItemRegistry::new();
     let mut player=player.clone();let mut records=Vec::new();let mut count=0u16;
     for (index,slot) in player.survival.inventory.slots.iter_mut().enumerate(){
@@ -76,10 +81,21 @@ pub fn seal(seed:u64,player:&PlayerSave,carriers:&Carriers,unsupported:&[Option<
     }
     let inner=game_to_bytes(&World::new(seed),Some(&player),&Default::default());
     if inner.len()>MAX_INNER{return Err(SaveError::CorruptChunk);}
-    if count==0{return Ok(inner);}
-    let mut out=Vec::with_capacity(PREFIX+inner.len()+records.len()+4);
+    if count==0&&effects.is_empty(){return Ok(inner);}
+    // Fallible QA writer: refuse a lossy/unsupported legacy projection
+    // before producing a V117 archive. No live payload reaches it.
+    let projected=game_from_bytes(&inner)?;
+    if !canonical_inner(&inner,&projected){return Err(SaveError::CorruptChunk);}
+    let mut out=Vec::with_capacity(PREFIX+EFFECTS_LEN+inner.len()+records.len()+4);
     out.extend_from_slice(b"DVXL");out.extend_from_slice(&VERSION.to_le_bytes());out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&(inner.len() as u32).to_le_bytes());out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&(inner.len() as u32).to_le_bytes());
+    let raw_count=if effects.is_empty(){count}else{count|EFFECTS_FLAG};
+    out.extend_from_slice(&raw_count.to_le_bytes());
+    if !effects.is_empty(){
+        out.extend_from_slice(&effects.remaining_saturation().to_le_bytes());
+        out.extend_from_slice(&effects.remaining_blindness().to_le_bytes());
+        out.extend_from_slice(&effects.subtick().to_le_bytes());
+    }
     out.extend_from_slice(&inner);out.extend_from_slice(&records);
     let crc=crc32(&out);out.extend_from_slice(&crc.to_le_bytes());Ok(out)
 }
@@ -95,19 +111,30 @@ fn canonical_inner(inner:&[u8],g:&SaveGame)->bool{
 pub fn open(bytes:&[u8])->Result<Opened,SaveError>{
     if save_version_of(bytes)!=Some(VERSION){
         if bytes.len()>MAX_INNER{return Err(SaveError::CorruptChunk);}
-        return Ok(Opened{inner:bytes.to_vec(),game:game_from_bytes(bytes)?,carriers:Carriers::default()});
+        return Ok(Opened{inner:bytes.to_vec(),game:game_from_bytes(bytes)?,carriers:Carriers::default(),effects:StewEffects::default()});
     }
-    if bytes.len()<PREFIX+4||bytes.len()>PREFIX+MAX_INNER+MAX_RECORDS*(6+ITEM_NAME_BYTES+32)+4{return Err(SaveError::CorruptChunk);}
+    if bytes.len()<PREFIX+4||bytes.len()>PREFIX+EFFECTS_LEN+MAX_INNER+MAX_RECORDS*(6+ITEM_NAME_BYTES+32)+4{return Err(SaveError::CorruptChunk);}
     let (body,tail)=bytes.split_at(bytes.len()-4);
     if crc32(body)!=u32::from_le_bytes(tail.try_into().unwrap()){return Err(SaveError::ChecksumMismatch);}
     if &body[8..12]!=MAGIC{return Err(SaveError::CorruptChunk);}
     let len=u32::from_le_bytes(body[12..16].try_into().unwrap()) as usize;
-    let count=u16::from_le_bytes(body[16..18].try_into().unwrap()) as usize;
-    if len>MAX_INNER||count==0||count>MAX_RECORDS{return Err(SaveError::CorruptChunk);}
-    let end=PREFIX.checked_add(len).filter(|&e|e<=body.len()).ok_or(SaveError::CorruptChunk)?;
-    let inner=body[PREFIX..end].to_vec();let mut game=game_from_bytes(&inner)?;
+    let raw_count=u16::from_le_bytes(body[16..18].try_into().unwrap());
+    let flagged=raw_count&EFFECTS_FLAG!=0;
+    let count=(raw_count&!EFFECTS_FLAG) as usize;
+    if len>MAX_INNER||(!flagged&&count==0)||count>MAX_RECORDS{return Err(SaveError::CorruptChunk);}
+    let (start,effects)=if flagged{
+        let ext=body.get(PREFIX..PREFIX+EFFECTS_LEN).ok_or(SaveError::CorruptChunk)?;
+        let sat=u16::from_le_bytes(ext[0..2].try_into().unwrap());
+        let blind=u16::from_le_bytes(ext[2..4].try_into().unwrap());
+        let subtick=f64::from_le_bytes(ext[4..12].try_into().unwrap());
+        let fx=StewEffects::restore(sat,blind,subtick).filter(|fx|!fx.is_empty()).ok_or(SaveError::CorruptChunk)?;
+        (PREFIX+EFFECTS_LEN,fx)
+    }else{(PREFIX,StewEffects::default())};
+    let end=start.checked_add(len).filter(|&e|e<=body.len()).ok_or(SaveError::CorruptChunk)?;
+    let inner=body[start..end].to_vec();let mut game=game_from_bytes(&inner)?;
     if !canonical_inner(&inner,&game){return Err(SaveError::CorruptChunk);}
     let player=game.player.as_mut().ok_or(SaveError::CorruptChunk)?;
+    if !effects.is_empty()&&!StewEffects::valid_player(&player.survival){return Err(SaveError::CorruptChunk);}
     let mut carriers=Carriers::default();let mut offset=end;let mut prev=None;
     let registry=ItemRegistry::suspicious_stew_qa_registry();
     for _ in 0..count{
@@ -141,15 +168,14 @@ pub fn open(bytes:&[u8])->Result<Opened,SaveError>{
             _=>return Err(SaveError::CorruptChunk),
         }
     }
-    if offset!=body.len(){return Err(SaveError::CorruptChunk);}
-    Ok(Opened{inner,game,carriers})
+    if offset!=body.len()||!real::player_carriers_valid(&player.survival,&registry)||!carriers.valid_scope(&registry,&[]){return Err(SaveError::CorruptChunk);}
+    Ok(Opened{inner,game,carriers,effects})
 }
 
 #[cfg(test)]
 mod tests{
     use super::*;
-    use crate::{survival::SurvivalState,suspicious_stew_core::Flower,suspicious_stew_stack::StewSlots,
-        suspicious_stew_effects_core::StewEffects,save::suspicious_stew_stack_profile};
+    use crate::{survival::SurvivalState,suspicious_stew_core::Flower,suspicious_stew_stack::StewSlots,save::suspicious_stew_stack_profile};
     fn fix_crc(bytes:&mut [u8]){let n=bytes.len()-4;let crc=crc32(&bytes[..n]);bytes[n..].copy_from_slice(&crc.to_le_bytes());}
     #[test]
     fn suspicious_stew_real_profile_wire_refusals_semantic(){
@@ -174,5 +200,49 @@ mod tests{
         p1.survival.inventory.slots[0]=Some(stew.into_item());
         assert!(seal(204,&p1,&Carriers::default(),&[]).is_ok());
         println!("STEW_REAL_WIRE_REFUSALS_OK corrupt=8 predecessor_isolated=1");
+    }
+}
+
+#[cfg(test)]
+mod effects_wire_tests{
+    use super::*;
+    use crate::{survival::SurvivalState,suspicious_stew_core::Flower,item::ITEM_DIAMOND};
+    fn fix_crc(bytes:&mut [u8]){let n=bytes.len()-4;let crc=crc32(&bytes[..n]);bytes[n..].copy_from_slice(&crc.to_le_bytes());}
+    #[test]
+    fn active_stw2_semantic_corruption_and_legacy_extension_off(){
+        let registry=ItemRegistry::suspicious_stew_qa_registry();let pos=Vec3::new(4.5,150.,4.5);
+        let mut player=PlayerSave::new(pos,0.,0.,pos,SurvivalState::new());
+        let stew=StewStack::from_spec(Flower::Poppy.spec(),None,&registry).unwrap().into_item();
+        player.survival.inventory.slots[0]=Some(stew);
+        let carriers=Carriers::default();let mut fx=StewEffects::default();
+        let legacy=seal(204,&player,&carriers,&[]).unwrap();
+        assert_eq!(seal_with_effects(204,&player,&carriers,&[],fx).unwrap(),legacy);
+        assert!(open(&legacy).unwrap().effects.is_empty());
+        assert!(fx.apply_stew(Flower::Dandelion.spec()));
+        let active=seal_with_effects(204,&player,&carriers,&[],fx).unwrap();
+        assert_eq!(open(&active).unwrap().effects,fx);
+        // Old STW2 parser read the full u16 and rejected anything above max.
+        assert!(u16::from_le_bytes(active[16..18].try_into().unwrap())as usize>MAX_RECORDS);
+        let mut cases=0;
+        for (offset,value) in [(18,8),(20,161),(19,1),(21,1),(18,0),(17,0)] {
+            let mut bad=active.clone();bad[offset]=value;fix_crc(&mut bad);assert!(open(&bad).is_err());cases+=1;
+        }
+        let mut bad=active.clone();bad[22..30].copy_from_slice(&f64::NAN.to_le_bytes());fix_crc(&mut bad);assert!(open(&bad).is_err());cases+=1;
+        let mut bad=active.clone();bad[22..30].copy_from_slice(&1.0f64.to_le_bytes());fix_crc(&mut bad);assert!(open(&bad).is_err());cases+=1;
+        assert_eq!(cases,8);
+        let mut carriers=carriers;carriers.chest.slots[0]=Some(ItemStack::new(&registry,ITEM_DIAMOND,1));
+        assert!(seal_with_effects(204,&player,&carriers,&[],fx).is_err());
+        assert!(seal_with_effects(204,&player,&Carriers::default(),&[Some(stew)],fx).is_err());
+        player.survival.armor[0]=Some(stew);assert!(seal_with_effects(204,&player,&Carriers::default(),&[],fx).is_err());
+        player.survival.armor[0]=None;player.survival.hunger=4.5;
+        assert!(seal_with_effects(204,&player,&Carriers::default(),&[],fx).is_err());
+        player.survival.hunger=4.;
+        let mut invalid=ItemStack::new(&registry,ITEM_DIAMOND,1);invalid.count=0;
+        player.survival.inventory.slots[5]=Some(invalid);
+        // Normal writer can emit a legacy zero-count slot; the projected
+        // roundtrip would lose it. The QA writer now returns Err before
+        // emitting the active archive.
+        assert!(seal_with_effects(204,&player,&Carriers::default(),&[],fx).is_err());
+        println!("STEW_REAL_EFFECTS_WIRE_REFUSALS_OK corrupt=8 scope=5 inactive_identical=1 old_count_refuse=1");
     }
 }

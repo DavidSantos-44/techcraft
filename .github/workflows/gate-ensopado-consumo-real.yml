@@ -1,0 +1,67 @@
+name: "TechCraft QA: consumo ItemStack real e efeitos STW2"
+on:
+  push:
+    branches: ['dot/qa-ensopado-consumo-real-stw2']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Consumo real, efeitos, transferências
+        run: |
+          $out=@(cargo test --locked --no-default-features --features experimental-suspicious-stew-real-stack --test dot_suspicious_stew_real_consume --test dot_suspicious_stew_real_stack --test dot_suspicious_stew_stack -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($m in @(
+            'STEW_REAL_CONSUME_OK effects=9 ticks31plus1=9 bowls=9 repeated=0 normal_off=1',
+            'STEW_REAL_CONSUME_REFUSALS_OK cancel=7 carrier_invalid=5 no_debit=1',
+            'STEW_REAL_EFFECTS_STW2_OK reopens=2 bowls=2 sat_pulses=7 blind_ticks=160 fractional=1 effect_only=1 legacy_exact=1',
+            'STEW_REAL_TRANSFER_OK cursor=1 chest=1 shift=1 offhand=1 drop=1 pickup=1 same=1 distinct=1 unstackable=1 malformed=4 unsupported=1',
+            'STEW_REAL_V117_OK carriers=5 reopens=2 after_move=1 legacy_exact=1 old_refused=1',
+            'STEW_STACK_CONSUME_OK ticks=32 bowl=1 nutrition=6 saturation=7.2 cancel=3 duplicate=0'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($m)))){throw "Missing $m"}
+          }
+          if($status -ne 0){throw 'Consumo'}
+      - name: Wire ativo e predecessor
+        run: |
+          $out=@(cargo test --locked --no-default-features --features experimental-suspicious-stew-real-stack --lib suspicious_stew_real_profile -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($m in @(
+            'STEW_REAL_EFFECTS_WIRE_REFUSALS_OK corrupt=8 scope=5 inactive_identical=1 old_count_refuse=1',
+            'STEW_REAL_WIRE_REFUSALS_OK corrupt=8 predecessor_isolated=1'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($m)))){throw "Missing $m"}
+          }
+          if($status -ne 0){throw 'Wire'}
+          cargo test --locked --no-default-features --features experimental-suspicious-stew-real-stack --lib suspicious_stew_stack
+          if($LASTEXITCODE -ne 0){throw 'Predecessor'}
+      - name: Default permanece desligado
+        run: |
+          $out=@(cargo test --locked --no-default-features --test dot_suspicious_stew_real_stack --test dot_suspicious_stew_stack --test dot_comer -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if(-not ($out -cmatch 'STEW_REAL_STACK_DEFAULT_REGISTRY_OFF_OK id795=0 stack_bytes=48')){throw 'Registro'}
+          if($status -ne 0){throw 'Default'}

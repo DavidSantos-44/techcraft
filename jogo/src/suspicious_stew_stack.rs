@@ -107,17 +107,24 @@ impl StewUse{
         let spec=active.stack.spec();
         slots.slots[active.slot]=None;
         player.inventory.slots[active.slot]=Some(ItemStack::new(registry,ITEM_BOWL,1));
+        apply_stew_nutrition_and_effect(player,effects,spec);
+        Some(spec)
+    }
+}
+
+/// Shared completion for the prior explicit carrier and actual ItemStack QA.
+/// Callers must already have validated/consumed one canonical recipe stack.
+pub(crate) fn apply_stew_nutrition_and_effect(player:&mut SurvivalState,effects:&mut StewEffects,spec:StewSpec){
         player.hunger=(player.hunger+f32::from(FOOD_HUNGER)).min(MAX_HUNGER);
         player.saturation=(player.saturation+FOOD_SATURATION).min(player.hunger);
         // The new kinds remain in the isolated state. The seven old kinds
         // use their established player-effect path, not new EffectKind IDs.
         let kind=match spec.kind {
-            StewEffect::Saturation|StewEffect::Blindness=>{assert!(effects.apply_stew(spec));return Some(spec);}
+            StewEffect::Saturation|StewEffect::Blindness=>{assert!(effects.apply_stew(spec));return;}
             StewEffect::NightVision=>EffectKind::NightVision,StewEffect::FireResistance=>EffectKind::FireResistance,
             StewEffect::Weakness=>EffectKind::Weakness,StewEffect::Regeneration=>EffectKind::Regeneration,
             StewEffect::Leaping=>EffectKind::Leaping,StewEffect::Poison=>EffectKind::Poison,StewEffect::Wither=>EffectKind::Wither,
         };
         player.apply_player_effect(kind,0,f32::from(spec.ticks)/20.);
-        Some(spec)
-    }
+
 }
