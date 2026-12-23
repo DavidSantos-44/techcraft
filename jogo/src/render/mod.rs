@@ -4734,6 +4734,11 @@ impl App {
                 && self.held_stack().is_some_and(|item| item.item == crate::item::ITEM_BONE_MEAL)
             {
                 use crate::farming::{apply_bone_meal, BoneMealResult};
+                #[cfg(feature="experimental-natural-springs")]
+                let growth = if self.world.dimension==Dimension::Overworld && self.generation.has_spring(){
+                    crate::farming::apply_bone_meal_resident(&mut self.world,hit.block,&mut self.farm_rng)
+                } else {apply_bone_meal(&mut self.world,hit.block,&mut self.farm_rng)};
+                #[cfg(not(feature="experimental-natural-springs"))]
                 let growth = apply_bone_meal(&mut self.world, hit.block, &mut self.farm_rng);
                 if growth.consumes() {
                     if self.survival.mode == GameMode::Survival {

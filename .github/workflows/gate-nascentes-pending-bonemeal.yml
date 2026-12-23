@@ -1,0 +1,54 @@
+name: "TechCraft QA: farinha e veículos na fronteira regional"
+on:
+  push:
+    branches: ['dot/qa-nascentes-pending-bonemeal']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  frontier:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: RNG, buffers e resultado normal
+        run: |
+          $out=@(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_pending_bonemeal_core_rng_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_PENDING_BONEMEAL_CORE_OK deferred=8 rng_exact=1 edits=57 buffers=1')){throw 'Farinha alterou RNG ou árvore'}
+      - name: App real, farinha e veículos
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,experimental-natural-springs --lib provider_pending -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw 'Guardas App falharam'}
+          foreach($marker in @('SPRING_PENDING_BONEMEAL_APP_OK legacy_consumes=1 deferred=5 no_rng=1 no_partial=1 ready=1 edits=57 obstructed_consumes=1 veto=1 chunks=2','SPRING_PENDING_VEHICLE_APP_OK vehicles=3 pending_steps=180 ready_steps=60 veto_steps=180 exact=420 placement_refused=2 no_consumption=2 no_chunk=1')){if(-not ($out -cmatch $marker)){throw "Marcador ausente: $marker"}}
+      - name: Controles legados
+        run: |
+          cargo +stable test --locked --release --test dot_barco --test dot_barco_margem --test dot_carrinho --test dot_cavalo --test dot_cavalo_equipamento --test dot_farinha
+          if($LASTEXITCODE -ne 0){throw 'Veículos comuns regressaram'}
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'App comum regressou'}

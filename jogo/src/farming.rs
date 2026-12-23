@@ -366,6 +366,22 @@ pub fn apply_bone_meal(world: &mut World, pos: IVec3, rng: &mut FarmRng) -> Bone
     Grew(vec![pos])
 }
 
+/// A tentativa válida em uma fronteira ainda desconhecida não é uma
+/// falha de crescimento: suspende antes do RNG ou do débito. Uma árvore
+/// impossibilitada por teto/obstáculo residente conserva a regra normal.
+#[cfg(feature="experimental-natural-springs")]
+pub(crate) fn apply_bone_meal_resident(world:&mut World,pos:IVec3,rng:&mut FarmRng)->BoneMealResult {
+    if world.is_resident(pos) && pos.y>0 && world.get_block(pos)==SAPLING
+        && matches!(world.get_block(pos+IVec3::new(0,-1,0)),DIRT|GRASS) {
+        let shape=tree_shape(world.seed,TreeSpecies::Oak,pos.x,pos.z);
+        let coords=||shape.logs.iter().chain(&shape.leaves).map(|&(x,y,z)|IVec3::new(pos.x+x,pos.y+y,pos.z+z));
+        if coords().all(|p|(0..WORLD_HEIGHT).contains(&p.y)) && coords().any(|p|!world.is_resident(p)) {
+            return BoneMealResult::Invalid;
+        }
+    }
+    apply_bone_meal(world,pos,rng)
+}
+
 /// Tentativa do caule de abóbora maduro: uma face sorteada, depois
 /// apenas se não há fruto já ligado a outro lado deste mesmo caule.
 pub fn pumpkin_fruit_target(world:&World,pos:IVec3,direction:usize)->Option<IVec3> {
@@ -549,4 +565,29 @@ pub(crate) fn chorus_flower_support(world:&World,pos:IVec3) -> ChorusSupport {
     }
     if let Some(chunk)=pending { return Deferred(chunk); }
     if stems==1 && !blocked { Supported } else { Unsupported }
+}
+
+#[cfg(all(test,feature="experimental-natural-springs"))]
+#[test]
+fn provider_pending_bonemeal_core_rng_exact(){
+    use crate::chunk::{Chunk,ChunkPos};
+    let mut world=World::new(0);
+    let p=IVec3::new(15,81,8);
+    let cp=ChunkPos::new(0,0);
+    let mut c=Chunk::new(cp);c.set(15,80,8,DIRT);c.set(15,81,8,SAPLING);
+    world.insert_chunk(c.clone());
+    let mut rng=FarmRng::new(6);let raw=rng.0;
+    for _ in 0..8{assert_eq!(apply_bone_meal_resident(&mut world,p,&mut rng),BoneMealResult::Invalid);assert_eq!(rng.0,raw);}
+    assert_eq!(world.chunk_count(),1);assert_eq!(world.chunk(cp).unwrap().blocks(),c.blocks());
+    let east=cp.offset(1,0);world.insert_chunk(Chunk::new(east));
+    let mut reference=World::new(0);reference.insert_chunk(c);reference.insert_chunk(Chunk::new(east));
+    let mut expected_rng=FarmRng::new(6);
+    let expected=apply_bone_meal(&mut reference,p,&mut expected_rng);
+    let got=apply_bone_meal_resident(&mut world,p,&mut rng);
+    assert_eq!(got,expected);assert_eq!(rng.0,expected_rng.0);
+    let BoneMealResult::Grew(edits)=got else{panic!("controle deve crescer")};
+    assert_eq!(edits.len(),57);
+    for cp in [cp,east]{let a=world.chunk(cp).unwrap();let b=reference.chunk(cp).unwrap();
+        assert_eq!(a.blocks(),b.blocks());assert_eq!(a.sky_light(),b.sky_light());assert_eq!(a.block_light(),b.block_light());}
+    println!("SPRING_PENDING_BONEMEAL_CORE_OK deferred=8 rng_exact=1 edits=57 buffers=1");
 }

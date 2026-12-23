@@ -2779,6 +2779,162 @@ mod natural_spring_menu_tests {
     }
 
     #[test]
+    fn provider_pending_vehicle_app_existing_guards(){
+        use crate::{chunk::Chunk,streaming::{FrameBudget,StreamConfig,ChunkStreamer},
+            spring_runtime::{Identity,Snapshot,PROVIDER_RECIPE},horse::HorseRecord,item::ITEM_OAK_BOAT};
+        use std::{collections::{HashMap,HashSet},sync::Arc};
+        use crate::block::{STONE,WATER,RAIL};
+        let cp=ChunkPos::new(0,0);let east=cp.offset(1,0);let west=cp.offset(-1,0);
+        let region=|p:ChunkPos|{let mut c=Chunk::new(p);for x in 0..16{for z in 0..16{
+            c.set(x,80,z,STONE);if (3..=5).contains(&z){c.set(x,81,z,WATER);}
+            if z==12{c.set(x,81,z,RAIL);}
+        }}c};
+        let first=region(cp);
+        let yaw=-std::f32::consts::FRAC_PI_2;
+        let drain=|app:&mut App|{
+            let start=Instant::now();let mut inserted=0;
+            while app.generation.has_stream_work(){
+                let mut budget=FrameBudget::new([true,false,false],[3.5,0.4,1.3]);
+                inserted+=app.insert_ready(&mut budget);assert!(start.elapsed()<Duration::from_secs(10));std::thread::yield_now();
+            }inserted
+        };
+        for kind in 0..3{
+            let init=|app:&mut App|{
+                app.world=World::new(0);app.world.insert_chunk(first.clone());
+                app.survival=SurvivalState::new();app.screen=ShellScreen::Playing;
+                app.config.radius=1;app.config.load_budget=16;
+                app.streamer=ChunkStreamer::new(StreamConfig{radius:1,unload_margin:1,load_budget:16});
+                app.player=Player::new(Vec3::new(8.5,81.,8.5));app.grabbed=true;
+                app.keys.insert(KeyCode::KeyW);app.player.yaw=yaw;
+            };
+            let mut qa=App::build(AudioEngine::silent_for_test);init(&mut qa);
+            let mut legacy=App::build(AudioEngine::silent_for_test);init(&mut legacy);
+            let id=Identity{world:55+kind as u128,seed:0,profile_epoch:1,recipe:PROVIDER_RECIPE};
+            let ready=HashMap::from([(cp,Arc::new(first.clone()))]);
+            let (pool,publisher)=crate::jobs::GenerationPool::with_qa_spring_runtime(Snapshot::qa_certified(id,0,ready.clone(),HashSet::from([west])),qa.stream_epoch).unwrap();
+            qa.generation=pool;qa.plan_streaming();assert_eq!(drain(&mut qa),0);
+            let mount=|app:&mut App,x:f32|{
+                app.detach_vehicle();
+                match kind{
+                    0=>{
+                        app.boats=crate::boat::BoatFleet::default();
+                        let pos=Vec3::new(x,81.7,4.5);
+                        let id=app.boats.place(&app.world,pos,app.player.yaw).unwrap();
+                        assert!(app.boats.board(&app.world,id,pos));app.apply_vehicle_seat(app.boats.rider_position().unwrap());
+                    }
+                    1=>{
+                        app.carts=crate::minecart::CartFleet::default();
+                        let id=app.carts.place(&app.world,IVec3::new(x as i32,81,12),app.player.yaw).unwrap();
+                        let pos=app.carts.carts()[0].record.pos;
+                        assert!(app.carts.board(&app.world,id,pos));app.apply_vehicle_seat(app.carts.rider_position().unwrap());
+                    }
+                    _=>{
+                        let pos=Vec3::new(x,81.,8.5);
+                        assert!(app.horses.restore(&[HorseRecord{id:1,pos,yaw:app.player.yaw,temper:100,tamed:true,saddled:true,health:20.,armor:None}]));
+                        assert!(app.horses.board(&app.world,1,pos));app.apply_vehicle_seat(app.horses.rider_position().unwrap());
+                    }
+                }
+            };
+            let tick=|app:&mut App| match kind{0=>app.update_boats(0.05),1=>app.update_carts(0.05),_=>app.update_horses(0.05)};
+            let half=match kind{0=>crate::boat::HALF_WIDTH,1=>crate::minecart::HALF_WIDTH,_=>0.69};
+            if kind==0{
+                let stack=ItemStack::new(&qa.items,ITEM_OAK_BOAT,1);
+                qa.survival.inventory.slots[0]=Some(stack);
+                for x in [15.5,0.5]{qa.player=Player::new(Vec3::new(x,83.,4.5));qa.player.pitch=-std::f32::consts::FRAC_PI_2;
+                    assert!(!qa.use_boat(qa.player.eye(),qa.player.look_dir()));
+                    assert_eq!(qa.held_stack(),Some(stack));assert!(qa.boats.boats().is_empty());}
+                qa.player.yaw=yaw;qa.survival.inventory.slots[0]=None;
+            }
+            for app in [&mut qa,&mut legacy]{app.player.yaw=yaw;mount(app,13.5);}
+            for _ in 0..60{assert!(tick(&mut qa));assert!(tick(&mut legacy));
+                assert_eq!(qa.player.pos,legacy.player.pos);assert!(qa.player.pos.x+half<=16.001);
+            }
+            assert!(qa.player.pos.x>14.5);assert_eq!(qa.world.chunk_count(),1);
+            assert_eq!(qa.world.chunk(cp).unwrap().blocks(),first.blocks());
+            let before=qa.player.pos;
+            let mut next=ready;next.insert(east,Arc::new(region(east)));
+            assert!(publisher.try_publish(Snapshot::qa_certified(id,1,next,HashSet::from([west]))));
+            let start=Instant::now();while !qa.generation.has_stream_work(){assert!(start.elapsed()<Duration::from_secs(5));std::thread::yield_now();}
+            assert_eq!(drain(&mut qa),0);qa.plan_streaming();assert_eq!(drain(&mut qa),1);
+            legacy.world.insert_chunk(region(east));
+            // A chegada mantém assento/pose e o estado interno do veículo.
+            for _ in 0..20{assert!(tick(&mut qa));assert!(tick(&mut legacy));assert_eq!(qa.player.pos,legacy.player.pos);}
+            assert!(qa.player.pos.x>16. && qa.player.pos.x>before.x);
+            assert_eq!(qa.world.chunk_count(),2);assert!(!qa.world.contains_chunk(west));
+            // Veto na direção oposta, com mesma física do controle.
+            for app in [&mut qa,&mut legacy]{app.player.yaw=-yaw;mount(app,2.5);}
+            for _ in 0..60{assert!(tick(&mut qa));assert!(tick(&mut legacy));assert_eq!(qa.player.pos,legacy.player.pos);assert!(qa.player.pos.x-half>=-0.001);}
+            assert!(qa.player.pos.x<1.5);assert_eq!(qa.world.chunk_count(),2);
+            assert!(!qa.world.contains_chunk(west));assert!(qa.drops.is_empty());
+        }
+        println!("SPRING_PENDING_VEHICLE_APP_OK vehicles=3 pending_steps=180 ready_steps=60 veto_steps=180 exact=420 placement_refused=2 no_consumption=2 no_chunk=1");
+    }
+
+    #[test]
+    fn provider_pending_bonemeal_app_refuses_without_rng_or_consumption(){
+        use crate::{chunk::Chunk,streaming::{FrameBudget,StreamConfig,ChunkStreamer},
+            spring_runtime::{Identity,Snapshot,PROVIDER_RECIPE},farming::{FarmRng,BoneMealResult},item::ITEM_BONE_MEAL};
+        use std::{collections::{HashMap,HashSet},sync::Arc};
+        use crate::block::{DIRT,SAPLING,STONE};
+        let cp=ChunkPos::new(0,0);let east=cp.offset(1,0);let west=cp.offset(-1,0);
+        let a=IVec3::new(15,81,8);let b=IVec3::new(0,81,8);
+        let c=IVec3::new(8,81,8);
+        let mut center=Chunk::new(cp);
+        for p in [a,b,c]{center.set(p.x,80,p.z,DIRT);center.set(p.x,81,p.z,SAPLING);}
+        center.set(8,82,8,STONE); // impedimento conhecido: ainda consome.
+        let init=|app:&mut App|{
+            app.world=World::new(0);app.world.insert_chunk(center.clone());
+            app.survival=SurvivalState::new();app.screen=ShellScreen::Playing;
+            app.config.radius=1;app.config.load_budget=16;
+            app.streamer=ChunkStreamer::new(StreamConfig{radius:1,unload_margin:1,load_budget:16});
+            app.player=Player::new(Vec3::new(8.5,81.,8.5));app.farm_rng=FarmRng::new(6);
+            app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_BONE_MEAL,3));
+        };
+        let click=|app:&mut App,p:IVec3|{
+            app.player=Player::new(Vec3::new(p.x as f32+0.5,80.,p.z as f32+2.5));
+            let hit=crate::raycast::raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).unwrap();
+            assert_eq!(hit.block,p);app.use_right(true);
+        };
+        let mut legacy=App::build(AudioEngine::silent_for_test);init(&mut legacy);click(&mut legacy,a);
+        assert_eq!(legacy.held_stack().unwrap().count,2);assert_eq!(legacy.world.get_block(a),SAPLING);
+        assert_eq!(legacy.world.chunk_count(),1);drop(legacy);
+        let mut app=App::build(AudioEngine::silent_for_test);init(&mut app);
+        let id=Identity{world:44,seed:0,profile_epoch:1,recipe:PROVIDER_RECIPE};
+        let ready=HashMap::from([(cp,Arc::new(center.clone()))]);
+        let (pool,publisher)=crate::jobs::GenerationPool::with_qa_spring_runtime(Snapshot::qa_certified(id,0,ready.clone(),HashSet::from([west])),app.stream_epoch).unwrap();
+        app.generation=pool;
+        let drain=|app:&mut App|{
+            let start=Instant::now();let mut inserted=0;
+            while app.generation.has_stream_work(){
+                let mut budget=FrameBudget::new([true,false,false],[3.5,0.4,1.3]);
+                inserted+=app.insert_ready(&mut budget);
+                assert!(start.elapsed()<Duration::from_secs(10));std::thread::yield_now();
+            }
+            inserted
+        };
+        app.plan_streaming();assert_eq!(drain(&mut app),0);
+        for p in [a,b,a,b]{click(&mut app,p);assert_eq!(app.held_stack().unwrap().count,3);}
+        assert_eq!(app.world.chunk_count(),1);assert_eq!(app.world.chunk(cp).unwrap().blocks(),center.blocks());assert_eq!(app.world.chunk(cp).unwrap().edited,center.edited);
+        let mut next=ready;next.insert(east,Arc::new(Chunk::new(east)));
+        assert!(publisher.try_publish(Snapshot::qa_certified(id,1,next,HashSet::from([west]))));
+        let start=Instant::now();while !app.generation.has_stream_work(){assert!(start.elapsed()<Duration::from_secs(5));std::thread::yield_now();}
+        assert_eq!(drain(&mut app),0);app.player=Player::new(Vec3::new(8.5,81.,8.5));app.plan_streaming();assert_eq!(drain(&mut app),1);
+        let mut reference=World::new(0);reference.insert_chunk(center);reference.insert_chunk(Chunk::new(east));
+        let mut rng=FarmRng::new(6);
+        let BoneMealResult::Grew(edits)=crate::farming::apply_bone_meal(&mut reference,a,&mut rng) else {panic!("controle deve crescer");};
+        click(&mut app,a);assert_eq!(app.held_stack().unwrap().count,2);
+        assert_eq!(edits.len(),57);
+        for p in [cp,east]{let x=app.world.chunk(p).unwrap();let y=reference.chunk(p).unwrap();
+            assert_eq!(x.blocks(),y.blocks());assert_eq!(x.sky_light(),y.sky_light());assert_eq!(x.block_light(),y.block_light());}
+        click(&mut app,b);assert_eq!(app.held_stack().unwrap().count,2);assert!(!app.world.contains_chunk(west));
+        // O resultado residente obstruído mantém o débito normal.
+        assert_eq!(crate::farming::apply_bone_meal(&mut reference,c,&mut rng),BoneMealResult::ConsumedNoGrowth);
+        click(&mut app,c);assert_eq!(app.held_stack().unwrap().count,1);assert_eq!(app.world.get_block(c),SAPLING);
+        assert_eq!(app.world.chunk_count(),2);assert!(app.drops.is_empty());
+        println!("SPRING_PENDING_BONEMEAL_APP_OK legacy_consumes=1 deferred=5 no_rng=1 no_partial=1 ready=1 edits=57 obstructed_consumes=1 veto=1 chunks=2");
+    }
+
+    #[test]
     fn piloto_worker_pendente_ou_recusado_nao_publica_arquivo() {
         let root=Scratch(std::env::temp_dir().join(format!("tc-piloto-veto-{}-{}",std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
