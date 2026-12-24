@@ -179,6 +179,31 @@ impl BoundaryRepair {
 // depende de rascunhos INTRÍNSECOS dos vizinhos, não da luz publicada
 // nem de quais chunks compartilharam um lote. Uma unidade calcula um
 // cache miss ou publica um chunk final; memória limitada.
+// QA-only last-unit admission, not a fixed unit cap. Use conservative
+// rolling observed max for each unit kind + reserve for mesh callbacks.
+#[cfg(test)]
+#[derive(Default)]
+struct PredictiveLightQa{
+    observed:[VecDeque<u64>;2],
+    pub(crate) units:usize,pub(crate) stops:usize,pub(crate) forced_first:usize,
+    pub(crate) underestimates:usize,pub(crate) unit_max_ns:u64,
+}
+#[cfg(test)]
+impl PredictiveLightQa{
+    const WINDOW:usize=16;
+    const CALLBACK_RESERVE_NS:u64=20_000;
+    fn estimate(&self,kind:usize)->u64{
+        // S26 actual final P95 ~0.266ms; S32 intrinsic ~0.120ms avg
+        // Windows. Warm-up is conservative, then observed rolling max.
+        let initial=if kind==0{150_000}else{300_000};
+        let max=self.observed[kind].iter().copied().max().unwrap_or(initial);
+        max+10_000
+    }
+    fn record(&mut self,kind:usize,estimate:u64,actual:u64){
+        self.units+=1;self.underestimates+=usize::from(actual>estimate);self.unit_max_ns=self.unit_max_ns.max(actual);
+        let q=&mut self.observed[kind];if q.len()==Self::WINDOW{q.pop_front();}q.push_back(actual);
+    }
+}
 #[cfg(test)]
 #[derive(Default)]
 struct CanonicalLightQa{
@@ -189,6 +214,7 @@ struct CanonicalLightQa{
     // peak bytes, misses, hits at final, finals, changed, pending peak
     stats:[usize;6],
     intrinsic_no_border:bool,
+    predictive:Option<PredictiveLightQa>,
 }
 #[cfg(test)]
 impl CanonicalLightQa{
@@ -253,6 +279,49 @@ impl FluidSystem {
     #[cfg(all(test,feature="experimental-natural-springs"))]
     pub(crate) fn qa_enable_canonical_light_no_border(&mut self){
         self.qa_enable_canonical_light();self.qa_canonical.as_mut().unwrap().intrinsic_no_border=true;
+    }
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_enable_canonical_light_predictive_no_border(&mut self){
+        self.qa_enable_canonical_light_no_border();self.qa_canonical.as_mut().unwrap().predictive=Some(PredictiveLightQa::default());
+    }
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_predictive_metrics(&self)->(usize,usize,usize,usize,u64){
+        let p=self.qa_canonical.as_ref().unwrap().predictive.as_ref().unwrap();
+        (p.units,p.stops,p.forced_first,p.underestimates,p.unit_max_ns)
+    }
+    #[cfg(test)]
+    fn qa_next_canonical_kind(&self,world:&World)->Option<usize>{
+        let state=self.qa_canonical.as_ref()?;
+        let pos=*self.light_pending.iter().find(|p|world.contains_chunk(**p))?;
+        for n in [pos.offset(1,0),pos.offset(-1,0),pos.offset(0,1),pos.offset(0,-1)]{
+            if let Some(rev)=world.external_light_revision(n){
+                if state.revisions.get(&n).copied()!=Some(rev)||!state.drafts.contains_key(&n){return Some(0);}
+            }
+        }
+        Some(1)
+    }
+    #[cfg(test)]
+    fn qa_process_light_predictive(&mut self,world:&mut World)->Vec<ChunkPos>{
+        let start=Instant::now();let deadline=(LIGHT_BUDGET_MS as f64*1e6)as u64;let mut done=Vec::new();let mut ran=0;
+        loop{
+            let Some(kind)=self.qa_next_canonical_kind(world)else{
+                // Drain absent FIFO entries using the original unit path.
+                done.extend(self.qa_process_canonical(world,1));break;
+            };
+            let elapsed=start.elapsed().as_nanos().min(u64::MAX as u128)as u64;
+            let estimate=self.qa_canonical.as_ref().unwrap().predictive.as_ref().unwrap().estimate(kind);
+            let fits=elapsed.saturating_add(estimate).saturating_add(PredictiveLightQa::CALLBACK_RESERVE_NS)<=deadline;
+            if !fits&&ran>0{self.qa_canonical.as_mut().unwrap().predictive.as_mut().unwrap().stops+=1;break;}
+            if !fits{self.qa_canonical.as_mut().unwrap().predictive.as_mut().unwrap().forced_first+=1;}
+            let before=self.qa_canonical.as_ref().unwrap().stats;let t=Instant::now();
+            done.extend(self.qa_process_canonical(world,1));
+            let actual=t.elapsed().as_nanos().min(u64::MAX as u128)as u64;
+            let state=self.qa_canonical.as_mut().unwrap();
+            assert_eq!(state.stats[1]-before[1],usize::from(kind==0));
+            assert_eq!(state.stats[3]-before[3],usize::from(kind==1));
+            state.predictive.as_mut().unwrap().record(kind,estimate,actual);ran+=1;
+            if self.light_pending.is_empty(){break;}
+        }done
     }
     #[cfg(test)]
     pub(crate) fn qa_relight_units(&self)->usize{
@@ -380,6 +449,8 @@ impl FluidSystem {
     fn process_light_budgeted<const SELECTIVE: bool>(
         &mut self, world: &mut World, center: Option<ChunkPos>,
     ) -> Vec<ChunkPos> {
+        #[cfg(test)]
+        if self.qa_canonical.as_ref().is_some_and(|s|s.predictive.is_some()){return self.qa_process_light_predictive(world);}
         let start = Instant::now();
         let mut done = Vec::new();
         loop {
