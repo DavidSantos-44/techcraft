@@ -1,0 +1,137 @@
+diff --git a/jogo/TESTE-HUSK-REGIONAL-LIMITES.md b/jogo/TESTE-HUSK-REGIONAL-LIMITES.md
+new file mode 100644
+index 0000000..89b59fc
+--- /dev/null
++++ b/jogo/TESTE-HUSK-REGIONAL-LIMITES.md
+@@ -0,0 +1,14 @@
++# QA: fome do Husk, limites regionais e identidade dimensional
++
++Base `ac535057fb97489c89e0d4e28970a825f4c812ed`. Não altera identificação/IDs, saves, regras de água, spawn, ciclo solar comum, Geral27 ou `main`. Evidência primária factual já auditada no cliente Java1.21.1: [manifesto oficial](https://piston-meta.mojang.com/v1/packages/4716ef683133d703f02d4be1a8cea470c3b60808/1.21.1.json); relatórios existentes `TESTE-PHANTOM-REGRAS.md` (1.800 casos bit-a-bit) e `TESTE-HUSK-QA.md` (ataque desarmado aceito, Fome I 140×trunc(dificuldade efetiva) ticks). Nenhum JAR ou dados/arte baixados nesta rodada.
++
++## Auditoria do dado disponível
++
++* O cálculo Java usa idade do mundo em ticks de dia (limiar 72.000, saturação 1.512.000), ocupação do chunk (saturação 3.600.000) e brilho da lua (ciclo de oito dias de 24.000 ticks). O bônus da lua é limitado pelo de idade. O sono pode avançar idade diurna sem acrescentar ocupação. A ocupação é por dimensão/chunk e depende da lista de spawn, permissão de spawn natural e jogador não espectador a distância horizontal estritamente menor que 128 blocos do centro.
++* `DayCycle` comum inicia em 0,08, dia visual de 600 s, avanço float e sono visual. `restock_clock` opcional guarda carimbo visual para ofertas, não a ocupação completa. A idade Java de um mundo carregado não pode ser reconstruída honestamente desses campos.
++* `phantom_qa::TimingTrial` possui clock/ocupação persistidos somente em âmbito QA assinado. O código atual contabiliza todos os chunks residentes no Overworld, e ainda não prova equivalência da lista de spawn Java. Não serve para inferir a ocupação do Nether/End nem para habilitar a duração exata no jogo comum.
++* `apply_husk_hunger` reutilizava essa ocupação por x/z mesmo após mudar a dimensão. Agora a sessão de timing QA deixa o efeito sem duração comprovada fora do Overworld (sem inventar duração e sem tocar no fallback de mundos comuns). Contextos de teste explicitamente conhecidos, 152º dia, lua cheia, chunk ocupado e vazio, resultam em 560/280 ticks Normal, respectivamente. Shield/dano não aplicado continuam recusados.
++* Sem histórico, o envelope conservador é 0–140 Easy, 140–560 Normal, 280–840 Hard (Peaceful 0), não a duração única 7/14/21s do fallback atual. `hunger_tick_bounds` só calcula o intervalo a partir de limites informados, nunca altera um estado. O QA inicial existente permanece o mesmo (Easy0, Normal140, Hard280) e invalida ao perder evidência; não foi estendido artificialmente para mundos antigos.
++* Falta para paridade normal: relógios diurno e simulado exatos, persistência validada e migração que não inventa histórico, elegibilidade real de chunks por dimensão, equipamento real do atacante e causalidade per-hit (o combate atual agrega danos e Husk existente não possui mão/equipamento). O patch não promete resolver essas lacunas.
++
++Gate focal: 840 amostras e intervalos pontuais, 5 inválidos, matriz de 2 chunks/2 dimensões no App usando atualização real de mobs e clock QA construído explicitamente, sem inventar idade/ocupação de saves normais; regressão do fresh evidence, regras Husk e compilação normal. O App test usa os mesmos métodos internos de contato e efeito, não é teste visual ou benchmark Acer.
+diff --git a/jogo/src/husk.rs b/jogo/src/husk.rs
+index 0e3b1f6..2288b60 100644
+--- a/jogo/src/husk.rs
++++ b/jogo/src/husk.rs
+@@ -50,6 +50,19 @@ pub fn hunger_ticks_without_regional_clock(applied_damage:bool,unarmed:bool,diff
+     match difficulty{Peaceful=>0,Easy=>140,Normal=>280,Hard=>420}
+ }
+ 
++/// Diagnostic envelope for uncertain regional inputs, using the existing
++/// verified monotone Java calculation. These are conservative bounds,
++/// not reconstructed world age or a chosen hunger duration. Moon can be
++/// bounded independently when the exact day/moon is not known.
++#[cfg(any(test,feature="qa-husk-fresh-evidence"))]
++pub fn hunger_tick_bounds(difficulty:crate::shell::Difficulty,day:[u64;2],
++    inhabited:[u64;2],moon:[f32;2])->Option<[u32;2]>{
++    if day[0]>day[1]||inhabited[0]>inhabited[1]||moon[0]>moon[1]{return None;}
++    let effective_min=crate::phantom_attempt::java_regional_difficulty(difficulty,day[0],inhabited[0],moon[0])?;
++    let effective_max=crate::phantom_attempt::java_regional_difficulty(difficulty,day[1],inhabited[1],moon[1])?;
++    Some([hunger_ticks(true,true,Some(effective_min)),hunger_ticks(true,true,Some(effective_max))])
++}
++
+ /// Certified early-world interval only. Until day 72,000 age and moon
+ /// bonuses are zero; occupation cannot exceed total simulated ticks.
+ /// We use the existing Java regional function at both extrema and
+@@ -328,3 +341,32 @@ fn husk_fresh_bound_is_exact_only_over_proven_interval(){
+     let mut fresh=FreshBound::new(0,0.).unwrap();fresh.invalidate();assert_eq!(fresh.duration(Normal,0,0.),None);
+     println!("HUSK_FRESH_BOUND_OK points=120 early_easy=0 normal=140 hard=280 unknown=none blocked=0 backward=refused expired=refused");
+ }
++
++#[cfg(test)]
++#[test]
++fn husk_regional_unknown_envelope_never_selects_a_guessed_duration(){
++    use crate::shell::Difficulty::*;
++    use crate::phantom_attempt::{java_regional_difficulty,java_regional_difficulty_at};
++    let mut sampled=0;
++    for (difficulty,expect) in [(Peaceful,[0,0]),(Easy,[0,140]),(Normal,[140,560]),(Hard,[280,840])]{
++        let global=hunger_tick_bounds(difficulty,[0,u64::MAX],[0,u64::MAX],[0.,1.]).unwrap();assert_eq!(global,expect);
++        for age in [0,72_000,72_001,192_000,792_000,1_512_000,u64::MAX]{
++            for occupied in [0,1,72_000,1_800_000,3_600_000,u64::MAX]{
++                for moon in [0.,0.25,0.5,0.75,1.]{
++                    let sample=hunger_ticks(true,true,java_regional_difficulty(difficulty,age,occupied,moon));
++                    assert!((global[0]..=global[1]).contains(&sample));
++                    assert_eq!(hunger_tick_bounds(difficulty,[age,age],[occupied,occupied],[moon,moon]),Some([sample,sample]));sampled+=1;
++                }
++            }
++        }
++    }
++    let day=152*24_000;assert_eq!(java_regional_difficulty_at(Normal,day,Some(3_600_000)),4.0);
++    assert_eq!(java_regional_difficulty_at(Normal,day,Some(0)),2.5);
++    assert_eq!(java_regional_difficulty_at(Normal,day,None),2.0);
++    assert_eq!(hunger_tick_bounds(Normal,[day,day],[0,3_600_000],[0.,1.]),Some([280,560]));
++    for (day,occ,moon) in [([1,0],[0,1],[0.,1.]),([0,1],[1,0],[0.,1.]),([0,1],[0,1],[1.,0.]),([0,1],[0,1],[f32::NAN,1.]),([0,1],[0,1],[0.,1.1])]{
++        assert_eq!(hunger_tick_bounds(Normal,day,occ,moon),None);
++    }
++    assert_eq!(sampled,840);
++    println!("HUSK_REGIONAL_ENVELOPE_OK samples=840 full_easy=0..140 normal=140..560 hard=280..840 invalid=5 exact_context=840");
++}
+diff --git a/jogo/src/render/husk_app_test.rs b/jogo/src/render/husk_app_test.rs
+index dd0b7cc..03675fc 100644
+--- a/jogo/src/render/husk_app_test.rs
++++ b/jogo/src/render/husk_app_test.rs
+@@ -151,3 +151,40 @@ fn husk_fresh_bound_app_creation_contact_and_reopen_unknown(){
+     reopen.apply_husk_hunger(&out,3.);assert!(!reopen.survival.effects.has(EffectKind::Hunger));assert_eq!(std::fs::read(&entry.save_path).unwrap(),bytes);
+     println!("HUSK_FRESH_BOUND_APP_OK created=1 contact=1 easy0_normal7_hard14=1 shield=0 no_damage=0 expiry=none reopened_unknown=1 source_unchanged=1");
+ }
++
++#[test]
++fn husk_regional_scope_refuses_overworld_occupation_in_other_dimensions(){
++    use crate::chunk::ChunkPos;
++    use crate::phantom_attempt::{JavaWorldClock,JavaChunkOccupation};
++    fn contact(a:&mut App,x:i32)->crate::mobs::MobOutcome{
++        for dx in -2..=2{for dz in -2..=2{
++            a.world.set_block_quiet(IVec3::new(x+dx,149,7+dz),crate::block::STONE);
++            for y in 150..=154{a.world.set_block_quiet(IVec3::new(x+dx,y,7+dz),crate::block::AIR);}
++        }}
++        let p=Vec3::new(x as f32+0.5,150.,7.5);a.player=Player::new(p);
++        let mut mobs=vec![Mob::new(MobKind::Husk,p,10301)];
++        let out=crate::mobs::update_mobs(&mut mobs,&a.world,p,true,0.,0.05);
++        assert!(out.player_damage>0.);assert_eq!(out.player_strikes.len(),1);assert!(out.player_strikes[0].husk_unarmed);
++        assert!(a.world.is_resident(out.player_strikes[0].source.block_pos()));out
++    }
++    let mut a=arena();let clock=JavaWorldClock::from_ticks(152*24_000,3_600_000);
++    let rows=[(ChunkPos::new(0,0),3_600_000)];let occupied=JavaChunkOccupation::from_records(clock,&rows).unwrap();
++    a.phantom_timing=Some(phantom_qa::TimingTrial::new(std::path::Path::new("husk-regional-test-no-write"),Some((clock,occupied))));
++    let out=contact(&mut a,7);a.apply_husk_hunger(&out,out.player_damage);
++    assert_eq!(a.survival.effects.get(EffectKind::Hunger).unwrap().remaining,28.); // Normal4.0
++    a.survival.effects=crate::alchemy::EffectSet::new();let out=contact(&mut a,23);a.apply_husk_hunger(&out,out.player_damage);
++    assert_eq!(a.survival.effects.get(EffectKind::Hunger).unwrap().remaining,14.); // Normal2.5
++    let mut blocked=out.clone();blocked.filter_player_strikes(|_|true);a.survival.effects=crate::alchemy::EffectSet::new();
++    a.apply_husk_hunger(&blocked,blocked.player_damage);assert!(!a.survival.effects.has(EffectKind::Hunger));
++    a.apply_husk_hunger(&out,0.);assert!(!a.survival.effects.has(EffectKind::Hunger));
++    for dimension in [Dimension::Infernal,Dimension::Final]{
++        a.world=World::new_dimension(903,dimension);let hit=contact(&mut a,7);
++        a.apply_husk_hunger(&hit,hit.player_damage);assert!(!a.survival.effects.has(EffectKind::Hunger));
++        assert_eq!(a.phantom_timing.as_ref().unwrap().occupied.records(),rows);
++    }
++    // An unrelated normal session still uses the existing (approximate)
++    // fallback rather than silently adopting this QA-only change.
++    a.phantom_timing=None;let hit=contact(&mut a,7);a.apply_husk_hunger(&hit,hit.player_damage);
++    assert_eq!(a.survival.effects.get(EffectKind::Hunger).unwrap().remaining,14.);
++    println!("HUSK_REGIONAL_DIMENSION_OK resident_chunks=2 hunger28_14=1 cross_dimension_refused=2 shield=0 no_damage=0 clock_unchanged=1 normal_unchanged=1");
++}
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index 88f141b..f7b9989 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -3310,6 +3310,10 @@ impl App {
+         }
+     }
+     fn apply_husk_hunger(&mut self,outcome:&crate::mobs::MobOutcome,applied:f32){
++        // Phantom timing stores Overworld occupation only. A scoped
++        // timing session in another dimension has unknown occupation;
++        // never use the same x/z history or fall back to a guessed duration.
++        if self.phantom_timing.is_some()&&self.world.dimension!=Dimension::Overworld{return;}
+         if applied>0. && !self.survival.is_dead(){
+             let hunger=outcome.player_strikes.iter().filter(|hit|hit.husk_unarmed&&hit.damage>0.).map(|hit|{
+                 let effective=self.phantom_timing.as_ref().map(|timing|{

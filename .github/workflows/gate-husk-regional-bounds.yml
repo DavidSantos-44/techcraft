@@ -1,0 +1,66 @@
+name: 'TechCraft QA: Husk regional diagnostic and dimensional scope'
+on:
+  push:
+    branches: ['dot/qa-husk-regional-bounds']
+permissions:
+  contents: read
+jobs:
+  husk:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      APP_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-husk-fresh-evidence'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Verify exact base patch and four file identities
+        run: |
+          $patch='jogo/qa/husk-regional-ac535057.patch'
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '8ad59e98a8cc937fbcd80d0f86e7009bd12b5dd2c2cf7f2f7eb36e6146ba470b'){throw 'patch hash'}
+          git apply --check --index $patch
+          if($LASTEXITCODE -ne 0){throw 'base mismatch'}
+          git apply --index $patch
+          if($LASTEXITCODE -ne 0){throw 'apply mismatch'}
+          $expected=@{
+            'jogo/TESTE-HUSK-REGIONAL-LIMITES.md'='89b59fca9fcad027bd7c429f808b5bd7dfac7260'
+            'jogo/src/husk.rs'='2288b60e059af67a82e726d31311a0a81624e315'
+            'jogo/src/render/husk_app_test.rs'='03675fc5928a0207e2811450261bb0e8bb661d64'
+            'jogo/src/render/mod.rs'='f7b9989bd14c650066afa642e01efa388bb3c44f'
+          }
+          foreach($file in $expected.Keys){if((git hash-object $file) -cne $expected[$file]){throw "file identity $file"}}
+          git diff --cached --check
+          if($LASTEXITCODE -ne 0){throw 'diff invalid'}
+          Write-Output 'HUSK_REGIONAL_PATCH_OK parent=ac535057 files=4'
+      - name: Core bounds and prior fresh evidence
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-husk-fresh-evidence husk:: -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'HUSK_REGIONAL_ENVELOPE_OK samples=840 full_easy=0..140 normal=140..560 hard=280..840 invalid=5 exact_context=840') -or -not ($out -cmatch 'HUSK_FRESH_BOUND_OK points=120 early_easy=0 normal=140 hard=280 unknown=none blocked=0 backward=refused expired=refused')){throw 'core proof'}
+      - name: Actual App contact scope and existing Husk App regressions
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --lib --features $env:APP_FEATURES husk_app_test:: -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'HUSK_REGIONAL_DIMENSION_OK resident_chunks=2 hunger28_14=1 cross_dimension_refused=2 shield=0 no_damage=0 clock_unchanged=1 normal_unchanged=1') -or -not ($out -cmatch 'HUSK_HUNGER_NORMAL_PLAY_OK easy=7 normal=14 hard=21 peaceful=0 shield=0 blocked=0') -or -not ($out -cmatch 'HUSK_FRESH_BOUND_APP_OK created=1 contact=1 easy0_normal7_hard14=1 shield=0 no_damage=0 expiry=none reopened_unknown=1 source_unchanged=1')){throw 'App proof'}
+      - name: Default and normal render checks
+        working-directory: jogo
+        run: |
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'default'}
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'normal render'}
