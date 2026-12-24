@@ -1,0 +1,34 @@
+name: "TechCraft QA: Grindstone local recipe regular slab"
+on:
+  push:
+    branches: ['dot/qa-grindstone-local-recipe']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Canonical local grindstone craft with regular slab identity
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-regular-stone-slab qa_grindstone_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'QA_GRINDSTONE_RECIPE_OK synthetic=1 local_key=1 mixed_planks=4 wrong_center=2 extra=1 preview_no_debit=1 craft=2 empty=1 malformed=5 duplicate=1 wrong_key=1 missing_tag=1 restricted_tag=1')){throw 'grindstone recipe'}
+      - name: Legacy profile off
+        run: |
+          $out=@(cargo +stable test --locked --lib qa_grindstone_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'QA_GRINDSTONE_LEGACY_OFF_OK untouched=1')){throw 'profile off'}

@@ -1748,16 +1748,64 @@ fn recipe_signature(recipe: &Recipe) -> String {
     sig
 }
 
+/// Grindstone is already registered. In the regular-slab QA profile,
+/// refuse the old smooth-block recipe and admit only the exact local
+/// named shaped recipe. Tag membership is explicit; unsupported wood
+/// types don't invent new ItemIds.
+fn qa_grindstone_recipe(resolver:&IdResolver,json:&Json)->Option<Recipe>{
+    use crate::item::{ITEM_STICK,ITEM_PLANKS,ITEM_SPRUCE_PLANKS,ITEM_GRINDSTONE};
+    let exact_fields=|j:&Json,keys:&[&str]|j.as_obj().is_some_and(|rows|rows.len()==keys.len()&&keys.iter().all(|key|rows.iter().filter(|(k,_)|k.as_str()==*key).count()==1));
+    let allowed_fields=["type","category","group","show_notification","pattern","key","result"];
+    let obj=json.as_obj()?;
+    if obj.iter().any(|(k,_)|!allowed_fields.contains(&k.as_str())||obj.iter().filter(|(n,_)|n==k).count()!=1)
+        ||json.get("type")?.as_str()? != "minecraft:crafting_shaped"{return None;}
+    let rows=json.get("pattern")?.as_arr()?;if rows.len()!=2{return None;}
+    let r0:Vec<_>=rows[0].as_str()?.chars().collect();let r1:Vec<_>=rows[1].as_str()?.chars().collect();
+    if r0.len()!=3||r1.len()!=3||r0[0]!=r0[2]||r1[0]!=r1[2]||r1[1]!=' '
+        ||r0.contains(&' ')||r1[0]==' '||r0[0]==r0[1]||r0[0]==r1[0]||r0[1]==r1[0]{return None;}
+    let key=json.get("key")?;let chars=[r0[0].to_string(),r0[1].to_string(),r1[0].to_string()];
+    if !exact_fields(key,&[chars[0].as_str(),chars[1].as_str(),chars[2].as_str()]){return None;}
+    let matches=|j:&Json,field:&str,id:&str| {
+        let plain=if field=="tag"{format!("#{id}")}else{id.to_owned()};
+        j.as_str()==Some(plain.as_str())||exact_fields(j,&[field])&&j.get(field).and_then(Json::as_str)==Some(id)
+    };
+    if !matches(key.get(&chars[0])?,"item","minecraft:stick")
+        ||!matches(key.get(&chars[1])?,"item","minecraft:stone_slab")
+        ||!matches(key.get(&chars[2])?,"tag","minecraft:planks"){return None;}
+    let result=json.get("result")?;
+    if !(exact_fields(result,&["id"])||exact_fields(result,&["id","count"]))
+        ||result.get("id")?.as_str()? != "minecraft:grindstone"
+        ||result.get("count").is_some_and(|n|n.as_f64()!=Some(1.0)){return None;}
+    if resolver.item("minecraft:stone_slab")!=Some(crate::regular_stone_slab::ITEM)
+        ||resolver.item("minecraft:stick")!=Some(ITEM_STICK)||resolver.item("minecraft:grindstone")!=Some(ITEM_GRINDSTONE){return None;}
+    let tag=resolver.tags.as_ref()?.get("item","planks")?;
+    if tag.incomplete{return None;}
+    let oak=tag.raw_ids.contains("oak_planks")&&tag.items.contains(&ITEM_PLANKS);
+    let spruce=tag.raw_ids.contains("spruce_planks")&&tag.items.contains(&ITEM_SPRUCE_PLANKS);
+    if !oak&&!spruce{return None;}
+    let plank=if oak{ITEM_PLANKS}else{ITEM_SPRUCE_PLANKS};
+    let pattern=vec![Some(ITEM_STICK),Some(crate::regular_stone_slab::ITEM),Some(ITEM_STICK),Some(plank),None,Some(plank)];
+    Some(Recipe{name:"rebolo",pattern,width:3,height:2,ingredients:Vec::new(),output:ITEM_GRINDSTONE,output_count:1,initial_planks:Some((oak,spruce))})
+}
+
 /// Bake das receitas: parseia/converte cada arquivo, deduplica e
 /// conta vistos/pulados. Arquivo quebrado pula, não derruba o resto.
 fn bake_recipes(data: &mut VanillaData, files: &[(String, Vec<u8>)], resolver: &IdResolver) {
     let mut seen_signatures: HashSet<String> = HashSet::new();
     let mut seen_smelting: HashSet<ItemId> = HashSet::new();
     let mut seen_campfire = HashSet::new();
+    let scoped_slab=crate::regular_stone_slab::enabled();
+    let is_grindstone=|name:&str|recipe_discovery::recipe_key(name).as_deref()==Some("minecraft:grindstone");
+    let unique_grindstone=scoped_slab&&files.iter().filter(|(name,_)|is_grindstone(name)).count()==1;
     for (name, bytes) in files {
         data.recipes_seen += 1;
         let json=parse_json(bytes).ok();
-        let converted = json.as_ref().and_then(|json|convert_recipe(resolver,json));
+        let converted = if scoped_slab&&is_grindstone(name){
+            if unique_grindstone{json.as_ref().and_then(|json|qa_grindstone_recipe(resolver,json)).map(Converted::Crafting)}else{None}
+        }else{
+            json.as_ref().and_then(|json|convert_recipe(resolver,json)).filter(|converted|
+                !scoped_slab||!matches!(converted,Converted::Crafting(recipe) if recipe.output==crate::item::ITEM_GRINDSTONE))
+        };
         match converted {
             Some(Converted::Crafting(recipe)) => {
                 let signature = recipe_signature(&recipe);
@@ -4056,4 +4104,63 @@ fn regular_stone_slab_local_id_mapping_no_alias_collision(){
     let regular=resolver.blocks_by_vanilla_id.get("stone_slab").unwrap();
     assert_eq!(regular,&vec![crate::regular_stone_slab::BOTTOM,crate::regular_stone_slab::TOP,crate::regular_stone_slab::DOUBLE]);
     println!("REGULAR_SLAB_LOCAL_ID_OK exact=2 block_states=3 alias_refused=2");
+}
+
+#[cfg(all(test,feature="qa-regular-stone-slab"))]
+#[test]
+fn qa_grindstone_regular_slab_local_gate_and_inventory_consumption(){
+    use crate::item::{ItemStack,ITEM_STICK,ITEM_PLANKS,ITEM_SPRUCE_PLANKS,ITEM_GRINDSTONE,ITEM_SMOOTH_STONE,ITEM_STONE_SLAB};
+    use crate::crafting::{CraftingGrid,find_recipe};
+    let fixture=r#"{"type":"minecraft:crafting_shaped","category":"misc","pattern":["SLS","P P"],"key":{"S":{"item":"minecraft:stick"},"L":{"item":"minecraft:stone_slab"},"P":{"tag":"minecraft:planks"}},"result":{"id":"minecraft:grindstone","count":1}}"#;
+    let tagged=bake_tags(&[("item/planks".into(),br#"{"values":["minecraft:oak_planks","minecraft:spruce_planks"]}"#.to_vec())],&IdResolver::new());
+    let resolver=IdResolver::new().with_tags(std::rc::Rc::new(tagged.clone()));
+    let merged=|recipes:&[(&str,&str)],resolver:&IdResolver| {
+        let mut data=VanillaData::default();
+        data.tags=resolver.tags.as_ref().map(|tags|(**tags).clone()).unwrap_or_default();
+        let files:Vec<_>=recipes.iter().map(|(k,v)|(k.to_string(),v.as_bytes().to_vec())).collect();
+        bake_recipes(&mut data,&files,resolver);
+        let recipes=data.merged_recipes();
+        (data,recipes)
+    };
+    let (_,none)=merged(&[],&resolver);assert!(!none.iter().any(|r|r.output==ITEM_GRINDSTONE));
+    let (data,recipes)=merged(&[("grindstone",fixture)],&resolver);
+    let exact:Vec<_>=recipes.iter().filter(|r|r.output==ITEM_GRINDSTONE).collect();
+    assert_eq!(exact.len(),1);let recipe=exact[0];
+    assert_eq!(data.local_recipe_keys(recipe),&["minecraft:grindstone".to_string()]);
+    let regular=crate::regular_stone_slab::ITEM;
+    let mk=|center,left,right|[Some(ITEM_STICK),Some(center),Some(ITEM_STICK),Some(left),None,Some(right),None,None,None];
+    for (left,right) in [(ITEM_PLANKS,ITEM_PLANKS),(ITEM_PLANKS,ITEM_SPRUCE_PLANKS),(ITEM_SPRUCE_PLANKS,ITEM_PLANKS),(ITEM_SPRUCE_PLANKS,ITEM_SPRUCE_PLANKS)]{
+        let cells=mk(regular,left,right);let got=find_recipe(&recipes,&cells,3,3).unwrap();assert_eq!(got.output,ITEM_GRINDSTONE);
+    }
+    for bad in [ITEM_SMOOTH_STONE,ITEM_STONE_SLAB]{
+        assert_ne!(find_recipe(&recipes,&mk(bad,ITEM_PLANKS,ITEM_PLANKS),3,3).map(|r|r.output),Some(ITEM_GRINDSTONE));
+    }
+    let mut extra=mk(regular,ITEM_PLANKS,ITEM_SPRUCE_PLANKS);extra[8]=Some(ITEM_STICK);assert_ne!(find_recipe(&recipes,&extra,3,3).map(|r|r.output),Some(ITEM_GRINDSTONE));
+    let reg=ItemRegistry::new();let mut grid=CraftingGrid::new(3,3);grid.cells=mk(regular,ITEM_PLANKS,ITEM_SPRUCE_PLANKS).iter().map(|id|id.map(|id|ItemStack::new(&reg,id,2))).collect();
+    let before=grid.clone();assert_eq!(grid.preview(&recipes,&reg).unwrap().item,ITEM_GRINDSTONE);assert_eq!(grid,before);
+    for _ in 0..2{assert_eq!(grid.craft_once(&recipes,&reg),Some(ItemStack::new(&reg,ITEM_GRINDSTONE,1)));}
+    assert!(grid.cells.iter().all(Option::is_none));assert!(grid.craft_once(&recipes,&reg).is_none());
+    for wrong in [fixture.replace("minecraft:stone_slab","minecraft:smooth_stone_slab"),
+        fixture.replace("minecraft:stone_slab","minecraft:smooth_stone"),
+        fixture.replace("\"count\":1","\"count\":2"),fixture.replace("P P","PPP"),fixture.replace("minecraft:planks","minecraft:logs")]{
+        let (_,r)=merged(&[("grindstone",&wrong)],&resolver);assert!(!r.iter().any(|r|r.output==ITEM_GRINDSTONE));
+    }
+    let (_,r)=merged(&[("grindstone",fixture),("grindstone",fixture)],&resolver);assert!(!r.iter().any(|r|r.output==ITEM_GRINDSTONE));
+    let (_,r)=merged(&[("not_grindstone",fixture)],&resolver);assert!(!r.iter().any(|r|r.output==ITEM_GRINDSTONE));
+    let (_,r)=merged(&[("grindstone",fixture)],&IdResolver::new());assert!(!r.iter().any(|r|r.output==ITEM_GRINDSTONE));
+    let restricted=bake_tags(&[("item/planks".into(),br#"{"values":["minecraft:spruce_planks"]}"#.to_vec())],&IdResolver::new());
+    let resolver=IdResolver::new().with_tags(std::rc::Rc::new(restricted));let (_,r)=merged(&[("grindstone",fixture)],&resolver);
+    assert_ne!(find_recipe(&r,&mk(regular,ITEM_PLANKS,ITEM_SPRUCE_PLANKS),3,3).map(|r|r.output),Some(ITEM_GRINDSTONE));
+    assert_eq!(find_recipe(&r,&mk(regular,ITEM_SPRUCE_PLANKS,ITEM_SPRUCE_PLANKS),3,3).unwrap().output,ITEM_GRINDSTONE);
+    println!("QA_GRINDSTONE_RECIPE_OK synthetic=1 local_key=1 mixed_planks=4 wrong_center=2 extra=1 preview_no_debit=1 craft=2 empty=1 malformed=5 duplicate=1 wrong_key=1 missing_tag=1 restricted_tag=1");
+}
+
+#[cfg(all(test,not(feature="qa-regular-stone-slab")))]
+#[test]
+fn qa_grindstone_legacy_feature_off_preserved(){
+    use crate::item::{ITEM_STICK,ITEM_PLANKS,ITEM_GRINDSTONE,ITEM_SMOOTH_STONE};
+    let recipes=crate::crafting::recipes();
+    let grid=[Some(ITEM_STICK),Some(ITEM_SMOOTH_STONE),Some(ITEM_STICK),Some(ITEM_PLANKS),None,Some(ITEM_PLANKS)];
+    assert_eq!(crate::crafting::find_recipe(&recipes,&grid,3,2).unwrap().output,ITEM_GRINDSTONE);
+    println!("QA_GRINDSTONE_LEGACY_OFF_OK untouched=1");
 }

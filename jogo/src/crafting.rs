@@ -991,6 +991,9 @@ pub fn recipes() -> Vec<Recipe> {
         result.push(Recipe::shaped("flecha com efeito",&[&[a,a,a],&[a,Some(potion),a],&[a,a,a]],out,8));
     }
     if crate::regular_stone_slab::enabled(){
+        // Rebolo antigo usava bloco liso, não laje. No perfil QA,
+        // só admite a receita exata importada do catálogo local.
+        result.retain(|recipe|recipe.output!=ITEM_GRINDSTONE);
         let smooth=Some(ITEM_SMOOTH_STONE);
         result.push(Recipe::shaped(crate::regular_stone_slab::SMOOTH_NAME,&[&[smooth,smooth,smooth]],ITEM_STONE_SLAB,6));
     }
