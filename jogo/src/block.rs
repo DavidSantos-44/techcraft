@@ -4111,6 +4111,15 @@ impl BlockRegistry {
                 xp_drop:(0,0)});
             debug_assert_eq!(r.defs.len(),crate::fauna_infernal::BLOCO_FUNGO_DISTORCIDO.0 as usize+1);
         }
+        // Cerco a vila (porte PR #156): sino 3600, cubo cheio
+        // dourado; o vao 3501..=3599 fica no fallback.
+        while r.defs.len()<crate::cerco::BLOCO_SINO.0 as usize{r.defs.push(reserved);}
+        {
+            let mut add=|d:Def|r.defs.push(convert(d));
+            add(base("sino da vila",[0.91,0.70,0.25],tex::TILE_SINO)
+                .hardness(5.0).tool(ToolKind::Pickaxe,0).drop(crate::cerco::ITEM_SINO,1,1));
+            debug_assert_eq!(r.defs.len(),crate::cerco::BLOCO_SINO.0 as usize+1);
+        }
         r
     }
 
