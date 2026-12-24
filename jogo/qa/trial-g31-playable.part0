@@ -1,0 +1,217 @@
+diff --git a/docs/QA-TRIAL-VISUAL14-APP.md b/docs/QA-TRIAL-VISUAL14-APP.md
+new file mode 100644
+index 0000000..a2a0b25
+--- /dev/null
++++ b/docs/QA-TRIAL-VISUAL14-APP.md
+@@ -0,0 +1,12 @@
++# Exclusive signed Trial VISUAL14 App diagnostic
++This branch adds opt-in feature qa-omen-visual14 to the previously proved G29 Omen source, with a separate signed T room slug qa-agouro-visual-14, dedicated root/world marker literals and a second diamond-block marker beside the original golden marker. The existing adjacent room remains the original path/behavior. No package, normal activation, registry ID, global save version, worldgen, or new game-time owner.
++- Fixed canonical native matrix is derived once from the prepared chamber plan on open. A resident target and ordinary ready room are mandatory. Integer player block position squared distance strictly <196 (Java1.21.1 Vec3i.closerThan); exactly14 excluded. Survival mode only (existing App eligibility).
++- Known visual shape subset verified against official Java1.21.1 server/mappings SHA1 59353fb40c36d304f2035d51e7d6e6baa98dc05c / 03f8985492bda0afc0898465341eb0acef35f570: AIR/GLASS empty, STONE/yellow wool/TrialSpawner full. Glass blocks collision ray but not visual ray. Unknown block, absent chunk, start-inside, boundary/corner tie or no hit refuse. Existing f32 DDA is not a full Java f64 clip proof; this is a conservative known-shape subset only.
++- Same existing shared completed-frame Omen tick source; no duplicate timer, no reproduction of Java's absolute world-time modulo20 scan cadence yet. Current signed room has no natural eligibility or scheduler change. OMN1/2 native payload unchanged; profile chosen by exact path and markers on open/save.
++- Test builds an independent signed room using same native fixture plan and yellow protected landing plus a private known-material corridor; actual App drinks, verifies no conversion at exact14/partial/stone/creative, clear and glass paths each convert once from >2.5 distance in separate fixture roots, preserves native phase and chamber counts on save/reopen. Absolute measured query CPU is VM/CI proxy only, not FPS.
++
++## G31 portable candidate
++Exact source base 0c17d47dc6ac48d231a161637dc316d37f3f17bf. The existing G31 adjacent Omen capability and production process test remain unchanged. Visual14 remains fail-closed at open_authenticated until the package owner supplies a separate authenticated G32 capability; do not fall back to generic T or adjacent capability. Test-only injected fixtures prove the actual App mechanics. Production feature selector and consolidated package are not modified in this delta.
++- Stage example qa_trial_visual_runtime_stage, feature qa-trial-vault-origin (transitively includes Visual14, shared completed ticks and coordinate vault guard). Stage helper New-TrialVisualSceneStage / Copy-TrialVisualSceneToT, four native files + trial-visual-manifest.sha256; no existing source overwrite. Marker literal TECHCRAFT QA OMEN VISUAL14 ROOT 1 LF and WORLD 1 LF. The separate playable kit adds stone16, glass16, iron pickaxe1, two ordinary and two ominous keys. Old adjacent and exact prior test fixtures unchanged.
++- Confirmed mechanics: strict integer radius14, conservative VISUAL subset stone/wool block, glass pass, safe yellow landing, first ordinary participant blocked until visible, single shared completed-tick clock at 10/20/60 FPS, vault location guard and exact legacy claim reopens. This does not prove native per-type mob count/AI, exact absolute detector sampling, equipment, randomized reward/ejection/cooldown or arbitrary placed vaults.
++- The TSP1 diagnostic carrier and standalone ordinary planner are excluded. Existing CAM1 transient entities still return to the queue.
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index bcdbc7c..178186b 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -72,6 +72,10 @@ qa-native-end-procedural = []
+ qa-camaras = []
+ # Bancada isolada App; nunca nas flags de prévia geral.
+ qa-omen-app = ["qa-camaras","qa-cidade-ancestral","qa-regional-clock-prototype"]
++# Exclusive signed detector room; never part of the current Omen stage.
++qa-omen-visual14 = ["qa-omen-app"]
++qa-trial-shared-clock = ["qa-omen-visual14"]
++qa-trial-vault-origin = ["qa-trial-shared-clock"]
+ # Cidade Ancestral (PR #154): perfil experimental isolado, igual as
+ # Camaras; nao promove ao jogo normal.
+ qa-cidade-ancestral = []
+@@ -205,6 +209,11 @@ required-features = ["qa-camaras"]
+ name = "astra_cidade"
+ required-features = ["qa-cidade-ancestral"]
+ 
++[[example]]
++name = "qa_trial_visual_runtime_stage"
++path = "examples/qa_trial_visual_runtime_stage.rs"
++required-features = ["qa-trial-vault-origin"]
++
+ [[example]]
+ name = "qa_omen_runtime_stage"
+ path = "examples/qa_omen_runtime_stage.rs"
+diff --git a/jogo/examples/qa_trial_visual_runtime_stage.rs b/jogo/examples/qa_trial_visual_runtime_stage.rs
+new file mode 100644
+index 0000000..3580cae
+--- /dev/null
++++ b/jogo/examples/qa_trial_visual_runtime_stage.rs
+@@ -0,0 +1,24 @@
++//! New disposable T-shaped source only; exact four output files.
++use jogo_voxel::{omen_stage_qa as q,shell};
++use std::{path::{Path,PathBuf},fs,io::Write};
++fn real(p:&Path,dir:bool)->bool{
++    let Ok(m)=fs::symlink_metadata(p)else{return false;};
++    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
++}
++fn create(p:&Path,bytes:&[u8])->std::io::Result<()>{let mut f=fs::OpenOptions::new().write(true).create_new(true).open(p)?;f.write_all(bytes)?;f.sync_all()}
++fn main()->Result<(),Box<dyn std::error::Error>>{
++    let mut args=std::env::args_os().skip(1);let root=PathBuf::from(args.next().ok_or("root QA ausente")?);if args.next().is_some(){return Err("somente raiz QA nova".into());}
++    if !root.is_absolute()||root.file_name().and_then(|n|n.to_str())!=Some("qa-end-nativo")||!real(&root,true)||!real(&root.join("mundos"),true)
++        ||!real(&root.join("atualizador.txt"),false)||!real(&root.join("techcraft-geral-root.txt"),false)
++        ||fs::read(root.join("atualizador.txt"))?!=b"off\n"||fs::read(root.join("techcraft-geral-root.txt"))?!=b"TECHCRAFT GERAL ROOT 1\nmode=T\n"{
++        return Err("root temporária QA T inválida".into());
++    }
++    let dir=root.join("mundos").join(q::VISUAL_SLUG);if fs::symlink_metadata(&dir).is_ok()||fs::symlink_metadata(root.join(q::VISUAL_ROOT_MARKER)).is_ok(){return Err("fixture existente; não sobrescrever".into());}
++    let fixture=q::build_visual14_playable()?;fs::create_dir(&dir)?;
++    create(&dir.join(shell::WORLD_SAVE_FILE),&fixture.bytes)?;
++    create(&dir.join(shell::WORLD_META_FILE),format!("# Mundo do jogo voxel do David\nname=QA agouro visual 14\nseed={}\nmode=survival\n",q::SEED).as_bytes())?;
++    create(&root.join(q::VISUAL_ROOT_MARKER),q::VISUAL_ROOT_MAGIC)?;create(&dir.join(q::VISUAL_WORLD_MARKER),q::VISUAL_WORLD_MAGIC)?;
++    let l=fixture.layout;println!("TRIAL_VISUAL_RUNTIME_STAGE_OK seed={} bottles={} milk={} villagers={} red_steps={} blue_steps={} ladder={} new_room=1 stone=16 glass=16 ordinary_keys=2 ominous_keys=2",q::SEED,q::BOTTLES,q::MILK,fixture.villagers,l.red.len(),l.blue.len(),l.neutral.y-l.shaft.y+2);
++    println!("TRIAL_VISUAL_ROUTE neutral={:?} raid={:?} yellow_landing={:?} trial={:?}",l.neutral,l.raid,l.landing,l.trial);Ok(())
++}
+diff --git a/jogo/qa/visual-b/prepare-trial-visual-scene.ps1 b/jogo/qa/visual-b/prepare-trial-visual-scene.ps1
+new file mode 100644
+index 0000000..3f96b0c
+--- /dev/null
++++ b/jogo/qa/visual-b/prepare-trial-visual-scene.ps1
+@@ -0,0 +1,68 @@
++# Independent stage/copy contract for the proved level-I TrialVisual T scene.
++# No package, executable, launcher or personal save is modified here.
++function Get-TrialVisualSceneFiles {
++    @('qa-omen-visual14-root.txt','mundos/qa-agouro-visual-14/meta.cfg','mundos/qa-agouro-visual-14/mundo.dvxl','mundos/qa-agouro-visual-14/qa-omen-visual14-world.txt')
++}
++function Assert-TrialVisualReal([string]$Path,[bool]$Directory) {
++    $f=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
++    if($f.PSIsContainer -ne $Directory -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Invalid TrialVisual path $Path"}
++    $f
++}
++function Assert-TrialVisualMarkers([string]$Root) {
++    if([IO.File]::ReadAllText((Join-Path $Root 'qa-omen-visual14-root.txt')) -cne "TECHCRAFT QA OMEN VISUAL14 ROOT 1`n" -or
++       [IO.File]::ReadAllText((Join-Path $Root 'mundos/qa-agouro-visual-14/qa-omen-visual14-world.txt')) -cne "TECHCRAFT QA OMEN VISUAL14 WORLD 1`n"){throw 'Invalid TrialVisual root/world marker'}
++}
++function New-TrialVisualSceneStage([string]$TrialVisualStage,[string]$Examples,[string]$TempRoot) {
++    $ErrorActionPreference='Stop'
++    if(Test-Path -LiteralPath $TrialVisualStage){throw 'TrialVisual stage already exists; no overwrite'}
++    $examplesDir=Assert-TrialVisualReal $Examples $true;$tempDir=Assert-TrialVisualReal $TempRoot $true
++    $tool=Assert-TrialVisualReal (Join-Path $examplesDir.FullName 'qa_trial_visual_runtime_stage.exe') $false
++    $src=Join-Path $tempDir.FullName ('tc-trial-visual-stage-'+[guid]::NewGuid().ToString('N')+'/qa-end-nativo')
++    [IO.Directory]::CreateDirectory((Join-Path $src 'mundos'))|Out-Null
++    [IO.File]::WriteAllText((Join-Path $src 'atualizador.txt'),"off`n",[Text.UTF8Encoding]::new($false))
++    [IO.File]::WriteAllText((Join-Path $src 'techcraft-geral-root.txt'),"TECHCRAFT GERAL ROOT 1`nmode=T`n",[Text.UTF8Encoding]::new($false))
++    $out=@(& $tool.FullName $src);$status=$LASTEXITCODE;$out|Out-Host
++    if($status -ne 0 -or -not($out -cmatch '^TRIAL_VISUAL_RUNTIME_STAGE_OK seed=1000 bottles=3 milk=3 villagers=[1-9][0-9]* red_steps=[0-9]+ blue_steps=[0-9]+ ladder=[0-9]+ new_room=1 stone=16 glass=16 ordinary_keys=2 ominous_keys=2$')){throw 'TrialVisual preparer proof absent'}
++    $files=@(Get-TrialVisualSceneFiles);$all=@(Get-ChildItem -LiteralPath $src -Recurse -Force)
++    if(@($all|Where-Object{$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count -ne 0 -or @($all|Where-Object{-not $_.PSIsContainer}).Count -ne 6){throw 'Unexpected TrialVisual source entries'}
++    if([IO.File]::ReadAllText((Join-Path $src 'atualizador.txt')) -cne "off`n" -or [IO.File]::ReadAllText((Join-Path $src 'techcraft-geral-root.txt')) -cne "TECHCRAFT GERAL ROOT 1`nmode=T`n"){throw 'Preparer changed source identity'}
++    Assert-TrialVisualMarkers $src
++    $hashes=@{};foreach($rel in $files){$f=Assert-TrialVisualReal (Join-Path $src $rel) $false;if($f.Length -eq 0){throw 'Empty TrialVisual file'};$hashes[$rel]=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
++    # Nothing is created until all source files have an exact whitelist and markers.
++    New-Item -ItemType Directory -Path $TrialVisualStage -ErrorAction Stop|Out-Null
++    foreach($rel in $files){$dst=Join-Path $TrialVisualStage $rel;[IO.Directory]::CreateDirectory((Split-Path -Parent $dst))|Out-Null;[IO.File]::Copy((Join-Path $src $rel),$dst,$false)
++        if((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hashes[$rel] -or (Get-FileHash -LiteralPath (Join-Path $src $rel) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hashes[$rel]){throw "TrialVisual SHA mismatch $rel"}}
++    $rows=@($files|Sort-Object|ForEach-Object{"$($hashes[$_])  $_"})
++    [IO.File]::WriteAllText((Join-Path $TrialVisualStage 'trial-visual-manifest.sha256'),(($rows -join "`n")+"`n"),[Text.UTF8Encoding]::new($false))
++    Write-Host 'TRIAL_VISUAL_SCENE_STAGE_OK worlds=1 files=4 source_unchanged=1'
++    @{Worlds=@('qa-agouro-visual-14');Hashes=$hashes}
++}
++function Copy-TrialVisualSceneToT([string]$TrialVisualStage,[string]$TargetRoot) {
++    $ErrorActionPreference='Stop'
++    $stage=Assert-TrialVisualReal $TrialVisualStage $true;$target=Assert-TrialVisualReal $TargetRoot $true
++    if($target.Name -cne 'qa-end-nativo'){throw 'TrialVisual may only be assembled into T root'}
++    $null=Assert-TrialVisualReal (Join-Path $target.FullName 'mundos') $true;$updater=Assert-TrialVisualReal (Join-Path $target.FullName 'atualizador.txt') $false
++    if([IO.File]::ReadAllText($updater.FullName).Trim() -cne 'off'){throw 'Target updater must be off'}
++    # Assembler runs before launcher binding. If it already exists it must
++    # be an ordinary file with explicit T mode; never forge that binding.
++    $binding=Join-Path $target.FullName 'techcraft-geral-root.txt'
++    if(Test-Path -LiteralPath $binding){$null=Assert-TrialVisualReal $binding $false;if([IO.File]::ReadAllText($binding) -cnotmatch '(?m)^mode=T\r?$'){throw 'Non-T target binding'}}
++    $expected=@(Get-TrialVisualSceneFiles);$manifest=Assert-TrialVisualReal (Join-Path $stage.FullName 'trial-visual-manifest.sha256') $false
++    $all=@(Get-ChildItem -LiteralPath $stage.FullName -Recurse -Force)
++    if(@($all|Where-Object{$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count -ne 0 -or @($all|Where-Object{-not $_.PSIsContainer}).Count -ne 5){throw 'Unexpected TrialVisual stage entries'}
++    Assert-TrialVisualMarkers $stage.FullName
++    $hashes=@{};foreach($row in Get-Content -LiteralPath $manifest.FullName){
++        if($row -cnotmatch '^([0-9a-f]{64})  (.+)$'){throw 'Invalid TrialVisual manifest row'};$hash=$Matches[1];$rel=$Matches[2]
++        if($rel -cnotin $expected -or $hashes.ContainsKey($rel)){throw 'Unlisted/duplicate TrialVisual path'}
++        $src=Assert-TrialVisualReal (Join-Path $stage.FullName $rel) $false;if((Get-FileHash -LiteralPath $src.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash){throw "TrialVisual source changed $rel"};$hashes[$rel]=$hash
++    }
++    if($hashes.Count -ne 4){throw 'Incomplete TrialVisual manifest'}
++    foreach($rel in @('qa-omen-visual14-root.txt','mundos/qa-agouro-visual-14','trial-visual-manifest.sha256')){if(Test-Path -LiteralPath (Join-Path $target.FullName $rel)){throw "TrialVisual target collision $rel"}}
++    $manifestHash=(Get-FileHash -LiteralPath $manifest.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
++    foreach($rel in $expected){$dst=Join-Path $target.FullName $rel;[IO.Directory]::CreateDirectory((Split-Path -Parent $dst))|Out-Null;[IO.File]::Copy((Join-Path $stage.FullName $rel),$dst,$false)
++        if((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hashes[$rel] -or (Get-FileHash -LiteralPath (Join-Path $stage.FullName $rel) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hashes[$rel]){throw "TrialVisual copy SHA mismatch $rel"}}
++    [IO.File]::Copy($manifest.FullName,(Join-Path $target.FullName 'trial-visual-manifest.sha256'),$false)
++    if((Get-FileHash -LiteralPath (Join-Path $target.FullName 'trial-visual-manifest.sha256') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifestHash -or (Get-FileHash -LiteralPath $manifest.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifestHash){throw 'TrialVisual manifest copy mismatch'}
++    Write-Host 'TRIAL_VISUAL_SCENE_T_COPY_OK worlds=1 files=4 source_unchanged=1 T_only=1'
++    @{Worlds=@('qa-agouro-visual-14');Hashes=$hashes;ManifestSha256=$manifestHash}
++}
+diff --git a/jogo/qa/visual-b/testa-trial-visual-scene-stage.ps1 b/jogo/qa/visual-b/testa-trial-visual-scene-stage.ps1
+new file mode 100644
+index 0000000..c73b35c
+--- /dev/null
++++ b/jogo/qa/visual-b/testa-trial-visual-scene-stage.ps1
+@@ -0,0 +1,24 @@
++param([string]$Examples,[string]$TempRoot)
++$ErrorActionPreference='Stop'
++. (Join-Path $PSScriptRoot 'prepare-trial-visual-scene.ps1')
++$base=Join-Path (Assert-TrialVisualReal $TempRoot $true).FullName ('tc-trial-visual-contract-'+[guid]::NewGuid().ToString('N'))
++[IO.Directory]::CreateDirectory($base)|Out-Null
++$stage=Join-Path $base 'stage';$s=New-TrialVisualSceneStage $stage $Examples $base
++$root=Join-Path $base 'qa-end-nativo'
++[IO.Directory]::CreateDirectory((Join-Path $root 'mundos'))|Out-Null
++[IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),"off`n",[Text.UTF8Encoding]::new($false))
++foreach($leaf in @('mundo-livre','mundo-nascentes-piloto','A','B')){
++    $bad=Join-Path $base $leaf;[IO.Directory]::CreateDirectory((Join-Path $bad 'mundos'))|Out-Null
++    [IO.File]::WriteAllText((Join-Path $bad 'atualizador.txt'),"off`n",[Text.UTF8Encoding]::new($false));$refused=$false
++    try{$null=Copy-TrialVisualSceneToT $stage $bad}catch{$refused=$true}
++    if(-not $refused -or (Test-Path -LiteralPath (Join-Path $bad 'qa-omen-visual14-root.txt'))){throw "Non-T copy accepted $leaf"}
++}
++$c=Copy-TrialVisualSceneToT $stage $root
++$refused=$false;try{$null=Copy-TrialVisualSceneToT $stage $root}catch{$refused=$true};if(-not $refused){throw 'Duplicate Trial copy accepted'}
++$corrupt=Join-Path $base 'corrupt';Copy-Item -LiteralPath $stage -Destination $corrupt -Recurse
++[IO.File]::AppendAllText((Join-Path $corrupt 'mundos/qa-agouro-visual-14/mundo.dvxl'),'corrupt')
++$other=Join-Path $base 'other/qa-end-nativo';[IO.Directory]::CreateDirectory((Join-Path $other 'mundos'))|Out-Null;[IO.File]::WriteAllText((Join-Path $other 'atualizador.txt'),"off`n",[Text.UTF8Encoding]::new($false))
++$refused=$false;try{$null=Copy-TrialVisualSceneToT $corrupt $other}catch{$refused=$true};if(-not $refused -or (Test-Path -LiteralPath (Join-Path $other 'qa-omen-visual14-root.txt'))){throw 'Corrupt Trial stage copied'}
++foreach($rel in $s.Hashes.Keys){if((Get-FileHash -LiteralPath (Join-Path $stage $rel) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $s.Hashes[$rel]){throw 'Trial source changed'}}
++if((Get-FileHash -LiteralPath (Join-Path $stage 'trial-visual-manifest.sha256') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $c.ManifestSha256){throw 'Trial manifest changed'}
++Write-Host 'TRIAL_VISUAL_STAGE_CONTRACT_OK worlds=1 files=4 nonT_refused=4 duplicate_refused=1 corrupt_refused=1 source_unchanged=1'
+diff --git a/jogo/qa/visual-b/testa-trial-visual-stage-native.py b/jogo/qa/visual-b/testa-trial-visual-stage-native.py
+new file mode 100644
+index 0000000..b5a5bae
+--- /dev/null
++++ b/jogo/qa/visual-b/testa-trial-visual-stage-native.py
+@@ -0,0 +1,25 @@
++"""Cross-platform isolated stage producer proof; no launcher/package changes."""
++import hashlib
++import pathlib
++import subprocess
++import sys
++exe, path = map(pathlib.Path, sys.argv[1:])
++root=path.resolve()/'qa-end-nativo'
++assert not root.exists()
++(root/'mundos').mkdir(parents=True)
++(root/'atualizador.txt').write_bytes(b'off\n')
++(root/'techcraft-geral-root.txt').write_bytes(b'TECHCRAFT GERAL ROOT 1\nmode=T\n')
++p=subprocess.run([str(exe.resolve()),str(root)],check=True,text=True,capture_output=True)
++print(p.stdout,end='')
++assert 'TRIAL_VISUAL_RUNTIME_STAGE_OK' in p.stdout
++files={
++ 'atualizador.txt','techcraft-geral-root.txt','qa-omen-visual14-root.txt',
++ 'mundos/qa-agouro-visual-14/meta.cfg','mundos/qa-agouro-visual-14/mundo.dvxl',
++ 'mundos/qa-agouro-visual-14/qa-omen-visual14-world.txt'}
++assert {str(f.relative_to(root)).replace('\\','/') for f in root.rglob('*') if f.is_file()}==files
++assert (root/'qa-omen-visual14-root.txt').read_bytes()==b'TECHCRAFT QA OMEN VISUAL14 ROOT 1\n'
++assert (root/'mundos/qa-agouro-visual-14/qa-omen-visual14-world.txt').read_bytes()==b'TECHCRAFT QA OMEN VISUAL14 WORLD 1\n'
++before={f:hashlib.sha256((root/f).read_bytes()).hexdigest() for f in files}
++assert subprocess.run([str(exe.resolve()),str(root)],capture_output=True).returncode!=0
++assert before=={f:hashlib.sha256((root/f).read_bytes()).hexdigest() for f in files}
++print('TRIAL_VISUAL_NATIVE_STAGE_OK files=6 signed_markers=2 duplicate_refused=1 source_unchanged=1')
+diff --git a/jogo/src/camara_desafio/combate.rs b/jogo/src/camara_desafio/combate.rs
+index 0147833..74cb647 100644
+--- a/jogo/src/camara_desafio/combate.rs
++++ b/jogo/src/camara_desafio/combate.rs
+@@ -109,13 +109,44 @@ pub fn tick(
+ /// Isolated shared App Omen branch. `None` is the exact legacy path;
+ /// Some(_) is a read-only Trial observation and never advances a timer.

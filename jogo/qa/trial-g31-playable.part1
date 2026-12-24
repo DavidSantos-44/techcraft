@@ -1,0 +1,337 @@
+ pub(crate) fn tick_with_omen(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,dt:f32,shared:Option<bool>)->Vec<IVec3>{
++    #[cfg(feature="qa-omen-visual14")]
++    {tick_omen_inner(w,p,s,mobs,r,dt,shared,None)}
++    #[cfg(not(feature="qa-omen-visual14"))]
++    {tick_omen_inner(w,p,s,mobs,r,dt,shared)}
++}
++#[cfg(feature="qa-omen-visual14")]
++struct VisualAdmission<'a>{
++    bad_active:bool,trial_active:bool,visible:&'a dyn Fn(&World,&Player)->bool,
++    #[cfg(feature="qa-trial-shared-clock")] direct:bool,
++}
++/// Only the exclusive signed Visual14 room calls this. The ray is lazily
++/// evaluated after the existing chamber tick gate, not every render frame.
++#[cfg(feature="qa-omen-visual14")]
++pub(crate) fn tick_with_visual_omen(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,dt:f32,
++    bad_active:bool,trial_active:bool,visible:&dyn Fn(&World,&Player)->bool)->Vec<IVec3>{
++    tick_omen_inner(w,p,s,mobs,r,dt,Some(false),Some(VisualAdmission{bad_active,trial_active,visible,#[cfg(feature="qa-trial-shared-clock")] direct:false}))
++}
++/// Called once for each authoritative completed tick of the signed Omen
++/// frame owner. No chamber elapsed accumulator and no fractional debt.
++#[cfg(feature="qa-trial-shared-clock")]
++pub(crate) fn advance_visual_omen_once(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,
++    bad_active:bool,trial_active:bool,visible:&dyn Fn(&World,&Player)->bool)->Vec<IVec3>{
++    tick_omen_inner(w,p,s,mobs,r,0.,Some(false),Some(VisualAdmission{bad_active,trial_active,visible,direct:true}))
++}
++fn tick_omen_inner(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,dt:f32,shared:Option<bool>,
++    #[cfg(feature="qa-omen-visual14")] visual:Option<VisualAdmission<'_>>,
++)->Vec<IVec3>{
+     let mut edits = vec![];
+     let estado = &mut w.camaras;
+-    estado.arena.tempo += dt.min(0.25);
+-    if estado.arena.tempo < 0.05 {
+-        return edits;
++    #[cfg(feature="qa-trial-shared-clock")]
++    let direct=visual.as_ref().is_some_and(|v|v.direct);
++    #[cfg(not(feature="qa-trial-shared-clock"))]
++    let direct=false;
++    if !direct {
++        estado.arena.tempo += dt.min(0.25);
++        if estado.arena.tempo < 0.05 {return edits;}
++        estado.arena.tempo -= 0.05;
+     }
+-    estado.arena.tempo -= 0.05;
+     estado.tick = estado.tick.saturating_add(1);
+     if shared.is_none(){estado.agouro = estado.agouro.saturating_sub(1);}
+     let sala = local(w, p.pos);
+@@ -143,6 +174,17 @@ pub(crate) fn tick_with_omen(w:&mut World,p:&mut Player,s:&mut SurvivalState,mob
+     if w.get_block(IVec3::new(x + mx, y + 1, z + 5)) != MATRIZ {
+         return edits;
+     }
++    #[cfg(feature="qa-omen-visual14")]
++    let shared=if let Some(v)=visual{
++        let registered=w.camaras.salas.get(&(cp.x,cp.z)).is_some_and(|c|c.participantes.contains(&1));
++        let visible=(v.visible)(w,p);
++        // Java checks first-player LOS. Do not create empty room state,
++        // ordinary waves or a participant while blocked/unknown.
++        // Fresh Bad waits for the shared Omen end-of-frame conversion;
++        // the next chamber tick can admit it as ominous directly.
++        if !registered&&(!visible||v.bad_active){return edits;}
++        Some(v.trial_active&&visible)
++    }else{shared};
+     let e = &mut w.camaras;
+     let c = e.salas.entry((cp.x, cp.z)).or_default();
+     c.espera = c.recarga_em(e.tick - 1);
+diff --git a/jogo/src/omen_qa.rs b/jogo/src/omen_qa.rs
+index 3082b25..be08e0d 100644
+--- a/jogo/src/omen_qa.rs
++++ b/jogo/src/omen_qa.rs
+@@ -35,6 +35,8 @@ pub(crate) const APP_SEED:u64=1000;
+ #[cfg(feature="qa-omen-app")]
+ pub(crate) const APP_MARK:IVec3=IVec3::new(1,140,1);
+ #[cfg(feature="qa-omen-app")]
++pub(crate) const VISUAL14_MARK:IVec3=IVec3::new(2,140,1);
++#[cfg(feature="qa-omen-app")]
+ pub(crate) fn signed_world(w:&World)->bool{
+     w.seed==APP_SEED&&w.dimension==crate::dimension::Dimension::Overworld&&w.is_resident(APP_MARK)&&w.get_block(APP_MARK)==crate::block::GOLD_BLOCK
+ }
+diff --git a/jogo/src/omen_stage_qa.rs b/jogo/src/omen_stage_qa.rs
+index 4a2e00f..6e55a41 100644
+--- a/jogo/src/omen_stage_qa.rs
++++ b/jogo/src/omen_stage_qa.rs
+@@ -13,6 +13,17 @@ pub const ROOT_MARKER:&str="qa-omen-app-root.txt";
+ pub const WORLD_MARKER:&str="qa-omen-app-world.txt";
+ pub const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP ROOT 1\n";
+ pub const WORLD_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP WORLD 1\n";
++#[cfg(feature="qa-omen-visual14")]
++pub const VISUAL_SLUG:&str="qa-agouro-visual-14";
++#[cfg(feature="qa-omen-visual14")]
++pub const VISUAL_ROOT_MARKER:&str="qa-omen-visual14-root.txt";
++#[cfg(feature="qa-omen-visual14")]
++pub const VISUAL_WORLD_MARKER:&str="qa-omen-visual14-world.txt";
++#[cfg(feature="qa-omen-visual14")]
++pub const VISUAL_ROOT_MAGIC:&[u8]=b"TECHCRAFT QA OMEN VISUAL14 ROOT 1\n";
++#[cfg(feature="qa-omen-visual14")]
++pub const VISUAL_WORLD_MAGIC:&[u8]=b"TECHCRAFT QA OMEN VISUAL14 WORLD 1\n";
++
+ pub const BOTTLES:u8=3;
+ pub const MILK:u8=3;
+ #[derive(Clone,Debug)]
+@@ -99,7 +110,14 @@ pub fn verify_route(w:&World,l:&Layout)->bool{
+         &&cd::local(w,feet(l.landing)).is_none()&&cd::local(w,feet(l.trial)).is_some()&&crate::omen_qa::signed_world(w)
+ }
+ pub struct Fixture{pub bytes:Vec<u8>,pub layout:Layout,pub villagers:usize}
+-pub fn build()->Result<Fixture,&'static str>{
++pub fn build()->Result<Fixture,&'static str>{build_inner(false,false)}
++#[cfg(all(test,feature="qa-omen-visual14"))]
++pub(crate) fn build_visual14()->Result<Fixture,&'static str>{build_inner(true,false)}
++/// Same native geometry with explicit tools/keys/materials for a disposable
++/// manual test. The old adjacent and earlier exact diagnostic fixtures remain unchanged.
++#[cfg(feature="qa-omen-visual14")]
++pub fn build_visual14_playable()->Result<Fixture,&'static str>{build_inner(true,true)}
++fn build_inner(_visual14:bool,_kit:bool)->Result<Fixture,&'static str>{
+     let l=layout()?;let mut w=World::new(SEED);let cp=ChunkPos::from_world(l.village.x,l.village.z);
+     for z in -3..=3{for x in -3..=3{let ch=w.ensure_chunk(cp.offset(x,z));ch.edited=true;}}
+     // Preserve existing terrain around the actual chamber; generate the
+@@ -109,16 +127,45 @@ pub fn build()->Result<Fixture,&'static str>{
+     let report=village::activate_villages(SEED,&w,&mut village,&mut mobs,&mut chests,feet(l.raid),&r);
+     if report.villagers_spawned==0{return Err("vila sem aldeões materializados");}
+     let m=mobs.iter_mut().find(|m|m.kind==MobKind::Villager&&m.home_center==Some(l.village)).ok_or("aldeão real ausente")?;m.pos=feet(l.booth);m.vel=Vec3::ZERO;
+-    build_walkway(&mut w,&l);chests.retain(|p,_|block::is_chest(w.get_block(*p)));
++    build_walkway(&mut w,&l);
++    #[cfg(feature="qa-omen-visual14")]
++    if _visual14{
++        // Private test lane only: same real matrix and protected yellow
++        // landing, fixed signed marker and a clear corridor beyond 2.5.
++        set(&mut w,crate::omen_qa::VISUAL14_MARK,block::DIAMOND_BLOCK);
++        for dz in 1..=14{
++            let p=l.matrix+IVec3::new(0,0,dz);
++            set(&mut w,p+IVec3::new(0,-1,0),STONE);
++            for h in 0..3{set(&mut w,p+IVec3::new(0,h,0),AIR);}
++        }
++    }
++    chests.retain(|p,_|block::is_chest(w.get_block(*p)));
+     if !verify_route(&w,&l){return Err("rota QA inválida");}
+     let mut s=SurvivalState::new();s.inventory.slots[0]=Some(ItemStack::new(&r,cd::PRESSAGIO,BOTTLES));
+     for i in 1..=MILK as usize{s.inventory.slots[i]=Some(ItemStack::new(&r,ITEM_MILK_BUCKET,1));}
+     s.inventory.slots[4]=Some(ItemStack::new(&r,ITEM_IRON_SWORD,1));s.inventory.slots[5]=Some(ItemStack::new(&r,ITEM_SHIELD,1));s.inventory.slots[6]=Some(ItemStack::new(&r,ITEM_BREAD,16));
+-    let dx=l.raid.x-l.neutral.x;let dz=l.raid.z-l.neutral.z;let yaw=(-(dx as f32)).atan2(-(dz as f32));let pos=feet(l.neutral);
++    #[cfg(feature="qa-omen-visual14")]
++    if _kit{
++        use crate::item::{ITEM_STONE,ITEM_GLASS,ITEM_IRON_PICKAXE};
++        for (slot,id,count) in [(7,ITEM_STONE,16),(8,ITEM_GLASS,16),(9,ITEM_IRON_PICKAXE,1),(10,cd::CHAVE,2),(11,cd::SOMBRIA,2)]{
++            s.inventory.slots[slot]=Some(ItemStack::new(&r,id,count));
++        }
++    }
++    let dx=l.raid.x-l.neutral.x;let dz=l.raid.z-l.neutral.z;let yaw=(-(dx as f32)).atan2(-(dz as f32));
++    // The private VISUAL14 room starts on its protected yellow landing.
++    // The original adjacent stage still starts at its unchanged neutral pad.
++    let pos=feet(if _visual14{l.landing}else{l.neutral});
+     let player=PlayerSave::new(pos,yaw,0.,pos,s);
+     let extras=SaveExtras{furnaces:&HashMap::new(),chests:&chests,button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,village:Some(VillageSave{state:&village,mobs:&mobs}),endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+     let bytes=save::game_to_bytes_extras(&w,Some(&player),&extras);let got=save::game_from_bytes(&bytes).map_err(|_|"fixture DVXL inválida")?;
+     let villagers=got.village_mobs.iter().filter(|m|m.kind==MobKind::Villager&&m.health>0.).count();
+     if villagers==0||!verify_route(&got.world,&l)||got.player.as_ref().is_none_or(|p|p.pos!=pos||p.survival.inventory.count_item(cd::PRESSAGIO)!=u32::from(BOTTLES)){return Err("reabertura da fixture não conserva rota/inventário/vila");}
++    #[cfg(feature="qa-omen-visual14")]
++    if _kit{
++        let inv=&got.player.as_ref().ok_or("fixture sem jogador")?.survival.inventory;
++        for (id,n) in [(crate::item::ITEM_STONE,16),(crate::item::ITEM_GLASS,16),(crate::item::ITEM_IRON_PICKAXE,1),(cd::CHAVE,2),(cd::SOMBRIA,2)]{
++            if inv.count_item(id)!=n{return Err("kit QA não preservado");}
++        }
++    }
+     Ok(Fixture{bytes,layout:l,villagers})
+ }
+diff --git a/jogo/src/raycast.rs b/jogo/src/raycast.rs
+index bd43feb..14e71bd 100644
+--- a/jogo/src/raycast.rs
++++ b/jogo/src/raycast.rs
+@@ -194,6 +194,64 @@ pub fn raycast_collision(world: &World, origin: Vec3, dir: Vec3, max_dist: f32)
+     Some(hit)
+ }
+ 
++/// Experimental VISUAL material subset for the separately signed Trial
++/// detector room. Only official 1.21.1 shapes proved in the diagnostic:
++/// AIR/GLASS empty; STONE/yellow wool/MATRIZ full. Any unknown material,
++/// absent chunk, inside hit, boundary or zero-length tie refuses.
++#[cfg(feature="qa-omen-visual14")]
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub(crate) enum TrialVisualHit { Matrix, Obstructed, Unknown }
++#[cfg(feature="qa-omen-visual14")]
++pub(crate) fn trial_visual_known_ray(w:&World,eye:Vec3,target:IVec3)->(TrialVisualHit,u16){
++    use crate::{block::{AIR,GLASS,STONE},camara_desafio::MATRIZ,dye_palette::DyeColor};
++    if !crate::vehicle::finite(eye)||!w.is_resident(target)||w.get_block(target)!=MATRIZ
++        ||[eye.x,eye.y,eye.z].into_iter().any(|v|(v-v.round()).abs()<1e-4){
++        return (TrialVisualHit::Unknown,0);
++    }
++    let center=Vec3::new(target.x as f32+0.5,target.y as f32+0.5,target.z as f32+0.5);
++    let d=center-eye;let reach=d.length();
++    // Defensive bound only; integer strict-14 admission happens before
++    // this query, and the player's eye offset stays within that bound.
++    if !reach.is_finite()||reach<0.01||reach>20.0{return (TrialVisualHit::Unknown,0);}
++    let mut unknown=false;let mut visited=0u16;
++    let hit=trace(w,eye,d,reach,|cell,id,_,entry,exit|{
++        visited=visited.saturating_add(1);
++        if !w.is_resident(cell)||exit-entry<1e-4{
++            unknown=true;return Some(entry);
++        }
++        if matches!(id,AIR|GLASS){return None;}
++        if (matches!(id,STONE|MATRIZ)||id==DyeColor::Yellow.block())&&entry>1e-4{return Some(entry);}
++        unknown=true;Some(entry)
++    });
++    if unknown{return (TrialVisualHit::Unknown,visited);}
++    let result=match hit{
++        Some(h)if h.block==target=>TrialVisualHit::Matrix,
++        Some(_)=>TrialVisualHit::Obstructed,
++        None=>TrialVisualHit::Unknown,
++    };
++    (result,visited)
++}
++
++#[cfg(all(test,feature="qa-omen-visual14"))]
++#[test]
++fn trial_visual14_actual_query_unknown_corner_partial_and_unloaded(){
++    use crate::{block::{AIR,STONE_SLAB_BOTTOM},camara_desafio::MATRIZ,chunk::{Chunk,ChunkPos}};
++    let mut w=World::new(1);w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
++    let p=IVec3::new(3,100,3);w.set_block_quiet(p,MATRIZ);
++    assert_eq!(trial_visual_known_ray(&w,Vec3::new(1.5,100.5,1.5),p).0,TrialVisualHit::Unknown);
++    assert_eq!(trial_visual_known_ray(&w,Vec3::new(1.0,100.5,1.5),p).0,TrialVisualHit::Unknown);
++    let q=IVec3::new(17,100,20);w.insert_chunk(Chunk::new(ChunkPos::new(1,1)));w.set_block_quiet(q,MATRIZ);
++    let eye=Vec3::new(14.5,100.5,14.6);
++    assert_eq!(trial_visual_known_ray(&w,eye,q).0,TrialVisualHit::Unknown);
++    w.insert_chunk(Chunk::new(ChunkPos::new(0,1)));
++    assert_eq!(trial_visual_known_ray(&w,eye,q).0,TrialVisualHit::Matrix);
++    w.set_block_quiet(IVec3::new(15,100,16),STONE_SLAB_BOTTOM);
++    assert_eq!(trial_visual_known_ray(&w,eye,q).0,TrialVisualHit::Unknown);
++    w.set_block_quiet(IVec3::new(15,100,16),AIR);
++    assert_eq!(trial_visual_known_ray(&w,eye,q).0,TrialVisualHit::Matrix);
++    println!("TRIAL_VISUAL14_RAY_FAIL_CLOSED_OK corner=1 boundary=1 unloaded=1 partial=1 resident_clear=2");
++}
++
+ /// Colocação sobre trilho: testa a lâmina real, inclusive os 1/16
+ /// da rampa acima do voxel baixo. Não troca a mira geral de blocos.
+ pub fn raycast_rail(world: &World, origin: Vec3, dir: Vec3, reach: f32) -> Option<RayHit> {
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index 88a877d..3434464 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -5791,6 +5791,15 @@ impl App {
+         }
+         let Some(h) = hit else { return false };
+         if matches!(h.id,cd::COFRE|cd::ECLIPSE) {
++            #[cfg(feature="qa-trial-vault-origin")]
++            if let Some(q)=self.omen_app.as_ref().filter(|q|q.is_visual14()){
++                // This old room save cannot distinguish arbitrary placed
++                // vaults. Do not consume a legitimate location claim or key.
++                let ominous=h.id==cd::ECLIPSE;
++                if self.survival.mode!=GameMode::Survival
++                    ||item!=Some(if ominous{cd::SOMBRIA}else{cd::CHAVE})
++                    ||!q.permits_vault_hit(&self.world,&self.player,h.block,ominous){return true;}
++            }
+             if let (Some(chave),Some((p,_))) = (item, cd::local(&self.world,self.player.pos)) {
+                 let ciclo = self.world.camaras.salas.entry((p.x,p.z)).or_default();
+                 if let Some(loot) = ciclo.abrir(1,h.id==cd::ECLIPSE,chave) {
+@@ -11498,7 +11507,10 @@ impl App {
+                     #[cfg(test)]
+                     let scope=if let Some(root)=self.omen_test_root.as_ref(){surface.and_then(|w|omen_app_qa::open_for_root(root,path,w))}else{scope};
+                     let had_capsule=surface.is_some_and(|w|w.camaras.saved_omen.is_some());
+-                    if had_capsule&&scope.is_none(){return Err("OMN só abre na bancada T assinada".into());}
++                    // The exclusive VISUAL14 world claim must not fall back
++                    // to legacy chamber inputs before its first capsule.
++                    let visual_claim=surface.is_some_and(omen_app_qa::claims_visual14_world);
++                    if (had_capsule||visual_claim)&&scope.is_none(){return Err("OMN só abre na bancada T assinada".into());}
+                     if scope.is_some()&&(regional_clock.is_some()||loaded.base_seed!=crate::omen_qa::APP_SEED||loaded.world.seed!=loaded.world.dimension.seed_for(loaded.base_seed)){
+                         return Err("QA agouro: proprietários conflitantes ou dimensão inválida".into());
+                     }
+@@ -13318,12 +13330,31 @@ impl App {
+         }
+         #[cfg(feature="qa-camaras")]
+         if targetable {
+-            #[cfg(feature="qa-omen-app")]
+-            let trial=self.omen_app.as_ref().map(|s|s.omen.trial_active()&&omen_app_qa::detected(&self.world,&self.player));
+-            #[cfg(not(feature="qa-omen-app"))]
+-            let trial=None;
+-            let edits = crate::camara_desafio::combate::tick_with_omen(&mut self.world, &mut self.player,
+-                &mut self.survival, &mut self.mobs, &mut self.redstone, dt,trial);
++            #[cfg(feature="qa-omen-visual14")]
++            let edits=if let Some(session)=self.omen_app.as_ref().filter(|s|s.is_visual14()){
++                // Exclusive v4 scene consumes completed ticks from the
++                // frame owner below, not this independent legacy accumulator.
++                #[cfg(feature="qa-trial-shared-clock")]
++                {let _=session;Vec::new()}
++                #[cfg(not(feature="qa-trial-shared-clock"))]
++                crate::camara_desafio::combate::tick_with_visual_omen(&mut self.world,&mut self.player,
++                    &mut self.survival,&mut self.mobs,&mut self.redstone,dt,
++                    matches!(session.omen.phase(),crate::omen_qa::Phase::Bad{..}),session.omen.trial_active(),
++                    &|w,p|session.detect_trial(w,p))
++            }else{
++                let trial=self.omen_app.as_ref().map(|s|s.omen.trial_active()&&s.detect_trial(&self.world,&self.player));
++                crate::camara_desafio::combate::tick_with_omen(&mut self.world,&mut self.player,
++                    &mut self.survival,&mut self.mobs,&mut self.redstone,dt,trial)
++            };
++            #[cfg(not(feature="qa-omen-visual14"))]
++            let edits={
++                #[cfg(feature="qa-omen-app")]
++                let trial=self.omen_app.as_ref().map(|s|s.omen.trial_active()&&s.detect_trial(&self.world,&self.player));
++                #[cfg(not(feature="qa-omen-app"))]
++                let trial=None;
++                crate::camara_desafio::combate::tick_with_omen(&mut self.world,&mut self.player,
++                    &mut self.survival,&mut self.mobs,&mut self.redstone,dt,trial)
++            };
+             for (pos,tile) in self.world.camaras.rastros() {
+                 self.particles.spawn_burst(pos,tile,1,0.2,0.,0.08);
+             }
+diff --git a/jogo/src/render/omen_app_qa.rs b/jogo/src/render/omen_app_qa.rs
+index d307950..5fc09fb 100644
+--- a/jogo/src/render/omen_app_qa.rs
++++ b/jogo/src/render/omen_app_qa.rs
+@@ -8,9 +8,25 @@ const WORLD_MARKER:&str="qa-omen-app-world.txt";
+ const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP ROOT 1\n";
+ const WORLD_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP WORLD 1\n";
+ const CAPTAIN_ID:u64=91015601;
++#[cfg(feature="qa-omen-visual14")]
++const VISUAL_SLUG:&str="qa-agouro-visual-14";
++#[cfg(feature="qa-omen-visual14")]
++const VISUAL_ROOT_MARKER:&str="qa-omen-visual14-root.txt";
++#[cfg(feature="qa-omen-visual14")]
++const VISUAL_WORLD_MARKER:&str="qa-omen-visual14-world.txt";
++#[cfg(feature="qa-omen-visual14")]
++const VISUAL_ROOT_MAGIC:&[u8]=b"TECHCRAFT QA OMEN VISUAL14 ROOT 1
++";
++#[cfg(feature="qa-omen-visual14")]
++const VISUAL_WORLD_MAGIC:&[u8]=b"TECHCRAFT QA OMEN VISUAL14 WORLD 1
++";
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++enum RoomScope {Adjacent,#[cfg(feature="qa-omen-visual14")] Visual14}
+ pub(super) struct Session{
+     pub(super) omen:Omen,captain_claimed:bool,
+-    root:std::path::PathBuf,path:std::path::PathBuf,
++    root:std::path::PathBuf,path:std::path::PathBuf,scope:RoomScope,
++    #[cfg(feature="qa-omen-visual14")]
++    visual_target:Option<(IVec3,crate::chunk::ChunkPos)>,
+     remainder:u32,valid:bool,pending:Option<Phase>,
+ }
+ fn real(p:&Path,dir:bool)->bool{
+@@ -19,21 +35,73 @@ fn real(p:&Path,dir:bool)->bool{
+     !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
+ }
+ fn marker(p:&Path,expected:&[u8])->bool{real(p,false)&&std::fs::metadata(p).is_ok_and(|m|m.len()==expected.len()as u64)&&std::fs::read(p).ok().as_deref()==Some(expected)}

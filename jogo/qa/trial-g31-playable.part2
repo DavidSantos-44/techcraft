@@ -1,0 +1,265 @@
+-pub(super) fn open_authenticated(path:&Path,w:&World)->Option<Session>{open_for_root(crate::launch_root::authenticated_omen_root()?,path,w)}
+-fn signed_path(root:&Path,path:&Path)->bool{
+-    let worlds=root.join("mundos");let dir=worlds.join(SLUG);let expected=dir.join(crate::shell::WORLD_SAVE_FILE);
++pub(super) fn open_authenticated(path:&Path,w:&World)->Option<Session>{
++    // G31's existing capability authorizes only the adjacent Omen room.
++    // The new Visual14 room remains fail-closed until the package owner
++    // attaches its own checked G32 capability here. Never fall back to T.
++    if claims_visual14_world(w){return None;}
++    open_for_root(crate::launch_root::authenticated_omen_root()?,path,w)
++}
++fn matches_path(root:&Path,path:&Path,slug:&str,root_marker:&str,root_magic:&[u8],world_marker:&str,world_magic:&[u8])->bool{
++    let worlds=root.join("mundos");let dir=worlds.join(slug);let expected=dir.join(crate::shell::WORLD_SAVE_FILE);
+     real(root,true)&&real(&worlds,true)&&real(&dir,true)&&real(path,false)&&real(&expected,false)
+         &&path.canonicalize().is_ok_and(|p|expected.canonicalize().is_ok_and(|e|p==e))
+-        &&marker(&root.join(ROOT_MARKER),ROOT_MAGIC)&&marker(&dir.join(WORLD_MARKER),WORLD_MAGIC)
++        &&marker(&root.join(root_marker),root_magic)&&marker(&dir.join(world_marker),world_magic)
++}
++fn signed_scope(root:&Path,path:&Path)->Option<RoomScope>{
++    if matches_path(root,path,SLUG,ROOT_MARKER,ROOT_MAGIC,WORLD_MARKER,WORLD_MAGIC){return Some(RoomScope::Adjacent);}
++    #[cfg(feature="qa-omen-visual14")]
++    if matches_path(root,path,VISUAL_SLUG,VISUAL_ROOT_MARKER,VISUAL_ROOT_MAGIC,VISUAL_WORLD_MARKER,VISUAL_WORLD_MAGIC){return Some(RoomScope::Visual14);}
++    None
++}
++/// Both native world markers, including the second exclusive room
++/// marker, identify a VISUAL14 claim even before it has consumed a bottle.
++pub(super) fn claims_visual14_world(w:&World)->bool{
++    let mark=crate::omen_qa::VISUAL14_MARK;
++    signed_world(w)&&w.is_resident(mark)&&w.get_block(mark)==crate::block::DIAMOND_BLOCK
++}
++fn signed_scope_world(scope:RoomScope,w:&World)->bool{
++    if !signed_world(w){return false;}
++    match scope{
++        RoomScope::Adjacent=>!claims_visual14_world(w),
++        #[cfg(feature="qa-omen-visual14")]
++        RoomScope::Visual14=>claims_visual14_world(w),
++    }
+ }
+ pub(super) fn open_for_root(root:&Path,path:&Path,w:&World)->Option<Session>{
+-    if !signed_path(root,path)||!signed_world(w)||w.camaras.pressagio||w.camaras.agouro!=0||w.cerco.pressagio!=0.{return None;}
++    let scope=signed_scope(root,path)?;
++    if !signed_scope_world(scope,w)||w.camaras.pressagio||w.camaras.agouro!=0||w.cerco.pressagio!=0.{return None;}
++    #[cfg(feature="qa-omen-visual14")]
++    let visual_target=if scope==RoomScope::Visual14{
++        // One deterministic lookup at open; never plan or scan rooms in the frame.
++        let l=crate::omen_stage_qa::layout().ok()?;Some((l.matrix,l.chamber))
++    }else{None};
+     let saved=w.camaras.saved_omen;
+     let omen=if let Some(saved)=saved{saved.restore(w)?}else{Omen::default()};
+-    Some(Session{omen,captain_claimed:saved.is_some_and(|r|r.captain_claimed),root:root.to_owned(),path:path.to_owned(),
++    Some(Session{omen,captain_claimed:saved.is_some_and(|r|r.captain_claimed),root:root.to_owned(),path:path.to_owned(),scope,
++        #[cfg(feature="qa-omen-visual14")] visual_target,
+         remainder:saved.map_or(0,|r|r.remainder),valid:true,pending:saved.filter(|r|r.pending()).map(|r|r.phase)})
+ }
+ impl Session{
++    #[cfg(feature="qa-omen-visual14")]
++    pub(super) fn is_visual14(&self)->bool{self.scope==RoomScope::Visual14}
++    /// CAM1 has exactly one claim per generated room and vault kind.
++    /// It cannot represent arbitrary placed vault identities. Refuse other
++    /// coordinates in the exclusive signed room rather than debit its claim.
++    #[cfg(feature="qa-trial-vault-origin")]
++    pub(super) fn permits_vault_hit(&self,w:&World,p:&Player,hit:IVec3,ominous:bool)->bool{
++        let Some((mat,room))=self.visual_target else{return false;};
++        if !cd::local(w,p.pos).is_some_and(|(cp,_)|cp==room){return false;}
++        let mirrored=mat.x.rem_euclid(16)==7;
++        let x=room.x*16+if mirrored^ominous{13}else{2};
++        let expected=IVec3::new(x,mat.y+2,room.z*16+13);
++        hit==expected&&w.is_resident(hit)&&w.get_block(hit)==if ominous{cd::ECLIPSE}else{cd::COFRE}
++    }
++    pub(super) fn detect_trial(&self,w:&World,p:&Player)->bool{
++        #[cfg(feature="qa-omen-visual14")]
++        if let Some((mat,room))=self.visual_target{return detected_visual14(w,p,mat,room).0;}
++        detected(w,p)
++    }
+     pub(super) fn snapshot(&self)->Option<SavedOmen>{
+         let phase=self.pending.unwrap_or_else(||self.omen.phase());
+         (phase!=Phase::None||self.captain_claimed||self.remainder!=0).then_some(SavedOmen{phase,captain_claimed:self.captain_claimed,remainder:self.remainder})
+@@ -69,6 +137,20 @@ pub(super) fn detected(w:&World,p:&Player)->bool{
+     if !(0.1..=2.5).contains(&dist){return false;}
+     crate::raycast::raycast_collision(w,eye,delta*(1./dist),dist+0.01).is_some_and(|h|h.block==mat)
+ }
++/// Exclusive fixed matrix and ordinary-ready subset. Source Java uses
++/// integer BlockPos closerThan(14) strictly <196, not eye distance.
++/// No scan of neighboring rooms, no natural activation, no cadence claim.
++#[cfg(feature="qa-omen-visual14")]
++fn detected_visual14(w:&World,p:&Player,mat:IVec3,room:crate::chunk::ChunkPos)->(bool,u16){
++    if w.dimension!=Dimension::Overworld||!crate::vehicle::finite(p.pos)||!w.is_resident(mat)
++        ||w.get_block(mat)!=cd::MATRIZ{return (false,0);}
++    let feet=p.pos.block_pos();
++    let d=[i64::from(feet.x)-i64::from(mat.x),i64::from(feet.y)-i64::from(mat.y),i64::from(feet.z)-i64::from(mat.z)];
++    if d.iter().any(|v|v.abs()>=14)||d.iter().map(|v|v*v).sum::<i64>()>=196{return (false,0);}
++    if w.camaras.salas.get(&(room.x,room.z)).is_some_and(|c|c.sombrio||c.recarga_em(w.camaras.tick)!=0){return (false,0);}
++    let (hit,count)=crate::raycast::trial_visual_known_ray(w,p.eye(),mat);
++    (hit==crate::raycast::TrialVisualHit::Matrix,count)
++}
+ impl App{
+     pub(super) fn omen_clock_frame_ready(&self)->bool{
+         self.screen==ShellScreen::Playing&&!self.survival.is_dead()&&self.loading.is_none()&&self.advancement_screen.is_none()
+@@ -81,15 +163,37 @@ impl App{
+     pub(super) fn complete_omen_frame(&mut self,dt:f32,before:Phase){
+         let Some(q)=self.omen_app.as_mut()else{return;};
+         let Some(ticks)=q.completed_frame(dt)else{return;};
+-        if q.phase_for_entry()!=before{return;}
+-        for _ in 0..ticks{self.tick_omen_app_once();}
++        let changed=q.phase_for_entry()!=before;
++        #[cfg(feature="qa-trial-shared-clock")]
++        let direct=q.is_visual14();
++        for _ in 0..ticks{
++            #[cfg(feature="qa-trial-shared-clock")]
++            if direct{
++                // A phase born mid-frame must not inherit elapsed Omen
++                // ticks. The chamber consumes those completed ticks under
++                // the previously observed phase, without a second clock.
++                let phase=if changed{before}else{self.omen_app.as_ref().unwrap().phase_for_entry()};
++                self.tick_visual_chamber_shared_once(phase);
++            }
++            if !changed{self.tick_omen_app_once();}
++        }
++    }
++    #[cfg(feature="qa-trial-shared-clock")]
++    fn tick_visual_chamber_shared_once(&mut self,phase:Phase){
++        if self.world.dimension!=Dimension::Overworld||self.survival.mode!=GameMode::Survival||self.survival.is_dead(){return;}
++        let Some(session)=self.omen_app.as_ref().filter(|s|s.is_visual14())else{return;};
++        let edits=cd::combate::advance_visual_omen_once(&mut self.world,&mut self.player,
++            &mut self.survival,&mut self.mobs,&mut self.redstone,
++            matches!(phase,Phase::Bad{..}),matches!(phase,Phase::Trial{..}),&|w,p|session.detect_trial(w,p));
++        if !edits.is_empty(){self.fluids.notify_external_voxel_light(&mut self.world,&edits);self.queue_affected_many(&edits);}
+     }
+     fn tick_omen_app_once(&mut self){
+         let Some(q)=self.omen_app.as_mut()else{return;};
+         if q.pending.is_some(){return;}
+         if self.world.dimension==Dimension::Overworld&&self.survival.mode==GameMode::Survival{
+             if let Phase::Bad{..}=q.omen.phase(){
+-                if q.omen.try_trial(detected(&self.world,&self.player))||q.omen.try_raid(&self.world.cerco,&self.world,self.player.pos,self.settings.difficulty,&self.mobs){return;}
++                let visible=q.detect_trial(&self.world,&self.player);
++                if q.omen.try_trial(visible)||q.omen.try_raid(&self.world.cerco,&self.world,self.player.pos,self.settings.difficulty,&self.mobs){return;}
+             }
+         }
+         if let Expired::Raid(event)=q.omen.tick(){
+@@ -111,12 +215,12 @@ impl App{
+         let Some(q)=self.omen_app.as_ref()else{return Ok(());};
+         if self.regional_clock_session.is_some(){return Err("Dois proprietários de relógio QA".into());}
+         let path=&self.current_world.as_ref().ok_or("QA agouro sem mundo atual")?.save_path;
+-        if !q.matches(path,self.base_seed,&self.world)||!signed_path(&q.root,path){return Err("Sessão ou raiz QA inválida".into());}
++        if !q.matches(path,self.base_seed,&self.world)||signed_scope(&q.root,path)!=Some(q.scope){return Err("Sessão ou raiz QA inválida".into());}
+         let record=q.snapshot();
+         let surface=if self.world.dimension==Dimension::Overworld{&mut self.world}else{
+             &mut self.inactive.iter_mut().find(|d|d.dimension==Dimension::Overworld).ok_or("QA sem Overworld inativo")?.world
+         };
+-        if !signed_world(surface)||surface.camaras.pressagio||surface.camaras.agouro!=0||surface.cerco.pressagio!=0.{return Err("Origem QA inválida".into());}
++        if !signed_scope_world(q.scope,surface)||surface.camaras.pressagio||surface.camaras.agouro!=0||surface.cerco.pressagio!=0.{return Err("Origem QA inválida".into());}
+         surface.camaras.saved_omen=record;Ok(())
+     }
+ }
+@@ -257,6 +361,285 @@ mod tests{
+         assert_eq!(app.mobs.iter().filter(|m|m.mansion_post.is_some()&&m.health>0.).count(),count);
+         println!("OMEN_MNS1_NATIVE_OK residents={count} bad120000=1 fractional=1 native_reopen=1 no_duplicate=1");
+     }
++    #[cfg(feature="qa-omen-visual14")]
++    fn visual_package(package:&Path)->(std::path::PathBuf,WorldEntry){
++        std::fs::create_dir(package).unwrap();let root=package.join("qa-end-nativo");std::fs::create_dir(&root).unwrap();
++        let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA agouro visual 14",SEED,GameMode::Survival.name()).unwrap();
++        assert_eq!(entry.slug,VISUAL_SLUG);std::fs::write(root.join(VISUAL_ROOT_MARKER),VISUAL_ROOT_MAGIC).unwrap();
++        std::fs::write(entry.dir.join(VISUAL_WORLD_MARKER),VISUAL_WORLD_MAGIC).unwrap();(root,entry)
++    }
++    #[cfg(feature="qa-omen-visual14")]
++    #[test]
++    fn omen_visual14_signed_real_app_glass_stone_and_clear(){
++        use crate::{omen_stage_qa as stage,block::{GLASS,STONE_SLAB_BOTTOM},raycast::TrialVisualHit};
++        let fixture=stage::build_visual14().unwrap();let l=fixture.layout;let mat=l.matrix;let room=l.chamber;
++        let saved=save::game_from_bytes(&fixture.bytes).unwrap();assert!(signed_scope_world(RoomScope::Visual14,&saved.world));
++        assert!(!signed_scope_world(RoomScope::Adjacent,&saved.world));
++        let ordinary=stage::build().unwrap();let old=save::game_from_bytes(&ordinary.bytes).unwrap();
++        assert!(signed_scope_world(RoomScope::Adjacent,&old.world));assert!(!signed_scope_world(RoomScope::Visual14,&old.world));
++        struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++        let mut visits=0u16;let mut samples=Vec::new();
++        for glass in [false,true]{
++            let package=std::env::temp_dir().join(format!("tc-omen-visual14-{}-{}-{glass}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++            let(root,entry)=visual_package(&package);let _cleanup=Cleanup(package.clone());
++            std::fs::write(&entry.save_path,&fixture.bytes).unwrap();
++            let control=crate::shell::create_world_entry(&root.join("mundos"),"QA agouro compartilhado",SEED,GameMode::Survival.name()).unwrap();
++            std::fs::write(root.join(ROOT_MARKER),ROOT_MAGIC).unwrap();std::fs::write(control.dir.join(WORLD_MARKER),WORLD_MAGIC).unwrap();
++            std::fs::write(&control.save_path,&fixture.bytes).unwrap();let control_before=std::fs::read(&control.save_path).unwrap();
++            assert!(open_for_root(&root,&control.save_path,&saved.world).is_none());
++            assert!(open_for_root(&root,&entry.save_path,&old.world).is_none());
++            let marker=entry.dir.join(VISUAL_WORLD_MARKER);std::fs::write(&marker,b"wrong
++").unwrap();
++            assert!(open_for_root(&root,&entry.save_path,&saved.world).is_none());
++            std::fs::write(&marker,VISUAL_WORLD_MAGIC).unwrap();
++            let root_marker=root.join(VISUAL_ROOT_MARKER);std::fs::write(&root_marker,b"wrong
++").unwrap();
++            assert!(open_for_root(&root,&entry.save_path,&saved.world).is_none());
++            std::fs::write(&root_marker,VISUAL_ROOT_MAGIC).unwrap();
++            assert!(open_authenticated(&entry.save_path,&saved.world).is_none()); // no production T binding installed
++            let signed=fixture_binding(&package,&root);
++            let mut denied=App::build(AudioEngine::silent_for_test);denied.omen_test_root=Some(signed.clone());denied.current_world=Some(control.clone());
++            assert!(denied.load_save_from(&control.save_path).is_err());
++            assert_eq!(std::fs::read(&control.save_path).unwrap(),control_before);
++            let mut app=App::build(AudioEngine::silent_for_test);app.omen_test_root=Some(signed);app.current_world=Some(entry.clone());
++            app.load_save_from(&entry.save_path).unwrap();ready(&mut app);app.settings.difficulty=Difficulty::Normal;
++            assert_eq!(app.omen_app.as_ref().unwrap().scope,RoomScope::Visual14);
++            assert_eq!(app.omen_app.as_ref().unwrap().visual_target,Some((mat,room)));
++            assert_eq!(app.player.pos,stage::feet(l.landing));
++            assert_eq!(crate::raycast::trial_visual_known_ray(&app.world,app.player.eye(),mat).0,TrialVisualHit::Obstructed);
++            assert!(!app.omen_app.as_ref().unwrap().detect_trial(&app.world,&app.player));
++            app.survival.inventory.selected=0;app.mouse_right=true;app.use_right(true);frames(&mut app,32,0.05);app.mouse_right=false;
++            assert_eq!(phase(&app),Phase::Bad{level:1,ticks:120000});assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),2);
++            let mut remaining=120000u32;let key=(room.x,room.z);
++            let not_admitted=|a:&App|a.world.camaras.salas.get(&key).is_none_or(|c|c.participantes.is_empty()&&c.restantes+c.vivos==0);
++            frames(&mut app,1,0.05);remaining-=1;assert_eq!(phase(&app),Phase::Bad{level:1,ticks:remaining});
++            // Integer exactly-14 is EXCLUDED by Java Vec3i.closerThan.
++            app.player=Player::new(stage::feet(mat+IVec3::new(0,0,14)));
++            // Deliberate test-fixture relocation, equivalent to a new
++            // arrival's fall tracker; otherwise the 9-block teleport is
++            // incorrectly treated as a real fall by the test harness.
++            app.fall_peak_y=app.player.pos.y;app.was_on_ground=false;ready(&mut app);
++            assert_eq!(detected_visual14(&app.world,&app.player,mat,room),(false,0));
++            frames(&mut app,1,0.05);remaining-=1;assert_eq!(phase(&app),Phase::Bad{level:1,ticks:remaining});
++            let distant=mat+IVec3::new(0,0,6);app.player=Player::new(stage::feet(distant));
++            app.fall_peak_y=app.player.pos.y;app.was_on_ground=false;ready(&mut app);
++            let center=Vec3::new(mat.x as f32+0.5,mat.y as f32+0.5,mat.z as f32+0.5);
++            assert!((center-app.player.eye()).length()>2.5);assert!(!detected(&app.world,&app.player));
++            let wall=mat+IVec3::new(0,1,3);let lower=wall+IVec3::new(0,-1,0);
++            // Unknown partial and opaque known stone both deny conversion
++            // through actual App frames rather than merely query booleans.
++            app.world.set_block(wall,STONE_SLAB_BOTTOM);
++            assert_eq!(crate::raycast::trial_visual_known_ray(&app.world,app.player.eye(),mat).0,TrialVisualHit::Unknown);
++            frames(&mut app,1,0.05);remaining-=1;assert_eq!(phase(&app),Phase::Bad{level:1,ticks:remaining});assert!(not_admitted(&app));
++            for p in [wall,lower]{app.world.set_block(p,STONE);}
++            assert_eq!(crate::raycast::trial_visual_known_ray(&app.world,app.player.eye(),mat).0,TrialVisualHit::Obstructed);
++            frames(&mut app,1,0.05);remaining-=1;assert_eq!(phase(&app),Phase::Bad{level:1,ticks:remaining});assert!(not_admitted(&app));
++            for p in [wall,lower]{app.world.set_block(p,if glass{GLASS}else{AIR});}
++            assert_eq!(crate::raycast::trial_visual_known_ray(&app.world,app.player.eye(),mat).0,TrialVisualHit::Matrix);
++            if glass{
++                let delta=center-app.player.eye();
++                assert!([wall,lower].contains(&crate::raycast::raycast_collision(&app.world,app.player.eye(),delta,delta.length()).unwrap().block));
++            }
++            // Other mode cannot convert despite resident visible matrix.
++            app.survival.mode=GameMode::Creative;frames(&mut app,1,0.05);remaining-=1;
++            assert_eq!(phase(&app),Phase::Bad{level:1,ticks:remaining});ready(&mut app);
++            let (yes,n)=detected_visual14(&app.world,&app.player,mat,room);assert!(yes&&n>0&&n<=24);visits=visits.max(n);
++            // Per-query CPU proxy from actual world, no layout rebuild or
++            // scans in the timed loop. Hardware-dependent, not Acer FPS.
++            for _ in 0..32{
++                let t=std::time::Instant::now();
++                for _ in 0..1024{
++                    assert!(std::hint::black_box(detected_visual14(std::hint::black_box(&app.world),std::hint::black_box(&app.player),mat,room).0));
++                }
++                samples.push(t.elapsed().as_nanos() as f64/1024.);
++            }
++            assert!(not_admitted(&app));
++            frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:18000});assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),2);
++            assert!(not_admitted(&app)); // no premature ordinary registration
++            frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17999});
++            let c=&app.world.camaras.salas[&key];assert!(c.sombrio);assert_eq!(c.participantes.len(),1);
++            assert_eq!(c.restantes+c.vivos,8); // fresh ominous registration exactly once
++            let total=c.restantes+c.vivos;
++            frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17998});
++            assert_eq!(app.world.camaras.salas[&key].restantes+app.world.camaras.salas[&key].vivos,total);
++            reopen_title(&mut app,&entry);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17998});
++            assert_eq!(app.omen_app.as_ref().unwrap().scope,RoomScope::Visual14);
++            let c=&app.world.camaras.salas[&key];assert!(c.sombrio);assert_eq!(c.participantes.len(),1);assert_eq!(c.restantes+c.vivos,total);
++            assert_eq!(std::fs::read(&control.save_path).unwrap(),control_before);
++            assert_eq!(std::fs::read(&marker).unwrap(),VISUAL_WORLD_MAGIC);
++            assert_eq!(app.world.get_block(crate::omen_qa::VISUAL14_MARK),crate::block::DIAMOND_BLOCK);
++        }

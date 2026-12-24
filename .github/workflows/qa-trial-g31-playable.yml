@@ -1,0 +1,86 @@
+name: QA G31 signed Trial Visual14 playable port (capability closed)
+on:
+  push:
+    branches: [dot/qa-trial-g31-playable]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-feather-runtime-room,qa-wolf-health-care,qa-rod-runtime-room,qa-player-snowball-runtime,qa-trial-vault-origin'
+jobs:
+  isolated:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-qa-trial-g31
+          save-if: 'false'
+      - name: Reconcile exact G31 portable source
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat jogo/qa/trial-g31-playable.part{0,1,2,3} > "$RUNNER_TEMP/trial-g31-playable.patch"
+          printf '%s  %s\n' '6503bf78b513c733d997b5b3f7c305b1eca541fe78ff86b9a7dfd5147f97e66e' "$RUNNER_TEMP/trial-g31-playable.patch" | sha256sum -c
+          git apply --check --index "$RUNNER_TEMP/trial-g31-playable.patch"
+          git apply --index "$RUNNER_TEMP/trial-g31-playable.patch"
+          git diff --cached --check
+          echo 'TRIAL_G31_PORT_SOURCE_OK files=12'
+      - name: Native stage and full T-feature App
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo +stable build --locked --features "$FEATURES" --example qa_trial_visual_runtime_stage
+          exe=target/debug/examples/qa_trial_visual_runtime_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; fi
+          stage="$RUNNER_TEMP/trial-visual-native"
+          python qa/visual-b/testa-trial-visual-stage-native.py "$exe" "$stage"
+          native="$(python -c 'import pathlib,sys;print(pathlib.Path(sys.argv[1]).resolve()/"qa-end-nativo"/"mundos"/"qa-agouro-visual-14"/"mundo.dvxl")' "$stage" | tr -d '\r')"
+          TECHCRAFT_TEST_TRIAL_VISUAL_NATIVE="$native" cargo +stable test --locked --features "$FEATURES" --lib trial_visual_prepared_native_g31_app_kit -- --nocapture --test-threads=1 | tr -d '\r' | tee prepared.log
+          grep -F 'TRIAL_VISUAL_G31_PREPARED_APP_OK native_kit5=1 yellow_blocked1 stone_blocked1 glass_convert1 trial_reopen1 keys_preserved2 G31_production_refused1 source_unchanged1' prepared.log
+          cargo +stable test --locked --features "$FEATURES" --lib omen_visual14_signed_real_app_glass_stone_and_clear -- --nocapture --test-threads=1 | tr -d '\r' | tee detector.log
+          grep -F 'TRIAL_VISUAL14_SIGNED_APP_OK landing_blocked=2 strict14_refused=2 partial_refused=2 stone_refused=2 creative_refused=2 clear_convert=1 glass_convert=1 legacy_distant_refused=2 one_conversion=2 no_duplicate=2 native_reopens=2 cross_scope_refused=4 actual_wrong_path_refused=2 marker_refused=4 source_unchanged=2' detector.log
+          grep -F 'TRIAL_VISUAL14_INITIAL_OMINOUS_OK blocked_participant0=4 deferred_before_conversion=2 fresh_ominous_total8=2 duplicate0=2' detector.log
+          cargo +stable test --locked --features "$FEATURES" --lib visual14_ordinary_first_admission_real_app -- --nocapture --test-threads=1 | tr -d '\r' | tee ordinary.log
+          grep -F 'TRIAL_VISUAL14_INITIAL_ORDINARY_OK' ordinary.log
+          cargo +stable test --locked --features "$FEATURES" --lib visual14_shared_chamber_completed_tick_frame_rates_and_reopen -- --nocapture --test-threads=1 | tr -d '\r' | tee clock.log
+          grep -F 'TRIAL_SHARED_FRAME_CLOCK_OK fps10_ticks20=1 fps20_ticks20=1 fps60_ticks20=1 same_population_pause=3 paused_frozen=3 fractional_native_reopens=3 next_half_tick_once=3' clock.log
+          cargo +stable test --locked --features "$FEATURES" --lib visual14_vault_native_hit_key_claim_real_app -- --nocapture --test-threads=1 | tr -d '\r' | tee vault.log
+          grep -F 'TRIAL_VAULT_NATIVE_KEY_CLAIM_OK wrong_key2 placed_wrong_origin2 debit2 independent_claims2 native_reopen1 legacy_reward_stacks4 repeat_before2 repeat_after2 duplicate0' vault.log
+          cargo +stable test --locked --features "$FEATURES" --lib omen_app_signed_real_drink_and_shared_clock -- --nocapture --test-threads=1 | tr -d '\r' | tee old.log
+          grep -F 'OMEN_GRAFT_APP_OK' old.log
+          printf 'TECHCRAFT_TEST_OMEN_STAGE_NATIVE=%s\n' "$native" >> "$GITHUB_ENV"
+      - name: Windows native T-only stage copy contract
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          .\qa\visual-b\testa-trial-visual-scene-stage.ps1 -Examples (Join-Path (Get-Location) 'target/debug/examples') -TempRoot $env:RUNNER_TEMP
+      - name: Feature-off old Omen and normal native reader refusal
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked --features render,audio,qa-omen-app,qa-pearl-runtime --lib omen_visual14_feature_off_refuses_fresh_native_marker_world -- --nocapture --test-threads=1 | tr -d '\r' | tee off.log
+          grep -F 'TRIAL_VISUAL14_FEATURE_OFF_OK fresh_native_refused=1 source_unchanged=1' off.log
+          cargo +stable test --locked --test omen_stage_normal_recusa -- --nocapture | tr -d '\r' | tee normal.log
+          grep -F 'OMEN_STAGE_NORMAL_OFF_OK save_refused=1 item_absent=1' normal.log

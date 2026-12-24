@@ -1,0 +1,174 @@
++        samples.sort_by(f64::total_cmp);
++        println!("TRIAL_VISUAL14_QUERY_CPU samples={} iterations_per_sample=1024 max_cells={visits} p50_ns={:.2} p95_ns={:.2}",samples.len(),samples[samples.len()/2],samples[(samples.len()*95/100).min(samples.len()-1)]);
++        println!("TRIAL_VISUAL14_SIGNED_APP_OK landing_blocked=2 strict14_refused=2 partial_refused=2 stone_refused=2 creative_refused=2 clear_convert=1 glass_convert=1 legacy_distant_refused=2 one_conversion=2 no_duplicate=2 native_reopens=2 cross_scope_refused=4 actual_wrong_path_refused=2 marker_refused=4 source_unchanged=2");
++        println!("TRIAL_VISUAL14_INITIAL_OMINOUS_OK blocked_participant0=4 deferred_before_conversion=2 fresh_ominous_total8=2 duplicate0=2");
++    }
++
++    #[cfg(feature="qa-omen-visual14")]
++    #[test]
++    fn visual14_ordinary_first_admission_real_app(){
++        use crate::omen_stage_qa as stage;
++        let f=stage::build_visual14().unwrap();let l=f.layout;let mat=l.matrix;let key=(l.chamber.x,l.chamber.z);
++        let package=std::env::temp_dir().join(format!("tc-visual14-ordinary-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++        let(root,entry)=visual_package(&package);struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _cleanup=Cleanup(package.clone());
++        std::fs::write(&entry.save_path,&f.bytes).unwrap();let mut app=App::build(AudioEngine::silent_for_test);
++        app.omen_test_root=Some(fixture_binding(&package,&root));app.current_world=Some(entry.clone());
++        app.load_save_from(&entry.save_path).unwrap();ready(&mut app);app.settings.difficulty=Difficulty::Normal;
++        app.player=Player::new(stage::feet(mat+IVec3::new(0,0,6)));app.fall_peak_y=app.player.pos.y;app.was_on_ground=false;ready(&mut app);
++        let wall=mat+IVec3::new(0,1,3);let lower=wall+IVec3::new(0,-1,0);
++        for p in [wall,lower]{app.world.set_block(p,STONE);}
++        frames(&mut app,2,0.05);assert_eq!(phase(&app),Phase::None);
++        assert!(app.world.camaras.salas.get(&key).is_none_or(|c|c.participantes.is_empty()&&c.restantes+c.vivos==0));
++        for p in [wall,lower]{app.world.set_block(p,crate::block::GLASS);}
++        frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::None);
++        let c=&app.world.camaras.salas[&key];assert!(!c.sombrio);assert_eq!(c.participantes.len(),1);assert_eq!(c.restantes+c.vivos,6);
++        // Existing registered player does not duplicate or reset on a
++        // momentary obstruction; the scoped gate is first-admission only.
++        for p in [wall,lower]{app.world.set_block(p,STONE);}
++        frames(&mut app,1,0.05);let c=&app.world.camaras.salas[&key];assert_eq!(c.participantes.len(),1);assert_eq!(c.restantes+c.vivos,6);assert!(!c.sombrio);
++        reopen_title(&mut app,&entry);let c=&app.world.camaras.salas[&key];assert_eq!(c.participantes.len(),1);assert_eq!(c.restantes+c.vivos,6);assert!(!c.sombrio);assert_eq!(phase(&app),Phase::None);
++        println!("TRIAL_VISUAL14_INITIAL_ORDINARY_OK stone_no_admission=1 glass_register1=1 total6=1 later_block_retains1=1 duplicate0=1 native_reopen1=1 no_omen=1");
++    }
++
++    #[cfg(feature="qa-trial-shared-clock")]
++    #[test]
++    fn visual14_shared_chamber_completed_tick_frame_rates_and_reopen(){
++        use crate::omen_stage_qa as stage;
++        let f=stage::build_visual14().unwrap();let l=f.layout;let mat=l.matrix;let key=(l.chamber.x,l.chamber.z);
++        let mut outcomes=Vec::new();
++        for (frames_per_second,dt) in [(10,0.1),(20,0.05),(60,1./60.)]{
++            let package=std::env::temp_dir().join(format!("tc-trial-shared-{}-{}-{frames_per_second}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++            let(root,entry)=visual_package(&package);
++            struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _cleanup=Cleanup(package.clone());
++            std::fs::write(&entry.save_path,&f.bytes).unwrap();let mut app=App::build(AudioEngine::silent_for_test);
++            app.omen_test_root=Some(fixture_binding(&package,&root));app.current_world=Some(entry.clone());
++            app.load_save_from(&entry.save_path).unwrap();ready(&mut app);app.settings.difficulty=Difficulty::Normal;
++            app.player=Player::new(stage::feet(mat+IVec3::new(0,0,6)));app.fall_peak_y=app.player.pos.y;app.was_on_ground=false;ready(&mut app);
++            let before=app.world.camaras.tick;
++            frames(&mut app,frames_per_second,dt);
++            assert_eq!(app.world.camaras.tick-before,20,"frame rate {frames_per_second}");
++            let c=&app.world.camaras.salas[&key];assert_eq!(c.participantes.len(),1);assert!(!c.sombrio);
++            outcomes.push((c.restantes+c.vivos,c.vivos,c.pausa,phase(&app)));
++            let before=app.world.camaras.tick;let pause=c.pausa;
++            app.screen=ShellScreen::Paused;app.update(0.25);assert_eq!(app.world.camaras.tick,before);assert_eq!(app.world.camaras.salas[&key].pausa,pause);
++            app.screen=ShellScreen::Playing;
++            // A half tick is serialized by the existing OMN2 owner, not a
++            // second chamber accumulator. Native transient mobs return to
++            // the legacy queue on reopen; remaining population is unchanged.
++            let rem_before=frac(&app);
++            frames(&mut app,1,0.025);assert_eq!(app.world.camaras.tick,before);
++            let rem=frac(&app);assert_ne!(rem,0);assert_ne!(rem,rem_before);
++            let total=app.world.camaras.salas[&key].restantes+app.world.camaras.salas[&key].vivos;
++            reopen_title(&mut app,&entry);assert_eq!(frac(&app),rem);
++            let c=&app.world.camaras.salas[&key];assert_eq!(c.restantes+c.vivos,total);assert_eq!(c.pausa,pause);
++            let before=app.world.camaras.tick;frames(&mut app,1,0.025);
++            assert_eq!(app.world.camaras.tick,before+1);assert_eq!(app.world.camaras.salas[&key].pausa,pause-1);
++        }
++        assert_eq!(outcomes.len(),3);assert_eq!(outcomes[0],outcomes[1]);assert_eq!(outcomes[0],outcomes[2]);
++        println!("TRIAL_SHARED_FRAME_CLOCK_OK fps10_ticks20=1 fps20_ticks20=1 fps60_ticks20=1 same_population_pause=3 paused_frozen=3 fractional_native_reopens=3 next_half_tick_once=3");
++    }
++
++    #[cfg(feature="qa-trial-vault-origin")]
++    #[test]
++    fn visual14_vault_native_hit_key_claim_real_app(){
++        use crate::omen_stage_qa as stage;
++        let f=stage::build_visual14().unwrap();let l=f.layout;let key=(l.chamber.x,l.chamber.z);
++        let package=std::env::temp_dir().join(format!("tc-trial-vault-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++        let(root,entry)=visual_package(&package);struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _cleanup=Cleanup(package.clone());
++        std::fs::write(&entry.save_path,&f.bytes).unwrap();let mut app=App::build(AudioEngine::silent_for_test);
++        app.omen_test_root=Some(fixture_binding(&package,&root));app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();ready(&mut app);
++        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,cd::CHAVE,2));
++        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,cd::SOMBRIA,2));
++        let mirrored=l.matrix.x.rem_euclid(16)==7;
++        let ordinary=IVec3::new(l.chamber.x*16+if mirrored{13}else{2},l.matrix.y+2,l.chamber.z*16+13);
++        let ominous=IVec3::new(l.chamber.x*16+if mirrored{2}else{13},ordinary.y,ordinary.z);
++        assert_eq!(app.world.get_block(ordinary),cd::COFRE);assert_eq!(app.world.get_block(ominous),cd::ECLIPSE);
++        fn click(a:&mut App,at:IVec3,slot:usize){
++            a.player=Player::new(stage::feet(at+IVec3::new(0,0,-1)));a.fall_peak_y=a.player.pos.y;a.was_on_ground=false;
++            let target=Vec3::new(at.x as f32+0.5,at.y as f32+0.5,at.z as f32+0.5);let delta=target-a.player.eye();
++            a.player.yaw=(-delta.x).atan2(-delta.z);a.player.pitch=delta.y.atan2((delta.x*delta.x+delta.z*delta.z).sqrt());
++            assert_eq!(crate::raycast::raycast(&a.world,a.player.eye(),a.player.look_dir(),6.).unwrap().block,at);
++            a.survival.inventory.selected=slot;a.use_right(true);
++        }
++        // Remove only test approach obstruction, no vault moved.
++        let fake=[ordinary+IVec3::new(if mirrored{-2}else{2},0,0),ominous+IVec3::new(if mirrored{2}else{-2},0,0)];
++        for (i,at) in [ordinary,ominous,fake[0],fake[1]].into_iter().enumerate(){
++            for q in [at+IVec3::new(0,0,-1),at+IVec3::new(0,1,-1),at+IVec3::new(0,1,0)]{app.world.set_block(q,AIR);}
++            if i>=2{app.world.set_block(at,if i==2{cd::COFRE}else{cd::ECLIPSE});}
++        }
++        let counts=|a:&App|(a.survival.inventory.count_item(cd::CHAVE),a.survival.inventory.count_item(cd::SOMBRIA));
++        let initial_drops=app.drops.len();assert!(app.world.camaras.salas.get(&key).is_none());
++        click(&mut app,ordinary,1);click(&mut app,ominous,0);click(&mut app,fake[0],0);click(&mut app,fake[1],1);
++        assert_eq!(counts(&app),(2,2));assert_eq!(app.drops.len(),initial_drops);assert!(app.world.camaras.salas.get(&key).is_none());
++        click(&mut app,ordinary,0);assert_eq!(counts(&app),(1,2));
++        click(&mut app,ominous,1);assert_eq!(counts(&app),(1,1));
++        assert_eq!(app.world.camaras.salas[&key].abertos.len(),2);
++        assert_eq!(app.drops.len(),initial_drops+4);
++        let drops=app.drops.iter().map(|d|(d.stack.item,d.stack.count)).collect::<Vec<_>>();
++        assert!(drops.contains(&(cd::NUCLEO,1))&&drops.contains(&(cd::PRESSAGIO,1)));
++        click(&mut app,ordinary,0);click(&mut app,ominous,1);assert_eq!(counts(&app),(1,1));assert_eq!(app.drops.len(),initial_drops+4);
++        reopen_title(&mut app,&entry);
++        assert_eq!(counts(&app),(1,1));assert_eq!(app.world.camaras.salas[&key].abertos.len(),2);assert_eq!(app.drops.len(),initial_drops+4);
++        assert_eq!(app.drops.iter().map(|d|(d.stack.item,d.stack.count)).collect::<Vec<_>>(),drops);
++        click(&mut app,ordinary,0);click(&mut app,ominous,1);assert_eq!(counts(&app),(1,1));assert_eq!(app.drops.len(),initial_drops+4);
++        println!("TRIAL_VAULT_NATIVE_KEY_CLAIM_OK wrong_key2 placed_wrong_origin2 debit2 independent_claims2 native_reopen1 legacy_reward_stacks4 repeat_before2 repeat_after2 duplicate0");
++    }
++
++    #[cfg(feature="qa-trial-vault-origin")]
++    #[test]
++    fn trial_visual_prepared_native_g31_app_kit(){
++        use crate::omen_stage_qa as stage;
++        let Some(source)=std::env::var_os("TECHCRAFT_TEST_TRIAL_VISUAL_NATIVE")else{return;};
++        let source=std::path::PathBuf::from(source);assert!(source.is_absolute());
++        let raw=std::fs::read(&source).unwrap();let loaded=save::game_from_bytes(&raw).unwrap();
++        let l=stage::layout().unwrap();assert!(signed_scope_world(RoomScope::Visual14,&loaded.world));assert_eq!(loaded.player.as_ref().unwrap().pos,stage::feet(l.landing));
++        // G31 does not have the new explicit process capability. The
++        // staged native world MUST stay rejected on the production path.
++        assert!(open_authenticated(&source,&loaded.world).is_none());
++        let package=std::env::temp_dir().join(format!("tc-trial-g31-kit-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++        let(root,entry)=visual_package(&package);struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _cleanup=Cleanup(package.clone());
++        std::fs::write(&entry.save_path,&raw).unwrap();let mut app=App::build(AudioEngine::silent_for_test);
++        app.omen_test_root=Some(fixture_binding(&package,&root));app.current_world=Some(entry.clone());
++        app.load_save_from(&entry.save_path).unwrap();ready(&mut app);app.settings.difficulty=Difficulty::Normal;
++        for (id,n) in [(crate::item::ITEM_STONE,16),(crate::item::ITEM_GLASS,16),(crate::item::ITEM_IRON_PICKAXE,1),(cd::CHAVE,2),(cd::SOMBRIA,2)]{
++            assert_eq!(app.survival.inventory.count_item(id),n);
++        }
++        app.survival.inventory.selected=0;app.mouse_right=true;app.use_right(true);frames(&mut app,32,0.05);app.mouse_right=false;
++        assert_eq!(phase(&app),Phase::Bad{level:1,ticks:120000});frames(&mut app,1,0.05);assert!(matches!(phase(&app),Phase::Bad{..}));
++        let target=l.matrix+IVec3::new(0,0,6);app.player=Player::new(stage::feet(target));app.fall_peak_y=app.player.pos.y;app.was_on_ground=false;ready(&mut app);
++        let wall=l.matrix+IVec3::new(0,1,3);for p in [wall,wall+IVec3::new(0,-1,0)]{app.world.set_block(p,STONE);}
++        frames(&mut app,1,0.05);assert!(matches!(phase(&app),Phase::Bad{..}));
++        for p in [wall,wall+IVec3::new(0,-1,0)]{app.world.set_block(p,crate::block::GLASS);}
++        frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:18000});
++        frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17999});
++        reopen_title(&mut app,&entry);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17999});
++        assert_eq!(app.survival.inventory.count_item(cd::CHAVE),2);assert_eq!(app.survival.inventory.count_item(cd::SOMBRIA),2);
++        assert_eq!(std::fs::read(&source).unwrap(),raw);
++        println!("TRIAL_VISUAL_G31_PREPARED_APP_OK native_kit5=1 yellow_blocked1 stone_blocked1 glass_convert1 trial_reopen1 keys_preserved2 G31_production_refused1 source_unchanged1");
++    }
++
++    #[cfg(not(feature="qa-omen-visual14"))]
++    #[test]
++    fn omen_visual14_feature_off_refuses_fresh_native_marker_world(){
++        let package=std::env::temp_dir().join(format!("tc-visual14-off-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++        struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++        std::fs::create_dir(&package).unwrap();let _cleanup=Cleanup(package.clone());
++        let root=package.join("qa-end-nativo");std::fs::create_dir(&root).unwrap();
++        let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA agouro visual 14",SEED,GameMode::Survival.name()).unwrap();
++        std::fs::write(root.join("qa-omen-visual14-root.txt"),b"TECHCRAFT QA OMEN VISUAL14 ROOT 1
++").unwrap();
++        std::fs::write(entry.dir.join("qa-omen-visual14-world.txt"),b"TECHCRAFT QA OMEN VISUAL14 WORLD 1
++").unwrap();
++        let mut w=World::new(SEED);w.set_block_quiet(MARK,crate::block::GOLD_BLOCK);w.set_block_quiet(crate::omen_qa::VISUAL14_MARK,crate::block::DIAMOND_BLOCK);
++        let feet=Vec3::new(1.5,141.,1.5);let player=PlayerSave::new(feet,0.,0.,feet,SurvivalState::new());
++        save::save_game(&w,&player,&Default::default(),&entry.save_path).unwrap();
++        let original=std::fs::read(&entry.save_path).unwrap();assert!(claims_visual14_world(&save::game_from_bytes(&original).unwrap().world));
++        let mut app=App::build(AudioEngine::silent_for_test);app.omen_test_root=Some(fixture_binding(&package,&root));app.current_world=Some(entry.clone());
++        assert!(open_for_root(&root,&entry.save_path,&w).is_none());
++        assert!(app.load_save_from(&entry.save_path).is_err());assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
++        println!("TRIAL_VISUAL14_FEATURE_OFF_OK fresh_native_refused=1 source_unchanged=1");
++    }
++
+     #[test]
+     fn omen_prepared_stage_real_process(){
+         if std::env::var_os("TECHCRAFT_TEST_OMEN_STAGE_PROCESS").as_deref()!=Some(std::ffi::OsStr::new("1")){return;}
