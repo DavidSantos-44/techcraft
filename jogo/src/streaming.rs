@@ -274,6 +274,8 @@ pub struct ChunkStreamer {
     qa_hold_departures:bool,
     #[cfg(all(test,feature="qa-spring-runtime-session"))]
     qa_departure:Option<ChunkPos>,
+    #[cfg(all(test,feature="qa-spring-runtime-session"))]
+    qa_reactivated:Option<ChunkPos>,
 }
 
 impl ChunkStreamer {
@@ -291,6 +293,8 @@ impl ChunkStreamer {
             qa_hold_departures:false,
             #[cfg(all(test,feature="qa-spring-runtime-session"))]
             qa_departure:None,
+            #[cfg(all(test,feature="qa-spring-runtime-session"))]
+            qa_reactivated:None,
         }
     }
 
@@ -429,6 +433,12 @@ impl ChunkStreamer {
                 // Se o jogador voltou ou se tornou editado, o residente
                 // é autoritativo. Reconstrução ativa via plan.loaded.
                 if p.chebyshev(center)<=self.config.radius||world.chunk(p).is_none_or(|c|c.edited){
+                    if p.chebyshev(center)<=self.config.radius&&world.contains_chunk(p)&&self.active.insert(p){
+                        // Reentrada de residente válido não compete com
+                        // orçamento de geração (worker cancelando pode
+                        // ainda estar ocupado e room=0).
+                        self.qa_reactivated=Some(p);
+                    }
                     self.qa_departure=None;self.center=None;
                 }
             }
@@ -504,6 +514,8 @@ impl ChunkStreamer {
     pub fn plan(&mut self, world: &mut World, center: ChunkPos, max_requests: usize) -> StreamPlan {
         let (unloaded, cancelled) = self.housekeeping(world, center);
         let mut plan = StreamPlan { unloaded, cancelled, ..Default::default() };
+        #[cfg(all(test,feature="qa-spring-runtime-session"))]
+        if let Some(p)=self.qa_reactivated.take(){plan.loaded.push(p);}
         let mut budget = max_requests;
         #[cfg(all(test,feature="qa-spring-runtime-session"))]
         if self.qa_hold_departures&&self.qa_departure.is_some(){budget=0;}

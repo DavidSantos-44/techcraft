@@ -2259,13 +2259,26 @@ struct QaArrivalState {
     stale:usize,
     cancelled:usize,
     completed:usize,
+    departure_enabled:bool,
+    departure_lane:crate::spring_departure_txn_qa::DepartureLane,
+    departure_target:Option<ChunkPos>,
+    departures:usize,
+    departure_cancelled:usize,
+    departure_stale:usize,
+    departure_costs:Vec<f64>,
+    departure_captures:Vec<f64>,
+    departure_commits:Vec<f64>,
+    departure_workers:Vec<f64>,
 }
 #[cfg(all(test,feature="qa-spring-runtime-session"))]
 impl QaArrivalState {
     fn new(identity:crate::spring_runtime::Identity,world_epoch:u64)->Self{
         Self{identity,world_epoch,serial:0,stamped:false,target:None,lane:crate::spring_arrival_txn_qa::Lane::Idle,
-            costs:Vec::new(),captures:Vec::new(),commits:Vec::new(),profiles:Vec::new(),callbacks:Vec::new(),staged:0,stale:0,cancelled:0,completed:0}
+            costs:Vec::new(),captures:Vec::new(),commits:Vec::new(),profiles:Vec::new(),callbacks:Vec::new(),staged:0,stale:0,cancelled:0,completed:0,departure_enabled:false,
+            departure_lane:crate::spring_departure_txn_qa::DepartureLane::Idle,departure_target:None,
+            departures:0,departure_cancelled:0,departure_stale:0,departure_costs:Vec::new(),departure_captures:Vec::new(),departure_commits:Vec::new(),departure_workers:Vec::new()}
     }
+    fn busy(&self)->bool{self.lane.busy()||self.departure_lane.busy()}
 }
 
 struct App {
@@ -2972,10 +2985,15 @@ impl App {
             self.generation.spring_room().map_or(room,|limit|room.min(limit))
         }else{room};
         #[cfg(all(test,feature="qa-spring-runtime-session"))]
-        let room=if self.qa_arrival.as_ref().is_some_and(|q|q.lane.busy()){0}else{room};
+        let room=if self.qa_arrival.as_ref().is_some_and(|q|q.busy()){0}else{room};
         let plan = self.streamer.plan(&mut self.world, center, room);
         #[cfg(all(test,feature="qa-spring-runtime-session"))]
-        if let Some(q)=&mut self.qa_arrival{if q.target.is_some_and(|p|plan.cancelled.contains(&p)){q.lane.cancel();q.target=None;q.cancelled+=1;}}
+        if let Some(q)=&mut self.qa_arrival{
+            if q.target.is_some_and(|p|plan.cancelled.contains(&p)){q.lane.cancel();q.target=None;q.cancelled+=1;}
+            if q.departure_target.is_some_and(|p|self.streamer.qa_departure_pending()!=Some(p)){
+                q.departure_lane.cancel();q.departure_target=None;q.departure_cancelled+=1;
+            }
+        }
         #[cfg(feature="experimental-natural-springs")]
         if self.world.dimension==Dimension::Overworld&&self.generation.has_spring(){
             for &pos in &plan.cancelled{self.generation.cancel_spring(pos);}
@@ -3047,6 +3065,11 @@ impl App {
         if self.qa_arrival.as_ref().is_some_and(|q|q.lane.busy()){
             if !budget.allow(StreamQueue::Insert){return 0;}
             return self.qa_advance_arrival(budget);
+        }
+        #[cfg(all(test,feature="qa-spring-runtime-session"))]
+        if self.qa_arrival.as_ref().is_some_and(|q|q.departure_enabled&&(q.departure_lane.busy()||self.streamer.qa_departure_pending().is_some())){
+            if budget.allow(StreamQueue::Insert){self.qa_advance_departure(budget);}
+            return 0;
         }
         let mut inserted = 0;
         let mut discarded = 0;
@@ -3188,6 +3211,50 @@ impl App {
         if ready.is_some()&&q.callbacks.len()<4096{q.callbacks.push(callback_start.elapsed().as_secs_f64()*1000.);}
         budget.spend(StreamQueue::Insert,ms as f32);
         usize::from(ready.is_some())
+    }
+
+
+    #[cfg(all(test,feature="qa-spring-runtime-session"))]
+    fn qa_advance_departure(&mut self,budget:&mut FrameBudget){
+        let frame=Instant::now();let mut removed=None;let mut attempted=false;
+        {
+            let q=self.qa_arrival.as_mut().unwrap();
+            assert!(!q.lane.busy(),"um worker compartilhado chegada/saída");
+            if q.world_epoch!=self.stream_epoch||q.identity.seed!=self.world.seed||self.world.dimension!=Dimension::Overworld{
+                q.departure_lane.cancel();q.departure_target=None;
+            }
+            if !q.departure_lane.busy(){
+                if let Some(pos)=self.streamer.qa_departure_pending(){
+                    // Não consome Ready de geração enquanto existe
+                    // saída retida. Só submit QA stamped, sem fallback.
+                    if q.stamped&&q.world_epoch==self.stream_epoch&&q.identity.seed==self.world.seed&&self.world.dimension==Dimension::Overworld&&q.serial!=u64::MAX{
+                        q.serial+=1;let t=Instant::now();
+                        if q.departure_lane.submit_stamped(q.identity,q.serial,&self.world,&self.streamer,pos){q.departure_target=Some(pos);}
+                        if q.departure_captures.len()<4096{q.departure_captures.push(t.elapsed().as_secs_f64()*1000.);}
+                    }
+                }
+            }else{
+                let capture=q.departure_lane.capturing();let t=Instant::now();q.departure_lane.advance(&self.world);
+                if capture&&q.departure_captures.len()<4096{q.departure_captures.push(t.elapsed().as_secs_f64()*1000.);}
+                if let Some(stage)=q.departure_lane.take(){
+                    if let Some(pos)=q.departure_target.take(){
+                        attempted=true;if q.departure_workers.len()<4096{q.departure_workers.push(stage.worker_ms);}
+                        let (ok,_)=stage.commit_profiled(q.identity,q.serial,&mut self.world,&mut self.streamer);
+                        if ok{q.departures+=1;removed=Some(pos);}else{q.departure_stale+=1;}
+                    }
+                }
+            }
+        }
+        if let Some(pos)=removed{
+            // Outros callbacks de unload já aconteceram ao sair do
+            // ativo. Só agora a ausência e a luz final existem.
+            assert!(!self.world.contains_chunk(pos)&&!self.streamer.is_active(pos));
+            self.queue_chunk_and_neighbors(pos);
+        }
+        let ms=frame.elapsed().as_secs_f64()*1000.;let q=self.qa_arrival.as_mut().unwrap();
+        if q.departure_costs.len()<4096{q.departure_costs.push(ms);}
+        if attempted&&q.departure_commits.len()<4096{q.departure_commits.push(ms);}
+        budget.spend(StreamQueue::Insert,ms as f32);
     }
 
     fn queue_chunk_and_neighbors(&mut self, pos: ChunkPos) {
@@ -8993,7 +9060,7 @@ impl App {
         self.campfire_view.clear();
         self.falling.suspend_all();
         #[cfg(all(test,feature="qa-spring-runtime-session"))]
-        if let Some(q)=&mut self.qa_arrival{q.lane.cancel();q.target=None;}
+        if let Some(q)=&mut self.qa_arrival{q.lane.cancel();q.target=None;q.departure_lane.cancel();q.departure_target=None;}
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
         #[cfg(feature = "experimental-mesh-sections-app")]
         if let Some(state)=&mut self.mesh_partial {state.gate.reset_epoch(self.stream_epoch);}
@@ -14580,7 +14647,7 @@ impl ApplicationHandler for App {
                     #[cfg(feature="experimental-natural-springs")]
                     let insert_eligible = self.generation.has_stream_work();
                     #[cfg(all(test,feature="qa-spring-runtime-session"))]
-                    let insert_eligible=insert_eligible||self.qa_arrival.as_ref().is_some_and(|q|q.lane.busy());
+                    let insert_eligible=insert_eligible||self.qa_arrival.as_ref().is_some_and(|q|q.busy()||(q.departure_enabled&&self.streamer.qa_departure_pending().is_some()));
                     let eligible = [
                         insert_eligible,
                         !self.mesh_ready.is_empty(),

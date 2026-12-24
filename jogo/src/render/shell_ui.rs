@@ -3567,4 +3567,103 @@ mod natural_spring_menu_tests {
         println!("SPRING_ARRIVAL_APP_OK pending_frames={pending_frames} no_mesh=1 no_collision=1 no_interaction=1 ready=1 light_exact=1 resident_wins=1 cancel=1 re_request=1 source_unchanged=1 frames={} frame_p95_ms={:.4} capture_p95_ms={:.4} commit_p95_ms={:.4} budget_ok={} test_only=1",q.costs.len(),p95(&q.costs),p95(&q.captures),p95(&q.commits),u8::from(p95(&q.costs).max(p95(&q.captures)).max(p95(&q.commits))<=0.5));
     }
 
+
+    #[cfg(feature="qa-spring-runtime-session")]
+    #[test]
+    #[ignore="App real QA: chegada/saída estampadas, um worker, reentrada room0"]
+    fn certified_stamp_app_arrival_departure_shared_reentry_room_zero(){
+        use crate::{spring_runtime::{Identity,Snapshot,PROVIDER_RECIPE},streaming::{FrameBudget,ChunkStreamer,StreamConfig},
+            spring_arrival_txn_qa::same_raw};
+        let root=Scratch(std::env::temp_dir().join(format!("tc-departure-app-{}-{}",std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
+        let worlds=root.0.join("mundo-nascentes-piloto").join(WORLDS_DIR);std::fs::create_dir_all(&worlds).unwrap();
+        let (prepared,ready,_)=crate::spring_pilot::qa_provider_app_fixture();let spawn=prepared.spawn();
+        let center=ChunkPos::from_world(spawn.0,spawn.2);let identity=Identity{world:91,seed:0,profile_epoch:1,recipe:PROVIDER_RECIPE};
+        let mut trial=App::build(AudioEngine::silent_for_test);trial.config.radius=1;trial.config.load_budget=1;trial.config.insert_budget=1;
+        trial.publish_spring_world(&worlds,"Saída e retorno atômicos",0,GameMode::Survival,None,prepared);
+        assert_eq!(trial.screen,ShellScreen::Playing);let source=trial.current_world.clone().unwrap();let original=std::fs::read(&source.save_path).unwrap();
+        let b=[center.offset(2,0),center.offset(1,0),center.offset(2,1),center.offset(2,-1)].into_iter()
+            .find(|&p|trial.world.chunk(p).is_some_and(|c|!c.edited)&&trial.world.contains_chunk(p.offset(-1,0))).unwrap();
+        let a=b.offset(-1,0);let expected=std::sync::Arc::clone(&ready[&b]);assert_eq!(expected.get(0,230,8),crate::block::AIR);
+        let snapshot=Snapshot::qa_certified(identity,0,ready,std::collections::HashSet::new());
+        let (pool,_)=crate::jobs::GenerationPool::with_qa_spring_runtime(snapshot,trial.stream_epoch).unwrap();trial.generation=pool;
+        trial.streamer=ChunkStreamer::new(StreamConfig{radius:1,unload_margin:0,load_budget:1});
+        trial.streamer.qa_hold_departures();assert_eq!(trial.streamer.prime_resident_only(&trial.world,a,0),vec![a]);
+        assert_eq!(trial.streamer.prime_resident_only(&trial.world,b,0),vec![b]);
+        trial.qa_arrival=Some(QaArrivalState::new(identity,trial.stream_epoch));
+        {let q=trial.qa_arrival.as_mut().unwrap();q.stamped=true;q.departure_enabled=true;}
+        let (bx,bz)=b.origin();let glow=IVec3::new(bx,230,bz+8);let watched=IVec3::new(bx-1,230,bz+8);
+        let set_source=|app:&mut App|{
+            assert!(!app.world.chunk(b).unwrap().edited);
+            app.world.ensure_chunk(b).set(0,230,8,crate::block::GLOWSTONE);
+            let all:Vec<_>=app.world.chunks().map(|c|c.pos).collect();app.world.relight_positions(&all);
+            assert_eq!(app.world.get_light(watched).1,14);
+        };
+        set_source(&mut trial);
+        let locate=|app:&mut App,p:ChunkPos|{let (x,z)=p.origin();app.player.pos=Vec3::new(x as f32+8.5,230.,z as f32+8.5);app.player.vel=Vec3::new(0.,0.,0.);};
+        let insert=|app:&mut App|{
+            let q=app.qa_arrival.as_ref().unwrap();assert!(!(q.lane.busy()&&q.departure_lane.busy()));
+            let eligible=app.generation.has_stream_work()||q.busy()||app.streamer.qa_departure_pending().is_some();
+            let mut budget=FrameBudget::new([eligible,false,false],[3.5,0.4,1.3]);app.insert_ready(&mut budget)
+        };
+        let step=|app:&mut App|{app.plan_streaming();insert(app)};
+        let check_reference=|app:&App|{
+            let mut reference=World::spring_probe_from_chunks(app.world.seed,app.world.chunks().cloned().collect());
+            let all:Vec<_>=reference.chunks().map(|c|c.pos).collect();reference.relight_positions(&all);
+            for live in app.world.chunks(){let c=reference.chunk(live.pos).unwrap();assert!(live.sky_light()==c.sky_light()&&live.block_light()==c.block_light());}
+        };
+        // A continua ativo, B fora do raio. B perde mesh mas conserva
+        // residente e luz correta, sem ausência/collision inventada.
+        let away=a.offset(-1,0);locate(&mut trial,away);let mesh_before=trial.mesh_version.get(&a).copied().unwrap_or(0);
+        trial.plan_streaming();assert_eq!(trial.streamer.qa_departure_pending(),Some(b));
+        assert!(trial.streamer.is_active(a)&&!trial.streamer.is_active(b)&&trial.world.contains_chunk(b));
+        assert!(!trial.mesh_queued.contains(&b));assert_eq!(trial.world.get_light(watched).1,14);
+        let start=Instant::now();let mut held_frames=0;
+        while trial.world.contains_chunk(b){
+            step(&mut trial);
+            if trial.world.contains_chunk(b){
+                assert!(!trial.streamer.is_active(b));assert_eq!(trial.world.get_light(watched).1,14);held_frames+=1;
+            }
+            assert!(start.elapsed()<Duration::from_secs(30));std::thread::sleep(Duration::from_micros(250));
+        }
+        assert!(held_frames>=12);assert_eq!(trial.world.get_light(watched).1,0);assert!(!trial.spring_interaction_ready(glow));
+        assert!(trial.mesh_version.get(&a).copied().unwrap_or(0)>mesh_before);
+        assert_eq!(trial.qa_arrival.as_ref().unwrap().departures,1);check_reference(&trial);
+        // Reentrada fria real: provider devolve o chunk certificado
+        // original, sem o glow sintético não editado.
+        locate(&mut trial,b);let start=Instant::now();let mut pending_frames=0;
+        while !trial.streamer.is_active(b){
+            step(&mut trial);
+            if !trial.streamer.is_active(b){assert!(!trial.world.contains_chunk(b)&&!trial.mesh_queued.contains(&b));pending_frames+=1;}
+            assert!(start.elapsed()<Duration::from_secs(30));std::thread::sleep(Duration::from_micros(250));
+        }
+        assert!(pending_frames>=12);assert!(same_raw(trial.world.chunk(b).unwrap(),&expected));
+        assert_eq!(trial.world.get_block(glow),crate::block::AIR);assert_eq!(trial.world.get_light(watched).1,0);check_reference(&trial);
+        // Reentrada ANTES da remoção, enquanto worker ainda ocupa lane:
+        // room=0 não impede plan.loaded/mesh do residente válido.
+        set_source(&mut trial);locate(&mut trial,away);step(&mut trial);
+        assert_eq!(trial.streamer.qa_departure_pending(),Some(b));
+        for _ in 0..12{step(&mut trial);}
+        assert!(trial.qa_arrival.as_ref().unwrap().departure_lane.busy());
+        locate(&mut trial,b);trial.plan_streaming();
+        assert!(trial.streamer.is_active(b)&&trial.world.contains_chunk(b)&&trial.mesh_queued.contains(&b));
+        assert!(trial.qa_arrival.as_ref().unwrap().departure_target.is_none());assert_eq!(trial.world.get_light(watched).1,14);
+        let start=Instant::now();while trial.qa_arrival.as_ref().unwrap().departure_lane.busy(){
+            step(&mut trial);assert!(trial.world.contains_chunk(b));assert!(start.elapsed()<Duration::from_secs(30));std::thread::sleep(Duration::from_micros(250));
+        }
+        assert_eq!(trial.qa_arrival.as_ref().unwrap().departure_cancelled,1);
+        // Edição durante retenção é autoritativa e não removida.
+        locate(&mut trial,away);step(&mut trial);assert_eq!(trial.streamer.qa_departure_pending(),Some(b));
+        trial.world.set_block(glow,crate::block::STONE);trial.plan_streaming();
+        let start=Instant::now();while trial.qa_arrival.as_ref().unwrap().departure_lane.busy(){
+            step(&mut trial);assert!(trial.world.contains_chunk(b));assert!(start.elapsed()<Duration::from_secs(30));std::thread::sleep(Duration::from_micros(250));
+        }
+        assert!(trial.world.contains_chunk(b)&&trial.world.chunk(b).unwrap().edited);assert_eq!(trial.world.get_block(glow),crate::block::STONE);
+        assert_eq!(trial.world.get_light(watched).1,0);assert_eq!(std::fs::read(&source.save_path).unwrap(),original);
+        let q=trial.qa_arrival.as_ref().unwrap();assert_eq!(q.departures,1);assert_eq!(q.departure_cancelled,2);assert_eq!(q.departure_stale,0);assert!(q.completed>=1);
+        let max=|v:&[f64]|v.iter().copied().fold(0.,f64::max);
+        let (dep,commit,capture,worker,arr)=(max(&q.departure_costs),max(&q.departure_commits),max(&q.departure_captures),max(&q.departure_workers),max(&q.costs));
+        println!("SPRING_SHARED_APP_ARRIVAL_DEPARTURE_OK held_frames={held_frames} pending_frames={pending_frames} worker=1 before_light=14 after_light=0 cold_ready=1 no_ghost=1 reentry_room0=1 edit_wins=1 cancel=2 source_unchanged=1 departure_frame_max_ms={dep:.4} departure_commit_max_ms={commit:.4} departure_capture_max_ms={capture:.4} departure_worker_max_ms={worker:.4} arrival_frame_max_ms={arr:.4} budget_ok={} test_only=1",u8::from(dep<=0.5&&commit<=0.5&&capture<=0.5&&arr<=0.5&&worker<=25000.));
+    }
+
 }

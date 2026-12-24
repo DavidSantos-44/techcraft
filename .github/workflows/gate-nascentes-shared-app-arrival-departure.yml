@@ -1,0 +1,56 @@
+name: "TechCraft QA: App real saída e chegada stamped, reentrada room0"
+on:
+  push:
+    branches: ['dot/qa-nascentes-shared-app-arrival-departure']
+permissions:
+  contents: read
+jobs:
+  global:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 1
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Retenção e reentrada Streamer headless
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,qa-spring-runtime-session --lib canonical_departure_transaction_hold_remove_reentry_edit -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_DEPARTURE_TXN_OK')){throw 'Saída headless regressou'}
+      - name: App stamped chegada anterior e ida/volta completa
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,qa-spring-runtime-session --lib certified_stamped_arrival_app_pending_commit_cancel_and_resident -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_ARRIVAL_APP_OK') -or -not ($out -cmatch 'SPRING_STAMP_APP_BUDGET stamped=true')){throw 'Chegada stamped regressou'}
+          $out=@(cargo +stable test --locked --release --features render,qa-spring-runtime-session --lib certified_stamp_app_arrival_departure_shared_reentry_room_zero -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_SHARED_APP_ARRIVAL_DEPARTURE_OK')){throw 'App ida/volta não comprovado'}
+      - name: Controle comum sem feature
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao --test dot_voo_streaming --test dot_gravidade_runtime
+          if($LASTEXITCODE -ne 0){throw 'Água/relight/streaming comum regressaram'}
