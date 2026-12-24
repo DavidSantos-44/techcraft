@@ -358,7 +358,7 @@ fn geral28_pearl_scope_exact_and_legacy_manifest(){
 
 #[cfg(test)]
 #[test]
-fn geral29_mansion_scope_retains_pearl_and_dual_identity(){
+fn geral29_mansion_scope_exact_retains_pearl_and_dual_identity(){
     use std::time::{SystemTime,UNIX_EPOCH};
     let root=std::env::temp_dir().join(format!("tc-geral29-scope-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
     std::fs::create_dir_all(root.join("mundos/qa-pearl-clock")).unwrap();
