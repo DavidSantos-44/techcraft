@@ -1,0 +1,60 @@
+name: "Independent QA: four Geral24 corrections on exact Muse"
+on:
+  push:
+    branches: ['dot/audit-muse-four-eee573']
+permissions:
+  contents: read
+jobs:
+  focal:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact source parent notwithstanding workflow-only audit commit
+        run: |
+          $parent=git rev-parse HEAD^
+          if($parent -ne 'eee57325105e9a8f5b79e029160d28bb7861a460'){throw "wrong Muse parent $parent"}
+          $changed=@(git diff --name-only HEAD^ HEAD)
+          if($changed.Count -ne 1 -or $changed[0] -ne '.github/workflows/gate-audit-muse-four.yml'){throw "source changed: $changed"}
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Portal End synthetic compositor and pack
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,experimental-jukebox,experimental-jukebox-loot,experimental-hidden-effects,experimental-beacon-parity,qa-end-native end_portal_starfield_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'END_PORTAL_STARFIELD_OK') -or -not ($out -cmatch 'END_PORTAL_PACK_OK')){throw 'portal focal'}
+      - name: Jukebox metadata only then silent existing App
+        if: always()
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,experimental-jukebox,experimental-jukebox-loot,experimental-hidden-effects,experimental-beacon-parity,qa-end-native jukebox::tests::catalogo_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'JUKEBOX_VANILLA_JAR_FORM_OK discs=19 rejected=0')){throw 'jukebox metadata'}
+          cargo +stable test --locked --lib --features render,audio,experimental-jukebox,experimental-jukebox-loot,experimental-hidden-effects,experimental-beacon-parity,qa-end-native jukebox_app_coloca_toca_salva_reabre_ejeta_comparador -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'silent App jukebox'}
+      - name: Husk mechanics and App
+        if: always()
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,experimental-jukebox,experimental-jukebox-loot,experimental-hidden-effects,experimental-beacon-parity,qa-end-native husk -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'HUSK_HUNGER_NORMAL_PLAY_OK') -or -not ($out -cmatch 'HUSK_HUNGER_APP_OK')){throw 'husk app'}
+      - name: Native End cities and old city profile regression
+        if: always()
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,experimental-jukebox,experimental-jukebox-loot,experimental-hidden-effects,experimental-beacon-parity,qa-end-native end_city::tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'END_CITY_NATIVA seed=42')){throw 'native city'}
+          cargo +stable test --locked --lib --features render,audio,experimental-jukebox,experimental-jukebox-loot,experimental-hidden-effects,experimental-beacon-parity,qa-end-native navio_primeiro_abre_no_jogo_preserva_mundos_antigos_e_nao_recria_elitro -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'city profile App'}
+          cargo +stable test --locked --lib --features render,audio,experimental-jukebox,experimental-jukebox-loot,experimental-hidden-effects,experimental-beacon-parity,qa-end-native vitoria_e_perola_abrem_ida_e_volta_no_mesmo_end -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'End travel App'}
