@@ -69,8 +69,8 @@ fn entry(root:&Path)->WorldEntry{
 const ACTOR:Vec3=Vec3::new(3.5,41.5,8.5);
 const EYE:Vec3=Vec3::new(3.5,43.,8.5);
 const AIM:Vec3=Vec3::new(1.,-0.36,0.);
-fn fixture(root:&Path,luck:u8,lure:u8,rng:u64,open:bool)->(App,ItemStack){
-    let mut app=App::build(AudioEngine::silent_for_test);
+fn fixture(root:&Path,luck:u8,lure:u8,rng:u64,open:bool)->(Box<App>,ItemStack){
+    let mut app=Box::new(App::build(AudioEngine::silent_for_test));
     app.world=World::new(codec::SEED);app.base_seed=codec::SEED;app.inactive.clear();
     app.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
     for z in 1..15{for x in 1..15{
@@ -131,14 +131,15 @@ fn reel(app:&mut App,rod:ItemStack,expected:Category,item:Option<(crate::item::I
     assert_eq!(app.survival.inventory,inv);assert_eq!(app.survival.experience.total,xp);assert_eq!(app.drops,drops);
     result
 }
-fn roundtrip(mut app:App,rod:ItemStack,expected_reward:ItemStack,xp:u32){
+fn roundtrip(mut app:Box<App>,rod:ItemStack,expected_reward:ItemStack,xp:u32){
     let path=app.current_world.as_ref().unwrap().save_path.clone();
     app.save_and_title();assert_eq!(app.screen,ShellScreen::Title,"{}",app.error_message);
     let bytes=fs::read(&path).unwrap();assert!(save::game_from_bytes(&bytes).is_err());
     let (native,_)=codec::decode(&bytes,&app.items).unwrap();
     assert_eq!(save::game_from_bytes(&native).unwrap().player.unwrap().survival.inventory.slots[0],
         Some(ItemStack{components:ItemComponents::EMPTY,..rod}));
-    let mut reopened=App::build(AudioEngine::silent_for_test);reopened.refresh_worlds();
+    drop(app);
+    let mut reopened=Box::new(App::build(AudioEngine::silent_for_test));reopened.refresh_worlds();
     let shown=reopened.worlds.iter().find(|e|e.slug==codec::SLUG).unwrap().clone();
     reopened.start_loading("Abrir Pesca QA",PendingAction::Open(shown));
     for _ in 0..5{reopened.shell_after_draw();}

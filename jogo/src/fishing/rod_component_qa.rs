@@ -135,7 +135,7 @@ impl Fishing{
     }
 }
 pub(crate) fn award_typed_qa(reward:ItemStack,xp:u8,state:&mut crate::survival::SurvivalState,items:&ItemRegistry)->Option<CatchAward>{
-    if !(1..=6).contains(&xp)||!state.inventory.held().is_some_and(|s|levels(s,items).is_some()){return None;}
+    if !(1..=6).contains(&xp)||!state.inventory.slots.get(state.inventory.selected).copied().flatten().is_some_and(|s|levels(s,items).is_some()){return None;}
     award_reward(reward,u32::from(xp),state,items)
 }
 #[test]

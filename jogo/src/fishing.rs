@@ -443,7 +443,7 @@ pub fn award_catch_report(
     items: &crate::item::ItemRegistry,
 ) -> Option<CatchAward> {
     use crate::item::{ItemStack, ITEM_COD, ITEM_ENCHANTED_BOOK, ITEM_FISHING_ROD, ITEM_LEATHER, ITEM_PUFFERFISH, ITEM_SALMON, ITEM_TROPICAL_FISH};
-    if !state.inventory.held().is_some_and(|s|s.item==ITEM_FISHING_ROD){return None;}
+    if !state.inventory.slots.get(state.inventory.selected).copied().flatten().is_some_and(|s|s.item==ITEM_FISHING_ROD){return None;}
     // Lixo/tesouro ainda são recompensa própria. A sub-tabela de
     // espécies locais só entra inteira e não muda essas classes.
     let id = match catch {
