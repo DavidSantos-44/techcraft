@@ -4172,18 +4172,21 @@ fn qa_grindstone_original_local_1211_readonly(){
     let path=std::env::var_os("TECHCRAFT_JAVA_REF").expect("JAR original local");
     let path=Path::new(&path);
     let (mut file,entries)=zip_index(path).expect("JAR local");
-    let versions:Vec<_>=entries.iter().filter(|(name,_)|name=="version.json").collect();
-    assert_eq!(versions.len(),1);
-    let entry=&versions[0].1;
-    assert!(entry.compressed_size<=32*1024&&entry.uncompressed_size<=32*1024);
-    let data=extract_zip_entry(&mut file,entry,32*1024).unwrap();
-    assert_eq!(crate::texpack::crc32(&data),entry.crc);
-    assert_eq!(parse_json(&data).unwrap().get("id").and_then(Json::as_str),Some("1.21.1"));
-    let pieces=read_pieces(path).unwrap();
-    let tags=bake_tags(&pieces.tags,&IdResolver::new());
+    let mut unique=|name:&str|{
+        let found:Vec<_>=entries.iter().filter(|(entry,_)|entry==name).collect();assert_eq!(found.len(),1,"entrada local ausente/duplicada: {name}");
+        let entry=&found[0].1;assert!(entry.compressed_size<=32*1024&&entry.uncompressed_size<=32*1024);
+        let data=extract_zip_entry(&mut file,entry,32*1024).unwrap();assert_eq!(crate::texpack::crc32(&data),entry.crc);data
+    };
+    let version=unique("version.json");
+    assert_eq!(parse_json(&version).unwrap().get("id").and_then(Json::as_str),Some("1.21.1"));
+    let recipe=unique("data/minecraft/recipe/grindstone.json");
+    let planks=unique("data/minecraft/tags/item/planks.json");
+    // Only three requested files in RAM. If this tag is not directly
+    // resolvable, fail closed rather than assume a missing reference.
+    let tags=bake_tags(&[("item/planks".into(),planks)],&IdResolver::new());
     let resolver=IdResolver::new().with_tags(std::rc::Rc::new(tags.clone()));
     let mut data=VanillaData::default();data.tags=tags;
-    bake_recipes(&mut data,&pieces.recipes,&resolver);
+    bake_recipes(&mut data,&[("grindstone".into(),recipe)],&resolver);
     let rows:Vec<_>=data.recipes.iter().filter(|row|row.output==crate::item::ITEM_GRINDSTONE).collect();
     assert_eq!(rows.len(),1);
     assert_eq!(data.local_recipe_keys(rows[0]),&["minecraft:grindstone".to_string()]);
