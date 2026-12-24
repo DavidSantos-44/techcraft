@@ -1,0 +1,122 @@
+name: 'TechCraft QA: independent authenticated regional clock prototype'
+on:
+  push:
+    branches: ['dot/qa-regional-clock-prototype']
+permissions:
+  contents: read
+jobs:
+  regional:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Verify exact base patch and five file identities
+        run: |
+          $patch='jogo/qa/regional-clock-ac535057.patch'
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne 'bb64d2a78c39a26cc822a5ec1306f03a9a80b33978813ddec814b36fd1844c39'){throw 'patch hash'}
+          git apply --check --index $patch
+          if($LASTEXITCODE -ne 0){throw 'base mismatch'}
+          git apply --index $patch
+          if($LASTEXITCODE -ne 0){throw 'apply mismatch'}
+          $expected=@{
+            'jogo/Cargo.toml'='78a148000f332c1496bfbcc72fc69ffe294cc002'
+            'jogo/TESTE-REGIONAL-CLOCK-PROTOTIPO.md'='3e7fe5be95b39195e2846ea56f782b4baee69c55'
+            'jogo/examples/qa_regional_clock.rs'='130a0572d4e2453d1d3f402ec47528b03a945134'
+            'jogo/src/lib.rs'='64d5b5a73ad3c28b3fc22a2af9b7fe24d5955e00'
+            'jogo/src/regional_clock_qa.rs'='26c90920ca21f43866c6b5fb47867f544f1b47e4'
+          }
+          foreach($file in $expected.Keys){if((git hash-object $file) -cne $expected[$file]){throw "file identity $file"}}
+          git diff --cached --check
+          if($LASTEXITCODE -ne 0){throw 'diff invalid'}
+          Write-Output 'REGIONAL_CLOCK_PATCH_OK parent=ac535057 files=5'
+      - name: Integer ticks, synthetic eligibility, wire and CPU proxy
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-regional-clock-prototype regional_clock_qa:: -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          foreach($marker in @('REGIONAL_CLOCK_GLOBAL_OK tick20hz=1 day24000=1 moon_phases=8 simulated=192020 sleep_only_day=1 daylight_off=1 unknown_dimensions=3 overflow=2','REGIONAL_CLOCK_SYNTHETIC_ELIGIBILITY_OK dimensions=3 strict128=1 players_no_double=1 spawn_list=1 allowed=1 malformed=2 lost_history_irrecoverable=1 runtime_admission=0','REGIONAL_CLOCK_WIRE_OK exact_roundtrip=1 refusals=12 source_scope_bound=1 shared_clock_checked=1 no_new_dvxl_version=1','REGIONAL_CLOCK_SCOPE_FIXTURE_OK existing_refused=2 duplicate_demo=1 wrong_marker=1 same_seed_different_native=1 valid_crc_invented_history=1 native_source_restored=1')){if(-not ($out -cmatch $marker)){throw "missing $marker"}}
+          if($status -ne 0){throw 'core proof'}
+          $perf=($out -cmatch 'REGIONAL_CLOCK_CPU_PROXY_OK ticks=620000 batches=31 p50_ns=([0-9.]+) p95_ns=([0-9.]+) fps_claim=0') -join ''
+          if($perf -notmatch 'p95_ns=([0-9.]+)' -or [double]::Parse($Matches[1],[Globalization.CultureInfo]::InvariantCulture) -gt 50000){throw 'CPU proxy exceeds 50 us/tick guard'}
+      - name: Previous Java timing/occupation proofs unchanged
+        working-directory: jogo
+        run: |
+          cargo +stable test --locked --lib --features qa-regional-clock-prototype phantom_attempt:: -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'prior timing'}
+      - name: Headless authenticated process, new world and immutable reopens
+        working-directory: jogo
+        run: |
+          cargo +stable build --locked --features qa-regional-clock-prototype --example qa_regional_clock
+          if($LASTEXITCODE -ne 0){throw 'example build'}
+          $base=Join-Path $env:RUNNER_TEMP ("regional-clock-fixture-"+$env:GITHUB_RUN_ID)
+          $root=Join-Path $base 'qa-end-nativo'
+          New-Item -ItemType Directory -Path (Join-Path $root 'mundos') -Force|Out-Null
+          $exe=Join-Path $base 'clock-fixture.exe'
+          Copy-Item 'target/debug/examples/qa_regional_clock.exe' $exe
+          $utf8=[Text.UTF8Encoding]::new($false)
+          function W($p,$s){[IO.File]::WriteAllText($p,$s,$utf8)}
+          $hash=(Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
+          $source='ac535057fb97489c89e0d4e28970a825f4c812ed'
+          # Synthetic process fixture only; not a TechCraft package/release.
+          $manifest=@{tipo='previa-geral-23';fonte=$source;sha256=$hash}|ConvertTo-Json -Compress
+          W (Join-Path $base 'previa-manifesto.json') $manifest
+          W (Join-Path $root 'atualizador.txt') 'off'
+          W (Join-Path $root 'techcraft-geral-root.txt') "TECHCRAFT GERAL ROOT 1`nmode=T`ntipo=previa-geral-23`nsource=$source`nexe_sha256=$hash`nrelative=qa-end-nativo`n"
+          W (Join-Path $root 'qa-regional-clock-root.txt') "TECHCRAFT QA REGIONAL CLOCK ROOT 1`n"
+          $jar=Join-Path $base 'synthetic-reference.jar';W $jar 'synthetic path check only, no Java contents'
+          function InvokeClock($command,$expectedCode,$marker){
+            $out=@(& $exe $command 2>&1);$status=$LASTEXITCODE;$out|Write-Output
+            if($status -ne $expectedCode -or -not ($out -cmatch $marker)){throw "process $command $status"}
+          }
+          Push-Location $root
+          try {
+            InvokeClock 'create' 2 'REGIONAL_CLOCK_PROCESS_REFUSED'
+            $scene=Join-Path $root 'qa-regional-clock-prototype'
+            if(Test-Path $scene){throw 'normal wrote scene'}
+            $env:TECHCRAFT_GERAL_LAUNCH_MODE='T';$env:TECHCRAFT_GERAL_LAUNCH_ROOT=$root
+            $env:TECHCRAFT_UPDATE_URL='off';$env:TECHCRAFT_JAVA_REF=$jar
+            $env:TECHCRAFT_QA_END_NATIVO_ROOT=$root;$env:TECHCRAFT_QA_PHANTOM_ROOT=$root
+            $env:TECHCRAFT_QA_PHANTOM_TIMING='1';$env:TECHCRAFT_QA_PHANTOM_NATURAL='1';$env:TECHCRAFT_QA_ICONES='1'
+            InvokeClock 'create' 0 'REGIONAL_CLOCK_PROCESS_OK command=create day=0 simulated=0 phase=0 moon=1 unknown_dimensions=0 native_immutable=1'
+            $native=Join-Path $scene 'source.dvxl';$start=Join-Path $scene 'clock-0.rtc';$next=Join-Path $scene 'clock-1.rtc'
+            $nHash=(Get-FileHash $native).Hash;$sHash=(Get-FileHash $start).Hash
+            InvokeClock 'create' 2 'REGIONAL_CLOCK_PROCESS_REFUSED regional clock: Existing'
+            InvokeClock 'demo' 0 'REGIONAL_CLOCK_PROCESS_OK command=demo day=48000 simulated=37003 phase=2 moon=0.5 unknown_dimensions=3 native_immutable=1'
+            $cHash=(Get-FileHash $next).Hash
+            InvokeClock 'demo' 2 'REGIONAL_CLOCK_PROCESS_REFUSED regional clock: Existing'
+            InvokeClock 'reopen' 0 'REGIONAL_CLOCK_PROCESS_OK command=reopen day=48000 simulated=37003 phase=2 moon=0.5 unknown_dimensions=3 native_immutable=1'
+            InvokeClock 'reopen' 0 'REGIONAL_CLOCK_PROCESS_OK command=reopen day=48000 simulated=37003 phase=2 moon=0.5 unknown_dimensions=3 native_immutable=1'
+            if((Get-FileHash $native).Hash -cne $nHash -or (Get-FileHash $start).Hash -cne $sHash -or (Get-FileHash $next).Hash -cne $cHash){throw 'changed source or checkpoint'}
+            $marker=Join-Path $root 'qa-regional-clock-root.txt';W $marker 'wrong marker'
+            InvokeClock 'reopen' 2 'REGIONAL_CLOCK_PROCESS_REFUSED regional clock: Scope'
+            W $marker "TECHCRAFT QA REGIONAL CLOCK ROOT 1`n"
+            $original=[IO.File]::ReadAllBytes($next);$changed=[byte[]]$original.Clone();$changed[0]=$changed[0] -bxor 1
+            [IO.File]::WriteAllBytes($next,$changed)
+            InvokeClock 'reopen' 2 'REGIONAL_CLOCK_PROCESS_REFUSED regional clock: Wire'
+            [IO.File]::WriteAllBytes($next,$original)
+            if((Get-FileHash $native).Hash -cne $nHash -or (Get-FileHash $start).Hash -cne $sHash -or (Get-FileHash $next).Hash -cne $cHash){throw 'restore mismatch'}
+            Write-Output 'REGIONAL_CLOCK_PROCESS_MATRIX_OK normal_refused=1 T_created=1 duplicate_create=1 duplicate_demo=1 reopens=2 marker_refused=1 crc_refused=1 native_unchanged=1 checkpoints_unchanged=1'
+          } finally {Pop-Location;Remove-Item -LiteralPath $base -Force -Recurse}
+      - name: Feature-off example and ordinary library compile
+        working-directory: jogo
+        run: |
+          cargo +stable check --locked --lib --example qa_regional_clock
+          if($LASTEXITCODE -ne 0){throw 'default build'}
