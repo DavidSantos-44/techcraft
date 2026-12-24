@@ -830,7 +830,7 @@ mod tests {
             assert!(vanilla_name(BlockId(raw)).is_some(), "sem nome vanilla: {raw}");
         }
         let registry = BlockRegistry::new();
-        assert_eq!(registry.len(), crate::fauna_infernal::BLOCO_FUNGO_DISTORCIDO.0 as usize + 1); // fauna infernal até 3500 // até 3003 (betula; cobre até 2982)
+        assert_eq!(registry.len(), crate::cerco::BLOCO_SINO.0 as usize + 1); // cerco ate 3600 (fauna 3500) // até 3003 (betula; cobre até 2982)
         // Suspeito não dropa nada (quebrar perde o item escondido).
         for ctx in LootContext::ALL {
             assert!(registry.get(suspicious(ctx, 0)).drop.is_none());

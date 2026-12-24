@@ -252,12 +252,12 @@ pub enum MobVoice {
     Squid,GlowSquid,Wolf,Armadillo,Witch,Husk,Stray,
     /// Piglin e piglin bruto do bastião.
     Piglin,PiglinBrute,
-    Allay,Axolotl,Goat,Fox,PolarBear,Panda,Hoglin,Zoglin,Strider,
+    Allay,Axolotl,Goat,Fox,PolarBear,Panda,Hoglin,Zoglin,Strider,Ravager,
 }
 
 impl MobVoice {
     /// Todas as espécies com voz própria (cobertura/log/teste).
-    pub const ALL: [MobVoice; 34] = [
+    pub const ALL: [MobVoice; 35] = [
         MobVoice::Pig,
         MobVoice::Sheep,
         MobVoice::Rabbit,
@@ -273,7 +273,7 @@ impl MobVoice {
         MobVoice::Creeper,
         MobVoice::ZombifiedPiglin,
         MobVoice::Cow,
-        MobVoice::Chicken,MobVoice::Squid,MobVoice::GlowSquid,MobVoice::Wolf,MobVoice::Armadillo,MobVoice::Witch,MobVoice::Husk,MobVoice::Stray,MobVoice::Piglin,MobVoice::PiglinBrute,MobVoice::Allay,MobVoice::Axolotl,MobVoice::Goat,MobVoice::Fox,MobVoice::PolarBear,MobVoice::Panda,MobVoice::Hoglin,MobVoice::Zoglin,MobVoice::Strider,
+        MobVoice::Chicken,MobVoice::Squid,MobVoice::GlowSquid,MobVoice::Wolf,MobVoice::Armadillo,MobVoice::Witch,MobVoice::Husk,MobVoice::Stray,MobVoice::Piglin,MobVoice::PiglinBrute,MobVoice::Allay,MobVoice::Axolotl,MobVoice::Goat,MobVoice::Fox,MobVoice::PolarBear,MobVoice::Panda,MobVoice::Hoglin,MobVoice::Zoglin,MobVoice::Strider,MobVoice::Ravager,
     ];
 
     pub fn label(self) -> &'static str {
@@ -299,7 +299,7 @@ impl MobVoice {
             MobVoice::ZombifiedPiglin => "piglin zumbificado",
             MobVoice::Piglin => "piglin",
             MobVoice::PiglinBrute => "piglin bruto",
-            MobVoice::Allay=>"allay",MobVoice::Axolotl=>"axolote",MobVoice::Goat=>"cabra",MobVoice::Fox=>"raposa",MobVoice::PolarBear=>"urso polar",MobVoice::Panda=>"panda",MobVoice::Hoglin=>"hoglin",MobVoice::Zoglin=>"zoglin",MobVoice::Strider=>"strider",
+            MobVoice::Allay=>"allay",MobVoice::Axolotl=>"axolote",MobVoice::Goat=>"cabra",MobVoice::Fox=>"raposa",MobVoice::PolarBear=>"urso polar",MobVoice::Panda=>"panda",MobVoice::Hoglin=>"hoglin",MobVoice::Zoglin=>"zoglin",MobVoice::Strider=>"strider",MobVoice::Ravager=>"devastador",
         }
     }
 
@@ -317,7 +317,7 @@ impl MobVoice {
                 | MobVoice::Creeper
                 | MobVoice::ZombifiedPiglin | MobVoice::Witch | MobVoice::Husk | MobVoice::Stray
                 | MobVoice::Piglin | MobVoice::PiglinBrute
-                | MobVoice::Hoglin | MobVoice::Zoglin
+                | MobVoice::Hoglin | MobVoice::Zoglin | MobVoice::Ravager
         )
     }
 }
@@ -697,6 +697,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
                 MobVoice::Hoglin=>(200.,140.,0.5),
                 MobVoice::Zoglin=>(150.,100.,0.55),
                 MobVoice::Strider=>(480.,360.,0.35),
+                MobVoice::Ravager=>(120.,80.,0.7),
                 MobVoice::Pig => (340.0, 260.0, 0.35),
                 MobVoice::Sheep => (520.0, 430.0, 0.45),
                 MobVoice::Rabbit => (900.0, 700.0, 0.22),
