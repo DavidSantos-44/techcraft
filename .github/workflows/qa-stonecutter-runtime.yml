@@ -35,7 +35,13 @@ jobs:
           $s=$LASTEXITCODE;$o|Write-Output
           if($s -ne 0 -or -not ($o -cmatch 'STONECUTTER_CARRIERS_APP_OK')){throw 'carrier regression'}
       - name: Existing root authentication regression
-        run: cargo test --locked --lib --features qa-stonecutter-runtime launch_root:: -- --nocapture --test-threads=1
+        run: |
+          cargo test --locked --lib --features qa-stonecutter-runtime launch_root:: -- --nocapture --test-threads=1
+      - name: Combined feature registry and legacy bytes exact without scope
+        run: |
+          $o=@(cargo test --locked --lib --features qa-camaras,qa-cidade-ancestral,qa-redstone-block,experimental-jukebox,qa-wolf-entity-atlas,qa-stonecutter-runtime stonecutter_preallocation_registry_atlas_legacy_identity -- --nocapture --test-threads=1)
+          $s=$LASTEXITCODE;$o|Write-Output
+          if($s -ne 0 -or -not ($o -cmatch 'STONECUTTER_PREALLOCATION_OK registry=3601 block_free=4 item_free=1 atlas_layers=1301 atlas_sha=504e40533bc42417a67b3e787aeec9f3c8708c1dc7230eaa4838be2b42e000bc legacy_sha=311ab9e11e9b981e8bb2ed73b354f80ed450dd4adb09120df834fcc5bf8788ab')){throw 'combined legacy/atlas changed'}
       - name: Build actual runtime executable
         run: cargo build --locked --bin jogo-voxel-david --features render,audio,experimental-hidden-effects,qa-stonecutter-runtime
       - name: Dedicated T/N/S/M/normal process matrix and real App roundtrip
