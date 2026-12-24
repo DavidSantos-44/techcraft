@@ -2252,6 +2252,8 @@ struct QaArrivalState {
     costs:Vec<f64>,
     captures:Vec<f64>,
     commits:Vec<f64>,
+    profiles:Vec<crate::spring_arrival_txn_qa::CommitProfile>,
+    callbacks:Vec<f64>,
     staged:usize,
     stale:usize,
     cancelled:usize,
@@ -2261,7 +2263,7 @@ struct QaArrivalState {
 impl QaArrivalState {
     fn new(identity:crate::spring_runtime::Identity,world_epoch:u64)->Self{
         Self{identity,world_epoch,serial:0,target:None,lane:crate::spring_arrival_txn_qa::Lane::Idle,
-            costs:Vec::new(),captures:Vec::new(),commits:Vec::new(),staged:0,stale:0,cancelled:0,completed:0}
+            costs:Vec::new(),captures:Vec::new(),commits:Vec::new(),profiles:Vec::new(),callbacks:Vec::new(),staged:0,stale:0,cancelled:0,completed:0}
     }
 }
 
@@ -3149,12 +3151,15 @@ impl App {
             if let Some(stage)=q.lane.take(){
                 if let Some(pos)=q.target.take(){
                     attempted_commit=true;
-                    if stage.commit(q.identity,q.serial,&mut self.world,&mut self.streamer){
+                    let (ok,profile)=stage.commit_profiled(q.identity,q.serial,&mut self.world,&mut self.streamer);
+                    if q.profiles.len()<4096{q.profiles.push(profile);}
+                    if ok{
                         q.completed+=1;ready=Some(pos);
                     }else{q.stale+=1;self.streamer.retry_load(pos);}
                 }
             }
         }
+        let callback_start=Instant::now();
         if let Some(pos)=ready{
             // Os MESMOS consumidores da chegada normal, agora após a
             // publicação atômica World + Streamer. Nenhum chamado Pending.
@@ -3177,6 +3182,7 @@ impl App {
         let ms=frame.elapsed().as_secs_f64()*1000.;
         let q=self.qa_arrival.as_mut().unwrap();if q.costs.len()<4096{q.costs.push(ms);}
         if attempted_commit&&q.commits.len()<4096{q.commits.push(ms);}
+        if ready.is_some()&&q.callbacks.len()<4096{q.callbacks.push(callback_start.elapsed().as_secs_f64()*1000.);}
         budget.spend(StreamQueue::Insert,ms as f32);
         usize::from(ready.is_some())
     }

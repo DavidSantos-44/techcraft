@@ -1,0 +1,54 @@
+name: "TechCraft QA: Perfil de commit staged arrival sem mudar semântica"
+on:
+  push:
+    branches: ['dot/qa-nascentes-commit-profile']
+permissions:
+  contents: read
+jobs:
+  global:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 1
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: World/Streamer e App real, sem janela
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,qa-spring-runtime-session --lib canonical_arrival_transaction_pending_stale_abort_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_ARRIVAL_TXN_OK') -or -not ($out -cmatch 'SPRING_COMMIT_PROFILE_OK')){throw 'Transação headless não comprovada'}
+          $out=@(cargo +stable test --locked --release --features render,qa-spring-runtime-session --lib canonical_arrival_real_certified_provider_no_fallback -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_CERTIFIED_ARRIVAL_OK') -or -not ($out -cmatch 'SPRING_CERTIFIED_COMMIT_PROFILE_OK')){throw 'Provider real não comprovado'}
+          $out=@(cargo +stable test --locked --release --features render,qa-spring-runtime-session --lib certified_arrival_app_pending_commit_cancel_and_resident -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_ARRIVAL_APP_OK') -or -not ($out -cmatch 'SPRING_APP_COMMIT_PROFILE_OK')){throw 'App staged arrival não comprovado'}
+      - name: Controle comum sem feature
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao --test dot_voo_streaming --test dot_gravidade_runtime
+          if($LASTEXITCODE -ne 0){throw 'Água/relight/streaming comum regressaram'}

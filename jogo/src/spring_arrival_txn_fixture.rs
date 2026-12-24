@@ -1,6 +1,6 @@
 //! S15/S16 fixtures after extracting the same test-only lane for App QA.
 use super::*;
-use crate::{block::{AIR,GLOWSTONE,STONE},streaming::{ChunkStreamer,StreamConfig},spring_arrival_txn_qa::{Lane,Stage,same_raw}};
+use crate::{block::{AIR,GLOWSTONE,STONE},streaming::{ChunkStreamer,StreamConfig},spring_arrival_txn_qa::{Lane,Stage,same_raw,CommitProfile}};
 fn sample(world:&World)->Vec<(ChunkPos,Vec<u8>)>{
     let mut out:Vec<_>=world.chunks().map(|c|(c.pos,c.sky_light().iter().zip(c.block_light()).map(|(&s,&b)|(s<<4)|b).collect())).collect();
     out.sort_by_key(|e|e.0);out
@@ -32,7 +32,7 @@ fn canonical_arrival_transaction_pending_stale_abort_exact(){
     let pos=ChunkPos::new(0,0);let left=pos.offset(-1,0);
     let edit=IVec3::new(16,90,8);let glow=IVec3::new(0,79,8);let watched=IVec3::new(-1,79,8);
     let (mut world,mut streamer,target)=setup();
-    let old=sample(&world);let mut frame_ms=Vec::new();let mut commits=Vec::new();let mut workers=Vec::new();
+    let old=sample(&world);let mut frame_ms=Vec::new();let mut commits=Vec::new();let mut workers=Vec::new();let mut profiles=Vec::new();
     let mut lane=Lane::Idle;assert!(lane.submit(identity,1,&world,&streamer,target.clone()));
     for _ in 0..12{lane.advance(&world);}assert!(matches!(lane,Lane::Computing{..}));
     lane.cancel();assert!(!lane.submit(identity,1,&world,&streamer,target.clone()));
@@ -55,7 +55,7 @@ fn canonical_arrival_transaction_pending_stale_abort_exact(){
     // Termina o relight da própria edição quiet antes de novo snapshot.
     let all:Vec<_>=world.chunks().map(|c|c.pos).collect();world.relight_positions(&all);
     let ready=detached_stage(&world,&streamer,identity,1,target.clone(),&mut frame_ms);workers.push(ready.worker_ms);
-    let t=Instant::now();assert!(ready.commit(identity,1,&mut world,&mut streamer));commits.push(t.elapsed().as_secs_f64()*1000.);
+    let (ok,profile)=ready.commit_profiled(identity,1,&mut world,&mut streamer);assert!(ok);commits.push(profile.total_ms);profiles.push(profile);
     assert!(active(&world,&streamer,pos));assert_eq!(world.get_block(glow),GLOWSTONE);assert_eq!(world.get_light(watched).1,14);
     assert_eq!(world.get_block(edit),STONE);assert_eq!(world.get_block(p),STONE);
     let before=sample(&world);let all:Vec<_>=world.chunks().map(|c|c.pos).collect();world.relight_positions(&all);assert!(before==sample(&world),"luz total difere");
@@ -76,12 +76,18 @@ fn canonical_arrival_transaction_pending_stale_abort_exact(){
         s.prime_resident_only(&w,natural,2);assert!(s.plan(&mut w,natural,9).load_requests.contains(&natural));
         let incoming=generate_chunk(0,natural);let expect=incoming.clone();
         let prepared=detached_stage(&w,&s,identity,1,incoming,&mut frame_ms);workers.push(prepared.worker_ms);
-        let t=Instant::now();assert!(prepared.commit(identity,1,&mut w,&mut s));commits.push(t.elapsed().as_secs_f64()*1000.);
+        let (ok,profile)=prepared.commit_profiled(identity,1,&mut w,&mut s);assert!(ok);commits.push(profile.total_ms);profiles.push(profile);
         assert!(active(&w,&s,natural));assert!(same_raw(w.chunk(natural).unwrap(),&expect));
         let before=sample(&w);let all:Vec<_>=w.chunks().map(|c|c.pos).collect();w.relight_positions(&all);assert!(before==sample(&w),"natural depende de luz provisória");
     }
     frame_ms.sort_by(f64::total_cmp);commits.sort_by(f64::total_cmp);workers.sort_by(f64::total_cmp);
     let p95=|a:&[f64]|a[(a.len()-1)*95/100];let frame=p95(&frame_ms).max(p95(&commits));let worker=workers.last().copied().unwrap();
+    fn rank95(values:&[f64])->f64{let mut v=values.to_vec();v.sort_by(f64::total_cmp);v[(v.len()*95).div_ceil(100)-1]}
+    let measure=|f:fn(&CommitProfile)->f64|{let v:Vec<_>=profiles.iter().map(f).collect();rank95(&v)};
+    assert_eq!(profiles.len(),11);assert!(profiles.iter().all(|p|p.success));
+    println!("SPRING_COMMIT_PROFILE_OK n={} validate_p95_ms={:.4} publish_p95_ms={:.4} release_p95_ms={:.4} total_p95_ms={:.4} halo_max={} bytes_max={}",
+        profiles.len(),measure(|p|p.validate_ms),measure(|p|p.publish_ms),measure(|p|p.release_ms),measure(|p|p.total_ms),
+        profiles.iter().map(|p|p.halo_resident).max().unwrap(),profiles.iter().map(|p|p.halo_bytes).max().unwrap());
     println!("SPRING_ARRIVAL_TXN_OK pending_absent=1 no_consumer_before=1 abort=1 foreign=1 stale_epoch=1 stale_raw=1 resident_wins=1 ready=1 natural=10 exact_light=1 capture_frames={} capture_p95_ms={:.4} commit_p95_ms={:.4} worker_max_ms={worker:.4} frame_budget_ok={} worker_budget_ok={} test_only=1",frame_ms.len(),p95(&frame_ms),p95(&commits),u8::from(frame<=0.5),u8::from(worker<=25000.));
 }
 
@@ -122,8 +128,8 @@ fn canonical_arrival_real_certified_provider_no_fallback(){
     assert!(provider_lane.submit(0,center));let Event::Ready(chunk)=poll(&mut provider_lane)else{panic!("certificado Ready não chegou");};
     assert!(same_raw(&chunk,&expected));assert!(!active(&world,&stream,center)&&!world.contains_chunk(center));
     let mut costs=Vec::new();let stage=detached_stage(&world,&stream,identity,1,chunk,&mut costs);let worker=stage.worker_ms;
-    assert!(!world.contains_chunk(center)&&!stream.is_active(center));let t=Instant::now();
-    assert!(stage.commit(identity,1,&mut world,&mut stream));let commit=t.elapsed().as_secs_f64()*1000.;
+    assert!(!world.contains_chunk(center)&&!stream.is_active(center));let (ok,profile)=stage.commit_profiled(identity,1,&mut world,&mut stream);assert!(ok);let commit=profile.total_ms;
+    println!("SPRING_CERTIFIED_COMMIT_PROFILE_OK validate_ms={:.4} publish_ms={:.4} release_ms={:.4} total_ms={:.4} halo={} bytes={}",profile.validate_ms,profile.publish_ms,profile.release_ms,profile.total_ms,profile.halo_resident,profile.halo_bytes);
     assert!(active(&world,&stream,center));assert!(same_raw(world.chunk(center).unwrap(),&expected));
     assert_eq!(world.get_block(edit),GLOWSTONE);
     for &p in &sources{assert_eq!(world.get_block(p),crate::block::WATER);}

@@ -3547,6 +3547,13 @@ mod natural_spring_menu_tests {
         let q=trial.qa_arrival.as_mut().unwrap();q.costs.sort_by(f64::total_cmp);q.captures.sort_by(f64::total_cmp);q.commits.sort_by(f64::total_cmp);
         let p95=|v:&[f64]|v[(v.len()-1)*95/100];
         assert!(q.completed>=2&&q.cancelled==1&&q.stale==1);
+        let success:Vec<_>=q.profiles.iter().filter(|p|p.success).collect();
+        assert!(success.len()>=2);
+        let max=|f:fn(&crate::spring_arrival_txn_qa::CommitProfile)->f64|success.iter().map(|p|f(p)).fold(0.,f64::max);
+        println!("SPRING_APP_COMMIT_PROFILE_OK commits={} validate_max_ms={:.4} publish_max_ms={:.4} release_max_ms={:.4} stage_total_max_ms={:.4} callbacks_max_ms={:.4} full_commit_max_ms={:.4} halo_max={} bytes_max={}",
+            success.len(),max(|p|p.validate_ms),max(|p|p.publish_ms),max(|p|p.release_ms),max(|p|p.total_ms),
+            q.callbacks.iter().copied().fold(0.,f64::max),q.commits.iter().copied().fold(0.,f64::max),
+            success.iter().map(|p|p.halo_resident).max().unwrap(),success.iter().map(|p|p.halo_bytes).max().unwrap());
         println!("SPRING_ARRIVAL_APP_OK pending_frames={pending_frames} no_mesh=1 no_collision=1 no_interaction=1 ready=1 light_exact=1 resident_wins=1 cancel=1 re_request=1 source_unchanged=1 frames={} frame_p95_ms={:.4} capture_p95_ms={:.4} commit_p95_ms={:.4} budget_ok={} test_only=1",q.costs.len(),p95(&q.costs),p95(&q.captures),p95(&q.commits),u8::from(p95(&q.costs).max(p95(&q.captures)).max(p95(&q.commits))<=0.5));
     }
 

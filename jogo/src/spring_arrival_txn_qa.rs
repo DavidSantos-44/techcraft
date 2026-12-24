@@ -39,18 +39,40 @@ impl Capture{
         Stage{identity:self.identity,epoch:self.epoch,target,entries:self.entries,lights,worker_ms:start.elapsed().as_secs_f64()*1000.}
     }
 }
+#[derive(Clone,Copy,Debug,Default)]
+pub(crate) struct CommitProfile{
+    pub(crate) validate_ms:f64,pub(crate) publish_ms:f64,pub(crate) release_ms:f64,pub(crate) total_ms:f64,
+    pub(crate) halo_resident:usize,pub(crate) halo_bytes:usize,pub(crate) success:bool,
+}
 impl Stage{
-    // Verifica todos os inputs ANTES da primeira escrita, inclusive raw
-    // por causa de set_block_quiet sem incremento de revisão.
+    // Exact same decision/order as S15; this branch instruments the
+    // raw compare, publish (including swap/dealloc old light buffers),
+    // and release of captured raw clones on the main thread.
     pub(crate) fn commit(self,identity:Identity,epoch:u64,world:&mut World,stream:&mut ChunkStreamer)->bool{
-        let p=self.target.pos;
-        if identity!=self.identity||epoch!=self.epoch||identity.seed!=world.seed||world.dimension!=Dimension::Overworld
-            ||world.contains_chunk(p)||!stream.is_loading(p){return false;}
-        if !self.entries.iter().all(|e|world.external_light_revision(e.pos)==e.revision&&match (&e.chunk,world.chunk(e.pos)){
-            (Some(a),Some(b))=>same_raw(a,b),(None,None)=>true,_=>false,
-        }){return false;}
-        if !world.qa_publish_arrival_light(self.target,self.lights){return false;}
-        assert!(stream.complete_load(p));true
+        self.commit_profiled(identity,epoch,world,stream).0
+    }
+    pub(crate) fn commit_profiled(self,identity:Identity,epoch:u64,world:&mut World,stream:&mut ChunkStreamer)->(bool,CommitProfile){
+        let total=Instant::now();let p=self.target.pos;let mut profile=CommitProfile::default();
+        for e in &self.entries{if let Some(c)=&e.chunk{
+            profile.halo_resident+=1;profile.halo_bytes+=std::mem::size_of_val(c.blocks())+c.sky_light().len()+c.block_light().len();
+        }}
+        let validation=Instant::now();
+        let valid=identity==self.identity&&epoch==self.epoch&&identity.seed==world.seed&&world.dimension==Dimension::Overworld
+            &&!world.contains_chunk(p)&&stream.is_loading(p)
+            &&self.entries.iter().all(|e|world.external_light_revision(e.pos)==e.revision&&match (&e.chunk,world.chunk(e.pos)){
+                (Some(a),Some(b))=>same_raw(a,b),(None,None)=>true,_=>false,
+            });
+        profile.validate_ms=validation.elapsed().as_secs_f64()*1000.;
+        if !valid{
+            let release=Instant::now();drop(self);profile.release_ms=release.elapsed().as_secs_f64()*1000.;
+            profile.total_ms=total.elapsed().as_secs_f64()*1000.;return (false,profile);
+        }
+        let publish=Instant::now();
+        let success=world.qa_publish_arrival_light(self.target,self.lights);
+        if success{assert!(stream.complete_load(p));}
+        profile.publish_ms=publish.elapsed().as_secs_f64()*1000.;profile.success=success;
+        let release=Instant::now();drop(self.entries);profile.release_ms=release.elapsed().as_secs_f64()*1000.;
+        profile.total_ms=total.elapsed().as_secs_f64()*1000.;(success,profile)
     }
 }
 pub(crate) enum Lane{Idle,Capturing(Capture),Computing{worker:std::thread::JoinHandle<Stage>,cancelled:bool},Ready(Stage)}
