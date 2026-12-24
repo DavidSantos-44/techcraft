@@ -13,7 +13,7 @@ fn kelp_normal_unchanged(){
 #[cfg(all(feature="experimental-kelp-core",not(feature="render")))]
 #[test]
 fn kelp_core_processing_and_bounded_growth(){
-    use jogo_voxel::{kelp_core::*,item::ItemStack,block::{BlockId,CAMPFIRE_LIT},eating::EatingUse,
+    use jogo_voxel::{kelp_core::*,item::ItemStack,block::CAMPFIRE_LIT,eating::EatingUse,
         crafting::{self,CraftingGrid},furnace::{FurnaceKind,FurnaceState,furnace_fuel_burn_secs,fuel_burn_secs},
         survival::{SurvivalState,GameMode},campfire::Campfires,world::World,math::IVec3};
     let r=ItemRegistry::new();
@@ -21,12 +21,10 @@ fn kelp_core_processing_and_bounded_growth(){
         let def=r.get(id).unwrap();assert_eq!(def.max_stack,64);assert!(def.places.is_none());
     }
     assert!(r.get(ITEM_KELP).unwrap().food.is_none());
-    // The stage reserves, but does not register, the 28 BlockIds.
-    let blocks=jogo_voxel::block::BlockRegistry::new();
-    assert!(blocks.len()<=947);assert_eq!(blocks.get(BlockId(947)).name,blocks.get(BlockId(0)).name);assert_eq!(blocks.get(BlockId(974)).name,blocks.get(BlockId(0)).name);
+    // Semantic state codes are not BlockIds and allocate no world IDs.
     for age in 0..=25{
         let state=State::Head(age);
-        assert_eq!(State::decode(state.id().unwrap()),Some(state));
+        assert_eq!(State::from_wire(state.wire().unwrap()),Some(state));
         assert_eq!(placement_age(age),if age==25{None}else{Some(state)});
         for water in [WaterTarget::Source,WaterTarget::Falling,WaterTarget::Horizontal]{
             let grow=random_growth(state,water,0.13999);
@@ -39,8 +37,8 @@ fn kelp_core_processing_and_bounded_growth(){
             assert!(random_growth(state,water,0.0).is_none());
         }
     }
-    assert_eq!(State::decode(State::Body.id().unwrap()),Some(State::Body));
-    assert_eq!(State::decode(BlockId(974)),None);assert!(State::Head(26).id().is_none());
+    assert_eq!(State::from_wire(State::Body.wire().unwrap()),Some(State::Body));
+    assert_eq!(State::from_wire(27),None);assert!(State::Head(26).wire().is_none());
     assert!(random_growth(State::Body,WaterTarget::Source,0.).is_none());
     assert!(random_growth(State::Head(0),WaterTarget::Source,f64::NAN).is_none());
     let mut parts=vec![State::Body;25];parts.push(State::Head(25));

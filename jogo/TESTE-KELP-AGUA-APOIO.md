@@ -35,7 +35,7 @@ acima reverte corpo inferior em cabeça com draw nextInt(25).
 A água fonte permanece na prova efêmera. Nenhum ID novo colocado
 no World. A prova não representa uma implementação de plantas
 aquáticas no jogo: render, relight, simulação fluida, chegada
-de chunks, edição dominante persistente e V112 seletivo devem
+de chunks, edição dominante persistente e envelope DVXL ainda sem versão/IDs alocados devem
 ser validados antes da fase jogável.
 
 O gate anterior de processamento continua intacto. Neste gate

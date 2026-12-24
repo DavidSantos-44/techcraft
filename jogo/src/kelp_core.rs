@@ -1,12 +1,11 @@
 //! Núcleo de alga Java 1.21.1, exclusivamente QA headless.
-//! Nenhum BlockId entra no registro, mundo ou save nesta etapa.
+//! Nenhum BlockId entra no registro, mundo ou DVXL nesta etapa.
+//! Checkpoint KLP1 é exclusivamente da bancada headless e não é V112.
 //! Regras de corpo/cabeça vêm da auditoria local de GrowingPlantHeadBlock
 //! e dos limites GROWTH_CHANCE/MAX_AGE do Yarn 1.21.1. Suporte e condições
 //! específicas de bonemeal ainda não são inferidos.
 use crate::{block::BlockId,item::{ItemId,ITEM_KELP,ITEM_DRIED_KELP}};
 
-pub const FIRST_RESERVED:BlockId=BlockId(947);
-pub const LAST_RESERVED:BlockId=BlockId(974);
 pub const MAX_AGE:u8=25;
 pub const GROWTH_CHANCE:f64=0.14;
 pub const DRIED_EAT_TICKS:u32=16;
@@ -16,16 +15,12 @@ pub const COMPOST_KELP_CHANCE:f64=0.30;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum State { Head(u8), Body }
 impl State {
-    pub fn id(self)->Option<BlockId>{
-        match self {
-            State::Head(age) if age<=MAX_AGE=>Some(BlockId(FIRST_RESERVED.0+u16::from(age))),
-            State::Body=>Some(BlockId(FIRST_RESERVED.0+26)),
-            _=>None,
-        }
+    /// KLP1 semantic code, deliberately unrelated to BlockId allocation.
+    pub fn wire(self)->Option<u8>{
+        match self {State::Head(age) if age<=MAX_AGE=>Some(age),State::Body=>Some(26),_=>None}
     }
-    pub fn decode(id:BlockId)->Option<Self>{
-        let n=id.0.checked_sub(FIRST_RESERVED.0)?;
-        match n {0..=25=>Some(State::Head(n as u8)),26=>Some(State::Body),_=>None}
+    pub fn from_wire(code:u8)->Option<Self>{
+        match code {0..=25=>Some(State::Head(code)),26=>Some(State::Body),_=>None}
     }
 }
 
@@ -59,7 +54,7 @@ pub fn random_growth(head:State,target:WaterTarget,draw:f64)->Option<Growth>{
 /// cada parte acima da quebrada é alga. Limite/proveniência de chunks
 /// será requisito antes de aplicar a mutação no mundo.
 pub fn drops_above(parts:&[State],broken:usize)->Option<usize>{
-    if broken>=parts.len()||parts.iter().any(|s|s.id().is_none()){return None}
+    if broken>=parts.len()||parts.iter().any(|s|s.wire().is_none()){return None}
     Some(parts.len()-broken)
 }
 
@@ -190,5 +185,170 @@ impl KelpWaterQa {
             Err(PlacementReject::Support|PlacementReject::Magma)=>self.break_chain(plant,new_head_draw),
             _=>None
         }
+    }
+}
+
+
+// New actions use real inventory/drop types, but remain within the
+// existing disposable QA World. There is no App bridge or ordinary
+// placement/save activation.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum KelpActionReject { Held, InvalidStack, Place(PlacementReject) }
+impl KelpWaterQa {
+    pub fn place_selected(&mut self,p:IVec3,draw:u8,inventory:&mut crate::item::Inventory,
+        mode:crate::survival::GameMode,items:&crate::item::ItemRegistry)->Result<State,KelpActionReject>{
+        let slot=inventory.selected;
+        let stack=inventory.slots.get(slot).copied().flatten().filter(|s|s.item==ITEM_KELP)
+            .ok_or(KelpActionReject::Held)?;
+        if !crate::item::persistable_stack(stack,items){return Err(KelpActionReject::InvalidStack);}
+        let state=self.place(p,draw).map_err(KelpActionReject::Place)?;
+        // Single-owner transaction: the already validated selected stack
+        // cannot change during this &mut borrow. Failed placement doesn't debit.
+        if !mode.is_creative(){assert!(inventory.consume_from(slot,1));}
+        Ok(state)
+    }
+    /// The caller owns the real dropped stacks. No automatic inventory
+    /// insertion, no loss on a full inventory; ordinary drop motion/loot
+    /// parity is not claimed. Creative direct break yields no item.
+    pub fn harvest_drops(&mut self,p:IVec3,new_head_draw:u8,mode:crate::survival::GameMode,
+        items:&crate::item::ItemRegistry)->Option<Vec<crate::drops::DroppedItem>>{
+        if items.get(ITEM_KELP).is_none(){return None;}
+        let count=self.break_chain(p,new_head_draw)?;
+        if mode.is_creative(){return Some(Vec::new());}
+        let max=usize::from(items.max_stack(ITEM_KELP));
+        let mut left=count;let mut out=Vec::new();
+        while left>0{
+            let n=left.min(max);
+            let stack=crate::item::ItemStack::new(items,ITEM_KELP,n as u8);
+            out.push(crate::drops::DroppedItem::from_block(stack,p));left-=n;
+        }
+        Some(out)
+    }
+}
+
+// KLP1 is a bounded, disposable checkpoint for the *overlay* and the
+// actual legacy water/support World. It is not a DVXL version or a
+// certificate for allocating or placing any BlockId in an ordinary World.
+// No item/player/machine archive is invented here.
+const KLP_MAGIC:&[u8;4]=b"KLP1";
+const KLP_VERSION:u16=1;
+const KLP_MAX_BASE:usize=16*1024*1024;
+const KLP_MAX_ROWS:usize=4096;
+const KLP_MAX_CHUNKS:usize=16;
+const KLP_CHUNK_COORD_LIMIT:i32=1024;
+const KLP_ROW_BYTES:usize=13;
+const KLP_HEADER:usize=14;
+#[derive(Debug)]
+pub enum KelpCheckpointError { Format, Limit, World, Plant, Native(crate::save::SaveError) }
+// This archive does not accept an arbitrary game world or a future ID
+// whose old definition happens to behave like air. Only the already
+// audited support/control witnesses and ordinary water are admitted.
+fn checkpoint_cell(id:BlockId)->bool{
+    matches!(id,block::AIR|block::STONE|block::COBBLESTONE|block::DIRT|block::GRASS|block::SAND|
+        block::GRAVEL|block::BEDROCK|block::MAGMA|block::GLASS|block::LAVA)
+        ||matches!(block::fluid_info(id),Some((FluidKind::Water,_,_)))
+}
+fn checkpoint_world(w:&crate::world::World)->bool{
+    w.dimension==crate::dimension::Dimension::Overworld&&w.chunk_count()<=KLP_MAX_CHUNKS
+        &&w.chunks().all(|c|(-KLP_CHUNK_COORD_LIMIT..=KLP_CHUNK_COORD_LIMIT).contains(&c.pos.x)
+            &&(-KLP_CHUNK_COORD_LIMIT..=KLP_CHUNK_COORD_LIMIT).contains(&c.pos.z)
+            &&c.blocks().iter().all(|&b|checkpoint_cell(b)))
+}
+// Preflight the bounded, plain V16 World payload before invoking
+// the native decoder: an RLE stream with a tiny compressed byte count
+// could otherwise allocate unbounded chunks. The canonical empty
+// World's tail excludes any player, extras, other dimensions or weather
+// claims rather than silently discarding them in world_from_bytes.
+fn bounded_native(base:&[u8],seed:u64)->bool{
+    let empty=crate::save::world_to_bytes(&crate::world::World::new(seed));
+    if base.len()<25||empty.len()<25||crate::save::save_version_of(base)!=Some(crate::save::SAVE_VERSION)
+        ||base[..17]!=empty[..17]||empty[17..21]!=0u32.to_le_bytes(){return false;}
+    let end=base.len()-4;
+    if crate::texpack::crc32(&base[..end])!=u32::from_le_bytes(base[end..].try_into().unwrap()){return false;}
+    let chunks=u32::from_le_bytes(base[17..21].try_into().unwrap())as usize;
+    if chunks>KLP_MAX_CHUNKS{return false;}
+    let mut at=21usize;let mut last_chunk=None;
+    for _ in 0..chunks{
+        let Some(header)=base.get(at..at+12)else{return false;};
+        let x=i32::from_le_bytes(header[..4].try_into().unwrap());
+        let z=i32::from_le_bytes(header[4..8].try_into().unwrap());
+        let runs=u32::from_le_bytes(header[8..12].try_into().unwrap())as usize;
+        if !(-KLP_CHUNK_COORD_LIMIT..=KLP_CHUNK_COORD_LIMIT).contains(&x)
+            ||!(-KLP_CHUNK_COORD_LIMIT..=KLP_CHUNK_COORD_LIMIT).contains(&z)
+            ||last_chunk.is_some_and(|old|old>=(x,z))||runs==0||runs>crate::chunk::Chunk::volume(){return false;}
+        last_chunk=Some((x,z));at+=12;
+        let mut volume=0usize;let mut last_id=None;
+        for _ in 0..runs{
+            let Some(row)=base.get(at..at+6)else{return false;};
+            let count=u32::from_le_bytes(row[..4].try_into().unwrap())as usize;
+            let id=BlockId(u16::from_le_bytes(row[4..6].try_into().unwrap()));
+            if count==0||last_id==Some(id)||!checkpoint_cell(id){return false;}
+            let Some(v)=volume.checked_add(count)else{return false;};
+            if v>crate::chunk::Chunk::volume(){return false;}
+            volume=v;last_id=Some(id);at+=6;
+        }
+        if volume!=crate::chunk::Chunk::volume(){return false;}
+    }
+    at<=end&&base[at..end]==empty[21..empty.len()-4]
+}
+impl KelpWaterQa {
+    fn valid_plants(&self)->bool{
+        self.plants.iter().all(|(&p,&state)| {
+            if state.wire().is_none()||self.fixture_block(p)!=Some(WATER)||self.validate_support(p).is_err(){return false;}
+            let above=Self::offset_y(p,1).and_then(|q|self.plant(q));
+            matches!((state,above),(State::Body,Some(_))|(State::Head(_),None))
+        })
+    }
+    pub fn checkpoint(&self)->Result<Vec<u8>,KelpCheckpointError>{
+        if !checkpoint_world(&self.world){return Err(KelpCheckpointError::World);}
+        if self.plants.len()>KLP_MAX_ROWS{return Err(KelpCheckpointError::Limit);}
+        if !self.valid_plants(){return Err(KelpCheckpointError::Plant);}
+        let base=crate::save::world_to_bytes(&self.world);
+        if base.len()>KLP_MAX_BASE{return Err(KelpCheckpointError::Limit);}
+        if !bounded_native(&base,self.world.seed){return Err(KelpCheckpointError::World);}
+        let mut rows:Vec<_>=self.plants.iter().map(|(&p,&s)|(p.x,p.y,p.z,s.wire().unwrap())).collect();
+        rows.sort_unstable();
+        let mut out=Vec::with_capacity(KLP_HEADER+base.len()+rows.len()*KLP_ROW_BYTES+4);
+        out.extend_from_slice(KLP_MAGIC);out.extend_from_slice(&KLP_VERSION.to_le_bytes());
+        out.extend_from_slice(&(base.len()as u32).to_le_bytes());out.extend_from_slice(&(rows.len()as u32).to_le_bytes());
+        out.extend_from_slice(&base);
+        for(x,y,z,id)in rows{for v in [x,y,z]{out.extend_from_slice(&v.to_le_bytes());}out.push(id);}
+        out.extend_from_slice(&crate::texpack::crc32(&out).to_le_bytes());
+        Ok(out)
+    }
+    pub fn reopen_checkpoint(bytes:&[u8],expected_seed:u64)->Result<Self,KelpCheckpointError>{
+        if bytes.len()<KLP_HEADER+4||&bytes[..4]!=KLP_MAGIC
+            ||u16::from_le_bytes(bytes[4..6].try_into().unwrap())!=KLP_VERSION{return Err(KelpCheckpointError::Format);}
+        let base_len=u32::from_le_bytes(bytes[6..10].try_into().unwrap())as usize;
+        let n=u32::from_le_bytes(bytes[10..14].try_into().unwrap())as usize;
+        if base_len>KLP_MAX_BASE||n>KLP_MAX_ROWS{return Err(KelpCheckpointError::Limit);}
+        let rows_at=KLP_HEADER.checked_add(base_len).ok_or(KelpCheckpointError::Limit)?;
+        let end=rows_at.checked_add(n.checked_mul(KLP_ROW_BYTES).ok_or(KelpCheckpointError::Limit)?).ok_or(KelpCheckpointError::Limit)?;
+        if end.checked_add(4)!=Some(bytes.len())||crate::texpack::crc32(&bytes[..end])!=u32::from_le_bytes(bytes[end..].try_into().unwrap()){
+            return Err(KelpCheckpointError::Format);
+        }
+        let base=&bytes[KLP_HEADER..rows_at];
+        if !bounded_native(base,expected_seed){return Err(KelpCheckpointError::World);}
+        let world=crate::save::world_from_bytes(base).map_err(KelpCheckpointError::Native)?;
+        // World-only canonical native payload; never discard concealed
+        // player, extras or another dimension while opening this checkpoint.
+        if world.seed!=expected_seed||!checkpoint_world(&world)
+            ||crate::save::world_to_bytes(&world)!=base{return Err(KelpCheckpointError::World);}
+        let mut plants=std::collections::HashMap::with_capacity(n);let mut last=None;
+        for row in bytes[rows_at..end].chunks_exact(KLP_ROW_BYTES){
+            let x=i32::from_le_bytes(row[..4].try_into().unwrap());
+            let y=i32::from_le_bytes(row[4..8].try_into().unwrap());
+            let z=i32::from_le_bytes(row[8..12].try_into().unwrap());
+            let key=(x,y,z);
+            if !(0..crate::chunk::WORLD_HEIGHT).contains(&y)||last.is_some_and(|p|p>=key){return Err(KelpCheckpointError::Plant);}
+            let state=State::from_wire(row[12]).ok_or(KelpCheckpointError::Plant)?;
+            last=Some(key);plants.insert(IVec3::new(x,y,z),state);
+        }
+        let result=Self{world,plants};
+        if !result.valid_plants(){return Err(KelpCheckpointError::Plant);}
+        // Canonical bytes bind exact ages/cell order and water source
+        // payload. Reject partial/projection-only files before returning.
+        if result.checkpoint()?!=bytes{return Err(KelpCheckpointError::Format);}
+        Ok(result)
     }
 }
