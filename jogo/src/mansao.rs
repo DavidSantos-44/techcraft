@@ -775,6 +775,33 @@ pub fn chest_loot(
     loot
 }
 
+/// Morador vivo de um posto realmente materializado pela mansão.
+/// Não se cria origem a partir de coordenada/tombstone antigo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MoradorSalvo {
+    pub kind:MobKind,pub id:u64,pub post:IVec3,pub pos:Vec3,pub yaw:f32,pub health:f32,
+}
+fn morador_seed(seed:u64,post:IVec3)->u64 {
+    // Há postes em pisos distintos com o mesmo XZ (escada/patamar).
+    // Identidade local inclui Y; nenhum registry ID é alterado.
+    hash_region(seed,(post.x,post.z),SALT^0x111A^(post.y as i64 as u64).wrapping_mul(0x94D0_49BB_1331_11EB))
+}
+pub(crate) fn snapshot_morador(m:&Mob)->Option<MoradorSalvo>{
+    if !(m.health>0.) || !matches!(m.kind,MobKind::Evoker|MobKind::Vindicator){return None;}
+    Some(MoradorSalvo{kind:m.kind,id:m.id,post:m.mansion_post?,pos:m.pos,yaw:m.yaw,health:m.health})
+}
+/// Valida contra a planta original e a mesma marca de entrega. Apenas
+/// registros positivos são restaurados; os mortos/legado não reaparecem.
+pub(crate) fn restaurar_morador(seed:u64,r:MoradorSalvo,state:&StructureState)->Option<Mob>{
+    if !state.delivered.contains(&r.post) || r.id!=((morador_seed(seed,r.post)&!(1<<63))|1) {return None;}
+    let plan=plan_near(seed,r.post.x,r.post.z)?;
+    let valid=match r.kind{MobKind::Evoker=>plan.evokers.contains(&r.post),MobKind::Vindicator=>plan.vindicators.contains(&r.post),_=>false};
+    if !valid||!r.pos.x.is_finite()||!r.pos.y.is_finite()||!r.pos.z.is_finite()||r.pos.x.abs()>30_000_000.||r.pos.z.abs()>30_000_000.||!(0.0..crate::chunk::WORLD_HEIGHT as f32).contains(&r.pos.y)||!r.yaw.is_finite(){return None;}
+    let mut m=Mob::new(r.kind,r.pos,morador_seed(seed,r.post));
+    if !r.health.is_finite()||r.health<=0.||r.health>m.health{return None;}
+    m.health=r.health;m.yaw=r.yaw;m.home_center=Some(plan.center);m.mansion_post=Some(r.post);Some(m)
+}
+
 /// Entrega o saque dos baús e nasce os moradores da mansão perto do
 /// jogador, uma única vez (mesmo `StructureState` do templo/mina).
 /// Baú quebrado antes de abrir marca como entregue; chunk não
@@ -826,13 +853,14 @@ pub fn activate_mansion(
             continue;
         }
         state.delivered.insert(pos);
-        let mob_seed = hash_region(seed, (pos.x, pos.z), SALT ^ 0x111A);
+        let mob_seed = morador_seed(seed,pos);
         let mut mob = Mob::new(
             kind,
             Vec3::new(pos.x as f32 + 0.5, pos.y as f32, pos.z as f32 + 0.5),
             mob_seed,
         );
         mob.home_center = Some(plan.center);
+        mob.mansion_post=Some(pos);
         mobs.push(mob);
         spawned += 1;
     }

@@ -878,6 +878,8 @@ pub struct Mob {
     pub(crate) villager_court_target:Option<Vec3>,
     /// Centro da vila (aldeão/golem): âncora da rotina.
     pub home_center: Option<IVec3>,
+    // Origem positiva dos moradores da mansão, não inferida pela posição.
+    pub(crate) mansion_post: Option<IVec3>,
     /// Cooldown do teleporte do enderman.
     pub teleport_cooldown: f32,
     /// Cooldown do tiro do blaze.
@@ -1032,6 +1034,7 @@ impl Mob {
             villager_baby:false,
             villager_court_target:None,
             home_center: None,
+            mansion_post: None,
             teleport_cooldown: 0.0,
             shoot_cooldown: 1.5,
             creeper_fuse_secs: 0.0,

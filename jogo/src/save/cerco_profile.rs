@@ -17,6 +17,7 @@
 
 use super::*;
 use crate::cerco::{Estado, Invasao, Membro, ESPECIES_ONDA, LIMITE_ONDA};
+use crate::mansao::MoradorSalvo;
 
 const TAG: &[u8; 4] = b"CER1";
 const FOOT: &[u8; 4] = b"CERF";
@@ -27,6 +28,10 @@ const FOOT: &[u8; 4] = b"CERF";
 const CER_BASE_LEN: usize = 27;
 const CER_RAID_LEN: usize = 19;
 const CER_MEMBER_LEN: usize = 30;
+// Extensão opcional dos moradores positivos da mansão: cabeçalho8,
+// registro 41 bytes. V125 legado lê sem inferir sobreviventes.
+const MANSION_TAG:&[u8;4]=b"MNS1";
+const MANSION_ROW_LEN:usize=41;
 pub(super) const VERSION: u32 = 125;
 
 fn novo(stack: ItemStack) -> bool {
@@ -66,6 +71,24 @@ pub(super) fn has_claims(game: &SaveGame) -> bool {
         || contagem_sinos(
             std::iter::once(&game.world).chain(game.others.iter().map(|d| &d.world)),
         ) > 0
+}
+
+/// The App uses the fallible discoveries writer. Refuse invalid live
+/// provenance before serialization/rename, including an inactive Overworld.
+pub(super) fn validate_mansion_live(world:&World,extras:&SaveExtras,others:&[(&World,&SaveExtras)])->Result<(),SaveError>{
+    let Some((w,e))=std::iter::once((world,extras)).chain(others.iter().copied()).find(|(w,_)|w.dimension==Dimension::Overworld)else{return Ok(());};
+    let records=&w.cerco.moradores_mansao;
+    if records.is_empty(){return Ok(());}
+    let state=e.structures.ok_or(SaveError::CorruptChunk)?;
+    let mut ids:std::collections::HashSet<u64>=w.cerco.membros.iter().map(|m|m.id).collect();
+    if let Some(v)=&e.village{ids.extend(v.mobs.iter().filter(|m|m.kind.is_village_mob()&&m.health>0.).map(|m|m.id));}
+    let mut previous=None;
+    for &r in records{
+        let post=(r.post.x,r.post.y,r.post.z);
+        if previous.is_some_and(|p|p>=post)||!ids.insert(r.id)||crate::mansao::restaurar_morador(w.seed,r,state).is_none(){return Err(SaveError::CorruptChunk);}
+        previous=Some(post);
+    }
+    Ok(())
 }
 
 pub(super) fn wrap(
@@ -120,6 +143,14 @@ pub(super) fn wrap(
         }
         base.push(m.capitao as u8);
     }
+    if !estado.moradores_mansao.is_empty(){
+        base.extend_from_slice(MANSION_TAG);base.extend((estado.moradores_mansao.len()as u32).to_le_bytes());
+        for r in &estado.moradores_mansao{
+            base.push(match r.kind{MobKind::Evoker=>0,MobKind::Vindicator=>1,_=>255});
+            base.extend(r.id.to_le_bytes());for n in [r.post.x,r.post.y,r.post.z]{base.extend(n.to_le_bytes());}
+            for f in [r.pos.x,r.pos.y,r.pos.z,r.yaw,r.health]{base.extend(f.to_le_bytes());}
+        }
+    }
     let n = (base.len() - start) as u32;
     base.extend_from_slice(&n.to_le_bytes());
     base.extend_from_slice(&inner.to_le_bytes());
@@ -165,7 +196,7 @@ pub(super) fn open(data: &[u8]) -> Result<SaveGame, SaveError> {
     if inner == camaras::VERSION {
         return Err(SaveError::CorruptChunk); // CAM1 é sempre mais externo
     }
-    if n < CER_BASE_LEN || n > CER_BASE_LEN + CER_RAID_LEN + LIMITE_ONDA * CER_MEMBER_LEN || inner == VERSION
+    if n < CER_BASE_LEN || inner == VERSION
         || !supported_disk_version(inner)
     {
         return Err(SaveError::CorruptChunk);
@@ -208,7 +239,7 @@ pub(super) fn open(data: &[u8]) -> Result<SaveGame, SaveError> {
     }
     let q = r.u8()? as usize;
     let exact = CER_BASE_LEN + estado.invasao.is_some() as usize * CER_RAID_LEN + q * CER_MEMBER_LEN;
-    if q > LIMITE_ONDA || (q > 0 && estado.invasao.is_none()) || n != exact {
+    if q > LIMITE_ONDA || (q > 0 && estado.invasao.is_none()) || n < exact {
         return Err(SaveError::CorruptChunk);
     }
     for _ in 0..q {
@@ -229,9 +260,29 @@ pub(super) fn open(data: &[u8]) -> Result<SaveGame, SaveError> {
         }
         estado.membros.push(Membro { kind, id, pos, yaw, health, capitao });
     }
-    if r.at != r.data.len() {
-        return Err(SaveError::CorruptChunk);
+    if r.at < r.data.len() {
+        if r.take(4)?!=MANSION_TAG{return Err(SaveError::CorruptChunk);}
+        let count=r.u32()? as usize;
+        if count==0||count.checked_mul(MANSION_ROW_LEN)!=Some(r.data.len()-r.at){return Err(SaveError::CorruptChunk);}
+        // O mesmo conjunto de tombstones já autenticado limita os
+        // registros possíveis; não gasta memória em contador inventado.
+        let structure=if game.world.dimension==Dimension::Overworld{&game.structures}else{
+            &game.others.iter().find(|d|d.dimension==Dimension::Overworld).ok_or(SaveError::CorruptChunk)?.structures
+        };
+        if count>structure.delivered.len(){return Err(SaveError::CorruptChunk);}
+        let mut ids=std::collections::HashSet::new();
+        for _ in 0..count{
+            let kind=match r.u8()?{0=>MobKind::Evoker,1=>MobKind::Vindicator,_=>return Err(SaveError::CorruptChunk)};
+            let id=r.u64()?;let post=IVec3::new(r.i32()?,r.i32()?,r.i32()?);
+            let pos=Vec3::new(r.f32()?,r.f32()?,r.f32()?);let (yaw,health)=(r.f32()?,r.f32()?);
+            if post.x.unsigned_abs()>30_000_000||post.z.unsigned_abs()>30_000_000||!(0..crate::chunk::WORLD_HEIGHT).contains(&post.y)
+                ||!ids.insert(id)||estado.moradores_mansao.last().is_some_and(|p:&MoradorSalvo|(p.post.x,p.post.y,p.post.z)>=(post.x,post.y,post.z)){
+                return Err(SaveError::CorruptChunk);
+            }
+            estado.moradores_mansao.push(MoradorSalvo{kind,id,post,pos,yaw,health});
+        }
     }
+    if r.at != r.data.len() {return Err(SaveError::CorruptChunk);}
     let stacks = fish_bucket_profile::loaded_claims(&game, novo);
     let (count, sig) = fish_bucket_profile::claims_signature(&stacks);
     let blocos = contagem_sinos(
@@ -242,20 +293,18 @@ pub(super) fn open(data: &[u8]) -> Result<SaveGame, SaveError> {
     }
     // Estado e invasores voltam para a dimensão principal,
     // esteja o jogador nela ou não.
-    let invasores = estado.restaurar();
-    if game.world.dimension == Dimension::Overworld {
-        game.world.cerco = estado;
-        game.village_mobs.extend(invasores);
-    } else if let Some(d) = game
-        .others
-        .iter_mut()
-        .find(|d| d.dimension == Dimension::Overworld)
-    {
-        d.world.cerco = estado;
-        d.village_mobs.extend(invasores);
-    } else {
-        return Err(SaveError::CorruptChunk);
+    let mut invasores = estado.restaurar();
+    let (w,structure,mobs)=if game.world.dimension==Dimension::Overworld{
+        (&mut game.world,&game.structures,&mut game.village_mobs)
+    }else if let Some(d)=game.others.iter_mut().find(|d|d.dimension==Dimension::Overworld){
+        (&mut d.world,&d.structures,&mut d.village_mobs)
+    }else{return Err(SaveError::CorruptChunk);};
+    let mut ids:std::collections::HashSet<u64>=mobs.iter().chain(invasores.iter()).map(|m|m.id).collect();
+    for &r in &estado.moradores_mansao{
+        if !ids.insert(r.id){return Err(SaveError::CorruptChunk);}
+        invasores.push(crate::mansao::restaurar_morador(w.seed,r,structure).ok_or(SaveError::CorruptChunk)?);
     }
+    w.cerco=estado;mobs.extend(invasores);
     game.versao = VERSION;
     Ok(game)
 }
@@ -264,6 +313,58 @@ pub(super) fn open(data: &[u8]) -> Result<SaveGame, SaveError> {
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    fn mansion42()->crate::mansao::MansionPlan{
+        for rz in -10..=10{for rx in -10..=10{if let Some(p)=crate::mansao::mansion_plan(42,(rx,rz)){return p;}}}
+        panic!("mansão seed42 ausente")
+    }
+    fn resident_chunks(w:&mut World,p:&crate::mansao::MansionPlan){
+        let center=ChunkPos::from_world(p.center.x,p.center.z);
+        for dz in -3..=3{for dx in -3..=3{w.ensure_chunk(center.offset(dx,dz));}}
+    }
+    fn mansion_bytes(w:&World,chests:&HashMap<IVec3,ChestState>,structures:&StructureState)->Vec<u8>{
+        let furnaces=HashMap::new();let buttons=HashMap::new();let enchants=HashMap::new();let anvils=HashMap::new();
+        game_to_bytes_extras(w,None,&SaveExtras{furnaces:&furnaces,chests,button_timers:&buttons,enchanting:&enchants,anvils:&anvils,
+            tech:None,village:None,endgame:None,structures:Some(structures),brewing:None,wither:None,beacons:None})
+    }
+    #[test]
+    fn mansao_mns1_moradores_vivos_e_saque_unico_reabrem(){
+        let plan=mansion42();let mut w=World::new(42);resident_chunks(&mut w,&plan);
+        let items=ItemRegistry::new();let mut chests=HashMap::new();let mut mobs=Vec::new();let mut structures=StructureState::default();
+        let p=Vec3::new(plan.center.x as f32,plan.center.y as f32+6.,plan.center.z as f32);
+        let (c,m)=crate::mansao::activate_mansion(42,&w,&mut chests,&mut mobs,&mut structures,&items,p,|_|{});
+        assert_eq!(c,plan.chests.len());assert_eq!(m,plan.evokers.len()+plan.vindicators.len());assert!(m>2);
+        let mut ids=std::collections::HashSet::new();assert!(mobs.iter().all(|m|ids.insert(m.id)&&m.mansion_post.is_some()));
+        let dead=mobs.remove(0).id;let damaged=mobs[0].id;mobs[0].health=7.5;mobs[0].pos.x+=0.25;mobs[0].yaw=1.25;
+        let chest=plan.chests[0].0;assert!(chests.get_mut(&chest).unwrap().slots[0].take().is_some());let remaining=chests[&chest].clone();
+        w.cerco.snapshot(&mobs);let expected=w.cerco.moradores_mansao.clone();let bytes=mansion_bytes(&w,&chests,&structures);
+        let mut extras=SaveExtras{furnaces:&HashMap::new(),chests:&chests,button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),
+            tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        let player=PlayerSave::new(p,0.,0.,p,SurvivalState::new());let weather=Weather::new(42);let progress=DiscoverySave::default();
+        assert!(game_to_bytes_with_discoveries(42,&w,&player,&extras,&[],&weather,None,&progress).is_err());
+        extras.structures=Some(&structures);
+        assert!(game_to_bytes_with_discoveries(42,&w,&player,&extras,&[],&weather,None,&progress).is_ok());
+        assert_eq!(save_version_of(&bytes),Some(VERSION));let mut got=game_from_bytes(&bytes).unwrap();
+        assert_eq!(got.world.cerco.moradores_mansao,expected);assert_eq!(got.village_mobs.len(),m-1);
+        assert!(!got.village_mobs.iter().any(|m|m.id==dead));let d=got.village_mobs.iter().find(|m|m.id==damaged).unwrap();
+        assert_eq!(d.health,7.5);assert_eq!(d.yaw,1.25);assert_eq!(d.home_center,Some(plan.center));assert!(d.mansion_post.is_some());
+        resident_chunks(&mut got.world,&plan);
+        assert_eq!(crate::mansao::activate_mansion(42,&got.world,&mut got.chests,&mut got.village_mobs,&mut got.structures,&items,p,|_|{}),(0,0));
+        assert_eq!(got.chests[&chest],remaining);
+        // Reader antigo/ambíguo: cauda MNS1 retirada com CRC válido
+        // preserva os tombstones e loot, sem materializar moradores.
+        let f=bytes.len()-16;let tag=f-8-expected.len()*MANSION_ROW_LEN;assert_eq!(&bytes[tag..tag+4],MANSION_TAG);
+        let start=f-u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;
+        let tail=|prefix:&[u8]|{let mut b=prefix.to_vec();b.extend(((b.len()-start)as u32).to_le_bytes());b.extend(&bytes[f+4..f+12]);b.extend(crc32(&b).to_le_bytes());b};
+        let mut legacy=game_from_bytes(&tail(&bytes[..tag])).unwrap();assert!(legacy.world.cerco.moradores_mansao.is_empty());assert!(legacy.village_mobs.is_empty());
+        resident_chunks(&mut legacy.world,&plan);assert_eq!(crate::mansao::activate_mansion(42,&legacy.world,&mut legacy.chests,&mut legacy.village_mobs,&mut legacy.structures,&items,p,|_|{}),(0,0));
+        assert_eq!(legacy.chests[&chest],remaining);
+        // CRC válido não autoriza espécie, id, posto, HP ou contagem falsos.
+        for (at,patch) in [(tag+8,vec![2]),(tag+9,vec![0;8]),(tag+17,vec![0;12]),(tag+45,1000f32.to_le_bytes().to_vec()),(tag+4,0u32.to_le_bytes().to_vec())]{
+            let mut b=bytes[..f].to_vec();b[at..at+patch.len()].copy_from_slice(&patch);assert!(game_from_bytes(&tail(&b)).is_err());
+        }
+        println!("MANSION_MNS1_OK spawned={m} living={} dead=1 damaged=1 loot_once=1 legacy_no_resurrection=1 corrupt5=1",m-1);
+    }
 
     #[test]
     fn cerco_v125_condicional_e_sem_claim_e_legado() {
