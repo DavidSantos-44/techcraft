@@ -1,0 +1,43 @@
+name: "TechCraft QA: exact G29 baseline catalog control"
+on:
+  push:
+    branches: ['dot/qa-g29-baseline-catalog-control']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  TECHCRAFT_QA_LIGHT_CLOSURE: 'off'
+  CARGO_BUILD_JOBS: 1
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+jobs:
+  c706:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Exact baseline catalog test same flags
+        run: |
+          cargo +stable test --locked --release --test criativo_mouse_voo catalogo_criativo_tem_todos_os_itens_publicos_sem_itens_que_exigem_dados -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Baseline catalog control failure'}
