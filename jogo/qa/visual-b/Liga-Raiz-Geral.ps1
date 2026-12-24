@@ -25,6 +25,7 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
     if($null -ne $m.PSObject.Properties['qa_golem_repair'] -and ($version -cnotin @(29,30,31) -or -not $hasQA -or $m.qa_golem_repair -isnot [bool] -or -not $m.qa_golem_repair)){throw 'Geral29 golem capability inválida.'}
     if($null -ne $m.PSObject.Properties['qa_omen_app'] -and ($version -cnotin @(30,31) -or -not $hasQA -or $m.qa_omen_app -isnot [bool] -or -not $m.qa_omen_app)){throw 'Geral30 agouro capability inválida.'}
     if($null -ne $m.PSObject.Properties['qa_feather_room'] -and ($version -cnotin @(30,31) -or -not $hasQA -or $m.qa_feather_room -isnot [bool] -or -not $m.qa_feather_room)){throw 'Geral30 Feather capability inválida.'}
+    if($null -ne $m.PSObject.Properties['qa_snowball_room'] -and ($version -ne 31 -or -not $hasQA -or $m.qa_snowball_room -isnot [bool] -or -not $m.qa_snowball_room)){throw 'Geral31 Snowball capability inválida.'}
     if($null -ne $m.PSObject.Properties['qa_rod_room'] -and ($version -ne 31 -or -not $hasQA -or $m.qa_feather_room -ne $true -or $m.qa_rod_room -isnot [bool] -or -not $m.qa_rod_room)){throw 'Geral31 Rod capability inválida.'}
     if($null -ne $m.PSObject.Properties['qa_wolf_care'] -and ($version -ne 31 -or -not $hasQA -or $m.qa_wolf_care -isnot [bool] -or -not $m.qa_wolf_care)){throw 'Geral31 Wolf care capability inválida.'}
     if($hasQA -and ($m.sha256_qa -notmatch '^[0-9a-f]{64}$' -or $m.sha256_qa -ieq $m.sha256)){throw 'Raiz geral: manifesto dual inválido.'}
@@ -175,6 +176,14 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
             foreach($spec in @(@('qa-rod-root.txt',"TECHCRAFT QA ROD ROOT 1`n"),@('mundos/qa-rod-fishing/qa-rod-room.txt',"TECHCRAFT QA ROD ROOM 1`nseed=291212`n"))){
                 $path=Geral-Real (Join-Path $root $spec[0]) $false
                 if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz Rod: marker inválido.'}
+            }
+        }
+        if($m.qa_snowball_room -eq $true){
+            $scene=Geral-Real (Join-Path $root 'mundos/qa-bola-de-neve') $true
+            foreach($n in @('meta.cfg','mundo.dvxl')){$null=Geral-Real (Join-Path $scene $n) $false}
+            foreach($spec in @(@('qa-snowball-root.txt',"TECHCRAFT QA SNOWBALL ROOT 1`n"),@('mundos/qa-bola-de-neve/qa-snowball-world.txt',"TECHCRAFT QA SNOWBALL ROOM 1`n"))){
+                $path=Geral-Real (Join-Path $root $spec[0]) $false
+                if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz bola de neve: marker inválido.'}
             }
         }
     }

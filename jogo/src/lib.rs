@@ -259,3 +259,8 @@ fn stonecutter_raw_unknown_claims_refused_without_scope(){
     let bytes=save::game_to_bytes(&world,Some(&PlayerSave::new(pos,0.,0.,pos,s)),&Default::default());assert!(save::game_from_bytes(&bytes).is_err());
     println!("STONECUTTER_LEGACY_RAW_REFUSED block=4 item=1");
 }
+#[cfg(feature="qa-player-snowball-core")]
+pub mod player_snowball_qa;
+
+#[cfg(feature="qa-player-snowball-flight")]
+pub mod snowball_flight_qa;

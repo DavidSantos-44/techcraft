@@ -46,6 +46,10 @@ qa-item-components-live = []
 qa-feather-runtime-room = ["render","qa-item-components-live","qa-pearl-kinematics"]
 # Builds the same private ICM1 transaction, separate signed room capability.
 qa-rod-runtime-room = ["qa-feather-runtime-room"]
+# Isolated player snowball core; never changes the ordinary use handler.
+qa-player-snowball-core = ["qa-pearl-kinematics"]
+qa-player-snowball-flight = ["qa-player-snowball-core"]
+qa-player-snowball-runtime = ["qa-player-snowball-flight", "render"]
 # Exact local end-grain faces; old atlas prefix and raw block IDs unchanged.
 qa-local-log-ends = []
 # Exact equipped wolf armor repair in dedicated authenticated QA scene.

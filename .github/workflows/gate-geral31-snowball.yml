@@ -1,0 +1,64 @@
+name: QA Geral31 authenticated Snowball adapter
+on:
+  push:
+    branches: ['dot/qa-geral31-snowball-adapter']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: off
+  TEXTURAS_MINECRAFT: off
+  DADOS_MINECRAFT: off
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-feather-runtime-room,qa-wolf-health-care,qa-rod-runtime-room,qa-player-snowball-runtime'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact snowball core and archive
+        run: |
+          foreach($case in @('snowball_qa_player','snowball_qa_clear','snowball_qa_archive')){
+            cargo +stable test --locked --features $env:FEATURES --lib $case -- --nocapture --test-threads=1
+            if($LASTEXITCODE -ne 0){throw "Snowball core $case"}
+          }
+      - name: Actual authenticated Snowball game process and scene
+        run: |
+          cargo +stable build --locked --features $env:FEATURES --bin jogo-voxel-david --example qa_snowball_scene
+          if($LASTEXITCODE -ne 0){throw 'Snowball executable/preparer'}
+          $out=@(python scripts/Test-SnowballRuntime.py target/debug)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'PLAYER_SNOWBALL_PROCESS_APP_OK.*other_t_open=3 control_unchanged=1') -or -not($out -cmatch 'PLAYER_SNOWBALL_G31_PROCESS_OK normal_refused=1 missing_capability=1 old_version_refused=1 legacy_env_refused=1 marker_refused=1 prior_markers=14 source_unchanged=1 other_t_unmodified=1')){throw 'Snowball actual process'}
+      - name: Actual stage assembler preserves ten prior rooms
+        if: runner.os == 'Windows'
+        run: |
+          cargo +stable build --locked --features $env:FEATURES --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural --example qa_pearl_runtime_stage --example dot_qa_mansion_stage --example dot_qa_golem_repair --example qa_omen_runtime_stage --example qa_feather_runtime_stage --example qa_wolf_care_stage --example qa_rod_runtime_stage --example qa_snowball_scene
+          if($LASTEXITCODE -ne 0){throw 'Eleven independent native preparers'}
+          $out=@(./qa/visual-b/testa-geral31-snowball-combined.ps1 -Examples (Resolve-Path 'target/debug/examples').Path -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA)
+          $out|Write-Output
+          if($out -cnotcontains 'GERAL31_SNOWBALL_COMBINED_STAGE_OK worlds=11 files=40 added=42 capabilities=6 refusals=12 source_unchanged=2 synthetic_binary=1 package=0'){throw 'Snowball consolidated stage exact contract'}
+      - name: Ordinary and C binaries remain feature-off
+        run: |
+          cargo +stable check --locked --lib --features qa-local-log-ends,qa-stonecutter-runtime
+          if($LASTEXITCODE -ne 0){throw 'C feature-off build'}
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'ordinary feature-off build'}

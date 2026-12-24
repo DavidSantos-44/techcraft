@@ -783,9 +783,14 @@ impl App {
 
     #[cfg(all(test,feature="qa-omen-app"))]
     pub(super) fn omen_test_open_world(&mut self,entry:WorldEntry){self.open_world(entry);}
-    fn open_world(&mut self, entry: WorldEntry) {
+    pub(super) fn open_world(&mut self, entry: WorldEntry) {
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(&entry.save_path){self.show_error("MUNDO NÃO AUTORIZADO","Use apenas Cortador QA neste processo.".into(),ShellScreen::Worlds);return;}
+        #[cfg(feature="qa-player-snowball-runtime")]
+        if self.snowball_root.is_some()&&entry.slug=="qa-bola-de-neve" && !self.snowball_root.as_ref().is_some_and(|r|
+            super::snowball_qa_app::Trial::room_path(r,&entry.save_path)&&entry.save_path.exists()){
+            self.show_error("MUNDO FORA DA BANCADA","Neve QA requer a sala assinada.".into(),ShellScreen::Worlds);return;
+        }
         if entry.save_path.exists() {
             match self.load_save_from(&entry.save_path.clone()) {
                 Ok(()) => {
@@ -905,6 +910,8 @@ impl App {
         self.magic_qa=None;
         #[cfg(feature="qa-pearl-runtime")]
         {self.pearl_test=None;}
+        #[cfg(feature="qa-player-snowball-runtime")]
+        {self.snowball_trial=None;}
         #[cfg(feature="qa-regional-clock-prototype")]
         {self.regional_clock_session=None;}
         #[cfg(feature="qa-husk-fresh-evidence")]
@@ -1013,9 +1020,9 @@ impl App {
         self.mesh_version.clear();
         self.mesh_ready.clear();
         for pos in primed {
-            self.horses.spawn_chunk(&self.world, pos);
+            if !self.snowball_scope_active(){self.horses.spawn_chunk(&self.world, pos);}
             self.campfire_view.load(&self.world,pos);
-            self.cod.spawn_chunk(&self.world,pos);
+            if !self.snowball_scope_active(){self.cod.spawn_chunk(&self.world,pos);}
             self.queue_mesh(pos);
         }
     }
@@ -1044,6 +1051,8 @@ impl App {
         if !self.save_game() { return; }
         #[cfg(feature="qa-omen-app")]
         { self.omen_app=None;self.world.camaras.saved_omen=None;for d in &mut self.inactive{d.world.camaras.saved_omen=None;} }
+        #[cfg(feature="qa-player-snowball-runtime")]
+        {self.snowball_trial=None;}
         self.refresh_worlds();
         self.set_grab(false);
         self.goto(ShellScreen::Title);

@@ -3,7 +3,7 @@
 # The caller must build both executables from the same SourceCommit.
 function Join-AstraPreviewStage(
     [string]$BasePackage,[string]$AstraStage,[string]$QaExe,
-    [string]$DualLauncherDir,[string]$OutputRoot,[string]$SourceCommit,[int]$Version=27,[switch]$Golem,[switch]$Omen,[switch]$Feather,[switch]$Wolf,[switch]$Rod
+    [string]$DualLauncherDir,[string]$OutputRoot,[string]$SourceCommit,[int]$Version=27,[switch]$Golem,[switch]$Omen,[switch]$Feather,[switch]$Wolf,[switch]$Rod,[switch]$Snowball
 ) {
     $ErrorActionPreference='Stop'
     if($Version -cnotin @(27,28,29,30,31)){throw 'Explicit supported Geral version required'}
@@ -12,6 +12,7 @@ function Join-AstraPreviewStage(
     if($Feather -and $Version -cnotin @(30,31)){throw 'Feather requires distinct Geral30 capability'}
     if($Wolf -and $Version -ne 31){throw 'Wolf care requires distinct Geral31 capability'}
     if($Rod -and ($Version -ne 31 -or -not $Feather)){throw 'Rod requires explicit Geral31 and Feather capability'}
+    if($Snowball -and $Version -ne 31){throw 'Snowball requires distinct Geral31 capability'}
     if($SourceCommit -cnotmatch '^[a-f0-9]{40}$'){throw 'Exact source commit required'}
     if(Test-Path -LiteralPath $OutputRoot){throw 'Output exists; no overwrite'}
     $base=Get-Item -LiteralPath $BasePackage -Force
@@ -63,6 +64,7 @@ function Join-AstraPreviewStage(
     if($Feather){$expected+=@('qa-feather-root.txt','mundos/qa-feather-falling/meta.cfg','mundos/qa-feather-falling/mundo.dvxl','mundos/qa-feather-falling/qa-feather-room.txt','mundos/qa-feather-falling/LEIA-TESTE.txt')}
     if($Wolf){$expected+=@('qa-wolf-repair-root.txt','mundos/qa-reparo-armadura-lobo/meta.cfg','mundos/qa-reparo-armadura-lobo/mundo.dvxl','mundos/qa-reparo-armadura-lobo/qa-wolf-repair-world.txt')}
     if($Rod){$expected+=@('qa-rod-root.txt','mundos/qa-rod-fishing/meta.cfg','mundos/qa-rod-fishing/mundo.dvxl','mundos/qa-rod-fishing/qa-rod-room.txt','mundos/qa-rod-fishing/LEIA-TESTE.txt')}
+    if($Snowball){$expected+=@('qa-snowball-root.txt','mundos/qa-bola-de-neve/meta.cfg','mundos/qa-bola-de-neve/mundo.dvxl','mundos/qa-bola-de-neve/qa-snowball-world.txt')}
     $stageManifest=Join-Path $stage.FullName 'astra-manifest.sha256'
     $stageAll=@(Get-ChildItem -LiteralPath $stage.FullName -Recurse -Force)
     if($stageAll|Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){throw 'Stage reparse point'}
@@ -104,6 +106,10 @@ function Join-AstraPreviewStage(
         if([IO.File]::ReadAllText((Join-Path $stage.FullName 'qa-rod-root.txt')) -cne "TECHCRAFT QA ROD ROOT 1`n" -or
            [IO.File]::ReadAllText((Join-Path $stage.FullName 'mundos/qa-rod-fishing/qa-rod-room.txt')) -cne "TECHCRAFT QA ROD ROOM 1`nseed=291212`n"){throw 'Wrong Rod proof markers'}
     }
+    if($Snowball){
+        if([IO.File]::ReadAllText((Join-Path $stage.FullName 'qa-snowball-root.txt')) -cne "TECHCRAFT QA SNOWBALL ROOT 1`n" -or
+           [IO.File]::ReadAllText((Join-Path $stage.FullName 'mundos/qa-bola-de-neve/qa-snowball-world.txt')) -cne "TECHCRAFT QA SNOWBALL ROOM 1`n"){throw 'Wrong Snowball proof markers'}
+    }
     $stageManifestHash=(Get-FileHash -LiteralPath $stageManifest -Algorithm SHA256).Hash.ToLowerInvariant()
     if($baseHashes.ContainsKey('qa-end-nativo/astra-manifest.sha256')){throw 'Stage manifest collision'}
     $launcherHashes=@{}
@@ -134,6 +140,7 @@ function Join-AstraPreviewStage(
     if($Feather){$identity.qa_feather_room=$true}
     if($Wolf){$identity.qa_wolf_care=$true}
     if($Rod){$identity.qa_rod_room=$true}
+    if($Snowball){$identity.qa_snowball_room=$true}
     $identity | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $dest $identityRel)
     @(
         'Candidata geral: somente pasta nova e Jogar-Geral.cmd; atualizador desligado.',
@@ -164,6 +171,7 @@ function Join-AstraPreviewStage(
     if($Feather){'T > QA Queda suave I-IV: equipe as botas, pule da escada, teste perola contra a parede, salve e reabra. Somente esta sala, sem portais.'|Add-Content -Encoding utf8 -LiteralPath (Join-Path $dest 'LEIA-TESTE.txt')}
     if($Wolf){'T > QA reparo armadura lobo: alimente com a pilha de dois bifes (cura 16 e depois 2), peixe nao cura; use carne e 3 escamas de tatu sentado para reparar a armadura 46→54→62→64. Salve e reabra.'|Add-Content -Encoding utf8 -LiteralPath (Join-Path $dest 'LEIA-TESTE.txt')}
     if($Rod){'T > QA pesca encantada: teste as varas Lure I-III e Luck I-III na piscina, desgaste, XP e reabertura. Tesouros sem representação fiel são recusados, sem débito; a linha ativa é cancelada ao salvar.'|Add-Content -Encoding utf8 -LiteralPath (Join-Path $dest 'LEIA-TESTE.txt')}
+    if($Snowball){'T > QA Bola de Neve: lance duas bolas nomeadas sem intervalo contra a parede; salve durante voo e reabra. Colisões com entidades ainda não ativadas neste cenário; outras salas T permanecem disponíveis.'|Add-Content -Encoding utf8 -LiteralPath (Join-Path $dest 'LEIA-TESTE.txt')}
     foreach($rel in $baseHashes.Keys){
         if((Get-FileHash -LiteralPath (Join-Path $base.FullName $rel)).Hash.ToLowerInvariant() -cne $baseHashes[$rel]){throw "Base source mutated $rel"}
         if($rel -cnotin $overwrites -and (Get-FileHash -LiteralPath (Join-Path $dest $rel)).Hash.ToLowerInvariant() -cne $baseHashes[$rel]){throw "Copied base differs $rel"}
@@ -181,7 +189,7 @@ function Join-AstraPreviewStage(
     $added=$expected.Count+2
     if($count -ne ($baseHashes.Count+$added)){throw "Unexpected output file count $count"}
     $worldCount=if($Version -cin @(29,30,31)){5}elseif($Version -eq 28){4}else{3}
-    if($Golem){$worldCount+=1};if($Omen){$worldCount+=1};if($Feather){$worldCount+=1};if($Wolf){$worldCount+=1};if($Rod){$worldCount+=1}
+    if($Golem){$worldCount+=1};if($Omen){$worldCount+=1};if($Feather){$worldCount+=1};if($Wolf){$worldCount+=1};if($Rod){$worldCount+=1};if($Snowball){$worldCount+=1}
     Write-Host "ASTRA_PACKAGE_ASSEMBLY_OK worlds=$worldCount added_files=$added base_unchanged=1 stage_unchanged=1 normal_qa_distinct=1 updater=off"
     return @{NormalSha=$baseHashes[$normalRel];QaSha=$qaHash;Files=$count}
 }

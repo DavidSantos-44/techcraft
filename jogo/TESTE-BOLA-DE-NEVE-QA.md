@@ -1,0 +1,7 @@
+# Bola de neve QA — fonte e limites
+
+Java 1.21.1: auditoria factual em memória do servidor oficial SHA1 59353fb40c36d304f2035d51e7d6e6baa98dc05c e mappings 03f8985492bda0afc0898465341eb0acef35f570. EntityType registra largura/altura 0,25. Projectile.checkLeftOwner usa bounding box expandida pelo delta e inflada em 1,0; compara root vehicle. Projectile.tick seta hasBeenShot antes de verificar leftOwner. Snowball.onHitEntity chama DamageSources.thrown(projétil,dono), 3 HP Blaze/0 demais. onHit em servidor emite evento3 e descarta. Direção de knockback consulta delta x/z; isso não basta para reproduzir toda admissão de dano/efeitos de zero. Nenhum arquivo Java retido.
+
+O runtime é privado e somente para manifesto legado Geral27, modo T com par explícito e root/sala assinados. Sem registro/ID/versão DVXL nova; SBQ1 exclusivo somente durante voo e downgrade a DVXL puro após descarte. Um único dono em pé, sem veículo, sem outros mobs/projéteis. Geometria real de bloco sólido, lançamento e ticks compartilhados, sem cooldown novo. Contatos de entidades, gateway/hanging, dono após separação e dados desconhecidos ficam retidos, sem inventar dano/efeitos. Sprite reutiliza atlas/item local já existente, sem alegar paridade visual. Render e jogo normal não ganham funcionalidade automaticamente.
+
+A prova executa o binário real, abre a sala pelo menu/lista, lança duas bolas nomeadas, avança voo e arquiva/reabre duas vezes; evento3/descartes, recuperação de bytes DVXL após impacto e recusa fora do escopo. Não é prévia distribuída, nem teste visual/FPS.

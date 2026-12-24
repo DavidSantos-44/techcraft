@@ -19,7 +19,7 @@ const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -61,6 +61,11 @@ pub(crate) fn authenticated_wolf_care_root()->Option<&'static Path>{
 #[cfg(feature="qa-rod-runtime-room")]
 pub(crate) fn authenticated_rod_root()->Option<&'static Path>{
     PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="T"&&b.rod_room&&b.stonecutter_jar.is_none()).map(Binding::root)
+}
+/// Explicit G31 T room; other prepared T scenes remain accessible.
+#[cfg(feature="qa-player-snowball-runtime")]
+pub fn authenticated_snowball_root()->Option<&'static Path>{
+    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="T"&&b.snowball_room&&b.stonecutter_jar.is_none()).map(Binding::root)
 }
 pub fn authenticated_redstone_scope()->bool{
     PROCESS_BINDING.get().is_some_and(|b|b.mode()=="T"&&b.redstone)
@@ -112,7 +117,7 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,stonecutter_exe:Option<String>}
+struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,stonecutter_exe:Option<String>}
 impl Manifest{
     fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
@@ -157,13 +162,18 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
         Some(value) if version==31&&qa_exe.is_some()&&feather_room&&value.as_bool()==Some(true)=>true,
         Some(_)=>return Err(Error::Manifest),
     };
+    let snowball_room=match json.get("qa_snowball_room"){
+        None=>false,
+        Some(value) if version==31&&qa_exe.is_some()&&value.as_bool()==Some(true)=>true,
+        Some(_)=>return Err(Error::Manifest),
+    };
     let stonecutter_exe=match json.get("sha256_stonecutter"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
             if !matches!(version,29|30|31)||qa_exe.is_none()||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
-    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,stonecutter_exe})
+    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,stonecutter_exe})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
@@ -270,6 +280,15 @@ fn rod_scene_scope(root:&Path)->Result<(),Error>{
     for file in ["meta.cfg","mundo.dvxl","LEIA-TESTE.txt"]{real(&scene.join(file),false)?;}
     Ok(())
 }
+fn snowball_scene_scope(root:&Path)->Result<(),Error>{
+    for (name,expected) in [("qa-snowball-root.txt",b"TECHCRAFT QA SNOWBALL ROOT 1\n".as_slice()),
+        ("mundos/qa-bola-de-neve/qa-snowball-world.txt",b"TECHCRAFT QA SNOWBALL ROOM 1\n".as_slice())]{
+        if read(&root.join(name),128)?!=expected{return Err(Error::Marker);}
+    }
+    let scene=root.join("mundos/qa-bola-de-neve");real(&scene,true)?;
+    for file in ["meta.cfg","mundo.dvxl"]{real(&scene.join(file),false)?;}
+    Ok(())
+}
 fn stonecutter_scope(env:&Env,root:&Path)->bool{
     if !cfg!(feature="qa-stonecutter-runtime")||!env.value(STC_FLAG,"1")||!same_path(env,STC_ROOT,root){return false;}
     for (name,expected) in [("qa-stonecutter-root.txt","TECHCRAFT STONECUTTER QA RUNTIME 1\n"),
@@ -357,7 +376,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -397,6 +416,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
         }
         if m.kind=="previa-geral-31"&&m.rod_room!=cfg!(feature="qa-rod-runtime-room"){return Err(Error::Flags);}
         if m.rod_room{rod_scene_scope(&root)?;}
+        if m.kind=="previa-geral-31"&&m.snowball_room!=cfg!(feature="qa-player-snowball-runtime"){return Err(Error::Flags);}
+        if m.snowball_room{snowball_scene_scope(&root)?;}
         astra_scope(&root)?;
         if matches!(m.kind.as_str(),"previa-geral-28"|"previa-geral-29"|"previa-geral-30"|"previa-geral-31"){
             if !cfg!(feature="qa-pearl-runtime"){return Err(Error::Flags);}
@@ -418,7 +439,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let feather_room=wants_astra&&m.feather_room&&cfg!(feature="qa-feather-runtime-room");
     let wolf_care=wants_astra&&m.wolf_care&&cfg!(feature="qa-wolf-armor-repair")&&cfg!(feature="qa-wolf-health-care");
     let rod_room=wants_astra&&m.rod_room&&cfg!(feature="qa-rod-runtime-room");
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room})
+    let snowball_room=wants_astra&&m.snowball_room&&cfg!(feature="qa-player-snowball-runtime");
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
@@ -573,7 +595,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
 #[cfg(all(test,feature="qa-omen-app"))]
 pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
-    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,stonecutter_exe:None};
+    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,stonecutter_exe:None};
     fs::write(&exe,code).map_err(|_|Error::Io)?;
     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
@@ -729,7 +751,7 @@ fn geral31_wolf_off_real_selector_never_grants_normal_or_c(){
     let exe=p.join("TechCraft-Visual-B.exe");fs::write(&exe,b"normal identity probe").unwrap();
     let stc=p.join("TechCraft-Stonecutter.exe");fs::write(&stc,b"third identity probe").unwrap();
     let n=sha256_hex(b"normal identity probe");let q=sha256_hex(b"qa identity probe");let c=sha256_hex(b"third identity probe");let src="d".repeat(40);
-    fs::write(p.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-31","fonte":"{src}","sha256":"{n}","sha256_qa":"{q}","sha256_stonecutter":"{c}","qa_feather_room":true,"qa_omen_app":true,"qa_golem_repair":true,"qa_wolf_care":true,"qa_rod_room":true}}"#)).unwrap();
+    fs::write(p.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-31","fonte":"{src}","sha256":"{n}","sha256_qa":"{q}","sha256_stonecutter":"{c}","qa_feather_room":true,"qa_omen_app":true,"qa_golem_repair":true,"qa_wolf_care":true,"qa_rod_room":true,"qa_snowball_room":true}}"#)).unwrap();
     let m=manifest(&p).unwrap();let jar=p.join("fixture.jar");fs::write(&jar,b"identity path only").unwrap();
     let nr=p.join("mundo-livre");fs::create_dir_all(nr.join("mundos")).unwrap();
     fs::write(nr.join("atualizador.txt"),"off").unwrap();fs::write(nr.join(ROOT_MARKER),marker(&m,"N","mundo-livre")).unwrap();
@@ -738,7 +760,7 @@ fn geral31_wolf_off_real_selector_never_grants_normal_or_c(){
     e.insert("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS".into(),"1".into());e.insert("TECHCRAFT_END_NAVIO_EXIGIR".into(),"1".into());
     // The actual selector returns a valid ordinary binding even when the
     // package has the optional T capability: it cannot be copied into N.
-    let b=select(&exe,&nr,&Env(e)).unwrap();assert!(!b.wolf_care&&!b.rod_room&&!b.feather_room&&!b.omen_app&&b.stonecutter_jar.is_none());
+    let b=select(&exe,&nr,&Env(e)).unwrap();assert!(!b.wolf_care&&!b.rod_room&&!b.snowball_room&&!b.feather_room&&!b.omen_app&&b.stonecutter_jar.is_none());
     assert!(!select(&exe,&p,&Env(HashMap::new())).unwrap().wolf_care);
     #[cfg(feature="qa-stonecutter-runtime")]
     {
@@ -750,7 +772,7 @@ fn geral31_wolf_off_real_selector_never_grants_normal_or_c(){
         let mut e=HashMap::new();e.insert(MODE_ENV.into(),"T".into());e.insert(ROOT_ENV.into(),cr.as_os_str().into());
         e.insert("TECHCRAFT_UPDATE_URL".into(),"off".into());e.insert("TECHCRAFT_JAVA_REF".into(),jar.as_os_str().into());
         e.insert(STC_FLAG.into(),"1".into());e.insert(STC_ROOT.into(),cr.as_os_str().into());
-        let b=select(&stc,&cr,&Env(e)).unwrap();assert!(!b.wolf_care&&!b.rod_room&&!b.feather_room&&!b.omen_app&&b.stonecutter_jar.is_some());
+        let b=select(&stc,&cr,&Env(e)).unwrap();assert!(!b.wolf_care&&!b.rod_room&&!b.snowball_room&&!b.feather_room&&!b.omen_app&&b.stonecutter_jar.is_some());
     }
     println!("GERAL31_WOLF_OTHER_SCOPE_OK normal=1 N=1 C={}",usize::from(cfg!(feature="qa-stonecutter-runtime")));
 }
