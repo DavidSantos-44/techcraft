@@ -20,7 +20,7 @@ if($env:GITHUB_REF_NAME -cmatch '^dot/previa-geral-([0-9]+)$'){$previewVersion=[
 # Existing branch behavior/manifest checks remain unchanged; this base
 # is never distributed separately by the new workflow.
 if($Base25Reconciliada){
-    if($env:GITHUB_REF_NAME -cne 'dot/qa-previa-geral-astra-build'){throw 'Base25 reconciliada permitida apenas no gate candidato.'}
+    if($env:GITHUB_REF_NAME -cnotin @('dot/qa-previa-geral-astra-build','dot/qa-previa-geral28-build')){throw 'Base25 reconciliada permitida apenas no gate candidato.'}
     $previewVersion=25
 }
 $geral15 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and ($previewVersion -ge 15 -or $env:GITHUB_REF_NAME -cin @('dot/qa-geral15-malha-ab','dot/qa-geral16-pacote'))

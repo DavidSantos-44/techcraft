@@ -345,6 +345,66 @@ mod flight_envelope {
         }
     }
     #[test]
+    fn pearl_gateway_unresolved_retains_flight_across_real_app_reopens() {
+        let(mut a,root,path,original)=fixture();
+        a.pearl_test_root=Some(root.0.clone());
+        a.load_save_in_preview_scope(&path,None).unwrap();
+        assert!(a.pearl_test.is_some());
+        a.player.on_ground=true;a.use_right(true);a.use_right(true);
+        assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
+        assert_eq!(a.pearl_test.as_ref().unwrap().flights.len(),1);
+        let initial=a.pearl_test.as_ref().unwrap().flights[0];
+        // Find the real first wall contact of this actual throw. Only
+        // replace that one voxel: no synthetic flight or arbitrary ray.
+        let mut expected=initial;
+        let cell=loop{
+            match resident_contact(&a.world,expected,&a.mobs){
+                SegmentContact::Clear(next)=>{expected=next;assert!(expected.position[0]<9.);},
+                SegmentContact::Block(hit)=>break hit.block,
+                _=>panic!("fixture must hit its stone wall"),
+            }
+        };
+        assert_eq!(a.world.get_block(cell),crate::block::STONE);
+        a.world.set_block_quiet(cell,crate::block::END_GATEWAY);
+        // This Overworld fake has NO authenticated Java exit record.
+        // Both false transfer and false ordinary hit must be refused.
+        assert!(matches!(resident_contact(&a.world,expected,&a.mobs),SegmentContact::Gateway(hit) if hit.block==cell));
+        let owner=(a.world.dimension,a.player.pos,a.player.vel,a.survival.health);
+        for _ in 0..20{a.tick_projectiles(0.05,false);}
+        assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[expected]);
+        assert_eq!(a.pearl_test.as_ref().unwrap().cooldown.remaining(),0);
+        assert_eq!((a.world.dimension,a.player.pos,a.player.vel,a.survival.health),owner);
+        assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
+        assert_eq!(std::fs::read(&path).unwrap(),original);
+        for _ in 0..2{
+            assert!(a.save_game(),"{}",a.error_message);
+            let archived=std::fs::read(&path).unwrap();
+            let(base,fs)=split(&archived).unwrap();
+            assert_eq!(fs,&[expected]);assert!(save::load_game(&path).is_err());
+            let stored=save::game_from_bytes(base).unwrap();
+            assert_eq!(stored.world.get_block(cell),crate::block::END_GATEWAY);
+            assert_eq!(stored.player.unwrap().survival.inventory.count_item(ITEM_ENDER_PEARL),2);
+            a.load_save_in_preview_scope(&path,None).unwrap();
+            for _ in 0..4{a.tick_projectiles(0.05,false);}
+            assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[expected]);
+            assert_eq!((a.world.dimension,a.player.pos,a.player.vel,a.survival.health),owner);
+        }
+        // If the unknown gateway is removed/replaced by known geometry,
+        // exactly one genuine impact can now resolve the original flight.
+        a.world.set_block_quiet(cell,crate::block::STONE);
+        a.tick_projectiles(0.05,false);
+        assert!(!a.pearl_test.as_ref().unwrap().has_flights());
+        assert_eq!(a.player.pos,v32(expected.position));assert_eq!(a.survival.health,15.);
+        a.tick_projectiles(0.25,false);
+        assert_eq!(a.survival.health,15.);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
+        assert!(a.save_game());assert!(save::load_game(&path).is_ok());
+        a.load_save_in_preview_scope(&path,None).unwrap();
+        assert!(!a.pearl_test.as_ref().unwrap().has_flights());
+        assert_eq!(a.survival.health,15.);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
+        println!("PEARL_GATEWAY_REFUSAL_APP_OK fake_gateway=1 unresolved=1 owner_unchanged=1 reopens=2 exact_flight=2 debit=1 ordinary_refused=2 cooldown20=1 terminal_known=1 impact5_once=1 settled_plain=1");
+    }
+
+    #[test]
     fn pearl_envelope_two_real_app_reopens_and_rejects_foreign_data(){
         let(mut a,root,path,original)=fixture();
         a.pearl_test_root=Some(root.0.clone());
