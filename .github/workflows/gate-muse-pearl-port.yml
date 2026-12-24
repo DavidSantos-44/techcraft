@@ -16,20 +16,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest] # Linux from original exact-tree run continues independently
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: "Materialize exact source tree (no branch mutation)"
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = ac535057fb97489c89e0d4e28970a825f4c812ed
+          test "$(git rev-parse HEAD~2)" = ac535057fb97489c89e0d4e28970a825f4c812ed
+          test "$(git rev-parse HEAD^)" = d4d25896acab696f33035d94f03829b9e5d6e45f
           patch=qa-trabalho/integracao/muse-pearl-port.patch
+          # Windows checkout can CRLF-convert text. Read the *Git blob*
+          # into the disposable workspace before checking SHA/application.
+          git config core.autocrlf false
+          git cat-file blob "HEAD:$patch" > "$patch"
           python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='8f52d466d221f9b6d8b9559df79306f312555b6d2b6ca0fec74a3997010a1760'"
           git rm --cached -- "$patch" .github/workflows/gate-muse-pearl-port.yml
           git apply --cached --check "$patch"
