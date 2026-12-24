@@ -739,6 +739,8 @@ pub fn world_to_bytes(world: &World) -> Vec<u8> {
 /// Slot no formato v5: item, quantidade, durabilidade, encantamentos
 /// empacotados e nome da bigorna.
 fn write_slot(out: &mut Vec<u8>, slot: Option<ItemStack>) {
+    #[cfg(feature="qa-item-components-live")]
+    assert!(slot.is_none_or(|s|s.components.is_empty()),"typed slot must have authenticated projection");
     match slot {
         None => {
             out.extend_from_slice(&0u16.to_le_bytes());
@@ -1011,6 +1013,39 @@ fn dimension_component_claims(world:&World,slots:&VanillaSavedSlots<'_>,tech:Opt
         }
     }
 }
+
+#[cfg(feature="qa-item-components-live")]
+fn typed_slot(s:ItemStack)->bool{!s.components.is_empty()}
+#[cfg(feature="qa-item-components-live")]
+pub(crate) fn collect_typed_survival(s:&SurvivalState,out:&mut Vec<ItemStack>){
+    collect_survival_component_claims(s,out,typed_slot);
+}
+#[cfg(feature="qa-item-components-live")]
+pub(crate) fn collect_typed_dim(w:&World,e:&SaveExtras<'_>,live:Option<&[crate::drops::DroppedItem]>,out:&mut Vec<ItemStack>){
+    dimension_component_claims(w,&VanillaSavedSlots::from(e),e.tech,live,out,typed_slot,true);
+    for stand in w.armor_stands(){for &s in &stand.armor{push_component_claim(out,s,typed_slot);}}
+    for row in w.wolf_records(){push_component_claim(out,row.armor,typed_slot);}
+    for row in w.farm_records(){match row.extra{
+        Some(crate::farm_save::FarmExtra::Allay{given,carry})=>{push_component_claim(out,given,typed_slot);push_component_claim(out,carry,typed_slot);}
+        Some(crate::farm_save::FarmExtra::Fox{held,..})=>push_component_claim(out,held,typed_slot),
+        _=>{}
+    }}
+    if let Some(farm)=&w.villager_farm{for inv in farm.inventories.values(){for &s in &inv.slots{push_component_claim(out,s,typed_slot);}}}
+    if let Some(v)=&e.village{for m in v.mobs{
+        for s in [m.allay_given(),m.allay_carry(),m.fox_held(),m.wolf_armor()]{push_component_claim(out,s,typed_slot);}
+    }}
+    if let Some(end)=e.endgame{for projectile in &end.projectiles{push_component_claim(out,projectile.arrow_pickup,typed_slot);}}
+    #[cfg(feature="experimental-jukebox")]
+    for r in w.jukeboxes.occupied.values(){push_component_claim(out,Some(r.stack),typed_slot);}
+}
+#[cfg(feature="qa-item-components-live")]
+fn typed_claims(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<ItemStack>{
+    let mut out=Vec::new();
+    if let Some(p)=player{collect_typed_survival(&p.survival,&mut out);}
+    collect_typed_dim(world,extras,None,&mut out);
+    for (w,e) in others{collect_typed_dim(w,e,None,&mut out);}
+    out
+}
 fn dimension_hive_claims(world:&World,slots:&VanillaSavedSlots<'_>,tech:Option<&TechState>,live_drops:Option<&[crate::drops::DroppedItem]>,out:&mut Vec<ItemStack>){
     dimension_component_claims(world,slots,tech,live_drops,out,|s|s.hive_payload.is_some(),true);
 }
@@ -1115,6 +1150,8 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     weather: &Weather,
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
+    #[cfg(feature="qa-item-components-live")]
+    if !typed_claims(player,world,extras,others).is_empty(){return Vec::new();}
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None,false);
     wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,player,extras,others), world,player,extras,others),world,player,extras,others),world,player,extras,others),world,player,extras,others,false)
 }
@@ -1357,6 +1394,8 @@ fn game_to_bytes_with_discoveries_inner(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave, packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
+    #[cfg(feature="qa-item-components-live")]
+    if !typed_claims(Some(player),world,extras,others).is_empty(){return Err(SaveError::CorruptChunk);}
     validate_live_hives_mode(packed,Some(player),world,extras,others)?;
     cerco_profile::validate_mansion_live(world,extras,others)?;
     #[cfg(feature="qa-omen-app")]
@@ -3472,6 +3511,8 @@ impl<'a> Reader<'a> {
             shulker_box: None,
             hive_payload,
             fish_bucket_health,
+            #[cfg(feature="qa-item-components-live")]
+            components:crate::item::ItemComponents::EMPTY,
         }))
     }
     fn amounts(&mut self) -> Result<Vec<(ItemId, u32)>, SaveError> {
@@ -7073,7 +7114,7 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_JARDIM_PALIDO_LAST,(1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET,(1188+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_FORTALEZAS_LAST,(1192+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
     assert_eq!(crate::texture::TILE_RESTANTES_LAST,(1023+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_PALE_OAK_LOG_SIDE,crate::texture::TILE_RESTANTES_LAST+1);
     assert_eq!(crate::texture::TILE_NEW_MOBS_LAST,(1043+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
@@ -7083,7 +7124,7 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_RESTANTES2_LAST,(1098+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32); // +8 faixa Cidade Ancestral QA (1251..=1258)
     assert_eq!(crate::texture::TILE_PRISMARINE,crate::texture::TILE_BASTION_LAST+1);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",
@@ -8624,4 +8665,26 @@ fn generated_temple_pending_dispenser_rows_preserve_scope_and_late_loot() {
     assert_eq!(done.dispensers,4);assert!(fresh.chunk(cp).unwrap().edited);
     assert!(game_from_bytes(&game_to_bytes(&fresh,None,&HashMap::new())).is_ok());
     println!("TEMPLE_PENDING_DPR1_OK cold_exact=1 pending=4 empty=4 reopened=2 loot=64 repeat=0 unproven_refused=1 cold_activation=1");
+}
+
+#[cfg(feature="qa-feather-runtime-room")]
+pub(crate) mod feather_runtime_room;
+
+#[cfg(test)]
+#[test]
+fn feather_runtime_empty_native_exact(){
+    let items=ItemRegistry::new();let mut survival=SurvivalState::new();
+    survival.inventory.slots[0]=Some(ItemStack::new(&items,crate::item::ITEM_IRON_BOOTS,1));
+    let p=Vec3::new(8.,81.,8.);let player=PlayerSave::new(p,0.,0.,p,survival);
+    let bytes=game_to_bytes(&World::new(42),Some(&player),&HashMap::new());
+    assert!(game_from_bytes(&bytes).is_ok());
+    println!("FEATHER_RUNTIME_NATIVE_EMPTY {} {} {}",bytes.len(),crate::updater::sha256_hex(&bytes),std::mem::size_of::<ItemStack>());
+}
+#[cfg(test)]
+#[test]
+fn feather_runtime_legacy_reader_refuses(){
+    let Some(path)=std::env::var_os("TECHCRAFT_TEST_FEATHER_ICM1")else{return;};
+    let bytes=std::fs::read(path).unwrap();assert_eq!(bytes.get(..4),Some(b"ICM1".as_slice()));
+    assert!(game_from_bytes(&bytes).is_err());
+    println!("FEATHER_LEGACY_READER_REFUSED magic=ICM1 bytes={}",bytes.len());
 }

@@ -24,9 +24,16 @@ name = "dot_qa_golem_repair"
 path = "examples/dot_qa_golem_repair.rs"
 required-features = ["qa-golem-repair"]
 
+[[example]]
+name = "qa_feather_runtime_stage"
+path = "examples/qa_feather_runtime_stage.rs"
+required-features = ["qa-feather-runtime-room"]
+
 [features]
 # Dedicated authenticated QA scene; no common world activation.
 qa-golem-repair = []
+qa-item-components-live = []
+qa-feather-runtime-room = ["render","qa-item-components-live","qa-pearl-kinematics"]
 # Exact local end-grain faces; old atlas prefix and raw block IDs unchanged.
 qa-local-log-ends = []
 # Approximate Muse natural birch/nests: explicit disposable QA only.

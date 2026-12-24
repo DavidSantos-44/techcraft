@@ -19,7 +19,7 @@ const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -45,6 +45,12 @@ pub fn authenticated_stonecutter_scope()->Option<(&'static Path,&'static Path)>{
 #[cfg(feature="qa-omen-app")]
 pub(crate) fn authenticated_omen_root()->Option<&'static Path>{
     PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="T"&&b.omen_app&&b.stonecutter_jar.is_none()).map(Binding::root)
+}
+/// A copied Feather room and generic T are insufficient without the explicit
+/// G30 manifest capability captured in the actual process binding.
+#[cfg(feature="qa-feather-runtime-room")]
+pub(crate) fn authenticated_feather_root()->Option<&'static Path>{
+    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="T"&&b.feather_room&&b.stonecutter_jar.is_none()).map(Binding::root)
 }
 pub fn authenticated_redstone_scope()->bool{
     PROCESS_BINDING.get().is_some_and(|b|b.mode()=="T"&&b.redstone)
@@ -96,7 +102,7 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,stonecutter_exe:Option<String>}
+struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,stonecutter_exe:Option<String>}
 impl Manifest{
     fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
@@ -126,13 +132,18 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
         Some(value) if version==30 && qa_exe.is_some() && value.as_bool()==Some(true)=>true,
         Some(_)=>return Err(Error::Manifest),
     };
+    let feather_room=match json.get("qa_feather_room"){
+        None=>false,
+        Some(value) if version==30&&qa_exe.is_some()&&value.as_bool()==Some(true)=>true,
+        Some(_)=>return Err(Error::Manifest),
+    };
     let stonecutter_exe=match json.get("sha256_stonecutter"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
             if !matches!(version,29|30)||qa_exe.is_none()||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
-    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,stonecutter_exe})
+    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,stonecutter_exe})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
@@ -211,6 +222,15 @@ fn golem_scene_scope(root:&Path)->Result<(),Error>{
 fn omen_scene_scope(root:&Path)->Result<(),Error>{
     for (name,expected) in [("qa-omen-app-root.txt","TECHCRAFT QA OMEN APP ROOT 1\n"),("mundos/qa-agouro-compartilhado/qa-omen-app-world.txt","TECHCRAFT QA OMEN APP WORLD 1\n")]{if read(&root.join(name),128)?!=expected.as_bytes(){return Err(Error::Marker);}}
     let scene=root.join("mundos/qa-agouro-compartilhado");real(&scene,true)?;real(&scene.join("meta.cfg"),false)?;real(&scene.join("mundo.dvxl"),false)?;Ok(())
+}
+fn feather_scene_scope(root:&Path)->Result<(),Error>{
+    for (name,expected) in [("qa-feather-root.txt",b"TECHCRAFT QA FEATHER ROOT 1\n".as_slice()),
+        ("mundos/qa-feather-falling/qa-feather-room.txt",b"TECHCRAFT QA FEATHER ROOM 1\nseed=291211\n".as_slice())]{
+        if read(&root.join(name),128)?!=expected{return Err(Error::Marker);}
+    }
+    let scene=root.join("mundos/qa-feather-falling");real(&scene,true)?;
+    for file in ["meta.cfg","mundo.dvxl","LEIA-TESTE.txt"]{real(&scene.join(file),false)?;}
+    Ok(())
 }
 fn stonecutter_scope(env:&Env,root:&Path)->bool{
     if !cfg!(feature="qa-stonecutter-runtime")||!env.value(STC_FLAG,"1")||!same_path(env,STC_ROOT,root){return false;}
@@ -299,7 +319,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -330,6 +350,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     if found.strip_suffix('\n').unwrap_or(&found)!=marker(&m,mode,&relative){return Err(Error::Marker);}
     tree(&root)?;
     if wants_astra{
+        if m.kind=="previa-geral-30"&&m.feather_room!=cfg!(feature="qa-feather-runtime-room"){return Err(Error::Flags);}
+        if m.feather_room{feather_scene_scope(&root)?;}
         astra_scope(&root)?;
         if matches!(m.kind.as_str(),"previa-geral-28"|"previa-geral-29"|"previa-geral-30"){
             if !cfg!(feature="qa-pearl-runtime"){return Err(Error::Flags);}
@@ -348,7 +370,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let redstone=mode=="T"&&!stonecutter&&redstone_scope(env,&root);
     let stonecutter_jar=if stonecutter{Some(canonical(&env.path("TECHCRAFT_JAVA_REF").ok_or(Error::Flags)?)?)}else{None};
     let omen_app=wants_astra&&m.omen_app&&cfg!(feature="qa-omen-app");
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app})
+    let feather_room=wants_astra&&m.feather_room&&cfg!(feature="qa-feather-runtime-room");
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
@@ -503,7 +526,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
 #[cfg(all(test,feature="qa-omen-app"))]
 pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
-    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,stonecutter_exe:None};
+    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,stonecutter_exe:None};
     fs::write(&exe,code).map_err(|_|Error::Io)?;
     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
@@ -549,4 +572,70 @@ fn geral30_omen_capability_requires_exact_manifest_and_scene(){
     assert!(omen_scene_scope(&root).is_ok());std::fs::write(scene.join("qa-omen-app-world.txt"),b"TECHCRAFT QA OMEN APP WORLD 1").unwrap();
     assert!(matches!(omen_scene_scope(&root),Err(Error::Marker)));
     println!("GERAL30_OMEN_CAPABILITY_OK manifest_refused=4 optional_off=1 independent_golem=1 independent_stonecutter=1 exact_markers=2 wrong_marker_refused=1");
+}
+
+#[cfg(test)]
+#[test]
+fn geral30_feather_capability_exact_and_other_identities(){
+    let root=std::env::temp_dir().join(format!("tc-g30-feather-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir_all(root.join("mundos/qa-feather-falling")).unwrap();
+    struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _guard=Guard(root.clone());
+    let path=root.join("previa-manifesto.json");
+    let n="a".repeat(64);let q="b".repeat(64);let c="c".repeat(64);let src="d".repeat(40);
+    let write=|v:u16,dual:bool,extra:&str|{
+        let qa=if dual{format!(",\"sha256_qa\":\"{q}\"")}else{String::new()};
+        fs::write(&path,format!(r#"{{"tipo":"previa-geral-{v}","fonte":"{src}","sha256":"{n}"{qa}{extra}}}"#)).unwrap();
+    };
+    for (v,d,extra) in [(29,true,",\"qa_feather_room\":true"),(30,false,",\"qa_feather_room\":true"),(30,true,",\"qa_feather_room\":false"),(30,true,",\"qa_feather_room\":\"true\"")]{write(v,d,extra);assert!(matches!(manifest(&root),Err(Error::Manifest)));}
+    write(30,true,"");assert!(!manifest(&root).unwrap().feather_room);
+    write(30,true,&format!(",\"qa_feather_room\":true,\"qa_golem_repair\":true,\"qa_omen_app\":true,\"sha256_stonecutter\":\"{c}\""));
+    let m=manifest(&root).unwrap();assert!(m.feather_room&&m.golem_repair&&m.omen_app);
+    assert_eq!(m.hash_for_scope("T",false),q);assert_eq!(m.hash_for_scope("T",true),c);
+    for mode in ["N","S","M-A","M-B"]{assert_eq!(m.hash_for_scope(mode,false),n);}
+    assert!(feather_scene_scope(&root).is_err());let scene=root.join("mundos/qa-feather-falling");
+    fs::write(root.join("qa-feather-root.txt"),b"TECHCRAFT QA FEATHER ROOT 1\n").unwrap();
+    fs::write(scene.join("qa-feather-room.txt"),b"TECHCRAFT QA FEATHER ROOM 1\nseed=291211\n").unwrap();
+    for f in ["meta.cfg","mundo.dvxl","LEIA-TESTE.txt"]{assert!(feather_scene_scope(&root).is_err());fs::write(scene.join(f),b"fixture").unwrap();}
+    assert!(feather_scene_scope(&root).is_ok());
+    fs::write(scene.join("qa-feather-room.txt"),b"TECHCRAFT QA FEATHER ROOM 1\nseed=291212\n").unwrap();
+    assert!(matches!(feather_scene_scope(&root),Err(Error::Marker)));
+    println!("GERAL30_FEATHER_CAPABILITY_OK manifest_refused=4 optional_off=1 golem_omen_preserved=2 other_identities=5 missing_files=4 wrong_seed=1");
+}
+
+#[cfg(all(test,not(feature="qa-camaras"),not(feature="qa-cidade-ancestral")))]
+#[test]
+fn geral30_feather_off_real_selector_never_grants_normal_or_c(){
+    let package=std::env::temp_dir().join(format!("tc-g30-feather-off-{}",std::process::id()));
+    fs::create_dir(&package).unwrap();
+    struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _guard=Guard(package.clone());let p=package.canonicalize().unwrap();
+    let exe=p.join("TechCraft-Visual-B.exe");fs::write(&exe,b"normal identity probe").unwrap();
+    let stc=p.join("TechCraft-Stonecutter.exe");fs::write(&stc,b"third identity probe").unwrap();
+    let n=sha256_hex(b"normal identity probe");let q=sha256_hex(b"qa identity probe");let c=sha256_hex(b"third identity probe");let src="d".repeat(40);
+    fs::write(p.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-30","fonte":"{src}","sha256":"{n}","sha256_qa":"{q}","sha256_stonecutter":"{c}","qa_feather_room":true,"qa_omen_app":true,"qa_golem_repair":true}}"#)).unwrap();
+    let m=manifest(&p).unwrap();let jar=p.join("fixture.jar");fs::write(&jar,b"identity path only").unwrap();
+    let nr=p.join("mundo-livre");fs::create_dir_all(nr.join("mundos")).unwrap();
+    fs::write(nr.join("atualizador.txt"),"off").unwrap();fs::write(nr.join(ROOT_MARKER),marker(&m,"N","mundo-livre")).unwrap();
+    let mut e=HashMap::new();e.insert(MODE_ENV.into(),"N".into());e.insert(ROOT_ENV.into(),nr.as_os_str().into());
+    e.insert("TECHCRAFT_UPDATE_URL".into(),"off".into());e.insert("TECHCRAFT_JAVA_REF".into(),jar.as_os_str().into());
+    e.insert("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS".into(),"1".into());e.insert("TECHCRAFT_END_NAVIO_EXIGIR".into(),"1".into());
+    // The actual selector returns a valid ordinary binding even when the
+    // package has the optional T capability: it cannot be copied into N.
+    let b=select(&exe,&nr,&Env(e)).unwrap();assert!(!b.feather_room&&!b.omen_app&&b.stonecutter_jar.is_none());
+    assert!(!select(&exe,&p,&Env(HashMap::new())).unwrap().feather_room);
+    #[cfg(feature="qa-stonecutter-runtime")]
+    {
+        let cr=p.join("qa-cortador-pedra");let scene=cr.join("mundos/qa-cortador-pedra");fs::create_dir_all(&scene).unwrap();
+        fs::write(scene.join("meta.cfg"),b"fixture").unwrap();fs::write(scene.join("mundo.dvxl"),b"fixture").unwrap();
+        fs::write(cr.join("atualizador.txt"),"off").unwrap();fs::write(cr.join(ROOT_MARKER),marker(&m,"T","qa-cortador-pedra")).unwrap();
+        fs::write(cr.join("qa-stonecutter-root.txt"),b"TECHCRAFT STONECUTTER QA RUNTIME 1\n").unwrap();
+        fs::write(scene.join("qa-stonecutter-world.txt"),b"TECHCRAFT STONECUTTER QA ROOM 1\n").unwrap();
+        let mut e=HashMap::new();e.insert(MODE_ENV.into(),"T".into());e.insert(ROOT_ENV.into(),cr.as_os_str().into());
+        e.insert("TECHCRAFT_UPDATE_URL".into(),"off".into());e.insert("TECHCRAFT_JAVA_REF".into(),jar.as_os_str().into());
+        e.insert(STC_FLAG.into(),"1".into());e.insert(STC_ROOT.into(),cr.as_os_str().into());
+        let b=select(&stc,&cr,&Env(e)).unwrap();assert!(!b.feather_room&&!b.omen_app&&b.stonecutter_jar.is_some());
+    }
+    println!("GERAL30_FEATHER_OTHER_SCOPE_OK normal=1 N=1 C={}",usize::from(cfg!(feature="qa-stonecutter-runtime")));
 }

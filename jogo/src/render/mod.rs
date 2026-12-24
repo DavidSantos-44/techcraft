@@ -2334,6 +2334,10 @@ struct App {
     player: Player,
     /// Survival completo: modo, vida/fome e inventário (hotbar = slots 0..9).
     survival: SurvivalState,
+    #[cfg(feature="qa-feather-runtime-room")]
+    feather_room_active:bool,
+    #[cfg(feature="qa-feather-runtime-room")]
+    feather_room_runtime:feather_runtime_room_app::Runtime,
     nausea_camera: crate::nausea_view::NauseaView,
     track_phantom_rest: bool,
     phantom_qa: Option<Box<phantom_qa::Encounter>>,
@@ -2689,6 +2693,10 @@ impl App {
             streamer,
             player: Player::new(spawn),
             survival: SurvivalState::new(),
+            #[cfg(feature="qa-feather-runtime-room")]
+            feather_room_active:false,
+            #[cfg(feature="qa-feather-runtime-room")]
+            feather_room_runtime:Default::default(),
             nausea_camera: Default::default(),
             track_phantom_rest: std::env::var("TECHCRAFT_QA_INSONIA").as_deref()==Ok("1"),
             phantom_qa: None,
@@ -9720,6 +9728,9 @@ impl App {
     fn ui_click(&mut self, right_button: bool) {
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
         if self.stonecutter_qa.is_some(){self.stonecutter_qa_click(right_button);return;}
+        #[cfg(feature="qa-feather-runtime-room")]
+        if self.feather_room_active&&self.feather_unsupported_ui()
+            &&(self.cursor_stack.is_some_and(|s|!s.components.is_empty())||ui_shift_pressed(self.mod_keys())){return;}
         if let Some(screen)=&mut self.advancement_screen{
             if !right_button{
                 let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
@@ -9813,6 +9824,9 @@ impl App {
         let Some(hit) = inventory_hit_test(layout, self.mouse_ndc) else {
             return;
         };
+        #[cfg(feature="qa-feather-runtime-room")]
+        if self.feather_room_active&&matches!(hit,UiHit::Craft(_))
+            &&self.cursor_stack.is_some_and(|s|!s.components.is_empty()){return;}
         match hit {
             UiHit::Inventory(slot) => {
                 let cursor = self.cursor_stack.take();
@@ -10132,6 +10146,8 @@ impl App {
     /// Viagem pelo portal de obsidiana: destino na escala 8:1, acha o
     /// portal correspondente do outro lado ou constrói um 4x5 novo lá.
     fn travel_through_portal(&mut self) {
+        #[cfg(feature="qa-feather-runtime-room")]
+        if self.feather_room_active{return;}
         #[cfg(feature="qa-pearl-runtime")]
         if self.pearl_test.is_some(){return;} // unsupported cross-dimension QA travel
         if self.shulker_session.is_some() { return; }
@@ -10166,6 +10182,8 @@ impl App {
     /// Viagem pelo portal final: principal -> ilha final (plataforma de
     /// chegada); portal de saída da final -> spawn do principal.
     fn travel_through_final_portal(&mut self) {
+        #[cfg(feature="qa-feather-runtime-room")]
+        if self.feather_room_active{return;}
         #[cfg(feature="qa-pearl-runtime")]
         if self.pearl_test.is_some(){return;} // unsupported cross-dimension QA travel
         if self.shulker_session.is_some() { return; }
@@ -10878,6 +10896,18 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-feather-runtime-room")]
+        if self.feather_room_active {
+            if new_city.is_some(){return false;}
+            return self.save_feather_room();
+        }
+        self.save_game_native(new_city,#[cfg(feature="qa-feather-runtime-room")] None)
+    }
+    fn save_game_native(
+        &mut self,new_city:Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
+        #[cfg(feature="qa-feather-runtime-room")]
+        feather_projection:Option<(&save::feather_runtime_room::Session,&save::feather_runtime_room::Rows)>,
+    )->bool{
         #[cfg(all(test,feature="qa-pearl-kinematics",not(feature="qa-pearl-flight-envelope")))]
         if self.pearl_test.as_ref().is_some_and(|t|t.has_flights()){
             return false; // QA flight has no save schema yet; never silently lose it.
@@ -11154,7 +11184,13 @@ impl App {
         });
         #[cfg(not(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime")))]
         let pearl_result:Option<Result<(),String>>=None;
-        let result = if let Some(result)=pearl_result { result }
+        #[cfg(feature="qa-feather-runtime-room")]
+        let feather_result=feather_projection.map(|(session,rows)|
+            save::feather_runtime_room::write_projection(session,&save_path,rows,self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.recipe_discovery.archived(),&self.items).map_err(|e|e.to_string()));
+        #[cfg(not(feature="qa-feather-runtime-room"))]
+        let feather_result:Option<Result<(),String>>=None;
+        let result = if let Some(r)=feather_result{r} else if let Some(result)=pearl_result { result }
         else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
@@ -11314,7 +11350,14 @@ impl App {
         let private_stonecutter=crate::stonecutter_station_qa::matches(path);
         #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
         let private_stonecutter=false;
-        let loaded=if private_stonecutter {
+        #[cfg(feature="qa-feather-runtime-room")]
+        let feather_loaded=save::feather_runtime_room::Session::scope_authorized(path).then(||
+            save::feather_runtime_room::Session::open(path,&self.items).map(|g|(None,None,g)).map_err(|e|e.to_string()));
+        #[cfg(not(feature="qa-feather-runtime-room"))]
+        let feather_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
+        #[cfg(feature="qa-feather-runtime-room")]
+        let feather_room=feather_loaded.is_some();
+        let loaded=if let Some(r)=feather_loaded{r}else if private_stonecutter {
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
             #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
@@ -11422,6 +11465,8 @@ impl App {
                 // A tela em aberto pertence à sessão anterior, não ao
                 // inventário do arquivo que acabou de ser validado.
                 self.close_ui();
+                #[cfg(feature="qa-feather-runtime-room")]
+                {self.feather_room_active=feather_room;self.feather_room_runtime=Default::default();}
                 self.farm_clock = 0;
                 self.farm_acc = 0.0;
                 self.eating=crate::eating::EatingUse::default(); // sessão nova; cooldown não é salvo
@@ -12143,7 +12188,11 @@ impl App {
                             self.player.vel = Vec3::ZERO;
                             self.fall_peak_y = projectile.pos.y;
                             if self.survival.mode == GameMode::Survival {
-                                self.survival.damage(2.0);
+                                #[cfg(feature="qa-feather-runtime-room")]
+                                let handled=event==ProjectileEvent::HitBlock&&self.feather_room_damage(5.);
+                                #[cfg(not(feature="qa-feather-runtime-room"))]
+                                let handled=false;
+                                if !handled{self.survival.damage(2.0);}
                             }
                             println!("Perola do vazio: teleportou.");
                         }
@@ -12160,6 +12209,8 @@ impl App {
         if self.advancement_screen.is_some(){return;}
         #[cfg(feature="qa-regional-clock-prototype")]
         let qa_clock_frame=self.capture_qa_clock_frame();
+        #[cfg(feature="qa-feather-runtime-room")]
+        if self.feather_room_active&&self.screen==ShellScreen::Playing{self.feather_room_runtime.tick(dt);}
         #[cfg(feature="qa-husk-fresh-evidence")]
         if self.screen==ShellScreen::Playing&&!self.survival.is_dead(){
             if let Some(trial)=self.husk_fresh_trial.as_mut(){
@@ -12473,7 +12524,14 @@ impl App {
                 }else{damage};
                 if damage > 0.0 {
                     println!("Queda de {distance:.1} blocos: -{damage:.0} de vida");
-                    self.survival.damage(damage);
+                    #[cfg(feature="qa-feather-runtime-room")]
+                    let handled=!was_gliding&&!in_boat&&!in_cart&&!on_horse&&!on_pig
+                        &&!crate::cavernas::Pointed::from_id(self.world.get_block(IVec3::new(self.player.pos.x.floor()as i32,
+                            (self.player.pos.y-0.5).floor()as i32,self.player.pos.z.floor()as i32))).is_some_and(|p|p.up&&p.is_tip())
+                        &&self.feather_room_damage(damage);
+                    #[cfg(not(feature="qa-feather-runtime-room"))]
+                    let handled=false;
+                    if !handled{self.survival.damage(damage);}
                 }
             }
             self.fall_peak_y = self.player.pos.y;
@@ -26172,3 +26230,7 @@ fn native_mansion_prepared_room_real_app_reopen(){
 }
 
 #[cfg(feature="qa-golem-repair")] mod golem_repair_qa;
+#[cfg(feature="qa-feather-runtime-room")]
+mod feather_runtime_room_app;
+#[cfg(feature="qa-feather-runtime-room")]
+pub use feather_runtime_room_app::{feather_room_prepare,feather_room_process_probe};

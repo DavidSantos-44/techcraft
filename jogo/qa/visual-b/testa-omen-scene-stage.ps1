@@ -1,4 +1,4 @@
-param([string]$Examples,[string]$TestExe,[string]$TempRoot,[string]$SourceCommit,[switch]$Golem)
+param([string]$Examples,[string]$TestExe,[string]$TempRoot,[string]$SourceCommit,[switch]$Golem,[switch]$Feather)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'prepare-omen-scene.ps1')
 if($SourceCommit -cnotmatch '^[0-9a-f]{40}$'){throw 'Invalid source identity'}
@@ -41,6 +41,13 @@ if($Golem){
     [IO.File]::WriteAllText((Join-Path $golemDir 'mundo.dvxl'),'selector fixture only',[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $golemDir 'qa-golem-repair-world.txt'),"TECHCRAFT QA GOLEM REPAIR WORLD 1`n",[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $root 'qa-golem-repair-root.txt'),"TECHCRAFT QA GOLEM REPAIR ROOT 1`n",[Text.UTF8Encoding]::new($false))
+}
+if($Feather){
+    $identity.qa_feather_room=$true
+    $f=Join-Path $root 'mundos/qa-feather-falling';[IO.Directory]::CreateDirectory($f)|Out-Null
+    foreach($n in @('meta.cfg','mundo.dvxl','LEIA-TESTE.txt')){[IO.File]::WriteAllText((Join-Path $f $n),'selector fixture only',[Text.UTF8Encoding]::new($false))}
+    [IO.File]::WriteAllText((Join-Path $f 'qa-feather-room.txt'),"TECHCRAFT QA FEATHER ROOM 1`nseed=291211`n",[Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $root 'qa-feather-root.txt'),"TECHCRAFT QA FEATHER ROOT 1`n",[Text.UTF8Encoding]::new($false))
 }
 [IO.File]::WriteAllText((Join-Path $package 'previa-manifesto.json'),($identity|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $root 'techcraft-geral-root.txt'),"TECHCRAFT GERAL ROOT 1`nmode=T`ntipo=$tipo`nsource=$SourceCommit`nexe_sha256=$exeHash`nrelative=qa-end-nativo`n",[Text.UTF8Encoding]::new($false))

@@ -24,6 +24,7 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
     if($version -cin @(28,29,30) -and -not $hasQA){throw 'Geral 28/29/30 exige identidade dual.'}
     if($null -ne $m.PSObject.Properties['qa_golem_repair'] -and ($version -cnotin @(29,30) -or -not $hasQA -or $m.qa_golem_repair -isnot [bool] -or -not $m.qa_golem_repair)){throw 'Geral29 golem capability inválida.'}
     if($null -ne $m.PSObject.Properties['qa_omen_app'] -and ($version -ne 30 -or -not $hasQA -or $m.qa_omen_app -isnot [bool] -or -not $m.qa_omen_app)){throw 'Geral30 agouro capability inválida.'}
+    if($null -ne $m.PSObject.Properties['qa_feather_room'] -and ($version -ne 30 -or -not $hasQA -or $m.qa_feather_room -isnot [bool] -or -not $m.qa_feather_room)){throw 'Geral30 Feather capability inválida.'}
     if($hasQA -and ($m.sha256_qa -notmatch '^[0-9a-f]{64}$' -or $m.sha256_qa -ieq $m.sha256)){throw 'Raiz geral: manifesto dual inválido.'}
     $hasSTC=$null -ne $m.PSObject.Properties['sha256_stonecutter']
     if($hasSTC -and ($version -cnotin @(29,30) -or -not $hasQA -or $m.sha256_stonecutter -notmatch '^[0-9a-f]{64}$' -or $m.sha256_stonecutter -ieq $m.sha256 -or $m.sha256_stonecutter -ieq $m.sha256_qa)){throw 'Raiz geral: identidade Cortador inválida.'}
@@ -148,6 +149,14 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
             foreach($spec in @(@('qa-omen-app-root.txt',"TECHCRAFT QA OMEN APP ROOT 1`n"),@('mundos/qa-agouro-compartilhado/qa-omen-app-world.txt',"TECHCRAFT QA OMEN APP WORLD 1`n"))){
                 $path=Geral-Real (Join-Path $root $spec[0]) $false
                 if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz agouro: marker inválido.'}
+            }
+        }
+        if($m.qa_feather_room -eq $true){
+            $scene=Geral-Real (Join-Path $root 'mundos/qa-feather-falling') $true
+            foreach($n in @('meta.cfg','mundo.dvxl','LEIA-TESTE.txt')){$null=Geral-Real (Join-Path $scene $n) $false}
+            foreach($spec in @(@('qa-feather-root.txt',"TECHCRAFT QA FEATHER ROOT 1`n"),@('mundos/qa-feather-falling/qa-feather-room.txt',"TECHCRAFT QA FEATHER ROOM 1`nseed=291211`n"))){
+                $path=Geral-Real (Join-Path $root $spec[0]) $false
+                if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz Feather: marker inválido.'}
             }
         }
     }

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Bins,[switch]$Golem,[switch]$Omen)
+param([Parameter(Mandatory=$true)][string]$Bins,[switch]$Golem,[switch]$Omen,[switch]$Feather)
 $ErrorActionPreference='Stop'
 $pkg=Join-Path ([IO.Path]::GetTempPath()) ('tc-geral29-stc-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $pkg|Out-Null;$pkg=(Resolve-Path $pkg).Path
@@ -6,10 +6,11 @@ $normal=Join-Path $pkg 'TechCraft-Visual-B.exe';$qaExe=Join-Path $pkg 'TechCraft
 Copy-Item (Join-Path $Bins 'normal.exe') $normal;Copy-Item (Join-Path $Bins 'qa.exe') $qaExe
 $normalHash=(Get-FileHash $normal -Algorithm SHA256).Hash.ToLowerInvariant()
 $qaHash=(Get-FileHash $qaExe -Algorithm SHA256).Hash.ToLowerInvariant()
-$sha=$env:GITHUB_SHA.ToLowerInvariant();$kind=if($Omen){'previa-geral-30'}else{'previa-geral-29'}
+$sha=$env:GITHUB_SHA.ToLowerInvariant();$kind=if($Omen -or $Feather){'previa-geral-30'}else{'previa-geral-29'}
 $identity=@{tipo=$kind;fonte=$sha;sha256=$normalHash;sha256_qa=$qaHash}
 if($Golem){$identity.qa_golem_repair=$true}
 if($Omen){$identity.qa_omen_app=$true}
+if($Feather){$identity.qa_feather_room=$true}
 $identity|ConvertTo-Json -Compress|Set-Content -Encoding utf8NoBOM (Join-Path $pkg 'previa-manifesto.json')
 foreach($file in @('Jogar-Geral.ps1','Jogar-Geral.cmd','Liga-Raiz-Geral.ps1')){Copy-Item (Join-Path 'qa/visual-b' $file) (Join-Path $pkg $file)}
 . (Join-Path (Resolve-Path 'qa/visual-b').Path 'Add-Geral29Stonecutter.ps1')
@@ -65,6 +66,13 @@ if($Omen){
     Write-LF (Join-Path $o 'meta.cfg') "auth-fixture`n";Copy-Item $baseline (Join-Path $o 'mundo.dvxl')
     Write-LF (Join-Path $main 'qa-omen-app-root.txt') "TECHCRAFT QA OMEN APP ROOT 1`n"
     Write-LF (Join-Path $o 'qa-omen-app-world.txt') "TECHCRAFT QA OMEN APP WORLD 1`n"
+}
+if($Feather){
+    $f=Join-Path $main 'mundos/qa-feather-falling';New-Item -ItemType Directory -Force $f|Out-Null
+    Write-LF (Join-Path $f 'meta.cfg') "auth-fixture`n";Copy-Item $baseline (Join-Path $f 'mundo.dvxl')
+    Write-LF (Join-Path $f 'LEIA-TESTE.txt') "selector fixture only`n"
+    Write-LF (Join-Path $main 'qa-feather-root.txt') "TECHCRAFT QA FEATHER ROOT 1`n"
+    Write-LF (Join-Path $f 'qa-feather-room.txt') "TECHCRAFT QA FEATHER ROOM 1`nseed=291211`n"
 }
 $mainBefore=Geral-WorldSnapshot $main
 $env:TECHCRAFT_GERAL_PROVA_ROOT=$pkg

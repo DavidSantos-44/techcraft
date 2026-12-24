@@ -354,9 +354,26 @@ fn colmeia_toque_suave_qa_identidade_compacta(){
         shulker_box:Option<crate::shulker_box::BoxId>,
     }
     assert_eq!(std::mem::size_of::<Option<HiveBundleId>>(),2);
-    let old=std::mem::size_of::<LegacyStack>();let new=std::mem::size_of::<ItemStack>();
-    assert!(new<=old+4);
+    #[allow(dead_code)]
+    struct CommonStack{
+        item:crate::item::ItemId,count:u8,durability:Option<u16>,
+        enchants:crate::enchant::EnchantSet,name:Option<crate::item::ItemName>,
+        trim:Option<crate::ferraria::Trim>,shulker_box:Option<crate::shulker_box::BoxId>,
+        hive_payload:Option<HiveBundleId>,fish_bucket_health:Option<crate::cod::BucketFishHealth>,
+    }
+    let old=std::mem::size_of::<LegacyStack>();let common=std::mem::size_of::<CommonStack>();let new=std::mem::size_of::<ItemStack>();
+    // Keep the pre-Feather common-layout limit unchanged. The deliberately
+    // QA-only typed carrier must pay exactly its own four bytes, no more.
+    assert!(common<=old+4);
+    #[cfg(feature="qa-item-components-live")]
+    {
+        assert_eq!(std::mem::size_of::<crate::item::ItemComponents>(),4);
+        assert_eq!(new,common+4,"unexpected typed-carrier layout growth");
+    }
+    #[cfg(not(feature="qa-item-components-live"))]
+    assert_eq!(new,common);
     println!("HIVE_BUNDLE_SIZE_OK old={} new={} option=2",old,new);
+    println!("HIVE_BUNDLE_TYPED_LAYOUT_OK common={} typed_delta={} ordinary_limit={}",common,new-common,old+4);
 }
 
 #[cfg(test)]

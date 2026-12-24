@@ -28,6 +28,8 @@ pub struct MerchantQuote {
 }
 
 fn plain(s:ItemStack,item:ItemId)->bool{
+    #[cfg(feature="qa-item-components-live")]
+    if !s.components.is_empty(){return false;}
     s.item==item&&s.name.is_none()&&s.enchants.is_empty()&&s.durability.is_none()&&s.shulker_box.is_none()&&s.fish_bucket_health.is_none()
 }
 
