@@ -1,0 +1,758 @@
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index 362ffc2..78a1480 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -64,6 +64,8 @@ experimental-hidden-effects = ["experimental-beacon-overlap"]
+ # Reserved redstone block IDs and save profile; diagnostics only.
+ qa-redstone-block = []
+ qa-husk-fresh-evidence = []
++# Prototype only: dedicated authenticated headless clock, no App/runtime hook.
++qa-regional-clock-prototype = []
+ # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
+ # então `cargo test` roda rápido e sem GPU em qualquer máquina.
+ render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]
+diff --git a/jogo/TESTE-REGIONAL-CLOCK-APP-QA.md b/jogo/TESTE-REGIONAL-CLOCK-APP-QA.md
+new file mode 100644
+index 0000000..b5e99f0
+--- /dev/null
++++ b/jogo/TESTE-REGIONAL-CLOCK-APP-QA.md
+@@ -0,0 +1,10 @@
++# QA clock bridge no App (não é scheduler global)
++
++Base carrier `47b74c9513b7eccd75d14d32122c92ce3a3dc9df` (protótipo headless validado no Windows; patch anterior reaplicado byte a byte como parte do candidato). Feature `qa-regional-clock-prototype` + `render`. Somente `T` autenticado pelo binding existente, marcador raiz dedicado, slug `qa-relogio-regional-app` e seed 910122 em mundo Survival **recém-criado**. Leitor do save nativo comum não consulta capsule; fora da sala e do escopo nenhuma sessão é criada. Sem IDs, versão DVXL, pacote, Geral27, `main`, alteração de água ou geração.
++
++- `App` possui um único `Session` opcional, reinicializado somente na criação nova; reabertura exige o checkpoint já existente, nunca deriva tempo de `DayCycle`. Outros relógios de subsistemas não são substituídos/declarados sincronizados. O hook recebe o quadro que chegou ao fim da atualização de jogo (antes da viagem de portal) se Playing, vivo, chunk do jogador residente e mesma identidade tanto antes quanto depois. Pause/menu/loading/ausência do chunk não acrescentam tempo. Não usa 600s do dia visual nem cria ticks para cada dimensão.
++- Acumulador lógico de 20 ticks/s: `dt` finito em [0,0,25] s, fração em unidade fixa de 1/10^9 tick, snap numérico somente a ≤256 unidades (12,8ns) da fronteira; até cinco ticks/quadro. Partições 20×0,05 e 60×1/60 completam 20 ticks e fração zero. Fora da política invalida a sessão (sem inventar backlog). É a autoridade **apenas do relógio regional QA**; a simulação real ainda opera por frames, não houve prova de todos os subsistemas/scheduler Java ou de chunks elegíveis. Enquanto houver qualquer tick sem lista completa de elegibilidade, ocupação é Unknown nas três dimensões e jamais inferida de residência. Nada conecta Husk/Omen nesse recorte.
++- O resultado real `SleepResult::Slept` (não cliques recusados) salta dia regional para próxima manhã Java, sem acrescentar tempo simulado nem apagar fração. Não usa fase visual como valor da idade; a decisão de permitir dormir nessa versão ainda é a regra visual preexistente. A troca dimensional usa o mesmo clock e só quadros ativos do destino acrescentam ticks. Lua deriva do dia Java. Dia visual não é alterado. O código não simula relógios separados/offline para as outras dimensões.
++- O save usa o escritor nativo já existente; a capsule `regional-app.rtc` é separada e encapsula o relógio do protótipo + fração, identidade SHA-256 do DVXL nativo completo, seed e diretório canônico, comprimentos e CRC. Pré-save valida que o par anterior continua idêntico; pós-save valida o nativo recém-gravado e troca a capsule por temporário + rename. Falha detectada tenta restaurar bytes do nativo anterior; criação interrompida ou crash entre os dois arquivos não é transação atômica e será recusado ao reabrir. Nenhum fallback, reset da idade ou leitura de mundo legado como novo. O primeiro save sem capsule em sala marcada fica explicitamente inválido para o relógio. Não há alterações ao codec nativo. O teste verifica hashes/reopens em ambiente temporário, incluindo nativo de outra sala com mesma seed e capsule ausente.
++
++Gate exige teste core de partições/fração/limite, regressões do protótipo (headless/codec/eligibilidade/custo), teste App real menu→update→sono→trocas dimensionais→save→reopen e compilação comum sem feature. O hook de retorno de ticks concluídos existe para prova futura; não serve ainda de scheduler global de mobs, Omen ou outros consumidores. Sem FPS medido.
+diff --git a/jogo/TESTE-REGIONAL-CLOCK-PROTOTIPO.md b/jogo/TESTE-REGIONAL-CLOCK-PROTOTIPO.md
+new file mode 100644
+index 0000000..3e7fe5b
+--- /dev/null
++++ b/jogo/TESTE-REGIONAL-CLOCK-PROTOTIPO.md
+@@ -0,0 +1,9 @@
++# QA regional clock: protótipo explícito, mundo descartável novo
++
++Base `ac535057fb97489c89e0d4e28970a825f4c812ed`. Feature `qa-regional-clock-prototype` somente no ensaio independente. Nenhuma ligação ao App, geração, Husk comum, `DayCycle`, Geral27/main, IDs ou versões DVXL. Fonte factual previamente auditada Java 1.21.1: [manifesto oficial](https://piston-meta.mojang.com/v1/packages/4716ef683133d703f02d4be1a8cea470c3b60808/1.21.1.json) e `TESTE-PHANTOM-REGRAS.md` (1.800 resultados bit-a-bit). Nenhum JAR/arte do original é buscado ou distribuído.
++
++* O relógio mundial reutiliza `JavaWorldClock`: uma chamada confirma um tick lógico concluído (20 Hz = 50 ms por tick, independente de frame/latência); soma simulação e, somente quando autorizado, dia. Um dia Java equivale a 24.000 ticks/1.200 s; `DayCycle` visual TechCraft equivale atualmente a 600 s, inicia em 0,08 e não será convertido para idade mundial. Sono aceito avança somente dia. Lua de oito fases usa dia inteiro Java. Tick inválido por overflow não tem efeito.
++* O mapa de ocupação esparso tem uma identidade por dimensão. Uma lista completa e verificável de chunks elegíveis é necessária a cada tick: presença em lista do scheduler de spawn, spawn natural permitido, jogador não espectador na dimensão a distância horizontal <128 blocos do centro (limite estrito), incremento único apesar de múltiplos jogadores. Os testes sintéticos reutilizam o predicado e armazenamento já existentes. O App atual usa `update(dt)` por frame, tempos independentes por subsistema e não fornece a fronteira global de tick/scheduler elegível. A API de admissão de ocupação existe **somente dentro dos testes**. `completed_tick_unknown_chunks` invalida a história, inclusive se o chunk estiver em memória; desconhecido jamais se torna zero nem é recriado por novas amostras. Nenhuma duração regional baseada em história desconhecida será calculada.
++* `qa_regional_clock` é exemplo headless (não incluído no jogo) e exige autenticação T real via `launch_root`, além do marcador `qa-regional-clock-root.txt`. `create` exige uma pasta inteira inexistente `qa-regional-clock-prototype` fora de `mundos`, cria um `World` nativo novo, imutável, com seed fixa, e `clock-0.rtc`. `demo` executa **fixture determinística de ticks concluídos** (13.000 ticks de dia, sono aceito, 3 ticks com dia congelado, 24.000 ticks de dia) e grava uma única vez `clock-1.rtc`. `reopen` lê esse checkpoint com idade 48000/simulado 37003, fase2/lua0,5, ocupação das três dimensões desconhecida. Não roda gameplay real. Uma queda entre gravações deixa a tentativa incompleta recusável; não sobrescreve o checkpoint anterior. Não aceita caminho arbitrário nem reinicialização de mundos/saves existentes.
++* Capsule separada (não é versão DVXL) verifica assinatura, seed, SHA-256 da fonte nativa imutável, SHA-256 do root canônico, três payloads com relógio comum já existente, comprimento/limites e CRC; unknown é representação distinta de mapa conhecido vazio. Até 4096 entradas por dimensão. Só checkpoints determinísticos 0/1 aceitos em disco; sem recuperação silenciosa. Não abre saves antigos, não altera fonte nativa; mudança no arquivo ou root invalida. Leitura/escrita de capsule independentes e não constituem transação de persistência do mundo real; esta é lacuna explícita para futura integração.
++* Gates: 192.000 ticks/fases, pausa/daylight/sleep/overflow, identidade de três dimensões, regras sintéticas e incerteza irreversível, codec estrito, processos reais com T autenticado e negativos, orçamento CPU p50/p95 por tick apenas no núcleo. Sem alegar FPS de Acer, paridade de scheduler, avanço real de todos os subsistemas ou paridade normal.
+diff --git a/jogo/examples/qa_regional_clock.rs b/jogo/examples/qa_regional_clock.rs
+new file mode 100644
+index 0000000..130a057
+--- /dev/null
++++ b/jogo/examples/qa_regional_clock.rs
+@@ -0,0 +1,11 @@
++#[cfg(feature="qa-regional-clock-prototype")]
++fn main(){
++    use jogo_voxel::{launch_root,regional_clock_qa};
++    let command=std::env::args().nth(1).unwrap_or_default();
++    let result=launch_root::select_process().map_err(|e|format!("binding: {e:?}"))
++        .and_then(|binding|launch_root::install_process_binding(&binding).map_err(|e|format!("binding: {e:?}")))
++        .and_then(|_|regional_clock_qa::run_authenticated(&command).map_err(|e|format!("regional clock: {e:?}")));
++    match result{Ok(report)=>println!("{report}"),Err(e)=>{eprintln!("REGIONAL_CLOCK_PROCESS_REFUSED {e}");std::process::exit(2);}}
++}
++#[cfg(not(feature="qa-regional-clock-prototype"))]
++fn main(){eprintln!("REGIONAL_CLOCK_PROCESS_REFUSED feature off");std::process::exit(2);}
+diff --git a/jogo/src/lib.rs b/jogo/src/lib.rs
+index 91278d1..64d5b5a 100644
+--- a/jogo/src/lib.rs
++++ b/jogo/src/lib.rs
+@@ -84,6 +84,8 @@ pub mod crafting;
+ pub mod compass;
+ pub mod diag;
+ pub mod launch_root;
++#[cfg(feature="qa-regional-clock-prototype")]
++pub mod regional_clock_qa;
+ pub mod digital;
+ pub mod dimension;
+ pub mod ecossistema;
+diff --git a/jogo/src/regional_clock_qa.rs b/jogo/src/regional_clock_qa.rs
+new file mode 100644
+index 0000000..4117d2a
+--- /dev/null
++++ b/jogo/src/regional_clock_qa.rs
+@@ -0,0 +1,432 @@
++//! Headless authenticated regional-clock prototype. No App, generator,
++//! normal save, global version, frame-derived clock or natural spawns.
++use crate::{chunk::ChunkPos,dimension::Dimension,phantom_attempt::{self as java,JavaWorldClock,JavaChunkOccupation},
++    texpack::crc32,updater::sha256_hex,world::World};
++use std::{path::{Path,PathBuf},fs,io::Write};
++
++const ROOT_MARKER:&str="qa-regional-clock-root.txt";
++const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA REGIONAL CLOCK ROOT 1\n";
++const SCENE:&str="qa-regional-clock-prototype";
++const SCENE_MARKER:&str="regional-clock-world.txt";
++const SCENE_MAGIC:&[u8]=b"TECHCRAFT QA REGIONAL CLOCK IMMUTABLE WORLD 1\n";
++const NATIVE:&str="source.dvxl";
++const START:&str="clock-0.rtc";
++const NEXT:&str="clock-1.rtc";
++const SEED:u64=0x524547494f4e414c;
++const MAGIC:&[u8;8]=b"TCREGC01";
++const MAX_NATIVE:u64=16*1024*1024;
++const MAX_ROWS:usize=4096;
++const MAX_DIM_BYTES:usize=20+MAX_ROWS*16;
++const HEADER:usize=8+8+64+64+8+8;
++const MAX_WIRE:usize=HEADER+3*(4+MAX_DIM_BYTES)+4;
++
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum Error{Scope,Existing,Io,Identity,Wire,Clock}
++#[derive(Clone,Debug,PartialEq,Eq)]
++struct Clock{
++    global:JavaWorldClock,
++    // Some history means complete evidence since NEW creation. None means
++    // unknown forever until a separately authenticated migration is designed.
++    occupied:[Option<JavaChunkOccupation>;3],
++}
++impl Clock{
++    fn fresh()->Self{Self{global:JavaWorldClock::default(),occupied:std::array::from_fn(|_|Some(JavaChunkOccupation::default()))}}
++    fn can_tick(&self,daylight:bool)->bool{
++        self.global.simulated_ticks()!=u64::MAX&&(!daylight||self.global.day_ticks()!=u64::MAX)
++    }
++    /// One caller-authorized completed server tick (50 ms logical time).
++    /// No real frame/world scheduler has been proven here: deliberately
++    /// invalidate occupation even when the chunk happens to be resident.
++    fn completed_tick_unknown_chunks(&mut self,daylight:bool)->Result<(),Error>{
++        if !self.can_tick(daylight){return Err(Error::Clock);}
++        self.global.advance(1,daylight);
++        for state in &mut self.occupied{*state=None;}
++        Ok(())
++    }
++    /// A confirmed sleep/daylight transition changes only day time,
++    /// not server ticks or chunk occupation. The caller is the authority
++    /// that a vanilla sleep was accepted; the prototype does not infer it.
++    fn sleep_accepted(&mut self,daylight:bool)->Result<(),Error>{
++        if daylight&&self.global.day_ticks().checked_add(24_000-self.global.day_ticks()%24_000).is_none(){return Err(Error::Clock);}
++        self.global.skip_to_next_morning(daylight);Ok(())
++    }
++    fn phase(&self)->u8{((self.global.day_ticks()/24_000)%8)as u8}
++    fn moon_brightness(&self)->f32{self.phase().abs_diff(4)as f32*0.25}
++    fn inhabited(&self,dimension:Dimension,chunk:ChunkPos)->Option<u64>{self.occupied[dimension.id() as usize].as_ref()?.at(chunk,true)}
++    fn regional_loaded(&self,difficulty:crate::shell::Difficulty,dimension:Dimension,chunk:ChunkPos)->Option<f32>{
++        let occ=self.inhabited(dimension,chunk)?;
++        Some(java::java_regional_difficulty_at(difficulty,self.global.day_ticks(),Some(occ)))
++    }
++}
++#[derive(Clone,Debug,PartialEq,Eq)]
++struct Identity{seed:u64,native:[u8;64],scope:[u8;64]}
++fn digest(data:&[u8])->[u8;64]{sha256_hex(data).as_bytes().try_into().expect("SHA256 hex length")}
++fn encode(id:&Identity,clock:&Clock)->Result<Vec<u8>,Error>{
++    let mut bytes=Vec::new();bytes.extend_from_slice(MAGIC);bytes.extend_from_slice(&id.seed.to_le_bytes());
++    bytes.extend_from_slice(&id.native);bytes.extend_from_slice(&id.scope);
++    bytes.extend_from_slice(&clock.global.day_ticks().to_le_bytes());bytes.extend_from_slice(&clock.global.simulated_ticks().to_le_bytes());
++    for dim in &clock.occupied{
++        let payload=match dim{None=>Vec::new(),Some(history)=>{
++            let rows=history.records();if rows.len()>MAX_ROWS{return Err(Error::Wire);}
++            java::encode_java_world_timing(clock.global,history).ok_or(Error::Wire)?
++        }};
++        bytes.extend_from_slice(&(payload.len()as u32).to_le_bytes());bytes.extend(payload);
++    }
++    let crc=crc32(&bytes);bytes.extend_from_slice(&crc.to_le_bytes());Ok(bytes)
++}
++fn decode(id:&Identity,bytes:&[u8])->Result<Clock,Error>{
++    if !(HEADER+3*4+4..=MAX_WIRE).contains(&bytes.len())||bytes.get(..8)!=Some(MAGIC.as_slice()){return Err(Error::Wire);}
++    let limit=bytes.len()-4;if crc32(&bytes[..limit])!=u32::from_le_bytes(bytes[limit..].try_into().unwrap()){return Err(Error::Wire);}
++    if bytes[8..16]!=id.seed.to_le_bytes()||bytes[16..80]!=id.native||bytes[80..144]!=id.scope{return Err(Error::Identity);}
++    let clock=JavaWorldClock::from_ticks(u64::from_le_bytes(bytes[144..152].try_into().unwrap()),u64::from_le_bytes(bytes[152..160].try_into().unwrap()));
++    let mut occupied=[None,None,None];let mut at=HEADER;
++    for dim in &mut occupied{
++        let end=at.checked_add(4).ok_or(Error::Wire)?;let len=u32::from_le_bytes(bytes.get(at..end).ok_or(Error::Wire)?.try_into().unwrap())as usize;at=end;
++        if len>MAX_DIM_BYTES{return Err(Error::Wire);}let end=at.checked_add(len).ok_or(Error::Wire)?;
++        if end>limit{return Err(Error::Wire);}
++        if len!=0{
++            let (inner,history)=java::decode_java_world_timing(&bytes[at..end]).ok_or(Error::Wire)?;
++            if inner!=clock{return Err(Error::Wire);}*dim=Some(history);
++        }
++        at=end;
++    }
++    if at!=limit{return Err(Error::Wire);}
++    Ok(Clock{global:clock,occupied})
++}
++
++fn real(path:&Path,dir:bool)->bool{
++    let Ok(meta)=path.symlink_metadata()else{return false;};
++    #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return false;}}
++    !meta.file_type().is_symlink()&&if dir{meta.is_dir()}else{meta.is_file()}
++}
++fn read_capped(path:&Path,cap:u64)->Result<Vec<u8>,Error>{
++    if !real(path,false)||fs::metadata(path).map_err(|_|Error::Io)?.len()>cap{return Err(Error::Scope);}
++    let bytes=fs::read(path).map_err(|_|Error::Io)?;if bytes.len()as u64>cap{return Err(Error::Scope);}Ok(bytes)
++}
++fn write_once(path:&Path,data:&[u8])->Result<(),Error>{
++    let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|
++        if e.kind()==std::io::ErrorKind::AlreadyExists{Error::Existing}else{Error::Io})?;
++    if file.write_all(data).and_then(|_|file.sync_all()).is_err(){drop(file);let _=fs::remove_file(path);return Err(Error::Io);}Ok(())
++}
++struct Scope{root:PathBuf,dir:PathBuf}
++impl Scope{
++    /// Production caller uses authenticated_general_root("T") only.
++    /// Private tests may exercise the same path checks in fixtures.
++    fn checked(root:&Path)->Result<Self,Error>{
++        if !root.is_absolute()||!real(root,true){return Err(Error::Scope);}
++        let root=root.canonicalize().map_err(|_|Error::Scope)?;
++        if read_capped(&root.join(ROOT_MARKER),128)?!=ROOT_MAGIC{return Err(Error::Scope);}
++        let dir=root.join(SCENE);Ok(Self{root,dir})
++    }
++    fn identity(&self)->Result<Identity,Error>{
++        if !real(&self.dir,true)||self.dir.canonicalize().map_err(|_|Error::Scope)?!=self.dir
++            ||read_capped(&self.dir.join(SCENE_MARKER),128)?!=SCENE_MAGIC{return Err(Error::Scope);}
++        let native=read_capped(&self.dir.join(NATIVE),MAX_NATIVE)?;
++        let world=crate::save::world_from_bytes(&native).map_err(|_|Error::Identity)?;
++        if world.seed!=SEED||world.dimension!=Dimension::Overworld{return Err(Error::Identity);}
++        let scope=digest(self.root.to_str().ok_or(Error::Scope)?.as_bytes());
++        Ok(Identity{seed:SEED,native:digest(&native),scope})
++    }
++    fn create(&self)->Result<Clock,Error>{
++        // Entire directory must be new; interrupted preparation is not a
++        // reason to initialize a clock against an existing native save.
++        fs::create_dir(&self.dir).map_err(|e|if e.kind()==std::io::ErrorKind::AlreadyExists{Error::Existing}else{Error::Io})?;
++        write_once(&self.dir.join(SCENE_MARKER),SCENE_MAGIC)?;
++        crate::save::save_world(&World::new(SEED),&self.dir.join(NATIVE)).map_err(|_|Error::Io)?;
++        let identity=self.identity()?;let clock=Clock::fresh();write_once(&self.dir.join(START),&encode(&identity,&clock)?)?;Ok(clock)
++    }
++    fn open(&self,name:&str)->Result<Clock,Error>{
++        if !matches!(name,START|NEXT){return Err(Error::Scope);}
++        let id=self.identity()?;let clock=decode(&id,&read_capped(&self.dir.join(name),MAX_WIRE as u64)?)?;
++        // Only two immutable checkpoints exist in this fixture. An otherwise
++        // valid, re-CRC'd capsule must not invent a different history.
++        let valid=match name{START=>clock==Clock::fresh(),NEXT=>
++            clock.global==JavaWorldClock::from_ticks(48_000,37_003)&&clock.occupied.iter().all(Option::is_none),_=>false};
++        valid.then_some(clock).ok_or(Error::Identity)
++    }
++    fn demonstrate(&self)->Result<Clock,Error>{
++        let clock=self.open(START)?;if clock!=Clock::fresh(){return Err(Error::Identity);}
++        if self.dir.join(NEXT).symlink_metadata().is_ok(){return Err(Error::Existing);}
++        let mut clock=clock;
++        // Deterministic completed-tick fixture, NOT actual game simulation.
++        for _ in 0..13_000{clock.completed_tick_unknown_chunks(true)?;}
++        clock.sleep_accepted(true)?;
++        for _ in 0..3{clock.completed_tick_unknown_chunks(false)?;}
++        for _ in 0..24_000{clock.completed_tick_unknown_chunks(true)?;}
++        let id=self.identity()?;write_once(&self.dir.join(NEXT),&encode(&id,&clock)?)?;Ok(clock)
++    }
++}
++/// Public QA entry only. It has no connection to App updates or save
++/// readers, no arbitrary path argument, and cannot open an existing world.
++pub fn run_authenticated(command:&str)->Result<String,Error>{
++    let root=crate::launch_root::authenticated_general_root("T").ok_or(Error::Scope)?;
++    let scope=Scope::checked(root)?;
++    let clock=match command{"create"=>scope.create()?,"demo"=>scope.demonstrate()?,"reopen"=>scope.open(NEXT)?,_=>return Err(Error::Scope)};
++    let unknown=clock.occupied.iter().filter(|s|s.is_none()).count();
++    Ok(format!("REGIONAL_CLOCK_PROCESS_OK command={command} day={} simulated={} phase={} moon={} unknown_dimensions={} native_immutable=1",clock.global.day_ticks(),clock.global.simulated_ticks(),clock.phase(),clock.moon_brightness(),unknown))
++}
++
++// Complete eligible-chunk witnesses are deliberately NOT constructible in
++// runtime. This adapter only tests the previously verified Java rule and
++// per-dimension storage against synthetic lists, without admitting chunks.
++#[cfg(test)]
++mod tests{
++    use super::*;
++    use crate::shell::Difficulty;
++    #[derive(Clone,Copy)]struct Claim{pos:ChunkPos,in_spawn_list:bool,allowed:bool}
++    struct Fixture<'a>{claims:&'a [Claim],players:&'a [[f64;2]]}
++    impl Clock{
++        fn tick_fixture(&mut self,daylight:bool,dimensions:[Option<Fixture<'_>>;3])->Result<(),Error>{
++            if !self.can_tick(daylight){return Err(Error::Clock);}
++            for f in dimensions.iter().flatten(){
++                if f.players.iter().flatten().any(|v|!v.is_finite()){return Err(Error::Identity);}
++                let mut rows=f.claims.iter().map(|c|(c.pos.x,c.pos.z)).collect::<Vec<_>>();rows.sort_unstable();
++                if rows.windows(2).any(|x|x[0]==x[1]){return Err(Error::Identity);}
++            }
++            self.global.advance(1,daylight);
++            for (idx,fixture) in dimensions.into_iter().enumerate(){
++                let Some(f)=fixture else{self.occupied[idx]=None;continue;};
++                if let Some(history)=self.occupied[idx].as_mut(){
++                    for c in f.claims{history.record(1,c.pos,c.in_spawn_list,c.allowed,f.players.iter().copied());}
++                }
++            }
++            Ok(())
++        }
++    }
++    fn fixture<'a>(claims:&'a [Claim],players:&'a [[f64;2]])->Option<Fixture<'a>>{Some(Fixture{claims,players})}
++    fn id()->Identity{Identity{seed:SEED,native:digest(b"synthetic native"),scope:digest(b"synthetic scope")}}
++    #[test]
++    fn regional_clock_global_20hz_day_moon_and_overflow(){
++        let mut clock=Clock::fresh();let origin=clock.clone();assert_eq!(clock,origin); // no authorized tick => paused
++        for (phase,brightness) in [1.0,0.75,0.5,0.25,0.0,0.25,0.5,0.75].into_iter().enumerate(){
++            assert_eq!(clock.phase(),phase as u8);assert_eq!(clock.moon_brightness(),brightness);
++            for _ in 0..24_000{clock.completed_tick_unknown_chunks(true).unwrap();}
++        }
++        assert_eq!(clock.global.day_ticks(),192_000);assert_eq!(clock.global.simulated_ticks(),192_000);assert_eq!(clock.phase(),0);
++        for _ in 0..20{clock.completed_tick_unknown_chunks(false).unwrap();}
++        assert_eq!(clock.global.day_ticks(),192_000);assert_eq!(clock.global.simulated_ticks(),192_020);
++        clock.sleep_accepted(false).unwrap();assert_eq!(clock.global.day_ticks(),192_000);
++        clock.sleep_accepted(true).unwrap();assert_eq!(clock.global.day_ticks(),216_000);assert_eq!(clock.global.simulated_ticks(),192_020);
++        assert!(Dimension::ALL.into_iter().all(|d|clock.inhabited(d,ChunkPos::new(0,0)).is_none()));
++        let mut exhausted=Clock{global:JavaWorldClock::from_ticks(u64::MAX,u64::MAX),occupied:[None,None,None]};let before=exhausted.clone();
++        assert_eq!(exhausted.completed_tick_unknown_chunks(true),Err(Error::Clock));assert_eq!(exhausted.sleep_accepted(true),Err(Error::Clock));assert_eq!(exhausted,before);
++        println!("REGIONAL_CLOCK_GLOBAL_OK tick20hz=1 day24000=1 moon_phases=8 simulated=192020 sleep_only_day=1 daylight_off=1 unknown_dimensions=3 overflow=2");
++    }
++    #[test]
++    fn regional_clock_fixture_eligibility_and_history_refusal(){
++        let p=ChunkPos::new(0,0);let q=ChunkPos::new(1,0);let r=ChunkPos::new(2,0);
++        let claims=[Claim{pos:p,in_spawn_list:true,allowed:true},Claim{pos:q,in_spawn_list:false,allowed:true},Claim{pos:r,in_spawn_list:true,allowed:false}];
++        let mut clock=Clock::fresh();let close=[[8.,8.],[8.,9.]];
++        let empty=||fixture(&[],&[]);
++        clock.tick_fixture(true,[fixture(&claims,&close),empty(),empty()]).unwrap();
++        assert_eq!(clock.inhabited(Dimension::Overworld,p),Some(1));assert_eq!(clock.inhabited(Dimension::Overworld,q),Some(0));assert_eq!(clock.inhabited(Dimension::Overworld,r),Some(0));
++        // Exactly 128 horizontal: excluded. Just inside: admitted in Nether,
++        // independent of identical Overworld x/z and without double-counting.
++        clock.tick_fixture(true,[fixture(&claims,&[[136.,8.]]),fixture(&claims,&[[135.999,8.]]),empty()]).unwrap();
++        assert_eq!(clock.inhabited(Dimension::Overworld,p),Some(1));assert_eq!(clock.inhabited(Dimension::Infernal,p),Some(1));assert_eq!(clock.inhabited(Dimension::Final,p),Some(0));
++        let before=clock.clone();let duplicate=[claims[0],claims[0]];
++        assert_eq!(clock.tick_fixture(true,[fixture(&duplicate,&close),empty(),empty()]),Err(Error::Identity));assert_eq!(clock,before);
++        assert_eq!(clock.tick_fixture(true,[fixture(&claims,&[[f64::NAN,8.]]),empty(),empty()]),Err(Error::Identity));assert_eq!(clock,before);
++        clock.tick_fixture(false,[None,fixture(&claims,&close),empty()]).unwrap();
++        assert_eq!(clock.inhabited(Dimension::Overworld,p),None);assert_eq!(clock.inhabited(Dimension::Infernal,p),Some(2));
++        clock.tick_fixture(true,[fixture(&claims,&close),empty(),empty()]).unwrap();
++        assert_eq!(clock.inhabited(Dimension::Overworld,p),None);assert_eq!(clock.regional_loaded(Difficulty::Normal,Dimension::Overworld,p),None);
++        assert!(clock.regional_loaded(Difficulty::Normal,Dimension::Infernal,p).is_some());
++        let bytes=encode(&id(),&clock).unwrap();assert_eq!(decode(&id(),&bytes).unwrap(),clock);
++        println!("REGIONAL_CLOCK_SYNTHETIC_ELIGIBILITY_OK dimensions=3 strict128=1 players_no_double=1 spawn_list=1 allowed=1 malformed=2 lost_history_irrecoverable=1 runtime_admission=0");
++    }
++    fn crc_fix(bytes:&mut [u8]){let n=bytes.len()-4;let crc=crc32(&bytes[..n]);bytes[n..].copy_from_slice(&crc.to_le_bytes());}
++    #[test]
++    fn regional_clock_capsule_strict_roundtrips_and_rejections(){
++        let mut clock=Clock::fresh();clock.completed_tick_unknown_chunks(true).unwrap();let identity=id();
++        let bytes=encode(&identity,&clock).unwrap();assert_eq!(decode(&identity,&bytes),Ok(clock.clone()));assert_eq!(encode(&identity,&decode(&identity,&bytes).unwrap()).unwrap(),bytes);
++        for offset in [0,8,16,80,160]{let mut bad=bytes.clone();bad[offset]^=1;crc_fix(&mut bad);assert!(decode(&identity,&bad).is_err());}
++        let mut bad=bytes.clone();bad[145]^=1;assert_eq!(decode(&identity,&bad),Err(Error::Wire));
++        assert!(decode(&identity,&bytes[..bytes.len()-1]).is_err());let mut bad=bytes.clone();bad.extend([0]);assert!(decode(&identity,&bad).is_err());
++        let mut wrong=identity.clone();wrong.scope[0]^=1;assert_eq!(decode(&wrong,&bytes),Err(Error::Identity));
++        let mut wrong=identity.clone();wrong.native[0]^=1;assert_eq!(decode(&wrong,&bytes),Err(Error::Identity));
++        // Known-map payload includes the shared clock. A re-CRC'd mismatch
++        // must fail and not silently restore another dimension's age.
++        let fresh=encode(&identity,&Clock::fresh()).unwrap();let mut bad=fresh.clone();bad[164]^=1;crc_fix(&mut bad);assert_eq!(decode(&identity,&bad),Err(Error::Wire));
++        let mut bad=fresh.clone();bad[160..164].copy_from_slice(&((MAX_DIM_BYTES as u32)+1).to_le_bytes());crc_fix(&mut bad);assert_eq!(decode(&identity,&bad),Err(Error::Wire));
++        println!("REGIONAL_CLOCK_WIRE_OK exact_roundtrip=1 refusals=12 source_scope_bound=1 shared_clock_checked=1 no_new_dvxl_version=1");
++    }
++    #[test]
++    fn regional_clock_scope_private_fixture_refuses_wrong_native_and_forged_checkpoint(){
++        let root=std::env::temp_dir().join(format!("tc-regional-clock-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++        fs::create_dir(&root).unwrap();
++        assert!(Scope::checked(&root).is_err());write_once(&root.join(ROOT_MARKER),ROOT_MAGIC).unwrap();
++        let dir=root.join(SCENE);fs::create_dir(&dir).unwrap(); // extant world dir cannot obtain fresh clock
++        let scope=Scope::checked(&root).unwrap();assert_eq!(scope.create(),Err(Error::Existing));fs::remove_dir(&dir).unwrap();
++        assert_eq!(scope.create(),Ok(Clock::fresh()));let native=fs::read(dir.join(NATIVE)).unwrap();let start=fs::read(dir.join(START)).unwrap();
++        assert_eq!(scope.create(),Err(Error::Existing));assert_eq!(scope.demonstrate().unwrap().global,JavaWorldClock::from_ticks(48_000,37_003));
++        let original=fs::read(dir.join(NEXT)).unwrap();assert_eq!(scope.demonstrate(),Err(Error::Existing));
++        assert_eq!(scope.open(NEXT).unwrap().global,JavaWorldClock::from_ticks(48_000,37_003));
++        // Well-formed but different tick state, including fresh valid CRC.
++        let mut forged=scope.open(NEXT).unwrap();forged.completed_tick_unknown_chunks(true).unwrap();
++        fs::write(dir.join(NEXT),encode(&scope.identity().unwrap(),&forged).unwrap()).unwrap();
++        assert_eq!(scope.open(NEXT),Err(Error::Identity));fs::write(dir.join(NEXT),&original).unwrap();
++        // Same seed, valid native world, different terrain: the digest binds
++        // the actual source, not merely the seed or marker.
++        let mut changed=World::new(SEED);changed.set_block_quiet(crate::math::IVec3::new(8,150,8),crate::block::STONE);
++        let changed_bytes=crate::save::world_to_bytes(&changed);assert_ne!(changed_bytes,native);
++        fs::write(dir.join(NATIVE),&changed_bytes).unwrap();assert_eq!(scope.open(NEXT),Err(Error::Identity));
++        fs::write(dir.join(NATIVE),&native).unwrap();assert_eq!(scope.open(NEXT).unwrap().global,JavaWorldClock::from_ticks(48_000,37_003));
++        assert_eq!(fs::read(dir.join(START)).unwrap(),start);assert_eq!(fs::read(dir.join(NEXT)).unwrap(),original);
++        fs::remove_dir_all(root).unwrap();
++        println!("REGIONAL_CLOCK_SCOPE_FIXTURE_OK existing_refused=2 duplicate_demo=1 wrong_marker=1 same_seed_different_native=1 valid_crc_invented_history=1 native_source_restored=1");
++    }
++    #[test]
++    fn regional_clock_cost_diagnostic_no_frame_claim(){
++        let mut measurements=Vec::new();let mut clock=Clock::fresh();
++        for _ in 0..31{let now=std::time::Instant::now();for _ in 0..20_000{std::hint::black_box(&mut clock).completed_tick_unknown_chunks(true).unwrap();}
++            measurements.push(now.elapsed().as_nanos() as f64/20_000.);}
++        assert_eq!(clock.global.simulated_ticks(),620_000);measurements.sort_by(|a,b|a.total_cmp(b));
++        println!("REGIONAL_CLOCK_CPU_PROXY_OK ticks=620000 batches=31 p50_ns={:.2} p95_ns={:.2} fps_claim=0",measurements[15],measurements[29]);
++    }
++}
++
++/// The bridge owns a logical clock for one signed App world only. It
++/// does not claim that the other frame-driven subsystems completed Java
++/// server ticks; it is a future owner candidate, not their scheduler.
++#[cfg(feature="render")]
++pub(crate) mod app{
++    use super::*;
++    pub const SEED:u64=910122;
++    pub const SLUG:&str="qa-relogio-regional-app";
++    pub const ROOT_MARKER:&str="qa-regional-app-root.txt";
++    pub const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA REGIONAL APP ROOT 1\n";
++    const WORLD_MARKER:&str="qa-regional-app-world.txt";
++    const WORLD_MAGIC:&[u8]=b"TECHCRAFT QA REGIONAL APP NEW WORLD 1\n";
++    const CAPSULE:&str="regional-app.rtc";
++    const CAPSULE_TMP:&str="regional-app.rtc.tmp";
++    const NATIVE_TMP:&str="regional-app.rollback.tmp";
++    const APP_MAGIC:&[u8;8]=b"TCREGAPP";
++    const UNIT:u64=1_000_000_000; // fixed fraction of one logical tick
++    const SNAP:u64=256; // 12.8 ns around a tick boundary; f32 input tolerance
++    const MAX_DT:f32=0.25;
++    const MAX_SAVE:u64=64*1024*1024; // isolated QA only, never frame IO
++    #[derive(Clone,Debug,PartialEq,Eq)]
++    struct Snapshot{clock:Clock,remainder:u32}
++    impl Snapshot{
++        fn fresh()->Self{Self{clock:Clock::fresh(),remainder:0}}
++        fn frame(&mut self,dt:f32)->Result<u8,Error>{
++            if !dt.is_finite()||!(0.0..=MAX_DT).contains(&dt){return Err(Error::Clock);}
++            if dt==0.0{return Ok(0);}
++            let units=(f64::from(dt)*20.0*UNIT as f64).round()as u64;
++            let total=u64::from(self.remainder)+units;
++            let mut ticks=total/UNIT;let mut rest=total%UNIT;
++            if rest>=UNIT-SNAP{ticks+=1;rest=0;}
++            else if ticks!=0&&rest<=SNAP{rest=0;}
++            // Validate the whole contribution before changing it.
++            if ticks>5||self.clock.global.simulated_ticks().checked_add(ticks).is_none()
++                ||self.clock.global.day_ticks().checked_add(ticks).is_none(){return Err(Error::Clock);}
++            for _ in 0..ticks{self.clock.completed_tick_unknown_chunks(true)?;}
++            self.remainder=rest as u32;Ok(ticks as u8)
++        }
++        fn sleep(&mut self)->Result<(),Error>{self.clock.sleep_accepted(true)}
++        fn valid(&self)->bool{
++            let sim=self.clock.global.simulated_ticks();let day=self.clock.global.day_ticks();
++            u64::from(self.remainder)<UNIT&&day>=sim&&if sim==0{
++                self.clock.occupied.iter().all(|h|h.as_ref().is_some_and(|h|h.records().is_empty()))
++            }else{self.clock.occupied.iter().all(Option::is_none)}
++        }
++    }
++    fn pack(id:&Identity,s:&Snapshot)->Result<Vec<u8>,Error>{
++        if !s.valid(){return Err(Error::Wire);}
++        let inner=encode(id,&s.clock)?;let mut out=Vec::with_capacity(16+inner.len()+4);
++        out.extend_from_slice(APP_MAGIC);out.extend_from_slice(&s.remainder.to_le_bytes());out.extend_from_slice(&(inner.len()as u32).to_le_bytes());out.extend(inner);
++        let crc=crc32(&out);out.extend_from_slice(&crc.to_le_bytes());Ok(out)
++    }
++    fn unpack(id:&Identity,raw:&[u8])->Result<Snapshot,Error>{
++        if !(20..=MAX_WIRE+20).contains(&raw.len())||raw.get(..8)!=Some(APP_MAGIC.as_slice()){return Err(Error::Wire);}
++        let n=raw.len()-4;if crc32(&raw[..n])!=u32::from_le_bytes(raw[n..].try_into().unwrap()){return Err(Error::Wire);}
++        let rem=u32::from_le_bytes(raw[8..12].try_into().unwrap());let count=u32::from_le_bytes(raw[12..16].try_into().unwrap())as usize;
++        if count!=n-16{return Err(Error::Wire);}
++        let snap=Snapshot{clock:decode(id,&raw[16..n])?,remainder:rem};snap.valid().then_some(snap).ok_or(Error::Wire)
++    }
++    fn replace(path:&Path,tmp:&Path,bytes:&[u8])->Result<(),Error>{
++        write_once(tmp,bytes)?;
++        if fs::rename(tmp,path).is_err(){let _=fs::remove_file(tmp);return Err(Error::Io);}Ok(())
++    }
++    fn checked(root:&Path,path:&Path)->Result<PathBuf,Error>{
++        if !root.is_absolute()||!real(root,true)||read_capped(&root.join(ROOT_MARKER),128)?!=ROOT_MAGIC{return Err(Error::Scope);}
++        let root=root.canonicalize().map_err(|_|Error::Scope)?;let worlds=root.join("mundos");let dir=worlds.join(SLUG);
++        let actual=path.parent().ok_or(Error::Scope)?;
++        if path.file_name().and_then(|s|s.to_str())!=Some(crate::shell::WORLD_SAVE_FILE)||!real(&worlds,true)||!real(&dir,true)||!real(actual,true)
++            ||actual.canonicalize().map_err(|_|Error::Scope)?!=dir{return Err(Error::Scope);}
++        Ok(dir)
++    }
++    fn identity(dir:&Path,native:&[u8])->Result<Identity,Error>{
++        let loaded=crate::save::game_from_bytes(native).map_err(|_|Error::Identity)?;
++        if loaded.base_seed!=SEED||loaded.player.is_none()||loaded.world.seed!=loaded.world.dimension.seed_for(SEED){return Err(Error::Identity);}
++        Ok(Identity{seed:SEED,native:digest(native),scope:digest(dir.to_str().ok_or(Error::Scope)?.as_bytes())})
++    }
++    pub(crate) struct Session{root:PathBuf,dir:PathBuf,path:PathBuf,snapshot:Snapshot,last:Option<([u8;64],[u8;64])>,valid:bool}
++    impl Session{
++        pub(crate) fn begin(root:&Path,path:&Path)->Result<Self,Error>{
++            let dir=checked(root,path)?;
++            if path.symlink_metadata().is_ok()||dir.join(CAPSULE).symlink_metadata().is_ok()||dir.join(CAPSULE_TMP).symlink_metadata().is_ok(){return Err(Error::Existing);}
++            write_once(&dir.join(WORLD_MARKER),WORLD_MAGIC)?;
++            Ok(Self{root:root.to_owned(),dir,path:path.to_owned(),snapshot:Snapshot::fresh(),last:None,valid:true})
++        }
++        pub(crate) fn open(root:&Path,path:&Path)->Result<Self,Error>{
++            let dir=checked(root,path)?;
++            if read_capped(&dir.join(WORLD_MARKER),128)?!=WORLD_MAGIC{return Err(Error::Scope);}
++            if dir.join(CAPSULE_TMP).symlink_metadata().is_ok()||dir.join(NATIVE_TMP).symlink_metadata().is_ok(){return Err(Error::Existing);}
++            let native=read_capped(path,MAX_SAVE)?;let id=identity(&dir,&native)?;let bytes=read_capped(&dir.join(CAPSULE),(MAX_WIRE+20)as u64)?;
++            let snapshot=unpack(&id,&bytes)?;let last=Some((id.native,digest(&bytes)));
++            Ok(Self{root:root.to_owned(),dir,path:path.to_owned(),snapshot,last,valid:true})
++        }
++        pub(crate) fn matches(&self,path:&Path,base_seed:u64,world:&World)->bool{
++            self.path==path&&SEED==base_seed&&world.seed==world.dimension.seed_for(SEED)
++        }
++        pub(crate) fn completed_frame(&mut self,dt:f32)->Result<u8,Error>{
++            if !self.valid{return Err(Error::Clock);}
++            let result=self.snapshot.frame(dt);if result.is_err(){self.valid=false;}result
++        }
++        pub(crate) fn accepted_sleep(&mut self){if self.valid&&self.snapshot.sleep().is_err(){self.valid=false;}}
++        pub(crate) fn preflight(&self)->Result<Option<Vec<u8>>,Error>{
++            if !self.valid||checked(&self.root,&self.path)?!=self.dir||read_capped(&self.dir.join(WORLD_MARKER),128)?!=WORLD_MAGIC{return Err(Error::Scope);}
++            if self.dir.join(CAPSULE_TMP).symlink_metadata().is_ok()||self.dir.join(NATIVE_TMP).symlink_metadata().is_ok(){return Err(Error::Existing);}
++            match self.last{
++                None=>{if self.path.symlink_metadata().is_ok()||self.dir.join(CAPSULE).symlink_metadata().is_ok(){return Err(Error::Existing);}Ok(None)}
++                Some((native_hash,cap_hash))=>{
++                    let native=read_capped(&self.path,MAX_SAVE)?;let capsule=read_capped(&self.dir.join(CAPSULE),(MAX_WIRE+20)as u64)?;
++                    if digest(&native)!=native_hash||digest(&capsule)!=cap_hash{return Err(Error::Identity);}Ok(Some(native))
++                }
++            }
++        }
++        /// The normal save writer has succeeded. Commit the matching
++        /// sidecar atomically; on a detected failure, attempt restoration
++        /// of the previous exact native bytes. A power loss between files
++        /// remains fail-closed at reopen, never reconstructed from the day.
++        pub(crate) fn after_native(&mut self,previous:Option<Vec<u8>>)->Result<(),Error>{
++            let result=(||{
++                let native=read_capped(&self.path,MAX_SAVE)?;let id=identity(&self.dir,&native)?;
++                let capsule=pack(&id,&self.snapshot)?;replace(&self.dir.join(CAPSULE),&self.dir.join(CAPSULE_TMP),&capsule)?;
++                self.last=Some((id.native,digest(&capsule)));Ok(())
++            })();
++            if result.is_err(){self.valid=false;
++                if let Some(bytes)=previous{replace(&self.path,&self.dir.join(NATIVE_TMP),&bytes)?;}
++            }
++            result
++        }
++        #[cfg(test)]pub(crate) fn stats(&self)->(u64,u64,u32,u8,f32,usize){(
++            self.snapshot.clock.global.day_ticks(),self.snapshot.clock.global.simulated_ticks(),self.snapshot.remainder,
++            self.snapshot.clock.phase(),self.snapshot.clock.moon_brightness(),self.snapshot.clock.occupied.iter().filter(|h|h.is_none()).count())}
++    }
++    #[cfg(test)]
++    #[test]
++    fn regional_app_clock_partition_and_fraction_policy(){
++        let mut a=Snapshot::fresh();let mut b=Snapshot::fresh();
++        for _ in 0..20{a.frame(0.05).unwrap();}for _ in 0..60{b.frame(1.0/60.0).unwrap();}
++        assert_eq!(a,b);assert_eq!(a.clock.global.simulated_ticks(),20);assert_eq!(a.remainder,0);
++        let mut c=Snapshot::fresh();assert_eq!(c.frame(0.025),Ok(0));assert_eq!(c.remainder,500000007);
++        let id=Identity{seed:SEED,native:digest(b"native"),scope:digest(b"scope")};assert_eq!(unpack(&id,&pack(&id,&c).unwrap()).unwrap(),c);
++        c.frame(0.025).unwrap();assert_eq!(c.clock.global.simulated_ticks(),1);assert_eq!(c.remainder,0);
++        let before=c.clone();for dt in [f32::NAN,-0.01,0.251]{assert_eq!(c.frame(dt),Err(Error::Clock));assert_eq!(c,before);}
++        assert_eq!(c.frame(0.25),Ok(5));assert_eq!(c.clock.global.simulated_ticks(),6);
++        println!("REGIONAL_APP_PARTITION_CORE_OK frame20=20 frame60=20 fractional_reopen=1 invalid_dt=3 max_batch=5");
++    }
++}
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index 88f141b..c1dda06 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -2502,6 +2502,8 @@ struct App {
+     magic_qa:Option<crate::magic_combat_qa::Trial>,
+     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
+     #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:Option<husk_fresh_qa::Session>,
++    #[cfg(feature="qa-regional-clock-prototype")] regional_clock_session:Option<crate::regional_clock_qa::app::Session>,
++    #[cfg(all(test,feature="qa-regional-clock-prototype"))] regional_clock_test_root:Option<std::path::PathBuf>,
+     #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:Option<std::path::PathBuf>,
+     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
+     advancement_screen:Option<crate::hud::advancement_screen::Screen>,
+@@ -2831,6 +2833,8 @@ impl App {
+             magic_qa:None,
+             #[cfg(test)] magic_test_root:None,
+             #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:None,
++            #[cfg(feature="qa-regional-clock-prototype")] regional_clock_session:None,
++            #[cfg(all(test,feature="qa-regional-clock-prototype"))] regional_clock_test_root:None,
+             #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:None,
+             advancement_toasts:Default::default(),
+             advancement_screen:None,
+@@ -7694,6 +7698,8 @@ impl App {
+         }
+         match outcome {
+             SleepResult::Slept => {
++                #[cfg(feature="qa-regional-clock-prototype")]
++                if self.regional_clock_frame_ready(){if let Some(clock)=self.regional_clock_session.as_mut(){clock.accepted_sleep();}}
+                 self.sync_villager_restock_day();
+                 self.survival.phantom_rest.slept();
+                 self.observe_qa_advancement(crate::advancement::Event::Slept);
+@@ -10929,6 +10935,14 @@ impl App {
+             .as_ref()
+             .map(|entry| entry.save_path.clone())
+             .unwrap_or_else(|| Path::new(SAVE_PATH).to_path_buf());
++        #[cfg(feature="qa-regional-clock-prototype")]
++        let regional_previous=if let Some(clock)=self.regional_clock_session.as_ref(){
++            if !clock.matches(&save_path,self.base_seed,&self.world)||new_city.is_some()||self.shulker_session.is_some()
++                ||self.city_profile.is_some()||self.phantom_timing.is_some()||self.advancement_session.is_some(){
++                self.show_error("NÃO DEU PARA SALVAR","Escopo QA do relógio incompatível; arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
++            }
++            match clock.preflight(){Ok(old)=>Some(old),Err(e)=>{self.show_error("NÃO DEU PARA SALVAR",format!("Relógio regional QA: {e:?}; arquivo anterior mantido."),ShellScreen::Paused);return false;}}
++        }else{None};
+         let player = save::PlayerSave::new(
+             self.player.pos,
+             self.player.yaw,
+@@ -11049,6 +11063,11 @@ impl App {
+         drop(other_extras);
+         match result {
+             Ok(()) => {
++                #[cfg(feature="qa-regional-clock-prototype")]
++                if let Some(previous)=regional_previous{
++                    let result=self.regional_clock_session.as_mut().expect("sessão QA validada").after_native(previous);
++                    if let Err(e)=result{self.show_error("NÃO DEU PARA SALVAR",format!("Checkpoint regional QA recusado: {e:?}. Não use o relógio sem um par nativo válido."),ShellScreen::Paused);return false;}
++                }
+                 if let Some(profile) = native_profile {
+                     // Liga antes do primeiro chunk do End. Nenhum mundo
+                     // legado recebe o plano durante a troca de sessão.
+@@ -11127,6 +11146,8 @@ impl App {
+         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
+         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
+     ) -> Result<(),String> {
++        #[cfg(feature="qa-regional-clock-prototype")]
++        let regional_clock=self.reopen_regional_clock(path)?;
+         self.bow_draw.cancel();
+         self.eating.cancel();
+         self.shield.cancel();
+@@ -11180,6 +11201,11 @@ impl App {
+         };
+         match loaded {
+             Ok((profile,shulker_session,mut loaded)) => {
++                #[cfg(feature="qa-regional-clock-prototype")]
++                if let Some(clock)=regional_clock.as_ref(){
++                    if !clock.matches(path,loaded.base_seed,&loaded.world)||profile.is_some()||shulker_session.is_some()||timing_session.is_some()||advancement_session.is_some(){return Err("Escopo regional QA incompatível".into());}
++                    clock.preflight().map_err(|e|format!("Relógio regional QA: {e:?}"))?;
++                }
+                 #[cfg(feature = "qa-cat-arena")]
+                 let cat_session = self.load_cat_qa(path, &loaded.world)?;
+                 let natural_session = natural_day_fraction.is_some();
+@@ -11225,6 +11251,8 @@ impl App {
+                 self.replace_city_profile(profile);
+                 self.shulker_session=shulker_session;
+                 self.advancement_session=advancement_session;
++                #[cfg(feature="qa-regional-clock-prototype")]
++                {self.regional_clock_session=regional_clock;}
+                 #[cfg(feature="qa-husk-fresh-evidence")]
+                 {self.husk_fresh_trial=self.reopened_fresh_husk(path,loaded.base_seed);}
+                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
+@@ -11925,6 +11953,8 @@ impl App {
+         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
+         // ou progressão enquanto o painel está aberto.
+         if self.advancement_screen.is_some(){return;}
++        #[cfg(feature="qa-regional-clock-prototype")]
++        let regional_frame_ready=self.regional_clock_frame_ready();
+         #[cfg(feature="qa-husk-fresh-evidence")]
+         if self.screen==ShellScreen::Playing&&!self.survival.is_dead(){
+             if let Some(trial)=self.husk_fresh_trial.as_mut(){
+@@ -13349,6 +13379,12 @@ impl App {
+             }
+         }
+ 
++        // The signed QA clock only receives a completed active frame, before
++        // portal travel can enter Loading. Never call it from the solar UI.
++        #[cfg(feature="qa-regional-clock-prototype")]
++        if regional_frame_ready&&self.regional_clock_frame_ready(){
++            if let Some(clock)=self.regional_clock_session.as_mut(){let _=clock.completed_frame(dt);}
++        }
+         // Obsidiana: quatro segundos em Sobrevivência. O portal do End
+         // viaja imediatamente, antes de atravessar a lâmina sem colisão.
+         // Ambos usam a mesma trava até sair do portal de chegada.
+@@ -25719,6 +25755,8 @@ mod cave_vine_app_tests;
+ 
+ #[cfg(test)] mod magic_combat_qa_test;
+ #[cfg(feature="qa-husk-fresh-evidence")] mod husk_fresh_qa;
++#[cfg(feature="qa-regional-clock-prototype")] mod regional_clock_app;
++#[cfg(all(test,feature="qa-regional-clock-prototype"))] mod regional_clock_app_test;
+ 
+ #[cfg(feature="qa-cidade-ancestral")]
+ mod cidade;
+diff --git a/jogo/src/render/regional_clock_app.rs b/jogo/src/render/regional_clock_app.rs
+new file mode 100644
+index 0000000..03077c0
+--- /dev/null
++++ b/jogo/src/render/regional_clock_app.rs
+@@ -0,0 +1,26 @@
++//! Only the dedicated new authenticated T scene can own the bridge.
++use super::*;
++use crate::regional_clock_qa::app::{self as clock,Session};
++impl App{
++    fn regional_clock_root(&self)->Option<std::path::PathBuf>{
++        #[cfg(test)]if let Some(root)=self.regional_clock_test_root.as_ref(){return Some(root.clone());}
++        crate::launch_root::authenticated_general_root("T").map(Path::to_owned)
++    }
++    pub(super) fn begin_regional_clock(&mut self,entry:&WorldEntry)->Result<(),String>{
++        let Some(root)=self.regional_clock_root()else{return Ok(());};
++        if entry.slug!=clock::SLUG{return Ok(());}
++        if entry.seed!=Some(clock::SEED)||self.base_seed!=clock::SEED||self.world.dimension!=Dimension::Overworld
++            ||self.world.seed!=clock::SEED||self.survival.mode!=GameMode::Survival{return Err("Identidade QA do relógio regional inválida".into());}
++        self.regional_clock_session=Some(Session::begin(&root,&entry.save_path).map_err(|e|format!("Relógio regional QA: {e:?}"))?);Ok(())
++    }
++    pub(super) fn reopen_regional_clock(&self,path:&Path)->Result<Option<Session>,String>{
++        let Some(root)=self.regional_clock_root()else{return Ok(None);};
++        if path.parent().and_then(Path::file_name).and_then(|s|s.to_str())!=Some(clock::SLUG){return Ok(None);}
++        Session::open(&root,path).map(Some).map_err(|e|format!("Relógio regional QA: {e:?}"))
++    }
++    pub(super) fn regional_clock_frame_ready(&self)->bool{
++        self.screen==ShellScreen::Playing&&!self.survival.is_dead()&&self.loading.is_none()&&self.advancement_screen.is_none()
++            &&self.world.is_resident(self.player.pos.block_pos())
++            &&self.regional_clock_session.as_ref().zip(self.current_world.as_ref()).is_some_and(|(clock,entry)|clock.matches(&entry.save_path,self.base_seed,&self.world))
++    }
++}
+diff --git a/jogo/src/render/regional_clock_app_test.rs b/jogo/src/render/regional_clock_app_test.rs
+new file mode 100644
+index 0000000..21f2c24
+--- /dev/null
++++ b/jogo/src/render/regional_clock_app_test.rs
+@@ -0,0 +1,67 @@
++use super::*;
++use crate::regional_clock_qa::app as clock;
++struct Scratch(std::path::PathBuf);
++impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++fn root(label:&str)->Scratch{
++    let p=std::env::temp_dir().join(format!("tc-regional-app-{label}-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    std::fs::create_dir(&p).unwrap();std::fs::write(p.join(clock::ROOT_MARKER),clock::ROOT_MAGIC).unwrap();Scratch(p)
++}
++fn arena(app:&mut App)->IVec3{
++    let base=app.player.pos.block_pos();let center=IVec3::new(base.x, (base.y+10).min(220),base.z);
++    for x in -3..=3{for z in -3..=3{
++        app.world.set_block_quiet(center+IVec3::new(x,-1,z),STONE);
++        for y in 0..=4{app.world.set_block_quiet(center+IVec3::new(x,y,z),crate::block::AIR);}
++    }}
++    app.player=Player::new(Vec3::new(center.x as f32+0.5,center.y as f32,center.z as f32+0.5));
++    app.mobs.clear();app.settings.difficulty=crate::shell::Difficulty::Peaceful;app.eco=None;app.loading=None;app.screen=ShellScreen::Playing;
++    assert!(app.regional_clock_frame_ready());center
++}
++fn make(root:&Path)->App{
++    let mut app=App::build(AudioEngine::silent_for_test);app.regional_clock_test_root=Some(root.to_owned());
++    assert!(app.create_world_from_menu(&root.join("mundos"),"QA relogio regional app",clock::SEED,GameMode::Survival,None,None,false).unwrap(),"{}",app.error_message);
++    assert_eq!(app.current_world.as_ref().unwrap().slug,clock::SLUG);
++    assert_eq!(stats(&app),(0,0,0,0,1.0,0));arena(&mut app);app
++}
++fn stats(app:&App)->(u64,u64,u32,u8,f32,usize){app.regional_clock_session.as_ref().expect("clock session").stats()}
++#[test]
++fn regional_clock_app_partitions_sleep_dimensions_and_reopen(){
++    let ra=root("a");let rb=root("b");let mut a=make(&ra.0);let mut b=make(&rb.0);
++    for _ in 0..20{a.update(0.05);}for _ in 0..60{b.update(1.0/60.0);}
++    assert_eq!(stats(&a),(20,20,0,0,1.0,3));assert_eq!(stats(&a),stats(&b));
++    let before=stats(&a);
++    // Actual update entry must not publish clock ticks in paused/menu/loading.
++    for screen in [ShellScreen::Paused,ShellScreen::Title,ShellScreen::Loading]{a.screen=screen;a.update(0.05);assert_eq!(stats(&a),before);}
++    a.screen=ShellScreen::Playing;let old=a.player.pos;
++    a.player.pos=Vec3::new(800_000.,150.,800_000.);assert!(!a.regional_clock_frame_ready());a.update(0.05);assert_eq!(stats(&a),before);a.player=Player::new(old);
++    let center=arena(&mut a);let bed=center+IVec3::new(1,0,1);assert!(place_bed(&mut a.world,bed,0));
++    a.day.time_of_day=0.25;a.try_sleep_in_bed(bed);assert_eq!(stats(&a),before);
++    a.day.time_of_day=0.75;a.mobs.push(Mob::new(MobKind::Zombie,a.player.pos,88));a.try_sleep_in_bed(bed);assert_eq!(stats(&a),before);
++    a.mobs.clear();a.try_sleep_in_bed(bed);assert_eq!(stats(&a),(24_000,20,0,1,0.75,3));
++    // Real dimension state swap, not copying/resetting a second clock.
++    for (i,dim) in [Dimension::Infernal,Dimension::Final,Dimension::Overworld].into_iter().enumerate(){
++        a.swap_to_dimension(dim);assert_eq!(a.world.dimension,dim);assert_eq!(stats(&a).1,20+i as u64);
++        arena(&mut a);a.update(0.05);assert_eq!(stats(&a),(24_001+i as u64,21+i as u64,0,1,0.75,3));
++    }
++    // Partial logical tick persists, not rounded from the solar phase.
++    a.update(0.025);let partial=stats(&a);assert_eq!(partial,(24_003,23,500000007,1,0.75,3));
++    let entry=a.current_world.clone().unwrap();assert!(a.save_game(),"{}",a.error_message);
++    let cap=entry.dir.join("regional-app.rtc");let native=std::fs::read(&entry.save_path).unwrap();let capsule=std::fs::read(&cap).unwrap();
++    assert!(save::game_from_bytes(&native).is_ok()); // ordinary native reader, no new version
++    let mut reopen=App::build(AudioEngine::silent_for_test);reopen.regional_clock_test_root=Some(ra.0.clone());reopen.current_world=Some(entry.clone());
++    reopen.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert_eq!(stats(&reopen),partial);
++    reopen.screen=ShellScreen::Playing;reopen.loading=None;reopen.eco=None;reopen.settings.difficulty=crate::shell::Difficulty::Peaceful;
++    assert!(reopen.regional_clock_frame_ready());reopen.update(0.025);assert_eq!(stats(&reopen),(24_004,24,0,1,0.75,3));
++    assert_eq!(std::fs::read(&entry.save_path).unwrap(),native);assert_eq!(std::fs::read(&cap).unwrap(),capsule); // load only, byte exact
++    // A native world with same seed from the other fresh scene is not this checkpoint.
++    let foreign=std::fs::read(&b.current_world.as_ref().unwrap().save_path).unwrap();assert_ne!(foreign,native);
++    std::fs::write(&entry.save_path,&foreign).unwrap();let mut denied=App::build(AudioEngine::silent_for_test);denied.regional_clock_test_root=Some(ra.0.clone());
++    assert!(denied.load_save_in_preview_scope(&entry.save_path,None).is_err());assert!(denied.regional_clock_session.is_none());assert_eq!(std::fs::read(&entry.save_path).unwrap(),foreign);
++    std::fs::write(&entry.save_path,&native).unwrap();std::fs::remove_file(&cap).unwrap();
++    assert!(denied.load_save_in_preview_scope(&entry.save_path,None).is_err());assert!(denied.regional_clock_session.is_none());
++    std::fs::write(&cap,&capsule).unwrap();denied.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert_eq!(stats(&denied),partial);
++    assert_eq!(std::fs::read(&entry.save_path).unwrap(),native);assert_eq!(std::fs::read(&cap).unwrap(),capsule);
++    // Outside the authorized root the same native save is just ordinary;
++    // no clock is reconstructed from its DayCycle or capsule path.
++    let mut normal=App::build(AudioEngine::silent_for_test);normal.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert!(normal.regional_clock_session.is_none());
++    println!("REGIONAL_APP_BRIDGE_OK frame20=20 frame60=20 pause_menu_loading=3 unloaded=1 sleep_refused=2 sleep_day_only=1 dimension_swaps=3 moon_phase=1 fractional_reopens=2 native_same=1 foreign_refused=1 missing_refused=1 normal_off=1 unknown_dimensions=3");
++}
+diff --git a/jogo/src/render/shell_ui.rs b/jogo/src/render/shell_ui.rs
+index 3b8efd3..3c817b2 100644
+--- a/jogo/src/render/shell_ui.rs
++++ b/jogo/src/render/shell_ui.rs
+@@ -763,6 +763,8 @@ impl App {
+         self.new_game(seed, mode, spawn);
+         #[cfg(feature="qa-husk-fresh-evidence")]
+         self.begin_fresh_husk(&entry);
++        #[cfg(feature="qa-regional-clock-prototype")]
++        self.begin_regional_clock(&entry)?;
+         self.current_world = Some(entry);
+         Ok(self.save_game_with_new_city(proof))
+     }
+@@ -883,6 +885,8 @@ impl App {
+     fn new_game_with_initial(&mut self, seed:u64, mode:GameMode,
+         (spawn_x,spawn_y,spawn_z):(i32,i32,i32), initial:Option<Vec<crate::chunk::Chunk>>) {
+         self.magic_qa=None;
++        #[cfg(feature="qa-regional-clock-prototype")]
++        {self.regional_clock_session=None;}
+         #[cfg(feature="qa-husk-fresh-evidence")]
+         {self.husk_fresh_trial=None;}
+         self.phantom_timing = None;
