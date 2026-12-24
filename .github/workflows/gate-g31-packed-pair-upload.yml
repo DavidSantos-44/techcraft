@@ -1,0 +1,43 @@
+name: TechCraft QA - G31 one GPU buffer per vertex index pair
+on:
+  push:
+    branches: ['dot/qa-g31-packed-pair-upload']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-native-end-procedural,qa-local-log-ends'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Linux software Vulkan actual device
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers libvulkan1
+      - name: Actual mapped upload create, complete byte and indexed pixel proof
+        run: |
+          if($IsLinux){$env:WGPU_BACKEND='vulkan';$env:XDG_RUNTIME_DIR=$env:RUNNER_TEMP}
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib packed_pair_actual_create_ab -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'PACKED_PAIR_GPU_AB_OK chunks=29 sections=464.*threshold15=1 readback=1 render=1 order=1 aligned=1 same_live_bytes=1 retained=1 same_conversion=1')){throw 'Missing actual GPU proof or <15% veto'}
