@@ -4043,3 +4043,24 @@ fn enchanted_golden_apple_audit_real_chest(){
     let count=(0..65536).filter(|&seed|table.roll(&crate::vanilla_loot::LootContext::new(seed),&registry,&|_|None).iter().any(|s|s.item==crate::item::ITEM_ENCHANTED_GOLDEN_APPLE)).count();
     assert!(count>0);println!("ENCHANTED_GOLDEN_APPLE_REAL_LOOT_OK temple_positive={count}/65536");
 }
+
+/// Strict QA adapter to the same explicitly supplied local source format
+/// as the game. No automatic discovery or external download; no entry
+/// extracted to disk. Requested names must be unique and CRC/caps exact.
+#[cfg(all(test,feature="qa-feather-identity"))]
+pub(crate) fn qa_feather_profile_from_local(path:&Path)->Option<crate::feather_falling_core::Profile>{
+    let meta=path.symlink_metadata().ok()?;
+    if meta.file_type().is_symlink(){return None;}
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return None;}}
+    if meta.is_dir(){return crate::feather_falling_core::Profile::from_local(path);}
+    if !meta.is_file(){return None;}
+    let (mut file,entries)=zip_index(path).ok()?;
+    crate::feather_falling_core::Profile::from_reader(|relative|{
+        let mut found=entries.iter().filter(|(name,_)|name==relative);
+        let (_,entry)=found.next()?;
+        if found.next().is_some()||entry.compressed_size>32*1024||entry.uncompressed_size>32*1024{return None;}
+        let data=extract_zip_entry(&mut file,entry,32*1024).ok()?;
+        if crate::texpack::crc32(&data)!=entry.crc{return None;}
+        parse_json(&data).ok()
+    })
+}

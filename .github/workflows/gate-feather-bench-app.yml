@@ -1,0 +1,32 @@
+name: "TechCraft QA: Feather Falling signed App"
+on:
+  push:
+    branches: ['dot/qa-feather-bench-app']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Actual local source reader and identity
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,qa-feather-identity,qa-pearl-kinematics,experimental-hidden-effects,experimental-beacon-parity feather_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'FEATHER_LOCAL_ZIP_OK synthetic=1 exact_candidates=41 directories=1 zip=1 duplicate_refused=1 missing_refused=1 crc_refused=1 source_unchanged=1') -or -not ($out -cmatch 'FEATHER_IDENTITY_OK')){throw 'feather local ZIP'}
+          if(-not ($out -cmatch 'FEATHER_BENCH_APP_OK signed=1 ordinary_off=1 book=1 anvil=1 xp=4 equipped=1 occupied_refused=1 stack_mismatch_refused=2 fall_helper=1 damage18=1 no_wear=1 duplicate_refused=1 unequip=1 save_load_refused=2 source_unchanged=1')){throw 'signed feather App'}
+      - name: Normal render feature off
+        run: cargo +stable check --locked --lib --features render,audio

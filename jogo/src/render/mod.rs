@@ -2491,6 +2491,7 @@ struct App {
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
+    #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))] feather_bench:Option<feather_bench_qa::Session>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
     advancement_screen:Option<crate::hud::advancement_screen::Screen>,
     #[cfg(test)]
@@ -2813,6 +2814,7 @@ impl App {
             advancement_session:None,
             magic_qa:None,
             #[cfg(test)] magic_test_root:None,
+            #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))] feather_bench:None,
             advancement_toasts:Default::default(),
             advancement_screen:None,
             #[cfg(test)]
@@ -5311,6 +5313,8 @@ impl App {
     }
 
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
+        if self.feather_bench.is_some(){return;}
         let eye = self.player.eye();
         let dir = self.player.look_dir();
         #[cfg(feature = "qa-cat-arena")]
@@ -6865,6 +6869,8 @@ impl App {
     }
 
     fn open_ui(&mut self, craft_width: usize, craft_height: usize) {
+        #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
+        if self.feather_bench.is_some(){return;}
         self.close_ui();
         self.craft_grid = CraftingGrid::new(craft_width, craft_height);
         self.furnace_open = None;
@@ -7763,6 +7769,8 @@ impl App {
     }
 
     fn drop_key(&mut self) {
+        #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
+        if self.feather_bench.is_some(){return;}
         if !self.ui_open {
             let all = drop_stack_pressed(self.mod_keys());
             self.drop_selected(all);
@@ -8647,6 +8655,8 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
+        if self.feather_bench.is_some(){return;}
         if let Some(screen)=&mut self.advancement_screen{
             if !right_button{
                 let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
@@ -8831,6 +8841,8 @@ impl App {
     }
 
     fn toggle_mode(&mut self) {
+        #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
+        if self.feather_bench.is_some(){return;}
         if self.shulker_session.is_some() { return; }
         self.eating.cancel();
         self.shield.cancel();
@@ -9523,6 +9535,8 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
+        if self.feather_bench.is_some(){self.error_message="Bancada QA Passos leves: identidade temporaria, save normal recusado.".into();return false;}
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
@@ -9890,6 +9904,8 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
+        if self.feather_bench.is_some(){return Err("Bancada QA Passos leves: identidade temporaria, load recusado.".into());}
         self.bow_draw.cancel();
         self.eating.cancel();
         self.shield.cancel();
@@ -10674,6 +10690,8 @@ impl App {
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
         if self.advancement_screen.is_some(){return;}
+        #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
+        if self.screen==ShellScreen::Playing{if let Some(session)=self.feather_bench.as_mut(){session.tick(dt);}}
         #[cfg(feature="experimental-jukebox-audio")]
         if self.screen==ShellScreen::Playing{self.jukebox_notice.advance(dt);}
         #[cfg(feature="experimental-jukebox")]
@@ -10966,7 +10984,11 @@ impl App {
                 let damage=if !was_gliding&&!in_boat&&!in_cart&&!on_horse{crate::honey::reduce_fall_qa(&self.world,self.player.aabb(),damage)}else{damage};
                 if damage > 0.0 {
                     println!("Queda de {distance:.1} blocos: -{damage:.0} de vida");
-                    self.survival.damage(damage);
+                    #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
+                    let handled=!was_gliding&&!in_boat&&!in_cart&&!on_horse&&self.feather_bench_fall(damage,"minecraft:fall").is_some();
+                    #[cfg(not(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics")))]
+                    let handled=false;
+                    if !handled{self.survival.damage(damage);}
                 }
             }
             self.fall_peak_y = self.player.pos.y;
@@ -23899,6 +23921,7 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+#[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))] mod feather_bench_qa;
 
 #[cfg(test)]
 mod qa_pearl_expiry {
