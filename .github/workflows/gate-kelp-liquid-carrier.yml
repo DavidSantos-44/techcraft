@@ -1,0 +1,44 @@
+name: "TechCraft QA: portador líquido de kelp"
+on:
+  push:
+    branches: ['dot/qa-kelp-liquid-carrier']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  qa:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Solver real e dois controles, colheita e reabertura
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $o=@(cargo +stable test --locked --no-default-features --features experimental-kelp-core --test dot_kelp_liquid_carrier --test dot_kelp_support_drop --test dot_kelp_checkpoint -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not ($o -cmatch 'KELP_LIQUID_CARRIER_OK solver_ticks=360 controls=2 cells=3584 native_exact=1 dry_without_conversion=1 persistent_sources=2 harvest=2 duplicate=0 reopen=1 native_ids=0') -or -not ($o -cmatch 'KELP_SUPPORT_DROP_OK') -or -not ($o -cmatch 'KELP_KLP1_PIPELINE_OK')){throw 'Portador de água não comprovado'}
+      - name: Portador obsoleto recusa tick, colheita e checkpoint
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $o=@(cargo +stable test --locked --no-default-features --features experimental-kelp-core --lib kelp_liquid_missing_carrier_fail_closed -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not ($o -cmatch 'KELP_CARRIER_MISSING_REFUSED step=1 harvest=1 checkpoint=1 external_edit_unchanged=1')){throw 'Portador ausente não recusado'}
+      - name: Controle de água e feature-off
+        working-directory: jogo
+        run: cargo +stable test --locked --no-default-features --test dot_kelp_core --test dot_rio_proveniencia

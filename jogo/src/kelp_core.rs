@@ -167,6 +167,7 @@ impl KelpWaterQa {
         loop {
             if !self.world.is_resident(at){return None;}
             if !self.plants.contains_key(&at){break;}
+            if self.fixture_block(at)!=Some(WATER){return None;}
             cells.push(at);match Self::offset_y(at,1){Some(n)=>at=n,None=>break}
         }
         let lower=Self::offset_y(p,-1);
@@ -192,6 +193,8 @@ impl KelpWaterQa {
 // New actions use real inventory/drop types, but remain within the
 // existing disposable QA World. There is no App bridge or ordinary
 // placement/save activation.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum KelpLiquidReject{CarrierMissing}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum KelpActionReject { Held, InvalidStack, Place(PlacementReject) }
 impl KelpWaterQa {
@@ -244,6 +247,19 @@ impl KelpWaterQa {
         items:&crate::item::ItemRegistry,dt:f32)->u32{
         crate::drops::update_drops(drops,&self.world,player_pos,inventory,items,dt)
     }
+    /// Step only the owned disposable liquid carrier. This is the
+    /// original solver, with no plant BlockId, new source rule or global
+    /// queue; the overlay remains separate and checkpoint validates it.
+    pub fn step_liquid(&mut self,solver:&mut crate::fluid::FluidSystem,dt:f32)->Result<Vec<IVec3>,KelpLiquidReject>{
+        if !self.carriers_intact(){return Err(KelpLiquidReject::CarrierMissing);}
+        let changed=solver.tick(&mut self.world,dt);
+        // Do not invent a plant/drop when an unsupported interaction
+        // changes its carrier. Stop this QA path and refuse stale harvest
+        // or checkpoint; normal solver behavior is left untouched.
+        if !self.carriers_intact(){return Err(KelpLiquidReject::CarrierMissing);}
+        Ok(changed)
+    }
+    fn carriers_intact(&self)->bool{self.plants.keys().all(|&p|self.fixture_block(p)==Some(WATER))}
 }
 
 // KLP1 is a bounded, disposable checkpoint for the *overlay* and the
@@ -371,4 +387,22 @@ impl KelpWaterQa {
         if result.checkpoint()?!=bytes{return Err(KelpCheckpointError::Format);}
         Ok(result)
     }
+}
+
+
+#[cfg(test)]
+#[test]
+fn kelp_liquid_missing_carrier_fail_closed(){
+    let mut q=KelpWaterQa::new(121110);let items=crate::item::ItemRegistry::new();
+    let p=IVec3::new(8,100,8);
+    q.fixture_set(IVec3::new(8,99,8),block::STONE);q.fixture_set(p,WATER);
+    assert_eq!(q.place(p,0),Ok(State::Head(0)));
+    // Simulate an unsupported carrier mutation through the private
+    // World (not fixture_set, which deliberately removes the overlay).
+    q.world.set_block_quiet(p,block::STONE);
+    let mut f=crate::fluid::FluidSystem::new();f.notify(p);
+    assert_eq!(q.step_liquid(&mut f,0.05),Err(KelpLiquidReject::CarrierMissing));
+    assert!(q.harvest_drops(p,0,crate::survival::GameMode::Survival,&items).is_none());
+    assert!(q.checkpoint().is_err());assert_eq!(q.fixture_block(p),Some(block::STONE));
+    println!("KELP_CARRIER_MISSING_REFUSED step=1 harvest=1 checkpoint=1 external_edit_unchanged=1");
 }
