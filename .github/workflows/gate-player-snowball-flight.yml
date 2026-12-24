@@ -1,0 +1,40 @@
+name: TechCraft QA - snowball flight archive
+on:
+  push:
+    branches: ['dot/qa-player-snowball-flight']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Core launch plus selective exact archive
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked --features qa-player-snowball-flight --lib snowball_qa -- --nocapture --test-threads=1 2>&1 | tee snowball.log
+          grep -F 'PLAYER_SNOWBALL_LAUNCH_CORE_OK' snowball.log
+          grep -F 'PLAYER_SNOWBALL_FLIGHT_CORE_OK' snowball.log
+          grep -F 'PLAYER_SNOWBALL_ARCHIVE_OK named=1 id_distinct=2 flags=3 two_roundtrips=2 legacy_exact=1 raw_refused=1 invalid_encode=5 invalid_decode=7 no_global_version=1' snowball.log
+      - name: Common feature off
+        run: cargo +stable check --locked --lib

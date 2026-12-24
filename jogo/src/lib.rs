@@ -215,3 +215,6 @@ pub mod note_block;
 
 #[cfg(feature="qa-player-snowball-core")]
 pub mod player_snowball_qa;
+
+#[cfg(feature="qa-player-snowball-flight")]
+pub mod snowball_flight_qa;
