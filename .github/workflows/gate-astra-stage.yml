@@ -1,0 +1,47 @@
+name: "TechCraft QA: three Astra scenes, exact disposable stage"
+on:
+  push:
+    branches: ["dot/qa-astra-consolidated-stage"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  stage:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Build isolated preparers
+        run: |
+          cargo +stable build --locked --features qa-camaras,qa-cidade-ancestral,qa-native-end-procedural --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural
+          if($LASTEXITCODE -ne 0){throw 'preparers'}
+      - name: Stage three worlds and prove no overwrite
+        run: |
+          . ./qa/visual-b/prepare-astra-scenes.ps1
+          $root=Join-Path $env:RUNNER_TEMP ('tc-astra-stage-'+[guid]::NewGuid().ToString('N'))
+          $result=New-AstraSceneStage $root (Join-Path $PWD 'target/debug/examples') $env:RUNNER_TEMP
+          if($result.Worlds.Count -ne 3 -or $result.Hashes.Count -ne 8){throw 'stage counts'}
+          $manifest=Join-Path $root 'astra-manifest.sha256'
+          $before=(Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
+          $refused=$false
+          try{New-AstraSceneStage $root (Join-Path $PWD 'target/debug/examples') $env:RUNNER_TEMP|Out-Null}catch{$refused=$true}
+          if(-not $refused -or (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash -cne $before){throw 'existing directory modified'}
+          foreach($rel in $result.Hashes.Keys){
+            if((Get-FileHash -LiteralPath (Join-Path $root $rel) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $result.Hashes[$rel]){throw "changed file $rel"}
+          }
+          Write-Output 'ASTRA_SCENE_STAGE_IDENTITY_OK worlds=3 files=8 refused=1'
