@@ -24,6 +24,7 @@ mod phantom_draw;
 mod mesh_partial;
 #[cfg(feature = "experimental-mesh-sections-app")]
 mod mesh_ab;
+#[cfg(test)] mod mesh_bitset_app_qa;
 #[cfg(feature = "qa-cat-arena")]
 mod cat_arena;
 

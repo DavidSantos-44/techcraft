@@ -198,7 +198,12 @@ pub struct MeshPool {
 }
 
 impl MeshPool {
-    pub fn new(workers: usize) -> Self {
+    pub fn new(workers:usize)->Self{
+        Self::new_impl(workers, #[cfg(test)] false)
+    }
+    #[cfg(test)]
+    pub(crate) fn new_qa_bitset(workers:usize)->Self{Self::new_impl(workers,true)}
+    fn new_impl(workers: usize, #[cfg(test)] qa_bitset:bool) -> Self {
         let workers = workers.clamp(1, 8);
         let (req_tx, req_rx) = channel::<MeshRequest>();
         let (res_tx, res_rx) = channel::<MeshJobResult>();
@@ -219,6 +224,10 @@ impl MeshPool {
                             Ok(MeshRequest::Full(job)) => {
                                 #[cfg(feature = "qa-mesh-sections")]
                                 let began=std::time::Instant::now();
+                                #[cfg(test)]
+                                let sections=if qa_bitset{crate::meshing::qa_mesh_snapshot_sections_bitset(&job.snapshot,&job.registry,true,false).0}
+                                    else{mesh_snapshot_sections(&job.snapshot,&job.registry)};
+                                #[cfg(not(test))]
                                 let sections =
                                     mesh_snapshot_sections(&job.snapshot, &job.registry);
                                 let connectivity = connectivity_with_summaries(

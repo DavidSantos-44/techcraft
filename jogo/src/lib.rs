@@ -212,3 +212,6 @@ pub mod armor_stand;
 pub mod flower_pot;
 pub mod barrel;
 pub mod note_block;
+
+#[cfg(test)]
+mod mesh_bitset_dense_qa;

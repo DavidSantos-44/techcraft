@@ -334,11 +334,19 @@ struct TintCache {
     pos: ChunkPos,
     grid: std::cell::OnceCell<TintGrid>,
     ramps: std::cell::RefCell<[[u16; CHUNK_SIZE as usize]; CHUNK_SIZE as usize]>,
+    #[cfg(test)] qa_bitset_faces:bool,
+    #[cfg(test)] qa_bitset_count:bool,
+    #[cfg(test)] qa_bitset_dense:std::cell::Cell<usize>,
+    #[cfg(test)] qa_bitset_build:std::cell::Cell<usize>,
+    #[cfg(test)] qa_bitset_scans:std::cell::Cell<usize>,
+    #[cfg(test)] qa_bitset_candidates:std::cell::Cell<usize>,
 }
 
 impl TintCache {
     fn new(seed: Option<u64>, pos: ChunkPos) -> Self {
-        Self { seed, pos, grid: std::cell::OnceCell::new(), ramps: Default::default() }
+        Self { seed, pos, grid: std::cell::OnceCell::new(), ramps: Default::default(),
+            #[cfg(test)] qa_bitset_faces:false,#[cfg(test)] qa_bitset_count:false,
+            #[cfg(test)] qa_bitset_dense:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_build:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_scans:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_candidates:std::cell::Cell::new(0) }
     }
     /// Cache visual do último Y por coluna. O zero é sentinela.
     fn ramp<F: Fn([i32; 3]) -> BlockId>(&self, get: &F, c: [i32; 3]) -> bool {
@@ -784,6 +792,62 @@ pub fn mesh_snapshot_sections(snapshot: &ChunkSnapshot, registry: &BlockRegistry
         .collect()
 }
 
+#[cfg(test)]
+struct QaDenseFaceMasks{
+    // axis / relative slice +1 (-1..16) / j row / bit i
+    opaque:[[[u16;16];18];3],
+    occupied:[[[u16;16];18];3],
+}
+#[cfg(test)]
+impl QaDenseFaceMasks{
+    fn build<F:Fn([i32;3])->BlockId>(get:&F,y_min:i32)->(Self,usize){
+        let mut out=Self{opaque:[[[0;16];18];3],occupied:[[[0;16];18];3]};
+        let table=class_table();let mut reads=0;
+        // Interior + exactly six face slabs. Diagonal edge/corner
+        // halo remains read by original AO but isn't a direct neighbor.
+        for yy in -1i32..=16{for z in -1i32..=16{for x in -1i32..=16{
+            let rel=[x,yy,z];
+            let outside=usize::from(!(0..16).contains(&x))+usize::from(!(0..16).contains(&yy))+usize::from(!(0..16).contains(&z));
+            if outside>1{continue;}
+            let id=get([x,y_min+yy,z]);reads+=1;let opaque=classify(table,id).opaque;let occupied=!id.is_air();
+            for axis in 0..3{
+                let u=(axis+1)%3;let v=(axis+2)%3;
+                if !(0..16).contains(&rel[u])||!(0..16).contains(&rel[v]){continue;}
+                let slice=(rel[axis]+1)as usize;let row=rel[v]as usize;let bit=1u16<<(rel[u]as usize);
+                if opaque{out.opaque[axis][slice][row]|=bit;}
+                if occupied{out.occupied[axis][slice][row]|=bit;}
+            }
+        }}}
+        assert_eq!(reads,4096+6*256);(out,reads)
+    }
+    #[inline]
+    fn candidates(&self,axis:usize,relative_slice:i32,sign:i32,j:usize)->u16{
+        let current=(relative_slice+1)as usize;let neighbor=(relative_slice+sign+1)as usize;
+        self.occupied[axis][current][j]&!self.opaque[axis][neighbor][j]
+    }
+}
+#[cfg(test)]
+pub(crate) fn qa_validate_dense_face_masks(snapshot:&ChunkSnapshot,y_min:i32)->usize{
+    let get=|c|snapshot.get(c);let (masks,_)=QaDenseFaceMasks::build(&get,y_min);let table=class_table();let mut checked=0;
+    for axis in 0..3{let u=(axis+1)%3;let v=(axis+2)%3;
+        for sign in [-1,1]{for slice in 0..16{for j in 0..16{for i in 0..16{
+            let mut c=[0;3];c[axis]=slice;c[u]=i;c[v]=j;c[1]+=y_min;let mut n=c;n[axis]+=sign;
+            let expected=!get(c).is_air()&&!classify(table,get(n)).opaque;
+            let actual=(masks.candidates(axis,slice,sign,j as usize)&(1u16<<i))!=0;
+            assert_eq!(actual,expected,"face mask mismatch {:?} axis {axis} sign {sign}",c);checked+=1;
+        }}}}
+    }checked
+}
+#[cfg(test)]
+pub(crate) fn qa_mesh_snapshot_sections_bitset(snapshot:&ChunkSnapshot,registry:&BlockRegistry,bitset:bool,count:bool)->(Vec<Mesh>,(usize,usize,usize,usize)){
+    let mut tint=TintCache::new(snapshot.tint_seed,snapshot.pos);tint.qa_bitset_faces=bitset;tint.qa_bitset_count=count;
+    let meshes=(0..SECTIONS_PER_CHUNK).map(|section|{
+        let y0=section as i32*SECTION_HEIGHT;
+        mesh_impl(snapshot.pos,registry,&|c|snapshot.get(c),&|c|snapshot.light(c),y0,y0+SECTION_HEIGHT,&tint,
+            global_models(),Some(&snapshot.summaries),snapshot.river_columns.as_deref(),&snapshot.lit_furnaces,snapshot.open_barrel,&snapshot.candle_colors,&snapshot.cobre_estados)
+    }).collect();
+    (meshes,(tint.qa_bitset_dense.get(),tint.qa_bitset_build.get(),tint.qa_bitset_scans.get(),tint.qa_bitset_candidates.get()))
+}
 /// Modelos bakeados globais (arquivo do David ao lado do exe), se
 /// houver e converteram algo. Consulta barata (OnceLock já resolvido
 /// na abertura); sem arquivo, `None` e o meshing é o de sempre.
@@ -942,6 +1006,12 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
             }
         }
     }
+    #[cfg(test)]
+    let qa_masks=if tint.qa_bitset_faces&&single_section&&summaries.is_some_and(|s|s[(y_min/SECTION_HEIGHT)as usize].non_air>2048){
+        let (m,reads)=QaDenseFaceMasks::build(get,y_min);
+        if tint.qa_bitset_count{tint.qa_bitset_dense.set(tint.qa_bitset_dense.get()+1);tint.qa_bitset_build.set(tint.qa_bitset_build.get()+reads);}
+        Some(m)
+    }else{None};
     let (ox, oz) = pos.origin();
     let tint_grid = tint.get();
     let table = class_table();
@@ -984,8 +1054,10 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 let j_range = if v == 1 { y_min as usize..y_max as usize } else { 0..dv };
                 let i_len = i_range.end - i_range.start;
                 let mask_idx = |i: usize, j: usize| (j - j_range.start) * i_len + (i - i_range.start);
-                for j in j_range.clone() {
-                    for i in i_range.clone() {
+                // Single source for exact old fill body and ordered QA
+                // bitset candidate. No change to greedy merge or push order.
+                macro_rules! fill_cell { ($i:ident,$j:ident) => {{
+                        let i=$i;let j=$j;
                         let mut c = [0i32; 3];
                         c[axis] = slice;
                         c[u] = i as i32;
@@ -1098,7 +1170,25 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         let furnace_lit = !lit_furnaces.is_empty() && crate::block::furnace_front_tile(id, axis, sign).is_some()
                             && lit_furnaces.binary_search(&c).is_ok();
                         mask[mask_idx(i, j)] = Some(FaceKey { id, ao, sky, block, tint, current, furnace_lit });
+                }}; }
+                for j in j_range.clone() {
+                    #[cfg(test)]
+                    if let Some(masks)=qa_masks.as_ref(){
+                        let relative_slice=if axis==1{slice-y_min}else{slice};
+                        let mut bits=masks.candidates(axis,relative_slice,sign,j-j_range.start);
+                        if tint.qa_bitset_count{
+                            tint.qa_bitset_scans.set(tint.qa_bitset_scans.get()+i_len);
+                            tint.qa_bitset_candidates.set(tint.qa_bitset_candidates.get()+bits.count_ones()as usize);
+                        }
+                        // Ascending i, original j/slice/sign/axis order.
+                        // Clear before fill so a legacy continue is safe.
+                        while bits!=0{
+                            let i=i_range.start+bits.trailing_zeros()as usize;bits&=bits-1;
+                            fill_cell!(i,j);
+                        }
+                        continue;
                     }
+                    for i in i_range.clone(){fill_cell!(i,j);}
                 }
 
                 // Greedy: estica retângulos de mesma chave na máscara.
