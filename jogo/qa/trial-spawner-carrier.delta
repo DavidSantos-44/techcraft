@@ -1,0 +1,386 @@
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index 914a38b..0d82d05 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -36,6 +36,7 @@ qa-omen-app = ["qa-camaras","qa-cidade-ancestral","qa-regional-clock-prototype"]
+ # Exclusive signed detector room; never part of the current Omen stage.
+ qa-omen-visual14 = ["qa-omen-app"]
+ qa-trial-shared-clock = ["qa-omen-visual14"]
++qa-trial-spawner-carrier = ["qa-trial-shared-clock"]
+ # Cidade Ancestral (PR #154): perfil experimental isolado, igual as
+ # Camaras; nao promove ao jogo normal.
+ qa-cidade-ancestral = []
+diff --git a/jogo/qa/trial-spawner-config-facts.rs b/jogo/qa/trial-spawner-config-facts.rs
+new file mode 100644
+index 0000000..d95f800
+--- /dev/null
++++ b/jogo/qa/trial-spawner-config-facts.rs
+@@ -0,0 +1,116 @@
++//! Independent Java1.21.1 ordinary spawner numeric invariant proof.
++//! This is not a runtime spawner, detector, placement policy, UUID admission,
++//! loot selector, cooldown scheduler, or save carrier. Unknown input refuses.
++use std::collections::BTreeSet;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum OrdinaryConfig { Default, RangedBogged, SlowRangedBogged, Breeze }
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) struct Limits { pub(crate) range:u8, pub(crate) total:u32, pub(crate) simultaneous:u32, pub(crate) interval:u16 }
++impl OrdinaryConfig {
++    pub(crate) fn limits(self, players:u32)->Option<Limits>{
++        // Source uses Math.floor(float base + float increment * extras).
++        // Half units are exact throughout the supported QA participants.
++        // Beyond this bound the runtime's admission is unproved.
++        if players==0||players>64{return None;}
++        let extra=players-1;
++        let (base_total,add_total,base_sim2,add_sim2,interval)=match self{
++            Self::Default=>(6,2,4,2,40),
++            Self::RangedBogged=>(6,2,6,1,20),
++            Self::SlowRangedBogged=>(6,2,8,4,160),
++            Self::Breeze=>(2,1,2,1,20),
++        };
++        Some(Limits{range:4,total:base_total+add_total*extra,simultaneous:(base_sim2+add_sim2*extra)/2,interval})
++    }
++}
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum Action { Refuse, Wait, Attempt, Finish }
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub(crate) struct Observed {
++    pub(crate) players:BTreeSet<u128>, pub(crate) live:BTreeSet<u128>, pub(crate) total_spawned:u32, pub(crate) next:i64
++}
++impl Observed{
++    // Called only after authoritative detector scan admits a new player.
++    pub(crate) fn register_confirmed(&mut self,id:u128,tick:Option<i64>)->bool{
++        if self.players.len()>=64||self.players.contains(&id){return false;}
++        let Some(next)=tick.filter(|x|*x>=0).and_then(|t|t.checked_add(40))else{return false;};
++        self.players.insert(id);self.next=self.next.max(next);true
++    }
++    pub(crate) fn decide(&self,config:OrdinaryConfig,tick:Option<i64>,ready:Option<bool>)->Action{
++        let Some(t)=tick.filter(|n|*n>=0)else{return Action::Refuse;};
++        let Some(n)=config.limits(self.players.len() as u32)else{return Action::Refuse;};
++        if ready!=Some(true)||self.live.len() as u32>self.total_spawned||self.total_spawned>n.total||self.live.len() as u32>n.simultaneous{return Action::Refuse;}
++        if self.total_spawned>=n.total{return if self.live.is_empty(){Action::Finish}else{Action::Wait};}
++        if t>=self.next&&(self.live.len() as u32)<n.simultaneous {Action::Attempt}else{Action::Wait}
++    }
++    // Successful spawn callback only; an attempt with no admitted entity
++    // does not spend population or move its deadline.
++    pub(crate) fn confirm_spawn(&mut self,config:OrdinaryConfig,tick:Option<i64>,id:u128,ready:Option<bool>)->bool{
++        if self.decide(config,tick,ready)!=Action::Attempt||self.live.contains(&id){return false;}
++        let n=config.limits(self.players.len() as u32).unwrap();
++        let Some(next)=tick.and_then(|t|t.checked_add(i64::from(n.interval)))else{return false;};
++        self.live.insert(id);self.total_spawned+=1;self.next=next;true
++    }
++    // Only an externally confirmed removal; do not infer unload/death
++    // from absence or award defeat credit here.
++    pub(crate) fn observed_removal(&mut self,id:u128)->bool{self.live.remove(&id)}
++}
++#[test]
++fn native_numeric_configs_and_floor(){
++    use OrdinaryConfig::*;
++    let expected=[
++        (Default,[(6,2,40),(8,3,40),(10,4,40)]),
++        (RangedBogged,[(6,3,20),(8,3,20),(10,4,20)]),
++        (SlowRangedBogged,[(6,4,160),(8,6,160),(10,8,160)]),
++        (Breeze,[(2,1,20),(3,1,20),(4,2,20)]),
++    ];
++    for (c,rows) in expected{
++        assert_eq!(c.limits(0),None);assert_eq!(c.limits(65),None);
++        for (i,(total,simultaneous,interval)) in rows.into_iter().enumerate(){
++            assert_eq!(c.limits(i as u32+1),Some(Limits{range:4,total,simultaneous,interval}));
++        }
++    }
++    println!("TRIAL_ORDINARY_CONFIG_FACTS_OK profiles=4 player_rows=12 floor_half=2 invalid_player_count=8");
++}
++#[test]
++fn ranged_bogged_observed_deadlines_population_and_finish(){
++    use OrdinaryConfig::RangedBogged;use Action::*;
++    let mut a=Observed::default();assert_eq!(a.decide(RangedBogged,Some(100),Some(true)),Refuse);
++    assert!(a.register_confirmed(1,Some(100)));assert_eq!(a.next,140);
++    assert!(!a.register_confirmed(1,Some(120)));assert_eq!(a.next,140);
++    assert_eq!(a.decide(RangedBogged,Some(139),Some(true)),Wait);
++    assert_eq!(a.decide(RangedBogged,Some(140),Some(true)),Attempt);
++    assert_eq!(a.decide(RangedBogged,Some(140),None),Refuse);
++    let unchanged=a.clone();assert_eq!(a.decide(RangedBogged,Some(142),Some(true)),Attempt);assert_eq!(a,unchanged);
++    assert!(a.confirm_spawn(RangedBogged,Some(142),10,Some(true)));assert_eq!(a.next,162);
++    assert_eq!(a.decide(RangedBogged,Some(161),Some(true)),Wait);
++    assert!(a.confirm_spawn(RangedBogged,Some(162),11,Some(true)));
++    assert!(!a.confirm_spawn(RangedBogged,Some(182),11,Some(true)));
++    assert!(a.confirm_spawn(RangedBogged,Some(182),12,Some(true)));
++    assert_eq!(a.live.len(),3);assert_eq!(a.total_spawned,3);
++    assert_eq!(a.decide(RangedBogged,Some(202),Some(true)),Wait);
++    assert!(!a.observed_removal(99));assert!(a.observed_removal(10));assert!(!a.observed_removal(10));
++    assert!(a.confirm_spawn(RangedBogged,Some(202),13,Some(true)));
++    assert!(a.observed_removal(11));assert!(a.confirm_spawn(RangedBogged,Some(222),14,Some(true)));
++    assert!(a.observed_removal(12));assert!(a.confirm_spawn(RangedBogged,Some(242),15,Some(true)));
++    assert_eq!(a.total_spawned,6);assert_eq!(a.decide(RangedBogged,Some(999),Some(true)),Wait);
++    for id in [13,14,15]{assert!(a.observed_removal(id));}
++    assert_eq!(a.decide(RangedBogged,Some(999),Some(true)),Finish);
++    assert!(!a.confirm_spawn(RangedBogged,Some(999),16,Some(true)));
++    println!("TRIAL_ORDINARY_OBSERVED_WAVE_OK first_delay40=1 interval20=5 cap3=1 total6=1 failed_attempt_immutable=1 duplicate_live_refused=1 duplicate_removal_refused=1 finish_waits_for_empty=1");
++}
++#[test]
++fn additional_player_delays_without_reset_and_unknown_refuses(){
++    use OrdinaryConfig::RangedBogged;use Action::*;
++    let mut a=Observed::default();assert!(a.register_confirmed(1,Some(100)));
++    assert!(a.confirm_spawn(RangedBogged,Some(140),10,Some(true)));assert_eq!(a.next,160);
++    assert!(a.register_confirmed(2,Some(150)));assert_eq!(a.next,190);
++    assert_eq!(a.total_spawned,1);assert_eq!(a.live.len(),1);
++    assert_eq!(a.decide(RangedBogged,Some(189),Some(true)),Wait);
++    assert_eq!(a.decide(RangedBogged,Some(190),Some(true)),Attempt);
++    let before=a.clone();
++    assert!(!a.register_confirmed(3,None));assert!(!a.register_confirmed(3,Some(i64::MAX)));
++    assert!(!a.confirm_spawn(RangedBogged,Some(i64::MAX),11,Some(true)));
++    assert!(!a.confirm_spawn(RangedBogged,Some(190),11,None));assert_eq!(a,before);
++    println!("TRIAL_ORDINARY_OBSERVED_JOIN_OK deadline_max=1 prior_population_unchanged=1 unknown_refused=2 overflow_refused=2");
++}
+diff --git a/jogo/src/render/omen_app_qa.rs b/jogo/src/render/omen_app_qa.rs
+index 8abbd88..abf3e6c 100644
+--- a/jogo/src/render/omen_app_qa.rs
++++ b/jogo/src/render/omen_app_qa.rs
+@@ -8,6 +8,9 @@ const WORLD_MARKER:&str="qa-omen-app-world.txt";
+ const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP ROOT 1\n";
+ const WORLD_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP WORLD 1\n";
+ const CAPTAIN_ID:u64=91015601;
++#[cfg(all(test,feature="qa-trial-spawner-carrier"))]
++#[path="trial_carrier_qa.rs"]
++mod trial_carrier_qa;
+ #[cfg(feature="qa-omen-visual14")]
+ const VISUAL_SLUG:&str="qa-agouro-visual-14";
+ #[cfg(feature="qa-omen-visual14")]
+diff --git a/jogo/src/render/trial_carrier_qa.rs b/jogo/src/render/trial_carrier_qa.rs
+new file mode 100644
+index 0000000..acb773f
+--- /dev/null
++++ b/jogo/src/render/trial_carrier_qa.rs
+@@ -0,0 +1,232 @@
++//! Test-only private snapshot for an exact observed ordinary ranged Bogged
++//! spawner. This is not a native entity materializer or an App clock owner.
++//! No runtime registration: current native Mob IDs are u64; caller-provided
++//! opaque UUIDs here must never be fabricated from those IDs.
++use super::*;
++use std::{collections::BTreeSet,fs::{self,OpenOptions},io::Write};
++use crate::{texpack::crc32,updater::sha256_hex};
++#[path="../../qa/trial-spawner-config-facts.rs"]
++mod facts;
++use facts::{Observed,OrdinaryConfig,Action};
++const CONFIG:OrdinaryConfig=OrdinaryConfig::RangedBogged;
++const MARKER:&str="qa-trial-carrier-only.txt";
++const MAGIC:&[u8]=b"TECHCRAFT QA TRIAL CARRIER ONLY 1\n";
++const WIRE:&[u8;8]=b"TCTSP001";
++const MAX_SAVE:u64=64*1024*1024;
++const MAX_WIRE:u64=1024;
++#[derive(Clone, Copy, Debug, PartialEq,Eq)]
++enum Error{Scope,Identity,Wire,Clock,Observed,Io,Existing}
++#[derive(Clone, Copy, Debug, PartialEq,Eq)]
++enum Phase{Waiting,Active,Cleared}
++#[derive(Clone, Debug, PartialEq,Eq)]
++struct Snapshot{
++    phase:Phase,game_time:i64,
++    observed:Observed,spawned:BTreeSet<u128>,
++}
++impl Snapshot{
++    fn waiting(game_time:i64)->Result<Self,Error>{
++        let s=Self{phase:Phase::Waiting,game_time,observed:Observed::default(),spawned:BTreeSet::new()};
++        s.valid().then_some(s).ok_or(Error::Clock)
++    }
++    fn valid(&self)->bool{
++        if self.game_time<0 || self.game_time.checked_add(40).is_none()||self.observed.next<0||self.observed.next>self.game_time+40{return false;}
++        if self.observed.players.len()>1||self.observed.players.contains(&0)||self.spawned.contains(&0)||self.observed.live.contains(&0)
++            ||!self.observed.live.is_subset(&self.spawned)||!self.spawned.is_disjoint(&self.observed.players)
++            ||self.spawned.len()as u32!=self.observed.total_spawned{return false;}
++        match self.phase{
++            Phase::Waiting=>self.observed==Observed::default()&&self.spawned.is_empty(),
++            Phase::Active|Phase::Cleared=>{
++                let Some(n)=CONFIG.limits(self.observed.players.len()as u32)else{return false;};
++                if self.observed.next==0||self.observed.total_spawned>n.total||self.observed.live.len()as u32>n.simultaneous{return false;}
++                let cleared=self.observed.total_spawned==n.total&&self.observed.live.is_empty();
++                cleared==(self.phase==Phase::Cleared)
++            }
++        }
++    }
++    fn mutate(&mut self,tick:i64,f:impl FnOnce(&mut Self)->bool)->Result<(),Error>{
++        if tick<self.game_time||tick.checked_add(40).is_none(){return Err(Error::Clock);}
++        let mut next=self.clone();next.game_time=tick;
++        if !f(&mut next)||!next.valid(){return Err(Error::Observed);}
++        *self=next;Ok(())
++    }
++    fn register(&mut self,tick:i64,id:u128)->Result<(),Error>{
++        self.mutate(tick,|n|{
++            if n.phase!=Phase::Waiting||id==0||!n.observed.register_confirmed(id,Some(tick)){return false;}
++            n.phase=Phase::Active;true
++        })
++    }
++    fn confirmed_spawn(&mut self,tick:i64,id:u128)->Result<(),Error>{
++        self.mutate(tick,|n|{
++            if n.phase!=Phase::Active||id==0||n.observed.players.contains(&id)||n.spawned.contains(&id)
++                ||!n.observed.confirm_spawn(CONFIG,Some(tick),id,Some(true)){return false;}
++            n.spawned.insert(id)
++        })
++    }
++    fn confirmed_removal(&mut self,tick:i64,id:u128)->Result<(),Error>{
++        self.mutate(tick,|n|{
++            if n.phase!=Phase::Active||!n.observed.observed_removal(id){return false;}
++            if n.observed.decide(CONFIG,Some(tick),Some(true))==Action::Finish{n.phase=Phase::Cleared;}
++            true
++        })
++    }
++}
++#[derive(Clone,Debug,PartialEq,Eq)]
++struct Identity{native:[u8;64],scope:[u8;64],seed:u64,matrix:IVec3}
++fn digest(raw:&[u8])->[u8;64]{sha256_hex(raw).as_bytes().try_into().unwrap()}
++fn read_capped(path:&Path,max:u64)->Result<Vec<u8>,Error>{
++    if !real(path,false){return Err(Error::Scope);}
++    let n=fs::metadata(path).map_err(|_|Error::Io)?.len();if n>max{return Err(Error::Wire);}
++    let data=fs::read(path).map_err(|_|Error::Io)?;if data.len()as u64!=n{return Err(Error::Io);}Ok(data)
++}
++fn identity(q:&Session,path:&Path)->Result<Identity,Error>{
++    if q.scope!=RoomScope::Visual14||path!=q.path||signed_scope(&q.root,path)!=Some(RoomScope::Visual14)
++        ||!marker(&q.root.join(MARKER),MAGIC){return Err(Error::Scope);}
++    let raw=read_capped(path,MAX_SAVE)?;let g=crate::save::game_from_bytes(&raw).map_err(|_|Error::Identity)?;
++    let Some((matrix,_))=q.visual_target else{return Err(Error::Scope);};
++    if g.base_seed!=SEED||g.player.is_none()||g.world.dimension!=Dimension::Overworld
++        ||g.world.seed!=SEED||!signed_scope_world(RoomScope::Visual14,&g.world)
++        ||!g.world.is_resident(matrix)||g.world.get_block(matrix)!=cd::MATRIZ{return Err(Error::Identity);}
++    let canonical=path.canonicalize().map_err(|_|Error::Scope)?;
++    let scope=digest(canonical.to_str().ok_or(Error::Scope)?.as_bytes());
++    Ok(Identity{native:digest(&raw),scope,seed:g.base_seed,matrix})
++}
++fn encode(id:&Identity,s:&Snapshot)->Result<Vec<u8>,Error>{
++    if !s.valid(){return Err(Error::Wire);}
++    let mut b=WIRE.to_vec();b.extend(id.seed.to_le_bytes());
++    for i in [id.matrix.x,id.matrix.y,id.matrix.z]{b.extend(i.to_le_bytes());}
++    b.extend(id.native);b.extend(id.scope);
++    b.push(match s.phase{Phase::Waiting=>0,Phase::Active=>1,Phase::Cleared=>2});
++    b.extend(s.game_time.to_le_bytes());b.extend(s.observed.next.to_le_bytes());b.extend(s.observed.total_spawned.to_le_bytes());
++    for set in [&s.observed.players,&s.spawned,&s.observed.live]{
++        b.push(set.len()as u8);for x in set{b.extend(x.to_le_bytes());}
++    }
++    let c=crc32(&b);b.extend(c.to_le_bytes());Ok(b)
++}
++fn decode(id:&Identity,raw:&[u8])->Result<Snapshot,Error>{
++    if raw.len()<180||raw.len()as u64>MAX_WIRE{return Err(Error::Wire);}
++    let (body,crc)=raw.split_at(raw.len()-4);
++    if crc32(body).to_le_bytes()!=crc{return Err(Error::Wire);}
++    let mut b=body;
++    fn take<'a>(b:&mut &'a[u8],n:usize)->Result<&'a[u8],Error>{let(a,z)=b.split_at_checked(n).ok_or(Error::Wire)?;*b=z;Ok(a)}
++    macro_rules! r{($ty:ty)=>{<$ty>::from_le_bytes(take(&mut b,std::mem::size_of::<$ty>())?.try_into().unwrap())};}
++    if take(&mut b,8)?!=WIRE{return Err(Error::Wire);}
++    let seed=r!(u64);let matrix=IVec3::new(r!(i32),r!(i32),r!(i32));
++    if seed!=id.seed||matrix!=id.matrix||take(&mut b,64)?!=id.native||take(&mut b,64)?!=id.scope{return Err(Error::Identity);}
++    let phase=match r!(u8){0=>Phase::Waiting,1=>Phase::Active,2=>Phase::Cleared,_=>return Err(Error::Wire)};
++    let game_time=r!(i64);let next=r!(i64);let total_spawned=r!(u32);
++    fn set(b:&mut &[u8],max:u8)->Result<BTreeSet<u128>,Error>{
++        let count=take(b,1)?[0];if count>max{return Err(Error::Wire);}
++        let mut out=BTreeSet::new();let mut last=None;
++        for _ in 0..count{
++            let x=u128::from_le_bytes(take(b,16)?.try_into().unwrap());
++            if x==0||last.is_some_and(|p|p>=x)||!out.insert(x){return Err(Error::Wire);}last=Some(x);
++        }
++        Ok(out)
++    }
++    let players=set(&mut b,1)?;let spawned=set(&mut b,6)?;let live=set(&mut b,3)?;
++    let s=Snapshot{phase,game_time,observed:Observed{players,live,total_spawned,next},spawned};
++    if !b.is_empty()||!s.valid(){return Err(Error::Wire);}Ok(s)
++}
++#[derive(Clone,Copy)]enum Slot{Waiting,Active,Cleared}
++impl Slot{
++    fn name(self)->&'static str{match self{Self::Waiting=>"trial-waiting.tsp",Self::Active=>"trial-active.tsp",Self::Cleared=>"trial-cleared.tsp"}}
++    fn phase(self)->Phase{match self{Self::Waiting=>Phase::Waiting,Self::Active=>Phase::Active,Self::Cleared=>Phase::Cleared}}
++}
++fn store(q:&Session,path:&Path,slot:Slot,s:&Snapshot)->Result<(),Error>{
++    let id=identity(q,path)?;if s.phase!=slot.phase(){return Err(Error::Wire);}
++    let p=path.parent().ok_or(Error::Scope)?.join(slot.name());let bytes=encode(&id,s)?;
++    // Diagnostic immutable checkpoint: never replace an existing file or
++    // native save. A partial failed write remains unreadable, not repaired.
++    let mut f=OpenOptions::new().write(true).create_new(true).open(&p).map_err(|e|if e.kind()==std::io::ErrorKind::AlreadyExists{Error::Existing}else{Error::Io})?;
++    f.write_all(&bytes).and_then(|_|f.sync_all()).map_err(|_|Error::Io)
++}
++fn open(q:&Session,path:&Path,slot:Slot)->Result<Snapshot,Error>{
++    let id=identity(q,path)?;let bytes=read_capped(&path.parent().ok_or(Error::Scope)?.join(slot.name()),MAX_WIRE)?;
++    let s=decode(&id,&bytes)?;if s.phase!=slot.phase(){return Err(Error::Wire);}Ok(s)
++}
++
++#[test]
++fn trial_carrier_native_app_transition_reopens_and_conservation(){
++    use crate::omen_stage_qa as stage;
++    let f=stage::build_visual14().unwrap();let l=f.layout;
++    let package=std::env::temp_dir().join(format!("tc-trial-carrier-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    fs::create_dir(&package).unwrap();
++    struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}let _cleanup=Cleanup(package.clone());
++    let root=package.join("qa-end-nativo");fs::create_dir(&root).unwrap();
++    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA agouro visual 14",SEED,GameMode::Survival.name()).unwrap();
++    assert_eq!(entry.slug,VISUAL_SLUG);fs::write(root.join(VISUAL_ROOT_MARKER),VISUAL_ROOT_MAGIC).unwrap();fs::write(entry.dir.join(VISUAL_WORLD_MARKER),VISUAL_WORLD_MAGIC).unwrap();
++    fs::write(root.join(MARKER),MAGIC).unwrap();fs::write(&entry.save_path,&f.bytes).unwrap();
++    let bound=crate::launch_root::omen_test_binding(&package,&root).unwrap();assert_eq!(bound.mode(),"T");
++    let mut app=App::build(AudioEngine::silent_for_test);app.omen_test_root=Some(bound.root().to_owned());app.current_world=Some(entry.clone());
++    app.load_save_from(&entry.save_path).unwrap();app.eco=None;app.loading=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.survival.mode=GameMode::Survival;
++    let checkpoint=|a:&mut App,slot:Slot,s:&Snapshot|{
++        // Real App exit writes ordinary native bytes first. The diagnostic
++        // is then bound to those exact bytes, not inserted into DVXL/CAM1.
++        a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);assert!(a.omen_app.is_none());
++        let native=fs::read(&entry.save_path).unwrap();let g=crate::save::game_from_bytes(&native).unwrap();
++        let session=open_for_root(&root,&entry.save_path,&g.world).unwrap();
++        store(&session,&entry.save_path,slot,s).unwrap();assert_eq!(store(&session,&entry.save_path,slot,s),Err(Error::Existing));
++        assert_eq!(fs::read(&entry.save_path).unwrap(),native);
++        a.omen_test_open_world(entry.clone());assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);
++        let q=a.omen_app.as_ref().unwrap();
++        assert_eq!(open(q,&entry.save_path,slot).unwrap(),*s);assert_eq!(fs::read(&entry.save_path).unwrap(),native);
++        // The native game itself has no corresponding u128 entity identity:
++        // no synthetic carrier UUID is materialized as a TechCraft mob.
++        assert!(a.world.camaras.salas.is_empty());
++        native
++    };
++    let mut s=Snapshot::waiting(100).unwrap();let first=checkpoint(&mut app,Slot::Waiting,&s);
++    // Explicit synthetic EXTERNAL observation times/opaque UUIDs. They are
++    // not claimed to be derived from App's partial frame or current u64 IDs.
++    let player=(1u128<<112)+7;let ids=(1..=6).map(|i|(2u128<<112)+i).collect::<Vec<_>>();
++    s.register(100,player).unwrap();assert_eq!(s.observed.next,140);
++    let unchanged=s.clone();
++    assert_eq!(s.confirmed_spawn(139,ids[0]),Err(Error::Observed));
++    assert_eq!(s.register(100,player),Err(Error::Observed));
++    assert_eq!(s.confirmed_spawn(99,ids[0]),Err(Error::Clock));assert_eq!(s,unchanged);
++    for (i,&id) in ids[..3].iter().enumerate(){s.confirmed_spawn(140+20*i as i64,id).unwrap();}
++    assert_eq!(s.observed.next,200);assert_eq!(s.observed.live.len(),3);assert_eq!(s.spawned.len(),3);
++    let unchanged=s.clone();assert_eq!(s.confirmed_spawn(200,ids[3]),Err(Error::Observed));assert_eq!(s,unchanged);
++    // Native data changes through a real in-memory saveable player state,
++    // proving prior checkpoint is not silently accepted after next save.
++    app.player.pos=stage::feet(l.landing)+Vec3::new(0.1,0.,0.);
++    let active_native=checkpoint(&mut app,Slot::Active,&s);assert_ne!(active_native,first);
++    let q=app.omen_app.as_ref().unwrap();
++    assert_eq!(open(q,&entry.save_path,Slot::Waiting),Err(Error::Identity));
++    let id=identity(q,&entry.save_path).unwrap();let active=encode(&id,&s).unwrap();assert_eq!(decode(&id,&active).unwrap(),s);
++    // CRC-recomputed corrupt fields: time, deadline, count, duplicate/nil
++    // UUID and invalid phase; mismatch native and matrix are separate.
++    let mut negatives=0;
++    let live_offset=178+16+1+3*16+1; // one player, three spawned, live count
++    for (at,value) in [
++        (157,(-1i64).to_le_bytes().to_vec()),(165,1000i64.to_le_bytes().to_vec()),
++        (173,4u32.to_le_bytes().to_vec()),(156,vec![9]),
++        (178,0u128.to_le_bytes().to_vec()),
++        (live_offset+16,ids[0].to_le_bytes().to_vec()),(16,999i32.to_le_bytes().to_vec()),
++        (28,vec![if active[28]==b'0'{b'1'}else{b'0'}]),
++    ]{
++        let mut bad=active[..active.len()-4].to_vec();bad[at..at+value.len()].copy_from_slice(&value);bad.extend(crc32(&bad).to_le_bytes());
++        assert!(decode(&id,&bad).is_err(),"corruption {at} survived");negatives+=1;
++    }
++    let mut wrong_id=id.clone();wrong_id.scope=digest(b"foreign");assert_eq!(decode(&wrong_id,&active),Err(Error::Identity));
++    fs::remove_file(root.join(MARKER)).unwrap();assert_eq!(open(q,&entry.save_path,Slot::Active),Err(Error::Scope));fs::write(root.join(MARKER),MAGIC).unwrap();
++    assert_eq!(identity(q,&entry.dir.join("foreign.dvxl")),Err(Error::Scope));
++    assert_eq!(fs::read(&entry.save_path).unwrap(),active_native);
++    // Continue from restored exact observations, preserve historical IDs,
++    // refuse reuse even after removal, and finish only after all six gone.
++    s=open(q,&entry.save_path,Slot::Active).unwrap();
++    for i in 0..3{
++        let t=200+20*i as i64;s.confirmed_removal(t,ids[i]).unwrap();
++        let before=s.clone();assert_eq!(s.confirmed_spawn(t,ids[i]),Err(Error::Observed));assert_eq!(s,before);
++        s.confirmed_spawn(t,ids[i+3]).unwrap();
++    }
++    assert_eq!(s.spawned.len(),6);assert_eq!(s.observed.total_spawned,6);assert_eq!(s.observed.live.len(),3);assert_eq!(s.phase,Phase::Active);
++    for i in 3..6{s.confirmed_removal(260+i as i64,ids[i]).unwrap();}
++    assert_eq!(s.phase,Phase::Cleared);assert!(s.observed.live.is_empty());assert_eq!(s.observed.next,260);
++    app.player.pos=stage::feet(l.landing)+Vec3::new(-0.1,0.,0.);
++    let final_native=checkpoint(&mut app,Slot::Cleared,&s);assert_ne!(active_native,final_native);
++    let q=app.omen_app.as_ref().unwrap();assert_eq!(open(q,&entry.save_path,Slot::Active),Err(Error::Identity));
++    let got=open(q,&entry.save_path,Slot::Cleared).unwrap();assert_eq!(got,s);assert_eq!(got.spawned.iter().copied().collect::<Vec<_>>(),ids);
++    assert_eq!(fs::read(&entry.save_path).unwrap(),final_native);
++    println!("TRIAL_CARRIER_NATIVE_SCOPE_OK app_reopens3 waiting1 active_uuid3 cleared_uuid6 total6 deadline260 no_materialization1 native_unchanged3 stale_native2 wrong_scope3 malformed{negatives} duplicate_history_refused3");
++}
