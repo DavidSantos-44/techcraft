@@ -28,7 +28,7 @@ function From-Pin([string]$Pin) {
     } catch { return }
 }
 
-function Resolve-Java {
+function Resolve-Java([switch]$EndNovo) {
     $pin = Join-Path $PSScriptRoot 'java-local.json'
     $jar = From-Pin $pin
     if ($jar) { return $jar }
@@ -49,8 +49,17 @@ function Resolve-Java {
     if (-not $jar -and -not $CheckOnly) {
         $roots = @($env:MINECRAFT_HOME)
         if ($env:APPDATA) { $roots += (Join-Path $env:APPDATA '.minecraft') }
+        if($EndNovo){
+            # Mesma preferência global do App. Pin/override explícito
+            # permanece autorizado, busca automática só nas duas versões.
+            foreach($v in @('1.21.1','1.21.8')){
+                foreach($root in $roots){
+                    if($root){$jar=Compatible (Join-Path $root ("versions/$v/$v.jar"));if($jar){return $jar}}
+                }
+            }
+        }
         foreach ($root in $roots) {
-            if (-not $root) { continue }
+            if ($EndNovo -or -not $root) { continue }
             $versions = Join-Path $root 'versions'
             if (-not (Test-Path -LiteralPath $versions -PathType Container)) { continue }
             $files = Get-ChildItem -LiteralPath $versions -Directory |
@@ -77,6 +86,42 @@ function Resolve-Java {
         } finally { $dialog.Dispose() }
     }
     return $jar
+}
+
+# Só N e sem override explícito: candidato de texturas não basta.
+# A referência escolhida é a primeira cujo catálogo o MESMO decoder
+# real consegue abrir, sem sobrescrever pin ou arquivos Java.
+function Test-EndCatalog([string]$GameExe,[string]$Java) {
+    $ok=$false;$rows=@()
+    try{$rows=@(& $GameExe '--techcraft-end-catalog-check' $Java 2>&1);$ok=$LASTEXITCODE -eq 0 -and ($rows -ccontains 'END_LOCAL_CATALOG_OK pieces=20 rotations=4')}catch{$rows=@($_.ToString())}
+    return @{ok=$ok;rows=$rows}
+}
+function Resolve-EndJava([string]$GameExe) {
+    if(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'previa-manifesto.json')){$null=Geral-Manifest $PSScriptRoot $GameExe}
+    $candidates=New-Object 'System.Collections.Generic.List[string]'
+    $pin=From-Pin (Join-Path $PSScriptRoot 'java-local.json')
+    if($pin){$candidates.Add($pin)}
+    $places=@((Split-Path -Parent $PSScriptRoot));if($env:USERPROFILE){$places+=(Join-Path $env:USERPROFILE 'Downloads')}
+    foreach($place in ($places|Select-Object -Unique)){
+        if(-not $place -or -not (Test-Path -LiteralPath $place -PathType Container)){continue}
+        foreach($folder in (Get-ChildItem -LiteralPath $place -Directory -Filter 'techcraft-bancada-texturas-ab-java-local-02ac257*' -ErrorAction SilentlyContinue)){
+            $old=From-Pin (Join-Path $folder.FullName 'Resultados/referencia-java.json');if($old -and $candidates -inotcontains $old){$candidates.Add($old)}
+        }
+    }
+    $roots=@($env:MINECRAFT_HOME);if($env:APPDATA){$roots+=(Join-Path $env:APPDATA '.minecraft')}
+    foreach($v in @('1.21.1','1.21.8')){
+        foreach($root in $roots){
+            if(-not $root){continue}
+            $jar=Compatible (Join-Path $root ("versions/$v/$v.jar"));if($jar -and $candidates -inotcontains $jar){$candidates.Add($jar)}
+        }
+    }
+    foreach($jar in $candidates){if((Test-EndCatalog $GameExe $jar).ok){return $jar}}
+    # Nenhum catálogo comprovado. Não obriga escolher manualmente se
+    # já temos texturas para abrir saves existentes; criação strict recusa.
+    if($candidates.Count -gt 0){return $candidates[0]}
+    # Mantém a escolha manual autorizada só quando nenhuma textura local
+    # foi encontrada; CheckOnly jamais abre diálogo.
+    return (Resolve-Java -EndNovo)
 }
 
 
@@ -178,8 +223,8 @@ try {
         }
     }
     if ((Get-Content -LiteralPath $updater -Raw).Trim() -cne 'off') { throw 'Atualizador da previa precisa estar desligado.' }
-    $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
-    if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly) { $java = Resolve-Java }
+    $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } elseif ($MundoNovo) { Resolve-EndJava $exe } else { Resolve-Java }
+    if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly -and -not $MundoNovo) { $java = Resolve-Java }
     if (-not $java) { throw 'Nenhum JAR local de Minecraft Java foi encontrado.' }
     if (@(@($MundoNovo,$NascentesPiloto,$MalhaAB) | Where-Object {$_}).Count -gt 1) { throw "Escolha um modo de mundo por vez." }
     if ($MalhaAB) {
@@ -207,6 +252,19 @@ try {
         exit $LASTEXITCODE
     }
     if ($MundoNovo -or $NascentesPiloto) {
+        if($MundoNovo){
+            # Não chama a prova de T nem cria save: o exe normal decodifica
+            # as 20 peças/rotações do mesmo worker. Em CI legado o
+            # manifesto ainda não foi criado; se presente, respeitar hash.
+            if(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'previa-manifesto.json')){$null=Geral-Manifest $PSScriptRoot $exe}
+            $probe=Test-EndCatalog $exe $java
+            if($probe.ok){Write-Output 'END_LOCAL_CATALOG_OK pieces=20 rotations=4';Write-Output ('END_LOCAL_CATALOG_SOURCE file='+[IO.Path]::GetFileName($java))}else{
+                if($CheckOnly -or $PrepararSemAbrir -or $ProvarProcesso){throw ('Catálogo do End local recusado: '+($probe.rows -join '; '))}
+                # Deixar abrir saves existentes, inclusive ECP5 sem JAR.
+                # A API de criação strict mostra erro e não escreve mundo.
+                Write-Warning 'Catálogo do End incompatível; novos mundos serão recusados. Os mundos já existentes continuam acessíveis.'
+            }
+        }
         # A mesma cópia do jogo, mas outro diretório. Nenhuma bancada
         # ou atalho F7, e nenhum arquivo dentro dos mundos pessoais.
         $normal = Join-Path $PSScriptRoot $(if ($NascentesPiloto) { 'mundo-nascentes-piloto' } else { 'mundo-livre' })

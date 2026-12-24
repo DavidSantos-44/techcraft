@@ -1905,6 +1905,9 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
             let (lx, lz) = (p.x - ox, p.z - oz);
             if Chunk::in_bounds(lx, p.y, lz) {
                 chunk.set(lx, p.y, lz, *id);
+                if crate::dispenser::state(*id).is_some() && plan.dispensers.contains(p) {
+                    chunk.mark_natural_dispenser(*p);
+                }
             }
         }
     }

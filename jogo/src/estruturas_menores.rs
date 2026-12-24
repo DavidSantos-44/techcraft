@@ -889,6 +889,10 @@ pub fn activate_minor(
                                 16,
                             ));
                             done.dispensers += 1;
+                            // Conteúdo real não pode ficar em chunk frio que
+                            // o escritor omite; antes da ativação o gerador
+                            // continua determinístico e sem saque.
+                            world.ensure_chunk(ChunkPos::from_world(pos.x,pos.z)).edited=true;
                         }
                     }
                 }

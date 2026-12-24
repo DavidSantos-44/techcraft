@@ -131,7 +131,7 @@ fn quatro_avisos_sem_dupla_contagem() {
     let mut w=World::new(7);let p=natural_no_mundo(&mut w);
     for n in 1..=4 {
         let mut r=Retorno::default();gritar(&mut w,p,meio(p),&mut r);
-        assert_eq!(w.cidade.avisos,n);assert_eq!(r.surgir,n==4);
+        assert_eq!(w.cidade.avisos,n);assert!(!r.surgir);
         assert_eq!(w.cidade.intervalo,200);assert_eq!(w.cidade.decaimento,12000);
         let mut duplicado=Retorno::default();gritar(&mut w,p,meio(p),&mut duplicado);
         assert!(duplicado.grito.is_none());assert_eq!(w.cidade.avisos,n);
@@ -142,9 +142,12 @@ fn quatro_avisos_sem_dupla_contagem() {
             passar(&mut w,1);
         }
     }
-    assert!(w.cidade.guardiao.is_some());
+    for _ in 0..89{avancar(&mut w,Some(meio(p)),0.05);}
+    assert!(w.cidade.guardiao.is_none());assert_eq!(w.cidade.trevas,0);
+    let resposta=avancar(&mut w,Some(meio(p)),0.05);assert!(resposta.surgir);
+    assert!(w.cidade.guardiao.is_some());assert_eq!(w.cidade.trevas,260);
     assert!(w.cidade.nevoa(1.)>0.);assert_eq!(w.cidade.nevoa(0.),0.);
-    passar(&mut w,200);
+    passar(&mut w,110);
     let antes=(w.cidade.avisos,w.cidade.decaimento,w.cidade.intervalo,w.cidade.trevas);
     let mut perto=Retorno::default();gritar(&mut w,p,meio(p),&mut perto);
     assert!(perto.grito.is_none(),"Warden próximo veta aviso");
@@ -346,6 +349,6 @@ fn gritador_de_catalisador_nao_invoca_guardiao() {
     passar(&mut v,90);gritar(&mut v,g,meio(g),&mut Retorno::default());
     assert_eq!(v.cidade.avisos,3);assert!(v.cidade.guardiao.is_none());
     let mut r=Retorno::default();gritar(&mut v,natural,meio(natural),&mut r);
-    assert!(r.surgir);assert_eq!(v.cidade.avisos,4);
+    assert!(!r.surgir);assert_eq!(v.cidade.avisos,4);passar(&mut v,90);assert!(v.cidade.guardiao.is_some());
     println!("SCULK_CATALYST_OK warning_unchanged=1 reopens=1 natural_fourth=1");
 }

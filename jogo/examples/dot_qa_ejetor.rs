@@ -3,6 +3,8 @@ use jogo_voxel::{block::{AIR,STONE,CHEST,BUTTON_OFF,LEVER_OFF},chunk::ChunkPos,g
     dispenser::{self as d,Kind,State},save::{save_game,load_game,PlayerSave,SAVE_VERSION_DISPENSER},shell::create_world_entry,
     survival::{GameMode,SurvivalState},world::World};
 use std::{collections::HashMap,path::PathBuf};
+#[path="support/prepared_save_identity.rs"] mod prepared_save_identity;
+
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut args=std::env::args_os().skip(1);
     let out=PathBuf::from(args.next().ok_or("use dot_qa_ejetor <pasta-nova>")?);
@@ -70,7 +72,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let entry=create_world_entry(&out.join("mundos"),"QA ejetor e dispensador",seed,GameMode::Survival.name())?;
     save_game(&w,&PlayerSave::new(p,0.,0.,p,s),&HashMap::new(),&entry.save_path)?;
     let restored=load_game(&entry.save_path)?;
-    assert_eq!(restored.versao,SAVE_VERSION_DISPENSER);
+    prepared_save_identity::assert_legacy_or_persisted_seagrass(&std::fs::read(&entry.save_path)?,SAVE_VERSION_DISPENSER,&w,restored.versao);
     assert_eq!(d::state(restored.world.get_block(horizontal)).unwrap().facing,0);
     assert_eq!(d::state(restored.world.get_block(vertical)).unwrap().facing,4);
     assert_eq!(d::state(restored.world.get_block(basin)).unwrap().kind,Kind::Dispenser);

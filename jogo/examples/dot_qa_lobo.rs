@@ -35,6 +35,8 @@ pub fn scene()->(World,PlayerSave){
     (world,PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,state))
 }
 
+#[path="support/prepared_save_identity.rs"] mod prepared_save_identity;
+
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut args=std::env::args_os().skip(1);
     let target=PathBuf::from(args.next().ok_or("use dot_qa_lobo <pasta-nova>")?);
@@ -44,7 +46,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let entry=create_world_entry(&target.join("mundos"),NAME,SEED,GameMode::Survival.name())?;
     assert_eq!(entry.slug,SLUG);save_game(&world,&player,&HashMap::new(),&entry.save_path)?;
     let original=std::fs::read(&entry.save_path)?;let loaded=load_game(&entry.save_path)?;
-    assert_eq!(loaded.versao,76);let saved=loaded.player.unwrap();
+    prepared_save_identity::assert_legacy_or_persisted_seagrass(&original,76,&world,loaded.versao);let saved=loaded.player.unwrap();
     assert_eq!(saved.survival.inventory.count_item(ITEM_BONE),12);
     let mut mobs=Vec::new();assert!(wolf::restore(&mut mobs,loaded.world.wolf_records()));
     assert_eq!(mobs.len(),1);assert!(mobs[0].wolf_can_tame());

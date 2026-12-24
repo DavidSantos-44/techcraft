@@ -256,6 +256,10 @@ pub struct Chunk {
     #[cfg(feature="qa-cidade-ancestral")]
     pub(crate) cidade_qa: bool,
 
+    // Volatile proof: only a generated minor-structure stamp grants a
+    // pending dispenser. A changed voxel loses the grant; from_blocks
+    // never manufactures it. The ordinary DPR1 rows persist on save.
+    natural_dispensers: Option<Box<Vec<crate::math::IVec3>>>,
     pub pos: ChunkPos,
     blocks: Vec<BlockId>,
     surface: SurfaceCache,
@@ -298,6 +302,7 @@ impl Chunk {
         empty.id_mask[0] = 1;
         Self {
             pos,
+            natural_dispensers: None,
             #[cfg(feature="qa-cidade-ancestral")]
             ecos: Vec::new(),
             #[cfg(feature="qa-cidade-ancestral")]
@@ -338,6 +343,17 @@ impl Chunk {
             && self.gritadores_naturais.binary_search(&(Self::index(x,y,z) as u32)).is_ok()
     }
 
+    pub(crate) fn mark_natural_dispenser(&mut self, p: crate::math::IVec3) {
+        let (ox,oz)=self.pos.origin();
+        if !Self::in_bounds(p.x-ox,p.y,p.z-oz)
+            || crate::dispenser::state(self.get(p.x-ox,p.y,p.z-oz)).is_none(){return;}
+        let rows=self.natural_dispensers.get_or_insert_with(||Box::new(Vec::new()));
+        if !rows.contains(&p){rows.push(p);}
+    }
+    pub(crate) fn natural_dispensers(&self)->impl Iterator<Item=crate::math::IVec3>+'_ {
+        self.natural_dispensers.iter().flat_map(|rows|rows.iter().copied())
+    }
+
     pub fn in_bounds(x: i32, y: i32, z: i32) -> bool {
         (0..CHUNK_SIZE).contains(&x)
             && (0..WORLD_HEIGHT).contains(&y)
@@ -358,6 +374,11 @@ impl Chunk {
             let i = Self::index(x, y, z);
             let old = self.blocks[i];
             if old != id {
+                if let Some(rows)=&mut self.natural_dispensers {
+                    let (ox,oz)=self.pos.origin();
+                    rows.retain(|p|*p!=crate::math::IVec3::new(ox+x,y,oz+z));
+                    if rows.is_empty(){self.natural_dispensers=None;}
+                }
                 #[cfg(feature="qa-cidade-ancestral")]
                 if old == crate::cidade_ancestral::GRITADOR {
                     if let Ok(j)=self.gritadores_naturais.binary_search(&(i as u32)) {
@@ -556,6 +577,7 @@ impl Chunk {
             }
             Some(Self {
                 pos,
+                natural_dispensers: None,
                 #[cfg(feature="qa-cidade-ancestral")]
                 ecos,
                 #[cfg(feature="qa-cidade-ancestral")]

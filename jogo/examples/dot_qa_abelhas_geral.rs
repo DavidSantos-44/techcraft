@@ -6,6 +6,7 @@ use jogo_voxel::{bee::{HivePose,Phase,HONEY_MAX},block::{AIR,STONE,GLASS,LOG,FLO
     dye_palette::DANDELION_ITEM,save::{save_game,load_game,PlayerSave,SAVE_VERSION_BEES},
     shell::create_world_entry,survival::{GameMode,SurvivalState},world::World};
 use std::{path::PathBuf,collections::HashMap};
+#[path="support/prepared_save_identity.rs"] mod prepared_save_identity;
 
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut args=std::env::args_os().skip(1);
@@ -43,7 +44,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let entry=create_world_entry(&out.join("mundos"),"QA abelhas coleta e cria",seed,GameMode::Survival.name())?;
     save_game(&w,&PlayerSave::new(pos,0.,0.,pos,s),&HashMap::new(),&entry.save_path)?;
     let back=load_game(&entry.save_path)?;
-    assert_eq!(back.versao,SAVE_VERSION_BEES);
+    let bytes=std::fs::read(&entry.save_path)?;
+    prepared_save_identity::assert_legacy_or_persisted_seagrass(&bytes,SAVE_VERSION_BEES,&w,back.versao);
     assert_eq!(back.world.bees,w.bees);
     assert!(back.world.bees.ages.is_empty());
     assert_eq!(back.player.unwrap().survival.inventory.slots[2].unwrap().count,8);

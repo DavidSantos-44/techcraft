@@ -32,6 +32,8 @@ pub fn scene()->(World,PlayerSave){
     state.inventory.slots[2]=Some(ItemStack::new(&items,ITEM_BRUSH,1));
     (world,PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,state))
 }
+#[path="support/prepared_save_identity.rs"] mod prepared_save_identity;
+
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut args=std::env::args_os().skip(1);let target=PathBuf::from(args.next().ok_or("use dot_qa_tatu_cria <pasta-nova>")?);
     if args.next().is_some(){return Err("informe apenas pasta nova".into());}
@@ -39,7 +41,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let (world,player)=scene();let entry=create_world_entry(&target.join("mundos"),NAME,SEED,GameMode::Survival.name())?;
     assert_eq!(entry.slug,SLUG);save_game(&world,&player,&HashMap::new(),&entry.save_path)?;
     let original=std::fs::read(&entry.save_path)?;let loaded=load_game(&entry.save_path)?;
-    assert_eq!(loaded.versao,81);let saved=loaded.player.unwrap();
+    prepared_save_identity::assert_legacy_or_persisted_seagrass(&original,81,&world,loaded.versao);let saved=loaded.player.unwrap();
     assert_eq!(saved.survival.inventory.count_item(ITEM_BRUSH),2);assert_eq!(saved.survival.inventory.count_item(ITEM_SPIDER_EYE),8);
     let mut mobs=Vec::new();assert!(armadillo::restore(&mut mobs,loaded.world.armadillo_records(),0));
     assert_eq!(mobs.len(),2);assert!(mobs.iter().all(|m|!m.armadillo_rolled()&&!m.is_juvenile()));

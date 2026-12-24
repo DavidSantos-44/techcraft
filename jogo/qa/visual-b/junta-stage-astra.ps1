@@ -93,11 +93,12 @@ function Join-AstraPreviewStage(
     $identity | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $dest $identityRel)
     @(
         'Candidata geral: somente pasta nova e Jogar-Geral.cmd; atualizador desligado.',
-        'T: cenários QA. N/S/M usam executável normal, sem itens e receitas Astra.',
-        '1. QA Camara da Patina: ondas, chave/cofre, agouro e reabertura.',
-        '2. QA Cidade do Silencio: movimento/sonoridade, aviso e origem do gritador; quatro avisos naturais.',
-        '3. QA End procedural: cabine, élitro, baú, reabrir e não receber prêmio dos oito pedestais.',
-        '4. M: compare mesma seed, cena e qualidade (FPS no Acer).',
+        'T: cenários QA. N: novo mundo com catálogo Java local (1.21.1 ou 1.21.8). S/M também usam o executável normal, sem itens e receitas Astra.',
+        '1. T: confira o portal do End (textura), QA toca-discos (disco local audível) e QA zumbis do deserto (fome após ataque em sobrevivência).',
+        '2. QA End procedural: cabine, élitro, baú, reabrir e não receber prêmio dos oito pedestais. N: explore cidade/navio em mundo novo.',
+        '3. QA Camara da Patina: ondas, chave/cofre, agouro e reabertura.',
+        '4. QA Cidade do Silencio: quatro avisos naturais, Warden após 90 ticks; um gritador colocado não invoca.',
+        '5. M: compare mesma seed, cena e qualidade (FPS no Acer).',
         'Cenas anteriores preservadas; assets somente da instalação local.'
     )|Set-Content -Encoding utf8 -LiteralPath (Join-Path $dest 'LEIA-TESTE.txt')
     foreach($rel in $baseHashes.Keys){

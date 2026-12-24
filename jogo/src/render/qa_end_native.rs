@@ -678,3 +678,55 @@ fn native_end_procedural_prepared_app_reopens_interactions_without_legacy_reward
     assert_eq!(app.chests[&marker].slots.iter().flatten().map(|s|u32::from(s.count)).sum::<u32>(),1);
     println!("NATIVE_END_PREPARED_APP_OK frame_hit=1 elytra=1 reopens=2 tombstones=8 loot_once=1 missing_catalog_refused=1");
 }
+
+// Exercise the actual fourteen old scenes whose saves now carry certified
+// natural-material envelopes. The preparers prove exact inner headers;
+// this gate verifies the real App can switch between them and save/reopen
+// copies without touching any package world or reinterpreting its blocks.
+#[cfg(test)]
+#[test]
+#[ignore = "requires the exact prepared Geral27 legacy fixtures"]
+fn geral27_legacy_envelopes_app_load_save_and_switch(){
+    let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GERAL27_LEGACY_ROOT").expect("prepared fixture root"));
+    let entries=crate::shell::list_worlds(&root.join("mundos"));
+    let specs=[
+        ("qa-abelhas-coleta-e-cria",116),("qa-lobo-e-domesticacao",116),
+        ("qa-colmeia-toque-suave",116),("qa-placas-cor-brilho-e-cera",116),
+        ("qa-bloco-de-mel",116),("qa-placa-suspensa-seca",116),
+        ("qa-suporte-de-armadura",116),("qa-ejetor-e-dispensador",116),
+        ("qa-barris",116),("qa-farol-e-efeitos-sobrepostos",116),
+        ("qa-tatu-e-filhote",116),("qa-bloco-musical",116),
+        ("qa-reivindicacoes-da-vila",75),("qa-correntes-de-ferro",75),
+    ];
+    let copy=std::env::temp_dir().join(format!("tc-geral27-legacy-app-{}",std::process::id()));
+    std::fs::create_dir(&copy).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);
+    let mut sources=Vec::new();let mut reopen=0;
+    for (slug,version) in specs {
+        let entry=entries.iter().find(|e|e.slug==slug).unwrap_or_else(||panic!("missing {slug}"));
+        let original=std::fs::read(&entry.save_path).unwrap();
+        assert_eq!(save::save_version_of(&original),Some(version),"{slug}");
+        let raw=save::game_from_bytes(&original).unwrap();
+        let dir=copy.join(slug);std::fs::create_dir(&dir).unwrap();
+        let mut local=entry.clone();local.dir=dir.clone();local.save_path=dir.join(crate::shell::WORLD_SAVE_FILE);
+        std::fs::write(&local.save_path,&original).unwrap();
+        app.current_world=Some(local.clone());
+        app.load_save_with_phantom_scope(&local.save_path,None,None,None,false).unwrap_or_else(|e|panic!("{slug} App load: {e}"));
+        assert_eq!(app.world.seed,raw.world.seed,"{slug} seed");
+        for c in raw.world.chunks().filter(|c|c.edited){
+            assert_eq!(app.world.chunk(c.pos).expect("edited scene chunk").blocks(),c.blocks(),"{slug} source blocks");
+        }
+        app.current_world=Some(local.clone());
+        assert!(app.save_game(),"{slug} App save");
+        app.load_save_with_phantom_scope(&local.save_path,None,None,None,false).unwrap_or_else(|e|panic!("{slug} App reopen: {e}"));
+        assert_eq!(app.world.seed,raw.world.seed,"{slug} reopened seed");
+        for c in raw.world.chunks().filter(|c|c.edited){
+            assert_eq!(app.world.chunk(c.pos).expect("reopened scene chunk").blocks(),c.blocks(),"{slug} reloaded blocks");
+        }
+        reopen+=1;sources.push((entry.save_path.clone(),original));
+    }
+    for (path,bytes) in &sources {assert_eq!(&std::fs::read(path).unwrap(),bytes);}
+    assert_eq!((reopen,sources.len()),(14,14));
+    std::fs::remove_dir_all(copy).unwrap();
+    println!("GERAL27_LEGACY_APP_OK worlds=14 reopens=14 source_unchanged=14 exact_edited_blocks=1");
+}

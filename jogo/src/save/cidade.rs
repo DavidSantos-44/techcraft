@@ -7,13 +7,15 @@
 use super::*;
 use crate::cidade_ancestral::{
     guardiao::{Guardiao, Interesse, VIDA},
-    Estado, Pulso, GRITADOR, GRITO_LOCAL_TICKS, AVISOS_MAX, DECAIMENTO_AVISO, INTERVALO_AVISO,
+    Estado, Pulso, FaseNatural, GRITADOR, GRITO_LOCAL_TICKS, AVISOS_MAX, DECAIMENTO_AVISO, INTERVALO_AVISO, TREVA_RESPOSTA_TICKS,
 };
 pub(super) const VERSAO: u32 = u32::from_le_bytes(*b"CTS1");
 // Extensão opcional exclusiva do perfil QA. CTS1 legado sem NAT1
 // abre intacto, mas não prova origem de bloco de chunk já editado.
 const ORIGEM:&[u8;4]=b"NAT1";
 const CENARIO:&[u8;4]=b"CQA1";
+// Uma fase natural (90 < 200 ticks), sem nova versão global.
+const FASE:&[u8;4]=b"FAS1";
 
 fn vetor(b: &mut Vec<u8>, v: Vec3) {
     for f in [v.x, v.y, v.z] {
@@ -36,7 +38,7 @@ fn unresolved_live(w:&World,e:&SaveExtras)->bool{
 }
 fn estado_ativo(e:&Estado)->bool{
     e.avisos!=0||e.decaimento!=0||e.intervalo!=0||e.trevas!=0||e.guardiao.is_some()
-        || !e.pulsos.is_empty()||!e.gritadores_sem_invocacao.is_empty()||!e.gritos_locais.is_empty()
+        || !e.pulsos.is_empty()||!e.gritadores_sem_invocacao.is_empty()||!e.gritos_locais.is_empty()||e.fase_natural.is_some()
 }
 pub(super) fn has_claims(g:&SaveGame)->bool{
     std::iter::once(&g.world).chain(g.others.iter().map(|o|&o.world)).any(|w|qa_blocks(w)||allay_claims(w,qa_stack))
@@ -105,7 +107,7 @@ pub(super) fn gravar(
     locais.sort_unstable_by_key(|(p,_)|(p.x,p.y,p.z));
     let mut cenario:Vec<_>=w.into_iter().flat_map(|w|w.chunks()).filter(|c|c.edited&&c.cidade_qa).map(|c|c.pos).collect();
     cenario.sort_unstable_by_key(|p|(p.x,p.z));
-    if !naturais.is_empty()||!locais.is_empty()||!cenario.is_empty() {
+    if !naturais.is_empty()||!locais.is_empty()||!cenario.is_empty()||e.fase_natural.is_some() {
         b.extend_from_slice(ORIGEM);b.extend((naturais.len() as u32).to_le_bytes());
         for p in naturais {for n in [p.x,p.y,p.z] {b.extend(n.to_le_bytes());}}
         b.push(locais.len() as u8);
@@ -117,6 +119,11 @@ pub(super) fn gravar(
     if !cenario.is_empty(){
         b.extend_from_slice(CENARIO);b.extend((cenario.len() as u32).to_le_bytes());
         for p in cenario{b.extend(p.x.to_le_bytes());b.extend(p.z.to_le_bytes());}
+    }
+    if let Some(f)=e.fase_natural{
+        b.extend_from_slice(FASE);
+        for n in [f.pos.x,f.pos.y,f.pos.z]{b.extend(n.to_le_bytes());}
+        b.extend([f.aviso,f.restantes]);
     }
     b.extend(((b.len() - inicio) as u32).to_le_bytes());
     b[4..8].copy_from_slice(&VERSAO.to_le_bytes());
@@ -185,7 +192,7 @@ pub(super) fn ler(data: &[u8]) -> Result<SaveGame, SaveError> {
         avisos: l.byte(AVISOS_MAX)?,
         decaimento: l.curto(DECAIMENTO_AVISO)?,
         intervalo: l.curto(INTERVALO_AVISO)?,
-        trevas: l.curto(240)?,
+        trevas: l.curto(TREVA_RESPOSTA_TICKS)?,
         ..Default::default()
     };
     for _ in 0..l.byte(64)? {
@@ -282,7 +289,7 @@ pub(super) fn ler(data: &[u8]) -> Result<SaveGame, SaveError> {
         }
     }
     let mut cenario=Vec::new();
-    if !l.0.is_empty(){
+    if l.0.starts_with(CENARIO){
         if &l.bytes::<4>()?!=CENARIO{return Err(SaveError::CorruptChunk);}
         let n=u32::from_le_bytes(l.bytes()?) as usize;
         if n==0||n>l.0.len()/8{return Err(SaveError::CorruptChunk);}
@@ -291,6 +298,16 @@ pub(super) fn ler(data: &[u8]) -> Result<SaveGame, SaveError> {
             if p.x.unsigned_abs()>1875000||p.z.unsigned_abs()>1875000||cenario.last().is_some_and(|q:&ChunkPos|(q.x,q.z)>=(p.x,p.z)){return Err(SaveError::CorruptChunk);}
             cenario.push(p);
         }
+    }
+    if l.0.starts_with(FASE){
+        l.bytes::<4>()?;let pos=l.posicao()?;let aviso=l.byte(AVISOS_MAX)?;let restantes=l.byte(GRITO_LOCAL_TICKS)?;
+        // O tracker e a agenda partilham o mesmo relógio. Nem a posição
+        // natural sozinha nem um warning legado autorizam essa fase.
+        if aviso==0||restantes==0||aviso!=e.avisos
+            ||e.intervalo!=INTERVALO_AVISO-u16::from(GRITO_LOCAL_TICKS)+u16::from(restantes)
+            ||e.decaimento!=DECAIMENTO_AVISO-u16::from(GRITO_LOCAL_TICKS)+u16::from(restantes)
+            ||!naturais.contains(&pos)||e.gritos_locais.iter().any(|&(p,_)|p==pos){return Err(SaveError::CorruptChunk);}
+        e.fase_natural=Some(FaseNatural{pos,aviso,restantes});
     }
     if !l.0.is_empty() {return Err(SaveError::CorruptChunk);}
     let mut base = corpo[..inicio].to_vec();
@@ -320,7 +337,7 @@ pub(super) fn ler(data: &[u8]) -> Result<SaveGame, SaveError> {
         let mut previsto=Chunk::new(cp);crate::cidade_ancestral::ruinas::gerar(w.seed,&mut previsto);
         if !previsto.cidade_qa||!w.restaurar_cidade_qa(cp){return Err(SaveError::CorruptChunk);}
     }
-    if e.gritos_locais.iter().any(|&(p,_)|w.get_block(p)!=GRITADOR||w.gritador_natural(p)){
+    if e.fase_natural.is_some_and(|f|!w.gritador_natural(f.pos))||e.gritos_locais.iter().any(|&(p,_)|w.get_block(p)!=GRITADOR||w.gritador_natural(p)){
         return Err(SaveError::CorruptChunk);
     }
     w.cidade = e;
@@ -443,6 +460,57 @@ mod origem_tests {
          assert!(game_from_bytes(&sem_cts1(&data)).is_err());let got=world_from_bytes(&data).unwrap();assert!(got.camaras.pressagio);assert_eq!(got.get_block(natural),GRITADOR);}
         println!("SCULK_SCOPE_OK explicit=1 normal=1 bare_refused=5 carriers=3 loot_control=1 mixed={}",cfg!(feature="qa-camaras") as u8);
     }
+    fn substituir_fase(bytes:&[u8],fase:&[u8])->Vec<u8>{
+        let (inicio,_)=inicio_e_origem(bytes);let at=bytes.len()-8-18;
+        assert_eq!(&bytes[at..at+4],FASE);let mut b=bytes[..at].to_vec();b.extend_from_slice(fase);
+        b.extend(((b.len()-inicio)as u32).to_le_bytes());b.extend(crc32(&b).to_le_bytes());b
+    }
+    #[test]
+    fn origem_tests_fase90_persistida_remocao_e_trevas(){
+        let (mut w,p,posto)=fixture();let v=ca::meio(p);
+        for n in 1..=3{
+            ca::gritar(&mut w,p,v,&mut Retorno::default());assert_eq!(w.cidade.avisos,n);
+            passar(&mut w,200);
+        }
+        ca::gritar(&mut w,p,v,&mut Retorno::default());assert_eq!(w.cidade.avisos,4);assert!(w.cidade.guardiao.is_none());
+        passar(&mut w,37);assert_eq!(w.cidade.fase_natural.unwrap().restantes,53);
+        let bytes=world_to_bytes(&w);let mut restored=world_from_bytes(&bytes).unwrap();
+        assert_eq!(restored.cidade.fase_natural,w.cidade.fase_natural);assert_eq!(restored.cidade.avisos,4);
+        let fase_at=bytes.len()-8-18;let tail=&bytes[fase_at..bytes.len()-8];
+        // CTS1 antigo pode conter warning4 válido mas nunca recebe
+        // uma resposta que não tinha agenda comprovada.
+        let mut legacy=world_from_bytes(&substituir_fase(&bytes,&[])).unwrap();
+        assert_eq!(legacy.cidade.avisos,4);assert!(legacy.cidade.fase_natural.is_none());passar(&mut legacy,53);
+        assert_eq!(legacy.cidade.avisos,4);assert!(legacy.cidade.guardiao.is_none());
+        for (index,value) in [(16,3),(17,0),(17,91),(17,54)]{
+            let mut t=tail.to_vec();t[index]=value;assert!(world_from_bytes(&substituir_fase(&bytes,&t)).is_err());
+        }
+        let mut t=tail.to_vec();for (i,n) in [posto.x,posto.y,posto.z].into_iter().enumerate(){t[4+i*4..8+i*4].copy_from_slice(&n.to_le_bytes());}
+        assert!(world_from_bytes(&substituir_fase(&bytes,&t)).is_err());
+        assert!(world_from_bytes(&substituir_fase(&bytes,&tail[..17])).is_err());
+        let mut dup=tail.to_vec();dup.extend_from_slice(tail);assert!(world_from_bytes(&substituir_fase(&bytes,&dup)).is_err());
+        for _ in 0..52{assert!(!ca::avancar(&mut restored,Some(v),0.05).surgir);}
+        assert!(restored.cidade.guardiao.is_none());assert_eq!(restored.cidade.trevas,0);
+        assert!(ca::avancar(&mut restored,Some(v),0.05).surgir);assert_eq!(restored.cidade.trevas,260);
+        let g=restored.cidade.guardiao.as_ref().unwrap();assert_eq!(g.idade,0);assert_eq!(g.emergindo,60);
+        let reopened=world_from_bytes(&world_to_bytes(&restored)).unwrap();assert!(reopened.cidade.fase_natural.is_none());assert_eq!(reopened.cidade.trevas,260);assert!(reopened.cidade.guardiao.is_some());
+        // onRemove vanilla responde no ato, ambos caminhos de edição;
+        // recolocação não ganha origem, nem agenda uma segunda resposta.
+        for quiet in [false,true]{
+            let mut w=world_from_bytes(&bytes).unwrap();ca::avancar(&mut w,Some(v),0.0);
+            if quiet{w.set_block_quiet(p,AIR);}else{w.set_block(p,AIR);}
+            assert!(w.cidade.guardiao.is_some());assert!(w.cidade.fase_natural.is_none());assert_eq!(w.cidade.trevas,260);
+            w.set_block(p,GRITADOR);assert!(!w.gritador_natural(p));assert_eq!(w.cidade.avisos,4);
+            let mut got=world_from_bytes(&world_to_bytes(&w)).unwrap();assert!(got.cidade.guardiao.is_some());assert!(got.cidade.fase_natural.is_none());
+            assert!(!ca::avancar(&mut got,Some(v),0.05).surgir);
+        }
+        for dist in [39.5,40.0]{
+            let (mut w,p,_)=fixture();let v=ca::meio(p);ca::gritar(&mut w,p,v,&mut Retorno::default());
+            let a=v+Vec3::new(dist,0.,0.);for _ in 0..90{ca::avancar(&mut w,Some(a),0.05);}
+            assert_eq!(w.cidade.trevas,if dist<40.{260}else{0});assert!(w.cidade.guardiao.is_none());
+        }
+        println!("SCULK_PHASE90_OK save37=1 tick89=0 tick90=1 darkness260=1 remove2=1 legacy_no_pending=1 corrupt7=1 radius40=1");
+    }
     fn passar(w:&mut World,n:u32){for _ in 0..n{ca::avancar(w,None,0.05);}}
     #[test]
     fn origem_positiva_natural_tres_avisos_save_quarto_e_recolocacao() {
@@ -468,9 +536,9 @@ mod origem_tests {
         }
         assert_eq!((w.cidade.avisos,w.cidade.intervalo,w.cidade.decaimento,w.cidade.trevas),contador);
         passar(&mut w,37);
-        assert_eq!((w.cidade.avisos,w.cidade.intervalo,w.cidade.decaimento,w.cidade.trevas),(3,163,11963,203));
+        assert_eq!((w.cidade.avisos,w.cidade.intervalo,w.cidade.decaimento,w.cidade.trevas),(3,163,11963,0));
         let mut w=world_from_bytes(&world_to_bytes(&w)).unwrap();
-        assert_eq!((w.cidade.avisos,w.cidade.intervalo,w.cidade.decaimento,w.cidade.trevas),(3,163,11963,203));
+        assert_eq!((w.cidade.avisos,w.cidade.intervalo,w.cidade.decaimento,w.cidade.trevas),(3,163,11963,0));
         assert!(w.gritador_natural(natural));assert!(!w.gritador_natural(posto)&&!w.gritador_natural(quieto));
         let mut frio=Retorno::default();ca::gritar(&mut w,posto,ca::meio(posto),&mut frio);assert!(frio.grito.is_none());
         passar(&mut w,52);let mut cedo=Retorno::default();ca::gritar(&mut w,posto,ca::meio(posto),&mut cedo);
@@ -481,7 +549,7 @@ mod origem_tests {
         assert!(cedo.grito.is_none());assert_eq!(w.cidade.avisos,3);
         passar(&mut w,1);
         let mut quarto=Retorno::default();ca::gritar(&mut w,natural,ca::meio(natural),&mut quarto);
-        assert!(quarto.surgir);assert_eq!(w.cidade.avisos,4);
+        assert!(!quarto.surgir);assert_eq!(w.cidade.avisos,4);passar(&mut w,90);
         assert!(w.cidade.guardiao.is_some());
         // Retirar e recolocar na mesma coordenada não recupera CAN_SUMMON.
         w.set_block(natural,AIR);w.set_block(natural,GRITADOR);

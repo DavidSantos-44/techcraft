@@ -109,16 +109,18 @@ fn end_ship_jar(
         // Um override inválido não autoriza trocar silenciosamente de fonte.
         return path.is_absolute().then(|| path.to_owned());
     }
-    java_roots().into_iter().filter(|root| root.is_absolute())
-        .map(|root| root.join("versions/1.21.1/1.21.1.jar"))
-        .find(|jar| jar.is_file())
+    let roots=java_roots();
+    // Preferência global pela referência lógica, depois a outra versão
+    // local autorizada. Nenhuma pasta de modpack/versão arbitrária.
+    ["1.21.1","1.21.8"].into_iter().find_map(|v|roots.iter().filter(|r|r.is_absolute())
+        .map(|r|r.join("versions").join(v).join(format!("{v}.jar"))).find(|p|p.is_file()))
 }
 
 fn prepare_end_ship(seed: u64, jar: &Path) -> Option<VerifiedShipPlan> {
     crate::end_city::load_baked_catalog(jar)
         .and_then(|catalog| crate::end_city_scene::ship_progression::verify_reachable_new_world_ship(seed, &catalog))
         .map(|(proof, _distance)| proof)
-        .inspect_err(|e| eprintln!("End nativo: mantendo a recompensa legada ({e})"))
+        .inspect_err(|e| eprintln!("End nativo: preparação recusada ({e})"))
         .ok()
 }
 
@@ -588,8 +590,14 @@ impl App {
                 let experimental_new_world = cfg!(feature = "experimental-end-new-world")
                     && std::env::var(EXPERIMENTAL_SHIP_ENV).as_deref() == Ok("1");
                 let worlds = Path::new(WORLDS_DIR);
-                let require_ship = experimental_new_world && qa_root.is_none() &&
-                    std::env::var(REQUIRE_SHIP_ENV).as_deref() == Ok("1");
+                // O contrato explícito de N não pode desaparecer por
+                // engano de build. Sem feature, recusa em vez de legado.
+                let require_ship = std::env::var(REQUIRE_SHIP_ENV).as_deref() == Ok("1");
+                if require_ship && !experimental_new_world {
+                    self.show_error("NAVIO NÃO PREPARADO",
+                        "Este executável não ativou o navio nativo de mundos novos. Nenhum mundo foi criado. Use o lançador em Mundo Novo.".into(),ShellScreen::Create);
+                    return;
+                }
                 if let Some(jar) = end_ship_jar(
                     worlds, qa_root.as_deref().map(Path::new),
                     local_jar.as_deref().map(Path::new), experimental_new_world, crate::texpack::java_roots,
@@ -602,7 +610,7 @@ impl App {
                             });
                             return;
                         }
-                        Err(err) => eprintln!("End nativo: mantendo a recompensa legada ({err})"),
+                        Err(err) => eprintln!("End nativo: worker não iniciou ({err})"),
                     }
                 }
                 if require_ship {
@@ -616,7 +624,7 @@ impl App {
             PendingAction::CreateShip { name, seed, mode, result, worlds, require_ship } => {
                 match result.try_recv() {
                     Ok(None) if require_ship => self.show_error("NAVIO NÃO PREPARADO",
-                        "Não foi confirmado um navio com o catálogo local nesta seed. Nenhum mundo foi criado. Tente outra seed ou confira o Java 1.21.1.".into(),
+                        "Não foi confirmado um navio com o catálogo local nesta seed. Nenhum mundo foi criado. Tente outra seed ou confira o catálogo Java local (1.21.1/1.21.8).".into(),
                         ShellScreen::Create),
                     Ok(proof) => self.prepare_spring_or_publish(&worlds, &name, seed, mode, proof),
                     Err(TryRecvError::Empty) => {
@@ -1631,8 +1639,78 @@ mod tests_end_creation_worker {
         assert!(end_ship_jar(&worlds, Some(&qa), Some(&expected), true, never).is_none());
 
         std::fs::remove_file(&expected).unwrap();
-        assert!(end_ship_jar(&worlds, None, None, true, roots).is_none());
+        assert_eq!(end_ship_jar(&worlds,None,None,true,roots),Some(override_path.clone()));
+        std::fs::remove_file(&override_path).unwrap();
+        let other=release(&first,"1.22.0");std::fs::create_dir_all(other.parent().unwrap()).unwrap();std::fs::write(other,[]).unwrap();
+        assert!(end_ship_jar(&worlds,None,None,true,roots).is_none());
         println!("END_LOCAL_DISCOVERY_OK opt_in=1 reference=1 no_other_version=1 isolated=1 explicit=1");
+        println!("END_LOCAL_DISCOVERY_1218_OK fallback=1 other_refused=1");
+    }
+
+    // Este teste muda cwd/env do processo propositalmente para percorrer
+    // PendingAction::Create (e não injetar CreateShip/VerifiedShipPlan).
+    // Execute isolado, com --test-threads=1 e fixture sintética autorizada.
+    #[test]
+    #[ignore = "processo isolado + TECHCRAFT_TEST_END_FIXTURE"]
+    fn end_normal_menu_strict_catalog_real_create() {
+        struct Scope { cwd:PathBuf, env:Vec<(&'static str,Option<std::ffi::OsString>)> }
+        impl Scope {
+            fn new()->Self{
+                let keys=[NATIVE_CITY_QA_ROOT_ENV,"TECHCRAFT_JAVA_REF",EXPERIMENTAL_SHIP_ENV,REQUIRE_SHIP_ENV,"TECHCRAFT_NASCENTES_NOVO_MUNDO","MINECRAFT_HOME","HOME","APPDATA"];
+                Self{cwd:std::env::current_dir().unwrap(),env:keys.into_iter().map(|k|(k,std::env::var_os(k))).collect()}
+            }
+        }
+        impl Drop for Scope {fn drop(&mut self){std::env::set_current_dir(&self.cwd).unwrap();for (k,v) in &self.env{if let Some(v)=v{std::env::set_var(k,v)}else{std::env::remove_var(k)}}}}
+        fn pump(app:&mut App){
+            let until=std::time::Instant::now()+std::time::Duration::from_secs(60);
+            while app.screen==ShellScreen::Loading && std::time::Instant::now()<until{app.shell_after_draw();std::thread::sleep(std::time::Duration::from_millis(2));}
+        }
+        let fixture=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_FIXTURE").unwrap()).canonicalize().unwrap();
+        let dir=Scratch::new();let root=dir.0.join("mundo-livre");let worlds=root.join(WORLDS_DIR);
+        let jar=dir.0.join("minecraft/versions/1.21.8/1.21.8.jar");std::fs::create_dir_all(jar.parent().unwrap()).unwrap();std::fs::copy(fixture,&jar).unwrap();
+        let bad=dir.0.join("incompleto.jar");std::fs::write(&bad,b"nao e ZIP").unwrap();
+        let control=crate::shell::create_world_entry(&worlds,"Legado anterior",7,GameMode::Survival.name()).unwrap();
+        crate::save::save_world(&World::new(7),&control.save_path).unwrap();let old=std::fs::read(&control.save_path).unwrap();
+        let _scope=Scope::new();std::env::set_current_dir(&root).unwrap();
+        std::env::remove_var(NATIVE_CITY_QA_ROOT_ENV);std::env::remove_var("TECHCRAFT_NASCENTES_NOVO_MUNDO");
+        std::env::set_var(EXPERIMENTAL_SHIP_ENV,"1");std::env::set_var(REQUIRE_SHIP_ENV,"1");std::env::set_var("MINECRAFT_HOME",dir.0.join("minecraft"));std::env::set_var("HOME",dir.0.join("empty-home"));std::env::set_var("APPDATA",dir.0.join("empty-appdata"));
+        // Override explícito inválido não permite escolher o 1.21.8 válido
+        // por trás; mesmo que o arquivo exista, nenhum novo save.
+        std::env::set_var("TECHCRAFT_JAVA_REF",&bad);
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.start_loading("Criar",PendingAction::Create{name:"Recusado".into(),seed:81,mode:GameMode::Survival});pump(&mut app);
+        assert_eq!(app.screen,ShellScreen::Error);assert!(app.error_message.contains("Nenhum mundo foi criado"));
+        assert!(app.current_world.is_none());assert_eq!(list_worlds(&worlds).len(),1);assert_eq!(std::fs::read(&control.save_path).unwrap(),old);
+        if !cfg!(feature="experimental-end-new-world"){
+            // Build incorreto: até com um JAR válido, strict não cai no legado.
+            std::env::set_var("TECHCRAFT_JAVA_REF",&jar);
+            app.start_loading("Criar",PendingAction::Create{name:"Sem feature".into(),seed:81,mode:GameMode::Survival});pump(&mut app);
+            assert_eq!(app.screen,ShellScreen::Error);assert_eq!(list_worlds(&worlds).len(),1);
+            println!("END_STRICT_NO_FEATURE_OK refused=2 new=0 legacy_unchanged=1");return;
+        }
+        // Caminho normal sem override: somente instalação local 1.21.8.
+        // Não instalar 1.21.1 no controle; a prova exata usa o worker real.
+        std::env::remove_var("TECHCRAFT_JAVA_REF");
+        app.start_loading("Criar",PendingAction::Create{name:"Nativo 1218".into(),seed:81,mode:GameMode::Survival});pump(&mut app);
+        assert_eq!(app.screen,ShellScreen::Playing,"{}",app.error_message);
+        assert_eq!(list_worlds(&worlds).len(),2);
+        let entry=app.current_world.as_ref().unwrap().clone();let (profile,_)=crate::save::end_city_profile::CityProfile::open_native(&entry.dir).unwrap();
+        assert!(profile.plan().ship_rewards_only());let plan_bytes=profile.plan().to_persisted_bytes().unwrap();
+        // O plano ECP5 é autossuficiente depois da criação.
+        std::fs::remove_file(jar).unwrap();let mut reopened=App::build(AudioEngine::silent_for_test);reopened.open_world(entry.clone());
+        assert_eq!(reopened.screen,ShellScreen::Playing,"{}",reopened.error_message);
+        assert_eq!(reopened.city_profile.as_ref().unwrap().plan().to_persisted_bytes().unwrap(),plan_bytes);
+        reopened.travel_through_final_portal();assert_eq!(reopened.world.dimension,Dimension::Final);
+        let chunks:Vec<_>=profile.plan().marker_chunks().collect();for &cp in &chunks{reopened.world.ensure_chunk(cp);}
+        assert_eq!(reopened.world.item_frames().len(),1);assert_eq!(reopened.world.ship_treasures().len(),2);
+        let frame=reopened.world.item_frames()[0];assert!(reopened.attack_ship_frame(frame.center()+frame.normal()*0.8,frame.normal()*-1.));
+        assert_eq!(reopened.drops.iter().filter(|d|d.stack.item==ITEM_ELYTRA).count(),1);assert!(reopened.save_game(),"{}",reopened.error_message);
+        let mut final_app=App::build(AudioEngine::silent_for_test);final_app.open_world(entry);assert_eq!(final_app.screen,ShellScreen::Playing);
+        for cp in chunks{final_app.world.ensure_chunk(cp);}
+        assert_eq!(final_app.world.item_frames()[0].state,crate::item_frame::FrameState::Empty);
+        assert_eq!(final_app.drops.iter().filter(|d|d.stack.item==ITEM_ELYTRA).count(),1);
+        assert_eq!(std::fs::read(&control.save_path).unwrap(),old);assert!(crate::save::load_game(&control.save_path).is_ok());
+        println!("END_STRICT_N_MENU_OK seed=81 discovered1218=1 invalid_override_refused=1 reopens=2 frame=1 elytra=1 chests=2 legacy_unchanged=1");
     }
 
     #[test]

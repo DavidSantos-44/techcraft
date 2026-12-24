@@ -89,6 +89,8 @@ pub struct Pulso {
     pub frequencia: u8,
     pub ticks: u8,
 }
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct FaseNatural {pub pos:IVec3,pub aviso:u8,pub restantes:u8}
 #[derive(Default, Debug)]
 pub struct Estado {
     pub avisos: u8,
@@ -103,6 +105,12 @@ pub struct Estado {
     /// Gritos de alarme colocados/espalhados têm recarga local de 90
     /// ticks, sem tocar o rastreador global de aviso do jogador.
     pub(crate) gritos_locais: Vec<(IVec3,u8)>,
+    /// Aviso capturado pelo BE no início; só responde no fim de 90 ticks.
+    pub(crate) fase_natural:Option<FaseNatural>,
+    /// Último alvo survival observado pelo App. Só para resposta no
+    /// onRemove, que não recebe o jogador. Não é dado persistente.
+    pub(crate) alvo_ultimo:Option<Vec3>,
+    pub(crate) surgiu_ao_remover:bool,
     pub(crate) tempo: f32,
     pub(crate) ambiente: u16,
 }
@@ -115,7 +123,7 @@ pub struct Retorno {
     pub surgir: bool,
 }
 impl Estado {
-    pub(crate) fn gritador_removido(&mut self,p:IVec3) {
+    fn limpar_gritador(&mut self,p:IVec3) {
         self.gritadores_sem_invocacao.retain(|&q|q!=p);
         self.gritos_locais.retain(|&(q,_)|q!=p);
     }
@@ -172,6 +180,33 @@ pub(crate) const AVISOS_MAX:u8=4;
 pub(crate) const INTERVALO_AVISO:u16=200;
 pub(crate) const DECAIMENTO_AVISO:u16=12000;
 pub(crate) const GRITO_LOCAL_TICKS:u8=90;
+pub(crate) const TREVA_RESPOSTA_TICKS:u16=260;
+// Java 1.21.1 tryRespond: resposta só com warning>0; tentativa de
+// invocação no aviso 4. Preservamos o candidato/guardião único do Astra.
+fn responder(w:&mut World,fase:FaseNatural,alvo:Option<Vec3>,out:&mut Retorno){
+    if fase.aviso==0{return;}
+    if fase.aviso>=AVISOS_MAX&&w.cidade.guardiao.is_none(){
+        if let Some(g)=Guardiao::nascer(w,fase.pos){w.cidade.guardiao=Some(g);out.surgir=true;}
+    }
+    // Warden.applyDarknessAround: raio estrito 40, duração260;
+    // MobEffectUtil não renova se a duração do mesmo efeito >=200.
+    if alvo.is_some_and(|a|(a-meio(fase.pos)).length()<40.)&&w.cidade.trevas<200{
+        w.cidade.trevas=TREVA_RESPOSTA_TICKS;
+    }
+}
+/// Java SculkShriekerBlock.onRemove é a exceção: remover enquanto
+/// SHRIEKING responde imediatamente, antes de perder a origem do BE.
+pub(crate) fn remover_gritador(w:&mut World,p:IVec3){
+    if w.cidade.fase_natural.is_some_and(|f|f.pos==p){
+        let fase=w.cidade.fase_natural.take().unwrap();
+        if w.gritador_natural(p){
+            let mut out=Retorno::default();let alvo=w.cidade.alvo_ultimo;
+            responder(w,fase,alvo,&mut out);w.cidade.surgiu_ao_remover|=out.surgir;
+        }
+    }
+    w.cidade.limpar_gritador(p);
+}
+
 pub fn gritar(w: &mut World, p: IVec3, jogador: Vec3, out: &mut Retorno) {
     if w.get_block(p) != GRITADOR || (meio(p) - jogador).length() > 32. {
         return;
@@ -187,19 +222,14 @@ pub fn gritar(w: &mut World, p: IVec3, jogador: Vec3, out: &mut Retorno) {
     // lado 48 centrada no gritador. Preserva-se o único guardião do Astra.
     let c=meio(p);let d=Vec3::new(24.,24.,24.);
     let area=crate::math::Aabb{min:c-d,max:c+d};
-    if w.cidade.intervalo>0 || w.cidade.guardiao.as_ref().is_some_and(|g|g.caixa().intersects(area)) {return;}
+    if w.cidade.intervalo>0 || w.cidade.fase_natural.is_some() || w.cidade.guardiao.as_ref().is_some_and(|g|g.caixa().intersects(area)) {return;}
+    if !w.fixar_gritador_ativo(p){return;}
     let e = &mut w.cidade;
     out.grito = Some(p);
     e.intervalo = INTERVALO_AVISO;
-    e.trevas = 240;
     e.decaimento = DECAIMENTO_AVISO;
     e.avisos = (e.avisos + 1).min(AVISOS_MAX);
-    if e.avisos == AVISOS_MAX && e.guardiao.is_none() {
-        if let Some(g) = Guardiao::nascer(w, p) {
-            w.cidade.guardiao = Some(g);
-            out.surgir = true;
-        }
-    }
+    e.fase_natural=Some(FaseNatural{pos:p,aviso:e.avisos,restantes:GRITO_LOCAL_TICKS});
 }
 pub fn publicar(
     w: &mut World,
@@ -249,6 +279,8 @@ pub fn publicar(
 }
 pub fn avancar(w: &mut World, alvo: Option<Vec3>, dt: f32) -> Retorno {
     let mut out = Retorno::default();
+    w.cidade.alvo_ultimo=alvo;
+    out.surgir=std::mem::take(&mut w.cidade.surgiu_ao_remover);
     w.cidade.tempo += dt.clamp(0., 0.25);
     while w.cidade.tempo >= 0.05 {
         let e = &mut w.cidade;
@@ -274,6 +306,10 @@ pub fn avancar(w: &mut World, alvo: Option<Vec3>, dt: f32) -> Retorno {
             }
             v.ticks != 0
         });
+        let fase=e.fase_natural.take().map(|mut f|{
+            f.restantes=f.restantes.saturating_sub(1);f
+        });
+        if let Some(f)=fase.filter(|f|f.restantes>0){e.fase_natural=Some(f);}
         if let Some(mut g) = e.guardiao.take() {
             let a = g.tick(w, alvo);
             if a.is_some() {
@@ -282,6 +318,11 @@ pub fn avancar(w: &mut World, alvo: Option<Vec3>, dt: f32) -> Retorno {
             if !g.sumiu() {
                 w.cidade.guardiao = Some(g)
             }
+        }
+        // Responde depois do tick do guardião já existente: um novo
+        // guardião nasce no tick 90 com idade0/emergência intacta.
+        if let Some(f)=fase.filter(|f|f.restantes==0){
+            if w.gritador_natural(f.pos){responder(w,f,alvo,&mut out);}
         }
     }
     out

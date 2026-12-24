@@ -2,6 +2,8 @@
 use jogo_voxel::{block::{AIR,GRASS},chunk::ChunkPos,generation::generate_chunk,math::{IVec3,Vec3},item::{ItemRegistry,ItemStack,ITEM_OAK_SIGN,ITEM_INK_SAC,ITEM_GLOW_INK_SAC,ITEM_HONEYCOMB},dye_palette::DyeColor as C,
     sign::{SignPose,StyleAction},save::{save_game,load_game,PlayerSave,SAVE_VERSION_SIGN_STYLE},shell::create_world_entry,survival::{GameMode,SurvivalState},world::World};
 use std::{path::PathBuf,collections::HashMap};
+#[path="support/prepared_save_identity.rs"] mod prepared_save_identity;
+
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut args=std::env::args_os().skip(1);let out=PathBuf::from(args.next().ok_or("use dot_qa_placas_estilo <pasta-nova>")?);
     if args.next().is_some(){return Err("informe somente pasta nova".into());}
@@ -17,6 +19,6 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     for (i,(item,count)) in [(C::Red.dye(),8),(C::Blue.dye(),8),(C::Black.dye(),8),(C::White.dye(),8),(ITEM_GLOW_INK_SAC,8),(ITEM_INK_SAC,8),(ITEM_HONEYCOMB,8),(ITEM_OAK_SIGN,8)].into_iter().enumerate(){st.inventory.slots[i]=Some(ItemStack::new(&items,item,count));}
     let entry=create_world_entry(&out.join("mundos"),"QA placas cor brilho e cera",seed,GameMode::Survival.name())?;
     save_game(&w,&PlayerSave::new(pos,0.,0.,pos,st),&HashMap::new(),&entry.save_path)?;
-    let back=load_game(&entry.save_path)?;assert_eq!(back.versao,SAVE_VERSION_SIGN_STYLE);assert_eq!(back.world.sign_texts(),w.sign_texts());
+    let back=load_game(&entry.save_path)?;prepared_save_identity::assert_legacy_or_persisted_seagrass(&std::fs::read(&entry.save_path)?,SAVE_VERSION_SIGN_STYLE,&w,back.versao);assert_eq!(back.world.sign_texts(),w.sign_texts());
     println!("SIGN_STYLE_PREPARE_OK signs=2 editable=1 waxed=1 version=61 reopened=1");Ok(())
 }

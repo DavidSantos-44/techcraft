@@ -3,6 +3,8 @@ use jogo_voxel::{block::{AIR,STONE,OAK_FENCE,CRAFTING_TABLE},chunk::ChunkPos,gen
     hanging_sign::{self,HangingPose},sign::SignPose,math::{IVec3,Vec3},item::{ItemRegistry,ItemStack,ITEM_CHAIN,ITEM_STRIPPED_OAK_LOG,ITEM_OAK_HANGING_SIGN},
     save::{save_game,load_game,PlayerSave,SAVE_VERSION_HANGING_SIGNS},shell::create_world_entry,survival::{GameMode,SurvivalState},world::World};
 use std::{collections::HashMap,path::PathBuf};
+#[path="support/prepared_save_identity.rs"] mod prepared_save_identity;
+
 fn main()->Result<(),Box<dyn std::error::Error>>{
  let mut args=std::env::args_os().skip(1);let out=PathBuf::from(args.next().ok_or("use dot_qa_placa_suspensa <pasta-nova>")?);
  if args.next().is_some(){return Err("informe somente pasta nova".into());}
@@ -20,7 +22,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  for (i,(item,count)) in [(ITEM_OAK_HANGING_SIGN,8),(ITEM_CHAIN,4),(ITEM_STRIPPED_OAK_LOG,12)].into_iter().enumerate(){st.inventory.slots[i]=Some(ItemStack::new(&items,item,count));}
  let entry=create_world_entry(&out.join("mundos"),"QA placa suspensa seca",seed,GameMode::Survival.name())?;
  save_game(&w,&PlayerSave::new(pos,0.,0.,pos,st),&HashMap::new(),&entry.save_path)?;
- let back=load_game(&entry.save_path)?;assert_eq!(back.versao,SAVE_VERSION_HANGING_SIGNS);assert_eq!(back.world.sign_texts().len(),3);
+ let back=load_game(&entry.save_path)?;prepared_save_identity::assert_legacy_or_persisted_seagrass(&std::fs::read(&entry.save_path)?,SAVE_VERSION_HANGING_SIGNS,&w,back.versao);assert_eq!(back.world.sign_texts().len(),3);
  for p in [a,b,c]{assert_eq!(back.world.get_block(p),w.get_block(p));}
  println!("HANGING_QA_PREPARE_OK poses=3 version=72 reopened=1");Ok(())
 }

@@ -43,6 +43,8 @@ pub fn scene()->(World,PlayerSave,HashMap<IVec3,BeaconState>){
     let state=BeaconState::selected(BeaconSelection{primary:EffectKind::Speed,secondary:BeaconSecondary::Upgrade});
     (world,player,HashMap::from([(POS,state)]))
 }
+#[path="support/prepared_save_identity.rs"] mod prepared_save_identity;
+
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut args=std::env::args_os().skip(1);let target=PathBuf::from(args.next().ok_or("use dot_qa_farol_efeitos <pasta-nova>")?);
     if args.next().is_some(){return Err("somente pasta nova".into());}
@@ -55,7 +57,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         brewing:None,wither:None,beacons:Some(&beacons)};
     save_game_extras(&world,&player,&extras,&entry.save_path)?;
     let original=std::fs::read(&entry.save_path)?;let got=load_game(&entry.save_path)?;
-    assert_eq!(got.versao,83);assert_eq!(got.beacons,beacons);assert_eq!(beacon_level(&got.world,POS),4);
+    prepared_save_identity::assert_legacy_or_persisted_seagrass(&original,83,&world,got.versao);assert_eq!(got.beacons,beacons);assert_eq!(beacon_level(&got.world,POS),4);
     assert_eq!(got.player.as_ref().unwrap().survival.inventory.count_item(potion().item_id()),1);
     assert_eq!(got.player.as_ref().unwrap().survival.inventory.count_item(ITEM_MILK_BUCKET),1);
     assert_eq!(std::fs::read(entry.save_path)?,original);

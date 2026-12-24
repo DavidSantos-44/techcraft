@@ -1397,6 +1397,14 @@ impl World {
         self.chunks.get_mut(&cp).is_some_and(|c|{if !c.edited{return false;} c.cidade_qa=true;true})
     }
 
+    /// Uma fase natural ativa deve sobreviver ao streaming e ao save.
+    /// Marca só o chunk que já contém prova positiva, sem trocar voxels.
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) fn fixar_gritador_ativo(&mut self,p:IVec3)->bool{
+        if !self.gritador_natural(p){return false;}
+        self.chunks.get_mut(&ChunkPos::from_world(p.x,p.z)).is_some_and(|c|{c.edited=true;true})
+    }
+
     // O leitor CTS1 valida a origem contra a planta antes de restaurar.
     #[cfg(feature="qa-cidade-ancestral")]
     pub(crate) fn restaurar_gritador_natural(&mut self,p:IVec3)->bool {
@@ -1530,12 +1538,12 @@ impl World {
         if !self.ship_treasures.is_empty() && crate::block::is_chest(old) && !crate::block::is_chest(id) {
             self.resolve_ship_treasure(p);
         }
+        #[cfg(feature="qa-cidade-ancestral")]
+        if old==crate::cidade_ancestral::GRITADOR {crate::cidade_ancestral::remover_gritador(self,p);}
         let cp = ChunkPos::from_world(p.x, p.z);
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
-        #[cfg(feature="qa-cidade-ancestral")]
-        if old==crate::cidade_ancestral::GRITADOR {self.cidade.gritador_removido(p);}
         self.dispensers.edit(p,old,id);
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
@@ -1587,12 +1595,12 @@ impl World {
         if !self.ship_treasures.is_empty() && crate::block::is_chest(old) && !crate::block::is_chest(id) {
             self.resolve_ship_treasure(p);
         }
+        #[cfg(feature="qa-cidade-ancestral")]
+        if old==crate::cidade_ancestral::GRITADOR {crate::cidade_ancestral::remover_gritador(self,p);}
         let cp = ChunkPos::from_world(p.x, p.z);
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
-        #[cfg(feature="qa-cidade-ancestral")]
-        if old==crate::cidade_ancestral::GRITADOR {self.cidade.gritador_removido(p);}
         self.dispensers.edit(p,old,id);
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));

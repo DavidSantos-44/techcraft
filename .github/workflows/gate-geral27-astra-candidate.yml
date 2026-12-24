@@ -51,6 +51,11 @@ jobs:
           $out=@(cargo +stable test --locked --lib --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure redstone_block_prepare_disposable_scene -- --ignored --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not ($out -cmatch 'REDSTONE_BLOCK_PREPARE_OK stations=2 block=1 lamps_on=1 lamps_off=3 dust=9 pick=1 table=1 v111=1 reopened=1 source_unchanged=1')){throw 'Falha preparação V111'}
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          $out=@(cargo +stable test --locked --features $features --lib generated_temple_pending_dispenser_rows_preserve_scope_and_late_loot -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'TEMPLE_PENDING_DPR1_OK cold_exact=1 pending=4 empty=4 reopened=2 loot=64 repeat=0 unproven_refused=1 cold_activation=1')){throw 'Temple machine save coverage'}
+
       - name: Provar flag real do array antes de montar
         working-directory: jogo
         shell: pwsh
@@ -95,6 +100,23 @@ jobs:
             throw 'A sala ou o caminho alternativo do navio não passou pelo lançador.'
           }
           "TECHCRAFT_TEST_END_FIXTURE=$fixture" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+      - name: Reopen fourteen legacy scene envelopes in the real App
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_GERAL27_LEGACY_ROOT=Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral/qa-end-nativo'
+          $env:TEXTURAS_MINECRAFT='off'
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          $out=@(cargo +stable test --locked --features $features --lib geral27_legacy_envelopes_app_load_save_and_switch -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^(?:test [^ ]+ \.\.\. )?GERAL27_LEGACY_APP_OK worlds=14 reopens=14 source_unchanged=14 exact_edited_blocks=1$')){throw 'Legacy scene real App reopening'}
+          $copy=Join-Path $env:RUNNER_TEMP ('tc-geral27-advancement-'+[guid]::NewGuid().ToString('N'))
+          Copy-Item -LiteralPath $env:TECHCRAFT_TEST_GERAL27_LEGACY_ROOT -Destination $copy -Recurse
+          $env:TECHCRAFT_TEST_GENERAL18_ROOT=$copy
+          $out=@(cargo +stable test --locked --features $features --lib advancement_prepared_scene_pickup_food_l_reopen -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GENERAL18_ADVANCEMENT_SCENE_OK pickup=1 food=1 tabs=2 key_l=1 reopen=1 source_before_save=1')){throw 'Advancement scene real App'}
+
       - name: Build separate QA executable and the three disposable scenes
         working-directory: jogo
         shell: pwsh
@@ -155,10 +177,13 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $features='render,audio,qa-end-native,qa-native-end-procedural'
+          $features='render,audio,qa-end-native,qa-native-end-procedural,qa-cidade-ancestral,qa-camaras'
           $out=@(cargo +stable test --locked --features $features --lib native_end_procedural_prepared_app_reopens_interactions_without_legacy_reward -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not ($out -cmatch 'NATIVE_END_PREPARED_APP_OK frame_hit=1 elytra=1 reopens=2 tombstones=8 loot_once=1 missing_catalog_refused=1')){throw 'Prepared End App'}
+          $out=@(cargo +stable test --locked --features $features --lib cidade_ancestral_app_golpe_e_grito -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SCULK_APP_ORIGIN_OK placed=0 natural=4 guardiao=1') -or -not ($out -cmatch 'SCULK_APP_PHASE_OK tick89=0 tick90=1 darkness260=1')){throw 'Warden real App phase'}
       - name: Publish only the disposable playable preview artifact
         uses: actions/upload-artifact@v4
         with:

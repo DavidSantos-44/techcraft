@@ -4,6 +4,8 @@ use jogo_voxel::{bee::{HivePose,HONEY_MAX},hive_bundle::{QA_SEED,mark_arena},blo
  item_frame::ItemFrame,enchant::Enchantment,save::{save_game,load_game,PlayerSave,SAVE_VERSION_BEES},shell::create_world_entry,
  survival::{GameMode,SurvivalState},world::World};
 use std::{path::PathBuf,collections::HashMap};
+#[path="support/prepared_save_identity.rs"] mod prepared_save_identity;
+
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut args=std::env::args_os().skip(1);
     let out=PathBuf::from(args.next().ok_or("use dot_qa_colmeia_toque_suave <pasta-nova>")?);
@@ -29,7 +31,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     save_game(&w,&PlayerSave::new(pos,0.,0.,pos,st),&HashMap::new(),&entry.save_path)?;
     let back=load_game(&entry.save_path)?;
     // O ícone moldura vazia pode usar v51 interno; v56 continua a versão externa antes de empacotar.
-    assert_eq!(back.versao,SAVE_VERSION_BEES);assert_eq!(back.world.bees,w.bees);
+    prepared_save_identity::assert_legacy_or_persisted_seagrass(&std::fs::read(&entry.save_path)?,SAVE_VERSION_BEES,&w,back.versao);assert_eq!(back.world.bees,w.bees);
     println!("HIVE_BUNDLE_PREPARE_OK nest=1 honey=5 bees=3 silk=1 legacy=56 reopened=1");
     Ok(())
 }

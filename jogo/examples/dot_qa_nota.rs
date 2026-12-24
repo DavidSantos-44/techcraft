@@ -5,6 +5,8 @@ use jogo_voxel::{block::{AIR,STONE,GOLD_BLOCK,IRON_BLOCK,GLASS,LEVER_OFF,CRAFTIN
     item::{ItemRegistry,ItemStack,ITEM_NOTE_BLOCK,ITEM_IRON_AXE,ITEM_WITHER_SKULL,ITEM_PLANKS,ITEM_REDSTONE},
     physics::Player,raycast::raycast,save::{save_game,load_game,PlayerSave,SAVE_VERSION_NOTE_BLOCK},
     shell::create_world_entry,survival::{SurvivalState,GameMode},world::World};
+#[path="support/prepared_save_identity.rs"] mod prepared_save_identity;
+
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut args=std::env::args_os().skip(1);
     let out=PathBuf::from(args.next().ok_or("use dot_qa_nota <pasta-nova>")?);
@@ -35,7 +37,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let entry=create_world_entry(&out.join("mundos"),"QA bloco musical",seed,GameMode::Survival.name())?;
     save_game(&w,&PlayerSave::new(feet,p.yaw,p.pitch,feet,survival),&HashMap::new(),&entry.save_path)?;
     let before=std::fs::read(&entry.save_path)?;let back=load_game(&entry.save_path)?;
-    assert_eq!(back.versao,SAVE_VERSION_NOTE_BLOCK);assert!(note_block::qa_scope(&back.world));
+    prepared_save_identity::assert_legacy_or_persisted_seagrass(&before,SAVE_VERSION_NOTE_BLOCK,&w,back.versao);assert!(note_block::qa_scope(&back.world));
     assert_eq!(note_block::event(&back.world,gold).unwrap().instrument,Instrument::Bell);
     assert_eq!(note_block::event(&back.world,iron).unwrap().instrument,Instrument::IronXylophone);
     assert!(note_block::event(&back.world,muted).is_none());

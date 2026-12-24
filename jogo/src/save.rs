@@ -1944,10 +1944,20 @@ fn game_to_bytes_body(
         ||ender_storage.is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,item)))
         ||std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|w.item_frames().iter().any(|f|saved_item_matches(f.content,item))));
     if dispenser_item||chunk_features&SAVE_FEATURE_DISPENSER!=0{
-        let mut entries:Vec<_>=std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).flat_map(|w|{
+        // A temple can be edited/saved before the near-player activation
+        // supplies its arrows. Only generator-certified, unchanged voxels
+        // in serialized chunks get an empty DPR1 row; no loot or timer.
+        // The reader still requires exact coverage of every saved machine.
+        let empty=crate::dispenser::Inventory::default();
+        let mut entries=Vec::new();
+        for w in std::iter::once(world).chain(others.iter().map(|(w,_)|*w)) {
             let timers:HashMap<_,_>=w.dispensers.records().map(|(p,left,_)|(p,left)).collect();
-            w.dispensers.inventories.iter().map(move |(&p,inv)|(w.dimension.id(),p,w.get_block(p),timers.get(&p).copied(),inv))
-        }).collect();
+            entries.extend(w.dispensers.inventories.iter().map(|(&p,inv)|(w.dimension.id(),p,w.get_block(p),timers.get(&p).copied(),inv)));
+            for c in w.chunks().filter(|c|c.edited) {
+                entries.extend(c.natural_dispensers().filter(|p|!w.dispensers.inventories.contains_key(p))
+                    .map(|p|(w.dimension.id(),p,w.get_block(p),None,&empty)));
+            }
+        }
         entries.sort_unstable_by_key(|(d,p,_,_,_)|(*d,p.x,p.y,p.z));
         let start=out.len();out.extend_from_slice(b"DPR1");out.extend_from_slice(&(entries.len()as u32).to_le_bytes());
         for (dim,p,id,timer,inv) in entries{
@@ -8406,4 +8416,64 @@ fn pot1_claims_only_serialized_clay_chunks_mesh_seed7() {
     assert_eq!(restored.get_block(at),CLAY);
     assert_eq!(world_to_bytes(&restored),b);
     println!("POT1_COLD_CLAY_SCOPE_OK seed=7 generated_chunks=25 edited=1 real_claim=75 reopened=2");
+}
+
+#[cfg(test)]
+#[test]
+fn generated_temple_pending_dispenser_rows_preserve_scope_and_late_loot() {
+    let seed=693;
+    let cp=ChunkPos::new(1,1);
+    let points=[IVec3::new(19,132,17),IVec3::new(27,132,17),IVec3::new(19,133,16),IVec3::new(27,133,16)];
+    let mut w=World::new(seed);
+    let cold=game_to_bytes(&w,None,&HashMap::new());
+    w.ensure_chunk(cp);
+    let mut certified=w.chunk(cp).unwrap().natural_dispensers().collect::<Vec<_>>();
+    certified.sort_by_key(|p|(p.x,p.y,p.z));
+    let mut expected=points.to_vec();expected.sort_by_key(|p|(p.x,p.y,p.z));
+    assert_eq!(certified,expected);
+    assert_eq!(game_to_bytes(&w,None,&HashMap::new()),cold);
+    assert!(w.dispensers.inventories.is_empty());
+    // Unrelated edit in the same column/section-independent chunk.
+    w.set_block_quiet(IVec3::new(31,240,31),crate::block::STONE);
+    let pending=game_to_bytes(&w,None,&HashMap::new());
+    assert_eq!(save_version_of(&pending),Some(SAVE_VERSION_DISPENSER));
+    let mut loaded=game_from_bytes(&pending).unwrap();
+    assert_eq!(loaded.world.dispensers.inventories.len(),4);
+    for p in points {
+        assert!(loaded.world.dispensers.inventories[&p].slots.iter().all(Option::is_none));
+        assert_eq!(loaded.world.get_block(p),w.get_block(p));
+    }
+    assert_eq!(game_to_bytes(&loaded.world,None,&HashMap::new()),pending);
+    let items=ItemRegistry::new();
+    let mut mobs=Vec::new();
+    let near=Vec3::new(23.5,133.,17.5);
+    let done=crate::estruturas_menores::activate_minor(seed,&mut loaded.world,&mut loaded.chests,&mut mobs,&mut loaded.structures,&items,near,|_|{});
+    assert_eq!(done.dispensers,4);
+    for p in points {
+        assert_eq!(loaded.world.dispensers.inventories[&p].slots[0],Some(ItemStack::new(&items,crate::item::ITEM_ARROW,16)));
+        assert!(loaded.structures.delivered.contains(&p));
+    }
+    let empty=HashMap::new();
+    let player=PlayerSave::new(near,0.,0.,near,crate::survival::SurvivalState::new());
+    let bytes=game_to_bytes_extras(&loaded.world,Some(&player),&SaveExtras{
+        furnaces:&empty,chests:&loaded.chests,button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),
+        tech:None,village:None,endgame:None,structures:Some(&loaded.structures),brewing:None,wither:None,beacons:None});
+    let mut again=game_from_bytes(&bytes).unwrap();
+    assert_eq!(again.structures.delivered,loaded.structures.delivered);
+    let second=crate::estruturas_menores::activate_minor(seed,&mut again.world,&mut again.chests,&mut mobs,&mut again.structures,&items,near,|_|{});
+    assert_eq!(second,crate::estruturas_menores::Activation::default());
+    for p in points {assert_eq!(again.world.dispensers.inventories[&p].slots[0].unwrap().count,16);}
+    // Raw block replacement cannot inherit a pending machine grant.
+    let p=points[0];let id=w.get_block(p);
+    w.set_block_quiet(p,crate::block::AIR);w.set_block_quiet(p,id);
+    assert!(!w.chunk(cp).unwrap().natural_dispensers().any(|v|v==p));
+    w.dispensers.inventories.remove(&p);
+    assert!(matches!(game_from_bytes(&game_to_bytes(&w,None,&HashMap::new())),Err(SaveError::CorruptChunk)));
+    // Activating a formerly cold chunk also archives its real content.
+    let mut fresh=World::new(seed);fresh.ensure_chunk(cp);
+    let mut state=crate::structures::StructureState::default();
+    let done=crate::estruturas_menores::activate_minor(seed,&mut fresh,&mut HashMap::new(),&mut Vec::new(),&mut state,&items,near,|_|{});
+    assert_eq!(done.dispensers,4);assert!(fresh.chunk(cp).unwrap().edited);
+    assert!(game_from_bytes(&game_to_bytes(&fresh,None,&HashMap::new())).is_ok());
+    println!("TEMPLE_PENDING_DPR1_OK cold_exact=1 pending=4 empty=4 reopened=2 loot=64 repeat=0 unproven_refused=1 cold_activation=1");
 }

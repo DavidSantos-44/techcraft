@@ -1,3 +1,5 @@
+#[path="support/legacy_pot_claim.rs"]
+mod legacy_pot_claim;
 use jogo_voxel::{block::{AIR,STONE,COMPOSTER,OAK_FENCE},building::place_bed,chunk::ChunkPos,
     generation::generate_chunk,item::{ItemRegistry,ItemStack,ITEM_COMPOSTER,ITEM_BED,ITEM_WHEAT},
     math::{IVec3,Vec3},mobs::{Mob,MobKind},save::{save_game_extras,load_game,PlayerSave,SaveExtras,VillageSave},
@@ -9,7 +11,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let out=PathBuf::from(args.next().ok_or("use dot_qa_villager_claims <pasta-nova>")?);
     if args.next().is_some(){return Err("informe somente uma pasta nova".into());}
     std::fs::create_dir(&out)?;
-    let seed=7401;let cp=ChunkPos::new(0,0);let mut w=World::new(seed);w.insert_chunk(generate_chunk(seed,cp));
+    let seed=7401;let cp=ChunkPos::new(0,0);let mut w=World::new(seed);let generated=generate_chunk(seed,cp);let generated_clay=legacy_pot_claim::clay_cells(&generated);w.insert_chunk(generated);
     for x in 1..=14{for z in 1..=14{for y in 140..=146{
         w.set_block_quiet(IVec3::new(x,y,z),if y==140{STONE}else{AIR});
     }}}
@@ -40,7 +42,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         endgame:None,structures:None,wither:None,beacons:None};
     save_game_extras(&w,&PlayerSave::new(pos,0.,0.,pos,p),&extras,&entry.save_path)?;
     let back=load_game(&entry.save_path)?;
-    assert_eq!(back.versao,62);
+    assert_eq!(back.versao,jogo_voxel::save::SAVE_VERSION_CLAY_POTS);
+    legacy_pot_claim::assert_pot1_legacy(&entry.save_path,62,cp,&generated_clay,&w,&back.world)?;
     assert_eq!(back.village_mobs.len(),2);
     assert_eq!(back.village_mobs.iter().map(|m|m.villager.unwrap().xp).collect::<Vec<_>>(),[6,2]);
     assert!(back.village_mobs.iter().all(|m|m.villager.unwrap().workstation==work));

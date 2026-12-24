@@ -3,6 +3,8 @@ use jogo_voxel::{barrel::{self,Facing},block::{AIR,STONE,HOPPER,CRAFTING_TABLE},
  math::{IVec3,Vec3},item::{ItemRegistry,ItemStack,ITEM_BARREL,ITEM_DIAMOND,ITEM_IRON_AXE},save::{save_game_extras,load_game,PlayerSave,SaveExtras,SAVE_VERSION_BARREL},
  shell::create_world_entry,survival::{SurvivalState,GameMode},storage::ChestState,tech::TechState,world::World};
 use std::{collections::HashMap,path::PathBuf};
+#[path="support/prepared_save_identity.rs"] mod prepared_save_identity;
+
 fn main()->Result<(),Box<dyn std::error::Error>>{
  let mut args=std::env::args_os().skip(1);let out=PathBuf::from(args.next().ok_or("use dot_qa_barril <pasta-nova>")?);
  if args.next().is_some(){return Err("informe somente pasta nova".into());}std::fs::create_dir(&out)?;
@@ -22,7 +24,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  let furnaces=HashMap::new();let buttons=HashMap::new();let enchanting=HashMap::new();let anvils=HashMap::new();
  let extra=SaveExtras{furnaces:&furnaces,chests:&chests,button_timers:&buttons,enchanting:&enchanting,anvils:&anvils,tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
  save_game_extras(&w,&PlayerSave::new(pos,0.,0.,pos,st),&extra,&entry.save_path)?;
- let back=load_game(&entry.save_path)?;assert_eq!(back.versao,SAVE_VERSION_BARREL);
+ let back=load_game(&entry.save_path)?;prepared_save_identity::assert_legacy_or_persisted_seagrass(&std::fs::read(&entry.save_path)?,SAVE_VERSION_BARREL,&w,back.versao);
  for i in 0..6u8{let at=IVec3::new(3+i as i32,150,5);assert_eq!(back.world.get_block(at),Facing(i).id());assert_eq!(back.chests[&at].slots[0].unwrap().count,i+1);}
  println!("BARREL_PREPARE_QA_OK forms=6 covered=1 hopper=1 stores=8 version=77 reopened=1");Ok(())
 }

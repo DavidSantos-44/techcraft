@@ -3,6 +3,8 @@ use jogo_voxel::{honey::{self,QA_SEED},block::{AIR,STONE,HONEY_BLOCK,CRAFTING_TA
     math::{IVec3,Vec3},item::{ItemRegistry,ItemStack,ITEM_HONEY_BOTTLE,ITEM_GLASS_BOTTLE,ITEM_HONEY_BLOCK,ITEM_STONE,ITEM_IRON_PICKAXE},
     save::{save_game,load_game,PlayerSave,SAVE_VERSION_HONEY_BLOCK},shell::create_world_entry,survival::{GameMode,SurvivalState},world::World};
 use std::{collections::HashMap,path::PathBuf};
+#[path="support/prepared_save_identity.rs"] mod prepared_save_identity;
+
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut args=std::env::args_os().skip(1);let out=PathBuf::from(args.next().ok_or("use dot_qa_bloco_mel <pasta-nova>")?);
     if args.next().is_some(){return Err("informe somente pasta nova".into());}
@@ -26,7 +28,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     let entry=create_world_entry(&out.join("mundos"),"QA bloco de mel",QA_SEED,GameMode::Survival.name())?;
     save_game(&w,&PlayerSave::new(pos,0.,0.,pos,st),&HashMap::new(),&entry.save_path)?;
-    let back=load_game(&entry.save_path)?;assert_eq!(back.versao,SAVE_VERSION_HONEY_BLOCK);assert!(honey::qa_scope(&back.world));
+    let back=load_game(&entry.save_path)?;prepared_save_identity::assert_legacy_or_persisted_seagrass(&std::fs::read(&entry.save_path)?,SAVE_VERSION_HONEY_BLOCK,&w,back.versao);assert!(honey::qa_scope(&back.world));
     let count=back.world.chunks().flat_map(|c|c.blocks()).filter(|&&b|b==HONEY_BLOCK).count();
     assert_eq!(count,23); // pista 6 + parede 7 + colchão 9 + pistão 1
     println!("HONEY_PREPARE_OK honey=23 craft=1 piston=1 version=64 reopened=1");Ok(())
