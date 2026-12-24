@@ -9,7 +9,7 @@ $cjar=Geral-Real $StonecutterJavaJar $false
 $launcher=Geral-Real (Join-Path $package 'Jogar-Geral.ps1') $false
 $normal=Geral-Real (Join-Path $package 'TechCraft-Visual-B.exe') $false
 $m=Geral-Manifest $package $normal
-if($m.tipo -cne 'previa-geral-31' -or $m.qa_mesh_bitset_ab -isnot [bool] -or -not $m.qa_mesh_bitset_ab){throw 'Missing G31 comparator.'}
+if($m.tipo -cnotin @('previa-geral-31','previa-geral-32') -or $m.qa_mesh_bitset_ab -isnot [bool] -or -not $m.qa_mesh_bitset_ab){throw 'Missing G31 comparator.'}
 function MeshParents { @(Get-ChildItem -LiteralPath $package -Directory -Filter 'malha-ab-*'|Sort-Object FullName|ForEach-Object FullName) }
 function WorldsSnapshot([string[]]$Exclude=@()) {
     $rows=@()

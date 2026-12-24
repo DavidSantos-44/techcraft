@@ -52,23 +52,54 @@ pub(crate) fn root_category(luck:u8,open:bool,draw:u16)->Option<Category>{
 const FISH_WEIGHTS:[u16;4]=[60,25,2,13];
 const JUNK_WEIGHTS:[u16;13]=[17,10,10,10,10,5,2,10,5,1,10,10,10];
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum Loot{Plain(ItemId,u8),Unsupported(&'static str)}
+enum Loot{Plain(ItemId,u8),Unsupported(&'static str),#[cfg(feature="qa-rod-junk-damage")] Damaged(ItemId),#[cfg(feature="qa-rod-treasure")] TreasureRod}
+fn damaged_or_unsupported(id:ItemId,key:&'static str)->Loot{
+    #[cfg(feature="qa-rod-junk-damage")]
+    {let _=key;Loot::Damaged(id)}
+    #[cfg(not(feature="qa-rod-junk-damage"))]
+    {let _=id;Loot::Unsupported(key)}
+}
+#[cfg(feature="qa-rod-junk-damage")]
+fn damaged_remaining(max:u16,unit24:u32)->Option<u16>{
+    if !matches!(max,64|65)||unit24>=1<<24{return None;}
+    // Official 1.21.1 junk set_damage: uniform [0,0.9), add=false,
+    // primitive Java f32 operations in this order (no fused multiply).
+    let unit=unit24 as f32/16777216.0;
+    let fraction=unit*0.9f32;
+    let damage=((1.0f32-fraction)*f32::from(max)).floor()as u16;
+    Some(max-damage)
+}
+#[cfg(feature="qa-rod-junk-damage")]
+fn damaged_reward(id:ItemId,sample:u32,items:&ItemRegistry)->Result<ItemStack,&'static str>{
+    let expected=match id{item::ITEM_LEATHER_BOOTS=>65,ITEM_FISHING_ROD=>64,_=>return Err("unverified_damage_item")};
+    let mut stack=ItemStack::new(items,id,1);
+    if stack.durability!=Some(expected){return Err("unverified_damage_max");}
+    let rem=damaged_remaining(expected,sample).ok_or("unverified_damage_sample")?;
+    // Java permits damage=max; existing TechCraft DVXL cannot represent
+    // remaining=0. Do not clamp to 1 or redraw that one exact sample.
+    if rem==0{return Err("vanilla_max_damage_not_persistable");}
+    stack.durability=Some(rem);Ok(stack)
+}
+fn treasure_rod_or_unsupported()->Loot{
+    #[cfg(feature="qa-rod-treasure")]{Loot::TreasureRod}
+    #[cfg(not(feature="qa-rod-treasure"))]{Loot::Unsupported("random_enchanted_rod")}
+}
 fn loot(category:Category,jungle:bool,draw:u16)->Option<Loot>{
     use item::*;
     Some(match category{
         Category::Fish=>Loot::Plain([ITEM_COD,ITEM_SALMON,ITEM_TROPICAL_FISH,ITEM_PUFFERFISH][select(draw,&FISH_WEIGHTS)?],1),
         Category::Junk=>{
             let mut weights=JUNK_WEIGHTS;if !jungle{weights[12]=0;}
-            [Loot::Unsupported("lily_pad"),Loot::Unsupported("random_damage_leather_boots"),
+            [Loot::Unsupported("lily_pad"),damaged_or_unsupported(ITEM_LEATHER_BOOTS,"random_damage_leather_boots"),
                 Loot::Plain(ITEM_LEATHER,1),Loot::Plain(ITEM_BONE,1),
                 Loot::Plain(PotionSpec{kind:PotionKind::Water,variant:PotionVariant::Base,splash:false}.item_id(),1),
-                Loot::Plain(ITEM_STRING,1),Loot::Unsupported("random_damage_rod"),
+                Loot::Plain(ITEM_STRING,1),damaged_or_unsupported(ITEM_FISHING_ROD,"random_damage_rod"),
                 Loot::Plain(ITEM_BOWL,1),Loot::Plain(ITEM_STICK,1),Loot::Plain(ITEM_INK_SAC,10),
                 Loot::Unsupported("tripwire_hook"),Loot::Plain(ITEM_ROTTEN_FLESH,1),
                 Loot::Plain(crate::panda::ITEM_BAMBU,1)][select(draw,&weights)?]
         }
         Category::Treasure=>[Loot::Unsupported("name_tag"),Loot::Plain(ITEM_SADDLE,1),
-            Loot::Unsupported("random_enchanted_bow"),Loot::Unsupported("random_enchanted_rod"),
+            Loot::Unsupported("random_enchanted_bow"),treasure_rod_or_unsupported(),
             Loot::Unsupported("random_enchanted_book"),Loot::Plain(ITEM_NAUTILUS_SHELL,1)][select(draw,&[1;6])?],
     })
 }
@@ -131,6 +162,30 @@ impl Fishing{
                 QaReel::Caught{category,reward:ItemStack::new(items,id,count),xp:(1+self.uniform_qa(6))as u8},
             Loot::Plain(_,_)=>QaReel::Unresolved{category,key:"item_not_registered"},
             Loot::Unsupported(key)=>QaReel::Unresolved{category,key},
+            #[cfg(feature="qa-rod-treasure")]
+            Loot::TreasureRod=>{
+                let sample=(self.draw()>>40)as u32;
+                let plan=treasure_rod::choose(|request|match request{
+                    treasure_rod::Draw::Float24=>(self.draw()>>40)as u32,
+                    treasure_rod::Draw::Bounded(n)=>u32::from(self.uniform_qa(n)),
+                }).expect("bounded TechCraft draws");
+                // Complete all candidate draws even when this result
+                // cannot be represented. Never resample the selected row.
+                match treasure_rod::reward(sample,plan,items){
+                    Ok(reward)=>QaReel::Caught{category,reward,xp:(1+self.uniform_qa(6))as u8},
+                    Err(key)=>QaReel::Unresolved{category,key},
+                }
+            },
+            #[cfg(feature="qa-rod-junk-damage")]
+            Loot::Damaged(id)=>{
+                // A fresh uniform 24-bit draw from our deterministic RNG;
+                // distribution exact, no claim of Java RNG sequence.
+                let sample=(self.draw()>>40)as u32;
+                match damaged_reward(id,sample,items){
+                    Ok(reward)=>QaReel::Caught{category,reward,xp:(1+self.uniform_qa(6))as u8},
+                    Err(key)=>QaReel::Unresolved{category,key},
+                }
+            },
         }
     }
 }
@@ -174,10 +229,43 @@ fn rod_component_clock_weights_exact(){
         fish[[item::ITEM_COD,item::ITEM_SALMON,item::ITEM_TROPICAL_FISH,item::ITEM_PUFFERFISH].iter().position(|&v|v==id).unwrap()]+=1;
     }assert_eq!(fish,FISH_WEIGHTS);
     let mut junk=[0;2];for draw in 0..100{junk[usize::from(matches!(loot(Category::Junk,false,draw),Some(Loot::Unsupported(_))))]+=1;}
-    assert_eq!(junk,[61,39]); // lily17 + gear10/2 + tripwire10 =39.
+    #[cfg(not(feature="qa-rod-junk-damage"))]assert_eq!(junk,[61,39]); // lily17 + gear10/2 + tripwire10 =39.
+    #[cfg(feature="qa-rod-junk-damage")]assert_eq!(junk,[73,27]); // 12 random-damage rows now represented except zero sample.
     let mut treasure=[0;2];for draw in 0..6{treasure[usize::from(matches!(loot(Category::Treasure,false,draw),Some(Loot::Unsupported(_))))]+=1;}
-    assert_eq!(treasure,[2,4]);
+    #[cfg(not(feature="qa-rod-treasure"))]assert_eq!(treasure,[2,4]);
+    #[cfg(feature="qa-rod-treasure")]assert_eq!(treasure,[3,3]); // one conditional candidate, never all outcomes.
+
     assert_eq!(loot(Category::Junk,true,109),Some(Loot::Plain(crate::panda::ITEM_BAMBU,1)));
     assert_eq!(loot(Category::Junk,false,100),None);
-    println!("ROD_COMPONENT_CLOCK_LOOT_OK lure=4 retries=2 approach=20..80 bite=20..40 luck=4 open_closed=8 fish=60,25,2,13 junk_resolved=61/100 treasure_resolved=2/6 jungle=110 rng_sequence_claim=0");
+    println!("ROD_COMPONENT_CLOCK_LOOT_OK lure=4 retries=2 approach=20..80 bite=20..40 luck=4 open_closed=8 fish=60,25,2,13 junk_resolved={}/100 treasure_resolved=2/6 jungle=110 rng_sequence_claim=0",junk[0]);
+    #[cfg(feature="qa-rod-treasure")]println!("ROD_TREASURE_WEIGHT_SCOPE_OK unconditional=2/6 conditional_rod=1/6 unsupported_other=3/6");
 }
+
+#[cfg(all(test,feature="qa-rod-junk-damage"))]
+#[test]
+fn rod_junk_damage_exact_all_float_samples(){
+    // Independent Java primitive-arithmetic exhaustive reference, computed
+    // outside the project from the verified order of operations.
+    for (max,digest,first,last,count) in [(64,0x75adbc23cb76da1cu64,291271,58,174761),(65,0x2cad3bc84c852340u64,286790,59,143395)]{
+        let mut bins=vec![0u32;usize::from(max)+1];let mut hash=0xcbf29ce484222325u64;
+        for n in 0..1<<24{
+            let rem=damaged_remaining(max,n).unwrap();
+            bins[usize::from(rem)]+=1;hash=(hash^u64::from(rem)).wrapping_mul(0x100000001b3);
+        }
+        assert_eq!(hash,digest);assert_eq!(bins[0],1);assert_eq!(bins[1],first);assert_eq!(bins[last],count);
+        assert!(bins[last+1..].iter().all(|&n|n==0));assert_eq!(bins.iter().sum::<u32>(),1<<24);
+        assert_eq!(damaged_remaining(max,1<<24),None);
+    }
+    let items=ItemRegistry::new();
+    for (id,last) in [(item::ITEM_LEATHER_BOOTS,59),(ITEM_FISHING_ROD,58)]{
+        assert_eq!(damaged_reward(id,0,&items),Err("vanilla_max_damage_not_persistable"));
+        let s=damaged_reward(id,(1<<24)-1,&items).unwrap();
+        assert_eq!(s.durability,Some(last));assert!(s.name.is_none()&&s.enchants.is_empty()&&s.components.is_empty());
+        assert_eq!(s.count,1);assert_eq!(s.item,id);assert!(item::persistable_stack(s,&items));
+    }
+    assert_eq!(damaged_reward(item::ITEM_STONE,1,&items),Err("unverified_damage_item"));
+    println!("ROD_JUNK_DAMAGE_FLOAT_OK samples=33554432 zero_refused=2 rod_max=58 boots_max=59 java_digest=2 weighted_junk=73/100 rng_sequence_claim=0");
+}
+
+#[cfg(feature="qa-rod-treasure")]
+mod treasure_rod;

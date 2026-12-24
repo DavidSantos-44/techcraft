@@ -215,4 +215,68 @@ mod tests{
         std::fs::remove_file(entry.dir.join(WORLD_MARKER)).unwrap();assert!(!app.wolf_repair_scope());
         println!("WOLF_HEALTH_APP_OK normal_off=1 standing=1 health10_26_28_40=1 last_unit2=1 creative_retains=1 fish_refused=1 full_no_debit=1 metadata=1 reopens=2 native_v88=1 marker_refused=1 source_unchanged=1");
     }
+
+    #[cfg(feature="qa-wolf-armor-absorb")]
+    #[test]
+    fn wolf_armor_absorb_app_melee_break_and_reopen(){
+        use crate::item::ITEM_IRON_SWORD;
+        let root=std::env::temp_dir().join(format!("tc-wolf-absorb-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();let _clean=Scratch(root.clone());
+        std::fs::write(root.join(ROOT_MARKER),ROOT_MAGIC).unwrap();
+        let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA reparo armadura lobo",SEED,GameMode::Survival.name()).unwrap();
+        assert_eq!(entry.slug,SLUG);std::fs::write(entry.dir.join(WORLD_MARKER),WORLD_MAGIC).unwrap();
+        let mut world=World::new(SEED);let pos=Vec3::new(8.5,150.,8.5);let feet=Vec3::new(8.5,150.,11.);
+        for x in 5..=11{for z in 5..=12{
+            world.set_block_quiet(IVec3::new(x,149,z),STONE);
+            for y in 150..=153{world.set_block_quiet(IVec3::new(x,y,z),AIR);}
+        }}
+        let r=ItemRegistry::new();let mut armor=ItemStack::new(&r,ITEM_WOLF_ARMOR,1);
+        armor.durability=Some(3);armor.name=ItemName::new("Escudo QA");
+        let id=91012401;let record=WolfRecord{id,rng:9,pos,yaw:0.,health:10.,anger:0.,tamed:true,sitting:true,
+            collar:DyeColor::Blue,variant:WolfVariant::Woods,armor:Some(armor)};
+        assert!(world.set_wolf_records(&[record]));
+        let mut player=SurvivalState::new();let sword=ItemStack::new(&r,ITEM_IRON_SWORD,1);
+        player.inventory.slots[1]=Some(sword);
+        let camera=Player::new(feet);let d=pos+Vec3::new(0.,0.4,0.)-camera.eye();
+        let ps=save::PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,player);
+        save::save_game(&world,&ps,&HashMap::new(),&entry.save_path).unwrap();
+        let original=std::fs::read(&entry.save_path).unwrap();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        let open=|a:&mut App|{
+            a.load_save_in_preview_scope(&entry.save_path,None).unwrap();a.current_world=Some(entry.clone());
+            a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;a.attack_cooldown=0.;
+        };
+        let verify=|a:&App,hp:f32,left:Option<u16>|{
+            let m=a.mobs.iter().find(|m|m.id==id).unwrap();assert_eq!(m.health,hp);
+            assert_eq!(m.wolf_armor(),left.map(|d|{let mut s=armor;s.durability=Some(d);s}));
+            assert_eq!((m.wolf_collar(),m.wolf_variant()),(DyeColor::Blue,WolfVariant::Woods));
+        };
+        open(&mut app);assert!(!app.wolf_repair_scope());assert!(app.attack_tick());verify(&app,9.,Some(3));
+        assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
+        open(&mut app);app.wolf_repair_test_root=Some(root.clone());assert!(app.wolf_repair_scope());
+        #[cfg(feature="qa-camaras")]
+        {
+            // Unsupported specialized mace source remains fail-closed in this
+            // signed melee slice rather than silently using plain damage.
+            let mace=ItemStack::new(&app.items,crate::camara_desafio::MACA,1);
+            app.survival.inventory.slots[3]=Some(mace);app.survival.inventory.selected=3;
+            assert!(app.attack_tick());verify(&app,10.,Some(3));
+            assert_eq!(app.survival.inventory.slots[3],Some(mace));assert_eq!(app.attack_cooldown,0.);
+            app.survival.inventory.slots[3]=None;app.survival.inventory.selected=0;
+            println!("WOLF_ARMOR_MIXED_MACE_REFUSED intact=1 debit0=1 cooldown0=1");
+        }
+        assert!(app.attack_tick());verify(&app,10.,Some(2));assert!(!app.mobs.iter().find(|m|m.id==id).unwrap().wolf_sitting());
+        assert!(app.save_game(),"{}",app.error_message);open(&mut app);verify(&app,10.,Some(2));
+        assert_eq!(save::load_game(&entry.save_path).unwrap().versao,save::SAVE_VERSION_WOLF_ARMOR);
+        app.survival.inventory.selected=1;
+        assert!(attack_damage(app.held_stack(),&app.items)>2.);
+        assert!(app.attack_tick());verify(&app,10.,None);
+        assert_eq!(app.survival.inventory.slots[1].unwrap().durability,sword.durability.map(|d|d-1));
+        assert!(app.save_game(),"{}",app.error_message);open(&mut app);verify(&app,10.,None);
+        app.survival.inventory.selected=0;assert!(app.attack_tick());verify(&app,9.,None);
+        assert!(app.save_game(),"{}",app.error_message);open(&mut app);verify(&app,9.,None);
+        assert!(save::load_game(&entry.save_path).unwrap().world.wolf_records()[0].armor.is_none());
+        std::fs::remove_file(entry.dir.join(WORLD_MARKER)).unwrap();assert!(!app.wolf_repair_scope());
+        println!("WOLF_ARMOR_ABSORB_APP_OK normal_off=1 hand3_2=1 hp10=2 final_break=1 overflow0=1 sword_wear=1 stands=1 unarmored_hp9=1 reopens=3 native_v88=1 metadata=1 marker_refused=1 source_unchanged=1");
+    }
 }

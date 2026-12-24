@@ -6,7 +6,7 @@ function Add-Geral31MeshBitset([string]$OutputRoot){
     $package=Geral-Real $OutputRoot $true
     $normal=Geral-Real (Join-Path $package 'TechCraft-Visual-B.exe') $false
     $m=Geral-Manifest $package $normal
-    if($m.tipo -cne 'previa-geral-31' -or $null -ne $m.PSObject.Properties['qa_mesh_bitset_ab'] -or $null -ne $m.PSObject.Properties['malha_bitset_helper_sha256']){throw 'Bitset exige Geral31 final sem capability anterior.'}
+    if($m.tipo -cnotin @('previa-geral-31','previa-geral-32') -or $null -ne $m.PSObject.Properties['qa_mesh_bitset_ab'] -or $null -ne $m.PSObject.Properties['malha_bitset_helper_sha256']){throw 'Bitset exige Geral31 final sem capability anterior.'}
     $prep=Geral-Real (Join-Path $package 'Preparar-Malha-AB.exe') $false
     Assert-GeralHelper $package $prep 'malha_preparador_sha256' $m
     $oldHelper=Geral-Real (Join-Path $package 'Jogar-Malha-AB.ps1') $false

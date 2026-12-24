@@ -18,7 +18,7 @@ def snapshot(root):
     return {rel:digest(root/rel) for rel in FILES}
 def main():
     suffix='.exe' if os.name=='nt' else ''
-    bins=pathlib.Path(sys.argv[1]).resolve()
+    bins=pathlib.Path(sys.argv[1]).resolve();g32='--g32-extended' in sys.argv[2:]
     with tempfile.TemporaryDirectory(prefix='tc-snowball-g31-') as td:
         base=pathlib.Path(td).resolve();package=base/'package';package.mkdir()
         exe=package/('TechCraft-QA'+suffix);shutil.copy2(bins/('jogo-voxel-david'+suffix),exe)
@@ -52,9 +52,10 @@ def main():
         }
         for rel,data in markers.items():write(root/rel,data)
         write(root/'atualizador.txt','off\n')
-        kind='previa-geral-31';source=os.environ['GITHUB_SHA'];sha=digest(exe)
+        kind='previa-geral-32' if g32 else 'previa-geral-31';source=os.environ['GITHUB_SHA'];sha=digest(exe)
         m=package/'previa-manifesto.json';ident={'tipo':kind,'fonte':source,'sha256':'0'*64,'sha256_qa':sha,'qa_golem_repair':True,
             'qa_omen_app':True,'qa_feather_room':True,'qa_wolf_care':True,'qa_rod_room':True,'qa_snowball_room':True}
+        if g32:ident.update(qa_rod_extended_loot=True,qa_wolf_absorption=True)
         write(m,json.dumps(ident));root_marker(root,kind,source,sha,'T','qa-end-nativo')
         jar=package/'synthetic.jar'
         with zipfile.ZipFile(jar,'w') as z:z.writestr('fixture.txt','synthetic no assets')

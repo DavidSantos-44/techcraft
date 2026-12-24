@@ -39,6 +39,7 @@ def main():
     parser.add_argument("--rod-stage-exe",type=Path)
     parser.add_argument("--rod-out",type=Path)
     parser.add_argument("--snowball-scope",action="store_true")
+    parser.add_argument("--g32-extended",action="store_true")
     parser.add_argument("--source",required=True)
     parser.add_argument("--out",required=True,type=Path)
     args=parser.parse_args()
@@ -51,11 +52,15 @@ def main():
         exe=package/("jogo-qa.exe" if os.name=="nt" else "jogo-qa");shutil.copy2(exe_source,exe)
         exe_hash=sha(exe)
         root=package/"qa-end-nativo";(root/"mundos").mkdir(parents=True)
-        identity={"tipo":"previa-geral-31","fonte":args.source,"sha256":"0"*64,"sha256_qa":exe_hash,"qa_golem_repair":True,"qa_omen_app":True,"qa_feather_room":True,"qa_wolf_care":True}
+        kind="previa-geral-32" if args.g32_extended else "previa-geral-31"
+        identity={"tipo":kind,"fonte":args.source,"sha256":"0"*64,"sha256_qa":exe_hash,"qa_golem_repair":True,"qa_omen_app":True,"qa_feather_room":True,"qa_wolf_care":True}
         if args.rod_stage_exe:identity["qa_rod_room"]=True
         if args.snowball_scope:identity["qa_snowball_room"]=True
+        if args.g32_extended:
+            assert args.rod_stage_exe and args.snowball_scope
+            identity.update(qa_rod_extended_loot=True,qa_wolf_absorption=True)
         write(package/"previa-manifesto.json",json.dumps(identity))
-        write(root/"techcraft-geral-root.txt",f"TECHCRAFT GERAL ROOT 1\nmode=T\ntipo=previa-geral-31\nsource={args.source}\nexe_sha256={exe_hash}\nrelative=qa-end-nativo")
+        write(root/"techcraft-geral-root.txt",f"TECHCRAFT GERAL ROOT 1\nmode=T\ntipo={kind}\nsource={args.source}\nexe_sha256={exe_hash}\nrelative=qa-end-nativo")
         write(root/"atualizador.txt","off\n")
         write(root/"qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n")
         write(root/"qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")
@@ -109,7 +114,7 @@ def main():
         # Direct generic T request with exact executable/room hashes is
         # insufficient when capability absent. Refuse before App opens.
         m=probe/"previa-manifesto.json";original=m.read_bytes();data=json.loads(original)
-        del data["qa_feather_room"];data.pop("qa_rod_room",None);m.write_text(json.dumps(data),encoding="utf8")
+        del data["qa_feather_room"];data.pop("qa_rod_room",None);data.pop("qa_rod_extended_loot",None);m.write_text(json.dumps(data),encoding="utf8")
         assert "TECHCRAFT_LAUNCH_ROOT_REFUSED Flags" in run(pexe,proot,pjar,"--techcraft-qa-feather-probe",ok=False)
         assert sha(save)==before;m.write_bytes(original)
 
@@ -133,9 +138,14 @@ def main():
             rroot=rod_probe/"qa-end-nativo";rexe=rod_probe/exe.name;rjar=rod_probe/jar.name
             rsave=rroot/"mundos/qa-rod-fishing/mundo.dvxl";before=sha(rsave)
             run(rexe,rroot,rjar,"--techcraft-qa-rod-probe",t=False,ok=False)
-            m=rod_probe/"previa-manifesto.json";orig=m.read_bytes();data=json.loads(orig);del data["qa_rod_room"];m.write_text(json.dumps(data),encoding="utf8")
+            m=rod_probe/"previa-manifesto.json";orig=m.read_bytes();data=json.loads(orig);del data["qa_rod_room"];data.pop("qa_rod_extended_loot",None);m.write_text(json.dumps(data),encoding="utf8")
             assert "TECHCRAFT_LAUNCH_ROOT_REFUSED Flags" in run(rexe,rroot,rjar,"--techcraft-qa-rod-probe",ok=False)
             assert sha(rsave)==before;m.write_bytes(orig)
+            if args.g32_extended:
+                data=json.loads(orig);del data["qa_rod_extended_loot"];m.write_text(json.dumps(data),encoding="utf8")
+                assert "TECHCRAFT_LAUNCH_ROOT_REFUSED Flags" in run(rexe,rroot,rjar,"--techcraft-qa-rod-probe",ok=False)
+                assert sha(rsave)==before;m.write_bytes(orig)
+                print("GERAL32_ROD_NEW_CAP_NEGATIVE_OK absent=1 no_save=1")
             marker=rroot/"mundos/qa-rod-fishing/qa-rod-room.txt";old=marker.read_bytes();marker.write_bytes(b"wrong marker")
             assert "TECHCRAFT_LAUNCH_ROOT_REFUSED Marker" in run(rexe,rroot,rjar,"--techcraft-qa-rod-probe",ok=False)
             assert sha(rsave)==before;marker.write_bytes(old)

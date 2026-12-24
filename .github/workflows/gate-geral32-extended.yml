@@ -1,0 +1,77 @@
+name: QA Geral32 extended fishing and wolf absorption adapter
+on:
+  push:
+    branches: ['dot/qa-geral32-extended-adapter']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: off
+  TEXTURAS_MINECRAFT: off
+  DADOS_MINECRAFT: off
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-feather-runtime-room,qa-wolf-health-care,qa-rod-runtime-room,qa-player-snowball-runtime,qa-rod-treasure,qa-wolf-armor-absorb'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact scoped manifest and complete represented numeric cores
+        run: |
+          foreach($case in @(@('geral32_extended_loot_absorb_manifest_requires_parent','GERAL32_EXTENDED_CAPABILITY_OK old_refused=1 future_refused=1 parent_refused=1 malformed_refused=2 optional_off=1 previous_caps=6 binary_identities=3'),@('wolf_armor_absorb','WOLF_ARMOR_ABSORB_APP_OK'),@('rod_junk_damage_exact_all_float_samples','ROD_JUNK_DAMAGE_FLOAT_OK'),@('treasure_rod_exact_pool_and_damage','ROD_TREASURE'),@('rod_component_clock_weights_exact','ROD_COMPONENT_CLOCK_LOOT_OK'))){
+            $o=@(cargo +stable test --locked --features $env:FEATURES --lib $case[0] -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$o|Write-Output
+            if($status -ne 0 -or -not($o -cmatch $case[1])){throw "G32 exact test $($case[0])"}
+          }
+      - name: Actual G32 game identity and four native scene preparers
+        run: |
+          cargo +stable build --locked --features $env:FEATURES --bin jogo-voxel-david --example qa_wolf_care_stage --example qa_feather_runtime_stage --example qa_rod_runtime_stage --example qa_snowball_scene
+          if($LASTEXITCODE -ne 0){throw 'G32 actual game and preparers'}
+      - name: Actual G32 fishing, wolf, feather and snowball transactions
+        run: |
+          $ext=if($IsWindows){'.exe'}else{''}
+          $f=Join-Path $env:RUNNER_TEMP ('tc-g32-feather-'+[guid]::NewGuid().ToString('N'))
+          $r=Join-Path $env:RUNNER_TEMP ('tc-g32-rod-'+[guid]::NewGuid().ToString('N'))
+          $out=@(python ../qa-trabalho/integracao/feather_runtime_room_process.py --exe "target/debug/jogo-voxel-david$ext" --stage-exe "target/debug/examples/qa_feather_runtime_stage$ext" --rod-stage-exe "target/debug/examples/qa_rod_runtime_stage$ext" --source $env:GITHUB_SHA --out $f --rod-out $r --snowball-scope --g32-extended)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GERAL32_ROD_NEW_CAP_NEGATIVE_OK absent=1 no_save=1') -or -not($out -cmatch 'ROD_RUNTIME_COPY_OK') -or -not($out -cmatch 'ROD_JUNK_DAMAGE_APP_OK') -or -not($out -cmatch 'ROD_TREASURE.*APP_OK')){throw 'G32 actual fishing and Feather proof'}
+          $out=@(python ../qa-trabalho/integracao/wolf_care_room_process.py --exe "target/debug/jogo-voxel-david$ext" --stage-exe "target/debug/examples/qa_wolf_care_stage$ext" --source $env:GITHUB_SHA --rod-scope --snowball-scope --g32-extended)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GERAL32_WOLF_NEW_CAP_NEGATIVES_OK absent2=1 no_save=1') -or -not($out -cmatch 'WOLF_CARE_PROCESS_OK') -or -not($out -cmatch 'WOLF_CARE_COPY_OK.*prior_markers=14 probe_copy=1')){throw 'G32 actual Wolf proof'}
+          $out=@(python scripts/Test-SnowballRuntime.py target/debug --g32-extended)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'PLAYER_SNOWBALL_G31_PROCESS_OK.*prior_markers=14 source_unchanged=1 other_t_unmodified=1')){throw 'G32 actual Snowball inheritance'}
+      - name: Actual stage assembler preserves eleven native rooms with no extra IDs or files
+        if: runner.os == 'Windows'
+        run: |
+          cargo +stable build --locked --features $env:FEATURES --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural --example qa_pearl_runtime_stage --example dot_qa_mansion_stage --example dot_qa_golem_repair --example qa_omen_runtime_stage --example qa_feather_runtime_stage --example qa_wolf_care_stage --example qa_rod_runtime_stage --example qa_snowball_scene
+          if($LASTEXITCODE -ne 0){throw 'Eleven independent native preparers'}
+          $out=@(./qa/visual-b/testa-geral32-extended-combined.ps1 -Examples (Resolve-Path 'target/debug/examples').Path -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA)
+          $out|Write-Output
+          if($out -cnotcontains 'GERAL32_EXTENDED_COMBINED_STAGE_OK worlds=11 files=40 added=42 capabilities=8 refusals=15 source_unchanged=2 synthetic_binary=1 package=0'){throw 'G32 consolidated stage exact contract'}
+      - name: Normal and dedicated C bindings never acquire new capabilities
+        run: |
+          $out=@(cargo +stable test --locked --features qa-local-log-ends,qa-stonecutter-runtime --lib geral32_extended -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GERAL32_EXTENDED_OTHER_SCOPE_OK normal=1 N=1 C=1')){throw 'G32 non-T selector'}
+          cargo +stable check --locked --all-targets
+          if($LASTEXITCODE -ne 0){throw 'ordinary feature-off build'}

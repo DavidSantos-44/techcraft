@@ -51,6 +51,7 @@ def main():
     ap.add_argument("--source", required=True)
     ap.add_argument("--rod-scope", action="store_true")
     ap.add_argument("--snowball-scope", action="store_true")
+    ap.add_argument("--g32-extended", action="store_true")
     args = ap.parse_args()
     assert len(args.source) == 40 and all(c in "0123456789abcdef" for c in args.source)
     source_exe, prep = args.exe.resolve(strict=True), args.stage_exe.resolve(strict=True)
@@ -109,14 +110,18 @@ def main():
         for rel, data in markers.items():
             write(root / rel, data)
         manifest = package / "previa-manifesto.json"
-        ident = {"tipo": "previa-geral-31", "fonte": args.source, "sha256": "0"*64,
+        kind = "previa-geral-32" if args.g32_extended else "previa-geral-31"
+        ident = {"tipo": kind, "fonte": args.source, "sha256": "0"*64,
                  "sha256_qa": sha(exe), "qa_golem_repair": True, "qa_omen_app": True,
                  "qa_feather_room": True, "qa_wolf_care": True}
         if args.rod_scope: ident["qa_rod_room"]=True
         if args.snowball_scope: ident["qa_snowball_room"]=True
+        if args.g32_extended:
+            assert args.rod_scope and args.snowball_scope
+            ident.update(qa_rod_extended_loot=True,qa_wolf_absorption=True)
         write(manifest, json.dumps(ident))
         write(root / "techcraft-geral-root.txt",
-              f"TECHCRAFT GERAL ROOT 1\nmode=T\ntipo=previa-geral-31\nsource={args.source}\nexe_sha256={sha(exe)}\nrelative=qa-end-nativo")
+              f"TECHCRAFT GERAL ROOT 1\nmode=T\ntipo={kind}\nsource={args.source}\nexe_sha256={sha(exe)}\nrelative=qa-end-nativo")
         write(root / "atualizador.txt", "off\n")
         jar = package / "fixture.jar"
         write(jar, "selector path only; no assets")
@@ -125,11 +130,19 @@ def main():
         launch(exe, root, jar, t=False, ok=False)
         data = dict(ident)
         del data["qa_wolf_care"]
+        data.pop("qa_wolf_absorption",None)
         write(manifest, json.dumps(data))
         assert "TECHCRAFT_LAUNCH_ROOT_REFUSED Flags" in launch(exe, root, jar, ok=False)
         write(manifest, json.dumps(dict(ident, tipo="previa-geral-30")))
         assert "TECHCRAFT_LAUNCH_ROOT_REFUSED Manifest" in launch(exe, root, jar, ok=False)
         write(manifest, json.dumps(ident))
+        if args.g32_extended:
+            for cap in ("qa_wolf_absorption","qa_rod_extended_loot"):
+                data=dict(ident);del data[cap];write(manifest,json.dumps(data))
+                assert "TECHCRAFT_LAUNCH_ROOT_REFUSED Flags" in launch(exe,root,jar,ok=False)
+                assert sha(save)==original[FILES[2]]
+            write(manifest,json.dumps(ident))
+            print("GERAL32_WOLF_NEW_CAP_NEGATIVES_OK absent2=1 no_save=1")
         marker = root / FILES[3]
         old_marker = marker.read_bytes()
         write(marker, "wrong marker")

@@ -252,7 +252,7 @@ try {
         $helper=Join-Path $PSScriptRoot 'Jogar-Malha-Bitset-AB.ps1'
         $prep=Join-Path $PSScriptRoot 'Preparar-Malha-AB.exe'
         $manifest=Geral-Manifest $PSScriptRoot $exe
-        if($manifest.tipo -cne 'previa-geral-31' -or $manifest.qa_mesh_bitset_ab -isnot [bool] -or -not $manifest.qa_mesh_bitset_ab){throw 'B0/B1 exige capability Geral31.'}
+        if($manifest.tipo -cnotin @('previa-geral-31','previa-geral-32') -or $manifest.qa_mesh_bitset_ab -isnot [bool] -or -not $manifest.qa_mesh_bitset_ab){throw 'B0/B1 exige capability Geral31.'}
         Assert-GeralHelper $PSScriptRoot $helper 'malha_bitset_helper_sha256' $manifest
         Assert-GeralHelper $PSScriptRoot $prep 'malha_preparador_sha256' $manifest
         if ($CheckOnly) { Write-Output 'GENERAL_MESH_BITSET_AB_PREFLIGHT_OK'; exit 0 }

@@ -52,6 +52,8 @@ qa-item-components-live = []
 qa-feather-runtime-room = ["render","qa-item-components-live","qa-pearl-kinematics"]
 # Builds the same private ICM1 transaction, separate signed room capability.
 qa-rod-runtime-room = ["qa-feather-runtime-room"]
+qa-rod-junk-damage = ["qa-rod-runtime-room"]
+qa-rod-treasure = ["qa-rod-junk-damage"]
 # Isolated player snowball core; never changes the ordinary use handler.
 qa-player-snowball-core = ["qa-pearl-kinematics"]
 qa-player-snowball-flight = ["qa-player-snowball-core"]
@@ -61,6 +63,7 @@ qa-local-log-ends = []
 # Exact equipped wolf armor repair in dedicated authenticated QA scene.
 qa-wolf-armor-repair = []
 qa-wolf-health-care = ["qa-wolf-armor-repair"]
+qa-wolf-armor-absorb = ["qa-wolf-armor-repair"]
 # Approximate Muse natural birch/nests: explicit disposable QA only.
 qa-natural-bees = []
 # Exact row-local flower transition scan, opt-in until measured.

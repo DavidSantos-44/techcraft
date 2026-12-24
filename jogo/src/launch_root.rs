@@ -128,7 +128,7 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,stonecutter_exe:Option<String>}
+struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,stonecutter_exe:Option<String>}
 impl Manifest{
     fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
@@ -147,51 +147,61 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;if !hex(raw,64)||raw.eq_ignore_ascii_case(&exe){return Err(Error::Manifest);}Some(raw.to_ascii_lowercase())}
     };
-    if matches!(version,28|29|30|31)&&qa_exe.is_none(){return Err(Error::Manifest);}
+    if matches!(version,28|29|30|31|32)&&qa_exe.is_none(){return Err(Error::Manifest);}
     let golem_repair=match json.get("qa_golem_repair") {
         None=>false,
-        Some(value) if matches!(version,29|30|31) && qa_exe.is_some() && value.as_bool()==Some(true)=>true,
+        Some(value) if matches!(version,29|30|31|32) && qa_exe.is_some() && value.as_bool()==Some(true)=>true,
         Some(_)=>return Err(Error::Manifest),
     };
     let omen_app=match json.get("qa_omen_app") {
         None=>false,
-        Some(value) if matches!(version,30|31) && qa_exe.is_some() && value.as_bool()==Some(true)=>true,
+        Some(value) if matches!(version,30|31|32) && qa_exe.is_some() && value.as_bool()==Some(true)=>true,
         Some(_)=>return Err(Error::Manifest),
     };
     let feather_room=match json.get("qa_feather_room"){
         None=>false,
-        Some(value) if matches!(version,30|31)&&qa_exe.is_some()&&value.as_bool()==Some(true)=>true,
+        Some(value) if matches!(version,30|31|32)&&qa_exe.is_some()&&value.as_bool()==Some(true)=>true,
         Some(_)=>return Err(Error::Manifest),
     };
     let wolf_care=match json.get("qa_wolf_care"){
         None=>false,
-        Some(value) if version==31&&qa_exe.is_some()&&value.as_bool()==Some(true)=>true,
+        Some(value) if matches!(version,31|32)&&qa_exe.is_some()&&value.as_bool()==Some(true)=>true,
         Some(_)=>return Err(Error::Manifest),
     };
     let rod_room=match json.get("qa_rod_room"){
         None=>false,
-        Some(value) if version==31&&qa_exe.is_some()&&feather_room&&value.as_bool()==Some(true)=>true,
+        Some(value) if matches!(version,31|32)&&qa_exe.is_some()&&feather_room&&value.as_bool()==Some(true)=>true,
         Some(_)=>return Err(Error::Manifest),
     };
     let snowball_room=match json.get("qa_snowball_room"){
         None=>false,
-        Some(value) if version==31&&qa_exe.is_some()&&value.as_bool()==Some(true)=>true,
+        Some(value) if matches!(version,31|32)&&qa_exe.is_some()&&value.as_bool()==Some(true)=>true,
         Some(_)=>return Err(Error::Manifest),
     };
     let mesh_bitset_ab=match json.get("qa_mesh_bitset_ab"){
         None if json.get("malha_bitset_helper_sha256").is_none()=>false,
-        Some(value) if version==31&&qa_exe.is_some()&&value.as_bool()==Some(true)
+        Some(value) if matches!(version,31|32)&&qa_exe.is_some()&&value.as_bool()==Some(true)
             &&json.get("malha_bitset_helper_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))
             &&json.get("malha_preparador_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))=>true,
         _=>return Err(Error::Manifest),
     };
+    let rod_extended_loot=match json.get("qa_rod_extended_loot"){
+        None=>false,
+        Some(value) if version==32&&qa_exe.is_some()&&rod_room&&value.as_bool()==Some(true)=>true,
+        Some(_)=>return Err(Error::Manifest),
+    };
+    let wolf_absorption=match json.get("qa_wolf_absorption"){
+        None=>false,
+        Some(value) if version==32&&qa_exe.is_some()&&wolf_care&&value.as_bool()==Some(true)=>true,
+        Some(_)=>return Err(Error::Manifest),
+    };
     let stonecutter_exe=match json.get("sha256_stonecutter"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
-            if !matches!(version,29|30|31)||qa_exe.is_none()||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
+            if !matches!(version,29|30|31|32)||qa_exe.is_none()||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
-    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,stonecutter_exe})
+    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,rod_extended_loot,wolf_absorption,stonecutter_exe})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
@@ -416,7 +426,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // Um binário Astra só pode executar T com manifesto explícito dual;
     // o normal não pode abrir T de um manifesto dual. Legacy single segue
     // intocado quando as duas features estão ausentes.
-    if stonecutter&&(!cfg!(feature="qa-stonecutter-runtime")||ASTRA_ANY||!matches!(m.kind.as_str(),"previa-geral-29"|"previa-geral-30"|"previa-geral-31")||m.stonecutter_exe.is_none()){return Err(Error::Flags);}
+    if stonecutter&&(!cfg!(feature="qa-stonecutter-runtime")||ASTRA_ANY||!matches!(m.kind.as_str(),"previa-geral-29"|"previa-geral-30"|"previa-geral-31"|"previa-geral-32")||m.stonecutter_exe.is_none()){return Err(Error::Flags);}
     let wants_astra=mode=="T"&&m.qa_exe.is_some()&&!stonecutter;
     if wants_astra!=ASTRA_ANY || (wants_astra&&!ASTRA_BOTH){return Err(Error::Flags);}
     if sha256_hex(&read(&exe,MAX_HASH_FILE)?)!=m.hash_for_scope(mode,stonecutter){return Err(Error::Manifest);}
@@ -426,23 +436,28 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     if found.strip_suffix('\n').unwrap_or(&found)!=marker(&m,mode,&relative){return Err(Error::Marker);}
     tree(&root)?;
     if wants_astra{
-        if matches!(m.kind.as_str(),"previa-geral-30"|"previa-geral-31")&&m.feather_room!=cfg!(feature="qa-feather-runtime-room"){return Err(Error::Flags);}
+        if matches!(m.kind.as_str(),"previa-geral-30"|"previa-geral-31"|"previa-geral-32")&&m.feather_room!=cfg!(feature="qa-feather-runtime-room"){return Err(Error::Flags);}
         if m.feather_room{feather_scene_scope(&root)?;}
-        if m.kind=="previa-geral-31"{
+        if matches!(m.kind.as_str(),"previa-geral-31"|"previa-geral-32"){
             let repair=cfg!(feature="qa-wolf-armor-repair");let health=cfg!(feature="qa-wolf-health-care");
             if repair!=health||m.wolf_care!=(repair&&health){return Err(Error::Flags);}
             if m.wolf_care{wolf_care_scene_scope(&root)?;}
         }
-        if m.kind=="previa-geral-31"&&m.rod_room!=cfg!(feature="qa-rod-runtime-room"){return Err(Error::Flags);}
-        if m.rod_room{rod_scene_scope(&root)?;}
-        if m.kind=="previa-geral-31"&&m.snowball_room!=cfg!(feature="qa-player-snowball-runtime"){return Err(Error::Flags);}
+        if matches!(m.kind.as_str(),"previa-geral-31"|"previa-geral-32")&&m.rod_room!=cfg!(feature="qa-rod-runtime-room"){return Err(Error::Flags);}
+        if m.rod_room{
+            let junk=cfg!(feature="qa-rod-junk-damage");let treasure=cfg!(feature="qa-rod-treasure");
+            if junk!=treasure||m.rod_extended_loot!=(junk&&treasure){return Err(Error::Flags);}
+            rod_scene_scope(&root)?;
+        }
+        if m.wolf_care&&m.wolf_absorption!=cfg!(feature="qa-wolf-armor-absorb"){return Err(Error::Flags);}
+        if matches!(m.kind.as_str(),"previa-geral-31"|"previa-geral-32")&&m.snowball_room!=cfg!(feature="qa-player-snowball-runtime"){return Err(Error::Flags);}
         if m.snowball_room{snowball_scene_scope(&root)?;}
         astra_scope(&root)?;
-        if matches!(m.kind.as_str(),"previa-geral-28"|"previa-geral-29"|"previa-geral-30"|"previa-geral-31"){
+        if matches!(m.kind.as_str(),"previa-geral-28"|"previa-geral-29"|"previa-geral-30"|"previa-geral-31"|"previa-geral-32"){
             if !cfg!(feature="qa-pearl-runtime"){return Err(Error::Flags);}
             pearl_scope(&root)?;
         }
-        if matches!(m.kind.as_str(),"previa-geral-29"|"previa-geral-30"|"previa-geral-31"){
+        if matches!(m.kind.as_str(),"previa-geral-29"|"previa-geral-30"|"previa-geral-31"|"previa-geral-32"){
             mansion_scene_scope(&root)?;
             if m.golem_repair != cfg!(feature="qa-golem-repair") {return Err(Error::Flags);}
             if m.golem_repair {golem_scene_scope(&root)?;}
@@ -616,7 +631,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
 #[cfg(all(test,feature="qa-omen-app"))]
 pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
-    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,stonecutter_exe:None};
+    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,rod_extended_loot:false,wolf_absorption:false,stonecutter_exe:None};
     fs::write(&exe,code).map_err(|_|Error::Io)?;
     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
@@ -764,15 +779,22 @@ fn geral31_wolf_care_capability_and_prior_identities_exact(){
 
 #[cfg(all(test,not(feature="qa-camaras"),not(feature="qa-cidade-ancestral")))]
 #[test]
-fn geral31_wolf_off_real_selector_never_grants_normal_or_c(){
-    let package=std::env::temp_dir().join(format!("tc-g31-wolf-off-{}",std::process::id()));
+fn geral31_wolf_off_real_selector_never_grants_normal_or_c(){ordinary_t_caps_off(31);}
+#[cfg(all(test,not(feature="qa-camaras"),not(feature="qa-cidade-ancestral")))]
+#[test]
+fn geral32_extended_off_real_selector_never_grants_normal_or_c(){ordinary_t_caps_off(32);}
+#[cfg(all(test,not(feature="qa-camaras"),not(feature="qa-cidade-ancestral")))]
+fn ordinary_t_caps_off(version:u16){
+
+    let package=std::env::temp_dir().join(format!("tc-g{version}-wolf-off-{}",std::process::id()));
     fs::create_dir(&package).unwrap();
     struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
     let _guard=Guard(package.clone());let p=package.canonicalize().unwrap();
     let exe=p.join("TechCraft-Visual-B.exe");fs::write(&exe,b"normal identity probe").unwrap();
     let stc=p.join("TechCraft-Stonecutter.exe");fs::write(&stc,b"third identity probe").unwrap();
     let n=sha256_hex(b"normal identity probe");let q=sha256_hex(b"qa identity probe");let c=sha256_hex(b"third identity probe");let src="d".repeat(40);
-    fs::write(p.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-31","fonte":"{src}","sha256":"{n}","sha256_qa":"{q}","sha256_stonecutter":"{c}","qa_feather_room":true,"qa_omen_app":true,"qa_golem_repair":true,"qa_wolf_care":true,"qa_rod_room":true,"qa_snowball_room":true}}"#)).unwrap();
+    let new_caps=if version==32{r#","qa_rod_extended_loot":true,"qa_wolf_absorption":true"#}else{""};
+    fs::write(p.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-{version}","fonte":"{src}","sha256":"{n}","sha256_qa":"{q}","sha256_stonecutter":"{c}","qa_feather_room":true,"qa_omen_app":true,"qa_golem_repair":true,"qa_wolf_care":true,"qa_rod_room":true,"qa_snowball_room":true{new_caps}}}"#)).unwrap();
     let m=manifest(&p).unwrap();let jar=p.join("fixture.jar");fs::write(&jar,b"identity path only").unwrap();
     let nr=p.join("mundo-livre");fs::create_dir_all(nr.join("mundos")).unwrap();
     fs::write(nr.join("atualizador.txt"),"off").unwrap();fs::write(nr.join(ROOT_MARKER),marker(&m,"N","mundo-livre")).unwrap();
@@ -795,7 +817,8 @@ fn geral31_wolf_off_real_selector_never_grants_normal_or_c(){
         e.insert(STC_FLAG.into(),"1".into());e.insert(STC_ROOT.into(),cr.as_os_str().into());
         let b=select(&stc,&cr,&Env(e)).unwrap();assert!(!b.wolf_care&&!b.rod_room&&!b.snowball_room&&!b.feather_room&&!b.omen_app&&b.stonecutter_jar.is_some());
     }
-    println!("GERAL31_WOLF_OTHER_SCOPE_OK normal=1 N=1 C={}",usize::from(cfg!(feature="qa-stonecutter-runtime")));
+    if version==31{println!("GERAL31_WOLF_OTHER_SCOPE_OK normal=1 N=1 C={}",usize::from(cfg!(feature="qa-stonecutter-runtime")));}
+    else{println!("GERAL32_EXTENDED_OTHER_SCOPE_OK normal=1 N=1 C={}",usize::from(cfg!(feature="qa-stonecutter-runtime")));}
 }
 
 #[cfg(test)]
@@ -869,4 +892,28 @@ fn geral31_mesh_bitset_manifest_capability(){
     write(31,&caps.replace(":true",":false"));assert!(manifest(&package).is_err());
     write(31,&caps);assert!(manifest(&package).unwrap().mesh_bitset_ab);
     println!("GERAL31_BITSET_CAPABILITY_OK earlier_refused=1 absent_off=1 malformed_refused=3 explicit=1");
+}
+
+#[cfg(test)]
+#[test]
+fn geral32_extended_loot_absorb_manifest_requires_parent(){
+    let p=std::env::temp_dir().join(format!("tc-g32-extended-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir_all(&p).unwrap();
+    struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _g=Guard(p.clone());
+    let n="a".repeat(64);let q="b".repeat(64);let c="c".repeat(64);let src="d".repeat(40);
+    let write=|version:u16,extra:&str|fs::write(p.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-{version}","fonte":"{src}","sha256":"{n}","sha256_qa":"{q}","sha256_stonecutter":"{c}"{extra}}}"#)).unwrap();
+    let parents=r#","qa_feather_room":true,"qa_rod_room":true,"qa_wolf_care":true,"qa_snowball_room":true,"qa_golem_repair":true,"qa_omen_app":true"#;
+    let extra=r#","qa_rod_extended_loot":true,"qa_wolf_absorption":true"#;
+    write(31,&format!("{parents}{extra}"));assert!(manifest(&p).is_err());
+    write(32,extra);assert!(manifest(&p).is_err());
+    write(32,&format!("{parents}{}",r#","qa_rod_extended_loot":false"#));assert!(manifest(&p).is_err());
+    write(32,&format!("{parents}{}",r#","qa_wolf_absorption":"true""#));assert!(manifest(&p).is_err());
+    write(33,&format!("{parents}{extra}"));assert!(manifest(&p).is_err());
+    write(32,parents);let m=manifest(&p).unwrap();assert!(!m.rod_extended_loot&&!m.wolf_absorption);
+    write(32,&format!("{parents}{extra}"));let m=manifest(&p).unwrap();
+    assert!(m.rod_extended_loot&&m.wolf_absorption&&m.rod_room&&m.wolf_care&&m.snowball_room&&m.feather_room&&m.omen_app&&m.golem_repair);
+    assert_eq!(m.hash_for_scope("T",false),q);assert_eq!(m.hash_for_scope("T",true),c);
+    for mode in ["N","S","M-A","M-B"]{assert_eq!(m.hash_for_scope(mode,false),n);}
+    println!("GERAL32_EXTENDED_CAPABILITY_OK old_refused=1 future_refused=1 parent_refused=1 malformed_refused=2 optional_off=1 previous_caps=6 binary_identities=3");
 }

@@ -21,19 +21,21 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
         throw 'Raiz geral: manifesto inválido.'
     }
     $hasQA=$null -ne $m.PSObject.Properties['sha256_qa']
-    if($version -cin @(28,29,30,31) -and -not $hasQA){throw 'Geral 28/29/30/31 exige identidade dual.'}
-    if($null -ne $m.PSObject.Properties['qa_golem_repair'] -and ($version -cnotin @(29,30,31) -or -not $hasQA -or $m.qa_golem_repair -isnot [bool] -or -not $m.qa_golem_repair)){throw 'Geral29 golem capability inválida.'}
-    if($null -ne $m.PSObject.Properties['qa_omen_app'] -and ($version -cnotin @(30,31) -or -not $hasQA -or $m.qa_omen_app -isnot [bool] -or -not $m.qa_omen_app)){throw 'Geral30 agouro capability inválida.'}
-    if($null -ne $m.PSObject.Properties['qa_feather_room'] -and ($version -cnotin @(30,31) -or -not $hasQA -or $m.qa_feather_room -isnot [bool] -or -not $m.qa_feather_room)){throw 'Geral30 Feather capability inválida.'}
-    if($null -ne $m.PSObject.Properties['qa_snowball_room'] -and ($version -ne 31 -or -not $hasQA -or $m.qa_snowball_room -isnot [bool] -or -not $m.qa_snowball_room)){throw 'Geral31 Snowball capability inválida.'}
-    if($null -ne $m.PSObject.Properties['qa_rod_room'] -and ($version -ne 31 -or -not $hasQA -or $m.qa_feather_room -ne $true -or $m.qa_rod_room -isnot [bool] -or -not $m.qa_rod_room)){throw 'Geral31 Rod capability inválida.'}
-    if($null -ne $m.PSObject.Properties['qa_wolf_care'] -and ($version -ne 31 -or -not $hasQA -or $m.qa_wolf_care -isnot [bool] -or -not $m.qa_wolf_care)){throw 'Geral31 Wolf care capability inválida.'}
+    if($version -cin @(28,29,30,31,32) -and -not $hasQA){throw 'Geral 28/29/30/31 exige identidade dual.'}
+    if($null -ne $m.PSObject.Properties['qa_golem_repair'] -and ($version -cnotin @(29,30,31,32) -or -not $hasQA -or $m.qa_golem_repair -isnot [bool] -or -not $m.qa_golem_repair)){throw 'Geral29 golem capability inválida.'}
+    if($null -ne $m.PSObject.Properties['qa_omen_app'] -and ($version -cnotin @(30,31,32) -or -not $hasQA -or $m.qa_omen_app -isnot [bool] -or -not $m.qa_omen_app)){throw 'Geral30 agouro capability inválida.'}
+    if($null -ne $m.PSObject.Properties['qa_feather_room'] -and ($version -cnotin @(30,31,32) -or -not $hasQA -or $m.qa_feather_room -isnot [bool] -or -not $m.qa_feather_room)){throw 'Geral30 Feather capability inválida.'}
+    if($null -ne $m.PSObject.Properties['qa_snowball_room'] -and ($version -cnotin @(31,32) -or -not $hasQA -or $m.qa_snowball_room -isnot [bool] -or -not $m.qa_snowball_room)){throw 'Geral31 Snowball capability inválida.'}
+    if($null -ne $m.PSObject.Properties['qa_rod_room'] -and ($version -cnotin @(31,32) -or -not $hasQA -or $m.qa_feather_room -ne $true -or $m.qa_rod_room -isnot [bool] -or -not $m.qa_rod_room)){throw 'Geral31 Rod capability inválida.'}
+    if($null -ne $m.PSObject.Properties['qa_wolf_care'] -and ($version -cnotin @(31,32) -or -not $hasQA -or $m.qa_wolf_care -isnot [bool] -or -not $m.qa_wolf_care)){throw 'Geral31 Wolf care capability inválida.'}
+    if($null -ne $m.PSObject.Properties['qa_rod_extended_loot'] -and ($version -ne 32 -or -not $hasQA -or $m.qa_rod_room -ne $true -or $m.qa_rod_extended_loot -isnot [bool] -or -not $m.qa_rod_extended_loot)){throw 'Geral32 extended fishing capability inválida.'}
+    if($null -ne $m.PSObject.Properties['qa_wolf_absorption'] -and ($version -ne 32 -or -not $hasQA -or $m.qa_wolf_care -ne $true -or $m.qa_wolf_absorption -isnot [bool] -or -not $m.qa_wolf_absorption)){throw 'Geral32 wolf absorption capability inválida.'}
     $hasBitset=$null -ne $m.PSObject.Properties['qa_mesh_bitset_ab']
     $hasBitsetHash=$null -ne $m.PSObject.Properties['malha_bitset_helper_sha256']
-    if($hasBitset -ne $hasBitsetHash -or ($hasBitset -and ($version -ne 31 -or -not $hasQA -or $m.qa_mesh_bitset_ab -isnot [bool] -or -not $m.qa_mesh_bitset_ab -or $m.malha_bitset_helper_sha256 -notmatch '^[0-9a-f]{64}$' -or $m.malha_preparador_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral31 bitset capability inválida.'}
+    if($hasBitset -ne $hasBitsetHash -or ($hasBitset -and ($version -cnotin @(31,32) -or -not $hasQA -or $m.qa_mesh_bitset_ab -isnot [bool] -or -not $m.qa_mesh_bitset_ab -or $m.malha_bitset_helper_sha256 -notmatch '^[0-9a-f]{64}$' -or $m.malha_preparador_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral31 bitset capability inválida.'}
     if($hasQA -and ($m.sha256_qa -notmatch '^[0-9a-f]{64}$' -or $m.sha256_qa -ieq $m.sha256)){throw 'Raiz geral: manifesto dual inválido.'}
     $hasSTC=$null -ne $m.PSObject.Properties['sha256_stonecutter']
-    if($hasSTC -and ($version -cnotin @(29,30,31) -or -not $hasQA -or $m.sha256_stonecutter -notmatch '^[0-9a-f]{64}$' -or $m.sha256_stonecutter -ieq $m.sha256 -or $m.sha256_stonecutter -ieq $m.sha256_qa)){throw 'Raiz geral: identidade Cortador inválida.'}
+    if($hasSTC -and ($version -cnotin @(29,30,31,32) -or -not $hasQA -or $m.sha256_stonecutter -notmatch '^[0-9a-f]{64}$' -or $m.sha256_stonecutter -ieq $m.sha256 -or $m.sha256_stonecutter -ieq $m.sha256_qa)){throw 'Raiz geral: identidade Cortador inválida.'}
     if($Stonecutter -and ($mode -cne 'T' -or -not $hasSTC)){throw 'Cortador exige perfil opcional Geral29 declarado.'}
     $hash=if($Stonecutter){$m.sha256_stonecutter}elseif($mode -ceq 'T' -and $hasQA){$m.sha256_qa}else{$m.sha256}
     if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $hash){throw 'Raiz geral: executável diferente do manifesto.'}
@@ -44,7 +46,7 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
 function Select-GeralExecutable([string]$package,[string]$exe,[string]$mode,[switch]$Stonecutter) {
     $m=Geral-Manifest $package $exe
     if($Stonecutter){
-        if($mode -cne 'T' -or $m.tipo -cnotin @('previa-geral-29','previa-geral-30','previa-geral-31') -or $null -eq $m.PSObject.Properties['sha256_stonecutter']){throw 'Cortador exige perfil Geral29.'}
+        if($mode -cne 'T' -or $m.tipo -cnotin @('previa-geral-29','previa-geral-30','previa-geral-31','previa-geral-32') -or $null -eq $m.PSObject.Properties['sha256_stonecutter']){throw 'Cortador exige perfil Geral29.'}
         $name=if([IO.Path]::GetExtension($exe) -ieq '.exe'){'TechCraft-Stonecutter.exe'}else{'TechCraft-Stonecutter'}
         $selected=Geral-Real (Join-Path $package $name) $false
         $null=Geral-Manifest $package $selected 'T' -Stonecutter
@@ -125,7 +127,7 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
             $null=Geral-Real (Join-Path $scene 'meta.cfg') $false
             $null=Geral-Real (Join-Path $scene 'mundo.dvxl') $false
         }
-        if($m.tipo -cin @('previa-geral-28','previa-geral-29','previa-geral-30','previa-geral-31')){
+        if($m.tipo -cin @('previa-geral-28','previa-geral-29','previa-geral-30','previa-geral-31','previa-geral-32')){
             $scene=Geral-Real (Join-Path $root 'mundos/qa-pearl-clock') $true
             $null=Geral-Real (Join-Path $scene 'meta.cfg') $false
             $null=Geral-Real (Join-Path $scene 'mundo.dvxl') $false
@@ -134,7 +136,7 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
                 if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz da pérola: marker inválido.'}
             }
         }
-        if($m.tipo -cin @('previa-geral-29','previa-geral-30','previa-geral-31')){
+        if($m.tipo -cin @('previa-geral-29','previa-geral-30','previa-geral-31','previa-geral-32')){
             $scene=Geral-Real (Join-Path $root 'mundos/qa-mansao-nativa') $true
             $null=Geral-Real (Join-Path $scene 'meta.cfg') $false
             $null=Geral-Real (Join-Path $scene 'mundo.dvxl') $false

@@ -4203,14 +4203,27 @@ impl App {
                 return false; // bloco na frente do mob
             }
         }
-        self.attack_cooldown = 0.4;
-        self.breaking.reset();
         let damage = if self.survival.mode.is_creative() {
             100.0
         } else {
             (attack_damage(self.held_stack(), &self.items) + self.survival.effects.attack_bonus())
                 .max(0.0)
         };
+        // Only the signed wolf room and ordinary Survival melee admit
+        // the verified non-bypassing body-armor branch. Other sources
+        // (including Creative's synthetic 100 HP) remain unchanged.
+        #[cfg(feature="qa-wolf-armor-absorb")]
+        let wolf_absorbed=if self.survival.mode==GameMode::Survival&&self.wolf_repair_scope()
+            &&self.mobs[index].wolf_armor().is_some(){
+            #[cfg(feature="qa-camaras")]
+            if self.held_stack().is_some_and(|s|s.item==crate::camara_desafio::MACA){return true;}
+            if self.mobs[index].wolf_absorb_melee(damage,dir,&self.items).is_none(){return true;}
+            true
+        }else{false};
+        #[cfg(not(feature="qa-wolf-armor-absorb"))]
+        let wolf_absorbed=false;
+        self.attack_cooldown = 0.4;
+        self.breaking.reset();
         #[cfg(feature="qa-camaras")]
         let maca = self.held_stack().filter(|s|s.item==crate::camara_desafio::MACA && !self.survival.mode.is_creative());
         let hit_pos = self.mobs[index].pos + Vec3::new(0.0, 0.9, 0.0);
@@ -4218,12 +4231,12 @@ impl App {
             .burst_hit(hit_pos, crate::texture::TILE_WOOL);
         let mob = &mut self.mobs[index];
         #[cfg(feature="qa-camaras")]
-        let died = if let Some(stack) = maca {
+        let died = if wolf_absorbed {false} else if let Some(stack) = maca {
             crate::camara_desafio::combate::golpe(mob,dir,stack,&mut self.player,
                 &mut self.fall_peak_y,self.survival.effects.attack_bonus())
         } else { mob.hurt_physical(damage,dir) };
         #[cfg(not(feature="qa-camaras"))]
-        let died = mob.hurt_physical(damage, dir);
+        let died = if wolf_absorbed {false} else {mob.hurt_physical(damage, dir)};
         let (kind, pos) = (mob.kind, mob.pos);
         self.play_mob_hit_voice(kind,pos,died);
         // Espinhos do guardião: bater corpo a corpo fere o atacante.

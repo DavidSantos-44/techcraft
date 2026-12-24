@@ -34,7 +34,7 @@ try {
     }
     if([IO.Path]::GetExtension($jar) -ine '.jar'){throw 'Referencia Java invalida.'}
     $manifest=Geral-Manifest $package $exe
-        if($manifest.tipo -cne 'previa-geral-31' -or $manifest.qa_mesh_bitset_ab -isnot [bool] -or -not $manifest.qa_mesh_bitset_ab){throw 'B0/B1 exige capability Geral31.'}
+        if($manifest.tipo -cnotin @('previa-geral-31','previa-geral-32') -or $manifest.qa_mesh_bitset_ab -isnot [bool] -or -not $manifest.qa_mesh_bitset_ab){throw 'B0/B1 exige capability Geral31.'}
         Assert-GeralHelper $package (Join-Path $package "Jogar-Malha-Bitset-AB.ps1") 'malha_bitset_helper_sha256' $manifest
         Assert-GeralHelper $package $scene 'malha_preparador_sha256' $manifest
     $pair0=Join-Path $package ('malha-ab-'+[Guid]::NewGuid().ToString('N'))

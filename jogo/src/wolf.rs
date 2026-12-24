@@ -18,6 +18,36 @@ pub fn wolf_food(item:crate::item::ItemId)->bool {
         ITEM_COOKED_MUTTON|ITEM_COOKED_PORK|ITEM_COOKED_RABBIT|ITEM_RAW_MUTTON|
         ITEM_RAW_PORK|ITEM_RAW_RABBIT|ITEM_ROTTEN_FLESH)
 }
+/// Java 1.21.1 armor crackiness is based on remaining durability.
+#[cfg(feature="qa-wolf-armor-absorb")]
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub enum ArmorCrack{None,Low,Medium,High}
+#[cfg(feature="qa-wolf-armor-absorb")]
+pub fn armor_crack(armor:Option<crate::item::ItemStack>)->ArmorCrack{
+    let Some(left)=armor.and_then(|s|s.durability)else{return ArmorCrack::None;};
+    let remaining=f32::from(left)/f32::from(ARMOR_DURABILITY);
+    if remaining<0.32{ArmorCrack::High}else if remaining<0.69{ArmorCrack::Medium}
+    else if remaining<0.95{ArmorCrack::Low}else{ArmorCrack::None}
+}
+#[cfg(feature="qa-wolf-armor-absorb")]
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub struct ArmorAbsorption{
+    pub remaining:Option<crate::item::ItemStack>,
+    pub crack_changed:bool,
+}
+/// Only a previously admitted, non-bypassing melee hit with plain body
+/// armor. The last hit is absorbed in full, even when it breaks armor.
+/// Unknown enchantments/metadata remain refused, not treated as plain.
+#[cfg(feature="qa-wolf-armor-absorb")]
+pub fn absorb_plain_melee(armor:crate::item::ItemStack,damage:f32,registry:&crate::item::ItemRegistry)->Option<ArmorAbsorption>{
+    if !valid_armor(armor)||!crate::item::persistable_stack(armor,registry)
+        ||!armor.enchants.is_empty()||armor.trim.is_some()||!damage.is_finite()||damage<=0.{return None;}
+    let left=armor.durability?;
+    let remaining=if damage.ceil()>=f32::from(left){None}else{
+        let mut next=armor;next.durability=Some(left-damage.ceil()as u16);Some(next)
+    };
+    Some(ArmorAbsorption{remaining,crack_changed:armor_crack(Some(armor))!=armor_crack(remaining)})
+}
 pub const WILD_HEALTH:f32=8.; // candidate, not measured against local Java
 pub const TAMED_HEALTH:f32=40.; // Mojang Java 1.20.5 release
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -133,4 +163,37 @@ fn wolf_health_exact_meat_after_consume() {
     p.health=20.;let mut wild=Mob::new(MobKind::Wolf,w.pos,9);assert!(!wild.wolf_heal_held(&mut p,&r));
     assert_eq!(p.inventory.held(),Some(s));
     println!("WOLF_HEALTH_CORE_OK meat=11 scenarios=33 last_unit_fallback2=11 creative_retains=11 metadata=33 negatives=9");
+}
+
+#[cfg(all(test,feature="qa-wolf-armor-absorb"))]
+#[test]
+fn wolf_armor_absorption_rounding_cracks_and_last_hit(){
+    use crate::item::*;
+    use ArmorCrack::*;
+    let r=ItemRegistry::new();let mut armor=ItemStack::new(&r,ITEM_WOLF_ARMOR,1);
+    armor.name=ItemName::new("Escudo QA");
+    let mut count=0;
+    for left in 1..=64 {
+        armor.durability=Some(left);
+        assert_eq!(armor_crack(Some(armor)),match left{1..=20=>High,21..=44=>Medium,45..=60=>Low,_=>None});
+        for damage in [0.001,0.99,1.,1.00001,2.5,63.1,64.,100.,f32::MAX] {
+            let result=absorb_plain_melee(armor,damage,&r).unwrap();
+            let next=(f32::from(left)-damage.ceil()).max(0.)as u16;
+            let expected=if next==0{Option::None}else{let mut s=armor;s.durability=Some(next);Some(s)};
+            assert_eq!(result.remaining,expected);
+            assert_eq!(result.crack_changed,armor_crack(Some(armor))!=armor_crack(expected));count+=1;
+        }
+    }
+    assert_eq!(armor_crack(Option::None),None);
+    for damage in [0.,-1.,f32::NAN,f32::INFINITY] {assert!(absorb_plain_melee(armor,damage,&r).is_none());}
+    let mut wrong=armor;wrong.count=2;assert!(absorb_plain_melee(wrong,1.,&r).is_none());
+    wrong=armor;wrong.enchants.set(crate::enchant::Enchantment::Unbreaking,1);assert!(absorb_plain_melee(wrong,1.,&r).is_none());
+    armor.durability=Some(1);
+    let mut w=Mob::from_wolf_record(WolfRecord{id:91012401,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:10.,
+        anger:0.,tamed:true,sitting:true,collar:DyeColor::Blue,variant:WolfVariant::Woods,armor:Some(armor)});
+    let hit=w.wolf_absorb_melee(100.,Vec3::ZERO,&r).unwrap();
+    assert!(hit.remaining.is_none()&&hit.crack_changed);assert_eq!(w.health,10.);assert!(!w.wolf_sitting());
+    assert!(w.wolf_absorb_melee(1.,Vec3::ZERO,&r).is_none());assert_eq!(w.health,10.);
+    assert!(!w.hurt_physical(1.,Vec3::ZERO));assert_eq!(w.health,9.);
+    println!("WOLF_ARMOR_ABSORB_CORE_OK stages=64 cases={} invalid=6 overflow0=1 last_break=1 stands=1 ordinary_after=1",count);
 }

@@ -1588,6 +1588,20 @@ impl Mob {
             .and_then(|s|registry.get(s.item).and_then(|d|d.food).map(|f|f.hunger)).unwrap_or(1);
         self.health=(self.health+2.*f32::from(nutrition)).min(self.def().max_health);true
     }
+    /// The source-aware caller admits only ordinary player survival melee.
+    /// Preserve the engine's existing hit response; HP damage is absorbed
+    /// by the armor. This does not alter generic damage or other mobs.
+    #[cfg(feature="qa-wolf-armor-absorb")]
+    pub(crate) fn wolf_absorb_melee(&mut self,damage:f32,dir:Vec3,registry:&crate::item::ItemRegistry)->Option<crate::wolf::ArmorAbsorption>{
+        if !self.wolf_tamed()||!self.health.is_finite()||self.health<=0.||self.eco_id.is_some(){return None;}
+        let plan=crate::wolf::absorb_plain_melee(self.wolf_armor?,damage,registry)?;
+        self.wolf_armor=plan.remaining;
+        if self.wolf_sitting(){self.wolf_toggle_sit();}
+        self.hurt_timer=0.35;
+        let kb=Vec3::new(dir.x,0.,dir.z).normalized();
+        self.vel.x+=kb.x*6.;self.vel.z+=kb.z*6.;self.vel.y=self.vel.y.max(3.5);
+        Some(plan)
+    }
     pub fn wolf_angered(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&self.aggro_timer>0.}
     pub fn wolf_can_tame(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&!self.wolf_angered()&&self.health>0.}
     pub(crate) fn wolf_attempt_tame(&mut self)->crate::wolf::WolfUse{
