@@ -3342,6 +3342,18 @@ impl App {
     }
 
     fn play_at_block(&mut self, sound: Sound, block: IVec3) {
+        #[cfg(feature="qa-cidade-ancestral")]
+        {
+            use crate::cidade_ancestral::Evento;
+            let evento=match sound {
+                Sound::Door => Some(Evento::Porta),
+                Sound::Chest | Sound::BarrelOpen => Some(Evento::Bau),
+                Sound::BlockBreak(_) => Some(Evento::Quebra),
+                Sound::BlockPlace(_) => Some(Evento::Coloca),
+                _ => None,
+            };
+            if let Some(tipo)=evento { self.vibracao(block,tipo); }
+        }
         let pos = Vec3::new(block.x as f32 + 0.5, block.y as f32 + 0.5, block.z as f32 + 0.5);
         let (listener, right) = (self.player.eye(), self.right_vec());
         self.audio.play_at(sound, listener, right, pos);
@@ -3557,6 +3569,16 @@ impl App {
         for stack in stacks {
             self.drops.push(DroppedItem::new(stack, pos + Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 2.0, 0.0)));
         }
+        #[cfg(feature="qa-cidade-ancestral")]
+        let xp = if grant_xp {
+            let editados=crate::cidade_ancestral::espalhar(&mut self.world,pos.block_pos(),xp);
+            if !editados.is_empty() {
+                self.fluids.notify_external_voxel_light(&mut self.world,&editados);
+                self.queue_affected_many(&editados);
+                self.particles.burst_hit(pos,crate::cidade_ancestral::tile(0));
+            }
+            xp-editados.len() as u32
+        } else { xp };
         if grant_xp{self.orbs.extend(split_xp_orbs(xp,pos+Vec3::new(0.,0.5,0.)));}
     }
 
@@ -4624,6 +4646,8 @@ impl App {
         }
         if self.attack_shulker(eye,dir) || self.attack_painting(eye,dir)||self.attack_ship_frame(eye,dir) { return; }
         if self.attack_phantom_qa(eye,dir) || self.attack_bee_qa(eye,dir) || self.attack_armor_stand_qa(eye,dir) { return; }
+        #[cfg(feature="qa-cidade-ancestral")]
+        if self.atacar_guardiao(eye,dir) { return; }
         if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
             let block_closer = raycast(&self.world, eye, dir, 6.0)
                 .map(|hit| hit.distance < wither_dist)
@@ -5325,6 +5349,13 @@ impl App {
         if self.painting_hit(eye,dir,if self.survival.mode.is_creative(){5.}else{3.}).is_some(){return;}
         if self.use_armor_stand_qa(eye,dir,initial_click){return;}
         let hit = raycast(&self.world, eye, dir, 6.0);
+        #[cfg(feature="qa-cidade-ancestral")]
+        if initial_click && self.survival.mode==GameMode::Survival {
+            if let Some(h)=hit.filter(|h|h.id==crate::cidade_ancestral::GRITADOR) {
+                self.ativar_gritador(h.block);
+                return;
+            }
+        }
         if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_ARMOR_STAND){
             if initial_click{
                 if let Some(h)=hit.filter(|h|h.normal==IVec3::new(0,1,0)&&h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
@@ -10285,6 +10316,8 @@ impl App {
                     let by_player=player_arrow;
                     let advancement_player=by_player&&projectile.origin==crate::endgame::ProjectileOrigin::Player;
                     use crate::bow::ArrowEvent;
+                    #[cfg(feature="qa-cidade-ancestral")]
+                    let inicio_flecha=projectile.pos;
                     let event=if player_arrow{
                         crate::bow::step_player_arrow_with_targets(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,dt)
@@ -10292,6 +10325,12 @@ impl App {
                         crate::bow::step_dispenser_arrow(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,targetable.then(||self.player.aabb()),dt)
                     };
+                    #[cfg(feature="qa-cidade-ancestral")]
+                    if self.flecha_guardiao(inicio_flecha,projectile.pos,projectile.damage) { continue; }
+                    #[cfg(feature="qa-cidade-ancestral")]
+                    if !matches!(event,ArrowEvent::Flying|ArrowEvent::Expired) {
+                        self.vibracao(projectile.pos.block_pos(),crate::cidade_ancestral::Evento::Impacto);
+                    }
                     match event {
                         ArrowEvent::HitShulker {index,damage} => {
                             self.apply_shulker_hit(index,damage,true,by_player,advancement_player);
@@ -11341,6 +11380,8 @@ impl App {
                 self.endgame.boss = Some(boss);
             }
         }
+        #[cfg(feature="qa-cidade-ancestral")]
+        self.tick_cidade(dt,targetable);
         self.tick_projectiles(dt,targetable);
         self.tick_lingering_clouds(dt);
         // Vazio abaixo da ilha final (e de qualquer mundo): dano contínuo
@@ -11581,6 +11622,8 @@ impl App {
         else if self.survival.health < self.audio_prev_health - 0.01
             && !self.survival.is_dead()
         {
+            #[cfg(feature="qa-cidade-ancestral")]
+            self.vibracao(self.player.pos.block_pos(),crate::cidade_ancestral::Evento::Dano);
             self.audio.play(Sound::Hurt, 0.9);
         }
         self.audio_prev_health = self.survival.health;
@@ -11594,6 +11637,13 @@ impl App {
                     self.player.pos.z.floor() as i32,
                 );
                 let material = material_for_block(self.world.get_block(below));
+                #[cfg(feature="qa-cidade-ancestral")]
+                {
+                    use crate::cidade_ancestral::{Evento,GRITADOR};
+                    if self.world.get_block(below)==GRITADOR && targetable { self.ativar_gritador(below); }
+                    let tipo=if self.player.sprinting {Evento::Corrida} else {Evento::Passo};
+                    self.vibracao(self.player.pos.block_pos(),tipo);
+                }
                 self.audio.play(Sound::Step(material), 0.55);
             }
         } else {
@@ -12945,6 +12995,12 @@ impl App {
                     }
                 }
             }
+        }
+        #[cfg(feature="qa-cidade-ancestral")]
+        if let Some(g)=&self.world.cidade.guardiao {
+            let base=g.pos-Vec3::new(0.,2.85*(1.-g.altura()),0.);
+            let tint=if g.ferido>0 {[1.,0.4,0.35]}else{[1.;3]};
+            self.boss_vertices(&mut out,&crate::mob_model::sentinela(time,g.espera),base,g.yaw,tint,self.light_at(g.pos));
         }
         // Chefe wither e feixes dos faróis ativos (visíveis de longe
         // dentro dos chunks carregados; feixe fino até o teto do mundo).
@@ -14592,6 +14648,13 @@ impl ApplicationHandler for App {
                         sky = local.color;
                         fog_start = local.start;
                         fog_end = fog_end.min(local.end);
+                    }
+                    #[cfg(feature="qa-cidade-ancestral")]
+                    if self.world.cidade.trevas>0 && cidade::intensidade()>0. {
+                        let forca=self.world.cidade.nevoa(cidade::intensidade());
+                        fog_end=fog_end.min(5.+(1.-forca)*18.);
+                        fog_start=fog_start.min(fog_end*0.24);
+                        for c in &mut sky { *c *= 1.-forca; }
                     }
                     // Sombra do sol: só de dia e se o preset liga. O mapa
                     // cobre shadow_distance ao redor do jogador, com o
@@ -23896,3 +23959,6 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+#[cfg(feature="qa-cidade-ancestral")]
+mod cidade;

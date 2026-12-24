@@ -1490,6 +1490,13 @@ impl ItemRegistry {
         if crate::block::qa_redstone_block_enabled(){
             add(ItemDef{places:Some(crate::block::REDSTONE_BLOCK),..material(ITEM_REDSTONE_BLOCK,"bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)});
         }
+        #[cfg(feature="qa-cidade-ancestral")]
+        for (i,nome) in crate::cidade_ancestral::NOMES.into_iter().enumerate() {
+            use crate::cidade_ancestral as cidade;
+            let id = ItemId(cidade::VEIA.0+i as u16);
+            add(ItemDef { places: (id!=cidade::FRAGMENTO).then_some(crate::block::BlockId(id.0)),
+                ..material(id,nome,[0.12,0.51,0.48],cidade::tile(i as u16)) });
+        }
         Self { defs }
     }
 

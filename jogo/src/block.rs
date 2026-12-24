@@ -3189,6 +3189,22 @@ impl BlockRegistry {
             r.defs.push(convert(base("bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)
                 .hardness(5.0).tool(ToolKind::Pickaxe,1).drop(it::ITEM_REDSTONE_BLOCK,1,1)));
         }
+        #[cfg(feature="qa-cidade-ancestral")]
+        {
+            use crate::cidade_ancestral as cidade;
+            assert!(r.defs.len() <= cidade::VEIA.0 as usize);
+            r.defs.resize(cidade::VEIA.0 as usize, r.defs[0]);
+            for i in 0..5u16 {
+                let vela = i==4;
+                r.defs.push(BlockDef {
+                    name: cidade::NOMES[i as usize], tiles:[cidade::tile(i);3],
+                    solid: !vela, opaque: !vela, light_attenuation: if vela {1} else {15},
+                    emission: [0,2,1,4,11][i as usize],
+                    drop: Some((it::ItemId(cidade::VEIA.0+i),1,1)),
+                    ..stone
+                });
+            }
+        }
         r
     }
 

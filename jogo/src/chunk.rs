@@ -247,6 +247,9 @@ impl Clone for SurfaceCache {
 
 #[derive(Clone)]
 pub struct Chunk {
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) ecos: Vec<u32>,
+
     pub pos: ChunkPos,
     blocks: Vec<BlockId>,
     surface: SurfaceCache,
@@ -289,6 +292,8 @@ impl Chunk {
         empty.id_mask[0] = 1;
         Self {
             pos,
+            #[cfg(feature="qa-cidade-ancestral")]
+            ecos: Vec::new(),
             blocks: vec![AIR; VOLUME],
             surface: SurfaceCache::default(),
             river_columns: None,
@@ -329,6 +334,13 @@ impl Chunk {
             let i = Self::index(x, y, z);
             let old = self.blocks[i];
             if old != id {
+                #[cfg(feature="qa-cidade-ancestral")]
+                if crate::cidade_ancestral::indexado(old) != crate::cidade_ancestral::indexado(id) {
+                    match self.ecos.binary_search(&(i as u32)) {
+                        Ok(j) => { self.ecos.remove(j); }
+                        Err(j) => self.ecos.insert(j,i as u32),
+                    }
+                }
                 let section = (y / SECTION_HEIGHT) as usize;
                 let table = self.class_table;
                 self.sections[section].add(table, old, -1);
@@ -498,8 +510,12 @@ impl Chunk {
         if blocks.len() == VOLUME {
             let table = class_table();
             let mut sections = [SectionSummary::default(); SECTIONS_PER_CHUNK];
+            #[cfg(feature="qa-cidade-ancestral")]
+            let mut ecos = Vec::new();
             let mut reopened_flow_mask = 0u16;
             for (i, &id) in blocks.iter().enumerate() {
+                #[cfg(feature="qa-cidade-ancestral")]
+                if crate::cidade_ancestral::indexado(id) { ecos.push(i as u32); }
                 let section = i / SECTION_VOLUME;
                 sections[section].add(table, id, 1);
                 if reopened_flow_mask & (1 << section) == 0
@@ -510,6 +526,8 @@ impl Chunk {
             }
             Some(Self {
                 pos,
+                #[cfg(feature="qa-cidade-ancestral")]
+                ecos,
                 blocks,
                 surface: SurfaceCache::default(),
                 river_columns: None,
