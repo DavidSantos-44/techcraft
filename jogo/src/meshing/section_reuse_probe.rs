@@ -99,6 +99,16 @@ impl OwnedSectionBase {
         snapshot: Arc<ChunkSnapshot>, registry: Arc<BlockRegistry>,
         models: Option<Arc<ModelBake>>, epoch: u64, base: Option<&Self>,
     ) -> (Self, Vec<Option<Mesh>>) {
+        Self::build_impl(snapshot,registry,models,epoch,base,#[cfg(test)] false)
+    }
+    #[cfg(test)]
+    pub(crate) fn build_qa_bitset(snapshot:Arc<ChunkSnapshot>,registry:Arc<BlockRegistry>,models:Option<Arc<ModelBake>>,epoch:u64,base:Option<&Self>)->(Self,Vec<Option<Mesh>>){
+        Self::build_impl(snapshot,registry,models,epoch,base,true)
+    }
+    fn build_impl(
+        snapshot: Arc<ChunkSnapshot>, registry: Arc<BlockRegistry>,
+        models: Option<Arc<ModelBake>>, epoch: u64, base: Option<&Self>, #[cfg(test)] qa_bitset:bool,
+    ) -> (Self, Vec<Option<Mesh>>) {
         let base = base.filter(|old| {
             old.epoch == epoch && Arc::ptr_eq(&old.registry, &registry)
                 && match (&old.models, &models) {
@@ -109,6 +119,7 @@ impl OwnedSectionBase {
                 && same_columns(&old.snapshot, &snapshot)
         });
         let tint = TintCache::new(snapshot.tint_seed, snapshot.pos);
+        #[cfg(test)] let tint={let mut tint=tint;tint.qa_bitset_faces=qa_bitset;tint};
         let mut changes = Vec::with_capacity(SECTIONS_PER_CHUNK);
         let mut quads = [0; SECTIONS_PER_CHUNK];
         let reads = std::array::from_fn(|i| {
@@ -126,6 +137,10 @@ impl OwnedSectionBase {
         (Self { snapshot, registry, models, epoch, reads, quads }, changes)
     }
 
+    #[cfg(test)]
+    pub(crate) fn qa_read_ranges(&self)->[(i32,i32,i32,i32);SECTIONS_PER_CHUNK]{
+        self.reads.map(|r|(r.blocks.lo,r.blocks.hi,r.light.lo,r.light.hi))
+    }
     pub fn total_quads(&self) -> usize {
         self.quads.iter().sum()
     }

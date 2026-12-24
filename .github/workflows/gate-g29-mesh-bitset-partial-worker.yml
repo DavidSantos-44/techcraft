@@ -1,0 +1,53 @@
+name: "TechCraft QA: G29 bitset real partial worker Full Delta rows"
+on:
+  push:
+    branches: ['dot/qa-g29-mesh-bitset-partial-worker']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  TECHCRAFT_QA_LIGHT_CLOSURE: 'off'
+  CARGO_BUILD_JOBS: 1
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+jobs:
+  c706:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Existing partial worker protocol and exact bitset Full Delta
+        run: |
+          $out=@(cargo +stable test --locked --release --no-default-features --features qa-mesh-sections --lib mesh_worker_partial_preserva_ordem_conectividade_e_totais -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'MESH_PARTIAL_WORKER_OK')){throw 'Original partial worker regressou'}
+          $out=@(cargo +stable test --locked --release --no-default-features --features qa-mesh-sections --lib mesh_bitset_partial_full_delta_stale_rows -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'MESH_BITSET_PARTIAL_OK full29=29')){throw 'Bitset partial worker recusado'}
+      - name: Common water control
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao
+          if($LASTEXITCODE -ne 0){throw 'Comportamento comum regressou'}

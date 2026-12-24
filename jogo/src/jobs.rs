@@ -254,10 +254,10 @@ impl MeshPool {
                                 }
                             }
                             #[cfg(feature = "qa-mesh-sections")]
-                            Ok(MeshRequest::Partial(job)) => job.process(),
+                            Ok(MeshRequest::Partial(job)) => job.process(#[cfg(test)] qa_bitset),
                             #[cfg(feature = "qa-mesh-sections")]
                             Ok(MeshRequest::AppPartial(job)) => {
-                                let partial = job.process();
+                                let partial = job.process(#[cfg(test)] qa_bitset);
                                 let result = MeshJobResult {
                                     pos: partial.ticket.chunk,
                                     epoch: partial.ticket.epoch,
