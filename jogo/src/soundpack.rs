@@ -406,6 +406,7 @@ fn mob_stems(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::Hoglin=>&["entity/hoglin/ambient"],
         MobVoice::Zoglin=>&["entity/zoglin/ambient"],
         MobVoice::Strider=>&["entity/strider/ambient"],
+        MobVoice::Ravager=>&["entity/ravager/ambient"],
     }
 }
 
@@ -553,6 +554,7 @@ fn mob_events(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::Hoglin=>&["entity.hoglin.ambient"],
         MobVoice::Zoglin=>&["entity.zoglin.ambient"],
         MobVoice::Strider=>&["entity.strider.ambient"],
+        MobVoice::Ravager=>&["entity.ravager.ambient"],
     }
 }
 
