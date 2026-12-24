@@ -1,0 +1,69 @@
+name: "TechCraft QA: PRL1 exact Muse port"
+on:
+  push:
+    branches: ["dot/qa-muse-pearl-port-carrier"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_BUILD_JOBS: '1'
+jobs:
+  exact-port:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: "Materialize exact source tree (no branch mutation)"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = ac535057fb97489c89e0d4e28970a825f4c812ed
+          patch=qa-trabalho/integracao/muse-pearl-port.patch
+          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='8f52d466d221f9b6d8b9559df79306f312555b6d2b6ca0fec74a3997010a1760'"
+          git rm --cached -- "$patch" .github/workflows/gate-muse-pearl-port.yml
+          git apply --cached --check "$patch"
+          git apply --cached "$patch"
+          test "$(git write-tree)" = 562209dbcf5a25ee804efe6087a67153613b45f7
+          git config core.autocrlf false
+          git checkout-index -a -f
+          echo "PEARL_PORT_TREE_OK base=ac535057fb97489c89e0d4e28970a825f4c812ed materialized=562209dbcf5a25ee804efe6087a67153613b45f7 patch=8f52d466d221f9b6d8b9559df79306f312555b6d2b6ca0fec74a3997010a1760"
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: "Actual binary and fresh scene"
+        working-directory: jogo
+        run: cargo +stable build --locked --bin jogo-voxel-david --example qa_pearl_runtime_stage --features qa-pearl-runtime
+      - name: "Authenticated process, six modes, exact PRL1 reopens, ordinary settled bytes"
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          suffix=
+          if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; else ulimit -s 1024; fi
+          python ../qa-trabalho/integracao/pearl_runtime_process.py --exe "target/debug/jogo-voxel-david$suffix" --stage "target/debug/examples/qa_pearl_runtime_stage$suffix" --source "${{ github.sha }}"
+      - name: "Actual App flight envelope and unchanged legacy impact; core geometry"
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked --lib --features qa-pearl-runtime pearl -- --nocapture --test-threads=1 2>&1 | tee pearl-port-app.log
+          for marker in PEARL_ENVELOPE_APP_OK PEARL_EXPIRY_APP_OK PEARL_IMPACT_APP_OK PEARL_JAVA_LAUNCH_CORE_OK PEARL_RESIDENT_CONTACT_QA_OK; do
+            grep -F "$marker" pearl-port-app.log
+          done
+      - name: "Ordinary feature-off binary remains compilable"
+        working-directory: jogo
+        run: cargo +stable check --locked --bin jogo-voxel-david --features render
