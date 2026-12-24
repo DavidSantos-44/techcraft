@@ -1,0 +1,48 @@
+name: QA Stonecutter physical station private profile
+on:
+  push:
+    branches: [dot/qa-stonecutter-station-profile]
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Private physical station, signed fixture and shared App
+        shell: pwsh
+        run: |
+          $out = cargo test --locked --lib --features render,audio,experimental-hidden-effects,qa-stonecutter-station stonecutter_ -- --nocapture --test-threads=1 2>&1 | Out-String
+          $status=$LASTEXITCODE
+          Write-Output $out
+          if($status -ne 0 -or -not ($out -cmatch 'STONECUTTER_STATION_APP_OK places=4 collision=9/16 ray=4 blade=0 local_models=4 local_tiles=4 survival_debits=4 ui=2 reopens=2 stripped_refused=1 corrupt_refused=1 unsigned_refused=1 spare_carrier_refused=1 legacy_backup=1 atlas_prefix=1 normal_off=1 synthetic=1') -or -not ($out -cmatch 'STONECUTTER_APP_OK')){throw 'private station'}
+      - name: Full feature registry/atlas off and on unchanged outside signed scope
+        shell: pwsh
+        run: |
+          $features='qa-camaras,qa-cidade-ancestral,qa-redstone-block,experimental-jukebox,qa-wolf-entity-atlas'
+          $off=cargo test --locked --lib --features $features stonecutter_preallocation_registry_atlas_legacy_identity -- --nocapture 2>&1 | Out-String
+          $s=$LASTEXITCODE;Write-Output $off;if($s -ne 0){throw 'off'}
+          $on=cargo test --locked --lib --features "$features,qa-stonecutter-station" stonecutter_preallocation_registry_atlas_legacy_identity -- --nocapture 2>&1 | Out-String
+          $s=$LASTEXITCODE;Write-Output $on;if($s -ne 0){throw 'on'}
+          $a=[regex]::Match($off,'STONECUTTER_PREALLOCATION_OK[^\r\n]+').Value
+          $b=[regex]::Match($on,'STONECUTTER_PREALLOCATION_OK[^\r\n]+').Value
+          if(!$a -or $a -cne $b){throw 'legacy mismatch'}
+          Write-Output 'STONECUTTER_STATION_LEGACY_PAIR_OK exact=1'
+      - name: Normal executable has no station registration
+        run: cargo check --locked --bin jogo-voxel-david --features render,audio,qa-stonecutter-station

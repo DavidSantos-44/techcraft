@@ -234,3 +234,6 @@ fn stonecutter_preallocation_registry_atlas_legacy_identity(){
     println!("STONECUTTER_PREALLOCATION_OK registry=3601 block_free=4 item_free=1 atlas_layers={} atlas_sha={} legacy_sha={}",
         crate::texture::atlas_layers(),crate::updater::sha256_hex(&atlas),crate::updater::sha256_hex(&bytes));
 }
+
+#[cfg(all(test,feature="qa-stonecutter-station"))]
+mod stonecutter_station_qa;

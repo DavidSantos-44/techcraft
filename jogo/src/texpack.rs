@@ -2246,6 +2246,8 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
 /// `None` = sem equivalente: o bloco inteiro cai no fallback de
 /// geometria própria (nunca textura errada silenciosa).
 pub fn tile_for_texture_path(path: &str) -> Option<u16> {
+    #[cfg(all(test,feature="qa-stonecutter-station"))]
+    if crate::stonecutter_station_qa::active(){if let Some((id,_))=crate::stonecutter_station_qa::TILES.into_iter().find(|(_,name)|*name==path){return Some(id);}}
     for spec in TILE_SPECS {
         if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
         if spec.paths.contains(&path) {
@@ -3957,6 +3959,16 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
                 tiles.insert(spec.tile, image.scaled(tex::TILE_SIZE, tex::TILE_SIZE));
             }
             None => report.tiles_missing.push(spec.paths[0].to_string()),
+        }
+    }
+    #[cfg(all(test,feature="qa-stonecutter-station"))]
+    if crate::stonecutter_station_qa::active(){
+        for (tile,name) in crate::stonecutter_station_qa::TILES {
+            report.tiles_mapped+=1;
+            match build_spec_image(&source,&[name],None,None,None,&mut report.warnings){
+                Some(image)=>{tiles.insert(tile,image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));}
+                None=>report.tiles_missing.push(name.into()),
+            }
         }
     }
     // Portal do End: a spec genérica mapeia `entity/end_portal`

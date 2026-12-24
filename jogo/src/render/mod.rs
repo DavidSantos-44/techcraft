@@ -5748,6 +5748,8 @@ impl App {
         if self.painting_hit(eye,dir,if self.survival.mode.is_creative(){5.}else{3.}).is_some(){return;}
         if self.use_armor_stand_qa(eye,dir,initial_click){return;}
         let hit = raycast(&self.world, eye, dir, 6.0);
+        #[cfg(all(test,feature="qa-stonecutter-station"))]
+        if self.use_stonecutter_station_qa(hit,initial_click){return;}
         // Sino da vila (cerco): botao direito destaca invasores.
         if initial_click && !sneak_pressed(self.mod_keys()) {
             if let Some(h) = hit.filter(|h| h.id == crate::cerco::BLOCO_SINO) {
@@ -11017,6 +11019,12 @@ impl App {
             }
         }
         let mut native_profile = None;
+        #[cfg(all(test,feature="qa-stonecutter-station"))]
+        if crate::stonecutter_station_qa::active(){
+            let result=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
+                .and_then(|bytes|save::write_private_stonecutter(&save_path,&bytes));
+            return match result{Ok(())=>true,Err(e)=>{self.show_error("NÃO DEU PARA SALVAR",e.to_string(),ShellScreen::Paused);false}};
+        }
         let result = if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
@@ -11155,7 +11163,16 @@ impl App {
         let mut natural_encounter = None;
         let mut natural_day_fraction = None;
         let mut advancement_session=None;
-        let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
+        #[cfg(all(test,feature="qa-stonecutter-station"))]
+        let private_stonecutter=crate::stonecutter_station_qa::matches(path);
+        #[cfg(not(all(test,feature="qa-stonecutter-station")))]
+        let private_stonecutter=false;
+        let loaded=if private_stonecutter {
+            #[cfg(all(test,feature="qa-stonecutter-station"))]
+            {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
+            #[cfg(not(all(test,feature="qa-stonecutter-station")))]
+            {unreachable!()}
+        } else if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
             && crate::phantom_arena::is_clock_save(path,p))
         {
             if natural {

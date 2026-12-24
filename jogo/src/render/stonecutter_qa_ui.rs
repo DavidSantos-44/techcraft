@@ -138,3 +138,97 @@ fn stonecutter_ui_real_app_local_click_shift_and_save(){
 }
 
 const STONECUTTER_SYNTHETIC_PANEL:[u8;1012]=[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 1, 0, 0, 0, 1, 0, 8, 6, 0, 0, 0, 92, 114, 168, 102, 0, 0, 3, 187, 73, 68, 65, 84, 120, 156, 237, 206, 33, 1, 192, 64, 16, 4, 177, 245, 175, 234, 156, 245, 101, 12, 104, 64, 120, 118, 119, 31, 240, 79, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 121, 138, 171, 48, 178, 61, 95, 13, 250, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+
+#[cfg(all(test,feature="qa-stonecutter-station"))]
+impl App {
+    pub(super) fn use_stonecutter_station_qa(&mut self,hit:Option<crate::raycast::RayHit>,click:bool)->bool{
+        use crate::stonecutter_station_qa as qa;
+        let station_held=self.held_stack().is_some_and(|s|s.item==qa::ITEM);
+        let station_hit=hit.is_some_and(|h|qa::reserved(h.id));
+        if !station_held&&!station_hit{return false;}
+        if !click||!self.current_world.as_ref().is_some_and(|e|qa::matches(&e.save_path))||!qa::valid_world(&self.world){return true;}
+        let Some(catalog)=qa::catalog()else{return true;};
+        let Some(h)=hit else{return true;};
+        if station_hit&&!sneak_pressed(self.mod_keys()) {let _=self.open_stonecutter_qa(catalog);return true;}
+        if !station_held||!self.held_stack().is_some_and(qa::plain){return true;}
+        let p=h.place_pos();let Some(id)=qa::placement(self.player.yaw)else{return true;};
+        if !qa::allowed(p)||!self.world.is_resident(p)||!self.world.get_block(p).is_air(){return true;}
+        let a=qa::shape_at(id,p).unwrap();
+        if a.intersects(self.player.aabb())||self.mobs.iter().any(|m|m.health>0.&&m.aabb().intersects(a)){return true;}
+        self.world.set_block(p,id);
+        if self.world.get_block(p)==id {
+            if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+            self.queue_affected(p);self.redstone.notify(p);self.fluids.notify(p);
+        }
+        true
+    }
+}
+
+#[cfg(all(test,feature="qa-stonecutter-station"))]
+#[test]
+fn stonecutter_station_real_placement_collision_ui_private_reopen(){
+    use crate::stonecutter_station_qa as qa;
+    use crate::{chunk::{Chunk,ChunkPos},block::STONE,item::{ITEM_PURPUR_BLOCK,ITEM_PURPUR_SLAB}};
+    let root=std::env::temp_dir().join(format!("tc-stonecutter-physical-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    std::fs::create_dir(&root).unwrap();let _clean=Clean(root.clone());
+    let write=|name:&str,bytes:&[u8]|{let p=root.join(name);std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(&p,bytes).unwrap();};
+    write("STONECUTTER-QA.txt",qa::MARKER.as_bytes());
+    write("data/minecraft/recipe/qa_slab.json",br#"{"type":"minecraft:stonecutting","ingredient":{"item":"minecraft:purpur_block"},"result":{"id":"minecraft:purpur_slab","count":2}}"#);
+    write("assets/minecraft/textures/gui/container/stonecutter.png",&STONECUTTER_SYNTHETIC_PANEL);
+    for (_,name) in qa::TILES {write(&format!("assets/minecraft/textures/{name}.png"),&STONECUTTER_SYNTHETIC_PANEL);}
+    // Deliberately synthetic asymmetric test model, not original art or proof of appearance.
+    write("assets/minecraft/blockstates/stonecutter.json",br#"{"variants":{"facing=north":{"model":"minecraft:block/stonecutter"},"facing=east":{"model":"minecraft:block/stonecutter","y":90},"facing=south":{"model":"minecraft:block/stonecutter","y":180},"facing=west":{"model":"minecraft:block/stonecutter","y":270}}}"#);
+    write("assets/minecraft/models/block/stonecutter.json",br#"{"textures":{"top":"minecraft:block/stonecutter_top","side":"minecraft:block/stonecutter_side","bottom":"minecraft:block/stonecutter_bottom","saw":"minecraft:block/stonecutter_saw"},"elements":[{"from":[0,0,0],"to":[16,9,16],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side"},"east":{"texture":"#side"}}},{"from":[2,9,4],"to":[6,12,12],"faces":{"east":{"texture":"#saw"},"west":{"texture":"#saw"}}}]}"#);
+    let world_dir=root.join("world");std::fs::create_dir(&world_dir).unwrap();let path=world_dir.join("mundo.dvxl");
+    let prefix=crate::texture::generate_atlas();
+    assert!(crate::block::BlockRegistry::new().get(crate::block::BlockId(3700)).name==crate::block::BlockRegistry::new().get(AIR).name);
+    assert!(qa::Scope::enter(&root.join("missing")).is_err());
+    let scope=qa::Scope::enter(&root).unwrap();
+    let expanded=crate::texture::generate_atlas();assert_eq!(&expanded[..prefix.len()],prefix.as_slice());
+    assert_eq!(expanded.len()-prefix.len(),(4*crate::texture::TILE_SIZE*crate::texture::TILE_SIZE*4)as usize);
+    let mut a=App::build(AudioEngine::silent_for_test);
+    a.world=World::new(qa::SEED);a.base_seed=qa::SEED;a.eco=None;a.screen=ShellScreen::Playing;a.survival.mode=GameMode::Survival;
+    a.world.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
+    let entry=WorldEntry{name:"Stonecutter QA".into(),slug:"qa-stonecutter-physical".into(),dir:world_dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    a.current_world=Some(entry.clone());
+    for p in qa::positions(){a.world.set_block(IVec3::new(p.x,p.y-1,p.z),STONE);}
+    assert!(a.save_game(),"{}",a.error_message);let baseline=std::fs::read(&path).unwrap();assert!(!baseline.starts_with(b"STC1"));
+    a.survival.inventory.selected=0;a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,qa::ITEM,4));
+    // Unsaved station items cannot escape into an unversioned carrier.
+    assert!(!a.save_game());assert_eq!(std::fs::read(&path).unwrap(),baseline);a.screen=ShellScreen::Playing;
+    for (p,(yaw,expected)) in qa::positions().into_iter().zip([(0.,3701),(90.,3702),(180.,3700),(-90.,3703)]){
+        a.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5);a.player.yaw=f32::to_radians(yaw);a.player.pitch=-std::f32::consts::FRAC_PI_2;
+        a.use_right(true);
+        assert_eq!(a.world.get_block(p),crate::block::BlockId(expected));
+        let boxes=a.world.collision_boxes(p);assert_eq!(boxes.len(),1);assert_eq!(boxes[0].max.y,p.y as f32+9./16.);
+        let hit=crate::raycast::raycast(&a.world,Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5),Vec3::new(0.,-1.,0.),4.).unwrap();
+        assert_eq!(hit.id,crate::block::BlockId(expected));assert!((hit.distance-(2.-9./16.)).abs()<1e-4);
+        let skip=crate::raycast::raycast(&a.world,Vec3::new(p.x as f32-0.1,p.y as f32+0.75,p.z as f32+0.1),Vec3::new(1.,0.,0.),1.2);
+        assert!(skip.is_none(),"blade must not collide or be selected");
+    }
+    assert!(a.survival.inventory.slots[0].is_none());
+    a.use_right(true);assert!(a.stonecutter_qa_open(),"right-click actual station");
+    let l=a.stonecutter_qa_layout();
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_PURPUR_BLOCK,2));
+    let click=|a:&mut App,r:crate::hud::Rect|{a.mouse_ndc=((r.0+r.2)/2.,(r.1+r.3)/2.);a.ui_click(false);};
+    click(&mut a,l.inventory[0]);click(&mut a,l.input);click(&mut a,l.recipes[0]);click(&mut a,l.output);click(&mut a,l.inventory[1]);
+    assert_eq!(a.survival.inventory.count_item(ITEM_PURPUR_SLAB),2);
+    assert!(a.save_game(),"{}",a.error_message);
+    let bytes=std::fs::read(&path).unwrap();assert!(bytes.starts_with(b"STC1"));assert_eq!(std::fs::read(path.with_extension("before-stc")).unwrap(),baseline);
+    assert!(save::game_from_bytes(&bytes).is_err());
+    assert!(save::game_from_bytes(&bytes[8..bytes.len()-4]).is_err(),"stripped claim must fail even while station scope registered");
+    for _ in 0..2{
+        a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+        assert_eq!(qa::block_count(&a.world),4);
+        for(p,expected)in qa::positions().into_iter().zip([3701,3702,3700,3703]){assert_eq!(a.world.get_block(p),crate::block::BlockId(expected));}
+        assert_eq!(a.survival.inventory.count_item(ITEM_PURPUR_SLAB),2);assert_eq!(a.survival.inventory.count_item(ITEM_PURPUR_BLOCK),1);
+        assert!(a.save_game(),"{}",a.error_message);
+    }
+    let mut corrupt=std::fs::read(&path).unwrap();corrupt[12]^=1;std::fs::write(&path,&corrupt).unwrap();assert!(a.load_save_in_preview_scope(&path,None).is_err());
+    std::fs::write(&path,&bytes).unwrap();
+    std::fs::remove_file(root.join("STONECUTTER-QA.txt")).unwrap();assert!(a.load_save_in_preview_scope(&path,None).is_err());
+    drop(a);drop(scope);assert!(!qa::active());
+    assert_eq!(crate::texture::generate_atlas(),prefix);assert!(crate::item::ItemRegistry::new().get(qa::ITEM).is_none());
+    println!("STONECUTTER_STATION_APP_OK places=4 collision=9/16 ray=4 blade=0 local_models=4 local_tiles=4 survival_debits=4 ui=2 reopens=2 stripped_refused=1 corrupt_refused=1 unsigned_refused=1 spare_carrier_refused=1 legacy_backup=1 atlas_prefix=1 normal_off=1 synthetic=1");
+}
