@@ -34,11 +34,18 @@ name = "qa_wolf_care_stage"
 path = "examples/qa_wolf_care_stage.rs"
 required-features = ["qa-wolf-health-care"]
 
+[[example]]
+name = "qa_rod_runtime_stage"
+path = "examples/qa_rod_runtime_stage.rs"
+required-features = ["qa-rod-runtime-room"]
+
 [features]
 # Dedicated authenticated QA scene; no common world activation.
 qa-golem-repair = []
 qa-item-components-live = []
 qa-feather-runtime-room = ["render","qa-item-components-live","qa-pearl-kinematics"]
+# Builds the same private ICM1 transaction, separate signed room capability.
+qa-rod-runtime-room = ["qa-feather-runtime-room"]
 # Exact local end-grain faces; old atlas prefix and raw block IDs unchanged.
 qa-local-log-ends = []
 # Exact equipped wolf armor repair in dedicated authenticated QA scene.

@@ -17,6 +17,31 @@ const MARK:[(IVec3,crate::block::BlockId);3]=[
 pub(crate) fn scope_world(w:&World)->bool{
     w.seed==SEED&&w.dimension==Dimension::Overworld&&MARK.iter().all(|&(p,b)|w.is_resident(p)&&w.get_block(p)==b)
 }
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum Room { Feather, #[cfg(feature="qa-rod-runtime-room")] Rod }
+impl Room {
+    pub(crate) fn seed(self)->u64{match self{Self::Feather=>SEED,#[cfg(feature="qa-rod-runtime-room")] Self::Rod=>291212}}
+    pub(crate) fn slug(self)->&'static str{match self{Self::Feather=>SLUG,#[cfg(feature="qa-rod-runtime-room")] Self::Rod=>"qa-rod-fishing"}}
+    fn root_marker(self)->(&'static str,&'static [u8]){match self{Self::Feather=>(ROOT_MARKER,ROOT_MAGIC),#[cfg(feature="qa-rod-runtime-room")] Self::Rod=>("qa-rod-root.txt",b"TECHCRAFT QA ROD ROOT 1\n")}}
+    fn world_marker(self)->(&'static str,&'static [u8]){match self{Self::Feather=>(ROOM_MARKER,ROOM_MAGIC),#[cfg(feature="qa-rod-runtime-room")] Self::Rod=>("qa-rod-room.txt",b"TECHCRAFT QA ROD ROOM 1\nseed=291212\n")}}
+    fn manifest(self)->&'static str{match self{Self::Feather=>"qa-feather-copy-manifest.json",#[cfg(feature="qa-rod-runtime-room")] Self::Rod=>"qa-rod-copy-manifest.json"}}
+    fn root(self)->Option<&'static Path>{match self{
+        Self::Feather=>crate::launch_root::authenticated_feather_root(),
+        #[cfg(feature="qa-rod-runtime-room")]Self::Rod=>crate::launch_root::authenticated_rod_root()
+    }}
+    pub(crate) fn world(self,w:&World)->bool{
+        if w.seed!=self.seed()||w.dimension!=Dimension::Overworld{return false;}
+        match self{Self::Feather=>scope_world(w),
+            #[cfg(feature="qa-rod-runtime-room")]Self::Rod=>[
+                (IVec3::new(1,158,1),crate::block::GOLD_BLOCK),(IVec3::new(2,158,1),crate::block::EMERALD_BLOCK),
+                (IVec3::new(3,158,1),crate::block::DIAMOND_BLOCK)].iter().all(|&(p,b)|w.is_resident(p)&&w.get_block(p)==b)}
+    }
+    pub(crate) fn restore(self,core:ItemStack,b:[u8;4],items:&ItemRegistry)->Option<ItemStack>{
+        match self{Self::Feather=>ItemComponents::restore_feather(core,b,items),
+            #[cfg(feature="qa-rod-runtime-room")]Self::Rod=>ItemComponents::restore_rod(core,b,items)}
+    }
+    pub(crate) fn permits_equipment(self)->bool{self==Self::Feather}
+}
 fn marker(path:&Path,bytes:&[u8])->bool{
     real(path,false)&&fs::metadata(path).is_ok_and(|m|m.len()==bytes.len() as u64)
         &&fs::read(path).ok().as_deref()==Some(bytes)
@@ -30,13 +55,13 @@ fn real(path:&Path,dir:bool)->bool{
     #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
     !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
 }
-fn authorized_path(path:&Path)->Option<PathBuf>{
-    let root=crate::launch_root::authenticated_feather_root()?;
-    let worlds=root.join("mundos");let scene=worlds.join(SLUG);
+fn authorized_path(path:&Path,room:Room)->Option<PathBuf>{
+    let root=room.root()?;
+    let worlds=root.join("mundos");let scene=worlds.join(room.slug());
     let expected=scene.join(crate::shell::WORLD_SAVE_FILE);
     if !real(root,true)||!real(&worlds,true)||!real(&scene,true)||!real(&expected,false)
         ||!real(path,false)||path.canonicalize().ok()?!=expected||expected.canonicalize().ok()?!=expected
-        ||!marker(&root.join(ROOT_MARKER),ROOT_MAGIC)||!marker(&scene.join(ROOM_MARKER),ROOM_MAGIC){return None;}
+        ||!marker(&root.join(room.root_marker().0),room.root_marker().1)||!marker(&scene.join(room.world_marker().0),room.world_marker().1){return None;}
     Some(expected)
 }
 fn bounded_read(path:&Path)->Option<Vec<u8>>{
@@ -44,22 +69,28 @@ fn bounded_read(path:&Path)->Option<Vec<u8>>{
     let b=fs::read(path).ok()?;(b.len()<=MAX_BYTES).then_some(b)
 }
 /// No public constructor. Captures old bytes' digest to refuse stale write.
-pub(crate) struct Session{path:PathBuf,old_hash:String}
+pub(crate) struct Session{path:PathBuf,old_hash:String,room:Room}
 impl Session{
     pub(crate) fn authorize(path:&Path)->Option<Self>{
-        let path=authorized_path(path)?;let old=bounded_read(&path)?;
-        Some(Self{path,old_hash:sha256_hex(&old)})
+        let room=Self::room(path)?;let path=authorized_path(path,room)?;let old=bounded_read(&path)?;
+        Some(Self{path,old_hash:sha256_hex(&old),room})
     }
-    pub(crate) fn matches(&self,path:&Path)->bool{authorized_path(path).as_ref()==Some(&self.path)}
-    pub(crate) fn scope_authorized(path:&Path)->bool{authorized_path(path).is_some()}
+    pub(crate) fn matches(&self,path:&Path)->bool{authorized_path(path,self.room).as_ref()==Some(&self.path)}
+    pub(crate) fn room(path:&Path)->Option<Room>{
+        if authorized_path(path,Room::Feather).is_some(){return Some(Room::Feather);}
+        #[cfg(feature="qa-rod-runtime-room")]
+        if authorized_path(path,Room::Rod).is_some(){return Some(Room::Rod);}
+        None
+    }
+    pub(crate) fn scope_authorized(path:&Path)->bool{Self::room(path).is_some()}
     pub(crate) fn open(path:&Path,items:&ItemRegistry)->Result<SaveGame,SaveError>{
         let session=Self::authorize(path).ok_or(SaveError::CorruptChunk)?;
         let bytes=bounded_read(&session.path).ok_or(SaveError::CorruptChunk)?;
-        let (_,game)=decode(&bytes,items)?;Ok(game)
+        let (_,game)=decode_room(&bytes,items,session.room)?;Ok(game)
     }
     pub(crate) fn is_file(path:&Path)->bool{
         use std::io::Read;
-        authorized_path(path).and_then(|p|fs::File::open(p).ok()).is_some_and(|mut f|{
+        Self::room(path).and_then(|r|authorized_path(path,r)).and_then(|p|fs::File::open(p).ok()).is_some_and(|mut f|{
             let mut b=[0u8;4];f.read_exact(&mut b).is_ok()&&&b==MAGIC
         })
     }
@@ -97,9 +128,9 @@ impl Key{
 pub(crate) type Rows=BTreeMap<Key,ItemStack>;
 fn canonical(core:ItemStack)->Vec<u8>{let mut bytes=Vec::new();write_slot(&mut bytes,Some(core));bytes}
 fn core(stack:ItemStack)->ItemStack{ItemStack{components:ItemComponents::EMPTY,..stack}}
-fn target<'a>(game:&'a mut SaveGame,key:Key)->Option<&'a mut ItemStack>{
+fn target<'a>(game:&'a mut SaveGame,key:Key,room:Room)->Option<&'a mut ItemStack>{
     // This first scene only certifies Overworld. Other dimensions explicitly fail closed.
-    if game.base_seed!=SEED||!scope_world(&game.world){return None;}
+    if game.base_seed!=room.seed()||!room.world(&game.world){return None;}
     let dim=game.dimension.id();
     match key{
         Key::Inventory(i)=>game.player.as_mut()?.survival.inventory.slots.get_mut(i as usize)?.as_mut(),
@@ -112,26 +143,26 @@ fn target<'a>(game:&'a mut SaveGame,key:Key)->Option<&'a mut ItemStack>{
             game.world.dispensers.inventories.get_mut(&p)?.slots.get_mut(slot as usize)?.as_mut()
         },
         Key::Drop{dim:d,row} if d==dim=>Some(&mut game.world.feather_room_drop_rows_mut().get_mut(row as usize)?.stack),
-            Key::Equipment{slot} if slot==crate::item::ArmorSlot::Boots as u8=>
+            Key::Equipment{slot} if room.permits_equipment()&&slot==crate::item::ArmorSlot::Boots as u8=>
             game.player.as_mut()?.survival.armor.get_mut(slot as usize)?.as_mut(),
         _=>None,
     }
 }
-fn validate_rows(native:&[u8],rows:&Rows,items:&ItemRegistry)->Result<SaveGame,SaveError>{
+fn validate_rows(native:&[u8],rows:&Rows,items:&ItemRegistry,room:Room)->Result<SaveGame,SaveError>{
     if rows.len()>MAX_ROWS||native.len()>MAX_BYTES{return Err(SaveError::CorruptChunk);}
     let mut g=game_from_bytes(native)?;
-    if g.base_seed!=SEED||!scope_world(&g.world){return Err(SaveError::CorruptChunk);}
+    if g.base_seed!=room.seed()||!room.world(&g.world){return Err(SaveError::CorruptChunk);}
     for (&key,&stack) in rows{
         if stack.components.is_empty(){return Err(SaveError::CorruptChunk);}
             if matches!(key,Key::Equipment{..})&&stack.components.bytes()[0]!=1{return Err(SaveError::CorruptChunk);}
-        let dest=target(&mut g,key).ok_or(SaveError::CorruptChunk)?;
-        if *dest!=core(stack)||ItemComponents::restore_feather(*dest,stack.components.bytes(),items)!=Some(stack){return Err(SaveError::CorruptChunk);}
+        let dest=target(&mut g,key,room).ok_or(SaveError::CorruptChunk)?;
+        if *dest!=core(stack)||room.restore(*dest,stack.components.bytes(),items)!=Some(stack){return Err(SaveError::CorruptChunk);}
         *dest=stack;
     }
     Ok(g)
 }
-fn encode(native:&[u8],rows:&Rows,items:&ItemRegistry)->Result<Vec<u8>,SaveError>{
-    validate_rows(native,rows,items)?;
+fn encode(native:&[u8],rows:&Rows,items:&ItemRegistry,room:Room)->Result<Vec<u8>,SaveError>{
+    validate_rows(native,rows,items,room)?;
     let mut bytes=MAGIC.to_vec();bytes.extend((native.len() as u32).to_le_bytes());
     bytes.extend(sha256_hex(native).as_bytes());bytes.extend((rows.len() as u16).to_le_bytes());
     bytes.extend(native);
@@ -143,7 +174,8 @@ fn encode(native:&[u8],rows:&Rows,items:&ItemRegistry)->Result<Vec<u8>,SaveError
     let sum=crc32(&bytes);bytes.extend(sum.to_le_bytes());
     if bytes.len()>MAX_BYTES{return Err(SaveError::CorruptChunk);}Ok(bytes)
 }
-pub(crate) fn decode(bytes:&[u8],items:&ItemRegistry)->Result<(Vec<u8>,SaveGame),SaveError>{
+pub(crate) fn decode(bytes:&[u8],items:&ItemRegistry)->Result<(Vec<u8>,SaveGame),SaveError>{decode_room(bytes,items,Room::Feather)}
+pub(crate) fn decode_room(bytes:&[u8],items:&ItemRegistry,room:Room)->Result<(Vec<u8>,SaveGame),SaveError>{
     if bytes.len()<4+4+64+2+4||bytes.len()>MAX_BYTES{return Err(SaveError::CorruptChunk);}
     let(body,tail)=bytes.split_at(bytes.len()-4);
     if crc32(body).to_le_bytes()!=tail{return Err(SaveError::ChecksumMismatch);}
@@ -162,12 +194,12 @@ pub(crate) fn decode(bytes:&[u8],items:&ItemRegistry)->Result<(Vec<u8>,SaveGame)
         let plain=slot.slot(5)?.ok_or(SaveError::CorruptChunk)?;
         if slot.at!=bytes.len()||canonical(plain)!=bytes{return Err(SaveError::CorruptChunk);}
         let component:[u8;4]=r.take(4)?.try_into().map_err(|_|SaveError::CorruptChunk)?;
-        let stack=ItemComponents::restore_feather(plain,component,items).ok_or(SaveError::CorruptChunk)?;
+        let stack=room.restore(plain,component,items).ok_or(SaveError::CorruptChunk)?;
         if rows.insert(key,stack).is_some(){return Err(SaveError::CorruptChunk);}
     }
     if r.at!=body.len(){return Err(SaveError::CorruptChunk);}
-    let game=validate_rows(native,&rows,items)?;
-    if encode(native,&rows,items)?.as_slice()!=bytes{return Err(SaveError::CorruptChunk);}
+    let game=validate_rows(native,&rows,items,room)?;
+    if encode(native,&rows,items,room)?.as_slice()!=bytes{return Err(SaveError::CorruptChunk);}
     Ok((native.to_vec(),game))
 }
 /// Called only after the App removes supported components from all native
@@ -177,15 +209,16 @@ pub(crate) fn decode(bytes:&[u8],items:&ItemRegistry)->Result<(Vec<u8>,SaveGame)
 pub(crate) fn write_projection(session:&Session,path:&Path,rows:&Rows,base_seed:u64,world:&World,
     player:&PlayerSave,extras:&SaveExtras,others:&[(&World,&SaveExtras)],weather:&Weather,progress:&DiscoverySave,
     items:&ItemRegistry)->Result<(),SaveError>{
-    if !session.matches(path)||base_seed!=SEED||!scope_world(world){return Err(SaveError::CorruptChunk);}
+    let room=session.room;
+    if !session.matches(path)||base_seed!=room.seed()||!room.world(world){return Err(SaveError::CorruptChunk);}
     let old=bounded_read(&session.path).ok_or(SaveError::CorruptChunk)?;
     if sha256_hex(&old)!=session.old_hash{return Err(SaveError::CorruptChunk);}
-    if old.starts_with(MAGIC){decode(&old,items)?;}else{
-        let g=game_from_bytes(&old)?;if g.base_seed!=SEED||!scope_world(&g.world){return Err(SaveError::CorruptChunk);}
+    if old.starts_with(MAGIC){decode_room(&old,items,room)?;}else{
+        let g=game_from_bytes(&old)?;if g.base_seed!=room.seed()||!room.world(&g.world){return Err(SaveError::CorruptChunk);}
     }
     let native=game_to_bytes_with_discoveries(base_seed,world,player,extras,others,weather,None,progress)?;
-    let sealed=encode(&native,rows,items)?;
-    let (inner,_)=decode(&sealed,items)?;if inner!=native||game_from_bytes(&sealed).is_ok(){return Err(SaveError::CorruptChunk);}
+    let sealed=encode(&native,rows,items,room)?;
+    let (inner,_)=decode_room(&sealed,items,room)?;if inner!=native||game_from_bytes(&sealed).is_ok(){return Err(SaveError::CorruptChunk);}
     let tmp=session.path.with_extension("icm1-tmp");
     let mut f=fs::OpenOptions::new().create_new(true).write(true).open(&tmp)?;
     let result=(||{
@@ -206,22 +239,27 @@ fn create(path:&Path,bytes:&[u8])->std::io::Result<()>{
 }
 /// Standalone preparer only: requires a new absolute destination. No live
 /// package, installed binding, inherited env or existing world is consulted.
-pub(crate) fn prepare_fresh_stage(root:&Path)->Result<(),String>{
+pub(crate) fn prepare_fresh_stage(root:&Path)->Result<(),String>{prepare_fresh_stage_for(root,Room::Feather)}
+pub(crate) fn prepare_fresh_stage_for(root:&Path,room:Room)->Result<(),String>{
     if !root.is_absolute()||root.symlink_metadata().is_ok()
         ||root.components().any(|c|matches!(c,std::path::Component::ParentDir|std::path::Component::CurDir))
         ||root.parent().is_none_or(|p|!real(p,true)){return Err("Fresh absolute QA stage required".into());}
     fs::create_dir(root).map_err(|e|e.to_string())?;
-    let result=(||{fs::create_dir(root.join("mundos")).map_err(|e|e.to_string())?;prepare(root)})();
+    let result=(||{fs::create_dir(root.join("mundos")).map_err(|e|e.to_string())?;prepare(root,room)})();
     if result.is_err(){let _=fs::remove_dir_all(root);}
     result
 }
-fn prepare(root:&Path)->Result<(),String>{
-    let worlds=root.join("mundos");let dir=worlds.join(SLUG);
-    let manifest=root.join("qa-feather-copy-manifest.json");
-    if !real(root,true)||!real(&worlds,true)||[&dir,&root.join(ROOT_MARKER),&manifest].into_iter().any(|p|p.symlink_metadata().is_ok()){
+fn prepare(root:&Path,room:Room)->Result<(),String>{
+    let worlds=root.join("mundos");let dir=worlds.join(room.slug());
+    let manifest=root.join(room.manifest());
+    let (root_marker,root_magic)=room.root_marker();let (world_marker,world_magic)=room.world_marker();
+    if !real(root,true)||!real(&worlds,true)||[&dir,&root.join(root_marker),&manifest].into_iter().any(|p|p.symlink_metadata().is_ok()){
         return Err("Sala Queda suave já existe ou raiz inválida; nenhum save alterado".into());
     }
-    let items=ItemRegistry::new();let mut w=World::new(SEED);
+    let items=ItemRegistry::new();
+    let (w,player,rows)=match room{
+        Room::Feather=>{
+    let mut w=World::new(SEED);
     w.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
     for x in 0..16{for z in 0..16{w.set_block_quiet(IVec3::new(x,160,z),crate::block::STONE);}}
     for (p,b) in MARK{w.set_block_quiet(p,b);}
@@ -242,24 +280,28 @@ fn prepare(root:&Path)->Result<(),String>{
     state.inventory.slots[4]=Some(ItemStack::new(&items,crate::item::ITEM_ENDER_PEARL,16));
     state.inventory.slots[5]=Some(ItemStack::new(&items,crate::item::ITEM_BREAD,32));
     let player=PlayerSave::new(p,-std::f32::consts::FRAC_PI_2,0.,p,state);
+    (w,player,rows)
+        },
+        #[cfg(feature="qa-rod-runtime-room")]Room::Rod=>rod_fixture(&items)?,
+    };
     let native=game_to_bytes(&w,Some(&player),&HashMap::new());
-    let sealed=encode(&native,&rows,&items).map_err(|e|e.to_string())?;
-    let (inner,_)=decode(&sealed,&items).map_err(|e|e.to_string())?;
+    let sealed=encode(&native,&rows,&items,room).map_err(|e|e.to_string())?;
+    let (inner,_)=decode_room(&sealed,&items,room).map_err(|e|e.to_string())?;
     if inner!=native||game_from_bytes(&sealed).is_ok(){return Err("Codec Queda suave inválido".into());}
     fs::create_dir(&dir).map_err(|e|e.to_string())?;
     let mut root_created=false;let mut manifest_created=false;
     let result=(||->Result<(),String>{
         let save=dir.join(crate::shell::WORLD_SAVE_FILE);
         create(&save,&sealed).map_err(|e|e.to_string())?;
-        let meta=format!("# QA Feather room\nname=QA Queda suave I-IV\nseed={SEED}\nmode=survival\n");
+        let meta=match room{Room::Feather=>format!("# QA Feather room\nname=QA Queda suave I-IV\nseed={SEED}\nmode=survival\n"),#[cfg(feature="qa-rod-runtime-room")]Room::Rod=>format!("# QA Rod room\nname=QA Pesca encantada I-III\nseed={}\nmode=survival\n",room.seed())};
         create(&dir.join("meta.cfg"),meta.as_bytes()).map_err(|e|e.to_string())?;
-        create(&dir.join(ROOM_MARKER),ROOM_MAGIC).map_err(|e|e.to_string())?;
-        let instructions=b"QA Queda suave: equipe as quatro botas (slots 1-4) uma por vez no inventario pessoal. Suba a escada de blocos, salte para o piso; teste a perola (slot 5) na parede. Salve e saia ao titulo, reabra e confira nome/desgaste e nivel. Somente esta sala T, sem portais/estacoes nao certificadas.\n";
+        create(&dir.join(world_marker),world_magic).map_err(|e|e.to_string())?;
+        let instructions=match room{Room::Feather=>b"QA Queda suave: equipe as quatro botas (slots 1-4) uma por vez no inventario pessoal. Suba a escada de blocos, salte para o piso; teste a perola (slot 5) na parede. Salve e saia ao titulo, reabra e confira nome/desgaste e nivel. Somente esta sala T, sem portais/estacoes nao certificadas.\n".as_slice(),#[cfg(feature="qa-rod-runtime-room")]Room::Rod=>b"QA Pesca encantada: use as varas nomeadas dos slots 1-6 (Luck/Lure I-III), mire no lago a leste; aguarde mordida e recolha. Compare desgaste e XP, salve e reabra. Ceu aberto e tempo seco; recompensas sem suporte explicitamente recusadas (nao troque por outra). Sem portais ou estacoes nao certificadas.\n".as_slice()};
         create(&dir.join("LEIA-TESTE.txt"),instructions).map_err(|e|e.to_string())?;
-        create(&root.join(ROOT_MARKER),ROOT_MAGIC).map_err(|e|e.to_string())?;root_created=true;
-        let paths=[ROOT_MARKER.to_owned(),format!("mundos/{SLUG}/mundo.dvxl"),format!("mundos/{SLUG}/meta.cfg"),
-            format!("mundos/{SLUG}/{ROOM_MARKER}"),format!("mundos/{SLUG}/LEIA-TESTE.txt")];
-        let mut json=String::from("{\"schema\":1,\"room\":\"qa-feather-falling\",\"files\":[");
+        create(&root.join(root_marker),root_magic).map_err(|e|e.to_string())?;root_created=true;
+        let slug=room.slug();let paths=[root_marker.to_owned(),format!("mundos/{slug}/mundo.dvxl"),format!("mundos/{slug}/meta.cfg"),
+            format!("mundos/{slug}/{world_marker}"),format!("mundos/{slug}/LEIA-TESTE.txt")];
+        let mut json=format!("{{\"schema\":1,\"room\":\"{slug}\",\"files\":[");
         for (i,path) in paths.iter().enumerate(){
             if i>0{json.push(',');}
             let data=fs::read(root.join(path)).map_err(|e|e.to_string())?;
@@ -271,10 +313,44 @@ fn prepare(root:&Path)->Result<(),String>{
     if result.is_err(){
         // Only paths created by this failed staging action; existing files
         // were rejected before creation.
-        let _=fs::remove_dir_all(&dir);if root_created{let _=fs::remove_file(root.join(ROOT_MARKER));}
+        let _=fs::remove_dir_all(&dir);if root_created{let _=fs::remove_file(root.join(root_marker));}
         if manifest_created{let _=fs::remove_file(&manifest);}
     }
     result?;
-    println!("FEATHER_RUNTIME_STAGE_OK seed={SEED} boots=4 pearls=16 files=5 new_room=1 copy_manifest=1");
+    match room{Room::Feather=>println!("FEATHER_RUNTIME_STAGE_OK seed={SEED} boots=4 pearls=16 files=5 new_room=1 copy_manifest=1"),#[cfg(feature="qa-rod-runtime-room")]Room::Rod=>println!("ROD_RUNTIME_STAGE_OK seed=291212 rods=6 reserve=1 pool=1 files=5 new_room=1 copy_manifest=1")};
     Ok(())
+}
+
+#[cfg(feature="qa-rod-runtime-room")]
+fn rod_fixture(items:&ItemRegistry)->Result<(World,PlayerSave,Rows),String>{
+    use crate::block::*;
+    let room=Room::Rod;let mut w=World::new(room.seed());w.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    for x in 0..16{for z in 0..16{
+        w.set_block_quiet(IVec3::new(x,158,z),STONE);
+        if (3..15).contains(&x)&&(1..15).contains(&z){
+            w.set_block_quiet(IVec3::new(x,159,z),WATER);w.set_block_quiet(IVec3::new(x,160,z),WATER);
+        }else{w.set_block_quiet(IVec3::new(x,159,z),STONE);w.set_block_quiet(IVec3::new(x,160,z),STONE);}
+    }}
+    for (p,b) in [(IVec3::new(1,158,1),GOLD_BLOCK),(IVec3::new(2,158,1),EMERALD_BLOCK),(IVec3::new(3,158,1),DIAMOND_BLOCK)]{w.set_block_quiet(p,b);}
+    let mut state=SurvivalState::new();state.mode=crate::survival::GameMode::Survival;state.hunger=17.;state.saturation=0.;
+    let mut rows=Rows::new();
+    for (i,(luck,lure)) in [(0,1),(0,2),(0,3),(1,0),(2,0),(3,0)].into_iter().enumerate(){
+        let mut r=ItemStack::new(items,crate::item::ITEM_FISHING_ROD,1);r.durability=Some(45);
+        r.name=crate::item::ItemName::new(&format!("Sorte {luck} / Isca {lure}"));
+        let typed=room.restore(r,[2,luck,lure,0],items).ok_or("Invalid rod component")?;
+        state.inventory.slots[i]=Some(r);rows.insert(Key::Inventory(i as u16),typed);
+    }
+    // Named ordinary control, same wear, no component.
+    let mut plain=ItemStack::new(items,crate::item::ITEM_FISHING_ROD,1);plain.durability=Some(45);plain.name=crate::item::ItemName::new("Vara comum");
+    state.inventory.slots[6]=Some(plain);
+    state.inventory.slots[7]=Some(ItemStack::new(items,crate::item::ITEM_BREAD,32));
+    // Mixed typed levels plus ordinary Unbreaking remain exact across all
+    // menu reopens; this control does not alter six primary rod draws.
+    let mut spare=ItemStack::new(items,crate::item::ITEM_FISHING_ROD,1);spare.durability=Some(31);
+    spare.name=crate::item::ItemName::new("Reserva: Sorte I / Isca III");
+    spare.enchants.set(crate::enchant::Enchantment::Unbreaking,2);
+    let typed=room.restore(spare,[2,1,3,0],items).ok_or("Invalid named enchanted spare")?;
+    state.inventory.slots[9]=Some(spare);rows.insert(Key::Inventory(9),typed);
+    let p=Vec3::new(2.5,161.,8.5);
+    Ok((w,PlayerSave::new(p,-std::f32::consts::FRAC_PI_2,-0.35,p,state),rows))
 }

@@ -79,6 +79,8 @@ enum State {
     Idle,
     Flight { pos: Vec3, vel: Vec3, age: u8 },
     Float { pos: Vec3, wait: u16, bite: bool },
+    #[cfg(feature="qa-rod-runtime-room")]
+    QaFloat{pos:Vec3},
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -87,6 +89,8 @@ pub struct Fishing {
     prev_flight_pos: Option<Vec3>,
     epoch: u64,
     rng: u64,
+    #[cfg(feature="qa-rod-runtime-room")]
+    qa_rod:Option<rod_component_qa::Rod>,
 }
 impl Fishing {
     pub fn new(seed: u64) -> Self {
@@ -95,6 +99,8 @@ impl Fishing {
             prev_flight_pos: None,
             epoch: 0,
             rng: seed,
+            #[cfg(feature="qa-rod-runtime-room")]
+            qa_rod:None,
         }
     }
 
@@ -104,12 +110,16 @@ impl Fishing {
             State::Flight { .. } => Phase::Cast,
             State::Float { bite: false, .. } => Phase::Waiting,
             State::Float { bite: true, .. } => Phase::Biting,
+            #[cfg(feature="qa-rod-runtime-room")]
+            State::QaFloat{..}=>if self.qa_rod.as_ref().is_some_and(|r|r.clock.biting()){Phase::Biting}else{Phase::Waiting},
         }
     }
     pub fn bobber(&self) -> Option<Vec3> {
         match self.state {
             State::Idle => None,
             State::Flight { pos, .. } | State::Float { pos, .. } => Some(pos),
+            #[cfg(feature="qa-rod-runtime-room")]
+            State::QaFloat{pos}=>Some(pos),
         }
     }
     /// Posição para desenhar a boia entre ticks, sem prever colisão
@@ -125,6 +135,8 @@ impl Fishing {
     pub fn cancel(&mut self) {
         self.state = State::Idle;
         self.prev_flight_pos = None;
+        #[cfg(feature="qa-rod-runtime-room")]
+        {self.qa_rod=None;}
     }
     pub fn cast(&mut self, ctx: Context, eye: Vec3, aim: Vec3) -> Result<(), CastError> {
         if self.bobber().is_some() {
@@ -135,6 +147,8 @@ impl Fishing {
             return Err(CastError::InvalidAim);
         }
         self.epoch = ctx.epoch;
+        #[cfg(feature="qa-rod-runtime-room")]
+        {self.qa_rod=None;}
         self.prev_flight_pos = None;
         self.state = State::Flight {
             pos: eye,
@@ -191,15 +205,10 @@ impl Fishing {
                         WaterCell::Water | WaterCell::FlowingWater if afloat(next.block_pos(), &cell) => {
                             let p = next.block_pos();
                             self.prev_flight_pos=None;
-                            self.state = State::Float {
-                                pos: Vec3::new(
-                                    p.x as f32 + 0.5,
-                                    p.y as f32 + 0.5,
-                                    p.z as f32 + 0.5,
-                                ),
-                                wait: self.waiting(),
-                                bite: false,
-                            };
+                            let float_pos=Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5);
+                            #[cfg(feature="qa-rod-runtime-room")]
+                            if self.qa_rod.is_some(){self.state=State::QaFloat{pos:float_pos};return Tick::Landed;}
+                            self.state = State::Float {pos:float_pos,wait:self.waiting(),bite:false};
                             return Tick::Landed;
                         }
                         _ => {
@@ -216,6 +225,8 @@ impl Fishing {
                 };
                 Tick::None
             }
+            #[cfg(feature="qa-rod-runtime-room")]
+            State::QaFloat{pos}=>self.tick_qa_float(pos,&cell),
             State::Float { wait, bite, .. } => {
                 if !afloat(pos.block_pos(), &cell) {
                     self.cancel();
@@ -432,10 +443,7 @@ pub fn award_catch_report(
     items: &crate::item::ItemRegistry,
 ) -> Option<CatchAward> {
     use crate::item::{ItemStack, ITEM_COD, ITEM_ENCHANTED_BOOK, ITEM_FISHING_ROD, ITEM_LEATHER, ITEM_PUFFERFISH, ITEM_SALMON, ITEM_TROPICAL_FISH};
-    let slot = state.inventory.slots.get_mut(state.inventory.selected)?;
-    if !slot.is_some_and(|s| s.item == ITEM_FISHING_ROD) {
-        return None;
-    }
+    if !state.inventory.slots.get(state.inventory.selected).copied().flatten().is_some_and(|s|s.item==ITEM_FISHING_ROD){return None;}
     // Lixo/tesouro ainda são recompensa própria. A sub-tabela de
     // espécies locais só entra inteira e não muda essas classes.
     let id = match catch {
@@ -452,6 +460,11 @@ pub fn award_catch_report(
             .enchants
             .set(crate::enchant::Enchantment::Unbreaking, 1);
     }
+    award_reward(reward,1,state,items)
+}
+fn award_reward(reward:crate::item::ItemStack,xp:u32,state:&mut crate::survival::SurvivalState,items:&crate::item::ItemRegistry)->Option<CatchAward>{
+    let slot=state.inventory.slots.get_mut(state.inventory.selected)?;
+    if !slot.is_some_and(|s|s.item==crate::item::ITEM_FISHING_ROD){return None;}
     if !state.mode.is_creative() {
         if let Some(rod) = slot.as_mut() {
             let level = rod.enchants.level(crate::enchant::Enchantment::Unbreaking);
@@ -471,7 +484,7 @@ pub fn award_catch_report(
                 }
             }
         }
-        state.experience.add(1);
+        state.experience.add(xp);
     }
     let leftover=state.inventory.add(reward, items);
     Some(CatchAward{reward,leftover})
@@ -505,3 +518,6 @@ mod species_tests {
         }
     }
 }
+
+#[cfg(feature="qa-rod-runtime-room")]
+pub(crate) mod rod_component_qa;

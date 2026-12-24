@@ -2338,6 +2338,8 @@ struct App {
     feather_room_active:bool,
     #[cfg(feature="qa-feather-runtime-room")]
     feather_room_runtime:feather_runtime_room_app::Runtime,
+    #[cfg(feature="qa-rod-runtime-room")]
+    rod_component_result:Option<crate::fishing::rod_component_qa::QaReel>,
     nausea_camera: crate::nausea_view::NauseaView,
     track_phantom_rest: bool,
     phantom_qa: Option<Box<phantom_qa::Encounter>>,
@@ -2698,6 +2700,8 @@ impl App {
             feather_room_active:false,
             #[cfg(feature="qa-feather-runtime-room")]
             feather_room_runtime:Default::default(),
+            #[cfg(feature="qa-rod-runtime-room")]
+            rod_component_result:None,
             nausea_camera: Default::default(),
             track_phantom_rest: std::env::var("TECHCRAFT_QA_INSONIA").as_deref()==Ok("1"),
             phantom_qa: None,
@@ -5690,6 +5694,10 @@ impl App {
     }
 
     fn use_fishing_rod(&mut self, eye: Vec3, dir: Vec3) {
+        #[cfg(feature="qa-rod-runtime-room")]
+        if self.fishing.typed_qa_active()||self.held_stack().is_some_and(|s|!s.components.is_empty()){
+            self.use_typed_rod_qa(eye,dir);return;
+        }
         use crate::fishing::Reel;
         let ctx = self.fishing_context();
         if self.fishing.bobber().is_none() {
@@ -5725,6 +5733,8 @@ impl App {
             self.fishing_use_elapsed = (next < crate::anim::SWING_DURATION).then_some(next);
         }
         if self.fishing.bobber().is_none() { return; }
+        #[cfg(feature="qa-rod-runtime-room")]
+        if !self.typed_rod_tick_allowed(){self.fishing.cancel();self.fish_acc=0.;self.fishing_use_elapsed=None;return;}
         if !ctx.rod_held {
             self.fishing.cancel();
             self.fish_acc = 0.0;
@@ -26238,3 +26248,9 @@ mod feather_runtime_room_app;
 pub use feather_runtime_room_app::{feather_room_prepare,feather_room_process_probe};
 #[cfg(feature="qa-wolf-armor-repair")] mod wolf_repair_qa;
 #[cfg(feature="qa-wolf-health-care")] pub use wolf_repair_qa::wolf_care_process_probe;
+#[cfg(feature="qa-rod-runtime-room")]
+pub use feather_runtime_room_app::rod_room_prepare;
+#[cfg(feature="qa-rod-runtime-room")]
+mod rod_runtime_room_app;
+#[cfg(feature="qa-rod-runtime-room")]
+pub use rod_runtime_room_app::rod_room_process_probe;

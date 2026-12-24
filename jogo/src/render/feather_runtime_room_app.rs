@@ -3,7 +3,7 @@
 use super::*;
 use crate::{damage_window::DamageWindow, item::{ArmorSlot,ItemComponents},
     pearl_kinematics::{apply_fall_damage_qa,FallDamage},
-    save::feather_runtime_room::{self as codec,Session,Rows,Key}};
+    save::feather_runtime_room::{self as codec,Session,Rows,Key,Room}};
 use std::{fs,path::Path};
 
 #[derive(Default)]
@@ -26,7 +26,7 @@ fn level(s:ItemStack,items:&ItemRegistry)->Option<u8>{
 impl App{
     pub(super) fn feather_room_damage(&mut self,raw:f32)->bool{
         if !self.feather_room_active||self.base_seed!=codec::SEED||!codec::scope_world(&self.world)
-            ||self.current_world.as_ref().is_none_or(|e|!Session::scope_authorized(&e.save_path)){return false;}
+            ||self.current_world.as_ref().is_none_or(|e|Session::room(&e.save_path)!=Some(Room::Feather)){return false;}
         let Some(boot)=self.survival.armor[ArmorSlot::Boots as usize]else{return false;};
         let Some(n)=level(boot,&self.items)else{return false;};
         let t=&mut self.feather_room_runtime;
@@ -45,7 +45,8 @@ impl App{
             ||self.craft_grid.width!=2||self.craft_grid.height!=2
     }
     fn feather_rows(&self)->Option<Rows>{
-        if !self.feather_room_active||!codec::scope_world(&self.world)||self.base_seed!=codec::SEED
+        let room=Session::room(&self.current_world.as_ref()?.save_path)?;
+        if !self.feather_room_active||!room.world(&self.world)||self.base_seed!=room.seed()
             ||self.ui_open||self.cursor_stack.is_some()||self.craft_grid.cells.iter().any(Option::is_some)
             ||self.cpu_grid.iter().any(Option::is_some)||self.trade_session.inputs.iter().any(Option::is_some)
             ||[self.smithing.template,self.smithing.base,self.smithing.addition].into_iter().any(|s|s.is_some())
@@ -60,14 +61,14 @@ impl App{
         let mut rows=Rows::new();
         let mut push=|key:Key,s:ItemStack|->Option<()>{
             if s.components.is_empty(){return Some(());}
-            level(s,&self.items)?;
+            if room.restore(core(s),s.components.bytes(),&self.items)!=Some(s){return None;}
             if rows.insert(key,s).is_some(){return None;}Some(())
         };
         for (i,s) in self.survival.inventory.slots.iter().enumerate(){if let Some(s)=s{push(Key::Inventory(i as u16),*s)?;}}
         for (i,s) in self.survival.armor.iter().enumerate(){
             let Some(s)=s else{continue;};
             if self.items.get(s.item).and_then(|d|d.armor).is_none_or(|a|a.slot as usize!=i){return None;}
-            if !s.components.is_empty()&&i!=ArmorSlot::Boots as usize{return None;}
+            if !s.components.is_empty()&&(!room.permits_equipment()||i!=ArmorSlot::Boots as usize){return None;}
             if i==ArmorSlot::Boots as usize{push(Key::Equipment{slot:i as u8},*s)?;}
         }
         let dim=self.world.dimension.id();
@@ -120,13 +121,15 @@ impl App{
     pub(super) fn save_feather_room(&mut self)->bool{
         let Some(path)=self.current_world.as_ref().map(|e|e.save_path.clone())else{return false;};
         let Some(session)=Session::authorize(&path)else{
-            self.show_error("NÃO DEU PARA SALVAR","Sala Queda suave sem assinatura válida. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);return false;
+            self.show_error("NÃO DEU PARA SALVAR","Sala QA de componentes sem assinatura válida. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);return false;
         };
         // Actual close returns transient cursor/craft inputs to supported
         // inventory/drop paths before the frozen snapshot.
         self.close_ui();
+        #[cfg(feature="qa-rod-runtime-room")]
+        if Session::room(&path)==Some(Room::Rod){self.fishing.cancel();self.fish_acc=0.;self.fishing_use_elapsed=None;}
         let Some(rows)=self.feather_rows()else{
-            self.show_error("NÃO DEU PARA SALVAR","Retire as botas de uma estação não certificada e volte à sala QA. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);return false;
+            self.show_error("NÃO DEU PARA SALVAR","Retire o item tipado de uma estação não certificada e volte à sala QA. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);return false;
         };
         for (&key,&s) in &rows{if self.feather_live_slot(key).copied()!=Some(s){return false;}}
         for (&key,&s) in &rows{*self.feather_live_slot(key).expect("validated path")=core(s);}
@@ -139,6 +142,8 @@ impl App{
     }
 }
 pub fn feather_room_prepare(root:&Path)->Result<(),String>{codec::prepare_fresh_stage(root)}
+#[cfg(feature="qa-rod-runtime-room")]
+pub fn rod_room_prepare(root:&Path)->Result<(),String>{codec::prepare_fresh_stage_for(root,Room::Rod)}
 
 fn center((l,b,r,t):crate::hud::Rect)->(f32,f32){((l+r)*0.5,(b+t)*0.5)}
 fn near(a:f32,b:f32){assert!((a-b).abs()<1e-4,"{a} != {b}");}
@@ -146,7 +151,7 @@ fn menu_open(app:&mut App)->Result<(),String>{
     app.refresh_worlds();
     let shown=app.worlds.iter().find(|e|e.slug==codec::SLUG).ok_or("Sala Queda suave ausente")?.clone();
     app.start_loading("Abrir Queda suave",PendingAction::Open(shown));for _ in 0..5{app.shell_after_draw();}
-    if app.screen!=ShellScreen::Playing||!app.feather_room_active{return Err(app.error_message.clone());}Ok(())
+    if app.screen!=ShellScreen::Playing||!app.feather_room_active||app.current_world.as_ref().is_none_or(|e|Session::room(&e.save_path)!=Some(Room::Feather)){return Err(app.error_message.clone());}Ok(())
 }
 fn save_reopen(app:&mut App)->Result<(),String>{
     app.save_and_title();if app.screen!=ShellScreen::Title{return Err(app.error_message.clone());}

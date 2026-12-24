@@ -49,6 +49,7 @@ def main():
     ap.add_argument("--exe", required=True, type=Path)
     ap.add_argument("--stage-exe", required=True, type=Path)
     ap.add_argument("--source", required=True)
+    ap.add_argument("--rod-scope", action="store_true")
     args = ap.parse_args()
     assert len(args.source) == 40 and all(c in "0123456789abcdef" for c in args.source)
     source_exe, prep = args.exe.resolve(strict=True), args.stage_exe.resolve(strict=True)
@@ -75,9 +76,11 @@ def main():
             assert sha(dst) == original[rel]
         # Other proved G31 capabilities are selector-only fixture entries,
         # never opened or written by this single-room real process test.
-        for slug in ("qa-camara-da-patina", "qa-cidade-do-silencio", "qa-end-procedural",
+        slugs = ("qa-camara-da-patina", "qa-cidade-do-silencio", "qa-end-procedural",
                      "qa-pearl-clock", "qa-mansao-nativa", "qa-reparo-golem",
-                     "qa-agouro-compartilhado", "qa-feather-falling"):
+                     "qa-agouro-compartilhado", "qa-feather-falling")
+        if args.rod_scope: slugs += ("qa-rod-fishing",)
+        for slug in slugs:
             d = root / "mundos" / slug
             write(d / "meta.cfg", "selector fixture only\n")
             write(d / "mundo.dvxl", "selector fixture only\n")
@@ -94,12 +97,17 @@ def main():
             "qa-feather-root.txt": "TECHCRAFT QA FEATHER ROOT 1\n",
             "mundos/qa-feather-falling/qa-feather-room.txt": "TECHCRAFT QA FEATHER ROOM 1\nseed=291211\n",
         }
+        if args.rod_scope:
+            markers["qa-rod-root.txt"]="TECHCRAFT QA ROD ROOT 1\n"
+            markers["mundos/qa-rod-fishing/qa-rod-room.txt"]="TECHCRAFT QA ROD ROOM 1\nseed=291212\n"
+            write(root / "mundos/qa-rod-fishing/LEIA-TESTE.txt","selector fixture only\n")
         for rel, data in markers.items():
             write(root / rel, data)
         manifest = package / "previa-manifesto.json"
         ident = {"tipo": "previa-geral-31", "fonte": args.source, "sha256": "0"*64,
                  "sha256_qa": sha(exe), "qa_golem_repair": True, "qa_omen_app": True,
                  "qa_feather_room": True, "qa_wolf_care": True}
+        if args.rod_scope: ident["qa_rod_room"]=True
         write(manifest, json.dumps(ident))
         write(root / "techcraft-geral-root.txt",
               f"TECHCRAFT GERAL ROOT 1\nmode=T\ntipo=previa-geral-31\nsource={args.source}\nexe_sha256={sha(exe)}\nrelative=qa-end-nativo")
@@ -126,6 +134,6 @@ def main():
         assert sha(save) != original[FILES[2]]
         assert snapshot(stage) == original and marker.read_bytes() == old_marker
         assert all((root / rel).read_text(encoding="utf-8") == data for rel, data in markers.items())
-        print("WOLF_CARE_COPY_OK files=4 source_unchanged=1 prepare_repeat_refused=1 normal_refused=1 generic_T_refused=1 old_version_refused=1 wrong_marker_refused=1 prior_markers=10 probe_copy=1")
+        print(f"WOLF_CARE_COPY_OK files=4 source_unchanged=1 prepare_repeat_refused=1 normal_refused=1 generic_T_refused=1 old_version_refused=1 wrong_marker_refused=1 prior_markers={len(markers)} probe_copy=1")
 if __name__ == "__main__":
     main()

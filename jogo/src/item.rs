@@ -2307,6 +2307,14 @@ impl ItemComponents{
             ||!core.enchants.iter().all(|(e,_)|matches!(e,crate::enchant::Enchantment::Protection|crate::enchant::Enchantment::Unbreaking)){return None;}
         Some(ItemStack{components:Self(b),..core})
     }
+    #[cfg(feature="qa-rod-runtime-room")]
+    pub(crate) fn restore_rod(core:ItemStack,b:[u8;4],items:&ItemRegistry)->Option<ItemStack>{
+        if b[0]!=2||b[1]>3||b[2]>3||(b[1]==0&&b[2]==0)||b[3]!=0
+            ||!persistable_stack(core,items)||core.item!=ITEM_FISHING_ROD||core.count!=1||core.durability.is_none()
+            ||core.trim.is_some()||core.shulker_box.is_some()||core.hive_payload.is_some()||core.fish_bucket_health.is_some()
+            ||!core.enchants.iter().all(|(e,_)|e==crate::enchant::Enchantment::Unbreaking){return None;}
+        Some(ItemStack{components:Self(b),..core})
+    }
 }
 /// Uma pilha de itens num slot. `durability` só existe para ferramenta
 /// (None = item comum; a pilha de ferramenta é sempre de 1).

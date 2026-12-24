@@ -1,0 +1,77 @@
+name: QA Geral31 authenticated Rod and Wolf care adapter
+on:
+  push:
+    branches: ['dot/qa-geral31-rod-care-adapter']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: off
+  TEXTURAS_MINECRAFT: off
+  DADOS_MINECRAFT: off
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-feather-runtime-room,qa-wolf-health-care,qa-rod-runtime-room'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact explicit Wolf capability and both real native App transactions
+        run: |
+          foreach($case in @(@('rod_runtime_capability_exact_scope','ROD_RUNTIME_CAPABILITY_OK manifest_refused=5 optional_off=1 marker_scope=1 missing_files=4 wrong_seed=1'),@('rod_component_clock_weights_exact','ROD_COMPONENT_CLOCK_LOOT_OK'),@('geral31_wolf_care_capability','GERAL31_WOLF_CAPABILITY_OK manifest_refused=5 optional_off=1 prior_caps=3 other_identities=5 missing_files=4 wrong_marker=1'),@('wolf_armor_repair_app','WOLF_REPAIR_APP_OK'),@('wolf_health_app_meat','WOLF_HEALTH_APP_OK'))){
+            $out=@(cargo +stable test --locked --features $env:FEATURES --lib ($case[0]) -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$out|Write-Output
+            if($status -ne 0 -or -not($out -cmatch ($case[1]))){throw "Wolf scoped gate $($case[0])"}
+          }
+      - name: Actual combined game and native V88 room preparer
+        run: |
+          cargo +stable build --locked --features $env:FEATURES --bin jogo-voxel-david --example qa_wolf_care_stage --example qa_feather_runtime_stage --example qa_rod_runtime_stage
+          if($LASTEXITCODE -ne 0){throw 'Wolf combined executable/preparer'}
+      - name: Actual game process uses the authenticated room, real right-clicks and menu reopens
+        run: |
+          $ext=if($IsWindows){'.exe'}else{''}
+          $out=@(python ../qa-trabalho/integracao/wolf_care_room_process.py --exe "target/debug/jogo-voxel-david$ext" --stage-exe "target/debug/examples/qa_wolf_care_stage$ext" --source $env:GITHUB_SHA --rod-scope)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'WOLF_CARE_PROCESS_OK T=1 hp10_26_28_40=1 armor46_54_62_64=1 creative_food_retained=1 creative_repair_debit2=1 fish_refused=1 standing_repair_refused=1 full_refused=2 native_v88=1 menu_reopens=3 marker_refused=1 metadata=1') -or -not($out -cmatch 'WOLF_CARE_COPY_OK files=4 source_unchanged=1 prepare_repeat_refused=1 normal_refused=1 generic_T_refused=1 old_version_refused=1 wrong_marker_refused=1 prior_markers=12 probe_copy=1')){throw 'Actual wolf room process'}
+      - name: Actual Feather and Rod typed room processes share the codec without crossing scope
+        run: |
+          $ext=if($IsWindows){'.exe'}else{''}
+          $f=Join-Path $env:RUNNER_TEMP ('tc-g31-feather-'+[guid]::NewGuid().ToString('N'))
+          $r=Join-Path $env:RUNNER_TEMP ('tc-g31-rod-'+[guid]::NewGuid().ToString('N'))
+          $out=@(python ../qa-trabalho/integracao/feather_runtime_room_process.py --exe "target/debug/jogo-voxel-david$ext" --stage-exe "target/debug/examples/qa_feather_runtime_stage$ext" --rod-stage-exe "target/debug/examples/qa_rod_runtime_stage$ext" --source $env:GITHUB_SHA --out $f --rod-out $r)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'FEATHER_RUNTIME_PROCESS_OK T=1 equip=4 unequip=3 menu_reopen=8 landing=4 pearl=1 shared_window=1 tick10=1 wear=0 marker_refused=1 wrong_slot=1 portals_refused=2 legacy_reader_refused=4 final_health=4.40') -or -not($out -cmatch 'ROD_RUNTIME_COPY_OK files=5 source_unchanged=1 repeat_refused=1 normal_refused=1 generic_T_refused=1 wrong_marker_refused=1 feather_unchanged=1') -or -not($out -cmatch 'ROD_RUNTIME_LOOT_SCOPE_OK.*unresolved=1 no_debit=1 reserve_named_unbreaking=1')){throw 'Rod/Feather runtime'}
+      - name: Actual stage assembler preserves the nine prior rooms
+        if: runner.os == 'Windows'
+        run: |
+          cargo +stable build --locked --features $env:FEATURES --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural --example qa_pearl_runtime_stage --example dot_qa_mansion_stage --example dot_qa_golem_repair --example qa_omen_runtime_stage --example qa_feather_runtime_stage --example qa_wolf_care_stage --example qa_rod_runtime_stage
+          if($LASTEXITCODE -ne 0){throw 'Ten independent native preparers'}
+          $out=@(./qa/visual-b/testa-geral31-rod-combined.ps1 -Examples (Resolve-Path 'target/debug/examples').Path -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA)
+          $out|Write-Output
+          if($out -cnotcontains 'GERAL31_ROD_COMBINED_STAGE_OK worlds=10 files=36 added=38 capabilities=5 refusals=10 source_unchanged=2 synthetic_binary=1 package=0'){throw 'Wolf consolidated stage exact contract'}
+      - name: Normal and dedicated C bindings never acquire Wolf care
+        run: |
+          $out=@(cargo +stable test --locked --features qa-local-log-ends,qa-stonecutter-runtime --lib geral31_wolf_off_real_selector -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GERAL31_WOLF_OTHER_SCOPE_OK normal=1 N=1 C=1')){throw 'Wolf non-T selector'}
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'ordinary feature-off build'}

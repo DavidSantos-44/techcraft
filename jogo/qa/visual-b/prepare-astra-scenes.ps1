@@ -1,9 +1,10 @@
 # Independent disposable QA scene stage. This is not a package or launcher.
 # The eventual T-only assembler may copy validated scenes from this root.
-function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempRoot,[switch]$Pearl,[switch]$Mansion,[switch]$Golem,[switch]$Omen,[switch]$Feather,[switch]$Wolf) {
+function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempRoot,[switch]$Pearl,[switch]$Mansion,[switch]$Golem,[switch]$Omen,[switch]$Feather,[switch]$Wolf,[switch]$Rod) {
     $ErrorActionPreference='Stop'
     if($Mansion -and -not $Pearl){throw 'Geral29 must retain the Pearl stage'}
-    if(($Golem -or $Omen -or $Feather -or $Wolf) -and -not $Mansion){throw 'Additional rooms require the consolidated Geral29 base'}
+    if(($Golem -or $Omen -or $Feather -or $Wolf -or $Rod) -and -not $Mansion){throw 'Additional rooms require the consolidated Geral29 base'}
+    if($Rod -and -not $Feather){throw 'Rod requires the independent Feather ICM1 codec stage'}
     if(Test-Path -LiteralPath $AstraRoot){throw 'Astra root already exists; no overwrite'}
     $examplesDir=Get-Item -LiteralPath $Examples -Force
     $tempDir=Get-Item -LiteralPath $TempRoot -Force
@@ -21,6 +22,7 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
     if($Omen){$specs+=@(@{Name='qa_omen_runtime_stage.exe';Slug='qa-agouro-compartilhado';RootMarker='qa-omen-app-root.txt';WorldMarker='qa-omen-app-world.txt';PreparedRoot=$true;Omen=$true})}
     if($Feather){$specs+=@(@{Name='qa_feather_runtime_stage.exe';Slug='qa-feather-falling';RootMarker='qa-feather-root.txt';WorldMarker='qa-feather-room.txt';Feather=$true})}
     if($Wolf){$specs+=@(@{Name='qa_wolf_care_stage.exe';Slug='qa-reparo-armadura-lobo';RootMarker='qa-wolf-repair-root.txt';WorldMarker='qa-wolf-repair-world.txt';Wolf=$true})}
+    if($Rod){$specs+=@(@{Name='qa_rod_runtime_stage.exe';Slug='qa-rod-fishing';RootMarker='qa-rod-root.txt';WorldMarker='qa-rod-room.txt';Rod=$true})}
     $sources=[System.Collections.Generic.List[object]]::new()
     $hashes=@{}
     foreach($spec in $specs){
@@ -48,21 +50,23 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
         $files=@("mundos/$($spec.Slug)/meta.cfg","mundos/$($spec.Slug)/mundo.dvxl")
         if($spec.RootMarker){$files+=@($spec.RootMarker)}
         if($spec.WorldMarker){$files+=@("mundos/$($spec.Slug)/$($spec.WorldMarker)")}
-        if($spec.Feather){
-            if($output -cnotcontains 'FEATHER_RUNTIME_STAGE_OK seed=291211 boots=4 pearls=16 files=5 new_room=1 copy_manifest=1'){throw 'Feather native stage proof'}
+        if($spec.Feather -or $spec.Rod){
+            $kind=if($spec.Feather){'feather'}else{'rod'}
+            $proof=if($spec.Feather){'FEATHER_RUNTIME_STAGE_OK seed=291211 boots=4 pearls=16 files=5 new_room=1 copy_manifest=1'}else{'ROD_RUNTIME_STAGE_OK seed=291212 rods=6 reserve=1 pool=1 files=5 new_room=1 copy_manifest=1'}
+            if($output -cnotcontains $proof){throw "$kind native stage proof"}
             $files+=@("mundos/$($spec.Slug)/LEIA-TESTE.txt")
-            $ignored+=@('qa-feather-copy-manifest.json')
-            $fm=Get-Content -LiteralPath (Join-Path $src 'qa-feather-copy-manifest.json') -Raw|ConvertFrom-Json
-            if($fm.schema -ne 1 -or $fm.room -cne 'qa-feather-falling' -or @($fm.files).Count -ne 5){throw 'Feather copy manifest'}
+            $name="qa-$kind-copy-manifest.json";$ignored+=@($name)
+            $fm=Get-Content -LiteralPath (Join-Path $src $name) -Raw|ConvertFrom-Json
+            if($fm.schema -ne 1 -or $fm.room -cne $spec.Slug -or @($fm.files).Count -ne 5){throw "$kind copy manifest"}
             $seen=@{}
             foreach($row in $fm.files){
-                if($row.path -cnotin $files -or $seen.ContainsKey($row.path) -or $row.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $row.bytes -le 0){throw 'Feather unlisted or duplicate copy row'}
+                if($row.path -cnotin $files -or $seen.ContainsKey($row.path) -or $row.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $row.bytes -le 0){throw "$kind unlisted or duplicate copy row"}
                 $fp=Get-Item -LiteralPath (Join-Path $src $row.path) -Force
                 if($fp.PSIsContainer -or ($fp.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $fp.Length -ne $row.bytes -or
-                    (Get-FileHash -LiteralPath $fp.FullName).Hash.ToLowerInvariant() -cne $row.sha256){throw 'Feather copy digest/length'}
+                    (Get-FileHash -LiteralPath $fp.FullName).Hash.ToLowerInvariant() -cne $row.sha256){throw "$kind copy digest/length"}
                 $seen[$row.path]=$true
             }
-            if($seen.Count -ne $files.Count){throw 'Feather copy incomplete'}
+            if($seen.Count -ne $files.Count){throw "$kind copy incomplete"}
         }
         if($spec.PreparedRoot -and ([IO.File]::ReadAllText((Join-Path $src 'atualizador.txt')) -cne "off`n" -or [IO.File]::ReadAllText((Join-Path $src 'techcraft-geral-root.txt')) -cne "TECHCRAFT GERAL ROOT 1`nmode=T`n")){throw 'Pearl preparer altered disposable root'}
         $all=@(Get-ChildItem -LiteralPath $src -Recurse -Force)
@@ -95,7 +99,7 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
     $manifest=@($hashes.Keys|Sort-Object|ForEach-Object {"$($hashes[$_])  $_"})
     [IO.File]::WriteAllText((Join-Path $AstraRoot 'astra-manifest.sha256'),(($manifest -join "`n")+"`n"),[Text.UTF8Encoding]::new($false))
     $expectedCount=if($Mansion){14}elseif($Pearl){12}else{8}
-    if($Golem){$expectedCount+=4};if($Omen){$expectedCount+=4};if($Feather){$expectedCount+=5};if($Wolf){$expectedCount+=4}
+    if($Golem){$expectedCount+=4};if($Omen){$expectedCount+=4};if($Feather){$expectedCount+=5};if($Wolf){$expectedCount+=4};if($Rod){$expectedCount+=5}
     if($hashes.Count -ne $expectedCount){throw 'Wrong stage file count'}
     Write-Host "ASTRA_SCENE_STAGE_OK worlds=$($specs.Count) files=$expectedCount source_unchanged=1"
     return @{Worlds=@($specs|ForEach-Object {$_.Slug});Hashes=$hashes}
