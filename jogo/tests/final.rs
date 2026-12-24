@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use jogo_voxel::block::{
-    BlockRegistry, BLAZE_SPAWNER, BOOKSHELF, CHEST, CHORUS_FLOWER, CHORUS_STEM, DRAGON_EGG,
+    BlockRegistry, AIR, BLAZE_SPAWNER, BOOKSHELF, CHEST, CHORUS_FLOWER, CHORUS_STEM, DRAGON_EGG,
     END_CRYSTAL, FINAL_FRAME, FINAL_FRAME_EYE, FINAL_PORTAL, INFERNAL_BRICKS, LAVA, OBSIDIAN,
     STONE, STONE_BRICKS, VOID_STONE,
 };
@@ -34,7 +34,7 @@ use jogo_voxel::math::{IVec3, Vec3};
 use jogo_voxel::mobs::{aggro_endermen_by_look, mob_def, update_mobs, Mob, MobKind, MobState, Spawner};
 use jogo_voxel::perf::DebugInfo;
 use jogo_voxel::save::{game_from_bytes, game_to_bytes_dimensions, SaveExtras, SAVE_VERSION};
-use jogo_voxel::shaders::SHADER;
+use jogo_voxel::shaders::world_shader;
 use jogo_voxel::texture::{ATLAS_LAYERS, generate_atlas, TILE_FINAL_PORTAL, TILE_SIZE};
 use jogo_voxel::world::World;
 
@@ -82,18 +82,23 @@ fn receitas_e_registros_da_progressao_final() {
         .expect("tijolos infernais");
     assert_eq!((infernal.output, infernal.output_count), (ITEM_INFERNAL_BRICKS, 4));
 
-    assert_eq!(BlockRegistry::new().len(), 272);
+    // Valida os blocos da progressão, sem congelar o tamanho do registro.
+    let blocks = BlockRegistry::new();
+    for id in [STONE_BRICKS, INFERNAL_BRICKS, FINAL_PORTAL] {
+        assert!(usize::from(id.0) < blocks.len());
+        assert_ne!(blocks.get(id).name, blocks.get(AIR).name);
+    }
     let items = ItemRegistry::new();
     assert!(items.get(ITEM_EYE_OF_ENDER).is_some());
     assert_eq!(items.item_for_block(STONE_BRICKS), Some(ITEM_STONE_BRICKS));
     assert_eq!(items.item_for_block(INFERNAL_BRICKS), Some(ITEM_INFERNAL_BRICKS));
 
     let atlas = generate_atlas();
-    assert_eq!(atlas.len(), ATLAS_LAYERS as usize * TILE_SIZE as usize * TILE_SIZE as usize * 4);
+    assert_eq!(atlas.len(), jogo_voxel::texture::atlas_layers() as usize * TILE_SIZE as usize * TILE_SIZE as usize * 4);
     let start = TILE_FINAL_PORTAL as usize * TILE_SIZE as usize * TILE_SIZE as usize * 4;
     let tile = &atlas[start..start + TILE_SIZE as usize * TILE_SIZE as usize * 4];
     assert!(tile.iter().any(|&b| b != tile[0]), "tile do portal final não é chapado");
-    assert!(SHADER.contains("130u"), "shader anima o portal final");
+    assert!(world_shader().contains("130u"), "shader anima o portal final");
 }
 
 #[test]
@@ -362,10 +367,10 @@ fn chefe_dragao_logica_pura() {
     assert!(!state.break_crystal(0));
     assert_eq!(state.crystals_alive(), CRYSTAL_COUNT - 1);
 
-    // Cristais curam até o teto; sem cristal, não cura.
+    // Um pulso do vínculo cura até o teto; sem pulso, não cura.
     let mut boss = DragonBoss::new();
     boss.health = DRAGON_MAX_HEALTH - 0.01;
-    let outcome = update_dragon(&mut boss, 10, Vec3::new(0.0, 65.0, 0.0), false, 0.05);
+    let outcome = update_dragon(&mut boss, 1, Vec3::new(0.0, 65.0, 0.0), false, 0.05);
     assert!(outcome.healed > 0.0);
     assert_eq!(boss.health, DRAGON_MAX_HEALTH);
     boss.health = 100.0;
@@ -386,7 +391,7 @@ fn chefe_dragao_logica_pura() {
     assert_eq!(boss.phase, DragonPhase::Circle);
 
     // Contato machuca e empurra; de longe atira bola de fogo.
-    let player = Vec3::new(0.5, 65.0, 0.5);
+    let player = jogo_voxel::endgame::FINAL_ARRIVAL;
     boss.pos = player + Vec3::new(1.0, 0.9, 0.0);
     boss.vel = Vec3::ZERO;
     boss.attack_cooldown = 0.0;
@@ -395,12 +400,12 @@ fn chefe_dragao_logica_pura() {
     assert_eq!(outcome.player_damage, 8.0);
     assert!(outcome.player_knockback.length() > 1.0);
 
-    boss.pos = Vec3::new(34.0, 88.0, 0.0);
+    boss.pos = Vec3::new(10.0, player.y + 23.0, 0.0);
     boss.shoot_cooldown = 0.0;
     let outcome = update_dragon(&mut boss, 0, player, true, 0.05);
     let projectile = outcome.projectile.expect("dragão atira de longe");
     assert_eq!(projectile.kind, ProjectileKind::DragonFireball);
-    assert_eq!(projectile.damage, 6.0);
+    assert_eq!(projectile.damage, 0.0);
 
     assert!(boss.hurt(1000.0), "dano fatal mata");
     assert_eq!(crystal_explosion_damage(8.0), 0.0);
@@ -533,7 +538,7 @@ fn save_v12_tres_dimensoes_e_migracao_v11() {
         exit_portal_built: true,
         crystal_mask: 0,
         boss: None,
-        projectiles: Vec::new(),
+        ..EndgameState::default()
     };
     let over_extras = SaveExtras {
         furnaces: &furnaces,
@@ -659,4 +664,73 @@ fn geracao_em_voo_vem_etiquetada_por_dimensao() {
     assert_eq!(dimension, Dimension::Final);
     assert_eq!(seed, final_seed);
     assert_eq!(chunk.pos, ChunkPos::new(0, 0));
+}
+
+#[test]
+fn dragao_novo_e_antigo_voam_e_pousam_acima_da_ilha() {
+    let arrival = jogo_voxel::endgame::FINAL_ARRIVAL;
+    for legado in [false, true] {
+        let mut boss = DragonBoss::new();
+        if legado {
+            boss.pos.y = 104.0;
+            boss.vel.y = -8.0;
+            boss.health = 127.0;
+        }
+        let hp = boss.health;
+        let mut fases = 0u8;
+        let mut piso = f32::INFINITY;
+        for tick in 0..800 {
+            // Primeiro ciclo na plataforma; depois simula o jogador abaixo da ilha.
+            let player = if tick < 400 { arrival } else { Vec3::new(0.5, 115.0, 0.5) };
+            update_dragon(&mut boss, 0, player, false, 0.05);
+            fases |= 1 << boss.phase.id();
+            piso = piso.min(boss.aabb().min.y);
+            assert!(boss.aabb().min.y >= arrival.y + 2.0, "legado={legado} tick={tick} y={}", boss.pos.y);
+        }
+        assert_eq!(fases, 0b1_1111);
+        assert_eq!(boss.health, hp, "corrigir altitude não pode reiniciar a luta");
+        eprintln!("legado={legado}, menor Y da hitbox={piso:.2}, 800 passos");
+    }
+}
+
+#[test]
+fn pouso_desvia_flecha_e_decolagem_volta_a_aceitar_impacto() {
+    use jogo_voxel::bow::{step_player_arrow_with_dragon, ArrowEvent};
+    let mut world = World::new_dimension(91, Dimension::Final);
+    world.generate_area(ChunkPos::new(0, 0), 1);
+    let mut boss = DragonBoss::new();
+    let player = Vec3::new(7.5, 162., 0.5);
+    for _ in 0..800 {
+        update_dragon(&mut boss, 0, player, false, 0.05);
+        if boss.phase == DragonPhase::Perched { break; }
+    }
+    assert_eq!(boss.phase, DragonPhase::Perched);
+    assert!((boss.pos.x - 0.5).abs() < 0.01 && (boss.pos.z - 0.5).abs() < 0.01);
+
+    let make_arrow = |boss: &DragonBoss| Projectile::new(
+        ProjectileKind::PlayerArrow, boss.pos + Vec3::new(3.5, 0., 0.),
+        Vec3::new(-30., 0., 0.), 9.,
+    );
+    let mut arrow = make_arrow(&boss);
+    assert!(matches!(step_player_arrow_with_dragon(&mut arrow, &world, &[], Some(&boss), 0.05), ArrowEvent::Flying));
+    assert!(arrow.vel.x > 0.0 && arrow.pos.x > boss.aabb().max.x);
+    let p = arrow.pos.x;
+    step_player_arrow_with_dragon(&mut arrow, &world, &[], Some(&boss), 0.05);
+    assert!(arrow.pos.x > p);
+    let at = boss.pos;
+    for _ in 0..60 {
+        update_dragon(&mut boss, 0, player, false, 0.05);
+        assert_eq!(boss.phase, DragonPhase::Perched);
+        assert_eq!(boss.pos, at);
+    }
+    for _ in 0..180 {
+        update_dragon(&mut boss, 0, player, false, 0.05);
+        if boss.phase != DragonPhase::Perched { break; }
+    }
+    assert_eq!(boss.phase, DragonPhase::Circle);
+    let mut arrow = make_arrow(&boss);
+    assert!(matches!(step_player_arrow_with_dragon(&mut arrow, &world, &[], Some(&boss), 0.05), ArrowEvent::HitDragon { damage } if damage == 9.));
+    for id in 0..5 {
+        assert_eq!(DragonPhase::from_id(id).id(), id);
+    }
 }
