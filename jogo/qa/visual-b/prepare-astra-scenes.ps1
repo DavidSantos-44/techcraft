@@ -1,0 +1,58 @@
+# Independent disposable QA scene stage. This is not a package or launcher.
+# The eventual T-only assembler may copy validated scenes from this root.
+function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempRoot) {
+    $ErrorActionPreference='Stop'
+    if(Test-Path -LiteralPath $AstraRoot){throw 'Astra root already exists; no overwrite'}
+    $examplesDir=Get-Item -LiteralPath $Examples -Force
+    $tempDir=Get-Item -LiteralPath $TempRoot -Force
+    foreach($d in @($examplesDir,$tempDir)){
+        if(-not $d.PSIsContainer -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Invalid preparer root'}
+    }
+    $specs=@(
+        @{Name='astra_camaras.exe';Slug='qa-camara-da-patina';RootMarker=''},
+        @{Name='astra_cidade.exe';Slug='qa-cidade-do-silencio';RootMarker=''},
+        @{Name='dot_qa_native_end_procedural.exe';Slug='qa-end-procedural';RootMarker='qa-end-procedural.txt'}
+    )
+    $sources=[System.Collections.Generic.List[object]]::new()
+    $hashes=@{}
+    foreach($spec in $specs){
+        $tool=Get-Item -LiteralPath (Join-Path $examplesDir.FullName $spec.Name) -Force
+        if($tool.PSIsContainer -or ($tool.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Invalid preparer $($spec.Name)"}
+        $src=Join-Path $tempDir.FullName ('tc-astra-scene-'+[guid]::NewGuid().ToString('N'))
+        & $tool.FullName $src | Out-Host
+        if($LASTEXITCODE -ne 0){throw "Preparer failed $($spec.Name)"}
+        $files=@("mundos/$($spec.Slug)/meta.cfg","mundos/$($spec.Slug)/mundo.dvxl")
+        if($spec.RootMarker){$files+=@($spec.RootMarker)}
+        $all=@(Get-ChildItem -LiteralPath $src -Recurse -Force)
+        if(@($all|Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count -ne 0){throw 'Unexpected symbolic/reparse entry'}
+        if(@($all|Where-Object { -not $_.PSIsContainer }).Count -ne $files.Count){throw "Unexpected file count: $src"}
+        foreach($rel in $files){
+            $f=Get-Item -LiteralPath (Join-Path $src $rel) -Force
+            if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $f.Length -eq 0){throw "Invalid QA file $rel"}
+            if($hashes.ContainsKey($rel)){throw "Duplicate relative path $rel"}
+            $hashes[$rel]=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $sources.Add(@{Source=$f.FullName;Relative=$rel})
+        }
+    }
+    # Only create the result after all independent preparers completed and
+    # exact whitelists were verified. Never copy an unknown local asset.
+    New-Item -ItemType Directory -Path $AstraRoot -ErrorAction Stop|Out-Null
+    foreach($row in $sources){
+        $dst=Join-Path $AstraRoot $row.Relative
+        $parent=Split-Path -Parent $dst
+        if(-not(Test-Path -LiteralPath $parent)){[IO.Directory]::CreateDirectory($parent)|Out-Null}
+        if(Test-Path -LiteralPath $dst){throw "Unexpected target $dst"}
+        [IO.File]::Copy($row.Source,$dst,$false)
+        if((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hashes[$row.Relative] -or
+           (Get-FileHash -LiteralPath $row.Source -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hashes[$row.Relative]){throw "Source/destination SHA mismatch $($row.Relative)"}
+    }
+    $rootMarker='qa-astra-root.txt'
+    $markerPath=Join-Path $AstraRoot $rootMarker
+    [IO.File]::WriteAllText($markerPath,"TECHCRAFT QA ASTRA ROOT 1`n",[Text.UTF8Encoding]::new($false))
+    $hashes[$rootMarker]=(Get-FileHash -LiteralPath $markerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $manifest=@($hashes.Keys|Sort-Object|ForEach-Object {"$($hashes[$_])  $_"})
+    [IO.File]::WriteAllText((Join-Path $AstraRoot 'astra-manifest.sha256'),(($manifest -join "`n")+"`n"),[Text.UTF8Encoding]::new($false))
+    if($hashes.Count -ne 8){throw 'Wrong stage file count'}
+    Write-Host "ASTRA_SCENE_STAGE_OK worlds=3 files=8 source_unchanged=1"
+    return @{Worlds=@($specs|ForEach-Object {$_.Slug});Hashes=$hashes}
+}

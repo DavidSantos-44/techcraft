@@ -10,7 +10,7 @@ function Geral-Real([string]$path,[bool]$directory) {
     if($item.PSIsContainer -ne $directory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Raiz geral: arquivo ou pasta não real.'}
     return $item.FullName
 }
-function Geral-Manifest([string]$package,[string]$exe) {
+function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N') {
     $package=Geral-Real $package $true
     $exe=Geral-Real $exe $false
     if((Split-Path -Parent $exe) -ine $package){throw 'Raiz geral: executável fora do pacote.'}
@@ -20,8 +20,23 @@ function Geral-Manifest([string]$package,[string]$exe) {
     if($version -lt 23 -or $m.fonte -notmatch '^[0-9a-f]{40}$' -or $m.sha256 -notmatch '^[0-9a-f]{64}$'){
         throw 'Raiz geral: manifesto inválido.'
     }
-    if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $m.sha256){throw 'Raiz geral: executável diferente do manifesto.'}
+    $hasQA=$null -ne $m.PSObject.Properties['sha256_qa']
+    if($hasQA -and ($m.sha256_qa -notmatch '^[0-9a-f]{64}$' -or $m.sha256_qa -ieq $m.sha256)){throw 'Raiz geral: manifesto dual inválido.'}
+    $hash=if($mode -ceq 'T' -and $hasQA){$m.sha256_qa}else{$m.sha256}
+    if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $hash){throw 'Raiz geral: executável diferente do manifesto.'}
     return $m
+}
+# O argumento legado é sempre o executável normal. Só T escolhe o
+# binário separado e só quando seu hash foi declarado explicitamente.
+function Select-GeralExecutable([string]$package,[string]$exe,[string]$mode) {
+    $m=Geral-Manifest $package $exe
+    if($mode -ceq 'T' -and $null -ne $m.PSObject.Properties['sha256_qa']){
+        $name=if([IO.Path]::GetExtension($exe) -ieq '.exe'){'TechCraft-QA.exe'}else{'TechCraft-QA'}
+        $qa=Geral-Real (Join-Path $package $name) $false
+        $null=Geral-Manifest $package $qa 'T'
+        return $qa
+    }
+    return (Geral-Real $exe $false)
 }
 function Assert-GeralHelper([string]$package,[string]$path,[string]$field,$manifest) {
     $path=Geral-Real $path $false
@@ -45,7 +60,9 @@ function Geral-Tree([string]$root) {
 function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string]$mode) {
     $package=Geral-Real $package $true
     $root=Geral-Real $root $true
-    $m=Geral-Manifest $package $exe
+    $selected=Select-GeralExecutable $package $exe $mode
+    $m=Geral-Manifest $package $selected $mode
+    $hash=if($mode -ceq 'T' -and $null -ne $m.PSObject.Properties['sha256_qa']){$m.sha256_qa}else{$m.sha256}
     $relative=switch -CaseSensitive ($mode) {
         'T' {'qa-end-nativo'}
         'N' {'mundo-livre'}
@@ -64,8 +81,20 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
     $updater=Geral-Real (Join-Path $root 'atualizador.txt') $false
     if((Get-Content -LiteralPath $updater -Raw).Trim() -cne 'off'){throw 'Atualizador do root geral precisa estar off.'}
     Geral-Tree $root
+    if($mode -ceq 'T' -and $null -ne $m.PSObject.Properties['sha256_qa']){
+        foreach($spec in @(@('qa-astra-root.txt',"TECHCRAFT QA ASTRA ROOT 1`n"),@('qa-end-procedural.txt',"TECHCRAFT QA END PROCEDURAL 1`n"))){
+            $path=Geral-Real (Join-Path $root $spec[0]) $false
+            $raw=[IO.File]::ReadAllBytes($path)
+            if([Convert]::ToBase64String($raw) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz Astra: marker inválido.'}
+        }
+        foreach($slug in @('qa-camara-da-patina','qa-cidade-do-silencio','qa-end-procedural')){
+            $scene=Geral-Real (Join-Path $root ('mundos/'+$slug)) $true
+            $null=Geral-Real (Join-Path $scene 'meta.cfg') $false
+            $null=Geral-Real (Join-Path $scene 'mundo.dvxl') $false
+        }
+    }
     $marker=Join-Path $root 'techcraft-geral-root.txt'
-    $body="TECHCRAFT GERAL ROOT 1`nmode=$mode`ntipo=$($m.tipo)`nsource=$($m.fonte.ToLowerInvariant())`nexe_sha256=$($m.sha256.ToLowerInvariant())`nrelative=$relative"
+    $body="TECHCRAFT GERAL ROOT 1`nmode=$mode`ntipo=$($m.tipo)`nsource=$($m.fonte.ToLowerInvariant())`nexe_sha256=$($hash.ToLowerInvariant())`nrelative=$relative"
     if(Test-Path -LiteralPath $marker){
         $null=Geral-Real $marker $false
         $existing=(Get-Content -LiteralPath $marker -Raw).Replace("`r`n","`n")
@@ -84,8 +113,9 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
 # Único spawn de jogo usado pelos modos gerais e pela prova de processo.
 function Start-GeralGame([string]$package,[string]$exe,[string]$root,[string]$mode,
     [switch]$CheckProcess,[string]$Stdout,[string]$Stderr) {
+    $selected=Select-GeralExecutable $package $exe $mode
     Set-GeralLaunchRoot $package $exe $root $mode
-    $spawnArgs=@{FilePath=$exe;WorkingDirectory=$root;Wait=$true;PassThru=$true}
+    $spawnArgs=@{FilePath=$selected;WorkingDirectory=$root;Wait=$true;PassThru=$true}
     if($CheckProcess){
         if(-not $Stdout -or -not $Stderr){throw 'Prova requer arquivos de saída separados.'}
         $spawnArgs.ArgumentList=@('--techcraft-launch-root-check')

@@ -84,7 +84,12 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,source:String,exe:String}
+struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>}
+impl Manifest{
+    fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
+}
+const ASTRA_ANY:bool=cfg!(feature="qa-camaras")||cfg!(feature="qa-cidade-ancestral");
+const ASTRA_BOTH:bool=cfg!(feature="qa-camaras")&&cfg!(feature="qa-cidade-ancestral");
 fn manifest(package:&Path)->Result<Manifest,Error>{
     let raw=read(&package.join("previa-manifesto.json"),16*1024)?;
     let raw=raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
@@ -93,10 +98,14 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     let kind=field("tipo")?;let source=field("fonte")?;let exe=field("sha256")?;
     let version=kind.strip_prefix("previa-geral-").and_then(|v|v.parse::<u16>().ok()).ok_or(Error::Manifest)?;
     if version<23||!hex(&source,40)||!hex(&exe,64){return Err(Error::Manifest);}
-    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase()})
+    let qa_exe=match json.get("sha256_qa"){
+        None=>None,
+        Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;if !hex(raw,64)||raw.eq_ignore_ascii_case(&exe){return Err(Error::Manifest);}Some(raw.to_ascii_lowercase())}
+    };
+    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
-    format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.exe)
+    format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_mode(mode))
 }
 fn expected_root(package:&Path,root:&Path,mode:&str)->Result<String,Error>{
     let leaf=match mode{"T"=>"qa-end-nativo","N"=>"mundo-livre","S"=>"mundo-nascentes-piloto",
@@ -140,6 +149,15 @@ fn redstone_scope(env:&Env,root:&Path)->bool{
         &&real(&root.join("mundos/qa-bloco-redstone"),true).is_ok()
         &&real(&root.join("mundos/qa-bloco-redstone/meta.cfg"),false).is_ok()
         &&real(&root.join("mundos/qa-bloco-redstone/mundo.dvxl"),false).is_ok()
+}
+fn astra_scope(root:&Path)->Result<(),Error>{
+    for (name,expected) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{
+        if read(&root.join(name),128)?!=expected.as_bytes(){return Err(Error::Marker);}
+    }
+    for slug in ["qa-camara-da-patina","qa-cidade-do-silencio","qa-end-procedural"]{
+        let scene=root.join("mundos").join(slug);real(&scene,true)?;
+        real(&scene.join("meta.cfg"),false)?;real(&scene.join("mundo.dvxl"),false)?;
+    }Ok(())
 }
 fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
     if !env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION"){return Err(Error::Flags);}
@@ -197,6 +215,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let requested=env.present(MODE_ENV)||env.present(ROOT_ENV);
     let exe_dir=exe.parent().ok_or(Error::Path)?.to_owned();
     if !requested{
+        if ASTRA_ANY{return Err(Error::Flags);}
         // Um modo geral antigo com flags explícitas, mas sem o novo
         // binding, não pode retornar à pasta do executável. O binário
         // comum sem flags e os lançadores independentes mantêm legado.
@@ -218,17 +237,53 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let relative=expected_root(package,&root,mode)?;
     if canonical(cwd)?!=root{return Err(Error::Cwd);}
     let m=manifest(package)?;
-    if sha256_hex(&read(&exe,MAX_HASH_FILE)?)!=m.exe{return Err(Error::Manifest);}
+    // CAM1/CTS1 contaminaram registro e receitas comuns quando compilados.
+    // Um binário Astra só pode executar T com manifesto explícito dual;
+    // o normal não pode abrir T de um manifesto dual. Legacy single segue
+    // intocado quando as duas features estão ausentes.
+    let wants_astra=mode=="T"&&m.qa_exe.is_some();
+    if wants_astra!=ASTRA_ANY || (wants_astra&&!ASTRA_BOTH){return Err(Error::Flags);}
+    if sha256_hex(&read(&exe,MAX_HASH_FILE)?)!=m.hash_for_mode(mode){return Err(Error::Manifest);}
     real(&root.join("mundos"),true)?;
     if text(&read(&root.join("atualizador.txt"),64)?)?.trim()!="off"{return Err(Error::Updater);}
     let found=text(&read(&root.join(ROOT_MARKER),1024)?)?;
     if found.strip_suffix('\n').unwrap_or(&found)!=marker(&m,mode,&relative){return Err(Error::Marker);}
     tree(&root)?;
+    if wants_astra{astra_scope(&root)?;}
     flags(env,mode,&root)?;
-    if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,&m.exe,env)?;}
+    if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,m.hash_for_mode(mode),env)?;}
     let redstone=mode=="T"&&redstone_scope(env,&root);
     Ok(Binding{mode:Some(mode.to_owned()),root,redstone})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
+}
+
+/// Diagnostic only: exercise the same catalog and crafting code as App.
+/// No registry changes, save writes, on-frame calls, or external inputs.
+#[doc(hidden)]
+pub fn astra_profile_probe()->(usize,usize,usize,u16){
+    use crate::{hud::{creative_tab_offers,CreativeTab,CreativeOffer},item::{ItemRegistry,ItemStack,ItemId,ITEM_COPPER_PLATE,ITEM_STONE_BRICKS},crafting::{recipes,CraftingGrid},block::{BlockRegistry,BlockId}};
+    let items=ItemRegistry::new();let offers=creative_tab_offers(&items,CreativeTab::Search,"",&str::trim);
+    let cam=offers.iter().filter(|o|matches!(o,CreativeOffer::Item(id) if (1000..=1085).contains(&id.0)||(1100..=1105).contains(&id.0))).count();
+    let cts=offers.iter().filter(|o|matches!(o,CreativeOffer::Item(id) if (3100..=3105).contains(&id.0))).count();
+    let books=offers.iter().filter(|o|matches!(o,CreativeOffer::Book(e,_) if e.translation_key().starts_with("techcraft."))).count();
+    let blocks=BlockRegistry::new();
+    assert_eq!(blocks.get(BlockId(1000)).drop,if cfg!(feature="qa-camaras"){Some((ItemId(1000),1,1))}else{None});
+    assert_eq!(blocks.get(BlockId(3102)).drop,if cfg!(feature="qa-cidade-ancestral"){Some((ItemId(3102),1,1))}else{None});
+    let mut grid=CraftingGrid::new(2,2);grid.cells[0]=Some(ItemStack::new(&items,ITEM_COPPER_PLATE,1));grid.cells[1]=Some(ItemStack::new(&items,ITEM_STONE_BRICKS,1));
+    let result=grid.craft_once(&recipes(),&items).map_or(0,|s|s.item.0);
+    assert_eq!((cam,cts,books,result),(
+        if cfg!(feature="qa-camaras"){65}else{0},if cfg!(feature="qa-cidade-ancestral"){6}else{0},
+        12*usize::from(cfg!(feature="qa-camaras"))+3*usize::from(cfg!(feature="qa-cidade-ancestral")),if cfg!(feature="qa-camaras"){1000}else{0}));
+    if result!=0{assert!(grid.cells.iter().all(Option::is_none));}
+    else{assert_eq!(grid.cells.iter().flatten().count(),2);}
+    (cam,cts,books,result)
+}
+
+#[cfg(test)]
+#[test]
+fn astra_runtime_registry_catalog_and_craft_probe(){
+    let (cam,cts,books,recipe)=astra_profile_probe();
+    println!("ASTRA_PROFILE_PROBE cam={cam} cts={cts} books={books} recipe={recipe}");
 }

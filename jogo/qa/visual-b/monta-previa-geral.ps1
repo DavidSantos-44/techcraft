@@ -7,6 +7,7 @@ param(
     [switch]$IncluirCaverna,
     [switch]$IncluirEstacoes,
     [switch]$PreparadoresDebug,
+    [switch]$Base25Reconciliada,
     [string]$RedstoneStage
 )
 $ErrorActionPreference = 'Stop'
@@ -15,6 +16,13 @@ $geral11 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $Incluir
 # Helper code receives booleans rather than duplicating branch lists.
 $previewVersion=0
 if($env:GITHUB_REF_NAME -cmatch '^dot/previa-geral-([0-9]+)$'){$previewVersion=[int]$Matches[1]}
+# Explicit disposable base assembly for the next dual-bin candidate.
+# Existing branch behavior/manifest checks remain unchanged; this base
+# is never distributed separately by the new workflow.
+if($Base25Reconciliada){
+    if($env:GITHUB_REF_NAME -cne 'dot/qa-previa-geral-astra-build'){throw 'Base25 reconciliada permitida apenas no gate candidato.'}
+    $previewVersion=25
+}
 $geral15 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and ($previewVersion -ge 15 -or $env:GITHUB_REF_NAME -cin @('dot/qa-geral15-malha-ab','dot/qa-geral16-pacote'))
 $geral16 = $geral15 -and ($previewVersion -ge 16 -or $env:GITHUB_REF_NAME -ceq 'dot/qa-geral16-pacote')
 $candidata16 = $geral16 -and $env:GITHUB_REF_NAME -ceq 'dot/qa-geral16-pacote'
