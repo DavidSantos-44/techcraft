@@ -1,0 +1,8 @@
+207affbb1014f2d1ced569738b6ef54fb587351a  jogo/Cargo.toml
+d76f0e9b2a8f397346cc29060b37c35537ffbd21  jogo/examples/qa_omen_runtime_stage.rs
+af107f476fb0ce0fac44123e74fa6c15b048f467  jogo/qa/visual-b/prepare-omen-scene.ps1
+6c12c6f52f00a6533417e2f43fbd4b906c512769  jogo/qa/visual-b/testa-omen-scene-stage.ps1
+1b01c87510b1a7eccc620e1a630f87e8131bb756  jogo/src/lib.rs
+228613469e09db6777f061ed8da8bdf601910fe3  jogo/src/omen_stage_qa.rs
+090f953f5bc36e2ecb21f71e91b3999c81c76885  jogo/src/render/omen_app_qa.rs
+135d60bab73ff9f829eca7539d0e354b14aca43f  jogo/tests/omen_stage_normal_recusa.rs
