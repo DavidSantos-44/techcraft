@@ -22,12 +22,12 @@ use jogo_voxel::anim::ViewmodelAnim;
 use jogo_voxel::hud::{build_item_icon, IconKind};
 use jogo_voxel::math::perspective;
 use jogo_voxel::texture::{
-    generate_atlas, variant_tile, TILE_COUNT, TILE_GRASS_TOP, TILE_SIZE, VARIANT_TILES,
+    generate_atlas, variant_tile, ATLAS_LAYERS, TILE_COUNT, TILE_GRASS_TOP, TILE_SIZE, VARIANT_TILES,
 };
 use std::collections::HashSet;
 
 const RENDER_SRC: &str = include_str!("../src/render/mod.rs");
-const SHADER_SRC: &str = include_str!("../src/shaders.rs");
+
 // Geometria dos mobs mora em mob_model.rs desde a v-modelos.
 const MOB_MODEL_SRC: &str = include_str!("../src/mob_model.rs");
 // Categorias/extrusão do item na mão moram em viewmodel.rs (v9).
@@ -119,11 +119,9 @@ fn pose_da_mao_dentro_da_tela_nos_extremos() {
 
 #[test]
 fn atlas_cabe_no_limite_de_camadas_e_variantes_dentro_do_atlas() {
-    // DX12 e Vulkan na GTX 1650: max_texture_array_layers = 2048.
-    // O atlas de 333 camadas cabe com folga; se um dia passar do
-    // limite real do adapter, o render já recusa o backend com erro
-    // no jogo.log em vez de desenhar errado.
-    assert!(TILE_COUNT <= 2048, "atlas com {TILE_COUNT} camadas");
+    // Testa o atlas completo com a reserva verificada pelo renderer.
+    assert!(jogo_voxel::texture::atlas_layers() + 256 <= 2048, "atlas com {ATLAS_LAYERS} camadas");
+    let shader = jogo_voxel::shaders::world_shader();
     for tile in VARIANT_TILES {
         for hash in 0..64u32 {
             let layer = variant_tile(*tile, hash);
@@ -138,7 +136,7 @@ fn atlas_cabe_no_limite_de_camadas_e_variantes_dentro_do_atlas() {
     for (index, tile) in VARIANT_TILES.iter().enumerate() {
         let needle = format!("case {tile}u: {{ return {index}; }}");
         assert!(
-            SHADER_SRC.contains(&needle),
+            shader.contains(&needle),
             "shader sem o mapeamento de variante {needle}"
         );
     }

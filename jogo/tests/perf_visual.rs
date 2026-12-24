@@ -239,7 +239,7 @@ fn matriz_da_luz_e_direcao_do_sol() {
 #[test]
 fn shaders_wgsl_validam_sem_gpu() {
     for (name, source) in [
-        ("mundo", jogo_voxel::shaders::SHADER),
+        ("mundo", jogo_voxel::shaders::world_shader()),
         ("sombra", jogo_voxel::shaders::SHADOW_SHADER),
         ("hud", jogo_voxel::shaders::HUD_SHADER),
     ] {
@@ -674,4 +674,49 @@ fn luz_com_skip_igual_a_referencia_celula_a_celula() {
     compute_chunk_light(&mut a, &registry, border);
     compute_chunk_light_ambient(&mut b, &registry, border, None);
     assert_eq!(a.light(8, 101, 8), b.light(8, 101, 8));
+}
+
+#[test]
+fn cache_debug_f3_preserva_geometria_e_atualiza_no_mesmo_frame() {
+    use jogo_voxel::hud::{append_debug_overlay, DebugOverlayCache, HudVertex};
+    let mut cache = DebugOverlayCache::default();
+    let prefix = HudVertex { position: [0.5, 0.5], color: [1.0; 4] };
+    for (aspect, lines, clear) in [
+        (16.0 / 9.0, &["FPS 160", "CHUNKS 169", "BIOMA TAIGA NEVADA"][..], false),
+        (16.0 / 9.0, &["FPS 175", "CHUNKS 169", "BIOMA TAIGA NEVADA"][..], false),
+        (16.0 / 9.0, &["FPS 175", "BIOMA TAIGA NEVADA", ""][..], false),
+        (4.0 / 3.0, &["FPS 175", "BIOMA TAIGA NEVADA", ""][..], false),
+        (4.0 / 3.0, &["FPS 175", "BIOMA TAIGA NEVADA", "AEIOU Ç, Ñ & Â"][..], false),
+        (4.0 / 3.0, &["FPS 175", "BIOMA TAIGA NEVADA", "AEIOU Ç, Ñ & Â"][..], true),
+        (4.0 / 3.0, &[][..], false),
+        (4.0 / 3.0, &["FPS 175", "CHUNKS 169"][..], false),
+    ] {
+        if clear {
+            cache.clear();
+        }
+        let lines = lines.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut expected = vec![prefix];
+        let mut measured = vec![prefix];
+        append_debug_overlay(&mut expected, aspect, &lines);
+        cache.append(&mut measured, aspect, &lines);
+        assert_eq!(expected, measured);
+    }
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn hud_envia_o_mesmo_layout_de_24_bytes_sem_copia_intermediaria() {
+    use jogo_voxel::hud::HudVertex;
+    let vertices = [
+        HudVertex { position: [-0.99, 0.99], color: [0.02, 0.02, 0.04, 0.72] },
+        HudVertex { position: [0.75, -0.25], color: [0.92, 0.96, 1.0, 0.95] },
+    ];
+    assert_eq!(std::mem::size_of::<HudVertex>(), 24);
+    assert_eq!(std::mem::offset_of!(HudVertex, position), 0);
+    assert_eq!(std::mem::offset_of!(HudVertex, color), 8);
+    let expected: Vec<_> = vertices.iter()
+        .flat_map(|v| v.position.into_iter().chain(v.color).flat_map(f32::to_ne_bytes))
+        .collect();
+    assert_eq!(bytemuck::cast_slice::<_, u8>(&vertices), &expected[..]);
+    assert_eq!(bytemuck::cast_slice::<_, u8>(&vertices[..1]), &expected[..24]);
 }

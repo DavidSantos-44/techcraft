@@ -149,7 +149,8 @@ fn chunk_frio_igual_ao_quente_e_sem_costura() {
 
 #[test]
 fn rio_e_lago_tem_agua_no_canal() {
-    // Onde o bioma diz RIO/LAGO, o chunk tem água no nível do curso.
+    // A cota da hidrografia é o teto nominal, não a altura exata
+    // depois da contenção no leito. Exija coluna molhada e contida.
     let mut found = 0;
     'outer: for cz in (-2400..=2400).step_by(400) {
         for cx in (-2400..=2400).step_by(400) {
@@ -161,11 +162,13 @@ fn rio_e_lago_tem_agua_no_canal() {
                         let chunk = generate_chunk(SEED, ChunkPos::from_world(x, z));
                         let (lx, lz) = (x.rem_euclid(16), z.rem_euclid(16));
                         let level = info.level.floor() as i32;
-                        assert_eq!(
-                            chunk.get(lx, level, lz),
-                            WATER,
-                            "canal sem água em ({x},{level},{z})"
-                        );
+                        let ceiling = level.max(SEA_LEVEL);
+                        let top = (SEA_LEVEL..=ceiling).rev()
+                            .find(|&y| jogo_voxel::block::is_water(chunk.get(lx, y, lz)))
+                            .unwrap_or_else(|| panic!("canal sem água em ({x},{level},{z})"));
+                        assert!(!chunk.get(lx, top - 1, lz).is_air(), "água suspensa em ({x},{top},{z})");
+                        assert!((ceiling+1..jogo_voxel::chunk::WORLD_HEIGHT).all(|y| !jogo_voxel::block::is_water(chunk.get(lx,y,lz))),
+                            "água acima da cota em ({x},{ceiling},{z})");
                         assert!(matches!(
                             biome_at(SEED, x, z),
                             Biome::River | Biome::Lake

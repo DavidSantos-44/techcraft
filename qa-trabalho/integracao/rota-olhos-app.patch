@@ -1,0 +1,61 @@
+--- a/src/render/mod.rs
++++ b/src/render/mod.rs
+@@ -11769,7 +11769,7 @@
+     }
+ 
+     #[test]
+-    fn clica_todos_os_olhos_na_fortaleza_natural_e_passa_sem_cair_na_lava() {
++    fn fabrica_todos_os_olhos_na_fortaleza_natural_e_passa_sem_cair_na_lava() {
+         let mut app = App::build(AudioEngine::silent_for_test);
+         app.base_seed = SEED;
+         app.world = World::new(SEED);
+@@ -11783,9 +11783,46 @@
+         let prefilled = final_portal_eye_count(&app.world, c);
+         assert!((1..=4).contains(&prefilled));
+         let eyes = (12 - prefilled) as u8;
+-        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_EYE_OF_ENDER, eyes));
+-        app.survival.inventory.slots[1] =
+-            Some(ItemStack::new(&app.items, crate::item::ITEM_IRON_INGOT, 7));
++        use crate::item::{ITEM_BLAZE_POWDER, ITEM_BLAZE_ROD, ITEM_ENDER_PEARL, ITEM_IRON_INGOT};
++        // Começa sem olhos: os materiais saem da tabela de loot do jogo
++        // e passam pelo inventário de Sobrevivência e pela grade 2×2.
++        let rods = eyes.div_ceil(2);
++        for (kind, n) in [(MobKind::Blaze, rods), (MobKind::Enderman, eyes)] {
++            for i in 0..n {
++                let mut mob = Mob::new(kind, Vec3::ZERO, u64::from(i));
++                assert!(mob.hurt(100.0, Vec3::ZERO));
++                for stack in mob.death_loot_with(None, &app.items, true).0 {
++                    assert!(app.survival.inventory.add(stack, &app.items).is_none());
++                }
++            }
++        }
++        app.survival.inventory.slots[8] = Some(ItemStack::new(&app.items, ITEM_IRON_INGOT, 7));
++        assert_eq!(app.survival.inventory.count_item(ITEM_BLAZE_ROD), u32::from(rods));
++        assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), u32::from(eyes));
++        assert_eq!(app.survival.inventory.count_item(ITEM_EYE_OF_ENDER), 0);
++        app.open_ui(2, 2);
++        let layout = inventory_layout(16.0 / 9.0, 2, 2);
++        let click = |app: &mut App, (x0, y0, x1, y1), right| {
++            app.mouse_ndc = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
++            app.ui_click(right);
++        };
++        click(&mut app, layout.inventory[0], false);
++        click(&mut app, layout.craft[0], false);
++        for _ in 0..rods { click(&mut app, layout.output, true); }
++        assert_eq!(app.survival.inventory.count_item(ITEM_BLAZE_POWDER), u32::from(rods) * 2);
++        click(&mut app, layout.inventory[0], false);
++        click(&mut app, layout.craft[0], false);
++        click(&mut app, layout.inventory[1], false);
++        click(&mut app, layout.craft[1], false);
++        for _ in 0..eyes { click(&mut app, layout.output, true); }
++        app.close_ui();
++        app.survival.inventory.selected = 0;
++        assert_eq!(app.survival.inventory.count_item(ITEM_EYE_OF_ENDER), u32::from(eyes));
++        assert_eq!(app.survival.inventory.count_item(ITEM_BLAZE_POWDER), u32::from(rods) * 2 - u32::from(eyes));
++        assert_eq!(app.survival.inventory.count_item(ITEM_BLAZE_ROD), 0);
++        assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 0);
++        assert_eq!(app.survival.inventory.held().unwrap().item, ITEM_EYE_OF_ENDER);
++        assert!(app.drops.is_empty());
+         let mut inserted = 0usize;
+         for p in rims {
+             if app.world.get_block(p) == FINAL_FRAME_EYE {

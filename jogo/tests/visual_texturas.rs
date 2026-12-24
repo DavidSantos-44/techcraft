@@ -59,14 +59,18 @@ fn atlas_64x64_com_todos_os_tiles_e_rachaduras() {
     assert_eq!(TILE_SIZE, 64);
     assert_eq!(MIP_LEVELS, 7, "64, 32, 16, 8, 4, 2, 1");
     assert_eq!(TILE_CRACK_3, TILE_CRACK_0 + 3);
-    // Último tile-base: os 9 tiles dos novos minérios (esmeralda +
-    // variantes de ardósia) entraram depois dos tiles de modelo de
-    // bloco, antes das variantes.
-    assert_eq!(TILE_BASE_COUNT, tex::TILE_RAIL_CORNER as u32 + 1);
+    // IDs antigos continuam estáveis; o atlas inclui os novos materiais.
+    assert_eq!(tex::TILE_CAKE_INNER, 309);
+    assert_eq!(tex::TILE_DRAGON_BREATH, 310);
+    assert_eq!(tex::TILE_MAGENTA_GLASS, 316);
+    assert_eq!(tex::TILE_SHULKER_SHELL, 317);
+    assert_eq!(tex::TILE_DIAMOND_HORSE_ARMOR, 321);
+    assert_eq!(tex::TILE_POPPED_CHORUS_FRUIT, 322);
+    assert_eq!(TILE_BASE_COUNT, u32::from(tex::TILE_POPPED_CHORUS_FRUIT) + 1);
     assert_eq!(VARIANT_BASE, TILE_BASE_COUNT);
     assert_eq!(TILE_COUNT, TILE_BASE_COUNT + VARIANT_TILES.len() as u32 * 3);
     let atlas = generate_atlas();
-    assert_eq!(atlas.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
+    assert_eq!(atlas.len(), (jogo_voxel::texture::atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     // Nenhum tile vazio nem magenta de "tile desconhecido".
     for tile in 0..TILE_COUNT as u16 {
         assert!(

@@ -1,0 +1,5 @@
+# Shulker do End: primeira bancada
+
+Núcleo de sentinela apoiado em face sólida, 30 HP, armadura 20 e ricochete de flecha com carapaça fechada, 20 ticks antes do primeiro tiro e cadência de 20 a 110 ticks. Bala não atravessa a forma sólida: ao acertar um obstáculo tenta desviar por eixos livres; pode ser destruída por flecha ou golpe. Quando causa dano ao jogador no Normal, tira 4 HP sem armadura e aplica Levitação I por 200 ticks. O efeito atua na velocidade de subida e no acumulador de queda. A flecha mantém preferência por paredes e alvos mais próximos.
+
+Referência dos valores: servidor Java 1.21.1, SHA1 59353fb40c36d304f2035d51e7d6e6baa98dc05c; nomes de mappings 03f8985492bda0afc0898465341eb0acef35f570; arquivo da instalação só em auditoria, nenhum dado/código copiado. Movimento da bala e aquisição de alvo ainda são aproximações do jogo, não prova de paridade. Não inclui teleporte, duplicação, loot de casco, save do sentinela, bloqueio por escudo nem validação visual. A casca tem render provisório e a bancada monta a partir dos marcadores locais; o gerador normal não os chama e não altera loot ou saves antigos.

@@ -196,7 +196,7 @@ fn dragao_proporcoes_e_uv_dentro_da_folha() {
                 assert!(rect[0] >= 0.0 && rect[1] >= 0.0);
                 assert!(rect[0] + rect[2] <= sw && rect[1] + rect[3] <= sh);
             }
-            PartTex::Tile { .. } => panic!("dragão com tile legado, esperado folha"),
+            PartTex::Tile { .. } | PartTex::CrossPlant{..} => panic!("dragão com tile legado, esperado folha"),
         }
         for face in part_faces(part) {
             assert_eq!(face.tile, EntitySheet::Dragon.layer());
@@ -339,7 +339,12 @@ fn wither_tres_cabecas_costelas_e_cauda() {
 
 #[test]
 fn folhas_procedurais_dos_chefes_tem_forma_e_olhos() {
-    assert_eq!(ENTITY_SHEET_COUNT, 24); // + cama/baú/cristal (v7)
+    // A folha nova é um apêndice; não pode deslocar as folhas existentes.
+    assert_eq!(EntitySheet::Dragon as usize, 17);
+    assert_eq!(EntitySheet::WitherBoss as usize, 18);
+    assert_eq!(EntitySheet::Creeper as usize, 27);
+    assert_eq!(EntitySheet::EnderChest as usize, 28);
+    assert_eq!(EntitySheet::EnderChest.layer(), jogo_voxel::texture::TILE_ENDER_CHEST_SHEET);
     let dragon = procedural_sheet(EntitySheet::Dragon);
     assert_eq!(dragon.len(), 64 * 64 * 4);
     let opaque = dragon.chunks_exact(4).filter(|px| px[3] > 0).count();

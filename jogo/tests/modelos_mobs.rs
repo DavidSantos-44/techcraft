@@ -28,7 +28,7 @@ pub fn assert_winding(parts: &[MobPart], label: &str) {
             let c = face.corners;
             for tri in [[0usize, 1, 2], [0, 2, 3]] {
                 let geo = (c[tri[1]] - c[tri[0]]).cross(c[tri[2]] - c[tri[0]]);
-                if matches!(part.tex, PartTex::Flat { .. }) && fi > 1 {
+                if (matches!(part.tex, PartTex::Flat { .. }) && fi > 1) || (matches!(part.tex,PartTex::CrossPlant{..}) && fi>3) {
                     assert!(
                         geo.length() < 1e-9,
                         "{label} parte {pi} face {fi}: lateral de membrana deveria ser degenerada"
@@ -68,8 +68,13 @@ fn todos_os_mobs_tem_modelo_sao_e_tiles_validos() {
         assert!(parts.len() <= 40, "{kind:?} com partes demais: {}", parts.len());
         for part in &parts {
             assert!(part.width() > 0.0 && part.height() > 0.0 && part.depth() > 0.0);
-            assert!((part.tile as u32) < TILE_BASE_COUNT);
-            assert!((part.front_tile as u32) < TILE_BASE_COUNT);
+            if matches!(part.tex,PartTex::Sheet{..}|PartTex::Flat{..}){
+                assert!((part.tile as u32)<tex::ATLAS_LAYERS,"{kind:?} local sheet tile");
+                assert!((part.front_tile as u32)<tex::ATLAS_LAYERS,"{kind:?} local sheet front");
+            }else{
+                assert!((part.tile as u32)<TILE_BASE_COUNT,"{kind:?} fallback tile");
+                assert!((part.front_tile as u32)<TILE_BASE_COUNT,"{kind:?} fallback front");
+            }
             for face in part_faces(part) {
                 for c in face.corners {
                     assert!(c.x.is_finite() && c.y.is_finite() && c.z.is_finite());
@@ -80,12 +85,21 @@ fn todos_os_mobs_tem_modelo_sao_e_tiles_validos() {
         let def = mob_def(kind);
         // Altura visual acompanha a hitbox (orelhas/chapéu/bob podem
         // passar um pouco; nada pode ser o dobro dela).
-        assert!(
+        // O chapéu angular ORIGINAL da bruxa cruza a hitbox (modelo
+        // auditado V95, quatro caixas). Verifica o corpo separadamente.
+        if kind==MobKind::Witch {
+            let body:Vec<_>=parts.iter().copied().filter(|part|!matches!(part.tex,PartTex::Sheet{sheet:EntitySheet::WitchHat,..})).collect();
+            assert_eq!(parts.len()-body.len(),4);
+            // WitchRenderer 1.21.1 applies 15/16 on all axes; UV and
+            // collision height remain independent of that render scale.
+            assert!((model_bounds(&body).1.y-34.0/16.0*0.9375).abs()<0.005);
+            assert!((max.y-2.56).abs()<0.025,"witch hat height {}",max.y);
+        }else{assert!(
             max.y <= def.height + 0.45,
             "{kind:?} alto demais: {:.2} vs hitbox {:.2}",
             max.y,
             def.height
-        );
+        );}
         assert!(min.y >= -0.45, "{kind:?} afunda demais: {:.2}", min.y);
     }
 }
@@ -381,6 +395,20 @@ fn folha_procedural_pinta_os_retangulos_das_partes() {
         let img = procedural_sheet(sheet);
         assert_eq!(img.len(), 64 * 64 * 4);
         let opaque = img.chunks_exact(4).filter(|px| px[3] > 0).count();
+        if matches!(sheet,EntitySheet::WitchBody|EntitySheet::WitchHat|EntitySheet::Slime|EntitySheet::MagmaCube|EntitySheet::Husk|EntitySheet::CaveSpider|EntitySheet::StrayBody|EntitySheet::StrayClothing){assert_eq!(opaque,0,"local-only sheet");continue;}
         assert!(opaque > 400, "{sheet:?} folha procedural quase vazia: {opaque}");
     }
+}
+
+#[test]
+fn abelhas_asas_uv_e_ferrao_qa(){
+    for sheet in [EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar]{
+        let adult=jogo_voxel::mob_model::bee_parts(sheet,0.02,false);
+        let after=jogo_voxel::mob_model::bee_parts(sheet,0.02,true);
+        assert_eq!(adult.len(),after.len()+1);
+        assert_eq!(adult.iter().filter(|p|matches!(p.tex,PartTex::Flat{..})).count(),2);
+        assert_winding(&adult,"abelha QA");assert_winding(&after,"abelha sem ferrão QA");
+        for p in &adult{for f in part_faces(p){assert_eq!(f.tile,sheet.layer());assert!(f.uvs.iter().flatten().all(|x|(0.0..=1.0).contains(x)));}}
+    }
+    println!("BEES_QA_MODEL_OK variants=4 wings=2 stinger=1 winding=1");
 }

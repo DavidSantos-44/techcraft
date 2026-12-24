@@ -10,7 +10,7 @@ use jogo_voxel::block::{BlockRegistry, AIR, SAND, WATER};
 use jogo_voxel::chunk::{Chunk, ChunkPos};
 use jogo_voxel::meshing::mesh_chunk;
 use jogo_voxel::perf::GraphicsPreset;
-use jogo_voxel::shaders::{SHADER, SKY_SHADER};
+use jogo_voxel::shaders::{world_shader, SKY_SHADER};
 use jogo_voxel::sky::DayCycle;
 use jogo_voxel::texture::{generate_atlas, TILE_GRASS_TOP, TILE_LOG_SIDE, TILE_SAND, TILE_SIZE, TILE_WATER};
 
@@ -109,15 +109,15 @@ fn orcamento_do_bonito_mira_120_fps_sem_perder_visual() {
 fn shader_anisotropia_manual_pcf_barato_e_nevoa_tardia() {
     // Mip em face de raspão: derivada limitada a 4:1 via gradiente
     // explícito (sampler Nearest proíbe anisotropia de hardware).
-    assert!(SHADER.contains("textureSampleGrad"), "sem gradiente explicito");
-    assert!(SHADER.contains("let cap = lo * 4.0"), "sem teto de anisotropia 4:1");
-    assert!(SHADER.contains("dpdx(in.uv)"), "derivadas fora do fluxo uniforme");
+    assert!(world_shader().contains("textureSampleGrad"), "sem gradiente explicito");
+    assert!(world_shader().contains("let cap = lo * 4.0"), "sem teto de anisotropia 4:1");
+    assert!(world_shader().contains("dpdx(in.uv)"), "derivadas fora do fluxo uniforme");
     // PCF de 4 taps (era 9 em todo pixel do mundo).
-    assert_eq!(SHADER.matches("textureSampleCompare").count(), 4);
+    assert_eq!(world_shader().matches("textureSampleCompare").count(), 4);
     // Névoa com expoente que atrasa a lavagem (espelho em perf.rs).
-    assert!(SHADER.contains("pow(smoothstep(u.camera_pos.w, u.fog_color.w, dist), 1.35)"));
+    assert!(world_shader().contains("pow(smoothstep(u.camera_pos.w, u.fog_color.w, dist), 1.35)"));
     // Fresnel da água contido (lagoa não vira espelho do horizonte).
-    assert!(SHADER.contains("fresnel * 0.18"));
+    assert!(world_shader().contains("fresnel * 0.18"));
     // Céu: hash inteiro, sem sin no fbm das nuvens.
     assert!(!SKY_SHADER.contains("sin(dot"), "hash de nuvem ainda usa sin");
     assert!(SKY_SHADER.contains("374761393u"), "hash inteiro ausente");

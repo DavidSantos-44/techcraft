@@ -86,8 +86,12 @@ fn fornalha_receitas_combustivel_e_progresso() {
     assert_eq!(furnace.tick(25.0, &reg), 2);
     assert!(furnace.input.is_none());
     assert_eq!(furnace.output.unwrap().count, 3);
-    // Retirar a saída libera o XP proporcional (3 x 0,7 = 2,1 -> 2).
-    assert_eq!(furnace.take_xp_for(3, 3), 2);
+    // Retirar a saída consome o saldo e sorteia a parte fracionária.
+    let mut counter = 0;
+    assert!(matches!(furnace.claim_player_xp(17, IVec3::new(0, 0, 0), &mut counter), 2 | 3));
+    assert_eq!(counter, 1);
+    assert_eq!(furnace.xp_pending, 0.);
+    assert_eq!(furnace.claim_player_xp(17, IVec3::new(0, 0, 0), &mut counter), 0);
 
     // Sem combustível não funde e o progresso regride.
     let mut cold = FurnaceState::new();
@@ -130,8 +134,8 @@ fn experiencia_curva_orbes_e_morte() {
     assert_eq!((xp.level, xp.points), (1, 0));
     assert_eq!(xp.add(100), 6);
     assert!(xp.fraction() >= 0.0 && xp.fraction() < 1.0);
-    let total = xp.total;
-    assert_eq!(xp.die(), total.min(100));
+    assert_eq!((xp.total, xp.level), (107, 7));
+    assert_eq!(xp.die(), 49);
     assert_eq!(xp.level, 0);
 
     // Orbe voa até o jogador e coleta; longe, pousa e fica.
@@ -277,7 +281,7 @@ fn mobs_ia_combate_e_spawn() {
         }
     }
     let pig = spawned.expect("passivo spawnou de dia");
-    assert!(matches!(pig.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit));
+    assert!(matches!(pig.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken));
     let dist = (pig.pos - player).length();
     assert!(dist >= 16.0 && dist <= 40.0, "anel de spawn: {dist}");
 
@@ -335,7 +339,7 @@ fn agricultura_arar_plantar_crescer_colher() {
     let drops = wheat_drops(3, above, &reg);
     assert_eq!(drops[0].item, ITEM_WHEAT);
     assert_eq!(drops[1].item, ITEM_SEEDS);
-    assert!((1..=3).contains(&drops[1].count));
+    assert!((1..=4).contains(&drops[1].count));
     let drops = wheat_drops(1, above, &reg);
     assert_eq!(drops.len(), 1);
     assert_eq!(drops[0].item, ITEM_SEEDS);

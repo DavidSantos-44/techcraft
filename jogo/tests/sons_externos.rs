@@ -280,10 +280,11 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     assert_eq!(pack.files_indexed(), 4);
     // Cobertura com os troncos alternativos: dig/stone cobre
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
-    // bater/pisar terra e folhas (4); mais o clique legado
-    // random/click = 11 dos 59 (36 de bloco + 11 únicos + 12 mobs).
-    assert_eq!(pack.events_total(), 59);
-    assert_eq!(pack.events_covered(), 11);
+    // bater/pisar terra, folhas e arbusto (6); mais o clique legado
+    // random/click = 13 dos eventos totais, sem contar chuva.
+    assert_eq!(pack.events_total(), 102+jogo_voxel::note_block::Instrument::ALL.len());
+    assert_eq!(pack.events_covered(), 13);
+    for i in jogo_voxel::note_block::Instrument::ALL { assert!(pack.chosen_file(Sound::NoteBlock(i,12),0).is_none()); }
     assert!(!pack.has_rain());
 
     // Variante numerada sorteada pelo seed: as duas aparecem.
@@ -529,7 +530,9 @@ fn motor_usa_externo_e_mantem_fallback() {
     dir.write("sons/sounds/ambient/weather/rain1.ogg", FIXTURE_OGG);
     let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
 
-    let mut engine = AudioEngine::new(dir.path().join("audio.cfg"));
+    // Prova o motor/mixer real, sem depender de saída física do executor.
+    let mut engine = AudioEngine::without_output_for_qa(dir.path().join("audio.cfg"));
+    assert!(!engine.output_active);
     engine.attach_sound_pack(pack);
     assert!(engine.sound_pack_source().is_some());
 
@@ -826,9 +829,7 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: cobertura tem que ser 59/59 (antes: clique UI
-    // caía no procedural por procurar random/click, e mob era
-    // só porco/zumbi genéricos).
+    // 102 eventos anteriores mais um por instrumento musical.
     let dir = TempDir::new("completo");
     for rel in [
         "sons/sounds/dig/grass1.ogg",
@@ -851,6 +852,12 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         "sons/sounds/random/click_stereo.ogg",
         "sons/sounds/block/wooden_door/open1.ogg",
         "sons/sounds/block/chest/open.ogg",
+        "sons/sounds/block/barrel/open1.ogg",
+        "sons/sounds/block/barrel/close1.ogg",
+        "sons/sounds/block/sweet_berry_bush/break1.ogg",
+        "sons/sounds/block/sweet_berry_bush/place1.ogg",
+        "sons/sounds/item/sweet_berries/pick_from_bush1.ogg",
+        "sons/sounds/entity/player/hurt/berrybush_hurt1.ogg",
         "sons/sounds/ambient/weather/thunder1.ogg",
         "sons/sounds/ambient/weather/rain1.ogg",
         "sons/sounds/portal/portal.ogg",
@@ -868,13 +875,482 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         "sons/sounds/mob/ghast/moan1.ogg",
         "sons/sounds/mob/wither_skeleton/idle1.ogg",
         "sons/sounds/mob/zombified_piglin/zpig1.ogg",
+        "sons/sounds/random/fuse.ogg",
+        "sons/sounds/random/bow.ogg",
+        "sons/sounds/item/shield/block.ogg",
+        "sons/sounds/item/shield/break.ogg",
+        "sons/sounds/mob/skeleton/say1.ogg",
+        "sons/sounds/mob/creeper/say1.ogg",
+        "sons/sounds/mob/cow/say1.ogg",
+        "sons/sounds/mob/chicken/say1.ogg",
+        "sons/sounds/mob/wolf/bark1.ogg",
+        "sons/sounds/entity/witch/ambient1.ogg",
+        "sons/sounds/entity/witch/drink1.ogg",
+        "sons/sounds/entity/witch/throw1.ogg",
+        "sons/sounds/entity/witch/hurt1.ogg",
+        "sons/sounds/entity/witch/death1.ogg",
+        "sons/sounds/item/bucket/fill1.ogg",
+        "sons/sounds/item/bucket/empty1.ogg",
+        "sons/sounds/item/bucket/fill_lava1.ogg",
+        "sons/sounds/item/bucket/empty_lava1.ogg",
+        "sons/sounds/random/fizz.ogg",
+        "sons/sounds/liquid/splash.ogg",
+        "sons/sounds/liquid/swim1.ogg",
+        "sons/sounds/ambient/underwater/enter1.ogg",
+        "sons/sounds/ambient/underwater/exit1.ogg",
+        "sons/sounds/mob/squid/ambient1.ogg",
+        "sons/sounds/mob/glow_squid/ambient1.ogg",
     ] {
         dir.write(rel, FIXTURE_OGG);
     }
-    let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
+    use jogo_voxel::note_block::Instrument;
+    let mut entries=Instrument::ALL.into_iter().enumerate().map(|(n,i)|{
+        dir.write(&format!("sons/sounds/fixture/note_{n}.ogg"),FIXTURE_OGG);
+        format!("\"{}\":{{\"sounds\":[\"fixture/note_{n}\"]}}",i.event()[0])
+    }).collect::<Vec<_>>().join(",");
+    dir.write("sons/sounds/qa/armadillo.ogg", FIXTURE_OGG);
+    for name in ["ambient","hurt","death","converted_to_zombie"]{
+        dir.write(&format!("sons/sounds/custom/husk/{name}.ogg"),FIXTURE_OGG);
+        entries.push_str(&format!(",\"entity.husk.{name}\":{{\"sounds\":[\"custom/husk/{name}\"]}}"));
+    }
+    for name in ["ambient","hurt","death"]{
+        dir.write(&format!("sons/sounds/custom/stray/{name}.ogg"),FIXTURE_OGG);
+        entries.push_str(&format!(",\"entity.stray.{name}\":{{\"sounds\":[\"custom/stray/{name}\"]}}"));
+    }
+    for (event,name) in [("entity.lingering_potion.throw","throw"),("entity.splash_potion.break","break")]{
+        dir.write(&format!("sons/sounds/custom/lingering/{name}.ogg"),FIXTURE_OGG);
+        entries.push_str(&format!(",\"{event}\":{{\"sounds\":[\"custom/lingering/{name}\"]}}"));
+    }
+    dir.write("sons/sounds.json",format!(r#"{{"entity.armadillo.ambient":{{"sounds":["qa/armadillo"]}},{entries}}}"#).as_bytes());
+    let mut pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
+    let expected=102+Instrument::ALL.len();
     assert_eq!(pack.events_covered(), pack.events_total());
-    assert_eq!(pack.events_total(), 59);
+    assert_eq!(pack.events_total(), expected);
     assert!(pack.has_rain());
+    for (n,i) in Instrument::ALL.into_iter().enumerate(){
+        assert_eq!(pack.chosen_file(Sound::NoteBlock(i,12),0),Some(format!("sounds/fixture/note_{n}.ogg")));
+    }
     let report = pack.procedural_report().join("\n");
-    assert!(report.contains("todos os 59 eventos"), "{report}");
+    assert!(report.contains(&format!("todos os {expected} eventos")), "{report}");
+}
+
+#[test]
+fn audio_balde_asset_cache_e_fallback_sem_terceiros() {
+    use jogo_voxel::block::FluidKind;
+    let dir = TempDir::new("balde-cache");
+    let root = dir.path().join("sons");
+    let events = [
+        (Sound::BucketFill(FluidKind::Water), "item/bucket/fill1"),
+        (Sound::BucketEmpty(FluidKind::Water), "item/bucket/empty1"),
+        (Sound::BucketFill(FluidKind::Lava), "item/bucket/fill_lava1"),
+        (Sound::BucketEmpty(FluidKind::Lava), "item/bucket/empty_lava1"),
+        (Sound::WaterEvaporate, "random/fizz"),
+    ];
+    for (_, stem) in events { dir.write(&format!("sons/sounds/{stem}.ogg"), FIXTURE_OGG); }
+    let mut pack = load_from_path(&root, RATE).unwrap();
+    for (event, stem) in events {
+        let chosen = pack.chosen_file(event, 17).unwrap();
+        assert!(chosen.ends_with(&format!("{stem}.ogg")), "{chosen}");
+        let a = pack.samples_for(event, 17).expect("decodifica mock próprio");
+        std::fs::remove_file(root.join(format!("sounds/{stem}.ogg"))).unwrap();
+        let b = pack.samples_for(event, 17).expect("toca após excluir arquivo já carregado");
+        assert_eq!(a,b);
+    }
+    assert!(pack.decode_failures().is_empty());
+    dir.write("parcial/sounds/random/click.ogg", FIXTURE_OGG);
+    let mut partial = load_from_path(&dir.path().join("parcial"), RATE).unwrap();
+    assert!(partial.samples_for(Sound::BucketFill(FluidKind::Water), 17).is_none());
+    // Prova o motor/mixer real, sem depender de saída física do executor.
+    let mut engine = AudioEngine::without_output_for_qa(dir.path().join("audio.cfg"));
+    assert!(!engine.output_active);
+    engine.attach_sound_pack(partial);
+    engine.play(Sound::BucketFill(FluidKind::Water), 1.0);
+    assert_eq!(engine.active_voices(), 1, "usa fallback procedural");
+}
+
+#[test]
+fn musica_local_vorbis_fila_pasta_zip_e_mixer(){
+    use jogo_voxel::{music_stream::{StreamState,BLOCK_FRAMES,QUEUE_BLOCKS},audio::Mixer};
+    let dir=TempDir::new("music-local");
+    dir.write("pack/sounds/music/game/own-sine.ogg",FIXTURE_OGG);
+    dir.write("pack/sounds/music/menu/ignore.ogg",b"not ogg");
+    dir.write("pack/sounds/random/click.ogg",FIXTURE_OGG);
+    let zip=make_zip(&[("assets/minecraft/sounds/music/game/own-sine.ogg",FIXTURE_OGG),("assets/minecraft/sounds/music/menu/ignore.ogg",b"not ogg")]);
+    dir.write("pack.zip",&zip);
+    let mut results=Vec::new();
+    for path in [dir.path().join("pack"),dir.path().join("pack.zip")]{
+        let pack=load_from_path(&path,RATE).unwrap();
+        let(name,mut music)=pack.local_music(12345).unwrap();
+        assert_eq!(name,"sounds/music/game/own-sine.ogg");
+        // O fio possui a origem, inclusive Arc do ZIP; não depende
+        // do catálogo ou do cache de efeitos depois de iniciado.
+        drop(pack);
+        let mut frames=Vec::new();
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+        loop{
+            if let Some(f)=music.next_frame(){assert_eq!(f[0].to_bits(),f[1].to_bits());frames.push(f);}
+            else{match music.state(){
+                StreamState::Ended=>break,
+                StreamState::Failed(e)=>panic!("{e}"),
+                _=>std::thread::yield_now(),
+            }}
+            assert!(std::time::Instant::now()<deadline);
+        }
+        assert!((7500..=10000).contains(&frames.len()));
+        results.push(frames);
+    }
+    assert_eq!(results[0],results[1]);
+    let pack=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    let(_,stream)=pack.local_music(0).unwrap();
+    let mut mixer=Mixer::new(RATE);mixer.set_loop(false,vec![0.25;16],1.);
+    mixer.set_local_music(stream,1.);
+    assert!(!mixer.has_loop(false));
+    let mut output=Vec::new();let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+    loop{
+        let mut f=[0.;2];mixer.render_stereo(&mut f);
+        match mixer.local_music_state().unwrap(){
+            StreamState::Ended=>break,
+            StreamState::Playing=>output.push(f),
+            StreamState::Failed(e)=>panic!("{e}"),
+            StreamState::Waiting=>std::thread::yield_now(),
+        }
+        assert!(std::time::Instant::now()<deadline);
+    }
+    assert_eq!(output.len(),results[0].len());
+    for(f,source)in output.iter().zip(&results[0]){
+        for ch in 0..2{
+            let x=source[ch];assert_eq!(f[ch].to_bits(),(x/(1.+x.abs())*1.5).clamp(-1.,1.).to_bits());
+        }
+    }
+    mixer.stop_local_music();assert!(mixer.local_music_state().is_none());
+    println!("MUSIC_LOCAL_PACK_MIXER_OK sources=2 frames={} queue={} block={} prior_loop=0",output.len(),QUEUE_BLOCKS,BLOCK_FRAMES);
+}
+
+/// Sinal próprio, 61,25s: ffmpeg -f lavfi -i
+/// 'aevalsrc=0.35*sin(2*PI*440*t)|0.2*sin(2*PI*660*t):s=8000:d=61.25'
+/// -c:a libvorbis -q:a -1. Não faz parte de pacotes do jogo.
+#[test]
+fn musica_original_nao_trunca_60s_e_preserva_estereo_real(){
+    use jogo_voxel::music_stream::{MusicStream,StreamState};
+    const STEREO:&[u8]=include_bytes!("fixtures/music_own_stereo_61s.ogg");
+    let mut oracle=lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(STEREO)).unwrap();
+    assert_eq!(oracle.ident_hdr.audio_sample_rate,8000);
+    assert_eq!(oracle.ident_hdr.audio_channels,2);
+    let mut music=MusicStream::start(||Ok(STEREO.to_vec()),8000).unwrap();
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(20);
+    let mut count=0usize;let mut different=0usize;
+    while let Some(packet)=oracle.read_dec_packet_itl().unwrap(){
+        for frame in packet.chunks_exact(2){
+            let actual=loop{
+                if let Some(f)=music.next_frame(){break f;}
+                assert_eq!(music.state(),&StreamState::Waiting);
+                assert!(std::time::Instant::now()<deadline);
+                std::thread::yield_now();
+            };
+            assert_eq!(actual[0].to_bits(),(frame[0]as f32/32768.).to_bits());
+            assert_eq!(actual[1].to_bits(),(frame[1]as f32/32768.).to_bits());
+            count+=1;different+=usize::from(frame[0]!=frame[1]);
+        }
+    }
+    loop{
+        assert!(music.next_frame().is_none());
+        if music.state()==&StreamState::Ended{break;}
+        assert_eq!(music.state(),&StreamState::Waiting);
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::yield_now();
+    }
+    assert!(count>480000);
+    assert!(different>count*9/10);
+    println!("MUSIC_LONG_STEREO_OK frames={count} distinct={different} rate=8000");
+}
+
+#[test]
+fn jukebox_stream_event_indexado_canais_independentes(){
+    use jogo_voxel::{audio::{Mixer,RecordKey,MAX_LOCAL_RECORDS},dimension::Dimension,math::IVec3,music_stream::StreamState};
+    let dir=TempDir::new("record-stream");
+    dir.write("pack/assets/minecraft/sounds/records/own-one.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds/records/own-two.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds.json",br#"{"music_disc.qa":{"sounds":[{"name":"minecraft:records/own-two","stream":true}]}}"#);
+    let pack=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    let (name,a)=pack.stream_local_event("minecraft:music_disc.qa",Some("sounds/records/own-one.ogg"),0).unwrap();
+    assert_eq!(name,"sounds/records/own-two.ogg");
+    let (name,b)=pack.stream_local_event("music_disc.other",Some("sounds/records/own-one.ogg"),0).unwrap();
+    assert_eq!(name,"sounds/records/own-one.ogg");
+    assert!(pack.stream_local_event("music_disc.missing",Some("../secret.ogg"),0).is_none());
+    assert!(pack.stream_local_event("other:music",None,0).is_none());
+    let k=RecordKey{dimension:Dimension::Overworld,at:IVec3::new(1,160,1)};
+    let other=RecordKey{dimension:Dimension::Infernal,..k};
+    let mut mixer=Mixer::new(RATE);
+    mixer.set_loop(false,vec![0.1;16],1.); // música de fundo existente
+    assert!(mixer.start_record(k,a,[0.5,0.7]));
+    assert!(mixer.start_record(other,b,[0.3,0.2]));
+    assert!(mixer.has_loop(false));assert!(mixer.record_gain(k,[0.4,0.4]));
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+    let mut played=[false;2];
+    while !played.iter().all(|v|*v){
+        let mut out=[0.;2];mixer.render_stereo(&mut out);
+        for (i,key) in [k,other].into_iter().enumerate(){
+            match mixer.record_state(key).unwrap(){
+                StreamState::Playing=>played[i]=true,
+                StreamState::Failed(e)=>panic!("{e}"),
+                _=>{}
+            }
+        }
+        assert!(std::time::Instant::now()<deadline);std::thread::yield_now();
+    }
+    assert!(mixer.stop_record(k));assert!(!mixer.stop_record(k));
+    assert!(mixer.record_state(other).is_some());assert!(mixer.has_loop(false));
+    let mut keys=vec![other];
+    for i in 0..MAX_LOCAL_RECORDS{
+        let key=RecordKey{at:IVec3::new(i as i32+10,160,1),..k};
+        let (_,stream)=pack.stream_local_event("music_disc.qa",None,0).unwrap();
+        let accepted=mixer.start_record(key,stream,[0.5,0.5]);
+        assert_eq!(accepted,i+1<MAX_LOCAL_RECORDS);
+        if accepted{keys.push(key);}
+    }
+    let(_,replacement)=pack.stream_local_event("music_disc.qa",None,0).unwrap();
+    assert!(mixer.start_record(other,replacement,[0.2,0.2]));
+    mixer.stop_all_records();
+    for key in keys{assert!(mixer.record_state(key).is_none());}
+    assert!(mixer.has_loop(false));
+    println!("MUSIC_RECORD_STREAM_OK json=1 fallback=1 dimensions=2 stopped=1 cap=4 replace=1 ambient_kept=1 missing=2");
+}
+
+#[test]
+fn musica_retomada_fase_exata_e_fim_sem_pcm_inventado(){
+    use jogo_voxel::music_stream::{MusicStream,StreamState};
+    fn drain(mut stream:MusicStream)->Vec<[f32;2]>{
+        let mut frames=Vec::new();let deadline=std::time::Instant::now()+std::time::Duration::from_secs(15);
+        loop{
+            if let Some(f)=stream.next_frame(){frames.push(f);}
+            else{match stream.state(){
+                StreamState::Ended=>break,
+                StreamState::Failed(e)=>panic!("{e}"),
+                _=>std::thread::yield_now(),
+            }}
+            assert!(std::time::Instant::now()<deadline);
+        }
+        frames
+    }
+    const STEREO:&[u8]=include_bytes!("fixtures/music_own_stereo_61s.ogg");
+    let full=drain(MusicStream::start(||Ok(STEREO.to_vec()),8000).unwrap());
+    let tail=drain(MusicStream::start_at(||Ok(STEREO.to_vec()),8000,400003).unwrap());
+    assert_eq!(tail,full[400003..]);assert_eq!(tail.len(),89997);
+    let all=drain(MusicStream::start(||Ok(FIXTURE_OGG.to_vec()),44100).unwrap());
+    let resampled=drain(MusicStream::start_at(||Ok(FIXTURE_OGG.to_vec()),44100,137).unwrap());
+    assert_eq!(resampled,all[137..]);
+    assert!(drain(MusicStream::start_at(||Ok(FIXTURE_OGG.to_vec()),44100,30000).unwrap()).is_empty());
+    assert!(MusicStream::start_at(||Ok(FIXTURE_OGG.to_vec()),44100,u64::MAX).is_err());
+    println!("MUSIC_RESUME_OK long_skip=400003 long_tail=89997 resample_offset=137 beyond_end=0 oversized_rejected=1");
+}
+
+#[test]
+fn jukebox_pause_preserva_pcm_e_nao_congela_ambiente(){
+    use jogo_voxel::{audio::{Mixer,RecordKey},dimension::Dimension,math::IVec3,music_stream::MusicStream};
+    const STEREO:&[u8]=include_bytes!("fixtures/music_own_stereo_61s.ogg");
+    let mut oracle=lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(STEREO)).unwrap();
+    let mut expected=Vec::new();
+    while expected.len()<2{
+        let samples=oracle.read_dec_packet_itl().unwrap().unwrap();
+        for f in samples.chunks_exact(2){
+            expected.push([f[0],f[1]].map(|v|{let x=v as f32/32768.;(x/(1.+x.abs())*1.5).clamp(-1.,1.)}));
+        }
+    }
+    let key=RecordKey{dimension:Dimension::Overworld,at:IVec3::new(1,160,1)};
+    let mut mixer=Mixer::new(8000);
+    assert!(mixer.start_record(key,MusicStream::start(||Ok(STEREO.to_vec()),8000).unwrap(),[1.,1.]));
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+    let mut first=[0.;2];
+    while mixer.record_frames(key)==Some(0){
+        mixer.render_stereo(&mut first);assert!(std::time::Instant::now()<deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(first,expected[0]);assert_eq!(mixer.record_frames(key),Some(1));
+    mixer.pause_records(true);
+    let mut paused=vec![1.;8192];mixer.render_stereo(&mut paused);
+    assert!(paused.iter().all(|&f|f==0.));assert_eq!(mixer.record_frames(key),Some(1));
+    mixer.pause_records(false);
+    let mut second=[0.;2];mixer.render_stereo(&mut second);
+    assert_eq!(second,expected[1]);assert_eq!(mixer.record_frames(key),Some(2));
+    // Ambiente continua seu próprio tempo e ganho durante a pausa.
+    mixer.set_loop(false,vec![0.1;16],1.);
+    mixer.pause_records(true);
+    mixer.render_stereo(&mut paused);
+    assert!(paused.iter().any(|&f|f!=0.));assert_eq!(mixer.record_frames(key),Some(2));
+    assert!(mixer.has_loop(false));mixer.stop_all_records();
+    assert_eq!(mixer.record_frames(key),None);assert!(mixer.has_loop(false));
+    println!("MUSIC_RECORD_PAUSE_OK first=1 paused_frames=4096 resumed=2 pcm_exact=1 ambient_kept=1 stopped=1");
+}
+
+#[test]
+fn barril_open_close_usam_eventos_locais_distintos_e_ausencia_silenciosa(){
+    // Reusa o seno próprio da fixture; nenhum asset original é incluído.
+    let dir=TempDir::new("barrel-audio");
+    dir.write("pack/assets/minecraft/sounds/custom/barrel_open.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds/custom/barrel_close.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds/block/chest/open.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds.json",br#"{
+       "block.barrel.open":{"sounds":[{"name":"custom/barrel_open","volume":0.75}]},
+       "block.barrel.close":{"sounds":[{"name":"custom/barrel_close","volume":0.50}]}
+    }"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    assert_eq!(p.chosen_file(Sound::BarrelOpen,0).as_deref(),Some("sounds/custom/barrel_open.ogg"));
+    assert_eq!(p.chosen_file(Sound::BarrelClose,0).as_deref(),Some("sounds/custom/barrel_close.ogg"));
+    assert_eq!(p.chosen_file(Sound::Chest,0).as_deref(),Some("sounds/block/chest/open.ogg"));
+    let (open,g0)=p.samples_for(Sound::BarrelOpen,0).unwrap();let (close,g1)=p.samples_for(Sound::BarrelClose,0).unwrap();
+    assert!(!open.is_empty()&&!close.is_empty());
+    // O motor aplica o mesmo ganho aleatório determinístico por seed aos
+    // dois eventos (0,92..1,00); o volume do manifesto preserva a razão.
+    assert!((0.69..=0.75).contains(&g0));assert!((0.46..=0.50).contains(&g1));
+    assert!((g0/g1-1.5).abs()<0.0001);
+    let missing=TempDir::new("barrel-missing-close");
+    missing.write("pack/sounds/block/barrel/open1.ogg",FIXTURE_OGG);
+    missing.write("pack/sounds/block/chest/open.ogg",FIXTURE_OGG);
+    let p=load_from_path(&missing.path().join("pack"),RATE).unwrap();
+    assert_eq!(p.chosen_file(Sound::BarrelOpen,0).as_deref(),Some("sounds/block/barrel/open1.ogg"));
+    assert!(p.chosen_file(Sound::BarrelClose,0).is_none());
+    let report=p.procedural_report();assert!(report.iter().any(|line|line.contains("silencio por falta de recurso local")&&line.contains("barril fechando")));
+    assert!(!report.iter().any(|line|line.starts_with("procedural")&&line.contains("barril fechando")));
+    assert!(jogo_voxel::audio::synth(Sound::BarrelOpen,RATE,1).is_empty());
+    assert!(jogo_voxel::audio::synth(Sound::BarrelClose,RATE,1).is_empty());
+    println!("BARREL_LOCAL_AUDIO_OK open=1 close=1 chest_unchanged=1 volume=2 direct_stem=1 missing_close=1 silence=2");
+}
+
+
+#[test]
+fn sweet_berry_local_audio_exact_stems_and_grass_reuse(){
+    let dir=TempDir::new("sweet-berry-audio");
+    let paths=[
+      (Sound::BerryPick,"item/sweet_berries/pick_from_bush1"),
+      (Sound::BerryHurt,"entity/player/hurt/berrybush_hurt1"),
+      (Sound::BlockBreak(Material::BerryBush),"block/sweet_berry_bush/break1"),
+      (Sound::BlockPlace(Material::BerryBush),"block/sweet_berry_bush/place1"),
+      (Sound::BlockHit(Material::BerryBush),"step/grass1"),
+      (Sound::Step(Material::BerryBush),"step/grass1"),
+    ];
+    for (_,path) in paths{dir.write(&format!("pack/sounds/{path}.ogg"),FIXTURE_OGG);}
+    dir.write("pack/sounds/dig/grass1.ogg",FIXTURE_OGG);
+    dir.write("pack/sounds/damage/hit1.ogg",FIXTURE_OGG);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,path) in paths{
+        assert_eq!(p.chosen_file(sound,0),Some(format!("sounds/{path}.ogg")));
+        assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    let missing=TempDir::new("sweet-berry-missing-pick");
+    missing.write("pack/sounds/dig/grass1.ogg",FIXTURE_OGG);
+    let p=load_from_path(&missing.path().join("pack"),RATE).unwrap();
+    assert!(p.chosen_file(Sound::BerryPick,0).is_none());
+    println!("SWEET_BERRY_LOCAL_AUDIO_OK exact=4 grass_reuse=2 decoded=6 missing_silent=1");
+}
+
+#[test]
+fn bruxa_eventos_locais_separados_e_fallback_silencioso(){
+    use jogo_voxel::audio::MobVoice;
+    let dir=TempDir::new("witch-audio");
+    // Fixture generated from our test tone, never Minecraft audio.
+    let pairs=[
+        (Sound::MobAmbient(MobVoice::Witch),"ambient1"),
+        (Sound::WitchDrink,"drink1"),(Sound::WitchThrow,"throw1"),
+        (Sound::WitchHurt,"hurt1"),(Sound::WitchDeath,"death1"),
+    ];
+    for (sound,file) in pairs{
+        dir.write(&format!("pack/assets/minecraft/sounds/entity/witch/{file}.ogg"),FIXTURE_OGG);
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,file) in pairs{
+        assert_eq!(p.chosen_file(sound,0).as_deref(),Some(format!("sounds/entity/witch/{file}.ogg").as_str()));
+        let (samples,_)=p.samples_for(sound,0).unwrap();assert!(!samples.is_empty());
+    }
+    println!("WITCH_LOCAL_AUDIO_OK local_events=5 synthesized=0 distinct_paths=5");
+}
+
+#[test]
+fn note_block_local_event_fixed_pitch_no_jitter_and_no_synthetic_fallback(){
+    use jogo_voxel::note_block::Instrument as I;
+    let dir=TempDir::new("note-local");
+    dir.write("pack/assets/minecraft/sounds/custom/note.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds.json",br#"{ "block.note_block.harp":{"sounds":[{"name":"custom/note","volume":0.75}]}, "block.note_block.imitate.ender_dragon":{"sounds":["custom/note"]} }"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    let (low,g0)=p.samples_for(Sound::NoteBlock(I::Harp,0),0).unwrap();
+    let (mid,g1)=p.samples_for(Sound::NoteBlock(I::Harp,12),7).unwrap();
+    let (high,g2)=p.samples_for(Sound::NoteBlock(I::Harp,24),19).unwrap();
+    assert_eq!([g0,g1,g2],[0.75;3]);
+    assert!((low.len()as isize-2*mid.len()as isize).abs()<=2);
+    assert!((mid.len()as isize-2*high.len()as isize).abs()<=2);
+    assert_eq!(p.samples_for(Sound::NoteBlock(I::Harp,0),44),Some((low,0.75)));
+    // Todos os 25 semitons: comprimento reamostrado segundo a razão
+    // musical independente, ganho constante e duas seeds equivalentes.
+    for n in 0..25u8{
+        let want=(mid.len() as f64 / 2f64.powf((f64::from(n)-12.)/12.)).round() as isize;
+        let a=p.samples_for(Sound::NoteBlock(I::Harp,n),1).unwrap();
+        assert!((a.0.len() as isize-want).abs()<=2,"nota {n}");
+        assert_eq!(a.1,0.75);assert_eq!(p.samples_for(Sound::NoteBlock(I::Harp,n),31),Some(a));
+    }
+    assert_eq!(p.samples_for(Sound::NoteBlock(I::Dragon,0),1),p.samples_for(Sound::NoteBlock(I::Dragon,24),2));
+    assert!(p.samples_for(Sound::NoteBlock(I::Bass,12),0).is_none());
+    assert!(p.samples_for(Sound::NoteBlock(I::Harp,25),0).is_none());
+    assert!(jogo_voxel::audio::synth(Sound::NoteBlock(I::Harp,12),RATE,0).is_empty());
+    let all=I::ALL.into_iter().map(|i|format!("\"{}\":{{\"sounds\":[\"custom/note\"]}}",i.event()[0])).collect::<Vec<_>>().join(",");
+    dir.write("pack/assets/minecraft/sounds.json",format!("{{{all}}}").as_bytes());
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for i in I::ALL{let a=p.samples_for(Sound::NoteBlock(i,0),1).unwrap();let b=p.samples_for(Sound::NoteBlock(i,24),2).unwrap();
+        if i.tunable(){assert!((a.0.len()as isize-4*b.0.len()as isize).abs()<=4);}
+        else{assert_eq!(a,b);}
+        assert!(jogo_voxel::audio::synth(Sound::NoteBlock(i,12),RATE,0).is_empty());
+    }
+    println!("NOTE_LOCAL_AUDIO_OK semitone=25 octaves=2 no_jitter=1 head_unpitched=1 missing=1 invalid=1 fixture_only=1 instruments={}",I::ALL.len());
+}
+
+#[test]
+fn husk_eventos_originais_sem_sintese(){
+    use jogo_voxel::audio::MobVoice;
+    let dir=TempDir::new("husk-audio");
+    let pairs=[(Sound::MobAmbient(MobVoice::Husk),"ambient"),(Sound::HuskHurt,"hurt"),(Sound::HuskDeath,"death"),(Sound::HuskConvert,"converted_to_zombie")];
+    for (sound,name) in pairs{
+        dir.write(&format!("pack/assets/minecraft/sounds/custom/husk/{name}.ogg"),FIXTURE_OGG);
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    dir.write("pack/assets/minecraft/sounds.json",br#"{"entity.husk.ambient":{"sounds":["custom/husk/ambient"]},"entity.husk.hurt":{"sounds":["custom/husk/hurt"]},"entity.husk.death":{"sounds":["custom/husk/death"]},"entity.husk.converted_to_zombie":{"sounds":["custom/husk/converted_to_zombie"]}}"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,name) in pairs{
+        assert_eq!(p.chosen_file(sound,0).as_deref(),Some(format!("sounds/custom/husk/{name}.ogg").as_str()));
+        assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
+    }
+    println!("HUSK_LOCAL_AUDIO_OK events=4 synthetic_fallback=0 distinct=4");
+}
+#[test]
+fn stray_eventos_locais_sem_sintese(){
+    use jogo_voxel::audio::MobVoice;
+    let dir=TempDir::new("stray-audio");
+    let pairs=[(Sound::MobAmbient(MobVoice::Stray),"ambient"),(Sound::StrayHurt,"hurt"),(Sound::StrayDeath,"death")];
+    for (sound,name) in pairs{
+        dir.write(&format!("pack/assets/minecraft/sounds/custom/stray/{name}.ogg"),FIXTURE_OGG);
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    dir.write("pack/assets/minecraft/sounds.json",br#"{"entity.stray.ambient":{"sounds":["custom/stray/ambient"]},"entity.stray.hurt":{"sounds":["custom/stray/hurt"]},"entity.stray.death":{"sounds":["custom/stray/death"]}}"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,name) in pairs{
+        assert_eq!(p.chosen_file(sound,0).as_deref(),Some(format!("sounds/custom/stray/{name}.ogg").as_str()));
+        assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
+    }
+    println!("STRAY_AUDIO_OK events=3 synthesized=0");
+}
+
+#[test]
+fn lingering_sons_locais_sem_sintese(){
+    let dir=TempDir::new("lingering-audio");
+    let pairs=[(Sound::LingeringThrow,"throw"),(Sound::LingeringBreak,"break")];
+    for (sound,name) in pairs{
+        dir.write(&format!("pack/assets/minecraft/sounds/custom/lingering/{name}.ogg"),FIXTURE_OGG);
+        assert!(jogo_voxel::audio::synth(sound,RATE,1).is_empty());
+    }
+    dir.write("pack/assets/minecraft/sounds.json",br#"{"entity.lingering_potion.throw":{"sounds":["custom/lingering/throw"]},"entity.splash_potion.break":{"sounds":["custom/lingering/break"]}}"#);
+    let mut p=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    for (sound,name) in pairs{
+        assert_eq!(p.chosen_file(sound,0).as_deref(),Some(format!("sounds/custom/lingering/{name}.ogg").as_str()));
+        assert!(!p.samples_for(sound,0).unwrap().0.is_empty());
+    }
+    println!("LINGERING_AUDIO_OK events=2 synthesized=0");
 }
