@@ -144,13 +144,17 @@ pub enum MobKind {
     /// Panda da selva: neutro, senta e come bambu/bolo largado,
     /// personalidades por genes (panda.rs).
     Panda,
+    /// Devastador do cerco: besta de guerra dos saqueadores,
+    /// investida com empurrão forte e pisoteio de plantação
+    /// (cerco.rs, porte PR #156).
+    Ravager,
 }
 
 impl MobKind {
     pub fn is_slime(self)->bool{matches!(self,Self::Slime|Self::MagmaCube)}
     pub fn is_squid(self)->bool{matches!(self,Self::Squid|Self::GlowSquid)}
     pub fn is_guardian(self)->bool{matches!(self,Self::Guardian|Self::ElderGuardian)}
-    pub fn is_illager(self)->bool{matches!(self,Self::Evoker|Self::Vindicator|Self::Vex)}
+    pub fn is_illager(self)->bool{matches!(self,Self::Pillager|Self::Evoker|Self::Vindicator|Self::Vex|Self::Ravager)}
     pub fn is_undead(self)->bool{matches!(self,Self::Zombie|Self::Husk|Self::Drowned|Self::ZombieVillager)}
     pub fn is_mooshroom(self)->bool{matches!(self,Self::MooshroomRed|Self::MooshroomBrown)}
     pub fn is_bovine(self)->bool{self==Self::Cow||self.is_mooshroom()}
@@ -276,6 +280,14 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             damage:9.,attack_range:1.6,attack_cooldown_secs:1.,
             aggro_range:24.,burns_in_day:false,xp:(3,3),
             drop:(ITEM_EMERALD,0,0),extra_drop:None},
+        MobKind::Ravager=>MobDef{kind,name:"devastador",
+            // Classico: 100 de vida, golpe 12 no normal, corpo
+            // 1,95x2,2; sela garantida ao morrer.
+            max_health:100.,speed:3.2,half_width:0.975,height:2.2,
+            hostile:true,neutral:false,home:Dimension::Overworld,
+            damage:12.,attack_range:2.8,attack_cooldown_secs:1.,
+            aggro_range:32.,burns_in_day:false,xp:(20,20),
+            drop:(crate::item::ITEM_SADDLE,1,1),extra_drop:None},
         MobKind::Drowned=>MobDef{kind,name:"afogado",
             max_health:20.,speed:2.6,half_width:0.3,height:1.95,
             hostile:true,neutral:false,home:Dimension::Overworld,
@@ -982,6 +994,8 @@ pub struct Mob {
     /// Fauna infernal: ira de alarme, escambo, conversão e
     /// brilho espectral (transitório, fauna_infernal.rs).
     pub(crate) infernal:crate::fauna_infernal::Estado,
+    /// Cerco a vila: capitao/onda/patrulha/brilho do sino.
+    pub cerco:crate::cerco::Flags,
     /// Corda (trela): ancora no jogador ou numa cerca.
     pub leash:Option<crate::vela_corda::LeashAnchor>,
 }
@@ -1059,6 +1073,7 @@ impl Mob {
                 +((seed>>23)%70)as f32,
             panda_anger_mob:None,
             infernal:crate::fauna_infernal::Estado::default(),
+            cerco:crate::cerco::Flags::default(),
             leash:None,
         }
     }
@@ -3585,7 +3600,7 @@ impl Mob {
         }
     }
 
-    fn tick_fangs(&mut self,dt:f32,player_pos:Vec3,player_targetable:bool,out:&mut MobOutcome){
+    fn tick_fangs(&mut self,dt:f32,player_pos:Vec3,player_targetable:bool,village_targets:&[(u64,Vec3)],out:&mut MobOutcome){
         let mut kept=0u8;
         for i in 0..self.fang_count as usize{
             let (pos,delay)=self.fangs[i];
@@ -3600,6 +3615,12 @@ impl Mob {
                         knockback:Vec3::new(0.,3.,0.),
                         wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
                     });
+                }
+                for &(id,vpos) in village_targets{
+                    if (pos.x-vpos.x).abs()<=0.8&&(pos.z-vpos.z).abs()<=0.8
+                        &&(pos.y-vpos.y).abs()<=1.6{
+                        out.mob_hits.push((id,self.def().damage,Vec3::ZERO,Some(self.id)));
+                    }
                 }
                 out.evoker_fangs.push((pos,1.));
             }else{
@@ -3624,6 +3645,7 @@ impl Mob {
                 let pos=self.pos+Vec3::new(a.cos()*1.5,1.2,a.sin()*1.5);
                 let mut vex=Mob::new(MobKind::Vex,pos,seed);
                 vex.home_center=self.home_center;
+                vex.cerco.onda=self.cerco.onda;
                 out.summoned_mobs.push(vex);
             }
             return;
@@ -3731,6 +3753,8 @@ impl Mob {
                 }
             }
             if self.mount_saddled(){stacks.push(ItemStack::new(registry,crate::item::ITEM_SADDLE,1));}
+        // Capitao do cerco: estandarte dos saqueadores garantido.
+        if self.cerco.capitao{stacks.push(ItemStack::new(registry,crate::item::ITEM_OMINOUS_BANNER,1));}
             if self.kind==MobKind::PiglinBrute&&killed_by_player&&self.next_rand()%1000<85{
                 stacks.push(ItemStack::new(registry,crate::fauna_infernal::ITEM_MACHADO_OURO,1));
             }
@@ -3975,6 +3999,8 @@ pub struct MobOutcome {
     pub fox_fish_bites:Vec<(u32,u8)>,
     /// Mordidas de urso polar em salmão da frota: idem.
     pub bear_fish_bites:Vec<(u32,u8)>,
+    /// Plantacao pisoteada pelo devastador: a casca quebra.
+    pub trampled:Vec<IVec3>,
 }
 
 impl MobOutcome {
@@ -4436,6 +4462,13 @@ pub fn update_mobs_full(
         .filter(|m| m.kind == MobKind::Villager)
         .map(|m| (m.id, m.pos))
         .collect();
+    // Alvos da vila p/ invasor de onda: aldeoes e o golem
+    // defensor (cerco.rs); zumbi segue mirando so aldeao.
+    let village_targets: Vec<(u64, Vec3)> = mobs
+        .iter()
+        .filter(|m| matches!(m.kind, MobKind::Villager | MobKind::Golem) && m.health > 0.0)
+        .map(|m| (m.id, m.pos))
+        .collect();
     // Retrato das presas aquáticas p/ o axolote caçar sem
     // emprestar a lista inteira dentro do retain_mut.
     let prey: Vec<(u64, Vec3, MobKind, f32)> = mobs
@@ -4838,7 +4871,7 @@ pub fn update_mobs_full(
             return true;
         }
         if mob.kind==MobKind::Evoker{
-            mob.tick_fangs(dt,player_pos,player_targetable,&mut outcome);
+            mob.tick_fangs(dt,player_pos,player_targetable,&village_targets,&mut outcome);
         }
         if mob.kind == MobKind::Creeper {
             let primed = mob.creeper_fuse_secs > 0.0;
@@ -5400,8 +5433,11 @@ pub fn update_mobs_full(
         } else {
             // Mob comum: hostil/neutro bravo persegue; resto passeia.
             // Zumbi prefere aldeão mais perto que o jogador (clássico).
-            let villager_target = if matches!(mob.kind,MobKind::Zombie|MobKind::Husk|MobKind::ZombieVillager) {
-                villagers
+            let onda_illager = mob.cerco.onda
+                && matches!(mob.kind,MobKind::Pillager|MobKind::Vindicator|MobKind::Evoker|MobKind::Ravager);
+            let villager_target = if matches!(mob.kind,MobKind::Zombie|MobKind::Husk|MobKind::ZombieVillager) || onda_illager {
+                let pool = if onda_illager { &village_targets } else { &villagers };
+                pool
                     .iter()
                     .map(|(id, pos)| (*id, *pos, (*pos - mob.pos).length()))
                     .filter(|(_, pos, dist)| {
@@ -5424,10 +5460,31 @@ pub fn update_mobs_full(
             if let Some((id, pos, dist)) = villager_target {
                 mob.state = MobState::Chase;
                 let (dir, _) = toward(mob.pos, pos);
-                wish = dir;
-                if dist <= def.attack_range && mob.attack_cooldown <= 0.0 {
-                    mob.attack_cooldown = def.attack_cooldown_secs;
-                    strike = Some((id, dir));
+                if mob.kind == MobKind::Pillager {
+                    // Besteiro da onda: mantem distancia e atira
+                    // no aldeao/golem (dano contido do PR; a
+                    // flecha visual segue mirando o jogador).
+                    wish = if dist < 5.0 { dir * -1.0 }
+                        else if dist > 12.0 { dir }
+                        else { Vec3::new(-dir.z, 0.0, dir.x) };
+                    if dist <= 20.0 && mob.shoot_cooldown <= 0.0 {
+                        mob.shoot_cooldown = 2.5;
+                        outcome.mob_hits.push((id, 4.0, dir, Some(mob.id)));
+                    }
+                } else if mob.kind == MobKind::Evoker {
+                    wish = if dist < 6.0 { dir * -1.0 }
+                        else if dist > 11.0 { dir }
+                        else { Vec3::new(-dir.z, 0.0, dir.x) };
+                    if mob.shoot_cooldown <= 0.0 {
+                        mob.shoot_cooldown = 3.0;
+                        mob.cast_evoker(world, pos, vex_alive, &mut outcome);
+                    }
+                } else {
+                    wish = dir;
+                    if dist <= def.attack_range && mob.attack_cooldown <= 0.0 {
+                        mob.attack_cooldown = def.attack_cooldown_secs;
+                        strike = Some((id, dir));
+                    }
                 }
             } else if chasing_player {
                 mob.state = MobState::Chase;
@@ -5743,13 +5800,32 @@ pub fn update_mobs_full(
             outcome.add_player_strike(PlayerStrike {
                 source: mob.pos,
                 damage,
-                knockback: dir * 7.0 + Vec3::new(0.0, 3.0, 0.0),
+                knockback: if mob.kind == MobKind::Ravager {
+                    dir * 10.0 + Vec3::new(0.0, 4.0, 0.0)
+                } else {
+                    dir * 7.0 + Vec3::new(0.0, 3.0, 0.0)
+                },
                 husk_unarmed:mob.kind==MobKind::Husk,
                 cave_spider_bite:mob.kind==MobKind::CaveSpider,
                 wither_secs: if mob.kind == MobKind::WitherSkeleton {
                     crate::wither::WITHER_EFFECT_SECS
                 } else { 0.0 },
             });
+        }
+        if mob.kind == MobKind::Ravager && mob.state == MobState::Chase {
+            // Pisoteio: plantacao sob o corpo quebra (a casca
+            // aplica; devastador classico destroi a lavoura).
+            let feet = mob.pos.block_pos();
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    let cell = feet + IVec3::new(dx, 0, dz);
+                    if crate::block::is_crop(world.get_block(cell))
+                        && !outcome.trampled.contains(&cell)
+                    {
+                        outcome.trampled.push(cell);
+                    }
+                }
+            }
         }
         if mob.eco_id.is_none() && mob.health.is_finite() && mob.health > 0.0 {
             plate_contact(mob);
@@ -6836,7 +6912,7 @@ impl Spawner {
                         continue;
                     }
                 }
-                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf | MobKind::Armadillo | MobKind::Witch | MobKind::Slime | MobKind::MagmaCube | MobKind::Husk | MobKind::CaveSpider | MobKind::Stray | MobKind::Piglin | MobKind::PiglinBrute | MobKind::Guardian | MobKind::ElderGuardian | MobKind::Pillager | MobKind::Cat | MobKind::Evoker | MobKind::Vindicator | MobKind::Vex | MobKind::Drowned | MobKind::ZombieVillager | MobKind::Camel | MobKind::Sniffer | MobKind::Bogged | MobKind::Creaking | MobKind::Allay | MobKind::Axolotl | MobKind::Goat | MobKind::Turtle | MobKind::Dolphin | MobKind::Fox | MobKind::PolarBear | MobKind::Panda | MobKind::Hoglin | MobKind::Zoglin | MobKind::Strider => {
+                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf | MobKind::Armadillo | MobKind::Witch | MobKind::Slime | MobKind::MagmaCube | MobKind::Husk | MobKind::CaveSpider | MobKind::Stray | MobKind::Piglin | MobKind::PiglinBrute | MobKind::Guardian | MobKind::ElderGuardian | MobKind::Pillager | MobKind::Cat | MobKind::Evoker | MobKind::Vindicator | MobKind::Vex | MobKind::Drowned | MobKind::ZombieVillager | MobKind::Camel | MobKind::Sniffer | MobKind::Bogged | MobKind::Creaking | MobKind::Allay | MobKind::Axolotl | MobKind::Goat | MobKind::Turtle | MobKind::Dolphin | MobKind::Fox | MobKind::PolarBear | MobKind::Panda | MobKind::Hoglin | MobKind::Zoglin | MobKind::Strider | MobKind::Ravager => {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }
