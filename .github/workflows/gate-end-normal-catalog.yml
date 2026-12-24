@@ -50,7 +50,9 @@ jobs:
           $out=@(cargo +stable test --locked --features render,audio,experimental-end-new-world --lib end_normal_menu_strict_catalog_real_create -- --ignored --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or $out -cnotcontains 'END_STRICT_N_MENU_OK seed=81 discovered1218=1 invalid_override_refused=1 reopens=2 frame=1 elytra=1 chests=2 legacy_unchanged=1'){throw 'App N falhou'}
-          cargo +stable test --locked --features render,audio,experimental-end-new-world --lib end_discovery_uses_local_reference_only_when_opted_in -- --nocapture
+          $out=@(cargo +stable test --locked --features render,audio,experimental-end-new-world --lib end_discovery_uses_local_reference_only_when_opted_in -- --nocapture)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'END_LOCAL_DISCOVERY_OK opt_in=1 reference=1 no_other_version=1 isolated=1 explicit=1' -or $out -cnotcontains 'END_LOCAL_DISCOVERY_1218_OK fallback=1 other_refused=1'){throw 'Descoberta local não comprovada'}
       - name: Build sem feature nunca cai no legado com strict
         shell: pwsh
         run: |

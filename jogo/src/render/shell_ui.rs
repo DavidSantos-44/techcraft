@@ -1643,7 +1643,8 @@ mod tests_end_creation_worker {
         std::fs::remove_file(&override_path).unwrap();
         let other=release(&first,"1.22.0");std::fs::create_dir_all(other.parent().unwrap()).unwrap();std::fs::write(other,[]).unwrap();
         assert!(end_ship_jar(&worlds,None,None,true,roots).is_none());
-        println!("END_LOCAL_DISCOVERY_OK opt_in=1 reference=1 no_other_version=1 isolated=1 explicit=1 fallback1218=1");
+        println!("END_LOCAL_DISCOVERY_OK opt_in=1 reference=1 no_other_version=1 isolated=1 explicit=1");
+        println!("END_LOCAL_DISCOVERY_1218_OK fallback=1 other_refused=1");
     }
 
     // Este teste muda cwd/env do processo propositalmente para percorrer
