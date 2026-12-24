@@ -1,0 +1,64 @@
+name: TechCraft QA - G31 authenticated retained connectivity map
+on:
+  push:
+    branches: ['dot/qa-g31-connectivity-map-runtime']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-native-end-procedural,qa-local-log-ends,qa-mesh-ordered-bitset,qa-connectivity-map-retention'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exclusive scope and old bitset scope unchanged
+        run: |
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib geral31_connectivity_map_scope_exclusive -- --nocapture)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'CONNECTIVITY_MAP_SCOPE_TEST_OK feature=1 mutual_refused=1 legacy=1 marker=1 capability=1')){throw 'Scope'}
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib ordered_bitset_scope_exact -- --nocapture)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'MESH_BITSET_SCOPE_TEST_OK feature=1 invalid=10 baseline=1')){throw 'Old bitset scope'}
+          $out=@(cargo +stable test --locked --no-default-features --lib geral31_connectivity_map_scope_exclusive -- --nocapture)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'CONNECTIVITY_MAP_SCOPE_TEST_OK feature=0')){throw 'Feature off'}
+      - name: Actual App streaming, partial publication, stale rejection and device
+        run: |
+          $env:TECHCRAFT_PERF_VISIBLE_QUEUE='1'
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib connectivity_retention_actual_app_stream_edit_device -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'CONNECTIVITY_MAP_ACTUAL_APP_OK.*stale=1 device=1.*exact=1 order=1 published=9 headless_gpu=1 visible_cache=1')){throw 'Actual App'}
+      - name: Actual runtime helper native trace exact and timing
+        run: |
+          $env:TECHCRAFT_PERF_VISIBLE_QUEUE='1'
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib connectivity_runtime_visible_frame_trace -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'CONNECTIVITY_MAP_RUNTIME_TRACE_OK worlds=2 radius=6 shadows=1280 views=864.*exact=1 order=1 actual_helper=1 visible_cache=1 device=1 veto=0')){throw 'Trace or timing veto'}
+      - name: Real executable K0 K1 and legacy M and B scopes
+        if: runner.os == 'Windows'
+        run: |
+          cargo +stable build --locked --features $env:FEATURE_SET --bin jogo-voxel-david --example dot_qa_malha_ab
+          if($LASTEXITCODE -ne 0){throw 'Real normal executable'}
+          ./qa/visual-b/testa-malha-mapa-processo.ps1 -GameExe (Resolve-Path ./target/debug/jogo-voxel-david.exe) -SceneExe (Resolve-Path ./target/debug/examples/dot_qa_malha_ab.exe)

@@ -45,6 +45,7 @@ path = "examples/qa_snowball_scene.rs"
 required-features = ["qa-player-snowball-runtime"]
 
 [features]
+qa-connectivity-map-retention = []
 qa-mesh-ordered-bitset = []
 # Dedicated authenticated QA scene; no common world activation.
 qa-golem-repair = []

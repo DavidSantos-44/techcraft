@@ -102,6 +102,8 @@ fn main() {
         println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());
         #[cfg(feature="qa-mesh-ordered-bitset")]
         println!("MESH_BITSET_SCOPE_OK enabled={}",u8::from(binding.mesh_bitset()));
+        #[cfg(feature="qa-connectivity-map-retention")]
+        println!("CONNECTIVITY_MAP_SCOPE_OK enabled={}",u8::from(binding.connectivity_map()));
         #[cfg(feature="qa-golem-repair")]
         {
             let signed=jogo_voxel::launch_root::authenticated_general_root("T").is_some();

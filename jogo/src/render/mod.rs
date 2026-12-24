@@ -463,6 +463,20 @@ struct ChunkBuffers {
 }
 
 
+// Shared exact source loop for both the ordinary ephemeral map and
+// the scoped QA retention path. Published connectivity only.
+fn fill_connectivity_map(chunks:&HashMap<ChunkPos,ChunkBuffers>,map:&mut HashMap<SectionPos,Connectivity>){
+    for (pos,buffers) in chunks{
+        for (section,conn) in buffers.connectivity.iter().enumerate(){map.insert(SectionPos::new(*pos,section),*conn);}
+    }
+}
+fn connectivity_map_from_chunks(chunks:&HashMap<ChunkPos,ChunkBuffers>)->HashMap<SectionPos,Connectivity>{
+    let mut map=HashMap::with_capacity(chunks.len()*SECTIONS_PER_CHUNK);
+    fill_connectivity_map(chunks,&mut map);map
+}
+#[cfg(any(test,feature="qa-connectivity-map-retention"))]
+mod connectivity_map_retention;
+
 type WorldDrawLists<'a, T> = (Vec<(f32, ChunkPos, &'a T)>, Vec<(f32, &'a T)>);
 
 // Mantém a sequência de inserção original de cada classe. O passe de
@@ -818,6 +832,8 @@ struct Gfx {
     /// Sobe a cada upload/remoção/limpeza de chunk: invalida o cache
     /// de occlusion e o shadow map (casters/conectividade mudaram).
     chunk_version: u64,
+    #[cfg(feature="qa-connectivity-map-retention")]
+    connectivity_map_cache:std::cell::RefCell<connectivity_map_retention::RetainedConnectivityMap>,
     /// Cache do shadow map (ver perf::ShadowCache).
     shadow_cache: ShadowCache,
     hud_buffer: wgpu::Buffer,
@@ -1680,6 +1696,8 @@ impl Gfx {
             #[cfg(feature = "experimental-mesh-sections-app")]
             mesh_device_lost,
             chunk_version: 0,
+            #[cfg(feature="qa-connectivity-map-retention")]
+            connectivity_map_cache:Default::default(),
             shadow_cache: ShadowCache::default(),
             hud_buffer,
             hud_backdrop: None,
@@ -1925,24 +1943,22 @@ impl Gfx {
             sections, connectivity
         });
         self.chunk_version = self.chunk_version.wrapping_add(1);
+        #[cfg(feature="qa-connectivity-map-retention")]
+        self.connectivity_map_cache.get_mut().invalidate_version();
         self.shadow_cache.invalidate();
     }
 
     /// Conectividade conhecida para o occlusion culling (só chunks já
     /// com mesh na GPU; o resto entra como totalmente conectado).
     fn connectivity_map(&self) -> HashMap<SectionPos, Connectivity> {
-        let mut map = HashMap::with_capacity(self.chunks.len() * SECTIONS_PER_CHUNK);
-        for (pos, buffers) in &self.chunks {
-            for (section, conn) in buffers.connectivity.iter().enumerate() {
-                map.insert(SectionPos::new(*pos, section), *conn);
-            }
-        }
-        map
+        connectivity_map_from_chunks(&self.chunks)
     }
 
     fn remove_chunk(&mut self, pos: ChunkPos) {
         if self.chunks.remove(&pos).is_some() {
             self.chunk_version = self.chunk_version.wrapping_add(1);
+            #[cfg(feature="qa-connectivity-map-retention")]
+            self.connectivity_map_cache.get_mut().invalidate_version();
             self.shadow_cache.invalidate();
         }
     }
@@ -1950,6 +1966,8 @@ impl Gfx {
     fn clear_chunks(&mut self) {
         self.chunks.clear();
         self.chunk_version = self.chunk_version.wrapping_add(1);
+        #[cfg(feature="qa-connectivity-map-retention")]
+        self.connectivity_map_cache.get_mut().invalidate_device();
         self.shadow_cache.invalidate();
     }
 
@@ -16179,6 +16197,8 @@ impl ApplicationHandler for App {
             "{GAME_TITLE}: tela inicial (Jogar, Novo mundo, Configuracoes, Sair)."
         ));
         self.gfx = Some(gfx);
+        #[cfg(feature="qa-connectivity-map-retention")]
+        if crate::launch_root::authenticated_connectivity_map_scope(){self.visible_cache.invalidate();}
         #[cfg(feature = "experimental-mesh-sections-app")]
         self.mesh_device_replaced();
         self.reload_city_banners();
@@ -16821,23 +16841,29 @@ impl ApplicationHandler for App {
                         let radius = self.config.radius;
                         let gfx_ref = &self.gfx;
                         let streamer_ref = &self.streamer;
-                        Some(self.visible_cache.get_or_compute(
-                            eye,
-                            version,
-                            active_count,
-                            radius,
-                            || {
-                                let connectivity = gfx_ref
-                                    .as_ref()
-                                    .map(|g| g.connectivity_map())
-                                    .unwrap_or_default();
-                                visible_sections(
-                                    eye,
-                                    &connectivity,
-                                    &streamer_ref.active_positions(),
-                                )
-                            },
-                        ))
+                        #[cfg(feature="qa-connectivity-map-retention")]
+                        let selected=if crate::launch_root::authenticated_connectivity_map_scope() {
+                            if let Some(g)=gfx_ref.as_ref(){
+                                connectivity_map_retention::visible_for_frame(
+                                    &mut self.visible_cache,eye,version,active_count,radius,&g.chunks,
+                                    &g.connectivity_map_cache,||streamer_ref.active_positions())
+                            }else{
+                                self.visible_cache.get_or_compute(eye,version,active_count,radius,
+                                    ||visible_sections(eye,&HashMap::new(),&streamer_ref.active_positions()))
+                            }
+                        }else{
+                            self.visible_cache.get_or_compute(eye,version,active_count,radius,||{
+                                let connectivity=gfx_ref.as_ref().map(|g|g.connectivity_map()).unwrap_or_default();
+                                visible_sections(eye,&connectivity,&streamer_ref.active_positions())
+                            })
+                        };
+                        #[cfg(not(feature="qa-connectivity-map-retention"))]
+                        let selected=self.visible_cache.get_or_compute(
+                            eye,version,active_count,radius,||{
+                                let connectivity=gfx_ref.as_ref().map(|g|g.connectivity_map()).unwrap_or_default();
+                                visible_sections(eye,&connectivity,&streamer_ref.active_positions())
+                            });
+                        Some(selected)
                     } else {
                         None
                     };
