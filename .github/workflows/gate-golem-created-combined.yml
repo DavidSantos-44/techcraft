@@ -1,0 +1,82 @@
+name: "TechCraft QA: GQA1 live repair and explicit origin guard"
+on:
+  push:
+    branches: ['dot/qa-golem-created-combined']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_BUILD_JOBS: '2'
+      RUST_MIN_STACK: '33554432'
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-creation-app,qa-golem-created-live,qa-golem-created-repair'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Exact isolated source
+        run: |
+          $patch='qa/golem-created-combined.patch'
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne 'e64d68c7225ee386e377fb2b08c211bdadaf561fcfa57bc137f7d96815aa7760'){throw 'Patch identity'}
+          git -C .. apply --check --index jogo/$patch
+          if($LASTEXITCODE -ne 0){throw 'Patch preflight'}
+          git -C .. apply --index jogo/$patch
+          if($LASTEXITCODE -ne 0){throw 'Patch apply'}
+          $hashes=@{
+            'Cargo.toml'='dd1926f5371bfb20909b4b423e765575649c8093'
+            'examples/dot_qa_golem_creation.rs'='9b74ee79877d0b86e299ac23ff7ab19a76c71cbd'
+            'src/golem_creation_native_qa.rs'='dad00d594b7f5c42d7e7cf66ae7ed165fe2f446c'
+            'src/golem_creation_plan.rs'='9d0e0795073cdbef45273c6bd816c6dc3244edbe'
+            'src/lib.rs'='13818aa4f3a96d6c63dd8c5573653ed7057f1a45'
+            'src/render/golem_creation_menu_test.rs'='e12156641dccdab14a10a3dc338c120d800fb10f'
+            'src/render/golem_creation_qa.rs'='10b80252a0cdbb9f20c73d9edc536467a3c967d0'
+            'src/mobs.rs'='1e97502e1d144e03b7758afca792c3c97c32904c'
+            'src/golem_repair.rs'='ac0cae398f98a10553ad12a9cafe16291ac26c84'
+            'src/render/golem_repair_qa.rs'='a0f2d4ba27dd6ac23e6f0a1488e0e2bbbd6c68b7'
+            'src/render/mod.rs'='ef005c2e2a884a2a08daca86f2e7330998f7e593'
+            'src/render/shell_ui.rs'='0a37243ba5157f65fa6486379f23ee6a9af4bae7'
+          }
+          foreach($entry in $hashes.GetEnumerator()){
+            if((git hash-object $entry.Key) -cne $entry.Value){throw "Source identity: $($entry.Key)"}
+          }
+          git diff --cached --check
+          if($LASTEXITCODE -ne 0){throw 'Diff'}
+      - name: Headless private codec, modern legacy base, twenty corruptions and prior order
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-golem-creation-native golem_creation -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^(?:test golem_creation_native_qa::tests::golem_native_qa_preserves_modern_discovery_and_other_construction \.\.\. )?GOLEM_NATIVE_MODERN_BASE_OK discovery_v34=1 construction=1 bytes_exact=1 origin_preserved=1$') -or -not ($out -cmatch '^(?:test golem_creation_native_qa::tests::golem_native_qa_real_transaction_origin_roundtrip_and_refusals \.\.\. )?GOLEM_NATIVE_QA_OK real_spawn=1 materials_consumed=5 air_cells=9 no_load=1 duplicate_refused=1 repeat_refused=1 origin=1 wounded65=1 velocity_yaw=1 sorted_home_roundtrip=1 byte_exact=1 legacy_empty=1 old_reader_refused=1 corrupt_refused=20 capacity_refused=1 foreign_scope=1 snow_first_refused=1 cold_pending=1 normal_spawn=0 global_version=0$') -or -not ($out -cmatch '^(?:test golem_creation_plan::tests::golem_exact_candidate_geometry_residency_and_origin_exclusion \.\.\. )?GOLEM_CREATION_CANDIDATE_OK oriented_head_cases=192 strict_air=1 four_iron=1 plain_head_refused=1 cold_pending=1 no_load=1 pose_exact=1 origin_exclusion=1 mutation=0 server_order=unclaimed runtime_spawn=0$') -or -not ($out -cmatch '^(?:test golem_creation_plan::tests::golem_exact_placement_order_snow_priority_and_nearby_head \.\.\. )?GOLEM_CREATION_SEARCH_OK x_fastest=1 first_direction=1 snow_first=1 snow_layer_refused=1 nearby_head=1 inverted=1 same_type_no_trigger=1 stale_refused=1 cold_pending=1 mutation=0 runtime_spawn=0$') -or -not ($out -cmatch '^test result: ok\. 4 passed; 0 failed;')){throw 'Native proof'}
+      - name: Combined G29 real App placement, two atomic saves, menu reopens and corruption refusal
+        run: |
+          $out=@(cargo +stable test --locked --lib --features $env:FEATURE_SET golem_creation -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^(?:test golem_creation_native_qa::tests::golem_native_qa_preserves_modern_discovery_and_other_construction \.\.\. )?GOLEM_NATIVE_MODERN_BASE_OK discovery_v34=1 construction=1 bytes_exact=1 origin_preserved=1$') -or -not ($out -cmatch '^(?:test golem_creation_native_qa::tests::golem_native_qa_real_transaction_origin_roundtrip_and_refusals \.\.\. )?GOLEM_NATIVE_QA_OK real_spawn=1 materials_consumed=5 air_cells=9 no_load=1 duplicate_refused=1 repeat_refused=1 origin=1 wounded65=1 velocity_yaw=1 sorted_home_roundtrip=1 byte_exact=1 legacy_empty=1 old_reader_refused=1 corrupt_refused=20 capacity_refused=1 foreign_scope=1 snow_first_refused=1 cold_pending=1 normal_spawn=0 global_version=0$') -or -not ($out -cmatch '^(?:test golem_creation_plan::tests::golem_exact_candidate_geometry_residency_and_origin_exclusion \.\.\. )?GOLEM_CREATION_CANDIDATE_OK oriented_head_cases=192 strict_air=1 four_iron=1 plain_head_refused=1 cold_pending=1 no_load=1 pose_exact=1 origin_exclusion=1 mutation=0 server_order=unclaimed runtime_spawn=0$') -or -not ($out -cmatch '^(?:test golem_creation_plan::tests::golem_exact_placement_order_snow_priority_and_nearby_head \.\.\. )?GOLEM_CREATION_SEARCH_OK x_fastest=1 first_direction=1 snow_first=1 snow_layer_refused=1 nearby_head=1 inverted=1 same_type_no_trigger=1 stale_refused=1 cold_pending=1 mutation=0 runtime_spawn=0$') -or -not ($out -cmatch '^GOLEM_CREATION_APP_OK ordinary_off=1 real_head_placement=1 debit=1 materials_consumed=5 created_origin=1 ordinary_mob_unchanged=1 mesh=1 extra_placement=1 constructions_preserved=3 menu_reopens=2 saves=2 old_reader_refused=1 normal_gqa_refused=1 dimension_refused=1 marker_refused=1 marker_save_refused=1 corruption_refused=1 corrupt_save_preserved=1 neighbor_unchanged=1 source_unchanged_before_save=1$') -or -not ($out -cmatch '^GOLEM_CREATED_LIVE_APP_OK one_step=1 transit_save_refused=1 creeper_excluded=1 hostile_damage=1 movement=1 player_unharmed=1 real_melee=2 loot_once=1 reopens=3 native_downgrade=1 origin=1 ordinary_writer_excluded=1 unsupported_state_refused=2$') -or -not ($out -cmatch '^GOLEM_CREATED_REPAIR_APP_OK real_click=1 origin=1 same_id=1 health40_65_90_100=1 survival_debits=2 creative_debit0=1 full_refused=1 wall_refused=1 ordinary_refused=1 marker_refused=1 marker_save_refused=1 reopens=2 source_unchanged=1 base_excluded=1 shared_transaction=1$') -or -not ($out -cmatch '^GOLEM_ORIGIN_ADVERSARIAL_APP_OK forced_anger=1 close_player=1 created_damage0=1 created_cooldown0=1 natural_legacy_damage=1 natural_cooldown=1 origin=1 source_unchanged=1$') -or -not ($out -cmatch '^test result: ok\. 8 passed; 0 failed;')){throw 'Combined creation/live/repair/origin App proof'}
+      - name: Existing ordinary repair and exact shared transaction coexist
+        run: |
+          $out=@(cargo +stable test --locked --lib --features $env:FEATURE_SET golem_repair -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^(?:test golem_repair::tests::golem_repair_transaction_clamps_debits_and_refuses \.\.\. )?GOLEM_REPAIR_TRANSACTION_OK survival_debits=3 creative_debit=0 full_dead_invalid_other_eco_refused=1$') -or -not ($out -cmatch '^GOLEM_REPAIR_APP_OK wall_refused=1 wrong_item_refused=1 normal_off=1 survival_debits=3 clamp=100 full_no_debit=1 creative_no_debit=1 reopens=3 nondefault65=1 marker_refused=1 source_unchanged=1$') -or -not ($out -cmatch '^test result: ok\. 2 passed; 0 failed;')){throw 'Ordinary repair regression'}
+      - name: Prepared fixture and feature-off/combined binaries
+        run: |
+          cargo +stable check --locked --features render --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Ordinary render'}
+          cargo +stable check --locked --features $env:FEATURE_SET --bin jogo-voxel-david --example dot_qa_golem_creation
+          if($LASTEXITCODE -ne 0){throw 'Combined App and fixture'}
