@@ -364,10 +364,70 @@ mod trim_optional_carrier_tests {
         };
         // A valid V114 inventory stack may coexist *inside* V36/V37; only
         // additional SBX1/tail carriers cannot originate TRM1.
-        let inner=serialize(&w,&tech).unwrap();assert_eq!(save_version_of(&inner),Some(VERSION));
+        let inner=serialize(&w,&tech).unwrap();
+        // The placed external shulker carrier is not certified by SaveExtras.
+        // In QA-enabled readers both scopes conservatively retain their empty
+        // state, in the exact order CTS1 -> CAM1 -> V114. Neither may replace
+        // the private TRM1 certificate or weaken the legacy carrier checks.
+        #[allow(unused_mut)]
+        let mut trim_bytes=inner.clone();
+        #[cfg(feature="qa-cidade-ancestral")]
+        {
+            assert_eq!(save_version_of(&trim_bytes),Some(u32::from_le_bytes(*b"CTS1")));
+            let n=trim_bytes.len();let end=n-8;
+            assert_eq!(crc32(&trim_bytes[..n-4]).to_le_bytes(),trim_bytes[n-4..]);
+            let size=u32::from_le_bytes(trim_bytes[end..end+4].try_into().unwrap()) as usize;
+            assert_eq!(size,17); // version + empty state, no NAT1/CQA1
+            let start=end-size;
+            let expected=if cfg!(feature="qa-camaras"){u32::from_le_bytes(*b"CAM1")}else{VERSION};
+            assert_eq!(&trim_bytes[start..start+4],&expected.to_le_bytes());
+            assert_eq!(&trim_bytes[start+4..end],&[0u8;13]);
+            let mut next=trim_bytes[..start].to_vec();
+            next[4..8].copy_from_slice(&expected.to_le_bytes());
+            next.extend_from_slice(&crc32(&next).to_le_bytes());
+            trim_bytes=next;
+        }
+        #[cfg(feature="qa-camaras")]
+        {
+            assert_eq!(save_version_of(&trim_bytes),Some(u32::from_le_bytes(*b"CAM1")));
+            let n=trim_bytes.len();
+            assert_eq!(crc32(&trim_bytes[..n-4]).to_le_bytes(),trim_bytes[n-4..]);
+            let size=u64::from_le_bytes(trim_bytes[8..16].try_into().unwrap()) as usize;
+            assert_eq!(n,16+size+5+4); // pending + Trial ticks, no rows
+            assert_eq!(&trim_bytes[16+size..n-4],&[0u8;5]);
+            trim_bytes=trim_bytes[16..16+size].to_vec();
+        }
+        assert_eq!(save_version_of(&trim_bytes),Some(VERSION));
+        let n=trim_bytes.len();let start=n-28;
+        assert_eq!(crc32(&trim_bytes[..n-4]).to_le_bytes(),trim_bytes[n-4..]);
+        assert_eq!(&trim_bytes[n-8..n-4],FOOT);
+        assert_eq!(&trim_bytes[n-16..n-12],&12u32.to_le_bytes());
+        assert_eq!(&trim_bytes[start..start+4],TAG);
+        let (count,signature)=fish_bucket_profile::claims_signature(&[trim]);
+        assert_eq!(count,1);
+        assert_eq!(&trim_bytes[start+4..start+8],&count.to_le_bytes());
+        assert_eq!(&trim_bytes[start+8..start+12],&signature.to_le_bytes());
+        let projected=game_from_bytes(&inner).unwrap();
+        assert_eq!(projected.versao,VERSION);
+        assert_eq!(projected.player.unwrap().survival.inventory.slots[0],Some(trim));
+        // Strip only TRM1 and restore the actual inner header/CRC: even
+        // without the conservative empty QA scopes, a bare trim is refused.
+        let mut bare=trim_bytes[..start].to_vec();
+        bare[4..8].copy_from_slice(&trim_bytes[n-12..n-8]);
+        bare.extend_from_slice(&crc32(&bare).to_le_bytes());
+        assert!(game_from_bytes(&bare).is_err());
+
+        let legacy=profile::seal(&inner,&boxes,&[],&items).unwrap();
+        assert_eq!(save_version_of(&legacy),Some(36));
+        assert_eq!(u32::from_le_bytes(legacy[8..12].try_into().unwrap()) as usize,inner.len());
+        assert_eq!(&legacy[legacy.len()-4-inner.len()..legacy.len()-4],inner.as_slice());
         let valid_tail=profile::HopperExtension{dimension:w.dimension.id(),pos:hp,tail:[None,None,None,Some(plain)]};
         let good=profile::seal_with_hoppers(&inner,&boxes,&[],&[valid_tail],&items).unwrap();
-        assert_eq!(save_version_of(&good),Some(37));let (loaded,opened)=profile::open(&good,&items).unwrap();
+        assert_eq!(save_version_of(&good),Some(37));
+        assert_eq!(u32::from_le_bytes(good[8..12].try_into().unwrap()) as usize,legacy.len());
+        assert_eq!(&good[good.len()-4-legacy.len()..good.len()-4],legacy.as_slice());
+        let (loaded,opened)=profile::open(&good,&items).unwrap();
+        assert_eq!(loaded.versao,VERSION);
         assert_eq!(loaded.player.unwrap().survival.inventory.slots[0],Some(trim));
         assert_eq!(loaded.tech.kinetic.nodes[&hp].hopper_slots_qa()[4],Some(plain));
         assert!(opened.contents(id).unwrap().is_empty());
@@ -375,7 +435,6 @@ mod trim_optional_carrier_tests {
         assert!(profile::seal_with_hoppers(&inner,&boxes,&[],&[bad],&items).is_err());
         // A forged V37 file cannot hide a trim in its tail behind the
         // genuine V114 certificate for a separate player item.
-        let legacy=profile::seal(&inner,&boxes,&[],&items).unwrap();
         let mut forged=b"DVXL".to_vec();for n in [37,legacy.len() as u32,1]{forged.extend_from_slice(&n.to_le_bytes());}
         forged.push(bad.dimension);for n in [hp.x,hp.y,hp.z]{forged.extend_from_slice(&n.to_le_bytes());}
         for slot in bad.tail{write_slot(&mut forged,slot);}forged.extend_from_slice(&legacy);forged.extend_from_slice(&crc32(&forged).to_le_bytes());
@@ -385,6 +444,8 @@ mod trim_optional_carrier_tests {
         tech.kinetic.nodes.get_mut(&hp).unwrap().store_hopper_slots_qa([None;5]);
         let mut farm=FarmState::default();let mut inv=PrivateInventory::default();inv.slots[0]=Some(trim);farm.inventories.insert(1,inv);w.villager_farm=Some(farm);
         assert!(serialize(&w,&tech).is_err());assert_eq!(w.villager_farm.as_ref().unwrap().inventories[&1].slots[0],Some(trim));
+        println!("TRIM_OPTIONAL_SCOPE_CHAIN_OK outer37=1 inner36=1 cts1={} cam1={} trim114=1 bare_trim_refused=1 tail_refused=3 farm_refused=1",
+            cfg!(feature="qa-cidade-ancestral") as u8,cfg!(feature="qa-camaras") as u8);
     }
     #[cfg(all(feature="qa-camaras",feature="qa-cidade-ancestral"))]
     #[test]
