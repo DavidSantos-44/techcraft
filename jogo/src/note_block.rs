@@ -167,6 +167,7 @@ fn instrument_table()->&'static [Option<Instrument>]{
             (crate::betula::PLANKS,"birch_planks"),
             (crate::betula::SAPLING,"birch_sapling"),
             (crate::fauna_infernal::BLOCO_FUNGO_DISTORCIDO,"warped_fungus"),
+            (crate::cerco::BLOCO_SINO,"gold_block"),
             // Panda/bambu (3400..=3413): broto/podzol Harp,
             // caule/andaime/madeiras de bambu Bass.
             (crate::panda::BROTO,"bamboo_sapling"),
