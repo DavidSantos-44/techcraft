@@ -1807,6 +1807,10 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_FLECHA_ESPECTRAL, "item/spectral_arrow"),
     t!(tex::TILE_CARGA_FOGO, "item/fire_charge"),
     t!(tex::TILE_TIJOLO_NETHER, "item/nether_brick"),
+    // Cerco a vila (1293..=1295): sino e folha do devastador.
+    tc!(tex::TILE_SINO, "entity/bell/bell_body", [0.0, 0.0, 0.5, 0.5]),
+    tc!(tex::TILE_DEVASTADOR_CORPO, "entity/ravager", [0.0, 0.25, 0.25, 0.25]),
+    tc!(tex::TILE_DEVASTADOR_ROSTO, "entity/ravager", [0.06, 0.06, 0.12, 0.12]),
     tc!(tex::TILE_TURTLE_SHELL, "entity/turtle/big_sea_turtle", TURTLE_SHELL_CROP),
     tc!(tex::TILE_TURTLE_FACE, "entity/turtle/big_sea_turtle", TURTLE_FACE_CROP),
     to!(tex::TILE_TURTLE_POTION, "item/potion", "item/potion_overlay", [0x4d, 0x8c, 0x85]),
@@ -5348,7 +5352,7 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     assert_eq!(tex::TILE_VELA_CORDA_LAST, 1171);
     assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, 1172);
     assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, 1187);
-    assert_eq!(tex::atlas_layers(), 1293); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::atlas_layers(), 1296); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));
