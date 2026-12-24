@@ -60,6 +60,7 @@ pub mod raposa;
 pub mod urso;
 pub mod panda;
 pub mod fauna_infernal;
+pub mod cerco;
 pub mod cod;
 pub mod pufferfish;
 pub mod tropical_fish;

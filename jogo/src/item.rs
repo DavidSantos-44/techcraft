@@ -2065,6 +2065,10 @@ impl ItemRegistry {
             add(material(fi::ITEM_CARGA_FOGO,"carga de fogo",[0.92,0.42,0.12],tex::TILE_CARGA_FOGO));
             add(material(fi::ITEM_TIJOLO_NETHER,"tijolo do nether",[0.42,0.20,0.18],tex::TILE_TIJOLO_NETHER));
         }
+        // Cerco a vila (porte PR #156): sino 3600 (sem receita,
+        // como no classico: nasce na praca, quebra e recoloca).
+        add(ItemDef{places:Some(crate::cerco::BLOCO_SINO),
+            ..material(crate::cerco::ITEM_SINO,"sino da vila",[0.91,0.70,0.25],tex::TILE_SINO)});
         // Cidade Ancestral QA (PR #154): itens 3100..=3105, so com
         // a feature. O item que coloca cada bloco vem da tabela
         // BLOCOS/ITENS, sem assumir id de bloco igual ao de item;

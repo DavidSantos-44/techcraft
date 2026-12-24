@@ -439,7 +439,7 @@ mod tests {
         assert!(!is_pale_block(BlockId(2400)));
         // Registro cobre a faixa inteira sem buraco.
         let registry = crate::block::BlockRegistry::new();
-        assert_eq!(registry.len(), crate::fauna_infernal::BLOCO_FUNGO_DISTORCIDO.0 as usize + 1); // fauna infernal até 3500 // betula até 3003
+        assert_eq!(registry.len(), crate::cerco::BLOCO_SINO.0 as usize + 1); // cerco ate 3600 (fauna 3500) // betula até 3003
         for raw in 2300..=2399u16 {
             assert_ne!(registry.get(BlockId(raw)).name, "ar", "id {raw} sem def");
         }
