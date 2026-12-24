@@ -50,13 +50,26 @@ jobs:
           test "$count" = 26
           git diff --cached --check
           echo 'OMEN_G29_PATCH_OK files=26'
+          printf '%s  %s\n' 'e54c5ba9d4c886ff27729c358da473b1327836ba2b782bdca10e50001ca257d3' 'jogo/qa/omen-g29-owner-fix.delta' | sha256sum -c
+          git apply --check --index jogo/qa/omen-g29-owner-fix.delta
+          git apply --index jogo/qa/omen-g29-owner-fix.delta
+          count=0
+          while read -r hash file; do
+            test "$(git hash-object "$file")" = "$hash"
+            count=$((count+1))
+          done < jogo/qa/omen-full-e895-g29-v2.blobs
+          test "$count" = 27
+          git diff --cached --check
+          echo 'OMEN_G29_OWNER_PATCH_OK files=27'
       - name: G29 App and original compatibility tests
         shell: bash
         working-directory: jogo
         run: |
           set -euo pipefail
           f=render,audio,qa-omen-app,qa-pearl-runtime
+          cargo +stable test --locked --features "$f" --lib mns1_owner_exact_post_not_first_nearby_mansion -- --nocapture
           cargo +stable test --locked --features "$f" --lib omen_app_signed_real_drink_and_shared_clock -- --nocapture --test-threads=1
+          cargo +stable test --locked --features "$f" --lib omen_mns1_native_active_om2_real_reopen -- --nocapture --test-threads=1
           cargo +stable test --locked --features "$f" --lib omen_app_trial_requires_resident_clear_adjacent_matrix -- --nocapture
           cargo +stable test --locked --features "$f" --lib omn1_exact_phase_and_legacy_bytes -- --nocapture
           cargo +stable test --locked --features "$f" --lib regional_clock_app_ -- --nocapture --test-threads=1
