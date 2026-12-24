@@ -1,0 +1,30 @@
+name: QA verified Trial ordinary configured wave facts
+on:
+  push:
+    branches: [dot/qa-trial-ordinary-config-facts]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  facts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test-only verified numeric planner
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' 'ff1907a18dc940b70315c902e78cad71f2e7884c2eb3a9af4d83fd46827209c4' 'jogo/qa/trial-spawner-config-facts.rs' | sha256sum -c
+          rustc +stable --edition 2021 --test -O jogo/qa/trial-spawner-config-facts.rs -o trial-facts.exe
+          ./trial-facts.exe --nocapture | tr -d '\r' | tee facts.log
+          grep -F 'TRIAL_ORDINARY_CONFIG_FACTS_OK profiles=4 player_rows=12 floor_half=2 invalid_player_count=8' facts.log
+          grep -F 'TRIAL_ORDINARY_OBSERVED_WAVE_OK first_delay40=1 interval20=5 cap3=1 total6=1 failed_attempt_immutable=1 duplicate_live_refused=1 duplicate_removal_refused=1 finish_waits_for_empty=1' facts.log
+          grep -F 'TRIAL_ORDINARY_OBSERVED_JOIN_OK deadline_max=1 prior_population_unchanged=1 unknown_refused=2 overflow_refused=2' facts.log
