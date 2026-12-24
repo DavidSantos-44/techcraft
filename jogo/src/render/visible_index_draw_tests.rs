@@ -162,12 +162,19 @@ fn qa_render_connectivity(scene:&Scene)->HashMap<SectionPos,Connectivity>{
 }
 #[derive(Default)]
 struct QaMapCache{
-    version:Option<u64>,map:HashMap<SectionPos,Connectivity>,hits:usize,builds:usize,max_capacity:usize
+    version:Option<u64>,map:HashMap<SectionPos,Connectivity>,hits:usize,builds:usize,max_capacity:usize,capacity_growths:usize
 }
 impl QaMapCache{
     fn get(&mut self,scene:&Scene,version:u64)->&HashMap<SectionPos,Connectivity>{
         if self.version==Some(version){self.hits+=1}else{
-            self.map=qa_render_connectivity(scene);self.version=Some(version);self.builds+=1;self.max_capacity=self.max_capacity.max(self.map.capacity());
+            let before=self.map.capacity();
+            self.map.clear();
+            self.map.reserve(scene.published.len()*SECTIONS_PER_CHUNK);
+            for (&pos,(connectivity,_)) in &scene.published{
+                for (section,conn) in connectivity.iter().enumerate(){self.map.insert(SectionPos::new(pos,section),*conn);}
+            }
+            if self.map.capacity()>before{self.capacity_growths+=1;}
+            self.version=Some(version);self.builds+=1;self.max_capacity=self.max_capacity.max(self.map.capacity());
         }
         &self.map
     }
@@ -212,12 +219,13 @@ fn connectivity_map_retention_actual_trace(){
             assert_eq!(scene.published.len(),169);assert_eq!(scene.active.len(),169);
             let expected_builds=if cadence==0{1}else{144/cadence};assert_eq!(cache.builds,expected_builds);assert_eq!(cache.hits,144-expected_builds);
             // Same-version world/device recreation still invalidates.
+            assert_eq!(cache.capacity_growths,1,"version rebuild must reuse same allocation");
             let retained_capacity=cache.max_capacity;let retained_payload_min=retained_capacity*std::mem::size_of::<(SectionPos,Connectivity)>();
             cache.invalidate();assert_eq!(cache.map.capacity(),0);assert_eq!(cache.get(&scene,version),&qa_render_connectivity(&scene));
             let (a50,a95,b50,b95)=(qa_pct(old.clone(),50),qa_pct(old,95),qa_pct(new.clone(),50),qa_pct(new,95));
             let (om,nm)=(qa_pct(old_map,50),qa_pct(new_map,50));let gain=100.*(a50-b50)/a50;
             let ok=if cadence==0{gain>=15.}else{gain>=-5.};veto|=!ok;
-            println!("CONNECTIVITY_MAP_AB dim={dim:?} cadence={cadence} views=144 builds={expected_builds} hits={} map_old_p50_ms={om:.5} map_new_p50_ms={nm:.5} old_p50_ms={a50:.5} old_p95_ms={a95:.5} new_p50_ms={b50:.5} new_p95_ms={b95:.5} gain_percent={gain:.2} pass={} retained_capacity={retained_capacity} retained_payload_min_bytes={retained_payload_min} allocator_overhead_not_counted=1 exact=1",144-expected_builds,usize::from(ok));
+            println!("CONNECTIVITY_MAP_AB dim={dim:?} cadence={cadence} views=144 builds={expected_builds} hits={} map_old_p50_ms={om:.5} map_new_p50_ms={nm:.5} old_p50_ms={a50:.5} old_p95_ms={a95:.5} new_p50_ms={b50:.5} new_p95_ms={b95:.5} gain_percent={gain:.2} pass={} retained_capacity={retained_capacity} retained_payload_min_bytes={retained_payload_min} allocator_overhead_not_counted=1 capacity_growths=1 inplace=1 exact=1",144-expected_builds,usize::from(ok));
         }
         // Real VisibleCache hit never calls map or BFS in either path.
         let mut vis=VisibleCache::default();let (eye,_)=scene.camera(0);let mut calls=0;
@@ -226,6 +234,6 @@ fn connectivity_map_retention_actual_trace(){
         assert!(std::rc::Rc::ptr_eq(&a,&b));assert_eq!(calls,1);
     }
     assert_eq!(total.views,864);
-    println!("CONNECTIVITY_MAP_TRACE_OK worlds=2 radius=6 shadows=1280 views={} opaque={} transparent={} bytes={} exact=1 order=1 same_dense_bfs=1 stationary=1 version_rebuild=1 device_invalidate=1 veto={}",total.views,total.opaque,total.transparent,total.bytes,usize::from(veto));
+    println!("CONNECTIVITY_MAP_TRACE_OK worlds=2 radius=6 shadows=1280 views={} opaque={} transparent={} bytes={} exact=1 order=1 same_dense_bfs=1 stationary=1 version_rebuild=1 device_invalidate=1 inplace=1 veto={}",total.views,total.opaque,total.transparent,total.bytes,usize::from(veto));
     assert!(!veto,"static crossing gain <15% or streaming churn regression >5%; no runtime promotion");
 }
