@@ -1,7 +1,7 @@
-name: "TechCraft QA: composter Java 1.21.1 initial state solver"
+name: "TechCraft QA: composter Java 1.21.1 verified entity input"
 on:
   push:
-    branches: ['dot/qa-composter-core']
+    branches: ['dot/qa-composter-entity-insert']
 permissions:
   contents: read
 jobs:
@@ -26,7 +26,7 @@ jobs:
         run: |
           $out=@(cargo +stable test --locked --lib --features qa-composter-state composter_java_ -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
-          if($status -ne 0 -or -not ($out -cmatch 'COMPOSTER_CORE_RATES_OK items=32 groups=12/3/12/3/2 first_no_rng=32 boundaries=62 refused=8') -or -not ($out -cmatch 'COMPOSTER_CORE_TICKS_OK levels=9 reserved=8 wait=20 no_early=19 single_ready=1 checked=220 ordinary_registry_unchanged=1')){throw 'composter core'}
+          if($status -ne 0 -or -not ($out -cmatch 'COMPOSTER_CORE_RATES_OK items=35 groups=12/3/14/4/2 first_no_rng=35 boundaries=68 refused=7') -or -not ($out -cmatch 'COMPOSTER_CORE_TICKS_OK levels=9 new_ids=0 wait=20 no_early=19 single_ready=1 checked=220 ordinary_registry_unchanged=1' ) -or -not ($out -cmatch 'COMPOSTER_INSERT_OK spent=8 success=7 failed_roll=1 ticks=20 ready_refused=1 named_remainder=1 other_slot_unchanged=1 native_ids=0') -or -not ($out -cmatch 'COMPOSTER_INSERT_REFUSED invalid=8 draws=0 spent=0 extra_chunks=0')){throw 'composter core'}
       - name: Feature off common core
         run: |
           cargo +stable check --locked --lib
