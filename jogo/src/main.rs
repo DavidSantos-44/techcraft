@@ -45,7 +45,11 @@ fn main() {
         }
         return;
     }
-    let check=std::env::args_os().skip(1).eq([std::ffi::OsString::from(CHECK_ARG)]);
+    #[cfg(feature="qa-stonecutter-runtime")]
+    let stone_proof=std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-stonecutter-process-proof")]);
+    #[cfg(not(feature="qa-stonecutter-runtime"))]
+    let stone_proof=false;
+    let check=stone_proof||std::env::args_os().skip(1).eq([std::ffi::OsString::from(CHECK_ARG)]);
     // Validação antes de qualquer log/config/save. Um lançamento
     // geral inválido jamais cai na pasta do executável.
     let binding=match select_process(){
@@ -60,6 +64,8 @@ fn main() {
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
     }
+    #[cfg(feature="qa-stonecutter-runtime")]
+    if let Err(reason)=jogo_voxel::stonecutter_station_qa::initialize_runtime(){eprintln!("STONECUTTER_RUNTIME_REFUSED {reason}");std::process::exit(1);}
     #[cfg(feature="qa-pearl-runtime")]
     if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-qa-pearl-probe")]){
         if let Err(e)=jogo_voxel::render::pearl_process_probe(){
@@ -80,7 +86,22 @@ fn main() {
             assert_eq!(signed,binding.mode()=="T");
             println!("GOLEM_PROCESS_SCOPE_OK mode={} signed_t={}",binding.mode(),usize::from(signed));
         }
-
+        #[cfg(feature="qa-stonecutter-runtime")]
+        {
+            use jogo_voxel::stonecutter_station_qa as qa;
+            let active=qa::runtime_active();
+            if active{assert!(jogo_voxel::launch_root::authenticated_general_root("T").is_none(),"dedicated C root must not inherit main T capability");}
+            let item=jogo_voxel::item::ItemRegistry::new().get(qa::ITEM).is_some();
+            let block=jogo_voxel::block::BlockRegistry::new().get(jogo_voxel::block::BlockId(3700)).drop==Some((qa::ITEM,1,1));
+            let recipe=qa::craft_recipe().is_some();assert_eq!((item,block,recipe),(active,active,active));
+            println!("STONECUTTER_RUNTIME_ROOT_OK active={} item={} block={} recipe={} layers={} base={} caps={}",u8::from(active),u8::from(item),u8::from(block),u8::from(recipe),jogo_voxel::texture::atlas_layers(),jogo_voxel::texture::ATLAS_LAYERS,jogo_voxel::texture::SPECIES_LOG_END_LAYERS);
+            if stone_proof{
+                #[cfg(feature="render")]
+                if let Err(e)=jogo_voxel::render::stonecutter_process_proof(){eprintln!("STONECUTTER_PROCESS_REFUSED {e}");std::process::exit(1);}
+                #[cfg(not(feature="render"))]
+                {eprintln!("STONECUTTER_PROCESS_REFUSED render disabled");std::process::exit(1);}
+            }
+        }
         let (cam,cts,books,recipe)=jogo_voxel::launch_root::astra_profile_probe();
         println!("ASTRA_PROFILE_PROBE cam={cam} cts={cts} books={books} recipe={recipe}");
         #[cfg(feature="qa-redstone-block")]
@@ -143,7 +164,11 @@ fn main() {
             let stride=(texture::TILE_SIZE*texture::TILE_SIZE*4) as usize;
             let reserved=texture::TILE_REDSTONE_BLOCK as usize;
             let offset=texture::ATLAS_PROFILE_OFFSET;
-            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1296+offset) as u32+texture::SPECIES_LOG_END_LAYERS as u32,(836+offset) as usize,(837+offset) as u16));
+            #[cfg(feature="qa-stonecutter-runtime")]
+            let stc_layers=if jogo_voxel::stonecutter_station_qa::runtime_active(){4}else{0};
+            #[cfg(not(feature="qa-stonecutter-runtime"))]
+            let stc_layers=0;
+            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1296+offset) as u32+texture::SPECIES_LOG_END_LAYERS as u32+stc_layers,(836+offset) as usize,(837+offset) as u16));
             assert_eq!(atlas.len(),texture::atlas_layers() as usize*stride);
             let (prefix,rest)=atlas.split_at(reserved*stride);
             let (tile,suffix)=rest.split_at(stride);

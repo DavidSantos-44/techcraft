@@ -184,6 +184,10 @@ mod shell_ui;
 mod qa_end_native;
 mod shulker_box_ui;
 mod dispenser_ui;
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+mod stonecutter_qa_ui;
+#[cfg(feature="qa-stonecutter-runtime")]
+pub use stonecutter_qa_ui::stonecutter_process_proof;
 mod hopper_ui;
 mod ender_chest_ui;
 mod boats_ui;
@@ -2465,6 +2469,8 @@ struct App {
     /// Posição do baú aberto, se a tela atual for dele.
     chest_open: Option<IVec3>,
     dispenser_open:Option<IVec3>,
+    #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+    stonecutter_qa:Option<stonecutter_qa_ui::Session>,
     enchant_open: Option<IVec3>,
     anvil_open: Option<IVec3>,
     /// Mesa de ferraria aberta + entradas da sessão (transitórias:
@@ -2692,9 +2698,11 @@ impl App {
             // Bake dos dados vanilla na abertura (antes do 1º
             // frame): receitas mescladas próprias + vanilla; sem
             // arquivo, só as próprias. Loot/tags idem via global().
-            recipes: match crate::vanilla_data::global() {
-                Some(data) => data.merged_recipes(),
-                None => recipes(),
+            recipes: {
+                let mut recipes = match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()};
+                #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+                if let Some(recipe)=crate::stonecutter_station_qa::craft_recipe(){recipes.push(recipe);}
+                recipes
             },
             breaking: Breaking::default(),
             drops: Vec::new(),
@@ -2806,6 +2814,8 @@ impl App {
             furnace_open: None,
             chest_open: None,
             dispenser_open:None,
+            #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+            stonecutter_qa:None,
             enchant_open: None,
             anvil_open: None,
             smithing_open: None,
@@ -3499,6 +3509,12 @@ impl App {
 
     fn scroll_wheel(&mut self, delta: MouseScrollDelta) {
         if self.advancement_screen.is_some(){return;}
+        #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+        if self.stonecutter_qa.is_some(){
+            let vertical=match delta{MouseScrollDelta::LineDelta(_,y)=>-f64::from(y),MouseScrollDelta::PixelDelta(p)=>-p.y/40.};
+            if vertical.is_finite(){self.stonecutter_qa_scroll(vertical.round()as i32);}
+            self.hotbar_scroll_remainder=0.;return;
+        }
         let vertical = match delta {
             MouseScrollDelta::LineDelta(_, y) => -f64::from(y),
             MouseScrollDelta::PixelDelta(p) => -p.y / 40.0,
@@ -3550,6 +3566,8 @@ impl App {
     }
 
     fn swap_secondary(&mut self) {
+        #[cfg(feature="qa-stonecutter-runtime")]
+        if crate::stonecutter_station_qa::runtime_active()&&self.held_stack().is_some_and(|s|s.item==crate::stonecutter_station_qa::ITEM){return;}
         if self.survival.swap_offhand(&self.items) {
             self.bow_draw.cancel();
             self.eating.cancel();
@@ -4899,6 +4917,14 @@ impl App {
             self.breaking.reset();
             return;
         }
+        #[cfg(feature="qa-stonecutter-runtime")]
+        if crate::stonecutter_station_qa::runtime_active(){
+            use crate::stonecutter_station_qa as qa;
+            if !self.current_world.as_ref().is_some_and(|e|qa::matches(&e.save_path))
+                ||!raycast_selection(&self.world,self.player.eye(),self.player.look_dir(),6.0).is_some_and(|h|qa::reserved(h.id)&&qa::allowed(h.block)){
+                self.breaking.reset();return;
+            }
+        }
         // Mob na mira tem prioridade sobre quebrar bloco (inclusive
         // durante o cooldown do golpe: segurar o clique num zumbi não
         // quebra o bloco atrás dele entre um golpe e outro).
@@ -4963,6 +4989,12 @@ impl App {
         }
         let def = *self.world.registry.get(hit.id);
         let held = self.held_stack();
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+        if crate::stonecutter_station_qa::reserved(hit.id){
+            if !self.current_world.as_ref().is_some_and(|e|crate::stonecutter_station_qa::matches(&e.save_path))
+                ||!crate::stonecutter_station_qa::allowed(hit.block)
+                ||(self.survival.mode==GameMode::Survival&&crate::survival::can_harvest(&def,held,&self.items)&&self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT){self.breaking.reset();return;}
+        }
         if !self.breaking.advance_haste(
             hit.block,
             hit.id,
@@ -5722,6 +5754,20 @@ impl App {
     fn use_right(&mut self, initial_click: bool) {
         let eye = self.player.eye();
         let dir = self.player.look_dir();
+        #[cfg(feature="qa-stonecutter-runtime")]
+        if crate::stonecutter_station_qa::runtime_active(){
+            use crate::stonecutter_station_qa as qa;
+            if !self.current_world.as_ref().is_some_and(|e|qa::matches(&e.save_path))||!qa::room_player(self.player.pos){return;}
+            let hit=raycast(&self.world,eye,dir,6.0);
+            // Exactly the existing crafting-table entry, without allowing
+            // unrelated item's earlier special-use or sneaking placement
+            // to bypass this protected one-station QA room.
+            if initial_click&&!sneak_pressed(self.mod_keys())&&hit.is_some_and(|h|h.block==qa::ROOM_TABLE&&h.id==crate::block::CRAFTING_TABLE){
+                self.open_ui(3,3);return;
+            }
+            let _=self.use_stonecutter_station_qa(hit,initial_click);
+            return;
+        }
         #[cfg(feature = "qa-cat-arena")]
         if initial_click && self.use_cat_qa(eye, dir) { return; }
         if self.pig_mount.is_some(){return;} // no unverified boost/item use on the mount
@@ -5743,6 +5789,8 @@ impl App {
         if self.painting_hit(eye,dir,if self.survival.mode.is_creative(){5.}else{3.}).is_some(){return;}
         if self.use_armor_stand_qa(eye,dir,initial_click){return;}
         let hit = raycast(&self.world, eye, dir, 6.0);
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+        if self.use_stonecutter_station_qa(hit,initial_click){return;}
         // Sino da vila (cerco): botao direito destaca invasores.
         if initial_click && !sneak_pressed(self.mod_keys()) {
             if let Some(h) = hit.filter(|h| h.id == crate::cerco::BLOCO_SINO) {
@@ -8533,6 +8581,10 @@ impl App {
             return;
         }
         self.ui_open = false;
+        #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+        if let Some(mut session)=self.stonecutter_qa.take(){
+            if let Some(left)=session.station.close(&self.items,&mut self.survival.inventory){self.drop_stack(left,0.);}
+        }
         self.advancement_screen=None;
         if let Some(edit)=self.sign_edit.take(){
             self.world.set_sign_text(edit.at,edit.id,edit.side,edit.text);
@@ -8597,6 +8649,7 @@ impl App {
             && self.terminal_open.is_none()
             && self.cpu_open.is_none()
             && self.trade_open.is_none()
+            && !self.stonecutter_qa_open()
     }
 
     /// Catálogo criativo já filtrado pela busca (nome oficial do
@@ -8741,6 +8794,8 @@ impl App {
     }
 
     fn drop_key(&mut self) {
+        #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+        if self.stonecutter_qa_open(){return;} // no Q output semantics claimed in this QA
         if !self.ui_open {
             let all = drop_stack_pressed(self.mod_keys());
             self.drop_selected(all);
@@ -9346,6 +9401,8 @@ impl App {
     }
 
     fn personal_equipment_click(&mut self, armor_index: Option<usize>, right_button: bool) {
+        #[cfg(feature="qa-stonecutter-runtime")]
+        if crate::stonecutter_station_qa::runtime_active()&&self.cursor_stack.is_some_and(|s|s.item==crate::stonecutter_station_qa::ITEM){return;}
         if let Some(i) = armor_index {
             if self.cursor_stack.is_some_and(|s| !self.items.get(s.item)
                 .and_then(|d| d.armor).is_some_and(|a| a.slot as usize == i))
@@ -9625,6 +9682,8 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+        if self.stonecutter_qa.is_some(){self.stonecutter_qa_click(right_button);return;}
         if let Some(screen)=&mut self.advancement_screen{
             if !right_button{
                 let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
@@ -9813,6 +9872,8 @@ impl App {
     }
 
     fn toggle_mode(&mut self) {
+        #[cfg(feature="qa-stonecutter-runtime")]
+        if crate::stonecutter_station_qa::runtime_active(){return;}
         if self.shulker_session.is_some() { return; }
         self.eating.cancel();
         self.shield.cancel();
@@ -9953,6 +10014,8 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
+        #[cfg(feature="qa-stonecutter-runtime")]
+        if crate::stonecutter_station_qa::runtime_active()&&target!=Dimension::Overworld{return;}
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
         if self.pearl_test.is_some(){return;} // signed fixture is Overworld only
         if self.shulker_session.is_some() { return; }
@@ -11028,6 +11091,13 @@ impl App {
             }
         }
         let mut native_profile = None;
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+        if crate::stonecutter_station_qa::active(){
+            let result=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
+                .map_err(|e|{eprintln!("STC source snapshot writer rejected {e:?}");e})
+                .and_then(|bytes|save::write_private_stonecutter(&save_path,&bytes));
+            return match result{Ok(())=>true,Err(e)=>{self.show_error("NÃO DEU PARA SALVAR",e.to_string(),ShellScreen::Paused);false}};
+        }
         #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
         let pearl_result=self.pearl_test.as_mut().map(|trial|{
             if new_city.is_some(){return Err("Bancadas incompatíveis".into());}
@@ -11170,6 +11240,8 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(feature="qa-stonecutter-runtime")]
+        if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(path){return Err("Mundo fora do escopo Cortador QA".into());}
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
         if self.pearl_test.as_ref().is_some_and(|t|t.has_unarchived_flights()){
             return Err("Pérola QA em voo ainda não arquivada".into());
@@ -11183,7 +11255,16 @@ impl App {
         let mut advancement_session=None;
         #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
         let mut loaded_pearl=None;
-        let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+        let private_stonecutter=crate::stonecutter_station_qa::matches(path);
+        #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
+        let private_stonecutter=false;
+        let loaded=if private_stonecutter {
+            #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+            {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
+            #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
+            {unreachable!()}
+        } else if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
             && crate::phantom_arena::is_clock_save(path,p))
         {
             if natural {
@@ -11466,6 +11547,8 @@ impl App {
                     self.was_on_ground = false;
                     self.player.on_ground = false;
                     self.spawn = player.spawn;
+                    #[cfg(feature="qa-stonecutter-runtime")]
+                    if crate::stonecutter_station_qa::runtime_active(){self.world_spawn=player.spawn;}
                     self.survival = player.survival;
                     if self.survival.mode == GameMode::Survival {
                         self.player.flying = false;
@@ -12397,7 +12480,11 @@ impl App {
         };
         // A transição para a tela de morte acontece depois deste ponto
         // do frame. No Nether, um corpo já morto não ativa o gerador.
-        if self.world.dimension != Dimension::Infernal || !self.survival.is_dead() {
+        #[cfg(feature="qa-stonecutter-runtime")]
+        let stonecutter_spawn_allowed=!crate::stonecutter_station_qa::runtime_active();
+        #[cfg(not(feature="qa-stonecutter-runtime"))]
+        let stonecutter_spawn_allowed=true;
+        if stonecutter_spawn_allowed&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
             if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
                 self.mobs.push(mob);
             }
@@ -16187,6 +16274,8 @@ impl ApplicationHandler for App {
                         1.0 - position.y as f32 / h * 2.0,
                     );
                     self.trade_scroll_drag();
+                    #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+                    self.stonecutter_qa_drag();
                     if let Some(screen)=&mut self.advancement_screen{
                         screen.move_mouse(w as u32,h as u32,self.mouse_ndc);
                     }
@@ -16227,6 +16316,8 @@ impl ApplicationHandler for App {
                 ElementState::Released => match button {
                     MouseButton::Left => {
                         self.trade_session.scrolling=false;
+                        #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+                        if let Some(session)=&mut self.stonecutter_qa{session.scroll.drag=false;}
                         if let Some(screen)=&mut self.advancement_screen{screen.release();}
                         self.mouse_left = false;
                         self.egg_attack_locked = false;
@@ -16656,6 +16747,8 @@ impl ApplicationHandler for App {
                         )).unwrap_or_else(||build_enchant_ui(
                             aspect,&layout,&inventory_views,item,lapis,&option_views,power,cursor,self.mouse_ndc,
                         ))
+                    } else if self.stonecutter_qa_open() {
+                        self.stonecutter_qa_vertices()
                     } else if self.ui_open && self.anvil_open.is_some() {
                         let pos = self.anvil_open.expect("conferido acima");
                         let (layout,pack) = self.anvil_layout_for();
@@ -25789,6 +25882,12 @@ mod cave_vine_app_tests;
 
 #[cfg(feature="qa-cidade-ancestral")]
 mod cidade;
+
+#[cfg(not(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime"))))]
+impl App{
+    #[inline(always)] const fn stonecutter_qa_open(&self)->bool{false}
+    #[inline(always)] fn stonecutter_qa_vertices(&self)->Vec<HudVertex>{Vec::new()}
+}
 
 // Real App update / mesh queue / save path for the exact scan candidate.
 // The core A/B separately proves the legacy edit order and bytes.

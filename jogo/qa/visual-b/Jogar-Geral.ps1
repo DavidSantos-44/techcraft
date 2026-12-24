@@ -1,4 +1,4 @@
-param([switch]$CheckOnly, [switch]$PrepararSemAbrir, [switch]$MundoNovo, [switch]$NascentesPiloto, [switch]$MalhaAB, [switch]$ProvarProcesso)
+param([switch]$CheckOnly, [switch]$PrepararSemAbrir, [switch]$MundoNovo, [switch]$NascentesPiloto, [switch]$MalhaAB, [switch]$ProvarProcesso, [switch]$CortadorQA)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Liga-Raiz-Geral.ps1')
 Clear-GeralLaunchRoot
@@ -168,6 +168,27 @@ try {
     if (-not $MalhaAB) {
         if (@($malhaFlags | Where-Object {Test-Path -LiteralPath ("Env:" + $_)}).Count -ne 0) { throw 'Malha parcial herdada fora da bancada.' }
         if ($PrepararSemAbrir) { Write-Output 'GENERAL_MESH_OPTIN_CLEAN_OK' }
+    }
+    if (@(@($MundoNovo,$NascentesPiloto,$MalhaAB,$CortadorQA) | Where-Object {$_}).Count -gt 1) { throw "Escolha um modo de mundo por vez." }
+    if($CortadorQA){
+        $exe=Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe'
+        $root=Geral-Real (Join-Path $PSScriptRoot 'qa-cortador-pedra') $true
+        $selected=Select-GeralExecutable $PSScriptRoot $exe 'T' -Stonecutter
+        $null=Geral-Manifest $PSScriptRoot $selected 'T' -Stonecutter
+        Assert-GeralStonecutterRoot $root
+        $updater=Geral-Real (Join-Path $root 'atualizador.txt') $false
+        if((Get-Content -LiteralPath $updater -Raw).Trim() -cne 'off'){throw 'Cortador exige atualizador off.'}
+        $java=if($env:TECHCRAFT_JAVA_REF){Compatible $env:TECHCRAFT_JAVA_REF}else{Resolve-Java}
+        if(-not $java -and -not $CheckOnly){$java=Resolve-Java}
+        if(-not $java){throw 'Nenhum JAR local de Minecraft Java para o Cortador.'}
+        if($CheckOnly){Write-Output 'GENERAL_STONECUTTER_PREFLIGHT_OK mode=T room=1';exit 0}
+        $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS=$null;$env:TECHCRAFT_END_NAVIO_EXIGIR=$null;$env:TECHCRAFT_NASCENTES_NOVO_MUNDO=$null
+        $env:TECHCRAFT_UPDATE_URL='off';$env:TECHCRAFT_JAVA_REF=$java;$env:TEXTURAS_MINECRAFT=$null
+        $env:TECHCRAFT_QA_STONECUTTER='1';$env:TECHCRAFT_QA_STONECUTTER_ROOT=$root
+        if($PrepararSemAbrir){Write-Output 'GENERAL_STONECUTTER_MODE_OK mode=T room=1 isolated=1';exit 0}
+        if($ProvarProcesso){Invoke-GeralStonecutterProcessProof $PSScriptRoot $exe $root;exit 0}
+        $game=Start-GeralGame $PSScriptRoot $exe $root 'T' -Stonecutter
+        exit $game.ExitCode
     }
     $qa = Join-Path $PSScriptRoot 'qa-end-nativo'
     $worlds = Join-Path $qa 'mundos'

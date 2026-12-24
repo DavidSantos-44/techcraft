@@ -13,11 +13,13 @@ const PERF_FLAGS:[&str;5]=["TECHCRAFT_MALHA_PARCIAL","TECHCRAFT_ENTITY_FACE_ARRA
 const T_ROOT_FLAGS:[&str;7]=["TECHCRAFT_QA_END_NATIVO_ROOT","TECHCRAFT_QA_PHANTOM_ROOT","TECHCRAFT_QA_CAT_ROOT","TECHCRAFT_QA_END_SHIP_DEFERRED_ROOT","TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT","TECHCRAFT_QA_SHULKER_ROOT","TECHCRAFT_QA_AVANCOS"];
 const RSB_FLAG:&str="TECHCRAFT_QA_REDSTONE_BLOCK";
 const RSB_ROOT:&str="TECHCRAFT_QA_REDSTONE_BLOCK_ROOT";
+const STC_FLAG:&str="TECHCRAFT_QA_STONECUTTER";
+const STC_ROOT:&str="TECHCRAFT_QA_STONECUTTER_ROOT";
 const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_SKY"];
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -31,9 +33,13 @@ pub fn install_process_binding(binding:&Binding)->Result<(),Error>{
 /// Outros módulos QA podem verificar a raiz aprovada, sem reabrir o
 /// manifesto nem confiar em env por conta própria.
 pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
-    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode).map(Binding::root)
+    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode&&b.stonecutter_jar.is_none()).map(Binding::root)
 }
 /// Immutable permission captured only by select() after all checks.
+pub fn authenticated_stonecutter_scope()->Option<(&'static Path,&'static Path)>{
+    let binding=PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="T")?;
+    Some((binding.root(),binding.stonecutter_jar.as_deref()?))
+}
 pub fn authenticated_redstone_scope()->bool{
     PROCESS_BINDING.get().is_some_and(|b|b.mode()=="T"&&b.redstone)
 }
@@ -42,7 +48,7 @@ pub fn authenticated_redstone_scope()->bool{
 /// read the light diagnostic flags; inherited normal-mode flags are off.
 #[cfg(feature="qa-light-boundary-closure")]
 pub(crate) fn permits_light_qa_in_process()->bool{
-    PROCESS_BINDING.get().map_or(true, |b|b.is_general()&&b.mode()=="T")
+    PROCESS_BINDING.get().map_or(true, |b|b.is_general()&&b.mode()=="T"&&b.stonecutter_jar.is_none())
 }
 #[cfg(feature="qa-light-boundary-closure")]
 pub fn light_qa_modes()->(bool,bool){
@@ -84,9 +90,10 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool}
+struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,stonecutter_exe:Option<String>}
 impl Manifest{
     fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
+    fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
 }
 const ASTRA_ANY:bool=cfg!(feature="qa-camaras")||cfg!(feature="qa-cidade-ancestral");
 const ASTRA_BOTH:bool=cfg!(feature="qa-camaras")&&cfg!(feature="qa-cidade-ancestral");
@@ -108,10 +115,16 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
         Some(value) if version==29 && qa_exe.is_some() && value.as_bool()==Some(true)=>true,
         Some(_)=>return Err(Error::Manifest),
     };
-    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair})
+    let stonecutter_exe=match json.get("sha256_stonecutter"){
+        None=>None,
+        Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
+            if version!=29||qa_exe.is_none()||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
+            Some(raw.to_ascii_lowercase())}
+    };
+    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,stonecutter_exe})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
-    format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_mode(mode))
+    format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
 }
 fn expected_root(package:&Path,root:&Path,mode:&str)->Result<String,Error>{
     let leaf=match mode{"T"=>"qa-end-nativo","N"=>"mundo-livre","S"=>"mundo-nascentes-piloto",
@@ -184,6 +197,28 @@ fn golem_scene_scope(root:&Path)->Result<(),Error>{
     }
     let scene=root.join("mundos/qa-reparo-golem");real(&scene,true)?;real(&scene.join("meta.cfg"),false)?;real(&scene.join("mundo.dvxl"),false)?;Ok(())
 }
+fn stonecutter_scope(env:&Env,root:&Path)->bool{
+    if !cfg!(feature="qa-stonecutter-runtime")||!env.value(STC_FLAG,"1")||!same_path(env,STC_ROOT,root){return false;}
+    for (name,expected) in [("qa-stonecutter-root.txt","TECHCRAFT STONECUTTER QA RUNTIME 1\n"),
+        ("mundos/qa-cortador-pedra/qa-stonecutter-world.txt","TECHCRAFT STONECUTTER QA ROOM 1\n")]{
+        if read(&root.join(name),128).ok().as_deref()!=Some(expected.as_bytes()){return false;}
+    }
+    let world=root.join("mundos/qa-cortador-pedra");
+    if real(&world,true).is_err()||real(&world.join("meta.cfg"),false).is_err()||real(&world.join("mundo.dvxl"),false).is_err(){return false;}
+    let Ok(entries)=fs::read_dir(root.join("mundos"))else{return false;};
+    let dirs:Vec<_>=entries.collect::<Result<Vec<_>,_>>().unwrap_or_default();
+    dirs.len()==1&&dirs[0].path()==world
+}
+fn stonecutter_flags(env:&Env,root:&Path)->Result<(),Error>{
+    if !env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION")
+        ||env.present("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS")||env.present("TECHCRAFT_END_NAVIO_EXIGIR")
+        ||env.present("TECHCRAFT_NASCENTES_NOVO_MUNDO")||PERF_FLAGS.iter().any(|f|env.present(f))
+        ||!env.qa_keys().all(|k|matches!(k,STC_FLAG|STC_ROOT))||!stonecutter_scope(env,root){return Err(Error::Flags);}
+    let jar=env.path("TECHCRAFT_JAVA_REF").filter(|p|p.is_absolute()).ok_or(Error::Flags)?;
+    real(&jar,false)?;
+    if jar.extension().and_then(|x|x.to_str()).is_none_or(|x|!x.eq_ignore_ascii_case("jar")){return Err(Error::Flags);}
+    Ok(())
+}
 fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
     if !env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION"){return Err(Error::Flags);}
     let n=env.value("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS","1");
@@ -238,9 +273,10 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // Caminho legado: nem sequer lê manifesto/hashes para uso comum.
     // Flags novas incompletas são explícitas e não podem cair no legado.
     let requested=env.present(MODE_ENV)||env.present(ROOT_ENV);
+    let stonecutter=env.present(STC_FLAG)||env.present(STC_ROOT);
     let exe_dir=exe.parent().ok_or(Error::Path)?.to_owned();
     if !requested{
-        if ASTRA_ANY{return Err(Error::Flags);}
+        if ASTRA_ANY||stonecutter{return Err(Error::Flags);}
         // Um modo geral antigo com flags explícitas, mas sem o novo
         // binding, não pode retornar à pasta do executável. O binário
         // comum sem flags e os lançadores independentes mantêm legado.
@@ -248,7 +284,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -259,16 +295,20 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let exe=canonical(exe)?;
     let package=exe.parent().ok_or(Error::Path)?;
     let root=canonical(&requested_root)?;
-    let relative=expected_root(package,&root,mode)?;
+    let relative=if stonecutter{
+        if mode!="T"||root!=package.join("qa-cortador-pedra"){return Err(Error::Root);}
+        "qa-cortador-pedra".to_owned()
+    }else{expected_root(package,&root,mode)?};
     if canonical(cwd)?!=root{return Err(Error::Cwd);}
     let m=manifest(package)?;
     // CAM1/CTS1 contaminaram registro e receitas comuns quando compilados.
     // Um binário Astra só pode executar T com manifesto explícito dual;
     // o normal não pode abrir T de um manifesto dual. Legacy single segue
     // intocado quando as duas features estão ausentes.
-    let wants_astra=mode=="T"&&m.qa_exe.is_some();
+    if stonecutter&&(!cfg!(feature="qa-stonecutter-runtime")||ASTRA_ANY||m.kind!="previa-geral-29"||m.stonecutter_exe.is_none()){return Err(Error::Flags);}
+    let wants_astra=mode=="T"&&m.qa_exe.is_some()&&!stonecutter;
     if wants_astra!=ASTRA_ANY || (wants_astra&&!ASTRA_BOTH){return Err(Error::Flags);}
-    if sha256_hex(&read(&exe,MAX_HASH_FILE)?)!=m.hash_for_mode(mode){return Err(Error::Manifest);}
+    if sha256_hex(&read(&exe,MAX_HASH_FILE)?)!=m.hash_for_scope(mode,stonecutter){return Err(Error::Manifest);}
     real(&root.join("mundos"),true)?;
     if text(&read(&root.join("atualizador.txt"),64)?)?.trim()!="off"{return Err(Error::Updater);}
     let found=text(&read(&root.join(ROOT_MARKER),1024)?)?;
@@ -286,10 +326,11 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             if m.golem_repair {golem_scene_scope(&root)?;}
         }
     }
-    flags(env,mode,&root)?;
+    if stonecutter{stonecutter_flags(env,&root)?;}else{flags(env,mode,&root)?;}
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,m.hash_for_mode(mode),env)?;}
-    let redstone=mode=="T"&&redstone_scope(env,&root);
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone})
+    let redstone=mode=="T"&&!stonecutter&&redstone_scope(env,&root);
+    let stonecutter_jar=if stonecutter{Some(canonical(&env.path("TECHCRAFT_JAVA_REF").ok_or(Error::Flags)?)?)}else{None};
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
@@ -354,6 +395,36 @@ fn geral28_pearl_scope_exact_and_legacy_manifest(){
     std::fs::write(scene.join("qa-pearl-world.txt"),b"TECHCRAFT QA PEARL ROOM 1\n").unwrap();
     std::fs::remove_file(scene.join("mundo.dvxl")).unwrap();assert!(pearl_scope(&root).is_err());
     println!("GERAL28_PEARL_SCOPE_OK legacy27=1 dual_required=1 markers=2 missing_refused=2 wrong_marker=1");
+}
+
+#[cfg(all(test,feature="qa-stonecutter-runtime"))]
+#[test]
+fn geral29_stonecutter_third_identity_and_exact_room(){
+    let root=std::env::temp_dir().join(format!("tc-stc-g29-auth-{}",std::process::id()));
+    struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    fs::create_dir(&root).unwrap();let _clean=Clean(root.clone());let root=root.canonicalize().unwrap();
+    let world=root.join("mundos/qa-cortador-pedra");fs::create_dir_all(&world).unwrap();
+    fs::write(world.join("meta.cfg"),b"fixture").unwrap();fs::write(world.join("mundo.dvxl"),b"fixture").unwrap();
+    fs::write(root.join("qa-stonecutter-root.txt"),b"TECHCRAFT STONECUTTER QA RUNTIME 1\n").unwrap();
+    fs::write(world.join("qa-stonecutter-world.txt"),b"TECHCRAFT STONECUTTER QA ROOM 1\n").unwrap();
+    let mk=|flag:Option<&str>,path:Option<&Path>|{
+        let mut env=HashMap::new();if let Some(v)=flag{env.insert(OsString::from(STC_FLAG),OsString::from(v));}
+        if let Some(v)=path{env.insert(OsString::from(STC_ROOT),v.as_os_str().to_owned());}Env(env)
+    };
+    assert!(stonecutter_scope(&mk(Some("1"),Some(&root)),&root));
+    for env in [mk(None,Some(&root)),mk(Some("1"),None),mk(Some("0"),Some(&root)),mk(Some("1"),Some(&world))]{assert!(!stonecutter_scope(&env,&root));}
+    fs::create_dir(root.join("mundos/other")).unwrap();assert!(!stonecutter_scope(&mk(Some("1"),Some(&root)),&root));fs::remove_dir(root.join("mundos/other")).unwrap();
+    fs::remove_file(world.join("qa-stonecutter-world.txt")).unwrap();assert!(!stonecutter_scope(&mk(Some("1"),Some(&root)),&root));
+    let man=root.join("previa-manifesto.json");let sha="a".repeat(64);let source="b".repeat(40);let qa="c".repeat(64);let stc="d".repeat(64);
+    let write=|version:u16,dual:bool,third:&str|{
+        let mut json=format!(r#"{{"tipo":"previa-geral-{version}","fonte":"{source}","sha256":"{sha}""#);
+        if dual{json.push_str(&format!(r#","sha256_qa":"{qa}""#));}
+        json.push_str(&format!(r#","sha256_stonecutter":"{third}"}}"#));fs::write(&man,json).unwrap();
+    };
+    for (v,d,h) in [(28,true,stc.as_str()),(29,false,stc.as_str()),(29,true,qa.as_str()),(29,true,sha.as_str())]{write(v,d,h);assert!(manifest(&root).is_err());}
+    write(29,true,&stc);let m=manifest(&root).unwrap();
+    assert_eq!(m.hash_for_scope("T",false),qa);assert_eq!(m.hash_for_scope("T",true),stc);assert_eq!(m.hash_for_scope("N",false),sha);
+    println!("GERAL29_STONECUTTER_AUTH_OK third=1 old_dual=1 version_refused=1 no_dual_refused=1 duplicate_refused=2 pair_refused=4 extra_world_refused=1 scene_marker_refused=1");
 }
 
 #[cfg(test)]

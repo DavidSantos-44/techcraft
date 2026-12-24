@@ -86,6 +86,9 @@ experimental-hidden-effects = ["experimental-beacon-overlap"]
 # Reserved redstone block IDs and save profile; diagnostics only.
 qa-redstone-block = []
 qa-husk-fresh-evidence = []
+qa-stonecutter-core = []
+qa-stonecutter-station = ["qa-stonecutter-core"]
+qa-stonecutter-runtime = ["qa-stonecutter-station"]
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
 # então `cargo test` roda rápido e sem GPU em qualquer máquina.
 render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]
@@ -165,3 +168,7 @@ required-features = ["qa-camaras"]
 [[example]]
 name = "astra_cidade"
 required-features = ["qa-cidade-ancestral"]
+
+[[example]]
+name = "qa_stonecutter_scene"
+required-features = ["qa-stonecutter-runtime"]

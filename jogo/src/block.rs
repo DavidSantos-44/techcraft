@@ -1427,6 +1427,8 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+    if let Some(s)=crate::stonecutter_station_qa::state(id) {return s.shape_boxes().to_vec();}
     #[cfg(feature="qa-camaras")]
     if let Some(bounds) = crate::camara_desafio::folha(id) { return vec![bounds]; }
     if let Some(s)=crate::cave_vine::State::from_id(id){return vec![s.bounds()];}
@@ -1953,6 +1955,8 @@ pub fn conductor_boxes(
 /// `shape_boxes` para todos os IDs é travada por teste
 /// (`tests/modelos_bloco.rs`); bloco novo não-cubo entra aqui e lá.
 pub fn is_full_cube(id: BlockId) -> bool {
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+    if crate::stonecutter_station_qa::state(id).is_some(){return false;}
     const COMMON: usize = 1024;
     static TABLE: [bool; COMMON] = {
         let mut table = [false; COMMON];
@@ -4120,6 +4124,12 @@ impl BlockRegistry {
             add(base("sino da vila",[0.91,0.70,0.25],tex::TILE_SINO)
                 .hardness(5.0).tool(ToolKind::Pickaxe,0).drop(crate::cerco::ITEM_SINO,1,1));
             debug_assert_eq!(r.defs.len(),crate::cerco::BLOCO_SINO.0 as usize+1);
+        }
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+        if crate::stonecutter_station_qa::active() {
+            assert_eq!(r.defs.len(),3601);
+            while r.defs.len()<3700 {r.defs.push(reserved);}
+            for _ in 0..4 {r.defs.push(crate::stonecutter_station_qa::block_def());}
         }
         r
     }

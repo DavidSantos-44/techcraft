@@ -213,3 +213,45 @@ pub mod armor_stand;
 pub mod flower_pot;
 pub mod barrel;
 pub mod note_block;
+
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))] pub mod stonecutter_core;
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))] pub mod stonecutter_geometry;
+
+#[cfg(test)]
+#[test]
+fn stonecutter_preallocation_registry_atlas_legacy_identity(){
+    use crate::{block::{BlockId,BlockRegistry,AIR,STONE},item::{ItemId,ItemRegistry,ItemStack,ITEM_PURPUR_BLOCK},
+        world::World,math::{IVec3,Vec3},save::{self,PlayerSave},survival::SurvivalState};
+    let blocks=BlockRegistry::new();let items=ItemRegistry::new();
+    assert_eq!(blocks.len(),3601);
+    for raw in 3700..=3703{assert_eq!(blocks.get(BlockId(raw)),blocks.get(AIR));}
+    assert!(items.get(ItemId(3700)).is_none());assert!(items.ids().all(|id|id.0<3700));
+    assert!(!crate::vanilla_model::needed_blockstates().contains(&"stonecutter"));
+    let atlas=crate::texture::generate_atlas();
+    assert_eq!(atlas.len(),crate::texture::atlas_layers() as usize*(crate::texture::TILE_SIZE as usize).pow(2)*4);
+    let mut world=World::new(37001);world.set_block_quiet(IVec3::new(4,150,4),STONE);
+    let mut survival=SurvivalState::new();survival.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_PURPUR_BLOCK,3));
+    let pos=Vec3::new(4.5,151.,4.5);let player=PlayerSave::new(pos,0.,0.,pos,survival);
+    let bytes=save::game_to_bytes(&world,Some(&player),&std::collections::HashMap::new());
+    assert!(save::game_from_bytes(&bytes).is_ok());
+    println!("STONECUTTER_PREALLOCATION_OK registry=3601 block_free=4 item_free=1 atlas_layers={} atlas_sha={} legacy_sha={}",
+        crate::texture::atlas_layers(),crate::updater::sha256_hex(&atlas),crate::updater::sha256_hex(&bytes));
+}
+
+#[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+pub mod stonecutter_station_qa;
+
+#[cfg(test)]
+#[test]
+fn stonecutter_raw_unknown_claims_refused_without_scope(){
+    use crate::{block::BlockId,item::{ItemId,ItemStack,ItemRegistry},world::World,math::{IVec3,Vec3},save::{self,PlayerSave},survival::SurvivalState};
+    let reg=ItemRegistry::new();assert!(reg.get(ItemId(3700)).is_none());
+    let pos=Vec3::new(2.5,151.,2.5);
+    for raw in 3700..=3703{
+        let mut world=World::new(37001);world.set_block_quiet(IVec3::new(2,150,2),BlockId(raw));
+        let bytes=save::game_to_bytes(&world,None,&Default::default());assert!(save::game_from_bytes(&bytes).is_err());
+    }
+    let world=World::new(37001);let mut s=SurvivalState::new();s.inventory.slots[0]=Some(ItemStack::new(&reg,ItemId(3700),1));
+    let bytes=save::game_to_bytes(&world,Some(&PlayerSave::new(pos,0.,0.,pos,s)),&Default::default());assert!(save::game_from_bytes(&bytes).is_err());
+    println!("STONECUTTER_LEGACY_RAW_REFUSED block=4 item=1");
+}

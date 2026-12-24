@@ -1276,7 +1276,7 @@ impl AudioEngine {
 
     // Testes de input usam o mixer, nunca inicializam o dispositivo
     // do host ou procuram/configuram arquivos de áudio.
-    #[cfg(all(test, feature = "render"))]
+    #[cfg(all(feature = "render",any(test,feature="qa-stonecutter-runtime")))]
     pub(crate) fn silent_for_test() -> Self {
         Self::with_config(std::path::PathBuf::new(), AudioConfig::default())
     }

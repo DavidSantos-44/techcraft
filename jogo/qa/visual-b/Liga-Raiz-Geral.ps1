@@ -10,7 +10,7 @@ function Geral-Real([string]$path,[bool]$directory) {
     if($item.PSIsContainer -ne $directory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Raiz geral: arquivo ou pasta não real.'}
     return $item.FullName
 }
-function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N') {
+function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]$Stonecutter) {
     $package=Geral-Real $package $true
     $exe=Geral-Real $exe $false
     if((Split-Path -Parent $exe) -ine $package){throw 'Raiz geral: executável fora do pacote.'}
@@ -24,14 +24,24 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N') {
     if($version -cin @(28,29) -and -not $hasQA){throw 'Geral 28/29 exige identidade dual.'}
     if($null -ne $m.PSObject.Properties['qa_golem_repair'] -and ($version -ne 29 -or -not $hasQA -or $m.qa_golem_repair -isnot [bool] -or -not $m.qa_golem_repair)){throw 'Geral29 golem capability inválida.'}
     if($hasQA -and ($m.sha256_qa -notmatch '^[0-9a-f]{64}$' -or $m.sha256_qa -ieq $m.sha256)){throw 'Raiz geral: manifesto dual inválido.'}
-    $hash=if($mode -ceq 'T' -and $hasQA){$m.sha256_qa}else{$m.sha256}
+    $hasSTC=$null -ne $m.PSObject.Properties['sha256_stonecutter']
+    if($hasSTC -and ($version -ne 29 -or -not $hasQA -or $m.sha256_stonecutter -notmatch '^[0-9a-f]{64}$' -or $m.sha256_stonecutter -ieq $m.sha256 -or $m.sha256_stonecutter -ieq $m.sha256_qa)){throw 'Raiz geral: identidade Cortador inválida.'}
+    if($Stonecutter -and ($mode -cne 'T' -or -not $hasSTC)){throw 'Cortador exige perfil opcional Geral29 declarado.'}
+    $hash=if($Stonecutter){$m.sha256_stonecutter}elseif($mode -ceq 'T' -and $hasQA){$m.sha256_qa}else{$m.sha256}
     if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $hash){throw 'Raiz geral: executável diferente do manifesto.'}
     return $m
 }
 # O argumento legado é sempre o executável normal. Só T escolhe o
 # binário separado e só quando seu hash foi declarado explicitamente.
-function Select-GeralExecutable([string]$package,[string]$exe,[string]$mode) {
+function Select-GeralExecutable([string]$package,[string]$exe,[string]$mode,[switch]$Stonecutter) {
     $m=Geral-Manifest $package $exe
+    if($Stonecutter){
+        if($mode -cne 'T' -or $m.tipo -cne 'previa-geral-29' -or $null -eq $m.PSObject.Properties['sha256_stonecutter']){throw 'Cortador exige perfil Geral29.'}
+        $name=if([IO.Path]::GetExtension($exe) -ieq '.exe'){'TechCraft-Stonecutter.exe'}else{'TechCraft-Stonecutter'}
+        $selected=Geral-Real (Join-Path $package $name) $false
+        $null=Geral-Manifest $package $selected 'T' -Stonecutter
+        return $selected
+    }
     if($mode -ceq 'T' -and $null -ne $m.PSObject.Properties['sha256_qa']){
         $name=if([IO.Path]::GetExtension($exe) -ieq '.exe'){'TechCraft-QA.exe'}else{'TechCraft-QA'}
         $qa=Geral-Real (Join-Path $package $name) $false
@@ -59,13 +69,25 @@ function Geral-Tree([string]$root) {
         }
     }
 }
-function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string]$mode) {
+function Assert-GeralStonecutterRoot([string]$root) {
+    Geral-Tree $root
+    $worlds=Geral-Real (Join-Path $root 'mundos') $true
+    $scene=Geral-Real (Join-Path $worlds 'qa-cortador-pedra') $true
+    $entries=@(Get-ChildItem -LiteralPath $worlds -Force)
+    if($entries.Count -ne 1 -or $entries[0].FullName -ine $scene){throw 'Cortador exige uma única sala dedicada.'}
+    foreach($file in @('meta.cfg','mundo.dvxl')){$null=Geral-Real (Join-Path $scene $file) $false}
+    foreach($spec in @(@('qa-stonecutter-root.txt',"TECHCRAFT STONECUTTER QA RUNTIME 1`n"),@('mundos/qa-cortador-pedra/qa-stonecutter-world.txt',"TECHCRAFT STONECUTTER QA ROOM 1`n"))){
+        $path=Geral-Real (Join-Path $root $spec[0]) $false
+        if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Cortador: marker inválido.'}
+    }
+}
+function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string]$mode,[switch]$Stonecutter) {
     $package=Geral-Real $package $true
     $root=Geral-Real $root $true
-    $selected=Select-GeralExecutable $package $exe $mode
-    $m=Geral-Manifest $package $selected $mode
-    $hash=if($mode -ceq 'T' -and $null -ne $m.PSObject.Properties['sha256_qa']){$m.sha256_qa}else{$m.sha256}
-    $relative=switch -CaseSensitive ($mode) {
+    $selected=Select-GeralExecutable $package $exe $mode -Stonecutter:$Stonecutter
+    $m=Geral-Manifest $package $selected $mode -Stonecutter:$Stonecutter
+    $hash=if($Stonecutter){$m.sha256_stonecutter}elseif($mode -ceq 'T' -and $null -ne $m.PSObject.Properties['sha256_qa']){$m.sha256_qa}else{$m.sha256}
+    $relative=if($Stonecutter){if($mode -cne 'T'){throw 'Cortador exige T.'};'qa-cortador-pedra'}else{switch -CaseSensitive ($mode) {
         'T' {'qa-end-nativo'}
         'N' {'mundo-livre'}
         'S' {'mundo-nascentes-piloto'}
@@ -77,13 +99,14 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
             (Split-Path -Leaf $pair)+'/'+$sub
         }
         default {throw 'Modo geral inválido.'}
-    }
+    }}
     if((Join-Path $package ($relative.Replace([char]'/',[IO.Path]::DirectorySeparatorChar))) -ine $root){throw 'Raiz geral fora do pacote.'}
     $null=Geral-Real (Join-Path $root 'mundos') $true
     $updater=Geral-Real (Join-Path $root 'atualizador.txt') $false
     if((Get-Content -LiteralPath $updater -Raw).Trim() -cne 'off'){throw 'Atualizador do root geral precisa estar off.'}
     Geral-Tree $root
-    if($mode -ceq 'T' -and $null -ne $m.PSObject.Properties['sha256_qa']){
+    if($Stonecutter){Assert-GeralStonecutterRoot $root}
+    if(-not $Stonecutter -and $mode -ceq 'T' -and $null -ne $m.PSObject.Properties['sha256_qa']){
         foreach($spec in @(@('qa-astra-root.txt',"TECHCRAFT QA ASTRA ROOT 1`n"),@('qa-end-procedural.txt',"TECHCRAFT QA END PROCEDURAL 1`n"))){
             $path=Geral-Real (Join-Path $root $spec[0]) $false
             $raw=[IO.File]::ReadAllBytes($path)
@@ -137,13 +160,14 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
 
 # Único spawn de jogo usado pelos modos gerais e pela prova de processo.
 function Start-GeralGame([string]$package,[string]$exe,[string]$root,[string]$mode,
-    [switch]$CheckProcess,[string]$Stdout,[string]$Stderr) {
-    $selected=Select-GeralExecutable $package $exe $mode
-    Set-GeralLaunchRoot $package $exe $root $mode
+    [switch]$CheckProcess,[string]$Stdout,[string]$Stderr,[switch]$Stonecutter,[switch]$StonecutterAppProof) {
+    $selected=Select-GeralExecutable $package $exe $mode -Stonecutter:$Stonecutter
+    Set-GeralLaunchRoot $package $exe $root $mode -Stonecutter:$Stonecutter
     $spawnArgs=@{FilePath=$selected;WorkingDirectory=$root;Wait=$true;PassThru=$true}
-    if($CheckProcess){
+    if($CheckProcess -or $StonecutterAppProof){
+        if($StonecutterAppProof){Assert-GeralProcessProof $package;if(-not $Stonecutter){throw 'Prova Cortador exige perfil.'}}
         if(-not $Stdout -or -not $Stderr){throw 'Prova requer arquivos de saída separados.'}
-        $spawnArgs.ArgumentList=@('--techcraft-launch-root-check')
+        $spawnArgs.ArgumentList=@($(if($StonecutterAppProof){'--techcraft-stonecutter-process-proof'}else{'--techcraft-launch-root-check'}))
         $spawnArgs.RedirectStandardOutput=$Stdout
         $spawnArgs.RedirectStandardError=$Stderr
     }
@@ -181,4 +205,31 @@ function Invoke-GeralProcessProof([string]$package,[string]$exe,[string]$root,[s
     }finally{
         Remove-Item -LiteralPath $temp -Recurse -Force
     }
+}
+
+function Invoke-GeralStonecutterProcessProof([string]$package,[string]$exe,[string]$root) {
+    Assert-GeralProcessProof $package
+    $before=Geral-WorldSnapshot $root
+    $temp=Join-Path ([IO.Path]::GetTempPath()) ('tc-stc-entry-probe-'+[guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $temp|Out-Null
+    try{
+        $stdout=Join-Path $temp 'stdout.txt';$stderr=Join-Path $temp 'stderr.txt'
+        $game=Start-GeralGame $package $exe $root 'T' -Stonecutter -CheckProcess -Stdout $stdout -Stderr $stderr
+        $line=(Get-Content -LiteralPath $stdout -Raw).Trim()
+        if($game.ExitCode -ne 0 -or $line -cnotmatch 'STONECUTTER_RUNTIME_ROOT_OK active=1 item=1 block=1 recipe=1'){
+            if(Test-Path -LiteralPath $stderr){Write-Output (Get-Content -LiteralPath $stderr -Raw)}
+            throw 'Entrada real Cortador não conseguiu validar raiz/dados.'
+        }
+        if((Geral-WorldSnapshot $root) -cne $before -or (Test-Path -LiteralPath (Join-Path $root 'jogo.log'))){throw 'Preflight Cortador alterou save/log.'}
+        Write-Output $line;Write-Output 'GENERAL_STONECUTTER_LAUNCH_ENTRY_OK mode=T writes=0 log=0'
+        $stdout=Join-Path $temp 'app-stdout.txt';$stderr=Join-Path $temp 'app-stderr.txt'
+        $game=Start-GeralGame $package $exe $root 'T' -Stonecutter -StonecutterAppProof -Stdout $stdout -Stderr $stderr
+        $line=(Get-Content -LiteralPath $stdout -Raw).Trim()
+        if($game.ExitCode -ne 0 -or $line -cnotmatch 'STONECUTTER_PROCESS_APP_OK craft=1 actual_ui=1 placed=1 cut=1 break=1'){
+            if(Test-Path -LiteralPath $stderr){Write-Output (Get-Content -LiteralPath $stderr -Raw)}
+            throw 'Prova App Cortador falhou.'
+        }
+        Write-Output $line
+        Write-Output 'GENERAL_STONECUTTER_LAUNCH_APP_OK mode=T room=1 disposable=1'
+    }finally{Remove-Item -LiteralPath $temp -Recurse -Force}
 }
