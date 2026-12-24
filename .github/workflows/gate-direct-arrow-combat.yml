@@ -22,18 +22,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = cca2e87e1520adffb86b9abeecb0493b61b2cd6a
-          test "$(git rev-parse HEAD^^{tree})" = 79e667490d05467cde87989fd2d9be73d680f2e1
           patch=qa-trabalho/integracao/direct-arrow-combat.delta
           git config core.autocrlf false
           git cat-file blob "HEAD:$patch" > "$patch"
-          python -c "import hashlib,pathlib;assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='068be8aa497f84f85194831870f2a6476b9f3e67ce138ae0eab3e5d13ac72761'"
+          python -c "import hashlib,pathlib;assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='d7eb034ae32e9b19f7dc104ae1a53505e25e1ee9594aa59743c744d0756d1946'"
           git rm --cached -- "$patch" .github/workflows/gate-direct-arrow-combat.yml
+          test "$(git write-tree)" = 79e667490d05467cde87989fd2d9be73d680f2e1
           git apply --cached --check "$patch"
           git apply --cached "$patch"
           test "$(git write-tree)" = 4ff192d9a1b48dfb51f665eff982243fcd0b7ae7
           git checkout-index -a -f
-          echo DIRECT_ARROW_TREE_OK base=cca2e87e1520adffb86b9abeecb0493b61b2cd6a tree=4ff192d9a1b48dfb51f665eff982243fcd0b7ae7
+          echo EXACT_QA_SOURCE_TREE_OK 4ff192d9a1b48dfb51f665eff982243fcd0b7ae7
       - run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
