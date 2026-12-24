@@ -33,7 +33,7 @@ pub fn install_process_binding(binding:&Binding)->Result<(),Error>{
 /// Outros módulos QA podem verificar a raiz aprovada, sem reabrir o
 /// manifesto nem confiar em env por conta própria.
 pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
-    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode).map(Binding::root)
+    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode&&b.stonecutter_jar.is_none()).map(Binding::root)
 }
 /// Immutable permission captured only by select() after all checks.
 pub fn authenticated_stonecutter_scope()->Option<(&'static Path,&'static Path)>{
@@ -48,7 +48,7 @@ pub fn authenticated_redstone_scope()->bool{
 /// read the light diagnostic flags; inherited normal-mode flags are off.
 #[cfg(feature="qa-light-boundary-closure")]
 pub(crate) fn permits_light_qa_in_process()->bool{
-    PROCESS_BINDING.get().map_or(true, |b|b.is_general()&&b.mode()=="T")
+    PROCESS_BINDING.get().map_or(true, |b|b.is_general()&&b.mode()=="T"&&b.stonecutter_jar.is_none())
 }
 #[cfg(feature="qa-light-boundary-closure")]
 pub fn light_qa_modes()->(bool,bool){

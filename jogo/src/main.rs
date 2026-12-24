@@ -83,7 +83,9 @@ fn main() {
         #[cfg(feature="qa-stonecutter-runtime")]
         {
             use jogo_voxel::stonecutter_station_qa as qa;
-            let active=qa::runtime_active();let item=jogo_voxel::item::ItemRegistry::new().get(qa::ITEM).is_some();
+            let active=qa::runtime_active();
+            if active{assert!(jogo_voxel::launch_root::authenticated_general_root("T").is_none(),"dedicated C root must not inherit main T capability");}
+            let item=jogo_voxel::item::ItemRegistry::new().get(qa::ITEM).is_some();
             let block=jogo_voxel::block::BlockRegistry::new().get(jogo_voxel::block::BlockId(3700)).drop==Some((qa::ITEM,1,1));
             let recipe=qa::craft_recipe().is_some();assert_eq!((item,block,recipe),(active,active,active));
             println!("STONECUTTER_RUNTIME_ROOT_OK active={} item={} block={} recipe={} layers={} base={} caps={}",u8::from(active),u8::from(item),u8::from(block),u8::from(recipe),jogo_voxel::texture::atlas_layers(),jogo_voxel::texture::ATLAS_LAYERS,jogo_voxel::texture::SPECIES_LOG_END_LAYERS);
