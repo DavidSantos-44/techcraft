@@ -28,7 +28,7 @@ function From-Pin([string]$Pin) {
     } catch { return }
 }
 
-function Resolve-Java {
+function Resolve-Java([switch]$EndNovo) {
     $pin = Join-Path $PSScriptRoot 'java-local.json'
     $jar = From-Pin $pin
     if ($jar) { return $jar }
@@ -49,8 +49,17 @@ function Resolve-Java {
     if (-not $jar -and -not $CheckOnly) {
         $roots = @($env:MINECRAFT_HOME)
         if ($env:APPDATA) { $roots += (Join-Path $env:APPDATA '.minecraft') }
+        if($EndNovo){
+            # Mesma preferência global do App. Pin/override explícito
+            # permanece autorizado, busca automática só nas duas versões.
+            foreach($v in @('1.21.1','1.21.8')){
+                foreach($root in $roots){
+                    if($root){$jar=Compatible (Join-Path $root ("versions/$v/$v.jar"));if($jar){return $jar}}
+                }
+            }
+        }
         foreach ($root in $roots) {
-            if (-not $root) { continue }
+            if ($EndNovo -or -not $root) { continue }
             $versions = Join-Path $root 'versions'
             if (-not (Test-Path -LiteralPath $versions -PathType Container)) { continue }
             $files = Get-ChildItem -LiteralPath $versions -Directory |
@@ -178,8 +187,8 @@ try {
         }
     }
     if ((Get-Content -LiteralPath $updater -Raw).Trim() -cne 'off') { throw 'Atualizador da previa precisa estar desligado.' }
-    $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
-    if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly) { $java = Resolve-Java }
+    $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java -EndNovo:$MundoNovo }
+    if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly -and -not $MundoNovo) { $java = Resolve-Java }
     if (-not $java) { throw 'Nenhum JAR local de Minecraft Java foi encontrado.' }
     if (@(@($MundoNovo,$NascentesPiloto,$MalhaAB) | Where-Object {$_}).Count -gt 1) { throw "Escolha um modo de mundo por vez." }
     if ($MalhaAB) {
@@ -207,6 +216,20 @@ try {
         exit $LASTEXITCODE
     }
     if ($MundoNovo -or $NascentesPiloto) {
+        if($MundoNovo){
+            # Não chama a prova de T nem cria save: o exe normal decodifica
+            # as 20 peças/rotações do mesmo worker. Em CI legado o
+            # manifesto ainda não foi criado; se presente, respeitar hash.
+            if(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'previa-manifesto.json')){$null=Geral-Manifest $PSScriptRoot $exe}
+            $catalogOK=$false;$catalogOutput=@()
+            try{$catalogOutput=@(& $exe '--techcraft-end-catalog-check' $java 2>&1);$catalogOK=$LASTEXITCODE -eq 0 -and ($catalogOutput -ccontains 'END_LOCAL_CATALOG_OK pieces=20 rotations=4')}catch{$catalogOutput=@($_.ToString())}
+            if($catalogOK){Write-Output 'END_LOCAL_CATALOG_OK pieces=20 rotations=4'}else{
+                if($CheckOnly -or $PrepararSemAbrir -or $ProvarProcesso){throw ('Catálogo do End local recusado: '+($catalogOutput -join '; '))}
+                # Deixar abrir saves existentes, inclusive ECP5 sem JAR.
+                # A API de criação strict mostra erro e não escreve mundo.
+                Write-Warning 'Catálogo do End incompatível; novos mundos serão recusados. Os mundos já existentes continuam acessíveis.'
+            }
+        }
         # A mesma cópia do jogo, mas outro diretório. Nenhuma bancada
         # ou atalho F7, e nenhum arquivo dentro dos mundos pessoais.
         $normal = Join-Path $PSScriptRoot $(if ($NascentesPiloto) { 'mundo-nascentes-piloto' } else { 'mundo-livre' })

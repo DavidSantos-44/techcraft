@@ -1,0 +1,59 @@
+name: 'TechCraft QA: catálogo local do End em N sem fallback legado'
+on:
+  push:
+    branches: ['dot/qa-end-normal-catalog']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  end-normal:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows-end-normal
+          save-if: 'false'
+      - name: Criar catálogo inteiramente sintético
+        shell: pwsh
+        run: |
+          $fixture=Join-Path $env:RUNNER_TEMP 'end-normal-synthetic.jar'
+          python qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
+          if($LASTEXITCODE -ne 0){throw 'Fixture falhou'}
+          "TECHCRAFT_TEST_END_FIXTURE=$fixture" | Out-File -Append $env:GITHUB_ENV
+      - name: Preflight do exe e launcher N
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --features experimental-end-new-world --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Build normal falhou'}
+          $out=@(& ./qa/visual-b/testa-end-normal-catalog.ps1 -GameExe (Join-Path (Get-Location) 'target/debug/jogo-voxel-david.exe') -Fixture $env:TECHCRAFT_TEST_END_FIXTURE)
+          $out|Write-Output
+          if($out -cnotcontains 'END_N_PREFLIGHT_REAL_OK valid=1 texture_only_refused=1 root_created=0 inputs_unchanged=2 log=0'){throw 'N preflight falhou'}
+      - name: App normal real, ECP5 e recompensa única
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-end-new-world --lib end_normal_menu_strict_catalog_real_create -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'END_STRICT_N_MENU_OK seed=81 discovered1218=1 invalid_override_refused=1 reopens=2 frame=1 elytra=1 chests=2 legacy_unchanged=1'){throw 'App N falhou'}
+          cargo +stable test --locked --features render,audio,experimental-end-new-world --lib end_discovery_uses_local_reference_only_when_opted_in -- --nocapture
+      - name: Build sem feature nunca cai no legado com strict
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib end_normal_menu_strict_catalog_real_create -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'END_STRICT_NO_FEATURE_OK refused=2 new=0 legacy_unchanged=1'){throw 'Strict sem feature vazou legado'}

@@ -28,6 +28,23 @@ fn fatal(message: &str) -> ! {
 
 fn main() {
     use jogo_voxel::launch_root::{select_process,install_process_binding,CHECK_ARG};
+    // Preflight estreito e somente leitura, inclusive antes de existir
+    // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
+    // Nunca cria mundo/cwd/log; binário sem feature ou Astra QA recusa.
+    let args:Vec<_>=std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|a|a=="--techcraft-end-catalog-check") {
+        if args.len()!=2 || !cfg!(feature="experimental-end-new-world") || cfg!(feature="qa-camaras") || cfg!(feature="qa-cidade-ancestral") {
+            eprintln!("END_LOCAL_CATALOG_REFUSED recurso/argumentos inválidos");std::process::exit(1);
+        }
+        let path=std::path::Path::new(&args[1]);
+        if !path.is_absolute()||!path.is_file(){eprintln!("END_LOCAL_CATALOG_REFUSED referência local inválida");std::process::exit(1);}
+        match jogo_voxel::end_city::load_baked_catalog(path){
+            Ok(catalog) if catalog.len()==jogo_voxel::vanilla_structure::END_CITY_PIECES.len()=>println!("END_LOCAL_CATALOG_OK pieces={} rotations=4",catalog.len()),
+            Ok(_)=>{eprintln!("END_LOCAL_CATALOG_REFUSED catálogo incompleto");std::process::exit(1);}
+            Err(e)=>{eprintln!("END_LOCAL_CATALOG_REFUSED {e}");std::process::exit(1);}
+        }
+        return;
+    }
     let check=std::env::args_os().skip(1).eq([std::ffi::OsString::from(CHECK_ARG)]);
     // Validação antes de qualquer log/config/save. Um lançamento
     // geral inválido jamais cai na pasta do executável.
