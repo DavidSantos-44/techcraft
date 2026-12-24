@@ -1,0 +1,31 @@
+name: "TechCraft QA: real App vehicle name identity"
+on:
+  push:
+    branches: ['dot/qa-vehicle-names-app']
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Native snapshot and actual App vehicle actions
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,qa-vehicle-names,experimental-hidden-effects,experimental-beacon-parity vehicle_names_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'VEHICLE_NAMES_QA_APP_OK real_use=5 real_attacks=3 reopens=2 named_drops=2 equal_boats=2 dimension_switch=3 creative_no_drop=1 missing_drop_refused=1 normal_off=1 original_backup=1') -or -not ($out -cmatch 'VEHICLE_NAMES_QA_CORE_OK')){throw 'vehicle names App'}
+      - name: Ordinary render feature off
+        run: cargo +stable check --locked --lib --features render,audio

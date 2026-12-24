@@ -218,7 +218,7 @@ pub(crate) fn write(scope:&Scope,base:Vec<u8>,ledger:&mut Ledger)->Result<(),Sav
 }
 
 #[cfg(test)]
-pub(super) fn fixture_world(dim:Dimension)->World{
+pub(crate) fn fixture_world(dim:Dimension)->World{
     let mut w=World::new_dimension(SEED,dim);
     if dim==Dimension::Overworld{
         for(p,b)in MARKERS{w.set_block_quiet(p,b);}

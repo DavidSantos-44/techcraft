@@ -2491,6 +2491,8 @@ struct App {
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
+    #[cfg(all(test,feature="qa-vehicle-names"))] vehicle_name_session:Option<vehicle_name_app_qa::Session>,
+    #[cfg(all(test,feature="qa-vehicle-names"))] vehicle_name_test_root:Option<std::path::PathBuf>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
     advancement_screen:Option<crate::hud::advancement_screen::Screen>,
     #[cfg(test)]
@@ -2813,6 +2815,8 @@ impl App {
             advancement_session:None,
             magic_qa:None,
             #[cfg(test)] magic_test_root:None,
+            #[cfg(all(test,feature="qa-vehicle-names"))] vehicle_name_session:None,
+            #[cfg(all(test,feature="qa-vehicle-names"))] vehicle_name_test_root:None,
             advancement_toasts:Default::default(),
             advancement_screen:None,
             #[cfg(test)]
@@ -9759,7 +9763,16 @@ impl App {
             }
         }
         let mut native_profile = None;
-        let result = if let Some(proof) = new_city {
+        #[cfg(all(test,feature="qa-vehicle-names"))]
+        let vehicle_name_result=self.vehicle_name_session.as_mut().map(|session|{
+            if new_city.is_some(){return Err("Bancada nomes de veículos: cidade incompatível".into());}
+            save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
+                .map_err(|e|e.to_string()).and_then(|bytes|session.persist(&save_path,bytes))
+        });
+        #[cfg(not(all(test,feature="qa-vehicle-names")))]
+        let vehicle_name_result:Option<Result<(),String>>=None;
+        let result = if let Some(result)=vehicle_name_result {result} else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
                 return false;
@@ -9897,7 +9910,19 @@ impl App {
         let mut natural_encounter = None;
         let mut natural_day_fraction = None;
         let mut advancement_session=None;
-        let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
+        #[cfg(all(test,feature="qa-vehicle-names"))]
+        let vehicle_loaded=self.open_vehicle_names_test(path)?;
+        #[cfg(all(test,feature="qa-vehicle-names"))]
+        let mut vehicle_pending=None;
+        #[cfg(not(all(test,feature="qa-vehicle-names")))]
+        let vehicle_loaded:Option<((),save::SaveGame)>=None;
+        let loaded=if let Some((session,game))=vehicle_loaded {
+            #[cfg(all(test,feature="qa-vehicle-names"))]
+            {vehicle_pending=Some(session);}
+            #[cfg(not(all(test,feature="qa-vehicle-names")))]
+            let _=session;
+            Ok((None,None,game))
+        }else if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
             && crate::phantom_arena::is_clock_save(path,p))
         {
             if natural {
@@ -9988,6 +10013,8 @@ impl App {
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
+                #[cfg(all(test,feature="qa-vehicle-names"))]
+                {self.vehicle_name_session=vehicle_pending;}
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){
@@ -23896,3 +23923,4 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+#[cfg(all(test,feature="qa-vehicle-names"))] mod vehicle_name_app_qa;
