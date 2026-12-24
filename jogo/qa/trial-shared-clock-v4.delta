@@ -1,0 +1,155 @@
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index 54d3640..914a38b 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -35,6 +35,7 @@ qa-camaras = []
+ qa-omen-app = ["qa-camaras","qa-cidade-ancestral","qa-regional-clock-prototype"]
+ # Exclusive signed detector room; never part of the current Omen stage.
+ qa-omen-visual14 = ["qa-omen-app"]
++qa-trial-shared-clock = ["qa-omen-visual14"]
+ # Cidade Ancestral (PR #154): perfil experimental isolado, igual as
+ # Camaras; nao promove ao jogo normal.
+ qa-cidade-ancestral = []
+diff --git a/jogo/src/camara_desafio/combate.rs b/jogo/src/camara_desafio/combate.rs
+index afb839e..74cb647 100644
+--- a/jogo/src/camara_desafio/combate.rs
++++ b/jogo/src/camara_desafio/combate.rs
+@@ -117,24 +117,36 @@ pub(crate) fn tick_with_omen(w:&mut World,p:&mut Player,s:&mut SurvivalState,mob
+ #[cfg(feature="qa-omen-visual14")]
+ struct VisualAdmission<'a>{
+     bad_active:bool,trial_active:bool,visible:&'a dyn Fn(&World,&Player)->bool,
++    #[cfg(feature="qa-trial-shared-clock")] direct:bool,
+ }
+ /// Only the exclusive signed Visual14 room calls this. The ray is lazily
+ /// evaluated after the existing chamber tick gate, not every render frame.
+ #[cfg(feature="qa-omen-visual14")]
+ pub(crate) fn tick_with_visual_omen(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,dt:f32,
+     bad_active:bool,trial_active:bool,visible:&dyn Fn(&World,&Player)->bool)->Vec<IVec3>{
+-    tick_omen_inner(w,p,s,mobs,r,dt,Some(false),Some(VisualAdmission{bad_active,trial_active,visible}))
++    tick_omen_inner(w,p,s,mobs,r,dt,Some(false),Some(VisualAdmission{bad_active,trial_active,visible,#[cfg(feature="qa-trial-shared-clock")] direct:false}))
++}
++/// Called once for each authoritative completed tick of the signed Omen
++/// frame owner. No chamber elapsed accumulator and no fractional debt.
++#[cfg(feature="qa-trial-shared-clock")]
++pub(crate) fn advance_visual_omen_once(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,
++    bad_active:bool,trial_active:bool,visible:&dyn Fn(&World,&Player)->bool)->Vec<IVec3>{
++    tick_omen_inner(w,p,s,mobs,r,0.,Some(false),Some(VisualAdmission{bad_active,trial_active,visible,direct:true}))
+ }
+ fn tick_omen_inner(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,dt:f32,shared:Option<bool>,
+     #[cfg(feature="qa-omen-visual14")] visual:Option<VisualAdmission<'_>>,
+ )->Vec<IVec3>{
+     let mut edits = vec![];
+     let estado = &mut w.camaras;
+-    estado.arena.tempo += dt.min(0.25);
+-    if estado.arena.tempo < 0.05 {
+-        return edits;
++    #[cfg(feature="qa-trial-shared-clock")]
++    let direct=visual.as_ref().is_some_and(|v|v.direct);
++    #[cfg(not(feature="qa-trial-shared-clock"))]
++    let direct=false;
++    if !direct {
++        estado.arena.tempo += dt.min(0.25);
++        if estado.arena.tempo < 0.05 {return edits;}
++        estado.arena.tempo -= 0.05;
+     }
+-    estado.arena.tempo -= 0.05;
+     estado.tick = estado.tick.saturating_add(1);
+     if shared.is_none(){estado.agouro = estado.agouro.saturating_sub(1);}
+     let sala = local(w, p.pos);
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index 4ba374a..5695f66 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -13089,6 +13089,11 @@ impl App {
+         if targetable {
+             #[cfg(feature="qa-omen-visual14")]
+             let edits=if let Some(session)=self.omen_app.as_ref().filter(|s|s.is_visual14()){
++                // Exclusive v4 scene consumes completed ticks from the
++                // frame owner below, not this independent legacy accumulator.
++                #[cfg(feature="qa-trial-shared-clock")]
++                {let _=session;Vec::new()}
++                #[cfg(not(feature="qa-trial-shared-clock"))]
+                 crate::camara_desafio::combate::tick_with_visual_omen(&mut self.world,&mut self.player,
+                     &mut self.survival,&mut self.mobs,&mut self.redstone,dt,
+                     matches!(session.omen.phase(),crate::omen_qa::Phase::Bad{..}),session.omen.trial_active(),
+diff --git a/jogo/src/render/omen_app_qa.rs b/jogo/src/render/omen_app_qa.rs
+index 4c1f873..8abbd88 100644
+--- a/jogo/src/render/omen_app_qa.rs
++++ b/jogo/src/render/omen_app_qa.rs
+@@ -145,8 +145,29 @@ impl App{
+     pub(super) fn complete_omen_frame(&mut self,dt:f32,before:Phase){
+         let Some(q)=self.omen_app.as_mut()else{return;};
+         let Some(ticks)=q.completed_frame(dt)else{return;};
+-        if q.phase_for_entry()!=before{return;}
+-        for _ in 0..ticks{self.tick_omen_app_once();}
++        let changed=q.phase_for_entry()!=before;
++        #[cfg(feature="qa-trial-shared-clock")]
++        let direct=q.is_visual14();
++        for _ in 0..ticks{
++            #[cfg(feature="qa-trial-shared-clock")]
++            if direct{
++                // A phase born mid-frame must not inherit elapsed Omen
++                // ticks. The chamber consumes those completed ticks under
++                // the previously observed phase, without a second clock.
++                let phase=if changed{before}else{self.omen_app.as_ref().unwrap().phase_for_entry()};
++                self.tick_visual_chamber_shared_once(phase);
++            }
++            if !changed{self.tick_omen_app_once();}
++        }
++    }
++    #[cfg(feature="qa-trial-shared-clock")]
++    fn tick_visual_chamber_shared_once(&mut self,phase:Phase){
++        if self.world.dimension!=Dimension::Overworld||self.survival.mode!=GameMode::Survival||self.survival.is_dead(){return;}
++        let Some(session)=self.omen_app.as_ref().filter(|s|s.is_visual14())else{return;};
++        let edits=cd::combate::advance_visual_omen_once(&mut self.world,&mut self.player,
++            &mut self.survival,&mut self.mobs,&mut self.redstone,
++            matches!(phase,Phase::Bad{..}),matches!(phase,Phase::Trial{..}),&|w,p|session.detect_trial(w,p));
++        if !edits.is_empty(){self.fluids.notify_external_voxel_light(&mut self.world,&edits);self.queue_affected_many(&edits);}
+     }
+     fn tick_omen_app_once(&mut self){
+         let Some(q)=self.omen_app.as_mut()else{return;};
+@@ -462,6 +483,44 @@ mod tests{
+         println!("TRIAL_VISUAL14_INITIAL_ORDINARY_OK stone_no_admission=1 glass_register1=1 total6=1 later_block_retains1=1 duplicate0=1 native_reopen1=1 no_omen=1");
+     }
+ 
++    #[cfg(feature="qa-trial-shared-clock")]
++    #[test]
++    fn visual14_shared_chamber_completed_tick_frame_rates_and_reopen(){
++        use crate::omen_stage_qa as stage;
++        let f=stage::build_visual14().unwrap();let l=f.layout;let mat=l.matrix;let key=(l.chamber.x,l.chamber.z);
++        let mut outcomes=Vec::new();
++        for (frames_per_second,dt) in [(10,0.1),(20,0.05),(60,1./60.)]{
++            let package=std::env::temp_dir().join(format!("tc-trial-shared-{}-{}-{frames_per_second}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++            let(root,entry)=visual_package(&package);
++            struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _cleanup=Cleanup(package.clone());
++            std::fs::write(&entry.save_path,&f.bytes).unwrap();let mut app=App::build(AudioEngine::silent_for_test);
++            app.omen_test_root=Some(fixture_binding(&package,&root));app.current_world=Some(entry.clone());
++            app.load_save_from(&entry.save_path).unwrap();ready(&mut app);app.settings.difficulty=Difficulty::Normal;
++            app.player=Player::new(stage::feet(mat+IVec3::new(0,0,6)));app.fall_peak_y=app.player.pos.y;app.was_on_ground=false;ready(&mut app);
++            let before=app.world.camaras.tick;
++            frames(&mut app,frames_per_second,dt);
++            assert_eq!(app.world.camaras.tick-before,20,"frame rate {frames_per_second}");
++            let c=&app.world.camaras.salas[&key];assert_eq!(c.participantes.len(),1);assert!(!c.sombrio);
++            outcomes.push((c.restantes+c.vivos,c.vivos,c.pausa,phase(&app)));
++            let before=app.world.camaras.tick;let pause=c.pausa;
++            app.screen=ShellScreen::Paused;app.update(0.25);assert_eq!(app.world.camaras.tick,before);assert_eq!(app.world.camaras.salas[&key].pausa,pause);
++            app.screen=ShellScreen::Playing;
++            // A half tick is serialized by the existing OMN2 owner, not a
++            // second chamber accumulator. Native transient mobs return to
++            // the legacy queue on reopen; remaining population is unchanged.
++            let rem_before=frac(&app);
++            frames(&mut app,1,0.025);assert_eq!(app.world.camaras.tick,before);
++            let rem=frac(&app);assert_ne!(rem,0);assert_ne!(rem,rem_before);
++            let total=app.world.camaras.salas[&key].restantes+app.world.camaras.salas[&key].vivos;
++            reopen_title(&mut app,&entry);assert_eq!(frac(&app),rem);
++            let c=&app.world.camaras.salas[&key];assert_eq!(c.restantes+c.vivos,total);assert_eq!(c.pausa,pause);
++            let before=app.world.camaras.tick;frames(&mut app,1,0.025);
++            assert_eq!(app.world.camaras.tick,before+1);assert_eq!(app.world.camaras.salas[&key].pausa,pause-1);
++        }
++        assert_eq!(outcomes.len(),3);assert_eq!(outcomes[0],outcomes[1]);assert_eq!(outcomes[0],outcomes[2]);
++        println!("TRIAL_SHARED_FRAME_CLOCK_OK fps10_ticks20=1 fps20_ticks20=1 fps60_ticks20=1 same_population_pause=3 paused_frozen=3 fractional_native_reopens=3 next_half_tick_once=3");
++    }
++
+     #[cfg(not(feature="qa-omen-visual14"))]
+     #[test]
+     fn omen_visual14_feature_off_refuses_fresh_native_marker_world(){
