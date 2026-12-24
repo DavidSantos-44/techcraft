@@ -250,7 +250,8 @@ fn tesouro_e_atlas() {
                [3100, 3101, 3102, 3103, 3104]);
     assert_eq!(ITENS.map(|i| i.0), [3100, 3101, 3102, 3103, 3104, 3105]);
     assert_eq!((tile(0), tile(7)), (1251, 1258));
-    assert_eq!(jogo_voxel::texture::atlas_layers(), 1259);
+    // Atlas cresceu depois do merge (raposa/urso/panda/fauna): 1293.
+    assert_eq!(jogo_voxel::texture::atlas_layers(), 1293);
     // Passo velado sobrevive ao pack do save sem ligar o Toque
     // Suave nem tocar nos bits 24..32 (enfeite/Camaras QA).
     use jogo_voxel::enchant::{EnchantSet, Enchantment};
