@@ -1,0 +1,132 @@
+diff --git a/jogo/qa/visual-b/testa-visual14-process.py b/jogo/qa/visual-b/testa-visual14-process.py
+new file mode 100644
+index 0000000..6f8ab6f
+--- /dev/null
++++ b/jogo/qa/visual-b/testa-visual14-process.py
+@@ -0,0 +1,63 @@
++"""Test-only cross-platform harness: real SHA-bound T child, disposable files."""
++from pathlib import Path
++import hashlib, json, os, shutil, subprocess, sys, tempfile
++
++def digest(p): return hashlib.sha256(p.read_bytes()).hexdigest()
++def write(p, text): p.write_bytes(text.encode("utf-8"))
++def run(exe, name, cwd, env, marker):
++    result = subprocess.run([str(exe), "--exact", "render::omen_app_qa::tests::"+name,
++                             "--nocapture", "--test-threads=1"], cwd=cwd, env=env,
++                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
++    print(result.stdout, end="")
++    if result.returncode != 0 or not any(line == marker or line.endswith(" ... "+marker)
++                                         for line in result.stdout.splitlines()):
++        raise RuntimeError("actual test harness did not prove "+marker)
++def fixture_root(root):
++    (root/"mundos").mkdir(parents=True)
++    write(root/"atualizador.txt","off\n")
++    write(root/"techcraft-geral-root.txt","TECHCRAFT GERAL ROOT 1\nmode=T\n")
++def clean_env():
++    result={k:v for k,v in os.environ.items() if not k.startswith("TECHCRAFT_QA_")
++            and not k.startswith("TECHCRAFT_GERAL_") and not k.startswith("TECHCRAFT_TEST_")
++            and k not in ("TECHCRAFT_NASCENTES_RUNTIME_SESSION","TECHCRAFT_NASCENTES_NOVO_MUNDO",
++                          "TECHCRAFT_END_NAVIO_NOVOS_MUNDOS","TECHCRAFT_END_NAVIO_EXIGIR",
++                          "TECHCRAFT_MALHA_PARCIAL","TECHCRAFT_ENTITY_FACE_ARRAY","TECHCRAFT_PERF_HUD_EXATO",
++                          "TECHCRAFT_PERF_VISIBLE_QUEUE","TECHCRAFT_PERF_FRUSTUM_MASK")}
++    result.update(TECHCRAFT_UPDATE_URL="off",TEXTURAS_MINECRAFT="off",DADOS_MINECRAFT="off")
++    return result
++test_exe=Path(sys.argv[1]).resolve(strict=True)
++temp=Path(sys.argv[2]).resolve(strict=True)
++source=sys.argv[3]
++if len(source)!=40 or any(c not in "0123456789abcdef" for c in source):raise ValueError("source")
++base=Path(tempfile.mkdtemp(prefix="tc-visual14-process-",dir=temp))
++stage=base/"stage"/"qa-end-nativo";fixture_root(stage)
++env=clean_env();env["TECHCRAFT_TEST_VISUAL14_PREPARE_ROOT"]=str(stage)
++run(test_exe,"omen_visual14_prepare_process_fixture",stage,env,
++    "TRIAL_VISUAL14_PROCESS_FIXTURE_OK signed_native=1 no_existing=1")
++files=["qa-omen-visual14-root.txt","mundos/qa-agouro-visual-14/meta.cfg",
++       "mundos/qa-agouro-visual-14/mundo.dvxl","mundos/qa-agouro-visual-14/qa-omen-visual14-world.txt"]
++before={f:digest(stage/f) for f in files}
++package=base/"process";root=package/"qa-end-nativo";fixture_root(root)
++for f in files:
++    (root/f).parent.mkdir(parents=True,exist_ok=True);shutil.copy2(stage/f,root/f)
++exe=package/"techcraft-visual14-test.exe";shutil.copy2(test_exe,exe);qa=digest(exe)
++write(package/"previa-manifesto.json",json.dumps(dict(tipo="previa-geral-29",fonte=source,sha256="a"*64,sha256_qa=qa)))
++write(root/"techcraft-geral-root.txt",f"TECHCRAFT GERAL ROOT 1\nmode=T\ntipo=previa-geral-29\nsource={source}\nexe_sha256={qa}\nrelative=qa-end-nativo\n")
++write(root/"visual14-process-only.txt","TECHCRAFT VISUAL14 PROCESS QA 1\n")
++jar=package/"fixture.jar";write(jar,"synthetic path only")
++# Previous G29 selector scope is unchanged. These sentinels prove
++# presence/marker/hash conditions only; their worlds are never loaded.
++for slug in ["qa-camara-da-patina","qa-cidade-do-silencio","qa-end-procedural","qa-pearl-clock","qa-mansao-nativa"]:
++    p=root/"mundos"/slug;p.mkdir()
++    for name in ["meta.cfg","mundo.dvxl"]:write(p/name,"selector fixture only")
++for file,magic in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1"),
++                   ("qa-pearl-root.txt","TECHCRAFT QA PEARL ROOT 1"),("mundos/qa-pearl-clock/qa-pearl-world.txt","TECHCRAFT QA PEARL ROOM 1")]:
++    write(root/file,magic+"\n")
++env=clean_env();env.update(TECHCRAFT_GERAL_LAUNCH_MODE="T",TECHCRAFT_GERAL_LAUNCH_ROOT=str(root),
++ TECHCRAFT_JAVA_REF=str(jar),TECHCRAFT_QA_END_NATIVO_ROOT=str(root),TECHCRAFT_QA_PHANTOM_ROOT=str(root),
++ TECHCRAFT_QA_PHANTOM_TIMING="1",TECHCRAFT_QA_PHANTOM_NATURAL="1",TECHCRAFT_QA_ICONES="1",
++ TECHCRAFT_TEST_VISUAL14_PROCESS="1")
++run(exe,"omen_visual14_actual_process_signed_room",root,env,
++    "TRIAL_VISUAL14_PROCESS_OK authenticated_t=1 no_test_injection=1 landing_blocked=1 stone_blocked=1 glass_convert=1 native_reopen=1 debit1=1")
++if before!={f:digest(stage/f) for f in files}:raise RuntimeError("source modified")
++print("TRIAL_VISUAL14_PROCESS_CONTRACT_OK source_unchanged=4")
+diff --git a/jogo/src/render/omen_app_qa.rs b/jogo/src/render/omen_app_qa.rs
+index 979cce4..355eb7c 100644
+--- a/jogo/src/render/omen_app_qa.rs
++++ b/jogo/src/render/omen_app_qa.rs
+@@ -431,6 +431,58 @@ mod tests{
+         println!("TRIAL_VISUAL14_SIGNED_APP_OK landing_blocked=2 strict14_refused=2 partial_refused=2 stone_refused=2 creative_refused=2 clear_convert=1 glass_convert=1 legacy_distant_refused=2 one_conversion=2 no_duplicate=2 native_reopens=2 cross_scope_refused=4 actual_wrong_path_refused=2 marker_refused=4 source_unchanged=2");
+     }
+ 
++    #[cfg(feature="qa-omen-visual14")]
++    #[test]
++    fn omen_visual14_prepare_process_fixture(){
++        let Some(root)=std::env::var_os("TECHCRAFT_TEST_VISUAL14_PREPARE_ROOT").map(std::path::PathBuf::from)else{return;};
++        let worlds=root.join("mundos");
++        assert!(root.is_absolute()&&root.file_name().and_then(|s|s.to_str())==Some("qa-end-nativo")&&real(&root,true)&&real(&worlds,true));
++        assert_eq!(std::fs::read(root.join("atualizador.txt")).unwrap(),b"off
++");
++        assert_eq!(std::fs::read(root.join("techcraft-geral-root.txt")).unwrap(),b"TECHCRAFT GERAL ROOT 1
++mode=T
++");
++        assert!(std::fs::read_dir(&worlds).unwrap().next().is_none()&&!root.join(VISUAL_ROOT_MARKER).exists());
++        let f=crate::omen_stage_qa::build_visual14().unwrap();
++        let entry=crate::shell::create_world_entry(&worlds,"QA agouro visual 14",SEED,GameMode::Survival.name()).unwrap();assert_eq!(entry.slug,VISUAL_SLUG);
++        std::fs::write(&entry.save_path,&f.bytes).unwrap();std::fs::write(root.join(VISUAL_ROOT_MARKER),VISUAL_ROOT_MAGIC).unwrap();
++        std::fs::write(entry.dir.join(VISUAL_WORLD_MARKER),VISUAL_WORLD_MAGIC).unwrap();
++        let read=save::game_from_bytes(&std::fs::read(&entry.save_path).unwrap()).unwrap();assert!(claims_visual14_world(&read.world));
++        println!("TRIAL_VISUAL14_PROCESS_FIXTURE_OK signed_native=1 no_existing=1");
++    }
++    #[cfg(feature="qa-omen-visual14")]
++    #[test]
++    fn omen_visual14_actual_process_signed_room(){
++        if std::env::var_os("TECHCRAFT_TEST_VISUAL14_PROCESS").as_deref()!=Some(std::ffi::OsStr::new("1")){return;}
++        use crate::{omen_stage_qa as stage,block::GLASS,raycast::TrialVisualHit};
++        let binding=crate::launch_root::select_process().expect("actual G29 T process binding");
++        assert_eq!(binding.mode(),"T");let root=binding.root().to_owned();
++        assert_eq!(std::fs::read(root.join("visual14-process-only.txt")).unwrap(),b"TECHCRAFT VISUAL14 PROCESS QA 1
++");
++        crate::launch_root::install_process_binding(&binding).unwrap();assert_eq!(crate::launch_root::authenticated_general_root("T"),Some(root.as_path()));
++        let entry=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.slug==VISUAL_SLUG).unwrap();
++        let l=stage::layout().unwrap();let mat=l.matrix;let mut app=App::build(AudioEngine::silent_for_test);
++        app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();ready(&mut app);app.settings.difficulty=Difficulty::Normal;
++        assert!(app.omen_test_root.is_none());assert_eq!(app.omen_app.as_ref().unwrap().scope,RoomScope::Visual14);
++        assert_eq!(app.player.pos,stage::feet(l.landing));assert!(!app.omen_app.as_ref().unwrap().detect_trial(&app.world,&app.player));
++        app.mouse_right=true;app.use_right(true);frames(&mut app,32,0.05);app.mouse_right=false;assert_eq!(phase(&app),Phase::Bad{level:1,ticks:120000});
++        frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Bad{level:1,ticks:119999});
++        app.player=Player::new(stage::feet(mat+IVec3::new(0,0,6)));app.fall_peak_y=app.player.pos.y;app.was_on_ground=false;ready(&mut app);
++        let wall=mat+IVec3::new(0,1,3);let lower=wall+IVec3::new(0,-1,0);
++        for p in [wall,lower]{app.world.set_block(p,STONE);}
++        assert_eq!(crate::raycast::trial_visual_known_ray(&app.world,app.player.eye(),mat).0,TrialVisualHit::Obstructed);
++        frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Bad{level:1,ticks:119998});
++        for p in [wall,lower]{app.world.set_block(p,GLASS);}
++        assert_eq!(crate::raycast::trial_visual_known_ray(&app.world,app.player.eye(),mat).0,TrialVisualHit::Matrix);
++        frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:18000});
++        frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17999});
++        assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),2);
++        reopen_title(&mut app,&entry);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17999});
++        assert!(app.omen_test_root.is_none());assert_eq!(app.omen_app.as_ref().unwrap().scope,RoomScope::Visual14);
++        assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),2);
++        println!("TRIAL_VISUAL14_PROCESS_OK authenticated_t=1 no_test_injection=1 landing_blocked=1 stone_blocked=1 glass_convert=1 native_reopen=1 debit1=1");
++    }
++
+     #[cfg(not(feature="qa-omen-visual14"))]
+     #[test]
+     fn omen_visual14_feature_off_refuses_fresh_native_marker_world(){
