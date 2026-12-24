@@ -1,0 +1,62 @@
+name: 'TechCraft QA: Muse stew adaptation on exact base'
+on:
+  push:
+    branches: ['dot/qa-stew-muse-adapt']
+permissions:
+  contents: read
+jobs:
+  stew:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Verify exact base patch and four file identities
+        run: |
+          $patch='jogo/qa/stew-muse-ac535057.patch'
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '210bf37a3ee232fb90c8934a8d6db75300c08e87d35c49ffc80d50b8c0337000'){throw 'patch hash'}
+          git apply --check --index $patch
+          if($LASTEXITCODE -ne 0){throw 'base mismatch'}
+          git apply --index $patch
+          if($LASTEXITCODE -ne 0){throw 'apply mismatch'}
+          $expected=@{
+            'jogo/TESTE-STEW-MUSE-ADAPT.md'='7d5554a7e6642ea62c2eaea2140342e280a3352f'
+            'jogo/src/crafting.rs'='9d8e8a70d5dcdb095144587f07cfec6df984719c'
+            'jogo/src/vela_corda.rs'='001e981d530a06971a742bfbcf21351b6658fa62'
+            'jogo/tests/dot_stew_muse_adapt.rs'='78bfa834d98e5d0b61699bceb65685f7756428f4'
+          }
+          foreach($file in $expected.Keys){if((git hash-object $file) -cne $expected[$file]){throw "file identity $file"}}
+          git diff --cached --check
+          if($LASTEXITCODE -ne 0){throw 'diff invalid'}
+          Write-Output 'STEW_MUSE_PATCH_OK parent=ac535057 files=4'
+      - name: Real recipes, held-use and native disk save/reopen
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --test dot_stew_muse_adapt -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'MUSE_STEW_CRAFT_OK flowers=13 permutations=624 recipes_committed=1248 refusals=6 ordinary=1 legacy=1') -or -not ($out -cmatch 'MUSE_STEW_NATIVE_OK effects=8 reopens=16 cancel=8 commits=8 exact_inventory=1 saturation_ticks=7 no_new_wire=1 duplicates=0')){throw 'stew proof'}
+      - name: Existing candle, flower, lead and stew unit tests
+        working-directory: jogo
+        run: |
+          cargo +stable test --locked --lib vela_corda::tests -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'vela corda regression'}
+      - name: Existing ordinary stew and held-use regressions
+        working-directory: jogo
+        run: |
+          cargo +stable test --locked --test dot_comer --test dot_cogumelos -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'ordinary food regression'}

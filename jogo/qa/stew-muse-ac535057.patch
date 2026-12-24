@@ -1,0 +1,248 @@
+diff --git a/jogo/TESTE-STEW-MUSE-ADAPT.md b/jogo/TESTE-STEW-MUSE-ADAPT.md
+new file mode 100644
+index 0000000..7d5554a
+--- /dev/null
++++ b/jogo/TESTE-STEW-MUSE-ADAPT.md
+@@ -0,0 +1,11 @@
++# QA: ensopado suspeito já registrado, Java 1.21.1
++
++Base `ac535057fb97489c89e0d4e28970a825f4c812ed`. Fonte factual auditada anteriormente no cliente oficial 1.21.1, SHA-1 `30c73b1c5da787909b2f73340419fdf13b9def88`: [relatório de auditoria existente](https://github.com/DavidSantos-44/techcraft/blob/ffe2101/docs/ensopado-suspeito-core-qa.md). Reutiliza somente os itens existentes; sem copiar JAR, receitas, texturas ou dados de terceiros.
++
++* Azaleia não é uma das 14 flores aceitas; remover somente a receita incorreta.
++* Flor-tocha (Item1707 existente) gera a mesma variante de visão noturna I por 100 ticks que a papoula.
++* Azure bluet exige cegueira I por 160 ticks. Não há efeito real de cegueira neste perfil; recusar a receita em vez de produzir fraqueza. Mantém o bloco, corante e os IDs 2227–2234 existentes. Tulipas continuam produzindo fraqueza; Item1929 genérico continua legível/consumível.
++* As demais 13 flores/oito efeitos representáveis usam a rota existente de inventário, craft e consumo. A identidade de efeito fica nos IDs, não num componente arbitrário: não anuncia suporte a múltiplos efeitos, dados importados, nomes vanilla como componentes, comércio ou fontes de loot. Não altera receitas de flor-olho de versões posteriores, nem Creative, nem mooshroom/arqueologia.
++* O teste usa 624 permutações reais de crafting 2×2 e 3×3, recusa sem débito e ensopado comum; consumo real de cada uma das oito variantes por 32 ticks, com cancelamento antes do último tick, nome persistido, inventário lotado, tigela e efeito ativos persistidos por dois reopens nativos. Efeitos periódicos usam o V52 já existente. Sem Item795/codec V117 antigo ou versão nova.
++
++Não integrar automaticamente em prévia geral: é branch QA independente, sem prova visual/App e sem correção da cegueira.
+diff --git a/jogo/src/crafting.rs b/jogo/src/crafting.rs
+index 80f56f9..9d8e8a7 100644
+--- a/jogo/src/crafting.rs
++++ b/jogo/src/crafting.rs
+@@ -1167,7 +1167,7 @@ pub fn recipes() -> Vec<Recipe> {
+         result.push(Recipe::shaped("trela",
+             &[&[fio,fio,None],&[fio,Some(it::ITEM_SLIME_BALL),None],&[None,None,fio]],
+             it::ITEM_LEAD,2));
+-        let flores=[crate::dye_palette::DANDELION_ITEM,it::ITEM_FLOWER]
++        let flores=[crate::dye_palette::DANDELION_ITEM,it::ITEM_FLOWER,it::ITEM_TORCHFLOWER]
+             .into_iter().chain((0..crate::vela_corda::FLOWERS.len()).map(crate::vela_corda::flower_item));
+         for flor in flores {
+             if let Some(stew)=crate::vela_corda::stew_from_flower(flor) {
+@@ -1175,10 +1175,8 @@ pub fn recipes() -> Vec<Recipe> {
+                     vec![it::ITEM_BOWL,it::ITEM_BROWN_MUSHROOM,it::ITEM_RED_MUSHROOM,flor],stew,1));
+             }
+         }
+-        // Azaleia no ensopado: sem efeito (ensopado generico).
+-        result.push(Recipe::shapeless("ensopado suspeito",
+-            vec![it::ITEM_BOWL,it::ITEM_BROWN_MUSHROOM,it::ITEM_RED_MUSHROOM,it::ITEM_AZALEA],
+-            it::ITEM_SUSPICIOUS_STEW,1));
++        // Java 1.21.1 small_flowers excludes azalea. Preserve the legacy
++        // generic stew ID but do not create it through a false recipe.
+         for (i,flor) in crate::vela_corda::FLOWERS.iter().enumerate() {
+             result.push(Recipe::shapeless(flor.dye.art().dye_name,
+                 vec![crate::vela_corda::flower_item(i)],flor.dye.dye(),1));
+diff --git a/jogo/src/vela_corda.rs b/jogo/src/vela_corda.rs
+index 6279081..001e981 100644
+--- a/jogo/src/vela_corda.rs
++++ b/jogo/src/vela_corda.rs
+@@ -172,6 +172,7 @@ pub fn candle_asset_id(color: DyeColor) -> &'static str {
+ 
+ /// Uma flor nova: bloco+item colocável, corante clássico e efeito
+ /// que ela dá ao ensopado suspeito (efeito, duração em segundos).
++/// `None`: efeito ainda não representado pelo registro atual.
+ #[derive(Clone, Copy, Debug)]
+ pub struct FlowerDef {
+     pub name: &'static str,
+@@ -180,7 +181,7 @@ pub struct FlowerDef {
+     pub color: [f32; 3],
+     /// Corante clássico da flor (1 flor → 1 corante).
+     pub dye: DyeColor,
+-    pub stew: (EffectKind, f32),
++    pub stew: Option<(EffectKind, f32)>,
+ }
+ 
+ /// Flores que faltavam para o ensopado clássico. Papoula é a
+@@ -188,18 +189,18 @@ pub struct FlowerDef {
+ /// do wither não nasce na geração (no clássico vem de morte causada
+ /// pelo wither — fonte ainda não implementada, ver relatório).
+ pub const FLOWERS: [FlowerDef; 11] = [
+-    FlowerDef { name: "orquidea azul", asset_id: "blue_orchid", color: [0.35, 0.62, 0.92], dye: DyeColor::LightBlue, stew: (EffectKind::Saturation, 0.35) },
+-    FlowerDef { name: "alio", asset_id: "allium", color: [0.72, 0.45, 0.92], dye: DyeColor::Magenta, stew: (EffectKind::FireResistance, 4.0) },
+-    FlowerDef { name: "tulipa vermelha", asset_id: "red_tulip", color: [0.85, 0.20, 0.18], dye: DyeColor::Red, stew: (EffectKind::Weakness, 9.0) },
+-    FlowerDef { name: "tulipa laranja", asset_id: "orange_tulip", color: [0.94, 0.52, 0.16], dye: DyeColor::Orange, stew: (EffectKind::Weakness, 9.0) },
+-    FlowerDef { name: "tulipa branca", asset_id: "white_tulip", color: [0.94, 0.94, 0.90], dye: DyeColor::LightGray, stew: (EffectKind::Weakness, 9.0) },
+-    FlowerDef { name: "tulipa rosa", asset_id: "pink_tulip", color: [0.95, 0.62, 0.76], dye: DyeColor::Pink, stew: (EffectKind::Weakness, 9.0) },
+-    FlowerDef { name: "margarida", asset_id: "oxeye_daisy", color: [0.96, 0.94, 0.82], dye: DyeColor::LightGray, stew: (EffectKind::Regeneration, 8.0) },
++    FlowerDef { name: "orquidea azul", asset_id: "blue_orchid", color: [0.35, 0.62, 0.92], dye: DyeColor::LightBlue, stew: Some((EffectKind::Saturation, 0.35)) },
++    FlowerDef { name: "alio", asset_id: "allium", color: [0.72, 0.45, 0.92], dye: DyeColor::Magenta, stew: Some((EffectKind::FireResistance, 4.0)) },
++    FlowerDef { name: "tulipa vermelha", asset_id: "red_tulip", color: [0.85, 0.20, 0.18], dye: DyeColor::Red, stew: Some((EffectKind::Weakness, 9.0)) },
++    FlowerDef { name: "tulipa laranja", asset_id: "orange_tulip", color: [0.94, 0.52, 0.16], dye: DyeColor::Orange, stew: Some((EffectKind::Weakness, 9.0)) },
++    FlowerDef { name: "tulipa branca", asset_id: "white_tulip", color: [0.94, 0.94, 0.90], dye: DyeColor::LightGray, stew: Some((EffectKind::Weakness, 9.0)) },
++    FlowerDef { name: "tulipa rosa", asset_id: "pink_tulip", color: [0.95, 0.62, 0.76], dye: DyeColor::Pink, stew: Some((EffectKind::Weakness, 9.0)) },
++    FlowerDef { name: "margarida", asset_id: "oxeye_daisy", color: [0.96, 0.94, 0.82], dye: DyeColor::LightGray, stew: Some((EffectKind::Regeneration, 8.0)) },
+     // Aciano: no clássico o efeito é salto (jump boost), não pressa.
+-    FlowerDef { name: "aciano", asset_id: "cornflower", color: [0.35, 0.45, 0.95], dye: DyeColor::Blue, stew: (EffectKind::Leaping, 6.0) },
+-    FlowerDef { name: "lirio do vale", asset_id: "lily_of_the_valley", color: [0.90, 0.96, 0.88], dye: DyeColor::White, stew: (EffectKind::Poison, 12.0) },
+-    FlowerDef { name: "rosa do wither", asset_id: "wither_rose", color: [0.22, 0.18, 0.22], dye: DyeColor::Black, stew: (EffectKind::Wither, 8.0) },
+-    FlowerDef { name: "flor azul-clara", asset_id: "azure_bluet", color: [0.82, 0.88, 0.96], dye: DyeColor::LightGray, stew: (EffectKind::Weakness, 9.0) },
++    FlowerDef { name: "aciano", asset_id: "cornflower", color: [0.35, 0.45, 0.95], dye: DyeColor::Blue, stew: Some((EffectKind::Leaping, 6.0)) },
++    FlowerDef { name: "lirio do vale", asset_id: "lily_of_the_valley", color: [0.90, 0.96, 0.88], dye: DyeColor::White, stew: Some((EffectKind::Poison, 12.0)) },
++    FlowerDef { name: "rosa do wither", asset_id: "wither_rose", color: [0.22, 0.18, 0.22], dye: DyeColor::Black, stew: Some((EffectKind::Wither, 8.0)) },
++    FlowerDef { name: "flor azul-clara", asset_id: "azure_bluet", color: [0.82, 0.88, 0.96], dye: DyeColor::LightGray, stew: None },
+ ];
+ 
+ pub fn flower_block(index: usize) -> BlockId {
+@@ -260,13 +261,15 @@ pub fn is_stew_item(item: ItemId) -> bool {
+ /// `None` se a flor não entra no ensopado clássico.
+ pub fn stew_from_flower(flower: ItemId) -> Option<ItemId> {
+     if let Some(i) = flower_index_of_item(flower) {
+-        return stew_variant_item(FLOWERS[i].stew.0);
++        // Azure bluet requires Blindness (160 ticks), not Weakness.
++        // Until the real effect can be represented, do not craft a false stew.
++        return stew_variant_item(FLOWERS[i].stew?.0);
+     }
+     match flower {
+         // Dente-de-leão e orquídea azul: saciedade.
+         crate::dye_palette::DANDELION_ITEM => stew_variant_item(EffectKind::Saturation),
+         // Papoula ("flor" genérica já existente): visão noturna.
+-        crate::item::ITEM_FLOWER => stew_variant_item(EffectKind::NightVision),
++        crate::item::ITEM_FLOWER | crate::item::ITEM_TORCHFLOWER => stew_variant_item(EffectKind::NightVision),
+         _ => None,
+     }
+ }
+@@ -476,8 +479,8 @@ mod tests {
+     #[test]
+     fn ensopado_efeito_classico_por_flor() {
+         // Dente-de-leão/orquídea azul saciedade, papoula visão
+-        // noturna, allium resistência ao fogo, tulipas e flor
+-        // azul-clara fraqueza, margarida regeneração, aciano SALTO
++        // noturna (também flor-tocha), allium resistência ao fogo, tulipas
++        // fraqueza, margarida regeneração, aciano SALTO
+         // (clássico; não pressa), lírio do vale veneno, rosa do
+         // wither murcha.
+         let casos: [(ItemId, EffectKind, f32); 13] = [
+@@ -493,13 +496,15 @@ mod tests {
+             (flower_item(7), EffectKind::Leaping, 6.0),
+             (flower_item(8), EffectKind::Poison, 12.0),
+             (flower_item(9), EffectKind::Wither, 8.0),
+-            (flower_item(10), EffectKind::Weakness, 9.0),
++            (crate::item::ITEM_TORCHFLOWER, EffectKind::NightVision, 5.0),
+         ];
+         for (flor, efeito, duracao) in casos {
+             let stew = stew_from_flower(flor).expect("flor do ensopado");
+             assert_eq!(stew_effect(stew), Some((efeito, duracao)), "flor {flor:?}");
+             assert!(is_stew_item(stew));
+         }
++        assert_eq!(stew_from_flower(flower_item(10)), None); // blindness not yet representable
++        assert_eq!(stew_from_flower(crate::item::ITEM_AZALEA), None);
+         assert_eq!(stew_effect(ITEM_SUSPICIOUS_STEW), None);
+         assert!(is_stew_item(ITEM_SUSPICIOUS_STEW));
+         // Hash do saque sempre cai numa variante com efeito.
+diff --git a/jogo/tests/dot_stew_muse_adapt.rs b/jogo/tests/dot_stew_muse_adapt.rs
+new file mode 100644
+index 0000000..78bfa83
+--- /dev/null
++++ b/jogo/tests/dot_stew_muse_adapt.rs
+@@ -0,0 +1,102 @@
++use jogo_voxel::{
++    alchemy::EffectKind as E, crafting::{recipes, CraftingGrid}, eating::{EatingCompletion,EatingUse},
++    item::{ItemId, ItemRegistry, ItemStack, ItemName, ITEM_BOWL, ITEM_BROWN_MUSHROOM,ITEM_RED_MUSHROOM,
++        ITEM_FLOWER,ITEM_TORCHFLOWER,ITEM_AZALEA,ITEM_SUSPICIOUS_STEW,ITEM_STONE,ITEM_MUSHROOM_STEW},
++    math::Vec3, save::{self,PlayerSave}, survival::SurvivalState, vela_corda::{self as stew,flower_item},world::World,
++};
++
++fn rows()->[(ItemId,E,u16);13]{[
++    (jogo_voxel::dye_palette::DANDELION_ITEM,E::Saturation,7),
++    (ITEM_FLOWER,E::NightVision,100),(ITEM_TORCHFLOWER,E::NightVision,100),
++    (flower_item(0),E::Saturation,7),(flower_item(1),E::FireResistance,80),
++    (flower_item(2),E::Weakness,180),(flower_item(3),E::Weakness,180),
++    (flower_item(4),E::Weakness,180),(flower_item(5),E::Weakness,180),
++    (flower_item(6),E::Regeneration,160),(flower_item(7),E::Leaping,120),
++    (flower_item(8),E::Poison,240),(flower_item(9),E::Wither,160),
++]}
++fn permutations(mut f:impl FnMut([usize;4])){
++    for a in 0..4{for b in 0..4{for c in 0..4{for d in 0..4{
++        let p=[a,b,c,d];let mut q=p;q.sort();if q==[0,1,2,3]{f(p);}
++    }}}}
++}
++fn grid(reg:&ItemRegistry, flower:ItemId, dim:usize, coords:[usize;4],count:u8)->CraftingGrid{
++    let mut g=CraftingGrid::new(dim,dim);
++    for (id,slot) in [ITEM_BOWL,ITEM_BROWN_MUSHROOM,ITEM_RED_MUSHROOM,flower].into_iter().zip(coords){g.cells[slot]=Some(ItemStack::new(reg,id,count));}
++    g
++}
++#[test]
++fn muse_stew_real_crafting_permutations_and_refusals(){
++    let r=ItemRegistry::new();let rs=recipes();let mut successes=0;
++    for (f,k,ticks) in rows(){
++        let expected=stew::stew_variant_item(k).unwrap();
++        assert_eq!(stew::stew_effect(expected),Some((k,f32::from(ticks)/20.)));
++        for dim in [2,3]{let slots=if dim==2{[0,1,2,3]}else{[0,2,6,8]};
++            permutations(|perm|{
++                let mut g=grid(&r,f,dim,perm.map(|i|slots[i]),2);let before=g.clone();
++                let preview=g.preview(&rs,&r).unwrap();assert_eq!((preview.item,preview.count),(expected,1));assert_eq!(g,before);
++                assert_eq!(g.craft_once(&rs,&r),Some(preview));
++                assert!(g.cells.iter().flatten().all(|s|s.count==1));assert_eq!(g.cells.iter().flatten().count(),4);
++                assert_eq!(g.craft_once(&rs,&r),Some(preview));assert!(g.cells.iter().all(Option::is_none));assert!(g.craft_once(&rs,&r).is_none());successes+=1;
++            });
++        }
++    }
++    assert_eq!(successes,624);
++    let mut refusals=0;
++    for f in [ITEM_AZALEA,flower_item(10),ITEM_STONE]{
++        for dim in [2,3]{let mut g=grid(&r,f,dim,[0,1,2,3],1);let before=g.clone();
++            assert!(g.preview(&rs,&r).is_none());assert!(g.craft_once(&rs,&r).is_none());assert_eq!(g,before);refusals+=1;}
++    }
++    let mut common=grid(&r,ITEM_FLOWER,2,[0,1,2,3],1);common.cells[3]=None;
++    assert_eq!(common.craft_once(&rs,&r).unwrap().item,ITEM_MUSHROOM_STEW);
++    assert!(r.get(ITEM_SUSPICIOUS_STEW).is_some());assert_eq!(stew::stew_effect(ITEM_SUSPICIOUS_STEW),None);
++    println!("MUSE_STEW_CRAFT_OK flowers=13 permutations={successes} recipes_committed=1248 refusals={refusals} ordinary=1 legacy=1");
++}
++
++#[test]
++fn muse_stew_real_eating_native_reopens_and_no_duplication(){
++    let r=ItemRegistry::new();let rs=recipes();let mut seen=Vec::new();
++    let dir=std::env::temp_dir().join(format!("tc-stew-muse-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    std::fs::create_dir(&dir).unwrap();
++    let path=dir.join("qa.dvxl");let p=Vec3::new(4.5,150.,4.5);
++    for (flower,kind,ticks) in rows(){
++        if seen.contains(&kind){continue;} seen.push(kind);
++        let mut g=grid(&r,flower,2,[0,1,2,3],1);let mut stack=g.craft_once(&rs,&r).unwrap();assert!(g.cells.iter().all(Option::is_none));
++        stack.name=ItemName::new("QA ensopado");
++        let mut state=SurvivalState::new();state.hunger=4.;state.saturation=0.;state.inventory.selected=0;
++        state.inventory.slots[0]=Some(stack);
++        for slot in &mut state.inventory.slots[1..]{*slot=Some(ItemStack::new(&r,ITEM_STONE,64));}
++        let world=World::new(813);let player=PlayerSave::new(p,0.,0.,p,state);
++        save::save_game(&world,&player,&Default::default(),&path).unwrap();
++        let source=std::fs::read(&path).unwrap();let native_version=save::save_version_of(&source).unwrap();
++        let mut loaded=save::load_game(&path).unwrap();assert_eq!(std::fs::read(&path).unwrap(),source);
++        let player=loaded.player.as_mut().unwrap();let state=&mut player.survival;
++        assert_eq!(state.inventory.slots[0],Some(stack));assert_eq!(state.inventory.slots[1..], vec![Some(ItemStack::new(&r,ITEM_STONE,64));state.inventory.slots.len()-1]);
++        let inventory=state.inventory.clone();let mut usefx=EatingUse::default();assert!(usefx.begin(state,&r));
++        for _ in 0..31{assert!(usefx.advance(0.05,true,state,&r).is_none());}
++        assert_eq!(state.inventory,inventory);assert_eq!(state.hunger,4.);assert!(state.effects.is_empty());
++        // Releasing on last tick is non-consuming, then a fresh full use.
++        assert!(usefx.advance(0.05,false,state,&r).is_none());assert_eq!(state.inventory,inventory);
++        assert!(usefx.begin(state,&r));for _ in 0..31{assert!(usefx.advance(0.05,true,state,&r).is_none());}
++        assert_eq!(usefx.advance(0.05,true,state,&r),Some(EatingCompletion{item:stack.item,consumed:true}));
++        assert_eq!(state.inventory.slots[0],Some(ItemStack::new(&r,ITEM_BOWL,1)));
++        assert_eq!(state.inventory.slots[1..],inventory.slots[1..]);assert_eq!(state.hunger,10.);assert!((state.saturation-7.2).abs()<1e-6);
++        let effect=state.effects.get(kind).unwrap();assert_eq!(effect.amplifier,0);assert!((effect.remaining-f32::from(ticks)/20.).abs()<1e-6);
++        assert!(!usefx.begin(state,&r));assert!(usefx.advance(0.05,true,state,&r).is_none());
++        // Native save, not the old STW2 sidecar. Both bowl and effect survive.
++        save::save_game(&loaded.world,player,&loaded.furnaces,&path).unwrap();
++        let next=std::fs::read(&path).unwrap();
++        let expected_version=if matches!(kind,E::Poison|E::Regeneration|E::Wither){save::SAVE_VERSION_EFFECT_PHASE}else{native_version};
++        assert_eq!(save::save_version_of(&next),Some(expected_version));
++        let reopened=save::load_game(&path).unwrap();assert_eq!(std::fs::read(&path).unwrap(),next);
++        let mut state=reopened.player.unwrap().survival;
++        assert_eq!(state.inventory.slots[0],Some(ItemStack::new(&r,ITEM_BOWL,1)));
++        assert_eq!(state.inventory.slots[1..],inventory.slots[1..]);
++        assert_eq!(state.effects.get(kind).unwrap().amplifier,0);assert!((state.effects.get(kind).unwrap().remaining-f32::from(ticks)/20.).abs()<1e-6);
++        if kind==E::Saturation{
++            for _ in 0..7{state.tick(0.05);}
++            assert_eq!(state.hunger,17.);assert!(!state.effects.has(kind));
++        }
++    }
++    assert_eq!(seen.len(),8);std::fs::remove_dir_all(dir).unwrap();
++    println!("MUSE_STEW_NATIVE_OK effects=8 reopens=16 cancel=8 commits=8 exact_inventory=1 saturation_ticks=7 no_new_wire=1 duplicates=0");
++}
