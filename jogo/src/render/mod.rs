@@ -2501,6 +2501,8 @@ struct App {
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
+    #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:Option<husk_fresh_qa::Session>,
+    #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:Option<std::path::PathBuf>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
     advancement_screen:Option<crate::hud::advancement_screen::Screen>,
     #[cfg(test)]
@@ -2828,6 +2830,8 @@ impl App {
             advancement_session:None,
             magic_qa:None,
             #[cfg(test)] magic_test_root:None,
+            #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:None,
+            #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:None,
             advancement_toasts:Default::default(),
             advancement_screen:None,
             #[cfg(test)]
@@ -3317,7 +3321,14 @@ impl App {
                         timing.occupied.at(crate::chunk::ChunkPos::from_world(at.x,at.z),self.world.is_resident(at)))
                 });
                 match effective{Some(e)=>crate::husk::hunger_ticks(true,true,Some(e)),
-                    None=>crate::husk::hunger_ticks_without_regional_clock(true,true,self.settings.difficulty)}
+                    None=>{
+                        #[cfg(feature="qa-husk-fresh-evidence")]
+                        {if let Some(trial)=self.husk_fresh_trial.as_ref(){
+                            trial.duration(self.settings.difficulty,self.day.day_index,self.day.time_of_day).unwrap_or(0)
+                        }else{crate::husk::hunger_ticks_without_regional_clock(true,true,self.settings.difficulty)}}
+                        #[cfg(not(feature="qa-husk-fresh-evidence"))]
+                        {crate::husk::hunger_ticks_without_regional_clock(true,true,self.settings.difficulty)}
+                    }}
             }).max().unwrap_or(0);
             if hunger>0{self.survival.effects.apply_java_duration(EffectKind::Hunger,0,hunger as f32/20.);}
         }
@@ -9943,6 +9954,8 @@ impl App {
             return;
         }
         self.magic_qa=None;
+        #[cfg(feature="qa-husk-fresh-evidence")]
+        if let Some(trial)=self.husk_fresh_trial.as_mut(){trial.invalidate();}
         // O endereço da sessão pertence à dimensão de origem, não
         // a uma eventual mesa legada nas mesmas coordenadas no destino.
         if self.enchant_open.is_some() || self.ender_chest_open.is_some() {
@@ -11224,6 +11237,8 @@ impl App {
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
+                #[cfg(feature="qa-husk-fresh-evidence")]
+                {self.husk_fresh_trial=self.reopened_fresh_husk(path,loaded.base_seed);}
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){
@@ -11922,6 +11937,13 @@ impl App {
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
         if self.advancement_screen.is_some(){return;}
+        #[cfg(feature="qa-husk-fresh-evidence")]
+        if self.screen==ShellScreen::Playing&&!self.survival.is_dead(){
+            if let Some(trial)=self.husk_fresh_trial.as_mut(){
+                if self.world.dimension!=Dimension::Overworld||self.survival.mode!=GameMode::Survival{trial.invalidate();}
+                else{trial.observe(dt,self.day.day_index,self.day.time_of_day);}
+            }
+        }
         #[cfg(feature="experimental-jukebox-audio")]
         if self.screen==ShellScreen::Playing{self.jukebox_notice.advance(dt);}
         #[cfg(feature="experimental-jukebox")]
@@ -25708,6 +25730,7 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+#[cfg(feature="qa-husk-fresh-evidence")] mod husk_fresh_qa;
 
 #[cfg(feature="qa-cidade-ancestral")]
 mod cidade;

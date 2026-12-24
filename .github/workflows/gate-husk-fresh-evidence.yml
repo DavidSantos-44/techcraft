@@ -1,0 +1,35 @@
+name: "TechCraft QA: proven early Husk regional interval"
+on:
+  push:
+    branches: ['dot/qa-husk-fresh-evidence']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Verified interval using native regional solver
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-husk-fresh-evidence husk_fresh_bound_is_exact_only_over_proven_interval -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'HUSK_FRESH_BOUND_OK points=120 early_easy=0 normal=140 hard=280 unknown=none blocked=0 backward=refused expired=refused')){throw 'regional interval'}
+      - name: Existing Husk rules unchanged
+        run: cargo +stable test --locked --lib husk -- --nocapture --test-threads=1
+      - name: App route compiled without unrelated broken example test initializers
+        run: cargo +stable check --locked --lib --features render,audio,qa-husk-fresh-evidence,experimental-hidden-effects,experimental-beacon-parity
+      - name: Normal render feature off
+        run: cargo +stable check --locked --lib --features render,audio
