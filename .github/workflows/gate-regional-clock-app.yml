@@ -44,7 +44,7 @@ jobs:
             'jogo/src/regional_clock_qa.rs'='4117d2adb8eac285c50fadc4653c4e78f936eb82'
             'jogo/src/render/mod.rs'='c1dda069481edf956dd10e694cde43a5e0536b3c'
             'jogo/src/render/regional_clock_app.rs'='03077c0f729ec2a64c4efb0b6c093d073dd124c2'
-            'jogo/src/render/regional_clock_app_test.rs'='21f2c243d984b3d09629f734bc84fd2170905'
+            'jogo/src/render/regional_clock_app_test.rs'='21f2c243d984b3d32d09629f734bc84fd2170905'
             'jogo/src/render/shell_ui.rs'='3c817b25248885db2b6067b2e251695a40d659b0'
           }
           foreach($file in $expected.Keys){if((git hash-object $file) -cne $expected[$file]){throw "file identity $file"}}
