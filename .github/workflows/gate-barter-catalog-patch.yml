@@ -1,0 +1,67 @@
+name: "TechCraft QA: strict local barter catalogue and escrow"
+on:
+  push:
+    branches: ['dot/qa-barter-catalog-patch']
+permissions:
+  contents: read
+jobs:
+  catalogue:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Apply exact QA-only patch and verify each file
+        run: |
+          $patch='jogo/qa/barter-catalog-df91296.patch'
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '4e90c6e442941d7a63525033f21ef55b3a7d68ecf6eff26585beb74383f4952c'){throw 'patch hash'}
+          git apply --check --index $patch
+          if($LASTEXITCODE -ne 0){throw 'base mismatch'}
+          git apply --index $patch
+          if($LASTEXITCODE -ne 0){throw 'apply mismatch'}
+          $expected=@{
+            'jogo/TESTE-BARTER-CATALOG-QA.md'='dc08f1a2c66aed9351f1f8184136d43a23cb986f'
+            'jogo/examples/qa_barter_catalog.rs'='faa506752e7a0adee8eb32bead3d34900415aa32'
+            'jogo/src/fauna_infernal.rs'='b4d50bd9b168b4923d9e3916ba69977775f06372'
+            'jogo/src/mobs.rs'='09d258512a4b52bdfb7e8c6325ac30d47aaf8c94'
+            'jogo/src/vanilla_data.rs'='55cfecdfc76b75688bf8ca19973ce8be08f3d56d'
+            'jogo/src/vanilla_loot.rs'='f75e64ef2879a5e0aa0ca08fff3c351518e2c040'
+          }
+          foreach($file in $expected.Keys){if((git hash-object $file) -cne $expected[$file]){throw "file identity $file"}}
+          git diff --cached --check
+          if($LASTEXITCODE -ne 0){throw 'diff invalid'}
+          Write-Output "BARTER_PATCH_EXACT_OK files=6 parent=df91296"
+      - name: Local loader synthetic complete table, identity and refusals
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-barter-escrow barter_catalog_qa_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'BARTER_CATALOG_LOADER_OK path=1 synthetic_entries=2 seeds=256 repeated=256 exact_counts=256 no_legacy=1') -or -not ($out -cmatch 'BARTER_CATALOG_MAPPING_OK existing=6 scoped_alias=1 global_alias=0 metadata_unmapped=1') -or -not ($out -cmatch 'BARTER_CATALOG_STRICT_OK invalid=15 wrong_key=1 duplicate_file=1 partial_rewards=0')){throw 'catalogue proof'}
+      - name: Actual mob escrow, RNG, no loss and existing fauna
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-barter-escrow fauna_infernal:: -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'BARTER_QA_EXACT_OK debit=1 remain=2 elapsed=119 payout_tick=120 catalog_rng_equal=1 duplicates=0 named_escrow=1') -or -not ($out -cmatch 'BARTER_QA_CONSERVATION_OK alarm_refund=1 named_exact=1 projection_repeat=1 live_unchanged=1 reopen_gold=1 deadline_reward=1 reopen_reward=1 duplicates=0') -or -not ($out -cmatch 'BARTER_QA_NEGATIVE_OK invalid_debit=0 full_preserved=1 duplicate_refused=1 wrong_scope=1 wrong_owner=1 foreign_freeze=1 death_refund=1 direct_death_once=1 despawn_refund=1 scope_exit_refund=1') -or -not ($out -cmatch 'BARTER_CATALOG_ABSENT_OK variants=3 debit=0 rng=0 escrow=0 motion=0') -or -not ($out -cmatch 'BARTER_CATALOG_ROLL_REFUSED_OK refund=1 rng_restored=1 duplicate=0')){throw 'barter conservation'}
+      - name: Read-only audit example and default build
+        working-directory: jogo
+        run: |
+          cargo +stable check --locked --features qa-barter-escrow --example qa_barter_catalog
+          if($LASTEXITCODE -ne 0){throw 'audit example'}
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'default'}
