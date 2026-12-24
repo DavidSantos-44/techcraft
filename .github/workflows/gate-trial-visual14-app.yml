@@ -91,11 +91,7 @@ jobs:
           grep -Eq '^(test .* \.\.\. )?TRIAL_VISUAL14_QUERY_CPU samples=64 iterations_per_sample=1024 max_cells=[1-9][0-9]* p50_ns=[0-9.]+ p95_ns=[0-9.]+$' visual14.log
           grep -Eq '^(test .* \.\.\. )?TRIAL_VISUAL14_SIGNED_APP_OK landing_blocked=2 strict14_refused=2 partial_refused=2 stone_refused=2 creative_refused=2 clear_convert=1 glass_convert=1 legacy_distant_refused=2 one_conversion=2 no_duplicate=2 native_reopens=2 cross_scope_refused=4 actual_wrong_path_refused=2 marker_refused=4 source_unchanged=2$' visual14.log
           cargo +stable test --locked --features "$f" --lib trial_visual14_actual_query_unknown_corner_partial_and_unloaded -- --nocapture --test-threads=1 | tr -d '\r' | tee visual-ray.log
-          grep -Eq '^(test .* \.\.\. )?TRIAL_VISUAL14_RAY_FAIL_CLOSED_OK corner=1 boundary=1 unloaded=1 partial=1 resident_clear=2 -- --nocapture --test-threads=1 | tr -d '\r' | tee adjacent.log
-          grep -Eq '^(test .* \.\.\. )?OMEN_GRAFT_APP_OK owner=1 frame20=20 frame60=20 half_reopens=4 pause=5 dimensions_each=3 active_reopens=4 captain=1 direct=0 drink32=1 wait599=1 expiry600=1 trial18000=1 milk32=1 control_unchanged=1$' adjacent.log
-          cargo +stable test --locked --features "$f" --lib omen_app_trial_requires_resident_clear_adjacent_matrix -- --nocapture
-          cargo +stable test --locked --features "$f" --lib omn1_exact_phase_and_legacy_bytes -- --nocapture
- visual-ray.log
+          grep -Eq '^(test .* \.\.\. )?TRIAL_VISUAL14_RAY_FAIL_CLOSED_OK corner=1 boundary=1 unloaded=1 partial=1 resident_clear=2$' visual-ray.log
           cargo +stable test --locked --features "$f" --lib omen_app_signed_real_drink_and_shared_clock -- --nocapture --test-threads=1 | tr -d '\r' | tee adjacent.log
           grep -Eq '^(test .* \.\.\. )?OMEN_GRAFT_APP_OK owner=1 frame20=20 frame60=20 half_reopens=4 pause=5 dimensions_each=3 active_reopens=4 captain=1 direct=0 drink32=1 wait599=1 expiry600=1 trial18000=1 milk32=1 control_unchanged=1$' adjacent.log
           cargo +stable test --locked --features "$f" --lib omen_app_trial_requires_resident_clear_adjacent_matrix -- --nocapture
