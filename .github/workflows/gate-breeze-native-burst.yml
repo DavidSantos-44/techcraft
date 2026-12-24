@@ -23,12 +23,12 @@ jobs:
           patch=qa-trabalho/integracao/breeze-native-burst.delta
           git config core.autocrlf false
           git cat-file blob "HEAD:$patch" > "$patch"
-          python -c "import hashlib,pathlib;assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='c15a138a59adef68da607d82b56498f9512d6c325db2165e4fae275cb26b34c4'"
+          python -c "import hashlib,pathlib;assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='48f110a6c8c1a46064150f2538e51c1453812c61cf4753949f4251e499310217'"
           git rm --cached -- "$patch" .github/workflows/gate-breeze-native-burst.yml
           test "$(git write-tree)" = 79e667490d05467cde87989fd2d9be73d680f2e1
           git apply --cached --check "$patch"
           git apply --cached "$patch"
-          test "$(git write-tree)" = 495b26dcc428c85f80cd2fdc98cf4054357632f9
+          test "$(git write-tree)" = 73e16ce8337eb36d3772e2873126ef4a8d1ede30
           git checkout-index -a -f
       - run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2

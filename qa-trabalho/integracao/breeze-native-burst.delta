@@ -172,10 +172,10 @@ index 91278d1..322a3be 100644
  #[cfg(feature="qa-cidade-ancestral")]
 diff --git a/jogo/src/render/breeze_resident_qa.rs b/jogo/src/render/breeze_resident_qa.rs
 new file mode 100644
-index 0000000..c82fb01
+index 0000000..3202152
 --- /dev/null
 +++ b/jogo/src/render/breeze_resident_qa.rs
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,386 @@
 +//! QA-only native resident Breeze. Actual App melee and projectile tick
 +//! hooks exist only in test builds. No model, normal registry or fake jump.
 +use super::*;
@@ -339,11 +339,14 @@ index 0000000..c82fb01
 +                                    // Check the complete plan before ANY direct damage
 +                                    // or impulse. Never substitute a guessed burst.
 +                                    let Some(plan)=t.burst_plan else{continue;};
-+                                    if plan.center!=f.pos||f.owner!=t.actor.id||!plan.apply(self,t.actor.pos){continue;}
++                                    if plan.center!=f.pos||f.owner!=t.actor.id||!plan.revalidate(self,t.actor.pos){continue;}
 +                                    if let Some(a)=t.player_damage.admit(b::DIRECT_CONTACT_DAMAGE,false){
 +                                        let amount=match a{Admission::Full(x)|Admission::Difference(x)=>x};
 +                                        self.survival.damage(amount);
 +                                    }
++                                    // Vanilla direct hit is resolved before explosion,
++                                    // after the complete plan was verified atomically.
++                                    plan.apply_certified(self);
 +                                    t.settled_bursts+=1;t.burst_plan=None;t.flight=None;
 +                                }else{
 +                                    if let Some(a)=t.player_damage.admit(b::DIRECT_CONTACT_DAMAGE,false){
@@ -638,7 +641,7 @@ index 88f141b..b29378f 100644
      use super::*;
 diff --git a/jogo/src/render/wind_burst_qa.rs b/jogo/src/render/wind_burst_qa.rs
 new file mode 100644
-index 0000000..175567c
+index 0000000..241dbb2
 --- /dev/null
 +++ b/jogo/src/render/wind_burst_qa.rs
 @@ -0,0 +1,156 @@
@@ -668,29 +671,29 @@ index 0000000..175567c
 +// is deliberately refused, rather than inventing Java clip epsilon.
 +fn voxel_intersection(from:V,to:V,at:IVec3)->Option<bool>{
 +    let mins=[at.x as f64,at.y as f64,at.z as f64];
-+    let mut lo=0f64;let mut hi=1f64;
++    let mut lo=0f64;let mut hi=1f64;let mut boundary=false;
 +    for i in 0..3{
 +        let d=to[i]-from[i];
 +        if d==0.{
 +            if from[i]<mins[i]||from[i]>mins[i]+1.{return Some(false);}
-+            if from[i]==mins[i]||from[i]==mins[i]+1.{return None;}
++            if from[i]==mins[i]||from[i]==mins[i]+1.{boundary=true;}
 +        }else{
 +            let x=(mins[i]-from[i])/d;let y=(mins[i]+1.-from[i])/d;
 +            lo=lo.max(x.min(y));hi=hi.min(x.max(y));
 +            if hi<lo{return Some(false);}
 +        }
 +    }
-+    if (hi-lo).abs()<1e-10||lo<=1e-10||hi>=1.-1e-10{return None;}
++    if boundary||(hi-lo).abs()<1e-10||lo<=1e-10||hi>=1.-1e-10{return None;}
 +    Some(true)
 +}
 +fn clear_ray(w:&World,a:V,b:V)->Option<bool>{
-+    let mut hits=false;
++    let mut hits=false;let mut boundary=false;
 +    cell_box(w,a,b,|p,id|{
 +        if !supported(id){return None;}
-+        if id!=AIR&&voxel_intersection(a,b,p)?{hits=true;}
++        if id!=AIR{match voxel_intersection(a,b,p){Some(true)=>hits=true,Some(false)=>{},None=>boundary=true}}
 +        Some(())
 +    })?;
-+    Some(!hits)
++    if hits{Some(false)}else if boundary{None}else{Some(true)}
 +}
 +#[derive(Clone,Copy,Debug,PartialEq,Eq)]
 +pub(super) struct Exposure { pub clear:u16,pub samples:u16 }
@@ -728,7 +731,7 @@ index 0000000..175567c
 +    /// is < 6 for power3 (initial energy <3.9, step0.3, loss>=0.225).
 +    /// ±7 covers every possible block effect, not a guessed selection.
 +    pub(super) fn prepare(app:&App,center:Vec3,owner:Vec3)->Option<Self>{
-+        if app.survival.mode!=GameMode::Survival||app.player.seated||!app.mobs.is_empty()||app.endgame.boss.is_some()
++        if app.survival.mode!=GameMode::Survival||app.survival.health<=1.||app.player.seated||app.player.sneaking||app.player.gliding||app.player.in_water||!app.mobs.is_empty()||app.endgame.boss.is_some()
 +            ||app.wither.is_some()||!app.drops.is_empty()||!app.orbs.is_empty()
 +            ||!app.world.item_frames().is_empty()||!app.world.paintings().is_empty()||!app.world.armor_stands().is_empty()
 +            ||!app.horses.records().is_empty()||app.boats.records().len()!=0||app.carts.records().len()!=0||app.cod.records().next().is_some()
@@ -738,18 +741,18 @@ index 0000000..175567c
 +            ||(owner-center).length()<=6.{return None;}
 +        let c=xyz(center);
 +        cell_box(&app.world,c.map(|x|x-7.),c.map(|x|x+7.),|_,id|supported(id).then_some(()))?;
-+        let bb=app.player.aabb();
-+        let seen=exposure(&app.world,c,xyz(bb.min),xyz(bb.max))?;
-+        let delta_tick=impulse(c,xyz(app.player.pos),f64::from(app.player.eye().y),seen,app.player.flying,0.)?;
++        let feet=xyz(app.player.pos);let hw=f64::from(crate::physics::PLAYER_HALF_WIDTH);
++        let min=[feet[0]-hw,feet[1],feet[2]-hw];let max=[feet[0]+hw,feet[1]+f64::from(crate::physics::PLAYER_HEIGHT),feet[2]+hw];
++        let seen=exposure(&app.world,c,min,max)?;
++        let delta_tick=impulse(c,feet,feet[1]+f64::from(crate::physics::EYE_HEIGHT),seen,app.player.flying,0.)?;
 +        Some(Self{center,player_pos:app.player.pos,exposure:seen,delta_tick})
 +    }
-+    pub(super) fn apply(&self,app:&mut App,owner:Vec3)->bool{
-+        if Self::prepare(app,self.center,owner).as_ref()!=Some(self){return false;}
++    pub(super) fn revalidate(&self,app:&App,owner:Vec3)->bool{Self::prepare(app,self.center,owner).as_ref()==Some(self)}
++    pub(super) fn apply_certified(&self,app:&mut App){
 +        // Engine stores blocks/second, Java delta movement is blocks/tick.
 +        // Immediate motion only; no claim about later engine movement.
 +        let v=self.delta_tick;
 +        app.player.vel=app.player.vel+Vec3::new(v[0]as f32,v[1]as f32,v[2]as f32)*20.;
-+        true
 +    }
 +}
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
