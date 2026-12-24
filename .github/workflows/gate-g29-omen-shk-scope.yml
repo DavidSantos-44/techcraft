@@ -1,0 +1,91 @@
+name: QA Omen independent SHK scope
+on:
+  push:
+    branches: [dot/qa-g29-omen-shk-scope]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stage:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      DADOS_MINECRAFT: 'off'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-qa-clock-graft
+          save-if: 'false'
+      - name: Exact reconciliation over e895
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat jogo/qa/omen-full-e895-g29.part{0,1,2,3} > "$RUNNER_TEMP/omen-full.patch"
+          printf '%s  %s\n' '8e25ae4e52d85ba6d43ad479eb17b748b34ce34f27fbb96d717b6456c06b7d5a' "$RUNNER_TEMP/omen-full.patch" | sha256sum -c
+          git apply --check --index "$RUNNER_TEMP/omen-full.patch"
+          git apply --index "$RUNNER_TEMP/omen-full.patch"
+          count=0
+          while read -r hash file; do
+            test "$(git hash-object "$file")" = "$hash"
+            count=$((count+1))
+          done < jogo/qa/omen-full-e895-g29.blobs
+          test "$count" = 26
+          git diff --cached --check
+          echo 'OMEN_G29_PATCH_OK files=26'
+          printf '%s  %s\n' 'e54c5ba9d4c886ff27729c358da473b1327836ba2b782bdca10e50001ca257d3' 'jogo/qa/omen-g29-owner-fix.delta' | sha256sum -c
+          git apply --check --index jogo/qa/omen-g29-owner-fix.delta
+          git apply --index jogo/qa/omen-g29-owner-fix.delta
+          count=0
+          while read -r hash file; do
+            test "$(git hash-object "$file")" = "$hash"
+            count=$((count+1))
+          done < jogo/qa/omen-full-e895-g29-v2.blobs
+          test "$count" = 27
+          git diff --cached --check
+          echo 'OMEN_G29_OWNER_PATCH_OK files=27'
+          printf '%s  %s\n' '2423c37dbef0697dd05e1d19d86ba9ec691c773713e82d3b043245125bb9cdc5' 'jogo/qa/omen-g29-native-origin.delta' | sha256sum -c
+          git apply --check --index jogo/qa/omen-g29-native-origin.delta
+          git apply --index jogo/qa/omen-g29-native-origin.delta
+          count=0
+          while read -r hash file; do
+            test "$(git hash-object "$file")" = "$hash"
+            count=$((count+1))
+          done < jogo/qa/omen-full-e895-g29-v3.blobs
+          test "$count" = 27
+          git diff --cached --check
+          echo 'OMEN_G29_NATIVE_ORIGIN_PATCH_OK files=27'
+      - name: Actual independent SHK archive seal and CRC-correct reader scope
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' '135fc3fa1d3ea2b6c9c679e4498e70e92e1aa032f6d210c6514b4f7a57185de3' 'qa/omen-g29-shk-scope.delta' | sha256sum -c
+          cd ..
+          git apply --check --index jogo/qa/omen-g29-shk-scope.delta
+          git apply --index jogo/qa/omen-g29-shk-scope.delta
+          git diff --cached --check
+          cd jogo
+          f=qa-omen-app
+          cargo +stable test --locked --features "$f" --lib omn_scope_refuses_independent_shk_archive_even_without_items -- --nocapture --test-threads=1 | tr -d '\r' | tee scope.log
+          grep -Eq '^(test .* \.\.\. )?OMN_SHK_SCOPE_OK ordinary_unchanged=1 itemless_refused=4 actual_seal_refused=4 native_reopen_exact=4$' scope.log
+          cargo +stable test --locked --features "$f" --lib shulker_actual_seal_and_forged_reader_reject_itemless_omen_capsules -- --nocapture --test-threads=1 | tr -d '\r' | tee real.log
+          grep -Eq '^(test .* \.\.\. )?OMN_SHK_ACTUAL_OK packed1=1 legacy_exact=1 seal_refused4=1 forged_crc_reader_refused4=1$' real.log
+          cargo +stable test --locked --features "$f" --lib shulker_projection_astra_scope_and_hidden_payload_negative -- --nocapture --test-threads=1
