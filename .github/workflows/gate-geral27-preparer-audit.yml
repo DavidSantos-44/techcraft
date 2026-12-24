@@ -1,0 +1,60 @@
+name: "TechCraft QA: audit every legacy scene preparer in one pass"
+on:
+  push:
+    branches: ["dot/qa-geral27-preparer-audit"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  preparers:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Build and audit every one-argument preparer without packaging
+        run: |
+          $files=@('monta-previa-geral.ps1','prepare-geral18-scenes.ps1','prepare-geral19-scenes.ps1','prepare-geral20-scenes.ps1','prepare-geral21-scenes.ps1','prepare-geral22-scenes.ps1','prepare-geral23-scenes.ps1')
+          $specs=@()
+          foreach($file in $files){
+            $src=Get-Content -LiteralPath (Join-Path 'qa/visual-b' $file) -Raw
+            foreach($m in [regex]::Matches($src,"@\('(dot_qa_[a-z0-9_]+)','(qa-[a-z0-9-]+)','([^']+)'\)")){
+              $specs+=@(@{Tool=$m.Groups[1].Value;Slug=$m.Groups[2].Value;Marker=$m.Groups[3].Value})
+            }
+          }
+          $specs+=@(@{Tool='dot_qa_magic_combat';Slug='qa-janela-de-dano-magico';Marker='MAGIC_QA_PREPARE_OK signature=1 witch=1 potions=8 armor=1 reopens=1 signed_root=1 signed_world=1'})
+          if($specs.Count -lt 40 -or @($specs.Tool|Sort-Object -Unique).Count -ne $specs.Count){throw "Invalid diagnostic inventory $($specs.Count)"}
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          $args2=@('build','--locked','--features',$features)
+          foreach($s in $specs){$args2+=@('--example',$s.Tool)}
+          cargo +stable @args2
+          if($LASTEXITCODE -ne 0){throw 'Diagnostic preparer compilation'}
+          $failed=@()
+          foreach($s in $specs){
+            $root=Join-Path $env:RUNNER_TEMP ('tc-preparer-audit-'+$s.Tool+'-'+[guid]::NewGuid().ToString('N'))
+            $stdout="$root.out";$stderr="$root.err"
+            $exe=(Get-Item -LiteralPath ("target/debug/examples/"+$s.Tool+'.exe')).FullName
+            $p=Start-Process -FilePath $exe -ArgumentList ('"'+$root+'"') -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
+            $out=Get-Content -LiteralPath $stdout -Raw
+            $err=Get-Content -LiteralPath $stderr -Raw
+            $good=$p.ExitCode -eq 0 -and @($out -split '\r?\n') -ccontains $s.Marker -and (Test-Path -LiteralPath (Join-Path $root "mundos/$($s.Slug)/mundo.dvxl"))
+            Write-Output "PREPARER_AUDIT tool=$($s.Tool) exit=$($p.ExitCode) exact=$([int]$good)"
+            if(-not $good){$failed+=@($s.Tool);Write-Output $out;Write-Output $err}
+          }
+          Write-Output "PREPARER_AUDIT_TOTAL count=$($specs.Count) passed=$($specs.Count-$failed.Count) failed=$($failed.Count) names=$($failed -join ',')"
+          if($failed.Count){throw 'One or more scenes need causal correction; no package created'}
