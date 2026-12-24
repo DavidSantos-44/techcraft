@@ -103,6 +103,60 @@ pub fn block_segment(world:&crate::world::World, flight:Flight)->BlockSegment{
     if hit.id==crate::block::END_GATEWAY {BlockSegment::Gateway(hit)}else{BlockSegment::Block(hit)}
 }
 
+/// Non-mutating arbitration of the actual resident TechCraft terrain,
+/// ordinary mob AABBs and hanging geometry. This is an engine contact
+/// adapter, not a claim that every Java entity is pickable or has this
+/// hit margin. The owner is not in the mob list. Special entities and
+/// portal transitions are deliberately not resolved by this adapter.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub enum SegmentContact {
+    Clear(Flight),
+    Block(crate::raycast::RayHit),
+    Gateway(crate::raycast::RayHit),
+    Mob(u64),
+    Hanging(crate::painting::HangingTarget),
+    Pending(crate::math::IVec3),
+    Invalid,
+}
+pub fn resident_contact(world:&crate::world::World, flight:Flight,
+    mobs:&[crate::mobs::Mob])->SegmentContact{
+    use crate::math::Vec3;
+    let origin=Vec3::new(flight.position[0] as f32,flight.position[1] as f32,flight.position[2] as f32);
+    let delta=Vec3::new(flight.motion[0] as f32,flight.motion[1] as f32,flight.motion[2] as f32);
+    let distance=delta.length();
+    if !crate::vehicle::finite(origin)||!crate::vehicle::finite(delta)||!distance.is_finite(){
+        return SegmentContact::Invalid;
+    }
+    if !world.is_resident(origin.block_pos()){return SegmentContact::Pending(origin.block_pos());}
+    let advance=|| flight.advance_clear(crate::block::is_water(world.get_block(origin.block_pos())))
+        .map_or(SegmentContact::Invalid,SegmentContact::Clear);
+    if distance<1e-6{return advance();}
+    let direction=delta*(1./distance);
+    let block=crate::raycast::raycast_pearl_kinematics_block(world,origin,direction,distance);
+    let cutoff=block.map_or(distance,|hit|hit.distance);
+    // A candidate strictly before the block/unknown boundary is known
+    // even when later cells are absent. Never create a terminal contact
+    // at the absent boundary itself.
+    let hanging=world.projectile_hanging_hit(origin,direction,cutoff)
+        .filter(|(_,d)|block.is_none()||*d<cutoff);
+    let limit=hanging.map_or(cutoff,|(_,d)|d);
+    let terminal=block.is_some()||hanging.is_some();
+    let mob=mobs.iter()
+        .filter(|m|m.health.is_finite()&&m.health>0.&&crate::vehicle::finite(m.pos)
+            &&world.is_resident(m.pos.block_pos()))
+        .filter_map(|m|crate::endgame::ray_hit_aabb(m.aabb(),origin,direction,limit)
+            .filter(|d|d.is_finite()&&(!terminal||*d<limit)).map(|d|(m.id,d)))
+        .min_by(|a,b|a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    if let Some((id,_))=mob{return SegmentContact::Mob(id);}
+    if let Some((target,_))=hanging{return SegmentContact::Hanging(target);}
+    match block {
+        Some(hit) if !world.is_resident(hit.block)=>SegmentContact::Pending(hit.block),
+        Some(hit) if hit.id==crate::block::END_GATEWAY=>SegmentContact::Gateway(hit),
+        Some(hit)=>SegmentContact::Block(hit),
+        None=>advance(),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Impact {
     Discard,
@@ -186,6 +240,46 @@ mod tests {
         assert_eq!(block_segment(&world,Flight::new([3.25,80.75,4.5],[0.,0.,0.]).unwrap()),BlockSegment::Clear);
         assert!(matches!(low.impact(true,[0.;3]),Impact::OwnerTeleport{destination,..} if destination==low.position));
         println!("PEARL_BLOCK_SEGMENT_QA_OK slab_pass=1 slab_hit=1 water_pass=2 gateway=1 prior_wall=1 missing=2 stationary=1");
+    }
+
+    #[test]
+    fn resident_contact_orders_geometry_without_mutating_owner_or_targets(){
+        use crate::{block::{AIR,STONE,WATER,END_GATEWAY},chunk::{Chunk,ChunkPos},
+            dimension::Dimension,math::{IVec3,Vec3},world::World,
+            mobs::{Mob,MobKind},item_frame::ItemFrame,painting::HangingTarget};
+        let mut w=World::new_dimension(44,Dimension::Final);
+        w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
+        let p=Flight::new([2.5,80.5,4.5],[8.,0.,0.]).unwrap();
+        let a=Mob::new(MobKind::Cow,Vec3::new(4.5,80.,4.5),41);
+        let b=Mob::new(MobKind::Cow,Vec3::new(7.5,80.,4.5),43);
+        let health=(a.health,b.health);
+        let mut dead=Mob::new(MobKind::Cow,Vec3::new(3.5,80.,4.5),45);
+        dead.health=0.;
+        assert_eq!(resident_contact(&w,p,&[b.clone(),dead,a.clone()]),SegmentContact::Mob(a.id));
+        let wall=IVec3::new(6,80,4);
+        w.set_block_quiet(wall,STONE);
+        assert_eq!(resident_contact(&w,p,&[b.clone(),a.clone()]),SegmentContact::Mob(a.id));
+        assert!(matches!(resident_contact(&w,p,&[b.clone()]),SegmentContact::Block(h) if h.block==wall));
+        w.set_block_quiet(wall,END_GATEWAY);
+        assert!(matches!(resident_contact(&w,p,&[b.clone()]),SegmentContact::Gateway(h) if h.block==wall));
+        w.set_block_quiet(wall,STONE);
+        let frame=ItemFrame::placed(IVec3::new(5,80,4),IVec3::new(-1,0,0)).unwrap();
+        assert!(w.place_item_frame(frame));
+        assert_eq!(resident_contact(&w,p,&[b.clone()]),SegmentContact::Hanging(HangingTarget::Frame(frame)));
+        assert_eq!(resident_contact(&w,p,&[a.clone()]),SegmentContact::Mob(a.id));
+        assert_eq!(w.item_frames(),&[frame]);assert_eq!((a.health,b.health),health);
+        w.set_block_quiet(wall,AIR);
+        let p=Flight::new([14.5,80.5,4.5],[3.,0.,0.]).unwrap();
+        let edge=Mob::new(MobKind::Cow,Vec3::new(15.25,80.,4.5),47);
+        let unloaded=Mob::new(MobKind::Cow,Vec3::new(16.25,80.,4.5),49);
+        assert_eq!(resident_contact(&w,p,&[unloaded.clone()]),SegmentContact::Pending(IVec3::new(16,80,4)));
+        assert_eq!(resident_contact(&w,p,&[unloaded,edge.clone()]),SegmentContact::Mob(edge.id));
+        let wet=Flight::new([8.5,80.5,2.5],[1.5,0.,0.]).unwrap();
+        w.set_block_quiet(IVec3::new(8,80,2),WATER);
+        assert_eq!(resident_contact(&w,wet,&[]),SegmentContact::Clear(wet.advance_clear(true).unwrap()));
+        w.set_block_quiet(IVec3::new(8,80,2),AIR);
+        assert_eq!(resident_contact(&w,wet,&[]),SegmentContact::Clear(wet.advance_clear(false).unwrap()));
+        println!("PEARL_RESIDENT_CONTACT_QA_OK mob_before_wall=1 wall_before_mob=1 gateway=1 frame=2 pending=1 resident_before_gap=1 media=2 mutation=0");
     }
 
     #[test]
