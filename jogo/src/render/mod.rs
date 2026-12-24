@@ -180,6 +180,7 @@ use crate::keys::{
 use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 
 mod shell_ui;
+#[cfg(feature="qa-omen-app")] mod omen_app_qa;
 #[cfg(feature = "qa-end-native")]
 mod qa_end_native;
 mod shulker_box_ui;
@@ -2500,6 +2501,8 @@ struct App {
     advancement_scope:Option<std::path::PathBuf>,
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
+    #[cfg(feature="qa-omen-app")] omen_app:Option<omen_app_qa::Session>,
+    #[cfg(all(test,feature="qa-omen-app"))] omen_test_root:Option<std::path::PathBuf>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
     #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:Option<husk_fresh_qa::Session>,
     #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:Option<std::path::PathBuf>,
@@ -2829,6 +2832,8 @@ impl App {
             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
             advancement_session:None,
             magic_qa:None,
+            #[cfg(feature="qa-omen-app")] omen_app:None,
+            #[cfg(all(test,feature="qa-omen-app"))] omen_test_root:None,
             #[cfg(test)] magic_test_root:None,
             #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:None,
             #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:None,
@@ -3585,7 +3590,17 @@ impl App {
         }
         // Cerco: capitao morto pelo jogador fora de invasao da
         // mau pressagio; devastador da onda derruba o cavaleiro.
-        if killed_by_player
+        #[cfg(feature="qa-omen-app")]
+        let isolated_omen=self.omen_app.is_some();
+        #[cfg(not(feature="qa-omen-app"))]
+        let isolated_omen=false;
+        #[cfg(feature="qa-omen-app")]
+        if let (Some(session),Some(m))=(self.omen_app.as_mut(),mob.as_ref()){
+            if let Some(stack)=session.captain_drop(m,&self.world.cerco,&self.items){
+                self.drops.push(DroppedItem::new(stack,pos+Vec3::new(0.,0.5,0.),Vec3::new(0.,2.,0.)));
+            }
+        }
+        if !isolated_omen && killed_by_player
             && mob.as_ref().is_some_and(|m| m.cerco.capitao)
             && self.world.cerco.capitao_morto()
         {
@@ -5477,9 +5492,17 @@ impl App {
         }
         self.drink = None;
         let made=self.advancement_session.is_some().then(||self.survival.inventory.slots[slot]).flatten();
+        #[cfg(feature="qa-omen-app")]
+        if item==crate::camara_desafio::PRESSAGIO && self.omen_app.is_some(){
+            if self.omen_app.as_mut().unwrap().omen.consume_bottle_level_one(&mut self.survival,&self.items){self.audio.play(Sound::Eat,0.8);}
+            return;
+        }
         if item == crate::item::ITEM_MILK_BUCKET {
-            if crate::milk::finish_drinking(&mut self.survival, &self.items)
-                == crate::milk::BucketUse::Applied
+            #[cfg(feature="qa-omen-app")]
+            let result=if let Some(session)=self.omen_app.as_mut(){session.omen.finish_milk(&mut self.survival,&self.items)}else{crate::milk::finish_drinking(&mut self.survival,&self.items)};
+            #[cfg(not(feature="qa-omen-app"))]
+            let result=crate::milk::finish_drinking(&mut self.survival,&self.items);
+            if result == crate::milk::BucketUse::Applied
             {
                 self.audio.play(Sound::Eat, 0.8);
                 if let Some(stack)=made.as_ref(){self.observe_qa_advancement(crate::advancement::Event::Consumed(stack));}
@@ -5686,6 +5709,13 @@ impl App {
         let item = self.held_stack().map(|s|s.item);
         let slot = self.survival.inventory.selected;
         if item == Some(cd::PRESSAGIO) {
+            #[cfg(feature="qa-omen-app")]
+            if let Some(session)=self.omen_app.as_ref(){
+                if self.drink.is_none()&&self.survival.mode==GameMode::Survival&&session.omen.phase()==crate::omen_qa::Phase::None{
+                    self.drink=Some((slot,cd::PRESSAGIO,DRINK_SECS));
+                }
+                return true;
+            }
             self.world.camaras.pressagio = true;
             self.survival.inventory.consume_from(slot,1);
             return true;
@@ -10015,6 +10045,8 @@ impl App {
     /// Viagem pelo portal de obsidiana: destino na escala 8:1, acha o
     /// portal correspondente do outro lado ou constrói um 4x5 novo lá.
     fn travel_through_portal(&mut self) {
+        #[cfg(feature="qa-omen-app")]
+        if self.omen_app.as_ref().is_some_and(|q|q.omen.phase()!=crate::omen_qa::Phase::None){return;}
         if self.shulker_session.is_some() { return; }
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
@@ -10047,6 +10079,8 @@ impl App {
     /// Viagem pelo portal final: principal -> ilha final (plataforma de
     /// chegada); portal de saída da final -> spawn do principal.
     fn travel_through_final_portal(&mut self) {
+        #[cfg(feature="qa-omen-app")]
+        if self.omen_app.as_ref().is_some_and(|q|q.omen.phase()!=crate::omen_qa::Phase::None){return;}
         if self.shulker_session.is_some() { return; }
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
@@ -10751,6 +10785,11 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-omen-app")]
+        if self.omen_app.as_ref().is_some_and(|q|q.omen.phase()!=crate::omen_qa::Phase::None){
+            self.show_error("QA AGOURO: ESTADO NÃO PERSISTIDO","Bancada interna: fase ativa sem codec; o arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
@@ -11127,6 +11166,8 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(feature="qa-omen-app")]
+        if self.omen_app.as_ref().is_some_and(|q|q.omen.phase()!=crate::omen_qa::Phase::None){return Err("QA agouro ativo sem codec; sessão mantida".into());}
         self.bow_draw.cancel();
         self.eating.cancel();
         self.shield.cancel();
@@ -11227,6 +11268,10 @@ impl App {
                 self.advancement_session=advancement_session;
                 #[cfg(feature="qa-husk-fresh-evidence")]
                 {self.husk_fresh_trial=self.reopened_fresh_husk(path,loaded.base_seed);}
+                #[cfg(feature="qa-omen-app")]
+                { self.omen_app=omen_app_qa::open_authenticated(path,&loaded.world); }
+                #[cfg(all(test,feature="qa-omen-app"))]
+                if let Some(root)=self.omen_test_root.as_ref(){self.omen_app=omen_app_qa::open_for_root(root,path,&loaded.world);}
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){
@@ -12593,6 +12638,8 @@ impl App {
             if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
             self.world.tick_armor_stands_qa(0.05);
             if self.farm_active { self.tick_livestock_births(); }
+            #[cfg(feature="qa-omen-app")]
+            self.tick_omen_app_once();
         }
         if self.settings.difficulty.hostile_cap() == 0 {
             self.mobs.retain(|mob| mob.kind != MobKind::Creeper);
@@ -12953,8 +13000,12 @@ impl App {
         }
         #[cfg(feature="qa-camaras")]
         if targetable {
-            let edits = crate::camara_desafio::combate::tick(&mut self.world, &mut self.player,
-                &mut self.survival, &mut self.mobs, &mut self.redstone, dt);
+            #[cfg(feature="qa-omen-app")]
+            let trial=self.omen_app.as_ref().map(|s|s.omen.trial_active()&&omen_app_qa::detected(&self.world,&self.player));
+            #[cfg(not(feature="qa-omen-app"))]
+            let trial=None;
+            let edits = crate::camara_desafio::combate::tick_with_omen(&mut self.world, &mut self.player,
+                &mut self.survival, &mut self.mobs, &mut self.redstone, dt,trial);
             for (pos,tile) in self.world.camaras.rastros() {
                 self.particles.spawn_burst(pos,tile,1,0.2,0.,0.08);
             }

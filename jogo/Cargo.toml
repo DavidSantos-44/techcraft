@@ -22,6 +22,8 @@ qa-barter-escrow = []
 # Procedural End geometry from Muse, explicitly prepared disposable QA only.
 qa-native-end-procedural = []
 qa-camaras = []
+# Bancada isolada App; nunca nas flags de prévia geral.
+qa-omen-app = ["qa-camaras"]
 # Cidade Ancestral (PR #154): perfil experimental isolado, igual as
 # Camaras; nao promove ao jogo normal.
 qa-cidade-ancestral = []

@@ -232,3 +232,20 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
 }
+
+ 
+/// Test-only synthetic package. Exercises the actual T selector (exe hash,
+/// root marker, exact flags/tree) without touching the process OnceLock.
+#[cfg(all(test,feature="qa-omen-app"))]
+pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
+    let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
+    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:digest};
+    fs::write(&exe,code).map_err(|_|Error::Io)?;
+    fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}"}}"#,m.kind,m.source,m.exe)).map_err(|_|Error::Io)?;
+    fs::write(root.join(ROOT_MARKER),marker(&m,"T","qa-end-nativo")).map_err(|_|Error::Io)?;
+    fs::write(root.join("atualizador.txt"),"off").map_err(|_|Error::Io)?;
+    let mut e=HashMap::new();e.insert(MODE_ENV.into(),"T".into());e.insert(ROOT_ENV.into(),root.as_os_str().into());e.insert("TECHCRAFT_UPDATE_URL".into(),"off".into());
+    for k in T_ROOT_FLAGS.iter().take(2){e.insert((*k).into(),root.as_os_str().into());}
+    for k in T_BOOL_FLAGS{e.insert(k.into(),"1".into());}
+    select(&exe,root,&Env(e))
+}

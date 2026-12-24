@@ -902,6 +902,8 @@ impl App {
         self.shulker_session=None;
         self.shulker_box_open=None;
         self.hopper_qa_open=None;
+        #[cfg(feature="qa-omen-app")]
+        { self.omen_app=None; }
         self.world = World::new(seed);
         // Mesmo centro e ordem de prime do mundo normal. Somente o
         // piloto oferece chunks naturais completos já validados antes
@@ -1068,6 +1070,8 @@ impl App {
     /// morte espera a decisão (renascer ou salvar e sair). O mundo
     /// para enquanto a tela está aberta.
     pub(super) fn on_player_death(&mut self) {
+        #[cfg(feature="qa-omen-app")]
+        if let Some(q)=self.omen_app.as_mut(){q.omen.clear();}
         self.nausea_camera = Default::default();
         self.detach_vehicle();
         self.player.on_ladder = false;

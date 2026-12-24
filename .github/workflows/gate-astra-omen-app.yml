@@ -1,0 +1,29 @@
+name: QA Astra shared omen App
+on:
+  push:
+    branches: [dot/qa-astra-omen-app]
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Existing standalone shared clock
+        run: |
+          cargo test --locked --features qa-camaras --test omen_qa -- --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Existing omen core failed' }
+      - name: Signed App scope, finished use and shared clock
+        run: |
+          $output = cargo test --locked --features render,audio,qa-omen-app --lib omen_app_ -- --nocapture --test-threads=1 | Tee-Object -FilePath "$env:RUNNER_TEMP/omen-app.txt"
+          $output | Write-Host
+          if ($LASTEXITCODE -ne 0 -or -not ($output -cmatch '^(test .* \.\.\. )?OMEN_APP_RAID_OK captain1 direct0 cancel1 debit1 wait599 expiry600 actual_owner3 milk32 save_refused1 reload_refused1 portal_refused1 empty_reopen1 control_unchanged1$') -or -not ($output -cmatch '^(test .* \.\.\. )?OMEN_APP_TRIAL_OK matrix1 wall_refused1 distant_refused1 shared18000 legacy_clocks0$')) { throw 'Omen App proof failed' }
