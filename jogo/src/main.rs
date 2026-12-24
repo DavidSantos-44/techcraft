@@ -136,7 +136,7 @@ fn main() {
             let stride=(texture::TILE_SIZE*texture::TILE_SIZE*4) as usize;
             let reserved=texture::TILE_REDSTONE_BLOCK as usize;
             let offset=texture::ATLAS_PROFILE_OFFSET;
-            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1296+offset) as u32,(836+offset) as usize,(837+offset) as u16));
+            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1296+offset) as u32+texture::SPECIES_LOG_END_LAYERS as u32,(836+offset) as usize,(837+offset) as u16));
             assert_eq!(atlas.len(),texture::atlas_layers() as usize*stride);
             let (prefix,rest)=atlas.split_at(reserved*stride);
             let (tile,suffix)=rest.split_at(stride);

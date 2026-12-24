@@ -1,7 +1,8 @@
 # Independent disposable QA scene stage. This is not a package or launcher.
 # The eventual T-only assembler may copy validated scenes from this root.
-function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempRoot,[switch]$Pearl) {
+function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempRoot,[switch]$Pearl,[switch]$Mansion) {
     $ErrorActionPreference='Stop'
+    if($Mansion -and -not $Pearl){throw 'Geral29 must retain the Pearl stage'}
     if(Test-Path -LiteralPath $AstraRoot){throw 'Astra root already exists; no overwrite'}
     $examplesDir=Get-Item -LiteralPath $Examples -Force
     $tempDir=Get-Item -LiteralPath $TempRoot -Force
@@ -14,6 +15,7 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
         @{Name='dot_qa_native_end_procedural.exe';Slug='qa-end-procedural';RootMarker='qa-end-procedural.txt'}
     )
     if($Pearl){$specs+=@(@{Name='qa_pearl_runtime_stage.exe';Slug='qa-pearl-clock';RootMarker='qa-pearl-root.txt';WorldMarker='qa-pearl-world.txt';PreparedRoot=$true})}
+    if($Mansion){$specs+=@(@{Name='dot_qa_mansion_stage.exe';Slug='qa-mansao-nativa';RootMarker='';Mansion=$true})}
     $sources=[System.Collections.Generic.List[object]]::new()
     $hashes=@{}
     foreach($spec in $specs){
@@ -34,6 +36,7 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
         $status=$LASTEXITCODE;$output|Out-Host
         if($status -ne 0){throw "Preparer failed $($spec.Name)"}
         if($spec.PreparedRoot -and $output -cnotcontains 'PEARL_RUNTIME_STAGE_OK seed=910121 source_items=3 new_room=1'){throw 'Pearl stage did not prove one new room'}
+        if($spec.Mansion -and -not($output -cmatch '^MANSION_NATIVE_STAGE_OK seed=42 chunks=49 blocks_exact=1 residents=10 fresh_loot=1 spawn=.* slug=qa-mansao-nativa$')){throw 'Mansion stage did not prove native room'}
         $files=@("mundos/$($spec.Slug)/meta.cfg","mundos/$($spec.Slug)/mundo.dvxl")
         if($spec.RootMarker){$files+=@($spec.RootMarker)}
         if($spec.WorldMarker){$files+=@("mundos/$($spec.Slug)/$($spec.WorldMarker)")}
@@ -67,7 +70,7 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
     $hashes[$rootMarker]=(Get-FileHash -LiteralPath $markerPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $manifest=@($hashes.Keys|Sort-Object|ForEach-Object {"$($hashes[$_])  $_"})
     [IO.File]::WriteAllText((Join-Path $AstraRoot 'astra-manifest.sha256'),(($manifest -join "`n")+"`n"),[Text.UTF8Encoding]::new($false))
-    $expectedCount=if($Pearl){12}else{8}
+    $expectedCount=if($Mansion){14}elseif($Pearl){12}else{8}
     if($hashes.Count -ne $expectedCount){throw 'Wrong stage file count'}
     Write-Host "ASTRA_SCENE_STAGE_OK worlds=$($specs.Count) files=$expectedCount source_unchanged=1"
     return @{Worlds=@($specs|ForEach-Object {$_.Slug});Hashes=$hashes}

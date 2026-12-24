@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$NormalExe,[Parameter(Mandatory=$true)][string]$QaExe)
+param([Parameter(Mandatory=$true)][string]$NormalExe,[Parameter(Mandatory=$true)][string]$QaExe,[ValidateSet(64,65)][int]$ExpectedCam=65)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Liga-Raiz-Geral.ps1')
 $base=Join-Path ([IO.Path]::GetTempPath()) ('tc-astra-dual-'+[guid]::NewGuid().ToString('N'))
@@ -61,7 +61,7 @@ try{
         Mode $mode;$root=$roots[$mode];$stdout=Join-Path $out "mode-$mode.txt";$stderr=Join-Path $out "mode-$mode.err"
         $p=Start-GeralGame $pkg $exe $root $mode -CheckProcess -Stdout $stdout -Stderr $stderr
         $line=Get-Content $stdout -Raw;Write-Output $line
-        $profile=if($mode -ceq 'T'){'cam=65 cts=6 books=15 recipe=1000'}else{'cam=0 cts=0 books=0 recipe=0'}
+        $profile=if($mode -ceq 'T'){"cam=$ExpectedCam cts=6 books=15 recipe=1000"}else{'cam=0 cts=0 books=0 recipe=0'}
         $digest=if($mode -ceq 'T'){$b}else{$a}
         if($p.ExitCode -ne 0 -or $line -cnotmatch "TECHCRAFT_LAUNCH_ROOT_OK mode=$mode root=" -or $line -cnotmatch "ASTRA_PROFILE_PROBE $profile"){throw "Modo $mode perfil incorreto."}
         if((Get-Content (Join-Path $root 'techcraft-geral-root.txt') -Raw) -notmatch "exe_sha256=$digest"){throw 'Marker não vinculou o exe escolhido.'}

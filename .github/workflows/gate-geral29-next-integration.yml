@@ -1,0 +1,59 @@
+name: TechCraft QA - Geral29 combined visual and identity scopes
+on:
+  push:
+    branches: ['dot/qa-geral29-next-integration']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-local-log-ends'
+jobs:
+  exact:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact combined registry count and canonical rod old CAM1
+        run: |
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib astra_runtime_registry_catalog_and_craft_probe -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'ASTRA_PROFILE_PROBE cam=64 cts=6 books=15 recipe=1000')){throw 'Combined exact registry'}
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib breeze_rod_alias -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'BREEZE_ROD_ALIAS_OK native2143=1 legacy1102=1 icon=1 mace=2 flow=2 raw_reopen=1 bytes_exact=1')){throw 'Breeze rod alias'}
+      - name: Exact local cap layers in full QA profile
+        run: cargo +stable test --locked --features $env:FEATURE_SET --lib local_log_end_grain_scope_and_prefix -- --nocapture --test-threads=1
+      - name: Prior and new authenticated launcher scope
+        run: |
+          foreach($filter in @('geral28_pearl_scope_exact','geral29_mansion_scope_exact')){
+            cargo +stable test --locked --features $env:FEATURE_SET --lib $filter -- --nocapture --test-threads=1
+            if($LASTEXITCODE -ne 0){throw "Launcher $filter"}
+          }
+      - name: Dark oak legacy plus real Book and Chamber tests
+        run: |
+          cargo +stable test --locked --features $env:FEATURE_SET --lib dark_oak_alias -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Oak alias'}
+          cargo +stable test --locked --features $env:FEATURE_SET --test camaras --test cidade_ancestral --test livro_receitas -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Chamber, city or book regression'}
+      - name: Common renderer caps only and combined renderer compile
+        run: |
+          cargo +stable check --locked --features render,qa-local-log-ends --all-targets
+          if($LASTEXITCODE -ne 0){throw 'Normal renderer'}
+          cargo +stable check --locked --features $env:FEATURE_SET --all-targets
+          if($LASTEXITCODE -ne 0){throw 'Combined renderer'}

@@ -1578,7 +1578,7 @@ impl IdResolver {
         let mut name_of: HashMap<ItemId, &'static str> = HashMap::new();
         for id in registry.ids() {
             if let Some(def) = registry.get(id) {
-                by_our_name.entry(def.name).or_insert(id);
+                by_our_name.entry(def.name).or_insert(crate::item::canonical_item_id(id));
                 name_of.insert(id, def.name);
             }
         }

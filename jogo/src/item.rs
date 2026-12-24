@@ -360,6 +360,8 @@ pub const ITEM_DARK_OAK_PLANKS_MINOR:ItemId=ItemId(1604); // ID legado; não emi
 /// A madeira da mansão e a do posto são a mesma espécie vanilla.
 /// Mantemos o ID legado em saves, sem expor uma segunda espécie.
 pub(crate) const fn canonical_item_id(id: ItemId) -> ItemId {
+    #[cfg(feature="qa-camaras")]
+    if id.0 == crate::camara_desafio::HASTE.0 { return ITEM_BREEZE_ROD; }
     if id.0 == ITEM_DARK_OAK_PLANKS_MINOR.0 { ITEM_DARK_OAK_PLANKS } else { id }
 }
 pub const ITEM_OMINOUS_BANNER:ItemId=ItemId(1605);
@@ -1766,6 +1768,12 @@ impl ItemRegistry {
             }
             for (i, name) in cd::ITENS.into_iter().enumerate() {
                 let id = ItemId(cd::CHAVE.0 + i as u16);
+                // ID CAM1 legado continua legível, mas usa a mesma
+                // identidade/material/arte local da vara de brisa nativa.
+                if id == cd::HASTE {
+                    add(material(id,"vara de brisa",[0.78,0.84,0.92],tex::TILE_BREEZE_ROD));
+                    continue;
+                }
                 add(ItemDef {
                     tool: (id == cd::MACA).then_some(ToolDef {
                         kind: ToolKind::Sword, tier: 3, speed: 1., max_durability: 500, attack_damage: 6.,
@@ -2721,5 +2729,48 @@ mod dark_oak_legacy_alias_tests {
         assert_eq!(loaded.world.get_block(a),OLD_BLOCK);assert_eq!(loaded.world.get_block(b),NEW_BLOCK);
         assert_eq!(loaded.player.as_ref().unwrap().survival.inventory,player.survival.inventory);
         assert_eq!(save::game_to_bytes(&loaded.world,loaded.player.as_ref(),&HashMap::new()),bytes);
+    }
+}
+
+#[cfg(test)]
+mod breeze_rod_alias_tests {
+    use super::*;
+    #[test]
+    fn breeze_rod_alias_normal_identity_is_canonical() {
+        let items=ItemRegistry::new();
+        let id=ItemId(1102); // legacy CAM1 slot, never a normal item.
+        let resolver=crate::vanilla_data::IdResolver::new();
+        assert_eq!(resolver.item("breeze_rod"),Some(ITEM_BREEZE_ROD));
+        assert_eq!(crate::hud::creative_catalog(&items).iter().filter(|&&id|id==ITEM_BREEZE_ROD).count(),1);
+        assert!(!crate::hud::creative_catalog(&items).contains(&id));
+        if !cfg!(feature="qa-camaras"){assert!(items.get(id).is_none());assert_eq!(canonical_item_id(id),id);}
+    }
+    #[cfg(feature="qa-camaras")]
+    #[test]
+    fn breeze_rod_alias_native_icon_recipes_and_raw_cam1_reopen() {
+        use crate::{camara_desafio as cd, crafting::{self,CraftingGrid}, math::Vec3, save, survival::SurvivalState, world::World};
+        let items=ItemRegistry::new();let recipes=crafting::recipes();
+        assert_eq!(items.get(cd::HASTE).copied(),Some(ItemDef{id:cd::HASTE,..*items.get(ITEM_BREEZE_ROD).unwrap()}));
+        let legacy=ItemStack::new(&items,cd::HASTE,2);let canonical=ItemStack::new(&items,ITEM_BREEZE_ROD,3);
+        assert!(legacy.can_merge(&canonical,&items)&&canonical.can_merge(&legacy,&items));
+        let mace=recipes.iter().find(|r|r.output==cd::MACA).unwrap();
+        assert!(mace.pattern.contains(&Some(ITEM_BREEZE_ROD))&&!mace.pattern.contains(&Some(cd::HASTE)));
+        for rod in [cd::HASTE,ITEM_BREEZE_ROD] {
+            let mut grid=CraftingGrid::new(2,2);grid.cells[0]=Some(ItemStack::new(&items,cd::NUCLEO,1));grid.cells[2]=Some(ItemStack::new(&items,rod,1));
+            assert_eq!(grid.craft_once(&recipes,&items),Some(ItemStack::new(&items,cd::MACA,1)));
+            let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&items,rod,1));inv.slots[1]=Some(ItemStack::new(&items,ITEM_TRIM_FLOW,1));inv.slots[2]=Some(ItemStack::new(&items,ITEM_DIAMOND,7));
+            let flow=recipes.iter().find(|r|r.output==ITEM_TRIM_FLOW && r.output_count==2).unwrap();
+            let mut grid=CraftingGrid::new(3,3);crafting::book::place_once(flow,&mut grid,&mut inv,&items).unwrap();
+            assert_eq!(grid.craft_once(&recipes,&items),Some(ItemStack::new(&items,ITEM_TRIM_FLOW,2)));
+            assert!(inv.slots.iter().all(Option::is_none));
+        }
+        let mut world=World::new(7);world.camaras.pressagio=true;
+        let pos=Vec3::new(4.,125.,4.);let mut player=save::PlayerSave::new(pos,0.,0.,pos,SurvivalState::new());
+        player.survival.inventory.slots[0]=Some(legacy);player.survival.inventory.slots[1]=Some(canonical);
+        let bytes=save::game_to_bytes(&world,Some(&player),&std::collections::HashMap::new());
+        let opened=save::game_from_bytes(&bytes).unwrap();
+        assert_eq!(opened.player.as_ref().unwrap().survival.inventory,player.survival.inventory);
+        assert_eq!(save::game_to_bytes(&opened.world,opened.player.as_ref(),&std::collections::HashMap::new()),bytes);
+        println!("BREEZE_ROD_ALIAS_OK native2143=1 legacy1102=1 icon=1 mace=2 flow=2 raw_reopen=1 bytes_exact=1");
     }
 }

@@ -102,7 +102,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;if !hex(raw,64)||raw.eq_ignore_ascii_case(&exe){return Err(Error::Manifest);}Some(raw.to_ascii_lowercase())}
     };
-    if version==28&&qa_exe.is_none(){return Err(Error::Manifest);}
+    if matches!(version,28|29)&&qa_exe.is_none(){return Err(Error::Manifest);}
     Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
@@ -168,6 +168,10 @@ fn pearl_scope(root:&Path)->Result<(),Error>{
     let scene=root.join("mundos/qa-pearl-clock");
     real(&scene,true)?;real(&scene.join("meta.cfg"),false)?;real(&scene.join("mundo.dvxl"),false)?;
     Ok(())
+}
+fn mansion_scene_scope(root:&Path)->Result<(),Error>{
+    let scene=root.join("mundos/qa-mansao-nativa");
+    real(&scene,true)?;real(&scene.join("meta.cfg"),false)?;real(&scene.join("mundo.dvxl"),false)?;Ok(())
 }
 fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
     if !env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION"){return Err(Error::Flags);}
@@ -261,10 +265,11 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     tree(&root)?;
     if wants_astra{
         astra_scope(&root)?;
-        if m.kind=="previa-geral-28"{
+        if matches!(m.kind.as_str(),"previa-geral-28"|"previa-geral-29"){
             if !cfg!(feature="qa-pearl-runtime"){return Err(Error::Flags);}
             pearl_scope(&root)?;
         }
+        if m.kind=="previa-geral-29"{mansion_scene_scope(&root)?;}
     }
     flags(env,mode,&root)?;
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,m.hash_for_mode(mode),env)?;}
@@ -290,7 +295,8 @@ pub fn astra_profile_probe()->(usize,usize,usize,u16){
     let mut grid=CraftingGrid::new(2,2);grid.cells[0]=Some(ItemStack::new(&items,ITEM_COPPER_PLATE,1));grid.cells[1]=Some(ItemStack::new(&items,ITEM_STONE_BRICKS,1));
     let result=grid.craft_once(&recipes(),&items).map_or(0,|s|s.item.0);
     assert_eq!((cam,cts,books,result),(
-        if cfg!(feature="qa-camaras"){65}else{0},if cfg!(feature="qa-cidade-ancestral"){6}else{0},
+        // One legacy rod alias is no longer offered.
+        if cfg!(feature="qa-camaras"){64}else{0},if cfg!(feature="qa-cidade-ancestral"){6}else{0},
         12*usize::from(cfg!(feature="qa-camaras"))+3*usize::from(cfg!(feature="qa-cidade-ancestral")),if cfg!(feature="qa-camaras"){1000}else{0}));
     if result!=0{assert!(grid.cells.iter().all(Option::is_none));}
     else{assert_eq!(grid.cells.iter().flatten().count(),2);}
@@ -333,4 +339,29 @@ fn geral28_pearl_scope_exact_and_legacy_manifest(){
     std::fs::write(scene.join("qa-pearl-world.txt"),b"TECHCRAFT QA PEARL ROOM 1\n").unwrap();
     std::fs::remove_file(scene.join("mundo.dvxl")).unwrap();assert!(pearl_scope(&root).is_err());
     println!("GERAL28_PEARL_SCOPE_OK legacy27=1 dual_required=1 markers=2 missing_refused=2 wrong_marker=1");
+}
+
+#[cfg(test)]
+#[test]
+fn geral29_mansion_scope_retains_pearl_and_dual_identity(){
+    use std::time::{SystemTime,UNIX_EPOCH};
+    let root=std::env::temp_dir().join(format!("tc-geral29-scope-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(root.join("mundos/qa-pearl-clock")).unwrap();
+    struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _guard=Guard(root.clone());let man=root.join("previa-manifesto.json");
+    let sha="a".repeat(64);let source="b".repeat(40);let qa="c".repeat(64);
+    std::fs::write(&man,format!(r#"{{"tipo":"previa-geral-29","fonte":"{source}","sha256":"{sha}"}}"#)).unwrap();
+    assert!(matches!(manifest(&root),Err(Error::Manifest)));
+    std::fs::write(&man,format!(r#"{{"tipo":"previa-geral-29","fonte":"{source}","sha256":"{sha}","sha256_qa":"{qa}"}}"#)).unwrap();
+    assert!(manifest(&root).is_ok());
+    let mansion=root.join("mundos/qa-mansao-nativa");assert!(mansion_scene_scope(&root).is_err());
+    std::fs::create_dir_all(&mansion).unwrap();std::fs::write(mansion.join("meta.cfg"),b"fixture").unwrap();
+    assert!(mansion_scene_scope(&root).is_err());std::fs::write(mansion.join("mundo.dvxl"),b"fixture").unwrap();
+    assert!(mansion_scene_scope(&root).is_ok());assert!(pearl_scope(&root).is_err());
+    let pearl=root.join("mundos/qa-pearl-clock");std::fs::write(root.join("qa-pearl-root.txt"),b"TECHCRAFT QA PEARL ROOT 1\n").unwrap();
+    std::fs::write(pearl.join("qa-pearl-world.txt"),b"TECHCRAFT QA PEARL ROOM 1\n").unwrap();
+    std::fs::write(pearl.join("meta.cfg"),b"fixture").unwrap();std::fs::write(pearl.join("mundo.dvxl"),b"fixture").unwrap();
+    assert!(pearl_scope(&root).is_ok());assert!(mansion_scene_scope(&root).is_ok());
+    std::fs::remove_file(mansion.join("meta.cfg")).unwrap();assert!(mansion_scene_scope(&root).is_err());
+    println!("GERAL29_MANSION_SCOPE_OK dual_required=1 mansion_required=1 missing_refused=3 pearl_preserved=1");
 }

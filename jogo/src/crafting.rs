@@ -1134,7 +1134,7 @@ pub fn recipes() -> Vec<Recipe> {
     #[cfg(feature="qa-camaras")]
     {
         use crate::camara_desafio as cd;
-        result.push(Recipe::shaped("Maça de impacto", &[&[Some(cd::NUCLEO)], &[Some(cd::HASTE)]], cd::MACA, 1));
+        result.push(Recipe::shaped("Maça de impacto", &[&[Some(cd::NUCLEO)], &[Some(crate::item::ITEM_BREEZE_ROD)]], cd::MACA, 1));
         for (i, extra) in [(0,ITEM_STONE_BRICKS),(8,ITEM_IRON_INGOT),(16,ITEM_WOODEN_DOOR),
             (24,ITEM_GLOWSTONE),(32,ITEM_PLANKS),(64,ITEM_SMOOTH_STONE),(72,ITEM_STONE),
             (80,ITEM_COBBLESTONE),(81,ITEM_QUARTZ),(82,ITEM_FLINT)] {
