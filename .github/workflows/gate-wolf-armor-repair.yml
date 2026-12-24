@@ -1,0 +1,72 @@
+name: "TechCraft QA: seated wolf armor repair"
+on:
+  push:
+    branches: ['dot/qa-wolf-armor-repair']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_BUILD_JOBS: '2'
+      RUST_MIN_STACK: '33554432'
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Materialize exact QA-only source
+        run: |
+          $patch='qa/wolf-armor-repair.patch'
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '18fcb452c3e17299025dcf6cb7083159308e7ad75f7e314c6f6850fcf2988aef'){throw 'Patch identity'}
+          git -C .. apply --check --index jogo/$patch
+          if($LASTEXITCODE -ne 0){throw 'Preflight'}
+          git -C .. apply --index jogo/$patch
+          if($LASTEXITCODE -ne 0){throw 'Apply'}
+          $hashes=@{
+            'Cargo.toml'='47d61dffa387933a067db4543efad8f54057fca4'
+            'src/mobs.rs'='f3c0f662db1ff2774f988213092bba393a2948ff'
+            'src/render/mod.rs'='5f2eb55c9d608b21fe2e21e3bb28d8c9f12d8f16'
+            'src/render/wolf_repair_qa.rs'='56ac83a2f8a37436dba95736feae79b52f77f8bf'
+            'src/render/wolf_ui.rs'='a7f5e7b9dfee926ee14ba27bf49ca040ea3c268d'
+            'src/wolf.rs'='8560f34f7dd776fe29a3fd4b4750302a64b7480e'
+          }
+          foreach($entry in $hashes.GetEnumerator()){
+            if((git hash-object $entry.Key) -cne $entry.Value){throw "Source identity: $($entry.Key)"}
+          }
+          git diff --cached --check
+          if($LASTEXITCODE -ne 0){throw 'Diff'}
+      - name: Seated owner transaction and direct Creative debit
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-wolf-armor-repair wolf_armor_repair_transaction_exact_debit_metadata_and_guards -- --nocapture)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^(?:test wolf::wolf_armor_repair_transaction_exact_debit_metadata_and_guards \.\.\. )?WOLF_REPAIR_CORE_OK durability46_54_62_64=1 survival_debit=1 creative_debits=2 full_no_debit=1 standing_wild_wrong_dead_refused=1 metadata_preserved=1$') -or -not ($out -cmatch '^test result: ok\. 1 passed; 0 failed;')){throw 'Core proof'}
+      - name: Actual App input, V88 wounds and names across native reopens
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,qa-wolf-armor-repair wolf_armor_repair_app_seated_creative_exact_native_reopens -- --nocapture)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^(?:test render::wolf_repair_qa::tests::wolf_armor_repair_app_seated_creative_exact_native_reopens \.\.\. )?WOLF_REPAIR_APP_OK normal_off=1 standing_refused=1 wall_refused=1 survival_debit=1 creative_debits=2 full_no_debit=1 nondefault54=1 reopens=2 name_variant_collar_preserved=1 marker_refused=1 source_unchanged=1 native_v88=1$') -or -not ($out -cmatch '^test result: ok\. 1 passed; 0 failed;')){throw 'App proof'}
+      - name: Existing ordinary wolf armor equip/shear/legacy V88
+        run: cargo +stable test --locked --lib --features render,qa-wolf-armor-repair wolf_armor_app_equip_shear_and_reload -- --nocapture
+      - name: Ordinary feature-off and QA render binaries
+        run: |
+          cargo +stable check --locked --features render --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Ordinary render'}
+          cargo +stable check --locked --features render,qa-wolf-armor-repair --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'QA render'}
