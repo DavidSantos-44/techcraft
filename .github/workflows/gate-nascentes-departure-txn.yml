@@ -1,0 +1,42 @@
+name: "TechCraft QA: Saída transacional retém luz válida até commit"
+on:
+  push:
+    branches: ['dot/qa-nascentes-departure-txn']
+permissions:
+  contents: read
+jobs:
+  global:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Saída, retenção, reentrada e edição real
+        run: |
+          $out=@(cargo +stable test --locked --release --features qa-spring-runtime-session --lib canonical_departure_transaction_hold_remove_reentry_edit -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_DEPARTURE_TXN_OK held=1 queue=1 before_light=14 after_light=0 no_provisional=1 edited=1 reentry=1 stale=1 cancel=1 natural=10 full_light=1')){throw 'Prova global canônica não comprovada'}
+      - name: Controle comum sem feature
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao --test dot_voo_streaming --test dot_gravidade_runtime
+          if($LASTEXITCODE -ne 0){throw 'Água/relight/streaming comum regressaram'}
