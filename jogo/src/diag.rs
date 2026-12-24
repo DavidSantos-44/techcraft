@@ -64,16 +64,18 @@ fn timestamp() -> String {
 /// hook. Se a pasta do executável não for gravável, tenta a pasta atual
 /// e depois a temporária do sistema — diagnóstico nunca derruba o jogo.
 /// Devolve o caminho usado, se algum funcionou.
-pub fn init() -> Option<PathBuf> {
+pub fn init() -> Option<PathBuf> {init_for_launch(None)}
+
+/// Root geral já autenticado: não escreve log em outro modo como fallback.
+pub fn init_for_launch(root:Option<&std::path::Path>)->Option<PathBuf>{
     let _ = START.set(Instant::now());
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(dir) = exe_dir() {
-        candidates.push(dir.join("jogo.log"));
+    if let Some(root)=root {candidates.push(root.join("jogo.log"));}
+    else {
+        if let Some(dir) = exe_dir() {candidates.push(dir.join("jogo.log"));}
+        if let Ok(cwd) = std::env::current_dir() {candidates.push(cwd.join("jogo.log"));}
+        candidates.push(std::env::temp_dir().join("jogo-voxel-david.log"));
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("jogo.log"));
-    }
-    candidates.push(std::env::temp_dir().join("jogo-voxel-david.log"));
 
     let mut opened: Option<(PathBuf, File)> = None;
     for path in candidates {

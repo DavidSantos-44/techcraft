@@ -115,7 +115,8 @@ pub fn cell_tier_for_item(item: ItemId) -> Option<u8> {
 
 /// Pilha simples pode entrar na rede? (Sem metadado para perder.)
 pub fn is_storable(stack: &ItemStack) -> bool {
-    stack.durability.is_none() && stack.enchants.is_empty() && stack.name.is_none()
+    stack.item != crate::item::ITEM_SHULKER_BOX && stack.shulker_box.is_none() && stack.hive_payload.is_none()&&stack.fish_bucket_health.is_none()
+        && stack.durability.is_none() && stack.enchants.is_empty() && stack.name.is_none()
 }
 
 /// Uma célula dentro de um drive: tier + conteúdo por item.
@@ -149,6 +150,7 @@ impl StorageCell {
     }
     /// Quanto deste item ainda cabe nesta célula (capacidade e tipos).
     pub fn room_for(&self, item: ItemId) -> u32 {
+        if item == crate::item::ITEM_SHULKER_BOX { return 0; }
         if !self.contents.contains_key(&item) && self.types_used() >= self.max_types() {
             return 0;
         }
@@ -295,7 +297,9 @@ impl Pattern {
         let mut inputs: Vec<(ItemId, u32)> = Vec::new();
         for item in grid.iter().flatten() {
             let def = registry.get(*item)?;
-            if def.tool.is_some() || def.armor.is_some() {
+            if def.tool.is_some() || def.armor.is_some() || *item==crate::item::ITEM_HONEY_BOTTLE {
+                // A CPU agrega quantidades e ainda não tem retorno de frascos.
+                // Não oferece converter uma garrafa cheia em perda de recipiente.
                 return None;
             }
             match inputs.iter_mut().find(|(i, _)| i == item) {
@@ -588,6 +592,9 @@ impl Planner<'_> {
         depth: usize,
         path: &mut Vec<ItemId>,
     ) -> Result<(), CraftPlanError> {
+        if pattern.inputs.iter().any(|(item,_)|*item==crate::item::ITEM_HONEY_BOTTLE){
+            return Err(CraftPlanError::NoPattern);
+        }
         self.total_batches = self.total_batches.saturating_add(batches);
         if self.total_batches > MAX_CRAFT_BATCHES {
             return Err(CraftPlanError::TooComplex);
@@ -620,6 +627,7 @@ impl CpuState {
     /// Grava/substitui o padrão desta saída. False se cheio de padrões
     /// diferentes (apague um antes).
     pub fn add_pattern(&mut self, pattern: Pattern) -> bool {
+        if pattern.inputs.iter().any(|(item,_)|*item==crate::item::ITEM_HONEY_BOTTLE){return false;}
         if let Some(existing) = self.patterns.iter_mut().find(|p| p.output == pattern.output) {
             *existing = pattern;
             return true;
@@ -1309,6 +1317,7 @@ impl DigitalState {
             }
             report.networks_powered += 1;
             self.tick_interfaces(
+                world,
                 network,
                 chests,
                 furnaces,
@@ -1324,6 +1333,7 @@ impl DigitalState {
 
     fn tick_interfaces(
         &mut self,
+        world: &World,
         network: &Network,
         chests: &mut HashMap<IVec3, ChestState>,
         furnaces: &mut HashMap<IVec3, FurnaceState>,
@@ -1355,9 +1365,20 @@ impl DigitalState {
 
             // Buffer em trânsito primeiro: tenta entregar e liberar.
             if let Some(buffer) = interface.buffer {
-                let leftover = self.insert_into(network, buffer.item, buffer.count as u32);
-                interface.buffer = (leftover > 0)
-                    .then_some(ItemStack { count: leftover as u8, ..buffer });
+                if buffer.hive_payload.is_some(){
+                    // Colônia não vira contagem digital: se o retorno
+                    // anterior ficou bloqueado, conserva a identidade no buffer.
+                    for offset in FACE_OFFSETS {
+                        let target=pos+offset;
+                        if insert_into_endpoint(world,target,buffer,1,chests,furnaces,machines,registry)==1{
+                            interface.buffer=None;break;
+                        }
+                    }
+                }else{
+                    let leftover = self.insert_into(network, buffer.item, buffer.count as u32);
+                    interface.buffer = (leftover > 0)
+                        .then_some(ItemStack { count: leftover as u8, ..buffer });
+                }
             }
 
             if interface.buffer.is_none() && budget > 0 {
@@ -1391,7 +1412,7 @@ impl DigitalState {
                                     // Pilha com metadado (renomeada etc.):
                                     // devolve ao endpoint, nunca entra.
                                     let back = insert_into_endpoint(
-                                        source, stack, stack.count, chests, furnaces,
+                                        world, source, stack, stack.count, chests, furnaces,
                                         machines, registry,
                                     );
                                     if back < stack.count {
@@ -1432,7 +1453,7 @@ impl DigitalState {
                                 }
                                 let stack = ItemStack::new(registry, item, taken as u8);
                                 let inserted = insert_into_endpoint(
-                                    target, stack, amount, chests, furnaces, machines, registry,
+                                    world, target, stack, amount, chests, furnaces, machines, registry,
                                 );
                                 if (inserted as u32) < taken {
                                     let back = taken - inserted as u32;
