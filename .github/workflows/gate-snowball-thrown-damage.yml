@@ -1,0 +1,43 @@
+name: TechCraft QA - snowball thrown damage sandbox
+on:
+  push:
+    branches: ['dot/qa-snowball-thrown-damage']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Real Mob sandbox, zero versus Blaze, no fabricated damage
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked --features qa-player-snowball-damage --lib snowball_thrown_qa -- --nocapture --test-threads=1 2>&1 | tee thrown.log
+          grep -F 'SNOWBALL_THROWN_ACTUAL_MOB_QA_OK blaze3=2 zero0=2 hurt10=1 window20=1 attribution=1 panic_tag=1 kb_ground=1 kb_air=1 kb_resistance=1 repeated_refused=2 impact_discard=1 common_zero_unchanged=1' thrown.log
+          grep -F 'SNOWBALL_THROWN_DIFFERENTIAL_QA_OK positive_delta=1 no_restart=1 unsupported_refused=8 no_mutation=1 protected_unchanged=1 random_fallback_refused=1 lethal_refused=1' thrown.log
+      - name: Existing damage windows and protection/fall regressions
+        run: |
+          cargo +stable test --locked --features qa-player-snowball-damage --lib damage_window -- --nocapture --test-threads=1
+          cargo +stable test --locked --features qa-player-snowball-damage --lib pearl_kinematics -- --nocapture --test-threads=1
+      - name: Common feature off
+        run: cargo +stable check --locked --lib

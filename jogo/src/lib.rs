@@ -218,3 +218,8 @@ pub mod player_snowball_qa;
 
 #[cfg(feature="qa-player-snowball-flight")]
 pub mod snowball_flight_qa;
+#[cfg(feature="qa-player-snowball-damage")]
+pub mod snowball_thrown_qa;
+
+#[cfg(feature="qa-player-snowball-target")]
+pub mod snowball_target_qa;

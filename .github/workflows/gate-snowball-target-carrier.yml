@@ -1,0 +1,43 @@
+name: TechCraft QA - snowball target carrier
+on:
+  push:
+    branches: ['dot/qa-snowball-target-carrier']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: exact private target and nested in-flight record
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked --features qa-player-snowball-target --lib snowball_target_qa -- --nocapture --test-threads=1 2>&1 | tee target.log
+          grep -F 'SNOWBALL_TARGET_CARRIER_QA_OK origins=2 ids=2 hp_blaze3=1 hp_cow0=1 motion=2 hurt7=2 timestamp=2 reopens=2 window_reset=2 owner_reset=2 tick_reset=2 post_reopen_full3=1 mixed_sbq1=1 ordinary_refused=2 downgrade_exact=2 corrupt_refused=8 foreign_refused=1 duplicate_claim_refused=1 duplicate_identity_refused=1 bad_pose_refused=1' target.log
+      - name: predecessor flight and actual Mob damage regressions
+        run: |
+          cargo +stable test --locked --features qa-player-snowball-target --lib snowball_qa -- --nocapture --test-threads=1
+          cargo +stable test --locked --features qa-player-snowball-target --lib snowball_thrown_qa -- --nocapture --test-threads=1
+          cargo +stable test --locked --features qa-player-snowball-target --lib damage_window -- --nocapture --test-threads=1
+      - name: Common feature off
+        run: cargo +stable check --locked --lib
