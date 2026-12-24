@@ -74,6 +74,8 @@ fn main() {
             eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
         }
         println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());
+        #[cfg(feature="qa-mesh-ordered-bitset")]
+        println!("MESH_BITSET_SCOPE_OK enabled={}",u8::from(binding.mesh_bitset()));
         let (cam,cts,books,recipe)=jogo_voxel::launch_root::astra_profile_probe();
         println!("ASTRA_PROFILE_PROBE cam={cam} cts={cts} books={books} recipe={recipe}");
         #[cfg(feature="qa-redstone-block")]

@@ -334,7 +334,7 @@ struct TintCache {
     pos: ChunkPos,
     grid: std::cell::OnceCell<TintGrid>,
     ramps: std::cell::RefCell<[[u16; CHUNK_SIZE as usize]; CHUNK_SIZE as usize]>,
-    #[cfg(test)] qa_bitset_faces:bool,
+    #[cfg(any(test,feature="qa-mesh-ordered-bitset"))] qa_bitset_faces:bool,
     #[cfg(test)] qa_bitset_count:bool,
     #[cfg(test)] qa_bitset_dense:std::cell::Cell<usize>,
     #[cfg(test)] qa_bitset_build:std::cell::Cell<usize>,
@@ -345,7 +345,7 @@ struct TintCache {
 impl TintCache {
     fn new(seed: Option<u64>, pos: ChunkPos) -> Self {
         Self { seed, pos, grid: std::cell::OnceCell::new(), ramps: Default::default(),
-            #[cfg(test)] qa_bitset_faces:false,#[cfg(test)] qa_bitset_count:false,
+            #[cfg(any(test,feature="qa-mesh-ordered-bitset"))] qa_bitset_faces:false,#[cfg(test)] qa_bitset_count:false,
             #[cfg(test)] qa_bitset_dense:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_build:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_scans:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_candidates:std::cell::Cell::new(0) }
     }
     /// Cache visual do último Y por coluna. O zero é sentinela.
@@ -792,13 +792,13 @@ pub fn mesh_snapshot_sections(snapshot: &ChunkSnapshot, registry: &BlockRegistry
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(any(test,feature="qa-mesh-ordered-bitset"))]
 struct QaDenseFaceMasks{
     // axis / relative slice +1 (-1..16) / j row / bit i
     opaque:[[[u16;16];18];3],
     occupied:[[[u16;16];18];3],
 }
-#[cfg(test)]
+#[cfg(any(test,feature="qa-mesh-ordered-bitset"))]
 impl QaDenseFaceMasks{
     fn build<F:Fn([i32;3])->BlockId>(get:&F,y_min:i32)->(Self,usize){
         let mut out=Self{opaque:[[[0;16];18];3],occupied:[[[0;16];18];3]};
@@ -847,6 +847,15 @@ pub(crate) fn qa_mesh_snapshot_sections_bitset(snapshot:&ChunkSnapshot,registry:
             global_models(),Some(&snapshot.summaries),snapshot.river_columns.as_deref(),&snapshot.lit_furnaces,snapshot.open_barrel,&snapshot.candle_colors,&snapshot.cobre_estados)
     }).collect();
     (meshes,(tint.qa_bitset_dense.get(),tint.qa_bitset_build.get(),tint.qa_bitset_scans.get(),tint.qa_bitset_candidates.get()))
+}
+#[cfg(feature="qa-mesh-ordered-bitset")]
+pub(crate) fn mesh_snapshot_sections_bitset_runtime(snapshot:&ChunkSnapshot,registry:&BlockRegistry)->Vec<Mesh>{
+    let mut tint=TintCache::new(snapshot.tint_seed,snapshot.pos);tint.qa_bitset_faces=true;
+    (0..SECTIONS_PER_CHUNK).map(|section|{
+        let y0=section as i32*SECTION_HEIGHT;
+        mesh_impl(snapshot.pos,registry,&|c|snapshot.get(c),&|c|snapshot.light(c),y0,y0+SECTION_HEIGHT,&tint,
+            global_models(),Some(&snapshot.summaries),snapshot.river_columns.as_deref(),&snapshot.lit_furnaces,snapshot.open_barrel,&snapshot.candle_colors,&snapshot.cobre_estados)
+    }).collect()
 }
 /// Modelos bakeados globais (arquivo do David ao lado do exe), se
 /// houver e converteram algo. Consulta barata (OnceLock já resolvido
@@ -1006,10 +1015,11 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
             }
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test,feature="qa-mesh-ordered-bitset"))]
     let qa_masks=if tint.qa_bitset_faces&&single_section&&summaries.is_some_and(|s|s[(y_min/SECTION_HEIGHT)as usize].non_air>2048){
-        let (m,reads)=QaDenseFaceMasks::build(get,y_min);
-        if tint.qa_bitset_count{tint.qa_bitset_dense.set(tint.qa_bitset_dense.get()+1);tint.qa_bitset_build.set(tint.qa_bitset_build.get()+reads);}
+        let (m,_reads)=QaDenseFaceMasks::build(get,y_min);
+        #[cfg(test)]
+        if tint.qa_bitset_count{tint.qa_bitset_dense.set(tint.qa_bitset_dense.get()+1);tint.qa_bitset_build.set(tint.qa_bitset_build.get()+_reads);}
         Some(m)
     }else{None};
     let (ox, oz) = pos.origin();
@@ -1172,10 +1182,11 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         mask[mask_idx(i, j)] = Some(FaceKey { id, ao, sky, block, tint, current, furnace_lit });
                 }}; }
                 for j in j_range.clone() {
-                    #[cfg(test)]
+                    #[cfg(any(test,feature="qa-mesh-ordered-bitset"))]
                     if let Some(masks)=qa_masks.as_ref(){
                         let relative_slice=if axis==1{slice-y_min}else{slice};
                         let mut bits=masks.candidates(axis,relative_slice,sign,j-j_range.start);
+                        #[cfg(test)]
                         if tint.qa_bitset_count{
                             tint.qa_bitset_scans.set(tint.qa_bitset_scans.get()+i_len);
                             tint.qa_bitset_candidates.set(tint.qa_bitset_candidates.get()+bits.count_ones()as usize);

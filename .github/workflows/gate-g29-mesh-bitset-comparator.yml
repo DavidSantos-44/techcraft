@@ -1,0 +1,54 @@
+name: TechCraft QA - G29 isolated ordered mesh comparator
+on:
+  push:
+    branches: ['dot/qa-g29-mesh-bitset-comparator']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-native-end-procedural,qa-local-log-ends,qa-mesh-ordered-bitset'
+jobs:
+  exact:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Scope enabled and feature off
+        run: |
+          cargo +stable test --locked --features $env:FEATURE_SET --lib ordered_bitset_scope_exact -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Enabled scope'}
+          cargo +stable test --locked --no-default-features --lib ordered_bitset_scope_exact -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Disabled scope'}
+      - name: Existing exact partial worker protocol
+        run: |
+          cargo +stable test --locked --features $env:FEATURE_SET --lib qa_bitset_partial -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Partial exactness'}
+      - name: Build real executable and scene preparer
+        if: runner.os == 'Windows'
+        run: |
+          cargo +stable build --locked --features $env:FEATURE_SET --bin jogo-voxel-david --example dot_qa_malha_ab
+          if($LASTEXITCODE -ne 0){throw 'Real runtime'}
+      - name: Real process pair B0 B1
+        if: runner.os == 'Windows'
+        run: |
+          ./qa/visual-b/testa-malha-bitset-processo.ps1 -GameExe (Resolve-Path ./target/debug/jogo-voxel-david.exe) -SceneExe (Resolve-Path ./target/debug/examples/dot_qa_malha_ab.exe)

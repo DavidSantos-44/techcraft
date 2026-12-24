@@ -20,6 +20,7 @@ path = "examples/qa_pearl_runtime_stage.rs"
 required-features = ["qa-pearl-runtime"]
 
 [features]
+qa-mesh-ordered-bitset = []
 # Exact local end-grain faces; old atlas prefix and raw block IDs unchanged.
 qa-local-log-ends = []
 # Approximate Muse natural birch/nests: explicit disposable QA only.

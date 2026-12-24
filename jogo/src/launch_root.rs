@@ -11,16 +11,19 @@ const ROOT_MARKER:&str="techcraft-geral-root.txt";
 const MAX_HASH_FILE:u64=256*1024*1024;
 const PERF_FLAGS:[&str;5]=["TECHCRAFT_MALHA_PARCIAL","TECHCRAFT_ENTITY_FACE_ARRAY","TECHCRAFT_PERF_HUD_EXATO","TECHCRAFT_PERF_VISIBLE_QUEUE","TECHCRAFT_PERF_FRUSTUM_MASK"];
 const T_ROOT_FLAGS:[&str;7]=["TECHCRAFT_QA_END_NATIVO_ROOT","TECHCRAFT_QA_PHANTOM_ROOT","TECHCRAFT_QA_CAT_ROOT","TECHCRAFT_QA_END_SHIP_DEFERRED_ROOT","TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT","TECHCRAFT_QA_SHULKER_ROOT","TECHCRAFT_QA_AVANCOS"];
+const MESH_BITSET_FLAG:&str="TECHCRAFT_QA_MESH_BITSET";
+const MESH_BITSET_ROOT:&str="TECHCRAFT_QA_MESH_BITSET_ROOT";
 const RSB_FLAG:&str="TECHCRAFT_QA_REDSTONE_BLOCK";
 const RSB_ROOT:&str="TECHCRAFT_QA_REDSTONE_BLOCK_ROOT";
 const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_SKY"];
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,mesh_bitset:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
+    pub fn mesh_bitset(&self)->bool{self.mesh_bitset}
     pub fn is_general(&self)->bool{self.mode.is_some()}
 }
 static PROCESS_BINDING:std::sync::OnceLock<Binding>=std::sync::OnceLock::new();
@@ -36,6 +39,14 @@ pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
 /// Immutable permission captured only by select() after all checks.
 pub fn authenticated_redstone_scope()->bool{
     PROCESS_BINDING.get().is_some_and(|b|b.mode()=="T"&&b.redstone)
+}
+#[cfg(feature="qa-mesh-ordered-bitset")]
+pub(crate) fn authenticated_mesh_bitset_scope()->bool{
+    PROCESS_BINDING.get().is_some_and(|b|b.mode()=="M-B"&&b.mesh_bitset)
+}
+fn mesh_bitset_scope(env:&Env,root:&Path)->bool{
+    cfg!(feature="qa-mesh-ordered-bitset")&&env.value(MESH_BITSET_FLAG,"1")&&same_path(env,MESH_BITSET_ROOT,root)
+        &&read(&root.join("qa-mesh-bitset-root.txt"),128).is_ok_and(|v|v==b"TECHCRAFT QA MESH BITSET ROOT 1\n")
 }
 /// Tests and purpose-built headless examples can opt in without the
 /// game main. Once main installs a binding, only authenticated T may
@@ -180,6 +191,7 @@ fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
     let s=env.value("TECHCRAFT_NASCENTES_NOVO_MUNDO","1");
     let no_n=!env.present("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS")&&!env.present("TECHCRAFT_END_NAVIO_EXIGIR");
     let no_s=!env.present("TECHCRAFT_NASCENTES_NOVO_MUNDO");
+    let no_bitset=!env.present(MESH_BITSET_FLAG)&&!env.present(MESH_BITSET_ROOT);
     let clean_perf=PERF_FLAGS.iter().all(|f|!env.present(f));
     let light_pair=T_LIGHT_FLAGS.iter().all(|k|!env.present(k)) ||
         (cfg!(feature="qa-light-boundary-closure")&&T_LIGHT_FLAGS.iter().all(|k|env.value(k,"1")));
@@ -193,8 +205,8 @@ fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
         "S"=>s&&no_n&&clean_perf&&env.qa_keys().next().is_none(),
         "M-A"|"M-B"=>no_n&&no_s&&same_path(env,"TECHCRAFT_QA_MALHA_AB_ROOT",root)
             &&env.value("TECHCRAFT_QA_MALHA_AB_MODE",if mode=="M-A"{"A"}else{"B"})
-            &&env.qa_keys().all(|k|matches!(k,"TECHCRAFT_QA_MALHA_AB_ROOT"|"TECHCRAFT_QA_MALHA_AB_MODE"))
-            &&if mode=="M-A"{clean_perf}else{PERF_FLAGS.iter().all(|f|env.value(f,"1"))},
+            &&env.qa_keys().all(|k|matches!(k,"TECHCRAFT_QA_MALHA_AB_ROOT"|"TECHCRAFT_QA_MALHA_AB_MODE")||(mode=="M-B"&&matches!(k,MESH_BITSET_FLAG|MESH_BITSET_ROOT)))
+            &&if mode=="M-A"{clean_perf&&no_bitset}else{PERF_FLAGS.iter().all(|f|env.value(f,"1"))&&(no_bitset||mesh_bitset_scope(env,root))},
         _=>false,
     };
     if !good{return Err(Error::Flags);}
@@ -229,7 +241,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let requested=env.present(MODE_ENV)||env.present(ROOT_ENV);
     let exe_dir=exe.parent().ok_or(Error::Path)?.to_owned();
     if !requested{
-        if ASTRA_ANY{return Err(Error::Flags);}
+        if ASTRA_ANY||env.present(MESH_BITSET_FLAG)||env.present(MESH_BITSET_ROOT){return Err(Error::Flags);}
         // Um modo geral antigo com flags explícitas, mas sem o novo
         // binding, não pode retornar à pasta do executável. O binário
         // comum sem flags e os lançadores independentes mantêm legado.
@@ -237,7 +249,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,mesh_bitset:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -274,7 +286,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     flags(env,mode,&root)?;
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,m.hash_for_mode(mode),env)?;}
     let redstone=mode=="T"&&redstone_scope(env,&root);
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone})
+    let mesh_bitset=mode=="M-B"&&mesh_bitset_scope(env,&root);
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,mesh_bitset})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
@@ -364,4 +377,35 @@ fn geral29_mansion_scope_retains_pearl_and_dual_identity(){
     assert!(pearl_scope(&root).is_ok());assert!(mansion_scene_scope(&root).is_ok());
     std::fs::remove_file(mansion.join("meta.cfg")).unwrap();assert!(mansion_scene_scope(&root).is_err());
     println!("GERAL29_MANSION_SCOPE_OK dual_required=1 mansion_required=1 missing_refused=3 pearl_preserved=1");
+}
+
+#[cfg(test)]
+#[test]
+fn ordered_bitset_scope_exact(){
+    let root=std::env::temp_dir().join(format!("tc-bitset-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir_all(&root).unwrap();
+    struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _guard=Guard(root.clone());
+    let jar=root.join("control.jar");fs::write(&jar,b"fixture").unwrap();
+    let mut env=Env(HashMap::new());
+    let set=|env:&mut Env,k:&str,v:OsString|{env.0.insert(k.into(),v);};
+    set(&mut env,"TECHCRAFT_UPDATE_URL","off".into());
+    set(&mut env,"TECHCRAFT_JAVA_REF",jar.into_os_string());
+    set(&mut env,"TECHCRAFT_QA_MALHA_AB_ROOT",root.clone().into_os_string());
+    set(&mut env,"TECHCRAFT_QA_MALHA_AB_MODE","B".into());
+    for f in PERF_FLAGS{set(&mut env,f,"1".into());}
+    assert!(flags(&env,"M-B",&root).is_ok());
+    set(&mut env,MESH_BITSET_FLAG,"1".into());
+    assert!(flags(&env,"M-B",&root).is_err());
+    set(&mut env,MESH_BITSET_ROOT,root.clone().into_os_string());
+    assert!(flags(&env,"M-B",&root).is_err());
+    fs::write(root.join("qa-mesh-bitset-root.txt"),b"TECHCRAFT QA MESH BITSET ROOT 1").unwrap();
+    assert!(flags(&env,"M-B",&root).is_err());
+    fs::write(root.join("qa-mesh-bitset-root.txt"),b"TECHCRAFT QA MESH BITSET ROOT 1\n").unwrap();
+    assert_eq!(flags(&env,"M-B",&root).is_ok(),cfg!(feature="qa-mesh-ordered-bitset"));
+    for mode in ["M-A","T","N","S"]{assert!(flags(&env,mode,&root).is_err());}
+    set(&mut env,MESH_BITSET_ROOT,root.join("missing").into_os_string());assert!(flags(&env,"M-B",&root).is_err());
+    set(&mut env,MESH_BITSET_ROOT,root.clone().into_os_string());set(&mut env,MESH_BITSET_FLAG,"0".into());assert!(flags(&env,"M-B",&root).is_err());
+    assert!(select(&root.join("unused.exe"),&root,&env).is_err());
+    println!("MESH_BITSET_SCOPE_TEST_OK feature={} invalid=10 baseline=1",u8::from(cfg!(feature="qa-mesh-ordered-bitset")));
 }
