@@ -1,0 +1,29 @@
+name: "TechCraft QA: stonecutter geometry and existing App"
+on:
+  push:
+    branches: ['dot/qa-stonecutter-geometry']
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Geometry, core, directory, layout and actual App interaction
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,qa-stonecutter-core,experimental-hidden-effects,experimental-beacon-parity stonecutter_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'STONECUTTER_GEOMETRY_OK cardinals=4 yaws=20 rejected=5 height16=9 rotate_mirror=4 blade_collision=0 north_default=1 no_registry=1 no_save=1') -or -not ($out -cmatch 'STONECUTTER_CORE_OK recipes=6 alias_refused=7 cursor_atomic=1 shift_units=2 partial_refused=1 close_exact=1 stale_refused=1 default_count=1 malformed_count_refused=3') -or -not ($out -cmatch 'STONECUTTER_DIRECTORY_OK only_recipe=1 preview=2 named_refused=1 close_named_exact=1 missing_refused=1 source_unchanged=1 synthetic=1') -or -not ($out -cmatch 'STONECUTTER_LAYOUT_OK columns=4 rows=3 buttons=12 scroll_clamp=1 synthetic_17=1 input_output_qa=1') -or -not ($out -cmatch 'STONECUTTER_APP_OK local_recipes=3 select_no_debit=1 cursor=2 shift=8 partial_refused=1 close_drop=2 reopens=2 source_unchanged=4 no_v118=1 panel_synthetic=1')){throw 'stonecutter App'}

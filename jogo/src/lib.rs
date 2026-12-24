@@ -184,3 +184,6 @@ pub mod note_block;
 
 #[cfg(all(test,feature="qa-stonecutter-core"))]
 pub mod stonecutter_core;
+
+#[cfg(all(test,feature="qa-stonecutter-core"))]
+pub mod stonecutter_geometry;
