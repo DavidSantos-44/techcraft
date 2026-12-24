@@ -1,0 +1,33 @@
+name: "TechCraft QA: Feather V120 locators"
+on:
+  push:
+    branches: ['dot/qa-feather-v120']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Scoped V120 and identity
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-feather-v120 feather_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'FEATHER_V120_LOCATORS_OK two_reopens=2 equal_stacks_distinct=2 book=1 feet_move=2 empty_exact=1 normal_read_write_refused=2 corrupt=10 loss_refused=3 mismatch=1 occupied=1 wrong_path_marker=2 source_unchanged=1') -or -not ($out -cmatch 'FEATHER_IDENTITY_OK')){throw 'V120 locators'}
+      - name: Feature-off normal
+        run: cargo +stable check --locked --lib
+      - name: V120 compiled without test bypass
+        run: cargo +stable check --locked --lib --features qa-feather-v120

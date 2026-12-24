@@ -215,6 +215,7 @@ impl Identity{
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct AnvilResult{pub output:Identity,pub enchantment_levels:u32,pub right_consumed:u8}
 
+#[cfg(test)]
 const ENCHANT:&str=r##"{
       "description":{"translate":"enchantment.minecraft.feather_falling"},
       "max_level":4,"supported_items":"#minecraft:enchantable/foot_armor","slots":["feet"],
@@ -226,6 +227,7 @@ const ENCHANT:&str=r##"{
     }"##;
 
 /// Synthetic fixture only: shared by source, identity and App assertions.
+#[cfg(test)]
 pub(crate) fn synthetic_files()->[(&'static str,&'static str);8]{
     [
             ("version.json",r#"{"id":"1.21.1"}"#),("data/minecraft/enchantment/feather_falling.json",ENCHANT),

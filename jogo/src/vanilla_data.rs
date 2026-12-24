@@ -4047,7 +4047,7 @@ fn enchanted_golden_apple_audit_real_chest(){
 /// Strict QA adapter to the same explicitly supplied local source format
 /// as the game. No automatic discovery or external download; no entry
 /// extracted to disk. Requested names must be unique and CRC/caps exact.
-#[cfg(all(test,feature="qa-feather-identity"))]
+#[cfg(any(all(test,feature="qa-feather-identity"),feature="qa-feather-v120"))]
 pub(crate) fn qa_feather_profile_from_local(path:&Path)->Option<crate::feather_falling_core::Profile>{
     let meta=path.symlink_metadata().ok()?;
     if meta.file_type().is_symlink(){return None;}

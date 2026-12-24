@@ -143,6 +143,8 @@ pub mod shulker_box_archive;
 pub mod shulker_box_profile;
 mod arrow_pickup_profile;
 mod redstone_block_profile;
+#[cfg(feature="qa-feather-v120")]
+pub(crate) mod feather_profile;
 pub mod slow_fall_profile;
 
 use std::fmt;
