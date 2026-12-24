@@ -33,6 +33,8 @@ pub mod block;
 pub mod building;
 pub mod breeding;
 pub mod boat;
+#[cfg(feature="qa-boat-dispenser")]
+pub mod boat_dispenser_qa;
 mod vehicle;
 pub mod minecart;
 pub mod cod;

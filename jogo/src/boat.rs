@@ -148,6 +148,21 @@ impl BoatFleet {
             return None;
         }
         let pos = Vec3::new(aim.x, water_surface(world, aim)? - DRAFT, aim.z);
+        self.insert_at(world,pos,yaw)
+    }
+
+    /// Exact launch position from the audited dispenser plan, without
+    /// snapping to the water surface. Collision/capacity are still the
+    /// engine constraints; no ordinary item use or spawn is enabled.
+    #[cfg(feature="qa-boat-dispenser")]
+    pub(crate) fn spawn_exact_qa(&mut self,world:&World,pos:Vec3,yaw:f32)->Option<BoatId>{
+        if !finite(pos)||!yaw.is_finite()||self.boats.len()>=MAX_BOATS||!world.is_resident(pos.block_pos()){
+            return None;
+        }
+        self.insert_at(world,pos,yaw)
+    }
+
+    fn insert_at(&mut self, world:&World,pos:Vec3,yaw:f32)->Option<BoatId>{
         let chunk = chunk_at(pos);
         if self
             .boats
