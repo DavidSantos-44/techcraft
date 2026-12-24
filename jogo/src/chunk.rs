@@ -545,6 +545,11 @@ impl Chunk {
     pub(crate) fn block_light(&self) -> &[u8] {
         &self.block_light
     }
+    #[cfg(test)]
+    pub(crate) fn qa_exchange_emitted(&mut self,next:&mut Vec<u8>){
+        assert_eq!(next.len(),self.block_light.len());
+        std::mem::swap(&mut self.block_light,next);
+    }
     pub(crate) fn exchange_light(&mut self, next: &mut (Vec<u8>, Vec<u8>)) {
         std::mem::swap(&mut self.sky_light, &mut next.0);
         std::mem::swap(&mut self.block_light, &mut next.1);

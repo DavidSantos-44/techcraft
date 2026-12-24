@@ -1795,3 +1795,7 @@ impl World {
         }).collect();rows.sort_unstable_by_key(|p|(p.x,p.y,p.z));rows
     }
 }
+
+#[cfg(test)]
+#[path="world/emitted_closure_qa.rs"]
+pub(crate) mod emitted_closure_qa;
