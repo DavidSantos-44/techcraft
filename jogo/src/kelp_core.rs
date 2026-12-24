@@ -215,14 +215,34 @@ impl KelpWaterQa {
         if items.get(ITEM_KELP).is_none(){return None;}
         let count=self.break_chain(p,new_head_draw)?;
         if mode.is_creative(){return Some(Vec::new());}
+        Some(Self::drop_stacks(p,count,items))
+    }
+    // Environmental support update, independent from a player's direct
+    // break mode. The proven support predicate owns the chain removal;
+    // output uses the same real bounded stacks as manual harvest.
+    pub fn support_drops(&mut self,support:IVec3,new_head_draw:u8,
+        items:&crate::item::ItemRegistry)->Option<Vec<crate::drops::DroppedItem>>{
+        if items.get(ITEM_KELP).is_none(){return None;}
+        let at=Self::offset_y(support,1)?;
+        let count=self.on_support_changed(support,new_head_draw)?;
+        Some(Self::drop_stacks(at,count,items))
+    }
+    fn drop_stacks(at:IVec3,count:usize,items:&crate::item::ItemRegistry)->Vec<crate::drops::DroppedItem>{
         let max=usize::from(items.max_stack(ITEM_KELP));
         let mut left=count;let mut out=Vec::new();
         while left>0{
             let n=left.min(max);
             let stack=crate::item::ItemStack::new(items,ITEM_KELP,n as u8);
-            out.push(crate::drops::DroppedItem::from_block(stack,p));left-=n;
+            out.push(crate::drops::DroppedItem::from_block(stack,at));left-=n;
         }
-        Some(out)
+        out
+    }
+    /// Use the original drop updater against only this disposable World.
+    /// No changes to pickup timing, collisions, water contact, or inventory.
+    pub fn update_drops(&self,drops:&mut Vec<crate::drops::DroppedItem>,
+        player_pos:crate::math::Vec3,inventory:&mut crate::item::Inventory,
+        items:&crate::item::ItemRegistry,dt:f32)->u32{
+        crate::drops::update_drops(drops,&self.world,player_pos,inventory,items,dt)
     }
 }
 

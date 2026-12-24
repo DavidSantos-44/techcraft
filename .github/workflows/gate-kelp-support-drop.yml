@@ -1,0 +1,37 @@
+name: "TechCraft QA: colapso de kelp e coleta real"
+on:
+  push:
+    branches: ['dot/qa-kelp-support-drop']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  qa:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Colapso, delay, coleta parcial e checkpoint
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $o=@(cargo +stable test --locked --no-default-features --features experimental-kelp-core --test dot_kelp_support_drop --test dot_kelp_checkpoint --test dot_kelp_water_qa -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not ($o -cmatch 'KELP_SUPPORT_DROP_OK chain=130 stacks=3 delay_ticks=9 partial=1 rest=129 duplicate=0 water=130 reopens=2 unknown_support_refused=1 native_ids=0') -or -not ($o -cmatch 'KELP_KLP1_PIPELINE_OK') -or -not ($o -cmatch 'KELP_WATER_QA_OK')){throw 'Kelp suporte/coleta não comprovados'}
+      - name: Controle feature-off e rio
+        working-directory: jogo
+        run: cargo +stable test --locked --no-default-features --test dot_kelp_core --test dot_rio_proveniencia
