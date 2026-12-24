@@ -1,0 +1,48 @@
+name: "TechCraft QA: Geral28 Pearl stage and distinct manifest, no preview"
+on:
+  push:
+    branches: ['dot/qa-geral28-stage']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  stage:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compile real four independent preparers
+        run: cargo +stable build --locked --features qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural --example qa_pearl_runtime_stage
+      - name: Version28 scope refuses incomplete markers and legacy single identity
+        run: |
+          $out=@(cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime --lib geral28_pearl_scope_exact_and_legacy_manifest -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GERAL28_PEARL_SCOPE_OK legacy27=1 dual_required=1 markers=2 missing_refused=2 wrong_marker=1')){throw 'Geral28 root proof'}
+      - name: Actual preparers and synthetic assembly contract
+        run: |
+          foreach($name in @('prepare-astra-scenes.ps1','junta-stage-astra.ps1','Liga-Raiz-Geral.ps1','testa-geral28-stage.ps1')){
+            $tokens=$null;$errs=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path 'qa/visual-b' $name),[ref]$tokens,[ref]$errs)|Out-Null
+            if($errs.Count){$errs|Out-String|Write-Output;throw "Invalid script $name"}
+          }
+          $out=@(& ./qa/visual-b/testa-geral28-stage.ps1 -Examples (Join-Path $PWD 'target/debug/examples') -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA)
+          $out|Write-Output
+          if($out -cnotcontains 'GERAL28_STAGE_CONTRACT_OK old_worlds=3 old_files=8 new_worlds=4 new_files=12 added=14 refusals=4 source_unchanged=3 synthetic_binary=1 package=0'){throw 'Geral28 stage proof'}

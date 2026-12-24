@@ -102,6 +102,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;if !hex(raw,64)||raw.eq_ignore_ascii_case(&exe){return Err(Error::Manifest);}Some(raw.to_ascii_lowercase())}
     };
+    if version==28&&qa_exe.is_none(){return Err(Error::Manifest);}
     Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
@@ -158,6 +159,15 @@ fn astra_scope(root:&Path)->Result<(),Error>{
         let scene=root.join("mundos").join(slug);real(&scene,true)?;
         real(&scene.join("meta.cfg"),false)?;real(&scene.join("mundo.dvxl"),false)?;
     }Ok(())
+}
+fn pearl_scope(root:&Path)->Result<(),Error>{
+    for (name,expected) in [("qa-pearl-root.txt","TECHCRAFT QA PEARL ROOT 1\n"),
+        ("mundos/qa-pearl-clock/qa-pearl-world.txt","TECHCRAFT QA PEARL ROOM 1\n")]{
+        if read(&root.join(name),128)?!=expected.as_bytes(){return Err(Error::Marker);}
+    }
+    let scene=root.join("mundos/qa-pearl-clock");
+    real(&scene,true)?;real(&scene.join("meta.cfg"),false)?;real(&scene.join("mundo.dvxl"),false)?;
+    Ok(())
 }
 fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
     if !env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION"){return Err(Error::Flags);}
@@ -249,7 +259,13 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let found=text(&read(&root.join(ROOT_MARKER),1024)?)?;
     if found.strip_suffix('\n').unwrap_or(&found)!=marker(&m,mode,&relative){return Err(Error::Marker);}
     tree(&root)?;
-    if wants_astra{astra_scope(&root)?;}
+    if wants_astra{
+        astra_scope(&root)?;
+        if m.kind=="previa-geral-28"{
+            if !cfg!(feature="qa-pearl-runtime"){return Err(Error::Flags);}
+            pearl_scope(&root)?;
+        }
+    }
     flags(env,mode,&root)?;
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,m.hash_for_mode(mode),env)?;}
     let redstone=mode=="T"&&redstone_scope(env,&root);
@@ -286,4 +302,35 @@ pub fn astra_profile_probe()->(usize,usize,usize,u16){
 fn astra_runtime_registry_catalog_and_craft_probe(){
     let (cam,cts,books,recipe)=astra_profile_probe();
     println!("ASTRA_PROFILE_PROBE cam={cam} cts={cts} books={books} recipe={recipe}");
+}
+
+
+#[cfg(test)]
+#[test]
+fn geral28_pearl_scope_exact_and_legacy_manifest(){
+    use std::time::{SystemTime,UNIX_EPOCH};
+    let root=std::env::temp_dir().join(format!("tc-geral28-scope-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(root.join("mundos/qa-pearl-clock")).unwrap();
+    struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _guard=Guard(root.clone());
+    let man=root.join("previa-manifesto.json");let sha="a".repeat(64);let source="b".repeat(40);let qa="c".repeat(64);
+    let write_manifest=|version:u16,dual:bool|{
+        let json=if dual{format!(r#"{{"tipo":"previa-geral-{version}","fonte":"{source}","sha256":"{sha}","sha256_qa":"{qa}"}}"#)}
+            else{format!(r#"{{"tipo":"previa-geral-{version}","fonte":"{source}","sha256":"{sha}"}}"#)};
+        std::fs::write(&man,json).unwrap();
+    };
+    write_manifest(27,false);assert!(manifest(&root).is_ok());
+    write_manifest(28,false);assert!(matches!(manifest(&root),Err(Error::Manifest)));
+    write_manifest(28,true);assert!(manifest(&root).is_ok());
+    let scene=root.join("mundos/qa-pearl-clock");
+    assert!(pearl_scope(&root).is_err());
+    std::fs::write(root.join("qa-pearl-root.txt"),b"TECHCRAFT QA PEARL ROOT 1\n").unwrap();
+    std::fs::write(scene.join("qa-pearl-world.txt"),b"TECHCRAFT QA PEARL ROOM 1\n").unwrap();
+    std::fs::write(scene.join("meta.cfg"),b"fixture").unwrap();std::fs::write(scene.join("mundo.dvxl"),b"fixture").unwrap();
+    assert!(pearl_scope(&root).is_ok());
+    std::fs::write(scene.join("qa-pearl-world.txt"),b"TECHCRAFT QA PEARL ROOM 1").unwrap();
+    assert!(matches!(pearl_scope(&root),Err(Error::Marker)));
+    std::fs::write(scene.join("qa-pearl-world.txt"),b"TECHCRAFT QA PEARL ROOM 1\n").unwrap();
+    std::fs::remove_file(scene.join("mundo.dvxl")).unwrap();assert!(pearl_scope(&root).is_err());
+    println!("GERAL28_PEARL_SCOPE_OK legacy27=1 dual_required=1 markers=2 missing_refused=2 wrong_marker=1");
 }

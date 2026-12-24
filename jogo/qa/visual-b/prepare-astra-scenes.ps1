@@ -1,6 +1,6 @@
 # Independent disposable QA scene stage. This is not a package or launcher.
 # The eventual T-only assembler may copy validated scenes from this root.
-function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempRoot) {
+function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempRoot,[switch]$Pearl) {
     $ErrorActionPreference='Stop'
     if(Test-Path -LiteralPath $AstraRoot){throw 'Astra root already exists; no overwrite'}
     $examplesDir=Get-Item -LiteralPath $Examples -Force
@@ -13,19 +13,34 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
         @{Name='astra_cidade.exe';Slug='qa-cidade-do-silencio';RootMarker=''},
         @{Name='dot_qa_native_end_procedural.exe';Slug='qa-end-procedural';RootMarker='qa-end-procedural.txt'}
     )
+    if($Pearl){$specs+=@(@{Name='qa_pearl_runtime_stage.exe';Slug='qa-pearl-clock';RootMarker='qa-pearl-root.txt';WorldMarker='qa-pearl-world.txt';PreparedRoot=$true})}
     $sources=[System.Collections.Generic.List[object]]::new()
     $hashes=@{}
     foreach($spec in $specs){
         $tool=Get-Item -LiteralPath (Join-Path $examplesDir.FullName $spec.Name) -Force
         if($tool.PSIsContainer -or ($tool.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Invalid preparer $($spec.Name)"}
         $src=Join-Path $tempDir.FullName ('tc-astra-scene-'+[guid]::NewGuid().ToString('N'))
-        & $tool.FullName $src | Out-Host
-        if($LASTEXITCODE -ne 0){throw "Preparer failed $($spec.Name)"}
+        $ignored=@()
+        if($spec.PreparedRoot){
+            # Pearl preparer accepts only an existing disposable T-shaped
+            # root. Its temporary updater/binding are never copied.
+            $src=Join-Path $src 'qa-end-nativo'
+            [IO.Directory]::CreateDirectory((Join-Path $src 'mundos'))|Out-Null
+            [IO.File]::WriteAllText((Join-Path $src 'atualizador.txt'),"off`n",[Text.UTF8Encoding]::new($false))
+            [IO.File]::WriteAllText((Join-Path $src 'techcraft-geral-root.txt'),"TECHCRAFT GERAL ROOT 1`nmode=T`n",[Text.UTF8Encoding]::new($false))
+            $ignored=@('atualizador.txt','techcraft-geral-root.txt')
+        }
+        $output=@(& $tool.FullName $src)
+        $status=$LASTEXITCODE;$output|Out-Host
+        if($status -ne 0){throw "Preparer failed $($spec.Name)"}
+        if($spec.PreparedRoot -and $output -cnotcontains 'PEARL_RUNTIME_STAGE_OK seed=910121 source_items=3 new_room=1'){throw 'Pearl stage did not prove one new room'}
         $files=@("mundos/$($spec.Slug)/meta.cfg","mundos/$($spec.Slug)/mundo.dvxl")
         if($spec.RootMarker){$files+=@($spec.RootMarker)}
+        if($spec.WorldMarker){$files+=@("mundos/$($spec.Slug)/$($spec.WorldMarker)")}
+        if($ignored.Count -and ([IO.File]::ReadAllText((Join-Path $src 'atualizador.txt')) -cne "off`n" -or [IO.File]::ReadAllText((Join-Path $src 'techcraft-geral-root.txt')) -cne "TECHCRAFT GERAL ROOT 1`nmode=T`n")){throw 'Pearl preparer altered disposable root'}
         $all=@(Get-ChildItem -LiteralPath $src -Recurse -Force)
         if(@($all|Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count -ne 0){throw 'Unexpected symbolic/reparse entry'}
-        if(@($all|Where-Object { -not $_.PSIsContainer }).Count -ne $files.Count){throw "Unexpected file count: $src"}
+        if(@($all|Where-Object { -not $_.PSIsContainer }).Count -ne ($files.Count+$ignored.Count)){throw "Unexpected file count: $src"}
         foreach($rel in $files){
             $f=Get-Item -LiteralPath (Join-Path $src $rel) -Force
             if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $f.Length -eq 0){throw "Invalid QA file $rel"}
@@ -52,7 +67,8 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
     $hashes[$rootMarker]=(Get-FileHash -LiteralPath $markerPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $manifest=@($hashes.Keys|Sort-Object|ForEach-Object {"$($hashes[$_])  $_"})
     [IO.File]::WriteAllText((Join-Path $AstraRoot 'astra-manifest.sha256'),(($manifest -join "`n")+"`n"),[Text.UTF8Encoding]::new($false))
-    if($hashes.Count -ne 8){throw 'Wrong stage file count'}
-    Write-Host "ASTRA_SCENE_STAGE_OK worlds=3 files=8 source_unchanged=1"
+    $expectedCount=if($Pearl){12}else{8}
+    if($hashes.Count -ne $expectedCount){throw 'Wrong stage file count'}
+    Write-Host "ASTRA_SCENE_STAGE_OK worlds=$($specs.Count) files=$expectedCount source_unchanged=1"
     return @{Worlds=@($specs|ForEach-Object {$_.Slug});Hashes=$hashes}
 }
