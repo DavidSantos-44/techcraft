@@ -1,0 +1,47 @@
+name: "TechCraft QA: authenticated Luck/Lure fishing consumer"
+on:
+  push:
+    branches: ['dot/qa-rod-component-app']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    env:
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Legacy empty bytes and normal fishing regression
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,qa-camaras item_components_live_empty_legacy_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ITEM_COMPONENT_EMPTY_BYTES 767 2bfd5aaa340943e3217454f6f9e2eaabf93b04d21c2671c617505056f3e3ebb0') -or -not ($out -cmatch 'ITEM_COMPONENT_LAYOUT 52')){throw 'legacy changed'}
+          cargo +stable test --locked --lib --features render,qa-camaras fishing -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'normal fishing regression'}
+      - name: Clock and weighted loot exhaustive boundaries
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,qa-camaras,qa-cidade-ancestral,qa-rod-component-app rod_component_clock_weights_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ROD_COMPONENT_CLOCK_LOOT_OK lure=4 retries=2 approach=20..80 bite=20..40 luck=4 open_closed=8 fish=60,25,2,13 junk_resolved=61/100 treasure_resolved=2/6 jungle=110 rng_sequence_claim=0')){throw 'clock/loot'}
+      - name: Prior codec and isolated typed rod App consumer
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,qa-camaras,qa-cidade-ancestral,qa-rod-component-app component_codec_authenticated_app -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ITEM_COMPONENT_CODEC_APP_OK inventory=2 chest=1 dpt1=1 drop=1 save_title=2 menu_reopen=2 old_reader_refused=2 corrupt_refused=1 forged_crc=5 unsupported_refused=1 wrong_marker=1 live_restored=1 no_world_clone=1') -or -not ($out -cmatch 'ITEM_COMPONENT_CODEC_AUTH_QA_OK actual_T=1 normal_refused=1 old_file_untouched=1') -or -not ($out -cmatch 'ROD_COMPONENT_APP_QA_OK lure=3 luck=3 casts=13 same_draw_class_change=2 open_closed=1 resolved_min=11 unresolved_treasure=1 missed_bite=1 full_inventory=1 menu_reopen=1 legacy_control=1 marker_rain_roof_swap_refused=4 rng_sequence_claim=0')){throw 'typed rod App'}

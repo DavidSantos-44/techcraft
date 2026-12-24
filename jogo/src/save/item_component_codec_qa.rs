@@ -39,7 +39,7 @@ impl Session{
         Some(Self{path,old_hash:sha256_hex(&old)})
     }
     pub(crate) fn matches(&self,path:&Path)->bool{authorized_path(path).as_ref()==Some(&self.path)}
-    #[cfg(feature="qa-feather-component-app")]
+    #[cfg(any(feature="qa-feather-component-app",feature="qa-rod-component-app"))]
     pub(crate) fn scope_authorized(path:&Path)->bool{authorized_path(path).is_some()}
     pub(crate) fn open(path:&Path,items:&ItemRegistry)->Result<SaveGame,SaveError>{
         let session=Self::authorize(path).ok_or(SaveError::CorruptChunk)?;

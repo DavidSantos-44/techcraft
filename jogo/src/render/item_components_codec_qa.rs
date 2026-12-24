@@ -203,12 +203,15 @@ fn component_codec_child(){
 }
 fn run_child(exe:&Path,root:&Path,jar:&Path,mode:&str)->String{
     let mut cmd=Command::new(exe);
-    let filter=if mode=="T-feather"{"render::item_components_codec_qa::feather_component_child"}
-        else{"render::item_components_codec_qa::component_codec_child"};
+    let filter=match mode{
+        "T-feather"=>"render::item_components_codec_qa::feather_component_child",
+        "T-rod"=>"render::rod_component_app_qa::rod_component_child",
+        _=>"render::item_components_codec_qa::component_codec_child",
+    };
     cmd.current_dir(root).args(["--exact",filter,"--ignored","--nocapture","--test-threads=1"]);
     for (k,_) in std::env::vars_os(){if k.to_string_lossy().starts_with("TECHCRAFT_"){cmd.env_remove(k);}}
     cmd.env(CHILD,mode).env("TECHCRAFT_UPDATE_URL","off");
-    if mode=="T"||mode=="T-feather"{
+    if mode=="T"||mode=="T-feather"||mode=="T-rod"{
         cmd.env(crate::launch_root::MODE_ENV,"T").env(crate::launch_root::ROOT_ENV,root)
             .env("TECHCRAFT_QA_END_NATIVO_ROOT",root).env("TECHCRAFT_QA_PHANTOM_ROOT",root)
             .env("TECHCRAFT_QA_PHANTOM_TIMING","1").env("TECHCRAFT_QA_PHANTOM_NATURAL","1")
@@ -251,6 +254,12 @@ fn component_codec_authenticated_app(){
     let normal=run_child(&exe,&root,&jar,"normal");assert!(normal.contains("ITEM_COMPONENT_CODEC_NORMAL_REFUSED"));
     assert_eq!(fs::read(&entry.save_path).unwrap(),after);
     println!("ITEM_COMPONENT_CODEC_AUTH_QA_OK actual_T=1 normal_refused=1 old_file_untouched=1");
+    #[cfg(feature="qa-rod-component-app")]
+    {
+        fs::write(&entry.save_path,&native).unwrap();
+        let rod=run_child(&exe,&root,&jar,"T-rod");println!("{rod}");
+        assert!(rod.contains("ROD_COMPONENT_APP_QA_OK"));
+    }
     #[cfg(feature="qa-feather-component-app")]
     {
         // Fresh process and new raw disposable snapshot; no rod/Omen state

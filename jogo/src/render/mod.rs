@@ -2318,6 +2318,8 @@ struct App {
     /// Seed base do save (a de cada dimensão é derivada dela).
     base_seed: u64,
     fishing: crate::fishing::Fishing,
+    #[cfg(all(test,feature="qa-rod-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+    rod_component_result:Option<crate::fishing::rod_component_qa::QaReel>,
     fish_acc: f32,
     fishing_use_elapsed: Option<f32>,
     /// Dimensões inativas inteiras (mundo + entidades de cada uma),
@@ -2667,6 +2669,8 @@ impl App {
             world,
             base_seed: SEED,
             fishing: crate::fishing::Fishing::new(SEED),
+            #[cfg(all(test,feature="qa-rod-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+            rod_component_result:None,
             fish_acc: 0.0,
             fishing_use_elapsed: None,
             inactive: vec![
@@ -5618,6 +5622,10 @@ impl App {
     }
 
     fn use_fishing_rod(&mut self, eye: Vec3, dir: Vec3) {
+        #[cfg(all(test,feature="qa-rod-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+        if self.fishing.typed_qa_active()||self.held_stack().is_some_and(|s|!s.components.is_empty()){
+            self.use_typed_rod_qa(eye,dir);return;
+        }
         use crate::fishing::Reel;
         let ctx = self.fishing_context();
         if self.fishing.bobber().is_none() {
@@ -5642,6 +5650,10 @@ impl App {
     }
 
     fn tick_fishing(&mut self, dt: f32) {
+        #[cfg(all(test,feature="qa-rod-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+        if self.fishing.bobber().is_some()&&!self.typed_rod_tick_allowed(){
+            self.fishing.cancel();self.fish_acc=0.;self.fishing_use_elapsed=None;return;
+        }
         if self.fishing.bobber().is_none() && self.fishing_use_elapsed.is_none() {
             return;
         }
@@ -9835,6 +9847,8 @@ impl App {
         // de copa idem: são coordenadas do mundo/dimensão anterior.
         self.amb_copas.clear();
         self.fishing = crate::fishing::Fishing::new(self.base_seed);
+        #[cfg(all(test,feature="qa-rod-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+        {self.rod_component_result=None;}
         self.fish_acc = 0.0;
         self.fishing_use_elapsed = None;
         self.campfire_view.clear();
@@ -25778,3 +25792,6 @@ mod item_components_codec_qa;
 
 #[cfg(all(test,feature="qa-feather-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
 mod feather_component_app_qa;
+
+#[cfg(all(test,feature="qa-rod-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+mod rod_component_app_qa;
