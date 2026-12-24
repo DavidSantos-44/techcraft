@@ -474,6 +474,7 @@ pub enum MobState {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Mob {
+    #[cfg(feature="qa-masmorra")] pub de_gerador:bool,
     /// Identidade estável (aldeão/golem têm ID determinístico da vila;
     /// mob comum usa a seed de spawn). Save/UI de comércio usam isto.
     pub id: u64,
@@ -542,6 +543,8 @@ pub struct Mob {
 impl Mob {
     pub fn new(kind: MobKind, pos: Vec3, seed: u64) -> Self {
         Self {
+            #[cfg(feature="qa-masmorra")]
+            de_gerador:false,
             id: (seed & !(1 << 63)) | 1,
             kind,
             pos,
@@ -836,12 +839,18 @@ impl Mob {
         m.wander_dir=Vec3::new(a[14],0.,a[15]);m
     }
     pub(crate) fn cave_spider_record(&self)->Option<crate::cave_spider::Record>{
-        (self.kind==MobKind::CaveSpider&&self.health>0.).then_some(crate::cave_spider::Record{id:self.id,rng:self.rng,effects:self.effects,
+        (self.kind==MobKind::CaveSpider&&self.health>0.).then(||self.registro_corpo())
+    }
+    pub(crate) fn registro_corpo(&self)->crate::cave_spider::Record{
+        crate::cave_spider::Record{id:self.id,rng:self.rng,effects:self.effects,
             floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
-                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]})
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]}
     }
     pub(crate) fn from_cave_spider_record(r:crate::cave_spider::Record)->Self{
-        let a=r.floats;let mut m=Self::new(MobKind::CaveSpider,Vec3::new(a[0],a[1],a[2]),r.rng);
+        Self::de_registro_corpo(MobKind::CaveSpider,r)
+    }
+    pub(crate) fn de_registro_corpo(kind:MobKind,r:crate::cave_spider::Record)->Self{
+        let a=r.floats;let mut m=Self::new(kind,Vec3::new(a[0],a[1],a[2]),r.rng);
         m.id=r.id;m.rng=r.rng;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
         m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
         m.wander_dir=Vec3::new(a[14],0.,a[15]);m

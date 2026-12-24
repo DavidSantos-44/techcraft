@@ -4619,6 +4619,8 @@ impl App {
         // quebra o bloco atrás dele entre um golpe e outro).
         let eye = self.player.eye();
         let dir = self.player.look_dir();
+        #[cfg(feature="qa-masmorra")]
+        if self.golpe_prata(eye,dir){return;}
         if self.attack_cart(eye, dir) || self.attack_boat(eye, dir) || self.attack_horse(eye, dir) || self.attack_cod(eye, dir) {
             return;
         }
@@ -4919,6 +4921,10 @@ impl App {
                 .map(|s| s.enchants.level(crate::enchant::Enchantment::SilkTouch))
                 .unwrap_or(0)
                 > 0;
+            #[cfg(feature="qa-masmorra")]
+            if !silk && crate::masmorra::infestacao(hit.id).is_some() && self.world.dimension==Dimension::Overworld && self.settings.difficulty!=crate::shell::Difficulty::Peaceful {
+                self.world.masmorra.liberar(hit.block);
+            }
             // XP direto de minério de gema sai em orbes (Toque Suave não dá).
             let xp = if silk { 0 } else { block_xp_drop(&def, hit.block, held, &self.items) };
             if xp > 0 {
@@ -9644,6 +9650,11 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar zumbis do deserto. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        #[cfg(feature="qa-masmorra")]
+        {
+            self.world.masmorra.guardar(&self.mobs);
+            for d in &mut self.inactive{d.world.masmorra.guardar(&d.mobs);}
+        }
         if !self.world.set_cave_spider_records(&crate::cave_spider::snapshot(&self.mobs))
             ||self.inactive.iter_mut().any(|d|!d.world.set_cave_spider_records(&crate::cave_spider::snapshot(&d.mobs))){
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar aranhas das cavernas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
@@ -10063,6 +10074,8 @@ impl App {
                         let ok=crate::witch::restore(&mut state.mobs,&state.world.take_witch_records());debug_assert!(ok);
                         let ok=crate::slime::restore(&mut state.mobs,&state.world.take_slime_records());debug_assert!(ok);
                         let ok=crate::husk::restore(&mut state.mobs,&state.world.take_husk_records());debug_assert!(ok);
+                        #[cfg(feature="qa-masmorra")]
+                        state.world.masmorra.restaurar(&mut state.mobs);
                         let ok=crate::cave_spider::restore(&mut state.mobs,&state.world.take_cave_spider_records());debug_assert!(ok);
                         let ok=crate::tipped_arrow::restore_strays(&mut state.mobs,&state.world.take_stray_records());debug_assert!(ok);
                         state.endgame = other.endgame;
@@ -10144,6 +10157,8 @@ impl App {
                 let ok=crate::witch::restore(&mut self.mobs,&self.world.take_witch_records());debug_assert!(ok);
                 let ok=crate::slime::restore(&mut self.mobs,&self.world.take_slime_records());debug_assert!(ok);
                 let ok=crate::husk::restore(&mut self.mobs,&self.world.take_husk_records());debug_assert!(ok);
+                #[cfg(feature="qa-masmorra")]
+                self.world.masmorra.restaurar(&mut self.mobs);
                 let ok=crate::cave_spider::restore(&mut self.mobs,&self.world.take_cave_spider_records());debug_assert!(ok);
                 let ok=crate::tipped_arrow::restore_strays(&mut self.mobs,&self.world.take_stray_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
@@ -10285,6 +10300,8 @@ impl App {
                     let by_player=player_arrow;
                     let advancement_player=by_player&&projectile.origin==crate::endgame::ProjectileOrigin::Player;
                     use crate::bow::ArrowEvent;
+                    #[cfg(feature="qa-masmorra")]
+                    let origem_prata=projectile.pos;
                     let event=if player_arrow{
                         crate::bow::step_player_arrow_with_targets(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,dt)
@@ -10292,6 +10309,8 @@ impl App {
                         crate::bow::step_dispenser_arrow(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,targetable.then(||self.player.aabb()),dt)
                     };
+                    #[cfg(feature="qa-masmorra")]
+                    if self.flecha_prata(origem_prata,projectile.pos,projectile.damage){continue;}
                     match event {
                         ArrowEvent::HitShulker {index,damage} => {
                             self.apply_shulker_hit(index,damage,true,by_player,advancement_player);
@@ -11052,6 +11071,8 @@ impl App {
                 &self.items,
                 |pos| self.redstone.notify_chest_inventory(&self.world, pos),
             );
+            #[cfg(feature="qa-masmorra")]
+            self.visitar_masmorra();
             // Estruturas de bioma: saque do templo/navio entra uma vez.
             if self.world.dimension == Dimension::Overworld {
                 activate_structures_with_chest_events(
@@ -11095,6 +11116,8 @@ impl App {
             }
         }
         let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
+        #[cfg(feature="qa-masmorra")]
+        self.tick_masmorra(dt,targetable);
         self.update_shulker_sentries(targetable,dt);
         // Olhar nos olhos do enderman agride (antes da IA andar).
         if targetable
@@ -12946,6 +12969,8 @@ impl App {
                 }
             }
         }
+        #[cfg(feature="qa-masmorra")]
+        self.modelo_masmorra(&mut out,time);
         // Chefe wither e feixes dos faróis ativos (visíveis de longe
         // dentro dos chunks carregados; feixe fino até o teto do mundo).
         if let Some(boss) = &self.wither {
@@ -23896,3 +23921,5 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+#[cfg(feature="qa-masmorra")] mod masmorra;

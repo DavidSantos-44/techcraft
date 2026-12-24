@@ -3189,6 +3189,18 @@ impl BlockRegistry {
             r.defs.push(convert(base("bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)
                 .hardness(5.0).tool(ToolKind::Pickaxe,1).drop(it::ITEM_REDSTONE_BLOCK,1,1)));
         }
+        #[cfg(feature="qa-masmorra")]
+        {
+            use crate::masmorra as m;
+            assert!(r.defs.len()<=m::GERADOR.0 as usize);
+            r.defs.resize(m::GERADOR.0 as usize,r.defs[0]);
+            r.defs.push(BlockDef{name:"Gerador de mobs",tiles:[m::tile(0);3],opaque:false,
+                light_attenuation:1,hardness:5.,drop:None,xp_drop:(15,43),..stone});
+            for (i,&name) in m::NOMES.iter().enumerate(){
+                r.defs.push(BlockDef{name,tiles:[m::textura(i);3],hardness:0.15,min_tool_tier:0,
+                    drop:None,xp_drop:(0,0),..stone});
+            }
+        }
         r
     }
 

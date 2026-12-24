@@ -57,7 +57,7 @@ impl StructureKind {
     }
 }
 
-fn hash_region(seed: u64, region: (i32, i32), salt: u64) -> u64 {
+pub(crate) fn hash_region(seed: u64, region: (i32, i32), salt: u64) -> u64 {
     let mut h = seed
         ^ salt
         ^ (region.0 as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
