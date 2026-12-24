@@ -65,7 +65,7 @@ impl Estado {
         let (_, tipo) = a.ids.swap_remove(i);
         // Bogged usa exclusivamente o loot normal do MobKind; aqui só
         // registramos a baixa da onda e deixamos o chamador fazer o drop.
-        let mut drops = if tipo == ArenaMember::Vento { vec![(HASTE, 1)] } else { vec![] };
+        let mut drops = if tipo == ArenaMember::Vento { vec![(ITEM_BREEZE_ROD, 1)] } else { vec![] };
         if let Some(recompensa) = self.salas.get_mut(&a.sala.unwrap()).and_then(Ciclo::baixa) {
             drops.extend(recompensa)
         }

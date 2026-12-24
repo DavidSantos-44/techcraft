@@ -1,0 +1,38 @@
+name: TechCraft QA - canonical Breeze rod identity
+on:
+  push:
+    branches: ['dot/qa-breeze-rod-alias']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Normal profile no CAM1 item
+        run: cargo +stable test --locked --lib breeze_rod_alias -- --nocapture --test-threads=1
+      - name: Actual local registry, recipe and old CAM1 byte compatibility
+        run: cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral,render --lib breeze_rod_alias -- --nocapture --test-threads=1
+      - name: Chamber waves and real recipe book
+        run: cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral,render --test camaras --test livro_receitas -- --nocapture --test-threads=1
+      - name: Shared local data and smithing recipes
+        run: cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral,render --lib duplicacao_de_molde_e_receita_da_mesa -- --test-threads=1

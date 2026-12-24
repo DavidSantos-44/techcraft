@@ -127,7 +127,7 @@ fn arena() {
     assert!(!w.camaras.pressagio);
     assert_eq!(m.len(), 2);
     assert!(m[0].vel.y > 0.);
-    assert_eq!(w.camaras.morte(m[0].id), vec![(HASTE, 1)]);
+    assert_eq!(w.camaras.morte(m[0].id), vec![(ITEM_BREEZE_ROD, 1)]);
     assert_eq!(m[1].kind, jogo_voxel::mobs::MobKind::Bogged);
     assert_eq!(m[1].health, jogo_voxel::mobs_novos::BOGGED_HEALTH);
     assert!(w.camaras.perfil(m[1].id).is_none(), "modelo nativo, sem reskin");
