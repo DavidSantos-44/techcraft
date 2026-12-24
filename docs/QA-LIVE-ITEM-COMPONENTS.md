@@ -22,7 +22,9 @@ SHK/compact farm/drop validations reject typed values; private field
 cannot be minted in normal executable. No old metadata projection or
 new save envelope is implicitly selected. The isolated test verifies
 the old file remains exactly unchanged, cursor retained, and no
-legacy byte vector returned after mint.
+legacy byte vector returned after mint. Digital ItemId/count storage
+rejects typed metadata, and an existing typed transfer buffer is retained;
+plain inventory removal and merchant input matching exclude it before debit.
 
 A real authenticated transactional projection and migration for all
 live paths, including consuming items/crafting/automation, compact

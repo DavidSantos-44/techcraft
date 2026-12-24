@@ -29,6 +29,19 @@ fn item_components_live_app_isolated(){
     assert_ne!(first,fifth);
     assert!(!first.can_merge(&fifth,&app.items));
     assert!(first.can_merge(&first,&app.items));
+    assert!(!crate::digital::is_storable(&first));assert!(crate::digital::is_storable(&raw));
+    let mut inv=crate::item::Inventory::new();
+    inv.slots[0]=Some(first);inv.slots[1]=Some(raw);
+    assert_eq!(inv.count_plain_item(PRESSAGIO),raw.count as u32);
+    assert!(!inv.remove_plain_item(PRESSAGIO,raw.count as u32+1));
+    assert_eq!(inv.slots[0],Some(first));assert_eq!(inv.slots[1],Some(raw));
+    assert!(inv.remove_plain_item(PRESSAGIO,raw.count as u32));
+    assert_eq!(inv.slots[0],Some(first));assert!(inv.slots[1].is_none());
+    // Terminal deposit's real API rejects identical core value with typed payload.
+    // No drive receives it, and the full original is returned.
+    let mut digital=crate::digital::DigitalState::new();
+    assert_eq!(digital.deposit(&app.world,&HashMap::new(),IVec3::new(0,81,0),first),Some(first));
+
     assert!(ItemComponents::attach(raw,3,5,0,&app.items).is_none());
     for n in 1..=4 {assert!(ItemComponents::attach(ItemStack::new(&app.items,ITEM_IRON_BOOTS,1),1,n,0,&app.items).is_some());}
     for a in 0..=3{for b in 0..=3{
@@ -85,5 +98,5 @@ fn item_components_live_app_isolated(){
     assert!(!crate::item::persistable_stack(first,&app.items));
     assert!(!crate::shulker_box::optional_contents_supported(first));
     assert_eq!(std::mem::size_of::<ItemComponents>(),4);
-    println!("ITEM_COMPONENT_LIVE_APP_QA_OK feather=4 rod=15 omen=2 split=1 merge=1 swap=1 q=1 pickup=1 dropper_ui=1 app_save_refused=1 legacy_vec_refused=1 disk_unchanged=1 nested_refused=1 field_bytes=4 stack_bytes={}",std::mem::size_of::<ItemStack>());
+    println!("ITEM_COMPONENT_LIVE_APP_QA_OK feather=4 rod=15 omen=2 split=1 merge=1 swap=1 q=1 pickup=1 dropper_ui=1 app_save_refused=1 legacy_vec_refused=1 disk_unchanged=1 nested_refused=1 field_bytes=4 digital_plain_refused=1 stack_bytes={}",std::mem::size_of::<ItemStack>());
 }

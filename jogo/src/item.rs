@@ -2609,6 +2609,8 @@ impl Inventory {
             .iter()
             .flatten()
             .filter(|s| {
+                #[cfg(feature="qa-item-components-live")]
+                if !s.components.is_empty(){return false;}
                 s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
             })
             .map(|s| s.count as u32)
@@ -2631,6 +2633,8 @@ impl Inventory {
                 break;
             }
             if let Some(stack) = slot {
+                #[cfg(feature="qa-item-components-live")]
+                if !stack.components.is_empty(){continue;}
                 if stack.item == item
                     && stack.durability.is_none()
                     && stack.enchants.is_empty()

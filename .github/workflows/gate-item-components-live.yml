@@ -7,6 +7,7 @@ permissions:
 jobs:
   proof:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -29,9 +30,9 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - name: Empty legacy bytes and layout with feature absent
         run: |
-          $out=@(cargo +stable test --locked --lib --features qa-camaras item_components_live_empty_legacy_exact -- --nocapture --test-threads=1)
+          $out=@(cargo +stable test --locked --lib --features render,qa-camaras item_components_live_empty_legacy_exact -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
-          $digest=@($out -cmatch '^ITEM_COMPONENT_EMPTY_BYTES ')
+          $digest=@($out|ForEach-Object {if ($_ -cmatch '(ITEM_COMPONENT_EMPTY_BYTES [0-9]+ [a-f0-9]{64})$'){$Matches[1]}})
           $size=@($out -cmatch '^ITEM_COMPONENT_LAYOUT ')
           if($status -ne 0 -or $digest.Count -ne 1 -or $size.Count -ne 1){throw 'legacy reference'}
           @($digest[0],$size[0])|Set-Content -Encoding ascii "$env:RUNNER_TEMP/component-reference.txt"
@@ -39,7 +40,7 @@ jobs:
         run: |
           $out=@(cargo +stable test --locked --lib --features render,qa-camaras,qa-item-components-live item_components_live_empty_legacy_exact -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
-          $digest=@($out -cmatch '^ITEM_COMPONENT_EMPTY_BYTES ')
+          $digest=@($out|ForEach-Object {if ($_ -cmatch '(ITEM_COMPONENT_EMPTY_BYTES [0-9]+ [a-f0-9]{64})$'){$Matches[1]}})
           $size=@($out -cmatch '^ITEM_COMPONENT_LAYOUT ')
           $reference=Get-Content "$env:RUNNER_TEMP/component-reference.txt"
           if($status -ne 0 -or $digest.Count -ne 1 -or $size.Count -ne 1 -or $digest[0] -cne $reference[0]){throw 'empty bytes changed'}
@@ -47,4 +48,4 @@ jobs:
           if($new -lt $old -or $new -gt ($old+4)){throw 'component layout grew more than four bytes'}
           $out=@(cargo +stable test --locked --lib --features render,qa-camaras,qa-item-components-live item_components_live_app_isolated -- --ignored --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
-          if($status -ne 0 -or -not ($out -cmatch 'ITEM_COMPONENT_LIVE_APP_QA_OK feather=4 rod=15 omen=2 split=1 merge=1 swap=1 q=1 pickup=1 dropper_ui=1 app_save_refused=1 legacy_vec_refused=1 disk_unchanged=1 nested_refused=1 field_bytes=4')){throw 'live typed carrier'}
+          if($status -ne 0 -or -not ($out -cmatch 'ITEM_COMPONENT_LIVE_APP_QA_OK feather=4 rod=15 omen=2 split=1 merge=1 swap=1 q=1 pickup=1 dropper_ui=1 app_save_refused=1 legacy_vec_refused=1 disk_unchanged=1 nested_refused=1 field_bytes=4 digital_plain_refused=1')){throw 'live typed carrier'}
