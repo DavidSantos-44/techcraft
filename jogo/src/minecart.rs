@@ -220,7 +220,56 @@ pub struct CartFleet {
     safe_ejection: Option<Vec3>,
 }
 
+/// Java 1.21.1 dispenser pose, kept separate from player rail midpoint.
+#[cfg(feature="qa-minecart-dispenser")]
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) enum DispensePlan { Spawn{rail:IVec3,pos:Vec3}, Fallback }
+
+#[cfg(feature="qa-minecart-dispenser")]
+fn known_rail_shape(world:&World,rail:IVec3)->Option<RailShape>{
+    let missing=std::cell::Cell::new(false);
+    let shape=rail_shape_at(|[x,y,z]|{
+        let p=IVec3::new(x,y,z);
+        if !world.is_resident(p){missing.set(true);}
+        world.get_block(p)
+    },[rail.x,rail.y,rail.z]);
+    (!missing.get()).then_some(shape)
+}
+
+/// Refusal (None) means unknown/unrepresentable, never fallback.
+/// Fallback is the verified DefaultDispenseItemBehavior path only.
+#[cfg(feature="qa-minecart-dispenser")]
+pub(crate) fn plan_dispense_qa(world:&World,source:IVec3,facing:u8)->Option<DispensePlan>{
+    if facing>=6 || !(-4096..=4096).contains(&source.x) || !(-4096..=4096).contains(&source.z) ||
+        !(2..WORLD_HEIGHT-2).contains(&source.y){return None;}
+    let step=crate::observer::offset(facing);
+    let front=source+step;
+    if !world.is_resident(front){return None;}
+    let id=world.get_block(front);
+    let (rail,offset)=if is_rail(id){
+        let shape=known_rail_shape(world,front)?;
+        (front,if matches!(shape,RailShape::Ascending(_)){0.6}else{0.1})
+    }else if id==crate::block::AIR{
+        let below=front+IVec3::new(0,-1,0);
+        if !world.is_resident(below){return None;}
+        if !is_rail(world.get_block(below)){return Some(DispensePlan::Fallback);}
+        let shape=known_rail_shape(world,below)?;
+        (below,if facing!=5&&matches!(shape,RailShape::Ascending(_)){-0.4}else{-0.9})
+    }else{return Some(DispensePlan::Fallback);};
+    // The Java Y base is integral floor(centerY)+stepY, not centerY+1.125*stepY.
+    let pos=Vec3::new(source.x as f32+0.5+step.x as f32*1.125,
+        (source.y+step.y) as f32+offset,source.z as f32+0.5+step.z as f32*1.125);
+    Some(DispensePlan::Spawn{rail,pos})
+}
+
 impl CartFleet {
+    fn next_id(&self)->CartId{
+        let mut id=self.last_id;
+        loop{
+            id=id.wrapping_add(1).max(1);
+            if !self.carts.iter().any(|c|c.record.id==id){return id;}
+        }
+    }
     pub fn carts(&self) -> &[Cart] {
         &self.carts
     }
@@ -275,13 +324,7 @@ impl CartFleet {
             return None;
         }
         let facing_positive = tangent.dot(forward(yaw)) >= 0.;
-        let mut id = self.last_id;
-        loop {
-            id = id.wrapping_add(1).max(1);
-            if !self.carts.iter().any(|c| c.record.id == id) {
-                break;
-            }
-        }
+        let id=self.next_id();
         let record = CartRecord {
             id,
             pos,
@@ -303,6 +346,40 @@ impl CartFleet {
         self.carts.push(cart);
         self.last_id = id;
         Some(id)
+    }
+    /// Insert exact machine coordinates, only if the incumbent rail
+    /// solver will be able to reacquire this same lane after reopening.
+    /// No teleport to midpoint, no new entity dynamics or save fields.
+    #[cfg(feature="qa-minecart-dispenser")]
+    pub(crate) fn dispense_at_qa(&mut self,world:&World,rail:IVec3,pos:Vec3)->Option<CartId>{
+        if self.carts.len()>=CAP || !finite(pos){return None;}
+        let lane=RailLane::load(world,rail)?;
+        let t=lane.project(pos);
+        let (nearby,tangent)=lane.sample(t);
+        let dry=|q:Vec3| {
+            let bounds=hull(q);let min=bounds.min.block_pos();
+            let max=(bounds.max-Vec3::new(1e-5,1e-5,1e-5)).block_pos();
+            (min.x..=max.x).all(|x|(min.y..=max.y).all(|y|(min.z..=max.z).all(|z|{
+                let p=IVec3::new(x,y,z);
+                world.is_resident(p)&&!crate::block::is_fluid(world.get_block(p))
+            })))
+        };
+        if !dry(pos)||!dry(nearby)||(nearby-pos).length()>0.10 ||
+            blocked_except_rail_support(world,hull(pos),true,lane.support()) ||
+            blocked_except_rail_support(world,hull(nearby),true,lane.support()) ||
+            self.carts.iter().any(|c|hull(c.record.pos).intersects(hull(pos))||hull(c.record.pos).intersects(hull(nearby))){
+            return None;
+        }
+        // Keep the existing cart engine's rail-relative orientation.
+        // Java's initial yaw and subsequent physics are not asserted.
+        let facing_positive=tangent.dot(forward(0.))>=0.;
+        let id=self.next_id();
+        let record=CartRecord{id,pos,yaw:angle(tangent*if facing_positive{1.}else{-1.})};
+        if !record.is_valid(){return None;}
+        let mut cart=Cart{record,speed:0.,lane:None,t:0.5,facing_positive:true,wake_power:true,detector:None};
+        if locate_lane(world,&cart)!=Some(lane){return None;}
+        update_detector(world,&mut cart,&mut self.detector_events);
+        self.carts.push(cart);self.last_id=id;Some(id)
     }
     pub fn target(&self, world: &World, eye: Vec3, dir: Vec3, reach: f32) -> Option<CartId> {
         vehicle::target(
@@ -699,4 +776,48 @@ fn step(
     cart.speed = next_speed;
     cart.lane = Some(next_lane);
     cart.t = next_t;
+}
+
+
+#[cfg(all(test,feature="qa-minecart-dispenser"))]
+mod dispenser_pose_tests{
+    use super::*;
+    use crate::block::{AIR,RAIL,STONE};
+    #[test]
+    fn minecart_dispenser_java_pose_six_faces_and_lower_branch(){
+        let p=IVec3::new(8,150,8);
+        for facing in 0..6{
+            let mut w=World::new(120);
+            let d=crate::observer::offset(facing);
+            let front=p+d;
+            for x in 5..=11{for z in 5..=11{for y in 146..=154{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+            let support=front+IVec3::new(0,-1,0);
+            w.set_block_quiet(support,STONE);
+            w.set_block_quiet(front,RAIL);
+            let want=Vec3::new(8.5+d.x as f32*1.125,150.1+d.y as f32,8.5+d.z as f32*1.125);
+            assert_eq!(plan_dispense_qa(&w,p,facing),Some(DispensePlan::Spawn{rail:front,pos:want}));
+            w.set_block_quiet(front+IVec3::new(1,0,0),STONE);
+            w.set_block_quiet(front+IVec3::new(1,1,0),RAIL);
+            assert_eq!(known_rail_shape(&w,front),Some(RailShape::Ascending(2)));
+            assert_eq!(plan_dispense_qa(&w,p,facing),Some(DispensePlan::Spawn{rail:front,
+                pos:Vec3::new(want.x,(p.y+d.y)as f32+0.6,want.z)}));
+            w.set_block_quiet(front+IVec3::new(1,0,0),AIR);
+            w.set_block_quiet(front+IVec3::new(1,1,0),AIR);
+            w.set_block_quiet(front,AIR);w.set_block_quiet(support,RAIL);
+            assert_eq!(plan_dispense_qa(&w,p,facing),Some(DispensePlan::Spawn{rail:support,
+                pos:Vec3::new(want.x,(p.y+d.y)as f32-0.9,want.z)}));
+            // Build one unambiguous ascending lower rail with full support.
+            w.set_block_quiet(support+IVec3::new(1,0,0),STONE);
+            w.set_block_quiet(support+IVec3::new(1,1,0),RAIL);
+            assert_eq!(known_rail_shape(&w,support),Some(RailShape::Ascending(2)));
+            let offset=if facing==5{-0.9}else{-0.4};
+            assert_eq!(plan_dispense_qa(&w,p,facing),Some(DispensePlan::Spawn{rail:support,
+                pos:Vec3::new(want.x,(p.y+d.y)as f32+offset,want.z)}));
+            w.set_block_quiet(front,STONE);
+            assert_eq!(plan_dispense_qa(&w,p,facing),Some(DispensePlan::Fallback));
+        }
+        assert_eq!(plan_dispense_qa(&World::new(1),p,2),None);
+        assert_eq!(plan_dispense_qa(&World::new(1),p,6),None);
+        println!("MINECART_DISPENSE_POSE_OK faces=6 flat=6 ascending=6 lower=6 lower_ascending=6 fallback=6 unknown=1");
+    }
 }

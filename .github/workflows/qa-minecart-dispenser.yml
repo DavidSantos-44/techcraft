@@ -1,0 +1,43 @@
+name: "TechCraft QA: minecart dispenser exact coordinates and conservation"
+on:
+  push:
+    branches: ['dot/qa-minecart-dispenser']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Exact Java calculation on all six face and rail branches
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-minecart-dispenser minecart_dispenser_java_pose_six_faces_and_lower_branch -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'MINECART_DISPENSE_POSE_OK faces=6 flat=6 ascending=6 lower=6 lower_ascending=6 fallback=6 unknown=1')){throw 'rail pose'}
+      - name: Actual redstone pulse App, signed QA and CRT1 reuse
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,experimental-hidden-effects,qa-minecart-dispenser minecart_dispenser_actual_app_six_faces_and_reopen -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'MINECART_DISPENSE_APP_OK faces=6 one_per_pulse=6 occupied_refused=6 metadata_refused=1 unsigned_refused=1 fallback=1 pending_reopen=1 final_reopen=1 exact_record=1')){throw 'App conservation'}
+      - name: Normal off
+        run: cargo +stable check --locked --lib --features render,audio

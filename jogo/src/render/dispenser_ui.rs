@@ -2,6 +2,53 @@ use super::*;
 use crate::{dispenser::{self,Kind},storage,item::click_stack_slot};
 #[cfg(test)] use crate::item::{ITEM_STONE,ITEM_DIAMOND};
 
+#[cfg(feature="qa-minecart-dispenser")]
+mod minecart_scope{
+    use super::*;
+    pub(super) const SEED:u64=103025;
+    pub(super) const SLUG:&str="qa-minecart-dispenser";
+    const ROOT_MARKER:&str="qa-minecart-dispenser-root.txt";
+    const WORLD_MARKER:&str="qa-minecart-dispenser-world.txt";
+    const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA MINECART DISPENSER ROOT 1\n";
+    const WORLD_MAGIC:&[u8]=b"TECHCRAFT QA MINECART DISPENSER WORLD 1\n";
+    fn real(path:&Path,dir:bool)->bool{
+        let Ok(m)=path.symlink_metadata()else{return false;};
+        #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
+        !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
+    }
+    fn marker(path:&Path,magic:&[u8])->bool{
+        real(path,false)&&std::fs::metadata(path).is_ok_and(|m|m.len()==magic.len()as u64)
+            &&std::fs::read(path).ok().as_deref()==Some(magic)
+    }
+    fn authorized_at(app:&App,root:&Path)->bool{
+        let Some(entry)=app.current_world.as_ref()else{return false;};
+        let worlds=root.join("mundos");let exact=worlds.join(SLUG);
+        app.base_seed==SEED&&app.world.seed==SEED&&app.world.dimension==Dimension::Overworld
+            &&entry.seed==Some(SEED)&&entry.slug==SLUG&&entry.save_path==entry.dir.join(crate::shell::WORLD_SAVE_FILE)
+            &&real(root,true)&&real(&worlds,true)&&real(&entry.dir,true)&&real(&entry.save_path,false)
+            &&marker(&root.join(ROOT_MARKER),ROOT_MAGIC)&&marker(&entry.dir.join(WORLD_MARKER),WORLD_MAGIC)
+            &&exact.canonicalize().ok().zip(entry.dir.canonicalize().ok()).is_some_and(|(a,b)|a==b)
+    }
+    #[cfg(test)]
+    thread_local!{static TEST_ROOT:std::cell::RefCell<Option<std::path::PathBuf>>=const{std::cell::RefCell::new(None)};}
+    pub(super) fn authorized(app:&App)->bool{
+        #[cfg(test)]
+        if let Some(value)=TEST_ROOT.with(|cell|cell.borrow().as_ref().map(|root|authorized_at(app,root))){return value;}
+        crate::launch_root::authenticated_general_root("T").is_some_and(|root|authorized_at(app,root))
+    }
+    #[cfg(test)]
+    pub(super) fn begin_test_root(root:&Path)->TestRoot{
+        std::fs::write(root.join(ROOT_MARKER),ROOT_MAGIC).unwrap();
+        std::fs::write(root.join("mundos").join(SLUG).join(WORLD_MARKER),WORLD_MAGIC).unwrap();
+        TEST_ROOT.with(|cell|{assert!(cell.borrow_mut().replace(root.to_owned()).is_none());});
+        TestRoot
+    }
+    #[cfg(test)]
+    pub(super) struct TestRoot;
+    #[cfg(test)]
+    impl Drop for TestRoot{fn drop(&mut self){TEST_ROOT.with(|cell|{cell.borrow_mut().take();});}}
+}
+
 impl App{
     pub(super) fn open_dispenser(&mut self,p:IVec3){
         if !self.world.dispensers.inventories.contains_key(&p){return;}
@@ -311,6 +358,35 @@ impl App{
         // of target Y or invented entity record on failure.
         self.world.place_armor_stand_qa(stand,self.player.aabb())
     }
+    #[cfg(feature="qa-minecart-dispenser")]
+    fn dispense_minecart_qa(&mut self,p:IVec3,facing:u8,one:ItemStack,random:u64)->bool{
+        use crate::minecart::DispensePlan;
+        // Only an exact canonical plain rideable cart can survive CRT1.
+        if !minecart_scope::authorized(self)||self.eco.is_some()
+            ||one!=ItemStack::new(&self.items,crate::item::ITEM_MINECART,1){return false;}
+        match crate::minecart::plan_dispense_qa(&self.world,p,facing){
+            None=>false,
+            Some(DispensePlan::Fallback)=>{
+                if self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT{return false;}
+                self.drops.push(dispenser::ejection(one,p,facing,random));true
+            }
+            Some(DispensePlan::Spawn{rail,pos})=>{
+                let area=crate::vehicle::body(pos,crate::minecart::HALF_WIDTH,crate::minecart::HEIGHT);
+                if self.player.aabb().intersects(area)
+                    ||self.mobs.iter().any(|m|m.health>0.&&m.aabb().intersects(area))
+                    ||self.horses.has_live_body_intersection(area)
+                    ||self.world.armor_stands().iter().any(|stand|stand.aabb().intersects(area))
+                    ||self.boats.records().any(|b|crate::vehicle::body(b.pos,crate::boat::HALF_WIDTH,crate::boat::HEIGHT).intersects(area))
+                    ||self.wither.as_ref().is_some_and(|boss|boss.aabb().intersects(area))
+                    ||self.endgame.boss.is_some()||!self.endgame.shulkers.guards.is_empty()
+                    ||self.world.bees.bees.iter().any(|b|b.phase!=crate::bee::Phase::Inside&&(b.pos-pos).length()<3.){return false;}
+                // No speculative debit, no midpoint adjustment. Existing fleet
+                // performs block/vehicle collision, capacity and lane checks.
+                if self.carts.dispense_at_qa(&self.world,rail,pos).is_none(){return false;}
+                self.flush_cart_detectors();true
+            }
+        }
+    }
     pub(super) fn perform_dispense_events(&mut self){
         self.drain_dispenser_orphans();
         for (p,kind) in self.redstone.take_dispense_events(){
@@ -421,6 +497,11 @@ impl App{
                             Some(false)=>{self.drops.push(dispenser::ejection(one,p,state.facing,random));true},
                             None=>false,
                         }
+                    }else if one.item==crate::item::ITEM_MINECART{
+                        #[cfg(feature="qa-minecart-dispenser")]
+                        {self.dispense_minecart_qa(p,state.facing,one,random)}
+                        #[cfg(not(feature="qa-minecart-dispenser"))]
+                        {false}
                     }else if one.item==crate::item::ITEM_ARMOR_STAND{
                         self.dispense_armor_stand(target,state.facing,one)
                     }else if one.item==crate::item::ITEM_SADDLE{
@@ -2662,4 +2743,114 @@ fn general22_shulker_prepared_scene_machine_route(){
     assert_eq!(app.chests[&c].slots[0],Some(packed));assert_eq!(app.shulker_session.as_ref().unwrap().boxes.contents(id).unwrap().slots,expected);
     assert!(app.drops.is_empty());assert_eq!(std::fs::read(&source.save_path).unwrap(),bytes);
     println!("GENERAL_SHULKER_MACHINE_SCENE_OK slots=27 named=1 shift=1 pulses=2 chest=1 v105=1 reopens=2 downgraded=36 duplicate=0 source_unchanged=1");
+}
+
+
+#[cfg(all(test,feature="qa-minecart-dispenser"))]
+mod minecart_dispenser_app_tests{
+    use super::*;
+    use crate::{item::ITEM_MINECART,block::{AIR,RAIL,STONE,LEVER_OFF}};
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    fn setup(a:&mut App,p:IVec3,facing:u8)->IVec3{
+        // Dry local fixture; never use main or an existing user's save.
+        for x in -3..=3{for y in -3..=3{for z in -3..=3{
+            a.world.set_block_quiet(p+IVec3::new(x,y,z),AIR);
+        }}}
+        let d=crate::observer::offset(facing);let rail=p+d;
+        a.world.set_block_quiet(rail+IVec3::new(0,-1,0),STONE);
+        a.world.set_block_quiet(rail,RAIL);
+        if d.x!=0{
+            a.world.set_block_quiet(rail+d+IVec3::new(0,-1,0),STONE);
+            a.world.set_block_quiet(rail+d,RAIL);
+        }
+        a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing,triggered:false}));
+        let ctrl=p+if d.x==0{IVec3::new(1,0,0)}else{IVec3::new(0,0,1)};
+        a.world.set_block_quiet(ctrl,LEVER_OFF);
+        ctrl
+    }
+    fn pulse(a:&mut App,ctrl:IVec3,ticks:usize){
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,ctrl),Some(true));a.tick_scoped_redstone(0.);
+        for _ in 0..ticks{a.tick_scoped_redstone(0.05);}
+    }
+    fn off(a:&mut App,ctrl:IVec3){
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,ctrl),Some(false));a.tick_scoped_redstone(0.);
+    }
+    #[test]
+    fn minecart_dispenser_actual_app_six_faces_and_reopen(){
+        let root=std::env::temp_dir().join(format!("tc-minecart-machine-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let dir=root.join("mundos").join(minecart_scope::SLUG);std::fs::create_dir_all(&dir).unwrap();let _scratch=Scratch(root.clone());
+        let _signed=minecart_scope::begin_test_root(&root);
+        let path=dir.join(crate::shell::WORLD_SAVE_FILE);
+        let entry=WorldEntry{name:"QA minecart machine".into(),slug:minecart_scope::SLUG.into(),dir:dir.clone(),save_path:path.clone(),
+            seed:Some(minecart_scope::SEED),mode:None,size_bytes:0,modified_unix:None};
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(minecart_scope::SEED);a.base_seed=minecart_scope::SEED;
+        a.current_world=Some(entry.clone());a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Creative;
+        a.eco=None;a.player=Player::new(Vec3::new(2.5,155.,2.5));a.spawn=a.player.pos;
+        let p=IVec3::new(8,150,8);let mut ctrl=setup(&mut a,p,0);
+        assert!(a.save_game(),"{}",a.error_message);
+        let plain=ItemStack::new(&a.items,ITEM_MINECART,1);
+        assert!(minecart_scope::authorized(&a));
+        for facing in 0..6{
+            if facing!=0{ctrl=setup(&mut a,p,facing);}
+            a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(plain);
+            pulse(&mut a,ctrl,3);
+            assert_eq!(a.carts.records().len(),0);
+            assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(plain));
+            a.tick_scoped_redstone(0.05);
+            let d=crate::observer::offset(facing);
+            let want=Vec3::new(8.5+d.x as f32*1.125,(p.y+d.y)as f32+0.1,8.5+d.z as f32*1.125);
+            let rows=a.carts.records().collect::<Vec<_>>();
+            assert_eq!(rows.len(),1,"face {facing}");
+            assert_eq!(rows[0].pos,want);
+            assert_eq!(a.world.dispensers.inventories[&p].slots[0],None);
+            assert!(a.drops.is_empty());
+            a.tick_scoped_redstone(0.05);assert_eq!(a.carts.records().len(),1);
+            off(&mut a,ctrl);
+            // Same occupied spawn point must refuse; source still exact.
+            a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(plain);
+            pulse(&mut a,ctrl,4);
+            assert_eq!(a.carts.records().collect::<Vec<_>>(),rows);
+            assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(plain));
+            off(&mut a,ctrl);
+            assert_eq!(a.carts.remove(rows[0].id),Some(rows[0]));
+            a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=None;
+        }
+        ctrl=setup(&mut a,p,2);
+        let named=ItemStack{name:crate::item::ItemName::new("Carrinho QA"),..plain};
+        a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(named);
+        pulse(&mut a,ctrl,4);assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(named));assert!(a.carts.carts().is_empty()&&a.drops.is_empty());
+        off(&mut a,ctrl);
+        a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(plain);
+        let marker=root.join("qa-minecart-dispenser-root.txt");
+        let signed=std::fs::read(&marker).unwrap();std::fs::remove_file(&marker).unwrap();
+        pulse(&mut a,ctrl,4);assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(plain));assert!(a.carts.carts().is_empty()&&a.drops.is_empty());
+        off(&mut a,ctrl);std::fs::write(&marker,signed).unwrap();
+        // Verified default fallback: front air/no lower rail, exact stack.
+        let target=p+crate::observer::offset(2);a.world.set_block_quiet(target,AIR);
+        pulse(&mut a,ctrl,4);assert_eq!(a.world.dispensers.inventories[&p].slots[0],None);assert!(a.carts.carts().is_empty());
+        let want=dispenser::ejection(plain,p,2,a.world.dispensers.random(a.world.seed,p));
+        assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack,want.stack);assert_eq!(a.drops[0].pos,want.pos);assert_eq!(a.drops[0].vel,want.vel);
+        off(&mut a,ctrl);a.drops.clear();
+        ctrl=setup(&mut a,p,2);
+        a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(plain);
+        pulse(&mut a,ctrl,2);
+        assert!(a.save_game(),"{}",a.error_message);
+        let saved=std::fs::read(&path).unwrap();
+        let mut b=App::build(AudioEngine::silent_for_test);b.load_save_in_preview_scope(&path,None).unwrap();b.current_world=Some(entry.clone());
+        b.screen=ShellScreen::Playing;b.eco=None;
+        assert_eq!(std::fs::read(&path).unwrap(),saved);
+        assert_eq!(b.world.dispensers.inventories[&p].slots[0],Some(plain));
+        b.tick_scoped_redstone(0.05);assert!(b.carts.carts().is_empty());
+        b.tick_scoped_redstone(0.05);assert_eq!(b.carts.records().len(),1);assert_eq!(b.world.dispensers.inventories[&p].slots[0],None);
+        let row=b.carts.records().next().unwrap();assert_eq!(row.pos,Vec3::new(9.625,150.1,8.5));
+        assert!(b.save_game(),"{}",b.error_message);let saved=std::fs::read(&path).unwrap();
+        let mut c=App::build(AudioEngine::silent_for_test);c.load_save_in_preview_scope(&path,None).unwrap();c.current_world=Some(entry);
+        c.screen=ShellScreen::Playing;c.eco=None;
+        assert_eq!(c.carts.records().collect::<Vec<_>>(),vec![row]);
+        assert_eq!(c.world.dispensers.inventories[&p].slots[0],None);
+        c.tick_scoped_redstone(0.05);assert_eq!(c.carts.records().collect::<Vec<_>>(),vec![row]);
+        assert_eq!(std::fs::read(&path).unwrap(),saved);assert!(c.drops.is_empty());
+        println!("MINECART_DISPENSE_APP_OK faces=6 one_per_pulse=6 occupied_refused=6 metadata_refused=1 unsigned_refused=1 fallback=1 pending_reopen=1 final_reopen=1 exact_record=1");
+    }
 }
