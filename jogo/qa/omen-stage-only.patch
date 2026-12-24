@@ -179,7 +179,7 @@ index 64d5b5a..1b01c87 100644
  pub mod alchemy;
 diff --git a/jogo/src/omen_stage_qa.rs b/jogo/src/omen_stage_qa.rs
 new file mode 100644
-index 0000000..2286134
+index 0000000..4a2e00f
 --- /dev/null
 +++ b/jogo/src/omen_stage_qa.rs
 @@ -0,0 +1,124 @@
@@ -299,7 +299,7 @@ index 0000000..2286134
 +    let mut s=SurvivalState::new();s.inventory.slots[0]=Some(ItemStack::new(&r,cd::PRESSAGIO,BOTTLES));
 +    for i in 1..=MILK as usize{s.inventory.slots[i]=Some(ItemStack::new(&r,ITEM_MILK_BUCKET,1));}
 +    s.inventory.slots[4]=Some(ItemStack::new(&r,ITEM_IRON_SWORD,1));s.inventory.slots[5]=Some(ItemStack::new(&r,ITEM_SHIELD,1));s.inventory.slots[6]=Some(ItemStack::new(&r,ITEM_BREAD,16));
-+    let heading=l.raid-l.neutral;let yaw=(-(heading.x as f32)).atan2(-(heading.z as f32));let pos=feet(l.neutral);
++    let dx=l.raid.x-l.neutral.x;let dz=l.raid.z-l.neutral.z;let yaw=(-(dx as f32)).atan2(-(dz as f32));let pos=feet(l.neutral);
 +    let player=PlayerSave::new(pos,yaw,0.,pos,s);
 +    let extras=SaveExtras{furnaces:&HashMap::new(),chests:&chests,button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,village:Some(VillageSave{state:&village,mobs:&mobs}),endgame:None,structures:None,brewing:None,wither:None,beacons:None};
 +    let bytes=save::game_to_bytes_extras(&w,Some(&player),&extras);let got=save::game_from_bytes(&bytes).map_err(|_|"fixture DVXL inválida")?;

@@ -1,0 +1,98 @@
+name: QA authenticated Omen prepared scene
+on:
+  push:
+    branches: [dot/qa-astra-omen-scene-stage]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stage:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      DADOS_MINECRAFT: 'off'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-qa-clock-graft
+          save-if: 'false'
+      - name: Exact proved graft then isolated preparer delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          apply_patch_exact(){
+            patch="$1"; manifest="$2"; digest="$3"; expected="$4"
+            printf '%s  %s\n' "$digest" "$patch" | sha256sum -c
+            git apply --check --index "$patch"; git apply --index "$patch"
+            count=0
+            while read -r hash file; do
+              test "$(git hash-object "$file")" = "$hash"
+              count=$((count+1))
+            done < "$manifest"
+            test "$count" = "$expected"
+          }
+          apply_patch_exact jogo/qa/omen-clock-v3-graft.patch jogo/qa/omen-clock-v3-graft.blobs 98129f44e28b8ee2f7b2c2afe1ba1e3c3856adc9a61e8a6958672091eeaf6541 14
+          apply_patch_exact jogo/qa/omen-stage-only.patch jogo/qa/omen-stage-only.blobs a9f2c617b54818ec338621b651de7c18038d6bfa4ed13b9b81c8b4793f5cf3c2 8
+          git diff --cached --check
+          echo 'OMEN_STAGE_PATCH_OK graft14=1 stage8=1'
+      - name: Linux exact source fixture and nonoverwrite
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/omen-linux-$RANDOM/qa-end-nativo"
+          mkdir -p "$root/mundos"
+          printf 'off\n' > "$root/atualizador.txt"
+          printf 'TECHCRAFT GERAL ROOT 1\nmode=T\n' > "$root/techcraft-geral-root.txt"
+          cargo +stable build --locked --features qa-omen-app --example qa_omen_runtime_stage
+          target/debug/examples/qa_omen_runtime_stage "$root" | tee stage.log
+          grep -Eq '^OMEN_RUNTIME_STAGE_OK seed=1000 bottles=3 milk=3 villagers=[1-9][0-9]* red_steps=[0-9]+ blue_steps=[0-9]+ ladder=[0-9]+ new_room=1$' stage.log
+          test "$(find "$root" -type f | wc -l)" = 6
+          old=$(sha256sum "$root/mundos/qa-agouro-compartilhado/mundo.dvxl")
+          if target/debug/examples/qa_omen_runtime_stage "$root"; then exit 1; fi
+          test "$old" = "$(sha256sum "$root/mundos/qa-agouro-compartilhado/mundo.dvxl")"
+          echo 'OMEN_STAGE_LINUX_OK source=1 duplicate_refused=1'
+      - name: Windows preparer and actual test harness executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $ErrorActionPreference='Stop'
+          $ex=@(cargo +stable build --locked --features qa-omen-app --example qa_omen_runtime_stage --message-format=json)
+          if($LASTEXITCODE -ne 0){throw 'Omen example build failed'}
+          $rows=@($ex|ForEach-Object{try{ConvertFrom-Json $_ -ErrorAction Stop}catch{}}|Where-Object{$_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'qa_omen_runtime_stage' -and $_.executable})
+          if($rows.Count -ne 1){throw "Wrong example artifact count $($rows.Count)"}
+          $exampleDir=Split-Path -Parent $rows[0].executable
+          $tests=@(cargo +stable test --locked --features render,audio,qa-omen-app --lib --no-run --message-format=json)
+          if($LASTEXITCODE -ne 0){throw 'Omen App test build failed'}
+          $bins=@($tests|ForEach-Object{try{ConvertFrom-Json $_ -ErrorAction Stop}catch{}}|Where-Object{$_.reason -eq 'compiler-artifact' -and $_.profile.test -eq $true -and $_.executable})
+          if($bins.Count -ne 1){throw "Wrong App executable count $($bins.Count)"}
+          & ./qa/visual-b/testa-omen-scene-stage.ps1 -Examples $exampleDir -TestExe $bins[0].executable -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA
+      - name: Normal build refuses CAM1 and bottle item
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          if(-not (Test-Path -LiteralPath $env:TECHCRAFT_TEST_OMEN_STAGE_NATIVE)){throw 'Stage native fixture missing'}
+          $out=@(cargo +stable test --locked --test omen_stage_normal_recusa -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^(test .* \.\.\. )?OMEN_STAGE_NORMAL_OFF_OK save_refused=1 item_absent=1$')){throw 'Normal reader did not refuse stage'}
