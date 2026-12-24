@@ -11022,6 +11022,7 @@ impl App {
         #[cfg(all(test,feature="qa-stonecutter-station"))]
         if crate::stonecutter_station_qa::active(){
             let result=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
+                .map_err(|e|{eprintln!("STC source snapshot writer rejected {e:?}");e})
                 .and_then(|bytes|save::write_private_stonecutter(&save_path,&bytes));
             return match result{Ok(())=>true,Err(e)=>{self.show_error("NÃO DEU PARA SALVAR",e.to_string(),ShellScreen::Paused);false}};
         }

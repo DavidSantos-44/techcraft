@@ -3559,9 +3559,20 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     if cidade::has_claims(&game) {return Err(SaveError::CorruptChunk);}
     reject_private_station_item_references(game)
 }
+pub(crate) fn private_station_no_extra_claims(w:&World)->bool{
+    use crate::farm_save::FarmExtra;
+    let reserved_item=|s:Option<ItemStack>|s.is_some_and(|s|s.item.0==3700);
+    let reserved_block=|b:BlockId|(3700..=3703).contains(&b.0);
+    !w.farm_records().iter().any(|r|match r.extra{
+        Some(FarmExtra::Allay{given,carry})=>reserved_item(given)||reserved_item(carry),
+        Some(FarmExtra::Fox{held,..})=>reserved_item(held),_=>false})
+    &&!w.armor_stands().iter().any(|a|a.armor.iter().copied().any(reserved_item))
+    &&!w.villager_farm.as_ref().is_some_and(|f|f.inventories.values().any(|i|i.slots.iter().copied().any(reserved_item)))
+    &&!w.falling_records().iter().any(|r|match *r{crate::falling_blocks::FallRecord::Flying{piece,..}=>reserved_block(piece.block),crate::falling_blocks::FallRecord::Pending{pos,..}=>reserved_block(w.get_block(pos))})
+}
 fn reject_private_station_item_references(game:SaveGame)->Result<SaveGame,SaveError>{
     let id=ItemId(3700);
-    if tech_references_item(&game.tech,id)||game.others.iter().any(|d|tech_references_item(&d.tech,id)){return Err(SaveError::CorruptChunk);}
+    if !private_station_no_extra_claims(&game.world)||tech_references_item(&game.tech,id)||game.others.iter().any(|d|!private_station_no_extra_claims(&d.world)||tech_references_item(&d.tech,id)){return Err(SaveError::CorruptChunk);}
     Ok(game)
 }
 fn game_from_bytes_sem_cidade(data:&[u8])->Result<SaveGame,SaveError>{
@@ -8425,15 +8436,17 @@ fn pot1_claims_only_serialized_clay_chunks_mesh_seed7() {
 #[cfg(all(test,feature="qa-stonecutter-station"))]
 fn decode_private_stonecutter(inner:&[u8])->Result<SaveGame,SaveError>{
     use crate::stonecutter_station_qa as qa;
-    let game=qa::with_private_read(||game_from_bytes(inner))?;
+    let game=qa::with_private_read(||game_from_bytes(inner)).map_err(|e|{eprintln!("STC private inner reader failed version={:?} error={e:?}",save_version_of(inner));e})?;
     if game.base_seed!=qa::SEED||!qa::valid_world(&game.world)||game.others.iter().any(|d|qa::block_count(&d.world)>0||!qa::no_extra_carriers(&d.world))
         ||player_save_has_item(game.player.as_ref(),qa::ITEM)||tech_references_item(&game.tech,qa::ITEM)
-        ||game.others.iter().any(|d|tech_references_item(&d.tech,qa::ITEM)){return Err(SaveError::CorruptChunk);}
+        ||game.others.iter().any(|d|tech_references_item(&d.tech,qa::ITEM)){
+        eprintln!("STC scope claims seed={} valid={} world_carriers={} others={:?} item={} tech={}",game.base_seed,qa::valid_world(&game.world),qa::no_extra_carriers(&game.world),game.others.iter().map(|d|(d.dimension,qa::block_count(&d.world),qa::no_extra_carriers(&d.world))).collect::<Vec<_>>(),player_save_has_item(game.player.as_ref(),qa::ITEM),tech_references_item(&game.tech,qa::ITEM));
+        return Err(SaveError::CorruptChunk);}
     let mut claims=Vec::new();
     let slots=VanillaSavedSlots{furnaces:&game.furnaces,chests:&game.chests,enchanting:&game.enchanting,anvils:&game.anvils,brewing:Some(&game.brewing)};
     dimension_component_claims(&game.world,&slots,Some(&game.tech),None,&mut claims,|s|s.item==qa::ITEM,true);
     for d in &game.others{let slots=VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)};dimension_component_claims(&d.world,&slots,Some(&d.tech),None,&mut claims,|s|s.item==qa::ITEM,true);}
-    if !claims.is_empty(){return Err(SaveError::CorruptChunk);}
+    if !claims.is_empty(){eprintln!("STC unexpected component claims {}",claims.len());return Err(SaveError::CorruptChunk);}
     Ok(game)
 }
 #[cfg(all(test,feature="qa-stonecutter-station"))]
@@ -8460,14 +8473,14 @@ pub(crate) fn load_private_stonecutter(path:&Path)->Result<SaveGame,SaveError>{
 pub(crate) fn write_private_stonecutter(path:&Path,inner:&[u8])->Result<(),SaveError>{
     use crate::stonecutter_station_qa as qa;
     if !qa::matches(path){return Err(SaveError::CorruptChunk);}
-    let game=decode_private_stonecutter(inner)?;
+    let game=decode_private_stonecutter(inner).map_err(|e|{eprintln!("STC new snapshot rejected {e:?}");e})?;
     let count=qa::block_count(&game.world);
     let bytes=if count==0{inner.to_vec()}else{
         let mut out=b"STC1".to_vec();let size:u32=inner.len().try_into().map_err(|_|SaveError::CorruptChunk)?;
         out.extend_from_slice(&size.to_le_bytes());out.extend_from_slice(inner);
         out.extend_from_slice(&crc32(&out).to_le_bytes());out
     };
-    if path.exists(){let old=std::fs::read(path)?;let _=load_private_stonecutter(path)?;
+    if path.exists(){let old=std::fs::read(path)?;let _=load_private_stonecutter(path).map_err(|e|{eprintln!("STC previous snapshot rejected {e:?}");e})?;
         if old.starts_with(b"STC1")!=bytes.starts_with(b"STC1"){
             let backup=path.with_extension("before-stc");
             match std::fs::OpenOptions::new().create_new(true).write(true).open(&backup){
