@@ -293,6 +293,8 @@ pub struct SpriteItem {
     pub camada: u32,
     pub categoria: Categoria,
     pub malha: Vec<QuadExtrudido>,
+    pub ponto_cabo: Option<crate::math::Vec3>,
+    pub ponto_ponta_vara: Option<crate::math::Vec3>,
 }
 
 /// Atlas de sprites dos itens: camadas extras 64×64 (nearest a
@@ -304,6 +306,8 @@ pub struct SpriteAtlas {
     pub camadas: Vec<u8>,
     pub primeira_camada: u32,
     pub itens: HashMap<ItemId, SpriteItem>,
+    /// Texturas exclusivas de itens no chão, depois de todas as camadas da mão.
+    pub drop_layers: HashMap<ItemId, u16>,
     /// Camada + malha da textura diagnóstica UV_DEBUG.
     pub uv_debug_camada: u32,
     pub uv_debug_malha: Vec<QuadExtrudido>,
@@ -326,24 +330,28 @@ fn camada_64(pixels16: &[[u8; 4]; 256]) -> Vec<u8> {
 /// (lido em runtime, nunca embutido), senão desenho próprio
 /// (ícone do dot/máquina/padrão procedural do HUD), senão o tile do
 /// item recortado do atlas já montado.
-fn sprite_do_item(def: &ItemDef, atlas: &[u8]) -> [[u8; 4]; 256] {
-    if let Some(image) = crate::texpack::item_icon(def.name) {
-        // Ícone de bloco isométrico do pacote não serve de sprite
-        // plano; ele só existe para bloco cúbico (categoria Bloco,
-        // que nem pede sprite). Para o resto é o desenho do item.
-        let img = image.first_frame();
-        let mut out = [[0u8; 4]; 256];
-        for y in 0..16u32 {
-            for x in 0..16u32 {
-                let sx = x * img.width.max(1) / 16;
-                let sy = y * img.height.max(1) / 16;
-                out[(y * 16 + x) as usize] = img.pixel(sx.min(img.width - 1), sy.min(img.height - 1));
+fn sprite_do_item(def: &ItemDef, atlas: &[u8], pack: Option<&crate::texpack::TexturePack>) -> [[u8; 4]; 256] {
+    // A carcaça da bússola usa a máscara do mesmo atlas dos frames
+    // animados; a geometria não muda com a direção.
+    if def.id != crate::item::ITEM_COMPASS {
+        if let Some(image) = pack.and_then(|pack| pack.item_icon(def.name)) {
+            // Ícone de bloco isométrico do pacote não serve de sprite
+            // plano; ele só existe para bloco cúbico (categoria Bloco,
+            // que nem pede sprite). Para o resto é o desenho do item.
+            let img = image.first_frame();
+            let mut out = [[0u8; 4]; 256];
+            for y in 0..16u32 {
+                for x in 0..16u32 {
+                    let sx = x * img.width.max(1) / 16;
+                    let sy = y * img.height.max(1) / 16;
+                    out[(y * 16 + x) as usize] = img.pixel(sx.min(img.width - 1), sy.min(img.height - 1));
+                }
             }
+            return out;
         }
-        return out;
-    }
-    if let Some(pixels) = crate::hud::icon_sprite_pixels(def.name, def.color) {
-        return pixels;
+        if let Some(pixels) = crate::hud::icon_sprite_pixels(def.name, def.color) {
+            return pixels;
+        }
     }
     // Fallback: tile do item no atlas (64×64 → 16×16 nearest).
     let tile_bytes = 64 * 64 * 4;
@@ -360,11 +368,28 @@ fn sprite_do_item(def: &ItemDef, atlas: &[u8]) -> [[u8; 4]; 256] {
     out
 }
 
+/// Mínimo de camadas que o atlas *de fato* precisa: tiles do mundo,
+/// todos os sprites da mão e UV de diagnóstico. Não inclui extras de
+/// drops/phantom/banner/gato, que já têm orçamento próprio. Conta o
+/// mesmo registry/categoria usado no bake, sem pedir margem fixa.
+pub(crate) fn required_atlas_layers()->u32{
+    let registry=ItemRegistry::new();
+    required_atlas_layers_for(crate::texture::atlas_layers(),&registry)
+}
+fn required_atlas_layers_for(base:u32,registry:&ItemRegistry)->u32{
+    base + u32::try_from(registry.all().iter().filter(|def|categoria(def)!=Categoria::Bloco).count())
+        .expect("registro de itens") + 1
+}
+
 impl SpriteAtlas {
     /// Constrói a partir do atlas já montado (procedural + pacote).
     pub fn construir(atlas: &[u8]) -> Self {
+        Self::com_pacote(atlas, crate::texpack::global())
+    }
+
+    pub(crate) fn com_pacote(atlas: &[u8], pack: Option<&crate::texpack::TexturePack>) -> Self {
         let registry = ItemRegistry::new();
-        let primeira_camada = crate::texture::ATLAS_LAYERS;
+        let primeira_camada = crate::texture::atlas_layers();
         let mut camadas = Vec::new();
         let mut itens = HashMap::new();
         let mut malhas_geradas = 0usize;
@@ -373,16 +398,23 @@ impl SpriteAtlas {
             if cat == Categoria::Bloco {
                 continue; // modelo 3D usa os tiles do bloco
             }
-            let pixels = sprite_do_item(def, atlas);
+            let pixels = sprite_do_item(def, atlas, pack);
             let camada = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
             camadas.extend_from_slice(&camada_64(&pixels));
             let mascara = Mascara::de_pixels(&pixels, 16);
             let malha = extrudar(&mascara, pose(cat).tamanho, ESPESSURA);
             malhas_geradas += 1;
-            itens.insert(def.id, SpriteItem { camada, categoria: cat, malha });
+            let ponto_cabo = if def.tool.is_some_and(|t| t.kind == crate::block::ToolKind::Sword) {
+                ponto_cabo_espada(&mascara, pose(cat).tamanho)
+            } else { None };
+            let ponto_ponta_vara = if def.id == crate::item::ITEM_FISHING_ROD {
+                ponta_sprite_vara(&mascara, pose(cat).tamanho)
+            } else { None };
+            itens.insert(def.id, SpriteItem { camada, categoria: cat, malha, ponto_cabo, ponto_ponta_vara });
         }
         let uv_pixels = crate::icones::uv_debug_pixels();
         let uv_debug_camada = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
+        debug_assert_eq!(uv_debug_camada+1,required_atlas_layers_for(primeira_camada,&registry));
         camadas.extend_from_slice(&camada_64(&uv_pixels));
         let uv_debug_malha = extrudar(
             &Mascara::de_pixels(&uv_pixels, 16),
@@ -390,7 +422,16 @@ impl SpriteAtlas {
             ESPESSURA,
         );
         malhas_geradas += 1;
-        Self { camadas, primeira_camada, itens, uv_debug_camada, uv_debug_malha, malhas_geradas }
+        let mut drop_layers = HashMap::new();
+        if let Some(pack) = pack {
+            for (id, img) in &pack.drop_icons {
+                let layer = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
+                let Ok(layer) = u16::try_from(layer) else { break; };
+                camadas.extend_from_slice(&img.scaled_nearest(64, 64).rgba);
+                drop_layers.insert(*id, layer);
+            }
+        }
+        Self { camadas, primeira_camada, itens, drop_layers, uv_debug_camada, uv_debug_malha, malhas_geradas }
     }
 
     pub fn total_camadas(&self) -> u32 {
@@ -414,4 +455,130 @@ pub fn sprite_atlas() -> &'static SpriteAtlas {
         crate::texpack::apply_to_atlas(&mut atlas);
         SpriteAtlas::construir(&atlas)
     })
+}
+
+
+/// Ponta do sprite da vara no quadrante oposto ao cabo. Extrai uma vez
+/// da máscara carregada, sem depender de uma coordenada do PNG oficial.
+fn ponta_sprite_vara(mascara: &Mascara, tamanho: f32) -> Option<crate::math::Vec3> {
+    let (w,h) = (mascara.largura,mascara.altura);
+    (0..h).flat_map(|y| (0..w).map(move |x| (x,y)))
+        .filter(|&(x,y)| mascara.get(x as i32,y as i32))
+        .min_by_key(|&(x,y)| {
+            let dx = w - 1 - x;
+            dx * dx + y * y
+        })
+        .map(|(x,y)| crate::math::Vec3::new(
+            ((x as f32 + 0.5) / w as f32 - 0.5) * tamanho,
+            (0.5 - (y as f32 + 0.5) / h as f32) * tamanho,
+            0.0,
+        ))
+}
+
+/// Seleciona um texel opaco dentro da região da empunhadura; não usa a
+/// posição da lâmina nem exige uma cor específica do pacote de texturas.
+pub fn ponto_cabo_espada(mascara: &Mascara, tamanho: f32) -> Option<crate::math::Vec3> {
+    let x0 = mascara.largura / 2;
+    let y0 = mascara.altura / 2;
+    (y0..mascara.altura)
+        .flat_map(|y| (0..x0).map(move |x| (x,y)))
+        .filter(|&(x,y)| mascara.get(x as i32,y as i32))
+        .min_by_key(|&(x,y)| {
+            let dx = x.abs_diff(mascara.largura * 3 / 16);
+            let dy = y.abs_diff(mascara.altura * 13 / 16);
+            dx * dx + dy * dy
+        })
+        .map(|(x,y)| crate::math::Vec3::new(
+            ((x as f32 + 0.5) / mascara.largura as f32 - 0.5)*tamanho,
+            (0.5 - (y as f32 + 0.5) / mascara.altura as f32)*tamanho,
+            0.0,
+        ))
+}
+
+/// Orientação do antebraço para a borda inferior direita. O cabo entra
+/// 0,025 no volume da palma: a mão acompanha a espada sem mudar sua pose.
+pub const BRACO_ESPADA_YAW: f32 = 0.67;
+pub const BRACO_ESPADA_PITCH: f32 = 0.66;
+pub fn centro_braco_espada(cabo: crate::math::Vec3) -> crate::math::Vec3 {
+    cabo + crate::mob_model::rotate(crate::math::Vec3::new(0.,0.,0.235),
+        BRACO_ESPADA_PITCH, BRACO_ESPADA_YAW, 0.)
+}
+
+/// Transformação da espada na mão direita em primeira pessoa, no espaço
+/// da câmera. Referência: cliente Java 1.21.1 (iron_sword -> handheld).
+/// O modelo já está centrado e a malha cacheada continua sendo a nossa.
+#[derive(Clone, Copy)]
+pub struct EspadaNaMao {
+    pub centro: crate::math::Vec3,
+    pub eixos: [crate::math::Vec3; 3],
+}
+
+impl EspadaNaMao {
+    pub fn vetor(self, p: crate::math::Vec3) -> crate::math::Vec3 {
+        self.eixos[0] * p.x + self.eixos[1] * p.y + self.eixos[2] * p.z
+    }
+}
+
+pub fn espada_na_mao(
+    progresso: f32,
+    offset: [f32; 3],
+    [pitch, yaw, roll]: [f32; 3],
+) -> EspadaNaMao {
+    use crate::math::Vec3;
+    use crate::mob_model::rotate;
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+    let t = progresso.clamp(0.0, 1.0);
+    let r = t.sqrt();
+    let swing = if t > 0.0 && t < 1.0 { (PI * r).sin() } else { 0.0 };
+    let arco = Vec3::new(-0.4 * swing, 0.2 * (TAU * r).sin(), -0.2 * (PI * t).sin());
+    let [y0,x,z] = [
+        FRAC_PI_4 + (-20.0_f32).to_radians() * (PI * t * t).sin(),
+        (-80.0_f32).to_radians() * swing,
+        (-20.0_f32).to_radians() * swing,
+    ];
+    let ai = |v| {
+        let v = rotate(v, 0.0, -FRAC_PI_4, 0.0);
+        rotate(rotate(v, x, 0.0, 0.0), 0.0, y0, z)
+    };
+    let pose_camera = |v| rotate(ai(v), pitch, yaw, roll);
+    let centro = Vec3::new(0.56 + offset[0], -0.52 + offset[1], -0.72 + offset[2])
+        + arco + pose_camera(Vec3::new(1.13 / 16.0, 3.2 / 16.0, 1.13 / 16.0));
+    let base = |v| {
+        if t == 0.0 || t == 1.0 {
+            rotate(rotate(v, 0.0, -FRAC_PI_2, 25_f32.to_radians()), pitch, yaw, roll)
+        } else {
+            pose_camera(rotate(v, 0.0, -FRAC_PI_2, 25_f32.to_radians()))
+        }
+    };
+    EspadaNaMao {
+        centro,
+        eixos: [base(Vec3::new(1.,0.,0.)), base(Vec3::new(0.,1.,0.)), base(Vec3::new(0.,0.,1.))],
+    }
+}
+
+
+#[cfg(test)]
+mod adapter_atlas_limit_tests{
+    use super::*;
+    #[test]
+    fn required_layers_match_exact_bake_and_future_base(){
+        let registry=ItemRegistry::new();
+        let base=crate::texture::atlas_layers();
+        let data=crate::texture::generate_atlas();
+        let sprite=SpriteAtlas::com_pacote(&data,None);
+        let need=required_atlas_layers();
+        assert_eq!(need,sprite.uv_debug_camada+1);
+        assert_eq!(need,sprite.total_camadas()); // sem extras de drops
+        assert_eq!(need-base,sprite.itens.len() as u32+1);
+        let overhead=need-base;
+        let max=1024u32;
+        let simulated_base=max-overhead;
+        assert_eq!(required_atlas_layers_for(simulated_base,&registry),max);
+        assert_eq!(required_atlas_layers_for(simulated_base+1,&registry),max+1);
+        assert!(sprite.itens.values().all(|item|item.camada>=base&&item.camada<need));
+        // A diferença em relação à reserva fixa é resultado, não
+        // premissa: futuras categorias podem exigir mais camadas.
+        println!("ATLAS_REQUIRED_EXACT_OK base={base} sprites={} debug=1 required={need} legacy={} max1024_base_exact={simulated_base} identical_bake=1",
+            sprite.itens.len(),base+256);
+    }
 }

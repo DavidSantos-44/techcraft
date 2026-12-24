@@ -73,6 +73,8 @@ use crate::block::{BlockId, ToolKind};
 use crate::crafting::Recipe;
 use crate::furnace::SmeltRecipe;
 use crate::item::{ItemId, ItemRegistry};
+#[path = "recipe_discovery.rs"]
+pub mod recipe_discovery;
 use crate::mobs::MobKind;
 use crate::vanilla_loot::{ChestLootKind, LootBake, LootContext, LootTable};
 use crate::vanilla_model::ModelBake;
@@ -415,6 +417,105 @@ fn utf8_len(first: u8) -> usize {
 // ------------------------------------------------------------------
 
 pub const NAME_MAP: &[(&str, &[&str])] = &[
+    ("pocao persistente de regeneracao", &["item.minecraft.lingering_potion.effect.regeneration"]),
+    ("pocao persistente de regeneracao longa", &["item.minecraft.lingering_potion.effect.regeneration"]),
+    ("pocao persistente de regeneracao ii", &["item.minecraft.lingering_potion.effect.regeneration"]),
+    ("pocao persistente de forca", &["item.minecraft.lingering_potion.effect.strength"]),
+    ("pocao persistente de forca longa", &["item.minecraft.lingering_potion.effect.strength"]),
+    ("pocao persistente de forca ii", &["item.minecraft.lingering_potion.effect.strength"]),
+    ("pocao persistente de velocidade", &["item.minecraft.lingering_potion.effect.swiftness"]),
+    ("pocao persistente de velocidade longa", &["item.minecraft.lingering_potion.effect.swiftness"]),
+    ("pocao persistente de velocidade ii", &["item.minecraft.lingering_potion.effect.swiftness"]),
+    ("pocao persistente de resistencia ao fogo", &["item.minecraft.lingering_potion.effect.fire_resistance"]),
+    ("pocao persistente de resistencia ao fogo longa", &["item.minecraft.lingering_potion.effect.fire_resistance"]),
+    ("pocao persistente de visao noturna", &["item.minecraft.lingering_potion.effect.night_vision"]),
+    ("pocao persistente de visao noturna longa", &["item.minecraft.lingering_potion.effect.night_vision"]),
+    ("pocao persistente de respiracao aquatica", &["item.minecraft.lingering_potion.effect.water_breathing"]),
+    ("pocao persistente de respiracao aquatica longa", &["item.minecraft.lingering_potion.effect.water_breathing"]),
+    ("pocao persistente de fraqueza", &["item.minecraft.lingering_potion.effect.weakness"]),
+    ("pocao persistente de fraqueza longa", &["item.minecraft.lingering_potion.effect.weakness"]),
+    ("pocao persistente de veneno", &["item.minecraft.lingering_potion.effect.poison"]),
+    ("pocao persistente de veneno longa", &["item.minecraft.lingering_potion.effect.poison"]),
+    ("pocao persistente de veneno ii", &["item.minecraft.lingering_potion.effect.poison"]),
+    ("pocao persistente de lentidao", &["item.minecraft.lingering_potion.effect.slowness"]),
+    ("pocao persistente de lentidao longa", &["item.minecraft.lingering_potion.effect.slowness"]),
+    ("pocao persistente de lentidao iv", &["item.minecraft.lingering_potion.effect.slowness"]),
+    ("pocao persistente de salto", &["item.minecraft.lingering_potion.effect.leaping"]),
+    ("pocao persistente de salto longa", &["item.minecraft.lingering_potion.effect.leaping"]),
+    ("pocao persistente de salto ii", &["item.minecraft.lingering_potion.effect.leaping"]),
+    ("flecha de regeneracao", &["item.minecraft.tipped_arrow.effect.regeneration"]),
+    ("flecha de regeneracao longa", &["item.minecraft.tipped_arrow.effect.regeneration"]),
+    ("flecha de regeneracao ii", &["item.minecraft.tipped_arrow.effect.regeneration"]),
+    ("flecha de forca", &["item.minecraft.tipped_arrow.effect.strength"]),
+    ("flecha de forca longa", &["item.minecraft.tipped_arrow.effect.strength"]),
+    ("flecha de forca ii", &["item.minecraft.tipped_arrow.effect.strength"]),
+    ("flecha de velocidade", &["item.minecraft.tipped_arrow.effect.swiftness"]),
+    ("flecha de velocidade longa", &["item.minecraft.tipped_arrow.effect.swiftness"]),
+    ("flecha de velocidade ii", &["item.minecraft.tipped_arrow.effect.swiftness"]),
+    ("flecha de resistencia ao fogo", &["item.minecraft.tipped_arrow.effect.fire_resistance"]),
+    ("flecha de resistencia ao fogo longa", &["item.minecraft.tipped_arrow.effect.fire_resistance"]),
+    ("flecha de visao noturna", &["item.minecraft.tipped_arrow.effect.night_vision"]),
+    ("flecha de visao noturna longa", &["item.minecraft.tipped_arrow.effect.night_vision"]),
+    ("flecha de respiracao aquatica", &["item.minecraft.tipped_arrow.effect.water_breathing"]),
+    ("flecha de respiracao aquatica longa", &["item.minecraft.tipped_arrow.effect.water_breathing"]),
+    ("flecha de fraqueza", &["item.minecraft.tipped_arrow.effect.weakness"]),
+    ("flecha de fraqueza longa", &["item.minecraft.tipped_arrow.effect.weakness"]),
+    ("flecha de veneno", &["item.minecraft.tipped_arrow.effect.poison"]),
+    ("flecha de veneno longa", &["item.minecraft.tipped_arrow.effect.poison"]),
+    ("flecha de veneno ii", &["item.minecraft.tipped_arrow.effect.poison"]),
+    ("flecha de lentidao", &["item.minecraft.tipped_arrow.effect.slowness"]),
+    ("flecha de lentidao longa", &["item.minecraft.tipped_arrow.effect.slowness"]),
+    ("flecha de lentidao iv", &["item.minecraft.tipped_arrow.effect.slowness"]),
+    ("flecha de salto", &["item.minecraft.tipped_arrow.effect.leaping"]),
+    ("flecha de salto longa", &["item.minecraft.tipped_arrow.effect.leaping"]),
+    ("flecha de salto ii", &["item.minecraft.tipped_arrow.effect.leaping"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("toca-discos",&["block.minecraft.jukebox"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco 13",&["item.minecraft.music_disc_13"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco cat",&["item.minecraft.music_disc_cat"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco blocks",&["item.minecraft.music_disc_blocks"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco chirp",&["item.minecraft.music_disc_chirp"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco far",&["item.minecraft.music_disc_far"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco mall",&["item.minecraft.music_disc_mall"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco mellohi",&["item.minecraft.music_disc_mellohi"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco stal",&["item.minecraft.music_disc_stal"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco strad",&["item.minecraft.music_disc_strad"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco ward",&["item.minecraft.music_disc_ward"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco 11",&["item.minecraft.music_disc_11"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco wait",&["item.minecraft.music_disc_wait"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco pigstep",&["item.minecraft.music_disc_pigstep"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco otherside",&["item.minecraft.music_disc_otherside"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco 5",&["item.minecraft.music_disc_5"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco relic",&["item.minecraft.music_disc_relic"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco creator",&["item.minecraft.music_disc_creator"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco creator music box",&["item.minecraft.music_disc_creator_music_box"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco precipice",&["item.minecraft.music_disc_precipice"]),
+    ("tijolos de pedra do End", &["block.minecraft.end_stone_bricks"]),
+    ("bloco de purpur", &["block.minecraft.purpur_block"]),
+    ("pilar de purpur", &["block.minecraft.purpur_pillar"]),
+    ("laje de purpur", &["block.minecraft.purpur_slab"]),
+    ("escadas de purpur", &["block.minecraft.purpur_stairs"]),
+    ("vara do End", &["block.minecraft.end_rod"]),
+    ("vidro magenta", &["block.minecraft.magenta_stained_glass"]),
     // Blocos e itens de bloco.
     ("bloco de grama", &["block.minecraft.grass_block"]),
     ("grama", &["block.minecraft.grass_block"]),
@@ -431,9 +532,44 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("tocha", &["block.minecraft.torch"]),
     ("bancada de trabalho", &["block.minecraft.crafting_table"]),
     ("fornalha", &["block.minecraft.furnace"]),
+    ("defumador", &["block.minecraft.smoker"]),
     ("pedra lisa", &["block.minecraft.smooth_stone"]),
     ("bau", &["block.minecraft.chest"]),
     ("la", &["block.minecraft.white_wool"]),
+    ("corante branco", &["item.minecraft.white_dye"]),
+    ("la laranja", &["block.minecraft.orange_wool"]),
+    ("corante laranja", &["item.minecraft.orange_dye"]),
+    ("la magenta", &["block.minecraft.magenta_wool"]),
+    ("corante magenta", &["item.minecraft.magenta_dye"]),
+    ("la azul-clara", &["block.minecraft.light_blue_wool"]),
+    ("corante azul-claro", &["item.minecraft.light_blue_dye"]),
+    ("la amarela", &["block.minecraft.yellow_wool"]),
+    ("corante amarelo", &["item.minecraft.yellow_dye"]),
+    ("la verde-limao", &["block.minecraft.lime_wool"]),
+    ("corante verde-limao", &["item.minecraft.lime_dye"]),
+    ("la rosa", &["block.minecraft.pink_wool"]),
+    ("corante rosa", &["item.minecraft.pink_dye"]),
+    ("la cinza", &["block.minecraft.gray_wool"]),
+    ("corante cinza", &["item.minecraft.gray_dye"]),
+    ("la cinza-clara", &["block.minecraft.light_gray_wool"]),
+    ("corante cinza-claro", &["item.minecraft.light_gray_dye"]),
+    ("la ciano", &["block.minecraft.cyan_wool"]),
+    ("corante ciano", &["item.minecraft.cyan_dye"]),
+    ("la roxa", &["block.minecraft.purple_wool"]),
+    ("corante roxo", &["item.minecraft.purple_dye"]),
+    ("la azul", &["block.minecraft.blue_wool"]),
+    ("corante azul", &["item.minecraft.blue_dye"]),
+    ("la marrom", &["block.minecraft.brown_wool"]),
+    ("corante marrom", &["item.minecraft.brown_dye"]),
+    ("la verde", &["block.minecraft.green_wool"]),
+    ("corante verde", &["item.minecraft.green_dye"]),
+    ("la vermelha", &["block.minecraft.red_wool"]),
+    ("corante vermelho", &["item.minecraft.red_dye"]),
+    ("la preta", &["block.minecraft.black_wool"]),
+    ("corante preto", &["item.minecraft.black_dye"]),
+    ("flor", &["block.minecraft.poppy"]),
+    ("dente-de-leao", &["block.minecraft.dandelion"]),
+    ("graos de cacau", &["item.minecraft.cocoa_beans"]),
     ("cama", &["block.minecraft.red_bed"]),
     ("porta de madeira", &["block.minecraft.oak_door"]),
     ("laje de madeira", &["block.minecraft.oak_slab"]),
@@ -444,6 +580,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("mesa de encantamento", &["block.minecraft.enchanting_table"]),
     ("bigorna", &["block.minecraft.anvil"]),
     ("obsidiana", &["block.minecraft.obsidian"]),
+    ("baú do Ender", &["block.minecraft.ender_chest"]),
+    ("cabeça de dragão", &["block.minecraft.dragon_head", "block.minecraft.dragon_wall_head"]),
     ("cana-de-acucar", &["block.minecraft.sugar_cane"]),
     ("bloco de ferro", &["block.minecraft.iron_block"]),
     ("minerio de carvao", &["block.minecraft.coal_ore"]),
@@ -475,6 +613,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("arenito", &["block.minecraft.sandstone"]),
     ("bloco de diamante", &["block.minecraft.diamond_block"]),
     ("bloco de esmeralda", &["block.minecraft.emerald_block"]),
+    ("bloco de redstone", &["block.minecraft.redstone_block"]),
     ("bloco de neve", &["block.minecraft.snow_block"]),
     ("bloco de ouro", &["block.minecraft.gold_block"]),
     ("cacto", &["block.minecraft.cactus"]),
@@ -485,6 +624,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("grama alta", &["block.minecraft.tall_grass", "block.minecraft.short_grass"]),
     ("folhas de acacia", &["block.minecraft.acacia_leaves"]),
     ("folhas de pinheiro", &["block.minecraft.spruce_leaves"]),
+    ("tronco de carvalho escuro", &["block.minecraft.dark_oak_log"]),
+    ("folhas de carvalho escuro", &["block.minecraft.dark_oak_leaves"]),
     ("folhas de selva", &["block.minecraft.jungle_leaves"]),
     ("tabuas de pinheiro", &["block.minecraft.spruce_planks"]),
     ("tronco de acacia", &["block.minecraft.acacia_log"]),
@@ -504,6 +645,11 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("caminho de terra", &["block.minecraft.dirt_path"]),
     ("pedregulho musgoso", &["block.minecraft.mossy_cobblestone"]),
     ("gelo", &["block.minecraft.ice"]),
+    ("abobora", &["block.minecraft.pumpkin"]),
+    ("abobora esculpida", &["block.minecraft.carved_pumpkin"]),
+    ("lanterna de abobora", &["block.minecraft.jack_o_lantern"]),
+    ("caule de abobora", &["block.minecraft.pumpkin_stem"]),
+    ("sementes de abobora", &["item.minecraft.pumpkin_seeds"]),
     ("melancia", &["block.minecraft.melon"]),
     ("cerca de carvalho", &["block.minecraft.oak_fence"]),
     ("muro de pedregulho", &["block.minecraft.cobblestone_wall"]),
@@ -549,12 +695,20 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("muda", &["block.minecraft.oak_sapling"]),
     ("papel", &["item.minecraft.paper"]),
     ("livro", &["item.minecraft.book"]),
+    ("livro encantado", &["item.minecraft.enchanted_book"]),
     ("couro", &["item.minecraft.leather"]),
     ("acucar", &["item.minecraft.sugar"]),
     ("quartzo", &["item.minecraft.quartz"]),
     ("po luminoso", &["item.minecraft.glowstone_dust"]),
     ("pepita de ouro", &["item.minecraft.gold_nugget"]),
     ("isqueiro", &["item.minecraft.flint_and_steel"]),
+    ("tesoura", &["item.minecraft.shears"]),
+    ("vara de pesca", &["item.minecraft.fishing_rod"]),
+    ("bacalhau cru", &["item.minecraft.cod"]),
+    ("bacalhau assado", &["item.minecraft.cooked_cod"]),
+    ("salmão cru", &["item.minecraft.salmon"]),
+    ("salmão assado", &["item.minecraft.cooked_salmon"]),
+    ("peixe tropical", &["item.minecraft.tropical_fish"]),
     ("balde", &["item.minecraft.bucket"]),
     ("balde de agua", &["item.minecraft.water_bucket"]),
     ("balde de lava", &["item.minecraft.lava_bucket"]),
@@ -566,19 +720,28 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("fatia de melancia", &["item.minecraft.melon_slice"]),
     ("sementes de melancia", &["item.minecraft.melon_seeds"]),
     ("fatia de melancia reluzente", &["item.minecraft.glistering_melon_slice"]),
+    ("balde de bacalhau", &["item.minecraft.cod_bucket"]),
+    ("balde de salmão", &["item.minecraft.salmon_bucket"]),
+    ("balde de baiacu", &["item.minecraft.pufferfish_bucket"]),
+    ("balde de peixe tropical", &["item.minecraft.tropical_fish_bucket"]),
+    ("sela", &["item.minecraft.saddle"]),
     ("cenoura", &["item.minecraft.carrot", "block.minecraft.carrots"]),
     ("cenoura dourada", &["item.minecraft.golden_carrot"]),
     ("foguete de papel", &["item.minecraft.firework_rocket"]),
     ("cranio de wither", &["block.minecraft.wither_skeleton_skull"]),
     ("osso", &["item.minecraft.bone"]),
+    ("farinha de osso", &["item.minecraft.bone_meal"]),
     ("linha", &["item.minecraft.string"]),
     ("olho de aranha", &["item.minecraft.spider_eye"]),
     ("olho de aranha fermentado", &["item.minecraft.fermented_spider_eye"]),
     ("pe de coelho", &["item.minecraft.rabbit_foot"]),
+    ("pele de coelho", &["item.minecraft.rabbit_hide"]),
+    ("cenoura no graveto", &["item.minecraft.carrot_on_a_stick"]),
     ("vara de blaze", &["item.minecraft.blaze_rod"]),
     ("po de blaze", &["item.minecraft.blaze_powder"]),
     ("lagrima de ghast", &["item.minecraft.ghast_tear"]),
     ("creme de magma", &["item.minecraft.magma_cream"]),
+    ("bola de slime",&["item.minecraft.slime_ball"]),
     ("verruga infernal", &["item.minecraft.nether_wart", "block.minecraft.nether_wart"]),
     ("garrafa de vidro", &["item.minecraft.glass_bottle"]),
     ("garrafa com agua", &["item.minecraft.potion.effect.water"]),
@@ -608,16 +771,191 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("peitoral de ferro", &["item.minecraft.iron_chestplate"]),
     ("calca de ferro", &["item.minecraft.iron_leggings"]),
     ("botas de ferro", &["item.minecraft.iron_boots"]),
+    ("capuz de couro", &["item.minecraft.leather_helmet"]),
+    ("tunica de couro", &["item.minecraft.leather_chestplate"]),
+    ("calca de couro", &["item.minecraft.leather_leggings"]),
+    ("botas de couro", &["item.minecraft.leather_boots"]),
+    ("capacete de ouro", &["item.minecraft.golden_helmet"]),
+    ("peitoral de ouro", &["item.minecraft.golden_chestplate"]),
+    ("calca de ouro", &["item.minecraft.golden_leggings"]),
+    ("botas de ouro", &["item.minecraft.golden_boots"]),
+    ("capacete de malha", &["item.minecraft.chainmail_helmet"]),
+    ("peitoral de malha", &["item.minecraft.chainmail_chestplate"]),
+    ("calca de malha", &["item.minecraft.chainmail_leggings"]),
+    ("botas de malha", &["item.minecraft.chainmail_boots"]),
+    ("espada de ouro", &["item.minecraft.golden_sword"]),
+    ("mapa do tesouro", &["item.minecraft.filled_map", "item.minecraft.map"]),
+    ("capacete de diamante", &["item.minecraft.diamond_helmet"]),
+    ("peitoral de diamante", &["item.minecraft.diamond_chestplate"]),
+    ("calca de diamante", &["item.minecraft.diamond_leggings"]),
+    ("botas de diamante", &["item.minecraft.diamond_boots"]),
+    ("capacete de netherita", &["item.minecraft.netherite_helmet"]),
+    ("peitoral de netherita", &["item.minecraft.netherite_chestplate"]),
+    ("calca de netherita", &["item.minecraft.netherite_leggings"]),
+    ("botas de netherita", &["item.minecraft.netherite_boots"]),
+    ("picareta de netherita", &["item.minecraft.netherite_pickaxe"]),
+    ("machado de netherita", &["item.minecraft.netherite_axe"]),
+    ("pa de netherita", &["item.minecraft.netherite_shovel"]),
+    ("espada de netherita", &["item.minecraft.netherite_sword"]),
+    ("enxada de netherita", &["item.minecraft.netherite_hoe"]),
+    ("mesa de ferraria", &["block.minecraft.smithing_table"]),
+    ("detritos antigos", &["block.minecraft.ancient_debris"]),
+    ("fragmento de netherita", &["item.minecraft.netherite_scrap"]),
+    ("lingote de netherita", &["item.minecraft.netherite_ingot"]),
+    ("bloco de cobre", &["block.minecraft.copper_block"]),
+    ("pedra profunda lascada", &["block.minecraft.cobbled_deepslate"]),
+    ("vara de brisa", &["item.minecraft.breeze_rod"]),
+    ("molde de melhoria de netherita", &["item.minecraft.netherite_upgrade_smithing_template"]),
+    ("molde de enfeite costa", &["item.minecraft.coast_armor_trim_smithing_template"]),
+    ("molde de enfeite dunas", &["item.minecraft.dune_armor_trim_smithing_template"]),
+    ("molde de enfeite olho", &["item.minecraft.eye_armor_trim_smithing_template"]),
+    ("molde de enfeite silencio", &["item.minecraft.silence_armor_trim_smithing_template"]),
+    ("molde de enfeite mare", &["item.minecraft.tide_armor_trim_smithing_template"]),
+    ("molde de enfeite vex", &["item.minecraft.vex_armor_trim_smithing_template"]),
+    ("molde de enfeite corado", &["item.minecraft.ward_armor_trim_smithing_template"]),
+    ("molde de enfeite selvagem", &["item.minecraft.wild_armor_trim_smithing_template"]),
+    ("molde de enfeite costela", &["item.minecraft.rib_armor_trim_smithing_template"]),
+    ("molde de enfeite sentinela", &["item.minecraft.sentry_armor_trim_smithing_template"]),
+    ("molde de enfeite espiga", &["item.minecraft.spire_armor_trim_smithing_template"]),
+    ("molde de enfeite fluxo", &["item.minecraft.flow_armor_trim_smithing_template"]),
+    ("molde de enfeite parafuso", &["item.minecraft.bolt_armor_trim_smithing_template"]),
+    ("molde de enfeite focinho", &["item.minecraft.snout_armor_trim_smithing_template"]),
+    ("molde de enfeite desbravador", &["item.minecraft.wayfinder_armor_trim_smithing_template"]),
+    ("molde de enfeite criador", &["item.minecraft.raiser_armor_trim_smithing_template"]),
+    ("molde de enfeite moldador", &["item.minecraft.shaper_armor_trim_smithing_template"]),
+    ("molde de enfeite anfitriao", &["item.minecraft.host_armor_trim_smithing_template"]),
     // Comidas.
     ("maca", &["item.minecraft.apple"]),
     ("pao", &["item.minecraft.bread"]),
     ("maca dourada", &["item.minecraft.golden_apple"]),
+    ("maca dourada encantada", &["item.minecraft.enchanted_golden_apple"]),
     ("bola de neve", &["item.minecraft.snowball"]),
     ("polvora", &["item.minecraft.gunpowder"]),
     ("elitros", &["item.minecraft.elytra"]),
+    ("membrana de phantom", &["item.minecraft.phantom_membrane"]),
+    ("moldura de item", &["item.minecraft.item_frame"]),
+    ("quadro",&["item.minecraft.painting"]),
+    ("moldura brilhante", &["item.minecraft.glow_item_frame"]),
+    ("bolsa de tinta", &["item.minecraft.ink_sac"]),
+    ("bolsa de tinta brilhante", &["item.minecraft.glow_ink_sac"]),
+    ("lula", &["entity.minecraft.squid"]),
+    ("lula brilhante", &["entity.minecraft.glow_squid"]),
+    ("chifre de cabra", &["item.minecraft.goat_horn"]),
+    ("balde com axolote", &["item.minecraft.axolotl_bucket"]),
+    ("allay", &["entity.minecraft.allay"]),
+    ("axolote", &["entity.minecraft.axolotl"]),
+    ("cabra", &["entity.minecraft.goat"]),
+    ("placa suspensa de carvalho",&["block.minecraft.oak_hanging_sign","item.minecraft.oak_hanging_sign"]),
+    ("suporte de armadura",&["item.minecraft.armor_stand"]),
+    ("vaso de flor",&["block.minecraft.flower_pot","item.minecraft.flower_pot"]),
+    ("argila",&["block.minecraft.clay"]),
+    ("bola de argila",&["item.minecraft.clay_ball"]),
+    ("tijolo",&["item.minecraft.brick"]),
+    ("barril",&["block.minecraft.barrel"]),
+    ("bloco musical",&["block.minecraft.note_block"]),
+    ("placa de carvalho", &["item.minecraft.oak_sign","block.minecraft.oak_sign"]),
+    ("favo de mel",&["item.minecraft.honeycomb"]),
+    ("garrafa de mel",&["item.minecraft.honey_bottle"]),
+    ("bloco de mel",&["block.minecraft.honey_block"]),
+    ("corrente de ferro",&["block.minecraft.chain","item.minecraft.chain"]),
+    ("tronco de carvalho descascado",&["block.minecraft.stripped_oak_log"]),
+    ("ninho de abelhas",&["block.minecraft.bee_nest"]),
+    ("colmeia",&["block.minecraft.beehive"]),
+    ("bloco de favo de mel",&["block.minecraft.honeycomb_block"]),
+    ("armadura de couro para cavalo", &["item.minecraft.leather_horse_armor"]),
+    ("armadura de ferro para cavalo", &["item.minecraft.iron_horse_armor"]),
+    ("armadura de ouro para cavalo", &["item.minecraft.golden_horse_armor"]),
+    ("armadura de diamante para cavalo", &["item.minecraft.diamond_horse_armor"]),
+    ("casco de shulker", &["item.minecraft.shulker_shell"]),
     ("fruta do coro", &["item.minecraft.chorus_fruit"]),
+    ("fruta do coro estourada", &["item.minecraft.popped_chorus_fruit"]),
     ("porco cru", &["item.minecraft.porkchop"]),
     ("porco assado", &["item.minecraft.cooked_porkchop"]),
+    ("frango cru", &["item.minecraft.chicken"]),
+    ("frango assado", &["item.minecraft.cooked_chicken"]),
+    ("pena", &["item.minecraft.feather"]),
+    ("bolo", &["item.minecraft.cake"]),
+    ("flecha", &["item.minecraft.arrow"]),
+    ("arco", &["item.minecraft.bow"]),
+    ("batata", &["item.minecraft.potato"]),
+    ("batata assada", &["item.minecraft.baked_potato"]),
+    ("cogumelo marrom", &["block.minecraft.brown_mushroom"]),
+    ("cogumelo vermelho", &["block.minecraft.red_mushroom"]),
+    ("tigela", &["item.minecraft.bowl"]),
+    ("escada de mao", &["block.minecraft.ladder"]),
+    ("sementes de beterraba", &["item.minecraft.beetroot_seeds"]),
+    ("beterraba", &["item.minecraft.beetroot"]),
+    ("comparador de redstone", &["block.minecraft.comparator"]),
+    ("observador", &["block.minecraft.observer"]),
+    ("ejetor", &["block.minecraft.dropper"]),
+    ("dispensador", &["block.minecraft.dispenser"]),
+    ("repetidor de redstone", &["block.minecraft.repeater"]),
+    ("fogueira", &["block.minecraft.campfire"]),
+    ("sopa de beterraba", &["item.minecraft.beetroot_soup"]),
+    ("trilho ativador", &["block.minecraft.activator_rail"]),
+    ("trilho detector", &["block.minecraft.detector_rail"]),
+    ("trilho energizado", &["block.minecraft.powered_rail"]),
+    ("carrinho de mina", &["item.minecraft.minecart"]),
+    ("escudo", &["item.minecraft.shield"]),
+    ("barco de carvalho", &["item.minecraft.oak_boat"]),
+    ("bussola", &["item.minecraft.compass"]),
+    ("ensopado de cogumelos", &["item.minecraft.mushroom_stew"]),
+    ("ensopado de coelho",&["item.minecraft.rabbit_stew"]),
+    ("torta de abobora",&["item.minecraft.pumpkin_pie"]),
+    ("batata venenosa",&["item.minecraft.poisonous_potato"]),
+    ("biscoito",&["item.minecraft.cookie"]),
+    ("cacau",&["block.minecraft.cocoa"]),
+    ("bagas doces",&["item.minecraft.sweet_berries"]),
+    ("arbusto de bagas doces",&["block.minecraft.sweet_berry_bush"]),
+    ("bagas luminosas",&["item.minecraft.glow_berries"]),
+    ("trepadeira de caverna",&["block.minecraft.cave_vines","block.minecraft.cave_vines_plant"]),
+    ("fragmento de ametista",&["item.minecraft.amethyst_shard"]),
+    ("luneta",&["item.minecraft.spyglass"]),
+    ("basalto liso",&["block.minecraft.smooth_basalt"]),
+    ("calcita",&["block.minecraft.calcite"]),
+    ("bloco de ametista",&["block.minecraft.amethyst_block"]),
+    ("ametista brotante",&["block.minecraft.budding_amethyst"]),
+    ("vidro fume",&["block.minecraft.tinted_glass"]),
+    ("bloco de gotejamento",&["block.minecraft.dripstone_block"]),
+    ("gotejamento pontiagudo",&["block.minecraft.pointed_dripstone"]),
+    ("bloco de musgo",&["block.minecraft.moss_block"]),
+    ("tapete de musgo",&["block.minecraft.moss_carpet"]),
+    ("terra enraizada",&["block.minecraft.rooted_dirt"]),
+    ("raizes pendentes",&["block.minecraft.hanging_roots"]),
+    ("azaleia",&["block.minecraft.azalea"]),
+    ("azaleia florida",&["block.minecraft.flowering_azalea"]),
+    ("folhas de azaleia",&["block.minecraft.azalea_leaves"]),
+    ("folhas de azaleia florida",&["block.minecraft.flowering_azalea_leaves"]),
+    ("folha grande",&["block.minecraft.big_dripleaf"]),
+    ("caule de folha grande",&["block.minecraft.big_dripleaf_stem"]),
+    ("folha pequena",&["block.minecraft.small_dripleaf"]),
+    ("flor de esporos",&["block.minecraft.spore_blossom"]),
+    ("broto pequeno de ametista",&["block.minecraft.small_amethyst_bud"]),
+    ("broto medio de ametista",&["block.minecraft.medium_amethyst_bud"]),
+    ("broto grande de ametista",&["block.minecraft.large_amethyst_bud"]),
+    ("aglomerado de ametista",&["block.minecraft.amethyst_cluster"]),
+    ("pedra negra",&["block.minecraft.blackstone"]),
+    ("pedra negra polida",&["block.minecraft.polished_blackstone"]),
+    ("tijolos de pedra negra polida",&["block.minecraft.polished_blackstone_bricks"]),
+    ("tijolos lascados de pedra negra polida",&["block.minecraft.cracked_polished_blackstone_bricks"]),
+    ("pedra negra polida entalhada",&["block.minecraft.chiseled_polished_blackstone"]),
+    ("basalto",&["block.minecraft.basalt"]),
+    ("pedra negra dourada",&["block.minecraft.gilded_blackstone"]),
+    ("lanterna de alma",&["block.minecraft.soul_lantern"]),
+    ("tabuas de carvalho escuro",&["block.minecraft.dark_oak_planks"]),
+    ("escada de carvalho escuro",&["block.minecraft.dark_oak_stairs"]),
+    ("laje de carvalho escuro",&["block.minecraft.dark_oak_slab"]),
+    ("totem da imortalidade",&["item.minecraft.totem_of_undying"]),
+    ("evocador",&["entity.minecraft.evoker"]),
+    ("vindicador",&["entity.minecraft.vindicator"]),
+    ("vex",&["entity.minecraft.vex"]),
+    ("gerador de cubos de magma",&["block.minecraft.spawner"]),
+    ("teia de aranha",&["block.minecraft.cobweb"]),
+    ("gerador de aranhas das cavernas",&["block.minecraft.spawner"]),
+    ("ovo", &["item.minecraft.egg"]),
+    ("carne bovina crua", &["item.minecraft.beef"]),
+    ("bife", &["item.minecraft.cooked_beef"]),
+    ("balde de leite", &["item.minecraft.milk_bucket"]),
     ("carneiro cru", &["item.minecraft.mutton"]),
     ("carneiro assado", &["item.minecraft.cooked_mutton"]),
     ("coelho cru", &["item.minecraft.rabbit"]),
@@ -653,6 +991,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("pocao arremessavel de visao noturna", &["item.minecraft.splash_potion.effect.night_vision"]),
     // Mobs.
     ("porco", &["entity.minecraft.pig"]),
+    ("galinha", &["entity.minecraft.chicken"]),
+    ("vaca", &["entity.minecraft.cow"]),
     ("ovelha", &["entity.minecraft.sheep"]),
     ("zumbi", &["entity.minecraft.zombie"]),
     ("aldeao", &["entity.minecraft.villager"]),
@@ -662,7 +1002,36 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("porco-zumbi", &["entity.minecraft.zombified_piglin", "entity.minecraft.zombie_pigman"]),
     ("aranha", &["entity.minecraft.spider"]),
     ("coelho", &["entity.minecraft.rabbit"]),
+    ("lobo", &["entity.minecraft.wolf"]),
+    ("tatu",&["entity.minecraft.armadillo"]),
+    ("pincel",&["item.minecraft.brush"]),
+    ("escama de tatu",&["item.minecraft.armadillo_scute"]),
+    ("tartaruga",&["entity.minecraft.turtle"]),
+    ("golfinho",&["entity.minecraft.dolphin"]),
+    ("raposa",&["entity.minecraft.fox"]),
+    ("urso polar",&["entity.minecraft.polar_bear"]),
+    ("hoglin",&["entity.minecraft.hoglin"]),
+    ("zoglin",&["entity.minecraft.zoglin"]),
+    ("strider",&["entity.minecraft.strider"]),
+    ("fungo distorcido",&["block.minecraft.warped_fungus"]),
+    ("vara de fungo distorcido",&["item.minecraft.warped_fungus_on_a_stick"]),
+    ("machado de ouro",&["item.minecraft.golden_axe"]),
+    ("flecha espectral",&["item.minecraft.spectral_arrow"]),
+    ("carga de fogo",&["item.minecraft.fire_charge"]),
+    ("tijolo do nether",&["item.minecraft.nether_brick"]),
+    ("devastador",&["entity.minecraft.ravager"]),
+    ("sino da vila",&["block.minecraft.bell"]),
+    ("graça do golfinho",&["effect.minecraft.dolphins_grace"]),
+    ("escama de tartaruga",&["item.minecraft.scute"]),
+    ("capacete de tartaruga",&["item.minecraft.turtle_helmet"]),
+    ("ovo de tartaruga",&["block.minecraft.turtle_egg","item.minecraft.turtle_egg"]),
+    ("alga marinha",&["block.minecraft.seagrass","item.minecraft.seagrass"]),
+    ("pocao do mestre tartaruga",&["item.minecraft.potion.effect.turtle_master"]),
+    ("pocao arremessavel do mestre tartaruga",&["item.minecraft.splash_potion.effect.turtle_master"]),
+    ("armadura de lobo",&["item.minecraft.wolf_armor"]),
     ("esqueleto wither", &["entity.minecraft.wither_skeleton"]),
+    ("esqueleto", &["entity.minecraft.skeleton"]),
+    ("creeper", &["entity.minecraft.creeper"]),
     ("ghast", &["entity.minecraft.ghast"]),
 ];
 
@@ -703,7 +1072,7 @@ const RECIPE_ID_ALIASES: &[(&str, &str)] = &[
     ("warped_stem", "tronco carmesim"),
     ("warped_hyphae", "tronco carmesim"),
     ("warped_planks", "tabuas"),
-    ("stripped_oak_log", "tronco"),
+    ("stripped_oak_log", "tronco de carvalho descascado"),
     ("stripped_spruce_log", "tronco de pinheiro"),
     ("stripped_jungle_log", "tronco de selva"),
     ("stripped_acacia_log", "tronco de acacia"),
@@ -722,10 +1091,6 @@ const RECIPE_ID_ALIASES: &[(&str, &str)] = &[
     ("acacia_door", "porta de madeira"),
     ("birch_door", "porta de madeira"),
     ("white_bed", "cama"),
-    ("light_gray_wool", "la"),
-    ("gray_wool", "la"),
-    ("black_wool", "la"),
-    ("red_wool", "la"),
     // Variantes de ardósia têm bloco/item próprios (não colapsam
     // mais no minério de pedra): alias explícito além do NAME_MAP.
     ("deepslate_coal_ore", "minerio de carvao de ardosia"),
@@ -752,21 +1117,9 @@ const RECIPE_ID_ALIASES: &[(&str, &str)] = &[
     ("birch_sapling", "muda"),
     ("dark_oak_sapling", "muda"),
     ("poppy", "flor"),
-    ("dandelion", "flor"),
     ("snow", "bola de neve"),
     ("chipped_anvil", "bigorna"),
     ("damaged_anvil", "bigorna"),
-    ("orange_wool", "la"),
-    ("magenta_wool", "la"),
-    ("light_blue_wool", "la"),
-    ("yellow_wool", "la"),
-    ("lime_wool", "la"),
-    ("pink_wool", "la"),
-    ("cyan_wool", "la"),
-    ("purple_wool", "la"),
-    ("blue_wool", "la"),
-    ("brown_wool", "la"),
-    ("green_wool", "la"),
     ("orange_bed", "cama"),
     ("magenta_bed", "cama"),
     ("light_blue_bed", "cama"),
@@ -847,6 +1200,10 @@ pub struct ResolvedTag {
     pub mobs: HashSet<MobKind>,
     pub raw_ids: HashSet<String>,
     pub unmapped: usize,
+    /// Referência obrigatória ausente, namespace estranho, ciclo ou
+    /// teto truncou expansão. Não confundir com entidade sem mob
+    /// nosso (ex.: stray): o id cru dela continua válido.
+    pub incomplete: bool,
 }
 
 /// Resultado do bake de tags + contadores de cobertura.
@@ -880,6 +1237,22 @@ const MAX_TAG_VALUES: usize = 65_536;
 // Dados bakeados
 // ------------------------------------------------------------------
 
+/// Categorias gravadas na receita do Java, usadas pelas abas do livro.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecipeBookCategory { Building, Equipment, Redstone, Misc }
+
+impl RecipeBookCategory {
+    fn from_json(json:&Json)->Option<Self> {
+        match json.get("category").and_then(Json::as_str) {
+            Some("building")=>Some(Self::Building),
+            Some("equipment")=>Some(Self::Equipment),
+            Some("redstone")=>Some(Self::Redstone),
+            Some("misc")|None=>Some(Self::Misc),
+            Some(_)=>None,
+        }
+    }
+}
+
 /// Dados vanilla já convertidos para as tabelas próprias. Só guarda
 /// o que mapeamos (nomes resolvidos + receitas convertidas): o resto
 /// do arquivo é descartado na abertura.
@@ -896,8 +1269,28 @@ pub struct VanillaData {
     pub lang_keys_total: usize,
     /// Receitas shaped/shapeless convertidas (deduplicadas).
     pub recipes: Vec<Recipe>,
+    /// Música da jukebox no datapack local; nenhum dado de disco embutido.
+    pub jukebox_songs: crate::jukebox::SongCatalog,
+    #[cfg(feature="experimental-jukebox")]
+    pub jukebox_texts: crate::jukebox_text::JukeboxTextCatalog,
+    /// Regras de descoberta importadas uma vez, cada uma com chave estável.
+    /// O jogo ainda não aplica progresso no save.
+    pub recipe_discoveries: Vec<(String, recipe_discovery::RecipeDiscoveries)>,
+    /// Avanços de jogo (não os desbloqueios de receitas), dados locais
+    /// convertidos ao abrir. App/save ainda não ativam nesta etapa.
+    pub advancements: crate::advancement::Catalog,
+    advancement_visuals: HashMap<String,crate::texpack::HudSpriteMesh>,
+    recipe_keys_by_signature: HashMap<String, Vec<String>>,
+    recipe_categories: HashMap<String, Option<RecipeBookCategory>>,
     /// Fundições convertidas: entrada -> saída/XP.
     pub smelting: Vec<(ItemId, SmeltRecipe)>,
+    pub campfire_cooking: Vec<(ItemId, crate::campfire::CookRecipe)>,
+    #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+    pub stonecutting: crate::stonecutter_core::Catalog,
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+    pub(crate) stonecutter_acquisition:Option<Recipe>,
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+    pub(crate) stonecutter_break_verified:bool,
     /// Arquivos de receita vistos / pulados (sem equivalente nosso,
     /// tipo não suportado, JSON quebrado...).
     pub recipes_seen: usize,
@@ -930,10 +1323,41 @@ pub struct VanillaData {
 }
 
 impl VanillaData {
+    /// Resolve icons whose item is absent from the playable registry.
+    /// Opt-in startup operation on the same local pack as the UI.
+    pub fn bake_advancement_visuals(&mut self,path:&Path){
+        let keys:std::collections::BTreeSet<_>=self.advancements.entries.iter().filter(|a|a.icon.is_none())
+            .filter_map(|a|a.icon_key.clone()).collect();
+        self.advancement_visuals=crate::texpack::bake_advancement_icons(path,&keys.into_iter().collect::<Vec<_>>());
+    }
+    pub fn advancement_visual(&self,key:&str)->Option<&crate::texpack::HudSpriteMesh>{self.advancement_visuals.get(key)}
+    /// Liga a chave de descoberta ao molde com saída e quantidade
+    /// iguais; não confunde receita homônima ou conflito da mescla.
+    pub fn local_recipe_keys(&self, recipe: &Recipe) -> &[String] {
+        self.recipe_keys_by_signature.get(&recipe_signature(recipe))
+            .map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Uma receita própria sem par local ou categoria conflitante
+    /// fica sem categoria oficial, em vez de adivinhar pelo nome.
+    pub fn has_recipe_categories(&self)->bool {
+        self.recipe_categories.values().any(Option::is_some)
+    }
+
+    pub fn local_recipe_category(&self,recipe:&Recipe)->Option<RecipeBookCategory> {
+        self.recipe_categories.get(&recipe_signature(recipe)).copied().flatten()
+    }
+
     pub fn is_empty(&self) -> bool {
+        #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+        if !self.stonecutting.is_empty(){return false;}
         self.names_by_our.is_empty()
             && self.recipes.is_empty()
+            && self.jukebox_songs.is_empty()
+            && self.recipe_discoveries.is_empty()
+            && self.advancements.entries.is_empty()
             && self.smelting.is_empty()
+            && self.campfire_cooking.is_empty()
             && self.tags.by_key.is_empty()
             && self.loot.is_empty()
             && self.models.is_empty()
@@ -970,12 +1394,24 @@ impl VanillaData {
             .map(|(_, recipe)| *recipe)
     }
 
+    pub fn campfire_recipe(&self, input:ItemId)->Option<crate::campfire::CookRecipe> {
+        self.campfire_cooking.iter().find(|(id,_)|*id==input).map(|(_,recipe)|*recipe)
+    }
+
     /// Receitas de runtime: próprias primeiro (tech/cinética/
     /// digital e adaptações intactas), vanilla convertidas depois,
     /// sem duplicar grade nem sobrescrever conflito. Determinístico:
     /// mesma fonte, mesma lista, mesma ordem.
     pub fn merged_recipes(&self) -> Vec<Recipe> {
-        merge_recipes(crate::crafting::recipes(), &self.recipes).0
+        merge_recipes(self.own_recipes(), &self.recipes).0
+    }
+
+    fn own_recipes(&self) -> Vec<Recipe> {
+        use crate::item::{ITEM_PLANKS, ITEM_SPRUCE_PLANKS};
+        let allowed = self.tags.get("item", "planks").map(|tag| {
+            (tag.items.contains(&ITEM_PLANKS), tag.items.contains(&ITEM_SPRUCE_PLANKS))
+        });
+        crate::crafting::recipes_for_initial_planks(allowed)
     }
 
     /// Fundição de runtime: própria vence em conflito de entrada;
@@ -1073,6 +1509,8 @@ fn bake_lang(data: &mut VanillaData, bytes: &[u8]) -> Result<usize, String> {
             by_key.insert(key.as_str(), text);
         }
     }
+    #[cfg(feature="experimental-jukebox")]
+    {data.jukebox_texts=crate::jukebox_text::JukeboxTextCatalog::bake(&data.jukebox_songs,&by_key);}
     let mut resolved = 0;
     for (our_name, keys) in NAME_MAP {
         for key in *keys {
@@ -1091,6 +1529,32 @@ fn bake_lang(data: &mut VanillaData, bytes: &[u8]) -> Result<usize, String> {
                 break;
             }
         }
+    }
+    for definition in &crate::enchant::ENCHANT_DEFS {
+        let key=definition.enchant.translation_key();
+        if let Some(raw)=by_key.get(key) {
+            let clean=clean_lang_value(raw);
+            if !clean.is_empty() { data.names_by_key.insert(key.to_string(),clean); }
+        }
+    }
+    for kind in crate::alchemy::EffectKind::ALL {
+        let key=kind.translation_key();
+        if let Some(raw)=by_key.get(key) {
+            let clean=clean_lang_value(raw);
+            if !clean.is_empty() { data.names_by_key.insert(key.to_string(),clean); }
+        }
+    }
+    // Avanços e faixa de notificação: texto vem do lang pt-BR local,
+    // não de cópia de textos de jogo no projeto. Limite por chave/valor.
+    let mut advancement_keys:Vec<_>=by_key.keys().copied().filter(|k|
+        k.len()<=160&&((k.starts_with("advancements.")&&(k.ends_with(".title")
+            ||k.ends_with(".description")||k.starts_with("advancements.toast.")))
+            ||matches!(*k,"gui.advancements"|"advancements.empty"|"advancements.sad_label"))).collect();
+    advancement_keys.sort_unstable();
+    for k in advancement_keys.into_iter().take(1024){
+        let raw=by_key[k];if raw.len()>1024{continue;}
+        let clean=clean_lang_value(raw);
+        if !clean.is_empty(){data.names_by_key.insert(k.to_owned(),clean);}
     }
     Ok(resolved)
 }
@@ -1122,7 +1586,7 @@ impl IdResolver {
         let mut name_of: HashMap<ItemId, &'static str> = HashMap::new();
         for id in registry.ids() {
             if let Some(def) = registry.get(id) {
-                by_our_name.entry(def.name).or_insert(id);
+                by_our_name.entry(def.name).or_insert(crate::item::canonical_item_id(id));
                 name_of.insert(id, def.name);
             }
         }
@@ -1136,8 +1600,10 @@ impl IdResolver {
                 }
                 for key in *keys {
                     if let Some(id) = key.strip_prefix(prefix) {
-                        // Poção tem id genérico no vanilla; fora.
-                        if id.contains('.') {
+                        // Poção tem ID genérico; um livro encantado exige
+                        // componentes que este resolvedor de IDs não lê.
+                        if id.contains('.') || id == "enchanted_book" || id == "enchanted_golden_apple" {
+                            // Maçã encantada: inventário QA sem loot comum até validar a fonte local real.
                             continue;
                         }
                         by_vanilla_id.entry(id.to_string()).or_insert(our_name);
@@ -1150,6 +1616,8 @@ impl IdResolver {
                 by_vanilla_id.entry((*id).to_string()).or_insert(our_name);
             }
         }
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+        if crate::stonecutter_station_qa::active(){by_vanilla_id.insert("stonecutter".into(),"cortador de pedra (QA)");}
         let mut blocks_by_vanilla_id: HashMap<String, Vec<BlockId>> = HashMap::new();
         for (block, vanilla_id) in crate::vanilla_loot::block_vanilla_map() {
             blocks_by_vanilla_id
@@ -1293,6 +1761,7 @@ impl IdResolver {
 enum Converted {
     Crafting(Recipe),
     Smelting(ItemId, SmeltRecipe),
+    Campfire(ItemId, crate::campfire::CookRecipe),
 }
 
 /// Converte um arquivo de receita. `None` = tipo não suportado ou
@@ -1344,6 +1813,7 @@ fn convert_recipe(resolver: &IdResolver, json: &Json) -> Option<Converted> {
                 ingredients: Vec::new(),
                 output,
                 output_count: count,
+                initial_planks: None,
             }))
         }
         "crafting_shapeless" => {
@@ -1364,6 +1834,7 @@ fn convert_recipe(resolver: &IdResolver, json: &Json) -> Option<Converted> {
                 ingredients: items,
                 output,
                 output_count: count,
+                initial_planks: None,
             }))
         }
         "smelting" => {
@@ -1376,7 +1847,18 @@ fn convert_recipe(resolver: &IdResolver, json: &Json) -> Option<Converted> {
                 .unwrap_or(0.0);
             Some(Converted::Smelting(input, SmeltRecipe { output, xp }))
         }
-        // blasting/smoking/campfire/stonecutting/smithing/transmute:
+        "campfire_cooking" => {
+            let input=resolver.ingredient(json.get("ingredient")?)?;
+            let (output,count)=resolver.result(json.get("result")?)?;
+            let ticks=json.get("cookingtime").and_then(Json::as_f64)
+                .unwrap_or(f64::from(crate::campfire::COOK_TICKS));
+            if input==output || count!=1 || ticks.fract()!=0.
+                || !(1.0..=f64::from(crate::campfire::MAX_RECIPE_TICKS)).contains(&ticks) {
+                return None;
+            }
+            Some(Converted::Campfire(input,crate::campfire::CookRecipe{output,ticks:ticks as u16}))
+        }
+        // blasting/smoking/stonecutting/smithing/transmute:
         // sem sistema nosso equivalente nesta etapa.
         _ => None,
     }
@@ -1402,20 +1884,41 @@ fn recipe_signature(recipe: &Recipe) -> String {
 fn bake_recipes(data: &mut VanillaData, files: &[(String, Vec<u8>)], resolver: &IdResolver) {
     let mut seen_signatures: HashSet<String> = HashSet::new();
     let mut seen_smelting: HashSet<ItemId> = HashSet::new();
-    for (_name, bytes) in files {
+    let mut seen_campfire = HashSet::new();
+    for (name, bytes) in files {
         data.recipes_seen += 1;
-        let converted = parse_json(bytes)
-            .ok()
-            .and_then(|json| convert_recipe(resolver, &json));
+        let json=parse_json(bytes).ok();
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+        if crate::stonecutter_station_qa::active(){
+            if let Some(recipe)=json.as_ref().and_then(crate::stonecutter_station_qa::acquisition_recipe){
+                data.stonecutter_acquisition=Some(recipe);continue;
+            }
+        }
+        #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+        if let Some(row)=json.as_ref().and_then(crate::stonecutter_core::Recipe::from_java_json){
+            data.stonecutting.insert(row);continue;
+        }
+        let converted = json.as_ref().and_then(|json|convert_recipe(resolver,json));
         match converted {
             Some(Converted::Crafting(recipe)) => {
-                if seen_signatures.insert(recipe_signature(&recipe)) {
-                    data.recipes.push(recipe);
+                let signature = recipe_signature(&recipe);
+                let category=json.as_ref().and_then(RecipeBookCategory::from_json);
+                data.recipe_categories.entry(signature.clone())
+                    .and_modify(|old|{ if *old!=category { *old=None; } }).or_insert(category);
+                let keys = data.recipe_keys_by_signature.entry(signature.clone()).or_default();
+                if let Some(key) = recipe_discovery::recipe_key(name) {
+                    if !keys.contains(&key) { keys.push(key); }
                 }
+                if seen_signatures.insert(signature) { data.recipes.push(recipe); }
             }
             Some(Converted::Smelting(input, recipe)) => {
                 if seen_smelting.insert(input) {
                     data.smelting.push((input, recipe));
+                }
+            }
+            Some(Converted::Campfire(input,recipe)) => {
+                if seen_campfire.insert(input) {
+                    data.campfire_cooking.push((input,recipe));
                 }
             }
             None => data.recipes_skipped += 1,
@@ -1509,7 +2012,7 @@ pub fn merge_recipes(
 /// Contadores da mescla de receitas/fundição para o log, calculados
 /// uma vez no bake (não por consulta).
 fn bake_merge_counters(data: &mut VanillaData) {
-    let own = crate::crafting::recipes();
+    let own = data.own_recipes();
     let own_len = own.len();
     let (merged, duplicates, conflicts) = merge_recipes(own, &data.recipes);
     data.recipes_merged_added = merged.len() - own_len;
@@ -1575,10 +2078,12 @@ fn resolve_tag(
 ) {
     if depth > MAX_TAG_DEPTH || visiting.iter().any(|k| k == key) {
         *cycles_cut += 1;
+        out.incomplete=true;
         return;
     }
     let Some(tag) = raw.get(key) else {
         out.unmapped += 1;
+        out.incomplete=true;
         return;
     };
     let registry = key.split('/').next().unwrap_or("");
@@ -1586,6 +2091,7 @@ fn resolve_tag(
     for (value, required) in &tag.values {
         if *budget == 0 {
             *cycles_cut += 1;
+            out.incomplete=true;
             break;
         }
         *budget -= 1;
@@ -1594,11 +2100,19 @@ fn resolve_tag(
             if reference.contains(':') {
                 if *required {
                     out.unmapped += 1;
+                    out.incomplete=true;
                 }
                 continue;
             }
+            let reference_key=format!("{registry}/{reference}");
+            if !*required&&!raw.contains_key(&reference_key){
+                // Mantém contador legado; ausência explicitamente
+                // opcional não torna a definição incompleta.
+                out.unmapped+=1;
+                continue;
+            }
             resolve_tag(
-                &format!("{registry}/{reference}"),
+                &reference_key,
                 raw,
                 resolver,
                 depth + 1,
@@ -1613,6 +2127,7 @@ fn resolve_tag(
         if id.contains(':') {
             if *required {
                 out.unmapped += 1;
+                out.incomplete=true;
             }
             continue;
         }
@@ -1628,6 +2143,8 @@ fn resolve_tag(
             }),
             "entity_type" => resolver.mob(id).map(|mob| {
                 out.mobs.insert(mob);
+                // Um único id Java representa ambas as variantes.
+                if mob==MobKind::MooshroomRed{out.mobs.insert(MobKind::MooshroomBrown);}
             }),
             _ => None,
         };
@@ -1770,6 +2287,9 @@ const MAX_CENTRAL_DIR_BYTES: u64 = 64 * 1024 * 1024;
 struct RawPieces {
     lang: Option<Vec<u8>>,
     recipes: Vec<(String, Vec<u8>)>,
+    jukebox_songs: Vec<(String, Vec<u8>)>,
+    recipe_discoveries: Vec<(String, Vec<u8>)>,
+    advancements: Vec<(String, Vec<u8>)>,
     /// Chave `blocks/diamond_ore`, `entities/pig`, `chests/...`.
     loot: Vec<(String, Vec<u8>)>,
     /// Chave `block/mineable/pickaxe`, `item/planks`, ...
@@ -1784,6 +2304,9 @@ impl RawPieces {
     fn is_empty(&self) -> bool {
         self.lang.is_none()
             && self.recipes.is_empty()
+            && self.jukebox_songs.is_empty()
+            && self.recipe_discoveries.is_empty()
+            && self.advancements.is_empty()
             && self.loot.is_empty()
             && self.tags.is_empty()
             && self.blockstates.is_empty()
@@ -1901,6 +2424,21 @@ const LOOT_RELDIRS: &[&str] = &[
     "loot_tables",
 ];
 
+const DISCOVERY_RELDIRS: &[&str] = &[
+    "data/minecraft/advancement/recipes",
+    "data/minecraft/advancements/recipes",
+    "minecraft/advancement/recipes",
+    "minecraft/advancements/recipes",
+    "advancement/recipes",
+    "advancements/recipes",
+];
+
+const ADVANCEMENT_RELDIRS: &[&str] = &[
+    "data/minecraft/advancement", "data/minecraft/advancements",
+    "minecraft/advancement", "minecraft/advancements",
+    "advancement", "advancements",
+];
+
 const TAG_RELDIRS: &[&str] = &[
     "data/minecraft/tags",
     "minecraft/tags",
@@ -1911,12 +2449,16 @@ const TAG_RELDIRS: &[&str] = &[
 /// com tetos de arquivos/bytes/profundidade. Chave = caminho
 /// relativo sem `.json`, com `/`.
 fn load_data_dir(roots: &[PathBuf], reldirs: &[&str]) -> Vec<(String, Vec<u8>)> {
+    load_data_dir_filtered(roots,reldirs,false)
+}
+fn load_data_dir_filtered(roots:&[PathBuf],reldirs:&[&str],skip_recipe_root:bool)->Vec<(String,Vec<u8>)>{
     fn walk(
         dir: &Path,
         prefix: &str,
         depth: usize,
         out: &mut Vec<(String, Vec<u8>)>,
         total: &mut u64,
+        skip_recipe_root:bool,
     ) {
         if depth > 6 || out.len() >= MAX_RECIPE_FILES || *total > MAX_RECIPES_TOTAL_BYTES {
             return;
@@ -1934,12 +2476,13 @@ fn load_data_dir(roots: &[PathBuf], reldirs: &[&str]) -> Vec<(String, Vec<u8>)> 
                 .unwrap_or("")
                 .to_string();
             if path.is_dir() {
+                if skip_recipe_root&&depth==0&&name=="recipes"{continue;}
                 let child_prefix = if prefix.is_empty() {
                     name
                 } else {
                     format!("{prefix}/{name}")
                 };
-                walk(&path, &child_prefix, depth + 1, out, total);
+                walk(&path, &child_prefix, depth + 1, out, total,skip_recipe_root);
             } else if name.ends_with(".json") {
                 if let Some(bytes) = read_file_capped(&path, MAX_RECIPE_BYTES) {
                     *total += bytes.len() as u64;
@@ -1965,7 +2508,7 @@ fn load_data_dir(roots: &[PathBuf], reldirs: &[&str]) -> Vec<(String, Vec<u8>)> 
             }
             let mut out = Vec::new();
             let mut total = 0u64;
-            walk(&dir, "", 0, &mut out, &mut total);
+            walk(&dir, "", 0, &mut out, &mut total,skip_recipe_root);
             if !out.is_empty() {
                 out.sort_by(|a, b| a.0.cmp(&b.0));
                 return out;
@@ -2021,12 +2564,14 @@ fn read_model_pieces<F: FnMut(&str) -> Option<Vec<u8>>>(
             blockstates.push((name.to_string(), bytes));
         }
     }
-    if blockstates.is_empty() {
-        return (blockstates, Vec::new());
+    if !blockstates.is_empty(){
+        // Braços laterais e os modelos de drop só derivam de blockstates.
+        queue.push("block/redstone_dust_side".to_string());
+        queue.extend(crate::vanilla_model::CONNECTOR_DROP_MODELS.into_iter().map(str::to_owned));
     }
-    // Braço lateral do fio não aparece como modelo escolhido no
-    // estado desconectado, mas o bake o usa para os braços.
-    queue.push("block/redstone_dust_side".to_string());
+    // Entidade: não há blockstate da moldura no Java.
+    queue.push(crate::vanilla_model::ITEM_FRAME_MODEL.to_string());
+    queue.push(crate::vanilla_model::GLOW_FRAME_MODEL.to_string());
     let mut models: Vec<(String, Vec<u8>)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     while let Some(reference) = queue.pop() {
@@ -2120,6 +2665,10 @@ fn folder_pieces(path: &Path) -> RawPieces {
             }
         }
     }
+    pieces.jukebox_songs = load_data_dir(&roots, &["data/minecraft/jukebox_song","minecraft/jukebox_song","jukebox_song"]);
+    pieces.jukebox_songs.retain(|(name,_)|crate::jukebox::disc_id(name).is_some());
+    pieces.recipe_discoveries = load_data_dir(&roots, DISCOVERY_RELDIRS);
+    pieces.advancements = load_data_dir_filtered(&roots,ADVANCEMENT_RELDIRS,true);
     pieces.loot = load_data_dir(&roots, LOOT_RELDIRS);
     pieces.tags = load_data_dir(&roots, TAG_RELDIRS);
     let (blockstates, models) = read_model_pieces(|canonical| {
@@ -2151,6 +2700,9 @@ struct ZipEntryRef {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum DataKind {
     Recipe,
+    RecipeDiscovery,
+    Advancement,
+    JukeboxSong,
     Loot,
     Tag,
 }
@@ -2201,6 +2753,11 @@ fn classify_zip_path(name: &str) -> Option<PieceKind> {
         let (kind, canonical) = match parts[i] {
             "recipe" => (DataKind::Recipe, true),
             "recipes" => (DataKind::Recipe, false),
+            "jukebox_song" => (DataKind::JukeboxSong, true),
+            "advancement" if parts.get(i+1)==Some(&"recipes") => (DataKind::RecipeDiscovery,true),
+            "advancements" if parts.get(i+1)==Some(&"recipes") => (DataKind::RecipeDiscovery,false),
+            "advancement" => (DataKind::Advancement,true),
+            "advancements" => (DataKind::Advancement,false),
             "loot_table" => (DataKind::Loot, true),
             "loot_tables" => (DataKind::Loot, false),
             "tags" => (DataKind::Tag, true),
@@ -2216,7 +2773,8 @@ fn classify_zip_path(name: &str) -> Option<PieceKind> {
         } else {
             continue;
         };
-        let stem = parts[i + 1..].join("/");
+        let start = i+1+usize::from(kind==DataKind::RecipeDiscovery);
+        let stem = parts[start..].join("/");
         let stem = stem.strip_suffix(".json").unwrap_or(&stem).to_string();
         return Some(PieceKind::Data(priority, kind, stem));
     }
@@ -2267,7 +2825,7 @@ fn extract_zip_entry(
     let compressed = read_exact_at(file, data_offset, entry.compressed_size as usize)?;
     let data = match entry.method {
         0 => compressed,
-        8 => crate::texpack::inflate(&compressed)?,
+        8 => crate::texpack::inflate_capped(&compressed, entry.uncompressed_size as usize)?,
         other => return Err(format!("método de compressão zip não suportado: {other}")),
     };
     if data.len() as u64 != entry.uncompressed_size {
@@ -2277,6 +2835,33 @@ fn extract_zip_entry(
         return Err("CRC da entrada do zip não confere".into());
     }
     Ok(data)
+}
+
+/// Lê apenas as definições, tag placeable e PNGs de quadros da mesma
+/// instalação selecionada pelo texpack. Nada é distribuído.
+pub fn painting_catalog_from_local(path:&Path)->Result<crate::painting::Catalog,String>{
+    if path.is_dir(){
+        let root=path.canonicalize().map_err(|e|e.to_string())?;
+        crate::painting::bake_from_local(|rel|{
+            let file=root.join(rel).canonicalize().ok()?;
+            if !file.starts_with(&root){return None;}
+            let meta=file.metadata().ok()?;
+            if !meta.is_file()||meta.len()>4*1024*1024{return None;}
+            std::fs::read(file).ok()
+        })
+    }else{
+        let (mut file,entries)=zip_index(path)?;
+        let mut map=HashMap::new();
+        for (name,entry) in entries{
+            let n=name.trim_start_matches("./").trim_start_matches('/');
+            let rel=["data/minecraft/painting_variant/","data/minecraft/tags/painting_variant/","assets/minecraft/textures/painting/"]
+                .iter().find_map(|prefix|n.find(prefix).filter(|&i|i==0||n.as_bytes()[i-1]==b'/').map(|i|&n[i..]));
+            if let Some(rel)=rel{
+                if map.insert(rel.to_owned(),entry).is_some(){return Err("entrada de quadro duplicada".into());}
+            }
+        }
+        crate::painting::bake_from_local(|rel|map.get(rel).and_then(|e|extract_zip_entry(&mut file,e,4*1024*1024).ok()))
+    }
 }
 
 /// Índice do zip: nome + referência de cada entrada (sem extrair).
@@ -2426,6 +3011,7 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
                 {
                     continue;
                 }
+                if data_kind==DataKind::JukeboxSong && crate::jukebox::disc_id(&stem).is_none(){continue;}
                 let key = (data_kind, stem);
                 let replace = data
                     .get(&key)
@@ -2442,7 +3028,7 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
     if let Some((_, entry)) = best_lang {
         pieces.lang = Some(extract_zip_entry(&mut file, &entry, MAX_LANG_BYTES)?);
     }
-    for data_kind in [DataKind::Recipe, DataKind::Loot, DataKind::Tag] {
+    for data_kind in [DataKind::Recipe, DataKind::RecipeDiscovery, DataKind::Advancement, DataKind::JukeboxSong, DataKind::Loot, DataKind::Tag] {
         let mut stems: Vec<String> = data
             .keys()
             .filter(|(kind, _)| *kind == data_kind)
@@ -2464,6 +3050,9 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
         }
         match data_kind {
             DataKind::Recipe => pieces.recipes = loaded,
+            DataKind::RecipeDiscovery => pieces.recipe_discoveries = loaded,
+            DataKind::Advancement => pieces.advancements = loaded,
+            DataKind::JukeboxSong => pieces.jukebox_songs = loaded,
             DataKind::Loot => pieces.loot = loaded,
             DataKind::Tag => pieces.tags = loaded,
         }
@@ -2584,9 +3173,16 @@ pub fn load_from_path(path: &Path) -> Result<VanillaData, String> {
 /// jar (data/) + pasta `assets` do launcher (pt_br).
 /// `None` = nenhuma fonte tinha nada aproveitável.
 pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
+    load_from_paths_with_visual(paths, None)
+}
+
+fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Option<VanillaData> {
     let started = std::time::Instant::now();
     let mut lang: Option<(String, Vec<u8>)> = None;
     let mut recipes: Option<(String, Vec<(String, Vec<u8>)>)> = None;
+    let mut jukebox_songs: Option<(String,Vec<(String,Vec<u8>)>)> = None;
+    let mut recipe_discoveries: Option<(String, Vec<(String, Vec<u8>)>)> = None;
+    let mut advancements: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut loot: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut tags: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut model_files: Option<(
@@ -2595,9 +3191,22 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
         Vec<(String, Vec<u8>)>,
     )> = None;
     let mut warnings: Vec<String> = Vec::new();
+    // A geometria usa a mesma referência local que forneceu os pixels.
+    // Extraímos só a peça visual primeiro. Lang, receitas, loot e tags
+    // continuam seguindo a ordem anterior de descoberta.
+    let mut pinned = visual.and_then(|p| read_pieces(p).ok().map(|pieces| (p, pieces)));
+    if let Some((path, pieces)) = &mut pinned {
+        if !pieces.blockstates.is_empty() {
+            let label = path.file_name().and_then(|n| n.to_str()).unwrap_or("Java local").to_owned();
+            model_files = Some((label, std::mem::take(&mut pieces.blockstates), std::mem::take(&mut pieces.models)));
+        }
+    }
     for path in paths {
         if lang.is_some()
             && recipes.is_some()
+            && jukebox_songs.is_some()
+            && recipe_discoveries.is_some()
+            && advancements.is_some()
             && loot.is_some()
             && tags.is_some()
             && model_files.is_some()
@@ -2609,7 +3218,12 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
             .and_then(|n| n.to_str())
             .unwrap_or("fonte")
             .to_string();
-        match read_pieces(path) {
+        let pieces = if pinned.as_ref().is_some_and(|(pinned_path, _)| *pinned_path == path) {
+            Ok(pinned.take().unwrap().1)
+        } else {
+            read_pieces(path)
+        };
+        match pieces {
             Ok(pieces) => {
                 if pieces.is_empty() {
                     continue; // ex.: textures.zip só com texturas
@@ -2621,6 +3235,15 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
                 }
                 if recipes.is_none() && !pieces.recipes.is_empty() {
                     recipes = Some((label.clone(), pieces.recipes));
+                }
+                if jukebox_songs.is_none()&&!pieces.jukebox_songs.is_empty(){
+                    jukebox_songs=Some((label.clone(),pieces.jukebox_songs));
+                }
+                if recipe_discoveries.is_none() && !pieces.recipe_discoveries.is_empty() {
+                    recipe_discoveries = Some((label.clone(), pieces.recipe_discoveries));
+                }
+                if advancements.is_none() && !pieces.advancements.is_empty() {
+                    advancements = Some((label.clone(), pieces.advancements));
                 }
                 if loot.is_none() && !pieces.loot.is_empty() {
                     loot = Some((label.clone(), pieces.loot));
@@ -2637,6 +3260,9 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
     }
     if lang.is_none()
         && recipes.is_none()
+        && jukebox_songs.is_none()
+        && recipe_discoveries.is_none()
+        && advancements.is_none()
         && loot.is_none()
         && tags.is_none()
         && model_files.is_none()
@@ -2645,6 +3271,13 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
     }
     let mut data = VanillaData { warnings, ..VanillaData::default() };
     let mut source_parts: Vec<String> = Vec::new();
+    let mut jukebox_source=None;
+    if let Some((label,files))=jukebox_songs{
+        data.jukebox_songs=crate::jukebox::SongCatalog::from_local(&files);
+        #[cfg(feature="experimental-jukebox")]
+        {data.jukebox_texts=crate::jukebox_text::JukeboxTextCatalog::bake(&data.jukebox_songs,&HashMap::new());}
+        if !data.jukebox_songs.is_empty(){jukebox_source=Some(format!("jukebox songs de {label}"));}
+    }
     if let Some((label, bytes)) = lang {
         match bake_lang(&mut data, &bytes) {
             Ok(_) => source_parts.push(format!("lang pt_br de {label}")),
@@ -2653,6 +3286,7 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
                 .push(format!("lang de {label} quebrado ({error}); nomes próprios")),
         }
     }
+    if let Some(label)=jukebox_source{source_parts.push(label);}
     // Ordem do bake: tags primeiro (receita/loot resolvem por elas),
     // depois receitas, depois loot. Tudo uma vez, na abertura.
     let base_resolver = IdResolver::new();
@@ -2671,9 +3305,36 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
         bake_recipes(&mut data, &files, &resolver);
         source_parts.push(format!("receitas de {label}"));
     }
+    if let Some((label, files)) = recipe_discoveries {
+        data.recipe_discoveries = files.into_iter().filter_map(|(name,bytes)| {
+            let key = recipe_discovery::rule_key(&name)?;
+            let rules=recipe_discovery::RecipeDiscoveries::from_local(&bytes,&data.tags,|id|resolver.item(id))?;
+            Some((key,rules))
+        }).collect();
+        if !data.recipe_discoveries.is_empty() {
+            source_parts.push(format!("descobertas de receitas de {label}"));
+        }
+    }
+    if let Some((label, files)) = advancements {
+        let entries=files.into_iter().filter_map(|(name,bytes)|
+            crate::advancement::Advancement::from_local(&name,&bytes,&data.tags,|id|resolver.item(id))).collect();
+        if let Some(catalog)=crate::advancement::Catalog::new(entries){
+            if !catalog.entries.is_empty(){source_parts.push(format!("avanços de {label}"));}
+            data.advancements=catalog;
+        }else{data.warnings.push("catálogo de avanços inválido".into());}
+    }
     if let Some((label, files)) = loot {
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+        if crate::stonecutter_station_qa::active(){
+            data.stonecutter_break_verified=crate::stonecutter_station_qa::exact_tool_tags(&data.tags)
+                &&files.iter().filter(|(key,_)|key=="blocks/stonecutter").count()==1
+                &&files.iter().find(|(key,_)|key=="blocks/stonecutter").and_then(|(_,b)|parse_json(b).ok()).is_some_and(|j|crate::stonecutter_station_qa::exact_loot(&j));
+        }
         data.loot = crate::vanilla_loot::bake_loot(&files, &resolver);
         source_parts.push(format!("loot de {label}"));
+        if data.loot.fishing_fish.is_some() {
+            source_parts.push(format!("espécies da pesca de {label}"));
+        }
     }
     if let Some((label, blockstate_files, model_files)) = model_files {
         let parse_map = |files: Vec<(String, Vec<u8>)>| -> HashMap<String, Json> {
@@ -2698,8 +3359,31 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
         Some(data)
     }
 }
-/// Carga completa pela descoberta (env + ao lado do executável).
-/// Não registra log; quem chama (`global`) registra uma vez.
+/// A instalação Java padrão só complementa os pacotes explícitos e
+/// os arquivos locais. Usa a versão de referência, não escolhe um
+/// snapshot ou modpack pelo nome/data nem varre outras instalações.
+#[cfg(any(windows, test))]
+fn append_padrao_java(candidates: &mut Vec<PathBuf>, appdata: Option<&Path>) {
+    let Some(root) = appdata.filter(|p| p.is_absolute()) else {
+        return;
+    };
+    let java = root.join(".minecraft");
+    let jar = java.join("versions").join("1.21.1").join("1.21.1.jar");
+    let assets = java.join("assets");
+    for candidate in [
+        jar.is_file().then_some(jar),
+        (assets.join("indexes").is_dir() && assets.join("objects").is_dir())
+            .then_some(assets),
+    ].into_iter().flatten() {
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
+}
+
+/// Carga completa pela descoberta (env, ao lado do executável e
+/// instalação Java padrão no Windows). Não registra log; quem
+/// chama (`global`) registra uma vez.
 pub fn load() -> Option<VanillaData> {
     match parse_env_value(std::env::var("DADOS_MINECRAFT").ok().as_deref()) {
         EnvChoice::Disabled => None,
@@ -2714,7 +3398,18 @@ pub fn load() -> Option<VanillaData> {
                     dirs.push(cwd);
                 }
             }
-            load_from_paths(&discover_in(&dirs))
+            let candidates = discover_in(&dirs);
+            #[cfg(windows)]
+            let candidates = {
+                let mut candidates = candidates;
+                let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+                append_padrao_java(&mut candidates, appdata.as_deref());
+                candidates
+            };
+            let pin = std::env::var_os("TECHCRAFT_JAVA_REF").map(PathBuf::from);
+            let visual = pin.as_deref().filter(|pin|
+                crate::texpack::global().is_some_and(|pack| pack.source_path == *pin));
+            load_from_paths_with_visual(&candidates, visual)
         }
     }
 }
@@ -2726,6 +3421,8 @@ static GLOBAL: OnceLock<Option<VanillaData>> = OnceLock::new();
 /// na abertura (antes do primeiro frame) para o custo ficar fora do
 /// jogo; depois é só consulta.
 pub fn global() -> Option<&'static VanillaData> {
+    #[cfg(feature="qa-stonecutter-runtime")]
+    if let Some(data)=crate::stonecutter_station_qa::runtime_data(){return Some(data);}
     GLOBAL
         .get_or_init(|| {
             if parse_env_value(std::env::var("DADOS_MINECRAFT").ok().as_deref())
@@ -2735,7 +3432,10 @@ pub fn global() -> Option<&'static VanillaData> {
                 return None;
             }
             match load() {
-                Some(data) => {
+                Some(mut data) => {
+                    if std::env::var_os(crate::advancement_qa::ROOT_ENV).is_some(){
+                        if let Some(pack)=crate::texpack::global(){data.bake_advancement_visuals(&pack.source_path);}
+                    }
                     crate::diag::info(&format!(
                         "dados vanilla: {}: {}/{} nomes pt_br resolvidos ({} chaves no arquivo), \
                          {} receitas + {} fundicoes convertidas ({} arquivos vistos, {} pulados), \
@@ -2887,6 +3587,7 @@ pub const OWN_DISPLAY_NAMES: &[(&str, &str)] = &[
     ("pao", "Pão"),
     ("maca", "Maçã"),
     ("maca dourada", "Maçã dourada"),
+    ("maca dourada encantada", "Maçã dourada encantada"),
     ("carvao", "Carvão"),
     ("carvao vegetal", "Carvão vegetal"),
     ("pa de madeira", "Pá de madeira"),
@@ -3255,4 +3956,288 @@ pub fn audit_assets(path: &Path) -> Result<AssetsAudit, String> {
         }
     }
     Ok(audit)
+}
+
+
+#[cfg(test)]
+mod java_install_data_tests {
+    use super::*;
+
+    #[test]
+    fn geometria_segue_referencia_visual_sem_trocar_dados_do_primeiro_pacote() {
+        use crate::{block::TORCH, texture::{TILE_STONE, TILE_TORCH}};
+        let root = std::env::temp_dir().join(format!("techcraft-pin-modelo-{}", std::process::id()));
+        let legacy = root.join("legado");
+        let visual = root.join("visual");
+        for (base, texture, label) in [
+            (&legacy,"stone","Idioma anterior"),
+            (&visual,"torch","Idioma visual"),
+        ] {
+            for (resource, bytes) in [
+                ("blockstates/torch.json", r#"{"variants":{"":{"model":"block/torcha_teste"}}}"#.to_owned()),
+                ("models/block/torcha_teste.json", format!(
+                    r#"{{"elements":[{{"from":[0,0,0],"to":[16,16,16],"faces":{{"north":{{"texture":"block/{texture}"}}}}}}]}}"#
+                )),
+                ("lang/pt_br.json", format!(r#"{{"item.minecraft.stick":"{label}"}}"#)),
+            ] {
+                let file = base.join("assets/minecraft").join(resource);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, bytes).unwrap();
+            }
+        }
+        let paths = [legacy.clone(), visual.clone()];
+        let base = load_from_paths(&paths).unwrap();
+        assert_eq!(base.models.quads(TORCH).unwrap()[0].tile, TILE_STONE);
+        let pinned = load_from_paths_with_visual(&paths, Some(&visual)).unwrap();
+        assert_eq!(pinned.models.quads(TORCH).unwrap()[0].tile, TILE_TORCH);
+        assert!(pinned.source.contains("lang pt_br de legado"));
+        assert!(pinned.source.contains("modelos de bloco de visual"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn descoberta_e_bake_na_instalacao_mock_sem_jar_modificado() {
+        let root = std::env::temp_dir().join(format!(
+            "techcraft-dados-appdata-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        let java = root.join(".minecraft");
+        let assets = java.join("assets");
+        let jar = java.join("versions/1.21.1/1.21.1.jar");
+        let custom = java.join("versions/modpack/modpack.jar");
+        std::fs::create_dir_all(custom.parent().unwrap()).unwrap();
+        std::fs::write(&custom, b"nao ler").unwrap();
+        std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(assets.join("indexes")).unwrap();
+        let mut candidates = Vec::new();
+        append_padrao_java(&mut candidates, Some(&root));
+        assert!(candidates.is_empty());
+
+        let lang_json = br#"{ "item.minecraft.stick": "Graveto Mock" }"#;
+        let mock_hash = "0123456789abcdef0123456789abcdef01234567";
+        std::fs::create_dir_all(assets.join("objects/01")).unwrap();
+        std::fs::write(assets.join("objects/01").join(mock_hash), lang_json).unwrap();
+        let index = format!(
+            r#"{{"objects":{{"minecraft/lang/pt_br.json":{{"hash":"{mock_hash}","size":{}}}}}}}"#,
+            lang_json.len(),
+        );
+        std::fs::write(assets.join("indexes/17.json"), index).unwrap();
+        // Jar corrupto não cala o idioma dos assets; modpack não é lido.
+        std::fs::write(&jar, "sintetico, incompatível com ZIP".as_bytes()).unwrap();
+        append_padrao_java(&mut candidates, Some(&root));
+        append_padrao_java(&mut candidates, Some(&root));
+        assert_eq!(candidates, [jar.clone(), assets.clone()]);
+        let data = load_from_paths(&candidates).expect("idioma local aproveitável");
+        assert_eq!(data.names_resolved(), 1);
+        assert!(data.source.contains("assets"));
+        assert_eq!(std::fs::read(&custom).unwrap(), b"nao ler");
+        assert_eq!(std::fs::read(&jar).unwrap(), "sintetico, incompatível com ZIP".as_bytes());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+/// Lê somente as peças conhecidas, pelo índice ZIP existente.
+pub(crate) fn read_end_city_entries(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let (mut file, index) = zip_index(path)?;
+    let mut out = Vec::new();
+    for name in crate::vanilla_structure::END_CITY_PIECES {
+        let key = format!("data/minecraft/structure/end_city/{name}.nbt");
+        let mut matches = index.iter().filter(|(candidate, _)| *candidate == key);
+        let (_, entry) = matches.next().ok_or_else(|| format!("peça {name} não encontrada"))?;
+        if matches.next().is_some() {
+            return Err(format!("peça {name} duplicada"));
+        }
+        const CAP: u64 = 96 * 1024;
+        if entry.compressed_size > CAP {
+            return Err(format!("peça {name} excede o limite comprimido"));
+        }
+        out.push((name.to_owned(), extract_zip_entry(&mut file, entry, CAP)?));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod dot_coro_receitas {
+    use super::*;
+    use crate::{crafting::find_recipe, item::*};
+
+    #[test]
+    fn receitas_locais_do_coro_ligam_fornalha_purpur_e_vara_do_end() {
+        // Arquivos sintéticos: a conversão não depende de recursos
+        // licenciados no repositório nem de instalação no CI.
+        let mock: [(&str, &[u8]); 3] = [
+            ("data/minecraft/recipe/coro_teste.json", br#"{"type":"minecraft:smelting",
+                "ingredient":{"item":"minecraft:chorus_fruit"},
+                "result":{"id":"minecraft:popped_chorus_fruit"},"experience":0.25}"#),
+            ("data/minecraft/recipe/purpur_teste.json", br#"{"type":"minecraft:crafting_shaped",
+                "pattern":["CC","CC"],"key":{"C":{"item":"minecraft:popped_chorus_fruit"}},
+                "result":{"id":"minecraft:purpur_block","count":4}}"#),
+            ("data/minecraft/recipe/vara_teste.json", br#"{"type":"minecraft:crafting_shaped",
+                "pattern":["B","C"],"key":{"B":{"item":"minecraft:blaze_rod"},"C":{"item":"minecraft:popped_chorus_fruit"}},
+                "result":{"id":"minecraft:end_rod","count":4}}"#),
+        ];
+        let mut data = VanillaData::default();
+        bake_recipes(&mut data, &mock.map(|(path, bytes)| (path.to_string(), bytes.to_vec())), &IdResolver::new());
+        assert_eq!(data.recipes_skipped, 0);
+        let smelt = data.merged_smelt_recipe(ITEM_CHORUS_FRUIT).unwrap();
+        assert_eq!(smelt.output, ITEM_POPPED_CHORUS_FRUIT);
+        assert_eq!(smelt.xp, 0.25);
+        assert!(crate::furnace::FurnaceKind::Smoker.recipe(ITEM_CHORUS_FRUIT).is_none());
+        let items = ItemRegistry::new();
+        let popped = items.get(smelt.output).unwrap();
+        assert_eq!(popped.max_stack, 64);
+        assert!(popped.food.is_none() && popped.places.is_none());
+
+        let recipes = data.merged_recipes();
+        let ingredient = Some(smelt.output);
+        let block = find_recipe(&recipes, &[ingredient; 4], 2, 2).unwrap();
+        assert_eq!((block.output, block.output_count), (ITEM_PURPUR_BLOCK, 4));
+        let rod = find_recipe(
+            &recipes, &[Some(ITEM_BLAZE_ROD), None, ingredient, None], 2, 2
+        ).unwrap();
+        assert_eq!((rod.output, rod.output_count), (ITEM_END_ROD, 4));
+        assert!(find_recipe(&recipes, &[Some(ITEM_CHORUS_FRUIT); 4], 2, 2).is_none());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn leitor_local_segue_modelos_de_item_de_cerca_e_muro_e_seus_pais() {
+    let (states, models) = read_model_pieces(|path| {
+        let json = match path {
+            "assets/minecraft/blockstates/oak_fence.json" => "{}",
+            "assets/minecraft/models/item/oak_fence.json" =>
+                r#"{"parent":"minecraft:block/fake_fence_inventory"}"#,
+            "assets/minecraft/models/item/cobblestone_wall.json" =>
+                r#"{"parent":"minecraft:block/fake_wall_inventory"}"#,
+            "assets/minecraft/models/block/fake_fence_inventory.json" |
+            "assets/minecraft/models/block/fake_wall_inventory.json" => "{}",
+            _ => return None,
+        };
+        Some(json.as_bytes().to_vec())
+    });
+    assert_eq!(states.len(), 1);
+    assert_eq!(models.into_iter().map(|(name,_)|name).collect::<Vec<_>>(),
+        ["block/fake_fence_inventory","block/fake_wall_inventory","item/cobblestone_wall","item/oak_fence"]);
+}
+
+#[cfg(test)]
+#[test]
+fn leitor_local_moldura_segue_parent_sem_blockstate(){
+    let (states,models)=read_model_pieces(|path| {
+        let json=match path{
+            "assets/minecraft/models/block/item_frame.json"=>r#"{"parent":"minecraft:block/fixture_frame"}"#,
+            "assets/minecraft/models/block/fixture_frame.json"=>"{}",
+            _=>return None,
+        };
+        Some(json.as_bytes().to_vec())
+    });
+    assert!(states.is_empty());
+    assert_eq!(models.into_iter().map(|(name,_)|name).collect::<Vec<_>>(),
+        ["block/fixture_frame","block/item_frame"]);
+}
+
+#[cfg(test)]
+mod effect_names_test {
+    use super::*;
+    #[test]
+    fn nomes_locais_dos_efeitos_sao_importados_com_acentos() {
+        let mut data=VanillaData::default();
+        let json=r#"{"effect.minecraft.regeneration":"Regeneração","effect.minecraft.poison":"Veneno","effect.minecraft.jump_boost":"Supersalto"}"#;
+        bake_lang(&mut data,json.as_bytes()).unwrap();
+        for (kind,name) in [(crate::alchemy::EffectKind::Regeneration,"Regeneração"),
+            (crate::alchemy::EffectKind::Poison,"Veneno"),(crate::alchemy::EffectKind::Leaping,"Supersalto")] {
+            assert_eq!(data.display_name(kind.translation_key()),Some(name));
+        }
+        println!("EFFECT_LANG_LOCAL_OK mapped=3 accents=1");
+    }
+}
+
+#[cfg(test)]
+mod dye_resolution_test {
+    use super::*;
+    #[test]
+    fn paleta_nao_colapsa_las_ou_flores_no_resolvedor() {
+        use crate::dye_palette::{DyeColor,DANDELION_ITEM,DANDELION_BLOCK};
+        let resolver=IdResolver::new();
+        for c in DyeColor::ALL {
+            assert_eq!(resolver.item(c.art().block_id),Some(c.wool()));
+            assert_eq!(resolver.item(c.art().dye_id),Some(c.dye()));
+            assert_eq!(resolver.blocks(c.art().block_id),Some([c.block()].as_slice()));
+        }
+        assert_eq!(resolver.item("poppy"),Some(crate::item::ITEM_FLOWER));
+        assert_eq!(resolver.item("dandelion"),Some(DANDELION_ITEM));
+        assert_eq!(resolver.blocks("dandelion"),Some([DANDELION_BLOCK].as_slice()));
+        println!("DYE_RESOLVER_OK wool=16 dyes=16 distinct_flowers=2");
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore="requer o JAR original local; audita fonte do templo sem habilitar loot"]
+fn enchanted_golden_apple_audit_real_chest(){
+    let path=std::env::var_os("TECHCRAFT_JAVA_REF").expect("caminho local do JAR");
+    let pieces=read_pieces(std::path::Path::new(&path)).unwrap();
+    let (_,bytes)=pieces.loot.iter().find(|(key,_)|key=="chests/desert_pyramid").expect("loot original templo");
+    let raw=std::str::from_utf8(bytes).unwrap();assert!(raw.contains("\"minecraft:enchanted_golden_apple\""));
+    let mut resolver=IdResolver::new();
+    assert!(!resolver.by_vanilla_id.contains_key("enchanted_golden_apple"));
+    resolver.by_vanilla_id.insert("enchanted_golden_apple".into(),"maca dourada encantada");
+    let data=crate::vanilla_loot::bake_loot(&pieces.loot,&resolver);
+    let table=data.chest_table(crate::vanilla_loot::ChestLootKind::DesertTemple).expect("tabela real inteira convertida");
+    let registry=ItemRegistry::new();
+    let count=(0..65536).filter(|&seed|table.roll(&crate::vanilla_loot::LootContext::new(seed),&registry,&|_|None).iter().any(|s|s.item==crate::item::ITEM_ENCHANTED_GOLDEN_APPLE)).count();
+    assert!(count>0);println!("ENCHANTED_GOLDEN_APPLE_REAL_LOOT_OK temple_positive={count}/65536");
+}
+
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+#[test]
+fn stonecutter_core_local_bake_exact_and_no_fallback(){
+    let mut data=VanillaData::default();let resolver=IdResolver::new();
+    let files=vec![
+        ("data/minecraft/recipe/purpur_slab_from_purpur_block_stonecutting.json".into(),br#"{"type":"minecraft:stonecutting","ingredient":{"item":"minecraft:purpur_block"},"result":{"id":"minecraft:purpur_slab","count":2}}"#.to_vec()),
+        ("data/minecraft/recipe/copy.json".into(),br#"{"type":"minecraft:stonecutting","ingredient":{"item":"minecraft:purpur_block"},"result":{"id":"minecraft:purpur_slab","count":2}}"#.to_vec()),
+        ("data/minecraft/recipe/wrong_yield.json".into(),br#"{"type":"minecraft:stonecutting","ingredient":{"item":"minecraft:purpur_block"},"result":{"id":"minecraft:purpur_slab","count":3}}"#.to_vec()),
+        ("data/minecraft/recipe/alias.json".into(),br#"{"type":"minecraft:stonecutting","ingredient":{"item":"minecraft:quartz_block"},"result":{"id":"minecraft:quartz_slab","count":2}}"#.to_vec()),
+        ("data/minecraft/recipe/tag.json".into(),br#"{"type":"minecraft:stonecutting","ingredient":{"tag":"minecraft:stone_tool_materials"},"result":{"id":"minecraft:cobblestone_wall","count":1}}"#.to_vec()),
+        ("data/minecraft/recipe/wrong_namespace.json".into(),br#"{"type":"other:stonecutting","ingredient":{"item":"minecraft:purpur_block"},"result":{"id":"minecraft:purpur_slab","count":2}}"#.to_vec()),
+    ];
+    bake_recipes(&mut data,&files,&resolver);
+    let r=ItemRegistry::new();let input=crate::item::ItemStack::new(&r,crate::item::ITEM_PURPUR_BLOCK,1);
+    assert_eq!(data.stonecutting.for_input(Some(input)).count(),1);
+    assert_eq!((data.recipes_seen,data.recipes_skipped),(6,4));
+    assert!(data.recipes.is_empty());assert!(data.smelting.is_empty());assert!(data.campfire_cooking.is_empty());
+    assert_eq!(VanillaData::default().stonecutting.for_input(Some(input)).count(),0);
+    println!("STONECUTTER_LOCAL_OK seen=6 dedup=1 rejected=4 no_fallback=1 no_other_recipe=1 synthetic=1");
+}
+
+
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+#[test]
+fn stonecutter_core_real_local_directory_only_recipe(){
+    let root=std::env::temp_dir().join(format!("tc-stonecutter-local-directory-{}",std::process::id()));
+    let path=root.join("data/minecraft/recipe/purpur_slab_from_purpur_block_stonecutting.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let fixture=br#"{"type":"minecraft:stonecutting","ingredient":{"item":"minecraft:purpur_block"},"result":{"id":"minecraft:purpur_slab","count":2}}"#;
+    std::fs::write(&path,fixture).unwrap();
+    let data=load_from_path(&root).unwrap();
+    let reg=ItemRegistry::new();let input=crate::item::ItemStack::new(&reg,crate::item::ITEM_PURPUR_BLOCK,3);
+    assert_eq!(data.stonecutting.for_input(Some(input)).count(),1);
+    let recipe=data.stonecutting.for_input(Some(input)).next().unwrap();
+    let mut station=crate::stonecutter_core::Station::default();station.input=Some(input);
+    assert!(station.choose(&data.stonecutting,recipe));
+    assert_eq!(station.preview(&data.stonecutting,&reg),Some(crate::item::ItemStack::new(&reg,crate::item::ITEM_PURPUR_SLAB,2)));
+    let mut named=input;named.name=crate::item::ItemName::new("Purpur QA");
+    station.input=Some(named);assert!(station.preview(&data.stonecutting,&reg).is_none());
+    let mut full=crate::item::Inventory::new();full.slots.fill(Some(crate::item::ItemStack::new(&reg,crate::item::ITEM_STONE,64)));
+    assert_eq!(station.close(&reg,&mut full),Some(named));assert!(station.input.is_none());
+    assert_eq!(std::fs::read(&path).unwrap(),fixture);
+    std::fs::remove_file(&path).unwrap();assert!(load_from_path(&root).is_err());
+    println!("STONECUTTER_DIRECTORY_OK only_recipe=1 preview=2 named_refused=1 close_named_exact=1 missing_refused=1 source_unchanged=1 synthetic=1");
 }

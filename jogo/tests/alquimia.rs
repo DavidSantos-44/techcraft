@@ -336,26 +336,42 @@ fn arremessavel_em_area_com_fator_por_distancia() {
         1.0,
     );
     assert_eq!(pig.health, pig.def().max_health);
-    // Veneno em mob pode matar com o tempo (diferente do jogador).
+    // A tag Java ignores_poison_and_regen exclui mortos-vivos.
+    // Veneno de animal normal é testado no ciclo real em dot_efeitos_java.
     let mut zombie = Mob::new(MobKind::Zombie, Vec3::new(8.5, 41.0, 8.5), 9);
     zombie.health = 2.0;
-    apply_potion_to_mob(
-        &mut zombie,
-        spec(PotionKind::Effect(EffectKind::Poison), PotionVariant::Strong, true),
-        1.0,
-    );
-    let mut world = World::new(SEED);
-    world.generate_area(ChunkPos::new(0, 0), 1);
-    let mut mobs = vec![zombie];
-    let mut died = false;
-    for _ in 0..200 {
-        let outcome = update_mobs(&mut mobs, &world, Vec3::new(8.5, 41.0, 8.5), false, 1.0, 0.1);
-        if !outcome.deaths.is_empty() {
-            died = true;
-            break;
-        }
+    for kind in [EffectKind::Poison, EffectKind::Regeneration] {
+        assert!(!apply_potion_to_mob(&mut zombie, spec(PotionKind::Effect(kind),
+            PotionVariant::Strong, true), 1.0));
+        assert!(!zombie.effects.has(kind));
+        assert_eq!(zombie.health, 2.0);
     }
-    assert!(died, "veneno matou o zumbi");
+    println!("JAVA_EFFECT_UNDEAD_IMMUNE_OK poison=1 regen=1");
+}
+
+#[test]
+fn cura_e_dano_instantaneos_invertem_em_cada_morto_vivo() {
+    let heal = spec(PotionKind::Effect(EffectKind::Healing), PotionVariant::Strong, true);
+    let harm = spec(PotionKind::Effect(EffectKind::Harming), PotionVariant::Strong, true);
+    for kind in [MobKind::Zombie, MobKind::PigZombie, MobKind::Skeleton, MobKind::WitherSkeleton] {
+        let mut mob = Mob::new(kind, Vec3::ZERO, 42);
+        mob.health = 10.0;
+        assert!(!apply_potion_to_mob(&mut mob, heal, 0.5));
+        assert_eq!(mob.health, 4.0, "{kind:?}");
+        assert!(!apply_potion_to_mob(&mut mob, harm, 0.5));
+        assert_eq!(mob.health, 8.0, "{kind:?}");
+        assert!(!apply_potion_to_mob(&mut mob, heal, 0.0));
+        assert_eq!(mob.health, 8.0, "{kind:?}");
+        assert!(apply_potion_to_mob(&mut mob, heal, 1.0));
+        assert!(!apply_potion_to_mob(&mut mob, harm, 1.0));
+        assert!(mob.health <= 0.0, "não revive entidade morta");
+    }
+    let mut cow = Mob::new(MobKind::Cow, Vec3::ZERO, 43);
+    cow.health = 8.0;
+    assert!(!apply_potion_to_mob(&mut cow, harm, 0.5));
+    assert_eq!(cow.health, 2.0);
+    assert!(!apply_potion_to_mob(&mut cow, heal, 0.5));
+    assert_eq!(cow.health, 6.0);
 }
 
 #[test]
@@ -494,16 +510,21 @@ fn mobs_novos_drops_e_ghast_atirando() {
     let mut ghast = Mob::new(MobKind::Ghast, Vec3::ZERO, 12);
     let (loot, _) = ghast.death_loot_all(&reg);
     assert!(loot.iter().any(|s| s.item == ITEM_GHAST_TEAR && s.count == 1));
-    // Pé de coelho é raro: em 200 mortes, bem menos que metade.
-    let mut feet = 0;
+    // O pé raro exige morte atribuída ao jogador. O ensaio antigo
+    // chamava death_loot_all, cujo contexto é explicitamente não-jogador.
+    // Testar ambos os contextos e manter o limite original de raridade.
+    let (mut feet,mut environmental) = (0,0);
     for seed in 0..200u64 {
         let mut rabbit = Mob::new(MobKind::Rabbit, Vec3::ZERO, seed * 7919 + 1);
-        let (loot, _) = rabbit.death_loot_all(&reg);
-        if loot.iter().any(|s| s.item == ITEM_RABBIT_FOOT) {
-            feet += 1;
-        }
+        let mut natural=rabbit.clone();
+        let (loot, _) = rabbit.death_loot_with(None,&reg,true);
+        if loot.iter().any(|s| s.item == ITEM_RABBIT_FOOT) {feet+=1;}
+        let (loot, _)=natural.death_loot_with(None,&reg,false);
+        if loot.iter().any(|s|s.item==ITEM_RABBIT_FOOT){environmental+=1;}
     }
     assert!(feet > 0 && feet < 60, "pé de coelho raro: {feet}/200");
+    assert_eq!(environmental,0,"pé não é drop de morte ambiental");
+    println!("RABBIT_FOOT_CAUSE_REGRESSION_OK player={feet} environmental=0 samples=200");
     // Ghast voa e atira bola de fogo no jogador.
     let mut world = World::new_dimension(SEED, Dimension::Infernal);
     world.generate_area(ChunkPos::new(0, 0), 1);

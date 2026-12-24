@@ -2,7 +2,7 @@
 //! v-modelos-bloco): inventário criativo sem os itens, mouse solto
 //! ao fechar o inventário e toque duplo de espaço sem voar.
 //!
-//! Trava: catálogo = todos os itens registrados (tech/cinética/
+//! Trava: catálogo = todos os itens públicos (tech/cinética/
 //! digital inclusos) paginado e com busca; clique na grade pega
 //! pilha cheia/1; transição de captura do ponteiro; detector de
 //! toque duplo; física do voo (sem gravidade, sobe/desce, pouso).
@@ -17,7 +17,7 @@ use jogo_voxel::hud::{
 };
 use jogo_voxel::item::{
     ItemRegistry, ItemStack, ITEM_CONDUIT_BASIC, ITEM_DIAMOND_PICKAXE, ITEM_ELYTRA,
-    ITEM_GENERATOR, ITEM_SHAFT, ITEM_STORAGE_CELL_1K, ITEM_STONE,
+    ITEM_ENCHANTED_BOOK, ITEM_GENERATOR, ITEM_SHAFT, ITEM_SHULKER_BOX, ITEM_STORAGE_CELL_1K, ITEM_STONE,
 };
 use jogo_voxel::keys::{should_capture_pointer, DoubleTap, DOUBLE_TAP_WINDOW_SECS};
 use jogo_voxel::math::{IVec3, Vec3};
@@ -29,14 +29,24 @@ fn center(rect: (f32, f32, f32, f32)) -> (f32, f32) {
 }
 
 #[test]
-fn catalogo_criativo_tem_todos_os_itens_registrados() {
+fn catalogo_criativo_tem_todos_os_itens_publicos_sem_itens_que_exigem_dados() {
     let registry = ItemRegistry::new();
     let catalog = creative_catalog(&registry);
 
-    // Exatamente o registro: nada faltando, nada repetido, nada a mais.
-    let registrados: HashSet<_> = registry.ids().collect();
+    // A caixa precisa de identidade e o livro, de encantamento armazenado.
+    // IDs históricos de uma espécie já representada não são itens públicos;
+    // a lista é explícita, não derivada do catálogo que estamos testando.
+    use jogo_voxel::item::{ITEM_DARK_OAK_PLANKS, ITEM_DARK_OAK_PLANKS_MINOR, ITEM_BREEZE_ROD};
+    let mut hidden = HashSet::from([ITEM_SHULKER_BOX, ITEM_ENCHANTED_BOOK, ITEM_DARK_OAK_PLANKS_MINOR]);
+    #[cfg(feature="qa-camaras")]
+    hidden.insert(jogo_voxel::camara_desafio::HASTE);
+    for id in &hidden { assert!(registry.get(*id).is_some(), "ID legado/especial não registrado {id:?}"); }
+    let registrados: HashSet<_> = registry.ids().filter(|id| !hidden.contains(id)).collect();
     let no_catalogo: HashSet<_> = catalog.iter().copied().collect();
-    assert_eq!(catalog.len(), registry.len());
+    assert_eq!(catalog.len(), registrados.len());
+    for id in &hidden{assert!(!no_catalogo.contains(id), "ID privado duplicado no catálogo {id:?}");}
+    assert_eq!(catalog.iter().filter(|&&id|id==ITEM_DARK_OAK_PLANKS).count(),1);
+    assert_eq!(catalog.iter().filter(|&&id|id==ITEM_BREEZE_ROD).count(),1);
     assert_eq!(no_catalogo, registrados);
 
     // Construção, ferramenta, tech, cinética, digital e élitros.

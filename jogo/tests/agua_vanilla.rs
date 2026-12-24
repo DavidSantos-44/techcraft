@@ -511,7 +511,9 @@ fn agua_usa_aresta_continua_sem_parede_interna_entre_niveis() {
         let top = |bound: [f32; 3]| m.transparent_vertices.iter().filter(|v|
             v.normal[1]>0.0 && v.position[0]==bound[0] && v.position[2]==bound[2]
         ).map(|v| v.position[1]).collect::<Vec<_>>();
-        let y = if high==WATER {42.0} else {(41.875+41.767857)/2.0};
+        // Heights Java: fonte tem 8/9 e peso 10; fluxo usa amount/9.
+        // Os dois espaços de ar no canto têm peso 1 cada.
+        let y = 41.0 + if high == WATER { (80.0 + 6.0)/117.0 } else { 13.0/36.0 };
         for z in [8.0,9.0] {
             let edge = top([7.0,0.0,z]);
             assert_eq!(edge.len(),2);
@@ -523,7 +525,7 @@ fn agua_usa_aresta_continua_sem_parede_interna_entre_niveis() {
 }
 
 #[test]
-fn lamina_cruza_um_degrau_molhado_na_costura_sem_cruzar_rocha() {
+fn degrau_sem_coluna_na_costura_nao_ganha_rampa_artificial() {
     let n = |l| fluid_block(FluidKind::Water, l, false);
     for (y, high) in [(42, WATER), (42, n(1)), (48, WATER), (48, n(1))] {
         for junction in [AIR,STONE] {
@@ -543,14 +545,13 @@ fn lamina_cruza_um_degrau_molhado_na_costura_sem_cruzar_rocha() {
                 let mesh=&ms[(if side==0 {y} else {y-1}) as usize/16];
                 let edge:Vec<_>=mesh.transparent_vertices.iter().filter(|v|v.normal[1]>0.0 && v.position[0]==16.0 && (v.position[2]==8.0||v.position[2]==9.0)).collect();
                 assert_eq!(edge.len(),2);
-                if junction==AIR {
-                    assert!(edge.iter().all(|v|v.position[1]==y as f32), "{:?}",edge.iter().map(|v|v.position).collect::<Vec<_>>());
-                    if side==0 {
-                        assert!(edge.iter().all(|v|v.normal[0]>0.0));
-                        assert!(!quads_transparentes(mesh).iter().any(|(n,l,h)| *n==[1.0,0.0,0.0] && l[0]==16.0 && h[0]==16.0));
-                    }
-                } else {
-                    assert!(edge.iter().all(|v|if side==0 {v.position[1]>y as f32} else {v.position[1]<y as f32}));
+                // Mesmo com ar no desnível, não existe ligação vertical
+                // entre estes dois voxels: a renderização Java não fabrica água.
+                assert!(edge.iter().all(|v| if side==0 {v.position[1]>y as f32} else {v.position[1]<y as f32}));
+                if junction==AIR && side==0 {
+                    let h = if high == WATER {(80.0/9.0)/12.0} else {(7.0/9.0)/3.0};
+                    assert!(edge.iter().all(|v| (v.position[1]-y as f32-h).abs()<1e-5));
+                    assert!(quads_transparentes(mesh).iter().any(|(n,l,h)| *n==[1.0,0.0,0.0] && l[0]==16.0 && h[0]==16.0));
                 }
             }
         }
@@ -1156,8 +1157,18 @@ fn fila_de_luz_nao_reaplica_rascunho_apos_edicao_ou_reentrada() {
         fluids.notify(fonte);
         run(&mut world, &mut fluids, 1);
         let chunk = ChunkPos::new(0, 0);
-        assert_eq!(fluids.light_backlog(), 4);
-        assert!(fluids.process_light_units(&mut world, Some(chunk), 2).is_empty());
+        let closure=cfg!(feature="qa-light-boundary-closure")
+            && std::env::var("TECHCRAFT_QA_LIGHT_CLOSURE").as_deref()==Ok("1");
+        // O legado conta duas fases por chunk. O fechamento conta
+        // pendências reais de ponto fixo, portanto interrompa a primeira
+        // unidade em ambos os caminhos sem supor a mesma unidade.
+        if closure {
+            assert!(fluids.light_backlog()>0);
+            assert!(fluids.process_light_units(&mut world, Some(chunk), 1).is_empty());
+        } else {
+            assert_eq!(fluids.light_backlog(), 4);
+            assert!(fluids.process_light_units(&mut world, Some(chunk), 2).is_empty());
+        }
         assert_eq!(world.get_light(vizinho).1, 14);
         if recarregar {
             let mut anterior = world.remove_chunk(chunk).unwrap();
@@ -1168,7 +1179,13 @@ fn fila_de_luz_nao_reaplica_rascunho_apos_edicao_ou_reentrada() {
         }
         assert_eq!(world.get_light(vizinho).1, 0);
         let mut notificacoes = Vec::new();
-        for _ in 0..8 {
+        // Duas regiões, no máximo 15 níveis que podem cruzar a
+        // fronteira; mais duas publicações de rascunho. O teto antigo
+        // de 8 unidades chunk-fase permanece EXATAMENTE no legado.
+        let max_units=if closure{32}else{8};
+        let mut units=0;
+        for _ in 0..max_units {
+            units+=1;
             notificacoes.extend(fluids.process_light_units(&mut world, Some(chunk), 1));
             assert_eq!(world.get_light(vizinho).1, 0, "rascunho voltou a acender");
             if fluids.light_backlog() == 0 {
@@ -1177,6 +1194,7 @@ fn fila_de_luz_nao_reaplica_rascunho_apos_edicao_ou_reentrada() {
         }
         assert_eq!(fluids.light_backlog(), 0);
         assert_eq!(notificacoes.len(), 2);
+        println!("LIGHT_NON_MESH_CONTRACT closure={closure} reload={recarregar} units={units}/{max_units} notified={} before=14 after=0",notificacoes.len());
         assert!(notificacoes.contains(&chunk) && notificacoes.contains(&chunk.offset(1, 0)));
     }
 }

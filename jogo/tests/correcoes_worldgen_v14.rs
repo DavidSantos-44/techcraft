@@ -101,7 +101,7 @@ fn especular_da_agua_sem_grade_regular() {
     // pow 64 desenhavam grade regular de pontos brilhantes. A
     // correcao soma ondas largas incomensuraveis; este teste guarda
     // contra a volta das frequencias curtas no bloco da agua.
-    let shader = jogo_voxel::shaders::SHADER;
+    let shader = jogo_voxel::shaders::world_shader();
     let water = shader
         .split("Brilho do sol na agua")
         .nth(1)
