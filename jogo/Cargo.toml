@@ -15,7 +15,48 @@ name = "jogo-voxel-david"
 path = "src/main.rs"
 
 [features]
+qa-camaras = []
+# Cidade Ancestral (PR #154): perfil experimental isolado, igual as
+# Camaras; nao promove ao jogo normal.
+qa-cidade-ancestral = []
+# Bancada de jukebox. Ativação somente no executável de prova.
+experimental-jukebox = []
+# Causa de loot por tipo/tag local, antes da ligação ao solver de projéteis.
+experimental-jukebox-loot = ["experimental-jukebox"]
+# Ensaio isolado de recorte conservador de entidades fora da vista.
+qa-entity-cull = []
+qa-f3-region-cache = []
+qa-hud-scratch = []
+qa-entity-face-array = []
+qa-visible-index-queue = []
+# Isolated App experiment; requires all local Java wolf sheets. Default off.
+qa-wolf-entity-atlas = ["render"]
+# Ensaio isolado de seis planos; side-only permanece intocado.
+qa-frustum-positive-mask = []
+qa-light-boundary-closure = []
+# Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
+qa-mesh-sections = []
+experimental-mesh-sections-app = ["qa-mesh-sections", "render"]
 default = []
+# Transporte original local; ativação apenas na bancada.
+experimental-local-music = []
+# Discos reais do catálogo local; não habilita música ambiente.
+experimental-jukebox-audio = ["experimental-jukebox", "render"]
+# Atalho somente no executavel da previa do navio, nunca no jogo normal.
+qa-end-native = []
+# Cena assinada e descartável; nenhuma geração no jogo padrão.
+qa-cat-arena = []
+# Bancada isolada de fluidos sem iluminação; não incluída na prévia.
+qa-spring-probe = []
+experimental-natural-springs = ["qa-spring-probe"]
+# Ensaio: opt-in para mundo novo normal; não liga debug/F7.
+experimental-end-new-world = []
+# Ensaio do farol: regras, transação e estado explícitos separados do legado.
+experimental-beacon-parity = []
+experimental-beacon-overlap = ["experimental-beacon-parity"]
+experimental-hidden-effects = ["experimental-beacon-overlap"]
+# Reserved redstone block IDs and save profile; diagnostics only.
+qa-redstone-block = []
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
 # então `cargo test` roda rápido e sem GPU em qualquer máquina.
 render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]
@@ -59,3 +100,39 @@ debug = 0 # sem tabelas de linha: .exe nao incha (59 MB com debug=1); panic ja g
 [dev-dependencies]
 # Só para o teste que valida os shaders WGSL sem GPU (mesma versão do wgpu).
 naga = { version = "22", features = ["wgsl-in"] }
+
+[[example]]
+name = "dot_qa_travessia_end"
+required-features = ["qa-end-native"]
+
+[[example]]
+name = "dot_qa_gato_gpu"
+path = "examples/dot_qa_gato_gpu.rs"
+required-features = ["render"]
+
+[[example]]
+name = "dot_qa_gato_arena"
+path = "examples/dot_qa_gato_arena.rs"
+required-features = ["qa-cat-arena"]
+
+[[example]]
+name = "dot_qa_malha_ab"
+required-features = ["experimental-mesh-sections-app"]
+
+[[example]]
+name = "dot_qa_jukebox"
+required-features = ["experimental-jukebox"]
+
+# A bancada importa BeaconSelection/BeaconSecondary, que existem
+# somente com esta feature. O Cargo não deve compilar o alvo desligado.
+[[example]]
+name = "dot_qa_farol_efeitos"
+required-features = ["experimental-beacon-parity"]
+
+[[example]]
+name = "astra_camaras"
+required-features = ["qa-camaras"]
+
+[[example]]
+name = "astra_cidade"
+required-features = ["qa-cidade-ancestral"]
