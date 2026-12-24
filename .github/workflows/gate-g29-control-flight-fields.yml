@@ -1,0 +1,41 @@
+name: TechCraft QA - G29 original streaming field witnesses
+on:
+  push:
+    branches: ['dot/qa-g29-control-flight-fields']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-local-log-ends'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Original integration control unchanged
+        run: |
+          cargo +stable test --locked --features $env:FEATURE_SET --test dot_voo_streaming -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Original flight refused'}
+      - name: Exact private snapshot fields
+        if: always()
+        run: |
+          cargo +stable test --locked --features $env:FEATURE_SET --lib qa_g29_flight_witness_fields -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Field diagnostic retained original failing assertion'}

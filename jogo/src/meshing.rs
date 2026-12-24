@@ -2488,3 +2488,7 @@ fn barrel_open_snapshot_changes_only_local_top_and_restores(){
     assert_eq!(count(&fallback[k],TILE_BARREL_OPEN),0);
     println!("BARREL_OPEN_MESH_OK closed=8 mixed_closed=4 open=4 restored=8 isolated=1 fallback=1 stale_snapshot=1");
 }
+
+#[cfg(test)]
+#[path="meshing/flight_witness_diag.rs"]
+mod flight_witness_diag;
