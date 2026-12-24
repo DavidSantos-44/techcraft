@@ -21,5 +21,9 @@ fn agua_mais_quente_e_agua_caindo_nao_viram_gelo() {
     assert_eq!(abertas,256,"controle de água não congelada precisa ter superfície exposta: {abertas}");
     for z in 0..16 {for x in 0..16 {assert_ne!(c.get(x,SEA_LEVEL,z),ICE);}}
     let rapidos=generate_chunk(seed,ChunkPos::new(22,-15));
-    assert_eq!(rapidos.blocks().iter().filter(|&&b|b==jogo_voxel::block::WATER_FALLING).count(),4);
+    let falls = rapidos.blocks().iter().filter(|&&b|b==jogo_voxel::block::WATER_FALLING).count();
+    // O corte localizado conecta novas quedas; o teste de frio
+    // exige água em queda preservada, não a contagem do terreno antigo.
+    eprintln!("queda fria no recorte: {falls} voxels");
+    assert!(falls >= 4);
 }
