@@ -883,6 +883,17 @@ impl World {
         true
     }
 
+    /// QA: same final publication as relight_chunk_phase2_compare;
+    /// caller has already validated complete raw dependencies.
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_publish_fluid_light(&mut self,pos:ChunkPos,mut light:(Vec<u8>,Vec<u8>))->Option<bool>{
+        if self.dimension!=Dimension::Overworld{return None;}
+        let c=self.chunks.get_mut(&pos)?;
+        if light.0.len()!=c.blocks().len()||light.1.len()!=c.blocks().len(){return None;}
+        if c.sky_light()==light.0&&c.block_light()==light.1{return Some(false);}
+        c.exchange_light(&mut light);Some(true)
+    }
+
     #[cfg(all(test,feature="experimental-natural-springs"))]
     pub(crate) fn qa_publish_departure_light(&mut self,pos:ChunkPos,mut lights:Vec<(ChunkPos,(Vec<u8>,Vec<u8>))>)->bool{
         if self.dimension!=Dimension::Overworld||self.chunk(pos).is_none_or(|c|c.edited){return false;}

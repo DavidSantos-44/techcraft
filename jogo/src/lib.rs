@@ -196,3 +196,6 @@ pub(crate) mod spring_departure_txn_qa;
 mod spring_departure_txn_fixture;
 #[cfg(all(test,feature="experimental-natural-springs"))]
 mod spring_stamp_ab_fixture;
+
+#[cfg(all(test,feature="experimental-natural-springs"))]
+mod spring_fluid_relight_worker_qa;
