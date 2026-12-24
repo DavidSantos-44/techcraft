@@ -1,0 +1,50 @@
+name: QA Breeze native block impact archive
+on:
+  push:
+    branches: ['dot/qa-breeze-native-block-burst-carrier']
+jobs:
+  proof:
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact isolated source tree
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git config core.autocrlf false
+          git cat-file blob "HEAD:qa-trabalho/integracao/breeze-native-block-burst.delta" > candidate.delta
+          test "$(sha256sum candidate.delta | cut -d' ' -f1)" = a8fc1ab3d7c571ff26040f26798e4572e7326cc29fc7743d026145ce77f20063
+          git rm --cached "qa-trabalho/integracao/breeze-native-block-burst.delta" ".github/workflows/qa-breeze-native-block-burst.yml"
+          test "$(git write-tree)" = 79e667490d05467cde87989fd2d9be73d680f2e1
+          git apply --cached --check candidate.delta
+          git apply --cached candidate.delta
+          test "$(git write-tree)" = 29d64e15e95858c32569e04fd0907afb3eb64231
+          git checkout-index -a -f
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Actual block impact App and live archive
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cargo test --locked --lib --features render,qa-camaras,qa-cidade-ancestral breeze_block_burst_ -- --nocapture --test-threads=1 2>&1 | tee block.log
+          grep -F 'BREEZE_BLOCK_BURST_APP_OK reopens=2 face_offset=0.25 exposure=18/45 partial=1 direct0=1 impulse_once=1 stone_intact=1 forged_face_refused=1 duplicate=0' block.log
+      - name: Authenticated process and all Breeze legacy cases
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cargo test --locked --lib --features render,qa-camaras,qa-cidade-ancestral breeze_ -- --nocapture --test-threads=1 2>&1 | tee legacy.log
+          grep -F 'BREEZE_LIVE_ARCHIVE_T_PROCESS_OK authenticated=1 four_phase_title_reopens=4' legacy.log
+          grep -F 'BREEZE_LIVE_ARCHIVE_APP_OK title_reopens=4 live_health=1 charge_ttl=1 recovery_ttl=2 flight_owner=2 cooldown_ttl=1 launches=2 settled_bursts=2 direct_hits=2 ordinary_refused=4 corrupt_refused=1 forged_crc_refused=2 bad_marker_refused=1 duplicate=0 final_plain=1 rod2143=2 xp10=1' legacy.log
+          grep -F 'test result: ok. 9 passed; 0 failed' legacy.log
+      - name: Ordinary feature off
+        working-directory: jogo
+        run: cargo check --locked --features render
