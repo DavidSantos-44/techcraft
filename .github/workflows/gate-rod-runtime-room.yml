@@ -27,6 +27,7 @@ jobs:
         working-directory: jogo
     steps:
       - run: git config --global core.autocrlf false
+        working-directory: . # checkout has not created jogo yet
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
