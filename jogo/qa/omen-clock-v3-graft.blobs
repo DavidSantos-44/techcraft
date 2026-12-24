@@ -1,0 +1,14 @@
+2e240e2b2fed4cff307d6b6795592603ee84e383  docs/QA-ASTRA-OMEN-CLOCK-GRAFT.md
+bfd86dccc5c6a1a85892ae7042ef9507f33e9752  jogo/Cargo.toml
+dc13ac6b882d918c868363b45ec595244afec711  jogo/TESTE-REGIONAL-CLOCK-APP-QA.md
+3e7fe5be95b39195e2846ea56f782b4baee69c55  jogo/TESTE-REGIONAL-CLOCK-PROTOTIPO.md
+130a0572d4e2453d1d3f402ec47528b03a945134  jogo/examples/qa_regional_clock.rs
+64d5b5a73ad3c28b3fc22a2af9b7fe24d5955e00  jogo/src/lib.rs
+3082b2548bebb5a92ddca73d14ecdd55d06dcd76  jogo/src/omen_qa.rs
+22c4b5a29e85d5e86dd7a8e8d993621622541224  jogo/src/regional_clock_qa.rs
+2c91568d707130b8ecfd2e2b89cca3b9075ac337  jogo/src/render/mod.rs
+cd5525725cb037353b3a14a3b33533e88343e1d4  jogo/src/render/omen_app_qa.rs
+3c2a18c4f3c24b5e28d71f3512912a067d80d03c  jogo/src/render/regional_clock_app.rs
+542d6fb40284d44ff6e88a5fca1c25949ce9b318  jogo/src/render/regional_clock_app_test.rs
+3668cb87a600cfc487026b5b20f19b08884c1ec3  jogo/src/render/shell_ui.rs
+4eff7b0c72f7b33a5528716593a1174c4b7c41c9  jogo/src/save/camaras.rs
