@@ -1,0 +1,161 @@
+//! Ensaio A/B de transporte: sete recortes, prime 3×3, ondas de borda
+//! com dt fixo escolhido, profundidade e controle superficial separados.
+use jogo_voxel::{
+    block::{self, AIR}, chunk::ChunkPos, fluid::FluidSystem,
+    generation::{generate_chunk, terrain_height}, math::IVec3, world::World,
+};
+use std::collections::HashMap;
+
+fn execute(seed:u64,x:i32,z:i32,interval:usize,reverse:bool,tag:&str) {
+    let cp=ChunkPos::from_world(x,z);
+    let mut positions: Vec<_>=(-2..=2).flat_map(|dz| (-2..=2).map(move |dx| cp.offset(dx,dz))).collect();
+    positions.sort_by_key(|&p| (p.chebyshev(cp),p.dist2(cp),p.x,p.z));
+    if reverse {positions[9..].reverse();}
+    let mut initial: HashMap<_,_>=positions.iter().copied().map(|p|(p,generate_chunk(seed,p))).collect();
+    let mut w=World::new(seed);
+    w.insert_chunks_batch(positions[..9].iter().map(|p|initial[p].clone()).collect());
+    let mut fluids=FluidSystem::new();
+    let mut outputs=Vec::new();
+    let mut next=9;
+    let mut arrival_tick=None;
+    let mut t_last=0;
+    let mut peak=0;
+    let mut t_surface_end=None;
+    let mut t_drain=None;
+    let mut drain_hash=0xcbf29ce484222325u64;
+    let testpoint=IVec3::new(381,176,-239);
+    let cutoff=146;
+    let mut changes=0;
+    let mut sites=Vec::new();
+    // Primeiro vazamento em tempo de simulação, não só a região
+    // alagada ao fim. O filtro mantém o mesmo recorte do contador final.
+    let mut first_deep_flow = None;
+    let mut repeats=std::collections::BTreeMap::<(i32,i32,i32), (usize,u16)>::new();
+    let horizon = std::env::var("AQUIFERO_HORIZON").ok().and_then(|v|v.parse::<usize>().ok()).unwrap_or(1400);
+    let mut tail_bins = [0usize; 12];
+    let mut tick_cpu_micros=Vec::new();
+    for t in 0..=horizon {
+        if (interval==0 && t==0) || (interval>0 && t%interval==0) {
+            for _ in 0..if interval==0 {16} else {1} {
+                let Some(&p)=positions.get(next) else {break};
+                next+=1;
+                w.insert_chunk(initial[&p].clone());
+                fluids.notify_chunk_border(&w,p);
+            }
+        }
+        peak=peak.max(fluids.pending());
+        let st=std::time::Instant::now();
+        let mut changed=fluids.tick(&mut w,0.05);
+        tick_cpu_micros.push(st.elapsed().as_nanos());
+        tail_bins[(t/500).min(11)] += changed.len();
+        if !changed.is_empty(){t_last=t;changes+=changed.len();}
+        changed.sort_by_key(|p|(p.x,p.y,p.z)); changed.dedup();
+        if arrival_tick.is_none() && changed.contains(&testpoint) { arrival_tick=Some(t); }
+        for p in changed {
+            let id=w.get_block(p);
+            if first_deep_flow.is_none() && (10..=48).contains(&p.y) && block::is_water(id) {
+                let cp=ChunkPos::from_world(p.x,p.z);
+                if initial.get(&cp).is_some_and(|base|
+                    base.get(p.x.rem_euclid(16),p.y,p.z.rem_euclid(16)) == AIR) {
+                    first_deep_flow=Some((t,p.x,p.y,p.z,id.0));
+                }
+            }
+            if t >= 800 && tag=="cachoeira" {
+                let stat=repeats.entry((p.x,p.y,p.z)).or_default();
+                stat.0 += 1; stat.1=id.0;
+            }
+            if (x-8..=x+8).contains(&p.x)&&(z-8..=z+8).contains(&p.z) && p.y>=cutoff {
+                t_surface_end=Some(t);
+                outputs.push((t,p.x,p.y,p.z,id.0));
+            }
+        }
+        if next==positions.len()&&fluids.pending()==0 {
+            t_drain=Some(t);
+            break;
+        }
+    }
+    for (q,base) in initial.drain() {
+        let disk=w.chunk(q).unwrap();
+        let (ox,oz)=q.origin();
+        for y in 10..=48 {
+            for zz in 0..16 {for xx in 0..16 {
+                if base.get(xx,y,zz)==AIR && block::is_water(disk.get(xx,y,zz)) {
+                    sites.push((ox+xx,y,oz+zz));
+                }
+            }}
+        }
+    }
+    for (t,xx,y,zz,id) in outputs.iter().copied() {
+        for x in [t as u64,xx as u64,y as u64,zz as u64,id as u64] {
+            drain_hash=(drain_hash^x).wrapping_mul(0x100000001b3);
+        }
+    }
+    let local=sites.iter().filter(|(xx,_,zz)| (x-8..=x+8).contains(xx)&&(z-8..=z+8).contains(zz)).count();
+    if !repeats.is_empty() {
+        let mut v=repeats.into_iter().map(|(p,(n,id))|(n,p,id)).collect::<Vec<_>>();
+        v.sort_unstable_by(|a,b| b.cmp(a));
+        eprintln!("{tag} {interval} after t800 total distinct {} top {:?}",v.len(), &v[..v.len().min(16)]);
+    }
+    let t0=outputs.first().map_or(0,|v|v.0);
+    let shape=outputs.iter().fold(0xcbf29ce484222325u64, |mut h,&(_,xx,y,zz,id)| {
+        for v in [xx as u64,y as u64,zz as u64,id as u64] { h=(h^v).wrapping_mul(0x100000001b3);}
+        h
+    });
+    let relative=outputs.iter().fold(0xcbf29ce484222325u64, |mut h,&(t,xx,y,zz,id)| {
+        for v in [(t-t0) as u64,xx as u64,y as u64,zz as u64,id as u64] { h=(h^v).wrapping_mul(0x100000001b3);}
+        h
+    });
+    let mut final_hash=0xcbf29ce484222325u64;
+    for xx in x-8..=x+8 {for zz in z-8..=z+8 {for yy in cutoff..=220 {
+        let id=w.get_block(IVec3::new(xx,yy,zz));
+        let cp=ChunkPos::from_world(xx,zz);
+        let riv=w.chunk(cp).unwrap().river_surface_current(xx.rem_euclid(16),yy,zz.rem_euclid(16));
+        final_hash=(final_hash^(u64::from(id.0)<<8|u64::from(riv))).wrapping_mul(0x100000001b3);
+    }}}
+    let h=terrain_height(seed,x,z);
+    let cpu=tick_cpu_micros.iter().sum::<u128>()/1000;
+    tick_cpu_micros.sort_unstable();
+    let p95=tick_cpu_micros[(tick_cpu_micros.len()-1)*95/100];
+    if std::env::var_os("AQUIFERO_HORIZON").is_some() {
+        eprintln!("{tag} {interval} eventos a cada 500 {tail_bins:?} cpu_us={cpu} p95_ns={p95}");
+    }
+    if std::env::var_os("JAVA_WATER_VERIFY").is_some() {
+        assert_eq!(sites.len(),0,"{tag}: alagamento profundo");
+        assert!(t_drain.is_some(),"fila sem estabilizar em {tag}");
+    }
+    if std::env::var_os("AQUIFERO_VERIFY").is_some() {
+        assert_eq!(sites.len(),0,"{tag}: alagamento espontâneo profundo");
+        if tag=="cachoeira" {
+            assert_eq!((outputs.len(),shape,relative,final_hash),
+                (718,0x79b1d20f8fd45511,0x98fe85daf650a03a,0xf029e0864431b20c),
+                "cascata: mesma geometria, sequência e cadência após início");
+            assert!(t_drain.is_some_and(|t|t<=1300));
+            assert!(peak<256,"não estoura o orçamento por tick");
+        }
+        if tag=="neve" {
+            assert_eq!((outputs.len(),final_hash),(0,0xd2ccd3b04e7af617));
+        }
+    }
+    if let Some((tick,x,y,z,id))=first_deep_flow {
+        println!("AQUIFERO_FIRST_FLOW case={tag} interval={interval} reverse={reverse} tick={tick} at={x},{y},{z} id={id}");
+    }
+    println!("{tag} spread={} local={local} surf={} hash={drain_hash:016x} tick={arrival_tick:?} last={t_last} surf_last={t_surface_end:?} final={final_hash:016x} shape={shape:016x} relative={relative:016x} peak={peak} drain={t_drain:?} changes={changes} h={h} i={interval} rev={reverse}",sites.len(),outputs.len());
+}
+fn main() {
+    let cases=[
+        (0,172,55,"agua"),(0,204,58,"caverna"),(91,264,57,"vazamento"),
+        (7,-127,111,"costa"),(10972397103727567392,379,-231,"cachoeira"),
+        (10972397103727567392,352,-216,"neve"),
+    ];
+    let selected = std::env::var("AQUIFERO_CASE").ok();
+    if let Some(tag)=selected.as_deref() {
+        assert!(cases.iter().any(|case| case.3 == tag), "recorte desconhecido: {tag}");
+    }
+    for (seed,x,z,tag) in cases {
+        if let Some(selected)=selected.as_deref() {
+            if tag!=selected {continue;}
+        } else if std::env::var_os("AQUIFERO_HORIZON").is_some() && tag!="cachoeira" {continue;}
+        for (i,r) in [(0,false),(1,false),(2,true),(5,false),(10,true)] {
+        execute(seed,x,z,i,r,tag);
+    }}
+}
