@@ -1,0 +1,55 @@
+name: "Independent QA: exact Muse core four corrections"
+on:
+  push:
+    branches: ['dot/audit-muse-four-core-eee573']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exact source parent
+        run: |
+          if((git rev-parse HEAD^)-ne 'eee57325105e9a8f5b79e029160d28bb7861a460'){throw 'wrong parent'}
+          $changed=@(git diff --name-only HEAD^ HEAD)
+          if($changed.Count -ne 1 -or $changed[0] -ne '.github/workflows/gate-audit-muse-four-core.yml'){throw 'source changed'}
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Portal synthetic core
+        run: |
+          $out=@(cargo +stable test --locked --lib --features experimental-jukebox,experimental-hidden-effects,experimental-beacon-parity end_portal_starfield_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'END_PORTAL_STARFIELD_OK') -or -not ($out -cmatch 'END_PORTAL_PACK_OK')){throw 'portal core'}
+      - name: Jukebox metadata only
+        if: always()
+        run: |
+          $out=@(cargo +stable test --locked --lib --features experimental-jukebox,experimental-hidden-effects,experimental-beacon-parity jukebox::tests::catalogo_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'JUKEBOX_VANILLA_JAR_FORM_OK discs=19 rejected=0')){throw 'jukebox core'}
+      - name: Husk core
+        if: always()
+        run: |
+          $out=@(cargo +stable test --locked --lib --features experimental-jukebox,experimental-hidden-effects,experimental-beacon-parity husk -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'HUSK_HUNGER_FALLBACK_OK') -or -not ($out -cmatch 'HUSK_HUNGER_RULES_OK')){throw 'husk core'}
+      - name: Native city geometry and legacy End
+        if: always()
+        run: |
+          $out=@(cargo +stable test --locked --lib --features experimental-jukebox,experimental-hidden-effects,experimental-beacon-parity end_city::tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'END_CITY_NATIVA seed=42')){throw 'city core'}
+          cargo +stable test --locked --lib --features experimental-jukebox,experimental-hidden-effects,experimental-beacon-parity endgame::tests -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'legacy End core'}
