@@ -1,0 +1,392 @@
+//! QA de território: regiões fixas 5x5, faixa externa sempre intacta.
+//! Não é chamado pela geração normal e não define a raridade vanilla.
+use super::*;
+
+include!("../../src/spring_region_shared.rs");
+
+#[cfg(test)]
+fn verify_serialized(seed:u64, cache:&HashMap<ChunkPos,Arc<Chunk>>) -> usize {
+    use jogo_voxel::save::{world_from_bytes,world_to_bytes};
+    let mut ordered:Vec<_>=cache.values().cloned().collect();
+    ordered.sort_unstable_by_key(|c|(c.pos.z,c.pos.x));
+    let scratch=World::spring_probe_from_chunks(seed,copy_in_order(&ordered,0));
+    let bytes=world_to_bytes(&scratch);
+    for reversed in [false,true] {
+        let mut reopened=world_from_bytes(&bytes).expect("salvamento sintético válido");
+        assert_eq!(reopened.chunk_count(),cache.values().filter(|c|c.edited).count());
+        if reversed { ordered.reverse(); }
+        let regenerate=ordered.iter().filter(|c|!reopened.contains_chunk(c.pos))
+            .map(|c|c.as_ref().clone()).collect();
+        reopened.insert_chunks_batch(regenerate);
+        let (reopened, movements)=wait_for_seams(reopened,ordered.iter().map(|c|c.pos), STEPS, true);
+        assert!(movements.settled && movements.changes==0,
+            "mudança ou trabalho pendente ao reabrir: seed={seed} ordem_inversa={reversed} {movements:?}");
+        assert!(cache.iter().all(|(p,c)|reopened.chunk(*p).unwrap().blocks()==c.blocks()));
+    }
+    bytes.len()
+}
+
+pub(super) fn make_scene(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    make_scene_at(root, 7, Tile { x: 2, z: 0 }, false)
+}
+
+/// Preparador opt-in, apenas no exemplo de QA. Limita coordenadas e
+/// terreno residente antes de calcular a seed; nunca altera um mundo.
+pub(super) fn make_surrounded_scene(
+    root: &Path,
+    seed: u64,
+    x: i32,
+    z: i32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !(-128..=128).contains(&x) || !(-128..=128).contains(&z) {
+        return Err("região QA fora de -128..=128".into());
+    }
+    make_scene_at(root, seed, Tile { x, z }, true)
+}
+
+fn make_scene_at(
+    root: &Path,
+    seed: u64,
+    tile: Tile,
+    with_outer: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if root.exists() { return Err("a bancada precisa de uma pasta nova".into()); }
+    let tiles = [tile, Tile { x: tile.x + 1, z: tile.z }];
+    let bases = tiles.map(|t| tile_base(seed, t));
+    let plan = tile_plan(seed, tile, bases[0].clone()).map_err(|e| format!("{e:?}"))?
+        .ok_or("nenhuma nascente contida na região")?;
+    let mut original: HashMap<_, _> = bases.into_iter().flatten().map(|c| (c.pos, c)).collect();
+    let ready = if with_outer {
+        surrounding_chunks(seed, tiles, &mut original);
+        stage_surrounded_regions(seed, &original, &[&plan])
+    } else {
+        stage_regions(seed, &original, &[&plan])
+    }.map_err(|e| format!("{e:?}"))?;
+    let mut chunks: Vec<_> = ready.values().cloned().collect();
+    chunks.sort_unstable_by_key(|c| (c.pos.z, c.pos.x));
+    let world = loaded(seed, &chunks, 0);
+    let wet: Vec<_> = plan.spring.proof.writes.iter().filter_map(|&(x, y, z, old, new)|
+        (old == AIR && is_water(new)).then_some((x, y, z, new.0))).collect();
+    let Some((site, view)) = plan.spring.proof.sites.iter().copied()
+        .filter_map(|site| find_spring_view(&world, site, &wet, with_outer).map(|view| (site, view)))
+        .max_by_key(|(_, view)| view.clear) else { return Err("a região não tem observação seca".into()); };
+    let lamp_pos = ChunkPos::from_world(view.floor.x, view.floor.z);
+    if with_outer && tile.owner().chebyshev(lamp_pos) >= 2 {
+        return Err("a luz de QA ficaria fora do miolo da região".into());
+    }
+
+    let base: Vec<_> = chunks.iter().map(|c| original[&c.pos].as_ref().clone()).collect();
+    persist_named_scene(root, "QA Nascente de Regiao", world, base.clone(), site, view, wet.len())?;
+    let saved = load_game(&root.join("mundos/qa-nascente-de-regiao/mundo.dvxl"))?;
+    let mut reopen = saved.world;
+    let edited_path_is_local = reopen.chunk_positions().into_iter()
+        .all(|p| !with_outer || tile.owner().chebyshev(p) < 2);
+    reopen.insert_chunks_batch(base.into_iter().filter(|c| !reopen.contains_chunk(c.pos)).collect());
+    let mut order = reopen.chunk_positions();
+    order.sort_unstable_by_key(|p| (p.z, p.x));
+    order.reverse();
+    let (reopen, moves) = wait_for_seams(reopen, order, STEPS, true);
+    // Esperado = cada bloco da proposta mais a única lâmpada seca.
+    // Contar voxels de água não detectava troca de posição compensada.
+    let mut expected_lamp_chunk = ready[&lamp_pos].as_ref().clone();
+    expected_lamp_chunk.set(
+        view.floor.x.rem_euclid(CHUNK_SIZE), view.floor.y, view.floor.z.rem_euclid(CHUNK_SIZE), GLOWSTONE,
+    );
+    if !edited_path_is_local || !moves.settled || moves.changes != 0 || reopen.chunk_count() != chunks.len() ||
+        chunks.iter().any(|c| {
+            let expected = if c.pos == lamp_pos { &expected_lamp_chunk } else { c.as_ref() };
+            reopen.chunk(c.pos).is_none_or(|actual| actual.blocks() != expected.blocks())
+        })
+    {
+        return Err("a região desserializada não preservou todos os blocos".into());
+    }
+    println!("SPRING_REGION_WORLD_OK seed={seed} sources={} writes={} visible={} chunks={}",
+        plan.spring.proof.sites.len(), plan.spring.proof.writes.len(), view.clear, chunks.len());
+    if with_outer {
+        let halo = chunks.iter().filter(|c| tile.owner().chebyshev(c.pos) >= 2).count();
+        println!("SPRING_REGION_CLI_OK seed={seed} tile_x={} tile_z={} source_x={} source_y={} source_z={} untouched_halo={halo}",
+            tile.x, tile.z, site.origin.x, site.origin.y, site.origin.z);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triagem_regional_preserva_bocas_e_ordem_inclusive_no_limite() {
+        use std::time::Instant;
+        let regions=[(0,2,0),(7,2,0),(23,0,1),(7,-2,-2),(8675309,-4,3),(1,0,0)];
+        let mut before=Vec::new();
+        let mut after=Vec::new();
+        let mut mouths=0;
+        let mut empty_regions=0;
+        let mut heights=0;
+        let mut crossing=0;
+        for (i,(seed,x,z)) in regions.into_iter().enumerate() {
+            let tile=Tile {x,z};
+            let owner=tile.owner();
+            let mut base=tile_base(seed,tile);
+            if i%2==1 {base.reverse();}
+            sort_validated_halo(owner,&mut base).unwrap();
+            let read=|p|halo_block(&base,owner,p);
+            for repeat in 0..5 {
+                let mut old=|| {
+                    let now=Instant::now();
+                    let mut mouths=Vec::new();
+                    for dz in -1..=1 {for dx in -1..=1 {
+                        mouths.extend(volumes_from(read,seed,owner.offset(dx,dz),0));
+                    }}
+                    mouths.sort_unstable_by_key(|m|(-m.clear_drop,m.origin.y,m.origin.x,m.origin.z));
+                    before.push(now.elapsed());
+                    mouths
+                };
+                let mut new=|| {
+                    let now=Instant::now();
+                    let result=regional_mouths(seed,owner,&base);
+                    after.push(now.elapsed());
+                    result
+                };
+                let (old,(new,calls))=if (i+repeat)%2==0 {(old(),new())} else {let n=new();(old(),n)};
+                assert_eq!(old,new,"seed={seed}, tile={tile:?}");
+                if repeat==0 {
+                    mouths+=old.len();
+                    heights+=calls;
+                    empty_regions+=usize::from(calls==0);
+                    crossing+=new.iter().filter(|m| ChunkPos::from_world(m.origin.x,m.origin.z)
+                        != ChunkPos::from_world(m.outlet.x,m.outlet.z)).count();
+                }
+            }
+        }
+        let baseline=regions.len()*9*(CHUNK_SIZE as usize).pow(2);
+        assert!(mouths>0 && crossing>0 && heights<baseline/2,
+            "mouths={mouths} crossing={crossing} heights={heights}");
+        before.sort_unstable();
+        after.sort_unstable();
+        println!("SPRING_REGION_SCAN_OK regions={} mouths={mouths} crossing={crossing} empty_regions={empty_regions} heights_before={baseline} heights_after={heights} old_p50_us={} new_p50_us={}",
+            regions.len(),before[before.len()/2].as_micros(),after[after.len()/2].as_micros());
+    }
+
+    #[test]
+    fn interior_de_save_nao_parece_estavel_antes_de_ser_varrido() {
+        use jogo_voxel::{block::WATER_FLOWING, save::{world_from_bytes,world_to_bytes}};
+        let pos=ChunkPos::new(0,0);
+        let flow=IVec3::new(13,47,13); // última faixa vertical da seção do chunk
+        let mut old=World::new(18);
+        old.set_block_quiet(flow,WATER_FLOWING);
+        let snapshot=old.chunk(pos).unwrap();
+        assert!(snapshot.edited);
+        let cache=HashMap::from([(pos,Arc::new(snapshot.clone()))]);
+
+        // Caminho anterior: chunks gerados/editados em memória não
+        // chegaram pelo leitor, portanto a região parecia estável.
+        let raw=World::spring_probe_from_chunks(18,vec![snapshot.clone()]);
+        let (raw,scan)=wait_for_seams(raw,[pos],STEPS,true);
+        assert!(scan.settled && scan.ticks==0 && scan.changes==0);
+        assert_eq!(raw.get_block(flow),WATER_FLOWING);
+
+        let restored=world_from_bytes(&world_to_bytes(&old)).unwrap();
+        let (partial,initial)=wait_for_seams(world_from_bytes(&world_to_bytes(&old)).unwrap(),[pos],1,true);
+        assert!(!initial.settled && initial.changes==0);
+        assert_eq!(partial.get_block(flow),WATER_FLOWING);
+        let (reference,fixed)=wait_for_seams(restored,[pos],STEPS,false);
+        let (actual,probe)=probe_seams(18,&cache,false);
+        assert!(fixed.settled && probe.settled && probe.ticks>1 && probe.ticks<STEPS);
+        assert!(probe.changes>0);
+        assert_eq!(actual.get_block(flow),AIR);
+        assert_eq!(probe.changes,fixed.changes);
+        assert!(actual.chunk(pos).unwrap().blocks()==reference.chunk(pos).unwrap().blocks());
+        assert!(matches!(stage_regions(18,&cache,&[]),
+            Err(SeamError::BorderDrift { trial, .. }) if trial==probe.changes));
+        assert_eq!(cache[&pos].get(flow.x,flow.y,flow.z),WATER_FLOWING);
+        println!("SPRING_REGION_DRAIN_OK old_changes=0 true_changes={} work_ticks={} fixed_ticks={}",
+            probe.changes,probe.ticks,fixed.ticks);
+    }
+
+    #[test]
+    fn mapa_em_regioes_fecha_a_costura_e_rejeita_lote_velho_sem_tocar_nada() {
+        let mut accepted=0;
+        let mut sources=0;
+        let mut wet=0;
+        let mut border=0;
+        let mut two_regions=0;
+        let mut safe_regions=0;
+        let mut serialized_bytes=0;
+        for (seed, x,z) in [(0,2,0),(5,2,0),(7,2,0),(23,0,1),(7,-2,-2),(23,-1,0)] {
+            let tiles=[Tile {x,z}, Tile {x:x+1,z}];
+            let bases=tiles.map(|tile|tile_base(seed,tile));
+            let original:HashMap<_,_>=bases.iter().flatten().map(|c|(c.pos,Arc::clone(c))).collect();
+            assert_eq!(original.len(),50);
+            let plans:Vec<_>=tiles.into_iter().zip(&bases).filter_map(|(tile,base)|
+                tile_plan(seed,tile,base.clone()).unwrap()).collect();
+            if (seed,x,z)==(7,2,0) {
+                assert!(plans.iter().any(|p|p.tile==tiles[0]));
+            }
+            if plans.is_empty() { continue; }
+            accepted+=plans.len();
+            two_regions+=usize::from(plans.len()==2);
+            let ordered:Vec<_>=plans.iter().collect();
+            let reversed:Vec<_>=ordered.iter().rev().copied().collect();
+            let mut a=original.clone();
+            let mut b=original.clone();
+            let applied=apply_regions(seed,&mut a,&ordered).unwrap();
+            assert!(applied>=plans.len());
+            assert_eq!(apply_regions(seed,&mut b,&reversed),Ok(applied));
+            assert!(a.iter().all(|(pos,c)|Arc::ptr_eq(c,&b[pos])));
+            let bad=&ordered.last().unwrap().spring.base[0];
+            let mut stale=original.clone();
+            let mut edited=bad.as_ref().clone();
+            edited.edited=true;
+            stale.insert(bad.pos,Arc::new(edited));
+            let before=stale.clone();
+            assert_eq!(apply_regions(seed,&mut stale,&ordered),Err(RegionError::Apply(ApplyError::Stale(bad.pos))));
+            assert!(before.iter().all(|(p,c)|Arc::ptr_eq(c,&stale[p])));
+            let mut duplicate=original.clone();
+            assert_eq!(apply_regions(seed,&mut duplicate,&[ordered[0],ordered[0]]),
+                Err(RegionError::Duplicate(ordered[0].tile)));
+            assert!(original.iter().all(|(p,c)|Arc::ptr_eq(c,&duplicate[p])));
+            let mut missing=original.clone();
+            missing.remove(&bad.pos).unwrap();
+            assert_eq!(apply_regions(seed,&mut missing,&ordered),
+                Err(RegionError::Apply(ApplyError::Missing(bad.pos))));
+            assert_eq!(missing.len(),49);
+            assert!(missing.iter().all(|(p,c)|Arc::ptr_eq(c,&original[p])));
+            assert_eq!(apply_regions(seed.wrapping_add(1),&mut duplicate,&ordered),
+                Err(RegionError::Apply(ApplyError::WrongSeed)));
+            assert!(original.iter().all(|(p,c)|Arc::ptr_eq(c,&duplicate[p])));
+            assert!(matches!(apply_regions(seed,&mut b,&ordered),Err(RegionError::Apply(ApplyError::Stale(_)))));
+            assert!(a.iter().all(|(p,c)|Arc::ptr_eq(c,&b[p])));
+            for tile in tiles {
+                for p in original.keys().filter(|p|Tile::of(**p)==tile && tile.owner().chebyshev(**p)==2) {
+                    assert!(Arc::ptr_eq(&original[p],&a[p]));
+                    border+=1;
+                }
+            }
+            let original_ids=original.clone();
+            // Reabre 50 chunks nas duas ordens, mesmo os do outro lado
+            // da costura. Não entrega água que só parava sem vizinhos.
+            match stage_regions(seed,&original,&ordered) {
+                Ok(proven) => {
+                    assert!(a.iter().all(|(p,c)|Arc::ptr_eq(c,&proven[p])));
+                    serialized_bytes+=verify_serialized(seed,&proven);
+                    safe_regions+=plans.len();
+                    sources+=plans.iter().map(|p|p.spring.proof.sites.len()).sum::<usize>();
+                    wet+=plans.iter().map(|p|p.spring.proof.writes.len()).sum::<usize>();
+                }
+                Err(e) => panic!("plano previamente válido: {e:?}"),
+            }
+            assert!(original_ids.iter().all(|(p,c)|Arc::ptr_eq(c,&original[p])));
+        }
+        assert!(accepted>=7 && two_regions>=1 && safe_regions==accepted && sources>safe_regions,
+            "accepted={accepted}, pair={two_regions}, safe={safe_regions}, sources={sources}");
+        println!("SPRING_REGION_BATCH_OK pairs={two_regions} regions={accepted} safe={safe_regions} safe_sources={sources} safe_writes={wet} intact_ring_chunks={border} serialized_bytes={serialized_bytes}");
+    }
+
+    fn verify_late_neighbors(seed: u64, tiles: [Tile; 2], after: &HashMap<ChunkPos, Arc<Chunk>>) {
+        let (mut inner, mut outer): (Vec<_>, Vec<_>) = after.values().partition(|c|
+            tiles.contains(&Tile::of(c.pos)));
+        assert_eq!((inner.len(), outer.len()), (50, 34));
+        inner.sort_unstable_by_key(|c| (c.pos.z, c.pos.x));
+        outer.sort_unstable_by_key(|c| (c.pos.z, c.pos.x));
+        for reverse in [false, true] {
+            if reverse { outer.reverse(); }
+            let world = World::spring_probe_from_chunks(seed, inner.iter().map(|c| reopened_chunk(c)).collect());
+            let (mut world, first) = wait_for_seams(world, inner.iter().map(|c| c.pos), STEPS, true);
+            assert!(first.settled && first.changes == 0);
+            let mut fluid = FluidSystem::new();
+            for batch in outer.chunks(5) {
+                world.insert_chunks_batch(batch.iter().map(|c| reopened_chunk(c)).collect());
+                for c in batch {
+                    fluid.notify_primed_chunk_border(&world, c.pos);
+                    fluid.notify_reopened_chunk_interior(&world, c.pos);
+                }
+                for _ in 0..5 {
+                    assert!(fluid.tick(&mut world, 0.05).is_empty(),
+                        "água mudou com chegada de vizinho: seed={seed}, inversa={reverse}");
+                }
+            }
+            for _ in 0..STEPS {
+                if fluid.spring_probe_quiescent() { break; }
+                assert!(fluid.tick(&mut world, 0.05).is_empty());
+            }
+            assert!(fluid.spring_probe_quiescent());
+            assert!(after.iter().all(|(p, c)| world.chunk(*p).unwrap().blocks() == c.blocks()));
+        }
+    }
+
+    #[test]
+    fn vizinhos_reais_em_volta_da_regiao_nao_acordam_as_nascentes() {
+        let mut total = [0; 4];
+        for (seed, x, z) in [(0,2,0),(5,2,0),(7,2,0),(23,0,1),(7,-2,-2),(23,-1,0)] {
+            let tiles = [Tile { x, z }, Tile { x: x + 1, z }];
+            let bases = tiles.map(|tile| tile_base(seed, tile));
+            let mut cache: HashMap<_,_> = bases.iter().flatten()
+                .map(|c| (c.pos, Arc::clone(c))).collect();
+            let plans: Vec<_> = tiles.into_iter().zip(bases).filter_map(|(tile, base)|
+                tile_plan(seed, tile, base).unwrap()).collect();
+            if plans.is_empty() { continue; }
+            let ordered: Vec<_> = plans.iter().collect();
+            surrounding_chunks(seed, tiles, &mut cache);
+            assert_eq!(cache.len(), 84);
+            let uncut = cache.clone();
+            // Diagonal é tão necessária quanto as faces; a versão
+            // anterior conseguia provar o plano sem ter esse vizinho.
+            let corner = ordered[0].tile.owner().offset(-3, -3);
+            let chunk = cache.remove(&corner).unwrap();
+            assert!(matches!(stage_surrounded_regions(seed, &cache, &ordered),
+                Err(SeamError::MissingOuter(pos)) if pos == corner));
+            cache.insert(corner, chunk);
+            assert!(cache.iter().all(|(p, c)| Arc::ptr_eq(c, &uncut[p])));
+            let expanded = stage_surrounded_regions(seed, &cache, &ordered);
+            match expanded {
+                Ok(after) => {
+                    let outer_unchanged = cache.iter().filter(|(p, c)|
+                        tiles.iter().all(|tile| tile.owner().chebyshev(**p) >= 2)
+                            && Arc::ptr_eq(c, &after[p])).count();
+                    assert_eq!(outer_unchanged, 66);
+                    total[0] += 1;
+                    total[1] += plans.len();
+                    total[2] += outer_unchanged;
+                    total[3] += verify_serialized(seed, &after);
+                    verify_late_neighbors(seed, tiles, &after);
+                }
+                Err(e) => panic!("os vizinhos reais vetaram seed={seed}, tile=({x},{z}): {e:?}"),
+            }
+            assert!(cache.iter().all(|(p, c)| Arc::ptr_eq(c, &uncut[p])));
+        }
+        assert!(total[0] >= 4 && total[1] >= 7);
+        println!("SPRING_SURROUNDED_OK pairs={} regions={} intact_chunks={} saved_bytes={}",
+            total[0], total[1], total[2], total[3]);
+    }
+
+    #[test]
+    fn plano_instavel_original_e_vetado_mas_semente_ganha_alternativa() {
+        let seed=7;
+        let tile=Tile {x:2,z:0};
+        let base=tile_base(seed,tile);
+        let owner=tile.owner();
+        let read=|p|halo_block(&base,owner,p);
+        let locations=[IVec3::new(219,32,46),IVec3::new(222,33,46)];
+        let sites=locations.map(|p|candidate(read,p).unwrap());
+        let (proof,w)=solve(seed,owner,&base,&sites,0,2).unwrap();
+        let original=RegionPlan {tile,spring:pack_plan(seed,base.clone(),proof,&w)};
+        let cache:HashMap<_,_>=base.iter().map(|c|(c.pos,Arc::clone(c))).collect();
+        assert!(matches!(stage_regions(seed,&cache,&[&original]),
+            Err(SeamError::BorderDrift {base:0,trial:48})));
+        let started=std::time::Instant::now();
+        let candidate=tile_plan(seed,tile,base).unwrap().expect("alternativa contida");
+        let plan_us=started.elapsed().as_micros();
+        let origins:Vec<_>=candidate.spring.proof.sites.iter().map(|p|p.origin).collect();
+        assert!(origins.len()==1 || !locations.iter().all(|p|origins.contains(p)));
+        assert!(candidate.spring.proof.checked<=TRY_BUDGET);
+        let stable=stage_regions(seed,&cache,&[&candidate]).unwrap();
+        let saved=verify_serialized(seed,&stable);
+        println!("SPRING_REGION_RECOVERY_OK vetoed_steps=48 safe_origins={origins:?} attempts={} writes={} save_bytes={saved} plan_us={plan_us}",
+            candidate.spring.proof.checked,candidate.spring.proof.writes.len());
+    }
+}
+
+#[cfg(test)]
+#[path = "regioes/stream.rs"]
+mod stream;

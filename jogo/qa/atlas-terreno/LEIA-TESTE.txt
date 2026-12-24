@@ -1,0 +1,19 @@
+TechCraft - comparação de texturas do terreno
+1. Abra Iniciar-A.cmd. A cena abre sozinha. Não mexa na câmera.
+   Espere "Medição pronta" no título da janela, observe a aparência e feche.
+2. Abra Iniciar-B.cmd. Repita sem mexer na câmera, na mesma tela. O B
+   usa arte do Minecraft Java lida da sua instalação.
+3. Os dois resultado-atlas.txt estão nas subpastas A e B em Resultados.
+   Compare apenas rodadas com mesma câmera, janela, quads e apresentação.
+   Deixe F3 fechado. A bancada usa Immediate se o adaptador aceitar.
+   Em Fifo, a apresentação pode limitar o resultado à taxa da tela.
+   P50 é o quadro típico; P95/P99 dão visibilidade às travadas.
+   180 FPS correspondem a 5,56 ms. Quanto menos quadros acima, melhor.
+   A seção de CPU aponta qual etapa ocupa o tempo. Chamada de desenho
+   pode esperar a apresentação e não é tempo de GPU.
+
+A e B usam o mesmo executável, o mesmo JAR, cena, preset Bonito, raios,
+sombras e atlas 64x64 por camada. Só os materiais de terreno indicados
+trocam de arte. Sem arquivo do Minecraft dentro do pacote. Sem tocar nos
+saves originais. Cada abertura copia o mesmo mundo de teste. O atualizador
+fica desligado. Instalação alternativa pode ser apontada em TECHCRAFT_JAVA_REF.

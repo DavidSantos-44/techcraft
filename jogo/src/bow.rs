@@ -1,0 +1,349 @@
+//! Arco, munição e flecha do jogador no mundo voxel; sem dependência da UI.
+
+use crate::{
+    drops::overlaps_solid,
+    block::{is_water, END_CRYSTAL},
+    endgame::{ray_hit_aabb, DragonBoss, DragonPhase, Projectile, ProjectileKind},
+    item::{Inventory, ItemStack, BOW_MAX_DURABILITY, ITEM_BOW},
+    math::{IVec3, Vec3, Aabb},
+    mobs::Mob,
+    raycast::raycast_collision,
+    survival::GameMode,
+    world::World,
+};
+
+pub const MIN_DRAW_SECS: f32 = 0.15;
+pub const FULL_DRAW_SECS: f32 = 1.0;
+pub const DRAW_MOVE_FACTOR: f32 = 0.2;
+
+#[derive(Clone, Copy, Debug)]
+struct Draw {
+    slot: usize,
+    stack: ItemStack,
+    mode: GameMode,
+    elapsed: f32,
+}
+
+#[derive(Default)]
+pub struct BowDraw(Option<Draw>);
+
+impl BowDraw {
+    pub fn begin(&mut self, inventory: &Inventory, mode: GameMode) -> bool {
+        if self.0.is_some() {
+            return false;
+        }
+        let slot = inventory.selected;
+        let Some(stack) = inventory.slots.get(slot).copied().flatten() else { return false };
+        if stack.item != ITEM_BOW || stack.count != 1
+            || stack.durability.is_some_and(|d| d == 0 || d > BOW_MAX_DURABILITY)
+            || (!mode.is_creative() && ammo_slot(inventory).is_none())
+        {
+            return false;
+        }
+        self.0 = Some(Draw { slot, stack, mode, elapsed: 0.0 });
+        true
+    }
+
+    pub fn is_drawing(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub fn advance(&mut self, dt: f32, inventory: &Inventory, mode: GameMode) {
+        if let Some(draw) = &mut self.0 {
+            if !still_equipped(draw, inventory, mode) {
+                self.cancel();
+            } else if dt.is_finite() && dt > 0.0 {
+                draw.elapsed = (draw.elapsed + dt).min(FULL_DRAW_SECS);
+            }
+        }
+    }
+
+    pub fn progress(&self) -> f32 {
+        self.0.map_or(0.0, |d| d.elapsed / FULL_DRAW_SECS)
+    }
+
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
+
+    /// Valida todo o disparo antes de gastar. Criativo não gasta nem
+    /// permite recuperar uma flecha gratuita no mundo.
+    pub fn release(
+        &mut self, inventory: &mut Inventory, mode: GameMode, eye: Vec3, look: Vec3,
+    ) -> Option<Projectile> {
+        let draw = self.0.take()?;
+        if !still_equipped(&draw, inventory, mode) || draw.elapsed + 1e-5 < MIN_DRAW_SECS {
+            return None;
+        }
+        let len = look.length();
+        if !len.is_finite() || len <= 1e-5 || ![eye.x, eye.y, eye.z].iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let charge = draw.elapsed / FULL_DRAW_SECS;
+        let power = (charge * charge + 2.0 * charge) / 3.0;
+        let mut arrow = Projectile::new(ProjectileKind::PlayerArrow, eye, look * (30.0 * power / len), 1.0 + 8.0 * power).with_origin(crate::endgame::ProjectileOrigin::Player);
+        arrow.creative_owner=mode.is_creative();
+        let ammo=ammo_slot(inventory).and_then(|slot|inventory.slots[slot].map(|s|s.item));
+        arrow.arrow_effect=ammo.and_then(crate::tipped_arrow::effect);
+        // Flecha espectral viaja identificada: no acerto acende
+        // o brilho e é ela que se recupera do chão.
+        if ammo==Some(crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL)
+            &&!mode.is_creative(){
+            arrow.arrow_pickup=ammo_slot(inventory)
+                .and_then(|slot|inventory.slots[slot])
+                .map(|s|ItemStack{count:1,..s});
+        }
+        if !mode.is_creative() {
+            let slot = ammo_slot(inventory)?;
+            if !inventory.consume_from(slot, 1) {
+                return None;
+            }
+            let left = draw.stack.durability.unwrap_or(BOW_MAX_DURABILITY);
+            inventory.slots[draw.slot] = if left <= 1 { None } else {
+                Some(ItemStack { durability: Some(left - 1), ..draw.stack })
+            };
+            arrow.recoverable = true;
+        }
+        Some(arrow)
+    }
+}
+
+fn still_equipped(draw: &Draw, inventory: &Inventory, mode: GameMode) -> bool {
+    draw.mode == mode && draw.slot == inventory.selected
+        && inventory.slots.get(draw.slot).copied().flatten() == Some(draw.stack)
+}
+
+fn ammo_slot(inventory: &Inventory) -> Option<usize> {
+    inventory.slots.iter().position(|slot| slot.is_some_and(|s| crate::tipped_arrow::is_ammo(s.item) && s.count > 0))
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ArrowEvent {
+    Flying,
+    HitBlock { recoverable: bool },
+    HitItemFrame { frame: crate::item_frame::ItemFrame },
+    HitPainting { index:usize },
+    HitCrystal { pos: IVec3 },
+    HitChorusFlower { pos: IVec3, recoverable: bool },
+    HitMob { index: usize, damage: f32 },
+    HitPlayer { damage:f32 },
+    HitDragon { damage: f32 },
+    HitShulker { index: usize, damage: f32 },
+    HitShulkerBolt { index: usize },
+    Expired,
+}
+
+/// Resolve o primeiro contato dentro do segmento: bloco tem precedência
+/// em empate, alvo morto ou fora de chunk não participa. O jogador não
+/// integra a lista de mobs e nunca recebe sua própria flecha.
+pub fn step_player_arrow(
+    p: &mut Projectile, world: &World, mobs: &[Mob], dt: f32,
+) -> ArrowEvent {
+    step_player_arrow_with_dragon(p, world, mobs, None, dt)
+}
+
+/// Mesmo segmento da flecha comum, com o alvo do chefe se a casca do
+/// End o disponibiliza. Blocos e mobs mantêm precedência nos empates.
+pub fn step_player_arrow_with_dragon(
+    p: &mut Projectile,
+    world: &World,
+    mobs: &[Mob],
+    dragon: Option<&DragonBoss>,
+    dt: f32,
+) -> ArrowEvent {
+    step_player_arrow_with_targets(p,world,mobs,dragon,&[],&[],dt)
+}
+
+pub fn step_player_arrow_with_targets(
+    p:&mut Projectile, world:&World, mobs:&[Mob], dragon:Option<&DragonBoss>,
+    sentries:&[crate::shulker::Sentry], bolts:&[crate::shulker::Bolt], dt:f32,
+)->ArrowEvent {
+    if p.kind!=ProjectileKind::PlayerArrow{return ArrowEvent::Expired;}
+    step_arrow_with_targets(p,world,mobs,dragon,sentries,bolts,None,dt)
+}
+
+/// Same nearest-contact sweep as player arrows, but an ownerless arrow
+/// can collide with the player and never grants player attribution.
+pub fn step_dispenser_arrow(
+    p:&mut Projectile,world:&World,mobs:&[Mob],dragon:Option<&DragonBoss>,
+    sentries:&[crate::shulker::Sentry],bolts:&[crate::shulker::Bolt],player:Option<Aabb>,dt:f32,
+)->ArrowEvent{
+    if p.kind!=ProjectileKind::DispenserArrow{return ArrowEvent::Expired;}
+    step_arrow_with_targets(p,world,mobs,dragon,sentries,bolts,player,dt)
+}
+fn step_arrow_with_targets(
+    p:&mut Projectile,world:&World,mobs:&[Mob],dragon:Option<&DragonBoss>,
+    sentries:&[crate::shulker::Sentry],bolts:&[crate::shulker::Bolt],player:Option<Aabb>,dt:f32,
+)->ArrowEvent{
+    if p.age >= p.lifetime {
+        return ArrowEvent::Expired;
+    }
+    if !dt.is_finite() || dt <= 0.0 {
+        return ArrowEvent::Flying;
+    }
+    let dt = dt.min(0.05);
+    p.age += dt;
+    if p.age >= p.lifetime {
+        return ArrowEvent::Expired;
+    }
+    if is_water(world.get_block(p.pos.block_pos())) {
+        p.vel = p.vel * 0.6_f32.powf(dt * 20.0);
+    }else if p.kind==ProjectileKind::DispenserArrow {
+        p.vel=p.vel*0.99_f32.powf(dt*20.0);
+    }
+    p.vel.y += p.gravity() * dt;
+    if p.kind==ProjectileKind::DispenserArrow{
+        // Arrow start damage is velocity-dependent; engine uses blocks/s.
+        p.damage=(p.vel.length()*0.1).ceil();
+    }
+    let delta = p.vel * dt;
+    let len = delta.length();
+    if !len.is_finite() || len <= 1e-6 {
+        return ArrowEvent::Flying;
+    }
+    let dir = delta * len.recip();
+    let block = raycast_collision(world, p.pos, dir, len);
+    let block_limit = block.map_or(len, |b| b.distance);
+    let frame = world.projectile_hanging_hit(p.pos,dir,block_limit)
+        .filter(|(_,d)|block.is_none()||*d<block_limit);
+    let max = frame.map_or(block_limit,|(_,d)|d);
+    let obstructed=block.is_some()||frame.is_some();
+    let mut hit = mobs.iter().enumerate().filter(|(_, m)| m.health > 0.0 && world.is_resident(m.pos.block_pos()))
+        .filter_map(|(index, m)| {
+            ray_hit_aabb(m.aabb(), p.pos, dir, max)
+                .filter(|&distance| !obstructed || distance < max)
+                .map(|d| (index, d))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    // Sentinel is never used to index mobs; all existing target-order
+    // comparisons remain identical when there is no player collider.
+    if let Some(distance)=player.and_then(|bb|ray_hit_aabb(bb,p.pos,dir,max))
+        .filter(|&d|(!obstructed||d<max)&&hit.is_none_or(|(_,m)|d<m)){
+        hit=Some((usize::MAX,distance));
+    }
+    if !sentries.is_empty() || !bolts.is_empty() {
+        let vanilla_limit=hit.map_or(max,|(_,d)|d);
+        let dragon_distance=dragon.filter(|d|world.dimension==crate::dimension::Dimension::Final
+            && d.health>0. && world.is_resident(d.pos.block_pos()))
+            .and_then(|d|ray_hit_aabb(d.aabb(),p.pos,dir,vanilla_limit));
+        let limit=dragon_distance.unwrap_or(vanilla_limit);
+        let free = hit.is_none() && !obstructed && dragon_distance.is_none();
+        let first_new=sentries.iter().enumerate().filter(|(_,s)|s.health>0. && world.is_resident(s.pos))
+            .filter_map(|(i,s)|ray_hit_aabb(s.bounds(),p.pos,dir,limit).map(|d|(false,i,d)))
+            .chain(bolts.iter().enumerate().filter_map(|(i,b)|ray_hit_aabb(b.bounds(),p.pos,dir,limit).map(|d|(true,i,d))))
+            .filter(|(_,_,d)|free || *d<limit).min_by(|a,b|a.2.total_cmp(&b.2));
+        if let Some((bolt,i,distance))=first_new {
+            if !bolt && sentries[i].is_closed() {
+                // A carapaça fechada rebate a flecha, não toma dano.
+                p.pos = p.pos + dir * (distance - 0.02).max(0.);
+                p.vel = p.vel * -0.25;
+                return ArrowEvent::Flying;
+            }
+            p.pos=p.pos+dir*distance;
+            p.age=p.lifetime;
+            return if bolt {ArrowEvent::HitShulkerBolt{index:i}} else {ArrowEvent::HitShulker{index:i,damage:p.damage}};
+        }
+    }
+    if let Some(dragon) = dragon.filter(|dragon| {
+        world.dimension == crate::dimension::Dimension::Final
+            && dragon.health > 0.0
+            && world.is_resident(dragon.pos.block_pos())
+    }) {
+        let limit = hit.map_or(max, |(_, distance)| distance);
+        let clear_end = !obstructed && hit.is_none();
+        if let Some(distance) = ray_hit_aabb(dragon.aabb(), p.pos, dir, limit)
+            .filter(|&distance| clear_end || distance < limit)
+        {
+            if dragon.phase == DragonPhase::Perched {
+                // Recuar para fora da caixa evita reimpactar no próximo tick.
+                // Se a flecha nasceu dentro da caixa, deixe-a sair sem dano.
+                if distance > 0.0 {
+                    p.pos = p.pos + dir * (distance - 0.02);
+                    p.vel = p.vel * -0.25;
+                } else {
+                    p.pos = p.pos + delta;
+                }
+                return ArrowEvent::Flying;
+            }
+            p.pos = p.pos + dir * distance;
+            p.age = p.lifetime;
+            return ArrowEvent::HitDragon { damage: p.damage };
+        }
+    }
+    if let Some((index, distance)) = hit {
+        p.pos = p.pos + dir * distance;
+        p.age = p.lifetime; // impacto terminal mesmo se chamado de novo
+        return if index==usize::MAX{ArrowEvent::HitPlayer{damage:p.damage}}else{ArrowEvent::HitMob { index, damage: p.damage }};
+    }
+    if let Some((frame,distance))=frame {
+        p.pos=p.pos+dir*distance;
+        p.age=p.lifetime;
+        return match frame {crate::painting::HangingTarget::Frame(frame)=>ArrowEvent::HitItemFrame{frame},crate::painting::HangingTarget::Painting(index)=>ArrowEvent::HitPainting{index}};
+    }
+    if let Some(block) = block {
+        let contact = p.pos + dir * block.distance;
+        if block.id == END_CRYSTAL && world.is_resident(block.block) {
+            // Foi o primeiro impacto na caixa do cristal. A flecha
+            // desaparece; não se aplica a recuperação de bloco comum.
+            p.pos = contact;
+            p.age = p.lifetime;
+            return ArrowEvent::HitCrystal { pos: block.block };
+        }
+        let normal = Vec3::new(block.normal.x as f32, block.normal.y as f32, block.normal.z as f32);
+        let drop = if p.recoverable && world.is_resident(block.block) {
+            [contact + normal * 0.15, contact - dir * 0.18, contact - dir * 0.36]
+                .into_iter()
+                .find(|spot| {
+                    world.is_resident(spot.block_pos()) && !overlaps_solid(world, *spot, 0.12)
+                        && raycast_collision(world, *spot, contact - *spot, (contact - *spot).length())
+                            .is_none_or(|h| h.distance + 1e-4 >= (contact - *spot).length())
+                })
+        } else {
+            None
+        };
+        p.pos = drop.unwrap_or(contact);
+        p.age = p.lifetime;
+        return if block.id == crate::block::CHORUS_FLOWER {
+            ArrowEvent::HitChorusFlower { pos: block.block, recoverable: drop.is_some() }
+        } else {
+            ArrowEvent::HitBlock { recoverable: drop.is_some() }
+        };
+    }
+    p.pos = p.pos + delta;
+    ArrowEvent::Flying
+}
+
+#[cfg(test)]
+mod frame_projectile_gate {
+    use super::*;
+    use crate::{block::STONE, item_frame::ItemFrame, mobs::MobKind};
+    #[test]
+    fn swept_frame_collision_has_block_mob_and_side_precedence(){
+        let mut world=World::new(81);
+        let support=IVec3::new(8,160,8);
+        world.set_block_quiet(support,STONE);
+        let frame=ItemFrame::placed(support+IVec3::new(0,0,1),IVec3::new(0,0,1)).unwrap();
+        assert!(world.place_item_frame(frame));
+        let anchor=frame.center();
+        let from=anchor+Vec3::new(0.,0.,3.);
+        let shot=||Projectile::new(ProjectileKind::PlayerArrow,from,Vec3::new(0.,0.,-75.),4.);
+        assert_eq!(step_player_arrow(&mut shot(),&world,&[],0.05),ArrowEvent::HitItemFrame{frame});
+        let wall=IVec3::new(8,160,10);
+        world.set_block_quiet(wall,STONE);
+        assert!(matches!(step_player_arrow(&mut shot(),&world,&[],0.05),ArrowEvent::HitBlock{..}));
+        world.set_block_quiet(wall,crate::block::AIR);
+        let mob=Mob::new(MobKind::Cow,Vec3::new(anchor.x,anchor.y-0.6,anchor.z+1.5),1);
+        assert!(matches!(step_player_arrow(&mut shot(),&world,&[mob],0.05),ArrowEvent::HitMob{index:0,..}));
+        let mut side=Projectile::new(ProjectileKind::PlayerArrow,anchor+Vec3::new(2.,0.,0.),Vec3::new(-50.,0.,0.),4.);
+        assert_eq!(step_player_arrow(&mut side,&world,&[],0.05),ArrowEvent::HitItemFrame{frame});
+        let mut egg=Projectile::new(ProjectileKind::Egg,from,Vec3::new(0.,0.,-75.),0.);
+        assert_eq!(crate::endgame::step_projectile(&mut egg,&world,Vec3::ZERO,false,0.05),
+            crate::endgame::ProjectileEvent::HitItemFrame(frame));
+        world.set_block_quiet(wall,STONE);
+        assert!(world.explode_item_frames(from,6.,true).is_empty());
+        assert_eq!(world.item_frames(),&[frame]);
+        assert_eq!(world.explode_item_frames(from,6.,false),vec![frame]);
+        assert!(world.item_frames().is_empty());
+        println!("FRAME_PROJECTILE_SWEEP_OK first_frame=1 wall=1 mob=1 side=1 egg=1 cover=1");
+    }
+}

@@ -25,13 +25,13 @@ const CELL_W: usize = 300;
 const CELL_H: usize = 320;
 const VIEWS: usize = 5; // frente | lado | 3/4 | trás | baixo
 const COLS: usize = 2 * VIEWS; // 2 mobs por linha
-const ROWS: usize = 6; // 12 mobs / 2
+const ROWS: usize = ALL_MOBS.len().div_ceil(2);
 
 fn params_for(kind: MobKind) -> MobModelParams {
     let mut p = MobModelParams::idle();
     match kind {
         // Braços esticados como no jogo.
-        MobKind::Zombie | MobKind::PigZombie => {
+        MobKind::Zombie | MobKind::Husk | MobKind::PigZombie => {
             p.pose.arm_l = 1.45;
             p.pose.arm_r = 1.45;
         }

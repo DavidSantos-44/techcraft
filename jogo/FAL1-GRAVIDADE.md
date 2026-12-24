@@ -1,0 +1,13 @@
+# Protótipo de persistência de queda, sem ligar à casca
+
+Novos saves versionam para **v24 exclusivamente enquanto houver registro de queda ou pendência**, por dimensão, usando a moldura opcional de entidades de chão. v16–23 sem registros conservam o caminho/bytes do writer. Leitores até v23 rejeitam v24 no cabeçalho em vez de abrirem um buraco sem entidade. Na mudança 16–23→24 e 24→versão anterior após o último registro, o caminho de save gera o backup da versão que foi substituída.
+
+FAL1: número/dimensões (máximo 3, ordenadas), tamanho delimitado e contagem, registro tagged. Voo: serial não zero/único naquela dimensão, BlockId de areia ou cascalho, x/z inteiros, y e vy reais finitos e limitados, flag de pausa de carga. Pendência: posição xyz, atraso restante e pausa, sem posse separada do voxel. Valida tags, contagens, dimensões, limites e consistência do estado de pausa por chunk. Dados truncados, FAL1 repetido, v24 sem FAL1 e valores não finitos são rejeitados. Nada anexado ao codec antes de validar a seção de destino.
+
+## Contrato de integração ainda não conectado
+
+- A lista do World é instantâneo para carga/save, não um segundo simulador. Antes de gravar, capturar a lista viva de cada dimensão; se qualquer captura devolver None ou validação falhar, cancelar todo o save, nunca escrever sem o FAL1. No load, take_falling_records exatamente uma vez e restaurar fila/ativos; em falha, abortar carregamento/commit. Não rodar o simulador simultaneamente no arquivo e na lista viva. O arquivo só baixa de volta para v16–23 depois que a posição final/drop está persistida e o novo snapshot não contém entidade viva.
+- A saída lógica do streamer não remove chunks editados do World; preserva a origem removida para evitar regeneração duplicada. Mesmo se os voxels estiverem guardados, avise notify_chunk_unloaded quando deixam a atividade. No retorno real, notify_chunk_loaded retoma do y/vy anterior. Se um futuro streamer retirar chunks editados da memória, a transação deve persistir seus voxels/edições com o FAL1; salvar só a entidade não é seguro.
+- Não lançar preview sem conectar as quatro rotas: frame/tick, render do cubo, persistência de ativos/inativos, fan-out de edição/light/drop. Este patch valida a fronteira do codec em mundos descartáveis, **não anuncia que a casca atual já guarda quedas**. Nada de abrir saves pessoais.
+
+O snapshot retorna None se o chunk editado de uma entidade não estiver armazenado no World. O codec também rejeita registros de voo sem o chunk editado correspondente. O teste distingue uma coluna apenas fria (save permitido) de uma fisicamente removida (save deve ser cancelado), e confirma que a retomada usa o y/vy reais.

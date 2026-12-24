@@ -1070,27 +1070,33 @@ pub fn invalidar_copas(
             }
         }
         type Conjunto<T> = HashSet<T, std::hash::BuildHasherDefault<HashRapido>>;
-        // Posição sensível -> índice da âncora que ela mata.
-        let mut sensiveis: std::collections::HashMap<[i32; 3], usize,
+        // Marca o voxel editado, não um único índice de copa: uma
+        // edição pode atingir duas âncoras vizinhas na vertical.
+        let mut sensiveis: std::collections::HashMap<[i32; 3], bool,
             std::hash::BuildHasherDefault<HashRapido>> =
             std::collections::HashMap::with_capacity_and_hasher(copas.len() * 2, Default::default());
-        for (i, ancora) in copas.iter().enumerate() {
-            sensiveis.insert(*ancora, i);
-            sensiveis.insert([ancora[0], ancora[1] - 1, ancora[2]], i);
+        let mut baixos = [i32::MAX; 3];
+        let mut altos = [i32::MIN; 3];
+        for &[x,y,z] in copas.iter() {
+            sensiveis.insert([x,y,z], false);
+            sensiveis.insert([x,y-1,z], false);
+            baixos = [baixos[0].min(x), baixos[1].min(y-1), baixos[2].min(z)];
+            altos = [altos[0].max(x), altos[1].max(y), altos[2].max(z)];
         }
         let chunks: Conjunto<[i32; 2]> = descarregados.iter().copied().collect();
-        let mut morta = vec![false; copas.len()];
         for e in edicoes {
-            if let Some(&i) = sensiveis.get(e) {
-                morta[i] = true;
+            let [x,y,z] = *e;
+            // Lotes distantes não precisam sequer entrar no hash.
+            if x < baixos[0] || x > altos[0] || z < baixos[2] || z > altos[2]
+                || y < baixos[1] || y > altos[1] { continue; }
+            if let Some(editada) = sensiveis.get_mut(e) {
+                *editada = true;
             }
         }
-        let mut i = 0;
-        copas.retain(|ancora| {
-            let viva = !morta[i]
-                && !chunks.contains(&[ancora[0].div_euclid(16), ancora[2].div_euclid(16)]);
-            i += 1;
-            viva
+        let editada = |p| sensiveis.get(&p).copied().unwrap_or(false);
+        copas.retain(|&[x,y,z]| {
+            !editada([x,y,z]) && !editada([x,y-1,z])
+                && !chunks.contains(&[x.div_euclid(16), z.div_euclid(16)])
         });
         return;
     }
@@ -2063,6 +2069,20 @@ mod testes {
             assert!(buffer[..n].iter().all(|p| p.tipo != TipoParticula::Folha),
                 "save novo emitiu folha de âncora do mundo anterior");
         }
+    }
+
+    #[test]
+    fn invalidar_copas_equivale_com_ancoras_sobrepostas_e_chunks_negativos() {
+        let base = vec![[-1,64,-1], [-1,65,-1], [-1,64,-1], [20,64,3],[-20,64,-30],[0,64,0]];
+        let mut curta = base.clone();
+        let mut longa = base;
+        let mut edicoes = vec![[-1,64,-1]];
+        let descarregados = [[-2,-2]];
+        invalidar_copas(&mut curta, &edicoes, &descarregados);
+        edicoes.extend((0..40).map(|i| [1000+i,64,1000]));
+        invalidar_copas(&mut longa, &edicoes, &descarregados);
+        assert_eq!(curta, [[20,64,3],[0,64,0]]);
+        assert_eq!(longa, curta);
     }
 
     #[test]

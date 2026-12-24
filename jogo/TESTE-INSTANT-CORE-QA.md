@@ -1,0 +1,7 @@
+# Cura/dano instantâneo — núcleo QA
+Referência Java 1.21.1 oficial: HealOrHarmMobEffect, LivingEntity.isInvertedHealAndHarm, Arrow.doPostHurtEffects, AreaEffectCloud.tick, ThrownPotion.applySplash; inspeção de classes/mappings verificados pela SHA1 publicada.
+- Quatro conteúdos canônicos (cura/dano I/II): cura 4<<amplificador, dano 6<<amplificador; inversão troca a função, não apenas o sinal, e aplicação indireta arredonda depois do fator: int(fator*nominal+0.5).
+- O código antigo de jogador mantinha fração de HP em poção arremessável; usa agora o mesmo cálculo do mob. A tag local inverted_healing_and_harm decide a inversão dos mobs comuns, com fallback dos seis mortos-vivos já representados.
+- Distingue resultado Heal e Damage, source Magic sem entidade direta e IndirectMagic com entidade direta; owner desconhecido continua desconhecido. Não afirma que todos os consumidores do motor transportam a fonte ou que loot/proteção já seguem todas as regras.
+- A nuvem invoca o efeito instantâneo com fator .5; a flecha, ao acertar, cadastra MobEffectInstance por pelo menos 1 tick e o instantâneo ocorre ao atualizar o efeito (Magic), não no solver do impacto. Não ativa IDs reservados de flecha/persistente instantânea até integração de tick/atribuição; não usa o resultado da rotina antiga imediata para fingir equivalência.
+- Sem novo esquema, assets, IDs, render ou cenas. Somente núcleo/testes, evitando codegen App concorrente. A matriz de 3.096 casos e provas reais de arredondamento/override local são CPU, não FPS.
