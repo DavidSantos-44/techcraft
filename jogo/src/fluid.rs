@@ -235,6 +235,7 @@ pub struct FluidSystem {
     /// interior e adiciona no máximo 64 candidatos à fila normal.
     reopened_interior: VecDeque<ChunkPos>,
     #[cfg(test)] qa_canonical:Option<CanonicalLightQa>,
+    #[cfg(all(test,feature="experimental-natural-springs"))] qa_fluid_worker:Option<crate::spring_fluid_relight_worker_qa::WorkerLane>,
     #[cfg(test)] qa_legacy_light_units:usize,
 }
 
@@ -249,6 +250,18 @@ impl FluidSystem {
         assert!(!boundary_closure_enabled(),"não misturar dois candidatos de luz");
         assert_eq!(self.light_backlog(),0);self.qa_canonical=Some(CanonicalLightQa::default());
     }
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_enable_fluid_worker(&mut self,identity:crate::spring_runtime::Identity,epoch:u64){
+        self.qa_enable_canonical_light();
+        assert!(self.qa_fluid_worker.is_none());
+        self.qa_fluid_worker=Some(crate::spring_fluid_relight_worker_qa::WorkerLane::new(identity,epoch));
+    }
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_fluid_worker_metrics(&self)->crate::spring_fluid_relight_worker_qa::WorkerMetrics{
+        self.qa_fluid_worker.as_ref().unwrap().metrics()
+    }
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_fluid_worker_idle(&self)->bool{self.qa_fluid_worker.as_ref().unwrap().idle()}
     #[cfg(test)]
     pub(crate) fn qa_relight_units(&self)->usize{
         self.qa_canonical.as_ref().map_or(self.qa_legacy_light_units,|s|s.stats[1]+s.stats[3])
@@ -372,6 +385,10 @@ impl FluidSystem {
     fn process_light_budgeted<const SELECTIVE: bool>(
         &mut self, world: &mut World, center: Option<ChunkPos>,
     ) -> Vec<ChunkPos> {
+        #[cfg(all(test,feature="experimental-natural-springs"))]
+        if let Some(worker)=self.qa_fluid_worker.as_mut(){
+            return worker.advance(world,&mut self.light_pending,&mut self.light_queued);
+        }
         let start = Instant::now();
         let mut done = Vec::new();
         loop {

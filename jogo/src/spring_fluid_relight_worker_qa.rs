@@ -339,3 +339,110 @@ fn canonical_fluid_worker_retire_backpressure_stale(){
     let (n,_)=finish_retire(&mut retire);assert_eq!(n,2);assert_eq!(retire.peak_count,8);assert!(retire.peak_bytes<=RETIRE_BYTES&&retire.channels.is_empty());
     println!("SPRING_FLUID_WORKER_RETIRE_BACKPRESSURE_OK cap=8 peak_bytes={} blocked=1 stale_retired=1 source14to0=1 worker_released=10 fifo=1 no_partial=1",retire.peak_bytes);
 }
+
+enum Phase{
+    Idle,Capturing(Capture),Working(std::thread::JoinHandle<(Batch,usize,f64)>),Ready(Batch),Veto(Batch),
+    Releasing{worker:std::thread::JoinHandle<(usize,f64)>,resume:Option<Batch>,discard:bool},
+}
+#[derive(Clone,Copy,Debug,Default)]
+pub(crate) struct WorkerMetrics{
+    pub(crate) captures:usize,pub(crate) copies:usize,pub(crate) polls:usize,pub(crate) jobs:usize,
+    pub(crate) committed:usize,pub(crate) stale:usize,pub(crate) discarded:usize,
+    pub(crate) missing:usize,pub(crate) veto:usize,pub(crate) worker_fail:usize,pub(crate) peak_pending:usize,
+    pub(crate) cache_hits:usize,pub(crate) cache_peak:usize,pub(crate) evictions:usize,pub(crate) worker_ms_max:f64,
+    pub(crate) released:usize,pub(crate) retire_peak_count:usize,pub(crate) retire_peak_bytes:usize,
+    pub(crate) release_jobs:usize,pub(crate) release_worker_max_ms:f64,pub(crate) blocked:usize,
+}
+/// QA App lane only. No publication or removal from FIFO before exact
+/// commit, bounded discard/retire, one worker permit and nonblocking poll.
+pub(crate) struct WorkerLane{identity:Identity,epoch:u64,cache:Cache,phase:Phase,stats:WorkerMetrics,retire:RetireQueue}
+impl WorkerLane{
+    pub(crate) fn new(identity:Identity,epoch:u64)->Self{Self{identity,epoch,cache:Cache::new(identity,epoch),phase:Phase::Idle,stats:WorkerMetrics::default(),retire:RetireQueue::new()}}
+    pub(crate) fn metrics(&self)->WorkerMetrics{
+        let mut s=self.stats;s.cache_hits=self.cache.hits;s.cache_peak=self.cache.peak;s.evictions=self.cache.evictions;
+        s.retire_peak_count=self.retire.peak_count;s.retire_peak_bytes=self.retire.peak_bytes;s
+    }
+    pub(crate) fn idle(&self)->bool{matches!(self.phase,Phase::Idle)&&self.retire.channels.is_empty()}
+    fn capture(&mut self,mut cap:Capture,world:&World)->Phase{
+        self.stats.captures+=1;
+        let Some((done,copies))=cap.step(&mut self.cache,world)else{self.stats.veto+=1;return Phase::Idle;};
+        assert!(copies<=1);self.stats.copies+=copies;
+        if done{
+            self.stats.jobs+=1;let retired=self.retire.take();let main=std::thread::current().id();
+            Phase::Working(std::thread::spawn(move||{let (count,ms)=worker_release(retired,main);(cap.compute(),count,ms)}))
+        }else{Phase::Capturing(cap)}
+    }
+    fn release(&mut self,resume:Option<Batch>,discard:bool)->Phase{
+        assert!(!self.retire.channels.is_empty());self.stats.release_jobs+=1;
+        let retired=self.retire.take();let main=std::thread::current().id();
+        Phase::Releasing{worker:std::thread::spawn(move||worker_release(retired,main)),resume,discard}
+    }
+    fn record_release(&mut self,count:usize,ms:f64){self.stats.released+=count;self.stats.release_worker_max_ms=self.stats.release_worker_max_ms.max(ms);}
+    fn discard(&mut self,mut batch:Batch)->Phase{
+        while let Some(stage)=batch.finals.pop_front(){
+            let bytes=stage.light.0.capacity()+stage.light.1.capacity();
+            if !self.retire.accepts(bytes){
+                batch.finals.push_front(stage);
+                if self.retire.channels.is_empty(){self.stats.veto+=1;return Phase::Veto(batch);}
+                return self.release(Some(batch),true);
+            }
+            self.retire.push(stage.light);self.stats.discarded+=1;
+        }
+        Phase::Idle
+    }
+    pub(crate) fn advance(&mut self,world:&mut World,pending:&mut VecDeque<ChunkPos>,queued:&mut HashSet<ChunkPos>)->Vec<ChunkPos>{
+        self.stats.peak_pending=self.stats.peak_pending.max(pending.len());
+        if !valid_world(self.identity,world){self.stats.veto+=1;return Vec::new();}
+        let mut notices=Vec::new();
+        let state=std::mem::replace(&mut self.phase,Phase::Idle);
+        self.phase=match state{
+            Phase::Idle=>{
+                for _ in 0..4{
+                    if !pending.front().is_some_and(|p|!world.contains_chunk(*p)){break;}
+                    let p=pending.pop_front().unwrap();assert!(queued.remove(&p));self.stats.missing+=1;
+                }
+                let targets:Vec<_>=pending.iter().take(BATCH).take_while(|p|world.contains_chunk(**p)).copied().collect();
+                if targets.is_empty(){if self.retire.channels.is_empty(){Phase::Idle}else{self.release(None,false)}}
+                else if let Some(cap)=Capture::new(self.identity,self.epoch,world,targets){self.capture(cap,world)}
+                else{self.stats.veto+=1;Phase::Idle}
+            }
+            Phase::Capturing(cap)=>self.capture(cap,world),
+            Phase::Working(worker)=>{
+                self.stats.polls+=1;
+                if worker.is_finished(){
+                    match worker.join(){
+                        Ok((batch,count,ms))=>{self.record_release(count,ms);self.stats.worker_ms_max=self.stats.worker_ms_max.max(batch.worker_ms);Phase::Ready(batch)}
+                        Err(_)=>{self.stats.worker_fail+=1;Phase::Idle}
+                    }
+                }else{Phase::Working(worker)}
+            }
+            Phase::Ready(mut batch)=>{
+                let mut stale=false;let mut blocked=false;
+                for _ in 0..4{
+                    let Some(stage)=batch.finals.pop_front()else{break;};
+                    let Some(&expected)=pending.front()else{self.stats.veto+=1;batch.finals.push_front(stage);stale=true;break;};
+                    match stage.commit_profiled(self.identity,self.epoch,expected,world,Some(&mut self.retire)){
+                        RetireOutcome::Published(_)=>{pending.pop_front();assert!(queued.remove(&expected));notices.push(expected);self.stats.committed+=1;}
+                        RetireOutcome::Stale(_)=>{self.stats.stale+=1;stale=true;break;}
+                        RetireOutcome::Blocked(stage)=>{batch.finals.push_front(stage);self.stats.blocked+=1;blocked=true;break;}
+                    }
+                }
+                if stale{self.discard(batch)}
+                else if blocked{
+                    if self.retire.channels.is_empty(){self.stats.veto+=1;Phase::Veto(batch)}
+                    else{self.release(Some(batch),false)}
+                }
+                else if batch.finals.is_empty(){Phase::Idle}
+                else{Phase::Ready(batch)}
+            }
+            Phase::Veto(batch)=>Phase::Veto(batch),
+            Phase::Releasing{worker,resume,discard}=>{
+                self.stats.polls+=1;
+                if worker.is_finished(){
+                    match worker.join(){Ok((count,ms))=>self.record_release(count,ms),Err(_)=>{self.stats.worker_fail+=1;}}
+                    match resume{Some(batch) if discard=>self.discard(batch),Some(batch)=>Phase::Ready(batch),None=>Phase::Idle}
+                }else{Phase::Releasing{worker,resume,discard}}
+            }
+        };notices
+    }
+}
