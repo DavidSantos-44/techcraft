@@ -93,9 +93,12 @@ fn instrument_table()->&'static [Option<Instrument>]{
             (512,514,"purpur_pillar"),(515,517,"purpur_slab"),(518,557,"purpur_stairs"),
             (558,563,"end_rod"),(566,569,"ender_chest"),(614,621,"bee_nest"),(622,629,"beehive"),
         ]{for n in start..=end{set(BlockId(n),name);}}
-        for n in WATER_FLOWING.0..=WATER_FALLING.0{set(BlockId(n),"water");}
-        for n in LAVA_FLOWING.0..=LAVA_FALLING.0{set(BlockId(n),"lava");}
-        for n in [WATER,LAVA]{set(n,if n==WATER{"water"}else{"lava"});}
+        // All recognized fluid states share the audited instrument of
+        // their fluid identity, including the isolated Nether QA levels.
+        for n in 0..table_len{
+            let id=BlockId(n as u16);
+            if let Some((kind,_,_))=fluid_info(id){set(id,match kind{FluidKind::Water=>"water",FluidKind::Lava=>"lava"});}
+        }
         for n in DRAGON_HEAD.0..=DRAGON_HEAD_LAST.0{set(BlockId(n),"dragon_head");}
         for n in FIRST..=LAST{set(BlockId(n),"note_block");}
         // Java 1.21.1: these registrations use fresh Properties with
@@ -178,6 +181,10 @@ mod tests{
             assert_eq!(below(BlockId(n)),Some(Harp),"cacau preservado");
         }
         for n in crate::sweet_berry::FIRST.0..=crate::cave_vine::LAST.0 {assert_eq!(below(BlockId(n)),Some(Harp),"flora auditada");}
+        for n in 0..BlockRegistry::new().len(){
+            let id=BlockId(n as u16);
+            if is_fluid(id){assert_eq!(below(id),Some(Harp),"fluid identity {id:?}");}
+        }
         for n in 0..4{assert_eq!(top(BlockId(DRAGON_HEAD.0+n)),Some(Dragon));}
         for n in 4..8{assert_eq!(top(BlockId(DRAGON_HEAD.0+n)),None);}
         assert_eq!(top(WITHER_SKULL),Some(WitherSkeleton));

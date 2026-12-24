@@ -29,6 +29,16 @@ fn fatal(message: &str) -> ! {
 fn main() {
     use jogo_voxel::launch_root::{select_process,install_process_binding,CHECK_ARG};
     let check=std::env::args_os().skip(1).eq([std::ffi::OsString::from(CHECK_ARG)]);
+    #[cfg(feature="qa-nether-lava-save")]
+    let lava_probe=std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-lava-v113-probe")]);
+    #[cfg(all(feature="qa-nether-lava-save",feature="render"))]
+    let lava_app_probe=std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-lava-v113-app-probe")]);
+    #[cfg(feature="qa-nether-lava-save")]
+    let lava_probe_early=std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-lava-v113-probe-early")]);
+    // Early lava scope lookup must freeze it OFF. Do not initialize
+    // ClassTable before the independent redstone binding is installed.
+    #[cfg(feature="qa-nether-lava-save")]
+    if lava_probe_early{assert!(!jogo_voxel::lava_runtime::enabled());}
     // Validação antes de qualquer log/config/save. Um lançamento
     // geral inválido jamais cai na pasta do executável.
     let binding=match select_process(){
@@ -42,6 +52,17 @@ fn main() {
     }
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
+    }
+    #[cfg(all(feature="qa-nether-lava-save",feature="render"))]
+    if lava_app_probe{
+        if let Err(e)=jogo_voxel::render::qa_lava_v113_app_probe(){eprintln!("LAVA_APP_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
+    #[cfg(feature="qa-nether-lava-save")]
+    if lava_probe||lava_probe_early{
+        let result=jogo_voxel::lava_runtime::process_probe();
+        if let Err(e)=result{eprintln!("LAVA_RUNTIME_REFUSED {e}");std::process::exit(1);}
+        return;
     }
     if check{
         let cwd=std::env::current_dir().expect("cwd verificado");
@@ -96,6 +117,15 @@ fn main() {
                 }
                 println!("REDSTONE_ROOT_DVXL enabled={} same_fixture=1 version=111 {}",u8::from(enabled),if enabled{"opened"}else{"refused"});
             }
+        }
+        #[cfg(feature="qa-nether-lava-save")]
+        {
+            let enabled=jogo_voxel::lava_runtime::enabled();
+            let reg=jogo_voxel::block::BlockRegistry::new();
+            let redstone=jogo_voxel::block::qa_redstone_block_enabled();
+            assert_eq!(reg.len(),if enabled{982}else if redstone{947}else{941});
+            assert_eq!(jogo_voxel::block::is_lava(jogo_voxel::block::BlockId(975)),enabled);
+            println!("LAVA_ROOT_SCOPE enabled={} registry={} redstone={}",enabled as u8,reg.len(),redstone as u8);
         }
         #[cfg(feature="qa-light-boundary-closure")]
         {

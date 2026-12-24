@@ -56,6 +56,8 @@ pub mod crafting;
 pub mod compass;
 pub mod diag;
 pub mod launch_root;
+#[cfg(feature="qa-nether-lava-save")]
+pub mod lava_runtime;
 pub mod digital;
 pub mod dimension;
 pub mod ecossistema;

@@ -325,6 +325,8 @@ impl Chunk {
     }
 
     pub fn set(&mut self, x: i32, y: i32, z: i32, id: BlockId) {
+        #[cfg(feature="qa-nether-lava-save")]
+        if crate::lava_runtime::extended(id)&&!crate::lava_runtime::enabled(){return;}
         if Self::in_bounds(x, y, z) {
             let i = Self::index(x, y, z);
             let old = self.blocks[i];
@@ -500,6 +502,8 @@ impl Chunk {
             let mut sections = [SectionSummary::default(); SECTIONS_PER_CHUNK];
             let mut reopened_flow_mask = 0u16;
             for (i, &id) in blocks.iter().enumerate() {
+                #[cfg(feature="qa-nether-lava-save")]
+                if crate::lava_runtime::extended(id)&&!crate::lava_runtime::enabled(){return None;}
                 let section = i / SECTION_VOLUME;
                 sections[section].add(table, id, 1);
                 if reopened_flow_mask & (1 << section) == 0

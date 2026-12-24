@@ -1,0 +1,113 @@
+name: "TechCraft QA: G25 coabitação V111/V113"
+on:
+  push:
+    branches: ['dot/qa-geral25-lava-v113-stack']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  scope:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Sintaxe launcher, montagem e cópia
+        shell: pwsh
+        run: |
+          foreach($name in @('Jogar-Geral.ps1','monta-previa-geral.ps1','prepare-geral25-scenes.ps1','prepare-geral26-scenes.ps1')){
+            $tokens=$null;$errs=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path 'jogo/qa/visual-b' $name),[ref]$tokens,[ref]$errs) | Out-Null
+            if($errs.Count){$errs | Out-String | Write-Output;throw "Script $name inválido"}
+          }
+      - name: Stage V111 e V113 test-only
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='qa-redstone-block,qa-light-boundary-closure,qa-nether-lava-save'
+          $env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT=Join-Path $env:RUNNER_TEMP ('tc-g25-rsb-'+[guid]::NewGuid().ToString('N'))
+          $env:TECHCRAFT_TEST_LAVA_PREP_ROOT=Join-Path $env:RUNNER_TEMP ('tc-g25-lava-'+[guid]::NewGuid().ToString('N'))
+          "TECHCRAFT_TEST_REDSTONE_PREP_ROOT=$env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TECHCRAFT_TEST_LAVA_PREP_ROOT=$env:TECHCRAFT_TEST_LAVA_PREP_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $o=@(cargo +stable test --locked --no-default-features --features $features --lib redstone_block_prepare_disposable_scene -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not ($o -cmatch 'REDSTONE_BLOCK_PREPARE_OK')){throw 'V111 stage'}
+          $o=@(cargo +stable test --locked --no-default-features --features $features --lib lava_v113_prepare_disposable_scene -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not ($o -cmatch 'LAVA_V113_STAGE_OK')){throw 'V113 stage'}
+      - name: Cópia real de quatro arquivos, sem overwrite
+        shell: pwsh
+        run: |
+          . ./jogo/qa/visual-b/prepare-geral26-scenes.ps1
+          $copy=Join-Path $env:RUNNER_TEMP ('tc-g25-lava-copy-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path (Join-Path $copy 'mundos') | Out-Null
+          $r=Add-Geral26Scenes $copy $env:TECHCRAFT_TEST_LAVA_PREP_ROOT
+          if($r.Worlds.Count -ne 1 -or $r.Hashes.Count -ne 4){throw 'Lista/cópia V113'}
+          $rejected=$false
+          try{Add-LavaV113Scene $copy $env:TECHCRAFT_TEST_LAVA_PREP_ROOT|Out-Null}catch{$rejected=$true}
+          if(-not $rejected){throw 'Overwrite não recusado'}
+          foreach($k in $r.Hashes.Keys){if((Get-FileHash -LiteralPath (Join-Path $copy $k)).Hash -cne $r.Hashes[$k]){throw 'Cópia alterada'}}
+          Write-Output 'GENERAL_G25_V113_COPY_OK files=4 overwrite_refused=1'
+          # Exercise the actual launcher functions, not a parallel
+          # reimplementation; the Rust process gate independently verifies
+          # the same capabilities and roots on the real executable.
+          . ./jogo/qa/visual-b/Liga-Raiz-Geral.ps1
+          $tokens=$null;$errs=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'jogo/qa/visual-b/Jogar-Geral.ps1'),[ref]$tokens,[ref]$errs)
+          foreach($name in @('Test-LavaStage','Set-LavaStageFlags')){
+            $node=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true)
+            if(-not $node){throw "Função launcher ausente: $name"}
+            . ([scriptblock]::Create($node.Extent.Text))
+          }
+          $worlds=Join-Path $copy 'mundos'
+          $m=[pscustomobject]@{tipo='previa-geral-26';lava_qa=$true}
+          if((Test-LavaStage $copy $worlds $m $false) -ne 2 -or (Test-LavaStage $copy $worlds $null $true) -ne 1){throw 'Capability V113 launcher'}
+          $env:TECHCRAFT_QA_REDSTONE_BLOCK='1'
+          $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$copy
+          $env:TECHCRAFT_QA_LIGHT_CLOSURE='1'
+          $env:TECHCRAFT_QA_DIRECT_SKY='1'
+          Set-LavaStageFlags 2 $copy
+          if($env:TECHCRAFT_QA_LAVA_V113 -cne '1' -or $env:TECHCRAFT_QA_LAVA_V113_ROOT -cne $copy){throw 'Flags V113 T'}
+          Set-LavaStageFlags 1 $copy
+          if($env:TECHCRAFT_QA_LAVA_V113 -or $env:TECHCRAFT_QA_LAVA_V113_ROOT -or $env:TECHCRAFT_QA_REDSTONE_BLOCK -cne '1' -or $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT -cne $copy -or $env:TECHCRAFT_QA_LIGHT_CLOSURE -cne '1' -or $env:TECHCRAFT_QA_DIRECT_SKY -cne '1'){throw 'Flag V113 vazou ou interferiu'}
+          foreach($bad in @([pscustomobject]@{tipo='previa-geral-25';lava_qa=$true},[pscustomobject]@{tipo='previa-geral-26';lava_qa=$false})){
+            $refused=$false;try{Test-LavaStage $copy $worlds $bad $false|Out-Null}catch{$refused=$true}
+            if(-not $refused){throw 'Manifesto V113 incompleto aceito'}
+          }
+          $marker=Join-Path $worlds 'qa-lava-nether-v113/qa-lava-v113-world.txt'
+          $saved=[IO.File]::ReadAllBytes($marker)
+          [IO.File]::WriteAllBytes($marker,[byte[]](1,2,3))
+          $refused=$false;try{Test-LavaStage $copy $worlds $m $false|Out-Null}catch{$refused=$true}
+          [IO.File]::WriteAllBytes($marker,$saved)
+          if(-not $refused){throw 'Marker V113 incompleto aceito'}
+          Write-Output 'GENERAL_G26_V113_LAUNCHER_OK preflight_off=1 T_flags=1 redstone_preserved=1 relight_preserved=1 negatives=3'
+
+      - name: Executável com todas as features G25 mais V113
+        working-directory: jogo
+        run: cargo +stable build --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-nether-lava-save --bin jogo-voxel-david
+      - name: Processo real T/N/S/M e App, mixed V111/V113 e negativas
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $o=@(python qa/lava-v113/process_scope.py target/debug/jogo-voxel-david.exe $env:TECHCRAFT_TEST_LAVA_PREP_ROOT $env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT --app)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not ($o -cmatch 'LAVA_G25_COHABIT_OK') -or -not ($o -cmatch 'LAVA_PE_STACK reserve=') -or -not ($o -cmatch 'LAVA_RUNTIME_PHASE_OK phase=dry_reopen version=113') -or -not ($o -cmatch 'LAVA_APP_PHASE_OK phase=first_load') -or -not ($o -cmatch 'LAVA_V113_V111_MIXED_OK') -or -not ($o -cmatch 'LAVA_G25_SHAPE_SCOPE_OK on=1 levels=7 non_cube=7') -or -not ($o -cmatch 'LAVA_G25_SHAPE_SCOPE_OK on=0 levels=7 non_cube=0') -or -not ($o -cmatch 'LAVA_G25_APP_SWITCH_OK') -or -not ($o -cmatch 'LAVA_APP_T_OK')){throw 'Coabitação não comprovada'}
+      - name: Regressões headless e água
+        working-directory: jogo
+        run: cargo +stable test --locked --no-default-features --features qa-redstone-block,qa-light-boundary-closure,qa-nether-lava-save --lib --test dot_backup_versoes --test dot_rio_proveniencia --test dot_lava_runtime_off
+      - name: Lib/bin comuns
+        working-directory: jogo
+        run: cargo +stable check --locked --features render --lib --bin jogo-voxel-david

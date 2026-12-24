@@ -2489,6 +2489,8 @@ struct App {
     recipe_discovery: crate::vanilla_data::recipe_discovery::DiscoverySession,
     advancement_scope:Option<std::path::PathBuf>,
     advancement_session:Option<crate::advancement_qa::Session>,
+    #[cfg(feature="qa-nether-lava-save")]
+    lava_session:Option<crate::lava_runtime::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
@@ -2811,6 +2813,8 @@ impl App {
             recipe_discovery: Default::default(),
             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
             advancement_session:None,
+            #[cfg(feature="qa-nether-lava-save")]
+            lava_session:None,
             magic_qa:None,
             #[cfg(test)] magic_test_root:None,
             advancement_toasts:Default::default(),
@@ -9523,6 +9527,11 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-nether-lava-save")]
+        if self.lava_session.is_none()&&(self.world.nether_lava_qa()||self.inactive.iter().any(|d|d.world.nether_lava_qa())){
+            self.show_error("NÃO DEU PARA SALVAR","Lava V113 requer a sessão T assinada.".into(),ShellScreen::Paused);
+            return false;
+        }
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
@@ -9759,7 +9768,14 @@ impl App {
             }
         }
         let mut native_profile = None;
-        let result = if let Some(proof) = new_city {
+        #[cfg(feature="qa-nether-lava-save")]
+        let lava_result=self.lava_session.as_ref().map(|session|
+            save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
+            .and_then(|bytes|session.persist(&save_path,&bytes)).map_err(|e|e.to_string()));
+        #[cfg(not(feature="qa-nether-lava-save"))]
+        let lava_result=None;
+        let result = if let Some(result)=lava_result{result} else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
                 return false;
@@ -9897,7 +9913,17 @@ impl App {
         let mut natural_encounter = None;
         let mut natural_day_fraction = None;
         let mut advancement_session=None;
-        let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
+        #[cfg(feature="qa-nether-lava-save")]
+        let mut lava_session=None;
+        #[cfg(feature="qa-nether-lava-save")]
+        let lava_result=if crate::lava_runtime::is_signed_path(path){
+            Some(crate::lava_runtime::Session::open(path).map(|(session,game)|{
+                lava_session=Some(session);(None,None,game)
+            }).map_err(|e|e.to_string()))
+        }else{None};
+        #[cfg(not(feature="qa-nether-lava-save"))]
+        let lava_result=None;
+        let loaded=if let Some(result)=lava_result{result} else if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
             && crate::phantom_arena::is_clock_save(path,p))
         {
             if natural {
@@ -9943,6 +9969,12 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                // No other QA wrapper may smuggle a nested V113 into
+                // the App while bypassing the dedicated signed session.
+                #[cfg(feature="qa-nether-lava-save")]
+                if crate::lava_runtime::marked_game(&loaded)&&lava_session.is_none(){
+                    return Err("Lava V113 requer a sessão T assinada".into());
+                }
                 #[cfg(feature = "qa-cat-arena")]
                 let cat_session = self.load_cat_qa(path, &loaded.world)?;
                 let natural_session = natural_day_fraction.is_some();
@@ -9988,6 +10020,8 @@ impl App {
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
+                #[cfg(feature="qa-nether-lava-save")]
+                {self.lava_session=lava_session;}
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){
@@ -23896,3 +23930,8 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+#[cfg(feature="qa-nether-lava-save")]
+mod lava_v113_app;
+#[cfg(feature="qa-nether-lava-save")]
+pub use lava_v113_app::probe as qa_lava_v113_app_probe;
