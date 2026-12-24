@@ -1,0 +1,75 @@
+name: TechCraft QA - damaged ordinary fishing loot
+on:
+  push:
+    branches: ['dot/qa-rod-junk-damage']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  QA: 'render,qa-camaras,qa-cidade-ancestral,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-feather-runtime-room'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: . # checkout has not created jogo yet
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Prior ordinary bytes and fishing path
+        run: |
+          $out=@(cargo +stable test --locked --features $env:QA --lib feather_runtime_empty_native_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          $line=@($out|ForEach-Object{if($_ -cmatch '(FEATHER_RUNTIME_NATIVE_EMPTY [0-9]+ [a-f0-9]{64} [0-9]+)$'){$Matches[1]}})
+          if($status -ne 0 -or $line.Count -ne 1){throw 'off bytes'}
+          $line[0]|Set-Content -Encoding ascii "$env:RUNNER_TEMP/rod-off.txt"
+          cargo +stable test --locked --features $env:QA --lib fishing:: -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'legacy fishing'}
+          cargo +stable test --locked --features $env:QA --lib rod_runtime_capability_exact_scope -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'explicit Rod capability'}
+      - name: Exact rod clock/loot, float damage, native comparison
+        run: |
+          $features="$env:QA,qa-rod-junk-damage"
+          $out=@(cargo +stable test --locked --features $features --lib rod_component_clock_weights_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'ROD_COMPONENT_CLOCK_LOOT_OK.*junk_resolved=73/100')){throw 'clock+loot'}
+          $out=@(cargo +stable test --locked --features $features --lib rod_junk_damage_exact_all_float_samples -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'ROD_JUNK_DAMAGE_FLOAT_OK samples=33554432 zero_refused=2 rod_max=58 boots_max=59 java_digest=2 weighted_junk=73/100')){throw 'damage arithmetic'}
+          $out=@(cargo +stable test --locked --features $features --lib feather_runtime_empty_native_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          $line=@($out|ForEach-Object{if($_ -cmatch '(FEATHER_RUNTIME_NATIVE_EMPTY [0-9]+ [a-f0-9]{64} [0-9]+)$'){$Matches[1]}})
+          if($status -ne 0 -or $line.Count -ne 1){throw 'on bytes'}
+          $a=Get-Content "$env:RUNNER_TEMP/rod-off.txt"
+          if($a -cne $line[0]){throw 'rod activation changed native bytes/layout'}
+      - name: Real signed Feather and Rod executable / preparers
+        run: |
+          cargo +stable build --locked --features "$env:QA,qa-rod-junk-damage" --bin jogo-voxel-david --example qa_feather_runtime_stage --example qa_rod_runtime_stage
+          if($LASTEXITCODE -ne 0){throw 'actual build'}
+          $suffix=if($IsWindows){'.exe'}else{''}
+          $out=@(python ../qa-trabalho/integracao/feather_runtime_room_process.py --exe "target/debug/jogo-voxel-david$suffix" --stage-exe "target/debug/examples/qa_feather_runtime_stage$suffix" --rod-stage-exe "target/debug/examples/qa_rod_runtime_stage$suffix" --source "$env:GITHUB_SHA" --out "$env:RUNNER_TEMP/feather" --rod-out "$env:RUNNER_TEMP/rod")
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'ROD_JUNK_DAMAGE_APP_OK entries=2 actual_casts=2 reopens=2 plain_metadata=1 source_wear=2')){throw 'actual process'}
+          if((Get-FileHash -LiteralPath "$env:RUNNER_TEMP/feather/mundos/qa-feather-falling/mundo.dvxl").Hash.ToLowerInvariant() -cne 'f249e7bc8bce423b9ae31cf67588238c78e4d9e24dbd9e8265f2f2c39b25e760'){throw 'Feather predecessor bytes changed'}
+      - name: Ordinary DVXL reader refuses Rod wrapper
+        run: |
+          $env:TECHCRAFT_TEST_FEATHER_ICM1="$env:RUNNER_TEMP/rod/mundos/qa-rod-fishing/mundo.dvxl"
+          $out=@(cargo +stable test --locked --features $env:QA --lib feather_runtime_legacy_reader_refuses -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'FEATHER_LEGACY_READER_REFUSED magic=ICM1 bytes=')){throw 'old reader'}

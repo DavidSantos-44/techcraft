@@ -180,5 +180,44 @@ pub fn rod_room_process_probe()->Result<(),String>{
     for i in [0,1,2,3,4,5,9]{let r=inv.slots[i].unwrap();assert_eq!(plain.inventory.slots[i],Some(ItemStack{components:ItemComponents::EMPTY,..r}));}
     assert_eq!(plain.experience.total,xp);
     println!("ROD_RUNTIME_PROCESS_OK T=1 casts=6 caught={caught} unresolved={unresolved} typed_xp={xp_total} normal=1 menu_reopen=7 active_hook_cancel=1 name_wear_exact=1 cross_room_refused=2 legacy_reader_refused=2 rng_sequence_claim=0");
+    #[cfg(feature="qa-rod-junk-damage")]
+    damaged_loot_probe(&mut app)?;
+    Ok(())
+}
+
+/// Probe only: search deterministic independent TechCraft seeds, then feed
+/// each seed into the actual signed App click/tick/reel path. No gameplay
+/// RNG selection, no invented catch or mutation of live user saves.
+#[cfg(feature="qa-rod-junk-damage")]
+fn damaged_loot_probe(app:&mut App)->Result<(),String>{
+    for id in [crate::item::ITEM_LEATHER_BOOTS,crate::item::ITEM_FISHING_ROD]{
+        app.survival.inventory.selected=0;aim(app);
+        let slot=app.survival.inventory.selected;let rod=app.held_stack().ok_or("Missing typed rod")?;
+        let ctx=app.fishing_context();let eye=app.player.eye();let aim=app.player.look_dir();
+        let jungle=crate::biome::biome_at(app.world.seed,8,8)==crate::biome::Biome::Jungle;
+        let mut selected=None;
+        for seed in 0..4096{
+            let mut f=fishing::Fishing::new(seed);
+            f.cast_typed_qa(ctx,eye,aim,slot,rod,&app.items).map_err(|_|"Invalid probe cast")?;
+            for _ in 0..2000{f.tick(ctx,|p|fishing::world_cell(&app.world,p));if f.phase()==Phase::Biting{break;}}
+            if f.phase()!=Phase::Biting{continue;}
+            if let QaReel::Caught{category:rod_component_qa::Category::Junk,reward,xp}=
+                f.reel_typed_qa(ctx,|p|fishing::world_cell(&app.world,p),jungle,&app.items){
+                if reward.item==id{selected=Some((seed,reward,xp));break;}
+            }
+        }
+        let (seed,reward,gain)=selected.ok_or("No deterministic damaged loot witness")?;
+        let count=|a:&App|a.survival.inventory.slots.iter().filter(|s|**s==Some(reward)).count();
+        let n=count(app);let xp=app.survival.experience.total;
+        app.fishing=fishing::Fishing::new(seed);cast(app);wait_bite(app);app.use_right(true);
+        assert_eq!(app.rod_component_result,Some(QaReel::Caught{category:rod_component_qa::Category::Junk,reward,xp:gain}));
+        assert_eq!(count(app),n+1);assert_eq!(app.survival.experience.total,xp+u32::from(gain));
+        assert_eq!(app.survival.inventory.slots[0],Some(ItemStack{durability:Some(rod.durability.unwrap()-1),..rod}));
+        assert!(reward.components.is_empty()&&reward.enchants.is_empty()&&reward.name.is_none());
+        assert_eq!(reward.count,1);assert!(reward.durability.unwrap()>0);
+        reopen(app)?;assert_eq!(count(app),n+1);assert_eq!(app.survival.experience.total,xp+u32::from(gain));
+        println!("ROD_JUNK_DAMAGE_REAL_ITEM id={} seed={seed} remaining={} xp={gain} source_wear=1 reopen=1",id.0,reward.durability.unwrap());
+    }
+    println!("ROD_JUNK_DAMAGE_APP_OK entries=2 actual_casts=2 reopens=2 plain_metadata=1 source_wear=2 exact_seed_probe=1 natural_rng_claim=0");
     Ok(())
 }
