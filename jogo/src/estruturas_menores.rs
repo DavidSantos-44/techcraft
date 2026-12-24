@@ -1060,7 +1060,7 @@ mod tests {
         assert_eq!(registry.len(), crate::cerco::BLOCO_SINO.0 as usize + 1); // cerco ate 3600 (fauna 3500) // até 3003 (betula; cobre até 2982)
         // Tiles só no fim: 991 anteriores + 12 destas (991..=1002)
         // + 6 da mansão (1003..=1008) = 1009.
-        assert_eq!(crate::texture::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+if cfg!(feature="qa-masmorra"){8}else{0}); // +8 faixa Cidade Ancestral QA (1251..=1258) // +46 arqueologia (1044..=1089) +9 mobs restantes (1090..=1098) +45 ferraria (1099..=1143) +28 vela/corda (1144..=1171) +16 jardim palido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
+        assert_eq!(crate::texture::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258) // +46 arqueologia (1044..=1089) +9 mobs restantes (1090..=1098) +45 ferraria (1099..=1143) +28 vela/corda (1144..=1171) +16 jardim palido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
         assert_eq!(crate::texture::TILE_MINOR_LAST, (1002+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     }
 

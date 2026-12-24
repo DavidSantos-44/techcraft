@@ -523,7 +523,7 @@ mod tests {
         assert_eq!(ITEM_GOLDEN_SWORD.0, 2404);
         assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET, (1188+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
         assert_eq!(crate::texture::TILE_FORTALEZAS_LAST, (1192+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-        assert_eq!(crate::texture::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+if cfg!(feature="qa-masmorra"){8}else{0}); // +8 faixa Cidade Ancestral QA (1251..=1258)
+        assert_eq!(crate::texture::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
     }
 
     #[test]

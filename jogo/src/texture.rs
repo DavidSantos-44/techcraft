@@ -987,11 +987,20 @@ pub const TILE_ACACIA_LOG_TOP:u16=if cfg!(feature="qa-local-log-ends"){TILE_CERC
 /// 1296 no perfil padrão; jukebox +21, atlas separado de lobos -16.
 pub const ATLAS_LAYERS:u32=atlas_anchor(1296) as u32+SPECIES_LOG_END_LAYERS as u32;
 const _:()=assert!(ATLAS_LAYERS==TILE_CERCO_LAST as u32+1+SPECIES_LOG_END_LAYERS as u32);
+/// Camadas extras QA no fim do atlas: masmorra +4..=+7 e
+/// tridente +8 (reserva fixa, tile nao muda conforme as outras).
+pub fn qa_atlas_extra()->u32{
+    let mut extra=0;
+    if cfg!(feature="qa-masmorra"){extra=extra.max(8);}
+    if cfg!(feature="qa-tridente"){extra=extra.max(9);}
+    extra
+}
 pub fn atlas_layers()->u32{
     // Cortador QA ocupa ATLAS_LAYERS..+3 quando ativo; a masmorra QA
     // ocupa +4..+7 sempre que a feature esta ligada (reserva fixa,
     // para o tile nao mudar conforme o cortador).
-    let mut extra=if cfg!(feature="qa-masmorra"){8}else{0};
+    #[allow(unused_mut)] // cortador QA pode elevar abaixo
+    let mut extra=qa_atlas_extra();
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){extra=extra.max(4);}
     ATLAS_LAYERS+extra
@@ -7449,6 +7458,11 @@ pub fn generate_atlas() -> Vec<u8> {
     {
         out.resize(((ATLAS_LAYERS+4)*TILE_SIZE*TILE_SIZE*4) as usize,0);
         crate::masmorra::texturas(&mut out,TILE_SIZE);
+    }
+    #[cfg(feature="qa-tridente")]
+    {
+        out.resize(((ATLAS_LAYERS+8)*TILE_SIZE*TILE_SIZE*4) as usize,0);
+        crate::tridente::textura(&mut out,TILE_SIZE);
     }
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){out.resize((atlas_layers()*TILE_SIZE*TILE_SIZE*4) as usize,0);}

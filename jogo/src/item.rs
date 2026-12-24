@@ -1765,6 +1765,12 @@ impl ItemRegistry {
             }
             add(material(m::ETIQUETA,"Etiqueta",[0.9,0.75,0.4],m::tile(3)));
         }
+        #[cfg(feature="qa-tridente")]
+        add(ItemDef{id:crate::tridente::ITEM_TRIDENTE,name:"tridente",max_stack:1,
+            places:None,tool:Some(ToolDef{kind:ToolKind::Sword,tier:4,speed:1.,
+                max_durability:crate::tridente::DURABILIDADE,
+                attack_damage:crate::tridente::DANO_MELEE}),
+            armor:None,food:None,color:[0.22,0.83,0.78],tile:crate::tridente::tile()});
         if crate::block::qa_redstone_block_enabled(){
             add(ItemDef{places:Some(crate::block::REDSTONE_BLOCK),..material(ITEM_REDSTONE_BLOCK,"bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)});
         }

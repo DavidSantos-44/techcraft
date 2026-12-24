@@ -57,7 +57,10 @@ pub(super) fn ler(b: &[u8]) -> Result<SaveGame, SaveError> {
     let mut base = b[..n].to_vec();
     base[4..8].copy_from_slice(&anterior.to_le_bytes());
     base.extend(crc32(&base).to_le_bytes());
-    let mut jogo = game_from_bytes(&base)?;
+    // Sem a checagem de claim do tridente: quem certifica e o
+    // envelope TRI1 mais externo, ou a checagem final de
+    // game_from_bytes quando nao ha TRI1.
+    let mut jogo = game_from_bytes_sem_tridente(&base)?;
     let w = std::iter::once(&mut jogo.world)
         .chain(jogo.others.iter_mut().map(|o| &mut o.world))
         .find(|w| w.dimension == Dimension::Overworld)

@@ -4218,7 +4218,12 @@ impl App {
         let damage = if self.survival.mode.is_creative() {
             100.0
         } else {
-            (attack_damage(self.held_stack(), &self.items) + self.survival.effects.attack_bonus())
+            #[cfg(feature="qa-tridente")]
+            let empalacao = crate::tridente::bonus_empalacao(self.held_stack(), self.mobs[index].kind);
+            #[cfg(not(feature="qa-tridente"))]
+            let empalacao = 0.0;
+            (attack_damage(self.held_stack(), &self.items) + empalacao
+                + self.survival.effects.attack_bonus())
                 .max(0.0)
         };
         // Only the signed wolf room and ordinary Survival melee admit
@@ -5894,6 +5899,11 @@ impl App {
             return;
         }
         if initial_click&&self.feed_bee_qa(eye,dir){return;}
+        #[cfg(feature="qa-tridente")]
+        if self.held_stack().is_some_and(|s|s.item==crate::tridente::ITEM_TRIDENTE){
+            if initial_click{self.lancar_tridente(eye,dir);}
+            return;
+        }
         if self.use_item_frame(eye,dir,initial_click){return;}
         if self.painting_hit(eye,dir,if self.survival.mode.is_creative(){5.}else{3.}).is_some(){return;}
         if self.use_armor_stand_qa(eye,dir,initial_click){return;}
@@ -12228,6 +12238,10 @@ impl App {
                         self.hit_causal_arrow_mob(index,projectile.damage,&projectile,_loot_data);
                     }
                     (ProjectileKind::SkeletonArrow|ProjectileKind::BlazeFireball,ProjectileEvent::HitPainting(index))=>self.strike_painting_index(index,false),
+                    #[cfg(feature="qa-tridente")]
+                    (ProjectileKind::TridenteAfogado,ProjectileEvent::HitPainting(index))=>self.strike_painting_index(index,false),
+                    #[cfg(feature="qa-tridente")]
+                    (ProjectileKind::TridenteAfogado,ProjectileEvent::HitItemFrame(frame))=>{self.strike_item_frame(frame,false);}
                     (ProjectileKind::GhastFireball,ProjectileEvent::HitPainting(_))=>self.blast_item_frames(projectile.pos,2.,false),
                     (ProjectileKind::WitherSkull,ProjectileEvent::HitPainting(index))=>{
                         let radius=wither_blast_radius(self.settings.difficulty,false);
@@ -12302,6 +12316,20 @@ impl App {
                             let dir = Vec3::new(projectile.vel.x,0.0,projectile.vel.z).normalized();
                             self.player.knockback = self.player.knockback + dir * 1.8;
                             self.audio.play(Sound::Hurt, 0.55);
+                        }
+                    }
+                    #[cfg(feature="qa-tridente")]
+                    (ProjectileKind::TridenteAfogado, ProjectileEvent::HitPlayer) => {
+                        // Escudo bloqueia o tridente (classico), sem
+                        // ricochete: o projetil do afogado se perde.
+                        if !self.try_shield_block(before-self.player.pos, self.hostile_damage(projectile.damage)) {
+                            let (applied, _) = self.survival.damage_reduced(
+                                self.hostile_damage(projectile.damage), &self.items);
+                            if applied > 0.0 {
+                                let dir = Vec3::new(projectile.vel.x,0.0,projectile.vel.z).normalized();
+                                self.player.knockback = self.player.knockback + dir * 1.8;
+                                self.audio.play(Sound::Hurt, 0.55);
+                            }
                         }
                     }
                     (ProjectileKind::SplashPotion, event) => {
@@ -13014,6 +13042,8 @@ impl App {
         let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
         #[cfg(feature="qa-masmorra")]
         self.tick_masmorra(dt,targetable);
+        #[cfg(feature="qa-tridente")]
+        self.tick_tridente(dt);
         self.update_shulker_sentries(targetable,dt);
         // Olhar nos olhos do enderman agride (antes da IA andar).
         if targetable
@@ -15069,6 +15099,8 @@ impl App {
                 ProjectileKind::DispenserSnowball=>self.items.get(crate::item::ITEM_SNOWBALL).map_or(crate::texture::TILE_SNOW,|def|def.tile),
                 ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow | ProjectileKind::DispenserArrow => projectile.arrow_effect.and_then(|e|crate::tipped_arrow::color_index(e.kind)).map_or(crate::texture::TILE_ARROW,|i|crate::texture::TILE_TIPPED_ARROW_FIRST+i),
                 ProjectileKind::WitherSkull => crate::texture::TILE_WITHER_SKULL,
+                #[cfg(feature="qa-tridente")]
+                ProjectileKind::TridenteAfogado => crate::tridente::tile(),
                 ProjectileKind::SplashPotion => projectile
                     .item
                     .and_then(|item| self.items.get(item))
@@ -15081,7 +15113,11 @@ impl App {
                 push_box_rot(&mut out,projectile.pos,Vec3::new(-0.024,-0.024,-0.24),Vec3::new(0.024,0.024,0.20),yaw,pitch,0.,
                     tile,tile,[1.,1.,1.],self.light_at(projectile.pos));continue;
             }
-            if matches!(projectile.kind, ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow) {
+            #[cfg(feature="qa-tridente")]
+            let alongado = matches!(projectile.kind, ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow | ProjectileKind::TridenteAfogado);
+            #[cfg(not(feature="qa-tridente"))]
+            let alongado = matches!(projectile.kind, ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow);
+            if alongado {
                 let dir = projectile.vel.normalized();
                 let yaw = (-dir.x).atan2(-dir.z);
                 push_box(
@@ -15181,6 +15217,8 @@ impl App {
         }
         #[cfg(feature="qa-masmorra")]
         self.modelo_masmorra(&mut out,time);
+        #[cfg(feature="qa-tridente")]
+        self.modelo_tridente(&mut out,time);
         // Chefe wither e feixes dos faróis ativos (visíveis de longe
         // dentro dos chunks carregados; feixe fino até o teto do mundo).
         if let Some(boss) = &self.wither {
@@ -15741,6 +15779,11 @@ impl App {
         }
         // Item na boca da raposa: cubo pequeno com o tile do item
         // na frente do focinho (baixo dormindo).
+        #[cfg(feature="qa-tridente")]
+        if mob.has_trident(){
+            let mao=base+rotate_yaw(Vec3::new(0.45,1.05,-0.25)*scale);
+            push_flat_drop(out,mao,mob.yaw,crate::tridente::tile(),light);
+        }
         if let Some(held)=mob.fox_held(){
             let tile=self.items.get(held.item).map(|d|d.tile).unwrap_or(0);
             let y=if mob.fox_sleeping(){0.18}else{0.42};
@@ -26445,3 +26488,4 @@ pub use rod_runtime_room_app::rod_room_process_probe;
 mod grindstone_qa;
 
 #[cfg(feature="qa-masmorra")] mod masmorra;
+#[cfg(feature="qa-tridente")] mod tridente;

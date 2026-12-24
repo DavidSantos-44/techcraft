@@ -23,12 +23,16 @@ fn kind_code(k:K)->u8{
         K::BlazeFireball=>1,K::DragonFireball=>2,K::Eye=>3,K::Pearl=>4,K::Egg=>5,
         K::GhastFireball=>6,K::SplashPotion=>7,K::WitherSkull=>8,K::SkeletonArrow=>9,
         K::PlayerArrow=>10,K::DispenserArrow=>11,K::DispenserEgg=>12,K::DispenserSnowball=>13,
+        #[cfg(feature="qa-tridente")]
+        K::TridenteAfogado=>14,
     }
 }
 fn kind_from(c:u8)->Option<K>{Some(match c{
     1=>K::BlazeFireball,2=>K::DragonFireball,3=>K::Eye,4=>K::Pearl,5=>K::Egg,
     6=>K::GhastFireball,7=>K::SplashPotion,8=>K::WitherSkull,9=>K::SkeletonArrow,
     10=>K::PlayerArrow,11=>K::DispenserArrow,12=>K::DispenserEgg,13=>K::DispenserSnowball,
+    #[cfg(feature="qa-tridente")]
+    14=>K::TridenteAfogado,
     _=>return None,
 })}
 fn put_vec(out:&mut Vec<u8>,v:Vec3){for n in [v.x,v.y,v.z]{out.extend_from_slice(&n.to_le_bytes());}}
@@ -43,6 +47,8 @@ fn origin_parts(o:O)->(u8,u64,IVec3){
         O::Dispenser{pos}=>(5,0,pos),O::Dragon=>(6,0,zero),O::Wither=>(7,0,zero),
         O::Mob{kind:MobKind::Witch,id}=>(8,id,zero),
         O::Mob{kind:MobKind::Stray,id}=>(9,id,zero),
+        #[cfg(feature="qa-tridente")]
+        O::Mob{kind:MobKind::Drowned,id}=>(10,id,zero),
         O::Mob{..}=>(255,0,zero), // unsupported producer must fail validation before file write
     }
 }
@@ -58,6 +64,8 @@ fn origin_from(code:u8,id:u64,pos:IVec3)->Option<O>{
         (3,id,p) if p==zero=>O::Mob{kind:MobKind::Blaze,id},
         (8,id,p) if p==zero=>O::Mob{kind:MobKind::Witch,id},
         (9,id,p) if p==zero=>O::Mob{kind:MobKind::Stray,id},
+        #[cfg(feature="qa-tridente")]
+        (10,id,p) if p==zero=>O::Mob{kind:MobKind::Drowned,id},
         (4,id,p) if p==zero=>O::Mob{kind:MobKind::Ghast,id},
         (5,0,p) if valid_block(p)=>O::Dispenser{pos:p},
         (6,0,p) if p==zero=>O::Dragon,
@@ -70,6 +78,8 @@ fn valid_projectile(p:Projectile)->bool{
         (_,O::Unknown)=>true, // legacy/dedicated fixture; production producers are explicit
         (K::PlayerArrow|K::Pearl|K::Egg|K::Eye|K::SplashPotion,O::Player)=>true,
         (K::SkeletonArrow,O::Mob{kind:MobKind::Skeleton|MobKind::Stray,..})=>true,
+        #[cfg(feature="qa-tridente")]
+        (K::TridenteAfogado,O::Mob{kind:MobKind::Drowned,..})=>true,
         (K::BlazeFireball,O::Mob{kind:MobKind::Blaze,..})=>true,
         (K::GhastFireball,O::Mob{kind:MobKind::Ghast,..})=>true,
         (K::SplashPotion,O::Mob{kind:MobKind::Witch,..})=>true,

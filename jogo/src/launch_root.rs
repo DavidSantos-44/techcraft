@@ -529,7 +529,7 @@ pub fn astra_profile_probe()->(usize,usize,usize,u16){
     assert_eq!((cam,cts,books,result),(
         // One legacy rod alias is no longer offered.
         if cfg!(feature="qa-camaras"){64}else{0},if cfg!(feature="qa-cidade-ancestral"){6}else{0},
-        12*usize::from(cfg!(feature="qa-camaras"))+3*usize::from(cfg!(feature="qa-cidade-ancestral")),if cfg!(feature="qa-camaras"){1000}else{0}));
+        12*usize::from(cfg!(feature="qa-camaras"))+3*usize::from(cfg!(feature="qa-cidade-ancestral"))+12*usize::from(cfg!(feature="qa-tridente")),if cfg!(feature="qa-camaras"){1000}else{0}));
     if result!=0{assert!(grid.cells.iter().all(Option::is_none));}
     else{assert_eq!(grid.cells.iter().flatten().count(),2);}
     (cam,cts,books,result)

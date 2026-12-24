@@ -277,3 +277,4 @@ pub mod chiseled_bookshelf;
 #[cfg(feature="qa-grindstone-core")]
 pub mod grindstone;
 #[cfg(feature="qa-masmorra")] pub mod masmorra;
+#[cfg(feature="qa-tridente")] pub mod tridente;

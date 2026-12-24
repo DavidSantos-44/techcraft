@@ -368,6 +368,8 @@ mod camaras;
 mod cidade;
 #[cfg(feature="qa-masmorra")]
 mod masmorra;
+#[cfg(feature="qa-tridente")]
+mod tridente;
 fn supported_disk_version(version:u32)->bool{
     if version==SAVE_VERSION_VELA_CORDA{return true;}
     #[cfg(feature="qa-camaras")]
@@ -378,6 +380,8 @@ fn supported_disk_version(version:u32)->bool{
     if version==cidade::VERSAO {return true;}
     #[cfg(feature="qa-masmorra")]
     if version==masmorra::VERSAO{return true;}
+    #[cfg(feature="qa-tridente")]
+    if version==tridente::VERSAO{return true;}
     if crate::block::qa_redstone_block_enabled() && version==redstone_block_profile::VERSION{return true;}
     if version==trim_profile::VERSION{return true;}
     if version==tartaruga_profile::VERSION{return true;}
@@ -1233,6 +1237,8 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     let out = cidade::gravar(out,world,player,extras,others,packed);
     // Masmorra QA (MSR1) por fora de tudo, como no PR #157.
     #[cfg(feature="qa-masmorra")] let out=masmorra::gravar(out,world,others);
+    // Tridente QA (TRI1) por fora da masmorra (porte PR #158).
+    #[cfg(feature="qa-tridente")] let out=tridente::gravar(out,world,player,extras,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3651,6 +3657,18 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    // Tridente QA (TRI1) e o envelope mais externo; sem a
+    // feature a versao cai na cadeia comum e e recusada.
+    #[cfg(feature="qa-tridente")]
+    if save_version_of(data)==Some(tridente::VERSAO){return tridente::ler(data).and_then(reject_private_station_item_references);}
+    let game=game_from_bytes_sem_tridente(data)?;
+    // Claim de tridente sem o envelope TRI1: recusado, nao perde
+    // o item em silencio.
+    #[cfg(feature="qa-tridente")]
+    if tridente::has_claims(&game){return Err(SaveError::CorruptChunk);}
+    Ok(game)
+}
+fn game_from_bytes_sem_tridente(data:&[u8])->Result<SaveGame,SaveError>{
     // Espelho da escrita: cidade ancestral QA (CTS1) -> camaras
     // QA (CAM1) -> v125 cerco -> v124 fauna infernal -> v123 panda ->
     // v122 urso -> v121 raposa -> v120 abelha ->
@@ -5901,6 +5919,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){game_from_bytes(bytes)?;}
+    #[cfg(feature="qa-tridente")] if save_version_of(bytes)==Some(tridente::VERSAO){game_from_bytes(bytes)?;}
     if crate::block::qa_redstone_block_enabled()&&save_version_of(bytes)==Some(redstone_block_profile::VERSION){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-hidden-effects")]
     if save_version_of(bytes)==Some(SAVE_VERSION_HIDDEN_EFFECTS){game_from_bytes(bytes)?;}
@@ -7123,7 +7142,7 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_JARDIM_PALIDO_LAST,(1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET,(1188+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_FORTALEZAS_LAST,(1192+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+if cfg!(feature="qa-masmorra"){8}else{0}); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
     assert_eq!(crate::texture::TILE_RESTANTES_LAST,(1023+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_PALE_OAK_LOG_SIDE,crate::texture::TILE_RESTANTES_LAST+1);
     assert_eq!(crate::texture::TILE_NEW_MOBS_LAST,(1043+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
@@ -7131,9 +7150,9 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_ARQUEOLOGIA_LAST,(1089+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_ALLAY_BODY,(1090+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_RESTANTES2_LAST,(1098+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(crate::texture::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+if cfg!(feature="qa-masmorra"){8}else{0}); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(crate::texture::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
     assert_eq!(crate::texture::TILE_PRISMARINE,crate::texture::TILE_BASTION_LAST+1);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+if cfg!(feature="qa-masmorra"){8}else{0}); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",

@@ -4007,6 +4007,13 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             tiles.insert(crate::masmorra::tile(i as u16),image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));
         }else{report.tiles_missing.push(path.to_string());}
     }
+    #[cfg(feature="qa-tridente")]
+    {
+        report.tiles_mapped+=1;
+        if let Some(image)=build_spec_image(&source,&[crate::tridente::CAMINHO],None,None,None,&mut report.warnings){
+            tiles.insert(crate::tridente::tile(),image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));
+        }else{report.tiles_missing.push(crate::tridente::CAMINHO.to_string());}
+    }
     for (tile, path) in [
         (tex::TILE_WATER_STILL_BASE, "block/water_still"),
         (tex::TILE_WATER_FLOW_BASE, "block/water_flow"),
@@ -5395,7 +5402,7 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(tex::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+if cfg!(feature="qa-masmorra"){8}else{0}); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));

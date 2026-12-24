@@ -104,7 +104,8 @@ pub enum MobKind {
     /// tempo limitado e morde com espada de ferro.
     Vex,
     /// Afogado das ruínas oceânicas: nada em 3D e ataca corpo a
-    /// corpo; fora d'água anda como zumbi. Sem tridente (limitação).
+    /// corpo; fora d'água anda como zumbi. Com qa-tridente, 6,25%
+    /// nascem equipados e arremessam (tridente.rs).
     Drowned,
     /// Zumbi aldeão da cela do iglu: hostil como zumbi; com fraqueza
     /// ativa + maçã dourada, cura e vira aldeão (clássico).
@@ -1134,6 +1135,14 @@ impl Mob {
         } else { 1.0 }
     }
 
+    /// Afogado equipado com tridente (qa-tridente; determinístico
+    /// pelo id, sem campo novo no save). Sem a feature, nunca.
+    pub fn has_trident(&self) -> bool {
+        #[cfg(feature="qa-tridente")]
+        return self.kind == MobKind::Drowned && crate::tridente::equipado(self.id);
+        #[cfg(not(feature="qa-tridente"))]
+        return false;
+    }
     pub fn def(&self) -> MobDef {
         let mut def = mob_def(self.kind);
         if self.kind.is_slime(){
@@ -2016,6 +2025,21 @@ impl Mob {
         self.attack_cooldown=(self.attack_cooldown-dt).max(0.);
         let wish=if player_targetable&&dist<=def.aggro_range&&dist>0.1{
             self.state=MobState::Chase;
+            // Equipado arremessa de longe (qa-tridente), com
+            // backoff curto p/ nao raycastar atras de parede.
+            #[cfg(feature="qa-tridente")]
+            if self.has_trident()&&dist>3.5&&dist<=crate::tridente::ALCANCE_AFOGADO
+                &&self.shoot_cooldown<=0.{
+                self.shoot_cooldown=0.25;
+                let from=center+Vec3::new(0.,0.6,0.);
+                let target=player_pos+Vec3::new(0.,0.9,0.);
+                let sight=target-from;
+                if crate::raycast::raycast_solid(world,from,sight,sight.length()).is_none(){
+                    self.shoot_cooldown=crate::tridente::RECARGA_AFOGADO;
+                    out.projectiles.push(crate::endgame::Projectile::tridente_afogado(from,target)
+                        .with_origin(crate::endgame::ProjectileOrigin::Mob{kind:self.kind,id:self.id}));
+                }
+            }
             if dist<=def.attack_range+0.6&&self.attack_cooldown<=0.{
                 self.attack_cooldown=def.attack_cooldown_secs;
                 let dir=to_player.normalized();
@@ -2025,7 +2049,12 @@ impl Mob {
                     wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
                 });
             }
-            to_player.normalized()
+            // Equipado mantem distancia de arremesso; desarmado
+            // (ou sem a feature) nada ate o golpe, como antes.
+            if self.has_trident()&&dist<7.{
+                let d=to_player.normalized();
+                Vec3::new(-d.x,d.y*0.3,-d.z).normalized()
+            }else{to_player.normalized()}
         }else{
             self.state=MobState::Wander;
             self.think_timer-=dt;
@@ -3881,6 +3910,15 @@ impl Mob {
             if self.kind==MobKind::PiglinBrute&&killed_by_player&&self.next_rand()%1000<85{
                 stacks.push(ItemStack::new(registry,crate::fauna_infernal::ITEM_MACHADO_OURO,1));
             }
+            // Tridente do afogado equipado tambem com tabela
+            // vanilla (equipamento nao vem na tabela importada);
+            // guarda contra duplicar se ela um dia resolver.
+            #[cfg(feature="qa-tridente")]
+            if self.has_trident()&&killed_by_player
+                &&stacks.iter().all(|s|s.item!=crate::tridente::ITEM_TRIDENTE)
+                &&self.next_rand()%1000<85{
+                stacks.push(ItemStack::new(registry,crate::tridente::ITEM_TRIDENTE,1));
+            }
             if self.kind==MobKind::Allay{
                 if let Some(given)=self.allay_given.take(){stacks.push(given);}
                 if let Some(carry)=self.allay_carry.take(){stacks.push(carry);}
@@ -3962,6 +4000,12 @@ impl Mob {
         }
         if self.kind==MobKind::Drowned && killed_by_player && self.next_rand() % 1000 < 30 {
             stacks.push(ItemStack::new(registry, crate::item::ITEM_NAUTILUS_SHELL, 1));
+        }
+        // Tridente do afogado equipado: equipamento raro (8,5%
+        // classico) so quando o jogador mata, igual a besta.
+        #[cfg(feature="qa-tridente")]
+        if self.has_trident() && killed_by_player && self.next_rand() % 1000 < 85 {
+            stacks.push(ItemStack::new(registry, crate::tridente::ITEM_TRIDENTE, 1));
         }
         if matches!(self.kind,MobKind::Zombie|MobKind::Husk|MobKind::ZombieVillager) && killed_by_player && self.next_rand() % 1000 < 25 {
             let item = [crate::item::ITEM_IRON_INGOT, crate::item::ITEM_CARROT, crate::item::ITEM_POTATO]
@@ -5709,7 +5753,8 @@ fn update_mobs_full_impl(
                             mob.cast_evoker(world, player_pos, vex_alive, &mut outcome);
                         }
                     }
-                } else if matches!(mob.kind,MobKind::Skeleton|MobKind::Stray|MobKind::Bogged|MobKind::Pillager) {
+                } else if matches!(mob.kind,MobKind::Skeleton|MobKind::Stray|MobKind::Bogged|MobKind::Pillager)
+                    || mob.has_trident() {
                     let horizontal = Vec3::new(to_player.x, 0.0, to_player.z).length();
                     wish = if horizontal < 5.0 {
                         toward_player * -1.0
@@ -5730,6 +5775,8 @@ fn update_mobs_full_impl(
                         // mas recarrega devagar (2,5s contra 1,5s).
                         let (range, cooldown) = if mob.kind == MobKind::Pillager {
                             (20.0, 2.5)
+                        } else if mob.has_trident() {
+                            (16.0, 3.0) // alcance/recarga do tridente (tridente.rs)
                         } else {
                             (16.0, 1.5)
                         };
@@ -5737,10 +5784,22 @@ fn update_mobs_full_impl(
                             && crate::raycast::raycast_solid(world, from, sight, sight.length()).is_none()
                         {
                             mob.shoot_cooldown = cooldown;
-                            let mut arrow=Projectile::skeleton_arrow(from,target).with_origin(crate::endgame::ProjectileOrigin::Mob{kind:mob.kind,id:mob.id});
-                            if mob.kind==MobKind::Stray{arrow.arrow_effect=Some(crate::tipped_arrow::stray_effect());}
-                            if mob.kind==MobKind::Bogged{arrow.arrow_effect=Some(crate::tipped_arrow::bogged_effect());}
-                            outcome.projectiles.push(arrow);
+                            // Afogado equipado arremessa o tridente,
+                            // nao flecha (qa-tridente).
+                            #[cfg(feature="qa-tridente")]
+                            let arremessou_tridente = mob.has_trident();
+                            #[cfg(not(feature="qa-tridente"))]
+                            let arremessou_tridente = false;
+                            if arremessou_tridente {
+                                #[cfg(feature="qa-tridente")]
+                                outcome.projectiles.push(Projectile::tridente_afogado(from,target)
+                                    .with_origin(crate::endgame::ProjectileOrigin::Mob{kind:mob.kind,id:mob.id}));
+                            } else {
+                                let mut arrow=Projectile::skeleton_arrow(from,target).with_origin(crate::endgame::ProjectileOrigin::Mob{kind:mob.kind,id:mob.id});
+                                if mob.kind==MobKind::Stray{arrow.arrow_effect=Some(crate::tipped_arrow::stray_effect());}
+                                if mob.kind==MobKind::Bogged{arrow.arrow_effect=Some(crate::tipped_arrow::bogged_effect());}
+                                outcome.projectiles.push(arrow);
+                            }
                         }
                     }
                 } else if mob.kind == MobKind::Ghast {

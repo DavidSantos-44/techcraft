@@ -38,11 +38,26 @@ pub enum Enchantment {
     // 6. O nivel no save nao depende deste id (ver pack/unpack).
     #[cfg(feature="qa-cidade-ancestral")]
     PassoVelado = 6 + 3 * (cfg!(feature="qa-camaras") as isize),
+    // Tridente QA (porte PR #158): depois de Camaras/Cidade.
+    // O nivel no save nao depende destes ids (ver pack/unpack).
+    #[cfg(feature="qa-tridente")]
+    Lealdade = 6 + 3 * (cfg!(feature="qa-camaras") as isize)
+        + (cfg!(feature="qa-cidade-ancestral") as isize),
+    #[cfg(feature="qa-tridente")]
+    Empalacao = 7 + 3 * (cfg!(feature="qa-camaras") as isize)
+        + (cfg!(feature="qa-cidade-ancestral") as isize),
+    #[cfg(feature="qa-tridente")]
+    Canalizacao = 8 + 3 * (cfg!(feature="qa-camaras") as isize)
+        + (cfg!(feature="qa-cidade-ancestral") as isize),
+    #[cfg(feature="qa-tridente")]
+    Correnteza = 9 + 3 * (cfg!(feature="qa-camaras") as isize)
+        + (cfg!(feature="qa-cidade-ancestral") as isize),
 }
 
 pub const ENCHANT_COUNT: usize = 6
     + 3 * (cfg!(feature="qa-camaras") as usize)
-    + (cfg!(feature="qa-cidade-ancestral") as usize);
+    + (cfg!(feature="qa-cidade-ancestral") as usize)
+    + 4 * (cfg!(feature="qa-tridente") as usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnchantTarget {
@@ -82,6 +97,14 @@ pub const ENCHANT_DEFS: [EnchantDef; ENCHANT_COUNT] = [
     EnchantDef { enchant: Enchantment::Ventania, name: "Ventania", short: "VENT", max_level: 3, target: EnchantTarget::Weapon, weight: 2, min_power: 10 },
     #[cfg(feature="qa-cidade-ancestral")]
     EnchantDef { enchant: Enchantment::PassoVelado, name:"Passo velado", short:"PASSO", max_level:3, target:EnchantTarget::Armor, weight:1, min_power:1 },
+    #[cfg(feature="qa-tridente")]
+    EnchantDef { enchant: Enchantment::Lealdade, name:"Lealdade", short:"LEAL", max_level:3, target:EnchantTarget::Weapon, weight:4, min_power:10 },
+    #[cfg(feature="qa-tridente")]
+    EnchantDef { enchant: Enchantment::Empalacao, name:"Empalação", short:"EMPA", max_level:5, target:EnchantTarget::Weapon, weight:4, min_power:10 },
+    #[cfg(feature="qa-tridente")]
+    EnchantDef { enchant: Enchantment::Canalizacao, name:"Canalização", short:"CANA", max_level:1, target:EnchantTarget::Weapon, weight:1, min_power:20 },
+    #[cfg(feature="qa-tridente")]
+    EnchantDef { enchant: Enchantment::Correnteza, name:"Correnteza", short:"CORR", max_level:3, target:EnchantTarget::Weapon, weight:2, min_power:10 },
 ];
 
 impl Enchantment {
@@ -98,6 +121,14 @@ impl Enchantment {
             Self::Ventania=>"techcraft.maca.ventania",
             #[cfg(feature="qa-cidade-ancestral")]
             Self::PassoVelado=>"techcraft.passo_velado",
+            #[cfg(feature="qa-tridente")]
+            Self::Lealdade=>"techcraft.tridente.lealdade",
+            #[cfg(feature="qa-tridente")]
+            Self::Empalacao=>"techcraft.tridente.empalacao",
+            #[cfg(feature="qa-tridente")]
+            Self::Canalizacao=>"techcraft.tridente.canalizacao",
+            #[cfg(feature="qa-tridente")]
+            Self::Correnteza=>"techcraft.tridente.correnteza",
             Self::Efficiency=>"enchantment.minecraft.efficiency",
             Self::Unbreaking=>"enchantment.minecraft.unbreaking",
             Self::Fortune=>"enchantment.minecraft.fortune",
@@ -113,6 +144,13 @@ impl Enchantment {
     pub fn conflicts(self, other: Self) -> bool {
         #[cfg(feature="qa-camaras")]
         if matches!((self,other),(Self::Densidade,Self::Ruptura)|(Self::Ruptura,Self::Densidade)) {
+            return true;
+        }
+        // Correnteza exclui Lealdade e Canalização (clássico).
+        #[cfg(feature="qa-tridente")]
+        if matches!((self,other),
+            (Self::Correnteza,Self::Lealdade|Self::Canalizacao)
+            |(Self::Lealdade|Self::Canalizacao,Self::Correnteza)) {
             return true;
         }
         matches!(
@@ -158,17 +196,44 @@ impl EnchantSet {
     /// os bits 24..32 ja sao do enfeite de armadura e dos
     /// encantamentos das Camaras QA, e a posicao fixa faz o nivel
     /// sobreviver com ou sem qa-camaras (o id muda, o bit nao).
+    /// Tridente QA usa os demais bits livres dos nibbles base
+    /// (niveis maximos nao os alcancam): Lealdade 6-7,
+    /// Correnteza 10-11, Canalização 13, Empalação 3/19/23.
+    /// Save antigo le igual: os seis niveis historicos nao mudam
+    /// de posicao e as mascaras so cortam bits nunca gravados.
+    #[cfg(feature="qa-tridente")]
+    fn bits_tridente(enchant: Enchantment) -> Option<&'static [u32]> {
+        match enchant {
+            Enchantment::Lealdade => Some(&[6, 7]),
+            Enchantment::Correnteza => Some(&[10, 11]),
+            Enchantment::Canalizacao => Some(&[13]),
+            Enchantment::Empalacao => Some(&[3, 19, 23]),
+            _ => None,
+        }
+    }
     pub fn pack(&self) -> u32 {
         let mut out = 0u32;
         for (i, &l) in self.levels.iter().enumerate() {
+            #[cfg(feature="qa-tridente")]
+            if let Some(bits) = Enchantment::from_index(i).and_then(Self::bits_tridente) {
+                for (k, &bit) in bits.iter().enumerate() {
+                    out |= ((l as u32 >> k) & 1) << bit;
+                }
+                continue;
+            }
             #[cfg(feature="qa-cidade-ancestral")]
             if i == Enchantment::PassoVelado as usize {
                 out |= (l as u32) << 14;
                 continue;
             }
             // Os seis IDs anteriores conservam os 24 bits inferiores.
-            let shift = match i { 7 => 27, 8 => 30, _ => i * 4 };
-            out |= (l as u32) << shift;
+            let (shift, mask) = match i {
+                0 => (0, 7), 1 => (4, 3), 2 => (8, 3), 3 => (12, 1),
+                4 => (16, 7), 5 => (20, 7),
+                6 => (24, 7), 7 => (27, 7), 8 => (30, 3),
+                _ => (i * 4, 15),
+            };
+            out |= (l as u32 & mask) << shift;
         }
         out
     }
@@ -176,15 +241,28 @@ impl EnchantSet {
         let mut set = Self::new();
         for i in 0..ENCHANT_COUNT {
             if let Some(enchant) = Enchantment::from_index(i) {
+                #[cfg(feature="qa-tridente")]
+                if let Some(bits) = Self::bits_tridente(enchant) {
+                    let mut nivel = 0u8;
+                    for (k, &bit) in bits.iter().enumerate() {
+                        nivel |= (((packed >> bit) & 1) as u8) << k;
+                    }
+                    set.set(enchant, nivel);
+                    continue;
+                }
                 #[cfg(feature="qa-cidade-ancestral")]
                 if enchant == Enchantment::PassoVelado {
                     set.set(enchant, ((packed >> 14) & 3) as u8);
                     continue;
                 }
-                // Toque Suave tem maximo 1: mascara de 1 bit para os
-                // bits 14..16 (Passo velado) nao o ligarem sozinhos.
+                // Mascaras pelo nivel maximo: os bits livres dos
+                // nibbles (Passo velado/tridente) nao ligam os
+                // encantamentos base sozinhos.
                 let (shift, mask) = match i {
-                    3 => (12,1), 6 => (24,7), 7 => (27,7), 8 => (30,3), _ => (i*4,15)
+                    0 => (0, 7), 1 => (4, 3), 2 => (8, 3), 3 => (12, 1),
+                    4 => (16, 7), 5 => (20, 7),
+                    6 => (24, 7), 7 => (27, 7), 8 => (30, 3),
+                    _ => (i * 4, 15),
                 };
                 set.set(enchant, ((packed >> shift) & mask) as u8);
             }
@@ -227,6 +305,17 @@ pub fn can_enchant(stack: ItemStack, enchant: Enchantment, registry: &ItemRegist
     {
         let especial = matches!(enchant, Enchantment::Densidade | Enchantment::Ruptura | Enchantment::Ventania);
         if stack.item == crate::camara_desafio::MACA { return especial || enchant == Enchantment::Unbreaking; }
+        if especial { return false; }
+    }
+    #[cfg(feature="qa-tridente")]
+    {
+        // Tridente aceita os quatro dele + Inquebrável (clássico,
+        // sem Afiação); os quatro só nele (livro já passou acima).
+        let especial = matches!(enchant, Enchantment::Lealdade | Enchantment::Empalacao
+            | Enchantment::Canalizacao | Enchantment::Correnteza);
+        if stack.item == crate::tridente::ITEM_TRIDENTE {
+            return especial || enchant == Enchantment::Unbreaking;
+        }
         if especial { return false; }
     }
     match enchant.def().target {
@@ -352,6 +441,9 @@ fn level_for(enchant: Enchantment, modified: u32) -> u8 {
         Enchantment::Densidade | Enchantment::Ruptura | Enchantment::Ventania => 8,
         #[cfg(feature="qa-cidade-ancestral")]
         Enchantment::PassoVelado => 10,
+        #[cfg(feature="qa-tridente")]
+        Enchantment::Lealdade | Enchantment::Empalacao
+        | Enchantment::Canalizacao | Enchantment::Correnteza => 10,
         Enchantment::Protection => 10,
         Enchantment::Unbreaking => 12,
         Enchantment::Fortune => 14,
@@ -966,5 +1058,46 @@ mod table_requirements_tests {
         assert_eq!(station.lapis.unwrap().count, 1);
         assert_ne!(seed, u32::MAX as u64);
         println!("ENCHANT_LEVEL_ROWS_OK jdk_cases=14 sparse_rows=1 stable_tables=1 survival_cost=3");
+    }
+
+    #[cfg(feature="qa-tridente")]
+    #[test]
+    fn tridente_encantos_pack_sem_quebrar_save_antigo() {
+        // Save antigo: so os seis historicos, posicoes intactas.
+        let mut antigo = EnchantSet::new();
+        antigo.set(Enchantment::Efficiency, 5);
+        antigo.set(Enchantment::Unbreaking, 3);
+        antigo.set(Enchantment::Fortune, 3);
+        antigo.set(Enchantment::SilkTouch, 1);
+        antigo.set(Enchantment::Sharpness, 5);
+        antigo.set(Enchantment::Protection, 4);
+        let packed = antigo.pack();
+        assert_eq!(packed & 0x00FF_FFFF, packed, "base vazou p/ bits altos");
+        assert_eq!(EnchantSet::unpack(packed), antigo);
+        // Os quatro do tridente no maximo, junto da base: ida e
+        // volta exata e nenhum nivel base muda.
+        let mut cheio = antigo;
+        cheio.set(Enchantment::Lealdade, 3);
+        cheio.set(Enchantment::Empalacao, 5);
+        cheio.set(Enchantment::Canalizacao, 1);
+        cheio.set(Enchantment::Correnteza, 3);
+        let volta = EnchantSet::unpack(cheio.pack());
+        assert_eq!(volta, cheio);
+        assert_eq!(volta.level(Enchantment::Efficiency), 5);
+        assert_eq!(volta.level(Enchantment::SilkTouch), 1);
+        // Conflitos classicos e alvo restrito ao tridente.
+        assert!(Enchantment::Correnteza.conflicts(Enchantment::Lealdade));
+        assert!(Enchantment::Canalizacao.conflicts(Enchantment::Correnteza));
+        assert!(!Enchantment::Lealdade.conflicts(Enchantment::Empalacao));
+        let registry = ItemRegistry::new();
+        let tri = ItemStack::new(&registry, crate::tridente::ITEM_TRIDENTE, 1);
+        let espada = ItemStack::new(&registry, ITEM_IRON_SWORD, 1);
+        for e in [Enchantment::Lealdade, Enchantment::Empalacao,
+                  Enchantment::Canalizacao, Enchantment::Correnteza,
+                  Enchantment::Unbreaking] {
+            assert!(can_enchant(tri, e, &registry), "{e:?} no tridente");
+        }
+        assert!(!can_enchant(tri, Enchantment::Sharpness, &registry));
+        assert!(!can_enchant(espada, Enchantment::Lealdade, &registry));
     }
 }

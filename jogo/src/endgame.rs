@@ -857,6 +857,10 @@ pub enum ProjectileKind {
     /// Arremessáveis sem jogador-dono, compartilham solver de contato.
     DispenserEgg,
     DispenserSnowball,
+    /// Tridente arremessado por afogado equipado (qa-tridente);
+    /// nao e recuperavel, igual ao classico.
+    #[cfg(feature="qa-tridente")]
+    TridenteAfogado,
 }
 
 /// Origem congelada no disparo; não depende de o atacante continuar
@@ -912,6 +916,16 @@ impl Projectile {
         p
     }
 
+    /// Tridente do afogado: mira com compensacao de gravidade,
+    /// dano classico de arremesso (8).
+    #[cfg(feature="qa-tridente")]
+    pub fn tridente_afogado(from: Vec3, target: Vec3) -> Self {
+        let delta = target - from;
+        let t = (delta.length() / 20.0).max(0.01);
+        let vel = delta * (1.0 / t) + Vec3::new(0.0, 6.0 * t, 0.0);
+        Self::new(ProjectileKind::TridenteAfogado, from, vel, crate::tridente::DANO_ARREMESSO)
+    }
+
     pub fn skeleton_arrow(from: Vec3, target: Vec3) -> Self {
         let delta = target - from;
         let t = (delta.length() / 24.0).max(0.01);
@@ -942,6 +956,8 @@ impl Projectile {
         match self.kind {
             ProjectileKind::Eye => -4.0,
             ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow => -12.0,
+            #[cfg(feature="qa-tridente")]
+            ProjectileKind::TridenteAfogado => -12.0,
             ProjectileKind::DispenserArrow => -20.0,
             ProjectileKind::DispenserEgg | ProjectileKind::DispenserSnowball => -12.0,
             ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg => -18.0,
@@ -1070,7 +1086,14 @@ fn step_projectile_inner(
             }
         }
     }
-    if projectile.kind == ProjectileKind::SkeletonArrow {
+    // Flecha de esqueleto e tridente de afogado: mesmo varrido
+    // (bloco/moldura/jogador), dano vem do projetil.
+    #[cfg(feature="qa-tridente")]
+    let varrido = projectile.kind == ProjectileKind::SkeletonArrow
+        || projectile.kind == ProjectileKind::TridenteAfogado;
+    #[cfg(not(feature="qa-tridente"))]
+    let varrido = projectile.kind == ProjectileKind::SkeletonArrow;
+    if varrido {
         let delta = projectile.vel * dt;
         let dist = delta.length();
         if dist <= 1e-6 {

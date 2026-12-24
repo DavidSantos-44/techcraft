@@ -89,6 +89,8 @@ qa-trial-vault-origin = ["qa-trial-shared-clock"]
 # Camaras; nao promove ao jogo normal.
 qa-cidade-ancestral = []
 qa-masmorra = ["experimental-jukebox"]
+# Tridente + afogado equipado (porte PR #158): perfil QA isolado.
+qa-tridente = []
 # Bancada de jukebox. Ativação somente no executável de prova.
 experimental-jukebox = []
 # Causa de loot por tipo/tag local, antes da ligação ao solver de projéteis.
