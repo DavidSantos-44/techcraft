@@ -1,6 +1,6 @@
 diff --git a/jogo/TESTE-BARTER-CATALOG-QA.md b/jogo/TESTE-BARTER-CATALOG-QA.md
 new file mode 100644
-index 0000000..dc08f1a
+index 0000000..f7c2a49
 --- /dev/null
 +++ b/jogo/TESTE-BARTER-CATALOG-QA.md
 @@ -0,0 +1,13 @@
@@ -8,7 +8,7 @@ index 0000000..dc08f1a
 +Continua o escrow já publicado em df91296 (checkout recuperado após reset), sem mexer staging/main. Código normal continua o legado; somente entrada de teste com token explícito usa este perfil. Não inclui ID, versão de save, arte, música ou tabela Mojang.
 +
 +## Identidade e limites
-+[Yarn 1.21.1 build 3 LootTables](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/loot/LootTables.html) identifica PIGLIN_BARTERING_GAMEPLAY e [LootContextTypes](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/loot/context/LootContextTypes.html) identifica BARTER. Loader local já lê loot_table/gameplay, mas só expunha peixe/bloco/mob/baú. Usa gameplay/piglin_bartering e contexto minecraft:barter. Acer não conectado, nenhum JAR 1.21.1 disponível na cloud; tabela REAL não auditada em execução. Nenhum download externo/redistribuição. Exemplo só lê arquivo local autorizado quando executado e informa status agregado.
++[Yarn 1.21.1 build 3 LootTables](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/loot/LootTables.html) identifica PIGLIN_BARTERING_GAMEPLAY e [LootContextTypes](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/loot/context/LootContextTypes.html) identifica BARTER. Folder loader lia gameplay, mas JAR/ZIP excluía todos gameplay e o bake não expunha escambo. Whitelist QA do ZIP admite somente esta chave; duplicatas físicas (mesma entrada, layouts plural/singular ou pastas distintas) recusadas, não escolhe uma. Normal/feature-off preserva filtro antigo. Usa gameplay/piglin_bartering e contexto minecraft:barter. Acer não conectado, nenhum JAR 1.21.1 disponível na cloud; tabela REAL não auditada em execução. Nenhum download externo/redistribuição. Exemplo só lê arquivo local autorizado quando executado e informa status agregado.
 +
 +## Conversão integral
 +O preflight QA limita o domínio ao que o conversor atual expressa sem componentes: pool único, roll1, peso inteiro positivo, IDs existentes distintos, counts positivos limitados (constante ou uniforme); sem condições contextuais, funções além de set_count, campos desconhecidos/duplicatas. A seleção usa exclusivamente o mesmo convert_table e LootTable::roll de VanillaData. Tabela real pode (provavelmente irá) ser recusada por encantamentos/potion/componentes não representados; não remove entradas nem usa a tabela antiga como fallback. RNG existente do motor (seed do mob → LootContext), não afirma sequência Java.
@@ -16,7 +16,7 @@ index 0000000..dc08f1a
 +
 +## Transação e provas
 +Entrada QA recebe VanillaData imutável. Catálogo ausente/rejeitado recusa antes de simular, consumir lingote ou RNG. Com tabela completa, escrow real e pagamento no prazo120 ticks, única rolagem existing; resultado validado. Falha inesperada da rolagem reembolsa escrow exato e restaura RNG (fault injection impossível pelo preflight). Alarme/rollback/reopen conservam pending. Sem App/autenticação T/nova versão; save nativo projeta lingote recuperável quando pending, não finge persistir piglin/timer.
-+Fixture sintética (stone/stick, pesos de teste não são Java) via loader real no caminho data/minecraft/loot_table/gameplay/piglin_bartering.json. 256 seeds/counts, mapeamento, 15 inválidos + chave errada/duplicata, sem parcial. IA real + world_to_bytes/game_from_bytes, ausências sem debit/RNG, reembolso falha, comparação com roll_loot existente, negativos owner/escopo e regressão fauna. Comandos: cargo test --locked --lib --features qa-barter-escrow barter_catalog_qa_ -- --nocapture ; cargo test --locked --lib --features qa-barter-escrow fauna_infernal:: -- --nocapture . Auditoria opcional: cargo run --locked --features qa-barter-escrow --example qa_barter_catalog -- CAMINHO_LOCAL_1.21.1.jar .
++Fixtures sintéticas de pasta e ZIP/JAR stored (stone/stick, pesos de teste não são Java), whitelist e 3 duplicatas físicas, via loader real no caminho data/minecraft/loot_table/gameplay/piglin_bartering.json. 256 seeds/counts, mapeamento, 15 inválidos + chave errada/duplicata, sem parcial. IA real + world_to_bytes/game_from_bytes, ausências sem debit/RNG, reembolso falha, comparação com roll_loot existente, negativos owner/escopo e regressão fauna. Comandos: cargo test --locked --lib --features qa-barter-escrow barter_catalog_qa_ -- --nocapture ; cargo test --locked --lib --features qa-barter-escrow fauna_infernal:: -- --nocapture . Auditoria opcional: cargo run --locked --features qa-barter-escrow --example qa_barter_catalog -- CAMINHO_LOCAL_1.21.1.jar .
 diff --git a/jogo/examples/qa_barter_catalog.rs b/jogo/examples/qa_barter_catalog.rs
 new file mode 100644
 index 0000000..faa5067
@@ -367,7 +367,7 @@ index 6bc0515..09d2585 100644
  )->MobOutcome{
      let dt = dt.min(0.05);
 diff --git a/jogo/src/vanilla_data.rs b/jogo/src/vanilla_data.rs
-index 0c4b30e..55cfecd 100644
+index 0c4b30e..d05f805 100644
 --- a/jogo/src/vanilla_data.rs
 +++ b/jogo/src/vanilla_data.rs
 @@ -1463,6 +1463,14 @@ impl VanillaData {
@@ -393,8 +393,90 @@ index 0c4b30e..55cfecd 100644
  pub(crate) struct IdResolver {
      /// id vanilla sem namespace -> nosso nome.
      pub(crate) by_vanilla_id: HashMap<String, &'static str>,
+@@ -2650,6 +2659,29 @@ fn folder_pieces(path: &Path) -> RawPieces {
+     pieces.recipe_discoveries = load_data_dir(&roots, DISCOVERY_RELDIRS);
+     pieces.advancements = load_data_dir_filtered(&roots,ADVANCEMENT_RELDIRS,true);
+     pieces.loot = load_data_dir(&roots, LOOT_RELDIRS);
++    #[cfg(feature="qa-barter-escrow")]
++    {
++        // Canonicalize aliases of the same physical path; never choose
++        // between distinct local copies of the paid reward catalogue.
++        const KEY:&str="gameplay/piglin_bartering";
++        let mut paths=std::collections::HashSet::new();
++        for root in &roots{
++            for rel in LOOT_RELDIRS{
++                let path=root.join(rel).join("gameplay/piglin_bartering.json");
++                if path.is_file(){if let Ok(real)=path.canonicalize(){paths.insert(real);}}
++            }
++        }
++        pieces.loot.retain(|(key,_)|key!=KEY);
++        if paths.len()>1{
++            // Duplicate markers are rejected by the strict bake; never
++            // substitute one of two physical tables.
++            pieces.loot.push((KEY.into(),Vec::new()));
++            pieces.loot.push((KEY.into(),Vec::new()));
++        }else if let Some(path)=paths.into_iter().next(){
++            // Empty bytes cause explicit invalid-JSON refusal if unreadable.
++            pieces.loot.push((KEY.into(),read_file_capped(&path,MAX_RECIPE_BYTES).unwrap_or_default()));
++        }
++    }
+     pieces.tags = load_data_dir(&roots, TAG_RELDIRS);
+     let (blockstates, models) = read_model_pieces(|canonical| {
+         for variant in layout_variants(canonical) {
+@@ -2958,6 +2990,8 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
+     let (mut file, entries) = zip_index(path)?;
+     let mut best_lang: Option<(u8, ZipEntryRef)> = None;
+     let mut data: HashMap<(DataKind, String), (u8, ZipEntryRef)> = HashMap::new();
++    #[cfg(feature="qa-barter-escrow")]
++    let mut barter_candidates=0usize;
+     for (name, entry) in &entries {
+         let entry = entry.clone();
+         if !name.ends_with(".json") {
+@@ -2981,13 +3015,16 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
+                 {
+                     continue;
+                 }
+-                // Loot fora de blocks/entities/chests não é usado
+-                // (gameplay/fishing, archaeology...): não extrai.
+-                if data_kind == DataKind::Loot
+-                    && !matches!(
+-                        stem.split('/').next(),
+-                        Some("blocks" | "entities" | "chests")
+-                    )
++                // Normal ZIP filter unchanged. QA admits only the
++                // specific gameplay key; no extra gameplay/asset data.
++                #[cfg(feature="qa-barter-escrow")]
++                let barter=data_kind==DataKind::Loot&&stem=="gameplay/piglin_bartering";
++                #[cfg(not(feature="qa-barter-escrow"))]
++                let barter=false;
++                #[cfg(feature="qa-barter-escrow")]
++                if barter{barter_candidates+=1;}
++                if data_kind == DataKind::Loot && !barter
++                    && !matches!(stem.split('/').next(),Some("blocks" | "entities" | "chests"))
+                 {
+                     continue;
+                 }
+@@ -3037,6 +3074,18 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
+             DataKind::Tag => pieces.tags = loaded,
+         }
+     }
++    #[cfg(feature="qa-barter-escrow")]
++    {
++        const KEY:&str="gameplay/piglin_bartering";
++        if barter_candidates>1{
++            pieces.loot.retain(|(k,_)|k!=KEY);
++            pieces.loot.push((KEY.into(),Vec::new()));
++            pieces.loot.push((KEY.into(),Vec::new()));
++        }else if barter_candidates==1 && !pieces.loot.iter().any(|(k,_)|k==KEY){
++            // Extraction refused (CRC, bounds, or cap): not a substitute.
++            pieces.loot.push((KEY.into(),Vec::new()));
++        }
++    }
+     // Modelos de bloco: só blockstates do mapa + modelos/pais
+     // referenciados, casando o caminho canônico ou com pasta extra
+     // por cima (o caminho mais curto vence, = layout mais canônico).
 diff --git a/jogo/src/vanilla_loot.rs b/jogo/src/vanilla_loot.rs
-index 3f2e1e9..f75e64e 100644
+index 3f2e1e9..ec8d383 100644
 --- a/jogo/src/vanilla_loot.rs
 +++ b/jogo/src/vanilla_loot.rs
 @@ -1770,6 +1770,10 @@ impl NumberProvider {
@@ -564,7 +646,7 @@ index 3f2e1e9..f75e64e 100644
      if let Some(json) = raw.get("gameplay/fishing/fish") {
          bake.fishing_fish = crate::fishing::FishWeights::from_local_table(json);
          if bake.fishing_fish.is_none() {
-@@ -2047,3 +2184,89 @@ fn enchanted_golden_apple_local_loot_only_no_invented_fallback(){
+@@ -2047,3 +2184,158 @@ fn enchanted_golden_apple_local_loot_only_no_invented_fallback(){
      assert!(baked.chest_table(ChestLootKind::ShipwreckSupply).is_none());
      println!("ENCHANTED_GOLDEN_APPLE_LOOT_OK fixture=32 absent=2 normal_disabled=1 no_fallback=1");
  }
@@ -602,6 +684,75 @@ index 3f2e1e9..f75e64e 100644
 +        }
 +        assert_eq!(kinds.len(),2);
 +        println!("BARTER_CATALOG_LOADER_OK path=1 synthetic_entries=2 seeds=256 repeated=256 exact_counts=256 no_legacy=1");
++    }
++    // Minimal synthetic ZIP/JAR in the actual on-disk format. No
++    // original JAR assets, classes, recordings, or table copied.
++    fn stored_zip(entries:&[(&str,&[u8])])->Vec<u8>{
++        let mut out=Vec::new();let mut cd=Vec::new();
++        for &(name,data) in entries{
++            let name=name.as_bytes();let crc=crate::texpack::crc32(data);
++            let size=data.len() as u32;let offset=out.len() as u32;
++            let mut local=[0u8;30];
++            local[..4].copy_from_slice(&0x04034b50u32.to_le_bytes());
++            local[4..6].copy_from_slice(&20u16.to_le_bytes());
++            local[14..18].copy_from_slice(&crc.to_le_bytes());
++            local[18..22].copy_from_slice(&size.to_le_bytes());
++            local[22..26].copy_from_slice(&size.to_le_bytes());
++            local[26..28].copy_from_slice(&(name.len() as u16).to_le_bytes());
++            out.extend_from_slice(&local);out.extend_from_slice(name);out.extend_from_slice(data);
++            let mut central=[0u8;46];
++            central[..4].copy_from_slice(&0x02014b50u32.to_le_bytes());
++            central[4..6].copy_from_slice(&20u16.to_le_bytes());
++            central[6..8].copy_from_slice(&20u16.to_le_bytes());
++            central[16..20].copy_from_slice(&crc.to_le_bytes());
++            central[20..24].copy_from_slice(&size.to_le_bytes());
++            central[24..28].copy_from_slice(&size.to_le_bytes());
++            central[28..30].copy_from_slice(&(name.len() as u16).to_le_bytes());
++            central[42..46].copy_from_slice(&offset.to_le_bytes());
++            cd.extend_from_slice(&central);cd.extend_from_slice(name);
++        }
++        let pos=out.len() as u32;
++        out.extend_from_slice(&cd);
++        let mut end=[0u8;22];
++        end[..4].copy_from_slice(&0x06054b50u32.to_le_bytes());
++        end[8..10].copy_from_slice(&(entries.len() as u16).to_le_bytes());
++        end[10..12].copy_from_slice(&(entries.len() as u16).to_le_bytes());
++        end[12..16].copy_from_slice(&(cd.len() as u32).to_le_bytes());
++        end[16..20].copy_from_slice(&pos.to_le_bytes());
++        out.extend_from_slice(&end);
++        out
++    }
++    #[test]
++    fn barter_catalog_qa_synthetic_jar_and_duplicate_physical_sources(){
++        let root=std::env::temp_dir().join(format!("tc-barter-jar-{}-{}",std::process::id(),
++            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++        std::fs::create_dir_all(&root).unwrap();
++        let jar=root.join("synthetic.jar");
++        let key="data/minecraft/loot_table/gameplay/piglin_bartering.json";
++        let old_key="data/minecraft/loot_tables/gameplay/piglin_bartering.json";
++        let unrelated="data/minecraft/loot_table/gameplay/not_barter.json";
++        std::fs::write(&jar,stored_zip(&[(key,SIMPLE.as_bytes()),(unrelated,SIMPLE.as_bytes())])).unwrap();
++        let got=crate::vanilla_data::load_from_path(&jar).unwrap();
++        assert!(got.piglin_barter_loot().is_some(),"{:?}",got.piglin_barter_refusal());
++        assert_eq!(got.loot.files_seen,1); // exact gameplay whitelist only
++        std::fs::write(&jar,stored_zip(&[(key,SIMPLE.as_bytes()),(key,SIMPLE.as_bytes())])).unwrap();
++        let duplicate=crate::vanilla_data::load_from_path(&jar).unwrap();
++        assert!(duplicate.piglin_barter_loot().is_none());
++        assert_eq!(duplicate.piglin_barter_refusal(),Some("catálogo local duplicado"));
++        std::fs::write(&jar,stored_zip(&[(key,SIMPLE.as_bytes()),(old_key,SIMPLE.as_bytes())])).unwrap();
++        let duplicate=crate::vanilla_data::load_from_path(&jar).unwrap();
++        assert!(duplicate.piglin_barter_loot().is_none());
++        assert_eq!(duplicate.piglin_barter_refusal(),Some("catálogo local duplicado"));
++        // Distinct local folder layouts must not silently choose a paid table.
++        for file in [key,old_key]{
++            let f=root.join(file);std::fs::create_dir_all(f.parent().unwrap()).unwrap();
++            std::fs::write(f,SIMPLE).unwrap();
++        }
++        let dup_folder=crate::vanilla_data::load_from_path(&root).unwrap();
++        assert!(dup_folder.piglin_barter_loot().is_none());
++        assert_eq!(dup_folder.piglin_barter_refusal(),Some("catálogo local duplicado"));
++        std::fs::remove_dir_all(root).unwrap();
++        println!("BARTER_CATALOG_JAR_OK local_synthetic=1 exact_whitelist=1 duplicate_entry=1 duplicate_layout=1 duplicate_folder=1");
 +    }
 +    #[test]
 +    fn barter_catalog_qa_existing_item_identity_no_global_alias(){

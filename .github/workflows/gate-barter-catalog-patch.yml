@@ -29,18 +29,18 @@ jobs:
       - name: Apply exact QA-only patch and verify each file
         run: |
           $patch='jogo/qa/barter-catalog-df91296.patch'
-          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '4e90c6e442941d7a63525033f21ef55b3a7d68ecf6eff26585beb74383f4952c'){throw 'patch hash'}
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne 'd6df9a2faede547d4c35b46bb7fde9343986702858ff01468d5a5c91a787c8fe'){throw 'patch hash'}
           git apply --check --index $patch
           if($LASTEXITCODE -ne 0){throw 'base mismatch'}
           git apply --index $patch
           if($LASTEXITCODE -ne 0){throw 'apply mismatch'}
           $expected=@{
-            'jogo/TESTE-BARTER-CATALOG-QA.md'='dc08f1a2c66aed9351f1f8184136d43a23cb986f'
+            'jogo/TESTE-BARTER-CATALOG-QA.md'='f7c2a49688ed072f9773a2b989ffc897b6de5a7f'
             'jogo/examples/qa_barter_catalog.rs'='faa506752e7a0adee8eb32bead3d34900415aa32'
             'jogo/src/fauna_infernal.rs'='b4d50bd9b168b4923d9e3916ba69977775f06372'
             'jogo/src/mobs.rs'='09d258512a4b52bdfb7e8c6325ac30d47aaf8c94'
-            'jogo/src/vanilla_data.rs'='55cfecdfc76b75688bf8ca19973ce8be08f3d56d'
-            'jogo/src/vanilla_loot.rs'='f75e64ef2879a5e0aa0ca08fff3c351518e2c040'
+            'jogo/src/vanilla_data.rs'='d05f805f7d846352ce2bde1adc35bae512f17eca'
+            'jogo/src/vanilla_loot.rs'='ec8d3833bf58c751b225b2b4f70a909b125fa7ab'
           }
           foreach($file in $expected.Keys){if((git hash-object $file) -cne $expected[$file]){throw "file identity $file"}}
           git diff --cached --check
@@ -51,7 +51,7 @@ jobs:
         run: |
           $out=@(cargo +stable test --locked --lib --features qa-barter-escrow barter_catalog_qa_ -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
-          if($status -ne 0 -or -not ($out -cmatch 'BARTER_CATALOG_LOADER_OK path=1 synthetic_entries=2 seeds=256 repeated=256 exact_counts=256 no_legacy=1') -or -not ($out -cmatch 'BARTER_CATALOG_MAPPING_OK existing=6 scoped_alias=1 global_alias=0 metadata_unmapped=1') -or -not ($out -cmatch 'BARTER_CATALOG_STRICT_OK invalid=15 wrong_key=1 duplicate_file=1 partial_rewards=0')){throw 'catalogue proof'}
+          if($status -ne 0 -or -not ($out -cmatch 'BARTER_CATALOG_LOADER_OK path=1 synthetic_entries=2 seeds=256 repeated=256 exact_counts=256 no_legacy=1') -or -not ($out -cmatch 'BARTER_CATALOG_MAPPING_OK existing=6 scoped_alias=1 global_alias=0 metadata_unmapped=1') -or -not ($out -cmatch 'BARTER_CATALOG_STRICT_OK invalid=15 wrong_key=1 duplicate_file=1 partial_rewards=0' ) -or -not ($out -cmatch 'BARTER_CATALOG_JAR_OK local_synthetic=1 exact_whitelist=1 duplicate_entry=1 duplicate_layout=1 duplicate_folder=1')){throw 'catalogue proof'}
       - name: Actual mob escrow, RNG, no loss and existing fauna
         working-directory: jogo
         run: |
