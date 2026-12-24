@@ -38,6 +38,10 @@ impl Scope{
         Some(Self{root:root.canonicalize().ok()?,path:actual})
     }
     pub(crate) fn authenticated(path:&Path)->Option<Self>{Self::for_root(crate::launch_root::authenticated_general_root("T")?,path)}
+    #[cfg(test)]
+    pub(crate) fn test_root(root:&Path,path:&Path)->Option<Self>{Self::for_root(root,path)}
+    #[cfg(test)]
+    pub(crate) fn matches(&self,path:&Path)->bool{path.canonicalize().ok().as_ref()==Some(&self.path)&&self.recheck().is_ok()}
     fn recheck(&self)->Result<(),SaveError>{Self::for_root(&self.root,&self.path).map(|_|()).ok_or(SaveError::CorruptChunk)}
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]

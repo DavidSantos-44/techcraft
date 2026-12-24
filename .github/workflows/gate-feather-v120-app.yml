@@ -1,0 +1,31 @@
+name: "TechCraft QA: Feather V120 App persistence"
+on:
+  push:
+    branches: ['dot/qa-feather-v120-app']
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Actual App and V120 scoped identity
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,qa-feather-v120,qa-pearl-kinematics,experimental-hidden-effects,experimental-beacon-parity feather_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'FEATHER_V120_APP_OK ordinary_refused=1 app_save=2 app_reopen=2 equal_stacks=2 book=1 moves=2 blocked_ui_drop_use_swap_pick_attack=6 loss_refused=1 original_backup=1 source_unchanged=1 damage18=1') -or -not ($out -cmatch 'FEATHER_V120_LOCATORS_OK') -or -not ($out -cmatch 'FEATHER_BENCH_APP_OK') -or -not ($out -cmatch 'FEATHER_IDENTITY_OK')){throw 'V120 App persistence'}
+      - name: Normal render feature off
+        run: cargo +stable check --locked --lib --features render,audio

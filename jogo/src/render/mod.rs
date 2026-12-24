@@ -2492,6 +2492,8 @@ struct App {
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
     #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))] feather_bench:Option<feather_bench_qa::Session>,
+    #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))] feather_native:Option<feather_native_qa::Session>,
+    #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))] feather_native_test_root:Option<(std::path::PathBuf,std::path::PathBuf)>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
     advancement_screen:Option<crate::hud::advancement_screen::Screen>,
     #[cfg(test)]
@@ -2815,6 +2817,8 @@ impl App {
             magic_qa:None,
             #[cfg(test)] magic_test_root:None,
             #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))] feather_bench:None,
+            #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))] feather_native:None,
+            #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))] feather_native_test_root:None,
             advancement_toasts:Default::default(),
             advancement_screen:None,
             #[cfg(test)]
@@ -3480,6 +3484,8 @@ impl App {
     }
 
     fn swap_secondary(&mut self) {
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        if self.feather_native.is_some(){return;}
         if self.survival.swap_offhand(&self.items) {
             self.bow_draw.cancel();
             self.eating.cancel();
@@ -3954,6 +3960,8 @@ impl App {
     /// Golpe corpo a corpo: se há mob na mira mais perto que o bloco,
     /// bate nele em vez de quebrar. Devolve true se acertou.
     fn attack_tick(&mut self) -> bool {
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        if self.feather_native.is_some(){return false;}
         if self.attack_cooldown > 0.0 {
             return false;
         }
@@ -5296,6 +5304,8 @@ impl App {
     }
 
     fn pick_look_block(&mut self) -> bool {
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        if self.feather_native.is_some(){return false;}
         if self.screen!=ShellScreen::Playing || self.ui_open || self.survival.is_dead() {
             return false;
         }
@@ -5313,6 +5323,8 @@ impl App {
     }
 
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        if self.feather_native.is_some(){return;}
         #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
         if self.feather_bench.is_some(){return;}
         let eye = self.player.eye();
@@ -6869,6 +6881,8 @@ impl App {
     }
 
     fn open_ui(&mut self, craft_width: usize, craft_height: usize) {
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        if self.feather_native.is_some(){return;}
         #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
         if self.feather_bench.is_some(){return;}
         self.close_ui();
@@ -7769,6 +7783,8 @@ impl App {
     }
 
     fn drop_key(&mut self) {
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        if self.feather_native.is_some(){return;}
         #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
         if self.feather_bench.is_some(){return;}
         if !self.ui_open {
@@ -7852,6 +7868,8 @@ impl App {
     }
 
     fn drop_selected(&mut self, all: bool) {
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        if self.feather_native.is_some(){return;}
         let slot = self.survival.inventory.selected;
         let Some(stack) = self.survival.inventory.slots[slot] else { return };
         let count = if all { stack.count } else { 1 };
@@ -8655,6 +8673,8 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        if self.feather_native.is_some(){return;}
         #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
         if self.feather_bench.is_some(){return;}
         if let Some(screen)=&mut self.advancement_screen{
@@ -8841,6 +8861,8 @@ impl App {
     }
 
     fn toggle_mode(&mut self) {
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        if self.feather_native.is_some(){return;}
         #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))]
         if self.feather_bench.is_some(){return;}
         if self.shulker_session.is_some() { return; }
@@ -9773,7 +9795,16 @@ impl App {
             }
         }
         let mut native_profile = None;
-        let result = if let Some(proof) = new_city {
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        let feather_result=self.feather_native.as_ref().map(|session|{
+            if new_city.is_some(){return Err("Bancada Feather QA: cidade incompatível".into());}
+            save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
+                .map_err(|e|e.to_string()).and_then(|bytes|session.persist(&save_path,bytes))
+        });
+        #[cfg(not(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics")))]
+        let feather_result:Option<Result<(),String>>=None;
+        let result = if let Some(result)=feather_result {result} else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
                 return false;
@@ -9913,7 +9944,19 @@ impl App {
         let mut natural_encounter = None;
         let mut natural_day_fraction = None;
         let mut advancement_session=None;
-        let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        let feather_loaded=self.open_feather_native_test(path)?;
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        let mut feather_pending=None;
+        #[cfg(not(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics")))]
+        let feather_loaded:Option<((),save::SaveGame)>=None;
+        let loaded=if let Some((session,game))=feather_loaded {
+            #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+            {feather_pending=Some(session);}
+            #[cfg(not(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics")))]
+            let _=session;
+            Ok((None,None,game))
+        }else if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
             && crate::phantom_arena::is_clock_save(path,p))
         {
             if natural {
@@ -10004,6 +10047,8 @@ impl App {
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
+                #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+                {self.feather_native=feather_pending;}
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){
@@ -10687,6 +10732,8 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        #[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))]
+        if self.feather_native.is_some(){return;} // isolated persistence fixture, no unsupported carrier ticks
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
         if self.advancement_screen.is_some(){return;}
@@ -23922,6 +23969,7 @@ mod cave_vine_app_tests;
 
 #[cfg(test)] mod magic_combat_qa_test;
 #[cfg(all(test,feature="qa-feather-identity",feature="qa-pearl-kinematics"))] mod feather_bench_qa;
+#[cfg(all(test,feature="qa-feather-v120",feature="qa-pearl-kinematics"))] mod feather_native_qa;
 
 #[cfg(test)]
 mod qa_pearl_expiry {
