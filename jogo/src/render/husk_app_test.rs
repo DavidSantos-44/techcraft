@@ -126,6 +126,7 @@ fn husk_fresh_bound_app_creation_contact_and_reopen_unknown(){
     app.screen=ShellScreen::Playing;app.eco=None;
     let entry=app.current_world.clone().unwrap();assert!(app.phantom_timing.is_none());
     assert_eq!(app.husk_fresh_trial.as_ref().unwrap().duration(crate::shell::Difficulty::Normal,app.day.day_index,app.day.time_of_day),Some(140));
+    assert_eq!(app.husk_fresh_trial.as_ref().unwrap().clock_observation(),None);
     let center=app.player.pos.block_pos()+IVec3::new(0,10,0);
     for x in -3..=3{for z in -3..=3{
         app.world.set_block_quiet(center+IVec3::new(x,-1,z),crate::block::STONE);
@@ -150,4 +151,62 @@ fn husk_fresh_bound_app_creation_contact_and_reopen_unknown(){
     assert!(reopen.husk_fresh_trial.is_some());assert!(reopen.phantom_timing.is_none());reopen.settings.difficulty=crate::shell::Difficulty::Hard;
     reopen.apply_husk_hunger(&out,3.);assert!(!reopen.survival.effects.has(EffectKind::Hunger));assert_eq!(std::fs::read(&entry.save_path).unwrap(),bytes);
     println!("HUSK_FRESH_BOUND_APP_OK created=1 contact=1 easy0_normal7_hard14=1 shield=0 no_damage=0 expiry=none reopened_unknown=1 source_unchanged=1");
+}
+
+
+#[cfg(feature="qa-husk-fresh-evidence")]
+#[test]
+fn husk_clock_observation_app_slices_pause_sleep_reopen_unknown(){
+    let root=std::env::temp_dir().join(format!("tc-husk-clock-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&root).unwrap();let _clean=Scratch(root.clone());
+    std::fs::write(root.join("qa-husk-fresh-root.txt"),b"TECHCRAFT QA HUSK FRESH ROOT 1\n").unwrap();
+    std::fs::write(root.join("qa-husk-clock-root.txt"),b"TECHCRAFT QA HUSK CLOCK ROOT 1\n").unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.husk_fresh_test_root=Some(root.clone());
+    assert!(app.create_world_from_menu(&root.join("mundos"),"QA husk regional fresco",husk_fresh_qa::SEED,GameMode::Survival,None,None,false).unwrap());
+    app.screen=ShellScreen::Playing;app.eco=None;
+    let entry=app.current_world.clone().unwrap();
+    let observed=|a:&App|a.husk_fresh_trial.as_ref().unwrap().clock_observation();
+    app.day.paused=false;
+    assert_eq!(observed(&app),Some((0,0)));
+    assert!(app.update_playing_frame(0.05));
+    assert_eq!(observed(&app),Some((1,1)));
+    app.screen=ShellScreen::Paused;
+    assert!(!app.update_playing_frame(10.0));
+    assert_eq!(observed(&app),Some((1,1)));
+    app.screen=ShellScreen::Playing;
+    app.day.paused=true;
+    assert!(app.update_playing_frame(0.05));
+    assert_eq!(observed(&app),Some((1,2)));
+    app.day.paused=false;
+    let bed=app.player.pos.block_pos()+IVec3::new(0,5,0);
+    for x in -2..=2{for z in -2..=2{
+        app.world.set_block_quiet(bed+IVec3::new(x,-1,z),crate::block::STONE);
+        app.world.set_block_quiet(bed+IVec3::new(x,0,z),crate::block::AIR);
+        app.world.set_block_quiet(bed+IVec3::new(x,1,z),crate::block::AIR);
+        app.world.set_block_quiet(bed+IVec3::new(x,2,z),crate::block::AIR);
+    }}
+    assert!(crate::building::place_bed(&mut app.world,bed,0));
+    app.day.time_of_day=0.25;app.mobs.clear();
+    app.try_sleep_in_bed(bed);
+    assert_eq!(observed(&app),Some((1,2)));
+    app.day.time_of_day=0.75;
+    app.try_sleep_in_bed(bed);
+    assert_eq!(observed(&app),Some((24_000,2)));
+    assert!(app.update_playing_frame(0.05));
+    assert_eq!(observed(&app),Some((24_001,3)));
+    // A duplicate callback must destroy, not silently restart, evidence.
+    app.observe_husk_completed_slice();
+    assert_eq!(observed(&app),None);
+    // No invented history: do not serialize the diagnostic clock.
+    assert!(app.save_game(),"{}",app.error_message);
+    let bytes=std::fs::read(&entry.save_path).unwrap();
+    let mut re=App::build(AudioEngine::silent_for_test);re.husk_fresh_test_root=Some(root.clone());
+    re.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert!(re.husk_fresh_trial.is_some());
+    assert_eq!(observed(&re),None);
+    assert_eq!(std::fs::read(&entry.save_path).unwrap(),bytes);
+    re.screen=ShellScreen::Playing;re.eco=None;
+    assert!(re.update_playing_frame(0.05));
+    assert_eq!(observed(&re),None);
+    println!("HUSK_CLOCK_APP_OBSERVATION_OK slices=3 paused=1 daylight_off=1 denied_sleep=1 sleep=1 duplicate_refused=1 reopened_unknown=1 no_save_history=1");
 }

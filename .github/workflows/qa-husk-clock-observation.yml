@@ -1,0 +1,43 @@
+name: "TechCraft QA: App clock slice observation"
+on:
+  push:
+    branches: ['dot/qa-husk-app-clock-observation']
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Actual App gate with signed test world and no external assets
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,qa-husk-fresh-evidence,experimental-hidden-effects husk_clock_observation_app_slices_pause_sleep_reopen_unknown -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'HUSK_CLOCK_APP_OBSERVATION_OK slices=3 paused=1 daylight_off=1 denied_sleep=1 sleep=1 duplicate_refused=1 reopened_unknown=1 no_save_history=1')){throw 'App clock observation'}
+      - name: Existing authenticated fresh bound unchanged and marker missing off
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,qa-husk-fresh-evidence,experimental-hidden-effects husk_fresh_bound_app_creation_contact_and_reopen_unknown -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'HUSK_FRESH_BOUND_APP_OK created=1 contact=1 easy0_normal7_hard14=1 shield=0 no_damage=0 expiry=none reopened_unknown=1 source_unchanged=1')){throw 'fresh bound'}
+      - name: Normal off
+        run: cargo +stable check --locked --lib --features render,audio

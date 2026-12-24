@@ -7694,6 +7694,8 @@ impl App {
         }
         match outcome {
             SleepResult::Slept => {
+                #[cfg(feature="qa-husk-fresh-evidence")]
+                self.observe_husk_sleep();
                 self.sync_villager_restock_day();
                 self.survival.phantom_rest.slept();
                 self.observe_qa_advancement(crate::advancement::Event::Slept);
@@ -11921,6 +11923,13 @@ impl App {
         }
     }
 
+    /// Same gameplay gate used by RedrawRequested; stopped frames never
+    /// enter update. The helper also makes the real pause route testable.
+    fn update_playing_frame(&mut self,dt:f32)->bool {
+        if self.screen!=ShellScreen::Playing{return false;}
+        self.update(dt);true
+    }
+
     fn update(&mut self, dt: f32) {
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
@@ -12593,6 +12602,8 @@ impl App {
             if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
             self.world.tick_armor_stands_qa(0.05);
             if self.farm_active { self.tick_livestock_births(); }
+            #[cfg(feature="qa-husk-fresh-evidence")]
+            self.observe_husk_completed_slice();
         }
         if self.settings.difficulty.hostile_cap() == 0 {
             self.mobs.retain(|mob| mob.kind != MobKind::Creeper);
@@ -16214,8 +16225,7 @@ impl ApplicationHandler for App {
                 // Tempos de CPU por etapa (F3): é o que separa gargalo
                 // de CPU de gargalo de GPU numa foto do David.
                 let t_update = Instant::now();
-                if self.screen == ShellScreen::Playing {
-                    self.update(dt);
+                if self.update_playing_frame(dt) {
                     if self.terrain_probe.is_some() { self.day.time_of_day = 0.32; }
                     #[cfg(feature = "experimental-mesh-sections-app")]
                     if self.mesh_ab_probe.as_ref().is_some_and(|p|p.pending()
