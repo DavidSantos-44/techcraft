@@ -362,8 +362,17 @@ impl App{
     fn dispense_minecart_qa(&mut self,p:IVec3,facing:u8,one:ItemStack,random:u64)->bool{
         use crate::minecart::DispensePlan;
         // Only an exact canonical plain rideable cart can survive CRT1.
-        if !minecart_scope::authorized(self)||self.eco.is_some()
-            ||one!=ItemStack::new(&self.items,crate::item::ITEM_MINECART,1){return false;}
+        #[cfg(all(test,feature="qa-vehicle-names"))]
+        let named_scope=self.vehicle_name_session.as_ref().zip(self.current_world.as_ref())
+            .is_some_and(|(session,entry)|session.permits_machine(&entry.save_path));
+        #[cfg(not(all(test,feature="qa-vehicle-names")))]
+        let named_scope=false;
+        #[cfg(all(test,feature="qa-vehicle-names"))]
+        let name_represented=named_scope&&crate::save::vehicle_name_qa::Ledger::machine_cart_supported(one,&self.items);
+        #[cfg(not(all(test,feature="qa-vehicle-names")))]
+        let name_represented=false;
+        let plain_scope=minecart_scope::authorized(self)&&one==ItemStack::new(&self.items,crate::item::ITEM_MINECART,1);
+        if self.eco.is_some()||!(plain_scope||name_represented){return false;}
         match crate::minecart::plan_dispense_qa(&self.world,p,facing){
             None=>false,
             Some(DispensePlan::Fallback)=>{
@@ -382,7 +391,13 @@ impl App{
                     ||self.world.bees.bees.iter().any(|b|b.phase!=crate::bee::Phase::Inside&&(b.pos-pos).length()<3.){return false;}
                 // No speculative debit, no midpoint adjustment. Existing fleet
                 // performs block/vehicle collision, capacity and lane checks.
-                if self.carts.dispense_at_qa(&self.world,rail,pos).is_none(){return false;}
+                #[cfg(all(test,feature="qa-vehicle-names"))]
+                let placed=if named_scope{
+                    self.vehicle_name_session.as_mut().unwrap().ledger.dispense_cart(&self.world,&mut self.carts,one,rail,pos,&self.items)
+                }else{self.carts.dispense_at_qa(&self.world,rail,pos)};
+                #[cfg(not(all(test,feature="qa-vehicle-names")))]
+                let placed={let _=named_scope;self.carts.dispense_at_qa(&self.world,rail,pos)};
+                if placed.is_none(){return false;}
                 self.flush_cart_detectors();true
             }
         }

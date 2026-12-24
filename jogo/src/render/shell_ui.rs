@@ -883,6 +883,8 @@ impl App {
     fn new_game_with_initial(&mut self, seed:u64, mode:GameMode,
         (spawn_x,spawn_y,spawn_z):(i32,i32,i32), initial:Option<Vec<crate::chunk::Chunk>>) {
         self.magic_qa=None;
+        #[cfg(all(test,feature="qa-vehicle-names"))]
+        {self.vehicle_name_session=None;}
         #[cfg(feature="qa-husk-fresh-evidence")]
         {self.husk_fresh_trial=None;}
         self.phantom_timing = None;

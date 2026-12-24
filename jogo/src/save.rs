@@ -277,6 +277,8 @@ pub const SAVE_VERSION_VILLAGER_INVENTORY:u32=80;
 pub const SAVE_VERSION_VILLAGER_BREED:u32=84;
 pub const SAVE_VERSION_FISH_BUCKET:u32=94;
 mod fish_bucket_profile;
+#[cfg(all(test,feature="qa-vehicle-names"))]
+pub(crate) mod vehicle_name_qa;
 pub const SAVE_VERSION_FISH_SPECIES:u32=96;
 mod fish_species_profile;
 pub const SAVE_VERSION_PUFFERFISH:u32=99;
@@ -5836,6 +5838,11 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) 
     }
     // Mantém o padrão temporário+rename. Só uma troca de formato faz
     // cópia e sync adicionais; saves repetidos não gravam novos backups.
+    atomic_save_replace(path,bytes)
+}
+
+/// Shared final replacement after format/ownership validation.
+fn atomic_save_replace(path:&Path,bytes:&[u8])->Result<(),SaveError>{
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path)?;

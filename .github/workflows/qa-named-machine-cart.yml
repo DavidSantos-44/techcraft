@@ -1,0 +1,44 @@
+name: "TechCraft QA: named minecart machine ownership via private TVN1"
+on:
+  push:
+    branches: ['dot/qa-named-machine-cart']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Existing private vehicle-name codec
+        run: cargo +stable test --locked --lib --features qa-vehicle-names vehicle_names_ -- --nocapture --test-threads=1
+      - name: Ward actual machine and recovery across snapshots
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,experimental-hidden-effects,qa-vehicle-names,qa-minecart-dispenser named_minecart_machine_transfers_exact_identity_two_reopens -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'MINECART_NAMED_MACHINE_OK equal_names=2 distinct_ids=2 occupied_refused=1 creative_debit=1 fallback_named=1 pending_reopen=1 recovered_drops=2 loss_refused=1 legacy_empty=1 normal_refused=1 final_reopen=1')){throw 'named dispenser'}
+      - name: Prior real player vehicle-name App
+        run: cargo +stable test --locked --lib --features render,audio,experimental-hidden-effects,qa-vehicle-names,qa-minecart-dispenser vehicle_names_app_real_use_attack_save_reopen -- --nocapture --test-threads=1
+      - name: Prior plain machine App
+        run: cargo +stable test --locked --lib --features render,audio,experimental-hidden-effects,qa-vehicle-names,qa-minecart-dispenser minecart_dispenser_actual_app_six_faces_and_reopen -- --nocapture --test-threads=1
+      - name: Normal off
+        run: cargo +stable check --locked --lib --features render,audio

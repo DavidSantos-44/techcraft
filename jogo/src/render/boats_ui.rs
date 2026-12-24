@@ -18,10 +18,18 @@ impl App {
             return false;
         }
         let Some(aim) = crate::boat::water_target(&self.world, eye, dir, 5.0) else { return false };
-        if self.boats.place(&self.world, aim, self.player.yaw).is_none() { return false; }
-        if self.survival.mode == GameMode::Survival {
-            let slot = self.survival.inventory.selected;
-            self.survival.inventory.consume_from(slot, 1);
+        #[cfg(all(test,feature="qa-vehicle-names"))]
+        let named_place=self.vehicle_name_session.as_mut().map(|session|session.ledger.place_boat(&self.world,&mut self.boats,&mut self.survival.inventory,self.survival.mode.is_creative(),aim,self.player.yaw,&self.items));
+        #[cfg(not(all(test,feature="qa-vehicle-names")))]
+        let named_place:Option<Option<crate::boat::BoatId>>=None;
+        if let Some(placed)=named_place{
+            if placed.is_none(){return false;}
+        }else{
+            if self.boats.place(&self.world, aim, self.player.yaw).is_none() { return false; }
+            if self.survival.mode == GameMode::Survival {
+                let slot = self.survival.inventory.selected;
+                self.survival.inventory.consume_from(slot, 1);
+            }
         }
         let (listener, right) = (self.player.eye(), self.right_vec());
         self.audio.play_at(Sound::BlockPlace(Material::Wood), listener, right, aim);
@@ -38,14 +46,23 @@ impl App {
         if self.break_cooldown > 0.0 { return true; }
         let damage = attack_damage(self.held_stack(), &self.items)
             + self.survival.effects.attack_bonus();
-        let hit = self.boats.hit(id, damage, self.survival.mode.is_creative());
+        #[cfg(all(test,feature="qa-vehicle-names"))]
+        if self.vehicle_name_session.is_some()&&self.survival.mode==GameMode::Survival
+            &&self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT{return true;}
+        #[cfg(all(test,feature="qa-vehicle-names"))]
+        let named_hit=self.vehicle_name_session.as_mut().map(|session|session.ledger.hit_boat(self.world.dimension,&mut self.boats,id,damage,self.survival.mode.is_creative(),&self.items));
+        #[cfg(not(all(test,feature="qa-vehicle-names")))]
+        let named_hit:Option<(crate::boat::BoatHit,Option<ItemStack>)>=None;
+        let scoped=named_hit.is_some();
+        let (hit,qa_drop)=named_hit.unwrap_or_else(||(self.boats.hit(id, damage, self.survival.mode.is_creative()),None));
         self.break_cooldown = 0.25;
         let crate::boat::BoatHit::Broken(removed) = hit else { return true };
         let pos = removed.pos + Vec3::new(0.0, 0.45, 0.0);
         let (listener, right) = (self.player.eye(), self.right_vec());
         self.audio.play_at(Sound::BlockBreak(Material::Wood), listener, right, pos);
         if self.survival.mode == GameMode::Survival {
-            self.drops.push(DroppedItem::new(ItemStack::new(&self.items, ITEM_OAK_BOAT, 1), pos, Vec3::ZERO));
+            let stack=if scoped{qa_drop.expect("QA survival boat recovery")}else{ItemStack::new(&self.items, ITEM_OAK_BOAT, 1)};
+            self.drops.push(DroppedItem::new(stack, pos, Vec3::ZERO));
         }
         true
     }

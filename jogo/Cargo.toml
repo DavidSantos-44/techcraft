@@ -65,6 +65,7 @@ experimental-hidden-effects = ["experimental-beacon-overlap"]
 qa-redstone-block = []
 qa-husk-fresh-evidence = []
 qa-minecart-dispenser = []
+qa-vehicle-names = []
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
 # então `cargo test` roda rápido e sem GPU em qualquer máquina.
 render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]

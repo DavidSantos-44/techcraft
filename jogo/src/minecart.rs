@@ -263,6 +263,8 @@ pub(crate) fn plan_dispense_qa(world:&World,source:IVec3,facing:u8)->Option<Disp
 }
 
 impl CartFleet {
+    #[cfg(all(test,feature="qa-minecart-dispenser",feature="qa-vehicle-names"))]
+    pub(crate) fn next_id_for_named_qa(&self)->CartId{self.next_id()}
     fn next_id(&self)->CartId{
         let mut id=self.last_id;
         loop{

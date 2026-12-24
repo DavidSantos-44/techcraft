@@ -19,12 +19,19 @@ impl App {
             return false;
         }
         let Some(hit) = crate::raycast::raycast_rail(&self.world, eye, dir, 5.0) else { return false; };
-        if !crate::block::is_rail(hit.id) || self.carts.place(&self.world, hit.block, self.player.yaw).is_none() {
-            return false;
-        }
-        if self.survival.mode == GameMode::Survival {
-            let slot = self.survival.inventory.selected;
-            self.survival.inventory.consume_from(slot, 1);
+        if !crate::block::is_rail(hit.id){return false;}
+        #[cfg(all(test,feature="qa-vehicle-names"))]
+        let named_place=self.vehicle_name_session.as_mut().map(|session|session.ledger.place_cart(&self.world,&mut self.carts,&mut self.survival.inventory,self.survival.mode.is_creative(),hit.block,self.player.yaw,&self.items));
+        #[cfg(not(all(test,feature="qa-vehicle-names")))]
+        let named_place:Option<Option<crate::minecart::CartId>>=None;
+        if let Some(placed)=named_place{
+            if placed.is_none(){return false;}
+        }else{
+            if self.carts.place(&self.world, hit.block, self.player.yaw).is_none(){return false;}
+            if self.survival.mode == GameMode::Survival {
+                let slot = self.survival.inventory.selected;
+                self.survival.inventory.consume_from(slot, 1);
+            }
         }
         self.play_at_block(Sound::BlockPlace(Material::Metal), hit.block);
         true
@@ -35,14 +42,24 @@ impl App {
             || self.boats.ridden().is_some() || self.break_cooldown > 0.0
         { return false; }
         let Some(id) = self.carts.target(&self.world, eye, dir, 3.8) else { return false; };
-        let Some(removed) = self.carts.remove(id) else { return true; };
+        #[cfg(all(test,feature="qa-vehicle-names"))]
+        if self.vehicle_name_session.is_some()&&self.survival.mode==GameMode::Survival
+            &&self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT{return true;}
+        #[cfg(all(test,feature="qa-vehicle-names"))]
+        let named_hit=self.vehicle_name_session.as_mut().map(|session|session.ledger.break_cart(self.world.dimension,&mut self.carts,id,self.survival.mode.is_creative(),&self.items));
+        #[cfg(not(all(test,feature="qa-vehicle-names")))]
+        let named_hit:Option<Option<(crate::minecart::CartRecord,Option<ItemStack>)>>=None;
+        let scoped=named_hit.is_some();
+        let result=named_hit.unwrap_or_else(||self.carts.remove(id).map(|row|(row,None)));
+        let Some((removed,qa_drop))=result else {return true;};
         self.break_cooldown = 0.25;
         self.breaking.reset();
         let pos = removed.pos + Vec3::new(0.0, 0.41, 0.0);
         let (listener, right) = (self.player.eye(), self.right_vec());
         self.audio.play_at(Sound::BlockBreak(Material::Metal), listener, right, pos);
         if self.survival.mode == GameMode::Survival {
-            self.drops.push(DroppedItem::new(ItemStack::new(&self.items, ITEM_MINECART, 1), pos, Vec3::ZERO));
+            let stack=if scoped{qa_drop.expect("QA survival cart recovery")}else{ItemStack::new(&self.items, ITEM_MINECART, 1)};
+            self.drops.push(DroppedItem::new(stack, pos, Vec3::ZERO));
         }
         true
     }
