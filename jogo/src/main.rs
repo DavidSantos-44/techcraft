@@ -70,6 +70,34 @@ fn main() {
                 assert_eq!(got.world.get_block(at),REDSTONE_BLOCK,"REDSTONE_CHECK mini loaded block");
                 let rewritten=game_to_bytes(&got.world,None,&std::collections::HashMap::new());
                 assert!(rewritten==bytes,"REDSTONE_CHECK mini exact roundtrip original_len={} rewritten_len={} original_sha={} rewritten_sha={}",bytes.len(),rewritten.len(),jogo_voxel::updater::sha256_hex(&bytes),jogo_voxel::updater::sha256_hex(&rewritten));
+                // V125 outer -> authenticated V111 -> legacy body. This is
+                // the actual reader path, including rejection of malformed
+                // self/forward/unknown nesting with a recomputed checksum.
+                let bell=at+jogo_voxel::math::IVec3::new(1,0,0);
+                v111.set_block(bell,jogo_voxel::cerco::BLOCO_SINO);
+                let outer=game_to_bytes(&v111,None,&std::collections::HashMap::new());
+                assert_eq!(save_version_of(&outer),Some(125),"REDSTONE_CHECK V125 outer");
+                let n=outer.len();
+                assert_eq!(u32::from_le_bytes(outer[n-12..n-8].try_into().unwrap()),111);
+                let loaded=game_from_bytes(&outer).expect("REDSTONE_CHECK V125 nested V111 read");
+                assert_eq!(loaded.world.get_block(at),REDSTONE_BLOCK);
+                assert_eq!(loaded.world.get_block(bell),jogo_voxel::cerco::BLOCO_SINO);
+                assert_eq!(game_to_bytes(&loaded.world,None,&std::collections::HashMap::new()),outer);
+                for inner in [125u32,126,124,u32::MAX]{
+                    let mut malformed=outer.clone();
+                    malformed[n-12..n-8].copy_from_slice(&inner.to_le_bytes());
+                    let crc=jogo_voxel::texpack::crc32(&malformed[..n-4]);
+                    malformed[n-4..].copy_from_slice(&crc.to_le_bytes());
+                    assert!(game_from_bytes(&malformed).is_err(),"REDSTONE_CHECK malformed inner {inner}");
+                }
+                let mut broken=outer.clone();broken[n-1]^=1;
+                assert!(game_from_bytes(&broken).is_err());
+                let mut reversed=bytes.clone();let prior_n=reversed.len();
+                reversed[prior_n-12..prior_n-8].copy_from_slice(&125u32.to_le_bytes());
+                let crc=jogo_voxel::texpack::crc32(&reversed[..prior_n-4]);
+                reversed[prior_n-4..].copy_from_slice(&crc.to_le_bytes());
+                assert!(game_from_bytes(&reversed).is_err(),"REDSTONE_CHECK reversed V111->V125");
+                println!("REDSTONE_OUTER_V125_OK inner=111 legacy=1 exact=1 malformed=5 bad_crc=1");
             }else{
                 let mut bytes=game_to_bytes(&v111,None,&std::collections::HashMap::new());
                 bytes[4..8].copy_from_slice(&111u32.to_le_bytes());

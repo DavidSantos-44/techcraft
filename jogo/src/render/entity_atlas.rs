@@ -104,7 +104,10 @@ mod tests{
         let app=App::build(AudioEngine::silent_for_test);
         assert_eq!(crate::texture::TILE_ARMADILLO_SCUTE,crate::texture::TILE_WOLF_COLLAR_FIRST);
         assert_eq!(crate::texture::TILE_PUFFERFISH_BUCKET,crate::texture::TILE_GLOW_BERRIES+1);
-        assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12); // +13 panda/bambu +12 fauna infernal +3 urso +6 raposa +8 Cidade Ancestral QA // redstone QA + teia + Câmaras QA + cavernas + bastião + monumento + estruturas menores + mansão + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim pálido + fortalezas
+        assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3); // +13 panda/bambu +12 fauna infernal +3 urso +6 raposa +8 Cidade Ancestral QA // redstone QA + teia + Câmaras QA + cavernas + bastião + monumento + estruturas menores + mansão + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim pálido + fortalezas
+        // Cerco appended exactly three layers after infernal fauna; no wolf growth.
+        assert_eq!(crate::texture::TILE_SINO,crate::texture::TILE_FAUNA_INFERNAL_LAST+1);
+        assert_eq!(crate::texture::TILE_CERCO_LAST,crate::texture::TILE_FAUNA_INFERNAL_LAST+3);
         for variant in WolfVariant::ALL{
             let pos=Vec3::new(8.5,150.,8.5);
             let mut wolf=Mob::new_wolf_variant(pos,9,variant);

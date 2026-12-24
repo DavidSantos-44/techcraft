@@ -44,6 +44,20 @@ jobs:
           cargo +stable build --locked --bin jogo-voxel-david --features experimental-jukebox,qa-wolf-entity-atlas,qa-redstone-block
           if($LASTEXITCODE -ne 0){throw 'candidate build'}
           $exe=(Get-Item -LiteralPath target/debug/jogo-voxel-david.exe).FullName
+          # Validate the actual PE header: reserve 8 MiB, not a test-only stack flag.
+          $stream=[IO.File]::OpenRead($exe)
+          $reader=[IO.BinaryReader]::new($stream)
+          try {
+            $stream.Position=0x3c;$pe=$reader.ReadUInt32()
+            $stream.Position=$pe
+            if($reader.ReadUInt32() -ne 0x4550){throw 'invalid PE signature'}
+            $stream.Position=$pe+24
+            if($reader.ReadUInt16() -ne 0x20b){throw 'expected PE32+ x64'}
+            $stream.Position=$pe+24+72
+            $reserve=$reader.ReadUInt64();$commit=$reader.ReadUInt64()
+            if($reserve -ne 8388608){throw "Wrong game stack reserve: $reserve"}
+            Write-Output "GAME_PE_STACK_OK reserve=$reserve commit=$commit"
+          } finally {$reader.Dispose();$stream.Dispose()}
           $out=@(& pwsh -NoProfile -File qa/visual-b/testa-raiz-redstone.ps1 -GameExe $exe -RedstonePrepRoot $env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT -ExpectedBaseLayers 1301 -ExpectedPrefixHash '3aafd7248c4bfe902914e8ff60733551a67b3073aca8c45d6b5aedd53f3fde2a')
           $status=$LASTEXITCODE;$out|Write-Output
-          if($status -ne 0 -or -not ($out -cmatch 'REDSTONE_AUTH_DVXL_OK on=1 off=6 source_unchanged=1') -or -not ($out -cmatch 'REDSTONE_AUTH_PROCESS_OK on=1 off=6 inherited_normal_off=1 invalid_pair=4 invalid_fixture=2 non_t_refused=4') -or -not ($out -cmatch 'GENERAL_LAUNCH_PROCESS_OK modes=5 normal=1 refused=14 link=1 helper_hash=1 saves_unchanged=1 no_log=1')) {throw 'candidate combined atlas/process guard'}
+          if($status -ne 0 -or -not ($out -cmatch 'REDSTONE_OUTER_V125_OK inner=111 legacy=1 exact=1 malformed=5 bad_crc=1') -or -not ($out -cmatch 'REDSTONE_AUTH_DVXL_OK on=1 off=6 source_unchanged=1') -or -not ($out -cmatch 'REDSTONE_AUTH_PROCESS_OK on=1 off=6 inherited_normal_off=1 invalid_pair=4 invalid_fixture=2 non_t_refused=4') -or -not ($out -cmatch 'GENERAL_LAUNCH_PROCESS_OK modes=5 normal=1 refused=14 link=1 helper_hash=1 saves_unchanged=1 no_log=1')) {throw 'candidate combined atlas/process guard'}
