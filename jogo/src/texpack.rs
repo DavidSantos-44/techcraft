@@ -3344,6 +3344,13 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             None => report.tiles_missing.push(spec.paths[0].to_string()),
         }
     }
+    #[cfg(feature="qa-mansao")]
+    for (i,path) in ["block/sino_vila","item/totem_vida"].into_iter().enumerate(){
+        report.tiles_mapped+=1;
+        if let Some(image)=build_spec_image(&source,&[path],None,None,None,&mut report.warnings){
+            tiles.insert(crate::mansao::tile(i as u16),image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));
+        }else{report.tiles_missing.push(path.to_string());}
+    }
     for (tile, path) in [
         (tex::TILE_WATER_STILL_BASE, "block/water_still"),
         (tex::TILE_WATER_FLOW_BASE, "block/water_flow"),
