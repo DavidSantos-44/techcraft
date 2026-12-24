@@ -1,0 +1,419 @@
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index 4c749df..9a0d9bc 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -20,6 +20,9 @@ path = "examples/qa_pearl_runtime_stage.rs"
+ required-features = ["qa-pearl-runtime"]
+ 
+ [features]
++# Exact equipped wolf armor repair in dedicated authenticated QA scene.
++qa-wolf-armor-repair = []
++qa-wolf-armor-absorb = ["qa-wolf-armor-repair"]
+ # Approximate Muse natural birch/nests: explicit disposable QA only.
+ qa-natural-bees = []
+ # Exact row-local flower transition scan, opt-in until measured.
+diff --git a/jogo/src/mobs.rs b/jogo/src/mobs.rs
+index 11af4bb..3c56047 100644
+--- a/jogo/src/mobs.rs
++++ b/jogo/src/mobs.rs
+@@ -1553,6 +1553,41 @@ impl Mob {
+         if !self.wolf_tamed()||self.health<=0.||self.eco_id.is_some(){return None;}
+         self.wolf_armor.take()
+     }
++    /// Java 1.21.1 Wolf.interactMob repair: same owner (singleplayer
++    /// tamed), sitting pose, damaged equipped body armor, exact scute.
++    /// Direct shrink(1) applies even in Creative. Native durability uses
++    /// remaining points, so Java's damage subtraction becomes +8.
++    #[cfg(feature="qa-wolf-armor-repair")]
++    pub(crate) fn wolf_repair_armor_held(&mut self,player:&mut crate::survival::SurvivalState,registry:&crate::item::ItemRegistry)->bool{
++        if !self.wolf_tamed()||!self.wolf_sitting()||!self.health.is_finite()||self.health<=0.
++            ||self.eco_id.is_some()||player.is_dead(){return false;}
++        let Some(mut armor)=self.wolf_armor else{return false;};
++        if !crate::wolf::valid_armor(armor)||!crate::item::persistable_stack(armor,registry){return false;}
++        let Some(left)=armor.durability else{return false;};
++        if left>=crate::wolf::ARMOR_DURABILITY{return false;}
++        let slot=player.inventory.selected;
++        let Some(scute)=player.inventory.slots.get(slot).copied().flatten()else{return false;};
++        if scute.item!=crate::item::ITEM_ARMADILLO_SCUTE||!crate::item::persistable_stack(scute,registry){return false;}
++        armor.durability=Some((left+crate::wolf::ARMOR_DURABILITY/8).min(crate::wolf::ARMOR_DURABILITY));
++        // All validation precedes the single debit; no operation afterwards
++        // can fail under exclusive ownership of the mob and inventory.
++        if !player.inventory.consume_from(slot,1){return false;}
++        self.wolf_armor=Some(armor);true
++    }
++    /// The source-aware caller admits only ordinary player survival melee.
++    /// Preserve the engine's existing hit response; HP damage is absorbed
++    /// by the armor. This does not alter generic damage or other mobs.
++    #[cfg(feature="qa-wolf-armor-absorb")]
++    pub(crate) fn wolf_absorb_melee(&mut self,damage:f32,dir:Vec3,registry:&crate::item::ItemRegistry)->Option<crate::wolf::ArmorAbsorption>{
++        if !self.wolf_tamed()||!self.health.is_finite()||self.health<=0.||self.eco_id.is_some(){return None;}
++        let plan=crate::wolf::absorb_plain_melee(self.wolf_armor?,damage,registry)?;
++        self.wolf_armor=plan.remaining;
++        if self.wolf_sitting(){self.wolf_toggle_sit();}
++        self.hurt_timer=0.35;
++        let kb=Vec3::new(dir.x,0.,dir.z).normalized();
++        self.vel.x+=kb.x*6.;self.vel.z+=kb.z*6.;self.vel.y=self.vel.y.max(3.5);
++        Some(plan)
++    }
+     pub fn wolf_angered(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&self.aggro_timer>0.}
+     pub fn wolf_can_tame(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&!self.wolf_angered()&&self.health>0.}
+     pub(crate) fn wolf_attempt_tame(&mut self)->crate::wolf::WolfUse{
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index cab5bbf..19b48cb 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -2500,6 +2500,7 @@ struct App {
+     advancement_scope:Option<std::path::PathBuf>,
+     advancement_session:Option<crate::advancement_qa::Session>,
+     magic_qa:Option<crate::magic_combat_qa::Trial>,
++    #[cfg(all(test,feature="qa-wolf-armor-repair"))] wolf_repair_test_root:Option<std::path::PathBuf>,
+     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
+     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:Option<pearl_qa_app::Trial>,
+     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test_root:Option<std::path::PathBuf>,
+@@ -2831,6 +2832,7 @@ impl App {
+             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
+             advancement_session:None,
+             magic_qa:None,
++            #[cfg(all(test,feature="qa-wolf-armor-repair"))] wolf_repair_test_root:None,
+             #[cfg(test)] magic_test_root:None,
+             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:None,
+             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
+@@ -4146,14 +4148,27 @@ impl App {
+                 return false; // bloco na frente do mob
+             }
+         }
+-        self.attack_cooldown = 0.4;
+-        self.breaking.reset();
+         let damage = if self.survival.mode.is_creative() {
+             100.0
+         } else {
+             (attack_damage(self.held_stack(), &self.items) + self.survival.effects.attack_bonus())
+                 .max(0.0)
+         };
++        // Only the signed wolf room and ordinary Survival melee admit
++        // the verified non-bypassing body-armor branch. Other sources
++        // (including Creative's synthetic 100 HP) remain unchanged.
++        #[cfg(feature="qa-wolf-armor-absorb")]
++        let wolf_absorbed=if self.survival.mode==GameMode::Survival&&self.wolf_repair_scope()
++            &&self.mobs[index].wolf_armor().is_some(){
++            #[cfg(feature="qa-camaras")]
++            if self.held_stack().is_some_and(|s|s.item==crate::camara_desafio::MACA){return true;}
++            if self.mobs[index].wolf_absorb_melee(damage,dir,&self.items).is_none(){return true;}
++            true
++        }else{false};
++        #[cfg(not(feature="qa-wolf-armor-absorb"))]
++        let wolf_absorbed=false;
++        self.attack_cooldown = 0.4;
++        self.breaking.reset();
+         #[cfg(feature="qa-camaras")]
+         let maca = self.held_stack().filter(|s|s.item==crate::camara_desafio::MACA && !self.survival.mode.is_creative());
+         let hit_pos = self.mobs[index].pos + Vec3::new(0.0, 0.9, 0.0);
+@@ -4161,12 +4176,12 @@ impl App {
+             .burst_hit(hit_pos, crate::texture::TILE_WOOL);
+         let mob = &mut self.mobs[index];
+         #[cfg(feature="qa-camaras")]
+-        let died = if let Some(stack) = maca {
++        let died = if wolf_absorbed {false} else if let Some(stack) = maca {
+             crate::camara_desafio::combate::golpe(mob,dir,stack,&mut self.player,
+                 &mut self.fall_peak_y,self.survival.effects.attack_bonus())
+         } else { mob.hurt_physical(damage,dir) };
+         #[cfg(not(feature="qa-camaras"))]
+-        let died = mob.hurt_physical(damage, dir);
++        let died = if wolf_absorbed {false} else {mob.hurt_physical(damage, dir)};
+         let (kind, pos) = (mob.kind, mob.pos);
+         self.play_mob_hit_voice(kind,pos,died);
+         // Espinhos do guardião: bater corpo a corpo fere o atacante.
+@@ -25936,3 +25951,5 @@ fn mansao_app_moradores_saque_save_reabre(){
+     assert_eq!(again.chests[&chest],remaining);
+     println!("MANSION_APP_MNS1_OK spawned={m} living={} dead=1 damaged=1 totem=1 loot_once=1 reopens=2",m-1);
+ }
++
++#[cfg(feature="qa-wolf-armor-repair")] mod wolf_repair_qa;
+diff --git a/jogo/src/render/wolf_repair_qa.rs b/jogo/src/render/wolf_repair_qa.rs
+new file mode 100644
+index 0000000..b99a0b1
+--- /dev/null
++++ b/jogo/src/render/wolf_repair_qa.rs
+@@ -0,0 +1,150 @@
++//! Dedicated T skin-independent equipped armor repair; no global activation.
++use super::*;
++const SEED:u64=910124;
++const SLUG:&str="qa-reparo-armadura-lobo";
++const ROOT_MARKER:&str="qa-wolf-repair-root.txt";
++const WORLD_MARKER:&str="qa-wolf-repair-world.txt";
++const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA WOLF REPAIR ROOT 1\n";
++const WORLD_MAGIC:&[u8]=b"TECHCRAFT QA WOLF REPAIR WORLD 1\n";
++fn real(p:&Path,dir:bool)->bool{
++    let Ok(m)=p.symlink_metadata()else{return false;};
++    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
++}
++fn marker(p:&Path,magic:&[u8])->bool{
++    real(p,false)&&std::fs::metadata(p).is_ok_and(|m|m.len()==magic.len()as u64)&&std::fs::read(p).ok().as_deref()==Some(magic)
++}
++impl App{
++    pub(super)fn wolf_repair_scope(&self)->bool{
++        if self.base_seed!=SEED||self.world.seed!=SEED||self.world.dimension!=Dimension::Overworld||self.eco.is_some(){return false;}
++        #[cfg(test)]let root=self.wolf_repair_test_root.as_deref().or_else(||crate::launch_root::authenticated_general_root("T"));
++        #[cfg(not(test))]let root=crate::launch_root::authenticated_general_root("T");
++        let (Some(root),Some(entry))=(root,self.current_world.as_ref())else{return false;};
++        let worlds=root.join("mundos");let expected=worlds.join(SLUG);
++        entry.slug==SLUG&&entry.seed==Some(SEED)&&real(root,true)&&real(&worlds,true)
++            &&real(&expected,true)&&real(&entry.dir,true)
++            &&expected.canonicalize().ok().zip(entry.dir.canonicalize().ok()).is_some_and(|(a,b)|a==b)
++            &&entry.save_path==entry.dir.join(crate::shell::WORLD_SAVE_FILE)&&real(&entry.save_path,false)
++            &&marker(&root.join(ROOT_MARKER),ROOT_MAGIC)&&marker(&entry.dir.join(WORLD_MARKER),WORLD_MAGIC)
++    }
++}
++#[cfg(test)]
++mod tests{
++    use super::*;
++    use crate::{block::AIR,item::{ITEM_WOLF_ARMOR,ITEM_ARMADILLO_SCUTE,ItemName},wolf::{WolfRecord,TAMED_HEALTH},
++        wolf_variant::WolfVariant,dye_palette::DyeColor};
++    struct Scratch(std::path::PathBuf);
++    impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++    #[test]
++    fn wolf_armor_repair_app_seated_creative_exact_native_reopens(){
++        let root=std::env::temp_dir().join(format!("tc-wolf-armor-repair-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++        std::fs::create_dir(&root).unwrap();let _clean=Scratch(root.clone());
++        std::fs::write(root.join(ROOT_MARKER),ROOT_MAGIC).unwrap();
++        let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA reparo armadura lobo",SEED,GameMode::Survival.name()).unwrap();
++        assert_eq!(entry.slug,SLUG);std::fs::write(entry.dir.join(WORLD_MARKER),WORLD_MAGIC).unwrap();
++        let mut world=World::new(SEED);let pos=Vec3::new(8.5,150.,8.5);let feet=Vec3::new(8.5,150.,11.);
++        for x in 5..=11{for z in 5..=12{
++            world.set_block_quiet(IVec3::new(x,149,z),STONE);
++            for y in 150..=153{world.set_block_quiet(IVec3::new(x,y,z),AIR);}
++        }}
++        let r=ItemRegistry::new();let mut armor=ItemStack::new(&r,ITEM_WOLF_ARMOR,1);armor.durability=Some(46);armor.name=ItemName::new("Guardiao QA");
++        let id=91012401;
++        let record=WolfRecord{id,rng:9,pos,yaw:0.,health:TAMED_HEALTH,anger:0.,tamed:true,sitting:true,collar:DyeColor::Blue,variant:WolfVariant::Woods,armor:Some(armor)};
++        assert!(world.set_wolf_records(&[record]));
++        let mut player=SurvivalState::new();player.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_ARMADILLO_SCUTE,4));
++        let camera=Player::new(feet);let d=pos+Vec3::new(0.,0.4,0.)-camera.eye();
++        let ps=save::PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,player);
++        save::save_game(&world,&ps,&HashMap::new(),&entry.save_path).unwrap();
++        let original=std::fs::read(&entry.save_path).unwrap();
++        assert_eq!(save::load_game(&entry.save_path).unwrap().versao,save::SAVE_VERSION_WOLF_ARMOR);
++        let mut app=App::build(AudioEngine::silent_for_test);
++        let open=|a:&mut App|{
++            a.load_save_in_preview_scope(&entry.save_path,None).unwrap();a.current_world=Some(entry.clone());
++            a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;
++        };
++        open(&mut app);
++        let i=|a:&App|a.mobs.iter().position(|m|m.id==id).unwrap();
++        let verify=|a:&App,hp,count|{
++            let m=&a.mobs[i(a)];let mut expected=armor;expected.durability=Some(hp);
++            assert_eq!(m.wolf_armor(),Some(expected));assert_eq!(m.health,TAMED_HEALTH);
++            assert_eq!((m.wolf_collar(),m.wolf_variant()),(DyeColor::Blue,WolfVariant::Woods));
++            assert_eq!(a.survival.inventory.count_item(ITEM_ARMADILLO_SCUTE),count);
++        };
++        assert!(!app.wolf_repair_scope());app.use_right(true);verify(&app,46,4);
++        app.wolf_repair_test_root=Some(root.clone());assert!(app.wolf_repair_scope());
++        app.survival.inventory.selected=1;app.use_right(true);assert!(!app.mobs[i(&app)].wolf_sitting());
++        app.survival.inventory.selected=0;app.use_right(true);verify(&app,46,4);
++        app.survival.inventory.selected=1;app.use_right(true);assert!(app.mobs[i(&app)].wolf_sitting());
++        app.survival.inventory.selected=0;
++        for y in 150..=152{app.world.set_block_quiet(IVec3::new(8,y,10),STONE);}
++        app.use_right(true);verify(&app,46,4);
++        for y in 150..=152{app.world.set_block_quiet(IVec3::new(8,y,10),AIR);}
++        app.use_right(true);verify(&app,54,3);
++        assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
++        assert!(app.save_game(),"{}",app.error_message);
++        open(&mut app);assert!(app.wolf_repair_scope());verify(&app,54,3);
++        app.survival.mode=GameMode::Creative;
++        app.use_right(true);verify(&app,62,2);
++        app.use_right(true);verify(&app,64,1);
++        app.use_right(true);verify(&app,64,1);
++        app.survival.mode=GameMode::Survival;
++        assert!(app.save_game(),"{}",app.error_message);
++        open(&mut app);verify(&app,64,1);
++        assert_eq!(save::load_game(&entry.save_path).unwrap().versao,save::SAVE_VERSION_WOLF_ARMOR);
++        std::fs::remove_file(entry.dir.join(WORLD_MARKER)).unwrap();assert!(!app.wolf_repair_scope());
++        println!("WOLF_REPAIR_APP_OK normal_off=1 standing_refused=1 wall_refused=1 survival_debit=1 creative_debits=2 full_no_debit=1 nondefault54=1 reopens=2 name_variant_collar_preserved=1 marker_refused=1 source_unchanged=1 native_v88=1");
++    }
++
++    #[cfg(feature="qa-wolf-armor-absorb")]
++    #[test]
++    fn wolf_armor_absorb_app_melee_break_and_reopen(){
++        use crate::item::ITEM_IRON_SWORD;
++        let root=std::env::temp_dir().join(format!("tc-wolf-absorb-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++        std::fs::create_dir(&root).unwrap();let _clean=Scratch(root.clone());
++        std::fs::write(root.join(ROOT_MARKER),ROOT_MAGIC).unwrap();
++        let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA reparo armadura lobo",SEED,GameMode::Survival.name()).unwrap();
++        assert_eq!(entry.slug,SLUG);std::fs::write(entry.dir.join(WORLD_MARKER),WORLD_MAGIC).unwrap();
++        let mut world=World::new(SEED);let pos=Vec3::new(8.5,150.,8.5);let feet=Vec3::new(8.5,150.,11.);
++        for x in 5..=11{for z in 5..=12{
++            world.set_block_quiet(IVec3::new(x,149,z),STONE);
++            for y in 150..=153{world.set_block_quiet(IVec3::new(x,y,z),AIR);}
++        }}
++        let r=ItemRegistry::new();let mut armor=ItemStack::new(&r,ITEM_WOLF_ARMOR,1);
++        armor.durability=Some(3);armor.name=ItemName::new("Escudo QA");
++        let id=91012401;let record=WolfRecord{id,rng:9,pos,yaw:0.,health:10.,anger:0.,tamed:true,sitting:true,
++            collar:DyeColor::Blue,variant:WolfVariant::Woods,armor:Some(armor)};
++        assert!(world.set_wolf_records(&[record]));
++        let mut player=SurvivalState::new();let sword=ItemStack::new(&r,ITEM_IRON_SWORD,1);
++        player.inventory.slots[1]=Some(sword);
++        let camera=Player::new(feet);let d=pos+Vec3::new(0.,0.4,0.)-camera.eye();
++        let ps=save::PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,player);
++        save::save_game(&world,&ps,&HashMap::new(),&entry.save_path).unwrap();
++        let original=std::fs::read(&entry.save_path).unwrap();
++        let mut app=App::build(AudioEngine::silent_for_test);
++        let open=|a:&mut App|{
++            a.load_save_in_preview_scope(&entry.save_path,None).unwrap();a.current_world=Some(entry.clone());
++            a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;a.attack_cooldown=0.;
++        };
++        let verify=|a:&App,hp:f32,left:Option<u16>|{
++            let m=a.mobs.iter().find(|m|m.id==id).unwrap();assert_eq!(m.health,hp);
++            assert_eq!(m.wolf_armor(),left.map(|d|{let mut s=armor;s.durability=Some(d);s}));
++            assert_eq!((m.wolf_collar(),m.wolf_variant()),(DyeColor::Blue,WolfVariant::Woods));
++        };
++        open(&mut app);assert!(!app.wolf_repair_scope());assert!(app.attack_tick());verify(&app,9.,Some(3));
++        assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
++        open(&mut app);app.wolf_repair_test_root=Some(root.clone());assert!(app.wolf_repair_scope());
++        assert!(app.attack_tick());verify(&app,10.,Some(2));assert!(!app.mobs.iter().find(|m|m.id==id).unwrap().wolf_sitting());
++        assert!(app.save_game(),"{}",app.error_message);open(&mut app);verify(&app,10.,Some(2));
++        assert_eq!(save::load_game(&entry.save_path).unwrap().versao,save::SAVE_VERSION_WOLF_ARMOR);
++        app.survival.inventory.selected=1;
++        assert!(attack_damage(app.held_stack(),&app.items)>2.);
++        assert!(app.attack_tick());verify(&app,10.,None);
++        assert_eq!(app.survival.inventory.slots[1].unwrap().durability,sword.durability.map(|d|d-1));
++        assert!(app.save_game(),"{}",app.error_message);open(&mut app);verify(&app,10.,None);
++        app.survival.inventory.selected=0;assert!(app.attack_tick());verify(&app,9.,None);
++        assert!(app.save_game(),"{}",app.error_message);open(&mut app);verify(&app,9.,None);
++        assert!(save::load_game(&entry.save_path).unwrap().world.wolf_records()[0].armor.is_none());
++        std::fs::remove_file(entry.dir.join(WORLD_MARKER)).unwrap();assert!(!app.wolf_repair_scope());
++        println!("WOLF_ARMOR_ABSORB_APP_OK normal_off=1 hand3_2=1 hp10=2 final_break=1 overflow0=1 sword_wear=1 stands=1 unarmored_hp9=1 reopens=3 native_v88=1 metadata=1 marker_refused=1 source_unchanged=1");
++    }
++}
+diff --git a/jogo/src/render/wolf_ui.rs b/jogo/src/render/wolf_ui.rs
+index 3aa582e..a7f5e7b 100644
+--- a/jogo/src/render/wolf_ui.rs
++++ b/jogo/src/render/wolf_ui.rs
+@@ -28,8 +28,15 @@ impl App{
+             }
+             return true;
+         }
+-        // Repair amount still requires Java 1.21.1 reference, never consume scute yet.
+-        if held.is_some_and(|s|s.item==crate::item::ITEM_ARMADILLO_SCUTE){return true;}
++        // Exact verified repair is opt-in for the dedicated signed scene;
++        // legacy/ordinary worlds retain the original non-consuming refusal.
++        if held.is_some_and(|s|s.item==crate::item::ITEM_ARMADILLO_SCUTE){
++            #[cfg(feature="qa-wolf-armor-repair")]
++            if self.wolf_repair_scope(){
++                let _=self.mobs[index].wolf_repair_armor_held(&mut self.survival,&self.items);
++            }
++            return true;
++        }
+         let result=if held.is_some_and(|s|s.item==crate::item::ITEM_BONE){
+             if !mob.wolf_can_tame(){return true;}
+             if self.survival.mode==GameMode::Survival&&!self.survival.inventory.consume_from(self.survival.inventory.selected,1){
+diff --git a/jogo/src/wolf.rs b/jogo/src/wolf.rs
+index c4d9a5e..5a3a423 100644
+--- a/jogo/src/wolf.rs
++++ b/jogo/src/wolf.rs
+@@ -3,13 +3,43 @@
+ use crate::{dye_palette::DyeColor,math::Vec3,mobs::Mob,wolf_variant::WolfVariant};
+ pub const CAP:usize=1024;
+ // Vanilla Java 1.21.1 generated item component max_damage=64.
+-// Protection and repair amount deliberately not enabled in this QA slice.
++// Protection remains separate. Scoped equipped repair is verified at 8/64.
+ pub const ARMOR_DURABILITY:u16=64;
+ pub fn valid_armor(s:crate::item::ItemStack)->bool{
+     s.item==crate::item::ITEM_WOLF_ARMOR&&s.count==1&&
+         s.durability.is_some_and(|d|(1..=ARMOR_DURABILITY).contains(&d))&&
+         s.shulker_box.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()&&!s.name.is_some_and(|n|n.is_empty())
+ }
++/// Java 1.21.1 armor crackiness is based on remaining durability.
++#[cfg(feature="qa-wolf-armor-absorb")]
++#[derive(Clone,Copy,Debug,Eq,PartialEq)]
++pub enum ArmorCrack{None,Low,Medium,High}
++#[cfg(feature="qa-wolf-armor-absorb")]
++pub fn armor_crack(armor:Option<crate::item::ItemStack>)->ArmorCrack{
++    let Some(left)=armor.and_then(|s|s.durability)else{return ArmorCrack::None;};
++    let remaining=f32::from(left)/f32::from(ARMOR_DURABILITY);
++    if remaining<0.32{ArmorCrack::High}else if remaining<0.69{ArmorCrack::Medium}
++    else if remaining<0.95{ArmorCrack::Low}else{ArmorCrack::None}
++}
++#[cfg(feature="qa-wolf-armor-absorb")]
++#[derive(Clone,Copy,Debug,Eq,PartialEq)]
++pub struct ArmorAbsorption{
++    pub remaining:Option<crate::item::ItemStack>,
++    pub crack_changed:bool,
++}
++/// Only a previously admitted, non-bypassing melee hit with plain body
++/// armor. The last hit is absorbed in full, even when it breaks armor.
++/// Unknown enchantments/metadata remain refused, not treated as plain.
++#[cfg(feature="qa-wolf-armor-absorb")]
++pub fn absorb_plain_melee(armor:crate::item::ItemStack,damage:f32,registry:&crate::item::ItemRegistry)->Option<ArmorAbsorption>{
++    if !valid_armor(armor)||!crate::item::persistable_stack(armor,registry)
++        ||!armor.enchants.is_empty()||armor.trim.is_some()||!damage.is_finite()||damage<=0.{return None;}
++    let left=armor.durability?;
++    let remaining=if damage.ceil()>=f32::from(left){None}else{
++        let mut next=armor;next.durability=Some(left-damage.ceil()as u16);Some(next)
++    };
++    Some(ArmorAbsorption{remaining,crack_changed:armor_crack(Some(armor))!=armor_crack(remaining)})
++}
+ pub const WILD_HEALTH:f32=8.; // candidate, not measured against local Java
+ pub const TAMED_HEALTH:f32=40.; // Mojang Java 1.20.5 release
+ #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+@@ -66,3 +96,60 @@ pub fn decode(data:&[u8])->Option<Vec<WolfRecord>>{
+     let highest=if out.iter().any(|r|r.variant!=WolfVariant::Pale){3}else if out.iter().any(|r|r.collar!=DyeColor::Red){2}else{1};
+     (valid(&out)&&highest==format).then_some(out)
+ }
++
++#[cfg(all(test,feature="qa-wolf-armor-repair"))]
++#[test]
++fn wolf_armor_repair_transaction_exact_debit_metadata_and_guards(){
++    use crate::{item::{ItemRegistry,ItemStack,ItemName,ITEM_WOLF_ARMOR,ITEM_ARMADILLO_SCUTE,ITEM_STICK},
++        mobs::MobKind,survival::{SurvivalState,GameMode}};
++    let r=ItemRegistry::new();let mut armor=ItemStack::new(&r,ITEM_WOLF_ARMOR,1);
++    armor.durability=Some(46);armor.name=ItemName::new("Guardiao QA");
++    let mut w=Mob::from_wolf_record(WolfRecord{id:91012401,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:40.,
++        anger:0.,tamed:true,sitting:true,collar:DyeColor::Blue,variant:WolfVariant::Woods,armor:Some(armor)});
++    let mut p=SurvivalState::new();p.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_ARMADILLO_SCUTE,4));
++    for (mode,hp,count)in [(GameMode::Survival,54,3),(GameMode::Creative,62,2),(GameMode::Creative,64,1)]{
++        p.mode=mode;assert!(w.wolf_repair_armor_held(&mut p,&r));armor.durability=Some(hp);
++        assert_eq!(w.wolf_armor(),Some(armor));assert_eq!(p.inventory.held().unwrap().count,count);
++    }
++    assert!(!w.wolf_repair_armor_held(&mut p,&r));assert_eq!(p.inventory.held().unwrap().count,1);
++    w.wolf_remove_armor();armor.durability=Some(46);assert!(w.wolf_equip_armor(armor));
++    w.wolf_toggle_sit();assert!(!w.wolf_repair_armor_held(&mut p,&r));w.wolf_toggle_sit();
++    p.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_STICK,1));assert!(!w.wolf_repair_armor_held(&mut p,&r));
++    p.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_ARMADILLO_SCUTE,1));p.health=0.;assert!(!w.wolf_repair_armor_held(&mut p,&r));
++    p.health=20.;let mut wild=Mob::new(MobKind::Wolf,w.pos,9);assert!(!wild.wolf_repair_armor_held(&mut p,&r));
++    assert_eq!(w.wolf_armor(),Some(armor));assert_eq!(p.inventory.held().unwrap().count,1);
++    println!("WOLF_REPAIR_CORE_OK durability46_54_62_64=1 survival_debit=1 creative_debits=2 full_no_debit=1 standing_wild_wrong_dead_refused=1 metadata_preserved=1");
++}
++
++#[cfg(all(test,feature="qa-wolf-armor-absorb"))]
++#[test]
++fn wolf_armor_absorption_rounding_cracks_and_last_hit(){
++    use crate::item::*;
++    use ArmorCrack::*;
++    let r=ItemRegistry::new();let mut armor=ItemStack::new(&r,ITEM_WOLF_ARMOR,1);
++    armor.name=ItemName::new("Escudo QA");
++    let mut count=0;
++    for left in 1..=64 {
++        armor.durability=Some(left);
++        assert_eq!(armor_crack(Some(armor)),match left{1..=20=>High,21..=44=>Medium,45..=60=>Low,_=>None});
++        for damage in [0.001,0.99,1.,1.00001,2.5,63.1,64.,100.,f32::MAX] {
++            let result=absorb_plain_melee(armor,damage,&r).unwrap();
++            let next=(f32::from(left)-damage.ceil()).max(0.)as u16;
++            let expected=if next==0{Option::None}else{let mut s=armor;s.durability=Some(next);Some(s)};
++            assert_eq!(result.remaining,expected);
++            assert_eq!(result.crack_changed,armor_crack(Some(armor))!=armor_crack(expected));count+=1;
++        }
++    }
++    assert_eq!(armor_crack(Option::None),None);
++    for damage in [0.,-1.,f32::NAN,f32::INFINITY] {assert!(absorb_plain_melee(armor,damage,&r).is_none());}
++    let mut wrong=armor;wrong.count=2;assert!(absorb_plain_melee(wrong,1.,&r).is_none());
++    wrong=armor;wrong.enchants.set(crate::enchant::Enchantment::Unbreaking,1);assert!(absorb_plain_melee(wrong,1.,&r).is_none());
++    armor.durability=Some(1);
++    let mut w=Mob::from_wolf_record(WolfRecord{id:91012401,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:10.,
++        anger:0.,tamed:true,sitting:true,collar:DyeColor::Blue,variant:WolfVariant::Woods,armor:Some(armor)});
++    let hit=w.wolf_absorb_melee(100.,Vec3::ZERO,&r).unwrap();
++    assert!(hit.remaining.is_none()&&hit.crack_changed);assert_eq!(w.health,10.);assert!(!w.wolf_sitting());
++    assert!(w.wolf_absorb_melee(1.,Vec3::ZERO,&r).is_none());assert_eq!(w.health,10.);
++    assert!(!w.hurt_physical(1.,Vec3::ZERO));assert_eq!(w.health,9.);
++    println!("WOLF_ARMOR_ABSORB_CORE_OK stages=64 cases={} invalid=6 overflow0=1 last_break=1 stands=1 ordinary_after=1",count);
++}
