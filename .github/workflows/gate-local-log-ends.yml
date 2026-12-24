@@ -1,0 +1,46 @@
+name: TechCraft QA - local log end grain exact prefix
+on:
+  push:
+    branches: ['dot/qa-local-log-ends']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact synthetic local caps and unchanged old atlas in both profiles
+        shell: pwsh
+        run: |
+          $proofs=@()
+          foreach($features in @('render','render,qa-local-log-ends')) {
+            $lines=@(cargo +stable test --locked --features $features --lib local_log_end_grain_scope_and_prefix -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE; $lines|Write-Output
+            if($status -ne 0){throw 'Log end profile failed'}
+            $hit=@($lines|ForEach-Object{if($_ -match 'LOG_END_PREFIX_OK bytes=(\d+) fnv=([0-9a-f]{16}) added=(\d+)') {"$($Matches[1]):$($Matches[2]):$($Matches[3])"}})
+            if($hit.Count -ne 1){throw 'Missing exact proof'}
+            $proofs += $hit[0]
+          }
+          if($proofs.Count -ne 2 -or $proofs[0] -cnotmatch ':0$' -or $proofs[1] -cnotmatch ':2$' -or $proofs[0].Substring(0,$proofs[0].Length-2) -cne $proofs[1].Substring(0,$proofs[1].Length-2)){throw 'Atlas prefix drift'}
+          Write-Output "LOG_END_PROFILE_MATCH_OK $($proofs[0]) $($proofs[1])"
+      - name: Feature-on renderer and all targets compile
+        run: cargo +stable check --locked --features render,qa-local-log-ends --all-targets

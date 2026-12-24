@@ -1820,6 +1820,10 @@ pub const TILE_SPECS: &[TileSpec] = &[
 // Materiais importados em resolução nativa, acessíveis tanto no
 // atlas quanto no resolvedor de modelos (uma tabela, não dois mapas).
 const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
+    #[cfg(feature="qa-local-log-ends")]
+    (tex::TILE_JUNGLE_LOG_TOP,"block/jungle_log_top"),
+    #[cfg(feature="qa-local-log-ends")]
+    (tex::TILE_ACACIA_LOG_TOP,"block/acacia_log_top"),
     (tex::TILE_ARMADILLO_SCUTE,"item/armadillo_scute"),(tex::TILE_BRUSH,"item/brush"),
     (tex::TILE_TURTLE_SCUTE,"item/scute"),(tex::TILE_TURTLE_HELMET,"item/turtle_helmet"),
     (tex::TILE_TURTLE_EGG_FIRST,"block/turtle_egg"),
@@ -4419,6 +4423,8 @@ pub fn apply_pack_for_terrain_ab(pack: &TexturePack, atlas: &mut [u8], procedura
 }
 
 fn terrain_ab_tile(tile: u16) -> bool {
+    #[cfg(feature="qa-local-log-ends")]
+    if matches!(tile,tex::TILE_JUNGLE_LOG_TOP|tex::TILE_ACACIA_LOG_TOP){return true;}
     matches!(tile, tex::TILE_STONE | tex::TILE_DIRT | tex::TILE_SAND
         | tex::TILE_GRASS_TOP | tex::TILE_GRASS_SIDE | tex::TILE_GRAVEL
         | tex::TILE_LOG_SIDE | tex::TILE_LOG_TOP | tex::TILE_LEAVES | tex::TILE_WATER)
@@ -5352,7 +5358,7 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(tex::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));
@@ -5446,4 +5452,43 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     apply_pack_to_atlas(&pack, &mut atlas);
     assert_eq!(&atlas[tex::TILE_ALLAY_BODY as usize * bytes..], &faixa);
     println!("RESTANTES2_LOCAL_ART_OK tiles=9 icons=2 drops=2 fallback=1 atlas=1193");
+}
+
+#[cfg(test)]
+#[test]
+fn local_log_end_grain_scope_and_prefix() {
+    use crate::block::{BlockRegistry,LOG,SPRUCE_LOG,JUNGLE_LOG,ACACIA_LOG,DARK_OAK_LOG};
+    let blocks=BlockRegistry::new();
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
+    let prefix=(tex::TILE_CERCO_LAST as usize+1)*n;
+    let before=tex::generate_atlas();
+    assert_eq!(before.len(),prefix+tex::SPECIES_LOG_END_LAYERS as usize*n);
+    let mut fnv=0xcbf29ce484222325u64;
+    for &byte in &before[..prefix] {fnv=(fnv^u64::from(byte)).wrapping_mul(0x100000001b3);}
+    assert_eq!(blocks.get(LOG).face_tile(1),tex::TILE_LOG_TOP);
+    assert_eq!(blocks.get(SPRUCE_LOG).face_tile(1),tex::TILE_SPRUCE_LOG_TOP);
+    assert_eq!(blocks.get(DARK_OAK_LOG).face_tile(1),tex::TILE_DARK_OAK_LOG_TOP);
+    for (id,side,top) in [(JUNGLE_LOG,tex::TILE_JUNGLE_LOG_SIDE,tex::TILE_JUNGLE_LOG_TOP),(ACACIA_LOG,tex::TILE_ACACIA_LOG_SIDE,tex::TILE_ACACIA_LOG_TOP)] {
+        let d=blocks.get(id);assert_eq!(d.tiles,[top,side,top]);
+    }
+    let root=std::env::temp_dir().join(format!("tc-log-ends-local-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove {fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let jungle: &[u8]=&[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 16, 140, 157, 253, 31, 0, 3, 149, 2, 9, 68, 7, 233, 160, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];let acacia: &[u8]=&[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 184, 101, 43, 241, 31, 0, 5, 83, 2, 47, 221, 96, 17, 178, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+    for (name,png) in [("jungle_log_top",jungle),("acacia_log_top",acacia)] {
+        let path=root.join(format!("assets/minecraft/textures/block/{name}.png"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let mut after=before.clone();apply_pack_to_atlas(&pack,&mut after);
+    assert_eq!(&before[..prefix],&after[..prefix]);
+    let mut procedural=before.clone();apply_pack_for_terrain_ab(&pack,&mut procedural,true);assert_eq!(procedural,before);
+    if cfg!(feature="qa-local-log-ends") {
+        assert_ne!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_ACACIA_LOG_TOP);
+        assert_eq!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_CERCO_LAST+1);
+        assert_eq!(tex::TILE_ACACIA_LOG_TOP,tex::TILE_CERCO_LAST+2);
+        for (tile,color) in [(tex::TILE_JUNGLE_LOG_TOP,[17,93,155,255]),(tex::TILE_ACACIA_LOG_TOP,[218,61,24,255])] {
+            let start=tile as usize*n;assert!(after[start..start+n].chunks_exact(4).all(|v|v==color));
+        }
+    }else{assert_eq!(after,before);assert_eq!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_LOG_TOP);assert_eq!(tex::TILE_ACACIA_LOG_TOP,tex::TILE_LOG_TOP);}
+    println!("LOG_END_PREFIX_OK bytes={prefix} fnv={fnv:016x} added={}",tex::SPECIES_LOG_END_LAYERS);
 }

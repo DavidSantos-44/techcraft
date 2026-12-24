@@ -2936,8 +2936,8 @@ impl BlockRegistry {
         // Madeiras de bioma intercaladas tronco/folhas, na ordem dos IDs.
         for (log_name, log_color, log_side, log_top, log_drop, leaf_name, leaf_color, leaf_tile) in [
             ("tronco de pinheiro", [0.30, 0.22, 0.14], tex::TILE_SPRUCE_LOG_SIDE, tex::TILE_SPRUCE_LOG_TOP, it::ITEM_SPRUCE_LOG, "folhas de pinheiro", [0.14, 0.40, 0.22], tex::TILE_SPRUCE_LEAVES),
-            ("tronco de selva", [0.38, 0.28, 0.16], tex::TILE_JUNGLE_LOG_SIDE, tex::TILE_LOG_TOP, it::ITEM_JUNGLE_LOG, "folhas de selva", [0.18, 0.58, 0.18], tex::TILE_JUNGLE_LEAVES),
-            ("tronco de acacia", [0.48, 0.38, 0.28], tex::TILE_ACACIA_LOG_SIDE, tex::TILE_LOG_TOP, it::ITEM_ACACIA_LOG, "folhas de acacia", [0.42, 0.56, 0.20], tex::TILE_ACACIA_LEAVES),
+            ("tronco de selva", [0.38, 0.28, 0.16], tex::TILE_JUNGLE_LOG_SIDE, tex::TILE_JUNGLE_LOG_TOP, it::ITEM_JUNGLE_LOG, "folhas de selva", [0.18, 0.58, 0.18], tex::TILE_JUNGLE_LEAVES),
+            ("tronco de acacia", [0.48, 0.38, 0.28], tex::TILE_ACACIA_LOG_SIDE, tex::TILE_ACACIA_LOG_TOP, it::ITEM_ACACIA_LOG, "folhas de acacia", [0.42, 0.56, 0.20], tex::TILE_ACACIA_LEAVES),
         ] {
             add(Def {
                 colors: [[0.62, 0.50, 0.30], log_color, [0.62, 0.50, 0.30]],
