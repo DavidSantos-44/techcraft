@@ -1,0 +1,311 @@
+diff --git a/docs/qa-feather-falling-effect.md b/docs/qa-feather-falling-effect.md
+new file mode 100644
+index 0000000..667e589
+--- /dev/null
++++ b/docs/qa-feather-falling-effect.md
+@@ -0,0 +1,41 @@
++# Feather Falling Java 1.21.1: prova de efeito, não registro de item
++
++Base final Geral27 (cca2e87). Exclusivamente código de teste; nada novo
++em ItemStack, EnchantSet, atlas, ID, versão DVXL, receita, bigorna,
++registro de encantamentos ou arquivos de assets.
++
++A auditoria factual Java 1.21.1 anterior constatou fall nas tags que
++ignoram armadura (sem desgaste), não as que ignoram Resistance,
++encantamentos ou a janela de dano. Feather Falling dá 3 EPF por nível
++I–IV; Protection dá 1 EPF por nível. A ordem demonstrada é admissão de
++dano/diferença -> Resistance -> EPF limitado a 20 -> absorção -> HP.
++Pérola tem 5 HP brutos de fonte fall no Java. O recorte usa a mesma
++sequência já auditada no protótipo Pearl kinematics. Não afirma que
++todos os outros danos, física de voo ou relógio global estão migrados.
++
++A prova App usa apenas botas reais no slot correto e nível explícito
++privado à sessão de teste. Uma queda simples de oito blocos entrega
++5 HP brutos tanto no cálculo atual quanto na referência; não altera
++a regra geral de distância. Uma pérola lançada pelo input real atinge
++parede real e, só nessa prova, entrega 5 HP brutos (o caminho legado
++continua 2 fora da prova). Sem alterar movimento, gateway, registro de
++projéteis, física, dano normal ou persistência.
++
++Bloqueio de identidade: dois ItemStacks duráveis idênticos podem
++trocar de lugar sem diferença observável por igualdade de valores.
++Não usar índice de slot, nome, hash da pilha ou durabilidade como
++identidade estável. Bits 24..32 do campo de encantamentos conflitam
++com trim/CAM; Passo Velado usa bits14..16. Não usar nibble aparentemente
++livre nem reaproveitar V120 (abelhas). Falta um componente persistível
++com prova de todos os portadores e transferências (cursor, armadura,
++inventário, baú, drop, bigorna, funil, shulker, dispenser, dimensões).
++
++Por isso: a prova privada é recusada antes de qualquer save/load;
++retirar a prova permite o mesmo DVXL legado byte a byte. Uma mudança
++observável de botas invalida a prova e devolver o valor original não
++a revive. Pilhas indistinguíveis e coerência de carregamento não
++estão resolvidas; a prova não é um item jogável. Nenhum novo metadado
++circula no motor. A janela compartilhada entre os dois eventos é
++avançada explicitamente pelo teste, não uma afirmação de cadência
++global. Uma promoção futura exige identidade/codec e travessia real
++de todos os portadores com recusa/compatibilidade antes de usar o efeito.
+diff --git a/jogo/src/render/feather_falling_qa.rs b/jogo/src/render/feather_falling_qa.rs
+new file mode 100644
+index 0000000..ab90e36
+--- /dev/null
++++ b/jogo/src/render/feather_falling_qa.rs
+@@ -0,0 +1,179 @@
++//! Test-only Java 1.21.1 Feather Falling effect proof. This is NOT a
++//! real enchantment component, an identity carrier, or a save format.
++//! The two App branches supply actual landing/pearl-hit events.
++use super::*;
++use crate::{damage_window::{DamageWindow,Admission},enchant::Enchantment,
++    item::{ArmorSlot,ITEM_DIAMOND_BOOTS,ITEM_LEATHER_BOOTS,ITEM_IRON_HELMET,
++          ITEM_IRON_CHESTPLATE,ITEM_IRON_LEGGINGS}};
++
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub(super) enum Source { Landing, Pearl }
++#[derive(Clone,Copy,Debug,PartialEq)]
++struct Outcome { source:Source, raw:f32, admitted:f32, reduced:f32, absorbed:f32, health:f32 }
++
++// Only private tests may construct this. Stack value equality cannot
++// distinguish two identical durable items, so do NOT reuse as persistent
++// component identity. Once any mismatch is observed the proof is dead.
++pub(super) struct Probe {
++    boot:ItemStack,
++    level:u8,
++    observed:bool,
++    window:DamageWindow,
++    outcomes:Vec<Outcome>,
++    refused:usize,
++}
++impl Probe {
++    fn attach(s:&SurvivalState,items:&ItemRegistry,level:u8)->Option<Self>{
++        let boot=s.armor[ArmorSlot::Boots as usize]?;
++        if !(1..=4).contains(&level)||boot.count!=1||boot.durability.is_none()
++            ||!crate::item::persistable_stack(boot,items)
++            ||items.get(boot.item)?.armor?.slot!=ArmorSlot::Boots{return None;}
++        Some(Self{boot,level,observed:true,window:DamageWindow::default(),outcomes:Vec::new(),refused:0})
++    }
++    // Exact prior Pearl fall-source audit, with explicit test metadata.
++    // Source bypasses armor wear but not cooldown, Resistance, EPF,
++    // absorption or creative/dead admission.
++    fn damage(&mut self,s:&mut SurvivalState,source:Source,raw:f32)->bool{
++        if !self.observed||s.armor[ArmorSlot::Boots as usize]!=Some(self.boot) {
++            self.observed=false;return false;
++        }
++        if s.mode.is_creative()||s.is_dead()||!raw.is_finite()||raw<=0.{self.refused+=1;return true;}
++        let Some(admission)=self.window.admit(raw,false)else{self.refused+=1;return true;};
++        let admitted=match admission{Admission::Full(v)|Admission::Difference(v)=>v};
++        let resistance=s.effects.amplifier(EffectKind::Resistance)
++            .map_or(25i32,|a|(25-5*(i32::from(a)+1)).max(0));
++        let resist=admitted*(resistance as f32)/25.;
++        let epf=s.armor.iter().flatten().map(|st|u32::from(st.enchants.level(Enchantment::Protection)))
++            .sum::<u32>()+3*u32::from(self.level);
++        let reduced=resist*(1.-(epf.min(20) as f32)/25.);
++        let hp=s.health;let absorbed=s.absorption();
++        s.damage(reduced);
++        self.outcomes.push(Outcome{source,raw,admitted,reduced,absorbed:absorbed-s.absorption(),health:hp-s.health});
++        true
++    }
++}
++impl App {
++    pub(super) fn feather_falling_damage_probe(&mut self,source:Source,raw:f32)->bool{
++        self.feather_falling_probe.as_mut().is_some_and(|p|p.damage(&mut self.survival,source,raw))
++    }
++}
++
++fn setup_armor(app:&mut App,protection:u8,level:u8){
++    app.survival=SurvivalState::new();
++    app.survival.mode=GameMode::Survival;
++    for (i,item) in [ITEM_IRON_HELMET,ITEM_IRON_CHESTPLATE,ITEM_IRON_LEGGINGS,ITEM_DIAMOND_BOOTS].into_iter().enumerate(){
++        let mut st=ItemStack::new(&app.items,item,1);st.enchants.set(Enchantment::Protection,protection);
++        app.survival.armor[i]=Some(st);
++    }
++    app.feather_falling_probe=Probe::attach(&app.survival,&app.items,level);
++    assert!(app.feather_falling_probe.is_some());
++}
++fn fixture()->App{
++    let mut a=App::build(AudioEngine::silent_for_test);
++    a.world=World::new(911211);a.base_seed=911211;a.eco=None;
++    a.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
++    a.world.set_block_quiet(IVec3::new(2,160,2),crate::block::STONE);
++    for y in 160..166 {for z in 1..5 {a.world.set_block_quiet(IVec3::new(8,y,z),crate::block::STONE);}}
++    a.screen=ShellScreen::Playing;a.grabbed=true;a.keys.clear();a
++}
++fn land(a:&mut App){
++    a.player=Player::new(Vec3::new(2.5,161.2,2.5));a.player.vel.y=-6.;
++    a.was_on_ground=false;a.fall_peak_y=169.;
++    a.update(0.05);assert!(a.player.on_ground);
++}
++fn pearl(a:&mut App){
++    a.player=Player::new(Vec3::new(2.5,161.,2.5));a.player.yaw=-std::f32::consts::FRAC_PI_2;
++    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_ENDER_PEARL,2));
++    a.survival.inventory.selected=0;
++    a.use_right(true);
++    assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),1);
++    assert_eq!(a.endgame.projectiles.len(),1);
++    for _ in 0..15{if a.endgame.projectiles.is_empty(){break;}a.tick_projectiles(0.05,false);}
++    assert!(a.endgame.projectiles.is_empty());
++    assert!(a.player.pos.x>4.&&a.player.pos.x<9.);
++    a.tick_projectiles(0.1,false);
++    assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),1);
++}
++fn near(a:f32,b:f32){assert!((a-b).abs()<1e-5,"{a} != {b}");}
++
++#[test]
++fn feather_falling_levels_real_landing_and_pearl_hit_no_wear(){
++    let mut app=fixture();
++    for level in 1..=4{
++        for source in [Source::Landing,Source::Pearl]{
++            setup_armor(&mut app,1,level);
++            let before=app.survival.armor;
++            match source{Source::Landing=>land(&mut app),Source::Pearl=>pearl(&mut app)}
++            let probe=app.feather_falling_probe.as_ref().unwrap();
++            assert_eq!(probe.outcomes.len(),1);
++            let damage=probe.outcomes[0];assert_eq!(damage.source,source);
++            assert_eq!((damage.raw,damage.admitted),(5.,5.));
++            let expected=5.*(1.-f32::from(4+3*level)/25.);
++            near(damage.reduced,expected);near(damage.health,expected);
++            near(app.survival.health,20.-expected);
++            assert_eq!(app.survival.armor,before);
++        }
++    }
++    println!("FEATHER_FALLING_APP_LEVELS_OK levels=4 sources=2 cases=8 raw5=8 epf3=4 protection1=8 wear=0 debit=4");
++}
++
++#[test]
++fn feather_falling_resistance_epf_absorption_and_shared_window(){
++    let mut app=fixture();setup_armor(&mut app,4,4);
++    app.survival.effects.apply(EffectKind::Resistance,0,100.);
++    app.survival.effects.apply(EffectKind::Absorption,0,100.);
++    assert!(app.survival.restore_absorption(1.));
++    let before=app.survival.armor;
++    land(&mut app);
++    let p=app.feather_falling_probe.as_ref().unwrap();
++    // 5*20/25*(1-20/25)=0.8, entirely absorbed.
++    near(p.outcomes[0].reduced,0.8);near(p.outcomes[0].absorbed,0.8);near(app.survival.health,20.);
++    near(app.survival.absorption(),0.2);
++    pearl(&mut app); // same raw5 in first half, damage refused; travel still real.
++    let p=app.feather_falling_probe.as_ref().unwrap();
++    assert_eq!(p.outcomes.len(),1);assert_eq!(p.refused,1);near(app.survival.health,20.);
++    // Explicit QA clock, not an assertion of a global App damage window.
++    for _ in 0..10{app.feather_falling_probe.as_mut().unwrap().window.tick();}
++    pearl(&mut app);
++    let p=app.feather_falling_probe.as_ref().unwrap();
++    assert_eq!(p.outcomes.len(),2);near(p.outcomes[1].absorbed,0.2);near(p.outcomes[1].health,0.6);
++    near(app.survival.health,19.4);assert_eq!(app.survival.armor,before);
++    println!("FEATHER_FALLING_APP_ORDER_OK resistance=1 epf_cap=20 absorption_first=1 shared_window=1 at10=1 travel_on_refusal=1 wear=0");
++}
++
++#[test]
++fn feather_falling_test_component_refuses_persistence_and_changed_boot(){
++    let mut app=fixture();setup_armor(&mut app,2,2);
++    let probe=app.feather_falling_probe.take().unwrap();
++    assert!(Probe::attach(&app.survival,&app.items,0).is_none());
++    assert!(Probe::attach(&app.survival,&app.items,5).is_none());
++    let root=std::env::temp_dir().join(format!("tc-feather-proof-{}-{}",std::process::id(),
++        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    std::fs::create_dir(&root).unwrap();
++    let path=root.join("mundo.dvxl");
++    app.current_world=Some(WorldEntry{name:"QA test only".into(),slug:"qa-feather-test".into(),
++        dir:root.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
++    assert!(app.save_game(),"{}",app.error_message);
++    let plain=std::fs::read(&path).unwrap();
++    let initial=app.survival.armor;
++    assert_eq!(save::load_game(&path).unwrap().player.unwrap().survival.armor,initial);
++    app.feather_falling_probe=Some(probe);
++    assert!(!app.save_game());assert!(app.load_save_in_preview_scope(&path,None).is_err());
++    assert_eq!(std::fs::read(&path).unwrap(),plain);
++    app.feather_falling_probe=None;
++    assert!(app.save_game());assert_eq!(std::fs::read(&path).unwrap(),plain);
++    app.load_save_in_preview_scope(&path,None).unwrap();
++    assert!(app.feather_falling_probe.is_none());assert_eq!(app.survival.armor,initial);
++    // A different boot cannot receive the private proof. Returning the
++    // original value after the mismatch cannot revive it either.
++    app.feather_falling_probe=Probe::attach(&app.survival,&app.items,2);
++    app.survival.armor[3]=Some(ItemStack::new(&app.items,ITEM_LEATHER_BOOTS,1));
++    assert!(!app.feather_falling_damage_probe(Source::Landing,5.));
++    app.survival.armor[3]=initial[3];
++    assert!(!app.feather_falling_damage_probe(Source::Landing,5.));
++    app.feather_falling_probe=None;
++    app.survival.armor[3]=Some(ItemStack::new(&app.items,ITEM_IRON_HELMET,1));
++    assert!(Probe::attach(&app.survival,&app.items,2).is_none());
++    std::fs::remove_dir_all(root).unwrap();
++    println!("FEATHER_FALLING_COMPONENT_REFUSED_OK invalid_level=2 wrong_slot=1 changed_boot=1 resurrected=0 save_refused=1 load_refused=1 source_unchanged=1 legacy_exact=1 legacy_reopen=1");
++}
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index 88f141b..a9bb4b9 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -2501,6 +2501,7 @@ struct App {
+     advancement_session:Option<crate::advancement_qa::Session>,
+     magic_qa:Option<crate::magic_combat_qa::Trial>,
+     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
++    #[cfg(test)] feather_falling_probe:Option<feather_falling_qa::Probe>,
+     #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:Option<husk_fresh_qa::Session>,
+     #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:Option<std::path::PathBuf>,
+     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
+@@ -2830,6 +2831,7 @@ impl App {
+             advancement_session:None,
+             magic_qa:None,
+             #[cfg(test)] magic_test_root:None,
++            #[cfg(test)] feather_falling_probe:None,
+             #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:None,
+             #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:None,
+             advancement_toasts:Default::default(),
+@@ -10751,6 +10753,11 @@ impl App {
+     fn save_game_with_new_city(
+         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
+     ) -> bool {
++        #[cfg(test)]
++        if self.feather_falling_probe.is_some(){
++            self.error_message="Feather Falling test component is not persistable".into();
++            return false;
++        }
+         // A grade e o cursor viram inventário ou drop antes do snapshot;
+         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
+         self.close_ui();
+@@ -11127,6 +11134,10 @@ impl App {
+         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
+         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
+     ) -> Result<(),String> {
++        #[cfg(test)]
++        if self.feather_falling_probe.is_some(){
++            return Err("Feather Falling test component cannot cross reload".into());
++        }
+         self.bow_draw.cancel();
+         self.eating.cancel();
+         self.shield.cancel();
+@@ -11910,6 +11921,14 @@ impl App {
+                             self.player.vel = Vec3::ZERO;
+                             self.fall_peak_y = projectile.pos.y;
+                             if self.survival.mode == GameMode::Survival {
++                                // Test-only Java fall-source effect proof on
++                                // an actual wall hit; no legacy route change.
++                                #[cfg(test)]
++                                let handled=event==ProjectileEvent::HitBlock
++                                    && self.feather_falling_damage_probe(feather_falling_qa::Source::Pearl,5.);
++                                #[cfg(test)]
++                                if !handled {self.survival.damage(2.0);}
++                                #[cfg(not(test))]
+                                 self.survival.damage(2.0);
+                             }
+                             println!("Perola do vazio: teleportou.");
+@@ -12238,6 +12257,12 @@ impl App {
+                 }else{damage};
+                 if damage > 0.0 {
+                     println!("Queda de {distance:.1} blocos: -{damage:.0} de vida");
++                    #[cfg(test)]
++                    let handled=!was_gliding&&!in_boat&&!in_cart&&!on_horse&&!on_pig
++                        && self.feather_falling_damage_probe(feather_falling_qa::Source::Landing,damage);
++                    #[cfg(test)]
++                    if !handled {self.survival.damage(damage);}
++                    #[cfg(not(test))]
+                     self.survival.damage(damage);
+                 }
+             }
+@@ -25718,6 +25743,7 @@ mod cave_vine_app_tests;
+ #[cfg(test)] mod lingering_app_test;
+ 
+ #[cfg(test)] mod magic_combat_qa_test;
++#[cfg(test)] mod feather_falling_qa;
+ #[cfg(feature="qa-husk-fresh-evidence")] mod husk_fresh_qa;
+ 
+ #[cfg(feature="qa-cidade-ancestral")]

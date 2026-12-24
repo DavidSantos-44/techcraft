@@ -1,0 +1,54 @@
+name: "TechCraft QA: Feather Falling test-only effect"
+on:
+  push:
+    branches: ["dot/qa-feather-falling-effect-carrier"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_BUILD_JOBS: '1'
+jobs:
+  exact-app:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Materialize exact QA-only source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = cca2e87e1520adffb86b9abeecb0493b61b2cd6a
+          test "$(git rev-parse HEAD^^{tree})" = 79e667490d05467cde87989fd2d9be73d680f2e1
+          patch=qa-trabalho/integracao/feather-falling-effect.delta
+          git config core.autocrlf false
+          git cat-file blob "HEAD:$patch" > "$patch"
+          python -c "import hashlib,pathlib;assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='5a9edc07793ebf14975666c4684c97be9834703c4e49ef9bdf7abb29d63bff10'"
+          git rm --cached -- "$patch" .github/workflows/gate-feather-falling-effect.yml
+          git apply --cached --check "$patch"
+          git apply --cached "$patch"
+          test "$(git write-tree)" = cea8c3f38efa7f609bc2535007cf82a4766a1f3f
+          git checkout-index -a -f
+          echo FEATHER_FALLING_TREE_OK base=cca2e87e1520adffb86b9abeecb0493b61b2cd6a tree=cea8c3f38efa7f609bc2535007cf82a4766a1f3f
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Real App landing and Pearl hit, effect order; component refusal
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked --lib --features render feather_falling_ -- --nocapture --test-threads=1 2>&1 | tee feather.log
+          grep -F 'FEATHER_FALLING_APP_LEVELS_OK levels=4 sources=2 cases=8 raw5=8 epf3=4 protection1=8 wear=0 debit=4' feather.log
+          grep -F 'FEATHER_FALLING_APP_ORDER_OK resistance=1 epf_cap=20 absorption_first=1 shared_window=1 at10=1 travel_on_refusal=1 wear=0' feather.log
+          grep -F 'FEATHER_FALLING_COMPONENT_REFUSED_OK invalid_level=2 wrong_slot=1 changed_boot=1 resurrected=0 save_refused=1 load_refused=1 source_unchanged=1 legacy_exact=1 legacy_reopen=1' feather.log
+      - name: Legacy release code check without any test component
+        working-directory: jogo
+        run: cargo +stable check --locked --lib --features render
