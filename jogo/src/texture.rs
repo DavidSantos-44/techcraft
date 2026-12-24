@@ -955,14 +955,21 @@ pub const TILE_FLECHA_ESPECTRAL:u16=TILE_MACHADO_OURO+1;
 pub const TILE_CARGA_FOGO:u16=TILE_FLECHA_ESPECTRAL+1;
 pub const TILE_TIJOLO_NETHER:u16=TILE_CARGA_FOGO+1;
 pub const TILE_FAUNA_INFERNAL_LAST:u16=TILE_TIJOLO_NETHER;
+// Cerco a vila (porte PR #156): tiles so no fim do atlas,
+// depois da fauna infernal; faixa 1293..=1295 (3 tiles),
+// sem deslocar existente. Sino e devastador corpo/rosto.
+pub const TILE_SINO:u16=TILE_FAUNA_INFERNAL_LAST+1;
+pub const TILE_DEVASTADOR_CORPO:u16=TILE_SINO+1;
+pub const TILE_DEVASTADOR_ROSTO:u16=TILE_DEVASTADOR_CORPO+1;
+pub const TILE_CERCO_LAST:u16=TILE_DEVASTADOR_ROSTO;
 /// Camadas do atlas procedural (prefixo legado + teia + faixa das
 /// Câmaras QA + cavernas + bastião + monumento + estruturas
 /// menores + mansão + restantes + mobs novos + arqueologia +
 /// mobs restantes + ferraria + vela/corda + jardim pálido +
 /// fortalezas + tartaruga + golfinho + cobre + betula + faixa da
 /// Cidade Ancestral QA + raposa + urso polar + panda/bambu + fauna infernal);
-/// 1293 com ou sem as features QA.
-pub const ATLAS_LAYERS:u32=TILE_FAUNA_INFERNAL_LAST as u32+1;
+/// 1296 com ou sem as features QA.
+pub const ATLAS_LAYERS:u32=TILE_CERCO_LAST as u32+1;
 pub fn atlas_layers()->u32{ATLAS_LAYERS}
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
@@ -6085,6 +6092,9 @@ fn pixel32(tile_real: u16, seed: u16, x: i32, y: i32) -> [u8; 4] {
         t if (TILE_HOGLIN_CORPO..=TILE_FAUNA_INFERNAL_LAST).contains(&t) => {
             crate::fauna_infernal::pixel(t, x, y)
         }
+        t if (TILE_SINO..=TILE_CERCO_LAST).contains(&t) => {
+            crate::cerco::pixel(t, x, y)
+        }
         _ => naturalize_legacy(tile_real, seed, x, y),
     }
 }
@@ -7385,7 +7395,7 @@ pub fn generate_atlas() -> Vec<u8> {
     out.resize(out.len()+(TILE_CIDADE_LAYERS as usize)*tile_bytes,0);
     // Raposa: fallback procedural por tile, no fim do atlas
     // (1259..=1264), depois da faixa da Cidade Ancestral QA.
-    for tile in TILE_RAPOSA_CORPO..=TILE_FAUNA_INFERNAL_LAST {
+    for tile in TILE_RAPOSA_CORPO..=TILE_CERCO_LAST {
         for design_y in 0..32 {
             let row: Vec<[u8; 4]> = (0..32)
                 .map(|design_x| pixel32(tile, tile, design_x, design_y))
