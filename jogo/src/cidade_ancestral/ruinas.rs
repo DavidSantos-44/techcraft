@@ -186,6 +186,10 @@ pub fn gerar(seed: u64, chunk: &mut Chunk) {
                     }
                 }
                 chunk.set(lx, c.y + y, lz, id);
+                // Só metadado; a planta/IDs e todos os voxels continuam
+                // exatamente como estavam. Recolocar um bloco no mundo
+                // não percorre este caminho de geração.
+                if id==GRITADOR {chunk.marcar_gritador_natural(lx,c.y+y,lz);}
             }
         }
     }

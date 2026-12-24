@@ -1,0 +1,48 @@
+name: "TechCraft: readapta origem e avisos da Cidade Ancestral (QA)"
+on:
+  push:
+    branches: ['dot/qa-astra-sculk-adaptado']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  sculk:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Origem real, relógios, CTS1 e CTS1 legado com CAM1
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral --lib origem_tests -- --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch 'SCULK_ORIGIN_SAVE_OK natural=1 placed=2 warning3=1 fourth=1 local90=1 cooldown_reopened=163 reposed=1 reopens=2') -or
+            -not ($out -cmatch 'SCULK_CTS1_ORIGIN_OK legacy_fail_closed=1 corrupt6=1 removed=1 replacement=1')) {throw 'Proveniência e retomada CTS1 não comprovadas'}
+      - name: Entrada real de grito no App
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-camaras,qa-cidade-ancestral --lib cidade_ancestral_app_golpe_e_grito -- --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch 'SCULK_APP_ORIGIN_OK placed=0 natural=4 guardiao=1')) {throw 'Entrada real não comprovada'}
+      - name: Feature off, CTS1 não suportado
+        run: cargo +stable test --locked --lib cidade_cts1_recusado_tests
+      - name: Compilação normal sem feature Cidade
+        run: cargo +stable check --locked --features render,audio --lib

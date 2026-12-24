@@ -97,10 +97,12 @@ pub struct Estado {
     pub trevas: u16,
     pub guardiao: Option<Guardiao>,
     pub pulsos: Vec<Pulso>,
-    /// Gritadores nascidos de catalisador (espalhar): gritam e
-    /// contam aviso, mas nao invocam o guardiao. Persistido no
-    /// envelope CTS1; gritador natural ou colocado nao entra.
+    /// Lista negativa legada CTS1 (catalisador). A autorização é positiva
+    /// no chunk gerado, independente de esta lista conter a posição.
     pub(crate) gritadores_sem_invocacao: Vec<IVec3>,
+    /// Gritos de alarme colocados/espalhados têm recarga local de 90
+    /// ticks, sem tocar o rastreador global de aviso do jogador.
+    pub(crate) gritos_locais: Vec<(IVec3,u8)>,
     pub(crate) tempo: f32,
     pub(crate) ambiente: u16,
 }
@@ -113,6 +115,10 @@ pub struct Retorno {
     pub surgir: bool,
 }
 impl Estado {
+    pub(crate) fn gritador_removido(&mut self,p:IVec3) {
+        self.gritadores_sem_invocacao.retain(|&q|q!=p);
+        self.gritos_locais.retain(|&(q,_)|q!=p);
+    }
     pub fn sinal(&self, p: IVec3) -> u8 {
         self.pulsos
             .iter()
@@ -159,17 +165,36 @@ fn proximos(w: &World, p: IVec3, r: i32, alvo: BlockId, oclusao: bool) -> Vec<(I
     lista.sort_unstable_by_key(|(v, d)| (d.to_bits(), v.x, v.y, v.z));
     lista
 }
+// Java 1.21.1: WardenSpawnTracker MAX=4, cooldown=200,
+// decaimento após 12000 ticks completos. SculkShriekerBlockEntity
+// só chama o rastreador quando CAN_SUMMON; alarme local dura 90 ticks.
+pub(crate) const AVISOS_MAX:u8=4;
+pub(crate) const INTERVALO_AVISO:u16=200;
+pub(crate) const DECAIMENTO_AVISO:u16=12000;
+pub(crate) const GRITO_LOCAL_TICKS:u8=90;
 pub fn gritar(w: &mut World, p: IVec3, jogador: Vec3, out: &mut Retorno) {
-    if w.get_block(p) != GRITADOR || w.cidade.intervalo > 0 || (meio(p) - jogador).length() > 32. {
+    if w.get_block(p) != GRITADOR || (meio(p) - jogador).length() > 32. {
         return;
     }
+    if !w.gritador_natural(p) {
+        let e=&mut w.cidade;
+        if e.gritos_locais.iter().any(|&(q,_)|q==p) || e.gritos_locais.len()>=64 {return;}
+        e.gritos_locais.push((p,GRITO_LOCAL_TICKS));
+        out.grito=Some(p);
+        return;
+    }
+    // O rastreador original recusa se um Warden intersecta caixa de
+    // lado 48 centrada no gritador. Preserva-se o único guardião do Astra.
+    let c=meio(p);let d=Vec3::new(24.,24.,24.);
+    let area=crate::math::Aabb{min:c-d,max:c+d};
+    if w.cidade.intervalo>0 || w.cidade.guardiao.as_ref().is_some_and(|g|g.caixa().intersects(area)) {return;}
     let e = &mut w.cidade;
     out.grito = Some(p);
-    e.intervalo = 200;
+    e.intervalo = INTERVALO_AVISO;
     e.trevas = 240;
-    e.decaimento = 12000;
-    e.avisos = (e.avisos + 1).min(4);
-    if e.avisos == 4 && e.guardiao.is_none() && !e.gritadores_sem_invocacao.contains(&p) {
+    e.decaimento = DECAIMENTO_AVISO;
+    e.avisos = (e.avisos + 1).min(AVISOS_MAX);
+    if e.avisos == AVISOS_MAX && e.guardiao.is_none() {
         if let Some(g) = Guardiao::nascer(w, p) {
             w.cidade.guardiao = Some(g);
             out.surgir = true;
@@ -216,10 +241,8 @@ pub fn publicar(
         });
         out.mudou.push(q);
         out.som.get_or_insert(q);
-        if w.cidade.intervalo == 0 {
-            if let Some(&(s, _)) = proximos(w, q, 8, GRITADOR, true).first() {
-                gritar(w, s, jogador, &mut out)
-            }
+        if let Some(&(s, _)) = proximos(w, q, 8, GRITADOR, true).first() {
+            gritar(w, s, jogador, &mut out)
         }
     }
     out
@@ -234,12 +257,16 @@ pub fn avancar(w: &mut World, alvo: Option<Vec3>, dt: f32) -> Retorno {
         e.intervalo = e.intervalo.saturating_sub(1);
         e.trevas = e.trevas.saturating_sub(1);
         if e.avisos > 0 {
-            e.decaimento = e.decaimento.saturating_sub(1);
+            // No Java o relógio começa em 0 e testa >=12000 ANTES
+            // de incrementar; o aviso cai no tick 12001, não 12000.
             if e.decaimento == 0 {
                 e.avisos -= 1;
-                e.decaimento = 12000;
+                e.decaimento = DECAIMENTO_AVISO;
+            } else {
+                e.decaimento -= 1;
             }
         }
+        e.gritos_locais.retain_mut(|(_,ticks)|{*ticks=ticks.saturating_sub(1);*ticks!=0});
         e.pulsos.retain_mut(|v| {
             v.ticks -= 1;
             if v.ticks == 10 {

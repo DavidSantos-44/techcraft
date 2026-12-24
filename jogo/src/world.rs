@@ -1396,6 +1396,19 @@ impl World {
         }
     }
 
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub fn gritador_natural(&self,p:IVec3)->bool {
+        self.dimension==Dimension::Overworld && self.chunk(ChunkPos::from_world(p.x,p.z)).is_some_and(|c|
+            c.gritador_natural(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)))
+    }
+
+    // O leitor CTS1 valida a origem contra a planta antes de restaurar.
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) fn restaurar_gritador_natural(&mut self,p:IVec3)->bool {
+        self.dimension==Dimension::Overworld && self.chunks.get_mut(&ChunkPos::from_world(p.x,p.z)).is_some_and(|c|
+            c.edited && c.marcar_gritador_natural(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)))
+    }
+
     pub fn get_block(&self, p: IVec3) -> BlockId {
         if !(0..WORLD_HEIGHT).contains(&p.y) {
             return AIR;
@@ -1526,6 +1539,8 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        #[cfg(feature="qa-cidade-ancestral")]
+        if old==crate::cidade_ancestral::GRITADOR {self.cidade.gritador_removido(p);}
         self.dispensers.edit(p,old,id);
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
@@ -1581,6 +1596,8 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        #[cfg(feature="qa-cidade-ancestral")]
+        if old==crate::cidade_ancestral::GRITADOR {self.cidade.gritador_removido(p);}
         self.dispensers.edit(p,old,id);
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));

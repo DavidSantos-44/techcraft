@@ -249,6 +249,10 @@ impl Clone for SurfaceCache {
 pub struct Chunk {
     #[cfg(feature="qa-cidade-ancestral")]
     pub(crate) ecos: Vec<u32>,
+    // Proveniência positiva QA. Só ruínas geradas ou o rodapé CTS1
+    // validado podem preencher; Chunk::set nunca concede invocação.
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) gritadores_naturais: Vec<u32>,
 
     pub pos: ChunkPos,
     blocks: Vec<BlockId>,
@@ -294,6 +298,8 @@ impl Chunk {
             pos,
             #[cfg(feature="qa-cidade-ancestral")]
             ecos: Vec::new(),
+            #[cfg(feature="qa-cidade-ancestral")]
+            gritadores_naturais: Vec::new(),
             blocks: vec![AIR; VOLUME],
             surface: SurfaceCache::default(),
             river_columns: None,
@@ -312,6 +318,20 @@ impl Chunk {
     #[inline]
     fn index(x: i32, y: i32, z: i32) -> usize {
         (x + z * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE) as usize
+    }
+
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) fn marcar_gritador_natural(&mut self,x:i32,y:i32,z:i32)->bool {
+        if !Self::in_bounds(x,y,z)||self.get(x,y,z)!=crate::cidade_ancestral::GRITADOR{return false;}
+        let i=Self::index(x,y,z) as u32;
+        if let Err(j)=self.gritadores_naturais.binary_search(&i){self.gritadores_naturais.insert(j,i);}
+        true
+    }
+
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) fn gritador_natural(&self,x:i32,y:i32,z:i32)->bool {
+        Self::in_bounds(x,y,z)&&self.get(x,y,z)==crate::cidade_ancestral::GRITADOR
+            && self.gritadores_naturais.binary_search(&(Self::index(x,y,z) as u32)).is_ok()
     }
 
     pub fn in_bounds(x: i32, y: i32, z: i32) -> bool {
@@ -334,6 +354,12 @@ impl Chunk {
             let i = Self::index(x, y, z);
             let old = self.blocks[i];
             if old != id {
+                #[cfg(feature="qa-cidade-ancestral")]
+                if old == crate::cidade_ancestral::GRITADOR {
+                    if let Ok(j)=self.gritadores_naturais.binary_search(&(i as u32)) {
+                        self.gritadores_naturais.remove(j);
+                    }
+                }
                 #[cfg(feature="qa-cidade-ancestral")]
                 if crate::cidade_ancestral::indexado(old) != crate::cidade_ancestral::indexado(id) {
                     match self.ecos.binary_search(&(i as u32)) {
@@ -528,6 +554,8 @@ impl Chunk {
                 pos,
                 #[cfg(feature="qa-cidade-ancestral")]
                 ecos,
+                #[cfg(feature="qa-cidade-ancestral")]
+                gritadores_naturais: Vec::new(),
                 blocks,
                 surface: SurfaceCache::default(),
                 river_columns: None,
