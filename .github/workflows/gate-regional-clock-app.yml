@@ -30,21 +30,21 @@ jobs:
       - name: Verify cumulative patch and ten exact file identities
         run: |
           $patch='jogo/qa/regional-clock-app-47b74c9.patch'
-          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne 'ebcfa66faa842015c2dc0942b09427595628b627fcafaaaa784414207c4b374d'){throw 'patch hash'}
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '9ceea44601170ab1479d7a728818ed074d921e426b757aa7afde8c68c2dab0f9'){throw 'patch hash'}
           git apply --check --index $patch
           if($LASTEXITCODE -ne 0){throw 'base mismatch'}
           git apply --index $patch
           if($LASTEXITCODE -ne 0){throw 'apply mismatch'}
           $expected=@{
             'jogo/Cargo.toml'='78a148000f332c1496bfbcc72fc69ffe294cc002'
-            'jogo/TESTE-REGIONAL-CLOCK-APP-QA.md'='b5e99f0d27cda54e5e018e9ac02f7d1a4b7fb240'
+            'jogo/TESTE-REGIONAL-CLOCK-APP-QA.md'='dc13ac6b882d918c868363b45ec595244afec711'
             'jogo/TESTE-REGIONAL-CLOCK-PROTOTIPO.md'='3e7fe5be95b39195e2846ea56f782b4baee69c55'
             'jogo/examples/qa_regional_clock.rs'='130a0572d4e2453d1d3f402ec47528b03a945134'
             'jogo/src/lib.rs'='64d5b5a73ad3c28b3fc22a2af9b7fe24d5955e00'
-            'jogo/src/regional_clock_qa.rs'='4117d2adb8eac285c50fadc4653c4e78f936eb82'
+            'jogo/src/regional_clock_qa.rs'='95c694ffdee7c4965e70ccbfe414442de076a909'
             'jogo/src/render/mod.rs'='c1dda069481edf956dd10e694cde43a5e0536b3c'
             'jogo/src/render/regional_clock_app.rs'='03077c0f729ec2a64c4efb0b6c093d073dd124c2'
-            'jogo/src/render/regional_clock_app_test.rs'='21f2c243d984b3d32d09629f734bc84fd2170905'
+            'jogo/src/render/regional_clock_app_test.rs'='542d6fb40284d44ff6e88a5fca1c25949ce9b318'
             'jogo/src/render/shell_ui.rs'='3c817b25248885db2b6067b2e251695a40d659b0'
           }
           foreach($file in $expected.Keys){if((git hash-object $file) -cne $expected[$file]){throw "file identity $file"}}
@@ -62,7 +62,7 @@ jobs:
         run: |
           $out=@(cargo +stable test --locked --lib --features $env:APP_FEATURES regional_clock -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
-          if($status -ne 0 -or -not ($out -cmatch 'REGIONAL_APP_PARTITION_CORE_OK frame20=20 frame60=20 fractional_reopen=1 invalid_dt=3 max_batch=5') -or -not ($out -cmatch 'REGIONAL_APP_BRIDGE_OK frame20=20 frame60=20 pause_menu_loading=3 unloaded=1 sleep_refused=2 sleep_day_only=1 dimension_swaps=3 moon_phase=1 fractional_reopens=2 native_same=1 foreign_refused=1 missing_refused=1 normal_off=1 unknown_dimensions=3')){throw 'App proof'}
+          if($status -ne 0 -or -not ($out -cmatch 'REGIONAL_APP_PARTITION_CORE_OK frame20=20 frame60=20 fractional_reopen=1 invalid_dt=3 max_batch=5') -or -not ($out -cmatch 'REGIONAL_APP_ROLLBACK_OK detected_failure=1 native_restored=1 capsule_preserved=1 temp_conflict_preserved=1 reopened_prior=1') -or -not ($out -cmatch 'REGIONAL_APP_DEAD_FRAME_OK dead_refused=1 prior_tick_retained=1 death_screen=1') -or -not ($out -cmatch 'REGIONAL_APP_BRIDGE_OK frame20=20 frame60=20 pause_menu_loading=3 unloaded=1 sleep_refused=2 sleep_day_only=1 dimension_swaps=3 moon_phase=1 fractional_reopens=2 native_same=1 foreign_refused=1 missing_refused=1 normal_off=1 unknown_dimensions=3')){throw 'App proof'}
       - name: No duplicate clock in existing Husk QA, ordinary build feature-off
         working-directory: jogo
         run: |

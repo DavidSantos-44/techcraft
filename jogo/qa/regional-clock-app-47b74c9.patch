@@ -13,7 +13,7 @@ index 362ffc2..78a1480 100644
  render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]
 diff --git a/jogo/TESTE-REGIONAL-CLOCK-APP-QA.md b/jogo/TESTE-REGIONAL-CLOCK-APP-QA.md
 new file mode 100644
-index 0000000..b5e99f0
+index 0000000..dc13ac6
 --- /dev/null
 +++ b/jogo/TESTE-REGIONAL-CLOCK-APP-QA.md
 @@ -0,0 +1,10 @@
@@ -24,9 +24,9 @@ index 0000000..b5e99f0
 +- `App` possui um único `Session` opcional, reinicializado somente na criação nova; reabertura exige o checkpoint já existente, nunca deriva tempo de `DayCycle`. Outros relógios de subsistemas não são substituídos/declarados sincronizados. O hook recebe o quadro que chegou ao fim da atualização de jogo (antes da viagem de portal) se Playing, vivo, chunk do jogador residente e mesma identidade tanto antes quanto depois. Pause/menu/loading/ausência do chunk não acrescentam tempo. Não usa 600s do dia visual nem cria ticks para cada dimensão.
 +- Acumulador lógico de 20 ticks/s: `dt` finito em [0,0,25] s, fração em unidade fixa de 1/10^9 tick, snap numérico somente a ≤256 unidades (12,8ns) da fronteira; até cinco ticks/quadro. Partições 20×0,05 e 60×1/60 completam 20 ticks e fração zero. Fora da política invalida a sessão (sem inventar backlog). É a autoridade **apenas do relógio regional QA**; a simulação real ainda opera por frames, não houve prova de todos os subsistemas/scheduler Java ou de chunks elegíveis. Enquanto houver qualquer tick sem lista completa de elegibilidade, ocupação é Unknown nas três dimensões e jamais inferida de residência. Nada conecta Husk/Omen nesse recorte.
 +- O resultado real `SleepResult::Slept` (não cliques recusados) salta dia regional para próxima manhã Java, sem acrescentar tempo simulado nem apagar fração. Não usa fase visual como valor da idade; a decisão de permitir dormir nessa versão ainda é a regra visual preexistente. A troca dimensional usa o mesmo clock e só quadros ativos do destino acrescentam ticks. Lua deriva do dia Java. Dia visual não é alterado. O código não simula relógios separados/offline para as outras dimensões.
-+- O save usa o escritor nativo já existente; a capsule `regional-app.rtc` é separada e encapsula o relógio do protótipo + fração, identidade SHA-256 do DVXL nativo completo, seed e diretório canônico, comprimentos e CRC. Pré-save valida que o par anterior continua idêntico; pós-save valida o nativo recém-gravado e troca a capsule por temporário + rename. Falha detectada tenta restaurar bytes do nativo anterior; criação interrompida ou crash entre os dois arquivos não é transação atômica e será recusado ao reabrir. Nenhum fallback, reset da idade ou leitura de mundo legado como novo. O primeiro save sem capsule em sala marcada fica explicitamente inválido para o relógio. Não há alterações ao codec nativo. O teste verifica hashes/reopens em ambiente temporário, incluindo nativo de outra sala com mesma seed e capsule ausente.
++- O save usa o escritor nativo já existente; a capsule `regional-app.rtc` é separada e encapsula o relógio do protótipo + fração, identidade SHA-256 do DVXL nativo completo, seed e diretório canônico, comprimentos e CRC. Pré-save valida que o par anterior continua idêntico; pós-save valida o nativo recém-gravado e troca a capsule por temporário + rename. Falha detectada tenta restaurar bytes do nativo anterior; criação interrompida ou crash entre os dois arquivos não é transação atômica e será recusado ao reabrir. Nenhum fallback, reset da idade ou leitura de mundo legado como novo. O primeiro save sem capsule em sala marcada fica explicitamente inválido para o relógio. Não há alterações ao codec nativo. O teste verifica hashes/reopens em ambiente temporário, incluindo nativo de outra sala com mesma seed e capsule ausente. Teste adicional injeta conflito após native commit, exige restaurar os bytes nativos anteriores e manter a capsule intacta; não afirma proteção contra queda de energia.
 +
-+Gate exige teste core de partições/fração/limite, regressões do protótipo (headless/codec/eligibilidade/custo), teste App real menu→update→sono→trocas dimensionais→save→reopen e compilação comum sem feature. O hook de retorno de ticks concluídos existe para prova futura; não serve ainda de scheduler global de mobs, Omen ou outros consumidores. Sem FPS medido.
++Gate exige teste core de partições/fração/limite, regressões do protótipo (headless/codec/eligibilidade/custo), teste App real menu→update→morte sem ticks→sono→trocas dimensionais→save→reopen e compilação comum sem feature. O hook de retorno de ticks concluídos existe para prova futura; não serve ainda de scheduler global de mobs, Omen ou outros consumidores. Sem FPS medido.
 diff --git a/jogo/TESTE-REGIONAL-CLOCK-PROTOTIPO.md b/jogo/TESTE-REGIONAL-CLOCK-PROTOTIPO.md
 new file mode 100644
 index 0000000..3e7fe5b
@@ -74,10 +74,10 @@ index 91278d1..64d5b5a 100644
  pub mod ecossistema;
 diff --git a/jogo/src/regional_clock_qa.rs b/jogo/src/regional_clock_qa.rs
 new file mode 100644
-index 0000000..4117d2a
+index 0000000..95c694f
 --- /dev/null
 +++ b/jogo/src/regional_clock_qa.rs
-@@ -0,0 +1,432 @@
+@@ -0,0 +1,456 @@
 +//! Headless authenticated regional-clock prototype. No App, generator,
 +//! normal save, global version, frame-derived clock or natural spawns.
 +use crate::{chunk::ChunkPos,dimension::Dimension,phantom_attempt::{self as java,JavaWorldClock,JavaChunkOccupation},
@@ -498,6 +498,30 @@ index 0000000..4117d2a
 +    }
 +    #[cfg(test)]
 +    #[test]
++    fn regional_app_checkpoint_detected_sidecar_failure_restores_prior_native(){
++        use crate::{math::Vec3,save::PlayerSave,survival::SurvivalState};
++        let root=std::env::temp_dir().join(format!("tc-regional-app-rollback-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++        fs::create_dir(&root).unwrap();write_once(&root.join(ROOT_MARKER),ROOT_MAGIC).unwrap();
++        let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA relogio regional app",SEED,"Survival").unwrap();
++        let mut session=Session::begin(&root,&entry.save_path).unwrap();let world=World::new(SEED);let pos=Vec3::new(8.5,150.,8.5);
++        let mut player=PlayerSave::new(pos,0.,0.,pos,SurvivalState::new());
++        let prev=session.preflight().unwrap();assert!(prev.is_none());
++        crate::save::save_game(&world,&player,&Default::default(),&entry.save_path).unwrap();session.after_native(prev).unwrap();
++        let first_native=fs::read(&entry.save_path).unwrap();let first_capsule=fs::read(entry.dir.join(CAPSULE)).unwrap();
++        session.completed_frame(0.05).unwrap();let previous=session.preflight().unwrap();assert_eq!(previous.as_deref(),Some(first_native.as_slice()));
++        player.survival.hunger=7.;crate::save::save_game(&world,&player,&Default::default(),&entry.save_path).unwrap();assert_ne!(fs::read(&entry.save_path).unwrap(),first_native);
++        // Simulate the detected conflict between native commit and capsule rename.
++        write_once(&entry.dir.join(CAPSULE_TMP),b"injected conflict").unwrap();
++        assert_eq!(session.after_native(previous),Err(Error::Existing));assert!(!session.valid);
++        assert_eq!(fs::read(&entry.save_path).unwrap(),first_native);assert_eq!(fs::read(entry.dir.join(CAPSULE)).unwrap(),first_capsule);
++        assert_eq!(fs::read(entry.dir.join(CAPSULE_TMP)).unwrap(),b"injected conflict");
++        assert!(Session::open(&root,&entry.save_path).is_err());fs::remove_file(entry.dir.join(CAPSULE_TMP)).unwrap();
++        let reopened=Session::open(&root,&entry.save_path).unwrap();assert_eq!(reopened.stats(),(0,0,0,0,1.,0));
++        assert_eq!(fs::read(&entry.save_path).unwrap(),first_native);assert_eq!(fs::read(entry.dir.join(CAPSULE)).unwrap(),first_capsule);fs::remove_dir_all(root).unwrap();
++        println!("REGIONAL_APP_ROLLBACK_OK detected_failure=1 native_restored=1 capsule_preserved=1 temp_conflict_preserved=1 reopened_prior=1");
++    }
++    #[cfg(test)]
++    #[test]
 +    fn regional_app_clock_partition_and_fraction_policy(){
 +        let mut a=Snapshot::fresh();let mut b=Snapshot::fresh();
 +        for _ in 0..20{a.frame(0.05).unwrap();}for _ in 0..60{b.frame(1.0/60.0).unwrap();}
@@ -663,10 +687,10 @@ index 0000000..03077c0
 +}
 diff --git a/jogo/src/render/regional_clock_app_test.rs b/jogo/src/render/regional_clock_app_test.rs
 new file mode 100644
-index 0000000..21f2c24
+index 0000000..542d6fb
 --- /dev/null
 +++ b/jogo/src/render/regional_clock_app_test.rs
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,75 @@
 +use super::*;
 +use crate::regional_clock_qa::app as clock;
 +struct Scratch(std::path::PathBuf);
@@ -733,6 +757,14 @@ index 0000000..21f2c24
 +    // no clock is reconstructed from its DayCycle or capsule path.
 +    let mut normal=App::build(AudioEngine::silent_for_test);normal.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert!(normal.regional_clock_session.is_none());
 +    println!("REGIONAL_APP_BRIDGE_OK frame20=20 frame60=20 pause_menu_loading=3 unloaded=1 sleep_refused=2 sleep_day_only=1 dimension_swaps=3 moon_phase=1 fractional_reopens=2 native_same=1 foreign_refused=1 missing_refused=1 normal_off=1 unknown_dimensions=3");
++}
++
++#[test]
++fn regional_clock_app_dead_frame_never_publishes_tick(){
++    let root=root("dead");let mut app=make(&root.0);app.update(0.05);let before=stats(&app);
++    app.survival.health=0.;assert!(!app.regional_clock_frame_ready());app.update(0.05);
++    assert_eq!(stats(&app),before);assert_eq!(app.screen,ShellScreen::Death);
++    println!("REGIONAL_APP_DEAD_FRAME_OK dead_refused=1 prior_tick_retained=1 death_screen=1");
 +}
 diff --git a/jogo/src/render/shell_ui.rs b/jogo/src/render/shell_ui.rs
 index 3b8efd3..3c817b2 100644
