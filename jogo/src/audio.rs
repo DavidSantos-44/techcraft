@@ -21,7 +21,7 @@
 //! equivalente dele; o que faltar — e a música, sempre — continua
 //! procedural. Nada de terceiros é embutido nem distribuído.
 
-use crate::block::BlockId;
+use crate::block::{BlockId, FluidKind};
 use crate::math::Vec3;
 use std::sync::{Arc, Mutex};
 
@@ -158,6 +158,8 @@ pub enum Material {
     Sand,
     Wood,
     Leaves,
+    BerryBush,
+    CaveVine,
     Stone,
     Glass,
     Metal,
@@ -166,6 +168,37 @@ pub enum Material {
 }
 
 pub fn material_for_block(id: BlockId) -> Material {
+    #[cfg(feature="experimental-jukebox")]
+    if id==crate::jukebox::JUKEBOX_BLOCK{return Material::Wood;}
+    if crate::note_block::is_note(id)||crate::barrel::is_barrel(id)||crate::block::is_chest(id)||crate::sign::SignPose::from_id(id).is_some() { return Material::Wood; }
+    // Jardim pálido: madeira/resina soam madeira, musgo/flor terra/folha.
+    if crate::jardim_palido::is_pale_block(id) {
+        return match id {
+            crate::jardim_palido::HANGING_MOSS | crate::jardim_palido::MOSS_CARPET => Material::Earth,
+            crate::jardim_palido::EYEBLOSSOM_CLOSED | crate::jardim_palido::EYEBLOSSOM_OPEN
+            | crate::jardim_palido::SAPLING => Material::Leaves,
+            _ => Material::Wood,
+        };
+    }
+    if crate::block::chain_axis(id).is_some(){return Material::Metal;}
+    if id!=crate::block::LOG&&crate::block::oak_log_state(id).is_some(){return Material::Wood;}
+    if crate::bee::HivePose::from_id(id).is_some()||crate::cocoa::State::from_id(id).is_some(){return Material::Wood;}
+    if crate::sweet_berry::age(id).is_some(){return Material::BerryBush;}
+    if crate::cave_vine::State::from_id(id).is_some(){return Material::CaveVine;}
+    if matches!(id,crate::cavernas::MOSS_BLOCK|crate::cavernas::MOSS_CARPET
+        |crate::cavernas::ROOTED_DIRT|crate::cavernas::HANGING_ROOTS){return Material::Earth;}
+    if matches!(id,crate::cavernas::AZALEA|crate::cavernas::FLOWERING_AZALEA
+        |crate::cavernas::AZALEA_LEAVES|crate::cavernas::FLOWERING_AZALEA_LEAVES
+        |crate::cavernas::SPORE_BLOSSOM)
+        ||crate::cavernas::BigDripleaf::from_id(id).is_some()
+        ||crate::cavernas::stem_facing(id).is_some()
+        ||crate::cavernas::SmallDripleaf::from_id(id).is_some(){return Material::Leaves;}
+    if id==crate::cavernas::TINTED_GLASS
+        ||crate::cavernas::Bud::from_id(id).is_some(){return Material::Glass;}
+    if id==crate::block::PUMPKIN || crate::pumpkin::face(id).is_some()
+        || crate::block::crop_stage(id).is_some_and(|(base,_)|base==crate::block::PUMPKIN_STEM_0) {
+        return Material::Leaves;
+    }
     match id.0 {
         // Grama, terra, terra arada, caminho, areia de almas.
         1 | 2 | 26 | 132 | 184 => Material::Earth,
@@ -173,7 +206,7 @@ pub fn material_for_block(id: BlockId) -> Material {
         4 | 13 => Material::Sand,
         // Troncos, tábuas, bancada, baú, cama, porta, laje/escada de
         // madeira, estante, composteira, atril, troncos de bioma.
-        5 | 7 | 23 | 32 | 34..=67 | 108 | 133 | 180 | 182 | 201 | 203
+        5 | 7 | 23 | 34..=67 | 108 | 133 | 180 | 182 | 201 | 203
         | 205 | 213 | 243 | 245..=268 => Material::Wood,
         // Folhas, trigo, muda, cana, fungo, plantas, cacto, coro.
         6 | 27..=31 | 114 | 134 | 135 | 191 | 192 | 199 | 200 | 202
@@ -210,13 +243,21 @@ pub enum MobVoice {
     Blaze,
     Ghast,
     WitherSkeleton,
+    Skeleton,
+    Creeper,
     /// Porco-zumbi do jogo = piglin zumbificado do vanilla.
     ZombifiedPiglin,
+    Cow,
+    Chicken,
+    Squid,GlowSquid,Wolf,Armadillo,Witch,Husk,Stray,
+    /// Piglin e piglin bruto do bastião.
+    Piglin,PiglinBrute,
+    Allay,Axolotl,Goat,Fox,PolarBear,Panda,Hoglin,Zoglin,Strider,
 }
 
 impl MobVoice {
     /// Todas as espécies com voz própria (cobertura/log/teste).
-    pub const ALL: [MobVoice; 12] = [
+    pub const ALL: [MobVoice; 34] = [
         MobVoice::Pig,
         MobVoice::Sheep,
         MobVoice::Rabbit,
@@ -228,12 +269,21 @@ impl MobVoice {
         MobVoice::Blaze,
         MobVoice::Ghast,
         MobVoice::WitherSkeleton,
+        MobVoice::Skeleton,
+        MobVoice::Creeper,
         MobVoice::ZombifiedPiglin,
+        MobVoice::Cow,
+        MobVoice::Chicken,MobVoice::Squid,MobVoice::GlowSquid,MobVoice::Wolf,MobVoice::Armadillo,MobVoice::Witch,MobVoice::Husk,MobVoice::Stray,MobVoice::Piglin,MobVoice::PiglinBrute,MobVoice::Allay,MobVoice::Axolotl,MobVoice::Goat,MobVoice::Fox,MobVoice::PolarBear,MobVoice::Panda,MobVoice::Hoglin,MobVoice::Zoglin,MobVoice::Strider,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             MobVoice::Pig => "porco",
+            MobVoice::Cow => "vaca",
+            MobVoice::Chicken => "galinha",
+            MobVoice::Wolf=>"lobo",MobVoice::Armadillo=>"tatu",
+            MobVoice::Witch=>"bruxa",MobVoice::Husk=>"zumbi do deserto",MobVoice::Stray=>"esqueleto errante",
+            MobVoice::Squid=>"lula",MobVoice::GlowSquid=>"lula brilhante",
             MobVoice::Sheep => "ovelha",
             MobVoice::Rabbit => "coelho",
             MobVoice::Zombie => "zumbi",
@@ -244,7 +294,12 @@ impl MobVoice {
             MobVoice::Blaze => "blaze",
             MobVoice::Ghast => "ghast",
             MobVoice::WitherSkeleton => "esqueleto wither",
+            MobVoice::Skeleton => "esqueleto",
+            MobVoice::Creeper => "creeper",
             MobVoice::ZombifiedPiglin => "piglin zumbificado",
+            MobVoice::Piglin => "piglin",
+            MobVoice::PiglinBrute => "piglin bruto",
+            MobVoice::Allay=>"allay",MobVoice::Axolotl=>"axolote",MobVoice::Goat=>"cabra",MobVoice::Fox=>"raposa",MobVoice::PolarBear=>"urso polar",MobVoice::Panda=>"panda",MobVoice::Hoglin=>"hoglin",MobVoice::Zoglin=>"zoglin",MobVoice::Strider=>"strider",
         }
     }
 
@@ -258,7 +313,11 @@ impl MobVoice {
                 | MobVoice::Blaze
                 | MobVoice::Ghast
                 | MobVoice::WitherSkeleton
-                | MobVoice::ZombifiedPiglin
+                | MobVoice::Skeleton
+                | MobVoice::Creeper
+                | MobVoice::ZombifiedPiglin | MobVoice::Witch | MobVoice::Husk | MobVoice::Stray
+                | MobVoice::Piglin | MobVoice::PiglinBrute
+                | MobVoice::Hoglin | MobVoice::Zoglin
         )
     }
 }
@@ -266,11 +325,19 @@ impl MobVoice {
 /// Um evento sonoro do jogo. A síntese de cada um vive em `synth`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sound {
+    Silence,
     BlockBreak(Material),
     BlockPlace(Material),
     /// Batida repetida enquanto quebra (mais curta e baixa que o fim).
     BlockHit(Material),
     Step(Material),
+    BucketFill(FluidKind),
+    BucketEmpty(FluidKind),
+    WaterEvaporate,
+    WaterSplash,
+    SwimStroke,
+    UnderwaterEnter,
+    UnderwaterExit,
     Eat,
     Hurt,
     /// Orbe de XP coletado (plim curto que sobe).
@@ -279,6 +346,14 @@ pub enum Sound {
     UiClick,
     Door,
     Chest,
+    /// Eventos Java separados, somente com recurso local; ausência fica silenciosa.
+    BarrelOpen,
+    BarrelClose,
+    BerryPick,
+    BerryHurt,
+    WitchDrink,WitchThrow,WitchHurt,WitchDeath,
+    NoteBlock(crate::note_block::Instrument,u8),
+    HuskHurt,HuskDeath,HuskConvert,StrayHurt,StrayDeath,LingeringThrow,LingeringBreak,
     /// Fornalha/máquina trabalhando por perto (zumbido discreto).
     MachineHum,
     Thunder,
@@ -296,6 +371,12 @@ pub enum Sound {
     /// Rugido do chefe / morte do chefe (grave e longo).
     Boss,
     Explosion,
+    CreeperFuse,
+    BowShoot,
+    ShieldBlock,
+    ShieldBreak,
+    /// Toque do chifre de cabra (síntese própria grave).
+    GoatHorn,
 }
 
 // ---------------------------------------------------------------------
@@ -408,7 +489,7 @@ fn material_params(material: Material) -> (f32, f32, f32, f32) {
         Material::Earth => (0.10, 0.85, 26.0, 90.0),
         Material::Sand => (0.35, 0.55, 20.0, 140.0),
         Material::Wood => (0.22, 0.75, 30.0, 180.0),
-        Material::Leaves => (0.55, 0.45, 34.0, 320.0),
+        Material::Leaves | Material::BerryBush | Material::CaveVine => (0.55, 0.45, 34.0, 320.0),
         Material::Stone => (0.45, 0.80, 38.0, 240.0),
         Material::Glass => (0.85, 0.50, 16.0, 1900.0),
         Material::Metal => (0.60, 0.65, 14.0, 620.0),
@@ -431,6 +512,7 @@ fn normalize(out: &mut [f32], peak: f32) {
 /// Sintetiza um som. `seed` muda a variação; o mesmo seed repete igual
 /// (útil para teste), seeds diferentes nunca soam idênticos.
 pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
+    if matches!(sound,Sound::BlockBreak(Material::BerryBush)|Sound::BlockPlace(Material::BerryBush)|Sound::BlockHit(Material::BerryBush)|Sound::Step(Material::BerryBush)|Sound::BlockBreak(Material::CaveVine)|Sound::BlockPlace(Material::CaveVine)|Sound::BlockHit(Material::CaveVine)|Sound::Step(Material::CaveVine)){return Vec::new();}
     let mut s = Synth::new(sample_rate, seed);
     let mut out = match sound {
         Sound::BlockBreak(material) => {
@@ -462,6 +544,37 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             let (alpha, gain, _, _) = material_params(material);
             let mut out = s.buffer(0.13);
             s.noise_burst(&mut out, 0.0, 0.11, alpha * 0.8, gain * 0.30, 34.0);
+            out
+        }
+        Sound::BucketFill(kind) | Sound::BucketEmpty(kind) => {
+            let filling = matches!(sound, Sound::BucketFill(_));
+            let water = kind == FluidKind::Water;
+            let mut out = s.buffer(if filling { 0.23 } else { 0.32 });
+            let cutoff = if water { 0.31 } else { 0.16 };
+            s.noise_burst(&mut out, 0.0, 0.20, cutoff, 0.55, 17.0);
+            let (a, b) = if filling { (105.0, 235.0) } else { (230.0, 100.0) };
+            s.tone(&mut out, 0.02, 0.13, a, b, 0.18, 21.0);
+            if !filling { s.noise_burst(&mut out, 0.09, 0.19, cutoff * 0.8, 0.34, 15.0); }
+            out
+        }
+        Sound::WaterEvaporate => {
+            let mut out = s.buffer(0.28);
+            s.noise_burst(&mut out, 0.0, 0.26, 0.57, 0.75, 19.0);
+            out
+        }
+        Sound::WaterSplash | Sound::SwimStroke => {
+            let splash = sound == Sound::WaterSplash;
+            let mut out = s.buffer(if splash { 0.23 } else { 0.15 });
+            s.noise_burst(&mut out, 0.0, 0.14, if splash { 0.48 } else { 0.28 }, 0.52, 29.0);
+            s.tone(&mut out, 0.02, 0.10, 180.0, if splash { 390.0 } else { 290.0 }, 0.11, 28.0);
+            out
+        }
+        Sound::UnderwaterEnter | Sound::UnderwaterExit => {
+            let enter = sound == Sound::UnderwaterEnter;
+            let mut out = s.buffer(0.34);
+            s.noise_burst(&mut out, 0.0, 0.31, if enter { 0.13 } else { 0.26 }, 0.47, 16.0);
+            let (a,b) = if enter { (210.0,85.0) } else { (100.0,200.0) };
+            s.tone(&mut out, 0.01, 0.26, a, b, 0.20, 15.0);
             out
         }
         Sound::Eat => {
@@ -511,6 +624,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.30, 0.07, 0.35, 0.30, 50.0);
             out
         }
+        Sound::Silence|Sound::BarrelOpen|Sound::BarrelClose|Sound::BerryPick|Sound::BerryHurt|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak|Sound::NoteBlock(..)=>Vec::new(),
         Sound::MachineHum => {
             // Zumbido discreto de 1 s (tocado em loop espaçado, baixo).
             let mut out = s.buffer(1.0);
@@ -519,6 +633,16 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.0, 1.0, 0.05, 0.10, 0.4);
             // Fade nas pontas para não clicar ao repetir.
             fade_edges(&mut out, s.rate, 0.08);
+            out
+        }
+        Sound::GoatHorn => {
+            // Toque grave de chifre: fundamental + harmônicos
+            // sustentados com ataque rápido (síntese própria).
+            let mut out = s.buffer(1.6);
+            s.tone(&mut out, 0.0, 1.5, 196.0, 196.0, 0.42, 1.1);
+            s.tone(&mut out, 0.0, 1.5, 392.0, 392.0, 0.22, 1.3);
+            s.tone(&mut out, 0.02, 1.4, 588.0, 588.0, 0.10, 1.6);
+            fade_edges(&mut out, s.rate, 0.05);
             out
         }
         Sound::Thunder => {
@@ -561,9 +685,24 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             // como aproximação (o som de verdade vem do pacote
             // externo, espécie a espécie, quando ele existe).
             let (from, to, secs) = match voice {
+                MobVoice::Cow => (165.0, 105.0, 0.69),
+                MobVoice::Chicken => (710.0, 495.0, 0.28),
+                MobVoice::Squid|MobVoice::GlowSquid=>(180.,120.,0.2),
+                MobVoice::Allay=>(880.,660.,0.35),
+                MobVoice::Axolotl=>(520.,380.,0.25),
+                MobVoice::Goat=>(440.,330.,0.5),
+                MobVoice::Fox=>(760.,520.,0.3),
+                MobVoice::PolarBear=>(170.,115.,0.6),
+                MobVoice::Panda=>(320.,240.,0.4),
+                MobVoice::Hoglin=>(200.,140.,0.5),
+                MobVoice::Zoglin=>(150.,100.,0.55),
+                MobVoice::Strider=>(480.,360.,0.35),
                 MobVoice::Pig => (340.0, 260.0, 0.35),
                 MobVoice::Sheep => (520.0, 430.0, 0.45),
                 MobVoice::Rabbit => (900.0, 700.0, 0.22),
+                MobVoice::Wolf => (180.0,130.0,0.3),
+                MobVoice::Armadillo=>(140.,65.,0.15),
+                MobVoice::Witch | MobVoice::Husk | MobVoice::Stray => return Vec::new(),
                 MobVoice::Villager => (220.0, 180.0, 0.40),
                 MobVoice::IronGolem => (90.0, 70.0, 0.50),
                 MobVoice::Zombie => (130.0, 85.0, 0.55),
@@ -572,7 +711,11 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
                 MobVoice::Blaze => (420.0, 300.0, 0.50),
                 MobVoice::Ghast => (620.0, 380.0, 0.80),
                 MobVoice::WitherSkeleton => (260.0, 190.0, 0.40),
+                MobVoice::Skeleton => (480.0, 360.0, 0.26),
+                MobVoice::Creeper => (175.0, 90.0, 0.30),
                 MobVoice::ZombifiedPiglin => (200.0, 140.0, 0.45),
+                MobVoice::Piglin => (260.0, 190.0, 0.40),
+                MobVoice::PiglinBrute => (150.0, 105.0, 0.55),
             };
             let mut out = s.buffer(secs);
             let gain = if voice.hostile_timbre() { 0.44 } else { 0.34 };
@@ -593,6 +736,25 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.tone(&mut out, 0.0, 1.7, 82.0, 55.0, 0.60, 2.4);
             s.tone(&mut out, 0.0, 1.7, 123.0, 82.0, 0.30, 2.8);
             s.noise_burst(&mut out, 0.0, 1.6, 0.05, 0.42, 2.6);
+            out
+        }
+        Sound::ShieldBlock | Sound::ShieldBreak => {
+            let broke = sound == Sound::ShieldBreak;
+            let mut out = s.buffer(if broke { 0.28 } else { 0.14 });
+            s.tone(&mut out, 0.0, 0.09, 260.0, 135.0, 0.38, 5.0);
+            s.noise_burst(&mut out, 0.004, if broke { 0.23 } else { 0.10 }, 0.40, 0.62, 4.2);
+            out
+        }
+        Sound::BowShoot => {
+            let mut out = s.buffer(0.17);
+            s.tone(&mut out, 0.0, 0.14, 515.0, 180.0, 0.20, 2.4);
+            s.noise_burst(&mut out, 0.0, 0.12, 0.55, 0.34, 2.2);
+            out
+        }
+        Sound::CreeperFuse => {
+            let mut out = s.buffer(0.7);
+            s.noise_burst(&mut out, 0.0, 0.67, 0.76, 0.39, 1.0);
+            s.tone(&mut out, 0.0, 0.13, 430.0, 320.0, 0.12, 2.0);
             out
         }
         Sound::Explosion => {
@@ -774,15 +936,36 @@ struct Voice {
     age: u64,
 }
 
+/// Âncora estável de uma faixa de disco; mundos e posições distintas
+/// não interferem. O App ainda precisa vincular ao jukebox real.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct RecordKey{
+    pub dimension:crate::dimension::Dimension,
+    pub at:crate::math::IVec3,
+}
+struct RecordVoice{
+    key:RecordKey,
+    stream:crate::music_stream::MusicStream,
+    gain:[f32;2],
+    frames:u64,
+}
+pub const MAX_LOCAL_RECORDS:usize=4;
+fn safe_record_gain(gain:[f32;2])->[f32;2]{
+    gain.map(|v|if v.is_finite(){v.clamp(0.,1.)}else{0.})
+}
 pub struct Mixer {
+    records:Vec<RecordVoice>,
+    records_paused:bool,
     voices: Vec<Voice>,
     next_age: u64,
     pub sample_rate: u32,
+    local_music: Option<crate::music_stream::MusicStream>,
+    local_music_gain: f32,
 }
 
 impl Mixer {
     pub fn new(sample_rate: u32) -> Self {
-        Self { voices: Vec::new(), next_age: 0, sample_rate }
+        Self { records:Vec::new(), records_paused:false, voices: Vec::new(), next_age: 0, sample_rate, local_music:None, local_music_gain:0. }
     }
 
     pub fn active_voices(&self) -> usize {
@@ -865,6 +1048,44 @@ impl Mixer {
         });
     }
 
+    /// Música local ocupa o lugar do loop procedural. A stream não
+    /// passa pelo pan mono de efeitos, preservando L/R.
+    pub fn set_local_music(&mut self,stream:crate::music_stream::MusicStream,gain:f32){
+        self.voices.retain(|v|v.kind!=VoiceKind::Music);
+        self.local_music=Some(stream);self.local_music_gain=gain;
+    }
+    pub fn local_music_state(&self)->Option<&crate::music_stream::StreamState>{
+        self.local_music.as_ref().map(|m|m.state())
+    }
+    pub fn local_music_gain(&mut self,gain:f32){self.local_music_gain=gain.clamp(0.,1.);}
+    pub fn stop_local_music(&mut self){self.local_music=None;}
+
+    /// Discos têm canais separados da música de fundo e dos efeitos.
+    /// Limite explícito da bancada; nunca rouba outro disco em silêncio.
+    /// Ganhos L/R vêm do chamador (espacialização Java será auditada).
+    pub fn start_record(&mut self,key:RecordKey,stream:crate::music_stream::MusicStream,gain:[f32;2])->bool{
+        if let Some(r)=self.records.iter_mut().find(|r|r.key==key){
+            *r=RecordVoice{key,stream,gain:safe_record_gain(gain),frames:0};return true;
+        }
+        if self.records.len()>=MAX_LOCAL_RECORDS{return false;}
+        self.records.push(RecordVoice{key,stream,gain:safe_record_gain(gain),frames:0});true
+    }
+    pub fn record_state(&self,key:RecordKey)->Option<&crate::music_stream::StreamState>{
+        self.records.iter().find(|r|r.key==key).map(|r|r.stream.state())
+    }
+    pub fn record_frames(&self,key:RecordKey)->Option<u64>{
+        self.records.iter().find(|r|r.key==key).map(|r|r.frames)
+    }
+    /// Congelar somente PCM de discos enquanto o relógio World está parado.
+    pub fn pause_records(&mut self,paused:bool){self.records_paused=paused;}
+    pub fn record_gain(&mut self,key:RecordKey,gain:[f32;2])->bool{
+        if let Some(r)=self.records.iter_mut().find(|r|r.key==key){r.gain=safe_record_gain(gain);true}else{false}
+    }
+    pub fn stop_record(&mut self,key:RecordKey)->bool{
+        let n=self.records.len();self.records.retain(|r|r.key!=key);n!=self.records.len()
+    }
+    pub fn stop_all_records(&mut self){self.records.clear();self.records_paused=false;}
+
     /// Renderiza `frames` quadros estéreo intercalados (L,R,L,R...).
     /// Soft-clip no fim: a soma nunca passa de 1.0 em módulo.
     pub fn render_stereo(&mut self, out: &mut [f32]) {
@@ -898,6 +1119,20 @@ impl Mixer {
                 out[frame * 2 + 1] += sample * right;
             }
         }
+        if let Some(music)=self.local_music.as_mut(){
+            for frame in out.chunks_exact_mut(2){
+                if let Some([l,r])=music.next_frame(){
+                    frame[0]+=l*self.local_music_gain;frame[1]+=r*self.local_music_gain;
+                }
+            }
+        }
+        if !self.records_paused {for record in &mut self.records {
+            for frame in out.chunks_exact_mut(2) {
+                if let Some([l,r])=record.stream.next_frame(){
+                    frame[0]+=l*record.gain[0];frame[1]+=r*record.gain[1];record.frames+=1;
+                }
+            }
+        }}
         self.voices.retain(|v| {
             v.looped && (v.target_gain > 0.001 || v.gain > 0.001)
                 || v.pos < v.samples.len()
@@ -956,8 +1191,12 @@ pub struct AudioEngine {
     pub output_active: bool,
     /// Sons externos locais do David (`soundpack.rs`), se houver
     /// pacote ao lado do executável. Evento sem arquivo no pacote
-    /// cai para a síntese procedural, como sempre.
+    /// cai no fallback definido pelo evento (barril: silêncio).
     sound_pack: Option<crate::soundpack::SoundPack>,
+    #[cfg(feature="experimental-local-music")]
+    local_music_qa: bool,
+    #[cfg(test)]
+    test_events:Vec<Sound>,
 }
 
 impl AudioEngine {
@@ -966,24 +1205,12 @@ impl AudioEngine {
     pub fn new(config_path: std::path::PathBuf) -> Self {
         crate::diag::set_stage("audio: abrindo saida (falha vira silencio)");
         let config = AudioConfig::load(&config_path);
-        let mixer = Arc::new(Mutex::new(Mixer::new(DEFAULT_SAMPLE_RATE)));
-        let mut engine = Self {
-            config,
-            mixer,
-            sample_rate: DEFAULT_SAMPLE_RATE,
-            counter: 0,
-            config_path,
-            #[cfg(all(feature = "audio", windows))]
-            _stream: None,
-            output_active: false,
-            sound_pack: None,
-        };
+        let mut engine = Self::with_config(config_path, config);
         // Audio NUNCA derruba o jogo: nem erro de dispositivo/stream,
         // nem panic vindo do backend (WASAPI/cpal). Qualquer falha
         // vira log e o jogo segue sem som.
         let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             engine.open_output();
-            engine.apply_music();
         }));
         if opened.is_err() {
             crate::diag::warn("audio: panic ao abrir a saida; jogo segue sem som");
@@ -1006,11 +1233,51 @@ impl AudioEngine {
                 "sons externos: panic ao carregar o pacote; usando audio procedural",
             ),
         }
+        #[cfg(feature="experimental-local-music")]
+        {engine.local_music_qa=std::env::var("TECHCRAFT_MUSICA_LOCAL_QA").as_deref()==Ok("1");}
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(||engine.apply_music())).is_err(){
+            crate::diag::warn("audio: panic ao iniciar música; jogo segue sem música");
+        }
         crate::diag::info(&format!(
             "audio: pronto (saida ativa: {}, {} Hz)",
             engine.output_active, engine.sample_rate
         ));
         engine
+    }
+
+    /// Motor com mixer/configuração normais, opt-in sem backend nem
+    /// descoberta global. As provas de pacotes injetam seus próprios
+    /// recursos: não dependem de WASAPI/ALSA ou do dispositivo do host.
+    /// O caminho de produção `new` continua abrindo a saída real.
+    #[doc(hidden)]
+    pub fn without_output_for_qa(config_path: std::path::PathBuf) -> Self {
+        let config=AudioConfig::load(&config_path);
+        Self::with_config(config_path,config)
+    }
+
+    fn with_config(config_path: std::path::PathBuf, config: AudioConfig) -> Self {
+        Self {
+            config,
+            mixer: Arc::new(Mutex::new(Mixer::new(DEFAULT_SAMPLE_RATE))),
+            sample_rate: DEFAULT_SAMPLE_RATE,
+            counter: 0,
+            config_path,
+            #[cfg(all(feature = "audio", windows))]
+            _stream: None,
+            output_active: false,
+            sound_pack: None,
+            #[cfg(feature="experimental-local-music")]
+            local_music_qa:false,
+            #[cfg(test)]
+            test_events:Vec::new(),
+        }
+    }
+
+    // Testes de input usam o mixer, nunca inicializam o dispositivo
+    // do host ou procuram/configuram arquivos de áudio.
+    #[cfg(all(test, feature = "render"))]
+    pub(crate) fn silent_for_test() -> Self {
+        Self::with_config(std::path::PathBuf::new(), AudioConfig::default())
     }
 
     #[cfg(all(feature = "audio", windows))]
@@ -1113,9 +1380,13 @@ impl AudioEngine {
         if total <= 0.001 {
             return;
         }
+        #[cfg(test)] {
+            if self.test_events.len()==64{self.test_events.remove(0);}
+            self.test_events.push(sound);
+        }
         let seed = self.next_seed();
         // Som externo do David se o pacote tiver o evento; senão
-        // (ou arquivo quebrado) a síntese procedural de sempre.
+        // (ou arquivo quebrado) o fallback definido pelo evento.
         // Volume/mudo/pan/atenuação são os mesmos nos dois caminhos.
         let external = self
             .sound_pack
@@ -1196,17 +1467,60 @@ impl AudioEngine {
         self.sound_pack.as_ref().map(|pack| pack.source())
     }
 
+    /// Transporte de disco local para o futuro App jukebox; nenhum
+    /// som procedural ou de outro item substitui disco ausente.
+    pub fn play_local_record(&mut self,key:RecordKey,event:&str,fallback_indexed:Option<&str>,gain:[f32;2])->Option<String>{
+        self.play_local_record_from(key,event,fallback_indexed,gain,0)
+    }
+    pub fn play_local_record_from(&mut self,key:RecordKey,event:&str,fallback_indexed:Option<&str>,gain:[f32;2],start_frame:u64)->Option<String>{
+        let(name,stream)=self.sound_pack.as_ref()?.stream_local_event_from(event,fallback_indexed,self.counter,start_frame)?;
+        self.mixer.lock().ok()?.start_record(key,stream,gain).then_some(name)
+    }
+    pub fn stop_local_record(&mut self,key:RecordKey)->bool{
+        self.mixer.lock().map(|mut m|m.stop_record(key)).unwrap_or(false)
+    }
+    pub fn set_local_record_gain(&mut self,key:RecordKey,gain:[f32;2])->bool{
+        self.mixer.lock().map(|mut m|m.record_gain(key,gain)).unwrap_or(false)
+    }
+    pub fn pause_local_records(&mut self,paused:bool){
+        if let Ok(mut m)=self.mixer.lock(){m.pause_records(paused);}
+    }
+    #[cfg(all(test,feature="render"))]
+    pub(crate) fn local_record_frames_for_test(&self,key:RecordKey)->Option<u64>{
+        self.mixer.lock().ok()?.record_frames(key)
+    }
+    pub fn stop_all_local_records(&mut self){
+        if let Ok(mut m)=self.mixer.lock(){m.stop_all_records();}
+    }
+
     /// Vozes tocando agora (diagnóstico/teste).
+    #[cfg(test)]
+    pub(crate) fn drain_test_events(&mut self)->Vec<Sound>{std::mem::take(&mut self.test_events)}
+
     pub fn active_voices(&self) -> usize {
         self.mixer.lock().map(|mixer| mixer.active_voices()).unwrap_or(0)
     }
 
     fn apply_music(&mut self) {
         let gain = self.config.music_gain() * 0.8;
-        if let Ok(mut mixer) = self.mixer.lock() {
-            let samples = synth_music_loop(self.sample_rate, 0x5151_C0DE);
-            mixer.set_loop(false, samples, gain);
+        #[cfg(feature="experimental-local-music")]
+        if self.local_music_qa{
+            if let Ok(mut m)=self.mixer.lock(){
+                if m.local_music_state().is_some(){m.local_music_gain(gain);return;}
+                if gain<=0.001{return;}
+            }
+            if let Some((name,stream))=self.sound_pack.as_ref().and_then(|p|p.local_music(self.counter)){
+                crate::diag::info(&format!("QA música original local: {name}"));
+                if let Ok(mut m)=self.mixer.lock(){m.set_local_music(stream,gain);}
+                return;
+            }
+            crate::diag::warn("QA música: faixa local ausente; usando procedural");
         }
+        // Não sintetizar sob o lock do callback nem a cada mudança de
+        // volume. O estado antigo do loop e a síntese são idênticos.
+        let needs=gain>0.001&&self.mixer.lock().map(|m|!m.has_loop(false)).unwrap_or(false);
+        let samples=if needs{synth_music_loop(self.sample_rate,0x5151_C0DE)}else{Vec::new()};
+        if let Ok(mut m)=self.mixer.lock(){m.set_loop(false,samples,gain);}
     }
 
     /// Troca a configuração inteira de uma vez (tela de configurações
