@@ -1,0 +1,42 @@
+name: "TechCraft QA: Relight canônico sem sync duplicado (headless QA)"
+on:
+  push:
+    branches: ['dot/qa-nascentes-canonical-nosync']
+permissions:
+  contents: read
+jobs:
+  global:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: 10 pares exatos sem relight síncrono duplicado
+        run: |
+          $out=@(cargo +stable test --locked --release --features qa-spring-runtime-session --lib multicohort_canonical_defer_sync_ab -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_DEFER_SYNC_DIAGNOSTIC_OK pairs=10 exact=1')){throw 'Prova global canônica não comprovada'}
+      - name: Controle comum sem feature
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao --test dot_voo_streaming --test dot_gravidade_runtime
+          if($LASTEXITCODE -ne 0){throw 'Água/relight/streaming comum regressaram'}

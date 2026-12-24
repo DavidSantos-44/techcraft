@@ -130,6 +130,7 @@ pub struct World {
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
     external_light_revisions: HashMap<ChunkPos, u64>,
     next_light_revision: u64,
+    #[cfg(test)] qa_defer_arrival_light:bool,
     mudancas: Vec<MudancaMundo>,
     mudancas_estouraram: bool,
 }
@@ -185,6 +186,7 @@ impl World {
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
+            #[cfg(test)] qa_defer_arrival_light:false,
             mudancas: Vec::new(),
             mudancas_estouraram: false,
         }
@@ -846,11 +848,18 @@ impl World {
         world
     }
 
+    #[cfg(test)]
+    pub(crate) fn qa_defer_arrival_light(&mut self){self.qa_defer_arrival_light=true;}
     pub fn insert_chunk(&mut self, chunk: Chunk) {
         let pos = chunk.pos;
         self.replace_observer_chunk(&chunk);
         self.chunks.insert(pos, chunk);
         // A luz atravessa a borda: o chunk novo e os vizinhos recalculam.
+        #[cfg(test)]
+        if self.qa_defer_arrival_light{
+            self.bump_external_light_revision(pos);
+            self.register_end_city_arrival(pos);return;
+        }
         self.relight_area(pos);
         self.register_end_city_arrival(pos);
     }

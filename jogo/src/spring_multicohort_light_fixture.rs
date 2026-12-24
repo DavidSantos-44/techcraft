@@ -49,12 +49,13 @@ fn replay_order(seed:u64,positions:&[ChunkPos],prime:ChunkPos,cache:&HashMap<Chu
     let mut world=if edited.is_empty(){World::new(seed)}else{World::spring_probe_from_chunks(seed,edited)};
     if reopened{world=world_from_bytes(&world_to_bytes(&world)).unwrap();assert_eq!(world.chunk_count(),early.len());}
     let mut fluid=FluidSystem::new();
-    if mode==Some(1){fluid.qa_enable_canonical_light();}
+    if matches!(mode,Some(1|4)){fluid.qa_enable_canonical_light();}
+    if mode==Some(4){world.qa_defer_arrival_light();}
     let initial:Vec<_>=tile_positions(prime).collect();
     for &pos in &initial{if !world.contains_chunk(pos){world.insert_chunk(cache[&pos].as_ref().clone());}}
     for &pos in &initial{
         if reopened{fluid.notify_primed_chunk_border(&world,pos);fluid.notify_reopened_chunk_interior(&world,pos);}
-        else if mode==Some(1){fluid.qa_arrival_light(&world,pos);}
+        else if matches!(mode,Some(1|4)){fluid.qa_arrival_light(&world,pos);}
     }
     let mut late:Vec<_>=positions.iter().copied().filter(|p|!initial.contains(p)).collect();
     late.sort_unstable_by_key(|p|(p.chebyshev(prime),p.dist2(prime),p.x,p.z));
@@ -350,4 +351,38 @@ fn multicohort_canonical_global_fourteen_arrivals(){
         loop{if let Some(event)=runtime.poll(){assert!(matches!(event,Event::Veto(p)if p==third));break;}assert!(waited.elapsed()<Duration::from_secs(5));}
     }
     println!("SPRING_CANONICAL_GLOBAL_OK checks=14 writes={} offline_ready=3 cold_exact=1 edit_wins=1 full_light=1 solver_unchanged=1 budget_ok={} simulation_ms={simulation_ms:.3} offline_ms={offline_ms:.3} budget_ms=25000 peak_cache_bytes={peak} max_p95_us={max_p95:.3} runtime_admitted=0",footprint.len(),u8::from(budget_ok));
+}
+
+
+#[test]
+#[ignore="QA remoção exclusivamente headless de relight síncrono duplicado, 10 pares"]
+fn multicohort_canonical_defer_sync_ab(){
+    let initial=prepare_new_world(0).unwrap();let center=ChunkPos::from_world(initial.spawn().0,initial.spawn().2);
+    let east=center.offset(5,0);let third=east.offset(5,0);
+    let mut provider=Provider::from_pilot(91,1,initial).unwrap();assert_eq!(provider.try_neighbor(east),Some(Ok(10)));
+    let (mid,radius,cold)=global_geometry(&[center,east,third]).unwrap();
+    let positions:Vec<_>=(-radius..=radius).flat_map(|z|(-radius..=radius).map(move|x|mid.offset(x,z))).collect();
+    let natural:HashMap<_,_>=positions.iter().map(|&p|(p,Arc::new(generate_chunk(0,p)))).collect();
+    let plan=region_plan(0,third,tile_positions(third).map(|p|Arc::clone(&natural[&p])).collect()).unwrap().unwrap();
+    let mut proposal=natural.clone();for (&p,c) in &provider.ready{proposal.insert(p,Arc::clone(c));}
+    plan.apply(0,&mut proposal).unwrap();
+    let mut early:Vec<_>=proposal.iter().filter_map(|(&p,c)|c.edited.then_some(p)).collect();early.sort_unstable();
+    let mut base=Vec::new();let mut defer=Vec::new();let mut base_p95=Vec::new();let mut defer_p95=Vec::new();
+    let mut misses=(0,0);let mut peak=0;let mut tail=0;
+    for run in 0..10{
+        let prime=[center,east,third,cold][run%4];let reverse=run%2==1;
+        let (cache,edits)=if run%2==0{(&natural,&[][..])}else{(&proposal,early.as_slice())};
+        let a=replay_order(0,&positions,prime,cache,edits,false,Some(1),Some(1),true,reverse,&[]);
+        let b=replay_order(0,&positions,prime,cache,edits,false,Some(1),Some(4),true,reverse,&[]);
+        assert!(a.updates==b.updates&&a.all_blocks==b.all_blocks&&a.meta==b.meta);
+        assert!(a.all_light==a.all_relit&&b.all_light==b.all_relit&&a.all_light==b.all_light);
+        base.push(a.simulation_ms);defer.push(b.simulation_ms);base_p95.push(a.p95_us);defer_p95.push(b.p95_us);
+        misses.0+=a.qa_metrics[1];misses.1+=b.qa_metrics[1];peak=peak.max(b.qa_metrics[0]);
+        tail=tail.max(b.ticks.saturating_sub(a.ticks));
+        println!("SPRING_DEFER_SYNC_PAIR n={} base_cpu_ms={:.3} defer_cpu_ms={:.3} base_sim_ms={:.3} defer_sim_ms={:.3} misses={},{} p95_us={:.3},{:.3} exact=1",run+1,a.light_cpu_ms,b.light_cpu_ms,a.simulation_ms,b.simulation_ms,a.qa_metrics[1],b.qa_metrics[1],a.p95_us,b.p95_us);
+    }
+    for values in [&mut base,&mut defer,&mut base_p95,&mut defer_p95]{values.sort_by(f64::total_cmp);}
+    let (a,b)=(base[4],defer[4]);let (p95_a,p95_b)=(base_p95[4],defer_p95[4]);
+    let accept=b<=a*0.85&&p95_b<=p95_a*1.10&&peak<=9*1024*1024&&tail<=60;
+    println!("SPRING_DEFER_SYNC_DIAGNOSTIC_OK pairs=10 exact=1 median_sim_ms={a:.3},{b:.3} median_p95_us={p95_a:.3},{p95_b:.3} misses={},{} peak_bytes={peak} tail={tail} accept={} headless_only=1",misses.0,misses.1,u8::from(accept));
 }
