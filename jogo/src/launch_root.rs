@@ -384,6 +384,7 @@ fn geral29_mansion_scope_retains_pearl_and_dual_identity(){
 fn ordered_bitset_scope_exact(){
     let root=std::env::temp_dir().join(format!("tc-bitset-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
     fs::create_dir_all(&root).unwrap();
+    let root=canonical(&root).unwrap(); // same contract as select(), incl. Windows volume prefix
     struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
     let _guard=Guard(root.clone());
     let jar=root.join("control.jar");fs::write(&jar,b"fixture").unwrap();

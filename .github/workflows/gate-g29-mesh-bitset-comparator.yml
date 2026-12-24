@@ -14,6 +14,7 @@ env:
 jobs:
   exact:
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
@@ -43,6 +44,10 @@ jobs:
         run: |
           cargo +stable test --locked --features $env:FEATURE_SET --lib qa_bitset_partial -- --nocapture --test-threads=1
           if($LASTEXITCODE -ne 0){throw 'Partial exactness'}
+      - name: Exact Full runtime wrapper
+        run: |
+          cargo +stable test --locked --features $env:FEATURE_SET --lib mesh_bitset_app_full_worker_exact -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Full runtime wrapper exactness'}
       - name: Build real executable and scene preparer
         if: runner.os == 'Windows'
         run: |

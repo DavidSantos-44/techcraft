@@ -109,7 +109,8 @@ try {
             if(($proof -join "`n") -cnotmatch [regex]::Escape($expected)){throw 'Escopo bitset incorreto.'}
             continue
         }
-        Write-Host "Bancada ${mode}: aguarde as 12 edicoes automaticas. Nao mova a camera. Feche o jogo quando o titulo indicar medicao pronta."
+        $label=if($mode -ceq 'B'){'B1 (bitset)'}else{'B0 (referencia)'}
+        Write-Host "Bancada ${label}: aguarde as 12 edicoes automaticas. Nao mova a camera. Feche o jogo quando o titulo indicar medicao pronta."
         $game=Start-GeralGame $package $exe $root 'M-B'
         if($game.ExitCode -ne 0){throw "Bancada $mode encerrou com erro."}
         $report=Join-Path $root 'resultado-malha.txt'

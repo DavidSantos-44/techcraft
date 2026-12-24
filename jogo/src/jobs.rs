@@ -224,10 +224,10 @@ impl MeshPool {
                             Ok(MeshRequest::Full(job)) => {
                                 #[cfg(feature = "qa-mesh-sections")]
                                 let began=std::time::Instant::now();
-                                #[cfg(test)]
+                                #[cfg(all(test,not(feature="qa-mesh-ordered-bitset")))]
                                 let sections=if qa_bitset{crate::meshing::qa_mesh_snapshot_sections_bitset(&job.snapshot,&job.registry,true,false).0}
                                     else{mesh_snapshot_sections(&job.snapshot,&job.registry)};
-                                #[cfg(all(not(test),feature="qa-mesh-ordered-bitset"))]
+                                #[cfg(feature="qa-mesh-ordered-bitset")]
                                 let sections=if qa_bitset{crate::meshing::mesh_snapshot_sections_bitset_runtime(&job.snapshot,&job.registry)}
                                     else{mesh_snapshot_sections(&job.snapshot,&job.registry)};
                                 #[cfg(not(any(test,feature="qa-mesh-ordered-bitset")))]
