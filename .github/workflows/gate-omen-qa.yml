@@ -1,0 +1,34 @@
+name: "TechCraft QA: unified Java 1.21 Omen clock and raid adapter"
+on:
+  push:
+    branches: ['dot/qa-astra-cerco-adaptado']
+permissions:
+  contents: read
+jobs:
+  omen:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Ominous bottle, original raid location, shared clock and milk
+        run: |
+          $out=@(cargo +stable test --locked --features qa-camaras --test omen_qa -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'OMEN_QA_RAID_OK captain_drop=1 direct_bad=0 debit=1 glass=0 invalid_village=3 wait=599 expiry=600 original_anchor=1 existing_wave=1 duplicate=0') -or -not ($out -cmatch 'OMEN_QA_CLOCK_OK bad_ticks=120000 trial_levels=5 trial_total_ticks=270000 raid_milk_tick599=1 rejected_milk=1 trial_milk=1 exclusive=1')){throw 'omen causal tests'}
+      - name: Existing default siege logic
+        run: |
+          $out=@(cargo +stable test --locked --lib cerco_ -- --test-threads=1 --nocapture)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'CERCO_SAVE_EMPTY_RAID_OK bell=2 states=3 bytes=27 reopens=5 exact=5') -or -not ($out -cmatch 'CERCO_SAVE_EXACT_SHAPE_OK invalid_recrc=6 bad_crc=1 control=1')){throw 'legacy siege V125 regression'}

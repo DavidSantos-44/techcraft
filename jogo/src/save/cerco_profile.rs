@@ -20,6 +20,13 @@ use crate::cerco::{Estado, Invasao, Membro, ESPECIES_ONDA, LIMITE_ONDA};
 
 const TAG: &[u8; 4] = b"CER1";
 const FOOT: &[u8; 4] = b"CERF";
+// Exact CER1 body: tag/count/signature/blocks (16), two f32
+// timers (8), defeat/presence flags (2), member count (1).
+// Optional invasion: 3 i32 + 3 u8 + f32 (19).
+// Each member: kind u8 + id u64 + 5 f32 + captain flag (30).
+const CER_BASE_LEN: usize = 27;
+const CER_RAID_LEN: usize = 19;
+const CER_MEMBER_LEN: usize = 30;
 pub(super) const VERSION: u32 = 125;
 
 fn novo(stack: ItemStack) -> bool {
@@ -158,7 +165,7 @@ pub(super) fn open(data: &[u8]) -> Result<SaveGame, SaveError> {
     if inner == camaras::VERSION {
         return Err(SaveError::CorruptChunk); // CAM1 é sempre mais externo
     }
-    if n < 32 || n > 32 + 19 + 1 + LIMITE_ONDA * 31 || inner == VERSION
+    if n < CER_BASE_LEN || n > CER_BASE_LEN + CER_RAID_LEN + LIMITE_ONDA * CER_MEMBER_LEN || inner == VERSION
         || !supported_disk_version(inner)
     {
         return Err(SaveError::CorruptChunk);
@@ -200,7 +207,8 @@ pub(super) fn open(data: &[u8]) -> Result<SaveGame, SaveError> {
         estado.invasao = Some(Invasao { centro, onda, total, espera, inicial });
     }
     let q = r.u8()? as usize;
-    if q > LIMITE_ONDA || (q > 0 && estado.invasao.is_none()) {
+    let exact = CER_BASE_LEN + estado.invasao.is_some() as usize * CER_RAID_LEN + q * CER_MEMBER_LEN;
+    if q > LIMITE_ONDA || (q > 0 && estado.invasao.is_none()) || n != exact {
         return Err(SaveError::CorruptChunk);
     }
     for _ in 0..q {
@@ -335,5 +343,74 @@ mod tests {
         adulterado[20] ^= 1;
         assert!(game_from_bytes(&adulterado).is_err());
         println!("CERCO_SAVE_OK v125_condicional=1 legado_sem_claim=1 downgrade_recusado=1");
+    }
+    #[test]
+    fn cerco_v125_bell_and_state_without_invasion_roundtrip() {
+        let empty = HashMap::new();
+        let bell = crate::cerco::BLOCO_SINO;
+        let at = IVec3::new(3,120,3);
+        let size = |b:&[u8]| u32::from_le_bytes(b[b.len()-16..b.len()-12].try_into().unwrap()) as usize;
+        let mut ordinary=World::new(42);
+        ordinary.set_block_quiet(at,bell);
+        let bytes=world_to_bytes(&ordinary);
+        assert_eq!(save_version_of(&bytes),Some(VERSION));assert_eq!(size(&bytes),CER_BASE_LEN);
+        let loaded=game_from_bytes(&bytes).expect("bell without invasion");
+        assert_eq!(loaded.world.get_block(at),bell);assert!(loaded.world.cerco.vazio());
+        assert_eq!(world_to_bytes(&loaded.world),bytes);
+
+        let mut infernal=World::new_dimension(42,Dimension::Infernal);
+        infernal.set_block_quiet(at,bell);
+        let surface=World::new(42);let end=World::new_dimension(42,Dimension::Final);
+        let chests=HashMap::new();let buttons=HashMap::new();
+        let enchanting=HashMap::new();let anvils=HashMap::new();
+        let ex=SaveExtras{furnaces:&empty,chests:&chests,button_timers:&buttons,
+            enchanting:&enchanting,anvils:&anvils,tech:None,village:None,endgame:None,
+            structures:None,brewing:None,wither:None,beacons:None};
+        let bytes=game_to_bytes_dimensions(42,&infernal,None,&ex,&[(&surface,&ex),(&end,&ex)]);
+        assert_eq!(save_version_of(&bytes),Some(VERSION));assert_eq!(size(&bytes),CER_BASE_LEN);
+        let loaded=game_from_bytes(&bytes).expect("bell in infernal; inactive overworld is present");
+        assert_eq!(loaded.world.get_block(at),bell);
+        let others:Vec<_>=loaded.others.iter().map(|d|(&d.world,&ex)).collect();
+        assert_eq!(game_to_bytes_dimensions(42,&loaded.world,None,&ex,&others),bytes);
+
+        for (bad,hero,defeat) in [(1234.0,0.0,false),(0.0,25.0,false),(0.0,0.0,true)]{
+            let mut state=World::new(42);
+            state.cerco.pressagio=bad;state.cerco.heroi=hero;state.cerco.derrota=defeat;
+            let bytes=game_to_bytes(&state,None,&empty);
+            assert_eq!(save_version_of(&bytes),Some(VERSION));assert_eq!(size(&bytes),CER_BASE_LEN);
+            let loaded=game_from_bytes(&bytes).expect("state without invasion");
+            assert_eq!(loaded.world.cerco.pressagio,bad);assert_eq!(loaded.world.cerco.heroi,hero);
+            assert_eq!(loaded.world.cerco.derrota,defeat);assert!(loaded.world.cerco.invasao.is_none());
+            assert_eq!(game_to_bytes(&loaded.world,None,&empty),bytes);
+        }
+        println!("CERCO_SAVE_EMPTY_RAID_OK bell=2 states=3 bytes=27 reopens=5 exact=5");
+    }
+
+    #[test]
+    fn cerco_v125_exact_shape_refuses_truncated_or_extra_payload_with_valid_crc(){
+        let mut w=World::new(42);w.cerco.pressagio=1234.;
+        let valid=world_to_bytes(&w);let foot=valid.len()-16;
+        let start=foot-CER_BASE_LEN;
+        assert_eq!(&valid[start..start+4],TAG);
+        let make=|payload:&[u8]|{
+            let mut out=valid[..start].to_vec();
+            out.extend_from_slice(payload);
+            out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(&valid[foot+4..foot+12]);
+            let sum=crc32(&out);out.extend_from_slice(&sum.to_le_bytes());out
+        };
+        let p=&valid[start..foot];
+        let mut extra=p.to_vec();extra.push(0);
+        let mut bad_defeat=p.to_vec();bad_defeat[24]=2;
+        let mut bad_presence=p.to_vec();bad_presence[25]=2;
+        let mut claimed_raid=p.to_vec();claimed_raid[25]=1;
+        let mut claimed_member=p.to_vec();claimed_member[26]=1;
+        for payload in [&p[..26],&extra,&bad_defeat,&bad_presence,&claimed_raid,&claimed_member] {
+            assert!(game_from_bytes(&make(payload)).is_err());
+        }
+        let mut corrupt_crc=valid.clone();corrupt_crc[start]^=1;
+        assert!(game_from_bytes(&corrupt_crc).is_err());
+        assert!(game_from_bytes(&valid).is_ok());
+        println!("CERCO_SAVE_EXACT_SHAPE_OK invalid_recrc=6 bad_crc=1 control=1");
     }
 }

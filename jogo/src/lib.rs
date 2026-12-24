@@ -6,6 +6,8 @@
 
 #[cfg(feature="qa-camaras")]
 pub mod camara_desafio;
+#[cfg(feature="qa-camaras")]
+pub mod omen_qa;
 #[cfg(feature="qa-cidade-ancestral")]
 pub mod cidade_ancestral;
 pub mod alchemy;
