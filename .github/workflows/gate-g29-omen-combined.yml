@@ -1,0 +1,109 @@
+name: QA G29 reconciled Omen and real stage
+on:
+  push:
+    branches: [dot/qa-g29-omen-combined]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stage:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      DADOS_MINECRAFT: 'off'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-qa-clock-graft
+          save-if: 'false'
+      - name: Exact reconciliation over e895
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat jogo/qa/omen-full-e895-g29.part{0,1,2,3} > "$RUNNER_TEMP/omen-full.patch"
+          printf '%s  %s\n' '8e25ae4e52d85ba6d43ad479eb17b748b34ce34f27fbb96d717b6456c06b7d5a' "$RUNNER_TEMP/omen-full.patch" | sha256sum -c
+          git apply --check --index "$RUNNER_TEMP/omen-full.patch"
+          git apply --index "$RUNNER_TEMP/omen-full.patch"
+          count=0
+          while read -r hash file; do
+            test "$(git hash-object "$file")" = "$hash"
+            count=$((count+1))
+          done < jogo/qa/omen-full-e895-g29.blobs
+          test "$count" = 26
+          git diff --cached --check
+          echo 'OMEN_G29_PATCH_OK files=26'
+      - name: G29 App and original compatibility tests
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          f=render,audio,qa-omen-app,qa-pearl-runtime
+          cargo +stable test --locked --features "$f" --lib omen_app_signed_real_drink_and_shared_clock -- --nocapture --test-threads=1
+          cargo +stable test --locked --features "$f" --lib omen_app_trial_requires_resident_clear_adjacent_matrix -- --nocapture
+          cargo +stable test --locked --features "$f" --lib omn1_exact_phase_and_legacy_bytes -- --nocapture
+          cargo +stable test --locked --features "$f" --lib regional_clock_app_ -- --nocapture --test-threads=1
+          cargo +stable test --locked --features "$f" --lib mansion -- --nocapture --test-threads=1
+          cargo +stable test --locked --features "$f" --lib breeze_rod_alias -- --nocapture
+          cargo +stable test --locked --features "$f" --lib pearl_envelope_two_real_app_reopens -- --nocapture --test-threads=1
+          cargo +stable test --locked --features "$f" --lib astra_runtime_registry_catalog_and_craft_probe -- --nocapture
+      - name: Linux exact source fixture and nonoverwrite
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/omen-linux-$RANDOM/qa-end-nativo"
+          mkdir -p "$root/mundos"
+          printf 'off\n' > "$root/atualizador.txt"
+          printf 'TECHCRAFT GERAL ROOT 1\nmode=T\n' > "$root/techcraft-geral-root.txt"
+          cargo +stable build --locked --features qa-omen-app --example qa_omen_runtime_stage
+          target/debug/examples/qa_omen_runtime_stage "$root" | tee stage.log
+          grep -Eq '^OMEN_RUNTIME_STAGE_OK seed=1000 bottles=3 milk=3 villagers=[1-9][0-9]* red_steps=[0-9]+ blue_steps=[0-9]+ ladder=[0-9]+ new_room=1$' stage.log
+          test "$(find "$root" -type f | wc -l)" = 6
+          old=$(sha256sum "$root/mundos/qa-agouro-compartilhado/mundo.dvxl")
+          if target/debug/examples/qa_omen_runtime_stage "$root"; then exit 1; fi
+          test "$old" = "$(sha256sum "$root/mundos/qa-agouro-compartilhado/mundo.dvxl")"
+          echo 'OMEN_STAGE_LINUX_OK source=1 duplicate_refused=1'
+      - name: Windows preparer and actual test harness executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $ErrorActionPreference='Stop'
+          $ex=@(cargo +stable build --locked --features qa-omen-app --example qa_omen_runtime_stage --message-format=json)
+          if($LASTEXITCODE -ne 0){throw 'Omen example build failed'}
+          $rows=@($ex|ForEach-Object{try{ConvertFrom-Json $_ -ErrorAction Stop}catch{}}|Where-Object{$_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'qa_omen_runtime_stage' -and $_.executable})
+          if($rows.Count -ne 1){throw "Wrong example artifact count $($rows.Count)"}
+          $exampleDir=Split-Path -Parent $rows[0].executable
+          $tests=@(cargo +stable test --locked --features render,audio,qa-omen-app,qa-pearl-runtime --lib --no-run --message-format=json)
+          if($LASTEXITCODE -ne 0){throw 'Omen App test build failed'}
+          $bins=@($tests|ForEach-Object{try{ConvertFrom-Json $_ -ErrorAction Stop}catch{}}|Where-Object{$_.reason -eq 'compiler-artifact' -and $_.profile.test -eq $true -and $_.executable})
+          if($bins.Count -ne 1){throw "Wrong App executable count $($bins.Count)"}
+          & ./qa/visual-b/testa-omen-scene-stage.ps1 -Examples $exampleDir -TestExe $bins[0].executable -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA
+      - name: Normal build refuses CAM1 and bottle item
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          if(-not (Test-Path -LiteralPath $env:TECHCRAFT_TEST_OMEN_STAGE_NATIVE)){throw 'Stage native fixture missing'}
+          $out=@(cargo +stable test --locked --test omen_stage_normal_recusa -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^(test .* \.\.\. )?OMEN_STAGE_NORMAL_OFF_OK save_refused=1 item_absent=1$')){throw 'Normal reader did not refuse stage'}

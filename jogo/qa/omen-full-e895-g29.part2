@@ -1,0 +1,600 @@
+as_ref().is_some_and(|q|q.phase_for_entry()!=crate::omen_qa::Phase::None){return Err("QA agouro ativo: salve e volte ao título antes de trocar a sessão".into());}
++        #[cfg(feature="qa-regional-clock-prototype")]
++        let regional_clock=self.reopen_regional_clock(path)?;
+         self.bow_draw.cancel();
+         self.eating.cancel();
+         self.shield.cancel();
+@@ -11232,6 +11287,24 @@ impl App {
+         };
+         match loaded {
+             Ok((profile,shulker_session,mut loaded)) => {
++                #[cfg(feature="qa-omen-app")]
++                let omen_session={
++                    let surface=std::iter::once(&loaded.world).chain(loaded.others.iter().map(|d|&d.world)).find(|w|w.dimension==Dimension::Overworld);
++                    let scope=surface.and_then(|w|omen_app_qa::open_authenticated(path,w));
++                    #[cfg(test)]
++                    let scope=if let Some(root)=self.omen_test_root.as_ref(){surface.and_then(|w|omen_app_qa::open_for_root(root,path,w))}else{scope};
++                    let had_capsule=surface.is_some_and(|w|w.camaras.saved_omen.is_some());
++                    if had_capsule&&scope.is_none(){return Err("OMN só abre na bancada T assinada".into());}
++                    if scope.is_some()&&(regional_clock.is_some()||loaded.base_seed!=crate::omen_qa::APP_SEED||loaded.world.seed!=loaded.world.dimension.seed_for(loaded.base_seed)){
++                        return Err("QA agouro: proprietários conflitantes ou dimensão inválida".into());
++                    }
++                    scope
++                };
++                #[cfg(feature="qa-regional-clock-prototype")]
++                if let Some(clock)=regional_clock.as_ref(){
++                    if !clock.matches(path,loaded.base_seed,&loaded.world)||profile.is_some()||shulker_session.is_some()||timing_session.is_some()||advancement_session.is_some(){return Err("Escopo regional QA incompatível".into());}
++                    clock.preflight().map_err(|e|format!("Relógio regional QA: {e:?}"))?;
++                }
+                 #[cfg(feature = "qa-cat-arena")]
+                 let cat_session = self.load_cat_qa(path, &loaded.world)?;
+                 let natural_session = natural_day_fraction.is_some();
+@@ -11277,8 +11350,12 @@ impl App {
+                 self.replace_city_profile(profile);
+                 self.shulker_session=shulker_session;
+                 self.advancement_session=advancement_session;
++                #[cfg(feature="qa-regional-clock-prototype")]
++                {self.regional_clock_session=regional_clock;}
+                 #[cfg(feature="qa-husk-fresh-evidence")]
+                 {self.husk_fresh_trial=self.reopened_fresh_husk(path,loaded.base_seed);}
++                #[cfg(feature="qa-omen-app")]
++                { self.omen_app=omen_session; }
+                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
+                 #[cfg(all(test,feature="qa-pearl-kinematics",not(feature="qa-pearl-flight-envelope")))]
+                 {self.pearl_test=self.pearl_test_root.as_ref().and_then(|r|pearl_qa_app::Trial::open(r,path,&loaded.world));}
+@@ -11986,6 +12063,8 @@ impl App {
+         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
+         // ou progressão enquanto o painel está aberto.
+         if self.advancement_screen.is_some(){return;}
++        #[cfg(feature="qa-regional-clock-prototype")]
++        let qa_clock_frame=self.capture_qa_clock_frame();
+         #[cfg(feature="qa-husk-fresh-evidence")]
+         if self.screen==ShellScreen::Playing&&!self.survival.is_dead(){
+             if let Some(trial)=self.husk_fresh_trial.as_mut(){
+@@ -13005,8 +13084,12 @@ impl App {
+         }
+         #[cfg(feature="qa-camaras")]
+         if targetable {
+-            let edits = crate::camara_desafio::combate::tick(&mut self.world, &mut self.player,
+-                &mut self.survival, &mut self.mobs, &mut self.redstone, dt);
++            #[cfg(feature="qa-omen-app")]
++            let trial=self.omen_app.as_ref().map(|s|s.omen.trial_active()&&omen_app_qa::detected(&self.world,&self.player));
++            #[cfg(not(feature="qa-omen-app"))]
++            let trial=None;
++            let edits = crate::camara_desafio::combate::tick_with_omen(&mut self.world, &mut self.player,
++                &mut self.survival, &mut self.mobs, &mut self.redstone, dt,trial);
+             for (pos,tile) in self.world.camaras.rastros() {
+                 self.particles.spawn_burst(pos,tile,1,0.2,0.,0.08);
+             }
+@@ -13401,6 +13484,10 @@ impl App {
+             }
+         }
+ 
++        // The signed QA clock only receives a completed active frame, before
++        // portal travel can enter Loading. Never call it from the solar UI.
++        #[cfg(feature="qa-regional-clock-prototype")]
++        self.complete_qa_clock_frame(qa_clock_frame,dt);
+         // Obsidiana: quatro segundos em Sobrevivência. O portal do End
+         // viaja imediatamente, antes de atravessar a lâmina sem colisão.
+         // Ambos usam a mesma trava até sair do portal de chegada.
+@@ -25773,6 +25860,8 @@ mod cave_vine_app_tests;
+ 
+ #[cfg(test)] mod magic_combat_qa_test;
+ #[cfg(feature="qa-husk-fresh-evidence")] mod husk_fresh_qa;
++#[cfg(feature="qa-regional-clock-prototype")] mod regional_clock_app;
++#[cfg(all(test,feature="qa-regional-clock-prototype"))] mod regional_clock_app_test;
+ 
+ #[cfg(feature="qa-cidade-ancestral")]
+ mod cidade;
+diff --git a/jogo/src/render/omen_app_qa.rs b/jogo/src/render/omen_app_qa.rs
+new file mode 100644
+index 0000000..090f953
+--- /dev/null
++++ b/jogo/src/render/omen_app_qa.rs
+@@ -0,0 +1,266 @@
++//! Internal App proof only. No package enables qa-omen-app. One Omen,
++//! driven solely by the regional v3 completed-frame authority.
++use super::*;
++use crate::{omen_qa::{Omen,Phase,Expired,SavedOmen,APP_SEED as SEED,APP_MARK as MARK,signed_world},camara_desafio as cd};
++const SLUG:&str="qa-agouro-compartilhado";
++const ROOT_MARKER:&str="qa-omen-app-root.txt";
++const WORLD_MARKER:&str="qa-omen-app-world.txt";
++const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP ROOT 1\n";
++const WORLD_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP WORLD 1\n";
++const CAPTAIN_ID:u64=91015601;
++pub(super) struct Session{
++    pub(super) omen:Omen,captain_claimed:bool,
++    root:std::path::PathBuf,path:std::path::PathBuf,
++    remainder:u32,valid:bool,pending:Option<Phase>,
++}
++fn real(p:&Path,dir:bool)->bool{
++    let Ok(m)=std::fs::symlink_metadata(p)else{return false;};
++    #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
++}
++fn marker(p:&Path,expected:&[u8])->bool{real(p,false)&&std::fs::metadata(p).is_ok_and(|m|m.len()==expected.len()as u64)&&std::fs::read(p).ok().as_deref()==Some(expected)}
++pub(super) fn open_authenticated(path:&Path,w:&World)->Option<Session>{open_for_root(crate::launch_root::authenticated_general_root("T")?,path,w)}
++fn signed_path(root:&Path,path:&Path)->bool{
++    let worlds=root.join("mundos");let dir=worlds.join(SLUG);let expected=dir.join(crate::shell::WORLD_SAVE_FILE);
++    real(root,true)&&real(&worlds,true)&&real(&dir,true)&&real(path,false)&&real(&expected,false)
++        &&path.canonicalize().is_ok_and(|p|expected.canonicalize().is_ok_and(|e|p==e))
++        &&marker(&root.join(ROOT_MARKER),ROOT_MAGIC)&&marker(&dir.join(WORLD_MARKER),WORLD_MAGIC)
++}
++pub(super) fn open_for_root(root:&Path,path:&Path,w:&World)->Option<Session>{
++    if !signed_path(root,path)||!signed_world(w)||w.camaras.pressagio||w.camaras.agouro!=0||w.cerco.pressagio!=0.{return None;}
++    let saved=w.camaras.saved_omen;
++    let omen=if let Some(saved)=saved{saved.restore(w)?}else{Omen::default()};
++    Some(Session{omen,captain_claimed:saved.is_some_and(|r|r.captain_claimed),root:root.to_owned(),path:path.to_owned(),
++        remainder:saved.map_or(0,|r|r.remainder),valid:true,pending:saved.filter(|r|r.pending()).map(|r|r.phase)})
++}
++impl Session{
++    pub(super) fn snapshot(&self)->Option<SavedOmen>{
++        let phase=self.pending.unwrap_or_else(||self.omen.phase());
++        (phase!=Phase::None||self.captain_claimed||self.remainder!=0).then_some(SavedOmen{phase,captain_claimed:self.captain_claimed,remainder:self.remainder})
++    }
++    pub(super) fn phase_for_entry(&self)->Phase{self.pending.unwrap_or_else(||self.omen.phase())}
++    pub(super) fn can_drink(&self)->bool{self.valid&&self.pending.is_none()&&self.omen.phase()==Phase::None}
++    fn matches(&self,path:&Path,base_seed:u64,w:&World)->bool{
++        self.valid&&self.path==path&&base_seed==SEED&&w.seed==w.dimension.seed_for(SEED)
++    }
++    fn completed_frame(&mut self,dt:f32)->Option<u8>{
++        if !self.valid{return None;}
++        match crate::regional_clock_qa::plan_completed_frame(self.remainder,dt){
++            Ok((ticks,rest))=>{self.remainder=rest;Some(ticks)},Err(_)=>{self.valid=false;None}
++        }
++    }
++    /// Only the prepared level-I captain, never a natural RNG roll.
++    pub(super) fn captain_drop(&mut self,m:&Mob,raid:&crate::cerco::Estado,r:&ItemRegistry)->Option<ItemStack>{
++        if m.id!=CAPTAIN_ID||self.captain_claimed{return None;}
++        let stack=self.omen.captain_bottle_level_one(m,raid,r)?;self.captain_claimed=true;Some(stack)
++    }
++}
++/// Strict proven subset of Java's detection (within 14 and line of
++/// sight): resident actual chamber matrix, player adjacent within 2.5,
++/// clear collision ray, ordinary ready spawner. No whole-room detection,
++/// cooldown/second spawner state or general POI parity is claimed.
++pub(super) fn detected(w:&World,p:&Player)->bool{
++    let Some((cp,y))=cd::local(w,p.pos)else{return false;};
++    let mx=if cd::plano(w.seed,cp.x.div_euclid(16),cp.z.div_euclid(16)).2{7}else{8};
++    let mat=IVec3::new(cp.x*16+mx,y+1,cp.z*16+5);
++    if !w.is_resident(mat)||w.get_block(mat)!=cd::MATRIZ{return false;}
++    if w.camaras.salas.get(&(cp.x,cp.z)).is_some_and(|c|c.sombrio||c.recarga_em(w.camaras.tick)!=0){return false;}
++    let eye=p.eye();let center=Vec3::new(mat.x as f32+0.5,mat.y as f32+0.5,mat.z as f32+0.5);let delta=center-eye;let dist=delta.length();
++    if !(0.1..=2.5).contains(&dist){return false;}
++    crate::raycast::raycast_collision(w,eye,delta*(1./dist),dist+0.01).is_some_and(|h|h.block==mat)
++}
++impl App{
++    pub(super) fn omen_clock_frame_ready(&self)->bool{
++        self.screen==ShellScreen::Playing&&!self.survival.is_dead()&&self.loading.is_none()&&self.advancement_screen.is_none()
++            &&self.world.is_resident(self.player.pos.block_pos())
++            &&self.omen_app.as_ref().zip(self.current_world.as_ref()).is_some_and(|(q,entry)|q.matches(&entry.save_path,self.base_seed,&self.world))
++    }
++    /// The v3 dispatcher calls this once after the completed frame. A phase
++    /// born by finished drinking during this frame has its entire duration;
++    /// the already-completed ticks belong to the prior phase.
++    pub(super) fn complete_omen_frame(&mut self,dt:f32,before:Phase){
++        let Some(q)=self.omen_app.as_mut()else{return;};
++        let Some(ticks)=q.completed_frame(dt)else{return;};
++        if q.phase_for_entry()!=before{return;}
++        for _ in 0..ticks{self.tick_omen_app_once();}
++    }
++    fn tick_omen_app_once(&mut self){
++        let Some(q)=self.omen_app.as_mut()else{return;};
++        if q.pending.is_some(){return;}
++        if self.world.dimension==Dimension::Overworld&&self.survival.mode==GameMode::Survival{
++            if let Phase::Bad{..}=q.omen.phase(){
++                if q.omen.try_trial(detected(&self.world,&self.player))||q.omen.try_raid(&self.world.cerco,&self.world,self.player.pos,self.settings.difficulty,&self.mobs){return;}
++            }
++        }
++        if let Expired::Raid(event)=q.omen.tick(){
++            if self.world.dimension!=Dimension::Overworld{
++                // Cross-dimension Java expiry is not proven. Preserve the
++                // expired anchor in quarantine, NEVER create a raid here.
++                q.pending=Some(Phase::Raid{level:event.level(),ticks:0,origin:event.origin(),center:event.center()});
++                return;
++            }
++            let mut raid=std::mem::take(&mut self.world.cerco);
++            let result=event.activate(&mut raid,&self.world,self.settings.difficulty,&self.mobs);
++            self.world.cerco=raid;
++            if result==crate::cerco::Evento::Comecou{self.audio.play(Sound::NoteBlock(crate::note_block::Instrument::Bell,3),1.);}
++        }
++    }
++    /// Only at the native-save boundary, never in the frame loop. OMN2 lives
++    /// with the authenticated Overworld even if the player is elsewhere.
++    pub(super) fn prepare_omen_save(&mut self)->Result<(),String>{
++        let Some(q)=self.omen_app.as_ref()else{return Ok(());};
++        if self.regional_clock_session.is_some(){return Err("Dois proprietários de relógio QA".into());}
++        let path=&self.current_world.as_ref().ok_or("QA agouro sem mundo atual")?.save_path;
++        if !q.matches(path,self.base_seed,&self.world)||!signed_path(&q.root,path){return Err("Sessão ou raiz QA inválida".into());}
++        let record=q.snapshot();
++        let surface=if self.world.dimension==Dimension::Overworld{&mut self.world}else{
++            &mut self.inactive.iter_mut().find(|d|d.dimension==Dimension::Overworld).ok_or("QA sem Overworld inativo")?.world
++        };
++        if !signed_world(surface)||surface.camaras.pressagio||surface.camaras.agouro!=0||surface.cerco.pressagio!=0.{return Err("Origem QA inválida".into());}
++        surface.camaras.saved_omen=record;Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests{
++    use super::*;
++    use crate::{block::AIR,shell::Difficulty,chunk::{Chunk,ChunkPos},save::PlayerSave,village::{Profession,VillagerData,village_center},item::{ITEM_MILK_BUCKET,ITEM_BUCKET}};
++    fn pos(c:IVec3,dx:f32)->Vec3{Vec3::new(c.x as f32+0.5+dx,c.y as f32+1.,c.z as f32+0.5)}
++    fn phase(a:&App)->Phase{a.omen_app.as_ref().unwrap().phase_for_entry()}
++    fn frac(a:&App)->u32{a.omen_app.as_ref().unwrap().remainder}
++    fn ready(a:&mut App){a.eco=None;a.loading=None;a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Survival;assert!(a.regional_clock_session.is_none());assert!(a.omen_clock_frame_ready());}
++    fn resident_box(a:&mut App){
++        let base=a.player.pos.block_pos();let c=IVec3::new(base.x,(base.y+10).min(220).max(4),base.z);
++        for x in -3..=3{for z in -3..=3{a.world.set_block_quiet(c+IVec3::new(x,-1,z),STONE);for y in 0..=4{a.world.set_block_quiet(c+IVec3::new(x,y,z),AIR);}}}
++        a.player=Player::new(Vec3::new(c.x as f32+0.5,c.y as f32,c.z as f32+0.5));
++        a.mobs.clear();a.settings.difficulty=Difficulty::Peaceful;ready(a);
++    }
++    fn frames(a:&mut App,n:usize,dt:f32){for _ in 0..n{a.update(dt);assert!(a.omen_app.as_ref().unwrap().valid);}}
++    fn reopen_title(a:&mut App,entry:&WorldEntry){a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);assert!(a.omen_app.is_none());a.omen_test_open_world(entry.clone());assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);ready(a);}
++    fn signed_package(package:&Path)->(std::path::PathBuf,WorldEntry){
++        std::fs::create_dir(package).unwrap();let root=package.join("qa-end-nativo");std::fs::create_dir(&root).unwrap();
++        let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA agouro compartilhado",SEED,GameMode::Survival.name()).unwrap();assert_eq!(entry.slug,SLUG);
++        std::fs::write(root.join(ROOT_MARKER),ROOT_MAGIC).unwrap();std::fs::write(entry.dir.join(WORLD_MARKER),WORLD_MAGIC).unwrap();
++        (root,entry)
++    }
++    fn fixture_binding(package:&Path,root:&Path)->std::path::PathBuf{
++        let binding=crate::launch_root::omen_test_binding(package,root).unwrap();assert_eq!(binding.mode(),"T");assert_eq!(binding.root(),root.canonicalize().unwrap());binding.root().to_owned()
++    }
++    #[test]
++    fn omen_app_signed_real_drink_and_shared_clock(){
++        let package=std::env::temp_dir().join(format!("tc-omen-clock-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++        let(root,entry)=signed_package(&package);struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _cleanup=Cleanup(package.clone());
++        let control=crate::shell::create_world_entry(&root.join("mundos"),"Controle",SEED,GameMode::Survival.name()).unwrap();
++        let c=village_center(SEED,(0,0)).unwrap();let cp=ChunkPos::from_world(c.x,c.z);let mut w=World::new(SEED);let mut chunks=Vec::new();
++        for z in -2..=2{for x in -2..=2{let mut ch=Chunk::new(cp.offset(x,z));for a in 0..16{for b in 0..16{ch.set(a,c.y,b,STONE);}}ch.edited=true;chunks.push(ch);}}
++        w.insert_chunks_batch(chunks);w.set_block_quiet(MARK,crate::block::GOLD_BLOCK);
++        let far=pos(c,40.);let far_cell=far.block_pos();for x in -3..=3{for z in -3..=3{w.set_block_quiet(far_cell+IVec3::new(x,-1,z),STONE);for y in 0..=4{w.set_block_quiet(far_cell+IVec3::new(x,y,z),AIR);}}}
++        let player=PlayerSave::new(far,0.,0.,far,SurvivalState::new());
++        save::save_game(&w,&player,&Default::default(),&entry.save_path).unwrap();save::save_game(&w,&player,&Default::default(),&control.save_path).unwrap();
++        assert!(open_for_root(&root,&control.save_path,&w).is_none());assert!(open_for_root(&root,&entry.save_path,&World::new(SEED)).is_none());assert!(open_authenticated(&entry.save_path,&w).is_none());
++        let signed=fixture_binding(&package,&root);let ctrl=std::fs::read(&control.save_path).unwrap();
++        let mut app=App::build(AudioEngine::silent_for_test);app.omen_test_root=Some(signed.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();ready(&mut app);
++        app.settings.difficulty=Difficulty::Normal;app.mobs.clear();let mut villager=Mob::new(MobKind::Villager,pos(c,1.),781);villager.villager=Some(VillagerData::new(Some(Profession::Farmer),c,c,c,c));app.mobs.push(villager);app.player=Player::new(far);
++        let mut captain=Mob::new(MobKind::Pillager,far,CAPTAIN_ID);captain.cerco.capitao=true;captain.health=0.;assert_eq!(captain.id,CAPTAIN_ID);
++        app.mob_loot_attributed(MobKind::Pillager,far,Some(captain.clone()),true,true,true);app.mob_loot_attributed(MobKind::Pillager,far,Some(captain),true,true,true);
++        let bottles:Vec<_>=app.drops.iter().filter(|d|d.stack.item==cd::PRESSAGIO).map(|d|d.stack).collect();assert_eq!(bottles.len(),1);assert_eq!(app.world.cerco.pressagio,0.);assert_eq!(phase(&app),Phase::None);
++        app.drops.clear();app.survival.inventory.slots[0]=Some(bottles[0]);app.survival.inventory.selected=0;app.mouse_right=true;app.use_right(true);
++        assert!(app.drink.is_some());frames(&mut app,10,0.05);app.mouse_right=false;frames(&mut app,1,0.05);assert!(app.drink.is_none());assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),1);
++        app.mouse_right=true;app.use_right(true);frames(&mut app,31,0.05);assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),1);frames(&mut app,1,0.05);app.mouse_right=false;
++        assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),0);assert_eq!(app.survival.inventory.count_item(ITEM_GLASS_BOTTLE),0);
++        assert_eq!(phase(&app),Phase::Bad{level:1,ticks:120000});assert_eq!(frac(&app),0);
++        // Actual sub-tick and pause. No simulation while paused/menu/loading.
++        frames(&mut app,1,0.025);let half=frac(&app);assert_eq!(half,500000007);assert_eq!(phase(&app),Phase::Bad{level:1,ticks:120000});
++        for screen in [ShellScreen::Paused,ShellScreen::Title,ShellScreen::Loading]{app.screen=screen;app.update(0.05);assert_eq!(phase(&app),Phase::Bad{level:1,ticks:120000});assert_eq!(frac(&app),half);}
++        app.screen=ShellScreen::Playing;
++        assert!(app.load_save_from(&control.save_path).is_err());reopen_title(&mut app,&entry);assert_eq!(phase(&app),Phase::Bad{level:1,ticks:120000});assert_eq!(frac(&app),half);
++        let mut outsider=App::build(AudioEngine::silent_for_test);let saved=std::fs::read(&entry.save_path).unwrap();assert!(outsider.load_save_from(&entry.save_path).is_err());assert_eq!(std::fs::read(&entry.save_path).unwrap(),saved);
++        app.settings.difficulty=Difficulty::Normal;frames(&mut app,1,0.025);assert_eq!(phase(&app),Phase::Bad{level:1,ticks:119999});assert_eq!(frac(&app),0);
++        // Actual v3 partitions, while other dimension cannot convert Bad.
++        app.swap_to_dimension(Dimension::Infernal);resident_box(&mut app);frames(&mut app,20,0.05);assert_eq!(phase(&app),Phase::Bad{level:1,ticks:119979});assert_eq!(frac(&app),0);
++        frames(&mut app,60,1.0/60.0);assert_eq!(phase(&app),Phase::Bad{level:1,ticks:119959});assert_eq!(frac(&app),0);
++        frames(&mut app,1,0.025);reopen_title(&mut app,&entry);assert_eq!(app.world.dimension,Dimension::Infernal);assert_eq!(frac(&app),half);assert_eq!(phase(&app),Phase::Bad{level:1,ticks:119959});
++        frames(&mut app,1,0.025);assert_eq!(phase(&app),Phase::Bad{level:1,ticks:119958});
++        app.swap_to_dimension(Dimension::Final);resident_box(&mut app);frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Bad{level:1,ticks:119957});
++        app.swap_to_dimension(Dimension::Overworld);app.player=Player::new(pos(c,2.));app.settings.difficulty=Difficulty::Normal;ready(&mut app);frames(&mut app,1,0.05);
++        let Phase::Raid{level:1,ticks:600,origin:acquired,center}=phase(&app)else{panic!("raid conversion {:?}",phase(&app));};assert_eq!(center,c);
++        // All 598 ticks come through the real completed-frame dispatcher:
++        // one in End, 119 batches of five and two more in Nether.
++        app.swap_to_dimension(Dimension::Final);resident_box(&mut app);frames(&mut app,1,0.05);
++        assert_eq!(phase(&app),Phase::Raid{level:1,ticks:599,origin:acquired,center:c});app.screen=ShellScreen::Paused;app.update(0.25);assert_eq!(phase(&app),Phase::Raid{level:1,ticks:599,origin:acquired,center:c});app.screen=ShellScreen::Playing;
++        app.swap_to_dimension(Dimension::Infernal);resident_box(&mut app);frames(&mut app,119,0.25);frames(&mut app,1,0.1);
++        assert_eq!(phase(&app),Phase::Raid{level:1,ticks:2,origin:acquired,center:c});assert_eq!(frac(&app),0);
++        frames(&mut app,1,0.025);reopen_title(&mut app,&entry);assert_eq!(app.world.dimension,Dimension::Infernal);assert_eq!(frac(&app),half);assert_eq!(phase(&app),Phase::Raid{level:1,ticks:2,origin:acquired,center:c});
++        // Fork the disposable signed fixture to prove ambiguous expiry remains
++        // quarantined on disk even after returning to the surface.
++        let fork=package.join("pending-fork");let(fr,fe)=signed_package(&fork);std::fs::write(&fe.save_path,std::fs::read(&entry.save_path).unwrap()).unwrap();
++        let mut pending=App::build(AudioEngine::silent_for_test);pending.omen_test_root=Some(fixture_binding(&fork,&fr));pending.current_world=Some(fe.clone());pending.load_save_from(&fe.save_path).unwrap();ready(&mut pending);
++        frames(&mut pending,1,0.025);frames(&mut pending,1,0.05);assert_eq!(phase(&pending),Phase::Raid{level:1,ticks:0,origin:acquired,center:c});assert_eq!(pending.omen_app.as_ref().unwrap().omen.phase(),Phase::None);
++        reopen_title(&mut pending,&fe);assert_eq!(phase(&pending),Phase::Raid{level:1,ticks:0,origin:acquired,center:c});pending.swap_to_dimension(Dimension::Overworld);pending.player=Player::new(far);ready(&mut pending);frames(&mut pending,1,0.05);assert!(pending.world.cerco.invasao.is_none());assert_eq!(phase(&pending),Phase::Raid{level:1,ticks:0,origin:acquired,center:c});
++        println!("OMEN_GRAFT_PENDING_OK outside_expiry_quarantined=1 reopen=1 surface_no_raid=1");
++        // Exact known expiry: return to original dimension before tick600.
++        frames(&mut app,1,0.025);assert_eq!(phase(&app),Phase::Raid{level:1,ticks:1,origin:acquired,center:c});
++        app.swap_to_dimension(Dimension::Overworld);app.player=Player::new(far);app.settings.difficulty=Difficulty::Normal;ready(&mut app);frames(&mut app,1,0.05);
++        assert_eq!(phase(&app),Phase::None);assert_eq!(app.world.cerco.invasao.unwrap().centro,c);
++        // Trial: actual bottle finishes while in safe Nether, conversion
++        // only in the resident matrix on return to Overworld.
++        app.swap_to_dimension(Dimension::Infernal);resident_box(&mut app);app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,cd::PRESSAGIO,1));app.mouse_right=true;app.use_right(true);frames(&mut app,32,0.05);app.mouse_right=false;
++        assert_eq!(phase(&app),Phase::Bad{level:1,ticks:120000});
++        app.swap_to_dimension(Dimension::Overworld);let(cp,y,mirror)=cd::plano(SEED,0,0);let mut ch=Chunk::new(cp);cd::gerar(SEED,&mut ch);ch.edited=true;app.world.insert_chunk(ch);
++        let mat=IVec3::new(cp.x*16+if mirror{7}else{8},y+1,cp.z*16+5);app.player=Player::new(Vec3::new(mat.x as f32+0.5,mat.y as f32,mat.z as f32+2.5));ready(&mut app);assert!(detected(&app.world,&app.player));
++        frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:18000});frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17999});assert!(app.world.camaras.salas[&(cp.x,cp.z)].sombrio);
++        app.swap_to_dimension(Dimension::Infernal);resident_box(&mut app);frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17998});app.screen=ShellScreen::Paused;app.update(0.25);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17998});app.screen=ShellScreen::Playing;
++        app.swap_to_dimension(Dimension::Final);resident_box(&mut app);frames(&mut app,1,0.025);reopen_title(&mut app,&entry);assert_eq!(app.world.dimension,Dimension::Final);assert_eq!(frac(&app),half);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17998});
++        frames(&mut app,1,0.025);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17997});assert_eq!(app.world.camaras.agouro,0);
++        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_MILK_BUCKET,1));app.mouse_right=true;app.use_right(true);frames(&mut app,31,0.05);assert!(matches!(phase(&app),Phase::Trial{..}));frames(&mut app,1,0.05);app.mouse_right=false;
++        assert_eq!(phase(&app),Phase::None);assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_BUCKET);reopen_title(&mut app,&entry);assert_eq!(phase(&app),Phase::None);
++        assert_eq!(std::fs::read(&control.save_path).unwrap(),ctrl);
++        println!("OMEN_GRAFT_APP_OK owner=1 frame20=20 frame60=20 half_reopens=4 pause=5 dimensions_each=3 active_reopens=4 captain=1 direct=0 drink32=1 wait599=1 expiry600=1 trial18000=1 milk32=1 control_unchanged=1");
++    }
++    #[test]
++    fn omen_prepared_stage_real_process(){
++        if std::env::var_os("TECHCRAFT_TEST_OMEN_STAGE_PROCESS").as_deref()!=Some(std::ffi::OsStr::new("1")){return;}
++        use crate::omen_stage_qa as stage;
++        // No test-root injection: validate the actual child executable hash,
++        // manifest, cwd, T flags and root with the same production selector.
++        let binding=crate::launch_root::select_process().expect("actual T process binding");assert_eq!(binding.mode(),"T");
++        let root=binding.root().to_owned();assert_eq!(std::fs::read(root.join("omen-stage-process-only.txt")).unwrap(),b"TECHCRAFT OMEN PROCESS QA 1\n");
++        crate::launch_root::install_process_binding(&binding).unwrap();assert_eq!(crate::launch_root::authenticated_general_root("T"),Some(root.as_path()));
++        let entry=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.slug==stage::SLUG).expect("prepared scene");
++        let l=stage::layout().unwrap();let raw=std::fs::read(&entry.save_path).unwrap();let loaded=save::game_from_bytes(&raw).unwrap();
++        assert!(stage::verify_route(&loaded.world,&l));assert_eq!(loaded.player.as_ref().unwrap().pos,stage::feet(l.neutral));
++        let control=root.join("mundos/qa-omen-wrong-path");std::fs::create_dir(&control).unwrap();let wrong=control.join(crate::shell::WORLD_SAVE_FILE);std::fs::write(&wrong,&raw).unwrap();
++        assert!(open_authenticated(&wrong,&loaded.world).is_none());
++        let marker=entry.dir.join(stage::WORLD_MARKER);let original=std::fs::read(&marker).unwrap();std::fs::write(&marker,b"wrong\n").unwrap();assert!(open_authenticated(&entry.save_path,&loaded.world).is_none());std::fs::write(&marker,&original).unwrap();
++        let mut app=App::build(AudioEngine::silent_for_test);app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();ready(&mut app);app.settings.difficulty=Difficulty::Normal;
++        assert!(app.omen_test_root.is_none());assert_eq!(phase(&app),Phase::None);assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),u32::from(stage::BOTTLES));assert_eq!(app.survival.inventory.count_item(ITEM_MILK_BUCKET),u32::from(stage::MILK));
++        assert!(app.mobs.iter().any(|m|m.kind==MobKind::Villager&&m.health>0.&&m.home_center==Some(l.village)));
++        app.mouse_right=true;app.use_right(true);frames(&mut app,32,0.05);app.mouse_right=false;assert_eq!(phase(&app),Phase::Bad{level:1,ticks:120000});assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),2);
++        // Move fixture player to the real red-route endpoint (no fake
++        // conversion), then actual App tick and menu roundtrip.
++        app.player=Player::new(stage::feet(l.raid));ready(&mut app);frames(&mut app,1,0.05);
++        let Phase::Raid{level:1,ticks:600,origin,center}=phase(&app)else{panic!("prepared Raid conversion {:?}",phase(&app));};assert_eq!(center,l.village);
++        reopen_title(&mut app,&entry);assert_eq!(phase(&app),Phase::Raid{level:1,ticks:600,origin,center});
++        app.survival.inventory.selected=1;app.mouse_right=true;app.use_right(true);frames(&mut app,32,0.05);app.mouse_right=false;assert_eq!(phase(&app),Phase::None);assert!(app.world.cerco.invasao.is_none());
++        // Yellow landing outside room detection/nearby village. The same
++        // bottle is consumed here, then the real resident matrix detects.
++        app.player=Player::new(stage::feet(l.landing));ready(&mut app);assert!(!detected(&app.world,&app.player));app.survival.inventory.selected=0;app.mouse_right=true;app.use_right(true);frames(&mut app,32,0.05);app.mouse_right=false;assert_eq!(phase(&app),Phase::Bad{level:1,ticks:120000});
++        app.player=Player::new(stage::feet(l.trial));ready(&mut app);assert!(detected(&app.world,&app.player));frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:18000});frames(&mut app,1,0.05);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17999});assert!(app.world.camaras.salas[&(l.chamber.x,l.chamber.z)].sombrio);
++        reopen_title(&mut app,&entry);assert_eq!(phase(&app),Phase::Trial{level:1,ticks:17999});app.survival.inventory.selected=2;app.mouse_right=true;app.use_right(true);frames(&mut app,32,0.05);app.mouse_right=false;assert_eq!(phase(&app),Phase::None);assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),1);assert_eq!(app.survival.inventory.count_item(ITEM_MILK_BUCKET),1);
++        assert!(app.save_game());assert_eq!(std::fs::read(wrong).unwrap(),raw);assert_eq!(std::fs::read(marker).unwrap(),original);
++        println!("OMEN_PREPARED_PROCESS_OK production_T=1 path_refused=1 marker_refused=1 safe_route=1 bad120000=1 raid600=1 trial18000=1 drink32=2 milk32=2 active_reopens=2 control_unchanged=1");
++    }
++    #[test]
++    fn omen_app_trial_requires_resident_clear_adjacent_matrix(){
++        let mut w=World::new(SEED);let(cp,y,mirror)=cd::plano(SEED,0,0);let mut ch=Chunk::new(cp);cd::gerar(SEED,&mut ch);w.insert_chunk(ch);
++        let mat=IVec3::new(cp.x*16+if mirror{7}else{8},y+1,cp.z*16+5);assert_eq!(w.get_block(mat),cd::MATRIZ);
++        let mut p=Player::new(Vec3::new(mat.x as f32+0.5,mat.y as f32,mat.z as f32+2.5));
++        assert!(detected(&w,&p));let blocked=IVec3::new(mat.x,mat.y+1,mat.z+1);w.set_block_quiet(blocked,STONE);assert!(!detected(&w,&p));w.set_block_quiet(blocked,AIR);
++        let clear=p.pos;p.pos.z+=8.;assert!(!detected(&w,&p));p.pos=clear;
++        let mut o=Omen::default();assert!(o.grant_verified_bad(1));assert!(o.try_trial(detected(&w,&p)));assert_eq!(o.phase(),Phase::Trial{level:1,ticks:18000});
++        let mut survival=SurvivalState::new();let mut mobs=vec![];let mut r=Redstone::new();cd::combate::tick_with_omen(&mut w,&mut p,&mut survival,&mut mobs,&mut r,0.05,Some(o.trial_active()));
++        assert!(w.camaras.salas[&(cp.x,cp.z)].sombrio);assert_eq!(w.camaras.agouro,0);assert!(!w.camaras.pressagio);assert!(!detected(&w,&p));assert_eq!(o.phase(),Phase::Trial{level:1,ticks:18000});
++        assert_eq!(o.tick(),Expired::None);assert_eq!(o.phase(),Phase::Trial{level:1,ticks:17999});
++        println!("OMEN_APP_TRIAL_OK matrix1 wall_refused1 distant_refused1 shared18000 legacy_clocks0");
++    }
++}
+diff --git a/jogo/src/render/regional_clock_app.rs b/jogo/src/render/regional_clock_app.rs
+new file mode 100644
+index 0000000..3c2a18c
+--- /dev/null
++++ b/jogo/src/render/regional_clock_app.rs
+@@ -0,0 +1,51 @@
++//! Only the dedicated new authenticated T scene can own the bridge.
++use super::*;
++use crate::regional_clock_qa::app::{self as clock,Session};
++pub(super) enum FrameOwner{None,Regional,#[cfg(feature="qa-omen-app")]Omen(crate::omen_qa::Phase)}
++impl App{
++    pub(super) fn capture_qa_clock_frame(&self)->FrameOwner{
++        #[cfg(feature="qa-omen-app")]
++        if let Some(q)=self.omen_app.as_ref(){
++            // Conflicting owners are invalid, not two independent dispatches.
++            if self.regional_clock_session.is_some(){return FrameOwner::None;}
++            return if self.omen_clock_frame_ready(){FrameOwner::Omen(q.phase_for_entry())}else{FrameOwner::None};
++        }
++        if self.regional_clock_frame_ready(){FrameOwner::Regional}else{FrameOwner::None}
++    }
++    pub(super) fn complete_qa_clock_frame(&mut self,owner:FrameOwner,dt:f32){
++        match owner{
++            FrameOwner::None=>{},
++            FrameOwner::Regional=>{
++                #[cfg(feature="qa-omen-app")]
++                if self.omen_app.is_some(){return;}
++                if self.regional_clock_frame_ready(){if let Some(clock)=self.regional_clock_session.as_mut(){let _=clock.completed_frame(dt);}}
++            }
++            #[cfg(feature="qa-omen-app")]
++            FrameOwner::Omen(before)=>{
++                if self.regional_clock_session.is_none()&&self.omen_clock_frame_ready(){self.complete_omen_frame(dt,before);}
++            }
++        }
++    }
++
++    fn regional_clock_root(&self)->Option<std::path::PathBuf>{
++        #[cfg(test)]if let Some(root)=self.regional_clock_test_root.as_ref(){return Some(root.clone());}
++        crate::launch_root::authenticated_general_root("T").map(Path::to_owned)
++    }
++    pub(super) fn begin_regional_clock(&mut self,entry:&WorldEntry)->Result<(),String>{
++        let Some(root)=self.regional_clock_root()else{return Ok(());};
++        if entry.slug!=clock::SLUG{return Ok(());}
++        if entry.seed!=Some(clock::SEED)||self.base_seed!=clock::SEED||self.world.dimension!=Dimension::Overworld
++            ||self.world.seed!=clock::SEED||self.survival.mode!=GameMode::Survival{return Err("Identidade QA do relógio regional inválida".into());}
++        self.regional_clock_session=Some(Session::begin(&root,&entry.save_path).map_err(|e|format!("Relógio regional QA: {e:?}"))?);Ok(())
++    }
++    pub(super) fn reopen_regional_clock(&self,path:&Path)->Result<Option<Session>,String>{
++        let Some(root)=self.regional_clock_root()else{return Ok(None);};
++        if path.parent().and_then(Path::file_name).and_then(|s|s.to_str())!=Some(clock::SLUG){return Ok(None);}
++        Session::open(&root,path).map(Some).map_err(|e|format!("Relógio regional QA: {e:?}"))
++    }
++    pub(super) fn regional_clock_frame_ready(&self)->bool{
++        self.screen==ShellScreen::Playing&&!self.survival.is_dead()&&self.loading.is_none()&&self.advancement_screen.is_none()
++            &&self.world.is_resident(self.player.pos.block_pos())
++            &&self.regional_clock_session.as_ref().zip(self.current_world.as_ref()).is_some_and(|(clock,entry)|clock.matches(&entry.save_path,self.base_seed,&self.world))
++    }
++}
+diff --git a/jogo/src/render/regional_clock_app_test.rs b/jogo/src/render/regional_clock_app_test.rs
+new file mode 100644
+index 0000000..542d6fb
+--- /dev/null
++++ b/jogo/src/render/regional_clock_app_test.rs
+@@ -0,0 +1,75 @@
++use super::*;
++use crate::regional_clock_qa::app as clock;
++struct Scratch(std::path::PathBuf);
++impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++fn root(label:&str)->Scratch{
++    let p=std::env::temp_dir().join(format!("tc-regional-app-{label}-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    std::fs::create_dir(&p).unwrap();std::fs::write(p.join(clock::ROOT_MARKER),clock::ROOT_MAGIC).unwrap();Scratch(p)
++}
++fn arena(app:&mut App)->IVec3{
++    let base=app.player.pos.block_pos();let center=IVec3::new(base.x, (base.y+10).min(220),base.z);
++    for x in -3..=3{for z in -3..=3{
++        app.world.set_block_quiet(center+IVec3::new(x,-1,z),STONE);
++        for y in 0..=4{app.world.set_block_quiet(center+IVec3::new(x,y,z),crate::block::AIR);}
++    }}
++    app.player=Player::new(Vec3::new(center.x as f32+0.5,center.y as f32,center.z as f32+0.5));
++    app.mobs.clear();app.settings.difficulty=crate::shell::Difficulty::Peaceful;app.eco=None;app.loading=None;app.screen=ShellScreen::Playing;
++    assert!(app.regional_clock_frame_ready());center
++}
++fn make(root:&Path)->App{
++    let mut app=App::build(AudioEngine::silent_for_test);app.regional_clock_test_root=Some(root.to_owned());
++    assert!(app.create_world_from_menu(&root.join("mundos"),"QA relogio regional app",clock::SEED,GameMode::Survival,None,None,false).unwrap(),"{}",app.error_message);
++    assert_eq!(app.current_world.as_ref().unwrap().slug,clock::SLUG);
++    assert_eq!(stats(&app),(0,0,0,0,1.0,0));arena(&mut app);app
++}
++fn stats(app:&App)->(u64,u64,u32,u8,f32,usize){app.regional_clock_session.as_ref().expect("clock session").stats()}
++#[test]
++fn regional_clock_app_partitions_sleep_dimensions_and_reopen(){
++    let ra=root("a");let rb=root("b");let mut a=make(&ra.0);let mut b=make(&rb.0);
++    for _ in 0..20{a.update(0.05);}for _ in 0..60{b.update(1.0/60.0);}
++    assert_eq!(stats(&a),(20,20,0,0,1.0,3));assert_eq!(stats(&a),stats(&b));
++    let before=stats(&a);
++    // Actual update entry must not publish clock ticks in paused/menu/loading.
++    for screen in [ShellScreen::Paused,ShellScreen::Title,ShellScreen::Loading]{a.screen=screen;a.update(0.05);assert_eq!(stats(&a),before);}
++    a.screen=ShellScreen::Playing;let old=a.player.pos;
++    a.player.pos=Vec3::new(800_000.,150.,800_000.);assert!(!a.regional_clock_frame_ready());a.update(0.05);assert_eq!(stats(&a),before);a.player=Player::new(old);
++    let center=arena(&mut a);let bed=center+IVec3::new(1,0,1);assert!(place_bed(&mut a.world,bed,0));
++    a.day.time_of_day=0.25;a.try_sleep_in_bed(bed);assert_eq!(stats(&a),before);
++    a.day.time_of_day=0.75;a.mobs.push(Mob::new(MobKind::Zombie,a.player.pos,88));a.try_sleep_in_bed(bed);assert_eq!(stats(&a),before);
++    a.mobs.clear();a.try_sleep_in_bed(bed);assert_eq!(stats(&a),(24_000,20,0,1,0.75,3));
++    // Real dimension state swap, not copying/resetting a second clock.
++    for (i,dim) in [Dimension::Infernal,Dimension::Final,Dimension::Overworld].into_iter().enumerate(){
++        a.swap_to_dimension(dim);assert_eq!(a.world.dimension,dim);assert_eq!(stats(&a).1,20+i as u64);
++        arena(&mut a);a.update(0.05);assert_eq!(stats(&a),(24_001+i as u64,21+i as u64,0,1,0.75,3));
++    }
++    // Partial logical tick persists, not rounded from the solar phase.
++    a.update(0.025);let partial=stats(&a);assert_eq!(partial,(24_003,23,500000007,1,0.75,3));
++    let entry=a.current_world.clone().unwrap();assert!(a.save_game(),"{}",a.error_message);
++    let cap=entry.dir.join("regional-app.rtc");let native=std::fs::read(&entry.save_path).unwrap();let capsule=std::fs::read(&cap).unwrap();
++    assert!(save::game_from_bytes(&native).is_ok()); // ordinary native reader, no new version
++    let mut reopen=App::build(AudioEngine::silent_for_test);reopen.regional_clock_test_root=Some(ra.0.clone());reopen.current_world=Some(entry.clone());
++    reopen.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert_eq!(stats(&reopen),partial);
++    reopen.screen=ShellScreen::Playing;reopen.loading=None;reopen.eco=None;reopen.settings.difficulty=crate::shell::Difficulty::Peaceful;
++    assert!(reopen.regional_clock_frame_ready());reopen.update(0.025);assert_eq!(stats(&reopen),(24_004,24,0,1,0.75,3));
++    assert_eq!(std::fs::read(&entry.save_path).unwrap(),native);assert_eq!(std::fs::read(&cap).unwrap(),capsule); // load only, byte exact
++    // A native world with same seed from the other fresh scene is not this checkpoint.
++    let foreign=std::fs::read(&b.current_world.as_ref().unwrap().save_path).unwrap();assert_ne!(foreign,native);
++    std::fs::write(&entry.save_path,&foreign).unwrap();let mut denied=App::build(AudioEngine::silent_for_test);denied.regional_clock_test_root=Some(ra.0.clone());
++    assert!(denied.load_save_in_preview_scope(&entry.save_path,None).is_err());assert!(denied.regional_clock_session.is_none());assert_eq!(std::fs::read(&entry.save_path).unwrap(),foreign);
++    std::fs::write(&entry.save_path,&native).unwrap();std::fs::remove_file(&cap).unwrap();
++    assert!(denied.load_save_in_preview_scope(&entry.save_path,None).is_err());assert!(denied.regional_clock_session.is_none());
++    std::fs::write(&cap,&capsule).unwrap();denied.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert_eq!(stats(&denied),partial);
++    assert_eq!(std::fs::read(&entry.save_path).unwrap(),native);assert_eq!(std::fs::read(&cap).unwrap(),capsule);
++    // Outside the authorized root the same native save is just ordinary;
++    // no clock is reconstructed from its DayCycle or capsule path.
++    let mut normal=App::build(AudioEngine::silent_for_test);normal.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert!(normal.regional_clock_session.is_none());
++    println!("REGIONAL_APP_BRIDGE_OK frame20=20 frame60=20 pause_menu_loading=3 unloaded=1 sleep_refused=2 sleep_day_only=1 dimension_swaps=3 moon_phase=1 fractional_reopens=2 native_same=1 foreign_refused=1 missing_refused=1 normal_off=1 unknown_dimensions=3");
++}
++
++#[test]
++fn regional_clock_app_dead_frame_never_publishes_tick(){
++    let root=root("dead");let mut app=make(&root.0);app.update(0.05);let before=stats(&app);
++    app.survival.health=0.;assert!(!app.regional_clock_frame_ready());app.update(0.05);
++    assert_eq!(stats(&app),before);assert_eq!(app.screen,ShellScreen::Death);
++    println!("REGIONAL_APP_DEAD_FRAME_OK dead_refused=1 prior_tick_retained=1 death_screen=1");
++}
+diff --git a/jogo/src/render/shell_ui.rs b/jogo/src/render/shell_ui.rs
+index bbbcc09..407dc98 100644
+--- a/jogo/src/render/shell_ui.rs
++++ b/jogo/src/render/shell_ui.rs
+@@ -771,10 +771,14 @@ impl App {
+         self.new_game(seed, mode, spawn);
+         #[cfg(feature="qa-husk-fresh-evidence")]
+         self.begin_fresh_husk(&entry);
++        #[cfg(feature="qa-regional-clock-prototype")]
++        self.begin_regional_clock(&entry)?;
+         self.current_world = Some(entry);
+         Ok(self.save_game_with_new_city(proof))
+     }
+ 
++    #[cfg(all(test,feature="qa-omen-app"))]
++    pub(super) fn omen_test_open_world(&mut self,entry:WorldEntry){self.open_world(entry);}
+     fn open_world(&mut self, entry: WorldEntry) {
+         if entry.save_path.exists() {
+             match self.load_save_from(&entry.save_path.clone()) {
+@@ -893,6 +897,8 @@ impl App {
+         self.magic_qa=None;
+         #[cfg(feature="qa-pearl-runtime")]
+         {self.pearl_test=None;}
++        #[cfg(feature="qa-regional-clock-prototype")]
++        {self.regional_clock_session=None;}
+         #[cfg(feature="qa-husk-fresh-evidence")]
+         {self.husk_fresh_trial=None;}
+         self.phantom_timing = None;
+@@ -912,6 +918,8 @@ impl App {
+         self.shulker_session=None;
+         self.shulker_box_open=None;
+         self.hopper_qa_open=None;
++        #[cfg(feature="qa-omen-app")]
++        { self.omen_app=None; }
+         self.world = World::new(seed);
+         // Mesmo centro e ordem de prime do mundo normal. Somente o
+         // piloto oferece chunks naturais completos já validados antes
+@@ -1024,6 +1032,8 @@ impl App {
+             self.apply_respawn_position();
+         }
+         if !self.save_game() { return; }
++        #[cfg(feature="qa-omen-app")]
++        { self.omen_app=None;self.world.camaras.saved_omen=None;for d in &mut self.inactive{d.world.camaras.saved_omen=None;} }
+         self.refresh_worlds();
+         self.set_grab(false);
+         self.goto(ShellScreen::Title);
+@@ -1080,6 +1090,8 @@ impl App {
+     pub(super) fn on_player_death(&mut self) {
+         #[cfg(feature="qa-pearl-runtime")]
+         self.pearl_qa_owner_dead();
++        #[cfg(feature="qa-omen-app")]
++        if let Some(q)=self.omen_app.as_mut(){q.omen.clear();}
+         self.nausea_camera = Default::default();
+         self.detach_vehicle();
+         self.player.on_ladder = false;
+diff --git a/jogo/src/save.rs b/jogo/src/save.rs
+index be1b444..6ca4b23 100644
+--- a/jogo/src/save.rs
++++ b/jogo/src/save.rs
+@@ -1354,6 +1354,8 @@ fn game_to_bytes_with_discoveries_inner(
+ ) -> Result<Vec<u8>,SaveError> {
+     validate_live_hives_mode(packed,Some(player),world,extras,others)?;
+     cerco_profile::validate_mansion_live(world,extras,others)?;
++    #[cfg(feature="qa-omen-app")]
++    camaras::validate_live_omen(world,others)?;
+     let encoded=if progress.known.is_empty() && progress.criteria.is_empty() { None }
+         else { Some(progress.encode().ok_or(SaveError::CorruptChunk)?) };
+     let base=game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref(),packed);
+diff --git a/jogo/src/save/camaras.rs b/jogo/src/save/camaras.rs
+index 151d7e6..534ca04 100644
+--- a/jogo/src/save/camaras.rs
++++ b/jogo/src/save/camaras.rs
+@@ -3,6 +3,37 @@
+ use super::*;
+ use crate::camara_desafio::{plano, Ciclo, Estado, RECARGA, TRIAL_OMEN_I_TICKS};
+ pub(super) const VERSION: u32 = u32::from_le_bytes(*b"CAM1");
++/// Only the private App feature recognizes discriminator 2. The original
++/// flag reader accepts 0/1 and rejects new snapshots before room parsing.
++#[cfg(feature="qa-omen-app")]
++const OMEN_TAG:&[u8;4]=b"OMN1";
++#[cfg(feature="qa-omen-app")]
++const OMEN2_TAG:&[u8;4]=b"OMN2";
++#[cfg(feature="qa-omen-app")]
++pub(super) fn validate_live_omen(world:&World,others:&[(&World,&SaveExtras<'_>)])->Result<(),SaveError>{
++    for w in std::iter::once(world).chain(others.iter().map(|o|o.0)){
++        if let Some(record)=w.camaras.saved_omen{
++            if w.camaras.pressagio||w.camaras.agouro!=0||w.cerco.pressagio!=0.||record.restore(w).is_none(){return Err(SaveError::CorruptChunk);}
++        }
++    }
++    Ok(())
++}
++#[cfg(feature="qa-omen-app")]
++fn write_omen(out:&mut Vec<u8>,record:crate::omen_qa::SavedOmen){
++    use crate::omen_qa::Phase;
++    let (kind,level,ticks,origin,center)=match record.phase{
++        Phase::None=>(0,0,0,Vec3::ZERO,IVec3::new(0,0,0)),
++        Phase::Bad{level,ticks}=>(1,level,ticks,Vec3::ZERO,IVec3::new(0,0,0)),
++        Phase::Raid{level,ticks,origin,center}=>(2,level,u32::from(ticks),origin,center),
++        Phase::Trial{level,ticks}=>(3,level,ticks,Vec3::ZERO,IVec3::new(0,0,0)),
++    };
++    let extended=record.remainder!=0||record.pending();
++    out.extend(if extended{OMEN2_TAG}else{OMEN_TAG});ou

@@ -1,0 +1,531 @@
+diff --git a/docs/QA-ASTRA-OMEN-APP.md b/docs/QA-ASTRA-OMEN-APP.md
+new file mode 100644
+index 0000000..e172b92
+--- /dev/null
++++ b/docs/QA-ASTRA-OMEN-APP.md
+@@ -0,0 +1,9 @@
++# Bancada interna App: Agouro compartilhado (não é prévia)
++
++Base ac535057. Reusa omen_qa::Omen e RaidExpiry, sem novas classes de efeito, timer paralelo, registro/item/versionamento global. A feature qa-omen-app não pertence aos flags de pacote. Só o slug qa-agouro-compartilhado, seed1000, marca residente e marcadores próprios sob binding T autenticado admitem a sessão. Sem autorização de T, sem sessão. O teste roda o seletor T real em pacote sintético e injeta o root validado (não altera OnceLock global).
++
++Mojang documenta que a garrafa consumida aplica Mau Presságio (100 min), quebra sem vidro retornado, capitão morto fora das ondas dá garrafa, Raid Omen demora 30 s a partir da posição adquirida e leite interrompe, Trial Omen dura 15 min × nível. [Java 1.21](https://feedback.minecraft.net/hc/en-us/articles/27547857163917-Minecraft-Java-Edition-1-21-Tricky-Trials), [Trial Spawner](https://www.minecraft.net/ja-jp/article/trial-spawner), [Java 1.20.5](https://www.minecraft.net/fi-fi/article/minecraft-java-edition-1-20-5) especificam detecção de 14 blocos e linha de visão. Usamos subconjunto adjacente ≤2.5, raio residente desobstruído para a matriz de sala real, não sombrio, sem recarga. Não extrapola todos raios/recarga/ordenação/prioridades Java. Auditoria do loot 1.21.1 anterior confirmou amplificadores 0..4; somente o capitão de fixture de nível I conhecido dá a garrafa atual sem metadata. Nenhum RNG natural é fabricado.
++
++A ingestão passa por use_right/drink_tick, conclui em 32 passos de 0,05 s, e o leite pela transação real. Omen avança uma vez por tick concluído no loop farm_acc já existente (cap 0,1 s por update), não um relógio global provado e não garantia de 20 Hz de parede sob FPS baixo. A câmara lê só Trial ativo/detecção e não avança seu presságio/agouro legado. A fase Raid usa a origem capturada e reaproveita criação da onda existente. A aproximação ao motor de vilas, geração e composição de ondas antigas continua, sem alegar equivalência.
++
++Falta persistência exata. Esta bancada isolada não pode ser entregue como preview: um save ativo é recusado antes de tocar o arquivo; troca de save/portal durante fase ativa recusa, para não perder tempo/âncora. Morte limpa a fase. Legacy CER1/CAM1 normal não muda; sem sessão continua comportamento anterior. Uma cápsula comprovada para fase/nível/ticks/origem/centro, política de morte/dimensões, UI e testes completos seriam requisitos antes de promoção. Não alterar Geral27, normal, main, release, atualizador ou saves pessoais.
+diff --git a/docs/QA-ASTRA-OMEN-CLOCK-GRAFT.md b/docs/QA-ASTRA-OMEN-CLOCK-GRAFT.md
+new file mode 100644
+index 0000000..2e240e2
+--- /dev/null
++++ b/docs/QA-ASTRA-OMEN-CLOCK-GRAFT.md
+@@ -0,0 +1,9 @@
++# Agouro + bridge regional v3 (QA exclusivo)
++
++Base OMN1 `781abad0` comprovada, rebaseia os dez arquivos do patch v3 `b3d29bed` SHA-256 `9ceea44601170ab1479d7a728818ed074d921e426b757aa7afde8c68c2dab0f9` sobre a mesma fonte ac535. O planner de fração e snapping 20Hz do bridge permanece único (`plan_completed_frame`); `App::capture_qa_clock_frame` / `complete_qa_clock_frame` despacha uma vez no limite v3 existente, nunca no farm_acc. Binding/sessões mutuamente exclusivos, readiness antes/depois do frame: Playing, vivo, residente, mesma identidade, sem Loading/painel de avanços. Frame inválido não avança; sem sidecar regional paralelo no mundo Omen. O bridge regional conserva seu formato e Unknown de ocupação. A prova não afirma scheduler Java global nem FPS Acer.
++
++Mundos `qa-agouro-compartilhado` seed1000 e `qa-relogio-regional-app` seed910122 têm bindings assinados T distintos; não podem ser proprietários simultâneos. Omen só recebe lote de ticks concluídos; efeito começado por bebida no próprio frame não perde duração no lote anterior. Conversões Bad→Raid/Trial continuam subset original, apenas Overworld residente conhecido. Active phase permanece em todas dimensões, não depende do relógio solar; pausa/menu/loading não avançam. Expiração Raid fora do Overworld não está comprovada Java: âncora expirada (ticks0) entra quarentena persistente e nunca cria uma invasão em outra dimensão ou na volta. Sem garrafa natural nível aleatório. Leite no caminho real e status de nível I permanecem; sem promoção de IA/modelos/loot.
++
++OMN1 zero de fração conserva exatamente seu payload de 35B. OMN2 dentro do mesmo discriminador CAM1=2 tem 39B, explicitamente fração fixa u32 (<1e9) ou expiração em quarentena. OMN1 anterior migra resto0 sem inventar ticks; OMN2 de resto0 é canônico só para quarentena. Leitor antigo CAM1 sem nova feature rejeita tag2; antigo OMN1 rejeita novo marcador. CRC CAM1 cobre ambos. Snapshot Omen e fração gravados no único arquivo nativo (ativo/inativo Overworld), sem transação multiarquivo; App recusa carga fora da raiz assinada antes de trocar sessão. Path/raiz e origem verificadas no limite de salvar, sem IO por frame. Nenhum novo ID/versão numérica global.
++
++Gate exige testes App de 20/60Hz, lote de 5, pausa, drink32/efeito120000, Bad/Raid/Trial em três dimensões, reaberturas parciais, início de raid no 600 na origem, Trial18000, milk32, quarentena e controle byte-idêntico; mantém prova v3 App (incluindo morte/rollback) e OMN1/CAM1 reader. Linux+Windows. Testes de dimensão usam o swap real do App (mesmo do portal), sem alegar paridade de cada animação de viagem. Sem normal/main/Geral29/pacote.
+diff --git a/docs/QA-ASTRA-OMN1.md b/docs/QA-ASTRA-OMN1.md
+new file mode 100644
+index 0000000..62837c6
+--- /dev/null
++++ b/docs/QA-ASTRA-OMN1.md
+@@ -0,0 +1,9 @@
++# OMN1 — cápsula de agouro compartilhado, bancada interna
++
++Base de protótipo App 1b8dd5f8. Sem novo número de versão/ID. CAM1 mantém os bytes legados quando não há registro. No lugar da flag de Mau Presságio legado (0/1), o discriminador 2 só existe quando a feature separada qa-omen-app está compilada e há snapshot positivo. Leitor qa-camaras antigo recusa 2, sem reconstruir, sem perder estado. Agouro legado permanece zero. OMN1 tem 35 bytes fixos (tag, espécie de fase, nível, ticks, origem, centro, capitão já entregue). As salas antigas continuam em seguida, sem ambiguidade. Fase None só gravada com entrega positiva. Nível I é o único admitido; ticks válidos, pose finita e centro determinístico coerente com a origem, mesmo se a vila não estiver residente na leitura. CRC legado CAM1 cobre a cápsula. Writer falível do App valida antes de gravar.
++
++Sessão só abre em root T autenticado mais marcadores e mundo/seed/bloco próprios. Leitura de OMN1 sem escopo de App recusada antes de trocar a sessão. Save e saída ao menu usam caminho real do App, preservando fase ativa, posição da aquisição, countdown e entrega do capitão. Não elimina o bloqueio de viagem entre dimensões nesta bancada; não é prévia user-facing. A prova App testa Bad ativo, Raid com countdown restante2, Trial ativo, leite e fase vazia; mundo de controle byte idêntico. O gate usa leitor antigo qa-camaras sem qa-omen-app para recusar arquivo novo e ler/gravar arquivo comum idêntico. Não altera árvore Geral27 ou normal.
++
++Auditoria primária Java 1.21.1 do mesmo servidor/pin: OminousBottleItem.getUseDuration=32; finishUsingItem lê DataComponents.OMINOUS_BOTTLE_AMPLIFIER (default0), aplica Bad Omen120000 ticks, consome 1 sem recipiente. DataComponents.COMMON_ITEM_COMPONENTS confirma MAX_STACK_SIZE=64 e registro da garrafa não sobrescreve. O protótipo mantém exclusivamente nível I, não emula um sorteio de amplificador sem metadata.
++
++A propriedade de tick continua no hook provisório do farm_acc existente; substituir (não duplicar) somente quando a prova do relógio comum independente estiver verde. Java exato de níveis naturais, IA de ondas/cavaleiros, recarga/detecção geral, cross-dim, UI/consumo criativo e catálogo ficam fora do recorte. Sem promoção automática, release, atualizador, ou pacote.
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index d1b8145..a825cee 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -31,6 +31,8 @@ qa-barter-escrow = []
+ # Procedural End geometry from Muse, explicitly prepared disposable QA only.
+ qa-native-end-procedural = []
+ qa-camaras = []
++# Bancada isolada App; nunca nas flags de prévia geral.
++qa-omen-app = ["qa-camaras","qa-cidade-ancestral","qa-regional-clock-prototype"]
+ # Cidade Ancestral (PR #154): perfil experimental isolado, igual as
+ # Camaras; nao promove ao jogo normal.
+ qa-cidade-ancestral = []
+@@ -79,6 +81,8 @@ experimental-hidden-effects = ["experimental-beacon-overlap"]
+ # Reserved redstone block IDs and save profile; diagnostics only.
+ qa-redstone-block = []
+ qa-husk-fresh-evidence = []
++# Prototype only: dedicated authenticated headless clock, no App/runtime hook.
++qa-regional-clock-prototype = []
+ # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
+ # então `cargo test` roda rápido e sem GPU em qualquer máquina.
+ render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]
+@@ -158,3 +162,8 @@ required-features = ["qa-camaras"]
+ [[example]]
+ name = "astra_cidade"
+ required-features = ["qa-cidade-ancestral"]
++
++[[example]]
++name = "qa_omen_runtime_stage"
++path = "examples/qa_omen_runtime_stage.rs"
++required-features = ["qa-omen-app"]
+diff --git a/jogo/TESTE-REGIONAL-CLOCK-APP-QA.md b/jogo/TESTE-REGIONAL-CLOCK-APP-QA.md
+new file mode 100644
+index 0000000..dc13ac6
+--- /dev/null
++++ b/jogo/TESTE-REGIONAL-CLOCK-APP-QA.md
+@@ -0,0 +1,10 @@
++# QA clock bridge no App (não é scheduler global)
++
++Base carrier `47b74c9513b7eccd75d14d32122c92ce3a3dc9df` (protótipo headless validado no Windows; patch anterior reaplicado byte a byte como parte do candidato). Feature `qa-regional-clock-prototype` + `render`. Somente `T` autenticado pelo binding existente, marcador raiz dedicado, slug `qa-relogio-regional-app` e seed 910122 em mundo Survival **recém-criado**. Leitor do save nativo comum não consulta capsule; fora da sala e do escopo nenhuma sessão é criada. Sem IDs, versão DVXL, pacote, Geral27, `main`, alteração de água ou geração.
++
++- `App` possui um único `Session` opcional, reinicializado somente na criação nova; reabertura exige o checkpoint já existente, nunca deriva tempo de `DayCycle`. Outros relógios de subsistemas não são substituídos/declarados sincronizados. O hook recebe o quadro que chegou ao fim da atualização de jogo (antes da viagem de portal) se Playing, vivo, chunk do jogador residente e mesma identidade tanto antes quanto depois. Pause/menu/loading/ausência do chunk não acrescentam tempo. Não usa 600s do dia visual nem cria ticks para cada dimensão.
++- Acumulador lógico de 20 ticks/s: `dt` finito em [0,0,25] s, fração em unidade fixa de 1/10^9 tick, snap numérico somente a ≤256 unidades (12,8ns) da fronteira; até cinco ticks/quadro. Partições 20×0,05 e 60×1/60 completam 20 ticks e fração zero. Fora da política invalida a sessão (sem inventar backlog). É a autoridade **apenas do relógio regional QA**; a simulação real ainda opera por frames, não houve prova de todos os subsistemas/scheduler Java ou de chunks elegíveis. Enquanto houver qualquer tick sem lista completa de elegibilidade, ocupação é Unknown nas três dimensões e jamais inferida de residência. Nada conecta Husk/Omen nesse recorte.
++- O resultado real `SleepResult::Slept` (não cliques recusados) salta dia regional para próxima manhã Java, sem acrescentar tempo simulado nem apagar fração. Não usa fase visual como valor da idade; a decisão de permitir dormir nessa versão ainda é a regra visual preexistente. A troca dimensional usa o mesmo clock e só quadros ativos do destino acrescentam ticks. Lua deriva do dia Java. Dia visual não é alterado. O código não simula relógios separados/offline para as outras dimensões.
++- O save usa o escritor nativo já existente; a capsule `regional-app.rtc` é separada e encapsula o relógio do protótipo + fração, identidade SHA-256 do DVXL nativo completo, seed e diretório canônico, comprimentos e CRC. Pré-save valida que o par anterior continua idêntico; pós-save valida o nativo recém-gravado e troca a capsule por temporário + rename. Falha detectada tenta restaurar bytes do nativo anterior; criação interrompida ou crash entre os dois arquivos não é transação atômica e será recusado ao reabrir. Nenhum fallback, reset da idade ou leitura de mundo legado como novo. O primeiro save sem capsule em sala marcada fica explicitamente inválido para o relógio. Não há alterações ao codec nativo. O teste verifica hashes/reopens em ambiente temporário, incluindo nativo de outra sala com mesma seed e capsule ausente. Teste adicional injeta conflito após native commit, exige restaurar os bytes nativos anteriores e manter a capsule intacta; não afirma proteção contra queda de energia.
++
++Gate exige teste core de partições/fração/limite, regressões do protótipo (headless/codec/eligibilidade/custo), teste App real menu→update→morte sem ticks→sono→trocas dimensionais→save→reopen e compilação comum sem feature. O hook de retorno de ticks concluídos existe para prova futura; não serve ainda de scheduler global de mobs, Omen ou outros consumidores. Sem FPS medido.
+diff --git a/jogo/TESTE-REGIONAL-CLOCK-PROTOTIPO.md b/jogo/TESTE-REGIONAL-CLOCK-PROTOTIPO.md
+new file mode 100644
+index 0000000..3e7fe5b
+--- /dev/null
++++ b/jogo/TESTE-REGIONAL-CLOCK-PROTOTIPO.md
+@@ -0,0 +1,9 @@
++# QA regional clock: protótipo explícito, mundo descartável novo
++
++Base `ac535057fb97489c89e0d4e28970a825f4c812ed`. Feature `qa-regional-clock-prototype` somente no ensaio independente. Nenhuma ligação ao App, geração, Husk comum, `DayCycle`, Geral27/main, IDs ou versões DVXL. Fonte factual previamente auditada Java 1.21.1: [manifesto oficial](https://piston-meta.mojang.com/v1/packages/4716ef683133d703f02d4be1a8cea470c3b60808/1.21.1.json) e `TESTE-PHANTOM-REGRAS.md` (1.800 resultados bit-a-bit). Nenhum JAR/arte do original é buscado ou distribuído.
++
++* O relógio mundial reutiliza `JavaWorldClock`: uma chamada confirma um tick lógico concluído (20 Hz = 50 ms por tick, independente de frame/latência); soma simulação e, somente quando autorizado, dia. Um dia Java equivale a 24.000 ticks/1.200 s; `DayCycle` visual TechCraft equivale atualmente a 600 s, inicia em 0,08 e não será convertido para idade mundial. Sono aceito avança somente dia. Lua de oito fases usa dia inteiro Java. Tick inválido por overflow não tem efeito.
++* O mapa de ocupação esparso tem uma identidade por dimensão. Uma lista completa e verificável de chunks elegíveis é necessária a cada tick: presença em lista do scheduler de spawn, spawn natural permitido, jogador não espectador na dimensão a distância horizontal <128 blocos do centro (limite estrito), incremento único apesar de múltiplos jogadores. Os testes sintéticos reutilizam o predicado e armazenamento já existentes. O App atual usa `update(dt)` por frame, tempos independentes por subsistema e não fornece a fronteira global de tick/scheduler elegível. A API de admissão de ocupação existe **somente dentro dos testes**. `completed_tick_unknown_chunks` invalida a história, inclusive se o chunk estiver em memória; desconhecido jamais se torna zero nem é recriado por novas amostras. Nenhuma duração regional baseada em história desconhecida será calculada.
++* `qa_regional_clock` é exemplo headless (não incluído no jogo) e exige autenticação T real via `launch_root`, além do marcador `qa-regional-clock-root.txt`. `create` exige uma pasta inteira inexistente `qa-regional-clock-prototype` fora de `mundos`, cria um `World` nativo novo, imutável, com seed fixa, e `clock-0.rtc`. `demo` executa **fixture determinística de ticks concluídos** (13.000 ticks de dia, sono aceito, 3 ticks com dia congelado, 24.000 ticks de dia) e grava uma única vez `clock-1.rtc`. `reopen` lê esse checkpoint com idade 48000/simulado 37003, fase2/lua0,5, ocupação das três dimensões desconhecida. Não roda gameplay real. Uma queda entre gravações deixa a tentativa incompleta recusável; não sobrescreve o checkpoint anterior. Não aceita caminho arbitrário nem reinicialização de mundos/saves existentes.
++* Capsule separada (não é versão DVXL) verifica assinatura, seed, SHA-256 da fonte nativa imutável, SHA-256 do root canônico, três payloads com relógio comum já existente, comprimento/limites e CRC; unknown é representação distinta de mapa conhecido vazio. Até 4096 entradas por dimensão. Só checkpoints determinísticos 0/1 aceitos em disco; sem recuperação silenciosa. Não abre saves antigos, não altera fonte nativa; mudança no arquivo ou root invalida. Leitura/escrita de capsule independentes e não constituem transação de persistência do mundo real; esta é lacuna explícita para futura integração.
++* Gates: 192.000 ticks/fases, pausa/daylight/sleep/overflow, identidade de três dimensões, regras sintéticas e incerteza irreversível, codec estrito, processos reais com T autenticado e negativos, orçamento CPU p50/p95 por tick apenas no núcleo. Sem alegar FPS de Acer, paridade de scheduler, avanço real de todos os subsistemas ou paridade normal.
+diff --git a/jogo/examples/qa_omen_runtime_stage.rs b/jogo/examples/qa_omen_runtime_stage.rs
+new file mode 100644
+index 0000000..d76f0e9
+--- /dev/null
++++ b/jogo/examples/qa_omen_runtime_stage.rs
+@@ -0,0 +1,24 @@
++//! New disposable T-shaped source only; exact four output files.
++use jogo_voxel::{omen_stage_qa as q,shell};
++use std::{path::{Path,PathBuf},fs,io::Write};
++fn real(p:&Path,dir:bool)->bool{
++    let Ok(m)=fs::symlink_metadata(p)else{return false;};
++    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
++}
++fn create(p:&Path,bytes:&[u8])->std::io::Result<()>{let mut f=fs::OpenOptions::new().write(true).create_new(true).open(p)?;f.write_all(bytes)?;f.sync_all()}
++fn main()->Result<(),Box<dyn std::error::Error>>{
++    let mut args=std::env::args_os().skip(1);let root=PathBuf::from(args.next().ok_or("root QA ausente")?);if args.next().is_some(){return Err("somente raiz QA nova".into());}
++    if !root.is_absolute()||root.file_name().and_then(|n|n.to_str())!=Some("qa-end-nativo")||!real(&root,true)||!real(&root.join("mundos"),true)
++        ||!real(&root.join("atualizador.txt"),false)||!real(&root.join("techcraft-geral-root.txt"),false)
++        ||fs::read(root.join("atualizador.txt"))?!=b"off\n"||fs::read(root.join("techcraft-geral-root.txt"))?!=b"TECHCRAFT GERAL ROOT 1\nmode=T\n"{
++        return Err("root temporária QA T inválida".into());
++    }
++    let dir=root.join("mundos").join(q::SLUG);if fs::symlink_metadata(&dir).is_ok()||fs::symlink_metadata(root.join(q::ROOT_MARKER)).is_ok(){return Err("fixture existente; não sobrescrever".into());}
++    let fixture=q::build()?;fs::create_dir(&dir)?;
++    create(&dir.join(shell::WORLD_SAVE_FILE),&fixture.bytes)?;
++    create(&dir.join(shell::WORLD_META_FILE),format!("# Mundo do jogo voxel do David\nname=QA agouro compartilhado\nseed={}\nmode=survival\n",q::SEED).as_bytes())?;
++    create(&root.join(q::ROOT_MARKER),q::ROOT_MAGIC)?;create(&dir.join(q::WORLD_MARKER),q::WORLD_MAGIC)?;
++    let l=fixture.layout;println!("OMEN_RUNTIME_STAGE_OK seed={} bottles={} milk={} villagers={} red_steps={} blue_steps={} ladder={} new_room=1",q::SEED,q::BOTTLES,q::MILK,fixture.villagers,l.red.len(),l.blue.len(),l.neutral.y-l.shaft.y+2);
++    println!("OMEN_ROUTE neutral={:?} raid={:?} yellow_landing={:?} trial={:?}",l.neutral,l.raid,l.landing,l.trial);Ok(())
++}
+diff --git a/jogo/examples/qa_regional_clock.rs b/jogo/examples/qa_regional_clock.rs
+new file mode 100644
+index 0000000..130a057
+--- /dev/null
++++ b/jogo/examples/qa_regional_clock.rs
+@@ -0,0 +1,11 @@
++#[cfg(feature="qa-regional-clock-prototype")]
++fn main(){
++    use jogo_voxel::{launch_root,regional_clock_qa};
++    let command=std::env::args().nth(1).unwrap_or_default();
++    let result=launch_root::select_process().map_err(|e|format!("binding: {e:?}"))
++        .and_then(|binding|launch_root::install_process_binding(&binding).map_err(|e|format!("binding: {e:?}")))
++        .and_then(|_|regional_clock_qa::run_authenticated(&command).map_err(|e|format!("regional clock: {e:?}")));
++    match result{Ok(report)=>println!("{report}"),Err(e)=>{eprintln!("REGIONAL_CLOCK_PROCESS_REFUSED {e}");std::process::exit(2);}}
++}
++#[cfg(not(feature="qa-regional-clock-prototype"))]
++fn main(){eprintln!("REGIONAL_CLOCK_PROCESS_REFUSED feature off");std::process::exit(2);}
+diff --git a/jogo/qa/visual-b/prepare-omen-scene.ps1 b/jogo/qa/visual-b/prepare-omen-scene.ps1
+new file mode 100644
+index 0000000..af107f4
+--- /dev/null
++++ b/jogo/qa/visual-b/prepare-omen-scene.ps1
+@@ -0,0 +1,68 @@
++# Independent stage/copy contract for the proved level-I Omen T scene.
++# No package, executable, launcher or personal save is modified here.
++function Get-OmenSceneFiles {
++    @('qa-omen-app-root.txt','mundos/qa-agouro-compartilhado/meta.cfg','mundos/qa-agouro-compartilhado/mundo.dvxl','mundos/qa-agouro-compartilhado/qa-omen-app-world.txt')
++}
++function Assert-OmenReal([string]$Path,[bool]$Directory) {
++    $f=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
++    if($f.PSIsContainer -ne $Directory -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Invalid Omen path $Path"}
++    $f
++}
++function Assert-OmenMarkers([string]$Root) {
++    if([IO.File]::ReadAllText((Join-Path $Root 'qa-omen-app-root.txt')) -cne "TECHCRAFT QA OMEN APP ROOT 1`n" -or
++       [IO.File]::ReadAllText((Join-Path $Root 'mundos/qa-agouro-compartilhado/qa-omen-app-world.txt')) -cne "TECHCRAFT QA OMEN APP WORLD 1`n"){throw 'Invalid Omen root/world marker'}
++}
++function New-OmenSceneStage([string]$OmenStage,[string]$Examples,[string]$TempRoot) {
++    $ErrorActionPreference='Stop'
++    if(Test-Path -LiteralPath $OmenStage){throw 'Omen stage already exists; no overwrite'}
++    $examplesDir=Assert-OmenReal $Examples $true;$tempDir=Assert-OmenReal $TempRoot $true
++    $tool=Assert-OmenReal (Join-Path $examplesDir.FullName 'qa_omen_runtime_stage.exe') $false
++    $src=Join-Path $tempDir.FullName ('tc-omen-stage-'+[guid]::NewGuid().ToString('N')+'/qa-end-nativo')
++    [IO.Directory]::CreateDirectory((Join-Path $src 'mundos'))|Out-Null
++    [IO.File]::WriteAllText((Join-Path $src 'atualizador.txt'),"off`n",[Text.UTF8Encoding]::new($false))
++    [IO.File]::WriteAllText((Join-Path $src 'techcraft-geral-root.txt'),"TECHCRAFT GERAL ROOT 1`nmode=T`n",[Text.UTF8Encoding]::new($false))
++    $out=@(& $tool.FullName $src);$status=$LASTEXITCODE;$out|Out-Host
++    if($status -ne 0 -or -not($out -cmatch '^OMEN_RUNTIME_STAGE_OK seed=1000 bottles=3 milk=3 villagers=[1-9][0-9]* red_steps=[0-9]+ blue_steps=[0-9]+ ladder=[0-9]+ new_room=1$')){throw 'Omen preparer proof absent'}
++    $files=@(Get-OmenSceneFiles);$all=@(Get-ChildItem -LiteralPath $src -Recurse -Force)
++    if(@($all|Where-Object{$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count -ne 0 -or @($all|Where-Object{-not $_.PSIsContainer}).Count -ne 6){throw 'Unexpected Omen source entries'}
++    if([IO.File]::ReadAllText((Join-Path $src 'atualizador.txt')) -cne "off`n" -or [IO.File]::ReadAllText((Join-Path $src 'techcraft-geral-root.txt')) -cne "TECHCRAFT GERAL ROOT 1`nmode=T`n"){throw 'Preparer changed source identity'}
++    Assert-OmenMarkers $src
++    $hashes=@{};foreach($rel in $files){$f=Assert-OmenReal (Join-Path $src $rel) $false;if($f.Length -eq 0){throw 'Empty Omen file'};$hashes[$rel]=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
++    # Nothing is created until all source files have an exact whitelist and markers.
++    New-Item -ItemType Directory -Path $OmenStage -ErrorAction Stop|Out-Null
++    foreach($rel in $files){$dst=Join-Path $OmenStage $rel;[IO.Directory]::CreateDirectory((Split-Path -Parent $dst))|Out-Null;[IO.File]::Copy((Join-Path $src $rel),$dst,$false)
++        if((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hashes[$rel] -or (Get-FileHash -LiteralPath (Join-Path $src $rel) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hashes[$rel]){throw "Omen SHA mismatch $rel"}}
++    $rows=@($files|Sort-Object|ForEach-Object{"$($hashes[$_])  $_"})
++    [IO.File]::WriteAllText((Join-Path $OmenStage 'omen-manifest.sha256'),(($rows -join "`n")+"`n"),[Text.UTF8Encoding]::new($false))
++    Write-Host 'OMEN_SCENE_STAGE_OK worlds=1 files=4 source_unchanged=1'
++    @{Worlds=@('qa-agouro-compartilhado');Hashes=$hashes}
++}
++function Copy-OmenSceneToT([string]$OmenStage,[string]$TargetRoot) {
++    $ErrorActionPreference='Stop'
++    $stage=Assert-OmenReal $OmenStage $true;$target=Assert-OmenReal $TargetRoot $true
++    if($target.Name -cne 'qa-end-nativo'){throw 'Omen may only be assembled into T root'}
++    $null=Assert-OmenReal (Join-Path $target.FullName 'mundos') $true;$updater=Assert-OmenReal (Join-Path $target.FullName 'atualizador.txt') $false
++    if([IO.File]::ReadAllText($updater.FullName).Trim() -cne 'off'){throw 'Target updater must be off'}
++    # Assembler runs before launcher binding. If it already exists it must
++    # be an ordinary file with explicit T mode; never forge that binding.
++    $binding=Join-Path $target.FullName 'techcraft-geral-root.txt'
++    if(Test-Path -LiteralPath $binding){$null=Assert-OmenReal $binding $false;if([IO.File]::ReadAllText($binding) -cnotmatch '(?m)^mode=T\r?$'){throw 'Non-T target binding'}}
++    $expected=@(Get-OmenSceneFiles);$manifest=Assert-OmenReal (Join-Path $stage.FullName 'omen-manifest.sha256') $false
++    $all=@(Get-ChildItem -LiteralPath $stage.FullName -Recurse -Force)
++    if(@($all|Where-Object{$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count -ne 0 -or @($all|Where-Object{-not $_.PSIsContainer}).Count -ne 5){throw 'Unexpected Omen stage entries'}
++    Assert-OmenMarkers $stage.FullName
++    $hashes=@{};foreach($row in Get-Content -LiteralPath $manifest.FullName){
++        if($row -cnotmatch '^([0-9a-f]{64})  (.+)$'){throw 'Invalid Omen manifest row'};$hash=$Matches[1];$rel=$Matches[2]
++        if($rel -cnotin $expected -or $hashes.ContainsKey($rel)){throw 'Unlisted/duplicate Omen path'}
++        $src=Assert-OmenReal (Join-Path $stage.FullName $rel) $false;if((Get-FileHash -LiteralPath $src.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash){throw "Omen source changed $rel"};$hashes[$rel]=$hash
++    }
++    if($hashes.Count -ne 4){throw 'Incomplete Omen manifest'}
++    foreach($rel in @('qa-omen-app-root.txt','mundos/qa-agouro-compartilhado','omen-manifest.sha256')){if(Test-Path -LiteralPath (Join-Path $target.FullName $rel)){throw "Omen target collision $rel"}}
++    $manifestHash=(Get-FileHash -LiteralPath $manifest.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
++    foreach($rel in $expected){$dst=Join-Path $target.FullName $rel;[IO.Directory]::CreateDirectory((Split-Path -Parent $dst))|Out-Null;[IO.File]::Copy((Join-Path $stage.FullName $rel),$dst,$false)
++        if((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hashes[$rel] -or (Get-FileHash -LiteralPath (Join-Path $stage.FullName $rel) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hashes[$rel]){throw "Omen copy SHA mismatch $rel"}}
++    [IO.File]::Copy($manifest.FullName,(Join-Path $target.FullName 'omen-manifest.sha256'),$false)
++    if((Get-FileHash -LiteralPath (Join-Path $target.FullName 'omen-manifest.sha256') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifestHash -or (Get-FileHash -LiteralPath $manifest.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifestHash){throw 'Omen manifest copy mismatch'}
++    Write-Host 'OMEN_SCENE_T_COPY_OK worlds=1 files=4 source_unchanged=1 T_only=1'
++    @{Worlds=@('qa-agouro-compartilhado');Hashes=$hashes;ManifestSha256=$manifestHash}
++}
+diff --git a/jogo/qa/visual-b/testa-omen-scene-stage.ps1 b/jogo/qa/visual-b/testa-omen-scene-stage.ps1
+new file mode 100644
+index 0000000..6070f68
+--- /dev/null
++++ b/jogo/qa/visual-b/testa-omen-scene-stage.ps1
+@@ -0,0 +1,51 @@
++param([string]$Examples,[string]$TestExe,[string]$TempRoot,[string]$SourceCommit)
++$ErrorActionPreference='Stop'
++. (Join-Path $PSScriptRoot 'prepare-omen-scene.ps1')
++if($SourceCommit -cnotmatch '^[0-9a-f]{40}$'){throw 'Invalid source identity'}
++$base=Join-Path (Assert-OmenReal $TempRoot $true).FullName ('tc-omen-proof-'+[guid]::NewGuid().ToString('N'))
++[IO.Directory]::CreateDirectory($base)|Out-Null
++$stage=Join-Path $base 'stage';$staged=New-OmenSceneStage $stage $Examples $base
++$package=Join-Path $base 'process';$root=Join-Path $package 'qa-end-nativo'
++[IO.Directory]::CreateDirectory((Join-Path $root 'mundos'))|Out-Null
++[IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),"off`n",[Text.UTF8Encoding]::new($false))
++# Negative copy roots must fail before creating any Omen files.
++foreach($leaf in @('mundo-livre','mundo-nascentes-piloto','A','B')){
++    $bad=Join-Path $base $leaf;[IO.Directory]::CreateDirectory((Join-Path $bad 'mundos'))|Out-Null
++    [IO.File]::WriteAllText((Join-Path $bad 'atualizador.txt'),"off`n",[Text.UTF8Encoding]::new($false));$refused=$false
++    try{$null=Copy-OmenSceneToT $stage $bad}catch{$refused=$true}
++    if(-not $refused -or (Test-Path -LiteralPath (Join-Path $bad 'qa-omen-app-root.txt'))){throw "Non-T copy accepted $leaf"}
++}
++$copied=Copy-OmenSceneToT $stage $root
++$refused=$false;try{$null=Copy-OmenSceneToT $stage $root}catch{$refused=$true};if(-not $refused){throw 'Duplicate Omen copy accepted'}
++$corrupt=Join-Path $base 'corrupt-stage';Copy-Item -LiteralPath $stage -Destination $corrupt -Recurse
++[IO.File]::WriteAllText((Join-Path $corrupt 'qa-omen-app-root.txt'),"wrong`n",[Text.UTF8Encoding]::new($false))
++$other=Join-Path $base 'other/qa-end-nativo';[IO.Directory]::CreateDirectory((Join-Path $other 'mundos'))|Out-Null;[IO.File]::WriteAllText((Join-Path $other 'atualizador.txt'),"off`n",[Text.UTF8Encoding]::new($false))
++$refused=$false;try{$null=Copy-OmenSceneToT $corrupt $other}catch{$refused=$true};if(-not $refused -or (Test-Path -LiteralPath (Join-Path $other 'qa-omen-app-root.txt'))){throw 'Corrupt stage copied'}
++# Actual test-harness process uses production launcher selector with a hash
++# bound executable. Synthetic .jar only tests path/ext; assets disabled.
++$exe=Join-Path $package 'techcraft-omen-test.exe';[IO.File]::Copy((Assert-OmenReal $TestExe $false).FullName,$exe,$false)
++# G29 production binding verifies all prior scene presence; fixture-only sentinels satisfy the selector, not world decoding.
++foreach($slug in @('qa-camara-da-patina','qa-cidade-do-silencio','qa-end-procedural','qa-pearl-clock','qa-mansao-nativa')){
++    $f=Join-Path $root ('mundos/'+$slug);[IO.Directory]::CreateDirectory($f)|Out-Null
++    foreach($n in @('meta.cfg','mundo.dvxl')){[IO.File]::WriteAllText((Join-Path $f $n),'selector fixture only',[Text.UTF8Encoding]::new($false))}
++}
++foreach($pair in @(('qa-astra-root.txt','TECHCRAFT QA ASTRA ROOT 1'),('qa-end-procedural.txt','TECHCRAFT QA END PROCEDURAL 1'),('qa-pearl-root.txt','TECHCRAFT QA PEARL ROOT 1'),('mundos/qa-pearl-clock/qa-pearl-world.txt','TECHCRAFT QA PEARL ROOM 1'))){
++    [IO.File]::WriteAllText((Join-Path $root $pair[0]),($pair[1]+"`n"),[Text.UTF8Encoding]::new($false))
++}
++$exeHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant();$tipo='previa-geral-29'
++[IO.File]::WriteAllText((Join-Path $package 'previa-manifesto.json'),(@{tipo=$tipo;fonte=$SourceCommit;sha256=('a'*64);sha256_qa=$exeHash}|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
++[IO.File]::WriteAllText((Join-Path $root 'techcraft-geral-root.txt'),"TECHCRAFT GERAL ROOT 1`nmode=T`ntipo=$tipo`nsource=$SourceCommit`nexe_sha256=$exeHash`nrelative=qa-end-nativo`n",[Text.UTF8Encoding]::new($false))
++[IO.File]::WriteAllText((Join-Path $root 'omen-stage-process-only.txt'),"TECHCRAFT OMEN PROCESS QA 1`n",[Text.UTF8Encoding]::new($false))
++$jar=Join-Path $package 'fixture.jar';[IO.File]::WriteAllText($jar,'synthetic path only',[Text.UTF8Encoding]::new($false))
++Get-ChildItem Env:TECHCRAFT_QA_* -ErrorAction SilentlyContinue|ForEach-Object{Remove-Item -LiteralPath ('Env:'+$_.Name)}
++$env:TECHCRAFT_GERAL_LAUNCH_MODE='T';$env:TECHCRAFT_GERAL_LAUNCH_ROOT=$root;$env:TECHCRAFT_UPDATE_URL='off';$env:TECHCRAFT_JAVA_REF=$jar
++$env:TECHCRAFT_QA_END_NATIVO_ROOT=$root;$env:TECHCRAFT_QA_PHANTOM_ROOT=$root;$env:TECHCRAFT_QA_PHANTOM_TIMING='1';$env:TECHCRAFT_QA_PHANTOM_NATURAL='1';$env:TECHCRAFT_QA_ICONES='1'
++$env:TECHCRAFT_TEST_OMEN_STAGE_PROCESS='1';$env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off'
++Push-Location $root
++try{$out=@(& $exe --exact render::omen_app_qa::tests::omen_prepared_stage_real_process --nocapture --test-threads=1);$status=$LASTEXITCODE;$out|Out-Host}finally{Pop-Location}
++if($status -ne 0 -or -not($out -cmatch '^(test .* \.\.\. )?OMEN_PREPARED_PROCESS_OK production_T=1 path_refused=1 marker_refused=1 safe_route=1 bad120000=1 raid600=1 trial18000=1 drink32=2 milk32=2 active_reopens=2 control_unchanged=1$')){throw 'Real process Omen proof failed'}
++foreach($rel in $staged.Hashes.Keys){if((Get-FileHash -LiteralPath (Join-Path $stage $rel) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $staged.Hashes[$rel]){throw 'Omen stage changed by App'}}
++if((Get-FileHash -LiteralPath (Join-Path $stage 'omen-manifest.sha256') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $copied.ManifestSha256){throw 'Omen stage manifest changed'}
++Write-Host 'OMEN_STAGE_CONTRACT_OK T_only=1 nonT_refused=4 duplicate_refused=1 corrupt_refused=1 process=1 source_unchanged=1'
++# Feature-off reader uses the original untouched stage, not the mutated process copy.
++if($env:GITHUB_ENV){"TECHCRAFT_TEST_OMEN_STAGE_NATIVE=$(Join-Path $stage 'mundos/qa-agouro-compartilhado/mundo.dvxl')"|Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding utf8}
+diff --git a/jogo/src/camara_desafio/combate.rs b/jogo/src/camara_desafio/combate.rs
+index 08dd1d5..0147833 100644
+--- a/jogo/src/camara_desafio/combate.rs
++++ b/jogo/src/camara_desafio/combate.rs
+@@ -104,6 +104,11 @@ pub fn tick(
+     r: &mut Redstone,
+     dt: f32,
+ ) -> Vec<IVec3> {
++    tick_with_omen(w,p,s,mobs,r,dt,None)
++}
++/// Isolated shared App Omen branch. `None` is the exact legacy path;
++/// Some(_) is a read-only Trial observation and never advances a timer.
++pub(crate) fn tick_with_omen(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,dt:f32,shared:Option<bool>)->Vec<IVec3>{
+     let mut edits = vec![];
+     let estado = &mut w.camaras;
+     estado.arena.tempo += dt.min(0.25);
+@@ -112,7 +117,7 @@ pub fn tick(
+     }
+     estado.arena.tempo -= 0.05;
+     estado.tick = estado.tick.saturating_add(1);
+-    estado.agouro = estado.agouro.saturating_sub(1);
++    if shared.is_none(){estado.agouro = estado.agouro.saturating_sub(1);}
+     let sala = local(w, p.pos);
+     let atual = sala.map(|(c, _)| (c.x, c.z));
+     if w.camaras.arena.sala != atual {
+@@ -144,11 +149,11 @@ pub fn tick(
+     c.ultimo_tick = e.tick;
+     let a = &mut e.arena;
+     a.relogio = a.relogio.wrapping_add(1);
+-    if c.espera == 0 && e.pressagio {
++    if shared.is_none() && c.espera == 0 && e.pressagio {
+         e.pressagio = false;
+         e.agouro = TRIAL_OMEN_I_TICKS;
+     }
+-    c.entrar(1, e.agouro > 0);
++    c.entrar(1, shared.unwrap_or(e.agouro > 0));
+     if c.onda() {
+         let vento = c.restantes % 2 == 1;
+         let pos = Vec3::new(
+diff --git a/jogo/src/camara_desafio/mod.rs b/jogo/src/camara_desafio/mod.rs
+index 133b58d..de1b5a5 100644
+--- a/jogo/src/camara_desafio/mod.rs
++++ b/jogo/src/camara_desafio/mod.rs
+@@ -336,6 +336,7 @@ pub struct Estado {
+     pub salas: BTreeMap<(i32, i32), Ciclo>,
+     pub pressagio: bool,
+     pub agouro: u32,
++    #[cfg(feature="qa-omen-app")] pub(crate) saved_omen:Option<crate::omen_qa::SavedOmen>,
+     pub(crate) tick: u64,
+     pub(crate) arena: combate::Arena,
+ }
+diff --git a/jogo/src/cerco.rs b/jogo/src/cerco.rs
+index 50aac05..1ee3375 100644
+--- a/jogo/src/cerco.rs
++++ b/jogo/src/cerco.rs
+@@ -427,6 +427,8 @@ impl Estado {
+         Evento::Onda(n)
+     }
+ 
++    #[cfg(feature="qa-omen-app")]
++    pub(crate) fn qa_omen_center_for_origin(&self,w:&World,origin:Vec3)->Option<IVec3>{self.vila_perto(w,origin)}
+     fn vila_perto(&self, w: &World, jogador: Vec3) -> Option<IVec3> {
+         let q = jogador.block_pos();
+         let (rx, rz) = crate::village::region_of(q.x, q.z);
+diff --git a/jogo/src/launch_root.rs b/jogo/src/launch_root.rs
+index f5a9ee0..012b045 100644
+--- a/jogo/src/launch_root.rs
++++ b/jogo/src/launch_root.rs
+@@ -365,3 +365,25 @@ fn geral29_mansion_scope_retains_pearl_and_dual_identity(){
+     std::fs::remove_file(mansion.join("meta.cfg")).unwrap();assert!(mansion_scene_scope(&root).is_err());
+     println!("GERAL29_MANSION_SCOPE_OK dual_required=1 mansion_required=1 missing_refused=3 pearl_preserved=1");
+ }
++
++/// Test-only synthetic package. Exercises the actual T selector (exe hash,
++/// root marker, exact flags/tree) without touching the process OnceLock.
++#[cfg(all(test,feature="qa-omen-app"))]
++pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
++    let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
++    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest)};
++    fs::write(&exe,code).map_err(|_|Error::Io)?;
++    fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
++    for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
++    for slug in ["qa-camara-da-patina","qa-cidade-do-silencio","qa-end-procedural"]{let scene=root.join("mundos").join(slug);fs::create_dir_all(&scene).map_err(|_|Error::Io)?;for file in ["meta.cfg","mundo.dvxl"]{fs::write(scene.join(file),b"selector fixture only").map_err(|_|Error::Io)?;}}
++    fs::write(root.join(ROOT_MARKER),marker(&m,"T","qa-end-nativo")).map_err(|_|Error::Io)?;
++    fs::write(root.join("atualizador.txt"),"off").map_err(|_|Error::Io)?;
++    let mut e=HashMap::new();e.insert(MODE_ENV.into(),"T".into());e.insert(ROOT_ENV.into(),root.as_os_str().into());e.insert("TECHCRAFT_UPDATE_URL".into(),"off".into());
++    for k in T_ROOT_FLAGS.iter().take(2){e.insert((*k).into(),root.as_os_str().into());}
++    for k in T_BOOL_FLAGS{e.insert(k.into(),"1".into());}
++    // Selector checks only the absolute real .jar path. No local catalog
++    // decode or third-party asset is part of this synthetic package.
++    let jar=package.join("fixture.jar");fs::write(&jar,b"synthetic path only").map_err(|_|Error::Io)?;
++    e.insert("TECHCRAFT_JAVA_REF".into(),jar.as_os_str().into());
++    select(&exe,root,&Env(e))
++}
+diff --git a/jogo/src/lib.rs b/jogo/src/lib.rs
+index e71c5c6..874b1c0 100644
+--- a/jogo/src/lib.rs
++++ b/jogo/src/lib.rs
+@@ -8,6 +8,8 @@
+ pub mod camara_desafio;
+ #[cfg(feature="qa-camaras")]
+ pub mod omen_qa;
++#[cfg(feature="qa-omen-app")]
++pub mod omen_stage_qa;
+ #[cfg(feature="qa-cidade-ancestral")]
+ pub mod cidade_ancestral;
+ pub mod alchemy;
+@@ -84,6 +86,8 @@ pub mod crafting;
+ pub mod compass;
+ pub mod diag;
+ pub mod launch_root;
++#[cfg(feature="qa-regional-clock-prototype")]
++pub mod regional_clock_qa;
+ pub mod digital;
+ pub mod dimension;
+ pub mod ecossistema;
+diff --git a/jogo/src/omen_qa.rs b/jogo/src/omen_qa.rs
+index 43daac1..3082b25 100644
+--- a/jogo/src/omen_qa.rs
++++ b/jogo/src/omen_qa.rs
+@@ -1,5 +1,5 @@
+ //! Omen state machine for the existing isolated QA feature (Java 1.21.1).
+-//! ONE clock owned by the caller, never Native save or App. Evidence:
++//! ONE clock owned by the caller. Isolated optional CAM1 capsule under qa-omen-app. Evidence:
+ //! official Java 1.21 launch notes: Ominous Bottle grants 100 min,
+ //! Raid Omen 30 s at acquisition position, Trial Omen 15 min per level;
+ //! milk cancels Raid Omen. No new ItemIds or save versions.
+@@ -26,6 +26,41 @@ pub enum Phase {
+     Trial{level:u8,ticks:u32},
+ }
+ 
++/// Positive snapshot from one signed QA session. No ordinary save state.
++#[cfg(feature="qa-omen-app")]
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub(crate) struct SavedOmen{pub phase:Phase,pub captain_claimed:bool,pub remainder:u32}
++#[cfg(feature="qa-omen-app")]
++pub(crate) const APP_SEED:u64=1000;
++#[cfg(feature="qa-omen-app")]
++pub(crate) const APP_MARK:IVec3=IVec3::new(1,140,1);
++#[cfg(feature="qa-omen-app")]
++pub(crate) fn signed_world(w:&World)->bool{
++    w.seed==APP_SEED&&w.dimension==crate::dimension::Dimension::Overworld&&w.is_resident(APP_MARK)&&w.get_block(APP_MARK)==crate::block::GOLD_BLOCK
++}
++#[cfg(feature="qa-omen-app")]
++impl SavedOmen{
++    /// Level I only. Raid ticks0 is a quarantined expiry, not an active effect.
++    /// Acquisition center is deterministic even if the village is unloaded
++    /// or its villagers have died (the expiry adapter rechecks admission).
++    pub(crate) fn pending(self)->bool{matches!(self.phase,Phase::Raid{ticks:0,..})}
++    pub(crate) fn restore(self,w:&World)->Option<Omen>{
++        if !signed_world(w)||!crate::regional_clock_qa::valid_frame_remainder(self.remainder){return None;}
++        let valid=match self.phase{
++            Phase::None=>self.captain_claimed||self.remainder!=0,
++            Phase::Bad{level:1,ticks} => (1..=BAD_TICKS).contains(&ticks),
++            Phase::Trial{level:1,ticks} => (1..=TRIAL_TICKS_PER_LEVEL).contains(&ticks),
++            Phase::Raid{level:1,ticks,origin,center} => ticks<=RAID_TICKS
++                && origin.x.is_finite()&&origin.y.is_finite()&&origin.z.is_finite()
++                && origin.x.abs()<=30_000_000.&&origin.z.abs()<=30_000_000.
++                && (0.0..crate::chunk::WORLD_HEIGHT as f32).contains(&origin.y)
++                && w.cerco.qa_omen_center_for_origin(w,origin)==Some(center),
++            _=>false,
++        };
++        valid.then_some(Omen{phase:if self.pending(){Phase::None}else{self.phase}})
++    }
++}
++
+ /// No second independent Bad/Raid/Trial timer. Private storage prevents
+ /// invalid state injection; callers observe a copy of the current phase.
+ #[derive(Debug)]
+diff --git a/jogo/src/omen_stage_qa.rs b/jogo/src/omen_stage_qa.rs
+new file mode 100644
+index 0000000..4a2e00f
+--- /dev/null
++++ b/jogo/src/omen_stage_qa.rs
+@@ -0,0 +1,124 @@
++//! Disposable Omen fixture builder, never called by gameplay or worldgen.
++//! Uses the proved seed, existing ordinary village materialization and actual
++//! chamber plan. All geometry is a private test route, not vanilla structure.
++use crate::{block::{self,BlockId,AIR,STONE,GLASS,GLOWSTONE,GOLD_BLOCK,LADDER_SOUTH},
++    camara_desafio as cd,chunk::ChunkPos,dye_palette::DyeColor,
++    item::{ItemRegistry,ItemStack,ITEM_MILK_BUCKET,ITEM_IRON_SWORD,ITEM_SHIELD,ITEM_BREAD},
++    math::{IVec3,Vec3},mobs::MobKind,save::{self,PlayerSave,SaveExtras,VillageSave},
++    survival::SurvivalState,village::{self,VillageState},world::World};
++use std::collections::{HashMap,HashSet,VecDeque};
++pub const SEED:u64=crate::omen_qa::APP_SEED;
++pub const SLUG:&str="qa-agouro-compartilhado";
++pub const ROOT_MARKER:&str="qa-omen-app-root.txt";
++pub const WORLD_MARKER:&str="qa-omen-app-world.txt";
++pub const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP ROOT 1\n";
++pub const WORLD_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP WORLD 1\n";
++pub const BOTTLES:u8=3;
++pub const MILK:u8=3;
++#[derive(Clone,Debug)]
++pub struct Layout{
++    pub village:IVec3,pub neutral:IVec3,pub raid:IVec3,pub matrix:IVec3,pub shaft:IVec3,
++    pub landing:IVec3,pub trial:IVec3,pub chamber:ChunkPos,pub chamber_y:i32,
++    pub red:Vec<IVec3>,pub blue:Vec<IVec3>,pub booth:IVec3,
++}
++pub fn feet(p:IVec3)->Vec3{Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5)}
++fn line(a:IVec3,b:IVec3)->Vec<IVec3>{
++    let mut p=a;let mut out=vec![p];while p!=b{if p.x!=b.x{p.x+=(b.x-p.x).signum();}else{p.z+=(b.z-p.z).signum();}out.push(p);}out
++}
++fn blue_path(start:IVec3,end:IVec3,red:&[IVec3])->Option<Vec<IVec3>>{
++    if start.y!=end.y||red.contains(&end){return None;}
++    let mut forbid:HashSet<_>=red.iter().copied().skip(1).collect();forbid.insert(end+IVec3::new(0,0,-1));if forbid.contains(&start){return None;}let mut queue=VecDeque::from([start]);let mut prev=HashMap::from([(start,start)]);
++    let x0=start.x.min(end.x)-8;let x1=start.x.max(end.x)+8;let z0=start.z.min(end.z)-8;let z1=start.z.max(end.z)+8;
++    while let Some(p)=queue.pop_front(){
++        if p==end{let mut path=vec![p];let mut q=p;while q!=start{q=prev[&q];path.push(q);}path.reverse();return Some(path);}
++        for d in [IVec3::new(1,0,0),IVec3::new(-1,0,0),IVec3::new(0,0,1),IVec3::new(0,0,-1)]{
++            let n=p+d;if n.x<x0||n.x>x1||n.z<z0||n.z>z1||forbid.contains(&n)||prev.contains_key(&n){continue;}prev.insert(n,p);queue.push_back(n);
++        }
++    }None
++}
++pub fn layout()->Result<Layout,&'static str>{
++    let c=village::village_center(SEED,(0,0)).ok_or("vila comprovada ausente")?;let y=c.y+1;
++    let mut best:Option<(usize,Layout)>=None;
++    for rz in (c.z.div_euclid(256)-1)..=(c.z.div_euclid(256)+1){for rx in (c.x.div_euclid(256)-1)..=(c.x.div_euclid(256)+1){
++        let(cp,cy,mirror)=cd::plano(SEED,rx,rz);let mx=if mirror{7}else{8};
++        let matrix=IVec3::new(cp.x*16+mx,cy+1,cp.z*16+5);let shaft=IVec3::new(matrix.x,matrix.y,matrix.z-3);
++        let landing=shaft+IVec3::new(2,9,0);let top=IVec3::new(shaft.x,y,shaft.z);
++        if y-landing.y<8||(feet(landing)-feet(c)).length()<=35.{continue;}
++        for dir in [IVec3::new(1,0,0),IVec3::new(-1,0,0),IVec3::new(0,0,1),IVec3::new(0,0,-1)]{
++            let neutral=IVec3::new(c.x+dir.x*40,y,c.z+dir.z*40);let raid=IVec3::new(c.x+dir.x*2,y,c.z+dir.z*2);
++            if (neutral.x-top.x).abs()+(neutral.z-top.z).abs()>196{continue;}
++            let red=line(neutral,raid);let Some(blue)=blue_path(neutral,top,&red)else{continue;};
++            if blue.len()>200||blue.len()<6{continue;}
++            let booth=raid+IVec3::new(-dir.z*5,0,dir.x*5);
++            if blue.iter().any(|p|(p.x-booth.x).abs()<=2&&(p.z-booth.z).abs()<=2){continue;}
++            let trial=matrix+IVec3::new(0,0,-2);let score=blue.len()+(y-shaft.y)as usize;
++            let l=Layout{village:c,neutral,raid,matrix,shaft,landing,trial,chamber:cp,chamber_y:cy,red,blue,booth};
++            if best.as_ref().is_none_or(|(old,_)|score<*old){best=Some((score,l));}
++        }
++    }}
++    best.map(|(_,l)|l).ok_or("nenhuma rota QA próxima e segura")
++}
++fn set(w:&mut World,p:IVec3,b:BlockId){w.set_block_quiet(p,b);}
++fn build_walkway(w:&mut World,l:&Layout){
++    let mut walk=HashMap::new();
++    for dx in -2..=2{for dz in -2..=2{walk.insert(l.neutral+IVec3::new(dx,0,dz),DyeColor::Yellow.block());}}
++    for p in &l.red{walk.insert(*p,DyeColor::Red.block());}for p in &l.blue{walk.insert(*p,DyeColor::Blue.block());}
++    walk.insert(l.neutral,GOLD_BLOCK);
++    for (&p,&floor) in &walk{
++        set(w,p+IVec3::new(0,-1,0),floor);for h in 0..3{set(w,p+IVec3::new(0,h,0),AIR);}
++        set(w,p+IVec3::new(0,3,0),if (p.x+p.z).rem_euclid(7)==0{GLOWSTONE}else{STONE});
++        for d in [IVec3::new(1,0,0),IVec3::new(-1,0,0),IVec3::new(0,0,1),IVec3::new(0,0,-1)]{
++            if !walk.contains_key(&(p+d)){f
