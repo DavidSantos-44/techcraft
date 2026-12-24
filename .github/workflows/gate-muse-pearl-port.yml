@@ -22,27 +22,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: "Materialize exact source tree (no branch mutation)"
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD~2)" = ac535057fb97489c89e0d4e28970a825f4c812ed
-          test "$(git rev-parse HEAD^)" = d4d25896acab696f33035d94f03829b9e5d6e45f
+          test "$(git rev-parse HEAD~3)" = ac535057fb97489c89e0d4e28970a825f4c812ed
+          test "$(git rev-parse HEAD^)" = 95781964f0b753431427a6b3905a5264ac742b88
           patch=qa-trabalho/integracao/muse-pearl-port.patch
           # Windows checkout can CRLF-convert text. Read the *Git blob*
           # into the disposable workspace before checking SHA/application.
           git config core.autocrlf false
           git cat-file blob "HEAD:$patch" > "$patch"
-          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='8f52d466d221f9b6d8b9559df79306f312555b6d2b6ca0fec74a3997010a1760'"
+          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='77d655d61beb420a9d908193bbe0873fe81ca5cd1731e788c59e16a50d117dad'"
           git rm --cached -- "$patch" .github/workflows/gate-muse-pearl-port.yml
           git apply --cached --check "$patch"
           git apply --cached "$patch"
-          test "$(git write-tree)" = 562209dbcf5a25ee804efe6087a67153613b45f7
+          test "$(git write-tree)" = 31c00e76b0907d4bd2aa07b74422d61858ffbc90
           git config core.autocrlf false
           git checkout-index -a -f
-          echo "PEARL_PORT_TREE_OK base=ac535057fb97489c89e0d4e28970a825f4c812ed materialized=562209dbcf5a25ee804efe6087a67153613b45f7 patch=8f52d466d221f9b6d8b9559df79306f312555b6d2b6ca0fec74a3997010a1760"
+          echo "PEARL_PORT_TREE_OK base=ac535057fb97489c89e0d4e28970a825f4c812ed materialized=31c00e76b0907d4bd2aa07b74422d61858ffbc90 patch=77d655d61beb420a9d908193bbe0873fe81ca5cd1731e788c59e16a50d117dad"
       - run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
@@ -58,8 +58,15 @@ jobs:
         run: |
           set -euo pipefail
           suffix=
-          if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; else ulimit -s 1024; fi
-          python ../qa-trabalho/integracao/pearl_runtime_process.py --exe "target/debug/jogo-voxel-david$suffix" --stage "target/debug/examples/qa_pearl_runtime_stage$suffix" --source "${{ github.sha }}"
+          stack=1048576
+          if [ "$RUNNER_OS" = Windows ]; then
+            suffix=.exe
+            stack=8388608
+            grep -F 'cargo:rustc-link-arg-bin=jogo-voxel-david=/STACK:8388608' build.rs
+          else
+            ulimit -s 1024
+          fi
+          python ../qa-trabalho/integracao/pearl_runtime_process.py --exe "target/debug/jogo-voxel-david$suffix" --stage "target/debug/examples/qa_pearl_runtime_stage$suffix" --source "${{ github.sha }}" --expected-pe-stack "$stack"
       - name: "Actual App flight envelope and unchanged legacy impact; core geometry"
         working-directory: jogo
         shell: bash

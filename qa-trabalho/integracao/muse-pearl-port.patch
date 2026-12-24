@@ -411,10 +411,10 @@ index 0000000..b6c672f
 +O passo posterior deve integrar o relógio de 20 ticks/s e cooldown transitório no App sob raiz QA assinada, persistência de pérolas em voo via schema dedicado (não reinterpretar registros legados) e não mudar as frentes de cidade/portal do End do Muse.
 diff --git a/docs/qa-pearl-runtime.md b/docs/qa-pearl-runtime.md
 new file mode 100644
-index 0000000..671959b
+index 0000000..8fa4d22
 --- /dev/null
 +++ b/docs/qa-pearl-runtime.md
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,11 @@
 +# Pérola no executável QA autenticado
 +
 +Feature `qa-pearl-runtime` ativa exclusivamente a sala descartável `qa-pearl-clock` em modo T realmente autenticado pelo executável. Raiz do processo, dois marcadores, caminho/seed/dimensão são obrigatórios; normal, N, S, M-A e M-B não ativam. Esta branch não é pacote da Geral26, não mexe sem autorização nos arquivos Muse/Astra, não reserva ID/versão DVXL e não muda o build padrão.
@@ -424,6 +424,8 @@ index 0000000..671959b
 +No recorte deste mundo, troca de dimensão é recusada antes de alterar portal/mundo/posição; a morte encerra voos do owner na bancada; criar outro mundo limpa sessão. Não afirma equivalência de morte/veículos, passagem por portal, gateway/quadros, carregamento distante, RNG/âncora Java nem integração normal. Validação somente do App e do executável real, no limite Linux 1MiB e reserva PE padrão Windows, sem aumentar stack.
 +
 +Gerador QA cria uma *sala nova* (não sobrescreve), sem consultar arquivos do usuário. Harness usa JAR sintético apenas como sentinela da validação de lançamento, não contém assets, não é fonte de fidelidade. Copia a mesma fixture para modos negativos e verifica hash inalterado; modo T marcador incorreto é recusado; no T correto, executa clique, cooldown, sprite interpolado, save/reopen PRL1, impacto, dano5, modo normal DVXL após settle. Sem janela/GPU/FPS, nem publicação de pacote.
++
++Na readaptação sobre Muse ac535057, o Windows já traz reserva PE de 8 MiB explícita em `jogo/build.rs`; a bancada exige exatamente esse valor, sem acrescentar reserva. A origem anterior mantém expectativa padrão de 1 MiB; o processo Linux continua limitado a 1 MiB.
 diff --git a/docs/qa-perola-impacto.md b/docs/qa-perola-impacto.md
 new file mode 100644
 index 0000000..0711f96
@@ -1772,10 +1774,10 @@ index 3b8efd3..458eaa3 100644
          self.player.on_ladder = false;
 diff --git a/qa-trabalho/integracao/pearl_runtime_process.py b/qa-trabalho/integracao/pearl_runtime_process.py
 new file mode 100644
-index 0000000..9fabb5e
+index 0000000..c861305
 --- /dev/null
 +++ b/qa-trabalho/integracao/pearl_runtime_process.py
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,110 @@
 +"""CI-only actual process gate. No external assets or personal saves."""
 +import argparse
 +import hashlib
@@ -1831,6 +1833,8 @@ index 0000000..9fabb5e
 +    p.add_argument("--exe",required=True,type=Path)
 +    p.add_argument("--stage",required=True,type=Path)
 +    p.add_argument("--source",required=True)
++    p.add_argument("--expected-pe-stack",type=int,choices=(1048576,8388608),default=1048576,
++                   help="Exact PE stack reserve of the selected source baseline")
 +    args=p.parse_args()
 +    if len(args.source)!=40 or any(c not in "0123456789abcdef" for c in args.source.lower()):
 +        raise ValueError("Source must be full commit")
@@ -1839,8 +1843,8 @@ index 0000000..9fabb5e
 +        magic=struct.unpack_from("<H",raw,pe+24)[0]
 +        assert raw[pe:pe+4]==b"PE\0\0" and magic==0x20b
 +        reserve,commit=struct.unpack_from("<QQ",raw,pe+24+72)
-+        print(f"PEARL_RUNTIME_PE_STACK reserve={reserve} commit={commit}")
-+        assert reserve==1048576, "No larger stack to mask a failure"
++        print(f"PEARL_RUNTIME_PE_STACK reserve={reserve} commit={commit} expected={args.expected_pe_stack}")
++        assert reserve==args.expected_pe_stack, "PE stack must equal selected baseline, not a larger reserve to mask a failure"
 +    with tempfile.TemporaryDirectory(prefix="tc-pearl-runtime-") as temp:
 +        pkg=Path(temp).resolve();exe=Path(shutil.copy2(args.exe.resolve(),pkg/args.exe.name))
 +        exe_sha=sha(exe)
