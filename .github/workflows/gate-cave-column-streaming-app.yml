@@ -1,0 +1,61 @@
+name: "TechCraft QA: cache de caverna no streaming App"
+on:
+  push:
+    branches: ['dot/qa-cave-column-streaming-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+jobs:
+  app-stream:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: App headless e reabertura com flags 0/1
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $identity=@{}
+          $saves=@{}
+          foreach($mode in @('0','1')){
+            $env:TECHCRAFT_PERF_CAVE_COLUMN=$mode
+            $out=@(& cargo +stable test --locked --release --features render,experimental-mesh-sections-app,qa-cave-column-cache --lib cave_stream_real -- --ignored --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$out|Write-Output
+            if($status -ne 0){throw "App streaming modo $mode"}
+            $row=@($out | Where-Object {$_ -cmatch 'CAVE_APP_IDENTICAL initial='})
+            $save=@($out | Where-Object {$_ -cmatch ("CAVE_APP_SAVE mode="+$mode+" sha=")})
+            $metrics=@($out | Where-Object {$_ -cmatch 'CAVE_APP_STREAM stage='})
+            if($row.Count -ne 1 -or $save.Count -ne 1 -or $metrics.Count -ne 5 -or
+                -not ($out -cmatch ("CAVE_APP_DISPATCH mode="+$mode+" async_calls=[1-9][0-9]* other=0 preset=Bonito radius=6 shadows=1280 load_budget=8 insert_budget=4 gen_workers=1 mesh_workers=1")) -or
+                -not ($out -cmatch ("CAVE_APP_STREAM_OK mode="+$mode+" actual_workers=1 snapshots=11 cold=1 reopens=1 gpu=0"))){
+              throw "Relatório App incompleto modo $mode"
+            }
+            $identity[$mode]=[regex]::Match($row[0], 'CAVE_APP_IDENTICAL initial=.*').Value
+            $saves[$mode]=[regex]::Match($save[0], 'sha=([0-9a-f]{64})').Groups[1].Value
+            if($saves[$mode].Length -ne 64){throw 'Hash DVXL inválido'}
+          }
+          if($identity['0'] -cne $identity['1']){throw 'Saída mundo/mesh App divergente'}
+          if($saves['0'] -cne $saves['1']){throw 'DVXL App divergente'}
+          Write-Output 'CAVE_APP_AB_EXACT_OK modes=2 stages=5 mesh_samples=11 save_bytes=1 gpu=0 cpu_proxy=1'
+      - name: Default sem feature e regressão água
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          Remove-Item Env:TECHCRAFT_PERF_CAVE_COLUMN -ErrorAction SilentlyContinue
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'Regressão default'}
+          foreach($mode in @('0','1')){
+            $env:TECHCRAFT_PERF_CAVE_COLUMN=$mode
+            cargo +stable test --locked --features qa-cave-column-cache --test agua_vanilla -- --nocapture
+            if($LASTEXITCODE -ne 0){throw "Regressão água $mode"}
+          }

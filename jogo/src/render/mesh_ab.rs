@@ -336,3 +336,7 @@ mod tests {
         println!("MESH_AB_PROBE_OK stale=1 neighbor=1 exact_seq=1 empty_bytes=0");
     }
 }
+
+#[cfg(all(test,feature="qa-cave-column-cache"))]
+#[path="cave_streaming.rs"]
+mod cave_streaming;
