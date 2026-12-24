@@ -39,6 +39,8 @@ impl Session{
         Some(Self{path,old_hash:sha256_hex(&old)})
     }
     pub(crate) fn matches(&self,path:&Path)->bool{authorized_path(path).as_ref()==Some(&self.path)}
+    #[cfg(feature="qa-feather-component-app")]
+    pub(crate) fn scope_authorized(path:&Path)->bool{authorized_path(path).is_some()}
     pub(crate) fn open(path:&Path,items:&ItemRegistry)->Result<SaveGame,SaveError>{
         let session=Self::authorize(path).ok_or(SaveError::CorruptChunk)?;
         let bytes=bounded_read(&session.path).ok_or(SaveError::CorruptChunk)?;
@@ -53,6 +55,8 @@ impl Session{
 pub(crate) enum Key{
     Inventory(u16), Chest{dim:u8,pos:[i32;3],slot:u8},
     Drop{dim:u8,row:u16}, Machine{dim:u8,pos:[i32;3],slot:u8},
+    #[cfg(feature="qa-feather-component-app")]
+    Equipment{slot:u8},
 }
 impl Key{
     fn write(self,out:&mut Vec<u8>){
@@ -63,6 +67,8 @@ impl Key{
                 for n in pos{out.extend(n.to_le_bytes());}out.push(slot);
             }
             Self::Drop{dim,row}=>{out.extend([2,dim]);out.extend(row.to_le_bytes());}
+            #[cfg(feature="qa-feather-component-app")]
+            Self::Equipment{slot}=>out.extend([4,slot]),
         }
     }
     fn read(r:&mut Reader<'_>)->Result<Self,SaveError>{
@@ -71,6 +77,8 @@ impl Key{
             1|3=>{let dim=r.u8()?;let pos=[r.i32()?,r.i32()?,r.i32()?];let slot=r.u8()?;
                 if tag==1{Self::Chest{dim,pos,slot}}else{Self::Machine{dim,pos,slot}}}
             2=>Self::Drop{dim:r.u8()?,row:r.u16()?},
+            #[cfg(feature="qa-feather-component-app")]
+            4=>Self::Equipment{slot:r.u8()?},
             _=>return Err(SaveError::CorruptChunk),
         })
     }
@@ -93,6 +101,9 @@ fn target<'a>(game:&'a mut SaveGame,key:Key)->Option<&'a mut ItemStack>{
             game.world.dispensers.inventories.get_mut(&p)?.slots.get_mut(slot as usize)?.as_mut()
         },
         Key::Drop{dim:d,row} if d==dim=>Some(&mut game.world.qa_component_drop_rows_mut().get_mut(row as usize)?.stack),
+        #[cfg(feature="qa-feather-component-app")]
+        Key::Equipment{slot} if slot==crate::item::ArmorSlot::Boots as u8=>
+            game.player.as_mut()?.survival.armor.get_mut(slot as usize)?.as_mut(),
         _=>None,
     }
 }
@@ -102,6 +113,8 @@ fn validate_rows(native:&[u8],rows:&Rows,items:&ItemRegistry)->Result<SaveGame,S
     if g.base_seed!=SEED||g.world.seed!=SEED||g.dimension!=Dimension::Overworld{return Err(SaveError::CorruptChunk);}
     for (&key,&stack) in rows{
         if stack.components.is_empty(){return Err(SaveError::CorruptChunk);}
+        #[cfg(feature="qa-feather-component-app")]
+        if matches!(key,Key::Equipment{..})&&stack.components.qa_bytes()[0]!=1{return Err(SaveError::CorruptChunk);}
         let dest=target(&mut g,key).ok_or(SaveError::CorruptChunk)?;
         if *dest!=core(stack)||ItemComponents::qa_restore(*dest,stack.components.qa_bytes(),items)!=Some(stack){return Err(SaveError::CorruptChunk);}
         *dest=stack;
@@ -197,4 +210,16 @@ pub(crate) fn negative_matrix(bytes:&[u8],items:&ItemRegistry)->usize{
     for mut bad in cases{let end=bad.len()-4;let crc=crc32(&bad[..end]);bad[end..].copy_from_slice(&crc.to_le_bytes());
         assert!(decode(&bad,items).is_err());}
     5
+}
+
+#[cfg(feature="qa-feather-component-app")]
+pub(crate) fn negative_equipment(bytes:&[u8],items:&ItemRegistry)->usize{
+    let len=u32::from_le_bytes(bytes[4..8].try_into().unwrap())as usize;let row=74+len;
+    assert_eq!(bytes[row],4);assert_eq!(bytes[row+1],3);
+    let n=u16::from_le_bytes(bytes[row+2..row+4].try_into().unwrap())as usize;let component=row+4+n;
+    let mut a=bytes.to_vec();a[row+1]=0; // invalid helmet slot
+    let mut b=bytes.to_vec();b[component]=2;b[component+1]=1; // rod component on boots
+    for mut bad in [a,b]{let end=bad.len()-4;let crc=crc32(&bad[..end]);bad[end..].copy_from_slice(&crc.to_le_bytes());
+        assert!(decode(&bad,items).is_err());}
+    2
 }

@@ -2329,6 +2329,8 @@ struct App {
     player: Player,
     /// Survival completo: modo, vida/fome e inventário (hotbar = slots 0..9).
     survival: SurvivalState,
+    #[cfg(all(test,feature="qa-feather-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+    feather_component_runtime:feather_component_app_qa::Runtime,
     nausea_camera: crate::nausea_view::NauseaView,
     track_phantom_rest: bool,
     phantom_qa: Option<Box<phantom_qa::Encounter>>,
@@ -2675,6 +2677,8 @@ impl App {
             streamer,
             player: Player::new(spawn),
             survival: SurvivalState::new(),
+            #[cfg(all(test,feature="qa-feather-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+            feather_component_runtime:Default::default(),
             nausea_camera: Default::default(),
             track_phantom_rest: std::env::var("TECHCRAFT_QA_INSONIA").as_deref()==Ok("1"),
             phantom_qa: None,
@@ -11235,6 +11239,8 @@ impl App {
                 // A tela em aberto pertence à sessão anterior, não ao
                 // inventário do arquivo que acabou de ser validado.
                 self.close_ui();
+                #[cfg(all(test,feature="qa-feather-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+                {self.feather_component_runtime=Default::default();}
                 self.farm_clock = 0;
                 self.farm_acc = 0.0;
                 self.eating=crate::eating::EatingUse::default(); // sessão nova; cooldown não é salvo
@@ -11938,7 +11944,11 @@ impl App {
                             self.player.vel = Vec3::ZERO;
                             self.fall_peak_y = projectile.pos.y;
                             if self.survival.mode == GameMode::Survival {
-                                self.survival.damage(2.0);
+                                #[cfg(all(test,feature="qa-feather-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+                                let handled=event==ProjectileEvent::HitBlock&&self.typed_feather_damage(feather_component_app_qa::Source::Pearl,5.);
+                                #[cfg(not(all(test,feature="qa-feather-component-app",feature="qa-camaras",feature="qa-cidade-ancestral")))]
+                                let handled=false;
+                                if !handled{self.survival.damage(2.0);}
                             }
                             println!("Perola do vazio: teleportou.");
                         }
@@ -11953,6 +11963,8 @@ impl App {
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
         if self.advancement_screen.is_some(){return;}
+        #[cfg(all(test,feature="qa-feather-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+        if self.screen==ShellScreen::Playing{self.feather_component_runtime.tick(dt);}
         #[cfg(feature="qa-husk-fresh-evidence")]
         if self.screen==ShellScreen::Playing&&!self.survival.is_dead(){
             if let Some(trial)=self.husk_fresh_trial.as_mut(){
@@ -12266,7 +12278,14 @@ impl App {
                 }else{damage};
                 if damage > 0.0 {
                     println!("Queda de {distance:.1} blocos: -{damage:.0} de vida");
-                    self.survival.damage(damage);
+                    #[cfg(all(test,feature="qa-feather-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+                    let handled= !was_gliding&&!in_boat&&!in_cart&&!on_horse&&!on_pig
+                        && !crate::cavernas::Pointed::from_id(self.world.get_block(IVec3::new(self.player.pos.x.floor()as i32,
+                            (self.player.pos.y-0.5).floor()as i32,self.player.pos.z.floor()as i32))).is_some_and(|p|p.up&&p.is_tip())
+                        && self.typed_feather_damage(feather_component_app_qa::Source::Landing,damage);
+                    #[cfg(not(all(test,feature="qa-feather-component-app",feature="qa-camaras",feature="qa-cidade-ancestral")))]
+                    let handled=false;
+                    if !handled{self.survival.damage(damage);}
                 }
             }
             self.fall_peak_y = self.player.pos.y;
@@ -25756,3 +25775,6 @@ mod item_components_live_qa;
 
 #[cfg(all(test,feature="qa-item-components-codec",feature="qa-camaras",feature="qa-cidade-ancestral"))]
 mod item_components_codec_qa;
+
+#[cfg(all(test,feature="qa-feather-component-app",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+mod feather_component_app_qa;

@@ -19,6 +19,7 @@ path = "src/main.rs"
 qa-item-component-carrier = []
 qa-item-components-live = []
 qa-item-components-codec = ["qa-item-components-live"]
+qa-feather-component-app = ["qa-item-components-codec"]
 # Private selection/persistence proof; no production profession.
 qa-fisherman-selection = []
 # Approximate Muse natural birch/nests: explicit disposable QA only.

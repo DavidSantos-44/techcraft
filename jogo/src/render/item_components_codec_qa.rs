@@ -25,13 +25,24 @@ fn inactive_supported(d:&DimensionState)->bool{
         &&d.campfires.records().len()==0&&d.mobs.is_empty()&&d.endgame.projectiles.is_empty()
 }
 impl App{
+    fn component_armor_supported(&self)->bool{
+        #[cfg(not(feature="qa-feather-component-app"))]
+        {self.survival.armor.iter().all(Option::is_none)}
+        #[cfg(feature="qa-feather-component-app")]
+        {self.survival.armor.iter().enumerate().all(|(i,s)|s.is_none_or(|s|{
+            if self.items.get(s.item).and_then(|d|d.armor).is_none_or(|a|a.slot as usize!=i){return false;}
+            if s.components.is_empty(){return crate::item::persistable_stack(s,&self.items);}
+            i==ArmorSlot::Boots as usize&&s.components.qa_bytes()[0]==1
+                &&ItemComponents::qa_restore(core(s),s.components.qa_bytes(),&self.items)==Some(s)
+        }))}
+    }
     fn component_scene_preflight(&self)->bool{
         self.base_seed==codec::SEED&&self.world.seed==codec::SEED&&self.world.dimension==Dimension::Overworld
         &&!self.ui_open&&self.cursor_stack.is_none()&&self.craft_grid.cells.iter().all(Option::is_none)
         &&self.cpu_grid.iter().all(Option::is_none)&&self.trade_session.inputs.iter().all(Option::is_none)
         &&[self.smithing.template,self.smithing.base,self.smithing.addition].into_iter().all(|s|s.is_none())
         &&self.world.drop_records().iter().all(|d|d.stack.components.is_empty())
-        &&self.survival.armor.iter().all(Option::is_none)&&self.survival.offhand().is_none()
+        &&self.component_armor_supported()&&self.survival.offhand().is_none()
         &&self.survival.ender_storage().is_none_or(|c|c.slots.iter().all(Option::is_none))
         &&!self.survival.hive_bundles.has_archive()&&self.shulker_session.is_none()
         &&self.city_profile.is_none()&&self.phantom_timing.is_none()&&self.advancement_session.is_none()
@@ -51,6 +62,8 @@ impl App{
             if rows.insert(key,s).is_some(){return None;}Some(())
         };
         for (i,s) in self.survival.inventory.slots.iter().enumerate(){if let Some(s)=s{push(Key::Inventory(i as u16),*s)?;}}
+        #[cfg(feature="qa-feather-component-app")]
+        if let Some(s)=self.survival.armor[ArmorSlot::Boots as usize]{push(Key::Equipment{slot:ArmorSlot::Boots as u8},s)?;}
         let dim=self.world.dimension.id();
         for (&p,c) in &self.chests{for (i,s) in c.slots.iter().enumerate(){if let Some(s)=s{
             push(Key::Chest{dim,pos:[p.x,p.y,p.z],slot:i as u8},*s)?;
@@ -68,6 +81,8 @@ impl App{
             Key::Chest{dim:d,pos:[x,y,z],slot}if d==dim=>self.chests.get_mut(&IVec3::new(x,y,z))?.slots.get_mut(slot as usize)?.as_mut(),
             Key::Drop{dim:d,row}if d==dim=>Some(&mut self.drops.get_mut(row as usize)?.stack),
             Key::Machine{dim:d,pos:[x,y,z],slot}if d==dim=>self.world.dispensers.inventories.get_mut(&IVec3::new(x,y,z))?.slots.get_mut(slot as usize)?.as_mut(),
+            #[cfg(feature="qa-feather-component-app")]
+            Key::Equipment{slot}if slot==ArmorSlot::Boots as u8=>self.survival.armor.get_mut(slot as usize)?.as_mut(),
             _=>None,
         }
     }
@@ -146,10 +161,10 @@ fn component_codec_child(){
     app.drops.push(DroppedItem::new(d,Vec3::new(8.5,82.,10.5),Vec3::ZERO));
     let rows=app.component_rows().expect("restricted scene preflight");assert_eq!(rows.len(),5);
     // Unsupported carrier refusal before any write. Exact live value and old file retained.
-    app.survival.armor[ArmorSlot::Boots as usize]=Some(d);
-    assert!(!app.save_game());assert_eq!(app.survival.armor[ArmorSlot::Boots as usize],Some(d));
+    app.survival.armor[ArmorSlot::Helmet as usize]=Some(d);
+    assert!(!app.save_game());assert_eq!(app.survival.armor[ArmorSlot::Helmet as usize],Some(d));
     assert_eq!(fs::read(&path).unwrap(),old);
-    app.survival.armor[ArmorSlot::Boots as usize]=None;
+    app.survival.armor[ArmorSlot::Helmet as usize]=None;
     let marker=entry.dir.join("qa-item-components.txt");
     fs::write(&marker,b"wrong marker").unwrap();
     assert!(!app.save_game());assert_eq!(fs::read(&path).unwrap(),old);
@@ -188,10 +203,12 @@ fn component_codec_child(){
 }
 fn run_child(exe:&Path,root:&Path,jar:&Path,mode:&str)->String{
     let mut cmd=Command::new(exe);
-    cmd.current_dir(root).args(["--exact","render::item_components_codec_qa::component_codec_child","--ignored","--nocapture","--test-threads=1"]);
+    let filter=if mode=="T-feather"{"render::item_components_codec_qa::feather_component_child"}
+        else{"render::item_components_codec_qa::component_codec_child"};
+    cmd.current_dir(root).args(["--exact",filter,"--ignored","--nocapture","--test-threads=1"]);
     for (k,_) in std::env::vars_os(){if k.to_string_lossy().starts_with("TECHCRAFT_"){cmd.env_remove(k);}}
     cmd.env(CHILD,mode).env("TECHCRAFT_UPDATE_URL","off");
-    if mode=="T"{
+    if mode=="T"||mode=="T-feather"{
         cmd.env(crate::launch_root::MODE_ENV,"T").env(crate::launch_root::ROOT_ENV,root)
             .env("TECHCRAFT_QA_END_NATIVO_ROOT",root).env("TECHCRAFT_QA_PHANTOM_ROOT",root)
             .env("TECHCRAFT_QA_PHANTOM_TIMING","1").env("TECHCRAFT_QA_PHANTOM_NATURAL","1")
@@ -234,4 +251,171 @@ fn component_codec_authenticated_app(){
     let normal=run_child(&exe,&root,&jar,"normal");assert!(normal.contains("ITEM_COMPONENT_CODEC_NORMAL_REFUSED"));
     assert_eq!(fs::read(&entry.save_path).unwrap(),after);
     println!("ITEM_COMPONENT_CODEC_AUTH_QA_OK actual_T=1 normal_refused=1 old_file_untouched=1");
+    #[cfg(feature="qa-feather-component-app")]
+    {
+        // Fresh process and new raw disposable snapshot; no rod/Omen state
+        // from the separate storage proof enters the equipped consumer.
+        fs::write(&entry.save_path,&native).unwrap();
+        let feather=run_child(&exe,&root,&jar,"T-feather");println!("{feather}");
+        assert!(feather.contains("FEATHER_COMPONENT_APP_QA_OK"));
+    }
+}
+
+#[cfg(feature="qa-feather-component-app")]
+mod equipped{
+    use super::*;
+    use crate::{enchant::Enchantment, item::{ITEM_IRON_HELMET,ITEM_IRON_CHESTPLATE,ITEM_IRON_LEGGINGS},
+        render::feather_component_app_qa::Source};
+    fn center((l,b,r,t):crate::hud::Rect)->(f32,f32){((l+r)*0.5,(b+t)*0.5)}
+    pub(super) fn fixture(root:&Path,level:u8,prot:u8)->(App,ItemStack){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(codec::SEED);app.base_seed=codec::SEED;app.inactive.clear();
+        app.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+        app.world.set_block_quiet(IVec3::new(2,160,2),crate::block::STONE);
+        for y in 160..166 {for z in 1..5{app.world.set_block_quiet(IVec3::new(8,y,z),crate::block::STONE);}}
+        app.player=Player::new(Vec3::new(2.5,161.,2.5));app.spawn=app.player.pos;
+        app.horses=crate::horse::HorseFleet::new(codec::SEED);app.cod=Default::default();
+        app.survival=SurvivalState::new();app.survival.mode=GameMode::Survival;
+        // Below natural regeneration threshold; do not mask damage deltas
+        // with saturation healing during the ten real update ticks.
+        app.survival.hunger=17.;app.survival.saturation=0.;
+        app.mobs.clear();app.current_world=Some(make_entry(root));app.screen=ShellScreen::Playing;app.grabbed=true;
+        app.eco=None;app.eco_texto=None;app.keys.clear();
+        for (i,id) in [ITEM_IRON_HELMET,ITEM_IRON_CHESTPLATE,ITEM_IRON_LEGGINGS].into_iter().enumerate(){
+            let mut s=ItemStack::new(&app.items,id,1);s.enchants.set(Enchantment::Protection,prot);
+            app.survival.armor[i]=Some(s);
+        }
+        let mut core=ItemStack::new(&app.items,ITEM_IRON_BOOTS,1);
+        core.name=crate::item::ItemName::new("QA Queda Suave");core.durability=Some(77);
+        core.enchants.set(Enchantment::Protection,prot);core.enchants.set(Enchantment::Unbreaking,2);
+        let boot=ItemComponents::attach(core,1,level,0,&app.items).unwrap();
+        app.survival.inventory.slots[0]=Some(boot);(app,boot)
+    }
+    pub(super) fn equip(app:&mut App,boot:ItemStack){
+        app.open_ui(2,2);let layout=crate::hud::java_inventory_layout(1280,720);
+        app.mouse_ndc=center(layout.inventory[0]);app.personal_inventory_click(&layout,false);
+        assert_eq!(app.cursor_stack,Some(boot));
+        let old_helmet=app.survival.armor[0];
+        app.mouse_ndc=center(layout.equipment.unwrap()[0]);app.personal_inventory_click(&layout,false);
+        assert_eq!(app.cursor_stack,Some(boot));assert_eq!(app.survival.armor[0],old_helmet);
+        app.mouse_ndc=center(layout.equipment.unwrap()[3]);app.personal_inventory_click(&layout,false);
+        assert!(app.cursor_stack.is_none());assert_eq!(app.survival.armor[3],Some(boot));
+        assert!(app.survival.inventory.slots[0].is_none());app.close_ui();
+    }
+    pub(super) fn unequip(app:&mut App,boot:ItemStack){
+        app.open_ui(2,2);let layout=crate::hud::java_inventory_layout(1280,720);
+        app.mouse_ndc=center(layout.equipment.unwrap()[3]);app.personal_inventory_click(&layout,false);
+        assert_eq!(app.cursor_stack,Some(boot));assert!(app.survival.armor[3].is_none());
+        app.mouse_ndc=center(layout.inventory[0]);app.personal_inventory_click(&layout,false);
+        assert!(app.cursor_stack.is_none());assert_eq!(app.survival.inventory.slots[0],Some(boot));
+        app.close_ui();
+    }
+    pub(super) fn roundtrip(mut app:App,boot:ItemStack,equipped:bool)->App{
+        let path=app.current_world.as_ref().unwrap().save_path.clone();
+        let armor=app.survival.armor;
+        app.save_and_title();assert_eq!(app.screen,ShellScreen::Title,"{}",app.error_message);
+        let bytes=fs::read(&path).unwrap();assert!(save::game_from_bytes(&bytes).is_err());
+        let (native,_)=codec::decode(&bytes,&app.items).unwrap();
+        let old_reader=save::game_from_bytes(&native).unwrap().player.unwrap().survival;
+        assert_eq!(old_reader.armor,armor.map(|s|s.map(core)));
+        if !equipped{assert_eq!(old_reader.inventory.slots[0],Some(core(boot)));}
+        let mut reopen=App::build(AudioEngine::silent_for_test);reopen.refresh_worlds();
+        let shown=reopen.worlds.iter().find(|e|e.slug==codec::SLUG).unwrap().clone();
+        reopen.start_loading("Abrir Feather QA",PendingAction::Open(shown));
+        for _ in 0..5{reopen.shell_after_draw();}
+        assert_eq!(reopen.screen,ShellScreen::Playing,"{}",reopen.error_message);
+        reopen.eco=None;reopen.eco_texto=None;
+        assert_eq!(reopen.survival.armor,armor);assert!(reopen.feather_component_runtime.outcomes.is_empty());
+        if equipped{assert_eq!(reopen.survival.armor[3],Some(boot));assert!(reopen.survival.inventory.slots[0].is_none());}
+        else{assert!(reopen.survival.armor[3].is_none());assert_eq!(reopen.survival.inventory.slots[0],Some(boot));}
+        reopen
+    }
+    pub(super) fn land(app:&mut App){
+        app.player=Player::new(Vec3::new(2.5,161.2,2.5));app.player.vel.y=-6.;
+        app.was_on_ground=false;app.fall_peak_y=169.;app.update(0.05);assert!(app.player.on_ground);
+    }
+    pub(super) fn pearl(app:&mut App){
+        app.player=Player::new(Vec3::new(2.5,161.,2.5));app.player.yaw=-std::f32::consts::FRAC_PI_2;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_ENDER_PEARL,2));app.survival.inventory.selected=0;
+        app.use_right(true);assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL),1);
+        assert_eq!(app.endgame.projectiles.len(),1);
+        for _ in 0..15{if app.endgame.projectiles.is_empty(){break;}app.tick_projectiles(0.05,false);}
+        assert!(app.endgame.projectiles.is_empty());assert!(app.player.pos.x>4.&&app.player.pos.x<9.);
+        app.tick_projectiles(0.1,false);assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL),1);
+    }
+    pub(super) fn wait_half(app:&mut App){
+        app.player=Player::new(Vec3::new(2.5,161.,2.5));app.player.on_ground=true;
+        app.was_on_ground=true;app.fall_peak_y=161.;
+        for _ in 0..10{app.update(0.05);}
+    }
+    pub(super) fn near(a:f32,b:f32){assert!((a-b).abs()<1e-4,"{a} != {b}");}
+    pub(super) fn level_case(root:&Path,level:u8){
+        let (mut app,boot)=fixture(root,level,1);equip(&mut app,boot);
+        let path=app.current_world.as_ref().unwrap().save_path.clone();let before=fs::read(&path).unwrap();
+        let helmet=app.survival.armor[0];app.survival.armor[0]=Some(boot);
+        assert!(!app.save_game());assert_eq!(app.survival.armor[0],Some(boot));assert_eq!(fs::read(&path).unwrap(),before);
+        app.survival.armor[0]=helmet;
+        app.survival.armor[3]=helmet;assert!(!app.save_game());assert_eq!(app.survival.armor[3],helmet);
+        assert_eq!(fs::read(&path).unwrap(),before);app.survival.armor[3]=Some(boot);
+        app=roundtrip(app,boot,true);
+        assert_eq!(codec::negative_equipment(&fs::read(&path).unwrap(),&app.items),2);
+        // Exact unequip and inventory save, then equip via UI again.
+        unequip(&mut app,boot);app=roundtrip(app,boot,false);equip(&mut app,boot);
+        let armor=app.survival.armor;
+        land(&mut app);let outcome=app.feather_component_runtime.outcomes[0];
+        assert_eq!((outcome.source,outcome.raw,outcome.admitted),(Source::Landing,5.,5.));
+        let reduced=5.*(1.-f32::from(4+3*level)/25.);
+        near(outcome.reduced,reduced);near(outcome.health,reduced);near(app.survival.health,20.-reduced);
+        assert_eq!(app.survival.armor,armor);
+        pearl(&mut app);assert_eq!(app.feather_component_runtime.refused,1);
+        assert_eq!(app.feather_component_runtime.outcomes.len(),1);near(app.survival.health,20.-reduced);
+        wait_half(&mut app);
+        pearl(&mut app);let outcome=app.feather_component_runtime.outcomes[1];
+        assert_eq!((outcome.source,outcome.raw,outcome.admitted),(Source::Pearl,5.,5.));
+        near(outcome.reduced,reduced);near(outcome.health,reduced);near(app.survival.health,20.-2.*reduced);
+        assert_eq!(app.survival.armor,armor);
+    }
+    pub(super) fn cap_case(root:&Path){
+        let (mut app,boot)=fixture(root,4,4);equip(&mut app,boot);
+        app.survival.effects.apply(EffectKind::Resistance,0,100.);
+        app.survival.effects.apply(EffectKind::Absorption,0,100.);
+        assert!(app.survival.restore_absorption(1.));
+        app=roundtrip(app,boot,true);near(app.survival.absorption(),1.);
+        let armor=app.survival.armor;
+        land(&mut app);let outcome=app.feather_component_runtime.outcomes[0];
+        near(outcome.reduced,0.8);near(outcome.absorbed,0.8);near(app.survival.health,20.);near(app.survival.absorption(),0.2);
+        pearl(&mut app);assert_eq!(app.feather_component_runtime.refused,1);
+        wait_half(&mut app);pearl(&mut app);
+        let outcome=app.feather_component_runtime.outcomes[1];near(outcome.absorbed,0.2);near(outcome.health,0.6);near(app.survival.health,19.4);
+        assert_eq!(app.survival.armor,armor);
+    }
+    pub(super) fn controls(root:&Path){
+        let (mut app,boot)=fixture(root,4,1);
+        // Typed boots in inventory are not active protection. Move them
+        // away from the hotbar slot used by the actual pearl.
+        app.survival.inventory.slots[1]=app.survival.inventory.slots[0].take();
+        let armor=app.survival.armor;
+        land(&mut app);near(app.survival.health,15.);
+        pearl(&mut app);near(app.survival.health,13.);
+        assert!(app.feather_component_runtime.outcomes.is_empty());assert_eq!(app.survival.inventory.slots[1],Some(boot));
+        assert_eq!(app.survival.armor,armor);
+        let (mut app,boot)=fixture(root,4,1);equip(&mut app,boot);
+        let marker=make_entry(root).dir.join("qa-item-components.txt");
+        fs::write(&marker,b"wrong marker").unwrap();land(&mut app);near(app.survival.health,15.);
+        assert!(app.feather_component_runtime.outcomes.is_empty());
+        assert_eq!(app.survival.armor[3],Some(boot));fs::write(marker,codec::SCENE_MARKER).unwrap();
+    }
+}
+
+#[cfg(feature="qa-feather-component-app")]
+#[test]
+#[ignore="isolated authenticated T consumer"]
+fn feather_component_child(){
+    if std::env::var(CHILD).as_deref()!=Ok("T-feather"){return;}
+    let binding=crate::launch_root::select_process().unwrap();crate::launch_root::install_process_binding(&binding).unwrap();
+    assert_eq!(binding.mode(),"T");
+    let root=std::env::current_dir().unwrap().canonicalize().unwrap();
+    for level in 1..=4{equipped::level_case(&root,level);}
+    equipped::cap_case(&root);equipped::controls(&root);
+    println!("FEATHER_COMPONENT_APP_QA_OK levels=4 landing=4 pearl=4 shared_window=4 tick10=4 equip=9 unequip=4 menu_reopen=9 wrong_slot=4 nonboots=4 forged_equipment=8 cap=20 resistance=1 absorption_first=1 wear=0 inventory_control=1 marker_control=1");
 }
