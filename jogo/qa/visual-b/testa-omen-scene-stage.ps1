@@ -36,10 +36,10 @@ $exeHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvarian
 $identity=@{tipo=$tipo;fonte=$SourceCommit;sha256=('a'*64);sha256_qa=$exeHash;qa_omen_app=$true}
 if($Golem){
     $identity.qa_golem_repair=$true
-    $golem=Join-Path $root 'mundos/qa-reparo-golem';[IO.Directory]::CreateDirectory($golem)|Out-Null
-    [IO.File]::WriteAllText((Join-Path $golem 'meta.cfg'),'selector fixture only',[Text.UTF8Encoding]::new($false))
-    [IO.File]::WriteAllText((Join-Path $golem 'mundo.dvxl'),'selector fixture only',[Text.UTF8Encoding]::new($false))
-    [IO.File]::WriteAllText((Join-Path $golem 'qa-golem-repair-world.txt'),"TECHCRAFT QA GOLEM REPAIR WORLD 1`n",[Text.UTF8Encoding]::new($false))
+    $golemDir=Join-Path $root 'mundos/qa-reparo-golem';[IO.Directory]::CreateDirectory($golemDir)|Out-Null
+    [IO.File]::WriteAllText((Join-Path $golemDir 'meta.cfg'),'selector fixture only',[Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $golemDir 'mundo.dvxl'),'selector fixture only',[Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $golemDir 'qa-golem-repair-world.txt'),"TECHCRAFT QA GOLEM REPAIR WORLD 1`n",[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $root 'qa-golem-repair-root.txt'),"TECHCRAFT QA GOLEM REPAIR ROOT 1`n",[Text.UTF8Encoding]::new($false))
 }
 [IO.File]::WriteAllText((Join-Path $package 'previa-manifesto.json'),($identity|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
