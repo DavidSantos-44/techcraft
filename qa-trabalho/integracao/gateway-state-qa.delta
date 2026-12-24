@@ -1,0 +1,205 @@
+diff --git a/jogo/src/render/gateway_state_qa.rs b/jogo/src/render/gateway_state_qa.rs
+new file mode 100644
+index 0000000..4fca6d7
+--- /dev/null
++++ b/jogo/src/render/gateway_state_qa.rs
+@@ -0,0 +1,188 @@
++//! Sealed gateway block-entity prototype. No ordinary App routing is changed.
++//! The caller must establish entity portal eligibility; the block cannot do that.
++use super::*;
++use crate::block::END_GATEWAY;
++const BASE_SEED:u64=910123;
++const SLUG:&str="qa-gateway-state";
++const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA GATEWAY STATE ROOT 1\n";
++const ROOM_MAGIC:&[u8]=b"TECHCRAFT QA GATEWAY STATE ROOM 1\n";
++const GATES:[IVec3;2]=[IVec3::new(8,160,8),IVec3::new(12,160,8)];
++const MARK:IVec3=IVec3::new(2,159,2);
++const ANCHORS:[IVec3;2]=[IVec3::new(4,160,5),IVec3::new(6,160,5)];
++const MAGIC:&[u8;4]=b"EGW1";
++const RECORD:usize=22; // age8, exit-present1, exact1, xyz12; cooldown deliberately absent
++const LIMIT:usize=32*1024*1024;
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++struct Gate {
++    age:u64,
++    exit:Option<IVec3>,
++    exact:bool,
++    cooldown:u8,
++}
++#[derive(Clone,Copy,Debug,PartialEq)]
++struct Transition { pos:Vec3, motion:Vec3 }
++impl Gate {
++    fn tick(&mut self) {
++        self.age=self.age.wrapping_add(1);
++        if self.cooldown>0 {self.cooldown-=1;}
++        else if self.age%2400==0 {self.cooldown=40;}
++    }
++    // Exact anchors only; a non-exact or absent anchor has a different
++    // Java algorithm, which is not implemented by the current terrain.
++    fn entry(&mut self, world:&World, eligible:bool)->Option<Transition> {
++        if self.cooldown!=0||!eligible||!self.exact{return None;}
++        let p=self.exit?;
++        if !world.is_resident(p){return None;}
++        self.cooldown=40;
++        Some(Transition{pos:Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5),
++            motion:Vec3::new(0.,-1.,0.)})
++    }
++}
++fn real(path:&Path,dir:bool)->bool{
++    let Ok(m)=std::fs::symlink_metadata(path)else{return false;};
++    #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
++}
++fn marker(path:&Path,data:&[u8])->bool{
++    real(path,false)&&std::fs::metadata(path).is_ok_and(|m|m.len()==data.len() as u64)
++        &&std::fs::read(path).ok().as_deref()==Some(data)
++}
++fn path_scope(root:&Path,path:&Path)->bool{
++    let dir=root.join("mundos").join(SLUG);
++    real(root,true)&&real(&root.join("mundos"),true)&&real(&dir,true)&&real(path,false)
++        &&marker(&root.join("qa-gateway-state-root.txt"),ROOT_MAGIC)
++        &&marker(&dir.join("qa-gateway-state-world.txt"),ROOM_MAGIC)
++        &&path.canonicalize().ok().zip(dir.join(crate::shell::WORLD_SAVE_FILE).canonicalize().ok()).is_some_and(|(a,b)|a==b)
++}
++fn world_scope(w:&World)->bool{
++    w.dimension==Dimension::Final&&w.seed==Dimension::Final.seed_for(BASE_SEED)
++        &&w.is_resident(MARK)&&w.get_block(MARK)==crate::block::DIAMOND_BLOCK
++        &&GATES.iter().all(|&p|w.is_resident(p)&&w.get_block(p)==END_GATEWAY)
++        &&ANCHORS.iter().all(|&p|w.is_resident(p)&&w.get_block(p)==crate::block::AIR)
++}
++struct Trial{gates:[Gate;2]}
++impl Trial{
++    fn fresh()->Self{Self{gates:ANCHORS.map(|p|Gate{age:0,exit:Some(p),exact:true,cooldown:0})}}
++    fn tick(&mut self,w:&World){
++        if world_scope(w){for g in &mut self.gates{g.tick();}}
++    }
++    fn entry(&mut self,w:&World,at:IVec3,eligible:bool)->Option<Transition>{
++        if !world_scope(w){return None;}
++        let i=GATES.iter().position(|p|*p==at)?;
++        // A block still marked as gateway is necessary but not sufficient:
++        // fixed per-block profile state, not a seed-derived guessed route.
++        self.gates[i].entry(w,eligible)
++    }
++    fn valid(&self)->bool{
++        self.gates.iter().zip(ANCHORS).all(|(g,p)|g.cooldown<=40
++            &&g.exit.is_none_or(|x|x==p)&&(!g.exact||g.exit.is_some()))
++    }
++    fn wrap_for_root(&self,root:&Path,path:&Path,base:&[u8])->Result<Vec<u8>,String>{
++        if !path_scope(root,path)||!self.valid()||base.len()>LIMIT{return Err("gateway QA scope".into());}
++        let game=save::game_from_bytes(base).map_err(|e|e.to_string())?;
++        if game.base_seed!=BASE_SEED||!world_scope(&game.world){return Err("gateway QA world".into());}
++        let mut bytes=Vec::new();bytes.extend(MAGIC);bytes.extend((base.len()as u32).to_le_bytes());
++        for g in &self.gates{
++            bytes.extend(g.age.to_le_bytes());bytes.push(g.exit.is_some()as u8);bytes.push(g.exact as u8);
++            let p=g.exit.unwrap_or_default();for v in [p.x,p.y,p.z]{bytes.extend(v.to_le_bytes());}
++        }
++        bytes.extend(base);bytes.extend(crate::texpack::crc32(&bytes).to_le_bytes());Ok(bytes)
++    }
++    fn split_for_root<'a>(root:&Path,path:&Path,data:&'a[u8])->Result<(Self,&'a[u8]),String>{
++        const START:usize=8+2*RECORD;
++        if !path_scope(root,path)||data.len()<START+4||&data[..4]!=MAGIC{return Err("gateway QA scope".into());}
++        let n=u32::from_le_bytes(data[4..8].try_into().unwrap())as usize;
++        if n>LIMIT||data.len()!=START+n+4||crate::texpack::crc32(&data[..START+n])!=u32::from_le_bytes(data[START+n..].try_into().unwrap()){return Err("gateway QA envelope".into());}
++        let mut t=Self::fresh();
++        for (i,g) in t.gates.iter_mut().enumerate(){
++            let p=8+i*RECORD;let r=&data[p..p+RECORD];
++            if r[8]>1||r[9]>1{return Err("gateway QA flags".into());}
++            let read=|o|i32::from_le_bytes(r[o..o+4].try_into().unwrap());
++            let pos=IVec3::new(read(10),read(14),read(18));
++            if r[8]==0&&pos!=IVec3::default(){return Err("gateway QA absent exit".into());}
++            *g=Gate{age:u64::from_le_bytes(r[..8].try_into().unwrap()),exit:(r[8]!=0).then_some(pos),exact:r[9]!=0,cooldown:0};
++        }
++        let base=&data[START..START+n];
++        let game=save::game_from_bytes(base).map_err(|e|e.to_string())?;
++        if !t.valid()||game.base_seed!=BASE_SEED||!world_scope(&game.world){return Err("gateway QA world".into());}
++        Ok((t,base))
++    }
++    // Production access can only be through an authenticated T root;
++    // a test-injected root uses the private fixture helper above.
++    #[allow(dead_code)]
++    fn open_authenticated<'a>(path:&Path,data:&'a[u8])->Result<(Self,&'a[u8]),String>{
++        let root=crate::launch_root::authenticated_general_root("T").ok_or("gateway QA T required")?;
++        Self::split_for_root(root,path,data)
++    }
++}
++struct Scratch(std::path::PathBuf);
++impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++#[test]
++fn gateway_block_state_real_app_entry_and_archive(){
++    use crate::endgame::{Projectile,ProjectileKind,ProjectileEvent,step_projectile};
++    let root=std::env::temp_dir().join(format!("tc-gateway-state-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    std::fs::create_dir(&root).unwrap();let _cleanup=Scratch(root.clone());
++    let dir=root.join("mundos").join(SLUG);std::fs::create_dir_all(&dir).unwrap();
++    let path=dir.join(crate::shell::WORLD_SAVE_FILE);
++    let mut app=App::build(AudioEngine::silent_for_test);
++    app.base_seed=BASE_SEED;app.inactive.clear();app.eco=None;
++    app.world=World::new_dimension(BASE_SEED,Dimension::Final);
++    app.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
++    app.world.set_block_quiet(MARK,crate::block::DIAMOND_BLOCK);
++    for p in GATES{app.world.set_block_quiet(p,END_GATEWAY);}
++    app.player=Player::new(Vec3::new(2.5,160.,2.5));
++    app.screen=ShellScreen::Playing;
++    app.survival=SurvivalState::new();
++    app.current_world=Some(WorldEntry{name:"QA gateway".into(),slug:SLUG.into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
++    assert!(app.save_game(),"{}",app.error_message);
++    std::fs::write(root.join("qa-gateway-state-root.txt"),ROOT_MAGIC).unwrap();
++    std::fs::write(dir.join("qa-gateway-state-world.txt"),ROOM_MAGIC).unwrap();
++    let original=std::fs::read(&path).unwrap();
++    let mut t=Trial::fresh();
++    let owner=(app.player.pos,app.player.vel,app.survival.health);
++    let mut pearl=Projectile::new(ProjectileKind::Pearl,Vec3::new(7.5,160.5,8.5),Vec3::new(30.,0.,0.),0.);
++    assert!(matches!(step_projectile(&mut pearl,&app.world,app.player.pos,false,0.05),ProjectileEvent::HitGateway(p) if p==GATES[0]));
++    assert!(t.entry(&app.world,GATES[0],false).is_none());
++    assert!(t.entry(&app.world,IVec3::new(1,160,1),true).is_none());
++    let transition=t.entry(&app.world,GATES[0],true).unwrap();
++    assert_eq!(transition,Transition{pos:Vec3::new(4.5,160.,5.5),motion:Vec3::new(0.,-1.,0.)});
++    assert_eq!(t.gates[0].cooldown,40);assert_eq!(t.gates[1].cooldown,0);
++    assert_eq!((app.player.pos,app.player.vel,app.survival.health),owner);
++    assert!(t.entry(&app.world,GATES[0],true).is_none());
++    let second=t.entry(&app.world,GATES[1],true).unwrap();
++    assert_eq!(second.pos,Vec3::new(6.5,160.,5.5));
++    for _ in 0..39{t.tick(&app.world);}
++    assert_eq!(t.gates[0].cooldown,1);assert!(t.entry(&app.world,GATES[0],true).is_none());
++    t.tick(&app.world);assert_eq!(t.gates[0].cooldown,0);
++    assert_eq!(t.gates[1].cooldown,0);
++    t.gates[0].age=2399;t.tick(&app.world);
++    assert_eq!(t.gates[0].age,2400);assert_eq!(t.gates[0].cooldown,40);
++    assert_eq!(t.gates[1].cooldown,0);
++    t.gates[1].exit=None;t.gates[1].exact=false;
++    assert!(t.entry(&app.world,GATES[1],true).is_none());
++    let envelope=t.wrap_for_root(&root,&path,&original).unwrap();
++    assert!(save::game_from_bytes(&envelope).is_err());
++    assert!(Trial::open_authenticated(&path,&envelope).is_err());
++    std::fs::write(&path,&envelope).unwrap();
++    assert!(app.load_save_in_preview_scope(&path,None).is_err());
++    assert_eq!(std::fs::read(&path).unwrap(),envelope);
++    let archived=std::fs::read(&path).unwrap();
++    let (mut restored,inner)=Trial::split_for_root(&root,&path,&archived).unwrap();
++    assert_eq!(inner,&original);
++    assert_eq!(restored.gates[0],Gate{cooldown:0,..t.gates[0]});
++    assert_eq!(restored.gates[1],Gate{cooldown:0,..t.gates[1]});
++    let mut corrupt=envelope.clone();corrupt[8]^=1;
++    assert!(Trial::split_for_root(&root,&path,&corrupt).is_err());
++    std::fs::write(root.join("qa-gateway-state-root.txt"),b"bad").unwrap();
++    assert!(Trial::split_for_root(&root,&path,&envelope).is_err());
++    assert_eq!(std::fs::read(&path).unwrap(),envelope);
++    // Recover the inner save without changing any bytes. The actual App
++    // can reopen it via the ordinary reader, which deliberately rejects EGW1.
++    std::fs::write(&path,inner).unwrap();
++    assert_eq!(std::fs::read(&path).unwrap(),original);
++    app.load_save_in_preview_scope(&path,None).unwrap();
++    assert!(world_scope(&app.world));
++    assert_eq!(restored.entry(&app.world,GATES[0],true),Some(transition));
++    assert!(restored.entry(&app.world,GATES[1],true).is_none());
++    println!("GATEWAY_BLOCK_STATE_APP_OK contact=1 exact=2 per_block=2 cooldown40=2 periodic2400=1 owner_unchanged=1 age_persisted=2 cooldown_transient=2 inner_exact=1 legacy_reopen=1 refusal=6");
++}
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index 88f141b..a6d971a 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -25722,3 +25722,6 @@ mod cave_vine_app_tests;
+ 
+ #[cfg(feature="qa-cidade-ancestral")]
+ mod cidade;
++
++#[cfg(test)]
++mod gateway_state_qa;

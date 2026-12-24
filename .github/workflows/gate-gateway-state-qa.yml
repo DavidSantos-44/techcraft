@@ -1,0 +1,40 @@
+name: QA isolated End gateway block entity
+on:
+  push:
+    branches: [dot/qa-end-gateway-block-state-carrier]
+  workflow_dispatch:
+jobs:
+  real-app:
+    runs-on: windows-latest
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_PROFILE_TEST_OPT_LEVEL: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact source tree materialization
+        shell: pwsh
+        run: |
+          git rm --cached qa-trabalho/integracao/gateway-state-qa.delta .github/workflows/gate-gateway-state-qa.yml
+          git apply --cached qa-trabalho/integracao/gateway-state-qa.delta
+          if ($LASTEXITCODE -ne 0) { throw "patch failed" }
+          $tree=git write-tree
+          if ($tree -ne "9a0d8f8fc9fa46bef963eab8f7cbe83a226b1dda") { throw "wrong source tree $tree" }
+          git checkout-index -a -f
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: QA exact block state and actual App collision/reopen
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo test --lib --features render gateway_block_state_real_app_entry_and_archive -- --nocapture 2>&1 | Tee-Object -FilePath gate.log
+          if ($LASTEXITCODE -ne 0) { throw "test failed" }
+          if (-not (Select-String -Path gate.log -SimpleMatch "GATEWAY_BLOCK_STATE_APP_OK contact=1 exact=2 per_block=2 cooldown40=2 periodic2400=1 owner_unchanged=1 age_persisted=2 cooldown_transient=2 inner_exact=1 legacy_reopen=1 refusal=6")){throw "missing proof"}
+      - name: Legacy gateway control
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo test --lib --features render tests_gateway_jogavel -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "test failed" }
