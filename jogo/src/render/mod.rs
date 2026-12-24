@@ -6080,6 +6080,9 @@ impl App {
                 // enquanto dança duplica.
                 if !block_closer && self.mobs[index].kind == MobKind::Allay {
                     let held = self.held_stack();
+                    if held.is_some_and(|stack|crate::farm_save::compact_carrier_capacity(stack).is_none()){
+                        return; // metadata sem carrier: não troca nem consome
+                    }
                     if held.is_some_and(|s| s.item == crate::item::ITEM_AMETHYST_SHARD)
                         && self.mobs[index].try_duplicate_allay()
                     {
@@ -6098,18 +6101,11 @@ impl App {
                         println!("O allay se duplicou dançando!");
                         return;
                     }
-                    if let Some(stack) = held {
-                        if let Some(old) = self.mobs[index].take_allay_item() {
-                            if let Some(left) = self.survival.inventory.add(old, &self.items) {
-                                self.drop_stack(left, 2.0);
-                            }
-                        }
-                        let cap = self.items.get(stack.item)
-                            .map(|d| d.max_stack).unwrap_or(64);
-                        self.mobs[index].give_allay_item(stack, cap);
-                        if self.survival.mode == GameMode::Survival {
-                            let slot = self.survival.inventory.selected;
-                            self.survival.inventory.consume_from(slot, 1);
+                    if held.is_some() {
+                        let creative=self.survival.mode.is_creative();
+                        let Some(old)=self.mobs[index].exchange_allay_item(&mut self.survival.inventory,creative) else{return;};
+                        if let Some(old)=old{
+                            if let Some(left)=self.survival.inventory.add(old,&self.items){self.drop_stack(left,2.0);}
                         }
                         println!("Allay vai coletar itens iguais e entregar perto de você.");
                         return;

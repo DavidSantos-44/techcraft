@@ -1229,13 +1229,27 @@ impl Mob {
     /// no chão. `cap` é o tamanho máximo da pilha coletada
     /// (max_stack do item, decidido pela casca com o registro).
     pub(crate) fn give_allay_item(&mut self,stack:crate::item::ItemStack,cap:u8)->bool{
-        if self.kind!=MobKind::Allay||self.health<=0.||self.allay_given.is_some()
-            ||stack.count==0{return false;}
+        let Some(real_cap)=crate::farm_save::compact_carrier_capacity(stack)else{return false;};
+        if self.kind!=MobKind::Allay||self.health<=0.||self.allay_given.is_some()||cap==0{return false;}
         let mut given=stack;given.count=1;
         self.allay_given=Some(given);
-        self.allay_carry_cap=cap.max(1);
+        self.allay_carry_cap=cap.min(real_cap);
         self.farm_kept=true;
         true
+    }
+    /// Replace the held item only AFTER the real selected inventory stack
+    /// passes compact-carrier validation and survival consumption succeeds.
+    /// Outer Some means transaction committed; old stack, if any, is
+    /// returned unchanged to the caller for inventory/drop delivery.
+    pub(crate) fn exchange_allay_item(&mut self,inventory:&mut crate::item::Inventory,
+        creative:bool)->Option<Option<crate::item::ItemStack>>{
+        if self.kind!=MobKind::Allay||self.health<=0.{return None;}
+        let slot=inventory.selected;
+        let stack=inventory.slots.get(slot).copied().flatten()?;
+        let cap=crate::farm_save::compact_carrier_capacity(stack)?;
+        if !creative&&!inventory.consume_from(slot,1){return None;}
+        let old=self.allay_given.replace(crate::item::ItemStack{count:1,..stack});
+        self.allay_carry_cap=cap;self.farm_kept=true;Some(old)
     }
     /// Mão vazia no allay: devolve o item dado (a pilha coletada
     /// ele entrega sozinho perto do jogador).
@@ -1245,7 +1259,10 @@ impl Mob {
     }
     pub(crate) fn restore_allay(&mut self,given:Option<crate::item::ItemStack>,
         carry:Option<crate::item::ItemStack>){
-        if self.kind==MobKind::Allay{self.allay_given=given;self.allay_carry=carry;}
+        if self.kind==MobKind::Allay{
+            self.allay_given=given;self.allay_carry=carry;
+            self.allay_carry_cap=given.or(carry).and_then(crate::farm_save::compact_carrier_capacity).unwrap_or(64);
+        }
     }
     #[cfg(test)]
     pub(crate) fn restore_allay_carry(&mut self,carry:Option<crate::item::ItemStack>){
@@ -1337,7 +1354,7 @@ impl Mob {
         if self.kind==MobKind::Fox{self.fox_variant=variant;}
     }
     pub(crate) fn set_fox_held(&mut self,held:Option<crate::item::ItemStack>){
-        if self.kind==MobKind::Fox{
+        if self.kind==MobKind::Fox&&held.is_none_or(|s|crate::farm_save::compact_carrier_capacity(s).is_some()){
             self.fox_held=held.map(|mut s|{s.count=1;s});
             self.fox_eat_left=crate::raposa::EAT_SECS;
         }
@@ -2062,18 +2079,13 @@ impl Mob {
         // Alvo de coleta: item igual mais perto, com espaço na pilha.
         let mut target:Option<Vec3>=None;
         let mut speed=mr::ALLAY_FLY_SPEED;
-        if let Some(given)=self.allay_given{
+        if let Some(given)=self.allay_given.filter(|s|crate::farm_save::compact_carrier_capacity(*s).is_some()){
             let carry_count=self.allay_carry.map_or(0,|c|c.count);
-            if carry_count<self.allay_carry_cap{
+            if carry_count<self.allay_carry_cap&&self.allay_carry.is_none_or(|c|c.item==given.item&&crate::farm_save::compact_carrier_capacity(c).is_some()){
                 let mut best:Option<(usize,f32)>=None;
                 for (i,drop) in ground.iter().enumerate(){
                     if drop.stack.item!=given.item||drop.pickup_delay>0.
-                        ||drop.stack.count==0{continue;}
-                    // Pilha com nome/encanto diferente não mistura.
-                    if let Some(carry)=self.allay_carry{
-                        if carry.name!=drop.stack.name
-                            ||carry.enchants!=drop.stack.enchants{continue;}
-                    }
+                        ||crate::farm_save::compact_carrier_capacity(drop.stack).is_none(){continue;}
                     let dist=(drop.pos-center).length();
                     if dist<=mr::ALLAY_SEARCH_RANGE
                         &&best.is_none_or(|(_,d)|dist<d){
@@ -2103,8 +2115,10 @@ impl Mob {
                     }
                 }
             }
-            if target.is_none(){
-                // Sem coleta pendente: volta ao jogador e entrega.
+        }
+        if target.is_none()&&(self.allay_given.is_some()||self.allay_carry.is_some()){
+                // Mesmo sem item dado, a pilha antiga tem de voltar
+                // intacta; nunca misturar com o novo item-alvo.
                 let deliver_at=player_pos+Vec3::new(0.,1.2,0.);
                 if self.allay_carry.is_some(){
                     if (deliver_at-center).length()<2.2{
@@ -2123,7 +2137,6 @@ impl Mob {
                 }else if (deliver_at-center).length()>3.5{
                     target=Some(deliver_at);
                 }
-            }
         }
         if target.is_none()&&self.allay_dancing{
             // Dançando: gira/balança no lugar perto do toca-discos.
@@ -2676,7 +2689,7 @@ impl Mob {
         let def=self.def();
         self.fox_pounce_cooldown=(self.fox_pounce_cooldown-dt).max(0.);
         // Comida na boca: come depois de um tempo e se cura um pouco.
-        if self.fox_held.is_some_and(|s|r::eh_comida(s.item)){
+        if self.fox_held.is_some_and(|s|r::eh_comida(s.item)&&crate::farm_save::compact_carrier_capacity(s).is_some()){
             self.fox_eat_left-=dt;
             if self.fox_eat_left<=0.{
                 self.fox_held=None;
@@ -2742,7 +2755,7 @@ impl Mob {
             // Item largado melhor que o da boca, perto: vai pegar.
             let mut item_at:Option<(usize,Vec3)>=None;
             for (i,drop) in ground_items.iter().enumerate(){
-                if drop.pickup_delay>0.{continue;}
+                if drop.pickup_delay>0.||crate::farm_save::compact_carrier_capacity(drop.stack).is_none(){continue;}
                 let d=(drop.pos-self.pos).length();
                 if d<=8.&&r::quer_trocar(self.fox_held.map(|s|s.item),drop.stack.item)
                     &&item_at.is_none_or(|(_,at)|(at-self.pos).length()>d){

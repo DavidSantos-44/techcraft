@@ -51,8 +51,8 @@ pub struct FarmRecord {
     /// Segundos de mundo ativo até a próxima postura, ou o fallback legado.
     pub egg_seconds_left: Option<f64>,
     /// Estado dos mobs restantes (sufixo ALG1); None p/ os demais.
-    /// Item do allay persiste só item+quantidade (nome/encanto
-    /// se perdem no save — limitação assumida).
+    /// Allay/raposa persistem só item+quantidade: apenas pilhas
+    /// canônicas reconstruíveis são admitidas até carrier completo.
     pub extra: Option<FarmExtra>,
 }
 
@@ -77,7 +77,7 @@ pub enum FarmExtra {
     },
     /// Raposa persistida (confiante/amarrada/alimentada):
     /// variante, item da boca e confiança (sufixo ALG1, tag 6).
-    /// Item persiste só item+quantidade, como o do allay.
+    /// Item persiste só item+quantidade; metadata não canônica recusada.
     Fox {
         variant: crate::raposa::Variante,
         held: Option<crate::item::ItemStack>,
@@ -139,6 +139,30 @@ fn decode_kind(tag: u8) -> Option<MobKind> {
         _ => return None,
     })
 }
+/// ALG1 stores only ItemId/count. A one-time dense table of registry
+/// prototypes makes exact roundtrip eligibility O(1) in ground-item AI.
+/// Full default durability reconstructs exactly; custom wear, name,
+/// enchants, trim, bundle/box/fish payloads and any future fields fail
+/// the complete ItemStack comparison. Unknown/over-capacity are refused.
+pub(crate) fn compact_carrier_capacity(stack:crate::item::ItemStack)->Option<u8>{
+    use crate::item::{ItemRegistry,ItemStack};
+    static PROTOTYPES:std::sync::OnceLock<Vec<Option<(ItemStack,u8)>>>=std::sync::OnceLock::new();
+    let table=PROTOTYPES.get_or_init(||{
+        let registry=ItemRegistry::new();
+        let len=registry.ids().map(|id|usize::from(id.0)).max().map_or(0,|n|n+1);
+        let mut table=vec![None;len];
+        for id in registry.ids(){
+            if let Some(def)=registry.get(id){
+                table[usize::from(id.0)]=Some((ItemStack::new(&registry,id,1),def.max_stack));
+            }
+        }
+        table
+    });
+    let (prototype,cap)=table.get(usize::from(stack.item.0)).copied().flatten()?;
+    let normalized=ItemStack{count:1,..stack};
+    ((1..=cap).contains(&stack.count)&&normalized==prototype).then_some(cap)
+}
+
 fn valid(r: FarmRecord) -> bool {
     r.id != 0
         && encode_kind(r.kind).is_some()
@@ -159,8 +183,8 @@ fn valid(r: FarmRecord) -> bool {
                 variant < crate::mobs_restantes::AXOLOTL_VARIANTS
             }
             (MobKind::Allay, Some(FarmExtra::Allay { given, carry })) => {
-                given.is_none_or(|s| s.count == 1)
-                    && carry.is_none_or(|s| (1..=64).contains(&s.count))
+                given.is_none_or(|s| s.count == 1 && compact_carrier_capacity(s).is_some())
+                    && carry.is_none_or(|s| compact_carrier_capacity(s).is_some())
             }
             (MobKind::Turtle, Some(FarmExtra::Turtle { home, pregnant })) => {
                 home.is_none_or(|h| {
@@ -175,7 +199,7 @@ fn valid(r: FarmRecord) -> bool {
                 }) && f32::from(moist_secs) <= crate::golfinho::MOIST_SECS
             }
             (MobKind::Fox, Some(FarmExtra::Fox { held, .. })) => {
-                held.is_none_or(|s| s.count == 1)
+                held.is_none_or(|s| s.count == 1 && compact_carrier_capacity(s).is_some())
             }
             (MobKind::Panda, Some(FarmExtra::Panda { .. })) => true,
             // Raposa sempre grava o extra (variante/boca/confiança).
@@ -718,4 +742,38 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         };
         mobs.push(mob);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn compact_carrier_codec_rejects_lossy_components_exact_roundtrip(){
+    use crate::{item::{ItemRegistry,ItemStack,ItemName,ITEM_DIRT,ITEM_IRON_SWORD,ITEM_IRON_BOOTS,ITEM_SHULKER_BOX,ITEM_BEE_NEST,ITEM_COD_BUCKET},enchant::Enchantment,mobs::Mob};
+    let reg=ItemRegistry::new();let plain=ItemStack::new(&reg,ITEM_DIRT,3);
+    let sword=ItemStack::new(&reg,ITEM_IRON_SWORD,1);assert!(compact_carrier_capacity(sword).is_some(),"default wear reconstructs exactly");
+    let mut enchanted=sword;enchanted.enchants.set(Enchantment::Sharpness,2);
+    let mut worn=sword;worn.durability=Some(sword.durability.unwrap()-1);
+    let mut trimmed=ItemStack::new(&reg,ITEM_IRON_BOOTS,1);trimmed.trim=crate::ferraria::Trim::new(0,0);
+    let mut packed=ItemStack::new(&reg,ITEM_SHULKER_BOX,1);packed.shulker_box=std::num::NonZeroU32::new(1);
+    let mut hive=ItemStack::new(&reg,ITEM_BEE_NEST,1);hive.hive_payload=crate::hive_bundle::HiveBundleId::new(1);
+    let mut fish=ItemStack::new(&reg,ITEM_COD_BUCKET,1);fish.fish_bucket_health=crate::cod::BucketFishHealth::new(2);
+    let invalid=[ItemStack{name:ItemName::new("Nome"),count:1,..plain},enchanted,worn,trimmed,packed,hive,fish,ItemStack{count:0,..plain},ItemStack{count:65,..plain},ItemStack{item:crate::item::ItemId(u16::MAX),..plain}];
+    assert!(invalid.iter().all(|&s|compact_carrier_capacity(s).is_none()));
+    let mut allay=Mob::new(MobKind::Allay,Vec3::new(0.5,101.,0.5),81);assert!(allay.give_allay_item(plain,64));
+    let mut fox=Mob::new(MobKind::Fox,Vec3::new(1.5,101.,0.5),82);fox.make_fox_trusting();fox.set_fox_held(Some(sword));
+    let rows=snapshot(&[allay,fox],0);assert_eq!(rows.len(),2);let good=encode(&rows).unwrap();
+    let (got,n)=decode(&good).unwrap();assert_eq!(n,good.len());assert_eq!(encode(&got).unwrap(),good);
+    assert_eq!(got.iter().find(|r|r.kind==MobKind::Allay).unwrap().extra,rows.iter().find(|r|r.kind==MobKind::Allay).unwrap().extra);
+    assert_eq!(got.iter().find(|r|r.kind==MobKind::Fox).unwrap().extra,rows.iter().find(|r|r.kind==MobKind::Fox).unwrap().extra);
+    for bad in invalid{
+        for carry in [false,true]{
+            let mut badrows=rows.clone();
+            let record=badrows.iter_mut().find(|r|r.kind==MobKind::Allay).unwrap();
+            record.extra=Some(if carry{FarmExtra::Allay{given:None,carry:Some(bad)}}else{FarmExtra::Allay{given:Some(bad),carry:None}});
+            assert!(encode(&badrows).is_err());
+        }
+        let mut badrows=rows.clone();let record=badrows.iter_mut().find(|r|r.kind==MobKind::Fox).unwrap();
+        let Some(FarmExtra::Fox{variant,trusting,..})=record.extra else{unreachable!()};
+        record.extra=Some(FarmExtra::Fox{variant,held:Some(bad),trusting});assert!(encode(&badrows).is_err());
+    }
+    println!("COMPACT_CARRIER_CODEC_OK invalid=10 allay_slots=20 fox_slots=10 canonical_roundtrip=1 bytes_exact=1 no_new_schema=1");
 }

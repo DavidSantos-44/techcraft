@@ -252,6 +252,31 @@ mod tests {
     }
 
     #[test]
+    fn compact_carrier_fox_refuses_named_ground_and_swaps_plain_exactly(){
+        use crate::item::ItemName;
+        let world=arena();let reg=ItemRegistry::new();
+        let player=Vec3::new(30.5,101.,0.5);
+        let mut fox=Mob::new(MobKind::Fox,Vec3::new(0.5,101.,0.5),511);
+        let feather=ItemStack::new(&reg,ITEM_FEATHER,1);fox.set_fox_held(Some(feather));
+        let plain=ItemStack::new(&reg,ITEM_SWEET_BERRIES,3);
+        let named=ItemStack{name:ItemName::new("Baga nomeada"),..plain};
+        let mut ground=vec![DroppedItem::new(named,Vec3::new(0.7,101.3,0.5),Vec3::ZERO),
+            DroppedItem::new(plain,Vec3::new(3.5,101.3,0.5),Vec3::ZERO)];
+        for d in &mut ground{d.pickup_delay=0.;}
+        let mut mobs=vec![fox];
+        for _ in 0..200{
+            step(&world,&mut mobs,player,-0.5,&mut ground);
+            if mobs[0].fox_held().is_some_and(|s|s.item==ITEM_SWEET_BERRIES){break;}
+        }
+        let one=ItemStack{count:1,..plain};
+        assert_eq!(mobs[0].fox_held(),Some(one));assert!(ground.iter().any(|d|d.stack==named));
+        assert!(ground.iter().any(|d|d.stack==ItemStack{count:2,..plain}));assert!(ground.iter().any(|d|d.stack==feather));
+        let (stacks,_)=mobs[0].death_loot_all(&reg);assert_eq!(stacks.iter().filter(|&&s|s==one).count(),1);
+        assert!(mobs[0].fox_held().is_none());assert!(ground.iter().any(|d|d.stack==named));
+        println!("COMPACT_CARRIER_FOX_OK named_ground_exact=1 plain_one=1 old_exact=1 remainder_exact=1 death_one=1");
+    }
+
+    #[test]
     fn raposa_caca_galinha_com_salto_e_morde() {
         let world = arena();
         let registry = ItemRegistry::new();

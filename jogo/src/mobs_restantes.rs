@@ -222,6 +222,46 @@ mod tests {
     }
 
     #[test]
+    fn compact_carrier_allay_real_exchange_colect_and_exact_old_return(){
+        use crate::item::{Inventory,ItemName};
+        let world=arena(crate::block::GRASS);let reg=ItemRegistry::new();
+        let plain=ItemStack::new(&reg,ITEM_DIRT,3);
+        let named=ItemStack{name:ItemName::new("Terra nomeada"),..plain};
+        let mut allay=Mob::new(MobKind::Allay,Vec3::new(0.5,103.,0.5),510);
+        assert!(!allay.give_allay_item(named,64));assert!(allay.allay_given().is_none());
+        assert!(allay.give_allay_item(plain,64));let original=allay.allay_given().unwrap();
+        let mut inventory=Inventory::new();inventory.slots[0]=Some(named);let before=inventory.slots;
+        assert!(allay.exchange_allay_item(&mut inventory,false).is_none());assert_eq!(inventory.slots,before);assert_eq!(allay.allay_given(),Some(original));
+        let mut ground=vec![DroppedItem::new(named,Vec3::new(0.5,103.3,0.5),Vec3::ZERO),
+            DroppedItem::new(plain,Vec3::new(1.0,103.3,0.5),Vec3::ZERO)];
+        for d in &mut ground{d.pickup_delay=0.;}
+        let mut mobs=vec![allay];let far=Vec3::new(20.,101.,0.5);
+        step(&world,&mut mobs,far,0.5,None,&mut ground);
+        assert_eq!(mobs[0].allay_carry(),Some(plain));assert_eq!(ground.len(),1);assert_eq!(ground[0].stack,named);
+        // Changing the presented item before delivery cannot merge a
+        // different ItemId into the old carried pile.
+        let stones=ItemStack::new(&reg,ITEM_STONE,2);inventory.slots[0]=Some(stones);
+        assert_eq!(mobs[0].exchange_allay_item(&mut inventory,false),Some(Some(original)));
+        assert_eq!(inventory.slots[0],Some(ItemStack{count:1,..stones}));
+        let pos=mobs[0].pos+Vec3::new(0.,0.3,0.);
+        let mut d=DroppedItem::new(stones,pos,Vec3::ZERO);d.pickup_delay=0.;ground.push(d);
+        let near=mobs[0].pos-Vec3::new(0.,0.9,0.);
+        step(&world,&mut mobs,near,0.5,None,&mut ground);
+        assert!(mobs[0].allay_carry().is_none());assert!(ground.iter().any(|d|d.stack==plain));
+        assert!(ground.iter().any(|d|d.stack==stones));assert!(ground.iter().any(|d|d.stack==named));
+        // Removing the handed item cannot strand a previous carried one.
+        mobs[0].restore_allay_carry(Some(plain));
+        assert_eq!(mobs[0].take_allay_item(),Some(ItemStack{count:1,..stones}));
+        let near=mobs[0].pos-Vec3::new(0.,0.9,0.);
+        let prior=ground.iter().filter(|d|d.stack==plain).count();
+        step(&world,&mut mobs,near,0.5,None,&mut ground);
+        assert!(mobs[0].allay_carry().is_none());assert_eq!(ground.iter().filter(|d|d.stack==plain).count(),prior+1);
+        let prior=inventory.slots;
+        assert_eq!(mobs[0].exchange_allay_item(&mut inventory,true),Some(None));assert_eq!(inventory.slots,prior);
+        println!("COMPACT_CARRIER_ALLAY_OK reject_given=1 reject_exchange=1 ground_named_exact=1 ordinary_collect=1 old_return=1 mixed_item_refused=1 empty_hand_delivery=1 creative_preserved=1");
+    }
+
+    #[test]
     fn allay_danca_com_jukebox_e_duplica_com_ametista() {
         let world = arena(crate::block::GRASS);
         let player = Vec3::new(0.5, 101.0, 0.5);
