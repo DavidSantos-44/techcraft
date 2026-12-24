@@ -10644,6 +10644,9 @@ impl App {
                     (ProjectileKind::Pearl, ProjectileEvent::HitGateway(at)) => {
                         self.try_end_gateway(at);
                     }
+                    // Expiração é descarte sem impacto. A pérola só deve
+                    // transportar o jogador quando atingir um alvo real.
+                    (ProjectileKind::Pearl, ProjectileEvent::Expired) => {}
                     (ProjectileKind::Pearl, event) => {
                         match event {
                             ProjectileEvent::HitItemFrame(frame)=>{self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());},
@@ -23896,3 +23899,77 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+#[cfg(test)]
+mod qa_pearl_expiry {
+    use super::*;
+    use crate::{block::STONE, chunk::{Chunk, ChunkPos}};
+
+    fn arena(dimension: Dimension, mode: GameMode) -> App {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.world = World::new_dimension(53, dimension);
+        app.world.insert_chunk(Chunk::new(ChunkPos::new(0, 0)));
+        app.survival = SurvivalState::new();
+        app.survival.mode = mode;
+        app.player.pos = Vec3::new(2.5, 40.0, 2.5);
+        app.player.vel = Vec3::new(0.1, 0.0, 0.2);
+        app.player.yaw = -std::f32::consts::FRAC_PI_2;
+        app.player.pitch = 0.0;
+        app.fall_peak_y = 41.0;
+        app.screen = ShellScreen::Playing;
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_ENDER_PEARL, 2));
+        app
+    }
+
+    #[test]
+    fn expiry_is_not_impact_on_any_dimension_or_mode() {
+        for dimension in [Dimension::Overworld, Dimension::Infernal, Dimension::Final] {
+            for mode in [GameMode::Survival, GameMode::Creative] {
+                let mut app = arena(dimension, mode);
+                app.use_right(true);
+                assert_eq!(app.endgame.projectiles.len(), 1);
+                // The projectile's existing bounded lifetime is deliberately
+                // exhausted above air: expiry must not fabricate an impact.
+                let pearl = &mut app.endgame.projectiles[0];
+                pearl.pos = Vec3::new(10.5, 154.25, 10.5);
+                pearl.age = pearl.lifetime;
+                let state = (app.player.pos, app.player.vel, app.fall_peak_y,
+                    app.survival.health, app.survival.inventory.slots[0]);
+                app.tick_projectiles_with_loot(0.05, false, None);
+                assert!(app.endgame.projectiles.is_empty());
+                assert_eq!((app.player.pos, app.player.vel, app.fall_peak_y,
+                    app.survival.health, app.survival.inventory.slots[0]), state,
+                    "expired pearl moved/damaged player in {dimension:?}/{mode:?}");
+                assert_eq!(app.world.dimension, dimension);
+            }
+        }
+        println!("PEARL_EXPIRY_APP_OK cases=6 moved=0 hurt=0 duplicate=0");
+    }
+
+    #[test]
+    fn real_impact_keeps_existing_travel_including_deep_overworld() {
+        for (dimension, y) in [(Dimension::Overworld, 22),
+            (Dimension::Infernal, 40), (Dimension::Final, 40)] {
+            let mut app = arena(dimension, GameMode::Survival);
+            app.player.pos.y = y as f32;
+            for z in 1..4 {
+                for dy in 0..4 { app.world.set_block_quiet(IVec3::new(5, y+dy, z), STONE); }
+            }
+            let start = app.player.pos;
+            app.use_right(true);
+            for _ in 0..10 {
+                app.tick_projectiles_with_loot(0.05, false, None);
+                if app.endgame.projectiles.is_empty() { break; }
+            }
+            assert!(app.endgame.projectiles.is_empty());
+            assert!(app.player.pos.x >= 5.0 && app.player.pos.x < 6.0,
+                "did not reach physical wall in {dimension:?}: {:?}", app.player.pos);
+            assert_ne!(app.player.pos, start);
+            assert_eq!(app.player.vel, Vec3::ZERO);
+            assert_eq!(app.fall_peak_y, app.player.pos.y);
+            assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 1);
+            assert_eq!(app.world.dimension, dimension);
+        }
+        println!("PEARL_IMPACT_APP_OK cases=3 underground=1 consume=1");
+    }
+}

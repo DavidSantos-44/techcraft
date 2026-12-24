@@ -138,6 +138,21 @@ pub(crate) fn raycast_pearl(world: &World, origin: Vec3, dir: Vec3, max_dist: f3
     })
 }
 
+/// QA swept block segment. Partial shapes use the canonical collision
+/// boxes; an absent chunk is surfaced separately by the caller.
+#[cfg(feature="qa-pearl-kinematics")]
+pub(crate) fn raycast_pearl_kinematics_block(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
+    trace(world, origin, dir, max_dist, |cell,id,dir,entry,exit| {
+        if !world.is_resident(cell) || id==crate::block::END_GATEWAY {
+            return Some(entry);
+        }
+        world.collision_boxes(cell).into_iter()
+            .filter_map(|shape|crate::endgame::ray_hit_aabb(shape,origin,dir,max_dist))
+            .filter(|distance| *distance>=entry-1e-5&&*distance<=exit+1e-5)
+            .min_by(f32::total_cmp)
+    })
+}
+
 pub fn raycast_solid(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
     trace(world, origin, dir, max_dist, |cell, _, _, entry, _| {
         (!world.is_resident(cell) || world.is_solid(cell)).then_some(entry)
