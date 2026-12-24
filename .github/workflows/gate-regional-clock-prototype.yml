@@ -113,7 +113,11 @@ jobs:
             InvokeClock 'reopen' 2 'REGIONAL_CLOCK_PROCESS_REFUSED regional clock: Wire'
             [IO.File]::WriteAllBytes($next,$original)
             if((Get-FileHash $native).Hash -cne $nHash -or (Get-FileHash $start).Hash -cne $sHash -or (Get-FileHash $next).Hash -cne $cHash){throw 'restore mismatch'}
-            Write-Output 'REGIONAL_CLOCK_PROCESS_MATRIX_OK normal_refused=1 T_created=1 duplicate_create=1 duplicate_demo=1 reopens=2 marker_refused=1 crc_refused=1 native_unchanged=1 checkpoints_unchanged=1'
+            # Proven recovery after the expected process refusal; last
+            # native invocation is successful, not a stale exit code 2.
+            InvokeClock 'reopen' 0 'REGIONAL_CLOCK_PROCESS_OK command=reopen day=48000 simulated=37003 phase=2 moon=0.5 unknown_dimensions=3 native_immutable=1'
+            if((Get-FileHash $native).Hash -cne $nHash -or (Get-FileHash $start).Hash -cne $sHash -or (Get-FileHash $next).Hash -cne $cHash){throw 'post-reopen changed files'}
+            Write-Output 'REGIONAL_CLOCK_PROCESS_MATRIX_OK normal_refused=1 T_created=1 duplicate_create=1 duplicate_demo=1 reopens=3 marker_refused=1 crc_refused=1 native_unchanged=1 checkpoints_unchanged=1'
           } finally {Pop-Location;Remove-Item -LiteralPath $base -Force -Recurse}
       - name: Feature-off example and ordinary library compile
         working-directory: jogo
