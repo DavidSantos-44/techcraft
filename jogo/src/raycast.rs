@@ -194,6 +194,64 @@ pub fn raycast_collision(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) 
     Some(hit)
 }
 
+/// Experimental VISUAL material subset for the separately signed Trial
+/// detector room. Only official 1.21.1 shapes proved in the diagnostic:
+/// AIR/GLASS empty; STONE/yellow wool/MATRIZ full. Any unknown material,
+/// absent chunk, inside hit, boundary or zero-length tie refuses.
+#[cfg(feature="qa-omen-visual14")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum TrialVisualHit { Matrix, Obstructed, Unknown }
+#[cfg(feature="qa-omen-visual14")]
+pub(crate) fn trial_visual_known_ray(w:&World,eye:Vec3,target:IVec3)->(TrialVisualHit,u16){
+    use crate::{block::{AIR,GLASS,STONE},camara_desafio::MATRIZ,dye_palette::DyeColor};
+    if !crate::vehicle::finite(eye)||!w.is_resident(target)||w.get_block(target)!=MATRIZ
+        ||[eye.x,eye.y,eye.z].into_iter().any(|v|(v-v.round()).abs()<1e-4){
+        return (TrialVisualHit::Unknown,0);
+    }
+    let center=Vec3::new(target.x as f32+0.5,target.y as f32+0.5,target.z as f32+0.5);
+    let d=center-eye;let reach=d.length();
+    // Defensive bound only; integer strict-14 admission happens before
+    // this query, and the player's eye offset stays within that bound.
+    if !reach.is_finite()||reach<0.01||reach>20.0{return (TrialVisualHit::Unknown,0);}
+    let mut unknown=false;let mut visited=0u16;
+    let hit=trace(w,eye,d,reach,|cell,id,_,entry,exit|{
+        visited=visited.saturating_add(1);
+        if !w.is_resident(cell)||exit-entry<1e-4{
+            unknown=true;return Some(entry);
+        }
+        if matches!(id,AIR|GLASS){return None;}
+        if (matches!(id,STONE|MATRIZ)||id==DyeColor::Yellow.block())&&entry>1e-4{return Some(entry);}
+        unknown=true;Some(entry)
+    });
+    if unknown{return (TrialVisualHit::Unknown,visited);}
+    let result=match hit{
+        Some(h)if h.block==target=>TrialVisualHit::Matrix,
+        Some(_)=>TrialVisualHit::Obstructed,
+        None=>TrialVisualHit::Unknown,
+    };
+    (result,visited)
+}
+
+#[cfg(all(test,feature="qa-omen-visual14"))]
+#[test]
+fn trial_visual14_actual_query_unknown_corner_partial_and_unloaded(){
+    use crate::{block::{AIR,STONE_SLAB_BOTTOM},camara_desafio::MATRIZ,chunk::{Chunk,ChunkPos}};
+    let mut w=World::new(1);w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
+    let p=IVec3::new(3,100,3);w.set_block_quiet(p,MATRIZ);
+    assert_eq!(trial_visual_known_ray(&w,Vec3::new(1.5,100.5,1.5),p).0,TrialVisualHit::Unknown);
+    assert_eq!(trial_visual_known_ray(&w,Vec3::new(1.0,100.5,1.5),p).0,TrialVisualHit::Unknown);
+    let q=IVec3::new(17,100,20);w.insert_chunk(Chunk::new(ChunkPos::new(1,1)));w.set_block_quiet(q,MATRIZ);
+    let eye=Vec3::new(14.5,100.5,14.6);
+    assert_eq!(trial_visual_known_ray(&w,eye,q).0,TrialVisualHit::Unknown);
+    w.insert_chunk(Chunk::new(ChunkPos::new(0,1)));
+    assert_eq!(trial_visual_known_ray(&w,eye,q).0,TrialVisualHit::Matrix);
+    w.set_block_quiet(IVec3::new(15,100,16),STONE_SLAB_BOTTOM);
+    assert_eq!(trial_visual_known_ray(&w,eye,q).0,TrialVisualHit::Unknown);
+    w.set_block_quiet(IVec3::new(15,100,16),AIR);
+    assert_eq!(trial_visual_known_ray(&w,eye,q).0,TrialVisualHit::Matrix);
+    println!("TRIAL_VISUAL14_RAY_FAIL_CLOSED_OK corner=1 boundary=1 unloaded=1 partial=1 resident_clear=2");
+}
+
 /// Colocação sobre trilho: testa a lâmina real, inclusive os 1/16
 /// da rampa acima do voxel baixo. Não troca a mira geral de blocos.
 pub fn raycast_rail(world: &World, origin: Vec3, dir: Vec3, reach: f32) -> Option<RayHit> {

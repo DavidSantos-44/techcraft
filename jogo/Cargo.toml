@@ -75,6 +75,10 @@ qa-native-end-procedural = []
 qa-camaras = []
 # Bancada isolada App; nunca nas flags de prévia geral.
 qa-omen-app = ["qa-camaras","qa-cidade-ancestral","qa-regional-clock-prototype"]
+# Exclusive signed detector room; never part of the current Omen stage.
+qa-omen-visual14 = ["qa-omen-app"]
+qa-trial-shared-clock = ["qa-omen-visual14"]
+qa-trial-vault-origin = ["qa-trial-shared-clock"]
 # Cidade Ancestral (PR #154): perfil experimental isolado, igual as
 # Camaras; nao promove ao jogo normal.
 qa-cidade-ancestral = []
@@ -207,6 +211,11 @@ required-features = ["qa-camaras"]
 [[example]]
 name = "astra_cidade"
 required-features = ["qa-cidade-ancestral"]
+
+[[example]]
+name = "qa_trial_visual_runtime_stage"
+path = "examples/qa_trial_visual_runtime_stage.rs"
+required-features = ["qa-trial-vault-origin"]
 
 [[example]]
 name = "qa_omen_runtime_stage"

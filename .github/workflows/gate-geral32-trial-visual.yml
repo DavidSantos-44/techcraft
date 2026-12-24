@@ -1,0 +1,67 @@
+name: QA Geral32 explicit native Trial Visual14 adapter
+on:
+  push:
+    branches: ['dot/qa-geral32-trial-visual-adapter']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: off
+  TEXTURAS_MINECRAFT: off
+  DADOS_MINECRAFT: off
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-feather-runtime-room,qa-wolf-health-care,qa-rod-runtime-room,qa-player-snowball-runtime,qa-rod-treasure,qa-wolf-armor-absorb,qa-trial-vault-origin'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact explicit Visual14 capability and inherited G32 scope
+        run: |
+          foreach($case in @(@('geral32_trial_visual_explicit_manifest_and_scene_hash','GERAL32_TRIAL_VISUAL_CAP_OK old_refused=1 parent_refused=1 malformed_refused=2 optional_off=1 exact_markers=2 static_hash=1 mutable_save=1 tampered_hash_refused=1'),@('geral32_extended_loot_absorb_manifest_requires_parent','GERAL32_EXTENDED_CAPABILITY_OK'),@('omen_visual14_signed_real_app_glass_stone_and_clear','TRIAL_VISUAL14_SIGNED_APP_OK'),@('visual14_vault_native_hit_key_claim_real_app','TRIAL_VAULT_NATIVE_KEY_CLAIM_OK'),@('visual14_shared_chamber_completed_tick_frame_rates_and_reopen','TRIAL_SHARED_FRAME_CLOCK_OK'),@('visual14_ordinary_first_admission_real_app','TRIAL_VISUAL14_INITIAL_ORDINARY_OK'))){
+            $o=@(cargo +stable test --locked --features $env:FEATURES --lib $case[0] -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$o|Write-Output
+            if($status -ne 0 -or -not($o -cmatch $case[1])){throw "Visual14 exact test $($case[0])"}
+          }
+      - name: Actual full G32 game and two native scene preparers
+        run: |
+          cargo +stable build --locked --features $env:FEATURES --bin jogo-voxel-david --example qa_trial_visual_runtime_stage --example qa_omen_runtime_stage
+          if($LASTEXITCODE -ne 0){throw 'G32 actual Visual14 executable and preparers'}
+      - name: Actual signed Visual14 menu game and native save reopen
+        run: |
+          $ext=if($IsWindows){'.exe'}else{''}
+          $out=@(python qa/visual-b/testa-geral32-trial-visual-process.py --exe "target/debug/jogo-voxel-david$ext" --visual-stage "target/debug/examples/qa_trial_visual_runtime_stage$ext" --adjacent-stage "target/debug/examples/qa_omen_runtime_stage$ext" --source $env:GITHUB_SHA)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'TRIAL_VISUAL_G32_ACTUAL_PROCESS_OK T=1 native_kit5=1 actual_menu2=1 drink32=1 landing_blocked=1 stone_refused=1 glass_convert=1 trial17999=1 native_reopen1=1 fixture_edits=2 adjacent_unchanged=1 manifest_unchanged=1') -or -not($out -cmatch 'TRIAL_VISUAL_G32_ACTUAL_SCOPE_OK generic_off=1 normal_refused=1 cap_missing_refused=1 hash_refused2=1 marker_refused1=1 native_ready=1 save_reopen=1 prior_markers14=1')){throw 'Actual Visual14 authenticated process'}
+      - name: Native actual stage and isolated exact five-file assembly
+        if: runner.os == 'Windows'
+        run: |
+          $o=@(./qa/visual-b/testa-geral32-trial-package-stage.ps1 -Examples (Resolve-Path 'target/debug/examples').Path -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA)
+          $o|Write-Output
+          if($o -cnotcontains 'GERAL32_TRIAL_VISUAL_ASSEMBLY_OK added5=1 cap_hash=1 source_unchanged=1 adjacent_unchanged=1 duplicate_refused=1 synthetic_binary=1 package=0'){throw 'Visual14 exact optional stage proof'}
+      - name: Feature-off normal and C keep new scope disabled
+        run: |
+          $o=@(cargo +stable test --locked --features qa-local-log-ends,qa-stonecutter-runtime --lib geral32_trial_visual_explicit_manifest_and_scene_hash -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'GERAL32_TRIAL_VISUAL_CAP_OK')){throw 'Manifest compatibility'}
+          cargo +stable check --locked --all-targets
+          if($LASTEXITCODE -ne 0){throw 'Ordinary feature-off build'}

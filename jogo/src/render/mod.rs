@@ -5804,6 +5804,15 @@ impl App {
         }
         let Some(h) = hit else { return false };
         if matches!(h.id,cd::COFRE|cd::ECLIPSE) {
+            #[cfg(feature="qa-trial-vault-origin")]
+            if let Some(q)=self.omen_app.as_ref().filter(|q|q.is_visual14()){
+                // This old room save cannot distinguish arbitrary placed
+                // vaults. Do not consume a legitimate location claim or key.
+                let ominous=h.id==cd::ECLIPSE;
+                if self.survival.mode!=GameMode::Survival
+                    ||item!=Some(if ominous{cd::SOMBRIA}else{cd::CHAVE})
+                    ||!q.permits_vault_hit(&self.world,&self.player,h.block,ominous){return true;}
+            }
             if let (Some(chave),Some((p,_))) = (item, cd::local(&self.world,self.player.pos)) {
                 let ciclo = self.world.camaras.salas.entry((p.x,p.z)).or_default();
                 if let Some(loot) = ciclo.abrir(1,h.id==cd::ECLIPSE,chave) {
@@ -11511,7 +11520,10 @@ impl App {
                     #[cfg(test)]
                     let scope=if let Some(root)=self.omen_test_root.as_ref(){surface.and_then(|w|omen_app_qa::open_for_root(root,path,w))}else{scope};
                     let had_capsule=surface.is_some_and(|w|w.camaras.saved_omen.is_some());
-                    if had_capsule&&scope.is_none(){return Err("OMN só abre na bancada T assinada".into());}
+                    // The exclusive VISUAL14 world claim must not fall back
+                    // to legacy chamber inputs before its first capsule.
+                    let visual_claim=surface.is_some_and(omen_app_qa::claims_visual14_world)||omen_app_qa::claims_visual14_path(path);
+                    if (had_capsule||visual_claim)&&scope.is_none(){return Err("OMN só abre na bancada T assinada".into());}
                     if scope.is_some()&&(regional_clock.is_some()||loaded.base_seed!=crate::omen_qa::APP_SEED||loaded.world.seed!=loaded.world.dimension.seed_for(loaded.base_seed)){
                         return Err("QA agouro: proprietários conflitantes ou dimensão inválida".into());
                     }
@@ -13331,12 +13343,31 @@ impl App {
         }
         #[cfg(feature="qa-camaras")]
         if targetable {
-            #[cfg(feature="qa-omen-app")]
-            let trial=self.omen_app.as_ref().map(|s|s.omen.trial_active()&&omen_app_qa::detected(&self.world,&self.player));
-            #[cfg(not(feature="qa-omen-app"))]
-            let trial=None;
-            let edits = crate::camara_desafio::combate::tick_with_omen(&mut self.world, &mut self.player,
-                &mut self.survival, &mut self.mobs, &mut self.redstone, dt,trial);
+            #[cfg(feature="qa-omen-visual14")]
+            let edits=if let Some(session)=self.omen_app.as_ref().filter(|s|s.is_visual14()){
+                // Exclusive v4 scene consumes completed ticks from the
+                // frame owner below, not this independent legacy accumulator.
+                #[cfg(feature="qa-trial-shared-clock")]
+                {let _=session;Vec::new()}
+                #[cfg(not(feature="qa-trial-shared-clock"))]
+                crate::camara_desafio::combate::tick_with_visual_omen(&mut self.world,&mut self.player,
+                    &mut self.survival,&mut self.mobs,&mut self.redstone,dt,
+                    matches!(session.omen.phase(),crate::omen_qa::Phase::Bad{..}),session.omen.trial_active(),
+                    &|w,p|session.detect_trial(w,p))
+            }else{
+                let trial=self.omen_app.as_ref().map(|s|s.omen.trial_active()&&s.detect_trial(&self.world,&self.player));
+                crate::camara_desafio::combate::tick_with_omen(&mut self.world,&mut self.player,
+                    &mut self.survival,&mut self.mobs,&mut self.redstone,dt,trial)
+            };
+            #[cfg(not(feature="qa-omen-visual14"))]
+            let edits={
+                #[cfg(feature="qa-omen-app")]
+                let trial=self.omen_app.as_ref().map(|s|s.omen.trial_active()&&s.detect_trial(&self.world,&self.player));
+                #[cfg(not(feature="qa-omen-app"))]
+                let trial=None;
+                crate::camara_desafio::combate::tick_with_omen(&mut self.world,&mut self.player,
+                    &mut self.survival,&mut self.mobs,&mut self.redstone,dt,trial)
+            };
             for (pos,tile) in self.world.camaras.rastros() {
                 self.particles.spawn_burst(pos,tile,1,0.2,0.,0.08);
             }
@@ -26338,3 +26369,5 @@ mod rod_runtime_room_app;
 pub use rod_runtime_room_app::rod_room_process_probe;
 
 #[cfg(test)] mod mesh_bitset_app_qa;
+
+#[cfg(feature="qa-trial-vault-origin")] pub use omen_app_qa::trial_visual_process_probe;

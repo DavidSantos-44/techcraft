@@ -109,13 +109,44 @@ pub fn tick(
 /// Isolated shared App Omen branch. `None` is the exact legacy path;
 /// Some(_) is a read-only Trial observation and never advances a timer.
 pub(crate) fn tick_with_omen(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,dt:f32,shared:Option<bool>)->Vec<IVec3>{
+    #[cfg(feature="qa-omen-visual14")]
+    {tick_omen_inner(w,p,s,mobs,r,dt,shared,None)}
+    #[cfg(not(feature="qa-omen-visual14"))]
+    {tick_omen_inner(w,p,s,mobs,r,dt,shared)}
+}
+#[cfg(feature="qa-omen-visual14")]
+struct VisualAdmission<'a>{
+    bad_active:bool,trial_active:bool,visible:&'a dyn Fn(&World,&Player)->bool,
+    #[cfg(feature="qa-trial-shared-clock")] direct:bool,
+}
+/// Only the exclusive signed Visual14 room calls this. The ray is lazily
+/// evaluated after the existing chamber tick gate, not every render frame.
+#[cfg(feature="qa-omen-visual14")]
+pub(crate) fn tick_with_visual_omen(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,dt:f32,
+    bad_active:bool,trial_active:bool,visible:&dyn Fn(&World,&Player)->bool)->Vec<IVec3>{
+    tick_omen_inner(w,p,s,mobs,r,dt,Some(false),Some(VisualAdmission{bad_active,trial_active,visible,#[cfg(feature="qa-trial-shared-clock")] direct:false}))
+}
+/// Called once for each authoritative completed tick of the signed Omen
+/// frame owner. No chamber elapsed accumulator and no fractional debt.
+#[cfg(feature="qa-trial-shared-clock")]
+pub(crate) fn advance_visual_omen_once(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,
+    bad_active:bool,trial_active:bool,visible:&dyn Fn(&World,&Player)->bool)->Vec<IVec3>{
+    tick_omen_inner(w,p,s,mobs,r,0.,Some(false),Some(VisualAdmission{bad_active,trial_active,visible,direct:true}))
+}
+fn tick_omen_inner(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,dt:f32,shared:Option<bool>,
+    #[cfg(feature="qa-omen-visual14")] visual:Option<VisualAdmission<'_>>,
+)->Vec<IVec3>{
     let mut edits = vec![];
     let estado = &mut w.camaras;
-    estado.arena.tempo += dt.min(0.25);
-    if estado.arena.tempo < 0.05 {
-        return edits;
+    #[cfg(feature="qa-trial-shared-clock")]
+    let direct=visual.as_ref().is_some_and(|v|v.direct);
+    #[cfg(not(feature="qa-trial-shared-clock"))]
+    let direct=false;
+    if !direct {
+        estado.arena.tempo += dt.min(0.25);
+        if estado.arena.tempo < 0.05 {return edits;}
+        estado.arena.tempo -= 0.05;
     }
-    estado.arena.tempo -= 0.05;
     estado.tick = estado.tick.saturating_add(1);
     if shared.is_none(){estado.agouro = estado.agouro.saturating_sub(1);}
     let sala = local(w, p.pos);
@@ -143,6 +174,17 @@ pub(crate) fn tick_with_omen(w:&mut World,p:&mut Player,s:&mut SurvivalState,mob
     if w.get_block(IVec3::new(x + mx, y + 1, z + 5)) != MATRIZ {
         return edits;
     }
+    #[cfg(feature="qa-omen-visual14")]
+    let shared=if let Some(v)=visual{
+        let registered=w.camaras.salas.get(&(cp.x,cp.z)).is_some_and(|c|c.participantes.contains(&1));
+        let visible=(v.visible)(w,p);
+        // Java checks first-player LOS. Do not create empty room state,
+        // ordinary waves or a participant while blocked/unknown.
+        // Fresh Bad waits for the shared Omen end-of-frame conversion;
+        // the next chamber tick can admit it as ominous directly.
+        if !registered&&(!visible||v.bad_active){return edits;}
+        Some(v.trial_active&&visible)
+    }else{shared};
     let e = &mut w.camaras;
     let c = e.salas.entry((cp.x, cp.z)).or_default();
     c.espera = c.recarga_em(e.tick - 1);

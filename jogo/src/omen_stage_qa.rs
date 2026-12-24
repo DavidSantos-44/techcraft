@@ -13,6 +13,17 @@ pub const ROOT_MARKER:&str="qa-omen-app-root.txt";
 pub const WORLD_MARKER:&str="qa-omen-app-world.txt";
 pub const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP ROOT 1\n";
 pub const WORLD_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP WORLD 1\n";
+#[cfg(feature="qa-omen-visual14")]
+pub const VISUAL_SLUG:&str="qa-agouro-visual-14";
+#[cfg(feature="qa-omen-visual14")]
+pub const VISUAL_ROOT_MARKER:&str="qa-omen-visual14-root.txt";
+#[cfg(feature="qa-omen-visual14")]
+pub const VISUAL_WORLD_MARKER:&str="qa-omen-visual14-world.txt";
+#[cfg(feature="qa-omen-visual14")]
+pub const VISUAL_ROOT_MAGIC:&[u8]=b"TECHCRAFT QA OMEN VISUAL14 ROOT 1\n";
+#[cfg(feature="qa-omen-visual14")]
+pub const VISUAL_WORLD_MAGIC:&[u8]=b"TECHCRAFT QA OMEN VISUAL14 WORLD 1\n";
+
 pub const BOTTLES:u8=3;
 pub const MILK:u8=3;
 #[derive(Clone,Debug)]
@@ -99,7 +110,14 @@ pub fn verify_route(w:&World,l:&Layout)->bool{
         &&cd::local(w,feet(l.landing)).is_none()&&cd::local(w,feet(l.trial)).is_some()&&crate::omen_qa::signed_world(w)
 }
 pub struct Fixture{pub bytes:Vec<u8>,pub layout:Layout,pub villagers:usize}
-pub fn build()->Result<Fixture,&'static str>{
+pub fn build()->Result<Fixture,&'static str>{build_inner(false,false)}
+#[cfg(all(test,feature="qa-omen-visual14"))]
+pub(crate) fn build_visual14()->Result<Fixture,&'static str>{build_inner(true,false)}
+/// Same native geometry with explicit tools/keys/materials for a disposable
+/// manual test. The old adjacent and earlier exact diagnostic fixtures remain unchanged.
+#[cfg(feature="qa-omen-visual14")]
+pub fn build_visual14_playable()->Result<Fixture,&'static str>{build_inner(true,true)}
+fn build_inner(_visual14:bool,_kit:bool)->Result<Fixture,&'static str>{
     let l=layout()?;let mut w=World::new(SEED);let cp=ChunkPos::from_world(l.village.x,l.village.z);
     for z in -3..=3{for x in -3..=3{let ch=w.ensure_chunk(cp.offset(x,z));ch.edited=true;}}
     // Preserve existing terrain around the actual chamber; generate the
@@ -109,16 +127,45 @@ pub fn build()->Result<Fixture,&'static str>{
     let report=village::activate_villages(SEED,&w,&mut village,&mut mobs,&mut chests,feet(l.raid),&r);
     if report.villagers_spawned==0{return Err("vila sem aldeões materializados");}
     let m=mobs.iter_mut().find(|m|m.kind==MobKind::Villager&&m.home_center==Some(l.village)).ok_or("aldeão real ausente")?;m.pos=feet(l.booth);m.vel=Vec3::ZERO;
-    build_walkway(&mut w,&l);chests.retain(|p,_|block::is_chest(w.get_block(*p)));
+    build_walkway(&mut w,&l);
+    #[cfg(feature="qa-omen-visual14")]
+    if _visual14{
+        // Private test lane only: same real matrix and protected yellow
+        // landing, fixed signed marker and a clear corridor beyond 2.5.
+        set(&mut w,crate::omen_qa::VISUAL14_MARK,block::DIAMOND_BLOCK);
+        for dz in 1..=14{
+            let p=l.matrix+IVec3::new(0,0,dz);
+            set(&mut w,p+IVec3::new(0,-1,0),STONE);
+            for h in 0..3{set(&mut w,p+IVec3::new(0,h,0),AIR);}
+        }
+    }
+    chests.retain(|p,_|block::is_chest(w.get_block(*p)));
     if !verify_route(&w,&l){return Err("rota QA inválida");}
     let mut s=SurvivalState::new();s.inventory.slots[0]=Some(ItemStack::new(&r,cd::PRESSAGIO,BOTTLES));
     for i in 1..=MILK as usize{s.inventory.slots[i]=Some(ItemStack::new(&r,ITEM_MILK_BUCKET,1));}
     s.inventory.slots[4]=Some(ItemStack::new(&r,ITEM_IRON_SWORD,1));s.inventory.slots[5]=Some(ItemStack::new(&r,ITEM_SHIELD,1));s.inventory.slots[6]=Some(ItemStack::new(&r,ITEM_BREAD,16));
-    let dx=l.raid.x-l.neutral.x;let dz=l.raid.z-l.neutral.z;let yaw=(-(dx as f32)).atan2(-(dz as f32));let pos=feet(l.neutral);
+    #[cfg(feature="qa-omen-visual14")]
+    if _kit{
+        use crate::item::{ITEM_STONE,ITEM_GLASS,ITEM_IRON_PICKAXE};
+        for (slot,id,count) in [(7,ITEM_STONE,16),(8,ITEM_GLASS,16),(9,ITEM_IRON_PICKAXE,1),(10,cd::CHAVE,2),(11,cd::SOMBRIA,2)]{
+            s.inventory.slots[slot]=Some(ItemStack::new(&r,id,count));
+        }
+    }
+    let dx=l.raid.x-l.neutral.x;let dz=l.raid.z-l.neutral.z;let yaw=(-(dx as f32)).atan2(-(dz as f32));
+    // The private VISUAL14 room starts on its protected yellow landing.
+    // The original adjacent stage still starts at its unchanged neutral pad.
+    let pos=feet(if _visual14{l.landing}else{l.neutral});
     let player=PlayerSave::new(pos,yaw,0.,pos,s);
     let extras=SaveExtras{furnaces:&HashMap::new(),chests:&chests,button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,village:Some(VillageSave{state:&village,mobs:&mobs}),endgame:None,structures:None,brewing:None,wither:None,beacons:None};
     let bytes=save::game_to_bytes_extras(&w,Some(&player),&extras);let got=save::game_from_bytes(&bytes).map_err(|_|"fixture DVXL inválida")?;
     let villagers=got.village_mobs.iter().filter(|m|m.kind==MobKind::Villager&&m.health>0.).count();
     if villagers==0||!verify_route(&got.world,&l)||got.player.as_ref().is_none_or(|p|p.pos!=pos||p.survival.inventory.count_item(cd::PRESSAGIO)!=u32::from(BOTTLES)){return Err("reabertura da fixture não conserva rota/inventário/vila");}
+    #[cfg(feature="qa-omen-visual14")]
+    if _kit{
+        let inv=&got.player.as_ref().ok_or("fixture sem jogador")?.survival.inventory;
+        for (id,n) in [(crate::item::ITEM_STONE,16),(crate::item::ITEM_GLASS,16),(crate::item::ITEM_IRON_PICKAXE,1),(cd::CHAVE,2),(cd::SOMBRIA,2)]{
+            if inv.count_item(id)!=n{return Err("kit QA não preservado");}
+        }
+    }
     Ok(Fixture{bytes,layout:l,villagers})
 }

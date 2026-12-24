@@ -35,6 +35,8 @@ pub(crate) const APP_SEED:u64=1000;
 #[cfg(feature="qa-omen-app")]
 pub(crate) const APP_MARK:IVec3=IVec3::new(1,140,1);
 #[cfg(feature="qa-omen-app")]
+pub(crate) const VISUAL14_MARK:IVec3=IVec3::new(2,140,1);
+#[cfg(feature="qa-omen-app")]
 pub(crate) fn signed_world(w:&World)->bool{
     w.seed==APP_SEED&&w.dimension==crate::dimension::Dimension::Overworld&&w.is_resident(APP_MARK)&&w.get_block(APP_MARK)==crate::block::GOLD_BLOCK
 }
