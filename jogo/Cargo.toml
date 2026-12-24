@@ -17,6 +17,8 @@ path = "src/main.rs"
 [features]
 # Approximate Muse natural birch/nests: explicit disposable QA only.
 qa-natural-bees = []
+# Exact row-local flower transition scan, opt-in until measured.
+qa-eyeblossom-row = []
 # Bancada de conservação do escambo, sem ativação App/global.
 qa-barter-escrow = []
 # Procedural End geometry from Muse, explicitly prepared disposable QA only.

@@ -1,0 +1,30 @@
+name: "TechCraft QA: exact row-local flower scan vs reference CPU"
+on:
+  push:
+    branches: ["dot/qa-eyeblossom-row-scan"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  ab:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Same edits, order, flags, lights, save and CPU A/B
+        run: cargo +stable test --locked --features qa-eyeblossom-row --lib eyeblossom_row -- --nocapture --test-threads=1
+      - name: Original control without experiment
+        run: cargo +stable test --locked --lib flor_olho_abre_a_noite_e_fecha_de_dia

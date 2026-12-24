@@ -343,6 +343,13 @@ pub fn eyeblossom_open(sun: f32) -> bool {
 /// (varredura pequena, como os ovos de farejador). Devolve as
 /// posições alteradas.
 pub fn tick_eyeblossoms(world: &mut World, center: IVec3, sun: f32) -> Vec<IVec3> {
+    #[cfg(feature="qa-eyeblossom-row")]
+    { tick_eyeblossoms_row(world,center,sun) }
+    #[cfg(not(feature="qa-eyeblossom-row"))]
+    { tick_eyeblossoms_legacy(world,center,sun) }
+}
+#[cfg(any(test,not(feature="qa-eyeblossom-row")))]
+fn tick_eyeblossoms_legacy(world: &mut World, center: IVec3, sun: f32) -> Vec<IVec3> {
     let want = if eyeblossom_open(sun) {
         EYEBLOSSOM_OPEN
     } else {
@@ -361,6 +368,42 @@ pub fn tick_eyeblossoms(world: &mut World, center: IVec3, sun: f32) -> Vec<IVec3
             }
         }
     }
+    changed
+}
+
+/// Same exact dz/dy/dx order, scan only resident chunk spans. Each
+/// span uses one world lookup and reads a contiguous row of block IDs.
+/// No spatial-index cache, feature change, scan-radius reduction, RNG,
+/// mutation or light side effect before the original ordered edits.
+#[cfg(any(test,feature="qa-eyeblossom-row"))]
+fn tick_eyeblossoms_row(world:&mut World,center:IVec3,sun:f32)->Vec<IVec3>{
+    use crate::chunk::{ChunkPos,CHUNK_SIZE,WORLD_HEIGHT};
+    let (want,other)=if eyeblossom_open(sun){(EYEBLOSSOM_OPEN,EYEBLOSSOM_CLOSED)}
+        else{(EYEBLOSSOM_CLOSED,EYEBLOSSOM_OPEN)};
+    let (xmin,xmax)=(center.x-16,center.x+16);
+    let (ymin,ymax)=((center.y-6).max(0),(center.y+6).min(WORLD_HEIGHT-1));
+    let mut changed=Vec::new();
+    for z in center.z-16..=center.z+16 {
+        let lz=z.rem_euclid(CHUNK_SIZE);
+        for y in ymin..=ymax {
+            let mut x=xmin;
+            while x<=xmax {
+                let at=ChunkPos::from_world(x,z);
+                let lx=x.rem_euclid(CHUNK_SIZE);
+                let n=(CHUNK_SIZE-lx).min(xmax-x+1);
+                if let Some(chunk)=world.chunk(at){
+                    let i=(y*CHUNK_SIZE*CHUNK_SIZE+lz*CHUNK_SIZE+lx) as usize;
+                    for (j,&id) in chunk.blocks()[i..i+n as usize].iter().enumerate(){
+                        if id==other {changed.push(IVec3::new(x+j as i32,y,z));}
+                    }
+                }
+                x+=n;
+            }
+        }
+    }
+    // Quiet flower state edits do not modify other blocks; applying the
+    // identical ordered set preserves observers, dirty flags, and edits.
+    for &p in &changed {world.set_block_quiet(p,want);}
     changed
 }
 
@@ -651,5 +694,90 @@ mod tests {
         assert!(total[0] > 0, "sem musgo pendurado: {total:?}");
         assert!(total[1] > 0, "sem tapete de musgo: {total:?}");
         assert!(total[3] > 0, "sem aglomerado de resina: {total:?}");
+    }
+}
+
+#[cfg(test)]
+mod eyeblossom_row_tests {
+    use super::*;
+    use crate::chunk::{Chunk,ChunkPos,CHUNK_SIZE,WORLD_HEIGHT};
+    use std::time::Instant;
+    fn fixture(center:IVec3,mode:u8)->World{
+        let mut world=World::new(207);
+        let x0=(center.x-16).div_euclid(CHUNK_SIZE);let x1=(center.x+16).div_euclid(CHUNK_SIZE);
+        let z0=(center.z-16).div_euclid(CHUNK_SIZE);let z1=(center.z+16).div_euclid(CHUNK_SIZE);
+        let mut chunks=Vec::new();
+        for cz in z0..=z1 {for cx in x0..=x1 {
+            if mode==3&&(cx+cz).rem_euclid(3)==0{continue;}
+            let at=ChunkPos::new(cx,cz);let mut c=Chunk::new(at);
+            for z in 0..CHUNK_SIZE {for x in 0..CHUNK_SIZE {
+                for y in (center.y-6).max(0)..=(center.y+6).min(WORLD_HEIGHT-1) {
+                    let wx=cx*CHUNK_SIZE+x;let wz=cz*CHUNK_SIZE+z;
+                    if (wx-center.x).abs()>16||(wz-center.z).abs()>16{continue;}
+                    let q=(wx*17+wz*23+y*5).rem_euclid(97);
+                    if mode==2 || (mode!=0&&q==0) {
+                        let id=if (wx+wz+y).rem_euclid(2)==0{EYEBLOSSOM_CLOSED}else{EYEBLOSSOM_OPEN};
+                        c.set(x,y,z,id);
+                    } else { c.set(x,y,z,crate::block::STONE); }
+                }
+            }}
+            chunks.push(c);
+        }}
+        world.insert_chunks_batch(chunks);
+        let _=world.drenar_mudancas();
+        world
+    }
+    fn check(a:&mut World,b:&mut World,center:IVec3,sun:f32){
+        let x=tick_eyeblossoms_legacy(a,center,sun);
+        let y=tick_eyeblossoms_row(b,center,sun);
+        assert_eq!(x,y,"exact mutation order");
+        assert_eq!(a.drenar_mudancas(),b.drenar_mudancas(),"exact observer dirtiness queue");
+        assert_eq!(crate::save::world_to_bytes(a),crate::save::world_to_bytes(b),"exact saved blocks/claims");
+        assert_eq!(a.chunk_count(),b.chunk_count());
+        for at in a.chunk_positions(){
+            let ca=a.chunk(at).unwrap();let cb=b.chunk(at).unwrap();
+            assert_eq!(ca.blocks(),cb.blocks());
+            assert_eq!(ca.section_summaries(),cb.section_summaries());
+            assert_eq!(ca.sky_light(),cb.sky_light());assert_eq!(ca.block_light(),cb.block_light());
+            assert_eq!((ca.dirty,ca.edited),(cb.dirty,cb.edited));
+            assert_eq!(a.external_light_revision(at),b.external_light_revision(at));
+        }
+    }
+    #[test]
+    fn eyeblossom_row_exact_reference_across_chunk_edges_and_cold(){
+        let centers=[IVec3::new(0,80,0),IVec3::new(-17,80,-1),IVec3::new(15,1,15),IVec3::new(-16,WORLD_HEIGHT-2,16)];
+        let mut cases=0;
+        for c in centers{for mode in 0..4{
+            let mut a=fixture(c,mode);let mut b=fixture(c,mode);
+            for sun in [1.,-1.,-1.,0.,f32::NAN]{check(&mut a,&mut b,c,sun);cases+=1;}
+        }}
+        assert_eq!(cases,80);
+        println!("EYEBLOSSOM_ROW_EXACT_OK cases=80 order=1 events=1 dvxl=1 cold=1 quality=unchanged");
+    }
+    fn micros(t:Instant)->f64{t.elapsed().as_secs_f64()*1e6}
+    fn stats(v:&mut [f64])->(f64,f64){v.sort_by(f64::total_cmp);(v[v.len()/2],v[(v.len()*95/100).min(v.len()-1)])}
+    #[test]
+    fn eyeblossom_row_cpu_ab(){
+        let center=IVec3::new(-17,88,15);
+        for (mode,rounds) in [(0,128),(1,64),(2,12)]{
+            let mut a=fixture(center,mode);let mut b=fixture(center,mode);
+            let (mut old,mut new)=(Vec::new(),Vec::new());
+            for i in 0..rounds{
+                let sun=if i%2==0{-1.}else{1.};
+                let (x,y)=if i%2==0{
+                    let t=Instant::now();let x=tick_eyeblossoms_legacy(&mut a,center,sun);old.push(micros(t));
+                    let t=Instant::now();let y=tick_eyeblossoms_row(&mut b,center,sun);new.push(micros(t));(x,y)
+                }else{
+                    let t=Instant::now();let y=tick_eyeblossoms_row(&mut b,center,sun);new.push(micros(t));
+                    let t=Instant::now();let x=tick_eyeblossoms_legacy(&mut a,center,sun);old.push(micros(t));(x,y)
+                };
+                assert_eq!(std::hint::black_box(x),std::hint::black_box(y));
+                assert_eq!(a.drenar_mudancas(),b.drenar_mudancas());
+            }
+            assert_eq!(crate::save::world_to_bytes(&a),crate::save::world_to_bytes(&b));
+            let (a50,a95)=stats(&mut old);let (b50,b95)=stats(&mut new);
+            let pass=if mode<2{b50<=a50*0.85}else{b50<=a50*1.10};
+            println!("EYEBLOSSOM_ROW_CPU mode={mode} rounds={rounds} old_p50_us={a50:.3} old_p95_us={a95:.3} row_p50_us={b50:.3} row_p95_us={b95:.3} candidate={} exact=1",if pass{"pass"}else{"veto"});
+        }
     }
 }
