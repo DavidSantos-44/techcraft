@@ -1,0 +1,41 @@
+name: TechCraft QA - Geral29 native mansion stage contract
+on:
+  push:
+    branches: ['dot/qa-geral29-stage-prep']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  stage:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Real preparers, no fixture executable distributed
+        working-directory: jogo
+        run: cargo +stable build --locked --features render,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural --example qa_pearl_runtime_stage --example dot_qa_mansion_stage
+      - name: Exact 27-28-29 stages, old byte identity, launcher and negative paths
+        shell: pwsh
+        run: |
+          $out=@(./jogo/qa/visual-b/testa-geral29-stage.ps1 -Examples (Resolve-Path 'jogo/target/debug/examples').Path -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA)
+          $out|Write-Output
+          if($out -cnotcontains 'GERAL29_STAGE_CONTRACT_OK old27=3:8 old28=4:12 new29=5:14 added=16 refusals=8 source_unchanged=4 synthetic_binary=1 package=0'){throw 'Geral29 stage contract'}
+      - name: Runtime scope requires both Pearl and mansion in new identity
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime --lib geral29_mansion_scope_exact -- --nocapture --test-threads=1
+      - name: Old G28 binding remains exact
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime --lib geral28_pearl_scope_exact -- --nocapture --test-threads=1

@@ -6,7 +6,7 @@ function Join-AstraPreviewStage(
     [string]$DualLauncherDir,[string]$OutputRoot,[string]$SourceCommit,[int]$Version=27
 ) {
     $ErrorActionPreference='Stop'
-    if($Version -cnotin @(27,28)){throw 'Explicit supported Geral version required'}
+    if($Version -cnotin @(27,28,29)){throw 'Explicit supported Geral version required'}
     if($SourceCommit -cnotmatch '^[a-f0-9]{40}$'){throw 'Exact source commit required'}
     if(Test-Path -LiteralPath $OutputRoot){throw 'Output exists; no overwrite'}
     $base=Get-Item -LiteralPath $BasePackage -Force
@@ -49,9 +49,10 @@ function Join-AstraPreviewStage(
     foreach($slug in @('qa-camara-da-patina','qa-cidade-do-silencio','qa-end-procedural')){
         $expected+=@("mundos/$slug/meta.cfg","mundos/$slug/mundo.dvxl")
     }
-    if($Version -eq 28){
+    if($Version -cin @(28,29)){
         $expected+=@('qa-pearl-root.txt','mundos/qa-pearl-clock/meta.cfg','mundos/qa-pearl-clock/mundo.dvxl','mundos/qa-pearl-clock/qa-pearl-world.txt')
     }
+    if($Version -eq 29){$expected+=@('mundos/qa-mansao-nativa/meta.cfg','mundos/qa-mansao-nativa/mundo.dvxl')}
     $stageManifest=Join-Path $stage.FullName 'astra-manifest.sha256'
     $stageAll=@(Get-ChildItem -LiteralPath $stage.FullName -Recurse -Force)
     if($stageAll|Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){throw 'Stage reparse point'}
@@ -69,7 +70,7 @@ function Join-AstraPreviewStage(
     if($stageHashes.Count -ne $expected.Count){throw 'Stage manifest incomplete'}
     if([IO.File]::ReadAllText((Join-Path $stage.FullName 'qa-astra-root.txt')) -cne "TECHCRAFT QA ASTRA ROOT 1`n" -or
        [IO.File]::ReadAllText((Join-Path $stage.FullName 'qa-end-procedural.txt')) -cne "TECHCRAFT QA END PROCEDURAL 1`n"){throw 'Wrong QA proof markers'}
-    if($Version -eq 28){
+    if($Version -cin @(28,29)){
         if([IO.File]::ReadAllText((Join-Path $stage.FullName 'qa-pearl-root.txt')) -cne "TECHCRAFT QA PEARL ROOT 1`n" -or
            [IO.File]::ReadAllText((Join-Path $stage.FullName 'mundos/qa-pearl-clock/qa-pearl-world.txt')) -cne "TECHCRAFT QA PEARL ROOM 1`n"){throw 'Wrong Pearl proof markers'}
     }
@@ -109,7 +110,7 @@ function Join-AstraPreviewStage(
         '5. M: compare mesma seed, cena e qualidade (FPS no Acer).',
         'Cenas anteriores preservadas; assets somente da instalação local.'
     )|Set-Content -Encoding utf8 -LiteralPath (Join-Path $dest 'LEIA-TESTE.txt')
-    if($Version -eq 28){
+    if($Version -cin @(28,29)){
         @(
             'Geral 28: mesma pasta nova e um unico Jogar-Geral.cmd, atualizador off.',
             'T > QA Pérola: lance contra a parede, observe voo/teleporte e reabra durante voo.',
@@ -117,6 +118,11 @@ function Join-AstraPreviewStage(
             'A otimização floral conserva a mesma malha/iluminação; M mede no Acer, sem alegar FPS de CI.',
             'Cenas anteriores permanecem; recursos originais apenas da instalação Java local.'
         )|Add-Content -Encoding utf8 -LiteralPath (Join-Path $dest 'LEIA-TESTE.txt')
+    }
+    if($Version -eq 29){
+        @('Geral 29: T > QA Mansao Nativa, moradores/saque e reabertura na mesma pasta.',
+          'Câmara: Bogged nativo, flecha de veneno e modelo do próprio mob; sem esporo artificial.',
+          'Carvalho escuro: uma entrada no criativo, mesma madeira nas construções.')|Add-Content -Encoding utf8 -LiteralPath (Join-Path $dest 'LEIA-TESTE.txt')
     }
     foreach($rel in $baseHashes.Keys){
         if((Get-FileHash -LiteralPath (Join-Path $base.FullName $rel)).Hash.ToLowerInvariant() -cne $baseHashes[$rel]){throw "Base source mutated $rel"}
@@ -134,7 +140,7 @@ function Join-AstraPreviewStage(
     $count=@(Get-ChildItem -LiteralPath $dest -File -Force -Recurse).Count
     $added=$expected.Count+2
     if($count -ne ($baseHashes.Count+$added)){throw "Unexpected output file count $count"}
-    $worldCount=if($Version -eq 28){4}else{3}
+    $worldCount=if($Version -eq 29){5}elseif($Version -eq 28){4}else{3}
     Write-Host "ASTRA_PACKAGE_ASSEMBLY_OK worlds=$worldCount added_files=$added base_unchanged=1 stage_unchanged=1 normal_qa_distinct=1 updater=off"
     return @{NormalSha=$baseHashes[$normalRel];QaSha=$qaHash;Files=$count}
 }
