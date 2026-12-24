@@ -33,6 +33,8 @@ fn owner_sweep_clear(f:Flight,owner:crate::math::Aabb)->bool{
     (0..3).any(|i|hi[i]+d[i].max(0.)+1.<=min[i]||lo[i]+d[i].min(0.)-1.>=max[i])
 }
 fn live_supported(a:&App)->bool{
+    #[cfg(feature="qa-player-snowball-target-runtime")]
+    if a.snowball_trial.as_ref().is_some_and(|t|t.targets.is_some())&&(!a.world.paintings().is_empty()||!a.world.item_frames().is_empty()||!a.world.armor_stands().is_empty()||!a.world.falling_records().is_empty()||a.wither.is_some()||!a.endgame.shulkers.guards.is_empty()||!a.endgame.shulkers.bolts.is_empty()||!a.endgame.lingering.clouds.is_empty()||a.endgame.dragon_breath.clouds().next().is_some()){return false;}
     archive::room_valid(&a.world)&&!a.player.seated&&!a.player.sneaking&&!a.player.gliding&&!a.survival.is_dead()
         &&a.pig_mount.is_none()&&a.boats.records().len()==0&&a.carts.records().len()==0&&a.horses.records().is_empty()
         &&a.mobs.is_empty()&&a.endgame.projectiles.is_empty()
@@ -306,6 +308,7 @@ pub fn snowball_target_process_probe()->Result<(),String>{
     let flight=a.snowball_trial.as_ref().unwrap().archive.clone();assert_eq!(flight.entries.len(),1);assert_eq!(flight.entries[0].id,3);assert_eq!(flight.next_id,4);
     let records=targets(&a);assert!(records.iter().all(|t|t.hurt_ticks>0));
     let mut model_vertices=Vec::new();a.snowball_target_vertices(&mut model_vertices,None);assert!(!model_vertices.is_empty());
+    for target in a.snowball_trial.as_ref().unwrap().targets.as_ref().unwrap(){let mut model=Vec::new();a.mob_vertices(&mut model,target.mob());assert!(!model.is_empty());}
     assert!(a.load_save_from(&path).is_err());
     for _ in 0..2{
         assert!(a.save_game(),"{}",a.error_message);let bytes=std::fs::read(&path).unwrap();

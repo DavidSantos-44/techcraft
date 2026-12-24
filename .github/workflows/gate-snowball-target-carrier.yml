@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           cargo +stable test --locked --features qa-player-snowball-target --lib snowball_target_qa -- --nocapture --test-threads=1 2>&1 | tee target.log
           grep -F 'SNOWBALL_TARGET_COLLISION_QA_OK blaze_exact_width=1 cow_exact_width=1 margin_hit=2 margin_miss=2 nearer=1 block_first=1 tied_refused=2 inside_refused=1' target.log
-          grep -F 'SNOWBALL_TARGET_CARRIER_QA_OK origins=2 ids=2 hp_blaze3=1 hp_cow0=1 motion=2 hurt7=2 timestamp=2 reopens=2 window_reset=2 owner_reset=2 tick_reset=2 post_reopen_full3=1 mixed_sbq1=1 ordinary_refused=2 downgrade_exact=2 corrupt_refused=8 foreign_refused=1 duplicate_claim_refused=1 duplicate_identity_refused=1 bad_pose_refused=1' target.log
+          grep -F 'SNOWBALL_TARGET_CARRIER_QA_OK origins=2 ids=2 hp_blaze3=1 hp_cow0=1 motion=2 hurt7=2 timestamp=2 reopens=2 window_reset=2 owner_reset=2 tick_reset=2 post_reopen_full3=1 mixed_sbq1=1 ordinary_refused=2 downgrade_exact=2 corrupt_refused=8 foreign_refused=1 duplicate_claim_refused=1 duplicate_identity_refused=1 bad_pose_refused=1 hanging_claim_refused=1' target.log
       - name: predecessor flight and actual Mob damage regressions
         run: |
           cargo +stable test --locked --features qa-player-snowball-target --lib snowball_qa -- --nocapture --test-threads=1

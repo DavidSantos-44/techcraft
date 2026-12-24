@@ -91,11 +91,12 @@ fn checked_base(bytes:&[u8],items:&ItemRegistry)->Result<(),String>{
         &&w.horse_records().is_empty()&&w.squid_records().is_empty()&&w.cod_records().is_empty()&&w.armadillo_records().is_empty()
         &&w.slime_records().is_empty()&&w.husk_records().is_empty()&&w.cave_spider_records().is_empty()&&w.stray_records().is_empty()
         &&w.witch_records().is_empty()&&w.wolf_records().is_empty()&&w.cerco.membros.is_empty()&&w.cerco.moradores_mansao.is_empty()
-        &&w.cerco.invasao.is_none();
+        &&w.cerco.invasao.is_none()&&w.paintings().is_empty()&&w.item_frames().is_empty()&&w.armor_stands().is_empty()&&w.falling_records().is_empty();
+    let combat_free=|e:&crate::endgame::EndgameState|e.projectiles.is_empty()&&e.boss.is_none()&&e.shulkers.guards.is_empty()&&e.shulkers.bolts.is_empty()&&e.lingering.clouds.is_empty()&&e.dragon_breath.clouds().next().is_none();
     if game.base_seed!=flight::SEED||game.dimension!=crate::dimension::Dimension::Overworld||!flight::room_valid(&game.world)
         ||game.player.is_none()||!actor_free(&game.world)||!game.village_mobs.is_empty()
-        ||!game.endgame.projectiles.is_empty()||game.endgame.boss.is_some()||game.others.iter().any(|d|!actor_free(&d.world)||!d.village_mobs.is_empty()
-            ||!d.endgame.projectiles.is_empty()||d.endgame.boss.is_some()){
+        ||!combat_free(&game.endgame)||game.wither.is_some()||game.others.iter().any(|d|!actor_free(&d.world)||!d.village_mobs.is_empty()
+            ||!combat_free(&d.endgame)||d.wither.is_some()){
         return Err("Alvo QA fora da sala exclusiva ou duplicado em carrier comum".into());
     }
     Ok(())
@@ -191,12 +192,14 @@ mod tests{
         let corrupt=|offset:usize,value:u8|{let mut z=encoded.clone();z[offset]=value;let n=z.len()-4;let crc=crate::texpack::crc32(&z[..n]);z[n..].copy_from_slice(&crc.to_le_bytes());z};
         for (off,v) in [(HEADER+8,5),(HEADER+9,11),(HEADER+10,2),(HEADER+11,1),(HEADER+15,255),(HEADER+RECORD,0),(8,0)]{assert!(split(&corrupt(off,v),&items).is_err(),"offset {off}");}
         let wrong=World::new(1);let wrong=save::game_to_bytes(&wrong,Some(&p),&Default::default());assert!(wrap(&wrong,&targets,&items).is_err());
+        let(mut hanging,_,_)=fixture(&items);let frame=crate::item_frame::ItemFrame::placed(IVec3::new(14,82,6),IVec3::new(-1,0,0)).unwrap();assert!(hanging.place_item_frame(frame));
+        let hanging_bytes=save::game_to_bytes(&hanging,Some(&p),&Default::default());assert_eq!(save::game_from_bytes(&hanging_bytes).unwrap().world.item_frames().len(),1);assert!(wrap(&hanging_bytes,&targets,&items).is_err());
         let mut duplicate=w;let mut cow=*targets[1].mob();cow.farm_kept=true;
         duplicate.set_farm_records(&crate::farm_save::snapshot(&[cow],0)).unwrap();
         let claimed=save::game_to_bytes(&duplicate,Some(&p),&Default::default());assert!(wrap(&claimed,&targets,&items).is_err());
         assert!(Target::new(Origin::Cow,Vec3::new(0.,81.,9.),0.,true).is_none());
         let repeated=[Target::new(Origin::Cow,Vec3::new(3.,81.,3.),0.,true).unwrap(),Target::new(Origin::Cow,Vec3::new(4.,81.,4.),0.,true).unwrap()];assert!(wrap(&base,&repeated,&items).is_err());
-        println!("SNOWBALL_TARGET_CARRIER_QA_OK origins=2 ids=2 hp_blaze3=1 hp_cow0=1 motion=2 hurt7=2 timestamp=2 reopens=2 window_reset=2 owner_reset=2 tick_reset=2 post_reopen_full3=1 mixed_sbq1=1 ordinary_refused=2 downgrade_exact=2 corrupt_refused=8 foreign_refused=1 duplicate_claim_refused=1 duplicate_identity_refused=1 bad_pose_refused=1");
+        println!("SNOWBALL_TARGET_CARRIER_QA_OK origins=2 ids=2 hp_blaze3=1 hp_cow0=1 motion=2 hurt7=2 timestamp=2 reopens=2 window_reset=2 owner_reset=2 tick_reset=2 post_reopen_full3=1 mixed_sbq1=1 ordinary_refused=2 downgrade_exact=2 corrupt_refused=8 foreign_refused=1 duplicate_claim_refused=1 duplicate_identity_refused=1 bad_pose_refused=1 hanging_claim_refused=1");
     }
 }
 
