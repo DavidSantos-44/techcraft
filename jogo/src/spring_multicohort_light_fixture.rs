@@ -273,7 +273,13 @@ fn canonical_intrinsic_glowstone_removal_and_revision(){
 /// Não admite em runtime se custo observado estoura orçamento.
 #[test]
 #[ignore="14 chegadas reais multicorte e frio/edição, scheduler canônico QA"]
-fn multicohort_canonical_global_fourteen_arrivals(){
+fn multicohort_canonical_global_fourteen_arrivals(){canonical_global_fourteen_arrivals(1);}
+
+#[test]
+#[ignore="14 chegadas reais, no-sync headless, sem promover runtime"]
+fn multicohort_canonical_global_nosync_fourteen_arrivals(){canonical_global_fourteen_arrivals(4);}
+
+fn canonical_global_fourteen_arrivals(mode:u8){
     let identity=Identity{world:91,seed:0,profile_epoch:1,recipe:PROVIDER_RECIPE};
     let initial=prepare_new_world(0).unwrap();let center=ChunkPos::from_world(initial.spawn().0,initial.spawn().2);
     let east=center.offset(5,0);let third=east.offset(5,0);
@@ -304,8 +310,8 @@ fn multicohort_canonical_global_fourteen_arrivals(){
             if prime==cold&&!reopened{continue;}
             for reverse in [false,true]{
                 let units=if checks%2==0{1}else{32};
-                let a=replay_order(0,&positions,prime,&natural,&[],false,Some(units),Some(1),reopened,reverse,&points);
-                let b=replay_order(0,&positions,prime,&proposal,&early,false,Some(units),Some(1),reopened,reverse,&points);
+                let a=replay_order(0,&positions,prime,&natural,&[],false,Some(units),Some(mode),reopened,reverse,&points);
+                let b=replay_order(0,&positions,prime,&proposal,&early,false,Some(units),Some(mode),reopened,reverse,&points);
                 assert!(a.updates==b.updates,"histórico fluido divergente");
                 assert!(b.updates.iter().flat_map(|(_,v)|v).all(|&(x,y,z,_)|!touched.contains(&IVec3::new(x,y,z))),"footprint moveu");
                 assert!(a.meta==b.meta,"metadados rio/aquífero divergentes");
@@ -350,7 +356,7 @@ fn multicohort_canonical_global_fourteen_arrivals(){
         assert!(runtime.submit(0,third));let waited=Instant::now();
         loop{if let Some(event)=runtime.poll(){assert!(matches!(event,Event::Veto(p)if p==third));break;}assert!(waited.elapsed()<Duration::from_secs(5));}
     }
-    println!("SPRING_CANONICAL_GLOBAL_OK checks=14 writes={} offline_ready=3 cold_exact=1 edit_wins=1 full_light=1 solver_unchanged=1 budget_ok={} simulation_ms={simulation_ms:.3} offline_ms={offline_ms:.3} budget_ms=25000 peak_cache_bytes={peak} max_p95_us={max_p95:.3} runtime_admitted=0",footprint.len(),u8::from(budget_ok));
+    println!("SPRING_CANONICAL_GLOBAL_OK checks=14 writes={} offline_ready=3 cold_exact=1 edit_wins=1 full_light=1 solver_unchanged=1 budget_ok={} simulation_ms={simulation_ms:.3} offline_ms={offline_ms:.3} budget_ms=25000 peak_cache_bytes={peak} max_p95_us={max_p95:.3} runtime_admitted=0 mode={mode}",footprint.len(),u8::from(budget_ok));
 }
 
 

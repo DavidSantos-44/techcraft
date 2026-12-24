@@ -1,0 +1,2 @@
+# S18 — 14 global offline sem sync duplicado
+Reusa a prova S10 sem mudar critérios, apenas mode4 headless S13. Admissão 25s segue conservadora: se exceder mantém 3º tile Veto, 50 Ready comprovados anteriores. Mesmo seed0, 361 chunks, 218 writes, quatro miolos (incluindo frio), reaberto/fresco, ordens direta/inversa e unidades1/32. Histórico fluido, IDs, meta, correnteza, superfície, luz TOTAL antes recomputação, edição e frio exatos. Marker mode=4 prova caminho. Nada App/default, sem FPS, runtime_admitted=0 sempre nesta bancada.
