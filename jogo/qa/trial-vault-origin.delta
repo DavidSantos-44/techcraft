@@ -1,0 +1,108 @@
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index 914a38b..7b8e5ce 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -36,6 +36,7 @@ qa-omen-app = ["qa-camaras","qa-cidade-ancestral","qa-regional-clock-prototype"]
+ # Exclusive signed detector room; never part of the current Omen stage.
+ qa-omen-visual14 = ["qa-omen-app"]
+ qa-trial-shared-clock = ["qa-omen-visual14"]
++qa-trial-vault-origin = ["qa-trial-shared-clock"]
+ # Cidade Ancestral (PR #154): perfil experimental isolado, igual as
+ # Camaras; nao promove ao jogo normal.
+ qa-cidade-ancestral = []
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index 5695f66..82b0d98 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -5731,6 +5731,15 @@ impl App {
+         }
+         let Some(h) = hit else { return false };
+         if matches!(h.id,cd::COFRE|cd::ECLIPSE) {
++            #[cfg(feature="qa-trial-vault-origin")]
++            if let Some(q)=self.omen_app.as_ref().filter(|q|q.is_visual14()){
++                // This old room save cannot distinguish arbitrary placed
++                // vaults. Do not consume a legitimate location claim or key.
++                let ominous=h.id==cd::ECLIPSE;
++                if self.survival.mode!=GameMode::Survival
++                    ||item!=Some(if ominous{cd::SOMBRIA}else{cd::CHAVE})
++                    ||!q.permits_vault_hit(&self.world,&self.player,h.block,ominous){return true;}
++            }
+             if let (Some(chave),Some((p,_))) = (item, cd::local(&self.world,self.player.pos)) {
+                 let ciclo = self.world.camaras.salas.entry((p.x,p.z)).or_default();
+                 if let Some(loot) = ciclo.abrir(1,h.id==cd::ECLIPSE,chave) {
+diff --git a/jogo/src/render/omen_app_qa.rs b/jogo/src/render/omen_app_qa.rs
+index 8abbd88..e544458 100644
+--- a/jogo/src/render/omen_app_qa.rs
++++ b/jogo/src/render/omen_app_qa.rs
+@@ -79,6 +79,18 @@ pub(super) fn open_for_root(root:&Path,path:&Path,w:&World)->Option<Session>{
+ impl Session{
+     #[cfg(feature="qa-omen-visual14")]
+     pub(super) fn is_visual14(&self)->bool{self.scope==RoomScope::Visual14}
++    /// CAM1 has exactly one claim per generated room and vault kind.
++    /// It cannot represent arbitrary placed vault identities. Refuse other
++    /// coordinates in the exclusive signed room rather than debit its claim.
++    #[cfg(feature="qa-trial-vault-origin")]
++    pub(super) fn permits_vault_hit(&self,w:&World,p:&Player,hit:IVec3,ominous:bool)->bool{
++        let Some((mat,room))=self.visual_target else{return false;};
++        if !cd::local(w,p.pos).is_some_and(|(cp,_)|cp==room){return false;}
++        let mirrored=mat.x.rem_euclid(16)==7;
++        let x=room.x*16+if mirrored^ominous{13}else{2};
++        let expected=IVec3::new(x,mat.y+2,room.z*16+13);
++        hit==expected&&w.is_resident(hit)&&w.get_block(hit)==if ominous{cd::ECLIPSE}else{cd::COFRE}
++    }
+     pub(super) fn detect_trial(&self,w:&World,p:&Player)->bool{
+         #[cfg(feature="qa-omen-visual14")]
+         if let Some((mat,room))=self.visual_target{return detected_visual14(w,p,mat,room).0;}
+@@ -521,6 +533,52 @@ mod tests{
+         println!("TRIAL_SHARED_FRAME_CLOCK_OK fps10_ticks20=1 fps20_ticks20=1 fps60_ticks20=1 same_population_pause=3 paused_frozen=3 fractional_native_reopens=3 next_half_tick_once=3");
+     }
+ 
++    #[cfg(feature="qa-trial-vault-origin")]
++    #[test]
++    fn visual14_vault_native_hit_key_claim_real_app(){
++        use crate::omen_stage_qa as stage;
++        let f=stage::build_visual14().unwrap();let l=f.layout;let key=(l.chamber.x,l.chamber.z);
++        let package=std::env::temp_dir().join(format!("tc-trial-vault-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++        let(root,entry)=visual_package(&package);struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _cleanup=Cleanup(package.clone());
++        std::fs::write(&entry.save_path,&f.bytes).unwrap();let mut app=App::build(AudioEngine::silent_for_test);
++        app.omen_test_root=Some(fixture_binding(&package,&root));app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();ready(&mut app);
++        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,cd::CHAVE,2));
++        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,cd::SOMBRIA,2));
++        let mirrored=l.matrix.x.rem_euclid(16)==7;
++        let ordinary=IVec3::new(l.chamber.x*16+if mirrored{13}else{2},l.matrix.y+2,l.chamber.z*16+13);
++        let ominous=IVec3::new(l.chamber.x*16+if mirrored{2}else{13},ordinary.y,ordinary.z);
++        assert_eq!(app.world.get_block(ordinary),cd::COFRE);assert_eq!(app.world.get_block(ominous),cd::ECLIPSE);
++        fn click(a:&mut App,at:IVec3,slot:usize){
++            a.player=Player::new(stage::feet(at+IVec3::new(0,0,-1)));a.fall_peak_y=a.player.pos.y;a.was_on_ground=false;
++            let target=Vec3::new(at.x as f32+0.5,at.y as f32+0.5,at.z as f32+0.5);let delta=target-a.player.eye();
++            a.player.yaw=(-delta.x).atan2(-delta.z);a.player.pitch=delta.y.atan2((delta.x*delta.x+delta.z*delta.z).sqrt());
++            assert_eq!(crate::raycast::raycast(&a.world,a.player.eye(),a.player.look_dir(),6.).unwrap().block,at);
++            a.survival.inventory.selected=slot;a.use_right(true);
++        }
++        // Remove only test approach obstruction, no vault moved.
++        let fake=[ordinary+IVec3::new(if mirrored{-2}else{2},0,0),ominous+IVec3::new(if mirrored{2}else{-2},0,0)];
++        for (i,at) in [ordinary,ominous,fake[0],fake[1]].into_iter().enumerate(){
++            for q in [at+IVec3::new(0,0,-1),at+IVec3::new(0,1,-1),at+IVec3::new(0,1,0)]{app.world.set_block(q,AIR);}
++            if i>=2{app.world.set_block(at,if i==2{cd::COFRE}else{cd::ECLIPSE});}
++        }
++        let counts=|a:&App|(a.survival.inventory.count_item(cd::CHAVE),a.survival.inventory.count_item(cd::SOMBRIA));
++        let initial_drops=app.drops.len();assert!(app.world.camaras.salas.get(&key).is_none());
++        click(&mut app,ordinary,1);click(&mut app,ominous,0);click(&mut app,fake[0],0);click(&mut app,fake[1],1);
++        assert_eq!(counts(&app),(2,2));assert_eq!(app.drops.len(),initial_drops);assert!(app.world.camaras.salas.get(&key).is_none());
++        click(&mut app,ordinary,0);assert_eq!(counts(&app),(1,2));
++        click(&mut app,ominous,1);assert_eq!(counts(&app),(1,1));
++        assert_eq!(app.world.camaras.salas[&key].abertos.len(),2);
++        assert_eq!(app.drops.len(),initial_drops+4);
++        let drops=app.drops.iter().map(|d|(d.stack.item,d.stack.count)).collect::<Vec<_>>();
++        assert!(drops.contains(&(cd::NUCLEO,1))&&drops.contains(&(cd::PRESSAGIO,1)));
++        click(&mut app,ordinary,0);click(&mut app,ominous,1);assert_eq!(counts(&app),(1,1));assert_eq!(app.drops.len(),initial_drops+4);
++        reopen_title(&mut app,&entry);
++        assert_eq!(counts(&app),(1,1));assert_eq!(app.world.camaras.salas[&key].abertos.len(),2);assert_eq!(app.drops.len(),initial_drops+4);
++        assert_eq!(app.drops.iter().map(|d|(d.stack.item,d.stack.count)).collect::<Vec<_>>(),drops);
++        click(&mut app,ordinary,0);click(&mut app,ominous,1);assert_eq!(counts(&app),(1,1));assert_eq!(app.drops.len(),initial_drops+4);
++        println!("TRIAL_VAULT_NATIVE_KEY_CLAIM_OK wrong_key2 placed_wrong_origin2 debit2 independent_claims2 native_reopen1 legacy_reward_stacks4 repeat_before2 repeat_after2 duplicate0");
++    }
++
+     #[cfg(not(feature="qa-omen-visual14"))]
+     #[test]
+     fn omen_visual14_feature_off_refuses_fresh_native_marker_world(){
