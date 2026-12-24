@@ -1,0 +1,7 @@
+# Dispensador de barco — ponte App QA
+
+Sobre o recorte horizontal plain validado, `qa-boat-dispenser-app` usa o evento real de redstone e o mesmo inventário/fleet. Ativação apenas em sala descartável no modo T autenticado, seed/dimensão/marcadores e caminho exatos. A raiz e arquivos são lidos uma vez ao carregar; durante a ativação só se consulta identidade da sessão e três blocos, sem I/O por pulso ou frame. A fixture de teste injeta a raiz explicitamente; processo/launcher real ainda não foi provado. O build normal não contém o caminho.
+
+A transação existente do motor consome uma vez; a casca não debita novamente. Ejeção seca entrega ao vetor real de drops com nome preservado e limite de arquivo verificado. Casos molhados com nome/configuração continuam recusados até a frente de metadados dos veículos; colisão com jogador, mobs, suportes, outros veículos/chefes/abelhas e ecossistema desconhecido é conservadoramente recusada, sem afirmar que Java utiliza os mesmos predicados. Sem mexer na água, física de boat, modelo, código Muse/Astra, IDs ou formato de save.
+
+Teste App real: controle comum no mesmo mundo assinado retém barco, quatro máquinas no mesmo tick, gravação/reabertura durante os 2 primeiros dos 4 ticks de delay, débito em um lançamento molhado, drop seco com nome, recusa nome molhado e jogador no casco, segunda reabertura com BOT1/drop e inventários íntegros, sem repetir pulso, marcador alterado desativa na nova abertura. Sem prévia Geral, sem aprovação visual.

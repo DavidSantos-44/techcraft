@@ -325,6 +325,11 @@ impl App{
             let Some((slot,one))=self.world.dispensers.inventories.get(&p).and_then(|inv|{
                 let slot=inv.choose(random)?;Some((slot,inv.one(slot)?))
             })else{continue;};
+            #[cfg(feature="qa-boat-dispenser-app")]
+            if kind==Kind::Dispenser&&one.item==crate::item::ITEM_OAK_BOAT&&self.boat_dispenser_room(){
+                self.dispense_boat_scoped(p,state.facing,random);
+                continue; // scoped transaction already owns the debit/notification
+            }
             if one.item==crate::item::ITEM_SHULKER_BOX || one.shulker_box.is_some(){
                 if kind!=Kind::Dropper||one.item!=crate::item::ITEM_SHULKER_BOX||!crate::item::persistable_stack(one,&self.items)
                     ||!one.shulker_box.is_some_and(|id|self.shulker_session.as_ref().is_some_and(|s|s.boxes.owner(id)==Some(crate::shulker_box::BoxOwner::Packed))){continue;}

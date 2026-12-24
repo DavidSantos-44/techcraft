@@ -18,6 +18,8 @@
 //! embutido no vértice, da cor vibrante e do céu, que custam quase nada.
 
 mod city_banner;
+#[cfg(feature="qa-boat-dispenser-app")]
+mod boat_dispenser_app;
 mod phantom_qa;
 mod phantom_draw;
 #[cfg(feature = "experimental-mesh-sections-app")]
@@ -2490,6 +2492,10 @@ struct App {
     advancement_scope:Option<std::path::PathBuf>,
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
+    #[cfg(feature="qa-boat-dispenser-app")]
+    boat_dispense_root:Option<std::path::PathBuf>,
+    #[cfg(feature="qa-boat-dispenser-app")]
+    boat_dispense_binding:Option<std::path::PathBuf>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
     advancement_screen:Option<crate::hud::advancement_screen::Screen>,
@@ -2812,6 +2818,10 @@ impl App {
             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
             advancement_session:None,
             magic_qa:None,
+            #[cfg(feature="qa-boat-dispenser-app")]
+            boat_dispense_root:crate::launch_root::authenticated_general_root("T").map(Path::to_path_buf),
+            #[cfg(feature="qa-boat-dispenser-app")]
+            boat_dispense_binding:None,
             #[cfg(test)] magic_test_root:None,
             advancement_toasts:Default::default(),
             advancement_screen:None,
@@ -9989,6 +9999,8 @@ impl App {
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
+                #[cfg(feature="qa-boat-dispenser-app")]
+                {self.boat_dispense_binding=self.boat_dispense_root.as_ref().and_then(|r|boat_dispenser_app::open(r,path,&loaded.world));}
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){
                     self.magic_qa=crate::magic_combat_qa::open_for_root(root,path,&loaded.world);

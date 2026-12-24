@@ -1,0 +1,38 @@
+name: "TechCraft QA: redstone e barco no App assinado"
+on:
+  push:
+    branches: ["dot/qa-boat-dispenser-app"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: "App real: pulso, colisão, duas reaberturas"
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-boat-dispenser-app boat_dispenser_signed_app -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0){throw "App barco falhou"}
+          if(-not ($out -cmatch 'BOAT_DISPENSER_APP_OK signed=1 ordinary_off=1 pending_reopen=1 launch=1 dry_named=1 named_refused=1 player_refused=1 real_reopen=2 duplicate=0 bad_marker=1')){throw "Faltou marcador exato"}
+      - name: "Check feature QA no executável"
+        run: cargo +stable check --locked --bin jogo-voxel-david --features qa-boat-dispenser-app
+      - name: "App normal sem feature"
+        run: cargo +stable check --locked --bin jogo-voxel-david --features render

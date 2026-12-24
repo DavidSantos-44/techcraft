@@ -32,6 +32,7 @@ qa-frustum-positive-mask = []
 qa-light-boundary-closure = []
 # Conservative plain-boat dispenser transaction, QA only.
 qa-boat-dispenser = []
+qa-boat-dispenser-app = ["qa-boat-dispenser", "render"]
 # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
 qa-mesh-sections = []
 experimental-mesh-sections-app = ["qa-mesh-sections", "render"]
