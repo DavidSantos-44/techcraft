@@ -6,7 +6,7 @@
 //! virado para o outro lado também funciona.
 
 use crate::item::{
-    ItemId, ItemRegistry, ItemStack, ITEM_ANVIL, ITEM_BED, ITEM_BOOK, ITEM_BOOKSHELF,
+    Inventory, ItemId, ItemRegistry, ItemStack, ITEM_ANVIL, ITEM_BED, ITEM_BOOK, ITEM_BOOKSHELF,
     ITEM_BREAD, ITEM_BUCKET, ITEM_CHARCOAL, ITEM_CHEST, ITEM_COAL, ITEM_COBBLESTONE,
     ITEM_CRAFTING_TABLE, ITEM_DIAMOND, ITEM_DIAMOND_AXE, ITEM_DIAMOND_HOE,
     ITEM_DIAMOND_PICKAXE, ITEM_DIAMOND_SHOVEL, ITEM_DIAMOND_SWORD, ITEM_ENCHANTING_TABLE,
@@ -42,7 +42,7 @@ use crate::item::{
     ITEM_BEACON, ITEM_DIAMOND_BLOCK, ITEM_EMERALD, ITEM_EMERALD_BLOCK,
     ITEM_FIREWORK_ROCKET, ITEM_GOLD_BLOCK, ITEM_NETHER_STAR,
     ITEM_COBBLESTONE_WALL, ITEM_LANTERN, ITEM_OAK_FENCE, ITEM_OAK_FENCE_GATE,
-    ITEM_OAK_TRAPDOOR, ITEM_RAIL, ITEM_IRON_NUGGET,
+    ITEM_OAK_TRAPDOOR, ITEM_RAIL, ITEM_IRON_NUGGET, ITEM_FISHING_ROD, ITEM_STRING,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +57,8 @@ pub struct Recipe {
     pub ingredients: Vec<ItemId>,
     pub output: ItemId,
     pub output_count: u8,
+    /// (comum, pinheiro), apenas nas três receitas próprias de arranque.
+    pub(crate) initial_planks: Option<(bool, bool)>,
 }
 
 impl Recipe {
@@ -69,7 +71,9 @@ impl Recipe {
                 pattern.push(row.get(x).copied().flatten());
             }
         }
-        Self { name, pattern, width, height, ingredients: Vec::new(), output, output_count: count }
+        let initial_planks = matches!(output, ITEM_CRAFTING_TABLE | ITEM_STICK | ITEM_WOODEN_PICKAXE)
+            .then_some((true, true));
+        Self { name, pattern, width, height, ingredients: Vec::new(), output, output_count: count, initial_planks }
     }
 
     fn shapeless(name: &'static str, ingredients: Vec<ItemId>, output: ItemId, count: u8) -> Self {
@@ -81,6 +85,7 @@ impl Recipe {
             ingredients,
             output,
             output_count: count,
+            initial_planks: None,
         }
     }
 
@@ -91,6 +96,10 @@ impl Recipe {
 
 /// Tabela de receitas básicas (progressão inicial clássica).
 pub fn recipes() -> Vec<Recipe> {
+    use crate::item::{ITEM_CAKE, ITEM_EGG, ITEM_MILK_BUCKET};
+    let milk = Some(ITEM_MILK_BUCKET);
+    let sugar = Some(ITEM_SUGAR);
+    let wheat = Some(ITEM_WHEAT);
     let p = Some(ITEM_PLANKS);
     let c = Some(ITEM_COBBLESTONE);
     let i = Some(ITEM_IRON_INGOT);
@@ -103,11 +112,81 @@ pub fn recipes() -> Vec<Recipe> {
     let bk = Some(ITEM_BOOK);
     let ib = Some(ITEM_IRON_BLOCK);
     let n: Option<ItemId> = None;
-    vec![
+    let mut result=vec![
+        // Capacete de tartaruga: 5 escamas no desenho clássico.
+        Recipe::shaped("capacete de tartaruga",&[&[Some(crate::item::ITEM_TURTLE_SCUTE),Some(crate::item::ITEM_TURTLE_SCUTE),Some(crate::item::ITEM_TURTLE_SCUTE)],&[Some(crate::item::ITEM_TURTLE_SCUTE),None,Some(crate::item::ITEM_TURTLE_SCUTE)]],crate::item::ITEM_TURTLE_HELMET,1),
+        Recipe::shaped("suporte de armadura",&[&[s,s,s],&[None,s,None],&[s,Some(crate::item::ITEM_STONE_SLAB),s]],crate::item::ITEM_ARMOR_STAND,1),
+        Recipe::shaped("vaso de flor",&[&[Some(crate::item::ITEM_BRICK),None,Some(crate::item::ITEM_BRICK)],&[None,Some(crate::item::ITEM_BRICK),None]],crate::item::ITEM_FLOWER_POT,1),
+        Recipe::shaped("argila",&[&[Some(crate::item::ITEM_CLAY_BALL);2],&[Some(crate::item::ITEM_CLAY_BALL);2]],crate::item::ITEM_CLAY,1),
+        Recipe::shapeless("moldura brilhante",vec![crate::item::ITEM_ITEM_FRAME,crate::item::ITEM_GLOW_INK_SAC],crate::item::ITEM_GLOW_ITEM_FRAME,1),
+        Recipe::shaped("placa de carvalho",&[&[Some(ITEM_PLANKS);3],&[Some(ITEM_PLANKS);3],&[None,s,None]],crate::item::ITEM_OAK_SIGN,3),
+        Recipe::shaped("placa suspensa de carvalho",&[&[Some(crate::item::ITEM_CHAIN),None,Some(crate::item::ITEM_CHAIN)],&[Some(crate::item::ITEM_STRIPPED_OAK_LOG);3],&[Some(crate::item::ITEM_STRIPPED_OAK_LOG);3]],crate::item::ITEM_OAK_HANGING_SIGN,6),
+        // Java: pepita, barra, pepita na mesma coluna da bancada.
+        Recipe::shaped("corrente de ferro",&[&[Some(ITEM_IRON_NUGGET)],&[Some(ITEM_IRON_INGOT)],&[Some(ITEM_IRON_NUGGET)]],crate::item::ITEM_CHAIN,1),
+        Recipe::shaped("barril",&[&[p,Some(crate::item::ITEM_WOOD_SLAB),p],&[p,None,p],&[p,Some(crate::item::ITEM_WOOD_SLAB),p]],crate::item::ITEM_BARREL,1),
+        Recipe::shaped("bloco musical",&[&[p,p,p],&[p,Some(crate::item::ITEM_REDSTONE),p],&[p,p,p]],crate::item::ITEM_NOTE_BLOCK,1),
+        Recipe::shaped("colmeia", &[&[p,p,p],&[Some(crate::item::ITEM_HONEYCOMB);3],&[p,p,p]],crate::item::ITEM_BEEHIVE,1),
+        Recipe::shaped("bloco de favo de mel", &[&[Some(crate::item::ITEM_HONEYCOMB);2],&[Some(crate::item::ITEM_HONEYCOMB);2]],crate::item::ITEM_HONEYCOMB_BLOCK,1),
+        Recipe::shaped("bloco de mel", &[&[Some(crate::item::ITEM_HONEY_BOTTLE);2],&[Some(crate::item::ITEM_HONEY_BOTTLE);2]],crate::item::ITEM_HONEY_BLOCK,1),
+        Recipe::shapeless("garrafas de mel",vec![crate::item::ITEM_HONEY_BLOCK,ITEM_GLASS_BOTTLE,ITEM_GLASS_BOTTLE,ITEM_GLASS_BOTTLE,ITEM_GLASS_BOTTLE],crate::item::ITEM_HONEY_BOTTLE,4),
+        Recipe::shapeless("acucar de mel",vec![crate::item::ITEM_HONEY_BOTTLE],ITEM_SUGAR,3),
+        Recipe::shaped("moldura de item", &[&[s,s,s], &[s,Some(ITEM_LEATHER),s], &[s,s,s]], crate::item::ITEM_ITEM_FRAME,1),
+        Recipe::shaped(
+            "defumador",
+            &[&[n, Some(ITEM_LOG), n],
+              &[Some(ITEM_LOG), Some(ITEM_FURNACE), Some(ITEM_LOG)],
+              &[n, Some(ITEM_LOG), n]],
+            crate::item::ITEM_SMOKER, 1,
+        ),
+        Recipe::shapeless("couro de pele de coelho", vec![crate::item::ITEM_RABBIT_HIDE;4], ITEM_LEATHER, 1),
+        Recipe::shaped("cenoura no graveto",&[&[Some(crate::item::ITEM_FISHING_ROD),None],&[None,Some(crate::item::ITEM_CARROT)]],crate::item::ITEM_CARROT_ON_A_STICK,1),
+        // Fauna infernal (porte PR #155): vara de fungo
+        // distorcido, machado de ouro, flecha espectral
+        // (4 flechas + pó luminoso = 2, clássico) e carga de fogo.
+        Recipe::shaped("vara de fungo distorcido",&[&[Some(crate::item::ITEM_FISHING_ROD),None],&[None,Some(crate::fauna_infernal::ITEM_FUNGO_DISTORCIDO)]],crate::fauna_infernal::ITEM_VARA_FUNGO_DISTORCIDO,1),
+        Recipe::shaped("machado de ouro",&[&[Some(ITEM_GOLD_INGOT),Some(ITEM_GOLD_INGOT)],&[Some(ITEM_GOLD_INGOT),s],&[n,s]],crate::fauna_infernal::ITEM_MACHADO_OURO,1),
+        Recipe::shaped("flecha espectral",&[&[n,Some(crate::item::ITEM_ARROW),n],&[Some(crate::item::ITEM_ARROW),Some(ITEM_GLOWSTONE_DUST),Some(crate::item::ITEM_ARROW)],&[n,Some(crate::item::ITEM_ARROW),n]],crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL,2),
+        Recipe::shapeless("carga de fogo",vec![ITEM_GUNPOWDER,ITEM_BLAZE_POWDER,ITEM_COAL],crate::fauna_infernal::ITEM_CARGA_FOGO,3),
         Recipe::shapeless("tabuas", vec![ITEM_LOG], ITEM_PLANKS, 4),
+        Recipe::shapeless("tabuas de betula", vec![crate::betula::ITEM_LOG], crate::betula::ITEM_PLANKS, 4),
+        Recipe::shapeless("tabuas de tronco descascado", vec![crate::item::ITEM_STRIPPED_OAK_LOG], ITEM_PLANKS, 4),
         // Madeiras de bioma: pinheiro tem tábua própria (navio/templo);
         // selva/acácia viram tábuas comuns nesta etapa.
         Recipe::shapeless("tabuas de pinheiro", vec![ITEM_SPRUCE_LOG], ITEM_SPRUCE_PLANKS, 4),
+        Recipe::shapeless("tabuas de carvalho escuro", vec![crate::item::ITEM_DARK_OAK_LOG], crate::item::ITEM_DARK_OAK_PLANKS, 4),
+        Recipe::shaped("escada de carvalho escuro", &[&[Some(crate::item::ITEM_DARK_OAK_PLANKS),n,n],&[Some(crate::item::ITEM_DARK_OAK_PLANKS),Some(crate::item::ITEM_DARK_OAK_PLANKS),n],&[Some(crate::item::ITEM_DARK_OAK_PLANKS),Some(crate::item::ITEM_DARK_OAK_PLANKS),Some(crate::item::ITEM_DARK_OAK_PLANKS)]], crate::item::ITEM_DARK_OAK_STAIRS, 4),
+        Recipe::shaped("laje de carvalho escuro", &[&[Some(crate::item::ITEM_DARK_OAK_PLANKS),Some(crate::item::ITEM_DARK_OAK_PLANKS),Some(crate::item::ITEM_DARK_OAK_PLANKS)]], crate::item::ITEM_DARK_OAK_SLAB, 6),
+        Recipe::shapeless("tabuas de carvalho palido", vec![crate::item::ITEM_PALE_OAK_LOG], crate::item::ITEM_PALE_OAK_PLANKS, 4),
+        // Jardim pálido completo: conjunto de madeira pálida nas
+        // receitas clássicas da espécie, resina e coração fabricável
+        // (tronco pálido em cima/baixo do bloco de resina).
+        Recipe::shapeless("tabuas de tronco palido descascado", vec![crate::item::ITEM_STRIPPED_PALE_OAK_LOG], crate::item::ITEM_PALE_OAK_PLANKS, 4),
+        Recipe::shapeless("tabuas de lenha palida", vec![crate::item::ITEM_PALE_OAK_WOOD], crate::item::ITEM_PALE_OAK_PLANKS, 4),
+        Recipe::shapeless("tabuas de lenha palida descascada", vec![crate::item::ITEM_STRIPPED_PALE_OAK_WOOD], crate::item::ITEM_PALE_OAK_PLANKS, 4),
+        Recipe::shaped("lenha de carvalho palido", &[&[Some(crate::item::ITEM_PALE_OAK_LOG);2],&[Some(crate::item::ITEM_PALE_OAK_LOG);2]], crate::item::ITEM_PALE_OAK_WOOD, 3),
+        Recipe::shaped("lenha de carvalho palido descascada", &[&[Some(crate::item::ITEM_STRIPPED_PALE_OAK_LOG);2],&[Some(crate::item::ITEM_STRIPPED_PALE_OAK_LOG);2]], crate::item::ITEM_STRIPPED_PALE_OAK_WOOD, 3),
+        Recipe::shaped("escada de carvalho palido", &[&[Some(crate::item::ITEM_PALE_OAK_PLANKS),n,n],&[Some(crate::item::ITEM_PALE_OAK_PLANKS),Some(crate::item::ITEM_PALE_OAK_PLANKS),n],&[Some(crate::item::ITEM_PALE_OAK_PLANKS);3]], crate::item::ITEM_PALE_OAK_STAIRS, 4),
+        Recipe::shaped("laje de carvalho palido", &[&[Some(crate::item::ITEM_PALE_OAK_PLANKS);3]], crate::item::ITEM_PALE_OAK_SLAB, 6),
+        Recipe::shaped("cerca de carvalho palido", &[&[Some(crate::item::ITEM_PALE_OAK_PLANKS),s,Some(crate::item::ITEM_PALE_OAK_PLANKS)],&[Some(crate::item::ITEM_PALE_OAK_PLANKS),s,Some(crate::item::ITEM_PALE_OAK_PLANKS)]], crate::item::ITEM_PALE_OAK_FENCE, 3),
+        Recipe::shaped("portao de carvalho palido", &[&[s,Some(crate::item::ITEM_PALE_OAK_PLANKS),s],&[s,Some(crate::item::ITEM_PALE_OAK_PLANKS),s]], crate::item::ITEM_PALE_OAK_FENCE_GATE, 1),
+        Recipe::shaped("porta de carvalho palido", &[&[Some(crate::item::ITEM_PALE_OAK_PLANKS);2],&[Some(crate::item::ITEM_PALE_OAK_PLANKS);2],&[Some(crate::item::ITEM_PALE_OAK_PLANKS);2]], crate::item::ITEM_PALE_OAK_DOOR, 3),
+        Recipe::shaped("alcapao de carvalho palido", &[&[Some(crate::item::ITEM_PALE_OAK_PLANKS);3],&[Some(crate::item::ITEM_PALE_OAK_PLANKS);3]], crate::item::ITEM_PALE_OAK_TRAPDOOR, 2),
+        Recipe::shapeless("botao de carvalho palido", vec![crate::item::ITEM_PALE_OAK_PLANKS], crate::item::ITEM_PALE_OAK_BUTTON, 1),
+        Recipe::shaped("placa de pressao de carvalho palido", &[&[Some(crate::item::ITEM_PALE_OAK_PLANKS);2]], crate::item::ITEM_PALE_OAK_PRESSURE_PLATE, 1),
+        Recipe::shaped("placa de carvalho palido", &[&[Some(crate::item::ITEM_PALE_OAK_PLANKS);3],&[Some(crate::item::ITEM_PALE_OAK_PLANKS);3],&[n,s,n]], crate::item::ITEM_PALE_OAK_SIGN, 3),
+        Recipe::shaped("tapete de musgo palido", &[&[Some(crate::item::ITEM_PALE_MOSS_BLOCK);2]], crate::item::ITEM_PALE_MOSS_CARPET, 3),
+        // Resina: bloco de 9 aglomerados (e desfaz), tijolos de 4
+        // tijolos de resina (fundidos do aglomerado), escada/laje/muro.
+        Recipe::shaped("bloco de resina", &[&[Some(crate::item::ITEM_RESIN_CLUMP);3],&[Some(crate::item::ITEM_RESIN_CLUMP);3],&[Some(crate::item::ITEM_RESIN_CLUMP);3]], crate::item::ITEM_RESIN_BLOCK, 1),
+        Recipe::shapeless("aglomerados de resina", vec![crate::item::ITEM_RESIN_BLOCK], crate::item::ITEM_RESIN_CLUMP, 9),
+        Recipe::shaped("tijolos de resina", &[&[Some(crate::item::ITEM_RESIN_BRICK);2],&[Some(crate::item::ITEM_RESIN_BRICK);2]], crate::item::ITEM_RESIN_BRICKS, 1),
+        Recipe::shaped("escada de tijolos de resina", &[&[Some(crate::item::ITEM_RESIN_BRICKS),n,n],&[Some(crate::item::ITEM_RESIN_BRICKS),Some(crate::item::ITEM_RESIN_BRICKS),n],&[Some(crate::item::ITEM_RESIN_BRICKS);3]], crate::item::ITEM_RESIN_BRICK_STAIRS, 4),
+        Recipe::shaped("laje de tijolos de resina", &[&[Some(crate::item::ITEM_RESIN_BRICKS);3]], crate::item::ITEM_RESIN_BRICK_SLAB, 6),
+        Recipe::shaped("muro de tijolos de resina", &[&[Some(crate::item::ITEM_RESIN_BRICKS);3],&[Some(crate::item::ITEM_RESIN_BRICKS);3]], crate::item::ITEM_RESIN_BRICK_WALL, 6),
+        Recipe::shaped("coracao de creaking", &[&[Some(crate::item::ITEM_PALE_OAK_LOG)],&[Some(crate::item::ITEM_RESIN_BLOCK)],&[Some(crate::item::ITEM_PALE_OAK_LOG)]], crate::item::ITEM_CREAKING_HEART, 1),
+        // Ensopado suspeito de flor-olho (fechada ou aberta).
+        Recipe::shapeless("ensopado suspeito (flor olho fechada)", vec![crate::item::ITEM_BROWN_MUSHROOM, crate::item::ITEM_RED_MUSHROOM, crate::item::ITEM_CLOSED_EYEBLOSSOM, crate::item::ITEM_BOWL], crate::item::ITEM_EYEBLOSSOM_STEW, 1),
+        Recipe::shapeless("ensopado suspeito (flor olho aberta)", vec![crate::item::ITEM_BROWN_MUSHROOM, crate::item::ITEM_RED_MUSHROOM, crate::item::ITEM_OPEN_EYEBLOSSOM, crate::item::ITEM_BOWL], crate::item::ITEM_EYEBLOSSOM_STEW, 1),
         Recipe::shapeless("tabuas (selva)", vec![ITEM_JUNGLE_LOG], ITEM_PLANKS, 4),
         Recipe::shapeless("tabuas (acacia)", vec![ITEM_ACACIA_LOG], ITEM_PLANKS, 4),
         // Arenito 2x2 de areia, bloco de neve 2x2 de bolas (clássico).
@@ -142,10 +221,108 @@ pub fn recipes() -> Vec<Recipe> {
             ITEM_CAULDRON,
             1,
         ),
+        Recipe::shaped("armadura de lobo", &[&[Some(crate::item::ITEM_ARMADILLO_SCUTE),None,None],&[Some(crate::item::ITEM_ARMADILLO_SCUTE);3],&[Some(crate::item::ITEM_ARMADILLO_SCUTE),None,Some(crate::item::ITEM_ARMADILLO_SCUTE)]],crate::item::ITEM_WOLF_ARMOR,1),
+        Recipe::shaped("pincel", &[&[Some(crate::item::ITEM_FEATHER)],&[Some(crate::item::ITEM_COPPER_INGOT)],&[Some(crate::item::ITEM_STICK)]],crate::item::ITEM_BRUSH,1),
+        // Vaso decorado: 4 fragmentos de ceramica (ou tijolos) em
+        // cruz, cantos e centro vazios; qualquer mistura serve
+        // (ingredient_matches aceita fragmento no lugar do tijolo).
+        Recipe::shaped("vaso decorado", &[&[n,Some(crate::item::ITEM_BRICK),n],&[Some(crate::item::ITEM_BRICK),n,Some(crate::item::ITEM_BRICK)],&[n,Some(crate::item::ITEM_BRICK),n]],crate::item::ITEM_DECORATED_POT,1),
+        // Lama: terra + agua (o classico usa garrafa de agua, que
+        // nao existe cheia como item; o balde faz o papel e volta
+        // vazio pelo crafting_remainder).
+        Recipe::shapeless("lama", vec![crate::item::ITEM_DIRT, crate::item::ITEM_WATER_BUCKET], crate::item::ITEM_MUD, 1),
+        Recipe::shapeless("lama compactada", vec![crate::item::ITEM_MUD, ITEM_WHEAT], crate::item::ITEM_PACKED_MUD, 1),
+        Recipe::shaped("tijolos de lama", &[&[Some(crate::item::ITEM_PACKED_MUD),Some(crate::item::ITEM_PACKED_MUD)],&[Some(crate::item::ITEM_PACKED_MUD),Some(crate::item::ITEM_PACKED_MUD)]], crate::item::ITEM_MUD_BRICKS, 4),
+        Recipe::shapeless("terra grossa", vec![crate::item::ITEM_DIRT, crate::item::ITEM_DIRT, crate::item::ITEM_GRAVEL, crate::item::ITEM_GRAVEL], crate::item::ITEM_COARSE_DIRT, 4),
+        Recipe::shaped("tesoura", &[&[n, i], &[i, n]], crate::item::ITEM_SHEARS, 1),
         Recipe::shaped("gravetos", &[&[p], &[p]], ITEM_STICK, 4),
+        Recipe::shaped(
+            "vara de pesca",
+            &[&[n, n, s], &[n, s, Some(ITEM_STRING)], &[s, n, Some(ITEM_STRING)]],
+            ITEM_FISHING_ROD,
+            1,
+        ),
+        Recipe::shaped(
+            "bussola", &[&[n, i, n], &[i, r, i], &[n, i, n]], crate::item::ITEM_COMPASS, 1
+        ),
+        Recipe::shaped(
+            "barco de carvalho", &[&[p, n, p], &[p, p, p]], crate::item::ITEM_OAK_BOAT, 1
+        ),
+        Recipe::shaped(
+            "escudo", &[&[p, i, p], &[p, p, p], &[n, p, n]], crate::item::ITEM_SHIELD, 1
+        ),
+        Recipe::shaped(
+            "carrinho de mina", &[&[i, n, i], &[i, i, i]], crate::item::ITEM_MINECART, 1
+        ),
+        Recipe::shaped(
+            "trilho energizado",
+            &[&[Some(ITEM_GOLD_INGOT), n, Some(ITEM_GOLD_INGOT)],
+              &[Some(ITEM_GOLD_INGOT), s, Some(ITEM_GOLD_INGOT)],
+              &[Some(ITEM_GOLD_INGOT), r, Some(ITEM_GOLD_INGOT)]],
+            crate::item::ITEM_POWERED_RAIL, 6
+        ),
+        Recipe::shaped(
+            "trilho detector",
+            &[&[i, n, i], &[i, Some(ITEM_PRESSURE_PLATE), i], &[i, r, i]],
+            crate::item::ITEM_DETECTOR_RAIL, 6
+        ),
+        Recipe::shaped(
+            "trilho ativador",
+            &[&[i, s, i], &[i, Some(ITEM_REDSTONE_TORCH), i], &[i, s, i]],
+            crate::item::ITEM_ACTIVATOR_RAIL, 6
+        ),
+        Recipe::shapeless(
+            "sopa de beterraba",
+            vec![crate::item::ITEM_BEETROOT; 6].into_iter().chain([crate::item::ITEM_BOWL]).collect(),
+            crate::item::ITEM_BEETROOT_SOUP, 1,
+        ),
+        Recipe::shaped("escada de mao", &[&[s, n, s], &[s, s, s], &[s, n, s]], crate::item::ITEM_LADDER, 3),
+        // Bambu (clássico): andaime 6 bambus + linha = 6;
+        // bloco 9 bambus; tábuas 1 bloco = 2; mosaico sem laje
+        // de bambu nesta frente: 2 tábuas empilhadas = 1
+        // (aproximação declarada); 2 bambus = 1 graveto.
+        Recipe::shaped("andaime", &[&[Some(crate::panda::ITEM_BAMBU), Some(ITEM_STRING), Some(crate::panda::ITEM_BAMBU)], &[Some(crate::panda::ITEM_BAMBU), n, Some(crate::panda::ITEM_BAMBU)], &[Some(crate::panda::ITEM_BAMBU), n, Some(crate::panda::ITEM_BAMBU)]], crate::panda::ITEM_ANDAIME, 6),
+        Recipe::shaped("bloco de bambu", &[&[Some(crate::panda::ITEM_BAMBU); 3], &[Some(crate::panda::ITEM_BAMBU); 3], &[Some(crate::panda::ITEM_BAMBU); 3]], crate::panda::ITEM_BLOCO_BAMBU, 1),
+        Recipe::shapeless("tabuas de bambu", vec![crate::panda::ITEM_BLOCO_BAMBU], crate::panda::ITEM_TABUAS, 2),
+        Recipe::shaped("mosaico de bambu", &[&[Some(crate::panda::ITEM_TABUAS)], &[Some(crate::panda::ITEM_TABUAS)]], crate::panda::ITEM_MOSAICO, 1),
+        Recipe::shaped("graveto de bambu", &[&[Some(crate::panda::ITEM_BAMBU)], &[Some(crate::panda::ITEM_BAMBU)]], ITEM_STICK, 1),
+        Recipe::shaped("fogueira", &[&[n, s, n], &[s, Some(ITEM_COAL), s], &[Some(ITEM_LOG);3]], crate::item::ITEM_CAMPFIRE, 1),
+        Recipe::shaped("tigelas", &[&[p, n, p], &[n, p, n]], crate::item::ITEM_BOWL, 4),
+        // Java 1.21.1 pumpkin_pie is shapeless, including the 2x2 grid.
+        Recipe::shaped("biscoito",&[&[Some(ITEM_WHEAT),Some(crate::dye_palette::COCOA_BEANS_ITEM),Some(ITEM_WHEAT)]],crate::item::ITEM_COOKIE,8),
+        Recipe::shapeless("torta de abobora",vec![crate::item::ITEM_PUMPKIN,ITEM_SUGAR,crate::item::ITEM_EGG],crate::item::ITEM_PUMPKIN_PIE,1),
+        // Java 1.21.1 recipes rabbit_stew_from_brown/red_mushroom.
+        Recipe::shapeless("ensopado de coelho (marrom)",vec![crate::item::ITEM_BAKED_POTATO,crate::item::ITEM_COOKED_RABBIT,
+            crate::item::ITEM_BOWL,crate::item::ITEM_CARROT,crate::item::ITEM_BROWN_MUSHROOM],crate::item::ITEM_RABBIT_STEW,1),
+        Recipe::shapeless("ensopado de coelho (vermelho)",vec![crate::item::ITEM_BAKED_POTATO,crate::item::ITEM_COOKED_RABBIT,
+            crate::item::ITEM_BOWL,crate::item::ITEM_CARROT,crate::item::ITEM_RED_MUSHROOM],crate::item::ITEM_RABBIT_STEW,1),
+        Recipe::shapeless(
+            "ensopado de cogumelos",
+            vec![crate::item::ITEM_BROWN_MUSHROOM, crate::item::ITEM_RED_MUSHROOM, crate::item::ITEM_BOWL],
+            crate::item::ITEM_MUSHROOM_STEW, 1,
+        ),
+        Recipe::shaped(
+            "arco",
+            &[
+                &[n, s, Some(crate::item::ITEM_STRING)],
+                &[s, n, Some(crate::item::ITEM_STRING)],
+                &[n, s, Some(crate::item::ITEM_STRING)],
+            ],
+            crate::item::ITEM_BOW, 1,
+        ),
+        Recipe::shaped(
+            "flechas", &[&[Some(ITEM_FLINT)], &[s], &[Some(crate::item::ITEM_FEATHER)]],
+            crate::item::ITEM_ARROW, 4,
+        ),
         Recipe::shaped("bancada de trabalho", &[&[p, p], &[p, p]], ITEM_CRAFTING_TABLE, 1),
         Recipe::shaped("tochas", &[&[Some(ITEM_COAL)], &[s]], ITEM_TORCH, 4),
         Recipe::shaped("tochas (carvao vegetal)", &[&[Some(ITEM_CHARCOAL)], &[s]], ITEM_TORCH, 4),
+        Recipe::shaped(
+            "bolo",
+            &[&[milk, milk, milk], &[sugar, Some(ITEM_EGG), sugar], &[wheat, wheat, wheat]],
+            ITEM_CAKE,
+            1,
+        ),
         Recipe::shaped("pao", &[&[Some(ITEM_WHEAT), Some(ITEM_WHEAT), Some(ITEM_WHEAT)]], ITEM_BREAD, 1),
         Recipe::shaped(
             "fornalha",
@@ -179,6 +356,22 @@ pub fn recipes() -> Vec<Recipe> {
         // Redstone básico.
         Recipe::shaped("tocha de redstone", &[&[r], &[s]], ITEM_REDSTONE_TORCH, 1),
         Recipe::shaped("alavanca", &[&[s], &[c]], ITEM_LEVER, 1),
+        Recipe::shaped("comparador de redstone", &[
+            &[None, Some(ITEM_REDSTONE_TORCH), None],
+            &[Some(ITEM_REDSTONE_TORCH), Some(crate::item::ITEM_QUARTZ), Some(ITEM_REDSTONE_TORCH)],
+            &[Some(ITEM_STONE), Some(ITEM_STONE), Some(ITEM_STONE)],
+        ], crate::item::ITEM_COMPARATOR, 1),
+        Recipe::shaped("ejetor",&[&[c,c,c],&[c,None,c],&[c,r,c]],crate::item::ITEM_DROPPER,1),
+        Recipe::shaped("dispensador",&[&[c,c,c],&[c,Some(crate::item::ITEM_BOW),c],&[c,r,c]],crate::item::ITEM_DISPENSER,1),
+        Recipe::shaped("observador", &[
+            &[c,c,c],
+            &[r,r,Some(crate::item::ITEM_QUARTZ)],
+            &[c,c,c],
+        ],crate::item::ITEM_OBSERVER,1),
+        Recipe::shaped("repetidor de redstone", &[
+            &[Some(ITEM_REDSTONE_TORCH), Some(ITEM_REDSTONE), Some(ITEM_REDSTONE_TORCH)],
+            &[Some(ITEM_STONE), Some(ITEM_STONE), Some(ITEM_STONE)],
+        ], crate::item::ITEM_REPEATER, 1),
         Recipe::shapeless("botao de pedra", vec![ITEM_STONE], ITEM_STONE_BUTTON, 1),
         // Sem glowstone ainda: vidro cercado de redstone (substituto
         // documentado; a receita clássica volta com o Nether).
@@ -203,6 +396,9 @@ pub fn recipes() -> Vec<Recipe> {
             3,
         ),
         Recipe::shapeless("acucar", vec![ITEM_SUGAR_CANE], ITEM_SUGAR, 1),
+        Recipe::shapeless(
+            "farinha de osso", vec![crate::item::ITEM_BONE], crate::item::ITEM_BONE_MEAL, 3,
+        ),
         Recipe::shapeless(
             "livro",
             vec![ITEM_PAPER, ITEM_PAPER, ITEM_PAPER, ITEM_LEATHER],
@@ -299,6 +495,26 @@ pub fn recipes() -> Vec<Recipe> {
             1,
         ),
         Recipe::shaped("botas de ferro", &[&[i, n, i], &[i, n, i]], ITEM_IRON_BOOTS, 1),
+        // Armaduras de couro/ouro/diamante (formas clássicas).
+        // Netherita não tem receita: só melhoria na mesa de ferraria.
+        Recipe::shaped("capuz de couro", &[&[Some(ITEM_LEATHER), Some(ITEM_LEATHER), Some(ITEM_LEATHER)], &[Some(ITEM_LEATHER), n, Some(ITEM_LEATHER)]], crate::item::ITEM_LEATHER_HELMET, 1),
+        Recipe::shaped("tunica de couro", &[&[Some(ITEM_LEATHER), n, Some(ITEM_LEATHER)], &[Some(ITEM_LEATHER), Some(ITEM_LEATHER), Some(ITEM_LEATHER)], &[Some(ITEM_LEATHER), Some(ITEM_LEATHER), Some(ITEM_LEATHER)]], crate::item::ITEM_LEATHER_CHESTPLATE, 1),
+        Recipe::shaped("calca de couro", &[&[Some(ITEM_LEATHER), Some(ITEM_LEATHER), Some(ITEM_LEATHER)], &[Some(ITEM_LEATHER), n, Some(ITEM_LEATHER)], &[Some(ITEM_LEATHER), n, Some(ITEM_LEATHER)]], crate::item::ITEM_LEATHER_LEGGINGS, 1),
+        Recipe::shaped("botas de couro", &[&[Some(ITEM_LEATHER), n, Some(ITEM_LEATHER)], &[Some(ITEM_LEATHER), n, Some(ITEM_LEATHER)]], crate::item::ITEM_LEATHER_BOOTS, 1),
+        Recipe::shaped("capacete de ouro", &[&[Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT)], &[Some(ITEM_GOLD_INGOT), n, Some(ITEM_GOLD_INGOT)]], crate::item::ITEM_GOLDEN_HELMET, 1),
+        Recipe::shaped("peitoral de ouro", &[&[Some(ITEM_GOLD_INGOT), n, Some(ITEM_GOLD_INGOT)], &[Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT)], &[Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT)]], crate::item::ITEM_GOLDEN_CHESTPLATE, 1),
+        Recipe::shaped("calca de ouro", &[&[Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT)], &[Some(ITEM_GOLD_INGOT), n, Some(ITEM_GOLD_INGOT)], &[Some(ITEM_GOLD_INGOT), n, Some(ITEM_GOLD_INGOT)]], crate::item::ITEM_GOLDEN_LEGGINGS, 1),
+        Recipe::shaped("botas de ouro", &[&[Some(ITEM_GOLD_INGOT), n, Some(ITEM_GOLD_INGOT)], &[Some(ITEM_GOLD_INGOT), n, Some(ITEM_GOLD_INGOT)]], crate::item::ITEM_GOLDEN_BOOTS, 1),
+        Recipe::shaped("capacete de diamante", &[&[d, d, d], &[d, n, d]], crate::item::ITEM_DIAMOND_HELMET, 1),
+        Recipe::shaped("peitoral de diamante", &[&[d, n, d], &[d, d, d], &[d, d, d]], crate::item::ITEM_DIAMOND_CHESTPLATE, 1),
+        Recipe::shaped("calca de diamante", &[&[d, d, d], &[d, n, d], &[d, n, d]], crate::item::ITEM_DIAMOND_LEGGINGS, 1),
+        Recipe::shaped("botas de diamante", &[&[d, n, d], &[d, n, d]], crate::item::ITEM_DIAMOND_BOOTS, 1),
+        // Mesa de ferraria: 2 ferros sobre 4 tábuas (clássico).
+        Recipe::shaped("mesa de ferraria", &[&[i, i], &[p, p], &[p, p]], crate::item::ITEM_SMITHING_TABLE, 1),
+        // Lingote de netherita: 4 fragmentos + 4 ouros, sem forma.
+        Recipe::shapeless("lingote de netherita", vec![crate::item::ITEM_NETHERITE_SCRAP, crate::item::ITEM_NETHERITE_SCRAP, crate::item::ITEM_NETHERITE_SCRAP, crate::item::ITEM_NETHERITE_SCRAP, ITEM_GOLD_INGOT, ITEM_GOLD_INGOT, ITEM_GOLD_INGOT, ITEM_GOLD_INGOT], crate::item::ITEM_NETHERITE_INGOT, 1),
+        Recipe::shaped("bloco de cobre", &[&[Some(ITEM_COPPER_INGOT), Some(ITEM_COPPER_INGOT), Some(ITEM_COPPER_INGOT)], &[Some(ITEM_COPPER_INGOT), Some(ITEM_COPPER_INGOT), Some(ITEM_COPPER_INGOT)], &[Some(ITEM_COPPER_INGOT), Some(ITEM_COPPER_INGOT), Some(ITEM_COPPER_INGOT)]], crate::item::ITEM_COPPER_BLOCK, 1),
+        Recipe::shapeless("lingotes de cobre", vec![crate::item::ITEM_COPPER_BLOCK], ITEM_COPPER_INGOT, 9),
         // ---- tech unificada: materiais e primeira linha ----
         // Placa manual (2 barras -> 1 placa, com perda) destrava o fio
         // antes do compressor; com compressor, 1 barra -> 1 placa.
@@ -602,7 +818,7 @@ pub fn recipes() -> Vec<Recipe> {
         ),
         Recipe::shaped(
             "atril",
-            &[&[Some(ITEM_WOOD_SLAB), Some(ITEM_WOOD_SLAB), Some(ITEM_WOOD_SLAB)], &[n, Some(ITEM_BOOKSHELF), n], &[Some(ITEM_WOOD_SLAB), n, Some(ITEM_WOOD_SLAB)]],
+            &[&[Some(ITEM_WOOD_SLAB), Some(ITEM_WOOD_SLAB), Some(ITEM_WOOD_SLAB)], &[n, Some(ITEM_BOOKSHELF), n], &[n, Some(ITEM_WOOD_SLAB), n]],
             ITEM_LECTERN,
             1,
         ),
@@ -639,6 +855,8 @@ pub fn recipes() -> Vec<Recipe> {
             ITEM_EYE_OF_ENDER,
             1,
         ),
+        Recipe::shaped("baú do Ender", &[&[o, o, o], &[o, Some(ITEM_EYE_OF_ENDER), o], &[o, o, o]],
+            crate::item::ITEM_ENDER_CHEST, 1),
         // ---- alquimia: garrafa e ingredientes preparados ----
         // Garrafa de vidro em V (clássico: 3 garrafas).
         Recipe::shaped(
@@ -684,6 +902,13 @@ pub fn recipes() -> Vec<Recipe> {
             ITEM_MAGMA_CREAM,
             1,
         ),
+        Recipe::shapeless("sementes de abobora",vec![crate::item::ITEM_PUMPKIN],crate::item::ITEM_PUMPKIN_SEEDS,4),
+        // Bastião: pedra negra polida e tijolos, como no clássico
+        // (2x2 rende 4). Entalhada/lascada e lanterna de alma não
+        // têm receita aqui (sem laje polida nem tocha de alma).
+        Recipe::shaped("pedra negra polida",&[&[Some(crate::item::ITEM_BLACKSTONE);2],&[Some(crate::item::ITEM_BLACKSTONE);2]],crate::item::ITEM_POLISHED_BLACKSTONE,4),
+        Recipe::shaped("tijolos de pedra negra polida",&[&[Some(crate::item::ITEM_POLISHED_BLACKSTONE);2],&[Some(crate::item::ITEM_POLISHED_BLACKSTONE);2]],crate::item::ITEM_POLISHED_BLACKSTONE_BRICKS,4),
+        Recipe::shaped("lanterna de abobora",&[&[Some(crate::item::ITEM_CARVED_PUMPKIN)],&[Some(ITEM_TORCH)]],crate::item::ITEM_JACK_O_LANTERN,1),
         Recipe::shapeless("sementes de melancia", vec![ITEM_MELON_SLICE], ITEM_MELON_SEEDS, 1),
         Recipe::shaped(
             "melancia",
@@ -719,6 +944,30 @@ pub fn recipes() -> Vec<Recipe> {
             1,
         ),
         Recipe::shapeless("barras de ouro", vec![ITEM_GOLD_BLOCK], ITEM_GOLD_INGOT, 9),
+        // Monumento oceânico, receitas clássicas (saco de tinta faz
+        // o papel do corante preto, que não existe como item aqui).
+        Recipe::shaped("prismarina",
+            &[&[Some(crate::item::ITEM_PRISMARINE_SHARD);2],&[Some(crate::item::ITEM_PRISMARINE_SHARD);2]],
+            crate::item::ITEM_PRISMARINE,1),
+        Recipe::shaped("tijolos de prismarina",
+            &[&[Some(crate::item::ITEM_PRISMARINE_SHARD);3],&[Some(crate::item::ITEM_PRISMARINE_SHARD);3],&[Some(crate::item::ITEM_PRISMARINE_SHARD);3]],
+            crate::item::ITEM_PRISMARINE_BRICKS,1),
+        Recipe::shaped("prismarina escura",
+            &[&[Some(crate::item::ITEM_PRISMARINE_SHARD);3],
+              &[Some(crate::item::ITEM_PRISMARINE_SHARD),Some(crate::item::ITEM_INK_SAC),Some(crate::item::ITEM_PRISMARINE_SHARD)],
+              &[Some(crate::item::ITEM_PRISMARINE_SHARD);3]],
+            crate::item::ITEM_DARK_PRISMARINE,1),
+        Recipe::shaped("lanterna do mar",
+            &[&[Some(crate::item::ITEM_PRISMARINE_SHARD),Some(crate::item::ITEM_PRISMARINE_CRYSTALS),Some(crate::item::ITEM_PRISMARINE_SHARD)],
+              &[Some(crate::item::ITEM_PRISMARINE_CRYSTALS),Some(crate::item::ITEM_PRISMARINE_SHARD),Some(crate::item::ITEM_PRISMARINE_CRYSTALS)],
+              &[Some(crate::item::ITEM_PRISMARINE_SHARD),Some(crate::item::ITEM_PRISMARINE_CRYSTALS),Some(crate::item::ITEM_PRISMARINE_SHARD)]],
+            crate::item::ITEM_SEA_LANTERN,1),
+        // Estruturas menores, receitas clássicas.
+        Recipe::shaped("grades de ferro",
+            &[&[Some(ITEM_IRON_INGOT);3],&[Some(ITEM_IRON_INGOT);3]],
+            crate::item::ITEM_IRON_BARS,16),
+        Recipe::shapeless("tabuas de carvalho escuro",
+            vec![crate::item::ITEM_DARK_OAK_LOG],crate::item::ITEM_DARK_OAK_PLANKS,4),
         Recipe::shaped(
             "bloco de diamante",
             &[&[d, d, d], &[d, d, d], &[d, d, d]],
@@ -801,7 +1050,195 @@ pub fn recipes() -> Vec<Recipe> {
             ITEM_FIREWORK_ROCKET,
             3,
         ),
-    ]
+    ];
+    use crate::dye_palette::{DyeColor as C,DANDELION_ITEM,COCOA_BEANS_ITEM};
+    let string=Some(ITEM_STRING);
+    result.push(Recipe::shaped("la", &[&[string,string],&[string,string]],ITEM_WOOL,1));
+
+    // Desde Java 1.20 uma lã já tingida pode ser recolorida para
+    // qualquer outra cor. Não introduz receita que consuma corante
+    // para manter a mesma cor.
+    for source in C::ALL {
+        result.push(Recipe::shaped("quadro",&[&[s,s,s],&[s,Some(source.wool()),s],&[s,s,s]],crate::item::ITEM_PAINTING,1));
+        for target in C::ALL {
+            if source!=target {
+                result.push(Recipe::shapeless(target.art().wool_name,vec![source.wool(),target.dye()],target.wool(),1));
+            }
+        }
+    }
+    for (input,color) in [(crate::item::ITEM_BONE_MEAL,C::White),(crate::item::ITEM_FLOWER,C::Red),
+        (crate::item::ITEM_BEETROOT,C::Red),(DANDELION_ITEM,C::Yellow),(crate::item::ITEM_LAPIS,C::Blue),
+        (COCOA_BEANS_ITEM,C::Brown)] {
+        result.push(Recipe::shapeless(color.art().dye_name,vec![input],color.dye(),1));
+    }
+    // A bolsa de tinta é uma frente separada. Sem o ItemId registrado,
+    // não oferecemos uma receita inalcançável neste candidato.
+    let ink=ItemId(685);
+    if ItemRegistry::new().get(ink).is_some_and(|item|item.name=="bolsa de tinta") {
+        result.push(Recipe::shapeless(C::Black.art().dye_name,vec![ink],C::Black.dye(),1));
+    }
+    for (inputs,out,count) in [
+        (vec![C::Red,C::Yellow],C::Orange,2),(vec![C::Red,C::White],C::Pink,2),
+        (vec![C::Green,C::White],C::Lime,2),(vec![C::Blue,C::White],C::LightBlue,2),
+        (vec![C::Blue,C::Green],C::Cyan,2),(vec![C::Red,C::Blue],C::Purple,2),
+        (vec![C::Black,C::White],C::Gray,2),(vec![C::Gray,C::White],C::LightGray,2),
+        (vec![C::Black,C::White,C::White],C::LightGray,3),
+        (vec![C::Purple,C::Pink],C::Magenta,2),(vec![C::Blue,C::Red,C::Pink],C::Magenta,3),
+        (vec![C::Blue,C::Red,C::Red,C::White],C::Magenta,4),
+    ] {
+        result.push(Recipe::shapeless(out.art().dye_name,inputs.into_iter().map(C::dye).collect(),out.dye(),count));
+    }
+    #[cfg(feature="experimental-jukebox")]
+    {
+        let mut recipe=Recipe::shaped("toca-discos",&[&[p,p,p],&[p,d,p],&[p,p,p]],crate::jukebox::JUKEBOX_ITEM,1);
+        recipe.initial_planks=Some((true,true));
+        result.push(recipe);
+    }
+    // Vanilla crafting_special_tippedarrow: eight normal arrows
+    // surrounding one lingering potion in an exact 3x3 grid.
+    let a=Some(crate::item::ITEM_ARROW);
+    for potion in crate::lingering::ids(){
+        let out=crate::lingering::tipped(potion).unwrap();
+        result.push(Recipe::shaped("flecha com efeito",&[&[a,a,a],&[a,Some(potion),a],&[a,a,a]],out,8));
+    }
+    // Cavernas especiais (receitas do Java).
+    {
+        use crate::item as it;
+        let shard=Some(it::ITEM_AMETHYST_SHARD);
+        result.push(Recipe::shaped("bloco de ametista",&[&[shard,shard],&[shard,shard]],it::ITEM_AMETHYST_BLOCK,1));
+        result.push(Recipe::shaped("vidro fume",&[&[None,shard,None],&[shard,Some(ITEM_GLASS),shard],&[None,shard,None]],it::ITEM_TINTED_GLASS,2));
+        result.push(Recipe::shaped("luneta",&[&[shard],&[Some(ITEM_COPPER_INGOT)],&[Some(ITEM_COPPER_INGOT)]],it::ITEM_SPYGLASS,1));
+        result.push(Recipe::shaped("tapete de musgo",&[&[Some(it::ITEM_MOSS_BLOCK),Some(it::ITEM_MOSS_BLOCK)]],it::ITEM_MOSS_CARPET,3));
+        let pointed=Some(it::ITEM_POINTED_DRIPSTONE);
+        result.push(Recipe::shaped("bloco de gotejamento",&[&[pointed,pointed],&[pointed,pointed]],it::ITEM_DRIPSTONE_BLOCK,1));
+        result.push(Recipe::shapeless("terra enraizada",vec![crate::item::ITEM_DIRT,it::ITEM_HANGING_ROOTS],it::ITEM_ROOTED_DIRT,1));
+    }
+    // Duplicação de molde (clássico): molde + 7 diamantes + bloco
+    // base do padrão -> 2 moldes. Vale para enfeite e melhoria.
+    {
+        let mut templates: Vec<(ItemId, ItemId)> = crate::ferraria::PATTERNS
+            .iter().map(|p| (p.template, p.duplication_base)).collect();
+        templates.push((crate::item::ITEM_TRIM_NETHERITE_UPGRADE, ITEM_NETHERRACK));
+        let registry = ItemRegistry::new();
+        for (template, base) in templates {
+            let mut ingredients = vec![template, base];
+            ingredients.extend([ITEM_DIAMOND; 7]);
+            let name = registry.get(template).map(|d| d.name).unwrap_or("molde de ferraria");
+            result.push(Recipe::shapeless(name, ingredients, template, 2));
+        }
+    }
+    if crate::block::qa_redstone_block_enabled(){
+        result.push(Recipe::shaped("bloco de redstone",&[&[r;3],&[r;3],&[r;3]],crate::item::ITEM_REDSTONE_BLOCK,1));
+        result.push(Recipe::shapeless("po de redstone",vec![crate::item::ITEM_REDSTONE_BLOCK],ITEM_REDSTONE,9));
+    }
+    #[cfg(feature="qa-camaras")]
+    {
+        use crate::camara_desafio as cd;
+        result.push(Recipe::shaped("Maça de impacto", &[&[Some(cd::NUCLEO)], &[Some(crate::item::ITEM_BREEZE_ROD)]], cd::MACA, 1));
+        for (i, extra) in [(0,ITEM_STONE_BRICKS),(8,ITEM_IRON_INGOT),(16,ITEM_WOODEN_DOOR),
+            (24,ITEM_GLOWSTONE),(32,ITEM_PLANKS),(64,ITEM_SMOOTH_STONE),(72,ITEM_STONE),
+            (80,ITEM_COBBLESTONE),(81,ITEM_QUARTZ),(82,ITEM_FLINT)] {
+            result.push(Recipe::shapeless(cd::nome(i), vec![ITEM_COPPER_PLATE,extra],
+                ItemId(cd::BASE+i), 1));
+        }
+        for i in (0..80).filter(|&i| i%8 < 4 && cd::fechado(i)==i) {
+            result.push(Recipe::shapeless(cd::nome(i),vec![ItemId(cd::BASE+i),crate::item::ITEM_HONEYCOMB],
+                ItemId(cd::BASE+i+4),1));
+        }
+    }
+    // Vela/corda/ensopado (classico): vela = fio sobre favo de mel;
+    // tingimento de qualquer vela (sem cor ou ja colorida) com
+    // corante; trela = 4 fios + bola de slime rende 2; ensopado
+    // suspeito = tigela + cogumelos + flor define o efeito;
+    // corante das flores novas.
+    {
+        use crate::item as it;
+        result.push(Recipe::shaped("vela",&[&[Some(it::ITEM_STRING)],&[Some(it::ITEM_HONEYCOMB)]],it::ITEM_CANDLE,1));
+        for target in C::ALL {
+            for source in std::iter::once(None).chain(C::ALL.into_iter().map(Some)) {
+                if source!=Some(target) {
+                    result.push(Recipe::shapeless(crate::vela_corda::candle_name(target),
+                        vec![crate::vela_corda::candle_item(source),target.dye()],
+                        crate::vela_corda::candle_item(Some(target)),1));
+                }
+            }
+        }
+        let fio=Some(it::ITEM_STRING);
+        result.push(Recipe::shaped("trela",
+            &[&[fio,fio,None],&[fio,Some(it::ITEM_SLIME_BALL),None],&[None,None,fio]],
+            it::ITEM_LEAD,2));
+        let flores=[crate::dye_palette::DANDELION_ITEM,it::ITEM_FLOWER]
+            .into_iter().chain((0..crate::vela_corda::FLOWERS.len()).map(crate::vela_corda::flower_item));
+        for flor in flores {
+            if let Some(stew)=crate::vela_corda::stew_from_flower(flor) {
+                result.push(Recipe::shapeless("ensopado suspeito",
+                    vec![it::ITEM_BOWL,it::ITEM_BROWN_MUSHROOM,it::ITEM_RED_MUSHROOM,flor],stew,1));
+            }
+        }
+        // Azaleia no ensopado: sem efeito (ensopado generico).
+        result.push(Recipe::shapeless("ensopado suspeito",
+            vec![it::ITEM_BOWL,it::ITEM_BROWN_MUSHROOM,it::ITEM_RED_MUSHROOM,it::ITEM_AZALEA],
+            it::ITEM_SUSPICIOUS_STEW,1));
+        for (i,flor) in crate::vela_corda::FLOWERS.iter().enumerate() {
+            result.push(Recipe::shapeless(flor.dye.art().dye_name,
+                vec![crate::vela_corda::flower_item(i)],flor.dye.dye(),1));
+        }
+    }
+    // Cobre completo (clássico): cortado de 4 blocos, escada/laje/
+    // grade do cortado, porta/alçapão/para-raios de barras,
+    // lâmpada de blocos + vara de blaze + redstone, bloco bruto
+    // de 9 cobres brutos e encerar qualquer variante com favo.
+    // Cada estágio/cera tem a sua receita com o ingrediente do
+    // mesmo estágio/cera, como no clássico.
+    {
+        use crate::cobre::{item as cobre_item, nome as cobre_nome, Familia as F};
+        use crate::item as it;
+        for waxed in [false,true] {
+            for stage in 0..4u8 {
+                let bloco=Some(cobre_item(F::Bloco,stage,waxed));
+                let cortado=Some(cobre_item(F::Cortado,stage,waxed));
+                result.push(Recipe::shaped(cobre_nome(F::Cortado,stage,waxed),
+                    &[&[bloco,bloco],&[bloco,bloco]],
+                    cobre_item(F::Cortado,stage,waxed),4));
+                result.push(Recipe::shaped(cobre_nome(F::Escada,stage,waxed),
+                    &[&[cortado,None,None],&[cortado,cortado,None],&[cortado,cortado,cortado]],
+                    cobre_item(F::Escada,stage,waxed),4));
+                result.push(Recipe::shaped(cobre_nome(F::Laje,stage,waxed),
+                    &[&[cortado,cortado,cortado]],
+                    cobre_item(F::Laje,stage,waxed),6));
+                result.push(Recipe::shaped(cobre_nome(F::Grade,stage,waxed),
+                    &[&[cortado,cortado],&[cortado,cortado]],
+                    cobre_item(F::Grade,stage,waxed),1));
+                result.push(Recipe::shaped(cobre_nome(F::Lampada,stage,waxed),
+                    &[&[bloco,bloco,bloco],&[None,Some(it::ITEM_BLAZE_ROD),None],
+                      &[None,Some(ITEM_REDSTONE),None]],
+                    cobre_item(F::Lampada,stage,waxed),4));
+            }
+        }
+        let barra=Some(ITEM_COPPER_INGOT);
+        result.push(Recipe::shaped(cobre_nome(F::Porta,0,false),
+            &[&[barra,barra],&[barra,barra],&[barra,barra]],
+            cobre_item(F::Porta,0,false),3));
+        result.push(Recipe::shaped(cobre_nome(F::Alcapao,0,false),
+            &[&[barra,barra,barra],&[barra,barra,barra]],
+            cobre_item(F::Alcapao,0,false),2));
+        result.push(Recipe::shaped("para-raios",
+            &[&[barra],&[barra],&[barra]],crate::cobre::ITEM_PARA_RAIOS,1));
+        let bruto=Some(it::ITEM_RAW_COPPER);
+        result.push(Recipe::shaped("bloco de cobre bruto",
+            &[&[bruto,bruto,bruto],&[bruto,bruto,bruto],&[bruto,bruto,bruto]],
+            crate::cobre::ITEM_BLOCO_BRUTO,1));
+        result.push(Recipe::shapeless("cobre bruto",
+            vec![crate::cobre::ITEM_BLOCO_BRUTO],it::ITEM_RAW_COPPER,9));
+        for familia in F::ALL {
+            for stage in 0..4u8 {
+                result.push(Recipe::shapeless(cobre_nome(familia,stage,true),
+                    vec![cobre_item(familia,stage,false),it::ITEM_HONEYCOMB],
+                    cobre_item(familia,stage,true),1));
+            }
+        }
+    }
+    result
 }
 
 /// Apara bordas vazias de uma grade e devolve (células, largura, altura).
@@ -836,19 +1273,67 @@ fn trim(grid: &[Option<ItemId>], width: usize, height: usize) -> (Vec<Option<Ite
     (out, w, h)
 }
 
-fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, height: usize) -> bool {
-    let (cells, w, h) = trim(grid, width, height);
-    if w != recipe.width || h != recipe.height {
-        return false;
+fn initial_plank_representative((common, spruce): (bool, bool)) -> ItemId {
+    if !common && spruce { ITEM_SPRUCE_PLANKS } else { ITEM_PLANKS }
+}
+
+/// Usa o mesmo representante do importador para deduplicar as três
+/// receitas, mas preserva todos os membros permitidos para o match.
+pub(crate) fn recipes_for_initial_planks(allowed: Option<(bool, bool)>) -> Vec<Recipe> {
+    let mut own = recipes();
+    if let Some(allowed) = allowed {
+        let rep = initial_plank_representative(allowed);
+        for recipe in &mut own {
+            if recipe.initial_planks.is_some() {
+                recipe.initial_planks = Some(allowed);
+                for cell in &mut recipe.pattern {
+                    if *cell == Some(ITEM_PLANKS) {
+                        *cell = Some(rep);
+                    }
+                }
+            }
+        }
     }
-    let direct = cells == recipe.pattern;
-    if direct {
-        return true;
-    }
+    own
+}
+
+#[path = "recipe_book.rs"]
+pub mod book;
+
+pub(crate) fn ingredient_matches(recipe: &Recipe, expected: Option<ItemId>, actual: Option<ItemId>) -> bool {
+    let expected = expected.map(crate::item::canonical_item_id);
+    let actual = actual.map(crate::item::canonical_item_id);
+    let initial_planks = recipe.initial_planks.map(|allowed| {
+        (Some(initial_plank_representative(allowed)), allowed)
+    });
+        if let Some((representative, (common, spruce))) = initial_planks {
+            if expected == representative {
+                return (common && actual == Some(ITEM_PLANKS))
+                    || (spruce && actual == Some(ITEM_SPRUCE_PLANKS));
+            }
+        }
+        // Receitas por espécie (barco de carvalho) continuam exatas.
+        expected == actual || (matches!(recipe.output, crate::item::ITEM_BOWL | crate::item::ITEM_SHIELD | crate::item::ITEM_BEEHIVE)
+            && expected == Some(ITEM_PLANKS) && actual == Some(ITEM_SPRUCE_PLANKS))
+            || (recipe.output == crate::item::ITEM_CAMPFIRE
+                && expected == Some(ITEM_COAL) && actual == Some(crate::item::ITEM_CHARCOAL))
+            || (recipe.output == crate::item::ITEM_DECORATED_POT
+                && expected == Some(crate::item::ITEM_BRICK)
+                && actual.is_some_and(crate::arqueologia::is_pot_ingredient))
+            || (matches!(recipe.output, crate::item::ITEM_CAMPFIRE | crate::item::ITEM_SMOKER)
+                && expected == Some(ITEM_LOG)
+                && matches!(actual, Some(crate::item::ITEM_SPRUCE_LOG | crate::item::ITEM_JUNGLE_LOG
+                    | crate::item::ITEM_ACACIA_LOG | crate::item::ITEM_DARK_OAK_LOG)))
+}
+
+fn pattern_matches_trimmed(recipe: &Recipe, cells: &[Option<ItemId>], w: usize, h: usize) -> bool {
+    if w != recipe.width || h != recipe.height { return false; }
+    let direct = cells.iter().zip(&recipe.pattern).all(|(&actual, &expected)| ingredient_matches(recipe, expected, actual));
+    if direct { return true; }
     // Espelhado na horizontal.
     for y in 0..h {
         for x in 0..w {
-            if cells[y * w + x] != recipe.pattern[y * w + (w - 1 - x)] {
+            if !ingredient_matches(recipe, recipe.pattern[y * w + (w - 1 - x)], cells[y * w + x]) {
                 return false;
             }
         }
@@ -856,29 +1341,88 @@ fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, heigh
     true
 }
 
-fn shapeless_matches(recipe: &Recipe, grid: &[Option<ItemId>]) -> bool {
-    let mut present: Vec<ItemId> = grid.iter().flatten().copied().collect();
-    let mut needed = recipe.ingredients.clone();
-    present.sort();
-    needed.sort();
-    present == needed
+fn shapeless_matches_sorted(recipe:&Recipe,present:&[ItemId])->bool {
+    if present.len()!=recipe.ingredients.len() {return false;}
+    // Presentes já ordenados uma vez por busca; compara multiplicidade
+    // de cada id sem alocar/reordenar ingredientes por receita.
+    let mut i=0;
+    while i<present.len() {
+        let id=present[i];let mut end=i+1;
+        while end<present.len() && present[end]==id {end+=1;}
+        if recipe.ingredients.iter().filter(|&&needed|crate::item::canonical_item_id(needed)==id).count()!=end-i {return false;}
+        i=end;
+    }
+    true
 }
 
 /// Procura a receita que casa com a grade (células linha a linha).
-/// Grade 2x2 só enxerga receitas que cabem em 2x2 — picareta pede bancada.
+/// A ordem de prioridade é intacta. Recorte e multiconjunto são
+/// preparados só uma vez, não centenas de vezes para cada frame.
 pub fn find_recipe<'a>(
     recipes: &'a [Recipe],
     grid: &[Option<ItemId>],
     width: usize,
     height: usize,
 ) -> Option<&'a Recipe> {
+    if width.checked_mul(height)!=Some(grid.len()) {return None;}
+    let (cells,w,h)=trim(grid,width,height);
+    let mut present:Vec<ItemId>=grid.iter().flatten().copied().map(crate::item::canonical_item_id).collect();
+    present.sort_unstable();
     recipes.iter().find(|r| {
-        if r.is_shapeless() {
-            shapeless_matches(r, grid)
-        } else {
-            r.width <= width && r.height <= height && pattern_matches(r, grid, width, height)
-        }
+        if r.is_shapeless() {shapeless_matches_sorted(r,&present)}
+        else {r.width<=width && r.height<=height && pattern_matches_trimmed(r,&cells,w,h)}
     })
+}
+
+#[cfg(test)]
+mod dye_recipe_search_tests {
+    use super::*;
+    use crate::dye_palette::DyeColor;
+
+    fn original<'a>(recipes:&'a[Recipe],grid:&[Option<ItemId>],w:usize,h:usize)->Option<&'a Recipe>{
+        recipes.iter().find(|r|{
+            if r.is_shapeless(){
+                let mut present:Vec<ItemId>=grid.iter().flatten().copied().collect();
+                let mut need=r.ingredients.clone();
+                present.sort();need.sort();present==need
+            } else {
+                if r.width>w || r.height>h {return false;}
+                let (cells,tw,th)=trim(grid,w,h);
+                pattern_matches_trimmed(r,&cells,tw,th)
+            }
+        })
+    }
+
+    #[test]
+    fn paleta_busca_exata_e_benchmark() {
+        use std::{hint::black_box,time::Instant};
+        let recipes=recipes();
+        let items=ItemRegistry::new();
+        let ids:Vec<_>=items.ids().collect();
+        let mut grids=Vec::new();
+        for source in DyeColor::ALL {for target in DyeColor::ALL {
+            grids.push([Some(source.wool()),None,None,Some(target.dye()),None,None,None,None,None]);
+        }}
+        let mut state=7u64;
+        for _ in 0..512{
+            let mut grid=[None;9];
+            for x in &mut grid {state=state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                if state%3==0 {*x=Some(ids[(state>>24) as usize%ids.len()]);}}
+            grids.push(grid);
+        }
+        let mut old=Vec::new();let mut new=Vec::new();
+        for _ in 0..5 {
+            let t=Instant::now();
+            let expected:Vec<_>=grids.iter().map(|g|black_box(original(&recipes,g,3,3))).collect();
+            old.push(t.elapsed().as_secs_f64()*1000.);
+            let t=Instant::now();
+            let actual:Vec<_>=grids.iter().map(|g|black_box(find_recipe(&recipes,g,3,3))).collect();
+            new.push(t.elapsed().as_secs_f64()*1000.);
+            assert_eq!(expected,actual);
+        }
+        old.sort_by(f64::total_cmp);new.sort_by(f64::total_cmp);
+        println!("DYE_RECIPE_SEARCH_OK grids={} identical=1 old_p50_ms={:.3} new_p50_ms={:.3}",grids.len(),old[2],new[2]);
+    }
 }
 
 /// Grade de crafting com pilhas de verdade (a UI mexe aqui; a lógica de
@@ -890,6 +1434,14 @@ pub struct CraftingGrid {
     pub cells: Vec<Option<ItemStack>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CraftResult {
+    pub output: ItemStack,
+    /// Recipientes que não caberam na própria célula. O chamador
+    /// precisa encaminhar ao inventário e derrubar o restante.
+    pub overflow: Vec<ItemStack>,
+}
+
 impl CraftingGrid {
     pub fn new(width: usize, height: usize) -> Self {
         Self { width, height, cells: vec![None; width * height] }
@@ -899,33 +1451,156 @@ impl CraftingGrid {
         self.cells.iter().map(|c| c.map(|s| s.item)).collect()
     }
 
+    /// A receita que efetivamente corresponde à grade, não apenas
+    /// seu item de saída (receitas diferentes podem produzir o mesmo).
+    pub fn matched_recipe<'a>(&self, recipes: &'a [Recipe]) -> Option<&'a Recipe> {
+        if self.cells.iter().flatten().any(|stack| stack.count == 0) {
+            return None;
+        }
+        find_recipe(recipes, &self.item_grid(), self.width, self.height)
+    }
+
     /// O que sairia agora, sem consumir nada.
     pub fn preview(&self, recipes: &[Recipe], registry: &ItemRegistry) -> Option<ItemStack> {
-        let recipe = find_recipe(recipes, &self.item_grid(), self.width, self.height)?;
+        let recipe = self.matched_recipe(recipes)?;
         Some(ItemStack::new(registry, recipe.output, recipe.output_count))
     }
 
-    /// Produz uma vez: consome 1 de cada célula ocupada e devolve a saída.
-    /// None se a grade não casa com receita nenhuma (nada é consumido).
+    /// Rota legada: nunca perde restos, recusa por completo se algum não
+    /// couber na própria célula. Use a rota explícita se puder devolver overflow.
     pub fn craft_once(
         &mut self,
         recipes: &[Recipe],
         registry: &ItemRegistry,
     ) -> Option<ItemStack> {
+        if self.cells.iter().flatten().any(|stack| {
+            stack.count > 1 && registry.crafting_remainder(stack.item).is_some()
+        }) {
+            return None;
+        }
+        self.craft_once_with_remainders(recipes, registry).map(|made| made.output)
+    }
+
+    /// Consome um ingrediente por célula e devolve a saída mais os restos
+    /// de recipientes que não cabem na grade. Nada muda se não há receita.
+    pub fn craft_once_with_remainders(
+        &mut self,
+        recipes: &[Recipe],
+        registry: &ItemRegistry,
+    ) -> Option<CraftResult> {
         let output = self.preview(recipes, registry)?;
-        for cell in self.cells.iter_mut() {
-            if let Some(stack) = cell {
-                stack.count -= 1;
-                if stack.count == 0 {
-                    *cell = None;
-                }
+        Some(self.consume_preview(output, registry))
+    }
+
+    fn consume_preview(&mut self, output: ItemStack, registry: &ItemRegistry) -> CraftResult {
+        let mut overflow = Vec::new();
+        for cell in &mut self.cells {
+            let Some(stack) = cell.as_mut() else { continue };
+            let remainder = registry.crafting_remainder(stack.item).map(|id| {
+                ItemStack::new(registry, id, 1)
+            });
+            stack.count -= 1;
+            if stack.count == 0 {
+                *cell = remainder;
+            } else if let Some(remainder) = remainder {
+                overflow.push(remainder);
             }
         }
-        Some(output)
+        CraftResult { output, overflow }
+    }
+
+    /// Shift + clique na saída: repete a mesma saída enquanto ao
+    /// menos um item couber. Se o último lote couber só em parte,
+    /// consome uma receita e devolve a sobra daquele lote para o chão.
+    /// Sem espaço, não consome nem toca no cursor. Restos de recipientes
+    /// que não voltam à grade seguem inventário → chão, na mesma operação.
+    pub fn quick_move_output(
+        &mut self,
+        inventory: &mut Inventory,
+        recipes: &[Recipe],
+        registry: &ItemRegistry,
+    ) -> Vec<ItemStack> {
+        self.quick_move_output_observed(inventory,recipes,registry,|_|{})
+    }
+
+    /// Observador chamado depois do consumo e entrega reais, nunca pelo
+    /// preview ou por clique recusado. Sem observador, a rota é a mesma.
+    pub fn quick_move_output_observed(
+        &mut self,inventory:&mut Inventory,recipes:&[Recipe],registry:&ItemRegistry,
+        mut on_craft:impl FnMut(&Recipe),
+    )->Vec<ItemStack>{
+        let mut drops = Vec::new();
+        let mut first = None;
+        while let Some(recipe) = self.matched_recipe(recipes) {
+            let preview=ItemStack::new(registry,recipe.output,recipe.output_count);
+            if *first.get_or_insert(preview.item) != preview.item
+                || inventory.room_for(&preview, registry) == 0
+            {
+                break;
+            }
+            let result = self.consume_preview(preview, registry);
+            let partial = inventory.add(result.output, registry);
+            for remainder in result.overflow {
+                if let Some(left) = inventory.add(remainder, registry) {
+                    drops.push(left);
+                }
+            }
+            on_craft(recipe);
+            if let Some(left) = partial {
+                drops.push(left);
+                break;
+            }
+        }
+        drops
     }
 
     /// Devolve tudo que está na grade (fechar a UI sem perder item).
     pub fn take_all(&mut self) -> Vec<ItemStack> {
         self.cells.iter_mut().filter_map(|c| c.take()).collect()
     }
+}
+
+
+/// Pilhas apenas da interface: grade pessoal/bancada, grade da CPU e cursor.
+/// Entradas de fornalhas, baús e outros blocos ficam no armazenamento deles.
+pub fn take_menu_stacks(
+    grid: &mut CraftingGrid, scratch: &mut [Option<ItemStack>], cursor: &mut Option<ItemStack>,
+) -> Vec<ItemStack> {
+    let mut stacks = grid.take_all();
+    stacks.extend(scratch.iter_mut().filter_map(Option::take));
+    stacks.extend(cursor.take());
+    stacks
+}
+
+#[cfg(test)]
+#[test]
+fn lectern_java_four_slabs_exact_grid_and_transaction(){
+    // Mojang, Taking Inventory: Lectern, 2023-11-23: four slabs,
+    // three across the top, one underneath the central bookshelf.
+    let recipes=recipes();let items=ItemRegistry::new();
+    let slab=Some(ITEM_WOOD_SLAB);let book=Some(ITEM_BOOKSHELF);
+    let grid=[slab,slab,slab,None,book,None,None,slab,None];
+    let hit=|g:&[Option<ItemId>]|find_recipe(&recipes,g,3,3).is_some_and(|r|r.output==ITEM_LECTERN);
+    let recipe=find_recipe(&recipes,&grid,3,3).unwrap();
+    assert_eq!((recipe.output,recipe.output_count,recipe.width,recipe.height),(ITEM_LECTERN,1,3,3));
+    assert_eq!(grid.iter().flatten().filter(|&&id|id==ITEM_WOOD_SLAB).count(),4);
+    for i in [0,1,2,4,7]{let mut bad=grid;bad[i]=None;assert!(!hit(&bad));}
+    for i in [3,5,6,8]{
+        for extra in [ITEM_WOOD_SLAB,ITEM_BOOKSHELF,ITEM_STONE]{let mut bad=grid;bad[i]=Some(extra);assert!(!hit(&bad));}
+    }
+    for i in [6,8]{let mut bad=grid;bad[7]=None;bad[i]=slab;assert!(!hit(&bad));}
+    let old=[slab,slab,slab,None,book,None,slab,None,slab];
+    assert!(!hit(&old));
+    assert!(find_recipe(&recipes,&[slab,slab,book,slab],2,2).is_none_or(|r|r.output!=ITEM_LECTERN));
+    let mut c=CraftingGrid::new(3,3);c.cells=grid.iter().map(|id|id.map(|id|ItemStack::new(&items,id,2))).collect();
+    let before=c.clone();assert_eq!(c.preview(&recipes,&items).unwrap().item,ITEM_LECTERN);assert_eq!(c,before);
+    for remaining in [1,0]{
+        let hit=c.craft_once_with_remainders(&recipes,&items).unwrap();
+        assert_eq!((hit.output.item,hit.output.count),(ITEM_LECTERN,1));assert!(hit.overflow.is_empty());
+        for (slot,id) in c.cells.iter().zip(grid){assert_eq!(*slot,id.and_then(|i|if remaining==0{None}else{Some(ItemStack::new(&items,i,remaining))}));}
+    }
+    assert!(c.craft_once(&recipes,&items).is_none());
+    c.cells=old.iter().map(|id|id.map(|id|ItemStack::new(&items,id,1))).collect();let before=c.clone();
+    assert!(c.craft_once(&recipes,&items).is_none());assert_eq!(c,before);
+    println!("LECTERN_JAVA_RECIPE_OK slabs=4 bookshelf=1 exact=1 missing=5 extra=12 misplaced=2 old_refused=1 small_refused=1 crafts=2 preview_no_debit=1");
 }

@@ -7,12 +7,48 @@ use crate::math::Vec3;
 use crate::world::World;
 
 pub const DROP_LIFETIME_SECS: f32 = 300.0;
+/// Guarda até 4096 pilhas por dimensão sem ampliar o teto do save antigo.
+pub const DROP_ARCHIVE_LIMIT: usize = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropArchiveError {
+    TooMany,
+    InvalidRecord,
+}
+
+/// Faixa comum para entidades de chão; incorpora a queda legítima no
+/// vazio e impede conversões perigosas de float em coordenada de voxel.
+pub(crate) fn ground_state_valid(pos: Vec3, vel: Vec3, age: f32, pickup_delay: f32) -> bool {
+    (-30_000_000.0..=30_000_000.0).contains(&pos.x)
+        && (-16_384.0..=16_384.0).contains(&pos.y)
+        && (-30_000_000.0..=30_000_000.0).contains(&pos.z)
+        && [vel.x, vel.y, vel.z].iter().all(|v| (-128.0..=128.0).contains(v))
+        && (0.0..=DROP_LIFETIME_SECS).contains(&age)
+        && (0.0..=2.0).contains(&pickup_delay)
+}
+
+pub(crate) fn validate_archive(
+    records: &[DroppedItem],
+    registry: &ItemRegistry,
+) -> Result<(), DropArchiveError> {
+    if records.len() > DROP_ARCHIVE_LIMIT {
+        return Err(DropArchiveError::TooMany);
+    }
+    for record in records {
+        if !crate::item::persistable_stack(record.stack, registry)
+            || !ground_state_valid(record.pos, record.vel, record.age, record.pickup_delay)
+        {
+            return Err(DropArchiveError::InvalidRecord);
+        }
+    }
+    Ok(())
+}
 pub const PICKUP_RADIUS: f32 = 1.6;
 /// Tempo mínimo no chão antes de poder coletar (não pegar de volta o
 /// item que o próprio jogador acabou de largar com Q).
 pub const PICKUP_DELAY_SECS: f32 = 0.5;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DroppedItem {
     pub stack: ItemStack,
     pub pos: Vec3,
@@ -41,9 +77,29 @@ impl DroppedItem {
     }
 }
 
+/// Transfere também as pilhas temporárias fora do inventário.
+/// A casca pode fechar a tela depois sem devolver itens ao inventário renascido.
+pub fn player_death_drops(
+    state: &mut crate::survival::SurvivalState,
+    grid: &mut crate::crafting::CraftingGrid,
+    scratch: &mut [Option<ItemStack>],
+    cursor: &mut Option<ItemStack>,
+    death_pos: Vec3,
+) -> Vec<DroppedItem> {
+    let mut stacks = state.die_and_respawn();
+    stacks.extend(crate::crafting::take_menu_stacks(grid, scratch, cursor));
+    stacks.into_iter().map(|stack| {
+        let mut drop = DroppedItem::new(
+            stack, death_pos + Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 2.0, 0.0),
+        );
+        drop.pickup_delay = 1.0;
+        drop
+    }).collect()
+}
+
 /// A caixa do item/orbe (centro `pos`, meia-extensão `half`) encosta
 /// em algum bloco sólido? Usado para a correnteza não atravessar parede.
-fn overlaps_solid(world: &World, pos: Vec3, half: f32) -> bool {
+pub(crate) fn overlaps_solid(world: &World, pos: Vec3, half: f32) -> bool {
     let min = Vec3::new(pos.x - half, pos.y - half, pos.z - half).block_pos();
     let max = Vec3::new(pos.x + half, pos.y + half, pos.z + half).block_pos();
     for y in min.y..=max.y {
@@ -105,9 +161,8 @@ pub fn update_drops(
         }
         // Correnteza transporta o item (inclusive pousado no piso);
         // água parada não empurra. Sem fluxo, comportamento de sempre.
-        let flow = crate::fluid::flow_push(
-            world,
-            Vec3::new(drop.pos.x, drop.pos.y - 0.15, drop.pos.z),
+        let flow = crate::fluid::water_contact_body(
+            world, drop.pos - Vec3::new(0.0, 0.15, 0.0), 0.125, 0.25,
         );
         let in_flow = flow.x != 0.0 || flow.z != 0.0;
         if in_flow {
@@ -182,7 +237,7 @@ pub fn update_drops(
 
 /// Orbe de experiência: voa até o jogador quando ele chega perto e
 /// soma os pontos ao encostar, como no clássico.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct XpOrb {
     pub amount: u32,
     pub pos: Vec3,
@@ -190,6 +245,24 @@ pub struct XpOrb {
     pub age: f32,
     /// Tempo até poder ser coletado (orbe da morte não volta na hora).
     pub pickup_delay: f32,
+}
+
+/// A decomposição clássica não emite orbes maiores que esta unidade.
+pub const XP_ORB_MAX_AMOUNT: u32 = 2477;
+pub const XP_ORB_ARCHIVE_LIMIT: usize = DROP_ARCHIVE_LIMIT;
+
+pub(crate) fn validate_orb_archive(records: &[XpOrb]) -> Result<(), DropArchiveError> {
+    if records.len() > XP_ORB_ARCHIVE_LIMIT {
+        return Err(DropArchiveError::TooMany);
+    }
+    for orb in records {
+        if !(1..=XP_ORB_MAX_AMOUNT).contains(&orb.amount)
+            || !ground_state_valid(orb.pos, orb.vel, orb.age, orb.pickup_delay)
+        {
+            return Err(DropArchiveError::InvalidRecord);
+        }
+    }
+    Ok(())
 }
 
 impl XpOrb {
@@ -217,18 +290,19 @@ pub fn update_xp_orbs(
         }
         let to_player = center - orb.pos;
         let dist = to_player.length();
-        if dist <= 1.2 && orb.pickup_delay <= 0.0 {
+        let can_pick_up = orb.pickup_delay <= 0.0;
+        let attracted = can_pick_up && dist <= 8.0;
+        if can_pick_up && dist <= 1.2 {
             collected += orb.amount;
             return false;
         }
         // Correnteza transporta o orbe também; perto do jogador, a
         // atração manda e o fluxo só soma.
-        let flow = crate::fluid::flow_push(
-            world,
-            Vec3::new(orb.pos.x, orb.pos.y - 0.12, orb.pos.z),
+        let flow = crate::fluid::water_contact_body(
+            world, orb.pos - Vec3::new(0.0, 0.12, 0.0), 0.125, 0.25,
         );
         let in_flow = flow.x != 0.0 || flow.z != 0.0;
-        if dist <= 8.0 && orb.pickup_delay <= 0.0 {
+        if attracted {
             // Acelera na direção do jogador (mais forte quanto mais perto).
             let pull = to_player.normalized() * (14.0 / dist.max(1.0));
             orb.vel = orb.vel + pull * dt * 4.0;
@@ -248,7 +322,7 @@ pub fn update_xp_orbs(
             }
         }
         let mut next = orb.pos + Vec3::new(0.0, orb.vel.y, 0.0) * dt;
-        if in_flow && dist > 8.0 {
+        if in_flow && !attracted {
             let moved = move_horizontal(world, orb.pos, &mut orb.vel, dt, 0.12);
             next.x = moved.x;
             next.z = moved.z;
@@ -257,7 +331,9 @@ pub fn update_xp_orbs(
             next.z = orb.pos.z + orb.vel.z * dt;
         }
         let below = Vec3::new(next.x, next.y - 0.12, next.z).block_pos();
-        if orb.vel.y <= 0.0 && dist > 8.0 && world.is_solid(below) {
+        // Se não está em atração, o chão continua sólido mesmo
+        // quando o jogador está perto durante o atraso de coleta.
+        if orb.vel.y <= 0.0 && !attracted && world.is_solid(below) {
             orb.pos = Vec3::new(next.x, below.y as f32 + 1.12, next.z);
             if in_flow {
                 orb.vel.y = 0.0;
@@ -275,7 +351,7 @@ pub fn update_xp_orbs(
 /// Quebra um total de XP em poucos orbes (morte/fundição), para não
 /// encher a tela de bolinha: valores clássicos de orbe.
 pub fn split_xp_orbs(total: u32, pos: Vec3) -> Vec<XpOrb> {
-    const SIZES: [u32; 8] = [2477, 1237, 617, 307, 149, 73, 37, 17];
+    const SIZES: [u32; 8] = [XP_ORB_MAX_AMOUNT, 1237, 617, 307, 149, 73, 37, 17];
     let mut out = Vec::new();
     let mut left = total;
     for size in SIZES {

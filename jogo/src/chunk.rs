@@ -91,7 +91,7 @@ pub(crate) fn classify(table: &[BlockClass], id: BlockId) -> BlockClass {
 /// contar por ID); ela só é recalculada do zero em `from_blocks`.
 /// Quem usa a máscara para pular trabalho (ex.: "nenhum bloco com
 /// modelo nesta seção") fica conservador com bit velho: no pior
-/// caso não pula, nunca pula errado. IDs ≥ 512 não cabem na
+/// caso não pula, nunca pula errado. IDs ≥ 1024 não cabem na
 /// máscara e ligam `has_unknown_id`, que também bloqueia o skip.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SectionSummary {
@@ -107,8 +107,10 @@ pub struct SectionSummary {
     /// e que, cercadas de opaco, não geram face nenhuma.
     pub opaque_full_cube: u16,
     /// Superconjunto dos IDs que já estiveram na seção (ver acima).
-    pub id_mask: [u64; 8],
-    /// Algum ID ≥ 512 já passou pela seção (fora da máscara).
+    pub id_mask: [u64; 16],
+    /// Maior palavra que já recebeu algum ID; evita percorrer cauda vazia.
+    max_id_word:u8,
+    /// Algum ID ≥ 1024 já passou pela seção (fora da máscara).
     pub has_unknown_id: bool,
 }
 
@@ -133,7 +135,13 @@ impl SectionSummary {
         if self.has_unknown_id {
             return true;
         }
-        for (word, bits) in self.id_mask.iter().enumerate() {
+        #[cfg(test)]
+        let legacy=LEGACY_ID_MASK.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let legacy=false;
+        if legacy && self.id_mask[8..].iter().any(|&v|v!=0) {return true;}
+        let end=if legacy {8}else{usize::from(self.max_id_word)+1};
+        for (word, bits) in self.id_mask[..end].iter().enumerate() {
             let mut bits = *bits;
             while bits != 0 {
                 let bit = bits.trailing_zeros() as usize;
@@ -160,13 +168,31 @@ impl SectionSummary {
         bump(&mut self.full_cube, full && !id.is_air());
         bump(&mut self.opaque_full_cube, class.opaque && full);
         if delta > 0 {
-            if (id.0 as usize) < 512 {
-                self.id_mask[id.0 as usize / 64] |= 1u64 << (id.0 % 64);
+            let word=id.0 as usize/64;
+            if word<self.id_mask.len() {
+                self.id_mask[word] |= 1u64 << (id.0 % 64);
+                self.max_id_word=self.max_id_word.max(word as u8);
             } else {
                 self.has_unknown_id = true;
             }
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static LEGACY_ID_MASK:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+}
+
+/// Test-only: exact conservative behavior of the old 512-ID summary.
+#[cfg(test)]
+pub(crate) fn with_legacy_id_mask<R>(legacy:bool,f:impl FnOnce()->R)->R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self){LEGACY_ID_MASK.with(|x|x.set(self.0));}
+    }
+    let _restore=Restore(LEGACY_ID_MASK.with(|x|x.replace(legacy)));
+    f()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -204,10 +230,46 @@ impl ChunkPos {
     }
 }
 
+pub(crate) type RiverColumns = [u16; (CHUNK_SIZE * CHUNK_SIZE) as usize];
+
+/// Cache por coluna apenas da altura sólida (não opacidade), com
+/// -2 como "ainda não consultada"; -1 significa coluna sem sólido.
+/// AtomicI16 preserva Send+Sync do Chunk; mutações exigem &mut Chunk.
+/// Dois leitores podem calcular o mesmo resultado sem disputa de estado.
+struct SurfaceCache([std::sync::atomic::AtomicI16;256]);
+impl Default for SurfaceCache {
+    fn default()->Self { Self(std::array::from_fn(|_|std::sync::atomic::AtomicI16::new(-2))) }
+}
+impl Clone for SurfaceCache {
+    fn clone(&self)->Self { Self(std::array::from_fn(|i|std::sync::atomic::AtomicI16::new(
+        self.0[i].load(std::sync::atomic::Ordering::Relaxed)))) }
+}
+
 #[derive(Clone)]
 pub struct Chunk {
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) ecos: Vec<u32>,
+    // Proveniência positiva QA. Só ruínas geradas ou o rodapé CTS1
+    // validado podem preencher; Chunk::set nunca concede invocação.
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) gritadores_naturais: Vec<u32>,
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) cidade_qa: bool,
+
+    // Volatile proof: only a generated minor-structure stamp grants a
+    // pending dispenser. A changed voxel loses the grant; from_blocks
+    // never manufactures it. The ordinary DPR1 rows persist on save.
+    natural_dispensers: Option<Box<Vec<crate::math::IVec3>>>,
     pub pos: ChunkPos,
     blocks: Vec<BlockId>,
+    surface: SurfaceCache,
+    /// Proveniência de topo gerado: (Y << 4) | código, 0 = sem marca.
+    /// Só ocupa 512 B no heap em chunks com canal corrente.
+    river_columns: Option<Box<RiverColumns>>,
+    /// Proveniência apenas de fontes criadas ao escavar o lençol na
+    /// geração. Um bit por Y das 60 colunas do perímetro. Estado
+    /// volátil para o aviso de vizinho; não entra no save nem malha.
+    aquifer_perimeter: Option<Box<[u128; 60]>>,
     /// Luz do céu e luz de bloco por célula (0–15), calculadas em
     /// `light.rs`. Não vão para o save: são derivadas dos blocos.
     sky_light: Vec<u8>,
@@ -226,6 +288,10 @@ pub struct Chunk {
     /// no mundo mesmo fora do raio ativo, e é o único tipo gravado no save
     /// (o resto a geração determinística recria igual).
     pub edited: bool,
+    // Estado volátil de reabertura: só o decodificador de chunks
+    // persistidos o popula. Não entra no arquivo nem no snapshot.
+    pub(crate) reopened_flow_mask: u16,
+    pub(crate) reopened_flow_cursor: u16,
 }
 
 impl Chunk {
@@ -236,19 +302,56 @@ impl Chunk {
         empty.id_mask[0] = 1;
         Self {
             pos,
+            natural_dispensers: None,
+            #[cfg(feature="qa-cidade-ancestral")]
+            ecos: Vec::new(),
+            #[cfg(feature="qa-cidade-ancestral")]
+            gritadores_naturais: Vec::new(),
+            #[cfg(feature="qa-cidade-ancestral")]
+            cidade_qa: false,
             blocks: vec![AIR; VOLUME],
+            surface: SurfaceCache::default(),
+            river_columns: None,
+            aquifer_perimeter: None,
             sky_light: vec![0; VOLUME],
             block_light: vec![0; VOLUME],
             sections: [empty; SECTIONS_PER_CHUNK],
             class_table: class_table(),
             dirty: true,
             edited: false,
+            reopened_flow_mask: 0,
+            reopened_flow_cursor: 0,
         }
     }
 
     #[inline]
     fn index(x: i32, y: i32, z: i32) -> usize {
         (x + z * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE) as usize
+    }
+
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) fn marcar_gritador_natural(&mut self,x:i32,y:i32,z:i32)->bool {
+        if !Self::in_bounds(x,y,z)||self.get(x,y,z)!=crate::cidade_ancestral::GRITADOR{return false;}
+        let i=Self::index(x,y,z) as u32;
+        if let Err(j)=self.gritadores_naturais.binary_search(&i){self.gritadores_naturais.insert(j,i);}
+        true
+    }
+
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) fn gritador_natural(&self,x:i32,y:i32,z:i32)->bool {
+        Self::in_bounds(x,y,z)&&self.get(x,y,z)==crate::cidade_ancestral::GRITADOR
+            && self.gritadores_naturais.binary_search(&(Self::index(x,y,z) as u32)).is_ok()
+    }
+
+    pub(crate) fn mark_natural_dispenser(&mut self, p: crate::math::IVec3) {
+        let (ox,oz)=self.pos.origin();
+        if !Self::in_bounds(p.x-ox,p.y,p.z-oz)
+            || crate::dispenser::state(self.get(p.x-ox,p.y,p.z-oz)).is_none(){return;}
+        let rows=self.natural_dispensers.get_or_insert_with(||Box::new(Vec::new()));
+        if !rows.contains(&p){rows.push(p);}
+    }
+    pub(crate) fn natural_dispensers(&self)->impl Iterator<Item=crate::math::IVec3>+'_ {
+        self.natural_dispensers.iter().flat_map(|rows|rows.iter().copied())
     }
 
     pub fn in_bounds(x: i32, y: i32, z: i32) -> bool {
@@ -271,14 +374,137 @@ impl Chunk {
             let i = Self::index(x, y, z);
             let old = self.blocks[i];
             if old != id {
+                if let Some(rows)=&mut self.natural_dispensers {
+                    let (ox,oz)=self.pos.origin();
+                    rows.retain(|p|*p!=crate::math::IVec3::new(ox+x,y,oz+z));
+                    if rows.is_empty(){self.natural_dispensers=None;}
+                }
+                #[cfg(feature="qa-cidade-ancestral")]
+                if old == crate::cidade_ancestral::GRITADOR {
+                    if let Ok(j)=self.gritadores_naturais.binary_search(&(i as u32)) {
+                        self.gritadores_naturais.remove(j);
+                    }
+                }
+                #[cfg(feature="qa-cidade-ancestral")]
+                if crate::cidade_ancestral::indexado(old) != crate::cidade_ancestral::indexado(id) {
+                    match self.ecos.binary_search(&(i as u32)) {
+                        Ok(j) => { self.ecos.remove(j); }
+                        Err(j) => self.ecos.insert(j,i as u32),
+                    }
+                }
                 let section = (y / SECTION_HEIGHT) as usize;
                 let table = self.class_table;
                 self.sections[section].add(table, old, -1);
                 self.sections[section].add(table, id, 1);
+                if let Some(cols) = self.river_columns.as_mut() {
+                    let column = &mut cols[(x + z * CHUNK_SIZE) as usize];
+                    if *column != 0 && (*column >> 4) as i32 == y {
+                        *column = 0;
+                        if cols.iter().all(|&code| code == 0) {
+                            self.river_columns = None;
+                        }
+                    }
+                }
+                if old == crate::block::WATER && y < 128 {
+                    if let Some(edge) = self.aquifer_perimeter.as_mut() {
+                        if let Some(column) = Self::perimeter_index(x,z) {
+                            edge[column] &= !(1 << y);
+                        }
+                    }
+                }
+                let cached=self.surface.0[(x+z*CHUNK_SIZE)as usize].get_mut();
+                // Acima ou na superfície pode mudar o primeiro sólido;
+                // abaixo não pode. Geração nova continua sem pré-calcular.
+                if *cached != -2 && y >= i32::from(*cached) {*cached=-2;}
                 self.blocks[i] = id;
                 self.dirty = true;
             }
         }
+    }
+
+    /// Mesmo resultado da busca descendente anterior e exato após edição.
+    pub(crate) fn surface_height(&self,x:i32,z:i32,registry:&BlockRegistry)->i32{
+        debug_assert!((0..CHUNK_SIZE).contains(&x)&&(0..CHUNK_SIZE).contains(&z));
+        let cached=&self.surface.0[(x+z*CHUNK_SIZE)as usize];
+        let value=cached.load(std::sync::atomic::Ordering::Relaxed);
+        if value != -2 {return i32::from(value);}
+        let mut top=-1;
+        'sections: for (section,summary) in self.sections.iter().enumerate().rev(){
+            if summary.non_air==0{continue;}
+            let bottom=section as i32*SECTION_HEIGHT;
+            for y in (bottom..bottom+SECTION_HEIGHT).rev(){
+                if registry.get(self.get(x,y,z)).solid {top=y;break 'sections;}
+            }
+        }
+        cached.store(top as i16,std::sync::atomic::Ordering::Relaxed);
+        top
+    }
+
+    fn perimeter_index(x: i32, z: i32) -> Option<usize> {
+        let index = match (x,z) {
+            (x,0) => x,
+            (x,15) => 16 + x,
+            (0,z) => 31 + z,
+            (15,z) => 45 + z,
+            _ => return None,
+        };
+        Some(index as usize)
+    }
+
+    #[inline]
+    pub(crate) fn mark_generated_aquifer(&mut self, x: i32, y: i32, z: i32) {
+        // O lençol do Overworld fica abaixo de 128 (SEA_LEVEL=127).
+        debug_assert!((0..128).contains(&y));
+        if let Some(idx) = Self::perimeter_index(x,z) {
+            self.aquifer_perimeter.get_or_insert_with(|| Box::new([0;60]))[idx] |= 1 << y;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn generated_aquifer_border(&self, x: i32, y: i32, z: i32) -> bool {
+        (0..128).contains(&y) && self.aquifer_perimeter.as_ref().is_some_and(|edge| {
+            Self::perimeter_index(x,z).is_some_and(|idx| (edge[idx] & (1 << y)) != 0)
+        })
+    }
+
+    pub(crate) fn aquifer_perimeter(&self) -> Option<&[u128; 60]> {
+        self.aquifer_perimeter.as_deref()
+    }
+
+    pub(crate) fn restore_aquifer_column(&mut self, index: u8, mut mask: u128) -> bool {
+        let (x,z) = match index as i32 {
+            i @ 0..=15 => (i,0),
+            i @ 16..=31 => (i-16,15),
+            i @ 32..=45 => (0,i-31),
+            i @ 46..=59 => (15,i-45),
+            _ => return false,
+        };
+        if mask == 0 { return false; }
+        let initial = mask;
+        while mask != 0 {
+            let y = mask.trailing_zeros() as i32;
+            if self.get(x,y,z) != crate::block::WATER { return false; }
+            mask &= mask-1;
+        }
+        self.aquifer_perimeter.get_or_insert_with(|| Box::new([0;60]))[usize::from(index)] = initial;
+        true
+    }
+
+    pub(crate) fn mark_river_surface(&mut self, x: i32, y: i32, z: i32, code: u8) {
+        if (1..=8).contains(&code)
+            && crate::block::is_water(self.get(x, y, z))
+        {
+            let cols = self.river_columns.get_or_insert_with(|| Box::new([0; 256]));
+            cols[(x + z * CHUNK_SIZE) as usize] = (y as u16) << 4 | code as u16;
+        }
+    }
+
+    pub(crate) fn river_columns(&self) -> Option<&RiverColumns> {
+        self.river_columns.as_deref()
+    }
+
+    pub fn river_surface_current(&self, x: i32, y: i32, z: i32) -> u8 {
+        if Self::in_bounds(x, y, z) { river_code(self.river_columns(), [x, y, z]) } else { 0 }
     }
 
     pub fn blocks(&self) -> &[BlockId] {
@@ -319,14 +545,12 @@ impl Chunk {
     pub(crate) fn block_light(&self) -> &[u8] {
         &self.block_light
     }
-    /// Blocos (leitura) + um canal de luz (escrita) ao mesmo tempo,
-    /// para a propagação de luz não brigar com o borrow checker.
-    pub(crate) fn blocks_and_light_mut(&mut self, sky: bool) -> (&[BlockId], &mut [u8]) {
-        if sky {
-            (&self.blocks, &mut self.sky_light)
-        } else {
-            (&self.blocks, &mut self.block_light)
-        }
+    pub(crate) fn exchange_light(&mut self, next: &mut (Vec<u8>, Vec<u8>)) {
+        std::mem::swap(&mut self.sky_light, &mut next.0);
+        std::mem::swap(&mut self.block_light, &mut next.1);
+    }
+    pub(crate) fn light_parts_mut(&mut self) -> (&[BlockId], &mut [u8], &mut [u8]) {
+        (&self.blocks, &mut self.sky_light, &mut self.block_light)
     }
     /// Índice linear de uma célula local (mesma ordem de `blocks`).
     pub fn cell_index(x: i32, y: i32, z: i32) -> usize {
@@ -337,19 +561,41 @@ impl Chunk {
         if blocks.len() == VOLUME {
             let table = class_table();
             let mut sections = [SectionSummary::default(); SECTIONS_PER_CHUNK];
+            #[cfg(feature="qa-cidade-ancestral")]
+            let mut ecos = Vec::new();
+            let mut reopened_flow_mask = 0u16;
             for (i, &id) in blocks.iter().enumerate() {
+                #[cfg(feature="qa-cidade-ancestral")]
+                if crate::cidade_ancestral::indexado(id) { ecos.push(i as u32); }
                 let section = i / SECTION_VOLUME;
                 sections[section].add(table, id, 1);
+                if reopened_flow_mask & (1 << section) == 0
+                    && crate::block::fluid_info(id).is_some_and(|(_, level, _)| level > 0)
+                {
+                    reopened_flow_mask |= 1 << section;
+                }
             }
             Some(Self {
                 pos,
+                natural_dispensers: None,
+                #[cfg(feature="qa-cidade-ancestral")]
+                ecos,
+                #[cfg(feature="qa-cidade-ancestral")]
+                gritadores_naturais: Vec::new(),
+                #[cfg(feature="qa-cidade-ancestral")]
+                cidade_qa: false,
                 blocks,
+                surface: SurfaceCache::default(),
+                river_columns: None,
+                aquifer_perimeter: None,
                 sky_light: vec![0; VOLUME],
                 block_light: vec![0; VOLUME],
                 sections,
                 class_table: table,
                 dirty: true,
                 edited: true,
+                reopened_flow_mask,
+                reopened_flow_cursor: 0,
             })
         } else {
             None
@@ -358,5 +604,74 @@ impl Chunk {
 
     pub fn volume() -> usize {
         VOLUME
+    }
+}
+
+
+#[inline]
+pub(crate) fn river_code(cols: Option<&RiverColumns>, [x,y,z]: [i32; 3]) -> u8 {
+    cols.map_or(0, |cols| {
+        let packed = cols[(x + z * CHUNK_SIZE) as usize];
+        if (packed >> 4) as i32 == y { (packed & 15) as u8 } else { 0 }
+    })
+}
+
+#[cfg(test)]
+mod dot_aquifero_perimetro {
+    use super::*;
+    use crate::block::{AIR, STONE, WATER};
+
+    #[test]
+    fn marca_apenas_fonte_gerada_na_costura_e_perde_ao_trocar_voxel() {
+        let mut c = Chunk::new(ChunkPos::new(0,0));
+        let mut count = 0;
+        for z in 0..16 {for x in 0..16 {
+            if let Some(i) = Chunk::perimeter_index(x,z) {
+                assert!(i < 60);
+                c.set(x,23,z,WATER);
+                c.mark_generated_aquifer(x,23,z);
+                count += 1;
+            }
+        }}
+        assert_eq!(count,60);
+        assert!(c.generated_aquifer_border(0,23,1));
+        assert!(c.generated_aquifer_border(15,23,14));
+        assert!(!c.generated_aquifer_border(5,23,7));
+        c.set(7,245,7,STONE);
+        c.edited = true;
+        assert!(c.generated_aquifer_border(15,23,14));
+        c.set(15,23,14,AIR);
+        c.set(15,23,14,WATER);
+        assert!(!c.generated_aquifer_border(15,23,14));
+        assert!(c.generated_aquifer_border(0,23,1));
+        assert!(!Chunk::from_blocks(c.pos,c.blocks().to_vec()).unwrap()
+            .generated_aquifer_border(0,23,1));
+    }
+}
+
+
+#[cfg(test)]
+mod high_id_summary_tests {
+    use super::*;
+    use crate::block::{MAGENTA_GLASS,STONE,WATER,BlockId};
+    #[test]
+    fn high_ids_known_until_1024_without_false_negative() {
+        let mut c=Chunk::new(ChunkPos::new(0,0));
+        c.set(1,32,1,MAGENTA_GLASS);
+        let summary=c.section_summary(2);
+        assert!(!summary.has_unknown_id);
+        assert!(summary.any_id(|id|id==MAGENTA_GLASS));
+        assert!(!summary.any_id(|id|id==WATER));
+        assert!(with_legacy_id_mask(true,||summary.any_id(|id|id==WATER)));
+        c.set(2,32,1,WATER);
+        c.set(2,32,1,STONE);
+        assert!(c.section_summary(2).any_id(|id|id==WATER)); // super-set until rebuild
+        let rebuilt=Chunk::from_blocks(c.pos,c.blocks().to_vec()).unwrap();
+        assert!(!rebuilt.section_summary(2).any_id(|id|id==WATER));
+        c.set(1,33,1,BlockId(1024));
+        let unknown=c.section_summary(2);
+        assert!(unknown.has_unknown_id);
+        assert!(unknown.any_id(|_|false)); // fail-conservative outside mask.
+        println!("SECTION_ID_MASK_OK known=1024 stale=1 rebuilt=1 unknown=1 bytes={}",std::mem::size_of::<SectionSummary>());
     }
 }

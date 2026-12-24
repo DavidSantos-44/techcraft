@@ -24,9 +24,9 @@
 
 use crate::block::{
     bed_facing, cable_tier, conduit_tier, conductor_boxes, connector_boxes, connector_connects,
-    facing_offset, is_bed, is_bed_head, is_full_cube, piston_info, rail_shape, shape_boxes,
-    wire_power, BlockId, BlockRegistry, CHEST, COBBLESTONE_WALL, END_CRYSTAL, NEIGHBOR_DIRS,
-    OAK_FENCE, RAIL, RailShape, WITHER_SKULL,
+    facing_offset, is_bed, is_bed_head, is_full_cube, piston_info, rail_shape_at, shape_boxes,
+    wire_power, BlockId, BlockRegistry, COBBLESTONE_WALL, END_CRYSTAL, NEIGHBOR_DIRS,
+    OAK_FENCE, RailShape, WITHER_SKULL, is_rail, powered_rail_state,
 };
 use crate::chunk::{
     class_table, classify, Chunk, ChunkPos, SectionSummary, CHUNK_SIZE, SECTION_HEIGHT,
@@ -205,6 +205,14 @@ fn shade(axis: usize, sign: i32) -> f32 {
     }
 }
 
+fn furnace_face_material(tile: u16, lit: bool) -> u16 {
+    match (tile, lit) {
+        (crate::texture::TILE_FURNACE, true) => crate::texture::TILE_FURNACE_LIT,
+        (crate::texture::TILE_SMOKER_FRONT, true) => crate::texture::TILE_SMOKER_LIT,
+        _ => tile,
+    }
+}
+
 /// Brilho por nível de AO (0 = canto fechado, 3 = livre).
 const AO_BRIGHTNESS: [f32; 4] = [0.42, 0.62, 0.82, 1.0];
 
@@ -219,6 +227,8 @@ struct FaceKey {
     /// Tint de bioma quantizado (32 = neutro). Entra na chave para o
     /// greedy não fundir faces de tons diferentes na fronteira.
     tint: [u8; 3],
+    current: u8,
+    furnace_lit: bool,
     // Variante de textura por posição NÃO entra na chave: quem escolhe
     // é o fragment shader pela célula do bloco (ver shaders.rs
     // variant_layer). No meshing ela explodia os quads (plataforma 4x4
@@ -324,11 +334,19 @@ struct TintCache {
     pos: ChunkPos,
     grid: std::cell::OnceCell<TintGrid>,
     ramps: std::cell::RefCell<[[u16; CHUNK_SIZE as usize]; CHUNK_SIZE as usize]>,
+    #[cfg(any(test,feature="qa-mesh-ordered-bitset"))] qa_bitset_faces:bool,
+    #[cfg(test)] qa_bitset_count:bool,
+    #[cfg(test)] qa_bitset_dense:std::cell::Cell<usize>,
+    #[cfg(test)] qa_bitset_build:std::cell::Cell<usize>,
+    #[cfg(test)] qa_bitset_scans:std::cell::Cell<usize>,
+    #[cfg(test)] qa_bitset_candidates:std::cell::Cell<usize>,
 }
 
 impl TintCache {
     fn new(seed: Option<u64>, pos: ChunkPos) -> Self {
-        Self { seed, pos, grid: std::cell::OnceCell::new(), ramps: Default::default() }
+        Self { seed, pos, grid: std::cell::OnceCell::new(), ramps: Default::default(),
+            #[cfg(any(test,feature="qa-mesh-ordered-bitset"))] qa_bitset_faces:false,#[cfg(test)] qa_bitset_count:false,
+            #[cfg(test)] qa_bitset_dense:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_build:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_scans:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_candidates:std::cell::Cell::new(0) }
     }
     /// Cache visual do último Y por coluna. O zero é sentinela.
     fn ramp<F: Fn([i32; 3]) -> BlockId>(&self, get: &F, c: [i32; 3]) -> bool {
@@ -382,7 +400,7 @@ pub fn mesh_chunk<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), global_models(), Some(chunk.section_summaries()))
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[], None, &[], &[])
 }
 
 /// Como `mesh_chunk`, com tint de bioma da seed (dimensão principal).
@@ -408,7 +426,7 @@ pub fn mesh_chunk_tinted<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(Some(seed), chunk.pos), global_models(), Some(chunk.section_summaries()))
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(Some(seed), chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[], None, &[], &[])
 }
 
 /// Mesh dividida nas 16 seções de 16 de altura do chunk, para o
@@ -441,7 +459,7 @@ pub fn mesh_chunk_sections<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
     (0..SECTIONS_PER_CHUNK)
         .map(|section| {
             let y0 = section as i32 * SECTION_HEIGHT;
-            mesh_impl(chunk.pos, registry, &get, &light, y0, y0 + SECTION_HEIGHT, &tint, global_models(), Some(chunk.section_summaries()))
+            mesh_impl(chunk.pos, registry, &get, &light, y0, y0 + SECTION_HEIGHT, &tint, global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[], None, &[], &[])
         })
         .collect()
 }
@@ -493,6 +511,7 @@ pub fn mask_is_resident(mask: u16, pos: ChunkPos, p: IVec3) -> bool {
 /// do mesmo estado — há teste disso. Edição durante o trabalho
 /// invalida o pedido por número de sequência (ver `jobs::MeshPool`
 /// e a fila no render).
+#[derive(PartialEq)]
 pub struct ChunkSnapshot {
     pub pos: ChunkPos,
     /// Seed para o tint de bioma (None = sem tint, outras dimensões).
@@ -501,6 +520,14 @@ pub struct ChunkSnapshot {
     sky_light: Vec<u8>,
     block_light: Vec<u8>,
     summaries: [SectionSummary; SECTIONS_PER_CHUNK],
+    river_columns: Option<Box<crate::chunk::RiverColumns>>,
+    lit_furnaces: Vec<[i32; 3]>,
+    open_barrel: Option<[i32;3]>,
+    /// Cor tingida das velas do chunk (local, ordenado p/ busca).
+    candle_colors: Vec<([i32; 3], u8)>,
+    /// Estado do cobre do chunk (cera/oxidação da porta/alçapão;
+    /// local, ordenado p/ busca), no padrão das velas.
+    cobre_estados: Vec<([i32; 3], u8)>,
 }
 
 const PAD: i32 = CHUNK_SIZE + 2;
@@ -571,6 +598,61 @@ impl ChunkSnapshot {
         resident: R,
     ) -> Self {
         let (ox, oz) = chunk.pos.origin();
+        Self::capture_sampled(chunk, tint_seed, |x, y, z| {
+            let p = IVec3::new(ox + x, y, oz + z);
+            if !resident(p) { return None; }
+            let id = neighbor(p);
+            let (sky, block) = neighbor_light(p);
+            Some((id, sky, block))
+        }, |x, y, z| neighbor_light(IVec3::new(ox + x, y, oz + z)))
+    }
+
+    /// Caminho do renderer: resolve oito vizinhos uma vez, depois lê
+    /// bloco e ambos os canais no mesmo índice durante a cópia do halo.
+    pub fn capture_world(chunk: &Chunk, world: &crate::world::World, tint_seed: Option<u64>) -> Self {
+        let neighbors: [Option<&Chunk>; 9] = std::array::from_fn(|i| {
+            if i == 4 { return None; }
+            world.chunk(chunk.pos.offset(i as i32 % 3 - 1, i as i32 / 3 - 1))
+        });
+        let empty_sky = world.dimension.ambient_sky_light().unwrap_or(15);
+        let mut snapshot = Self::capture_sampled(chunk, tint_seed, |x, y, z| {
+            let ix = if x < 0 { 0 } else if x >= CHUNK_SIZE { 2 } else { 1 };
+            let iz = if z < 0 { 0 } else if z >= CHUNK_SIZE { 2 } else { 1 };
+            let neighbor = neighbors[ix + 3 * iz]?;
+            let i = Chunk::cell_index(x.rem_euclid(CHUNK_SIZE), y, z.rem_euclid(CHUNK_SIZE));
+            Some((neighbor.blocks()[i], neighbor.sky_light()[i], neighbor.block_light()[i]))
+        }, |_, _, _| (empty_sky, 0));
+        snapshot.copy_lit_furnaces_from(world);
+        snapshot
+    }
+
+    pub(crate) fn copy_lit_furnaces_from(&mut self, world: &crate::world::World) {
+        self.open_barrel=world.open_barrel_cell(self.pos);
+        self.lit_furnaces.clear();
+        self.lit_furnaces.extend_from_slice(world.lit_furnace_cells(self.pos));
+        self.cobre_estados = crate::cobre::estados_do_chunk(world, self.pos);
+        self.candle_colors.clear();
+        if !world.candle_colors().is_empty() {
+            let (ox, oz) = self.pos.origin();
+            for (at, color) in world.candle_colors() {
+                let local = [at.x - ox, at.y, at.z - oz];
+                if (0..CHUNK_SIZE).contains(&local[0]) && (0..CHUNK_SIZE).contains(&local[2]) {
+                    self.candle_colors.push((local, *color));
+                }
+            }
+            self.candle_colors.sort_unstable();
+        }
+    }
+
+    fn capture_sampled<
+        S: Fn(i32, i32, i32) -> Option<(BlockId, u8, u8)>,
+        M: Fn(i32, i32, i32) -> (u8, u8),
+    >(
+        chunk: &Chunk,
+        tint_seed: Option<u64>,
+        sample: S,
+        missing_light: M,
+    ) -> Self {
         let volume = (PAD * WORLD_HEIGHT * PAD) as usize;
         let mut snap = Self {
             pos: chunk.pos,
@@ -579,6 +661,11 @@ impl ChunkSnapshot {
             sky_light: vec![0; volume],
             block_light: vec![0; volume],
             summaries: *chunk.section_summaries(),
+            river_columns: chunk.river_columns().map(|c|Box::new(*c)),
+            lit_furnaces: Vec::new(),
+            open_barrel: None,
+            candle_colors: Vec::new(),
+            cobre_estados: Vec::new(),
         };
         // Interior: cada linha (y, z) do chunk é contígua nos dois
         // layouts, então copia com memcpy em vez de célula a célula.
@@ -599,10 +686,8 @@ impl ChunkSnapshot {
         // linhas z=-1/16 inteiras (cantos incluídos uma vez só).
         let border_cell = |snap: &mut Self, x: i32, y: i32, z: i32| {
             let i = Self::index(x, y, z);
-            let p = IVec3::new(ox + x, y, oz + z);
-            if resident(p) {
-                snap.blocks[i] = neighbor(p);
-                let (sky, block) = neighbor_light(p);
+            if let Some((id, sky, block)) = sample(x, y, z) {
+                snap.blocks[i] = id;
                 snap.sky_light[i] = sky;
                 snap.block_light[i] = block;
             } else {
@@ -622,7 +707,7 @@ impl ChunkSnapshot {
                     snap.block_light[i] = snap.block_light[j];
                 } else {
                     snap.blocks[i] = crate::block::AIR;
-                    let (sky, block) = neighbor_light(p);
+                    let (sky, block) = missing_light(x, y, z);
                     snap.sky_light[i] = sky;
                     snap.block_light[i] = block;
                 }
@@ -682,7 +767,7 @@ pub fn mesh_snapshot(snapshot: &ChunkSnapshot, registry: &BlockRegistry) -> Mesh
         WORLD_HEIGHT,
         &TintCache::new(snapshot.tint_seed, snapshot.pos),
         global_models(),
-        Some(&snapshot.summaries),
+        Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces, snapshot.open_barrel, &snapshot.candle_colors, &snapshot.cobre_estados,
     )
 }
 
@@ -701,19 +786,98 @@ pub fn mesh_snapshot_sections(snapshot: &ChunkSnapshot, registry: &BlockRegistry
                 y0 + SECTION_HEIGHT,
                 &tint,
                 global_models(),
-                Some(&snapshot.summaries),
+                Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces, snapshot.open_barrel, &snapshot.candle_colors, &snapshot.cobre_estados,
             )
         })
         .collect()
 }
 
+#[cfg(any(test,feature="qa-mesh-ordered-bitset"))]
+struct QaDenseFaceMasks{
+    // axis / relative slice +1 (-1..16) / j row / bit i
+    opaque:[[[u16;16];18];3],
+    occupied:[[[u16;16];18];3],
+}
+#[cfg(any(test,feature="qa-mesh-ordered-bitset"))]
+impl QaDenseFaceMasks{
+    fn build<F:Fn([i32;3])->BlockId>(get:&F,y_min:i32)->(Self,usize){
+        let mut out=Self{opaque:[[[0;16];18];3],occupied:[[[0;16];18];3]};
+        let table=class_table();let mut reads=0;
+        // Interior + exactly six face slabs. Diagonal edge/corner
+        // halo remains read by original AO but isn't a direct neighbor.
+        for yy in -1i32..=16{for z in -1i32..=16{for x in -1i32..=16{
+            let rel=[x,yy,z];
+            let outside=usize::from(!(0..16).contains(&x))+usize::from(!(0..16).contains(&yy))+usize::from(!(0..16).contains(&z));
+            if outside>1{continue;}
+            let id=get([x,y_min+yy,z]);reads+=1;let opaque=classify(table,id).opaque;let occupied=!id.is_air();
+            for axis in 0..3{
+                let u=(axis+1)%3;let v=(axis+2)%3;
+                if !(0..16).contains(&rel[u])||!(0..16).contains(&rel[v]){continue;}
+                let slice=(rel[axis]+1)as usize;let row=rel[v]as usize;let bit=1u16<<(rel[u]as usize);
+                if opaque{out.opaque[axis][slice][row]|=bit;}
+                if occupied{out.occupied[axis][slice][row]|=bit;}
+            }
+        }}}
+        assert_eq!(reads,4096+6*256);(out,reads)
+    }
+    #[inline]
+    fn candidates(&self,axis:usize,relative_slice:i32,sign:i32,j:usize)->u16{
+        let current=(relative_slice+1)as usize;let neighbor=(relative_slice+sign+1)as usize;
+        self.occupied[axis][current][j]&!self.opaque[axis][neighbor][j]
+    }
+}
+#[cfg(test)]
+pub(crate) fn qa_validate_dense_face_masks(snapshot:&ChunkSnapshot,y_min:i32)->usize{
+    let get=|c|snapshot.get(c);let (masks,_)=QaDenseFaceMasks::build(&get,y_min);let table=class_table();let mut checked=0;
+    for axis in 0..3{let u=(axis+1)%3;let v=(axis+2)%3;
+        for sign in [-1,1]{for slice in 0..16{for j in 0..16{for i in 0..16{
+            let mut c=[0;3];c[axis]=slice;c[u]=i;c[v]=j;c[1]+=y_min;let mut n=c;n[axis]+=sign;
+            let expected=!get(c).is_air()&&!classify(table,get(n)).opaque;
+            let actual=(masks.candidates(axis,slice,sign,j as usize)&(1u16<<i))!=0;
+            assert_eq!(actual,expected,"face mask mismatch {:?} axis {axis} sign {sign}",c);checked+=1;
+        }}}}
+    }checked
+}
+#[cfg(test)]
+pub(crate) fn qa_mesh_snapshot_sections_bitset(snapshot:&ChunkSnapshot,registry:&BlockRegistry,bitset:bool,count:bool)->(Vec<Mesh>,(usize,usize,usize,usize)){
+    let mut tint=TintCache::new(snapshot.tint_seed,snapshot.pos);tint.qa_bitset_faces=bitset;tint.qa_bitset_count=count;
+    let meshes=(0..SECTIONS_PER_CHUNK).map(|section|{
+        let y0=section as i32*SECTION_HEIGHT;
+        mesh_impl(snapshot.pos,registry,&|c|snapshot.get(c),&|c|snapshot.light(c),y0,y0+SECTION_HEIGHT,&tint,
+            global_models(),Some(&snapshot.summaries),snapshot.river_columns.as_deref(),&snapshot.lit_furnaces,snapshot.open_barrel,&snapshot.candle_colors,&snapshot.cobre_estados)
+    }).collect();
+    (meshes,(tint.qa_bitset_dense.get(),tint.qa_bitset_build.get(),tint.qa_bitset_scans.get(),tint.qa_bitset_candidates.get()))
+}
+#[cfg(feature="qa-mesh-ordered-bitset")]
+pub(crate) fn mesh_snapshot_sections_bitset_runtime(snapshot:&ChunkSnapshot,registry:&BlockRegistry)->Vec<Mesh>{
+    let mut tint=TintCache::new(snapshot.tint_seed,snapshot.pos);tint.qa_bitset_faces=true;
+    (0..SECTIONS_PER_CHUNK).map(|section|{
+        let y0=section as i32*SECTION_HEIGHT;
+        mesh_impl(snapshot.pos,registry,&|c|snapshot.get(c),&|c|snapshot.light(c),y0,y0+SECTION_HEIGHT,&tint,
+            global_models(),Some(&snapshot.summaries),snapshot.river_columns.as_deref(),&snapshot.lit_furnaces,snapshot.open_barrel,&snapshot.candle_colors,&snapshot.cobre_estados)
+    }).collect()
+}
 /// Modelos bakeados globais (arquivo do David ao lado do exe), se
 /// houver e converteram algo. Consulta barata (OnceLock já resolvido
 /// na abertura); sem arquivo, `None` e o meshing é o de sempre.
-fn global_models() -> Option<&'static ModelBake> {
+pub(crate) fn global_models() -> Option<&'static ModelBake> {
     crate::vanilla_data::global()
         .map(|data| &data.models)
         .filter(|models| !models.is_empty())
+}
+
+/// A malha real de um bloco isolado no inventário; não cria chunk, nem
+/// consulta o mundo global. Usa estado e UV do mesmo ID que `places`.
+pub(crate) fn mesh_inventory_block(id: BlockId, registry: &BlockRegistry) -> Mesh {
+    const POS: [i32; 3] = [0, 1, 0];
+    let pos = ChunkPos::new(0, 0);
+    let get = |p| if p == POS { id } else { BlockId::AIR };
+    let mut mesh = mesh_impl(pos, registry, &get, &|_| (15,0), 1, 2,
+        &TintCache::new(None, pos), None, None, None, &[], None, &[], &[]);
+    for v in mesh.vertices.iter_mut().chain(mesh.transparent_vertices.iter_mut()) {
+        v.position[1] -= POS[1] as f32;
+    }
+    mesh
 }
 
 /// Como `mesh_chunk`, com modelos explícitos (prévia/bench/teste
@@ -740,7 +904,7 @@ pub fn mesh_chunk_with_models<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), models, Some(chunk.section_summaries()))
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), models, Some(chunk.section_summaries()), chunk.river_columns(), &[], None, &[], &[])
 }
 
 /// Como `mesh_snapshot_sections`, com modelos explícitos (bench
@@ -763,7 +927,7 @@ pub fn mesh_snapshot_sections_with_models(
                 y0 + SECTION_HEIGHT,
                 &tint,
                 models,
-                Some(&snapshot.summaries),
+                Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces, snapshot.open_barrel, &snapshot.candle_colors, &snapshot.cobre_estados,
             )
         })
         .collect()
@@ -833,6 +997,11 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     tint: &TintCache,
     models: Option<&ModelBake>,
     summaries: Option<&[SectionSummary; SECTIONS_PER_CHUNK]>,
+    river_columns: Option<&crate::chunk::RiverColumns>,
+    lit_furnaces: &[[i32; 3]],
+    open_barrel: Option<[i32;3]>,
+    candle_colors: &[([i32; 3], u8)],
+    cobre_estados: &[([i32; 3], u8)],
 ) -> Mesh {
     // Skip de seção inteira (o caminho quente é por seção): céu
     // vazio e subsolo selado retornam antes até do tint de bioma.
@@ -846,10 +1015,24 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
             }
         }
     }
+    #[cfg(any(test,feature="qa-mesh-ordered-bitset"))]
+    let qa_masks=if tint.qa_bitset_faces&&single_section&&summaries.is_some_and(|s|s[(y_min/SECTION_HEIGHT)as usize].non_air>2048){
+        let (m,_reads)=QaDenseFaceMasks::build(get,y_min);
+        #[cfg(test)]
+        if tint.qa_bitset_count{tint.qa_bitset_dense.set(tint.qa_bitset_dense.get()+1);tint.qa_bitset_build.set(tint.qa_bitset_build.get()+_reads);}
+        Some(m)
+    }else{None};
     let (ox, oz) = pos.origin();
     let tint_grid = tint.get();
     let table = class_table();
     let occludes = |c: [i32; 3]| classify(table, get(c)).opaque;
+    // Tint da cor tingida da vela na celula (neutro e [32;3]).
+    let candle_tint = |c: [i32; 3]| -> Option<[u8; 3]> {
+        if candle_colors.is_empty() { return None; }
+        let i = candle_colors.binary_search_by(|(at, _)| at.cmp(&c)).ok()?;
+        let color = crate::dye_palette::DyeColor::ALL.get(candle_colors[i].1 as usize)?;
+        Some(color.rgb().map(|v| (v * 32.0).round() as u8))
+    };
 
     let mut mesh = Mesh::default();
     // Máscara greedy reusada entre fatias/eixos: o greedy consome
@@ -858,7 +1041,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     // (relativo ao início dos intervalos): por seção são só 256
     // entradas, não 4.096 com buracos.
     let mut mask: Vec<Option<FaceKey>> =
-        vec![None; (CHUNK_SIZE * (y_max - y_min).max(1)) as usize];
+        vec![None; (CHUNK_SIZE * (y_max - y_min).max(CHUNK_SIZE)) as usize];
 
     for axis in 0..3 {
         let u = (axis + 1) % 3;
@@ -881,8 +1064,10 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 let j_range = if v == 1 { y_min as usize..y_max as usize } else { 0..dv };
                 let i_len = i_range.end - i_range.start;
                 let mask_idx = |i: usize, j: usize| (j - j_range.start) * i_len + (i - i_range.start);
-                for j in j_range.clone() {
-                    for i in i_range.clone() {
+                // Single source for exact old fill body and ordered QA
+                // bitset candidate. No change to greedy merge or push order.
+                macro_rules! fill_cell { ($i:ident,$j:ident) => {{
+                        let i=$i;let j=$j;
                         let mut c = [0i32; 3];
                         c[axis] = slice;
                         c[u] = i as i32;
@@ -989,8 +1174,32 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                             Some(grid) => grid.tint(id, axis, sign, ox + c[0], c[1], oz + c[2]),
                             None => [32, 32, 32],
                         };
-                        mask[mask_idx(i, j)] = Some(FaceKey { id, ao, sky, block, tint });
+                        let current = if axis == 1 && sign > 0 && id == crate::block::WATER {
+                            crate::chunk::river_code(river_columns,c)
+                        } else { 0 };
+                        let furnace_lit = !lit_furnaces.is_empty() && crate::block::furnace_front_tile(id, axis, sign).is_some()
+                            && lit_furnaces.binary_search(&c).is_ok();
+                        mask[mask_idx(i, j)] = Some(FaceKey { id, ao, sky, block, tint, current, furnace_lit });
+                }}; }
+                for j in j_range.clone() {
+                    #[cfg(any(test,feature="qa-mesh-ordered-bitset"))]
+                    if let Some(masks)=qa_masks.as_ref(){
+                        let relative_slice=if axis==1{slice-y_min}else{slice};
+                        let mut bits=masks.candidates(axis,relative_slice,sign,j-j_range.start);
+                        #[cfg(test)]
+                        if tint.qa_bitset_count{
+                            tint.qa_bitset_scans.set(tint.qa_bitset_scans.get()+i_len);
+                            tint.qa_bitset_candidates.set(tint.qa_bitset_candidates.get()+bits.count_ones()as usize);
+                        }
+                        // Ascending i, original j/slice/sign/axis order.
+                        // Clear before fill so a legacy continue is safe.
+                        while bits!=0{
+                            let i=i_range.start+bits.trailing_zeros()as usize;bits&=bits-1;
+                            fill_cell!(i,j);
+                        }
+                        continue;
                     }
+                    for i in i_range.clone(){fill_cell!(i,j);}
                 }
 
                 // Greedy: estica retângulos de mesma chave na máscara.
@@ -1059,19 +1268,37 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 if id.is_air() {
                     continue;
                 }
-                if let Some(quads) = models.and_then(|m| m.quads(id)) {
-                    let shape_tint = match tint_grid {
-                        Some(grid) => grid.tint(id, 1, 1, ox + x, y, oz + z),
-                        None => [32, 32, 32],
+                if let Some(facing)=crate::block::ladder_facing(id) {
+                    let (sky,block)=light_at([x,y,z]);
+                    push_ladder(&mut mesh,[ox+x,y,oz+z],facing,[light_curve(sky),light_curve(block)]);
+                    continue;
+                }
+                let track_shape = is_rail(id).then(|| rail_shape_at(&get, [x, y, z]));
+                if let Some(shape @ RailShape::Ascending(_)) = track_shape {
+                    // Rampa usa a textura do atlas, nunca a geometria plana importada.
+                    let (sky, block) = light_at([x, y, z]);
+                    let light = [light_curve(sky), light_curve(block.max(registry.get(id).emission))];
+                    push_rail(&mut mesh, [ox + x, y, oz + z], shape, id, light);
+                    continue;
+                }
+                if let Some(quads) = models.and_then(|m| {
+                    if open_barrel==Some([x,y,z]) {m.barrel_open(id).or_else(||m.quads(id))}else{m.quads(id)}
+                }) {
+                    let shape_tint = if crate::vela_corda::is_candle(id) {
+                        candle_tint([x, y, z]).unwrap_or([32, 32, 32])
+                    } else {
+                        match tint_grid {
+                            Some(grid) => grid.tint(id, 1, 1, ox + x, y, oz + z),
+                            None => [32, 32, 32],
+                        }
                     };
                     // Trilho: a forma (reta/curva) vem dos vizinhos;
                     // o modelo base é o norte-sul.
                     let rail_quads;
-                    let quads = if id == RAIL {
-                        let neighbors = rail_neighbors(get, x, y, z);
+                    let quads = if let Some(shape) = track_shape {
                         rail_quads = models
                             .and_then(|m| m.rail_shapes.as_ref())
-                            .and_then(|shapes| shapes.for_shape(rail_shape(neighbors)));
+                            .and_then(|shapes| shapes.for_shape(shape));
                         rail_quads.unwrap_or(quads)
                     } else {
                         quads
@@ -1079,6 +1306,8 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     push_model_quads(
                         &mut mesh, registry, id, [ox + x, y, oz + z], [x, y, z], quads,
                         shape_tint, get, light_at,
+                        matches!(id, crate::block::FURNACE | crate::block::SMOKER)
+                            && lit_furnaces.binary_search(&[x, y, z]).is_ok(),
                     );
                     // Cerca/muro: braços do multipart por vizinho
                     // conectado (o modelo base é só o poste).
@@ -1090,7 +1319,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                                 let neighbor = get([x + dx, y, z + dz]);
                                 let opaque_full = registry.get(neighbor).opaque
                                     && is_full_cube(neighbor);
-                                if connector_connects(neighbor, opaque_full) {
+                                if connector_connects(neighbor, opaque_full, facing) {
                                     push_model_quads(
                                         &mut mesh,
                                         registry,
@@ -1101,6 +1330,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                                         shape_tint,
                                         get,
                                         light_at,
+                                        false,
                                     );
                                 }
                             }
@@ -1125,6 +1355,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                                         shape_tint,
                                         get,
                                         light_at,
+                                        false,
                                     );
                                 }
                             }
@@ -1142,7 +1373,14 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 // (lateral da cama de terra, baú liso: fotos do
                 // David, 2026-12-12). Colisão/raycast seguem
                 // `shape_boxes`.
-                if is_bed(id) || id == CHEST || id == WITHER_SKULL || id == END_CRYSTAL {
+                if let Some(pose)=crate::sign::SignPose::from_id(id){
+                    let (sky,block)=light_at([x,y,z]);
+                    let parts=match pose{crate::sign::SignPose::Hanging(h)=>crate::mob_model::hanging_sign_parts(h),_=>crate::mob_model::sign_parts_species(matches!(pose,crate::sign::SignPose::Wall(_)),crate::sign::SignPose::is_pale(id))};
+                    push_entity_parts(&mut mesh,[ox+x,y,oz+z],&parts,pose.yaw(),[light_curve(sky),light_curve(block)]);
+                    continue;
+                }
+                if is_bed(id) || crate::block::is_chest(id) || crate::block::is_ender_chest(id)
+                    || crate::block::dragon_head_pose(id).is_some() || id == WITHER_SKULL || id == END_CRYSTAL {
                     let def = registry.get(id);
                     let (sky, block) = light_at([x, y, z]);
                     let light = [
@@ -1160,8 +1398,13 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                             _ => std::f32::consts::FRAC_PI_2,
                         } + std::f32::consts::PI;
                         (crate::mob_model::bed_parts(is_bed_head(id)), yaw)
-                    } else if id == CHEST {
-                        (crate::mob_model::chest_parts(), 0.0)
+                    } else if let Some(face) = crate::storage::ender_chest_facing(id) {
+                        (crate::mob_model::ender_chest_parts(), face.model_yaw())
+                    } else if let Some(pose) = crate::storage::chest_pose(id) {
+                        (crate::mob_model::chest_parts_for_pose(pose.half), pose.facing.model_yaw())
+                    } else if let Some((wall,face))=crate::block::dragon_head_pose(id) {
+                        let yaw=[0.0,std::f32::consts::PI,-std::f32::consts::FRAC_PI_2,std::f32::consts::FRAC_PI_2][face as usize];
+                        (crate::mob_model::dragon_trophy_parts(wall),yaw)
                     } else if id == WITHER_SKULL {
                         (crate::mob_model::skull_parts(), 0.0)
                     } else {
@@ -1186,7 +1429,10 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         neighbors[i] = get([x + dir[0], y + dir[1], z + dir[2]]);
                     }
                     conductor_boxes(id, neighbors)
-                } else if id == OAK_FENCE || id == COBBLESTONE_WALL {
+                } else if id == OAK_FENCE || id == COBBLESTONE_WALL
+                    || id == crate::jardim_palido::FENCE
+                    || id == crate::jardim_palido::RESIN_BRICK_WALL
+                {
                     // Poste + braços até os vizinhos conectados.
                     let mut neighbors = [crate::block::AIR; 4];
                     let mut opaque_full = [false; 4];
@@ -1205,6 +1451,126 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     Some(grid) => grid.tint(id, 1, 1, ox + x, y, oz + z),
                     None => [32, 32, 32],
                 };
+                if let Some(level) = crate::block::cauldron_level(id) {
+                    let cell = [ox + x, y, oz + z];
+                    // Toda a caixa continua de ferro. Só o plano
+                    // interno muda de nível; não é um bloco de fluido.
+                    for (min, max) in boxes {
+                        push_shape_box(
+                            &mut mesh, registry, crate::block::CAULDRON, cell,
+                            min, max, light, shape_tint, get,
+                        );
+                    }
+                    if level > 0 {
+                        let tint = tint_grid.map_or([32; 3], |grid| {
+                            grid.tint(crate::block::WATER, 1, 1, cell[0], cell[1], cell[2])
+                        });
+                        push_cauldron_water(&mut mesh, registry, cell, level, light, tint);
+                    }
+                    continue;
+                }
+                if let Some(state)=crate::block::comparator_state(id) {
+                    let cell=[ox+x,y,oz+z];
+                    for (min,max) in boxes {
+                        push_shape_box(&mut mesh,registry,id,cell,min,max,light,[32;3],get);
+                    }
+                    let (dx,dz)=facing_offset(state.facing);
+                    for (along,cross,on) in [(0.29,0.,state.subtract),(-0.29,-0.22,state.output>0),(-0.29,0.22,state.output>0)] {
+                        let px=0.5+dx as f32*along+dz as f32*cross;
+                        let pz=0.5+dz as f32*along-dx as f32*cross;
+                        let (torch,tint)=if on {(crate::block::REDSTONE_TORCH_ON,[32;3])}
+                            else {(crate::block::REDSTONE_TORCH_OFF,[17,13,13])};
+                        push_shape_box(&mut mesh,registry,torch,cell,[px-0.055,0.125,pz-0.055],
+                            [px+0.055,0.36,pz+0.055],light,tint,get);
+                    }
+                    continue;
+                }
+                if let Some(repeater) = crate::block::repeater_state(id) {
+                    let cell = [ox + x, y, oz + z];
+                    for (min,max) in boxes {
+                        push_shape_box(&mut mesh,registry,id,cell,min,max,light,[32;3],get);
+                    }
+                    let (dx,dz) = facing_offset(repeater.facing);
+                    // A tocha fixa aponta para a saída, a móvel indica o atraso.
+                    let locked = crate::redstone::repeater_locked_at(
+                        |p| get([p.x, p.y, p.z]), crate::math::IVec3::new(x, y, z),
+                    );
+                    for (offset, moveable) in [(0.30, false),
+                        (-f32::from(repeater.delay - 1) * 0.14, true)] {
+                        let px = 0.5 + dx as f32 * offset;
+                        let pz = 0.5 + dz as f32 * offset;
+                        if locked && moveable {
+                            let (hw, hd) = if dx == 0 { (0.40, 0.08) } else { (0.08, 0.40) };
+                            push_shape_box(&mut mesh,registry,crate::block::BEDROCK,cell,
+                                [px-hw,0.125,pz-hd],[px+hw,0.26,pz+hd],light,[32;3],get);
+                            continue;
+                        }
+                        let (torch,tint) = if repeater.powered {
+                            (crate::block::REDSTONE_TORCH_ON,[32;3])
+                        } else {
+                            (crate::block::REDSTONE_TORCH_OFF,[17,13,13])
+                        };
+                        push_shape_box(&mut mesh,registry,torch,cell,[px-0.055,0.125,pz-0.055],
+                            [px+0.055,0.38,pz+0.055],light,tint,get);
+                    }
+                    continue;
+                }
+                if crate::campfire::is_campfire(id) {
+                    let cell = [ox + x, y, oz + z];
+                    for (min,max) in [
+                        ([0.,0.,0.10],[1.,0.21,0.34]),
+                        ([0.,0.,0.66],[1.,0.21,0.90]),
+                        ([0.13,0.21,0.],[0.36,0.4375,1.]),
+                        ([0.64,0.21,0.],[0.87,0.4375,1.]),
+                    ] {
+                        push_shape_box(&mut mesh,registry,crate::block::CAMPFIRE_UNLIT,
+                            cell,min,max,light,[32;3],get);
+                    }
+                    if id==crate::block::CAMPFIRE_LIT {
+                        push_cross_plant(&mut mesh,registry,id,cell,[0.11,0.,0.11],
+                            [0.89,0.91,0.89],light,[32;3]);
+                    }
+                    continue;
+                }
+                if let Some(pot)=crate::flower_pot::Pot::from_id(id){
+                    let cell=[ox+x,y,oz+z];
+                    for (min,max) in [
+                        ([5./16.,0.,5./16.],[11./16.,1./16.,11./16.]),
+                        ([5./16.,1./16.,5./16.],[6./16.,6./16.,11./16.]),
+                        ([10./16.,1./16.,5./16.],[11./16.,6./16.,11./16.]),
+                        ([6./16.,1./16.,5./16.],[10./16.,6./16.,6./16.]),
+                        ([6./16.,1./16.,10./16.],[10./16.,6./16.,11./16.]),
+                    ]{push_shape_box(&mut mesh,registry,id,cell,min,max,light,[32;3],get);}
+                    if let Some(tile)=pot.tile(){
+                        push_shape_box(&mut mesh,registry,crate::block::DIRT,cell,[6./16.,1./16.,6./16.],[10./16.,5./16.,10./16.],light,[32;3],get);
+                        if pot.plant()==Some(crate::item::ITEM_CACTUS){
+                            push_shape_box(&mut mesh,registry,crate::block::CACTUS,cell,[6./16.,5./16.,6./16.],[10./16.,13./16.,10./16.],light,[32;3],get);
+                        } else {push_pot_cross(&mut mesh,cell,tile,light);}
+                    }
+                    continue;
+                }
+                if crate::vela_corda::is_candle(id) || crate::vela_corda::is_cake_candle(id) {
+                    // Palitos na cor tingida (ou neutra) + pavio
+                    // escuro; no bolo, a caixa do bolo nao tinge.
+                    let cell = [ox + x, y, oz + z];
+                    let tint = candle_tint([x, y, z]).unwrap_or([32, 32, 32]);
+                    for (index, (min, max)) in boxes.iter().enumerate() {
+                        if crate::vela_corda::is_cake_candle(id) && index == 0 {
+                            push_shape_box(&mut mesh, registry, crate::block::CAKE,
+                                cell, *min, *max, light, [32; 3], get);
+                            continue;
+                        }
+                        push_shape_box(&mut mesh, registry, id, cell, *min, *max,
+                            light, tint, get);
+                        let cx = (min[0] + max[0]) / 2.0;
+                        let cz = (min[2] + max[2]) / 2.0;
+                        push_shape_box(&mut mesh, registry, id, cell,
+                            [cx - 0.03, max[1], cz - 0.03],
+                            [cx + 0.03, max[1] + 0.09, cz + 0.03],
+                            light, [6, 5, 5], get);
+                    }
+                    continue;
+                }
                 if is_cross_plant(id) {
                     // Planta/cultura: dois planos diagonais cruzados
                     // (silhueta de qualquer ângulo), nunca a caixa de
@@ -1217,19 +1583,38 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     );
                     continue;
                 }
-                if id == RAIL {
-                    // Lâmina plana com UV girado pela forma (reta
-                    // norte-sul/leste-oeste ou curva), recorte pelo
-                    // alpha da textura — caixa desenharia o tile
-                    // esticado nas laterais.
-                    let neighbors = rail_neighbors(get, x, y, z);
-                    push_rail(&mut mesh, [ox + x, y, oz + z], rail_shape(neighbors), light);
+                if let Some(shape) = track_shape {
+                    push_rail(&mut mesh, [ox + x, y, oz + z], shape, id, light);
                     continue;
                 }
-                for (min, max) in boxes {
-                    push_shape_box(
+                let seam_boxes = (crate::block::stairs_info(id).is_some() || crate::block::slab_info(id).is_some())
+                    .then_some(boxes.as_slice());
+                for &(mut min, mut max) in &boxes {
+                    // O tile recortado da lanterna não chega sozinho ao
+                    // poste. Modele o apoio opaco apenas no fallback:
+                    // modelos locais já saíram pelo caminho de quads.
+                    if matches!(id, crate::block::LANTERN | crate::block::LANTERN_HANGING
+                        | crate::bastiao::SOUL_LANTERN | crate::bastiao::SOUL_LANTERN_HANGING) {
+                        let (a,b) = if matches!(id, crate::block::LANTERN | crate::bastiao::SOUL_LANTERN) {
+                            min[1] = 3.0 / 16.0;
+                            ([0.375,0.,0.375], [0.625,min[1],0.625])
+                        } else {
+                            max[1] = 13.0 / 16.0;
+                            ([0.4375,max[1],0.4375],[0.5625,1.,0.5625])
+                        };
+                        push_shape_box_with_tile(&mut mesh,registry,id,[ox+x,y,oz+z],a,b,
+                            light,shape_tint,get,Some(crate::texture::TILE_IRON_BLOCK),None,0);
+                    }
+                    // Porta/alçapão de cobre: tile do estágio que
+                    // mora no mapa por posição (cobre.rs).
+                    let cobre_tile = if crate::cobre::is_porta(id) || crate::cobre::is_alcapao(id) {
+                        let byte = cobre_estados.binary_search_by(|(at, _)| at.cmp(&[x, y, z]))
+                            .map(|i| cobre_estados[i].1).unwrap_or(0);
+                        crate::cobre::tile_da_celula(id, byte)
+                    } else { None };
+                    push_shape_box_with_tile(
                         &mut mesh, registry, id, [ox + x, y, oz + z], min, max, light,
-                        shape_tint, get,
+                        shape_tint, get, cobre_tile, seam_boxes, if is_water(id) { crate::chunk::river_code(river_columns,[x,y,z]) } else { 0 },
                     );
                 }
             }
@@ -1243,7 +1628,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
 /// visual? Fio, tocha/alavanca/botão/lâmpada/pistão — componentes
 /// que o fio alimenta ou de quem recebe sinal.
 fn wire_connects(id: BlockId) -> bool {
-    wire_power(id).is_some()
+    wire_power(id).is_some() || crate::block::is_stone_plate(id) || crate::block::comparator_state(id).is_some()
         || matches!(
             id,
             crate::block::REDSTONE_TORCH_ON
@@ -1275,6 +1660,7 @@ fn push_model_quads<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     biome_tint: [u8; 3],
     get_local: &F,
     light_at: &G,
+    furnace_lit: bool,
 ) {
     let def = registry.get(id);
     let (own_sky, own_block) = light_at(local);
@@ -1327,6 +1713,12 @@ fn push_model_quads<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
         // no passe opaco (ordenação transparente sem artefato).
         let alpha = if id == crate::block::BEACON && quad.tile != crate::texture::TILE_GLASS {
             1.0
+        } else if quad.tile == crate::texture::TILE_WATER
+            && crate::block::cauldron_level(id).is_some_and(|level| level > 0)
+        {
+            // No modelo escolhido da instalação, só a lâmina d'água
+            // entra no passe translúcido; o ferro escreve profundidade.
+            registry.get(crate::block::WATER).alpha
         } else {
             def.alpha
         };
@@ -1346,7 +1738,7 @@ fn push_model_quads<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 normal: quad.normal,
                 color: [tint[0], tint[1], tint[2], alpha],
                 uv: *uv,
-                tile: quad.tile as u32,
+                tile: furnace_face_material(quad.tile, furnace_lit) as u32,
                 light,
             });
         }
@@ -1393,74 +1785,183 @@ fn push_entity_parts(
     }
 }
 
-const WATER_CORNER_EDGES: [(usize, usize); 4] = [(0, 1), (0, 2), (1, 3), (2, 3)];
+/// Água Java 1.21.1: amount/9 em superfície livre; água do
+/// mesmo tipo acima preenche a célula. O estado falling chega com
+/// amount=8, enquanto um fluxo horizontal usa 8-level.
+const JAVA_WATER_SURFACE: f32 = 8.0 / 9.0;
 
-/// Borda de um degrau molhado unitário, computada pelos mesmos
-/// quatro voxels nas duas células (e nos dois chunks), não só por
-/// uma direção da UV. Não inclina a superfície em direção a ar/solo.
-fn water_wet_step_at<F: Fn([i32; 3]) -> BlockId>(get: &F, x: i32, y: i32, z: i32) -> bool {
-    let coords = [(x - 1, z - 1), (x, z - 1), (x - 1, z), (x, z)];
-    let mut high = 0u8;
-    let mut low = 0u8;
-    for (i, (nx, nz)) in coords.into_iter().enumerate() {
-        // Com uma terceira lâmina mais alta no canto, não force uma
-        // única rampa sobre duas saídas de alturas incompatíveis.
-        if is_water(get([nx, y + 1, nz])) { return false; }
-        if is_water(get([nx, y, nz])) {
-            high |= 1 << i;
-        } else if get([nx, y, nz]).is_air() && is_water(get([nx, y - 1, nz])) {
-            low |= 1 << i;
-        }
+fn java_water_height<F: Fn([i32; 3]) -> BlockId>(get: &F, p: [i32;3]) -> f32 {
+    let id = get(p);
+    if let Some((crate::block::FluidKind::Water, level, falling)) = fluid_info(id) {
+        let [x,y,z] = p;
+        if is_water(get([x, y + 1, z])) { return 1.0; }
+        if falling { JAVA_WATER_SURFACE } else { (8 - level) as f32 / 9.0 }
+    } else if is_full_cube(id) && !id.is_air() {
+        -1.0 // volume sólido não pesa na altura
+    } else {
+        0.0 // ar pesa, mas não cria uma rampa um bloco para baixo
     }
-    if high == 0 || low == 0 { return false; }
-    WATER_CORNER_EDGES.iter().any(|&(a, b)| {
-        (high & (1 << a) != 0 && low & (1 << b) != 0)
-            || (high & (1 << b) != 0 && low & (1 << a) != 0)
-    })
 }
 
+/// Interior plano de fonte continua no greedy. Só a borda ou uma
+/// mistura de níveis precisa dos quatro cantos no passe de formas.
 fn water_sloping_top<F: Fn([i32; 3]) -> BlockId>(get: &F, [x, y, z]: [i32; 3]) -> bool {
-    !is_water(get([x, y + 1, z])) &&
-        (water_wet_step_at(get, x, y, z) || water_wet_step_at(get, x+1, y, z)
-         || water_wet_step_at(get, x, y, z+1) || water_wet_step_at(get, x+1, y, z+1))
-}
-
-/// Vizinhança ordenada por coordenada absoluta do canto. Um canto
-/// tocado por fonte tem altura 1 para casar com a malha greedy.
-/// Água empilhada preenche a coluna até a próxima célula.
-fn water_corner<F: Fn([i32; 3]) -> BlockId>(
-    get: &F, cell: [i32; 3], dx: i32, dz: i32,
-) -> f32 {
-    let [cx, y, cz] = cell;
-    let x = cx + dx;
-    let z = cz + dz;
-    if water_wet_step_at(get, x, y + 1, z) {
-        return 1.0; // soma y+1 no lado baixo, mesmo canto no lado alto
-    }
-    if water_wet_step_at(get, x, y, z) {
-        return 0.0;
-    }
-    let mut sum = 0.0;
-    let mut count = 0;
-    for nz in z - 1..=z {
-        for nx in x - 1..=x {
-            let id = get([nx, y, nz]);
-            if let Some((crate::block::FluidKind::Water, level, _)) = crate::block::fluid_info(id) {
-                if level == 0 || is_water(get([nx, y + 1, nz])) {
-                    return 1.0;
-                }
-                sum += crate::block::fluid_height(id).unwrap_or(0.875);
-                count += 1;
-            }
+    if is_water(get([x, y + 1, z])) { return false; }
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            if dx == 0 && dz == 0 { continue; }
+            if get([x + dx, y, z + dz]) != crate::block::WATER
+                || is_water(get([x + dx, y + 1, z + dz]))
+            { return true; }
         }
     }
-    if count == 0 { 0.875 } else { sum / count as f32 }
+    false
 }
 
-/// Verifica o meio da câmera usando a mesma superfície triangulada da
-/// malha, não a água nos pés nem a flag física do tick anterior.
-/// O caso profundo lê dois blocos; vizinhos só perto da superfície.
+fn water_corner<F: Fn([i32; 3]) -> BlockId>(
+    get: &F, [x,y,z]: [i32; 3], dx: i32, dz: i32,
+) -> f32 {
+    let center = java_water_height(get, [x,y,z]);
+    if center >= 1.0 { return 1.0; }
+    let sx = 2 * dx - 1;
+    let sz = 2 * dz - 1;
+    let x_edge = java_water_height(get, [x+sx,y,z]);
+    let z_edge = java_water_height(get, [x,y,z+sz]);
+    if x_edge >= 1.0 || z_edge >= 1.0 { return 1.0; }
+    let diagonal = if x_edge > 0.0 || z_edge > 0.0 {
+        java_water_height(get, [x+sx,y,z+sz])
+    } else { -1.0 };
+    if diagonal >= 1.0 { return 1.0; }
+    let (mut amount, mut weight) = (0.0, 0.0);
+    for h in [diagonal, center, z_edge, x_edge] {
+        if h < 0.0 { continue; }
+        let w = if h >= 0.8 { 10.0 } else { 1.0 };
+        amount += h * w;
+        weight += w;
+    }
+    amount / weight
+}
+
+#[cfg(test)]
+mod dot_altura_java {
+    use super::*;
+    use crate::block::{fluid_block, FluidKind, AIR, STONE, WATER};
+
+    #[test]
+    fn uv_usa_descida_com_agua_e_nao_avanca_para_ar_vazio() {
+        let reg = BlockRegistry::new();
+        let thin = fluid_block(FluidKind::Water, 4, false);
+        let ground = |[x,y,z]: [i32;3]| match (x,y,z) {
+            (0,12,0) => WATER, (1,11,0) => thin, _ => AIR
+        };
+        assert_eq!(water_uv_direction(&ground,&reg,[0,12,0],WATER),[12.0,0.0]);
+        let uv = water_uv_rotation([12.0,0.0]).unwrap();
+        assert_eq!(rotated_water_uv([0.0,0.0],uv),[0.75,0.25]);
+        assert_eq!(rotated_water_uv([1.0,1.0],uv),[0.25,0.75]);
+        let lonely = |p| if p==[0,12,0] {WATER} else {AIR};
+        assert_eq!(water_uv_rotation(water_uv_direction(&lonely,&reg,[0,12,0],WATER)),None);
+    }
+
+    #[test]
+    fn soma_visualmente_gradientes_fortes_e_fracos_com_sinal() {
+        let reg = BlockRegistry::new();
+        let thin = fluid_block(FluidKind::Water, 4, false);
+        let middle = fluid_block(FluidKind::Water, 2, false);
+        let terrain = |[x,y,z]: [i32;3]| match (x,y,z) {
+            (0,12,0) => middle, (1,12,0) => thin, (-1,12,0) => WATER, _ => AIR
+        };
+        assert_eq!(water_uv_direction(&terrain,&reg,[0,12,0],middle),[4.0,0.0]);
+    }
+
+    #[test]
+    fn cascata_nao_troca_a_altura_do_canto_por_zero_e_um_artificiais() {
+        let falling = fluid_block(FluidKind::Water, 1, true);
+        let boundary = |[x,y,z]: [i32;3]| match (x,y,z) {
+            (0,12,0) => WATER, (1,11,0) => falling, (_,10..=11,_) => STONE, _ => AIR
+        };
+        let upstream = water_corner(&boundary, [0,12,0], 1, 0);
+        let foot = water_corner(&boundary, [1,11,0], 0, 0);
+        assert!((upstream - (80.0/9.0)/12.0).abs() < 1e-6, "{upstream}");
+        // Nesta face a parede é sólida (não entra como uma amostra de ar).
+        assert!((foot - JAVA_WATER_SURFACE).abs() < 1e-6, "{foot}");
+    }
+
+    #[test]
+    fn canto_com_coluna_acima_e_mesmo_nivel_compartilhado() {
+        let thin = fluid_block(FluidKind::Water, 4, false);
+        for stacked in [false,true] {
+            let terrain = |[x,y,z]: [i32;3]| match (x,y,z) {
+                (0,12,0) => WATER, (1,12,0) => thin, (1,13,0) if stacked => WATER,
+                _ => AIR,
+            };
+            let left = water_corner(&terrain,[0,12,0],1,1);
+            let right = water_corner(&terrain,[1,12,0],0,1);
+            assert!((left - right).abs() < 1e-6);
+            let expected = if stacked {1.0} else { (80.0/9.0 + 4.0/9.0)/13.0 };
+            assert!((left - expected).abs() < 1e-6, "{left} esperava {expected}");
+        }
+    }
+}
+
+/// Vetor horizontal visual de água no Java. Ar ao lado só contribui
+/// se ali existir água um bloco abaixo. A quantidade não depende da
+/// altura suavizada da malha, e diferenças negativas também contam.
+fn water_uv_direction<F: Fn([i32; 3]) -> BlockId>(
+    get: &F, registry: &BlockRegistry, [x,y,z]: [i32;3], id: BlockId,
+) -> [f32; 2] {
+    let amount = |id| match fluid_info(id) {
+        Some((crate::block::FluidKind::Water,l,falling)) => if falling {8} else {8-l},
+        _ => 0,
+    };
+    let center = amount(id) as i32;
+    let [mut dx,mut dz] = [0,0];
+    for (sx,sz) in [(0,-1),(1,0),(0,1),(-1,0)] {
+        let next = [x+sx,y,z+sz];
+        let n = get(next);
+        let other = amount(n) as i32;
+        let difference = if other != 0 {
+            center-other
+        } else if !registry.get(n).solid && !crate::block::is_fluid(n) {
+            let below = amount(get([next[0],y-1,next[2]])) as i32;
+            if below == 0 {0} else {center-below+8}
+        } else {0};
+        dx += sx*difference;
+        dz += sz*difference;
+    }
+    [dx as f32, dz as f32]
+}
+
+/// Rotação do recorte central 1/2×1/2 do sprite water_flow.
+/// O sprite original é 32x32; cada face usa 16x16 antes de rotacionar.
+fn water_uv_rotation([dx,dz]: [f32; 2]) -> Option<[f32; 2]> {
+    let len = dx.hypot(dz);
+    (len > 0.0).then(|| [-dx/len*0.25, dz/len*0.25]) // sin/cos de atan2(dz,dx) - π/2
+}
+
+fn rotated_water_uv([x,z]: [f32;2], [s,c]: [f32;2]) -> [f32;2] {
+    let (u,v) = (2.0*x-1.0, 2.0*z-1.0);
+    [0.5 + c*u + s*v, 0.5 - s*u + c*v]
+}
+
+/// A neblina segue a água no voxel dos olhos, não a superfície interpolada
+/// da malha. Java 1.21.1 compara estritamente a altura dos olhos com y+altura.
 pub fn camera_underwater<F: Fn([i32; 3]) -> BlockId>(get: F, eye: crate::math::Vec3) -> bool {
+    let [x, y, z] = [eye.x.floor() as i32, eye.y.floor() as i32, eye.z.floor() as i32];
+    let Some((crate::block::FluidKind::Water, level, falling)) = fluid_info(get([x, y, z])) else {
+        return false;
+    };
+    let height = if is_water(get([x, y + 1, z])) {
+        1.0
+    } else if falling {
+        JAVA_WATER_SURFACE
+    } else {
+        (8 - level) as f32 / 9.0
+    };
+    eye.y < y as f32 + height
+}
+
+/// Preserva a superfície visível e a histerese usadas pelos sons de mergulho.
+pub(crate) fn water_surface_covers<F: Fn([i32; 3]) -> BlockId>(get: F, eye: crate::math::Vec3) -> bool {
     let x = eye.x.floor();
     let y = eye.y.floor();
     let z = eye.z.floor();
@@ -1502,6 +2003,16 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
     biome_tint: [u8; 3],
     get_local: &F,
 ) {
+    push_shape_box_with_tile(mesh,registry,id,cell,min,max,light,biome_tint,get_local,None,None,0);
+}
+
+fn push_shape_box_with_tile<F: Fn([i32; 3]) -> BlockId>(
+    mesh: &mut Mesh, registry: &BlockRegistry, id: BlockId, cell: [i32;3],
+    min: [f32;3], max: [f32;3], light: [f32;2], biome_tint: [u8;3],
+    get_local: &F, tile_override: Option<u16>,
+    seam_boxes: Option<&[([f32;3],[f32;3])]>,
+    current:u8,
+) {
     let def = registry.get(id);
     // (normal, cantos locais em ordem, eixo, sinal). A ordem dos
     // cantos é anti-horária vista de FORA da caixa (front-face CCW do
@@ -1533,6 +2044,10 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
         }
         h
     });
+    // Não mede vetor para faces laterais/fundo, onde a rotação é fixa.
+    let top_rotation = if water && !is_water(get_local([local[0],local[1]+1,local[2]])) {
+        water_uv_rotation(water_uv_direction(get_local,registry,local,id))
+    } else { None };
     for (mut normal, mut corners, axis, sign) in faces {
         if let Some(h) = heights {
             let mut n = local;
@@ -1595,16 +2110,35 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
                 }
                 continue;
             }
-            if nid == id || registry.get(nid).opaque {
+            // Mesmo ID tem as mesmas caixas. Reaproveite as que já
+            // lemos nesta célula: nenhuma alocação extra por face.
+            let same_shape_covers = nid == id && seam_boxes.map_or(true, |boxes| {
+                boxes.iter().any(|(a,b)| {
+                    (if sign > 0 { a[axis] == 0.0 } else { b[axis] == 1.0 })
+                        && (0..3).filter(|&i| i != axis).all(|i| a[i] <= min[i] && b[i] >= max[i])
+                })
+            });
+            if same_shape_covers || registry.get(nid).opaque {
                 continue;
             }
         }
-        let mut tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32;
+        let mut tile = tile_override.or_else(||crate::block::oak_axis_tile(id,axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32;
+        if axis == 0 && sign < 0 && crate::block::cake_bites(id).is_some_and(|n| n > 0) {
+            tile = crate::texture::TILE_CAKE_INNER as u32;
+        }
         // Frente do pistão/cabeça usa o tile próprio.
+        if let Some(t)=crate::dispenser::face_tile(id,axis,sign).or_else(||crate::observer::face_tile(id,axis,sign)){tile=u32::from(t);}
         if let Some((_, facing)) = piston_info(id) {
             let (dx, dz) = crate::block::facing_offset(facing);
             if (axis == 0 && sign == dx && dx != 0) || (axis == 2 && sign == dz && dz != 0) {
                 tile = crate::texture::TILE_PISTON_FRONT as u32;
+            }
+        }
+        if water {
+            if axis == 1 && sign > 0 { tile |= u32::from(current) << 16; }
+            else if current != 0 && axis != 1 && id == crate::block::WATER_FALLING { tile |= 9 << 16; }
+            if axis != 1 || (sign > 0 && top_rotation.is_some()) {
+                tile |= crate::texture::WATER_FLOW_FACE_FLAG;
             }
         }
         let s = shade(axis, sign);
@@ -1626,14 +2160,21 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
             (&mut mesh.vertices, &mut mesh.indices)
         };
         let base = vertices.len() as u32;
-        for corner in corners {
-            // UV = coordenada local nos eixos da face (textura recortada
-            // na proporção da forma, sem esticar).
-            let uv = match axis {
-                1 => [corner[0], corner[2]],
-                0 => [corner[2], 1.0 - corner[1]],
-                _ => [corner[0], 1.0 - corner[1]],
+        for (corner_index, corner) in corners.into_iter().enumerate() {
+            let uv = if water && axis != 1 {
+                // O sprite visto de fora usa U=0 no segundo canto
+                // do nosso quad (Java 1.21.1, os quatro lados).
+                [if matches!(corner_index, 1|2) {0.0} else {0.5}, (1.0-corner[1])*0.5]
+            } else if water && sign > 0 && top_rotation.is_some() {
+                rotated_water_uv([corner[0],corner[2]], top_rotation.unwrap())
+            } else {
+                match axis {
+                    1 => [corner[0], corner[2]],
+                    0 => [corner[2], 1.0 - corner[1]],
+                    _ => [corner[0], 1.0 - corner[1]],
+                }
             };
+            let uv=crate::block::oak_grain_uv(id,axis,corner).unwrap_or(uv);
             vertices.push(Vertex {
                 position: [
                     cell[0] as f32 + corner[0],
@@ -1651,6 +2192,33 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
     }
 }
 
+/// Plano translúcido limitado à abertura da caixa, sem faces
+/// laterais e sem colisão. Uma única face por caldeirão no fallback.
+fn push_cauldron_water(
+    mesh: &mut Mesh,
+    registry: &BlockRegistry,
+    cell: [i32; 3],
+    level: u8,
+    light: [f32; 2],
+    tint: [u8; 3],
+) {
+    let def = registry.get(crate::block::WATER);
+    let height = [0.0, 6.0 / 16.0, 9.0 / 16.0, 12.0 / 16.0][usize::from(level)];
+    let base = mesh.transparent_vertices.len() as u32;
+    let color = [tint[0] as f32 / 32.0, tint[1] as f32 / 32.0, tint[2] as f32 / 32.0, def.alpha];
+    for [x, z] in [[0.125, 0.125], [0.125, 0.875], [0.875, 0.875], [0.875, 0.125]] {
+        mesh.transparent_vertices.push(Vertex {
+            position: [cell[0] as f32 + x, cell[1] as f32 + height, cell[2] as f32 + z],
+            normal: [0.0, 1.0, 0.0],
+            color,
+            uv: [x, z],
+            tile: def.face_tile(1) as u32,
+            light,
+        });
+    }
+    mesh.transparent_indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+}
+
 /// Planta cruzada: dois planos diagonais em X dentro da caixa da
 /// forma, cada um desenhado dos dois lados (o passe opaco descarta
 /// costas, então o verso é um segundo quad com winding invertido).
@@ -1662,6 +2230,20 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
 /// pelo alpha da textura, com escrita de profundidade — nada de
 /// blend sem depth, que sobrepunha os planos quadriculando a planta.
 #[allow(clippy::too_many_arguments)]
+fn push_pot_cross(mesh:&mut Mesh,cell:[i32;3],tile:u16,light:[f32;2]){
+    for (x0,x1) in [(0.26,0.74),(0.74,0.26)]{
+        let corners=[[x0,0.3125,0.26],[x1,0.3125,0.74],[x1,0.91,0.74],[x0,0.91,0.26]];
+        let uv=[[0.,1.],[1.,1.],[1.,0.],[0.,0.]];
+        for reversed in [false,true]{
+            let base=mesh.vertices.len()as u32;
+            for (c,uv) in corners.into_iter().zip(uv){
+                mesh.vertices.push(Vertex{position:[cell[0]as f32+c[0],cell[1]as f32+c[1],cell[2]as f32+c[2]],normal:[0.,1.,0.],color:[1.;4],uv,tile:tile as u32,light});
+            }
+            if reversed{mesh.indices.extend_from_slice(&[base,base+2,base+1,base,base+3,base+2]);}
+            else{mesh.indices.extend_from_slice(&[base,base+1,base+2,base,base+2,base+3]);}
+        }
+    }
+}
 fn push_cross_plant(
     mesh: &mut Mesh,
     registry: &BlockRegistry,
@@ -1751,6 +2333,9 @@ fn push_quad(
     let u = (axis + 1) % 3;
     let v = (axis + 2) % 3;
     let plane = slice + if sign > 0 { 1 } else { 0 };
+    let top_offset = if axis == 1 && sign > 0 && key.id == crate::block::WATER {
+        JAVA_WATER_SURFACE - 1.0
+    } else { 0.0 };
 
     let point = |uu: i32, vv: i32| -> [f32; 3] {
         let mut c = [0i32; 3];
@@ -1759,7 +2344,7 @@ fn push_quad(
         c[v] = vv;
         [
             (c[0] + ox) as f32,
-            c[1] as f32,
+            c[1] as f32 + top_offset,
             (c[2] + oz) as f32,
         ]
     };
@@ -1768,7 +2353,12 @@ fn push_quad(
     normal[axis] = sign as f32;
 
     let def = registry.get(key.id);
-    let tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32;
+    let material = crate::barrel::face_tile(key.id,axis,sign).or_else(||crate::dispenser::face_tile(key.id,axis,sign)).or_else(||crate::observer::face_tile(key.id,axis,sign)).or_else(||crate::block::oak_axis_tile(key.id,axis)).or_else(||crate::pumpkin::front_tile(key.id,axis,sign)).or_else(|| crate::block::beehive_front_tile(key.id,axis,sign)).or_else(|| crate::block::furnace_front_tile(key.id, axis, sign)).or_else(|| crate::end_city::pillar_tile(key.id, axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 }));
+    let mut tile = furnace_face_material(material, key.furnace_lit) as u32
+        | u32::from(key.current) << 16;
+    if axis != 1 && key.id == crate::block::WATER {
+        tile |= crate::texture::WATER_FLOW_FACE_FLAG | crate::texture::WATER_FLOW_REPEAT_FLAG;
+    }
     let s = shade(axis, sign);
     let light = [light_curve(key.sky), light_curve(key.block)];
 
@@ -1808,7 +2398,7 @@ fn push_quad(
                 b * key.tint[2] as f32 / 32.0,
                 def.alpha,
             ],
-            uv: uvs[corner],
+            uv:crate::block::oak_grain_uv(key.id,axis,position).unwrap_or(uvs[corner]),
             tile,
             light,
         });
@@ -1825,36 +2415,64 @@ fn push_quad(
     indices.extend(tris.iter().map(|t| base + t));
 }
 
-/// Vizinhos horizontais do trilho na ordem das direções
-/// (norte, sul, leste, oeste).
-fn rail_neighbors<F: Fn([i32; 3]) -> BlockId>(get: &F, x: i32, y: i32, z: i32) -> [BlockId; 4] {
-    let mut neighbors = [crate::block::AIR; 4];
-    for facing in 0..4u8 {
-        let (dx, dz) = facing_offset(facing);
-        neighbors[facing as usize] = get([x + dx, y, z + dz]);
-    }
-    neighbors
-}
-
-/// Trilho procedural: quad plano em y=1/16 (frente e verso), tile
+/// Trilho procedural: quad nas alturas da topologia (frente e verso), tile
 /// reto ou de curva com o UV girado para casar com os vizinhos.
 /// O tile reto corre norte-sul; o de curva dobra do norte para o
 /// leste (canto nordeste) e gira daí.
-fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, light: [f32; 2]) {
+fn push_ladder(mesh:&mut Mesh,cell:[i32;3],facing:u8,light:[f32;2]) {
+    let (a,b)=crate::block::ladder_bounds(facing);
+    let (dx,dz)=facing_offset(facing);
+    // Lâmina na face externa da caixa de seleção. Ambos os lados
+    // usam recorte alfa, sem cubo opaco e sem a face de apoio.
+    let corners=if dx!=0 {
+        let x=if dx>0{b[0]}else{a[0]};
+        [[x,0.,0.],[x,1.,0.],[x,1.,1.],[x,0.,1.]]
+    }else{
+        let z=if dz>0{b[2]}else{a[2]};
+        [[0.,0.,z],[0.,1.,z],[1.,1.,z],[1.,0.,z]]
+    };
+    let uv=[[0.,1.],[0.,0.],[1.,0.],[1.,1.]];
+    let base=mesh.vertices.len() as u32;
+    let origin=[cell[0] as f32,cell[1] as f32,cell[2] as f32];
+    for (p,uv) in corners.into_iter().zip(uv) {
+        mesh.vertices.push(Vertex{
+            position:[origin[0]+p[0],origin[1]+p[1],origin[2]+p[2]],
+            normal:[dx as f32,0.,dz as f32],color:[1.;4],uv,
+            tile:crate::texture::TILE_LADDER as u32,light,
+        });
+    }
+    mesh.indices.extend([0,1,2,0,2,3,0,2,1,0,3,2].into_iter().map(|idx|base+idx));
+}
+
+fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, id: BlockId, light: [f32; 2]) {
     let (tile, turns) = match shape {
         RailShape::NorthSouth => (crate::texture::TILE_RAIL, 0),
-        RailShape::EastWest => (crate::texture::TILE_RAIL, 1),
+        RailShape::EastWest | RailShape::Ascending(2 | 3) => (crate::texture::TILE_RAIL, 1),
+        RailShape::Ascending(_) => (crate::texture::TILE_RAIL, 0),
         // Curva NE é o desenho base; SE/SW/NW giram 90° por vez
         // no sentido horário visto de cima.
         RailShape::Curve(corner) => (crate::texture::TILE_RAIL_CORNER, corner as i32),
     };
+    let tile = match powered_rail_state(id) {
+        Some(false) => crate::texture::TILE_POWERED_RAIL_OFF,
+        Some(true) => crate::texture::TILE_POWERED_RAIL_ON,
+        None => match crate::block::detector_rail_state(id) {
+            Some(false) => crate::texture::TILE_DETECTOR_RAIL_OFF,
+            Some(true) => crate::texture::TILE_DETECTOR_RAIL_ON,
+            None => match crate::block::activator_rail_state(id) {
+                Some(false) => crate::texture::TILE_ACTIVATOR_RAIL_OFF,
+                Some(true) => crate::texture::TILE_ACTIVATOR_RAIL_ON,
+                None => tile,
+            },
+        },
+    };
     // Cantos do quad vistos de cima, UV base casando com o tile
     // (u = x, v = z; v cresce para o sul como no desenho).
     let corners: [[f32; 3]; 4] = [
-        [0.0, 0.0625, 0.0],
-        [0.0, 0.0625, 1.0],
-        [1.0, 0.0625, 1.0],
-        [1.0, 0.0625, 0.0],
+        [0.0, crate::block::RAIL_BASE_HEIGHT, 0.0],
+        [0.0, crate::block::RAIL_BASE_HEIGHT, 1.0],
+        [1.0, crate::block::RAIL_BASE_HEIGHT, 1.0],
+        [1.0, crate::block::RAIL_BASE_HEIGHT, 0.0],
     ];
     let mut uvs: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
     for _ in 0..turns.rem_euclid(4) {
@@ -1862,16 +2480,21 @@ fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, light: [f32; 2])
             *uv = [uv[1], 1.0 - uv[0]];
         }
     }
+    let normal = if let RailShape::Ascending(high) = shape {
+        let (dx, dz) = facing_offset(high);
+        let f = std::f32::consts::FRAC_1_SQRT_2;
+        [-(dx as f32) * f, f, -(dz as f32) * f]
+    } else { [0.0, 1.0, 0.0] };
     for reversed in [false, true] {
         let base = mesh.vertices.len() as u32;
         for (corner, uv) in corners.iter().zip(uvs.iter()) {
             mesh.vertices.push(Vertex {
                 position: [
                     cell[0] as f32 + corner[0],
-                    cell[1] as f32 + corner[1],
+                    cell[1] as f32 + corner[1] + shape.rise_at(corner[0], corner[2]),
                     cell[2] as f32 + corner[2],
                 ],
-                normal: [0.0, 1.0, 0.0],
+                normal,
                 color: [1.0, 1.0, 1.0, 1.0],
                 uv: *uv,
                 tile: tile as u32,
@@ -1884,4 +2507,85 @@ fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, light: [f32; 2])
             mesh.indices.extend([0, 1, 2, 0, 2, 3].iter().map(|i| base + i));
         }
     }
+}
+
+#[cfg(test)]
+mod furnace_faces_tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_separa_frentes_acesas_e_apagadas_sem_alterar_inventario() {
+        use crate::block::{FURNACE, SMOKER};
+        use crate::texture::{TILE_FURNACE, TILE_FURNACE_LIT, TILE_SMOKER_FRONT, TILE_SMOKER_LIT};
+        for (id, off, on) in [(FURNACE, TILE_FURNACE, TILE_FURNACE_LIT),
+                             (SMOKER, TILE_SMOKER_FRONT, TILE_SMOKER_LIT)] {
+            let mut world = crate::world::World::new(0);
+            let cp = ChunkPos::new(-1, 0);
+            let lit = IVec3::new(-15, 49, 3);
+            world.set_block_quiet(lit, id);
+            world.set_block_quiet(IVec3::new(-14, 49, 3), id);
+            world.set_furnace_lit(lit, true);
+            let chunk = world.chunk(cp).unwrap();
+            let snap = ChunkSnapshot::capture_world(chunk, &world, None);
+            let legacy = ChunkSnapshot::capture(chunk, |p| world.get_block(p), |p| world.get_light(p));
+            let mixed = mesh_snapshot_sections_with_models(&snap, &world.registry, None);
+            let cold = mesh_snapshot_sections_with_models(&legacy, &world.registry, None);
+            let section = (lit.y / SECTION_HEIGHT) as usize;
+            let tiles = |mesh: &Mesh, tile| mesh.vertices.iter().filter(|v| v.tile == u32::from(tile)).count();
+            assert_eq!(tiles(&cold[section], off), 4, "frentes frias fundidas");
+            assert_eq!(tiles(&mixed[section], off), 4);
+            assert_eq!(tiles(&mixed[section], on), 4);
+            assert!(mixed[section].vertices.iter().filter(|v| v.tile == u32::from(on))
+                .all(|v| v.position[0] <= -14.0 && v.normal == [0.0,0.0,-1.0]));
+            assert_eq!(tiles(&mesh_inventory_block(id, &world.registry), on), 0);
+            assert_eq!(furnace_face_material(off, true), on);
+        }
+    }
+}
+
+#[cfg(feature = "qa-mesh-sections")]
+mod section_reuse_probe;
+#[cfg(feature = "qa-mesh-sections")]
+pub use section_reuse_probe::{OwnedSectionBase, SectionReuseProbe};
+
+#[cfg(test)]
+#[test]
+fn barrel_open_snapshot_changes_only_local_top_and_restores(){
+    use std::collections::HashMap;
+    use crate::{barrel::Facing,texture::{TILE_BARREL_TOP,TILE_BARREL_OPEN},vanilla_data::{parse_json,Json},vanilla_model::bake_models,world::World};
+    let json=|s:&str|parse_json(s.as_bytes()).unwrap();
+    // Fixture geométrica própria, não contém modelo nem textura Mojang.
+    let mut models:HashMap<String,Json>=HashMap::new();
+    models.insert("block/top_closed".into(),json(r#"{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"block/barrel_top","cullface":"up"}}}]}"#));
+    models.insert("block/top_open".into(),json(r#"{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"block/barrel_top_open","cullface":"up"}}}]}"#));
+    let states=HashMap::from([("barrel".into(),json(r#"{"variants":{"facing=up,open=false":{"model":"block/top_closed"},"facing=up,open=true":{"model":"block/top_open"}}}"#))]);
+    let mut w=World::new(0);let cp=ChunkPos::new(-1,0);
+    let a=IVec3::new(-16,160,0);let b=IVec3::new(-15,160,0);
+    for p in [a,b]{w.set_block_quiet(p,Facing(4).id());}
+    let bake=bake_models(&states,&models,w.registry.len());
+    let capture=|w:&World|ChunkSnapshot::capture_world(w.chunk(cp).unwrap(),w,None);
+    let snapshot_closed=capture(&w);
+    let pre=mesh_snapshot_sections_with_models(&snapshot_closed,&w.registry,Some(&bake));
+    assert!(w.set_open_barrel(Some(a)));
+    let snapshot_open=capture(&w);
+    assert_eq!(snapshot_open.open_barrel,Some([0,160,0]));
+    let now=mesh_snapshot_sections_with_models(&snapshot_open,&w.registry,Some(&bake));
+    let count=|mesh:&Mesh,tile:u16|mesh.vertices.iter().filter(|v|v.tile==tile as u32).count();
+    let k=(a.y/SECTION_HEIGHT) as usize;
+    assert_eq!(count(&pre[k],TILE_BARREL_TOP),8);
+    assert_eq!(count(&now[k],TILE_BARREL_TOP),4);
+    assert_eq!(count(&now[k],TILE_BARREL_OPEN),4);
+    assert!(now[k].vertices.iter().filter(|v|v.tile==TILE_BARREL_OPEN as u32).all(|v|v.position[0]>=-16.&&v.position[0]<=-15.));
+    assert_eq!(pre[k].vertices.len(),now[k].vertices.len());
+    for i in 0..SECTIONS_PER_CHUNK{if i!=k{assert_eq!(pre[i],now[i]);}}
+    assert!(w.set_open_barrel(None));
+    let restored=mesh_snapshot_sections_with_models(&capture(&w),&w.registry,Some(&bake));
+    assert_eq!(count(&restored[k],TILE_BARREL_TOP),8);assert_eq!(count(&restored[k],TILE_BARREL_OPEN),0);assert_eq!(pre,restored);
+    // Snapshot in flight retains former OPEN; publication queue versions
+    // invalidate it, and missing models retain the closed greedy path.
+    let old=mesh_snapshot_sections_with_models(&snapshot_open,&w.registry,Some(&bake));
+    assert_eq!(count(&old[k],TILE_BARREL_OPEN),4);
+    let fallback=mesh_snapshot_sections_with_models(&snapshot_open,&w.registry,None);
+    assert_eq!(count(&fallback[k],TILE_BARREL_OPEN),0);
+    println!("BARREL_OPEN_MESH_OK closed=8 mixed_closed=4 open=4 restored=8 isolated=1 fallback=1 stale_snapshot=1");
 }

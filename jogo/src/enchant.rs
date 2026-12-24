@@ -1,11 +1,10 @@
 //! Encantamentos orientados a dados + mesa de encantamento + bigorna.
 //!
 //! Modelo clássico contido: estantes ao redor da mesa sobem o poder
-//! (teto 15), três opções com requisito de nível crescente, custo de
-//! níveis + lápis igual à posição da opção (1/2/3), aleatoriedade
-//! determinística pela semente de encantamento do jogador (muda a cada
-//! uso, como o "xp seed" clássico) combinada com a posição da mesa e o
-//! item — recarregar o save não rerola a opção.
+//! (teto 15). O requisito de nível depende da semente do jogador e
+//! das estantes, e o custo de níveis + lápis depende da linha (1/2/3).
+//! A seleção de encantamentos ainda é simplificada; trocar de mesa com
+//! o mesmo poder ou reabrir o save não gera outra oferta.
 //!
 //! Efeitos são de verdade e moram onde são usados: Eficiência em
 //! `survival::break_time`, Inquebrável em `damage_held_tool`/armadura,
@@ -14,7 +13,7 @@
 
 use crate::block::{BlockId, ToolKind, BOOKSHELF};
 use crate::experience::Experience;
-use crate::item::{ArmorSlot, ItemId, ItemRegistry, ItemStack, ITEM_LAPIS};
+use crate::item::{ArmorSlot, ItemId, ItemRegistry, ItemStack, ITEM_BOOK, ITEM_ENCHANTED_BOOK, ITEM_LAPIS};
 use crate::math::IVec3;
 use crate::world::World;
 
@@ -28,9 +27,22 @@ pub enum Enchantment {
     SilkTouch = 3,
     Sharpness = 4,
     Protection = 5,
+    #[cfg(feature="qa-camaras")]
+    Densidade = 6,
+    #[cfg(feature="qa-camaras")]
+    Ruptura = 7,
+    #[cfg(feature="qa-camaras")]
+    Ventania = 8,
+    // Cidade Ancestral QA (PR #154): proximo id livre. Com as
+    // Camaras QA os ids 6..=8 estao ocupados e ele e 9; sozinho,
+    // 6. O nivel no save nao depende deste id (ver pack/unpack).
+    #[cfg(feature="qa-cidade-ancestral")]
+    PassoVelado = 6 + 3 * (cfg!(feature="qa-camaras") as isize),
 }
 
-pub const ENCHANT_COUNT: usize = 6;
+pub const ENCHANT_COUNT: usize = 6
+    + 3 * (cfg!(feature="qa-camaras") as usize)
+    + (cfg!(feature="qa-cidade-ancestral") as usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnchantTarget {
@@ -62,17 +74,47 @@ pub const ENCHANT_DEFS: [EnchantDef; ENCHANT_COUNT] = [
     EnchantDef { enchant: Enchantment::SilkTouch, name: "Toque Suave", short: "TOQUE", max_level: 1, target: EnchantTarget::Tool, weight: 1, min_power: 15 },
     EnchantDef { enchant: Enchantment::Sharpness, name: "Afiação", short: "AFIA", max_level: 5, target: EnchantTarget::Weapon, weight: 10, min_power: 1 },
     EnchantDef { enchant: Enchantment::Protection, name: "Proteção", short: "PROT", max_level: 4, target: EnchantTarget::Armor, weight: 10, min_power: 1 },
+    #[cfg(feature="qa-camaras")]
+    EnchantDef { enchant: Enchantment::Densidade, name: "Densidade", short: "DENS", max_level: 5, target: EnchantTarget::Weapon, weight: 2, min_power: 10 },
+    #[cfg(feature="qa-camaras")]
+    EnchantDef { enchant: Enchantment::Ruptura, name: "Ruptura", short: "RUPT", max_level: 4, target: EnchantTarget::Weapon, weight: 2, min_power: 10 },
+    #[cfg(feature="qa-camaras")]
+    EnchantDef { enchant: Enchantment::Ventania, name: "Ventania", short: "VENT", max_level: 3, target: EnchantTarget::Weapon, weight: 2, min_power: 10 },
+    #[cfg(feature="qa-cidade-ancestral")]
+    EnchantDef { enchant: Enchantment::PassoVelado, name:"Passo velado", short:"PASSO", max_level:3, target:EnchantTarget::Armor, weight:1, min_power:1 },
 ];
 
 impl Enchantment {
     pub fn def(self) -> &'static EnchantDef {
         &ENCHANT_DEFS[self as usize]
     }
+    pub fn translation_key(self) -> &'static str {
+        match self {
+            #[cfg(feature="qa-camaras")]
+            Self::Densidade=>"techcraft.maca.densidade",
+            #[cfg(feature="qa-camaras")]
+            Self::Ruptura=>"techcraft.maca.ruptura",
+            #[cfg(feature="qa-camaras")]
+            Self::Ventania=>"techcraft.maca.ventania",
+            #[cfg(feature="qa-cidade-ancestral")]
+            Self::PassoVelado=>"techcraft.passo_velado",
+            Self::Efficiency=>"enchantment.minecraft.efficiency",
+            Self::Unbreaking=>"enchantment.minecraft.unbreaking",
+            Self::Fortune=>"enchantment.minecraft.fortune",
+            Self::SilkTouch=>"enchantment.minecraft.silk_touch",
+            Self::Sharpness=>"enchantment.minecraft.sharpness",
+            Self::Protection=>"enchantment.minecraft.protection",
+        }
+    }
     pub fn from_index(i: usize) -> Option<Self> {
         ENCHANT_DEFS.get(i).map(|d| d.enchant)
     }
     /// Fortuna e Toque Suave se excluem (clássico).
     pub fn conflicts(self, other: Self) -> bool {
+        #[cfg(feature="qa-camaras")]
+        if matches!((self,other),(Self::Densidade,Self::Ruptura)|(Self::Ruptura,Self::Densidade)) {
+            return true;
+        }
         matches!(
             (self, other),
             (Self::Fortune, Self::SilkTouch) | (Self::SilkTouch, Self::Fortune)
@@ -111,10 +153,22 @@ impl EnchantSet {
         self.levels.iter().map(|&l| l as u32).sum()
     }
     /// Empacota para o save: 4 bits por encantamento num u32.
+    /// Passo velado (Cidade Ancestral QA) mora nos bits livres
+    /// 14..16 do nibble do Toque Suave (maximo 1, so o bit 12):
+    /// os bits 24..32 ja sao do enfeite de armadura e dos
+    /// encantamentos das Camaras QA, e a posicao fixa faz o nivel
+    /// sobreviver com ou sem qa-camaras (o id muda, o bit nao).
     pub fn pack(&self) -> u32 {
         let mut out = 0u32;
         for (i, &l) in self.levels.iter().enumerate() {
-            out |= (l as u32 & 0xF) << (i * 4);
+            #[cfg(feature="qa-cidade-ancestral")]
+            if i == Enchantment::PassoVelado as usize {
+                out |= (l as u32) << 14;
+                continue;
+            }
+            // Os seis IDs anteriores conservam os 24 bits inferiores.
+            let shift = match i { 7 => 27, 8 => 30, _ => i * 4 };
+            out |= (l as u32) << shift;
         }
         out
     }
@@ -122,7 +176,17 @@ impl EnchantSet {
         let mut set = Self::new();
         for i in 0..ENCHANT_COUNT {
             if let Some(enchant) = Enchantment::from_index(i) {
-                set.set(enchant, ((packed >> (i * 4)) & 0xF) as u8);
+                #[cfg(feature="qa-cidade-ancestral")]
+                if enchant == Enchantment::PassoVelado {
+                    set.set(enchant, ((packed >> 14) & 3) as u8);
+                    continue;
+                }
+                // Toque Suave tem maximo 1: mascara de 1 bit para os
+                // bits 14..16 (Passo velado) nao o ligarem sozinhos.
+                let (shift, mask) = match i {
+                    3 => (12,1), 6 => (24,7), 7 => (27,7), 8 => (30,3), _ => (i*4,15)
+                };
+                set.set(enchant, ((packed >> shift) & mask) as u8);
             }
         }
         set
@@ -154,6 +218,17 @@ impl EnchantSet {
 /// O item pode receber este encantamento na mesa/bigorna?
 pub fn can_enchant(stack: ItemStack, enchant: Enchantment, registry: &ItemRegistry) -> bool {
     let Some(def) = registry.get(stack.item) else { return false };
+    #[cfg(feature="qa-cidade-ancestral")]
+    if enchant == Enchantment::PassoVelado { return false; } // exclusivo dos baús da cidade
+    if stack.item == ITEM_BOOK {
+        return true; // armazenar na mesa não depende do alvo final
+    }
+    #[cfg(feature="qa-camaras")]
+    {
+        let especial = matches!(enchant, Enchantment::Densidade | Enchantment::Ruptura | Enchantment::Ventania);
+        if stack.item == crate::camara_desafio::MACA { return especial || enchant == Enchantment::Unbreaking; }
+        if especial { return false; }
+    }
     match enchant.def().target {
         EnchantTarget::Tool => matches!(
             def.tool.map(|t| t.kind),
@@ -183,6 +258,9 @@ pub fn enchantability(stack: ItemStack, registry: &ItemRegistry) -> u32 {
             ArmorSlot::Helmet | ArmorSlot::Boots => 12,
             _ => 9,
         };
+    }
+    if stack.item == crate::item::ITEM_GOLDEN_SWORD {
+        return 22; // ouro: encantabilidade alta do clássico
     }
     match def.tool.map(|t| t.tier) {
         Some(1) => 15, // madeira
@@ -270,6 +348,10 @@ fn level_for(enchant: Enchantment, modified: u32) -> u8 {
     // Cada nível extra pede ~8 de nível modificado a mais.
     let step = match enchant {
         Enchantment::Efficiency | Enchantment::Sharpness => 8,
+        #[cfg(feature="qa-camaras")]
+        Enchantment::Densidade | Enchantment::Ruptura | Enchantment::Ventania => 8,
+        #[cfg(feature="qa-cidade-ancestral")]
+        Enchantment::PassoVelado => 10,
         Enchantment::Protection => 10,
         Enchantment::Unbreaking => 12,
         Enchantment::Fortune => 14,
@@ -285,9 +367,42 @@ fn level_for(enchant: Enchantment, modified: u32) -> u8 {
 /// As três opções da mesa para este item, determinísticas por
 /// (semente do jogador, posição da mesa, item, poder). Sem item
 /// encantável, devolve vazio.
+/// Níveis exigidos nas três linhas, sem misturar posição da mesa ou
+/// ID do item. A semente de encantamento Java é um inteiro com sinal.
+/// Isto não seleciona os encantamentos; só define o requisito de XP.
+fn table_level_requirements(seed: u64, shelves: u32) -> [u32; 3] {
+    const MULT: u64 = 0x5deece66d;
+    const MASK: u64 = (1 << 48) - 1;
+    let mut state = ((seed as i32 as i64 as u64) ^ MULT) & MASK;
+    let mut below = |bound: u32| {
+        loop {
+            state = state.wrapping_mul(MULT).wrapping_add(11) & MASK;
+            let sample = (state >> 17) as u32;
+            if bound.is_power_of_two() {
+                break ((sample as u64 * bound as u64) >> 31) as u32;
+            }
+            // Ignora a sobra acima do último múltiplo completo.
+            let value = sample % bound;
+            if sample - value <= i32::MAX as u32 - (bound - 1) {
+                break value;
+            }
+        }
+    };
+    let shelves = shelves.min(15);
+    std::array::from_fn(|row| {
+        let base = 1 + below(8) + shelves / 2 + below(shelves + 1);
+        let requirement = match row {
+            0 => (base / 3).max(1),
+            1 => base * 2 / 3 + 1,
+            _ => base.max(2 * shelves),
+        };
+        if requirement >= row as u32 + 1 { requirement } else { 0 }
+    })
+}
+
 pub fn enchant_options(
     seed: u64,
-    table: IVec3,
+    _table: IVec3,
     stack: ItemStack,
     power: u32,
     registry: &ItemRegistry,
@@ -297,24 +412,15 @@ pub fn enchant_options(
     }
     let power = power.min(15);
     let mut options = Vec::with_capacity(3);
-    for slot in 0..3usize {
+    for (slot, requirement) in table_level_requirements(seed, power).into_iter().enumerate() {
+        if requirement == 0 {
+            continue;
+        }
         let mut rng = Rng(hash64(
-            seed ^ (table.x as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                ^ (table.y as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
-                ^ (table.z as i64 as u64).wrapping_mul(0x1656_6679_19E3_779D)
-                ^ (stack.item.0 as u64).wrapping_mul(0x85EB_CA6B)
+            seed ^ (stack.item.0 as u64).wrapping_mul(0x85EB_CA6B)
                 ^ (slot as u64).wrapping_mul(0x27D4_EB2F)
                 ^ (power as u64).wrapping_mul(0x9FB2_1C65),
         ));
-        // Requisito clássico aproximado: base cresce com as estantes;
-        // opção 3 com 15 estantes pede 30.
-        let base = 1 + rng.below(8) + power / 2 + rng.below(power + 1);
-        let requirement = match slot {
-            0 => (base / 3).max(1),
-            1 => base * 2 / 3 + 1,
-            _ => base.max(power * 2),
-        }
-        .max(1);
         let modified = requirement + enchantability(stack, registry) / 2 + rng.below(6);
         // Candidatos aplicáveis que cabem no nível modificado.
         let candidates: Vec<&EnchantDef> = ENCHANT_DEFS
@@ -403,6 +509,9 @@ pub fn apply_enchant_option(
     creative: bool,
 ) -> Option<EnchantOption> {
     let mut stack = state.item?;
+    if stack.count != 1 || !stack.enchants.is_empty() || option.result.is_empty() {
+        return None;
+    }
     if !creative {
         if experience.level < option.requirement {
             return None;
@@ -417,6 +526,9 @@ pub fn apply_enchant_option(
         let left = lapis.count - option.lapis_cost as u8;
         state.lapis = if left == 0 { None } else { Some(ItemStack { count: left, ..lapis }) };
     }
+    if stack.item == ITEM_BOOK {
+        stack.item = ITEM_ENCHANTED_BOOK;
+    }
     stack.enchants = option.result;
     state.item = Some(stack);
     *enchant_seed = hash64(*enchant_seed ^ 0xE7C4_2026_1212);
@@ -430,14 +542,36 @@ pub fn apply_enchant_option(
 pub fn repair_material(stack: ItemStack, registry: &ItemRegistry) -> Option<ItemId> {
     use crate::item::*;
     let def = registry.get(stack.item)?;
+    // Élitros ocupam o peito, mas não herdam o reparo da armadura.
+    if stack.item == ITEM_ELYTRA {
+        return Some(ITEM_PHANTOM_MEMBRANE);
+    }
     if def.armor.is_some() {
-        return Some(ITEM_IRON_INGOT);
+        // Capacete de tartaruga repara com escama (clássico).
+        if stack.item == ITEM_TURTLE_HELMET {
+            return Some(ITEM_TURTLE_SCUTE);
+        }
+        return Some(match stack.item {
+            ITEM_LEATHER_HELMET | ITEM_LEATHER_CHESTPLATE | ITEM_LEATHER_LEGGINGS
+            | ITEM_LEATHER_BOOTS => ITEM_LEATHER,
+            ITEM_GOLDEN_HELMET | ITEM_GOLDEN_CHESTPLATE | ITEM_GOLDEN_LEGGINGS
+            | ITEM_GOLDEN_BOOTS => ITEM_GOLD_INGOT,
+            ITEM_DIAMOND_HELMET | ITEM_DIAMOND_CHESTPLATE | ITEM_DIAMOND_LEGGINGS
+            | ITEM_DIAMOND_BOOTS => ITEM_DIAMOND,
+            ITEM_NETHERITE_HELMET | ITEM_NETHERITE_CHESTPLATE | ITEM_NETHERITE_LEGGINGS
+            | ITEM_NETHERITE_BOOTS => ITEM_NETHERITE_INGOT,
+            _ => ITEM_IRON_INGOT,
+        });
+    }
+    if stack.item == ITEM_GOLDEN_SWORD {
+        return Some(ITEM_GOLD_INGOT);
     }
     match def.tool.map(|t| t.tier) {
         Some(1) => Some(ITEM_PLANKS),
         Some(2) => Some(ITEM_COBBLESTONE),
         Some(3) => Some(ITEM_IRON_INGOT),
         Some(4) => Some(ITEM_DIAMOND),
+        Some(5) => Some(ITEM_NETHERITE_INGOT),
         _ => None,
     }
 }
@@ -447,6 +581,53 @@ fn max_durability(stack: ItemStack, registry: &ItemRegistry) -> Option<u16> {
     def.tool
         .map(|t| t.max_durability)
         .or_else(|| def.armor.map(|a| a.max_durability))
+}
+
+/// Um livro armazena a magia, sem exigir a durabilidade de um segundo
+/// exemplar. O custo por nível é o custo de livro dos seis encantamentos
+/// suportados. Não há penalidade acumulada de trabalhos nesta versão.
+fn merge_enchanted_book(
+    mut output: ItemStack, book: ItemStack, registry: &ItemRegistry,
+) -> Option<(ItemStack, u32)> {
+    if output.count != 1 || book.count != 1 || book.enchants.is_empty()
+        || book.durability.is_some() || book.shulker_box.is_some() {
+        return None;
+    }
+    if output.item == ITEM_BOOK { return None; }
+    let mut cost = 0;
+    let mut changed = false;
+    for (enchant, level) in book.enchants.iter() {
+        let applicable = output.item == ITEM_ENCHANTED_BOOK || match enchant {
+            Enchantment::Unbreaking => registry.get(output.item)
+                .and_then(|def| def.max_durability()).is_some(),
+            Enchantment::Protection => registry.get(output.item)
+                .and_then(|def| def.armor).is_some_and(|armor| armor.points > 0),
+            _ => can_enchant(output, enchant, registry),
+        };
+        if !applicable {
+            continue;
+        }
+        if output.enchants.iter().any(|(other, _)| other.conflicts(enchant)) {
+            cost += 1;
+            continue;
+        }
+        let current = output.enchants.level(enchant);
+        let combined = if current == level {
+            (level + 1).min(enchant.def().max_level)
+        } else {
+            current.max(level)
+        };
+        if combined == current { continue; }
+        output.enchants.set(enchant, combined);
+        changed = true;
+        let per_level = match enchant {
+            Enchantment::Fortune => 2,
+            Enchantment::SilkTouch => 4,
+            _ => 1,
+        };
+        cost += u32::from(combined) * per_level;
+    }
+    changed.then_some((output, cost))
 }
 
 /// Resultado previsto da bigorna (o que a UI mostra na saída).
@@ -469,6 +650,8 @@ pub const ANVIL_MAX_COST: u32 = 39;
 /// - direita = mesmo item: durabilidades somam + 12% de bônus, os
 ///   encantamentos fundem (igual sobe 1, conflito fica fora), custo
 ///   pelos encantamentos envolvidos;
+/// - direita = livro encantado: aplica só o que é compatível, sem reparar,
+///   com custo de livro. Sem uma mudança válida não consome o livro;
 /// - renomear custa 1 nível a mais (ou 1 sozinho).
 pub fn anvil_preview(
     left: ItemStack,
@@ -476,13 +659,28 @@ pub fn anvil_preview(
     rename: &str,
     registry: &ItemRegistry,
 ) -> Option<AnvilPreview> {
-    let max_dur = max_durability(left, registry)?;
+    let def = registry.get(left.item)?;
+    let new_name = crate::item::ItemName::new(rename).filter(|&name| {
+        if let Some(current) = left.name {
+            return name != current;
+        }
+        // O campo da bigorna recebe letras maiúsculas da UI. Compare
+        // também com a forma que ela consegue digitar do nome padrão.
+        // A mesma tabela usada na UI já é inicializada na abertura.
+        let display = crate::vanilla_data::display_name_or(def.name);
+        !name.as_str().eq_ignore_ascii_case(display)
+    });
     let mut output = left;
     let mut cost = 0u32;
     let mut right_consumed = 0u8;
     let mut did_something = false;
 
-    if let Some(right) = right {
+    if let Some(book) = right.filter(|stack| stack.item == ITEM_ENCHANTED_BOOK) {
+        (output, cost) = merge_enchanted_book(left, book, registry)?;
+        right_consumed = 1;
+        did_something = true;
+    } else if let Some(right) = right {
+        let max_dur = max_durability(left, registry)?;
         if Some(right.item) == repair_material(left, registry) && right.item != left.item {
             let current = left.durability.unwrap_or(max_dur);
             if current >= max_dur {
@@ -506,7 +704,7 @@ pub fn anvil_preview(
             let bonus = max_dur as u32 * 12 / 100;
             let combined = (left_dur + right_dur + bonus).min(max_dur as u32);
             let changed_enchants = output.enchants.merge(&right.enchants);
-            if combined == left_dur && changed_enchants == 0 && rename.is_empty() {
+            if combined == left_dur && changed_enchants == 0 && new_name.is_none() {
                 return None;
             }
             output.durability = Some(combined as u16);
@@ -518,9 +716,8 @@ pub fn anvil_preview(
         }
     }
 
-    let rename = rename.trim();
-    if !rename.is_empty() {
-        output.name = crate::item::ItemName::new(rename);
+    if let Some(new_name) = new_name {
+        output.name = Some(new_name);
         cost += 1;
         did_something = true;
     }
@@ -598,5 +795,176 @@ pub fn wear_anvil(world: &mut World, pos: IVec3, roll: f32) -> bool {
     } else {
         world.set_block(pos, BlockId(crate::block::ANVIL.0 + damage as u16 + 1));
         false
+    }
+}
+
+#[cfg(test)]
+mod elytra_repair_tests {
+    use super::*;
+    use crate::item::{ITEM_ELYTRA,ITEM_PHANTOM_MEMBRANE,ITEM_IRON_INGOT,ITEM_CHORUS_FLOWER};
+    use crate::drops::DroppedItem;
+
+    #[test]
+    fn bigorna_nao_aceita_ferro_e_gasta_so_membranas_e_niveis_necessarios() {
+        let reg=ItemRegistry::new();
+        let mut elytra=ItemStack::new(&reg,ITEM_ELYTRA,1);
+        elytra.durability=Some(108);
+        elytra.enchants.set(Enchantment::Unbreaking,2);
+        let iron=ItemStack::new(&reg,ITEM_IRON_INGOT,8);
+        assert!(anvil_preview(elytra,Some(iron),"",&reg).is_none());
+        let membrane=ItemStack::new(&reg,ITEM_PHANTOM_MEMBRANE,8);
+        let mut anvil=AnvilState {left:Some(elytra),right:Some(membrane),rename:String::new()};
+        let mut xp=Experience::new();
+        let preview=anvil.preview(&reg).unwrap();
+        assert_eq!(preview.output.durability,Some(432));
+        assert_eq!(preview.level_cost,3);
+        assert_eq!(preview.right_consumed,3);
+        assert!(anvil.apply(&mut xp,false,&reg).is_none());
+        assert_eq!(anvil.left,Some(elytra));
+        assert_eq!(anvil.right,Some(membrane));
+        xp.add(500);
+        let before=xp.level;
+        let output=anvil.apply(&mut xp,false,&reg).unwrap();
+        assert_eq!(output.enchants,elytra.enchants);
+        assert_eq!(output.durability,Some(432));
+        assert_eq!(anvil.right.unwrap().count,5);
+        assert_eq!(xp.level,before-3);
+        assert!(anvil_preview(output,Some(membrane),"",&reg).is_none());
+    }
+
+    #[test]
+    fn salva_membrana_sem_perder_arquivo_com_flor_do_coro() {
+        use crate::{math::IVec3, save::{game_from_bytes,save_version_of,world_to_bytes,
+            SAVE_VERSION_CHORUS_FLOWER,SAVE_VERSION_ELYTRA_REPAIR}};
+        let reg=ItemRegistry::new();
+        let mut world=World::new(61);
+        let a=DroppedItem::from_block(ItemStack::new(&reg,ITEM_CHORUS_FLOWER,1),IVec3::new(0,90,0));
+        let b=DroppedItem::from_block(ItemStack::new(&reg,ITEM_PHANTOM_MEMBRANE,3),IVec3::new(0,90,1));
+        world.set_drop_records(&[a.clone()],&reg).unwrap();
+        let before=world_to_bytes(&world);
+        assert_eq!(save_version_of(&before),Some(SAVE_VERSION_CHORUS_FLOWER));
+        world.set_drop_records(&[a,b],&reg).unwrap();
+        let bytes=world_to_bytes(&world);
+        assert_eq!(save_version_of(&bytes),Some(SAVE_VERSION_ELYTRA_REPAIR));
+        let restored=game_from_bytes(&bytes).unwrap().world;
+        assert_eq!(restored.drop_records()[0].stack.item,ITEM_CHORUS_FLOWER);
+        assert_eq!(restored.drop_records()[1].stack.item,ITEM_PHANTOM_MEMBRANE);
+        assert_eq!(restored.drop_records()[1].stack.count,3);
+        assert_eq!(world_to_bytes(&restored),bytes);
+    }
+}
+
+#[cfg(test)]
+mod enchanted_book_tests {
+    use super::*;
+    use crate::item::{ITEM_IRON_PICKAXE, ITEM_STICK};
+
+    fn book(reg: &ItemRegistry, enchants: &[(Enchantment, u8)]) -> ItemStack {
+        let mut book = ItemStack::new(reg, ITEM_ENCHANTED_BOOK, 1);
+        for &(enchant, level) in enchants {
+            book.enchants.set(enchant, level);
+        }
+        book
+    }
+
+    #[test]
+    fn bigorna_transfere_so_o_compativel_e_mantem_o_desgaste() {
+        let reg = ItemRegistry::new();
+        let mut left = ItemStack::new(&reg, ITEM_IRON_PICKAXE, 1);
+        left.durability = Some(4);
+        left.enchants.set(Enchantment::Fortune, 3);
+        let right = book(&reg, &[
+            (Enchantment::Efficiency, 2),
+            (Enchantment::SilkTouch, 1),
+            (Enchantment::Protection, 2),
+        ]);
+        let preview = anvil_preview(left, Some(right), "", &reg).unwrap();
+        assert_eq!(preview.output.durability, Some(4));
+        assert_eq!(preview.output.enchants.level(Enchantment::Efficiency), 2);
+        assert_eq!(preview.output.enchants.level(Enchantment::Fortune), 3);
+        assert_eq!(preview.output.enchants.level(Enchantment::SilkTouch), 0);
+        assert_eq!(preview.output.enchants.level(Enchantment::Protection), 0);
+        assert_eq!(preview.level_cost, 3);
+        assert_eq!(preview.right_consumed, 1);
+        let empty = ItemStack::new(&reg, ITEM_ENCHANTED_BOOK, 1);
+        assert_eq!(anvil_preview(left, Some(empty), "", &reg), None);
+        let stick = ItemStack::new(&reg, ITEM_STICK, 1);
+        assert_eq!(anvil_preview(stick, Some(right), "", &reg), None);
+    }
+
+    #[test]
+    fn bigorna_combina_dois_livros_e_nao_empilha_livros_identicos() {
+        let reg = ItemRegistry::new();
+        let one = book(&reg, &[(Enchantment::Sharpness, 1)]);
+        assert!(!one.can_merge(&one, &reg));
+        let out = anvil_preview(one, Some(one), "", &reg).unwrap();
+        assert_eq!(out.output.item, ITEM_ENCHANTED_BOOK);
+        assert_eq!(out.output.enchants.level(Enchantment::Sharpness), 2);
+        assert_eq!(out.level_cost, 2);
+        assert!(out.output.durability.is_none());
+    }
+}
+
+#[cfg(test)]
+mod table_requirements_tests {
+    use super::*;
+    use crate::item::{ITEM_COBBLESTONE, ITEM_IRON_PICKAXE, ITEM_IRON_SWORD};
+
+    #[test]
+    fn mesa_ofertas_xp_por_semente_e_estantes() {
+        // Vetores gerados com java.util.Random do JDK, sem arquivos Mojang.
+        const ORACLE: [(i32, u32, [u32; 3]); 14] = [
+            (0, 0, [2,2,6]), (0, 15, [8,13,30]),
+            (1, 0, [2,3,0]), (1, 2, [2,4,4]),
+            (-1, 0, [1,0,6]), (-1, 1, [1,2,7]),
+            (42, 2, [2,7,5]), (42, 14, [5,19,28]),
+            (i32::MIN, 0, [1,3,5]), (i32::MIN, 15, [5,11,30]),
+            (i32::MAX, 7, [5,11,15]), (i32::MAX, 15, [8,19,30]),
+            (123456789, 10, [5,8,20]), (123456789, 14, [4,11,28]),
+        ];
+        let registry = ItemRegistry::new();
+        let sword = ItemStack::new(&registry, ITEM_IRON_SWORD, 1);
+        let pick = ItemStack::new(&registry, ITEM_IRON_PICKAXE, 1);
+        let stone = ItemStack::new(&registry, ITEM_COBBLESTONE, 1);
+        let a = IVec3::new(0, 42, 0);
+        let b = IVec3::new(113, 43, -17);
+        for (seed, power, expected) in ORACLE {
+            let seed = seed as u32 as u64;
+            assert_eq!(table_level_requirements(seed, power), expected);
+            let offers = enchant_options(seed, a, sword, power, &registry);
+            assert_eq!(offers, enchant_options(seed, b, sword, power, &registry));
+            for item in [sword, pick] {
+                let mut rows = [0; 3];
+                for offer in enchant_options(seed, b, item, power, &registry) {
+                    assert_eq!(offer.level_cost, offer.slot as u32 + 1);
+                    assert_eq!(offer.lapis_cost, offer.level_cost);
+                    rows[offer.slot] = offer.requirement;
+                }
+                assert_eq!(rows, expected);
+            }
+            assert!(enchant_options(seed, b, stone, power, &registry).is_empty());
+        }
+        assert_eq!(table_level_requirements(42, 15), table_level_requirements(42, 80));
+
+        // A linha intermediária vazia não deve baratear nem deslocar a terceira.
+        let mut seed = u32::MAX as u64;
+        let offers = enchant_options(seed, a, sword, 0, &registry);
+        assert_eq!(offers.iter().map(|o| o.slot).collect::<Vec<_>>(), [0, 2]);
+        let last = offers.iter().find(|o| o.slot == 2).unwrap();
+        let mut station = EnchantingState::new();
+        station.item = Some(sword);
+        station.lapis = Some(ItemStack::new(&registry, ITEM_LAPIS, 4));
+        let mut xp = Experience::default();
+        xp.level = 5;
+        assert!(apply_enchant_option(&mut station, last, &mut xp, &mut seed, false).is_none());
+        assert_eq!(station.item, Some(sword));
+        assert_eq!(station.lapis.unwrap().count, 4);
+        assert_eq!(seed, u32::MAX as u64);
+        xp.level = 6;
+        assert!(apply_enchant_option(&mut station, last, &mut xp, &mut seed, false).is_some());
+        assert_eq!(xp.level, 3);
+        assert_eq!(station.lapis.unwrap().count, 1);
+        assert_ne!(seed, u32::MAX as u64);
+        println!("ENCHANT_LEVEL_ROWS_OK jdk_cases=14 sparse_rows=1 stable_tables=1 survival_cost=3");
     }
 }

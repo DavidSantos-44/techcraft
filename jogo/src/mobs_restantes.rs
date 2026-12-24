@@ -1,0 +1,546 @@
+//! Mobs vanilla restantes (Java 1.21.1): allay, axolote e cabra.
+//! A lula brilhante já existia completa (mob, tinta brilhante,
+//! placa/moldura brilhantes); aqui entram os três que faltavam.
+//! Código e desenho próprios, sem assets.
+//!
+//! IDs: itens a partir de 2000 em `item.rs` (chifre de cabra e
+//! balde de axolote; nenhum bloco novo é necessário); tiles
+//! 1090..=1098 no fim do atlas em `texture.rs` (depois da
+//! arqueologia, 1044..=1089), sem deslocar índice existente.
+//!
+//! Comportamentos (modelo clássico, contidos ao motor daqui):
+//! - Allay: voa; com um item dado pelo jogador, busca itens iguais
+//!   no chão num raio grande, coleta e entrega perto do jogador;
+//!   dança perto de toca-discos tocando e, dançando, um fragmento
+//!   de ametista o duplica (recarga longa). Nasce preso na jaula
+//!   do posto de saqueadores, como no clássico.
+//! - Axolote: nada em água subterrânea com musgo (lush caves),
+//!   caça aquáticos, finge de morto ao apanhar (regenera parado),
+//!   cabe num balde de água e, ao matar uma presa, concede
+//!   regeneração ao jogador próximo. Reproduz com balde de peixe
+//!   tropical (o balde vazio volta).
+//! - Cabra: montanha, pula alto, dá cabeçada (prepara e investe);
+//!   bater a investida em bloco sólido pode arrancar um chifre;
+//!   ordenha com balde e reproduz com trigo. A variante que
+//!   berra (rara) investe com mais frequência e empurra mais.
+
+use crate::mobs::MobKind;
+
+// ---- Allay ----------------------------------------------------------------
+
+pub const ALLAY_HEALTH: f32 = 20.0;
+/// Raio em que procura itens iguais no chão (clássico: 32).
+pub const ALLAY_SEARCH_RANGE: f32 = 32.0;
+/// Distância do toca-discos em que dança (contido; o clássico
+/// ouve bloco musical a 16).
+pub const ALLAY_DANCE_RANGE: f32 = 16.0;
+/// Recarga da duplicação com ametista (clássico: 5 min).
+pub const ALLAY_DUPLICATE_COOLDOWN_SECS: f32 = 300.0;
+pub const ALLAY_FLY_SPEED: f32 = 4.6;
+pub const ALLAY_COLLECT_SPEED: f32 = 6.0;
+
+// ---- Axolote --------------------------------------------------------------
+
+pub const AXOLOTL_HEALTH: f32 = 14.0;
+pub const AXOLOTL_DAMAGE: f32 = 2.0;
+/// Tempo fingindo de morto (clássico: 10 s).
+pub const AXOLOTL_PLAY_DEAD_SECS: f32 = 10.0;
+/// Regeneração concedida ao jogador ao matar uma presa
+/// (clássico: Regeneração I por 5 s; também limpa fadiga de
+/// mineração, aplicado pela casca).
+pub const AXOLOTL_HELP_REGEN_SECS: f32 = 5.0;
+/// Fora d'água sufoca depois disso (clássico: 5 min).
+pub const AXOLOTL_AIR_SECS: f32 = 300.0;
+/// Variantes de cor: rosa, marrom, dourado, ciano e azul (raro).
+pub const AXOLOTL_VARIANTS: u8 = 5;
+pub const AXOLOTL_VARIANT_NAMES: [&str; 5] = ["rosa", "marrom", "dourado", "ciano", "azul"];
+/// Tint multiplicativo do modelo por variante (tile base rosa).
+pub const AXOLOTL_VARIANT_TINTS: [[f32; 3]; 5] = [
+    [1.0, 1.0, 1.0],
+    [0.72, 0.52, 0.38],
+    [1.05, 0.82, 0.30],
+    [0.45, 0.85, 0.90],
+    [0.35, 0.45, 1.05],
+];
+
+/// Variante sorteada no nascimento: as quatro comuns dividem
+/// quase tudo; o azul é o raro do clássico (1 em 1200).
+pub fn axolotl_variant_from_roll(roll: u64) -> u8 {
+    if roll % 1200 == 0 {
+        4
+    } else {
+        (roll % 4) as u8
+    }
+}
+
+/// Presa aquática do axolote (clássico: lulas, afogado,
+/// guardiões; peixes aqui são entidades próprias do cod.rs e
+/// ficam fora — limitação assumida).
+pub fn axolotl_prey(kind: MobKind) -> bool {
+    matches!(
+        kind,
+        MobKind::Squid
+            | MobKind::GlowSquid
+            | MobKind::Drowned
+            | MobKind::Guardian
+            | MobKind::ElderGuardian
+    )
+}
+
+// ---- Cabra ----------------------------------------------------------------
+
+pub const GOAT_HEALTH: f32 = 10.0;
+pub const GOAT_RAM_DAMAGE: f32 = 2.0;
+/// Alcance em que decide investir no jogador.
+pub const GOAT_RAM_RANGE: f32 = 16.0;
+pub const GOAT_RAM_SPEED: f32 = 11.0;
+/// Tempo abaixando a cabeça antes de investir.
+pub const GOAT_RAM_PREPARE_SECS: f32 = 0.8;
+/// Recarga entre investidas (a que berra investe bem mais).
+pub const GOAT_RAM_COOLDOWN_SECS: (f32, f32) = (14.0, 30.0);
+pub const GOAT_SCREAMING_COOLDOWN_SECS: (f32, f32) = (4.0, 10.0);
+/// Chance de nascer berrando (clássico: 2%).
+pub fn goat_screaming_from_roll(roll: u64) -> bool {
+    roll % 50 == 0
+}
+/// Chifres ao nascer: quase sempre dois, às vezes um.
+pub fn goat_horns_from_roll(roll: u64) -> u8 {
+    if roll % 10 == 0 {
+        1
+    } else {
+        2
+    }
+}
+/// Bater a investida em bloco sólido arranca um chifre com esta
+/// chance (o clássico garante quando bate em pedra/madeira etc.;
+/// aqui metade das batidas, para não zerar os dois de uma vez).
+pub fn horn_drops_from_roll(roll: u64) -> bool {
+    roll % 2 == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drops::DroppedItem;
+    use crate::item::{ItemRegistry, ItemStack, ITEM_AMETHYST_SHARD, ITEM_DIRT, ITEM_STONE};
+    use crate::math::{IVec3, Vec3};
+    use crate::mobs::{mob_def, update_mobs_full, Mob, MobOutcome, Spawner};
+    use crate::world::World;
+
+    fn arena(floor: crate::block::BlockId) -> World {
+        let mut world = World::new(7);
+        for x in -40..=40 {
+            for z in -40..=40 {
+                world.set_block_quiet(IVec3::new(x, 100, z), floor);
+            }
+        }
+        world
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step(
+        world: &World,
+        mobs: &mut Vec<Mob>,
+        player: Vec3,
+        sun: f32,
+        jukebox: Option<Vec3>,
+        ground: &mut Vec<DroppedItem>,
+    ) -> MobOutcome {
+        update_mobs_full(
+            mobs, world, player, true, sun, 0.05, false, None, None, None, jukebox, ground,
+            crate::golfinho::PlayerWater::Dry, false, |_| {},
+        )
+    }
+
+    #[test]
+    fn regras_puras_dos_tres() {
+        assert_eq!(axolotl_variant_from_roll(0), 4); // azul raro
+        assert!(axolotl_variant_from_roll(7) < 4);
+        assert!(axolotl_prey(MobKind::GlowSquid));
+        assert!(axolotl_prey(MobKind::Drowned));
+        assert!(!axolotl_prey(MobKind::Pig));
+        assert!(!axolotl_prey(MobKind::Axolotl));
+        assert!(goat_screaming_from_roll(100));
+        assert!(!goat_screaming_from_roll(101));
+        assert_eq!(goat_horns_from_roll(20), 1);
+        assert_eq!(goat_horns_from_roll(21), 2);
+        assert_eq!(mob_def(MobKind::Allay).max_health, 20.0);
+        assert_eq!(mob_def(MobKind::Axolotl).max_health, 14.0);
+        assert_eq!(mob_def(MobKind::Goat).max_health, 10.0);
+    }
+
+    #[test]
+    fn allay_voa_coleta_item_igual_e_entrega_ao_jogador() {
+        let world = arena(crate::block::GRASS);
+        let registry = ItemRegistry::new();
+        let player = Vec3::new(0.5, 101.0, 0.5);
+        let mut allay = Mob::new(MobKind::Allay, Vec3::new(0.5, 103.0, 0.5), 5);
+        // Sem item dado não coleta nada.
+        let mut ground = vec![DroppedItem::new(
+            ItemStack::new(&registry, ITEM_DIRT, 3),
+            Vec3::new(6.5, 101.3, 0.5),
+            Vec3::ZERO,
+        )];
+        ground[0].pickup_delay = 0.0;
+        let mut mobs = vec![allay];
+        for _ in 0..40 {
+            step(&world, &mut mobs, player, 0.5, None, &mut ground);
+        }
+        assert_eq!(ground.len(), 1, "sem item dado não coleta");
+        // Dá terra ao allay: ele busca a terra no chão (ignora a
+        // pedra ao lado) e entrega perto do jogador.
+        allay = mobs.remove(0);
+        assert!(allay.give_allay_item(ItemStack::new(&registry, ITEM_DIRT, 1), 64));
+        assert!(!allay.give_allay_item(ItemStack::new(&registry, ITEM_STONE, 1), 64));
+        let mut stone = DroppedItem::new(
+            ItemStack::new(&registry, ITEM_STONE, 2),
+            Vec3::new(4.5, 101.3, 0.5),
+            Vec3::ZERO,
+        );
+        stone.pickup_delay = 0.0;
+        ground.push(stone);
+        let mut mobs = vec![allay];
+        let mut delivered = false;
+        for _ in 0..600 {
+            step(&world, &mut mobs, player, 0.5, None, &mut ground);
+            if ground.iter().any(|d| {
+                d.stack.item == ITEM_DIRT && (d.pos - player).length() < 3.0 && d.pos.x < 3.0
+            }) {
+                delivered = true;
+                break;
+            }
+        }
+        assert!(delivered, "allay não entregou; chão: {:?}", ground.iter().map(|d| (d.stack.item, d.stack.count, d.pos)).collect::<Vec<_>>());
+        // A pedra ficou onde estava; a terra entregue é a coletada.
+        assert!(ground.iter().any(|d| d.stack.item == ITEM_STONE && d.stack.count == 2));
+        assert!(mobs[0].allay_carry().is_none());
+        assert_eq!(mobs[0].allay_given().map(|s| s.item), Some(ITEM_DIRT));
+        // Mão vazia devolve o item dado.
+        let back = mobs[0].take_allay_item().expect("item dado de volta");
+        assert_eq!(back.item, ITEM_DIRT);
+        assert!(mobs[0].allay_given().is_none());
+    }
+
+    #[test]
+    fn compact_carrier_allay_real_exchange_colect_and_exact_old_return(){
+        use crate::item::{Inventory,ItemName};
+        let world=arena(crate::block::GRASS);let reg=ItemRegistry::new();
+        let plain=ItemStack::new(&reg,ITEM_DIRT,3);
+        let named=ItemStack{name:ItemName::new("Terra nomeada"),..plain};
+        let mut allay=Mob::new(MobKind::Allay,Vec3::new(0.5,103.,0.5),510);
+        assert!(!allay.give_allay_item(named,64));assert!(allay.allay_given().is_none());
+        assert!(allay.give_allay_item(plain,64));let original=allay.allay_given().unwrap();
+        let mut inventory=Inventory::new();inventory.slots[0]=Some(named);let before=inventory.slots;
+        assert!(allay.exchange_allay_item(&mut inventory,false).is_none());assert_eq!(inventory.slots,before);assert_eq!(allay.allay_given(),Some(original));
+        let mut ground=vec![DroppedItem::new(named,Vec3::new(0.5,103.3,0.5),Vec3::ZERO),
+            DroppedItem::new(plain,Vec3::new(1.0,103.3,0.5),Vec3::ZERO)];
+        for d in &mut ground{d.pickup_delay=0.;}
+        let mut mobs=vec![allay];let far=Vec3::new(20.,101.,0.5);
+        step(&world,&mut mobs,far,0.5,None,&mut ground);
+        assert_eq!(mobs[0].allay_carry(),Some(plain));assert_eq!(ground.len(),1);assert_eq!(ground[0].stack,named);
+        // Changing the presented item before delivery cannot merge a
+        // different ItemId into the old carried pile.
+        let stones=ItemStack::new(&reg,ITEM_STONE,2);inventory.slots[0]=Some(stones);
+        assert_eq!(mobs[0].exchange_allay_item(&mut inventory,false),Some(Some(original)));
+        assert_eq!(inventory.slots[0],Some(ItemStack{count:1,..stones}));
+        let pos=mobs[0].pos+Vec3::new(0.,0.3,0.);
+        let mut d=DroppedItem::new(stones,pos,Vec3::ZERO);d.pickup_delay=0.;ground.push(d);
+        let near=mobs[0].pos-Vec3::new(0.,0.9,0.);
+        step(&world,&mut mobs,near,0.5,None,&mut ground);
+        assert!(mobs[0].allay_carry().is_none());assert!(ground.iter().any(|d|d.stack==plain));
+        assert!(ground.iter().any(|d|d.stack==stones));assert!(ground.iter().any(|d|d.stack==named));
+        // Removing the handed item cannot strand a previous carried one.
+        mobs[0].restore_allay_carry(Some(plain));
+        assert_eq!(mobs[0].take_allay_item(),Some(ItemStack{count:1,..stones}));
+        let near=mobs[0].pos-Vec3::new(0.,0.9,0.);
+        let prior=ground.iter().filter(|d|d.stack==plain).count();
+        step(&world,&mut mobs,near,0.5,None,&mut ground);
+        assert!(mobs[0].allay_carry().is_none());assert_eq!(ground.iter().filter(|d|d.stack==plain).count(),prior+1);
+        let prior=inventory.slots;
+        assert_eq!(mobs[0].exchange_allay_item(&mut inventory,true),Some(None));assert_eq!(inventory.slots,prior);
+        println!("COMPACT_CARRIER_ALLAY_OK reject_given=1 reject_exchange=1 ground_named_exact=1 ordinary_collect=1 old_return=1 mixed_item_refused=1 empty_hand_delivery=1 creative_preserved=1");
+    }
+
+    #[test]
+    fn allay_danca_com_jukebox_e_duplica_com_ametista() {
+        let world = arena(crate::block::GRASS);
+        let player = Vec3::new(0.5, 101.0, 0.5);
+        let mut mobs = vec![Mob::new(MobKind::Allay, Vec3::new(2.5, 103.0, 0.5), 6)];
+        let mut ground = Vec::new();
+        // Sem música: não dança, ametista não duplica.
+        step(&world, &mut mobs, player, 0.5, None, &mut ground);
+        assert!(!mobs[0].allay_dancing());
+        assert!(!mobs[0].try_duplicate_allay());
+        // Toca-discos tocando perto: dança e duplica uma vez.
+        let jukebox = Some(Vec3::new(4.5, 101.5, 0.5));
+        step(&world, &mut mobs, player, 0.5, jukebox, &mut ground);
+        assert!(mobs[0].allay_dancing());
+        assert!(mobs[0].try_duplicate_allay());
+        // Recarga longa bloqueia a segunda duplicação.
+        assert!(!mobs[0].try_duplicate_allay());
+        // Longe do toca-discos não dança.
+        let mut far = vec![Mob::new(MobKind::Allay, Vec3::new(35.5, 103.0, 0.5), 7)];
+        step(&world, &mut far, player, 0.5, jukebox, &mut ground);
+        assert!(!far[0].allay_dancing());
+        let _ = ITEM_AMETHYST_SHARD;
+    }
+
+    #[test]
+    fn allay_morto_devolve_item_dado_e_coletado() {
+        let registry = ItemRegistry::new();
+        let mut allay = Mob::new(MobKind::Allay, Vec3::ZERO, 8);
+        assert!(allay.give_allay_item(ItemStack::new(&registry, ITEM_DIRT, 1), 64));
+        allay.restore_allay_carry(Some(ItemStack::new(&registry, ITEM_DIRT, 5)));
+        let (stacks, xp) = allay.death_loot_all(&registry);
+        assert!(stacks.iter().any(|s| s.item == ITEM_DIRT && s.count == 1));
+        assert!(stacks.iter().any(|s| s.item == ITEM_DIRT && s.count == 5));
+        assert!((1..=3).contains(&xp));
+    }
+
+    fn pool() -> World {
+        // Piscina subterrânea com musgo: lush cave contida.
+        let mut world = World::new(7);
+        for x in -16..=16 {
+            for z in -16..=16 {
+                world.set_block_quiet(IVec3::new(x, 60, z), crate::cavernas::MOSS_BLOCK);
+                for y in 61..=64 {
+                    world.set_block_quiet(IVec3::new(x, y, z), crate::block::WATER);
+                }
+            }
+        }
+        world
+    }
+
+    #[test]
+    fn axolote_nada_caca_aquatico_e_concede_regeneracao() {
+        let world = pool();
+        let player = Vec3::new(0.5, 62.0, 6.5);
+        let mut squid = Mob::new(MobKind::GlowSquid, Vec3::new(0.5, 62.0, 0.5), 11);
+        squid.health = 2.0; // um golpe do axolote mata
+        let mut mobs = vec![
+            Mob::new(MobKind::Axolotl, Vec3::new(0.5, 62.0, 3.5), 12),
+            squid,
+        ];
+        let mut ground = Vec::new();
+        let mut hits = 0;
+        let mut regen = 0.0f32;
+        for _ in 0..400 {
+            let outcome = step(&world, &mut mobs, player, -0.5, None, &mut ground);
+            hits += outcome.mob_hits.iter().filter(|(_, d, _, _)| *d == AXOLOTL_DAMAGE).count();
+            regen = regen.max(outcome.player_regen_secs);
+            if hits > 0 {
+                break;
+            }
+        }
+        assert!(hits > 0, "axolote não atacou a lula brilhante");
+        assert_eq!(regen, AXOLOTL_HELP_REGEN_SECS);
+        // Continua na água (não afunda para fora da piscina).
+        assert!(mobs[0].pos.y > 60.0 && mobs[0].pos.y < 65.5, "pos {:?}", mobs[0].pos);
+    }
+
+    #[test]
+    fn axolote_finge_de_morto_e_regenera() {
+        let world = pool();
+        let player = Vec3::new(0.5, 62.0, 6.5);
+        // Acha uma seed em que apanhar dispara o fingimento.
+        let mut found = None;
+        for seed in 1..60u64 {
+            let mut ax = Mob::new(MobKind::Axolotl, Vec3::new(0.5, 62.0, 0.5), seed);
+            ax.health = 6.0;
+            if !ax.hurt(2.0, Vec3::new(0.0, 0.0, 1.0)) && ax.axolotl_playing_dead() {
+                found = Some(ax);
+                break;
+            }
+        }
+        let ax = found.expect("nenhuma seed fingiu de morto");
+        let hp = ax.health;
+        let mut mobs = vec![ax];
+        let mut ground = Vec::new();
+        // Parado fingindo: regenera e não caça.
+        for _ in 0..200 {
+            let outcome = step(&world, &mut mobs, player, -0.5, None, &mut ground);
+            assert!(outcome.mob_hits.is_empty());
+            if !mobs[0].axolotl_playing_dead() {
+                break;
+            }
+        }
+        assert!(mobs[0].health > hp, "não regenerou: {} -> {}", hp, mobs[0].health);
+    }
+
+    #[test]
+    fn axolote_fora_da_agua_sufoca_e_drop_eh_nenhum() {
+        let world = arena(crate::block::GRASS);
+        let player = Vec3::new(0.5, 101.0, 6.5);
+        let mut ax = Mob::new(MobKind::Axolotl, Vec3::new(0.5, 101.0, 0.5), 13);
+        ax.set_axolotl_air(0.5);
+        let mut mobs = vec![ax];
+        let mut ground = Vec::new();
+        let mut died = false;
+        for _ in 0..400 {
+            let outcome = step(&world, &mut mobs, player, 0.5, None, &mut ground);
+            if outcome.deaths.iter().any(|d| d.kind == MobKind::Axolotl) {
+                died = true;
+                break;
+            }
+        }
+        assert!(died, "axolote fora d'água não sufocou");
+        let registry = ItemRegistry::new();
+        let mut ax = Mob::new(MobKind::Axolotl, Vec3::ZERO, 13);
+        let (stacks, xp) = ax.death_loot_all(&registry);
+        assert!(stacks.is_empty());
+        assert!((1..=3).contains(&xp));
+    }
+
+    #[test]
+    fn cabra_investe_no_jogador_e_bate_chifre_na_pedra() {
+        // Arena com parede de pedra atrás do jogador: a investida
+        // que erra bate na parede e pode arrancar o chifre.
+        let mut world = arena(crate::block::GRASS);
+        for y in 101..=104 {
+            for x in -4..=4 {
+                world.set_block_quiet(IVec3::new(x, y, -6), crate::block::STONE);
+            }
+        }
+        let mut player = Vec3::new(0.5, 101.0, -4.5);
+        let mut goat = Mob::new(MobKind::Goat, Vec3::new(0.5, 101.0, 4.5), 21);
+        goat.set_goat_ram_cooldown(0.0);
+        let horns_before = goat.goat_horns();
+        let mut mobs = vec![goat];
+        let mut ground = Vec::new();
+        let mut struck = false;
+        let mut horn_drops = 0usize;
+        for _ in 0..1200 {
+            let outcome = step(&world, &mut mobs, player, 0.5, None, &mut ground);
+            struck |= outcome.player_damage >= GOAT_RAM_DAMAGE;
+            horn_drops += outcome.horn_drops.len();
+            if struck && horn_drops > 0 {
+                break;
+            }
+            // Depois do primeiro golpe, o jogador desvia durante
+            // a carga: a cabra passa direto e bate na parede.
+            if struck && mobs[0].goat_ramming() {
+                player.x = 8.5;
+            } else if !mobs[0].goat_ramming() {
+                player.x = 0.5;
+                // Recoloca a cabra longe e zera a recarga p/ a
+                // próxima investida (senão ela fica colada).
+                if !mobs[0].goat_preparing() {
+                    mobs[0].pos = Vec3::new(0.5, 101.0, 4.5);
+                    mobs[0].set_goat_ram_cooldown(0.0);
+                }
+            }
+        }
+        assert!(struck, "cabra não investiu no jogador");
+        assert!(horn_drops > 0, "chifre não caiu batendo na pedra");
+        assert!(mobs[0].goat_horns() < horns_before);
+    }
+
+    #[test]
+    fn cabra_sem_chifre_nao_dropa_mais_e_morte_sem_drop() {
+        let registry = ItemRegistry::new();
+        let mut goat = Mob::new(MobKind::Goat, Vec3::ZERO, 22);
+        let (stacks, xp) = goat.death_loot_all(&registry);
+        assert!(stacks.is_empty(), "cabra não dropa carne no clássico");
+        assert!((1..=3).contains(&xp));
+    }
+
+    #[test]
+    fn spawn_cabra_na_montanha_e_axolote_na_agua_com_musgo() {
+        use crate::biome::{biome_at, Biome};
+        // Cabra: coluna de montanha com chão de pedra/grama.
+        let seed = 20261223u64;
+        let mut mountain = None;
+        'scan: for x in (-6000..6000).step_by(29) {
+            for z in (-6000..6000).step_by(31) {
+                if biome_at(seed, x, z) == Biome::Mountains {
+                    mountain = Some((x, z));
+                    break 'scan;
+                }
+            }
+        }
+        let (mx, mz) = mountain.expect("sem montanha na varredura");
+        let mut world = World::new(seed);
+        for x in mx - 48..=mx + 48 {
+            for z in mz - 48..=mz + 48 {
+                world.set_block_quiet(IVec3::new(x, 140, z), crate::block::STONE);
+            }
+        }
+        let player = Vec3::new(mx as f32 + 0.5, 141.0, mz as f32 + 0.5);
+        let mut spawner = Spawner::new(seed);
+        let mut mobs: Vec<Mob> = Vec::new();
+        for _ in 0..400 {
+            if let Some(mob) =
+                spawner.tick_difficulty_passivos(&world, &mobs, player, 0.5, 0.5, 70, true)
+            {
+                mobs.push(mob);
+            }
+            if mobs.iter().any(|m| m.kind == MobKind::Goat) {
+                break;
+            }
+        }
+        assert!(
+            mobs.iter().any(|m| m.kind == MobKind::Goat),
+            "nenhuma cabra; nasceram: {:?}",
+            mobs.iter().map(|m| m.kind).collect::<Vec<_>>()
+        );
+
+        // Axolote: piscina com musgo ao redor do jogador.
+        let world = pool();
+        let player = Vec3::new(0.5, 62.0, 0.5);
+        let mut spawner = Spawner::new(4242);
+        let mut mobs: Vec<Mob> = Vec::new();
+        for _ in 0..600 {
+            if let Some(mob) =
+                spawner.tick_difficulty_passivos(&world, &mobs, player, -0.5, 0.5, 70, true)
+            {
+                mobs.push(mob);
+            }
+            if mobs.iter().any(|m| m.kind == MobKind::Axolotl) {
+                break;
+            }
+        }
+        assert!(
+            mobs.iter().any(|m| m.kind == MobKind::Axolotl),
+            "nenhum axolote; nasceram: {:?}",
+            mobs.iter().map(|m| m.kind).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn curral_far5_persiste_os_tres_com_estado() {
+        use crate::farm_save::{decode, encode, FarmExtra, FarmRecord, MAGIC_NEW_MOBS};
+        let registry = ItemRegistry::new();
+        let rec = |id: u64, kind: MobKind, extra: Option<FarmExtra>| FarmRecord {
+            id,
+            kind,
+            pos: Vec3::new(id as f32, 64.0, -2.0),
+            yaw: 1.0,
+            health: 4.0,
+            juvenile_ticks: 0,
+            cooldown_ticks: 0,
+            sheared: false,
+            wool_color: crate::dye_palette::DyeColor::White,
+            egg_seconds_left: None,
+            extra,
+        };
+        let rows = vec![
+            rec(1, MobKind::Goat, Some(FarmExtra::Goat { horns: 1, screaming: true })),
+            rec(2, MobKind::Axolotl, Some(FarmExtra::Axolotl { variant: 4 })),
+            rec(
+                3,
+                MobKind::Allay,
+                Some(FarmExtra::Allay {
+                    given: Some(ItemStack::new(&registry, ITEM_DIRT, 1)),
+                    carry: Some(ItemStack::new(&registry, ITEM_DIRT, 5)),
+                }),
+            ),
+        ];
+        let data = encode(&rows).unwrap();
+        assert!(data.starts_with(MAGIC_NEW_MOBS));
+        let (back, _) = decode(&data).unwrap();
+        assert_eq!(back.len(), 3);
+        assert_eq!(back[0].extra, rows[0].extra);
+        assert_eq!(back[1].extra, rows[1].extra);
+        assert_eq!(back[2].extra, rows[2].extra);
+    }
+}

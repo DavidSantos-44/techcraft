@@ -187,7 +187,17 @@ impl Frustum {
     /// favorável de cada plano: nunca descarta o que está visível, só
     /// pode deixar passar algo fora (barato e seguro).
     pub fn intersects_aabb(&self, aabb: Aabb) -> bool {
-        for p in &self.planes {
+        Self::inside_planes(aabb, &self.planes)
+    }
+
+    /// Somente os quatro planos laterais. A distância e o recorte de
+    /// profundidade continuam sempre com a GPU neste caminho.
+    pub fn intersects_sides(&self, aabb: Aabb) -> bool {
+        Self::inside_planes(aabb, &self.planes[..4])
+    }
+
+    fn inside_planes(aabb: Aabb, planes: &[[f32; 4]]) -> bool {
+        for p in planes {
             let px = if p[0] >= 0.0 { aabb.max.x } else { aabb.min.x };
             let py = if p[1] >= 0.0 { aabb.max.y } else { aabb.min.y };
             let pz = if p[2] >= 0.0 { aabb.max.z } else { aabb.min.z };
@@ -198,6 +208,81 @@ impl Frustum {
         true
     }
 }
+
+// Land only in the six-plane terrain/shadow path. The decision is
+// outside the section traversal; off does not construct or copy masks.
+// The side-only entity path continues to use Frustum unchanged.
+
+#[cfg(feature="qa-frustum-positive-mask")]
+#[derive(Clone,Copy,Debug)]
+struct PreparedPlane { p:[f32;4], select:[u32;3] }
+
+#[cfg(feature="qa-frustum-positive-mask")]
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct PreparedFullFrustum { planes:[PreparedPlane;6] }
+
+#[cfg(feature="qa-frustum-positive-mask")]
+impl PreparedFullFrustum {
+    pub(crate) fn from_legacy(f:&Frustum)->Self {
+        Self{planes:f.planes.map(|p|PreparedPlane{
+            p,select:[0,1,2].map(|i|0u32.wrapping_sub(u32::from(p[i]>=0.0)))
+        })}
+    }
+    pub(crate) fn intersects_aabb(&self,aabb:Aabb)->bool {
+        let lo=[aabb.min.x.to_bits(),aabb.min.y.to_bits(),aabb.min.z.to_bits()];
+        let hi=[aabb.max.x.to_bits(),aabb.max.y.to_bits(),aabb.max.z.to_bits()];
+        for s in &self.planes {
+            // Identical selection to >=0, including signed zero/NaN.
+            // Keep the original floating-point expression and early-out.
+            let select=|i:usize|f32::from_bits((hi[i]&s.select[i])|(lo[i]&!s.select[i]));
+            let px=select(0);let py=select(1);let pz=select(2);let p=s.p;
+            if p[0]*px+p[1]*py+p[2]*pz+p[3]<0.0{return false;}
+        }
+        true
+    }
+}
+
+#[cfg(feature="qa-frustum-positive-mask")]
+pub(crate) fn qa_frustum_mask_enabled()->bool {
+    static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    *ENABLED.get_or_init(||std::env::var_os("TECHCRAFT_PERF_FRUSTUM_MASK").is_some_and(|v|v=="1"))
+}
+
+// Both Gfx traversals and the headless paired benchmark use this dispatch.
+// The body executes once, with either the old Frustum or a prepared copy.
+#[cfg(feature="qa-frustum-positive-mask")]
+macro_rules! with_full_frustum_mode {
+    ($source:expr,$enabled:expr,|$clip:ident|$body:expr)=>{{
+        let frustum_source=$source;
+        if $enabled {
+            let prepared=$crate::math::PreparedFullFrustum::from_legacy(frustum_source);
+            let $clip=&prepared;
+            $body
+        } else {
+            let $clip=frustum_source;
+            $body
+        }
+    }};
+}
+#[cfg(feature="qa-frustum-positive-mask")]
+pub(crate) use with_full_frustum_mode;
+
+#[cfg(feature="qa-frustum-positive-mask")]
+macro_rules! with_full_frustum {
+    ($source:expr,|$clip:ident|$body:expr)=>{{
+        $crate::math::with_full_frustum_mode!($source,$crate::math::qa_frustum_mask_enabled(),|$clip|$body)
+    }};
+}
+#[cfg(not(feature="qa-frustum-positive-mask"))]
+macro_rules! with_full_frustum {
+    ($source:expr,|$clip:ident|$body:expr)=>{{let $clip=$source;$body}};
+}
+#[allow(unused_imports)]
+pub(crate) use with_full_frustum;
+
+#[cfg(all(test,feature="qa-frustum-positive-mask"))]
+#[path="math_frustum_mask_qa.rs"]
+mod frustum_mask_qa;
 
 /// Projeção ortográfica (clip wgpu: Z em 0..1), para o shadow map do sol.
 pub fn orthographic(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f32) -> Mat4 {
