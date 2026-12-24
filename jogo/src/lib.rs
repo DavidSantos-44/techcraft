@@ -181,3 +181,6 @@ pub mod armor_stand;
 pub mod flower_pot;
 pub mod barrel;
 pub mod note_block;
+
+#[cfg(all(test,feature="qa-feather-identity"))]
+pub mod feather_falling_core;
