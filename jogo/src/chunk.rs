@@ -542,6 +542,8 @@ impl Chunk {
     pub(crate) fn block_light(&self) -> &[u8] {
         &self.block_light
     }
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_light_capacity_bytes(&self)->usize{self.sky_light.capacity()+self.block_light.capacity()}
     pub(crate) fn exchange_light(&mut self, next: &mut (Vec<u8>, Vec<u8>)) {
         std::mem::swap(&mut self.sky_light, &mut next.0);
         std::mem::swap(&mut self.block_light, &mut next.1);

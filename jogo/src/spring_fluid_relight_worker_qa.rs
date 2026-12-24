@@ -211,3 +211,131 @@ fn canonical_fluid_worker_batch_stale_order_and_source_removal(){
     let fresh=take(&mut cache,&w,&mut frames,&mut copies);assert!(fresh.commit_swap(id,1,pos,&mut w).is_some());
     println!("SPRING_FLUID_WORKER_STALE_OK source14to0=1 quiet=1 identity=1 epoch=1 fifo=1 target_edit=1 absent=1 replacement=1 cache_hits={} no_partial=1",cache.hits);
 }
+
+const RETIRE_CAP:usize=BATCH;
+const RETIRE_BYTES:usize=RETIRE_CAP*crate::chunk::WORLD_HEIGHT as usize*crate::chunk::CHUNK_SIZE as usize*crate::chunk::CHUNK_SIZE as usize*2;
+struct RetireQueue{channels:Vec<Channels>,peak_bytes:usize,peak_count:usize}
+impl RetireQueue{
+    fn new()->Self{Self{channels:Vec::with_capacity(RETIRE_CAP),peak_bytes:0,peak_count:0}}
+    fn full(&self)->bool{self.channels.len()==RETIRE_CAP}
+    fn bytes(&self)->usize{self.channels.iter().map(|c|c.0.capacity()+c.1.capacity()).sum()}
+    fn accepts(&self,bytes:usize)->bool{!self.full()&&self.bytes().checked_add(bytes).is_some_and(|n|n<=RETIRE_BYTES)}
+    fn push(&mut self,c:Channels){assert!(self.accepts(c.0.capacity()+c.1.capacity()));self.channels.push(c);self.peak_bytes=self.peak_bytes.max(self.bytes());self.peak_count=self.peak_count.max(self.channels.len());}
+    fn take(&mut self)->Vec<Channels>{std::mem::replace(&mut self.channels,Vec::with_capacity(RETIRE_CAP))}
+}
+#[derive(Clone,Copy,Default)]
+struct CommitParts{validation:f64,swap:f64,release:f64}
+enum RetireOutcome{Published(CommitParts),Stale(CommitParts),Blocked(Stage)}
+impl Stage{
+    /// Same validation as S29. The bounded queue takes either old
+    /// live buffers (success) or rejected staged buffers (stale).
+    /// Backpressure returns ownership BEFORE checking or writing.
+    fn commit_profiled(self,identity:Identity,epoch:u64,expected:ChunkPos,world:&mut World,mut retire:Option<&mut RetireQueue>)->RetireOutcome{
+        let capacity=(self.light.0.capacity()+self.light.1.capacity()).max(world.chunk(self.pos).map_or(0,Chunk::qa_light_capacity_bytes));
+        if retire.as_ref().is_some_and(|q|!q.accepts(capacity)){return RetireOutcome::Blocked(self);}
+        let t=Instant::now();let valid=self.valid(identity,epoch,expected,world);let validation=t.elapsed().as_secs_f64()*1000.;
+        let mut light=self.light;let t=Instant::now();
+        let published=valid&&world.qa_publish_fluid_light_detached(self.pos,&mut light);
+        let swap=t.elapsed().as_secs_f64()*1000.;
+        let t=Instant::now();
+        if let Some(q)=retire.as_mut(){q.push(light);}else{drop(light);}
+        let release=t.elapsed().as_secs_f64()*1000.;
+        let p=CommitParts{validation,swap,release};
+        if published{RetireOutcome::Published(p)}else{RetireOutcome::Stale(p)}
+    }
+}
+fn worker_release(channels:Vec<Channels>,main:std::thread::ThreadId)->(usize,f64){
+    assert_ne!(std::thread::current().id(),main,"release deve ocorrer fora main");
+    let count=channels.len();assert!(count<=RETIRE_CAP);let t=Instant::now();drop(channels);(count,t.elapsed().as_secs_f64()*1000.)
+}
+fn run_capture_with_retire(mut cap:Capture,cache:&mut Cache,world:&World,frame:&mut Vec<f64>,copies:&mut usize,retire:&mut RetireQueue)->(Batch,usize,f64){
+    loop{
+        let t=Instant::now();let (done,n)=cap.step(cache,world).unwrap();frame.push(t.elapsed().as_secs_f64()*1000.);
+        assert!(n<=1);*copies+=n;if done{break;}
+    }
+    let t=Instant::now();let retired=retire.take();let main=std::thread::current().id();
+    let worker=std::thread::spawn(move||{let (count,ms)=worker_release(retired,main);(cap.compute(),count,ms)});
+    frame.push(t.elapsed().as_secs_f64()*1000.);
+    let start=Instant::now();while !worker.is_finished(){assert!(start.elapsed()<Duration::from_secs(25));std::thread::sleep(Duration::from_micros(100));}
+    worker.join().unwrap()
+}
+fn finish_retire(q:&mut RetireQueue)->(usize,f64){
+    if q.channels.is_empty(){return (0,0.);}
+    let main=std::thread::current().id();let retired=q.take();
+    std::thread::spawn(move||worker_release(retired,main)).join().unwrap()
+}
+
+#[test]
+#[ignore="QA static 169×2×2 actual channel transfers; exact oracle separate from timer"]
+fn canonical_fluid_worker_retire_ab_seed7(){
+    let (mut live,_,_,late,footprint,center)=crate::spring_pilot::qa_issue152_app_inputs();
+    let missing:Vec<_>=late.into_iter().filter(|(p,_)|!live.contains_chunk(*p)).map(|(_,c)|c.as_ref().clone()).collect();
+    live.insert_chunks_batch(missing);assert_eq!(live.chunk_count(),169);
+    let mut positions:Vec<_>=live.chunks().map(|c|c.pos).collect();positions.sort_unstable_by_key(|p|(p.chebyshev(center),p.dist2(center),p.x,p.z));
+    let mut reference=World::spring_probe_from_chunks(7,live.chunks().cloned().collect());reference.relight_positions(&positions);
+    let metadata:Vec<_>=positions.iter().map(|&p|{let c=live.chunk(p).unwrap();(p,c.dirty,c.edited,live.external_light_revision(p),c.qa_pin_raw_stamp().unwrap())}).collect();
+    let mut results=[[0.;2];2];
+    for (case,reset) in [false,true].into_iter().enumerate(){for retirement in if reset{[true,false]}else{[false,true]}{let mode=usize::from(retirement);
+        if reset{for &p in &positions{let c=live.ensure_chunk(p);let n=c.blocks().len();c.exchange_light(&mut (vec![0;n],vec![0;n]));}}
+        let changed=live.chunks().filter(|c|{let b=reference.chunk(c.pos).unwrap();c.sky_light()!=b.sky_light()||c.block_light()!=b.block_light()}).count();
+        if reset{assert_eq!(changed,169);}
+        let id=identity(7);let mut cache=Cache::new(id,1);let mut retire=RetireQueue::new();
+        let mut captures=Vec::new();let mut commits=Vec::new();let mut validation=Vec::new();let mut swaps=Vec::new();let mut release=Vec::new();let mut worker_release_ms=Vec::new();let mut backlog=Vec::new();let mut workers=Vec::new();let mut released=0;
+        let mut fifo=VecDeque::from(positions.clone());let mut copies=0;let mut published=0;
+        while !fifo.is_empty(){
+            let targets:Vec<_>=fifo.iter().take(BATCH).copied().collect();let cap=Capture::new(id,1,&live,targets).unwrap();
+            let (mut batch,n,ms)=run_capture_with_retire(cap,&mut cache,&live,&mut captures,&mut copies,&mut retire);
+            released+=n;worker_release_ms.push(ms);workers.push(batch.worker_ms);
+            while !batch.finals.is_empty(){
+                let mut checked=Vec::with_capacity(4);let mut part=CommitParts::default();let t=Instant::now();
+                for _ in 0..4{
+                    let Some(stage)=batch.finals.pop_front()else{break;};let expected=*fifo.front().unwrap();assert_eq!(stage.pos,expected);
+                    match stage.commit_profiled(id,1,expected,&mut live,retirement.then_some(&mut retire)){
+                        RetireOutcome::Published(p)=>{part.validation+=p.validation;part.swap+=p.swap;part.release+=p.release;fifo.pop_front();published+=1;checked.push(expected);}
+                        _=>panic!("snapshot estável não pode recusar nem bloquear"),
+                    }
+                }
+                commits.push(t.elapsed().as_secs_f64()*1000.);validation.push(part.validation);swaps.push(part.swap);release.push(part.release);
+                for expected in checked{let a=live.chunk(expected).unwrap();let b=reference.chunk(expected).unwrap();assert!(a.sky_light()==b.sky_light()&&a.block_light()==b.block_light());}
+                backlog.push(fifo.len()as f64);
+            }
+        }
+        let (n,ms)=finish_retire(&mut retire);released+=n;worker_release_ms.push(ms);
+        assert_eq!(published,169);assert_eq!(released,if retirement{169}else{0});assert!(retire.channels.is_empty()&&retire.peak_count<=RETIRE_CAP&&retire.peak_bytes<=RETIRE_BYTES&&fifo.is_empty());
+        assert_eq!(copies,cache.misses);assert!(cache.peak<=CAP);
+        for &(p,dirty,edited,rev,stamp) in &metadata{let c=live.chunk(p).unwrap();let b=reference.chunk(p).unwrap();assert_eq!((c.dirty,c.edited,live.external_light_revision(p),c.qa_get_raw_stamp()),(dirty,edited,rev,Some(stamp)));
+            assert!(c.blocks()==b.blocks()&&c.river_columns()==b.river_columns()&&c.aquifer_perimeter()==b.aquifer_perimeter()&&c.sky_light()==b.sky_light()&&c.block_light()==b.block_light());
+        }
+        for (&p,&b) in &footprint{assert_eq!(live.get_block(p),b);}
+        let p95=pct(&mut commits,95);let max=pct(&mut commits,100);results[case][mode]=p95;
+        println!("SPRING_FLUID_WORKER_RETIRE_AB reset={reset} retire={retirement} chunks=169 changed_oracle={changed} exact=1 metadata=1 fifo=1 writes={} published={published} released_worker={released} retire_peak_count={} retire_peak_bytes={} capture_p95_ms={:.4} capture_max_ms={:.4} commit_p95_ms={p95:.4} commit_max_ms={max:.4} validate_p95_ms={:.4} swap_p95_ms={:.4} release_main_p95_ms={:.4} release_worker_p95_ms={:.4} worker_p95_ms={:.4} backlog_p95={:.0} final_backlog=0",
+            footprint.len(),retire.peak_count,retire.peak_bytes,pct(&mut captures,95),pct(&mut captures,100),pct(&mut validation,95),pct(&mut swaps,95),pct(&mut release,95),pct(&mut worker_release_ms,95),pct(&mut workers,95),pct(&mut backlog,95));
+    }}
+    println!("SPRING_FLUID_WORKER_RETIRE_AB_OK exact=1 natural_main_p95={:.4} natural_worker_p95={:.4} dense_main_p95={:.4} dense_worker_p95={:.4} natural_budget_ok={} dense_budget_ok={}",results[0][0],results[0][1],results[1][0],results[1][1],u8::from(results[0][1]<=0.5),u8::from(results[1][1]<=0.5));
+}
+
+#[test]
+fn canonical_fluid_worker_retire_backpressure_stale(){
+    use crate::{block::{GLOWSTONE,AIR},math::IVec3};
+    let pos=ChunkPos{x:0,z:0};let neighbor=pos.offset(1,0);let mut w=World::new(7);
+    let mut positions=Vec::new();for z in -1..=1{for x in -1..=1{positions.push(pos.offset(x,z));}}
+    w.insert_chunks_batch(positions.iter().map(|&p|Chunk::new(p)).collect());
+    let source=IVec3::new(16,230,8);let watch=IVec3::new(15,230,8);w.set_block(source,GLOWSTONE);assert_eq!(w.get_light(watch).1,14);
+    let id=identity(7);let mut cache=Cache::new(id,1);let mut retire=RetireQueue::new();let mut frames=Vec::new();let mut copies=0;
+    let target=positions.iter().copied().filter(|p|*p!=pos).collect::<Vec<_>>();assert_eq!(target.len(),8);
+    let mut batch=run_capture(Capture::new(id,1,&w,target.clone()).unwrap(),&mut cache,&w,&mut frames,&mut copies);
+    for p in target{let s=batch.finals.pop_front().unwrap();assert!(matches!(s.commit_profiled(id,1,p,&mut w,Some(&mut retire)),RetireOutcome::Published(_)));}
+    assert!(retire.full());let stage=run_capture(Capture::new(id,1,&w,vec![pos]).unwrap(),&mut cache,&w,&mut frames,&mut copies).finals.pop_front().unwrap();
+    // Full queue returns stage and leaves live light untouched.
+    let blocked=match stage.commit_profiled(id,1,pos,&mut w,Some(&mut retire)){RetireOutcome::Blocked(s)=>s,_=>panic!("sem backpressure")};
+    assert_eq!(w.get_light(watch).1,14);
+    w.ensure_chunk(neighbor).set(0,230,8,AIR);
+    let (n,_)=finish_retire(&mut retire);assert_eq!(n,8);assert!(!retire.full());
+    // Reject stale but transfer its allocated channels, no dark flash.
+    let p=match blocked.commit_profiled(id,1,pos,&mut w,Some(&mut retire)){RetireOutcome::Stale(p)=>p,_=>panic!("stale publicado")};assert!(p.validation>=0.);
+    assert_eq!(retire.channels.len(),1);assert_eq!(w.get_light(watch).1,14);
+    let fresh=run_capture(Capture::new(id,1,&w,vec![pos]).unwrap(),&mut cache,&w,&mut frames,&mut copies).finals.pop_front().unwrap();
+    assert!(matches!(fresh.commit_profiled(id,1,pos,&mut w,Some(&mut retire)),RetireOutcome::Published(_)));assert_eq!(w.get_light(watch).1,0);
+    let (n,_)=finish_retire(&mut retire);assert_eq!(n,2);assert_eq!(retire.peak_count,8);assert!(retire.peak_bytes<=RETIRE_BYTES&&retire.channels.is_empty());
+    println!("SPRING_FLUID_WORKER_RETIRE_BACKPRESSURE_OK cap=8 peak_bytes={} blocked=1 stale_retired=1 source14to0=1 worker_released=10 fifo=1 no_partial=1",retire.peak_bytes);
+}

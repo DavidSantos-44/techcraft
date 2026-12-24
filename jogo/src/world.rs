@@ -905,6 +905,16 @@ impl World {
         c.exchange_light(&mut light);Some(())
     }
 
+    // Transfer ownership of old channels to caller. No large Vec
+    // is released on this thread; failed validation retains input.
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_publish_fluid_light_detached(&mut self,pos:ChunkPos,light:&mut (Vec<u8>,Vec<u8>))->bool{
+        if self.dimension!=Dimension::Overworld{return false;}
+        let Some(c)=self.chunks.get_mut(&pos)else{return false;};
+        if light.0.len()!=c.blocks().len()||light.1.len()!=c.blocks().len(){return false;}
+        c.exchange_light(light);true
+    }
+
     #[cfg(all(test,feature="experimental-natural-springs"))]
     pub(crate) fn qa_publish_departure_light(&mut self,pos:ChunkPos,mut lights:Vec<(ChunkPos,(Vec<u8>,Vec<u8>))>)->bool{
         if self.dimension!=Dimension::Overworld||self.chunk(pos).is_none_or(|c|c.edited){return false;}
