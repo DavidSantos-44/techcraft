@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use jogo_voxel::block::{BlockId, BlockRegistry};
 use jogo_voxel::item::{ItemRegistry, ITEM_CRAFTING_TABLE, ITEM_IRON_INGOT, ITEM_PLANKS, ITEM_RAW_IRON, ITEM_STICK};
-use jogo_voxel::mobs::{mob_def, MobKind};
+use jogo_voxel::mobs::mob_def;
 use jogo_voxel::texpack::crc32;
 use jogo_voxel::vanilla_data::{
     audit_assets, discover_in, load_from_path, load_from_paths, parse_env_value, parse_json,
@@ -166,26 +166,24 @@ fn mapa_de_nomes_so_tem_nome_que_existe() {
     for i in 0..blocks.len() {
         known.insert(blocks.get(BlockId(i as u16)).name);
     }
-    for kind in [
-        MobKind::Pig,
-        MobKind::Sheep,
-        MobKind::Zombie,
-        MobKind::PigZombie,
-        MobKind::Villager,
-        MobKind::Golem,
-        MobKind::Enderman,
-        MobKind::Blaze,
-        MobKind::Spider,
-        MobKind::Rabbit,
-        MobKind::Ghast,
-        MobKind::WitherSkeleton,
-    ] {
+    for kind in jogo_voxel::mob_model::ALL_MOBS {
         known.insert(mob_def(kind).name);
     }
     assert!(NAME_MAP.len() > 150, "mapa deveria ser amplo: {}", NAME_MAP.len());
     let mut seen: HashSet<&str> = HashSet::new();
     for (our_name, keys) in NAME_MAP {
-        assert!(known.contains(our_name), "nome nosso inexistente no mapa: {our_name}");
+        // O catálogo estático inclui uma identidade de QA, mas o
+        // registro normal só a materializa no root T autenticado.
+        // Não relaxar para nomes arbitrários: ID e chave exatos.
+        if *our_name == "bloco de redstone" {
+            assert_eq!(*keys, ["block.minecraft.redstone_block"]);
+            let enabled=jogo_voxel::block::qa_redstone_block_enabled();
+            assert_eq!(known.contains(our_name),enabled);
+            assert_eq!(items.get(jogo_voxel::item::ITEM_REDSTONE_BLOCK).is_some(),enabled);
+            assert_eq!(blocks.get(jogo_voxel::block::REDSTONE_BLOCK).name==*our_name,enabled);
+        } else {
+            assert!(known.contains(our_name), "nome nosso inexistente no mapa: {our_name}");
+        }
         assert!(seen.insert(our_name), "nome duplicado no mapa: {our_name}");
         assert!(!keys.is_empty());
         for key in *keys {
@@ -614,4 +612,247 @@ fn assets_reais_opcional() {
         );
         assert!(data.bake_ms < 5_000, "bake na abertura: {} ms", data.bake_ms);
     }
+}
+
+#[test]
+fn receita_campfire_opcional_nao_mistura_fornalha_nem_produz_em_lote(){
+    use jogo_voxel::{campfire::CookRecipe,item::{ITEM_RAW_BEEF,ITEM_COOKED_BEEF,ITEM_POTATO}};
+    let dir=temp_dir("campfire-runtime");
+    let folder=dir.join("data/minecraft/recipe");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("carne.json"), r#"{"type":"minecraft:campfire_cooking","ingredient":"minecraft:beef","result":{"id":"minecraft:cooked_beef"},"cookingtime":41}"#).unwrap();
+    std::fs::write(folder.join("lote_recusado.json"), r#"{"type":"minecraft:campfire_cooking","ingredient":"minecraft:potato","result":{"id":"minecraft:baked_potato","count":2}}"#).unwrap();
+    let data=load_from_path(&dir).unwrap();
+    assert_eq!(data.campfire_recipe(ITEM_RAW_BEEF),Some(CookRecipe{output:ITEM_COOKED_BEEF,ticks:41}));
+    assert!(data.campfire_recipe(ITEM_POTATO).is_none());
+    assert!(data.smelt_recipe(ITEM_RAW_BEEF).is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+const FILHO_DADOS_JAVA: &str = "TECHCRAFT_TESTE_FILHO_DADOS_JAVA";
+
+#[test]
+fn dados_do_ambiente_isolado() {
+    let Ok(modo) = std::env::var(FILHO_DADOS_JAVA) else {
+        return;
+    };
+    let dados = jogo_voxel::vanilla_data::load();
+    if modo == "off" || (modo == "padrao" && !cfg!(windows)) {
+        assert!(dados.is_none(), "não carregar instalação não autorizada");
+        return;
+    }
+    let dados = dados.expect("dados da fixture");
+    if modo == "explicito" {
+        assert_eq!(dados.display_name("graveto"), Some("Graveto explícito"));
+        assert!(dados.recipes.is_empty(), "env explícita não mescla com a instalação");
+    } else {
+        assert_eq!(dados.display_name("graveto"), Some("Graveto de Teste"));
+        assert_eq!(dados.recipes.len(), 1);
+        assert_eq!(dados.recipes[0].output, ITEM_STICK);
+    }
+}
+
+#[test]
+fn dados_do_windows_usam_jar_de_referencia_e_preservam_opcoes() {
+    let root = temp_dir("processo-appdata");
+    let install = root.join(".minecraft");
+    let jar = install.join("versions/1.21.1/1.21.1.jar");
+    let assets = install.join("assets");
+    let explicit = root.join("exp").join("pt_br.json");
+    std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
+    std::fs::write(&jar, build_zip(&[
+        ("data/minecraft/recipe/stick.json", RECEITA_GRAVETO.as_bytes(), true),
+    ])).unwrap();
+    let hash = "89abcdef0123456789abcdef0123456789abcdef";
+    write(
+        &assets.join("indexes/17.json"),
+        &format!(
+            r#"{{"objects":{{"minecraft/lang/pt_br.json":{{"hash":"{hash}","size":{}}}}}}}"#,
+            LANG_TESTE.len()
+        ),
+    );
+    write(&assets.join("objects/89").join(hash), LANG_TESTE);
+    write(&explicit, r#"{"item.minecraft.stick":"Graveto explícito"}"#);
+    let exe = std::env::current_exe().unwrap();
+    for modo in ["padrao", "explicito", "off"] {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args(["--exact", "dados_do_ambiente_isolado", "--nocapture"])
+            .current_dir(&root)
+            .env(FILHO_DADOS_JAVA, modo)
+            .env("APPDATA", &root)
+            .env_remove("DADOS_MINECRAFT");
+        if modo == "off" {
+            cmd.env("DADOS_MINECRAFT", "off");
+        } else if modo == "explicito" {
+            cmd.env("DADOS_MINECRAFT", &explicit);
+        }
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "cenário {modo}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn jar_de_descobertas_prioriza_pasta_canonica_e_ignora_outros_avancos() {
+    let dir=temp_dir("avancos-livro");
+    let jar=dir.join("client.jar");
+    let data=br#"{"criteria":{"madeira":{"trigger":"minecraft:inventory_changed",
+        "conditions":{"items":[{"items":["minecraft:oak_planks"]}]}}},
+        "requirements":[["madeira"]],"rewards":{"recipes":["minecraft:exemplo_teste"]}}"#;
+    let zip=build_zip(&[
+        ("wrap/data/minecraft/advancement/recipes/blocos/teste.json",data,false),
+        ("data/minecraft/advancements/recipes/blocos/teste.json",b"invalido",false),
+        ("data/minecraft/advancement/adventure/fora_do_livro.json",data,false),
+        ("data/outro/advancement/recipes/nao_e_minecraft.json",data,false),
+    ]);
+    std::fs::write(&jar,zip).unwrap();
+    let data=load_from_path(&jar).unwrap();
+    assert_eq!(data.recipe_discoveries.len(),1);
+    assert_eq!(data.recipe_discoveries[0].0,"minecraft:recipes/blocos/teste");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn chaves_do_livro_nao_se_perdem_ao_deduplicar_receitas_identicas() {
+    let dir=temp_dir("livro-chaves");
+    let jar=dir.join("client.jar");
+    let zip=build_zip(&[
+        ("data/minecraft/recipe/graveto_teste_a.json",RECEITA_GRAVETO.as_bytes(),false),
+        ("data/minecraft/recipe/graveto_teste_b.json",RECEITA_GRAVETO.as_bytes(),false),
+    ]);
+    std::fs::write(&jar,zip).unwrap();
+    let data=load_from_path(&jar).unwrap();
+    assert_eq!(data.recipes.len(),1);
+    assert_eq!(data.local_recipe_keys(&data.recipes[0]),
+        &["minecraft:graveto_teste_a".to_string(),"minecraft:graveto_teste_b".to_string()]);
+    let mut incompatible=data.recipes[0].clone();
+    incompatible.output_count+=1;
+    assert!(data.local_recipe_keys(&incompatible).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn categoria_do_livro_vem_do_pacote_sem_classificar_conflitos() {
+    use jogo_voxel::vanilla_data::RecipeBookCategory;
+    let dir=temp_dir("livro-categorias");
+    let jar=dir.join("client.jar");
+    let redstone=RECEITA_GRAVETO.replacen("{",r#"{"category":"redstone","#,1);
+    let building=RECEITA_GRAVETO.replacen("{",r#"{"category":"building","#,1);
+    std::fs::write(&jar,build_zip(&[("data/minecraft/recipe/teste_a.json",redstone.as_bytes(),false)])).unwrap();
+    let data=load_from_path(&jar).unwrap();
+    assert_eq!(data.local_recipe_category(&data.recipes[0]),Some(RecipeBookCategory::Redstone));
+    std::fs::write(&jar,build_zip(&[
+        ("data/minecraft/recipe/teste_a.json",redstone.as_bytes(),false),
+        ("data/minecraft/recipe/teste_b.json",building.as_bytes(),false),
+    ])).unwrap();
+    let data=load_from_path(&jar).unwrap();
+    assert_eq!(data.recipes.len(),1);
+    assert_eq!(data.local_recipe_category(&data.recipes[0]),None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn tooltip_pode_exibir_nome_de_encantamento_do_lang_local() {
+    let dir=temp_dir("lang-encanto-local");
+    write(&dir.join("assets/minecraft/lang/pt_br.json"),
+        r#"{"item.minecraft.stick":"Graveto","enchantment.minecraft.protection":"Proteção de Teste"}"#);
+    let data=load_from_path(&dir).unwrap();
+    let key=jogo_voxel::enchant::Enchantment::Protection.translation_key();
+    assert_eq!(data.display_name(key),Some("Proteção de Teste"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn jukebox_catalogo_pasta_e_jar_sinteticos_sem_fallback() {
+    use jogo_voxel::jukebox::{DISC_NAMES,disc_id};
+    let root=temp_dir("jukebox");
+    let mut raw=Vec::new();
+    for (i,name) in DISC_NAMES.iter().enumerate(){
+        let path=format!("data/minecraft/jukebox_song/{name}.json");
+        let body=format!(r#"{{"sound_event":"qa:disc_{i}","description":"Sintético","length_in_seconds":{},"comparator_output":{}}}"#,i+1,i%16);
+        write(&root.join(&path),&body);
+        raw.push((path,body));
+    }
+    // Nome de versão posterior e namespace não pertencem ao catálogo.
+    write(&root.join("data/minecraft/jukebox_song/tears.json"),&raw[0].1);
+    let jar=root.join("fixture.jar");
+    let entries:Vec<_>=raw.iter().map(|(path,body)|(path.as_str(),body.as_bytes(),true)).collect();
+    std::fs::write(&jar,build_zip(&entries)).unwrap();
+    let from_dir=load_from_path(&root).expect("dados da pasta");
+    let from_jar=load_from_path(&jar).expect("dados do jar");
+    assert_eq!(from_dir.jukebox_songs.len(),19);assert_eq!(from_jar.jukebox_songs.len(),19);
+    for (i,name) in DISC_NAMES.iter().enumerate(){
+        let id=disc_id(name).unwrap();
+        let a=from_dir.jukebox_songs.get(id).unwrap();let b=from_jar.jukebox_songs.get(id).unwrap();
+        assert_eq!(a,b);
+        assert_eq!(a.duration_ticks(),(i as u32+1)*20);
+        assert_eq!(a.comparator_output,(i%16) as u8);
+    }
+    let empty=temp_dir("jukebox-empty");assert!(load_from_path(&empty).is_err());std::fs::remove_dir_all(empty).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    println!("JUKEBOX_LOCAL_DATA_OK discs=19 sources=2 fixture_only=1 fallback=0");
+}
+
+/// A referência deve ser uma instalação existente e explicitamente
+/// fornecida; CI não baixa nem retém dados da Mojang.
+#[test]
+#[ignore="requer TECHCRAFT_TEST_JUKEBOX_JAR de uma instalação local já existente"]
+fn jukebox_auditoria_instalacao_java_local(){
+    use jogo_voxel::jukebox::{DISC_NAMES,disc_id};
+    let path=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_JUKEBOX_JAR").expect("caminho local"));
+    assert!(path.is_absolute()&&path.is_file());
+    let data=load_from_path(&path).expect("dados locais");
+    assert_eq!(data.jukebox_songs.len(),19,"catálogo 1.21.1 incompleto");
+    for name in DISC_NAMES{
+        let song=data.jukebox_songs.get(disc_id(name).unwrap()).unwrap();
+        println!("JUKEBOX_REFERENCE disc={name} duration_ticks={} comparator={} sound={}",song.duration_ticks(),song.comparator_output,song.sound_event);
+    }
+    println!("JUKEBOX_REFERENCE_LOCAL_OK discs=19");
+}
+
+#[cfg(feature="experimental-jukebox")]
+#[test]
+fn jukebox_texto_local_pasta_jar_e_lang_separado(){
+    use jogo_voxel::jukebox::disc_id;
+    let root=temp_dir("jukebox-local-text");
+    let catalog=root.join("catalog");let lang=root.join("lang");
+    let path="data/minecraft/jukebox_song/cat.json";
+    let body=r#"{"sound_event":"fixture:sound","description":{"translate":"fixture.desc","with":[{"text":"42"}]},"length_in_seconds":1,"comparator_output":1}"#;
+    write(&catalog.join(path),body);
+    let lang_path=lang.join("assets/minecraft/lang/pt_br.json");
+    write(&lang_path,r#"{"fixture.desc":"Teste %s","record.nowPlaying":"Faixa QA: %1$s"}"#);
+    let jar=root.join("fixture.jar");
+    std::fs::write(&jar,build_zip(&[(path,body.as_bytes(),true)])).unwrap();
+    let id=disc_id("cat").unwrap();
+    for base in [catalog,jar]{
+        let no_lang=jogo_voxel::vanilla_data::load_from_paths(&[base.clone()]).unwrap();
+        assert_eq!(no_lang.jukebox_texts.description(id),None);
+        let data=jogo_voxel::vanilla_data::load_from_paths(&[base,lang_path.clone()]).unwrap();
+        assert_eq!(data.jukebox_texts.description(id),Some("Teste 42"));
+        assert_eq!(data.jukebox_texts.now_playing(id),Some("Faixa QA: Teste 42"));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    println!("JUKEBOX_TEXT_DATA_OK sources=2 separated_lang=1 missing=2 fixture_only=1");
+}
+
+#[cfg(feature="experimental-jukebox")]
+#[test]
+#[ignore="requer instalação Java 1.21.1 já existente: TECHCRAFT_TEST_JUKEBOX_JAR e TECHCRAFT_TEST_JUKEBOX_LANG"]
+fn jukebox_texto_auditoria_local_pt_br(){
+    let jar=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_JUKEBOX_JAR").expect("jar local"));
+    let lang=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_JUKEBOX_LANG").expect("path assets ou pt_br.json local"));
+    assert!(jar.is_absolute()&&jar.is_file()&&lang.is_absolute()&&lang.exists());
+    let data=jogo_voxel::vanilla_data::load_from_paths(&[jar,lang]).unwrap();
+    for name in jogo_voxel::jukebox::DISC_NAMES{
+        let id=jogo_voxel::jukebox::disc_id(name).unwrap();
+        let desc=data.jukebox_texts.description(id).expect("description component traduzido");
+        let overlay=data.jukebox_texts.now_playing(id).expect("record.nowPlaying no lang");
+        assert!(overlay.contains(desc));
+    }
+    println!("JUKEBOX_TEXT_REFERENCE_LOCAL_OK discs=19 descriptions=19 overlays=19");
 }
