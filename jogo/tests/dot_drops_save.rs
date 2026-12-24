@@ -102,6 +102,7 @@ fn ativo_inativo_pilha_nome_encanto_e_captura_unica() {
         health: 4.0,
         juvenile_ticks: 0,
         cooldown_ticks: 7, sheared: false, wool_color: jogo_voxel::dye_palette::DyeColor::White, egg_seconds_left: None,
+        extra: None,
     };
     inactive.set_farm_records(&[farm]).unwrap();
     for eco in [None, Some("fixture ecologia")] {

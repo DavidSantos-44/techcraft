@@ -1,0 +1,34 @@
+name: "TechCraft: sentinelas isoladas da cidade do End"
+on:
+  push:
+    branches: ['dot/cidade-end-sentinelas-opt-in']
+    paths:
+      - 'jogo/src/shulker.rs'
+      - 'jogo/src/save/**'
+      - 'jogo/src/end_city_scene.rs'
+      - 'jogo/src/end_city_scene/**'
+      - '.github/workflows/gate-cidade-end-sentinelas-opt-in.yml'
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar sentinelas, reabertura e compatibilidade ECP1 a ECP3
+        working-directory: jogo
+        run: cargo +stable test --locked --lib --example dot_qa_cidade_salva

@@ -33,6 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cow = FarmRecord {
         id: (1<<63)|1, kind: MobKind::Cow, pos: Vec3::new(8.5,y,7.0), yaw: 0.,
         health: 10., juvenile_ticks: 0, cooldown_ticks: 0, sheared: false, wool_color: jogo_voxel::dye_palette::DyeColor::White, egg_seconds_left: None,
+        extra: None,
     };
     w.set_farm_records(&[cow]).unwrap();
     let registry = ItemRegistry::new();

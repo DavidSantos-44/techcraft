@@ -576,15 +576,22 @@ pub const TILE_STRAY_CLOTHING:u16=TILE_STRAY_BODY+1;
 pub const TILE_LINGERING_FIRST:u16=TILE_STRAY_CLOTHING+1;
 pub const TILE_LINGERING_PARTICLE_FIRST:u16=TILE_LINGERING_FIRST+12;
 pub const TILE_REDSTONE_BLOCK:u16=TILE_LINGERING_PARTICLE_FIRST+8;
+// Preserve the existing two compile-time profile shifts while breaking long
+// const dependency chains at audited atlas milestones. Each literal is
+// checked against its predecessor at compile time (all feature combinations).
+pub const ATLAS_PROFILE_OFFSET:i32 = (if cfg!(feature="experimental-jukebox"){21}else{0}) - (if cfg!(feature="qa-wolf-entity-atlas"){16}else{0});
+const fn atlas_anchor(base:u16)->u16{(base as i32+ATLAS_PROFILE_OFFSET) as u16}
 /// Teia de aranha (mina abandonada): índice fixo, não desloca nada.
-pub const TILE_COBWEB:u16=TILE_REDSTONE_BLOCK+1;
+pub const TILE_COBWEB:u16=atlas_anchor(837);
+const _:()=assert!(TILE_COBWEB==TILE_REDSTONE_BLOCK+1);
 /// Camadas das Câmaras de Desafio QA (`camara_desafio::tile`):
 /// TILE_COBWEB+1..=TILE_COBWEB+92. A faixa existe sempre (transparente
 /// sem a feature) para nenhum índice depender da feature.
 pub const TILE_CAMARAS_LAYERS:u16=92;
 // Cavernas especiais (geodo/lush/dripstone): tiles novos só no fim do
 // atlas, depois da teia e da faixa reservada das Câmaras QA.
-pub const TILE_SMOOTH_BASALT_SIDE:u16=TILE_COBWEB+1+TILE_CAMARAS_LAYERS;
+pub const TILE_SMOOTH_BASALT_SIDE:u16=atlas_anchor(930);
+const _:()=assert!(TILE_SMOOTH_BASALT_SIDE==TILE_COBWEB+1+TILE_CAMARAS_LAYERS);
 pub const TILE_SMOOTH_BASALT_TOP:u16=TILE_SMOOTH_BASALT_SIDE+1;
 pub const TILE_CALCITE:u16=TILE_SMOOTH_BASALT_TOP+1;
 pub const TILE_AMETHYST_BLOCK:u16=TILE_CALCITE+1;
@@ -698,7 +705,8 @@ pub const TILE_RESTANTES_LAST:u16=TILE_ZOMBIE_VILLAGER_FACE;
 // Mobs novos (camelo/farejador/bogged/creaking + jardim palido):
 // tiles so no fim do atlas, depois das estruturas restantes
 // (1009..=1023); faixa 1024..=1043, sem deslocar existente.
-pub const TILE_PALE_OAK_LOG_SIDE:u16=TILE_RESTANTES_LAST+1;
+pub const TILE_PALE_OAK_LOG_SIDE:u16=atlas_anchor(1024);
+const _:()=assert!(TILE_PALE_OAK_LOG_SIDE==TILE_RESTANTES_LAST+1);
 pub const TILE_PALE_OAK_LOG_TOP:u16=TILE_PALE_OAK_LOG_SIDE+1;
 pub const TILE_PALE_OAK_LEAVES:u16=TILE_PALE_OAK_LOG_TOP+1;
 pub const TILE_PALE_OAK_PLANKS:u16=TILE_PALE_OAK_LEAVES+1;
@@ -759,7 +767,8 @@ pub const TILE_RESTANTES2_LAST:u16=TILE_AXOLOTL_BUCKET;
 // Ferraria/enfeites: tiles so no fim do atlas, depois dos mobs
 // restantes (1090..=1098); faixa 1099..=1143 (45 tiles, deslocada
 // +9 no merge), sem deslocar nenhum tile existente.
-pub const TILE_SMITHING_TABLE_TOP:u16=TILE_RESTANTES2_LAST+1;
+pub const TILE_SMITHING_TABLE_TOP:u16=atlas_anchor(1099);
+const _:()=assert!(TILE_SMITHING_TABLE_TOP==TILE_RESTANTES2_LAST+1);
 pub const TILE_SMITHING_TABLE_SIDE:u16=TILE_SMITHING_TABLE_TOP+1;
 pub const TILE_SMITHING_TABLE_FRONT:u16=TILE_SMITHING_TABLE_SIDE+1;
 pub const TILE_ANCIENT_DEBRIS:u16=TILE_SMITHING_TABLE_FRONT+1;
@@ -807,7 +816,8 @@ pub const TILE_VELA_CORDA_LAST:u16=TILE_CAKE_CANDLE;
 // deslocar existente. Escada/
 // laje/cerca/portão/botão/placa de pressão reusam o tile das tábuas
 // pálidas; lenha reusa a casca do tronco.
-pub const TILE_PALE_STRIPPED_SIDE:u16=TILE_VELA_CORDA_LAST+1;
+pub const TILE_PALE_STRIPPED_SIDE:u16=atlas_anchor(1172);
+const _:()=assert!(TILE_PALE_STRIPPED_SIDE==TILE_VELA_CORDA_LAST+1);
 pub const TILE_PALE_STRIPPED_TOP:u16=TILE_PALE_STRIPPED_SIDE+1;
 pub const TILE_PALE_DOOR_BOTTOM:u16=TILE_PALE_STRIPPED_TOP+1;
 pub const TILE_PALE_DOOR_TOP:u16=TILE_PALE_DOOR_BOTTOM+1;
@@ -883,7 +893,8 @@ pub const TILE_COBRE_LAST:u16=TILE_COBRE_BLOCO_BRUTO;
 // depois do cobre (1208..=1245); faixa 1246..=1250 (5 tiles
 // placeholders, o coordenador desloca no merge), sem deslocar
 // existente. Tronco lado/topo, folhas, tabuas e muda.
-pub const TILE_BETULA_LOG_SIDE:u16=TILE_COBRE_LAST+1;
+pub const TILE_BETULA_LOG_SIDE:u16=atlas_anchor(1246);
+const _:()=assert!(TILE_BETULA_LOG_SIDE==TILE_COBRE_LAST+1);
 pub const TILE_BETULA_LOG_TOP:u16=TILE_BETULA_LOG_SIDE+1;
 pub const TILE_BETULA_LEAVES:u16=TILE_BETULA_LOG_TOP+1;
 pub const TILE_BETULA_PLANKS:u16=TILE_BETULA_LEAVES+1;
@@ -968,8 +979,9 @@ pub const TILE_CERCO_LAST:u16=TILE_DEVASTADOR_ROSTO;
 /// mobs restantes + ferraria + vela/corda + jardim pálido +
 /// fortalezas + tartaruga + golfinho + cobre + betula + faixa da
 /// Cidade Ancestral QA + raposa + urso polar + panda/bambu + fauna infernal);
-/// 1296 com ou sem as features QA.
-pub const ATLAS_LAYERS:u32=TILE_CERCO_LAST as u32+1;
+/// 1296 no perfil padrão; jukebox +21, atlas separado de lobos -16.
+pub const ATLAS_LAYERS:u32=atlas_anchor(1296) as u32;
+const _:()=assert!(ATLAS_LAYERS==TILE_CERCO_LAST as u32+1);
 pub fn atlas_layers()->u32{ATLAS_LAYERS}
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).

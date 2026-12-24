@@ -43,7 +43,7 @@ pub fn scene()->(World,PlayerSave,IVec3){
     }}
     world.relight_positions(&[cp]);
     let sheep=FarmRecord{id:WHITE_ID,kind:MobKind::Sheep,pos:Vec3::new(4.5,(y+1)as f32,8.1),
-        yaw:0.,health:8.,juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:C::White,egg_seconds_left:None};
+        yaw:0.,health:8.,juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:C::White,egg_seconds_left:None, extra:None,};
     let red=FarmRecord{id:RED_ID,pos:Vec3::new(9.25,sheep.pos.y,8.1),wool_color:C::Red,..sheep};
     let yellow=FarmRecord{id:YELLOW_ID,pos:Vec3::new(10.75,sheep.pos.y,8.1),wool_color:C::Yellow,..sheep};
     world.set_farm_records(&[sheep,red,yellow]).unwrap();

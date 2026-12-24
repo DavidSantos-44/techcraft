@@ -1,0 +1,34 @@
+name: "TechCraft: catálogo e critérios locais de avanços"
+on:
+  push:
+    branches: [dot/qa-avancos-locais]
+permissions:
+  contents: read
+jobs:
+  advancement:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Critérios AND/OR, eventos, arquivo estável e rejeições
+        run: |
+          $out = cargo test --locked --lib advancement:: -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'ADVANCEMENT_EVENT_OK rules=3 supported=4 complete=2 restored=2 duplicate=0 unsupported=1' -or $out -cnotcontains 'ADVANCEMENT_INVALID_OK requirements=1 duplicate=1 cycle=1' -or $out -cnotcontains 'ADVANCEMENT_QA_SAVE_OK version=69 inner_exact=1 reopens=2 ordinary_refusal=1 corrupt=4 no_player=1'){throw 'Falhou avanço'}
+      - name: Catálogo local separado de desbloqueios de receita
+        run: |
+          $out = cargo test --locked --test pacote_texturas advancement_local_loader_separa_receitas_e_avancos -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'ADVANCEMENT_LOCAL_CATALOG_OK sources=2 vanilla=1 recipe=1 foreign=0 locale=2'){throw 'Catálogo não passou'}
+      - name: Regressão de dados, receitas e jogo integrado
+        run: |
+          cargo test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib
+          if($LASTEXITCODE -ne 0){throw 'Regressão'}
+          cargo test --locked --test pacote_texturas
+          if($LASTEXITCODE -ne 0){throw 'Regressão dados'}

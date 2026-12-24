@@ -1,0 +1,33 @@
+name: "TechCraft: descarte com Q na fornalha e no defumador"
+on:
+  push:
+    branches: ['dot/qa-fornalha-tecla-q']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  fornos:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar descarte, XP, comparador e reabertura
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio --lib fornalha_q_e_ctrl -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'FURNACE_Q_DROP_OK ovens=2 drops_each=5 xp_each=3 comparator=0 reopened=2') { throw 'Descarte ou reabertura não validada.' }
+      - name: Testar as regressões do jogo-base
+        run: cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio --lib

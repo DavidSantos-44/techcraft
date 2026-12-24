@@ -8,7 +8,7 @@ use jogo_voxel::{
 fn young(kind:MobKind,remaining:u16,now:u64)->Mob {
     let row=farm_save::FarmRecord{id:17,kind,pos:Vec3::new(8.5,150.,8.5),
         yaw:0.,health:jogo_voxel::mobs::mob_def(kind).max_health,juvenile_ticks:remaining,cooldown_ticks:0,
-        sheared:false,wool_color:DyeColor::White,egg_seconds_left:None};
+        sheared:false,wool_color:DyeColor::White,egg_seconds_left:None, extra:None,};
     let mut animals=Vec::new();farm_save::restore(&mut animals,&[row],now);animals.remove(0)
 }
 #[test]

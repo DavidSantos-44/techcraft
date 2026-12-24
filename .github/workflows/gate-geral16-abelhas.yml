@@ -1,0 +1,59 @@
+name: "TechCraft: integração abelhas e Geral 15"
+on:
+  push:
+    branches: ['dot/qa-geral16-abelhas']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  integrated:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar combinação de sistemas, registro e nove envelopes
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_integracao_estado_puffer_moldura --test dot_paleta_cores --test pacote_texturas --test modelos_mobs --test modelos_bloco -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace "^test [^ ]+ \.\.\. ", "" })
+          foreach($pattern in @('^GENERAL_NINE_FOOTERS_OK ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=5$','^BEES_BREED_APP_OK fed=2 flowers_consumed=2 repeated=0 baby=1 reopened=1$','^BEES_QA_LOCAL_ART_OK sheets=4 icons=2 honey_front=1$','^DYE_LOCAL_ART_OK wool=16 dye=16 flower=1$','^PLAYER_COLUMN_CACHE_OK columns=8 frames=256 biome_queries=1200 exact=1 old_p50_ns=[0-9]+ new_p50_ns=[0-9]+ old_p95_ns=[0-9]+ new_p95_ns=[0-9]+$','^PLAYER_COLUMN_APP_OK seeds=2 positions=3 frames=9 dimension=1$','^SECTION_FLUID_BORDER_AB_OK worlds=4 cases=40 exact_queue=1 scans_old=[0-9]+ scans_new=[0-9]+ p50_old_ms=[0-9.]+ p50_new_ms=[0-9.]+$')){
+            if ($status -ne 0 -or -not ($out -cmatch $pattern)){throw "Gate falhou: $pattern"}
+          }
+      - name: Compilar preparadores e demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets
+      - name: Preparar um cenário de abelhas e testar com os cliques reais
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP 'techcraft-abelhas-geral-source'
+          $copy = Join-Path $env:RUNNER_TEMP 'techcraft-abelhas-geral-copy'
+          $out=@(cargo +stable run --locked --example dot_qa_abelhas_geral -- $source)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_BEES_PREPARE_OK full=2 empty=1 adults=2 flowers=8 reopened=1'){throw 'Falhou preparador cumulativo'}
+          $file='mundos/qa-abelhas-coleta-e-cria/mundo.dvxl'
+          $hash=(Get-FileHash -LiteralPath (Join-Path $source $file)).Hash
+          Copy-Item -LiteralPath $source -Destination $copy -Recurse
+          $env:TECHCRAFT_TEST_GENERAL_BEES_ROOT=$copy
+          $out=@(cargo +stable test --locked --features render,audio --lib geral_abelhas_coleta_e_cria_mesmo_save -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace "^test [^ ]+ \.\.\. ", "" })
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_BEES_APP_OK full=2 comb=3 honey=1 fed=2 baby=1 reopen=1 before_save_unchanged=1'){throw 'Cena cumulativa não passou'}
+          if ((Get-FileHash -LiteralPath (Join-Path $source $file)).Hash -cne $hash) {throw 'Fonte alterada'}
+          Write-Output 'GENERAL_BEES_SOURCE_OK unchanged=1'

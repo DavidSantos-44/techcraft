@@ -1,0 +1,38 @@
+name: "TechCraft: sala única de fornalhas, poções e bigorna"
+on:
+  push:
+    branches: ['dot/qa-sala-estacoes']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  estacoes:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Preparar numa pasta descartável e verificar as estações no menu
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --example dot_qa_estacoes -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'CONTAINER_ROOM_REFUSAL_OK existing_unchanged=1') { throw 'O preparador alterou uma pasta existente.' }
+          $env:TECHCRAFT_TEST_STATION_ROOM = Join-Path $env:RUNNER_TEMP 'techcraft-sala-estacoes'
+          cargo +stable run --locked --manifest-path jogo/Cargo.toml --example dot_qa_estacoes -- $env:TECHCRAFT_TEST_STATION_ROOM
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou a preparação do save.' }
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio --lib estacoes_abre_caminha_descarta_renomeia_e_reabre -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'STATION_ROOM_APP_OK stations=4 drops=3 furnace_xp=6 anvil_cost=1 reopened=1 source_unchanged=1') { throw 'O save preparado não concluiu o roteiro pelo menu.' }

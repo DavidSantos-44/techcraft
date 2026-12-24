@@ -1,0 +1,162 @@
+name: "TechCraft: QA integrado de texturas, aquiferos e End"
+on:
+  push:
+    branches: ['dot/qa-livros-criativo', 'dot/qa-armadura-criativo', 'dot/qa-geral-end-novo', 'dot/qa-geral-reparo-visual', 'dot/atlas-upload-temporarios', 'dot/qa-geral-nascentes', 'dot/qa-end-rotas-seguras', 'dot/qa-end-perola-navio', 'dot/qa-lancador-end-terreno', 'dot/qa-end-nascentes-consolidada']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  integrado:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar biblioteca, modelos e texturas com a função de QA do End
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,experimental-end-new-world --lib --test dot_aquiferos_profundos --test dot_reflexo_aquifero --test pacote_texturas --test dot_perfil_arvores --test arvores_vanilla --test modelos_bloco --test geometria_plantas --test visual_ceu --test visual_texturas --test dot_rio_proveniencia --test criativo_mouse_voo --example dot_qa_quatro_texturas --example dot_qa_queda_aquifero --example dot_qa_phantom --example dot_verifica_navio_normal
+      - name: Compilar perfil padrão sem ativar End experimental
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio
+      - name: Validar as 24 rotas pelo cenário sintético
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou o catálogo sintético.' }
+          $initial = (Get-FileHash -LiteralPath $fixture).Hash
+          $out = @(cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --example dot_verifica_navio_normal -- $fixture 81 24 --menu)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_MENU_AUDIT_AT_CREATION' -or $out -cnotcontains 'END_PLAN_SUMMARY verificados=24 amostra=24' -or -not ($out -cmatch '^END_NATIVE_SAVE_OK seed=') -or -not ($out -cmatch '^END_PLAN_COST catalog_ms=') -or -not ($out -cmatch '^END_GATEWAY_AUDIT chegadas=24 amostra=24 min=Some\(\d+\) max=Some\(\d+\)$')) {
+            throw 'Rota ou reabertura não comprovada.'
+          }
+          if ((Get-FileHash -LiteralPath $fixture).Hash -cne $initial) { throw 'Fixture modificada.' }
+      - name: Repetir o percurso a pé do portal até a moldura
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
+          $out = @(cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --example dot_verifica_navio_normal -- $fixture 6 3 --trilha)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_TRAIL seed=6 check_ms=[0-9]+ resultado=Proven ') -or -not ($out -cmatch '^END_TRAIL seed=7 check_ms=[0-9]+ resultado=OutsideSearch ') -or -not ($out -cmatch '^END_TRAIL seed=8 check_ms=[0-9]+ resultado=NoPath$')) { throw 'Caminho confirmado e controles negativos não reproduzidos.' }
+      - name: Criar e reabrir mundo pelo App sem alterar mundo legado
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native,experimental-end-new-world --lib criacao_nativa_no_menu_preserva_elitro_e_isola_legado -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81' -or $out -cnotcontains 'END_NATIVE_AQUIFER_OK' -or -not ($out -cmatch '^END_NATIVE_NEW_WORLD_OK seed=81 criacao_ms=') -or $out -cnotcontains 'END_NATIVE_REWARD_OK inventario=1 moldura=vazia') { throw 'Fluxo do App não comprovado.' }
+      - name: Lançar pérola, caminhar da chegada até o navio e reabrir
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native,experimental-end-new-world --lib perola_caminhada_e_reabertura_do_navio_sem_f7 -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_APP_GATEWAY_WALK_OK seed=6 approach=[1-9][0-9]* cabin=[1-9][0-9]* ticks=[1-9][0-9]*$')) { throw 'Travessia por pérola e recompensa persistida não reproduzidas.' }
+      - name: Abrir mundo com plano do End preparado fora do desenho
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native,experimental-end-new-world --lib end_worker_creates_a_native_save_from_the_loading_screen -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_ASYNC_MENU_OK seed=81') { throw 'Fluxo do worker do End não comprovado.' }
+      - name: Recusar chegada obstruída e selecionar outra ilha
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native,experimental-end-new-world --lib portal_do_end_recusa_cais_bloqueado_e_procura_outra_ilha -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_GATEWAY_FALLBACK_OK seed=81 attempts=[2-8]$')) { throw 'Troca de ilha não comprovada.' }
+  previa:
+    needs: integrado
+    if: github.ref == 'refs/heads/dot/qa-lancador-end-terreno' || github.ref == 'refs/heads/dot/qa-end-nascentes-consolidada' || (github.ref == 'refs/heads/dot/qa-geral-nascentes' && contains(github.event.head_commit.message, '[previa-geral]'))
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compilar um jogo e quatro preparadores de QA
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio,qa-end-native --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_qa_navio_geral --example dot_qa_phantom --example dot_sonda_nascente_subterranea
+      - name: Compilar preparador opcional da travessia
+        if: github.ref == 'refs/heads/dot/qa-lancador-end-terreno' || github.ref == 'refs/heads/dot/qa-end-nascentes-consolidada'
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features qa-end-native --example dot_qa_travessia_end
+      - name: Testar F7 pelo App com molde descartavel
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'end-pacote-fixture.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $env:TECHCRAFT_TEST_END_FIXTURE
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou o molde sintetico.' }
+          $lines = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib atalho_da_previa_usa_cabine_segura_sem_aceitar_mundo_legado -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $lines | Write-Output
+          if ($status -ne 0 -or $lines -cnotcontains 'END_NATIVE_SHORTCUT_OK') { throw 'Atalho nao validado.' }
+          "END_FIXTURE=$env:TECHCRAFT_TEST_END_FIXTURE" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+      - name: Montar e verificar a prévia de um único lançador
+        shell: pwsh
+        run: |
+          $pair = $env:GITHUB_REF -ceq 'refs/heads/dot/qa-end-nascentes-consolidada'
+          $rehearsal = $pair -or $env:GITHUB_REF -ceq 'refs/heads/dot/qa-lancador-end-terreno'
+          ./jogo/qa/visual-b/monta-previa-geral.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral') -EndFixture $env:END_FIXTURE -IncluirTravessia:$rehearsal -IncluirDuasNascentes:$pair
+      - name: Abrir mundos da prévia no mesmo App e salvar somente no teste
+        shell: pwsh
+        run: |
+          $lines = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $lines | Write-Output
+          if ($status -ne 0 -or $lines -cnotcontains 'GENERAL_SESSION_OK' -or $lines -cnotcontains 'GENERAL_TEXTURES_CREATIVE_OK' -or $lines -cnotcontains 'GENERAL_CREATIVE_TABS_OK' -or $lines -cnotcontains 'GENERAL_PHANTOM_NATURAL_OK' -or $lines -cnotcontains 'GENERAL_SNOW_TREES_OK') { throw 'Troca de mundos não verificada.' }
+          if ($env:TECHCRAFT_TEST_SPRING_PAIR_ROOT -and $lines -cnotcontains 'GENERAL_PAIR_SESSION_OK seed=23') { throw 'A sessão não abriu a dupla de nascentes.' }
+      - name: Reabrir a nascente do próprio ZIP no App sem alterar outro mundo
+        shell: pwsh
+        run: |
+          $lines = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib nascente_subterranea_abre_no_menu_salva_e_reabre_sem_alagar -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $lines | Write-Output
+          if ($status -ne 0 -or -not ($lines -cmatch '^SPRING_MENU_REOPEN_OK seed=7')) { throw 'Reabertura da nascente do pacote não comprovada.' }
+      - name: Abrir a travessia preparada pelo próprio lançador
+        if: github.ref == 'refs/heads/dot/qa-lancador-end-terreno' || github.ref == 'refs/heads/dot/qa-end-nascentes-consolidada'
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib cenario_travessia_abre_na_saida_real_e_preserva_posicao -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_TRAIL_QA_APP_OK seed=6') { throw 'Travessia preparada pelo lançador não abriu.' }
+      - name: Reabrir na segunda nascente do conjunto sem alterar o vizinho
+        if: github.ref == 'refs/heads/dot/qa-end-nascentes-consolidada'
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib duas_nascentes_no_menu -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PAIR_MENU_OK seed=23 writes=71 walk_ticks=23 reopen_ticks=1200 visible=[0-9]+$')) { throw 'A dupla de nascentes não reabriu pelo menu do conjunto.' }
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/dot/qa-geral-nascentes'
+        with:
+          name: techcraft-previa-geral-7-${{ github.sha }}
+          path: ${{ runner.temp }}/TechCraft Previa Geral
+          if-no-files-found: error
+          retention-days: 7

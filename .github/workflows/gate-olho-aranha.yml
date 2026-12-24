@@ -1,0 +1,34 @@
+name: "TechCraft: alimento venenoso do Java"
+on:
+  push:
+    branches: ['dot/olho-aranha-consumo-vanilla']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  survival:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Consumo, fase de veneno, reabertura e leite
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_olho_aranha --test dot_efeitos_expiracao --test dot_leite --test encantamento -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('SPIDER_EYE_FOOD_OK ticks=32 hunger=2 saturation=3.2 poison_ticks=100 hits=4','SPIDER_EYE_SAVE_OK reopened=1 milk=1 health_preserved=1','EFFECT_EXPIRY_SAVE_OK poison=0 wither=1 regeneration=1')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) { throw "Faltou $marker" }
+          }

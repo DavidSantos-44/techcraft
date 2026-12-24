@@ -1,0 +1,71 @@
+name: "TechCraft QA: fechamento de luz entre fronteiras (#152)"
+on:
+  push:
+    branches: ['dot/qa-light-boundary-closure']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  relight:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Prova 2x2 RED, flag-off
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_QA_LIGHT_CLOSURE='0'
+          $env:TECHCRAFT_QA_DIRECT_SKY='0'
+          cargo +stable test --locked --features qa-light-boundary-closure --test relight_corner_152 -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Controle RED inesperado'}
+          cargo +stable test --locked --features qa-light-boundary-closure --test agua_vanilla -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Regressão água legado'}
+      - name: Prova 2x2 GREEN, céu e glowstone
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_QA_LIGHT_CLOSURE='1'
+          $env:TECHCRAFT_QA_DIRECT_SKY='1'
+          cargo +stable test --locked --features qa-light-boundary-closure --test relight_corner_152 -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Ponto fixo divergente'}
+          cargo +stable test --locked --features qa-light-boundary-closure --test dot_gravidade_runtime relight_orcado_nao_ressuscita_rascunho_antigo_e_preserva_luz_final -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Ressurreição de luz'}
+          cargo +stable test --locked --features qa-light-boundary-closure --test agua_vanilla -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Regressão água fechamento'}
+      - name: Matriz seed7, 55 cenários reais, flag-off
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_QA_LIGHT_CLOSURE='0'
+          $env:TECHCRAFT_QA_DIRECT_SKY='0'
+          $env:TECHCRAFT_QA_LIGHT_MATRIX='55'
+          $out = @(cargo +stable test --locked --release --features qa-light-boundary-closure,experimental-natural-springs --lib corner_budget_seed7_matrix -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out | Where-Object {$_ -cmatch '^CLOSURE_SEED7_CASE '}).Count -ne 55 -or -not ($out -cmatch '^CLOSURE_SEED7_RESULT enabled=false good=[0-9]+/55$')) {throw 'Matriz controle incompleta'}
+      - name: Matriz seed7, os mesmos 55 cenários com fechamento
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_QA_LIGHT_CLOSURE='1'
+          $env:TECHCRAFT_QA_DIRECT_SKY='1'
+          $env:TECHCRAFT_QA_LIGHT_MATRIX='55'
+          $out = @(cargo +stable test --locked --release --features qa-light-boundary-closure,experimental-natural-springs --lib corner_budget_seed7_matrix -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out | Where-Object {$_ -cmatch '^CLOSURE_SEED7_CASE '}).Count -ne 55 -or -not ($out -cmatch '^CLOSURE_SEED7_RESULT enabled=true good=55/55$')) {throw 'Ponto fixo seed7 não atingido'}
+      - name: Compilação normal sem flag
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --lib
+          if ($LASTEXITCODE -ne 0) {throw 'Núcleo normal'}
+          cargo +stable check --locked --features qa-light-boundary-closure,experimental-natural-springs,render,audio --bin jogo-voxel-david
+          if ($LASTEXITCODE -ne 0) {throw 'App opt-in'}

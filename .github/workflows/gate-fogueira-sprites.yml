@@ -1,0 +1,34 @@
+name: "TechCraft: sprites de alimentos na fogueira"
+on:
+  push:
+    branches: ['dot/fogueira-sprites-locais']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  fogueira:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Fogueira, pesca, texturas e regressões do jogo
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --lib --test dot_fogueira --test dot_pesca --test dot_salmao -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'CAMPFIRE_LOCAL_SPRITES_OK slots=4 vertices=144 new_layers=0') {
+            throw 'A fogueira não comprovou o uso dos sprites locais.'
+          }

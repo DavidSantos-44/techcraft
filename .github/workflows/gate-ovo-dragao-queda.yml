@@ -1,0 +1,32 @@
+name: "TechCraft: queda do ovo do dragão"
+on:
+  push:
+    branches: ['dot/ovo-dragao-queda']
+    paths:
+      - 'jogo/src/falling_blocks.rs'
+      - 'jogo/src/render/mod.rs'
+      - '.github/workflows/gate-ovo-dragao-queda.yml'
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar queda, coleta e save do ovo
+        working-directory: jogo
+        run: cargo +stable test --locked --lib --test dot_placa_pressao --features render,audio

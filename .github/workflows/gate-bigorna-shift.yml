@@ -1,0 +1,34 @@
+name: "TechCraft: recolher resultado da bigorna com Shift"
+on:
+  push:
+    branches: ['dot/bigorna-resultado-shift']
+permissions:
+  contents: read
+jobs:
+  bigorna:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir espaço, livro, XP e cursor pelo clique real
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --lib --test encantamento -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'ANVIL_QUICK_MOVE_OK full_preserved=1 output=1 xp_cost=2 cursor_empty=1') {
+            throw 'O resultado da bigorna não chegou ao inventário corretamente.'
+          }

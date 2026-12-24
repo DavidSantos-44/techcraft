@@ -1,0 +1,39 @@
+name: "TechCraft: farol - seleção, alcance e v83"
+on:
+  push:
+    branches: ['dot/qa-beacon-parity']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  beacon:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Selection, range, application and transactional payment/save
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-beacon-parity --lib beacon -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'BEACON_PARITY_MATH_OK choices=26 cases=60 range=5 pulses=3 seconds=12' -or $out -cnotcontains 'BEACON_PARITY_APP_OK payments=3 creative=1 rejections=4 primary=1 upgraded=1 high_y=1 cold_preserved=1 reopens=2 removal=1' -or $out -cnotcontains 'BEACON_SELECTION_V83_OK dimensions=2 legacy_exact=1 reencode_exact=1 malformed=5') {throw 'Farol incompleto'}
+      - name: Legacy and mixed save, wither and flight regressions
+        working-directory: jogo
+        run: cargo +stable test --locked --features experimental-beacon-parity --test wither_farol_voo --test dot_integracao_estado_puffer_moldura
+      - name: Default old behavior and save regressions
+        working-directory: jogo
+        run: cargo +stable test --locked --test wither_farol_voo

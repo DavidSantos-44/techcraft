@@ -1,0 +1,57 @@
+name: "TechCraft: avanços por portal, XP e save isolado"
+on:
+  push:
+    branches: [dot/qa-avancos-app, dot/qa-avancos-inventario-slots, dot/qa-avancos-consumo-sono, dot/qa-avancos-receita-feita]
+permissions:
+  contents: read
+jobs:
+  advancement_app:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: App, viagem real, XP e reabertura assinada
+        run: |
+          $out = cargo test --locked --features render,audio --lib advancement_qa_app_dimensao_xp_uma_vez_e_mundo_comum_intacto -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'ADVANCEMENT_APP_QA_OK events=2 xp=10 travel=3 reopens=2 duplicate=0 unsupported=1 normal_unchanged=1'){throw 'Falhou App'}
+      - name: Recolher pilhas reais, descobrir receita e salvar XP
+        run: |
+          $out = cargo test --locked --features render,audio --lib advancement_qa_inventory_pickup_e_receita_nova_sem_duplicar -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_INVENTORY_APP_QA_OK pickups=2 recipe=1 xp=6 reopens=2 duplicate=0' -or $out -cnotcontains 'ADVANCEMENT_INVENTORY_SLOTS_APP_OK multi=1 clear=1 persisted=4 no_extra_xp=1'){throw 'Falhou evento de inventário e receita'}
+      - name: Predicados de inventário e contagem de slots
+        run: |
+          $out = cargo test --locked --lib inventory_changed_slots_multiple_and_single_changed_stack -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_INVENTORY_RULES_OK slots=41 full=1 multi=3 shared_stack=1 single_changed=1 removal=1 refused=1'){throw 'Predicados'}
+      - name: Consumo concluído, cancelamento e sono real
+        run: |
+          $out = cargo test --locked --features render,audio --lib advancement_qa_consumption_sleep_real_finish_only -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_CONSUME_SLEEP_APP_OK food=1 drinks=3 canceled=4 sleep=1 refused_sleep=2 xp=15 reopens=2 duplicate=0'){throw 'Consumo e sono'}
+      - name: Fabricação real por chave local e receitas ambíguas
+        run: |
+          $out = cargo test --locked --features render,audio --lib advancement_qa_craft_actual_recipe_keys_not_output -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_RECIPE_CRAFTED_APP_OK keys=3 same_output=2 batches=2 blocked=1 ambiguous=2 xp=6 reopens=2 duplicate=0'){throw 'Receita feita'}
+      - name: Toast de avanço, fonte local e cinco posições
+        run: |
+          $out = cargo test --locked --lib advancement_toast_queue_5_slots_5000ms_local_geometry -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_TOAST_QA_OK slots=5 duration_ms=5000 transition_ms=600 queued=1 cleared=1'){throw 'Fila de toast'}
+          $out = cargo test --locked --test pacote_texturas advancement_local_loader_separa_receitas_e_avancos -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_TOAST_LOCAL_ART_OK width=160 height=32 local=1'){throw 'Arte local de toast'}
+      - name: Codec, catálogo e regressões
+        run: |
+          cargo test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test pacote_texturas
+          if($LASTEXITCODE -ne 0){throw 'Regressão'}
+      - name: Preparar sala descartável, sem incorporar catálogo local
+        run: |
+          $dst=Join-Path $env:RUNNER_TEMP 'techcraft-qa-avancos'
+          $out = cargo run --locked --example dot_qa_avancos -- $dst 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'ADVANCEMENT_QA_PREPARE_OK portal=1 signed=1 empty=1'){throw 'Preparação'}
+          cargo check --locked --all-targets --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'Compilação'}

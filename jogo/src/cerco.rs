@@ -273,6 +273,42 @@ impl Estado {
             .count()
     }
 
+    /// Entrada única para criar a onda zero. O legado e a bancada
+    /// de agouro usam a mesma estrutura, limites e Estado.
+    fn iniciar(&mut self, centro: IVec3, d: Difficulty) -> Evento {
+        if self.invasao.is_some() || ondas(d) == 0 { return Evento::Nada; }
+        self.pressagio = 0.0;
+        self.derrota = false;
+        self.invasao = Some(Invasao {
+            centro, onda: 0, total: ondas(d), espera: 0.0, inicial: 0,
+        });
+        Evento::Comecou
+    }
+
+    /// Restrito ao adaptador QA de agouro. Mesma vila habitada
+    /// que o cerco conhece; nenhuma nova busca/onda é criada.
+    #[cfg(feature="qa-camaras")]
+    pub(crate) fn qa_omen_vila(&self, w: &World, origem: Vec3,
+        d: Difficulty, mobs: &[Mob]) -> Option<IVec3> {
+        if self.invasao.is_some() || self.pressagio > 0.0 || ondas(d) == 0
+            || w.dimension != crate::dimension::Dimension::Overworld
+            || !origem.x.is_finite() || !origem.y.is_finite() || !origem.z.is_finite()
+            || origem.x.abs()>30_000_000. || origem.z.abs()>30_000_000.
+            || !(0.0..crate::chunk::WORLD_HEIGHT as f32).contains(&origem.y) {
+            return None;
+        }
+        self.vila_perto(w, origem).filter(|&c| w.is_resident(c) && Self::aldeoes_vivos(c,mobs)>0)
+    }
+
+    #[cfg(feature="qa-camaras")]
+    pub(crate) fn qa_omen_iniciar(&mut self, w: &World, origem: Vec3,
+        centro: IVec3, d: Difficulty, mobs: &[Mob]) -> Evento {
+        if self.qa_omen_vila(w,origem,d,mobs) != Some(centro) {
+            return Evento::Nada;
+        }
+        self.iniciar(centro,d)
+    }
+
     /// Tick de 1 s junto da ativação das vilas: dispara o
     /// cerco ao entrar numa vila com presságio, avança ondas,
     /// resolve vitória/derrota e solta patrulha de tempos em
@@ -288,16 +324,7 @@ impl Estado {
             if self.pressagio > 0.0 && ondas(d) > 0 {
                 if let Some(centro) = self.vila_perto(w, jogador) {
                     if Self::aldeoes_vivos(centro, mobs) > 0 {
-                        self.pressagio = 0.0;
-                        self.derrota = false;
-                        self.invasao = Some(Invasao {
-                            centro,
-                            onda: 0,
-                            total: ondas(d),
-                            espera: 0.0,
-                            inicial: 0,
-                        });
-                        return Evento::Comecou;
+                        return self.iniciar(centro, d);
                     }
                 }
             }

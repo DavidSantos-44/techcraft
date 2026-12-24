@@ -11,7 +11,7 @@ fn wolf_record_independent_legacy_and_colored_sheep(){
     let mut malformed=encoded.clone();malformed[46]|=0x80;assert!(wolf::decode(&malformed).is_none());
     let mut world=World::new(113);
     let sheep=FarmRecord{id:705,kind:MobKind::Sheep,pos:r.pos,yaw:0.,health:8.,juvenile_ticks:0,cooldown_ticks:0,
-        sheared:false,wool_color:DyeColor::Blue,egg_seconds_left:None};
+        sheared:false,wool_color:DyeColor::Blue,egg_seconds_left:None, extra:None,};
     world.set_farm_records(&[sheep]).unwrap();
     let legacy=save::game_to_bytes(&world,None,&std::collections::HashMap::new());
     assert_eq!(save::game_from_bytes(&legacy).unwrap().versao,58);

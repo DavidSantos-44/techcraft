@@ -1,0 +1,61 @@
+name: "TechCraft: medição de terreno no Windows"
+on:
+  push:
+    branches: ['dot/qa-terreno-cpu', 'dot/qa-streaming-fila', 'dot/qa-candidato-end-terreno']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  sonda:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar 600 amostras, alinhamento CPU e modo de apresentação
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --lib terreno_ab_)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch 'test result: ok\. 4 passed; 0 failed;')) { throw 'Sonda incompleta.' }
+      - name: Conferir travessia e terreno final determinísticos
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --example dot_perfil_travessia -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^TRAVESSIA_TESTE_OK ')) { throw 'Travessia não comprovada.' }
+      - name: Conferir os dois canais de luz e regressões da água
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --test dot_reluz_bordas --test dot_reluz_rascunho --test dot_remesh_luz --test dot_agua_cpu --test dot_fluido_fronteira_orfao --test dot_agua_gelo_juntos --test dot_rio_continuidade --test perf_visual)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^test fases_sincronas_iguais_ao_rascunho_inteiro \.\.\. ok$') -or -not ($out -cmatch '^test costura_com_teto_irregular_abertura_e_duas_luzes \.\.\. ok$')) { throw 'Equivalência da luz não comprovada.' }
+      - name: Reproduzir retorno ao mesmo chunk e medir a fila pendente
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --lib mesh_stream_residency_ -- --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch 'test result: ok\. 5 passed; 0 failed;')) { throw 'Retorno ao chunk não validado.' }
+          cargo +stable test --locked --features render,audio --lib chama_da_fornalha_e_defumador_invalida_so_nas_transicoes
+          if ($LASTEXITCODE -ne 0) { throw 'Regressão de remesh da fornalha.' }
+      - name: Compilar padrão fora da bancada
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio

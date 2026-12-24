@@ -1,0 +1,58 @@
+name: "TechCraft QA: Geral19 bagas e áudio"
+on:
+  push:
+    branches: ['dot/qa-geral19-bagas']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App, flora, arte, 31 rodapés e causal
+        run: |
+          $features='render,audio,experimental-jukebox-audio,experimental-jukebox-loot,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $out=@(cargo test --locked --features $features --lib -- sweet_berry decoracao_animais_mixed_envelopes_all_twenty_four jukebox_barrel_causal_app_reopens_v78_to_v67_native_v77 cocoa --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'SWEET_BERRY_APP_OK planted=1 stages=4 harvests=2 mature_meal_preserved=1 repeat=0 nutrition=2 saturation=0.4 support_removed=1 reopens=2',
+            'SWEET_BERRY_ART_OK stages=4 item_paths=5 synthetic=1',
+            'SWEET_BERRY_SOUND_OK local_event=1 absent_silent=1',
+            'GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1',
+            'JUKEBOX_BARREL_CAUSAL_APP_OK flight=78 native=77 disc=67 reopens=2 covered=1 named=1 xp=0 duplicate=0 fixture_only=1',
+            'COCOA_COOKIE_APP_OK plant=1 creative_free=1 bone_meal=2 mature_refused=1 harvest=3 indirect=1 reopens=2 duplicate=0 craft=8 consume=1 nutrition=2 saturation=0.4 existing_versions=16,49'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Regressão da convergência'}
+      - name: Núcleo, áudio local, água e cacto
+        run: |
+          $out=@(cargo test --locked --test dot_bagas_doces --test dot_cacto_jogador --test dot_cacau --test agua_vanilla --test modelos_bloco --test audio --test sons_externos -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @('SWEET_BERRY_CORE_OK','SWEET_BERRY_DAMAGE_OK','SWEET_BERRY_RANDOM_OK','SWEET_BERRY_LOCAL_OK','SWEET_BERRY_LOCAL_AUDIO_OK exact=4 grass_reuse=2 decoded=6 missing_silent=1','COCOA_STATES_OK')){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if($status -ne 0){throw 'Regressão núcleo/som'}
+      - name: Compilar todos os alvos sem empacotar
+        run: cargo check --locked --all-targets --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array

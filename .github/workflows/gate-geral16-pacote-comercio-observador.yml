@@ -1,0 +1,89 @@
+name: "TechCraft: Geral16 pacote preservado, comércio e observador"
+on:
+  push:
+    branches: ['dot/qa-geral16-pacote-comercio-observador']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  package_base:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Identidade dos arquivos de empacotamento e cenário Geral16
+        shell: pwsh
+        run: |
+          $expected=@{
+            '.github/workflows/gate-geral16-ovelhas-cena.yml'='40426449ec54555e60148d9a241df332488034cc'
+            '.github/workflows/gate-geral16-pacote.yml'='25f591baf6861dfcc9e3ab770f304bb7a8d8106e'
+            'docs/QA-ovelhas-cores.md'='a5dc8705bb6c3404d3b041b23b1d3588ecaa69c3'
+            'jogo/examples/dot_qa_ovelhas_cores.rs'='e31c78afd675bc2f88364164bf07ba25dd2a2cf7'
+            'jogo/qa/visual-b/monta-previa-geral.ps1'='1ccbfbb06d6391f9e737dcaa8a3a1ce1b232589a'
+            'jogo/src/render/qa_end_native.rs'='da2ec1d129d9e2b9253a86361263c3ff6faf38ea'
+            'jogo/src/render/sheep_scene_tests.rs'='37da14c6f69823e3ec4a5bbf522b60501e727473'
+          }
+          foreach($p in $expected.Keys){
+            $got=(git rev-parse ("HEAD:"+$p)).Trim()
+            if($LASTEXITCODE -ne 0 -or $got -cne $expected[$p]){throw "Arquivo base alterado: $p"}
+          }
+          if(@(Select-String -Path jogo/src/save.rs -Pattern "fn tech_references_item\(").Count -ne 1){throw "Helper duplicado"}
+          Write-Output 'GENERAL16_PACKAGE_BASE_OK files=7 launcher=1 scene_qa=1 unchanged=1'
+      - name: Doze rodapés e App misto focados
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --test dot_integracao_estado_puffer_moldura --test dot_aldeao_restock_dia -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw 'Codec falhou'}
+          $app=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib sheep_color_app_dye_shear_regrow_reopen_death -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $app|Write-Output
+          if($status -ne 0){throw 'App misto falhou'}
+          $all=@(($out+$app)|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            'GENERAL_TWELVE_FOOTERS_OK restock=62 observer=59 sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 days=2 reopens=2 cap=2 pulse=1 corrupt=2',
+            'GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1',
+            'GENERAL_SHEEP_MIXED_APP_OK sheep=1 bees=1 ages=1 signs=1 squid=1 reopens=2',
+            'RESTOCK_CODEC_OK v62=1 timer_exact=1 cap=2 dimensions=2 reopens=2 legacy=1 corruption=3'
+          )){
+            if($all -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Preparar, copiar e testar a mesma cena pelo App
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP 'techcraft-ovelhas-geral-source'
+          $copy = Join-Path $env:RUNNER_TEMP 'techcraft-ovelhas-geral-copy'
+          $out=@(cargo +stable run --locked --example dot_qa_ovelhas_cores -- $source)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_SHEEP_PREPARE_OK adults=3 colors=3 dyes=16 gate_pass=1 reopened=1 source_unchanged=1'){throw 'Falhou preparador de ovelhas'}
+          $file='mundos/qa-ovelhas-e-cores/mundo.dvxl'
+          $hash=(Get-FileHash -LiteralPath (Join-Path $source $file)).Hash
+          Copy-Item -LiteralPath $source -Destination $copy -Recurse
+          $env:TECHCRAFT_TEST_GENERAL_SHEEP_ROOT=$copy
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib geral_ovelhas_cores_preparadas_app -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_SHEEP_PREPARED_APP_OK dye=1 shears=1 wool=1 gate_walk=1 wheat=2 orange=1 reopens=2 before_save_unchanged=1'){throw 'Cena de ovelhas não passou'}
+          if((Get-FileHash -LiteralPath (Join-Path $source $file)).Hash -cne $hash){throw 'Fonte alterada'}
+          Write-Output 'GENERAL_SHEEP_SOURCE_OK unchanged=1'
+
+      - name: Todos alvos do pacote
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

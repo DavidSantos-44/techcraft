@@ -37,6 +37,15 @@ fn pista() -> World {
     w.set_block_quiet(ponto(11, 8), CATALISADOR);
     w
 }
+fn natural_no_mundo(w:&mut World)->IVec3 {
+    let c=centro(w.seed,0,0);let p=c+IVec3::new(3,1,9);
+    let cp=ChunkPos::from_world(p.x,p.z);
+    w.insert_chunk(jogo_voxel::generation::generate_chunk(w.seed,cp));
+    assert_eq!(w.get_block(p),GRITADOR);
+    assert!(w.gritador_natural(p));
+    assert!(Guardiao::nascer(w,p).is_some());
+    p
+}
 fn passar(w: &mut World, n: u32) {
     for _ in 0..n {
         avancar(w, None, 0.05);
@@ -119,25 +128,31 @@ fn sensor_limiar_e_abafamento() {
 }
 #[test]
 fn quatro_avisos_sem_dupla_contagem() {
-    let mut w = pista();
-    let p = ponto(14, 5);
+    let mut w=World::new(7);let p=natural_no_mundo(&mut w);
     for n in 1..=4 {
-        let r = publicar(&mut w, p, Evento::Passo, meio(p), false, 0);
-        assert_eq!(w.cidade.avisos, n);
-        assert_eq!(r.surgir, n == 4);
-        gritar(&mut w, ponto(20, 5), meio(p), &mut Retorno::default());
-        assert_eq!(w.cidade.avisos, n);
-        if n < 4 {
-            passar(&mut w, 200)
+        let mut r=Retorno::default();gritar(&mut w,p,meio(p),&mut r);
+        assert_eq!(w.cidade.avisos,n);assert_eq!(r.surgir,n==4);
+        assert_eq!(w.cidade.intervalo,200);assert_eq!(w.cidade.decaimento,12000);
+        let mut duplicado=Retorno::default();gritar(&mut w,p,meio(p),&mut duplicado);
+        assert!(duplicado.grito.is_none());assert_eq!(w.cidade.avisos,n);
+        if n<4 {
+            passar(&mut w,199);
+            let mut cedo=Retorno::default();gritar(&mut w,p,meio(p),&mut cedo);
+            assert!(cedo.grito.is_none());assert_eq!(w.cidade.avisos,n);
+            passar(&mut w,1);
         }
     }
     assert!(w.cidade.guardiao.is_some());
-    assert!(w.cidade.nevoa(1.) > 0.);
-    assert_eq!(w.cidade.nevoa(0.), 0.);
-    passar(&mut w, 12000);
-    assert_eq!(w.cidade.avisos, 3);
-    assert_eq!(w.cidade.trevas, 0);
-    assert!(w.cidade.guardiao.is_none());
+    assert!(w.cidade.nevoa(1.)>0.);assert_eq!(w.cidade.nevoa(0.),0.);
+    passar(&mut w,200);
+    let antes=(w.cidade.avisos,w.cidade.decaimento,w.cidade.intervalo,w.cidade.trevas);
+    let mut perto=Retorno::default();gritar(&mut w,p,meio(p),&mut perto);
+    assert!(perto.grito.is_none(),"Warden próximo veta aviso");
+    assert_eq!((w.cidade.avisos,w.cidade.decaimento,w.cidade.intervalo,w.cidade.trevas),antes);
+    passar(&mut w,11800);
+    assert_eq!(w.cidade.avisos,4);assert_eq!(w.cidade.decaimento,0);
+    passar(&mut w,1);assert_eq!(w.cidade.avisos,3);
+    assert_eq!(w.cidade.trevas,0);assert!(w.cidade.guardiao.is_none());
 }
 #[test]
 fn espalha_apenas_xp_consumido() {
@@ -182,31 +197,26 @@ fn chefe_cego_olfato_ira_e_onda_atraves_da_parede() {
 }
 #[test]
 fn reabertura_reconstroi_indice_e_conserva_chefe() {
-    let mut w = pista();
-    let p = ponto(14, 5);
+    let mut w=pista();let natural=natural_no_mundo(&mut w);
     for _ in 0..4 {
-        publicar(&mut w, p, Evento::Corrida, meio(p), false, 0);
-        passar(&mut w, 200);
+        gritar(&mut w,natural,meio(natural),&mut Retorno::default());
+        passar(&mut w,200);
     }
-    publicar(&mut w, p, Evento::Quebra, meio(p), false, 0);
-    let veias = espalhar(&mut w, ponto(12, 9), 6);
+    // Mantém a bancada de sensor e catalisador do Astra.
+    let p=ponto(14,5);
+    publicar(&mut w,p,Evento::Quebra,meio(p),false,0);
+    let veias=espalhar(&mut w,ponto(12,9),6);
+    // Estímulo próximo ao guardião real, não à pista artificial.
+    w.cidade.guardiao.as_mut().unwrap().ouvir(meio(natural),Evento::Corrida);
     assert!(!w.cidade.guardiao.as_ref().unwrap().alvos.is_empty());
-    let mut b = world_to_bytes(&w);
-    let mut v = world_from_bytes(&b).unwrap();
-    assert_eq!(v.cidade.avisos, 4);
-    assert_eq!(v.cidade.pulsos, w.cidade.pulsos);
-    assert_eq!(v.cidade.guardiao, w.cidade.guardiao);
-    assert_eq!(v.cidade.trevas, w.cidade.trevas);
-    for p in veias {
-        assert_eq!(w.get_block(p), v.get_block(p));
-    }
-    passar(&mut v, 40);
-    assert!(!publicar(&mut v, p, Evento::Bau, meio(p), false, 0)
-        .mudou
-        .is_empty());
-    b[10] ^= 1;
-    assert!(world_from_bytes(&b).is_err());
-    assert!(world_from_bytes(&b[..10]).is_err());
+    w.set_block(natural+IVec3::new(1,0,0),GRITADOR); // persiste chunk do guardião
+    let mut b=world_to_bytes(&w);let mut v=world_from_bytes(&b).unwrap();
+    assert_eq!(v.cidade.avisos,4);assert_eq!(v.cidade.pulsos,w.cidade.pulsos);
+    assert_eq!(v.cidade.guardiao,w.cidade.guardiao);assert_eq!(v.cidade.trevas,w.cidade.trevas);
+    assert!(v.gritador_natural(natural));
+    for p in veias{assert_eq!(w.get_block(p),v.get_block(p));}
+    passar(&mut v,40);assert!(!publicar(&mut v,p,Evento::Bau,meio(p),false,0).mudou.is_empty());
+    b[10]^=1;assert!(world_from_bytes(&b).is_err());assert!(world_from_bytes(&b[..10]).is_err());
 }
 #[test]
 fn tesouro_e_atlas() {
@@ -249,9 +259,10 @@ fn tesouro_e_atlas() {
     assert_eq!([VEIA.0, SENSOR.0, GRITADOR.0, CATALISADOR.0, VELA.0],
                [3100, 3101, 3102, 3103, 3104]);
     assert_eq!(ITENS.map(|i| i.0), [3100, 3101, 3102, 3103, 3104, 3105]);
-    assert_eq!((tile(0), tile(7)), (1251, 1258));
+    let offset=jogo_voxel::texture::ATLAS_PROFILE_OFFSET;
+    assert_eq!((tile(0), tile(7)), ((1251+offset) as u16, (1258+offset) as u16));
     // Atlas cresceu depois do merge (raposa/urso/panda/fauna/cerco): 1296.
-    assert_eq!(jogo_voxel::texture::atlas_layers(), 1296);
+    assert_eq!(jogo_voxel::texture::atlas_layers(), (1296+offset) as u32);
     // Passo velado sobrevive ao pack do save sem ligar o Toque
     // Suave nem tocar nos bits 24..32 (enfeite/Camaras QA).
     use jogo_voxel::enchant::{EnchantSet, Enchantment};
@@ -300,7 +311,7 @@ fn custo_local() {
         w.cidade = Default::default();
         black_box(publicar(&mut w, p, Evento::Bau, meio(p), false, 0));
     });
-    assert_eq!(w.cidade.avisos, 1);
+    assert_eq!(w.cidade.avisos, 0); // alarme colocado não toca o tracker
 }
 
 #[test]
@@ -317,22 +328,24 @@ fn gritador_de_catalisador_nao_invoca_guardiao() {
             }
         }
     }
-    let (mut w, g) = achado.expect("espalhar gera gritador em alguma posicao");
-    w.cidade.avisos = 3;
-    let mut r = Retorno::default();
-    gritar(&mut w, g, meio(g), &mut r);
-    assert_eq!(w.cidade.avisos, 4);
-    assert!(r.grito.is_some());
-    assert!(!r.surgir);
-    assert!(w.cidade.guardiao.is_none());
-    // A marca persiste no envelope CTS1.
-    let mut v = world_from_bytes(&world_to_bytes(&w)).unwrap();
-    passar(&mut v, 200);
-    gritar(&mut v, g, meio(g), &mut Retorno::default());
-    assert!(v.cidade.guardiao.is_none());
-    // O gritador natural da pista continua invocando.
-    passar(&mut v, 200);
-    let natural = ponto(20, 5);
-    gritar(&mut v, natural, meio(natural), &mut Retorno::default());
-    assert!(v.cidade.guardiao.is_some());
+    let (mut w,g)=achado.expect("espalhar gera gritador em alguma posicao");
+    let natural=natural_no_mundo(&mut w);
+    for _ in 0..3 {
+        gritar(&mut w,natural,meio(natural),&mut Retorno::default());
+        passar(&mut w,200);
+    }
+    // Persiste origem do gritador natural sem alterá-lo.
+    w.set_block(natural+IVec3::new(1,0,0),GRITADOR);
+    let before=(w.cidade.avisos,w.cidade.intervalo,w.cidade.decaimento,w.cidade.trevas);
+    let mut r=Retorno::default();gritar(&mut w,g,meio(g),&mut r);
+    assert_eq!(r.grito,Some(g));assert!(!r.surgir);assert!(!w.gritador_natural(g));
+    assert_eq!((w.cidade.avisos,w.cidade.intervalo,w.cidade.decaimento,w.cidade.trevas),before);
+    let mut v=world_from_bytes(&world_to_bytes(&w)).unwrap();
+    assert!(!v.gritador_natural(g));assert!(v.gritador_natural(natural));
+    assert_eq!((v.cidade.avisos,v.cidade.intervalo,v.cidade.decaimento,v.cidade.trevas),before);
+    passar(&mut v,90);gritar(&mut v,g,meio(g),&mut Retorno::default());
+    assert_eq!(v.cidade.avisos,3);assert!(v.cidade.guardiao.is_none());
+    let mut r=Retorno::default();gritar(&mut v,natural,meio(natural),&mut r);
+    assert!(r.surgir);assert_eq!(v.cidade.avisos,4);
+    println!("SCULK_CATALYST_OK warning_unchanged=1 reopens=1 natural_fourth=1");
 }

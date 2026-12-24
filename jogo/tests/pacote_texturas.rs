@@ -536,6 +536,94 @@ fn escala_nearest_para_cima_e_media_para_baixo() {
 
 #[test]
 fn tabelas_de_mapeamento_sao_consistentes() {
+    // Closed extension: 76 paths introduced by Muse after G25. Neither
+    // arbitrary tiles in their ranges nor any other texture path is admitted.
+    let muse_appended: [(u16, &str);76] = [
+        (tex::TILE_COBWEB, "block/cobweb"),
+        (tex::TILE_PALE_OAK_LOG_SIDE, "block/pale_oak_log"),
+        (tex::TILE_PALE_OAK_LOG_TOP, "block/pale_oak_log_top"),
+        (tex::TILE_PALE_OAK_LEAVES, "block/pale_oak_leaves"),
+        (tex::TILE_PALE_OAK_PLANKS, "block/pale_oak_planks"),
+        (tex::TILE_PALE_MOSS, "block/pale_moss_block"),
+        (tex::TILE_CREAKING_HEART, "block/creaking_heart"),
+        (tex::TILE_PALE_STRIPPED_SIDE, "block/stripped_pale_oak_log"),
+        (tex::TILE_PALE_STRIPPED_TOP, "block/stripped_pale_oak_log_top"),
+        (tex::TILE_PALE_DOOR_BOTTOM, "block/pale_oak_door_bottom"),
+        (tex::TILE_PALE_DOOR_TOP, "block/pale_oak_door_top"),
+        (tex::TILE_PALE_TRAPDOOR, "block/pale_oak_trapdoor"),
+        (tex::TILE_PALE_DOOR_ITEM, "item/pale_oak_door"),
+        (tex::TILE_RESIN_CLUMP, "block/resin_clump"),
+        (tex::TILE_RESIN_BRICKS, "block/resin_bricks"),
+        (tex::TILE_RESIN_BLOCK, "block/resin_block"),
+        (tex::TILE_RESIN_BRICK_ITEM, "item/resin_brick"),
+        (tex::TILE_PALE_HANGING_MOSS, "block/pale_hanging_moss"),
+        (tex::TILE_PALE_MOSS_CARPET, "block/pale_moss_carpet"),
+        (tex::TILE_EYEBLOSSOM_CLOSED, "block/closed_eyeblossom"),
+        (tex::TILE_EYEBLOSSOM_OPEN, "block/open_eyeblossom"),
+        (tex::TILE_PALE_SAPLING, "block/pale_oak_sapling"),
+        (tex::TILE_PALE_SIGN_ITEM, "item/pale_oak_sign"),
+        (tex::TILE_ALLAY_BODY, "entity/allay/allay"),
+        (tex::TILE_ALLAY_FACE, "entity/allay/allay"),
+        (tex::TILE_ALLAY_WING, "entity/allay/allay"),
+        (tex::TILE_AXOLOTL_BODY, "entity/axolotl/axolotl_lucy"),
+        (tex::TILE_AXOLOTL_FACE, "entity/axolotl/axolotl_lucy"),
+        (tex::TILE_GOAT_BODY, "entity/goat/goat"),
+        (tex::TILE_GOAT_FACE, "entity/goat/goat"),
+        (tex::TILE_TURTLE_BODY, "entity/turtle/big_sea_turtle"),
+        (tex::TILE_DOLPHIN_BODY, "entity/dolphin"),
+        (tex::TILE_DOLPHIN_BELLY, "entity/dolphin"),
+        (tex::TILE_DOLPHIN_FACE, "entity/dolphin"),
+        (tex::TILE_DOLPHIN_FIN, "entity/dolphin"),
+        (tex::TILE_RAPOSA_CORPO, "entity/fox/fox"),
+        (tex::TILE_RAPOSA_ROSTO, "entity/fox/fox"),
+        (tex::TILE_RAPOSA_CAUDA, "entity/fox/fox"),
+        (tex::TILE_RAPOSA_NEVE_CORPO, "entity/fox/snow_fox"),
+        (tex::TILE_RAPOSA_NEVE_ROSTO, "entity/fox/snow_fox"),
+        (tex::TILE_RAPOSA_NEVE_CAUDA, "entity/fox/snow_fox"),
+        (tex::TILE_URSO_CORPO, "entity/polar_bear"),
+        (tex::TILE_URSO_ROSTO, "entity/polar_bear"),
+        (tex::TILE_URSO_PATA, "entity/polar_bear"),
+        (tex::TILE_BAMBU_CAULE, "block/bamboo_stalk"),
+        (tex::TILE_BAMBU_FOLHAS, "block/bamboo_large_leaves"),
+        (tex::TILE_BAMBU_ITEM, "item/bamboo"),
+        (tex::TILE_ANDAIME_LADO, "block/scaffolding_side"),
+        (tex::TILE_ANDAIME_TOPO, "block/scaffolding_top"),
+        (tex::TILE_BAMBU_TABUAS, "block/bamboo_planks"),
+        (tex::TILE_BAMBU_MOSAICO, "block/bamboo_mosaic"),
+        (tex::TILE_BAMBU_BLOCO, "block/bamboo_block"),
+        (tex::TILE_PODZOL_TOPO, "block/podzol_top"),
+        (tex::TILE_PANDA_CORPO, "entity/panda/panda"),
+        (tex::TILE_PANDA_ROSTO, "entity/panda/panda"),
+        (tex::TILE_PANDA_MARROM_CORPO, "entity/panda/brown_panda"),
+        (tex::TILE_PANDA_MARROM_ROSTO, "entity/panda/brown_panda"),
+        (tex::TILE_HOGLIN_CORPO, "entity/hoglin/hoglin"),
+        (tex::TILE_HOGLIN_ROSTO, "entity/hoglin/hoglin"),
+        (tex::TILE_ZOGLIN_CORPO, "entity/hoglin/zoglin"),
+        (tex::TILE_ZOGLIN_ROSTO, "entity/hoglin/zoglin"),
+        (tex::TILE_STRIDER_CORPO, "entity/strider/strider"),
+        (tex::TILE_STRIDER_ROSTO, "entity/strider/strider"),
+        (tex::TILE_FUNGO_DISTORCIDO, "block/warped_fungus"),
+        (tex::TILE_VARA_FUNGO, "item/warped_fungus_on_a_stick"),
+        (tex::TILE_MACHADO_OURO, "item/golden_axe"),
+        (tex::TILE_FLECHA_ESPECTRAL, "item/spectral_arrow"),
+        (tex::TILE_CARGA_FOGO, "item/fire_charge"),
+        (tex::TILE_TIJOLO_NETHER, "item/nether_brick"),
+        (tex::TILE_SINO, "entity/bell/bell_body"),
+        (tex::TILE_DEVASTADOR_CORPO, "entity/ravager"),
+        (tex::TILE_DEVASTADOR_ROSTO, "entity/ravager"),
+        (tex::TILE_TURTLE_SHELL, "entity/turtle/big_sea_turtle"),
+        (tex::TILE_TURTLE_FACE, "entity/turtle/big_sea_turtle"),
+        (tex::TILE_TURTLE_POTION, "item/potion"),
+        (tex::TILE_TURTLE_POTION_SPLASH, "item/splash_potion"),
+    ];
+    assert_eq!(muse_appended.iter().map(|(tile,_)| tile).collect::<HashSet<_>>().len(),76);
+    for (tile,path) in muse_appended {
+        assert_eq!(TILE_SPECS.iter().filter(|spec| spec.tile==tile&&spec.paths==[path]).count(),1,"mapeamento Muse ausente/duplicado: {tile} {path}");
+    }
+    for tile in [tex::TILE_TURTLE_POTION,tex::TILE_TURTLE_POTION_SPLASH] {
+        let spec=TILE_SPECS.iter().find(|spec|spec.tile==tile).unwrap();
+        assert_eq!((spec.overlay,spec.tint),(Some("item/potion_overlay"),Some([0x4d,0x8c,0x85])));
+    }
     let mut tiles = HashSet::new();
     for spec in TILE_SPECS {
         // Modelos acrescentados depois do layout original têm
@@ -555,7 +643,8 @@ fn tabelas_de_mapeamento_sao_consistentes() {
             && spec.paths == ["item/slime_ball"];
         let reserved_redstone=spec.tile==tex::TILE_REDSTONE_BLOCK
             && spec.paths==["block/redstone_block"];
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || reserved_redstone || appended_slime || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile) || (tex::TILE_BARREL_TOP..=tex::TILE_NOTE_BLOCK).contains(&spec.tile),
+        let appended_muse=muse_appended.iter().any(|&(tile,path)| spec.tile==tile&&spec.paths==[path]);
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_muse || reserved_redstone || appended_slime || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile) || (tex::TILE_BARREL_TOP..=tex::TILE_NOTE_BLOCK).contains(&spec.tile),
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());

@@ -1,0 +1,63 @@
+name: "TechCraft: tabela de cubos no meshing com malha identica"
+on:
+  push:
+    branches: ['dot/voo-cubo-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir geometria original em todos os IDs
+        working-directory: jogo
+        run: |
+          cargo +stable test --locked --lib tabela_de_cubo_totalmente_equivalente_para_todos_os_ids
+          if ($LASTEXITCODE -ne 0) { throw 'Classificacao divergente' }
+          cargo +stable test --locked --test modelos_bloco --test perf_visual
+      - name: Comparar vertices e indices em duas builds separadas
+        shell: pwsh
+        run: |
+          $base = 'f7a60bec68c4db843675aa1b6eb5d76028aa5b30'
+          if ((git rev-parse HEAD^).Trim() -cne $base) { throw 'Base inesperada.' }
+          $stock = Join-Path $env:RUNNER_TEMP 'voo-cubo-a'
+          git worktree add --detach $stock $base
+          if ($LASTEXITCODE -ne 0) { throw 'Referencia inacessivel.' }
+          $probe = Get-Content -Raw -LiteralPath 'jogo/tests/dot_voo_streaming.rs'
+          if (-not $probe.Contains('MESH_VARIANTE B')) { throw 'Falta carimbo de build.' }
+          $probe.Replace('MESH_VARIANTE B','MESH_VARIANTE A') |
+            Set-Content -Encoding utf8NoBOM -LiteralPath (Join-Path $stock 'jogo/tests/dot_voo_streaming.rs')
+          function Measure-Route($where, $side) {
+            Push-Location -LiteralPath $where
+            try {
+              $env:CARGO_TARGET_DIR = Join-Path $PWD "target-$side"
+              $lines = @(cargo +stable test --locked --test dot_voo_streaming -- --test-threads=1 --nocapture)
+              if ($LASTEXITCODE -ne 0) { throw "Bancada $side falhou." }
+              if (-not ($lines -match "MESH_VARIANTE $side$")) { throw 'Binario nao corresponde a variante.' }
+              $mesh = @($lines | Where-Object { $_ -match '^MESH_HASH ' })
+              $timing = @($lines | Where-Object { $_ -match '^mesh_worker_cpu,' })
+              if ($mesh.Count -ne 6 -or $timing.Count -ne 6) { throw 'Faltam amostras.' }
+              return @{ mesh = ($mesh -join '`n'); timing = ($timing -join '`n') }
+            } finally { Pop-Location }
+          }
+          $a = Measure-Route (Join-Path $stock 'jogo') 'A'
+          $b = Measure-Route (Join-Path $PWD 'jogo') 'B'
+          if ($a.mesh -cne $b.mesh) { throw 'A malha variou entre builds.' }
+          Write-Host $b.mesh
+          Write-Host "CPU malha A: $($a.timing)"
+          Write-Host "CPU malha B: $($b.timing)"

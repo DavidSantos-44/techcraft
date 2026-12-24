@@ -1,0 +1,62 @@
+name: "TechCraft: retirar fontes subterrâneas com balde"
+on:
+  push:
+    branches: ['dot/qa-nascentes-balde', 'dot/qa-nascentes-balde-app']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  nascente:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Retirar em ambas as ordens e reabrir durante o escoamento
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --example dot_sonda_nascente_subterranea dupla_drena_com_balde_sem_alterar_o_aquifero -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          $plain = @($out | Where-Object { $_ -cmatch '^SPRING_PAIR_BUCKET_OK reopen=false ' })
+          $reopen = @($out | Where-Object { $_ -cmatch '^SPRING_PAIR_BUCKET_OK reopen=true ' })
+          if ($status -ne 0 -or $plain.Count -ne 4 -or $reopen.Count -ne 4) {
+            throw 'As duas ordens de drenagem e a reabertura precisam passar nos dois pares.'
+          }
+      - name: Repetir todas as invariantes anteriores de água subterrânea
+        working-directory: jogo
+        run: cargo +stable test --locked --example dot_sonda_nascente_subterranea
+      - name: Preparar uma cópia única para clicar, salvar e reabrir no App
+        if: github.ref == 'refs/heads/dot/qa-nascentes-balde-app'
+        working-directory: jogo
+        shell: pwsh
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'qa-duas-nascentes-balde-app'
+          cargo +stable run --locked --example dot_sonda_nascente_subterranea -- --world-pair "$root"
+          if ($LASTEXITCODE -ne 0) { throw 'A cópia descartável não foi preparada.' }
+          "TECHCRAFT_TEST_SPRING_BUCKET_ROOT=$root" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+      - name: Clicar em cada fonte e reabrir pelo menu antes de secar
+        if: github.ref == 'refs/heads/dot/qa-nascentes-balde-app'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native --lib duas_nascentes_balde_do_app_reabre_enquanto_drena -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PAIR_BUCKET_APP_OK seed=23 sources=2 reopens=2 platforms=[0-2] drain_ticks=[0-9]+,[0-9]+ distances=[0-9.]+,[0-9.]+$')) {
+            throw 'A mira, o inventário e as duas reaberturas precisam passar pelo App.'
+          }

@@ -31,7 +31,7 @@ pub fn scene()->(World,PlayerSave){
     }}
     world.relight_positions(&[cp]);
     let pig=FarmRecord{id:PIG_ID,kind:MobKind::Pig,pos:Vec3::new(8.5,(y+1)as f32,8.5),
-        yaw:0.,health:10.,juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:DyeColor::White,egg_seconds_left:None};
+        yaw:0.,health:10.,juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:DyeColor::White,egg_seconds_left:None, extra:None,};
     world.set_farm_records(&[pig]).unwrap();
     let feet=pig.pos+Vec3::new(0.,0.,2.5);let d=pig.pos+Vec3::new(0.,0.4,0.)-Player::new(feet).eye();
     let items=ItemRegistry::new();let mut state=SurvivalState::new();state.mode=GameMode::Survival;

@@ -1,0 +1,32 @@
+name: 'TechCraft: arte local dos avanços sem item jogável'
+on:
+  push:
+    branches: [dot/qa-avancos-icones-locais]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Modelo local para ícone visual, sem inventar item ou modelo
+        run: |
+          $out=cargo test --locked --test pacote_texturas advancement_unregistered_icon_uses_only_local_model_art -- --nocapture
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_UNREGISTERED_ICON_OK local_model=1 missing=1 traversal=1 registry_unchanged=1')){throw 'Arte local'}
+      - name: Regressão de telas, modelos e dados
+        run: |
+          cargo test --locked --features render,audio,experimental-mesh-sections-app --lib --test pacote_texturas --test dados_vanilla
+          if($LASTEXITCODE -ne 0){throw 'Regressão'}
+          cargo check --locked --all-targets --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'Alvos'}

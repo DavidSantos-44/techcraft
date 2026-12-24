@@ -1,9 +1,42 @@
 //! Envelope exclusivo dos mundos experimentais. O perfil interno mantém
 //! versão e checksum intactos. Inimigos transitórios voltam à fila no load.
 use super::*;
-use crate::camara_desafio::{plano, Ciclo, Estado, RECARGA};
+use crate::camara_desafio::{plano, Ciclo, Estado, RECARGA, TRIAL_OMEN_I_TICKS};
 pub(super) const VERSION: u32 = u32::from_le_bytes(*b"CAM1");
-pub(super) fn wrap(base: Vec<u8>, world: &World, others: &[(&World, &SaveExtras<'_>)]) -> Vec<u8> {
+fn qa_stack(stack: ItemStack) -> bool {
+    let id = stack.item.0;
+    let qa_enchants = [
+        crate::enchant::Enchantment::Densidade,
+        crate::enchant::Enchantment::Ruptura,
+        crate::enchant::Enchantment::Ventania,
+    ];
+    (1000..=1085).contains(&id)
+        || (1100..=1105).contains(&id)
+        || qa_enchants.into_iter().any(|e| stack.enchants.level(e) != 0)
+}
+// The external shulker archive is outside SaveExtras. A carrier may hide
+// chamber items even if the slot itself looks ordinary; keep CAM1.
+fn external_carrier(stack: ItemStack) -> bool {
+    stack.shulker_box.is_some() || stack.item == crate::item::ITEM_SHULKER_BOX
+}
+fn external_blocks(w: &World) -> bool {
+    w.chunks().any(|c| c.edited && c.blocks().contains(&crate::block::SHULKER_BOX_QA))
+}
+fn unresolved_live(w: &World, e: &SaveExtras) -> bool {
+    external_blocks(w)
+        || !w.dispensers.orphaned.is_empty()
+        || e.tech.is_some_and(|t| t.kinetic.nodes.values().any(|n| {
+            n.hopper_extra_qa.as_ref().is_some_and(|slots| slots.iter().any(Option::is_some))
+        }))
+}
+fn qa_blocks(w: &World) -> bool {
+    w.chunks().any(|c| c.edited && c.blocks().iter().any(|b| (1000..=1133).contains(&b.0)))
+}
+pub(super) fn has_claims(g: &SaveGame) -> bool {
+    std::iter::once(&g.world).chain(g.others.iter().map(|o| &o.world)).any(qa_blocks)
+        || !fish_bucket_profile::loaded_claims(g, qa_stack).is_empty()
+}
+pub(super) fn wrap(base: Vec<u8>, world: &World, player: Option<&PlayerSave>, extras: &SaveExtras, others: &[(&World, &SaveExtras<'_>)]) -> Vec<u8> {
     let Some(w) = std::iter::once(world)
         .chain(others.iter().map(|o| o.0))
         .find(|w| w.dimension == Dimension::Overworld)
@@ -11,6 +44,13 @@ pub(super) fn wrap(base: Vec<u8>, world: &World, others: &[(&World, &SaveExtras<
         return base;
     };
     let e = &w.camaras;
+    if !e.pressagio && e.agouro == 0 && e.salas.is_empty()
+        && !std::iter::once(world).chain(others.iter().map(|o| o.0)).any(qa_blocks)
+        && !std::iter::once((world, extras)).chain(others.iter().copied()).any(|(w,e)| unresolved_live(w,e))
+        && fish_bucket_profile::live_claims(player, world, extras, others, |s| qa_stack(s) || external_carrier(s)).is_empty()
+    {
+        return base;
+    }
     let mut out = MAGIC.to_vec();
     out.extend(VERSION.to_le_bytes());
     out.extend((base.len() as u64).to_le_bytes());
@@ -73,7 +113,7 @@ pub(super) fn open(data: &[u8]) -> Result<SaveGame, SaveError> {
     if save_version_of(inner) == Some(super::cidade::VERSAO) {
         return Err(SaveError::CorruptChunk);
     }
-    let mut g = game_from_bytes(inner)?;
+    let mut g = game_from_bytes_sem_camaras(inner)?;
     let w = std::iter::once(&mut g.world)
         .chain(g.others.iter_mut().map(|o| &mut o.world))
         .find(|w| w.dimension == Dimension::Overworld)
@@ -83,7 +123,7 @@ pub(super) fn open(data: &[u8]) -> Result<SaveGame, SaveError> {
         agouro: read!(u32),
         ..Default::default()
     };
-    if e.agouro > 12000 {
+    if e.agouro > TRIAL_OMEN_I_TICKS {
         return Err(SaveError::CorruptChunk);
     }
     while !b.is_empty() {

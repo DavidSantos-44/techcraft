@@ -1,0 +1,49 @@
+name: "TechCraft: gate da tentativa de phantom"
+on:
+  push:
+    branches: ['dot/phantom-sondagem', 'dot/phantom-java-regras', 'dot/phantom-filtro-ceu-relogio']
+permissions:
+  contents: read
+jobs:
+  headless:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar descanso, prazo e ponto de surgimento
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib phantom
+      - name: Verificar backup e gravação isolada do relógio
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib save::aquifer_perimeter_tests
+      - name: Criar e verificar os dois mundos descartáveis do phantom
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --example dot_qa_phantom
+      - name: Validar os seletores Windows sem tocar nos saves
+        shell: pwsh
+        env:
+          TECHCRAFT_UPDATE_URL: 'off'
+        run: |
+          cargo +stable build --locked --manifest-path jogo/Cargo.toml --features render,audio --example dot_qa_phantom
+          if ($LASTEXITCODE -ne 0) { throw 'O preparador nao compilou.' }
+          $probe = './jogo/target/debug/examples/dot_qa_phantom.exe'
+          $oldRoot = Join-Path $env:RUNNER_TEMP 'phantom antigo'
+          $clockRoot = Join-Path $env:RUNNER_TEMP 'phantom relogio'
+          & $probe $oldRoot
+          if ($LASTEXITCODE -ne 0) { throw 'Falha criando arena antiga.' }
+          & $probe --clock $clockRoot
+          if ($LASTEXITCODE -ne 0) { throw 'Falha criando a bancada do relogio.' }
+          foreach ($out in @($oldRoot,$clockRoot)) {
+            Copy-Item -LiteralPath $probe -Destination $out
+            Copy-Item -LiteralPath 'jogo/qa/visual-b/Jogar.ps1' -Destination $out
+          }
+          & ./jogo/qa/visual-b/testa-phantom.ps1 -PackageRoot $oldRoot
+          & ./jogo/qa/visual-b/testa-phantom.ps1 -PackageRoot $clockRoot -Clock

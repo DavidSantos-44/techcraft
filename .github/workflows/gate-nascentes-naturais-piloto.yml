@@ -1,0 +1,67 @@
+name: "TechCraft: piloto natural de nascentes em mundo novo"
+on:
+  push:
+    branches: ['dot/nascentes-naturais-integracao']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  pilot:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar criação, terreno, luz e entrada fria com codec real
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib piloto_prepara_regiao_do_spawn_normal -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('^SPRING_PILOT_NORMAL_OK seed=[0-9]+ sources=[1-2] writes=[1-9][0-9]* checks=6 chunks=25 edited=[1-9]','^SPRING_PILOT_COLD_AB_OK seed=[0-9]+ chunks=169 writes=[1-9][0-9]* reopens=1 orders=2$','^SPRING_PILOT_TIMING seed=[0-9]+ ')) {
+            if ($status -ne 0 -or -not ($out -cmatch $marker)) { throw "Faltou $marker" }
+          }
+      - name: Prova anterior de nascentes e cachoeira preservada
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_WATERFALL_REFERENCE_OK schedules=8 active=4 surface_events=3152 footprint=89 rejected_core_tiles=2$')) { throw 'Regressão da referência de cachoeira' }
+      - name: App normal, criação assíncrona, reabertura e chunks frios
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-natural-springs --lib piloto_no_menu_normal_reabre_com_chunks_frios_e_preserva_controle -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PILOT_APP_OK seed=[0-9]+ writes=[1-9][0-9]* edited=[1-9] reopens=2 cold=1 control_unchanged=1$')) { throw 'Prova App incompleta' }
+      - name: Worker pendente, veto e desconexão sem gravação
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-natural-springs --lib piloto_worker_pendente_ou_recusado_nao_publica_arquivo -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'SPRING_PILOT_FAIL_CLOSED_OK cases=2 pending_polls=64 new_worlds=0 control_unchanged=1') { throw 'Veto criou ou alterou um mundo' }
+      - name: Regressão de água e compilação sem piloto
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --features qa-spring-probe --test dot_aquiferos_profundos --test dot_rio_proveniencia --test dot_fluido_fronteira_orfao --test dot_fluido_reabertura_interior --test dot_agua_laminar_java --test dot_agua_java_empurrao --test dot_agua_gelo_juntos
+          if ($LASTEXITCODE -ne 0) { throw 'Regressão de água' }
+          cargo +stable check --locked --features render,audio
+          if ($LASTEXITCODE -ne 0) { throw 'Compilação normal falhou' }

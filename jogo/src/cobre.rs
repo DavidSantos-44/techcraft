@@ -820,9 +820,9 @@ mod tests {
             }
         }
         // Tiles 1208..=1245 (38), sem deslocar o atlas existente.
-        assert_eq!(crate::texture::TILE_COBRE_FIRST, 1208);
-        assert_eq!(crate::texture::TILE_COBRE_LAST, 1245);
-        assert_eq!(crate::texture::ATLAS_LAYERS, 1296); // +8 faixa Cidade Ancestral QA (1251..=1258) // +5 betula (abelha/mel)
+        assert_eq!(crate::texture::TILE_COBRE_FIRST, (1208+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+        assert_eq!(crate::texture::TILE_COBRE_LAST, (1245+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+        assert_eq!(crate::texture::ATLAS_LAYERS, (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32); // +8 faixa Cidade Ancestral QA (1251..=1258) // +5 betula (abelha/mel)
     }
 
     #[test]

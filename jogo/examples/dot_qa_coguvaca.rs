@@ -27,7 +27,7 @@ pub fn scene()->(World,PlayerSave){
     }}
     world.relight_positions(&[cp]);
     let red=FarmRecord{id:RED,kind:MobKind::MooshroomRed,pos:Vec3::new(4.5,(y+1)as f32,7.5),yaw:0.,health:8.,
-        juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:DyeColor::White,egg_seconds_left:None};
+        juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:DyeColor::White,egg_seconds_left:None,extra:None};
     let brown=FarmRecord{id:BROWN,kind:MobKind::MooshroomBrown,pos:Vec3::new(8.5,red.pos.y,7.5),..red};
     let cow=FarmRecord{id:COW,kind:MobKind::Cow,pos:Vec3::new(11.5,red.pos.y,7.5),..red};
     world.set_farm_records(&[red,brown,cow]).unwrap();

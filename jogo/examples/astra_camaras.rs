@@ -22,7 +22,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let seed = 7;
     let (p, y, espelho) = plano(seed, 0, 0);
     let mut w = World::new(seed);
-    w.insert_chunk(generate_chunk(seed, p));
+    let mut chunk = generate_chunk(seed, p);
+    jogo_voxel::camara_desafio::gerar(seed, &mut chunk);
+    chunk.edited = true;
+    w.insert_chunk(chunk);
     let (x, z) = (p.x * 16, p.z * 16);
     let placa = IVec3::new(x + 8, y + 3, z + 12);
     let pose = SignPose::Standing(8);

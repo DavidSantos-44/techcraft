@@ -1,0 +1,37 @@
+name: "TechCraft: armadura lobo QA"
+on:
+  push:
+    branches: ['dot/lobo-armadura-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App real, codec e regressões
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena --lib --test dot_lobo_armadura --test dot_lobo --test dot_armadillo --test modelos_mobs -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('WOLF_ARMOR_APP_OK wild_refused=1 equipped=1 named_wear=39 reload=2 shear_drop=1 repeat_refused=1 creative=1','WOLF_ARMOR_CODEC_OK v88=1 v76_exact=1 mirrored_recipes=2 cost_each=6 invalid=3','WOLF_SAVE_OK rows=2 row_bytes=41 v76=1 colored_v58=1 legacy_bytes=1 invalid=3','ARMADILLO_SAVE_RECIPE_OK v81=1 prior_v76=1 record_bytes=40 inner_exact=1 recipe=1 invalid=2','WOLF_ARMOR_ITEM_ART_OK items=3 tile=3 hotbar=3 inventory=3 creative=3 drop=3 name=1')){
+            if($status -ne 0 -or -not (($out -join "`n").Contains($marker))){throw "Faltou $marker"}
+          }
+      - name: Compilação todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena --all-targets

@@ -1,0 +1,34 @@
+name: "TechCraft: efeitos periódicos Java e reabertura"
+on:
+  push:
+    branches: ['dot/efeitos-cadencia-java']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  survival:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Consumo, efeitos em 20 Hz, projeção e persistência
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_efeitos_java --test alquimia --test dot_baiacu --test dot_maca_absorcao --test dot_comer --test dot_fome_alimento --test dot_cura_saturacao --test dot_efeitos_expiracao --test dot_olho_aranha --test dot_leite --test survival --test dot_pesca --test pacote_texturas -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('JAVA_EFFECT_CADENCE_OK cases=120 large_duration=9600','JAVA_EFFECT_POTION_SAVE_OK cases=12 reopens=12','JAVA_EFFECT_MOB_OK poison_floor=1 fractional=1 wither_death=1','JAVA_EFFECT_UNDEAD_IMMUNE_OK poison=1 regen=1','JAVA_EFFECT_LOCAL_TAG_OK fallback=4 loaded_override=2','PUFFER_POISON_TICKS_OK period=12 duration=1200 pulses=100 first=1 last=1189','PUFFER_FOOD_OK eat_ticks=32 hunger=1 saturation=0.2 poison_ii=1200 hunger_iii=300 nausea_i=300','PUFFER_SAVE_OK reopens=2 subtick=1 trace_exact=1 milk=1','EFFECT_PHASE_BAD_FOOTER_OK cases=3','PUFFER_APP_OK ate=1 warped=1 milk=1 projection_restored=1 physics_unchanged=1','NAUSEA_SKY_OK rays=27 no_effect_identity=1','NAUSEA_RAMP_OK grow_ticks=150 tail_threshold=60 fade_ticks=20 idle_identity=1','REGEN_EXHAUSTION_REOPEN_OK pending=2 saturation_after=5 exhaustion_after=0')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) { throw "Faltou $marker" }
+          }

@@ -1,0 +1,64 @@
+name: "TechCraft: mesma chuva antes e depois do ajuste de CPU"
+on:
+  push:
+    branches: ['dot/chuva-cpu-isolada']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Regressao de pesca, visual, icones e desempenho
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test dot_cpu_stages --test dot_altura_superficie --test dot_pesca --test dot_pesca_itens --test pacote_texturas --test criativo_mouse_voo
+      - name: Comparar os vertices da chuva e medir a CPU sem janela
+        shell: pwsh
+        run: |
+          $base = 'b0f5abb709355e59a8441a8a89baf86f9c6a6fbf'
+          if ((git rev-parse HEAD^).Trim() -cne $base) { throw 'A referencia deve ser a previa entregue.' }
+          $stock = Join-Path $env:RUNNER_TEMP 'chuva-stock'
+          git worktree add --detach $stock $base
+          if ($LASTEXITCODE -ne 0) { throw 'Referencia inacessivel.' }
+          $probe = Get-Content -Raw -LiteralPath 'jogo/src/render/rain_cpu_compare.rs'
+          if (-not $probe.Contains('app.take_entity_frame(time)') -or -not $probe.Contains('app.recycle_entity_frame(vertices);')) {
+            throw 'A bancada nao identifica a interface a ser revertida.'
+          }
+          $probe.Replace('app.take_entity_frame(time)','app.entity_vertices(time)').Replace('fn return_sample(app:','fn return_sample(_app:').Replace('app.recycle_entity_frame(vertices);','drop(vertices);').Replace('CHUVA_IMPLEMENTACAO integrada','CHUVA_IMPLEMENTACAO referencia') |
+            Set-Content -Encoding utf8NoBOM -LiteralPath (Join-Path $stock 'jogo/src/render/rain_cpu_compare.rs')
+          Add-Content -Encoding utf8NoBOM -LiteralPath (Join-Path $stock 'jogo/src/render/mod.rs') -Value "`n#[cfg(test)]`nmod rain_cpu_compare;"
+          function Measure-Scene($where, $implementation) {
+            $env:CARGO_TARGET_DIR = Join-Path $where 'target'
+            Push-Location -LiteralPath $where
+            try {
+              $lines = @(cargo +stable test --locked --features render,audio --lib chuva_cpu_ab -- --ignored --nocapture)
+              if ($LASTEXITCODE -ne 0) { throw "A cena falhou em $where." }
+              $geometry = @($lines | Where-Object { $_ -match '^CHUVA_GEOMETRIA [0-9a-f]{16} [0-9]+ 240 [0-9]+ [0-9]+$' })
+              $cpu = @($lines | Where-Object { $_ -match '^CHUVA_CPU_NS [0-9]+ [0-9]+$' })
+              if ($geometry.Count -ne 1 -or $cpu.Count -ne 1 -or -not ($lines -ccontains "CHUVA_IMPLEMENTACAO $implementation")) { throw 'Falta geometria, medida ou binario correto.' }
+              return @{geometry=$geometry[0]; cpu=$cpu[0]}
+            } finally {
+              Pop-Location
+            }
+          }
+          $old = Measure-Scene (Join-Path $stock 'jogo') 'referencia'
+          $new = Measure-Scene (Join-Path $PWD 'jogo') 'integrada'
+          if ($old.geometry -cne $new.geometry) { throw "Geometria mudou: $($old.geometry) vs $($new.geometry)." }
+          Write-Host $new.geometry
+          Write-Host "CPU da referencia: $($old.cpu)"
+          Write-Host "CPU da candidata: $($new.cpu)"

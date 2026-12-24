@@ -1,0 +1,49 @@
+name: "TechCraft: cache da geometria do HUD em jogo"
+on:
+  push:
+    branches: ['dot/qa-hud-jogo-cache']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  hud:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Medir geometria idêntica sem e com texturas externas sintéticas
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'hud-fixture.zip'
+          python ../jogo/qa/visual-b/cria-hud-cache-sintetico.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture não gerada' }
+          foreach ($n in @(0,1)) {
+            $env:TC_EXPECT_HUD_PACK = "$n"
+            $env:TEXTURAS_MINECRAFT = if ($n -eq 0) { 'off' } else { $fixture }
+            $out = @(cargo +stable test --locked --release --lib cache_hud_survival_preserva_geometria_e_mede_cpu -- --nocapture)
+            $status = $LASTEXITCODE
+            $out | Write-Output
+            foreach ($case in @('stable','mixed','all_slots')) {
+              if ($status -ne 0 -or -not ($out -cmatch "^SURVIVAL_HUD_CACHE_OK pack=$n case=$case frames=240 vertices=[1-9]")) { throw "Faltou $n $case" }
+            }
+          }
+      - name: Validar compilação e testes do App
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TEXTURAS_MINECRAFT = 'off'
+          Remove-Item Env:TC_EXPECT_HUD_PACK -ErrorAction SilentlyContinue
+          cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib
+          if ($LASTEXITCODE -ne 0) { throw 'Regressão do App' }

@@ -15,6 +15,8 @@ name = "jogo-voxel-david"
 path = "src/main.rs"
 
 [features]
+# Approximate Muse natural birch/nests: explicit disposable QA only.
+qa-natural-bees = []
 qa-camaras = []
 # Cidade Ancestral (PR #154): perfil experimental isolado, igual as
 # Camaras; nao promove ao jogo normal.

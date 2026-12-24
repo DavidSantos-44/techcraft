@@ -601,11 +601,11 @@ mod tests {
         }
         // Tiles novos so no fim do atlas (1144..=1171), +28 depois
         // da ferraria (1099..=1143), sem deslocar existentes.
-        assert_eq!(crate::texture::TILE_CANDLE_COLORED_FIRST, 1144);
-        assert_eq!(crate::texture::TILE_FLOWER_FIRST, 1160);
-        assert_eq!(crate::texture::TILE_CAKE_CANDLE, 1171);
-        assert_eq!(crate::texture::TILE_VELA_CORDA_LAST, 1171);
-        assert_eq!(crate::texture::atlas_layers(), 1296); // +8 faixa Cidade Ancestral QA (1251..=1258) // +16 jardim pálido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
+        assert_eq!(crate::texture::TILE_CANDLE_COLORED_FIRST, (1144+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+        assert_eq!(crate::texture::TILE_FLOWER_FIRST, (1160+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+        assert_eq!(crate::texture::TILE_CAKE_CANDLE, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+        assert_eq!(crate::texture::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+        assert_eq!(crate::texture::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32); // +8 faixa Cidade Ancestral QA (1251..=1258) // +16 jardim pálido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
     }
 
     #[test]

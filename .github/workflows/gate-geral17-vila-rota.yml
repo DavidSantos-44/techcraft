@@ -1,0 +1,116 @@
+name: "TechCraft: Geral17 rota da vila, orçamento justo, rolagem e treze rodapés"
+on:
+  push:
+    branches: ['dot/qa-geral17-vila-rota']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  claims_scroll:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Identidade da base de pacote
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD:jogo/qa/visual-b/monta-previa-geral.ps1).Trim() -cne '1ccbfbb06d6391f9e737dcaa8a3a1ce1b232589a'){throw 'Launcher alterado'}
+          if ((git rev-parse HEAD:jogo/examples/dot_qa_ovelhas_cores.rs).Trim() -cne 'e31c78afd675bc2f88364164bf07ba25dd2a2cf7'){throw 'Cena ovelha alterada'}
+          if (@(Select-String -Path jogo/src/save.rs -Pattern "fn tech_references_item\(").Count -ne 1){throw 'Helper duplicado'}
+          Write-Output 'GENERAL17_VILA_BASE_OK launcher=1 sheep=1 unchanged=1'
+      - name: Reivindicações e rolagem reais
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $f='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $a=@(cargo +stable test --locked --features $f --lib --test dot_aldeao_reivindicacoes claims -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $a|Write-Output
+          if($status -ne 0){throw 'Reivindicações'}
+          $b=@(cargo +stable test --locked --features $f --lib --test pacote_texturas merchant -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $b|Write-Output
+          if($status -ne 0){throw 'Comércio'}
+          $all=@(($a+$b)|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            'VILLAGER_CLAIMS_APP_OK trade=3 winner=91 loser_stock=1 stations=2 beds=2 sleepers=2 reopened=2 v62=1 emerald=3',
+            'VILLAGER_CLAIMS_XP_OK winner=99 loser_stock=1 new_station=1 traded_locked=1 untraded_reassigned=1',
+            'VILLAGER_CLAIMS_RELEASE_OK border_cold=1 owner=5 dead_release=1 successor=6 sleepers=1',
+            'VILLAGER_CLAIMS_COLD_SLEEP_OK cold_retained=1 missing_changed=1 one_sleeper=1 vertical=1 broken=1 wake=1',
+            'MERCHANT_SCROLL_APP_OK visible=7 novice=2 master=10 wheel=1 drag=1 index=9 costs=3 hotbar=1',
+            'MERCHANT_SCROLL_LOCAL_ART_OK loaded=2 enabled=1 disabled=1 missing=1'
+          )){
+            if($all -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Rota real com fila justa, porta e retomada no App
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $f='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $out=@(cargo +stable test --locked --features $f --lib --test dot_villager_poi_route poi_route -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            '^VILLAGER_POI_ROUTE_APP_OK moving_saved=1 hint_transient=1 detour=1 sleep=1 no_teleport=1 reopens=2 v62=1 ticks=[0-9]+$',
+            '^VILLAGER_POI_ROUTE_FAIR_OK villagers=24 trapped=23 acquired=24 ticks=[0-9]+$',
+            '^VILLAGER_POI_ROUTE_DOOR_OK opened=1 reached=1 no_teleport=1$',
+            '^VILLAGER_POI_ROUTE_WALK_OK bed=1 work=1 detour=1 no_teleport=1 ticks=[0-9]+ work_ticks=[0-9]+$',
+            '^VILLAGER_POI_ROUTE_BUDGET_OK cold=1 reactivated=1 cold_walk=1 reactivated_walk=1 villagers=24 searches=[0-9]+ nodes=[0-9]+ probes=[0-9]+ cells=[0-9]+ repeated=0$'
+          )){
+            if($status -ne 0 -or -not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: Treze rodapés, App misto e quadro
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $f='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $a=@(cargo +stable test --locked --features $f --test dot_integracao_estado_puffer_moldura -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $a|Write-Output
+          if($status -ne 0){throw 'Codec'}
+          $b=@(cargo +stable test --locked --features $f --lib sheep_color_app_dye_shear_regrow_reopen_death -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $b|Write-Output
+          if($status -ne 0){throw 'App misto'}
+          $c=@(cargo +stable test --locked --features $f --lib painting_app_placement_rotation_wall_hit_arrow_and_save -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $c|Write-Output
+          if($status -ne 0){throw 'Quadro App'}
+          $all=@(($a+$b+$c)|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            'GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1',
+            'GENERAL_TWELVE_FOOTERS_OK restock=62 observer=59 sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 days=2 reopens=2 cap=2 pulse=1 corrupt=2',
+            'GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1',
+            'PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2'
+          )){
+            if($all -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Preparar cenários separados descartáveis
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tc-villager-claims-geral17'
+          $out=@(cargo +stable run --locked --example dot_qa_villager_claims -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'VILLAGER_CLAIMS_PREPARE_OK villagers=2 xp=6,2 station=1 bed=1 items=2 reopened=1'){throw 'Preparo reivindicações'}
+          $master=Join-Path $env:RUNNER_TEMP 'tc-villager-master-geral17'
+          $out=@(cargo +stable run --locked --example dot_qa_restock_dia -- $master)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'MERCHANT_SCROLL_SCENE_OK master=1 emerald=3 reopens=1'){throw 'Preparo mestre'}
+      - name: Todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array --all-targets

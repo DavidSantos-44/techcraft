@@ -123,7 +123,8 @@ fn arena() {
     for _ in 0..60 {
         tick(&mut w, &mut p, &mut s, &mut m, &mut r, 0.05);
     }
-    assert!(w.camaras.agouro > 0 && !w.camaras.pressagio);
+    assert_eq!(w.camaras.agouro, 18_000 - 59);
+    assert!(!w.camaras.pressagio);
     assert_eq!(m.len(), 2);
     assert!(m[0].vel.y > 0.);
     assert_eq!(w.camaras.morte(m[0].id), vec![(HASTE, 1)]);
@@ -359,4 +360,73 @@ fn recarga_com_jogador_na_sala_desconta_um_por_tick() {
         tick(&mut w, &mut p, &mut s, &mut m, &mut r, 0.05);
         assert_eq!(w.camaras.salas[&k].espera, esperado);
     }
+}
+
+#[test]
+fn qa_geracao_e_save_nao_contaminam_mundo_comum() {
+    let (p, _, _) = plano(7, 0, 0);
+    let mut chunk = jogo_voxel::generation::generate_chunk(7, p);
+    assert!(!chunk.blocks().iter().any(|b| (1000..=1133).contains(&b.0)));
+    chunk.edited = true;
+    let mut comum = World::new(7);
+    comum.insert_chunk(chunk);
+    let bytes = world_to_bytes(&comum);
+    assert_ne!(&bytes[4..8], b"CAM1");
+    assert_eq!(world_to_bytes(&world_from_bytes(&bytes).unwrap()), bytes);
+    if let Some(path) = std::env::var_os("TECHCRAFT_CAMARA_QA_TEST_FIXTURE") {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(
+            std::path::Path::new(&path).with_extension("plain.dvxl")
+        ).unwrap();
+        std::io::Write::write_all(&mut file, &bytes).unwrap();
+    }
+    let (qa, _) = mundo();
+    let bytes = world_to_bytes(&qa);
+    assert_eq!(&bytes[4..8], b"CAM1");
+    if let Some(path) = std::env::var_os("TECHCRAFT_CAMARA_QA_TEST_FIXTURE") {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap();
+        std::io::Write::write_all(&mut file, &bytes).unwrap();
+    }
+    let n = u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize;
+    assert!(world_from_bytes(&bytes[16..16+n]).is_err(), "claim sem envelope");
+    assert_eq!(world_to_bytes(&world_from_bytes(&bytes).unwrap()), bytes);
+    println!("CAMARA_QA_ISOLATION_OK plain_version={:?} prepared=CAM1 bare_rejected=1 reopened=2",
+        jogo_voxel::save::save_version_of(&world_to_bytes(&comum)));
+}
+
+#[test]
+fn agouro_novo_e_legado_reabrem_sem_ajustar_tempo() {
+    let (mut w, ..) = mundo();
+    for restante in [12_000, 18_000, 17_999, 1] {
+        w.camaras.agouro = restante;
+        let bytes = world_to_bytes(&w);
+        let restored = world_from_bytes(&bytes).unwrap();
+        assert_eq!(restored.camaras.agouro, restante);
+        assert_eq!(world_to_bytes(&restored), bytes);
+    }
+}
+
+#[test]
+fn qa_envelope_conservador_para_portadores_e_pilhas() {
+    use jogo_voxel::save::{game_to_bytes, PlayerSave};
+    let w = World::new(7);
+    let items = ItemRegistry::new();
+    let pos = Vec3::new(0.5, 80.0, 0.5);
+    for id in [PRESSAGIO, ITEM_SHULKER_BOX] {
+        let mut s = SurvivalState::new();
+        s.inventory.slots[0] = Some(ItemStack::new(&items, id, 1));
+        let p = PlayerSave::new(pos, 0., 0., pos, s);
+        let bytes = game_to_bytes(&w, Some(&p), &Default::default());
+        assert_eq!(&bytes[4..8], b"CAM1");
+        // The packed shulker archive is separate; do not certify its contents.
+        if id == PRESSAGIO {
+            let g = jogo_voxel::save::game_from_bytes(&bytes).unwrap();
+            assert_eq!(g.player.unwrap().survival.inventory.slots[0].unwrap().item, id);
+        }
+    }
+    let mut w = World::new(7);
+    let mut c = Chunk::new(plano(7, 0, 0).0);
+    c.set(2, 80, 2, jogo_voxel::block::SHULKER_BOX_QA);
+    c.edited = true;
+    w.insert_chunk(c);
+    assert_eq!(&world_to_bytes(&w)[4..8], b"CAM1");
 }

@@ -1,0 +1,38 @@
+name: "TechCraft: descoberta local para navio do End"
+on:
+  push:
+    branches: ['dot/qa-end-instalacao-local']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  end-local:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir seleção, abertura e preservação dos saves
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'navio-sintetico.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $env:TECHCRAFT_TEST_END_FIXTURE
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou o catálogo sintético.' }
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,experimental-end-new-world --lib tests_end_creation_worker -- --include-ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_LOCAL_DISCOVERY_OK opt_in=1 reference=1 no_other_version=1 isolated=1 explicit=1' -or $out -cnotcontains 'END_DISCOVERED_MENU_OK seed=81 native=1 legacy_unchanged=1') {
+            throw 'Não foi possível validar descoberta e criação de save.'
+          }
+      - name: Conferir regressões do jogo-base
+        run: cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,experimental-end-new-world --lib

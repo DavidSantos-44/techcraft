@@ -1,0 +1,34 @@
+name: "TechCraft: Shift + clique em fornalhas"
+on:
+  push:
+    branches: ['dot/fornalha-defumador-shift']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  fornalha:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir duas interfaces, receitas e sobra da pilha
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --lib --test dot_defumador --test dot_fornalha_lava -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'FURNACE_QUICK_MOVE_OK layouts=2 retained=2 recipes_unchanged=1') {
+            throw 'Shift + clique não validado nas duas interfaces.'
+          }

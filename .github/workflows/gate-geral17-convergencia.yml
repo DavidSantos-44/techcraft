@@ -1,0 +1,45 @@
+name: "TechCraft: Geral 17, quadros, comércio, observador e desempenho"
+on:
+  push:
+    branches: [dot/qa-geral17-convergencia]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  cumulative:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Treze rodapés e funcionalidades integradas no mesmo App
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $out = cargo test --locked --features $features --lib --test dot_integracao_estado_puffer_moldura --test pacote_texturas --test dot_altura_superficie -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw 'Regressão cumulativa'}
+          foreach($marker in @(
+            'GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1',
+            'GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1',
+            'GENERAL_PAINTING_ELEVEN_FOOTERS_OK painting=63 sheep=58 inner_bytes=1 reopens=2 corrupt=1 removal=1',
+            'PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2',
+            'PAINTING_LOCAL_ART_OK variants=2 tag=1 back=1 item=1 prior_layers=1 rejected=2',
+            'OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1',
+            'BEES_QA_LOCAL_ART_OK sheets=4 icons=2 honey_front=1',
+            'ENTITY_FACE_ARRAY_APP_OK parts=216 fields=1 flat=1 mirror=1 boss=1 modes=2 frames=4 byte_equal=1',
+            'ENTITY_FACE_ARRAY_CAP_OK kinds=18 frames=18',
+            'SURFACE_COLUMN_CACHE_OK positions=4 queries=1040 rounds=24 exact=1 edits=18 replace=2'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+      - name: Compilar todos os alvos com a candidata
+        run: |
+          cargo check --locked --all-targets --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array
+          if($LASTEXITCODE -ne 0){throw 'Falhou compilação'}

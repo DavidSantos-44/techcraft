@@ -1,0 +1,69 @@
+name: "TechCraft: caminho real opt-in de malha parcial"
+on:
+  push:
+    branches: ['dot/qa-malha-app']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  DADOS_MINECRAFT: 'off'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Regressão App, pool, modelos e publicação
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-mesh-sections-app --lib --test perf_visual -- --nocapture)
+          $code=$LASTEXITCODE
+          $out | Write-Output
+          if($code -ne 0){throw "regressao"}
+          if(-not ($out -cmatch "^MESH_APP_BACKLOG_OK ready_cap=[0-9]+ cache_cap=16 evicted=1 full=1$")){throw "cap/cache sem prova"}
+          foreach($marker in @('MESH_APP_PARTIAL_OK late=1 failed=1 full_retry=1 recreate=1 residence=1 dimensions=2 exact=1','MESH_APP_WRONG_GPU_OK need_full=1 retry=1')){
+            if($out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: A/B release CPU no App incluindo captura, worker e guard/packing
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --release --features experimental-mesh-sections-app --lib mesh_app_partial_release_cpu_ab -- --ignored --nocapture)
+          $code=$LASTEXITCODE
+          $out | Write-Output
+          if($code -ne 0 -or $out -cnotcontains 'MESH_APP_CPU_AB_OK rounds=13 edits=12 byte_equal=1 conn_equal=1 proxy=1'){throw "A/B invalido"}
+      - name: Sem feature mantém compilação do jogo
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio --all-targets
+  offscreen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      WGPU_BACKEND: vulkan
+      XDG_RUNTIME_DIR: /tmp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - shell: bash
+        working-directory: jogo
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --features experimental-mesh-sections-app --lib mesh_app_partial_actual_gpu_bytes -- --ignored --nocapture | tee /tmp/mesh-app.txt
+          grep -Fx 'MESH_APP_GPU_OK full=1 delta=1 retained=1 rollback=1 retry=1 recreate=1 bytes_equal=1' /tmp/mesh-app.txt

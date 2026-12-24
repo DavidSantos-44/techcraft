@@ -1,0 +1,87 @@
+name: "TechCraft: previa isolada do phantom"
+on:
+  push:
+    branches: ['dot/previa-phantom']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar arena, voo, membrana e reabertura
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --example dot_qa_cidade_salva --example dot_qa_flor_coro --example dot_qa_phantom
+  build:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compilar jogo e verificador da bancada
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio --bin jogo-voxel-david --example dot_qa_phantom
+      - name: Validar o launcher exato e preparar pacote
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
+          $out = Join-Path $env:RUNNER_TEMP 'techcraft previa phantom'
+          $probe = './jogo/target/release/examples/dot_qa_phantom.exe'
+          & $probe $out
+          if ($LASTEXITCODE -ne 0) { throw 'A arena nao foi criada.' }
+          Copy-Item -LiteralPath $probe -Destination $out
+          foreach ($f in @('Jogar-phantom.cmd','Jogar.ps1')) {
+            Copy-Item -LiteralPath (Join-Path 'jogo/qa/visual-b' $f) -Destination $out
+          }
+          # O app ainda nao esta presente: o preflight nao pode depender de abri-lo.
+          & ./jogo/qa/visual-b/testa-phantom.ps1 -PackageRoot $out
+          $src = 'jogo/target/release/jogo-voxel-david.exe'
+          $dest = Join-Path $out 'TechCraft-Visual-B.exe'
+          Copy-Item -LiteralPath $src -Destination $dest
+          $hash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+          if ($hash -cne (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash) { throw 'Binario diferiu.' }
+          'off' | Set-Content -Encoding ascii (Join-Path $out 'atualizador.txt')
+          @('Abra Jogar-phantom.cmd e escolha QA Phantom.',
+            'Usa a textura da sua instalacao local do Minecraft Java; o pacote nao baixa nem inclui texturas.',
+            'Olhe acima e a direita. Derrube o phantom com a espada e recolha uma membrana.',
+            'Na bigorna a direita, repare o elitro gasto com a membrana. Salve pelo menu e reabra; o phantom abatido nao deve reaparecer.',
+            'Arena descartavel, sem spawn natural. O atualizador fica desligado.') |
+            Set-Content -Encoding utf8 (Join-Path $out 'LEIA-TESTE.txt')
+          @{tipo='phantom-arena-qa';fonte=$env:GITHUB_SHA;sha256=$hash} |
+            ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $out 'previa-manifesto.json')
+          $allowed = @('Jogar-phantom.cmd','Jogar.ps1','TechCraft-Visual-B.exe','dot_qa_phantom.exe','atualizador.txt','LEIA-TESTE.txt','previa-manifesto.json','mundos')
+          foreach ($f in Get-ChildItem -LiteralPath $out) {
+            if ($f.Name -cnotin $allowed) { throw "Entrada inesperada: $($f.Name)" }
+          }
+          if (Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object { $_.Extension -in @('.jar','.zip','.png','.ogg') }) {
+            throw 'O pacote nao pode incluir recursos da instalacao Java.'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-phantom-${{ github.sha }}
+          path: ${{ runner.temp }}/techcraft previa phantom
+          if-no-files-found: error
+          retention-days: 7

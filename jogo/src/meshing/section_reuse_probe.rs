@@ -57,6 +57,7 @@ fn trace(
         Some(&snapshot.summaries),
         snapshot.river_columns.as_deref(),
         &snapshot.lit_furnaces, snapshot.open_barrel,
+        &snapshot.candle_colors, &snapshot.cobre_estados,
     );
     (Reads { blocks: blocks.get(), light: light.get() }, mesh)
 }
@@ -78,6 +79,8 @@ fn same_columns(old: &ChunkSnapshot, next: &ChunkSnapshot) -> bool {
         && old.river_columns == next.river_columns
         && old.lit_furnaces == next.lit_furnaces
         && old.open_barrel == next.open_barrel
+        && old.candle_colors == next.candle_colors
+        && old.cobre_estados == next.cobre_estados
 }
 
 /// Base sem malhas nem referências a dados do App. O worker empresta os
@@ -226,6 +229,32 @@ mod tests {
         assert!(probe.diff(&light, 1).iter().all(Option::is_none));
         assert!(probe.diff(&light, 2).iter().all(Option::is_some));
         println!("MESH_SECTION_GUARDS_OK diagonal=1 blocklight=1 epoch=1");
+    }
+    #[test]
+    fn metadados_de_vela_e_cobre_invalidam_reuso_sem_mudar_id(){
+        let mut world=World::new(17);
+        let cp=ChunkPos::new(0,0);
+        let candle=IVec3::new(4,20,4);
+        let copper=IVec3::new(8,20,4);
+        world.set_block_quiet(candle,crate::vela_corda::candle_block(1,false));
+        world.set_block_quiet(copper,crate::cobre::alcapao(false,false,0));
+        let a=ChunkSnapshot::capture_world(world.chunk(cp).unwrap(),&world,None);
+        world.set_candle_color(candle,Some(crate::dye_palette::DyeColor::Red));
+        let b=ChunkSnapshot::capture_world(world.chunk(cp).unwrap(),&world,None);
+        crate::cobre::oxidar_um(&mut world,copper).unwrap();
+        let c=ChunkSnapshot::capture_world(world.chunk(cp).unwrap(),&world,None);
+        assert_eq!(a.blocks,b.blocks);assert_eq!(b.blocks,c.blocks);
+        assert_ne!(a.candle_colors,b.candle_colors);
+        assert_ne!(b.cobre_estados,c.cobre_estados);
+        let(mut probe,first)=SectionReuseProbe::begin(&a,&world.registry,1);
+        let candle_ref=mesh_snapshot_sections_with_models(&b,&world.registry,None);
+        let copper_ref=mesh_snapshot_sections_with_models(&c,&world.registry,None);
+        assert_ne!(first[1],candle_ref[1]);
+        assert_ne!(candle_ref[1],copper_ref[1]);
+        assert_eq!(probe.diff(&b,1)[1].as_ref(),Some(&candle_ref[1]));
+        assert_eq!(probe.diff(&c,1)[1].as_ref(),Some(&copper_ref[1]));
+        assert!(probe.diff(&c,1).iter().all(Option::is_none));
+        println!("MUSE_REUSE_METADATA_OK candle=1 copper=1 blocks_identical=1 exact=2");
     }
     #[test]
     fn objeto_de_modelo_trocado_nao_herda_a_malha_anterior() {

@@ -1,0 +1,79 @@
+name: "TechCraft: navio em mundo novo sem ferramentas de QA"
+on:
+  push:
+    branches: ['dot/qa-end-mundo-novo-sem-fallback']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  end:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Criar catálogo sintético fora do jogo e do repositório
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'native-end-local.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Catálogo sintético não criado.' }
+          "TECHCRAFT_TEST_END_FIXTURE=$fixture" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+      - name: Verificar criação e duas reaberturas sem feature qa-end-native
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-end-new-world --lib end_worker_creates_a_native_save_from_the_loading_screen -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_ORDINARY_REOPEN_OK seed=81 reopens=2 frame=1 elytra=1 legacy_unchanged=1') {
+            throw 'Mundo normal não preservou o navio e a recompensa.'
+          }
+      - name: Percorrer e voltar do End em mundo normal sem F7
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-end-new-world --lib perola_e_retorno_no_mundo_normal_sem_qa -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_ORDINARY_RETURN_OK seed=6 reopens=3 pearls=2 elytra=1 walked=[1-9][0-9]*$')) {
+            throw 'Não foi comprovado o caminho normal até o navio e a volta.'
+          }
+      - name: Preservar a travessia do mesmo cenário em QA
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,experimental-end-new-world --lib perola_caminhada_e_reabertura_do_navio_sem_f7 -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_APP_RETURN_AND_SAVE_OK seed=6 ')) {
+            throw 'Quebrou o caminho de QA que já existia.'
+          }
+      - name: Medir rotas em 16 seeds sem prometer ponte natural
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib matriz_portais_e_navios_sem_atalho -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_ROUTE_MATRIX_OK seeds=16 ')) {
+            throw 'Não foi possível registrar os limites reais das rotas.'
+          }
+      - name: Recusar criação silenciosa sem navio no modo livre
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-end-new-world --lib mundo_livre_exigindo_navio_recusa_falhas_sem_criar_ou_tocar_saves -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_REQUIRED_FAIL_CLOSED_OK cases=2 new_worlds=0 unchanged=2') { throw 'Falha criou ou alterou um mundo.' }

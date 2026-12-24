@@ -1,0 +1,51 @@
+name: 'TechCraft: Geral 19 união avanços e arte local'
+on:
+  push:
+    branches: [dot/qa-geral19-avancos]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Arte original local, sem aumentar atlas ou catálogo jogável
+        run: |
+          $out=cargo test --locked --features render,audio,experimental-jukebox-audio --test pacote_texturas -- --nocapture --test-threads=1
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_UNREGISTERED_ICON_OK local_model=1 missing=1 traversal=1 registry_unchanged=1')){throw 'Arte'}
+      - name: Avanço em estrutura gerada e integração com 29 rodapés
+        run: |
+          $out=cargo test --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib -- --nocapture --test-threads=1
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+             'STRONGHOLD_PIECES_OK seeds=3 centers=9 voxels=234090 corners=9 exact=1',
+             'ADVANCEMENT_STRONGHOLD_APP_OK generated=1 outside_corner=1 other_dimension=1 cold=1 entry=1 reward=2 reopens=1 repeat=0',
+             'GENERAL_VILLAGER_BREED_29_FOOTERS_OK advancement=69 breed=84 farm=80 machine=70 jukebox=67 native=76 exact=1 reopens=2 reordered=1 bare_food_refused=1 removal=1'
+          )){if($status -ne 0 -or -not ($out -cmatch [regex]::Escape($marker))){throw "Faltou $marker"}}
+      - name: Regressões e alvos com e sem render
+        run: |
+          cargo test --locked --features render,audio,experimental-jukebox-audio --test final --test dados_vanilla --test dot_villager_breed --test dot_villager_farm --test dot_integracao_estado_puffer_moldura
+          if($LASTEXITCODE -ne 0){throw 'Regressão'}
+          cargo check --locked --all-targets --features render,audio,experimental-jukebox-audio
+          if($LASTEXITCODE -ne 0){throw 'Alvos'}
+          cargo check --locked --all-targets
+          if($LASTEXITCODE -ne 0){throw 'Alvos comuns'}

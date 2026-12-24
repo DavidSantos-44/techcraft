@@ -1,0 +1,58 @@
+name: Windows TechCraft visual B referencia local
+on:
+  push:
+    branches: ['dot/visual-b-local-reutilizado']
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE_RUN: '50095547205'
+  SOURCE_CODE: 'f34178217055f8901e02fcd8fef2e45693f6d01d'
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Testar recuperacao do mesmo JAR usado no A e B
+        shell: powershell
+        run: ./jogo/qa/visual-b/testa-referencia.ps1
+      - name: Aguardar binario compilado e validado
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for ($i = 0; $i -lt 56; $i++) {
+            $info = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SOURCE_RUN" | ConvertFrom-Json
+            if ($info.head_sha -cne '920f3073fe73bd2084366f97d8abfbf4e0a39cf1') { throw 'Workflow de origem diferente.' }
+            if ($info.status -eq 'completed') {
+              if ($info.conclusion -ne 'success') { throw "Binario nao validou: $($info.conclusion)" }
+              exit 0
+            }
+            Start-Sleep -Seconds 12
+          }
+          throw 'A compilacao nao acabou no prazo.'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          name: techcraft-visual-b-${{ env.SOURCE_CODE }}
+          path: ${{ runner.temp }}/techcraft-visual-b-local
+      - name: Conferir binario e adicionar lancador isolado
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-visual-b-local'
+          $exe = Join-Path $dir 'TechCraft-Visual-B.exe'
+          $manifest = Get-Content -LiteralPath (Join-Path $dir 'previa-manifesto.json') -Raw | ConvertFrom-Json
+          if ($manifest.fonte -cne $env:SOURCE_CODE -or (Get-FileHash -LiteralPath $exe).Hash -ine $manifest.sha256) { throw 'Binario diferente.' }
+          foreach ($name in @('Jogar.cmd','Jogar.ps1')) { Copy-Item -LiteralPath "jogo/qa/visual-b/$name" -Destination $dir -Force }
+          if (@(Get-ChildItem -LiteralPath $dir -Include '*.jar','*.png','*.dvxl' -Recurse).Count -ne 0) { throw 'Asset ou save indevido.' }
+          Get-Content -LiteralPath (Join-Path $dir 'previa-manifesto.json')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-visual-b-local-${{ env.SOURCE_CODE }}
+          path: ${{ runner.temp }}/techcraft-visual-b-local/
+          retention-days: 7
+          if-no-files-found: error

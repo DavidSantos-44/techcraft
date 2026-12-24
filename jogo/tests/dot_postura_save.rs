@@ -8,7 +8,7 @@ use jogo_voxel::{
 };
 fn record(kind:MobKind,left:Option<f64>)->FarmRecord{
     FarmRecord{id:11,kind,pos:Vec3::new(8.5,81.,8.5),yaw:0.,health:4.,
-        juvenile_ticks:0,cooldown_ticks:0,egg_seconds_left:left,sheared:false,wool_color:jogo_voxel::dye_palette::DyeColor::White}
+        juvenile_ticks:0,cooldown_ticks:0,egg_seconds_left:left,sheared:false,wool_color:jogo_voxel::dye_palette::DyeColor::White, extra:None,}
 }
 #[test]
 fn tempo_salvo_nao_reinicia_e_so_avanca_com_chunk_ativo(){

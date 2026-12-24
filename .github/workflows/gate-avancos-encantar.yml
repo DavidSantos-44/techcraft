@@ -1,0 +1,38 @@
+name: 'TechCraft: avanço de encantamento pelo botão real'
+on:
+  push:
+    branches: [dot/qa-avancos-encantar]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Critérios com custo real, item convertido e recusa
+        run: |
+          $out=cargo test --locked --lib enchanted_item_rules_post_transaction_no_level_requirement_confusion -- --nocapture
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_ENCHANT_RULE_OK post_item=1 cost=3 rejected=4 unsupported=2 xp=3 repeat=0')){throw 'Regra'}
+      - name: Mesa real, picareta e livro, sem conceder ao recusar
+        run: |
+          $out=cargo test --locked --features render,audio --lib advancement_enchant_app_real_button_and_save -- --nocapture
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_ENCHANT_APP_OK actions=2 book_converted=1 displayed=6 cost=3 denied=2 repeat=0 xp_reward_each=2 reopened=2')){throw 'App'}
+      - name: Regressão de mesa, bigorna, avanços e local
+        run: |
+          cargo test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test pacote_texturas
+          if($LASTEXITCODE -ne 0){throw 'Regressão'}
+          cargo check --locked --all-targets --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'Alvos'}

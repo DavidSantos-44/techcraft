@@ -1,0 +1,78 @@
+name: "TechCraft: previa da animacao de pesca"
+on:
+  push:
+    branches: ['dot/previa-pesca-gesto']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar gesto, ponta da linha, capturas e salva/reabre
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test dot_pesca --test dot_pesca_itens --test dot_pesca_drops_save
+  build:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compilar jogo e gerador de bancada
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio --bin jogo-voxel-david --example dot_qa_pesca
+      - name: Gerar cenário testado de pesca e arquivar versão isolada
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
+          $out = Join-Path $env:RUNNER_TEMP 'techcraft previa pesca'
+          & ./jogo/target/release/examples/dot_qa_pesca.exe $out
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $out 'mundos/qa-pesca-na-margem/mundo.dvxl') -PathType Leaf)) {
+            throw 'O mundo descartavel nao foi criado e reaberto.'
+          }
+          Copy-Item -LiteralPath 'jogo/qa/visual-b/Jogar-pesca.cmd' -Destination $out
+          $src = 'jogo/target/release/jogo-voxel-david.exe'
+          $dest = Join-Path $out 'TechCraft-Pesca.exe'
+          Copy-Item -LiteralPath $src -Destination $dest
+          $hash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+          if ($hash -cne (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash) { throw 'Binario diferiu.' }
+          'off' | Set-Content -Encoding ascii (Join-Path $out 'atualizador.txt')
+          @('Abra Jogar-pesca.cmd e escolha QA pesca na margem.',
+            'Sem mover a mira, clique com o botao direito. A vara faz o gesto e a linha acompanha a ponta enquanto a boia voa.',
+            'Clique de novo para recolher. Confira o gesto e que a linha some. Lance de novo.',
+            'Mundo isolado. Atualizador desligado. Nenhum recurso externo no pacote.') |
+            Set-Content -Encoding utf8 (Join-Path $out 'LEIA-TESTE.txt')
+          @{tipo='pesca-gesto-qa';fonte=$env:GITHUB_SHA;sha256=$hash} |
+            ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $out 'previa-manifesto.json')
+          if (Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object { $_.Extension -in @('.jar','.zip','.png','.ogg') }) {
+            throw 'O pacote nao pode incluir recursos da instalacao Java.'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-pesca-gesto-${{ github.sha }}
+          path: ${{ runner.temp }}/techcraft previa pesca
+          if-no-files-found: error
+          retention-days: 7

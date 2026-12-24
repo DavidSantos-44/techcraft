@@ -1,0 +1,104 @@
+name: TechCraft dos materiais do Nether ao End
+on:
+  push:
+    branches: ['dot/previa-nether-ao-end']
+    paths: ['.github/workflows/previa-nether-ao-end.yml']
+permissions:
+  contents: read
+env:
+  INPUT: '9040b579a70f661692fbedc62ddfecad27fc520a'
+  TECHCRAFT_UPDATE_URL: "off"
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Preservar LF
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - name: Validar fonte e aplicar apenas a extensão do teste App
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+          $f = 'qa-trabalho/integracao/rota-olhos-app.patch'
+          if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant() -cne '05c9eca422c461bdee0be06342628382b754abe443e29f5b8c257a4def04ae3f') { throw 'Patch de App diferente.' }
+          git apply --check --directory=jogo $f
+          if ($LASTEXITCODE -ne 0) { throw 'O patch de teste não aplica.' }
+          git apply --directory=jogo $f
+          if ($LASTEXITCODE -ne 0) { throw 'Falha na aplicação do teste.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar fabricação, chegada e retorno pela casca real
+        working-directory: jogo
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+        run: cargo +stable test --locked --features render,audio --lib tests_entrada_end_real -- --nocapture --test-threads=1
+      - name: Testar progressão e geradores naturais
+        working-directory: jogo
+        run: cargo +stable test --locked --release --test dot_rota_nethernatural_percurso --test dot_blaze_proximidade --test final -- --nocapture
+  previa:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compilar o jogo
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio
+      - name: Gerar a cena e verificar o save
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+          cargo +stable run --locked --release --example dot_qa_progressao_olho -- (Join-Path $env:RUNNER_TEMP 'techcraft-qa-olho')
+      - name: Preparar prévia offline
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-previa'
+          $qa = Join-Path $env:RUNNER_TEMP 'techcraft-qa-olho'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $exe = "techcraft-end-$($env:INPUT.Substring(0,7)).exe"
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination (Join-Path $dir $exe)
+          Copy-Item -LiteralPath (Join-Path $qa 'mundos') -Destination (Join-Path $dir 'mundos-qa') -Recurse
+          Copy-Item -LiteralPath (Join-Path $qa 'LEIA-TESTE.txt') -Destination $dir
+          'off' | Set-Content -Encoding ascii (Join-Path $dir 'atualizador.txt')
+          @(
+            '@echo off'
+            'cd /d "%~dp0"'
+            'set "TECHCRAFT_UPDATE_URL=off"'
+            'if not exist "Teste-Progressao-End-01" mkdir "Teste-Progressao-End-01"'
+            ('copy /y "{0}" "Teste-Progressao-End-01\{0}" >nul || exit /b 1' -f $exe)
+            'copy /y "atualizador.txt" "Teste-Progressao-End-01\atualizador.txt" >nul || exit /b 1'
+            'if not exist "Teste-Progressao-End-01\mundos" (xcopy /e /i /q "mundos-qa" "Teste-Progressao-End-01\mundos" >nul || exit /b 1)'
+            'cd /d "%~dp0Teste-Progressao-End-01"'
+            ('".\{0}"' -f $exe)
+            'if errorlevel 1 pause'
+          ) | Set-Content -Encoding ascii (Join-Path $dir 'Iniciar-progressao-End.cmd')
+          [ordered]@{
+            fonte = $env:INPUT
+            sha256 = (Get-FileHash -LiteralPath (Join-Path $dir $exe) -Algorithm SHA256).Hash.ToLowerInvariant()
+            atualizador = 'off'
+            mundo = 'QA Fabrique o olho e entre no End'
+          } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'previa-manifesto.json')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-progressao-end-${{ env.INPUT }}
+          path: ${{ runner.temp }}/techcraft-previa/
+          retention-days: 7
+          if-no-files-found: error

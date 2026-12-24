@@ -191,6 +191,7 @@ fn modelo_e_arquivo_trocam_so_a_camada_de_la() {
         id: 11, kind: MobKind::Sheep, pos: POS, yaw: 0.0,
         health: 8.0, juvenile_ticks: 0, cooldown_ticks: 0, egg_seconds_left: None, sheared: false,
         wool_color: jogo_voxel::dye_palette::DyeColor::White,
+        extra: None,
     };
     let prior = encode(&[a]).unwrap();
     assert_eq!(&prior[..4], b"FAR1");

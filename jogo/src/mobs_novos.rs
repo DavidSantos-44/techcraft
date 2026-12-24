@@ -697,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn camelo_selvagem_nasce_no_deserto_e_bogged_perto_da_agua() {
+    fn camelo_selvagem_nasce_no_deserto_e_bogged_nao_em_margem_comum() {
         use crate::biome::{biome_at, Biome};
         // Acha uma coluna de deserto para o jogador ficar nela.
         let seed = 20261223u64;
@@ -733,7 +733,8 @@ mod tests {
         let camels = mobs.iter().filter(|m| m.kind == MobKind::Camel).count();
         assert!((1..=4).contains(&camels), "camelos selvagens: {camels}");
 
-        // Bogged: esqueleto perto de água vira bogged.
+        // Java 1.21: água próxima não é bioma de pântano.
+        // O spawner comum precisa conservar esqueletos normais.
         let mut world = arena(GRASS);
         for x in -4..=4 {
             for z in -4..=4 {
@@ -749,14 +750,11 @@ mod tests {
             {
                 mobs.push(mob);
             }
-            if mobs.iter().any(|m| m.kind == MobKind::Bogged) {
-                break;
-            }
         }
-        assert!(
-            mobs.iter().any(|m| m.kind == MobKind::Bogged),
-            "nenhum bogged; nasceram: {:?}",
-            mobs.iter().map(|m| m.kind).collect::<Vec<_>>()
-        );
+        assert!(mobs.iter().any(|m| m.kind == MobKind::Skeleton), "controle precisa de esqueletos reais");
+        assert!(!mobs.iter().any(|m| m.kind == MobKind::Bogged),
+            "Bogged fora de pântano; nasceram: {:?}",
+            mobs.iter().map(|m| m.kind).collect::<Vec<_>>());
+        println!("MUSE_BOGGED_BIOME_QA_OK ordinary_skeleton=1 bogged_outside_swamp=0");
     }
 }

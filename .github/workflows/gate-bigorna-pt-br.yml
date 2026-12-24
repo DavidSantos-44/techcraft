@@ -1,0 +1,35 @@
+name: "TechCraft: nomes em português na bigorna"
+on:
+  push:
+    branches: ['dot/qa-bigorna-pt-br']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  bigorna:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Digitar, apagar, aplicar e reabrir nomes acentuados
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --lib --test encantamento --test dot_renomear_pilhas --test dot_secundaria --test dot_drops_save -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'ANVIL_PT_BR_APP_OK chars=17 bytes=19 backspace=1 xp=1' -or
+              $out -cnotcontains 'ANVIL_PT_BR_SAVE_OK item=1 drafts=2 max_bytes=24') {
+            throw 'A bigorna não comprovou nomes acentuados e reabertura.'
+          }

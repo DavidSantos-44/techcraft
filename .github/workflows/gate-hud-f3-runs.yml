@@ -1,0 +1,31 @@
+name: "TechCraft: texto do F3 com geometria idêntica"
+on:
+  push:
+    branches: ['dot/hud-f3-runs']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Comparar posições, cores e sombras; testar os menus
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test pacote_texturas --test criativo_mouse_voo
+      - name: Medir a CPU de linhas do F3, sem medir FPS
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib f3_runs_ab -- --ignored --nocapture

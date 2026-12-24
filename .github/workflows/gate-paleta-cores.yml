@@ -1,0 +1,38 @@
+name: "TechCraft: paleta de corantes e lã, receitas e armazenamento"
+on:
+  push:
+    branches: ['dot/paleta-cores-vanilla']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  colors:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Registro, arte local, crafting, App e saves
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test dot_paleta_cores --test pacote_texturas --test dados_vanilla --test loot_tags_receitas --test livro_receitas --test progressao --test survival --test final --test visual_hud --test modelos_bloco -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('DYE_WOOL_SAVE_OK colors=16 tiles=16 drops=16 reopens=1 legacy_white=1','DYE_RECOLOR_OK conversions=240 rejected_same=16 consumed=2','DYE_MIX_OK raw=5 cactus=1 magenta=4 consumed=4','DYE_BOOK_GROUP_OK groups=16 ready_representative=1','DYE_CREATIVE_TABS_OK blocks=16 dyes=16 flower=1','DYE_LOCAL_ART_OK wool=16 dye=16 flower=1','DYE_RESOLVER_OK wool=16 dyes=16 distinct_flowers=2','DYE_WOOL_APP_OK placed=1 reopened=1 drop_red=1 white=0 support=1')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) {throw "Faltou $marker"}
+          }
+          if (-not ($out -cmatch '^DYE_RECIPE_SEARCH_OK grids=768 identical=1 old_p50_ms=[0-9.]+ new_p50_ms=[0-9.]+$')) {throw 'Bancada de receitas ausente.'}
+      - name: Compilação dos outros alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets

@@ -11,7 +11,7 @@ fn pig_saddle_archive_keeps_legacy_and_colored_farm(){
     assert_eq!(grid.craft_once(&recipes(),&r).unwrap(),ItemStack::new(&r,ITEM_CARROT_ON_A_STICK,1));
     let mut world=World::new(103);
     let pig=FarmRecord{id:507,kind:MobKind::Pig,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:10.,
-        juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:DyeColor::White,egg_seconds_left:None};
+        juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:DyeColor::White,egg_seconds_left:None, extra:None,};
     let sheep=FarmRecord{id:509,kind:MobKind::Sheep,health:8.,wool_color:DyeColor::Blue,..pig};
     world.set_farm_records(&[pig,sheep]).unwrap();
     let legacy=save::game_to_bytes(&world,None,&std::collections::HashMap::new());

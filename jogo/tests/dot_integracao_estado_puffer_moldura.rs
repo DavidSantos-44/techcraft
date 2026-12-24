@@ -150,9 +150,9 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
     let original=game_to_bytes(&w,Some(&player),&Default::default());
     let colored=[
         FarmRecord{id:2001,kind:MobKind::Sheep,pos:Vec3::new(9.5,162.,11.5),yaw:0.,health:8.,
-            juvenile_ticks:0,cooldown_ticks:0,sheared:true,wool_color:C::Blue,egg_seconds_left:None},
+            juvenile_ticks:0,cooldown_ticks:0,sheared:true,wool_color:C::Blue,egg_seconds_left:None, extra:None,},
         FarmRecord{id:2003,kind:MobKind::Sheep,pos:Vec3::new(10.5,162.,11.5),yaw:0.,health:8.,
-            juvenile_ticks:100,cooldown_ticks:0,sheared:false,wool_color:C::Orange,egg_seconds_left:None},
+            juvenile_ticks:100,cooldown_ticks:0,sheared:false,wool_color:C::Orange,egg_seconds_left:None, extra:None,},
     ];
     w.set_farm_records(&colored).unwrap();
     let mut first=None;
@@ -451,7 +451,7 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
     // Only adding the pig saddle footer may change the v66 byte stream.
     let base63=serialize(&world,villager.clone());
     let cow=FarmRecord{id:3001,kind:MobKind::MooshroomRed,pos:Vec3::new(11.5,162.,11.5),yaw:0.,health:10.,
-        juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:C::White,egg_seconds_left:None};
+        juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:C::White,egg_seconds_left:None, extra:None,};
     let brown=FarmRecord{id:3003,kind:MobKind::MooshroomBrown,..cow};
     let pig=FarmRecord{id:3005,kind:MobKind::Pig,..cow};
     let mut animals=colored.to_vec();animals.extend([cow,brown,pig]);

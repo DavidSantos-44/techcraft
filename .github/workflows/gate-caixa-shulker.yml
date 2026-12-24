@@ -1,0 +1,28 @@
+name: "TechCraft: persistência da caixa de shulker"
+on:
+  push:
+    branches: ['dot/caixa-shulker-conservacao']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar propriedade, 27 slots e arquivo independente
+        working-directory: jogo
+        run: cargo +stable test --locked --lib --test dot_caixa_shulker

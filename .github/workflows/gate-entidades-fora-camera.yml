@@ -1,0 +1,56 @@
+name: "TechCraft: itens e XP fora da câmera"
+on:
+  push:
+    branches: ['dot/qa-entidades-integrado']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  geometria:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Confirmar ordem e geometria visível, borda e teto do upload
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-entity-cull --lib entity_view_ -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^ENTITY_VIEW_CLIP_OK cameras=108 omitted_triangles=[0-9]+$') -or
+              -not ($out -cmatch '^ENTITY_VIEW_CAP_OK vertices=[0-9]+ cap=65536$')) {
+            throw 'Falta a prova de recorte conservador ou de ordem no teto do upload.'
+          }
+          if (
+              -not ($out -cmatch '^ENTITY_VIEW_PILOT_OK samples=12 bypasses=6 visible_vertices=36$')) {
+            throw 'A amostra não preservou o caminho sem recorte.'
+          }
+      - name: Medir custo de preparação em duas cenas fixas (sem GPU)
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-entity-cull --lib entity_view_cpu_ab -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^ENTITY_VIEW_CPU label=mixed ') -or
+              -not ($out -cmatch '^ENTITY_VIEW_CPU label=all_front ')) {
+            throw 'A comparação A/B não foi medida nas duas cenas.'
+          }
+      - name: Conferir pesca, reabertura e bigorna na compilação integrada
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-entity-cull --lib fishing_use_tests
+      - name: Compilar perfil de jogo padrão (sem o ensaio)
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio --bin jogo-voxel-david

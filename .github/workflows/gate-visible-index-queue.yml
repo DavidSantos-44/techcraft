@@ -1,0 +1,127 @@
+name: "TechCraft: BFS visibilidade índices exatos"
+on:
+  push:
+    branches: ['dot/qa-visible-index-queue','dot/qa-visible-render-trace','dot/qa-geral19-visibilidade','dot/qa-geral19-automacoes-visibilidade']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  exact:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - run: |
+          $env:TECHCRAFT_PERF_VISIBLE_QUEUE='1'
+          $out=@(cargo +stable test --locked --features qa-visible-index-queue --lib -- --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          if($code -ne 0){throw 'regressao'}
+          $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if(-not ($out -cmatch '^VISIBLE_INDEX_EXACT_OK real_views=300 synthetic_views=64 total=[0-9]+ outside=2 cache=1$')){throw 'oracle'}
+          cargo +stable check --locked --all-targets
+          if($LASTEXITCODE -ne 0){throw 'default'}
+      - run: |
+          $out=@(cargo +stable test --locked --release --features qa-visible-index-queue --lib visible_index_cpu_real -- --ignored --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          if($code -ne 0){throw 'bench'}
+          $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if(@($out|Where-Object {$_ -cmatch '^VISIBLE_INDEX_CPU dim='}).Count -ne 2){throw 'medicoes'}
+  draw:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Listas reais, bytes e cache com o preset intacto
+        run: |
+          $features='render,qa-visible-index-queue'
+          if($env:GITHUB_REF -cin @('refs/heads/dot/qa-geral19-visibilidade','refs/heads/dot/qa-geral19-automacoes-visibilidade')){
+            $features='render,audio,qa-visible-index-queue,experimental-jukebox-audio,experimental-jukebox-loot,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch'
+          }
+          $out=@(cargo +stable test --locked --release --features $features --lib visible_index_draw_trace_real -- --ignored --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          if($code -ne 0){throw 'regressao no renderer'}
+          $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if(-not ($out -cmatch '^VISIBLE_DRAW_EXACT_OK worlds=2 radius=6 shadows=1280 views=576 opaque=[1-9][0-9]* transparent=[1-9][0-9]* bytes=[1-9][0-9]* cache_hits=[1-9][0-9]* cache_misses=[1-9][0-9]* stable_sort=1 missing_upload=1 gpu=0$')){throw 'listas, bytes ou cache'}
+          if(@($out|Where-Object {$_ -cmatch '^VISIBLE_DRAW_CPU dim=.* samples=240 '}).Count -ne 2){throw 'medicoes CPU'}
+      - name: Compilação padrão sem feature experimental
+        run: cargo +stable check --locked --features render --all-targets
+  cumulative:
+    if: github.ref == 'refs/heads/dot/qa-geral19-visibilidade' || github.ref == 'refs/heads/dot/qa-geral19-automacoes-visibilidade'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: 31 rodapés, barril e App causal com opt-in real
+        run: |
+          $features='render,audio,qa-visible-index-queue,experimental-jukebox-audio,experimental-jukebox-loot,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch'
+          $runtimeBaseline=$null
+          foreach($mode in @('0','1')){
+            $env:TECHCRAFT_PERF_VISIBLE_QUEUE=$mode
+            $out=@(cargo +stable test --locked --features $features --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture --test-threads=1)
+            $code=$LASTEXITCODE
+            $out|Write-Output
+            if($code -ne 0 -or -not ($out -cmatch 'GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1')){throw "31 rodapés: $mode"}
+            $out=@(cargo +stable test --locked --features $features --lib jukebox_barrel_causal_app_reopens_v78_to_v67_native_v77 -- --nocapture --test-threads=1)
+            $code=$LASTEXITCODE
+            $out|Write-Output
+            if($code -ne 0 -or -not ($out -cmatch 'JUKEBOX_BARREL_CAUSAL_APP_OK flight=78 native=77 disc=67 reopens=2 covered=1 named=1 xp=0 duplicate=0 fixture_only=1')){throw "App causal+barril: $mode"}
+            $out=@(cargo +stable test --locked --features $features --lib draw_lists_keep_real_terrain_order_on_a_camera_trace -- --nocapture --test-threads=1)
+            $code=$LASTEXITCODE
+            $out|Write-Output
+            $rows=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ','' } | Where-Object { $_ -cmatch '^DRAW_REAL_TERRAIN_OK worlds=2 radius=6 views=48 opaque_quads=[1-9][0-9]* transparent_quads=[1-9][0-9]* old_checks=[1-9][0-9]* new_checks=[1-9][0-9]*$' })
+            if($code -ne 0 -or $rows.Count -ne 1){throw "visibilidade runtime: $mode"}
+            if($mode -ceq '0'){$runtimeBaseline=$rows[0]}elseif($runtimeBaseline -cne $rows[0]){throw "listas runtime divergiram"}
+            if($env:GITHUB_REF -ceq 'refs/heads/dot/qa-geral19-automacoes-visibilidade'){
+              $out=@(cargo +stable test --locked --features $features --lib cumulative_dispenser_tests -- --nocapture --test-threads=1)
+              $code=$LASTEXITCODE
+              $out|Write-Output
+              if($code -ne 0 -or -not ($out -cmatch 'DISPENSER_CUMULATIVE_APP_OK same_save=1 behaviors=5 pending=5 reopens=2 drops=2 duplicate=0')){throw "5 rotas runtime: $mode"}
+            }
+            Write-Output "GERAL19_VISIBLE_CUMULATIVE_OK mode=$mode"
+          }
+      - name: Compilação sem feature de visibilidade
+        run: cargo +stable check --locked --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch --all-targets

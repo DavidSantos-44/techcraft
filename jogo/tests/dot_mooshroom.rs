@@ -55,7 +55,7 @@ fn tigela_e_tesoura_adulto_transacional_com_inventario_cheio(){
 }
 
 fn row(id:u64,kind:MobKind,color:DyeColor)->FarmRecord{
-    FarmRecord{id,kind,pos:POS,yaw:0.,health:8.,juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:color,egg_seconds_left:None}
+    FarmRecord{id,kind,pos:POS,yaw:0.,health:8.,juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:color,egg_seconds_left:None, extra:None,}
 }
 
 #[test]

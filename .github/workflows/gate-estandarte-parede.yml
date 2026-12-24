@@ -1,0 +1,28 @@
+name: "TechCraft: estandartes de parede do End"
+on:
+  push:
+    branches: ['dot/estandarte-parede-end']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar malha e atlas dos estandartes
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --example dot_qa_cidade_salva

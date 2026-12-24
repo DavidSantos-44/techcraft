@@ -45,7 +45,7 @@ fn hide_legacy_registry_recipe_runtime_loot_contexts() {
         let bonus=data.roll_loot(table,&ctx,&r);
         assert_eq!(units(&bonus,ITEM_RABBIT_HIDE),base+3);
         let mut babies=Vec::new();
-        farm_save::restore(&mut babies,&[farm_save::FarmRecord{id:seed,kind:MobKind::Rabbit,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:3.,juvenile_ticks:24000,cooldown_ticks:0,sheared:false,wool_color:DyeColor::White,egg_seconds_left:None}],0);
+        farm_save::restore(&mut babies,&[farm_save::FarmRecord{id:seed,kind:MobKind::Rabbit,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:3.,juvenile_ticks:24000,cooldown_ticks:0,sheared:false,wool_color:DyeColor::White,egg_seconds_left:None, extra:None,}],0);
         let mut baby=babies.remove(0);
         assert_eq!(baby.death_loot_with(Some(&data),&r,true),(vec![],0));
         let mut adult=Mob::new(MobKind::Rabbit,Vec3::new(8.5,150.,8.5),seed);

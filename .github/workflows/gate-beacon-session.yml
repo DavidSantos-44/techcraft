@@ -1,0 +1,36 @@
+name: "TechCraft: sessão de pagamento do farol (sem layout)"
+on:
+  push:
+    branches: ['dot/qa-beacon-session']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  session:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Session capacity, stale state, cancellation, Shift and Q
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-beacon-parity --lib beacon -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'BEACON_SESSION_CONFIRM_OK cost=1 stale_level=1 invalid_effect=1 no_repeat=1' -or $out -cnotcontains 'BEACON_SESSION_SLOT_OK capacity=1 q=1 occupied_cursor=1 shift=2 cancel=1 full_preserved=1 metadata=1' -or $out -cnotcontains 'BEACON_SESSION_SCOPE_OK wrong_dimension=1 replacement=1 returned=1' -or $out -cnotcontains 'BEACON_SESSION_APP_OK cancel_return=1 q_drop=1 full_drop=1 paid=1 no_repeat=1 previous_state=1' -or $out -cnotcontains 'BEACON_SELECTION_V83_OK dimensions=2 legacy_exact=1 reencode_exact=1 malformed=5') {throw 'Session transaction incomplete'}
+      - name: Default compile without opt-in
+        working-directory: jogo
+        run: cargo +stable check --locked --lib

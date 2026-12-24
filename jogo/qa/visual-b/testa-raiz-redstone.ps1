@@ -3,10 +3,25 @@
 param(
     [Parameter(Mandatory=$true)][string]$GameExe,
     [Parameter(Mandatory=$true)][string]$RedstonePrepRoot,
-    [ValidateRange(1,4096)][int]$ExpectedBaseLayers=836
+    [ValidateSet(1280,1296,1301,1317)][int]$ExpectedBaseLayers=1296,
+    [ValidatePattern("^[0-9a-f]{64}$")][string]$ExpectedPrefixHash
 )
 $offLayerProof="REDSTONE_ROOT_SCOPE enabled=0 layers=$ExpectedBaseLayers item=0 block=0 recipe=0 save=refused"
-$onLayerProof="REDSTONE_ROOT_SCOPE enabled=1 layers=$($ExpectedBaseLayers+1) item=1 block=1 recipe=1 save=v111"
+$onLayerProof="REDSTONE_ROOT_SCOPE enabled=1 layers=$ExpectedBaseLayers item=1 block=1 recipe=1 save=v111"
+# Same fixed atlas layout in both roots. Only reserved tile 836 may vary.
+$script:atlasSuffix=$null
+if(-not $ExpectedPrefixHash){
+    if($ExpectedBaseLayers -ne 1296){throw "Forneça SHA256 independente do prefixo G25 deste perfil."}
+    $ExpectedPrefixHash="fbda77e522c4d11d532b1e77d498228cb2032896fd5a467b38a192f4dc7f0bcc"
+}
+$reservedTile=$ExpectedBaseLayers-460
+function Assert-AtlasScope([string]$line,[int]$enabled){
+    $pattern='REDSTONE_ATLAS_SCOPE enabled='+$enabled+' layers='+$ExpectedBaseLayers+' reserved='+$reservedTile+' cobweb='+($reservedTile+1)+' transparent='+(1-$enabled)+' prefix='+$ExpectedPrefixHash+' suffix=([0-9a-f]{64})'
+    if($line -cnotmatch $pattern){throw 'Atlas legado ou reserva redstone divergente'}
+    $suffix=$Matches[1]
+    if($null -eq $script:atlasSuffix){$script:atlasSuffix=$suffix}
+    elseif($script:atlasSuffix -cne $suffix){throw 'Camadas após a reserva redstone divergiram entre processos'}
+}
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Liga-Raiz-Geral.ps1')
 $base=Join-Path ([IO.Path]::GetTempPath()) ('tc-launch-root-'+[guid]::NewGuid().ToString('N'))
@@ -118,12 +133,14 @@ foreach($mode in @('T','N','S','M-A','M-B')){
     $p=Start-GeralGame $package $exe $root $mode -CheckProcess -Stdout $stdout -Stderr $stderr
     $line=Get-Content -LiteralPath $stdout -Raw
     Write-Output $line
+    Assert-AtlasScope $line 0
     if($p.ExitCode -ne 0 -or $line -cnotmatch ("TECHCRAFT_LAUNCH_ROOT_OK mode="+$mode+" root=") -or $line -cnotmatch $offLayerProof -or $line -cnotmatch "REDSTONE_ROOT_DVXL enabled=0 same_fixture=1 version=111 refused"){throw "Binding $mode falhou"}
 }
 # Normal, sem flags: mantém exe-dir apesar de cwd fora do pacote.
 Clear-Mode
 $env:TECHCRAFT_UPDATE_URL=$null;$env:TECHCRAFT_JAVA_REF=$null
 $r=Raw $outside;Write-Output $r.stdout
+Assert-AtlasScope $r.stdout 0
 if($r.code -ne 0 -or $r.stdout -cnotmatch 'TECHCRAFT_LAUNCH_ROOT_OK mode=normal root=' -or $r.stdout -notmatch ([regex]::Escape((Split-Path -Leaf $package)))){throw 'Modo comum não preservou exe-dir'}
 # Even valid-looking env/marker cannot authorize the legacy process.
 $scene=Join-Path $roots.T 'mundos/qa-bloco-redstone'
@@ -137,10 +154,12 @@ $controls[(Join-Path $scene 'mundo.dvxl')]=$fixtureHash
 $env:TECHCRAFT_QA_REDSTONE_BLOCK='1'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots.T
 $r=Raw $roots.T
+Assert-AtlasScope $r.stdout 0
 if($r.code -ne 0 -or $r.stdout -cnotmatch 'mode=normal root=' -or $r.stdout -cnotmatch $offLayerProof -or $r.stdout -cnotmatch 'REDSTONE_ROOT_DVXL enabled=0 same_fixture=1 version=111 refused'){throw 'Legado aceitou autorização herdada'}
 Mode T;Set-GeralLaunchRoot $package $exe $roots.T 'T'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK='1';$env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots.T
 $r=Raw $roots.T;Write-Output $r.stdout
+Assert-AtlasScope $r.stdout 1
 if($r.code -ne 0 -or $r.stdout -cnotmatch $onLayerProof -or $r.stdout -cnotmatch 'REDSTONE_ROOT_DVXL enabled=1 same_fixture=1 version=111 opened'){throw 'T não ativou V111'}
 $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$null;Refuse $roots.T 'Flags'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots.T;$env:TECHCRAFT_QA_REDSTONE_BLOCK=$null;Refuse $roots.T 'Flags'

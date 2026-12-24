@@ -1,0 +1,110 @@
+name: "TechCraft: tatus e armadura de lobo em 35 rodapés Geral20"
+on:
+  push:
+    branches: ['dot/qa-geral20-animais-35']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  QA_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas'
+jobs:
+  cumulative:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: 35 rodapés de jogo real e as duas versões de tatu
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features $env:QA_FEATURES --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw 'cadeia cumulativa'}
+          $joined=$out -join "`n"
+          foreach($marker in @('GENERAL_WOLF_ALT_33_FOOTERS_OK collar=79 variants=82 legacy=76 above=92 advancement=69 reopens=4 downgrade_exact=1',
+            'GENERAL_ARMADILLO_34_FOOTERS_OK armadillo=81 wolf=82 outer=92 advancement=69 reopens=2 removal_exact=1',
+            'GENERAL_ARMADILLO_AGES_34_FOOTERS_OK armadillo=85 legacy=81 wolf=82 outer=92 advancement=69 reopens=4 removal_exact=1',
+            'GENERAL_WOLF_ARMOR_35_FOOTERS_OK armor=88 ages=85 variants=82 outer=92 advancement=69 reopens=2 named_wear=39 removal_exact=1')){
+            if(-not $joined.Contains($marker)){throw "Marcador ausente $marker"}
+          }
+      - name: Modelos, coleiras, tesoura, cria, água e ameaças
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $a=@()
+          foreach($filter in @('wolf','armadillo')){
+            $out=@(cargo +stable test --locked --features $env:QA_FEATURES --lib $filter -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE
+            $out|Write-Output
+            if($status -ne 0){throw "App $filter"}
+            $a+=$out
+          }
+          $joined=$a -join "`n"
+          foreach($marker in @('ENTITY_ATLAS_APP_VERTICES_OK variants=9 colors=16 static_removed=16 terrain_shader_unchanged=1',
+            'WOLF_ARMOR_APP_OK wild_refused=1 equipped=1 named_wear=39 reload=2 shear_drop=1 repeat_refused=1 creative=1',
+            'ARMADILLO_BREED_APP_OK rolled_refused=1 parents=2 baby=1 eyes=2 cooldown=2 reopened=1 far_duplicates=0',
+            'ARMADILLO_WATER_AABB_OK dry=2 lateral_water=1 center_dry=1 airborne=1 no_flow_calc=1',
+            'ARMADILLO_UNDEAD_APP_OK phantom=1 wither=1 skeleton=1 dead_excluded=2 creeper_excluded=1 unchanged_clear_ticks=80')){
+            if(-not $joined.Contains($marker)){throw "Marcador ausente $marker"}
+          }
+          cargo +stable test --locked --features $env:QA_FEATURES --test dot_lobo_armadura --test dot_lobo --test dot_lobo_variantes --test dot_armadillo --test sons_externos -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Cena descartável de dois tatus
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP "techcraft-geral20-armadillo"
+          $out=@(cargo +stable run --locked --features $env:QA_FEATURES --example dot_qa_tatu_cria -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not (($out -join "`n").Contains('GENERAL_ARMADILLO_BREED_PREPARE_OK adults=2 brushes=2 eyes=8 reach=1 version=81 reopened=1 source_unchanged=1'))){throw 'preparador'}
+          $env:TECHCRAFT_TEST_GENERAL_ARMADILLO_BREED_ROOT=$root
+          $out=@(cargo +stable test --locked --features $env:QA_FEATURES --lib tatu_breed_prepared_app_and_reload -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not (($out -join "`n").Contains('GENERAL_ARMADILLO_BREED_APP_OK adults=2 baby=1 eyes=2 cooldown=2 reopened=1 source_before_save_unchanged=1 far_duplicates=0'))){throw 'App'}
+      - name: Regressão cumulativa
+        working-directory: jogo
+        run: cargo +stable test --locked --features $env:QA_FEATURES --lib --tests -- --test-threads=1
+      - name: Todos os alvos e modo sem atlas separado
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --features $env:QA_FEATURES --all-targets
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          $fallback=$env:QA_FEATURES.Replace(',qa-wolf-entity-atlas','')
+          cargo +stable check --locked --features $fallback --all-targets
+  pixels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      WGPU_BACKEND: vulkan
+      XDG_RUNTIME_DIR: /tmp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Pixels de mundo e entidades com quatro novas camadas
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --features "$QA_FEATURES" --lib entity_atlas_actual_world_pipeline_pixel_exact -- --ignored --nocapture | tee /tmp/geral20-animals-pixels
+          grep -F 'draws_each=3 terrain_same=1 transparent_same=1 bytes_exact=1' /tmp/geral20-animals-pixels

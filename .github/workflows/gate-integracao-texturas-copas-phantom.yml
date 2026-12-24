@@ -1,0 +1,27 @@
+name: "TechCraft: regressao integrada de texturas, copas e phantom"
+on:
+  push:
+    branches: ['dot/integracao-texturas-copas-phantom']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  regressao:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar biblioteca, atlas, menus, drops e cenas
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test pacote_texturas --test modelos_bloco --test criativo_mouse_voo --example dot_qa_quatro_texturas

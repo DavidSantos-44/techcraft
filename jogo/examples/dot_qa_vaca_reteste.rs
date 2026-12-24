@@ -58,6 +58,7 @@ pub fn scene() -> (World, PlayerSave, IVec3) {
         egg_seconds_left: None,
         sheared: false,
         wool_color: jogo_voxel::dye_palette::DyeColor::White,
+        extra: None,
     };
     let other = FarmRecord {
         id: cow.id + 2,

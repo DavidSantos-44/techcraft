@@ -1,0 +1,38 @@
+name: 'TechCraft: avanço de pesca após captura real'
+on:
+  push:
+    branches: [dot/qa-avancos-pesca]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Quatro espécies, sem premiar lixo, comida ou entidade
+        run: |
+          $out=cargo test --locked --lib fishing_item_or_rows_no_other_cause -- --nocapture
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_FISH_RULE_OK fish=4 alternatives=1 other_items=2 consume_refused=1 entity_unsupported=1 repeat=0')){throw 'Regra'}
+      - name: App real, boia, mochila cheia e save
+        run: |
+          $out=cargo test --locked --features render,audio --lib advancement_fishing_app_real_bite_full_inventory_and_save -- --nocapture
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_FISH_APP_OK early=1 full_inventory=1 real_bite=1 drop=1 xp_reward=2 reopen=1 tries=[0-9]+')){throw 'App'}
+      - name: Regressão de pesca, mesa, avanços e local
+        run: |
+          cargo test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_pesca --test pacote_texturas
+          if($LASTEXITCODE -ne 0){throw 'Regressão'}
+          cargo check --locked --all-targets --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'Alvos'}

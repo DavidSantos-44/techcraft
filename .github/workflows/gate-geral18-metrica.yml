@@ -1,0 +1,43 @@
+name: "TechCraft: A/B Geral18 HUD F3 medido na mesma cena"
+on:
+  push:
+    branches: [dot/qa-geral18-metrica]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  report:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Medição real do App, sequência e distribuição de HUD
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch'
+          $out = cargo test --locked --features $features --lib mesh_ab_ -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or -not ($out -cmatch 'MESH_AB_STEADY_HUD_OK warmup=60 samples=120 reset=2 raw=1 p50=60 p95=114 frozen=1') -or -not ($out -cmatch 'MESH_AB_SEQUENCE_OK edits=12 final_air=1 stale_refused=12 waits_next_frame=12')){throw 'Medição de HUD'}
+          $out = cargo test --locked --features $features --lib hud_exact_convergence_modes_same_visible -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or -not ($out -cmatch 'HUD_EXACT_CONVERGENCE_OK frames=64 region=1 scratch=1 bytes_equal=1 control_memory=0')){throw 'HUD integrado'}
+          foreach($mode in @('0','1','invalid')){
+            $env:TECHCRAFT_PERF_HUD_EXATO=$mode
+            $out=cargo test --locked --features $features --lib hud_exact_runtime_flag_real_app -- --nocapture 2>&1 | ForEach-Object { "$_" }
+            $expected=if($mode -eq '1'){'HUD_EXACT_RUNTIME_OK enabled=1 retained=1 structure_calls=112 village_calls=90'}else{'HUD_EXACT_RUNTIME_OK enabled=0 retained=0 structure_calls=294 village_calls=243'}
+            if($LASTEXITCODE -ne 0 -or -not ($out -cmatch ([regex]::Escape($expected)))){throw 'Flag real B/A'}
+          }
+          Remove-Item Env:TECHCRAFT_PERF_HUD_EXATO
+      - name: Lançadores PowerShell e todos alvos
+        run: |
+          foreach($name in @('Jogar-Geral.ps1','Jogar-Malha-AB.ps1','monta-previa-geral.ps1')){
+            $tokens=$null;$errs=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Join-Path (Get-Location) 'qa/visual-b') $name),[ref]$tokens,[ref]$errs) | Out-Null
+            if($errs.Count){$errs | Out-String | Write-Output;throw "Script $name inválido"}
+          }
+          cargo check --locked --all-targets --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch
+          if($LASTEXITCODE -ne 0){throw 'Compilação'}

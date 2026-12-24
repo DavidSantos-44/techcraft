@@ -1,0 +1,71 @@
+name: "TechCraft QA: reconciliação mecânica e regressões Geral26"
+on:
+  push:
+    branches: ["dot/qa-muse26-reconcile"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  review:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: default
+            features: ''
+          - profile: full-g25
+            features: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          - profile: astra-qa
+            features: 'qa-camaras,qa-cidade-ancestral,qa-natural-bees'
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: "Suíte completa do núcleo e App"
+        shell: pwsh
+        env:
+          REVIEW_FEATURES: ${{ matrix.features }}
+        run: |
+          $args2=@('--locked','--lib')
+          if($env:REVIEW_FEATURES){$args2+=@('--features',$env:REVIEW_FEATURES)}
+          cargo +stable test @args2 -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Suite still has regressions'}
+      - name: "Verificar todos os alvos sem esconder falhas"
+        if: always()
+        shell: pwsh
+        env:
+          REVIEW_FEATURES: ${{ matrix.features }}
+        run: |
+          $args2=@('--locked','--all-targets')
+          if($env:REVIEW_FEATURES){$args2+=@('--features',$env:REVIEW_FEATURES)}
+          cargo +stable check @args2
+          if($LASTEXITCODE -ne 0){throw 'Check still has regressions'}
+
+      - name: "Biomas, atlas importado e recusa de envelope comum"
+        if: always() && matrix.profile == 'default'
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --test biomas --test pacote_texturas --test camaras_normal_recusa -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'External common regressions'}
+      - name: "Câmaras, agouro, cidade ancestral e origem real"
+        if: always() && matrix.profile == 'astra-qa'
+        shell: pwsh
+        env:
+          REVIEW_FEATURES: ${{ matrix.features }}
+        run: |
+          cargo +stable test --locked --features $env:REVIEW_FEATURES --test camaras --test cidade_ancestral --test omen_qa -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'External Astra regressions'}

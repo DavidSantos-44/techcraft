@@ -1,0 +1,63 @@
+name: "TechCraft QA: iluminação ligada somente a T autenticado"
+on:
+  push:
+    branches: ['dot/qa-geral25-relight-bound']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  roots:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Ponto fixo e água no núcleo integrado
+        run: |
+          foreach($mode in @('0','1')){
+            $env:TECHCRAFT_QA_LIGHT_CLOSURE=$mode
+            $env:TECHCRAFT_QA_DIRECT_SKY=$mode
+            cargo +stable test --locked --features qa-light-boundary-closure --test relight_corner_152 -- --nocapture --test-threads=1
+            if($LASTEXITCODE -ne 0){throw "Luz falhou no modo $mode"}
+          }
+          cargo +stable test --locked --features qa-light-boundary-closure --test agua_vanilla -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Regressão água'}
+      - name: Mesmo executável real nos cinco modos
+        run: |
+          cargo +stable build --locked --release --features qa-light-boundary-closure --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Executável headless não compilou'}
+          $exe=if($IsWindows){'target/release/jogo-voxel-david.exe'}else{'target/release/jogo-voxel-david'}
+          $env:TC_EXPECT_LIGHT_SCOPE='1'
+          $out=@(& pwsh -NoProfile -File qa/visual-b/testa-raiz-processo.ps1 -GameExe (Get-Item -LiteralPath $exe).FullName)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GENERAL_LIGHT_SCOPE_OK T_on=1 T_off=1 ordinary_off=1 partial_refused=1 non_t_refused=4') -or -not ($out -cmatch 'GENERAL_LAUNCH_PROCESS_OK modes=5 normal=1 refused=14 link=1 helper_hash=1 saves_unchanged=1 no_log=1')){throw 'Escopo da luz falhou'}
+      - name: App normal e opt-in
+        run: |
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'Núcleo normal falhou'}
+          cargo +stable check --locked --features render,audio,qa-light-boundary-closure,experimental-natural-springs --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'App opt-in falhou'}

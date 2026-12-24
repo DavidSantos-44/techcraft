@@ -1,0 +1,78 @@
+name: "TechCraft QA: projéteis em voo v78, origem e 30 rodapés integrados"
+on:
+  push:
+    branches: ['dot/qa-geral19-projeteis']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  flight:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Origem, trajetória, queda, save real e 30 rodapés
+        run: |
+          $features='render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $out=@(cargo test --locked --features $features --no-fail-fast --lib --test dot_esqueleto --test dot_arco --test dot_escudo --test dot_ovos --test final --test dot_integracao_estado_puffer_moldura --test jukebox_world_save --test modelos_bloco --test modelos_mobs --test dot_lobo --test dot_pesca_itens --test dot_drops_save --test dot_postura_save --test dados_vanilla --test agua_vanilla --test dot_agua_java_empurrao --test dot_agua_laminar_java --test livro_receitas --test alquimia -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw 'Regressão de voo'}
+          foreach($marker in @(
+            'PROJECTILE_ARCHIVE_V78_OK kinds=13 bolt=1 dimensions=3 origin=1 clock=1 exact=1 legacy=1 corrupt=7',
+            'PROJECTILE_BOLT_RESUME_OK hit=1 fractional_clock=1 duplicate=0',
+            'PROJECTILE_ORIGIN_OK dispenser=1 skeleton=1 deflected_player=1',
+            'PROJECTILE_FLIGHT_APP_OK arrow=1 egg=1 exact_drop=1 origin=2 reopens=4 duplicate=0 legacy=2',
+            'PROJECTILE_TWENTY_SEVEN_FOOTERS_OK outer=78 machines=70 jukebox=67 native=76 prior=26 exact=1 origin=1 removal=1',
+            'NATIVE_TWENTY_SIX_FOOTERS_OK outer=70 jukebox=67 native=76 prior=24 reopens=2 exact=1 corrupt=4 hive_claim=1 duplicate=1 removal=2',
+            'NATIVE_MACHINE_JUKEBOX_APP_OK outer=70 jukebox=67 native=76 wolf=1 honey=1 hive_ui=1 unique_claim=1 reopens=1',
+            'GENERAL_MACHINE_JUKEBOX_APP_OK delay=4 occupied=1 observer=2 stopped=1 reopens=2 drop=1 duplicate=0',
+            'GENERAL_FIFTEEN_FOOTERS_OK machines=70 jukebox=67 prior=13 pending=200000 elapsed=17 reopens=2 corrupt=3 removal=1',
+            'DISPENSER_PROJECTILE_APP_OK arrow_wall=1 player=1 ambient_mob=1 egg=1 snowball=2 dropper=1 delay=4 pending=1 reopens=2 duplicate=0',
+            'GENERAL_PROJECTILE_30_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 native=76 exact=1 reopens=2 reversed=1 removal=1',
+            'ADVANCEMENT_V78_ORIGIN_OK known=1 unknown=1 dispenser=1 legacy_loot=1',
+            'RECIPE_BOOK_DURABLE_INPUT_OK fresh=2 used_preserved=1 named=1 enchanted=1 max=1 craft=2',
+            'SKELETON_ACTUAL_ORIGIN_OK kind=1 id=1'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+      - name: Compilar alvos mantendo áudio e render
+        run: cargo check --locked --all-targets --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: V78 sem jukebox ou dispositivo
+        run: |
+          $out=@(cargo test --locked --lib projectile_archive -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'PROJECTILE_ARCHIVE_V78_OK kinds=13 bolt=1 dimensions=3 origin=1 clock=1 exact=1 legacy=1 corrupt=7')){throw 'V78 core inválida'}

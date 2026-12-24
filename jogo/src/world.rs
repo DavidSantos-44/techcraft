@@ -935,50 +935,40 @@ impl World {
         world
     }
 
-    /// Ninho/colmeia que chega dentro do chunk (geração natural,
-    /// estrutura, save antigo) entra na colônia; ninho natural
-    /// novo nasce com 3 abelhas dentro (clássico). Colmeia
-    /// fabricada/colocada já vem registrada por set_block ou pelo
-    /// save da colônia, então não ganha abelhas de graça. A
-    /// varredura é sobre a fatia de blocos (comparação de faixa).
-    fn reconcile_bee_hives(&mut self, chunk: &mut Chunk) {
-        let found: Vec<(IVec3, BlockId)> = chunk.blocks().iter().enumerate()
-            .filter(|(_, id)| (crate::bee::HIVE_FIRST.0..=crate::bee::HIVE_LAST.0).contains(&id.0))
-            .map(|(i, &id)| (IVec3::new(
-                chunk.pos.x * 16 + (i % 16) as i32,
-                (i / 256) as i32,
-                chunk.pos.z * 16 + ((i / 16) % 16) as i32,
-            ), id))
-            .collect();
-        if found.is_empty() {
-            return;
+    /// Insere a preparação explícita de bétulas/ninhos do Muse.
+    /// Sem substituição de residente; a colônia e o chunk são admitidos
+    /// juntos ou recusados. Um ninho de save não possui esta proveniência.
+    #[cfg(any(test, feature = "qa-natural-bees"))]
+    pub fn insert_natural_bees_qa(&mut self, prepared: crate::generation::NaturalBeesQaChunk) -> bool {
+        let crate::generation::NaturalBeesQaChunk {seed, mut chunk, nests} = prepared;
+        if self.dimension != crate::dimension::Dimension::Overworld || self.seed != seed
+            || self.chunks.contains_key(&chunk.pos) || chunk.edited
+        { return false; }
+        // Reject any unmarked nest/hive, including a future structure
+        // generating a hive after the tree pass. A raw ID is not evidence.
+        if chunk.blocks().iter().filter(|&&id| crate::bee::HivePose::from_id(id).is_some()).count() != nests.len() {
+            return false;
         }
-        // O chunk do ninho precisa persistir: sem ele salvo, a
-        // colônia apontaria para um ninho fora do save e a
-        // reabertura recusaria o arquivo. Custo: chunks com
-        // ninho/colmeia salvam crus, como os editados.
+        let mut staged = self.bees.clone();
+        for (at,id) in &nests {
+            if ChunkPos::from_world(at.x,at.z) != chunk.pos
+                || !crate::bee::HivePose::from_id(*id).is_some_and(|h| h.nest && !h.full)
+                || chunk.get(at.x.rem_euclid(16),at.y,at.z.rem_euclid(16)) != *id
+                || !staged.place(*at)
+            { return false; }
+            for _ in 0..crate::bee::CAPACITY {
+                if !staged.add_inside_qa(*at) { return false; }
+            }
+        }
+        // Preserva também bétulas QA sem ninho (gerador normal não as recria).
         chunk.edited = true;
-        for (at, id) in found {
-            if self.bees.hives.contains_key(&at) {
-                continue;
-            }
-            let Some(pose) = crate::bee::HivePose::from_id(id) else { continue };
-            if self.bees.place(at) {
-                if pose.full {
-                    self.bees.hives.get_mut(&at).unwrap().honey = crate::bee::HONEY_MAX;
-                }
-                if pose.nest {
-                    for _ in 0..crate::bee::CAPACITY {
-                        self.bees.add_inside_qa(at);
-                    }
-                }
-            }
-        }
+        self.insert_chunk(chunk);
+        self.bees = staged;
+        true
     }
 
-    pub fn insert_chunk(&mut self, mut chunk: Chunk) {
+    pub fn insert_chunk(&mut self, chunk: Chunk) {
         let pos = chunk.pos;
-        self.reconcile_bee_hives(&mut chunk);
         self.replace_observer_chunk(&chunk);
         self.chunks.insert(pos, chunk);
         // A luz atravessa a borda: o chunk novo e os vizinhos recalculam.
@@ -991,9 +981,8 @@ impl World {
     /// (4 chunks vizinhos = 20 relights de chunk; em lote, ~8).
     pub fn insert_chunks_batch(&mut self, chunks: Vec<Chunk>) {
         let mut positions: Vec<ChunkPos> = Vec::new();
-        for mut chunk in chunks {
+        for chunk in chunks {
             let pos = chunk.pos;
-            self.reconcile_bee_hives(&mut chunk);
             self.replace_observer_chunk(&chunk);
             self.chunks.insert(pos, chunk);
             for p in [
@@ -1396,6 +1385,19 @@ impl World {
         }
     }
 
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub fn gritador_natural(&self,p:IVec3)->bool {
+        self.dimension==Dimension::Overworld && self.chunk(ChunkPos::from_world(p.x,p.z)).is_some_and(|c|
+            c.gritador_natural(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)))
+    }
+
+    // O leitor CTS1 valida a origem contra a planta antes de restaurar.
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) fn restaurar_gritador_natural(&mut self,p:IVec3)->bool {
+        self.dimension==Dimension::Overworld && self.chunks.get_mut(&ChunkPos::from_world(p.x,p.z)).is_some_and(|c|
+            c.edited && c.marcar_gritador_natural(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)))
+    }
+
     pub fn get_block(&self, p: IVec3) -> BlockId {
         if !(0..WORLD_HEIGHT).contains(&p.y) {
             return AIR;
@@ -1526,6 +1528,8 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        #[cfg(feature="qa-cidade-ancestral")]
+        if old==crate::cidade_ancestral::GRITADOR {self.cidade.gritador_removido(p);}
         self.dispensers.edit(p,old,id);
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
@@ -1581,6 +1585,8 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        #[cfg(feature="qa-cidade-ancestral")]
+        if old==crate::cidade_ancestral::GRITADOR {self.cidade.gritador_removido(p);}
         self.dispensers.edit(p,old,id);
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));

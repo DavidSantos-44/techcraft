@@ -1,0 +1,69 @@
+name: "TechCraft QA: arena única de avanços"
+on:
+  push:
+    branches: ['dot/qa-geral19-avancos-arena']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Preparador único e recusa de sobrescrita
+        run: |
+          $features='render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $root=Join-Path $env:RUNNER_TEMP 'advancement-arena'
+          $legacy=Join-Path $env:RUNNER_TEMP 'advancement-original-control'
+          foreach($path in @($root,$legacy)) {
+            $out=@(cargo run --locked --features $features --example dot_qa_avancos -- $path)
+            $status=$LASTEXITCODE
+            $out|Write-Output
+            foreach($marker in @(
+              'ADVANCEMENT_QA_PREPARE_OK portal=1 signed=1 empty=1',
+              'ADVANCEMENT_SCREEN_SCENE_OK drops=3 units=9 table=1 bread=2 hunger=12 progress=0',
+              'ADVANCEMENT_ARENA_PREPARE_OK worlds=1 cows=2 wolf=1 cod=1 chest=3 potion=1 walk=1 portal_unchanged=1 reopened=1 source_unchanged=1'
+            )){
+              if($out -cnotcontains $marker){throw "Faltou $marker"}
+            }
+            if($status -ne 0){throw 'Preparo falhou'}
+          }
+          $save=Join-Path $legacy 'mundos/qa-avancos/mundo.dvxl'
+          $before=(Get-FileHash $save).Hash
+          cargo run --locked --features $features --example dot_qa_avancos -- $legacy
+          if($LASTEXITCODE -eq 0 -or (Get-FileHash $save).Hash -cne $before){throw 'Sobrescrita indevida'}
+          Write-Output 'ADVANCEMENT_ARENA_NO_OVERWRITE_OK'
+          "TECHCRAFT_TEST_ADVANCEMENT_ARENA_ROOT=$root" >> $env:GITHUB_ENV
+          "TECHCRAFT_TEST_GENERAL18_ROOT=$legacy" >> $env:GITHUB_ENV
+          exit 0
+      - name: Rotas reais do App e controle original
+        run: |
+          $features='render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $tests=@(
+            @{name='advancement_prepared_scene_arena_real_routes_and_reopen'; marker='ADVANCEMENT_ARENA_APP_OK chest=3 feeds=2 calf=1 tame=1 potion=1 cod=1 xp=4 walk=1 reopens=1 source_unchanged=1'}
+            @{name='advancement_prepared_scene_pickup_food_l_reopen'; marker='GENERAL18_ADVANCEMENT_SCENE_OK pickup=1 food=1 tabs=2 key_l=1 reopen=1 source_before_save=1'}
+          )
+          foreach($test in $tests){
+            $out=@(cargo test --locked --features $features --lib $test.name -- --ignored --nocapture --test-threads=1)
+            $status=$LASTEXITCODE
+            $out|Write-Output
+            if($status -ne 0 -or -not ($out -cmatch ([regex]::Escape($test.marker)))){throw "Falhou $($test.name)"}
+          }
+      - name: Compilar alvos
+        run: cargo check --locked --all-targets --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array

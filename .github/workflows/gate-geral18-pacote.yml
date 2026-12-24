@@ -1,0 +1,508 @@
+name: "TechCraft: pacote Geral 18 consolidado"
+on:
+  push:
+    branches: ['dot/previa-geral-18']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  previa:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar a combinação de código e as cenas fora do pacote
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --test dot_salmao --test dot_pesca --example dot_sonda_nascente_subterranea --test dot_rio_proveniencia --test pacote_texturas
+      - name: Abrir o vizinho pelo menu com a travessia indisponível
+        if: github.ref == 'refs/heads/dot/qa-end-travessia-menu' || github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || (github.ref == 'refs/heads/dot/previa-geral-18' || github.ref == 'refs/heads/dot/qa-geral18-pacote-desativada'))))
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --lib travessia_recusada_some_so_do_menu_qa_e_reaparece_sem_apagar_o_save -- --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if ($status -ne 0 -or -not ($out -cmatch '^END_TRAIL_MENU_FALLBACK_OK hidden=1 other_open=1 outside_unchanged=1 reappears=1$')) {
+            throw 'O menu nao preservou os outros mundos.'
+          }
+      - name: Provar o interior regional sem acrescentar cenário ao pacote
+        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || (github.ref == 'refs/heads/dot/previa-geral-18' || github.ref == 'refs/heads/dot/qa-geral18-pacote-desativada'))))
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'techcraft-region-candidate'
+          $out = @(cargo +stable test --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_DRAIN_OK old_changes=0 true_changes=1 ') -or -not ($out -cmatch '^SPRING_WATERFALL_REFERENCE_OK schedules=8 active=4 surface_events=3152 footprint=89 rejected_core_tiles=2$')) {
+            throw 'A retomada interna não foi testada.'
+          }
+          $out = @(cargo +stable run --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --world-regiao $root)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_WORLD_OK seed=7 sources=2 writes=21 ')) {
+            throw 'A região de teste não ficou pronta.'
+          }
+          $env:TECHCRAFT_TEST_REGION_WORLD = $root
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --lib nascente_regional_abre_salva_e_mantem_bocas_alternativas -- --ignored --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_APP_OK seed=7 sources=2 ')) {
+            throw 'A região de teste não reabriu no jogo combinado.'
+          }
+      - name: Verificar livro pescado e vara encantada no candidato
+        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || (github.ref == 'refs/heads/dot/previa-geral-18' || github.ref == 'refs/heads/dot/qa-geral18-pacote-desativada'))))
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --test dot_pesca_itens --test dot_pesca_drops_save -- --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if ($status -ne 0 -or -not ($out -cmatch '^FISH_ROD_UNBREAKING_OK cases=256 ')) {
+            throw 'O desgaste da vara encantada não foi verificado.'
+          }
+      - name: Verificar espécies locais e uma nascente em coordenada negativa
+        if: github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || (github.ref == 'refs/heads/dot/previa-geral-18' || github.ref == 'refs/heads/dot/qa-geral18-pacote-desativada'))))
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --test dot_pesca --test dot_salmao -- --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          $fish = $out -cmatch '^FISH_LOCAL_SPECIES_OK draws=1024 '
+          $brew = $out -ccontains 'FISH_BREW_CHAIN_OK fish_spent=1 bottles=3 remaining=2 reopens=2 air_preserved=1'
+          $atlas = $out -ccontains 'FISH_LOCAL_ASSETS_OK textures=3 atlas_bytes=49152 names=3'
+          if ($status -ne 0 -or -not ($fish -and $brew -and $atlas)) {
+            throw 'As espécies, os recursos locais ou a cadeia pesca/poção não foram comprovados.'
+          }
+          $root = Join-Path $env:RUNNER_TEMP 'techcraft-regiao-negativa-candidata'
+          $out = @(cargo +stable run --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --world-regiao-anel $root 23 -1 0)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_CLI_OK seed=23 tile_x=-1 tile_z=0 .* untouched_halo=75$')) {
+            throw 'A região candidata não manteve todo o anel intacto.'
+          }
+          $env:TECHCRAFT_TEST_REGION_WORLD = $root
+          $env:TECHCRAFT_TEST_REGION_SEED = '23'
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --lib nascente_regional_parametrizada_abre_e_reconstitui_o_mesmo_terreno -- --ignored --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if ($status -ne 0 -or $out -cnotcontains 'SPRING_REGION_PARAM_APP_OK seed=23 writes=69 visible=10 reopen_ticks=1200') {
+            throw 'A região não sobreviveu ao save no jogo combinado.'
+          }
+      - name: Conferir mudanças de Sobrevivência no mesmo jogo da prévia
+        if: github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || (github.ref == 'refs/heads/dot/previa-geral-18' || github.ref == 'refs/heads/dot/qa-geral18-pacote-desativada'))))
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --lib --test dot_villager_poi_route --test dot_pesca --test dot_efeitos_expiracao --test dot_leite --test dot_defumador --test dot_fornalha_lava --test dot_fogueira --test encantamento --test dot_baiacu --test dot_maca_absorcao --test dot_integracao_estado_puffer_moldura --test dot_efeitos_java --test alquimia --test dot_arco --test dot_escudo --test perf_visual --test dot_paleta_cores --test dot_altura_superficie --test pacote_texturas --test modelos_bloco --test modelos_mobs --test livro_receitas --test dados_vanilla --test loot_tags_receitas --test visual_hud --test final -- --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if ($status -ne 0) { throw 'A bateria de Sobrevivência falhou.' }
+          foreach ($marker in @(
+              'CAMPFIRE_LOCAL_SPRITES_OK slots=4 vertices=144 new_layers=0',
+              'FISH_SOURCE_TREASURE_OK seeds=256 variants=4 open_treasures=13 invalid_treasures=0',
+              'EFFECT_EXPIRY_SAVE_OK poison=0 wither=1 regeneration=1',
+              'FURNACE_QUICK_MOVE_OK layouts=2 retained=2 recipes_unchanged=1',
+              'ANVIL_QUICK_MOVE_OK full_preserved=1 output=1 xp_cost=2 cursor_empty=1')) {
+            if ($out -cnotcontains $marker) { throw "Faltou a validação: $marker" }
+          }
+          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-18','dot/qa-geral18-pacote-desativada')) {
+            foreach ($marker in @(
+              'ENCHANT_ROWS_APP_OK layouts=2 empty_row=1 xp=3 lapis=1 reopened=2',
+              'ENCHANT_BOOK_CHAIN_OK book_made=1 book_used=1 book_left=0 tool=1 reopened=1',
+              'CREATIVE_CONTAINER_FOCUS_OK box=1 hopper=1 hotbar_preserved=1 navigation_restored=1')) {
+              if ($out -cnotcontains $marker) { throw "Faltou a integração nova: $marker" }
+            }
+          }
+          if (-not ($out -cmatch '^ADVANCEMENT_FISH_APP_OK early=1 full_inventory=1 real_bite=1 drop=1 xp_reward=2 reopen=1 tries=[0-9]+$')) { throw 'A captura real no App não concedeu o avanço.' }
+          Write-Output 'GENERAL_SURVIVAL_CANDIDATE_OK checks=5'
+          if ($env:GITHUB_REF_NAME -cin @('dot/previa-geral-18','dot/qa-geral18-pacote-desativada')) {
+            foreach ($marker in @(
+                'VILLAGER_CLAIMS_APP_OK trade=3 winner=91 loser_stock=1 stations=2 beds=2 sleepers=2 reopened=2 v62=1 emerald=3',
+                'GENERAL_ADVANCEMENT_27_FOOTERS_OK outer=69 machine=70 jukebox=67 native=76 prior=26 reopens=2 exact=1 ordinary_refusal=1',
+                'NATIVE_TWENTY_SIX_FOOTERS_OK outer=70 jukebox=67 native=76 prior=24 reopens=2 exact=1 corrupt=4 hive_claim=1 duplicate=1 removal=2',
+                'GENERAL_ADVANCEMENT_25_FOOTERS_OK outer=69 native=76 prior=24 exact=1 ordinary_refusal=1',
+                'ADVANCEMENT_SCREEN_APP_OK signed=1 ordinary_refused=1 pause=1 q_refused=1 repeat=1 close=1 saved=1',
+                'ADVANCEMENT_ENCHANT_RULE_OK post_item=1 cost=3 rejected=4 unsupported=2 xp=3 repeat=0',
+                'ADVANCEMENT_ENCHANT_APP_OK actions=2 book_converted=1 displayed=6 cost=3 denied=2 repeat=0 xp_reward_each=2 reopened=2',
+                'ADVANCEMENT_FISH_RULE_OK fish=4 alternatives=1 other_items=2 consume_refused=1 entity_unsupported=1 repeat=0',
+                'MESH_AB_GPU_IDENTITY_OK actual=1 backend=1 driver=1 atlas=1 escaped=1',
+                'ADVANCEMENT_SCREEN_ART_OK window=252x140 hole=1 frames=6 tabs=2 background=1 labels=2',
+                'HUD_EXACT_CONVERGENCE_OK frames=64 region=1 scratch=1 bytes_equal=1 control_memory=0',
+                'MESH_AB_STEADY_HUD_OK warmup=60 samples=120 reset=2 raw=1 p50=60 p95=114 frozen=1',
+                'GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1',
+                'GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1',
+                'MERCHANT_SCROLL_APP_OK visible=7 novice=2 master=10 wheel=1 drag=1 index=9 costs=3 hotbar=1',
+                'PAINTING_LOCAL_ART_OK variants=2 tag=1 back=1 item=1 prior_layers=1 rejected=2',
+                'PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2',
+                'GENERAL_FOUR_FOOTERS_OK phase=52 frame=51 absorption=50 food=49 reopens=1',
+                'GENERAL_SIX_FOOTERS_OK glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=2',
+                'GENERAL_SEVEN_FOOTERS_OK signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=3',
+              'GENERAL_NINE_FOOTERS_OK ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=5',
+              'GENERAL_TEN_FOOTERS_OK sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=7 corrupt=2 legacy=1',
+              'GENERAL_SHEEP_MIXED_APP_OK sheep=1 bees=1 ages=1 signs=1 squid=1 reopens=2',
+              'BEES_BREED_APP_OK fed=2 flowers_consumed=2 repeated=0 baby=1 reopened=1',
+              'PLAYER_COLUMN_APP_OK seeds=2 positions=3 frames=9 dimension=1',
+                'GENERAL_GLOW_DAMAGE_OK survival=2 creative=0 normal_duplicate=0',
+                'GLOW_FRAME_STATE_OK recipe=2 faces=2 rotations=16 reopens=1 corrupted=1 nested=3',
+                'GLOW_FRAME_APP_OK placed=2 normal_dark=1 item_full_light=1 chunk_light_unchanged=1 reopened=1 drops=2',
+                'GLOW_FRAME_LOCAL_MODEL_OK parent=1 variants=2 quads=2 uv_equal=1',
+                'SQUID_BEHAVIOR_OK kinds=2 ink=1 motion=1 light_unchanged=1 dry_damage=2 reopened=1',
+                'SQUID_APP_OK ordinary=1 glowing=1 ink_types=2 vertices_each=324 reopened=1 darkness=1',
+                'SQUID_SAVE_OK old=49 nested=53 frame_ink=1 corruption=1',
+                'SIGN_STATE_OK poses=20 sides=2 utf8=1 nested=1 reopens=1 malformed=1 text_reset=1',
+                'SIGN_APP_OK placed=1 edits=2 front=1 back=1 cache=1 reopened=1 support_drop=1',
+                'EFFECT_OVERLAY_CACHE_OK rows=2 icons=3 stable_frames=120 blink=1 cleared=1',
+                'EFFECT_INVENTORY_LAYOUT_OK windows=5 narrow_hover=1 no_overlap=1',
+                'EFFECT_LANG_LOCAL_OK mapped=3 accents=1',
+                'EFFECT_OVERLAY_APP_OK food=1 icons=3 inventory=1 milk=1 empty=1',
+                'DYE_WOOL_SAVE_OK colors=16 tiles=16 drops=16 reopens=1 legacy_white=1',
+                'DYE_RECOLOR_OK conversions=240 rejected_same=16 consumed=2',
+                'DYE_MIX_OK raw=5 cactus=1 magenta=4 consumed=4',
+                'DYE_BOOK_GROUP_OK groups=16 ready_representative=1',
+                'DYE_CREATIVE_TABS_OK blocks=16 dyes=16 flower=1',
+                'DYE_RESOLVER_OK wool=16 dyes=16 distinct_flowers=2',
+                'DYE_WOOL_APP_OK placed=1 reopened=1 drop_red=1 white=0 support=1',
+                'DYE_BLACK_INK_OK normal=1 glowing_rejected=1',
+                'JAVA_EFFECT_CADENCE_OK cases=120 large_duration=9600',
+                'JAVA_EFFECT_POTION_SAVE_OK cases=12 reopens=12',
+                'JAVA_EFFECT_MOB_OK poison_floor=1 fractional=1 wither_death=1',
+                'JAVA_EFFECT_UNDEAD_IMMUNE_OK poison=1 regen=1',
+                'JAVA_EFFECT_LOCAL_TAG_OK fallback=4 loaded_override=2',
+                'ARMOR_HUD_OK icons=10 full=3 half=1 empty=6 zero=0 raised=1',
+                'HEART_STATUS_HUD_OK normal=1 poisoned=1 withered=1 halves=3 priority=1',
+                'ARMOR_STATUS_CACHE_OK changes=4 exact=1',
+                'ARMOR_HUD_APP_OK equipped=6 poison=1 removed=0 original_restored=1',
+                'FRAME_PROJECTILE_SWEEP_OK first_frame=1 wall=1 mob=1 side=1 egg=1 cover=1',
+                'FRAME_ARROW_APP_OK fired=2 content=1 frame=1 support=1 reopened=1 duplication=0',
+                'FRAME_BLAST_APP_OK protected_support=2 survival_drops=2 creative_drops=0 creative_arrows=2 repeat=0',
+                'FRAME_HOSTILE_APP_OK skeleton=1 creeper=1 support=1 tombstone=1 replace=1 elytra_duplicate=0',
+                'PUFFER_POISON_TICKS_OK period=12 duration=1200 pulses=100 first=1 last=1189',
+                'PUFFER_APP_OK ate=1 warped=1 milk=1 projection_restored=1 physics_unchanged=1',
+                'PUFFER_SAVE_OK reopens=2 subtick=1 trace_exact=1 milk=1',
+                'ABSORPTION_APP_OK ate=1 shield_after_hit=1 normal_health=20',
+                'ABSORPTION_EXPIRES_OK ticks=2400 reapplied=2 max_points=4',
+                'GENERAL_FRAME_STATE_OK faces=6 rotations=48 reopens=1 lost=6 duplicate=0',
+                'GENERAL_FRAME_APP_OK placed=1 inserted=1 rotations=8 held_attack_no_repeat=1 reopens=1 recovered=2',
+                'GENERAL_FRAME_LOCAL_MODEL_OK quads=2 parent=1 uv=1 missing_fallback=1',
+                'GENERAL_FRAME_SEAM_OK dimensions=2 cold_survives=1 loss_after_reload=1 duplicate=0',
+                'GENERAL_FRAME_APP_GEOM_OK content=1 rotation=1 cycle=1',
+                'SPRING_PILOT_FAIL_CLOSED_OK cases=2 pending_polls=64 new_worlds=0 control_unchanged=1')) {
+              if ($out -cnotcontains $marker) { throw "Faltou $marker" }
+            }
+            foreach ($pattern in @(
+                '^SPRING_PILOT_NORMAL_OK seed=0 sources=2 writes=93 checks=6 chunks=25 edited=3',
+                '^SPRING_PILOT_COLD_AB_OK seed=0 chunks=169 writes=93 reopens=1 orders=2$',
+                '^SPRING_PILOT_APP_OK seed=0 writes=93 edited=3 reopens=2 cold=1 control_unchanged=1$')) {
+              if (-not ($out -cmatch $pattern)) { throw "Faltou $pattern" }
+            }
+            foreach ($marker in @(
+                'MESH_APP_PARTIAL_OK late=1 failed=1 full_retry=1 recreate=1 residence=1 dimensions=2 exact=1',
+                'MESH_APP_WRONG_GPU_OK need_full=1 retry=1',
+                'MESH_AB_SCENE_GUARD_OK fresh=1 existing_refused=1 marker_refused=1 updater_refused=1 report_refused=1 save_unchanged=1',
+                'MESH_AB_PROBE_OK stale=1 neighbor=1 exact_seq=1 empty_bytes=0',
+                'MESH_AB_SEQUENCE_OK edits=12 final_air=1 stale_refused=12 waits_next_frame=12'
+            )) {
+              if ($out -cnotcontains $marker) { throw "Faltou $marker" }
+            }
+            if (-not ($out -cmatch '^MESH_APP_BACKLOG_OK ready_cap=[0-9]+ cache_cap=16 evicted=1 full=1$')) { throw 'Limite/eviccao de malha nao comprovado.' }
+            Write-Output 'GENERAL_16_MESH_SYSTEMS_OK app=1 gpu_guard=1 cap=1 scene=1 sequence=1'
+            Write-Output 'GENERAL_16_SYSTEMS_OK food=1 frame=1 spring=1 legacy_save=1'
+          }
+          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-recipientes','dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-18','dot/qa-geral18-pacote-desativada')) {
+            foreach ($marker in @(
+                'FURNACE_Q_DROP_OK ovens=2 drops_each=5 xp_each=3 comparator=0 reopened=2',
+                'BREW_Q_DROP_OK slots=4 drops=4 charges=17 reopened=1',
+                'SHULKER_Q_DROP_OK one=1 rest=7 comparator=0 reopened=1',
+                'BREW_SHIFT_BLAZE_OK fuel=64 ingredient=64 backpack=3 reopened=1',
+                'ANVIL_PT_BR_APP_OK chars=17 bytes=19 backspace=1 xp=1',
+                'ANVIL_PT_BR_SAVE_OK item=1 drafts=2 max_bytes=24')) {
+              if ($out -cnotcontains $marker) { throw "Faltou a integração: $marker" }
+            }
+            Write-Output 'GENERAL_CONTAINERS_OK checks=6 isolated=1'
+          }
+      - name: Validar alimento e recusa de navio no candidato
+        if: (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || (github.ref == 'refs/heads/dot/previa-geral-18' || github.ref == 'refs/heads/dot/qa-geral18-pacote-desativada'))
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --test dot_olho_aranha --test dot_efeitos_expiracao --test dot_leite -- --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          foreach ($marker in @('SPIDER_EYE_FOOD_OK ticks=32 hunger=2 saturation=3.2 poison_ticks=100 hits=4','SPIDER_EYE_SAVE_OK reopened=1 milk=1 health_preserved=1','EFFECT_EXPIRY_SAVE_OK poison=0 wither=1 regeneration=1')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) { throw "Faltou $marker" }
+          }
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --lib mundo_livre_exigindo_navio_recusa_falhas_sem_criar_ou_tocar_saves -- --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if ($status -ne 0 -or $out -cnotcontains 'END_REQUIRED_FAIL_CLOSED_OK cases=2 new_worlds=0 unchanged=2') { throw 'Falha do modo livre alterou o mundo.' }
+      - name: Verificar fome, exaustão persistida e HUD local
+        if: (github.ref == 'refs/heads/dot/previa-geral-18' || github.ref == 'refs/heads/dot/qa-geral18-pacote-desativada')
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --test dot_fome_alimento --test dot_corrida_fome --test dot_cura_saturacao --test survival --test pacote_texturas -- --nocapture --test-threads=1)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          foreach ($marker in @('HUNGER_TICKS_OK hunger_i=600 exhaustion_i=3 hunger_iii=300 exhaustion_iii=4.5','HUNGER_SAVE_OK resumed=1 milk=1 creative=1','EXHAUSTION_LEGACY_OK backup=1 reopens=2 rest=1','HUNGER_HUD_LOCAL_OK sprites=3 healthy_preserved=1','ARMOR_STATUS_LOCAL_OK sprites=7','EFFECT_LOCAL_ART_OK icons=19 backgrounds=3','SQUID_LOCAL_ART_OK sheets=2 icons=2 prior_layers=1','GLOW_FRAME_LOCAL_ART_OK glow_item=1 glow_back=1 ordinary_back=1','SIGN_LOCAL_ART_OK item=1 sheet=1 append=1','DYE_LOCAL_ART_OK wool=16 dye=16 flower=1','BEES_QA_LOCAL_ART_OK sheets=4 icons=2 honey_front=1')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) { throw "Faltou $marker" }
+          }
+      - name: Conferir HUD e footer sem alterar o save antigo
+        if: (github.ref == 'refs/heads/dot/previa-geral-18' || github.ref == 'refs/heads/dot/qa-geral18-pacote-desativada')
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $checks = [ordered] @{
+            'fome_hud_seleciona_sprites_locais_sem_trocar_hud_saudavel' = 'HUNGER_HUD_DRAW_OK states=3 fallback=1'
+            'exaustao_footer_invalido_nao_e_aceito_mesmo_com_crc_correto' = 'EXHAUSTION_BAD_FOOTER_OK cases=6'
+          }
+          foreach ($test in $checks.Keys) {
+            $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --lib $test -- --nocapture --test-threads=1)
+            $status = $LASTEXITCODE
+            $out | Write-Output
+            # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+            $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+            if ($status -ne 0 -or $out -cnotcontains $checks[$test]) { throw "Faltou $($checks[$test])" }
+          }
+      - name: Regressões de água e compilação integrada
+        if: (github.ref == 'refs/heads/dot/previa-geral-18' || github.ref == 'refs/heads/dot/qa-geral18-pacote-desativada')
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --features qa-spring-probe --test dot_aquiferos_profundos --test dot_rio_proveniencia --test dot_fluido_fronteira_orfao --test dot_fluido_reabertura_interior --test dot_agua_laminar_java --test dot_agua_java_empurrao --test dot_agua_gelo_juntos
+          if ($LASTEXITCODE -ne 0) { throw 'Regressao de agua.' }
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --all-targets
+          if ($LASTEXITCODE -ne 0) { throw 'Compilacao integrada falhou.' }
+      - name: Compilar jogo sem o ensaio de malha
+        if: github.ref == 'refs/heads/dot/previa-geral-18' || github.ref == 'refs/heads/dot/qa-geral18-pacote-desativada'
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets
+      - name: Contagem real de camadas e decoder sem dispositivo de áudio de CI
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib required_layers_match_exact_bake_and_future_base -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $line=@($out | Where-Object {$_ -cmatch 'ATLAS_REQUIRED_EXACT_OK base=\d+ sprites=\d+ debug=1 required=\d+ legacy=\d+ max1024_base_exact=\d+ identical_bake=1'})
+          if($status -ne 0 -or $line.Count -ne 1){throw 'Camadas reais não confirmadas'}
+          if($line[0] -notmatch 'required=(\d+)'){throw 'Camadas ausentes'}
+          if([int]$Matches[1] -gt 2048){throw 'Atlas ultrapassa limite de 2048 do D3D12; precisa dividir sem reduzir qualidade'}
+          cargo +stable test --locked --test sons_externos
+          if($LASTEXITCODE -ne 0){throw 'Decoder de áudio'}
+      - name: Validar sintaxe dos lançadores e preparação Geral18
+        shell: pwsh
+        run: |
+          foreach($name in @('Jogar-Geral.ps1','Jogar-Malha-AB.ps1','monta-previa-geral.ps1','prepare-geral18-scenes.ps1')){
+            $tokens=$null;$errs=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path 'jogo/qa/visual-b' $name),[ref]$tokens,[ref]$errs) | Out-Null
+            if($errs.Count){$errs | Out-String | Write-Output;throw "Script $name inválido"}
+          }
+      - name: Compilar jogo e auxiliares distribuídos somente em release
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --bin jogo-voxel-david --example dot_qa_navio_geral --example dot_qa_phantom --example dot_qa_travessia_end --example dot_qa_malha_ab
+      - name: Preparadores locais rápidos não distribuídos
+        working-directory: jogo
+        run: cargo +stable build --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --example dot_qa_quatro_texturas --example dot_sonda_nascente_subterranea --example dot_qa_gato_arena --example dot_qa_caverna_profunda --example dot_qa_estacoes --example dot_qa_lulas --example dot_qa_placas --example dot_qa_abelhas_geral --example dot_qa_ovelhas_cores --example dot_qa_observador --example dot_qa_restock_dia --example dot_qa_quadros --example dot_qa_villager_claims --example dot_qa_coguvaca --example dot_qa_alimentos_curral --example dot_qa_porco_montaria --example dot_qa_lobo --example dot_qa_colmeia_toque_suave --example dot_qa_placas_estilo --example dot_qa_bloco_mel --example dot_qa_correntes --example dot_qa_carvalho_descascado --example dot_qa_placa_suspensa --example dot_qa_suporte_armadura --example dot_qa_vaso_flor --example dot_qa_ejetor --example dot_qa_jukebox --example dot_qa_avancos
+      - name: Provar flag real do array antes de montar
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          foreach($mode in @('0','1','off')){
+            if($mode -ceq 'off'){Remove-Item Env:TECHCRAFT_ENTITY_FACE_ARRAY -ErrorAction SilentlyContinue}else{$env:TECHCRAFT_ENTITY_FACE_ARRAY=$mode}
+            $expected=if($mode -ceq '1'){'1'}else{'0'}
+            $out=@(cargo +stable run --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --example dot_qa_array_flag)
+            if($LASTEXITCODE -ne 0 -or $out -cnotcontains "ENTITY_ARRAY_RUNTIME_OK enabled=$expected"){throw 'Array de faces fora do modo M'}
+          }
+      - name: Ensaiar a montagem, o lançador único e a lista fechada de arquivos
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'end-pacote-fixture.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou o catálogo sintético.' }
+          $includeCave = $env:GITHUB_REF_NAME -cin @('dot/qa-geral-caverna','dot/previa-geral-9','dot/qa-geral-recipientes','dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-18','dot/qa-geral18-pacote-desativada')
+          $includeStations = $env:GITHUB_REF_NAME -cin @('dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-18','dot/qa-geral18-pacote-desativada')
+          $out = @(./jogo/qa/visual-b/monta-previa-geral.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral') -EndFixture $fixture -IncluirTravessia -IncluirDuasNascentes -IncluirGato -IncluirCaverna:$includeCave -IncluirEstacoes:$includeStations -PreparadoresDebug)
+          $out | Write-Output
+          foreach ($marker in @('GENERAL_CAT_PACKAGE_OK','GENERAL_PAIR_PACKAGE_OK','GENERAL_TRAIL_FALLBACK_OK','GENERAL_LAUNCHER_OK','GENERAL_PACKAGE_OK')) {
+            if ($out -cnotcontains $marker) { throw "Faltou a validação: $marker" }
+          }
+          if ($includeCave -and $out -cnotcontains 'GENERAL_DEEP_CAVE_PACKAGE_OK') { throw 'A caverna não passou pelo lançador.' }
+          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-18','dot/qa-geral18-pacote-desativada') -and $out -cnotcontains 'GENERAL_NEW_WORLD_ISOLATION_OK launches=2 qa_save_unchanged=1 existing_save_unchanged=1 updater_rejected=1') { throw 'Isolamento do mundo livre nao confirmado.' }
+          if ($env:GITHUB_REF_NAME -cin @('dot/previa-geral-18','dot/qa-geral18-pacote-desativada') -and $out -cnotcontains 'GENERAL_SPRING_PILOT_ISOLATION_OK launches=2 qa_save_unchanged=1 normal_unchanged=1 pilot_unchanged=1 updater_rejected=1') { throw 'Isolamento do piloto nao confirmado.' }
+          if ($env:GITHUB_REF_NAME -cin @('dot/previa-geral-18','dot/qa-geral18-pacote-desativada') -and
+              $out -cnotcontains 'GENERAL_NEW_SCENES_PACKAGE_OK worlds=4 files=8 unchanged=1') { throw 'Lulas/placas do pacote nao confirmadas.' }
+          if ($env:GITHUB_REF_NAME -cin @('dot/previa-geral-18','dot/qa-geral18-pacote-desativada') -and
+              $out -cnotcontains 'GENERAL_MESH_AB_PACKAGE_OK copies=2 identical=1 qa_unchanged=1 normal_unchanged=1 pilot_unchanged=1 updater=off') { throw 'Malha M nao confirmou copias/isolamento.' }
+          if ($out -cnotcontains 'GENERAL17_NEW_SCENES_PACKAGE_OK worlds=3 files=6 unchanged=1') {throw 'Cenas Geral17 faltando'}
+          if ($out -cnotcontains 'GENERAL18_NEW_SCENES_PACKAGE_OK worlds=16 files=34 unchanged=1') {throw 'Cenas Geral18 faltando'}
+          if ($includeStations -and ($out -cnotcontains 'GENERAL_STATIONS_PACKAGE_OK' -or $out -cnotcontains 'GENERAL_SHIP_FALLBACK_OK')) {
+            throw 'A sala ou o caminho alternativo do navio não passou pelo lançador.'
+          }
+          "TECHCRAFT_TEST_END_FIXTURE=$fixture" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+      - name: Abrir as cenas da própria cópia do pacote no mesmo executável
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $scenes = [ordered] @{
+            'previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes' = 'GENERAL_SESSION_OK'
+            'duas_nascentes_no_menu' = '^SPRING_PAIR_MENU_OK seed=23 '
+            'cenario_travessia_abre_na_saida_real_e_preserva_posicao' = 'END_TRAIL_QA_APP_OK seed=6'
+            'cat_arena_app_do_pacote_geral_troca_sem_vazar_estado' = 'GENERAL_CAT_SESSION_OK vertices=396 fish_spent=1 neighbor_unchanged=1'
+            'perola_caminhada_e_reabertura_do_navio_sem_f7' = '^END_APP_RETURN_AND_SAVE_OK seed=6 '
+          }
+          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-caverna','dot/previa-geral-9','dot/qa-geral-recipientes','dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-18','dot/qa-geral18-pacote-desativada')) {
+            $scenes.Add('caverna_profunda_abre_do_menu_caminha_acende_e_reabre', '^DEEP_CAVE_APP_OK seed=7 y=-38 moved=[0-9]+[.][0-9]+ light=[1-9][0-9]* edited_blocks=1 health_preserved=1$')
+          }
+          if ($env:GITHUB_REF_NAME -cin @('dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-18','dot/qa-geral18-pacote-desativada')) {
+            $scenes.Add('navio_recusado_mantem_estacoes_e_nascentes_no_menu', 'END_SHIP_MENU_FALLBACK_OK hidden=1 other_open=2 trail_visible=1 outside_visible=1 reappears=1')
+            $scenes.Add('estacoes_abre_caminha_descarta_renomeia_e_reabre', '^STATION_BOOK_APP_OK stations=5 book_made=1 book_used=1 sword=1 lapis=2 reopened=2 source_unchanged=1$')
+          }
+          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-mundo-novo-estrito','dot/previa-geral-18','dot/qa-geral18-pacote-desativada')) {
+            $scenes.Add('perola_e_retorno_no_mundo_normal_sem_qa', '^END_ORDINARY_RETURN_OK seed=6 reopens=3 pearls=2 elytra=1 walked=[1-9][0-9]*$')
+          }
+          if ($env:GITHUB_REF_NAME -cin @('dot/previa-geral-18','dot/qa-geral18-pacote-desativada')) {
+            $scenes.Add('comida_contaminada_no_app_reabre_com_fome_e_leite_remove', 'GENERAL_FOOD_FRAME_APP_OK puffer=1 apple=1 frames=1 rotation=1 recovered=2 milk=2 reopens=4 source_unchanged=1')
+            $scenes.Add('geral_abelhas_coleta_e_cria_mesmo_save','GENERAL_BEES_APP_OK full=2 comb=3 honey=1 fed=2 baby=1 reopen=1 before_save_unchanged=1')
+            $scenes.Add('geral_ovelhas_cores_preparadas_app','GENERAL_SHEEP_PREPARED_APP_OK dye=1 shears=1 wool=1 gate_walk=1 wheat=2 orange=1 reopens=2 before_save_unchanged=1')
+            $scenes.Add('pig_ride_prepared_app','GENERAL_PIG_PREPARED_APP_OK saddle=1 no_rod=1 steer=1 wall=1 dismount=1 reopened=1 before_save_unchanged=1')
+            $scenes.Add('wolf_prepared_app_tame_and_reopen','GENERAL_WOLF_PREPARED_APP_OK failed=1 tamed=1 follow=1 sit=1 health=40 reopened=1 before_save_unchanged=1')
+            $scenes.Add('farm_foods_prepared_app_three_species','GENERAL_FARM_FOODS_PREPARED_APP_OK gates=3 species=3 parents=6 babies=3 reopened=1 before_save_unchanged=1')
+            $scenes.Add('advancement_prepared_scene_pickup_food_l_reopen','GENERAL18_ADVANCEMENT_SCENE_OK pickup=1 food=1 tabs=2 key_l=1 reopen=1 source_before_save=1')
+          }
+          foreach ($test in $scenes.Keys) {
+            $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --lib $test -- --ignored --nocapture --test-threads=1)
+            $status = $LASTEXITCODE
+            $out | Write-Output
+            # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+            $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+            if ($status -ne 0 -or -not ($out -cmatch $scenes[$test])) {
+              throw "Não foi possível comprovar a cena: $test"
+            }
+            if ($test -ceq 'previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes' -and
+                $out -cnotcontains 'GENERAL_NEW_SCENES_APP_OK squid=2 signs=2 switch=3 source_unchanged=2') {
+              throw 'Troca com lulas e placas nao passou.'
+            }
+            if ($test -ceq 'previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes' -and
+                $out -cnotcontains 'GENERAL_BEES_MENU_OK hives=3 adults=2 switch=2 source_unchanged=1') {throw 'Troca de cena de abelhas falhou.'}
+            if ($test -ceq 'previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes' -and
+                $out -cnotcontains 'GENERAL_SHEEP_MENU_OK adults=3 switch=2 source_unchanged=1') {throw 'Troca de cena de ovelhas falhou.'}
+            if ($test -ceq 'previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes' -and
+                $out -cnotcontains 'GENERAL17_SCENES_MENU_OK observers=3 villagers=2 paintings=8 switch=4 source_unchanged=3') {throw 'Cenas Geral17 não abriram'}
+            if ($test -ceq 'comida_contaminada_no_app_reabre_com_fome_e_leite_remove' -and
+                $out -cnotcontains 'GENERAL_14_ARMOR_APP_OK equipped=6 poison=1 milk=2 kept=6 reopens=4') {
+              throw 'Armadura e efeitos nao persistiram juntos.'
+            }
+          }
+      - name: Conferir identidade da Prévia Geral 18
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral'
+          $manifest = Get-Content -Raw -LiteralPath (Join-Path $root 'previa-manifesto.json') | ConvertFrom-Json
+          $hash = (Get-FileHash -LiteralPath (Join-Path $root 'TechCraft-Visual-B.exe')).Hash
+          $updater = Get-Content -Raw -LiteralPath (Join-Path $root 'qa-end-nativo/atualizador.txt')
+          $files = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force)
+          $included = @(Get-ChildItem -LiteralPath (Join-Path $root 'qa-end-nativo/mundos') -Directory).Count
+          $guide = Get-Content -Raw -LiteralPath (Join-Path $root 'LEIA-TESTE.txt')
+          if ($manifest.tipo -cne 'previa-geral-18' -or $manifest.fonte -cne $env:GITHUB_SHA -or
+              $manifest.sha256 -cne $hash -or $updater.Trim() -cne 'off' -or
+              $manifest.malha_helper_sha256 -cne (Get-FileHash -LiteralPath (Join-Path $root 'Jogar-Malha-AB.ps1')).Hash -or
+              $manifest.malha_preparador_sha256 -cne (Get-FileHash -LiteralPath (Join-Path $root 'Preparar-Malha-AB.exe')).Hash -or
+              $files.Count -ne 77 -or $included -ne 32 -or
+              $guide -cnotmatch '^PREVIA GERAL 18 TECHCRAFT' -or $guide -cnotmatch 'QA avanços' -or
+              $guide -cnotmatch 'QA ejetor e dispensador' -or $guide -cnotmatch 'QA lobo e domesticação' -or $guide -cnotmatch 'M: duas medições' -or $guide -cnotmatch 'S: seed 0') {
+            throw 'Identidade, roteiro ou isolamento da Geral18 não confere.'
+          }
+          Write-Output "GENERAL_18_IDENTITY_OK files=77 prepared_worlds=32 updater=off sha256=$hash"
+      - name: Disponibilizar somente a Prévia Geral 18 verificada
+        if: contains(github.event.head_commit.message, '[previa-geral]')
+        uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Previa-Geral-18
+          path: ${{ runner.temp }}/TechCraft Previa Geral/
+          if-no-files-found: error
+          retention-days: 7
+
+  malha_offscreen:
+    if: github.ref == 'refs/heads/dot/previa-geral-18' || github.ref == 'refs/heads/dot/qa-geral18-pacote-desativada'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      WGPU_BACKEND: vulkan
+      XDG_RUNTIME_DIR: /tmp
+      DADOS_MINECRAFT: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - shell: bash
+        working-directory: jogo
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --features experimental-mesh-sections-app,experimental-natural-springs,qa-end-native,qa-cat-arena,experimental-end-new-world --lib mesh_app_partial_actual_gpu_bytes -- --ignored --nocapture --test-threads=1 | tee /tmp/mesh-app-integrado.txt
+          sed -E 's/^test [^ ]+ \.\.\. //' /tmp/mesh-app-integrado.txt | grep -Fx 'MESH_APP_GPU_OK full=1 delta=1 retained=1 rollback=1 retry=1 recreate=1 bytes_equal=1'
+
+  malha_cpu:
+    if: github.ref == 'refs/heads/dot/previa-geral-18' || github.ref == 'refs/heads/dot/qa-geral18-pacote-desativada'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      DADOS_MINECRAFT: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - shell: pwsh
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --lib mesh_app_partial_release_cpu_ab -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if($status -ne 0 -or $out -cnotcontains 'MESH_APP_CPU_AB_OK rounds=13 edits=12 byte_equal=1 conn_equal=1 proxy=1'){throw 'A/B CPU integrado invalido'}

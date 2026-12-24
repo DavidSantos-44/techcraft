@@ -1,0 +1,37 @@
+name: "TechCraft QA: Allay Fox compact carrier refusal"
+on:
+  push:
+    branches: ['dot/qa-muse-compact-carriers']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Actual carrier transactions and codec
+        run: |
+          $out=@(cargo +stable test --locked --lib --features experimental-jukebox,experimental-hidden-effects,experimental-beacon-parity compact_carrier_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'COMPACT_CARRIER_CODEC_OK invalid=10 allay_slots=20 fox_slots=10 canonical_roundtrip=1 bytes_exact=1 no_new_schema=1') -or -not ($out -cmatch 'COMPACT_CARRIER_ALLAY_OK reject_given=1 reject_exchange=1 ground_named_exact=1 ordinary_collect=1 old_return=1 mixed_item_refused=1 empty_hand_delivery=1 creative_preserved=1') -or -not ($out -cmatch 'COMPACT_CARRIER_FOX_OK named_ground_exact=1 plain_one=1 old_exact=1 remainder_exact=1 death_one=1')){throw 'compact carriers'}
+      - name: Existing Allay and Fox regressions
+        run: |
+          cargo +stable test --locked --lib --features experimental-jukebox,experimental-hidden-effects,experimental-beacon-parity mobs_restantes::tests::allay_ -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'allay regressions'}
+          cargo +stable test --locked --lib --features experimental-jukebox,experimental-hidden-effects,experimental-beacon-parity raposa_troca_item_da_boca_e_dropa_ao_morrer -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'fox regression'}
+      - name: Render handler type-check without broken unrelated example tests
+        run: cargo +stable check --locked --lib --features render,audio,experimental-jukebox,experimental-hidden-effects,experimental-beacon-parity

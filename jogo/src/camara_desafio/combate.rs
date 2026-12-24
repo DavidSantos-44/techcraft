@@ -150,7 +150,7 @@ pub fn tick(
     a.relogio = a.relogio.wrapping_add(1);
     if c.espera == 0 && e.pressagio {
         e.pressagio = false;
-        e.agouro = 12000;
+        e.agouro = TRIAL_OMEN_I_TICKS;
     }
     c.entrar(1, e.agouro > 0);
     if c.onda() {

@@ -1,0 +1,86 @@
+name: "TechCraft: prévia Windows do streaming da cidade"
+on:
+  push:
+    branches: ['dot/previa-cidade-end-streaming']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar descoberta de JAR local e isolamento do lançador
+        shell: powershell
+        run: |
+          & './jogo/qa/visual-b/testa-referencia.ps1'
+          if (-not $?) { exit 1 }
+          & './jogo/qa/visual-b/testa-cidade-end.ps1'
+      - name: Validar núcleo, jogo e reabertura opt-in sem JAR
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --example dot_qa_cidade_salva
+  build:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compilar jogo e gerador
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio --bin jogo-voxel-david --example dot_qa_cidade_salva
+      - name: Montar pacote isolado com fontes e binários conferidos
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
+          $out=Join-Path $env:RUNNER_TEMP 'techcraft-cidade-streaming-final'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          $bins=[ordered]@{
+            'TechCraft-Visual-B.exe' = 'jogo/target/release/jogo-voxel-david.exe'
+            'dot_qa_cidade_salva.exe' = 'jogo/target/release/examples/dot_qa_cidade_salva.exe'
+          }
+          $hashes=[ordered]@{}
+          foreach ($name in $bins.Keys) {
+            $dest=Join-Path $out $name
+            Copy-Item -LiteralPath $bins[$name] -Destination $dest
+            $hashes[$name]=(Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+            if ($hashes[$name] -cne (Get-FileHash -LiteralPath $bins[$name] -Algorithm SHA256).Hash) { throw "Arquivo diferente: $name" }
+          }
+          foreach ($f in @('Jogar.cmd','Jogar.ps1','Jogar-cidade-Streaming.cmd','Cidade-End-Qa.ps1')) {
+            Copy-Item -LiteralPath (Join-Path 'jogo/qa/visual-b' $f) -Destination $out
+          }
+          'off' | Set-Content -Encoding ascii (Join-Path $out 'atualizador.txt')
+          @('Abra Jogar-cidade-Streaming.cmd para montar a cidade com a sua instalacao Java local.',
+            'Abra o mundo QA Cidade do End em movimento. Caminhe da entrada ate o navio.',
+            'Abra um bau, retire um item e volte ao menu. Reabra para conferir que o saque nao reinicia.',
+            'Este e um mundo descartavel com layout fixo e streaming em jogo. Nao habilita cidades em outros mundos.') |
+            Set-Content -Encoding utf8 (Join-Path $out 'LEIA-TESTE.txt')
+          @{tipo='cidade-end-streaming-isolado';fonte=$env:GITHUB_SHA;sha256=$hashes} |
+            ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $out 'previa-manifesto.json')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-cidade-end-streaming-final-${{ github.sha }}
+          path: ${{ runner.temp }}/techcraft-cidade-streaming-final
+          if-no-files-found: error
+          retention-days: 7

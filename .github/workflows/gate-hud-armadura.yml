@@ -1,0 +1,34 @@
+name: "TechCraft: barra de armadura e corações de status"
+on:
+  push:
+    branches: ['dot/hud-armadura-vida']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  hud:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Verificar sprites, geometria, cache e equipar no jogo
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test pacote_texturas --test survival --test dot_baiacu --test dot_maca_absorcao -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('ARMOR_HUD_OK icons=10 full=3 half=1 empty=6 zero=0 raised=1','HEART_STATUS_HUD_OK normal=1 poisoned=1 withered=1 halves=3 priority=1','ARMOR_STATUS_CACHE_OK changes=4 exact=1','ARMOR_STATUS_LOCAL_OK sprites=7','ARMOR_HUD_APP_OK equipped=6 poison=1 removed=0 original_restored=1')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) { throw "Faltou $marker" }
+          }

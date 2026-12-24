@@ -15,6 +15,9 @@ pub const HASTE: ItemId = ItemId(1102);
 pub const NUCLEO: ItemId = ItemId(1103);
 pub const MACA: ItemId = ItemId(1104);
 pub const PRESSAGIO: ItemId = ItemId(1105);
+// CAM1 represents a level-I bottle only; no level metadata was assigned.
+// Preserve remaining legacy ticks, but new conversions last 15 minutes.
+pub const TRIAL_OMEN_I_TICKS: u32 = crate::omen_qa::TRIAL_TICKS_PER_LEVEL;
 pub const ITENS: [&str; 6] = [
     "Chave de pátina",
     "Chave de eclipse",

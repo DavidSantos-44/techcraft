@@ -5344,15 +5344,15 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
         image
     }
     // Faixa e atlas não se deslocam.
-    assert_eq!(tex::TILE_ALLAY_BODY, 1090);
-    assert_eq!(tex::TILE_RESTANTES2_LAST, 1098);
-    assert_eq!(tex::TILE_SMITHING_TABLE_TOP, 1099);
-    assert_eq!(tex::TILE_FERRARIA_LAST, 1143);
-    assert_eq!(tex::TILE_CANDLE_COLORED_FIRST, 1144);
-    assert_eq!(tex::TILE_VELA_CORDA_LAST, 1171);
-    assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, 1172);
-    assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, 1187);
-    assert_eq!(tex::atlas_layers(), 1296); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::TILE_ALLAY_BODY, (1090+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_RESTANTES2_LAST, (1098+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_SMITHING_TABLE_TOP, (1099+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_FERRARIA_LAST, (1143+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_CANDLE_COLORED_FIRST, (1144+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));

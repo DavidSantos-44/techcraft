@@ -1,0 +1,54 @@
+name: "TechCraft: lulas e tinta em arena descartável"
+on:
+  push:
+    branches: ['dot/lulas-vanilla']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  squid:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar lulas e regressões do jogo
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test pacote_texturas --test modelos_mobs --test visual_v7 --test dados_vanilla --test final --test survival -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('SQUID_BEHAVIOR_OK kinds=2 ink=1 motion=1 light_unchanged=1 dry_damage=2 reopened=1','SQUID_APP_OK ordinary=1 glowing=1 ink_types=2 vertices_each=324 reopened=1 darkness=1','SQUID_SAVE_OK old=49 nested=53 frame_ink=1 corruption=1','SQUID_LOCAL_ART_OK sheets=2 icons=2 prior_layers=1')){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Preparador descartável
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'squid-qa'
+          $out = @(cargo +stable run --locked --example dot_qa_lulas -- $dir)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'SQUID_PREPARE_OK ordinary=1 glowing=1 reopened=1 new_folder=1'){throw "Preparador falhou"}
+          $save = Get-ChildItem -Path $dir -Recurse -Filter 'mundo.dvxl' | Select-Object -First 1
+          if(!$save){throw "Não criou save descartável"}
+          $before = (Get-FileHash $save.FullName -Algorithm SHA256).Hash
+          $exe = (Resolve-Path 'target/debug/examples/dot_qa_lulas.exe').Path
+          $retry = Start-Process -FilePath $exe -ArgumentList ('"' + $dir + '"') -Wait -PassThru -NoNewWindow
+          if($retry.ExitCode -eq 0){throw "Não recusou pasta existente"}
+          if($before -ne (Get-FileHash $save.FullName -Algorithm SHA256).Hash){throw "Alterou save após recusa"}
+          Write-Output "SQUID_PREPARE_REFUSAL_OK previous_save_unchanged=1"
+      - name: Compilar jogo e preparadores
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets

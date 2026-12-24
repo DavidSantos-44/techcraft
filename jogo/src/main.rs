@@ -74,6 +74,18 @@ fn main() {
                 bytes[4..8].copy_from_slice(&111u32.to_le_bytes());
                 assert!(matches!(game_from_bytes(&bytes),Err(SaveError::UnsupportedVersion(111))));
             }
+            // Check-only: verify immutable layer positions and procedural reserve.
+            // No local resource read, no GPU allocation, no gameplay cost.
+            let atlas=texture::generate_atlas();
+            let stride=(texture::TILE_SIZE*texture::TILE_SIZE*4) as usize;
+            let reserved=texture::TILE_REDSTONE_BLOCK as usize;
+            let offset=texture::ATLAS_PROFILE_OFFSET;
+            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1296+offset) as u32,(836+offset) as usize,(837+offset) as u16));
+            assert_eq!(atlas.len(),texture::atlas_layers() as usize*stride);
+            let (prefix,rest)=atlas.split_at(reserved*stride);
+            let (tile,suffix)=rest.split_at(stride);
+            assert!(if enabled{tile.chunks_exact(4).all(|p|p==[171,22,26,255])}else{tile.iter().all(|&v|v==0)});
+            println!("REDSTONE_ATLAS_SCOPE enabled={} layers={} reserved={} cobweb={} transparent={} prefix={} suffix={}",u8::from(enabled),texture::atlas_layers(),reserved,texture::TILE_COBWEB,u8::from(!enabled),jogo_voxel::updater::sha256_hex(prefix),jogo_voxel::updater::sha256_hex(suffix));
             println!("REDSTONE_ROOT_SCOPE enabled={} layers={} item={} block={} recipe={} save={}",u8::from(enabled),texture::atlas_layers(),u8::from(registered),u8::from(block),u8::from(recipe),if enabled{"v111"}else{"refused"});
             // Optional check-only control copied by the CI harness, not
             // an authorization source and never loaded during gameplay.

@@ -728,8 +728,8 @@ fn stamp_tree(
 /// base. Só quando o tronco cai dentro do chunk — a árvore do
 /// halo ganha o ninho quando o chunk dela gera, sem duplicar na
 /// costura. As abelhas entram ao inserir o chunk no mundo
-/// (world::reconcile_bee_hives).
-fn stamp_bee_nest(chunk: &mut Chunk, ox: i32, oz: i32, seed: u64, wx: i32, ground: i32, wz: i32) {
+/// (World::insert_natural_bees_qa), nunca pela inserção comum.
+fn stamp_bee_nest(chunk: &mut Chunk, ox: i32, oz: i32, seed: u64, wx: i32, ground: i32, wz: i32, nests: &mut Vec<(crate::math::IVec3, BlockId)>) {
     let (lx, lz) = (wx - ox, wz - oz);
     if !(0..CHUNK_SIZE).contains(&lx) || !(0..CHUNK_SIZE).contains(&lz) {
         return;
@@ -756,7 +756,9 @@ fn stamp_bee_nest(chunk: &mut Chunk, ox: i32, oz: i32, seed: u64, wx: i32, groun
     if Chunk::in_bounds(ex, ny, ez) && is_leaves(chunk.get(ex, ny, ez)) {
         chunk.set(ex, ny, ez, crate::block::AIR);
     }
-    chunk.set(nx, ny, nz, crate::bee::HivePose { nest: true, facing, full: false }.id());
+    let nest = crate::bee::HivePose { nest: true, facing, full: false }.id();
+    chunk.set(nx, ny, nz, nest);
+    nests.push((crate::math::IVec3::new(ox + nx, ny, oz + nz), nest));
     // Flores perto da base: até 3, sobre grama com ar acima,
     // em posições sorteadas por hash num raio de 3.
     let mut placed = 0;
@@ -986,8 +988,29 @@ fn river_seams(
 }
 
 pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
-    generate_chunk_river::<true, true, true>(seed, pos)
+    generate_chunk_river::<true, true, true, false>(seed, pos, &mut Vec::new())
 }
+
+/// Proveniência do gerador experimental, consumida somente pela inserção QA.
+/// Nenhum estado ou grau de certeza é inferido de um ID em save/streaming comum.
+#[cfg(any(test, feature = "qa-natural-bees"))]
+pub struct NaturalBeesQaChunk {
+    pub(crate) seed: u64,
+    pub(crate) chunk: Chunk,
+    pub(crate) nests: Vec<(crate::math::IVec3, BlockId)>,
+}
+#[cfg(any(test, feature = "qa-natural-bees"))]
+impl NaturalBeesQaChunk {
+    pub fn chunk(&self) -> &Chunk { &self.chunk }
+}
+#[cfg(any(test, feature = "qa-natural-bees"))]
+pub fn generate_chunk_natural_bees_qa(seed: u64, pos: ChunkPos) -> NaturalBeesQaChunk {
+    let mut nests = Vec::new();
+    let chunk = generate_chunk_river::<true, true, true, true>(seed, pos, &mut nests);
+    nests.retain(|(at,id)| chunk.get(at.x.rem_euclid(16),at.y,at.z.rem_euclid(16)) == *id);
+    NaturalBeesQaChunk { seed, chunk, nests }
+}
+
 
 const DEEP_LAVA_CEILING: i32 = 9;
 
@@ -1008,8 +1031,8 @@ fn cool_generated_vertical_contact(chunk: &mut Chunk) {
 }
 
 // CONTINUITY=false só é instanciado pela comparação automatizada.
-fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool>(
-    seed: u64, pos: ChunkPos,
+fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool, const NATURAL_BEES: bool>(
+    seed: u64, pos: ChunkPos, nests: &mut Vec<(crate::math::IVec3, BlockId)>,
 ) -> Chunk {
     let mut chunk = Chunk::new(pos);
     let (ox, oz) = pos.origin();
@@ -1563,7 +1586,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                 // abelhas e flores perto (frente abelha/mel).
                 _ => {
                     let birch_roll = hash2(seed ^ 0xBE7A, wx, wz);
-                    let birch = match biome {
+                    let birch = NATURAL_BEES && match biome {
                         Biome::Forest => birch_roll % 3 == 0,
                         _ => birch_roll % 5 == 0,
                     };
@@ -1574,7 +1597,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     };
                     let shape = tree_shape(seed, TreeSpecies::Oak, wx, wz);
                     stamp_tree(&mut chunk, ox, oz, wx, ground + 1, wz, &shape, log, leaves);
-                    stamp_bee_nest(&mut chunk, ox, oz, seed, wx, ground, wz);
+                    if NATURAL_BEES { stamp_bee_nest(&mut chunk, ox, oz, seed, wx, ground, wz, nests); }
                 }
             }
         }
@@ -1916,10 +1939,8 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
         cool_generated_vertical_contact(&mut chunk);
     }
 
-    #[cfg(feature="qa-camaras")]
-    crate::camara_desafio::gerar(seed, &mut chunk);
-    // Cidade Ancestral QA por ultimo: a ruina vence o voxel em
-    // eventual sobreposicao com as Camaras QA.
+    // A câmara experimental é preparada explicitamente no exemplo QA;
+    // habilitar seu código não altera a geração comum.
     #[cfg(feature="qa-cidade-ancestral")]
     crate::cidade_ancestral::ruinas::gerar(seed, &mut chunk);
     // Luz inicial do chunk isolado; ao entrar no mundo, os vizinhos
@@ -3173,10 +3194,10 @@ mod rio_continuidade_ab {
         let (mut changed,mut protected,mut ice,mut sea,mut lake) = (0,0,0,0,0);
         let mut max_cut = 0;
         for (seed,p) in chunks() {
-            let before = generate_chunk_river::<false, true, false>(seed,p);
+            let before = generate_chunk_river::<false, true, false, false>(seed,p,&mut Vec::new());
             // Isola apenas a incisão do eixo, sem a limpeza separada
             // de células avulsas da cascata (gate em dot_agua_java_referencia).
-            let after = generate_chunk_river::<true, true, false>(seed,p);
+            let after = generate_chunk_river::<true, true, false, false>(seed,p,&mut Vec::new());
             let (ox,oz) = p.origin();
             for z in 0..16 { for x in 0..16 {
                 let c = river_at(seed,ox+x,oz+z);
@@ -3218,7 +3239,7 @@ mod rio_continuidade_ab {
         let clear = || RIVER_GRADE_CACHE.get_or_init(Default::default).lock().unwrap().clear();
         let percentile=|v:&[u128],q:usize|v[(v.len()-1)*q/100] as f64 / 1e6;
         let (a,b)=(
-            |s,p| { let t=Instant::now(); black_box(generate_chunk_river::<false, true, false>(s,p)); t.elapsed().as_nanos() },
+            |s,p| { let t=Instant::now(); black_box(generate_chunk_river::<false, true, false, false>(s,p,&mut Vec::new())); t.elapsed().as_nanos() },
             |s,p| { let t=Instant::now(); black_box(generate_chunk(s,p)); t.elapsed().as_nanos() },
         );
         // Aquecer geografia (custo comum), separar cache de costura.
@@ -3297,7 +3318,7 @@ fn muda_so_a_lava_ja_tocada_pela_agua_e_igual_ao_solver() {
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let p = ChunkPos::new(dx, dz);
-                let a = generate_chunk_river::<true, false, true>(seed, p);
+                let a = generate_chunk_river::<true, false, true, false>(seed, p, &mut Vec::new());
                 let b = generate_chunk(seed, p);
                 assert!(!b.edited);
                 let (ox, oz) = p.origin();
@@ -3446,8 +3467,8 @@ fn abelha_ninho_natural_e_betula_na_geracao() {
     'scan: for seed in [42u64, 777, 2026, 12345] {
         for cz in -6..6 {
             for cx in -6..6 {
-                let chunk = generate_chunk(seed, ChunkPos::new(cx, cz));
-                for (i, &id) in chunk.blocks().iter().enumerate() {
+                let chunk = generate_chunk_natural_bees_qa(seed, ChunkPos::new(cx, cz));
+                for (i, &id) in chunk.chunk().blocks().iter().enumerate() {
                     if id == crate::betula::LOG {
                         birch_seen = true;
                     }
@@ -3462,11 +3483,11 @@ fn abelha_ninho_natural_e_betula_na_geracao() {
     }
     let (seed, chunk, (nx, ny, nz)) = nest_at.expect("ninho natural deve gerar");
     assert!(birch_seen, "betula deve gerar misturada");
-    let (ox, oz) = (chunk.pos.x * 16, chunk.pos.z * 16);
+    let (ox, oz) = (chunk.chunk().pos.x * 16, chunk.chunk().pos.z * 16);
     let (lx, lz) = (nx - ox, nz - oz);
     let trunk = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
         Chunk::in_bounds(lx + dx, ny, lz + dz)
-            && matches!(chunk.get(lx + dx, ny, lz + dz), LOG | crate::betula::LOG)
+            && matches!(chunk.chunk().get(lx + dx, ny, lz + dz), LOG | crate::betula::LOG)
     });
     assert!(trunk, "ninho encostado em tronco de carvalho/betula");
     let mut flowers = 0;
@@ -3474,7 +3495,7 @@ fn abelha_ninho_natural_e_betula_na_geracao() {
         for dx in -4..=4 {
             for dy in -6..=0 {
                 if Chunk::in_bounds(lx + dx, ny + dy, lz + dz)
-                    && crate::bee::is_flower(chunk.get(lx + dx, ny + dy, lz + dz))
+                    && crate::bee::is_flower(chunk.chunk().get(lx + dx, ny + dy, lz + dz))
                 {
                     flowers += 1;
                 }
@@ -3485,7 +3506,7 @@ fn abelha_ninho_natural_e_betula_na_geracao() {
     // Inserir no mundo registra a colônia com 3 abelhas dentro e
     // persiste no save sem duplicar ao reabrir.
     let mut world = crate::world::World::new(seed);
-    world.insert_chunk(chunk);
+    assert!(world.insert_natural_bees_qa(chunk));
     let at = crate::math::IVec3::new(nx, ny, nz);
     assert!(world.bees.hives.contains_key(&at));
     assert_eq!(
@@ -3497,4 +3518,75 @@ fn abelha_ninho_natural_e_betula_na_geracao() {
     assert_eq!(back.bees.bees.len(), world.bees.bees.len());
     assert!(back.bees.hives.contains_key(&at));
     println!("ABELHA_NINHO_NATURAL_OK seed={seed} at=({nx},{ny},{nz}) flores={flowers} abelhas=3 persiste=1 betula=1");
+}
+
+#[cfg(test)]
+#[test]
+fn natural_bees_qa_provenance_common_and_save() {
+    use crate::{bee::{HivePose, Phase}, math::IVec3, save::{world_from_bytes, world_to_bytes,save_version_of}, world::World};
+    // Choose actual QA generation, then compare normal generation at the
+    // identical seed and chunk. The old test checks the unchanged recipe.
+    let (seed, pos, prepared) = [42u64,777,2026,12345].into_iter().find_map(|seed| {
+        (-6..6).flat_map(|z|(-6..6).map(move|x|ChunkPos::new(x,z))).find_map(|p| {
+            let q = generate_chunk_natural_bees_qa(seed,p);
+            (!q.nests.is_empty()).then_some((seed,p,q))
+        })
+    }).unwrap();
+    let at = prepared.nests[0].0;
+    let common = generate_chunk(seed,pos);
+    assert!(!common.blocks().iter().any(|&b| HivePose::from_id(b).is_some() || crate::betula::is_new_block(b)));
+    let mut normal = World::new(seed);
+    normal.insert_chunk(common.clone());
+    assert!(!normal.chunks().next().unwrap().edited);
+    assert!(normal.bees.hives.is_empty());
+    assert!(normal.bees.bees.is_empty());
+    let normal_bytes = world_to_bytes(&normal);
+    assert_ne!(save_version_of(&normal_bytes),Some(120));
+    assert!(world_from_bytes(&normal_bytes).is_ok());
+
+    let mut batch=World::new(seed);
+    batch.insert_chunks_batch(vec![common]);
+    assert!(!batch.chunks().next().unwrap().edited);
+    assert!(batch.bees.hives.is_empty());
+    assert_eq!(world_to_bytes(&batch),normal_bytes);
+
+    let mut wrong=World::new(seed^1);
+    assert!(!wrong.insert_natural_bees_qa(generate_chunk_natural_bees_qa(seed,pos)));
+    assert_eq!(wrong.chunks().count(),0);
+    let mut exhausted=World::new(seed);
+    exhausted.bees.next_id=u32::MAX;
+    let before=exhausted.bees.clone();
+    assert!(!exhausted.insert_natural_bees_qa(generate_chunk_natural_bees_qa(seed,pos)));
+    assert_eq!(exhausted.chunks().count(),0);
+    assert_eq!(exhausted.bees,before);
+    let mut qa=World::new(seed);
+    assert!(qa.insert_natural_bees_qa(prepared));
+    assert_eq!(qa.bees.bees.iter().filter(|b|b.hive==Some(at)&&b.phase==Phase::Inside).count(),crate::bee::CAPACITY);
+    assert!(qa.chunks().all(|c|c.edited));
+    let snapshot=world_to_bytes(&qa);
+    assert!(!qa.insert_natural_bees_qa(generate_chunk_natural_bees_qa(seed,pos)));
+    assert_eq!(world_to_bytes(&qa),snapshot);
+    let reopened=world_from_bytes(&snapshot).unwrap();
+    assert_eq!(reopened.bees,qa.bees);
+    assert_eq!(world_to_bytes(&reopened),snapshot);
+
+    // Explicitly placed nests remain empty, including reopening/full honey.
+    let mut placed=World::new(seed);
+    let p=IVec3::new(1,155,1);
+    placed.set_block_quiet(p,HivePose{nest:true,facing:0,full:true}.id());
+    assert_eq!(placed.bees.hives[&p].honey,crate::bee::HONEY_MAX);
+    assert!(placed.bees.bees.is_empty());
+    let bytes=world_to_bytes(&placed);
+    let back=world_from_bytes(&bytes).unwrap();
+    assert_eq!(back.bees,placed.bees);
+    assert_eq!(world_to_bytes(&back),bytes);
+    // A raw edited block without colony cannot synthesize inhabitants.
+    let mut raw=Chunk::new(pos);
+    raw.set(1,155,1,HivePose{nest:true,facing:0,full:false}.id());
+    raw.edited=true;
+    let mut invalid=World::new(seed);
+    invalid.insert_chunk(raw);
+    assert!(invalid.bees.hives.is_empty()&&invalid.bees.bees.is_empty());
+    assert!(world_from_bytes(&world_to_bytes(&invalid)).is_err());
+    println!("NATURAL_BEES_QA_ISOLATION_OK seed={seed} pos={pos:?} normal_edited=0 batch_edited=0 qa_bees={} placed_bees=0 raw_rejected=1",qa.bees.bees.len());
 }

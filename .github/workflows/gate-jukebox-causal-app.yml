@@ -1,0 +1,72 @@
+name: "TechCraft: flecha causal, disco local, barril e 31 rodapés"
+on:
+  push:
+    branches: ['dot/qa-geral19-barril-causal']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App real, origem persistente, controles e regressões integradas
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,audio,experimental-jukebox-audio,experimental-jukebox-loot,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $out=@(cargo +stable test --locked --features $features --lib -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          # libtest serial output prefixes the first println of a test.
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^\r\n]*? \.\.\. ', '' })
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_BARREL_CAUSAL_APP_OK flight=78 native=77 disc=67 reopens=2 covered=1 named=1 xp=0 duplicate=0 fixture_only=1' -or $out -cnotcontains 'GENERAL_BARREL_31_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 barrel=77 native=76 exact=1 reopens=2 corrupt=1 carrier=1 removal=1' -or $out -cnotcontains 'BARREL_APP_QA_OK placed=1 covered=1 slots=27 inserted=3 reopened=1 barrel_drop=1 content_drop=3' -or $out -cnotcontains 'GENERAL_PROJECTILE_30_FOOTERS_OK advancement=69 breed=84 farm=80 flight=78 machine=70 jukebox=67 native=76 exact=1 reopens=2 reversed=1 removal=1' -or $out -cnotcontains 'CAUSAL_ADVANCEMENT_ORIGIN_OK known=1 unknown=1 dispenser=1 no_unknown_credit=1' -or $out -cnotcontains 'JUKEBOX_CAUSAL_APP_OK owner_excluded=1 absent_owner=1 v78=1 reopens=2 disc=1 gunpowder=1 xp=0 exact_impact=1 duplicate=0 fixture_only=1' -or $out -cnotcontains 'JUKEBOX_CAUSAL_APP_CONTROLS_OK player=1 unknown=1 dispenser=1 missing_data=1 discs=0 xp_player_only=1' -or $out -cnotcontains 'PROJECTILE_FLIGHT_APP_OK arrow=1 egg=1 exact_drop=1 origin=2 reopens=4 duplicate=0 legacy=2') {throw 'Causal App or v78 regression'}
+      - name: Feature-off preserves legacy projectile credit and rejects unknown achievement
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
+          $out=@(cargo +stable test --locked --features $features --lib advancement_kill_app_real_melee_environment_and_reopen -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_V78_ORIGIN_OK known=1 unknown=1 dispenser=1 legacy_loot=1')){throw 'Feature-off attribution changed'}
+      - name: Compile the integrated executable and targets
+        working-directory: jogo
+        run: cargo +stable check --locked --all-targets --features render,audio,experimental-jukebox-audio,experimental-jukebox-loot,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Sweep, causa, tag local e recusa de dados ausentes
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features experimental-jukebox-loot --test jukebox_arrow_causal --test jukebox_disc_loot --test dot_esqueleto --test dot_arco --test dot_escudo --test loot_tags_receitas --test dados_vanilla --test jukebox_world_save --test dot_integracao_estado_puffer_moldura -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_CAUSAL_SWEEP_OK nearest=2 owner=1 player=1 wall=1 frame=1 terminal_ties=2 tie=2 dead=1 cold=1 unknown_legacy=1 terminal=1' -or $out -cnotcontains 'JUKEBOX_CAUSAL_ORIGIN_OK origins=4 deflection=1 inferred=0' -or $out -cnotcontains 'JUKEBOX_LOOT_CAUSE_OK skeleton=256 discs_each=1 tag_members=3 controls=128 xp_nonplayer=0 fixture_only=1' -or $out -cnotcontains 'JUKEBOX_LOOT_DAMAGE_OK skeleton_arrow=1 negatives=4 distinct_direct=1 attacker_only=1 list=1' -or $out -cnotcontains 'JUKEBOX_LOOT_EXPAND_OK rolls=4096 equal_members=4 unexpanded=3' -or $out -cnotcontains 'JUKEBOX_LOOT_FAIL_CLOSED_OK invalid=4 no_installation=1 fallback_disc=0') {throw 'Sweep or causal local loot regression'}
+      - name: Default without experimental causal feature
+        working-directory: jogo
+        run: cargo +stable test --locked --test dot_esqueleto --test dot_arco --test dot_escudo --test loot_tags_receitas

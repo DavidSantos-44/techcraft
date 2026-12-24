@@ -1,0 +1,109 @@
+name: "TechCraft: convergência futura Geral18 - HUD exato"
+on:
+  push:
+    branches: ['dot/qa-geral18-hud-exato']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+  TECHCRAFT_PERF_HUD_EXATO: '0'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Treze rodapés e App integral sem mudar bytes
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch'
+          $out=@(cargo +stable test --locked --features $features --lib --test dot_integracao_estado_puffer_moldura --test pacote_texturas --test dot_altura_superficie -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if($status -ne 0){throw 'Regressão cumulativa'}
+          foreach($marker in @(
+            'GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1',
+            'GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1',
+            'GENERAL_PAINTING_ELEVEN_FOOTERS_OK painting=63 sheep=58 inner_bytes=1 reopens=2 corrupt=1 removal=1',
+            'PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2',
+            'PAINTING_LOCAL_ART_OK variants=2 tag=1 back=1 item=1 prior_layers=1 rejected=2',
+            'OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1',
+            'BEES_QA_LOCAL_ART_OK sheets=4 icons=2 honey_front=1',
+            'ENTITY_FACE_ARRAY_APP_OK parts=216 fields=1 flat=1 mirror=1 boss=1 modes=2 frames=4 byte_equal=1',
+            'ENTITY_FACE_ARRAY_CAP_OK kinds=18 frames=18',
+            'SURFACE_COLUMN_CACHE_OK positions=4 queries=1040 rounds=24 exact=1 edits=18 replace=2',
+            'ARMOR_STATUS_CACHE_OK changes=4 exact=1',
+            'F3_REGION_APP_OK original_calls=294,243 cached_calls=112,90 bounds=81,121 frames=13 bytes_equal=1 seed_dimension_edit=1',
+            'HUD_EXACT_CONVERGENCE_OK frames=64 region=1 scratch=1 bytes_equal=1 control_memory=0',
+            'HUD_EXACT_RUNTIME_OK enabled=0 retained=0 structure_calls=294 village_calls=243'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+          if (-not ($out -cmatch '^HUD_SCRATCH_APP_OK frames=80 reused=[1-9][0-9]* largest=[1-9][0-9]* cap=262144 close=1 menu=1 overflow=1 world_reset=1 bytes_equal=1$')){throw 'Scratch não comprovado'}
+          Write-Output 'GENERAL_18_HUD_CORE_OK footers=13 app=1 region=1 scratch=1 bytes_equal=1 control_memory=0'
+      - name: Medir CPU combinado e isolado no mesmo runner release
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch'
+          foreach($case in @(
+            @('hud_exact_convergence_cpu_ab','HUD_EXACT_CONVERGENCE_CPU label=still','HUD_EXACT_CONVERGENCE_CPU label=border'),
+            @('hud_scratch_app_cpu_ab','HUD_SCRATCH_CPU label=f3','HUD_SCRATCH_CPU label=hotbar'),
+            @('f3_region_hud_cpu_ab','F3_REGION_CPU label=still','F3_REGION_CPU label=border')
+          )){
+            $filter=$case[0]
+            $out=@(cargo +stable test --locked --release --features $features --lib $filter -- --ignored --nocapture --test-threads=1)
+            $status=$LASTEXITCODE
+            $out | Write-Output
+            $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+            if($status -ne 0 -or -not ($out -cmatch ('^'+[regex]::Escape($case[1]))) -or -not ($out -cmatch ('^'+[regex]::Escape($case[2])))){throw "Medições ausentes: $($case[0])"}
+          }
+      - name: Runtime real de A, B e valor inválido
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch'
+          foreach($mode in @('0','1','invalid')){
+            $env:TECHCRAFT_PERF_HUD_EXATO=$mode
+            $env:TC_EXPECT_HUD_EXACT=if($mode -eq '1'){'1'}else{'0'}
+            $out=@(cargo +stable test --locked --release --features $features --lib hud_exact_runtime_flag_real_app -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE
+            $out | Write-Output
+            $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+            $marker=if($mode -eq '1'){'HUD_EXACT_RUNTIME_OK enabled=1 retained=1 structure_calls=112 village_calls=90'}else{'HUD_EXACT_RUNTIME_OK enabled=0 retained=0 structure_calls=294 village_calls=243'}
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Runtime incorreto: $mode"}
+          }
+          Remove-Item Env:TECHCRAFT_PERF_HUD_EXATO -ErrorAction SilentlyContinue
+          Remove-Item Env:TC_EXPECT_HUD_EXACT -ErrorAction SilentlyContinue
+          Write-Output 'GENERAL_18_HUD_RUNTIME_OK a=0 b=1 invalid=0 control_memory=0'
+      - name: Compilar sem opt-in e com os ensaios
+        run: |
+          cargo +stable check --locked --features render,audio --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Default não compilou'}
+          cargo +stable check --locked --all-targets --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch
+          if($LASTEXITCODE -ne 0){throw 'Opt-in não compilou'}
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TECHCRAFT_PERF_HUD_EXATO: '1'
+      TC_EXPECT_HUD_EXACT: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Todas regressões App, 13 rodapés e F3 em B
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch --lib --test dot_integracao_estado_puffer_moldura --test dot_f3_locations -- --test-threads=1

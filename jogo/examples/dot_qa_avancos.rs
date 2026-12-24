@@ -62,7 +62,7 @@ fn add_arena(w:&mut World,a:Layout,items:&ItemRegistry)->(HashMap<IVec3,ChestSta
     w.relight_positions(&positions);
     let cows=[-3.1,-1.7].map(|x|FarmRecord{id:COW_ID+u64::from(x>-2.)*2,kind:MobKind::Cow,
         pos:a.feet(x+0.5,9.5),yaw:0.,health:mob_def(MobKind::Cow).max_health,
-        juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:DyeColor::White,egg_seconds_left:None});
+        juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:DyeColor::White,egg_seconds_left:None, extra:None,});
     w.set_farm_records(&cows).unwrap();
     assert!(w.set_wolf_records(&[WolfRecord{id:WOLF_ID,rng:9,pos:a.feet(4.5,9.5),yaw:0.,
         health:wolf::WILD_HEALTH,anger:0.,tamed:false,sitting:false,collar:jogo_voxel::dye_palette::DyeColor::Red,variant:jogo_voxel::wolf_variant::WolfVariant::Pale,armor:None}]));

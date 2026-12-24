@@ -1,0 +1,246 @@
+name: "TechCraft: Geral17 união nativa, 26 rodapés"
+on:
+  push:
+    branches: ['dot/qa-geral17-native26']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  integrated:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App, formato, alimentos, arte e regressão Geral17
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array --lib --test dot_integracao_estado_puffer_moldura --test dot_lobo --test audio --test dados_vanilla --test dot_mooshroom --test dot_coelho_dente_leao --test dot_pele_coelho --test dot_porco_montaria --test dot_curral_codec --test dot_coracoes --test dot_tesoura --test dot_drops_save --test dot_postura_save --test dot_bacalhau --test dot_integracao_rio_tesoura --test dot_paleta_cores --test modelos_mobs --test telas_chefes --test pacote_texturas --test loot_tags_receitas --test dot_pesca_itens --test survival --test final --test modelos_bloco --test arvores_vanilla --test cinetica --test tech --test dot_pistao_cadeia --test dot_redstone_solidos --test digital --test dot_caixa_shulker --test dot_shulker_perfil --test dot_altura_superficie --test dot_arco --test dot_escudo --test dot_ovos --test dot_galinha --test dot_repetidor --test dot_comparador_bau --test dot_comparador_forno --test agua_vanilla --test dot_agua_gelo_juntos --test dot_agua_java_empurrao --test dot_agua_laminar_java --test dot_agua_java_referencia --test dot_fluido_fronteira_orfao --test dot_fluido_reabertura_interior --test dot_rio_continuidade --test biomas --test jukebox_world_save -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw 'Regressão cumulativa'}
+          foreach($marker in @(
+            'DECO_ANIMAL_ALL_SAVE_OK envelopes=24 previous=13 deco=8 animal=3 exact_inner=2 exact_reencode=1 legacy_restored=1 corrupt=1 ids=1 v76=1',
+            'DECO_ALL_MIXED_SAVE_OK envelopes=21 previous=13 new=8 exact_reencode=1 v75=1',
+            'HANGING_QA_CORE_OK recipe6=1 wrong_log=0 ceiling=2 wall=1 ground=0 wet=0 ordinary=0 text_width=60 sides=2 wax=1 version=72 reopened=1 downgrade_refused=1',
+            'HANGING_QA_APP_OK placed=1 text=1 reopened=1 recovered=1',
+            'HANGING_QA_ART_OK item=1 sheet=1 append=1',
+            'HANGING_CODEC_OK dry=36 forbidden_waterlogged=36 invalid_rejected=2',
+            'ARMOR_STAND_TX_QA_OK equip=1 swap=1 retrieve=1 hand_refused=1 creative=1 preserved=1',
+            'ARMOR_STAND_CORE_QA_OK recipe=1 wrong_slab=0 overlap=0 fall=3 helmet=1 version=74 reopened=1 exact_reencode=1',
+            'ARMOR_STAND_ART_QA_OK item=1 sheet=1 append=1',
+            'ARMOR_STAND_APP_QA_OK placed=1 equip=2 retrieved=1 reopened=1 held_click=0 stand_drop=1 gear_drop=1',
+            'FLOWER_POT_CORE_QA_OK clay_drop4=1 silk=1 clay_craft=1 brick_smelt=1 recipe=1 wrong_brick=0 plants=8 recover=8 wet=0 ordinary=0 version=75 reopened=1 downgrade_refused=1',
+            'FLOWER_POT_APP_QA_OK placed=1 planted=2 removed=1 reopened=1 pot_drop=1 plant_drop=1',
+            'FLOWER_POT_LOCAL_MODEL_QA_OK states=9 empty_quads=6 filled_quads=8 clay=1 atlas_append=1',
+            'FLOWER_POT_ART_QA_OK icons=3',
+            'DECO_MIXED_SAVE_OK envelopes=18 previous=13 new=5 exact_reencode=1 v68=1',
+            'HANGING_PREREQS_SAVE_OK styles=1 hive=1 honey=1 chain=1 oak=1 version=68 exact_reencode=1',
+            'SIGN_STYLE_APP_OK consumed=5 repeated=0 creative=1 faces=2 light_unchanged=1 outline=9 cache=1 wax_blocks=2 reopen=1 reset=1',
+            'HONEY_LOCAL_MODEL_OK layers=2 quads=12 tiles=3 alpha=1 atlas_append=1',
+            'OAK_CORE_OK axes=6 recipe=1 generation_new_ids=0 old_log_unchanged=1',
+            'OAK_APP_OK placed=3 stripped=3 wear=3 repeated=0 recovered=1 reopened=1',
+            'OAK_LOCAL_MODEL_OK states=5 quads_each=6 distinct_end_side=1 old_log_unmapped=1 atlas_append=1',
+            'OAK_SAVE_OK version=68 carriers=6 tech_only=1 dims=2 nested_v60=1 downgrade_refused=1 ordinary_unchanged=1',
+            'OAK_EXTERNAL_OK shulker=1 hopper_tail=1 unknown_refused=2',
+            'CHAIN_CORE_OK recipe=1 reverse=0 axes=3 faces=6 shape_3_16=1 support_free=1 version=65 reopen=1 downgrade_refused=1 ordinary_unchanged=1',
+            'CHAIN_RAY_OK miss=1 hit=1 face=1 exact_depth=1',
+            'CHAIN_APP_OK placed=6 recovered=1 support_free=1 water_refusal=1 reopen=1',
+            'CHAIN_LOCAL_MODEL_OK axes=3 quads_each=6 tiles=2 alpha=1 atlas_append=1',
+            'CHAIN_SAVE_OK version=65 carriers=6 tech_only=1 dims=2 nested_v60=1 downgrade_refused=1 ordinary_unchanged=1',
+            'CHAIN_EXTERNAL_OK shulker=1 hopper_tail=1 unknown_refused=2',
+            'HIVE_BUNDLE_APP_OK silk=1 collected=2 creative_frame=1 placed=1 bees=2 honey=4 no_anger=1 duplicate=0 dup_guard=1',
+            'GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1',
+            'GENERAL_ANIMALS_FIFTEEN_FOOTERS_OK pig=73 mooshroom=66 prior_footers=13 animals=5 reopens=2 inner_bytes=1 corrupt=1 legacy_restored=1',
+            'GENERAL_ANIMALS_SIXTEEN_FOOTERS_OK wolves=76 pig=73 mooshroom=66 prior_footers=13 animals=7 reopens=2 inner_bytes=1 legacy_restored=1',
+            'WOLF_APP_OK angry_rejected=1 failed=1 tamed=1 health=40 sit=1 follow=1 owner_damage_no_aggro=1 reopened=1',
+            'WOLF_LOCAL_ART_OK sheets=3',
+            'WOLF_SAVE_OK rows=2 row_bytes=41 v76=1 colored_v58=1 legacy_bytes=1 invalid=3',
+            'MOOSHROOM_APP_OK variants=2 stews=2 milks=2 shears_uses=2 mushrooms_red=5 mushrooms_brown=5 cows=3 wheat=1 reopens=2 version_conditional=1',
+            'RABBIT_DANDELION_APP_OK attraction=3 generic_rejected=1 adults=2 baby=1 survival_growth=1 creative_growth=1 reopened=1',
+            'FARM_FOODS_APP_OK species=2 new_foods=4 old_foods=3 rejected=4 births=2 reopened=2',
+            'RABBIT_HIDE_APP_OK hides=4 dropped=1 reopened=1',
+            'RABBIT_HIDE_COD_LOCAL_ART_OK tiles=3 icons=3 hand=2 drop=2 fallback_distinct=1',
+            'PIG_RIDE_APP_OK saddle=1 repeat=1 no_rod=1 steering=1 wall=1 dismount=1 death_drop=1 reopens=2',
+            'PIG_LOCAL_ART_OK saddle=1 rod=1',
+            'GENERAL_FIFTEEN_FOOTERS_OK machines=70 jukebox=67 prior=13 pending=200000 elapsed=17 reopens=2 corrupt=3 removal=1',
+            'GENERAL_MACHINE_JUKEBOX_APP_OK delay=4 occupied=1 observer=2 stopped=1 reopens=2 drop=1 duplicate=0',
+            'GENERAL_MACHINE_DISC_CARRIER_OK disc=1 painting=1 observer=1 envelope=67 missing_rejected=1 removal=1',
+            'GENERAL_FOURTEEN_FOOTERS_OK jukebox=67 painting=63 prior=13 inner_bytes=1 reopens=2 elapsed=17 removal=1',
+            'GENERAL_JUKEBOX_MIXED_APP_OK jukebox=67 painting=63 prior=13 elapsed=17 reopens=2 drop=1',
+            'JUKEBOX_LOCAL_ART_OK block_tiles=2 disc_tiles=19 icons=19 fixture_only=1',
+            'JUKEBOX_REMOVAL_SAVE_OK replacement_empty=1 pending_rejected=1 drop=1 duplicate=0',
+            'JUKEBOX_APP_OK placed=1 consumed=1 compare=7 stopped=50 drop=1 reopened=2 version=67',
+            'JUKEBOX_REMOVAL_APP_OK creative=1 external=2 inactive=1 replacement_empty=2 menu=2 backup=1 duplicates=0',
+            'JUKEBOX_AUDIO_APP_OK local=1 pause=1 same_pcm=1 clock=1 strict_resume_silent=1 menu_stop=1',
+            'GENERAL_FOURTEEN_FOOTERS_OK dispenser=70 painting=63 restock=62 observer=59 pending=200000 reopens=2 corrupt=2 removal=1',
+            'GENERAL_FOURTEEN_MIXED_APP_OK dispenser=70 painting=63 restock=62 observer=59 pending=1 drops=1 reopens=2 sheep=1 bees=1 signs=1',
+            'GENERAL_MACHINE_PAINTING_CARRIER_OK dispenser=70 painting=63 observer=59 items=2',
+            'DROPPER_QUEUE_OK delay=4 duplicate=0 broken=0',
+            'DROPPER_REGISTRY_OK states=24 facings=6 comparator=15 random_slots=3',
+            'DROPPER_SAVE_OK version=70 inner=59 pending=150000 corrupt=2 legacy=1',
+            'DROPPER_DISPENSER_APP_OK slots=9 delay=4 blocked=1 chest=1 world_drop=1 bucket=2 reopens=2',
+            'DROPPER_RECIPIENTS_QA_OK hopper_slot=5 shulker=1 bottles=3 reagent=2 fuel=1 full=2 observer=1 pending=1 reopens=2 drops=0',
+            'DROPPER_ART_OK tiles=4 distinct=4 atlas=1',
+            'DROPPER_MODEL_OK states=24 quads=144 fallback=24',
+            'DISPENSER_PROJECTILE_DIRECTIONS_OK kinds=3 faces=6 samples=288 nearest_player=1 wall=1 terminal=2',
+            'DISPENSER_PROJECTILE_APP_OK arrow_wall=1 player=1 ambient_mob=1 egg=1 snowball=2 dropper=1 delay=4 pending=1 reopens=2 duplicate=0',
+            'GENERAL_MACHINE_PAINTING_HIT_OK arrow=1 snowball=1 drops=2 support=1 creative_owner=0',
+            'GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1',
+            'GENERAL_PAINTING_ELEVEN_FOOTERS_OK painting=63 sheep=58 inner_bytes=1 reopens=2 corrupt=1 removal=1',
+            'PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2',
+            'PAINTING_LOCAL_ART_OK variants=2 tag=1 back=1 item=1 prior_layers=1 rejected=2',
+            'OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1',
+            'BEES_QA_LOCAL_ART_OK sheets=4 icons=2 honey_front=1',
+            'ENTITY_FACE_ARRAY_APP_OK parts=216 fields=1 flat=1 mirror=1 boss=1 modes=2 frames=4 byte_equal=1',
+            'ENTITY_FACE_ARRAY_CAP_OK kinds=18 frames=18',
+            'SURFACE_COLUMN_CACHE_OK positions=4 queries=1040 rounds=24 exact=1 edits=18 replace=2',
+            'MESH_APP_PARTIAL_OK late=1 failed=1 full_retry=1 recreate=1 residence=1 dimensions=2 exact=1',
+            'OBSERVER_BREW_APP_OK insert=2 drop=1 swap=0 fuel=0 ingredient=0 coalesced=0 reopened=1',
+            'NATIVE_MACHINE_ONLY_OK outer=70 native=76 pending=200000 reordered=1 bytes_restored=1',
+            'NATIVE_TWENTY_SIX_FOOTERS_OK outer=70 jukebox=67 native=76 prior=24 reopens=2 exact=1 corrupt=4 hive_claim=1 duplicate=1 removal=2',
+            'NATIVE_MACHINE_JUKEBOX_APP_OK outer=70 jukebox=67 native=76 wolf=1 honey=1 hive_ui=1 unique_claim=1 reopens=1',
+            'JUKEBOX_REGISTRY_OK block=649 item=743 discs=19 reserved_blocks=2 reserved_items=12 observer=12 prior_atlas=1 mixed_planks=1')){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+      - name: Preparar cenas descartáveis sem mexer no pacote
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $cows=Join-Path $env:RUNNER_TEMP 'general17-coguvacas'
+          $pigs=Join-Path $env:RUNNER_TEMP 'general17-porco'
+          $foods=Join-Path $env:RUNNER_TEMP 'general17-alimentos'
+          $wolves=Join-Path $env:RUNNER_TEMP 'general17-lobos'
+          $a=@(cargo +stable run --locked --example dot_qa_coguvaca -- $cows)
+          $status=$LASTEXITCODE
+          $a|Write-Output
+          if($status -ne 0 -or $a -cnotcontains 'MOOSHROOM_PREPARE_OK red=1 brown=1 cow=1 reach=3 version=66'){throw 'Coguvacas'}
+          $b=@(cargo +stable run --locked --example dot_qa_porco_montaria -- $pigs)
+          $status=$LASTEXITCODE
+          $b|Write-Output
+          if($status -ne 0 -or $b -cnotcontains 'GENERAL_PIG_PREPARE_OK adult=1 saddles=2 rod=1 wall=1 reopened=1 source_unchanged=1'){throw 'Porco'}
+          $env:TECHCRAFT_TEST_GENERAL_PIG_ROOT=$pigs
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array --lib pig_ride_prepared_app -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_PIG_PREPARED_APP_OK saddle=1 no_rod=1 steer=1 wall=1 dismount=1 reopened=1 before_save_unchanged=1'){throw 'App cenário de porco'}
+          $c=@(cargo +stable run --locked --example dot_qa_alimentos_curral -- $foods)
+          $status=$LASTEXITCODE
+          $c|Write-Output
+          if($status -ne 0 -or $c -cnotcontains 'GENERAL_FARM_FOODS_PREPARE_OK species=3 adults=6 gates=3 reach=6 reopened=1 source_unchanged=1'){throw 'Alimentos'}
+          $env:TECHCRAFT_TEST_GENERAL_FARM_FOOD_ROOT=$foods
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array --lib farm_foods_prepared_app_three_species -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_FARM_FOODS_PREPARED_APP_OK gates=3 species=3 parents=6 babies=3 reopened=1 before_save_unchanged=1'){throw 'App alimentos'}
+          $d=@(cargo +stable run --locked --example dot_qa_lobo -- $wolves)
+          $status=$LASTEXITCODE
+          $d|Write-Output
+          if($status -ne 0 -or $d -cnotcontains 'GENERAL_WOLF_PREPARE_OK adult=1 bones=12 reach=1 version=76 reopened=1 source_unchanged=1'){throw 'Lobo'}
+          $env:TECHCRAFT_TEST_GENERAL_WOLF_ROOT=$wolves
+          $out=@(cargo +stable test --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array --lib wolf_prepared_app_tame_and_reopen -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_WOLF_PREPARED_APP_OK failed=1 tamed=1 follow=1 sit=1 health=40 reopened=1 before_save_unchanged=1'){throw 'App lobo'}
+      - name: Preparador sem sobrescrita
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "tc-oak-$env:GITHUB_RUN_ID"
+          $out = @(cargo +stable run --locked --example dot_qa_carvalho_descascado -- $qa)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'OAK_PREPARE_OK states=6 version=68 reopened=1'){throw 'Falha ao criar arena'}
+          $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+          if($save.Count -ne 1){throw 'Save não identificado'}
+          $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+          $refusal = Start-Process -FilePath (Resolve-Path target/debug/examples/dot_qa_carvalho_descascado.exe) -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+          if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'Sobrescrita indevida'}
+          Write-Output 'OAK_PREPARE_REFUSAL_OK unchanged=1'
+      - name: Preparar três arenas sem sobrescrita
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          foreach($example in @('dot_qa_placa_suspensa','dot_qa_suporte_armadura','dot_qa_vaso_flor')){
+            $qa = Join-Path $env:RUNNER_TEMP "tc-deco-$example-$env:GITHUB_RUN_ID"
+            cargo +stable run --locked --example $example -- $qa
+            if($LASTEXITCODE -ne 0){throw "Falha $example"}
+            $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+            if($save.Count -ne 1){throw "Save não identificado $example"}
+            $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+            $refusal = Start-Process -FilePath (Resolve-Path "target/debug/examples/$example.exe") -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+            if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw "Sobrescrita indevida $example"}
+            Write-Output "DECO_PREPARE_REFUSAL_OK $example unchanged=1"
+          }
+      - name: Preparador descartável ejetor
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $path=Join-Path $env:RUNNER_TEMP ("geral17-machines-"+[guid]::NewGuid())
+          $out=@(cargo run --locked --example dot_qa_ejetor -- $path)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'DROPPER_PREPARE_OK horizontal=1 vertical=1 bucket=1 reopened=1'){throw "Preparador falhou"}
+          Remove-Item -Recurse -Force -LiteralPath $path
+      - name: Preparar jukebox descartável e testar isolamento
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $path=Join-Path $env:RUNNER_TEMP ("geral17-jukebox-"+[guid]::NewGuid())
+          $out=@(cargo run --locked --features experimental-jukebox --example dot_qa_jukebox -- $path)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'JUKEBOX_QA_PREPARE_OK boxes=1 comparator=1 lamp=1 discs=2 recipe=1 resources=runtime reopens=1'){throw "Preparador jukebox falhou"}
+          $files=@(Get-ChildItem $path -Recurse -File -Filter mundo.dvxl)
+          if ($files.Count -ne 1) {throw 'Apenas um mundo descartável'}
+          $hash=(Get-FileHash $files[0].FullName -Algorithm SHA256).Hash
+          cargo run --locked --features experimental-jukebox --example dot_qa_jukebox -- $path
+          if ($LASTEXITCODE -eq 0 -or $hash -ne (Get-FileHash $files[0].FullName -Algorithm SHA256).Hash) {throw 'Pasta existente não protegida'}
+          Write-Output 'JUKEBOX_QA_ISOLATION_OK existing_rejected=1 save_unchanged=1'
+          $global:LASTEXITCODE=0
+          Remove-Item -Recurse -Force -LiteralPath $path
+      - name: Compilar demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array --all-targets
+      - name: Compilar sem jukebox
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'Compilação sem jukebox'}
+          $out=@(cargo +stable test --locked --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'NATIVE_MACHINE_ONLY_OK outer=70 native=76 pending=200000 reordered=1 bytes_restored=1'){throw 'v70 sem jukebox inválida'}
+  pcm:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: 24 sons externos, PCM sem dispositivo de áudio
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --test sons_externos -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'MUSIC_RECORD_PAUSE_OK first=1 paused_frames=4096 resumed=2 pcm_exact=1 ambient_kept=1 stopped=1'){throw 'PCM incompleto'}

@@ -1,0 +1,86 @@
+name: "TechCraft: baiacu vivo V99"
+on:
+  push:
+    branches: ['dot/qa-peixes-baiacu-v99']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  integration:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: eeadc31dd4e433e83449baf6dd8ce82f717e6dfc
+          path: baseline-v96
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Alvo isolado do candidato
+        shell: pwsh
+        run: |
+          $target=Join-Path $env:RUNNER_TEMP 'tc-puffer-target'
+          "CARGO_TARGET_DIR=$target" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Atlas base exato, ambas as configurações
+        shell: pwsh
+        run: |
+          @'
+          fn main(){let atlas=jogo_voxel::texture::generate_atlas();
+          let path=std::env::args_os().nth(1).unwrap();
+          std::fs::write(path,&atlas).unwrap();
+          println!("V96_ATLAS_BASE layers={} bytes={}",jogo_voxel::texture::ATLAS_LAYERS,atlas.len());}
+          '@ | Set-Content -Encoding utf8 baseline-v96/jogo/examples/qa_atlas_base_hash.rs
+          foreach($mode in @('default','jukebox')){
+            $base=Join-Path $env:RUNNER_TEMP ("v96-$mode-base.bin")
+            $candidate=Join-Path $env:RUNNER_TEMP ("v96-$mode-prefix.bin")
+            [string[]]$features=if($mode -eq 'jukebox'){@('--features','experimental-jukebox')}else{@('--no-default-features')}
+            # Keep the original checkout and candidate crate artifacts disjoint.
+            $env:CARGO_TARGET_DIR=Join-Path $env:RUNNER_TEMP "tc-v96-atlas-baseline"
+            Push-Location baseline-v96/jogo
+            cargo +stable run --locked @features --example qa_atlas_base_hash -- $base
+            $status=$LASTEXITCODE
+            Pop-Location
+            if($status -ne 0){throw "base $mode"}
+            $env:CARGO_TARGET_DIR=Join-Path $env:RUNNER_TEMP "tc-puffer-target"
+            Push-Location jogo
+            cargo +stable run --locked @features --example dot_qa_v96_atlas_prefix -- $candidate
+            $status=$LASTEXITCODE
+            Pop-Location
+            if($status -ne 0){throw "prefix $mode"}
+            $a=(Get-FileHash $base -Algorithm SHA256).Hash
+            $b=(Get-FileHash $candidate -Algorithm SHA256).Hash
+            if($a -cne $b -or (Get-Item $base).Length -ne (Get-Item $candidate).Length){throw "atlas antigo mudou $mode"}
+            Write-Output "V96_ATLAS_PREFIX_OK mode=$mode sha256=$a appended=2"
+            Remove-Item $base,$candidate
+          }
+      - name: Baiacu vivo, App, V99 e arte local
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app'
+          $out=@(cargo +stable test --locked --features $features --lib --test dot_baiacu_vivo puffer_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            'PUFFER_RULE_OK inflate=1 full=41 deflate_mid=62 small=102 poison=60_120 damage=2_3 cooldown=10',
+            'PUFFER_FLEET_OK threat=1 aquatic_refused=1 contact=1 easy=2.5 mob=1 cooldown=10 wet_full=1',
+            'PUFFER_V99_OK puff_saved=1 bucket_reset=1 health=1 name=1 creative=1 reopens=3 strip=2 corrupt=7 legacy96=exact',
+            'PUFFER_ART_OK appended=2 old_layers=exact sheet=1 icon=1 hand=1 drop=1 states=6_11_13',
+            'PUFFER_REAL_APP_OK capture=1 release_small=1 full41=1 damage=3 poison=120 xp=2 reopens=2 model=13'
+          )){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Regressões da integração
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_baiacu_vivo --test dot_baiacu --test dot_bacalhau --test dot_backup_versoes --test dot_rio_proveniencia --test telas_chefes --test modelos_mobs
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

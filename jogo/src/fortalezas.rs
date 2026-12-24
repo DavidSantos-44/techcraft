@@ -521,9 +521,9 @@ mod tests {
         // IDs na faixa reservada e tiles no fim do atlas da base.
         assert_eq!(ITEM_CHAINMAIL_HELMET.0, 2400);
         assert_eq!(ITEM_GOLDEN_SWORD.0, 2404);
-        assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET, 1188);
-        assert_eq!(crate::texture::TILE_FORTALEZAS_LAST, 1192);
-        assert_eq!(crate::texture::atlas_layers(), 1296); // +8 faixa Cidade Ancestral QA (1251..=1258)
+        assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET, (1188+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+        assert_eq!(crate::texture::TILE_FORTALEZAS_LAST, (1192+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+        assert_eq!(crate::texture::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32); // +8 faixa Cidade Ancestral QA (1251..=1258)
     }
 
     #[test]

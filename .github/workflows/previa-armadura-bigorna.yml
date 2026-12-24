@@ -1,0 +1,104 @@
+name: "TechCraft: rodada de armadura, bigorna e navio"
+on:
+  push:
+    branches: ['dot/qa-armadura-bigorna']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar o lançador isolado do End
+        shell: powershell
+        run: |
+          & './jogo/qa/visual-b/testa-referencia.ps1'
+          if (-not $?) { exit 1 }
+          & './jogo/qa/visual-b/testa-cidade-end.ps1'
+      - name: Testar retrato, bigorna, navio e gravação
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test pacote_texturas --test encantamento --test criativo_mouse_voo --example dot_qa_armadura_bigorna --example dot_qa_cidade_salva
+  build:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compilar jogo e criador do mundo de QA
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio --bin jogo-voxel-david --example dot_qa_armadura_bigorna --example dot_qa_cidade_salva
+      - name: Gerar e reabrir o navio com catálogo sintético, sem dados do Java
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP 'navio-sintetico.jar'
+          $target = Join-Path $env:RUNNER_TEMP 'navio-teste-fisico'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $source
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou o molde sintético.' }
+          & ./jogo/target/release/examples/dot_qa_cidade_salva.exe $source $target --streaming --ship-first
+          if ($LASTEXITCODE -ne 0) { throw 'O navio sintético não abriu com a moldura acessível.' }
+          . ./jogo/qa/visual-b/Cidade-End-Qa.ps1
+          if (-not (Test-ReadyCidadeRoot $target $true $true)) { throw 'Mundo do navio fora do perfil correto.' }
+      - name: Montar a rodada de QA e testar o lançador da armadura
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
+          $out = Join-Path $env:RUNNER_TEMP 'techcraft previa armadura bigorna'
+          & ./jogo/target/release/examples/dot_qa_armadura_bigorna.exe $out
+          if ($LASTEXITCODE -ne 0) { throw 'O mundo nao foi criado.' }
+          foreach ($f in @('Jogar-armadura-bigorna.cmd','Jogar-armadura-bigorna.ps1','Jogar-navio-End.cmd','Jogar.ps1','Cidade-End-Qa.ps1')) {
+            Copy-Item -LiteralPath (Join-Path 'jogo/qa/visual-b' $f) -Destination $out
+          }
+          & ./jogo/qa/visual-b/testa-armadura-bigorna.ps1 -PackageRoot $out
+          $generator = 'jogo/target/release/examples/dot_qa_cidade_salva.exe'
+          $generatorOut = Join-Path $out 'dot_qa_cidade_salva.exe'
+          Copy-Item -LiteralPath $generator -Destination $generatorOut
+          $cityHash = (Get-FileHash -LiteralPath $generatorOut -Algorithm SHA256).Hash
+          if ($cityHash -cne (Get-FileHash -LiteralPath $generator -Algorithm SHA256).Hash) { throw 'Gerador diferiu.' }
+          $src = 'jogo/target/release/jogo-voxel-david.exe'
+          $dest = Join-Path $out 'TechCraft-Visual-B.exe'
+          Copy-Item -LiteralPath $src -Destination $dest
+          $hash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+          if ($hash -cne (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash) { throw 'Binario diferiu.' }
+          'off' | Set-Content -Encoding ascii (Join-Path $out 'atualizador.txt')
+          @('Abra Jogar-armadura-bigorna.cmd e escolha QA Armadura e Bigorna (Sobrevivencia).',
+            'Pressione E. Vista as quatro pecas de ferro da mochila e observe o retrato.',
+            'Feche com Esc. Abra a bigorna, coloque a espada na esquerda e o livro Afiação II na direita. Retire a espada da saida e confira o encantamento.',
+            'Navio: abra Jogar-navio-End.cmd e entre em QA Navio do End. Recolha o elitro da moldura, salve e reabra; ela deve continuar vazia.',
+            'O navio e uma cena isolada; nao altera o End dos mundos existentes.',
+            'Usa somente os recursos da instalacao local do Minecraft Java. Nao baixa nem distribui texturas.',
+            'Mundo isolado, sem tocar saves pessoais; atualizador desligado.') |
+            Set-Content -Encoding utf8 (Join-Path $out 'LEIA-TESTE.txt')
+          @{tipo='armadura-bigorna-navio-qa';fonte=$env:GITHUB_SHA;sha256=$hash;navio=$cityHash} |
+            ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $out 'previa-manifesto.json')
+          if (Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object { $_.Extension -in @('.jar','.zip','.png','.ogg','.nbt') }) {
+            throw 'O pacote nao pode incluir recursos da instalacao Java.'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-armadura-bigorna-navio-${{ github.sha }}
+          path: ${{ runner.temp }}/techcraft previa armadura bigorna
+          if-no-files-found: error
+          retention-days: 7

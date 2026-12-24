@@ -1,0 +1,79 @@
+name: "TechCraft: prévia Windows do caixa de shulker"
+on:
+  push:
+    branches: ['dot/previa-caixa-shulker']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar descoberta do JAR local
+        shell: powershell
+        run: ./jogo/qa/visual-b/testa-referencia.ps1
+      - name: Testar controles, física, save e cenário descartável
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test dot_shulker_perfil --test dot_caixa_shulker --example dot_qa_caixa_shulker
+  build:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compilar jogo e gerador de QA
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio --bin jogo-voxel-david --example dot_qa_caixa_shulker
+      - name: Preparar cenário separado e verificar binário
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
+          $out = Join-Path $env:RUNNER_TEMP 'techcraft-previa-caixa-shulker'
+          & ./jogo/target/release/examples/dot_qa_caixa_shulker.exe $out
+          if ($LASTEXITCODE -ne 0) { throw 'O cenario nao foi criado ou nao reabriu.' }
+          $src = 'jogo/target/release/jogo-voxel-david.exe'
+          $dest = Join-Path $out 'TechCraft-Visual-B.exe'
+          Copy-Item -LiteralPath $src -Destination $dest
+          $hash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+          if ($hash -cne (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash) { throw 'Binario diferiu.' }
+          foreach ($f in @('Jogar.cmd','Jogar.ps1','Jogar-caixa.cmd')) {
+            Copy-Item -LiteralPath (Join-Path 'jogo/qa/visual-b' $f) -Destination $out
+          }
+          'off' | Set-Content -Encoding ascii (Join-Path $out 'atualizador.txt')
+          @('Abra Jogar-caixa.cmd e escolha QA Caixa Shulker.',
+            'A caixa a frente comeca com 3 diamantes. Abra, feche, quebre com a picareta e recolha.',
+            'Coloque de novo, volte ao menu e reabra. A caixa ainda deve ter 3 diamantes.',
+            'Opcional: na bancada a direita coloque casco, bau e casco na mesma coluna.',
+            'O mundo desta previa fica nesta pasta e nao altera outros saves.') |
+            Set-Content -Encoding utf8 (Join-Path $out 'LEIA-TESTE.txt')
+          @{tipo='caixa-shulker-qa';fonte=$env:GITHUB_SHA;sha256=$hash} |
+            ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $out 'previa-manifesto.json')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-caixa-shulker-${{ github.sha }}
+          path: ${{ runner.temp }}/techcraft-previa-caixa-shulker
+          if-no-files-found: error
+          retention-days: 7

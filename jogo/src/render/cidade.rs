@@ -214,5 +214,19 @@ fn cidade_ancestral_app_golpe_e_grito() {
     app.world
         .set_block_quiet(IVec3::new(8, 32, 6), cidade::GRITADOR);
     app.use_right(true);
-    assert_eq!(app.world.cidade.avisos, 1);
+    assert_eq!(app.world.cidade.avisos, 0);
+    assert_eq!(app.world.cidade.intervalo,0);
+    assert!(app.world.cidade.guardiao.is_none());
+    assert!(!app.world.gritador_natural(IVec3::new(8,32,6)));
+    let c=cidade::ruinas::centro(app.world.seed,0,0);
+    let natural=c+IVec3::new(3,1,9);
+    app.world.insert_chunk(crate::generation::generate_chunk(app.world.seed,ChunkPos::from_world(natural.x,natural.z)));
+    app.player.pos=cidade::meio(natural)+Vec3::new(0.,0.,2.);
+    for n in 1..=4{
+        app.ativar_gritador(natural);
+        assert_eq!(app.world.cidade.avisos,n);
+        assert_eq!(app.world.cidade.guardiao.is_some(),n==4);
+        if n<4 {for _ in 0..200{cidade::avancar(&mut app.world,None,0.05);}}
+    }
+    println!("SCULK_APP_ORIGIN_OK placed=0 natural=4 guardiao=1");
 }

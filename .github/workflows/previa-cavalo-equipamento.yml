@@ -1,0 +1,75 @@
+name: "TechCraft: previa do inventario do cavalo"
+on:
+  push:
+    branches: ['dot/cavalo-equipamento-ui']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar interacao, conservacao de itens, pesca e visual B
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test dot_cavalo --test dot_cavalo_equipamento --test dot_pesca --test pacote_texturas --test criativo_mouse_voo
+  build:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compilar artefato e bancada
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio --bin jogo-voxel-david --example dot_qa_cavalo_equipamento
+      - name: Gerar bancada e verificar save
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
+          $out = Join-Path $env:RUNNER_TEMP 'techcraft previa cavalo'
+          & ./jogo/target/release/examples/dot_qa_cavalo_equipamento.exe $out
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $out 'mundos/qa-equipamento-do-cavalo/mundo.dvxl') -PathType Leaf)) {
+            throw 'Bancada nao gerada e reaberta.'
+          }
+          Copy-Item -LiteralPath 'jogo/qa/visual-b/Jogar-cavalo.cmd' -Destination $out
+          $bin = Join-Path $out 'TechCraft-Cavalo.exe'
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination $bin
+          'off' | Set-Content -Encoding ascii (Join-Path $out 'atualizador.txt')
+          @('Descompacte e abra Jogar-cavalo.cmd. Selecione QA Equipamento do Cavalo.',
+            'Agache com Control e clique com o botao direito no cavalo. Troque ouro por diamante e retire a sela.',
+            'Feche com Esc, monte com a mao vazia e aperte E. Recoloque a sela; salve/reabra e confira o equipamento.',
+            'Atualizador desligado. Mundos descartaveis. Nenhum asset externo no pacote.') |
+            Set-Content -Encoding utf8 (Join-Path $out 'LEIA-TESTE.txt')
+          @{tipo='cavalo-equipamento-qa';fonte=$env:GITHUB_SHA;sha256=(Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash} |
+            ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $out 'previa-manifesto.json')
+          if (Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object { $_.Extension -in @('.jar','.zip','.png','.ogg') }) {
+            throw 'Recursos do Minecraft nao podem entrar no pacote.'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-cavalo-equipamento-${{ github.sha }}
+          path: ${{ runner.temp }}/techcraft previa cavalo
+          if-no-files-found: error
+          retention-days: 7

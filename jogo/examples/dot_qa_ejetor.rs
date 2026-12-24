@@ -59,7 +59,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let animal=Vec3::new(sheep.x as f32+0.5,sheep.y as f32,sheep.z as f32+0.5);
     w.set_farm_records(&[FarmRecord{id:0x8000000000000901,kind:MobKind::Sheep,pos:animal,
         yaw:0.,health:mob_def(MobKind::Sheep).max_health,juvenile_ticks:0,cooldown_ticks:0,sheared:false,
-        wool_color:DyeColor::Blue,egg_seconds_left:None}]).map_err(|e|format!("ovelha: {e:?}"))?;
+        wool_color:DyeColor::Blue,egg_seconds_left:None, extra:None,}]).map_err(|e|format!("ovelha: {e:?}"))?;
     w.relight_positions(&[cp,ChunkPos::new(1,0),ChunkPos::new(0,1),ChunkPos::new(1,1)]);
     let p=Vec3::new(7.5,141.,10.5);
     let items=ItemRegistry::new();let mut s=SurvivalState::new();

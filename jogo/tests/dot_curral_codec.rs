@@ -12,6 +12,7 @@ fn sheep(id: u64) -> FarmRecord {
         health: 4.,
         juvenile_ticks: 23999,
         cooldown_ticks: 0, sheared: false, wool_color: jogo_voxel::dye_palette::DyeColor::White, egg_seconds_left: None,
+        extra: None,
     }
 }
 #[test]

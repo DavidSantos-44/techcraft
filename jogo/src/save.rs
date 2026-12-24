@@ -1184,7 +1184,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     // Cerco a vila (v125) por fora da fauna (v124), dentro das camaras.
     let out = cerco_profile::wrap(out,world,player,extras,others);
     #[cfg(feature="qa-camaras")]
-    let out = camaras::wrap(out, world, others);
+    let out = camaras::wrap(out, world, player, extras, others);
     #[cfg(feature="qa-cidade-ancestral")]
     let out = cidade::gravar(out,world,others);
     out
@@ -3550,6 +3550,12 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     if save_version_of(data)==Some(cidade::VERSAO) {return cidade::ler(data);}
     #[cfg(feature="qa-camaras")]
     if save_version_of(data) == Some(camaras::VERSION) { return camaras::open(data); }
+    let game=game_from_bytes_sem_camaras(data)?;
+    #[cfg(feature="qa-camaras")]
+    if camaras::has_claims(&game) { return Err(SaveError::CorruptChunk); }
+    Ok(game)
+}
+fn game_from_bytes_sem_camaras(data:&[u8])->Result<SaveGame,SaveError>{
     if save_version_of(data)==Some(cerco_profile::VERSION){
         return cerco_profile::open(data);
     }
@@ -6961,23 +6967,23 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_COBWEB,crate::texture::TILE_REDSTONE_BLOCK+1);
     // 92 camadas reservadas das Câmaras QA entre a teia e as cavernas.
     assert_eq!(crate::texture::TILE_SMOOTH_BASALT_SIDE,crate::texture::TILE_COBWEB+93);
-    assert_eq!(crate::texture::TILE_SMITHING_TABLE_TOP,1099);
-    assert_eq!(crate::texture::TILE_FERRARIA_LAST,1143);
-    assert_eq!(crate::texture::TILE_CANDLE_COLORED_FIRST,1144);
-    assert_eq!(crate::texture::TILE_VELA_CORDA_LAST,1171);
-    assert_eq!(crate::texture::TILE_PALE_STRIPPED_SIDE,1172);
-    assert_eq!(crate::texture::TILE_JARDIM_PALIDO_LAST,1187);
-    assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET,1188);
-    assert_eq!(crate::texture::TILE_FORTALEZAS_LAST,1192);
+    assert_eq!(crate::texture::TILE_SMITHING_TABLE_TOP,(1099+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(crate::texture::TILE_FERRARIA_LAST,(1143+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(crate::texture::TILE_CANDLE_COLORED_FIRST,(1144+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(crate::texture::TILE_VELA_CORDA_LAST,(1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(crate::texture::TILE_PALE_STRIPPED_SIDE,(1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(crate::texture::TILE_JARDIM_PALIDO_LAST,(1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET,(1188+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(crate::texture::TILE_FORTALEZAS_LAST,(1192+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
-    assert_eq!(crate::texture::TILE_RESTANTES_LAST,1023);
+    assert_eq!(crate::texture::TILE_RESTANTES_LAST,(1023+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_PALE_OAK_LOG_SIDE,crate::texture::TILE_RESTANTES_LAST+1);
-    assert_eq!(crate::texture::TILE_NEW_MOBS_LAST,1043);
-    assert_eq!(crate::texture::TILE_SUSPICIOUS_SAND_FIRST,1044);
-    assert_eq!(crate::texture::TILE_ARQUEOLOGIA_LAST,1089);
-    assert_eq!(crate::texture::TILE_ALLAY_BODY,1090);
-    assert_eq!(crate::texture::TILE_RESTANTES2_LAST,1098);
-    assert_eq!(crate::texture::atlas_layers(), 1296); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(crate::texture::TILE_NEW_MOBS_LAST,(1043+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(crate::texture::TILE_SUSPICIOUS_SAND_FIRST,(1044+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(crate::texture::TILE_ARQUEOLOGIA_LAST,(1089+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(crate::texture::TILE_ALLAY_BODY,(1090+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(crate::texture::TILE_RESTANTES2_LAST,(1098+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(crate::texture::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32); // +8 faixa Cidade Ancestral QA (1251..=1258)
     assert_eq!(crate::texture::TILE_PRISMARINE,crate::texture::TILE_BASTION_LAST+1);
     assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
     // O envelope QA de avanços é identificado pelo tipo e pode

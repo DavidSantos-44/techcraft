@@ -41,7 +41,7 @@ pub fn scene()->(World,PlayerSave){
         for (i,dx) in [-0.65,0.65].into_iter().enumerate(){
             rows.push(FarmRecord{id:ID+(pen*4+i*2)as u64,kind,pos:Vec3::new(cx+dx,(y+1)as f32,5.5),
                 yaw:0.,health:mob_def(kind).max_health,juvenile_ticks:0,cooldown_ticks:0,sheared:false,
-                wool_color:DyeColor::White,egg_seconds_left:None});
+                wool_color:DyeColor::White,egg_seconds_left:None, extra:None,});
         }
     }
     world.set_farm_records(&rows).unwrap();

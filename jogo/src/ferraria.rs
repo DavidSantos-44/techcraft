@@ -132,29 +132,25 @@ pub const MATERIALS: [MaterialDef; 10] = [
 /// Enfeite aplicado numa peça: padrão + material (índices das
 /// tabelas acima). Pequeno e `Copy`: mora dentro do `ItemStack`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Trim {
-    pub pattern: u8,
-    pub material: u8,
-}
+pub struct Trim(std::num::NonZeroU8);
 
 impl Trim {
     pub fn new(pattern: usize, material: usize) -> Option<Self> {
-        (pattern < PATTERNS.len() && material < MATERIALS.len()).then_some(Self {
-            pattern: pattern as u8,
-            material: material as u8,
-        })
+        if pattern >= PATTERNS.len() || material >= MATERIALS.len() { return None; }
+        let code = u8::try_from(1 + pattern * MATERIALS.len() + material).ok()?;
+        Some(Self(std::num::NonZeroU8::new(code)?))
     }
     pub fn pattern_def(self) -> &'static PatternDef {
-        &PATTERNS[self.pattern as usize]
+        &PATTERNS[(self.code() as usize - 1) / MATERIALS.len()]
     }
     pub fn material_def(self) -> &'static MaterialDef {
-        &MATERIALS[self.material as usize]
+        &MATERIALS[(self.code() as usize - 1) % MATERIALS.len()]
     }
-    /// Código de 1 byte para o save: 0 = sem enfeite,
-    /// 1 + padrão×10 + material (1..=180). Cabe no byte alto livre
-    /// do campo de encantamentos do slot (bits 24..32).
+    /// Mesmo código de 1 byte do save: 0 = sem enfeite,
+    /// 1 + padrão×10 + material. A representação de Option<Trim>
+    /// usa o zero como nicho, sem expandir cada ItemStack no mundo.
     pub fn code(self) -> u8 {
-        1 + self.pattern * MATERIALS.len() as u8 + self.material
+        self.0.get()
     }
     pub fn from_code(code: u8) -> Option<Self> {
         let idx = code.checked_sub(1)? as usize;
@@ -425,6 +421,7 @@ mod tests {
                 assert!(trim.code() >= 1 && trim.code() <= 180);
             }
         }
+        assert_eq!(std::mem::size_of::<Option<Trim>>(), 1);
         assert_eq!(Trim::from_code(0), None);
         assert_eq!(Trim::from_code(181), None);
         assert_eq!(Trim::from_code(255), None);
