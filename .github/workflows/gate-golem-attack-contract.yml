@@ -1,0 +1,31 @@
+name: "TechCraft QA evidence: numerical iron golem attack contract only"
+on:
+  push:
+    branches: ['dot/qa-golem-attack-contract']
+permissions:
+  contents: read
+jobs:
+  evidence:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Standalone numerical SSA, no runtime/provider or file save
+        run: |
+          set -euo pipefail
+          src=jogo/qa/golem-attack-contract.rs
+          test "$(sha256sum "$src" | awk '{print $1}')" = '3b1409946080acd3ce3acf9f0e657ed0afa5015849bcf819f9959139edf9e255'
+          rustc +stable --edition=2021 --test "$src" -o ./golem-attack-contract.exe
+          ./golem-attack-contract.exe --nocapture | tee ./golem-attack-contract.log
+          grep -Fx 'GOLEM_ATTACK_CONTRACT_OK raw_draws=15 min=7.5 max=21.5 fractional=1 invalid_refused=1 interval=20 range_los=1 animation=10 event=4 lift_exact=5 rejected_lift0=1 server_hook=1 rng_provider=unbound runtime=0' ./golem-attack-contract.log
+          grep -F 'test result: ok. 1 passed; 0 failed;' ./golem-attack-contract.log
