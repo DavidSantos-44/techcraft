@@ -25722,3 +25722,51 @@ mod cave_vine_app_tests;
 
 #[cfg(feature="qa-cidade-ancestral")]
 mod cidade;
+
+// Real App update / mesh queue / save path for the exact scan candidate.
+// The core A/B separately proves the legacy edit order and bytes.
+#[cfg(all(test,feature="qa-eyeblossom-row"))]
+#[test]
+fn eyeblossom_row_app_farm_cadence_mesh_and_reopen(){
+    use crate::jardim_palido::{EYEBLOSSOM_CLOSED as CLOSED,EYEBLOSSOM_OPEN as OPEN};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(207);app.base_seed=207;
+    app.config.load_budget=0;
+    app.streamer=ChunkStreamer::new(StreamConfig{radius:2,unload_margin:1,load_budget:0});
+    app.eco=None;app.survival.mode=GameMode::Creative;
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.player=Player::new(Vec3::new(-0.5,150.,15.5));app.player.flying=true;
+    app.day.paused=true;app.day.time_of_day=0.75;
+    let center=app.player.pos.block_pos();
+    let cp=ChunkPos::from_world(center.x,center.z);
+    assert_eq!(app.streamer.prime(&mut app.world,cp,2).len(),25);
+    let targets=[center+IVec3::new(-16,0,0),center+IVec3::new(1,0,1),center+IVec3::new(16,6,-16)];
+    let outside=center+IVec3::new(17,0,0);
+    for p in targets.into_iter().chain([outside]){
+        app.world.set_block_quiet(p+IVec3::new(0,-1,0),crate::block::GRASS);
+        app.world.set_block_quiet(p,CLOSED);
+    }
+    app.mesh_queue.clear();app.mesh_queued.clear();app.mesh_version.clear();
+    app.farm_timer=0.0;
+    for _ in 0..3{app.update(0.05);}
+    assert!(targets.iter().all(|&p|app.world.get_block(p)==CLOSED));
+    app.update(0.05);
+    assert!(targets.iter().all(|&p|app.world.get_block(p)==OPEN));
+    assert_eq!(app.world.get_block(outside),CLOSED);
+    for p in targets {assert!(app.mesh_queued.contains(&ChunkPos::from_world(p.x,p.z)));}
+    let dir=std::env::temp_dir().join(format!("tc-eyeblossom-row-app-{}",std::process::id()));
+    let entry=crate::shell::create_world_entry(&dir.join("mundos"),"QA flor-olho",207,GameMode::Creative.name()).unwrap();
+    app.current_world=Some(entry.clone());
+    assert!(app.save_game());app.load_save_from(&entry.save_path).unwrap();
+    assert!(targets.iter().all(|&p|app.world.get_block(p)==OPEN));
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.day.paused=true;app.day.time_of_day=0.25;
+    app.player=Player::new(Vec3::new(-0.5,150.,15.5));app.player.flying=true;
+    app.farm_timer=0.0;
+    for _ in 0..4{app.update(0.05);}
+    assert!(targets.iter().all(|&p|app.world.get_block(p)==CLOSED));
+    assert_eq!(app.world.get_block(outside),CLOSED);
+    assert!(app.save_game());app.load_save_from(&entry.save_path).unwrap();
+    assert!(targets.iter().all(|&p|app.world.get_block(p)==CLOSED));
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("EYEBLOSSOM_ROW_APP_OK cadence4=1 edge=3 outside=1 mesh=3 reopens=2");
+}

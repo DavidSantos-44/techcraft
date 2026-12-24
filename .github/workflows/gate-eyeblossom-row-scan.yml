@@ -28,3 +28,5 @@ jobs:
         run: cargo +stable test --locked --features qa-eyeblossom-row --lib eyeblossom_row -- --nocapture --test-threads=1
       - name: Original control without experiment
         run: cargo +stable test --locked --lib flor_olho_abre_a_noite_e_fecha_de_dia
+      - name: Real App cadence, mesh queue and two saved reopens
+        run: cargo +stable test --locked --features render,audio,qa-eyeblossom-row --lib eyeblossom_row_app_farm_cadence_mesh_and_reopen -- --nocapture --test-threads=1
