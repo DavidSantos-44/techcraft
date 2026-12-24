@@ -1,0 +1,31 @@
+name: "TechCraft QA: janela única Draw/F3 sem repetir calibração"
+on:
+  push:
+    branches: ['dot/qa-draw-breakdown-paired']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  paired:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Amostras comuns, surface inválida reinicia ambos
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(& cargo +stable test --locked --features render,experimental-mesh-sections-app,qa-draw-breakdown --lib mesh_ab_ -- --nocapture)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DRAW_HUD_PAIRED_WINDOW_OK samples=120 warmup=60 reset=2')){
+            throw 'Janela Draw/F3 ou regressão App'
+          }
+          cargo +stable check --locked --features render --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Modo normal regressivo'}

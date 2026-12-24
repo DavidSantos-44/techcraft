@@ -54,6 +54,12 @@ impl SteadyHud{
     }
 }
 
+#[cfg(feature="qa-draw-breakdown")]
+fn paired_steady_ready(ready:bool,sample:Option<crate::draw_breakdown::Sample>,frame:f64,hud:f32,draw:f32)->bool{
+    ready&&sample.is_some()&&frame.is_finite()&&frame>0.
+        &&hud.is_finite()&&hud>=0.&&draw.is_finite()&&draw>=0.
+}
+
 pub(super) struct Probe {
     root:PathBuf,pub entry:WorldEntry,scene:Scene,mode:char,began:Instant,done:bool,
     stamp:Option<(u32,u32,wgpu::PresentMode)>,stable:usize,pending:Option<Pending>,
@@ -251,10 +257,19 @@ impl Probe {
             }
             return;
         }
-        if self.samples.is_empty(){self.steady_hud.observe(ready,dt_ms,cpu.hud_ms);}
+        // The same contiguous stable samples feed HUD/F3 and CPU draw
+        // when the authenticated diagnostic is active. A lost surface
+        // resets both, not merely the draw columns.
+        #[cfg(feature="qa-draw-breakdown")]
+        let steady_ready=if self.draw_calibration.is_some(){
+            paired_steady_ready(ready,app.last_draw.draw_cpu,dt_ms,cpu.hud_ms,cpu.draw_ms)
+        }else{ready};
+        #[cfg(not(feature="qa-draw-breakdown"))]
+        let steady_ready=ready;
+        if self.samples.is_empty(){self.steady_hud.observe(steady_ready,dt_ms,cpu.hud_ms);}
         #[cfg(feature="qa-draw-breakdown")]
         if self.samples.is_empty()&&self.draw_calibration.is_some(){
-            self.steady_draw.observe(ready,app.last_draw.draw_cpu,cpu.draw_ms);
+            self.steady_draw.observe(steady_ready,app.last_draw.draw_cpu,cpu.draw_ms);
         }
         if !ready {self.stable=0;return;}
         self.stable+=1;
@@ -286,6 +301,28 @@ pub(super) fn mesh_bytes(mesh:&Mesh)->usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature="qa-draw-breakdown")]
+    #[test]
+    fn mesh_ab_draw_and_hud_share_contiguous_ready_samples(){
+        use crate::draw_breakdown::{Sample,Steady,Calibration};
+        let mut hud=SteadyHud::default();let mut draw=Steady::default();
+        let mut frame=|h:&mut SteadyHud,d:&mut Steady,valid:bool,s:Option<Sample>,dt:f64,hud_ms:f32,draw_ms:f32|{
+            let ready=paired_steady_ready(valid,s,dt,hud_ms,draw_ms);
+            h.observe(ready,dt,hud_ms);d.observe(ready,s,draw_ms);
+        };
+        for _ in 0..179{frame(&mut hud,&mut draw,true,Some(Sample([1;5])),6.,1.,2.);}
+        assert!(!hud.ready()&&!draw.ready());
+        frame(&mut hud,&mut draw,true,None,6.,1.,2.);
+        for _ in 0..179{frame(&mut hud,&mut draw,true,Some(Sample([2;5])),7.,2.,3.);}
+        assert!(!hud.ready()&&!draw.ready());
+        frame(&mut hud,&mut draw,true,Some(Sample([2;5])),7.,f32::NAN,3.);
+        for _ in 0..180{frame(&mut hud,&mut draw,true,Some(Sample([3;5])),8.,4.,5.);}
+        assert!(hud.ready()&&draw.ready());
+        assert_eq!(hud.summarize(),Some([4.,4.,8.,8.]));
+        let r=crate::draw_breakdown::report(&draw,Calibration::default()).unwrap();
+        assert!(r.contains("outer_draw_p50_ms=5.000000"));assert!(r.contains("write_buffers_p50_ms=0.000003"));
+        println!("DRAW_HUD_PAIRED_WINDOW_OK samples=120 warmup=60 reset=2");
+    }
     fn fake_probe()->Probe {
         let base=std::env::temp_dir().join("unused-ab-probe-not-written");
         let entry=WorldEntry{name:scene::NAME.into(),slug:"qa-malha-ab".into(),dir:base.clone(),
