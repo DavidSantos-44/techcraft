@@ -1,0 +1,75 @@
+name: "TechCraft QA: next round Pearl + temple exact-tree gate"
+on:
+  push:
+    branches: ["dot/qa-next-round-pearl-temple-carrier"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_BUILD_JOBS: '1'
+  FEATURES_N: render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure
+  FEATURES_T: render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime
+jobs:
+  combined:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Materialize exact next-round tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 94cecb206d3718fa29e9374f1f35f314bacbb0e8
+          test "$(git rev-parse HEAD^^{tree})" = 976c40b8cc23a5a8e33a57f52e39e4b777afa81f
+          patch=qa-trabalho/integracao/next-round-pearl-temple.delta
+          git config core.autocrlf false
+          git cat-file blob "HEAD:$patch" > "$patch"
+          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='7cf2c04557b71a82829a6c8845e21fa569c3240cc0e9f2a93fd617324c484171'"
+          git rm --cached -- "$patch" .github/workflows/gate-next-pearl-temple.yml
+          git apply --cached --check "$patch"
+          git apply --cached "$patch"
+          test "$(git write-tree)" = 7da576dc57db39c843f617213b9292cbf27061d8
+          git checkout-index -a -f
+          echo NEXT_PEARL_TEMPLE_TREE_OK base=94cecb206d3718fa29e9374f1f35f314bacbb0e8 tree=7da576dc57db39c843f617213b9292cbf27061d8
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Actual T binary and signed scene
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +stable build --locked --bin jogo-voxel-david --example qa_pearl_runtime_stage --features "$FEATURES_T"
+          grep -F 'cargo:rustc-link-arg-bin=jogo-voxel-david=/STACK:8388608' build.rs
+          python ../qa-trabalho/integracao/pearl_runtime_process.py --exe target/debug/jogo-voxel-david.exe --stage target/debug/examples/qa_pearl_runtime_stage.exe --source "${{ github.sha }}" --expected-pe-stack 8388608
+      - name: Actual combined App and core; legacy scope and temple invariants
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked --lib --features "$FEATURES_T" pearl -- --nocapture --test-threads=1 2>&1 | tee pearl.log
+          for marker in PEARL_ENVELOPE_APP_OK PEARL_EXPIRY_APP_OK PEARL_IMPACT_APP_OK PEARL_JAVA_LAUNCH_CORE_OK PEARL_RESIDENT_CONTACT_QA_OK; do grep -F "$marker" pearl.log; done
+          cargo +stable test --locked --lib --features "$FEATURES_T" temple_ -- --nocapture --test-threads=1 2>&1 | tee temple.log
+          grep -F TEMPLE_PENDING_DPR1_OK temple.log
+          grep -F TEMPLE_EARLY_TRIGGER_OK temple.log
+          cargo +stable test --locked --lib --features "$FEATURES_T" advancement_qa_envelope_preserva_save_real -- --nocapture 2>&1 | tee avn.log
+          grep -F 'ADVANCEMENT_QA_SAVE_OK version=69 inner_exact=1 reopens=2 ordinary_refusal=1 corrupt=4 no_player=1' avn.log
+      - name: Feature-off normal binary and native legacy byte tests
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +stable check --locked --bin jogo-voxel-david --features "$FEATURES_N"
+          cargo +stable test --locked --lib --features "$FEATURES_N" save::dispenser_save_tests -- --nocapture --test-threads=1 2>&1 | tee native.log
+          grep -F DROPPER_SAVE_OK native.log
+          grep -F GENERAL_MACHINE_PAINTING_CARRIER_OK native.log
