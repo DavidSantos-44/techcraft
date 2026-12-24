@@ -343,6 +343,24 @@ impl SurvivalState {
         }
     }
 
+    /// Consome somente a primeira mão com um totem após dano letal.
+    #[cfg(feature="qa-mansao")]
+    pub fn usar_totem(&mut self)->bool{
+        if !self.is_dead() || self.mode.is_creative(){return false;}
+        let tem=|s:ItemStack|s.item==crate::mansao::TOTEM;
+        if self.inventory.held().is_some_and(tem){self.inventory.consume_from(self.inventory.selected,1);}
+        else if self.offhand.is_some_and(tem){self.offhand=None;}
+        else{return false}
+        self.health=1.;
+        self.fire_timer=0.;
+        self.clear_effects();
+        self.apply_player_effect(EffectKind::Regeneration,1,45.);
+        self.apply_player_effect(EffectKind::FireResistance,0,40.);
+        self.apply_player_effect(EffectKind::Absorption,1,5.);
+        self.absorption=8.;
+        true
+    }
+
     /// Dano direto. Devolve true se morreu com esse dano.
     pub fn damage(&mut self, amount: f32) -> bool {
         if self.mode.is_creative() || amount <= 0.0 || self.is_dead() {
@@ -351,6 +369,8 @@ impl SurvivalState {
         let absorbed = self.absorption().min(amount);
         if absorbed > 0.0 { self.absorption -= absorbed; }
         self.health -= amount - absorbed;
+        #[cfg(feature="qa-mansao")]
+        self.usar_totem();
         self.is_dead()
     }
 

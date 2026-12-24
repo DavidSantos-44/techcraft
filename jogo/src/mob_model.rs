@@ -2645,3 +2645,56 @@ fn stray_original_clothing_dilation_and_layers(){
     assert_eq!(parts[13].pivot,parts[6].pivot);
     println!("STRAY_MODEL_OK body=7 clothing=7 dilation=0.25 hat=0.75");
 }
+
+#[cfg(feature="qa-mansao")]
+pub(crate) fn equipe_mansao(g:&crate::mansao::Guarda,t:f32)->Vec<MobPart>{
+    use crate::{mansao::Tipo::*,texture::*};
+    let mut pose=MobModelParams::idle();
+    pose.pose.leg_l=(t*6.).sin()*0.24;
+    pose.pose.leg_r= -pose.pose.leg_l;
+    let mut partes=mob_parts(if g.tipo==Devastador{MobKind::Cow}else{MobKind::Villager},&pose);
+    let mut bx=|x,y,z,w,h,d,i|partes.push(MobPart::bx(x,y,z,w,h,d,i,i));
+    if g.capitao{
+        bx(0.,18.,6.,1.,29.,1.,TILE_SPRUCE_PLANKS);
+        bx(0.,34.,6.,13.,14.,1.,TILE_OBSIDIAN);
+        bx(0.,37.,6.,4.,7.,2.,TILE_GOLD_BLOCK);
+    }
+    match g.tipo{
+        Besteiro=>{
+            bx(0.,17.,-8.,3.,3.,12.,TILE_SPRUCE_PLANKS);
+            bx(0.,17.,-12.,17.,2.,2.,TILE_IRON_BLOCK);
+        }
+        Vingador=>{
+            bx(7.,12.,-6.,1.,14.,1.,TILE_SPRUCE_PLANKS);
+            bx(7.,21.,-7.,3.,6.,6.,TILE_IRON_BLOCK);
+        }
+        Invocador=>{
+            bx(0.,31.,0.,13.,3.,12.,TILE_GOLD_BLOCK);
+            bx(7.,8.,-6.,2.,18.,2.,TILE_OBSIDIAN);
+            bx(7.,25.,-6.,4.,4.,4.,TILE_EMERALD_BLOCK);
+        }
+        Espirito=>{
+            bx(7.,10.,-8.,2.,22.,3.,TILE_IRON_BLOCK);
+            for s in [-1.,1.]{bx(11.*s,19.+(t*13.).sin()*3.,5.,13.,8.,1.,TILE_WOOL);}
+        }
+        Devastador=>{
+            for s in [-1.,1.]{bx(6.*s,14.,-15.,3.,8.,4.,TILE_IRON_BLOCK);}
+            bx(0.,21.,0.,12.,3.,11.,TILE_SPRUCE_PLANKS);
+            if g.onda{
+                bx(0.,24.,0.,8.,10.,5.,TILE_OBSIDIAN);
+                bx(0.,34.,0.,7.,7.,7.,TILE_WOOL);
+                bx(0.,28.,-6.,13.,2.,2.,TILE_SPRUCE_PLANKS);
+            }
+        }
+    }
+    let escala=match g.tipo{Espirito=>0.42,Devastador=>1.24,_=>1.};
+    for a in &mut partes{a.min=a.min*escala;a.max=a.max*escala;a.pivot=a.pivot*escala;}
+    partes
+}
+
+#[cfg(feature="qa-mansao")]
+pub(crate) fn presas_mansao(h:f32)->[MobPart;2]{
+    let tile=crate::texture::TILE_IRON_BLOCK;
+    [-1.,1.].map(|s|MobPart::bx(4.*s,0.,0.,3.,h*16.,4.,tile,tile)
+        .rotated(Vec3::new(s*0.25,0.,0.),0.,0.,s*0.32))
+}

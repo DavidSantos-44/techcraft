@@ -1487,6 +1487,12 @@ impl ItemRegistry {
             let d=crate::lingering::definition(id).unwrap();let name=crate::lingering::name(id).unwrap();
             add(ItemDef{max_stack:1,..material(id,name,crate::tipped_arrow::color(d.kind).unwrap().map(|v|v as f32/255.),tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap())});
         }
+        #[cfg(feature="qa-mansao")]
+        {
+            use crate::mansao::{SINO,TOTEM,tile};
+            add(ItemDef{places:Some(SINO),..material(ItemId(SINO.0),"Sino da vila",[0.9,0.6,0.1],tile(0))});
+            add(ItemDef{max_stack:1,..material(TOTEM,"Totem de imortalidade",[0.9,0.7,0.2],tile(1))});
+        }
         if crate::block::qa_redstone_block_enabled(){
             add(ItemDef{places:Some(crate::block::REDSTONE_BLOCK),..material(ITEM_REDSTONE_BLOCK,"bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)});
         }

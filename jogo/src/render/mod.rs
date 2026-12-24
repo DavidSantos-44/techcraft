@@ -4619,6 +4619,8 @@ impl App {
         // quebra o bloco atrás dele entre um golpe e outro).
         let eye = self.player.eye();
         let dir = self.player.look_dir();
+        #[cfg(feature="qa-mansao")]
+        if self.golpe_mansao(eye,dir){return;}
         if self.attack_cart(eye, dir) || self.attack_boat(eye, dir) || self.attack_horse(eye, dir) || self.attack_cod(eye, dir) {
             return;
         }
@@ -5315,6 +5317,8 @@ impl App {
         let dir = self.player.look_dir();
         #[cfg(feature = "qa-cat-arena")]
         if initial_click && self.use_cat_qa(eye, dir) { return; }
+        #[cfg(feature="qa-mansao")]
+        if initial_click && self.sino_mansao(eye,dir){return;}
         if self.pig_mount.is_some(){return;} // no unverified boost/item use on the mount
         if initial_click && self.bottle_dragon_breath() { return; }
         if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
@@ -7379,6 +7383,8 @@ impl App {
     /// Abre o comércio com um aldeão (botão direito nele).
     fn open_trade(&mut self, villager_id: u64) {
         self.close_ui();
+        #[cfg(feature="qa-mansao")]
+        {self.trade_session.heroi=self.world.mansao.heroi>0;}
         self.trade_open = Some(villager_id);
         debug_assert!(self.trade_session.inputs.iter().all(Option::is_none));
         self.furnace_open = None;
@@ -10285,6 +10291,8 @@ impl App {
                     let by_player=player_arrow;
                     let advancement_player=by_player&&projectile.origin==crate::endgame::ProjectileOrigin::Player;
                     use crate::bow::ArrowEvent;
+                    #[cfg(feature="qa-mansao")]
+                    let origem_mansao=projectile.pos;
                     let event=if player_arrow{
                         crate::bow::step_player_arrow_with_targets(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,dt)
@@ -10292,6 +10300,8 @@ impl App {
                         crate::bow::step_dispenser_arrow(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,targetable.then(||self.player.aabb()),dt)
                     };
+                    #[cfg(feature="qa-mansao")]
+                    if self.flecha_mansao(origem_mansao,projectile.pos,projectile.damage,by_player){continue;}
                     match event {
                         ArrowEvent::HitShulker {index,damage} => {
                             self.apply_shulker_hit(index,damage,true,by_player,advancement_player);
@@ -11052,6 +11062,8 @@ impl App {
                 &self.items,
                 |pos| self.redstone.notify_chest_inventory(&self.world, pos),
             );
+            #[cfg(feature="qa-mansao")]
+            self.ativar_mansao();
             // Estruturas de bioma: saque do templo/navio entra uma vez.
             if self.world.dimension == Dimension::Overworld {
                 activate_structures_with_chest_events(
@@ -11095,6 +11107,8 @@ impl App {
             }
         }
         let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
+        #[cfg(feature="qa-mansao")]
+        self.tick_mansao(dt,targetable);
         self.update_shulker_sentries(targetable,dt);
         // Olhar nos olhos do enderman agride (antes da IA andar).
         if targetable
@@ -11445,6 +11459,8 @@ impl App {
             }
         }
         self.tick_survival_effects(dt);
+        #[cfg(feature="qa-mansao")]
+        self.survival.usar_totem();
         if self.survival.is_dead() {
             // Tela de morte: drops/XP caem, mundo para, ele decide
             // renascer ou salvar e sair (shell_ui::on_player_death).
@@ -12946,6 +12962,8 @@ impl App {
                 }
             }
         }
+        #[cfg(feature="qa-mansao")]
+        self.modelo_mansao(&mut out,time);
         // Chefe wither e feixes dos faróis ativos (visíveis de longe
         // dentro dos chunks carregados; feixe fino até o teto do mundo).
         if let Some(boss) = &self.wither {
@@ -13394,6 +13412,11 @@ impl App {
         } else {
             [1.0, 1.0, 1.0]
         };
+        #[cfg(feature="qa-mansao")]
+        let tint=if mob.kind==MobKind::Witch && self.world.mansao.invasao.as_ref().and_then(|r|r.bruxa)==Some(mob.id)
+            && self.world.mansao.ultimo_sino.is_some_and(|(p,_)|(mob.pos-p).length()<=48.){
+            light[1]=1.;[2.,1.7,0.45]
+        }else{tint};
         // Pose animada (anim.rs): pernas/braços girando no pivô,
         // cabeça olhando ao redor no idle, golpe quando o cooldown
         // de ataque acabou de disparar.
@@ -14710,6 +14733,8 @@ impl ApplicationHandler for App {
                                         .take(crate::merchant::VISIBLE_OFFERS)
                                         .map(|(i,offer)| {
                                             let cost = effective_cost(&data, i, offer);
+                                            #[cfg(feature="qa-mansao")]
+                                            let cost=crate::mansao::preco(cost,self.trade_session.heroi);
                                             let cost_name = self
                                                 .items
                                                 .get(offer.cost_item)
@@ -15202,6 +15227,18 @@ impl ApplicationHandler for App {
                                     "DRAGAO DO VAZIO",
                                     boss.health_fraction(),
                                 ));
+                            }
+                        }
+                    }
+                    #[cfg(feature="qa-mansao")]
+                    if self.screen==ShellScreen::Playing && !self.ui_open && self.wither.is_none(){
+                        if let Some((nome,valor))=self.world.mansao.progresso(){
+                            hud.extend(build_boss_bar(aspect,&nome,valor));
+                        }else{
+                            let m=&self.world.mansao;
+                            let aviso=if m.pressagio>0{Some("MAU PRESSAGIO")}else if m.heroi>0{Some("HEROI DA VILA")}else{None};
+                            if let Some(texto)=aviso{
+                                crate::hud::push_text_centered(&mut hud,texto,0.,0.96,0.011,aspect,[1.,0.83,0.27,1.]);
                             }
                         }
                     }
@@ -23896,3 +23933,6 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+#[cfg(feature="qa-mansao")]
+mod mansao;

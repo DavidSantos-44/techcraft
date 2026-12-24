@@ -73,6 +73,8 @@ fn light_faces(chunk: &Chunk, group: &HashSet<ChunkPos>) -> LightBorders {
 }
 
 pub struct World {
+    #[cfg(feature="qa-mansao")]
+    pub mansao: crate::mansao::Estado,
     /// Seed de geração **desta** dimensão (derivada da seed base).
     pub seed: u64,
     /// Qual dimensão este mundo é (principal ou infernal).
@@ -148,6 +150,8 @@ impl World {
     pub fn new_dimension(base_seed: u64, dimension: Dimension) -> Self {
         Self {
             seed: dimension.seed_for(base_seed),
+            #[cfg(feature="qa-mansao")]
+            mansao: Default::default(),
             dimension,
             registry: BlockRegistry::new(),
             restock_clock: None,

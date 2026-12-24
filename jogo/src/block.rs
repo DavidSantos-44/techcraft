@@ -3189,6 +3189,12 @@ impl BlockRegistry {
             r.defs.push(convert(base("bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)
                 .hardness(5.0).tool(ToolKind::Pickaxe,1).drop(it::ITEM_REDSTONE_BLOCK,1,1)));
         }
+        #[cfg(feature="qa-mansao")]
+        {
+            use crate::mansao::{SINO,tile};
+            r.defs.resize(SINO.0 as usize, r.defs[0]);
+            r.defs.push(BlockDef{name:"Sino da vila",tiles:[tile(0);3],drop:Some((it::ItemId(SINO.0),1,1)),..stone});
+        }
         r
     }
 

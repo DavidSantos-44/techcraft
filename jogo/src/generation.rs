@@ -1538,6 +1538,14 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
         }
     }
 
+    #[cfg(feature="qa-mansao")]
+    {
+        crate::mansao::gerar(seed,&mut chunk);
+        for plano in &village_plans {
+            let p=crate::mansao::sino(plano.center);
+            if Chunk::in_bounds(p.x-ox,p.y,p.z-oz){chunk.set(p.x-ox,p.y,p.z-oz,crate::mansao::SINO);}
+        }
+    }
     // Estruturas de bioma (templo do deserto, navio naufragado):
     // carimbo em coordenadas de mundo só em chunk novo, como a vila.
     for plan in &structure_plans {

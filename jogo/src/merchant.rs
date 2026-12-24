@@ -10,6 +10,8 @@ pub const VISIBLE_OFFERS:usize=7;
 
 #[derive(Clone,Debug,Default,PartialEq)]
 pub struct MerchantSession {
+    #[cfg(feature="qa-mansao")]
+    pub heroi:bool,
     pub selected: Option<usize>,
     pub inputs: [Option<ItemStack>;2],
     pub scroll_offset:usize,
@@ -95,6 +97,8 @@ impl MerchantSession {
         if self.inputs.iter().all(Option::is_none){return None;}
         for index in self.selected.into_iter().chain((0..OFFERS_PER_PROFESSION).filter(|i|self.selected!=Some(*i))){
             let Ok((offer,cost))=trade_quote(data,index)else{continue;};
+            #[cfg(feature="qa-mansao")]
+            let cost=crate::mansao::preco(cost,self.heroi);
             for order in [[0,1],[1,0]]{
                 if matches_costs(&self.inputs,offer,cost,order){
                     return Some(MerchantQuote{index,offer,cost,order});
