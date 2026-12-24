@@ -32,7 +32,7 @@ jobs:
       - name: Apply exact source delta
         run: |
           $patch='qa/golem-creation-plan.patch'
-          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne 'b658abaca752ed9921e608608c6e477b506bd8ddde7679cfd694f2942762a5e8'){throw 'Patch identity'}
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '084e67ad3ab96fd91a8dde88a4bd5d49f7fa22ab5930d8faf25e515fa15231b0'){throw 'Patch identity'}
           git -C .. apply --check --index jogo/$patch
           if($LASTEXITCODE -ne 0){throw 'Patch preflight'}
           git -C .. apply --index jogo/$patch
@@ -40,7 +40,7 @@ jobs:
           $hashes=@{
             'Cargo.toml'='023bcb1f34e9402d8aff9a349a00954f74c024b6'
             'src/lib.rs'='0a2b24014ae0d2f850ead18659fec94121545166'
-            'src/golem_creation_plan.rs'='b655857d0ff26b421ea307fda8ad0468bc8c24a6'
+            'src/golem_creation_plan.rs'='9d0e0795073cdbef45273c6bd816c6dc3244edbe'
           }
           foreach($entry in $hashes.GetEnumerator()){
             if((git hash-object $entry.Key) -cne $entry.Value){throw "Source identity: $($entry.Key)"}
@@ -51,6 +51,6 @@ jobs:
         run: |
           $out=@(cargo +stable test --locked --lib --features qa-golem-creation-plan golem_creation_plan:: -- --nocapture)
           $status=$LASTEXITCODE;$out|Write-Output
-          if($status -ne 0 -or -not ($out -cmatch '^(?:test golem_creation_plan::tests::golem_exact_candidate_geometry_residency_and_origin_exclusion \.\.\. )?GOLEM_CREATION_CANDIDATE_OK oriented_head_cases=192 strict_air=1 four_iron=1 plain_head_refused=1 cold_pending=1 no_load=1 pose_exact=1 origin_exclusion=1 mutation=0 server_order=unclaimed runtime_spawn=0$') -or -not ($out -cmatch '^test result: ok\. 1 passed; 0 failed;')){throw 'Candidate proof'}
+          if($status -ne 0 -or -not ($out -cmatch '^(?:test golem_creation_plan::tests::golem_exact_candidate_geometry_residency_and_origin_exclusion \.\.\. )?GOLEM_CREATION_CANDIDATE_OK oriented_head_cases=192 strict_air=1 four_iron=1 plain_head_refused=1 cold_pending=1 no_load=1 pose_exact=1 origin_exclusion=1 mutation=0 server_order=unclaimed runtime_spawn=0$') -or -not ($out -cmatch '^(?:test golem_creation_plan::tests::golem_exact_placement_order_snow_priority_and_nearby_head \.\.\. )?GOLEM_CREATION_SEARCH_OK x_fastest=1 first_direction=1 snow_first=1 snow_layer_refused=1 nearby_head=1 inverted=1 same_type_no_trigger=1 stale_refused=1 cold_pending=1 mutation=0 runtime_spawn=0$') -or -not ($out -cmatch '^test result: ok\. 2 passed; 0 failed;')){throw 'Candidate proof'}
       - name: Ordinary feature-off library
         run: cargo +stable check --locked --lib
