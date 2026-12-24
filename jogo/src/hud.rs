@@ -11,7 +11,10 @@
 //! ícone do pacote, até 1536 (16×16 sem runs) — o buffer de HUD do
 //! render tem 262144 vértices para o baú cheio com pacote caber.
 
+// O mesmo layout sai da CPU e alimenta o buffer do HUD.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "render", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct HudVertex {
     /// Posição NDC: x/y em -1..1, origem no centro, y para cima.
     pub position: [f32; 2],
@@ -20,6 +23,12 @@ pub struct HudVertex {
 
 /// Retângulo NDC `(x0, y0, x1, y1)` (y0 embaixo, y1 em cima).
 pub type Rect = (f32, f32, f32, f32);
+
+#[path="hud_advancement.rs"]
+pub(crate) mod advancement_screen;
+
+#[path="hud_effect_overlay.rs"]
+pub mod effect_overlay;
 
 fn push_quad(verts: &mut Vec<HudVertex>, x0: f32, y0: f32, x1: f32, y1: f32, color: [f32; 4]) {
     let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y0), (x1, y1), (x0, y1)];
@@ -159,6 +168,8 @@ pub enum IconKind {
     Boots,
     Bow,
     Arrow,
+    Compass,
+    Shield,
     Egg,
     Bone,
     Paper,
@@ -267,6 +278,7 @@ pub fn classify_icon(hints: IconHints) -> IconKind {
     }
     let name = hints.name;
     let has = |needle: &str| name.contains(needle);
+    if name == "escudo" { return IconKind::Shield; }
     // Item de bloco de minério é cubo (isométrico com o tile do
     // minério), não a gema/material que ele dropa — sem isto,
     // "minerio de diamante/esmeralda/lapis" caía no ícone de gema e
@@ -1200,9 +1212,28 @@ const ICON_CRANK: [&str; 16] = [
     "................",
 ];
 
+const ICON_SHIELD: [&str; 16] = [
+    "................",
+    "...KKKKKKKKKK...",
+    "..KLLLLLLLLLLK..",
+    "..KLPPPPPPPPHK..",
+    "..KLPPPPPPPPHK..",
+    "..KLPPPPPPPPHK..",
+    "..KLPPKKKKPPHK..",
+    "..KLPPKHHKPPHK..",
+    "..KLPPKHHKPPHK..",
+    "..KLPPKKKKPPHK..",
+    "...KLPPPPPPHK...",
+    "...KLPPPPPPHK...",
+    "....KLPPPPHK....",
+    ".....KLLLLK.....",
+    "......KKKK......",
+    "................",
+];
+
 fn icon_pattern(kind: IconKind) -> Option<&'static [&'static str; 16]> {
     Some(match kind {
-        IconKind::Empty | IconKind::Block => return None,
+        IconKind::Empty | IconKind::Block | IconKind::Compass => return None,
         IconKind::Pickaxe => &ICON_PICKAXE,
         IconKind::Axe => &ICON_AXE,
         IconKind::Sword => &ICON_SWORD,
@@ -1227,6 +1258,7 @@ fn icon_pattern(kind: IconKind) -> Option<&'static [&'static str; 16]> {
         IconKind::Leggings => &ICON_LEGGINGS,
         IconKind::Boots => &ICON_BOOTS,
         IconKind::Bow => &ICON_BOW,
+        IconKind::Shield => &ICON_SHIELD,
         IconKind::Arrow => &ICON_ARROW,
         IconKind::Egg => &ICON_EGG,
         IconKind::Bone => &ICON_BONE,
@@ -1665,6 +1697,7 @@ pub fn push_item_icon(
     }
     match icon {
         IconKind::Empty | IconKind::Block => push_block_icon(verts, rect, primary, accent, tile),
+        IconKind::Compass => push_compass_icon(verts, rect, tile.min(31) as u8),
         kind => {
             if let Some(pattern) = icon_pattern(kind) {
                 let accent = accent.unwrap_or_else(|| default_accent(kind, primary));
@@ -1681,6 +1714,28 @@ pub fn push_item_icon(
             }
         }
     }
+}
+
+/// Mostrador simples com agulha legível no slot. São polígonos
+/// pequenos, sem rasterizar sprites ou alocar imagem por quadro.
+fn push_compass_icon(verts: &mut Vec<HudVertex>, rect: Rect, frame: u8) {
+    let center = ((rect.0 + rect.2) * 0.5, (rect.1 + rect.3) * 0.5);
+    let half = ((rect.2 - rect.0) * 0.5, (rect.3 - rect.1) * 0.5);
+    let pt = |x: f32, y: f32| (center.0 + x * half.0, center.1 + y * half.1);
+    let edges = [[-0.90, -0.42], [-0.42, -0.90], [0.42, -0.90], [0.90, -0.42],
+                 [0.90, 0.42], [0.42, 0.90], [-0.42, 0.90], [-0.90, 0.42]];
+    push_poly(verts, &edges.map(|[x, y]| pt(x, y)), [0.15, 0.18, 0.21, 1.0]);
+    push_poly(verts, &edges.map(|[x, y]| pt(x * 0.89, y * 0.89)), [0.72, 0.79, 0.83, 1.0]);
+    push_poly(verts, &edges.map(|[x, y]| pt(x * 0.71, y * 0.71)), [0.23, 0.31, 0.37, 1.0]);
+    let theta = f32::from(frame) * std::f32::consts::TAU / 32.0;
+    let (sx, cy) = theta.sin_cos();
+    let rim_a = pt(cy * 0.16, -sx * 0.16);
+    let rim_b = pt(-cy * 0.16, sx * 0.16);
+    push_tri(verts, rim_b, rim_a, pt(sx * 0.68, cy * 0.68), [1.0, 0.26, 0.22, 1.0]);
+    push_tri(verts, rim_a, rim_b, pt(-sx * 0.55, -cy * 0.55), [0.81, 0.91, 0.95, 1.0]);
+    let (x0, y0) = pt(-0.08, -0.08);
+    let (x1, y1) = pt(0.08, 0.08);
+    push_quad(verts, x0, y0, x1, y1, [0.16, 0.21, 0.25, 1.0]);
 }
 
 /// Geometria só do ícone (testes/prévia): vértices dentro de `rect`
@@ -2075,6 +2130,66 @@ fn push_crosshair(verts: &mut Vec<HudVertex>, aspect: f32) {
     }
 }
 
+fn push_baked_hud_sprite(v: &mut Vec<HudVertex>, rect: Rect, sprite: &crate::texpack::HudSpriteMesh) {
+    let dx = (rect.2 - rect.0) / sprite.width as f32;
+    let dy = (rect.3 - rect.1) / sprite.height as f32;
+    for run in &sprite.rects {
+        let [x0, y0, x1, y1] = run.xyxy;
+        push_quad(v, rect.0 + x0 as f32 * dx, rect.3 - y1 as f32 * dy,
+            rect.0 + x1 as f32 * dx, rect.3 - y0 as f32 * dy,
+            run.color.map(|c| c as f32 / 255.0));
+    }
+}
+
+// Ative somente depois do upload feito pelo renderer real. Exportadores
+// headless e testes que usam outros packs continuam com a malha em cores.
+static GPU_MENU_PACK: std::sync::OnceLock<&'static crate::texpack::TexturePack> = std::sync::OnceLock::new();
+
+#[cfg(feature="render")]
+pub(crate) fn enable_gpu_menu_pack(pack:&'static crate::texpack::TexturePack) {
+    let _ = GPU_MENU_PACK.set(pack);
+}
+
+fn push_menu_atlas_quad(v:&mut Vec<HudVertex>,rect:Rect,uv:[f32;4]) {
+    let [u0,v0,u1,v1]=uv;
+    let a=HudVertex {position:[rect.0,rect.1],color:[u0,v1,0.,-1.]};
+    let b=HudVertex {position:[rect.2,rect.1],color:[u1,v1,0.,-1.]};
+    let c=HudVertex {position:[rect.2,rect.3],color:[u1,v0,0.,-1.]};
+    let d=HudVertex {position:[rect.0,rect.3],color:[u0,v0,0.,-1.]};
+    v.extend([a,b,c,a,c,d]);
+}
+
+fn push_menu_atlas_icon(v:&mut Vec<HudVertex>,rect:Rect,name:Option<&str>,
+    pack:Option<&crate::texpack::TexturePack>) -> bool
+{
+    let Some((pack,name))=pack.zip(name) else {return false;};
+    if !GPU_MENU_PACK.get().is_some_and(|active|std::ptr::eq(*active,pack)) {return false;}
+    let Some(uv)=pack.menu_icon_atlas_uv(name) else {return false;};
+    push_menu_atlas_quad(v,rect,uv);
+    true
+}
+
+fn java_hotbar_sprites() -> Option<(&'static crate::texpack::HudSpriteMesh, &'static crate::texpack::HudSpriteMesh)> {
+    let sprites = crate::texpack::hud_sprites()?;
+    Some((sprites.hotbar.as_ref()?, sprites.hotbar_selection.as_ref()?))
+}
+
+pub fn build_java_hotbar_backdrop(aspect: f32, selected: usize) -> Option<Vec<HudVertex>> {
+    let (bar, selection) = java_hotbar_sprites()?;
+    let aspect = aspect.max(0.1);
+    let (_, bottom, _, slot_h, _) = hotbar_geometry(aspect);
+    let py = slot_h / 20.0;
+    let px = py / aspect;
+    let left = -91.0 * px;
+    let mut verts = Vec::with_capacity(6 * (bar.rects.len() + selection.rects.len()));
+    push_baked_hud_sprite(&mut verts, (left, bottom, -left, bottom + 22.0 * py), bar);
+    if selected < 9 {
+        let x = left + (20.0 * selected as f32 - 1.0) * px;
+        push_baked_hud_sprite(&mut verts, (x, bottom, x + 24.0 * px, bottom + 23.0 * py), selection);
+    }
+    Some(verts)
+}
+
 /// Geometria da hotbar (mira opcional + 9 slots). Compartilhada por
 /// `build_hud` (legado, só cores = blocos) e pelo HUD de survival.
 fn hotbar_geometry(aspect: f32) -> (f32, f32, f32, f32, f32) {
@@ -2151,6 +2266,8 @@ pub struct SlotView {
     pub color: Option<[f32; 4]>,
     pub count: u8,
     pub durability_frac: Option<f32>,
+    /// Linhas lógicas de decoração cooldown (0..16); zero não desenha.
+    pub cooldown_rows:u8,
     /// Encantado: moldura roxa brilhante + faíscas no slot.
     pub enchanted: bool,
     /// Desenho do item (ver `classify_icon` para o mapeamento a
@@ -2164,6 +2281,10 @@ pub struct SlotView {
     /// de texturas externo (`texpack`), quando houver um ao lado do
     /// executável. `None` = só ícone procedural.
     pub name: Option<&'static str>,
+    pub custom_name: Option<crate::item::ItemName>,
+    pub enchantments: crate::enchant::EnchantSet,
+    /// Enfeite de armadura da peça (faixa colorida + descrição).
+    pub trim: Option<crate::ferraria::Trim>,
 }
 
 impl SlotView {
@@ -2176,6 +2297,20 @@ impl SlotView {
             ..Default::default()
         }
     }
+}
+
+/// Slot extra independente da seleção da barra. Vazio não desenha.
+pub fn push_offhand_slot(verts: &mut Vec<HudVertex>, aspect: f32, view: SlotView, blocking: bool) {
+    if view.color.is_none() { return; }
+    let aspect = aspect.max(0.1);
+    let (left, bottom, width, height, gap) = hotbar_geometry(aspect);
+    let x = left - width - gap * 4.0;
+    if x < -0.99 { return; } // não sobrepõe slots em janela estreita
+    let rect = (x, bottom, x + width, bottom + height);
+    let frame = if blocking { SlotFrame::Selected }
+        else if view.enchanted { SlotFrame::Enchanted } else { SlotFrame::Normal };
+    push_slot_frame(verts, rect, aspect, frame, true, 0.0);
+    push_slot_contents(verts, rect, view, aspect);
 }
 
 /// Quantidade da pilha no canto do slot (fonte 5x11, alinhada à
@@ -2355,6 +2490,57 @@ fn push_pack_status_icon(
     true
 }
 
+fn push_food_status_icon(
+    v: &mut Vec<HudVertex>, rect: Rect, fill: f32, hunger_effect: bool,
+    sprites: Option<&crate::texpack::HudSprites>,
+) {
+    let drawn = sprites.is_some_and(|s| {
+        if hunger_effect {
+            let (Some(empty), Some(full), Some(half)) = (&s.food_hunger_container, &s.food_hunger_full, &s.food_hunger_half) else {
+                return false;
+            };
+            push_pack_status_icon(v, rect, Some(empty), Some(full), Some(half), fill)
+        } else {
+            push_pack_status_icon(v, rect, s.food_container.as_ref(), s.food_full.as_ref(), s.food_half.as_ref(), fill)
+        }
+    });
+    if !drawn {
+        let color = if hunger_effect { [0.43, 0.54, 0.26, 1.0] } else { [0.85, 0.52, 0.22, 1.0] };
+        push_status_icon(v, &DRUMSTICK, rect, fill, color);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn fome_hud_seleciona_sprites_locais_sem_trocar_hud_saudavel() {
+    use crate::texpack::{HudSprites,Image};
+    let pixel = |r,g,b| Some(Image {width:1,height:1,rgba:vec![r,g,b,255]});
+    let mut sprites = HudSprites { food_container: pixel(30,20,10), food_full: pixel(200,100,50),
+        food_half: pixel(180,90,40), food_hunger_container: pixel(20,30,10),
+        food_hunger_full: pixel(50,200,100), food_hunger_half: pixel(40,180,90),
+        ..Default::default() };
+    let rect = (0.,0.,1.,1.);
+    for (fill, healthy, sick) in [(0.,[30,20,10],[20,30,10]), (0.5,[180,90,40],[40,180,90]), (1.,[200,100,50],[50,200,100])] {
+        let mut normal=Vec::new();
+        let mut hungry=Vec::new();
+        push_food_status_icon(&mut normal,rect,fill,false,Some(&sprites));
+        push_food_status_icon(&mut hungry,rect,fill,true,Some(&sprites));
+        assert_eq!(normal.len(),hungry.len());
+        for (a,b) in normal.iter().zip(&hungry) { assert_eq!(a.position,b.position); }
+        let rgb = |v:&[HudVertex]| v.last().unwrap().color[..3].iter().map(|c|(c*255.).round() as u8).collect::<Vec<_>>();
+        assert_eq!(rgb(&normal),healthy);
+        assert_eq!(rgb(&hungry),sick);
+    }
+    // Uma textura ausente não deixa meia barra invisível.
+    sprites.food_hunger_half=None;
+    let mut fallback=Vec::new();
+    let mut expected=Vec::new();
+    push_food_status_icon(&mut fallback,rect,0.5,true,Some(&sprites));
+    push_food_status_icon(&mut expected,rect,0.5,true,None);
+    assert_eq!(fallback,expected);
+    println!("HUNGER_HUD_DRAW_OK states=3 fallback=1");
+}
+
 /// Bolhas de ar (submerso): 10 bolhas acima da fileira da fome,
 /// alinhadas à direita como ela. `air_points` 0..20 (como vida/fome;
 /// ímpar = meia bolha apagada à direita). Quem chama só inclui
@@ -2418,104 +2604,168 @@ pub fn build_survival_hud_timed(
     xp_level: u32,
     time_secs: f32,
 ) -> Vec<HudVertex> {
+    build_survival_hud_layered(aspect, selected, hotbar, health, hunger, break_progress,
+        creative, xp_fraction, xp_level, time_secs, false, None)
+}
+
+/// Cache limitado à geometria estática dos nove conteúdos e da linha
+/// de estado. O brilho animado das molduras e as barras de quebra
+/// continuam sendo desenhados a cada quadro, sem diminuir a frequência.
+#[derive(Default)]
+pub struct SurvivalHudCache {
+    slots: [HudSlotCache; 9],
+    status: HudStatusCache,
+}
+
+#[derive(Default)]
+struct HudSlotCache {
+    key: Option<(Rect, SlotView, f32, bool)>,
+    vertices: Vec<HudVertex>,
+}
+
+#[derive(Default)]
+struct HudStatusCache {
+    key: Option<(f32, f32, f32, f32, u32, bool, f32, u32, HeartStyle)>,
+    vertices: Vec<HudVertex>,
+}
+
+impl SurvivalHudCache {
+    #[allow(clippy::too_many_arguments)]
+    pub fn build(
+        &mut self, aspect: f32, selected: usize, hotbar: [SlotView; 9],
+        health: f32, hunger: f32, break_progress: Option<f32>, creative: bool,
+        xp_fraction: f32, xp_level: u32, time_secs: f32, hunger_effect: bool,
+        absorption: f32, armor_points: u32, heart_style: HeartStyle, split_backdrop: Option<&mut bool>,
+    ) -> Vec<HudVertex> {
+        self.build_with_scratch(aspect,selected,hotbar,health,hunger,break_progress,creative,
+            xp_fraction,xp_level,time_secs,hunger_effect,absorption,armor_points,heart_style,split_backdrop,None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn build_with_scratch(
+        &mut self,aspect:f32,selected:usize,hotbar:[SlotView;9],
+        health:f32,hunger:f32,break_progress:Option<f32>,creative:bool,
+        xp_fraction:f32,xp_level:u32,time_secs:f32,hunger_effect:bool,
+        absorption:f32,armor_points:u32,heart_style:HeartStyle,split_backdrop:Option<&mut bool>,
+        scratch:Option<Vec<HudVertex>>,
+    )->Vec<HudVertex>{
+        build_survival_hud_inner(aspect,selected,hotbar,health,hunger,break_progress,creative,
+            xp_fraction,xp_level,time_secs,hunger_effect,absorption,armor_points,heart_style,
+            split_backdrop,Some(self),scratch)
+    }
+}
+
+fn push_hotbar_slot(
+    v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32, java_bar: bool,
+    cache: Option<&mut HudSlotCache>,
+) {
+    if let Some(cache) = cache {
+        let key = (rect, view, aspect, java_bar);
+        if cache.key != Some(key) {
+            cache.vertices.clear();
+            push_slot_contents_style(&mut cache.vertices, rect, view, aspect, java_bar);
+            cache.key = Some(key);
+        }
+        v.extend_from_slice(&cache.vertices);
+    } else {
+        push_slot_contents_style(v, rect, view, aspect, java_bar);
+    }
+}
+
+/// Com `split_backdrop`, só a barra estática vai para o buffer reaproveitado
+/// do renderer; a variante pública continua montando o HUD completo.
+pub(crate) fn build_survival_hud_layered(
+    aspect: f32,
+    selected: usize,
+    hotbar: [SlotView; 9],
+    health: f32,
+    hunger: f32,
+    break_progress: Option<f32>,
+    creative: bool,
+    xp_fraction: f32,
+    xp_level: u32,
+    time_secs: f32,
+    hunger_effect: bool,
+    split_backdrop: Option<&mut bool>,
+) -> Vec<HudVertex> {
+    build_survival_hud_inner(aspect, selected, hotbar, health, hunger,
+        break_progress, creative, xp_fraction, xp_level, time_secs,
+        hunger_effect, 0.0, 0, HeartStyle::Normal, split_backdrop, None,None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_survival_hud_inner(
+    aspect: f32,
+    selected: usize,
+    hotbar: [SlotView; 9],
+    health: f32,
+    hunger: f32,
+    break_progress: Option<f32>,
+    creative: bool,
+    xp_fraction: f32,
+    xp_level: u32,
+    time_secs: f32,
+    hunger_effect: bool,
+    absorption: f32,
+    armor_points: u32,
+    heart_style: HeartStyle,
+    split_backdrop: Option<&mut bool>,
+    mut cache: Option<&mut SurvivalHudCache>,
+    scratch:Option<Vec<HudVertex>>,
+) -> Vec<HudVertex> {
     let aspect = aspect.max(0.1);
-    let mut v = Vec::with_capacity(8192);
+    let mut v=scratch.unwrap_or_else(||Vec::with_capacity(8192));
+    v.clear();
+    if v.capacity()<8192{v.reserve(8192);}
     push_crosshair(&mut v, aspect);
 
     let (x_start, y_bottom, slot_w, slot_h, gap) = hotbar_geometry(aspect);
     let total_w = 9.0 * slot_w + 8.0 * gap;
 
-    // Hotbar: moldura bevel + ícone detalhado + número/durabilidade.
-    for (i, slot) in hotbar.iter().enumerate() {
-        let x0 = x_start + i as f32 * (slot_w + gap);
-        let rect = (x0, y_bottom, x0 + slot_w, y_bottom + slot_h);
-        let frame = if i == selected {
-            SlotFrame::Selected
-        } else if slot.enchanted {
-            SlotFrame::Enchanted
-        } else {
-            SlotFrame::Normal
-        };
-        push_slot_frame(&mut v, rect, aspect, frame, true, time_secs);
-        push_slot_contents(&mut v, rect, *slot, aspect);
+    if java_hotbar_sprites().is_some() {
+        if let Some(split) = split_backdrop {
+            *split = true;
+        } else if let Some(backdrop) = build_java_hotbar_backdrop(aspect, selected) {
+            v.extend(backdrop);
+        }
+        let w = slot_h / aspect;
+        let left = -4.5 * w;
+        let bottom = y_bottom + slot_h / 20.0;
+        for (i, slot) in hotbar.iter().enumerate() {
+            let x = left + i as f32 * w;
+            push_hotbar_slot(&mut v, (x, bottom, x + w, bottom + slot_h), *slot, aspect, true,
+                cache.as_deref_mut().map(|cache| &mut cache.slots[i]));
+        }
+    } else {
+        // Hotbar: moldura bevel + ícone detalhado + número/durabilidade.
+        for (i, slot) in hotbar.iter().enumerate() {
+            let x0 = x_start + i as f32 * (slot_w + gap);
+            let rect = (x0, y_bottom, x0 + slot_w, y_bottom + slot_h);
+            let frame = if i == selected {
+                SlotFrame::Selected
+            } else if slot.enchanted {
+                SlotFrame::Enchanted
+            } else {
+                SlotFrame::Normal
+            };
+            push_slot_frame(&mut v, rect, aspect, frame, true, time_secs);
+            push_hotbar_slot(&mut v, rect, *slot, aspect, false,
+                cache.as_deref_mut().map(|cache| &mut cache.slots[i]));
+        }
     }
 
     if !creative {
-        // Corações à esquerda, fome à direita, sobre a hotbar e acima
-        // da barra de XP (proporções vanilla, ver status_row_geometry).
-        let (icon_w, icon_h, step, y) = status_row_geometry(aspect);
-        let sprites = crate::texpack::hud_sprites();
-        for i in 0..10 {
-            let heart_fill = ((health - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
-            let hx = x_start + i as f32 * step;
-            let heart_rect = (hx, y, hx + icon_w, y + icon_h);
-            let drew_heart = sprites.is_some_and(|s| {
-                push_pack_status_icon(
-                    &mut v,
-                    heart_rect,
-                    s.heart_container.as_ref(),
-                    s.heart_full.as_ref(),
-                    s.heart_half.as_ref(),
-                    heart_fill,
-                )
-            });
-            if !drew_heart {
-                push_status_icon(&mut v, &HEART, heart_rect, heart_fill, [0.92, 0.16, 0.20, 1.0]);
+        if let Some(cache) = cache.as_deref_mut() {
+            let key = (aspect, health, hunger, xp_fraction, xp_level, hunger_effect, absorption, armor_points, heart_style);
+            if cache.status.key != Some(key) {
+                cache.status.vertices.clear();
+                push_survival_status(&mut cache.status.vertices, aspect, health, hunger,
+                    xp_fraction, xp_level, hunger_effect, absorption, armor_points, heart_style, x_start, y_bottom, slot_h, total_w);
+                cache.status.key = Some(key);
             }
-            let hunger_fill = ((hunger - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
-            let fx = x_start + total_w - icon_w - i as f32 * step;
-            let food_rect = (fx, y, fx + icon_w, y + icon_h);
-            let drew_food = sprites.is_some_and(|s| {
-                push_pack_status_icon(
-                    &mut v,
-                    food_rect,
-                    s.food_container.as_ref(),
-                    s.food_full.as_ref(),
-                    s.food_half.as_ref(),
-                    hunger_fill,
-                )
-            });
-            if !drew_food {
-                push_status_icon(&mut v, &DRUMSTICK, food_rect, hunger_fill, [0.85, 0.52, 0.22, 1.0]);
-            }
-        }
-
-        // Barra de XP logo acima da hotbar, com o nível no centro.
-        // Com pacote externo, fundo + progresso são os sprites
-        // dele (progresso recortado na fração); sem, a barra
-        // procedural de sempre.
-        let bar_y = y_bottom + slot_h + 0.016;
-        let bar_rect = (x_start, bar_y, x_start + total_w, bar_y + 0.016);
-        let xp_sprites = crate::texpack::hud_sprites()
-            .and_then(|s| Some((s.xp_background.as_ref()?, s.xp_progress.as_ref()?)));
-        match xp_sprites {
-            Some((background, progress)) => {
-                push_image(&mut v, bar_rect, background);
-                let fraction = xp_fraction.clamp(0.0, 1.0);
-                if fraction > 0.0 {
-                    // Região 0..fração mapeada no retângulo inteiro:
-                    // a largura desenhada sai fração × largura total.
-                    push_image_region(&mut v, bar_rect, progress, 0.0, fraction, None);
-                }
-            }
-            None => push_bar(&mut v, bar_rect, aspect, xp_fraction, [0.45, 0.95, 0.30, 0.95], 18),
-        }
-        // Nível com contorno escuro (desenha deslocado atrás).
-        for (dx, dy, color) in [
-            (0.0018, 0.0, [0.0, 0.0, 0.0, 0.9]),
-            (-0.0018, 0.0, [0.0, 0.0, 0.0, 0.9]),
-            (0.0, 0.0018, [0.0, 0.0, 0.0, 0.9]),
-            (0.0, 0.0, [0.55, 1.0, 0.35, 1.0]),
-        ] {
-            push_number_centered(
-                &mut v,
-                xp_level,
-                dx / aspect,
-                bar_y + 0.022 + dy,
-                0.010,
-                aspect,
-                color,
-            );
+            v.extend_from_slice(&cache.status.vertices);
+        } else {
+            push_survival_status(&mut v, aspect, health, hunger, xp_fraction,
+                xp_level, hunger_effect, absorption, armor_points, heart_style, x_start, y_bottom, slot_h, total_w);
         }
     }
 
@@ -2533,6 +2783,199 @@ pub fn build_survival_hud_timed(
         );
     }
     v
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_survival_status(
+    v: &mut Vec<HudVertex>, aspect: f32, health: f32, hunger: f32,
+    xp_fraction: f32, xp_level: u32, hunger_effect: bool, absorption: f32,
+    armor_points: u32, heart_style: HeartStyle,
+    x_start: f32, y_bottom: f32, slot_h: f32, total_w: f32,
+) {
+    // Corações à esquerda, fome à direita, sobre a hotbar e acima
+    // da barra de XP (proporções vanilla, ver status_row_geometry).
+    let (icon_w, icon_h, step, y) = status_row_geometry(aspect);
+    let sprites = crate::texpack::hud_sprites();
+    for i in 0..10 {
+        let heart_fill = ((health - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
+        let hx = x_start + i as f32 * step;
+        let heart_rect = (hx, y, hx + icon_w, y + icon_h);
+        push_health_heart(v,heart_rect,heart_fill,heart_style,sprites);
+        let hunger_fill = ((hunger - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
+        let fx = x_start + total_w - icon_w - i as f32 * step;
+        let food_rect = (fx, y, fx + icon_w, y + icon_h);
+        push_food_status_icon(v, food_rect, hunger_fill, hunger_effect, sprites);
+    }
+
+    // Os corações de absorção têm uma segunda fileira à esquerda;
+    // as bolhas e a fome permanecem no lado direito.
+    push_absorption_hearts_styled(v, aspect, absorption, heart_style, sprites);
+    push_armor_row(v, aspect, armor_points, absorption, sprites);
+
+    // Barra de XP logo acima da hotbar, com o nível no centro.
+    // Com pacote externo, fundo + progresso são os sprites
+    // dele (progresso recortado na fração); sem, a barra
+    // procedural de sempre.
+    let bar_y = y_bottom + slot_h + 0.016;
+    let bar_rect = (x_start, bar_y, x_start + total_w, bar_y + 0.016);
+    let xp_sprites = crate::texpack::hud_sprites()
+        .and_then(|s| Some((s.xp_background.as_ref()?, s.xp_progress.as_ref()?)));
+    match xp_sprites {
+        Some((background, progress)) => {
+            push_image(v, bar_rect, background);
+            let fraction = xp_fraction.clamp(0.0, 1.0);
+            if fraction > 0.0 {
+                // Região 0..fração mapeada no retângulo inteiro:
+                // a largura desenhada sai fração × largura total.
+                push_image_region(v, bar_rect, progress, 0.0, fraction, None);
+            }
+        }
+        None => push_bar(v, bar_rect, aspect, xp_fraction, [0.45, 0.95, 0.30, 0.95], 18),
+    }
+    // Nível com contorno escuro (desenha deslocado atrás).
+    for (dx, dy, color) in [
+        (0.0018, 0.0, [0.0, 0.0, 0.0, 0.9]),
+        (-0.0018, 0.0, [0.0, 0.0, 0.0, 0.9]),
+        (0.0, 0.0018, [0.0, 0.0, 0.0, 0.9]),
+        (0.0, 0.0, [0.55, 1.0, 0.35, 1.0]),
+    ] {
+        push_number_centered(
+            v,
+            xp_level,
+            dx / aspect,
+            bar_y + 0.022 + dy,
+            0.010,
+            aspect,
+            color,
+        );
+    }
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum HeartStyle { Normal, Poisoned, Withered }
+
+impl HeartStyle {
+    pub fn for_effects(effects:&crate::alchemy::EffectSet)->Self {
+        use crate::alchemy::EffectKind;
+        // A Java seleciona veneno antes de murcha quando ambos estão ativos.
+        if effects.has(EffectKind::Poison) {Self::Poisoned}
+        else if effects.has(EffectKind::Wither) {Self::Withered}
+        else {Self::Normal}
+    }
+}
+
+fn push_health_heart(
+    v:&mut Vec<HudVertex>,rect:Rect,fill:f32,style:HeartStyle,
+    sprites:Option<&crate::texpack::HudSprites>,
+) {
+    // A fileira saudável continua no caminho e cores anteriores.
+    let drew=sprites.is_some_and(|s|{
+        let (full,half)=match style {
+            HeartStyle::Normal=>(s.heart_full.as_ref(),s.heart_half.as_ref()),
+            HeartStyle::Poisoned=>(s.heart_poisoned_full.as_ref(),s.heart_poisoned_half.as_ref()),
+            HeartStyle::Withered=>(s.heart_withered_full.as_ref(),s.heart_withered_half.as_ref()),
+        };
+        if style!=HeartStyle::Normal && (full.is_none() || half.is_none()) {return false;}
+        push_pack_status_icon(v,rect,s.heart_container.as_ref(),full,half,fill)
+    });
+    if !drew {
+        let color=match style {
+            HeartStyle::Normal=>[0.92,0.16,0.20,1.],
+            HeartStyle::Poisoned=>[0.32,0.55,0.12,1.],
+            HeartStyle::Withered=>[0.20,0.20,0.23,1.],
+        };
+        push_status_icon(v,&HEART,rect,fill,color);
+    }
+}
+
+const ARMOR_HUD_ICON:[&str;9]=[
+    "..KK.KK..",".KLLKLLK.","KLLPPPLLK","KPPPpPPPK",".KPPpPPK.",
+    ".KPPpPPK.",".KpppppK.",".KpppppK.","..KKKKK.."
+];
+
+fn push_armor_row(
+    v:&mut Vec<HudVertex>,aspect:f32,points:u32,absorption:f32,
+    sprites:Option<&crate::texpack::HudSprites>,
+) {
+    if points==0 {return;}
+    let (x_start,_,_,slot_h,_)=hotbar_geometry(aspect);
+    let (icon_w,icon_h,step,y)=status_row_geometry(aspect);
+    // A fileira sobe acima dos corações dourados quando presentes;
+    // lado direito (ar/fome) mantém seu layout.
+    let row_height=slot_h*0.5;
+    let y=y+row_height*if absorption>0.0 {2.0}else{1.0};
+    for i in 0..10 {
+        let remaining=points.min(20).saturating_sub(i*2);
+        let x=x_start+i as f32*step;
+        let rect=(x,y,x+icon_w,y+icon_h);
+        let sprite=sprites.and_then(|s|match remaining {
+            0=>s.armor_empty.as_ref(),1=>s.armor_half.as_ref(),_=>s.armor_full.as_ref(),
+        });
+        if let Some(image)=sprite {push_image(v,rect,image);}
+        else {push_status_icon(v,&ARMOR_HUD_ICON,rect,(remaining as f32*0.5).min(1.),[0.79,0.83,0.88,1.]);}
+    }
+}
+
+#[cfg(test)]
+fn push_absorption_hearts(
+    v: &mut Vec<HudVertex>, aspect: f32, amount: f32,
+    sprites: Option<&crate::texpack::HudSprites>,
+) {
+    push_absorption_hearts_styled(v,aspect,amount,HeartStyle::Normal,sprites);
+}
+
+fn push_absorption_hearts_styled(
+    v: &mut Vec<HudVertex>, aspect: f32, amount: f32, style:HeartStyle,
+    sprites: Option<&crate::texpack::HudSprites>,
+) {
+    if !amount.is_finite() || amount <= 0.0 { return; }
+    let (x_start, _, _, slot_h, _) = hotbar_geometry(aspect);
+    let (icon_w, icon_h, step, y) = status_row_geometry(aspect);
+    let points = amount.ceil().min(20.0); // maçã normal: quatro pontos; encantada futura: 16.
+    let y = y + slot_h * (10.0 / 20.0);
+    for i in 0..(points / 2.0).ceil() as usize {
+        let fill = ((points - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
+        let x = x_start + i as f32 * step;
+        let rect = (x, y, x + icon_w, y + icon_h);
+        let drawn = sprites.is_some_and(|s| {
+            // Na Java a murcha também escurece os corações extras;
+            // veneno mantém a aparência dourada da absorção.
+            let (full,half)=if style==HeartStyle::Withered {(&s.heart_withered_full,&s.heart_withered_half)}
+                else {(&s.heart_absorbing_full,&s.heart_absorbing_half)};
+            let (Some(bg),Some(full),Some(half))=(&s.heart_container,full,half) else {return false;};
+            push_pack_status_icon(v,rect,Some(bg),Some(full),Some(half),fill)
+        });
+        if !drawn {
+            let color=if style==HeartStyle::Withered {[0.20,0.20,0.23,1.]}else{[1.0,0.74,0.10,1.0]};
+            push_status_icon(v,&HEART,rect,fill,color);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn absorcao_hud_usa_sprites_locais_e_some_quando_zero() {
+    use crate::texpack::{HudSprites,Image};
+    let pixel = |r,g,b|Some(Image {width:1,height:1,rgba:vec![r,g,b,255]});
+    let sprites=HudSprites {
+        heart_container:pixel(30,20,10),heart_absorbing_full:pixel(240,180,10),
+        heart_absorbing_half:pixel(200,140,20),..Default::default()
+    };
+    let mut v=Vec::new();
+    let aspect=16./9.;
+    push_absorption_hearts(&mut v,aspect,0.,Some(&sprites));
+    assert!(v.is_empty());
+    push_absorption_hearts(&mut v,aspect,2.2,Some(&sprites)); // três pontos no HUD
+    assert_eq!(v.len(),24);
+    let (_, _, _, y)=status_row_geometry(aspect);
+    assert!(v.iter().all(|p|p.position[1]>y));
+    let rgb=|p:&HudVertex|p.color[..3].iter().map(|c|(c*255.).round() as u8).collect::<Vec<_>>();
+    assert_eq!(rgb(&v[6]),[240,180,10]);
+    assert_eq!(rgb(&v[18]),[200,140,20]);
+    v.clear();
+    push_absorption_hearts(&mut v,aspect,4.,None);
+    assert!(!v.is_empty() && v.iter().all(|p|p.position[1]>y));
+    println!("ABSORPTION_HUD_OK golden_hearts=2 half=1 zero=0 local=1 fallback=1");
 }
 
 /// HUD de survival sem relógio (brilhos em fase estática). Para
@@ -2566,6 +3009,10 @@ pub fn build_survival_hud(
 /// Conteúdo do slot sobre a moldura: ícone com margem, quantidade
 /// no canto e barrinha de durabilidade embaixo.
 fn push_slot_contents(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32) {
+    push_slot_contents_style(verts, rect, view, aspect, false);
+}
+
+fn push_slot_contents_style(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32, java_bar: bool) {
     if view.color.is_none() {
         return;
     }
@@ -2576,9 +3023,38 @@ fn push_slot_contents(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, as
         // Ícone próprio (dot/máquina): o pacote não tem esses itens.
     } else {
         match view.name.and_then(crate::texpack::item_icon) {
+            Some(image) if java_bar => push_image(verts, icon_rect, image),
             Some(image) => push_pack_item_icon(verts, icon_rect, image),
             None => push_item_icon(verts, icon_rect, view.icon, view.color, view.accent, view.tile),
         }
+    }
+    push_slot_details(verts,rect,view,aspect);
+    push_cooldown_overlay(verts,icon_rect,view);
+}
+
+/// Decoração Java: retângulo branco ARGB 0x7fffffff ancorado na base
+/// do ícone lógico 16x16; restante arredondado para cima.
+fn push_cooldown_overlay(v:&mut Vec<HudVertex>,rect:Rect,view:SlotView){
+    if view.cooldown_rows==0 || view.color.is_none(){return;}
+    let rows=view.cooldown_rows.min(16);
+    push_quad(v,rect.0,rect.1,rect.2,rect.1+(rect.3-rect.1)*f32::from(rows)/16.,[1.,1.,1.,127./255.]);
+}
+
+fn push_slot_details(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32) {
+    // Faixa do enfeite: banda na cor do material sobre o ícone da
+    // peça (o padrão aparece na descrição; o desenho por padrão é
+    // simplificado de propósito).
+    if let Some(trim) = view.trim {
+        let c = trim.material_def().color;
+        let band_y = rect.3 - (rect.3 - rect.1) * 0.30;
+        push_quad(
+            verts,
+            rect.0 + (rect.2 - rect.0) * 0.14,
+            band_y,
+            rect.2 - (rect.2 - rect.0) * 0.14,
+            band_y + (rect.3 - rect.1) * 0.13,
+            [c[0], c[1], c[2], 0.95],
+        );
     }
     push_number(
         verts,
@@ -2618,13 +3094,172 @@ pub struct InventoryLayout {
     pub craft: Vec<Rect>,
     pub output: Rect,
     pub panel: Rect,
+    pub equipment: Option<[Rect; 5]>,
+    pub java_crafting: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiHit {
     Inventory(usize),
     Craft(usize),
+    Armor(usize),
+    Offhand,
     Output,
+}
+
+/// A aba pessoal do Criativo tem outra geometria, sem área de fabricação.
+pub struct CreativePersonalLayout {
+    pub items: InventoryLayout,
+    pub portrait: Rect,
+    pub discard: Rect,
+    pub catalog_tab: Rect,
+}
+
+pub fn creative_personal_layout(width: u32, height: u32) -> CreativePersonalLayout {
+    let width = width.max(1);
+    let height = height.max(1);
+    let auto = (width / 320).min(height / 240).max(1) as f32;
+    let scale = auto.min(width as f32 / 195.).min(height as f32 / 178.);
+    let (dx,dy) = (2.*scale / width as f32,2.*scale / height as f32);
+    let rect = |x:f32,y:f32,w:f32,h:f32| (
+        (x-97.5)*dx,(68.-y-h)*dy,(x+w-97.5)*dx,(68.-y)*dy,
+    );
+    let slot = |x,y| rect(x,y,16.,16.);
+    CreativePersonalLayout {
+        items: InventoryLayout {
+            panel: rect(0.,0.,195.,136.),
+            inventory: std::array::from_fn(|i| {
+                let y=if i<9 {112.} else {54.+((i-9)/9) as f32*18.};
+                slot(9.+(i%9) as f32*18.,y)
+            }),
+            equipment:Some([slot(54.,6.),slot(54.,33.),slot(108.,6.),slot(108.,33.),slot(35.,20.)]),
+            craft:Vec::new(),
+            output:(2.,2.,-2.,-2.),
+            java_crafting:false,
+        },
+        portrait: rect(73.,6.,32.,43.),
+        discard: slot(173.,112.),
+        catalog_tab: rect(111.,-20.,84.,20.),
+    }
+}
+
+pub fn creative_personal_tab(layout: &CreativeLayout) -> Rect {
+    CreativeTab::Personal.rect(layout.panel)
+}
+
+fn push_creative_tab(v:&mut Vec<HudVertex>,rect:Rect,label:&str,aspect:f32,hovered:bool) {
+    push_quad(v,rect.0,rect.1,rect.2,rect.3,if hovered {[0.28,0.36,0.45,1.]} else {[0.15,0.21,0.28,1.]});
+    push_text_centered(v,label,(rect.0+rect.2)*0.5,rect.3-(rect.3-rect.1)*0.22,
+        fit_px_h(label,(rect.2-rect.0)*0.88,(rect.3-rect.1)*0.10,aspect),
+        aspect,[0.96,0.97,0.98,1.]);
+}
+
+fn push_inventory_portrait(v:&mut Vec<HudVertex>,rect:Rect,look_x:f32,look_y:f32,
+    portrait:&crate::texpack::portrait::InventoryPortrait,equipment:&[SlotView;5],mouse_ndc:(f32,f32),
+) {
+    let x = (mouse_ndc.0-(rect.0+rect.2)*0.5)/look_x;
+    let y = (mouse_ndc.1-(rect.1+rect.3)*0.5)/look_y;
+    push_baked_hud_sprite(v,rect,portrait.sprite(x,y));
+    // A camada interna da calça vem antes das botas/peitoral.
+    for (i,name) in [(2,"calca de ferro"),(3,"botas de ferro"),
+        (1,"peitoral de ferro"),(0,"capacete de ferro")]
+    {
+        if equipment[i].name==Some(name) && equipment[i].color.is_some() {
+            if let Some(overlay)=portrait.iron_sprite(x,y,i) {
+                push_baked_hud_sprite(v,rect,overlay);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_creative_personal_ui(
+    aspect:f32,layout:&CreativePersonalLayout,inventory:&[SlotView;36],equipment:&[SlotView;5],
+    cursor:Option<SlotView>,mouse:(f32,f32),pack:Option<&crate::texpack::TexturePack>,
+) -> Vec<HudVertex> {
+    build_creative_personal_tabbed_ui(aspect,layout,inventory,equipment,cursor,mouse,pack,None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_creative_personal_tabbed_ui(
+    aspect:f32,layout:&CreativePersonalLayout,inventory:&[SlotView;36],equipment:&[SlotView;5],
+    cursor:Option<SlotView>,mouse:(f32,f32),pack:Option<&crate::texpack::TexturePack>,
+    tabs: Option<CreativeTabStyle<'_>>,
+) -> Vec<HudVertex> {
+    let mut v=Vec::with_capacity(4096);
+    let items=&layout.items;
+    let sprites=pack.map(|pack|pack.hud());
+    let panel=sprites.and_then(|s|s.creative_personal_panel.as_ref());
+    push_screen_veil(&mut v);
+    if let Some(panel)=panel {
+        push_baked_hud_sprite(&mut v,items.panel,panel);
+    } else {
+        push_panel(&mut v,items.panel,aspect);
+        let r=layout.portrait;
+        push_quad(&mut v,r.0,r.1,r.2,r.3,[0.04,0.05,0.06,1.]);
+        let r=layout.discard;
+        push_creative_tab(&mut v,r,"X",aspect,contains_slot(r,mouse));
+    }
+    if let Some(style) = tabs {
+        push_creative_category_tabs(&mut v, items.panel, style, mouse, aspect, pack);
+    } else {
+        push_creative_tab(&mut v,layout.catalog_tab,"Catálogo",aspect,contains_slot(layout.catalog_tab,mouse));
+    }
+    if let Some(p)=sprites.and_then(|s|s.inventory_portrait.as_ref()) {
+        let r=layout.portrait;
+        push_inventory_portrait(&mut v,r,(r.2-r.0)*0.36,(r.3-r.1)*0.35,p,equipment,mouse);
+    }
+    let mut hovered=None;
+    let mut slot = |r:Rect,view:SlotView,placeholder:Option<&crate::texpack::HudSpriteMesh>| {
+        if panel.is_none() {
+            push_creative_slot(&mut v,r,view,aspect,pack);
+        } else if let Some(pack)=pack {
+            push_java_inventory_item(&mut v,r,view,aspect,pack);
+        }
+        if let Some(sprite)=placeholder.filter(|_|view.color.is_none()) {
+            push_baked_hud_sprite(&mut v,r,sprite);
+        }
+        if contains_slot(r,mouse) {
+            push_quad(&mut v,r.0,r.1,r.2,r.3,[1.,1.,1.,0.40]);
+            hovered=Some(view);
+        }
+    };
+    for (&r,&view) in items.inventory.iter().zip(inventory) { slot(r,view,None); }
+    if let Some(rects)=items.equipment {
+        for (i,(r,&view)) in rects.into_iter().zip(equipment).enumerate() {
+            slot(r,view,sprites.and_then(|s|s.equipment_placeholders[i].as_ref()));
+        }
+    }
+    if let Some(view)=cursor {
+        let w=(items.inventory[0].2-items.inventory[0].0)*0.5;
+        let h=(items.inventory[0].3-items.inventory[0].1)*0.5;
+        let r=(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h);
+        if let Some(pack)=pack { push_java_inventory_item(&mut v,r,view,aspect,pack); }
+        else { push_catalog_item(&mut v,r,view,None); push_cooldown_overlay(&mut v,r,view); }
+    } else if let (Some(view),Some(pack))=(hovered,pack) {
+        push_java_item_tooltip(&mut v,items.panel,136.,mouse,view,pack,aspect);
+    }
+    v
+}
+
+#[test]
+fn aba_pessoal_criativa_alinha_slots_sem_fabricacao() {
+    let mid=|r:Rect|((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+    for (w,h) in [(800,480),(1280,720),(1920,1080),(800,240)] {
+        let l=creative_personal_layout(w,h);
+        for (i,&r) in l.items.inventory.iter().enumerate() {
+            assert_eq!(inventory_hit_test(&l.items,mid(r)),Some(UiHit::Inventory(i)));
+        }
+        for (i,r) in l.items.equipment.unwrap().into_iter().enumerate() {
+            let expected=if i<4 {UiHit::Armor(i)} else {UiHit::Offhand};
+            assert_eq!(inventory_hit_test(&l.items,mid(r)),Some(expected));
+        }
+        for r in [l.portrait,l.catalog_tab,l.discard] {
+            assert_eq!(inventory_hit_test(&l.items,mid(r)),None);
+            assert!(r.0>=-1. && r.1>=-1. && r.2<=1. && r.3<=1.);
+        }
+        assert!(l.items.craft.is_empty());
+    }
 }
 
 /// Layout da tela: crafting em cima (2x2 inventário, 3x3 bancada),
@@ -2672,13 +3307,57 @@ pub fn inventory_layout(aspect: f32, craft_width: usize, craft_height: usize) ->
 
     let pad_x = 0.03 / aspect;
     let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
-    InventoryLayout { inventory, craft, output, panel }
+    InventoryLayout { inventory, craft, output, panel, equipment: None, java_crafting:false }
+}
+
+/// Slots do inventário pessoal na mesma grade de pixels que o painel Java.
+pub fn java_inventory_layout(width: u32, height: u32) -> InventoryLayout {
+    java_fabrication_layout(width,height,false)
+}
+
+pub fn java_crafting_layout(width: u32, height: u32) -> InventoryLayout {
+    java_fabrication_layout(width,height,true)
+}
+
+fn java_fabrication_layout(width: u32, height: u32, bench:bool) -> InventoryLayout {
+    let width = width.max(1);
+    let height = height.max(1);
+    let auto = (width / 320).min(height / 240).max(1) as f32;
+    let scale = auto.min(width as f32 / 176.).min(height as f32 / 166.);
+    let x = 2. * scale / width as f32;
+    let y = 2. * scale / height as f32;
+    let rect = |px: f32, py: f32, w: f32, h: f32| (
+        (px - 88.) * x, (83. - py - h) * y,
+        (px + w - 88.) * x, (83. - py) * y,
+    );
+    let slot = |px, py| rect(px, py, 16., 16.);
+    InventoryLayout {
+        inventory: std::array::from_fn(|i| {
+            let col = (i % 9) as f32;
+            let row = if i < 9 { 142. } else { 84. + ((i - 9) / 9) as f32 * 18. };
+            slot(8. + col * 18., row)
+        }),
+        craft: if bench {
+            (0..9).map(|i| slot(30.+(i%3) as f32*18.,17.+(i/3) as f32*18.)).collect()
+        } else { vec![slot(98.,18.),slot(116.,18.),slot(98.,36.),slot(116.,36.)] },
+        output: if bench { slot(124.,35.) } else { slot(154.,28.) },
+        panel: rect(0., 0., 176., 166.),
+        equipment: (!bench).then(|| [slot(8.,8.),slot(8.,26.),slot(8.,44.),slot(8.,62.),slot(77.,62.)]),
+        java_crafting:bench,
+    }
 }
 
 pub fn inventory_hit_test(layout: &InventoryLayout, mouse_ndc: (f32, f32)) -> Option<UiHit> {
     let inside = |r: &Rect| {
         mouse_ndc.0 >= r.0 && mouse_ndc.0 <= r.2 && mouse_ndc.1 >= r.1 && mouse_ndc.1 <= r.3
     };
+    if let Some(equipment) = &layout.equipment {
+        for (i, rect) in equipment.iter().enumerate() {
+            if inside(rect) {
+                return Some(if i < 4 { UiHit::Armor(i) } else { UiHit::Offhand });
+            }
+        }
+    }
     if inside(&layout.output) {
         return Some(UiHit::Output);
     }
@@ -2791,22 +3470,324 @@ pub fn build_inventory_ui_timed(
     mouse_ndc: (f32, f32),
     time_secs: f32,
 ) -> Vec<HudVertex> {
+    build_inventory_ui_timed_with_pack(aspect, layout, inventory, craft, output,
+        cursor, mouse_ndc, time_secs, crate::texpack::global())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_inventory_ui_timed_with_pack(
+    aspect: f32, layout: &InventoryLayout, inventory: &[SlotView; 36], craft: &[SlotView],
+    output: SlotView, cursor: Option<SlotView>, mouse_ndc: (f32, f32), time_secs: f32,
+    pack: Option<&crate::texpack::TexturePack>,
+) -> Vec<HudVertex> {
     let aspect = aspect.max(0.1);
     let mut v = Vec::with_capacity(2048);
     push_screen_veil(&mut v);
-    let p = layout.panel;
-    push_panel(&mut v, p, aspect);
-    for (i, rect) in layout.inventory.iter().enumerate() {
-        push_slot_timed(&mut v, *rect, inventory[i], aspect, false, time_secs);
+    push_panel(&mut v, layout.panel, aspect);
+    // Fundo e ícone são independentes: um pacote sem gui/inventory.png
+    // ainda pode conter os modelos e texturas originais dos itens.
+    let mut slot = |rect: Rect, view: SlotView, highlight: bool| {
+        let frame = if highlight { SlotFrame::Highlight }
+            else if view.enchanted { SlotFrame::Enchanted } else { SlotFrame::Normal };
+        push_slot_frame(&mut v, rect, aspect, frame, false, time_secs);
+        if view.color.is_none() { return; }
+        let dx = (rect.2-rect.0)*0.11;
+        let dy = (rect.3-rect.1)*0.11;
+        push_menu_item_visual(&mut v, (rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy), view, pack);
+        push_slot_details(&mut v, rect, view, aspect);
+        push_cooldown_overlay(&mut v,(rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy),view);
+    };
+    for (&rect,&view) in layout.inventory.iter().zip(inventory) {
+        slot(rect, view, false);
     }
-    for (i, rect) in layout.craft.iter().enumerate() {
-        push_slot_timed(&mut v, *rect, craft.get(i).copied().unwrap_or_default(), aspect, false, time_secs);
+    for (i, &rect) in layout.craft.iter().enumerate() {
+        slot(rect, craft.get(i).copied().unwrap_or_default(), false);
     }
-    push_slot_timed(&mut v, layout.output, output, aspect, output.color.is_some(), time_secs);
-    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    slot(layout.output, output, output.color.is_some());
+    push_cursor_with_icon(&mut v, cursor, mouse_ndc, aspect,
+        |v, rect, view| push_menu_item_visual(v, rect, view, pack));
     v
 }
 
+
+fn inventory_font_width(text: &str, font: &std::collections::HashMap<char, crate::texpack::HudSpriteMesh>) -> Option<f32> {
+    text.chars().try_fold(0., |width, ch| Some(width + font.get(&ch)?.width as f32 + 1.))
+}
+
+fn push_inventory_font(v: &mut Vec<HudVertex>, text: &str, origin: (f32,f32),
+    px: (f32,f32), color: [f32;4], font: &std::collections::HashMap<char, crate::texpack::HudSpriteMesh>)
+{
+    let (mut x,top) = origin;
+    let (dx,dy) = px;
+    for ch in text.chars() {
+        let Some(glyph) = font.get(&ch) else { return; };
+        for r in &glyph.rects {
+            let [x0,y0,x1,y1] = r.xyxy;
+            push_quad(v, x+x0 as f32*dx, top-y1 as f32*dy, x+x1 as f32*dx,
+                top-y0 as f32*dy, [color[0],color[1],color[2],color[3]*r.color[3] as f32/255.]);
+        }
+        x += (glyph.width as f32 + 1.)*dx;
+    }
+}
+
+fn push_java_inventory_label(v: &mut Vec<HudVertex>, panel: Rect, aspect: f32,
+    font: &std::collections::HashMap<char, crate::texpack::HudSpriteMesh>,
+    label:&str, pos:[f32;2],
+)
+{
+    push_java_panel_label(v,panel,aspect,font,label,pos,166.);
+}
+
+fn push_java_panel_label(v:&mut Vec<HudVertex>,panel:Rect,aspect:f32,
+    font:&std::collections::HashMap<char,crate::texpack::HudSpriteMesh>,
+    label:&str,pos:[f32;2],height:f32,
+) {
+    let dy = (panel.3-panel.1)/height;
+    let dx = (panel.2-panel.0)/176.;
+    let x = panel.0+pos[0]*dx;
+    let top = panel.3-pos[1]*dy;
+    let color = [0.25,0.25,0.25,1.];
+    if let Some(width) = inventory_font_width(label, font) {
+        push_inventory_font(v,label,(x,top),(dx*(74./width).min(1.),dy),color,font);
+    } else {
+        // O font helper da casa recebe 1/5 da altura nominal, não pixels.
+        let unit = fit_px_h(label,74.*dx,7.*dy/5.,aspect);
+        push_text_pass(v,label,x,top-1.5*dy,unit,aspect,color);
+    }
+}
+
+fn push_menu_item_visual(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
+    pack: Option<&crate::texpack::TexturePack>,
+) {
+    if let Some(mesh) = pack.and_then(|p| compass_inventory_sprite(view,p)) {
+        push_baked_hud_sprite(v, rect, mesh);
+    } else if !view.name.is_some_and(|name| push_own_icon(v, rect, name)) {
+        if push_menu_atlas_icon(v,rect,view.name,pack) { return; }
+        match pack.and_then(|p| view.name.and_then(|name| p.inventory_model_sprite(name))) {
+            Some(mesh) => push_baked_hud_sprite(v, rect, mesh),
+            None => {
+                match pack.and_then(|p| view.name.and_then(|name| p.inventory_icon(name))) {
+                    Some(image) => push_image(v, rect, image),
+                    None => push_item_icon(v, rect, view.icon, view.color, view.accent, view.tile),
+                }
+            }
+        }
+    }
+}
+
+fn push_java_inventory_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32,
+    pack: &crate::texpack::TexturePack)
+{
+    if view.color.is_none() { return; }
+    push_menu_item_visual(v, rect, view, Some(pack));
+    let dx = (rect.2-rect.0)/16.;
+    let dy = (rect.3-rect.1)/16.;
+    if let Some(frac) = view.durability_frac.filter(|f| *f < 1.) {
+        let frac = frac.clamp(0.,1.);
+        let filled = (13.*frac).round();
+        push_quad(v,rect.0+2.*dx,rect.1+dy,rect.0+15.*dx,rect.1+3.*dy,[0.,0.,0.,1.]);
+        if filled > 0. {
+            let rgb = inventory_wear_color(frac);
+            push_quad(v,rect.0+2.*dx,rect.1+2.*dy,rect.0+(2.+filled)*dx,rect.1+3.*dy,rgb);
+        }
+    }
+    if view.count > 1 {
+        let label = view.count.to_string();
+        let font = &pack.hud().inventory_font;
+        if let Some(width) = inventory_font_width(&label,font) {
+            let x = rect.2-(width-1.)*dx;
+            let top = rect.1+8.*dy;
+            push_inventory_font(v,&label,(x+dx,top-dy),(dx,dy),[0.25,0.25,0.25,1.],font);
+            push_inventory_font(v,&label,(x,top),(dx,dy),[1.,1.,1.,1.],font);
+        } else {
+            push_number(v,view.count,rect.2,rect.1+dy,7.*dy/5.,aspect,[1.,1.,1.,1.]);
+        }
+    }
+    push_cooldown_overlay(v,rect,view);
+}
+
+/// Tooltip de item nas telas Java. Posicionamento em pixels lógicos
+/// do próprio painel, com bordas protegidas nas janelas estreitas.
+fn push_java_item_tooltip(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32,
+    mouse:(f32,f32),view:SlotView,pack:&crate::texpack::TexturePack,aspect:f32)
+{
+    push_java_item_tooltip_with_data(v,panel,panel_h,mouse,view,&pack.hud().inventory_font,aspect,crate::vanilla_data::global());
+}
+
+fn push_java_item_tooltip_with_data(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32,
+    mouse:(f32,f32),view:SlotView,font:&std::collections::HashMap<char,crate::texpack::HudSpriteMesh>,aspect:f32,data:Option<&crate::vanilla_data::VanillaData>)
+{
+    if view.color.is_none() { return; }
+    let custom=view.custom_name;
+    let label=if let Some(label)=custom.as_ref().filter(|label|!label.is_empty()) { label.as_str() }
+        else {
+            let Some(name)=view.name.or_else(||(view.icon==IconKind::Compass).then_some("bussola")) else { return; };
+            data.map(|data|data.display_name_or(name))
+                .unwrap_or_else(||crate::vanilla_data::own_display_name(name).unwrap_or(name))
+        };
+    #[cfg(feature="experimental-jukebox")]
+    let lore=view.name.and_then(|name|data.and_then(|d|d.jukebox_texts.description_for_label(name)));
+    #[cfg(not(feature="experimental-jukebox"))]
+    let lore:Option<&str>=None;
+    let arrow_lore=view.name.and_then(crate::tipped_arrow::item_for_name).and_then(crate::tipped_arrow::effect).map(|e|{
+        let key=crate::tipped_arrow::effect_translation_key(e.kind);
+        let name=data.and_then(|d|d.display_name(key)).unwrap_or(e.kind.name());
+        let rank=match e.amplifier{0=>"",1=>" II",3=>" IV",_=>""};
+        if e.kind.is_instant(){format!("{name}{rank}")}else{
+            let seconds=e.ticks/20;format!("{name}{rank} ({}:{:02})",seconds/60,seconds%60)
+        }
+    });
+    let lingering_lore=view.name.and_then(crate::lingering::item_for_name).and_then(crate::lingering::effect).map(|(kind,amp,ticks)|{
+        let key=crate::tipped_arrow::effect_translation_key(kind);
+        let name=data.and_then(|d|d.display_name(key)).unwrap_or(kind.name());
+        let rank=match amp{0=>"",1=>" II",3=>" IV",_=>""};let seconds=ticks/20;
+        format!("{name}{rank} ({}:{:02})",seconds/60,seconds%60)
+    });
+    let lore=arrow_lore.as_deref().or(lingering_lore.as_deref()).or(lore);
+    let mut enchantments=view.enchantments.iter().map(|(e,level)| {
+        let name=data.and_then(|data|data.display_name(e.translation_key())).unwrap_or(e.def().name);
+        let level=match level { 1=>"I",2=>"II",3=>"III",4=>"IV",5=>"V",_=>"?" };
+        format!("{name} {level}")
+    }).collect::<Vec<_>>();
+    // Enfeite como no clássico: padrão e material em linhas próprias.
+    if let Some(trim)=view.trim {
+        enchantments.push(format!("Enfeite {}", trim.pattern_def().name));
+        enchantments.push(format!("Material: {}", trim.material_def().name));
+    }
+    let px=(panel.2-panel.0)/176.;
+    let py=(panel.3-panel.1)/panel_h;
+    if !(px>0. && py>0. && mouse.0.is_finite() && mouse.1.is_finite()) { return; }
+    let measure=|text:&str|inventory_font_width(text,font).unwrap_or(text.chars().count() as f32*6.);
+    let max=enchantments.iter().map(|s|measure(s)).chain(lore.map(measure)).fold(measure(label),f32::max);
+    let logical_height=14.+9.*(enchantments.len()+usize::from(lore.is_some())) as f32;
+    let Some(rect)=java_tooltip_rect_height(mouse,(px,py),max,logical_height) else { return; };
+    let (l,b,r,t)=rect;
+    let dy=py.min((t-b)/logical_height);
+    let border=[0.23,0.09,0.34,1.];
+    push_quad(v,l,b,r,t,border);
+    push_quad(v,l+px,b+dy,r-px,t-dy,[0.055,0.022,0.080,0.98]);
+    let width=r-l-6.*px;
+    let mut line=|label:&str,offset:f32,color:[f32;4]| {
+        let top=t-(3.+offset)*dy;
+        if let Some(logical)=inventory_font_width(label,font) {
+            let scale=px.min(width/logical.max(1.));
+            push_inventory_font(v,label,(l+3.*px+scale,top-dy),(scale,dy),[0.21,0.21,0.21,1.],font);
+            push_inventory_font(v,label,(l+3.*px,top),(scale,dy),color,font);
+        } else {
+            push_text_fitted(v,label,l+3.*px,top,7.*dy/5.,width,aspect,color);
+        }
+    };
+    line(label,0.,[1.;4]);
+    if let Some(lore)=lore{line(lore,9.,[0.68,0.68,0.68,1.]);}
+    for (i,enchant) in enchantments.iter().enumerate() {
+        line(enchant,9.*(i+1+usize::from(lore.is_some())) as f32,[0.68,0.68,0.68,1.]);
+    }
+}
+
+pub fn java_tooltip_rect(mouse:(f32,f32),pixel:(f32,f32),text_w:f32)->Option<Rect> {
+    java_tooltip_rect_height(mouse,pixel,text_w,14.)
+}
+
+fn java_tooltip_rect_height(mouse:(f32,f32),pixel:(f32,f32),text_w:f32,text_h:f32)->Option<Rect> {
+    let (px,py)=pixel;
+    if !(px.is_finite() && py.is_finite() && px>0. && py>0. && text_w.is_finite()
+        && mouse.0.is_finite() && mouse.1.is_finite()) { return None; }
+    let pad_x=(2.*px).min(0.12);
+    let pad_y=(2.*py).min(0.12);
+    let width=((text_w.max(1.)+8.)*px).min(2.-2.*pad_x);
+    let height=(text_h*py).min(2.-2.*pad_y);
+    let mut x=mouse.0+10.*px;
+    if x+width>1.-pad_x { x=mouse.0-10.*px-width; }
+    let min_x=-1.+pad_x;
+    let x=x.clamp(min_x,(1.-pad_x-width).max(min_x));
+    let max_y=1.-pad_y;
+    let top=(mouse.1+8.*py).clamp((-1.+pad_y+height).min(max_y),max_y);
+    Some((x,top-height,x+width,top))
+}
+
+fn contains_slot(rect:Rect,mouse:(f32,f32))->bool {
+    (rect.0..=rect.2).contains(&mouse.0) && (rect.1..=rect.3).contains(&mouse.1)
+}
+
+fn inventory_wear_color(frac: f32) -> [f32;4] {
+    let hue = frac * 2.;
+    if hue < 1. {[1.,hue,0.,1.]} else {[2.-hue,1.,0.,1.]}
+}
+
+/// Não desenha molduras por cima do painel: a textura e os cliques
+/// compartilham exatamente a mesma grade.
+#[allow(clippy::too_many_arguments)]
+pub fn build_java_inventory_ui(
+    aspect: f32, layout: &InventoryLayout, inventory: &[SlotView; 36],
+    craft: &[SlotView], output: SlotView, equipment: &[SlotView; 5],
+    cursor: Option<SlotView>, mouse_ndc: (f32, f32),
+) -> Option<Vec<HudVertex>> {
+    build_java_inventory_ui_with_pack(aspect,layout,inventory,craft,output,equipment,cursor,mouse_ndc,
+        crate::texpack::global()?)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_java_inventory_ui_with_pack(
+    aspect: f32, layout: &InventoryLayout, inventory: &[SlotView; 36],
+    craft: &[SlotView], output: SlotView, equipment: &[SlotView; 5],
+    cursor: Option<SlotView>, mouse_ndc: (f32, f32), pack: &crate::texpack::TexturePack,
+) -> Option<Vec<HudVertex>> {
+    let sprites = pack.hud();
+    let panel = if layout.java_crafting {
+        sprites.crafting_panel.as_ref()?
+    } else {
+        layout.equipment.as_ref()?;
+        sprites.inventory_panel.as_ref()?
+    };
+    let mut v = Vec::with_capacity(panel.rects.len() * 6 + 2048);
+    push_screen_veil(&mut v);
+    push_baked_hud_sprite(&mut v, layout.panel, panel);
+    let label_pos=if layout.java_crafting { [28.,6.] } else { [97.,7.] };
+    push_java_inventory_label(&mut v,layout.panel,aspect,&sprites.inventory_font,"Fabricação",label_pos);
+    if layout.java_crafting {
+        push_java_inventory_label(&mut v,layout.panel,aspect,&sprites.inventory_font,"Inventário",[8.,73.]);
+    }
+    if let Some(portrait) = sprites.inventory_portrait.as_ref().filter(|_| !layout.java_crafting) {
+        // Área preta interna da textura Java; não cobre slots ou cliques.
+        let (left, bottom, right, top) = layout.panel;
+        let dx = (right-left)/176.;
+        let dy = (top-bottom)/166.;
+        let rect = (left+26.*dx, top-78.*dy, left+75.*dx, top-8.*dy);
+        push_inventory_portrait(&mut v,rect,18.*dx,23.*dy,portrait,equipment,mouse_ndc);
+    }
+    let mut hovered=None;
+    let mut item = |rect: Rect, view: SlotView, placeholder: Option<&crate::texpack::HudSpriteMesh>| {
+        if let Some(sprite) = placeholder.filter(|_| view.color.is_none()) {
+            push_baked_hud_sprite(&mut v, rect, sprite);
+        }
+        push_java_inventory_item(&mut v, rect, view, aspect, pack);
+        if contains_slot(rect,mouse_ndc) {
+            push_quad(&mut v, rect.0, rect.1, rect.2, rect.3, [1.,1.,1.,0.40]);
+            hovered=Some(view);
+        }
+    };
+    for (&rect, &view) in layout.inventory.iter().zip(inventory) { item(rect, view, None); }
+    for (&rect, &view) in layout.craft.iter().zip(craft) { item(rect, view, None); }
+    item(layout.output, output, None);
+    if let Some(equipment_rects)=&layout.equipment {
+        for (i, (&rect, &view)) in equipment_rects.iter().zip(equipment).enumerate() {
+            item(rect, view, sprites.equipment_placeholders[i].as_ref());
+        }
+    }
+    if let Some(view) = cursor {
+        let w = layout.inventory[0].2-layout.inventory[0].0;
+        let h = layout.inventory[0].3-layout.inventory[0].1;
+        let (x,y) = mouse_ndc;
+        push_java_inventory_item(&mut v,(x-w/2.,y-h/2.,x+w/2.,y+h/2.),view,aspect,pack);
+    }
+    if cursor.is_none() {
+        if let Some(view)=hovered { push_java_item_tooltip(&mut v,layout.panel,166.,mouse_ndc,view,pack,aspect); }
+    }
+    Some(v)
+}
+
+#[path = "hud_recipe_book.rs"]
+pub mod recipe_book;
 
 // ---- inventário criativo: catálogo completo paginado + busca ----
 //
@@ -2819,6 +3800,11 @@ pub fn build_inventory_ui_timed(
 // catálogo e filtro são puros; a casca traduz clique/tecla.
 
 /// Colunas da grade do catálogo criativo (igual à hotbar).
+#[path = "hud_creative_tabs.rs"]
+mod creative_tabs;
+pub use creative_tabs::{creative_tab_hit, creative_tab_offers, CreativeTab, CREATIVE_TABS};
+type CreativeTabStyle<'a> = (CreativeTab, &'a [SlotView; CREATIVE_TABS.len()]);
+
 pub const CREATIVE_COLS: usize = 9;
 /// Linhas do catálogo por página.
 pub const CREATIVE_ROWS: usize = 5;
@@ -2832,6 +3818,10 @@ pub const CREATIVE_PAGE_SIZE: usize = CREATIVE_COLS * CREATIVE_ROWS;
 pub fn creative_catalog(registry: &crate::item::ItemRegistry) -> Vec<crate::item::ItemId> {
     let mut catalog: Vec<crate::item::ItemId> = Vec::with_capacity(registry.len());
     for id in registry.ids() {
+        // A definição do livro não representa um livro válido sem o
+        // encantamento armazenado; creative_offers monta variantes válidas.
+        if matches!(id, crate::item::ITEM_SHULKER_BOX | crate::item::ITEM_ENCHANTED_BOOK) { continue; }
+        if crate::item::canonical_item_id(id) != id { continue; }
         if !catalog.contains(&id) {
             catalog.push(id);
         }
@@ -2881,6 +3871,91 @@ pub fn creative_filter(
         .collect()
 }
 
+/// Uma entrada da grade, não apenas um ID: livros armazenam o
+/// encantamento e o nível em cada pilha, e nunca aparecem vazios.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreativeOffer {
+    Item(crate::item::ItemId),
+    Book(crate::enchant::Enchantment, u8),
+}
+
+impl CreativeOffer {
+    pub fn name(
+        self, items: &crate::item::ItemRegistry,
+        display_name: &dyn for<'a> Fn(&'a str) -> &'a str,
+    ) -> Option<String> {
+        use crate::item::ITEM_ENCHANTED_BOOK;
+        match self {
+            Self::Item(id) => Some(display_name(items.get(id)?.name).to_owned()),
+            Self::Book(enchant, level) => {
+                let book = display_name(items.get(ITEM_ENCHANTED_BOOK)?.name);
+                let levels = ["","I","II","III","IV","V"];
+                Some(format!("{book}: {} {}", enchant.def().name, levels.get(usize::from(level))?))
+            }
+        }
+    }
+
+    pub fn pick(
+        self, cursor: Option<crate::item::ItemStack>, items: &crate::item::ItemRegistry,
+        right_button: bool,
+    ) -> Option<crate::item::ItemStack> {
+        use crate::item::{ItemStack, ITEM_ENCHANTED_BOOK};
+        if cursor.is_some_and(|s|s.hive_payload.is_some()){return cursor;}
+        match self {
+            Self::Item(id) => creative_pick(cursor, items, id, right_button),
+            Self::Book(enchant, level) => {
+                if !(1..=enchant.def().max_level).contains(&level) { return None; }
+                // Livro não empilha: escolher outro nível troca a variante,
+                // mesmo quando o ID do item é o mesmo.
+                let mut stack = ItemStack::new(items, ITEM_ENCHANTED_BOOK, 1);
+                stack.enchants.set(enchant, level);
+                Some(stack)
+            }
+        }
+    }
+}
+
+pub fn creative_offers(
+    items: &crate::item::ItemRegistry, query: &str,
+    display_name: &dyn for<'a> Fn(&'a str) -> &'a str,
+) -> Vec<CreativeOffer> {
+    let catalog = creative_catalog(items);
+    let mut out: Vec<_> = creative_filter(&catalog, items, query, display_name).into_iter()
+        .map(CreativeOffer::Item).collect();
+    let needle = normalize_search(query);
+    for def in crate::enchant::ENCHANT_DEFS {
+        for level in 1..=def.max_level {
+            let book = CreativeOffer::Book(def.enchant, level);
+            if needle.is_empty() || book.name(items, display_name).is_some_and(|name|
+                normalize_search(&name).contains(&needle)) {
+                out.push(book);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[test]
+fn criativo_lista_livros_validos_e_troca_variante_sem_empilhar() {
+    use crate::{enchant::{Enchantment, ENCHANT_DEFS}, item::{ItemRegistry, ITEM_ENCHANTED_BOOK}};
+    let items = ItemRegistry::new();
+    let local = str::trim;
+    let book = |rank| CreativeOffer::Book(Enchantment::Sharpness, rank);
+    assert_eq!(creative_offers(&items, "AFIACAO", &local), (1..=5).map(book).collect::<Vec<_>>());
+    assert_eq!(creative_offers(&items, "afiacao iv", &local), [book(4)]);
+    let books = creative_offers(&items, "livro encantado", &local);
+    assert_eq!(books.len(), ENCHANT_DEFS.iter().map(|d| usize::from(d.max_level)).sum::<usize>());
+    assert!(!creative_catalog(&items).contains(&ITEM_ENCHANTED_BOOK), "não cadastrar livro vazio");
+    let first = book(2).pick(None, &items, false).unwrap();
+    let second = book(4).pick(Some(first), &items, true).unwrap();
+    assert_eq!(first.enchants.level(Enchantment::Sharpness), 2);
+    assert_eq!(second.enchants.level(Enchantment::Sharpness), 4);
+    assert_eq!(first.count, 1);
+    assert_eq!(second.count, 1);
+    assert!(book(0).pick(None, &items, false).is_none());
+}
+
 /// Pegar item da grade criativa para o cursor (lógica pura):
 /// clique esquerdo pega a pilha cheia (`max_stack`), direito pega
 /// 1; com o mesmo item no cursor, completa até o máximo (direito
@@ -2892,6 +3967,7 @@ pub fn creative_pick(
     item: crate::item::ItemId,
     right_button: bool,
 ) -> Option<crate::item::ItemStack> {
+    if cursor.is_some_and(|s|s.hive_payload.is_some()){return cursor;}
     let max = registry.max_stack(item);
     match cursor {
         Some(mut held) if held.item == item => {
@@ -3059,6 +4135,67 @@ pub fn creative_hit_test(layout: &CreativeLayout, mouse_ndc: (f32, f32)) -> Opti
 /// nome do item sob o mouse (oficial quando houver) ou ajuda,
 /// página atual, inventário inteiro e pilha do cursor.
 #[allow(clippy::too_many_arguments)]
+fn compass_inventory_sprite(view: SlotView, pack: &crate::texpack::TexturePack)
+    -> Option<&crate::texpack::HudSpriteMesh>
+{
+    if view.icon != IconKind::Compass { return None; }
+    pack.inventory_compass_sprite(view.tile.min(31) as u8)
+}
+
+fn push_catalog_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
+    pack: Option<&crate::texpack::TexturePack>)
+{
+    if let Some(model) = pack.and_then(|p| compass_inventory_sprite(view,p)) {
+        push_baked_hud_sprite(v,rect,model);
+    } else if push_menu_atlas_icon(v,rect,view.name,pack) {
+        // A mesma ordem dos vértices mantém ícone, pilha e tooltip.
+    } else if let Some(model) = pack.and_then(|p| view.name.and_then(|n| p.creative_model_sprite(n))) {
+        push_baked_hud_sprite(v,rect,model);
+    } else if view.name.is_some_and(|name| push_own_icon(v,rect,name)) {
+        // Itens exclusivos do TechCraft não têm par na instalação Java.
+    } else if let Some(image) = pack.and_then(|p| view.name.and_then(|n| p.inventory_icon(n))) {
+        push_image(v,rect,image);
+    } else {
+        push_item_icon(v,rect,view.icon,view.color,view.accent,view.tile);
+    }
+}
+
+fn push_creative_category_tabs(
+    v: &mut Vec<HudVertex>, panel: Rect, (selected, icons): CreativeTabStyle<'_>,
+    mouse: (f32, f32), aspect: f32, pack: Option<&crate::texpack::TexturePack>,
+) {
+    for (tab, &icon) in CREATIVE_TABS.into_iter().zip(icons) {
+        let r = tab.rect(panel);
+        let (row, col) = tab.position();
+        let sprite = pack.and_then(|p| p.hud().creative_category_tabs[row][col][usize::from(tab == selected)].as_ref());
+        if let Some(sprite) = sprite {
+            push_baked_hud_sprite(v, r, sprite);
+        } else {
+            let color = if tab == selected { [0.70, 0.72, 0.75, 1.] }
+                else if contains_slot(r, mouse) { [0.32, 0.41, 0.51, 1.] }
+                else { [0.16, 0.23, 0.31, 1.] };
+            push_quad(v, r.0, r.1, r.2, r.3, color);
+        }
+        let center = ((r.0 + r.2) * 0.5, (r.1 + r.3) * 0.5);
+        let dy = ((r.3-r.1) * 0.36).min((r.2-r.0) * aspect * 0.4);
+        let dx = dy / aspect;
+        push_catalog_item(v, (center.0-dx,center.1-dy,center.0+dx,center.1+dy), icon, pack);
+    }
+}
+
+fn push_creative_slot(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32,
+    pack: Option<&crate::texpack::TexturePack>)
+{
+    let frame = if view.enchanted { SlotFrame::Enchanted } else { SlotFrame::Normal };
+    push_slot_frame(v,rect,aspect,frame,false,0.);
+    if view.color.is_none() { return; }
+    let dx = (rect.2-rect.0)*0.055;
+    let dy = (rect.3-rect.1)*0.055;
+    push_catalog_item(v,(rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy),view,pack);
+    push_slot_details(v,rect,view,aspect);
+    push_cooldown_overlay(v,(rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy),view);
+}
+
 pub fn build_creative_ui(
     aspect: f32,
     layout: &CreativeLayout,
@@ -3072,26 +4209,61 @@ pub fn build_creative_ui(
     pages: usize,
     hover_name: Option<&str>,
 ) -> Vec<HudVertex> {
+    build_creative_ui_with_pack(aspect, layout, catalog_page, inventory, cursor, mouse_ndc,
+        search, search_focused, page, pages, hover_name, crate::texpack::global())
+}
+
+/// Explicit resource pack path for the catalog renderer and its regression tests.
+#[allow(clippy::too_many_arguments)]
+pub fn build_creative_ui_with_pack(
+    aspect: f32, layout: &CreativeLayout, catalog_page: &[SlotView],
+    inventory: &[SlotView;36], cursor: Option<SlotView>, mouse_ndc: (f32,f32),
+    search: &str, search_focused: bool, page: usize, pages: usize,
+    hover_name: Option<&str>, pack: Option<&crate::texpack::TexturePack>,
+) -> Vec<HudVertex> {
+    build_creative_tabbed_ui(aspect,layout,catalog_page,inventory,cursor,mouse_ndc,
+        search,search_focused,page,pages,hover_name,pack,None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_creative_tabbed_ui(
+    aspect: f32, layout: &CreativeLayout, catalog_page: &[SlotView],
+    inventory: &[SlotView;36], cursor: Option<SlotView>, mouse_ndc: (f32,f32),
+    search: &str, search_focused: bool, page: usize, pages: usize,
+    hover_name: Option<&str>, pack: Option<&crate::texpack::TexturePack>,
+    tabs: Option<CreativeTabStyle<'_>>,
+) -> Vec<HudVertex> {
     let aspect = aspect.max(0.1);
     let mut v = Vec::with_capacity(8192);
     push_screen_veil(&mut v);
     push_panel(&mut v, layout.panel, aspect);
 
+    if let Some(style) = tabs {
+        push_creative_category_tabs(&mut v, layout.panel, style, mouse_ndc, aspect, pack);
+    } else {
+        let personal=creative_personal_tab(layout);
+        push_creative_tab(&mut v,personal,"Inventário",aspect,contains_slot(personal,mouse_ndc));
+    }
+    let selected = tabs.map(|(tab, _)| tab);
+    let show_search = selected.is_none_or(|tab| tab == CreativeTab::Search);
+    let title_right = if show_search { layout.search.0 } else { layout.panel.2 };
+
     // Título à esquerda do cabeçalho (encolhe para não tocar a busca).
     let title_x = layout.panel.0 + 0.035 / aspect;
     push_text_fitted(
         &mut v,
-        "CRIATIVO",
+        selected.map_or("CRIATIVO", CreativeTab::label),
         title_x,
         layout.search.3 - 0.010,
         0.012,
-        (layout.search.0 - title_x - 0.015 / aspect).max(0.01),
+        (title_right - title_x - 0.015 / aspect).max(0.01),
         aspect,
         [0.95, 0.96, 0.98, 0.98],
     );
 
     // Caixa de busca: fundo, borda (verde quando focada), texto ou
     // dica, cursor piscante simples (barra fixa quando focada).
+    if show_search {
     let s = layout.search;
     push_quad(&mut v, s.0, s.1, s.2, s.3, [0.02, 0.04, 0.06, 0.95]);
     let border = if search_focused {
@@ -3137,10 +4309,11 @@ pub fn build_creative_ui(
         }
     }
 
+    }
     // Grade do catálogo da página.
     for (i, rect) in layout.catalog.iter().enumerate() {
         let view = catalog_page.get(i).copied().unwrap_or_default();
-        push_slot(&mut v, *rect, view, aspect, false);
+        push_creative_slot(&mut v, *rect, view, aspect, pack);
     }
 
     // Botões de página + linha do nome/ajuda + página atual.
@@ -3162,6 +4335,8 @@ pub fn build_creative_ui(
         );
     }
     let name_top = layout.name_line.3 - 0.010;
+    let hovered_tab = tabs.and_then(|_| creative_tab_hit(layout.panel, mouse_ndc)).map(CreativeTab::label);
+    let hover_name = hovered_tab.or(hover_name);
     let label = hover_name.unwrap_or("Clique pega a pilha - Shift-clique guarda - roda pagina");
     let px = fit_px_h(label, layout.name_line.2 - layout.name_line.0, 0.0105, aspect);
     push_text_centered(
@@ -3186,9 +4361,25 @@ pub fn build_creative_ui(
 
     // Inventário inteiro embaixo.
     for (i, rect) in layout.inventory.iter().enumerate() {
-        push_slot(&mut v, *rect, inventory[i], aspect, false);
+        push_creative_slot(&mut v, *rect, inventory[i], aspect, pack);
     }
-    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    if let Some(view) = cursor.filter(|view| view.color.is_some()) {
+        let half = 0.0475;
+        let (x,y) = mouse_ndc;
+        let rx = x+half/aspect;
+        push_catalog_item(&mut v,(x-half/aspect,y-half,rx,y+half),view,pack);
+        push_number(&mut v,view.count,rx,y-half,0.0075,aspect,[1.,1.,1.,0.98]);
+        push_cooldown_overlay(&mut v,(x-half/aspect,y-half,rx,y+half),view);
+    }
+    #[cfg(feature="experimental-jukebox")]
+    if cursor.is_none(){
+        if let Some(pack)=pack{
+            let hovered=layout.catalog.iter().zip(catalog_page).chain(layout.inventory.iter().zip(inventory)).find(|(rect,_)|contains_slot(**rect,mouse_ndc)).map(|(_,v)|*v);
+            if let Some(view)=hovered.filter(|v|v.name.is_some_and(|n|crate::jukebox::DISC_LABELS.contains(&n))){
+                push_java_item_tooltip(&mut v,layout.panel,166.,mouse_ndc,view,pack,aspect);
+            }
+        }
+    }
     v
 }
 
@@ -3262,6 +4453,91 @@ pub fn furnace_layout(aspect: f32) -> FurnaceLayout {
     let pad_x = 0.03 / aspect;
     let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
     FurnaceLayout { inventory, input, fuel, output, panel, flame, arrow }
+}
+
+/// Slots em pixels do painel Java; máquinas próprias usam o layout antigo.
+pub fn java_furnace_layout(width:u32,height:u32)->FurnaceLayout {
+    let inv=java_inventory_layout(width,height);
+    let p=inv.panel;
+    let dx=(p.2-p.0)/176.;
+    let dy=(p.3-p.1)/166.;
+    let rect=|x,y,w,h| (p.0+x*dx,p.3-(y+h)*dy,p.0+(x+w)*dx,p.3-y*dy);
+    FurnaceLayout {
+        inventory:inv.inventory,input:rect(56.,17.,16.,16.),fuel:rect(56.,53.,16.,16.),
+        output:rect(116.,35.,16.,16.),panel:p,flame:rect(56.,36.,14.,14.),arrow:rect(79.,34.,24.,16.),
+    }
+}
+
+/// Recorte dos sprites no tamanho nativo. Não redimensiona a área já
+/// acesa: a brasa some de cima para baixo, a seta nasce da esquerda.
+#[derive(Clone, Copy)]
+enum HudFill { LeftToRight, BottomToTop, TopToBottom }
+
+fn push_hud_progress(v:&mut Vec<HudVertex>,r:Rect,mesh:&crate::texpack::HudSpriteMesh,
+    progress:f32,fill:HudFill)
+{
+    if !progress.is_finite() || progress<=0. { return; }
+    let (w,h)=(mesh.width,mesh.height);
+    let (dx,dy)=((r.2-r.0)/w as f32,(r.3-r.1)/h as f32);
+    let limit=(progress.min(1.)*(if matches!(fill,HudFill::LeftToRight) { w } else { h }) as f32)
+        .ceil() as u32;
+    for q in &mesh.rects {
+        let [x0,mut y0,mut x1,mut y1]=q.xyxy;
+        match fill {
+            HudFill::LeftToRight => x1=x1.min(limit),
+            HudFill::BottomToTop => y0=y0.max(h-limit),
+            HudFill::TopToBottom => y1=y1.min(limit),
+        }
+        if x1<=x0 || y1<=y0 { continue; }
+        push_quad(v,r.0+x0 as f32*dx,r.3-y1 as f32*dy,r.0+x1 as f32*dx,r.3-y0 as f32*dy,
+            q.color.map(|u|f32::from(u)/255.));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_java_furnace_ui(
+    aspect:f32,layout:&FurnaceLayout,inventory:&[SlotView;36], input:SlotView,fuel:SlotView,
+    output:SlotView,burn:f32,cook:f32,cursor:Option<SlotView>,mouse:(f32,f32),
+    pack:&crate::texpack::TexturePack,kind:crate::furnace::FurnaceKind,
+)->Option<Vec<HudVertex>> {
+    let art=pack.hud().furnace_panels[usize::from(kind==crate::furnace::FurnaceKind::Smoker)].as_ref()?;
+    let mut v=Vec::with_capacity(art.panel.rects.len()*6+1024);
+    push_screen_veil(&mut v);
+    push_baked_hud_sprite(&mut v,layout.panel,&art.panel);
+    let title=match kind { crate::furnace::FurnaceKind::Furnace=>"Fornalha", _=>"Defumador" };
+    let font=&pack.hud().inventory_font;
+    let label_w=inventory_font_width(title,font).unwrap_or(39.);
+    push_java_inventory_label(&mut v,layout.panel,aspect,font,title,[(176.-label_w)*0.5,6.]);
+    push_java_inventory_label(&mut v,layout.panel,aspect,font,"Inventário",[8.,73.]);
+    if let Some(lit)=&art.lit { push_hud_progress(&mut v,layout.flame,lit,burn,HudFill::BottomToTop); }
+    else if burn>0. {
+        let f=layout.flame;
+        push_quad(&mut v,f.0,f.1,f.2,f.1+(f.3-f.1)*burn.min(1.),[1.,0.54,0.15,1.]);
+    }
+    if let Some(progress)=&art.progress { push_hud_progress(&mut v,layout.arrow,progress,cook,HudFill::LeftToRight); }
+    else if cook>0. {
+        let a=layout.arrow;
+        push_quad(&mut v,a.0,a.1,a.0+(a.2-a.0)*cook.min(1.),a.3,[0.91,0.91,0.91,1.]);
+    }
+    let mut hovered=None;
+    for (&rect,&view) in layout.inventory.iter().zip(inventory)
+        .chain([(layout.input,input),(layout.fuel,fuel),(layout.output,output)].iter().map(|(r,v)|(r,v)))
+    {
+        push_java_inventory_item(&mut v,rect,view,aspect,pack);
+        if contains_slot(rect,mouse) {
+            hovered=Some(view);
+            push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.40]);
+        }
+    }
+    if let Some(view)=cursor {
+        let w=(layout.input.2-layout.input.0)*0.5;
+        let h=(layout.input.3-layout.input.1)*0.5;
+        push_java_inventory_item(&mut v,(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h),view,aspect,pack);
+    }
+    if cursor.is_none() {
+        if let Some(view)=hovered { push_java_item_tooltip(&mut v,layout.panel,166.,mouse,view,pack,aspect); }
+    }
+    Some(v)
 }
 
 pub fn furnace_hit_test(layout: &FurnaceLayout, mouse_ndc: (f32, f32)) -> Option<FurnaceHit> {
@@ -3476,6 +4752,74 @@ pub fn brewing_layout(aspect: f32) -> BrewingLayout {
     let pad_x = 0.03 / aspect;
     let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
     BrewingLayout { inventory, ingredient, fuel, bottles, panel, progress }
+}
+
+pub fn java_brewing_layout(width:u32,height:u32)->BrewingLayout {
+    let inv=java_inventory_layout(width,height);
+    let p=inv.panel;
+    let slot=|x,y| java_panel_rect(p,x,y,16.,16.);
+    BrewingLayout {
+        inventory:inv.inventory, panel:p, ingredient:slot(79.,17.), fuel:slot(17.,17.),
+        bottles:[slot(56.,51.),slot(79.,58.),slot(102.,51.)],
+        progress:java_panel_rect(p,97.,16.,9.,28.),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_java_brewing_ui(
+    aspect:f32, layout:&BrewingLayout,inventory:&[SlotView;36],
+    ingredient:SlotView,fuel:SlotView,bottles:[SlotView;3],progress:f32,remaining:f32,
+    charges:u8,cursor:Option<SlotView>,mouse:(f32,f32),pack:&crate::texpack::TexturePack,
+)->Option<Vec<HudVertex>> {
+    let art=pack.hud();
+    let panel=art.brewing_panel.as_ref()?;
+    let p=layout.panel;
+    let mut v=Vec::with_capacity(panel.rects.len()*6+1024);
+    push_screen_veil(&mut v);
+    push_baked_hud_sprite(&mut v,p,panel);
+    push_java_inventory_label(&mut v,p,aspect,&art.inventory_font,"Suporte de poções",[8.,6.]);
+    push_java_inventory_label(&mut v,p,aspect,&art.inventory_font,"Inventário",[8.,73.]);
+    if let Some(sprite)=&art.brewing_progress[0] {
+        push_hud_progress(&mut v,layout.progress,sprite,progress,HudFill::TopToBottom);
+    } else if progress.is_finite() && progress>0. {
+        let r=layout.progress;
+        push_quad(&mut v,r.0,r.3-progress.min(1.)*(r.3-r.1),r.2,r.3,[0.91,0.91,0.91,1.]);
+    }
+    let fuel_bar=java_panel_rect(p,60.,44.,18.,5.);
+    let fraction=f32::from(charges)/f32::from(crate::alchemy::BREWS_PER_BLAZE_POWDER);
+    if let Some(sprite)=&art.brewing_progress[1] {
+        push_hud_progress(&mut v,fuel_bar,sprite,fraction,HudFill::LeftToRight);
+    } else if fraction>0. {
+        let r=fuel_bar;
+        push_quad(&mut v,r.0,r.1,r.0+fraction.min(1.)*(r.2-r.0),r.3,[0.92,0.53,0.18,1.]);
+    }
+    if remaining.is_finite() && remaining>0. {
+        if let Some(sprite)=&art.brewing_progress[2] {
+            let bubbles=java_panel_rect(p,63.,14.,12.,29.);
+            let step=(remaining*10.).floor() as usize % 7;
+            let heights=[29.,24.,20.,16.,11.,6.,0.];
+            push_hud_progress(&mut v,bubbles,sprite,heights[step]/29.,HudFill::BottomToTop);
+        }
+    }
+    let mut hovered=None;
+    for (rect,view) in layout.inventory.iter().copied().zip(inventory.iter().copied())
+        .chain([(layout.ingredient,ingredient),(layout.fuel,fuel)])
+        .chain(layout.bottles.into_iter().zip(bottles))
+    {
+        push_java_inventory_item(&mut v,rect,view,aspect,pack);
+        if contains_slot(rect,mouse) {
+            hovered=Some(view);
+            push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.40]);
+        }
+    }
+    if let Some(view)=cursor {
+        let w=(layout.fuel.2-layout.fuel.0)*0.5;
+        let h=(layout.fuel.3-layout.fuel.1)*0.5;
+        push_java_inventory_item(&mut v,(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h),view,aspect,pack);
+    } else if let Some(view)=hovered {
+        push_java_item_tooltip(&mut v,p,166.,mouse,view,pack,aspect);
+    }
+    Some(v)
 }
 
 pub fn brewing_hit_test(layout: &BrewingLayout, mouse_ndc: (f32, f32)) -> Option<BrewingHit> {
@@ -3757,7 +5101,8 @@ pub fn build_effect_hud(aspect: f32, effects: &[EffectView], blink_on: bool) -> 
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChestLayout {
-    pub chest: [Rect; 27],
+    pub chest: [Rect; 54],
+    pub chest_len: usize,
     pub inventory: [Rect; 36],
     pub panel: Rect,
 }
@@ -3771,20 +5116,25 @@ pub enum ChestHit {
 /// Layout do baú: 9x3 do baú em cima, inventário embaixo igual às
 /// outras telas.
 pub fn chest_layout(aspect: f32) -> ChestLayout {
+    chest_layout_sized(aspect,false)
+}
+
+pub fn chest_layout_sized(aspect: f32, double: bool) -> ChestLayout {
     let aspect = aspect.max(0.1);
-    let slot_h = 0.105;
+    let slot_h = if double { 0.090 } else { 0.105 };
+    let rows=if double {6}else{3};
     let slot_w = slot_h / aspect;
     let gap_x = 0.008 / aspect;
     let gap_y = 0.008;
     let grid_w = 9.0 * slot_w + 8.0 * gap_x;
     let x_start = -grid_w / 2.0;
-    let chest_h = 3.0 * slot_h + 2.0 * gap_y;
+    let chest_h = rows as f32 * slot_h + (rows-1) as f32 * gap_y;
     let inv_h = 4.0 * slot_h + 4.0 * gap_y;
     let total_h = chest_h + 0.05 + inv_h;
     let top = total_h / 2.0;
 
-    let mut chest = [(0.0, 0.0, 0.0, 0.0); 27];
-    for row in 0..3 {
+    let mut chest = [(0.0, 0.0, 0.0, 0.0); 54];
+    for row in 0..rows {
         for col in 0..9 {
             let x0 = x_start + col as f32 * (slot_w + gap_x);
             let y1 = top - row as f32 * (slot_h + gap_y);
@@ -3804,14 +5154,108 @@ pub fn chest_layout(aspect: f32) -> ChestLayout {
     }
     let pad_x = 0.03 / aspect;
     let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
-    ChestLayout { chest, inventory, panel }
+    ChestLayout { chest, chest_len: rows*9, inventory, panel }
+}
+
+pub fn java_chest_layout(width:u32,height:u32,double:bool)->ChestLayout {
+    let (width,height)=(width.max(1),height.max(1));
+    let rows=if double {6} else {3};
+    let panel_h=114.+18.*rows as f32;
+    let scale=((width/320).min(height/240).max(1) as f32)
+        .min(width as f32/176.).min(height as f32/panel_h);
+    let (dx,dy)=(2.*scale/width as f32,2.*scale/height as f32);
+    let rect=|x,y,w,h| ((x-88.)*dx,(panel_h*0.5-y-h)*dy,(x+w-88.)*dx,(panel_h*0.5-y)*dy);
+    let slot=|x,y| rect(x,y,16.,16.);
+    ChestLayout {
+        chest:std::array::from_fn(|i| if i<rows*9 {
+            slot(8.+(i%9) as f32*18.,18.+(i/9) as f32*18.)
+        } else { (0.,0.,0.,0.) }),
+        chest_len:rows*9,
+        inventory:std::array::from_fn(|i| {
+            let y=if i<9 { 89. } else { 31.+((i-9)/9) as f32*18. };
+            slot(8.+(i%9) as f32*18.,18.*rows as f32+y)
+        }),
+        panel:rect(0.,0.,176.,panel_h),
+    }
+}
+
+/// Grade do funil físico. As áreas de clique são as mesmas com
+/// o painel do Java local ou com a interface procedural.
+pub(crate) fn java_hopper_layout(width:u32,height:u32)->ChestLayout {
+    let (width,height)=(width.max(1),height.max(1));
+    let panel_h=133.;
+    let scale=((width/320).min(height/240).max(1) as f32)
+        .min(width as f32/176.).min(height as f32/panel_h);
+    let (dx,dy)=(2.*scale/width as f32,2.*scale/height as f32);
+    let rect=|x,y,w,h| ((x-88.)*dx,(panel_h*0.5-y-h)*dy,(x+w-88.)*dx,(panel_h*0.5-y)*dy);
+    let slot=|x,y|rect(x,y,16.,16.);
+    ChestLayout {
+        chest:std::array::from_fn(|i|if i<5 {slot(44.+18.*i as f32,20.)} else {(0.,0.,0.,0.)}),
+        chest_len:5,
+        inventory:std::array::from_fn(|i| {
+            let y=if i<9 {109.} else {51.+((i-9)/9) as f32*18.};
+            slot(8.+(i%9) as f32*18.,y)
+        }),
+        panel:rect(0.,0.,176.,panel_h),
+    }
+}
+
+pub(crate) fn dispenser_layout(width:u32,height:u32)->ChestLayout{
+    let (w,h)=(width.max(1),height.max(1));let panel_h=166.;
+    let scale=((w/320).min(h/240).max(1)as f32).min(w as f32/176.).min(h as f32/panel_h);
+    let (dx,dy)=(2.*scale/w as f32,2.*scale/h as f32);
+    let rect=|x,y,w,h|((x-88.)*dx,(panel_h*0.5-y-h)*dy,(x+w-88.)*dx,(panel_h*0.5-y)*dy);
+    let slot=|x,y|rect(x,y,16.,16.);
+    ChestLayout{chest:std::array::from_fn(|i|if i<9{slot(62.+(i%3)as f32*18.,17.+(i/3)as f32*18.)}else{(0.,0.,0.,0.)}),
+        chest_len:9,inventory:std::array::from_fn(|i|slot(8.+(i%9)as f32*18.,if i<9{142.}else{84.+((i-9)/9)as f32*18.})),panel:rect(0.,0.,176.,panel_h)}
+}
+pub fn build_java_chest_ui(
+    aspect:f32,layout:&ChestLayout,chest:&[SlotView],inventory:&[SlotView;36],cursor:Option<SlotView>,
+    mouse:(f32,f32),pack:&crate::texpack::TexturePack,
+)->Option<Vec<HudVertex>> {
+    let title=if layout.chest_len>27 {"Baú grande"} else {"Baú"};
+    build_java_named_chest_ui(aspect,layout,chest,inventory,cursor,mouse,pack,title)
+}
+
+pub(crate) fn build_java_named_chest_ui(
+    aspect:f32,layout:&ChestLayout,chest:&[SlotView],inventory:&[SlotView;36],cursor:Option<SlotView>,
+    mouse:(f32,f32),pack:&crate::texpack::TexturePack,title:&str,
+)->Option<Vec<HudVertex>> {
+    let art=if layout.chest_len==9 {pack.hud().dispenser_panel.as_ref()}else if layout.chest_len==5 {pack.hud().hopper_panel.as_ref()}
+        else {pack.hud().chest_panels[usize::from(layout.chest_len>27)].as_ref()}?;
+    let mut v=Vec::with_capacity(art.rects.len()*6+2048);
+    push_screen_veil(&mut v);
+    push_baked_hud_sprite(&mut v,layout.panel,art);
+    let font=&pack.hud().inventory_font;
+    let h=art.height as f32;
+    push_java_panel_label(&mut v,layout.panel,aspect,font,title,[8.,6.],h);
+    push_java_panel_label(&mut v,layout.panel,aspect,font,"Inventário",[8.,h-94.],h);
+    let mut hovered=None;
+    for (&rect,&view) in layout.chest[..layout.chest_len].iter().zip(chest)
+        .chain(layout.inventory.iter().zip(inventory))
+    {
+        push_java_inventory_item(&mut v,rect,view,aspect,pack);
+        if contains_slot(rect,mouse) {
+            hovered=Some(view);
+            push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.40]);
+        }
+    }
+    if let Some(view)=cursor {
+        let slot=layout.inventory[0];
+        let (w,h)=((slot.2-slot.0)*0.5,(slot.3-slot.1)*0.5);
+        push_java_inventory_item(&mut v,(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h),view,aspect,pack);
+    }
+    if cursor.is_none() {
+        if let Some(view)=hovered { push_java_item_tooltip(&mut v,layout.panel,h,mouse,view,pack,aspect); }
+    }
+    Some(v)
 }
 
 pub fn chest_hit_test(layout: &ChestLayout, mouse_ndc: (f32, f32)) -> Option<ChestHit> {
     let inside = |r: &Rect| {
         mouse_ndc.0 >= r.0 && mouse_ndc.0 <= r.2 && mouse_ndc.1 >= r.1 && mouse_ndc.1 <= r.3
     };
-    for (i, rect) in layout.chest.iter().enumerate() {
+    for (i, rect) in layout.chest[..layout.chest_len].iter().enumerate() {
         if inside(rect) {
             return Some(ChestHit::Chest(i));
         }
@@ -3828,7 +5272,7 @@ pub fn chest_hit_test(layout: &ChestLayout, mouse_ndc: (f32, f32)) -> Option<Che
 pub fn build_chest_ui(
     aspect: f32,
     layout: &ChestLayout,
-    chest: &[SlotView; 27],
+    chest: &[SlotView],
     inventory: &[SlotView; 36],
     cursor: Option<SlotView>,
     mouse_ndc: (f32, f32),
@@ -3838,7 +5282,7 @@ pub fn build_chest_ui(
     push_screen_veil(&mut v);
     let p = layout.panel;
     push_panel(&mut v, p, aspect);
-    for (i, rect) in layout.chest.iter().enumerate() {
+    for (i, rect) in layout.chest[..layout.chest_len].iter().enumerate() {
         push_slot(&mut v, *rect, chest[i], aspect, false);
     }
     for (i, rect) in layout.inventory.iter().enumerate() {
@@ -4217,6 +5661,22 @@ pub fn push_text_centered_fitted(
     px_h
 }
 
+/// Local record title, transient HUD text. The caller owns the timer;
+/// no translation lookup or formatting occurs in the draw loop.
+#[cfg(feature="experimental-jukebox-audio")]
+pub fn push_record_notice(v:&mut Vec<HudVertex>,label:&str,aspect:f32,alpha:f32){
+    if let Some(font)=crate::texpack::hud_sprites().map(|s|&s.inventory_font){
+        if let Some(w)=inventory_font_width(label,font){
+            let py=0.00575_f32;let px=(py/aspect.max(0.1)).min(1.6/w.max(1.));
+            let left=-w*px/2.;
+            push_inventory_font(v,label,(left+px,-0.65-py),(px,py),[0.12,0.12,0.12,alpha],font);
+            push_inventory_font(v,label,(left,-0.65),(px,py),[1.,1.,1.,alpha],font);
+            return;
+        }
+    }
+    push_text_centered_fitted(v,label,0.,-0.65,0.010,1.6,aspect,[1.,1.,1.,alpha]);
+}
+
 /// Barra do chefe (dragão do vazio) no topo da tela: nome + vida.
 /// Geometria pura, mesmo pipeline do HUD.
 pub fn build_boss_bar(aspect: f32, name: &str, health_fraction: f32) -> Vec<HudVertex> {
@@ -4240,29 +5700,178 @@ pub fn build_boss_bar(aspect: f32, name: &str, health_fraction: f32) -> Vec<HudV
 /// Painel da tela de debug (F3): fundo escuro translúcido no canto
 /// superior esquerdo + linhas de texto por cima. Geometria pura.
 pub fn build_debug_overlay(aspect: f32, lines: &[String]) -> Vec<HudVertex> {
-    let aspect = aspect.max(0.1);
     let mut v = Vec::with_capacity(8192);
+    append_debug_overlay(&mut v, aspect, lines);
+    v
+}
+
+/// Acrescenta o F3 no fim da malha de HUD sem criar outro buffer de vértices.
+pub fn append_debug_overlay(v: &mut Vec<HudVertex>, aspect: f32, lines: &[String]) {
+    let aspect = aspect.max(0.1);
+    let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    push_debug_background(v, aspect, max_chars, lines.len());
+    for (i, line) in lines.iter().enumerate() {
+        push_debug_line(v, aspect, i, line);
+    }
+}
+
+fn push_debug_background(v: &mut Vec<HudVertex>, aspect: f32, max_chars: usize, rows: usize) {
     let px_h = 0.011;
     let px_w = px_h / aspect;
     let line_h = px_h * 8.5;
-    let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32;
-    let panel_w = max_chars * TEXT_CHAR_PIXELS * px_w + 0.03 / aspect;
-    let panel_h = lines.len() as f32 * line_h + 0.03;
+    let panel_w = max_chars as f32 * TEXT_CHAR_PIXELS * px_w + 0.03 / aspect;
+    let panel_h = rows as f32 * line_h + 0.03;
     let x0 = -0.99;
     let y1 = 0.99;
-    push_quad(&mut v, x0, y1 - panel_h, x0 + panel_w, y1, [0.02, 0.02, 0.04, 0.72]);
-    for (i, line) in lines.iter().enumerate() {
-        push_text(
-            &mut v,
-            line,
-            x0 + 0.015 / aspect,
-            y1 - 0.015 - i as f32 * line_h,
-            px_h,
-            aspect,
-            [0.92, 0.96, 1.0, 0.95],
-        );
+    push_quad(v, x0, y1 - panel_h, x0 + panel_w, y1, [0.02, 0.02, 0.04, 0.72]);
+}
+
+fn push_debug_line(v: &mut Vec<HudVertex>, aspect: f32, index: usize, line: &str) {
+    let px_h = 0.011;
+    let line_h = px_h * 8.5;
+    push_text(
+        v,
+        line,
+        -0.99 + 0.015 / aspect,
+        0.99 - 0.015 - index as f32 * line_h,
+        px_h,
+        aspect,
+        [0.92, 0.96, 1.0, 0.95],
+    );
+}
+
+// Only the developer overlay uses this cache; menu and game UI still call
+// push_text directly. The baked runs use glyph() as the single font source.
+#[derive(Clone, Copy)]
+struct DebugGlyphRun {
+    row: u8,
+    start: u8,
+    end: u8,
+}
+
+fn debug_glyphs() -> &'static [Box<[DebugGlyphRun]>; 95] {
+    static ASCII: std::sync::OnceLock<[Box<[DebugGlyphRun]>; 95]> = std::sync::OnceLock::new();
+    ASCII.get_or_init(|| std::array::from_fn(|i| {
+        let (rows, accent) = glyph((b' ' + i as u8) as char);
+        debug_assert!(accent.is_none());
+        let mut runs = Vec::with_capacity(16);
+        for (y, mask) in rows.iter().enumerate() {
+            let mask = mask.as_bytes();
+            let mut x = 0;
+            while x < mask.len() {
+                if mask[x] != b'#' {
+                    x += 1;
+                    continue;
+                }
+                let start = x;
+                while x < mask.len() && mask[x] == b'#' {
+                    x += 1;
+                }
+                runs.push(DebugGlyphRun { row: y as u8, start: start as u8, end: x as u8 });
+            }
+        }
+        runs.into_boxed_slice()
+    }))
+}
+
+fn push_debug_text_pass(
+    v: &mut Vec<HudVertex>, text: &str, mut x: f32, top_y: f32,
+    fp_h: f32, fp_w: f32, color: [f32; 4],
+) {
+    let cached = debug_glyphs();
+    for ch in text.chars() {
+        if (' '..='~').contains(&ch) {
+            for run in &cached[ch as usize - b' ' as usize] {
+                let y1 = top_y - (run.row as f32 - 2.0) * fp_h;
+                let x0 = x + run.start as f32 * fp_w;
+                push_quad(v, x0, y1 - fp_h, x + run.end as f32 * fp_w, y1, color);
+            }
+        } else {
+            let (rows, accent) = glyph(ch);
+            push_glyph_rows(v, &rows, 0, x, top_y, fp_h, fp_w, color);
+            if let Some(accent) = accent {
+                let row = if accent == Accent::Cedilla { 9 } else { 0 };
+                push_glyph_rows(v, &accent.rows(), row, x, top_y, fp_h, fp_w, color);
+            }
+        }
+        x += 6.0 * fp_w;
     }
-    v
+}
+
+fn push_debug_line_cached(v: &mut Vec<HudVertex>, aspect: f32, index: usize, line: &str) {
+    if line.is_empty() {
+        return;
+    }
+    let px_h = 0.011;
+    let line_h = px_h * 8.5;
+    let x = -0.99 + 0.015 / aspect;
+    let y = 0.99 - 0.015 - index as f32 * line_h;
+    let fp_h = font_pixel_h(px_h);
+    let fp_w = fp_h / aspect.max(0.1);
+    let color = [0.92, 0.96, 1.0, 0.95];
+    let shadow = [0.0, 0.0, 0.0, 0.55 * color[3]];
+    push_debug_text_pass(v, line, x + fp_w, y - fp_h, fp_h, fp_w, shadow);
+    push_debug_text_pass(v, line, x, y, fp_h, fp_w, color);
+}
+
+#[derive(Default)]
+struct DebugOverlayLine {
+    text: String,
+    chars: usize,
+    vertices: Vec<HudVertex>,
+}
+
+/// Cache de geometria por linha, sem atrasar valores ou mudar a ordem
+/// de desenho. Linhas de clima, seed e posições mudam menos que o FPS.
+#[derive(Default)]
+pub struct DebugOverlayCache {
+    aspect_bits: u32,
+    rows: Vec<DebugOverlayLine>,
+}
+
+impl DebugOverlayCache {
+    pub fn append(&mut self, v: &mut Vec<HudVertex>, aspect: f32, lines: &[String]) {
+        self.append_inner::<true>(v, aspect, lines);
+    }
+
+    fn append_inner<const FAST: bool>(&mut self, v: &mut Vec<HudVertex>, aspect: f32, lines: &[String]) {
+        let aspect = aspect.max(0.1);
+        let resized = self.aspect_bits != aspect.to_bits();
+        self.aspect_bits = aspect.to_bits();
+        self.rows.resize_with(lines.len(), DebugOverlayLine::default);
+        let mut max_chars = 0;
+        let mut vertices = 6;
+        for (i, (line, row)) in lines.iter().zip(&mut self.rows).enumerate() {
+            let changed = row.text != *line;
+            if changed {
+                row.text.clear();
+                row.text.push_str(line);
+                row.chars = line.chars().count();
+            }
+            if resized || changed {
+                row.vertices.clear();
+                if FAST {
+                    push_debug_line_cached(&mut row.vertices, aspect, i, line);
+                } else {
+                    push_debug_line(&mut row.vertices, aspect, i, line);
+                }
+            }
+            max_chars = max_chars.max(row.chars);
+            vertices += row.vertices.len();
+        }
+        v.reserve(vertices);
+        push_debug_background(v, aspect, max_chars, self.rows.len());
+        for row in &self.rows {
+            v.extend_from_slice(&row.vertices);
+        }
+    }
+
+    /// Libera a geometria do F3 quando o painel está fechado.
+    pub fn clear(&mut self) {
+        if !self.rows.is_empty() {
+            self.rows = Vec::new();
+        }
+    }
 }
 
 // ---- telas da mesa de encantamento e da bigorna (geometria pura) ----
@@ -4286,6 +5895,20 @@ fn inside_rect(r: &Rect, mouse_ndc: (f32, f32)) -> bool {
 }
 
 fn push_cursor(verts: &mut Vec<HudVertex>, cursor: Option<SlotView>, mouse_ndc: (f32, f32), aspect: f32) {
+    push_cursor_with_icon(verts, cursor, mouse_ndc, aspect, |verts, rect, view| {
+        if !view.name.is_some_and(|name| push_own_icon(verts, rect, name)) {
+            match view.name.and_then(crate::texpack::item_icon) {
+                Some(image) => push_pack_item_icon(verts, rect, image),
+                None => push_item_icon(verts, rect, view.icon, view.color, view.accent, view.tile),
+            }
+        }
+    });
+}
+
+fn push_cursor_with_icon(
+    verts: &mut Vec<HudVertex>, cursor: Option<SlotView>, mouse_ndc: (f32, f32), aspect: f32,
+    icon: impl FnOnce(&mut Vec<HudVertex>, Rect, SlotView),
+) {
     if let Some(view) = cursor {
         if view.color.is_some() {
             let size_h = 0.085;
@@ -4296,15 +5919,9 @@ fn push_cursor(verts: &mut Vec<HudVertex>, cursor: Option<SlotView>, mouse_ndc: 
                 mouse_ndc.0 + size_w / 2.0,
                 mouse_ndc.1 + size_h / 2.0,
             );
-            // Ícone detalhado seguindo o mouse (sem moldura de slot):
-            // próprio, pacote externo ou procedural, como no slot.
-            if !view.name.is_some_and(|name| push_own_icon(verts, rect, name)) {
-                match view.name.and_then(crate::texpack::item_icon) {
-                    Some(image) => push_pack_item_icon(verts, rect, image),
-                    None => push_item_icon(verts, rect, view.icon, view.color, view.accent, view.tile),
-                }
-            }
+            icon(verts, rect, view);
             push_number(verts, view.count, rect.2 - 0.002 / aspect, rect.1 + 0.002, 0.0075, aspect, [1.0, 1.0, 1.0, 0.98]);
+            push_cooldown_overlay(verts,rect,view);
         }
     }
 }
@@ -4353,6 +5970,88 @@ pub fn enchant_layout(aspect: f32) -> EnchantLayout {
     let pad_x = 0.03 / aspect;
     let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
     EnchantLayout { inventory, item, lapis, options, panel }
+}
+
+pub fn java_enchant_layout(width:u32,height:u32) -> EnchantLayout {
+    let inv=java_inventory_layout(width,height);
+    let p=inv.panel;
+    EnchantLayout {
+        inventory:inv.inventory, panel:p,
+        item:java_panel_rect(p,15.,47.,16.,16.),
+        lapis:java_panel_rect(p,35.,47.,16.,16.),
+        options:std::array::from_fn(|i| java_panel_rect(p,60.,14.+19.*i as f32,108.,19.)),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_java_enchant_ui(
+    aspect:f32, layout:&EnchantLayout, inventory:&[SlotView;36],
+    item:SlotView, lapis:SlotView, options:&[Option<EnchantOptionView>;3],
+    cursor:Option<SlotView>, mouse:(f32,f32), pack:&crate::texpack::TexturePack,
+) -> Option<Vec<HudVertex>> {
+    let art=pack.hud();
+    let panel=art.enchant_panel.as_ref()?;
+    let p=layout.panel;
+    let px=(p.2-p.0)/176.;
+    let py=(p.3-p.1)/166.;
+    let font=&art.inventory_font;
+    let mut v=Vec::with_capacity(panel.rects.len()*6+1024);
+    push_screen_veil(&mut v);
+    push_baked_hud_sprite(&mut v,p,panel);
+    push_java_inventory_label(&mut v,p,aspect,font,"Encantar",[8.,6.]);
+    push_java_inventory_label(&mut v,p,aspect,font,"Inventário",[8.,73.]);
+    let hit=enchant_hit_test(layout,mouse);
+    for (i,(&rect,opt)) in layout.options.iter().zip(options).enumerate() {
+        let active=opt.as_ref().is_some_and(|opt| opt.affordable);
+        let hovered=hit==Some(EnchantHit::Option(i));
+        let index=if !active { 0 } else if hovered { 2 } else { 1 };
+        let col=[[0.30,0.24,0.18,1.],[0.55,0.43,0.26,1.],[0.69,0.54,0.33,1.]][index];
+        if let Some(bg)=&art.enchant_buttons[index] { push_baked_hud_sprite(&mut v,rect,bg); }
+        else { push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,col); }
+        let Some(opt)=opt else { continue };
+        if let Some(icon)=&art.enchant_level_icons[usize::from(active)][i] {
+            let r=(rect.0+px,rect.1+py,rect.0+17.*px,rect.1+17.*py);
+            push_baked_hud_sprite(&mut v,r,icon);
+        }
+        let label_color=if active { [0.92,0.85,0.70,1.] } else { [0.72,0.69,0.64,1.] };
+        let requirement=opt.requirement.to_string();
+        let start=rect.0+20.*px;
+        push_text_fitted(&mut v,&opt.label,start,rect.3-3.*py,7.*py/5.,75.*px,aspect,label_color);
+        let cost_color=if active { [0.57,0.97,0.24,1.] } else { [0.75,0.43,0.28,1.] };
+        let x=rect.2-3.*px;
+        let y=rect.3-9.*py;
+        if let Some(w)=inventory_font_width(&requirement,font) {
+            push_inventory_font(&mut v,&requirement,(x-w*px,y),(px,py),cost_color,font);
+        } else {
+            push_text_fitted(&mut v,&requirement,x-14.*px,y,7.*py/5.,14.*px,aspect,cost_color);
+        }
+    }
+    let mut hovered=None;
+    for (rect,view) in layout.inventory.iter().copied().zip(inventory.iter().copied())
+        .chain([(layout.item,item),(layout.lapis,lapis)])
+    {
+        push_java_inventory_item(&mut v,rect,view,aspect,pack);
+        if contains_slot(rect,mouse) {
+            hovered=Some(view);
+            push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.4]);
+        }
+    }
+    if let Some(view)=cursor {
+        push_java_inventory_item(&mut v,(mouse.0-8.*px,mouse.1-8.*py,mouse.0+8.*px,mouse.1+8.*py),
+            view,aspect,pack);
+    } else if let Some(view)=hovered {
+        push_java_item_tooltip(&mut v,p,166.,mouse,view,pack,aspect);
+    } else if let Some(EnchantHit::Option(i))=hit {
+        if let Some(opt)=&options[i] {
+            let color=if opt.affordable { [1.,1.,1.,1.] } else { [1.,0.54,0.48,1.] };
+            let info=format!("Nível {} / {} lápis / {} níveis",opt.requirement,opt.cost,opt.cost);
+            if let Some((l,b,r,t))=java_tooltip_rect(mouse,(px,py),info.chars().count() as f32*6.) {
+                push_quad(&mut v,l,b,r,t,[0.055,0.022,0.080,0.98]);
+                push_text_fitted(&mut v,&info,l+3.*px,t-3.*py,7.*py/5.,r-l-6.*px,aspect,color);
+            }
+        }
+    }
+    Some(v)
 }
 
 pub fn enchant_hit_test(layout: &EnchantLayout, mouse_ndc: (f32, f32)) -> Option<EnchantHit> {
@@ -4476,6 +6175,99 @@ pub fn anvil_layout(aspect: f32) -> AnvilLayout {
     AnvilLayout { inventory, left, right, output, name_field, panel }
 }
 
+fn java_panel_rect(panel: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
+    let dx = (panel.2 - panel.0) / 176.;
+    let dy = (panel.3 - panel.1) / 166.;
+    (panel.0+x*dx, panel.3-(y+h)*dy, panel.0+(x+w)*dx, panel.3-y*dy)
+}
+
+pub fn java_anvil_layout(width: u32, height: u32) -> AnvilLayout {
+    let inv = java_inventory_layout(width, height);
+    let p = inv.panel;
+    AnvilLayout {
+        inventory: inv.inventory, panel: p,
+        left: java_panel_rect(p,27.,47.,16.,16.),
+        right: java_panel_rect(p,76.,47.,16.,16.),
+        output: java_panel_rect(p,134.,47.,16.,16.),
+        name_field: java_panel_rect(p,59.,20.,110.,16.),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_java_anvil_ui(
+    aspect: f32, layout: &AnvilLayout, inventory: &[SlotView;36],
+    left: SlotView, right: SlotView, output: SlotView, rename: &str,
+    cost: Option<u32>, too_expensive: bool, affordable: bool,
+    cursor: Option<SlotView>, mouse: (f32,f32), pack: &crate::texpack::TexturePack,
+) -> Option<Vec<HudVertex>> {
+    let art = pack.hud();
+    let panel = art.anvil_panel.as_ref()?;
+    let mut v = Vec::with_capacity(panel.rects.len()*6+1024);
+    let p = layout.panel;
+    let dy = (p.3-p.1)/166.;
+    let has_input = left.color.is_some();
+    push_screen_veil(&mut v);
+    push_baked_hud_sprite(&mut v,p,panel);
+    push_java_inventory_label(&mut v,p,aspect,&art.inventory_font,"Reparar e nomear",[8.,6.]);
+    push_java_inventory_label(&mut v,p,aspect,&art.inventory_font,"Inventário",[8.,73.]);
+    let field = layout.name_field;
+    if let Some(sprite) = &art.anvil_name_fields[usize::from(has_input)] {
+        push_baked_hud_sprite(&mut v,field,sprite);
+    } else {
+        let c = if has_input { 0.11 } else { 0.29 };
+        push_quad(&mut v,field.0,field.1,field.2,field.3,[c,c,c,1.]);
+    }
+    if has_input {
+        let name = if rename.is_empty() {
+            left.custom_name.as_ref().map(|n| n.as_str())
+                .or_else(|| left.name)
+                .unwrap_or("")
+        } else { rename };
+        let rect = java_panel_rect(p,62.,24.,104.,10.);
+        let available=rect.2-rect.0;
+        let color=[0.98,0.98,0.98,1.];
+        if let Some(w)=inventory_font_width(name,&art.inventory_font) {
+            let px=((p.2-p.0)/176.).min(available/w.max(1.));
+            push_inventory_font(&mut v,name,(rect.0,rect.3),(px,dy),color,&art.inventory_font);
+        } else {
+            let px=fit_px_h(name,available,7.*dy/5.,aspect);
+            push_text_pass(&mut v,name,rect.0,rect.3,px,aspect,color);
+        }
+    }
+    if (has_input || right.color.is_some()) && output.color.is_none() {
+        if let Some(error) = &art.anvil_error {
+            push_baked_hud_sprite(&mut v,java_panel_rect(p,99.,45.,28.,21.),error);
+        }
+    }
+    if let Some(cost) = cost {
+        let label = if too_expensive { "Caro demais!".to_owned() } else { format!("Custo: {cost}") };
+        let c = if affordable { [0.50,1.,0.15,1.] } else { [1.,0.38,0.38,1.] };
+        let rect = java_panel_rect(p,85.,68.,85.,12.);
+        push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[0.22,0.22,0.22,0.95]);
+        let label_rect = java_panel_rect(p,88.,70.,79.,8.);
+        let px = fit_px_h(&label,label_rect.2-label_rect.0,7.*dy/5.,aspect);
+        push_text_pass(&mut v,&label,label_rect.0,label_rect.3,px,aspect,c);
+    }
+    let mut hovered = None;
+    for (rect,view) in layout.inventory.iter().copied().zip(inventory.iter().copied())
+        .chain([(layout.left,left),(layout.right,right),(layout.output,output)])
+    {
+        push_java_inventory_item(&mut v,rect,view,aspect,pack);
+        if contains_slot(rect,mouse) {
+            hovered = Some(view);
+            push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.40]);
+        }
+    }
+    if let Some(view) = cursor {
+        let w = (layout.left.2-layout.left.0)*0.5;
+        let h = (layout.left.3-layout.left.1)*0.5;
+        push_java_inventory_item(&mut v,(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h),view,aspect,pack);
+    } else if let Some(view) = hovered {
+        push_java_item_tooltip(&mut v,p,166.,mouse,view,pack,aspect);
+    }
+    Some(v)
+}
+
 pub fn anvil_hit_test(layout: &AnvilLayout, mouse_ndc: (f32, f32)) -> Option<AnvilHit> {
     if inside_rect(&layout.output, mouse_ndc) {
         return Some(AnvilHit::Output);
@@ -4536,6 +6328,169 @@ pub fn build_anvil_ui(
             (format!("Custo {cost} níveis"), [0.65, 0.95, 0.55, 1.0])
         };
         push_text_fitted(&mut v, &label, layout.output.0, layout.output.1 - 0.02, 0.010, p.2 - layout.output.0 - 0.02 / aspect, aspect, color);
+    }
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}
+
+#[cfg(all(test,feature="qa-grindstone-app"))]
+#[derive(Clone,Debug,PartialEq)]
+pub(crate) struct GrindstoneLayout{pub inventory:[Rect;36],pub inputs:[Rect;2],pub output:Rect,pub panel:Rect}
+#[cfg(all(test,feature="qa-grindstone-app"))]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum GrindstoneHit{Inventory(usize),Input(usize),Output}
+#[cfg(all(test,feature="qa-grindstone-app"))]
+pub(crate) fn java_grindstone_layout(width:u32,height:u32)->GrindstoneLayout{
+    let inv=java_inventory_layout(width,height);let p=inv.panel;
+    GrindstoneLayout{inventory:inv.inventory,panel:p,inputs:[java_panel_rect(p,49.,19.,16.,16.),java_panel_rect(p,49.,40.,16.,16.)],
+        output:java_panel_rect(p,129.,34.,16.,16.)}
+}
+#[cfg(all(test,feature="qa-grindstone-app"))]
+pub(crate) fn grindstone_hit(layout:&GrindstoneLayout,mouse:(f32,f32))->Option<GrindstoneHit>{
+    if inside_rect(&layout.output,mouse){return Some(GrindstoneHit::Output);}
+    if let Some(i)=layout.inputs.iter().position(|r|inside_rect(r,mouse)){return Some(GrindstoneHit::Input(i));}
+    layout.inventory.iter().position(|r|inside_rect(r,mouse)).map(GrindstoneHit::Inventory)
+}
+#[cfg(all(test,feature="qa-grindstone-app"))]
+pub(crate) fn build_grindstone_ui(aspect:f32,layout:&GrindstoneLayout,inventory:&[SlotView;36],inputs:[SlotView;2],output:SlotView,
+    cursor:Option<SlotView>,mouse:(f32,f32),pack:Option<&crate::texpack::TexturePack>)->Vec<HudVertex>{
+    let mut v=Vec::with_capacity(4096);let p=layout.panel;push_screen_veil(&mut v);
+    let slots=||layout.inventory.iter().copied().zip(inventory.iter().copied())
+        .chain([(layout.inputs[0],inputs[0]),(layout.inputs[1],inputs[1]),(layout.output,output)]);
+    if let Some(pack)=pack.filter(|pack|pack.hud().grindstone_panel.is_some()){
+        let art=pack.hud();push_baked_hud_sprite(&mut v,p,art.grindstone_panel.as_ref().unwrap());
+        push_java_inventory_label(&mut v,p,aspect,&art.inventory_font,"Reparar e desencantar",[8.,6.]);
+        push_java_inventory_label(&mut v,p,aspect,&art.inventory_font,"Inventário",[8.,73.]);
+        let mut hovered=None;
+        for (rect,view) in slots(){push_java_inventory_item(&mut v,rect,view,aspect,pack);
+            if contains_slot(rect,mouse){hovered=Some(view);push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.4]);}}
+        if let Some(view)=cursor{let w=(layout.inputs[0].2-layout.inputs[0].0)*0.5;let h=(layout.inputs[0].3-layout.inputs[0].1)*0.5;
+            push_java_inventory_item(&mut v,(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h),view,aspect,pack);
+        }else if let Some(view)=hovered{push_java_item_tooltip(&mut v,p,166.,mouse,view,pack,aspect);}
+    }else{
+        push_panel(&mut v,p,aspect);
+        for (rect,view) in slots(){push_slot(&mut v,rect,view,aspect,false);}
+        let title=java_panel_rect(p,8.,6.,150.,12.);
+        push_text_fitted(&mut v,"REBOLO: REPARAR E DESENCANTAR",title.0,title.3,0.012,title.2-title.0,aspect,[0.9,0.9,0.9,1.]);
+        let arrow=java_panel_rect(p,84.,32.,30.,12.);
+        push_text_fitted(&mut v,"->",arrow.0,arrow.3,0.015,arrow.2-arrow.0,aspect,[0.9,0.9,0.9,1.]);
+        push_cursor(&mut v,cursor,mouse,aspect);
+    }
+    v
+}
+
+// ---- mesa de ferraria (3 entradas -> saída) ----
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SmithingLayout {
+    pub inventory: [Rect; 36],
+    pub template: Rect,
+    pub base: Rect,
+    pub addition: Rect,
+    pub output: Rect,
+    pub panel: Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SmithingHit {
+    Inventory(usize),
+    Template,
+    Base,
+    Addition,
+    Output,
+}
+
+/// Mesa de ferraria: molde + equipamento + material -> saída,
+/// inventário embaixo (mesma geometria da bigorna).
+pub fn smithing_layout(aspect: f32) -> SmithingLayout {
+    let aspect = aspect.max(0.1);
+    let slot_h = 0.105;
+    let slot_w = slot_h / aspect;
+    let gap_x = 0.008 / aspect;
+    let gap_y = 0.008;
+    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
+    let x_start = -grid_w / 2.0;
+    let top_h = 2.0 * slot_h + 2.0 * gap_y + 0.05;
+    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
+    let total_h = top_h + 0.05 + inv_h;
+    let top = total_h / 2.0;
+    let col = |c: usize| x_start + c as f32 * (slot_w + gap_x);
+    let slots_y1 = top - 0.07 - gap_y - 0.02;
+    let slot = |c: usize| (col(c), slots_y1 - slot_h, col(c) + slot_w, slots_y1);
+    let inv_top = top - top_h - 0.05;
+    let inventory = inventory_grid(x_start, inv_top, slot_w, slot_h, gap_x, gap_y);
+    let pad_x = 0.03 / aspect;
+    let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
+    SmithingLayout {
+        inventory,
+        template: slot(0),
+        base: slot(2),
+        addition: slot(4),
+        output: slot(7),
+        panel,
+    }
+}
+
+pub fn smithing_hit_test(layout: &SmithingLayout, mouse_ndc: (f32, f32)) -> Option<SmithingHit> {
+    if inside_rect(&layout.output, mouse_ndc) {
+        return Some(SmithingHit::Output);
+    }
+    if inside_rect(&layout.template, mouse_ndc) {
+        return Some(SmithingHit::Template);
+    }
+    if inside_rect(&layout.base, mouse_ndc) {
+        return Some(SmithingHit::Base);
+    }
+    if inside_rect(&layout.addition, mouse_ndc) {
+        return Some(SmithingHit::Addition);
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        if inside_rect(rect, mouse_ndc) {
+            return Some(SmithingHit::Inventory(i));
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_smithing_ui(
+    aspect: f32,
+    layout: &SmithingLayout,
+    inventory: &[SlotView; 36],
+    template: SlotView,
+    base: SlotView,
+    addition: SlotView,
+    output: SlotView,
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(4096);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_panel(&mut v, p, aspect);
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *rect, inventory[i], aspect, false);
+    }
+    push_text_fitted(&mut v, "MESA DE FERRARIA", layout.template.0, layout.template.3 + 0.055, 0.013, p.2 - layout.template.0 - 0.02 / aspect, aspect, [0.95, 0.90, 0.80, 0.98]);
+    push_text_fitted(&mut v, "molde + equipamento + material", layout.template.0, layout.template.3 + 0.022, 0.009, p.2 - layout.template.0 - 0.02 / aspect, aspect, [0.70, 0.72, 0.78, 0.95]);
+    push_slot(&mut v, layout.template, template, aspect, false);
+    push_slot(&mut v, layout.base, base, aspect, false);
+    push_slot(&mut v, layout.addition, addition, aspect, false);
+    push_slot(&mut v, layout.output, output, aspect, output.color.is_some());
+    for (a, b) in [(layout.template, layout.base), (layout.base, layout.addition)] {
+        let plus_x = (a.2 + b.0) / 2.0 - 0.012 / aspect;
+        push_text(&mut v, "+", plus_x, a.3 - 0.03, 0.014, aspect, [0.9, 0.9, 0.95, 0.95]);
+    }
+    let arrow_x = (layout.addition.2 + layout.output.0) / 2.0 - 0.03 / aspect;
+    push_text(&mut v, "->", arrow_x, layout.addition.3 - 0.03, 0.014, aspect, [0.9, 0.9, 0.95, 0.95]);
+    // Descrição do resultado: enfeite (padrão/material) ou melhoria.
+    if let Some(trim) = output.trim {
+        let label = format!("enfeite {} de {}", trim.pattern_def().name, trim.material_def().name);
+        let c = trim.material_def().color;
+        push_text_fitted(&mut v, &label, layout.output.0, layout.output.1 - 0.02, 0.010, p.2 - layout.output.0 - 0.02 / aspect, aspect, [c[0], c[1], c[2], 0.98]);
+    } else if output.color.is_some() {
+        push_text_fitted(&mut v, "melhoria de netherita", layout.output.0, layout.output.1 - 0.02, 0.010, p.2 - layout.output.0 - 0.02 / aspect, aspect, [0.80, 0.72, 0.70, 0.98]);
     }
     push_cursor(&mut v, cursor, mouse_ndc, aspect);
     v
@@ -4983,9 +6938,12 @@ pub struct TradeOfferView {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TradeLayout {
-    pub rows: [Rect; 10],
-    pub cost: [Rect; 10],
-    pub result: [Rect; 10],
+    pub rows: [Rect; crate::merchant::VISIBLE_OFFERS],
+    pub cost: [Rect; crate::merchant::VISIBLE_OFFERS],
+    pub result: [Rect; crate::merchant::VISIBLE_OFFERS],
+    pub scroll_track:Rect,
+    pub input: [Rect;2],
+    pub output: Rect,
     pub inventory: [Rect; 36],
     pub panel: Rect,
 }
@@ -4993,64 +6951,65 @@ pub struct TradeLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TradeHit {
     Offer(usize),
+    Scrollbar,
+    Input(usize),
+    Output,
     Inventory(usize),
 }
 
-/// Layout do comércio: título, 10 ofertas (2 por nível) e o inventário
-/// do jogador embaixo, igual às outras telas. Compacto para caber tudo
-/// sem rolagem (orçamento de tela e de clique).
+/// Duas colunas: lista de ofertas e estação de troca acima da mochila.
+/// Escala única para telas estreitas, sem sobrepor clique/ícone.
 pub fn trade_layout(aspect: f32) -> TradeLayout {
     let aspect = aspect.max(0.1);
-    let slot_h = 0.095;
-    let slot_w = slot_h / aspect;
-    let gap_x = 0.008 / aspect;
-    let gap_y = 0.007;
-    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
-    let x_start = -grid_w / 2.0;
-
-    let title_h = 0.140;
-    let row_h = 0.078;
-    let rows_h = 10.0 * row_h + 9.0 * 0.004;
-    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
-    let total_h = title_h + rows_h + 0.035 + inv_h;
-    let top = total_h / 2.0;
-
-    let mut rows = [(0.0, 0.0, 0.0, 0.0); 10];
-    let mut cost = [(0.0, 0.0, 0.0, 0.0); 10];
-    let mut result = [(0.0, 0.0, 0.0, 0.0); 10];
-    let rows_top = top - title_h;
-    let mini_h = row_h * 0.82;
-    let mini_w = mini_h / aspect;
-    for i in 0..10 {
-        let y1 = rows_top - i as f32 * (row_h + 0.004);
-        rows[i] = (x_start, y1 - row_h, x_start + grid_w, y1);
-        let cy = y1 - row_h / 2.0;
-        cost[i] = (
-            x_start + 0.012 / aspect,
-            cy - mini_h / 2.0,
-            x_start + 0.012 / aspect + mini_w,
-            cy + mini_h / 2.0,
-        );
-        result[i] = (
-            x_start + grid_w - 0.012 / aspect - mini_w,
-            cy - mini_h / 2.0,
-            x_start + grid_w - 0.012 / aspect,
-            cy + mini_h / 2.0,
-        );
+    let scale=(aspect*1.90/1.97).min(1.0);
+    let sx=scale/aspect;
+    let sy=scale;
+    let xy=|(x0,y0,x1,y1):Rect|(x0*sx,y0*sy,x1*sx,y1*sy);
+    // 7 × 88×20; offsets e proporção do scroll segundo as
+    // constantes públicas MerchantScreen, Java 1.21.1.
+    let mut rows=[(0.,0.,0.,0.);crate::merchant::VISIBLE_OFFERS];
+    let mut cost=rows;let mut result=rows;
+    let pixel=0.82/88.;let top=0.60;let left=-0.95;
+    for i in 0..rows.len(){
+        let y=top-i as f32*20.*pixel;
+        rows[i]=xy((left,top-(i+1) as f32*20.*pixel,left+88.*pixel,y));
+        cost[i]=xy((left+5.*pixel,y-18.*pixel,left+21.*pixel,y-2.*pixel));
+        result[i]=xy((left+68.*pixel,y-18.*pixel,left+84.*pixel,y-2.*pixel));
     }
-    let inv_top = rows_top - rows_h - 0.035;
-    let inventory = inventory_grid(x_start, inv_top, slot_w, slot_h, gap_x, gap_y);
-    let pad_x = 0.03 / aspect;
-    let panel = (x_start - pad_x, -top - 0.075, x_start + grid_w + pad_x, top + 0.025);
-    TradeLayout { rows, cost, result, inventory, panel }
+    let scroll_track=xy((left+94.*pixel,top-141.*pixel,left+100.*pixel,top-2.*pixel));
+    let inventory=inventory_grid(0.018*sx,-0.065*sy,0.095*sx,0.095*sy,0.008*sx,0.007*sy);
+    TradeLayout {
+        rows,cost,result,inventory,scroll_track,
+        input:[xy((0.125,0.098,0.235,0.208)),xy((0.255,0.098,0.365,0.208))],
+        output:xy((0.625,0.098,0.735,0.208)),
+        panel:xy((-0.985,-0.79,0.985,0.82)),
+    }
 }
 
+#[derive(Clone,Copy,Debug,Default)]
+pub struct TradeSlotsView {
+    pub selected: Option<usize>,
+    pub scroll_offset:usize,
+    pub offer_total:usize,
+    pub input:[SlotView;2],
+    pub output:SlotView,
+}
+
+pub fn trade_scroll_fraction(layout:&TradeLayout,mouse_y:f32)->f32{
+    let t=layout.scroll_track;let height=t.3-t.1;let thumb=height*27./139.;
+    ((t.3-thumb*0.5-mouse_y)/(height-thumb)).clamp(0.,1.)
+}
 pub fn trade_hit_test(layout: &TradeLayout, mouse_ndc: (f32, f32)) -> Option<TradeHit> {
+    if inside_rect(&layout.scroll_track,mouse_ndc){return Some(TradeHit::Scrollbar);}
     for (i, rect) in layout.rows.iter().enumerate() {
         if inside_rect(rect, mouse_ndc) {
             return Some(TradeHit::Offer(i));
         }
     }
+    for (i,rect) in layout.input.iter().enumerate() {
+        if inside_rect(rect,mouse_ndc){return Some(TradeHit::Input(i));}
+    }
+    if inside_rect(&layout.output,mouse_ndc){return Some(TradeHit::Output);}
     for (i, rect) in layout.inventory.iter().enumerate() {
         if inside_rect(rect, mouse_ndc) {
             return Some(TradeHit::Inventory(i));
@@ -5071,7 +7030,46 @@ pub fn build_trade_ui(
     cursor: Option<SlotView>,
     mouse_ndc: (f32, f32),
 ) -> Vec<HudVertex> {
+    build_trade_ui_with_pack(aspect, layout, title, subtitle, offers, inventory, cursor,
+        mouse_ndc, crate::texpack::global())
+}
+
+/// A tela de troca mantém o painel atual, mas reutiliza os ícones
+/// preparados na abertura do jogo, assim como o inventário.
+#[allow(clippy::too_many_arguments)]
+pub fn build_trade_ui_with_pack(
+    aspect: f32,
+    layout: &TradeLayout,
+    title: &str,
+    subtitle: &str,
+    offers: &[TradeOfferView],
+    inventory: &[SlotView; 36],
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+    pack: Option<&crate::texpack::TexturePack>,
+) -> Vec<HudVertex> {
+    build_merchant_ui_with_pack(aspect,layout,title,subtitle,offers,inventory,cursor,mouse_ndc,pack,TradeSlotsView{offer_total:offers.len(),..Default::default()})
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_merchant_ui_with_pack(
+    aspect:f32,layout:&TradeLayout,title:&str,subtitle:&str,
+    offers:&[TradeOfferView],inventory:&[SlotView;36],cursor:Option<SlotView>,
+    mouse_ndc:(f32,f32),pack:Option<&crate::texpack::TexturePack>,trade:TradeSlotsView,
+)->Vec<HudVertex>{
     let aspect = aspect.max(0.1);
+    let slot = |v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, ready: bool| {
+        let frame = if ready { SlotFrame::Highlight }
+            else if view.enchanted { SlotFrame::Enchanted }
+            else { SlotFrame::Normal };
+        push_slot_frame(v, rect, aspect, frame, false, 0.);
+        if view.color.is_none() { return; }
+        let dx = (rect.2 - rect.0) * 0.11;
+        let dy = (rect.3 - rect.1) * 0.11;
+        push_menu_item_visual(v, (rect.0+dx, rect.1+dy, rect.2-dx, rect.3-dy), view, pack);
+        push_slot_details(v, rect, view, aspect);
+        push_cooldown_overlay(v,(rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy),view);
+    };
     let mut v = Vec::with_capacity(4096);
     push_screen_veil(&mut v);
     let p = layout.panel;
@@ -5085,7 +7083,9 @@ pub fn build_trade_ui(
         // Linha com o acabamento dos botões do menu: contorno,
         // moldura por estado (dourada quando dá para trocar,
         // apagada quando trancada/esgotada) e bevel de luz.
-        let (bg, frame) = if offer.locked || sold_out {
+        let (bg, frame) = if trade.selected==Some(i) {
+            ([0.18,0.26,0.35,0.97],[1.0,0.84,0.42,1.0])
+        } else if offer.locked || sold_out {
             ([0.10, 0.11, 0.13, 0.95], [0.30, 0.33, 0.37, 0.90])
         } else if offer.affordable {
             ([0.13, 0.36, 0.20, 0.97], [1.0, 0.78, 0.25, 1.0])
@@ -5097,8 +7097,8 @@ pub fn build_trade_ui(
         push_quad(&mut v, rect.0, rect.1, rect.2, rect.3, bg);
         push_quad(&mut v, rect.0, rect.3 - 0.005, rect.2, rect.3, [1.0, 1.0, 1.0, 0.20]);
         push_quad(&mut v, rect.0, rect.1, rect.2, rect.1 + 0.005, [0.0, 0.0, 0.0, 0.32]);
-        push_slot(&mut v, layout.cost[i], offer.cost, aspect, false);
-        push_slot(&mut v, layout.result[i], offer.result, aspect, offer.affordable && !offer.locked && !sold_out);
+        slot(&mut v, layout.cost[i], offer.cost, false);
+        slot(&mut v, layout.result[i], offer.result, offer.affordable && !offer.locked && !sold_out);
         let text_color = if offer.locked || sold_out {
             [0.68, 0.71, 0.74, 1.0]
         } else {
@@ -5127,19 +7127,408 @@ pub fn build_trade_ui(
             text_color,
         );
     }
-    for (i, rect) in layout.inventory.iter().enumerate() {
-        push_slot(&mut v, *rect, inventory[i], aspect, false);
+    let t=layout.scroll_track;let max=trade.offer_total.saturating_sub(crate::merchant::VISIBLE_OFFERS);
+    let h=(t.3-t.1)*27./139.;
+    let f=if max>0{trade.scroll_offset.min(max) as f32/max as f32}else{0.};
+    let y=t.3-(t.3-t.1-h)*f;
+    push_quad(&mut v,t.0,t.1,t.2,t.3,[0.18,0.19,0.20,1.]);
+    if let Some(sprite)=pack.and_then(|p|p.hud().merchant_scroller[if max>0{1}else{0}].as_ref()){
+        push_baked_hud_sprite(&mut v,(t.0,y-h,t.2,y),sprite);
+    }else{
+        push_quad(&mut v,t.0,y-h,t.2,y,if max>0{[0.74,0.75,0.76,1.]}else{[0.36,0.37,0.38,1.]});
     }
-    push_text_fitted(
-        &mut v,
-        "Clique na oferta para trocar - esmeralda é a moeda",
-        x,
-        p.1 + 0.055,
-        0.0075,
-        p.2 - x - 0.02 / aspect,
-        aspect,
-        [0.68, 0.82, 0.68, 1.0],
-    );
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        slot(&mut v, *rect, inventory[i], false);
+    }
+    let scale=(aspect*1.90/1.97).min(1.0);
+    for (i,rect) in layout.input.iter().enumerate(){
+        slot(&mut v,*rect,trade.input[i],false);
+    }
+    slot(&mut v,layout.output,trade.output,trade.output.color.is_some());
+    let center_y=(layout.output.1+layout.output.3)*0.5;
+    let x1=layout.input[1].2+0.075*scale/aspect;
+    let x2=layout.output.0-0.075*scale/aspect;
+    push_quad(&mut v,x1,center_y-0.008*scale,x2,center_y+0.008*scale,[0.85,0.85,0.85,1.]);
+    push_quad(&mut v,x2-0.010*scale/aspect,center_y-0.032*scale,x2,center_y+0.032*scale,[0.85,0.85,0.85,1.]);
+    let x=layout.inventory[9].0;
+    push_text_fitted(&mut v,"Escolha a oferta / retire a saída",x,0.295*scale,0.009*scale,
+        p.2-x-0.02*scale/aspect,aspect,[0.90,0.92,0.90,1.0]);
+    push_text_fitted(&mut v,"Shift: lotes / Esc: devolver itens",x,-0.54*scale,0.0075*scale,
+        p.2-x-0.02*scale/aspect,aspect,[0.68,0.82,0.68,1.0]);
+    push_cursor_with_icon(&mut v, cursor, mouse_ndc, aspect,
+        |v, rect, view| push_menu_item_visual(v, rect, view, pack));
+    v
+}
+
+#[cfg(test)]
+mod tests_inventory_text_bounds {
+    use super::*;
+    use crate::texpack::{HudSpriteMesh, SpriteRect};
+
+    #[cfg(feature="experimental-jukebox")]
+    #[test]
+    fn jukebox_lore_tooltip_custom_name_and_bounds(){
+        let songs=crate::jukebox::SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:disc","description":"Fixture longer lore","length_in_seconds":1,"comparator_output":1}"#.to_vec())]);
+        let mut data=crate::vanilla_data::VanillaData::default();
+        data.jukebox_texts=crate::jukebox_text::JukeboxTextCatalog::bake(&songs,&Default::default());
+        let view=SlotView{name:Some("disco cat"),custom_name:crate::item::ItemName::new("QA"),color:Some([1.;4]),..Default::default()};
+        let font=std::collections::HashMap::new();let panel=(-0.5,-0.7,0.5,0.7);
+        let draw=|data,mouse|{
+            let mut v=Vec::new();push_java_item_tooltip_with_data(&mut v,panel,166.,mouse,view,&font,16./9.,data);v
+        };
+        for mouse in [(0.,0.),(0.99,0.99),(-0.99,-0.99)]{
+            let plain=draw(None,mouse);let lore=draw(Some(&data),mouse);
+            assert!(lore.len()>plain.len());
+            assert!(lore.iter().any(|v|v.color==[0.68,0.68,0.68,1.]));
+            assert!(lore.iter().all(|v|v.position.iter().all(|x|x.is_finite()&&x.abs()<=1.)));
+            assert!(!plain.iter().any(|v|v.color==[0.68,0.68,0.68,1.]));
+        }
+        println!("JUKEBOX_LORE_HUD_OK corners=3 custom_name=1 missing=1 gray=1");
+    }
+
+    #[test]
+    fn titulo_local_e_fallback_cabem_antes_da_grade() {
+        for (width,height) in [(1280,720),(1920,1080),(650,900),(320,240)] {
+            let aspect = width as f32/height as f32;
+            let layout = java_inventory_layout(width,height);
+            let p = layout.panel;
+            let palette = "Fabricação".chars().map(|ch| (ch,HudSpriteMesh {
+                width: 8, height: 8,
+                rects: vec![SpriteRect {xyxy:[0,0,8,8],color:[255;4]}],
+            })).collect();
+            for font in [&std::collections::HashMap::new(),&palette] {
+                let mut verts = Vec::new();
+                push_java_inventory_label(&mut verts,p,aspect,font,"Fabricação",[97.,7.]);
+                assert!(!verts.is_empty());
+                for v in verts {
+                    let [x,y] = v.position;
+                    assert!(x >= layout.craft[0].0-0.01 && x < p.2);
+                    assert!(y <= p.3 && y > layout.craft[0].3);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "hud_menu_icons_test.rs"]
+mod hud_menu_icons_test;
+
+#[cfg(test)]
+#[path = "hud_f3_runs_test.rs"]
+mod hud_f3_runs_test;
+
+pub(crate) fn horse_equipment_layout(width: u32, height: u32) -> ChestLayout {
+    let (width, height) = (width.max(1), height.max(1));
+    let scale = ((width / 320).min(height / 240).max(1) as f32)
+        .min(width as f32 / 176.0)
+        .min(height as f32 / 166.0);
+    let (dx, dy) = (2.0 * scale / width as f32, 2.0 * scale / height as f32);
+    let rect = |x, y, w, h| ((x - 88.0) * dx, (83.0 - y - h) * dy,
+                            (x + w - 88.0) * dx, (83.0 - y) * dy);
+    let mut chest = [(0.0, 0.0, 0.0, 0.0); 54];
+    chest[0] = rect(8.0, 20.0, 16.0, 16.0);
+    chest[1] = rect(8.0, 38.0, 16.0, 16.0);
+    ChestLayout {
+        chest,
+        chest_len: 2,
+        inventory: std::array::from_fn(|i| {
+            let y = if i < 9 { 142.0 } else { 84.0 + ((i - 9) / 9) as f32 * 18.0 };
+            rect(8.0 + (i % 9) as f32 * 18.0, y, 16.0, 16.0)
+        }),
+        panel: rect(0.0, 0.0, 176.0, 166.0),
+    }
+}
+
+pub(crate) fn build_horse_equipment_ui(
+    aspect: f32,
+    layout: &ChestLayout,
+    gear: [SlotView; 2],
+    inventory: &[SlotView; 36],
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    let mut v = Vec::with_capacity(2048);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_panel(&mut v, p, aspect);
+    let pixel = (p.3 - p.1) / 166.0;
+    let text_scale = pixel * 1.4;
+    let color = [0.96, 0.93, 0.87, 1.0];
+    push_text(&mut v, "Cavalo", layout.chest[0].0, p.3 - 6.0 * pixel, text_scale, aspect, color);
+    for (i, label) in ["Sela", "Armadura"].iter().enumerate() {
+        let slot = layout.chest[i];
+        push_slot(&mut v, slot, gear[i], aspect, false);
+        push_text(&mut v, label, slot.2 + 5.0 * pixel / aspect, slot.3 - 4.0 * pixel,
+                  text_scale, aspect, color);
+    }
+    push_text(&mut v, "Inventário", layout.inventory[9].0, p.3 - 72.0 * pixel,
+              text_scale, aspect, color);
+    for (i, r) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *r, inventory[i], aspect, false);
+    }
     push_cursor(&mut v, cursor, mouse_ndc, aspect);
     v
 }
+
+#[cfg(test)]
+mod survival_hud_cache_bench {
+    use super::*;
+    use std::{hint::black_box,time::Instant};
+
+    #[derive(Clone, Copy)]
+    struct Frame {
+        aspect:f32, selected:usize, slots:[SlotView;9], health:f32, hunger:f32,
+        progress:Option<f32>, creative:bool, fraction:f32, level:u32,
+        time:f32, hunger_effect:bool,
+    }
+    fn make_frames(case:usize) -> Vec<Frame> {
+        let names=["pedra","trilho","espada de ferro","cenoura","vara de pescar",
+            "pão","carne podre","areia","bússola"];
+        (0..240).map(|i| {
+            let mut slots=std::array::from_fn(|j| SlotView {
+                color:Some([0.2+j as f32*0.07,0.6,0.35,1.]),
+                count: if j==2 {1} else {64}, icon:if j==2 {IconKind::Sword} else {IconKind::Block},
+                tile:j as u16, name:Some(names[j]), enchanted:j==2,
+                durability_frac:if j==2 {Some(0.65)} else {None}, ..Default::default()
+            });
+            if case==1 {
+                slots[0].count=64-(i/13) as u8;
+                slots[2].durability_frac=Some(0.65-(i/17) as f32*0.025);
+                slots[8].tile=i as u16%32;
+                if i%61<4 { slots[4]=SlotView::default(); }
+            } else if case==2 {
+                for slot in &mut slots { slot.count=64-(i%63) as u8; }
+            }
+            Frame {
+                aspect:if case==1 && i/60%2==1 {4./3.} else {16./9.},
+                selected:(i/7)%9, slots, health:if case==0 {20.} else {20.-(i/30) as f32},
+                hunger:if case==0 {18.} else {18.-(i/25) as f32},
+                progress:(case!=0 && i%19<10).then_some((i%10) as f32/10.),
+                creative:case==1 && i/40%3==1,
+                fraction:if case==0 {0.43} else {(i/27%5) as f32/5.},
+                level:if case==0 {23} else {(i/27) as u32},
+                time:i as f32/180., hunger_effect:case!=0 && i/23%2==1,
+            }
+        }).collect()
+    }
+    fn draw(f:&Frame,cache:Option<&mut SurvivalHudCache>)->(bool,Vec<HudVertex>) {
+        let mut split=false;
+        let v= match cache {
+            Some(cache)=>cache.build(f.aspect,f.selected,f.slots,f.health,f.hunger,f.progress,
+                f.creative,f.fraction,f.level,f.time,f.hunger_effect,0.0,0,HeartStyle::Normal,Some(&mut split)),
+            None=>build_survival_hud_layered(f.aspect,f.selected,f.slots,f.health,f.hunger,f.progress,
+                f.creative,f.fraction,f.level,f.time,f.hunger_effect,Some(&mut split)),
+        };
+        (split,v)
+    }
+    fn time(frames:&[Frame],cached:bool)->f64 {
+        let mut cache=SurvivalHudCache::default();
+        let _=draw(&frames[0],cached.then_some(&mut cache));
+        let begin=Instant::now();
+        for f in frames {
+            let result=draw(black_box(f),cached.then_some(&mut cache));
+            black_box(result);
+        }
+        begin.elapsed().as_secs_f64()*1e6/frames.len() as f64
+    }
+    #[test]
+    fn cache_hud_survival_preserva_geometria_e_mede_cpu() {
+        let pack=java_hotbar_sprites().is_some();
+        if std::env::var("TC_EXPECT_HUD_PACK").as_deref()==Ok("1") {
+            assert!(pack,"a bancada não carregou HUD de Java");
+            assert!(crate::texpack::item_icon("trilho").is_some(),"sem ícone local na bancada");
+        }
+        if std::env::var("TC_EXPECT_HUD_PACK").as_deref()==Ok("0") { assert!(!pack); }
+        for (case,name) in ["stable","mixed","all_slots"].into_iter().enumerate() {
+            let frames=make_frames(case);
+            let mut cache=SurvivalHudCache::default();
+            let mut vertices=0;
+            for f in &frames {
+                let (split,old)=draw(f,None);
+                let (split_fast,fast)=draw(f,Some(&mut cache));
+                assert_eq!(split,split_fast);
+                assert_eq!(old,fast,"{name}: t={}",f.time);
+                vertices+=old.len();
+            }
+            let mut samples=[Vec::new(),Vec::new()];
+            for round in 0..9 {
+                for j in [round%2,1-round%2] { samples[j].push(time(&frames,j==1)); }
+            }
+            for sample in &mut samples { sample.sort_by(f64::total_cmp); }
+            println!("SURVIVAL_HUD_CACHE_OK pack={} case={name} frames=240 vertices={vertices} old_p50_us={:.3} new_p50_us={:.3} old_p90_us={:.3} new_p90_us={:.3}",
+                pack as u8,samples[0][4],samples[1][4],samples[0][8],samples[1][8]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod armor_status_hud_tests {
+    use super::*;
+    use crate::{alchemy::{EffectKind,EffectSet},texpack::{HudSprites,Image}};
+
+    fn pixel(rgb:[u8;3])->Option<Image> {Some(Image {width:1,height:1,rgba:vec![rgb[0],rgb[1],rgb[2],255]})}
+    fn rgb(v:&HudVertex)->Vec<u8> {v.color[..3].iter().map(|c|(c*255.).round() as u8).collect()}
+    #[test]
+    fn armadura_meia_e_cheia_sobem_acima_da_absorcao() {
+        let sprites=HudSprites { armor_empty:pixel([45,45,45]),armor_half:pixel([120,120,120]),
+            armor_full:pixel([220,220,220]),..Default::default() };
+        let aspect=16./9.;
+        let mut v=Vec::new();
+        push_armor_row(&mut v,aspect,0,0.,Some(&sprites));
+        assert!(v.is_empty());
+        push_armor_row(&mut v,aspect,7,0.,Some(&sprites));
+        assert_eq!(v.len(),60);
+        for i in 0..10 {
+            let expect=if i<3 {[220,220,220]}else if i==3 {[120,120,120]}else{[45,45,45]};
+            assert_eq!(rgb(&v[6*i]),expect);
+        }
+        let first=v[0].position[1];
+        v.clear();
+        push_armor_row(&mut v,aspect,7,4.,Some(&sprites));
+        let (_,_,_,slot_h,_)=hotbar_geometry(aspect);
+        assert!((v[0].position[1]-first-slot_h*0.5).abs()<1e-6);
+        v.clear();
+        push_armor_row(&mut v,aspect,7,0.,None);
+        assert!(!v.is_empty());
+        println!("ARMOR_HUD_OK icons=10 full=3 half=1 empty=6 zero=0 raised=1");
+    }
+
+    #[test]
+    fn coracoes_status_usa_sprites_locais_e_mantem_saudavel() {
+        let sprites=HudSprites {
+            heart_container:pixel([30,30,30]),heart_full:pixel([220,20,20]),heart_half:pixel([180,15,15]),
+            heart_poisoned_full:pixel([50,140,20]),heart_poisoned_half:pixel([40,110,15]),
+            heart_withered_full:pixel([22,25,28]),heart_withered_half:pixel([35,38,42]),
+            ..Default::default()
+        };
+        let rect=(0.,0.,1.,1.);
+        let mut v=Vec::new();
+        for (style,full,half) in [(HeartStyle::Normal,[220,20,20],[180,15,15]),
+            (HeartStyle::Poisoned,[50,140,20],[40,110,15]),(HeartStyle::Withered,[22,25,28],[35,38,42])] {
+            push_health_heart(&mut v,rect,1.,style,Some(&sprites));
+            assert_eq!(rgb(v.last().unwrap()),full);
+            v.clear();
+            push_health_heart(&mut v,rect,0.5,style,Some(&sprites));
+            assert_eq!(rgb(v.last().unwrap()),half);
+            v.clear();
+        }
+        let mut effects=EffectSet::new();
+        assert_eq!(HeartStyle::for_effects(&effects),HeartStyle::Normal);
+        effects.apply(EffectKind::Poison,0,5.);
+        assert_eq!(HeartStyle::for_effects(&effects),HeartStyle::Poisoned);
+        effects.apply(EffectKind::Wither,0,5.);
+        assert_eq!(HeartStyle::for_effects(&effects),HeartStyle::Poisoned);
+        effects.remove(EffectKind::Poison);
+        assert_eq!(HeartStyle::for_effects(&effects),HeartStyle::Withered);
+        push_absorption_hearts_styled(&mut v,16./9.,2.,HeartStyle::Withered,Some(&sprites));
+        assert_eq!(rgb(v.last().unwrap()),[22,25,28]);
+        effects.clear();
+        assert_eq!(HeartStyle::for_effects(&effects),HeartStyle::Normal);
+        println!("HEART_STATUS_HUD_OK normal=1 poisoned=1 withered=1 halves=3 priority=1");
+    }
+
+    #[test]
+    fn cache_invalida_armadura_e_efeito_sem_trocar_hotbar() {
+        let mut cache=SurvivalHudCache::default();
+        let slots=[SlotView::default();9];
+        for (armor,health,abs,style) in [(0,20.,0.,HeartStyle::Normal),(7,13.,4.,HeartStyle::Poisoned),
+            (7,13.,4.,HeartStyle::Withered),(0,13.,0.,HeartStyle::Normal)]{
+            let mut split1=false;let mut split2=false;
+            let cached=cache.build(16./9.,0,slots,health,10.,None,false,0.,0,1.,false,abs,armor,style,Some(&mut split1));
+            let old=build_survival_hud_inner(16./9.,0,slots,health,10.,None,false,0.,0,1.,false,abs,armor,style,Some(&mut split2),None,None);
+            assert_eq!(split1,split2);assert_eq!(cached,old);
+        }
+        println!("ARMOR_STATUS_CACHE_OK changes=4 exact=1");
+    }
+}
+
+/// Letras da placa em coordenadas locais do painel. O atlas da
+/// instalação já foi convertido em sprites; este resultado é cacheado
+/// por texto/face na casca, não rebakeado por frame.
+pub fn sign_line_mesh(text:&str)->Vec<[f32;2]>{
+    let font=crate::texpack::global().map(|p|&p.hud().inventory_font);
+    let px=0.008f32;
+    let width=crate::sign::line_width(text)as f32*px;
+    let mut x=-width*0.5;let mut out=Vec::new();
+    for ch in text.chars(){
+        if let Some(glyph)=font.and_then(|m|m.get(&ch)){
+            let mut v=Vec::new();
+            for r in &glyph.rects{
+                let [a,b,c,d]=r.xyxy;
+                push_quad(&mut v,x+a as f32*px,-(d as f32)*px,x+c as f32*px,-(b as f32)*px,[1.;4]);
+            }
+            out.extend(v.into_iter().map(|v|v.position));x+=(glyph.width+1)as f32*px;
+        }else{
+            let mut v=Vec::new();
+            let mut buf=[0;4];let text=ch.encode_utf8(&mut buf);
+            push_text_pass(&mut v,text,x,-0.016,px*7./5.,1.,[1.;4]);
+            out.extend(v.into_iter().map(|v|v.position));x+=6.*px;
+        }
+    }
+    out
+}
+pub const SIGN_DONE:Rect=(-0.27,-0.77,0.27,-0.61);
+/// Tela própria: quatro linhas e botão concluído, sem inventário
+/// nem cursor de item. A simulação do mundo continua.
+pub fn sign_edit_hud(edit:&crate::sign::EditSign,aspect:f32)->Vec<HudVertex>{
+    let mut out=Vec::new();
+    push_quad(&mut out,-1.,-1.,1.,1.,[0.,0.,0.,0.55]);
+    let hanging=matches!(crate::sign::SignPose::from_id(edit.id),Some(crate::sign::SignPose::Hanging(_)));
+    push_text_centered(&mut out,if hanging{"Editar placa suspensa"}else{"Editar texto da placa"},0.,0.68,0.04,aspect,[1.;4]);
+    let left=-0.48;let right=0.48;
+    push_quad(&mut out,left,-0.42,right,0.45,[0.61,0.43,0.24,1.]);
+    let font=crate::texpack::global().map(|p|&p.hud().inventory_font);
+    let rgb=if edit.style==crate::sign::SignStyle::default(){[0.04,0.02,0.01]}else{edit.style.rgb()};
+    let color=[rgb[0],rgb[1],rgb[2],1.];
+    for i in 0..4{
+        let line=&edit.text[i];let top=0.32-i as f32*0.18;
+        if let Some(font)=font.filter(|f|inventory_font_width(line,f).is_some()){
+            let width=inventory_font_width(line,font).unwrap_or(0.)*0.009;
+            push_inventory_font(&mut out,line,(-width*0.5,top),(0.009,0.016),color,font);
+        }else{
+            push_text_centered(&mut out,line,0.,top,0.023,aspect,color);
+        }
+        if edit.line==i{
+            push_quad(&mut out,left+0.02,top-0.12,right-0.02,top-0.117,[1.,1.,1.,0.8]);
+        }
+    }
+    push_quad(&mut out,SIGN_DONE.0,SIGN_DONE.1,SIGN_DONE.2,SIGN_DONE.3,[0.35,0.35,0.35,1.]);
+    push_text_centered(&mut out,"Concluído",0.,-0.632,0.026,aspect,[1.;4]);
+    out
+}
+
+#[cfg(test)]
+mod chorus_overlay_geometry_tests{
+    use super::*;
+    #[test]
+    fn chorus_overlay_hotbar_cached_exact_and_vanishes(){
+        let rect=(0.,0.,1.,1.);
+        let mut slot=SlotView::new(IconKind::Generic,[0.6,0.2,0.6,1.],2);
+        let mut cache=HudSlotCache::default();
+        let mut base=Vec::new();
+        push_hotbar_slot(&mut base,rect,slot,1.,true,Some(&mut cache));
+        let color=[1.,1.,1.,127./255.];
+        assert!(!base.iter().any(|v|v.color==color));
+        for rows in [16,8,1,0]{
+            slot.cooldown_rows=rows;
+            let mut mesh=Vec::new();
+            push_hotbar_slot(&mut mesh,rect,slot,1.,true,Some(&mut cache));
+            let mut repeat=Vec::new();
+            push_hotbar_slot(&mut repeat,rect,slot,1.,true,Some(&mut cache));
+            assert_eq!(mesh,repeat);
+            if rows==0{assert_eq!(mesh,base);continue;}
+            assert_eq!(mesh.len(),base.len()+6);
+            assert_eq!(&mesh[..base.len()],base.as_slice());
+            let overlay=&mesh[base.len()..];
+            assert!(overlay.iter().all(|v|v.color==color));
+            assert_eq!(overlay[0].position,[0.11,0.11]);
+            assert_eq!(overlay[2].position,[0.89,0.11+(0.89-0.11)*f32::from(rows)/16.]);
+        }
+        println!("CHORUS_OVERLAY_HOTBAR_OK quads=1 cache=1 zero_identical=1");
+    }
+}
+
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+#[path="hud/stonecutter_qa.rs"]
+pub(crate) mod stonecutter_qa;

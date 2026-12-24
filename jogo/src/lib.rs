@@ -4,25 +4,110 @@
 //! blocos, geração, meshing, física/colisão, raycast e salvamento.
 //! A janela/GPU (`render`, feature opcional) é só uma casca sobre este núcleo.
 
+#[cfg(feature="qa-camaras")]
+pub mod camara_desafio;
+#[cfg(feature="qa-camaras")]
+pub mod omen_qa;
+#[cfg(feature="qa-omen-app")]
+pub mod omen_stage_qa;
+#[cfg(feature="qa-cidade-ancestral")]
+pub mod cidade_ancestral;
 pub mod alchemy;
+pub mod damage_window;
+pub mod instant_pending;
+pub mod magic_combat_qa;
+pub mod witch;
+pub mod slime;
+pub mod husk;
+#[cfg(feature="qa-golem-repair")] pub mod golem_repair;
+pub mod cave_spider;
+pub mod tipped_arrow;
+pub mod lingering;
 pub mod ambience;
 pub mod anim;
 pub mod audio;
+pub mod advancement;
+pub mod advancement_qa;
+pub mod advancement_view;
+pub mod swim_audio;
 pub mod beacon;
+#[cfg(feature="experimental-beacon-parity")]
+pub mod beacon_session;
+#[cfg(feature="experimental-beacon-overlap")]
+pub mod beacon_overlap;
+#[cfg(feature="experimental-hidden-effects")]
+pub mod hidden_effects;
 pub mod biome;
 pub mod block;
 pub mod building;
+pub mod breeding;
+pub mod boat;
+mod vehicle;
+pub mod minecart;
+pub mod mineshaft;
+pub mod bastiao;
+pub mod monumento;
+pub mod estruturas_menores;
+pub mod mansao;
+pub mod estruturas_restantes;
+pub mod mobs_novos;
+pub mod jardim_palido;
+pub mod arqueologia;
+pub mod mobs_restantes;
+pub mod ferraria;
+pub mod fortalezas;
+pub mod vela_corda;
+pub mod tartaruga;
+pub mod golfinho;
+pub mod cobre;
+pub mod betula;
+pub mod raposa;
+pub mod urso;
+pub mod panda;
+pub mod fauna_infernal;
+pub mod cerco;
+pub mod cod;
+pub mod pufferfish;
+pub mod tropical_fish;
+pub mod squid;
+pub mod sign;
+pub mod cat_spawn;
+pub mod cat_village;
+pub mod cat_qa;
+pub mod wolf;
+pub mod wolf_variant;
+pub mod armadillo;
+#[cfg(feature = "qa-cat-arena")]
+pub mod cat_arena;
+pub mod horse;
+pub mod cake;
+pub mod campfire;
 pub mod chunk;
 pub mod crafting;
+pub mod compass;
 pub mod diag;
+pub mod launch_root;
+#[cfg(feature="qa-regional-clock-prototype")]
+pub mod regional_clock_qa;
 pub mod digital;
 pub mod dimension;
 pub mod ecossistema;
 pub mod endgame;
+#[cfg(feature="qa-pearl-kinematics")]
+pub mod pearl_kinematics;
+mod projectile_archive;
+pub mod end_city;
+pub mod end_city_scene;
 pub mod drops;
 pub mod enchant;
 pub mod experience;
 pub mod farming;
+pub mod cocoa;
+pub mod sweet_berry;
+pub mod cave_vine;
+pub mod cavernas;
+pub mod farm_save;
+pub mod fishing;
 pub mod flight;
 pub mod fluid;
 pub mod furnace;
@@ -31,40 +116,164 @@ pub mod geography;
 pub mod hud;
 pub mod icones;
 pub mod item;
+pub mod item_frame;
+pub mod painting;
 pub mod jobs;
 pub mod keys;
 pub mod kinetic;
 pub mod light;
 pub mod math;
+pub mod nausea_view;
 pub mod meshing;
+#[cfg(feature = "qa-mesh-sections")]
+pub mod mesh_publication_probe;
+#[cfg(feature = "experimental-mesh-sections-app")]
+pub mod mesh_ab_scene;
 pub mod mob_model;
 pub mod mobs;
 pub mod occlusion;
 pub mod perf;
 pub mod physics;
+pub mod pumpkin;
 pub mod raycast;
 pub mod redstone;
+pub mod observer;
+pub mod dispenser;
 pub mod save;
 pub mod shaders;
 pub mod shell;
 pub mod sky;
+pub mod shearing;
 pub mod soundpack;
+pub mod music_stream;
 pub mod storage;
 pub mod structures;
 pub mod streaming;
+pub mod phantom_arena;
+pub mod phantom_attempt;
+pub mod phantom_flight;
+pub mod phantom_rest;
 pub mod survival;
+pub mod slow_fall;
+pub mod shulker;
+pub mod shulker_box;
+pub mod ship_treasure;
+pub mod shield;
 pub mod tech;
 pub mod updater;
 pub mod texture;
 pub mod texpack;
 pub mod vanilla_data;
+pub mod jukebox;
+#[cfg(feature="experimental-jukebox")]
+pub mod jukebox_text;
+pub mod jukebox_archive;
 pub mod viewmodel;
 pub mod vanilla_loot;
 pub mod vanilla_model;
+pub mod vanilla_structure;
 pub mod village;
+pub mod merchant;
+pub mod village_restock;
+pub mod village_claims;
+pub mod village_nav;
+pub mod villager_farm;
+pub mod villager_breed;
 pub mod weather;
 pub mod wither;
 pub mod world;
 
 #[cfg(feature = "render")]
 pub mod render;
+
+pub mod milk;
+pub mod mooshroom;
+
+pub mod eggs;
+pub mod bow;
+pub mod breath;
+pub mod eating;
+pub mod bucket;
+
+pub mod falling_blocks;
+
+pub mod pressure_plate;
+
+#[cfg(feature = "experimental-natural-springs")]
+pub mod spring_pilot;
+
+pub mod dye_palette;
+pub mod bee;
+
+pub mod hive_bundle;
+
+// Física QA de bloco de mel.
+pub mod honey;
+// Provas de corrente seca por eixos, sem estado artificial.
+pub mod chain;
+pub mod oak_strip;
+pub mod hanging_sign;
+pub mod armor_stand;
+pub mod flower_pot;
+pub mod barrel;
+pub mod note_block;
+
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))] pub mod stonecutter_core;
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))] pub mod stonecutter_geometry;
+
+#[cfg(test)]
+#[test]
+fn stonecutter_preallocation_registry_atlas_legacy_identity(){
+    use crate::{block::{BlockId,BlockRegistry,AIR,STONE},item::{ItemId,ItemRegistry,ItemStack,ITEM_PURPUR_BLOCK},
+        world::World,math::{IVec3,Vec3},save::{self,PlayerSave},survival::SurvivalState};
+    let blocks=BlockRegistry::new();let items=ItemRegistry::new();
+    assert_eq!(blocks.len(),3601);
+    for raw in 3700..=3703{assert_eq!(blocks.get(BlockId(raw)),blocks.get(AIR));}
+    assert!(items.get(ItemId(3700)).is_none());assert!(items.ids().all(|id|id.0<3700));
+    assert!(!crate::vanilla_model::needed_blockstates().contains(&"stonecutter"));
+    let atlas=crate::texture::generate_atlas();
+    assert_eq!(atlas.len(),crate::texture::atlas_layers() as usize*(crate::texture::TILE_SIZE as usize).pow(2)*4);
+    let mut world=World::new(37001);world.set_block_quiet(IVec3::new(4,150,4),STONE);
+    let mut survival=SurvivalState::new();survival.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_PURPUR_BLOCK,3));
+    let pos=Vec3::new(4.5,151.,4.5);let player=PlayerSave::new(pos,0.,0.,pos,survival);
+    let bytes=save::game_to_bytes(&world,Some(&player),&std::collections::HashMap::new());
+    assert!(save::game_from_bytes(&bytes).is_ok());
+    println!("STONECUTTER_PREALLOCATION_OK registry=3601 block_free=4 item_free=1 atlas_layers={} atlas_sha={} legacy_sha={}",
+        crate::texture::atlas_layers(),crate::updater::sha256_hex(&atlas),crate::updater::sha256_hex(&bytes));
+}
+
+#[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+pub mod stonecutter_station_qa;
+
+#[cfg(test)]
+#[test]
+fn stonecutter_raw_unknown_claims_refused_without_scope(){
+    use crate::{block::BlockId,item::{ItemId,ItemStack,ItemRegistry},world::World,math::{IVec3,Vec3},save::{self,PlayerSave},survival::SurvivalState};
+    let reg=ItemRegistry::new();assert!(reg.get(ItemId(3700)).is_none());
+    let pos=Vec3::new(2.5,151.,2.5);
+    for raw in 3700..=3703{
+        let mut world=World::new(37001);world.set_block_quiet(IVec3::new(2,150,2),BlockId(raw));
+        let bytes=save::game_to_bytes(&world,None,&Default::default());assert!(save::game_from_bytes(&bytes).is_err());
+    }
+    let world=World::new(37001);let mut s=SurvivalState::new();s.inventory.slots[0]=Some(ItemStack::new(&reg,ItemId(3700),1));
+    let bytes=save::game_to_bytes(&world,Some(&PlayerSave::new(pos,0.,0.,pos,s)),&Default::default());assert!(save::game_from_bytes(&bytes).is_err());
+    println!("STONECUTTER_LEGACY_RAW_REFUSED block=4 item=1");
+}
+#[cfg(feature="qa-player-snowball-core")]
+pub mod player_snowball_qa;
+
+#[cfg(feature="qa-player-snowball-flight")]
+pub mod snowball_flight_qa;
+
+#[cfg(test)]
+mod mesh_bitset_dense_qa;
+
+#[cfg(feature="qa-loom-core")]
+pub mod loom_core;
+
+#[cfg(feature="qa-chiseled-bookshelf-core")]
+pub mod chiseled_bookshelf;
+
+#[cfg(feature="qa-grindstone-core")]
+pub mod grindstone;
+#[cfg(feature="qa-masmorra")] pub mod masmorra;

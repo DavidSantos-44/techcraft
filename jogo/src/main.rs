@@ -27,14 +27,219 @@ fn fatal(message: &str) -> ! {
 }
 
 fn main() {
-    // Log desde o primeiro instante, ao lado do executavel, com panic
-    // hook: se fechar sozinho de novo, o jogo.log conta o que houve.
-    diag::init();
+    use jogo_voxel::launch_root::{select_process,install_process_binding,CHECK_ARG};
+    // Preflight estreito e somente leitura, inclusive antes de existir
+    // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
+    // Nunca cria mundo/cwd/log; binário sem feature ou Astra QA recusa.
+    let args:Vec<_>=std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|a|a=="--techcraft-end-catalog-check") {
+        if args.len()!=2 || !cfg!(feature="experimental-end-new-world") || cfg!(feature="qa-camaras") || cfg!(feature="qa-cidade-ancestral") {
+            eprintln!("END_LOCAL_CATALOG_REFUSED recurso/argumentos inválidos");std::process::exit(1);
+        }
+        let path=std::path::Path::new(&args[1]);
+        if !path.is_absolute()||!path.is_file(){eprintln!("END_LOCAL_CATALOG_REFUSED referência local inválida");std::process::exit(1);}
+        match jogo_voxel::end_city::load_baked_catalog(path){
+            Ok(catalog) if catalog.len()==jogo_voxel::vanilla_structure::END_CITY_PIECES.len()=>println!("END_LOCAL_CATALOG_OK pieces={} rotations=4",catalog.len()),
+            Ok(_)=>{eprintln!("END_LOCAL_CATALOG_REFUSED catálogo incompleto");std::process::exit(1);}
+            Err(e)=>{eprintln!("END_LOCAL_CATALOG_REFUSED {e}");std::process::exit(1);}
+        }
+        return;
+    }
+    #[cfg(feature="qa-stonecutter-runtime")]
+    let stone_proof=std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-stonecutter-process-proof")]);
+    #[cfg(not(feature="qa-stonecutter-runtime"))]
+    let stone_proof=false;
+    let check=stone_proof||std::env::args_os().skip(1).eq([std::ffi::OsString::from(CHECK_ARG)]);
+    // Validação antes de qualquer log/config/save. Um lançamento
+    // geral inválido jamais cai na pasta do executável.
+    let binding=match select_process(){
+        Ok(binding)=>binding,
+        Err(reason)=>{eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED {reason:?}");std::process::exit(1);}
+    };
+    if binding.is_general()||check {
+        if std::env::set_current_dir(binding.root()).is_err(){
+            eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
+        }
+    }
+    if install_process_binding(&binding).is_err(){
+        eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
+    }
+    #[cfg(feature="qa-stonecutter-runtime")]
+    if let Err(reason)=jogo_voxel::stonecutter_station_qa::initialize_runtime(){eprintln!("STONECUTTER_RUNTIME_REFUSED {reason}");std::process::exit(1);}
+    #[cfg(feature="qa-feather-runtime-room")]
+    if args.len()==1 && args[0]=="--techcraft-qa-feather-probe"{
+        let result=jogo_voxel::render::feather_room_process_probe();
+        if let Err(e)=result{eprintln!("FEATHER_RUNTIME_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
+    #[cfg(all(feature="render",feature="qa-wolf-health-care"))]
+    if args.len()==1 && args[0]=="--techcraft-qa-wolf-care-probe"{
+        if let Err(e)=jogo_voxel::render::wolf_care_process_probe(){eprintln!("WOLF_CARE_PROCESS_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
+    #[cfg(feature="qa-rod-runtime-room")]
+    if args.len()==1&&args[0]=="--techcraft-qa-rod-probe"{
+        if let Err(e)=jogo_voxel::render::rod_room_process_probe(){eprintln!("ROD_RUNTIME_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
+    #[cfg(feature="qa-trial-vault-origin")]
+    if args.len()==1&&args[0]=="--techcraft-qa-trial-visual-probe"{
+        if let Err(e)=jogo_voxel::render::trial_visual_process_probe(){eprintln!("TRIAL_VISUAL_PROCESS_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-player-snowball-runtime")]
+    if args.len()==1&&args[0]=="--techcraft-qa-snowball-probe"{
+        if let Err(e)=jogo_voxel::render::snowball_process_probe(){eprintln!("SNOWBALL_PROCESS_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-pearl-runtime")]
+    if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-qa-pearl-probe")]){
+        if let Err(e)=jogo_voxel::render::pearl_process_probe(){
+            eprintln!("PEARL_RUNTIME_PROCESS_REFUSED {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if check{
+        let cwd=std::env::current_dir().expect("cwd verificado");
+        if cwd.canonicalize().ok()!=binding.root().canonicalize().ok(){
+            eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
+        }
+        println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());
+        #[cfg(feature="qa-mesh-ordered-bitset")]
+        println!("MESH_BITSET_SCOPE_OK enabled={}",u8::from(binding.mesh_bitset()));
+        #[cfg(feature="qa-golem-repair")]
+        {
+            let signed=jogo_voxel::launch_root::authenticated_general_root("T").is_some();
+            assert_eq!(signed,binding.mode()=="T");
+            println!("GOLEM_PROCESS_SCOPE_OK mode={} signed_t={}",binding.mode(),usize::from(signed));
+        }
+        #[cfg(feature="qa-stonecutter-runtime")]
+        {
+            use jogo_voxel::stonecutter_station_qa as qa;
+            let active=qa::runtime_active();
+            if active{assert!(jogo_voxel::launch_root::authenticated_general_root("T").is_none(),"dedicated C root must not inherit main T capability");}
+            let item=jogo_voxel::item::ItemRegistry::new().get(qa::ITEM).is_some();
+            let block=jogo_voxel::block::BlockRegistry::new().get(jogo_voxel::block::BlockId(3700)).drop==Some((qa::ITEM,1,1));
+            let recipe=qa::craft_recipe().is_some();assert_eq!((item,block,recipe),(active,active,active));
+            println!("STONECUTTER_RUNTIME_ROOT_OK active={} item={} block={} recipe={} layers={} base={} caps={}",u8::from(active),u8::from(item),u8::from(block),u8::from(recipe),jogo_voxel::texture::atlas_layers(),jogo_voxel::texture::ATLAS_LAYERS,jogo_voxel::texture::SPECIES_LOG_END_LAYERS);
+            if stone_proof{
+                #[cfg(feature="render")]
+                if let Err(e)=jogo_voxel::render::stonecutter_process_proof(){eprintln!("STONECUTTER_PROCESS_REFUSED {e}");std::process::exit(1);}
+                #[cfg(not(feature="render"))]
+                {eprintln!("STONECUTTER_PROCESS_REFUSED render disabled");std::process::exit(1);}
+            }
+        }
+        #[cfg(feature="qa-player-snowball-runtime")]
+        {let active=jogo_voxel::launch_root::authenticated_snowball_root().is_some();if active{assert!(jogo_voxel::launch_root::authenticated_general_root("T").is_some());}println!("SNOWBALL_RUNTIME_ROOT_OK active={}",u8::from(active));}
+        #[cfg(feature="qa-trial-vault-origin")]
+        println!("TRIAL_VISUAL_RUNTIME_ROOT_OK active={}",u8::from(jogo_voxel::launch_root::authenticated_trial_visual_root().is_some()));
+        let (cam,cts,books,recipe)=jogo_voxel::launch_root::astra_profile_probe();
+        println!("ASTRA_PROFILE_PROBE cam={cam} cts={cts} books={books} recipe={recipe}");
+        #[cfg(feature="qa-redstone-block")]
+        {
+            use jogo_voxel::{block::{qa_redstone_block_enabled,REDSTONE_BLOCK,BlockRegistry},item::{ItemRegistry,ITEM_REDSTONE_BLOCK},texture};
+            let enabled=qa_redstone_block_enabled();
+            let blocks=BlockRegistry::new();
+            let items=ItemRegistry::new();
+            let registered=items.get(ITEM_REDSTONE_BLOCK).is_some();
+            let block=blocks.get(REDSTONE_BLOCK).drop==Some((ITEM_REDSTONE_BLOCK,1,1));
+            let recipe=jogo_voxel::crafting::recipes().iter().any(|r|r.output==ITEM_REDSTONE_BLOCK);
+            assert_eq!((registered,block,recipe),(enabled,enabled,enabled),"REDSTONE_CHECK registry/block/recipe");
+            use jogo_voxel::{world::World,save::{game_to_bytes,game_from_bytes,save_version_of,SaveError}};
+            let mut v111=World::new(28312);
+            let at=jogo_voxel::math::IVec3::new(7,150,7);
+            if enabled{
+                v111.set_block(at,REDSTONE_BLOCK);
+                let bytes=game_to_bytes(&v111,None,&std::collections::HashMap::new());
+                assert_eq!(save_version_of(&bytes),Some(111),"REDSTONE_CHECK mini V111 write");
+                let got=game_from_bytes(&bytes).expect("REDSTONE_CHECK mini V111 read");
+                assert_eq!(got.world.get_block(at),REDSTONE_BLOCK,"REDSTONE_CHECK mini loaded block");
+                let rewritten=game_to_bytes(&got.world,None,&std::collections::HashMap::new());
+                assert!(rewritten==bytes,"REDSTONE_CHECK mini exact roundtrip original_len={} rewritten_len={} original_sha={} rewritten_sha={}",bytes.len(),rewritten.len(),jogo_voxel::updater::sha256_hex(&bytes),jogo_voxel::updater::sha256_hex(&rewritten));
+                // V125 outer -> authenticated V111 -> legacy body. This is
+                // the actual reader path, including rejection of malformed
+                // self/forward/unknown nesting with a recomputed checksum.
+                let bell=at+jogo_voxel::math::IVec3::new(1,0,0);
+                v111.set_block(bell,jogo_voxel::cerco::BLOCO_SINO);
+                let outer=game_to_bytes(&v111,None,&std::collections::HashMap::new());
+                assert_eq!(save_version_of(&outer),Some(125),"REDSTONE_CHECK V125 outer");
+                let n=outer.len();
+                assert_eq!(u32::from_le_bytes(outer[n-12..n-8].try_into().unwrap()),111);
+                let loaded=game_from_bytes(&outer).expect("REDSTONE_CHECK V125 nested V111 read");
+                assert_eq!(loaded.world.get_block(at),REDSTONE_BLOCK);
+                assert_eq!(loaded.world.get_block(bell),jogo_voxel::cerco::BLOCO_SINO);
+                assert_eq!(game_to_bytes(&loaded.world,None,&std::collections::HashMap::new()),outer);
+                for inner in [125u32,126,124,u32::MAX]{
+                    let mut malformed=outer.clone();
+                    malformed[n-12..n-8].copy_from_slice(&inner.to_le_bytes());
+                    let crc=jogo_voxel::texpack::crc32(&malformed[..n-4]);
+                    malformed[n-4..].copy_from_slice(&crc.to_le_bytes());
+                    assert!(game_from_bytes(&malformed).is_err(),"REDSTONE_CHECK malformed inner {inner}");
+                }
+                let mut broken=outer.clone();broken[n-1]^=1;
+                assert!(game_from_bytes(&broken).is_err());
+                let mut reversed=bytes.clone();let prior_n=reversed.len();
+                reversed[prior_n-12..prior_n-8].copy_from_slice(&125u32.to_le_bytes());
+                let crc=jogo_voxel::texpack::crc32(&reversed[..prior_n-4]);
+                reversed[prior_n-4..].copy_from_slice(&crc.to_le_bytes());
+                assert!(game_from_bytes(&reversed).is_err(),"REDSTONE_CHECK reversed V111->V125");
+                println!("REDSTONE_OUTER_V125_OK inner=111 legacy=1 exact=1 malformed=5 bad_crc=1");
+            }else{
+                let mut bytes=game_to_bytes(&v111,None,&std::collections::HashMap::new());
+                bytes[4..8].copy_from_slice(&111u32.to_le_bytes());
+                assert!(matches!(game_from_bytes(&bytes),Err(SaveError::UnsupportedVersion(111))));
+            }
+            // Check-only: verify immutable layer positions and procedural reserve.
+            // No local resource read, no GPU allocation, no gameplay cost.
+            let atlas=texture::generate_atlas();
+            let stride=(texture::TILE_SIZE*texture::TILE_SIZE*4) as usize;
+            let reserved=texture::TILE_REDSTONE_BLOCK as usize;
+            let offset=texture::ATLAS_PROFILE_OFFSET;
+            #[cfg(feature="qa-stonecutter-runtime")]
+            let stc_layers=if jogo_voxel::stonecutter_station_qa::runtime_active(){4}else{0};
+            #[cfg(not(feature="qa-stonecutter-runtime"))]
+            let stc_layers=0;
+            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1296+offset) as u32+texture::SPECIES_LOG_END_LAYERS as u32+stc_layers,(836+offset) as usize,(837+offset) as u16));
+            assert_eq!(atlas.len(),texture::atlas_layers() as usize*stride);
+            let (prefix,rest)=atlas.split_at(reserved*stride);
+            let (tile,suffix)=rest.split_at(stride);
+            assert!(if enabled{tile.chunks_exact(4).all(|p|p==[171,22,26,255])}else{tile.iter().all(|&v|v==0)});
+            println!("REDSTONE_ATLAS_SCOPE enabled={} layers={} reserved={} cobweb={} transparent={} prefix={} suffix={}",u8::from(enabled),texture::atlas_layers(),reserved,texture::TILE_COBWEB,u8::from(!enabled),jogo_voxel::updater::sha256_hex(prefix),jogo_voxel::updater::sha256_hex(suffix));
+            println!("REDSTONE_ROOT_SCOPE enabled={} layers={} item={} block={} recipe={} save={}",u8::from(enabled),texture::atlas_layers(),u8::from(registered),u8::from(block),u8::from(recipe),if enabled{"v111"}else{"refused"});
+            // Optional check-only control copied by the CI harness, not
+            // an authorization source and never loaded during gameplay.
+            let probe=binding.root().join("qa-redstone-probe.dvxl");
+            if probe.exists(){
+                let meta=std::fs::symlink_metadata(&probe).expect("real probe");
+                assert!(meta.is_file()&&!meta.file_type().is_symlink()&&meta.len()<=256*1024*1024);
+                #[cfg(windows)]
+                {use std::os::windows::fs::MetadataExt;assert_eq!(meta.file_attributes()&0x400,0);}
+                let bytes=std::fs::read(&probe).expect("read-only probe");
+                assert_eq!(save_version_of(&bytes),Some(111));
+                if enabled{
+                    let scene=binding.root().join("mundos/qa-bloco-redstone/mundo.dvxl");
+                    assert_eq!(std::fs::read(scene).unwrap(),bytes,"same prepared DVXL");
+                    let game=game_from_bytes(&bytes).unwrap();
+                    assert_eq!(game.world.get_block(jogo_voxel::math::IVec3::new(8,150,8)),REDSTONE_BLOCK);
+                    assert_eq!(game.player.as_ref().unwrap().survival.inventory.count_item(jogo_voxel::item::ITEM_REDSTONE),9);
+                }else{
+                    assert!(matches!(game_from_bytes(&bytes),Err(SaveError::UnsupportedVersion(111))));
+                }
+                println!("REDSTONE_ROOT_DVXL enabled={} same_fixture=1 version=111 {}",u8::from(enabled),if enabled{"opened"}else{"refused"});
+            }
+        }
+        #[cfg(feature="qa-light-boundary-closure")]
+        {
+            let (closure,sky)=jogo_voxel::launch_root::light_qa_modes();
+            println!("LIGHT_QA_PROCESS_OK closure={} direct_sky={}",u8::from(closure),u8::from(sky));
+        }
+        return;
+    }
+    diag::init_for_launch(binding.is_general().then(||binding.root()));
     diag::set_stage("main: preparando pasta de trabalho");
-
-    // Mundos/configuracoes ficam ao lado do .exe, nao onde o atalho ou
-    // o terminal por acaso apontarem.
-    if let Some(dir) = diag::exe_dir() {
+    if binding.is_general(){
+        diag::info(&format!("raiz geral autenticada: {}",binding.root().display()));
+    }else if let Some(dir) = diag::exe_dir() {
+        // Caminho legado: conserva o fallback de cwd somente no modo comum.
         match std::env::set_current_dir(&dir) {
             Ok(()) => diag::info(&format!("pasta de trabalho: {}", dir.display())),
             Err(e) => diag::warn(&format!(

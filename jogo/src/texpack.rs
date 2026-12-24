@@ -36,6 +36,13 @@
 //! código próprio, para compilar igual no cross Windows/mingw e não
 //! depender de baixar crate nova.
 
+#[path = "texpack_banner.rs"]
+pub mod banner;
+#[path = "texpack_inventory_models.rs"]
+mod inventory_models;
+#[path = "texpack_portrait.rs"]
+pub(crate) mod portrait;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -297,6 +304,10 @@ const MAX_INFLATE_BYTES: usize = 256 * 1024 * 1024;
 
 /// Descomprime um fluxo deflate cru (o do ZIP e o miolo do zlib).
 pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
+    inflate_capped(data, MAX_INFLATE_BYTES)
+}
+
+pub(crate) fn inflate_capped(data: &[u8], cap: usize) -> Result<Vec<u8>, String> {
     let mut reader = BitReader { data, pos: 0, bit: 0 };
     let mut out: Vec<u8> = Vec::new();
     loop {
@@ -406,14 +417,14 @@ pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
                         }
                         _ => return Err("símbolo literal inválido".into()),
                     }
-                    if out.len() > MAX_INFLATE_BYTES {
+                    if out.len() > cap {
                         return Err("descompressão grande demais".into());
                     }
                 }
             }
             _ => return Err("tipo de bloco deflate reservado".into()),
         }
-        if out.len() > MAX_INFLATE_BYTES {
+        if out.len() > cap {
             return Err("descompressão grande demais".into());
         }
         if last == 1 {
@@ -425,14 +436,14 @@ pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
 /// Fluxo zlib (cabeçalho de 2 bytes + deflate + Adler-32, que não
 /// conferimos: PNG/ZIP já têm CRC próprio e um Adler errado não
 /// muda os pixels).
-fn zlib_decompress(data: &[u8]) -> Result<Vec<u8>, String> {
+fn zlib_decompress(data: &[u8], cap: usize) -> Result<Vec<u8>, String> {
     if data.len() < 2 {
         return Err("zlib truncado".into());
     }
     if data[0] & 0x0f != 8 {
         return Err("zlib com método desconhecido".into());
     }
-    inflate(&data[2..])
+    inflate_capped(&data[2..], cap)
 }
 
 /// CRC-32 (IEEE) do ZIP/PNG.
@@ -455,6 +466,10 @@ pub fn crc32(data: &[u8]) -> u32 {
 /// filtros e entrelaçamento Adam7. Gama/perfil de cor são ignorados
 /// (as texturas do vanilla não dependem disso).
 pub fn decode_png(data: &[u8]) -> Result<Image, String> {
+    decode_png_capped(data, 8192, MAX_INFLATE_BYTES)
+}
+
+fn decode_png_capped(data: &[u8], max_side: u32, inflate_cap: usize) -> Result<Image, String> {
     const SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
     if data.len() < 8 || data[..8] != SIGNATURE {
         return Err("não é PNG (assinatura)".into());
@@ -480,7 +495,7 @@ pub fn decode_png(data: &[u8]) -> Result<Image, String> {
                 bit_depth = chunk[8];
                 color_type = chunk[9];
                 interlace = chunk[12];
-                if width == 0 || height == 0 || width > 8192 || height > 8192 {
+                if width == 0 || height == 0 || width > max_side || height > max_side {
                     return Err(format!("dimensões PNG absurdas: {width}x{height}"));
                 }
             }
@@ -507,7 +522,7 @@ pub fn decode_png(data: &[u8]) -> Result<Image, String> {
     if !matches!(bit_depth, 1 | 2 | 4 | 8 | 16) || (bit_depth < 8 && !matches!(color_type, 0 | 3)) {
         return Err(format!("profundidade PNG não suportada: {bit_depth}"));
     }
-    let raw = zlib_decompress(&idat)?;
+    let raw = zlib_decompress(&idat, inflate_cap)?;
     let mut image = Image { width, height, rgba: vec![0u8; (width * height * 4) as usize] };
 
     // Passadas: 1 sem entrelaçamento, 7 no Adam7 (x0, y0, dx, dy).
@@ -695,6 +710,15 @@ enum Source {
 }
 
 impl Source {
+    fn open(path: &Path) -> Result<Self, String> {
+        if path.is_dir() {
+            Ok(Self::Folder(folder_roots(path)))
+        } else {
+            let bytes = std::fs::read(path).map_err(|e| format!("ler {}: {e}", path.display()))?;
+            index_zip(bytes)
+        }
+    }
+
     /// Lê um caminho canônico relativo à raiz do pacote
     /// (ex. `assets/minecraft/textures/block/stone.png`). Em pasta,
     /// tenta também `minecraft/textures/…`, `textures/…` e o sufixo
@@ -727,10 +751,76 @@ impl Source {
         }
     }
 
+    // Para imagens pontuais de tamanho conhecido, não descompactar
+    // entradas grandes do pacote inteiro só para rejeitá-las depois.
+    fn read_exact_capped(&self, rel: &str, cap: usize) -> Option<Vec<u8>> {
+        match self {
+            Source::Folder(roots) => {
+                use std::io::Read;
+                for root in roots {
+                    let Ok(file) = std::fs::File::open(root.join(rel)) else { continue; };
+                    let mut bytes = Vec::new();
+                    if file.take(cap as u64 + 1).read_to_end(&mut bytes).is_ok() && bytes.len() <= cap {
+                        return Some(bytes);
+                    }
+                }
+                None
+            }
+            Source::Zip { bytes, entries } => {
+                let (_, entry) = entries.get(rel)?;
+                let size = usize::try_from(entry.uncompressed_size).ok()?;
+                if size > cap { return None; }
+                let raw = bytes.get(entry.compressed.clone())?;
+                let out = match entry.method {
+                    0 if raw.len() == size => raw.to_vec(),
+                    8 => inflate_capped(raw, size).ok()?,
+                    _ => return None,
+                };
+                (out.len() == size && crc32(&out) == entry.crc).then_some(out)
+            }
+        }
+    }
+
     fn read_image(&self, rel: &str) -> Result<Image, String> {
         let bytes = self.read(rel).ok_or_else(|| format!("ausente: {rel}"))?;
         decode_png(&bytes).map_err(|e| format!("{rel}: {e}"))
     }
+}
+
+/// Folha pontual do encontro do phantom, carregada só no QA opt-in.
+pub(crate) fn load_local_phantom_sheet(path: &Path) -> Result<Image, String> {
+    let source=Source::open(path)?;
+    let bytes=source.read_exact_capped("assets/minecraft/textures/entity/phantom.png",512*1024)
+        .ok_or("folha do phantom ausente no pacote local")?;
+    let image=decode_png_capped(&bytes,128,160*1024)?;
+    if image.width!=image.height || !matches!(image.width,64|128) {
+        return Err("layout do phantom incompatível com a folha 64²".into());
+    }
+    let image=image.scaled_nearest(64,64);
+    // Recuse folhas vazias nessas três regiões para não permitir
+    // encontro invisível; os UVs e a aparência final seguem em QA.
+    for (x0,x1,y0,y1) in [(2,8,2,4),(9,22,11,20),(31,44,13,20)] {
+        if !(y0..y1).any(|y|(x0..x1).any(|x|image.pixel(x,y)[3]>=128)) {
+            return Err("folha do phantom sem pixels opacos no modelo de QA".into());
+        }
+    }
+    Ok(image)
+}
+
+/// Ensaio opt-in: só lê a folha do gato da instalação/pasta indicada.
+pub(crate) fn load_local_cat_sheet(path: &Path) -> Result<Image, String> {
+    let stat = std::fs::metadata(path).map_err(|e| format!("pacote tabby: {e}"))?;
+    if !(stat.is_dir() || stat.is_file() && stat.len() <= 128 * 1024 * 1024) {
+        return Err("pacote tabby não é uma pasta ou arquivo de até 128 MiB".into());
+    }
+    let source = Source::open(path)?;
+    let bytes = source.read_exact_capped("assets/minecraft/textures/entity/cat/tabby.png", 256 * 1024)
+        .ok_or("folha tabby ausente no pacote local")?;
+    let image = decode_png_capped(&bytes, 128, 64 * 1024)?;
+    if !matches!((image.width, image.height), (64, 32) | (128, 64)) {
+        return Err("folha tabby precisa seguir a proporção e a grade 64×32".into());
+    }
+    Ok(image.scaled_nearest(64, 32))
 }
 
 fn extract_zip_entry(bytes: &[u8], entry: &ZipEntry) -> Result<Vec<u8>, String> {
@@ -896,8 +986,14 @@ fn index_zip(bytes: Vec<u8>) -> Result<Source, String> {
             }
         }
         pos = name_start + name_len + extra_len + comment_len;
-        if name.ends_with('/') || !name.to_ascii_lowercase().ends_with(".png") {
-            continue; // só PNG interessa; o resto do .jar é ignorado
+        let json_font = matches!(name.as_str(),
+            "assets/minecraft/font/default.json" | "assets/minecraft/font/include/default.json");
+        let json_model = (name.starts_with("assets/minecraft/models/item/")
+            || name.starts_with("assets/minecraft/models/block/")
+            || name.starts_with("assets/minecraft/items/")
+            || name.starts_with("assets/minecraft/blockstates/")) && name.ends_with(".json");
+        if name.ends_with('/') || !(json_font || json_model || name.to_ascii_lowercase().ends_with(".png")) {
+            continue; // a arte e os metadados da fonte são lidos localmente
         }
         // Cabeçalho local: o dado começa depois de nome+extra locais
         // (que podem diferir dos do diretório central).
@@ -990,23 +1086,12 @@ pub fn discover_in(dirs: &[PathBuf]) -> Option<PathBuf> {
     None
 }
 
-/// Descobre o pacote: a variável de ambiente `TEXTURAS_MINECRAFT`
-/// (arquivo ou pasta) tem prioridade — útil para testar sem
-/// renomear nada — e `nenhum`/`off` desliga mesmo com arquivo ao
-/// lado do executável.
-pub fn discover() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("TEXTURAS_MINECRAFT") {
-        // "nenhum"/"off"/"" desliga o pacote mesmo com arquivo ao
-        // lado do executável (voltar às procedurais sem apagar).
-        if matches!(path.trim().to_ascii_lowercase().as_str(), "" | "nenhum" | "off") {
-            return None;
-        }
-        let path = PathBuf::from(path);
-        if path.exists() {
-            return Some(path);
-        }
-    }
-    let mut dirs: Vec<PathBuf> = Vec::new();
+fn explicitly_off(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "" | "nenhum" | "off"))
+}
+
+fn nearby_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
     if let Some(dir) = crate::diag::exe_dir() {
         dirs.push(dir);
     }
@@ -1015,7 +1100,112 @@ pub fn discover() -> Option<PathBuf> {
             dirs.push(cwd);
         }
     }
-    discover_in(&dirs)
+    dirs
+}
+
+pub(crate) fn java_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(root) = std::env::var_os("MINECRAFT_HOME").filter(|s| !s.is_empty()) {
+        roots.push(PathBuf::from(root));
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(root) = std::env::var_os("APPDATA").filter(|s| !s.is_empty()) {
+        roots.push(PathBuf::from(root).join(".minecraft"));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
+        roots.push(PathBuf::from(home).join("Library/Application Support/minecraft"));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
+        roots.push(PathBuf::from(home).join(".minecraft"));
+    }
+    roots
+}
+
+/// Descoberta legada de pacote explícito ou ao lado do jogo.
+/// A instalação Java só é considerada em `load_preferred`, onde
+/// o conteúdo do JAR pode ser validado antes da escolha.
+pub fn discover() -> Option<PathBuf> {
+    let value = std::env::var("TEXTURAS_MINECRAFT").ok();
+    if explicitly_off(value.as_deref()) {
+        return None;
+    }
+    value.as_deref().map(PathBuf::from).filter(|path| path.exists())
+        .or_else(|| discover_in(&nearby_dirs()))
+}
+
+fn java_candidates(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let mut others = Vec::new();
+    // Mesmo critério da bancada B: referência se presente; senão
+    // os JARs de versões instaladas, por data de modificação.
+    for root in roots {
+        let versions = root.join("versions");
+        let reference = versions.join("1.21.1/1.21.1.jar");
+        if reference.is_file() && !candidates.contains(&reference) {
+            candidates.push(reference.clone());
+        }
+        for entry in std::fs::read_dir(versions).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let path = entry.path().join(format!("{name}.jar"));
+            if path != reference {
+                if let Ok(metadata) = path.metadata() {
+                    if metadata.is_file() {
+                        others.push((metadata.modified().ok(), path));
+                    }
+                }
+            }
+        }
+    }
+    others.sort_unstable_by(|a, b| b.cmp(a));
+    for (_, path) in others {
+        if !candidates.contains(&path) {
+            candidates.push(path);
+        }
+    }
+    candidates
+}
+
+/// Sem opção explícita, usa a instalação Java local se houver os
+/// materiais da bancada B. Tudo ocorre no carregamento do atlas.
+pub fn load_preferred(
+    setting: Option<&str>,
+    dirs: &[PathBuf],
+    java_ref: Option<&Path>,
+    roots: &[PathBuf],
+) -> Result<Option<TexturePack>, String> {
+    if explicitly_off(setting) {
+        return Ok(None);
+    }
+    if let Some(path) = setting.map(PathBuf::from).filter(|path| path.exists()) {
+        return load_from_path(&path).map(Some);
+    }
+    let load_java = |path: &Path| -> Option<TexturePack> {
+        if !path.metadata().is_ok_and(|m| m.is_file() && m.len() <= 256 * 1024 * 1024) {
+            return None;
+        }
+        let pack = load_from_path(path).ok()?;
+        [tex::TILE_STONE, tex::TILE_DIRT, tex::TILE_GRASS_TOP, tex::TILE_GRASS_SIDE,
+            tex::TILE_SAND, tex::TILE_GRAVEL, tex::TILE_LOG_SIDE, tex::TILE_LEAVES, tex::TILE_WATER]
+            .into_iter().all(|tile| pack.tile(tile).is_some()).then_some(pack)
+    };
+    // O launcher escolheu esta instalação. Um textures.zip antigo
+    // achado na mesma pasta não pode sobrepor essa escolha explícita.
+    if let Some(pack) = java_ref.and_then(load_java) {
+        return Ok(Some(pack));
+    }
+    if let Some(path) = discover_in(dirs) {
+        return load_from_path(&path).map(Some);
+    }
+    for path in java_candidates(roots) {
+        if java_ref.is_some_and(|pin| pin == path) { continue; }
+        if let Some(pack) = load_java(&path) {
+            return Ok(Some(pack));
+        }
+    }
+    Ok(None)
 }
 
 // ---- mapeamento vanilla → nossos tiles/ícones ----
@@ -1119,6 +1309,63 @@ const FACE_64X32_H6: [f32; 4] = [8.0 / 64.0, 8.0 / 32.0, 8.0 / 64.0, 6.0 / 32.0]
 // Ghast 64×32: cubo 16×16×16 — lateral e frente (rosto).
 const GHAST_SIDE: [f32; 4] = [0.0, 16.0 / 32.0, 16.0 / 64.0, 16.0 / 32.0];
 const GHAST_FACE: [f32; 4] = [16.0 / 64.0, 16.0 / 32.0, 16.0 / 64.0, 16.0 / 32.0];
+// Mobs restantes (tiles 1090..=1098). Allay 32×32: cabeça 5×5×5
+// em (0,0) — frente em (5,5); tronco 3×5×2 em (0,10), frente em
+// (2,12) só nas 2 fileiras opacas (abaixo a folha afina com
+// alpha); asa plana translúcida 10×5 em (0,18).
+const ALLAY_TORSO_FRONT: [f32; 4] = [2.0 / 32.0, 12.0 / 32.0, 3.0 / 32.0, 2.0 / 32.0];
+const ALLAY_FACE: [f32; 4] = [5.0 / 32.0, 5.0 / 32.0, 5.0 / 32.0, 5.0 / 32.0];
+const ALLAY_WING: [f32; 4] = [0.0, 18.0 / 32.0, 10.0 / 32.0, 5.0 / 32.0];
+// Axolote 64×64 (folha rosa `axolotl_lucy`, a padrão): cabeça
+// 8×5×5 em (0,1) com os olhos virando para as laterais — o
+// recorte do rosto pega 1px de cada lateral p/ o olho inteiro;
+// corpo 8×4×10 em (0,11), lateral em (0,21). As outras variantes
+// não têm tile próprio: o tint multiplicativo do modelo
+// (`AXOLOTL_VARIANT_TINTS`) tinge esta folha rosa, como já tingia
+// o tile procedural rosa.
+const AXOLOTL_BODY_SIDE: [f32; 4] = [0.0, 21.0 / 64.0, 10.0 / 64.0, 4.0 / 64.0];
+const AXOLOTL_FACE: [f32; 4] = [4.0 / 64.0, 6.0 / 64.0, 10.0 / 64.0, 5.0 / 64.0];
+// Cabra 64×64: corpo em (1,1), lateral leste em (26,17) 16×11;
+// cabeça comprida em (34,46), frente do focinho em (44,55) 5×8
+// (nariz/boca escuros no topo). Os olhos moram nas laterais da
+// folha e não cabem no tile frontal único — limitação assumida.
+const GOAT_BODY_SIDE: [f32; 4] = [26.0 / 64.0, 17.0 / 64.0, 16.0 / 64.0, 11.0 / 64.0];
+const GOAT_FACE: [f32; 4] = [44.0 / 64.0, 55.0 / 64.0, 5.0 / 64.0, 8.0 / 64.0];
+// Tartaruga 128×64 (big_sea_turtle): recortes aproximados do casco,
+// da pele e do rosto — sem folha no pacote, vale o procedural.
+const TURTLE_SHELL_CROP: [f32; 4] = [24.0 / 128.0, 0.0, 19.0 / 128.0, 23.0 / 64.0];
+const TURTLE_BODY_CROP: [f32; 4] = [0.0, 28.0 / 64.0, 19.0 / 128.0, 5.0 / 64.0];
+const TURTLE_FACE_CROP: [f32; 4] = [6.0 / 128.0, 46.0 / 64.0, 6.0 / 128.0, 5.0 / 64.0];
+// Golfinho 64×64 (entity/dolphin): recortes aproximados do dorso,
+// da barriga, do rosto e da nadadeira — sem folha no pacote,
+// vale o procedural.
+const DOLPHIN_BODY_CROP: [f32; 4] = [0.0, 16.0 / 64.0, 28.0 / 64.0, 9.0 / 64.0];
+const DOLPHIN_BELLY_CROP: [f32; 4] = [28.0 / 64.0, 16.0 / 64.0, 28.0 / 64.0, 9.0 / 64.0];
+const DOLPHIN_FACE_CROP: [f32; 4] = [4.0 / 64.0, 4.0 / 64.0, 8.0 / 64.0, 8.0 / 64.0];
+const DOLPHIN_FIN_CROP: [f32; 4] = [16.0 / 64.0, 0.0, 12.0 / 64.0, 7.0 / 64.0];
+// Raposa 64×32 (entity/fox/fox e entity/fox/snow_fox): recortes
+// aproximados do corpo, do rosto e da cauda — sem folha no
+// pacote, vale o procedural.
+const FOX_BODY_CROP: [f32; 4] = [0.0, 15.0 / 32.0, 18.0 / 64.0, 6.0 / 32.0];
+const FOX_FACE_CROP: [f32; 4] = [6.0 / 64.0, 5.0 / 32.0, 6.0 / 64.0, 6.0 / 32.0];
+const FOX_TAIL_CROP: [f32; 4] = [30.0 / 64.0, 15.0 / 32.0, 9.0 / 64.0, 6.0 / 32.0];
+// Urso polar 128×64 (entity/polar_bear): recortes aproximados
+// do corpo, do rosto e da pata — sem folha no pacote, vale o
+// procedural.
+const BEAR_BODY_CROP: [f32; 4] = [0.0, 26.0 / 64.0, 30.0 / 128.0, 12.0 / 64.0];
+const BEAR_FACE_CROP: [f32; 4] = [8.0 / 128.0, 8.0 / 64.0, 10.0 / 128.0, 10.0 / 64.0];
+const BEAR_PAW_CROP: [f32; 4] = [40.0 / 128.0, 26.0 / 64.0, 8.0 / 128.0, 14.0 / 64.0];
+// Panda 128×64 (entity/panda/panda e brown_panda): recortes
+// aproximados do corpo e do rosto.
+const PANDA_BODY_CROP: [f32; 4] = [0.0, 28.0 / 64.0, 32.0 / 128.0, 14.0 / 64.0];
+const PANDA_FACE_CROP: [f32; 4] = [8.0 / 128.0, 8.0 / 64.0, 14.0 / 128.0, 12.0 / 64.0];
+// Hoglin/zoglin 128×64 (entity/hoglin/*) e strider 64×64
+// (entity/strider/strider): recortes aproximados de corpo e
+// rosto — sem folha no pacote, vale o procedural.
+const HOGLIN_BODY_CROP: [f32; 4] = [0.0, 24.0 / 64.0, 28.0 / 128.0, 12.0 / 64.0];
+const HOGLIN_FACE_CROP: [f32; 4] = [10.0 / 128.0, 10.0 / 64.0, 12.0 / 128.0, 10.0 / 64.0];
+const STRIDER_BODY_CROP: [f32; 4] = [0.0, 20.0 / 64.0, 16.0 / 64.0, 10.0 / 64.0];
+const STRIDER_FACE_CROP: [f32; 4] = [8.0 / 64.0, 8.0 / 64.0, 10.0 / 64.0, 9.0 / 64.0];
 
 /// Tiles com equivalente no pacote. Fora daqui (e portanto sempre
 /// procedurais): máquinas tech/cinética/armazenamento digital,
@@ -1178,6 +1425,77 @@ pub const TILE_SPECS: &[TileSpec] = &[
         crop: Some([0.0, 0.0, 0.25, 0.25]),
     },
     t!(tex::TILE_WOOL, "block/white_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+0, "block/orange_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+1, "block/magenta_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+2, "block/light_blue_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+3, "block/yellow_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+4, "block/lime_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+5, "block/pink_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+6, "block/gray_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+7, "block/light_gray_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+8, "block/cyan_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+9, "block/purple_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+10, "block/blue_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+11, "block/brown_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+12, "block/green_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+13, "block/red_wool"),
+    t!(tex::TILE_COLORED_WOOL_FIRST+14, "block/black_wool"),
+    t!(tex::TILE_DANDELION, "block/dandelion"),
+    t!(tex::TILE_OBSERVER_FRONT, "block/observer_front"),
+    t!(tex::TILE_OBSERVER_BACK, "block/observer_back"),
+    t!(tex::TILE_OBSERVER_BACK_ON, "block/observer_back_on"),
+    t!(tex::TILE_OBSERVER_SIDE, "block/observer_side"),
+    t!(tex::TILE_OBSERVER_TOP, "block/observer_top"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_SIDE,"block/jukebox_side"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_TOP,"block/jukebox_top"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+0,"item/music_disc_13"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+1,"item/music_disc_cat"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+2,"item/music_disc_blocks"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+3,"item/music_disc_chirp"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+4,"item/music_disc_far"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+5,"item/music_disc_mall"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+6,"item/music_disc_mellohi"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+7,"item/music_disc_stal"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+8,"item/music_disc_strad"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+9,"item/music_disc_ward"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+10,"item/music_disc_11"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+11,"item/music_disc_wait"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+12,"item/music_disc_pigstep"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+13,"item/music_disc_otherside"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+14,"item/music_disc_5"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+15,"item/music_disc_relic"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+16,"item/music_disc_creator"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+17,"item/music_disc_creator_music_box"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+18,"item/music_disc_precipice"),
+    t!(tex::TILE_DROPPER_FRONT, "block/dropper_front"),
+    t!(tex::TILE_DROPPER_VERTICAL, "block/dropper_front_vertical"),
+    t!(tex::TILE_DISPENSER_FRONT, "block/dispenser_front"),
+    t!(tex::TILE_DISPENSER_VERTICAL, "block/dispenser_front_vertical"),
+    t!(tex::TILE_CAKE_TOP, "block/cake_top"),
+    t!(tex::TILE_CAKE_SIDE, "block/cake_side"),
+    t!(tex::TILE_CAKE_BOTTOM, "block/cake_bottom"),
+    t!(tex::TILE_CAKE_INNER, "block/cake_inner"),
     t!(tex::TILE_DOOR_LOWER, "block/oak_door_bottom"),
     t!(tex::TILE_DOOR_UPPER, "block/oak_door_top"),
     tt!(tex::TILE_REDSTONE_WIRE, "block/redstone_dust_dot", TINT_REDSTONE),
@@ -1243,6 +1561,12 @@ pub const TILE_SPECS: &[TileSpec] = &[
     tc!(tex::TILE_GOLEM_FACE, "entity/iron_golem/iron_golem", [8.0 / 128.0, 8.0 / 128.0, 8.0 / 128.0, 10.0 / 128.0]),
     t!(tex::TILE_STONE_BRICKS, "block/stone_bricks"),
     t!(tex::TILE_VOID_STONE, "block/end_stone"),
+    t!(tex::TILE_PURPUR, "block/purpur_block"),
+    t!(tex::TILE_PURPUR_PILLAR, "block/purpur_pillar"),
+    t!(tex::TILE_PURPUR_PILLAR_TOP, "block/purpur_pillar_top"),
+    t!(tex::TILE_END_STONE_BRICKS, "block/end_stone_bricks"),
+    t!(tex::TILE_END_ROD, "block/end_rod"),
+    t!(tex::TILE_MAGENTA_GLASS, "block/magenta_stained_glass"),
     t!(tex::TILE_FINAL_FRAME, "block/end_portal_frame_side"),
     t2!(tex::TILE_FINAL_FRAME_EYE, "block/end_portal_frame_eye", "block/end_portal_frame_top"),
     t2!(tex::TILE_FINAL_PORTAL, "entity/end_portal", "block/end_portal"),
@@ -1252,11 +1576,18 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_INFERNAL_BRICKS, "block/nether_bricks"),
     t!(tex::TILE_DRAGON_EGG, "block/dragon_egg"),
     t2!(tex::TILE_BLAZE_SPAWNER, "block/spawner", "block/mob_spawner"),
+    t!(tex::TILE_COBWEB, "block/cobweb"),
+    t!(tex::TILE_LEATHER_HORSE_ARMOR, "item/leather_horse_armor"),
+    t!(tex::TILE_IRON_HORSE_ARMOR, "item/iron_horse_armor"),
+    t!(tex::TILE_GOLDEN_HORSE_ARMOR, "item/golden_horse_armor"),
+    t!(tex::TILE_DIAMOND_HORSE_ARMOR, "item/diamond_horse_armor"),
+    t!(tex::TILE_SHULKER_SHELL, "item/shulker_shell"),
     t!(tex::TILE_ENDER_PEARL, "item/ender_pearl"),
     t!(tex::TILE_BLAZE_ROD, "item/blaze_rod"),
     t!(tex::TILE_BLAZE_POWDER, "item/blaze_powder"),
     t!(tex::TILE_EYE_OF_ENDER, "item/ender_eye"),
     t!(tex::TILE_CHORUS_FRUIT, "item/chorus_fruit"),
+    t!(tex::TILE_POPPED_CHORUS_FRUIT, "item/popped_chorus_fruit"),
     tc!(tex::TILE_ENDERMAN, "entity/enderman/enderman", ENDERMAN_TORSO_FRONT),
     // Os olhos roxos moram na folha emissiva separada.
     tco!(tex::TILE_ENDERMAN_FACE, "entity/enderman/enderman", "entity/enderman/enderman_eyes", FACE_64X32_H6),
@@ -1325,6 +1656,7 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_MELON_SLICE, "item/melon_slice"),
     t!(tex::TILE_MELON_SEEDS, "item/melon_seeds"),
     t!(tex::TILE_MAGMA_CREAM, "item/magma_cream"),
+    t!(tex::TILE_SLIME_BALL,"item/slime_ball"),
     t!(tex::TILE_PUFFERFISH, "item/pufferfish"),
     t!(tex::TILE_RAW_RABBIT, "item/rabbit"),
     t!(tex::TILE_COOKED_RABBIT, "item/cooked_rabbit"),
@@ -1339,6 +1671,8 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_GOLD_BLOCK, "block/gold_block"),
     t!(tex::TILE_DIAMOND_BLOCK, "block/diamond_block"),
     t!(tex::TILE_EMERALD_BLOCK, "block/emerald_block"),
+    #[cfg(feature="qa-redstone-block")]
+    t!(tex::TILE_REDSTONE_BLOCK, "block/redstone_block"),
     tc!(tex::TILE_WITHER_SKELETON, "entity/skeleton/wither_skeleton", WITHER_ARM),
     tc!(tex::TILE_WITHER_SKELETON_FACE, "entity/skeleton/wither_skeleton", FACE_64X32),
     tc!(tex::TILE_WITHER_BOSS_FACE, "entity/wither/wither", FACE_64),
@@ -1348,6 +1682,8 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_CRACK_3, "block/destroy_stage_9"),
     // Faces de modelo de bloco (v-modelos-bloco).
     t!(tex::TILE_FURNACE_SIDE, "block/furnace_side"),
+    t!(tex::TILE_SMOKER_SIDE, "block/smoker_side"),
+    t!(tex::TILE_SMOKER_TOP, "block/smoker_top"),
     t!(tex::TILE_CRAFTING_TABLE_FRONT, "block/crafting_table_front"),
     t!(tex::TILE_PISTON_BOTTOM, "block/piston_bottom"),
     t!(tex::TILE_PISTON_INNER, "block/piston_inner"),
@@ -1374,6 +1710,30 @@ pub const TILE_SPECS: &[TileSpec] = &[
     tt!(tex::TILE_REDSTONE_DUST_LINE, "block/redstone_dust_line0", TINT_REDSTONE),
     t!(tex::TILE_REDSTONE_DUST_OVERLAY, "block/redstone_dust_overlay"),
     t!(tex::TILE_DARK_OAK_LOG_SIDE, "block/dark_oak_log"),
+    // Jardim pálido: texturas dos arquivos do jogador, fallback
+    // procedural quando o arquivo não existe.
+    t!(tex::TILE_PALE_OAK_LOG_SIDE, "block/pale_oak_log"),
+    t!(tex::TILE_PALE_OAK_LOG_TOP, "block/pale_oak_log_top"),
+    t!(tex::TILE_PALE_OAK_LEAVES, "block/pale_oak_leaves"),
+    t!(tex::TILE_PALE_OAK_PLANKS, "block/pale_oak_planks"),
+    t!(tex::TILE_PALE_MOSS, "block/pale_moss_block"),
+    t!(tex::TILE_CREAKING_HEART, "block/creaking_heart"),
+    t!(tex::TILE_PALE_STRIPPED_SIDE, "block/stripped_pale_oak_log"),
+    t!(tex::TILE_PALE_STRIPPED_TOP, "block/stripped_pale_oak_log_top"),
+    t!(tex::TILE_PALE_DOOR_BOTTOM, "block/pale_oak_door_bottom"),
+    t!(tex::TILE_PALE_DOOR_TOP, "block/pale_oak_door_top"),
+    t!(tex::TILE_PALE_TRAPDOOR, "block/pale_oak_trapdoor"),
+    t!(tex::TILE_PALE_DOOR_ITEM, "item/pale_oak_door"),
+    t!(tex::TILE_RESIN_CLUMP, "block/resin_clump"),
+    t!(tex::TILE_RESIN_BRICKS, "block/resin_bricks"),
+    t!(tex::TILE_RESIN_BLOCK, "block/resin_block"),
+    t!(tex::TILE_RESIN_BRICK_ITEM, "item/resin_brick"),
+    t!(tex::TILE_PALE_HANGING_MOSS, "block/pale_hanging_moss"),
+    t!(tex::TILE_PALE_MOSS_CARPET, "block/pale_moss_carpet"),
+    t!(tex::TILE_EYEBLOSSOM_CLOSED, "block/closed_eyeblossom"),
+    t!(tex::TILE_EYEBLOSSOM_OPEN, "block/open_eyeblossom"),
+    t!(tex::TILE_PALE_SAPLING, "block/pale_oak_sapling"),
+    t!(tex::TILE_PALE_SIGN_ITEM, "item/pale_oak_sign"),
     // Novos minérios: esmeralda e variantes de ardósia.
     t!(tex::TILE_EMERALD_ORE, "block/emerald_ore"),
     t!(tex::TILE_DEEPSLATE_COAL_ORE, "block/deepslate_coal_ore"),
@@ -1389,6 +1749,496 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_LANTERN, "block/lantern"),
     t!(tex::TILE_RAIL, "block/rail"),
     t!(tex::TILE_RAIL_CORNER, "block/rail_corner"),
+    // Mobs restantes (1090..=1096): recorte das folhas de
+    // entidade, como porco/coelho/ghasts acima. Os itens da faixa
+    // (chifre 1097, balde de axolote 1098) são exatos e moram em
+    // EXTRA_EXACT_TILES, como os outros baldes.
+    tc!(tex::TILE_ALLAY_BODY, "entity/allay/allay", ALLAY_TORSO_FRONT),
+    tc!(tex::TILE_ALLAY_FACE, "entity/allay/allay", ALLAY_FACE),
+    tc!(tex::TILE_ALLAY_WING, "entity/allay/allay", ALLAY_WING),
+    tc!(tex::TILE_AXOLOTL_BODY, "entity/axolotl/axolotl_lucy", AXOLOTL_BODY_SIDE),
+    tc!(tex::TILE_AXOLOTL_FACE, "entity/axolotl/axolotl_lucy", AXOLOTL_FACE),
+    tc!(tex::TILE_GOAT_BODY, "entity/goat/goat", GOAT_BODY_SIDE),
+    tc!(tex::TILE_GOAT_FACE, "entity/goat/goat", GOAT_FACE),
+    // Tartaruga (1193..=1203): itens/blocos exatos em
+    // EXTRA_EXACT_TILES; corpo/casco/rosto recortados da folha.
+    tc!(tex::TILE_TURTLE_BODY, "entity/turtle/big_sea_turtle", TURTLE_BODY_CROP),
+    // Golfinho (1204..=1207): recortes da folha entity/dolphin.
+    tc!(tex::TILE_DOLPHIN_BODY, "entity/dolphin", DOLPHIN_BODY_CROP),
+    tc!(tex::TILE_DOLPHIN_BELLY, "entity/dolphin", DOLPHIN_BELLY_CROP),
+    tc!(tex::TILE_DOLPHIN_FACE, "entity/dolphin", DOLPHIN_FACE_CROP),
+    tc!(tex::TILE_DOLPHIN_FIN, "entity/dolphin", DOLPHIN_FIN_CROP),
+    // Raposa (1259..=1264): recortes das folhas entity/fox/*.
+    tc!(tex::TILE_RAPOSA_CORPO, "entity/fox/fox", FOX_BODY_CROP),
+    tc!(tex::TILE_RAPOSA_ROSTO, "entity/fox/fox", FOX_FACE_CROP),
+    tc!(tex::TILE_RAPOSA_CAUDA, "entity/fox/fox", FOX_TAIL_CROP),
+    tc!(tex::TILE_RAPOSA_NEVE_CORPO, "entity/fox/snow_fox", FOX_BODY_CROP),
+    tc!(tex::TILE_RAPOSA_NEVE_ROSTO, "entity/fox/snow_fox", FOX_FACE_CROP),
+    tc!(tex::TILE_RAPOSA_NEVE_CAUDA, "entity/fox/snow_fox", FOX_TAIL_CROP),
+    // Urso polar (1265..=1267): recortes da folha entity/polar_bear.
+    tc!(tex::TILE_URSO_CORPO, "entity/polar_bear", BEAR_BODY_CROP),
+    tc!(tex::TILE_URSO_ROSTO, "entity/polar_bear", BEAR_FACE_CROP),
+    tc!(tex::TILE_URSO_PATA, "entity/polar_bear", BEAR_PAW_CROP),
+    // Panda/bambu (1268..=1280): blocos/itens exatos do pacote
+    // e recortes das folhas entity/panda/*.
+    t!(tex::TILE_BAMBU_CAULE, "block/bamboo_stalk"),
+    t!(tex::TILE_BAMBU_FOLHAS, "block/bamboo_large_leaves"),
+    t!(tex::TILE_BAMBU_ITEM, "item/bamboo"),
+    t!(tex::TILE_ANDAIME_LADO, "block/scaffolding_side"),
+    t!(tex::TILE_ANDAIME_TOPO, "block/scaffolding_top"),
+    t!(tex::TILE_BAMBU_TABUAS, "block/bamboo_planks"),
+    t!(tex::TILE_BAMBU_MOSAICO, "block/bamboo_mosaic"),
+    t!(tex::TILE_BAMBU_BLOCO, "block/bamboo_block"),
+    t!(tex::TILE_PODZOL_TOPO, "block/podzol_top"),
+    tc!(tex::TILE_PANDA_CORPO, "entity/panda/panda", PANDA_BODY_CROP),
+    tc!(tex::TILE_PANDA_ROSTO, "entity/panda/panda", PANDA_FACE_CROP),
+    tc!(tex::TILE_PANDA_MARROM_CORPO, "entity/panda/brown_panda", PANDA_BODY_CROP),
+    tc!(tex::TILE_PANDA_MARROM_ROSTO, "entity/panda/brown_panda", PANDA_FACE_CROP),
+    // Fauna infernal (1281..=1292): folhas do pacote do David.
+    tc!(tex::TILE_HOGLIN_CORPO, "entity/hoglin/hoglin", HOGLIN_BODY_CROP),
+    tc!(tex::TILE_HOGLIN_ROSTO, "entity/hoglin/hoglin", HOGLIN_FACE_CROP),
+    tc!(tex::TILE_ZOGLIN_CORPO, "entity/hoglin/zoglin", HOGLIN_BODY_CROP),
+    tc!(tex::TILE_ZOGLIN_ROSTO, "entity/hoglin/zoglin", HOGLIN_FACE_CROP),
+    tc!(tex::TILE_STRIDER_CORPO, "entity/strider/strider", STRIDER_BODY_CROP),
+    tc!(tex::TILE_STRIDER_ROSTO, "entity/strider/strider", STRIDER_FACE_CROP),
+    t!(tex::TILE_FUNGO_DISTORCIDO, "block/warped_fungus"),
+    t!(tex::TILE_VARA_FUNGO, "item/warped_fungus_on_a_stick"),
+    t!(tex::TILE_MACHADO_OURO, "item/golden_axe"),
+    t!(tex::TILE_FLECHA_ESPECTRAL, "item/spectral_arrow"),
+    t!(tex::TILE_CARGA_FOGO, "item/fire_charge"),
+    t!(tex::TILE_TIJOLO_NETHER, "item/nether_brick"),
+    // Cerco a vila (1293..=1295): sino e folha do devastador.
+    tc!(tex::TILE_SINO, "entity/bell/bell_body", [0.0, 0.0, 0.5, 0.5]),
+    tc!(tex::TILE_DEVASTADOR_CORPO, "entity/ravager", [0.0, 0.25, 0.25, 0.25]),
+    tc!(tex::TILE_DEVASTADOR_ROSTO, "entity/ravager", [0.06, 0.06, 0.12, 0.12]),
+    tc!(tex::TILE_TURTLE_SHELL, "entity/turtle/big_sea_turtle", TURTLE_SHELL_CROP),
+    tc!(tex::TILE_TURTLE_FACE, "entity/turtle/big_sea_turtle", TURTLE_FACE_CROP),
+    to!(tex::TILE_TURTLE_POTION, "item/potion", "item/potion_overlay", [0x4d, 0x8c, 0x85]),
+    to!(tex::TILE_TURTLE_POTION_SPLASH, "item/splash_potion", "item/potion_overlay", [0x4d, 0x8c, 0x85]),
+];
+
+// Materiais importados em resolução nativa, acessíveis tanto no
+// atlas quanto no resolvedor de modelos (uma tabela, não dois mapas).
+const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
+    #[cfg(feature="qa-local-log-ends")]
+    (tex::TILE_JUNGLE_LOG_TOP,"block/jungle_log_top"),
+    #[cfg(feature="qa-local-log-ends")]
+    (tex::TILE_ACACIA_LOG_TOP,"block/acacia_log_top"),
+    (tex::TILE_ARMADILLO_SCUTE,"item/armadillo_scute"),(tex::TILE_BRUSH,"item/brush"),
+    (tex::TILE_TURTLE_SCUTE,"item/scute"),(tex::TILE_TURTLE_HELMET,"item/turtle_helmet"),
+    (tex::TILE_TURTLE_EGG_FIRST,"block/turtle_egg"),
+    (tex::TILE_TURTLE_EGG_FIRST+1,"block/turtle_egg_slightly_cracked"),
+    (tex::TILE_TURTLE_EGG_FIRST+2,"block/turtle_egg_very_cracked"),
+    (tex::TILE_SEAGRASS,"block/seagrass"),
+    (tex::TILE_WOLF_ARMOR_ITEM,"item/wolf_armor"),
+    (tex::TILE_POTATO_CROP_0, "block/potatoes_stage0"),
+    (tex::TILE_POTATO_CROP_0 + 1, "block/potatoes_stage1"),
+    (tex::TILE_POTATO_CROP_0 + 2, "block/potatoes_stage2"),
+    (tex::TILE_POTATO_CROP_LAST, "block/potatoes_stage3"),
+    (tex::TILE_POTATO_ITEM, "item/potato"),
+    (tex::TILE_BAKED_POTATO, "item/baked_potato"),
+    (tex::TILE_BROWN_MUSHROOM, "block/brown_mushroom"),
+    (tex::TILE_RED_MUSHROOM, "block/red_mushroom"),
+    (tex::TILE_BOWL, "item/bowl"),
+    (tex::TILE_MUSHROOM_STEW, "item/mushroom_stew"),
+    (tex::TILE_RABBIT_STEW,"item/rabbit_stew"),
+    (tex::TILE_PUMPKIN_PIE,"item/pumpkin_pie"),
+    (tex::TILE_POISONOUS_POTATO,"item/poisonous_potato"),
+    (tex::TILE_COCOA_STAGE_0,"block/cocoa_stage0"),
+    (tex::TILE_COCOA_STAGE_0+1,"block/cocoa_stage1"),
+    (tex::TILE_COCOA_STAGE_LAST,"block/cocoa_stage2"),
+    (tex::TILE_COCOA_BEANS,"item/cocoa_beans"),
+    (tex::TILE_COOKIE,"item/cookie"),
+    (tex::TILE_SWEET_BERRY_FIRST,"block/sweet_berry_bush_stage0"),
+    (tex::TILE_SWEET_BERRY_FIRST+1,"block/sweet_berry_bush_stage1"),
+    (tex::TILE_SWEET_BERRY_FIRST+2,"block/sweet_berry_bush_stage2"),
+    (tex::TILE_SWEET_BERRY_FIRST+3,"block/sweet_berry_bush_stage3"),
+    (tex::TILE_SWEET_BERRIES,"item/sweet_berries"),
+    (tex::TILE_CAVE_VINE_FIRST,"block/cave_vines"),
+    (tex::TILE_CAVE_VINE_FIRST+1,"block/cave_vines_lit"),
+    (tex::TILE_CAVE_VINE_FIRST+2,"block/cave_vines_plant"),
+    (tex::TILE_CAVE_VINE_FIRST+3,"block/cave_vines_plant_lit"),
+    (tex::TILE_GLOW_BERRIES,"item/glow_berries"),
+    (tex::TILE_SMOOTH_BASALT_SIDE,"block/smooth_basalt"),
+    (tex::TILE_SMOOTH_BASALT_TOP,"block/smooth_basalt_top"),
+    (tex::TILE_CALCITE,"block/calcite"),
+    (tex::TILE_AMETHYST_BLOCK,"block/amethyst_block"),
+    (tex::TILE_BUDDING_AMETHYST,"block/budding_amethyst"),
+    (tex::TILE_TINTED_GLASS,"block/tinted_glass"),
+    (tex::TILE_DRIPSTONE_BLOCK,"block/dripstone_block"),
+    (tex::TILE_POINTED_FIRST,"block/pointed_dripstone_up_tip"),
+    (tex::TILE_POINTED_FIRST+1,"block/pointed_dripstone_up_frustum"),
+    (tex::TILE_POINTED_FIRST+2,"block/pointed_dripstone_up_middle"),
+    (tex::TILE_POINTED_FIRST+3,"block/pointed_dripstone_up_base"),
+    (tex::TILE_POINTED_FIRST+4,"block/pointed_dripstone_down_tip"),
+    (tex::TILE_POINTED_FIRST+5,"block/pointed_dripstone_down_frustum"),
+    (tex::TILE_POINTED_FIRST+6,"block/pointed_dripstone_down_middle"),
+    (tex::TILE_POINTED_FIRST+7,"block/pointed_dripstone_down_base"),
+    (tex::TILE_MOSS_BLOCK,"block/moss_block"),
+    (tex::TILE_MOSS_CARPET,"block/moss_block"),
+    (tex::TILE_ROOTED_DIRT,"block/rooted_dirt"),
+    (tex::TILE_HANGING_ROOTS,"block/hanging_roots"),
+    (tex::TILE_AZALEA_TOP,"block/azalea_top"),
+    (tex::TILE_AZALEA_SIDE,"block/azalea_side"),
+    (tex::TILE_FLOWERING_AZALEA_TOP,"block/flowering_azalea_top"),
+    (tex::TILE_FLOWERING_AZALEA_SIDE,"block/flowering_azalea_side"),
+    (tex::TILE_AZALEA_LEAVES,"block/azalea_leaves"),
+    (tex::TILE_FLOWERING_AZALEA_LEAVES,"block/flowering_azalea_leaves"),
+    (tex::TILE_SPORE_BLOSSOM,"block/spore_blossom"),
+    (tex::TILE_SPORE_BLOSSOM_BASE,"block/spore_blossom_base"),
+    (tex::TILE_BIG_DRIPLEAF_TOP,"block/big_dripleaf_top"),
+    (tex::TILE_BIG_DRIPLEAF_SIDE,"block/big_dripleaf_side"),
+    (tex::TILE_BIG_DRIPLEAF_STEM,"block/big_dripleaf_stem"),
+    (tex::TILE_SMALL_DRIPLEAF_TOP,"block/small_dripleaf_top"),
+    (tex::TILE_SMALL_DRIPLEAF_SIDE,"block/small_dripleaf_side"),
+    (tex::TILE_SMALL_DRIPLEAF_STEM_TOP,"block/small_dripleaf_stem_top"),
+    (tex::TILE_SMALL_DRIPLEAF_STEM_BOTTOM,"block/small_dripleaf_stem_bottom"),
+    (tex::TILE_AMETHYST_BUD_FIRST,"block/small_amethyst_bud"),
+    (tex::TILE_AMETHYST_BUD_FIRST+1,"block/medium_amethyst_bud"),
+    (tex::TILE_AMETHYST_BUD_FIRST+2,"block/large_amethyst_bud"),
+    (tex::TILE_AMETHYST_BUD_FIRST+3,"block/amethyst_cluster"),
+    (tex::TILE_AMETHYST_SHARD,"item/amethyst_shard"),
+    (tex::TILE_SPYGLASS,"item/spyglass"),
+    (tex::TILE_BLACKSTONE,"block/blackstone"),
+    (tex::TILE_POLISHED_BLACKSTONE,"block/polished_blackstone"),
+    (tex::TILE_POLISHED_BLACKSTONE_BRICKS,"block/polished_blackstone_bricks"),
+    (tex::TILE_CRACKED_POLISHED_BLACKSTONE_BRICKS,"block/cracked_polished_blackstone_bricks"),
+    (tex::TILE_CHISELED_POLISHED_BLACKSTONE,"block/chiseled_polished_blackstone"),
+    (tex::TILE_BASALT_SIDE,"block/basalt_side"),
+    (tex::TILE_BASALT_TOP,"block/basalt_top"),
+    (tex::TILE_GILDED_BLACKSTONE,"block/gilded_blackstone"),
+    (tex::TILE_SOUL_LANTERN,"block/soul_lantern"),
+    (tex::TILE_PRISMARINE,"block/prismarine"),
+    (tex::TILE_PRISMARINE_BRICKS,"block/prismarine_bricks"),
+    (tex::TILE_DARK_PRISMARINE,"block/dark_prismarine"),
+    (tex::TILE_SEA_LANTERN,"block/sea_lantern"),
+    (tex::TILE_SPONGE,"block/sponge"),
+    (tex::TILE_WET_SPONGE,"block/wet_sponge"),
+    (tex::TILE_PRISMARINE_SHARD,"item/prismarine_shard"),
+    (tex::TILE_PRISMARINE_CRYSTALS,"item/prismarine_crystals"),
+    (tex::TILE_IRON_BARS,"block/iron_bars"),
+    (tex::TILE_CRYING_OBSIDIAN,"block/crying_obsidian"),
+    (tex::TILE_MOSSY_STONE_BRICKS,"block/mossy_stone_bricks"),
+    (tex::TILE_CHISELED_STONE_BRICKS,"block/chiseled_stone_bricks"),
+    (tex::TILE_DARK_OAK_PLANKS,"block/dark_oak_planks"),
+    (tex::TILE_CROSSBOW,"item/crossbow_standby"),
+    (tex::TILE_HEART_OF_THE_SEA,"item/heart_of_the_sea"),
+    (tex::TILE_DARK_OAK_PLANKS_MANSION,"block/dark_oak_planks"),
+    (tex::TILE_TOTEM,"item/totem_of_undying"),
+    (tex::TILE_CHISELED_SANDSTONE,"block/chiseled_sandstone"),
+    (tex::TILE_CUT_SANDSTONE,"block/cut_sandstone"),
+    (tex::TILE_SMOOTH_SANDSTONE,"block/smooth_sandstone"),
+    (tex::TILE_PACKED_ICE,"block/packed_ice"),
+    (tex::TILE_RED_CARPET,"block/red_wool"),
+    (tex::TILE_BONE_BLOCK,"block/bone_block_side"),
+    (tex::TILE_CRACKED_STONE_BRICKS,"block/cracked_stone_bricks"),
+    (tex::TILE_ORANGE_TERRACOTTA,"block/orange_terracotta"),
+    (tex::TILE_BLUE_TERRACOTTA,"block/blue_terracotta"),
+    (tex::TILE_TREASURE_MAP,"item/filled_map"),
+    (tex::TILE_NAUTILUS_SHELL,"item/nautilus_shell"),
+    (tex::TILE_SUSPICIOUS_SAND_FIRST+0,"block/suspicious_sand_0"),
+    (tex::TILE_SUSPICIOUS_SAND_FIRST+1,"block/suspicious_sand_1"),
+    (tex::TILE_SUSPICIOUS_SAND_FIRST+2,"block/suspicious_sand_2"),
+    (tex::TILE_SUSPICIOUS_SAND_FIRST+3,"block/suspicious_sand_3"),
+    (tex::TILE_SUSPICIOUS_GRAVEL_FIRST+0,"block/suspicious_gravel_0"),
+    (tex::TILE_SUSPICIOUS_GRAVEL_FIRST+1,"block/suspicious_gravel_1"),
+    (tex::TILE_SUSPICIOUS_GRAVEL_FIRST+2,"block/suspicious_gravel_2"),
+    (tex::TILE_SUSPICIOUS_GRAVEL_FIRST+3,"block/suspicious_gravel_3"),
+    (tex::TILE_DECORATED_POT_SIDE,"block/decorated_pot_side"),
+    (tex::TILE_DECORATED_POT_TOP,"block/decorated_pot_top"),
+    (tex::TILE_SHERD_FIRST+0,"item/angler_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+1,"item/archer_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+2,"item/arms_up_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+3,"item/blade_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+4,"item/brewer_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+5,"item/burn_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+6,"item/danger_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+7,"item/explorer_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+8,"item/flow_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+9,"item/friend_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+10,"item/guster_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+11,"item/heart_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+12,"item/heartbreak_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+13,"item/howl_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+14,"item/miner_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+15,"item/mourner_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+16,"item/plenty_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+17,"item/prize_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+18,"item/scrape_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+19,"item/sheaf_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+20,"item/shelter_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+21,"item/skull_pottery_sherd"),
+    (tex::TILE_SHERD_FIRST+22,"item/snort_pottery_sherd"),
+    (tex::TILE_MUD_BRICKS,"block/mud_bricks"),
+    (tex::TILE_PACKED_MUD,"block/packed_mud"),
+    (tex::TILE_TERRACOTTA,"block/terracotta"),
+    (tex::TILE_COARSE_DIRT,"block/coarse_dirt"),
+    (tex::TILE_MUD,"block/mud"),
+    (tex::TILE_SUSPICIOUS_STEW,"item/suspicious_stew"),
+    (tex::TILE_RELIC_DISC,"item/music_disc_relic"),
+    (tex::TILE_TRIM_FIRST,"item/wayfinder_armor_trim_smithing_template"),
+    (tex::TILE_TRIM_FIRST+1,"item/raiser_armor_trim_smithing_template"),
+    (tex::TILE_TRIM_FIRST+2,"item/shaper_armor_trim_smithing_template"),
+    (tex::TILE_TRIM_FIRST+3,"item/host_armor_trim_smithing_template"),
+    (tex::TILE_CANDLE,"block/candle"),
+    (tex::TILE_LEAD,"item/lead"),
+    // Itens dos mobs restantes (1097..=1098), exatos como os
+    // baldes de peixe abaixo. O chifre também veste os chifres
+    // da cabra no modelo (uso duplo já existente no procedural).
+    (tex::TILE_GOAT_HORN,"item/goat_horn"),
+    (tex::TILE_AXOLOTL_BUCKET,"item/axolotl_bucket"),
+    (tex::TILE_SMITHING_TABLE_TOP,"block/smithing_table_top"),
+    (tex::TILE_SMITHING_TABLE_SIDE,"block/smithing_table_side"),
+    (tex::TILE_SMITHING_TABLE_FRONT,"block/smithing_table_front"),
+    (tex::TILE_ANCIENT_DEBRIS,"block/ancient_debris_side"),
+    (tex::TILE_NETHERITE_SCRAP,"item/netherite_scrap"),
+    (tex::TILE_NETHERITE_INGOT,"item/netherite_ingot"),
+    (tex::TILE_TRIM2_FIRST,"item/netherite_upgrade_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+1,"item/coast_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+2,"item/dune_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+3,"item/eye_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+4,"item/silence_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+5,"item/tide_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+6,"item/vex_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+7,"item/ward_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+8,"item/wild_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+9,"item/rib_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+10,"item/sentry_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+11,"item/spire_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+12,"item/flow_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+13,"item/bolt_armor_trim_smithing_template"),
+    (tex::TILE_TRIM2_FIRST+14,"item/snout_armor_trim_smithing_template"),
+    (tex::TILE_DIAMOND_HELMET,"item/diamond_helmet"),
+    (tex::TILE_DIAMOND_CHESTPLATE,"item/diamond_chestplate"),
+    (tex::TILE_DIAMOND_LEGGINGS,"item/diamond_leggings"),
+    (tex::TILE_DIAMOND_BOOTS,"item/diamond_boots"),
+    (tex::TILE_NETHERITE_HELMET,"item/netherite_helmet"),
+    (tex::TILE_NETHERITE_CHESTPLATE,"item/netherite_chestplate"),
+    (tex::TILE_NETHERITE_LEGGINGS,"item/netherite_leggings"),
+    (tex::TILE_NETHERITE_BOOTS,"item/netherite_boots"),
+    (tex::TILE_LEATHER_HELMET,"item/leather_helmet"),
+    (tex::TILE_LEATHER_CHESTPLATE,"item/leather_chestplate"),
+    (tex::TILE_LEATHER_LEGGINGS,"item/leather_leggings"),
+    (tex::TILE_LEATHER_BOOTS,"item/leather_boots"),
+    (tex::TILE_GOLDEN_HELMET,"item/golden_helmet"),
+    (tex::TILE_GOLDEN_CHESTPLATE,"item/golden_chestplate"),
+    (tex::TILE_GOLDEN_LEGGINGS,"item/golden_leggings"),
+    (tex::TILE_GOLDEN_BOOTS,"item/golden_boots"),
+    (tex::TILE_CHAINMAIL_HELMET,"item/chainmail_helmet"),
+    (tex::TILE_CHAINMAIL_CHESTPLATE,"item/chainmail_chestplate"),
+    (tex::TILE_CHAINMAIL_LEGGINGS,"item/chainmail_leggings"),
+    (tex::TILE_CHAINMAIL_BOOTS,"item/chainmail_boots"),
+    (tex::TILE_GOLDEN_SWORD,"item/golden_sword"),
+    (tex::TILE_NETHERITE_PICKAXE,"item/netherite_pickaxe"),
+    (tex::TILE_NETHERITE_AXE,"item/netherite_axe"),
+    (tex::TILE_NETHERITE_SHOVEL,"item/netherite_shovel"),
+    (tex::TILE_NETHERITE_SWORD,"item/netherite_sword"),
+    (tex::TILE_NETHERITE_HOE,"item/netherite_hoe"),
+    (tex::TILE_COPPER_BLOCK,"block/copper_block"),
+    // Cobre completo (1208..=1245): nomes vanilla por estágio;
+    (tex::TILE_COBRE_BLOCO_FIRST,"block/exposed_copper"),(tex::TILE_COBRE_BLOCO_FIRST+1,"block/weathered_copper"),(tex::TILE_COBRE_BLOCO_FIRST+2,"block/oxidized_copper"),
+    (tex::TILE_COBRE_CORTADO_FIRST+0,"block/cut_copper"),
+    (tex::TILE_COBRE_CORTADO_FIRST+1,"block/exposed_cut_copper"),
+    (tex::TILE_COBRE_CORTADO_FIRST+2,"block/weathered_cut_copper"),
+    (tex::TILE_COBRE_CORTADO_FIRST+3,"block/oxidized_cut_copper"),
+    (tex::TILE_COBRE_GRADE_FIRST+0,"block/copper_grate"),
+    (tex::TILE_COBRE_GRADE_FIRST+1,"block/exposed_copper_grate"),
+    (tex::TILE_COBRE_GRADE_FIRST+2,"block/weathered_copper_grate"),
+    (tex::TILE_COBRE_GRADE_FIRST+3,"block/oxidized_copper_grate"),
+    (tex::TILE_COBRE_LAMPADA_FIRST+0,"block/copper_bulb"),
+    (tex::TILE_COBRE_LAMPADA_FIRST+1,"block/exposed_copper_bulb"),
+    (tex::TILE_COBRE_LAMPADA_FIRST+2,"block/weathered_copper_bulb"),
+    (tex::TILE_COBRE_LAMPADA_FIRST+3,"block/oxidized_copper_bulb"),
+    (tex::TILE_COBRE_LAMPADA_FIRST+4,"block/copper_bulb_lit"),
+    (tex::TILE_COBRE_LAMPADA_FIRST+5,"block/exposed_copper_bulb_lit"),
+    (tex::TILE_COBRE_LAMPADA_FIRST+6,"block/weathered_copper_bulb_lit"),
+    (tex::TILE_COBRE_LAMPADA_FIRST+7,"block/oxidized_copper_bulb_lit"),
+    (tex::TILE_COBRE_PORTA_FIRST+0,"block/copper_door_bottom"),
+    (tex::TILE_COBRE_PORTA_FIRST+1,"block/exposed_copper_door_bottom"),
+    (tex::TILE_COBRE_PORTA_FIRST+2,"block/weathered_copper_door_bottom"),
+    (tex::TILE_COBRE_PORTA_FIRST+3,"block/oxidized_copper_door_bottom"),
+    (tex::TILE_COBRE_PORTA_FIRST+4,"block/copper_door_top"),
+    (tex::TILE_COBRE_PORTA_FIRST+5,"block/exposed_copper_door_top"),
+    (tex::TILE_COBRE_PORTA_FIRST+6,"block/weathered_copper_door_top"),
+    (tex::TILE_COBRE_PORTA_FIRST+7,"block/oxidized_copper_door_top"),
+    (tex::TILE_COBRE_PORTA_ITEM_FIRST+0,"item/copper_door"),
+    (tex::TILE_COBRE_PORTA_ITEM_FIRST+1,"item/exposed_copper_door"),
+    (tex::TILE_COBRE_PORTA_ITEM_FIRST+2,"item/weathered_copper_door"),
+    (tex::TILE_COBRE_PORTA_ITEM_FIRST+3,"item/oxidized_copper_door"),
+    (tex::TILE_COBRE_ALCAPAO_FIRST+0,"block/copper_trapdoor"),
+    (tex::TILE_COBRE_ALCAPAO_FIRST+1,"block/exposed_copper_trapdoor"),
+    (tex::TILE_COBRE_ALCAPAO_FIRST+2,"block/weathered_copper_trapdoor"),
+    (tex::TILE_COBRE_ALCAPAO_FIRST+3,"block/oxidized_copper_trapdoor"),
+    (tex::TILE_COBRE_PARA_RAIOS,"block/lightning_rod"),(tex::TILE_COBRE_PARA_RAIOS_ON,"block/lightning_rod"),
+    (tex::TILE_COBRE_BLOCO_BRUTO,"block/raw_copper_block"),
+    (tex::TILE_DEEPSLATE_COBBLED,"block/cobbled_deepslate"),
+    (tex::TILE_BREEZE_ROD,"item/breeze_rod"),
+    (tex::TILE_CANDLE_COLORED_FIRST+0,"block/white_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+1,"block/orange_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+2,"block/magenta_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+3,"block/light_blue_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+4,"block/yellow_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+5,"block/lime_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+6,"block/pink_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+7,"block/gray_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+8,"block/light_gray_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+9,"block/cyan_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+10,"block/purple_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+11,"block/blue_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+12,"block/brown_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+13,"block/green_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+14,"block/red_candle"),
+    (tex::TILE_CANDLE_COLORED_FIRST+15,"block/black_candle"),
+    (tex::TILE_FLOWER_FIRST+0,"block/blue_orchid"),
+    (tex::TILE_FLOWER_FIRST+1,"block/allium"),
+    (tex::TILE_FLOWER_FIRST+2,"block/red_tulip"),
+    (tex::TILE_FLOWER_FIRST+3,"block/orange_tulip"),
+    (tex::TILE_FLOWER_FIRST+4,"block/white_tulip"),
+    (tex::TILE_FLOWER_FIRST+5,"block/pink_tulip"),
+    (tex::TILE_FLOWER_FIRST+6,"block/oxeye_daisy"),
+    (tex::TILE_FLOWER_FIRST+7,"block/cornflower"),
+    (tex::TILE_FLOWER_FIRST+8,"block/lily_of_the_valley"),
+    (tex::TILE_FLOWER_FIRST+9,"block/wither_rose"),
+    (tex::TILE_FLOWER_FIRST+10,"block/azure_bluet"),
+    (tex::TILE_CAKE_CANDLE,"item/candle"),
+    (tex::TILE_POWERED_RAIL_OFF, "block/powered_rail"),
+    (tex::TILE_POWERED_RAIL_ON, "block/powered_rail_on"),
+    (tex::TILE_DETECTOR_RAIL_OFF, "block/detector_rail"),
+    (tex::TILE_DETECTOR_RAIL_ON, "block/detector_rail_on"),
+    (tex::TILE_ACTIVATOR_RAIL_OFF, "block/activator_rail"),
+    (tex::TILE_ACTIVATOR_RAIL_ON, "block/activator_rail_on"),
+    (tex::TILE_BEETROOT_CROP_0, "block/beetroots_stage0"),
+    (tex::TILE_BEETROOT_CROP_0 + 1, "block/beetroots_stage1"),
+    (tex::TILE_BEETROOT_CROP_0 + 2, "block/beetroots_stage2"),
+    (tex::TILE_BEETROOT_CROP_LAST, "block/beetroots_stage3"),
+    (tex::TILE_BEETROOT_SEEDS, "item/beetroot_seeds"),
+    (tex::TILE_BEETROOT_ITEM, "item/beetroot"),
+    (tex::TILE_BEETROOT_SOUP, "item/beetroot_soup"),
+    (tex::TILE_CAMPFIRE_LIT, "block/campfire_fire"),
+    (tex::TILE_CAMPFIRE_UNLIT, "block/campfire_log"),
+    (tex::TILE_SADDLE, "item/saddle"),
+    (tex::TILE_LADDER, "block/ladder"),
+    (tex::TILE_SMOOTH_STONE_SLAB_SIDE, "block/smooth_stone_slab_side"),
+    (tex::TILE_SMOKER_FRONT, "block/smoker_front"),
+    (tex::TILE_SMOKER_BOTTOM, "block/smoker_bottom"),
+    (tex::TILE_OAK_DOOR_DROP, "item/oak_door"),
+    (tex::TILE_FURNACE_LIT, "block/furnace_front_on"),
+    (tex::TILE_SMOKER_LIT, "block/smoker_front_on"),
+    (tex::TILE_COD_BUCKET, "item/cod_bucket"),
+    (tex::TILE_SALMON_BUCKET,"item/salmon_bucket"),
+    (tex::TILE_PUFFERFISH_BUCKET,"item/pufferfish_bucket"),
+    (tex::TILE_TROPICAL_FISH_BUCKET,"item/tropical_fish_bucket"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+0,"entity/fish/tropical_a_pattern_1"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+1,"entity/fish/tropical_a_pattern_2"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+2,"entity/fish/tropical_a_pattern_3"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+3,"entity/fish/tropical_a_pattern_4"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+4,"entity/fish/tropical_a_pattern_5"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+5,"entity/fish/tropical_a_pattern_6"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+6,"entity/fish/tropical_b_pattern_1"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+7,"entity/fish/tropical_b_pattern_2"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+8,"entity/fish/tropical_b_pattern_3"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+9,"entity/fish/tropical_b_pattern_4"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+10,"entity/fish/tropical_b_pattern_5"),
+    (tex::TILE_TROPICAL_PATTERN_FIRST+11,"entity/fish/tropical_b_pattern_6"),
+
+    (tex::TILE_SALMON, "item/salmon"),
+    (tex::TILE_COOKED_SALMON, "item/cooked_salmon"),
+    (tex::TILE_COOKED_COD, "item/cooked_cod"),
+    (tex::TILE_RABBIT_HIDE, "item/rabbit_hide"),
+    (tex::TILE_CARROT_ON_A_STICK, "item/carrot_on_a_stick"),
+    (tex::TILE_PIG_SADDLE, "entity/pig/pig_saddle"),
+    (tex::TILE_TROPICAL_FISH, "item/tropical_fish"),
+    (tex::TILE_ITEM_FRAME, "item/item_frame"),
+    (tex::TILE_ITEM_FRAME_BACK, "block/item_frame"),
+    (tex::TILE_ITEM_FRAME_WOOD, "block/birch_planks"),
+    (tex::TILE_INK_SAC,"item/ink_sac"),
+    (tex::TILE_GLOW_INK_SAC,"item/glow_ink_sac"),
+    (tex::TILE_GLOW_ITEM_FRAME,"item/glow_item_frame"),
+    (tex::TILE_GLOW_FRAME_BACK,"block/glow_item_frame"),
+    (tex::TILE_OAK_SIGN,"item/oak_sign"),
+    (tex::TILE_HANGING_OAK_ITEM,"item/oak_hanging_sign"),
+    (tex::TILE_ARMOR_STAND_ITEM,"item/armor_stand"),
+    (tex::TILE_FLOWER_POT,"block/flower_pot"),
+    (tex::TILE_FLOWER_POT_ITEM,"item/flower_pot"),
+    (tex::TILE_CLAY,"block/clay"),
+    (tex::TILE_CLAY_BALL,"item/clay_ball"),
+    (tex::TILE_BRICK_ITEM,"item/brick"),
+    (tex::TILE_BARREL_TOP,"block/barrel_top"),
+    (tex::TILE_BARREL_SIDE,"block/barrel_side"),
+    (tex::TILE_BARREL_BOTTOM,"block/barrel_bottom"),
+    (tex::TILE_BARREL_OPEN,"block/barrel_top_open"),
+    (tex::TILE_NOTE_BLOCK,"block/note_block"),
+    (tex::TILE_BEE_NEST_TOP,"block/bee_nest_top"),
+    (tex::TILE_BEE_NEST_SIDE,"block/bee_nest_side"),
+    (tex::TILE_BEE_NEST_BOTTOM,"block/bee_nest_bottom"),
+    (tex::TILE_BEE_NEST_FRONT,"block/bee_nest_front"),
+    (tex::TILE_BEE_NEST_FULL,"block/bee_nest_front_honey"),
+    (tex::TILE_BEEHIVE_END,"block/beehive_end"),
+    (tex::TILE_BEEHIVE_SIDE,"block/beehive_side"),
+    (tex::TILE_BEEHIVE_FRONT,"block/beehive_front"),
+    (tex::TILE_BEEHIVE_FULL,"block/beehive_front_honey"),
+    (tex::TILE_HONEYCOMB,"item/honeycomb"),
+    (tex::TILE_BETULA_LOG_SIDE,"block/birch_log"),(tex::TILE_BETULA_LOG_TOP,"block/birch_log_top"),
+    (tex::TILE_BETULA_LEAVES,"block/birch_leaves"),(tex::TILE_BETULA_PLANKS,"block/birch_planks"),
+    (tex::TILE_BETULA_SAPLING,"block/birch_sapling"),
+    (tex::TILE_HONEY_BOTTLE,"item/honey_bottle"),
+    (tex::TILE_HONEYCOMB_BLOCK,"block/honeycomb_block"),
+    (tex::TILE_PAINTING_ITEM,"item/painting"),
+    (tex::TILE_HONEY_BLOCK_TOP,"block/honey_block_top"),
+    (tex::TILE_HONEY_BLOCK_SIDE,"block/honey_block_side"),
+    (tex::TILE_HONEY_BLOCK_BOTTOM,"block/honey_block_bottom"),
+    (tex::TILE_CHAIN_BLOCK,"block/chain"),
+    (tex::TILE_CHAIN_ITEM,"item/chain"),
+    (tex::TILE_STRIPPED_OAK_SIDE,"block/stripped_oak_log"),
+    (tex::TILE_STRIPPED_OAK_TOP,"block/stripped_oak_log_top"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_SIDE,"block/jukebox_side"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_TOP,"block/jukebox_top"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+0,"item/music_disc_13"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+1,"item/music_disc_cat"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+2,"item/music_disc_blocks"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+3,"item/music_disc_chirp"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+4,"item/music_disc_far"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+5,"item/music_disc_mall"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+6,"item/music_disc_mellohi"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+7,"item/music_disc_stal"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+8,"item/music_disc_strad"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+9,"item/music_disc_ward"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+10,"item/music_disc_11"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+11,"item/music_disc_wait"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+12,"item/music_disc_pigstep"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+13,"item/music_disc_otherside"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+14,"item/music_disc_5"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+15,"item/music_disc_relic"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+16,"item/music_disc_creator"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+17,"item/music_disc_creator_music_box"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+18,"item/music_disc_precipice"),
+    (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
+    (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
+    (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
+    (tex::TILE_CARVED_PUMPKIN_FACE, "block/carved_pumpkin"),
+    (tex::TILE_JACK_FACE, "block/jack_o_lantern"),
+    (tex::TILE_PUMPKIN_SEEDS, "item/pumpkin_seeds"),
 ];
 
 /// Tile nosso para um caminho de textura referenciado por um model
@@ -1400,10 +2250,16 @@ pub const TILE_SPECS: &[TileSpec] = &[
 /// `None` = sem equivalente: o bloco inteiro cai no fallback de
 /// geometria própria (nunca textura errada silenciosa).
 pub fn tile_for_texture_path(path: &str) -> Option<u16> {
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+    if crate::stonecutter_station_qa::active(){if let Some((id,_))=crate::stonecutter_station_qa::TILES.into_iter().find(|(_,name)|*name==path){return Some(id);}}
     for spec in TILE_SPECS {
+        if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
         if spec.paths.contains(&path) {
             return Some(spec.tile);
         }
+    }
+    if let Some(&(tile, _)) = EXTRA_EXACT_TILES.iter().find(|&&(_, name)| name == path) {
+        return Some(tile);
     }
     let alias = match path {
         // Estágios intermediários de cultura: o tile do estágio
@@ -1416,10 +2272,9 @@ pub fn tile_for_texture_path(path: &str) -> Option<u16> {
         "block/melon_stem" => tex::TILE_MELON_STEM_3,
         "block/attached_melon_stem" => tex::TILE_MELON_STEM_3,
         "block/redstone_dust_line1" => tex::TILE_REDSTONE_DUST_LINE,
-        "block/furnace_front_on" => tex::TILE_FURNACE,
         "block/end_stone" => tex::TILE_VOID_STONE,
-        "block/smooth_stone_slab_side" => tex::TILE_SMOOTH_STONE,
         "block/stone_pressure_plate" => tex::TILE_PRESSURE_PLATE,
+        "block/dark_oak_leaves" => tex::TILE_DARK_OAK_LEAVES,
         "block/grass" => tex::TILE_TALL_GRASS,
         _ => return None,
     };
@@ -1505,6 +2360,97 @@ macro_rules! ibh {
 }
 
 pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
+    #[cfg(feature="experimental-jukebox")]
+    ib!("toca-discos","block/jukebox_side","block/jukebox_top"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco 13","item/music_disc_13"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco cat","item/music_disc_cat"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco blocks","item/music_disc_blocks"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco chirp","item/music_disc_chirp"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco far","item/music_disc_far"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco mall","item/music_disc_mall"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco mellohi","item/music_disc_mellohi"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco stal","item/music_disc_stal"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco strad","item/music_disc_strad"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco ward","item/music_disc_ward"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco 11","item/music_disc_11"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco wait","item/music_disc_wait"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco pigstep","item/music_disc_pigstep"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco otherside","item/music_disc_otherside"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco 5","item/music_disc_5"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco relic","item/music_disc_relic"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco creator","item/music_disc_creator"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco creator music box","item/music_disc_creator_music_box"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco precipice","item/music_disc_precipice"),
+    i!("escama de tatu","item/armadillo_scute"),i!("pincel","item/brush"),i!("armadura de lobo","item/wolf_armor"),i!("escama de tartaruga","item/scute"),i!("capacete de tartaruga","item/turtle_helmet"),i!("ovo de tartaruga","block/turtle_egg"),i!("alga marinha","block/seagrass"),
+    i!("corante branco", "item/white_dye"),
+    i!("corante laranja", "item/orange_dye"),
+    i!("corante magenta", "item/magenta_dye"),
+    i!("corante azul-claro", "item/light_blue_dye"),
+    i!("corante amarelo", "item/yellow_dye"),
+    i!("corante verde-limao", "item/lime_dye"),
+    i!("corante rosa", "item/pink_dye"),
+    i!("corante cinza", "item/gray_dye"),
+    i!("corante cinza-claro", "item/light_gray_dye"),
+    i!("corante ciano", "item/cyan_dye"),
+    i!("corante roxo", "item/purple_dye"),
+    i!("corante azul", "item/blue_dye"),
+    i!("corante marrom", "item/brown_dye"),
+    i!("corante verde", "item/green_dye"),
+    i!("corante vermelho", "item/red_dye"),
+    i!("corante preto", "item/black_dye"),
+    i!("dente-de-leao", "block/dandelion"),
+    ib!("bloco musical", "block/note_block", "block/note_block"),
+    i!("graos de cacau", "item/cocoa_beans"),
+    i!("biscoito", "item/cookie"),
+    i!("bagas doces","item/sweet_berries"),
+    i!("bagas luminosas","item/glow_berries"),
+    i!("fragmento de ametista","item/amethyst_shard"),
+    i!("luneta","item/spyglass"),
+    ib!("basalto liso","block/smooth_basalt","block/smooth_basalt"),
+    ib!("calcita","block/calcite","block/calcite"),
+    ib!("bloco de ametista","block/amethyst_block","block/amethyst_block"),
+    ib!("vidro fume","block/tinted_glass","block/tinted_glass"),
+    ib!("bloco de gotejamento","block/dripstone_block","block/dripstone_block"),
+    i!("gotejamento pontiagudo","item/pointed_dripstone"),
+    ib!("bloco de musgo","block/moss_block","block/moss_block"),
+    ib!("tapete de musgo","block/moss_block","block/moss_block"),
+    ib!("terra enraizada","block/rooted_dirt","block/rooted_dirt"),
+    i!("raizes pendentes","block/hanging_roots"),
+    i!("azaleia","block/azalea_top"),
+    i!("azaleia florida","block/flowering_azalea_top"),
+    ib!("folhas de azaleia","block/azalea_leaves","block/azalea_leaves"),
+    ib!("folhas de azaleia florida","block/flowering_azalea_leaves","block/flowering_azalea_leaves"),
+    i!("folha grande","block/big_dripleaf_top"),
+    i!("folha pequena","block/small_dripleaf_top"),
+    i!("flor de esporos","block/spore_blossom"),
+    i!("aglomerado de ametista","block/amethyst_cluster"),
+    ib!("pedra negra","block/blackstone","block/blackstone"),
+    ib!("pedra negra polida","block/polished_blackstone","block/polished_blackstone"),
+    ib!("tijolos de pedra negra polida","block/polished_blackstone_bricks","block/polished_blackstone_bricks"),
+    ib!("tijolos lascados de pedra negra polida","block/cracked_polished_blackstone_bricks","block/cracked_polished_blackstone_bricks"),
+    ib!("pedra negra polida entalhada","block/chiseled_polished_blackstone","block/chiseled_polished_blackstone"),
+    ib!("basalto","block/basalt_side","block/basalt_side"),
+    ib!("pedra negra dourada","block/gilded_blackstone","block/gilded_blackstone"),
+    i!("lanterna de alma","item/soul_lantern"),
     // Ferramentas e armadura.
     i!("picareta de madeira", "item/wooden_pickaxe"),
     i!("machado de madeira", "item/wooden_axe"),
@@ -1530,13 +2476,90 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("peitoral de ferro", "item/iron_chestplate"),
     i!("calca de ferro", "item/iron_leggings"),
     i!("botas de ferro", "item/iron_boots"),
+    i!("capuz de couro", "item/leather_helmet"),
+    i!("tunica de couro", "item/leather_chestplate"),
+    i!("calca de couro", "item/leather_leggings"),
+    i!("botas de couro", "item/leather_boots"),
+    i!("capacete de ouro", "item/golden_helmet"),
+    i!("peitoral de ouro", "item/golden_chestplate"),
+    i!("calca de ouro", "item/golden_leggings"),
+    i!("botas de ouro", "item/golden_boots"),
+    i!("capacete de malha", "item/chainmail_helmet"),
+    i!("peitoral de malha", "item/chainmail_chestplate"),
+    i!("calca de malha", "item/chainmail_leggings"),
+    i!("botas de malha", "item/chainmail_boots"),
+    i!("espada de ouro", "item/golden_sword"),
+    i!("capacete de diamante", "item/diamond_helmet"),
+    i!("peitoral de diamante", "item/diamond_chestplate"),
+    i!("calca de diamante", "item/diamond_leggings"),
+    i!("botas de diamante", "item/diamond_boots"),
+    i!("capacete de netherita", "item/netherite_helmet"),
+    i!("peitoral de netherita", "item/netherite_chestplate"),
+    i!("calca de netherita", "item/netherite_leggings"),
+    i!("botas de netherita", "item/netherite_boots"),
+    i!("picareta de netherita", "item/netherite_pickaxe"),
+    i!("machado de netherita", "item/netherite_axe"),
+    i!("pa de netherita", "item/netherite_shovel"),
+    i!("espada de netherita", "item/netherite_sword"),
+    i!("enxada de netherita", "item/netherite_hoe"),
+    i!("mesa de ferraria", "block/smithing_table_front"),
+    i!("detritos antigos", "block/ancient_debris_side"),
+    i!("fragmento de netherita", "item/netherite_scrap"),
+    i!("lingote de netherita", "item/netherite_ingot"),
+    i!("bloco de cobre", "block/copper_block"),
+    i!("pedra profunda lascada", "block/cobbled_deepslate"),
+    i!("vara de brisa", "item/breeze_rod"),
+    i!("molde de melhoria de netherita", "item/netherite_upgrade_smithing_template"),
+    i!("molde de enfeite costa", "item/coast_armor_trim_smithing_template"),
+    i!("molde de enfeite dunas", "item/dune_armor_trim_smithing_template"),
+    i!("molde de enfeite olho", "item/eye_armor_trim_smithing_template"),
+    i!("molde de enfeite silencio", "item/silence_armor_trim_smithing_template"),
+    i!("molde de enfeite mare", "item/tide_armor_trim_smithing_template"),
+    i!("molde de enfeite vex", "item/vex_armor_trim_smithing_template"),
+    i!("molde de enfeite corado", "item/ward_armor_trim_smithing_template"),
+    i!("molde de enfeite selvagem", "item/wild_armor_trim_smithing_template"),
+    i!("molde de enfeite costela", "item/rib_armor_trim_smithing_template"),
+    i!("molde de enfeite sentinela", "item/sentry_armor_trim_smithing_template"),
+    i!("molde de enfeite espiga", "item/spire_armor_trim_smithing_template"),
+    i!("molde de enfeite fluxo", "item/flow_armor_trim_smithing_template"),
+    i!("molde de enfeite parafuso", "item/bolt_armor_trim_smithing_template"),
+    i!("molde de enfeite focinho", "item/snout_armor_trim_smithing_template"),
+    i!("molde de enfeite desbravador", "item/wayfinder_armor_trim_smithing_template"),
+    i!("molde de enfeite criador", "item/raiser_armor_trim_smithing_template"),
+    i!("molde de enfeite moldador", "item/shaper_armor_trim_smithing_template"),
+    i!("molde de enfeite anfitriao", "item/host_armor_trim_smithing_template"),
     // Comidas.
     i!("maca", "item/apple"),
     i!("maca dourada", "item/golden_apple"),
+    ItemIconSpec { name:"maca dourada encantada",paths:&["item/enchanted_golden_apple","item/golden_apple"],
+        tint:None,overlay:None,crop:None,iso_top:None,iso_height:1.0 },
     i!("pao", "item/bread"),
     i!("porco cru", "item/porkchop"),
     i!("porco assado", "item/cooked_porkchop"),
     i!("carne podre", "item/rotten_flesh"),
+    i!("frango cru", "item/chicken"),
+    i!("frango assado", "item/cooked_chicken"),
+    i!("pena", "item/feather"),
+    i!("bolo", "item/cake"),
+    i!("ovo", "item/egg"),
+    i!("flecha", "item/arrow"),
+    i!("farinha de osso", "item/bone_meal"),
+    i!("arco", "item/bow"),
+    i!("batata", "item/potato"),
+    i!("batata assada", "item/baked_potato"),
+    i!("cogumelo marrom", "block/brown_mushroom"),
+    i!("cogumelo vermelho", "block/red_mushroom"),
+    i!("tigela", "item/bowl"),
+    i!("ensopado de cogumelos", "item/mushroom_stew"),
+    i!("beterraba","item/beetroot"),
+    i!("sopa de beterraba","item/beetroot_soup"),
+    i!("sementes de beterraba","item/beetroot_seeds"),
+    i!("ensopado de coelho","item/rabbit_stew"),
+    i!("torta de abobora","item/pumpkin_pie"),
+    i!("batata venenosa","item/poisonous_potato"),
+    i!("carne bovina crua", "item/beef"),
+    i!("bife", "item/cooked_beef"),
+    i!("balde de leite", "item/milk_bucket"),
     i!("carneiro cru", "item/mutton"),
     i!("carneiro assado", "item/cooked_mutton"),
     i!("cenoura", "item/carrot"),
@@ -1547,6 +2570,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("coelho assado", "item/cooked_rabbit"),
     i!("baiacu", "item/pufferfish"),
     i!("fruta do coro", "item/chorus_fruit"),
+    i!("fruta do coro estourada", "item/popped_chorus_fruit"),
     // Materiais e ingredientes.
     i!("graveto", "item/stick"),
     i!("carvao", "item/coal"),
@@ -1569,21 +2593,42 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("couro", "item/leather"),
     i!("papel", "item/paper"),
     i!("livro", "item/book"),
+    i!("livro encantado", "item/enchanted_book"),
     i!("acucar", "item/sugar"),
     i!("polvora", "item/gunpowder"),
     i!("linha", "item/string"),
+    i!("tesoura", "item/shears"),
+    i!("vara de pesca", "item/fishing_rod"),
+    i!("cenoura no graveto", "item/carrot_on_a_stick"),
+    i!("bacalhau cru", "item/cod"),
+    i!("bacalhau assado", "item/cooked_cod"),
+    i!("salmão cru", "item/salmon"),
+    i!("balde de salmão","item/salmon_bucket"),
+    i!("balde de baiacu","item/pufferfish_bucket"),
+    i!("balde de peixe tropical","item/tropical_fish_bucket"),
+    i!("balde de axolote","item/axolotl_bucket"),
+    i!("chifre de cabra","item/goat_horn"),
+    i!("salmão assado", "item/cooked_salmon"),
+    i!("peixe tropical", "item/tropical_fish"),
     i!("osso", "item/bone"),
     i!("quartzo", "item/quartz"),
     i!("po luminoso", "item/glowstone_dust"),
     i!("vara de blaze", "item/blaze_rod"),
     i!("po de blaze", "item/blaze_powder"),
+    i!("armadura de couro para cavalo", "item/leather_horse_armor"),
+    i!("armadura de ferro para cavalo", "item/iron_horse_armor"),
+    i!("armadura de ouro para cavalo", "item/golden_horse_armor"),
+    i!("armadura de diamante para cavalo", "item/diamond_horse_armor"),
+    i!("casco de shulker", "item/shulker_shell"),
     i!("perola do vazio", "item/ender_pearl"),
     i!("olho do vazio", "item/ender_eye"),
     i!("lagrima de ghast", "item/ghast_tear"),
     i!("olho de aranha", "item/spider_eye"),
     i!("olho de aranha fermentado", "item/fermented_spider_eye"),
     i!("creme de magma", "item/magma_cream"),
+    i!("bola de slime","item/slime_ball"),
     i!("pe de coelho", "item/rabbit_foot"),
+    i!("pele de coelho", "item/rabbit_hide"),
     i!("verruga infernal", "item/nether_wart"),
     i!("isqueiro", "item/flint_and_steel"),
     i!("balde", "item/bucket"),
@@ -1594,6 +2639,21 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     io!("garrafa arremessavel com agua", "item/splash_potion", "item/potion_overlay", [0x38, 0x5d, 0xc6]),
     i!("bola de neve", "item/snowball"),
     i!("elitros", "item/elytra"),
+    i!("membrana de phantom", "item/phantom_membrane"),
+    i!("moldura de item", "item/item_frame"),
+    i!("bolsa de tinta","item/ink_sac"),
+    i!("bolsa de tinta brilhante","item/glow_ink_sac"),
+    i!("moldura brilhante","item/glow_item_frame"),
+    i!("placa de carvalho","item/oak_sign"),
+    i!("placa suspensa de carvalho","item/oak_hanging_sign"),
+    i!("suporte de armadura","item/armor_stand"),
+    i!("vaso de flor","item/flower_pot"),
+    i!("bola de argila","item/clay_ball"),
+    i!("tijolo","item/brick"),
+    i!("favo de mel","item/honeycomb"),
+    i!("garrafa de mel","item/honey_bottle"),
+    i!("quadro","item/painting"),
+    i!("corrente de ferro","item/chain"),
     i!("foguete de papel", "item/firework_rocket"),
     i!("estrela do vazio", "item/nether_star"),
     ItemIconSpec {
@@ -1682,6 +2742,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     ib!("bloco de ouro", "block/gold_block", "block/gold_block"),
     ib!("bloco de diamante", "block/diamond_block", "block/diamond_block"),
     ib!("bloco de esmeralda", "block/emerald_block", "block/emerald_block"),
+    #[cfg(feature="qa-redstone-block")]
+    ib!("bloco de redstone", "block/redstone_block", "block/redstone_block"),
     ib!("tijolos de pedra", "block/stone_bricks", "block/stone_bricks"),
     ib!("pedra do vazio", "block/end_stone", "block/end_stone"),
     ib!("tijolos infernais", "block/nether_bricks", "block/nether_bricks"),
@@ -1695,6 +2757,37 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("arbusto seco", "block/dead_bush"),
     ib!("tronco de pinheiro", "block/spruce_log", "block/spruce_log_top"),
     ibt!("folhas de pinheiro", "block/spruce_leaves", "block/spruce_leaves", TINT_SPRUCE),
+    ib!("tronco de carvalho escuro", "block/dark_oak_log", "block/dark_oak_log_top"),
+    ibt!("folhas de carvalho escuro", "block/dark_oak_leaves", "block/dark_oak_leaves", TINT_FOLIAGE),
+    ib!("tronco de carvalho palido", "block/pale_oak_log", "block/pale_oak_log_top"),
+    ib!("folhas de carvalho palido", "block/pale_oak_leaves", "block/pale_oak_leaves"),
+    ib!("tabuas de carvalho palido", "block/pale_oak_planks", "block/pale_oak_planks"),
+    ib!("bloco de musgo palido", "block/pale_moss_block", "block/pale_moss_block"),
+    ib!("coracao de creaking", "block/creaking_heart", "block/creaking_heart"),
+    ib!("tronco de carvalho palido descascado", "block/stripped_pale_oak_log", "block/stripped_pale_oak_log_top"),
+    ib!("lenha de carvalho palido", "block/pale_oak_log", "block/pale_oak_log"),
+    ib!("lenha de carvalho palido descascada", "block/stripped_pale_oak_log", "block/stripped_pale_oak_log"),
+    ibh!("escada de carvalho palido", "block/pale_oak_planks", "block/pale_oak_planks", -1.0),
+    ibh!("laje de carvalho palido", "block/pale_oak_planks", "block/pale_oak_planks", 0.5),
+    i!("cerca de carvalho palido", "item/pale_oak_fence"),
+    i!("portao de carvalho palido", "item/pale_oak_fence_gate"),
+    i!("porta de carvalho palido", "item/pale_oak_door"),
+    i!("alcapao de carvalho palido", "block/pale_oak_trapdoor"),
+    i!("botao de carvalho palido", "block/pale_oak_planks"),
+    i!("placa de pressao de carvalho palido", "block/pale_oak_planks"),
+    i!("placa de carvalho palido", "item/pale_oak_sign"),
+    i!("aglomerado de resina", "item/resin_clump"),
+    i!("tijolo de resina", "item/resin_brick"),
+    ib!("tijolos de resina", "block/resin_bricks", "block/resin_bricks"),
+    ibh!("escada de tijolos de resina", "block/resin_bricks", "block/resin_bricks", -1.0),
+    ibh!("laje de tijolos de resina", "block/resin_bricks", "block/resin_bricks", 0.5),
+    i!("muro de tijolos de resina", "item/resin_brick_wall"),
+    ib!("bloco de resina", "block/resin_block", "block/resin_block"),
+    i!("musgo palido pendurado", "item/pale_hanging_moss"),
+    i!("tapete de musgo palido", "block/pale_moss_carpet"),
+    i!("flor olho fechada", "block/closed_eyeblossom"),
+    i!("flor olho aberta", "block/open_eyeblossom"),
+    i!("muda de carvalho palido", "block/pale_oak_sapling"),
     ib!("tronco de selva", "block/jungle_log", "block/jungle_log_top"),
     ibt!("folhas de selva", "block/jungle_leaves", "block/jungle_leaves", TINT_FOLIAGE),
     ib!("tronco de acacia", "block/acacia_log", "block/acacia_log_top"),
@@ -1706,6 +2799,10 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     ib!("tabuas de pinheiro", "block/spruce_planks", "block/spruce_planks"),
     it!("grama alta", "block/short_grass", TINT_GRASS),
     i!("flor", "block/poppy"),
+    i!("sementes de abobora", "item/pumpkin_seeds"),
+    ib!("abobora", "block/pumpkin_side", "block/pumpkin_top"),
+    ib!("abobora esculpida", "block/carved_pumpkin", "block/pumpkin_top"),
+    ib!("lanterna de abobora", "block/jack_o_lantern", "block/pumpkin_top"),
     ib!("melancia", "block/melon_side", "block/melon_top"),
     ib!("farol", "block/beacon", "block/beacon"),
     ib!("composteira", "block/composter_side", "block/composter_top"),
@@ -1738,20 +2835,227 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("portao de carvalho", "item/oak_fence_gate"),
     i!("alcapao de carvalho", "item/oak_trapdoor"),
     i!("lanterna", "item/lantern"),
-    i!("trilho", "item/rail"),
+    i!("trilho", "block/rail"),
     i!("pepita de ferro", "item/iron_nugget"),
 ];
+
+// These sprites patch the two inventory menus only. The atlas and
+// item_icons used by the approved hotbar and held items stay unchanged.
+const MENU_FLAT_ICONS: &[(&str, &str)] = &[
+    ("escama de tatu","item/armadillo_scute"),("pincel","item/brush"),("armadura de lobo","item/wolf_armor"),("escama de tartaruga","item/scute"),("capacete de tartaruga","item/turtle_helmet"),("ovo de tartaruga","block/turtle_egg"),("alga marinha","block/seagrass"),
+    ("barco de carvalho", "item/oak_boat"),
+    ("carrinho de mina", "item/minecart"),
+    ("sela", "item/saddle"),
+    ("beterraba", "item/beetroot"),
+    ("sementes de beterraba", "item/beetroot_seeds"),
+    ("sopa de beterraba", "item/beetroot_soup"),
+    ("repetidor de redstone", "item/repeater"),
+    ("comparador de redstone", "item/comparator"),
+];
+
+// Arte plana para a entidade do item, nunca para o bloco colocado
+// ou a interface. Inclui itens cujo ícone atual só existe no menu.
+const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
+    use crate::item::*;
+    &[
+        (ITEM_RABBIT_STEW,"item/rabbit_stew"),(ITEM_PUMPKIN_PIE,"item/pumpkin_pie"),(ITEM_POISONOUS_POTATO,"item/poisonous_potato"),
+        (ITEM_COOKIE,"item/cookie"),(ITEM_SWEET_BERRIES,"item/sweet_berries"),(ITEM_GLOW_BERRIES,"item/glow_berries"),(crate::dye_palette::COCOA_BEANS_ITEM,"item/cocoa_beans"),
+        (ITEM_AMETHYST_SHARD,"item/amethyst_shard"),(ITEM_SPYGLASS,"item/spyglass"),
+        (ITEM_POINTED_DRIPSTONE,"item/pointed_dripstone"),
+        (ITEM_ARMADILLO_SCUTE,"item/armadillo_scute"),(ITEM_BRUSH,"item/brush"),(ITEM_WOLF_ARMOR,"item/wolf_armor"),(crate::item::ITEM_TURTLE_SCUTE,"item/scute"),(crate::item::ITEM_TURTLE_HELMET,"item/turtle_helmet"),(crate::item::ITEM_TURTLE_EGG,"block/turtle_egg"),(crate::item::ITEM_SEAGRASS,"block/seagrass"),
+        (ITEM_OAK_BOAT, "item/oak_boat"),
+        (ITEM_MINECART, "item/minecart"),
+        (ITEM_BEETROOT, "item/beetroot"),
+        (ITEM_BEETROOT_SEEDS, "item/beetroot_seeds"),
+        (ITEM_BEETROOT_SOUP, "item/beetroot_soup"),
+        (ITEM_SADDLE, "item/saddle"),
+        (ITEM_COD_BUCKET, "item/cod_bucket"),
+        (ITEM_SALMON_BUCKET,"item/salmon_bucket"),
+        (ITEM_PUFFERFISH_BUCKET,"item/pufferfish_bucket"),
+        (ITEM_TROPICAL_FISH_BUCKET,"item/tropical_fish_bucket"),
+        (ITEM_AXOLOTL_BUCKET,"item/axolotl_bucket"),
+        (ITEM_GOAT_HORN,"item/goat_horn"),
+        (ITEM_COOKED_COD, "item/cooked_cod"),
+        (ITEM_RABBIT_HIDE, "item/rabbit_hide"),
+        (ITEM_SLIME_BALL,"item/slime_ball"),
+        (ITEM_CARROT_ON_A_STICK, "item/carrot_on_a_stick"),
+        (ITEM_DRAGON_BREATH, "item/dragon_breath"),
+        (ITEM_REPEATER, "item/repeater"),
+        (ITEM_COMPARATOR, "item/comparator"),
+        (ITEM_CAMPFIRE, "item/campfire"),
+        (ITEM_LANTERN, "item/lantern"),
+        (ITEM_SOUL_LANTERN, "item/soul_lantern"),
+        (ITEM_SHULKER_BOX, "entity/shulker/shulker"),
+        (ITEM_MUSHROOM_STEW,"item/mushroom_stew"),(ITEM_BOWL,"item/bowl"),
+    ]
+};
+
+/// Um retângulo de cor uniforme, em pixels (direita/baixo exclusivos).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpriteRect {
+    pub xyxy: [u32; 4],
+    pub color: [u8; 4],
+}
+
+/// Sprite do HUD convertido uma vez em retângulos, preservando RGBA.
+/// Áreas transparentes não geram geometria.
+#[derive(Clone, Debug)]
+pub struct HudSpriteMesh {
+    pub width: u32,
+    pub height: u32,
+    pub rects: Vec<SpriteRect>,
+}
+
+impl HudSpriteMesh {
+    pub fn bake(image: &Image) -> Self {
+        let mut rects: Vec<SpriteRect> = Vec::new();
+        let mut previous = HashMap::new();
+        for y in 0..image.height {
+            let mut current = HashMap::new();
+            let mut x = 0;
+            while x < image.width {
+                let color = image.pixel(x, y);
+                let mut end = x + 1;
+                while end < image.width && image.pixel(end, y) == color {
+                    end += 1;
+                }
+                if color[3] != 0 {
+                    let key = (x, end, color);
+                    let index = if let Some(&index) = previous.get(&key) {
+                        let rect: &mut SpriteRect = &mut rects[index];
+                        rect.xyxy[3] = y + 1;
+                        index
+                    } else {
+                        rects.push(SpriteRect { xyxy: [x, y, end, y+1], color });
+                        rects.len()-1
+                    };
+                    current.insert(key, index);
+                }
+                x = end;
+            }
+            previous = current;
+        }
+        Self { width: image.width, height: image.height, rects }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FurnaceArt {
+    pub panel:HudSpriteMesh,
+    pub lit:Option<HudSpriteMesh>,
+    pub progress:Option<HudSpriteMesh>,
+}
+
+fn furnace_art(source:&Source,kind:&str)->Option<FurnaceArt> {
+    let sheet=source.read_image(&texture_rel(&format!("gui/container/{kind}"))).ok()?;
+    if sheet.width<256 || sheet.width!=sheet.height { return None; }
+    let crop=|x:f32,y:f32,w:u32,h:u32| {
+        sheet.crop_frac([x/256.,y/256.,w as f32/256.,h as f32/256.]).scaled_nearest(w,h)
+    };
+    let bake=|image:&Image| {
+        let mesh=HudSpriteMesh::bake(image);
+        (!mesh.rects.is_empty()).then_some(mesh)
+    };
+    let sprite=|name:&str,x:f32,y:f32,w:u32,h:u32| {
+        source.read_image(&texture_rel(&format!("gui/sprites/container/{kind}/{name}"))).ok()
+            .and_then(|image|bake(&image.scaled_nearest(w,h)))
+            .or_else(||bake(&crop(x,y,w,h)))
+    };
+    Some(FurnaceArt { panel:bake(&crop(0.,0.,176,166))?,
+        lit:sprite("lit_progress",176.,0.,14,14),
+        progress:sprite("burn_progress",176.,14.,24,16) })
+}
+
+fn chest_panels(source:&Source)->[Option<HudSpriteMesh>;2] {
+    let Ok(sheet)=source.read_image(&texture_rel("gui/container/generic_54")) else { return [None,None]; };
+    if sheet.width<256 || sheet.width!=sheet.height { return [None,None]; }
+    [3u32,6].map(|rows|{
+        let top=rows*18+17;
+        let upper=sheet.crop_frac([0.,0.,176./256.,top as f32/256.]).scaled_nearest(176,top);
+        let lower=sheet.crop_frac([0.,126./256.,176./256.,96./256.]).scaled_nearest(176,96);
+        let mut rgba=upper.rgba;
+        rgba.extend_from_slice(&lower.rgba);
+        rgba.resize((176*(top+97)*4) as usize,0);
+        let mesh=HudSpriteMesh::bake(&Image { width:176,height:top+97,rgba });
+        (!mesh.rects.is_empty()).then_some(mesh)
+    })
+}
+
+/// Arte do navegador de avanços; somente da referência local.
+#[derive(Clone, Debug, Default)]
+pub struct AdvancementArt{
+    pub window:Option<HudSpriteMesh>,
+    pub frames:[[Option<HudSpriteMesh>;2];3],
+    pub tabs:[[Option<HudSpriteMesh>;2];3],
+    pub title_box:Option<HudSpriteMesh>,
+    pub progress_box:[Option<HudSpriteMesh>;2],
+    backgrounds:HashMap<String,HudSpriteMesh>,
+}
+impl AdvancementArt{
+    pub fn background(&self,key:&str)->Option<&HudSpriteMesh>{self.backgrounds.get(key)}
+}
 
 /// Sprites de status do HUD vindos do pacote (tamanhos nativos;
 /// o HUD rasteriza como quads, igual aos ícones procedurais).
 #[derive(Clone, Debug, Default)]
 pub struct HudSprites {
+    pub hotbar: Option<HudSpriteMesh>,
+    pub hotbar_selection: Option<HudSpriteMesh>,
+    pub inventory_panel: Option<HudSpriteMesh>,
+    pub creative_personal_panel: Option<HudSpriteMesh>,
+    /// Linha, coluna e estado da aba; somente do JAR/pacote local.
+    pub creative_category_tabs: [[[Option<HudSpriteMesh>; 2]; 7]; 2],
+    pub crafting_panel: Option<HudSpriteMesh>,
+    pub inventory_portrait: Option<portrait::InventoryPortrait>,
+    pub recipe_book_panel: Option<HudSpriteMesh>,
+    pub recipe_book_toggle: Option<HudSpriteMesh>,
+    pub recipe_book_tabs: [Option<HudSpriteMesh>;2],
+    pub recipe_book_filters: [Option<HudSpriteMesh>;2],
+    pub recipe_toast: Option<HudSpriteMesh>,
+    pub advancement_toast: Option<HudSpriteMesh>,
+    pub advancement_screen: AdvancementArt,
+    pub furnace_panels: [Option<FurnaceArt>;2],
+    pub brewing_panel: Option<HudSpriteMesh>,
+    pub brewing_progress: [Option<HudSpriteMesh>; 3],
+    pub enchant_panel: Option<HudSpriteMesh>,
+    pub enchant_buttons: [Option<HudSpriteMesh>; 3],
+    pub enchant_level_icons: [[Option<HudSpriteMesh>; 3]; 2],
+    pub anvil_panel: Option<HudSpriteMesh>,
+    #[cfg(all(test,feature="qa-grindstone-app"))]
+    pub grindstone_panel:Option<HudSpriteMesh>,
+    #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+    pub stonecutter_panel: Option<HudSpriteMesh>,
+    pub anvil_name_fields: [Option<HudSpriteMesh>; 2],
+    pub anvil_error: Option<HudSpriteMesh>,
+    /// Barra de comércio Java (desabilitada, habilitada), preparada apenas na leitura local.
+    pub merchant_scroller: [Option<HudSpriteMesh>;2],
+    pub chest_panels: [Option<HudSpriteMesh>;2],
+    pub hopper_panel: Option<HudSpriteMesh>,
+    pub dispenser_panel:Option<HudSpriteMesh>,
+    pub inventory_font: HashMap<char, HudSpriteMesh>,
+    pub equipment_placeholders: [Option<HudSpriteMesh>; 5],
     pub heart_container: Option<Image>,
     pub heart_full: Option<Image>,
     pub heart_half: Option<Image>,
+    pub heart_absorbing_full: Option<Image>,
+    pub heart_absorbing_half: Option<Image>,
+    pub heart_poisoned_full: Option<Image>,
+    pub heart_poisoned_half: Option<Image>,
+    pub heart_withered_full: Option<Image>,
+    pub heart_withered_half: Option<Image>,
+    pub effect_icons: [Option<HudSpriteMesh>;22],
+    pub effect_hud_background: Option<HudSpriteMesh>,
+    pub effect_inventory_large: Option<HudSpriteMesh>,
+    pub effect_inventory_small: Option<HudSpriteMesh>,
+    pub armor_empty: Option<Image>,
+    pub armor_half: Option<Image>,
+    pub armor_full: Option<Image>,
     pub food_container: Option<Image>,
     pub food_full: Option<Image>,
     pub food_half: Option<Image>,
+    pub food_hunger_container: Option<Image>,
+    pub food_hunger_full: Option<Image>,
+    pub food_hunger_half: Option<Image>,
     pub air: Option<Image>,
     pub air_bursting: Option<Image>,
     pub xp_background: Option<Image>,
@@ -1760,20 +3064,56 @@ pub struct HudSprites {
 
 impl HudSprites {
     fn loaded_names(&self) -> Vec<&'static str> {
-        let all: [(&str, &Option<Image>); 10] = [
+        let all: [(&str, &Option<Image>); 22] = [
             ("coracao-fundo", &self.heart_container),
             ("coracao-cheio", &self.heart_full),
             ("coracao-metade", &self.heart_half),
+            ("coracao-absorção-cheio", &self.heart_absorbing_full),
+            ("coracao-absorção-metade", &self.heart_absorbing_half),
+            ("coracao-veneno-cheio", &self.heart_poisoned_full),
+            ("coracao-veneno-metade", &self.heart_poisoned_half),
+            ("coracao-murcha-cheio", &self.heart_withered_full),
+            ("coracao-murcha-metade", &self.heart_withered_half),
+            ("armadura-vazia", &self.armor_empty),
+            ("armadura-metade", &self.armor_half),
+            ("armadura-cheia", &self.armor_full),
             ("fome-fundo", &self.food_container),
             ("fome-cheia", &self.food_full),
             ("fome-metade", &self.food_half),
+            ("fome-efeito-fundo", &self.food_hunger_container),
+            ("fome-efeito-cheia", &self.food_hunger_full),
+            ("fome-efeito-metade", &self.food_hunger_half),
             ("ar", &self.air),
             ("ar-estourando", &self.air_bursting),
             ("xp-fundo", &self.xp_background),
             ("xp-progresso", &self.xp_progress),
         ];
-        all.iter().filter(|(_, img)| img.is_some()).map(|(name, _)| *name).collect()
+        let mut names: Vec<_> = all.iter().filter(|(_, img)| img.is_some()).map(|(name, _)| *name).collect();
+        if self.hotbar.is_some() && self.hotbar_selection.is_some() {
+            names.extend(["barra-rapida", "seletor-barra"]);
+        }
+        if self.effect_icons.iter().any(Option::is_some) { names.push("efeitos-ativos"); }
+        if self.inventory_panel.is_some() { names.push("inventario-pessoal"); }
+        if self.creative_personal_panel.is_some() { names.push("inventario-pessoal-criativo"); }
+        if self.inventory_portrait.is_some() { names.push("retrato-inventario"); }
+        names
     }
+}
+
+/// Origem efetiva do desenho em cada célula do Criativo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreativeIconArt {
+    LocalSprite,
+    LocalLegacy,
+    TechCraft,
+    Procedural,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CreativeIconEntry {
+    pub id: crate::item::ItemId,
+    pub name: &'static str,
+    pub art: CreativeIconArt,
 }
 
 /// Resumo do carregamento (vai para o `jogo.log`, sem spam: uma
@@ -1785,6 +3125,10 @@ pub struct PackReport {
     pub tiles_mapped: usize,
     pub tiles_missing: Vec<String>,
     pub items_loaded: usize,
+    pub inventory_models_loaded: usize,
+    pub inventory_placement_icons: usize,
+    pub inventory_models_missing: Vec<&'static str>,
+    pub creative_icons: Vec<CreativeIconEntry>,
     pub items_mapped: usize,
     pub hud_loaded: Vec<&'static str>,
     pub sheets_loaded: usize,
@@ -1797,10 +3141,46 @@ pub struct PackReport {
 /// primeira utilização; o HUD só consulta os mapas.
 pub struct TexturePack {
     pub report: PackReport,
+    pub(crate) source_path: PathBuf,
     tiles: HashMap<u16, Image>,
     item_icons: HashMap<&'static str, Image>,
+    pub(crate) drop_icons: Vec<(crate::item::ItemId, Image)>,
+    inventory_cubes: HashMap<&'static str, Image>,
+    inventory_models: HashMap<&'static str, inventory_models::InventoryModelSprite>,
+    menu_icon_atlas: Option<Image>,
+    compass_hud: Vec<HudSpriteMesh>,
     hud: HudSprites,
     sheets: HashMap<crate::mob_model::EntitySheet, Image>,
+    pub paintings: crate::painting::Catalog,
+}
+
+// Padding transparente de 1 px evita cruzar células no limite
+// dos triângulos. Dimensões RGBA8 limitadas a 800x1600 (5,12 MB).
+fn pack_menu_icon_atlas(models: &mut HashMap<&'static str,inventory_models::InventoryModelSprite>) -> Option<Image> {
+    const SIZE:usize=48;
+    const PITCH:usize=50;
+    const COLS:usize=16;
+    let mut names: Vec<_>=models.iter().filter_map(|(&name,model)|
+        model.atlas_image.as_ref().filter(|img| img.width==48 && img.height==48
+            && img.rgba.chunks_exact(4).any(|p|p[3]!=0)).map(|_|name)).collect();
+    names.sort_unstable();
+    if names.is_empty() { return None; }
+    names.truncate(COLS*32);
+    let width=names.len().min(COLS)*PITCH;
+    let height=names.len().div_ceil(COLS)*PITCH;
+    let mut rgba=vec![0;width*height*4];
+    for (i,name) in names.into_iter().enumerate() {
+        let (x,y)=((i%COLS)*PITCH+1,(i/COLS)*PITCH+1);
+        let model=models.get_mut(name)?;
+        let src=model.atlas_image.take()?;
+        for row in 0..SIZE {
+            let offset=((row+y)*width+x)*4;
+            rgba[offset..offset+SIZE*4].copy_from_slice(&src.rgba[row*SIZE*4..(row+1)*SIZE*4]);
+        }
+        model.atlas_uv=Some([x as f32,y as f32,(x+SIZE) as f32,(y+SIZE) as f32]);
+    }
+    for model in models.values_mut() { model.atlas_image=None; }
+    Some(Image { width:width as u32,height:height as u32,rgba })
 }
 
 impl TexturePack {
@@ -1808,8 +3188,36 @@ impl TexturePack {
         self.tiles.get(&tile)
     }
 
+    pub fn lingering_particles_present(&self)->bool{
+        (0..8).all(|i|self.tiles.contains_key(&(tex::TILE_LINGERING_PARTICLE_FIRST+i)))
+    }
     pub fn item_icon(&self, name: &str) -> Option<&Image> {
         self.item_icons.get(name)
+    }
+
+    /// Projeção dos cubos somente no inventário pessoal; não altera a barra.
+    pub fn inventory_model_sprite(&self, name: &str) -> Option<&HudSpriteMesh> {
+        self.inventory_models.get(name).map(|m| &m.inventory)
+    }
+
+    /// Same local Java model, with a bounded cached mesh for dense catalogs.
+    pub fn creative_model_sprite(&self, name: &str) -> Option<&HudSpriteMesh> {
+        self.inventory_models.get(name).map(|m| m.dense_grid.as_ref().unwrap_or(&m.inventory))
+    }
+
+    pub fn menu_icon_atlas(&self) -> Option<&Image> { self.menu_icon_atlas.as_ref() }
+    /// UVs em texels. Só a geometria 3D usa o atlas de 48 px.
+    pub fn menu_icon_atlas_uv(&self,name:&str) -> Option<[f32;4]> {
+        self.inventory_models.get(name)?.atlas_uv
+    }
+
+    /// A mesma fase física já usada no HUD, em sprites nativos para os inventários.
+    pub fn inventory_compass_sprite(&self, frame: u8) -> Option<&HudSpriteMesh> {
+        self.compass_hud.get(usize::from(frame % crate::compass::FRAMES))
+    }
+
+    pub fn inventory_icon(&self, name: &str) -> Option<&Image> {
+        self.inventory_cubes.get(name).or_else(|| self.item_icons.get(name))
     }
 
     pub fn hud(&self) -> &HudSprites {
@@ -1898,6 +3306,152 @@ fn build_spec_image(
     })
 }
 
+/// Camadas do starfield do portal do End no vanilla: (escala,
+/// rotação em graus, multiplicador RGB) das 15 camadas de
+/// `entity/end_portal`. A camada 0 também tinge o fundo
+/// `environment/end_sky`.
+const END_PORTAL_LAYERS: [(f32, f32, [f32; 3]); 15] = [
+    (8.5, 20.0, [0.022087, 0.098399, 0.110818]),
+    (8.0, 44.0, [0.011892, 0.095924, 0.089485]),
+    (7.5, 72.0, [0.027636, 0.101689, 0.100326]),
+    (7.0, 104.0, [0.046564, 0.109883, 0.114838]),
+    (6.5, 140.0, [0.064901, 0.117696, 0.097189]),
+    (6.0, 180.0, [0.063761, 0.086895, 0.123646]),
+    (5.5, 224.0, [0.084817, 0.111994, 0.166380]),
+    (5.0, 272.0, [0.097489, 0.154120, 0.091064]),
+    (4.5, 324.0, [0.106152, 0.131144, 0.195191]),
+    (4.0, 20.0, [0.097721, 0.110188, 0.187229]),
+    (3.5, 80.0, [0.133516, 0.138278, 0.148582]),
+    (3.0, 144.0, [0.070006, 0.243332, 0.235792]),
+    (2.5, 212.0, [0.196766, 0.142899, 0.214696]),
+    (2.0, 284.0, [0.047281, 0.315338, 0.321970]),
+    (1.5, 0.0, [0.204675, 0.390010, 0.302066]),
+];
+
+/// Amostra nearest com wrap nos dois eixos (o endereçamento que o
+/// shader do starfield usa); `u`/`v` em unidades de textura.
+fn sample_wrap(image: &Image, u: f32, v: f32) -> [u8; 4] {
+    let x = (u.rem_euclid(1.0) * image.width as f32) as u32 % image.width.max(1);
+    let y = (v.rem_euclid(1.0) * image.height as f32) as u32 % image.height.max(1);
+    image.pixel(x, y)
+}
+
+/// Compõe o tile do portal do End como o vanilla o desenha, em vez
+/// de usar `entity/end_portal` como textura de bloco comum.
+///
+/// Essa folha (256×256) não é a textura do bloco: é só o padrão de
+/// estrelas de UMA camada do starfield. O vanilla soma 15 camadas
+/// dela (escala/rotação/cor próprias, em espaço de tela, com
+/// deslocamento no tempo) sobre o fundo `environment/end_sky`
+/// tingido, e emite o resultado opaco — o alpha da folha nem entra.
+/// Mapear a folha direto no tile (o comportamento anterior) dava
+/// uma lâmina quase preta, com as estrelas apagadas pela média de
+/// caixa 256→64 e repetidas idênticas em cada bloco: a textura
+/// "bugada" do teste da Geral 24.
+///
+/// Aqui a soma é bakeada uma vez no carregamento do pacote, na
+/// resolução cheia da folha (sem média de caixa), com o tempo
+/// congelado num deslocamento fixo por camada. A escala vanilla é
+/// em espaço de tela; dividida por 3 aproxima a densidade vista
+/// num portal 3×3. Sem `end_sky` no pacote, o fundo fica preto,
+/// como o fundo do starfield sem a textura do céu.
+fn compose_end_portal_tile(stars: &Image, sky: Option<&Image>) -> Image {
+    let size = tex::TILE_SIZE;
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / size as f32;
+            let v = (y as f32 + 0.5) / size as f32;
+            let mut acc = [0.0f32; 3];
+            if let Some(sky) = sky {
+                // O shader amostra o céu com o v de tela invertido.
+                let base = sample_wrap(sky, u, 1.0 - v);
+                for c in 0..3 {
+                    acc[c] += base[c] as f32 * END_PORTAL_LAYERS[0].2[c];
+                }
+            }
+            for (index, &(scale, rotation, color)) in END_PORTAL_LAYERS.iter().enumerate() {
+                let n = index as f32 + 1.0;
+                let (sin, cos) = rotation.to_radians().sin_cos();
+                let (du, dv) = (u - 0.5, v - 0.5);
+                let s = scale / 3.0;
+                // Deslocamento horizontal 17/n do vanilla; o vertical
+                // é o tempo congelado (constante áurea p/ decorrelacionar).
+                let su = (du * cos - dv * sin) * s + 17.0 / n;
+                let sv = (du * sin + dv * cos) * s + n * 0.618_034;
+                let star = sample_wrap(stars, su, sv);
+                for c in 0..3 {
+                    acc[c] += star[c] as f32 * color[c];
+                }
+            }
+            let o = ((y * size + x) * 4) as usize;
+            for c in 0..3 {
+                rgba[o + c] = acc[c].clamp(0.0, 255.0).round() as u8;
+            }
+            rgba[o + 3] = 255;
+        }
+    }
+    Image { width: size, height: size, rgba }
+}
+
+/// Tira de água Java: sprites quadrados, quadros consecutivos.
+fn water_frames(image: &Image) -> Option<Vec<Image>> {
+    let side = image.width;
+    if side == 0 || image.height < side || image.height % side != 0 { return None; }
+    let count = image.height / side;
+    // Suporta sprite estático de resource pack; os oficiais têm 32.
+    if count != 1 && count != u32::from(tex::WATER_ANIM_FRAMES) { return None; }
+    let stride = (side as usize).checked_mul(side as usize)?.checked_mul(4)?;
+    if image.rgba.len() != stride.checked_mul(count as usize)? { return None; }
+    Some((0..usize::from(tex::WATER_ANIM_FRAMES)).map(|i| {
+        let index = (i % count as usize) * stride;
+        Image { width: side, height: side, rgba: image.rgba[index..index+stride].to_vec() }
+            .tinted(TINT_WATER)
+            .scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE)
+    }).collect())
+}
+
+fn load_inventory_font(source: &Source) -> HashMap<char, HudSpriteMesh> {
+    let Ok(sheet) = source.read_image(&texture_rel("font/ascii")) else {
+        return HashMap::new();
+    };
+    if sheet.width != sheet.height || sheet.width < 128 || sheet.width % 128 != 0 {
+        return HashMap::new();
+    }
+    let mut positions = HashMap::new();
+    for code in 32u8..127 {
+        positions.insert(code as char, (usize::from(code % 16), usize::from(code / 16)));
+    }
+    for path in ["assets/minecraft/font/default.json", "assets/minecraft/font/include/default.json"] {
+        let Some(data) = source.read(path) else { continue; };
+        let Ok(root) = crate::vanilla_data::parse_json(&data) else { continue; };
+        let Some(providers) = root.get("providers").and_then(|n| n.as_arr()) else { continue; };
+        for provider in providers {
+            if provider.get("file").and_then(|v| v.as_str()) != Some("minecraft:font/ascii.png") {
+                continue;
+            }
+            let Some(rows) = provider.get("chars").and_then(|v| v.as_arr()) else { continue; };
+            for (y, row) in rows.iter().take(16).enumerate() {
+                for (x, ch) in row.as_str().unwrap_or("").chars().take(16).enumerate() {
+                    if ch != '\0' { positions.insert(ch, (x, y)); }
+                }
+            }
+        }
+    }
+    // O mapa local é lido uma vez; nomes de itens e rótulos podem usar
+    // quaisquer caracteres realmente presentes nas 256 células do atlas.
+    positions.into_iter().filter_map(|(ch,(x,y))| {
+        if ch == ' ' {
+            return Some((ch, HudSpriteMesh { width: 3, height: 8, rects: Vec::new() }));
+        }
+        let image = sheet.crop_frac([x as f32 / 16., y as f32 / 16., 1. / 16., 1. / 16.])
+            .scaled_nearest(8, 8);
+        let mut glyph = HudSpriteMesh::bake(&image);
+        glyph.width = glyph.rects.iter().map(|r| r.xyxy[2]).max()?.max(1);
+        Some((ch, glyph))
+    }).collect()
+}
+
 fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
     let sprite = |path: &str, warnings: &mut Vec<String>| -> Option<Image> {
         match source.read_image(&texture_rel(path)) {
@@ -1910,13 +3464,166 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             }
         }
     };
+    let baked=|path:&str,w:u32,h:u32,warnings:&mut Vec<String>|->Option<HudSpriteMesh>{
+        sprite(path,warnings).filter(|image|image.width>=w&&image.height>=h
+            &&u64::from(image.width)*u64::from(h)==u64::from(image.height)*u64::from(w))
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(w,h)))
+            .filter(|mesh|!mesh.rects.is_empty())
+    };
+    let mut advancement_screen=AdvancementArt{
+        window:sprite("gui/advancements/window",warnings)
+            .filter(|image|image.width==image.height&&image.width>=256)
+            .map(|image|HudSpriteMesh::bake(&image.crop_frac([0.,0.,252./256.,140./256.]).scaled_nearest(252,140)))
+            .filter(|mesh|!mesh.rects.is_empty()),
+        frames:std::array::from_fn(|i|std::array::from_fn(|j|{
+            let frame=["task","goal","challenge"][i];let state=["unobtained","obtained"][j];
+            baked(&format!("gui/sprites/advancements/{frame}_frame_{state}"),26,26,warnings)
+        })),
+        tabs:std::array::from_fn(|i|std::array::from_fn(|j|{
+            let side=["left","middle","right"][i];let selected=if j==1{"_selected"}else{""};
+            baked(&format!("gui/sprites/advancements/tab_above_{side}{selected}"),28,32,warnings)
+        })),
+        title_box:baked("gui/sprites/advancements/title_box",200,26,warnings),
+        progress_box:["unobtained","obtained"].map(|state|baked(&format!("gui/sprites/advancements/box_{state}"),200,26,warnings)),
+        backgrounds:HashMap::new(),
+    };
+    for name in ["stone","adventure","husbandry","nether","end"]{
+        if let Some(mesh)=baked(&format!("gui/advancements/backgrounds/{name}"),16,16,warnings){
+            advancement_screen.backgrounds.insert(format!("minecraft:textures/gui/advancements/backgrounds/{name}.png"),mesh);
+        }
+    }
     let mut hud = HudSprites {
+        hotbar: sprite("gui/sprites/hud/hotbar", warnings).map(|image| HudSpriteMesh::bake(&image)),
+        hotbar_selection: sprite("gui/sprites/hud/hotbar_selection", warnings).map(|image| HudSpriteMesh::bake(&image)),
+        inventory_panel: sprite("gui/container/inventory", warnings)
+            .filter(|image| image.width >= 256 && image.width == image.height)
+            .map(|image| image.crop_frac([0., 0., 176. / 256., 166. / 256.]))
+            .map(|panel| HudSpriteMesh::bake(&panel.scaled_nearest(176, 166))),
+        creative_personal_panel: sprite("gui/container/creative_inventory/tab_inventory", warnings)
+            .filter(|image| image.width >= 256 && image.width == image.height && image.width % 256 == 0)
+            .map(|image| image.crop_frac([0.,0.,195./256.,136./256.]).scaled_nearest(195,136))
+            .map(|panel| HudSpriteMesh::bake(&panel))
+            .filter(|panel| !panel.rects.is_empty()),
+        creative_category_tabs: std::array::from_fn(|row| std::array::from_fn(|col|
+            std::array::from_fn(|active| {
+                let side = if row == 0 { "top" } else { "bottom" };
+                let state = if active == 0 { "unselected" } else { "selected" };
+                sprite(&format!("gui/sprites/container/creative_inventory/tab_{side}_{state}_{}", col + 1), warnings)
+                    .map(|image| HudSpriteMesh::bake(&image))
+                    .filter(|mesh| !mesh.rects.is_empty())
+            })
+        )),
+        crafting_panel: sprite("gui/container/crafting_table", warnings)
+            .filter(|image| image.width>=256 && image.width==image.height)
+            .map(|image| image.crop_frac([0.,0.,176./256.,166./256.]))
+            .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(176,166))),
+        inventory_portrait: None,
+        recipe_book_panel: sprite("gui/recipe_book",warnings)
+            .filter(|image| image.width>=256 && image.width==image.height)
+            .map(|image| image.crop_frac([0.,0.,147./256.,166./256.]))
+            .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(147,166))),
+        recipe_book_toggle: sprite("gui/sprites/recipe_book/button",warnings)
+            .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(20,18))),
+        recipe_book_tabs: ["tab","tab_selected"].map(|name|
+            sprite(&format!("gui/sprites/recipe_book/{name}"),warnings)
+                .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(25,26)))),
+        recipe_book_filters: ["filter_disabled","filter_enabled"].map(|name|
+            sprite(&format!("gui/sprites/recipe_book/{name}"),warnings)
+                .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(24,18)))),
+        recipe_toast: sprite("gui/sprites/toast/recipe",warnings)
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(160,32))),
+        advancement_toast: sprite("gui/sprites/toast/advancement",warnings)
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(160,32))),
+        advancement_screen,
+        furnace_panels: ["furnace","smoker"].map(|kind|furnace_art(source,kind)),
+        brewing_panel: sprite("gui/container/brewing_stand",warnings)
+            .filter(|image| image.width >= 256 && image.width == image.height)
+            .map(|image| image.crop_frac([0.,0.,176./256.,166./256.]))
+            .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(176,166)))
+            .filter(|image| !image.rects.is_empty()),
+        brewing_progress: [("brew_progress",9,28),("fuel_length",18,5),("bubbles",12,29)]
+            .map(|(name,w,h)| sprite(&format!("gui/sprites/container/brewing_stand/{name}"),warnings)
+                .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(w,h)))),
+        enchant_panel: sprite("gui/container/enchanting_table", warnings)
+            .filter(|image| image.width >= 256 && image.width == image.height)
+            .map(|image| image.crop_frac([0.,0.,176./256.,166./256.]))
+            .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(176,166)))
+            .filter(|image| !image.rects.is_empty()),
+        enchant_buttons: ["enchantment_slot_disabled","enchantment_slot","enchantment_slot_highlighted"]
+            .map(|name| sprite(&format!("gui/sprites/container/enchanting_table/{name}"),warnings)
+                .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(108,19)))),
+        enchant_level_icons: ["_disabled",""].map(|suffix| [1,2,3].map(|level|
+            sprite(&format!("gui/sprites/container/enchanting_table/level_{level}{suffix}"),warnings)
+                .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(16,16))))),
+        #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+        stonecutter_panel: sprite("gui/container/stonecutter",warnings)
+            .filter(|image|image.width>=256&&image.width==image.height)
+            .map(|image|image.crop_frac([0.,0.,176./256.,166./256.]))
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(176,166)))
+            .filter(|panel|!panel.rects.is_empty()),
+        #[cfg(all(test,feature="qa-grindstone-app"))]
+        grindstone_panel:sprite("gui/container/grindstone",warnings)
+            .filter(|image|image.width>=256&&image.width==image.height)
+            .map(|image|image.crop_frac([0.,0.,176./256.,166./256.]))
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(176,166)))
+            .filter(|panel|!panel.rects.is_empty()),
+        anvil_panel: sprite("gui/container/anvil", warnings)
+            .filter(|image| image.width >= 256 && image.width == image.height)
+            .map(|image| image.crop_frac([0., 0., 176./256., 166./256.]))
+            .map(|panel| HudSpriteMesh::bake(&panel.scaled_nearest(176, 166)))
+            .filter(|panel| !panel.rects.is_empty()),
+        anvil_name_fields: ["text_field_disabled", "text_field"].map(|name|
+            sprite(&format!("gui/sprites/container/anvil/{name}"), warnings)
+                .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(110, 16)))),
+        anvil_error: sprite("gui/sprites/container/anvil/error", warnings)
+            .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(28, 21))),
+        merchant_scroller: ["scroller_disabled","scroller"].map(|name|
+            sprite(&format!("gui/sprites/container/villager/{name}"),warnings)
+                .filter(|image|image.width>=6&&image.width%6==0&&image.height==image.width/6*27)
+                .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(6,27)))
+                .filter(|mesh|!mesh.rects.is_empty())),
+        chest_panels: chest_panels(source),
+        hopper_panel: source.read_image(&texture_rel("gui/container/hopper")).ok()
+            .filter(|sheet|sheet.width>=256 && sheet.width==sheet.height)
+            .map(|sheet|sheet.crop_frac([0.,0.,176./256.,133./256.]).scaled_nearest(176,133))
+            .map(|panel|HudSpriteMesh::bake(&panel))
+            .filter(|mesh|!mesh.rects.is_empty()),
+        dispenser_panel:source.read_image(&texture_rel("gui/container/dispenser")).ok()
+            .filter(|sheet|sheet.width>=256&&sheet.width==sheet.height)
+            .map(|sheet|sheet.crop_frac([0.,0.,176./256.,166./256.]).scaled_nearest(176,166))
+            .map(|panel|HudSpriteMesh::bake(&panel)).filter(|mesh|!mesh.rects.is_empty()),
+        inventory_font: load_inventory_font(source),
+        equipment_placeholders: ["helmet", "chestplate", "leggings", "boots", "shield"]
+            .map(|name| sprite(&format!("item/empty_armor_slot_{name}"), warnings)
+                .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(16, 16)))),
         heart_container: sprite("gui/sprites/hud/heart/container", warnings),
         heart_full: sprite("gui/sprites/hud/heart/full", warnings),
         heart_half: sprite("gui/sprites/hud/heart/half", warnings),
+        heart_absorbing_full: sprite("gui/sprites/hud/heart/absorbing_full", warnings),
+        heart_absorbing_half: sprite("gui/sprites/hud/heart/absorbing_half", warnings),
+        heart_poisoned_full: sprite("gui/sprites/hud/heart/poisoned_full", warnings),
+        heart_poisoned_half: sprite("gui/sprites/hud/heart/poisoned_half", warnings),
+        heart_withered_full: sprite("gui/sprites/hud/heart/withered_full", warnings),
+        heart_withered_half: sprite("gui/sprites/hud/heart/withered_half", warnings),
+        effect_icons: crate::alchemy::EffectKind::ALL.map(|kind|
+            sprite(&format!("mob_effect/{}",kind.asset_key()),warnings)
+                .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(18,18)))
+                .filter(|mesh|!mesh.rects.is_empty())),
+        effect_hud_background: sprite("gui/sprites/hud/effect_background",warnings)
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(24,24))),
+        effect_inventory_large: sprite("gui/sprites/container/inventory/effect_background_large",warnings)
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(120,32))),
+        effect_inventory_small: sprite("gui/sprites/container/inventory/effect_background_small",warnings)
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(32,32))),
+        armor_empty: sprite("gui/sprites/hud/armor_empty", warnings),
+        armor_half: sprite("gui/sprites/hud/armor_half", warnings),
+        armor_full: sprite("gui/sprites/hud/armor_full", warnings),
         food_container: sprite("gui/sprites/hud/food_empty", warnings),
         food_full: sprite("gui/sprites/hud/food_full", warnings),
         food_half: sprite("gui/sprites/hud/food_half", warnings),
+        food_hunger_container: sprite("gui/sprites/hud/food_empty_hunger", warnings),
+        food_hunger_full: sprite("gui/sprites/hud/food_full_hunger", warnings),
+        food_hunger_half: sprite("gui/sprites/hud/food_half_hunger", warnings),
         air: sprite("gui/sprites/hud/air", warnings),
         air_bursting: sprite("gui/sprites/hud/air_bursting", warnings),
         xp_background: sprite("gui/sprites/hud/experience_bar_background", warnings),
@@ -1960,11 +3667,36 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     use crate::mob_model::EntitySheet as S;
     vec![
         (S::Pig, "entity/pig/pig", &[]),
+        (S::Armadillo,"entity/armadillo",&[]),
+        (S::Salmon,"entity/fish/salmon",&[]),
+        (S::Pufferfish,"entity/fish/pufferfish",&[]),
+        (S::TropicalA,"entity/fish/tropical_a",&[]),
+        (S::TropicalB,"entity/fish/tropical_b",&[]),
+        (S::WolfWild,"entity/wolf/wolf",&[]),
+        (S::Slime,"entity/slime/slime",&[]),
+        (S::MagmaCube,"entity/slime/magmacube",&[]),
+        (S::WolfTame,"entity/wolf/wolf_tame",&[]),
+        (S::WolfAngry,"entity/wolf/wolf_angry",&[]),
+        (S::Cow, "entity/cow/cow", &[]),
+        (S::MooshroomRed,"entity/cow/red_mooshroom",&[]),
+        (S::MooshroomBrown,"entity/cow/brown_mooshroom",&[]),
+        (S::Squid,"entity/squid/squid",&[]),
+        (S::GlowSquid,"entity/squid/glow_squid",&[]),
+        (S::Chicken, "entity/chicken/chicken", &[]),
         (S::Sheep, "entity/sheep/sheep", &[]),
         (S::SheepFur, "entity/sheep/sheep_fur", &[]),
         (S::Rabbit, "entity/rabbit/brown", &[]),
         (S::Zombie, "entity/zombie/zombie", &[]),
+        (S::Husk,"entity/zombie/husk",&[]),
+        (S::CaveSpider,"entity/spider/cave_spider",&[]),
+        (S::StrayBody,"entity/skeleton/stray",&[]),
+        (S::StrayClothing,"entity/skeleton/stray_overlay",&[]),
         (S::PigZombie, "entity/piglin/zombified_piglin", &[]),
+        (S::Piglin, "entity/piglin/piglin", &[]),
+        (S::PiglinBrute, "entity/piglin/piglin_brute", &[]),
+        (S::Evoker, "entity/illager/evoker", &[]),
+        (S::Vindicator, "entity/illager/vindicator", &[]),
+        (S::Vex, "entity/illager/vex", &[]),
         (S::VillagerNone, "entity/villager/villager", &["entity/villager/type/plains"]),
         (S::VillagerFarmer, "entity/villager/villager", &["entity/villager/type/plains", "entity/villager/profession/farmer"]),
         (S::VillagerSmith, "entity/villager/villager", &["entity/villager/type/plains", "entity/villager/profession/toolsmith"]),
@@ -1976,6 +3708,8 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         (S::Blaze, "entity/blaze", &[]),
         (S::Ghast, "entity/ghast/ghast", &[]),
         (S::WitherSkeleton, "entity/skeleton/wither_skeleton", &[]),
+        (S::Skeleton, "entity/skeleton/skeleton", &[]),
+        (S::Creeper, "entity/creeper/creeper", &[]),
         // Chefes: dragão com a folha de olhos composta por cima;
         // wither nas três variantes clássicas (mesmo layout).
         (S::Dragon, "entity/enderdragon/dragon", &["entity/enderdragon/dragon_eyes"]),
@@ -1986,17 +3720,48 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         // de entidade, como no vanilla.
         (S::Bed, "entity/bed/red", &[]),
         (S::Chest, "entity/chest/normal", &[]),
+        (S::EnderChest, "entity/chest/ender", &[]),
+        (S::SignOak,"entity/signs/oak",&[]),
+        (S::HangingSignOak,"entity/signs/hanging/oak",&[]),
+        (S::ArmorStand,"entity/armorstand/wood",&[]),
+        (S::Bee,"entity/bee/bee",&[]),
+        (S::BeeNectar,"entity/bee/bee_nectar",&[]),
+        (S::BeeAngry,"entity/bee/bee_angry",&[]),
+        (S::BeeAngryNectar,"entity/bee/bee_angry_nectar",&[]),
         (S::EndCrystal, "entity/end_crystal/end_crystal", &[]),
     ]
 }
 
+fn split_witch_sheet(img:&Image)->Option<(Image,Image)>{
+    if img.width==0||img.width.checked_mul(2)!=Some(img.height){return None;}
+    Some((img.crop_frac([0.,0.,1.,0.5]).scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE),
+        img.crop_frac([0.,0.5,1.,0.5]).scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE)))
+}
 fn load_sheets(
     source: &Source,
     warnings: &mut Vec<String>,
 ) -> HashMap<crate::mob_model::EntitySheet, Image> {
     let mut sheets = HashMap::new();
+    // Witch is a 64x128 sheet, NOT an animated 64x64 strip.
+    // Read once; split at exact source pixel boundary; preserve both halves.
+    if let Ok(img)=source.read_image(&texture_rel("entity/witch")){
+        if let Some((top,bottom))=split_witch_sheet(&img){
+            sheets.insert(crate::mob_model::EntitySheet::WitchBody,top);
+            sheets.insert(crate::mob_model::EntitySheet::WitchHat,bottom);
+        }
+    }
     for (sheet, base_path, overlays) in sheet_specs() {
-        let base = match source.read_image(&texture_rel(base_path)) {
+        let base = match source.read_image(&texture_rel(base_path)).or_else(|error| {
+            if !error.starts_with("ausente") {
+                return Err(error);
+            }
+            match sheet {
+                crate::mob_model::EntitySheet::Armadillo=>source.read_image(&texture_rel("entity/armadillo/armadillo")),
+                crate::mob_model::EntitySheet::Cow => source.read_image(&texture_rel("entity/cow/temperate_cow")),
+                crate::mob_model::EntitySheet::Chicken => source.read_image(&texture_rel("entity/chicken/temperate_chicken")),
+                _ => Err(error),
+            }
+        }) {
             Ok(image) => image.first_frame(),
             Err(error) => {
                 if !error.starts_with("ausente") {
@@ -2120,6 +3885,43 @@ fn iso_block_icon(side: &Image, top: &Image, height: f32) -> Image {
     Image { width: 16, height: 16, rgba }
 }
 
+/// Projeção ortográfica do cubo (30°/225°, escala 0,625 no slot).
+/// A miniatura antiga continua exclusiva da barra e das outras telas.
+fn java_inventory_cube(side: &Image, top: &Image) -> Image {
+    let rotate = |[x,y,z]: [f32;3]| -> [f32;2] {
+        let r = std::f32::consts::FRAC_1_SQRT_2;
+        let px = -(x+z)*r;
+        let depth = (x-z)*r;
+        let py = y*0.866_025_4 - depth*0.5;
+        [8. + 10.*px, 8. - 10.*py]
+    };
+    let faces = [
+        ([0.5,0.5,0.5], [0.5,0.5,-0.5], [0.5,-0.5,0.5], side, 0.76),
+        ([0.5,0.5,-0.5], [-0.5,0.5,-0.5], [0.5,-0.5,-0.5], side, 0.58),
+        ([-0.5,0.5,-0.5], [0.5,0.5,-0.5], [-0.5,0.5,0.5], top, 1.),
+    ];
+    let mut rgba = vec![0; 16*16*4];
+    for (origin, right, down, source, light) in faces {
+        let [ox,oy] = rotate(origin);
+        let [ax,ay] = rotate(right);
+        let [bx,by] = rotate(down);
+        let (ax,ay,bx,by) = (ax-ox,ay-oy,bx-ox,by-oy);
+        let det = ax*by-ay*bx;
+        for y in 0..16 {
+            for x in 0..16 {
+                let (px,py) = (x as f32+0.5-ox,y as f32+0.5-oy);
+                let (u,v) = ((px*by-py*bx)/det,(py*ax-px*ay)/det);
+                if !(0. ..=1.).contains(&u) || !(0. ..=1.).contains(&v) { continue; }
+                let mut c = source.pixel((u*source.width as f32) as u32,(v*source.height as f32) as u32);
+                for rgb in &mut c[..3] { *rgb = (f32::from(*rgb)*light).round() as u8; }
+                let i = ((y*16+x)*4) as usize;
+                rgba[i..i+4].copy_from_slice(&c);
+            }
+        }
+    }
+    Image { width:16, height:16, rgba }
+}
+
 /// Ícone do baú composto da folha de entidade: frente da tampa
 /// (14×5) sobre frente do corpo (14×10), fecho no centro.
 fn chest_icon(sheet: &Image) -> Image {
@@ -2154,25 +3956,67 @@ fn chest_icon(sheet: &Image) -> Image {
 /// Erro só se a fonte nem abrir; textura faltante vira fallback
 /// procedural e entra no relatório, nunca derruba o jogo.
 pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
-    let source = if path.is_dir() {
-        Source::Folder(folder_roots(path))
-    } else {
-        let bytes = std::fs::read(path).map_err(|e| format!("ler {}: {e}", path.display()))?;
-        index_zip(bytes)?
-    };
+    let source = Source::open(path)?;
     let mut report = PackReport {
         source: path.display().to_string(),
-        tiles_mapped: TILE_SPECS.len() + POTION_TINTS.len() * 2,
-        items_mapped: ITEM_ICON_SPECS.len(),
+        tiles_mapped: TILE_SPECS.iter().filter(|s|s.tile!=tex::TILE_REDSTONE_BLOCK||crate::block::qa_redstone_block_enabled()).count() + POTION_TINTS.len() * 2 + 1,
+        items_mapped: ITEM_ICON_SPECS.iter().filter(|s|s.name!="bloco de redstone"||crate::block::qa_redstone_block_enabled()).count(),
         ..Default::default()
     };
     let mut tiles: HashMap<u16, Image> = HashMap::new();
     for spec in TILE_SPECS {
+        if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
         match build_spec_image(&source, spec.paths, spec.tint, spec.overlay, spec.crop, &mut report.warnings) {
             Some(image) => {
                 tiles.insert(spec.tile, image.scaled(tex::TILE_SIZE, tex::TILE_SIZE));
             }
             None => report.tiles_missing.push(spec.paths[0].to_string()),
+        }
+    }
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+    if crate::stonecutter_station_qa::active(){
+        for (tile,name) in crate::stonecutter_station_qa::TILES {
+            report.tiles_mapped+=1;
+            match build_spec_image(&source,&[name],None,None,None,&mut report.warnings){
+                Some(image)=>{tiles.insert(tile,image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));}
+                None=>report.tiles_missing.push(name.into()),
+            }
+        }
+    }
+    // Portal do End: a spec genérica mapeia `entity/end_portal`
+    // direto no tile, mas essa folha é só uma camada do starfield
+    // (ver `compose_end_portal_tile`). Se ela existe no pacote, o
+    // tile vira a composição das 15 camadas sobre o `end_sky`.
+    // Pacote só com `block/end_portal` (textura de bloco de resource
+    // pack) mantém o mapeamento genérico.
+    if let Ok(stars) = source.read_image(&texture_rel("entity/end_portal")) {
+        let sky = source
+            .read_image(&texture_rel("environment/end_sky"))
+            .ok()
+            .map(|image| image.first_frame());
+        tiles.insert(
+            tex::TILE_FINAL_PORTAL,
+            compose_end_portal_tile(&stars.first_frame(), sky.as_ref()),
+        );
+        report.tiles_missing.retain(|path| path != "entity/end_portal");
+    }
+    #[cfg(feature="qa-masmorra")]
+    for (i,path) in crate::masmorra::CAMINHOS.into_iter().enumerate(){
+        report.tiles_mapped+=1;
+        if let Some(image)=build_spec_image(&source,&[path],None,None,None,&mut report.warnings){
+            tiles.insert(crate::masmorra::tile(i as u16),image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));
+        }else{report.tiles_missing.push(path.to_string());}
+    }
+    for (tile, path) in [
+        (tex::TILE_WATER_STILL_BASE, "block/water_still"),
+        (tex::TILE_WATER_FLOW_BASE, "block/water_flow"),
+    ] {
+        if let Ok(image) = source.read_image(&texture_rel(path)) {
+            if let Some(frames) = water_frames(&image) {
+                tiles.extend((tile..).zip(frames));
+            } else {
+                report.warnings.push(format!("formato de animação de água não reconhecido: {path}"));
+            }
         }
     }
     // Poções: garrafa + overlay tingido por tipo (beber/arremessável).
@@ -2190,10 +4034,115 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             }
         }
     }
+    // Sprite localizado, fora dos tiles de bloco e das variantes.
+    if let Some(heart) = build_spec_image(
+        &source, &["particle/heart"], None, None, None, &mut report.warnings,
+    ) {
+        tiles.insert(tex::TILE_HEART_PARTICLE, heart.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+    }
+    // note.json Java 1.21.1 aponta para minecraft:note.
+    if let Some(note) = build_spec_image(&source, &["particle/note"], None, None, None, &mut report.warnings) {
+        tiles.insert(tex::TILE_NOTE_PARTICLE,note.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+    }
+    if let Some(arrow) = build_spec_image(
+        &source, &["item/arrow"], None, None, None, &mut report.warnings,
+    ) {
+        tiles.insert(tex::TILE_ARROW, arrow.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+    }
+    if let Some(meal) = build_spec_image(
+        &source, &["item/bone_meal"], None, None, None, &mut report.warnings,
+    ) {
+        tiles.insert(tex::TILE_BONE_MEAL, meal.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+    }
+    if let Some(bow) = build_spec_image(
+        &source, &["item/bow"], None, None, None, &mut report.warnings,
+    ) {
+        tiles.insert(tex::TILE_BOW, bow.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+    }
+    for &(tile, path) in EXTRA_EXACT_TILES {
+        if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
+            tiles.insert(tile, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+        }
+    }
+    // Pacote incompleto: mantém o material antigo na lateral se o
+    // topo local existe. Mesma imagem para o atlas e o bake do menu.
+    if !tiles.contains_key(&tex::TILE_SMOOTH_STONE_SLAB_SIDE) {
+        if let Some(top) = tiles.get(&tex::TILE_SMOOTH_STONE).cloned() {
+            tiles.insert(tex::TILE_SMOOTH_STONE_SLAB_SIDE,top);
+        }
+    }
+    for (exact, fallback) in [(tex::TILE_SMOKER_FRONT, tex::TILE_SMOKER_SIDE),
+        (tex::TILE_SMOKER_BOTTOM, tex::TILE_SMOKER_TOP)]
+    {
+        if !tiles.contains_key(&exact) {
+            if let Some(image) = tiles.get(&fallback).cloned() {
+                tiles.insert(exact, image);
+            }
+        }
+    }
+    if let Some(image) = build_spec_image(&source, &["block/dark_oak_leaves"],
+        Some(TINT_FOLIAGE), None, None, &mut report.warnings)
+    {
+        tiles.insert(tex::TILE_DARK_OAK_LEAVES, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+    }
+    if let Some(image) = build_spec_image(&source,&["block/pumpkin_stem"],Some(TINT_FOLIAGE),None,None,&mut report.warnings) {
+        let image=image.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE);
+        for tile in tex::TILE_PUMPKIN_STEM_0..=tex::TILE_PUMPKIN_STEM_LAST {
+            tiles.insert(tile,image.clone());
+        }
+    }
+    // As folhas Java começam com a agulha para baixo; a nossa
+    // começa para cima. Carregue a série inteira ou preserve o
+    // fallback inteiro (um pack parcial não mistura dois estilos).
+    let imported_compass = (0..crate::compass::FRAMES).map(|frame| {
+        let index = (frame + crate::compass::FRAMES / 2) % crate::compass::FRAMES;
+        let path = format!("item/compass_{index:02}");
+        build_spec_image(&source, &[&path], None, None, None, &mut report.warnings)
+    }).collect::<Option<Vec<_>>>();
+    let mut compass_hud = Vec::new();
+    if let Some(series) = imported_compass {
+        compass_hud.reserve(series.len());
+        for (frame, image) in series.into_iter().enumerate() {
+            compass_hud.push(HudSpriteMesh::bake(&image.scaled_nearest(16,16)));
+            tiles.insert(crate::compass::tile(frame as u8), image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+        }
+    }
+    let mut paintings=crate::vanilla_data::painting_catalog_from_local(path).unwrap_or_default();
+    for (i,image) in paintings.images.drain(..).enumerate(){tiles.insert(tex::TILE_PAINTING_FIRST+i as u16,image);}
+    if let Some(image)=paintings.back.take(){tiles.insert(tex::TILE_PAINTING_BACK,image);}
     report.tiles_loaded = tiles.len();
 
     let mut item_icons: HashMap<&'static str, Image> = HashMap::new();
+    let mut lingering_local:HashMap<u16,Image>=HashMap::new();
+    if let (Ok(overlay),Ok(base))=(source.read_image(&texture_rel("item/potion_overlay")),source.read_image(&texture_rel("item/lingering_potion"))){
+        let overlay=overlay.first_frame();let base=base.first_frame().scaled(overlay.width,overlay.height);
+        for id in crate::lingering::ids(){
+            let d=crate::lingering::definition(id).unwrap();let name=crate::lingering::name(id).unwrap();
+            let tile=tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
+            let image=lingering_local.entry(tile).or_insert_with(||overlay.tinted(crate::tipped_arrow::color(d.kind).unwrap()).composite(&base));
+            tiles.entry(tile).or_insert_with(||image.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+            item_icons.insert(name,image.scaled(16,16));
+        }
+    }
+    let particle_frames:Option<Vec<_>>=(0..8).map(|i|source.read_image(&texture_rel(&format!("particle/effect_{}",7-i))).ok().map(|img|img.first_frame().scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE))).collect();
+    if let Some(frames)=particle_frames{for (i,img) in frames.into_iter().enumerate(){tiles.insert(tex::TILE_LINGERING_PARTICLE_FIRST+i as u16,img);}}
+    // Java item model: layer0 tinted head, then uncolored layer1 base.
+    // Compose each distinct effect color once, not once per frame.
+    let mut tipped_local:HashMap<u16,Image>=HashMap::new();
+    if let (Ok(head),Ok(base))=(source.read_image(&texture_rel("item/tipped_arrow_head")),source.read_image(&texture_rel("item/tipped_arrow_base"))){
+        let head=head.first_frame();let base=base.first_frame().scaled(head.width,head.height);
+        for d in crate::tipped_arrow::DEFS{
+            if d.kind.is_instant(){continue;}
+            let tile=tex::TILE_TIPPED_ARROW_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
+            let image=tipped_local.entry(tile).or_insert_with(||head.tinted(crate::tipped_arrow::color(d.kind).unwrap()).composite(&base));
+            tiles.entry(tile).or_insert_with(||image.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+            item_icons.insert(d.name,image.scaled(16,16));
+        }
+    }
+
+    let mut inventory_cubes = HashMap::new();
     for spec in ITEM_ICON_SPECS {
+        if spec.name=="bloco de redstone"&&!crate::block::qa_redstone_block_enabled(){continue;}
         if let Some(image) =
             build_spec_image(&source, spec.paths, spec.tint, spec.overlay, spec.crop, &mut report.warnings)
         {
@@ -2211,6 +4160,12 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
                         &mut report.warnings,
                     )
                     .unwrap_or_else(|| image.clone());
+                    if spec.iso_height == 1.0
+                        && image.rgba.chunks_exact(4).all(|p| p[3] == 255)
+                        && top.rgba.chunks_exact(4).all(|p| p[3] == 255)
+                    {
+                        inventory_cubes.insert(spec.name, java_inventory_cube(&image, &top));
+                    }
                     iso_block_icon(&image, &top, spec.iso_height)
                 }
                 None => image.scaled(16, 16),
@@ -2234,12 +4189,116 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             item_icons.insert("cama", head_top.scaled(16, 16));
         }
     }
-    report.items_mapped = ITEM_ICON_SPECS.len() + 1; // + baú composto
-    report.items_loaded = item_icons.len();
+    report.items_mapped = ITEM_ICON_SPECS.len() + 2 + crate::tipped_arrow::DEFS.iter().filter(|d|!d.kind.is_instant()).count(); // baús compostos e pontas
+    let mut drop_icons:Vec<_> = DROP_ITEM_ASSETS.iter().filter_map(|&(id, path)| {
+        let img = source.read_image(&texture_rel(path)).ok()?.first_frame();
+        if id == crate::item::ITEM_SHULKER_BOX && (img.width != img.height || img.width < 64) {
+            return None;
+        }
+        img.rgba.chunks_exact(4).any(|px| px[3] >= 128).then_some((id, img))
+    }).collect();
 
-    let hud = load_hud_sprites(&source, &mut report.warnings);
+
+    for (i,d) in crate::tipped_arrow::DEFS.iter().enumerate(){
+        if d.kind.is_instant(){continue;}
+        let tile=tex::TILE_TIPPED_ARROW_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
+        if let Some(img)=tipped_local.get(&tile){drop_icons.push((crate::item::ItemId(crate::tipped_arrow::FIRST+i as u16),img.clone()));}
+    }
+    for id in crate::lingering::ids(){
+        let d=crate::lingering::definition(id).unwrap();let tile=tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
+        if let Some(img)=lingering_local.get(&tile){drop_icons.push((id,img.clone()));}
+    }
+    let mut hud = load_hud_sprites(&source, &mut report.warnings);
+    if hud.inventory_panel.is_some() || hud.creative_personal_panel.is_some() { hud.inventory_portrait = portrait::load(&source); }
     report.hud_loaded = hud.loaded_names();
+    // O Criativo não depende do painel do inventário pessoal. Um pacote
+    // parcial pode ter modelos válidos mesmo sem essa imagem da interface.
+    let mut baked = inventory_models::bake(&source, &tiles);
+    report.inventory_models_missing = baked.missing;
+    let mut inventory_models = baked.icons;
+    let registry = crate::item::ItemRegistry::new();
+    // Todas as variantes usam o frasco e a camada tingida já carregados
+    // da fonte local. Não tocar a configuração antiga da barra rápida.
+    let has_potion_overlay = source.read_image(&texture_rel("item/potion_overlay")).is_ok();
+    for id in registry.ids().filter(|id| has_potion_overlay && crate::alchemy::is_potion(*id)) {
+        let Some(def) = registry.get(id) else { continue; };
+        if !inventory_models.contains_key(def.name) {
+            if let Some(sprite) = tiles.get(&def.tile)
+                .and_then(|img| inventory_models::finish(img.scaled_nearest(16,16)))
+            {
+                inventory_models.insert(def.name, sprite);
+            }
+        }
+    }
+    for &(name, path) in MENU_FLAT_ICONS {
+        if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
+            let inventory = HudSpriteMesh::bake(&image.scaled(16, 16));
+            if !inventory.rects.is_empty() {
+                let sprite = inventory_models::InventoryModelSprite { inventory,dense_grid:None,atlas_image:None,atlas_uv:None };
+                if baked.placement.remove(name) {
+                    inventory_models.insert(name,sprite);
+                } else {
+                    inventory_models.entry(name).or_insert(sprite);
+                }
+            }
+        }
+    }
+    for d in crate::tipped_arrow::DEFS{
+        if d.kind.is_instant(){continue;}
+        let tile=tex::TILE_TIPPED_ARROW_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
+        if let Some(mut sprite)=tipped_local.get(&tile).and_then(|img|inventory_models::finish(img.scaled_nearest(16,16))){
+            // New menus use their own baked sparse mesh, preserving every
+            // pre-existing packed atlas UV/capacity.
+            sprite.atlas_image=None;sprite.atlas_uv=None;
+            inventory_models.insert(d.name,sprite);
+        }
+    }
+    for id in crate::lingering::ids(){
+        let d=crate::lingering::definition(id).unwrap();let name=crate::lingering::name(id).unwrap();
+        let tile=tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
+        if let Some(mut sprite)=lingering_local.get(&tile).and_then(|img|inventory_models::finish(img.scaled_nearest(16,16))){
+            sprite.atlas_image=None;sprite.atlas_uv=None;inventory_models.insert(name,sprite);
+        }
+    }
+    let menu_icon_atlas = pack_menu_icon_atlas(&mut inventory_models);
+    report.inventory_placement_icons = baked.placement.len();
+    report.inventory_models_loaded = inventory_models.len() - report.inventory_placement_icons;
+
     let sheets = load_sheets(&source, &mut report.warnings);
+    #[cfg(not(feature="qa-wolf-entity-atlas"))]
+    if let Some(base)=sheets.get(&crate::mob_model::EntitySheet::WolfTame){
+        // Transparent collar sheet from the local installation, never bundled.
+        // Compose all 16 colors once. No overlay geometry or per-frame conversion.
+        let mask=source.read_image(&texture_rel("entity/wolf/wolf_collar")).ok()
+            .map(|image|image.first_frame().scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+        if mask.is_none(){report.warnings.push("máscara local da coleira do lobo ausente".into());}
+        for color in crate::dye_palette::DyeColor::ALL{
+            let image=mask.as_ref().map_or_else(||base.clone(),|mask|base.composite(&mask.tinted(color.art().rgb)));
+            tiles.insert(tex::wolf_collar_tile(color),image);
+        }
+    }
+    if let Some(ender) = sheets.get(&crate::mob_model::EntitySheet::EnderChest) {
+        item_icons.insert("baú do Ender", chest_icon(ender));
+    }
+    report.creative_icons = crate::hud::creative_catalog(&registry).into_iter().filter_map(|id| {
+        let def = registry.get(id)?;
+        let name = def.name;
+        let art = if baked.placement.contains(name) {
+            CreativeIconArt::LocalLegacy
+        } else if inventory_models.contains_key(name)
+            || id == crate::item::ITEM_COMPASS && !compass_hud.is_empty() {
+            CreativeIconArt::LocalSprite
+        } else if crate::icones::icone_plano_do_nome(name).is_some()
+            || crate::icones::maquina_do_nome(name).is_some() {
+            CreativeIconArt::TechCraft
+        } else if inventory_cubes.contains_key(name) || item_icons.contains_key(name) {
+            CreativeIconArt::LocalLegacy
+        } else {
+            CreativeIconArt::Procedural
+        };
+        Some(CreativeIconEntry { id, name, art })
+    }).collect();
+    report.items_loaded = item_icons.len();
     report.sheets_loaded = sheets.len();
     report.sheets_mapped = crate::mob_model::ENTITY_SHEET_COUNT as usize;
     // Avisos repetidos (mesmo arquivo p/ vários specs) viram um só.
@@ -2247,7 +4306,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.dedup();
     report.warnings.truncate(8);
 
-    Ok(TexturePack { report, tiles, item_icons, hud, sheets })
+    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, hud, sheets, paintings })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
@@ -2255,30 +4314,42 @@ static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
 /// Pacote global, descoberto e carregado na primeira chamada
 /// (atlas ou HUD). Registra o resumo no `jogo.log` uma única vez.
 pub fn global() -> Option<&'static TexturePack> {
+    #[cfg(feature="qa-stonecutter-runtime")]
+    if let Some(data)=crate::stonecutter_station_qa::runtime_pack(){return Some(data);}
     GLOBAL
         .get_or_init(|| {
-            let Some(path) = discover() else {
-                crate::diag::info(
-                    "texturas externas: nenhum texturas-minecraft.jar/.zip, textures.zip \
-                     ou pasta assets/textures ao lado do executavel; usando procedurais",
-                );
-                return None;
-            };
-            match load_from_path(&path) {
-                Ok(pack) => {
+            let setting = std::env::var("TEXTURAS_MINECRAFT").ok();
+            let java_ref = std::env::var_os("TECHCRAFT_JAVA_REF").map(PathBuf::from);
+            match load_preferred(setting.as_deref(), &nearby_dirs(), java_ref.as_deref(), &java_roots()) {
+                Ok(Some(pack)) => {
                     let report = &pack.report;
                     crate::diag::info(&format!(
-                        "texturas externas: {} carregado: {}/{} tiles, {}/{} icones de item, \
+                        "texturas externas: {} carregado: {} camadas (inclui animacoes), {}/{} icones de item, \
                          HUD [{}], {}/{} folhas de entidade; resto procedural",
                         report.source,
                         report.tiles_loaded,
-                        report.tiles_mapped,
                         report.items_loaded,
                         report.items_mapped,
                         report.hud_loaded.join(", "),
                         report.sheets_loaded,
                         report.sheets_mapped,
                     ));
+                    let mut totals = [0usize; 4];
+                    for entry in &report.creative_icons {
+                        totals[match entry.art {
+                            CreativeIconArt::LocalSprite => 0, CreativeIconArt::LocalLegacy => 1,
+                            CreativeIconArt::TechCraft => 2, CreativeIconArt::Procedural => 3,
+                        }] += 1;
+                    }
+                    crate::diag::info(&format!(
+                        "Criativo: {} locais, {} aproximados, {} próprios, {} procedurais ({} IDs)",
+                        totals[0], totals[1], totals[2], totals[3], report.creative_icons.len(),
+                    ));
+                    if std::env::var("TECHCRAFT_QA_ICONES").as_deref() == Ok("1") {
+                        for entry in &report.creative_icons {
+                            crate::diag::info(&format!("ICONE|{}|{:?}|{}", entry.id.0, entry.art, entry.name));
+                        }
+                    }
                     if !report.tiles_missing.is_empty() {
                         let shown: Vec<&str> =
                             report.tiles_missing.iter().take(12).map(|s| s.as_str()).collect();
@@ -2294,11 +4365,17 @@ pub fn global() -> Option<&'static TexturePack> {
                     }
                     Some(pack)
                 }
+                Ok(None) => {
+                    let reason = if explicitly_off(setting.as_deref()) {
+                        "desligadas pelo ambiente"
+                    } else {
+                        "nenhum pacote local ou cliente Java compativel"
+                    };
+                    crate::diag::info(&format!("texturas externas: {reason}; usando arte procedural"));
+                    None
+                }
                 Err(error) => {
-                    crate::diag::warn(&format!(
-                        "texturas externas: nao consegui usar {} ({error}); usando procedurais",
-                        path.display()
-                    ));
+                    crate::diag::warn(&format!("texturas externas: {error}; usando arte procedural"));
                     None
                 }
             }
@@ -2307,6 +4384,13 @@ pub fn global() -> Option<&'static TexturePack> {
 }
 
 /// Ícone de item do pacote global, pelo nome PT (HUD).
+/// Read art only during advancement QA setup. No mutation of the world
+/// atlas, no ItemRegistry addition, and no lookup while drawing frames.
+pub(crate) fn bake_advancement_icons(path:&Path,keys:&[String])->HashMap<String,HudSpriteMesh>{
+    if keys.is_empty(){return HashMap::new();}
+    Source::open(path).map(|source|inventory_models::bake_advancement_icons(&source,keys)).unwrap_or_default()
+}
+
 pub fn item_icon(name: &str) -> Option<&'static Image> {
     global()?.item_icon(name)
 }
@@ -2323,27 +4407,48 @@ pub fn hud_sprites() -> Option<&'static HudSprites> {
 /// Sem pacote, não toca em nada e devolve 0.
 pub fn apply_to_atlas(atlas: &mut [u8]) -> usize {
     let Some(pack) = global() else { return 0 };
-    apply_pack_to_atlas(pack, atlas)
+    let procedural_terrain =
+        std::env::var("TECHCRAFT_QA_TERRENO").as_deref() == Ok("procedural");
+    apply_pack_for_terrain_ab(pack, atlas, procedural_terrain)
 }
 
 /// Versão testável de `apply_to_atlas`, com pacote explícito.
 pub fn apply_pack_to_atlas(pack: &TexturePack, atlas: &mut [u8]) -> usize {
+    apply_pack_for_terrain_ab(pack, atlas, false)
+}
+
+/// Para A/B: mantém desenhos procedurais apenas nos materiais da
+/// cena. Itens, entidades, animações fora do terreno e HUD continuam
+/// vindos do mesmo pacote nos dois modos.
+pub fn apply_pack_for_terrain_ab(pack: &TexturePack, atlas: &mut [u8], procedural_terrain: bool) -> usize {
     let tile_bytes = (tex::TILE_SIZE * tex::TILE_SIZE * 4) as usize;
     let mut applied = 0;
     for (&tile, image) in &pack.tiles {
-        let mut layers = vec![tile as u32];
-        if let Some(index) = tex::VARIANT_TILES.iter().position(|t| *t == tile) {
-            for variant in 0..3 {
-                layers.push(tex::VARIANT_BASE + index as u32 * 3 + variant);
-            }
-        }
-        for layer in layers {
+        if procedural_terrain && terrain_ab_tile(tile) { continue; }
+        // O tile sempre toca a base; só os naturais enumerados
+        // recebem três cópias de variante. Nada a alocar por sprite.
+        let mut copy = |layer: u32| {
             let start = layer as usize * tile_bytes;
-            if start + tile_bytes <= atlas.len() {
-                atlas[start..start + tile_bytes].copy_from_slice(&image.rgba);
+            if let Some(dst) = atlas.get_mut(start..start + tile_bytes) {
+                dst.copy_from_slice(&image.rgba);
+            }
+        };
+        copy(tile as u32);
+        if let Some(index) = tex::VARIANT_TILES.iter().position(|t| *t == tile) {
+            let first = tex::VARIANT_BASE + index as u32 * 3;
+            for variant in 0..3 {
+                copy(first + variant);
             }
         }
         applied += 1;
+    }
+    if !pack.tiles.contains_key(&tex::TILE_NOTE_BLOCK) {
+        let from=tex::TILE_PLANKS as usize*tile_bytes;let to=tex::TILE_NOTE_BLOCK as usize*tile_bytes;
+        if from+tile_bytes<=atlas.len()&&to+tile_bytes<=atlas.len(){atlas.copy_within(from..from+tile_bytes,to);}
+    }
+    if !pack.tiles.contains_key(&tex::TILE_BARREL_OPEN) {
+        let from=tex::TILE_BARREL_TOP as usize*tile_bytes;let to=tex::TILE_BARREL_OPEN as usize*tile_bytes;
+        if from+tile_bytes<=atlas.len()&&to+tile_bytes<=atlas.len(){atlas.copy_within(from..from+tile_bytes,to);}
     }
     for (&sheet, image) in &pack.sheets {
         let start = sheet.layer() as usize * tile_bytes;
@@ -2352,4 +4457,1075 @@ pub fn apply_pack_to_atlas(pack: &TexturePack, atlas: &mut [u8]) -> usize {
         }
     }
     applied
+}
+
+fn terrain_ab_tile(tile: u16) -> bool {
+    #[cfg(feature="qa-local-log-ends")]
+    if matches!(tile,tex::TILE_JUNGLE_LOG_TOP|tex::TILE_ACACIA_LOG_TOP){return true;}
+    matches!(tile, tex::TILE_STONE | tex::TILE_DIRT | tex::TILE_SAND
+        | tex::TILE_GRASS_TOP | tex::TILE_GRASS_SIDE | tex::TILE_GRAVEL
+        | tex::TILE_LOG_SIDE | tex::TILE_LOG_TOP | tex::TILE_LEAVES | tex::TILE_WATER)
+        || (tex::TILE_WATER_STILL_BASE..tex::TILE_WATER_FLOW_BASE + tex::WATER_ANIM_FRAMES).contains(&tile)
+}
+
+#[cfg(test)]
+mod ender_chest_art_tests {
+    use super::*;
+    use crate::mob_model::EntitySheet;
+
+    #[test]
+    fn folha_e_icone_do_ender_usam_recurso_local_sem_contaminar_o_bau_comum() {
+        let tmp = std::env::temp_dir().join(format!("techcraft-ender-skin-{}", std::process::id()));
+        let file = tmp.join(texture_rel("entity/chest/ender"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // PNG sintético de 1 pixel, sem qualquer recurso do Minecraft.
+        std::fs::write(&file, [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 16, 141, 40, 253, 15, 0, 3, 74, 1, 226, 84, 156, 61, 133, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]).unwrap();
+        let mut atlas = tex::generate_atlas();
+        let bytes = (tex::TILE_SIZE * tex::TILE_SIZE * 4) as usize;
+        let prev = EntitySheet::Chest.layer() as usize * bytes;
+        let ender = EntitySheet::EnderChest.layer() as usize * bytes;
+        assert_eq!(atlas.len(), tex::atlas_layers() as usize * bytes);
+        let following = atlas[ender+bytes..].to_vec();
+        let old_chest = atlas[prev..prev+bytes].to_vec();
+        assert_ne!(old_chest, atlas[ender..ender+bytes]);
+        for part in crate::mob_model::ender_chest_parts() {
+            assert!(crate::mob_model::part_faces(&part).into_iter()
+                .all(|face| face.tile == EntitySheet::EnderChest.layer()));
+        }
+        let pack = load_from_path(&tmp).unwrap();
+        assert!(pack.sheet(EntitySheet::Chest).is_none());
+        assert_eq!(pack.sheet(EntitySheet::EnderChest).unwrap().pixel(7,7),[21,88,117,255]);
+        assert_eq!(pack.item_icon("baú do Ender").unwrap().pixel(7,7),[21,88,117,255]);
+        apply_pack_to_atlas(&pack,&mut atlas);
+        assert_eq!(&atlas[prev..prev+bytes],old_chest);
+        assert_eq!(&atlas[ender..ender+4],&[21,88,117,255]);
+        assert_eq!(&atlas[ender+bytes..], following);
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+#[test]
+fn rabbit_hide_cod_rabbit_local_render_routes_distinct() {
+    use crate::item::{ITEM_RABBIT_HIDE,ITEM_COOKED_COD,ITEM_COOKED_RABBIT,ItemRegistry};
+    let tmp=std::env::temp_dir().join(format!("techcraft-hide-art-{}",std::process::id()));
+    let cases=[
+        ("item/rabbit_hide","pele de coelho",tex::TILE_RABBIT_HIDE,ITEM_RABBIT_HIDE,[30,80,110,255],[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,144,11,200,251,15,0,3,72,1,220,133,51,148,223,0,0,0,0,73,69,78,68,174,66,96,130]),
+        ("item/cooked_cod","bacalhau assado",tex::TILE_COOKED_COD,ITEM_COOKED_COD,[190,70,40,255],[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,216,231,166,241,31,0,5,30,2,44,109,81,226,41,0,0,0,0,73,69,78,68,174,66,96,130]),
+        ("item/cooked_rabbit","coelho assado",tex::TILE_COOKED_RABBIT,ITEM_COOKED_RABBIT,[80,190,50,255],[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,216,103,244,31,0,4,226,2,64,103,154,202,207,0,0,0,0,73,69,78,68,174,66,96,130]),
+    ];
+    for (path,_,_,_,_,bytes) in &cases{
+        let file=tmp.join(texture_rel(path));std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file,bytes).unwrap();
+    }
+    let reg=ItemRegistry::new();
+    let mut atlas=tex::generate_atlas();
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let slice=|tile:u16|tile as usize*bytes..(tile as usize+1)*bytes;
+    assert_ne!(atlas[slice(tex::TILE_COOKED_COD)],atlas[slice(tex::TILE_COOKED_RABBIT)]);
+    let pack=load_from_path(&tmp).unwrap();
+    apply_pack_to_atlas(&pack,&mut atlas);
+    for (_,name,tile,item,rgba,_) in &cases{
+        assert_eq!(reg.get(*item).unwrap().tile,*tile);
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),*rgba);
+        assert_eq!(pack.tile(*tile).unwrap().pixel(0,0),*rgba);
+        assert_eq!(&atlas[slice(*tile).start..slice(*tile).start+4],rgba);
+    }
+    let sprites=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));
+    for (_,_,_,item,rgba,_) in &cases[..2]{
+        let hand=sprites.itens[item].camada;
+        let start=(hand-sprites.primeira_camada)as usize*bytes;
+        assert_eq!(&sprites.camadas[start..start+4],rgba);
+        let drop=sprites.drop_layers[item]as u32;
+        let start=(drop-sprites.primeira_camada)as usize*bytes;
+        assert_eq!(&sprites.camadas[start..start+4],rgba);
+    }
+    std::fs::remove_dir_all(tmp).unwrap();
+    println!("RABBIT_HIDE_COD_LOCAL_ART_OK tiles=3 icons=3 hand=2 drop=2 fallback_distinct=1");
+}
+
+#[cfg(test)]
+#[test]
+fn wolf_local_pale_sheets_are_distinct(){
+    use crate::mob_model::EntitySheet as S;
+    let tmp=std::env::temp_dir().join(format!("techcraft-wolf-art-{}",std::process::id()));
+    let cases=[
+        ("entity/wolf/wolf",S::WolfWild,[40,80,120,255],[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130]),
+        ("entity/wolf/wolf_tame",S::WolfTame,[120,40,80,255],[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,168,208,8,248,15,0,3,252,1,240,211,132,238,114,0,0,0,0,73,69,78,68,174,66,96,130]),
+        ("entity/wolf/wolf_angry",S::WolfAngry,[80,120,40,255],[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130]),
+    ];
+    for (name,_,_,bytes) in &cases{
+        let file=tmp.join(texture_rel(name));std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file,bytes).unwrap();
+    }
+    let mask=tmp.join(texture_rel("entity/wolf/wolf_collar"));
+    std::fs::write(mask,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,14,73,68,65,84,120,156,99,248,15,4,12,64,0,0,25,239,3,253,108,200,148,8,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let pack=load_from_path(&tmp).unwrap();let mut atlas=tex::generate_atlas();let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    apply_pack_to_atlas(&pack,&mut atlas);
+    for (_,sheet,rgba,_) in &cases{
+        assert_eq!(pack.sheet(*sheet).unwrap().pixel(0,0),*rgba);
+        let off=sheet.layer()as usize*bytes;assert_eq!(&atlas[off..off+4],rgba);
+    }
+    #[cfg(not(feature="qa-wolf-entity-atlas"))]
+    {
+    for color in crate::dye_palette::DyeColor::ALL{
+        let tile=tex::wolf_collar_tile(color);
+        let [r,g,b]=color.art().rgb;
+        let image=pack.tile(tile).unwrap();
+        assert_eq!(image.pixel(0,0),[r,g,b,255]);
+        assert_eq!(image.pixel(63,0),[120,40,80,255]);
+        let off=tile as usize*bytes;
+        assert_eq!(&atlas[off..off+4],&[r,g,b,255]);
+        assert_eq!(&atlas[off+63*4..off+64*4],&[120,40,80,255]);
+    }
+    println!("WOLF_COLLAR_ART_OK colors=16 base_preserved=16 startup_only=1");
+    }
+    std::fs::remove_dir_all(tmp).unwrap();
+    println!("WOLF_LOCAL_ART_OK sheets=3");
+}
+
+#[cfg(test)]
+#[test]
+fn barrel_open_local_texture_and_missing_asset_falls_back_closed(){
+    let root=std::env::temp_dir().join(format!("barrel-open-local-{}",std::process::id()));
+    let closed=root.join(texture_rel("block/barrel_top"));
+    let open=root.join(texture_rel("block/barrel_top_open"));
+    std::fs::create_dir_all(closed.parent().unwrap()).unwrap();
+    // PNG de um pixel criado pela fixture existente, sem arte Minecraft.
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,16,141,40,253,15,0,3,74,1,226,84,156,61,133,0,0,0,0,73,69,78,68,174,66,96,130];
+    std::fs::write(&closed,png).unwrap();
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let a=tex::TILE_BARREL_TOP as usize*bytes;let b=tex::TILE_BARREL_OPEN as usize*bytes;
+    let mut atlas=tex::generate_atlas();
+    let pack=load_from_path(&root).unwrap();
+    assert!(pack.tile(tex::TILE_BARREL_TOP).is_some());assert!(pack.tile(tex::TILE_BARREL_OPEN).is_none());
+    apply_pack_to_atlas(&pack,&mut atlas);
+    assert_eq!(atlas[a..a+bytes],atlas[b..b+bytes]);
+    std::fs::write(&open,png).unwrap();
+    let pack=load_from_path(&root).unwrap();
+    let image=pack.tile(tex::TILE_BARREL_OPEN).unwrap();
+    let mut atlas2=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas2);
+    assert_eq!(&atlas2[b..b+bytes],image.rgba.as_slice());assert_eq!(atlas[..b],atlas2[..b]);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("BARREL_OPEN_TEXTURE_OK local=1 missing_closed_copy=1 prior_layers_exact=1");
+}
+
+#[cfg(test)]
+#[test]
+fn cocoa_cookie_local_art_all_paths(){
+    let tmp=std::env::temp_dir().join(format!("tc-cocoa-art-{}",std::process::id()));
+    let pixels=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for asset in ["item/cookie","item/cocoa_beans","block/cocoa_stage0","block/cocoa_stage1","block/cocoa_stage2"]{
+        let p=tmp.join(texture_rel(asset));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,pixels).unwrap();
+    }
+    let pack=load_from_path(&tmp).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for tile in tex::TILE_COCOA_STAGE_0..=tex::TILE_COOKIE{let i=tile as usize*n;assert_eq!(&atlas[i..i+4],&rgba);}
+    for (item,name) in [(crate::item::ITEM_COOKIE,"biscoito"),(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau")]{
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==item).unwrap().1.pixel(0,0),rgba);
+    }
+    std::fs::remove_dir_all(tmp).unwrap();println!("COCOA_COOKIE_ART_OK block_stages=3 items=2 item_paths_each=5 synthetic=1");
+}
+
+#[cfg(test)]
+#[test]
+fn rabbit_stew_local_item_all_five_paths(){
+    use crate::item::ITEM_RABBIT_STEW;
+    let tmp=std::env::temp_dir().join(format!("techcraft-coelho-ensopado-art-{}",std::process::id()));
+    let path=tmp.join(texture_rel("item/rabbit_stew"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // Project-generated synthetic one-pixel PNG; no external artwork in tests.
+    std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let pack=load_from_path(&tmp).unwrap();let rgba=[40,80,120,255];let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let off=tex::TILE_RABBIT_STEW as usize*n;
+    assert_eq!(&atlas[off..off+4],&rgba);
+    assert_eq!(pack.item_icon("ensopado de coelho").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("ensopado de coelho").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("ensopado de coelho").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==ITEM_RABBIT_STEW).unwrap().1.pixel(0,0),rgba);
+    assert_eq!(crate::vanilla_data::vanilla_keys_for("ensopado de coelho"),Some(&["item.minecraft.rabbit_stew"][..]));
+    std::fs::remove_dir_all(tmp).unwrap();
+    println!("RABBIT_STEW_ART_OK tile=1 hotbar=1 inventory=1 creative=1 drop=1 name=1");
+}
+
+#[cfg(test)]
+#[test]
+fn pumpkin_pie_local_item_all_five_paths(){
+    use crate::item::ITEM_PUMPKIN_PIE;
+    let tmp=std::env::temp_dir().join(format!("techcraft-torta-abobora-art-{}",std::process::id()));
+    let path=tmp.join(texture_rel("item/pumpkin_pie"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,168,208,8,248,15,0,3,252,1,240,211,132,238,114,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let pack=load_from_path(&tmp).unwrap();let rgba=[120,40,80,255];let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let off=tex::TILE_PUMPKIN_PIE as usize*n;
+    assert_eq!(&atlas[off..off+4],&rgba);
+    assert_eq!(pack.item_icon("torta de abobora").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("torta de abobora").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("torta de abobora").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==ITEM_PUMPKIN_PIE).unwrap().1.pixel(0,0),rgba);
+    assert_eq!(crate::vanilla_data::vanilla_keys_for("torta de abobora"),Some(&["item.minecraft.pumpkin_pie"][..]));
+    std::fs::remove_dir_all(tmp).unwrap();
+    println!("PUMPKIN_PIE_ART_OK tile=1 hotbar=1 inventory=1 creative=1 drop=1 name=1");
+}
+
+/// Independent QA loader for the eventual entity-only texture array.
+/// Only called by the opt-in App QA feature. Refuses an incomplete local Java catalogue
+/// rather than replacing one variant with another. No third-party art bundled.
+pub fn load_wolf_variant_atlas_qa(path:&Path)->Result<Vec<Image>,String>{
+    use crate::{dye_palette::DyeColor,wolf_variant::{WolfSkin,WolfVariant}};
+    let source=Source::open(path)?;
+    let mask=source.read_image(&texture_rel("entity/wolf/wolf_collar"))?
+        .first_frame().scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE);
+    let mut tiles=Vec::with_capacity(162);
+    for variant in WolfVariant::ALL{
+        let load=|skin|->Result<Image,String>{Ok(source.read_image(&texture_rel(&variant.texture_path(skin)))?
+            .first_frame().scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE))};
+        tiles.push(load(WolfSkin::Wild)?);
+        tiles.push(load(WolfSkin::Angry)?);
+        let tame=load(WolfSkin::Tame)?;
+        for collar in DyeColor::ALL{tiles.push(tame.composite(&mask.tinted(collar.art().rgb)));}
+    }
+    debug_assert_eq!(tiles.len(),162);Ok(tiles)
+}
+
+#[cfg(test)]
+#[test]
+fn poisonous_potato_local_item_all_five_paths(){
+    use crate::item::ITEM_POISONOUS_POTATO;
+    let tmp=std::env::temp_dir().join(format!("techcraft-batata-venenosa-art-{}",std::process::id()));
+    let path=tmp.join(texture_rel("item/poisonous_potato"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let pack=load_from_path(&tmp).unwrap();let rgba=[80,120,40,255];let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let off=tex::TILE_POISONOUS_POTATO as usize*n;
+    assert_eq!(&atlas[off..off+4],&rgba);
+    assert_eq!(pack.item_icon("batata venenosa").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("batata venenosa").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("batata venenosa").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==ITEM_POISONOUS_POTATO).unwrap().1.pixel(0,0),rgba);
+    assert_eq!(crate::vanilla_data::vanilla_keys_for("batata venenosa"),Some(&["item.minecraft.poisonous_potato"][..]));
+    std::fs::remove_dir_all(tmp).unwrap();
+    println!("POISONOUS_POTATO_ART_OK tile=1 hotbar=1 inventory=1 creative=1 drop=1 name=1");
+
+}
+
+#[cfg(test)]
+#[test]
+fn witch_sheet_64x128_retains_each_texel_in_two_local_atlas_layers(){
+    let mut rgba=Vec::with_capacity(64*128*4);
+    for y in 0..128u8{for x in 0..64u8{rgba.extend_from_slice(&[x,y,x^y,255]);}}
+    let img=Image{width:64,height:128,rgba};
+    let (body,hat)=split_witch_sheet(&img).unwrap();
+    assert_eq!((body.width,body.height),(64,64));
+    assert_eq!((hat.width,hat.height),(64,64));
+    for y in 0..64{for x in 0..64{
+        assert_eq!(body.pixel(x,y),img.pixel(x,y));
+        assert_eq!(hat.pixel(x,y),img.pixel(x,y+64));
+    }}
+    assert!(split_witch_sheet(&img.first_frame()).is_none());
+    let mut pack=TexturePack{report:PackReport::default(),source_path:PathBuf::new(),
+        tiles:HashMap::new(),item_icons:HashMap::new(),drop_icons:Vec::new(),
+        inventory_cubes:HashMap::new(),inventory_models:HashMap::new(),
+        menu_icon_atlas:None,compass_hud:Vec::new(),hud:HudSprites::default(),
+        sheets:HashMap::new(),paintings:crate::painting::Catalog::default()};
+    let mut before=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut before);
+    let mut after=before.clone();
+    pack.sheets.insert(crate::mob_model::EntitySheet::WitchBody,body.clone());
+    pack.sheets.insert(crate::mob_model::EntitySheet::WitchHat,hat.clone());
+    apply_pack_to_atlas(&pack,&mut after);
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let prefix=tex::TILE_WITCH_BODY as usize*bytes;
+    assert_eq!(tex::TILE_SWEET_BERRIES+1,tex::TILE_WITCH_BODY);
+    assert_eq!(before[..prefix],after[..prefix]);
+    assert_eq!(&after[prefix..prefix+bytes],&body.rgba);
+    assert_eq!(&after[prefix+bytes..prefix+2*bytes],&hat.rgba);
+    println!("WITCH_ATLAS_PREFIX_OK old_layers={} new_layers=2 prior_bytes={prefix} changed=0",tex::TILE_WITCH_BODY);
+    println!("WITCH_TEXTURE_OK source=64x128 texels=8192 halves=2 loss=0");
+}
+
+#[cfg(test)]
+#[test]
+fn wolf_variant_local_27_skins_and_162_layers(){
+    use crate::{wolf_variant::{WolfVariant as V,WolfSkin as S},dye_palette::DyeColor as C};
+    let tmp=std::env::temp_dir().join(format!("techcraft-lobo-variantes-{}",std::process::id()));
+    let fixture:[&[u8];27]=[
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,144,115,219,242,31,0,3,182,2,24,162,76,143,34,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,80,246,220,248,31,0,3,205,2,29,112,74,225,234,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,240,89,247,31,0,3,228,2,34,137,60,58,100,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,245,95,253,31,0,3,251,2,39,198,164,57,32,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,48,10,90,241,31,0,4,18,2,44,155,127,86,20,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,48,15,93,250,31,0,4,41,2,49,146,18,40,16,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,176,137,88,244,31,0,4,64,2,54,160,229,72,225,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,112,140,158,255,31,0,4,87,2,59,75,219,208,13,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,112,139,155,243,31,0,4,110,2,64,76,151,175,127,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,240,78,156,249,31,0,4,133,2,69,35,170,125,224,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,72,153,246,31,0,4,156,2,74,110,203,51,228,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,77,159,252,31,0,4,179,2,79,5,56,213,48,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,136,202,154,240,31,0,4,202,2,84,191,12,79,148,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,136,207,237,253,15,0,4,225,2,89,123,166,36,181,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,72,41,232,250,15,0,4,248,2,94,74,225,239,195,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,200,44,110,255,15,0,5,15,2,99,113,64,78,86,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,200,43,107,249,15,0,5,38,2,104,158,95,188,38,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,40,174,108,252,15,0,5,61,2,109,189,155,106,247,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,168,168,169,251,15,0,5,84,2,114,21,107,144,251,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,168,173,175,254,15,0,5,107,2,119,148,246,165,182,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,104,106,170,248,15,0,5,130,2,124,42,62,204,111,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,104,111,45,253,15,0,5,153,2,129,184,16,232,116,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,232,233,40,250,15,0,5,176,2,134,111,229,64,150,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,152,216,157,255,31,0,5,199,2,139,64,17,230,8,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,152,214,151,243,31,0,5,222,2,144,71,33,26,53,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,152,61,49,243,63,0,5,245,2,149,208,190,179,176,0,0,0,0,73,69,78,68,174,66,96,130],
+        &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,88,48,37,237,63,0,6,12,2,154,174,65,120,36,0,0,0,0,73,69,78,68,174,66,96,130],
+    ];
+    let colors:[[u8;4];27]=[[30,70,180,255],[35,73,177,255],[40,76,174,255],[45,79,171,255],[50,82,168,255],[55,85,165,255],[60,88,162,255],[65,91,159,255],[70,94,156,255],[75,97,153,255],[80,100,150,255],[85,103,147,255],[90,106,144,255],[95,109,141,255],[100,112,138,255],[105,115,135,255],[110,118,132,255],[115,121,129,255],[120,124,126,255],[125,127,123,255],[130,130,120,255],[135,133,117,255],[140,136,114,255],[145,139,111,255],[150,142,108,255],[155,145,105,255],[160,148,102,255]];
+    for v in V::ALL{for skin in S::ALL{
+        let path=tmp.join(texture_rel(&v.texture_path(skin)));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path,fixture[v as usize*3+skin as usize]).unwrap();
+    }}
+    let mask=tmp.join(texture_rel("entity/wolf/wolf_collar"));
+    std::fs::write(&mask,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,14,73,68,65,84,120,156,99,248,15,4,12,64,0,0,25,239,3,253,108,200,148,8,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let atlas=load_wolf_variant_atlas_qa(&tmp).unwrap();assert_eq!(atlas.len(),162);
+    for v in V::ALL{for skin in S::ALL{for collar in C::ALL{
+        let image=&atlas[v.entity_layer(skin,collar)as usize];
+        let base=colors[v as usize*3+skin as usize];
+        assert_eq!(image.pixel(63,0),base);
+        if skin==S::Tame{
+            let [r,g,b]=collar.art().rgb;assert_eq!(image.pixel(0,0),[r,g,b,255]);
+        }else{assert_eq!(image.pixel(0,0),base);}
+    }}}
+    std::fs::remove_file(tmp.join(texture_rel(&V::Snowy.texture_path(S::Angry)))).unwrap();
+    assert!(load_wolf_variant_atlas_qa(&tmp).is_err(),"missing variant must not use pale fallback");
+    std::fs::remove_dir_all(tmp).unwrap();
+    println!("WOLF_VARIANTS_LOCAL_ART_OK skins=27 layers=162 colors=16 missing_rejected=1");
+}
+
+#[cfg(test)]
+#[test]
+fn armadillo_local_sheet_and_item_sprites(){
+    let tmp=std::env::temp_dir().join(format!("techcraft-tatu-art-{}",std::process::id()));
+    let path=tmp.join(texture_rel("entity/armadillo"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let path=tmp.join(texture_rel("item/brush"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,112,75,105,250,15,0,4,76,2,44,160,157,71,181,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let path=tmp.join(texture_rel("item/armadillo_scute"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,168,8,208,248,15,0,4,36,1,240,183,238,60,203,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let path=tmp.join(texture_rel("item/wolf_armor"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let pack=load_from_path(&tmp).unwrap();
+    for (id,name,tile,rgba) in [
+        (crate::item::ITEM_ARMADILLO_SCUTE,"escama de tatu",tex::TILE_ARMADILLO_SCUTE,[120,80,40,255]),
+        (crate::item::ITEM_BRUSH,"pincel",tex::TILE_BRUSH,[70,100,130,255]),
+        (crate::item::ITEM_WOLF_ARMOR,"armadura de lobo",tex::TILE_WOLF_ARMOR_ITEM,[40,80,120,255]) ]{
+        assert_eq!(pack.tile(tile).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==id).unwrap().1.pixel(0,0),rgba);
+    }
+    assert_eq!(crate::vanilla_data::vanilla_keys_for("armadura de lobo"),Some(&["item.minecraft.wolf_armor"][..]));
+    println!("WOLF_ARMOR_ITEM_ART_OK items=3 tile=3 hotbar=3 inventory=3 creative=3 drop=3 name=1");
+    assert_eq!(pack.sheet(crate::mob_model::EntitySheet::Armadillo).unwrap().pixel(0,0),[40,80,120,255]);
+    assert_eq!(pack.tile(tex::TILE_BRUSH).unwrap().pixel(0,0),[70,100,130,255]);
+    assert_eq!(pack.tile(tex::TILE_ARMADILLO_SCUTE).unwrap().pixel(0,0),[120,80,40,255]);
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for (tile,rgba) in [(tex::TILE_ARMADILLO_SHEET,[40,80,120,255]),(tex::TILE_BRUSH,[70,100,130,255]),(tex::TILE_ARMADILLO_SCUTE,[120,80,40,255])]{
+        let off=tile as usize*n;assert_eq!(&atlas[off..off+4],&rgba);
+    }
+    std::fs::remove_dir_all(tmp).unwrap();println!("ARMADILLO_LOCAL_ART_OK sheet=1 sprites=2");
+}
+
+#[cfg(test)]
+#[test]
+fn salmon_local_sheet_bucket_and_routes_without_assets(){
+    use crate::{mob_model::{EntitySheet,salmon_parts,part_faces},item::{ITEM_SALMON_BUCKET,ItemRegistry}};
+    let root=std::env::temp_dir().join(format!("techcraft-salmon-art-{}",std::process::id()));
+    let pix_a=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,216,231,166,241,31,0,5,30,2,44,109,81,226,41,0,0,0,0,73,69,78,68,174,66,96,130];
+    let pix_b=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,144,11,200,251,15,0,3,72,1,220,133,51,148,223,0,0,0,0,73,69,78,68,174,66,96,130];
+    for (path,png) in [("item/salmon_bucket",pix_a),("entity/fish/salmon",pix_b)]{
+        let p=root.join(texture_rel(path));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let mut atlas=tex::generate_atlas();
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let slice=|tile:u16|tile as usize*bytes..(tile as usize+1)*bytes;
+    let previous=atlas[..slice(tex::TILE_SALMON_BUCKET).start].to_vec();
+    assert_eq!(tex::TILE_SALMON_BUCKET,tex::TILE_WOLF_ARMOR_ITEM+1);
+    assert_eq!(tex::TILE_SALMON_SHEET,tex::TILE_SALMON_BUCKET+1);
+    assert_ne!(atlas[slice(tex::TILE_COD_BUCKET)],atlas[slice(tex::TILE_SALMON_BUCKET)]);
+    assert_eq!(ItemRegistry::new().get(ITEM_SALMON_BUCKET).unwrap().tile,tex::TILE_SALMON_BUCKET);
+    assert_eq!(pack.item_icon("balde de salmão").unwrap().pixel(0,0),[190,70,40,255]);
+    assert_eq!(pack.sheet(EntitySheet::Salmon).unwrap().pixel(0,0),[30,80,110,255]);
+    apply_pack_to_atlas(&pack,&mut atlas);assert_eq!(&atlas[..slice(tex::TILE_SALMON_BUCKET).start],&previous);
+    assert_eq!(&atlas[slice(tex::TILE_SALMON_BUCKET).start..slice(tex::TILE_SALMON_BUCKET).start+4],&[190,70,40,255]);
+    assert_eq!(&atlas[slice(tex::TILE_SALMON_SHEET).start..slice(tex::TILE_SALMON_SHEET).start+4],&[30,80,110,255]);
+    let sprites=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));
+    let hand=sprites.itens[&ITEM_SALMON_BUCKET].camada;let drop=sprites.drop_layers[&ITEM_SALMON_BUCKET]as u32;
+    for layer in [hand,drop]{let start=(layer-sprites.primeira_camada)as usize*bytes;assert_eq!(&sprites.camadas[start..start+4],&[190,70,40,255]);}
+    let still=salmon_parts(0.,true);let swim=salmon_parts(3.,true);assert_ne!(still[1],swim[1]);assert_eq!(still[0],swim[0]);
+    for p in swim{
+        for face in part_faces(&p){assert_eq!(face.tile,tex::TILE_SALMON_SHEET);
+            assert!(face.uvs.iter().flatten().all(|v|v.is_finite()&&(0.0..=1.0).contains(v)));
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    println!("FISH_SALMON_ART_OK appended=2 old_layers=exact sheet=1 icon=1 hand=1 drop=1 parts=8");
+}
+
+#[cfg(test)]
+#[test]
+fn sweet_berry_local_art_all_paths(){
+    let root=std::env::temp_dir().join(format!("tc-berry-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for path in ["item/sweet_berries","block/sweet_berry_bush_stage0","block/sweet_berry_bush_stage1","block/sweet_berry_bush_stage2","block/sweet_berry_bush_stage3"]{
+        let p=root.join(texture_rel(path));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for tile in tex::TILE_SWEET_BERRY_FIRST..=tex::TILE_SWEET_BERRIES{let i=tile as usize*n;assert_eq!(&atlas[i..i+4],&rgba);}
+    assert_eq!(pack.item_icon("bagas doces").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("bagas doces").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("bagas doces").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_SWEET_BERRIES).unwrap().1.pixel(0,0),rgba);
+    std::fs::remove_dir_all(root).unwrap();println!("SWEET_BERRY_ART_OK stages=4 item_paths=5 synthetic=1");
+}
+
+#[cfg(test)]
+#[test]
+fn note_block_local_texture_and_prior_atlas_exact(){
+    let root=std::env::temp_dir().join(format!("note-local-{}",std::process::id()));
+    let local=root.join(texture_rel("block/note_block"));let plank=root.join(texture_rel("block/oak_planks"));
+    std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,16,141,40,253,15,0,3,74,1,226,84,156,61,133,0,0,0,0,73,69,78,68,174,66,96,130];
+    std::fs::write(&plank,png).unwrap();
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let a=tex::TILE_PLANKS as usize*bytes;let b=tex::TILE_NOTE_BLOCK as usize*bytes;
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&load_from_path(&root).unwrap(),&mut atlas);
+    assert_eq!(atlas[a..a+bytes],atlas[b..b+bytes]);
+    let note_layer=tex::TILE_NOTE_PARTICLE as usize*bytes;
+    assert!(atlas[note_layer..note_layer+bytes].iter().all(|&v|v==0));
+    std::fs::write(&local,png).unwrap();
+    let note=root.join(texture_rel("particle/note"));std::fs::create_dir_all(note.parent().unwrap()).unwrap();std::fs::write(note,png).unwrap();
+    let pack=load_from_path(&root).unwrap();let mut atlas2=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas2);
+    assert_eq!(&atlas2[b..b+bytes],pack.tile(tex::TILE_NOTE_BLOCK).unwrap().rgba.as_slice());assert_eq!(atlas[..b],atlas2[..b]);
+    assert_eq!(&atlas2[note_layer..note_layer+bytes],pack.tile(tex::TILE_NOTE_PARTICLE).unwrap().rgba.as_slice());
+    assert!(pack.item_icon("bloco musical").is_some());
+    assert!(pack.inventory_icon("bloco musical").is_some());
+    assert!(pack.inventory_model_sprite("bloco musical").is_some());
+    assert!(pack.creative_model_sprite("bloco musical").is_some());
+    std::fs::remove_dir_all(root).unwrap();
+    println!("NOTE_LOCAL_TEXTURE_OK local=1 missing_planks=1 prior_layers_exact=1 hotbar=1 inventory=1 creative=1");
+}
+
+#[cfg(test)]
+#[test]
+fn glow_vine_local_art_all_paths(){
+    let root=std::env::temp_dir().join(format!("tc-vine-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for name in ["item/glow_berries","block/cave_vines","block/cave_vines_lit","block/cave_vines_plant","block/cave_vines_plant_lit"]{
+        let p=root.join(texture_rel(name));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for tile in tex::TILE_CAVE_VINE_FIRST..=tex::TILE_GLOW_BERRIES{let i=tile as usize*n;assert_eq!(&atlas[i..i+4],&rgba);}
+    assert_eq!(pack.item_icon("bagas luminosas").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("bagas luminosas").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("bagas luminosas").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_GLOW_BERRIES).unwrap().1.pixel(0,0),rgba);
+    std::fs::remove_dir_all(root).unwrap();println!("GLOW_VINE_ART_OK models=4 item_paths=5 synthetic=1");
+}
+
+#[cfg(test)]
+#[test]
+fn mushroom_stew_bowl_art_five_paths(){
+    let root=std::env::temp_dir().join(format!("tc-mushroom-stew-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for name in ["item/mushroom_stew","item/bowl"]{
+        let p=root.join(texture_rel(name));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for (id,name,tile) in [(crate::item::ITEM_MUSHROOM_STEW,"ensopado de cogumelos",tex::TILE_MUSHROOM_STEW),(crate::item::ITEM_BOWL,"tigela",tex::TILE_BOWL)]{
+        let i=tile as usize*n;assert_eq!(&atlas[i..i+4],&rgba);
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==id).unwrap().1.pixel(0,0),rgba);
+    }
+    std::fs::remove_dir_all(root).unwrap();println!("MUSHROOM_STEW_ART_OK items=2 paths_each=5 synthetic=1 atlas_unchanged=1");
+}
+
+#[cfg(test)]
+#[test]
+fn beetroot_soup_art_five_paths(){
+    let root=std::env::temp_dir().join(format!("tc-beetroot-soup-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for name in ["item/beetroot_soup","item/beetroot","item/beetroot_seeds"]{
+        let p=root.join(texture_rel(name));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for (id,name,tile) in [(crate::item::ITEM_BEETROOT_SOUP,"sopa de beterraba",tex::TILE_BEETROOT_SOUP),(crate::item::ITEM_BEETROOT,"beterraba",tex::TILE_BEETROOT_ITEM)]{
+        let i=tile as usize*n;assert_eq!(&atlas[i..i+4],&rgba);
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+        assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+        assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==id).unwrap().1.pixel(0,0),rgba);
+    }
+    std::fs::remove_dir_all(root).unwrap();println!("BEETROOT_SOUP_ART_OK items=2 paths_each=5 synthetic=1 atlas_unchanged=1");
+}
+
+#[cfg(test)]
+#[test]
+fn enchanted_golden_apple_art_uses_local_sprite(){
+    let root=std::env::temp_dir().join(format!("tc-enchanted-golden-art-{}",std::process::id()));
+    let png=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for asset in ["item/enchanted_golden_apple","item/golden_apple"]{
+        let p=root.join(texture_rel(asset));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let name="maca dourada encantada";let rgba=[80,120,40,255];
+    assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite(name).unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite(name).unwrap().rects[0].color,rgba);
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let baked=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));
+    let sprite=baked.itens.get(&crate::item::ITEM_ENCHANTED_GOLDEN_APPLE).unwrap();
+    let i=(sprite.camada-baked.primeira_camada) as usize*64*64*4;
+    assert_eq!(&baked.camadas[i..i+4],&rgba);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ENCHANTED_GOLDEN_APPLE_ART_OK paths=5 source=local_fixture world_atlas_unchanged=1 glint_not_claimed=1");
+}
+
+#[cfg(test)]
+#[test]
+fn puffer_local_sheet_bucket_and_routes_without_assets(){
+    use crate::{mob_model::{EntitySheet,puffer_parts,part_faces},item::{ITEM_PUFFERFISH_BUCKET,ItemRegistry}};
+    let root=std::env::temp_dir().join(format!("techcraft-puffer-art-{}",std::process::id()));
+    let pix_a=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,216,231,166,241,31,0,5,30,2,44,109,81,226,41,0,0,0,0,73,69,78,68,174,66,96,130];
+    let pix_b=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,144,11,200,251,15,0,3,72,1,220,133,51,148,223,0,0,0,0,73,69,78,68,174,66,96,130];
+    for (path,png) in [("item/pufferfish_bucket",pix_a),("entity/fish/pufferfish",pix_b)]{
+        let p=root.join(texture_rel(path));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let mut atlas=tex::generate_atlas();
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let slice=|tile:u16|tile as usize*bytes..(tile as usize+1)*bytes;
+    let previous=atlas[..slice(tex::TILE_PUFFERFISH_BUCKET).start].to_vec();
+    assert_eq!(tex::TILE_PUFFERFISH_BUCKET,tex::TILE_GLOW_BERRIES+1);
+    assert_eq!(tex::TILE_PUFFERFISH_SHEET,tex::TILE_PUFFERFISH_BUCKET+1);
+    assert_ne!(atlas[slice(tex::TILE_COD_BUCKET)],atlas[slice(tex::TILE_PUFFERFISH_BUCKET)]);
+    assert_eq!(ItemRegistry::new().get(ITEM_PUFFERFISH_BUCKET).unwrap().tile,tex::TILE_PUFFERFISH_BUCKET);
+    assert_eq!(pack.item_icon("balde de baiacu").unwrap().pixel(0,0),[190,70,40,255]);
+    assert_eq!(pack.sheet(EntitySheet::Pufferfish).unwrap().pixel(0,0),[30,80,110,255]);
+    apply_pack_to_atlas(&pack,&mut atlas);assert_eq!(&atlas[..slice(tex::TILE_PUFFERFISH_BUCKET).start],&previous);
+    assert_eq!(&atlas[slice(tex::TILE_PUFFERFISH_BUCKET).start..slice(tex::TILE_PUFFERFISH_BUCKET).start+4],&[190,70,40,255]);
+    assert_eq!(&atlas[slice(tex::TILE_PUFFERFISH_SHEET).start..slice(tex::TILE_PUFFERFISH_SHEET).start+4],&[30,80,110,255]);
+    let sprites=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));
+    let hand=sprites.itens[&ITEM_PUFFERFISH_BUCKET].camada;let drop=sprites.drop_layers[&ITEM_PUFFERFISH_BUCKET]as u32;
+    for layer in [hand,drop]{let start=(layer-sprites.primeira_camada)as usize*bytes;assert_eq!(&sprites.camadas[start..start+4],&[190,70,40,255]);}
+    use crate::pufferfish::PuffState;
+    for (state,count) in [(PuffState::Small,6),(PuffState::Medium,11),(PuffState::Full,13)]{
+        let (parts,n)=puffer_parts(state,3.);assert_eq!(n,count);
+        for p in parts.into_iter().take(n){
+            for face in part_faces(&p){assert_eq!(face.tile,tex::TILE_PUFFERFISH_SHEET);
+                assert!(face.uvs.iter().flatten().all(|v|v.is_finite()&&(0.0..=1.0).contains(v)),"{state:?} {:?}",face.uvs);
+            }
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    println!("PUFFER_ART_OK appended=2 old_layers=exact sheet=1 icon=1 hand=1 drop=1 states=6_11_13");
+}
+
+#[cfg(test)]
+#[test]
+fn tropical_local_art_all_masks_and_models(){
+    use crate::{mob_model::{EntitySheet,tropical_parts,part_faces},item::{ITEM_TROPICAL_FISH_BUCKET,ItemRegistry}};
+    let root=std::env::temp_dir().join(format!("techcraft-tropical-art-{}",std::process::id()));
+    let pix_a=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,216,231,166,241,31,0,5,30,2,44,109,81,226,41,0,0,0,0,73,69,78,68,174,66,96,130];
+    let pix_b=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,144,11,200,251,15,0,3,72,1,220,133,51,148,223,0,0,0,0,73,69,78,68,174,66,96,130];
+    let write=|name:&str,png:&[u8]|{let p=root.join(texture_rel(name));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,png).unwrap();};
+    write("item/tropical_fish_bucket",&pix_a);write("entity/fish/tropical_a",&pix_a);write("entity/fish/tropical_b",&pix_b);
+    for b in ["a","b"]{for i in 1..=6{write(&format!("entity/fish/tropical_{b}_pattern_{i}"),if i%2==1{&pix_a}else{&pix_b});}}
+    let pack=load_from_path(&root).unwrap();let mut atlas=tex::generate_atlas();let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let old=atlas[..tex::TILE_TROPICAL_FISH_BUCKET as usize*bytes].to_vec();
+    assert_eq!(tex::TILE_TROPICAL_FISH_BUCKET,tex::TILE_PUFFERFISH_SHEET+1);
+    assert_eq!(ItemRegistry::new().get(ITEM_TROPICAL_FISH_BUCKET).unwrap().tile,tex::TILE_TROPICAL_FISH_BUCKET);
+    assert_eq!(pack.item_icon("balde de peixe tropical").unwrap().pixel(0,0),[190,70,40,255]);
+    assert_eq!(pack.sheet(EntitySheet::TropicalA).unwrap().pixel(0,0),[190,70,40,255]);assert_eq!(pack.sheet(EntitySheet::TropicalB).unwrap().pixel(0,0),[30,80,110,255]);
+    apply_pack_to_atlas(&pack,&mut atlas);assert_eq!(&atlas[..old.len()],&old);
+    for i in 0..12{let tile=tex::TILE_TROPICAL_PATTERN_FIRST+i;let rgba=if i%2==0{[190,70,40,255]}else{[30,80,110,255]};
+        assert_eq!(pack.tile(tile).unwrap().pixel(0,0),rgba);let o=tile as usize*bytes;assert_eq!(&atlas[o..o+4],&rgba);}
+    let sprites=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));let hand=sprites.itens[&ITEM_TROPICAL_FISH_BUCKET].camada;let drop=sprites.drop_layers[&ITEM_TROPICAL_FISH_BUCKET]as u32;
+    for layer in [hand,drop]{let start=(layer-sprites.primeira_camada)as usize*bytes;assert_eq!(&sprites.camadas[start..start+4],&[190,70,40,255]);}
+    for (large,n) in [(false,5),(true,6)]{let (parts,count)=tropical_parts(large,3.,true);assert_eq!(count,n);
+        let (still,_)=tropical_parts(large,0.,true);assert_ne!(parts[1],still[1]);
+        for p in parts.into_iter().take(n){for face in part_faces(&p){assert_eq!(face.tile,if large{tex::TILE_TROPICAL_B}else{tex::TILE_TROPICAL_A});
+            assert!(face.uvs.iter().flatten().all(|v|v.is_finite()&&(0.0..=1.0).contains(v)),"{large} {:?}",face.uvs);}}
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    println!("TROPICAL_ART_OK appended=15 old_layers=exact masks=12 sheets=2 icon=1 hand=1 drop=1 parts=5_6");
+}
+
+#[cfg(test)]
+#[test]
+fn slime_local_ball_and_sheets_preserve_prior_atlas(){
+    let root=std::env::temp_dir().join(format!("tc-slime-art-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let pixel=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for rel in ["item/slime_ball","entity/slime/slime","entity/slime/magmacube"]{
+        let path=root.join(format!("assets/minecraft/textures/{rel}.png"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,pixel).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let rgba=[80,120,40,255];let before=tex::generate_atlas();let mut after=before.clone();
+    apply_pack_to_atlas(&pack,&mut after);
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    assert_eq!(before[..tex::TILE_SLIME_BALL as usize*bytes],after[..tex::TILE_SLIME_BALL as usize*bytes]);
+    for tile in [tex::TILE_SLIME_BALL,tex::TILE_SLIME_SHEET,tex::TILE_MAGMA_CUBE_SHEET]{
+        let at=tile as usize*bytes;assert_eq!(&after[at..at+4],&rgba);
+    }
+    assert_eq!(pack.item_icon("bola de slime").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("bola de slime").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("bola de slime").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==crate::item::ITEM_SLIME_BALL).unwrap().1.pixel(0,0),rgba);
+    assert_eq!(crate::vanilla_data::vanilla_keys_for("bola de slime"),Some(&["item.minecraft.slime_ball"][..]));
+    println!("SLIME_ATLAS_PREFIX_OK old_layers={} new_layers=3 prior_bytes={} changed=0",tex::TILE_SLIME_BALL,tex::TILE_SLIME_BALL as usize*bytes);
+    let hand=crate::viewmodel::SpriteAtlas::com_pacote(&after,Some(&pack));
+    assert!(!hand.itens[&crate::item::ITEM_SLIME_BALL].malha.is_empty());
+    println!("SLIME_ART_OK layers=3 prefix_exact=1 hotbar=1 inventory=1 creative=1 drop=1 local_sheets=2");
+}
+
+#[cfg(test)]
+#[test]
+fn husk_local_sheet_preserves_prior_atlas(){
+    let root=std::env::temp_dir().join(format!("tc-husk-art-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let pixel=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let path=root.join("assets/minecraft/textures/entity/zombie/husk.png");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,pixel).unwrap();
+    let pack=load_from_path(&root).unwrap();let before=tex::generate_atlas();let mut after=before.clone();apply_pack_to_atlas(&pack,&mut after);
+    let at=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize*tex::TILE_HUSK_SHEET as usize;
+    assert_eq!(before[..at],after[..at]);assert_eq!(&after[at..at+4],&[80,120,40,255]);
+    assert_eq!(crate::mob_model::EntitySheet::Husk.layer(),tex::TILE_HUSK_SHEET);
+    println!("HUSK_ART_OK local_sheet=1 prefix_exact=1");
+}
+
+#[cfg(test)]
+#[test]
+fn cave_spider_local_sheet_preserves_prior_atlas(){
+    let root=std::env::temp_dir().join(format!("tc-cave-art-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let pixel=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let path=root.join("assets/minecraft/textures/entity/spider/cave_spider.png");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,pixel).unwrap();
+    let pack=load_from_path(&root).unwrap();let before=tex::generate_atlas();let mut after=before.clone();apply_pack_to_atlas(&pack,&mut after);
+    let at=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize*tex::TILE_CAVE_SPIDER_SHEET as usize;
+    assert_eq!(before[..at],after[..at]);assert_eq!(&after[at..at+4],&[80,120,40,255]);
+    assert_eq!(crate::mob_model::EntitySheet::CaveSpider.layer(),tex::TILE_CAVE_SPIDER_SHEET);
+    println!("CAVE_SPIDER_ART_OK local_sheet=1 prefix_exact=1");
+}
+
+
+#[cfg(test)]
+#[test]
+fn tipped_arrow_local_head_tint_and_base_preserve_prior(){
+    let root=std::env::temp_dir().join(format!("tc-tipped-art-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let folder=root.join("assets/minecraft/textures/item");std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("tipped_arrow_head.png"),[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,8,6,0,0,0,114,182,13,36,0,0,0,16,73,68,65,84,120,156,99,248,15,4,12,32,0,99,0,0,87,186,7,249,172,152,168,44,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    std::fs::write(folder.join("tipped_arrow_base.png"),[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,8,6,0,0,0,114,182,13,36,0,0,0,18,73,68,65,84,120,156,99,96,0,130,128,10,141,255,12,48,6,0,25,103,3,223,21,85,135,223,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let pack=load_from_path(&root).unwrap();
+    let id=crate::tipped_arrow::item_for_key("slowness").unwrap();let d=crate::tipped_arrow::definition(id).unwrap();
+    let color=crate::tipped_arrow::color(d.kind).unwrap();assert_eq!(color,[139,175,224]);
+    let expected=[139,175,224,255];let base=[80,120,40,255];
+    let icon=pack.item_icon(d.name).unwrap();assert_eq!(icon.pixel(0,0),expected);assert_eq!(icon.pixel(15,0),base);
+    assert!(pack.inventory_model_sprite(d.name).is_some());assert!(pack.creative_model_sprite(d.name).is_some());
+    let drop=&pack.drop_icons.iter().find(|(i,_)|*i==id).unwrap().1;assert_eq!(drop.pixel(0,0),expected);assert_eq!(drop.pixel(1,0),base);
+    let before=tex::generate_atlas();let mut after=before.clone();apply_pack_to_atlas(&pack,&mut after);
+    let stride=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let at=tex::TILE_TIPPED_ARROW_FIRST as usize*stride;
+    assert_eq!(before[..at],after[..at]);let layer=tex::TILE_TIPPED_ARROW_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
+    assert_eq!(&after[layer as usize*stride..layer as usize*stride+4],&expected);
+    let hand=crate::viewmodel::SpriteAtlas::com_pacote(&after,Some(&pack));
+    for d in crate::item::ItemRegistry::new().all().iter().filter(|d|crate::tipped_arrow::definition(d.id).is_some()){assert!(!hand.itens[&d.id].malha.is_empty());}
+    println!("TIPPED_ART_OK head_tinted=1 base_original=1 prefix_exact=1 inventory=1 creative=1 drop=1");
+}
+
+
+#[cfg(test)]
+#[test]
+fn stray_local_two_sheets_preserve_prior(){
+    let root=std::env::temp_dir().join(format!("tc-stray-art-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let folder=root.join("assets/minecraft/textures/entity/skeleton");std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("stray.png"),[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    std::fs::write(folder.join("stray_overlay.png"),[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,16,225,218,242,31,0,2,218,1,210,197,109,193,73,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let pack=load_from_path(&root).unwrap();let before=tex::generate_atlas();let mut after=before.clone();apply_pack_to_atlas(&pack,&mut after);
+    let stride=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let at=tex::TILE_STRAY_BODY as usize*stride;
+    assert_eq!(before[..at],after[..at]);assert_eq!(&after[at..at+4],&[80,120,40,255]);assert_eq!(&after[at+stride..at+stride+4],&[20,10,180,255]);
+    println!("STRAY_ART_OK sheets=2 prefix_exact=1 distinct=1");
+}
+
+
+#[cfg(test)]
+#[test]
+fn lingering_local_bottle_particle_frames_and_atlas(){
+    let root=std::env::temp_dir().join(format!("tc-lingering-art-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let folder=root.join("assets/minecraft/textures/item");std::fs::create_dir_all(&folder).unwrap();
+    let overlay=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,8,6,0,0,0,114,182,13,36,0,0,0,16,73,68,65,84,120,156,99,248,15,4,12,32,0,99,0,0,87,186,7,249,172,152,168,44,0,0,0,0,73,69,78,68,174,66,96,130u8];let body=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,8,6,0,0,0,114,182,13,36,0,0,0,18,73,68,65,84,120,156,99,96,0,130,128,10,141,255,12,48,6,0,25,103,3,223,21,85,135,223,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    std::fs::write(folder.join("potion_overlay.png"),overlay).unwrap();std::fs::write(folder.join("lingering_potion.png"),body).unwrap();
+    let particles=root.join("assets/minecraft/textures/particle");std::fs::create_dir_all(&particles).unwrap();
+    for i in 0..8{std::fs::write(particles.join(format!("effect_{i}.png")),overlay).unwrap();}
+    let pack=load_from_path(&root).unwrap();assert!(pack.lingering_particles_present());
+    let item=crate::lingering::ids().find(|&i|crate::lingering::effect(i).is_some_and(|(k,_,ticks)|k==crate::alchemy::EffectKind::Slowness&&ticks==450)).unwrap();
+    let name=crate::lingering::name(item).unwrap();let icon=pack.item_icon(name).unwrap();
+    assert_eq!(icon.pixel(0,0),[139,175,224,255]);assert_eq!(icon.pixel(15,0),[80,120,40,255]);
+    assert!(pack.inventory_model_sprite(name).is_some());assert!(pack.creative_model_sprite(name).is_some());assert!(pack.drop_icons.iter().any(|(id,_)|*id==item));
+    // The potion_overlay fixture also supplies an ORIGINAL overlay to
+    // existing potion specs; compare with same pack minus lingering
+    // bottle and particles, rather than blank atlas.
+    let before=tex::generate_atlas();let mut after=before.clone();apply_pack_to_atlas(&pack,&mut after);
+    std::fs::remove_file(folder.join("lingering_potion.png")).unwrap();
+    std::fs::remove_file(particles.join("effect_0.png")).unwrap();
+    let old=load_from_path(&root).unwrap();assert!(!old.lingering_particles_present());assert!(old.item_icon(name).is_none());
+    let mut earlier=before.clone();apply_pack_to_atlas(&old,&mut earlier);
+    let at=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize*tex::TILE_LINGERING_FIRST as usize;
+    assert_eq!(earlier[..at],after[..at]);
+    let hand=crate::viewmodel::SpriteAtlas::com_pacote(&after,Some(&pack));
+    for id in crate::lingering::ids(){assert!(!hand.itens[&id].malha.is_empty());}
+    println!("LINGERING_ART_OK bottle=1 effect_frames=8 missing_fail_closed=1 prefix_exact=1");
+}
+
+#[cfg(test)]
+mod end_portal_starfield_tests {
+    use super::*;
+
+    /// Folha de estrelas sintética (sem asset de terceiros): fundo
+    /// preto TRANSPARENTE com pontos brancos — o alpha da folha não
+    /// pode vazar para o tile, porque no vanilla a soma das camadas
+    /// é aditiva em RGB e a saída é opaca.
+    fn synthetic_stars(size: u32) -> Image {
+        let mut rgba = vec![0u8; (size * size * 4) as usize];
+        for y in 0..size {
+            for x in 0..size {
+                if x % 16 == 3 && y % 16 == 5 {
+                    let o = ((y * size + x) * 4) as usize;
+                    rgba[o..o + 4].copy_from_slice(&[255, 255, 255, 255]);
+                }
+            }
+        }
+        Image { width: size, height: size, rgba }
+    }
+
+    fn png_bytes(image: &Image) -> Vec<u8> {
+        fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
+            out.extend((data.len() as u32).to_be_bytes());
+            let start = out.len();
+            out.extend(name);
+            out.extend(data);
+            out.extend(crc32(&out[start..]).to_be_bytes());
+        }
+        let mut raw = Vec::new();
+        for y in 0..image.height {
+            raw.push(0);
+            let start = (y * image.width * 4) as usize;
+            raw.extend_from_slice(&image.rgba[start..start + (image.width * 4) as usize]);
+        }
+        assert!(raw.len() <= u16::MAX as usize, "fixture cabe num bloco stored");
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65521;
+            b = (b + a) % 65521;
+        }
+        let mut idat = vec![0x78, 0x01, 0x01];
+        idat.extend((raw.len() as u16).to_le_bytes());
+        idat.extend((!(raw.len() as u16)).to_le_bytes());
+        idat.extend(&raw);
+        idat.extend(((b << 16) | a).to_be_bytes());
+        let mut ihdr = Vec::new();
+        ihdr.extend(image.width.to_be_bytes());
+        ihdr.extend(image.height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        chunk(&mut out, b"IHDR", &ihdr);
+        chunk(&mut out, b"IDAT", &idat);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    #[test]
+    fn portal_do_end_compoe_starfield_opaco_em_vez_da_folha_crua() {
+        let stars = synthetic_stars(256);
+        let sky = Image {
+            width: 16,
+            height: 16,
+            rgba: [10, 20, 30, 255].repeat(16 * 16),
+        };
+        let tile = compose_end_portal_tile(&stars, Some(&sky));
+        assert_eq!((tile.width, tile.height), (tex::TILE_SIZE, tex::TILE_SIZE));
+        // Saída opaca, mesmo com o fundo da folha transparente.
+        assert!(tile.rgba.chunks_exact(4).all(|px| px[3] == 255));
+        // Fundo escuro (céu tingido pela camada 0) e estrelas
+        // coloridas das camadas somadas: nem preto chapado, nem a
+        // folha crua reduzida por média de caixa.
+        let brightest = tile
+            .rgba
+            .chunks_exact(4)
+            .map(|px| *px[..3].iter().max().unwrap())
+            .max()
+            .unwrap();
+        let dark = tile
+            .rgba
+            .chunks_exact(4)
+            .filter(|px| px[..3].iter().all(|&c| c <= 16))
+            .count();
+        let colored = tile
+            .rgba
+            .chunks_exact(4)
+            .filter(|px| px[1] >= 50 && px[1] > px[0])
+            .count();
+        assert!(brightest >= 90, "camada mais clara soma verde forte: {brightest}");
+        assert!(dark > 0, "fundo do starfield continua escuro");
+        assert!(colored >= 8, "estrelas teal/verde das camadas: {colored}");
+        assert_ne!(tile, stars.scaled(tex::TILE_SIZE, tex::TILE_SIZE));
+        // Bake determinístico (tempo congelado).
+        assert_eq!(tile, compose_end_portal_tile(&stars, Some(&sky)));
+        // Sem end_sky no pacote: fundo preto, estrelas iguais.
+        let sem_ceu = compose_end_portal_tile(&stars, None);
+        assert!(sem_ceu.rgba.chunks_exact(4).all(|px| px[3] == 255));
+        assert!(sem_ceu.rgba.chunks_exact(4).any(|px| px[1] >= 50));
+        println!(
+            "END_PORTAL_STARFIELD_OK brightest={brightest} dark={dark} colored={colored} opaque=4096"
+        );
+    }
+
+    #[test]
+    fn pacote_com_folha_do_portal_carrega_tile_composto() {
+        let root = std::env::temp_dir()
+            .join(format!("techcraft-end-portal-{}", std::process::id()));
+        struct Remove(std::path::PathBuf);
+        impl Drop for Remove {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _clean = Remove(root.clone());
+        let stars_file = root.join(texture_rel("entity/end_portal"));
+        std::fs::create_dir_all(stars_file.parent().unwrap()).unwrap();
+        std::fs::write(&stars_file, png_bytes(&synthetic_stars(64))).unwrap();
+        let pack = load_from_path(&root).unwrap();
+        let tile = pack.tile(tex::TILE_FINAL_PORTAL).unwrap();
+        assert_eq!((tile.width, tile.height), (tex::TILE_SIZE, tex::TILE_SIZE));
+        assert!(tile.rgba.chunks_exact(4).all(|px| px[3] == 255));
+        assert!(tile.rgba.chunks_exact(4).any(|px| px[1] >= 50 && px[1] > px[0]));
+        assert!(!pack.report.tiles_missing.iter().any(|p| p == "entity/end_portal"));
+        // O bloco também é opaco: nada de ver através da lâmina.
+        let registry = crate::block::BlockRegistry::new();
+        assert_eq!(registry.get(crate::block::FINAL_PORTAL).alpha, 1.0);
+        assert_eq!(registry.get(crate::block::END_GATEWAY).alpha, 1.0);
+        println!("END_PORTAL_PACK_OK tile=64x64 opaque=1 alpha_bloco=1");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn allay_axolotl_goat_local_sheets_items_and_fallback() {
+    // Folhas sintéticas próprias (nenhum asset de terceiros):
+    // fundo preto opaco e um retângulo de cor única exatamente em
+    // cada recorte esperado — se o recorte andar, a cor some.
+    fn png(image: &Image) -> Vec<u8> {
+        fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
+            out.extend((data.len() as u32).to_be_bytes());
+            let start = out.len();
+            out.extend(name);
+            out.extend(data);
+            out.extend(crc32(&out[start..]).to_be_bytes());
+        }
+        let mut raw = Vec::new();
+        for y in 0..image.height {
+            raw.push(0);
+            let start = (y * image.width * 4) as usize;
+            raw.extend_from_slice(&image.rgba[start..start + (image.width * 4) as usize]);
+        }
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65521;
+            b = (b + a) % 65521;
+        }
+        let mut idat = vec![0x78, 0x01, 0x01];
+        idat.extend((raw.len() as u16).to_le_bytes());
+        idat.extend((!(raw.len() as u16)).to_le_bytes());
+        idat.extend(&raw);
+        idat.extend(((b << 16) | a).to_be_bytes());
+        let mut ihdr = Vec::new();
+        ihdr.extend(image.width.to_be_bytes());
+        ihdr.extend(image.height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        chunk(&mut out, b"IHDR", &ihdr);
+        chunk(&mut out, b"IDAT", &idat);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+    fn sheet(size: u32, rects: &[(u32, u32, u32, u32, [u8; 4])]) -> Image {
+        let mut image = Image {
+            width: size,
+            height: size,
+            rgba: [0, 0, 0, 255].repeat((size * size) as usize),
+        };
+        for &(x0, y0, w, h, rgba) in rects {
+            for y in y0..y0 + h {
+                for x in x0..x0 + w {
+                    let o = ((y * size + x) * 4) as usize;
+                    image.rgba[o..o + 4].copy_from_slice(&rgba);
+                }
+            }
+        }
+        image
+    }
+    // Faixa e atlas não se deslocam.
+    assert_eq!(tex::TILE_ALLAY_BODY, (1090+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_RESTANTES2_LAST, (1098+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_SMITHING_TABLE_TOP, (1099+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_FERRARIA_LAST, (1143+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_CANDLE_COLORED_FIRST, (1144+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
+    assert_eq!(tex::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+if cfg!(feature="qa-masmorra"){8}else{0}); // +8 faixa Cidade Ancestral QA (1251..=1258)
+
+    let root = std::env::temp_dir()
+        .join(format!("techcraft-restantes2-art-{}", std::process::id()));
+    struct Remove(std::path::PathBuf);
+    impl Drop for Remove {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _clean = Remove(root.clone());
+    let files: [(&str, Image); 5] = [
+        ("entity/allay/allay", sheet(32, &[
+            (2, 12, 3, 2, [200, 30, 30, 255]),
+            (5, 5, 5, 5, [30, 200, 30, 255]),
+            (0, 18, 10, 5, [30, 30, 200, 160]),
+        ])),
+        ("entity/axolotl/axolotl_lucy", sheet(64, &[
+            (0, 21, 10, 4, [200, 30, 200, 255]),
+            (4, 6, 10, 5, [30, 200, 200, 255]),
+        ])),
+        ("entity/goat/goat", sheet(64, &[
+            (26, 17, 16, 11, [200, 200, 30, 255]),
+            (44, 55, 5, 8, [200, 120, 30, 255]),
+        ])),
+        ("item/goat_horn", sheet(16, &[(0, 0, 16, 16, [150, 130, 90, 255])])),
+        ("item/axolotl_bucket", sheet(16, &[(0, 0, 16, 16, [230, 150, 180, 255])])),
+    ];
+    for (path, image) in &files {
+        let file = root.join(texture_rel(path));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, png(image)).unwrap();
+    }
+    let pack = load_from_path(&root).unwrap();
+    for (tile, rgba) in [
+        (tex::TILE_ALLAY_BODY, [200, 30, 30, 255]),
+        (tex::TILE_ALLAY_FACE, [30, 200, 30, 255]),
+        (tex::TILE_ALLAY_WING, [30, 30, 200, 160]),
+        (tex::TILE_AXOLOTL_BODY, [200, 30, 200, 255]),
+        (tex::TILE_AXOLOTL_FACE, [30, 200, 200, 255]),
+        (tex::TILE_GOAT_BODY, [200, 200, 30, 255]),
+        (tex::TILE_GOAT_FACE, [200, 120, 30, 255]),
+        (tex::TILE_GOAT_HORN, [150, 130, 90, 255]),
+        (tex::TILE_AXOLOTL_BUCKET, [230, 150, 180, 255]),
+    ] {
+        let image = pack.tile(tile).unwrap_or_else(|| panic!("tile {tile} sem override"));
+        assert_eq!(image.pixel(0, 0), rgba, "tile {tile}");
+        assert_eq!(image.pixel(32, 32), rgba, "tile {tile} centro");
+    }
+    // Ícone de slot e arte do drop dos dois itens, como os baldes.
+    for (id, name, rgba) in [
+        (crate::item::ITEM_GOAT_HORN, "chifre de cabra", [150, 130, 90, 255]),
+        (crate::item::ITEM_AXOLOTL_BUCKET, "balde de axolote", [230, 150, 180, 255]),
+    ] {
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0, 0), rgba);
+        assert_eq!(
+            pack.drop_icons.iter().find(|(i, _)| *i == id).unwrap().1.pixel(0, 0),
+            rgba
+        );
+    }
+    // Resolvedor de modelos: primeira spec do caminho (corpo).
+    assert_eq!(tile_for_texture_path("entity/allay/allay"), Some(tex::TILE_ALLAY_BODY));
+    assert_eq!(
+        tile_for_texture_path("entity/axolotl/axolotl_lucy"),
+        Some(tex::TILE_AXOLOTL_BODY)
+    );
+    assert_eq!(tile_for_texture_path("entity/goat/goat"), Some(tex::TILE_GOAT_BODY));
+    assert_eq!(tile_for_texture_path("item/goat_horn"), Some(tex::TILE_GOAT_HORN));
+    assert_eq!(
+        tile_for_texture_path("item/axolotl_bucket"),
+        Some(tex::TILE_AXOLOTL_BUCKET)
+    );
+    // Atlas: prefixo anterior intacto, faixa substituída.
+    let bytes = (tex::TILE_SIZE * tex::TILE_SIZE * 4) as usize;
+    let mut atlas = tex::generate_atlas();
+    let prefix = atlas[..tex::TILE_ALLAY_BODY as usize * bytes].to_vec();
+    apply_pack_to_atlas(&pack, &mut atlas);
+    assert_eq!(&atlas[..tex::TILE_ALLAY_BODY as usize * bytes], &prefix);
+    assert_eq!(
+        &atlas[tex::TILE_ALLAY_FACE as usize * bytes..tex::TILE_ALLAY_FACE as usize * bytes + 4],
+        &[30, 200, 30, 255]
+    );
+    // Sem os arquivos no pacote: nenhum override, procedural fica.
+    let empty = root.join("vazio");
+    std::fs::create_dir_all(&empty).unwrap();
+    let pack = load_from_path(&empty).unwrap();
+    for tile in tex::TILE_ALLAY_BODY..=tex::TILE_RESTANTES2_LAST {
+        assert!(pack.tile(tile).is_none(), "tile {tile} deveria cair no procedural");
+    }
+    let mut atlas = tex::generate_atlas();
+    let faixa = atlas[tex::TILE_ALLAY_BODY as usize * bytes..].to_vec();
+    apply_pack_to_atlas(&pack, &mut atlas);
+    assert_eq!(&atlas[tex::TILE_ALLAY_BODY as usize * bytes..], &faixa);
+    println!("RESTANTES2_LOCAL_ART_OK tiles=9 icons=2 drops=2 fallback=1 atlas=1193");
+}
+
+#[cfg(test)]
+#[test]
+fn local_log_end_grain_scope_and_prefix() {
+    use crate::block::{BlockRegistry,LOG,SPRUCE_LOG,JUNGLE_LOG,ACACIA_LOG,DARK_OAK_LOG};
+    let blocks=BlockRegistry::new();
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
+    let prefix=(tex::TILE_CERCO_LAST as usize+1)*n;
+    let before=tex::generate_atlas();
+    assert_eq!(before.len(),prefix+tex::SPECIES_LOG_END_LAYERS as usize*n);
+    let mut fnv=0xcbf29ce484222325u64;
+    for &byte in &before[..prefix] {fnv=(fnv^u64::from(byte)).wrapping_mul(0x100000001b3);}
+    assert_eq!(blocks.get(LOG).face_tile(1),tex::TILE_LOG_TOP);
+    assert_eq!(blocks.get(SPRUCE_LOG).face_tile(1),tex::TILE_SPRUCE_LOG_TOP);
+    assert_eq!(blocks.get(DARK_OAK_LOG).face_tile(1),tex::TILE_DARK_OAK_LOG_TOP);
+    for (id,side,top) in [(JUNGLE_LOG,tex::TILE_JUNGLE_LOG_SIDE,tex::TILE_JUNGLE_LOG_TOP),(ACACIA_LOG,tex::TILE_ACACIA_LOG_SIDE,tex::TILE_ACACIA_LOG_TOP)] {
+        let d=blocks.get(id);assert_eq!(d.tiles,[top,side,top]);
+    }
+    let root=std::env::temp_dir().join(format!("tc-log-ends-local-{}",std::process::id()));
+    struct Remove(std::path::PathBuf);impl Drop for Remove {fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Remove(root.clone());
+    let jungle: &[u8]=&[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 16, 140, 157, 253, 31, 0, 3, 149, 2, 9, 68, 7, 233, 160, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];let acacia: &[u8]=&[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 184, 101, 43, 241, 31, 0, 5, 83, 2, 47, 221, 96, 17, 178, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+    for (name,png) in [("jungle_log_top",jungle),("acacia_log_top",acacia)] {
+        let path=root.join(format!("assets/minecraft/textures/block/{name}.png"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,png).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();let mut after=before.clone();apply_pack_to_atlas(&pack,&mut after);
+    assert_eq!(&before[..prefix],&after[..prefix]);
+    let mut procedural=before.clone();apply_pack_for_terrain_ab(&pack,&mut procedural,true);assert_eq!(procedural,before);
+    if cfg!(feature="qa-local-log-ends") {
+        assert_ne!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_ACACIA_LOG_TOP);
+        assert_eq!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_CERCO_LAST+1);
+        assert_eq!(tex::TILE_ACACIA_LOG_TOP,tex::TILE_CERCO_LAST+2);
+        for (tile,color) in [(tex::TILE_JUNGLE_LOG_TOP,[17,93,155,255]),(tex::TILE_ACACIA_LOG_TOP,[218,61,24,255])] {
+            let start=tile as usize*n;assert!(after[start..start+n].chunks_exact(4).all(|v|v==color));
+        }
+    }else{assert_eq!(after,before);assert_eq!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_LOG_TOP);assert_eq!(tex::TILE_ACACIA_LOG_TOP,tex::TILE_LOG_TOP);}
+    println!("LOG_END_PREFIX_OK bytes={prefix} fnv={fnv:016x} added={}",tex::SPECIES_LOG_END_LAYERS);
 }

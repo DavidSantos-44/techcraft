@@ -11,12 +11,12 @@
 use crate::alchemy::{EffectKind, EffectSet};
 use crate::block::{door_info, GRASS, VOID_STONE};
 use crate::endgame::{infernal_fortress_center, Projectile, ProjectileKind};
-use crate::village::{tick_restock, Poi, PoiKind, Profession, VillagerData};
+use crate::village::{tick_restock_when, Poi, PoiKind, Profession, VillagerData};
 use crate::dimension::Dimension;
 use crate::item::{
     ItemId, ItemRegistry, ItemStack, ITEM_GOLD_NUGGET, ITEM_RAW_MUTTON, ITEM_RAW_PORK,
     ITEM_BLAZE_ROD, ITEM_EMERALD, ITEM_ENDER_PEARL, ITEM_IRON_INGOT, ITEM_ROTTEN_FLESH,
-    ITEM_WOOL,
+    ITEM_WOOL, ITEM_LEATHER, ITEM_RAW_BEEF, ITEM_RAW_CHICKEN, ITEM_FEATHER,
 };
 use crate::math::{Aabb, IVec3, Vec3};
 use crate::world::World;
@@ -50,13 +50,154 @@ pub enum MobKind {
     /// Esqueleto wither da fortaleza infernal: alto, escuro, espada
     /// de pedra; golpe aplica murcha e o crânio é drop raro.
     WitherSkeleton,
+    Skeleton,
+    Creeper,
+    /// Vaca passiva do princípio, distinta do ecossistema experimental.
+    Cow,
+    /// Galinha do jogo-base (não derivada do ecossistema experimental).
+    Chicken,
+    Squid,
+    GlowSquid,
+    MooshroomRed,
+    MooshroomBrown,
+    Wolf,
+    Armadillo,
+    Witch,
+    Slime,
+    MagmaCube,
+    Husk,
+    CaveSpider,
+    Stray,
+    /// Piglin do bastião: guarda o ouro; neutro com qualquer
+    /// peça de armadura de ouro, hostil sem, alarme ao abrir
+    /// baú/minerar ouro, escambo por lingote (fauna_infernal.rs).
+    Piglin,
+    /// Piglin bruto: guarda de elite do bastião, sempre hostil
+    /// (ignora ouro, não escamba), dano 13 de machado de ouro.
+    PiglinBrute,
+    /// Hoglin infernal: javali hostil de investida com
+    /// knockback; medo de fungo distorcido, reproduz com fungo
+    /// carmesim (infernal), vira zoglin fora do infernal.
+    Hoglin,
+    /// Zoglin: hoglin zumbificado, ataca tudo que estiver
+    /// perto (piglin foge dele).
+    Zoglin,
+    /// Strider: anda sobre a lava, treme fora dela; selável e
+    /// guiado pela vara de fungo distorcido.
+    Strider,
+    /// Guardião do monumento oceânico: nada, carrega o raio e dispara.
+    Guardian,
+    /// Ancião guardião: maior, raio mais forte e aura de fadiga de
+    /// mineração (nível III, 5 min) num raio de 50 blocos.
+    ElderGuardian,
+    /// Saqueador do posto avançado: guarda a torre e atira de besta
+    /// (flecha mais lenta e de mais longe que a do esqueleto).
+    Pillager,
+    /// Gato preto da cabana da bruxa: passivo, só vagueia por perto.
+    Cat,
+    /// Evocador da mansão: presas do chão em linha e vexes
+    /// invocados; drop garantido do totem da imortalidade.
+    Evoker,
+    /// Vindicador da mansão: machado de ferro, golpe pesado.
+    Vindicator,
+    /// Vex invocado pelo evocador: voa atravessando paredes por
+    /// tempo limitado e morde com espada de ferro.
+    Vex,
+    /// Afogado das ruínas oceânicas: nada em 3D e ataca corpo a
+    /// corpo; fora d'água anda como zumbi. Sem tridente (limitação).
+    Drowned,
+    /// Zumbi aldeão da cela do iglu: hostil como zumbi; com fraqueza
+    /// ativa + maçã dourada, cura e vira aldeão (clássico).
+    ZombieVillager,
+    /// Camelo do deserto/vila de arenito: senta, selável e montável
+    /// com dash (um jogador; ver mobs_novos.rs).
+    Camel,
+    /// Farejador: nasce do ovo e escava sementes antigas.
+    Sniffer,
+    /// Bogged: esqueleto do pântano/margem, flecha de veneno.
+    Bogged,
+    /// Creaking do jardim pálido: congela sob o olhar, ligado ao
+    /// coração de creaking; só morre com o coração quebrado.
+    Creaking,
+    /// Allay: voa, coleta o item dado e entrega ao jogador;
+    /// dança com toca-discos e duplica com ametista.
+    Allay,
+    /// Axolote: nada, caça aquáticos, finge de morto, cabe no
+    /// balde e concede regeneração ao ajudar.
+    Axolotl,
+    /// Cabra da montanha: pula alto, investe de cabeça e pode
+    /// perder o chifre batendo em bloco sólido.
+    Goat,
+    /// Tartaruga marinha: nada, volta à praia natal p/ botar ovos
+    /// na areia; filhote cresce e dropa escama (tartaruga.rs).
+    Turtle,
+    /// Golfinho: neutro, nada em grupo, concede Graça do Golfinho
+    /// e guia ao tesouro quando alimentado (golfinho.rs).
+    Dolphin,
+    /// Raposa da taiga: variante vermelha/de neve, item na boca,
+    /// caça com salto, dorme de dia e foge de lobo/jogador
+    /// (raposa.rs). Filhote de reprodução confia.
+    Fox,
+    /// Urso polar do gelo: neutro, defende o filhote, caça
+    /// raposa/salmão, nada e fica em pé ao atacar (urso.rs).
+    PolarBear,
+    /// Panda da selva: neutro, senta e come bambu/bolo largado,
+    /// personalidades por genes (panda.rs).
+    Panda,
+    /// Devastador do cerco: besta de guerra dos saqueadores,
+    /// investida com empurrão forte e pisoteio de plantação
+    /// (cerco.rs, porte PR #156).
+    Ravager,
 }
 
 impl MobKind {
+    pub fn is_slime(self)->bool{matches!(self,Self::Slime|Self::MagmaCube)}
+    pub fn is_squid(self)->bool{matches!(self,Self::Squid|Self::GlowSquid)}
+    pub fn is_guardian(self)->bool{matches!(self,Self::Guardian|Self::ElderGuardian)}
+    pub fn is_illager(self)->bool{matches!(self,Self::Pillager|Self::Evoker|Self::Vindicator|Self::Vex|Self::Ravager)}
+    pub fn is_undead(self)->bool{matches!(self,Self::Zombie|Self::Husk|Self::Drowned|Self::ZombieVillager)}
+    pub fn is_mooshroom(self)->bool{matches!(self,Self::MooshroomRed|Self::MooshroomBrown)}
+    pub fn is_bovine(self)->bool{self==Self::Cow||self.is_mooshroom()}
     /// Morador de vila: persiste longe do jogador (congela a IA) em vez
     /// de dar despawn como mob comum.
+    pub fn is_piglin(self) -> bool {
+        matches!(self, MobKind::Piglin | MobKind::PiglinBrute)
+    }
     pub fn is_village_mob(self) -> bool {
         matches!(self, MobKind::Villager | MobKind::Golem)
+    }
+    /// Família esqueleto arqueiro (tiro com arco, queima de dia).
+    pub fn is_skeleton(self) -> bool {
+        matches!(self, MobKind::Skeleton | MobKind::Stray | MobKind::Bogged)
+    }
+    /// Animal de curral novo: não some longe do jogador.
+    pub fn is_new_farm_mob(self) -> bool {
+        matches!(
+            self,
+            MobKind::Camel
+                | MobKind::Sniffer
+                | MobKind::Goat
+                | MobKind::Axolotl
+                | MobKind::Allay
+                | MobKind::Turtle
+                | MobKind::Dolphin
+                | MobKind::Fox
+                | MobKind::PolarBear
+                | MobKind::Panda
+                | MobKind::Hoglin
+                | MobKind::Strider
+        )
+    }
+    /// Fauna infernal com IA própria (tick_fauna_infernal).
+    pub fn is_fauna_infernal(self) -> bool {
+        matches!(
+            self,
+            MobKind::Piglin
+                | MobKind::PiglinBrute
+                | MobKind::Hoglin
+                | MobKind::Zoglin
+                | MobKind::Strider
+        )
     }
 }
 
@@ -89,6 +230,90 @@ pub struct MobDef {
 
 pub fn mob_def(kind: MobKind) -> MobDef {
     match kind {
+        MobKind::Squid|MobKind::GlowSquid=>MobDef{
+            kind,name:if kind==MobKind::Squid{"lula"}else{"lula brilhante"},
+            max_health:10.,speed:1.5,half_width:0.4,height:0.8,hostile:false,neutral:false,
+            home:Dimension::Overworld,damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,
+            burns_in_day:false,xp:(1,3),drop:(if kind==MobKind::Squid{crate::item::ITEM_INK_SAC}else{crate::item::ITEM_GLOW_INK_SAC},1,3),
+            extra_drop:None,
+        },
+        MobKind::Guardian|MobKind::ElderGuardian=>{
+            let elder=kind==MobKind::ElderGuardian;
+            MobDef{kind,name:if elder{"ancião guardião"}else{"guardião"},
+            max_health:if elder{80.}else{30.},speed:if elder{1.9}else{2.4},
+            half_width:if elder{0.99}else{0.425},height:if elder{1.99}else{0.85},
+            hostile:true,neutral:false,home:Dimension::Overworld,
+            // Dano do raio carregado (mágico no clássico); alcance 15.
+            damage:if elder{8.}else{6.},attack_range:15.,attack_cooldown_secs:1.,
+            aggro_range:32.,burns_in_day:false,xp:if elder{(10,10)}else{(10,10)},
+            drop:if elder{(crate::item::ITEM_WET_SPONGE,1,1)}else{(crate::item::ITEM_PRISMARINE_SHARD,0,2)},
+            extra_drop:Some(if elder{(crate::item::ITEM_PRISMARINE_SHARD,0,2)}else{(crate::item::ITEM_PRISMARINE_CRYSTALS,0,1)})}
+        }
+        MobKind::Pillager=>MobDef{kind,name:"saqueador",max_health:24.,speed:2.6,
+            half_width:0.3,height:1.95,hostile:true,neutral:false,home:Dimension::Overworld,
+            damage:0.,attack_range:20.,attack_cooldown_secs:2.5,aggro_range:32.,
+            burns_in_day:false,xp:(5,5),drop:(crate::item::ITEM_ARROW,0,2),extra_drop:None},
+        MobKind::Cat=>MobDef{kind,name:"gato preto",max_health:10.,speed:2.2,
+            half_width:0.3,height:0.7,hostile:false,neutral:false,home:Dimension::Overworld,
+            damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,
+            burns_in_day:false,xp:(1,3),drop:(crate::item::ITEM_STRING,0,2),extra_drop:None},
+        MobKind::Evoker=>MobDef{kind,name:"evocador",
+            max_health:24.,speed:2.6,half_width:0.3,height:1.95,
+            hostile:true,neutral:false,home:Dimension::Overworld,
+            // Dano das presas (mágico no clássico); alcance da linha.
+            damage:6.,attack_range:16.,attack_cooldown_secs:3.,
+            aggro_range:16.,burns_in_day:false,xp:(10,10),
+            // Totem garantido + esmeralda ocasional, como no clássico.
+            drop:(crate::item::ITEM_TOTEM,1,1),
+            extra_drop:Some((ITEM_EMERALD,0,1))},
+        MobKind::Vindicator=>MobDef{kind,name:"vindicador",
+            max_health:24.,speed:3.4,half_width:0.3,height:1.95,
+            hostile:true,neutral:false,home:Dimension::Overworld,
+            // Machado de ferro (dano do normal clássico).
+            damage:13.,attack_range:1.9,attack_cooldown_secs:1.2,
+            aggro_range:16.,burns_in_day:false,xp:(5,5),
+            drop:(ITEM_EMERALD,0,1),extra_drop:None},
+        MobKind::Vex=>MobDef{kind,name:"vex",
+            max_health:14.,speed:5.2,half_width:0.2,height:0.8,
+            hostile:true,neutral:false,home:Dimension::Overworld,
+            // Espada de ferro (dano do normal clássico).
+            damage:9.,attack_range:1.6,attack_cooldown_secs:1.,
+            aggro_range:24.,burns_in_day:false,xp:(3,3),
+            drop:(ITEM_EMERALD,0,0),extra_drop:None},
+        MobKind::Ravager=>MobDef{kind,name:"devastador",
+            // Classico: 100 de vida, golpe 12 no normal, corpo
+            // 1,95x2,2; sela garantida ao morrer.
+            max_health:100.,speed:3.2,half_width:0.975,height:2.2,
+            hostile:true,neutral:false,home:Dimension::Overworld,
+            damage:12.,attack_range:2.8,attack_cooldown_secs:1.,
+            aggro_range:32.,burns_in_day:false,xp:(20,20),
+            drop:(crate::item::ITEM_SADDLE,1,1),extra_drop:None},
+        MobKind::Drowned=>MobDef{kind,name:"afogado",
+            max_health:20.,speed:2.6,half_width:0.3,height:1.95,
+            hostile:true,neutral:false,home:Dimension::Overworld,
+            // Golpe do normal clássico; na água percebe de longe.
+            damage:3.,attack_range:1.7,attack_cooldown_secs:1.,
+            aggro_range:24.,burns_in_day:true,xp:(5,5),
+            drop:(ITEM_ROTTEN_FLESH,0,2),extra_drop:None},
+        MobKind::ZombieVillager=>MobDef{kind,name:"zumbi aldeao",
+            burns_in_day:true,..mob_def(MobKind::Zombie)},
+        MobKind::Armadillo=>MobDef{kind,name:"tatu",max_health:crate::armadillo::HEALTH,speed:1.6,
+            half_width:0.35,height:0.65,hostile:false,neutral:false,home:Dimension::Overworld,
+            damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,burns_in_day:false,
+            xp:(1,3),drop:(crate::item::ITEM_ARMADILLO_SCUTE,0,0),extra_drop:None},
+        MobKind::Slime|MobKind::MagmaCube=>MobDef{kind,name:if kind==MobKind::Slime{"slime"}else{"cubo de magma"},
+            max_health:1.,speed:3.,half_width:crate::slime::SMALL_WIDTH*0.5,height:crate::slime::SMALL_WIDTH,
+            hostile:true,neutral:false,home:if kind==MobKind::Slime{Dimension::Overworld}else{Dimension::Infernal},
+            damage:crate::slime::damage(kind,1),attack_range:0.,attack_cooldown_secs:0.5,
+            aggro_range:16.,burns_in_day:false,xp:(1,1),drop:(if kind==MobKind::Slime{crate::item::ITEM_SLIME_BALL}else{crate::item::ITEM_MAGMA_CREAM},0,0),extra_drop:None},
+        MobKind::Witch=>MobDef{kind,name:"bruxa",max_health:crate::witch::HEALTH,speed:2.5,
+            half_width:crate::witch::WIDTH/2.,height:crate::witch::HEIGHT,hostile:true,neutral:false,
+            home:Dimension::Overworld,damage:0.,attack_range:crate::witch::THROW_RADIUS,attack_cooldown_secs:3.,
+            aggro_range:16.,burns_in_day:false,xp:(5,5),drop:(crate::item::ITEM_REDSTONE,4,8),extra_drop:None},
+        MobKind::Wolf=>MobDef{kind,name:"lobo",max_health:crate::wolf::WILD_HEALTH,speed:2.0,
+            half_width:0.3,height:0.85,hostile:false,neutral:true,home:Dimension::Overworld,
+            damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:16.,burns_in_day:false,
+            xp:(0,0),drop:(crate::item::ITEM_BONE,0,0),extra_drop:None},
         MobKind::Pig => MobDef {
             kind,
             name: "porco",
@@ -107,6 +332,44 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             xp: (1, 3),
             drop: (ITEM_RAW_PORK, 1, 3),
             extra_drop: None,
+        },
+        MobKind::Chicken => MobDef {
+            kind,
+            name: "galinha",
+            max_health: 4.0,
+            speed: 1.35,
+            half_width: 0.20,
+            height: 0.70,
+            hostile: false,
+            neutral: false,
+            home: Dimension::Overworld,
+            damage: 0.0,
+            attack_range: 0.0,
+            attack_cooldown_secs: 0.0,
+            aggro_range: 0.0,
+            burns_in_day: false,
+            xp: (1, 3),
+            drop: (ITEM_RAW_CHICKEN, 1, 1),
+            extra_drop: Some((ITEM_FEATHER, 0, 2)),
+        },
+        MobKind::Cow | MobKind::MooshroomRed | MobKind::MooshroomBrown => MobDef {
+            kind,
+            name: match kind{MobKind::MooshroomRed=>"coguvaca vermelha",MobKind::MooshroomBrown=>"coguvaca marrom",_=>"vaca"},
+            max_health: 10.0,
+            speed: 1.5,
+            half_width: 0.45,
+            height: 1.4,
+            hostile: false,
+            neutral: false,
+            home: Dimension::Overworld,
+            damage: 0.0,
+            attack_range: 0.0,
+            attack_cooldown_secs: 0.0,
+            aggro_range: 0.0,
+            burns_in_day: false,
+            xp: (1, 3),
+            drop: (ITEM_RAW_BEEF, 1, 3),
+            extra_drop: Some((ITEM_LEATHER, 0, 2)),
         },
         MobKind::Sheep => MobDef {
             kind,
@@ -127,6 +390,7 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             drop: (ITEM_WOOL, 1, 1),
             extra_drop: Some((ITEM_RAW_MUTTON, 1, 2)),
         },
+        MobKind::Husk => MobDef {kind,name:"zumbi do deserto",burns_in_day:false,..mob_def(MobKind::Zombie)},
         MobKind::Zombie => MobDef {
             kind,
             name: "zumbi",
@@ -144,8 +408,7 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             burns_in_day: true,
             xp: (5, 5),
             drop: (ITEM_ROTTEN_FLESH, 0, 2),
-            // Sem creeper ainda: pólvora rara do zumbi alimenta a TNT.
-            extra_drop: Some((crate::item::ITEM_GUNPOWDER, 0, 1)),
+            extra_drop: None,
         },
         MobKind::Villager => MobDef {
             kind,
@@ -246,6 +509,75 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             drop: (ITEM_ROTTEN_FLESH, 0, 1),
             extra_drop: Some((ITEM_GOLD_NUGGET, 0, 1)),
         },
+        MobKind::Piglin => MobDef {
+            kind,
+            name: "piglin",
+            max_health: 16.0,
+            speed: 3.0,
+            half_width: 0.3,
+            height: 1.95,
+            // Neutro: a hostilidade sem ouro/alarme é decidida
+            // no tick da fauna infernal.
+            hostile: false,
+            neutral: true,
+            home: Dimension::Infernal,
+            // Espada de ouro do clássico, contida como os demais.
+            damage: 5.0,
+            attack_range: 1.7,
+            attack_cooldown_secs: 1.0,
+            aggro_range: 16.0,
+            burns_in_day: false,
+            xp: (5, 5),
+            // O clássico não dropa nada (só equipamento, raro).
+            drop: (ITEM_GOLD_NUGGET, 0, 0),
+            extra_drop: None,
+        },
+        MobKind::PiglinBrute => MobDef {
+            kind,
+            name: "piglin bruto",
+            max_health: 50.0,
+            speed: 3.2,
+            half_width: 0.35,
+            height: 1.95,
+            hostile: true,
+            neutral: false,
+            home: Dimension::Infernal,
+            // Machado de ouro: dano 13 do clássico.
+            damage: 13.0,
+            attack_range: 1.9,
+            attack_cooldown_secs: 1.2,
+            aggro_range: 20.0,
+            burns_in_day: false,
+            xp: (20, 20),
+            drop: (ITEM_GOLD_NUGGET, 0, 0),
+            extra_drop: None,
+        },
+        MobKind::Hoglin => MobDef {
+            kind, name: "hoglin", max_health: 40.0, speed: 3.4,
+            half_width: 0.7, height: 1.4, hostile: true, neutral: false,
+            home: Dimension::Infernal, damage: 9.0, attack_range: 1.9,
+            attack_cooldown_secs: 1.0, aggro_range: 16.0,
+            burns_in_day: false, xp: (5, 5),
+            drop: (ITEM_RAW_PORK, 2, 4), extra_drop: Some((ITEM_LEATHER, 0, 1)),
+        },
+        MobKind::Zoglin => MobDef {
+            kind, name: "zoglin", max_health: 40.0, speed: 3.4,
+            half_width: 0.7, height: 1.4, hostile: true, neutral: false,
+            home: Dimension::Infernal, damage: 8.0, attack_range: 1.9,
+            attack_cooldown_secs: 1.0, aggro_range: 16.0,
+            burns_in_day: false, xp: (5, 5),
+            drop: (ITEM_ROTTEN_FLESH, 1, 3), extra_drop: None,
+        },
+        MobKind::Strider => MobDef {
+            kind, name: "strider", max_health: 20.0, speed: 2.2,
+            half_width: 0.45, height: 1.7, hostile: false, neutral: false,
+            home: Dimension::Infernal, damage: 0.0, attack_range: 0.0,
+            attack_cooldown_secs: 0.0, aggro_range: 0.0,
+            burns_in_day: false, xp: (1, 3),
+            drop: (crate::item::ITEM_STRING, 2, 5), extra_drop: None,
+        },
+        MobKind::CaveSpider => MobDef {kind,name:"aranha das cavernas",max_health:12.,half_width:0.35,height:0.5,
+            drop:(crate::item::ITEM_STRING,0,2),extra_drop:None,..mob_def(MobKind::Spider)},
         MobKind::Spider => MobDef {
             kind,
             name: "aranha",
@@ -283,9 +615,28 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             aggro_range: 0.0,
             burns_in_day: false,
             xp: (1, 3),
-            drop: (crate::item::ITEM_RAW_RABBIT, 0, 1),
+            drop: (crate::item::ITEM_RAW_RABBIT, 1, 1),
             // Pé raro: sorteio especial em death_loot_all (10%).
             extra_drop: Some((crate::item::ITEM_RABBIT_FOOT, 1, 1)),
+        },
+        MobKind::Creeper => MobDef {
+            kind, name: "creeper", max_health: 20.0, speed: 2.45,
+            half_width: 0.30, height: 1.70, hostile: true, neutral: false,
+            home: Dimension::Overworld, damage: 0.0, attack_range: 0.0,
+            attack_cooldown_secs: 0.0, aggro_range: 16.0,
+            burns_in_day: false, xp: (5, 5),
+            drop: (crate::item::ITEM_GUNPOWDER, 0, 2),
+            extra_drop: None,
+        },
+        MobKind::Stray=>MobDef{kind,name:"esqueleto errante",height:1.99,..mob_def(MobKind::Skeleton)},
+        MobKind::Skeleton => MobDef {
+            kind, name: "esqueleto", max_health: 20.0, speed: 2.5,
+            half_width: 0.30, height: 2.0, hostile: true, neutral: false,
+            home: Dimension::Overworld, damage: 0.0, attack_range: 0.0,
+            attack_cooldown_secs: 0.0, aggro_range: 18.0,
+            burns_in_day: true, xp: (5, 5),
+            drop: (crate::item::ITEM_BONE, 0, 2),
+            extra_drop: Some((crate::item::ITEM_ARROW, 0, 2)),
         },
         MobKind::WitherSkeleton => MobDef {
             kind,
@@ -326,14 +677,143 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             drop: (crate::item::ITEM_GHAST_TEAR, 1, 1),
             extra_drop: Some((crate::item::ITEM_GUNPOWDER, 0, 1)),
         },
+        MobKind::Camel => MobDef {
+            kind, name: "camelo", max_health: crate::mobs_novos::CAMEL_HEALTH,
+            speed: 2.2, half_width: 0.85, height: 2.375,
+            hostile: false, neutral: false, home: Dimension::Overworld,
+            damage: 0.0, attack_range: 0.0, attack_cooldown_secs: 0.0,
+            aggro_range: 0.0, burns_in_day: false, xp: (1, 3),
+            // Sem drop próprio; a sela volta pelo caminho do porco.
+            drop: (crate::item::ITEM_BONE, 0, 0), extra_drop: None,
+        },
+        MobKind::Sniffer => MobDef {
+            kind, name: "farejador", max_health: crate::mobs_novos::SNIFFER_HEALTH,
+            speed: 1.8, half_width: 0.95, height: 1.75,
+            hostile: false, neutral: false, home: Dimension::Overworld,
+            damage: 0.0, attack_range: 0.0, attack_cooldown_secs: 0.0,
+            aggro_range: 0.0, burns_in_day: false, xp: (1, 3),
+            drop: (crate::item::ITEM_BONE, 0, 0), extra_drop: None,
+        },
+        MobKind::Bogged => MobDef {
+            kind, name: "bogged", max_health: crate::mobs_novos::BOGGED_HEALTH,
+            ..mob_def(MobKind::Skeleton)
+        },
+        MobKind::Creaking => MobDef {
+            kind, name: "creaking", max_health: crate::mobs_novos::CREAKING_HEALTH,
+            speed: 3.4, half_width: 0.45, height: 2.7,
+            hostile: true, neutral: false, home: Dimension::Overworld,
+            damage: crate::mobs_novos::CREAKING_DAMAGE, attack_range: 1.9,
+            attack_cooldown_secs: 1.0, aggro_range: 32.0,
+            burns_in_day: false, xp: (0, 0),
+            drop: (crate::item::ITEM_BONE, 0, 0), extra_drop: None,
+        },
+        MobKind::Allay => MobDef {
+            kind, name: "allay", max_health: crate::mobs_restantes::ALLAY_HEALTH,
+            speed: crate::mobs_restantes::ALLAY_FLY_SPEED, half_width: 0.3, height: 0.6,
+            hostile: false, neutral: false, home: Dimension::Overworld,
+            damage: 0.0, attack_range: 0.0, attack_cooldown_secs: 0.0,
+            aggro_range: 0.0, burns_in_day: false, xp: (1, 3),
+            // Sem drop próprio; item dado/coletado volta na morte.
+            drop: (crate::item::ITEM_BONE, 0, 0), extra_drop: None,
+        },
+        MobKind::Axolotl => MobDef {
+            kind, name: "axolote", max_health: crate::mobs_restantes::AXOLOTL_HEALTH,
+            speed: 2.6, half_width: 0.375, height: 0.42,
+            hostile: false, neutral: false, home: Dimension::Overworld,
+            damage: crate::mobs_restantes::AXOLOTL_DAMAGE, attack_range: 1.4,
+            attack_cooldown_secs: 1.0, aggro_range: 16.0,
+            burns_in_day: false, xp: (1, 3),
+            drop: (crate::item::ITEM_BONE, 0, 0), extra_drop: None,
+        },
+        MobKind::Turtle => MobDef {
+            kind, name: "tartaruga", max_health: crate::tartaruga::HEALTH,
+            speed: crate::tartaruga::SWIM_SPEED,
+            half_width: crate::tartaruga::HALF_WIDTH, height: crate::tartaruga::HEIGHT,
+            hostile: false, neutral: false, home: Dimension::Overworld,
+            damage: 0.0, attack_range: 0.0, attack_cooldown_secs: 0.0,
+            aggro_range: 0.0, burns_in_day: false, xp: (1, 3),
+            // Clássico: 0..=2 algas; ovo raro sai no loot próprio.
+            drop: (crate::item::ITEM_SEAGRASS, 0, 2), extra_drop: None,
+        },
+        MobKind::Dolphin => MobDef {
+            kind, name: "golfinho", max_health: crate::golfinho::HEALTH,
+            speed: crate::golfinho::CRUISE_SPEED,
+            half_width: crate::golfinho::HALF_WIDTH, height: crate::golfinho::HEIGHT,
+            hostile: false, neutral: true, home: Dimension::Overworld,
+            damage: crate::golfinho::DAMAGE, attack_range: 1.8,
+            attack_cooldown_secs: 1.0, aggro_range: 32.0,
+            burns_in_day: false, xp: (1, 3),
+            // Clássico: 0..=1 bacalhau cru.
+            drop: (crate::item::ITEM_COD, 0, 1), extra_drop: None,
+        },
+        MobKind::Fox => MobDef {
+            kind, name: "raposa", max_health: crate::raposa::HEALTH,
+            speed: crate::raposa::WALK_SPEED,
+            half_width: crate::raposa::HALF_WIDTH, height: crate::raposa::HEIGHT,
+            hostile: false, neutral: false, home: Dimension::Overworld,
+            // Mordida da caça (galinha/coelho/peixe), não do jogador.
+            damage: crate::raposa::DAMAGE, attack_range: 1.2,
+            attack_cooldown_secs: 1.0, aggro_range: 0.0,
+            burns_in_day: false, xp: (1, 3),
+            // Sem drop próprio: só o item segurado na boca.
+            drop: (crate::item::ITEM_BONE, 0, 0), extra_drop: None,
+        },
+        MobKind::PolarBear => MobDef {
+            kind, name: "urso polar", max_health: crate::urso::HEALTH,
+            speed: crate::urso::WALK_SPEED,
+            half_width: crate::urso::HALF_WIDTH, height: crate::urso::HEIGHT,
+            hostile: false, neutral: true, home: Dimension::Overworld,
+            // Golpe de defesa/revide/caça; a casca escala por
+            // dificuldade como o dos hostis.
+            damage: crate::urso::DAMAGE, attack_range: crate::urso::ATTACK_RANGE,
+            attack_cooldown_secs: 1.0, aggro_range: 32.0,
+            burns_in_day: false, xp: (1, 3),
+            // Clássico: 0..=2 bacalhau cru e 0..=2 salmão cru.
+            drop: (crate::item::ITEM_COD, 0, 2),
+            extra_drop: Some((crate::item::ITEM_SALMON, 0, 2)),
+        },
+        MobKind::Panda => MobDef {
+            kind, name: "panda", max_health: crate::panda::HEALTH,
+            speed: crate::panda::WALK_SPEED,
+            half_width: crate::panda::HALF_WIDTH, height: crate::panda::HEIGHT,
+            hostile: false, neutral: true, home: Dimension::Overworld,
+            // Mordida só do agressivo revidando; os demais fogem.
+            damage: crate::panda::DAMAGE, attack_range: crate::panda::ATTACK_RANGE,
+            attack_cooldown_secs: 1.0, aggro_range: 32.0,
+            burns_in_day: false, xp: (1, 3),
+            // Clássico: 0..=2 bambus.
+            drop: (crate::panda::ITEM_BAMBU, 0, 2), extra_drop: None,
+        },
+        MobKind::Goat => MobDef {
+            kind, name: "cabra", max_health: crate::mobs_restantes::GOAT_HEALTH,
+            speed: 2.4, half_width: 0.45, height: 1.3,
+            hostile: false, neutral: false, home: Dimension::Overworld,
+            damage: crate::mobs_restantes::GOAT_RAM_DAMAGE, attack_range: 1.6,
+            attack_cooldown_secs: 1.0, aggro_range: 0.0,
+            burns_in_day: false, xp: (1, 3),
+            // Sem drop de morte no clássico; o chifre sai na
+            // investida contra bloco sólido.
+            drop: (crate::item::ITEM_BONE, 0, 0), extra_drop: None,
+        },
     }
 }
 
 /// Tetos de entidades vivas (orçamento de CPU/GPU).
 pub const MAX_PASSIVE: usize = 8;
+pub const CHICKEN_EGG_MIN_SECS: f64 = 300.0;
+pub const CHICKEN_EGG_MAX_SECS: f64 = 600.0;
+
+fn chicken_egg_delay(seed: u64) -> f64 {
+    let mixed = (seed ^ (seed >> 29)).wrapping_mul(0x9e3779b97f4a7c15);
+    CHICKEN_EGG_MIN_SECS + ((mixed >> 32) % 301) as f64
+}
 pub const MAX_HOSTILE: usize = 12;
 /// Além disso o mob some (despawn), como no clássico.
 pub const DESPAWN_DIST: f32 = 64.0;
+/// Atração simples de curral, limitada à vizinhança carregada.
+pub const FOOD_FOLLOW_RANGE: f32 = 8.0;
+pub const FOOD_FOLLOW_MAX_DY: f32 = 2.0;
+pub const FOOD_FOLLOW_STOP_DISTANCE: f32 = 1.4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MobState {
@@ -349,10 +829,16 @@ pub enum MobState {
     Sleep,
     /// Aldeão fugindo de hostil (ou de quem bateu nele).
     Flee,
+    /// Animal comum atraído por alimento; não equivale a alimentação.
+    FollowFood,
+    FollowOwner,
+    /// Segue o par escolhido no último passo fixo de reprodução.
+    Courtship,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Mob {
+    #[cfg(feature="qa-masmorra")] pub de_gerador:bool,
     /// Identidade estável (aldeão/golem têm ID determinístico da vila;
     /// mob comum usa a seed de spawn). Save/UI de comércio usam isto.
     pub id: u64,
@@ -374,33 +860,165 @@ pub struct Mob {
     pub hurt_timer: f32,
     pub burn_timer: f32,
     pub age: f32,
+    /// Estado de reprodução do curral, separado da fauna experimental.
+    pub(crate) breeding: crate::breeding::AnimalAge,
+    pub(crate) farm_kept: bool,
+    /// Destino transitório publicado pelo scheduler, não escrito no save.
+    pub(crate) courtship_target: Option<Vec3>,
+    /// Segundos ativos até o próximo ovo; não avança em mobs congelados.
+    egg_left_secs: f64,
     /// Fase da animação de andar (pernas), avança com o movimento.
     pub walk_phase: f32,
+    /// Tempo restante fora d'água antes de sufocar, apenas lulas.
+    pub(crate) squid_air:f32,
+    pub(crate) squid_ink_pending:bool,
     /// Dados de comércio/rotina, só para aldeão.
     pub villager: Option<VillagerData>,
+    /// Idade de aldeão V84, derivada do arquivo privado de vila.
+    pub(crate) villager_baby:bool,
+    pub(crate) villager_court_target:Option<Vec3>,
     /// Centro da vila (aldeão/golem): âncora da rotina.
     pub home_center: Option<IVec3>,
+    // Origem positiva dos moradores da mansão, não inferida pela posição.
+    pub(crate) mansion_post: Option<IVec3>,
     /// Cooldown do teleporte do enderman.
     pub teleport_cooldown: f32,
     /// Cooldown do tiro do blaze.
     pub shoot_cooldown: f32,
+    creeper_fuse_secs: f32,
     /// Efeitos de poção ativos (arremessável atinge mob também).
     pub effects: EffectSet,
     /// ID do registro ecológico quando este mob é projeção do
     /// ecossistema (chave de desenvolvimento); None = mob comum.
     pub eco_id: Option<u64>,
+    sheared: bool,
+    pig_saddled: bool,
+    pub(crate) pig_controlled: bool,
+    wolf_tamed:bool,wolf_sitting:bool,wolf_collar:crate::dye_palette::DyeColor,wolf_variant:crate::wolf_variant::WolfVariant,
+    wolf_armor:Option<crate::item::ItemStack>,
+    armadillo_roll_left:f32,
+    wool_color: crate::dye_palette::DyeColor,
     rng: u64,
+    pub(crate) slime:crate::slime::State,
+    pub(crate) husk:crate::husk::Conversion,
+    cave_climbing:bool,
+    pub(crate) witch: crate::witch::Runtime,
+    witch_seen:u8,witch_route:Option<crate::village_nav::RoutePrefix>,witch_retry:f32,
+    /// Carga do raio do guardião (0..=BEAM_CHARGE_SECS).
+    pub beam_charge:f32,
+    /// Presas do evocador em voo para o chão: (posição, atraso s).
+    fangs:[(Vec3,f32);16],
+    fang_count:u8,
+    /// Alterna presas/invocação a cada conjuração do evocador.
+    cast_vex_next:bool,
+    /// Cura do zumbi aldeão em andamento (segundos restantes; 0 =
+    /// não está curando). Ao zerar, vira aldeão.
+    pub cure_timer:f32,
+    /// Camelo sentado (não anda; levanta ao apanhar/montar).
+    camel_sitting:bool,
+    /// Dash do camelo montado: tempo restante e recarga.
+    dash_left:f32,
+    dash_cooldown:f32,
+    /// Farejador: tempo até farejar de novo e farejando/escavando.
+    sniff_cooldown:f32,
+    sniff_left:f32,
+    /// Bogged já tosquiado (sem cogumelos nas costas).
+    bogged_sheared:bool,
+    /// Coração que ancora o creaking (None = sem âncora, morre).
+    creaking_heart:Option<IVec3>,
+    /// Congelado pelo olhar neste passo (modelo/olhos).
+    creaking_observed:bool,
+    /// Resina pendente: ferido/ativado, o próximo passo pede à casca
+    /// aglomerados ao redor do coração (MobOutcome::resin_hearts).
+    creaking_resin_pending:bool,
+    /// Allay: item dado pelo jogador (1) e pilha coletada.
+    allay_given:Option<crate::item::ItemStack>,
+    allay_carry:Option<crate::item::ItemStack>,
+    allay_carry_cap:u8,
+    allay_dancing:bool,
+    allay_dup_cooldown:f32,
+    /// Axolote: variante de cor, fingindo de morto e ar fora
+    /// d'água.
+    axolotl_variant:u8,
+    axolotl_play_dead:f32,
+    axolotl_air:f32,
+    /// Cabra: chifres restantes, berra, e a investida
+    /// (recarga/preparo/carga/direção travada).
+    goat_horns:u8,
+    goat_screaming:bool,
+    goat_ram_cooldown:f32,
+    goat_prepare:f32,
+    goat_ram_left:f32,
+    goat_ram_dir:Vec3,
+    goat_ram_hit:bool,
+    /// Tartaruga: praia natal (célula do ovo/spawn), grávida a
+    /// caminho de botar e tempo cavando na areia.
+    turtle_home:Option<IVec3>,
+    turtle_pregnant:bool,
+    turtle_lay_left:f32,
+    /// Golfinho: tesouro da guia (alimentado), voltando p/ perto
+    /// do jogador depois de guiar, umidade fora d'água, ar
+    /// submerso, recarga do pulo e agressor mob (None = jogador
+    /// quando bravo).
+    dolphin_guide:Option<IVec3>,
+    dolphin_return:bool,
+    dolphin_moist:f32,
+    dolphin_air:f32,
+    dolphin_leap_cooldown:f32,
+    dolphin_leap_left:f32,
+    dolphin_anger_mob:Option<u64>,
+    /// Raposa: variante, item na boca (1), confiança (filhote de
+    /// reprodução), sono diurno restante, recarga do salto de
+    /// caça, tempo até comer a comida da boca e peixe mirado
+    /// (transitório, publicado pela casca a cada passo).
+    fox_variant:crate::raposa::Variante,
+    fox_held:Option<crate::item::ItemStack>,
+    fox_trusting:bool,
+    fox_sleep_left:f32,
+    fox_pounce_cooldown:f32,
+    fox_eat_left:f32,
+    pub(crate) fox_fish:Option<(u32,Vec3)>,
+    /// Urso polar: agressor mob (None = jogador quando bravo,
+    /// padrão do `hurt`), tempo em pé do golpe e salmão mirado
+    /// (transitório, publicado pela casca a cada passo).
+    bear_anger_mob:Option<u64>,
+    bear_stand_left:f32,
+    pub(crate) bear_fish:Option<(u32,Vec3)>,
+    /// Panda: genes (principal, oculto), comida na boca com
+    /// tempo de comer sentado, tempo sentado/rolando, espirro
+    /// do filhote e agressor mob (None = jogador quando bravo).
+    panda_genes:(crate::panda::Personalidade,crate::panda::Personalidade),
+    panda_held:Option<crate::item::ItemStack>,
+    panda_eat_left:f32,
+    panda_sit_left:f32,
+    panda_roll_left:f32,
+    panda_sneeze_left:f32,
+    panda_anger_mob:Option<u64>,
+    /// Fauna infernal: ira de alarme, escambo, conversão e
+    /// brilho espectral (transitório, fauna_infernal.rs).
+    pub(crate) infernal:crate::fauna_infernal::Estado,
+    /// Cerco a vila: capitao/onda/patrulha/brilho do sino.
+    pub cerco:crate::cerco::Flags,
+    /// Corda (trela): ancora no jogador ou numa cerca.
+    pub leash:Option<crate::vela_corda::LeashAnchor>,
 }
 
 impl Mob {
     pub fn new(kind: MobKind, pos: Vec3, seed: u64) -> Self {
         Self {
-            id: seed | 1,
+            #[cfg(feature="qa-masmorra")]
+            de_gerador:false,
+            id: (seed & !(1 << 63)) | 1,
             kind,
             pos,
             vel: Vec3::ZERO,
             yaw: 0.0,
-            health: mob_def(kind).max_health,
+            health: if kind==MobKind::Panda
+                && crate::panda::fenotipo(crate::panda::gene_do_sorteio(seed),
+                    crate::panda::gene_do_sorteio(seed>>17^0x9e37))
+                    ==crate::panda::Personalidade::Fraco {
+                crate::panda::WEAK_HEALTH
+            } else { mob_def(kind).max_health },
             state: MobState::Idle,
             think_timer: 0.0,
             wander_dir: Vec3::ZERO,
@@ -409,19 +1027,133 @@ impl Mob {
             hurt_timer: 0.0,
             burn_timer: 0.0,
             age: 0.0,
+            breeding: crate::breeding::AnimalAge::Adult,
+            farm_kept: false,
+            courtship_target: None,
+            egg_left_secs: if kind == MobKind::Chicken { chicken_egg_delay(seed) } else { 0.0 },
             walk_phase: 0.0,
+            squid_air:15.,squid_ink_pending:false,
             villager: None,
+            villager_baby:false,
+            villager_court_target:None,
             home_center: None,
+            mansion_post: None,
             teleport_cooldown: 0.0,
             shoot_cooldown: 1.5,
+            creeper_fuse_secs: 0.0,
             effects: EffectSet::new(),
             eco_id: None,
+            sheared: false,
+            pig_saddled: false,pig_controlled:false,
+            wolf_tamed:false,wolf_sitting:false,wolf_collar:crate::dye_palette::DyeColor::Red,wolf_variant:crate::wolf_variant::WolfVariant::Pale,wolf_armor:None,
+            armadillo_roll_left:0.,
+            wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
+            slime:crate::slime::State::default(),husk:crate::husk::Conversion::default(),cave_climbing:false,
+            witch: crate::witch::Runtime::default(),
+            witch_seen:0,witch_route:None,witch_retry:0.,beam_charge:0.,fangs:[(Vec3::ZERO,0.);16],fang_count:0,cast_vex_next:false,cure_timer:0.,
+            camel_sitting:false,dash_left:0.,dash_cooldown:0.,
+            sniff_cooldown:crate::mobs_novos::SNIFFER_DIG_MIN_SECS,sniff_left:0.,
+            bogged_sheared:false,creaking_heart:None,creaking_observed:false,creaking_resin_pending:false,
+            allay_given:None,allay_carry:None,allay_carry_cap:64,
+            allay_dancing:false,allay_dup_cooldown:0.,
+            axolotl_variant:crate::mobs_restantes::axolotl_variant_from_roll(seed),
+            axolotl_play_dead:0.,axolotl_air:crate::mobs_restantes::AXOLOTL_AIR_SECS,
+            goat_horns:crate::mobs_restantes::goat_horns_from_roll(seed),
+            goat_screaming:crate::mobs_restantes::goat_screaming_from_roll(seed),
+            goat_ram_cooldown:6.,goat_prepare:0.,goat_ram_left:0.,
+            goat_ram_dir:Vec3::ZERO,goat_ram_hit:false,
+            turtle_home:None,turtle_pregnant:false,turtle_lay_left:0.,
+            dolphin_guide:None,dolphin_return:false,
+            dolphin_moist:crate::golfinho::MOIST_SECS,
+            dolphin_air:crate::golfinho::AIR_SECS,
+            dolphin_leap_cooldown:2.,dolphin_leap_left:0.,dolphin_anger_mob:None,
+            fox_variant:crate::raposa::Variante::Vermelha,fox_held:None,
+            fox_trusting:false,fox_sleep_left:0.,fox_pounce_cooldown:0.,
+            fox_eat_left:crate::raposa::EAT_SECS,fox_fish:None,
+            bear_anger_mob:None,bear_stand_left:0.,bear_fish:None,
+            panda_genes:(crate::panda::gene_do_sorteio(seed),
+                crate::panda::gene_do_sorteio(seed>>17^0x9e37)),
+            panda_held:None,panda_eat_left:0.,panda_sit_left:0.,
+            panda_roll_left:0.,panda_sneeze_left:crate::panda::SNEEZE_MIN_SECS
+                +((seed>>23)%70)as f32,
+            panda_anger_mob:None,
+            infernal:crate::fauna_infernal::Estado::default(),
+            cerco:crate::cerco::Flags::default(),
+            leash:None,
         }
     }
 
+    pub(crate) fn squid_record(&self)->Option<crate::squid::SquidRecord>{
+        self.kind.is_squid().then_some(crate::squid::SquidRecord{id:self.id,rng:self.rng,
+            glow:self.kind==MobKind::GlowSquid,ink_pending:self.squid_ink_pending,
+            data:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,
+                self.wander_dir.x,self.wander_dir.y,self.wander_dir.z,self.yaw,self.health,self.age,
+                self.think_timer,self.walk_phase,self.squid_air,self.aggro_timer,self.hurt_timer]})
+    }
+    pub(crate) fn from_squid_record(r:crate::squid::SquidRecord)->Self{
+        let d=r.data;let kind=if r.glow{MobKind::GlowSquid}else{MobKind::Squid};
+        let mut m=Self::new(kind,Vec3::new(d[0],d[1],d[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.vel=Vec3::new(d[3],d[4],d[5]);m.wander_dir=Vec3::new(d[6],d[7],d[8]);
+        m.yaw=d[9];m.health=d[10];m.age=d[11];m.think_timer=d[12];m.walk_phase=d[13];
+        m.squid_air=d[14];m.aggro_timer=d[15];m.hurt_timer=d[16];m.squid_ink_pending=r.ink_pending;
+        m.state=if m.aggro_timer>0.{MobState::Flee}else{MobState::Wander};
+        m
+    }
+
+    /// Sinal visual normalizado para a casca. Zero quando desarmado.
+    pub fn creeper_fuse_progress(&self) -> f32 {
+        if self.kind == MobKind::Creeper {
+            (self.creeper_fuse_secs / CREEPER_FUSE_SECS).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Inspeção do relógio de postura; None para outras espécies.
+    pub fn egg_remaining_secs(&self) -> Option<f64> {
+        (self.kind == MobKind::Chicken).then_some(self.egg_left_secs)
+    }
+
+    /// Só usado ao reconstruir uma galinha a partir de um registro validado.
+    pub(crate) fn restore_egg_remaining(&mut self, seconds: f64) {
+        if self.kind == MobKind::Chicken && seconds > 0.0 && seconds <= CHICKEN_EGG_MAX_SECS {
+            self.egg_left_secs = seconds;
+        }
+    }
+
+    pub fn is_juvenile(&self) -> bool {
+        self.villager_baby||matches!(self.breeding, crate::breeding::AnimalAge::Juvenile { .. })
+    }
+
+    pub fn visual_scale(&self) -> f32 {
+        if self.kind.is_slime(){return self.slime.size as f32;}
+        if self.is_juvenile() {
+            // Filhote de tartaruga é bem menor (0,36 x 0,12).
+            if self.kind==MobKind::Turtle{crate::tartaruga::BABY_SCALE}else{0.55}
+        } else { 1.0 }
+    }
+
     pub fn def(&self) -> MobDef {
-        mob_def(self.kind)
+        let mut def = mob_def(self.kind);
+        if self.kind.is_slime(){
+            let n=self.slime.size;
+            def.max_health=crate::slime::max_health(n);
+            // Use the same engine movement conversion used by existing mobs;
+            // Java attribute is documented and measured separately.
+            def.speed=10.*crate::slime::move_attribute(n);
+            def.damage=crate::slime::damage(self.kind,n);
+            def.xp=(n as u32,n as u32);
+        }
+        if self.kind==MobKind::Wolf&&self.wolf_tamed{def.max_health=crate::wolf::TAMED_HEALTH;def.neutral=false;}
+        if self.kind==MobKind::Panda
+            &&self.panda_personalidade()==crate::panda::Personalidade::Fraco{
+            def.max_health=crate::panda::WEAK_HEALTH;
+        }
+        let scale = self.visual_scale();
+        def.half_width *= scale;
+        def.height *= scale;
+        def
     }
 
     pub fn aabb(&self) -> Aabb {
@@ -433,6 +1165,628 @@ impl Mob {
                 self.pos.y + def.height,
                 self.pos.z + def.half_width,
             ),
+        }
+    }
+
+    pub fn pig_saddled(&self)->bool{self.pig_saddled&&self.kind==MobKind::Pig}
+    /// Sela em montaria selável (porco, camelo ou strider).
+    pub fn mount_saddled(&self)->bool{
+        self.pig_saddled&&matches!(self.kind,MobKind::Pig|MobKind::Camel|MobKind::Strider)
+    }
+    pub(crate) fn restore_pig_saddle(&mut self,saddled:bool){
+        self.pig_saddled=saddled&&matches!(self.kind,MobKind::Pig|MobKind::Camel|MobKind::Strider)
+            &&!self.is_juvenile()&&self.eco_id.is_none();
+    }
+    pub(crate) fn saddle_pig(&mut self)->bool{
+        if !matches!(self.kind,MobKind::Pig|MobKind::Camel|MobKind::Strider)||self.is_juvenile()||self.pig_saddled||self.health<=0.||self.eco_id.is_some(){return false;}
+        self.pig_saddled=true;self.farm_kept=true;true
+    }
+    // ---- Fauna infernal (fauna_infernal.rs) ----
+    /// Brilho da flecha espectral restante (s); 0 = sem brilho.
+    pub fn brilho_left(&self)->f32{self.infernal.brilho_left.max(0.)}
+    pub(crate) fn aplicar_brilho(&mut self){
+        self.infernal.brilho_left=crate::fauna_infernal::BRILHO_SECS;
+    }
+    /// Examinando lingote do escambo (modelo/olhar).
+    pub fn escambando(&self)->bool{
+        self.kind==MobKind::Piglin&&self.infernal.troca_left>0.
+    }
+    #[cfg(feature="qa-barter-escrow")]
+    fn take_barter_escrow(&mut self)->Option<crate::drops::DroppedItem>{
+        let escrow=self.infernal.escrow.take();
+        if escrow.is_some(){self.infernal.troca_left=0.;}
+        escrow.map(|e|e.drop)
+    }
+    /// Strider fora da lava treme (modelo sacode).
+    pub fn strider_tremendo(&self,world:&World)->bool{
+        self.kind==MobKind::Strider&&!sobre_lava(world,self.pos)
+    }
+    pub fn camel_sitting(&self)->bool{self.kind==MobKind::Camel&&self.camel_sitting}
+    pub fn camel_dashing(&self)->bool{self.kind==MobKind::Camel&&self.dash_left>0.}
+    pub fn sniffer_sniffing(&self)->bool{self.kind==MobKind::Sniffer&&self.sniff_left>0.}
+    pub(crate) fn set_sniff_cooldown(&mut self,secs:f32){self.sniff_cooldown=secs;}
+    pub fn bogged_sheared(&self)->bool{self.kind==MobKind::Bogged&&self.bogged_sheared}
+    pub fn creaking_heart(&self)->Option<IVec3>{
+        (self.kind==MobKind::Creaking).then_some(self.creaking_heart).flatten()
+    }
+    pub fn creaking_observed(&self)->bool{self.kind==MobKind::Creaking&&self.creaking_observed}
+    pub(crate) fn set_creaking_heart(&mut self,heart:IVec3){
+        if self.kind==MobKind::Creaking{self.creaking_heart=Some(heart);}
+    }
+    /// Filhote recém-nascido (ovo do farejador): cresce no relógio
+    /// de reprodução comum. O `until` é absoluto no relógio do
+    /// curral; quem restaura/nasce sem relógio usa um horizonte
+    /// grande e a alimentação encurta, como nos demais filhotes
+    /// restaurados sem idade conhecida.
+    pub(crate) fn make_juvenile(&mut self){
+        self.breeding=crate::breeding::AnimalAge::Juvenile{
+            until:crate::breeding::GROW_TICKS,
+        };
+    }
+    /// Tesoura no bogged: tira os cogumelos das costas (2 cogumelos,
+    /// como no clássico); só uma vez.
+    pub(crate) fn shear_bogged(&mut self)->bool{
+        if self.kind!=MobKind::Bogged||self.bogged_sheared||self.health<=0.{return false;}
+        self.bogged_sheared=true;true
+    }
+    // ---- Allay / axolote / cabra (mobs_restantes.rs) ----
+    pub fn allay_given(&self)->Option<crate::item::ItemStack>{
+        (self.kind==MobKind::Allay).then_some(self.allay_given).flatten()
+    }
+    pub fn allay_carry(&self)->Option<crate::item::ItemStack>{
+        (self.kind==MobKind::Allay).then_some(self.allay_carry).flatten()
+    }
+    pub fn allay_dancing(&self)->bool{self.kind==MobKind::Allay&&self.allay_dancing}
+    /// Entrega um item ao allay: ele passa a buscar itens iguais
+    /// no chão. `cap` é o tamanho máximo da pilha coletada
+    /// (max_stack do item, decidido pela casca com o registro).
+    pub(crate) fn give_allay_item(&mut self,stack:crate::item::ItemStack,cap:u8)->bool{
+        let Some(real_cap)=crate::farm_save::compact_carrier_capacity(stack)else{return false;};
+        if self.kind!=MobKind::Allay||self.health<=0.||self.allay_given.is_some()||cap==0{return false;}
+        let mut given=stack;given.count=1;
+        self.allay_given=Some(given);
+        self.allay_carry_cap=cap.min(real_cap);
+        self.farm_kept=true;
+        true
+    }
+    /// Replace the held item only AFTER the real selected inventory stack
+    /// passes compact-carrier validation and survival consumption succeeds.
+    /// Outer Some means transaction committed; old stack, if any, is
+    /// returned unchanged to the caller for inventory/drop delivery.
+    pub(crate) fn exchange_allay_item(&mut self,inventory:&mut crate::item::Inventory,
+        creative:bool)->Option<Option<crate::item::ItemStack>>{
+        if self.kind!=MobKind::Allay||self.health<=0.{return None;}
+        let slot=inventory.selected;
+        let stack=inventory.slots.get(slot).copied().flatten()?;
+        let cap=crate::farm_save::compact_carrier_capacity(stack)?;
+        if !creative&&!inventory.consume_from(slot,1){return None;}
+        let old=self.allay_given.replace(crate::item::ItemStack{count:1,..stack});
+        self.allay_carry_cap=cap;self.farm_kept=true;Some(old)
+    }
+    /// Mão vazia no allay: devolve o item dado (a pilha coletada
+    /// ele entrega sozinho perto do jogador).
+    pub(crate) fn take_allay_item(&mut self)->Option<crate::item::ItemStack>{
+        if self.kind!=MobKind::Allay{return None;}
+        self.allay_given.take()
+    }
+    pub(crate) fn restore_allay(&mut self,given:Option<crate::item::ItemStack>,
+        carry:Option<crate::item::ItemStack>){
+        if self.kind==MobKind::Allay{
+            self.allay_given=given;self.allay_carry=carry;
+            self.allay_carry_cap=given.or(carry).and_then(crate::farm_save::compact_carrier_capacity).unwrap_or(64);
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn restore_allay_carry(&mut self,carry:Option<crate::item::ItemStack>){
+        if self.kind==MobKind::Allay{self.allay_carry=carry;}
+    }
+    /// Duplicação com fragmento de ametista: só dançando perto
+    /// de toca-discos tocando, com recarga longa. A casca spawna
+    /// o novo allay e consome o fragmento se isto devolver true.
+    pub(crate) fn try_duplicate_allay(&mut self)->bool{
+        if self.kind!=MobKind::Allay||self.health<=0.||!self.allay_dancing
+            ||self.allay_dup_cooldown>0.{return false;}
+        self.allay_dup_cooldown=crate::mobs_restantes::ALLAY_DUPLICATE_COOLDOWN_SECS;
+        true
+    }
+    pub fn axolotl_variant(&self)->u8{self.axolotl_variant}
+    pub fn axolotl_playing_dead(&self)->bool{
+        self.kind==MobKind::Axolotl&&self.axolotl_play_dead>0.
+    }
+    pub(crate) fn set_axolotl_variant(&mut self,variant:u8){
+        if self.kind==MobKind::Axolotl{
+            self.axolotl_variant=variant.min(crate::mobs_restantes::AXOLOTL_VARIANTS-1);
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn set_axolotl_air(&mut self,secs:f32){self.axolotl_air=secs;}
+    pub fn goat_horns(&self)->u8{if self.kind==MobKind::Goat{self.goat_horns}else{0}}
+    pub fn goat_screaming(&self)->bool{self.kind==MobKind::Goat&&self.goat_screaming}
+    pub fn goat_preparing(&self)->bool{self.kind==MobKind::Goat&&self.goat_prepare>0.}
+    pub fn goat_ramming(&self)->bool{self.kind==MobKind::Goat&&self.goat_ram_left>0.}
+    #[cfg(test)]
+    pub(crate) fn set_goat_ram_cooldown(&mut self,secs:f32){self.goat_ram_cooldown=secs;}
+    pub fn turtle_home(&self)->Option<IVec3>{
+        (self.kind==MobKind::Turtle).then_some(self.turtle_home).flatten()
+    }
+    pub fn turtle_pregnant(&self)->bool{
+        self.kind==MobKind::Turtle&&self.turtle_pregnant
+    }
+    pub(crate) fn set_turtle_home(&mut self,home:IVec3){
+        if self.kind==MobKind::Turtle{self.turtle_home=Some(home);}
+    }
+    pub(crate) fn restore_turtle(&mut self,home:Option<IVec3>,pregnant:bool){
+        if self.kind==MobKind::Turtle{
+            self.turtle_home=home;self.turtle_pregnant=pregnant;
+        }
+    }
+    /// Par reprodutivo fechou: a fêmea fica grávida e volta à
+    /// praia natal p/ botar (o macho só entra em recarga).
+    pub(crate) fn make_turtle_pregnant(&mut self){
+        if self.kind==MobKind::Turtle&&!self.is_juvenile(){
+            self.turtle_pregnant=true;
+            self.turtle_lay_left=0.;
+            if self.turtle_home.is_none(){
+                self.turtle_home=Some(self.pos.block_pos());
+            }
+        }
+    }
+    pub fn dolphin_guide(&self)->Option<IVec3>{
+        (self.kind==MobKind::Dolphin).then_some(self.dolphin_guide).flatten()
+    }
+    pub fn dolphin_returning(&self)->bool{
+        self.kind==MobKind::Dolphin&&self.dolphin_return
+    }
+    pub(crate) fn set_dolphin_guide(&mut self,guide:Option<IVec3>){
+        if self.kind==MobKind::Dolphin{
+            self.dolphin_guide=guide;self.dolphin_return=false;
+        }
+    }
+    pub(crate) fn restore_dolphin(&mut self,guide:Option<IVec3>,moist_secs:f32){
+        if self.kind==MobKind::Dolphin{
+            self.dolphin_guide=guide;
+            self.dolphin_moist=moist_secs.clamp(0.,crate::golfinho::MOIST_SECS);
+        }
+    }
+    pub fn dolphin_moist_secs(&self)->f32{
+        if self.kind==MobKind::Dolphin{self.dolphin_moist.max(0.)}else{0.}
+    }
+    #[cfg(test)]
+    pub(crate) fn set_dolphin_moist(&mut self,secs:f32){self.dolphin_moist=secs;}
+    // ---- Raposa (raposa.rs) ----
+    pub fn fox_variant(&self)->crate::raposa::Variante{self.fox_variant}
+    pub fn fox_held(&self)->Option<crate::item::ItemStack>{
+        (self.kind==MobKind::Fox).then_some(self.fox_held).flatten()
+    }
+    pub fn fox_trusting(&self)->bool{self.kind==MobKind::Fox&&self.fox_trusting}
+    pub fn fox_sleeping(&self)->bool{
+        self.kind==MobKind::Fox&&self.state==MobState::Sleep
+    }
+    pub(crate) fn set_fox_variant(&mut self,variant:crate::raposa::Variante){
+        if self.kind==MobKind::Fox{self.fox_variant=variant;}
+    }
+    pub(crate) fn set_fox_held(&mut self,held:Option<crate::item::ItemStack>){
+        if self.kind==MobKind::Fox&&held.is_none_or(|s|crate::farm_save::compact_carrier_capacity(s).is_some()){
+            self.fox_held=held.map(|mut s|{s.count=1;s});
+            self.fox_eat_left=crate::raposa::EAT_SECS;
+        }
+    }
+    /// Filhote de reprodução: confia no jogador (não foge) e
+    /// persiste no curral, como no clássico.
+    pub(crate) fn make_fox_trusting(&mut self){
+        if self.kind==MobKind::Fox{
+            self.fox_trusting=true;self.farm_kept=true;
+        }
+    }
+    pub(crate) fn restore_fox(&mut self,variant:crate::raposa::Variante,
+        held:Option<crate::item::ItemStack>,trusting:bool){
+        if self.kind==MobKind::Fox{
+            self.fox_variant=variant;
+            self.fox_held=held.map(|mut s|{s.count=1;s});
+            self.fox_trusting=trusting;
+            self.fox_eat_left=crate::raposa::EAT_SECS;
+        }
+    }
+    // ---- Urso polar (urso.rs) ----
+    /// Em pé atacando (modelo levanta o tronco).
+    pub fn bear_standing(&self)->bool{
+        self.kind==MobKind::PolarBear&&self.bear_stand_left>0.
+    }
+    /// 0..=1 do gesto de ficar em pé, p/ o modelo.
+    pub fn bear_stand_progress(&self)->f32{
+        if self.kind!=MobKind::PolarBear{return 0.;}
+        (self.bear_stand_left/crate::urso::STAND_SECS).clamp(0.,1.)
+    }
+    // ---- Panda (panda.rs) ----
+    pub fn panda_genes(&self)->(crate::panda::Personalidade,crate::panda::Personalidade){
+        self.panda_genes
+    }
+    pub fn panda_personalidade(&self)->crate::panda::Personalidade{
+        crate::panda::fenotipo(self.panda_genes.0,self.panda_genes.1)
+    }
+    pub fn panda_held(&self)->Option<crate::item::ItemStack>{
+        (self.kind==MobKind::Panda).then_some(self.panda_held).flatten()
+    }
+    /// Sentado (comendo ou preguiçoso descansando): modelo senta.
+    pub fn panda_sitting(&self)->bool{
+        self.kind==MobKind::Panda&&(self.panda_held.is_some()||self.panda_sit_left>0.)
+    }
+    /// Rolando (brincalhão): 0..=1 do giro p/ o modelo.
+    pub fn panda_roll_progress(&self)->f32{
+        if self.kind!=MobKind::Panda||self.panda_roll_left<=0.{return 0.;}
+        (1.-self.panda_roll_left/1.2).clamp(0.,1.)
+    }
+    pub(crate) fn set_panda_genes(&mut self,
+        principal:crate::panda::Personalidade,oculto:crate::panda::Personalidade){
+        if self.kind!=MobKind::Panda{return;}
+        self.panda_genes=(principal,oculto);
+        // Fraco tem metade da vida; ao trocar o gene, ajusta o teto.
+        let max=self.def().max_health;
+        if self.health>max{self.health=max;}
+    }
+    pub(crate) fn restore_panda(&mut self,
+        principal:crate::panda::Personalidade,oculto:crate::panda::Personalidade){
+        self.set_panda_genes(principal,oculto);
+    }
+    #[cfg(test)]
+    pub(crate) fn set_panda_sneeze_left(&mut self,secs:f32){
+        self.panda_sneeze_left=secs;
+    }
+    pub(crate) fn restore_goat(&mut self,horns:u8,screaming:bool){
+        if self.kind==MobKind::Goat{
+            self.goat_horns=horns.min(2);self.goat_screaming=screaming;
+        }
+    }
+    /// Camelo montado: WASD relativo à câmera (como o cavalo), sem
+    /// vara; espaço dispara o dash com recarga. Um assento só —
+    /// singleplayer não tem segundo jogador para o banco de trás.
+    pub(crate) fn steer_camel(&mut self,world:&World,yaw:f32,forward:f32,side:f32,dash:bool,dt:f32){
+        if self.kind!=MobKind::Camel||!self.mount_saddled()||!dt.is_finite()||dt<=0.{return;}
+        let dt=dt.min(0.05);
+        self.pig_controlled=true;
+        self.camel_sitting=false;
+        self.dash_cooldown=(self.dash_cooldown-dt).max(0.);
+        if dash&&self.dash_cooldown<=0.&&forward>0.{
+            self.dash_left=crate::mobs_novos::CAMEL_DASH_SECS;
+            self.dash_cooldown=crate::mobs_novos::CAMEL_DASH_COOLDOWN_SECS;
+        }
+        self.dash_left=(self.dash_left-dt).max(0.);
+        let speed=if self.dash_left>0.{crate::mobs_novos::CAMEL_DASH_SPEED}
+            else{crate::mobs_novos::CAMEL_RIDE_SPEED};
+        let (sin,cos)=(yaw.sin(),yaw.cos());
+        // Frente da câmera = (-sin,-cos); direita = (cos,-sin).
+        let wish=Vec3::new(-sin*forward+cos*side,0.,-cos*forward-sin*side);
+        let wish=if wish.length()>1.{wish.normalized()}else{wish};
+        if wish.length()>0.01{self.yaw=(-wish.x).atan2(-wish.z);}
+        self.vel.x=wish.x*speed;
+        self.vel.z=wish.z*speed;
+        self.vel.y=(self.vel.y-32.*dt).max(-55.);
+        let prior=self.pos;
+        let def=self.def();
+        let (pos,vel,_,_)=move_aabb(world,self.pos,self.vel,def.half_width.max(crate::physics::PLAYER_HALF_WIDTH),
+            def.height+crate::physics::PLAYER_HEIGHT,dt,1.02);
+        self.pos=pos;self.vel=vel;
+        let moved=self.pos-prior;self.walk_phase+=moved.x.hypot(moved.z)*2.2;
+    }
+    pub(crate) fn steer_pig(&mut self,world:&World,yaw:f32,controlled:bool,dt:f32){
+        if !self.pig_saddled()||!dt.is_finite()||dt<=0.{return;}
+        let dt=dt.min(0.05);
+        // Use existing pig locomotion/collision; never interpret keys as horse movement.
+        // The ridden speed is not yet calibrated against Java nor boosted.
+        self.pig_controlled=true;
+        if controlled {self.yaw=yaw;self.vel.x=-yaw.sin()*self.def().speed;self.vel.z=-yaw.cos()*self.def().speed;}
+        else {self.vel.x=0.;self.vel.z=0.;}
+        self.vel.y=(self.vel.y-32.*dt).max(-55.);
+        let prior=self.pos;
+        let def=self.def();
+        let (pos,vel,_,_)=move_aabb(world,self.pos,self.vel,def.half_width.max(crate::physics::PLAYER_HALF_WIDTH),
+            def.height+crate::physics::PLAYER_HEIGHT,dt,0.6);
+        self.pos=pos;self.vel=vel;
+        let moved=self.pos-prior;self.walk_phase+=moved.x.hypot(moved.z)*2.2;
+    }
+    /// Strider montado: guiado pela vara de fungo distorcido
+    /// na direção da câmera (como o porco); rápido sobre a
+    /// lava, lento e tremendo fora dela. Sem vara, para.
+    pub(crate) fn steer_strider(&mut self,world:&World,yaw:f32,controlled:bool,dt:f32){
+        if self.kind!=MobKind::Strider||!self.mount_saddled()||!dt.is_finite()||dt<=0.{return;}
+        let dt=dt.min(0.05);
+        self.pig_controlled=true;
+        let na_lava=sobre_lava(world,self.pos);
+        let speed=if na_lava{4.4}else{1.4};
+        if controlled {self.yaw=yaw;self.vel.x=-yaw.sin()*speed;self.vel.z=-yaw.cos()*speed;}
+        else {self.vel.x=0.;self.vel.z=0.;}
+        // Flutua na superfície da lava em vez de afundar nela.
+        if na_lava{
+            let topo=self.pos.block_pos().y as f32;
+            self.vel.y=((topo-self.pos.y)*8.).clamp(-2.,2.);
+        }else{
+            self.vel.y=(self.vel.y-32.*dt).max(-55.);
+        }
+        let prior=self.pos;
+        let def=self.def();
+        let (pos,vel,_,_)=move_aabb(world,self.pos,self.vel,def.half_width.max(crate::physics::PLAYER_HALF_WIDTH),
+            def.height+crate::physics::PLAYER_HEIGHT,dt,0.6);
+        self.pos=pos;self.vel=vel;
+        let moved=self.pos-prior;self.walk_phase+=moved.x.hypot(moved.z)*2.2;
+    }
+    pub fn armadillo_rolled(&self)->bool{self.kind==MobKind::Armadillo&&self.armadillo_roll_left>0.}
+    pub(crate) fn armadillo_record(&self,now:u64)->Option<crate::armadillo::ArmadilloRecord>{
+        let left=|until:u64|until.saturating_sub(now).min(u16::MAX as u64)as u16;
+        let (juvenile_ticks,cooldown_ticks)=match crate::breeding::age(self,now){
+            crate::breeding::AnimalAge::Juvenile{until}=>(left(until),0),
+            crate::breeding::AnimalAge::Cooldown{until}=>(0,left(until)),
+            _=>(0,0),
+        };
+        (self.kind==MobKind::Armadillo&&self.health>0.).then_some(crate::armadillo::ArmadilloRecord{
+            id:self.id,rng:self.rng,pos:self.pos,yaw:self.yaw,health:self.health,roll_left:self.armadillo_roll_left,juvenile_ticks,cooldown_ticks})
+    }
+    pub(crate) fn from_armadillo_record(r:crate::armadillo::ArmadilloRecord,now:u64)->Self{
+        let mut m=Self::new(MobKind::Armadillo,r.pos,r.rng);m.id=r.id;m.rng=r.rng;m.yaw=r.yaw;
+        m.health=r.health;m.armadillo_roll_left=r.roll_left;
+        m.breeding=if r.juvenile_ticks>0{crate::breeding::AnimalAge::Juvenile{until:now.saturating_add(u64::from(r.juvenile_ticks))}}
+            else if r.cooldown_ticks>0{crate::breeding::AnimalAge::Cooldown{until:now.saturating_add(u64::from(r.cooldown_ticks))}}
+            else{crate::breeding::AnimalAge::Adult};
+        m.farm_kept=m.breeding!=crate::breeding::AnimalAge::Adult;m
+    }
+    pub(crate) fn armadillo_threat_tick(&mut self,threat:bool,grounded:bool,dt:f32){
+        if self.kind!=MobKind::Armadillo{return;}
+        if !grounded{self.armadillo_roll_left=0.;}
+        else if threat{self.armadillo_roll_left=crate::armadillo::CLEAR_SECS;}
+        else if self.armadillo_roll_left<=dt+1e-5{self.armadillo_roll_left=0.;}
+        else{self.armadillo_roll_left-=dt;}
+        if self.armadillo_rolled(){self.state=MobState::Idle;self.vel.x=0.;self.vel.z=0.;}
+    }
+    pub fn wolf_tamed(&self)->bool{self.kind==MobKind::Wolf&&self.wolf_tamed}
+    pub fn wolf_variant(&self)->crate::wolf_variant::WolfVariant{self.wolf_variant}
+    /// QA fixture only: natural spawning stays disabled.
+    pub fn new_wolf_variant(pos:Vec3,seed:u64,variant:crate::wolf_variant::WolfVariant)->Self{
+        let mut m=Self::new(MobKind::Wolf,pos,seed);m.wolf_variant=variant;m
+    }
+    pub fn wolf_collar(&self)->crate::dye_palette::DyeColor{self.wolf_collar}
+    pub(crate) fn set_wolf_collar(&mut self,color:crate::dye_palette::DyeColor){
+        debug_assert!(self.wolf_tamed());self.wolf_collar=color;
+    }
+    pub fn wolf_sitting(&self)->bool{self.wolf_tamed()&&self.wolf_sitting}
+    pub fn wolf_armor(&self)->Option<crate::item::ItemStack>{if self.kind==MobKind::Wolf{self.wolf_armor}else{None}}
+    pub(crate) fn wolf_equip_armor(&mut self,s:crate::item::ItemStack)->bool{
+        if !self.wolf_tamed()||self.health<=0.||self.is_juvenile()||self.eco_id.is_some()||self.wolf_armor.is_some()||!crate::wolf::valid_armor(s){return false;}
+        self.wolf_armor=Some(s);true
+    }
+    pub(crate) fn wolf_remove_armor(&mut self)->Option<crate::item::ItemStack>{
+        if !self.wolf_tamed()||self.health<=0.||self.eco_id.is_some(){return None;}
+        self.wolf_armor.take()
+    }
+    /// Java 1.21.1 Wolf.interactMob repair: same owner (singleplayer
+    /// tamed), sitting pose, damaged equipped body armor, exact scute.
+    /// Direct shrink(1) applies even in Creative. Native durability uses
+    /// remaining points, so Java's damage subtraction becomes +8.
+    #[cfg(feature="qa-wolf-armor-repair")]
+    pub(crate) fn wolf_repair_armor_held(&mut self,player:&mut crate::survival::SurvivalState,registry:&crate::item::ItemRegistry)->bool{
+        if !self.wolf_tamed()||!self.wolf_sitting()||!self.health.is_finite()||self.health<=0.
+            ||self.eco_id.is_some()||player.is_dead(){return false;}
+        let Some(mut armor)=self.wolf_armor else{return false;};
+        if !crate::wolf::valid_armor(armor)||!crate::item::persistable_stack(armor,registry){return false;}
+        let Some(left)=armor.durability else{return false;};
+        if left>=crate::wolf::ARMOR_DURABILITY{return false;}
+        let slot=player.inventory.selected;
+        let Some(scute)=player.inventory.slots.get(slot).copied().flatten()else{return false;};
+        if scute.item!=crate::item::ITEM_ARMADILLO_SCUTE||!crate::item::persistable_stack(scute,registry){return false;}
+        armor.durability=Some((left+crate::wolf::ARMOR_DURABILITY/8).min(crate::wolf::ARMOR_DURABILITY));
+        // All validation precedes the single debit; no operation afterwards
+        // can fail under exclusive ownership of the mob and inventory.
+        if !player.inventory.consume_from(slot,1){return false;}
+        self.wolf_armor=Some(armor);true
+    }
+    /// Java reads FOOD *after* consume. A last survival unit has no
+    /// components, hence the fallback nutrition=1. Creative retains FOOD.
+    #[cfg(feature="qa-wolf-health-care")]
+    pub(crate) fn wolf_heal_held(&mut self,player:&mut crate::survival::SurvivalState,registry:&crate::item::ItemRegistry)->bool {
+        if !self.wolf_tamed()||!self.health.is_finite()||self.health<=0.||self.health>=self.def().max_health
+            ||self.eco_id.is_some()||player.is_dead(){return false;}
+        let slot=player.inventory.selected;
+        let Some(stack)=player.inventory.slots.get(slot).copied().flatten()else{return false;};
+        if !crate::wolf::wolf_food(stack.item)||!crate::item::persistable_stack(stack,registry){return false;}
+        if !player.mode.is_creative()&&!player.inventory.consume_from(slot,1){return false;}
+        let nutrition=player.inventory.slots.get(slot).copied().flatten()
+            .and_then(|s|registry.get(s.item).and_then(|d|d.food).map(|f|f.hunger)).unwrap_or(1);
+        self.health=(self.health+2.*f32::from(nutrition)).min(self.def().max_health);true
+    }
+    /// The source-aware caller admits only ordinary player survival melee.
+    /// Preserve the engine's existing hit response; HP damage is absorbed
+    /// by the armor. This does not alter generic damage or other mobs.
+    #[cfg(feature="qa-wolf-armor-absorb")]
+    pub(crate) fn wolf_absorb_melee(&mut self,damage:f32,dir:Vec3,registry:&crate::item::ItemRegistry)->Option<crate::wolf::ArmorAbsorption>{
+        if !self.wolf_tamed()||!self.health.is_finite()||self.health<=0.||self.eco_id.is_some(){return None;}
+        let plan=crate::wolf::absorb_plain_melee(self.wolf_armor?,damage,registry)?;
+        self.wolf_armor=plan.remaining;
+        if self.wolf_sitting(){self.wolf_toggle_sit();}
+        self.hurt_timer=0.35;
+        let kb=Vec3::new(dir.x,0.,dir.z).normalized();
+        self.vel.x+=kb.x*6.;self.vel.z+=kb.z*6.;self.vel.y=self.vel.y.max(3.5);
+        Some(plan)
+    }
+    pub fn wolf_angered(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&self.aggro_timer>0.}
+    pub fn wolf_can_tame(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&!self.wolf_angered()&&self.health>0.}
+    pub(crate) fn wolf_attempt_tame(&mut self)->crate::wolf::WolfUse{
+        use crate::wolf::WolfUse;
+        if !self.wolf_can_tame(){return WolfUse::Ignored;}
+        // Xorshift's nonzero 64-bit cycle has a multiple of three states.
+        if self.next_rand()%3!=0{return WolfUse::Failed;}
+        self.wolf_tamed=true;self.wolf_sitting=true;self.health=crate::wolf::TAMED_HEALTH;
+        self.aggro_timer=0.;self.vel=Vec3::ZERO;self.state=MobState::Idle;
+        WolfUse::Tamed
+    }
+    pub(crate) fn wolf_toggle_sit(&mut self)->crate::wolf::WolfUse{
+        use crate::wolf::WolfUse;
+        if !self.wolf_tamed()||self.health<=0.{return WolfUse::Ignored;}
+        self.wolf_sitting=!self.wolf_sitting;self.state=MobState::Idle;
+        if self.wolf_sitting{self.vel.x=0.;self.vel.z=0.;}
+        WolfUse::OrderedSit(self.wolf_sitting)
+    }
+    pub(crate) fn wolf_record(&self)->Option<crate::wolf::WolfRecord>{
+        (self.kind==MobKind::Wolf&&self.health>0.).then_some(crate::wolf::WolfRecord{
+            id:self.id,rng:self.rng,pos:self.pos,yaw:self.yaw,health:self.health,
+            anger:self.aggro_timer,tamed:self.wolf_tamed,sitting:self.wolf_sitting,collar:self.wolf_collar,variant:self.wolf_variant,armor:self.wolf_armor})
+    }
+    pub(crate) fn from_wolf_record(r:crate::wolf::WolfRecord)->Self{
+        let mut m=Self::new(MobKind::Wolf,r.pos,r.rng);m.id=r.id;m.rng=r.rng;m.yaw=r.yaw;
+        m.health=r.health;m.aggro_timer=r.anger;m.wolf_tamed=r.tamed;m.wolf_sitting=r.sitting;m.wolf_collar=r.collar;m.wolf_variant=r.variant;m.wolf_armor=r.armor;m
+    }
+    pub fn wool_color(&self) -> crate::dye_palette::DyeColor { self.wool_color }
+
+    pub(crate) fn restore_wool_color(&mut self, color: crate::dye_palette::DyeColor) {
+        if self.kind == MobKind::Sheep && self.eco_id.is_none() { self.wool_color = color; }
+    }
+
+    pub fn is_sheared(&self) -> bool {
+        self.sheared
+    }
+
+    /// Reconstruct wool state from save or from a death event.
+    pub fn restore_sheared(&mut self, sheared: bool) {
+        self.sheared = sheared && self.kind == MobKind::Sheep && self.eco_id.is_none() && !self.is_juvenile();
+    }
+
+    pub(crate) fn take_wool(&mut self) -> Option<u8> {
+        if self.kind != MobKind::Sheep || self.sheared || self.is_juvenile()
+            || self.eco_id.is_some() || !self.health.is_finite() || self.health <= 0.0
+        {
+            return None;
+        }
+        self.sheared = true;
+        Some(1 + (self.next_rand() % 3) as u8)
+    }
+
+    pub fn new_slime(kind:MobKind,pos:Vec3,seed:u64,size:u8)->Option<Self>{
+        if !kind.is_slime()||!crate::slime::valid_size(size){return None;}
+        let mut m=Self::new(kind,pos,seed);m.slime.size=size;m.health=crate::slime::max_health(size);Some(m)
+    }
+    pub fn slime_size(&self)->Option<u8>{self.kind.is_slime().then_some(self.slime.size)}
+    pub(crate) fn dead_slime(kind:MobKind,pos:Vec3,id:u64,size:u8,rng:u64)->Option<Self>{
+        let mut m=Self::new_slime(kind,pos,rng,size)?;m.id=id;m.rng=rng;m.health=0.;Some(m)
+    }
+    pub(crate) fn split_slime(&mut self,existing:&[Mob])->Vec<Mob>{
+        if !self.kind.is_slime()||self.health>0.||self.slime.size<=1{return Vec::new();}
+        let count=crate::slime::split_count(self.slime.size,self.next_rand()as u32);
+        let mut children=Vec::with_capacity(count as usize);
+        for i in 0..count{
+            let pos=crate::slime::child_position(self.pos,self.slime.size,i);
+            let seed=loop{let seed=self.next_rand();let id=(seed&!(1<<63))|1;
+                if id!=self.id&&!existing.iter().chain(&children).any(|m:&Mob|m.id==id){break seed;}};
+            let mut child=Self::new_slime(self.kind,pos,seed,self.slime.size/2).unwrap();
+            child.yaw=self.rand_f32()*std::f32::consts::TAU;
+            children.push(child);
+        }
+        children
+    }
+    /// Armor applies only to physical attacks; no change to magic, fire or
+    /// environmental damage sources. Other species retain their prior path.
+    pub fn hurt_physical(&mut self,damage:f32,dir:Vec3)->bool{
+        let a=crate::slime::armor(self.kind,self.slime.size);
+        let effective=if a>0.{damage*(1.-(a/5.).max(a-damage/2.).min(20.)/25.)}else{damage};
+        self.hurt(effective,dir)
+    }
+
+    pub(crate) fn slime_record(&self)->Option<crate::slime::Record>{
+        (self.kind.is_slime()&&self.health>0.).then_some(crate::slime::Record{id:self.id,rng:self.rng,kind:self.kind,state:self.slime,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]})
+    }
+    pub(crate) fn from_slime_record(r:crate::slime::Record)->Self{
+        let a=r.floats;let mut m=Self::new_slime(r.kind,Vec3::new(a[0],a[1],a[2]),r.rng,r.state.size).unwrap();
+        m.id=r.id;m.rng=r.rng;m.slime=r.state;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
+        m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
+        m.wander_dir=Vec3::new(a[14],0.,a[15]);m
+    }
+    pub(crate) fn husk_record(&self)->Option<crate::husk::Record>{
+        ((self.kind==MobKind::Husk||self.husk.converted)&&self.health>0.).then_some(crate::husk::Record{id:self.id,rng:self.rng,kind:self.kind,state:self.husk,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]})
+    }
+    pub(crate) fn from_husk_record(r:crate::husk::Record)->Self{
+        let a=r.floats;let mut m=Self::new(r.kind,Vec3::new(a[0],a[1],a[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.husk=r.state;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
+        m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
+        m.wander_dir=Vec3::new(a[14],0.,a[15]);m
+    }
+    pub(crate) fn cave_spider_record(&self)->Option<crate::cave_spider::Record>{
+        (self.kind==MobKind::CaveSpider&&self.health>0.).then(||self.registro_corpo())
+    }
+    pub(crate) fn registro_corpo(&self)->crate::cave_spider::Record{
+        crate::cave_spider::Record{id:self.id,rng:self.rng,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]}
+    }
+    pub(crate) fn from_cave_spider_record(r:crate::cave_spider::Record)->Self{
+        Self::de_registro_corpo(MobKind::CaveSpider,r)
+    }
+    pub(crate) fn de_registro_corpo(kind:MobKind,r:crate::cave_spider::Record)->Self{
+        let a=r.floats;let mut m=Self::new(kind,Vec3::new(a[0],a[1],a[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
+        m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
+        m.wander_dir=Vec3::new(a[14],0.,a[15]);m
+    }
+    pub(crate) fn stray_record(&self)->Option<crate::tipped_arrow::StrayRecord>{
+        (self.kind==MobKind::Stray&&self.health>0.).then_some(crate::tipped_arrow::StrayRecord{body:crate::cave_spider::Record{id:self.id,rng:self.rng,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]},shoot:self.shoot_cooldown})
+    }
+    pub(crate) fn from_stray_record(r:crate::tipped_arrow::StrayRecord)->Self{
+        let shoot=r.shoot;let r=r.body;let a=r.floats;let mut m=Self::new(MobKind::Stray,Vec3::new(a[0],a[1],a[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
+        m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
+        m.wander_dir=Vec3::new(a[14],0.,a[15]);m.shoot_cooldown=shoot;m
+    }
+    pub(crate) fn witch_record(&self)->Option<crate::witch::Record>{
+        (self.kind==MobKind::Witch&&self.health>0.).then_some(crate::witch::Record{
+            id:self.id,rng:self.rng,runtime:self.witch,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.wander_dir.x,self.wander_dir.z],
+        })
+    }
+    pub(crate) fn from_witch_record(r:crate::witch::Record)->Self{
+        let a=r.floats;let mut m=Self::new(MobKind::Witch,Vec3::new(a[0],a[1],a[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.witch=r.runtime;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];
+        m.health=a[7];m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.wander_dir=Vec3::new(a[13],0.,a[14]);m
+    }
+
+    fn tick_witch(&mut self,world:&World,dt:f32,target:Option<crate::witch::Target>,out:&mut MobOutcome){
+        use crate::witch::*;
+        self.witch.clock+=dt;
+        if self.witch.clock+1e-6<0.05{return;}
+        self.witch.clock=(self.witch.clock-0.05).max(0.);
+        let effects=self.effects;
+        if self.witch.drink.active.is_some(){
+            if let Some(done)=self.witch.drink.tick(){crate::alchemy::apply_potion_to_mob(self,done.spec(),1.);}
+        }else{
+            let eyes=self.pos+Vec3::new(0.,1.62,0.);
+            let ctx=DrinkContext{eyes_in_water:crate::block::is_water(world.get_block(eyes.block_pos())),
+                burning_or_recent_fire:self.burn_timer>0.,health:self.health,
+                target_distance_squared:target.map(|t|(t.pos-self.pos).dot(t.pos-self.pos))};
+            if let Some(drink)=choose_drink(ctx,&effects,||self.rand_f32()){
+                self.witch.drink.begin(drink);out.witch_sounds.push((self.pos,ActionSound::Drink));
+            }
+        }
+        if let Some(target)=target{
+            let from=self.pos+Vec3::new(0.,1.52,0.);
+            let aim=target.pos+Vec3::new(0.,0.52,0.);
+            let eye=self.pos+Vec3::new(0.,1.62,0.);
+            let sight=target.pos+Vec3::new(0.,1.62,0.)-eye;
+            let visible=sight.length()>0.01&&crate::raycast::raycast_collision(world,eye,sight,sight.length()).is_none();
+            if attack_due(&mut self.witch.attack_left,&mut self.witch_seen,visible){
+                if self.witch.drink.active.is_none(){
+                    out.witch_sounds.push((self.pos,ActionSound::Throw));
+                    let predicted=target.pos+target.velocity*0.05-self.pos;
+                    let horizontal=Vec3::new(predicted.x,0.,predicted.z).length();
+                    let selected=choose_throw(horizontal,target.health,&target.effects,||self.rand_f32());
+                    let dir=Vec3::new(predicted.x,aim.y-self.pos.y+horizontal*0.2,predicted.z);
+                    let velocity=throw_velocity(dir,||((self.next_rand()>>11)as f64)*(1.0/(1u64<<53)as f64));
+                    out.projectiles.push(Projectile::splash(from,velocity,splash_item(selected))
+                        .with_origin(crate::endgame::ProjectileOrigin::Mob{kind:MobKind::Witch,id:self.id}));
+                }
+            }
+        }else{
+            self.witch_seen=0;self.witch.attack_left=0;self.witch_route=None;self.witch_retry=0.;
         }
     }
 
@@ -455,22 +1809,1982 @@ impl Mob {
         if damage <= 0.0 || self.health <= 0.0 {
             return false;
         }
+        if self.kind == MobKind::Creaking && self.creaking_heart.is_some() {
+            // O dano é desviado para o coração: bater no creaking
+            // não adianta, tem que quebrar o coração no tronco. A
+            // resina brota no tronco ao redor do coração.
+            self.hurt_timer = 0.35;
+            self.creaking_resin_pending = true;
+            return false;
+        }
+        if self.kind == MobKind::Camel {
+            self.camel_sitting = false;
+        }
         self.health -= damage;
         self.hurt_timer = 0.35;
         if self.def().neutral {
             // Apanhou: fica bravo por um tempo (clássico).
             self.aggro_timer = 20.0;
         }
+        if self.kind==MobKind::Dolphin&&self.health>0.{
+            // Bravo com quem bateu (jogador, salvo apply_mob_hits
+            // corrigir p/ o mob agressor); a guia é abandonada e
+            // o grupo inteiro revida (espalhado no passo da IA).
+            self.dolphin_anger_mob=None;
+            self.dolphin_guide=None;
+            self.dolphin_return=false;
+        }
+        if self.kind==MobKind::PolarBear&&self.health>0.{
+            // Bravo com quem bateu (jogador, salvo apply_mob_hits
+            // corrigir p/ o mob agressor); o adulto também lê
+            // esta raiva no filhote p/ defendê-lo.
+            self.bear_anger_mob=None;
+        }
+        if self.kind==MobKind::Panda&&self.health>0.{
+            // Agressivo revida quem bateu; os demais fogem dele
+            // (aggro_timer marca o agressor, a IA decide).
+            self.panda_anger_mob=None;
+            self.panda_sit_left=0.;
+            self.panda_held=None;
+            self.aggro_timer=if self.panda_personalidade()
+                ==crate::panda::Personalidade::Agressivo{20.}else{6.};
+        }
         if self.kind == MobKind::Villager {
             // Apanhou: entra em pânico e foge por um tempo.
             self.aggro_timer = 6.0;
             self.state = MobState::Flee;
+        }
+        if self.kind==MobKind::Axolotl&&self.health>0.{
+            // Finge de morto ao apanhar (mais provável com pouca
+            // vida): para, regenera e os predadores o ignoram.
+            let roll=self.next_rand();
+            let half=crate::mobs_restantes::AXOLOTL_HEALTH*0.5;
+            if (self.health<=half&&roll%2==0)||roll%4==0{
+                self.axolotl_play_dead=crate::mobs_restantes::AXOLOTL_PLAY_DEAD_SECS;
+                self.state=MobState::Idle;
+            }
+        }
+        if self.kind.is_squid(){
+            self.aggro_timer=5.;
+            self.squid_ink_pending=true;
+            if knockback_dir.length()>1e-4{self.wander_dir=knockback_dir.normalized();}
+            self.think_timer=1.;
+            self.state=MobState::Flee;
+            return self.health<=0.;
         }
         let kb = Vec3::new(knockback_dir.x, 0.0, knockback_dir.z).normalized();
         self.vel.x += kb.x * 6.0;
         self.vel.z += kb.z * 6.0;
         self.vel.y = self.vel.y.max(3.5);
         self.health <= 0.0
+    }
+
+    /// Nado contido da arena: não modifica blocos, fluxo, iluminação
+    /// nem spawn comum. Direção pseudoaleatória em 3D, propulsão em
+    /// pulsos de tentáculos, fuga e sufocamento fora d'água.
+    fn tick_squid(&mut self,world:&World,dt:f32){
+        let def=self.def();
+        let center=self.pos+Vec3::new(0.,def.height*0.5,0.);
+        let wet=crate::block::is_water(world.get_block(center.block_pos()));
+        if wet{
+            self.squid_air=15.;
+            self.think_timer-=dt;
+            if self.think_timer<=0.{
+                self.think_timer=1.+self.rand_f32()*2.;
+                let a=self.rand_f32()*std::f32::consts::TAU;
+                self.wander_dir=Vec3::new(a.cos(),self.rand_f32()-0.5,a.sin()).normalized();
+                self.state=MobState::Wander;
+            }
+            self.walk_phase=(self.walk_phase+dt*5.)%std::f32::consts::TAU;
+            let fuel=(self.walk_phase*0.5).sin().max(0.15);
+            let speed=def.speed*fuel*if self.aggro_timer>0.{1.7}else{1.};
+            let flow=crate::fluid::water_contact_body(world,self.pos,def.half_width,def.height);
+            self.vel=self.wander_dir*speed+flow;
+            if self.wander_dir.length()>1e-4{
+                self.yaw=(-self.wander_dir.x).atan2(-self.wander_dir.z);
+            }
+        }else{
+            self.squid_air-=dt;
+            if self.squid_air<=-1.{
+                self.squid_air=0.;self.health-=2.;self.hurt_timer=0.35;
+            }
+            self.vel.x*=0.75;self.vel.z*=0.75;
+            self.vel.y=(self.vel.y-32.*dt).max(-12.);
+        }
+        let next=self.pos+self.vel*dt;
+        if !world.is_resident(next.block_pos()){self.vel=Vec3::ZERO;return;}
+        let (p,v,_,hit)=move_aabb(world,self.pos,self.vel,def.half_width,def.height,dt,0.);
+        self.pos=p;self.vel=v;
+        if hit{self.think_timer=0.;}
+    }
+
+
+    /// Duracao ativa do raio: guardiao 80 ticks (4s), anciao 60 (3s).
+    fn beam_active_duration(&self)->f32{
+        if self.kind==MobKind::ElderGuardian{3.0}else{BEAM_CHARGE_SECS}
+    }
+    /// Progresso visual do raio (0 desarmado, 1 disparando).
+    pub fn beam_progress(&self)->f32{
+        if self.kind.is_guardian(){(self.beam_charge/self.beam_active_duration()).clamp(0.,1.)}else{0.}
+    }
+
+    /// Guardião/ancião: nada em 3D, mantém distância de tiro, carrega
+    /// o raio com linha de vista e dispara dano mágico; ancião ainda
+    /// irradia fadiga de mineração. Fora d'água sufoca como a lula.
+    fn tick_guardian(&mut self,world:&World,dt:f32,player_pos:Vec3,player_targetable:bool,out:&mut MobOutcome){
+        let def=self.def();
+        let center=self.pos+Vec3::new(0.,def.height*0.5,0.);
+        let wet=crate::block::is_water(world.get_block(center.block_pos()));
+        let to_player=player_pos+Vec3::new(0.,0.9,0.)-center;
+        let dist=to_player.length();
+        // Aura do ancião: fadiga III por 5 min dentro de 50 blocos.
+        if self.kind==MobKind::ElderGuardian&&player_targetable&&dist<=50.{
+            out.player_mining_fatigue_secs=out.player_mining_fatigue_secs.max(300.);
+        }
+        if wet{
+            self.squid_air=15.;
+            // Raio: carrega com vista limpa até 15 blocos; perder a
+            // vista ou o alcance descarrega (dá para se esconder).
+            let sees=player_targetable&&dist<=15.&&dist>0.1
+                &&voxel_los(world,center,player_pos+Vec3::new(0.,0.9,0.));
+            if sees{
+                self.state=MobState::Chase;
+                self.beam_charge+=dt;
+                out.guardian_beams.push((center,player_pos+Vec3::new(0.,0.9,0.),self.beam_progress()));
+                if self.beam_charge>=self.beam_active_duration(){
+                    self.beam_charge=0.;
+                    out.add_player_strike(PlayerStrike{
+                        source:center,damage:def.damage,
+                        knockback:Vec3::ZERO,wither_secs:0.,
+                        husk_unarmed:false,cave_spider_bite:false,
+                    });
+                }
+            }else{
+                // Perder vista/alcance cancela a carga na hora (o goal
+                // Java perde o alvo e o raio ativo); nada de reusar
+                // carga parcial ao readquirir. Auditoria dot db07dad6.
+                self.beam_charge=0.;
+            }
+            // Nado: aproxima até a faixa de tiro, recua se colado;
+            // sem alvo, patrulha ao redor do centro do monumento.
+            self.think_timer-=dt;
+            let wish=if player_targetable&&dist<=def.aggro_range{
+                if dist>10.{to_player.normalized()}
+                else if dist<5.{to_player.normalized()*-1.}
+                else{Vec3::new(-to_player.z,0.,to_player.x).normalized()}
+            }else{
+                if self.think_timer<=0.{
+                    self.think_timer=1.5+self.rand_f32()*2.;
+                    let a=self.rand_f32()*std::f32::consts::TAU;
+                    self.wander_dir=Vec3::new(a.cos(),(self.rand_f32()-0.5)*0.6,a.sin()).normalized();
+                    self.state=MobState::Wander;
+                }
+                let mut dir=self.wander_dir;
+                if let Some(home)=self.home_center{
+                    let home_pos=Vec3::new(home.x as f32+0.5,home.y as f32+6.,home.z as f32+0.5);
+                    if (home_pos-center).length()>24.{dir=(home_pos-center).normalized();}
+                }
+                dir
+            };
+            let flow=crate::fluid::water_contact_body(world,self.pos,def.half_width,def.height);
+            self.vel=wish*def.speed+flow;
+            if wish.length()>1e-4{self.yaw=(-wish.x).atan2(-wish.z);}
+            self.walk_phase=(self.walk_phase+dt*4.)%std::f32::consts::TAU;
+        }else{
+            self.beam_charge=0.;
+            self.squid_air-=dt;
+            if self.squid_air<=-1.{self.squid_air=0.;self.health-=2.;self.hurt_timer=0.35;}
+            self.vel.x*=0.75;self.vel.z*=0.75;
+            self.vel.y=(self.vel.y-32.*dt).max(-12.);
+        }
+        let next=self.pos+self.vel*dt;
+        if !world.is_resident(next.block_pos()){self.vel=Vec3::ZERO;return;}
+        let (p,v,_,hit)=move_aabb(world,self.pos,self.vel,def.half_width,def.height,dt,0.);
+        self.pos=p;self.vel=v;
+        if hit{self.think_timer=0.;}
+    }
+
+    /// Afogado na água: nada em 3D rumo ao jogador (percebe de
+    /// longe submerso, como no clássico) e golpeia corpo a corpo;
+    /// sem alvo, patrulha ao redor do centro da ruína. Fora d'água
+    /// quem anda é o tick genérico (zumbi terrestre).
+    fn tick_drowned(&mut self,world:&World,dt:f32,player_pos:Vec3,player_targetable:bool,out:&mut MobOutcome){
+        let def=self.def();
+        let center=self.pos+Vec3::new(0.,def.height*0.5,0.);
+        let to_player=player_pos+Vec3::new(0.,0.9,0.)-center;
+        let dist=to_player.length();
+        self.attack_cooldown=(self.attack_cooldown-dt).max(0.);
+        let wish=if player_targetable&&dist<=def.aggro_range&&dist>0.1{
+            self.state=MobState::Chase;
+            if dist<=def.attack_range+0.6&&self.attack_cooldown<=0.{
+                self.attack_cooldown=def.attack_cooldown_secs;
+                let dir=to_player.normalized();
+                out.add_player_strike(PlayerStrike{
+                    source:self.pos,damage:def.damage,
+                    knockback:Vec3::new(dir.x,0.,dir.z).normalized()*5.+Vec3::new(0.,2.,0.),
+                    wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
+                });
+            }
+            to_player.normalized()
+        }else{
+            self.state=MobState::Wander;
+            self.think_timer-=dt;
+            if self.think_timer<=0.{
+                self.think_timer=1.5+self.rand_f32()*2.;
+                let a=self.rand_f32()*std::f32::consts::TAU;
+                self.wander_dir=Vec3::new(a.cos(),(self.rand_f32()-0.5)*0.6,a.sin()).normalized();
+            }
+            let mut dir=self.wander_dir;
+            if let Some(home)=self.home_center{
+                let home_pos=Vec3::new(home.x as f32+0.5,home.y as f32+2.,home.z as f32+0.5);
+                if (home_pos-self.pos).length()>16.{dir=(home_pos-self.pos).normalized();}
+            }
+            dir
+        };
+        let flow=crate::fluid::water_contact_body(world,self.pos,def.half_width,def.height);
+        self.vel=wish*def.speed+flow;
+        if wish.length()>1e-4{self.yaw=(-wish.x).atan2(-wish.z);}
+        self.walk_phase=(self.walk_phase+dt*8.)%std::f32::consts::TAU;
+        if !world.is_resident(self.pos.block_pos()){self.vel=Vec3::ZERO;return;}
+        let (p,v,_,hit)=move_aabb(world,self.pos,self.vel,def.half_width,def.height,dt,0.);
+        self.pos=p;self.vel=v;
+        if hit{self.think_timer=0.;}
+    }
+
+    /// Começa a cura do zumbi aldeão (clássico): exige fraqueza
+    /// ativa (poção arremessável) e maçã dourada na mão. Devolve
+    /// true se a cura começou (o chamador consome a maçã).
+    pub fn try_start_cure(&mut self,held:crate::item::ItemId)->bool{
+        if self.kind!=MobKind::ZombieVillager||self.cure_timer>0.||self.health<=0.{
+            return false;
+        }
+        if held!=crate::item::ITEM_GOLDEN_APPLE{
+            return false;
+        }
+        if !self.effects.has(crate::alchemy::EffectKind::Weakness){
+            return false;
+        }
+        // 2 a 4 minutos (clássico: 3-5, encurtado p/ o ritmo daqui).
+        self.cure_timer=120.+(self.id%121)as f32;
+        true
+    }
+
+    /// Avança a cura; ao terminar, vira aldeão sem profissão
+    /// ancorado onde está (persistente como os da vila).
+    fn tick_cure(&mut self,dt:f32){
+        if self.kind!=MobKind::ZombieVillager||self.cure_timer<=0.{
+            return;
+        }
+        self.cure_timer-=dt;
+        if self.cure_timer>0.{
+            return;
+        }
+        self.cure_timer=0.;
+        self.kind=MobKind::Villager;
+        self.health=mob_def(MobKind::Villager).max_health;
+        self.state=MobState::Idle;
+        self.aggro_timer=0.;
+        let home=self.home_center.unwrap_or_else(||self.pos.block_pos());
+        let at=self.pos.block_pos();
+        self.villager=Some(crate::village::VillagerData::new(None,at,home,at,home));
+        self.home_center=Some(home);
+    }
+
+    /// Vex: voa direto ao jogador atravessando paredes (clássico),
+    /// com balanço senoidal; morde no alcance e some sozinho quando
+    /// o tempo de invocação acaba (30–90 s pela seed).
+    fn tick_vex(&mut self,world:&World,dt:f32,player_pos:Vec3,player_targetable:bool,out:&mut MobOutcome){
+        let def=self.def();
+        let lifetime=30.+(self.id%61)as f32;
+        if self.age>lifetime{self.health=0.;return;}
+        let target=player_pos+Vec3::new(0.,0.9,0.);
+        let to=target-(self.pos+Vec3::new(0.,0.4,0.));
+        let dist=to.length();
+        if player_targetable&&dist<=def.aggro_range{
+            self.state=MobState::Chase;
+            let bob=(self.age*6.).sin()*1.6;
+            let wish=to.normalized();
+            self.vel=wish*def.speed+Vec3::new(0.,bob,0.);
+            self.yaw=(-wish.x).atan2(-wish.z);
+            if dist<=def.attack_range&&self.attack_cooldown<=0.{
+                self.attack_cooldown=def.attack_cooldown_secs;
+                out.add_player_strike(PlayerStrike{
+                    source:self.pos,damage:def.damage,
+                    knockback:Vec3::new(wish.x,0.,wish.z).normalized()*5.+Vec3::new(0.,2.,0.),
+                    wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
+                });
+            }
+        }else{
+            self.state=MobState::Wander;
+            self.think_timer-=dt;
+            if self.think_timer<=0.{
+                self.think_timer=1.5+self.rand_f32()*2.;
+                let a=self.rand_f32()*std::f32::consts::TAU;
+                self.wander_dir=Vec3::new(a.cos(),(self.rand_f32()-0.5)*0.8,a.sin()).normalized();
+            }
+            let mut dir=self.wander_dir;
+            if let Some(home)=self.home_center{
+                let home_pos=Vec3::new(home.x as f32+0.5,home.y as f32+6.,home.z as f32+0.5);
+                if (home_pos-self.pos).length()>20.{dir=(home_pos-self.pos).normalized();}
+            }
+            self.vel=dir*def.speed*0.5;
+            if dir.length()>1e-4{self.yaw=(-dir.x).atan2(-dir.z);}
+        }
+        self.walk_phase=(self.walk_phase+dt*10.)%std::f32::consts::TAU;
+        let next=self.pos+self.vel*dt;
+        if world.is_resident(next.block_pos()){self.pos=next;}
+    }
+
+    /// Presas do evocador: avançam o atraso; ao morder, dano mágico
+    /// em quem estiver sobre a presa. Publica as ativas p/ a casca.
+    /// Allay: voa com colisão (não atravessa parede como o vex).
+    /// Com item dado, busca itens iguais no chão, coleta até
+    /// encher a pilha e entrega perto do jogador; sem item,
+    /// paira passeando perto de onde está (ou do jogador, se já
+    /// recebeu item alguma vez — farm_kept). Dança perto de
+    /// toca-discos tocando (`jukebox` é a posição dele).
+    fn tick_allay(&mut self,world:&World,dt:f32,player_pos:Vec3,
+        jukebox:Option<Vec3>,ground:&mut Vec<crate::drops::DroppedItem>){
+        use crate::mobs_restantes as mr;
+        self.allay_dup_cooldown=(self.allay_dup_cooldown-dt).max(0.);
+        self.allay_dancing=jukebox.is_some_and(|pos|
+            (pos-self.pos).length()<=mr::ALLAY_DANCE_RANGE);
+        let center=self.pos+Vec3::new(0.,0.3,0.);
+        // Alvo de coleta: item igual mais perto, com espaço na pilha.
+        let mut target:Option<Vec3>=None;
+        let mut speed=mr::ALLAY_FLY_SPEED;
+        if let Some(given)=self.allay_given.filter(|s|crate::farm_save::compact_carrier_capacity(*s).is_some()){
+            let carry_count=self.allay_carry.map_or(0,|c|c.count);
+            if carry_count<self.allay_carry_cap&&self.allay_carry.is_none_or(|c|c.item==given.item&&crate::farm_save::compact_carrier_capacity(c).is_some()){
+                let mut best:Option<(usize,f32)>=None;
+                for (i,drop) in ground.iter().enumerate(){
+                    if drop.stack.item!=given.item||drop.pickup_delay>0.
+                        ||crate::farm_save::compact_carrier_capacity(drop.stack).is_none(){continue;}
+                    let dist=(drop.pos-center).length();
+                    if dist<=mr::ALLAY_SEARCH_RANGE
+                        &&best.is_none_or(|(_,d)|dist<d){
+                        best=Some((i,dist));
+                    }
+                }
+                if let Some((i,dist))=best{
+                    if dist<1.3{
+                        // Coleta o que cabe; o resto fica no chão.
+                        let room=self.allay_carry_cap-carry_count;
+                        let take=room.min(ground[i].stack.count);
+                        if take>0{
+                            match &mut self.allay_carry{
+                                Some(carry)=>carry.count+=take,
+                                None=>{
+                                    let mut stack=ground[i].stack;
+                                    stack.count=take;
+                                    self.allay_carry=Some(stack);
+                                }
+                            }
+                            ground[i].stack.count-=take;
+                            if ground[i].stack.count==0{ground.swap_remove(i);}
+                        }
+                    }else{
+                        target=Some(ground[i].pos);
+                        speed=mr::ALLAY_COLLECT_SPEED;
+                    }
+                }
+            }
+        }
+        if target.is_none()&&(self.allay_given.is_some()||self.allay_carry.is_some()){
+                // Mesmo sem item dado, a pilha antiga tem de voltar
+                // intacta; nunca misturar com o novo item-alvo.
+                let deliver_at=player_pos+Vec3::new(0.,1.2,0.);
+                if self.allay_carry.is_some(){
+                    if (deliver_at-center).length()<2.2{
+                        if let Some(carry)=self.allay_carry.take(){
+                            let mut drop=crate::drops::DroppedItem::new(
+                                carry,center,
+                                (deliver_at-center).normalized()*2.5
+                                    +Vec3::new(0.,1.2,0.));
+                            drop.pickup_delay=0.;
+                            ground.push(drop);
+                        }
+                    }else{
+                        target=Some(deliver_at);
+                        speed=mr::ALLAY_COLLECT_SPEED;
+                    }
+                }else if (deliver_at-center).length()>3.5{
+                    target=Some(deliver_at);
+                }
+        }
+        if target.is_none()&&self.allay_dancing{
+            // Dançando: gira/balança no lugar perto do toca-discos.
+            if let Some(pos)=jukebox{
+                let a=self.age*2.4;
+                target=Some(pos+Vec3::new(a.cos()*2.2,1.6+(self.age*5.).sin()*0.35,a.sin()*2.2));
+                speed=mr::ALLAY_FLY_SPEED*0.8;
+            }
+        }
+        if target.is_none(){
+            // Passeio pairando ao redor da âncora.
+            self.think_timer-=dt;
+            if self.think_timer<=0.{
+                self.think_timer=2.+self.rand_f32()*3.;
+                let a=self.rand_f32()*std::f32::consts::TAU;
+                self.wander_dir=Vec3::new(a.cos(),(self.rand_f32()-0.5)*0.7,a.sin()).normalized();
+                self.state=MobState::Wander;
+            }
+            let anchor=if self.farm_kept{player_pos}else{self.pos};
+            if (anchor-center).length()>24.{
+                target=Some(anchor+Vec3::new(0.,2.,0.));
+            }else{
+                target=Some(center+self.wander_dir*4.);
+                speed=mr::ALLAY_FLY_SPEED*0.55;
+            }
+        }
+        let to=target.unwrap()-center;
+        let dist=to.length();
+        let wish=if dist>0.25{to.normalized()*speed.min(dist*2.2+0.6)}else{Vec3::ZERO};
+        // Suaviza a velocidade (voo com inércia leve).
+        self.vel=self.vel+(wish-self.vel)*(dt*4.).min(1.);
+        if wish.length()>0.2{self.yaw=(-wish.x).atan2(-wish.z);}
+        self.walk_phase=(self.walk_phase+dt*9.)%std::f32::consts::TAU;
+        if !world.is_resident(self.pos.block_pos()){self.vel=Vec3::ZERO;return;}
+        let def=self.def();
+        let (pos,vel,_,hit)=move_aabb(world,self.pos,self.vel,def.half_width,def.height,dt,1.02);
+        self.pos=pos;self.vel=vel;
+        if hit{self.think_timer=0.;self.vel.y=self.vel.y.max(1.6);}
+    }
+
+    /// Axolote: nada em 3D, caça aquáticos do retrato do passo
+    /// (`prey`: id, posição, tipo, vida), finge de morto parado
+    /// regenerando e sufoca fora d'água depois do ar acabar.
+    #[allow(clippy::too_many_arguments)]
+    fn tick_axolotl(&mut self,world:&World,dt:f32,player_pos:Vec3,
+        prey:&[(u64,Vec3,MobKind,f32)],out:&mut MobOutcome){
+        use crate::mobs_restantes as mr;
+        let def=self.def();
+        let center=self.pos+Vec3::new(0.,def.height*0.5,0.);
+        let wet=crate::block::is_water(world.get_block(center.block_pos()));
+        self.attack_cooldown=(self.attack_cooldown-dt).max(0.);
+        if wet{self.axolotl_air=mr::AXOLOTL_AIR_SECS;}
+        if self.axolotl_play_dead>0.{
+            self.axolotl_play_dead=(self.axolotl_play_dead-dt).max(0.);
+            self.state=MobState::Idle;
+            // Regenera fingindo de morto (1 a cada 2 s).
+            self.health=(self.health+dt*0.5).min(def.max_health);
+            self.vel=self.vel*0.8;
+            if wet{self.vel.y=(self.vel.y-dt*1.5).max(-0.8);}
+            else{self.vel.y=(self.vel.y-32.*dt).max(-12.);}
+            if world.is_resident(self.pos.block_pos()){
+                let (pos,vel,_,_)=move_aabb(world,self.pos,self.vel,def.half_width,def.height,dt,0.);
+                self.pos=pos;self.vel=vel;
+            }
+            return;
+        }
+        if !wet{
+            self.axolotl_air-=dt;
+            if self.axolotl_air<=-1.{
+                self.axolotl_air=0.;self.health-=2.;self.hurt_timer=0.35;
+            }
+            // Se debate no seco, sem andar de verdade.
+            self.think_timer-=dt;
+            if self.think_timer<=0.{
+                self.think_timer=0.7+self.rand_f32();
+                let a=self.rand_f32()*std::f32::consts::TAU;
+                self.wander_dir=Vec3::new(a.cos(),0.,a.sin());
+                self.vel.y=3.2;
+            }
+            self.vel.x=self.wander_dir.x*0.8;
+            self.vel.z=self.wander_dir.z*0.8;
+            self.vel.y=(self.vel.y-32.*dt).max(-12.);
+            if world.is_resident(self.pos.block_pos()){
+                let (pos,vel,_,hit)=move_aabb(world,self.pos,self.vel,def.half_width,def.height,dt,0.6);
+                self.pos=pos;self.vel=vel;
+                if hit{self.think_timer=0.;}
+            }
+            return;
+        }
+        // Caça: presa aquática viva mais perto.
+        let target=prey.iter()
+            .filter(|(id,_,kind,hp)|*id!=self.id&&*hp>0.&&mr::axolotl_prey(*kind))
+            .map(|(id,pos,_,hp)|(*id,*pos,(*pos-center).length(),*hp))
+            .filter(|(_,_,dist,_)|*dist<=def.aggro_range)
+            .min_by(|a,b|a.2.total_cmp(&b.2));
+        let wish=if let Some((id,pos,dist,hp))=target{
+            self.state=MobState::Chase;
+            if dist<=def.attack_range+0.5&&self.attack_cooldown<=0.{
+                self.attack_cooldown=def.attack_cooldown_secs;
+                let dir=(pos-center).normalized();
+                out.mob_hits.push((id,def.damage,dir,Some(self.id)));
+                // Matou ajudando: regeneração p/ o jogador perto.
+                if hp<=def.damage&&(player_pos-center).length()<=32.{
+                    out.player_regen_secs=out.player_regen_secs.max(mr::AXOLOTL_HELP_REGEN_SECS);
+                }
+            }
+            (pos+Vec3::new(0.,0.3,0.)-center).normalized()
+        }else{
+            self.state=MobState::Wander;
+            self.think_timer-=dt;
+            if self.think_timer<=0.{
+                self.think_timer=1.5+self.rand_f32()*2.5;
+                let a=self.rand_f32()*std::f32::consts::TAU;
+                self.wander_dir=Vec3::new(a.cos(),(self.rand_f32()-0.5)*0.8,a.sin()).normalized();
+            }
+            self.wander_dir
+        };
+        let flow=crate::fluid::water_contact_body(world,self.pos,def.half_width,def.height);
+        let speed=def.speed*if self.state==MobState::Chase{1.35}else{0.8};
+        self.vel=wish*speed+flow;
+        if wish.length()>1e-4{self.yaw=(-wish.x).atan2(-wish.z);}
+        self.walk_phase=(self.walk_phase+dt*7.)%std::f32::consts::TAU;
+        if !world.is_resident(self.pos.block_pos()){self.vel=Vec3::ZERO;return;}
+        let (pos,vel,_,hit)=move_aabb(world,self.pos,self.vel,def.half_width,def.height,dt,0.);
+        self.pos=pos;self.vel=vel;
+        if hit{self.think_timer=0.;}
+    }
+
+    /// Tartaruga: nada em 3D, anda devagar em terra, grávida volta
+    /// à praia natal e cava na areia p/ botar; filhote seco procura
+    /// água; adulta em terra volta p/ a água. Cortejo/comida na mão
+    /// (decididos pelo passo) têm prioridade sobre o passeio.
+    fn tick_turtle(&mut self,world:&World,dt:f32,player_pos:Vec3,
+        courtship:Option<Vec3>,follow_food:bool,out:&mut MobOutcome){
+        let def=self.def();
+        let center=self.pos+Vec3::new(0.,def.height*0.5,0.);
+        let wet=crate::block::is_water(world.get_block(center.block_pos()))
+            ||crate::block::is_water(world.get_block(self.pos.block_pos()));
+        if self.turtle_home.is_none()&&!self.is_juvenile(){
+            self.turtle_home=Some(self.pos.block_pos());
+        }
+        // Postura: grávida, em terra, perto de casa e com areia
+        // livre — cava ~2 s e bota 1..=4 ovos.
+        if self.turtle_pregnant&&!wet{
+            if let Some(home)=self.turtle_home{
+                let (dir,dist)=toward(self.pos,block_center(home));
+                if dist<=2.5{
+                    if let Some(spot)=crate::tartaruga::lay_spot(world,home){
+                        self.state=MobState::Idle;
+                        self.vel.x=0.;self.vel.z=0.;
+                        self.vel.y=(self.vel.y-32.*dt).max(-12.);
+                        self.turtle_lay_left+=dt;
+                        self.walk_phase=(self.walk_phase+dt*9.)%std::f32::consts::TAU;
+                        if self.turtle_lay_left>=2.0{
+                            let count=crate::tartaruga::lay_count(self.next_rand());
+                            out.turtle_eggs.push((spot,count));
+                            self.turtle_pregnant=false;
+                            self.turtle_lay_left=0.;
+                        }
+                        self.move_turtle(world,dt,wet);
+                        return;
+                    }
+                }
+                let _=dir;
+            }
+        }else{
+            self.turtle_lay_left=0.;
+        }
+        // Alvo do passo, em ordem de prioridade clássica.
+        let mut target:Option<Vec3>=None;
+        if let Some(at)=courtship{
+            target=Some(at);self.state=MobState::Courtship;
+        }else if follow_food{
+            target=Some(player_pos);self.state=MobState::FollowFood;
+        }else if self.turtle_pregnant{
+            target=self.turtle_home.map(block_center);self.state=MobState::Home;
+        }else if !wet{
+            // Seca: filhote e adulta procuram água por perto.
+            target=self.nearest_water(world);
+            self.state=if target.is_some(){MobState::Wander}else{MobState::Idle};
+        }else if let Some(home)=self.turtle_home{
+            // Nadando longe demais da praia natal: volta p/ perto.
+            let (_,dist)=toward(self.pos,block_center(home));
+            if dist>48.{
+                target=Some(block_center(home));self.state=MobState::Home;
+            }
+        }
+        let wish=if let Some(at)=target{
+            let (dir,dist)=toward(self.pos,at);
+            let stop=if self.state==MobState::FollowFood{1.4}else{0.6};
+            if dist<=stop&&self.state!=MobState::Home{
+                self.state=MobState::Idle;Vec3::ZERO
+            }else if wet{
+                // Mira um pouco abaixo da superfície ao nadar p/ alvo.
+                let dy=(at.y+0.2-center.y).clamp(-1.,1.);
+                Vec3::new(dir.x,dy*0.6,dir.z).normalized()
+            }else{dir}
+        }else{
+            // Passeio: nova direção a cada decisão; em terra, pausas.
+            self.think_timer-=dt;
+            if self.think_timer<=0.{
+                self.think_timer=1.5+self.rand_f32()*2.5;
+                if !wet&&self.rand_f32()<0.45{
+                    self.wander_dir=Vec3::ZERO;self.state=MobState::Idle;
+                }else{
+                    let a=self.rand_f32()*std::f32::consts::TAU;
+                    let dy=if wet{(self.rand_f32()-0.5)*0.7}else{0.};
+                    self.wander_dir=Vec3::new(a.cos(),dy,a.sin()).normalized();
+                    self.state=MobState::Wander;
+                }
+            }
+            self.wander_dir
+        };
+        let speed=if wet{crate::tartaruga::SWIM_SPEED}
+            else{crate::tartaruga::LAND_SPEED}
+            *if self.is_juvenile(){0.8}else{1.};
+        if wet{
+            let flow=crate::fluid::water_contact_body(world,self.pos,def.half_width,def.height);
+            self.vel=wish*speed+flow;
+            // Flutua perto da superfície sem alvo vertical.
+            if wish.y.abs()<0.05{
+                self.vel.y=(self.vel.y+dt*1.2).min(0.5);
+            }
+        }else{
+            self.vel.x=wish.x*speed;
+            self.vel.z=wish.z*speed;
+            self.vel.y=(self.vel.y-32.*dt).max(-12.);
+        }
+        if wish.length()>1e-4{
+            self.yaw=(-wish.x).atan2(-wish.z);
+            self.walk_phase=(self.walk_phase+dt*if wet{7.}else{5.})
+                %std::f32::consts::TAU;
+        }
+        // Corda puxa/rompe igual à lula.
+        if let Some(anchor)=self.leash{
+            let anchor_pos=match anchor{
+                crate::vela_corda::LeashAnchor::Player=>player_pos+Vec3::new(0.,0.9,0.),
+                crate::vela_corda::LeashAnchor::Fence(at)=>
+                    Vec3::new(at.x as f32+0.5,at.y as f32+0.75,at.z as f32+0.5),
+            };
+            match crate::vela_corda::leash_pull(self.pos,anchor_pos){
+                crate::vela_corda::LeashPull::Break=>{
+                    self.leash=None;out.leash_breaks.push(self.pos);
+                }
+                crate::vela_corda::LeashPull::Pull{dir,speed_scale}=>{
+                    self.vel=self.vel+dir*(1.6*speed_scale);
+                }
+                _=>{}
+            }
+        }
+        self.move_turtle(world,dt,wet);
+    }
+
+    fn move_turtle(&mut self,world:&World,dt:f32,wet:bool){
+        let def=self.def();
+        if !world.is_resident(self.pos.block_pos()){self.vel=Vec3::ZERO;return;}
+        let step=if wet{0.}else{0.6};
+        let (pos,vel,_,hit)=move_aabb(world,self.pos,self.vel,def.half_width,def.height,dt,step);
+        self.pos=pos;self.vel=vel;
+        if hit{self.think_timer=0.;}
+    }
+
+    /// Água mais perto num anel curto (só quando seca; custo
+    /// limitado e sem alocação).
+    fn nearest_water(&self,world:&World)->Option<Vec3>{
+        let base=self.pos.block_pos();
+        let mut best:Option<(i32,Vec3)>=None;
+        for r in 1..=12i32{
+            for dz in -r..=r{
+                for dx in -r..=r{
+                    if dx.abs().max(dz.abs())!=r{continue;}
+                    for dy in [0,-1,1,-2]{
+                        let cell=IVec3::new(base.x+dx,base.y+dy,base.z+dz);
+                        if crate::block::is_water(world.get_block(cell)){
+                            let at=block_center(cell);
+                            if best.is_none_or(|(d,_)|r<d){best=Some((r,at));}
+                        }
+                    }
+                }
+            }
+            if best.is_some(){break;}
+        }
+        best.map(|(_,at)|at)
+    }
+
+
+    /// Golfinho: nada rápido em grupo, pula fora d'água p/
+    /// respirar, segue barco/nadador correndo concedendo a graça,
+    /// guia ao tesouro quando alimentado e volta p/ perto do
+    /// jogador, revida em grupo quem feriu um deles e sufoca
+    /// fora d'água depois de 2 min (chuva poupa). `pod` é o
+    /// retrato dos golfinhos do passo; `anger_pos` é a posição
+    /// do mob agressor, quando o alvo não é o jogador.
+    #[allow(clippy::too_many_arguments)]
+    fn tick_dolphin(&mut self,world:&World,dt:f32,player_pos:Vec3,
+        player_targetable:bool,player_water:crate::golfinho::PlayerWater,
+        precipitating:bool,pod:&[(u64,Vec3)],anger_pos:Option<Vec3>,
+        out:&mut MobOutcome){
+        use crate::golfinho as g;
+        let def=self.def();
+        let center=self.pos+Vec3::new(0.,def.height*0.5,0.);
+        let wet=crate::block::is_water(world.get_block(center.block_pos()))
+            ||crate::block::is_water(world.get_block(self.pos.block_pos()));
+        let head_out=!crate::block::is_water(
+            world.get_block((self.pos+Vec3::new(0.,def.height,0.)).block_pos()));
+        self.dolphin_leap_cooldown=(self.dolphin_leap_cooldown-dt).max(0.);
+        // Umidade: molhado ou sob chuva renova os 2 min; seco,
+        // conta e sufoca 1/s depois que acaba (clássico).
+        if wet||precipitating{
+            self.dolphin_moist=g::MOIST_SECS;
+        }else{
+            self.dolphin_moist-=dt;
+            if self.dolphin_moist<=-1.{
+                self.dolphin_moist=0.;self.health-=1.;self.hurt_timer=0.35;
+            }
+        }
+        // Ar: cabeça fora d'água respira; submerso demais afoga.
+        if head_out{
+            self.dolphin_air=g::AIR_SECS;
+        }else{
+            self.dolphin_air-=dt;
+            if self.dolphin_air<=-1.{
+                self.dolphin_air=0.;self.health-=1.;self.hurt_timer=0.35;
+            }
+        }
+        // Graça do Golfinho p/ quem nada correndo por perto.
+        if player_targetable{
+            let grant=g::grace_grant(player_water,(player_pos-center).length());
+            if grant>0.{
+                out.player_dolphin_grace_secs=out.player_dolphin_grace_secs.max(grant);
+            }
+        }
+        if !wet{
+            // No ar do pulo: balística, mantendo o embalo. Encalhado
+            // no seco: se debate em direção à água mais perto.
+            let below=world.is_solid(IVec3::new(
+                self.pos.x.floor() as i32,(self.pos.y-0.1).floor() as i32,
+                self.pos.z.floor() as i32));
+            if below&&self.vel.y<=0.{
+                self.think_timer-=dt;
+                if self.think_timer<=0.{
+                    self.think_timer=0.7+self.rand_f32();
+                    if let Some(at)=self.nearest_water(world){
+                        let (dir,_)=toward(self.pos,at);
+                        self.wander_dir=dir;
+                    }else{
+                        let a=self.rand_f32()*std::f32::consts::TAU;
+                        self.wander_dir=Vec3::new(a.cos(),0.,a.sin());
+                    }
+                    self.vel.y=3.4;
+                }
+                self.vel.x=self.wander_dir.x*1.6;
+                self.vel.z=self.wander_dir.z*1.6;
+            }
+            self.vel.y=(self.vel.y-32.*dt).max(-14.);
+            if self.vel.x.abs()+self.vel.z.abs()>0.1{
+                self.yaw=(-self.vel.x).atan2(-self.vel.z);
+            }
+            self.walk_phase=(self.walk_phase+dt*9.)%std::f32::consts::TAU;
+            self.move_dolphin(world,dt);
+            return;
+        }
+        // Alvo do passo, em ordem de prioridade clássica.
+        let angry=self.aggro_timer>0.;
+        let mut target:Option<Vec3>=None;
+        let mut speed=g::CRUISE_SPEED;
+        let mut stop=0.6f32;
+        if angry{
+            // Revide: mob agressor se houver, senão o jogador.
+            let at=if self.dolphin_anger_mob.is_some(){anger_pos}
+                else if player_targetable{Some(player_pos+Vec3::new(0.,0.9,0.))}
+                else{None};
+            if let Some(at)=at{
+                target=Some(at);speed=g::FAST_SPEED;stop=0.0;
+                self.state=MobState::Chase;
+                let dist=(at-center).length();
+                if dist<=def.attack_range&&self.attack_cooldown<=0.{
+                    self.attack_cooldown=def.attack_cooldown_secs;
+                    let dir=(at-center).normalized();
+                    if let Some(id)=self.dolphin_anger_mob{
+                        out.mob_hits.push((id,def.damage,dir,Some(self.id)));
+                    }else{
+                        out.add_player_strike(PlayerStrike{
+                            source:center,damage:def.damage,
+                            knockback:Vec3::new(dir.x,0.25,dir.z)*4.5,
+                            wither_secs:0.,husk_unarmed:false,
+                            cave_spider_bite:false,
+                        });
+                    }
+                }
+            }
+        }
+        if target.is_none(){
+            if let Some(guide)=self.dolphin_guide{
+                // Guia ao tesouro: nada na direção dele perto da
+                // superfície; chegou, volta p/ perto do jogador.
+                let at=block_center(guide);
+                let (_,dist)=toward(self.pos,at);
+                if dist<=g::GUIDE_ARRIVE_DIST{
+                    self.dolphin_guide=None;
+                    self.dolphin_return=true;
+                }else{
+                    target=Some(Vec3::new(at.x,center.y,at.z));
+                    speed=g::FAST_SPEED;stop=0.0;
+                    self.state=MobState::Home;
+                }
+            }
+        }
+        if target.is_none()&&self.dolphin_return{
+            let (_,dist)=toward(self.pos,player_pos);
+            if dist<=4.{
+                self.dolphin_return=false;
+            }else{
+                target=Some(player_pos+Vec3::new(0.,0.4,0.));
+                speed=g::FAST_SPEED;stop=2.5;
+                self.state=MobState::FollowOwner;
+            }
+        }
+        if target.is_none()&&player_water.followable(){
+            // Segue barco/nadador correndo ao lado (sem encostar).
+            let dist=(player_pos-center).length();
+            if dist<=g::FOLLOW_RANGE{
+                target=Some(player_pos+Vec3::new(0.,0.2,0.));
+                speed=(g::FAST_SPEED).max(dist*0.7).min(11.);
+                stop=2.2;
+                self.state=MobState::FollowOwner;
+            }
+        }
+        if target.is_none(){
+            // Coesão do grupo: longe do centro do grupo, volta.
+            let mut centroid=Vec3::ZERO;
+            let mut n=0u32;
+            for &(id,pos) in pod{
+                if id!=self.id&&(pos-self.pos).length()<=g::POD_ALERT_RADIUS{
+                    centroid=centroid+pos;n+=1;
+                }
+            }
+            if n>0{
+                centroid=centroid*(1./n as f32);
+                if (centroid-self.pos).length()>8.{
+                    target=Some(centroid);stop=3.0;
+                    self.state=MobState::Wander;
+                }
+            }
+        }
+        let wish=if let Some(at)=target{
+            let delta=at-center;
+            let dist=delta.length();
+            if dist<=stop{
+                self.state=MobState::Idle;Vec3::ZERO
+            }else{
+                delta.normalized()
+            }
+        }else{
+            // Passeio em grupo: nova direção a cada decisão, com
+            // viés p/ perto da superfície (respirar/pular).
+            self.think_timer-=dt;
+            if self.think_timer<=0.{
+                self.think_timer=1.2+self.rand_f32()*2.2;
+                let a=self.rand_f32()*std::f32::consts::TAU;
+                let mut depth=0i32;
+                while depth<24&&crate::block::is_water(world.get_block(
+                    IVec3::new(self.pos.x.floor() as i32,
+                        self.pos.y.floor() as i32+depth,
+                        self.pos.z.floor() as i32))){
+                    depth+=1;
+                }
+                let dy=if depth>5{0.55}else{(self.rand_f32()-0.5)*0.6};
+                self.wander_dir=Vec3::new(a.cos(),dy,a.sin()).normalized();
+                self.state=MobState::Wander;
+            }
+            self.wander_dir
+        };
+        // Sem ar sobrando, sobe p/ respirar antes de qualquer alvo.
+        let wish=if self.dolphin_air<30.&&!head_out{
+            Vec3::new(wish.x*0.4,1.,wish.z*0.4).normalized()
+        }else{wish};
+        let flow=crate::fluid::water_contact_body(world,self.pos,def.half_width,def.height);
+        if self.dolphin_leap_left>0.{
+            // Arco do pulo: a vertical é balística, sem o nado
+            // apagar o embalo a cada passo.
+            self.dolphin_leap_left=(self.dolphin_leap_left-dt).max(0.);
+            self.vel.x=wish.x*speed+flow.x;
+            self.vel.z=wish.z*speed+flow.z;
+            self.vel.y=(self.vel.y-32.*dt).max(-14.);
+        }else{
+            self.vel=wish*speed+flow;
+        }
+        // Pulo fora d'água: perto da superfície, em movimento e
+        // com recarga vencida — arco balístico e volta p/ água.
+        let near_surface=head_out||!crate::block::is_water(world.get_block(
+            (self.pos+Vec3::new(0.,def.height+0.8,0.)).block_pos()));
+        if near_surface&&self.dolphin_leap_cooldown<=0.
+            &&(wish.length()>0.1||self.state==MobState::FollowOwner)
+            &&self.rand_f32()<dt*0.8{
+            self.dolphin_leap_cooldown=3.+self.rand_f32()*5.;
+            self.dolphin_leap_left=0.9;
+            self.vel.y=9.2;
+            let dir=if wish.length()>0.1{wish}
+                else{Vec3::new(-self.yaw.sin(),0.,-self.yaw.cos())};
+            self.vel.x=dir.x*speed.max(5.5);
+            self.vel.z=dir.z*speed.max(5.5);
+        }
+        if wish.length()>1e-4{
+            self.yaw=(-wish.x).atan2(-wish.z);
+            self.walk_phase=(self.walk_phase+dt*8.)%std::f32::consts::TAU;
+        }
+        // Corda puxa/rompe igual à tartaruga.
+        if let Some(anchor)=self.leash{
+            let anchor_pos=match anchor{
+                crate::vela_corda::LeashAnchor::Player=>player_pos+Vec3::new(0.,0.9,0.),
+                crate::vela_corda::LeashAnchor::Fence(at)=>
+                    Vec3::new(at.x as f32+0.5,at.y as f32+0.75,at.z as f32+0.5),
+            };
+            match crate::vela_corda::leash_pull(self.pos,anchor_pos){
+                crate::vela_corda::LeashPull::Break=>{
+                    self.leash=None;out.leash_breaks.push(self.pos);
+                }
+                crate::vela_corda::LeashPull::Pull{dir,speed_scale}=>{
+                    self.vel=self.vel+dir*(1.6*speed_scale);
+                }
+                _=>{}
+            }
+        }
+        self.move_dolphin(world,dt);
+    }
+
+    fn move_dolphin(&mut self,world:&World,dt:f32){
+        let def=self.def();
+        if !world.is_resident(self.pos.block_pos()){self.vel=Vec3::ZERO;return;}
+        let (pos,vel,_,hit)=move_aabb(world,self.pos,self.vel,def.half_width,def.height,dt,0.6);
+        self.pos=pos;self.vel=vel;
+        if hit{self.think_timer=0.;}
+    }
+
+    /// Raposa: foge de lobo/jogador (confiante não foge do
+    /// jogador), segue baga na mão e o par no cortejo, caça
+    /// galinha/coelho/peixe com salto, pega item largado melhor
+    /// que o da boca largando o anterior, come a comida da boca
+    /// com o tempo, dorme de dia se estiver segura e passeia à
+    /// noite. `prey`/`wolves` são retratos do passo; o peixe
+    /// mirado vem da casca em `fox_fish`.
+    #[allow(clippy::too_many_arguments)]
+    fn tick_fox(&mut self,world:&World,dt:f32,player_pos:Vec3,
+        player_targetable:bool,is_day:bool,courtship:Option<Vec3>,
+        follow_food:bool,prey:&[(u64,Vec3)],wolves:&[Vec3],
+        ground_items:&mut Vec<crate::drops::DroppedItem>,
+        out:&mut MobOutcome){
+        use crate::raposa as r;
+        let def=self.def();
+        self.fox_pounce_cooldown=(self.fox_pounce_cooldown-dt).max(0.);
+        // Comida na boca: come depois de um tempo e se cura um pouco.
+        if self.fox_held.is_some_and(|s|r::eh_comida(s.item)&&crate::farm_save::compact_carrier_capacity(s).is_some()){
+            self.fox_eat_left-=dt;
+            if self.fox_eat_left<=0.{
+                self.fox_held=None;
+                self.health=(self.health+2.).min(def.max_health);
+            }
+        }
+        // Ameaça mais perto: lobo sempre; jogador só sem confiança
+        // e sem baga na mão (a baga atrai em vez de espantar).
+        let mut threat:Option<Vec3>=None;
+        let mut threat_dist=f32::MAX;
+        for &at in wolves{
+            let d=(at-self.pos).length();
+            if d<r::FLEE_WOLF_RANGE&&d<threat_dist{threat=Some(at);threat_dist=d;}
+        }
+        if player_targetable&&!self.fox_trusting&&!follow_food&&courtship.is_none(){
+            let d=(player_pos-self.pos).length();
+            if d<r::FLEE_PLAYER_RANGE&&d<threat_dist{threat=Some(player_pos);}
+        }
+        // Sono diurno: dorme se segura; acorda com ameaça, dano,
+        // noite, cortejo ou baga na mão.
+        if self.fox_sleep_left>0.{
+            self.fox_sleep_left-=dt;
+            if !is_day||threat.is_some()||self.hurt_timer>0.
+                ||courtship.is_some()||follow_food{
+                self.fox_sleep_left=0.;
+                if self.state==MobState::Sleep{self.state=MobState::Idle;}
+            }else{
+                self.state=MobState::Sleep;
+                self.vel.x=0.;self.vel.z=0.;
+                self.vel.y=(self.vel.y-32.*dt).max(-12.);
+                self.move_fox(world,dt,Vec3::ZERO);
+                return;
+            }
+        }
+        let mut wish=Vec3::ZERO;
+        let mut speed=r::WALK_SPEED;
+        let mut pounce=false;
+        if let Some(at)=threat{
+            // Foge da ameaça em disparada.
+            self.state=MobState::Flee;
+            let (away,_)=toward(at,self.pos);
+            wish=away;speed=r::FLEE_SPEED;
+        }else if let Some(at)=courtship{
+            self.state=MobState::Courtship;
+            let (dir,dist)=toward(self.pos,at);
+            if dist>crate::breeding::COURT_STOP_DISTANCE{wish=dir;}
+        }else if follow_food{
+            self.state=MobState::FollowFood;
+            let (dir,dist)=toward(self.pos,player_pos);
+            if dist>FOOD_FOLLOW_STOP_DISTANCE{wish=dir;}
+        }else{
+            // Caça: presa mob ou peixe mais perto no raio.
+            let mut target:Option<(Vec3,Option<u64>)>=None;
+            let mut best=r::HUNT_RANGE;
+            for &(id,at) in prey{
+                let d=(at-self.pos).length();
+                if d<best{best=d;target=Some((at,Some(id)));}
+            }
+            if let Some((_,at))=self.fox_fish{
+                let d=(at-self.pos).length();
+                if d<best{best=d;target=Some((at,None));}
+            }
+            // Item largado melhor que o da boca, perto: vai pegar.
+            let mut item_at:Option<(usize,Vec3)>=None;
+            for (i,drop) in ground_items.iter().enumerate(){
+                if drop.pickup_delay>0.||crate::farm_save::compact_carrier_capacity(drop.stack).is_none(){continue;}
+                let d=(drop.pos-self.pos).length();
+                if d<=8.&&r::quer_trocar(self.fox_held.map(|s|s.item),drop.stack.item)
+                    &&item_at.is_none_or(|(_,at)|(at-self.pos).length()>d){
+                    item_at=Some((i,drop.pos));
+                }
+            }
+            if let Some((at,prey_id))=target{
+                self.state=MobState::Chase;
+                let (dir,dist)=toward(self.pos,at);
+                wish=dir;speed=r::HUNT_SPEED;
+                if dist<=def.attack_range&&self.attack_cooldown<=0.{
+                    self.attack_cooldown=def.attack_cooldown_secs;
+                    match prey_id{
+                        Some(id)=>out.mob_hits.push((id,def.damage,dir,Some(self.id))),
+                        None=>if let Some((fish_id,_))=self.fox_fish{
+                            out.fox_fish_bites.push((fish_id,def.damage as u8));
+                        },
+                    }
+                }else if (r::POUNCE_MIN_DIST..=r::POUNCE_MAX_DIST).contains(&dist)
+                    &&self.fox_pounce_cooldown<=0.{
+                    // Salto de caça sobre a presa.
+                    pounce=true;
+                    self.fox_pounce_cooldown=r::POUNCE_COOLDOWN_SECS;
+                }
+            }else if let Some((index,at))=item_at{
+                self.state=MobState::Wander;
+                let (dir,dist)=toward(self.pos,at);
+                if dist<=r::PICKUP_RANGE{
+                    // Troca: pega 1 do largado e larga o anterior.
+                    let mut taken=ground_items[index].stack;
+                    taken.count=1;
+                    ground_items[index].stack.count-=1;
+                    if ground_items[index].stack.count==0{
+                        ground_items.swap_remove(index);
+                    }
+                    if let Some(old)=self.fox_held.replace(taken){
+                        let mut drop=crate::drops::DroppedItem::new(
+                            old,self.pos+Vec3::new(0.,0.4,0.),
+                            Vec3::new(-dir.x*1.2,1.8,-dir.z*1.2));
+                        // Não repega o que acabou de largar na troca.
+                        drop.pickup_delay=2.0;
+                        ground_items.push(drop);
+                    }
+                    self.fox_eat_left=r::EAT_SECS;
+                }else{
+                    wish=dir;speed=r::HUNT_SPEED*0.8;
+                }
+            }else if is_day{
+                // De dia, sem nada p/ fazer: cochila um tempo e
+                // passeia um pouco entre os sonos.
+                self.think_timer-=dt;
+                if self.think_timer<=0.{
+                    if self.rand_f32()<0.6{
+                        self.fox_sleep_left=15.+self.rand_f32()*25.;
+                        self.think_timer=8.+self.rand_f32()*10.;
+                    }else{
+                        self.think_timer=2.+self.rand_f32()*3.;
+                        let a=self.rand_f32()*std::f32::consts::TAU;
+                        self.wander_dir=Vec3::new(a.cos(),0.,a.sin());
+                        self.state=MobState::Wander;
+                    }
+                }
+                if self.state==MobState::Wander{wish=self.wander_dir;}
+            }else{
+                // À noite passeia/caça (a caça já foi tentada acima).
+                self.think_timer-=dt;
+                if self.think_timer<=0.{
+                    self.think_timer=1.5+self.rand_f32()*2.5;
+                    if self.rand_f32()<0.35{
+                        self.wander_dir=Vec3::ZERO;self.state=MobState::Idle;
+                    }else{
+                        let a=self.rand_f32()*std::f32::consts::TAU;
+                        self.wander_dir=Vec3::new(a.cos(),0.,a.sin());
+                        self.state=MobState::Wander;
+                    }
+                }
+                wish=self.wander_dir;
+            }
+        }
+        if wish.length()>1e-4{
+            self.yaw=(-wish.x).atan2(-wish.z);
+            self.walk_phase=(self.walk_phase+dt*speed*2.2)%std::f32::consts::TAU;
+        }
+        // Corda puxa/rompe igual à tartaruga.
+        let mut pull_dir=Vec3::ZERO;
+        if let Some(anchor)=self.leash{
+            let anchor_pos=match anchor{
+                crate::vela_corda::LeashAnchor::Player=>player_pos+Vec3::new(0.,0.9,0.),
+                crate::vela_corda::LeashAnchor::Fence(at)=>
+                    Vec3::new(at.x as f32+0.5,at.y as f32+0.75,at.z as f32+0.5),
+            };
+            match crate::vela_corda::leash_pull(self.pos,anchor_pos){
+                crate::vela_corda::LeashPull::Break=>{
+                    self.leash=None;out.leash_breaks.push(self.pos);
+                }
+                crate::vela_corda::LeashPull::Pull{dir,speed_scale}=>{
+                    pull_dir=dir*(1.6*speed_scale);
+                }
+                _=>{}
+            }
+        }
+        self.vel.x=wish.x*speed+pull_dir.x;
+        self.vel.z=wish.z*speed+pull_dir.z;
+        self.vel.y=(self.vel.y-32.*dt).max(-12.);
+        if pounce{
+            // Arco do salto: embalo p/ frente e p/ cima.
+            self.vel.x=wish.x*r::HUNT_SPEED*1.35;
+            self.vel.z=wish.z*r::HUNT_SPEED*1.35;
+            self.vel.y=6.4;
+        }
+        self.move_fox(world,dt,wish);
+    }
+
+    fn move_fox(&mut self,world:&World,dt:f32,wish:Vec3){
+        let def=self.def();
+        if !world.is_resident(self.pos.block_pos()){self.vel=Vec3::ZERO;return;}
+        let (pos,vel,on_ground,hit)=move_aabb(
+            world,self.pos,self.vel,def.half_width,def.height,dt,0.6);
+        self.pos=pos;self.vel=vel;
+        // Barrada por degrau de 1 bloco andando: pula, como os demais.
+        if hit&&on_ground&&wish.length()>0.{
+            self.vel.y=8.5;
+        }
+    }
+
+
+    /// Panda: neutro — agressivo revida quem o fere, os demais
+    /// fogem; senta e come bambu/bolo largado; personalidades
+    /// simples (preguiçoso senta e anda devagar, brincalhão
+    /// rola/pula, preocupado foge do jogador, fraco espirra
+    /// mais, marrom é só a pelagem). Filhote espirra e às vezes
+    /// dropa bola de slime no chão.
+    #[allow(clippy::too_many_arguments)]
+    fn tick_panda(&mut self,world:&World,dt:f32,player_pos:Vec3,
+        player_targetable:bool,courtship:Option<Vec3>,follow_food:bool,
+        positions:&[(u64,Vec3)],ground_items:&mut Vec<crate::drops::DroppedItem>,
+        out:&mut MobOutcome){
+        use crate::panda::{self as p, Personalidade as Pers};
+        let def=self.def();
+        let pers=self.panda_personalidade();
+        self.panda_sit_left=(self.panda_sit_left-dt).max(0.);
+        self.panda_roll_left=(self.panda_roll_left-dt).max(0.);
+        // Espirro do filhote (fraco: mais seguido e mais meleca).
+        if self.is_juvenile(){
+            self.panda_sneeze_left-=dt;
+            if self.panda_sneeze_left<=0.{
+                let span=if pers==Pers::Fraco{30.}else{
+                    p::SNEEZE_MAX_SECS-p::SNEEZE_MIN_SECS};
+                self.panda_sneeze_left=p::SNEEZE_MIN_SECS+self.rand_f32()*span;
+                let chance=if pers==Pers::Fraco{
+                    p::WEAK_SNEEZE_SLIME_PERCENT}else{p::SNEEZE_SLIME_PERCENT};
+                if self.next_rand()%100<chance{
+                    let registry=crate::item::ItemRegistry::new();
+                    let stack=crate::item::ItemStack::new(
+                        &registry,crate::item::ITEM_SLIME_BALL,1);
+                    let mut drop=crate::drops::DroppedItem::new(
+                        stack,self.pos+Vec3::new(0.,0.5,0.),
+                        Vec3::new(-self.yaw.sin()*1.2,1.6,-self.yaw.cos()*1.2));
+                    drop.pickup_delay=0.5;
+                    ground_items.push(drop);
+                }
+                // O espirro assusta o próprio filhote (pula).
+                self.vel.y=self.vel.y.max(3.5);
+            }
+        }
+        // Comendo sentado: para, mastiga e se cura um pouco.
+        if self.panda_held.is_some(){
+            self.panda_eat_left-=dt;
+            self.state=MobState::Idle;
+            self.vel.x=0.;self.vel.z=0.;
+            self.vel.y=(self.vel.y-32.*dt).max(-12.);
+            if self.panda_eat_left<=0.{
+                self.panda_held=None;
+                self.health=(self.health+2.).min(def.max_health);
+            }
+            self.move_panda(world,dt,Vec3::ZERO);
+            return;
+        }
+        // Agressor mob que sumiu: a raiva acaba.
+        let anger_pos=self.panda_anger_mob.and_then(|id|
+            positions.iter().find(|(mid,_)|*mid==id).map(|(_,pos)|*pos));
+        if self.panda_anger_mob.is_some()&&anger_pos.is_none(){
+            self.panda_anger_mob=None;self.aggro_timer=0.;
+        }
+        let mut wish=Vec3::ZERO;
+        let mut speed=p::WALK_SPEED;
+        if pers==Pers::Preguicoso{speed*=0.6;}
+        let attacker:Option<(Option<u64>,Vec3)>=if self.aggro_timer>0.{
+            match anger_pos{
+                Some(at)=>Some((self.panda_anger_mob,at)),
+                None=>player_targetable.then_some((None,player_pos)),
+            }
+        }else{None};
+        if let Some((mob_id,at))=attacker{
+            if pers==Pers::Agressivo&&!self.is_juvenile(){
+                // Revida: persegue e morde.
+                self.state=MobState::Chase;
+                let (dir,dist)=toward(self.pos,at);
+                wish=dir;speed=p::CHASE_SPEED;
+                if dist<=def.attack_range&&self.attack_cooldown<=0.{
+                    self.attack_cooldown=def.attack_cooldown_secs;
+                    match mob_id{
+                        Some(id)=>out.mob_hits.push((id,def.damage,dir,Some(self.id))),
+                        None=>out.add_player_strike(PlayerStrike{
+                            source:self.pos,damage:def.damage,
+                            knockback:dir*4.+Vec3::new(0.,2.,0.),
+                            wither_secs:0.,husk_unarmed:false,
+                            cave_spider_bite:false,
+                        }),
+                    }
+                }
+            }else{
+                // Os demais fogem de quem bateu.
+                self.state=MobState::Flee;
+                let (away,_)=toward(at,self.pos);
+                wish=away;speed=p::FLEE_SPEED;
+            }
+        }else if pers==Pers::Preocupado&&player_targetable
+            &&courtship.is_none()&&!follow_food
+            &&(player_pos-self.pos).length()<8.{
+            // Preocupado evita o jogador de perto.
+            self.state=MobState::Flee;
+            let (away,_)=toward(player_pos,self.pos);
+            wish=away;speed=p::FLEE_SPEED*0.85;
+        }else if let Some(at)=courtship{
+            self.state=MobState::Courtship;
+            let (dir,dist)=toward(self.pos,at);
+            if dist>crate::breeding::COURT_STOP_DISTANCE{wish=dir;}
+        }else if follow_food&&pers!=Pers::Preguicoso{
+            // Preguiçoso não segue bambu na mão (clássico aprox.).
+            self.state=MobState::FollowFood;
+            let (dir,dist)=toward(self.pos,player_pos);
+            if dist>FOOD_FOLLOW_STOP_DISTANCE{wish=dir;}
+        }else{
+            // Bambu/bolo largado perto: vai, pega, senta e come.
+            let mut item_at:Option<(usize,Vec3)>=None;
+            for (i,drop) in ground_items.iter().enumerate(){
+                if drop.pickup_delay>0.||!p::eh_comida_largada(drop.stack.item){
+                    continue;
+                }
+                let d=(drop.pos-self.pos).length();
+                if d<=p::FOOD_SEEK_RANGE
+                    &&item_at.is_none_or(|(_,at)|(at-self.pos).length()>d){
+                    item_at=Some((i,drop.pos));
+                }
+            }
+            if let Some((index,at))=item_at{
+                let (dir,dist)=toward(self.pos,at);
+                if dist<=p::PICKUP_RANGE{
+                    let mut taken=ground_items[index].stack;
+                    taken.count=1;
+                    ground_items[index].stack.count-=1;
+                    if ground_items[index].stack.count==0{
+                        ground_items.swap_remove(index);
+                    }
+                    self.panda_held=Some(taken);
+                    self.panda_eat_left=p::EAT_SECS;
+                    self.state=MobState::Idle;
+                }else{
+                    self.state=MobState::Wander;
+                    wish=dir;speed=p::WALK_SPEED*1.2;
+                }
+            }else{
+                // Passeio com pausas; preguiçoso senta por muito
+                // tempo, brincalhão rola e pula de vez em quando.
+                self.think_timer-=dt;
+                if self.think_timer<=0.{
+                    let roll=self.rand_f32();
+                    if pers==Pers::Preguicoso&&roll<0.65{
+                        self.panda_sit_left=10.+self.rand_f32()*20.;
+                        self.think_timer=self.panda_sit_left;
+                        self.wander_dir=Vec3::ZERO;
+                        self.state=MobState::Idle;
+                    }else if pers==Pers::Brincalhao&&roll<0.35{
+                        self.panda_roll_left=1.2;
+                        self.think_timer=3.+self.rand_f32()*4.;
+                        let a=self.rand_f32()*std::f32::consts::TAU;
+                        self.wander_dir=Vec3::new(a.cos(),0.,a.sin());
+                        self.state=MobState::Wander;
+                        self.vel.y=self.vel.y.max(5.5);
+                    }else if roll<0.4{
+                        self.think_timer=2.+self.rand_f32()*3.;
+                        self.wander_dir=Vec3::ZERO;
+                        self.state=MobState::Idle;
+                        if pers!=Pers::Brincalhao{
+                            self.panda_sit_left=self.think_timer;
+                        }
+                    }else{
+                        self.think_timer=2.+self.rand_f32()*3.;
+                        let a=self.rand_f32()*std::f32::consts::TAU;
+                        self.wander_dir=Vec3::new(a.cos(),0.,a.sin());
+                        self.state=MobState::Wander;
+                    }
+                }
+                if self.panda_roll_left>0.{
+                    wish=self.wander_dir;speed=p::CHASE_SPEED*0.8;
+                }else if self.panda_sit_left<=0.{
+                    wish=self.wander_dir;
+                }
+            }
+        }
+        if wish.length()>1e-4{
+            self.yaw=(-wish.x).atan2(-wish.z);
+            self.walk_phase=(self.walk_phase+dt*speed*1.8)%std::f32::consts::TAU;
+        }
+        // Corda puxa/rompe igual ao urso.
+        let mut pull_dir=Vec3::ZERO;
+        if let Some(anchor)=self.leash{
+            let anchor_pos=match anchor{
+                crate::vela_corda::LeashAnchor::Player=>player_pos+Vec3::new(0.,0.9,0.),
+                crate::vela_corda::LeashAnchor::Fence(at)=>
+                    Vec3::new(at.x as f32+0.5,at.y as f32+0.75,at.z as f32+0.5),
+            };
+            match crate::vela_corda::leash_pull(self.pos,anchor_pos){
+                crate::vela_corda::LeashPull::Break=>{
+                    self.leash=None;out.leash_breaks.push(self.pos);
+                }
+                crate::vela_corda::LeashPull::Pull{dir,speed_scale}=>{
+                    pull_dir=dir*(1.6*speed_scale);
+                }
+                _=>{}
+            }
+        }
+        self.vel.x=wish.x*speed+pull_dir.x;
+        self.vel.z=wish.z*speed+pull_dir.z;
+        self.vel.y=(self.vel.y-32.*dt).max(-12.);
+        self.move_panda(world,dt,wish);
+    }
+
+    fn move_panda(&mut self,world:&World,dt:f32,wish:Vec3){
+        let def=self.def();
+        if !world.is_resident(self.pos.block_pos()){self.vel=Vec3::ZERO;return;}
+        let (pos,vel,on_ground,hit)=move_aabb(
+            world,self.pos,self.vel,def.half_width,def.height,dt,0.6);
+        self.pos=pos;self.vel=vel;
+        if hit&&on_ground&&wish.length()>0.{
+            self.vel.y=8.5;
+        }
+    }
+
+    /// Urso polar: neutro — revida quem o fere, defende o
+    /// filhote (jogador perto dele ou agressor dele), caça
+    /// raposa e salmão, nada flutuando e fica em pé ao golpear.
+    /// Filhote segue o adulto mais perto e não ataca. Retratos
+    /// do passo: `cubs` (posição, agressor mob, raiva restante),
+    /// `adults`, `foxes` e `positions` p/ resolver o agressor;
+    /// o salmão mirado vem da casca em `bear_fish`.
+    #[allow(clippy::too_many_arguments)]
+    fn tick_bear(&mut self,world:&World,dt:f32,player_pos:Vec3,
+        player_targetable:bool,cubs:&[(Vec3,Option<u64>,f32)],
+        adults:&[Vec3],foxes:&[(u64,Vec3)],positions:&[(u64,Vec3)],
+        out:&mut MobOutcome){
+        use crate::urso as u;
+        let def=self.def();
+        self.bear_stand_left=(self.bear_stand_left-dt).max(0.);
+        // Agressor mob que sumiu/morreu: a raiva acaba.
+        let anger_pos=self.bear_anger_mob.and_then(|id|
+            positions.iter().find(|(mid,_)|*mid==id).map(|(_,pos)|*pos));
+        if self.bear_anger_mob.is_some()&&anger_pos.is_none(){
+            self.bear_anger_mob=None;self.aggro_timer=0.;
+        }
+        #[derive(Clone,Copy)]
+        enum Alvo{Player,Mob(u64,Vec3),Fish(u32,Vec3)}
+        let mut alvo:Option<Alvo>=None;
+        let mut wish=Vec3::ZERO;
+        let mut speed=u::WALK_SPEED;
+        if self.is_juvenile(){
+            if self.hurt_timer>0.&&player_targetable
+                &&(player_pos-self.pos).length()<8.{
+                // Filhote ferido foge do jogador (não revida).
+                self.state=MobState::Flee;
+                let (away,_)=toward(player_pos,self.pos);
+                wish=away;speed=u::CHASE_SPEED*0.8;
+            }else if let Some(&at)=adults.iter()
+                .min_by(|a,b|(**a-self.pos).length().total_cmp(&(**b-self.pos).length())){
+                // Segue o adulto mais perto, sem grudar.
+                let (dir,dist)=toward(self.pos,at);
+                if dist>2.5{
+                    self.state=MobState::Wander;
+                    wish=dir;speed=u::WALK_SPEED*1.4;
+                }else{
+                    self.state=MobState::Idle;
+                }
+            }
+        }else{
+            // Filhote ligado mais perto (defesa e retorno).
+            let cub=cubs.iter()
+                .map(|&(at,anger,aggro)|(at,anger,aggro,(at-self.pos).length()))
+                .filter(|&(_,_,_,d)|d<=u::CUB_LINK_RANGE)
+                .min_by(|a,b|a.3.total_cmp(&b.3));
+            if let Some(at)=anger_pos{
+                alvo=self.bear_anger_mob.map(|id|Alvo::Mob(id,at));
+            }else if self.aggro_timer>0.&&player_targetable{
+                alvo=Some(Alvo::Player);
+            }else if let Some((cub_at,cub_anger,cub_aggro,_))=cub{
+                // Defesa do filhote: agressor dele manda; depois
+                // quem o feriu (jogador) e quem chega perto dele.
+                if let Some((id,at))=cub_anger.and_then(|id|
+                    positions.iter().find(|(mid,_)|*mid==id)
+                        .map(|(_,pos)|(id,*pos))){
+                    alvo=Some(Alvo::Mob(id,at));
+                }else if player_targetable
+                    &&(cub_aggro>0.
+                        ||(player_pos-cub_at).length()<=u::PLAYER_NEAR_CUB_RANGE){
+                    alvo=Some(Alvo::Player);
+                }
+            }
+            if alvo.is_none(){
+                // Caça: raposa ou salmão mais perto no raio.
+                let mut best=u::HUNT_RANGE;
+                for &(id,at) in foxes{
+                    let d=(at-self.pos).length();
+                    if d<best{best=d;alvo=Some(Alvo::Mob(id,at));}
+                }
+                if let Some((fish_id,at))=self.bear_fish{
+                    let d=(at-self.pos).length();
+                    if d<best{alvo=Some(Alvo::Fish(fish_id,at));}
+                }
+            }
+            match alvo{
+                Some(Alvo::Player)=>{
+                    self.state=MobState::Chase;
+                    let (dir,dist)=toward(self.pos,player_pos);
+                    wish=dir;speed=u::CHASE_SPEED;
+                    if dist<=def.attack_range{
+                        self.bear_stand_left=u::STAND_SECS;
+                        if self.attack_cooldown<=0.{
+                            self.attack_cooldown=def.attack_cooldown_secs;
+                            out.add_player_strike(PlayerStrike{
+                                source:self.pos,damage:def.damage,
+                                knockback:dir*4.+Vec3::new(0.,2.,0.),
+                                wither_secs:0.,husk_unarmed:false,
+                                cave_spider_bite:false,
+                            });
+                        }
+                    }
+                }
+                Some(Alvo::Mob(id,at))=>{
+                    self.state=MobState::Chase;
+                    let (dir,dist)=toward(self.pos,at);
+                    wish=dir;speed=u::CHASE_SPEED;
+                    if dist<=def.attack_range{
+                        self.bear_stand_left=u::STAND_SECS;
+                        if self.attack_cooldown<=0.{
+                            self.attack_cooldown=def.attack_cooldown_secs;
+                            out.mob_hits.push((id,def.damage,dir,Some(self.id)));
+                        }
+                    }
+                }
+                Some(Alvo::Fish(fish_id,at))=>{
+                    self.state=MobState::Chase;
+                    let (dir,dist)=toward(self.pos,at);
+                    wish=dir;speed=u::CHASE_SPEED;
+                    if dist<=def.attack_range+0.4&&self.attack_cooldown<=0.{
+                        self.attack_cooldown=def.attack_cooldown_secs;
+                        out.bear_fish_bites.push((fish_id,def.damage as u8));
+                    }
+                }
+                None=>{
+                    if let Some((cub_at,_,_,cub_dist))=cub{
+                        if cub_dist>10.{
+                            // Não se afasta do filhote.
+                            let (dir,_)=toward(self.pos,cub_at);
+                            self.state=MobState::Wander;
+                            wish=dir;
+                        }
+                    }
+                    if wish.length()<=1e-4{
+                        self.think_timer-=dt;
+                        if self.think_timer<=0.{
+                            self.think_timer=2.+self.rand_f32()*3.;
+                            if self.rand_f32()<0.4{
+                                self.wander_dir=Vec3::ZERO;
+                                self.state=MobState::Idle;
+                            }else{
+                                let a=self.rand_f32()*std::f32::consts::TAU;
+                                self.wander_dir=Vec3::new(a.cos(),0.,a.sin());
+                                self.state=MobState::Wander;
+                            }
+                        }
+                        wish=self.wander_dir;
+                    }
+                }
+            }
+        }
+        if wish.length()>1e-4{
+            self.yaw=(-wish.x).atan2(-wish.z);
+            self.walk_phase=(self.walk_phase+dt*speed*1.8)%std::f32::consts::TAU;
+        }
+        // Corda puxa/rompe igual à raposa.
+        let mut pull_dir=Vec3::ZERO;
+        if let Some(anchor)=self.leash{
+            let anchor_pos=match anchor{
+                crate::vela_corda::LeashAnchor::Player=>player_pos+Vec3::new(0.,0.9,0.),
+                crate::vela_corda::LeashAnchor::Fence(at)=>
+                    Vec3::new(at.x as f32+0.5,at.y as f32+0.75,at.z as f32+0.5),
+            };
+            match crate::vela_corda::leash_pull(self.pos,anchor_pos){
+                crate::vela_corda::LeashPull::Break=>{
+                    self.leash=None;out.leash_breaks.push(self.pos);
+                }
+                crate::vela_corda::LeashPull::Pull{dir,speed_scale}=>{
+                    pull_dir=dir*(1.6*speed_scale);
+                }
+                _=>{}
+            }
+        }
+        // Nado: flutua com a cabeça fora d'água e nada na
+        // direção do desejo; fora d'água, gravidade comum.
+        let in_water=crate::block::is_water(
+            world.get_block((self.pos+Vec3::new(0.,0.7,0.)).block_pos()));
+        let head_wet=crate::block::is_water(
+            world.get_block((self.pos+Vec3::new(0.,1.3,0.)).block_pos()));
+        if in_water{
+            speed=speed.min(u::SWIM_SPEED).max(u::WALK_SPEED);
+            if head_wet{
+                self.vel.y=2.2;
+            }else{
+                self.vel.y=(self.vel.y-8.*dt).max(-0.8);
+            }
+        }else{
+            self.vel.y=(self.vel.y-32.*dt).max(-12.);
+        }
+        self.vel.x=wish.x*speed+pull_dir.x;
+        self.vel.z=wish.z*speed+pull_dir.z;
+        self.move_bear(world,dt,wish,in_water);
+    }
+
+    fn move_bear(&mut self,world:&World,dt:f32,wish:Vec3,in_water:bool){
+        let def=self.def();
+        if !world.is_resident(self.pos.block_pos()){self.vel=Vec3::ZERO;return;}
+        let (pos,vel,on_ground,hit)=move_aabb(
+            world,self.pos,self.vel,def.half_width,def.height,dt,0.6);
+        self.pos=pos;self.vel=vel;
+        // Degrau de 1 bloco ou margem da água: pula p/ subir.
+        if hit&&(on_ground||in_water)&&wish.length()>0.{
+            self.vel.y=8.5;
+        }
+    }
+
+    /// IA da fauna infernal (porte PR #155): piglin neutro com
+    /// ouro/alarme/escambo/fuga, bruto sempre hostil, hoglin
+    /// com medo de fungo distorcido, zoglin que ataca tudo e
+    /// strider sobre a lava. Conversão fora do infernal em
+    /// 15 s (piglin/bruto -> porco-zumbi, hoglin -> zoglin).
+    #[allow(clippy::too_many_arguments)]
+    fn tick_fauna_infernal(&mut self,world:&World,dt:f32,player_pos:Vec3,
+        player_targetable:bool,player_wears_gold:bool,
+        snapshot:&[(u64,MobKind,Vec3,bool)],
+        courtship:Option<Vec3>,follow_food:bool,
+        ground_items:&mut Vec<crate::drops::DroppedItem>,
+        #[cfg(feature="qa-barter-escrow")] barter_scope:Option<&crate::fauna_infernal::BarterQa>,
+        #[cfg(feature="qa-barter-escrow")] barter_refunds:&mut Vec<crate::drops::DroppedItem>,
+        out:&mut MobOutcome){
+        use crate::fauna_infernal as fi;
+        #[cfg(feature="qa-barter-escrow")]
+        let barter_qa=barter_scope.is_some();
+        let def=self.def();
+        self.infernal.ira_alarme=(self.infernal.ira_alarme-dt).max(0.);
+        self.infernal.brilho_left=(self.infernal.brilho_left-dt).max(0.);
+        self.infernal.fuga_left=(self.infernal.fuga_left-dt).max(0.);
+        // Conversão fora da dimensão infernal (15 s).
+        if world.dimension!=Dimension::Infernal
+            && matches!(self.kind,MobKind::Piglin|MobKind::PiglinBrute|MobKind::Hoglin){
+            self.infernal.fora_secs+=dt;
+            if self.infernal.fora_secs>=fi::CONVERSAO_SECS{
+                #[cfg(feature="qa-barter-escrow")]
+                if let Some(refund)=self.take_barter_escrow(){barter_refunds.push(refund);}
+                self.kind=if self.kind==MobKind::Hoglin{
+                    MobKind::Zoglin
+                }else{
+                    MobKind::PigZombie
+                };
+                self.health=self.health.min(self.def().max_health);
+                self.infernal=fi::Estado::default();
+                self.aggro_timer=0.;
+                self.state=MobState::Idle;
+                return;
+            }
+        }else{
+            self.infernal.fora_secs=0.;
+        }
+        let dist_player=(player_pos-self.pos).length();
+        let mut wish=Vec3::ZERO;
+        let mut speed=def.speed;
+        // Alvo de golpe: jogador ou mob (id, posição).
+        enum Alvo{Player,Mob(u64,Vec3)}
+        let mut alvo:Option<Alvo>=None;
+
+        // Varredura de fuga a 4 Hz (blocos): piglin foge de
+        // lanterna de alma, hoglin de fungo distorcido.
+        if self.infernal.fuga_left<=0.
+            && matches!(self.kind,MobKind::Piglin|MobKind::Hoglin){
+            self.infernal.fuga_left=0.25;
+            self.infernal.fuga_x=0.;self.infernal.fuga_z=0.;
+            let (raio,blocos):(i32,&[crate::block::BlockId])=if self.kind==MobKind::Piglin{
+                (fi::FUGA_RAIO as i32,&[crate::bastiao::SOUL_LANTERN,crate::bastiao::SOUL_LANTERN_HANGING])
+            }else{
+                (fi::HOGLIN_MEDO_RAIO as i32,&[fi::BLOCO_FUNGO_DISTORCIDO])
+            };
+            let centro=self.pos.block_pos();
+            let mut perto:Option<(f32,Vec3)>=None;
+            for dx in -raio..=raio{
+                for dz in -raio..=raio{
+                    for dy in -1..=1{
+                        let at=IVec3::new(centro.x+dx,centro.y+dy,centro.z+dz);
+                        if blocos.contains(&world.get_block(at)){
+                            let pos=block_center(at);
+                            let d=(pos-self.pos).length();
+                            if perto.is_none_or(|(pd,_)|d<pd){perto=Some((d,pos));}
+                        }
+                    }
+                }
+            }
+            if let Some((_,pos))=perto{
+                let (away,_)=toward(pos,self.pos);
+                self.infernal.fuga_x=away.x;self.infernal.fuga_z=away.z;
+                self.infernal.fuga_left=0.6;
+            }
+        }
+        let fuga_bloco=Vec3::new(self.infernal.fuga_x,0.,self.infernal.fuga_z);
+
+        match self.kind{
+            MobKind::Piglin=>{
+                // Foge de zoglin próximo e de lanterna de alma.
+                let zoglin=snapshot.iter()
+                    .filter(|(_,k,_,_)|*k==MobKind::Zoglin)
+                    .map(|(_,_,pos,_)|(*pos,(*pos-self.pos).length()))
+                    .filter(|(_,d)|*d<fi::FUGA_RAIO)
+                    .min_by(|a,b|a.1.total_cmp(&b.1));
+                if self.infernal.troca_left>0.{
+                    // Examinando o lingote: parado, olhando o
+                    // jogador; no fim devolve o prêmio no chão.
+                    self.state=MobState::Idle;
+                    self.infernal.troca_left-=dt;
+                    let finished=self.infernal.troca_left<=0.;
+                    #[cfg(feature="qa-barter-escrow")]
+                    let finished=finished || (barter_qa&&self.infernal.troca_left<=1e-5);
+                    if finished{
+                        self.infernal.troca_left=0.;
+                        #[cfg(feature="qa-barter-escrow")]
+                        if barter_qa && self.take_barter_escrow().is_none(){return;}
+                        let registry=ItemRegistry::new();
+                        let premio=fi::premio_escambo(self.next_rand(),&registry);
+                        let (dir,_)=toward(self.pos,player_pos);
+                        let mut drop=crate::drops::DroppedItem::new(
+                            premio,self.pos+Vec3::new(0.,0.6,0.),
+                            dir*1.6+Vec3::new(0.,2.2,0.));
+                        drop.pickup_delay=0.2;
+                        ground_items.push(drop);
+                    }
+                }else if let Some((pos,_))=zoglin{
+                    self.state=MobState::Flee;
+                    let (away,_)=toward(pos,self.pos);
+                    wish=away;speed=def.speed*1.25;
+                }else if fuga_bloco.length()>0.{
+                    self.state=MobState::Flee;
+                    wish=fuga_bloco;speed=def.speed*1.25;
+                }else if self.is_juvenile(){
+                    if dist_player<9.{
+                        self.state=MobState::Flee;
+                        let (away,_)=toward(player_pos,self.pos);
+                        wish=away;speed=def.speed*1.1;
+                    }
+                }else if player_targetable
+                    &&(self.infernal.ira_alarme>0.||self.aggro_timer>0.||!player_wears_gold)
+                    &&dist_player<=def.aggro_range.max(fi::ALARME_RAIO){
+                    // Sem ouro, com ira de alarme ou apanhou:
+                    // hostil mesmo vestindo ouro no alarme.
+                    alvo=Some(Alvo::Player);
+                }else{
+                    // Calmo: procura lingote de ouro largado p/
+                    // escambo; senão caça hoglin perto (clássico).
+                    let ouro=ground_items.iter().enumerate()
+                        .filter(|(_,d)|d.stack.item==crate::item::ITEM_GOLD_INGOT
+                            &&d.stack.count>0 && {
+                                #[cfg(feature="qa-barter-escrow")]
+                                { !barter_qa || self.infernal.ira_alarme<=0. }
+                                #[cfg(not(feature="qa-barter-escrow"))]
+                                { true }
+                            })
+                        .map(|(i,d)|(i,d.pos,(d.pos-self.pos).length()))
+                        .filter(|(_,_,d)|*d<10.)
+                        .min_by(|a,b|a.2.total_cmp(&b.2));
+                    if let Some((i,pos,dist))=ouro{
+                        if dist<1.4{
+                            let item=&mut ground_items[i];
+                            #[cfg(feature="qa-barter-escrow")]
+                            if let Some(scope)=barter_scope {
+                                let Some(escrow)=fi::capture_gold(scope,*item) else{return;};
+                                if self.infernal.escrow.is_some(){return;}
+                                self.infernal.escrow=Some(escrow);
+                            }
+                            item.stack.count-=1;
+                            if item.stack.count==0{ground_items.remove(i);}
+                            self.infernal.troca_left=fi::ESCAMBO_EXAMINA_SECS;
+                            self.state=MobState::Idle;
+                        }else{
+                            self.state=MobState::Wander;
+                            let (dir,_)=toward(self.pos,pos);
+                            wish=dir;
+                        }
+                    }else if let Some((id,pos))=snapshot.iter()
+                        .filter(|(_,k,_,juv)|*k==MobKind::Hoglin&&!juv)
+                        .map(|(id,_,pos,_)|(*id,*pos,(*pos-self.pos).length()))
+                        .filter(|(_,_,d)|*d<12.)
+                        .min_by(|a,b|a.2.total_cmp(&b.2))
+                        .map(|(id,pos,_)|(id,pos)){
+                        alvo=Some(Alvo::Mob(id,pos));
+                    }
+                }
+            }
+            MobKind::PiglinBrute=>{
+                // Sempre hostil: ignora ouro e não escamba.
+                if player_targetable&&dist_player<=def.aggro_range.max(fi::ALARME_RAIO){
+                    alvo=Some(Alvo::Player);
+                }
+            }
+            MobKind::Hoglin=>{
+                if fuga_bloco.length()>0.&&!self.is_juvenile(){
+                    self.state=MobState::Flee;
+                    wish=fuga_bloco;speed=def.speed*1.2;
+                }else if self.is_juvenile(){
+                    // Filhote foge do jogador e segue o adulto.
+                    if player_targetable&&dist_player<9.{
+                        self.state=MobState::Flee;
+                        let (away,_)=toward(player_pos,self.pos);
+                        wish=away;speed=def.speed*1.1;
+                    }else if let Some(at)=snapshot.iter()
+                        .filter(|(_,k,_,juv)|*k==MobKind::Hoglin&&!juv)
+                        .map(|(_,_,pos,_)|*pos)
+                        .min_by(|a,b|(*a-self.pos).length().total_cmp(&(*b-self.pos).length())){
+                        let (dir,dist)=toward(self.pos,at);
+                        if dist>2.5{self.state=MobState::Wander;wish=dir;}
+                        else{self.state=MobState::Idle;}
+                    }
+                }else if player_targetable&&dist_player<=def.aggro_range{
+                    alvo=Some(Alvo::Player);
+                }
+            }
+            MobKind::Zoglin=>{
+                // Ataca tudo que estiver perto: o mob ou o
+                // jogador mais próximo (menos outro zoglin).
+                let mob=snapshot.iter()
+                    .filter(|(id,k,_,_)|*id!=self.id&&*k!=MobKind::Zoglin)
+                    .map(|(id,_,pos,_)|(*id,*pos,(*pos-self.pos).length()))
+                    .filter(|(_,_,d)|*d<=def.aggro_range)
+                    .min_by(|a,b|a.2.total_cmp(&b.2));
+                let jogador=player_targetable&&dist_player<=def.aggro_range;
+                alvo=match mob{
+                    Some((id,pos,d))if !jogador||d<dist_player=>Some(Alvo::Mob(id,pos)),
+                    _ if jogador=>Some(Alvo::Player),
+                    _=>None,
+                };
+            }
+            MobKind::Strider=>{
+                if self.is_juvenile(){
+                    // Filhote segue o adulto (no clássico vai no
+                    // pescoço; aqui acompanha colado).
+                    if let Some(at)=snapshot.iter()
+                        .filter(|(_,k,_,juv)|*k==MobKind::Strider&&!juv)
+                        .map(|(_,_,pos,_)|*pos)
+                        .min_by(|a,b|(*a-self.pos).length().total_cmp(&(*b-self.pos).length())){
+                        let (dir,dist)=toward(self.pos,at);
+                        if dist>1.6{self.state=MobState::Wander;wish=dir;speed=def.speed*1.5;}
+                        else{self.state=MobState::Idle;}
+                    }
+                }
+            }
+            _=>{}
+        }
+        // Reprodução/atração por comida mandam sobre o passeio
+        // (hoglin com fungo carmesim, strider com distorcido),
+        // mas não sobre fuga nem alvo.
+        if alvo.is_none()&&self.state!=MobState::Flee
+            &&matches!(self.kind,MobKind::Hoglin|MobKind::Strider)
+            &&!self.is_juvenile(){
+            if let Some(target)=courtship{
+                self.state=MobState::Courtship;
+                let (dir,dist)=toward(self.pos,target);
+                if dist>crate::breeding::COURT_STOP_DISTANCE{wish=dir;speed=def.speed*0.85;}
+                else{wish=Vec3::ZERO;}
+            }else if follow_food{
+                self.state=MobState::FollowFood;
+                let (dir,dist)=toward(self.pos,player_pos);
+                if dist>2.5{wish=dir;speed=def.speed*0.9;}
+                else{wish=Vec3::ZERO;}
+            }
+        }
+        if let Some(alvo)=alvo{
+            self.state=MobState::Chase;
+            let (at,id)=match alvo{
+                Alvo::Player=>(player_pos,None),
+                Alvo::Mob(id,pos)=>(pos,Some(id)),
+            };
+            let (dir,dist)=toward(self.pos,at);
+            wish=dir;
+            if dist<=def.attack_range&&self.attack_cooldown<=0.{
+                self.attack_cooldown=def.attack_cooldown_secs;
+                let knock=match self.kind{
+                    MobKind::Hoglin=>dir*10.+Vec3::new(0.,5.,0.),
+                    MobKind::Zoglin=>dir*8.+Vec3::new(0.,4.,0.),
+                    _=>dir*7.+Vec3::new(0.,3.,0.),
+                };
+                match id{
+                    Some(id)=>out.mob_hits.push((id,def.damage,knock,Some(self.id))),
+                    None=>out.add_player_strike(PlayerStrike{
+                        source:self.pos,damage:def.damage,knockback:knock,
+                        wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
+                    }),
+                }
+            }
+        }else if wish.length()<=1e-4&&self.infernal.troca_left<=0.{
+            // Passeio por temporizador, como o mob comum.
+            self.think_timer-=dt;
+            if self.think_timer<=0.{
+                self.think_timer=1.5+self.rand_f32()*2.5;
+                if self.rand_f32()<0.55{
+                    self.state=MobState::Wander;
+                    let a=self.rand_f32()*std::f32::consts::TAU;
+                    self.wander_dir=Vec3::new(a.cos(),0.,a.sin());
+                }else{
+                    self.state=MobState::Idle;
+                    self.wander_dir=Vec3::ZERO;
+                }
+            }
+            wish=self.wander_dir;
+            speed=def.speed*0.55;
+        }
+        if wish.length()>1e-4{
+            self.yaw=(-wish.x).atan2(-wish.z);
+        }else if self.infernal.troca_left>0.{
+            let (dir,_)=toward(self.pos,player_pos);
+            if dir.length()>1e-4{self.yaw=(-dir.x).atan2(-dir.z);}
+        }
+        // Corda puxa/rompe igual à raposa/urso.
+        let mut pull_dir=Vec3::ZERO;
+        if let Some(anchor)=self.leash{
+            let anchor_pos=match anchor{
+                crate::vela_corda::LeashAnchor::Player=>player_pos+Vec3::new(0.,0.9,0.),
+                crate::vela_corda::LeashAnchor::Fence(at)=>
+                    Vec3::new(at.x as f32+0.5,at.y as f32+0.75,at.z as f32+0.5),
+            };
+            match crate::vela_corda::leash_pull(self.pos,anchor_pos){
+                crate::vela_corda::LeashPull::Break=>{
+                    self.leash=None;out.leash_breaks.push(self.pos);
+                }
+                crate::vela_corda::LeashPull::Pull{dir,speed_scale}=>{
+                    pull_dir=dir*(1.6*speed_scale);
+                }
+                _=>{}
+            }
+        }
+        // Strider flutua sobre a lava; fora dela anda devagar
+        // (e treme, ver modelo). Os demais, gravidade comum.
+        let na_lava=self.kind==MobKind::Strider&&sobre_lava(world,self.pos);
+        if na_lava{
+            let topo=self.pos.block_pos().y as f32;
+            self.vel.y=((topo-self.pos.y)*8.).clamp(-2.,2.);
+        }else{
+            if self.kind==MobKind::Strider{speed=speed.min(1.4);}
+            self.vel.y=(self.vel.y-32.*dt).max(-55.);
+        }
+        let kb_decay=(1.0-dt*8.0).max(0.0);
+        let knock_x=(self.vel.x-wish.x*speed-pull_dir.x)*kb_decay;
+        let knock_z=(self.vel.z-wish.z*speed-pull_dir.z)*kb_decay;
+        self.vel.x=wish.x*speed+pull_dir.x+knock_x;
+        self.vel.z=wish.z*speed+pull_dir.z+knock_z;
+        if !world.is_resident(self.pos.block_pos()){self.vel=Vec3::ZERO;return;}
+        let (pos,vel,on_ground,hit)=move_aabb(
+            world,self.pos,self.vel,def.half_width,def.height,dt,0.6);
+        let moved=pos-self.pos;
+        self.pos=pos;self.vel=vel;
+        self.walk_phase+=moved.x.hypot(moved.z)*2.2;
+        if hit&&(on_ground||na_lava)&&wish.length()>0.{
+            self.vel.y=8.5;
+        }
+    }
+
+    fn tick_fangs(&mut self,dt:f32,player_pos:Vec3,player_targetable:bool,village_targets:&[(u64,Vec3)],out:&mut MobOutcome){
+        let mut kept=0u8;
+        for i in 0..self.fang_count as usize{
+            let (pos,delay)=self.fangs[i];
+            let delay=delay-dt;
+            if delay<=0.{
+                if player_targetable
+                    &&(pos.x-player_pos.x).abs()<=0.8
+                    &&(pos.z-player_pos.z).abs()<=0.8
+                    &&(pos.y-player_pos.y).abs()<=1.6{
+                    out.add_player_strike(PlayerStrike{
+                        source:pos,damage:self.def().damage,
+                        knockback:Vec3::new(0.,3.,0.),
+                        wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
+                    });
+                }
+                for &(id,vpos) in village_targets{
+                    if (pos.x-vpos.x).abs()<=0.8&&(pos.z-vpos.z).abs()<=0.8
+                        &&(pos.y-vpos.y).abs()<=1.6{
+                        out.mob_hits.push((id,self.def().damage,Vec3::ZERO,Some(self.id)));
+                    }
+                }
+                out.evoker_fangs.push((pos,1.));
+            }else{
+                out.evoker_fangs.push((pos,(1.-delay/1.2).clamp(0.,1.)));
+                self.fangs[kept as usize]=(pos,delay);
+                kept+=1;
+            }
+        }
+        self.fang_count=kept;
+    }
+
+    /// Conjuração do evocador: alterna linha de presas rumo ao
+    /// jogador (anel se ele estiver colado) e invocação de 3 vexes
+    /// (teto de vexes vivos por perto respeitado pelo chamador).
+    fn cast_evoker(&mut self,world:&World,player_pos:Vec3,vex_alive:usize,out:&mut MobOutcome){
+        self.cast_vex_next=!self.cast_vex_next;
+        if self.cast_vex_next{
+            if vex_alive>=8{return;}
+            for i in 0..3{
+                let seed=self.next_rand();
+                let a=(i as f32)*std::f32::consts::TAU/3.+self.age;
+                let pos=self.pos+Vec3::new(a.cos()*1.5,1.2,a.sin()*1.5);
+                let mut vex=Mob::new(MobKind::Vex,pos,seed);
+                vex.home_center=self.home_center;
+                vex.cerco.onda=self.cerco.onda;
+                out.summoned_mobs.push(vex);
+            }
+            return;
+        }
+        let to=Vec3::new(player_pos.x-self.pos.x,0.,player_pos.z-self.pos.z);
+        let dist=to.length();
+        self.fang_count=0;
+        if dist<3.{
+            // Anel defensivo ao redor do evocador.
+            for i in 0..8{
+                let a=i as f32*std::f32::consts::TAU/8.;
+                let pos=Vec3::new(self.pos.x+a.cos()*2.,self.pos.y,self.pos.z+a.sin()*2.);
+                self.fangs[self.fang_count as usize]=(pos,0.4+i as f32*0.05);
+                self.fang_count+=1;
+            }
+        }else{
+            let dir=to.normalized();
+            for i in 0..12{
+                let step=1.5+i as f32*1.1;
+                let mut pos=self.pos+dir*step;
+                // Presa nasce no chão da coluna (procura sólido abaixo).
+                let col=pos.block_pos();
+                for dy in -4..=4{
+                    let cell=IVec3::new(col.x,col.y+dy,col.z);
+                    if world.is_solid(cell){pos.y=(cell.y+1)as f32;}
+                }
+                self.fangs[self.fang_count as usize]=(pos,0.35+i as f32*0.07);
+                self.fang_count+=1;
+            }
+        }
     }
 
     /// Drop + XP da morte, sorteados pelo RNG do próprio mob.
@@ -496,35 +3810,113 @@ impl Mob {
         registry: &ItemRegistry,
         killed_by_player: bool,
     ) -> (Vec<ItemStack>, u32) {
+        let cause=crate::vanilla_loot::LootDamageCause{
+            attacker:killed_by_player.then_some(crate::vanilla_loot::LootActor::Player),
+            // O chamador legado não especifica flecha/ataque direto.
+            direct:None,
+        };
+        self.death_loot_damage(data,registry,killed_by_player,cause)
+    }
+
+    /// Entrada explícita para o futuro solver: quem causou o dano
+    /// é distinto da flecha. Não inventa identidade nem crédito de XP.
+    #[cfg(feature="experimental-jukebox-loot")]
+    pub fn death_loot_with_cause(
+        &mut self,
+        data:Option<&crate::vanilla_data::VanillaData>,
+        registry:&ItemRegistry,
+        killed_by_player:bool,
+        cause:crate::vanilla_loot::LootDamageCause,
+    )->(Vec<ItemStack>,u32){
+        let (stacks,xp)=self.death_loot_damage(data,registry,killed_by_player,cause);
+        (stacks,if killed_by_player{xp}else{0})
+    }
+    fn death_loot_damage(
+        &mut self,
+        data:Option<&crate::vanilla_data::VanillaData>,
+        registry:&ItemRegistry,
+        killed_by_player:bool,
+        cause:crate::vanilla_loot::LootDamageCause,
+    )->(Vec<ItemStack>,u32){
+        #[cfg(feature="qa-barter-escrow")]
+        let escrow=self.take_barter_escrow();
+        let (stacks,xp)=self.death_loot_damage_inner(data,registry,killed_by_player,cause);
+        #[cfg(feature="qa-barter-escrow")]
+        let stacks=if let Some(e)=escrow{let mut s=stacks;s.insert(0,e.stack);s}else{stacks};
+        (stacks,xp)
+    }
+    fn death_loot_damage_inner(
+        &mut self,
+        data:Option<&crate::vanilla_data::VanillaData>,
+        registry:&ItemRegistry,
+        killed_by_player:bool,
+        cause:crate::vanilla_loot::LootDamageCause,
+    )->(Vec<ItemStack>,u32){
+        if self.is_juvenile() {
+            // Filhote não dropa loot/XP, mas o item da boca da
+            // raposa volta ao chão (clássico).
+            let held=if self.kind==MobKind::Fox{self.fox_held.take()}else{None};
+            return (held.into_iter().collect(), 0);
+        }
         if let Some(table) = data.and_then(|d| d.mob_loot(self.kind)) {
             let mut ctx = crate::vanilla_loot::LootContext::new(self.next_rand());
             ctx.killed_by_player = killed_by_player;
+            ctx.damage=cause;
             ctx.has_entity = true;
+            ctx.slime_size=self.slime_size();
             // Pegando fogo: queimando no sol (burn_timer correndo)
             // é o sinal que temos; `furnace_smelt` assa a carne.
             ctx.on_fire = self.burn_timer > 0.0;
-            let stacks = data.unwrap().roll_loot(table, &ctx, registry);
+            let mut stacks = data.unwrap().roll_loot(table, &ctx, registry);
+            if self.sheared {
+                stacks.retain(|stack| crate::dye_palette::DyeColor::from_wool(stack.item).is_none());
+            } else if self.kind == MobKind::Sheep {
+                for stack in &mut stacks {
+                    if crate::dye_palette::DyeColor::from_wool(stack.item).is_some() { stack.item = self.wool_color().wool(); }
+                }
+            }
+            if self.mount_saddled(){stacks.push(ItemStack::new(registry,crate::item::ITEM_SADDLE,1));}
+        // Capitao do cerco: estandarte dos saqueadores garantido.
+        if self.cerco.capitao{stacks.push(ItemStack::new(registry,crate::item::ITEM_OMINOUS_BANNER,1));}
+            if self.kind==MobKind::PiglinBrute&&killed_by_player&&self.next_rand()%1000<85{
+                stacks.push(ItemStack::new(registry,crate::fauna_infernal::ITEM_MACHADO_OURO,1));
+            }
+            if self.kind==MobKind::Allay{
+                if let Some(given)=self.allay_given.take(){stacks.push(given);}
+                if let Some(carry)=self.allay_carry.take(){stacks.push(carry);}
+            }
+            if self.kind==MobKind::Fox{
+                if let Some(held)=self.fox_held.take(){stacks.push(held);}
+            }
             let def = self.def();
             let xp = if def.xp.1 > def.xp.0 {
                 def.xp.0 + (self.next_rand() % (def.xp.1 - def.xp.0 + 1) as u64) as u32
             } else {
                 def.xp.0
             };
-            return (stacks, xp);
+            return (stacks,if (self.kind.is_squid()||self.kind.is_slime())&&!killed_by_player{0}else{xp});
         }
-        self.death_loot_own(registry)
+        self.death_loot_own(registry, killed_by_player)
     }
 
     /// Tabela própria de drops (fallback sem arquivo vanilla e
     /// para as exceções preservadas, ex.: lã da ovelha).
-    fn death_loot_own(&mut self, registry: &ItemRegistry) -> (Vec<ItemStack>, u32) {
+    fn death_loot_own(&mut self, registry: &ItemRegistry, killed_by_player: bool) -> (Vec<ItemStack>, u32) {
         let def = self.def();
         let mut stacks = Vec::new();
+        if self.kind.is_slime(){
+            let n=crate::slime::fallback_loot(self.kind,self.slime.size,self.next_rand()as u32);
+            if n>0{stacks.push(ItemStack::new(registry,def.drop.0,n));}
+            return (stacks,if killed_by_player{self.slime.size as u32}else{0});
+        }
         for (item, min, max) in [Some(def.drop), def.extra_drop].into_iter().flatten() {
+            if self.sheared && item == ITEM_WOOL {
+                continue;
+            }
             // Pé de coelho é raro (10%), não metade das mortes.
             if self.kind == MobKind::Rabbit
                 && item == crate::item::ITEM_RABBIT_FOOT
-                && self.next_rand() % 100 >= 10
+                && (!killed_by_player || self.next_rand() % 100 >= 10)
             {
                 continue;
             }
@@ -534,29 +3926,132 @@ impl Mob {
                 min
             };
             if count > 0 {
+                let item = if self.kind == MobKind::Sheep && item == ITEM_WOOL { self.wool_color().wool() }
+                    else if self.kind == MobKind::Rabbit && item == crate::item::ITEM_RAW_RABBIT && self.burn_timer>0. {
+                        crate::item::ITEM_COOKED_RABBIT
+                    } else { item };
                 stacks.push(ItemStack::new(registry, item, count));
             }
+        }
+        if self.kind==MobKind::Witch{
+            let items=[crate::item::ITEM_GLOWSTONE_DUST,crate::item::ITEM_SUGAR,crate::item::ITEM_SPIDER_EYE,
+                crate::item::ITEM_GLASS_BOTTLE,crate::item::ITEM_GUNPOWDER,crate::item::ITEM_STICK,crate::item::ITEM_STICK];
+            let rolls=1+self.next_rand()%3;
+            for _ in 0..rolls{let item=items[(self.next_rand()%7)as usize];let count=(self.next_rand()%3)as u8;
+                if count>0 {stacks.push(ItemStack::new(registry,item,count));}}
+        }
+        // Candidate fallback, independent of meat cooking. Runtime Java loot
+        // still takes precedence and is not supplemented here.
+        if self.kind==MobKind::Stray&&killed_by_player&&self.next_rand()%2==1{
+            if let Some(item)=crate::tipped_arrow::item_for_key("slowness"){stacks.push(ItemStack::new(registry,item,1));}
+        }
+        if self.kind==MobKind::CaveSpider&&killed_by_player&&self.next_rand()%3==2{
+            stacks.push(ItemStack::new(registry,crate::item::ITEM_SPIDER_EYE,1));
+        }
+        if self.kind==MobKind::Rabbit && self.next_rand()%2==0 {
+            stacks.push(ItemStack::new(registry,crate::item::ITEM_RABBIT_HIDE,1));
+        }
+        // Pool vanilla de zumbi: 2,5% sem Saque, uma das três
+        // entradas equiprováveis. Só neste fallback, nunca soma
+        // com a tabela importada da instalação do jogador.
+        // Concha de náutilo do afogado: rara (clássico ~3% equipado;
+        // aqui simplificado sem equipamento).
+        // Molde mare do guardiao anciao (~20% classico).
+        if self.kind==MobKind::ElderGuardian && self.next_rand() % 100 < 20 {
+            stacks.push(ItemStack::new(registry, crate::item::ITEM_TRIM_TIDE, 1));
+        }
+        if self.kind==MobKind::Drowned && killed_by_player && self.next_rand() % 1000 < 30 {
+            stacks.push(ItemStack::new(registry, crate::item::ITEM_NAUTILUS_SHELL, 1));
+        }
+        if matches!(self.kind,MobKind::Zombie|MobKind::Husk|MobKind::ZombieVillager) && killed_by_player && self.next_rand() % 1000 < 25 {
+            let item = [crate::item::ITEM_IRON_INGOT, crate::item::ITEM_CARROT, crate::item::ITEM_POTATO]
+                [(self.next_rand() % 3) as usize];
+            stacks.push(ItemStack::new(registry, item, 1));
         }
         // Crânio de wither: raro (2,5%), é a porta do chefe.
         if self.kind == MobKind::WitherSkeleton && self.next_rand() % 1000 < 25 {
             stacks.push(ItemStack::new(registry, crate::item::ITEM_WITHER_SKULL, 1));
+        }
+        // Besta do saqueador: drop raro (8,5% no clássico) só
+        // quando o jogador mata.
+        if self.kind==MobKind::Pillager&&killed_by_player&&self.next_rand()%1000<85{
+            stacks.push(ItemStack::new(registry,crate::item::ITEM_CROSSBOW,1));
+        }
+        // Machado do vindicador: equipamento raro (clássico ~8,5%).
+        if self.kind==MobKind::Vindicator&&killed_by_player&&self.next_rand()%1000<85{
+            stacks.push(ItemStack::new(registry,crate::item::ITEM_IRON_AXE,1));
+        }
+        // Machado de ouro do bruto: equipamento raro (~8,5%).
+        if self.kind==MobKind::PiglinBrute&&killed_by_player&&self.next_rand()%1000<85{
+            stacks.push(ItemStack::new(registry,crate::fauna_infernal::ITEM_MACHADO_OURO,1));
+        }
+        // Ovo de tartaruga raro no drop da adulta (pedido da
+        // frente; a tabela vanilla importada, quando houver,
+        // manda no lugar desta).
+        if self.kind==MobKind::Turtle&&killed_by_player
+            &&self.next_rand()%100<crate::tartaruga::RARE_EGG_PERCENT{
+            stacks.push(ItemStack::new(registry,crate::item::ITEM_TURTLE_EGG,1));
+        }
+        if self.kind.is_guardian()&&self.next_rand()%5==0{
+            stacks.push(ItemStack::new(registry,crate::item::ITEM_COD,1));
+        }
+        if self.mount_saddled(){stacks.push(ItemStack::new(registry,crate::item::ITEM_SADDLE,1));}
+        if self.kind==MobKind::Allay{
+            if let Some(given)=self.allay_given.take(){stacks.push(given);}
+            if let Some(carry)=self.allay_carry.take(){stacks.push(carry);}
+        }
+        if self.kind==MobKind::Fox{
+            if let Some(held)=self.fox_held.take(){stacks.push(held);}
         }
         let xp = if def.xp.1 > def.xp.0 {
             def.xp.0 + (self.next_rand() % (def.xp.1 - def.xp.0 + 1) as u64) as u32
         } else {
             def.xp.0
         };
-        (stacks, xp)
+        (stacks,if self.kind.is_squid()&&!killed_by_player{0}else{xp})
     }
 }
 
 /// Morte de mob num passo de IA (identidade + tipo + posição).
 #[derive(Clone, Copy, Debug)]
 pub struct MorteMob {
+    /// Morreu amarrado: a casca dropa a trela.
+    pub leashed:bool,
+    pub slime:Option<(u8,u64)>,
+    pub pig_saddled:bool,
+    pub wool_color: crate::dye_palette::DyeColor,
+    pub sheared: bool,
+    pub juvenile: bool,
     pub id: u64,
     pub eco_id: Option<u64>,
     pub kind: MobKind,
     pub pos: Vec3,
+}
+
+/// Postura ocorrida no mundo ativo durante o passo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EggDrop {
+    pub chicken_id: u64,
+    pub pos: Vec3,
+}
+
+impl EggDrop {
+    /// Revalida na casca, caso outro sistema remova a galinha após a IA.
+    pub fn is_live(self, mobs: &[Mob]) -> bool {
+        mobs.iter().any(|mob| mob.id == self.chicken_id && mob.kind == MobKind::Chicken
+            && mob.health.is_finite() && mob.health > 0.0 && !mob.is_juvenile() && mob.eco_id.is_none())
+    }
+}
+
+/// Contato individual para a casca filtrar defesa com direção.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerStrike {
+    pub source: Vec3,
+    pub damage: f32,
+    pub knockback: Vec3,
+    pub wither_secs: f32,
+    pub husk_unarmed:bool,
+    pub cave_spider_bite:bool,
 }
 
 /// O que aconteceu num passo de IA que a casca precisa aplicar.
@@ -564,15 +4059,21 @@ pub struct MorteMob {
 pub struct MobOutcome {
     /// Dano total ao jogador neste passo.
     pub player_damage: f32,
+    pub player_strikes: Vec<PlayerStrike>,
     /// Empurrão do golpe (direção horizontal, já com força).
     pub player_knockback: Vec3,
     /// Mobs que morreram (queimados etc.), para drop/XP e para o
     /// ledger do ecossistema quando eram projeção dele.
     pub deaths: Vec<MorteMob>,
+    /// Ovelhas que resolveram pastar; casca aplica e invalida a malha.
+    pub wool_grazes: Vec<crate::shearing::GrazeRequest>,
+    /// Ovo pronto para virar drop no mundo, não um item no inventário.
+    pub eggs_laid: Vec<EggDrop>,
     /// Golpes mob→mob (golem em hostil, zumbi em aldeão):
     /// (id do alvo, dano, direção do knockback). A casca aplica com
     /// `apply_mob_hits` depois do passo.
-    pub mob_hits: Vec<(u64, f32, Vec3)>,
+    /// (alvo, dano, knockback, agressor mob se houver).
+    pub mob_hits: Vec<(u64, f32, Vec3, Option<u64>)>,
     /// Portas fechadas no caminho de aldeão/golem para a casca abrir
     /// (a IA só tem o mundo imutável).
     pub door_toggles: Vec<IVec3>,
@@ -580,6 +4081,104 @@ pub struct MobOutcome {
     pub projectiles: Vec<Projectile>,
     /// Segundos de murcha para aplicar no jogador (esqueleto wither).
     pub player_wither_secs: f32,
+    /// Cada posição emite o som curto apenas ao acender.
+    pub creeper_ignited: Vec<Vec3>,
+    /// Centro da explosão voxel: a casca usa o sistema de blocos existente.
+    /// O mob já foi removido, sem evento de morte nem drop.
+    pub creeper_explosions: Vec<Vec3>,
+    pub squid_ink:Vec<(Vec3,bool)>,
+    pub witch_sounds:Vec<(Vec3,crate::witch::ActionSound)>,
+    pub husk_converted:Vec<Vec3>,
+    /// Segundos de fadiga de mineração III para aplicar no jogador
+    /// (aura do ancião guardião).
+    pub player_mining_fatigue_secs:f32,
+    /// Raios de guardião em carga neste passo: (origem, alvo, 0..1).
+    pub guardian_beams:Vec<(Vec3,Vec3,f32)>,
+    /// Vexes invocados pelo evocador neste passo (a casca adiciona).
+    pub summoned_mobs:Vec<Mob>,
+    /// Presas do evocador ativas: (posição, progresso 0..1 até morder).
+    pub evoker_fangs:Vec<(Vec3,f32)>,
+    /// Sementes antigas escavadas pelo farejador: (posição, item).
+    pub dig_drops:Vec<(Vec3,ItemId)>,
+    /// Chifres arrancados da cabra batendo a investida em bloco
+    /// sólido: posições onde o item cai.
+    pub horn_drops:Vec<Vec3>,
+    /// Segundos de Regeneração I para o jogador (axolote matou
+    /// uma presa ajudando); a casca também limpa fadiga.
+    pub player_regen_secs:f32,
+    /// Cordas que romperam neste passo (posição p/ dropar a trela).
+    pub leash_breaks:Vec<Vec3>,
+    /// Corações de creaking feridos/ativados neste passo: a casca
+    /// planta aglomerados de resina ao redor (jardim_palido).
+    pub resin_hearts:Vec<IVec3>,
+    /// Postura da tartaruga grávida: (célula, quantidade 1..=4);
+    /// a casca planta o bloco de ovo e invalida a malha.
+    pub turtle_eggs:Vec<(IVec3,u8)>,
+    /// Segundos de Graça do Golfinho p/ aplicar no jogador
+    /// (nadando correndo perto de golfinho).
+    pub player_dolphin_grace_secs:f32,
+    /// Mordidas de raposa em peixe da frota do bacalhau:
+    /// (id do peixe, dano); a casca aplica na frota e dropa o loot.
+    pub fox_fish_bites:Vec<(u32,u8)>,
+    /// Mordidas de urso polar em salmão da frota: idem.
+    pub bear_fish_bites:Vec<(u32,u8)>,
+    /// Plantacao pisoteada pelo devastador: a casca quebra.
+    pub trampled:Vec<IVec3>,
+}
+
+impl MobOutcome {
+    pub fn add_player_strike(&mut self, strike: PlayerStrike) {
+        self.player_strikes.push(strike);
+        self.player_damage += strike.damage;
+        self.player_knockback = self.player_knockback + strike.knockback;
+        self.player_wither_secs = self.player_wither_secs.max(strike.wither_secs);
+    }
+
+    /// `blocked` só recebe os contatos de mob desta batida; dano de
+    /// outros sistemas fica fora desta função.
+    pub fn filter_player_strikes(&mut self, mut blocked: impl FnMut(&PlayerStrike) -> bool) {
+        if self.player_strikes.is_empty() { return; }
+        let mut damage = 0.0;
+        let mut knockback = Vec3::ZERO;
+        let mut wither_secs = 0.0_f32;
+        self.player_strikes.retain(|hit| {
+            if blocked(hit) { return false; }
+            damage += hit.damage;
+            knockback = knockback + hit.knockback;
+            wither_secs = wither_secs.max(hit.wither_secs);
+            true
+        });
+        self.player_damage = damage;
+        self.player_knockback = knockback;
+        self.player_wither_secs = wither_secs;
+    }
+}
+
+
+pub const CREEPER_FUSE_SECS: f32 = 1.5;
+/// Tempo de carga do raio do guardião antes do disparo.
+pub const BEAM_CHARGE_SECS: f32 = 4.0;
+pub const CREEPER_BLAST_RADIUS: i32 = 3;
+pub const CREEPER_DAMAGE_REACH: f32 = 6.0;
+const CREEPER_START_RANGE: f32 = 3.0;
+const CREEPER_KEEP_RANGE: f32 = 5.0;
+
+fn voxel_los(world: &World, from: Vec3, to: Vec3) -> bool {
+    let ray = to - from;
+    crate::raycast::raycast_solid(world, from, ray, ray.length()).is_none()
+}
+
+/// Fração das amostras verticais do jogador atingidas. A casca mede em
+/// geometria intacta, antes de pedir a edição de blocos ao motor voxel.
+pub fn creeper_blast_exposure(world: &World, center: Vec3, feet: Vec3) -> f32 {
+    let mid = feet + Vec3::new(0.0, 0.9, 0.0);
+    if (mid - center).length() > CREEPER_DAMAGE_REACH {
+        return 0.0;
+    }
+    let count = [0.25, 0.90, 1.55].into_iter()
+        .filter(|&height| voxel_los(world, center, feet + Vec3::new(0.0, height, 0.0)))
+        .count();
+    count as f32 / 3.0
 }
 
 /// Olhar nos olhos do enderman agride (clássico contido): se o olhar do
@@ -644,15 +4243,37 @@ fn enderman_teleport_target(mob: &mut Mob, world: &World, player_pos: Vec3) -> O
 /// de quem morreu, para a casca soltar no mundo.
 pub fn apply_mob_hits(
     mobs: &mut Vec<Mob>,
-    hits: &[(u64, f32, Vec3)],
+    hits: &[(u64, f32, Vec3, Option<u64>)],
     registry: &ItemRegistry,
 ) -> Vec<(Option<u64>, MobKind, Vec3, Vec<ItemStack>, u32)> {
     let mut deaths = Vec::new();
-    for (id, damage, dir) in hits {
+    for (id, damage, dir, source) in hits {
         if let Some(index) = mobs.iter().position(|m| m.id == *id) {
-            if mobs[index].hurt(*damage, *dir) {
+            let died = mobs[index].hurt_physical(*damage, *dir);
+            if !died && mobs[index].kind == MobKind::Dolphin {
+                // Quem feriu foi um mob: o grupo revida nele, não
+                // no jogador (hurt assume jogador por padrão).
+                if let Some(source) = source.filter(|src| *src != *id) {
+                    mobs[index].dolphin_anger_mob = Some(source);
+                }
+            }
+            if !died && mobs[index].kind == MobKind::Panda {
+                if let Some(source) = source.filter(|src| *src != *id) {
+                    mobs[index].panda_anger_mob = Some(source);
+                }
+            }
+            if !died && mobs[index].kind == MobKind::PolarBear {
+                // Idem urso: revida o mob agressor; se a vítima
+                // é filhote, o adulto lê isto e defende.
+                if let Some(source) = source.filter(|src| *src != *id) {
+                    mobs[index].bear_anger_mob = Some(source);
+                }
+            }
+            if died {
                 let mut mob = mobs.remove(index);
-                let (stacks, xp) = mob.death_loot_all(registry);
+                let (stacks,xp)=if mob.kind.is_slime(){mob.death_loot_with(crate::vanilla_data::global(),registry,false)}
+                    else{mob.death_loot_all(registry)};
+                if mob.kind.is_slime(){let children=mob.split_slime(mobs);mobs.extend(children);}
                 deaths.push((mob.eco_id, mob.kind, mob.pos, stacks, xp));
             }
         }
@@ -787,6 +4408,28 @@ fn block_center(pos: IVec3) -> Vec3 {
     Vec3::new(pos.x as f32 + 0.5, pos.y as f32, pos.z as f32 + 0.5)
 }
 
+/// Pés sobre lava (strider anda/flutua nela).
+pub(crate) fn sobre_lava(world:&World,pos:Vec3)->bool{
+    crate::block::is_lava(world.get_block(pos.block_pos()+IVec3::new(0,-1,0)))
+        ||crate::block::is_lava(world.get_block(pos.block_pos()))
+}
+
+/// Alarme do bastião: abrir baú ou minerar ouro irrita
+/// piglin e bruto num raio de 18 por 30 s (mesmo vestindo
+/// ouro). Devolve quantos foram alertados.
+pub fn alarme_piglin(mobs:&mut [Mob],at:Vec3)->usize{
+    let mut alertados=0;
+    for mob in mobs.iter_mut(){
+        if mob.kind.is_piglin()&&mob.health>0.
+            &&(mob.pos-at).length()<=crate::fauna_infernal::ALARME_RAIO{
+            mob.infernal.ira_alarme=crate::fauna_infernal::ALARME_IRA_SECS;
+            mob.infernal.troca_left=0.;
+            alertados+=1;
+        }
+    }
+    alertados
+}
+
 /// Atualiza todos os mobs um passo. `sun_elevation` > 0 é dia;
 /// `player_targetable` = survival e vivo (criativo não apanha nem atrai).
 ///
@@ -820,7 +4463,143 @@ pub fn update_mobs_weather(
     dt: f32,
     precipitating: bool,
 ) -> MobOutcome {
+    update_mobs_weather_with_food(
+        mobs, world, player_pos, player_targetable, sun_elevation, dt, precipitating, None,
+    )
+}
+
+/// Movimento do jogador com atração passiva por alimento na mão. O item é
+/// só uma indicação de estímulo: não consulta/gasta inventário nem altera
+/// idade, cooldown ou reprodução. Criativo depende do contexto de comida,
+/// não da flag que controla se hostis podem atacar.
+#[allow(clippy::too_many_arguments)]
+pub fn update_mobs_weather_with_food(
+    mobs: &mut Vec<Mob>,
+    world: &World,
+    player_pos: Vec3,
+    player_targetable: bool,
+    sun_elevation: f32,
+    dt: f32,
+    precipitating: bool,
+    held_food: Option<ItemId>,
+) -> MobOutcome {
+    update_mobs_weather_with_plate_probe(mobs,world,player_pos,player_targetable,
+        sun_elevation,dt,precipitating,held_food,|_|{})
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update_mobs_weather_with_plate_probe(
+    mobs: &mut Vec<Mob>,
+    world: &World,
+    player_pos: Vec3,
+    player_targetable: bool,
+    sun_elevation: f32,
+    dt: f32,
+    precipitating: bool,
+    held_food: Option<ItemId>,
+    plate_contact: impl FnMut(&Mob),
+) -> MobOutcome {
+    update_mobs_weather_with_witch_target(mobs,world,player_pos,player_targetable,sun_elevation,dt,precipitating,held_food,None,plate_contact)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update_mobs_weather_with_witch_target(
+    mobs:&mut Vec<Mob>, world:&World, player_pos:Vec3, player_targetable:bool,
+    sun_elevation:f32, dt:f32, precipitating:bool, held_food:Option<ItemId>,
+    witch_target:Option<crate::witch::Target>,
+    plate_contact:impl FnMut(&Mob),
+)->MobOutcome{
+    update_mobs_weather_with_look(mobs,world,player_pos,player_targetable,
+        sun_elevation,dt,precipitating,held_food,witch_target,None,plate_contact)
+}
+
+/// Como `update_mobs_weather_with_witch_target`, sabendo a direção
+/// da câmera do jogador: é o que congela o creaking sob o olhar.
+/// Sem direção (`None`), o creaking se move (testes/legado).
+#[allow(clippy::too_many_arguments)]
+pub fn update_mobs_weather_with_look(
+    mobs:&mut Vec<Mob>, world:&World, player_pos:Vec3, player_targetable:bool,
+    sun_elevation:f32, dt:f32, precipitating:bool, held_food:Option<ItemId>,
+    witch_target:Option<crate::witch::Target>,
+    player_look:Option<Vec3>,
+    plate_contact:impl FnMut(&Mob),
+)->MobOutcome{
+    update_mobs_full(mobs,world,player_pos,player_targetable,sun_elevation,dt,
+        precipitating,held_food,witch_target,player_look,None,&mut Vec::new(),
+        crate::golfinho::PlayerWater::Dry,false,plate_contact)
+}
+
+/// Como `update_mobs`, sabendo o que o jogador faz na água
+/// (nadando correndo/de barco): é o que faz o golfinho seguir e
+/// conceder a Graça do Golfinho.
+#[allow(clippy::too_many_arguments)]
+pub fn update_mobs_water(
+    mobs:&mut Vec<Mob>, world:&World, player_pos:Vec3, player_targetable:bool,
+    sun_elevation:f32, dt:f32, player_water:crate::golfinho::PlayerWater,
+)->MobOutcome{
+    update_mobs_full(mobs,world,player_pos,player_targetable,sun_elevation,dt,
+        false,None,None,None,None,&mut Vec::new(),player_water,false,|_|{})
+}
+
+/// Passo completo da IA: além do olhar do jogador, sabe onde há
+/// toca-discos tocando (allay dança/duplica) e enxerga os itens
+/// no chão (allay coleta/entrega mexendo na lista da casca).
+#[allow(clippy::too_many_arguments)]
+pub fn update_mobs_full(
+    mobs:&mut Vec<Mob>, world:&World, player_pos:Vec3, player_targetable:bool,
+    sun_elevation:f32, dt:f32, precipitating:bool, held_food:Option<ItemId>,
+    witch_target:Option<crate::witch::Target>,
+    player_look:Option<Vec3>,
+    jukebox_pos:Option<Vec3>,
+    ground_items:&mut Vec<crate::drops::DroppedItem>,
+    player_water:crate::golfinho::PlayerWater,
+    player_wears_gold:bool,
+    plate_contact:impl FnMut(&Mob),
+)->MobOutcome{
+    update_mobs_full_impl(mobs,world,player_pos,player_targetable,sun_elevation,dt,
+        precipitating,held_food,witch_target,player_look,jukebox_pos,ground_items,
+        player_water,player_wears_gold,#[cfg(feature="qa-barter-escrow")] None,plate_contact)
+}
+
+#[cfg(feature="qa-barter-escrow")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_mobs_barter_qa(
+    scope:&crate::fauna_infernal::BarterQa,
+    mobs:&mut Vec<Mob>, world:&World, player_pos:Vec3, player_targetable:bool,
+    sun_elevation:f32, dt:f32, precipitating:bool, held_food:Option<ItemId>,
+    witch_target:Option<crate::witch::Target>,
+    player_look:Option<Vec3>, jukebox_pos:Option<Vec3>,
+    ground_items:&mut Vec<crate::drops::DroppedItem>,
+    player_water:crate::golfinho::PlayerWater,player_wears_gold:bool,
+    plate_contact:impl FnMut(&Mob),
+)->Option<MobOutcome>{
+    if !scope.owns(world) || mobs.iter().any(|m| m.escambando()&&m.infernal.escrow.is_none()
+        || m.infernal.escrow.is_some_and(|e|!scope.accepts(e))){
+        return None;
+    }
+    Some(update_mobs_full_impl(mobs,world,player_pos,player_targetable,sun_elevation,dt,
+        precipitating,held_food,witch_target,player_look,jukebox_pos,ground_items,player_water,
+        player_wears_gold,Some(scope),plate_contact))
+}
+
+fn update_mobs_full_impl(
+    mobs:&mut Vec<Mob>, world:&World, player_pos:Vec3, player_targetable:bool,
+    sun_elevation:f32, dt:f32, precipitating:bool, held_food:Option<ItemId>,
+    witch_target:Option<crate::witch::Target>,
+    player_look:Option<Vec3>,
+    jukebox_pos:Option<Vec3>,
+    ground_items:&mut Vec<crate::drops::DroppedItem>,
+    player_water:crate::golfinho::PlayerWater,
+    player_wears_gold:bool,
+    #[cfg(feature="qa-barter-escrow")] barter_scope:Option<&crate::fauna_infernal::BarterQa>,
+    mut plate_contact:impl FnMut(&Mob),
+)->MobOutcome{
     let dt = dt.min(0.05);
+    let held_food = held_food.filter(|&item| {
+        crate::breeding::is_livestock_food(item)
+            && player_pos.x.is_finite() && player_pos.y.is_finite() && player_pos.z.is_finite()
+            && world.is_resident(player_pos.block_pos())
+    });
     let mut outcome = MobOutcome::default();
     let is_day = sun_elevation > 0.02;
     // Retrato do passo para IA que olha os outros (fuga, golem, zumbi):
@@ -830,17 +4609,110 @@ pub fn update_mobs_weather(
         .filter(|m| m.def().hostile || (m.def().neutral && m.aggro_timer > 0.0))
         .map(|m| (m.id, m.pos))
         .collect();
+    let vex_alive = mobs.iter().filter(|m| m.kind == MobKind::Vex && m.health > 0.0).count();
+    // Retrato p/ a fauna infernal (zoglin ataca tudo, piglin
+    // foge de zoglin e caça hoglin, filhotes seguem adultos).
+    // Só monta se houver algum deles vivo.
+    let fauna_snapshot:Vec<(u64,MobKind,Vec3,bool)>=
+        if mobs.iter().any(|m|m.kind.is_fauna_infernal()&&m.health>0.){
+            mobs.iter().filter(|m|m.health>0.)
+                .map(|m|(m.id,m.kind,m.pos,m.is_juvenile())).collect()
+        }else{Vec::new()};
     let villagers: Vec<(u64, Vec3)> = mobs
         .iter()
         .filter(|m| m.kind == MobKind::Villager)
         .map(|m| (m.id, m.pos))
         .collect();
-    let claimed_workstations: Vec<IVec3> = mobs
+    // Alvos da vila p/ invasor de onda: aldeoes e o golem
+    // defensor (cerco.rs); zumbi segue mirando so aldeao.
+    let village_targets: Vec<(u64, Vec3)> = mobs
         .iter()
-        .filter_map(|m| m.villager)
-        .filter(|v| v.profession.is_some())
-        .map(|v| v.workstation)
+        .filter(|m| matches!(m.kind, MobKind::Villager | MobKind::Golem) && m.health > 0.0)
+        .map(|m| (m.id, m.pos))
         .collect();
+    // Retrato das presas aquáticas p/ o axolote caçar sem
+    // emprestar a lista inteira dentro do retain_mut.
+    let prey: Vec<(u64, Vec3, MobKind, f32)> = mobs
+        .iter()
+        .filter(|m| crate::mobs_restantes::axolotl_prey(m.kind) && m.health > 0.0)
+        .map(|m| (m.id, m.pos, m.kind, m.health))
+        .collect();
+    // Retrato p/ a raposa: presas (galinha/coelho) e predadores
+    // dos quais fugir (lobo e urso polar). Só monta se houver
+    // raposa viva (custo zero no resto do jogo).
+    let (fox_prey,fox_wolves):(Vec<(u64,Vec3)>,Vec<Vec3>)=
+        if mobs.iter().any(|m|m.kind==MobKind::Fox&&m.health>0.){
+            (mobs.iter()
+                .filter(|m|crate::raposa::eh_presa(m.kind)&&m.health>0.)
+                .map(|m|(m.id,m.pos)).collect(),
+             mobs.iter()
+                .filter(|m|matches!(m.kind,MobKind::Wolf|MobKind::PolarBear)
+                    &&m.health>0.)
+                .map(|m|m.pos).collect())
+        }else{(Vec::new(),Vec::new())};
+    // Retrato p/ o urso polar: filhotes (defesa), adultos
+    // (filhote segue), raposas (caça) e posições p/ resolver o
+    // agressor mob. Só monta se houver urso vivo.
+    let (bear_cubs,bear_adults,bear_foxes,bear_positions):
+        (Vec<(Vec3,Option<u64>,f32)>,Vec<Vec3>,Vec<(u64,Vec3)>,Vec<(u64,Vec3)>)=
+        if mobs.iter().any(|m|m.kind==MobKind::PolarBear&&m.health>0.){
+            (mobs.iter()
+                .filter(|m|m.kind==MobKind::PolarBear&&m.is_juvenile()&&m.health>0.)
+                .map(|m|(m.pos,m.bear_anger_mob,m.aggro_timer)).collect(),
+             mobs.iter()
+                .filter(|m|m.kind==MobKind::PolarBear&&!m.is_juvenile()&&m.health>0.)
+                .map(|m|m.pos).collect(),
+             mobs.iter()
+                .filter(|m|crate::urso::eh_presa(m.kind)&&m.health>0.)
+                .map(|m|(m.id,m.pos)).collect(),
+             mobs.iter().filter(|m|m.health>0.).map(|m|(m.id,m.pos)).collect())
+        }else{(Vec::new(),Vec::new(),Vec::new(),Vec::new())};
+    // Posições p/ o panda resolver o agressor mob.
+    let panda_positions:Vec<(u64,Vec3)>=
+        if mobs.iter().any(|m|m.kind==MobKind::Panda&&m.health>0.){
+            mobs.iter().filter(|m|m.health>0.).map(|m|(m.id,m.pos)).collect()
+        }else{Vec::new()};
+    // Retrato do grupo de golfinhos + revide coletivo: quem feriu
+    // um deles apanha do grupo inteiro num raio clássico.
+    let pod: Vec<(u64, Vec3)> = mobs
+        .iter()
+        .filter(|m| m.kind == MobKind::Dolphin && m.health > 0.0)
+        .map(|m| (m.id, m.pos))
+        .collect();
+    if !pod.is_empty() {
+        let angry: Vec<(Vec3, Option<u64>, f32)> = mobs
+            .iter()
+            .filter(|m| m.kind == MobKind::Dolphin && m.health > 0.0 && m.aggro_timer > 0.0)
+            .map(|m| (m.pos, m.dolphin_anger_mob, m.aggro_timer))
+            .collect();
+        if !angry.is_empty() {
+            for mob in mobs.iter_mut() {
+                if mob.kind != MobKind::Dolphin || mob.health <= 0.0 {
+                    continue;
+                }
+                for &(at, anger_mob, timer) in &angry {
+                    if (mob.pos - at).length() <= crate::golfinho::POD_ALERT_RADIUS
+                        && timer > mob.aggro_timer
+                    {
+                        mob.aggro_timer = timer;
+                        mob.dolphin_anger_mob = anger_mob;
+                        mob.dolphin_guide = None;
+                        mob.dolphin_return = false;
+                    }
+                }
+            }
+        }
+    }
+    // Posições p/ resolver o agressor mob de cada golfinho bravo.
+    let mob_positions: Vec<(u64, Vec3)> = if pod.is_empty() {
+        Vec::new()
+    } else {
+        mobs.iter().filter(|m| m.health > 0.0).map(|m| (m.id, m.pos)).collect()
+    };
+    // Camas/estações são reivindicações duráveis derivadas da memória
+    // dos aldeões; novos donos reservam no mesmo passo, não no próximo.
+    let mut claims=crate::village_claims::reconcile(world,mobs,player_pos,is_day,dt);
+    let mut witch_nav=crate::village_nav::NavBudget::default();
     // POIs já reservados neste passo (v13): (tipo, posição, dono).
     // A decisão da rotina confere a capacidade antes de reservar —
     // dois aldeões não disputam a mesma vaga de plantação/mercado.
@@ -849,7 +4721,40 @@ pub fn update_mobs_weather(
         .filter_map(|m| m.villager.and_then(|v| v.poi).map(|poi| (poi.kind, poi.pos, m.id)))
         .collect();
 
+    let mut husk_ids=if mobs.iter().any(|m|m.kind==MobKind::Husk){
+        Some(mobs.iter().map(|m|m.id).collect::<std::collections::HashSet<_>>())
+    }else{None};
+    #[cfg(feature="qa-barter-escrow")]
+    let mut barter_refunds=Vec::new();
     mobs.retain_mut(|mob| {
+        #[cfg(feature="qa-barter-escrow")]
+        if let Some(escrow)=mob.infernal.escrow {
+            if !barter_scope.is_some_and(|scope|scope.owns(world)&&scope.accepts(escrow)){
+                return true; // wrong/unscoped simulation never exports the escrow
+            }
+            if mob.infernal.troca_left<=0. || mob.health<=0. {
+                if let Some(refund)=mob.take_barter_escrow(){barter_refunds.push(refund);}
+            }
+        }
+
+        if mob.kind.is_squid()&&(!world.is_resident(mob.pos.block_pos())||(mob.pos-player_pos).length()>80.){
+            return true;
+        }
+        // New entity on conversion, not mutation of the existing health/effects.
+        // Java's converted Zombie has its own ID and defaults, and copies pose.
+        if mob.kind==MobKind::Husk&&mob.health>0.&&world.is_resident(mob.pos.block_pos())&&(mob.pos-player_pos).length()<=80. {
+            let wet=crate::fluid::water_contains_point(world,mob.pos+Vec3::new(0.,1.74,0.));
+            if mob.husk.advance(dt,wet){
+                let ids=husk_ids.as_mut().unwrap();
+                let seed=loop{let seed=mob.next_rand();if ids.insert((seed&!(1<<63))|1){break seed;}};
+                let mut zombie=Mob::new(MobKind::Zombie,mob.pos,seed);
+                zombie.yaw=mob.yaw;
+                zombie.husk.converted=true;
+                outcome.husk_converted.push(mob.pos);
+                *mob=zombie;
+                return true;
+            }
+        }
         let def = mob.def();
         mob.age += dt;
         mob.hurt_timer = (mob.hurt_timer - dt).max(0.0);
@@ -857,14 +4762,28 @@ pub fn update_mobs_weather(
         mob.aggro_timer = (mob.aggro_timer - dt).max(0.0);
         mob.teleport_cooldown = (mob.teleport_cooldown - dt).max(0.0);
         mob.shoot_cooldown = (mob.shoot_cooldown - dt).max(0.0);
+        // Brilho da flecha espectral apaga em qualquer mob
+        // (a fauna infernal também decrementa no tick dela;
+        // aqui é o caminho genérico, sem dobrar: o ramo dela
+        // retorna antes de chegar aqui? não — este ponto é
+        // anterior ao ramo, então só os demais decrementam).
+        if !mob.kind.is_fauna_infernal(){
+            mob.infernal.brilho_left=(mob.infernal.brilho_left-dt).max(0.);
+        }
         // Efeitos de poção no mob: regeneração cura, veneno machuca
-        // (e pode matar, com drop pelo caminho normal de morte).
+        // mas, ao contrário da murcha, não pode matar.
         for (kind, pulses) in mob.effects.tick(dt) {
             match kind {
                 EffectKind::Regeneration => {
                     mob.health = (mob.health + pulses as f32).min(def.max_health);
                 }
-                EffectKind::Poison | EffectKind::Wither => {
+                EffectKind::Poison => {
+                    if mob.health > 1.0 {
+                        mob.health = (mob.health - pulses as f32*if mob.kind==MobKind::Witch{0.15}else{1.}).max(1.0);
+                        mob.hurt_timer = 0.35;
+                    }
+                }
+                EffectKind::Wither => {
                     mob.health -= pulses as f32;
                     mob.hurt_timer = 0.35;
                 }
@@ -872,7 +4791,44 @@ pub fn update_mobs_weather(
             }
         }
         if mob.health <= 0.0 {
+            #[cfg(feature="qa-barter-escrow")]
+            if let Some(refund)=mob.take_barter_escrow(){barter_refunds.push(refund);}
+
+            // Allay morto devolve item dado/coletado ao chão
+            // (o fantasma do loot só sorteia XP; ver casca).
+            if mob.kind==MobKind::Allay{
+                for stack in [mob.allay_given.take(),mob.allay_carry.take()]
+                    .into_iter().flatten(){
+                    let mut drop=crate::drops::DroppedItem::new(
+                        stack,mob.pos+Vec3::new(0.,0.4,0.),Vec3::new(0.,1.6,0.));
+                    drop.pickup_delay=0.;
+                    ground_items.push(drop);
+                }
+            }
+            // Panda morto larga a comida da boca no chão.
+            if mob.kind==MobKind::Panda{
+                if let Some(held)=mob.panda_held.take(){
+                    let mut drop=crate::drops::DroppedItem::new(
+                        held,mob.pos+Vec3::new(0.,0.4,0.),Vec3::new(0.,1.6,0.));
+                    drop.pickup_delay=0.;
+                    ground_items.push(drop);
+                }
+            }
+            // Raposa morta larga o item da boca no chão.
+            if mob.kind==MobKind::Fox{
+                if let Some(held)=mob.fox_held.take(){
+                    let mut drop=crate::drops::DroppedItem::new(
+                        held,mob.pos+Vec3::new(0.,0.4,0.),Vec3::new(0.,1.6,0.));
+                    drop.pickup_delay=0.;
+                    ground_items.push(drop);
+                }
+            }
             outcome.deaths.push(MorteMob {
+                leashed:mob.leash.is_some(),
+                slime:mob.slime_size().map(|n|(n,mob.rng)),                pig_saddled:mob.pig_saddled(),
+                juvenile: mob.is_juvenile(),
+                sheared: mob.is_sheared(),
+                wool_color: mob.wool_color(),
                 id: mob.id,
                 eco_id: mob.eco_id,
                 kind: mob.kind,
@@ -881,14 +4837,242 @@ pub fn update_mobs_weather(
             return false;
         }
 
+        if mob.pig_controlled&&matches!(mob.kind,MobKind::Pig|MobKind::Camel|MobKind::Strider){
+            plate_contact(mob);return true; // motion/seat already serviced once by App
+        }
         let to_player = player_pos - mob.pos;
         let dist_player = to_player.length();
-        if mob.kind.is_village_mob() {
+        if mob.kind==MobKind::Witch && world.is_resident(mob.pos.block_pos()){
+            let target=witch_target.filter(|_|player_targetable && dist_player<=def.aggro_range);
+            mob.tick_witch(world,dt,target,&mut outcome);
+        }
+        let courtship = mob.courtship_target.filter(|&target| {
+            let delta = target - mob.pos;
+            matches!(mob.breeding, crate::breeding::AnimalAge::InLove { .. })
+                && mob.eco_id.is_none()
+                && mob.health.is_finite()
+                && mob.hurt_timer <= 0.0
+                && dist_player <= 80.0
+                && delta.y.abs() <= crate::breeding::COURT_APPROACH_MAX_DY
+                && delta.dot(delta) <= crate::breeding::COURT_APPROACH_RANGE.powi(2)
+                && world.is_resident(mob.pos.block_pos())
+                && world.is_resident(target.block_pos())
+        });
+        let follow_food = courtship.is_none() && held_food.is_some_and(|item| {
+            mob.eco_id.is_none()
+                && mob.health.is_finite()
+                && mob.hurt_timer <= 0.0
+                && mob.aggro_timer <= 0.0
+                && dist_player <= FOOD_FOLLOW_RANGE
+                && to_player.y.abs() <= FOOD_FOLLOW_MAX_DY
+                && crate::breeding::accepts_food(mob.kind,item)&&!mob.armadillo_rolled()
+                && world.is_resident(mob.pos.block_pos())
+        });
+        if (mob.state == MobState::FollowFood && !follow_food)
+            || (mob.state == MobState::Courtship && courtship.is_none())
+        {
+            mob.state = MobState::Idle;
+            mob.think_timer = 0.5;
+            // Momentum de seguir não vira perseguição residual. Dano
+            // recente conserva seu próprio impulso.
+            if mob.hurt_timer <= 0.0 {
+                mob.vel.x = 0.0;
+                mob.vel.z = 0.0;
+            }
+        }
+        if (mob.leash.is_some()||mob.farm_kept||mob.kind.is_squid()||mob.kind.is_guardian()||mob.kind.is_illager()||matches!(mob.kind,MobKind::Wolf|MobKind::Armadillo|MobKind::Drowned|MobKind::ZombieVillager|MobKind::Camel|MobKind::Sniffer|MobKind::Creaking|MobKind::Allay|MobKind::Axolotl|MobKind::Turtle)) && !world.is_resident(mob.pos.block_pos()) {
+            return true; // o curral não some quando seu chunk sai do streaming
+        }
+        if mob.kind.is_village_mob() || mob.leash.is_some() || mob.farm_kept || mob.kind.is_squid() || mob.kind.is_guardian() || mob.kind.is_illager() || matches!(mob.kind,MobKind::Wolf|MobKind::Armadillo|MobKind::Drowned|MobKind::ZombieVillager|MobKind::Camel|MobKind::Sniffer|MobKind::Creaking|MobKind::Allay|MobKind::Axolotl|MobKind::Turtle) {
             if dist_player > 80.0 {
                 return true; // longe: congela, mas não some
             }
-        } else if dist_player > DESPAWN_DIST {
-            return false; // longe demais: despawn sem drop
+        } else if dist_player > DESPAWN_DIST && !mob.kind.is_squid(){
+            #[cfg(feature="qa-barter-escrow")]
+            if let Some(refund)=mob.take_barter_escrow(){barter_refunds.push(refund);}
+            return false; // longe demais: despawn sem loot
+        }
+
+        if mob.kind.is_squid(){
+            if mob.squid_ink_pending{
+                outcome.squid_ink.push((mob.pos,mob.kind==MobKind::GlowSquid));
+                mob.squid_ink_pending=false;
+            }
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            // Lula amarrada: a corda puxa/rompe igual, empurrando
+            // a velocidade depois do nado proprio.
+            let squid_leash = mob.leash.map(|anchor| {
+                let anchor_pos = match anchor {
+                    crate::vela_corda::LeashAnchor::Player => player_pos + Vec3::new(0.0, 0.9, 0.0),
+                    crate::vela_corda::LeashAnchor::Fence(at) =>
+                        Vec3::new(at.x as f32 + 0.5, at.y as f32 + 0.75, at.z as f32 + 0.5),
+                };
+                crate::vela_corda::leash_pull(mob.pos, anchor_pos)
+            });
+            mob.tick_squid(world,dt);
+            match squid_leash {
+                Some(crate::vela_corda::LeashPull::Break) => {
+                    mob.leash = None;
+                    outcome.leash_breaks.push(mob.pos);
+                }
+                Some(crate::vela_corda::LeashPull::Pull { dir, speed_scale }) => {
+                    mob.vel = mob.vel + dir * (1.6 * speed_scale);
+                }
+                _ => {}
+            }
+            if mob.health<=0.{
+                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                return false;
+            }
+            return true;
+        }
+        if mob.kind.is_guardian(){
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            mob.tick_guardian(world,dt,player_pos,player_targetable,&mut outcome);
+            if mob.health<=0.{
+                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                return false;
+            }
+            return true;
+        }
+        if mob.kind==MobKind::ZombieVillager{
+            mob.tick_cure(dt);
+        }
+        if mob.kind==MobKind::Drowned
+            && crate::block::is_water(world.get_block((mob.pos+Vec3::new(0.,0.9,0.)).block_pos())){
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            mob.tick_drowned(world,dt,player_pos,player_targetable,&mut outcome);
+            if mob.health<=0.{
+                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                return false;
+            }
+            return true;
+        }
+        if mob.kind==MobKind::Vex{
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            mob.tick_vex(world,dt,player_pos,player_targetable,&mut outcome);
+            if mob.health<=0.{
+                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                return false;
+            }
+            return true;
+        }
+        if mob.kind==MobKind::Allay{
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            mob.tick_allay(world,dt,player_pos,jukebox_pos,ground_items);
+            plate_contact(mob);
+            return true;
+        }
+        if mob.kind==MobKind::Axolotl{
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            mob.tick_axolotl(world,dt,player_pos,&prey,&mut outcome);
+            if mob.health<=0.{
+                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                return false;
+            }
+            plate_contact(mob);
+            return true;
+        }
+        if mob.kind==MobKind::Turtle{
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            mob.tick_turtle(world,dt,player_pos,courtship,follow_food,&mut outcome);
+            if mob.health<=0.{
+                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                return false;
+            }
+            plate_contact(mob);
+            return true;
+        }
+        if mob.kind==MobKind::Dolphin{
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            let anger_pos=mob.dolphin_anger_mob.and_then(|id|
+                mob_positions.iter().find(|(mid,_)|*mid==id).map(|(_,pos)|*pos));
+            if mob.dolphin_anger_mob.is_some()&&anger_pos.is_none(){
+                // Agressor sumiu/morreu: a raiva acaba.
+                mob.dolphin_anger_mob=None;mob.aggro_timer=0.;
+            }
+            mob.tick_dolphin(world,dt,player_pos,player_targetable,
+                player_water,precipitating,&pod,anger_pos,&mut outcome);
+            if mob.health<=0.{
+                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                return false;
+            }
+            plate_contact(mob);
+            return true;
+        }
+        if mob.kind==MobKind::Fox{
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            mob.tick_fox(world,dt,player_pos,player_targetable,is_day,
+                courtship,follow_food,&fox_prey,&fox_wolves,
+                ground_items,&mut outcome);
+            if mob.health<=0.{
+                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                return false;
+            }
+            plate_contact(mob);
+            return true;
+        }
+        if mob.kind==MobKind::PolarBear{
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            mob.tick_bear(world,dt,player_pos,player_targetable,
+                &bear_cubs,&bear_adults,&bear_foxes,&bear_positions,
+                &mut outcome);
+            if mob.health<=0.{
+                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                return false;
+            }
+            plate_contact(mob);
+            return true;
+        }
+        if mob.kind==MobKind::Panda{
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            mob.tick_panda(world,dt,player_pos,player_targetable,
+                courtship,follow_food,&panda_positions,
+                ground_items,&mut outcome);
+            if mob.health<=0.{
+                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                return false;
+            }
+            plate_contact(mob);
+            return true;
+        }
+        if mob.kind.is_fauna_infernal(){
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            mob.tick_fauna_infernal(world,dt,player_pos,player_targetable,
+                player_wears_gold,&fauna_snapshot,courtship,follow_food,
+                ground_items,#[cfg(feature="qa-barter-escrow")] barter_scope,
+                #[cfg(feature="qa-barter-escrow")] &mut barter_refunds,&mut outcome);
+            if mob.health<=0.{
+                #[cfg(feature="qa-barter-escrow")]
+                if let Some(refund)=mob.take_barter_escrow(){barter_refunds.push(refund);}
+
+                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                return false;
+            }
+            plate_contact(mob);
+            return true;
+        }
+        if mob.kind==MobKind::Evoker{
+            mob.tick_fangs(dt,player_pos,player_targetable,&village_targets,&mut outcome);
+        }
+        if mob.kind == MobKind::Creeper {
+            let primed = mob.creeper_fuse_secs > 0.0;
+            let reach = if primed { CREEPER_KEEP_RANGE } else { CREEPER_START_RANGE };
+            let center = mob.pos + Vec3::new(0.0, 0.85, 0.0);
+            let visible = player_targetable && dist_player <= reach
+                && voxel_los(world, center, player_pos + Vec3::new(0.0, 0.9, 0.0));
+            if !visible {
+                mob.creeper_fuse_secs = 0.0;
+            } else if dt > 0.0 {
+                if !primed {
+                    outcome.creeper_ignited.push(center);
+                }
+                mob.creeper_fuse_secs += dt.min(0.05);
+                if mob.creeper_fuse_secs + 1e-5 >= CREEPER_FUSE_SECS {
+                    outcome.creeper_explosions.push(center);
+                    return false;
+                }
+            }
         }
 
         // Zumbi sob céu aberto de dia pega fogo (1 de dano por
@@ -908,6 +5092,12 @@ pub fn update_mobs_weather(
                     mob.hurt_timer = 0.35;
                     if mob.health <= 0.0 {
                         outcome.deaths.push(MorteMob {
+                            leashed:mob.leash.is_some(),
+                            slime:mob.slime_size().map(|n|(n,mob.rng)),
+                pig_saddled:mob.pig_saddled(),
+                juvenile: mob.is_juvenile(),
+                sheared: mob.is_sheared(),
+                wool_color: mob.wool_color(),
                 id: mob.id,
                 eco_id: mob.eco_id,
                 kind: mob.kind,
@@ -930,13 +5120,101 @@ pub fn update_mobs_weather(
         let mut speed_scale = 1.0f32;
         // Alvo de golpe mob→mob decidido neste passo.
         let mut strike: Option<(u64, Vec3)> = None;
+        let mut graze_probe = false;
 
-        if mob.kind == MobKind::Villager {
+        // Corda: puxa a partir de ~6 blocos da ancora, rompe a ~10
+        // (dropa a trela) ou se a cerca sumiu. Dentro do alcance a
+        // IA normal manda; lobo sentado continua sentado.
+        let leash_pull = mob.leash.and_then(|anchor| {
+            if mob.wolf_sitting() { return None; }
+            let anchor_pos = match anchor {
+                crate::vela_corda::LeashAnchor::Player => player_pos + Vec3::new(0.0, 0.9, 0.0),
+                crate::vela_corda::LeashAnchor::Fence(at) => {
+                    if world.get_block(at) != crate::block::OAK_FENCE {
+                        return Some(crate::vela_corda::LeashPull::Break);
+                    }
+                    Vec3::new(at.x as f32 + 0.5, at.y as f32 + 0.75, at.z as f32 + 0.5)
+                }
+            };
+            match crate::vela_corda::leash_pull(mob.pos, anchor_pos) {
+                crate::vela_corda::LeashPull::Free => None,
+                pull => Some(pull),
+            }
+        });
+        if mob.armadillo_rolled(){mob.state=MobState::Idle;mob.vel.x=0.;mob.vel.z=0.;}
+        else if let Some(pull) = leash_pull {
+            match pull {
+                crate::vela_corda::LeashPull::Break => {
+                    mob.leash = None;
+                    outcome.leash_breaks.push(mob.pos);
+                }
+                crate::vela_corda::LeashPull::Pull { dir, speed_scale: scale } => {
+                    mob.state = MobState::FollowOwner;
+                    wish = dir;
+                    speed_scale = scale;
+                    if dir.length() > 0.001 { mob.yaw = (-dir.x).atan2(-dir.z); }
+                }
+                crate::vela_corda::LeashPull::Free => {}
+            }
+        }
+        else if mob.wolf_tamed() {
+            if mob.wolf_sitting(){
+                mob.state=MobState::Idle;
+                if mob.hurt_timer<=0.{mob.vel.x=0.;mob.vel.z=0.;}
+            }else{
+                // Reuse the existing movement/collision path rather than
+                // teleporting across walls. Distances are a QA candidate.
+                let (dir,horizontal)=toward(mob.pos,player_pos);
+                mob.state=MobState::FollowOwner;
+                if horizontal>FOOD_FOLLOW_STOP_DISTANCE{
+                    wish=dir;mob.yaw=(-dir.x).atan2(-dir.z);
+                }else{mob.vel.x=0.;mob.vel.z=0.;}
+            }
+        } else if let Some(target) = courtship {
+            mob.state = MobState::Courtship;
+            let (dir, horizontal) = toward(mob.pos, target);
+            if horizontal > 0.001 {
+                mob.yaw = (-dir.x).atan2(-dir.z);
+            }
+            if horizontal > crate::breeding::COURT_STOP_DISTANCE {
+                wish = dir;
+                speed_scale = 0.85;
+            } else {
+                mob.vel.x = 0.0;
+                mob.vel.z = 0.0;
+            }
+        } else if follow_food {
+            mob.state = MobState::FollowFood;
+            let (dir, horizontal) = toward(mob.pos, player_pos);
+            if horizontal > 0.001 {
+                mob.yaw = (-dir.x).atan2(-dir.z);
+            }
+            if horizontal > FOOD_FOLLOW_STOP_DISTANCE {
+                wish = dir;
+                speed_scale = 0.9;
+            } else {
+                mob.vel.x = 0.0;
+                mob.vel.z = 0.0;
+            }
+        } else if mob.kind == MobKind::Villager {
+            let own_work=mob.villager.as_ref().is_some_and(|d|claims.owns_work(mob.id,d));
+            if is_day&&matches!(mob.state,MobState::Sleep|MobState::Home){
+                mob.state=MobState::Idle;mob.think_timer=0.;
+                if let Some(d)=mob.villager.as_mut(){d.target=None;}
+            }
+            if mob.state==MobState::Work&&!own_work{
+                mob.state=MobState::Idle;
+                if let Some(d)=mob.villager.as_mut(){d.target=None;}
+            }
             if let Some(data) = mob.villager.as_mut() {
                 // Descanso das trocas (relógio + condição dia/estação).
-                let near_ws =
-                    (block_center(data.workstation) - mob.pos).length() < 4.5;
-                tick_restock(data, dt, near_ws, is_day);
+                let pos = mob.pos;
+                if let Some(clock)=world.restock_clock{
+                    crate::village_restock::tick_daily(world,data,pos,dt,is_day&&own_work,clock);
+                }else{
+                    tick_restock_when(data,dt,is_day,|work|
+                        own_work&&crate::village_restock::can_access(world,work,pos));
+                }
                 // Reserva de POI expira (v13): vaga volta para outro.
                 if data.poi_timer > 0.0 {
                     data.poi_timer -= dt;
@@ -954,6 +5232,7 @@ pub fn update_mobs_weather(
             };
             if let Some(threat) = flee_from {
                 mob.state = MobState::Flee;
+                if let Some(d)=mob.villager.as_mut(){d.poi_route=None;}
                 let (away, _) = toward(threat, mob.pos);
                 // Foge para longe da ameaça, com viés para a vila/casa.
                 let home = mob
@@ -968,64 +5247,42 @@ pub fn update_mobs_weather(
                 };
                 speed_scale = 1.45;
             } else if !is_day {
-                // Noite: volta para a cama e dorme perto dela.
-                let bed = mob
-                    .villager
-                    .map(|v| block_center(v.bed))
-                    .unwrap_or(mob.pos);
-                let (dir, dist) = toward(mob.pos, bed);
-                if dist < 1.4 {
-                    mob.state = MobState::Sleep;
-                } else {
-                    mob.state = MobState::Home;
-                    wish = dir;
+                // Rota real até o leito reivindicado; usar a direção
+                // do próximo waypoint, nunca teleportar o aldeão.
+                if let Some(head)=mob.villager.as_ref().and_then(|d|claims.bed_for(world,mob.id,d)){
+                    let d=mob.villager.as_mut().unwrap();
+                    match crate::village_nav::follow(world,mob.pos,head,crate::village_nav::Purpose::Bed,
+                        &mut d.poi_route,&mut d.poi_route_retry,dt,&mut claims.nav){
+                        crate::village_nav::Follow::Arrived=>{mob.state=MobState::Sleep;mob.vel.x=0.;mob.vel.z=0.;}
+                        crate::village_nav::Follow::Move(dir)=>{mob.state=MobState::Home;wish=dir;}
+                        crate::village_nav::Follow::OpenDoor(door)=>{mob.state=MobState::Home;mob.vel.x=0.;mob.vel.z=0.;if !outcome.door_toggles.contains(&door){outcome.door_toggles.push(door);}}
+                        crate::village_nav::Follow::Wait=>{mob.state=MobState::Home;mob.vel.x=0.;mob.vel.z=0.;}
+                    }
+                }else{
+                    mob.state=MobState::Idle;mob.vel.x=0.;mob.vel.z=0.;
+                    if let Some(d)=mob.villager.as_mut(){d.target=None;d.poi_route=None;}
                 }
+            } else if let Some(target)=mob.villager_court_target.filter(|p|{
+                world.villager_breed.is_some()&&world.is_resident(p.block_pos())&&(mob.pos-*p).length()<8.
+            }){
+                // Mesmo alvo de contato (Java speed 0.5, distância 2);
+                // movimento e colisão existentes, não altera posição.
+                mob.state=MobState::Courtship;
+                let (dir,dist)=toward(mob.pos,target);
+                if dist>0.001{mob.yaw=(-dir.x).atan2(-dir.z);}
+                if dist>2.{wish=dir;speed_scale=0.5;}
+                else{mob.vel.x=0.;mob.vel.z=0.;}
             } else {
                 // Dia: decisão por temporizador — passear pela vila,
                 // visitar a estação ou ficar parado.
                 mob.think_timer -= dt;
-                if mob.think_timer <= 0.0 {
+                // Não abandona o caminho a cada curto timer de passeio.
+                let going_to_work=mob.state==MobState::Work&&own_work&&mob.villager.as_ref()
+                    .is_some_and(|d|!crate::village_nav::at_access(world,mob.pos,d.workstation,crate::village_nav::Purpose::Work));
+                if mob.think_timer <= 0.0&&!going_to_work {
                     mob.think_timer = 2.5 + mob.rand_f32() * 3.5;
-                    // Profissão: sem estação e sem comércio feito, perde
-                    // a profissão; sem profissão, procura estação livre
-                    // por perto e assume (modelo clássico contido).
-                    if let Some(data) = mob.villager.as_mut() {
-                        if let Some(profession) = data.profession {
-                            if data.xp == 0
-                                && world.get_block(data.workstation)
-                                    != profession.workstation()
-                            {
-                                data.profession = None;
-                                data.uses = [0; crate::village::OFFERS_PER_PROFESSION];
-                            }
-                        }
-                        if data.profession.is_none() {
-                            let center = mob.pos.block_pos();
-                            'search: for dy in -2..=2 {
-                                for dz in -6..=6 {
-                                    for dx in -6..=6 {
-                                        let pos = IVec3::new(
-                                            center.x + dx,
-                                            center.y + dy,
-                                            center.z + dz,
-                                        );
-                                        if claimed_workstations.contains(&pos) {
-                                            continue;
-                                        }
-                                        if let Some(profession) =
-                                            Profession::from_workstation(
-                                                world.get_block(pos),
-                                            )
-                                        {
-                                            data.profession = Some(profession);
-                                            data.workstation = pos;
-                                            break 'search;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // Aquisição e perda de estação já foram conciliadas
+                    // antes da IA, preservando prioridade e exclusividade.
                     let roll = mob.rand_f32();
                     let wander_angle = mob.rand_f32() * std::f32::consts::TAU;
                     let wander_radius = 4.0 + mob.rand_f32() * 14.0;
@@ -1084,7 +5341,7 @@ pub fn update_mobs_weather(
                                 center.z + wander_angle.sin() * wander_radius,
                             ));
                             mob.state = MobState::Wander;
-                        } else if roll < 0.75 && data.profession.is_some() {
+                        } else if roll < 0.75 && own_work {
                             data.target = Some(block_center(data.workstation));
                             mob.state = MobState::Work;
                         } else {
@@ -1093,16 +5350,18 @@ pub fn update_mobs_weather(
                         }
                     }
                 }
-                if let Some(target) = mob.villager.and_then(|v| v.target) {
-                    let (dir, dist) = toward(mob.pos, target);
-                    let arrive = if mob.state == MobState::Work { 1.8 } else { 1.2 };
-                    if dist > arrive {
-                        wish = dir;
-                    } else if mob.state == MobState::Work {
-                        // Na estação: fica por perto (descanso acontece).
-                    } else {
-                        mob.state = MobState::Idle;
+                if mob.state==MobState::Work&&own_work{
+                    let d=mob.villager.as_mut().unwrap();
+                    match crate::village_nav::follow(world,mob.pos,d.workstation,crate::village_nav::Purpose::Work,
+                        &mut d.poi_route,&mut d.poi_route_retry,dt,&mut claims.nav){
+                        crate::village_nav::Follow::Move(dir)=>wish=dir,
+                        crate::village_nav::Follow::OpenDoor(door)=>{mob.vel.x=0.;mob.vel.z=0.;if !outcome.door_toggles.contains(&door){outcome.door_toggles.push(door);}},
+                        crate::village_nav::Follow::Arrived|crate::village_nav::Follow::Wait=>{mob.vel.x=0.;mob.vel.z=0.;}
                     }
+                }else if let Some(target)=mob.villager.and_then(|v|v.target){
+                    if let Some(d)=mob.villager.as_mut(){d.poi_route=None;}
+                    let (dir,dist)=toward(mob.pos,target);
+                    if dist>1.2{wish=dir;}else{mob.state=MobState::Idle;}
                 }
             }
         } else if mob.kind == MobKind::Golem {
@@ -1140,11 +5399,227 @@ pub fn update_mobs_weather(
                     }
                 }
             }
+        } else if mob.kind == MobKind::Camel {
+            // Senta por um tempo, levanta e passeia (o clássico senta
+            // sozinho quando ocioso); apanhar/montar levanta na hora.
+            mob.think_timer -= dt;
+            if mob.think_timer <= 0.0 {
+                if mob.camel_sitting {
+                    mob.camel_sitting = false;
+                    mob.think_timer = 6.0 + mob.rand_f32() * 10.0;
+                    mob.state = MobState::Wander;
+                    let a = mob.rand_f32() * std::f32::consts::TAU;
+                    mob.wander_dir = Vec3::new(a.cos(), 0.0, a.sin());
+                } else if mob.rand_f32() < 0.45 {
+                    mob.camel_sitting = true;
+                    mob.think_timer = 5.0 + mob.rand_f32() * 9.0;
+                    mob.state = MobState::Idle;
+                } else {
+                    mob.think_timer = 2.5 + mob.rand_f32() * 4.0;
+                    mob.state = MobState::Wander;
+                    let a = mob.rand_f32() * std::f32::consts::TAU;
+                    mob.wander_dir = Vec3::new(a.cos(), 0.0, a.sin());
+                }
+            }
+            if mob.camel_sitting {
+                mob.state = MobState::Idle;
+                mob.vel.x = 0.0;
+                mob.vel.z = 0.0;
+            } else if mob.state == MobState::Wander {
+                wish = mob.wander_dir;
+                speed_scale = 0.7;
+            }
+        } else if mob.kind == MobKind::Sniffer {
+            // Fareja e escava sementes antigas sobre solo mole; fora
+            // dele só passeia. Filhote não escava.
+            if mob.sniff_left > 0.0 {
+                mob.state = MobState::Graze;
+                mob.vel.x = 0.0;
+                mob.vel.z = 0.0;
+                mob.sniff_left -= dt;
+                if mob.sniff_left <= 0.0 {
+                    let roll = mob.next_rand();
+                    outcome.dig_drops.push((
+                        mob.pos + Vec3::new(0.0, 0.4, 0.0),
+                        crate::mobs_novos::dug_seed(roll),
+                    ));
+                    let span = crate::mobs_novos::SNIFFER_DIG_MAX_SECS
+                        - crate::mobs_novos::SNIFFER_DIG_MIN_SECS;
+                    mob.sniff_cooldown =
+                        crate::mobs_novos::SNIFFER_DIG_MIN_SECS + mob.rand_f32() * span;
+                }
+            } else {
+                mob.sniff_cooldown -= dt;
+                let feet = mob.pos.block_pos();
+                let below = world.get_block(IVec3::new(feet.x, feet.y - 1, feet.z));
+                if mob.sniff_cooldown <= 0.0
+                    && !mob.is_juvenile()
+                    && crate::mobs_novos::diggable_soil(below)
+                {
+                    mob.sniff_left = crate::mobs_novos::SNIFFER_SNIFF_SECS;
+                    mob.state = MobState::Graze;
+                } else {
+                    mob.think_timer -= dt;
+                    if mob.think_timer <= 0.0 {
+                        mob.think_timer = 2.0 + mob.rand_f32() * 3.5;
+                        if mob.rand_f32() < 0.6 {
+                            mob.state = MobState::Wander;
+                            let a = mob.rand_f32() * std::f32::consts::TAU;
+                            mob.wander_dir = Vec3::new(a.cos(), 0.0, a.sin());
+                        } else {
+                            mob.state = MobState::Idle;
+                        }
+                    }
+                    if mob.state == MobState::Wander {
+                        wish = mob.wander_dir;
+                        speed_scale = 0.8;
+                    }
+                }
+            }
+        } else if mob.kind == MobKind::Creaking {
+            // Sem coração (ou coração quebrado) ele se desfaz; de dia
+            // some até a próxima noite. Sob o olhar do jogador,
+            // congela; sem ser olhado, caça.
+            let heart_ok = mob.creaking_heart.is_some_and(|heart| {
+                world.get_block(heart) == crate::mobs_novos::CREAKING_HEART
+            });
+            if !heart_ok || is_day {
+                mob.health = 0.0;
+                outcome.deaths.push(MorteMob {
+                    leashed: mob.leash.is_some(),
+                    slime: None,
+                    pig_saddled: false,
+                    juvenile: false,
+                    sheared: false,
+                    wool_color: mob.wool_color(),
+                    id: mob.id,
+                    eco_id: mob.eco_id,
+                    kind: mob.kind,
+                    pos: mob.pos,
+                });
+                return false;
+            }
+            let eye = player_pos + Vec3::new(0.0, 1.62, 0.0);
+            let observed = player_targetable
+                && player_look.is_some_and(|look| {
+                    crate::mobs_novos::creaking_observed(eye, look, mob.pos)
+                        && voxel_los(
+                            world,
+                            eye,
+                            mob.pos + Vec3::new(0.0, 1.4, 0.0),
+                        )
+                });
+            if mob.creaking_resin_pending {
+                mob.creaking_resin_pending = false;
+                if let Some(heart) = mob.creaking_heart {
+                    if !outcome.resin_hearts.contains(&heart) {
+                        outcome.resin_hearts.push(heart);
+                    }
+                }
+            }
+            mob.creaking_observed = observed;
+            if observed {
+                mob.state = MobState::Idle;
+                mob.vel.x = 0.0;
+                mob.vel.z = 0.0;
+            } else {
+                mob.state = MobState::Chase;
+                let heart = mob.creaking_heart.unwrap();
+                let heart_pos = block_center(heart);
+                let from_heart = (mob.pos - heart_pos).length();
+                if player_targetable
+                    && dist_player <= def.aggro_range
+                    && from_heart <= crate::mobs_novos::CREAKING_LEASH
+                {
+                    let (dir, _) = toward(mob.pos, player_pos);
+                    wish = dir;
+                } else if from_heart > 8.0 {
+                    let (dir, _) = toward(mob.pos, heart_pos);
+                    wish = dir;
+                }
+            }
+        } else if mob.kind == MobKind::Goat {
+            // Cabra: passeia/pasta e pula alto; de tempos em
+            // tempos abaixa a cabeça e investe no jogador. Bater
+            // a investida em bloco sólido pode arrancar o chifre
+            // (tratado depois da física, com hit_wall).
+            use crate::mobs_restantes as mr;
+            mob.goat_ram_cooldown=(mob.goat_ram_cooldown-dt).max(0.);
+            let reset_cooldown=|mob:&mut Mob|{
+                let (lo,hi)=if mob.goat_screaming{mr::GOAT_SCREAMING_COOLDOWN_SECS}
+                    else{mr::GOAT_RAM_COOLDOWN_SECS};
+                mob.goat_ram_cooldown=lo+mob.rand_f32()*(hi-lo);
+            };
+            if mob.goat_ram_left>0.{
+                mob.state=MobState::Chase;
+                mob.goat_ram_left=(mob.goat_ram_left-dt).max(0.);
+                wish=mob.goat_ram_dir;
+                speed_scale=mr::GOAT_RAM_SPEED/def.speed;
+                if player_targetable&&!mob.goat_ram_hit&&dist_player<1.35{
+                    mob.goat_ram_hit=true;
+                    mob.goat_ram_left=0.;
+                    reset_cooldown(mob);
+                    let kb=if mob.goat_screaming{17.}else{13.};
+                    outcome.add_player_strike(PlayerStrike{
+                        source:mob.pos,damage:mr::GOAT_RAM_DAMAGE,
+                        knockback:mob.goat_ram_dir*kb+Vec3::new(0.,3.5,0.),
+                        wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
+                    });
+                }else if mob.goat_ram_left<=0.{
+                    reset_cooldown(mob);
+                }
+            }else if mob.goat_prepare>0.{
+                mob.state=MobState::Graze;
+                mob.vel.x=0.;mob.vel.z=0.;
+                let (dir,_)=toward(mob.pos,player_pos);
+                mob.yaw=(-dir.x).atan2(-dir.z);
+                mob.goat_prepare-=dt;
+                if mob.goat_prepare<=0.{
+                    mob.goat_ram_dir=dir;
+                    mob.goat_ram_left=1.4;
+                    mob.goat_ram_hit=false;
+                }
+            }else if mob.goat_ram_cooldown<=0.&&player_targetable
+                &&!mob.is_juvenile()
+                &&(4.0..=mr::GOAT_RAM_RANGE).contains(&dist_player)
+                &&(to_player.y).abs()<3.
+                &&voxel_los(world,mob.pos+Vec3::new(0.,1.,0.),
+                    player_pos+Vec3::new(0.,0.9,0.)){
+                mob.goat_prepare=mr::GOAT_RAM_PREPARE_SECS;
+                mob.state=MobState::Graze;
+            }else{
+                mob.think_timer-=dt;
+                if mob.think_timer<=0.{
+                    mob.think_timer=2.+mob.rand_f32()*3.5;
+                    let roll=mob.rand_f32();
+                    if roll<0.55{
+                        mob.state=MobState::Wander;
+                        let a=mob.rand_f32()*std::f32::consts::TAU;
+                        mob.wander_dir=Vec3::new(a.cos(),0.,a.sin());
+                        // Salto longo de montanha (sem dano de
+                        // queda neste motor, como os demais mobs).
+                        if mob.rand_f32()<0.35&&mob.vel.y.abs()<0.5{
+                            mob.vel.y=10.5;
+                        }
+                    }else if roll<0.8{
+                        mob.state=MobState::Graze;
+                    }else{
+                        mob.state=MobState::Idle;
+                    }
+                }
+                if mob.state==MobState::Wander{
+                    wish=mob.wander_dir;
+                    speed_scale=0.85;
+                }
+            }
         } else {
             // Mob comum: hostil/neutro bravo persegue; resto passeia.
             // Zumbi prefere aldeão mais perto que o jogador (clássico).
-            let villager_target = if mob.kind == MobKind::Zombie {
-                villagers
+            let onda_illager = mob.cerco.onda
+                && matches!(mob.kind,MobKind::Pillager|MobKind::Vindicator|MobKind::Evoker|MobKind::Ravager);
+            let villager_target = if matches!(mob.kind,MobKind::Zombie|MobKind::Husk|MobKind::ZombieVillager) || onda_illager {
+                let pool = if onda_illager { &village_targets } else { &villagers };
+                pool
                     .iter()
                     .map(|(id, pos)| (*id, *pos, (*pos - mob.pos).length()))
                     .filter(|(_, pos, dist)| {
@@ -1167,15 +5642,108 @@ pub fn update_mobs_weather(
             if let Some((id, pos, dist)) = villager_target {
                 mob.state = MobState::Chase;
                 let (dir, _) = toward(mob.pos, pos);
-                wish = dir;
-                if dist <= def.attack_range && mob.attack_cooldown <= 0.0 {
-                    mob.attack_cooldown = def.attack_cooldown_secs;
-                    strike = Some((id, dir));
+                if mob.kind == MobKind::Pillager {
+                    // Besteiro da onda: mantem distancia e atira
+                    // no aldeao/golem (dano contido do PR; a
+                    // flecha visual segue mirando o jogador).
+                    wish = if dist < 5.0 { dir * -1.0 }
+                        else if dist > 12.0 { dir }
+                        else { Vec3::new(-dir.z, 0.0, dir.x) };
+                    if dist <= 20.0 && mob.shoot_cooldown <= 0.0 {
+                        mob.shoot_cooldown = 2.5;
+                        outcome.mob_hits.push((id, 4.0, dir, Some(mob.id)));
+                    }
+                } else if mob.kind == MobKind::Evoker {
+                    wish = if dist < 6.0 { dir * -1.0 }
+                        else if dist > 11.0 { dir }
+                        else { Vec3::new(-dir.z, 0.0, dir.x) };
+                    if mob.shoot_cooldown <= 0.0 {
+                        mob.shoot_cooldown = 3.0;
+                        mob.cast_evoker(world, pos, vex_alive, &mut outcome);
+                    }
+                } else {
+                    wish = dir;
+                    if dist <= def.attack_range && mob.attack_cooldown <= 0.0 {
+                        mob.attack_cooldown = def.attack_cooldown_secs;
+                        strike = Some((id, dir));
+                    }
                 }
             } else if chasing_player {
                 mob.state = MobState::Chase;
                 let toward_player = Vec3::new(to_player.x, 0.0, to_player.z).normalized();
-                if mob.kind == MobKind::Ghast {
+                if mob.kind == MobKind::Creeper {
+                    wish = if mob.creeper_fuse_secs > 0.0 { Vec3::ZERO } else { toward_player };
+                } else if mob.kind == MobKind::Witch {
+                    // Same stop criterion from Java: five consecutive visible ticks
+                    // AND squared distance <= attack-radius squared. Navigation
+                    // uses the shared bounded collision solver, with doors closed.
+                    if mob.witch.drink.active.is_some()||crate::witch::stop_navigation(to_player.dot(to_player),mob.witch_seen){
+                        mob.witch_route=None;wish=Vec3::ZERO;
+                    }else if mob.witch_seen>0{
+                        // Unobstructed direction; existing physics and step solver.
+                        mob.witch_route=None;wish=toward_player;
+                    }else{
+                        use crate::village_nav::{Follow,Purpose,follow};
+                        wish=match follow(world,mob.pos,player_pos.block_pos(),Purpose::Pursuit,
+                            &mut mob.witch_route,&mut mob.witch_retry,dt,&mut witch_nav){
+                            Follow::Move(dir)=>dir,_=>Vec3::ZERO,
+                        };
+                    }
+                } else if mob.kind == MobKind::Evoker {
+                    // Mantém distância de conjuração e alterna presas
+                    // e vexes a cada 3 s com linha de vista.
+                    let horizontal = Vec3::new(to_player.x, 0.0, to_player.z).length();
+                    wish = if horizontal < 6.0 {
+                        toward_player * -1.0
+                    } else if horizontal > 11.0 {
+                        toward_player
+                    } else {
+                        Vec3::new(-toward_player.z, 0.0, toward_player.x)
+                    };
+                    if mob.shoot_cooldown <= 0.0 {
+                        let from = mob.pos + Vec3::new(0.0, 1.6, 0.0);
+                        let target = player_pos + Vec3::new(0.0, 0.9, 0.0);
+                        mob.shoot_cooldown = 0.25;
+                        if voxel_los(world, from, target) {
+                            mob.shoot_cooldown = 3.0;
+                            mob.cast_evoker(world, player_pos, vex_alive, &mut outcome);
+                        }
+                    }
+                } else if matches!(mob.kind,MobKind::Skeleton|MobKind::Stray|MobKind::Bogged|MobKind::Pillager) {
+                    let horizontal = Vec3::new(to_player.x, 0.0, to_player.z).length();
+                    wish = if horizontal < 5.0 {
+                        toward_player * -1.0
+                    } else if horizontal > 12.0 {
+                        toward_player
+                    } else if mob.id & 1 == 0 {
+                        Vec3::new(-toward_player.z, 0.0, toward_player.x)
+                    } else {
+                        Vec3::new(toward_player.z, 0.0, -toward_player.x)
+                    };
+                    if mob.shoot_cooldown <= 0.0 {
+                        let from = mob.pos + Vec3::new(0.0, 1.55, 0.0);
+                        let target = player_pos + Vec3::new(0.0, 0.9, 0.0);
+                        let sight = target - from;
+                        // Backoff curto evita raycast a cada frame atrás de uma parede.
+                        mob.shoot_cooldown = 0.25;
+                        // Besta do saqueador: alcança mais longe,
+                        // mas recarrega devagar (2,5s contra 1,5s).
+                        let (range, cooldown) = if mob.kind == MobKind::Pillager {
+                            (20.0, 2.5)
+                        } else {
+                            (16.0, 1.5)
+                        };
+                        if dist_player <= range && sight.length() > 0.1
+                            && crate::raycast::raycast_solid(world, from, sight, sight.length()).is_none()
+                        {
+                            mob.shoot_cooldown = cooldown;
+                            let mut arrow=Projectile::skeleton_arrow(from,target).with_origin(crate::endgame::ProjectileOrigin::Mob{kind:mob.kind,id:mob.id});
+                            if mob.kind==MobKind::Stray{arrow.arrow_effect=Some(crate::tipped_arrow::stray_effect());}
+                            if mob.kind==MobKind::Bogged{arrow.arrow_effect=Some(crate::tipped_arrow::bogged_effect());}
+                            outcome.projectiles.push(arrow);
+                        }
+                    }
+                } else if mob.kind == MobKind::Ghast {
                     // Ghast mantém distância longa e atira bola de
                     // fogo lenta (dá para desviar/devolver no futuro).
                     let horizontal = (to_player.x * to_player.x + to_player.z * to_player.z).sqrt();
@@ -1195,7 +5763,7 @@ pub fn update_mobs_weather(
                             from,
                             (target - from).normalized() * 11.0,
                             6.0,
-                        ));
+                        ).with_origin(crate::endgame::ProjectileOrigin::Mob{kind:mob.kind,id:mob.id}));
                     }
                 } else if mob.kind == MobKind::Blaze {
                     // Blaze mantém distância de tiro e strafes devagar.
@@ -1216,7 +5784,7 @@ pub fn update_mobs_weather(
                             from,
                             (target - from).normalized() * 14.0,
                             5.0,
-                        ));
+                        ).with_origin(crate::endgame::ProjectileOrigin::Mob{kind:mob.kind,id:mob.id}));
                     }
                 } else if mob.kind == MobKind::Enderman {
                     wish = toward_player;
@@ -1237,6 +5805,7 @@ pub fn update_mobs_weather(
                     wish = toward_player;
                 }
             } else {
+                let previous_think = mob.think_timer;
                 mob.think_timer -= dt;
                 if mob.think_timer <= 0.0 {
                     mob.think_timer = 1.5 + mob.rand_f32() * 2.5;
@@ -1255,10 +5824,14 @@ pub fn update_mobs_weather(
                         mob.wander_dir = Vec3::new(a.cos(), 0.0, a.sin());
                     } else if roll < 0.75 {
                         mob.state = MobState::Graze;
+                        graze_probe = mob.is_sheared();
                     } else {
                         mob.state = MobState::Idle;
                     }
                 }
+                // Reavalia após parar sobre o pasto, no máximo a cada 250 ms.
+                graze_probe |= mob.is_sheared() && mob.state == MobState::Graze
+                    && (previous_think * 4.0).floor() != (mob.think_timer * 4.0).floor();
                 wish = match mob.state {
                     MobState::Wander => mob.wander_dir,
                     _ => Vec3::ZERO,
@@ -1267,22 +5840,32 @@ pub fn update_mobs_weather(
         }
 
         if let Some((target_id, dir)) = strike {
-            outcome.mob_hits.push((target_id, (def.damage + mob.effects.attack_bonus()).max(0.0), dir));
+            outcome.mob_hits.push((target_id, (def.damage + mob.effects.attack_bonus()).max(0.0), dir, Some(mob.id)));
         }
-        if wish.length() > 0.0 {
+        if matches!(mob.kind,MobKind::Skeleton|MobKind::Stray|MobKind::Bogged|MobKind::Witch|MobKind::Pillager|MobKind::Evoker) && mob.state == MobState::Chase {
+            mob.yaw = (-to_player.x).atan2(-to_player.z);
+        } else if wish.length() > 0.0 {
             mob.yaw = (-wish.x).atan2(-wish.z);
         }
 
         // Física: gravidade, andar, pular bloco de 1 de altura se barrado.
         // Knockback decai em vez de ser apagado pelo controle direto.
-        let speed = def.speed * speed_scale * mob.effects.speed_multiplier();
+        let mut slime_jump=false;
+        if mob.kind.is_slime(){
+            let mut state=mob.slime;
+            slime_jump=state.advance(dt,mob.kind,mob.state==MobState::Chase,||mob.next_rand()as u32);
+            if state.grounded&&!slime_jump{wish=Vec3::ZERO;mob.vel.x=0.;mob.vel.z=0.;}
+            mob.slime=state;
+        }
+        let speed = if mob.kind==MobKind::Witch&&mob.witch.drink.active.is_some(){0.}
+            else{def.speed * speed_scale * mob.effects.speed_multiplier()};
         // Correnteza empurra mob também (fonte parada, não); quem
         // voa não é empurrado. O knockback desconta o fluxo do
         // passo anterior para não acumular empurrão sobre empurrão.
         let flow = if matches!(mob.kind, MobKind::Blaze | MobKind::Ghast) {
             Vec3::ZERO
         } else {
-            crate::fluid::flow_push(world, mob.pos)
+            crate::fluid::water_contact_body(world, mob.pos, def.half_width, def.height)
         };
         let kb_decay = (1.0 - dt * 8.0).max(0.0);
         let knock_x = (mob.vel.x - wish.x * speed - flow.x) * kb_decay;
@@ -1303,13 +5886,46 @@ pub fn update_mobs_weather(
         } else {
             mob.vel.y = (mob.vel.y - 32.0 * dt).max(-55.0) + flow.y * dt * 6.0;
         }
+        if slime_jump{mob.vel.y=crate::slime::jump_velocity(mob.kind,mob.slime.size);}
+        // Java LivingEntity.handleOnClimbable: +/-0.15 blocks/tick
+        // laterally and downward capped at -0.15. Our velocities are blocks/s.
+        let cave_was_climbing=mob.kind==MobKind::CaveSpider&&mob.cave_climbing;
+        if cave_was_climbing{mob.vel=crate::cave_spider::clamp_climb(mob.vel);}
         let before = mob.pos;
         let step_height = if mob.kind.is_village_mob() { 1.02 } else { 0.6 };
         let (pos, vel, on_ground, hit_wall) =
             move_aabb(world, mob.pos, mob.vel, def.half_width, def.height, dt, step_height);
         mob.pos = pos;
         mob.vel = vel;
-        if hit_wall && on_ground && wish.length() > 0.0 {
+        if mob.kind==MobKind::Goat&&mob.goat_ram_left>0.&&hit_wall{
+            // Investida bateu em bloco sólido: pode arrancar um
+            // chifre (item cai onde bateu).
+            mob.goat_ram_left=0.;
+            let (lo,hi)=if mob.goat_screaming{
+                crate::mobs_restantes::GOAT_SCREAMING_COOLDOWN_SECS
+            }else{crate::mobs_restantes::GOAT_RAM_COOLDOWN_SECS};
+            mob.goat_ram_cooldown=lo+mob.rand_f32()*(hi-lo);
+            if mob.goat_horns>0&&!mob.is_juvenile()
+                &&crate::mobs_restantes::horn_drops_from_roll(mob.next_rand()){
+                mob.goat_horns-=1;
+                outcome.horn_drops.push(mob.pos+Vec3::new(0.,0.8,0.));
+            }
+        }
+        if mob.kind.is_slime(){mob.slime.land(on_ground);}
+        if mob.kind==MobKind::CaveSpider{
+            // Spider.tick publishes horizontal collision as climbing; the
+            // previous flag applies to this movement, not a remote wall probe.
+            mob.cave_climbing=hit_wall;
+            if cave_was_climbing&&hit_wall{mob.vel.y=crate::cave_spider::CLIMB_LIFT;}
+        }
+        if graze_probe {
+            if let Some(request) = crate::shearing::graze_request(mob, world) {
+                outcome.wool_grazes.push(request);
+            }
+        }
+        // Durante a atração não pule uma barreira ao bater nela: use a
+        // física existente para degraus e aguarde passagem desobstruída.
+        if hit_wall && on_ground && !mob.kind.is_slime() && mob.kind!=MobKind::CaveSpider && wish.length() > 0.0 && !follow_food && courtship.is_none() {
             // Aldeão/golem abre porta fechada no caminho em vez de pular
             // contra ela (a casca alterna o bloco).
             let front = (mob.pos + wish * 0.9).block_pos();
@@ -1348,20 +5964,68 @@ pub fn update_mobs_weather(
         // Golpe no jogador com cooldown.
         if (def.hostile || mob.aggro_timer > 0.0)
             && player_targetable
-            && dist_player <= def.attack_range
+            && !matches!(mob.kind, MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::Creeper | MobKind::Wolf | MobKind::Witch | MobKind::Pillager | MobKind::Evoker | MobKind::Vex)
+            && if mob.kind.is_slime(){
+                let player=Aabb{min:player_pos+Vec3::new(-0.3,0.,-0.3),max:player_pos+Vec3::new(0.3,1.8,0.3)};
+                let eye=mob.pos+Vec3::new(0.,def.height*0.625,0.);
+                let sight=player_pos+Vec3::new(0.,1.62,0.)-eye;
+                // Slime playerTouch must originate in physical contact;
+                // no arbitrary radius-based melee before touching.
+                def.damage>0.&&mob.aabb().intersects(player)
+                    &&crate::raycast::raycast_collision(world,eye,sight,sight.length()).is_none()
+            }else{dist_player<=def.attack_range}
             && mob.attack_cooldown <= 0.0
         {
             mob.attack_cooldown = def.attack_cooldown_secs;
-            outcome.player_damage += (def.damage + mob.effects.attack_bonus()).max(0.0);
+            let damage = (def.damage + mob.effects.attack_bonus()).max(0.0);
             let dir = Vec3::new(to_player.x, 0.0, to_player.z).normalized();
-            outcome.player_knockback =
-                outcome.player_knockback + dir * 7.0 + Vec3::new(0.0, 3.0, 0.0);
-            if mob.kind == MobKind::WitherSkeleton {
-                outcome.player_wither_secs = crate::wither::WITHER_EFFECT_SECS;
+            outcome.add_player_strike(PlayerStrike {
+                source: mob.pos,
+                damage,
+                knockback: if mob.kind == MobKind::Ravager {
+                    dir * 10.0 + Vec3::new(0.0, 4.0, 0.0)
+                } else {
+                    dir * 7.0 + Vec3::new(0.0, 3.0, 0.0)
+                },
+                husk_unarmed:mob.kind==MobKind::Husk,
+                cave_spider_bite:mob.kind==MobKind::CaveSpider,
+                wither_secs: if mob.kind == MobKind::WitherSkeleton {
+                    crate::wither::WITHER_EFFECT_SECS
+                } else { 0.0 },
+            });
+        }
+        if mob.kind == MobKind::Ravager && mob.state == MobState::Chase {
+            // Pisoteio: plantacao sob o corpo quebra (a casca
+            // aplica; devastador classico destroi a lavoura).
+            let feet = mob.pos.block_pos();
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    let cell = feet + IVec3::new(dx, 0, dz);
+                    if crate::block::is_crop(world.get_block(cell))
+                        && !outcome.trampled.contains(&cell)
+                    {
+                        outcome.trampled.push(cell);
+                    }
+                }
+            }
+        }
+        if mob.eco_id.is_none() && mob.health.is_finite() && mob.health > 0.0 {
+            plate_contact(mob);
+        }
+        if mob.kind == MobKind::Chicken && !mob.is_juvenile() && mob.eco_id.is_none()
+            && mob.health.is_finite() && mob.health > 0.0 && dt > 0.0
+            && world.is_resident(mob.pos.block_pos())
+        {
+            mob.egg_left_secs -= f64::from(dt);
+            if mob.egg_left_secs <= 0.0 {
+                mob.egg_left_secs += chicken_egg_delay(mob.next_rand());
+                outcome.eggs_laid.push(EggDrop { chicken_id: mob.id, pos: mob.pos });
             }
         }
         true
     });
+    #[cfg(feature="qa-barter-escrow")]
+    ground_items.extend(barter_refunds);
     outcome
 }
 
@@ -1369,12 +6033,361 @@ pub fn update_mobs_weather(
 /// distância e luz. RNG próprio determinístico a partir da seed.
 pub struct Spawner {
     timer: f32,
+    /// Temporizador próprio do gerador de aranhas das cavernas da
+    /// mina abandonada (independente do spawn comum, como no
+    /// clássico: atraso sorteado entre ativações).
+    cave_spider_timer: f32,
+    guardian_timer: f32,
+    /// Camelo do deserto e creaking do jardim pálido têm ritmo
+    /// próprio, fora do sorteio comum de passivo/hostil.
+    camel_timer: f32,
+    creaking_timer: f32,
+    goat_timer: f32,
+    axolotl_timer: f32,
+    turtle_timer: f32,
+    dolphin_timer: f32,
+    fox_timer: f32,
+    /// Grupo de raposas já sorteado, entregue uma por chamada.
+    fox_queue: Vec<Mob>,
+    bear_timer: f32,
+    /// Adulto/filhotes de urso já sorteados, um por chamada.
+    bear_queue: Vec<Mob>,
+    panda_timer: f32,
+    /// Grupo de pandas já sorteado, entregue um por chamada.
+    panda_queue: Vec<Mob>,
+    /// Grupo de golfinhos já sorteado, entregue um por chamada
+    /// (a assinatura do spawner devolve um mob por vez).
+    dolphin_queue: Vec<Mob>,
     rng: u64,
 }
 
 impl Spawner {
     pub fn new(seed: u64) -> Self {
-        Self { timer: 1.0, rng: seed ^ 0x5EED_5EED | 1 }
+        Self { timer: 1.0, cave_spider_timer: 3.0, guardian_timer: 2.0,
+            camel_timer: 3.0, creaking_timer: 2.0, goat_timer: 3.0,
+            axolotl_timer: 3.0, turtle_timer: 3.0, dolphin_timer: 3.0,
+            fox_timer: 3.0, fox_queue: Vec::new(),
+            bear_timer: 3.0, bear_queue: Vec::new(),
+            panda_timer: 3.0, panda_queue: Vec::new(),
+            dolphin_queue: Vec::new(), rng: seed ^ 0x5EED_5EED | 1 }
+    }
+
+    /// Camelo selvagem: de dia, sobre areia do deserto, em anel ao
+    /// redor do jogador, teto pequeno (o clássico gera em grupo
+    /// raro; aqui um por ativação até o teto).
+    fn tick_camel_spawner(&mut self,world:&World,mobs:&[Mob],player_pos:Vec3)->Option<Mob>{
+        if crate::biome::biome_at(world.seed,player_pos.x.floor() as i32,player_pos.z.floor() as i32)
+            !=crate::biome::Biome::Desert{return None;}
+        if mobs.iter().filter(|m|m.kind==MobKind::Camel).count()>=4{return None;}
+        for _ in 0..8{
+            let angle=(self.next_rand()%6283)as f32/1000.0;
+            let dist=20.0+(self.next_rand()%1600)as f32/100.0;
+            let x=(player_pos.x+angle.cos()*dist).floor()as i32;
+            let z=(player_pos.z+angle.sin()*dist).floor()as i32;
+            if crate::biome::biome_at(world.seed,x,z)!=crate::biome::Biome::Desert{continue;}
+            let ground=world.surface_height(x,z);
+            if ground<1||world.get_block(IVec3::new(x,ground,z))!=crate::block::SAND{continue;}
+            if (1..=3).any(|dy|world.is_solid(IVec3::new(x,ground+dy,z))){continue;}
+            let seed=self.next_rand();
+            return Some(Mob::new(MobKind::Camel,
+                Vec3::new(x as f32+0.5,ground as f32+1.0,z as f32+0.5),seed));
+        }
+        None
+    }
+
+    /// Creaking: à noite, um por coração de creaking em tronco
+    /// pálido perto do jogador (o coração ancora; quebrou, morreu).
+    fn tick_creaking_spawner(&mut self,world:&World,mobs:&[Mob],player_pos:Vec3,hostile_cap:usize)->Option<Mob>{
+        if hostile_cap==0{return None;}
+        for heart in crate::mobs_novos::hearts_near(world,player_pos){
+            if mobs.iter().any(|m|m.kind==MobKind::Creaking&&m.creaking_heart()==Some(heart)){
+                continue;
+            }
+            // Nasce no chão perto do tronco, fora da vista direta
+            // imediata do jogador quando dá.
+            for _ in 0..8{
+                let dx=(self.next_rand()%13)as i32-6;
+                let dz=(self.next_rand()%13)as i32-6;
+                let (x,z)=(heart.x+dx,heart.z+dz);
+                let ground=world.surface_height(x,z);
+                if ground<1{continue;}
+                if (1..=3).any(|dy|world.is_solid(IVec3::new(x,ground+dy,z))){continue;}
+                let pos=Vec3::new(x as f32+0.5,ground as f32+1.0,z as f32+0.5);
+                if (pos-player_pos).length()<6.0{continue;}
+                let seed=self.next_rand();
+                let mut mob=Mob::new(MobKind::Creaking,pos,seed);
+                mob.set_creaking_heart(heart);
+                mob.creaking_resin_pending=true;
+                return Some(mob);
+            }
+        }
+        None
+    }
+
+    /// Cabra selvagem: de dia, sobre pedra/grama/neve das
+    /// montanhas, em anel ao redor do jogador, teto pequeno.
+    fn tick_goat_spawner(&mut self,world:&World,mobs:&[Mob],player_pos:Vec3)->Option<Mob>{
+        if crate::biome::biome_at(world.seed,player_pos.x.floor() as i32,player_pos.z.floor() as i32)
+            !=crate::biome::Biome::Mountains{return None;}
+        if mobs.iter().filter(|m|m.kind==MobKind::Goat).count()>=6{return None;}
+        for _ in 0..8{
+            let angle=(self.next_rand()%6283)as f32/1000.0;
+            let dist=18.0+(self.next_rand()%1800)as f32/100.0;
+            let x=(player_pos.x+angle.cos()*dist).floor()as i32;
+            let z=(player_pos.z+angle.sin()*dist).floor()as i32;
+            if crate::biome::biome_at(world.seed,x,z)!=crate::biome::Biome::Mountains{continue;}
+            let ground=world.surface_height(x,z);
+            if ground<1{continue;}
+            let below=world.get_block(IVec3::new(x,ground,z));
+            if !matches!(below,crate::block::STONE|GRASS|crate::block::SNOW_BLOCK
+                |crate::block::GRAVEL|crate::block::DEEPSLATE){continue;}
+            if (1..=2).any(|dy|world.is_solid(IVec3::new(x,ground+dy,z))){continue;}
+            let seed=self.next_rand();
+            return Some(Mob::new(MobKind::Goat,
+                Vec3::new(x as f32+0.5,ground as f32+1.0,z as f32+0.5),seed));
+        }
+        None
+    }
+
+    /// Axolote: água subterrânea com musgo/azaleia por perto
+    /// (lush cave contida), em anel ao redor do jogador e na
+    /// altura dele, teto pequeno. Sem musgo por perto não nasce
+    /// (rio/lago de superfície não é casa de axolote).
+    fn tick_axolotl_spawner(&mut self,world:&World,mobs:&[Mob],player_pos:Vec3)->Option<Mob>{
+        if mobs.iter().filter(|m|m.kind==MobKind::Axolotl).count()>=4{return None;}
+        for _ in 0..10{
+            let angle=(self.next_rand()%6283)as f32/1000.0;
+            let dist=10.0+(self.next_rand()%1400)as f32/100.0;
+            let x=(player_pos.x+angle.cos()*dist).floor()as i32;
+            let z=(player_pos.z+angle.sin()*dist).floor()as i32;
+            let y0=player_pos.y.floor()as i32;
+            for dy in [0,-1,1,-2,2,-3,3]{
+                let cell=IVec3::new(x,y0+dy,z);
+                if !crate::block::is_water(world.get_block(cell)){continue;}
+                if !world.is_solid(IVec3::new(x,cell.y-1,z)){continue;}
+                // Musgo/azaleia num raio curto = lush cave.
+                let lush=(-3..=3).any(|dx|(-2..=2).any(|dy2|(-3..=3).any(|dz|{
+                    matches!(world.get_block(IVec3::new(x+dx,cell.y+dy2,z+dz)),
+                        crate::cavernas::MOSS_BLOCK|crate::cavernas::AZALEA
+                        |crate::cavernas::FLOWERING_AZALEA)
+                })));
+                if !lush{continue;}
+                let seed=self.next_rand();
+                return Some(Mob::new(MobKind::Axolotl,
+                    Vec3::new(x as f32+0.5,cell.y as f32+0.2,z as f32+0.5),seed));
+            }
+        }
+        None
+    }
+
+    /// Tartaruga selvagem: de dia, sobre areia de praia quente
+    /// (bioma praia + temperatura contínua), em anel ao redor do
+    /// jogador, teto pequeno. Nasce já com a praia natal marcada
+    /// e persistida no curral (não dá despawn, como no clássico).
+    fn tick_turtle_spawner(&mut self,world:&World,mobs:&[Mob],player_pos:Vec3)->Option<Mob>{
+        if mobs.iter().filter(|m|m.kind==MobKind::Turtle).count()
+            >=crate::tartaruga::SPAWN_CAP{return None;}
+        for _ in 0..10{
+            let angle=(self.next_rand()%6283)as f32/1000.0;
+            let dist=16.0+(self.next_rand()%2000)as f32/100.0;
+            let x=(player_pos.x+angle.cos()*dist).floor()as i32;
+            let z=(player_pos.z+angle.sin()*dist).floor()as i32;
+            if crate::biome::biome_at(world.seed,x,z)!=crate::biome::Biome::Beach{continue;}
+            if crate::biome::climate_at(world.seed,x,z).temperature
+                <crate::tartaruga::WARM_BEACH_TEMP{continue;}
+            let ground=world.surface_height(x,z);
+            if ground<1||world.get_block(IVec3::new(x,ground,z))!=crate::block::SAND{continue;}
+            if !world.get_block(IVec3::new(x,ground+1,z)).is_air(){continue;}
+            let seed=self.next_rand();
+            let pos=Vec3::new(x as f32+0.5,ground as f32+1.0,z as f32+0.5);
+            let mut mob=Mob::new(MobKind::Turtle,pos,seed);
+            mob.farm_kept=true;
+            mob.set_turtle_home(IVec3::new(x,ground+1,z));
+            return Some(mob);
+        }
+        None
+    }
+
+    /// Raposa selvagem: grupo de 2..=4 na taiga (vermelha na
+    /// faixa fria temperada, de neve na taiga nevada), em anel
+    /// ao redor do jogador, teto pequeno. ~20% nascem segurando
+    /// item clássico e ~5% filhotes (sem confiança: só o de
+    /// reprodução confia).
+    fn tick_fox_spawner(&mut self,world:&World,mobs:&[Mob],player_pos:Vec3){
+        let vivos=mobs.iter().filter(|m|m.kind==MobKind::Fox).count()
+            +self.fox_queue.len();
+        if vivos>=crate::raposa::SPAWN_CAP{return;}
+        for _ in 0..10{
+            let angle=(self.next_rand()%6283)as f32/1000.0;
+            let dist=18.0+(self.next_rand()%1800)as f32/100.0;
+            let x=(player_pos.x+angle.cos()*dist).floor()as i32;
+            let z=(player_pos.z+angle.sin()*dist).floor()as i32;
+            let biome=crate::biome::biome_at(world.seed,x,z);
+            let temp=crate::biome::climate_at(world.seed,x,z).temperature;
+            let Some(variant)=crate::raposa::variante_do_local(biome,temp)
+                else{continue;};
+            let group=crate::raposa::GROUP_MIN
+                +(self.next_rand()%(crate::raposa::GROUP_MAX
+                    -crate::raposa::GROUP_MIN+1)as u64)as usize;
+            let offsets=[(0,0),(2,1),(-2,1),(1,-2)];
+            let mut placed=0;
+            for &(dx,dz) in offsets.iter().take(group){
+                if vivos+placed>=crate::raposa::SPAWN_CAP{break;}
+                let (cx,cz)=(x+dx,z+dz);
+                let ground=world.surface_height(cx,cz);
+                if ground<1{continue;}
+                let below=world.get_block(IVec3::new(cx,ground,cz));
+                if !matches!(below,GRASS|crate::block::SNOW_BLOCK
+                    |crate::block::SNOW_LAYER){continue;}
+                if (1..=2).any(|dy|world.is_solid(IVec3::new(cx,ground+dy,cz))){
+                    continue;
+                }
+                let feet=world.get_block(IVec3::new(cx,ground+1,cz));
+                if crate::block::is_water(feet)
+                    ||crate::block::is_lava(feet){continue;}
+                let seed=self.next_rand();
+                let pos=Vec3::new(cx as f32+0.5,ground as f32+1.0,cz as f32+0.5);
+                let mut mob=Mob::new(MobKind::Fox,pos,seed);
+                mob.set_fox_variant(variant);
+                if let Some(item)=crate::raposa::item_de_nascimento(self.next_rand()){
+                    let registry=crate::item::ItemRegistry::new();
+                    mob.set_fox_held(Some(crate::item::ItemStack::new(&registry,item,1)));
+                }
+                if self.next_rand()%20==0{mob.make_juvenile();}
+                self.fox_queue.push(mob);
+                placed+=1;
+            }
+            if placed>0{return;}
+        }
+    }
+
+
+    /// Panda selvagem: grupo de 1–2 na selva, sobre grama/
+    /// podzol (perto de bambu quando há), em anel ao redor do
+    /// jogador, teto pequeno. Grupo entregue um por chamada;
+    /// genes sorteados na criação de cada um.
+    fn tick_panda_spawner(&mut self,world:&World,mobs:&[Mob],player_pos:Vec3){
+        let vivos=mobs.iter().filter(|m|m.kind==MobKind::Panda).count()
+            +self.panda_queue.len();
+        if vivos>=crate::panda::SPAWN_CAP{return;}
+        for _ in 0..10{
+            let angle=(self.next_rand()%6283)as f32/1000.0;
+            let dist=18.0+(self.next_rand()%1800)as f32/100.0;
+            let x=(player_pos.x+angle.cos()*dist).floor()as i32;
+            let z=(player_pos.z+angle.sin()*dist).floor()as i32;
+            if crate::biome::biome_at(world.seed,x,z)
+                !=crate::biome::Biome::Jungle{continue;}
+            let grupo=1+(self.next_rand()%2)as usize;
+            let offsets=[(0,0),(2,1)];
+            let mut placed=0;
+            for &(dx,dz) in offsets.iter().take(grupo){
+                if vivos+placed>=crate::panda::SPAWN_CAP{break;}
+                let (cx,cz)=(x+dx,z+dz);
+                let ground=world.surface_height(cx,cz);
+                if ground<1{continue;}
+                let below=world.get_block(IVec3::new(cx,ground,cz));
+                if !matches!(below,GRASS|crate::panda::PODZOL){continue;}
+                if (1..=2).any(|dy|world.is_solid(IVec3::new(cx,ground+dy,cz))){
+                    continue;
+                }
+                let seed=self.next_rand();
+                let pos=Vec3::new(cx as f32+0.5,ground as f32+1.0,cz as f32+0.5);
+                self.panda_queue.push(Mob::new(MobKind::Panda,pos,seed));
+                placed+=1;
+            }
+            if placed>0{return;}
+            self.panda_queue.retain(|m|m.kind!=MobKind::Panda);
+        }
+    }
+
+    /// Urso polar selvagem: adulto sozinho ou com 1–2 filhotes
+    /// na taiga nevada/oceano congelado (urso::local_de_spawn),
+    /// sobre neve/gelo/grama nevada, em anel ao redor do
+    /// jogador, teto pequeno. Grupo entregue um por chamada.
+    fn tick_bear_spawner(&mut self,world:&World,mobs:&[Mob],player_pos:Vec3){
+        let vivos=mobs.iter().filter(|m|m.kind==MobKind::PolarBear).count()
+            +self.bear_queue.len();
+        if vivos>=crate::urso::SPAWN_CAP{return;}
+        for _ in 0..10{
+            let angle=(self.next_rand()%6283)as f32/1000.0;
+            let dist=18.0+(self.next_rand()%1800)as f32/100.0;
+            let x=(player_pos.x+angle.cos()*dist).floor()as i32;
+            let z=(player_pos.z+angle.sin()*dist).floor()as i32;
+            let biome=crate::biome::biome_at(world.seed,x,z);
+            let temp=crate::biome::climate_at(world.seed,x,z).temperature;
+            if !crate::urso::local_de_spawn(biome,temp){continue;}
+            let cubs=crate::urso::filhotes_do_grupo(self.next_rand());
+            let offsets=[(0,0),(2,1),(-2,1)];
+            let mut placed=0;
+            for (i,&(dx,dz)) in offsets.iter().take(1+cubs).enumerate(){
+                if vivos+placed>=crate::urso::SPAWN_CAP{break;}
+                let (cx,cz)=(x+dx,z+dz);
+                let ground=world.surface_height(cx,cz);
+                if ground<1{continue;}
+                let below=world.get_block(IVec3::new(cx,ground,cz));
+                if !matches!(below,GRASS|crate::block::SNOW_BLOCK
+                    |crate::block::SNOW_LAYER|crate::block::ICE
+                    |crate::estruturas_restantes::PACKED_ICE){continue;}
+                if (1..=2).any(|dy|world.is_solid(IVec3::new(cx,ground+dy,cz))){
+                    continue;
+                }
+                let feet=world.get_block(IVec3::new(cx,ground+1,cz));
+                if crate::block::is_water(feet)
+                    ||crate::block::is_lava(feet){continue;}
+                let seed=self.next_rand();
+                let pos=Vec3::new(cx as f32+0.5,ground as f32+1.0,cz as f32+0.5);
+                let mut mob=Mob::new(MobKind::PolarBear,pos,seed);
+                if i>0{mob.make_juvenile();}
+                self.bear_queue.push(mob);
+                placed+=1;
+            }
+            // Sem adulto não entrega filhote órfão.
+            if placed>0
+                &&self.bear_queue.iter().any(|m|!m.is_juvenile()){
+                return;
+            }
+            self.bear_queue.retain(|m|m.kind!=MobKind::PolarBear);
+        }
+    }
+
+    /// Golfinho selvagem: grupo de 3..=5 em oceano não congelado,
+    /// em anel ao redor do jogador, teto pequeno. O grupo inteiro
+    /// é sorteado de uma vez e entregue um por chamada.
+    fn tick_dolphin_spawner(&mut self,world:&World,mobs:&[Mob],player_pos:Vec3){
+        let vivos=mobs.iter().filter(|m|m.kind==MobKind::Dolphin).count()
+            +self.dolphin_queue.len();
+        if vivos>=crate::golfinho::SPAWN_CAP{return;}
+        let y=crate::generation::SEA_LEVEL-3;
+        for _ in 0..12{
+            let angle=(self.next_rand()%6283)as f32/1000.0;
+            let dist=20.0+(self.next_rand()%2000)as f32/100.0;
+            let x=(player_pos.x+angle.cos()*dist).floor()as i32;
+            let z=(player_pos.z+angle.sin()*dist).floor()as i32;
+            if !crate::golfinho::spawn_site_ok(world.seed,x,z){continue;}
+            let wet=|cx:i32,cz:i32|{
+                world.is_resident(IVec3::new(cx,y,cz))
+                    &&crate::block::is_water(world.get_block(IVec3::new(cx,y,cz)))
+                    &&crate::block::is_water(world.get_block(IVec3::new(cx,y+1,cz)))
+            };
+            if !wet(x,z){continue;}
+            let pod_size=crate::golfinho::POD_MIN
+                +(self.next_rand()%(crate::golfinho::POD_MAX-crate::golfinho::POD_MIN+1)as u64)as usize;
+            let offsets=[(0,0),(2,1),(-2,1),(1,-2),(-1,-2)];
+            let mut placed=0;
+            for &(dx,dz) in offsets.iter().take(pod_size){
+                if vivos+placed>=crate::golfinho::SPAWN_CAP{break;}
+                let (cx,cz)=(x+dx,z+dz);
+                if !wet(cx,cz)||!crate::golfinho::spawn_site_ok(world.seed,cx,cz){continue;}
+                let seed=self.next_rand();
+                let pos=Vec3::new(cx as f32+0.5,y as f32+0.3,cz as f32+0.5);
+                let mut mob=Mob::new(MobKind::Dolphin,pos,seed);
+                // Filhote ocasional no grupo (clássico ~10%).
+                if self.next_rand()%10==0{mob.make_juvenile();}
+                self.dolphin_queue.push(mob);
+                placed+=1;
+            }
+            if placed>0{return;}
+        }
     }
 
     fn next_rand(&mut self) -> u64 {
@@ -1384,6 +6397,80 @@ impl Spawner {
         x ^= x >> 27;
         self.rng = x;
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn tick_cave_spider_spawner(
+        &mut self,
+        world: &World,
+        mobs: &[Mob],
+        player_pos: Vec3,
+    ) -> Option<Mob> {
+        for spawner in crate::mineshaft::spawners_near(
+            world.seed,
+            player_pos.x.floor() as i32,
+            player_pos.z.floor() as i32,
+        ) {
+            let center = block_center(spawner) + Vec3::new(0.0, 0.5, 0.0);
+            let delta = player_pos - center;
+            if delta.dot(delta) >= 16.0 * 16.0 {
+                continue;
+            }
+            if world.get_block(spawner) != crate::block::CAVE_SPIDER_SPAWNER {
+                continue;
+            }
+            let nearby = mobs
+                .iter()
+                .filter(|m| {
+                    m.kind == MobKind::CaveSpider
+                        && (m.pos - center).length() < 9.0
+                })
+                .count();
+            if nearby >= 6 {
+                continue;
+            }
+            for _ in 0..8 {
+                let dx = (self.next_rand() % 5) as i32 - 2;
+                let dy = (self.next_rand() % 3) as i32 - 1;
+                let dz = (self.next_rand() % 5) as i32 - 2;
+                let cell = IVec3::new(spawner.x + dx, spawner.y + dy, spawner.z + dz);
+                if world.is_solid(cell)
+                    || crate::block::is_lava(world.get_block(cell))
+                {
+                    continue;
+                }
+                let seed = self.next_rand();
+                return Some(Mob::new(
+                    MobKind::CaveSpider,
+                    Vec3::new(cell.x as f32 + 0.5, cell.y as f32, cell.z as f32 + 0.5),
+                    seed,
+                ));
+            }
+        }
+        None
+    }
+
+
+    /// Guardiões repovoam o monumento (teto 6 por perto), nascendo
+    /// nos postos de patrulha dentro d'água, como no clássico.
+    fn tick_guardian_spawner(&mut self,world:&World,mobs:&[Mob],player_pos:Vec3)->Option<Mob>{
+        let plan=crate::monumento::plan_near(world.seed,player_pos.x as i32,player_pos.z as i32)?;
+        let center=Vec3::new(plan.center.x as f32,plan.center.y as f32,plan.center.z as f32);
+        if (player_pos-center).length()>72.{return None;}
+        let nearby=mobs.iter().filter(|m|m.kind==MobKind::Guardian&&(m.pos-center).length()<48.).count();
+        if nearby>=6{return None;}
+        for _ in 0..8{
+            let post=plan.guardian_posts[(self.next_rand()%plan.guardian_posts.len() as u64)as usize];
+            let dx=(self.next_rand()%9)as i32-4;
+            let dz=(self.next_rand()%9)as i32-4;
+            let cell=IVec3::new(post.x+dx,post.y,post.z+dz);
+            if !crate::block::is_water(world.get_block(cell)){continue;}
+            let seed=self.next_rand();
+            let mut mob=Mob::new(MobKind::Guardian,
+                Vec3::new(cell.x as f32+0.5,cell.y as f32,cell.z as f32+0.5),seed);
+            mob.home_center=Some(plan.center);
+            return Some(mob);
+        }
+        None
     }
 
     /// Spawn na dimensão infernal: porco-zumbi sobre chão sólido
@@ -1396,6 +6483,132 @@ impl Spawner {
         player_pos: Vec3,
         hostile_cap: usize,
     ) -> Option<Mob> {
+        // Bastião: guardas piglin/bruto nos postos do plano (tetos
+        // próprios de 6/2 perto da estrutura) e gerador de cubos de
+        // magma (raio 16 do bloco, teto 6) — mesmo padrão da
+        // fortaleza/mina. Pacífico (teto 0) não gera nenhum.
+        if hostile_cap > 0 {
+            if let Some(plan) = crate::bastiao::bastion_near(
+                world.seed,
+                player_pos.x.floor() as i32,
+                player_pos.z.floor() as i32,
+            ) {
+                let center = block_center(plan.center);
+                let dist2 = (player_pos - center).dot(player_pos - center);
+                if dist2 < 56.0 * 56.0 {
+                    // Gerador de magma primeiro: é o coração do fosso.
+                    let spawner_center =
+                        block_center(plan.spawner) + Vec3::new(0.0, 0.5, 0.0);
+                    let sdelta = player_pos - spawner_center;
+                    if sdelta.dot(sdelta) < 16.0 * 16.0
+                        && world.get_block(plan.spawner)
+                            == crate::bastiao::MAGMA_CUBE_SPAWNER
+                        && mobs
+                            .iter()
+                            .filter(|m| {
+                                m.kind == MobKind::MagmaCube
+                                    && (m.pos - spawner_center).length() < 9.0
+                            })
+                            .count()
+                            < 6
+                        && self.next_rand() % 2 == 0
+                    {
+                        for _ in 0..8 {
+                            let dx = (self.next_rand() % 5) as i32 - 2;
+                            let dy = (self.next_rand() % 3) as i32 - 1;
+                            let dz = (self.next_rand() % 5) as i32 - 2;
+                            let cell = IVec3::new(
+                                plan.spawner.x + dx,
+                                plan.spawner.y + dy,
+                                plan.spawner.z + dz,
+                            );
+                            if world.is_solid(cell)
+                                || crate::block::is_lava(world.get_block(cell))
+                            {
+                                continue;
+                            }
+                            let size = [1u8, 2, 2, 4][(self.next_rand() % 4) as usize];
+                            let seed = self.next_rand();
+                            if let Some(mob) = Mob::new_slime(
+                                MobKind::MagmaCube,
+                                Vec3::new(
+                                    cell.x as f32 + 0.5,
+                                    cell.y as f32,
+                                    cell.z as f32 + 0.5,
+                                ),
+                                seed,
+                                size,
+                            ) {
+                                return Some(mob);
+                            }
+                        }
+                    }
+                    // Guardas: bruto tem prioridade quando falta bruto.
+                    let piglins = mobs
+                        .iter()
+                        .filter(|m| {
+                            m.kind == MobKind::Piglin && (m.pos - center).length() < 48.0
+                        })
+                        .count();
+                    let brutes = mobs
+                        .iter()
+                        .filter(|m| {
+                            m.kind == MobKind::PiglinBrute
+                                && (m.pos - center).length() < 48.0
+                        })
+                        .count();
+                    let want_brute = brutes < 2.min(hostile_cap);
+                    let want_piglin = piglins < 6.min(hostile_cap);
+                    if (want_brute || want_piglin) && self.next_rand() % 2 == 0 {
+                        // Bruto primeiro; se nenhum posto de bruto
+                        // serve (ex.: jogador colado neles), tenta
+                        // piglin na mesma ativação.
+                        for brute in [true, false] {
+                            if (brute && !want_brute) || (!brute && !want_piglin) {
+                                continue;
+                            }
+                            let posts: Vec<IVec3> = plan
+                                .guards
+                                .iter()
+                                .filter(|(_, b)| *b == brute)
+                                .map(|(pos, _)| *pos)
+                                .collect();
+                            for _ in 0..8 {
+                                if posts.is_empty() {
+                                    break;
+                                }
+                                let post =
+                                    posts[(self.next_rand() as usize) % posts.len()];
+                                // Posto livre: chão sólido e corpo sem bloco.
+                                let free = world.is_solid(IVec3::new(post.x, post.y - 1, post.z))
+                                    && !world.is_solid(post)
+                                    && !world.is_solid(IVec3::new(post.x, post.y + 1, post.z))
+                                    && !crate::block::is_lava(world.get_block(post));
+                                // Não nasce colado no jogador.
+                                let pdelta = player_pos - block_center(post);
+                                if !free || pdelta.dot(pdelta) < 5.0 * 5.0 {
+                                    continue;
+                                }
+                                let seed = self.next_rand();
+                                return Some(Mob::new(
+                                    if brute {
+                                        MobKind::PiglinBrute
+                                    } else {
+                                        MobKind::Piglin
+                                    },
+                                    Vec3::new(
+                                        post.x as f32 + 0.5,
+                                        post.y as f32,
+                                        post.z as f32 + 0.5,
+                                    ),
+                                    seed,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Perto da fortaleza infernal, o gerador cospe blaze (teto
         // próprio de 4): é a fonte da vara/pó da progressão final.
         let fortress = infernal_fortress_center(world.seed);
@@ -1405,6 +6618,13 @@ impl Spawner {
         let blazes = mobs.iter().filter(|m| m.kind == MobKind::Blaze).count();
         if fortress_dist < 44.0 && blazes < 4.min(hostile_cap) && self.next_rand() % 2 == 0 {
             for spawner in crate::endgame::blaze_spawner_positions(fortress) {
+                // O alcance é tridimensional e centrado em cada gerador,
+                // não no centro da fortaleza. A torre distante não pode
+                // consumir a tentativa da que o jogador está visitando.
+                let delta = player_pos - (block_center(spawner) + Vec3::new(0.0, 0.5, 0.0));
+                if delta.dot(delta) >= 16.0 * 16.0 {
+                    continue;
+                }
                 if world.get_block(spawner) != crate::block::BLAZE_SPAWNER {
                     continue;
                 }
@@ -1461,6 +6681,66 @@ impl Spawner {
                 if free {
                     let seed = self.next_rand();
                     return Some(Mob::new(MobKind::Ghast, pos, seed));
+                }
+            }
+        }
+        // Hoglin e strider naturais: célula determinística por
+        // (seed, região do jogador) — sem relógio; tetos próprios
+        // e vizinhança impedem duplicar na mesma região.
+        if hostile_cap>0{
+            let player_cell=player_pos.block_pos();
+            let hoglins=mobs.iter().filter(|m|m.kind==MobKind::Hoglin).count();
+            if hoglins<crate::fauna_infernal::HOGLIN_TETO.min(hostile_cap){
+                let (x,z)=crate::fauna_infernal::celula_spawn(world.seed,player_cell,1);
+                let top=(player_pos.y as i32+14).min(crate::chunk::WORLD_HEIGHT-3);
+                let bottom=(player_pos.y as i32-28).max(2);
+                for ground in (bottom..=top).rev(){
+                    let below=IVec3::new(x,ground,z);
+                    let feet=IVec3::new(x,ground+1,z);
+                    if !world.is_solid(below)||world.is_solid(feet)
+                        ||world.is_solid(IVec3::new(x,ground+2,z))
+                        ||crate::block::is_lava(world.get_block(feet)){
+                        continue;
+                    }
+                    if !matches!(world.get_block(below),
+                        crate::block::NETHERRACK|crate::block::SOUL_SAND
+                        |crate::block::CRIMSON_LEAVES|crate::block::MAGMA){
+                        continue;
+                    }
+                    let pos=Vec3::new(x as f32+0.5,ground as f32+1.,z as f32+0.5);
+                    if mobs.iter().any(|m|m.kind==MobKind::Hoglin
+                        &&(m.pos-pos).length()<24.){
+                        break;
+                    }
+                    let seed=self.next_rand();
+                    let mut mob=Mob::new(MobKind::Hoglin,pos,seed);
+                    // Às vezes filhote junto do grupo (segue adulto).
+                    if seed%5==0{mob.make_juvenile();}
+                    return Some(mob);
+                }
+            }
+            let striders=mobs.iter().filter(|m|m.kind==MobKind::Strider).count();
+            if striders<crate::fauna_infernal::STRIDER_TETO{
+                let (x,z)=crate::fauna_infernal::celula_spawn(world.seed,player_cell,2);
+                // Superfície de lava perto da altura do jogador.
+                let top=(player_pos.y as i32+10).min(crate::chunk::WORLD_HEIGHT-3);
+                let bottom=(player_pos.y as i32-20).max(2);
+                for y in (bottom..=top).rev(){
+                    let cell=IVec3::new(x,y,z);
+                    if !crate::block::is_lava(world.get_block(cell))
+                        ||world.is_solid(IVec3::new(x,y+1,z))
+                        ||world.is_solid(IVec3::new(x,y+2,z)){
+                        continue;
+                    }
+                    let pos=Vec3::new(x as f32+0.5,y as f32+1.,z as f32+0.5);
+                    if mobs.iter().any(|m|m.kind==MobKind::Strider
+                        &&(m.pos-pos).length()<24.){
+                        break;
+                    }
+                    let seed=self.next_rand();
+                    let mut mob=Mob::new(MobKind::Strider,pos,seed);
+                    if seed%5==0{mob.make_juvenile();}
+                    return Some(mob);
                 }
             }
         }
@@ -1598,6 +6878,140 @@ impl Spawner {
         hostile_cap: usize,
         passivos: bool,
     ) -> Option<Mob> {
+        // Gerador da mina abandonada: jogador a até 16 blocos do
+        // bloco gerador (raio do clássico), teto de 6 aranhas das
+        // cavernas por perto, nasce em célula livre ao redor dele
+        // (teia não colide, então nasce dentro da própria teia).
+        // Pacífico (teto 0) não gera. Um mob por ativação (o
+        // clássico tenta até 4; limitação assumida da assinatura).
+        if world.dimension == Dimension::Overworld && hostile_cap > 0 {
+            self.guardian_timer -= dt;
+            if self.guardian_timer <= 0.0 {
+                self.guardian_timer = 4.0;
+                if let Some(mob) = self.tick_guardian_spawner(world, mobs, player_pos) {
+                    return Some(mob);
+                }
+            }
+            self.cave_spider_timer -= dt;
+            if self.cave_spider_timer <= 0.0 {
+                self.cave_spider_timer = 2.0;
+                if let Some(mob) = self.tick_cave_spider_spawner(world, mobs, player_pos) {
+                    // Atraso do clássico: 200..800 ticks (10..40 s).
+                    self.cave_spider_timer =
+                        10.0 + (self.next_rand() % 3000) as f32 / 100.0;
+                    return Some(mob);
+                }
+            }
+            // Creaking só à noite, ancorado no coração do tronco.
+            if sun_elevation < 0.0 {
+                self.creaking_timer -= dt;
+                if self.creaking_timer <= 0.0 {
+                    self.creaking_timer = 4.0;
+                    if let Some(mob) =
+                        self.tick_creaking_spawner(world, mobs, player_pos, hostile_cap)
+                    {
+                        return Some(mob);
+                    }
+                }
+            }
+        }
+        // Camelo do deserto de dia (passivo, fora do teto comum).
+        if world.dimension == Dimension::Overworld && passivos && sun_elevation > 0.05 {
+            self.camel_timer -= dt;
+            if self.camel_timer <= 0.0 {
+                self.camel_timer = 8.0;
+                if let Some(mob) = self.tick_camel_spawner(world, mobs, player_pos) {
+                    return Some(mob);
+                }
+            }
+            // Cabra da montanha de dia, mesmo ritmo contido.
+            self.goat_timer -= dt;
+            if self.goat_timer <= 0.0 {
+                self.goat_timer = 8.0;
+                if let Some(mob) = self.tick_goat_spawner(world, mobs, player_pos) {
+                    return Some(mob);
+                }
+            }
+        }
+        // Tartaruga da praia quente de dia (passivo, fora do teto comum).
+        if world.dimension == Dimension::Overworld && passivos && sun_elevation > 0.05 {
+            self.turtle_timer -= dt;
+            if self.turtle_timer <= 0.0 {
+                self.turtle_timer = 8.0;
+                if let Some(mob) = self.tick_turtle_spawner(world, mobs, player_pos) {
+                    return Some(mob);
+                }
+            }
+        }
+        // Golfinho do oceano não congelado: qualquer hora, em
+        // grupo (fila entregue um por chamada).
+        if world.dimension == Dimension::Overworld && passivos {
+            if let Some(mob) = self.dolphin_queue.pop() {
+                return Some(mob);
+            }
+            self.dolphin_timer -= dt;
+            if self.dolphin_timer <= 0.0 {
+                self.dolphin_timer = 8.0;
+                self.tick_dolphin_spawner(world, mobs, player_pos);
+                if let Some(mob) = self.dolphin_queue.pop() {
+                    return Some(mob);
+                }
+            }
+        }
+        // Raposa da taiga: grupo de 2..=4, fila entregue uma
+        // por chamada (variante pelo bioma do local).
+        if world.dimension == Dimension::Overworld && passivos && sun_elevation > -0.1 {
+            if let Some(mob) = self.fox_queue.pop() {
+                return Some(mob);
+            }
+            self.fox_timer -= dt;
+            if self.fox_timer <= 0.0 {
+                self.fox_timer = 8.0;
+                self.tick_fox_spawner(world, mobs, player_pos);
+                if let Some(mob) = self.fox_queue.pop() {
+                    return Some(mob);
+                }
+            }
+        }
+        // Urso polar do gelo: adulto às vezes com filhotes,
+        // fila entregue um por chamada.
+        if world.dimension == Dimension::Overworld && passivos && sun_elevation > -0.1 {
+            if let Some(mob) = self.bear_queue.pop() {
+                return Some(mob);
+            }
+            self.bear_timer -= dt;
+            if self.bear_timer <= 0.0 {
+                self.bear_timer = 8.0;
+                self.tick_bear_spawner(world, mobs, player_pos);
+                if let Some(mob) = self.bear_queue.pop() {
+                    return Some(mob);
+                }
+            }
+        }
+        // Panda da selva: grupo de 1–2, fila um por chamada.
+        if world.dimension == Dimension::Overworld && passivos && sun_elevation > -0.1 {
+            if let Some(mob) = self.panda_queue.pop() {
+                return Some(mob);
+            }
+            self.panda_timer -= dt;
+            if self.panda_timer <= 0.0 {
+                self.panda_timer = 8.0;
+                self.tick_panda_spawner(world, mobs, player_pos);
+                if let Some(mob) = self.panda_queue.pop() {
+                    return Some(mob);
+                }
+            }
+        }
+        // Axolote da lush cave: qualquer hora (é subterrâneo).
+        if world.dimension == Dimension::Overworld && passivos {
+            self.axolotl_timer -= dt;
+            if self.axolotl_timer <= 0.0 {
+                self.axolotl_timer = 6.0;
+                if let Some(mob) = self.tick_axolotl_spawner(world, mobs, player_pos) {
+                    return Some(mob);
+                }
+            }
+        }
         self.timer -= dt;
         if self.timer > 0.0 {
             return None;
@@ -1609,7 +7023,7 @@ impl Spawner {
         if world.dimension == Dimension::Final {
             return self.tick_final(world, mobs, player_pos, hostile_cap);
         }
-        let passive = mobs.iter().filter(|m| matches!(m.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit)).count();
+        let passive = mobs.iter().filter(|m| matches!(m.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken | MobKind::MooshroomRed | MobKind::MooshroomBrown)).count();
         let hostile = mobs
             .iter()
             .filter(|m| m.def().hostile || m.kind == MobKind::Enderman)
@@ -1623,23 +7037,28 @@ impl Spawner {
             hostile < hostile_cap
         };
         let kind = if want_hostile {
-            // Noite no principal: zumbi na maioria, enderman raro
-            // (pérola da progressão final sem precisar da ilha).
+            // Noite no principal: zumbi, aranha, esqueleto e enderman.
+            // Preserve a chance existente de pérola e de aranha.
             let roll = self.next_rand() % 100;
             if roll < 18 {
                 MobKind::Enderman
             } else if roll < 45 {
                 MobKind::Spider
+            } else if roll < 65 {
+                MobKind::Skeleton
+            } else if roll < 85 {
+                MobKind::Creeper
             } else {
                 MobKind::Zombie
             }
         } else if passivos && passive < MAX_PASSIVE && sun_elevation > -0.1 {
-            // Passivo de dia: porco, ovelha (lã para a cama) ou
-            // coelho (carne e pé raro da poção de salto).
-            match self.next_rand() % 3 {
+            // Mesmo teto para os cinco passivos do jogo-base.
+            match self.next_rand() % 5 {
                 0 => MobKind::Pig,
                 1 => MobKind::Sheep,
-                _ => MobKind::Rabbit,
+                2 => MobKind::Rabbit,
+                3 => MobKind::Cow,
+                _ => MobKind::Chicken,
             }
         } else {
             return None;
@@ -1672,16 +7091,16 @@ impl Spawner {
                 continue;
             }
             match kind {
-                MobKind::Pig | MobKind::Sheep | MobKind::Rabbit => {
+                MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken => {
                     if world.get_block(below) != GRASS {
                         continue;
                     }
                 }
-                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton => {
+                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf | MobKind::Armadillo | MobKind::Witch | MobKind::Slime | MobKind::MagmaCube | MobKind::Husk | MobKind::CaveSpider | MobKind::Stray | MobKind::Piglin | MobKind::PiglinBrute | MobKind::Guardian | MobKind::ElderGuardian | MobKind::Pillager | MobKind::Cat | MobKind::Evoker | MobKind::Vindicator | MobKind::Vex | MobKind::Drowned | MobKind::ZombieVillager | MobKind::Camel | MobKind::Sniffer | MobKind::Bogged | MobKind::Creaking | MobKind::Allay | MobKind::Axolotl | MobKind::Goat | MobKind::Turtle | MobKind::Dolphin | MobKind::Fox | MobKind::PolarBear | MobKind::Panda | MobKind::Hoglin | MobKind::Zoglin | MobKind::Strider | MobKind::Ravager => {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }
-                MobKind::Zombie | MobKind::Enderman | MobKind::Spider => {
+                MobKind::Zombie | MobKind::Enderman | MobKind::Spider | MobKind::Skeleton | MobKind::Creeper => {
                     // Hostil pede escuro: luz do céu efetiva baixa ou noite.
                     let (sky, block) = world.get_light(feet);
                     let effective_sky = sky as f32 * sun_elevation.max(0.0);
@@ -1690,6 +7109,10 @@ impl Spawner {
                     }
                 }
             }
+            // Java 1.21 restringe Bogged natural aos pântanos/pântanos
+            // de mangue; água em margem ou rio não é substituto. Esses
+            // biomas ainda não existem no gerador; não converta Skeleton
+            // em outro mob nem gaste um roll extra no spawner comum.
             let seed = self.next_rand();
             return Some(Mob::new(
                 kind,
@@ -1704,7 +7127,10 @@ impl Spawner {
 /// Raio contra a AABB do mob (método das lajes). Devolve a distância do
 /// impacto, se houver, até `max_dist`.
 pub fn ray_hit_mob(mob: &Mob, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<f32> {
-    let bb = mob.aabb();
+    ray_hit_box(mob.aabb(), origin, dir, max_dist)
+}
+
+pub(crate) fn ray_hit_box(bb: Aabb, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<f32> {
     let mut t_min = 0.0f32;
     let mut t_max = max_dist;
     for (o, d, lo, hi) in [
