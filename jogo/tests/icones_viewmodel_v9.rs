@@ -254,7 +254,16 @@ fn cache_de_sprites_gerado_uma_vez_no_carregamento() {
     // Toda malha cabe no buffer do viewmodel (4096 vértices com braço).
     for (id, sprite) in &atlas.itens {
         assert!(sprite.malha.len() * 6 + 36 <= 4096, "item {id:?} estoura o buffer");
-        assert!(!sprite.malha.is_empty(), "item {id:?} sem malha");
+        // Explicit local-only art: absent assets must not turn into
+        // a fabricated icon. All other items keep an opaque fallback.
+        let local_only=*id==jogo_voxel::item::ITEM_SLIME_BALL||jogo_voxel::tipped_arrow::definition(*id).is_some()||jogo_voxel::lingering::definition(*id).is_some();
+        let local_present=jogo_voxel::texpack::global().and_then(|pack|registry.get(*id).and_then(|def|pack.item_icon(def.name))).is_some();
+        let own_fallback=registry.get(*id).and_then(|def|icon_sprite_pixels(def.name,def.color)).is_some();
+        if local_only && !local_present && !own_fallback {
+            assert!(sprite.malha.is_empty(),"item local {id:?} sem sprite disponível");
+        }else{
+            assert!(!sprite.malha.is_empty(), "item {id:?} sem malha");
+        }
         assert!(sprite.camada >= atlas.primeira_camada);
         assert!(sprite.camada < atlas.total_camadas());
     }

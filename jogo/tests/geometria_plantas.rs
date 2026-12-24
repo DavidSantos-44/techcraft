@@ -17,7 +17,7 @@ use jogo_voxel::block::{
 };
 use jogo_voxel::chunk::{Chunk, ChunkPos};
 use jogo_voxel::meshing::{mesh_chunk, Mesh, Vertex};
-use jogo_voxel::shaders::{SHADER, SHADOW_SHADER};
+use jogo_voxel::shaders::{world_shader, SHADOW_SHADER};
 use jogo_voxel::texture::{
     generate_atlas, tile_mip, TILE_CACTUS_SIDE, TILE_DEAD_BUSH, TILE_FLOWER, TILE_GLASS,
     TILE_SIZE, TILE_SUGAR_CANE, TILE_TALL_GRASS, VARIANT_BASE,
@@ -295,15 +295,50 @@ fn shader_contrato_vidro_cutout_e_variantes() {
     // Base das variantes do shader = VARIANT_BASE do atlas (já esteve
     // 249 vs 253: variante amostrava a camada errada).
     assert!(
-        SHADER.contains(&format!("{VARIANT_BASE}u +")),
+        world_shader().contains(&format!("{VARIANT_BASE}u +")),
         "shader não usa VARIANT_BASE={VARIANT_BASE}"
     );
     // Discard de cutout só com alpha de vértice exatamente 1 (vidro
     // 0,99 mantém o centro translúcido).
-    assert!(SHADER.contains("in.color.a > 0.995"), "discard de cutout frouxo");
+    assert!(world_shader().contains("in.color.a > 0.995"), "discard de cutout frouxo");
     // Verso do vidro descartado (passe translúcido não tem cull).
-    assert!(SHADER.contains("front_facing"), "vidro desenhando o verso");
+    assert!(world_shader().contains("front_facing"), "vidro desenhando o verso");
     // Vento também na cana (tile 65), nos dois shaders.
-    assert!(SHADER.contains("65u"), "cana sem vento no shader do mundo");
+    assert!(world_shader().contains("65u"), "cana sem vento no shader do mundo");
     assert!(SHADOW_SHADER.contains("65u"), "cana sem vento/exclusão na sombra");
+}
+
+#[test]
+fn atlas_no_shader_preserva_o_material_das_variantes_e_primeiro_sprite() {
+    use jogo_voxel::texture::{variant_tile, VARIANT_TILES, TILE_GRASS_TOP, TILE_LOG_TOP,
+        TILE_LEAVES, TILE_POPPED_CHORUS_FRUIT};
+    let shader=world_shader();
+    let index_source=shader.split_once("fn variant_index").unwrap().1
+        .split_once("fn variant_layer").unwrap().0;
+    let table:std::collections::HashMap<u16,u16> = index_source.lines().filter_map(|line| {
+        let (tile, index) = line.trim().strip_prefix("case ")?.split_once("u: { return ")?;
+        Some((tile.parse().unwrap(), index.split_once(';').unwrap().0.parse().unwrap()))
+    }).collect();
+    assert_eq!(table.len(),VARIANT_TILES.len());
+    let shader_base:u16=shader.split_once("let layer = ").unwrap().1
+        .split_once("u +").unwrap().0.parse().unwrap();
+    assert!(!table.contains_key(&TILE_POPPED_CHORUS_FRUIT));
+    let atlas=generate_atlas();
+    let mut layers=std::collections::HashSet::new();
+    for &tile in VARIANT_TILES {
+        for variant in 1..=3u16 {
+            let material=shader_base + table[&tile]*3 + variant-1;
+            assert_eq!(material,variant_tile(tile,u32::from(variant)));
+            assert!(layers.insert(material));
+        }
+    }
+    assert_ne!(shader_base,TILE_POPPED_CHORUS_FRUIT);
+    for tile in [TILE_GRASS_TOP,TILE_LEAVES,TILE_LOG_TOP] {
+        let wrong=tile_pixels(&atlas,shader_base+table[&tile]*3-1);
+        let right=tile_pixels(&atlas,shader_base+table[&tile]*3);
+        assert_ne!(wrong,right,"a camada anterior pertence a outro material");
+    }
+    let module=naga::front::wgsl::parse_str(shader).expect("shader real do executável");
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all()).validate(&module).unwrap();
 }
