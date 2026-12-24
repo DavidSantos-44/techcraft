@@ -428,12 +428,15 @@ pub fn matrix_max_delta(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> f32 {
 
 /// Tempos de CPU por etapa do frame (ms, média móvel exponencial).
 /// Sem isto, uma foto de F3 a 80 FPS não diz se quem segura o frame é
-/// a CPU (update/streaming/HUD/draw) ou a GPU (sombra/overdraw).
+/// o preparo de CPU (update/stream/HUD/entidades/cena) ou a
+/// chamada de desenho. Não mede tempo de execução da GPU.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CpuStages {
     pub update_ms: f32,
     pub stream_ms: f32,
     pub hud_ms: f32,
+    pub entities_ms: f32,
+    pub scene_ms: f32,
     pub draw_ms: f32,
 }
 
@@ -444,15 +447,30 @@ impl CpuStages {
         }
     }
 
-    pub fn record(&mut self, update_ms: f32, stream_ms: f32, hud_ms: f32, draw_ms: f32) {
+    pub fn record(&mut self, sample: Self) {
+        let Self {
+            update_ms,
+            stream_ms,
+            hud_ms,
+            entities_ms,
+            scene_ms,
+            draw_ms,
+        } = sample;
         Self::ema(&mut self.update_ms, update_ms);
         Self::ema(&mut self.stream_ms, stream_ms);
         Self::ema(&mut self.hud_ms, hud_ms);
+        Self::ema(&mut self.entities_ms, entities_ms);
+        Self::ema(&mut self.scene_ms, scene_ms);
         Self::ema(&mut self.draw_ms, draw_ms);
     }
 
     pub fn total_ms(&self) -> f32 {
-        self.update_ms + self.stream_ms + self.hud_ms + self.draw_ms
+        self.update_ms
+            + self.stream_ms
+            + self.hud_ms
+            + self.entities_ms
+            + self.scene_ms
+            + self.draw_ms
     }
 }
 
@@ -489,12 +507,14 @@ pub struct DebugInfo {
     pub hud_vertices: usize,
     pub entity_vertices: usize,
     /// Tempos de CPU por etapa do último frame (ms, média móvel):
-    /// update do jogo, streaming+meshing (thread principal), montagem
-    /// de HUD/entidades e gravação dos passes (draw). É o que diz, na
-    /// foto do F3, se o gargalo é CPU ou GPU.
+    /// HUD e entidades têm tempos próprios. Cena cobre câmera,
+    /// visibilidade, céu, mão e preparo da ambiência. Draw é tempo de
+    /// parede da chamada de desenho, não tempo de execução da GPU.
     pub cpu_update_ms: f32,
     pub cpu_stream_ms: f32,
     pub cpu_hud_ms: f32,
+    pub cpu_entities_ms: f32,
+    pub cpu_scene_ms: f32,
     pub cpu_draw_ms: f32,
     /// Resumo da rede digital (vazio sem rede/dispositivo).
     pub digital: String,
@@ -531,11 +551,28 @@ impl WaterViewFog {
         }
         let brightness = 0.32 + visibility * 0.68;
         Self {
-            color: [0.035 * brightness, 0.18 * brightness, 0.34 * brightness],
+            // A cor só é aplicada com os olhos sob a água. Mantém o
+            // primeiro plano legível, mas fecha rápido à distância.
+            color: [0.025 * brightness, 0.13 * brightness, 0.245 * brightness],
             start: 0.25,
-            end: 13.0 + 17.0 * visibility,
+            end: if night_vision { 12.0 + 7.0 * visibility } else { 6.5 + 6.5 * visibility },
         }
     }
+}
+
+
+// Um único opt-in de runtime para a bancada futura M. A build padrão
+// não lê variável nem cria buffers/cache. A/B são processos separados;
+// aceitar somente "1"; nunca ligar por herança de uma feature compilada.
+#[inline]
+pub(crate) fn hud_exact_runtime_enabled()->bool{
+    #[cfg(any(feature="qa-f3-region-cache",feature="qa-hud-scratch"))]
+    {
+        static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+        *ENABLED.get_or_init(||std::env::var_os("TECHCRAFT_PERF_HUD_EXATO").as_deref()==Some(std::ffi::OsStr::new("1")))
+    }
+    #[cfg(not(any(feature="qa-f3-region-cache",feature="qa-hud-scratch")))]
+    { false }
 }
 
 /// A lista de candidatos é determinística por seed e região, enquanto
@@ -546,64 +583,126 @@ pub struct F3SpatialCache {
     structures: Vec<(crate::structures::StructureKind, crate::math::IVec3)>,
     villages_key: Option<(u64, (i32, i32))>,
     villages: Vec<crate::math::IVec3>,
+    #[cfg(feature="qa-f3-region-cache")]
+    structure_entries: F3RegionEntries<[Option<crate::math::IVec3>;2]>,
+    #[cfg(feature="qa-f3-region-cache")]
+    village_entries: F3RegionEntries<Option<crate::math::IVec3>>,
+    #[cfg(all(test,feature="qa-f3-region-cache"))]
+    pub(crate) work_calls:[u64;2],
+}
+
+// Inclui ausências: não vale regenerar uma região reprovada. A
+// janela com uma região extra mantém a borda anterior ao cruzar.
+// Não há cache de distâncias, estado do mundo ou texto de F3.
+#[cfg(feature="qa-f3-region-cache")]
+#[derive(Default)]
+struct F3RegionEntries<T> {
+    seed:Option<u64>,
+    values:std::collections::HashMap<(i32,i32),T>,
+}
+#[cfg(feature="qa-f3-region-cache")]
+impl<T:Copy> F3RegionEntries<T>{
+    fn prepare(&mut self,seed:u64,rx:i32,rz:i32,halo:u32){
+        if self.seed!=Some(seed){self.values.clear();self.seed=Some(seed);}
+        self.values.retain(|&(x,z),_|x.abs_diff(rx)<=halo&&z.abs_diff(rz)<=halo);
+    }
+    fn get(&mut self,key:(i32,i32),make:impl FnOnce()->T)->(T,bool){
+        if let Some(&value)=self.values.get(&key){return (value,false);}
+        let value=make();self.values.insert(key,value);(value,true)
+    }
 }
 
 impl F3SpatialCache {
     pub fn structure(&mut self, seed: u64, x: i32, z: i32)
         -> Option<(crate::structures::StructureKind, crate::math::IVec3, f32)> {
-        use crate::structures::{region_of, structure_center, StructureKind};
-        let (rx, rz) = region_of(x, z);
-        let key = Some((seed, (rx, rz)));
-        if self.structures_key != key {
-            self.structures_key = key;
+        self.structure_mode(seed,x,z,cfg!(feature="qa-f3-region-cache")&&hud_exact_runtime_enabled())
+    }
+    pub(crate) fn structure_mode(&mut self, seed: u64,x:i32,z:i32,_reuse:bool)
+        -> Option<(crate::structures::StructureKind,crate::math::IVec3,f32)> {
+        use crate::structures::{region_of,structure_center,StructureKind};
+        const KINDS:[StructureKind;2]=[StructureKind::DesertTemple,StructureKind::Shipwreck];
+        let (rx,rz)=region_of(x,z);
+        let key=Some((seed,(rx,rz)));
+        if self.structures_key!=key{
+            self.structures_key=key;
             self.structures.clear();
+            #[cfg(feature="qa-f3-region-cache")]
+            if _reuse {self.structure_entries.prepare(seed,rx,rz,4);}
             for dz in -3..=3 {
                 for dx in -3..=3 {
-                    for kind in [StructureKind::DesertTemple, StructureKind::Shipwreck] {
-                        if let Some(center) = structure_center(seed, (rx + dx, rz + dz), kind) {
-                            self.structures.push((kind, center));
+                    let region=(rx+dx,rz+dz);
+                    #[cfg(feature="qa-f3-region-cache")]
+                    if _reuse {
+                        let (centers,_miss)=self.structure_entries.get(region,||KINDS.map(|k|structure_center(seed,region,k)));
+                        #[cfg(test)]
+                        if _miss {self.work_calls[0]+=2;}
+                        for (kind,center) in KINDS.into_iter().zip(centers){
+                            if let Some(center)=center{self.structures.push((kind,center));}
+                        }
+                        continue;
+                    }
+                    for kind in KINDS {
+                        #[cfg(all(test,feature="qa-f3-region-cache"))]
+                        { self.work_calls[0]+=1; }
+                        if let Some(center)=structure_center(seed,region,kind){
+                            self.structures.push((kind,center));
                         }
                     }
                 }
             }
         }
-        let mut best = None;
-        for &(kind, center) in &self.structures {
-            let dx = (center.x - x) as f32;
-            let dz = (center.z - z) as f32;
-            let dist = (dx * dx + dz * dz).sqrt();
-            if best.is_none_or(|(_, _, d)| dist < d) {
-                best = Some((kind, center, dist));
-            }
+        let mut best=None;
+        for &(kind,center) in &self.structures{
+            let dx=(center.x-x) as f32;
+            let dz=(center.z-z) as f32;
+            let dist=(dx*dx+dz*dz).sqrt();
+            if best.is_none_or(|(_,_,d)|dist<d){best=Some((kind,center,dist));}
         }
         best
     }
 
-    pub fn village(&mut self, seed: u64, x: i32, z: i32) -> Option<(crate::math::IVec3, f32)> {
-        use crate::village::{region_of, village_center};
-        let (rx, rz) = region_of(x, z);
-        let key = Some((seed, (rx, rz)));
-        if self.villages_key != key {
-            self.villages_key = key;
+    pub fn village(&mut self,seed:u64,x:i32,z:i32)->Option<(crate::math::IVec3,f32)>{
+        self.village_mode(seed,x,z,cfg!(feature="qa-f3-region-cache")&&hud_exact_runtime_enabled())
+    }
+    pub(crate) fn village_mode(&mut self,seed:u64,x:i32,z:i32,_reuse:bool)
+        ->Option<(crate::math::IVec3,f32)>{
+        use crate::village::{region_of,village_center};
+        let (rx,rz)=region_of(x,z);
+        let key=Some((seed,(rx,rz)));
+        if self.villages_key!=key{
+            self.villages_key=key;
             self.villages.clear();
-            for dz in -4..=4 {
-                for dx in -4..=4 {
-                    if let Some(center) = village_center(seed, (rx + dx, rz + dz)) {
-                        self.villages.push(center);
+            #[cfg(feature="qa-f3-region-cache")]
+            if _reuse {self.village_entries.prepare(seed,rx,rz,5);}
+            for dz in -4..=4{
+                for dx in -4..=4{
+                    let region=(rx+dx,rz+dz);
+                    #[cfg(feature="qa-f3-region-cache")]
+                    if _reuse{
+                        let (center,_miss)=self.village_entries.get(region,||village_center(seed,region));
+                        #[cfg(test)]
+                        if _miss{self.work_calls[1]+=1;}
+                        if let Some(center)=center{self.villages.push(center);}
+                        continue;
                     }
+                    #[cfg(all(test,feature="qa-f3-region-cache"))]
+                    {self.work_calls[1]+=1;}
+                    if let Some(center)=village_center(seed,region){self.villages.push(center);}
                 }
             }
         }
-        let mut best = None;
-        for &center in &self.villages {
-            let dx = (center.x - x) as f32;
-            let dz = (center.z - z) as f32;
-            let dist = (dx * dx + dz * dz).sqrt();
-            if best.is_none_or(|(_, d)| dist < d) {
-                best = Some((center, dist));
-            }
+        let mut best=None;
+        for &center in &self.villages{
+            let dx=(center.x-x) as f32;
+            let dz=(center.z-z) as f32;
+            let dist=(dx*dx+dz*dz).sqrt();
+            if best.is_none_or(|(_,d)|dist<d){best=Some((center,dist));}
         }
         best
+    }
+    #[cfg(all(test,feature="qa-f3-region-cache"))]
+    pub(crate) fn entry_counts(&self)->(usize,usize){
+        (self.structure_entries.values.len(),self.village_entries.values.len())
     }
 }
 
@@ -631,6 +730,10 @@ impl DebugInfo {
             format!(
                 "CPU UPD {:.2} STR {:.2} HUD {:.2} DRW {:.2} MS",
                 self.cpu_update_ms, self.cpu_stream_ms, self.cpu_hud_ms, self.cpu_draw_ms
+            ),
+            format!(
+                "CPU ENT {:.2} CENA {:.2} MS",
+                self.cpu_entities_ms, self.cpu_scene_ms
             ),
             format!(
                 "POS X {:.1} Y {:.1} Z {:.1}  CHUNK {} {}",
