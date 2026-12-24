@@ -1,0 +1,63 @@
+diff --git a/jogo/src/mansao.rs b/jogo/src/mansao.rs
+index 44bb157..088e10b 100644
+--- a/jogo/src/mansao.rs
++++ b/jogo/src/mansao.rs
+@@ -793,12 +793,21 @@ pub(crate) fn snapshot_morador(m:&Mob)->Option<MoradorSalvo>{
+ /// Valida contra a planta original e a mesma marca de entrega. Apenas
+ /// registros positivos são restaurados; os mortos/legado não reaparecem.
+ pub(crate) fn restaurar_morador(seed:u64,r:MoradorSalvo,state:&StructureState)->Option<Mob>{
+-    if !state.delivered.contains(&r.post) || r.id!=((morador_seed(seed,r.post)&!(1<<63))|1) {return None;}
+-    let plan=plan_near(seed,r.post.x,r.post.z)?;
++    if !state.delivered.contains(&r.post) || r.id!=((morador_seed(seed,r.post)&!(1<<63))|1) {
++        #[cfg(test)] eprintln!("MNS1_RESTORE_ID expected={} actual={} delivered={}",(morador_seed(seed,r.post)&!(1<<63))|1,r.id,state.delivered.contains(&r.post));
++        return None;
++    }
++    let Some(plan)=plan_near(seed,r.post.x,r.post.z)else{#[cfg(test)] eprintln!("MNS1_RESTORE_NO_PLAN post={:?}",r.post);return None;};
+     let valid=match r.kind{MobKind::Evoker=>plan.evokers.contains(&r.post),MobKind::Vindicator=>plan.vindicators.contains(&r.post),_=>false};
+-    if !valid||!r.pos.x.is_finite()||!r.pos.y.is_finite()||!r.pos.z.is_finite()||r.pos.x.abs()>30_000_000.||r.pos.z.abs()>30_000_000.||!(0.0..crate::chunk::WORLD_HEIGHT as f32).contains(&r.pos.y)||!r.yaw.is_finite(){return None;}
++    if !valid||!r.pos.x.is_finite()||!r.pos.y.is_finite()||!r.pos.z.is_finite()||r.pos.x.abs()>30_000_000.||r.pos.z.abs()>30_000_000.||!(0.0..crate::chunk::WORLD_HEIGHT as f32).contains(&r.pos.y)||!r.yaw.is_finite(){
++        #[cfg(test)] eprintln!("MNS1_RESTORE_GEOM kind={:?} valid={valid} post={:?} center={:?} pos={:?} yaw={}",r.kind,r.post,plan.center,r.pos,r.yaw);
++        return None;
++    }
+     let mut m=Mob::new(r.kind,r.pos,morador_seed(seed,r.post));
+-    if !r.health.is_finite()||r.health<=0.||r.health>m.health{return None;}
++    if !r.health.is_finite()||r.health<=0.||r.health>m.health{
++        #[cfg(test)] eprintln!("MNS1_RESTORE_HEALTH hp={} max={}",r.health,m.health);
++        return None;
++    }
+     m.health=r.health;m.yaw=r.yaw;m.home_center=Some(plan.center);m.mansion_post=Some(r.post);Some(m)
+ }
+ 
+diff --git a/jogo/src/save/camaras.rs b/jogo/src/save/camaras.rs
+index 534ca04..c29bbbd 100644
+--- a/jogo/src/save/camaras.rs
++++ b/jogo/src/save/camaras.rs
+@@ -13,7 +13,10 @@ const OMEN2_TAG:&[u8;4]=b"OMN2";
+ pub(super) fn validate_live_omen(world:&World,others:&[(&World,&SaveExtras<'_>)])->Result<(),SaveError>{
+     for w in std::iter::once(world).chain(others.iter().map(|o|o.0)){
+         if let Some(record)=w.camaras.saved_omen{
+-            if w.camaras.pressagio||w.camaras.agouro!=0||w.cerco.pressagio!=0.||record.restore(w).is_none(){return Err(SaveError::CorruptChunk);}
++            if w.camaras.pressagio||w.camaras.agouro!=0||w.cerco.pressagio!=0.||record.restore(w).is_none(){
++                #[cfg(test)] eprintln!("OMN_DIAG phase={:?} chamber_bad={} chamber_trial={} raid={} restore={}",record.phase,w.camaras.pressagio,w.camaras.agouro,w.cerco.pressagio,record.restore(w).is_some());
++                return Err(SaveError::CorruptChunk);
++            }
+         }
+     }
+     Ok(())
+diff --git a/jogo/src/save/cerco_profile.rs b/jogo/src/save/cerco_profile.rs
+index 94bbed9..1693f7e 100644
+--- a/jogo/src/save/cerco_profile.rs
++++ b/jogo/src/save/cerco_profile.rs
+@@ -85,7 +85,11 @@ pub(super) fn validate_mansion_live(world:&World,extras:&SaveExtras,others:&[(&W
+     let mut previous=None;
+     for &r in records{
+         let post=(r.post.x,r.post.y,r.post.z);
+-        if previous.is_some_and(|p|p>=post)||!ids.insert(r.id)||crate::mansao::restaurar_morador(w.seed,r,state).is_none(){return Err(SaveError::CorruptChunk);}
++        let order=previous.is_some_and(|p|p>=post);let unique=ids.insert(r.id);let restored=crate::mansao::restaurar_morador(w.seed,r,state).is_some();
++        if order||!unique||!restored{
++            #[cfg(test)] eprintln!("MNS1_DIAG order={order} unique={unique} restored={restored} seed={} record={r:?} delivered={}",w.seed,state.delivered.contains(&r.post));
++            return Err(SaveError::CorruptChunk);
++        }
+         previous=Some(post);
+     }
+     Ok(())
