@@ -334,11 +334,15 @@ struct TintCache {
     pos: ChunkPos,
     grid: std::cell::OnceCell<TintGrid>,
     ramps: std::cell::RefCell<[[u16; CHUNK_SIZE as usize]; CHUNK_SIZE as usize]>,
+    #[cfg(test)] qa_ao_reuse:bool,
+    #[cfg(test)] qa_ao_count:bool,
+    #[cfg(test)] qa_ao_calls:std::cell::Cell<usize>,
 }
 
 impl TintCache {
     fn new(seed: Option<u64>, pos: ChunkPos) -> Self {
-        Self { seed, pos, grid: std::cell::OnceCell::new(), ramps: Default::default() }
+        Self { seed, pos, grid: std::cell::OnceCell::new(), ramps: Default::default(),
+            #[cfg(test)] qa_ao_reuse:false,#[cfg(test)] qa_ao_count:false,#[cfg(test)] qa_ao_calls:std::cell::Cell::new(0) }
     }
     /// Cache visual do último Y por coluna. O zero é sentinela.
     fn ramp<F: Fn([i32; 3]) -> BlockId>(&self, get: &F, c: [i32; 3]) -> bool {
@@ -765,6 +769,58 @@ pub fn mesh_snapshot_sections(snapshot: &ChunkSnapshot, registry: &BlockRegistry
         .collect()
 }
 
+#[inline]
+fn face_ao_legacy<F:Fn([i32;3])->bool>(occludes:&F,n:[i32;3],u:usize,v:usize)->[u8;4]{
+    let mut ao = [3u8; 4];
+    for (corner, &(cu, cv)) in
+        [(0, 0), (1, 0), (1, 1), (0, 1)].iter().enumerate()
+    {
+        let du_sign = if cu == 0 { -1 } else { 1 };
+        let dv_sign = if cv == 0 { -1 } else { 1 };
+        let mut side_u = n;
+        side_u[u] += du_sign;
+        let mut side_v = n;
+        side_v[v] += dv_sign;
+        let mut diag = n;
+        diag[u] += du_sign;
+        diag[v] += dv_sign;
+        let (su, sv, dg) =
+            (occludes(side_u), occludes(side_v), occludes(diag));
+        ao[corner] = if su && sv {
+            0
+        } else {
+            3 - (su as u8 + sv as u8 + dg as u8)
+        };
+    }
+    ao
+}
+#[cfg(test)]
+#[inline]
+fn qa_face_ao_reuse<F:Fn([i32;3])->bool>(occludes:&F,n:[i32;3],u:usize,v:usize)->[u8;4]{
+    // Same neighbors and values; side samples shared across adjacent
+    // corners. If both sides opaque the legacy result is zero
+    // irrespective of diagonal, so no diagonal query is necessary.
+    let sides_u=[-1,1].map(|sign|{let mut p=n;p[u]+=sign;occludes(p)});
+    let sides_v=[-1,1].map(|sign|{let mut p=n;p[v]+=sign;occludes(p)});
+    let mut ao=[3u8;4];
+    for (corner,(cu,cv)) in [(0usize,0usize),(1,0),(1,1),(0,1)].into_iter().enumerate(){
+        let su=sides_u[cu];let sv=sides_v[cv];
+        ao[corner]=if su&&sv{0}else{let mut diag=n;diag[u]+=if cu==0{-1}else{1};diag[v]+=if cv==0{-1}else{1};
+            3-(su as u8+sv as u8+occludes(diag)as u8)};
+    }
+    ao
+}
+
+#[cfg(test)]
+pub(crate) fn qa_mesh_snapshot_sections_ao(snapshot:&ChunkSnapshot,registry:&BlockRegistry,reuse:bool,count:bool)->(Vec<Mesh>,usize){
+    let mut tint=TintCache::new(snapshot.tint_seed,snapshot.pos);tint.qa_ao_reuse=reuse;tint.qa_ao_count=count;
+    let meshes=(0..SECTIONS_PER_CHUNK).map(|section|{
+        let y0=section as i32*SECTION_HEIGHT;
+        mesh_impl(snapshot.pos,registry,&|c|snapshot.get(c),&|c|snapshot.light(c),y0,y0+SECTION_HEIGHT,&tint,
+            global_models(),Some(&snapshot.summaries),snapshot.river_columns.as_deref(),&snapshot.lit_furnaces,snapshot.open_barrel)
+    }).collect();
+    (meshes,tint.qa_ao_calls.get())
+}
 /// Modelos bakeados globais (arquivo do David ao lado do exe), se
 /// houver e converteram algo. Consulta barata (OnceLock já resolvido
 /// na abertura); sem arquivo, `None` e o meshing é o de sempre.
@@ -924,7 +980,10 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     let (ox, oz) = pos.origin();
     let tint_grid = tint.get();
     let table = class_table();
-    let occludes = |c: [i32; 3]| classify(table, get(c)).opaque;
+    let occludes = |c: [i32; 3]| {
+        #[cfg(test)] if tint.qa_ao_count{tint.qa_ao_calls.set(tint.qa_ao_calls.get()+1);}
+        classify(table, get(c)).opaque
+    };
 
     let mut mesh = Mesh::default();
     // Máscara greedy reusada entre fatias/eixos: o greedy consome
@@ -1034,27 +1093,10 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         }
                         // AO por canto: olha os 3 blocos ao redor de cada
                         // canto no plano da face (lado u, lado v, diagonal).
-                        let mut ao = [3u8; 4];
-                        for (corner, &(cu, cv)) in
-                            [(0, 0), (1, 0), (1, 1), (0, 1)].iter().enumerate()
-                        {
-                            let du_sign = if cu == 0 { -1 } else { 1 };
-                            let dv_sign = if cv == 0 { -1 } else { 1 };
-                            let mut side_u = n;
-                            side_u[u] += du_sign;
-                            let mut side_v = n;
-                            side_v[v] += dv_sign;
-                            let mut diag = n;
-                            diag[u] += du_sign;
-                            diag[v] += dv_sign;
-                            let (su, sv, dg) =
-                                (occludes(side_u), occludes(side_v), occludes(diag));
-                            ao[corner] = if su && sv {
-                                0
-                            } else {
-                                3 - (su as u8 + sv as u8 + dg as u8)
-                            };
-                        }
+                        #[cfg(test)]
+                        let ao=if tint.qa_ao_reuse{qa_face_ao_reuse(&occludes,n,u,v)}else{face_ao_legacy(&occludes,n,u,v)};
+                        #[cfg(not(test))]
+                        let ao=face_ao_legacy(&occludes,n,u,v);
                         // Luz da célula em frente à face (é ela que a
                         // face "enxerga"). Emissivo brilha pela própria
                         // emissão mesmo se o vizinho ainda não propagou.

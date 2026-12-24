@@ -1,0 +1,55 @@
+name: "TechCraft QA: c706 actual section mesh AO reuse"
+on:
+  push:
+    branches: ['dot/qa-c706-mesh-ao-reuse']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  TECHCRAFT_QA_LIGHT_CLOSURE: 'off'
+  CARGO_BUILD_JOBS: 1
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+jobs:
+  c706:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Mesh AO negative halo and transparent exact
+        run: |
+          $out=@(cargo +stable test --locked --release --no-default-features --features experimental-natural-springs --lib mesh_ao_side_reuse_synthetic_edges_transparent -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'MESH_AO_REUSE_NEGATIVE_OK')){throw 'Intrinsic synthetic recusado'}
+      - name: Mesh AO real section snapshots 29 x10 pairs
+        run: |
+          $out=@(cargo +stable test --locked --release --no-default-features --features experimental-natural-springs --lib mesh_ao_side_reuse_natural_ab -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'MESH_AO_REUSE_AB_OK pairs=10 chunks=29 sections=464')){throw 'Intrinsic natural recusado'}
+      - name: Controles comuns
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao
+          if($LASTEXITCODE -ne 0){throw 'Agua comum regressou'}
