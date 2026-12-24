@@ -1,0 +1,66 @@
+name: QA G31 Wind Charge actual airborne protected collision
+on:
+  push:
+    branches: ['dot/qa-wind-g31-airborne-carrier']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Materialize exact isolated source
+        run: |
+          git config core.autocrlf false
+          git cat-file blob HEAD:wind-g31-airborne.delta > candidate.delta
+          echo "5a6aa5aa6cd5b44b84a6f1d92748396d5250b7bfc5109c1ee5daba8c5edb5bfa  candidate.delta" | sha256sum -c -
+          git rm --cached wind-g31-airborne.delta .github/workflows/gate-wind-g31-airborne.yml
+          test "$(git write-tree)" = 63584eaba89fc688f8013b6eff5c7ccb61e31476
+          git apply --cached --check candidate.delta
+          git apply --cached candidate.delta
+          test "$(git write-tree)" = 2f3942bcaae86818ccb018e515e43b647d2f8647
+          git checkout-index -a -f
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Scoped item, exact prefix, actual App and authenticated process
+        working-directory: jogo
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --lib --features render,qa-camaras,qa-cidade-ancestral,qa-pearl-runtime,qa-wind-charge-room wind_charge -- --nocapture --test-threads=1 | tee wind-proof.txt
+          grep -F 'test result: ok. 6 passed; 0 failed' wind-proof.txt
+          grep -F 'WIND_CHARGE_ITEM_SCOPE_OK' wind-proof.txt
+          grep -F 'WIND_CHARGE_REAL_ITEM_APP_OK' wind-proof.txt
+          grep -F 'WIND_CHARGE_REAL_AIR_LAND_OK moving_reopen1=1 real_collision1=1 protected_hp20=1 grounded_reopen1=1 forged_air5=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_LEGACY_MIGRATION_APP_OK' wind-proof.txt
+          grep -F 'WIND_CHARGE_AUTH_T_OK binding=1 local_jar=1 app=1 migration=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_FOREIGN_PROCESS_REFUSED' wind-proof.txt
+          grep -F 'PLAYER_WIND_FALL_CORE_OK' wind-proof.txt
+          grep -F 'PLAYER_WIND_CHARGE_CORE_OK' wind-proof.txt
+          grep -F 'PLAYER_WIND_CHARGE_BURST_OK' wind-proof.txt
+      - name: Full G31 feature compatibility
+        working-directory: jogo
+        run: |
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-feather-runtime-room,qa-wolf-health-care,qa-rod-runtime-room,qa-wind-charge-room --lib --bin jogo-voxel-david
+      - name: Feature-off ordinary build
+        working-directory: jogo
+        run: cargo +stable check --locked --no-default-features --lib --bin jogo-voxel-david
