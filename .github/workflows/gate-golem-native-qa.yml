@@ -1,0 +1,58 @@
+name: "TechCraft QA: private golem creation transaction and native origin"
+on:
+  push:
+    branches: ['dot/qa-golem-creation-native']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_BUILD_JOBS: '2'
+      RUST_MIN_STACK: '33554432'
+      TECHCRAFT_UPDATE_URL: 'off'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Exact isolated source
+        run: |
+          $patch='qa/golem-creation-native-qa.patch'
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '2e23dd8c8ec81483bcefbcae7636ec023ac6ed299ae65af36b04ed4529f68d37'){throw 'Patch identity'}
+          git -C .. apply --check --index jogo/$patch
+          if($LASTEXITCODE -ne 0){throw 'Patch preflight'}
+          git -C .. apply --index jogo/$patch
+          if($LASTEXITCODE -ne 0){throw 'Patch apply'}
+          $hashes=@{
+            'Cargo.toml'='01a92b6fded056b98b87cb5a0e49f9f6edc4a9a2'
+            'src/lib.rs'='0e500f5df913f7046479f92e36d6780709061067'
+            'src/golem_creation_plan.rs'='9d0e0795073cdbef45273c6bd816c6dc3244edbe'
+            'src/golem_creation_native_qa.rs'='1d671f0b0645235f311b29fcaca5b8bde1737c62'
+          }
+          foreach($entry in $hashes.GetEnumerator()){
+            if((git hash-object $entry.Key) -cne $entry.Value){throw "Source identity: $($entry.Key)"}
+          }
+          git diff --cached --check
+          if($LASTEXITCODE -ne 0){throw 'Diff'}
+      - name: Real World mutation, private full native record, twenty corruption refusals and prior ordered planner
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-golem-creation-native golem_creation -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^test golem_creation_native_qa::tests::golem_native_qa_real_transaction_origin_roundtrip_and_refusals \.\.\. GOLEM_NATIVE_QA_OK real_spawn=1 materials_consumed=5 air_cells=9 no_load=1 duplicate_refused=1 repeat_refused=1 origin=1 wounded65=1 velocity_yaw=1 sorted_home_roundtrip=1 byte_exact=1 legacy_empty=1 old_reader_refused=1 corrupt_refused=20 capacity_refused=1 foreign_scope=1 snow_first_refused=1 cold_pending=1 normal_spawn=0 global_version=0$') -or -not ($out -cmatch '^test golem_creation_plan::tests::golem_exact_candidate_geometry_residency_and_origin_exclusion \.\.\. GOLEM_CREATION_CANDIDATE_OK oriented_head_cases=192 strict_air=1 four_iron=1 plain_head_refused=1 cold_pending=1 no_load=1 pose_exact=1 origin_exclusion=1 mutation=0 server_order=unclaimed runtime_spawn=0$') -or -not ($out -cmatch '^test golem_creation_plan::tests::golem_exact_placement_order_snow_priority_and_nearby_head \.\.\. GOLEM_CREATION_SEARCH_OK x_fastest=1 first_direction=1 snow_first=1 snow_layer_refused=1 nearby_head=1 inverted=1 same_type_no_trigger=1 stale_refused=1 cold_pending=1 mutation=0 runtime_spawn=0$') -or -not ($out -cmatch '^test result: ok\. 3 passed; 0 failed;')){throw 'Private native creation proof'}
+      - name: Ordinary library without QA feature
+        run: cargo +stable check --locked --lib
