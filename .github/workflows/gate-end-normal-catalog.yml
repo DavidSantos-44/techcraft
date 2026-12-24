@@ -58,4 +58,4 @@ jobs:
         run: |
           $out=@(cargo +stable test --locked --features render,audio --lib end_normal_menu_strict_catalog_real_create -- --ignored --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
-          if($status -ne 0 -or $out -cnotcontains 'END_STRICT_NO_FEATURE_OK refused=2 new=0 legacy_unchanged=1'){throw 'Strict sem feature vazou legado'}
+          if($status -ne 0 -or -not ($out -cmatch '^(?:test render::shell_ui::tests_end_creation_worker::end_normal_menu_strict_catalog_real_create \.\.\. )?END_STRICT_NO_FEATURE_OK refused=2 new=0 legacy_unchanged=1$')){throw 'Strict sem feature vazou legado'}
