@@ -25,6 +25,16 @@ impl DamageWindow {
     /// checks are not modeled by this isolated window.
     pub fn admit(&mut self,amount:f32,bypasses_cooldown:bool)->Option<Admission>{
         if !amount.is_finite()||amount<=0.{return None;}
+        self.admit_nonnegative(amount,bypasses_cooldown)
+    }
+    /// Java thrown-source QA explicitly permits zero on a fresh eligible
+    /// unblocked living target. Existing positive-damage API is unchanged.
+    #[cfg(feature="qa-player-snowball-damage")]
+    pub(crate) fn admit_thrown(&mut self,amount:f32)->Option<Admission>{
+        if !amount.is_finite()||amount<0.{return None;}
+        self.admit_nonnegative(amount,false)
+    }
+    fn admit_nonnegative(&mut self,amount:f32,bypasses_cooldown:bool)->Option<Admission>{
         if self.remaining>DIFFERENTIAL_UNTIL&&!bypasses_cooldown{
             if amount<=self.last_hurt{return None;}
             let difference=amount-self.last_hurt;
