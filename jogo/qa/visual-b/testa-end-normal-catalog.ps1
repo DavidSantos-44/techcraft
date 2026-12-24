@@ -31,3 +31,6 @@ try{
     if((Get-FileHash $valid).Hash -cne $hashes.valid -or (Get-FileHash $invalid).Hash -cne $hashes.invalid -or (Test-Path (Join-Path $pkg 'jogo.log'))){throw 'Preflight alterou referência/log.'}
     Write-Output 'END_N_PREFLIGHT_REAL_OK valid=1 texture_only_refused=1 root_created=0 inputs_unchanged=2 log=0'
 }finally{$env:TECHCRAFT_JAVA_REF=$null;Remove-Item -LiteralPath $base -Recurse -Force}
+# O último executável recusou o catálogo de propósito. Só após TODAS
+# as asserções, devolver sucesso ao wrapper de GitHub Actions.
+$global:LASTEXITCODE=0
