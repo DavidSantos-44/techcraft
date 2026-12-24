@@ -1064,6 +1064,13 @@ impl World {
         true
     }
 
+    /// Intrínseco igual à fase1 de relight global: exclui TODO vizinho
+    /// cardinal. Ausente e excluído respondem o mesmo ambiente.
+    #[cfg(test)]
+    pub(crate) fn qa_intrinsic_light(&self,pos:ChunkPos)->Option<(Vec<u8>,Vec<u8>)>{
+        let group=HashSet::from([pos,pos.offset(1,0),pos.offset(-1,0),pos.offset(0,1),pos.offset(0,-1)]);
+        self.relight_chunk_phase1(pos,&group)
+    }
     pub(crate) fn external_light_epoch(&self) -> u64 {
         self.next_light_revision
     }

@@ -560,3 +560,7 @@ mod closure_seed7 {
         if enabled {assert_eq!(good,count);}
     }
 }
+
+#[cfg(all(test,feature="experimental-natural-springs"))]
+#[path="spring_issue152_fixture.rs"]
+mod spring_issue152_fixture;

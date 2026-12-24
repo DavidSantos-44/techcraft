@@ -175,6 +175,39 @@ impl BoundaryRepair {
     }
     fn backlog(&self)->usize { self.queue.len()+self.drafts.len() }
 }
+// Scheduler canônico experimental só nos testes: o final de um chunk
+// depende de rascunhos INTRÍNSECOS dos vizinhos, não da luz publicada
+// nem de quais chunks compartilharam um lote. Uma unidade calcula um
+// cache miss ou publica um chunk final; memória limitada.
+#[cfg(test)]
+#[derive(Default)]
+struct CanonicalLightQa{
+    drafts:HashMap<ChunkPos,(Vec<u8>,Vec<u8>)>,
+    revisions:HashMap<ChunkPos,u64>,
+    lru:VecDeque<ChunkPos>,
+    final_draft:(Vec<u8>,Vec<u8>),
+    // peak bytes, misses, hits at final, finals, changed, pending peak
+    stats:[usize;6],
+}
+#[cfg(test)]
+impl CanonicalLightQa{
+    const CAP:usize=64;
+    fn touch(&mut self,p:ChunkPos){
+        if let Some(at)=self.lru.iter().position(|q|*q==p){self.lru.remove(at);}
+        self.lru.push_back(p);
+    }
+    fn put(&mut self,p:ChunkPos,rev:u64,draft:(Vec<u8>,Vec<u8>)){
+        if !self.drafts.contains_key(&p)&&self.drafts.len()==Self::CAP{
+            let oldest=self.lru.pop_front().unwrap();self.drafts.remove(&oldest);self.revisions.remove(&oldest);
+        }
+        self.drafts.insert(p,draft);self.revisions.insert(p,rev);self.touch(p);self.stats[1]+=1;
+    }
+    fn peak(&mut self){
+        let bytes=self.drafts.len()*((CHUNK_SIZE*CHUNK_SIZE*WORLD_HEIGHT)as usize)*2+
+            self.final_draft.0.capacity()+self.final_draft.1.capacity();
+        self.stats[0]=self.stats[0].max(bytes);
+    }
+}
 #[derive(Default)]
 pub struct FluidSystem {
     queue: VecDeque<(IVec3, u64)>,
@@ -201,6 +234,8 @@ pub struct FluidSystem {
     /// pode atualizar fluido também recupera até 784 voxels de um
     /// interior e adiciona no máximo 64 candidatos à fila normal.
     reopened_interior: VecDeque<ChunkPos>,
+    #[cfg(test)] qa_canonical:Option<CanonicalLightQa>,
+    #[cfg(test)] qa_legacy_light_units:usize,
 }
 
 impl FluidSystem {
@@ -208,6 +243,57 @@ impl FluidSystem {
         Self::default()
     }
 
+    #[cfg(test)]
+    pub(crate) fn qa_enable_canonical_light(&mut self){
+        #[cfg(feature="qa-light-boundary-closure")]
+        assert!(!boundary_closure_enabled(),"não misturar dois candidatos de luz");
+        assert_eq!(self.light_backlog(),0);self.qa_canonical=Some(CanonicalLightQa::default());
+    }
+    #[cfg(test)]
+    pub(crate) fn qa_relight_units(&self)->usize{
+        self.qa_canonical.as_ref().map_or(self.qa_legacy_light_units,|s|s.stats[1]+s.stats[3])
+    }
+    #[cfg(test)]
+    pub(crate) fn qa_canonical_metrics(&self)->[usize;6]{
+        self.qa_canonical.as_ref().map_or([0;6],|s|s.stats)
+    }
+    #[cfg(test)]
+    pub(crate) fn qa_arrival_light(&mut self,world:&World,pos:ChunkPos){
+        if self.qa_canonical.is_some(){
+            let (x,z)=pos.origin();self.queue_light(world,IVec3::new(x,0,z));
+        }
+    }
+    #[cfg(test)]
+    fn qa_process_canonical(&mut self,world:&mut World,max_units:usize)->Vec<ChunkPos>{
+        let state=self.qa_canonical.as_mut().unwrap();let mut units=0;let mut done=Vec::new();
+        state.stats[5]=state.stats[5].max(self.light_pending.len());
+        while units<max_units{
+            let Some(&pos)=self.light_pending.front()else{break;};
+            if !world.contains_chunk(pos){
+                self.light_pending.pop_front();self.light_queued.remove(&pos);continue;
+            }
+            let neighbors=[pos.offset(1,0),pos.offset(-1,0),pos.offset(0,1),pos.offset(0,-1)];
+            let mut miss=None;let mut hits=0;
+            for neighbor in neighbors{
+                if let Some(rev)=world.external_light_revision(neighbor){
+                    if state.revisions.get(&neighbor).copied()==Some(rev)&&state.drafts.contains_key(&neighbor){
+                        state.touch(neighbor);hits+=1;
+                    }else{miss=Some((neighbor,rev));break;}
+                }
+            }
+            if let Some((neighbor,rev))=miss{
+                let draft=world.qa_intrinsic_light(neighbor).expect("vizinho residente");
+                state.put(neighbor,rev,draft);units+=1;state.peak();continue;
+            }
+            units+=1;state.stats[2]+=hits;state.stats[3]+=1;
+            if world.relight_chunk_phase2_compare(pos,&state.drafts,&mut state.final_draft){state.stats[4]+=1;}
+            state.peak();
+            self.light_pending.pop_front();self.light_queued.remove(&pos);
+            // Entrega sempre o aviso conservador; política de meshing
+            // otimizada fica fora desta prova.
+            done.push(pos);
+        }done
+    }
     pub fn pending(&self) -> usize {
         self.queue.len()
     }
@@ -287,6 +373,8 @@ impl FluidSystem {
     fn process_light_units_inner<const FOR_MESH: bool>(
         &mut self, world: &mut World, center: Option<ChunkPos>, max_units: usize,
     ) -> Vec<ChunkPos> {
+        #[cfg(test)]
+        if self.qa_canonical.is_some(){return self.qa_process_canonical(world,max_units);}
         #[cfg(feature="qa-light-boundary-closure")]
         if boundary_closure_enabled(){
             let result=self.boundary_repair.take_units::<FOR_MESH>(world,&mut self.light_pending,max_units);
@@ -377,6 +465,7 @@ impl FluidSystem {
                 }
             }
         }
+        #[cfg(test)] {self.qa_legacy_light_units+=units;}
         done
     }
 
@@ -463,6 +552,7 @@ impl FluidSystem {
     /// acabaram de se tornar ativos. As bordas mantêm a recuperação
     /// própria, que sabe quando os vizinhos ficaram residentes.
     pub fn notify_reopened_chunk_interior(&mut self, world: &World, pos: ChunkPos) -> bool {
+        #[cfg(test)] self.qa_arrival_light(world,pos);
         if !world.chunk(pos).is_some_and(|chunk| chunk.edited && chunk.reopened_flow_mask != 0)
             || self.reopened_interior.contains(&pos)
         {
@@ -528,6 +618,7 @@ impl FluidSystem {
     /// O prime síncrono da abertura também torna vizinhos residentes.
     /// Acorde só bordas com fluxo derivado, sem varrer o mar de fontes.
     pub fn notify_primed_chunk_border(&mut self, world: &World, pos: ChunkPos) {
+        #[cfg(test)] self.qa_arrival_light(world,pos);
         let has_flow = |p| world.chunk(p).is_some_and(|chunk| {
             chunk.edited && (0..SECTIONS_PER_CHUNK).any(|section| {
                 chunk.section_summary(section).any_id(|id| {
@@ -557,6 +648,7 @@ impl FluidSystem {
     /// ausente continua congelando o seu lado: sem par residente,
     /// nada é enfileirado.
     pub fn notify_chunk_border(&mut self, world: &World, pos: ChunkPos) {
+        #[cfg(test)] self.qa_arrival_light(world,pos);
         self.notify_chunk_border_inner(world,pos,false);
         self.replay_edge_edits(world, pos);
     }
@@ -786,6 +878,7 @@ impl FluidSystem {
         if (old_def.opaque, old_def.emission, old_def.light_attenuation)
             != (new_def.opaque, new_def.emission, new_def.light_attenuation)
         {
+            #[cfg(test)] if self.qa_canonical.is_some(){world.bump_external_light_revision(ChunkPos::from_world(pos.x,pos.z));}
             self.queue_light(world, pos);
         }
         world.set_block_quiet(pos, id);
