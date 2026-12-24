@@ -1,0 +1,48 @@
+name: 'TechCraft QA: Astra catálogo e executáveis separados'
+on:
+  push:
+    branches: ['dot/qa-astra-runtime-isolation']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  dual:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-astra-dual-windows
+          save-if: 'false'
+      - name: Normal sem CAM1/CTS1
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --bin jogo-voxel-david
+          if ($LASTEXITCODE -ne 0) {throw 'Build normal falhou'}
+          Copy-Item target/debug/jogo-voxel-david.exe "$env:RUNNER_TEMP/normal.exe"
+          cargo +stable test --locked --lib astra_runtime_registry_catalog_and_craft_probe -- --nocapture
+      - name: QA com CAM1 e CTS1
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --features qa-camaras,qa-cidade-ancestral --bin jogo-voxel-david
+          if ($LASTEXITCODE -ne 0) {throw 'Build QA falhou'}
+          Copy-Item target/debug/jogo-voxel-david.exe "$env:RUNNER_TEMP/astra.exe"
+          cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral --lib astra_runtime_registry_catalog_and_craft_probe -- --nocapture
+      - name: Processo real legado e dual, sem mundo pessoal
+        shell: pwsh
+        run: |
+          & ./qa/visual-b/testa-raiz-processo.ps1 -GameExe "$env:RUNNER_TEMP/normal.exe"
+          & ./qa/visual-b/testa-astra-dual.ps1 -NormalExe "$env:RUNNER_TEMP/normal.exe" -QaExe "$env:RUNNER_TEMP/astra.exe"
