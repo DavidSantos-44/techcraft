@@ -18,6 +18,8 @@ jobs:
       run:
         working-directory: jogo
     steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -31,7 +33,7 @@ jobs:
         shell: pwsh
         run: |
           $patch = "qa/golem-repair-app.patch"
-          if ((Get-FileHash $patch -Algorithm SHA256).Hash.ToLower() -ne 'b2b9bf8c4df1b6c57ddb8a879795fe13c8d55489b582c260e418eca256cb2f4f') { throw 'Patch hash' }
+          if ((Get-FileHash $patch -Algorithm SHA256).Hash.ToLower() -ne 'c0361d46e1115e4bb434960a9b02c4a485d91c561483c5d12e7a350a7be5b64b') { throw 'Patch hash' }
           git -C .. apply --check --index jogo/$patch
           if ($LASTEXITCODE -ne 0) { throw 'Patch preflight' }
           git -C .. apply --index jogo/$patch
@@ -41,7 +43,7 @@ jobs:
             'src/lib.rs'='85a0192f0224aa713b9ef42006190fd3cd588e06'
             'src/golem_repair.rs'='658f1150eee2d239f41785efbc25decec303d570'
             'src/render/mod.rs'='442d49c17a990eefff340af348143ecd6878bf0f'
-            'src/render/golem_repair_qa.rs'='a0598a363a7c9e54013514d84a72dcc084decdfd'
+            'src/render/golem_repair_qa.rs'='b1fd406b77e18c0f45ca60c0d46052a8d4cac872'
           }
           foreach ($entry in $hashes.GetEnumerator()) {
             if ((git hash-object $entry.Key) -ne $entry.Value) { throw "Source mismatch: $($entry.Key)" }
@@ -59,7 +61,7 @@ jobs:
           $out = @(cargo +stable test --locked --lib --features render,qa-golem-repair golem_repair_app_click_wall_full_creative_and_reopen -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
-          if ($status -ne 0 -or -not ($out -cmatch '^GOLEM_REPAIR_APP_OK ')) { throw 'App repair failed' }
+          if ($status -ne 0 -or -not ($out -cmatch '^GOLEM_REPAIR_APP_OK .*reopens=3 nondefault65=1 ')) { throw 'App repair failed' }
       - name: Default and feature-off render
         run: |
           cargo +stable check --locked --no-default-features --lib

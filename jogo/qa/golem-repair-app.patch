@@ -73,10 +73,10 @@ index 91278d1..85a0192 100644
  pub mod lingering;
 diff --git a/jogo/src/render/golem_repair_qa.rs b/jogo/src/render/golem_repair_qa.rs
 new file mode 100644
-index 0000000..a0598a3
+index 0000000..b1fd406
 --- /dev/null
 +++ b/jogo/src/render/golem_repair_qa.rs
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,92 @@
 +//! No global enablement. Only a dedicated signed T root and prepared scene.
 +use super::*;
 +const SEED:u64=910123;
@@ -148,18 +148,25 @@ index 0000000..a0598a3
 +        for y in 150..=152{app.world.set_block_quiet(IVec3::new(8,y,10),crate::block::AIR);}
 +        app.survival.inventory.selected=1;app.use_right(true);assert_eq!(app.mobs[i(&app)].health,40.);
 +        app.survival.inventory.selected=0;
-+        for (hp,count)in [(65.,3),(90.,2),(100.,1)]{app.use_right(true);assert_eq!(app.mobs[i(&app)].health,hp);assert_eq!(app.held_stack().unwrap().count,count);}
++        app.use_right(true);assert_eq!(app.mobs[i(&app)].health,65.);assert_eq!(app.held_stack().unwrap().count,3);
++        assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
++        assert!(app.save_game(),"{}",app.error_message);
++        app.load_save_in_preview_scope(&entry.save_path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
++        assert!(app.golem_repair_scope());assert_eq!(app.mobs[i(&app)].health,65.);assert_eq!(app.held_stack().unwrap().count,3);
++        assert_eq!(save::load_game(&entry.save_path).unwrap().village_mobs.iter().find(|m|m.id==id).unwrap().health,65.);
++        aim(&mut app);
++        for (hp,count)in [(90.,2),(100.,1)]{app.use_right(true);assert_eq!(app.mobs[i(&app)].health,hp);assert_eq!(app.held_stack().unwrap().count,count);}
 +        app.use_right(true);assert_eq!(app.held_stack().unwrap().count,1);
 +        let idx=i(&app);app.mobs[idx].health=75.;app.survival.mode=GameMode::Creative;app.use_right(true);
 +        assert_eq!(app.mobs[idx].health,100.);assert_eq!(app.held_stack().unwrap().count,1);
-+        app.survival.mode=GameMode::Survival;assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
++        app.survival.mode=GameMode::Survival;
 +        assert!(app.save_game(),"{}",app.error_message);
 +        for _ in 0..2{
 +            app.load_save_in_preview_scope(&entry.save_path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;
 +            assert!(app.golem_repair_scope());assert_eq!(app.mobs[i(&app)].health,100.);assert_eq!(app.held_stack().unwrap().count,1);assert!(app.save_game());
 +        }
 +        std::fs::remove_file(entry.dir.join(WORLD_MARKER)).unwrap();assert!(!app.golem_repair_scope());
-+        println!("GOLEM_REPAIR_APP_OK wall_refused=1 wrong_item_refused=1 normal_off=1 survival_debits=3 clamp=100 full_no_debit=1 creative_no_debit=1 reopens=2 marker_refused=1 source_unchanged=1");
++        println!("GOLEM_REPAIR_APP_OK wall_refused=1 wrong_item_refused=1 normal_off=1 survival_debits=3 clamp=100 full_no_debit=1 creative_no_debit=1 reopens=3 nondefault65=1 marker_refused=1 source_unchanged=1");
 +    }
 +}
 diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
