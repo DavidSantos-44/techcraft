@@ -84,7 +84,14 @@ fn valid_row(at:Locator,id:Identity,p:&Profile,s:&SurvivalState,items:&ItemRegis
 fn check_game(base:&[u8],profile:&Profile,claims:&Claims)->Result<SaveGame,SaveError>{
     if save_version_of(base)==Some(VERSION){return Err(SaveError::CorruptChunk);}
     let g=game_from_bytes(base)?;
-    if !world_scope(&g.world)||g.base_seed!=SEED||g.dimension!=Dimension::Overworld||!g.others.is_empty()
+    // Even the original one-world serializer writes the two unvisited
+    // dimension sections. Admit exactly these empty sections, not an
+    // active/edited second dimension (or any cross-dimension transfer).
+    let quiet=g.others.len()==2&&[Dimension::Infernal,Dimension::Final].iter().all(|dim|g.others.iter().filter(|d|d.dimension==*dim).count()==1)
+        &&g.others.iter().all(|d|d.world.chunks().next().is_none()&&d.furnaces.is_empty()&&d.chests.is_empty()
+            &&d.button_timers.is_empty()&&d.enchanting.is_empty()&&d.anvils.is_empty()&&d.village_mobs.is_empty()
+            &&d.brewing.is_empty()&&d.wither.is_none()&&d.beacons.is_empty());
+    if !world_scope(&g.world)||g.base_seed!=SEED||g.dimension!=Dimension::Overworld||!quiet
         ||!g.player.as_ref().is_some_and(|p|!p.survival.mode.is_creative()&&claims.valid(profile,&p.survival)){return Err(SaveError::CorruptChunk);}
     Ok(g)
 }
