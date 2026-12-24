@@ -152,6 +152,7 @@ mod raposa_profile;
 mod urso_profile;
 mod panda_profile;
 mod fauna_infernal_profile;
+mod cerco_profile;
 pub mod slow_fall_profile;
 
 use std::fmt;
@@ -383,6 +384,7 @@ fn supported_disk_version(version:u32)->bool{
     if version==urso_profile::VERSION{return true;}
     if version==panda_profile::VERSION{return true;}
     if version==fauna_infernal_profile::VERSION{return true;}
+    if version==cerco_profile::VERSION{return true;}
     #[cfg(feature="experimental-hidden-effects")]
     if version==SAVE_VERSION_HIDDEN_EFFECTS{return true;}
     #[cfg(feature="experimental-beacon-parity")]
@@ -1159,7 +1161,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     // -> v114 enfeite -> v115 vela/corda -> v116 tartaruga ->
     // v118 golfinho -> v119 cobre -> v120 abelha/betula ->
     // v121 raposa -> v122 urso -> v124 fauna infernal ->
-    // CAM1 camaras QA -> CTS1 cidade ancestral QA (o mais
+    // v125 cerco -> CAM1 camaras QA -> CTS1 cidade QA (o mais
     // externo, como no PR #154). A leitura espelha esta ordem.
     let out = trim_profile::wrap(out,world,player,extras,others);
     let out = vela_corda_profile::wrap_game(out,world,others);
@@ -1179,6 +1181,8 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     let out = panda_profile::wrap(out,world,others);
     // Fauna infernal (v124) por fora do panda (v123), dentro das camaras.
     let out = fauna_infernal_profile::wrap(out,world,player,extras,others);
+    // Cerco a vila (v125) por fora da fauna (v124), dentro das camaras.
+    let out = cerco_profile::wrap(out,world,player,extras,others);
     #[cfg(feature="qa-camaras")]
     let out = camaras::wrap(out, world, others);
     #[cfg(feature="qa-cidade-ancestral")]
@@ -3536,7 +3540,7 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     // Espelho da escrita: cidade ancestral QA (CTS1) -> camaras
-    // QA (CAM1) -> v124 fauna infernal -> v123 panda ->
+    // QA (CAM1) -> v125 cerco -> v124 fauna infernal -> v123 panda ->
     // v122 urso -> v121 raposa -> v120 abelha ->
     // v118 golfinho -> v116 tartaruga -> v115 vela/corda ->
     // v114 enfeite -> resto (v113 nativa). Sem
@@ -3546,6 +3550,18 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     if save_version_of(data)==Some(cidade::VERSAO) {return cidade::ler(data);}
     #[cfg(feature="qa-camaras")]
     if save_version_of(data) == Some(camaras::VERSION) { return camaras::open(data); }
+    if save_version_of(data)==Some(cerco_profile::VERSION){
+        return cerco_profile::open(data);
+    }
+    let game=game_from_bytes_sem_cerco(data)?;
+    // Claim do cerco sem o envelope v125: recusado, nao perde
+    // sino em silencio.
+    if cerco_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
+    Ok(game)
+}
+/// Cadeia sem a checagem de claim do cerco: o envelope v125
+/// ja certificou por fora. Dentro dela, a fauna (v124).
+fn game_from_bytes_sem_cerco(data:&[u8])->Result<SaveGame,SaveError>{
     if save_version_of(data)==Some(fauna_infernal_profile::VERSION){
         return fauna_infernal_profile::open(data);
     }
@@ -6953,7 +6969,7 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_JARDIM_PALIDO_LAST,1187);
     assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET,1188);
     assert_eq!(crate::texture::TILE_FORTALEZAS_LAST,1192);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
     assert_eq!(crate::texture::TILE_RESTANTES_LAST,1023);
     assert_eq!(crate::texture::TILE_PALE_OAK_LOG_SIDE,crate::texture::TILE_RESTANTES_LAST+1);
     assert_eq!(crate::texture::TILE_NEW_MOBS_LAST,1043);
@@ -6961,9 +6977,9 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_ARQUEOLOGIA_LAST,1089);
     assert_eq!(crate::texture::TILE_ALLAY_BODY,1090);
     assert_eq!(crate::texture::TILE_RESTANTES2_LAST,1098);
-    assert_eq!(crate::texture::atlas_layers(), 1293); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(crate::texture::atlas_layers(), 1296); // +8 faixa Cidade Ancestral QA (1251..=1258)
     assert_eq!(crate::texture::TILE_PRISMARINE,crate::texture::TILE_BASTION_LAST+1);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12); // +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",
