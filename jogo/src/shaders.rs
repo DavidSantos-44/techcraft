@@ -4,10 +4,10 @@
 //!
 //! ## Layout de uniforms (quem desenha precisa acompanhar)
 //!
-//! `SHADER`, `SHADOW_SHADER` e `HUD_SHADER` compartilham o mesmo
+//! `world_shader()`, `SHADOW_SHADER` e `HUD_SHADER` compartilham o mesmo
 //! `Uniforms` (um bind group só). **Mudança desta rodada:** entrou o
 //! campo `anim_params: vec4<f32>` no fim — o buffer passa de 208 para
-//! **224 bytes**. O `struct Uniforms` do render precisa ganhar
+//! **240 bytes** com `water_sprite_layers` (still, flow, tick, reserva). O `struct Uniforms` do render precisa ganhar
 //! `anim_params: [f32; 4]` como último campo e preencher
 //! `[settings.wind_sway, 1.0, 0.0, 0.0]` (vento, exposição, reservado,
 //! reservado). Exposição 0/negativa é tratada como 1.0 no shader, então
@@ -56,7 +56,39 @@
 
 /// Shader do mundo (vértice com vento, fragmento com sombra PCF,
 /// água/lava animadas, névoa do horizonte e tonemap suave).
-pub const SHADER: &str = r#"
+/// A GPU recebe a mesma numeração do atlas construído no Rust.
+pub fn world_shader() -> &'static str {
+    use std::{fmt::Write, sync::OnceLock};
+    static SOURCE: OnceLock<String> = OnceLock::new();
+    SOURCE.get_or_init(|| {
+        use crate::texture::{VARIANT_BASE, VARIANT_TILES};
+        let mut cases = String::new();
+        for (index, tile) in VARIANT_TILES.iter().enumerate() {
+            writeln!(cases, "        case {tile}u: {{ return {index}; }}")
+                .expect("escrita em String não falha");
+        }
+        WORLD_TEMPLATE
+            .replace("/* VARIANT_CASES */", &cases)
+            .replace("/* VARIANT_BASE */", &format!("{VARIANT_BASE}u"))
+    })
+}
+
+/// Dedicated entity draw only. The existing world shader stays byte-for-byte
+/// unchanged. Same gradients and sampler, exactly one texture sample.
+#[cfg(feature="qa-wolf-entity-atlas")]
+pub fn entity_atlas_shader()->&'static str{
+    static SOURCE:std::sync::OnceLock<String>=std::sync::OnceLock::new();
+    SOURCE.get_or_init(||world_shader()
+        .replace("@group(0) @binding(4) var shadow_sampler: sampler_comparison;",
+            "@group(0) @binding(4) var shadow_sampler: sampler_comparison;\n@group(0) @binding(5) var entity_atlas: texture_2d_array<f32>;")
+        .replace("grad_y: vec2<f32>) -> vec4<f32> {\n    var gx", "grad_y: vec2<f32>, separate: bool) -> vec4<f32> {\n    var gx")
+        .replace("return textureSampleGrad(atlas, atlas_sampler, uv, i32(layer), gx * 0.82, gy * 0.82);",
+            "if (separate) { return textureSampleGrad(entity_atlas, atlas_sampler, uv, i32(layer), gx * 0.82, gy * 0.82); }\n    return textureSampleGrad(atlas, atlas_sampler, uv, i32(layer), gx * 0.82, gy * 0.82);")
+        .replace("let tex = sample_atlas(sample_uv, layer, grad_x, grad_y);",
+            "let separate = (in.tile & 8388608u) != 0u;\n    let sample_layer = select(layer, in.tile >> 24u, separate);\n    let tex = sample_atlas(sample_uv, sample_layer, grad_x, grad_y, separate);"))
+}
+
+const WORLD_TEMPLATE: &str = r#"
 struct Uniforms {
     mvp: mat4x4<f32>,
     light_mvp: mat4x4<f32>,
@@ -69,6 +101,7 @@ struct Uniforms {
     // neutro), z = forca da neblina de vale (v11), w = cota da
     // neblina (altura do fundo do vale).
     anim_params: vec4<f32>,
+    water_sprite_layers: vec4<u32>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -155,7 +188,7 @@ fn vs_main(
     @location(5) light: vec2<f32>,
 ) -> VsOut {
     var out: VsOut;
-    let pos = apply_wind(position, tile, uv.y);
+    let pos = apply_wind(position, tile & 65535u, uv.y);
     out.clip = u.mvp * vec4<f32>(pos, 1.0);
     // Difuso simples do sol por cima do sombreamento + AO do meshing.
     let diffuse = 0.88 + 0.12 * max(dot(normal, u.sun_dir.xyz), 0.0);
@@ -207,8 +240,7 @@ fn sun_shadow(shadow_pos: vec4<f32>, normal: vec3<f32>) -> f32 {
 
 
 // Variante de textura por posição do bloco: 28 tiles naturais têm 3
-// desenhos extras no atlas (camadas 306..390, ver texture.rs
-// VARIANT_TILES/VARIANT_BASE). A escolha é aqui, pela célula do bloco
+// desenhos extras no atlas (ver texture.rs: VARIANT_TILES/VARIANT_BASE). A escolha é aqui, pela célula do bloco
 // derivada da posição de mundo, para o greedy meshing continuar
 // fundindo faces (no meshing os quads explodiam). Só vale em face de
 // bloco de verdade: o plano da face fica em coordenada inteira no eixo
@@ -217,35 +249,7 @@ fn sun_shadow(shadow_pos: vec4<f32>, normal: vec3<f32>) -> f32 {
 // de 0,06 cobre.
 fn variant_index(tile: u32) -> i32 {
     switch tile {
-        case 0u: { return 0; }
-        case 1u: { return 1; }
-        case 2u: { return 2; }
-        case 3u: { return 3; }
-        case 4u: { return 4; }
-        case 5u: { return 5; }
-        case 6u: { return 6; }
-        case 7u: { return 7; }
-        case 8u: { return 8; }
-        case 10u: { return 9; }
-        case 12u: { return 10; }
-        case 13u: { return 11; }
-        case 14u: { return 12; }
-        case 67u: { return 13; }
-        case 127u: { return 14; }
-        case 149u: { return 15; }
-        case 150u: { return 16; }
-        case 154u: { return 17; }
-        case 156u: { return 18; }
-        case 158u: { return 19; }
-        case 160u: { return 20; }
-        case 74u: { return 21; }
-        case 161u: { return 22; }
-        case 116u: { return 23; }
-        case 29u: { return 24; }
-        case 168u: { return 25; }
-        case 169u: { return 26; }
-        case 64u: { return 27; }
-        default: { return -1; }
+/* VARIANT_CASES */        default: { return -1; }
     }
 }
 
@@ -264,7 +268,8 @@ fn variant_layer(tile: u32, world_pos: vec3<f32>, normal: vec3<f32>) -> u32 {
         ^ u32(i32(cell.z)) * 1274126177u;
     h = (h ^ (h >> 13u)) * 1274126177u;
     let variant = (h ^ (h >> 16u)) & 3u;
-    let layer = 306u + u32(max(idx, 0)) * 3u + (variant - 1u);
+    // VARIANT_BASE gerado da mesma tabela que constrói o atlas.
+    let layer = /* VARIANT_BASE */ + u32(max(idx, 0)) * 3u + (variant - 1u);
     let use_variant = idx >= 0 && variant > 0u && plane_dist < 0.06;
     return select(tile, layer, use_variant);
 }
@@ -300,41 +305,56 @@ fn sample_atlas(uv: vec2<f32>, layer: u32, grad_x: vec2<f32>, grad_y: vec2<f32>)
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let tile = in.tile & 65535u;
     // Vidro/gelo/farol: so a face da frente. O passe translucido nao
     // tem cull (a agua precisa do verso), entao sem isto o fundo do
     // cubo de vidro desenhava por cima da frente, dobrando o alpha e
     // virando a "faixa cinza" das fotos. Tiles: vidro 9, gelo 150,
     // farol 232/233.
-    if (!front_facing && (in.tile == 9u || in.tile == 150u || in.tile == 232u || in.tile == 233u)) {
+    if (!front_facing && (tile == 9u || tile == 150u || tile == 232u || tile == 233u)) {
         discard;
     }
     let time = u.sun_dir.w;
     // Derivadas no fluxo uniforme, antes de qualquer branch/discard:
     // translacao de UV (agua/portal) nao muda derivada.
-    let grad_x = dpdx(in.uv);
-    let grad_y = dpdy(in.uv);
+    var grad_x = dpdx(in.uv);
+    var grad_y = dpdy(in.uv);
     var sample_uv = in.uv;
     // Interior do portal (tiles 76/130): UV deslizando = redemoinho.
-    if (in.tile == 76u || in.tile == 130u) {
+    if (tile == 76u || tile == 130u) {
         sample_uv = fract(in.uv + vec2<f32>(time * 0.03, -time * 0.055));
     }
-    // Agua (tile 11): correnteza lenta + ondulacao da UV por posicao
-    // de mundo, para a superficie parecer viva sem trocar a textura.
-    if (in.tile == 11u) {
-        let ripple = vec2<f32>(
-            sin(in.world_pos.x * 1.9 + time * 1.35) + sin(in.world_pos.z * 2.6 - time * 1.05),
-            cos(in.world_pos.z * 1.7 - time * 1.20) + cos(in.world_pos.x * 2.3 + time * 0.90),
-        ) * 0.012;
-        sample_uv = in.uv + vec2<f32>(time * 0.014, time * 0.009) + ripple;
+    // Agua usa os quadros consecutivos dos sprites originais quando
+    // o jogador os disponibiliza, sem distorcao artificial de UV.
+    let flowing_water = (in.tile & 1048576u) != 0u;
+    // Laterais greedy repetem meia largura/altura do sprite por voxel.
+    if (tile == 11u && (in.tile & 2097152u) != 0u) {
+        sample_uv = fract(in.uv) * 0.5;
+        grad_x *= 0.5;
+        grad_y *= 0.5;
+        // A coordenada global do greedy cresce para +Z ou +X;
+        // Oeste e Sul viram U para usar o mesmo recorte do tessellator.
+        if (in.normal.x < -0.5 || in.normal.z > 0.5) {
+            sample_uv.x = 0.5 - sample_uv.x;
+            grad_x.x = -grad_x.x;
+            grad_y.x = -grad_y.x;
+        }
     }
     // Lava (tile 23): desliza bem devagar, como massa grossa.
-    if (in.tile == 23u) {
+    if (tile == 23u) {
         sample_uv = in.uv + vec2<f32>(time * 0.004, -time * 0.003);
     }
-    let layer = variant_layer(in.tile, in.world_pos, in.normal);
+    var layer = variant_layer(tile, in.world_pos, in.normal);
+    if (tile == 11u) {
+        let tick = u.water_sprite_layers.z;
+        let flowing = flowing_water;
+        let base = select(u.water_sprite_layers.x, u.water_sprite_layers.y, flowing);
+        let hold_ticks = select(2u, 1u, flowing);
+        layer = base + ((tick / hold_ticks) & 31u);
+    }
     let tex = sample_atlas(sample_uv, layer, grad_x, grad_y);
     // Estrela do ceu final (tile 148): sem luz nem nevoa, so o ponto.
-    if (in.tile == 148u) {
+    if (tile == 148u) {
         return vec4<f32>(tex.rgb * in.color.rgb, 1.0);
     }
     // Pixel transparente de textura recortada (planta cruzada, folhas,
@@ -351,7 +371,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // Piso 0.22 (era 0.35): com a forca 0.85 do Bonito a sombra sob a
     // arvore cai para ~0.34 da luz do ceu -- visivel, mas com o azul do
     // ambiente ainda presente, sem virar buraco preto.
-    let shadow = sun_shadow(in.shadow_pos, in.normal);
+    // Java tesselate usa cara de cima constante mesmo em topos inclinados.
+    // Conserva a normal geometrica no mesh, nao nas sombras da lamina.
+    let flowing_top = tile == 11u && flowing_water && in.normal.y > 0.5;
+    let shadow_normal = select(in.normal, vec3<f32>(0.0, 1.0, 0.0), flowing_top);
+    let shadow = sun_shadow(in.shadow_pos, shadow_normal);
     let sky_factor = mix(1.0, 0.22 + 0.78 * shadow, u.shadow_params.z);
     let sky = in.light.x * u.light_color.rgb * sky_factor;
     let block = in.light.y * vec3<f32>(1.0, 0.82, 0.58);
@@ -359,16 +383,18 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // Emissivos: lava pulsa devagar (respira), lampada acesa e pedra
     // luminosa brilham constantes. O max() garante que nao apagam na
     // sombra nem de noite, sem custo para o resto dos tiles.
-    if (in.tile == 23u) {
+    if (tile == 23u) {
         let pulse = 0.88 + 0.20 * sin(time * 1.25 + in.world_pos.x * 0.6 + in.world_pos.z * 0.8);
         lit = max(lit, tex.rgb * pulse);
-    } else if (in.tile == 53u || in.tile == 69u) {
+    } else if (tile == 53u || tile == 69u) {
         lit = max(lit, tex.rgb * 0.92);
     }
     // Brilho do sol na agua: especular barato so na face de cima, com
     // normal perturbada por duas ondas -- o caminho de luz na agua.
     // Apaga na sombra (sky_factor) e com o sol baixo.
-    if (in.tile == 11u && in.normal.y > 0.5) {
+    // Agua escoando segue o passe translucido do Java: difuso, sem
+    // sobrepor reflexo/Fresnel. Mantem o tratamento do lago parado.
+    if (tile == 11u && in.normal.y > 0.5 && !flowing_water) {
         let view_dir = normalize(u.camera_pos.xyz - in.world_pos);
         // Ondas largas e incomensuraveis: as frequencias antigas
         // (2.1/1.8 rad/bloco, periodo ~3) com pow 64 desenhavam uma
@@ -385,12 +411,16 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         let half_vec = normalize(view_dir + u.sun_dir.xyz);
         let spec = pow(max(dot(normalize(wave), half_vec), 0.0), 48.0);
         let sun_up = clamp(u.sun_dir.y * 2.5, 0.0, 1.0);
-        lit += vec3<f32>(1.0, 0.95, 0.85) * spec * 0.38 * sun_up * sky_factor;
+        // Acesso ao ceu no voxel: a sombra projetada nao representa o
+        // interior de cavernas. Remove o piso ambiente de light_curve
+        // somente do reflexo; o termo difuso mantem a luz de bloco.
+        let water_sun = sun_up * clamp((in.light.x - 0.06) / 0.94, 0.0, 1.0);
+        lit += vec3<f32>(1.0, 0.95, 0.85) * spec * 0.38 * water_sun * sky_factor;
         // Fresnel simples: de raspao a agua reflete a cor do horizonte.
         let fresnel = pow(1.0 - max(view_dir.y, 0.0), 3.0);
         // Fresnel contido (0.18, era 0.35): com 0.35 a lagoa rasa da
         // foto real virava espelho palido da cor do horizonte.
-        lit = mix(lit, u.fog_color.rgb * 0.85, fresnel * 0.18 * sun_up);
+        lit = mix(lit, u.fog_color.rgb * 0.85, fresnel * 0.18 * water_sun);
     }
     let dist = distance(in.world_pos, u.camera_pos.xyz);
     // Expoente 1.35 atrasa a lavagem no meio-termo (troncos a 70-80
@@ -415,12 +445,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // Nevoa na cor do horizonte ANTES do tonemap, igual ao ceu.
     let fogged = mix(graded, u.fog_color.rgb, fog);
     let exposure = select(1.0, u.anim_params.y, u.anim_params.y > 0.01);
-    var alpha_out = tex.a * in.color.a;
+    // O tessellator do Java envia alpha de vertice 1 para o fluido.
+    // O fallback procedural ja grava alpha 0.8 nas camadas de fluxo.
+    var alpha_out = tex.a * select(in.color.a, 1.0, tile == 11u && flowing_water);
     // Vidro: de frente quase invisivel (so moldura e reflexo da
     // textura); de raspao, o fresnel acende um veu claro, como vidro
     // de verdade pegando o ceu. Sem isto a janela some de lado e o
     // jogador bate numa parede invisivel.
-    if (in.tile == 9u) {
+    if (tile == 9u) {
         let view_dir = normalize(u.camera_pos.xyz - in.world_pos);
         let fresnel = pow(1.0 - abs(dot(view_dir, in.normal)), 3.0);
         alpha_out = max(alpha_out, fresnel * 0.42);
@@ -443,6 +475,7 @@ struct Uniforms {
     // neutro), z = forca da neblina de vale (v11), w = cota da
     // neblina (altura do fundo do vale).
     anim_params: vec4<f32>,
+    water_sprite_layers: vec4<u32>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -527,6 +560,7 @@ struct Uniforms {
     // neutro), z = forca da neblina de vale (v11), w = cota da
     // neblina (altura do fundo do vale).
     anim_params: vec4<f32>,
+    water_sprite_layers: vec4<u32>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -547,6 +581,29 @@ fn vs_hud(@location(0) position: vec2<f32>, @location(1) color: vec4<f32>) -> Vs
 
 @fragment
 fn fs_hud(in: VsOut) -> @location(0) vec4<f32> {
+    return in.color;
+}
+"#;
+
+/// Pipeline só de menus com atlas. HUD normal e barra usam HUD_SHADER.
+pub const MENU_ATLAS_SHADER: &str = r#"
+@group(0) @binding(0) var icons: texture_2d<f32>;
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+@vertex
+fn vs_hud(@location(0) position: vec2<f32>, @location(1) color: vec4<f32>) -> VsOut {
+    var out: VsOut;
+    out.clip = vec4<f32>(position, 0.0, 1.0);
+    out.color = color;
+    return out;
+}
+@fragment
+fn fs_hud(in: VsOut) -> @location(0) vec4<f32> {
+    if (in.color.a < 0.0) {
+        return textureLoad(icons, vec2<i32>(in.color.xy), 0);
+    }
     return in.color;
 }
 "#;
