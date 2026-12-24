@@ -168,13 +168,17 @@ impl App {
 #[test]
 fn stonecutter_station_real_placement_collision_ui_private_reopen(){
     use crate::stonecutter_station_qa as qa;
-    use crate::{chunk::{Chunk,ChunkPos},block::{STONE,AIR},item::{ITEM_PURPUR_BLOCK,ITEM_PURPUR_SLAB}};
+    use crate::{chunk::{Chunk,ChunkPos},block::{STONE,AIR},item::{ITEM_PURPUR_BLOCK,ITEM_PURPUR_SLAB,ITEM_IRON_INGOT,ITEM_STONE,ITEM_WOODEN_PICKAXE}};
     let root=std::env::temp_dir().join(format!("tc-stonecutter-physical-{}",std::process::id()));
     struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
     std::fs::create_dir(&root).unwrap();let _clean=Clean(root.clone());
     let write=|name:&str,bytes:&[u8]|{let p=root.join(name);std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(&p,bytes).unwrap();};
     write("STONECUTTER-QA.txt",qa::MARKER.as_bytes());
+    write("data/minecraft/recipe/stonecutter.json",br#"{"type":"minecraft:crafting_shaped","pattern":[" I ","SSS"],"key":{"I":{"item":"minecraft:iron_ingot"},"S":{"item":"minecraft:stone"}},"result":{"id":"minecraft:stonecutter","count":1}}"#);
     write("data/minecraft/recipe/qa_slab.json",br#"{"type":"minecraft:stonecutting","ingredient":{"item":"minecraft:purpur_block"},"result":{"id":"minecraft:purpur_slab","count":2}}"#);
+    write("data/minecraft/loot_table/blocks/stonecutter.json",br#"{"type":"minecraft:block","pools":[{"bonus_rolls":0,"rolls":1,"conditions":[{"condition":"minecraft:survives_explosion"}],"entries":[{"type":"minecraft:item","name":"minecraft:stonecutter"}]}],"random_sequence":"minecraft:blocks/stonecutter"}"#);
+    write("data/minecraft/tags/block/mineable/pickaxe.json",br#"{"values":["minecraft:stonecutter"]}"#);
+    for tag in ["mineable/axe","mineable/hoe","mineable/shovel","needs_stone_tool","needs_iron_tool","needs_diamond_tool"]{write(&format!("data/minecraft/tags/block/{tag}.json"),br#"{"values":[]}"#);}
     write("assets/minecraft/textures/gui/container/stonecutter.png",&STONECUTTER_SYNTHETIC_PANEL);
     for (_,name) in qa::TILES {write(&format!("assets/minecraft/textures/{name}.png"),&STONECUTTER_SYNTHETIC_PANEL);}
     // Deliberately synthetic asymmetric test model, not original art or proof of appearance.
@@ -197,9 +201,34 @@ fn stonecutter_station_real_placement_collision_ui_private_reopen(){
     a.current_world=Some(entry.clone());
     for p in qa::positions(){a.world.set_block(IVec3::new(p.x,p.y-1,p.z),STONE);}
     assert!(a.save_game(),"{}",a.error_message);let baseline=std::fs::read(&path).unwrap();assert!(!baseline.starts_with(b"STC1"));
-    a.survival.inventory.selected=0;a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,qa::ITEM,4));
-    // Unsaved station items cannot escape into an unversioned carrier.
-    assert!(!a.save_game());assert_eq!(std::fs::read(&path).unwrap(),baseline);a.screen=ShellScreen::Playing;
+    // Real crafting grid + shift-output: five complete iron+3 stone recipes.
+    a.open_ui(3,3);a.craft_grid.cells[1]=Some(ItemStack::new(&a.items,ITEM_IRON_INGOT,5));
+    for i in 3..6{a.craft_grid.cells[i]=Some(ItemStack::new(&a.items,ITEM_STONE,5));}
+    let (x0,y0,x1,y1)=inventory_layout(16./9.,3,3).output;a.mouse_ndc=((x0+x1)/2.,(y0+y1)/2.);
+    a.keys.insert(KeyCode::ShiftLeft);a.ui_click(false);a.keys.clear();
+    assert!(a.craft_grid.cells.iter().all(Option::is_none));assert_eq!(a.survival.inventory.count_item(qa::ITEM),5);
+    a.close_ui();a.survival.inventory.selected=0;
+    a.player.pos=Vec3::new(2.5,90.,6.5);a.player.yaw=0.;a.player.pitch=0.;
+    a.drop_selected(false);assert_eq!(a.survival.inventory.count_item(qa::ITEM),4);
+    let ground=a.drops.iter().find(|d|d.stack.item==qa::ITEM).unwrap().clone();
+    assert_eq!(ground.stack.count,1);
+    assert!(a.save_game(),"{}",a.error_message);
+    let only_carriers=std::fs::read(&path).unwrap();assert!(only_carriers.starts_with(b"STC1"));
+    assert!(save::game_from_bytes(&only_carriers[8..only_carriers.len()-4]).is_err(),"raw Item3700 refused");
+    for _ in 0..2{
+        a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+        assert_eq!(a.survival.inventory.count_item(qa::ITEM),4);assert_eq!(qa::block_count(&a.world),0);
+        let d=a.drops.iter().find(|d|d.stack.item==qa::ITEM).unwrap();assert_eq!(d.stack,ground.stack);assert_eq!(d.pos,ground.pos);assert_eq!(d.vel,ground.vel);assert_eq!(d.pickup_delay,ground.pickup_delay);
+    }
+    // Named/custom piles and additional carriers are still fail-closed.
+    let prior=a.survival.inventory.slots[0].unwrap();
+    a.survival.inventory.slots[0]=Some(ItemStack{name:crate::item::ItemName::new("QA nome"),..prior});
+    assert!(!a.save_game());assert_eq!(std::fs::read(&path).unwrap(),only_carriers);
+    a.survival.inventory.slots[0]=Some(prior);a.screen=ShellScreen::Playing;
+    let chest=IVec3::new(14,90,6);a.world.set_block(chest,crate::block::CHEST);
+    let mut storage=crate::storage::ChestState::default();storage.slots[0]=Some(ItemStack::new(&a.items,qa::ITEM,1));a.chests.insert(chest,storage);
+    assert!(!a.save_game());assert_eq!(std::fs::read(&path).unwrap(),only_carriers);
+    a.chests.remove(&chest);a.world.set_block(chest,AIR);a.screen=ShellScreen::Playing;
     for (p,(yaw,expected)) in qa::positions().into_iter().zip([(0.,3701),(90.,3702),(180.,3700),(-90.,3703)]){
         a.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5);a.player.yaw=f32::to_radians(yaw);a.player.pitch=-std::f32::consts::FRAC_PI_2;
         a.use_right(true);
@@ -226,12 +255,44 @@ fn stonecutter_station_real_placement_collision_ui_private_reopen(){
         assert_eq!(qa::block_count(&a.world),4);
         for(p,expected)in qa::positions().into_iter().zip([3701,3702,3700,3703]){assert_eq!(a.world.get_block(p),crate::block::BlockId(expected));}
         assert_eq!(a.survival.inventory.count_item(ITEM_PURPUR_SLAB),2);assert_eq!(a.survival.inventory.count_item(ITEM_PURPUR_BLOCK),1);
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==qa::ITEM).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
         assert!(a.save_game(),"{}",a.error_message);
     }
+    // Real mining path: Java evidence 3.5 hardness, any pickaxe,
+    // no extra Fortune/Silk output; existing mining solver/tool wear.
+    let p=qa::positions()[0];a.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5);a.player.pitch=-std::f32::consts::FRAC_PI_2;
+    a.survival.inventory.selected=2;a.survival.inventory.slots[2]=Some(ItemStack::new(&a.items,ITEM_WOODEN_PICKAXE,1));
+    let wear=a.survival.inventory.slots[2].unwrap().durability.unwrap();
+    a.grabbed=true;a.mouse_left=true;
+    for _ in 0..100{a.break_tick(0.05);if a.world.get_block(p).is_air(){break;}}
+    a.mouse_left=false;assert!(a.world.get_block(p).is_air());assert_eq!(a.survival.inventory.slots[2].unwrap().durability,Some(wear-1));
+    let count_drops=|a:&App|a.drops.iter().filter(|d|d.stack.item==qa::ITEM).map(|d|u32::from(d.stack.count)).sum::<u32>();
+    assert_eq!(count_drops(&a),2,"one prior tossed item + exactly one recovered block");
+    // Wrong tool breaks without output (Java requires correct tool).
+    let p=qa::positions()[1];a.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5);a.survival.inventory.selected=3;
+    assert!(a.held_stack().is_none());a.mouse_left=true;
+    for _ in 0..190{a.break_tick(0.1);if a.world.get_block(p).is_air(){break;}}
+    a.mouse_left=false;assert!(a.world.get_block(p).is_air());assert_eq!(count_drops(&a),2);
+    // Creative mining must not materialize a dropped item.
+    let p=qa::positions()[2];a.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5);a.survival.mode=GameMode::Creative;
+    a.mouse_left=true;a.break_tick(0.05);a.mouse_left=false;assert!(a.world.get_block(p).is_air());assert_eq!(count_drops(&a),2);a.survival.mode=GameMode::Survival;
+    assert!(a.save_game(),"{}",a.error_message);
+    for _ in 0..2{a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;assert_eq!(qa::block_count(&a.world),1);assert_eq!(count_drops(&a),2);}
+    // Actual common dropped-item subsystem: let the pickup delay elapse,
+    // stay near each item while its normal velocity/age advance.
+    for _ in 0..80{
+        let Some(d)=a.drops.iter().find(|d|d.stack.item==qa::ITEM)else{break;};
+        let near=d.pos-Vec3::new(0.,0.9,0.);
+        crate::drops::update_drops(&mut a.drops,&a.world,near,&mut a.survival.inventory,&a.items,0.05);
+    }
+    assert_eq!(count_drops(&a),0);assert_eq!(a.survival.inventory.count_item(qa::ITEM),2);
+    assert!(a.save_game(),"{}",a.error_message);
+    a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+    assert_eq!(a.survival.inventory.count_item(qa::ITEM),2);assert_eq!(count_drops(&a),0);
     let mut corrupt=std::fs::read(&path).unwrap();corrupt[12]^=1;std::fs::write(&path,&corrupt).unwrap();assert!(a.load_save_in_preview_scope(&path,None).is_err());
     std::fs::write(&path,&bytes).unwrap();
     std::fs::remove_file(root.join("STONECUTTER-QA.txt")).unwrap();assert!(a.load_save_in_preview_scope(&path,None).is_err());
     drop(a);drop(scope);assert!(!qa::active());
     assert_eq!(crate::texture::generate_atlas(),prefix);assert!(crate::item::ItemRegistry::new().get(qa::ITEM).is_none());
-    println!("STONECUTTER_STATION_APP_OK places=4 collision=9/16 ray=4 blade=0 local_models=4 local_tiles=4 survival_debits=4 ui=2 reopens=2 stripped_refused=1 corrupt_refused=1 unsigned_refused=1 spare_carrier_refused=1 legacy_backup=1 atlas_prefix=1 normal_off=1 synthetic=1");
+    println!("STONECUTTER_CARRIERS_APP_OK places=4 collision=9/16 ray=4 blade=0 local_models=4 local_tiles=4 survival_debits=4 ui=2 reopens=2 stripped_refused=1 corrupt_refused=1 unsigned_refused=1 item_craft=5 item_inventory_reopens=2 item_ground_reopens=2 named_refused=1 chest_refused=1 wood_pick_drop=1 wrong_tool_drop=0 creative_drop=0 recovered_pickup=2 recovery_reopens=3 legacy_backup=1 atlas_prefix=1 normal_off=1 synthetic=1");
 }

@@ -11,11 +11,12 @@ pub const TILES:[(u16,&str);4]=[(START,"block/stonecutter_top"),(START+1,"block/
 thread_local! {
     static ROOT: RefCell<Option<PathBuf>>=const{RefCell::new(None)};
     static CATALOG: RefCell<Option<Catalog>>=const{RefCell::new(None)};
+    static CRAFT: RefCell<Option<crate::crafting::Recipe>>=const{RefCell::new(None)};
     static PRIVATE_READ: Cell<bool>=const{Cell::new(false)};
 }
 pub struct Scope;
 impl Drop for Scope{
-    fn drop(&mut self){CATALOG.with(|s|*s.borrow_mut()=None);ROOT.with(|s|*s.borrow_mut()=None);assert!(!private_read());}
+    fn drop(&mut self){CRAFT.with(|s|*s.borrow_mut()=None);CATALOG.with(|s|*s.borrow_mut()=None);ROOT.with(|s|*s.borrow_mut()=None);assert!(!private_read());}
 }
 impl Scope {
     pub fn enter(root:&Path)->Result<Self,String>{
@@ -29,7 +30,9 @@ impl Scope {
         // No fallback art: four exact local names and all model states.
         if TILES.iter().any(|&(t,_)|pack.tile(t).is_none())||pack.hud().stonecutter_panel.is_none()
             ||MAPPINGS.iter().any(|&(id,_)|data.models.quads(id).is_none_or(|q|q.is_empty()||q.iter().any(|q|!TILES.iter().any(|(t,_)|*t==q.tile))))
-            ||data.stonecutting.is_empty(){return Err("incomplete local asset/recipe evidence".into());}
+            ||data.stonecutting.is_empty()||data.stonecutter_acquisition.is_none()||!data.stonecutter_break_verified
+            ||MAPPINGS.iter().any(|&(id,_)|data.tool_for_block(id)!=Some((crate::block::ToolKind::Pickaxe,0))||data.block_loot(id).is_none()){return Err("incomplete local asset/recipe evidence".into());}
+        CRAFT.with(|s|*s.borrow_mut()=data.stonecutter_acquisition);
         CATALOG.with(|s|*s.borrow_mut()=Some(data.stonecutting));
         Ok(guard)
     }
@@ -56,9 +59,9 @@ pub fn state(id:BlockId)->Option<State>{
 }
 pub fn id(state:State)->BlockId{match state.facing{Facing::North=>BlockId(3700),Facing::South=>BlockId(3701),Facing::East=>BlockId(3702),Facing::West=>BlockId(3703)}}
 pub fn block_def()->BlockDef{
-    BlockDef{name:"cortador de pedra (QA)",solid:true,opaque:false,breakable:false,colors:[[1.;3];3],
-        alpha:1.,emission:0,light_attenuation:1,tiles:[START,START+1,START+2],hardness:-1.,
-        preferred_tool:None,min_tool_tier:0,drop:None,xp_drop:(0,0)}
+    BlockDef{name:"cortador de pedra (QA)",solid:true,opaque:false,breakable:true,colors:[[1.;3];3],
+        alpha:1.,emission:0,light_attenuation:1,tiles:[START,START+1,START+2],hardness:3.5,
+        preferred_tool:Some(crate::block::ToolKind::Pickaxe),min_tool_tier:1,drop:Some((ITEM,1,1)),xp_drop:(0,0)}
 }
 pub fn item_def()->ItemDef{
     ItemDef{id:ITEM,name:"cortador de pedra (QA)",max_stack:64,places:Some(BlockId(3700)),tool:None,armor:None,food:None,color:[1.;3],tile:START}
@@ -77,3 +80,64 @@ pub fn valid_world(w:&crate::world::World)->bool{
 }
 pub fn placement(yaw:f32)->Option<BlockId>{Some(id(State::placed_by(Some(Facing::from_java_yaw(180.-yaw.to_degrees())?))))}
 pub fn shape_at(block:BlockId,p:IVec3)->Option<crate::math::Aabb>{Some(state(block)?.collision_at(Vec3::new(p.x as f32,p.y as f32,p.z as f32)))}
+
+pub fn craft_recipe()->Option<crate::crafting::Recipe>{CRAFT.with(|r|r.borrow().clone())}
+/// Accept exactly the local Java recipe semantics, with no tag aliases or
+/// arbitrary component/result changes. 1.21.1's compact ingredient
+/// object and string spelling are both parsed as an exact singleton ID.
+pub fn acquisition_recipe(j:&crate::vanilla_data::Json)->Option<crate::crafting::Recipe>{
+    use crate::item::{ITEM_IRON_INGOT,ITEM_STONE};use crate::vanilla_data::Json;
+    if j.get("type")?.as_str()? != "minecraft:crafting_shaped"{return None;}
+    let result=j.get("result")?;let fields=result.as_obj()?;
+    if fields.iter().filter(|(k,_)|k=="id").count()!=1||fields.iter().filter(|(k,_)|k=="count").count()>1
+        ||fields.iter().any(|(k,_)|k!="id"&&k!="count")||result.get("id")?.as_str()? !="minecraft:stonecutter"
+        ||result.get("count").map_or(Some(1.),Json::as_f64)?!=1.{return None;}
+    let rows=j.get("pattern")?.as_arr()?;if rows.len()!=2{return None;}
+    let keys=j.get("key")?.as_obj()?;if keys.len()!=2||keys[0].0==keys[1].0{return None;}
+    let mut pat=Vec::with_capacity(6);
+    for row in rows{
+        let row=row.as_str()?;if row.chars().count()!=3{return None;}
+        for ch in row.chars(){
+            if ch==' '{pat.push(None);continue;}
+            let k=keys.iter().find(|(name,_)|name==&ch.to_string()).map(|(_,x)|x)?;
+            let item=match k{Json::Str(v)=>v.as_str(),Json::Obj(v)if v.len()==1&&v[0].0=="item"=>v[0].1.as_str()?,_=>return None};
+            pat.push(Some(match item{"minecraft:stone"=>ITEM_STONE,"minecraft:iron_ingot"=>ITEM_IRON_INGOT,_=>return None}));
+        }
+    }
+    if pat!=[None,Some(ITEM_IRON_INGOT),None,Some(ITEM_STONE),Some(ITEM_STONE),Some(ITEM_STONE)]{return None;}
+    Some(crate::crafting::Recipe{name:"cortador de pedra (QA)",pattern:pat,width:3,height:2,ingredients:Vec::new(),output:ITEM,output_count:1,initial_planks:None})
+}
+#[test]
+fn stonecutter_acquisition_exact_local_shape_components_and_output(){
+    let parse=|b:&[u8]|crate::vanilla_data::parse_json(b).unwrap();
+    let valid=br#"{"type":"minecraft:crafting_shaped","pattern":[" I ","SSS"],"key":{"I":{"item":"minecraft:iron_ingot"},"S":{"item":"minecraft:stone"}},"result":{"id":"minecraft:stonecutter","count":1}}"#;
+    let recipe=acquisition_recipe(&parse(valid)).unwrap();assert_eq!(recipe.output,ITEM);assert_eq!(recipe.output_count,1);
+    let raw=std::str::from_utf8(valid).unwrap();
+    for bad in [raw.replace("minecraft:stone\"","minecraft:cobblestone\""),raw.replace("minecraft:iron_ingot","minecraft:iron_nugget"),raw.replace("SSS","S S"),raw.replace("\"count\":1","\"count\":2"),raw.replace("\"count\":1","\"count\":1,\"components\":{}"),raw.replace("minecraft:crafting_shaped","other:crafting_shaped")]{
+        assert!(acquisition_recipe(&parse(bad.as_bytes())).is_none());
+    }
+    println!("STONECUTTER_ACQUISITION_OK exact=1 rejects=6");
+}
+
+/// Exact local Java1.21.1 single-item loot, ordinary break only; no
+/// additional conditions/functions or alternate output.
+pub fn exact_loot(j:&crate::vanilla_data::Json)->bool{
+    let Some(fields)=j.as_obj()else{return false;};
+    if fields.iter().any(|(k,_)|!matches!(k.as_str(),"type"|"pools"|"random_sequence"))||fields.iter().filter(|(k,_)|k=="type").count()!=1
+        ||j.get("type").and_then(|v|v.as_str())!=Some("minecraft:block")
+        ||j.get("random_sequence").is_some_and(|v|v.as_str()!=Some("minecraft:blocks/stonecutter")){return false;}
+    let Some([pool])=j.get("pools").and_then(|v|v.as_arr())else{return false;};
+    let Some(pf)=pool.as_obj()else{return false;};
+    if pf.len()!=4||pf.iter().any(|(k,_)|!matches!(k.as_str(),"bonus_rolls"|"rolls"|"entries"|"conditions"))
+        ||pool.get("bonus_rolls").and_then(|v|v.as_f64())!=Some(0.)||pool.get("rolls").and_then(|v|v.as_f64())!=Some(1.){return false;}
+    let Some([condition])=pool.get("conditions").and_then(|v|v.as_arr())else{return false;};
+    if condition.as_obj().is_none_or(|o|o.len()!=1)||condition.get("condition").and_then(|v|v.as_str())!=Some("minecraft:survives_explosion"){return false;}
+    let Some([entry])=pool.get("entries").and_then(|v|v.as_arr())else{return false;};
+    entry.as_obj().is_some_and(|o|o.len()==2)&&entry.get("type").and_then(|v|v.as_str())==Some("minecraft:item")
+        &&entry.get("name").and_then(|v|v.as_str())==Some("minecraft:stonecutter")
+}
+pub fn exact_tool_tags(tags:&crate::vanilla_data::TagBake)->bool{
+    let has=|name:&str|tags.get("block",name).map(|t|t.raw_ids.contains("stonecutter"));
+    has("mineable/pickaxe")==Some(true)
+        &&["mineable/axe","mineable/hoe","mineable/shovel","needs_stone_tool","needs_iron_tool","needs_diamond_tool"].into_iter().all(|n|has(n)==Some(false))
+}

@@ -1287,6 +1287,10 @@ pub struct VanillaData {
     pub campfire_cooking: Vec<(ItemId, crate::campfire::CookRecipe)>,
     #[cfg(all(test,feature="qa-stonecutter-core"))]
     pub stonecutting: crate::stonecutter_core::Catalog,
+    #[cfg(all(test,feature="qa-stonecutter-station"))]
+    pub(crate) stonecutter_acquisition:Option<Recipe>,
+    #[cfg(all(test,feature="qa-stonecutter-station"))]
+    pub(crate) stonecutter_break_verified:bool,
     /// Arquivos de receita vistos / pulados (sem equivalente nosso,
     /// tipo não suportado, JSON quebrado...).
     pub recipes_seen: usize,
@@ -1612,6 +1616,8 @@ impl IdResolver {
                 by_vanilla_id.entry((*id).to_string()).or_insert(our_name);
             }
         }
+        #[cfg(all(test,feature="qa-stonecutter-station"))]
+        if crate::stonecutter_station_qa::active(){by_vanilla_id.insert("stonecutter".into(),"cortador de pedra (QA)");}
         let mut blocks_by_vanilla_id: HashMap<String, Vec<BlockId>> = HashMap::new();
         for (block, vanilla_id) in crate::vanilla_loot::block_vanilla_map() {
             blocks_by_vanilla_id
@@ -1882,6 +1888,12 @@ fn bake_recipes(data: &mut VanillaData, files: &[(String, Vec<u8>)], resolver: &
     for (name, bytes) in files {
         data.recipes_seen += 1;
         let json=parse_json(bytes).ok();
+        #[cfg(all(test,feature="qa-stonecutter-station"))]
+        if crate::stonecutter_station_qa::active(){
+            if let Some(recipe)=json.as_ref().and_then(crate::stonecutter_station_qa::acquisition_recipe){
+                data.stonecutter_acquisition=Some(recipe);continue;
+            }
+        }
         #[cfg(all(test,feature="qa-stonecutter-core"))]
         if let Some(row)=json.as_ref().and_then(crate::stonecutter_core::Recipe::from_java_json){
             data.stonecutting.insert(row);continue;
@@ -3312,6 +3324,12 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
         }else{data.warnings.push("catálogo de avanços inválido".into());}
     }
     if let Some((label, files)) = loot {
+        #[cfg(all(test,feature="qa-stonecutter-station"))]
+        if crate::stonecutter_station_qa::active(){
+            data.stonecutter_break_verified=crate::stonecutter_station_qa::exact_tool_tags(&data.tags)
+                &&files.iter().filter(|(key,_)|key=="blocks/stonecutter").count()==1
+                &&files.iter().find(|(key,_)|key=="blocks/stonecutter").and_then(|(_,b)|parse_json(b).ok()).is_some_and(|j|crate::stonecutter_station_qa::exact_loot(&j));
+        }
         data.loot = crate::vanilla_loot::bake_loot(&files, &resolver);
         source_parts.push(format!("loot de {label}"));
         if data.loot.fishing_fish.is_some() {

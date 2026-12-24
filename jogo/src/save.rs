@@ -3370,8 +3370,13 @@ impl<'a> Reader<'a> {
     }
     fn slot(&mut self, version: u32) -> Result<Option<ItemStack>, SaveError> {
         let item = ItemId(self.u16()?);
-        // Stonecutter's private fixture only saves placed states; item carrier is not yet enabled.
-        if item.0==3700{return Err(SaveError::CorruptChunk);}
+        if item.0==3700{
+            #[cfg(all(test,feature="qa-stonecutter-station"))]
+            let permitted=crate::stonecutter_station_qa::private_read();
+            #[cfg(not(all(test,feature="qa-stonecutter-station")))]
+            let permitted=false;
+            if !permitted{return Err(SaveError::CorruptChunk);}
+        }
         let count = self.u8()?;
         let durability_raw = self.u16()?;
         let (enchants, name, canonical_name, empty_packed, trim) = if version >= 5 {
@@ -3394,6 +3399,7 @@ impl<'a> Reader<'a> {
         } else {
             (EnchantSet::new(), None,true,true,None)
         };
+        if item.0==3700&&(!(1..=64).contains(&count)||durability_raw!=0xFFFF||!canonical_name||name.is_some()||!empty_packed){return Err(SaveError::CorruptChunk);}
         if crate::cod::FishSpecies::from_bucket(item).is_some()&&durability_raw!=0xFFFF&&(count!=1||!canonical_name||!empty_packed) {return Err(SaveError::CorruptChunk);}
         if item.is_none() || count == 0 {
             return Ok(None);
@@ -3422,6 +3428,7 @@ impl<'a> Reader<'a> {
         let mut out = Vec::new();
         for _ in 0..count {
             let item = ItemId(self.u16()?);
+            if item.0==3700{return Err(SaveError::CorruptChunk);}
             let amount = self.u32()?;
             if !item.is_none() && amount > 0 {
                 out.push((item, amount));
@@ -3431,6 +3438,7 @@ impl<'a> Reader<'a> {
     }
     fn pattern(&mut self, version: u32) -> Result<Pattern, SaveError> {
         let output = ItemId(self.u16()?);
+        if output.0==3700{return Err(SaveError::CorruptChunk);}
         let output_count = self.u8()?;
         let inputs = self.amounts()?;
         Ok(migrate_legacy_pattern(version, Pattern { output, output_count, inputs }))
@@ -8434,19 +8442,33 @@ fn pot1_claims_only_serialized_clay_chunks_mesh_seed7() {
 }
 
 #[cfg(all(test,feature="qa-stonecutter-station"))]
+fn private_station_claim_count(game:&SaveGame)->usize{
+    use crate::stonecutter_station_qa as qa;
+    qa::block_count(&game.world)+game.player.as_ref().map_or(0,|p|p.survival.inventory.slots.iter().flatten().filter(|s|s.item==qa::ITEM).map(|s|usize::from(s.count)).sum::<usize>())
+        +game.world.drop_records().iter().filter(|d|d.stack.item==qa::ITEM).map(|d|usize::from(d.stack.count)).sum::<usize>()
+}
+#[cfg(all(test,feature="qa-stonecutter-station"))]
 fn decode_private_stonecutter(inner:&[u8])->Result<SaveGame,SaveError>{
     use crate::stonecutter_station_qa as qa;
-    let game=qa::with_private_read(||game_from_bytes(inner)).map_err(|e|{eprintln!("STC private inner reader failed version={:?} error={e:?}",save_version_of(inner));e})?;
+    let game=qa::with_private_read(||game_from_bytes(inner))?;
     if game.base_seed!=qa::SEED||!qa::valid_world(&game.world)||game.others.iter().any(|d|qa::block_count(&d.world)>0||!qa::no_extra_carriers(&d.world))
-        ||player_save_has_item(game.player.as_ref(),qa::ITEM)||tech_references_item(&game.tech,qa::ITEM)
-        ||game.others.iter().any(|d|tech_references_item(&d.tech,qa::ITEM)){
-        eprintln!("STC scope claims seed={} valid={} world_carriers={} others={:?} item={} tech={}",game.base_seed,qa::valid_world(&game.world),qa::no_extra_carriers(&game.world),game.others.iter().map(|d|(d.dimension,qa::block_count(&d.world),qa::no_extra_carriers(&d.world))).collect::<Vec<_>>(),player_save_has_item(game.player.as_ref(),qa::ITEM),tech_references_item(&game.tech,qa::ITEM));
-        return Err(SaveError::CorruptChunk);}
+        ||tech_references_item(&game.tech,qa::ITEM)||game.others.iter().any(|d|tech_references_item(&d.tech,qa::ITEM)){return Err(SaveError::CorruptChunk);}
+    let no_item=|s:Option<ItemStack>|!s.is_some_and(|s|s.item==qa::ITEM);
+    let plain_claim=|s:ItemStack|s.item!=qa::ITEM||qa::plain(s);
+    if !game.player.as_ref().is_some_and(|p|{
+        let p=&p.survival;
+        no_item(p.offhand())&&p.armor.iter().copied().all(no_item)
+        &&p.ender_storage().is_none_or(|c|c.slots.iter().copied().all(no_item))
+        &&p.inventory.slots.iter().flatten().copied().all(plain_claim)
+    })||!game.world.drop_records().iter().all(|d|plain_claim(d.stack)){return Err(SaveError::CorruptChunk);}
     let mut claims=Vec::new();
     let slots=VanillaSavedSlots{furnaces:&game.furnaces,chests:&game.chests,enchanting:&game.enchanting,anvils:&game.anvils,brewing:Some(&game.brewing)};
-    dimension_component_claims(&game.world,&slots,Some(&game.tech),None,&mut claims,|s|s.item==qa::ITEM,true);
+    // The only allowed world carrier is the active Overworld's ground
+    // list, separately validated above. Empty substitute excludes drops
+    // from this otherwise exhaustive vanilla/tech slot scan.
+    dimension_component_claims(&game.world,&slots,Some(&game.tech),Some(&[]),&mut claims,|s|s.item==qa::ITEM,true);
     for d in &game.others{let slots=VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)};dimension_component_claims(&d.world,&slots,Some(&d.tech),None,&mut claims,|s|s.item==qa::ITEM,true);}
-    if !claims.is_empty(){eprintln!("STC unexpected component claims {}",claims.len());return Err(SaveError::CorruptChunk);}
+    if !claims.is_empty(){return Err(SaveError::CorruptChunk);}
     Ok(game)
 }
 #[cfg(all(test,feature="qa-stonecutter-station"))]
@@ -8465,7 +8487,7 @@ pub(crate) fn load_private_stonecutter(path:&Path)->Result<SaveGame,SaveError>{
     let bytes=std::fs::read(path)?;
     if bytes.starts_with(b"STC1"){
         let game=decode_private_stonecutter(split_private_stonecutter(&bytes)?)?;
-        if qa::block_count(&game.world)==0{return Err(SaveError::CorruptChunk);}
+        if private_station_claim_count(&game)==0{return Err(SaveError::CorruptChunk);}
         Ok(game)
     }else{let game=game_from_bytes(&bytes)?;if !qa::valid_world(&game.world){return Err(SaveError::CorruptChunk);}Ok(game)}
 }
@@ -8474,7 +8496,7 @@ pub(crate) fn write_private_stonecutter(path:&Path,inner:&[u8])->Result<(),SaveE
     use crate::stonecutter_station_qa as qa;
     if !qa::matches(path){return Err(SaveError::CorruptChunk);}
     let game=decode_private_stonecutter(inner).map_err(|e|{eprintln!("STC new snapshot rejected {e:?}");e})?;
-    let count=qa::block_count(&game.world);
+    let count=private_station_claim_count(&game);
     let bytes=if count==0{inner.to_vec()}else{
         let mut out=b"STC1".to_vec();let size:u32=inner.len().try_into().map_err(|_|SaveError::CorruptChunk)?;
         out.extend_from_slice(&size.to_le_bytes());out.extend_from_slice(inner);

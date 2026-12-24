@@ -2693,9 +2693,11 @@ impl App {
             // Bake dos dados vanilla na abertura (antes do 1º
             // frame): receitas mescladas próprias + vanilla; sem
             // arquivo, só as próprias. Loot/tags idem via global().
-            recipes: match crate::vanilla_data::global() {
-                Some(data) => data.merged_recipes(),
-                None => recipes(),
+            recipes: {
+                let mut recipes = match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()};
+                #[cfg(all(test,feature="qa-stonecutter-station"))]
+                if let Some(recipe)=crate::stonecutter_station_qa::craft_recipe(){recipes.push(recipe);}
+                recipes
             },
             breaking: Breaking::default(),
             drops: Vec::new(),
@@ -4968,6 +4970,12 @@ impl App {
         }
         let def = *self.world.registry.get(hit.id);
         let held = self.held_stack();
+        #[cfg(all(test,feature="qa-stonecutter-station"))]
+        if crate::stonecutter_station_qa::reserved(hit.id){
+            if !self.current_world.as_ref().is_some_and(|e|crate::stonecutter_station_qa::matches(&e.save_path))
+                ||!crate::stonecutter_station_qa::allowed(hit.block)
+                ||(self.survival.mode==GameMode::Survival&&crate::survival::can_harvest(&def,held,&self.items)&&self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT){self.breaking.reset();return;}
+        }
         if !self.breaking.advance_haste(
             hit.block,
             hit.id,
