@@ -1315,6 +1315,15 @@ fn game_to_bytes_with_discoveries_mode(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
+    #[cfg(feature="qa-item-components-live")]
+    if crate::item::component_qa_save_blocked(){return Err(SaveError::CorruptChunk);}
+    game_to_bytes_with_discoveries_validated(base_seed,world,player,extras,others,weather,ecossistema,progress,packed)
+}
+#[allow(clippy::too_many_arguments)]
+fn game_to_bytes_with_discoveries_validated(
+    base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
+    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,packed:bool,
+) -> Result<Vec<u8>,SaveError> {
     let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress,packed)?;
     Ok(wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others))
 }
@@ -1323,8 +1332,6 @@ fn game_to_bytes_with_discoveries_inner(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave, packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
-    #[cfg(feature="qa-item-components-live")]
-    if crate::item::component_qa_save_blocked(){return Err(SaveError::CorruptChunk);}
     validate_live_hives_mode(packed,Some(player),world,extras,others)?;
     let encoded=if progress.known.is_empty() && progress.criteria.is_empty() { None }
         else { Some(progress.encode().ok_or(SaveError::CorruptChunk)?) };
@@ -8493,3 +8500,6 @@ fn generated_temple_pending_dispenser_rows_preserve_scope_and_late_loot() {
 #[cfg(all(test,feature="qa-item-component-carrier",feature="qa-camaras"))]
 #[path="save/item_component_qa.rs"]
 mod item_component_qa;
+
+#[cfg(all(test,feature="qa-item-components-codec",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+pub(crate) mod item_component_codec_qa;

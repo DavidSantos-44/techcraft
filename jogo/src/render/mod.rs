@@ -10751,8 +10751,23 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(all(test,feature="qa-item-components-codec",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+        if crate::item::component_qa_save_blocked()
+            ||self.current_world.as_ref().is_some_and(|e|save::item_component_codec_qa::Session::is_file(&e.save_path)){
+            if new_city.is_some(){return false;}
+            return self.save_typed_component_scene();
+        }
         #[cfg(feature="qa-item-components-live")]
         if crate::item::component_qa_save_blocked(){return false;}
+        self.save_game_native(new_city,
+            #[cfg(all(test,feature="qa-item-components-codec",feature="qa-camaras",feature="qa-cidade-ancestral"))] None)
+    }
+
+    fn save_game_native(
+        &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
+        #[cfg(all(test,feature="qa-item-components-codec",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+        component_projection:Option<(&save::item_component_codec_qa::Session,&save::item_component_codec_qa::Rows)>,
+    ) -> bool {
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
@@ -10998,7 +11013,13 @@ impl App {
             }
         }
         let mut native_profile = None;
-        let result = if let Some(proof) = new_city {
+        #[cfg(all(test,feature="qa-item-components-codec",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+        let typed_result=component_projection.map(|(session,rows)|
+            save::item_component_codec_qa::write_projection(session,&save_path,rows,self.base_seed,&self.world,
+                &player,&extras,&others,&self.weather,self.recipe_discovery.archived(),&self.items).map_err(|e|e.to_string()));
+        #[cfg(not(all(test,feature="qa-item-components-codec",feature="qa-camaras",feature="qa-cidade-ancestral")))]
+        let typed_result:Option<Result<(),String>>=None;
+        let result = if let Some(r)=typed_result {r} else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
                 return false;
@@ -11136,7 +11157,12 @@ impl App {
         let mut natural_encounter = None;
         let mut natural_day_fraction = None;
         let mut advancement_session=None;
-        let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
+        #[cfg(all(test,feature="qa-item-components-codec",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+        let typed_loaded=save::item_component_codec_qa::Session::is_file(path).then(||
+            save::item_component_codec_qa::Session::open(path,&self.items).map(|g|(None,None,g)).map_err(|e|e.to_string()));
+        #[cfg(not(all(test,feature="qa-item-components-codec",feature="qa-camaras",feature="qa-cidade-ancestral")))]
+        let typed_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
+        let loaded=if let Some(r)=typed_loaded {r} else if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
             && crate::phantom_arena::is_clock_save(path,p))
         {
             if natural {
@@ -25727,3 +25753,6 @@ mod cidade;
 
 #[cfg(all(test,feature="qa-item-components-live",feature="qa-camaras"))]
 mod item_components_live_qa;
+
+#[cfg(all(test,feature="qa-item-components-codec",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+mod item_components_codec_qa;

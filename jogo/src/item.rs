@@ -2280,6 +2280,12 @@ pub struct ItemComponents([u8;4]);
 impl ItemComponents {
     pub const EMPTY:Self=Self([0;4]);
     pub fn is_empty(self)->bool {self==Self::EMPTY}
+    #[cfg(all(test,feature="qa-item-components-codec"))]
+    pub(crate) fn qa_bytes(self)->[u8;4]{self.0}
+    #[cfg(all(test,feature="qa-item-components-codec"))]
+    pub(crate) fn qa_restore(core:ItemStack,bytes:[u8;4],items:&ItemRegistry)->Option<ItemStack>{
+        if bytes[3]!=0{return None;}Self::attach(core,bytes[0],bytes[1],bytes[2],items)
+    }
     #[cfg(test)]
     pub(crate) fn attach(stack:ItemStack,tag:u8,a:u8,b:u8,items:&ItemRegistry)->Option<ItemStack>{
         if !persistable_stack(stack,items)||stack.trim.is_some()||stack.shulker_box.is_some()

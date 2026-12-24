@@ -1,0 +1,40 @@
+name: "TechCraft QA: authenticated private item codec"
+on:
+  push:
+    branches: ['dot/qa-item-component-codec']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    env:
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Exact old empty stack save unchanged
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,qa-camaras item_components_live_empty_legacy_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ITEM_COMPONENT_EMPTY_BYTES 767 2bfd5aaa340943e3217454f6f9e2eaabf93b04d21c2671c617505056f3e3ebb0') -or -not ($out -cmatch 'ITEM_COMPONENT_LAYOUT 52')){throw 'legacy changed'}
+      - name: Authenticated T-only actual App title and reopens
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,qa-camaras,qa-cidade-ancestral,qa-item-components-codec component_codec_authenticated_app -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ITEM_COMPONENT_CODEC_APP_OK inventory=2 chest=1 dpt1=1 drop=1 save_title=2 reopen=2 old_reader_refused=2 corrupt_refused=1 forged_crc=5 unsupported_refused=1 live_restored=1 no_world_clone=1') -or -not ($out -cmatch 'ITEM_COMPONENT_CODEC_AUTH_QA_OK actual_T=1 normal_refused=1 old_file_untouched=1')){throw 'private codec'}

@@ -671,6 +671,8 @@ impl World {
         Ok(())
     }
 
+    #[cfg(all(test,feature="qa-item-components-codec"))]
+    pub(crate) fn qa_component_drop_rows_mut(&mut self)->&mut [crate::drops::DroppedItem]{&mut self.drop_archive}
     pub fn drop_records(&self) -> &[crate::drops::DroppedItem] {
         &self.drop_archive
     }

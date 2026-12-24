@@ -18,6 +18,7 @@ path = "src/main.rs"
 # Test-only value carrier, no automatic CAM registration.
 qa-item-component-carrier = []
 qa-item-components-live = []
+qa-item-components-codec = ["qa-item-components-live"]
 # Private selection/persistence proof; no production profession.
 qa-fisherman-selection = []
 # Approximate Muse natural birch/nests: explicit disposable QA only.
