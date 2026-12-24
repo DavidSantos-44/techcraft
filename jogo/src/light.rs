@@ -61,10 +61,71 @@ pub fn compute_chunk_light_ambient<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     ambient_sky: Option<u8>,
 ) {
     let _ = registry; // classificação vem da tabela estática (ver chunk.rs)
-    let (ox, oz) = chunk.pos.origin();
+    let pos = chunk.pos.origin();
     let summaries = *chunk.section_summaries();
-    chunk.sky_light_mut().fill(0);
-    chunk.block_light_mut().fill(0);
+    let (blocks, sky, block) = chunk.light_parts_mut();
+    compute_light_into(LightTarget { blocks, sky, block }, &summaries, pos, border, ambient_sky, true);
+}
+
+/// Rascunho não altera os vetores visíveis, nem durante o cálculo.
+/// A fase futura recebe o mesmo par de canais do caminho síncrono.
+pub(crate) fn draft_chunk_light<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+    chunk: &Chunk, border: F, ambient_sky: Option<u8>,
+) -> (Vec<u8>, Vec<u8>) {
+    let blocks = chunk.blocks();
+    let mut sky = vec![0; blocks.len()];
+    let mut block = vec![0; blocks.len()];
+    compute_light_into(
+        LightTarget { blocks, sky: &mut sky, block: &mut block },
+        chunk.section_summaries(), chunk.pos.origin(), border, ambient_sky, false,
+    );
+    (sky, block)
+}
+
+/// Reusa dois canais já reservados no próprio lote de relight.
+pub(crate) fn recompute_draft<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+    chunk: &Chunk, target: &mut (Vec<u8>, Vec<u8>), border: F, ambient_sky: Option<u8>,
+) {
+    let blocks = chunk.blocks();
+    let reset = !target.0.is_empty();
+    if !reset {
+        target.0.resize(blocks.len(), 0);
+        target.1.resize(blocks.len(), 0);
+    }
+    compute_light_into(
+        LightTarget { blocks, sky: &mut target.0, block: &mut target.1 },
+        chunk.section_summaries(), chunk.pos.origin(), border, ambient_sky, reset,
+    );
+}
+
+/// Entrada imutável de blocos e duas saídas de luz. A propagação é
+/// única para o chunk visível e o rascunho.
+struct LightTarget<'a> {
+    blocks: &'a [BlockId],
+    sky: &'a mut [u8],
+    block: &'a mut [u8],
+}
+
+impl LightTarget<'_> {
+    fn blocks_and_light_mut(&mut self, sky: bool) -> (&[BlockId], &mut [u8]) {
+        (self.blocks, if sky { self.sky } else { self.block })
+    }
+    fn sky_light_mut(&mut self) -> &mut [u8] { self.sky }
+    fn block_light_mut(&mut self) -> &mut [u8] { self.block }
+}
+
+fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+    mut chunk: LightTarget<'_>,
+    summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
+    (ox, oz): (i32, i32),
+    border: F,
+    ambient_sky: Option<u8>,
+    reset: bool,
+) {
+    if reset {
+        chunk.sky_light_mut().fill(0);
+        chunk.block_light_mut().fill(0);
+    }
 
     // --- sementes ---
     // Pilha em vez de fila: o ponto fixo da propagação não depende
@@ -73,16 +134,23 @@ pub fn compute_chunk_light_ambient<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     let mut block_queue: Vec<(i32, i32, i32)> = Vec::new();
 
     if let Some(ambient) = ambient_sky {
-        seed_ambient(chunk, &summaries, ambient);
+        seed_ambient(&mut chunk, summaries, ambient);
     } else {
-        seed_sky(chunk, &summaries, &mut sky_queue);
+        #[cfg(feature="qa-light-boundary-closure")]
+        if direct_sky_enabled() {
+            seed_sky_impl::<true>(&mut chunk, summaries, &mut sky_queue);
+        } else {
+            seed_sky(&mut chunk, summaries, &mut sky_queue);
+        }
+        #[cfg(not(feature="qa-light-boundary-closure"))]
+        seed_sky(&mut chunk, summaries, &mut sky_queue);
     }
 
-    seed_emissives(chunk, &summaries, &mut block_queue);
-    seed_border(chunk, &summaries, ox, oz, &border, &mut sky_queue, &mut block_queue);
+    seed_emissives(&mut chunk, summaries, &mut block_queue);
+    seed_border(&mut chunk, summaries, ox, oz, &border, &mut sky_queue, &mut block_queue);
 
-    propagate(chunk, &mut sky_queue, true);
-    propagate(chunk, &mut block_queue, false);
+    propagate(&mut chunk, &mut sky_queue, true);
+    propagate(&mut chunk, &mut block_queue, false);
 }
 
 /// Fatia de luz de uma seção: as 16 camadas da seção são contíguas
@@ -94,7 +162,7 @@ fn section_range(section: usize) -> std::ops::Range<usize> {
 /// Luz ambiente: seção toda opaca fica 0, seção sem opaco preenche
 /// de uma vez, seção mista varre célula a célula.
 fn seed_ambient(
-    chunk: &mut Chunk,
+    chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     ambient: u8,
 ) {
@@ -124,7 +192,21 @@ fn seed_ambient(
 /// célula aberta mais funda de cada coluna, como no cálculo
 /// célula a célula.
 fn seed_sky(
-    chunk: &mut Chunk,
+    chunk: &mut LightTarget<'_>,
+    summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
+    queue: &mut Vec<(i32, i32, i32)>,
+) {
+    seed_sky_impl::<false>(chunk,summaries,queue);
+}
+
+#[cfg(feature="qa-light-boundary-closure")]
+pub(crate) fn direct_sky_enabled()->bool {
+    static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| crate::launch_root::permits_light_qa_in_process() && std::env::var("TECHCRAFT_QA_DIRECT_SKY").as_deref()==Ok("1"))
+}
+
+fn seed_sky_impl<const SIDE_SEEDS:bool>(
+    chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     queue: &mut Vec<(i32, i32, i32)>,
 ) {
@@ -132,6 +214,7 @@ fn seed_sky(
     // Coluna (x + z*16) ainda sem teto opaco acima.
     let mut open = [true; (CHUNK_SIZE * CHUNK_SIZE) as usize];
     let mut open_count = open.len();
+    let mut direct_bottom=[0i32;(CHUNK_SIZE*CHUNK_SIZE) as usize];
     for section in (0..SECTIONS_PER_CHUNK).rev() {
         if open_count == 0 {
             break;
@@ -165,6 +248,9 @@ fn seed_sky(
             continue;
         }
         if summary.all_opaque() {
+            if SIDE_SEEDS {
+                for (col,&is_open) in open.iter().enumerate(){if is_open{direct_bottom[col]=y_top;}}
+            }
             // A célula aberta mais funda de cada coluna é a logo
             // acima desta seção (se existir dentro do mundo).
             if y_top < WORLD_HEIGHT {
@@ -190,6 +276,7 @@ fn seed_sky(
             for y in (y0..y_top).rev() {
                 let i = Chunk::cell_index(lx, y, lz);
                 if classify(table, blocks[i]).opaque {
+                    if SIDE_SEEDS {direct_bottom[col]=y+1;}
                     // Semente: a célula aberta logo acima do teto
                     // (pode estar na seção de cima, já preenchida).
                     if y + 1 < WORLD_HEIGHT {
@@ -206,12 +293,37 @@ fn seed_sky(
             }
         }
     }
+    if SIDE_SEEDS {
+        // Uma coluna de 15 preenchida não é atravessada pela fila, pois
+        // propagate só visita aumentos. Semeie apenas o intervalo de
+        // diferença entre colunas vizinhas (não os 256*256 voxels).
+        let (blocks,sky)=chunk.blocks_and_light_mut(true);
+        for z in 0..CHUNK_SIZE {for x in 0..CHUNK_SIZE {
+            let a=(x+z*CHUNK_SIZE) as usize;
+            for (nx,nz) in [(x+1,z),(x,z+1)] {
+                if nx>=CHUNK_SIZE||nz>=CHUNK_SIZE{continue;}
+                let b=(nx+nz*CHUNK_SIZE) as usize;
+                let (bottom,top,dx,dz)=match direct_bottom[a].cmp(&direct_bottom[b]){
+                    std::cmp::Ordering::Less=>(direct_bottom[a],direct_bottom[b],nx,nz),
+                    std::cmp::Ordering::Greater=>(direct_bottom[b],direct_bottom[a],x,z),
+                    std::cmp::Ordering::Equal=>continue,
+                };
+                for y in bottom..top {
+                    let i=Chunk::cell_index(dx,y,dz);
+                    let class=classify(table,blocks[i]);
+                    if class.opaque{continue;}
+                    let incoming=MAX_LIGHT.saturating_sub(class.light_attenuation.max(1));
+                    if incoming>sky[i] {sky[i]=incoming;queue.push((dx,y,dz));}
+                }
+            }
+        }}
+    }
 }
 
 /// Emissivos: só varre seção que tem algum (resumo exato). Num
 /// chunk típico é 0 ou 1 seção, não as 16.
 fn seed_emissives(
-    chunk: &mut Chunk,
+    chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     queue: &mut Vec<(i32, i32, i32)>,
 ) {
@@ -240,7 +352,7 @@ fn seed_emissives(
 /// célula a célula, incluindo y fora da faixa nas camadas extremas.
 #[allow(clippy::too_many_arguments)]
 fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8)>(
-    chunk: &mut Chunk,
+    chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     ox: i32,
     oz: i32,
@@ -278,7 +390,7 @@ fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8)>(
 /// Uma célula de perímetro recebendo luz de fora do chunk.
 #[allow(clippy::too_many_arguments)]
 fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
-    chunk: &mut Chunk,
+    chunk: &mut LightTarget<'_>,
     table: &[crate::chunk::BlockClass],
     ox: i32,
     oz: i32,
@@ -289,7 +401,7 @@ fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     y: i32,
     lz: i32,
 ) {
-    let class = classify(table, chunk.get(lx, y, lz));
+    let class = classify(table, chunk.blocks[Chunk::cell_index(lx, y, lz)]);
     if class.opaque {
         return;
     }
@@ -339,7 +451,7 @@ fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     }
 }
 
-fn propagate(chunk: &mut Chunk, queue: &mut Vec<(i32, i32, i32)>, sky: bool) {
+fn propagate(chunk: &mut LightTarget<'_>, queue: &mut Vec<(i32, i32, i32)>, sky: bool) {
     let table = class_table();
     let (blocks, light) = chunk.blocks_and_light_mut(sky);
     while let Some((x, y, z)) = queue.pop() {
