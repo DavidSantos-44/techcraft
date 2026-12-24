@@ -86,10 +86,13 @@ def main():
         run(exe,root,t,check,False,"TECHCRAFT_LAUNCH_ROOT_REFUSED Manifest");put(stage_manifest,manifest_raw)
         assert all(sha(root/f)==before[f] for f in FILES) and sha(adjacent)==adjacent_before
         run(exe,root,t,check,True,"TRIAL_VISUAL_RUNTIME_ROOT_OK active=1")
+        run(exe,root,t,probe,False,"Visual14 process proof requires disposable copy marker")
+        assert sha(save)==before[FILES[2]] and sha(adjacent)==adjacent_before
+        put(root/"trial-visual-process-only.txt","TECHCRAFT TRIAL VISUAL PROCESS COPY 1\n")
         run(exe,root,t,probe,True,"TRIAL_VISUAL_G32_ACTUAL_PROCESS_OK")
         assert sha(save)!=before[FILES[2]] and sha(adjacent)==adjacent_before and stage_manifest.read_bytes()==manifest_raw
         run(exe,root,t,check,True,"TRIAL_VISUAL_RUNTIME_ROOT_OK active=1")
         assert all((root/f).read_text(encoding="utf8")==v for f,v in markers.items())
-        print("TRIAL_VISUAL_G32_ACTUAL_SCOPE_OK generic_off=1 normal_refused=1 cap_missing_refused=1 hash_refused2=1 marker_refused1=1 native_ready=1 save_reopen=1 prior_markers14=1")
+        print("TRIAL_VISUAL_G32_ACTUAL_SCOPE_OK generic_off=1 normal_refused=1 cap_missing_refused=1 hash_refused2=1 marker_refused1=1 shipped_probe_refused=1 native_ready=1 save_reopen=1 prior_markers14=1")
 
 if __name__=="__main__":main()

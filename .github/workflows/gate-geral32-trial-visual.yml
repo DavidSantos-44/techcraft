@@ -51,7 +51,7 @@ jobs:
           $ext=if($IsWindows){'.exe'}else{''}
           $out=@(python qa/visual-b/testa-geral32-trial-visual-process.py --exe "target/debug/jogo-voxel-david$ext" --visual-stage "target/debug/examples/qa_trial_visual_runtime_stage$ext" --adjacent-stage "target/debug/examples/qa_omen_runtime_stage$ext" --source $env:GITHUB_SHA)
           $status=$LASTEXITCODE;$out|Write-Output
-          if($status -ne 0 -or -not($out -cmatch 'TRIAL_VISUAL_G32_ACTUAL_PROCESS_OK T=1 native_kit5=1 actual_menu2=1 drink32=1 landing_blocked=1 stone_refused=1 glass_convert=1 trial17999=1 native_reopen1=1 fixture_edits=2 adjacent_unchanged=1 manifest_unchanged=1') -or -not($out -cmatch 'TRIAL_VISUAL_G32_ACTUAL_SCOPE_OK generic_off=1 normal_refused=1 cap_missing_refused=1 hash_refused2=1 marker_refused1=1 native_ready=1 save_reopen=1 prior_markers14=1')){throw 'Actual Visual14 authenticated process'}
+          if($status -ne 0 -or -not($out -cmatch 'TRIAL_VISUAL_G32_ACTUAL_PROCESS_OK T=1 native_kit5=1 actual_menu2=1 drink32=1 landing_blocked=1 stone_refused=1 glass_convert=1 trial17999=1 native_reopen1=1 fixture_edits=2 adjacent_unchanged=1 manifest_unchanged=1') -or -not($out -cmatch 'TRIAL_VISUAL_G32_ACTUAL_SCOPE_OK generic_off=1 normal_refused=1 cap_missing_refused=1 hash_refused2=1 marker_refused1=1 shipped_probe_refused=1 native_ready=1 save_reopen=1 prior_markers14=1')){throw 'Actual Visual14 authenticated process'}
       - name: Native actual stage and isolated exact five-file assembly
         if: runner.os == 'Windows'
         run: |

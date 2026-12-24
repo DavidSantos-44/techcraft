@@ -236,6 +236,9 @@ impl App{
 pub fn trial_visual_process_probe()->Result<(),String>{
     use crate::omen_stage_qa as stage;
     let root=crate::launch_root::authenticated_trial_visual_root().ok_or("Visual14 requires explicit Geral32 T capability")?;
+    // Diagnostic executable must never mutate even a fresh shipped QA room.
+    // The harness alone creates this exact extra file in its disposable copy.
+    if !marker(&root.join("trial-visual-process-only.txt"),b"TECHCRAFT TRIAL VISUAL PROCESS COPY 1\n"){return Err("Visual14 process proof requires disposable copy marker".into());}
     let source=root.join("mundos").join(VISUAL_SLUG).join(crate::shell::WORLD_SAVE_FILE);
     let adjacent=root.join("mundos").join(SLUG).join(crate::shell::WORLD_SAVE_FILE);
     let manifest=root.join("trial-visual-manifest.sha256");
