@@ -943,3 +943,26 @@ fn bracos_visuais_de_cabo_e_conduite() {
     };
     assert!(mesh_quads(true) > mesh_quads(false));
 }
+
+#[test]
+fn colmeia_payload_conduite_nao_funde_buffer_simples(){
+    use jogo_voxel::{bee::HivePose,hive_bundle::{self,HiveBundles},item::ITEM_BEE_NEST};
+    let reg=ItemRegistry::new();let mut world=test_world();let mut tech=TechState::new();
+    let hive=IVec3::new(8,42,2);world.set_block(hive,HivePose{nest:true,facing:1,full:false}.id());
+    world.bees.add_inside_qa(hive);let mut store=HiveBundles::default();
+    let payload=hive_bundle::extract(&mut world,hive,&mut store,&reg).unwrap();
+    let source_pos=IVec3::new(0,42,0);let conduit_pos=IVec3::new(1,42,0);
+    world.set_block(source_pos,CHEST);place_conduit(&mut world,&mut tech,conduit_pos,0);
+    configure_x_faces(&mut tech,conduit_pos,FaceMode::Extract,FaceMode::Off);
+    let plain=stack(&reg,ITEM_BEE_NEST,1);tech.conduits.get_mut(&conduit_pos).unwrap().item_buffer=Some(plain);
+    let mut source=ChestState::new();source.slots[0]=Some(payload);
+    let mut chests=HashMap::from([(source_pos,source)]);let mut furnaces=HashMap::new();
+    for _ in 0..30{tech.tick(&mut world,&mut chests,&mut furnaces,TECH_TICK_SECS,&reg);}
+    assert_eq!(chests[&source_pos].slots[0],Some(payload));
+    assert_eq!(tech.conduits[&conduit_pos].item_buffer,Some(plain));
+    tech.conduits.get_mut(&conduit_pos).unwrap().item_buffer=None;
+    for _ in 0..30{tech.tick(&mut world,&mut chests,&mut furnaces,TECH_TICK_SECS,&reg);}
+    assert_eq!(chests[&source_pos].slots[0],None);
+    assert_eq!(tech.conduits[&conduit_pos].item_buffer,Some(payload));
+    println!("HIVE_BUNDLE_CONDUIT_OK plain_preserved=1 pulled=1 unique=1");
+}

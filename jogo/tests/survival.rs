@@ -305,9 +305,10 @@ fn vida_fome_comer_queda_e_morte() {
     state.hunger = 20.0;
     assert!(!state.eat_selected(&reg));
 
-    // Regeneração com fome alta; sem fome, para em 1 de vida.
+    // Regeneração lenta com fome alta sem saturação; sem fome, para em 1.
     state.health = 10.0;
     state.hunger = 20.0;
+    state.saturation = 0.0;
     state.tick(4.0);
     assert_eq!(state.health, 11.0);
     state.hunger = 0.0;
@@ -602,4 +603,27 @@ fn novos_minerios_esmeralda_e_ardosia() {
             it::ITEM_EMERALD
         );
     }
+}
+
+#[test]
+fn pegar_bloco_reusa_pilha_e_nao_descarta_item_quando_enche() {
+    let reg=ItemRegistry::new();
+    let dirt=stack(&reg,ITEM_DIRT,16);
+    let log=stack(&reg,ITEM_LOG,1);
+    let mut inv=Inventory::new();
+    inv.slots.fill(Some(dirt));
+    inv.selected=7;
+    let full=inv.clone();
+    assert!(!inv.pick_block(log,true));
+    assert_eq!(inv,full);
+    inv.slots[13]=None;
+    assert!(inv.pick_block(log,true));
+    assert_eq!(inv.held(),Some(log));
+    assert_eq!(inv.slots[13],Some(dirt));
+    assert_eq!(inv.count_item(ITEM_DIRT),560);
+    inv.slots[22]=Some(stack(&reg,ITEM_PLANKS,8));
+    assert!(inv.pick_block(stack(&reg,ITEM_PLANKS,1),false));
+    assert_eq!(inv.held().unwrap().count,8);
+    assert_eq!(inv.slots[22],Some(log));
+    assert_eq!(inv.count_item(ITEM_PLANKS),8);
 }
