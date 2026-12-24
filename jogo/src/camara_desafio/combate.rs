@@ -10,9 +10,12 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Disparo {
     Vento,
-    Esporo,
     Chuva,
 }
+// O Bogged real já pertence à IA/loot/modelo geral. Apenas a criatura
+// de vento ainda usa a adaptação provisória da Câmara.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArenaMember { Vento, Bogged }
 #[derive(Clone, Copy)]
 struct Tiro {
     pos: Vec3,
@@ -24,7 +27,7 @@ struct Tiro {
 pub struct Arena {
     tempo: f32,
     sala: Option<(i32, i32)>,
-    ids: Vec<(u64, Disparo)>,
+    ids: Vec<(u64, ArenaMember)>,
     tiros: Vec<Tiro>,
     relogio: u32,
 }
@@ -41,7 +44,7 @@ impl Estado {
     pub fn perfil(&self, id: u64) -> Option<(Disparo, bool)> {
         let a = &self.arena;
         let tipo = a.ids.iter().find(|e| e.0 == id)?.1;
-        Some((tipo, self.salas.get(&a.sala?)?.sombrio))
+        (tipo == ArenaMember::Vento).then_some((Disparo::Vento, self.salas.get(&a.sala?)?.sombrio))
     }
     pub fn rastros(&self) -> impl Iterator<Item = (Vec3, u16)> + '_ {
         self.arena.tiros.iter().map(|t| {
@@ -49,7 +52,6 @@ impl Estado {
                 t.pos,
                 tile(match t.tipo {
                     Disparo::Vento => 88,
-                    Disparo::Esporo => 3,
                     Disparo::Chuva => 83,
                 }),
             )
@@ -61,14 +63,9 @@ impl Estado {
             return vec![];
         };
         let (_, tipo) = a.ids.swap_remove(i);
-        let mut drops = vec![(
-            if tipo == Disparo::Vento {
-                HASTE
-            } else {
-                ITEM_BROWN_MUSHROOM
-            },
-            1,
-        )];
+        // Bogged usa exclusivamente o loot normal do MobKind; aqui só
+        // registramos a baixa da onda e deixamos o chamador fazer o drop.
+        let mut drops = if tipo == ArenaMember::Vento { vec![(HASTE, 1)] } else { vec![] };
         if let Some(recompensa) = self.salas.get_mut(&a.sala.unwrap()).and_then(Ciclo::baixa) {
             drops.extend(recompensa)
         }
@@ -81,7 +78,6 @@ pub fn aplicar(tipo: Disparo, p: &mut Player, s: &mut SurvivalState, dir: Vec3) 
             p.knockback = dir * 9.;
             p.vel.y = 6.;
         }
-        Disparo::Esporo => s.effects.apply(EffectKind::Poison, 0, 4.),
         Disparo::Chuva => s.effects.apply(EffectKind::Slowness, 1, 5.),
     }
 }
@@ -164,20 +160,20 @@ pub fn tick(
             if vento {
                 MobKind::Spider
             } else {
-                MobKind::Zombie
+                MobKind::Bogged
             },
             pos,
             0x4ca0000000000001 + (a.relogio as u64) * 2,
         );
-        if c.sombrio {
+        if c.sombrio && vento {
             mob.health *= 1.5;
         }
         a.ids.push((
             mob.id,
             if vento {
-                Disparo::Vento
+                ArenaMember::Vento
             } else {
-                Disparo::Esporo
+                ArenaMember::Bogged
             },
         ));
         mobs.push(mob);
@@ -189,20 +185,13 @@ pub fn tick(
                 c.restantes += 1;
                 return false;
             };
-            if a.relogio % 60 == 0 {
+            if a.relogio % 60 == 0 && tipo == ArenaMember::Vento {
                 let pos = m.pos + Vec3::new(0., 0.75, 0.);
                 let dir = (p.eye() - pos).normalized();
-                if tipo == Disparo::Vento {
-                    m.vel = dir * 4.;
-                    m.vel.y = 7.;
-                }
-                a.tiros.push(Tiro {
-                    pos,
-                    passo: dir * 0.55,
-                    vida: 35,
-                    tipo,
-                });
-            }
+                m.vel = dir * 4.;
+                m.vel.y = 7.;
+                a.tiros.push(Tiro { pos, passo: dir * 0.55, vida: 35, tipo: Disparo::Vento });
+            } // Bogged dispara exclusivamente pela IA nativa de arqueiro.
             true
         });
     }

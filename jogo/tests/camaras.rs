@@ -128,12 +128,15 @@ fn arena() {
     assert_eq!(m.len(), 2);
     assert!(m[0].vel.y > 0.);
     assert_eq!(w.camaras.morte(m[0].id), vec![(HASTE, 1)]);
-    assert_eq!(w.camaras.morte(m[1].id), vec![(ITEM_BROWN_MUSHROOM, 1)]);
+    assert_eq!(m[1].kind, jogo_voxel::mobs::MobKind::Bogged);
+    assert_eq!(m[1].health, jogo_voxel::mobs_novos::BOGGED_HEALTH);
+    assert!(w.camaras.perfil(m[1].id).is_none(), "modelo nativo, sem reskin");
+    assert!(w.camaras.morte(m[1].id).is_empty(), "sem loot artificial duplicado");
+    assert!(w.camaras.morte(m[1].id).is_empty(), "sem crédito repetido");
     assert!(w.camaras.morte(m[0].id).is_empty());
     aplicar(Disparo::Vento, &mut p, &mut s, Vec3::new(1., 0., 0.));
     assert!(p.knockback.x > 0.);
-    aplicar(Disparo::Esporo, &mut p, &mut s, Vec3::new(1., 0., 0.));
-    assert!(s.effects.has(EffectKind::Poison));
+    assert!(!s.effects.has(EffectKind::Poison), "sem esporo artificial");
 }
 #[test]
 fn cobre_e_maca() {
@@ -221,10 +224,10 @@ fn encantamentos_e_modelos() {
     ));
     assert!(p.vel.y > 0.);
     assert_eq!(pico, 0.);
-    for tipo in [Disparo::Vento, Disparo::Esporo] {
+    {
         let pose = MobModelParams::idle();
-        let base = partes(tipo, &pose, 0., false);
-        let escuro = partes(tipo, &pose, 0., true);
+        let base = partes(Disparo::Vento, &pose, 0., false);
+        let escuro = partes(Disparo::Vento, &pose, 0., true);
         assert!(base.len() < escuro.len());
         let (min, max) = model_bounds(&base);
         assert!(min.y >= -0.05 && max.y <= 2.);
@@ -441,4 +444,34 @@ fn qa_envelope_conservador_para_portadores_e_pilhas() {
     c.edited = true;
     w.insert_chunk(c);
     assert_carrier_envelopes(&world_to_bytes(&w),true);
+}
+
+#[test]
+fn camara_bogged_uses_native_arrow_and_no_reskin_in_both_modes() {
+    use jogo_voxel::{mobs::{MobKind, update_mobs}, mobs_novos::{BOGGED_HEALTH, BOGGED_POISON_TICKS}};
+    for ominous in [false,true] {
+        let (mut w,mut p)=mundo();let mut survival=SurvivalState::new();let mut mobs=vec![];let mut r=Redstone::new();
+        w.camaras.pressagio=ominous;
+        for _ in 0..60 { tick(&mut w,&mut p,&mut survival,&mut mobs,&mut r,0.05); }
+        assert_eq!(mobs.len(),2);
+        let index=mobs.iter().position(|m|m.kind==MobKind::Bogged).unwrap();
+        let native=mobs.swap_remove(index);assert_eq!(native.health,BOGGED_HEALTH);
+        assert!(w.camaras.perfil(native.id).is_none());
+        let id=native.id;let (cp,y)=local(&w,p.pos).unwrap();
+        let player=Vec3::new((cp.x*16+5) as f32+0.5,(y+1) as f32,(cp.z*16+4) as f32+0.5);
+        let mut native=vec![native];let mut effect=None;
+        for _ in 0..200 {
+            for proj in update_mobs(&mut native,&w,player,true,-0.5,0.05).projectiles {
+                if proj.arrow_effect.is_some() {effect=proj.arrow_effect;break;}
+            }
+            if effect.is_some(){break;}
+        }
+        let effect=effect.expect("Bogged da câmara não disparou sua flecha nativa");
+        assert_eq!(effect.kind,EffectKind::Poison);assert_eq!(effect.ticks,BOGGED_POISON_TICKS);
+        let before=w.camaras.salas[&(cp.x,cp.z)].vivos;
+        assert!(w.camaras.morte(id).is_empty());
+        let after=w.camaras.salas[&(cp.x,cp.z)].vivos;assert_eq!(before,after+1);
+        assert!(w.camaras.morte(id).is_empty());assert_eq!(w.camaras.salas[&(cp.x,cp.z)].vivos,after);
+    }
+    println!("CHAMBER_BOGGED_NATIVE_OK normal=1 ominous=1 health16=2 arrows80=2 extra_loot=0 reskin=0 duplicate_credit=0");
 }

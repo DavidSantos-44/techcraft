@@ -1,0 +1,37 @@
+name: TechCraft QA - chamber uses actual Bogged
+on:
+  push:
+    branches: ['dot/qa-chamber-bogged']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  real-mob:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Chambers existing plus native Bogged real entity
+        run: cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral,render --test camaras -- --nocapture --test-threads=1
+      - name: Existing native Bogged regression
+        run: cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral,render --lib bogged -- --nocapture --test-threads=1
+      - name: Normal refuses chamber and compiles
+        run: cargo +stable test --locked --test camaras_normal_recusa -- --test-threads=1
+      - run: cargo +stable check --locked --features render --all-targets
