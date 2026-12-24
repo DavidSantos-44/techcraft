@@ -1,0 +1,40 @@
+name: 'TechCraft QA: N encontra catálogo válido sem trocar override explícito'
+on:
+  push:
+    branches: ['dot/qa-end-normal-auto-catalog']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  auto:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows-end-normal
+          save-if: 'false'
+      - name: Processo real N, fixtures locais e pin sem sobrescrever
+        shell: pwsh
+        run: |
+          $fixture=Join-Path $env:RUNNER_TEMP 'end-normal-synthetic.jar'
+          python qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
+          if($LASTEXITCODE -ne 0){throw 'Fixture falhou'}
+          cargo +stable build --locked --features experimental-end-new-world --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Build normal falhou'}
+          $out=@(& ./qa/visual-b/testa-end-normal-catalog.ps1 -GameExe (Join-Path (Get-Location) 'target/debug/jogo-voxel-david.exe') -Fixture $fixture)
+          $out|Write-Output
+          if($out -cnotcontains 'END_N_PREFLIGHT_REAL_OK valid=1 texture_only_refused=1 root_created=0 inputs_unchanged=2 log=0' -or $out -cnotcontains 'END_N_AUTO_CATALOG_OK pin_bad=1 installed1218=1 prefer1211=1 explicit_refused=1 unchanged=3'){throw 'N seleção/preflight falhou'}

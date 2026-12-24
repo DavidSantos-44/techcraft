@@ -38,3 +38,15 @@ inválido, descobre 1.21.8, cria ECP5, retira fixture, reabre/portal/
 coleta uma élitra e reabre novamente, 2 baús e legado intacto. Também
 executa mesmo App sem feature para comprovar duas recusas. A referência
 real do Acer e a aprovação visual só David pode confirmar depois.
+
+## Descoberta automática com pin incompleto
+
+Somente N sem `TECHCRAFT_JAVA_REF` explícito: tenta pin autenticado,
+pins A/B locais e instalações 1.21.1 antes de 1.21.8, com o mesmo decoder
+read-only para cada candidato. Pin/texturas inválido para o End não
+bloqueia a outra instalação local; não sobrescreve pin/JAR. Se nenhum
+catálogo for válido, conserva a primeira fonte de texturas compatível
+para abrir saves antigos, mas strict recusa criar. Escolha explícita
+nunca é trocada automaticamente. O teste Windows coloca pin
+texture-only e 1.21.1 incompleto com 1.21.8 íntegro, depois ambos
+íntegros (prioridade 1.21.1), e override ruim com ambas válidas (recusa).
