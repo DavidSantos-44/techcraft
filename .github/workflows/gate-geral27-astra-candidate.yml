@@ -122,10 +122,24 @@ jobs:
         shell: pwsh
         run: |
           $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural'
-          cargo +stable build --locked --release --target-dir target-astra --features $features --bin jogo-voxel-david
+          # Base assembly already froze the normal executable. Reuse the
+          # exact Cargo dependency cache, but preserve both binary hashes.
+          $base=Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral'
+          $normal=Join-Path $base 'TechCraft-Visual-B.exe'
+          $normalHash=(Get-FileHash -LiteralPath $normal -Algorithm SHA256).Hash
+          $timer=[Diagnostics.Stopwatch]::StartNew()
+          cargo +stable build --locked --release --features $features --bin jogo-voxel-david
           if($LASTEXITCODE -ne 0){throw 'QA game build'}
-          cargo +stable build --locked --target-dir target-astra --features qa-camaras,qa-cidade-ancestral,qa-native-end-procedural --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural
+          $timer.Stop()
+          $qaStage=Join-Path $env:RUNNER_TEMP ('tc-shared-qa-'+[guid]::NewGuid().ToString('N')+'.exe')
+          Copy-Item -LiteralPath 'target/release/jogo-voxel-david.exe' -Destination $qaStage
+          $qaHash=(Get-FileHash -LiteralPath $qaStage -Algorithm SHA256).Hash
+          if($normalHash -ceq $qaHash -or $normalHash -cne (Get-FileHash -LiteralPath $normal -Algorithm SHA256).Hash){throw 'Frozen normal changed or not dual'}
+          cargo +stable build --locked --features qa-camaras,qa-cidade-ancestral,qa-native-end-procedural --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural
           if($LASTEXITCODE -ne 0){throw 'Astra scene preparers'}
+          if($normalHash -cne (Get-FileHash -LiteralPath $normal -Algorithm SHA256).Hash -or $qaHash -cne (Get-FileHash -LiteralPath $qaStage -Algorithm SHA256).Hash){throw 'Frozen binaries changed after examples'}
+          Write-Output "DUAL_BUILD_REUSE_OK qa_ms=$($timer.ElapsedMilliseconds) normal_unchanged=1 distinct=1"
+          "TECHCRAFT_QA_BUILD_EXE=$qaStage"|Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Assemble one Geral27 candidate with exact source identity
         shell: pwsh
         run: |
@@ -133,10 +147,10 @@ jobs:
           . ./jogo/qa/visual-b/junta-stage-astra.ps1
           $base=Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral'
           $stage=Join-Path $env:RUNNER_TEMP ('tc-astra-scenes-'+[guid]::NewGuid().ToString('N'))
-          $prep=New-AstraSceneStage $stage (Join-Path $PWD 'jogo/target-astra/debug/examples') $env:RUNNER_TEMP
+          $prep=New-AstraSceneStage $stage (Join-Path $PWD 'jogo/target/debug/examples') $env:RUNNER_TEMP
           if($prep.Worlds.Count -ne 3 -or $prep.Hashes.Count -ne 8){throw 'Astra stage missing'}
           $package=Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral 27 QA'
-          $r=Join-AstraPreviewStage $base $stage (Join-Path $PWD 'jogo/target-astra/release/jogo-voxel-david.exe') (Join-Path $PWD 'jogo/qa/visual-b') $package $env:GITHUB_SHA
+          $r=Join-AstraPreviewStage $base $stage $env:TECHCRAFT_QA_BUILD_EXE (Join-Path $PWD 'jogo/qa/visual-b') $package $env:GITHUB_SHA
           if($r.NormalSha -ceq $r.QaSha){throw 'QA identity'}
           "TECHCRAFT_CONSOLIDATED_PACKAGE=$package"|Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Validate two real executables and actual assembled T/N/S roots
@@ -150,27 +164,33 @@ jobs:
           if(-not ($out -cmatch 'ASTRA_DUAL_PROCESS_OK modes=5 swapped=5 direct=1 marker=1 scene=1 manifest=3 controls=11 saves=0 logs=0')){throw 'Dual process proof'}
           $copy=Join-Path $env:RUNNER_TEMP ('tc-astra-final-check-'+[guid]::NewGuid().ToString('N'))
           Copy-Item -LiteralPath $package -Destination $copy -Recurse
-          . (Join-Path $copy 'Liga-Raiz-Geral.ps1')
-          $exe=Join-Path $copy 'TechCraft-Visual-B.exe'
+          # The real package must exercise the same entry script that the
+          # user runs. Direct Start-GeralGame does not assemble required
+          # per-root flags, so it is intentionally not a valid entry proof.
+          $launcher=Join-Path $copy 'Jogar-Geral.ps1'
           $saveFiles=@(Get-ChildItem -LiteralPath $copy -Recurse -File -Filter mundo.dvxl)
           $hashes=@{}
           foreach($file in $saveFiles){$hashes[$file.FullName]=(Get-FileHash -LiteralPath $file.FullName).Hash}
+          $env:TECHCRAFT_GERAL_PROVA_ROOT=$copy
+          $fixture=$env:TECHCRAFT_TEST_END_FIXTURE
+          if(-not (Test-Path -LiteralPath $fixture -PathType Leaf)){throw 'Synthetic local reference missing'}
           foreach($mode in @('T','N','S')){
-            $rel=switch($mode){'T'{'qa-end-nativo'}'N'{'mundo-livre'}'S'{'mundo-nascentes-piloto'}}
+            $env:TECHCRAFT_JAVA_REF=$fixture
+            $args2=@('-ProvarProcesso')
+            $rel=switch($mode){'T'{'qa-end-nativo'}'N'{$args2+=@('-MundoNovo');'mundo-livre'}'S'{$args2+=@('-NascentesPiloto');'mundo-nascentes-piloto'}}
             $root=Join-Path $copy $rel
-            if($mode -ne 'T'){New-Item -ItemType Directory -Path (Join-Path $root 'mundos') -Force|Out-Null;'off'|Set-Content -Encoding ascii -LiteralPath (Join-Path $root 'atualizador.txt')}
-            Clear-GeralLaunchRoot
-            $stdout=Join-Path $env:RUNNER_TEMP ('tc-final-'+$mode+'-'+[guid]::NewGuid().ToString('N')+'.out')
-            $stderr="$stdout.err"
-            $env:TECHCRAFT_UPDATE_URL='off'
-            $p=Start-GeralGame $copy $exe $root $mode -CheckProcess -Stdout $stdout -Stderr $stderr
-            $line=Get-Content -LiteralPath $stdout -Raw;Write-Output $line
-            if($p.ExitCode -ne 0){Get-Content -LiteralPath $stderr -Raw|Write-Output;throw "Final mode $mode exit $($p.ExitCode)"}
+            $out=@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher @args2)
+            $status=$LASTEXITCODE;$out|Write-Output
+            if($status -ne 0){throw "Final actual launcher $mode exit $status"}
             $profile=if($mode -ceq 'T'){'cam=65 cts=6 books=15 recipe=1000'}else{'cam=0 cts=0 books=0 recipe=0'}
-            if($line -cnotmatch "TECHCRAFT_LAUNCH_ROOT_OK mode=$mode root=" -or $line -cnotmatch "ASTRA_PROFILE_PROBE $profile"){throw "Final profile $mode"}
+            $rsb=if($mode -ceq 'T'){'enabled=1 layers=1301 item=1 block=1 recipe=1 save=v111'}else{'enabled=0 layers=1301 item=0 block=0 recipe=0 save=refused'}
+            if(-not ($out -cmatch "^TECHCRAFT_LAUNCH_ROOT_OK mode=$mode root=") -or
+               -not ($out -cmatch "ASTRA_PROFILE_PROBE $profile") -or
+               -not ($out -cmatch "REDSTONE_ROOT_SCOPE $rsb") -or
+               $out -cnotcontains "GENERAL_LAUNCH_ENTRY_OK mode=$mode writes=0 log=0"){throw "Final actual launcher profile $mode"}
             if(Test-Path -LiteralPath (Join-Path $root 'jogo.log')){throw 'Unexpected gameplay log'}
           }
-          Clear-GeralLaunchRoot
+          Remove-Item Env:TECHCRAFT_GERAL_PROVA_ROOT -ErrorAction SilentlyContinue
           foreach($path in $hashes.Keys){if((Get-FileHash -LiteralPath $path).Hash -cne $hashes[$path]){throw 'Prepared save changed'}}
           Write-Output 'GERAL27_DUAL_PACKAGE_OK T=1 N=1 S=1 source_saves_unchanged=1 updater=off'
       - name: Real prepared End App interactions
