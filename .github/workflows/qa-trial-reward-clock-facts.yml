@@ -1,0 +1,28 @@
+name: QA Trial ordinary reward phase timing facts
+on:
+  push:
+    branches: [dot/qa-trial-reward-clock-facts]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  facts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' '245aa4643560a0e81cf57c5d2cadc138ccbe87e26e2dba95936c9be920835809' 'jogo/qa/trial-reward-clock-facts.rs' | sha256sum -c
+          rustc +stable --edition 2021 --test -O jogo/qa/trial-reward-clock-facts.rs -o trial-reward-facts.exe
+          ./trial-reward-facts.exe --nocapture | tr -d '\r' | tee facts.log
+          grep -F 'TRIAL_REWARD_CLOCK_FACTS_OK open40=1 eject60=1 close90=1 cooldown_anchor36000=1 ejections1=1 no_early_reward=1' facts.log
+          grep -F 'TRIAL_REWARD_OBSERVATION_REFUSALS_OK missing_table1 missing_tick1 skipped_tick1 unknown_regroup1 duplicate_tick1 invalid_clear2 time_bound3 no_stack_generated1' facts.log
