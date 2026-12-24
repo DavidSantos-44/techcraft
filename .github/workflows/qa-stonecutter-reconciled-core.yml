@@ -1,0 +1,53 @@
+name: "TechCraft QA: readapt Stonecutter private geometry and App"
+on:
+  push:
+    branches: ['dot/qa-stonecutter-reconciled-core']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Reconciled collision audit feature on/off, exact registry atlas and DVXL
+        run: |
+          $featureSet='qa-camaras,qa-cidade-ancestral,qa-redstone-block,experimental-jukebox,qa-wolf-entity-atlas'
+          $off=@(cargo +stable test --locked --lib --features $featureSet stonecutter_preallocation_registry_atlas_legacy_identity -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$off|Write-Output
+          $regex='STONECUTTER_PREALLOCATION_OK registry=3601 block_free=4 item_free=1 atlas_layers=([0-9]+) atlas_sha=([a-f0-9]{64}) legacy_sha=([a-f0-9]{64})'
+          $a=[regex]::Match(($off -join "`n"),$regex)
+          if($status -ne 0 -or -not $a.Success){throw 'off preallocation'}
+          $on=@(cargo +stable test --locked --lib --features "$featureSet,qa-stonecutter-core" stonecutter_preallocation_registry_atlas_legacy_identity -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$on|Write-Output
+          $b=[regex]::Match(($on -join "`n"),$regex)
+          if($status -ne 0 -or -not $b.Success -or $a.Value -cne $b.Value){throw 'collision or bytes changed'}
+          Write-Output 'STONECUTTER_LEGACY_PAIR_OK exact=1'
+      - name: Proven local recipes and Java geometry
+        run: cargo +stable test --locked --lib --features qa-stonecutter-core stonecutter_ -- --nocapture --test-threads=1
+      - name: Prior real App UI unchanged on reconciled base
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,experimental-hidden-effects,qa-stonecutter-core stonecutter_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'STONECUTTER_APP_OK local_recipes=3 select_no_debit=1 cursor=2 shift=8 partial_refused=1 close_drop=2 reopens=2 source_unchanged=4 no_v118=1 panel_synthetic=1') -or -not ($out -cmatch 'STONECUTTER_GEOMETRY_OK')){throw 'private App'}
+      - name: Normal render feature off
+        run: cargo +stable check --locked --lib --features render,audio

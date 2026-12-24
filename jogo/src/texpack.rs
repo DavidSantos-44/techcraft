@@ -3015,6 +3015,8 @@ pub struct HudSprites {
     pub enchant_buttons: [Option<HudSpriteMesh>; 3],
     pub enchant_level_icons: [[Option<HudSpriteMesh>; 3]; 2],
     pub anvil_panel: Option<HudSpriteMesh>,
+    #[cfg(all(test,feature="qa-stonecutter-core"))]
+    pub stonecutter_panel: Option<HudSpriteMesh>,
     pub anvil_name_fields: [Option<HudSpriteMesh>; 2],
     pub anvil_error: Option<HudSpriteMesh>,
     /// Barra de comércio Java (desabilitada, habilitada), preparada apenas na leitura local.
@@ -3545,6 +3547,12 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
         enchant_level_icons: ["_disabled",""].map(|suffix| [1,2,3].map(|level|
             sprite(&format!("gui/sprites/container/enchanting_table/level_{level}{suffix}"),warnings)
                 .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(16,16))))),
+        #[cfg(all(test,feature="qa-stonecutter-core"))]
+        stonecutter_panel: sprite("gui/container/stonecutter",warnings)
+            .filter(|image|image.width>=256&&image.width==image.height)
+            .map(|image|image.crop_frac([0.,0.,176./256.,166./256.]))
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(176,166)))
+            .filter(|panel|!panel.rects.is_empty()),
         anvil_panel: sprite("gui/container/anvil", warnings)
             .filter(|image| image.width >= 256 && image.width == image.height)
             .map(|image| image.crop_frac([0., 0., 176./256., 166./256.]))
