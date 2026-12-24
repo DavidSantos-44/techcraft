@@ -25936,3 +25936,36 @@ fn mansao_app_moradores_saque_save_reabre(){
     assert_eq!(again.chests[&chest],remaining);
     println!("MANSION_APP_MNS1_OK spawned={m} living={} dead=1 damaged=1 totem=1 loot_once=1 reopens=2",m-1);
 }
+
+#[cfg(test)]
+#[test]
+#[ignore="requires the standalone native mansion preparer root"]
+fn native_mansion_prepared_room_real_app_reopen(){
+    let source=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_MANSION_STAGE").expect("prepared QA root"));
+    let input=crate::shell::list_worlds(&source.join("mundos"));
+    assert_eq!(input.len(),1);let entry=&input[0];assert_eq!(entry.slug,"qa-mansao-nativa");
+    let source_save=std::fs::read(&entry.save_path).unwrap();let source_meta=std::fs::read(entry.dir.join("meta.cfg")).unwrap();
+    struct Scratch(std::path::PathBuf);impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let tmp=Scratch(std::env::temp_dir().join(format!("tc-mansion-stage-app-{}-{stamp}",std::process::id())));
+    let copy=crate::shell::create_world_entry(&tmp.0.join("mundos"),"QA Mansao Nativa",42,GameMode::Survival.name()).unwrap();
+    std::fs::copy(&entry.save_path,&copy.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.load_save_from(&copy.save_path).unwrap();
+    app.current_world=Some(copy.clone());app.screen=ShellScreen::Playing;
+    assert!(app.world.chunk_positions().len()>=49); // App may prime additional cold neighbors.
+    assert_eq!(app.survival.inventory.held().unwrap().item,crate::item::ITEM_DIAMOND_SWORD);
+    assert!(!app.world.is_solid(app.player.pos.block_pos()));
+    let (c,m)=app.activate_mansion_tick();assert!(c>0);assert_eq!(m,10);
+    let index=app.mobs.iter().position(|mob|mob.mansion_post.is_some()&&mob.kind==MobKind::Evoker).unwrap();
+    let mut dead=app.mobs.remove(index);let id=dead.id;let pos=dead.pos;dead.health=0.;
+    app.mob_loot_attributed(MobKind::Evoker,pos,Some(dead),true,true,false);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_TOTEM).count(),1);
+    assert!(app.save_game(),"{}",app.error_message);
+    let mut again=App::build(AudioEngine::silent_for_test);again.load_save_from(&copy.save_path).unwrap();
+    assert_eq!(again.mobs.iter().filter(|mob|mob.mansion_post.is_some()).count(),9);
+    assert!(!again.mobs.iter().any(|mob|mob.id==id));assert_eq!(again.activate_mansion_tick(),(0,0));
+    assert_eq!(again.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_TOTEM).count(),1);
+    assert_eq!(std::fs::read(&entry.save_path).unwrap(),source_save);
+    assert_eq!(std::fs::read(entry.dir.join("meta.cfg")).unwrap(),source_meta);
+    println!("MANSION_PREPARED_NATIVE_APP_OK spawned=10 alive=9 totem=1 reopen=1 source_unchanged=1");
+}

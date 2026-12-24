@@ -1,0 +1,47 @@
+name: TechCraft QA - native mansion prepared playable room
+on:
+  push:
+    branches: ['dot/qa-mansion-prepared-stage']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  exact:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Prepare a native mansion from only deterministic original generation
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP ('tc-mansion-native-'+[guid]::NewGuid().ToString('N'))
+          $lines=@(cargo +stable run --locked --example dot_qa_mansion_stage -- $root)
+          $status=$LASTEXITCODE;$lines|Write-Output
+          if($status -ne 0 -or -not($lines -cmatch '^MANSION_NATIVE_STAGE_OK seed=42 chunks=49 blocks_exact=1 residents=10 fresh_loot=1 spawn=.* slug=qa-mansao-nativa$')){throw 'Native stage prep'}
+          $files=@(Get-ChildItem -LiteralPath $root -Recurse -File -Force)
+          if($files.Count -ne 2){throw 'Prepared root file whitelist'}
+          $env:TECHCRAFT_TEST_MANSION_STAGE=$root
+          "TECHCRAFT_TEST_MANSION_STAGE=$root"|Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Real App opens prepared save and retains death without mutating source
+        run: |
+          $out=@(cargo +stable test --locked --features render --lib native_mansion_prepared_room_real_app_reopen -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'MANSION_PREPARED_NATIVE_APP_OK spawned=10 alive=9 totem=1 reopen=1 source_unchanged=1')){throw 'Real App proof'}
+      - name: Existing mansion persistence reference
+        run: cargo +stable test --locked --features render --lib mansao_app_moradores_saque_save_reabre -- --nocapture --test-threads=1
