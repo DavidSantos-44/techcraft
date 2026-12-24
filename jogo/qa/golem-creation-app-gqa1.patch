@@ -1,0 +1,1019 @@
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index 4c749df..718faa8 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -19,7 +19,18 @@ name = "qa_pearl_runtime_stage"
+ path = "examples/qa_pearl_runtime_stage.rs"
+ required-features = ["qa-pearl-runtime"]
+ 
++[[example]]
++name = "dot_qa_golem_creation"
++path = "examples/dot_qa_golem_creation.rs"
++required-features = ["qa-golem-creation-app"]
++
+ [features]
++# Read-only iron golem pattern/origin evidence; no spawn/save hook.
++qa-golem-creation-plan = []
++# Private tagged creation transaction/codec; not a DVXL version, no App.
++qa-golem-creation-native = ["qa-golem-creation-plan"]
++# Dedicated signed scene with private GQA1; no ordinary DVXL version.
++qa-golem-creation-app = ["qa-golem-creation-native", "render"]
+ # Approximate Muse natural birch/nests: explicit disposable QA only.
+ qa-natural-bees = []
+ # Exact row-local flower transition scan, opt-in until measured.
+diff --git a/jogo/examples/dot_qa_golem_creation.rs b/jogo/examples/dot_qa_golem_creation.rs
+new file mode 100644
+index 0000000..9b74ee7
+--- /dev/null
++++ b/jogo/examples/dot_qa_golem_creation.rs
+@@ -0,0 +1,74 @@
++// New private QA room only. Native initial save, no GQA1 before creation.
++use jogo_voxel::{block::{AIR,STONE,IRON_BLOCK,OAK_FENCE},chunk::{ChunkPos,WORLD_HEIGHT},
++    generation::generate_chunk,golem_creation_native_qa::{QA_SEED,QA_SLUG,QA_NAME,QA_ROOT_MARKER,QA_WORLD_MARKER,QA_ROOT_MAGIC,QA_WORLD_MAGIC},
++    item::{ItemRegistry,ItemStack,ITEM_CARVED_PUMPKIN,ITEM_STONE},math::{IVec3,Vec3},mobs::{Mob,MobKind},
++    physics::Player,raycast::raycast,save::{self,PlayerSave,SaveExtras,VillageSave},
++    shell::{create_world_entry,WorldEntry},survival::{GameMode,SurvivalState},village::VillageState,world::World};
++use std::{collections::HashMap,path::{Path,PathBuf},io::Write};
++pub const ORDINARY_ID:u64=91012500;
++pub struct Prepared{pub entry:WorldEntry,pub head:IVec3,pub feet:Vec3,pub control:[IVec3;2],pub extra:IVec3}
++fn create(path:&Path,bytes:&[u8])->std::io::Result<()>{
++    let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
++    f.write_all(bytes)?;f.sync_all()
++}
++fn real_dir(p:&Path)->bool{
++    let Ok(m)=p.symlink_metadata()else{return false;};
++    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&m.is_dir()
++}
++pub fn prepare(root:&Path)->Result<Prepared,Box<dyn std::error::Error>>{
++    if !root.is_absolute()||!root.parent().is_some_and(real_dir){return Err("pasta nova absoluta QA".into());}
++    std::fs::create_dir(root)?;
++    let cp=ChunkPos::new(0,0);let mut w=World::new(QA_SEED);w.insert_chunk(generate_chunk(QA_SEED,cp));
++    let y=(2..=13).flat_map(|z|(2..=13).map(move|x|(x,z))).map(|(x,z)|w.surface_height(x,z)).max().unwrap()+2;
++    if y+7>=WORLD_HEIGHT{return Err("altura fixture".into());}
++    for x in 2..=13{for z in 2..=13{
++        for dy in -2..=0{w.set_block_quiet(IVec3::new(x,y+dy,z),STONE);}
++        for dy in 1..=6{
++            let edge=x==2||x==13||z==2||z==13;
++            w.set_block_quiet(IVec3::new(x,y+dy,z),if edge&&dy==1{OAK_FENCE}else{AIR});
++        }
++    }}
++    let head=IVec3::new(8,y+3,8);
++    for x in 7..=9{w.set_block_quiet(IVec3::new(x,y+2,8),IRON_BLOCK);}
++    w.set_block_quiet(IVec3::new(8,y+1,8),IRON_BLOCK);
++    // Safe elevated viewing/placement pedestal behind the T.
++    for x in 7..=9{for z in 10..=12{for dy in 1..=3{w.set_block_quiet(IVec3::new(x,y+dy,z),STONE);}}}
++    let control=[IVec3::new(4,y+1,5),IVec3::new(4,y+2,5)];
++    for p in control{w.set_block_quiet(p,STONE);}
++    let extra=IVec3::new(9,y+4,11);
++    w.relight_positions(&[cp]);
++    let feet=Vec3::new(8.5,(y+4)as f32,11.5);
++    let d=Vec3::new(8.5,(y+3)as f32-0.02,8.5)-Player::new(feet).eye();
++    let yaw=(-d.x).atan2(-d.z);let pitch=d.y.atan2(d.x.hypot(d.z));
++    let mut camera=Player::new(feet);camera.yaw=yaw;camera.pitch=pitch;
++    let hit=raycast(&w,camera.eye(),camera.look_dir(),6.).ok_or("T fora da mira")?;
++    assert_eq!(hit.block,IVec3::new(8,y+2,8));assert_eq!(hit.normal,IVec3::new(0,1,0));
++    let r=ItemRegistry::new();let mut state=SurvivalState::new();
++    state.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_CARVED_PUMPKIN,1));
++    state.inventory.slots[1]=Some(ItemStack::new(&r,ITEM_STONE,2));
++    let player=PlayerSave::new(feet,yaw,pitch,feet,state);
++    let mut ordinary=Mob::new(MobKind::Golem,Vec3::new(4.5,(y+1)as f32,10.5),ORDINARY_ID);
++    ordinary.id=ORDINARY_ID;ordinary.home_center=Some(ordinary.pos.block_pos());
++    let v=VillageState::default();
++    let extras=SaveExtras{furnaces:&HashMap::new(),chests:&HashMap::new(),button_timers:&HashMap::new(),
++        enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,village:Some(VillageSave{state:&v,mobs:&[ordinary]}),
++        endgame:None,structures:None,brewing:None,wither:None,beacons:None};
++    let entry=create_world_entry(&root.join("mundos"),QA_NAME,QA_SEED,GameMode::Survival.name())?;
++    assert_eq!(entry.slug,QA_SLUG);
++    save::save_game_extras(&w,&player,&extras,&entry.save_path)?;
++    let loaded=save::load_game(&entry.save_path)?;
++    assert_eq!(loaded.world.get_block(head),AIR);assert_eq!(loaded.village_mobs.len(),1);assert_eq!(loaded.village_mobs[0].id,ORDINARY_ID);
++    assert_eq!(loaded.player.as_ref().unwrap().survival.inventory.count_item(ITEM_CARVED_PUMPKIN),1);
++    create(&root.join(QA_ROOT_MARKER),QA_ROOT_MAGIC)?;
++    create(&entry.dir.join(QA_WORLD_MARKER),QA_WORLD_MAGIC)?;
++    println!("GOLEM_CREATION_PREPARE_OK seed={QA_SEED} T_iron=4 head_inventory=1 stone_inventory=2 ordinary_golem=1 markers=2 native_reopened=1");
++    Ok(Prepared{entry,head,feet,control,extra})
++}
++#[allow(dead_code)]
++fn main()->Result<(),Box<dyn std::error::Error>>{
++    let mut args=std::env::args_os().skip(1);
++    let root=PathBuf::from(args.next().ok_or("use dot_qa_golem_creation <pasta-nova-absoluta>")?);
++    if args.next().is_some(){return Err("informe uma pasta nova".into());}
++    prepare(&root)?;Ok(())
++}
+diff --git a/jogo/src/golem_creation_native_qa.rs b/jogo/src/golem_creation_native_qa.rs
+new file mode 100644
+index 0000000..e5c385a
+--- /dev/null
++++ b/jogo/src/golem_creation_native_qa.rs
+@@ -0,0 +1,273 @@
++//! Private QA-only world transaction and complete created-golem record.
++//! Deliberately NOT a DVXL version, App hook, scheduler or package feature.
++//! A created mob stays inside a private wrapper so it cannot accidentally
++//! be written as a legacy village golem without its origin.
++use crate::{block::{self,BlockId},dimension::Dimension,golem_creation_plan::{self,Origin,PlacementSearch,TargetGate,TargetType},
++    math::{IVec3,Vec3},mobs::{Mob,MobKind},save::{self,SaveGame},world::World};
++pub const QA_SEED:u64=910125;
++pub const QA_SLUG:&str="qa-criacao-golem";
++pub const QA_NAME:&str="QA criacao golem";
++pub const QA_ROOT_MARKER:&str="qa-golem-create-root.txt";
++pub const QA_WORLD_MARKER:&str="qa-golem-create-world.txt";
++pub const QA_ROOT_MAGIC:&[u8]=b"TECHCRAFT QA GOLEM CREATE ROOT 1\n";
++pub const QA_WORLD_MAGIC:&[u8]=b"TECHCRAFT QA GOLEM CREATE WORLD 1\n";
++const MAGIC:&[u8;4]=b"GQA1";
++const HEADER:usize=18; // magic, seed u64, base bytes u32, count u16
++const ROW:usize=54; // complete golem record incl explicit origin, home flag and position
++const HASH:usize=64; // ASCII SHA256 of all preceding bytes
++const CAP:usize=64; // QA budget only; no Java population claim
++const MAX_BASE:usize=64*1024*1024;
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum Error{Scope,Duplicate,Capacity,Pattern,Pending,SnowFirst,Corrupt,Integrity,Legacy,Record}
++#[derive(Clone,Copy,Debug)]
++pub struct CreatedGolem{mob:Mob,origin:Origin}
++impl CreatedGolem{
++    pub fn id(&self)->u64{self.mob.id}
++    pub fn pos(&self)->Vec3{self.mob.pos}
++    pub fn health(&self)->f32{self.mob.health}
++    pub fn origin(&self)->Origin{self.origin}
++    pub fn target_gate(&self,target:TargetType)->TargetGate{golem_creation_plan::target_gate(self.origin,target)}
++    #[cfg(feature="qa-golem-creation-app")]
++    pub(crate) fn display_mob(&self)->&Mob{&self.mob}
++}
++fn qa_world(w:&World)->bool{w.seed==QA_SEED&&w.dimension==Dimension::Overworld}
++/// Real resident World mutation and owned Mob creation, no mutation on
++/// refused states. The caller supplies a unique QA identity, not Java UUID
++/// generation. This vector is deliberately separate from ordinary mobs.
++pub fn create_in_world(w:&mut World,ordinary:&[Mob],created:&mut Vec<CreatedGolem>,placed:IVec3,previous:BlockId,new:BlockId,id:u64)->Result<[IVec3;9],Error>{
++    if !qa_world(w){return Err(Error::Scope);}
++    if id==0||ordinary.iter().any(|m|m.id==id)||created.iter().any(|m|m.id()==id){return Err(Error::Duplicate);}
++    if created.len()>=CAP{return Err(Error::Capacity);}
++    let plan=match golem_creation_plan::search_placement(w,placed,previous,new){
++        PlacementSearch::Iron(p)=>p.candidate,
++        PlacementSearch::SnowFirst(_)=>return Err(Error::SnowFirst),
++        PlacementSearch::MissingResident|PlacementSearch::UnsupportedBoundary=>return Err(Error::Pending),
++        _=>return Err(Error::Pattern),
++    };
++    // The exact Java pose is f64; TechCraft's native Mob position is f32.
++    let p=Vec3::new(plan.spawn[0] as f32,plan.spawn[1] as f32,plan.spawn[2] as f32);
++    let mut mob=Mob::new(MobKind::Golem,p,id);mob.id=id;mob.pos=p;mob.yaw=plan.yaw;mob.vel=Vec3::ZERO;
++    mob.home_center=None;mob.health=mob.def().max_health;
++    let entity=CreatedGolem{mob,origin:plan.origin};
++    if !valid(&entity){return Err(Error::Record);}
++    created.try_reserve(1).map_err(|_|Error::Capacity)?;
++    // Search was computed with exclusive access just above. Every cell
++    // is resident and representable; AIR writes cannot fail on these
++    // exact iron/head/air IDs. No drops or additional item debit here.
++    for at in plan.cells{w.set_block(at,block::AIR);}
++    created.push(entity);Ok(plan.cells)
++}
++fn finite_pos(v:Vec3)->bool{
++    v.x.is_finite()&&v.z.is_finite()&&v.x.abs()<30_000_000.&&v.z.abs()<30_000_000.
++        &&(0.0..crate::chunk::WORLD_HEIGHT as f32).contains(&v.y)
++}
++fn valid(g:&CreatedGolem)->bool{
++    let m=&g.mob;
++    g.origin==Origin::PlayerCreated&&m.kind==MobKind::Golem&&m.id!=0&&m.eco_id.is_none()
++        &&finite_pos(m.pos)&&[m.vel.x,m.vel.y,m.vel.z,m.yaw,m.health].into_iter().all(f32::is_finite)
++        &&m.health>0.&&m.health<=m.def().max_health
++        &&m.home_center.is_none_or(|p|(0..crate::chunk::WORLD_HEIGHT).contains(&p.y)&&p.x.abs_diff(0)<30_000_000&&p.z.abs_diff(0)<30_000_000)
++}
++fn verify_legacy(base:&[u8])->Result<SaveGame,Error>{
++    if base.len()>MAX_BASE||!base.starts_with(b"DVXL"){return Err(Error::Legacy);}
++    save::game_from_bytes(base).map_err(|_|Error::Legacy)
++}
++fn verify_scope(g:&SaveGame,rows:&[CreatedGolem])->Result<(),Error>{
++    // The dedicated session accepts a fully validated ordinary native
++    // base (including recipe discovery and other constructions/state);
++    // never reinterpret or rewrite its bytes. Created records stay separate.
++    if g.base_seed!=QA_SEED||!qa_world(&g.world)||g.dimension!=Dimension::Overworld{
++        return Err(Error::Scope);
++    }
++    let mut ids=std::collections::HashSet::new();
++    for (w,mobs) in std::iter::once((&g.world,&g.village_mobs)).chain(g.others.iter().map(|d|(&d.world,&d.village_mobs))){
++        ids.extend(mobs.iter().map(|m|m.id));
++        ids.extend(w.farm_records().iter().map(|m|m.id));
++        ids.extend(w.wolf_records().iter().map(|m|m.id));
++        ids.extend(w.armadillo_records().iter().map(|m|m.id));
++        ids.extend(w.squid_records().iter().map(|m|m.id));
++        ids.extend(w.slime_records().iter().map(|m|m.id));
++        ids.extend(w.husk_records().iter().map(|m|m.id));
++        ids.extend(w.cave_spider_records().iter().map(|m|m.id));
++        ids.extend(w.stray_records().iter().map(|m|m.body.id));
++        ids.extend(w.witch_records().iter().map(|m|m.id));
++        ids.extend(w.cerco.membros.iter().map(|m|m.id));
++        ids.extend(w.cerco.moradores_mansao.iter().map(|m|m.id));
++    }
++    if rows.iter().any(|r|ids.contains(&r.id())){return Err(Error::Duplicate);}
++    Ok(())
++}
++fn row_bytes(r:&CreatedGolem,out:&mut Vec<u8>){
++    let m=&r.mob;out.extend_from_slice(&m.id.to_le_bytes());
++    for v in [m.pos.x,m.pos.y,m.pos.z,m.vel.x,m.vel.y,m.vel.z,m.yaw,m.health]{out.extend_from_slice(&v.to_le_bytes());}
++    out.push(1); // explicit positive PlayerCreated origin; no inferred flag
++    out.push(u8::from(m.home_center.is_some()));
++    let p=m.home_center.unwrap_or_default();
++    for v in [p.x,p.y,p.z]{out.extend_from_slice(&v.to_le_bytes());}
++}
++fn bytes<const N:usize>(raw:&[u8],at:usize)->Result<[u8;N],Error>{raw.get(at..at.checked_add(N).ok_or(Error::Corrupt)?).ok_or(Error::Corrupt)?.try_into().map_err(|_|Error::Corrupt)}
++fn read_row(raw:&[u8])->Result<CreatedGolem,Error>{
++    if raw.len()!=ROW||raw[40]!=1||raw[41]>1{return Err(Error::Record);}
++    let id=u64::from_le_bytes(bytes(raw,0)?);
++    let f=|i|bytes(raw,i).map(f32::from_le_bytes);
++    let p=Vec3::new(f(8)?,f(12)?,f(16)?);
++    if id==0||!finite_pos(p){return Err(Error::Record);}
++    let mut m=Mob::new(MobKind::Golem,p,id);m.id=id;m.vel=Vec3::new(f(20)?,f(24)?,f(28)?);m.yaw=f(32)?;m.health=f(36)?;
++    let home=IVec3::new(i32::from_le_bytes(bytes(raw,42)?),i32::from_le_bytes(bytes(raw,46)?),i32::from_le_bytes(bytes(raw,50)?));
++    if raw[41]==0&&home!=IVec3::default(){return Err(Error::Record);}
++    m.home_center=(raw[41]==1).then_some(home);
++    let r=CreatedGolem{mob:m,origin:Origin::PlayerCreated};
++    if !valid(&r){return Err(Error::Record);}
++    Ok(r)
++}
++/// Private tagged envelope around the exact legacy DVXL bytes. With no
++/// created golem it returns the original valid native bytes unchanged.
++/// A nonempty envelope does not carry the DVXL magic and is rejected by
++/// existing normal readers. No global save version allocated.
++pub fn seal(base:&[u8],created:&[CreatedGolem])->Result<Vec<u8>,Error>{
++    let legacy=verify_legacy(base)?;
++    if created.is_empty(){return Ok(base.to_vec());}
++    if created.len()>CAP||created.iter().any(|g|!valid(g)){return Err(Error::Record);}
++    verify_scope(&legacy,created)?;
++    let mut sorted=created.to_vec();sorted.sort_unstable_by_key(CreatedGolem::id);
++    if sorted.windows(2).any(|w|w[0].id()==w[1].id()){return Err(Error::Duplicate);}
++    let mut out=Vec::with_capacity(HEADER+base.len()+ROW*sorted.len()+HASH);
++    out.extend_from_slice(MAGIC);out.extend_from_slice(&QA_SEED.to_le_bytes());
++    out.extend_from_slice(&(base.len()as u32).to_le_bytes());out.extend_from_slice(&(sorted.len()as u16).to_le_bytes());
++    out.extend_from_slice(base);
++    for r in &sorted{row_bytes(r,&mut out);}
++    let digest=crate::updater::sha256_hex(&out);out.extend_from_slice(digest.as_bytes());Ok(out)
++}
++pub struct Opened{pub base:Vec<u8>,pub created:Vec<CreatedGolem>}
++#[cfg(feature="qa-golem-creation-app")]
++pub(crate) fn scoped_game(opened:&Opened)->Result<SaveGame,Error>{
++    let game=verify_legacy(&opened.base)?;verify_scope(&game,&opened.created)?;if game.player.is_none(){return Err(Error::Scope);}Ok(game)
++}
++pub fn open(raw:&[u8])->Result<Opened,Error>{
++    if raw.starts_with(b"DVXL"){verify_legacy(raw)?;return Ok(Opened{base:raw.to_vec(),created:Vec::new()});}
++    if raw.len()<HEADER+ROW+HASH||!raw.starts_with(MAGIC){return Err(Error::Corrupt);}
++    if u64::from_le_bytes(bytes(raw,4)?)!=QA_SEED{return Err(Error::Scope);}
++    let len=u32::from_le_bytes(bytes(raw,12)?)as usize;
++    let count=u16::from_le_bytes(bytes(raw,16)?)as usize;
++    if count==0||count>CAP||len>MAX_BASE{return Err(Error::Corrupt);}
++    let end=HEADER.checked_add(len).and_then(|x|x.checked_add(ROW*count)).ok_or(Error::Corrupt)?;
++    if end.checked_add(HASH)!=Some(raw.len()){return Err(Error::Corrupt);}
++    if crate::updater::sha256_hex(&raw[..end]).as_bytes()!=&raw[end..]{return Err(Error::Integrity);}
++    let base=&raw[HEADER..HEADER+len];let legacy=verify_legacy(base)?;
++    let mut created=Vec::with_capacity(count);let mut previous=0;
++    for row in raw[HEADER+len..end].chunks_exact(ROW){
++        let r=read_row(row)?;
++        if r.id()<=previous{return Err(Error::Duplicate);}
++        previous=r.id();created.push(r);
++    }
++    verify_scope(&legacy,&created)?;
++    Ok(Opened{base:base.to_vec(),created})
++}
++#[cfg(test)]
++mod tests{
++    use super::*;
++    use std::collections::HashMap;
++    fn scene()->(World,IVec3){
++        let mut w=World::new(QA_SEED);let h=IVec3::new(8,150,8);
++        w.set_block_quiet(h,block::CARVED_PUMPKIN_FIRST);
++        for x in 7..=9{w.set_block_quiet(IVec3::new(x,149,8),block::IRON_BLOCK);}
++        w.set_block_quiet(IVec3::new(8,148,8),block::IRON_BLOCK);
++        (w,h)
++    }
++    fn legacy(w:&World,ordinary:&[Mob])->Vec<u8>{
++        let v=crate::village::VillageState::default();
++        let e=save::SaveExtras{furnaces:&HashMap::new(),chests:&HashMap::new(),button_timers:&HashMap::new(),
++            enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,village:Some(save::VillageSave{state:&v,mobs:ordinary}),
++            endgame:None,structures:None,brewing:None,wither:None,beacons:None};
++        save::game_to_bytes_extras(w,None,&e)
++    }
++    fn rehash(raw:&mut Vec<u8>){raw.truncate(raw.len()-HASH);let digest=crate::updater::sha256_hex(raw);raw.extend_from_slice(digest.as_bytes());}
++    #[test]
++    fn golem_native_qa_real_transaction_origin_roundtrip_and_refusals(){
++        let(mut w,h)=scene();let ordinary=vec![Mob::new(MobKind::Golem,Vec3::new(12.5,150.,12.5),101)];
++        let mut created=vec![];
++        let before=legacy(&w,&ordinary);
++        assert_eq!(save::save_version_of(&before),Some(save::SAVE_VERSION));
++        assert_eq!(seal(&before,&[]).unwrap(),before);assert!(open(&before).unwrap().created.is_empty());
++        assert_eq!(create_in_world(&mut w,&ordinary,&mut created,h,block::AIR,block::CARVED_PUMPKIN_FIRST,ordinary[0].id),Err(Error::Duplicate));
++        assert_eq!(legacy(&w,&ordinary),before);assert!(created.is_empty());
++        assert_eq!(create_in_world(&mut w,&ordinary,&mut created,h,block::CARVED_PUMPKIN_FIRST,block::CARVED_PUMPKIN_FIRST,201),Err(Error::Pattern));
++        assert_eq!(legacy(&w,&ordinary),before);
++        let resident_count=w.chunk_count();
++        create_in_world(&mut w,&ordinary,&mut created,h,block::AIR,block::CARVED_PUMPKIN_FIRST,201).unwrap();
++        assert_eq!(w.chunk_count(),resident_count);
++        assert_eq!(created.len(),1);assert_eq!(created[0].pos(),Vec3::new(8.5,148.05,8.5));
++        assert_eq!((created[0].id(),created[0].health(),created[0].origin()),(201,100.,Origin::PlayerCreated));
++        assert_eq!(created[0].target_gate(TargetType::Player),TargetGate::Excluded);
++        assert_eq!(created[0].target_gate(TargetType::Creeper),TargetGate::Excluded);
++        for y in 148..=150{for x in 7..=9{assert_eq!(w.get_block(IVec3::new(x,y,8)),block::AIR);}}
++        let after=legacy(&w,&ordinary);assert_ne!(after,before);
++        assert_eq!(create_in_world(&mut w,&ordinary,&mut created,h,block::AIR,block::CARVED_PUMPKIN_FIRST,202),Err(Error::Pattern));
++        assert_eq!(legacy(&w,&ordinary),after);assert_eq!(created.len(),1);
++        // Wounded, moved record proves this isn't a default reconstruction.
++        created[0].mob.health=65.;created[0].mob.vel=Vec3::new(0.25,-0.1,0.5);created[0].mob.yaw=1.25;
++        let encoded=seal(&after,&created).unwrap();assert!(save::game_from_bytes(&encoded).is_err());
++        let got=open(&encoded).unwrap();assert_eq!(got.base,after);assert_eq!(got.created.len(),1);
++        let g=&got.created[0];
++        assert_eq!((g.id(),g.pos(),g.health(),g.origin()),(201,created[0].pos(),65.,Origin::PlayerCreated));
++        assert_eq!((g.mob.vel,g.mob.yaw,g.mob.home_center),(created[0].mob.vel,1.25,None));
++        assert_eq!(seal(&got.base,&got.created).unwrap(),encoded);
++        assert_eq!(seal(&got.base,&[]).unwrap(),after);
++        let base_game=save::game_from_bytes(&got.base).unwrap();assert_eq!(base_game.village_mobs.len(),1);assert_eq!(base_game.village_mobs[0].id,ordinary[0].id);
++        for n in [0,4,HEADER,encoded.len()-1]{assert!(open(&encoded[..n]).is_err());}
++        let mut bad=encoded.clone();bad[HEADER+after.len()+40]=0;assert_eq!(open(&bad).err(),Some(Error::Integrity));rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Record));
++        let mut bad=encoded.clone();bad[HEADER+after.len()+40]=2;rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Record));
++        let mut bad=encoded.clone();bad[HEADER+after.len()+36..HEADER+after.len()+40].copy_from_slice(&f32::NAN.to_le_bytes());rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Record));
++        let mut bad=encoded.clone();bad[HEADER+after.len()..HEADER+after.len()+8].copy_from_slice(&ordinary[0].id.to_le_bytes());rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Duplicate));
++        let mut bad=encoded.clone();bad[16..18].copy_from_slice(&0u16.to_le_bytes());rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Corrupt));
++        let mut bad=encoded.clone();bad[4]^=1;rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Scope));
++        let mut bad=encoded.clone();bad.push(0);assert_eq!(open(&bad).err(),Some(Error::Corrupt));
++        let mut bad=encoded.clone();bad[HEADER+after.len()+41]=2;rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Record));
++        let mut bad=encoded.clone();bad[HEADER+after.len()+42]=1;rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Record));
++        let mut bad=encoded.clone();bad[HEADER+after.len()..HEADER+after.len()+8].fill(0);rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Record));
++        let mut bad=encoded.clone();bad[12..16].copy_from_slice(&u32::MAX.to_le_bytes());rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Corrupt));
++        let mut bad=encoded.clone();bad[HEADER]^=1;rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Legacy));
++        let mut second=created[0];second.mob.id=202;second.mob.home_center=Some(IVec3::new(-12,149,15));
++        let pair=seal(&after,&[second,created[0]]).unwrap();assert_eq!(pair,seal(&after,&[created[0],second]).unwrap());
++        let pair_got=open(&pair).unwrap();assert_eq!(pair_got.created.iter().map(CreatedGolem::id).collect::<Vec<_>>(),vec![201,202]);
++        assert_eq!(pair_got.created[1].mob.home_center,second.mob.home_center);
++        let mut bad=pair.clone();bad[HEADER+after.len()+ROW..HEADER+after.len()+ROW+8].copy_from_slice(&201u64.to_le_bytes());rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Duplicate));
++        let mut bad=pair.clone();bad[HEADER+after.len()+ROW..HEADER+after.len()+ROW+8].copy_from_slice(&200u64.to_le_bytes());rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Duplicate));
++        let mut bad=encoded.clone();bad[16..18].copy_from_slice(&((CAP+1)as u16).to_le_bytes());rehash(&mut bad);assert_eq!(open(&bad).err(),Some(Error::Corrupt));
++        assert_eq!(seal(&after,&[created[0],created[0]]).err(),Some(Error::Duplicate));
++        assert_eq!(seal(&legacy(&World::new(123),&[]),&created).err(),Some(Error::Scope));
++        let mut snow=World::new(QA_SEED);snow.set_block_quiet(h,block::CARVED_PUMPKIN_FIRST);
++        for y in 148..=149{snow.set_block_quiet(IVec3::new(8,y,8),block::SNOW_BLOCK);}
++        let snow_before=legacy(&snow,&[]);
++        assert_eq!(create_in_world(&mut snow,&[],&mut vec![],h,block::AIR,block::CARVED_PUMPKIN_FIRST,301),Err(Error::SnowFirst));
++        assert_eq!(legacy(&snow,&[]),snow_before);
++        let cold=IVec3::new(15,150,8);let mut partial=World::new(QA_SEED);partial.set_block_quiet(cold,block::CARVED_PUMPKIN_FIRST);let n=partial.chunk_count();
++        assert_eq!(create_in_world(&mut partial,&[],&mut vec![],cold,block::AIR,block::CARVED_PUMPKIN_FIRST,302),Err(Error::Pending));assert_eq!(partial.chunk_count(),n);
++        let(mut capacity,at)=scene();let capacity_before=legacy(&capacity,&[]);
++        let mut full=vec![created[0];CAP];
++        assert_eq!(create_in_world(&mut capacity,&[],&mut full,at,block::AIR,block::CARVED_PUMPKIN_FIRST,999),Err(Error::Capacity));
++        assert_eq!(legacy(&capacity,&[]),capacity_before);
++        let mut wrong_world=World::new(123);assert_eq!(create_in_world(&mut wrong_world,&[],&mut vec![],h,block::AIR,block::CARVED_PUMPKIN_FIRST,999),Err(Error::Scope));
++        assert_eq!(wrong_world.chunk_count(),0);
++        println!("GOLEM_NATIVE_QA_OK real_spawn=1 materials_consumed=5 air_cells=9 no_load=1 duplicate_refused=1 repeat_refused=1 origin=1 wounded65=1 velocity_yaw=1 sorted_home_roundtrip=1 byte_exact=1 legacy_empty=1 old_reader_refused=1 corrupt_refused=20 capacity_refused=1 foreign_scope=1 snow_first_refused=1 cold_pending=1 normal_spawn=0 global_version=0");
++    }
++    #[test]
++    fn golem_native_qa_preserves_modern_discovery_and_other_construction(){
++        use std::collections::{BTreeSet,BTreeMap};
++        use crate::{vanilla_data::recipe_discovery::DiscoverySave,survival::SurvivalState,weather::Weather};
++        let(mut w,h)=scene();let mut created=Vec::new();
++        create_in_world(&mut w,&[],&mut created,h,block::AIR,block::CARVED_PUMPKIN_FIRST,301).unwrap();
++        let control=IVec3::new(4,150,4);w.set_block(control,block::STONE);
++        let extras=save::SaveExtras{furnaces:&HashMap::new(),chests:&HashMap::new(),button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
++        let p=save::PlayerSave::new(Vec3::new(8.5,151.,11.5),0.,0.,Vec3::new(8.5,151.,11.5),SurvivalState::new());
++        let progress=DiscoverySave{known:BTreeSet::from(["minecraft:stick".into()]),criteria:BTreeMap::from([("minecraft:recipes/misc/stick".into(),BTreeSet::from(["has_planks".into()]))])};
++        let base=save::game_to_bytes_with_discoveries(QA_SEED,&w,&p,&extras,&[],&Weather::new(QA_SEED),None,&progress).unwrap();
++        assert_eq!(save::save_version_of(&base),Some(save::SAVE_VERSION_DISCOVERY));
++        let wrapped=seal(&base,&created).unwrap();let got=open(&wrapped).unwrap();assert_eq!(got.base,base);
++        let game=save::game_from_bytes(&got.base).unwrap();
++        assert_eq!(game.recipe_discovery,progress);assert_eq!(game.world.get_block(control),block::STONE);assert_eq!(got.created[0].id(),301);
++        assert_eq!(seal(&got.base,&got.created).unwrap(),wrapped);
++        println!("GOLEM_NATIVE_MODERN_BASE_OK discovery_v34=1 construction=1 bytes_exact=1 origin_preserved=1");
++    }
++
++}
+diff --git a/jogo/src/golem_creation_plan.rs b/jogo/src/golem_creation_plan.rs
+new file mode 100644
+index 0000000..9d0e079
+--- /dev/null
++++ b/jogo/src/golem_creation_plan.rs
+@@ -0,0 +1,254 @@
++//! Read-only evaluation of one oriented Java 1.21.1 iron-golem pattern.
++//! Also reproduces search order over fully resident, representable positions.
++//! Does NOT load chunks, consume, spawn,
++//! alter AI, or serialize origin. Residency unknown is not air.
++use crate::{block::{self,BlockId},math::IVec3,world::World};
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum Origin{Natural,PlayerCreated}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum TargetType{Player,Creeper,Other}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum TargetGate{Excluded,RequiresBaseRules}
++/// Exact Java type exclusion only, not a complete goal/anger decision.
++pub fn target_gate(origin:Origin,target:TargetType)->TargetGate{
++    if target==TargetType::Creeper||(origin==Origin::PlayerCreated&&target==TargetType::Player){
++        TargetGate::Excluded
++    }else{TargetGate::RequiresBaseRules}
++}
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub struct Candidate{
++    /// All nine cells of the full pattern; no event ordering claim.
++    pub cells:[IVec3;9],
++    /// Five non-air materials (head + four iron).
++    pub materials:[IVec3;5],
++    pub bottom_center:IVec3,
++    /// Exact observed Java coordinate, retained in f64.
++    pub spawn:[f64;3],
++    pub yaw:f32,
++    pub pitch:f32,
++    pub origin:Origin,
++}
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub enum Evaluation{InvalidBasis,OutOfBounds,MissingResident,NoMatch,Match(Candidate)}
++pub const CARDINALS:[IVec3;6]=[IVec3::new(1,0,0),IVec3::new(-1,0,0),IVec3::new(0,1,0),IVec3::new(0,-1,0),IVec3::new(0,0,1),IVec3::new(0,0,-1)];
++fn orthogonal(a:IVec3,b:IVec3)->bool{
++    CARDINALS.contains(&a)&&CARDINALS.contains(&b)&&a.x*b.x+a.y*b.y+a.z*b.z==0
++}
++fn cell(head:IVec3,up:IVec3,across:IVec3,row:i32,col:i32)->Option<IVec3>{
++    Some(IVec3::new(head.x.checked_add(across.x*col-up.x*row)?,
++        head.y.checked_add(across.y*col-up.y*row)?,head.z.checked_add(across.z*col-up.z*row)?))
++}
++fn is_head(id:BlockId)->bool{
++    (block::CARVED_PUMPKIN_FIRST.0..=block::JACK_O_LANTERN_LAST.0).contains(&id.0)
++}
++/// The exact full depth-1 pattern (~ air, ^ carved/jack, # iron):
++/// ~^~
++/// ###
++/// ~#~
++/// Evaluates this candidate only, without assuming engine search order.
++pub fn evaluate(world:&World,head:IVec3,up:IVec3,across:IVec3)->Evaluation{
++    if !orthogonal(up,across){return Evaluation::InvalidBasis;}
++    let mut cells=[head;9];let mut unknown=false;
++    for row in 0..3{for col in -1..=1{
++        let Some(at)=cell(head,up,across,row,col)else{return Evaluation::OutOfBounds;};
++        if !(0..crate::chunk::WORLD_HEIGHT).contains(&at.y){return Evaluation::OutOfBounds;}
++        let i=(row*3+col+1)as usize;cells[i]=at;
++        if !world.is_resident(at){unknown=true;continue;}
++        let id=world.get_block(at);
++        let valid=match i{1=>is_head(id),3|4|5|7=>id==block::IRON_BLOCK,_=>id==block::AIR};
++        if !valid{return Evaluation::NoMatch;}
++    }}
++    if unknown{return Evaluation::MissingResident;}
++    let b=cells[7];
++    Evaluation::Match(Candidate{cells,materials:[cells[1],cells[3],cells[4],cells[5],cells[7]],
++        bottom_center:b,spawn:[f64::from(b.x)+0.5,f64::from(b.y)+0.05,f64::from(b.z)+0.5],yaw:0.,pitch:0.,origin:Origin::PlayerCreated})
++}
++/// Java Direction.values() order established against 1.21.1.
++pub const JAVA_DIRECTIONS:[IVec3;6]=[
++    IVec3::new(0,-1,0),IVec3::new(0,1,0),IVec3::new(0,0,-1),
++    IVec3::new(0,0,1),IVec3::new(-1,0,0),IVec3::new(1,0,0)];
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub struct SnowCandidate{
++    pub cells:[IVec3;3],
++    pub bottom_center:IVec3,
++    pub spawn:[f64;3],
++    pub yaw:f32,
++    pub pitch:f32,
++}
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub struct Oriented<T>{
++    pub anchor:IVec3,
++    pub forward:IVec3,
++    pub up:IVec3,
++    pub candidate:T,
++}
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub enum PlacementSearch{
++    NoTrigger,
++    StalePlacement,
++    MissingResident,
++    UnsupportedBoundary,
++    NoMatch,
++    SnowFirst(Oriented<SnowCandidate>),
++    Iron(Oriented<Candidate>),
++}
++fn head_type(id:BlockId)->Option<bool>{
++    if !is_head(id){None}else{Some(id.0>=block::JACK_O_LANTERN_FIRST.0)}
++}
++fn cross(a:IVec3,b:IVec3)->IVec3{IVec3::new(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x)}
++fn shifted(at:IVec3,dx:i32,dy:i32,dz:i32)->Option<IVec3>{
++    Some(IVec3::new(at.x.checked_add(dx)?,at.y.checked_add(dy)?,at.z.checked_add(dz)?))
++}
++fn snow_candidate(w:&World,anchor:IVec3,up:IVec3)->Result<Option<SnowCandidate>,PlacementSearch>{
++    let mut cells=[anchor;3];let mut unknown=false;
++    for row in 0..3{
++        let Some(at)=shifted(anchor,-up.x*row,-up.y*row,-up.z*row)else{return Err(PlacementSearch::UnsupportedBoundary);};
++        if !(0..crate::chunk::WORLD_HEIGHT).contains(&at.y){return Err(PlacementSearch::UnsupportedBoundary);}
++        cells[row as usize]=at;
++        if !w.is_resident(at){unknown=true;continue;}
++        let id=w.get_block(at);
++        if !(if row==0{is_head(id)}else{id==block::SNOW_BLOCK}){return Ok(None);}
++    }
++    if unknown{return Err(PlacementSearch::MissingResident);}
++    let b=cells[2];
++    Ok(Some(SnowCandidate{cells,bottom_center:b,spawn:[f64::from(b.x)+0.5,f64::from(b.y)+0.05,f64::from(b.z)+0.5],yaw:0.,pitch:0.}))
++}
++/// Read-only exact Java order in resident/engine-height scope:
++/// block-type placement trigger; snow before iron; positive 3×3×3
++/// anchor cube X fastest; Direction.values forward outer, up inner.
++/// An earlier potential unknown candidate vetoes later selection, rather
++/// than asserting absence or synchronously loading terrain. No spawn.
++pub fn search_placement(w:&World,placed:IVec3,previous:BlockId,new:BlockId)->PlacementSearch{
++    let Some(next_type)=head_type(new)else{return PlacementSearch::NoTrigger;};
++    if head_type(previous)==Some(next_type){return PlacementSearch::NoTrigger;}
++    if !w.is_resident(placed){return PlacementSearch::MissingResident;}
++    if w.get_block(placed)!=new{return PlacementSearch::StalePlacement;}
++    for snow in [true,false]{
++        // BlockPos.betweenClosed indexes x%3, (index/3)%3, index/9.
++        for z in 0..3{for y in 0..3{for x in 0..3{
++            let Some(anchor)=shifted(placed,x,y,z)else{return PlacementSearch::UnsupportedBoundary;};
++            for forward in JAVA_DIRECTIONS{for up in JAVA_DIRECTIONS{
++                if !orthogonal(forward,up){continue;}
++                if snow{
++                    match snow_candidate(w,anchor,up){
++                        Ok(Some(candidate))=>return PlacementSearch::SnowFirst(Oriented{anchor,forward,up,candidate}),
++                        Ok(None)=>{},Err(e)=>return e,
++                    }
++                }else{
++                    let across=cross(forward,up);
++                    let Some(head)=shifted(anchor,across.x,across.y,across.z)else{return PlacementSearch::UnsupportedBoundary;};
++                    match evaluate(w,head,up,across){
++                        Evaluation::Match(candidate)=>return PlacementSearch::Iron(Oriented{anchor,forward,up,candidate}),
++                        Evaluation::NoMatch=>{},
++                        Evaluation::MissingResident=>return PlacementSearch::MissingResident,
++                        Evaluation::OutOfBounds|Evaluation::InvalidBasis=>return PlacementSearch::UnsupportedBoundary,
++                    }
++                }
++            }}
++        }}}
++    }
++    PlacementSearch::NoMatch
++}
++#[cfg(test)]
++mod tests{
++    use super::*;
++    use crate::chunk::{Chunk,ChunkPos};
++    fn fixture(head:IVec3,up:IVec3,across:IVec3,head_id:BlockId)->World{
++        let mut w=World::new(12101);
++        for row in 0..3{for col in -1..=1{
++            let p=cell(head,up,across,row,col).unwrap();let i=(row*3+col+1)as usize;
++            let id=match i{1=>head_id,3|4|5|7=>block::IRON_BLOCK,_=>block::AIR};
++            w.set_block_quiet(p,id);
++        }}
++        w
++    }
++    #[test]
++    fn golem_exact_candidate_geometry_residency_and_origin_exclusion(){
++        let head=IVec3::new(8,150,8);let mut cases=0;
++        for up in CARDINALS{for across in CARDINALS{
++            if !orthogonal(up,across){continue;}
++            for id in block::CARVED_PUMPKIN_FIRST.0..=block::JACK_O_LANTERN_LAST.0{
++                let mut w=fixture(head,up,across,BlockId(id));let frozen=w.chunk(ChunkPos::new(0,0)).unwrap().blocks().to_vec();
++                let Evaluation::Match(p)=evaluate(&w,head,up,across)else{panic!("geometry {up:?} {across:?} head {id}")};
++                let bottom=cell(head,up,across,2,0).unwrap();assert_eq!(p.bottom_center,bottom);
++                assert_eq!(p.spawn,[f64::from(bottom.x)+0.5,f64::from(bottom.y)+0.05,f64::from(bottom.z)+0.5]);
++                assert_eq!((p.yaw,p.pitch,p.origin),(0.,0.,Origin::PlayerCreated));
++                assert_eq!(p.materials.iter().filter(|&&c|w.get_block(c)==block::IRON_BLOCK).count(),4);
++                assert_eq!(p.cells.iter().filter(|&&c|w.get_block(c)==block::AIR).count(),4);
++                assert_eq!(w.chunk(ChunkPos::new(0,0)).unwrap().blocks(),frozen.as_slice());
++                for i in [0usize,2,6,8]{w.set_block_quiet(p.cells[i],block::STONE);assert_eq!(evaluate(&w,head,up,across),Evaluation::NoMatch);w.set_block_quiet(p.cells[i],block::AIR);}
++                for i in [3usize,4,5,7]{w.set_block_quiet(p.cells[i],block::GOLD_BLOCK);assert_eq!(evaluate(&w,head,up,across),Evaluation::NoMatch);w.set_block_quiet(p.cells[i],block::IRON_BLOCK);}
++                w.set_block_quiet(head,block::PUMPKIN);assert_eq!(evaluate(&w,head,up,across),Evaluation::NoMatch);
++                cases+=1;
++            }
++        }}
++        assert_eq!(cases,192); // oriented candidate tests, not server selector order
++        let h=IVec3::new(15,150,8);let up=IVec3::new(0,1,0);let across=IVec3::new(1,0,0);
++        let mut w=fixture(h,up,across,block::CARVED_PUMPKIN_FIRST);
++        let _=w.remove_chunk(ChunkPos::new(1,0));let count=w.chunk_count();
++        assert_eq!(evaluate(&w,h,up,across),Evaluation::MissingResident);assert_eq!(w.chunk_count(),count);
++        w.insert_chunk(Chunk::new(ChunkPos::new(1,0)));assert_eq!(evaluate(&w,h,up,across),Evaluation::NoMatch);
++        w.set_block_quiet(IVec3::new(16,149,8),block::IRON_BLOCK);assert!(matches!(evaluate(&w,h,up,across),Evaluation::Match(_)));
++        assert_eq!(evaluate(&w,h,up,up),Evaluation::InvalidBasis);
++        assert_eq!(evaluate(&w,IVec3::new(i32::MAX,150,8),up,across),Evaluation::OutOfBounds);
++        assert_eq!(target_gate(Origin::Natural,TargetType::Creeper),TargetGate::Excluded);
++        assert_eq!(target_gate(Origin::PlayerCreated,TargetType::Creeper),TargetGate::Excluded);
++        assert_eq!(target_gate(Origin::PlayerCreated,TargetType::Player),TargetGate::Excluded);
++        assert_eq!(target_gate(Origin::Natural,TargetType::Player),TargetGate::RequiresBaseRules);
++        assert_eq!(target_gate(Origin::PlayerCreated,TargetType::Other),TargetGate::RequiresBaseRules);
++        println!("GOLEM_CREATION_CANDIDATE_OK oriented_head_cases=192 strict_air=1 four_iron=1 plain_head_refused=1 cold_pending=1 no_load=1 pose_exact=1 origin_exclusion=1 mutation=0 server_order=unclaimed runtime_spawn=0");
++    }
++    fn add_iron(w:&mut World,head:IVec3,up:IVec3,across:IVec3,head_id:BlockId){
++        for row in 0..3{for col in -1..=1{
++            let p=cell(head,up,across,row,col).unwrap();let i=(row*3+col+1)as usize;
++            w.set_block_quiet(p,match i{1=>head_id,3|4|5|7=>block::IRON_BLOCK,_=>block::AIR});
++        }}
++    }
++    fn iron(result:PlacementSearch)->Oriented<Candidate>{
++        let PlacementSearch::Iron(found)=result else{panic!("expected iron, got {result:?}")};found
++    }
++    #[test]
++    fn golem_exact_placement_order_snow_priority_and_nearby_head(){
++        let at=IVec3::new(8,150,8);
++        let up=IVec3::new(0,1,0);let down=IVec3::new(0,-1,0);let across=IVec3::new(1,0,0);
++        let carved=block::CARVED_PUMPKIN_FIRST;
++        let mut w=fixture(at,up,across,carved);
++        add_iron(&mut w,IVec3::new(8,150,9),up,across,carved);
++        let frozen=w.chunk(ChunkPos::new(0,0)).unwrap().blocks().to_vec();
++        let found=iron(search_placement(&w,at,block::AIR,carved));
++        assert_eq!(found.candidate.cells[1],at);
++        assert_eq!((found.anchor,found.forward,found.up),(IVec3::new(9,150,8),IVec3::new(0,0,1),up));
++        assert_eq!(w.chunk(ChunkPos::new(0,0)).unwrap().blocks(),frozen.as_slice());
++        assert_eq!(search_placement(&w,at,BlockId(carved.0+1),carved),PlacementSearch::NoTrigger);
++        assert_eq!(search_placement(&w,at,block::AIR,block::PUMPKIN),PlacementSearch::NoTrigger);
++        assert_eq!(search_placement(&w,at,block::AIR,block::JACK_O_LANTERN_FIRST),PlacementSearch::StalePlacement);
++        // A nearby full snow match wins before either iron pattern, even
++        // though its anchor lies later in the positive cube.
++        let sh=IVec3::new(10,151,10);
++        w.set_block_quiet(sh,block::JACK_O_LANTERN_FIRST);
++        w.set_block_quiet(IVec3::new(10,150,10),block::SNOW_BLOCK);
++        w.set_block_quiet(IVec3::new(10,149,10),block::SNOW_BLOCK);
++        let PlacementSearch::SnowFirst(s)=search_placement(&w,at,block::AIR,carved)else{panic!("snow priority")};
++        assert_eq!((s.anchor,s.forward,s.up),(sh,IVec3::new(0,0,-1),up));
++        assert_eq!(s.candidate.spawn,[10.5,149.05,10.5]);
++        // Only block snow qualifies; a snow layer is not a substitute.
++        w.set_block_quiet(IVec3::new(10,149,10),block::SNOW_LAYER);
++        assert_eq!(iron(search_placement(&w,at,block::AIR,carved)).candidate.cells[1],at);
++        // Head of the selected match need not be the placed block.
++        let mut nearby=World::new(12101);
++        nearby.set_block_quiet(at,carved);
++        let other=IVec3::new(8,151,9);add_iron(&mut nearby,other,up,across,block::JACK_O_LANTERN_FIRST);
++        let n=iron(search_placement(&nearby,at,block::AIR,carved));
++        assert_ne!(n.candidate.cells[1],at);assert_eq!(n.candidate.cells[1],other);
++        // Upside-down pattern is accepted as an oriented match; spawn is
++        // the translated bottom-middle cell, not world's lower Y.
++        let inverted=fixture(at,down,across,carved);
++        let i=iron(search_placement(&inverted,at,block::AIR,carved));
++        assert_eq!(i.up,down);assert_eq!(i.candidate.spawn,[8.5,152.05,8.5]);
++        let cold=IVec3::new(15,150,8);let mut partial=World::new(12101);
++        partial.set_block_quiet(cold,carved);let n=partial.chunk_count();
++        assert_eq!(search_placement(&partial,cold,block::AIR,carved),PlacementSearch::MissingResident);assert_eq!(partial.chunk_count(),n);
++        println!("GOLEM_CREATION_SEARCH_OK x_fastest=1 first_direction=1 snow_first=1 snow_layer_refused=1 nearby_head=1 inverted=1 same_type_no_trigger=1 stale_refused=1 cold_pending=1 mutation=0 runtime_spawn=0");
++    }
++
++}
+diff --git a/jogo/src/lib.rs b/jogo/src/lib.rs
+index e71c5c6..0e500f5 100644
+--- a/jogo/src/lib.rs
++++ b/jogo/src/lib.rs
+@@ -17,6 +17,8 @@ pub mod magic_combat_qa;
+ pub mod witch;
+ pub mod slime;
+ pub mod husk;
++#[cfg(feature="qa-golem-creation-plan")] pub mod golem_creation_plan;
++#[cfg(feature="qa-golem-creation-native")] pub mod golem_creation_native_qa;
+ pub mod cave_spider;
+ pub mod tipped_arrow;
+ pub mod lingering;
+diff --git a/jogo/src/render/golem_creation_menu_test.rs b/jogo/src/render/golem_creation_menu_test.rs
+new file mode 100644
+index 0000000..838cb54
+--- /dev/null
++++ b/jogo/src/render/golem_creation_menu_test.rs
+@@ -0,0 +1,100 @@
++// Real menu placement, ordinary construction survival and exclusive GQA1.
++use super::*;
++use crate::{block::{AIR,IRON_BLOCK,STONE},item::{ITEM_CARVED_PUMPKIN,ITEM_STONE},golem_creation_native_qa::{self as native,QA_SLUG,QA_WORLD_MARKER,QA_WORLD_MAGIC}};
++mod fixture{
++    use crate as jogo_voxel;
++    include!("../../examples/dot_qa_golem_creation.rs");
++}
++struct Scratch(PathBuf);
++impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++fn aim(a:&mut App,target:Vec3){
++    let d=target-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
++}
++#[test]
++fn golem_creation_app_menu_head_last_and_private_native_reopen(){
++    let work=std::env::temp_dir().join(format!("tc-golem-create-app-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    std::fs::create_dir(&work).unwrap();let _clean=Scratch(work.clone());
++    let root=work.join("qa-end-nativo");let scene=fixture::prepare(&root).unwrap();let worlds=root.join("mundos");
++    let neighbor=crate::shell::create_world_entry(&worlds,"Controle",82,GameMode::Survival.name()).unwrap();
++    let control_pos=Vec3::new(1.5,150.,1.5);
++    save::save_game(&World::new(82),&save::PlayerSave::new(control_pos,0.,0.,control_pos,SurvivalState::new()),&HashMap::new(),&neighbor.save_path).unwrap();
++    let initial=std::fs::read(&scene.entry.save_path).unwrap();let control_bytes=std::fs::read(&neighbor.save_path).unwrap();
++    let mut app=App::build(AudioEngine::silent_for_test);
++    let menu=|a:&mut App,slug:&str|{
++        a.refresh_worlds_at(&worlds,None,None);assert_eq!(a.worlds.len(),2);
++        a.goto(ShellScreen::Worlds);a.world_selected=a.worlds.iter().position(|e|e.slug==slug).unwrap();
++        assert!(!a.shell_key(KeyCode::Enter));for _ in 0..8{a.shell_after_draw();}
++        assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);assert_eq!(a.current_world.as_ref().unwrap().slug,slug);
++        assert!(a.eco.is_none());
++    };
++    let head=scene.head;let middle=IVec3::new(head.x,head.y-1,head.z);
++    // Same native room in an ordinary process has no creation hook.
++    menu(&mut app,QA_SLUG);assert!(app.golem_creation_session.is_none());
++    assert_eq!(app.world.get_block(middle),IRON_BLOCK);
++    app.use_right(true);
++    assert!(crate::pumpkin::face(app.world.get_block(head)).is_some());
++    assert_eq!(app.world.get_block(middle),IRON_BLOCK);
++    assert_eq!(app.survival.inventory.count_item(ITEM_CARVED_PUMPKIN),0);
++    assert_eq!(std::fs::read(&scene.entry.save_path).unwrap(),initial);
++    // Re-open initial room through the actual menu with the signed root.
++    app.golem_creation_test_root=Some(root.clone());menu(&mut app,QA_SLUG);
++    assert!(app.golem_creation_session.is_some());assert_eq!(app.world.get_block(head),AIR);
++    assert_eq!(app.survival.inventory.count_item(ITEM_CARVED_PUMPKIN),1);
++    let h=raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).unwrap();
++    assert_eq!(h.block,middle);assert_eq!(h.normal,IVec3::new(0,1,0));
++    app.use_right(true);
++    assert_eq!(app.survival.inventory.count_item(ITEM_CARVED_PUMPKIN),0);
++    for y in head.y-2..=head.y{for x in head.x-1..=head.x+1{assert_eq!(app.world.get_block(IVec3::new(x,y,head.z)),AIR);}}
++    let (id,pos)={
++        let session=app.golem_creation_session.as_ref().unwrap();let g=&session.created()[0];assert_eq!(session.created().len(),1);
++        assert_eq!(g.origin(),crate::golem_creation_plan::Origin::PlayerCreated);assert_eq!(g.health(),100.);
++        let mut vertices=Vec::new();app.mob_vertices(&mut vertices,g.display_mob());assert!(!vertices.is_empty());
++        (g.id(),g.pos())
++    };
++    assert!(app.mobs.iter().any(|m|m.id==fixture::ORDINARY_ID));assert!(app.mobs.iter().all(|m|m.id!=id));
++    for p in scene.control{assert_eq!(app.world.get_block(p),STONE);}
++    // Another real ordinary block placement after creation, not test injection.
++    app.player=Player::new(scene.feet);app.survival.inventory.selected=1;
++    let target=scene.extra+IVec3::new(0,-1,0);
++    aim(&mut app,Vec3::new(target.x as f32+0.5,target.y as f32+0.98,target.z as f32+0.5));
++    let h=raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).unwrap();assert_eq!(h.block,target);assert_eq!(h.normal,IVec3::new(0,1,0));
++    app.use_right(true);assert_eq!(app.world.get_block(scene.extra),STONE);assert_eq!(app.survival.inventory.count_item(ITEM_STONE),1);
++    assert_eq!(std::fs::read(&scene.entry.save_path).unwrap(),initial);
++    app.save_and_title();assert_eq!(app.screen,ShellScreen::Title,"{}",app.error_message);
++    let mut encoded=std::fs::read(&scene.entry.save_path).unwrap();assert_eq!(&encoded[..4],b"GQA1");
++    assert!(save::load_game(&scene.entry.save_path).is_err());
++    {
++        let mut outsider=App::build(AudioEngine::silent_for_test);
++        assert!(outsider.load_save_from(&scene.entry.save_path).is_err());assert!(outsider.golem_creation_session.is_none());
++        assert_eq!(std::fs::read(&scene.entry.save_path).unwrap(),encoded);
++    }
++    let decoded=native::open(&encoded).unwrap();assert_eq!(decoded.created.len(),1);
++    let base=save::game_from_bytes(&decoded.base).unwrap();
++    assert_eq!(base.world.get_block(scene.extra),STONE);for p in scene.control{assert_eq!(base.world.get_block(p),STONE);}
++    menu(&mut app,QA_SLUG);
++    let g=&app.golem_creation_session.as_ref().unwrap().created()[0];assert_eq!((g.id(),g.pos(),g.health()),(id,pos,100.));
++    assert_eq!(app.world.get_block(scene.extra),STONE);assert_eq!(app.survival.inventory.count_item(ITEM_STONE),1);
++    assert!(app.mobs.iter().any(|m|m.id==fixture::ORDINARY_ID));assert!(app.mobs.iter().all(|m|m.id!=id));
++    assert!(app.save_game(),"{}",app.error_message);encoded=std::fs::read(&scene.entry.save_path).unwrap();
++    let again=native::open(&encoded).unwrap();assert_eq!(again.created[0].id(),id);
++    assert_eq!(save::game_from_bytes(&again.base).unwrap().world.get_block(scene.extra),STONE);
++    app.swap_to_dimension(Dimension::Infernal);assert_eq!(app.world.dimension,Dimension::Overworld);
++    // Missing room marker cannot fall back to ordinary loading.
++    let marker=scene.entry.dir.join(QA_WORLD_MARKER);std::fs::remove_file(&marker).unwrap();
++    assert!(app.load_save_from(&scene.entry.save_path).is_err());assert_eq!(std::fs::read(&scene.entry.save_path).unwrap(),encoded);
++    assert!(!app.save_game());assert_eq!(std::fs::read(&scene.entry.save_path).unwrap(),encoded);
++    std::fs::write(&marker,QA_WORLD_MAGIC).unwrap();
++    // Deliberate corruption only in scratch fixture: reader refuses and
++    // never rewrites the file. Restore verified bytes for the next proof.
++    let mut bad=encoded.clone();let last=bad.len()-1;bad[last]^=1;
++    std::fs::write(&scene.entry.save_path,&bad).unwrap();
++    assert!(app.load_save_from(&scene.entry.save_path).is_err());assert_eq!(std::fs::read(&scene.entry.save_path).unwrap(),bad);
++    assert!(!app.save_game());assert_eq!(std::fs::read(&scene.entry.save_path).unwrap(),bad);
++    std::fs::write(&scene.entry.save_path,&encoded).unwrap();
++    // Ordinary neighboring world remains ordinary and byte-intact.
++    menu(&mut app,&neighbor.slug);assert!(app.golem_creation_session.is_none());
++    assert_eq!(std::fs::read(&neighbor.save_path).unwrap(),control_bytes);
++    menu(&mut app,QA_SLUG);assert_eq!(app.golem_creation_session.as_ref().unwrap().created()[0].id(),id);
++    assert_eq!(app.world.get_block(scene.extra),STONE);
++    println!("GOLEM_CREATION_APP_OK ordinary_off=1 real_head_placement=1 debit=1 materials_consumed=5 created_origin=1 ordinary_mob_unchanged=1 mesh=1 extra_placement=1 constructions_preserved=3 menu_reopens=2 saves=2 old_reader_refused=1 normal_gqa_refused=1 dimension_refused=1 marker_refused=1 marker_save_refused=1 corruption_refused=1 corrupt_save_preserved=1 neighbor_unchanged=1 source_unchanged_before_save=1");
++}
+diff --git a/jogo/src/render/golem_creation_qa.rs b/jogo/src/render/golem_creation_qa.rs
+new file mode 100644
+index 0000000..25c6cd0
+--- /dev/null
++++ b/jogo/src/render/golem_creation_qa.rs
+@@ -0,0 +1,102 @@
++//! Dedicated authenticated QA room. The native GQA1 envelope is never
++//! accepted by the generic DVXL reader or other profiles.
++use super::*;
++use crate::golem_creation_native_qa::{self as native,CreatedGolem,QA_SEED,QA_SLUG as SLUG,
++    QA_ROOT_MARKER as ROOT_MARKER,QA_WORLD_MARKER as WORLD_MARKER,QA_ROOT_MAGIC as ROOT_MAGIC,QA_WORLD_MAGIC as WORLD_MAGIC};
++const MAX_BYTES:u64=64*1024*1024+4096;
++fn real(p:&Path,dir:bool)->bool{
++    let Ok(m)=p.symlink_metadata()else{return false;};
++    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
++}
++fn marker(p:&Path,magic:&[u8])->bool{
++    real(p,false)&&std::fs::metadata(p).is_ok_and(|m|m.len()==magic.len()as u64)&&std::fs::read(p).ok().as_deref()==Some(magic)
++}
++fn is_room_path(root:&Path,path:&Path)->bool{
++    if path.file_name().and_then(|n|n.to_str())!=Some(crate::shell::WORLD_SAVE_FILE){return false;}
++    let Some(dir)=path.parent()else{return false;};
++    if dir.file_name().and_then(|n|n.to_str())!=Some(SLUG){return false;}
++    dir.parent().and_then(|p|p.canonicalize().ok()).zip(root.join("mundos").canonicalize().ok()).is_some_and(|(a,b)|a==b)
++}
++fn matches_path(root:&Path,path:&Path)->bool{
++    let worlds=root.join("mundos");let room=worlds.join(SLUG);
++    is_room_path(root,path)&&real(root,true)&&real(&worlds,true)&&real(&room,true)&&real(path,false)
++        &&marker(&root.join(ROOT_MARKER),ROOT_MAGIC)&&marker(&room.join(WORLD_MARKER),WORLD_MAGIC)
++        &&path.canonicalize().ok().zip(room.join(crate::shell::WORLD_SAVE_FILE).canonicalize().ok()).is_some_and(|(a,b)|a==b)
++}
++fn read(path:&Path)->Result<Vec<u8>,String>{
++    use std::io::Read;
++    let f=std::fs::File::open(path).map_err(|e|e.to_string())?;
++    if f.metadata().map_err(|e|e.to_string())?.len()>MAX_BYTES{return Err("Snapshot GQA1 grande".into());}
++    let mut bytes=Vec::new();f.take(MAX_BYTES+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
++    if bytes.len()as u64>MAX_BYTES{return Err("Snapshot GQA1 grande".into());}Ok(bytes)
++}
++pub(super) struct Session{
++    root:std::path::PathBuf,path:std::path::PathBuf,
++    created:Vec<CreatedGolem>,last_sha:String,
++}
++impl Session{
++    fn open(root:&Path,path:&Path)->Result<(save::SaveGame,Self),String>{
++        if !matches_path(root,path){return Err("Raiz/sala GQA1 não autenticada".into());}
++        let raw=read(path)?;let snapshot=native::open(&raw).map_err(|e|format!("GQA1: {e:?}"))?;
++        let game=native::scoped_game(&snapshot).map_err(|e|format!("GQA1: {e:?}"))?;
++        Ok((game,Self{root:root.to_owned(),path:path.to_owned(),created:snapshot.created,last_sha:crate::updater::sha256_hex(&raw)}))
++    }
++    pub(super)fn created(&self)->&[CreatedGolem]{&self.created}
++    fn matches(&self,path:&Path,w:&World)->bool{
++        self.path==path&&w.seed==QA_SEED&&w.dimension==Dimension::Overworld&&matches_path(&self.root,path)
++    }
++    fn create(&mut self,w:&mut World,ordinary:&[Mob],placed:IVec3,previous:BlockId,new:BlockId)->Result<[IVec3;9],native::Error>{
++        // A private QA identity sequence; never reserve or reinterpret
++        // an ordinary mob's ID, never claim Java UUID sequence.
++        let id=(91012501..91013501).find(|&id|!ordinary.iter().any(|m|m.id==id)&&!self.created.iter().any(|m|m.id()==id))
++            .ok_or(native::Error::Capacity)?;
++        native::create_in_world(w,ordinary,&mut self.created,placed,previous,new,id)
++    }
++    pub(super)fn persist(&mut self,path:&Path,base:&[u8])->Result<(),String>{
++        use std::io::Write;
++        if self.path!=path||!matches_path(&self.root,path){return Err("Raiz/sala GQA1 não autenticada".into());}
++        let old=read(path)?;
++        if crate::updater::sha256_hex(&old)!=self.last_sha{return Err("Snapshot GQA1 anterior mudou".into());}
++        let prior=native::open(&old).map_err(|e|format!("GQA1 anterior: {e:?}"))?;
++        native::scoped_game(&prior).map_err(|e|format!("GQA1 anterior: {e:?}"))?;
++        let bytes=native::seal(base,&self.created).map_err(|e|format!("GQA1: {e:?}"))?;
++        let round=native::open(&bytes).map_err(|e|format!("GQA1: {e:?}"))?;
++        native::scoped_game(&round).map_err(|e|format!("GQA1: {e:?}"))?;
++        if native::seal(&round.base,&round.created).map_err(|e|format!("GQA1: {e:?}"))?!=bytes{return Err("GQA1 não reabre exatamente".into());}
++        let tmp=path.with_extension("golem-create-qa.tmp");
++        let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e|e.to_string())?;
++        let written=file.write_all(&bytes).and_then(|_|file.sync_all());drop(file);
++        let result=written.map_err(|e|e.to_string()).and_then(|_|{
++            if !matches_path(&self.root,path)||read(path)?!=old{return Err("Snapshot GQA1 anterior mudou".into());}
++            std::fs::rename(&tmp,path).map_err(|e|e.to_string())
++        });
++        if result.is_err(){let _=std::fs::remove_file(&tmp);}
++        result?;self.last_sha=crate::updater::sha256_hex(&bytes);Ok(())
++    }
++}
++impl App{
++    fn golem_creation_root(&self)->Option<&Path>{
++        #[cfg(test)]if let Some(root)=self.golem_creation_test_root.as_deref(){return Some(root);}
++        crate::launch_root::authenticated_general_root("T")
++    }
++    pub(super)fn golem_creation_open_if_room(&self,path:&Path)->Option<Result<(save::SaveGame,Session),String>>{
++        let root=self.golem_creation_root()?;
++        if !is_room_path(root,path){return None;}Some(Session::open(root,path))
++    }
++    pub(super)fn golem_creation_save_compatible(&self)->bool{
++        let (Some(session),Some(entry))=(self.golem_creation_session.as_ref(),self.current_world.as_ref())else{return false;};
++        if self.base_seed!=QA_SEED||self.eco.is_some()||self.city_profile.is_some()
++            ||self.shulker_session.is_some()||self.phantom_timing.is_some()||self.advancement_session.is_some()
++            ||!session.matches(&entry.save_path,&self.world){return false;}
++        #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
++        if self.pearl_test.is_some(){return false;}
++        true
++    }
++    pub(super)fn try_golem_creation(&mut self,placed:IVec3,previous:BlockId,new:BlockId){
++        if crate::pumpkin::face(new).is_none()||!self.golem_creation_save_compatible(){return;}
++        let Some(session)=self.golem_creation_session.as_mut()else{return;};
++        let Ok(cells)=session.create(&mut self.world,&self.mobs,placed,previous,new)else{return;};
++        for at in cells{self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);}
++    }
++}
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index cab5bbf..38541dc 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -2500,6 +2500,8 @@ struct App {
+     advancement_scope:Option<std::path::PathBuf>,
+     advancement_session:Option<crate::advancement_qa::Session>,
+     magic_qa:Option<crate::magic_combat_qa::Trial>,
++    #[cfg(feature="qa-golem-creation-app")] golem_creation_session:Option<golem_creation_qa::Session>,
++    #[cfg(all(test,feature="qa-golem-creation-app"))] golem_creation_test_root:Option<std::path::PathBuf>,
+     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
+     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:Option<pearl_qa_app::Trial>,
+     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test_root:Option<std::path::PathBuf>,
+@@ -2831,6 +2833,8 @@ impl App {
+             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
+             advancement_session:None,
+             magic_qa:None,
++            #[cfg(feature="qa-golem-creation-app")] golem_creation_session:None,
++            #[cfg(all(test,feature="qa-golem-creation-app"))] golem_creation_test_root:None,
+             #[cfg(test)] magic_test_root:None,
+             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:None,
+             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
+@@ -7556,6 +7560,8 @@ impl App {
+                     if placed == crate::block::WITHER_SKULL {
+                         self.try_summon_wither(pos);
+                     }
++                    #[cfg(feature="qa-golem-creation-app")]
++                    self.try_golem_creation(pos,current,placed);
+                     return;
+                 }
+             }
+@@ -9944,6 +9950,8 @@ impl App {
+     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
+     /// Jogador e inventário ficam.
+     fn swap_to_dimension(&mut self, target: Dimension) {
++        #[cfg(feature="qa-golem-creation-app")]
++        if self.golem_creation_session.is_some(){return;} // dedicated Overworld fixture
+         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
+         if self.pearl_test.is_some(){return;} // signed fixture is Overworld only
+         if self.shulker_session.is_some() { return; }
+@@ -10770,6 +10778,11 @@ impl App {
+     fn save_game_with_new_city(
+         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
+     ) -> bool {
++        #[cfg(feature="qa-golem-creation-app")]
++        if self.golem_creation_session.is_some()&&(new_city.is_some()||!self.golem_creation_save_compatible()){
++            self.show_error("NÃO DEU PARA SALVAR","Escopo QA de criação de golem inválido.".into(),ShellScreen::Paused);
++            return false;
++        }
+         #[cfg(all(test,feature="qa-pearl-kinematics",not(feature="qa-pearl-flight-envelope")))]
+         if self.pearl_test.as_ref().is_some_and(|t|t.has_flights()){
+             return false; // QA flight has no save schema yet; never silently lose it.
+@@ -11019,17 +11032,26 @@ impl App {
+             }
+         }
+         let mut native_profile = None;
++        #[cfg(feature="qa-golem-creation-app")]
++        let golem_result=self.golem_creation_session.as_mut().map(|session|{
++            let base=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
++                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
++            session.persist(&save_path,&base)
++        });
++        #[cfg(not(feature="qa-golem-creation-app"))]
++        let golem_result:Option<Result<(),String>>=None;
+         #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
+-        let pearl_result=self.pearl_test.as_mut().map(|trial|{
++        let pearl_result=if golem_result.is_some(){None}else{self.pearl_test.as_mut().map(|trial|{
+             if new_city.is_some(){return Err("Bancadas incompatíveis".into());}
+             let root=self.pearl_test_root.as_ref().ok_or("Raiz QA de pérola ausente")?;
+             let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                 &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+             trial.persist(root,&save_path,&bytes)
+-        });
++        })};
+         #[cfg(not(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime")))]
+         let pearl_result:Option<Result<(),String>>=None;
+-        let result = if let Some(result)=pearl_result { result }
++        let result = if let Some(result)=golem_result {result}
++        else if let Some(result)=pearl_result { result }
+         else if let Some(proof) = new_city {
+             let Some(entry) = self.current_world.as_ref() else {
+                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
+@@ -11174,7 +11196,16 @@ impl App {
+         let mut advancement_session=None;
+         #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
+         let mut loaded_pearl=None;
+-        let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
++        #[cfg(feature="qa-golem-creation-app")]
++        let mut golem_creation_session=None;
++        #[cfg(feature="qa-golem-creation-app")]
++        let golem_result=self.golem_creation_open_if_room(path).map(|result|result.map(|(game,session)|{
++            golem_creation_session=Some(session);(None,None,game)
++        }));
++        #[cfg(not(feature="qa-golem-creation-app"))]
++        let golem_result=None;
++        let loaded=if let Some(result)=golem_result {result}
++        else if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
+             && crate::phantom_arena::is_clock_save(path,p))
+         {
+             if natural {
+@@ -11277,6 +11308,8 @@ impl App {
+                 self.replace_city_profile(profile);
+                 self.shulker_session=shulker_session;
+                 self.advancement_session=advancement_session;
++                #[cfg(feature="qa-golem-creation-app")]
++                {self.golem_creation_session=golem_creation_session;}
+                 #[cfg(feature="qa-husk-fresh-evidence")]
+                 {self.husk_fresh_trial=self.reopened_fresh_husk(path,loaded.base_seed);}
+                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
+@@ -14572,6 +14605,13 @@ impl App {
+             }
+             self.mob_vertices(&mut out, mob);
+         }
++        #[cfg(feature="qa-golem-creation-app")]
++        if let Some(session)=&self.golem_creation_session{
++            for golem in session.created(){
++                let mob=golem.display_mob();
++                if (mob.pos-self.player.pos).length()<=80.{self.mob_vertices(&mut out,mob);}
++            }
++        }
+         // Corda: linha com barriga do pescoco do mob ate a ancora
+         // (mao do jogador ou no na cerca), reusando a linha da vara.
+         {
+@@ -25936,3 +25976,5 @@ fn mansao_app_moradores_saque_save_reabre(){
+     assert_eq!(again.chests[&chest],remaining);
+     println!("MANSION_APP_MNS1_OK spawned={m} living={} dead=1 damaged=1 totem=1 loot_once=1 reopens=2",m-1);
+ }
++
++#[cfg(feature="qa-golem-creation-app")] mod golem_creation_qa;
+diff --git a/jogo/src/render/shell_ui.rs b/jogo/src/render/shell_ui.rs
+index bbbcc09..0a37243 100644
+--- a/jogo/src/render/shell_ui.rs
++++ b/jogo/src/render/shell_ui.rs
+@@ -891,6 +891,8 @@ impl App {
+     fn new_game_with_initial(&mut self, seed:u64, mode:GameMode,
+         (spawn_x,spawn_y,spawn_z):(i32,i32,i32), initial:Option<Vec<crate::chunk::Chunk>>) {
+         self.magic_qa=None;
++        #[cfg(feature="qa-golem-creation-app")]
++        {self.golem_creation_session=None;}
+         #[cfg(feature="qa-pearl-runtime")]
+         {self.pearl_test=None;}
+         #[cfg(feature="qa-husk-fresh-evidence")]
+@@ -2713,3 +2715,7 @@ mod natural_spring_menu_tests {
+         println!("SPRING_PILOT_APP_OK seed={seed} writes={} edited={} reopens=2 cold=1 control_unchanged=1",writes.len(),expected.len());
+     }
+ }
++
++#[cfg(all(test,feature="qa-golem-creation-app"))]
++#[path="golem_creation_menu_test.rs"]
++mod golem_creation_menu_test;
