@@ -1,0 +1,145 @@
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index 4c749df..023bcb1 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -20,6 +20,8 @@ path = "examples/qa_pearl_runtime_stage.rs"
+ required-features = ["qa-pearl-runtime"]
+ 
+ [features]
++# Read-only iron golem pattern/origin evidence; no spawn/save hook.
++qa-golem-creation-plan = []
+ # Approximate Muse natural birch/nests: explicit disposable QA only.
+ qa-natural-bees = []
+ # Exact row-local flower transition scan, opt-in until measured.
+diff --git a/jogo/src/golem_creation_plan.rs b/jogo/src/golem_creation_plan.rs
+new file mode 100644
+index 0000000..b655857
+--- /dev/null
++++ b/jogo/src/golem_creation_plan.rs
+@@ -0,0 +1,114 @@
++//! Read-only evaluation of one oriented Java 1.21.1 iron-golem pattern.
++//! Does NOT select the server search order, load chunks, consume, spawn,
++//! alter AI, or serialize origin. Residency unknown is not air.
++use crate::{block::{self,BlockId},math::IVec3,world::World};
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum Origin{Natural,PlayerCreated}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum TargetType{Player,Creeper,Other}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum TargetGate{Excluded,RequiresBaseRules}
++/// Exact Java type exclusion only, not a complete goal/anger decision.
++pub fn target_gate(origin:Origin,target:TargetType)->TargetGate{
++    if target==TargetType::Creeper||(origin==Origin::PlayerCreated&&target==TargetType::Player){
++        TargetGate::Excluded
++    }else{TargetGate::RequiresBaseRules}
++}
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub struct Candidate{
++    /// All nine cells of the full pattern; no event ordering claim.
++    pub cells:[IVec3;9],
++    /// Five non-air materials (head + four iron).
++    pub materials:[IVec3;5],
++    pub bottom_center:IVec3,
++    /// Exact observed Java coordinate, retained in f64.
++    pub spawn:[f64;3],
++    pub yaw:f32,
++    pub pitch:f32,
++    pub origin:Origin,
++}
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub enum Evaluation{InvalidBasis,OutOfBounds,MissingResident,NoMatch,Match(Candidate)}
++pub const CARDINALS:[IVec3;6]=[IVec3::new(1,0,0),IVec3::new(-1,0,0),IVec3::new(0,1,0),IVec3::new(0,-1,0),IVec3::new(0,0,1),IVec3::new(0,0,-1)];
++fn orthogonal(a:IVec3,b:IVec3)->bool{
++    CARDINALS.contains(&a)&&CARDINALS.contains(&b)&&a.x*b.x+a.y*b.y+a.z*b.z==0
++}
++fn cell(head:IVec3,up:IVec3,across:IVec3,row:i32,col:i32)->Option<IVec3>{
++    Some(IVec3::new(head.x.checked_add(across.x*col-up.x*row)?,
++        head.y.checked_add(across.y*col-up.y*row)?,head.z.checked_add(across.z*col-up.z*row)?))
++}
++fn is_head(id:BlockId)->bool{
++    (block::CARVED_PUMPKIN_FIRST.0..=block::JACK_O_LANTERN_LAST.0).contains(&id.0)
++}
++/// The exact full depth-1 pattern (~ air, ^ carved/jack, # iron):
++/// ~^~
++/// ###
++/// ~#~
++/// Evaluates this candidate only, without assuming engine search order.
++pub fn evaluate(world:&World,head:IVec3,up:IVec3,across:IVec3)->Evaluation{
++    if !orthogonal(up,across){return Evaluation::InvalidBasis;}
++    let mut cells=[head;9];let mut unknown=false;
++    for row in 0..3{for col in -1..=1{
++        let Some(at)=cell(head,up,across,row,col)else{return Evaluation::OutOfBounds;};
++        if !(0..crate::chunk::WORLD_HEIGHT).contains(&at.y){return Evaluation::OutOfBounds;}
++        let i=(row*3+col+1)as usize;cells[i]=at;
++        if !world.is_resident(at){unknown=true;continue;}
++        let id=world.get_block(at);
++        let valid=match i{1=>is_head(id),3|4|5|7=>id==block::IRON_BLOCK,_=>id==block::AIR};
++        if !valid{return Evaluation::NoMatch;}
++    }}
++    if unknown{return Evaluation::MissingResident;}
++    let b=cells[7];
++    Evaluation::Match(Candidate{cells,materials:[cells[1],cells[3],cells[4],cells[5],cells[7]],
++        bottom_center:b,spawn:[f64::from(b.x)+0.5,f64::from(b.y)+0.05,f64::from(b.z)+0.5],yaw:0.,pitch:0.,origin:Origin::PlayerCreated})
++}
++#[cfg(test)]
++mod tests{
++    use super::*;
++    use crate::chunk::{Chunk,ChunkPos};
++    fn fixture(head:IVec3,up:IVec3,across:IVec3,head_id:BlockId)->World{
++        let mut w=World::new(12101);
++        for row in 0..3{for col in -1..=1{
++            let p=cell(head,up,across,row,col).unwrap();let i=(row*3+col+1)as usize;
++            let id=match i{1=>head_id,3|4|5|7=>block::IRON_BLOCK,_=>block::AIR};
++            w.set_block_quiet(p,id);
++        }}
++        w
++    }
++    #[test]
++    fn golem_exact_candidate_geometry_residency_and_origin_exclusion(){
++        let head=IVec3::new(8,150,8);let mut cases=0;
++        for up in CARDINALS{for across in CARDINALS{
++            if !orthogonal(up,across){continue;}
++            for id in block::CARVED_PUMPKIN_FIRST.0..=block::JACK_O_LANTERN_LAST.0{
++                let mut w=fixture(head,up,across,BlockId(id));let frozen=w.chunk(ChunkPos::new(0,0)).unwrap().blocks().to_vec();
++                let Evaluation::Match(p)=evaluate(&w,head,up,across)else{panic!("geometry {up:?} {across:?} head {id}")};
++                let bottom=cell(head,up,across,2,0).unwrap();assert_eq!(p.bottom_center,bottom);
++                assert_eq!(p.spawn,[f64::from(bottom.x)+0.5,f64::from(bottom.y)+0.05,f64::from(bottom.z)+0.5]);
++                assert_eq!((p.yaw,p.pitch,p.origin),(0.,0.,Origin::PlayerCreated));
++                assert_eq!(p.materials.iter().filter(|&&c|w.get_block(c)==block::IRON_BLOCK).count(),4);
++                assert_eq!(p.cells.iter().filter(|&&c|w.get_block(c)==block::AIR).count(),4);
++                assert_eq!(w.chunk(ChunkPos::new(0,0)).unwrap().blocks(),frozen.as_slice());
++                for i in [0usize,2,6,8]{w.set_block_quiet(p.cells[i],block::STONE);assert_eq!(evaluate(&w,head,up,across),Evaluation::NoMatch);w.set_block_quiet(p.cells[i],block::AIR);}
++                for i in [3usize,4,5,7]{w.set_block_quiet(p.cells[i],block::GOLD_BLOCK);assert_eq!(evaluate(&w,head,up,across),Evaluation::NoMatch);w.set_block_quiet(p.cells[i],block::IRON_BLOCK);}
++                w.set_block_quiet(head,block::PUMPKIN);assert_eq!(evaluate(&w,head,up,across),Evaluation::NoMatch);
++                cases+=1;
++            }
++        }}
++        assert_eq!(cases,192); // oriented candidate tests, not server selector order
++        let h=IVec3::new(15,150,8);let up=IVec3::new(0,1,0);let across=IVec3::new(1,0,0);
++        let mut w=fixture(h,up,across,block::CARVED_PUMPKIN_FIRST);
++        let _=w.remove_chunk(ChunkPos::new(1,0));let count=w.chunk_count();
++        assert_eq!(evaluate(&w,h,up,across),Evaluation::MissingResident);assert_eq!(w.chunk_count(),count);
++        w.insert_chunk(Chunk::new(ChunkPos::new(1,0)));assert_eq!(evaluate(&w,h,up,across),Evaluation::NoMatch);
++        w.set_block_quiet(IVec3::new(16,149,8),block::IRON_BLOCK);assert!(matches!(evaluate(&w,h,up,across),Evaluation::Match(_)));
++        assert_eq!(evaluate(&w,h,up,up),Evaluation::InvalidBasis);
++        assert_eq!(evaluate(&w,IVec3::new(i32::MAX,150,8),up,across),Evaluation::OutOfBounds);
++        assert_eq!(target_gate(Origin::Natural,TargetType::Creeper),TargetGate::Excluded);
++        assert_eq!(target_gate(Origin::PlayerCreated,TargetType::Creeper),TargetGate::Excluded);
++        assert_eq!(target_gate(Origin::PlayerCreated,TargetType::Player),TargetGate::Excluded);
++        assert_eq!(target_gate(Origin::Natural,TargetType::Player),TargetGate::RequiresBaseRules);
++        assert_eq!(target_gate(Origin::PlayerCreated,TargetType::Other),TargetGate::RequiresBaseRules);
++        println!("GOLEM_CREATION_CANDIDATE_OK oriented_head_cases=192 strict_air=1 four_iron=1 plain_head_refused=1 cold_pending=1 no_load=1 pose_exact=1 origin_exclusion=1 mutation=0 server_order=unclaimed runtime_spawn=0");
++    }
++}
+diff --git a/jogo/src/lib.rs b/jogo/src/lib.rs
+index e71c5c6..0a2b240 100644
+--- a/jogo/src/lib.rs
++++ b/jogo/src/lib.rs
+@@ -17,6 +17,7 @@ pub mod magic_combat_qa;
+ pub mod witch;
+ pub mod slime;
+ pub mod husk;
++#[cfg(feature="qa-golem-creation-plan")] pub mod golem_creation_plan;
+ pub mod cave_spider;
+ pub mod tipped_arrow;
+ pub mod lingering;

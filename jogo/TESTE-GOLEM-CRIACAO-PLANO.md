@@ -1,0 +1,12 @@
+# Iron golem creation: candidate evidence, no runtime spawn
+
+Java 1.21.1 factual audit of official mappings and server behavior in memory; no server JAR, code or artwork retained/distributed. Mojang public https://www.minecraft.net/en-us/article/iron-golem confirms four iron in T and carved pumpkin or jack-o-lantern. Yarn1.21.1+build.3 documents CarvedPumpkinBlock pattern, IronGolemEntity PlayerCreated tracked bit and method names. The exact independent factual audit established:
+
+- FULL iron depth1 pattern 3×3: top air/head/air, middle iron/iron/iron, bottom air/iron/air. Air means BlockState.isAir(), not non-solid; head is carved pumpkin or jack-o-lantern. Base dispenser pattern uses wildcard for top center, not the full head check.
+- Pattern match supports perpendicular forward/up directions; transform anchored by row/column. Spawn center at bottom-middle cell + (0.5, 0.05, 0.5), yaw/pitch zero. All nine cells are cleared by Java in its later creation transaction; five are non-air materials.
+- PlayerCreated bit 0 is persisted in its native entity NBT boolean. Player-created golem cannot attack any player type; any iron golem excludes creepers. Other target admission depends on base/goal/anger rules.
+- Java placement only triggers when block type changes and checks snow pattern before iron; pattern search may find a nearby match not tied to the newly placed head. Exact selector order/trigger and snow handling are not implemented by this candidate-only API.
+
+QA feature `qa-golem-creation-plan` is a pure resident-world evaluator of a requested orientation, returning MissingResident instead of manufacturing air/loading terrain; no mutation, consumption, new mob registration, AI, save version, player-created persistence, trigger hook or global activation. 192 geometric head/axis cases, strict air/material refusal, invalid basis/bounds, cross-chunk pending and target-type gate; existing game feature-off unchanged.
+
+Current Rust village archive persists only id/pose/health/home. Decoder treats any old kind byte other than 1 as Villager, so reusing it for PlayerCreated is unsafe. New native explicit flag/version is required, preserving legacy bytes and refusing malformed/unscoped new saves; no version allocated here. Current village AI chases hostiles with fixed home; not a substitute for player-created goal/anger or Java village sensor scheduler. No package/main/release changes.
