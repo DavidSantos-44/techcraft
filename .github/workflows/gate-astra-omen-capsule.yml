@@ -1,0 +1,35 @@
+name: QA Astra Omen capsule
+on:
+  push:
+    branches: [dot/qa-astra-omen-capsule]
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exact active phases / old CAM1 reader
+        run: |
+          $env:TECHCRAFT_TEST_OMN1_PATH = Join-Path $env:RUNNER_TEMP 'omen-capsule-qa.dvxl'
+          $out = cargo test --locked --features qa-omen-app --lib omn1_exact_phase_and_legacy_bytes -- --nocapture --test-threads=1 | Tee-Object -FilePath "$env:RUNNER_TEMP/omn1-core.txt"
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0 -or -not ($out -cmatch '^(test .* \.\.\. )?OMN1_CORE_OK exact4 malformed7 legacy_identical1$')) { throw 'New capsule test failed' }
+          $out = cargo test --locked --features qa-camaras --lib omn1_old_reader_rejects_tag2_fixture -- --nocapture --test-threads=1 | Tee-Object -FilePath "$env:RUNNER_TEMP/omn1-old.txt"
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0 -or -not ($out -cmatch '^(test .* \.\.\. )?OMN1_OLD_READER_OK refused1 legacy_identical1$')) { throw 'Old reader rejection failed' }
+          Remove-Item Env:TECHCRAFT_TEST_OMN1_PATH
+      - name: App Bad/Raid/Trial save and title, reopen and milk
+        run: |
+          $out = cargo test --locked --features render,audio,qa-omen-app --lib omen_app_ -- --nocapture --test-threads=1 | Tee-Object -FilePath "$env:RUNNER_TEMP/omn1-app.txt"
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0 -or -not ($out -cmatch '^(test .* \.\.\. )?OMN1_APP_RAID_OK captain1 direct0 cancel1 debit1 wait599 expiry600 actual_owner3 milk32 active_reopens2 empty_reopen1 outside_refused1 portal_refused1 control_unchanged1$') -or -not ($out -cmatch '^(test .* \.\.\. )?OMN1_APP_TRIAL_OK trial17999 preserved1 active_reopen1 milk32 legacy_clocks0 control_unchanged1$')) { throw 'Active App save/title/reopen failed' }

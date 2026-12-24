@@ -10046,7 +10046,7 @@ impl App {
     /// portal correspondente do outro lado ou constrói um 4x5 novo lá.
     fn travel_through_portal(&mut self) {
         #[cfg(feature="qa-omen-app")]
-        if self.omen_app.as_ref().is_some_and(|q|q.omen.phase()!=crate::omen_qa::Phase::None){return;}
+        if self.omen_app.is_some(){return;}
         if self.shulker_session.is_some() { return; }
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
@@ -10080,7 +10080,7 @@ impl App {
     /// chegada); portal de saída da final -> spawn do principal.
     fn travel_through_final_portal(&mut self) {
         #[cfg(feature="qa-omen-app")]
-        if self.omen_app.as_ref().is_some_and(|q|q.omen.phase()!=crate::omen_qa::Phase::None){return;}
+        if self.omen_app.is_some(){return;}
         if self.shulker_session.is_some() { return; }
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
@@ -10786,9 +10786,12 @@ impl App {
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
         #[cfg(feature="qa-omen-app")]
-        if self.omen_app.as_ref().is_some_and(|q|q.omen.phase()!=crate::omen_qa::Phase::None){
-            self.show_error("QA AGOURO: ESTADO NÃO PERSISTIDO","Bancada interna: fase ativa sem codec; o arquivo anterior foi mantido.".into(),ShellScreen::Paused);
-            return false;
+        if let Some(q)=self.omen_app.as_ref(){
+            if !crate::omen_qa::signed_world(&self.world){
+                self.show_error("QA AGOURO: RAIZ INVÁLIDA","Bancada interna: origem residente deixou de ser válida; arquivo anterior mantido.".into(),ShellScreen::Paused);
+                return false;
+            }
+            self.world.camaras.saved_omen=q.snapshot();
         }
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
@@ -11167,7 +11170,7 @@ impl App {
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
         #[cfg(feature="qa-omen-app")]
-        if self.omen_app.as_ref().is_some_and(|q|q.omen.phase()!=crate::omen_qa::Phase::None){return Err("QA agouro ativo sem codec; sessão mantida".into());}
+        if self.omen_app.as_ref().is_some_and(|q|q.omen.phase()!=crate::omen_qa::Phase::None){return Err("QA agouro ativo: salve e volte ao título antes de trocar a sessão".into());}
         self.bow_draw.cancel();
         self.eating.cancel();
         self.shield.cancel();
@@ -11221,6 +11224,14 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-omen-app")]
+                let omen_session={
+                    let scope=omen_app_qa::open_authenticated(path,&loaded.world);
+                    #[cfg(all(test,feature="qa-omen-app"))]
+                    let scope=if let Some(root)=self.omen_test_root.as_ref(){omen_app_qa::open_for_root(root,path,&loaded.world)}else{scope};
+                    if loaded.others.iter().any(|d|d.world.camaras.saved_omen.is_some())||loaded.world.camaras.saved_omen.is_some()&&scope.is_none(){return Err("OMN1 só abre no Overworld ativo da bancada T assinada".into());}
+                    scope
+                };
                 #[cfg(feature = "qa-cat-arena")]
                 let cat_session = self.load_cat_qa(path, &loaded.world)?;
                 let natural_session = natural_day_fraction.is_some();
@@ -11269,9 +11280,7 @@ impl App {
                 #[cfg(feature="qa-husk-fresh-evidence")]
                 {self.husk_fresh_trial=self.reopened_fresh_husk(path,loaded.base_seed);}
                 #[cfg(feature="qa-omen-app")]
-                { self.omen_app=omen_app_qa::open_authenticated(path,&loaded.world); }
-                #[cfg(all(test,feature="qa-omen-app"))]
-                if let Some(root)=self.omen_test_root.as_ref(){self.omen_app=omen_app_qa::open_for_root(root,path,&loaded.world);}
+                { self.omen_app=omen_session; }
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){

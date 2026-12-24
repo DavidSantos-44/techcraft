@@ -1320,6 +1320,8 @@ fn game_to_bytes_with_discoveries_inner(
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave, packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
     validate_live_hives_mode(packed,Some(player),world,extras,others)?;
+    #[cfg(feature="qa-omen-app")]
+    camaras::validate_live_omen(world,others)?;
     let encoded=if progress.known.is_empty() && progress.criteria.is_empty() { None }
         else { Some(progress.encode().ok_or(SaveError::CorruptChunk)?) };
     let base=game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref(),packed);

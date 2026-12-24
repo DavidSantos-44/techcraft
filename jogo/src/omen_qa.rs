@@ -1,5 +1,5 @@
 //! Omen state machine for the existing isolated QA feature (Java 1.21.1).
-//! ONE clock owned by the caller, never Native save or App. Evidence:
+//! ONE clock owned by the caller. Isolated optional CAM1 capsule under qa-omen-app. Evidence:
 //! official Java 1.21 launch notes: Ominous Bottle grants 100 min,
 //! Raid Omen 30 s at acquisition position, Trial Omen 15 min per level;
 //! milk cancels Raid Omen. No new ItemIds or save versions.
@@ -24,6 +24,40 @@ pub enum Phase {
     Bad{level:u8,ticks:u32},
     Raid{level:u8,ticks:u16,origin:Vec3,center:IVec3},
     Trial{level:u8,ticks:u32},
+}
+
+/// Positive snapshot from one signed QA session. No ordinary save state.
+#[cfg(feature="qa-omen-app")]
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct SavedOmen{pub phase:Phase,pub captain_claimed:bool}
+#[cfg(feature="qa-omen-app")]
+pub(crate) const APP_SEED:u64=1000;
+#[cfg(feature="qa-omen-app")]
+pub(crate) const APP_MARK:IVec3=IVec3::new(1,140,1);
+#[cfg(feature="qa-omen-app")]
+pub(crate) fn signed_world(w:&World)->bool{
+    w.seed==APP_SEED&&w.dimension==crate::dimension::Dimension::Overworld&&w.is_resident(APP_MARK)&&w.get_block(APP_MARK)==crate::block::GOLD_BLOCK
+}
+#[cfg(feature="qa-omen-app")]
+impl SavedOmen{
+    /// Level I only. No inferred natural amplifier; no zero/expired clock.
+    /// Acquisition center is deterministic even if the village is unloaded
+    /// or its villagers have died (the expiry adapter rechecks admission).
+    pub(crate) fn restore(self,w:&World)->Option<Omen>{
+        if !signed_world(w){return None;}
+        let valid=match self.phase{
+            Phase::None=>self.captain_claimed,
+            Phase::Bad{level:1,ticks} => (1..=BAD_TICKS).contains(&ticks),
+            Phase::Trial{level:1,ticks} => (1..=TRIAL_TICKS_PER_LEVEL).contains(&ticks),
+            Phase::Raid{level:1,ticks,origin,center} => (1..=RAID_TICKS).contains(&ticks)
+                && origin.x.is_finite()&&origin.y.is_finite()&&origin.z.is_finite()
+                && origin.x.abs()<=30_000_000.&&origin.z.abs()<=30_000_000.
+                && (0.0..crate::chunk::WORLD_HEIGHT as f32).contains(&origin.y)
+                && w.cerco.qa_omen_center_for_origin(w,origin)==Some(center),
+            _=>false,
+        };
+        valid.then_some(Omen{phase:self.phase})
+    }
 }
 
 /// No second independent Bad/Raid/Trial timer. Private storage prevents

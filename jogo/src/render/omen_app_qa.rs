@@ -1,14 +1,12 @@
 //! Internal App proof only. No package enables qa-omen-app. One Omen,
 //! advanced at the existing completed farm-loop tick, not a new clock.
 use super::*;
-use crate::{omen_qa::{Omen,Phase,Expired},camara_desafio as cd};
-const SEED:u64=1000;
+use crate::{omen_qa::{Omen,Phase,Expired,SavedOmen,APP_SEED as SEED,APP_MARK as MARK,signed_world},camara_desafio as cd};
 const SLUG:&str="qa-agouro-compartilhado";
 const ROOT_MARKER:&str="qa-omen-app-root.txt";
 const WORLD_MARKER:&str="qa-omen-app-world.txt";
 const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP ROOT 1\n";
 const WORLD_MAGIC:&[u8]=b"TECHCRAFT QA OMEN APP WORLD 1\n";
-const MARK:IVec3=IVec3::new(1,140,1);
 const CAPTAIN_ID:u64=91015601;
 #[derive(Default)]
 pub(super) struct Session{pub(super) omen:Omen,captain_claimed:bool}
@@ -22,11 +20,18 @@ pub(super) fn open_authenticated(path:&Path,w:&World)->Option<Session>{open_for_
 pub(super) fn open_for_root(root:&Path,path:&Path,w:&World)->Option<Session>{
     let worlds=root.join("mundos");let dir=worlds.join(SLUG);let expected=dir.join(crate::shell::WORLD_SAVE_FILE);
     if !real(root,true)||!real(&worlds,true)||!real(&dir,true)||!real(path,false)||!real(&expected,false)||!path.canonicalize().is_ok_and(|p|expected.canonicalize().is_ok_and(|e|p==e))
-        ||!marker(&root.join(ROOT_MARKER),ROOT_MAGIC)||!marker(&dir.join(WORLD_MARKER),WORLD_MAGIC)||w.seed!=SEED||w.dimension!=Dimension::Overworld
-        ||!w.is_resident(MARK)||w.get_block(MARK)!=crate::block::GOLD_BLOCK||w.camaras.pressagio||w.camaras.agouro!=0||w.cerco.pressagio!=0.{return None;}
+        ||!marker(&root.join(ROOT_MARKER),ROOT_MAGIC)||!marker(&dir.join(WORLD_MARKER),WORLD_MAGIC)||!signed_world(w)
+        ||w.camaras.pressagio||w.camaras.agouro!=0||w.cerco.pressagio!=0.{return None;}
+    if let Some(saved)=w.camaras.saved_omen{
+        return Some(Session{omen:saved.restore(w)?,captain_claimed:saved.captain_claimed});
+    }
     Some(Session::default())
 }
 impl Session{
+    pub(super) fn snapshot(&self)->Option<SavedOmen>{
+        let phase=self.omen.phase();
+        (phase!=Phase::None||self.captain_claimed).then_some(SavedOmen{phase,captain_claimed:self.captain_claimed})
+    }
     /// Only the prepared level-I captain, never a natural RNG roll.
     pub(super) fn captain_drop(&mut self,m:&Mob,raid:&crate::cerco::Estado,r:&ItemRegistry)->Option<ItemStack>{
         if m.id!=CAPTAIN_ID||self.captain_claimed{return None;}
@@ -103,15 +108,24 @@ mod tests{
         app.mouse_right=true;app.use_right(true);for _ in 0..31{app.drink_tick(0.05);}assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),1);app.drink_tick(0.05);
         assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),0);assert_eq!(app.survival.inventory.count_item(ITEM_GLASS_BOTTLE),0);
         assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Bad{level:1,ticks:120000});
-        // Explicit private no-codec failure before any save mutation.
-        assert!(!app.save_game());assert_eq!(std::fs::read(&entry.save_path).unwrap(),before);app.screen=ShellScreen::Playing;
+        // Real save+exit to title while Bad is active, no stuck menu.
         assert!(app.load_save_from(&control.save_path).is_err());app.travel_through_portal();assert_eq!(app.world.dimension,Dimension::Overworld);
+        app.save_and_title();assert_eq!(app.screen,ShellScreen::Title);assert!(app.omen_app.is_none());
+        let bad_bytes=std::fs::read(&entry.save_path).unwrap();assert_ne!(bad_bytes,before);
+        let mut outsider=App::build(AudioEngine::silent_for_test);
+        assert!(outsider.load_save_from(&entry.save_path).is_err());assert_eq!(std::fs::read(&entry.save_path).unwrap(),bad_bytes);
+        app.open_world(entry.clone());assert_eq!(app.screen,ShellScreen::Playing);app.eco=None;app.grabbed=true;
         assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Bad{level:1,ticks:120000});
+        assert!(app.omen_app.as_ref().unwrap().captain_claimed);
+        assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),0);
         let acquired=pos(c,2.);app.player.pos=acquired;app.tick_omen_app_once();assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Raid{level:1,ticks:600,origin:acquired,center:c});
         // The same method is the sole completed tick owner. Advance some
         // explicit completed ticks, prove the actual App loop below, not
         // wall-clock equivalence for unconstrained frame times.
         app.player.pos=far;for _ in 0..598{app.tick_omen_app_once();}assert!(app.world.cerco.invasao.is_none());
+        app.save_and_title();assert_eq!(app.screen,ShellScreen::Title);
+        app.open_world(entry.clone());assert_eq!(app.screen,ShellScreen::Playing);app.eco=None;
+        assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Raid{level:1,ticks:2,origin:acquired,center:c});
         app.mouse_right=false;app.farm_acc=0.;app.update(0.025);assert!(matches!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Raid{ticks:2,..}));
         app.update(0.025);assert!(matches!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Raid{ticks:1,..}));assert!(app.world.cerco.invasao.is_none());
         app.update(0.05);assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::None);assert_eq!(app.world.cerco.invasao.unwrap().centro,c);
@@ -125,7 +139,27 @@ mod tests{
         assert!(app.save_game());let mut reopened=App::build(AudioEngine::silent_for_test);reopened.omen_test_root=Some(binding.root().to_owned());reopened.current_world=Some(entry.clone());reopened.load_save_from(&entry.save_path).unwrap();
         assert!(reopened.omen_app.is_some());assert_eq!(reopened.omen_app.as_ref().unwrap().omen.phase(),Phase::None);assert_eq!(reopened.world.cerco.invasao.unwrap().centro,c);
         assert_eq!(std::fs::read(&control.save_path).unwrap(),ctrl);
-        println!("OMEN_APP_RAID_OK captain1 direct0 cancel1 debit1 wait599 expiry600 actual_owner3 milk32 save_refused1 reload_refused1 portal_refused1 empty_reopen1 control_unchanged1");
+        println!("OMN1_APP_RAID_OK captain1 direct0 cancel1 debit1 wait599 expiry600 actual_owner3 milk32 active_reopens2 empty_reopen1 outside_refused1 portal_refused1 control_unchanged1");
+        // Actual shared chamber adapter in the same authenticated App.
+        let(cp,y,mirror)=cd::plano(SEED,0,0);let mut ch=Chunk::new(cp);cd::gerar(SEED,&mut ch);ch.edited=true;
+        app.world.insert_chunk(ch);let mat=IVec3::new(cp.x*16+if mirror{7}else{8},y+1,cp.z*16+5);
+        app.player.pos=Vec3::new(mat.x as f32+0.5,mat.y as f32,mat.z as f32+2.5);
+        assert!(detected(&app.world,&app.player));
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,cd::PRESSAGIO,1));app.mouse_right=true;app.grabbed=true;app.screen=ShellScreen::Playing;
+        app.use_right(true);for _ in 0..32{app.drink_tick(0.05);}
+        app.tick_omen_app_once();assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Trial{level:1,ticks:18000});
+        app.mouse_right=false;app.farm_acc=0.;app.update(0.05);
+        assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Trial{level:1,ticks:17999});
+        assert!(app.world.camaras.salas[&(cp.x,cp.z)].sombrio);
+        app.save_and_title();assert_eq!(app.screen,ShellScreen::Title);
+        app.open_world(entry.clone());assert_eq!(app.screen,ShellScreen::Playing);
+        assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Trial{level:1,ticks:17999});
+        assert!(app.world.camaras.salas[&(cp.x,cp.z)].sombrio);assert_eq!(app.world.camaras.agouro,0);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_MILK_BUCKET,1));app.mouse_right=true;app.grabbed=true;app.use_right(true);
+        for _ in 0..32{app.drink_tick(0.05);}
+        assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::None);assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_BUCKET);
+        assert!(app.save_game());assert_eq!(std::fs::read(&control.save_path).unwrap(),ctrl);
+        println!("OMN1_APP_TRIAL_OK trial17999 preserved1 active_reopen1 milk32 legacy_clocks0 control_unchanged1");
     }
     #[test]
     fn omen_app_trial_requires_resident_clear_adjacent_matrix(){
