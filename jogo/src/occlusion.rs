@@ -563,3 +563,88 @@ mod dense_tests{
         }
     }
 }
+
+/// QA profiling witness only: exact existing dense grid/traversal/emission
+/// source copied verbatim except phase boundaries and same fallback.
+#[cfg(all(test,feature="qa-visible-index-queue",feature="render"))]
+pub(crate) fn qa_dense_emit_profile(camera:Vec3,connectivity:&HashMap<SectionPos,Connectivity>,active:&HashSet<ChunkPos>)
+    ->(HashSet<SectionPos>,[u128;3],bool){
+    use std::time::Instant;
+    let t=Instant::now();let start=SectionPos::from_world(camera);
+    if !active.contains(&start.chunk){
+        let mut visible=HashSet::new();
+        for chunk in active {for section in 0..SECTIONS_PER_CHUNK {visible.insert(SectionPos::new(*chunk,section));}}
+        return (visible,[0,0,t.elapsed().as_nanos()],true)
+    }
+    let (mut min_x, mut min_z) = (i32::MAX, i32::MAX);
+    let (mut max_x, mut max_z) = (i32::MIN, i32::MIN);
+    for chunk in active {
+        min_x = min_x.min(chunk.x);
+        max_x = max_x.max(chunk.x);
+        min_z = min_z.min(chunk.z);
+        max_z = max_z.max(chunk.z);
+    }
+    let width = (max_x - min_x + 1).max(1) as usize;
+    let depth = (max_z - min_z + 1).max(1) as usize;
+    let section_count = width * depth * SECTIONS_PER_CHUNK;
+    let index_of = |pos: SectionPos| -> Option<usize> {
+        let cx = pos.chunk.x - min_x;
+        let cz = pos.chunk.z - min_z;
+        if cx < 0 || cz < 0 || cx as usize >= width || cz as usize >= depth {
+            return None;
+        }
+        Some(((cz as usize * width + cx as usize) * SECTIONS_PER_CHUNK) + pos.section)
+    };
+    let mut conn_grid = vec![FULLY_CONNECTED; section_count];
+    for (pos, conn) in connectivity {
+        if let Some(idx) = index_of(*pos) {
+            conn_grid[idx] = *conn;
+        }
+    }
+    let mut active_grid = vec![false; width * depth];
+    for chunk in active {
+        let cx = (chunk.x - min_x) as usize;
+        let cz = (chunk.z - min_z) as usize;
+        active_grid[cz * width + cx] = true;
+    }
+
+    let start=index_of(start).expect("câmera ativa");
+    let grid_ns=t.elapsed().as_nanos();let t=Instant::now();
+    let mut discovered=vec![0u8;conn_grid.len()];
+    let mut queue=VecDeque::<(usize,u8)>::new();
+    // Marcar estado ao enfileirar impede duplicata, mas não confunde
+    // entradas distintas na mesma seção conectada.
+    discovered[start]=1<<6;queue.push_back((start,6));
+    while let Some((idx,entry))=queue.pop_front(){
+        let cp=idx/SECTIONS_PER_CHUNK;let section=idx%SECTIONS_PER_CHUNK;
+        let cx=cp%width;let cz=cp/width;
+        let conn=conn_grid[idx];
+        let allowed=if entry==6{
+            if conn==0{63}else{(0..6).fold(0u64,|acc,face|acc|(conn>>(6*face)))&63}
+        }else{(conn>>(6*entry))&63};
+        // Cada vizinho tem a mesma face de entrada (exit ^ 1).
+        // Bounds testado antes de formar índice (sem wrap x/z/y).
+        let mut add=|next:usize,exit:u8| {
+            let entry=exit^1;let bit=1u8<<entry;
+            if discovered[next]&bit==0{
+                discovered[next]|=bit;queue.push_back((next,entry));
+            }
+        };
+        if allowed&1!=0&&cx>0&&active_grid[cp-1]{add(idx-SECTIONS_PER_CHUNK,0);}
+        if allowed&2!=0&&cx+1<width&&active_grid[cp+1]{add(idx+SECTIONS_PER_CHUNK,1);}
+        if allowed&4!=0&&section>0{add(idx-1,2);}
+        if allowed&8!=0&&section+1<SECTIONS_PER_CHUNK{add(idx+1,3);}
+        if allowed&16!=0&&cz>0&&active_grid[cp-width]{add(idx-width*SECTIONS_PER_CHUNK,4);}
+        if allowed&32!=0&&cz+1<depth&&active_grid[cp+width]{add(idx+width*SECTIONS_PER_CHUNK,5);}
+    }
+
+    let bfs_ns=t.elapsed().as_nanos();let t=Instant::now();
+    let mut visible=HashSet::with_capacity(discovered.iter().filter(|&&b|b!=0).count());
+    for (idx,&mask) in discovered.iter().enumerate(){
+        if mask!=0{
+            let cp=idx/SECTIONS_PER_CHUNK;
+            visible.insert(SectionPos::new(ChunkPos::new(min_x+(cp%width) as i32,min_z+(cp/width) as i32),idx%SECTIONS_PER_CHUNK));
+        }
+    }
+    let emit_ns=t.elapsed().as_nanos();(visible,[grid_ns,bfs_ns,emit_ns],false)
+}

@@ -149,3 +149,63 @@ fn visible_index_draw_trace_real(){
     assert!(total.hits>0&&total.misses>0);
     println!("VISIBLE_DRAW_EXACT_OK worlds=2 radius=6 shadows=1280 views={} opaque={} transparent={} bytes={} cache_hits={} cache_misses={} stable_sort=1 missing_upload=1 gpu=0",total.views,total.opaque,total.transparent,total.bytes,total.hits,total.misses);
 }
+
+fn profile_render_map(scene:&Scene)->HashMap<SectionPos,Connectivity>{
+    let mut map=HashMap::with_capacity(scene.published.len()*SECTIONS_PER_CHUNK);
+    for (&pos,(conn,_)) in &scene.published{for (section,c) in conn.iter().enumerate(){map.insert(SectionPos::new(pos,section),*c);}}
+    map
+}
+fn profile_p50(mut v:Vec<u128>)->f64{v.sort_unstable();v[(v.len()-1)/2]as f64/1e6}
+fn profile_ratio(mut v:Vec<f64>)->f64{v.sort_by(f64::total_cmp);v[(v.len()-1)/2]}
+#[test]
+#[ignore="QA profile-only dense BFS HashSet emission and exact draw probes"]
+fn dense_hash_emission_and_draw_probe_profile(){
+    let preset=GraphicsPreset::Bonito.settings();assert_eq!((preset.radius,preset.shadow_resolution),(6,1280));
+    let mut total=Counters::default();let mut eligible=true;
+    for (dim,seed,center) in [(Dimension::Overworld,10972397103727567392,ChunkPos::new(23,-15)),(Dimension::Infernal,23,ChunkPos::new(-2,-3))]{
+        let mut scene=Scene::new(dim,seed,center);let chosen=center.offset(4,4);
+        for cadence in [0usize,3,1]{
+            let mut removed=None;let mut samples:[Vec<u128>;7]=std::array::from_fn(|_|Vec::new());
+            let mut ratios=Vec::new();let mut without_map=Vec::new();let mut cap=0;let mut probes_total=0;let mut hits_total=0;
+            for frame in 0..144{
+                if cadence!=0&&frame%cadence==0{
+                    if let Some(row)=removed.take(){assert!(scene.published.insert(chosen,row).is_none());if cadence==1{assert!(scene.active.insert(chosen));}}
+                    else{removed=Some(scene.published.remove(&chosen).unwrap());if cadence==1{assert!(scene.active.remove(&chosen));}}
+                }
+                let (eye,frustum)=scene.camera((frame%24)as i32);
+                let t=Instant::now();let conn=profile_render_map(&scene);let map_ns=t.elapsed().as_nanos();
+                let (vis,[grid,bfs,emit],fallback)=crate::occlusion::qa_dense_emit_profile(eye,&conn,&scene.active);assert!(!fallback);
+                let t=Instant::now();let rows=scene.rows(eye,&frustum,&vis);black_box(&rows);let rows_ns=t.elapsed().as_nanos();
+                let real=visible_sections_qa::<true>(eye,&conn,&scene.active);assert_eq!(vis,real);
+                verify(rows,scene.rows(eye,&frustum,&real),&mut total);
+                // Exact membership call footprint of collect_world_draw_lists;
+                // repeat hot lookup batch, excluding frustum/sort. This is
+                // an upper bound on removable hash cost (dense probe isn't free).
+                let probes:Vec<_>=scene.published.iter().flat_map(|(&p,(_,sections))|sections.iter().enumerate().filter_map(move|(i,s)|{
+                    ((s.quads!=0&&s.opaque.is_some())||s.transparent.is_some()).then_some(SectionPos::new(p,i))
+                })).collect();
+                let mut hits=0usize;let t=Instant::now();
+                for _ in 0..4{for p in &probes{hits+=usize::from(black_box(&vis).contains(black_box(p)));}}
+                let probe=t.elapsed().as_nanos()/4;assert_eq!(hits%4,0);black_box(hits);
+                probes_total+=probes.len();hits_total+=hits/4;
+                let full=map_ns+grid+bfs+emit+rows_ns;
+                for (slot,value) in samples.iter_mut().zip([map_ns,grid,bfs,emit,rows_ns,probe,full]){slot.push(value);}
+                ratios.push(100.*(emit+probe) as f64/full.max(1)as f64);
+                without_map.push(100.*(emit+probe)as f64/(full-map_ns).max(1)as f64);
+                cap=cap.max(vis.capacity());
+            }
+            if let Some(row)=removed.take(){assert!(scene.published.insert(chosen,row).is_none());if cadence==1{assert!(scene.active.insert(chosen));}}
+            assert_eq!((scene.published.len(),scene.active.len()),(169,169));
+            let p=profile_ratio(ratios);let q=profile_ratio(without_map);
+            let phase_eligible=p>=20.;eligible&=phase_eligible;
+            let times=samples.map(profile_p50);
+            println!("DENSE_HASH_PROFILE dim={dim:?} cadence={cadence} views=144 map_ms={:.5} grid_ms={:.5} bfs_ms={:.5} hash_emit_ms={:.5} rows_ms={:.5} hash_probes_ms={:.5} total_ms={:.5} upper_bound_percent={p:.2} excluding_map_percent={q:.2} potential20={} probes={probes_total} hits={hits_total} hash_capacity={cap} hash_payload_min_bytes={} dense_rectangle_bytes={} exact=1",times[0],times[1],times[2],times[3],times[4],times[5],times[6],usize::from(phase_eligible),cap*std::mem::size_of::<SectionPos>(),13*13*SECTIONS_PER_CHUNK);
+        }
+        let outside=Vec3::new((center.x+100)as f32*16.,128.,center.z as f32*16.);
+        let conn=profile_render_map(&scene);let(v,_,fallback)=crate::occlusion::qa_dense_emit_profile(outside,&conn,&scene.active);
+        assert!(fallback);assert_eq!(v,visible_sections_qa::<true>(outside,&conn,&scene.active));
+        assert_eq!(v.len(),169*SECTIONS_PER_CHUNK);
+    }
+    assert_eq!(total.views,864);
+    println!("DENSE_HASH_PROFILE_OK worlds=2 views=864 opaque={} transparent={} bytes={} exact=1 order=1 fallback=1 eligible20_all={} profile_only=1",total.opaque,total.transparent,total.bytes,usize::from(eligible));
+}
