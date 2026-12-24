@@ -199,3 +199,6 @@ mod spring_stamp_ab_fixture;
 
 #[cfg(all(test,feature="experimental-natural-springs"))]
 mod spring_intrinsic_border_qa;
+
+#[cfg(all(test,feature="experimental-natural-springs"))]
+mod spring_final_zero_direct_qa;

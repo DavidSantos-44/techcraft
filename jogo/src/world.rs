@@ -10,6 +10,19 @@ use crate::end_city_scene::EndCityWorkerPlan;
 use crate::light;
 use crate::math::{IVec3,Vec3};
 
+#[cfg(all(test,feature="experimental-natural-springs"))]
+pub(crate) struct QaFinalDrafts<'a>{
+    drafts:&'a HashMap<ChunkPos,(Vec<u8>,Vec<u8>)>,
+    zero:HashSet<ChunkPos>,
+}
+#[cfg(all(test,feature="experimental-natural-springs"))]
+impl<'a> QaFinalDrafts<'a>{
+    pub(crate) fn new(drafts:&'a HashMap<ChunkPos,(Vec<u8>,Vec<u8>)>)->Self{
+        let zero=drafts.iter().filter(|(_,(_,block))|block.iter().all(|&v|v==0)).map(|(&p,_)|p).collect();
+        Self{drafts,zero}
+    }
+}
+
 /// Mudança no mundo que invalida âncoras derivadas (copas de
 /// partículas ambientes): edição de bloco ou descarregamento de
 /// chunk. O render drena a cada frame e invalida só as entradas
@@ -1106,6 +1119,21 @@ impl World {
     pub(crate) fn qa_intrinsic_light(&self,pos:ChunkPos)->Option<(Vec<u8>,Vec<u8>)>{
         let group=HashSet::from([pos,pos.offset(1,0),pos.offset(-1,0),pos.offset(0,1),pos.offset(0,-1)]);
         self.relight_chunk_phase1(pos,&group)
+    }
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_final_draft_reference<const COUNT:bool>(&self,pos:ChunkPos,drafts:&HashMap<ChunkPos,(Vec<u8>,Vec<u8>)>)->Option<((Vec<u8>,Vec<u8>),usize)>{
+        let chunk=self.chunks.get(&pos)?;let calls=std::cell::Cell::new(0usize);let ambient=self.dimension.ambient_sky_light();
+        let border=self.relight_border(pos,None,Some(FirstPass::Complete(drafts)),ambient);
+        let result=light::draft_chunk_light(chunk,|p|{if COUNT{calls.set(calls.get()+1);}border(p)},ambient);
+        Some((result,calls.get()))
+    }
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_final_draft_skip_direct<const COUNT:bool>(&self,pos:ChunkPos,bundle:&QaFinalDrafts<'_>)->Option<((Vec<u8>,Vec<u8>),usize)>{
+        let chunk=self.chunks.get(&pos)?;let calls=std::cell::Cell::new(0usize);let ambient=self.dimension.ambient_sky_light();
+        let mask=LIGHT_SIDES.map(|(dx,dz)|{let p=pos.offset(dx,dz);!self.contains_chunk(p)||bundle.zero.contains(&p)});
+        let border=self.relight_border(pos,None,Some(FirstPass::Complete(bundle.drafts)),ambient);
+        let result=light::qa_draft_final_skip_direct_zero(chunk,|p|{if COUNT{calls.set(calls.get()+1);}border(p)},ambient,mask);
+        Some((result,calls.get()))
     }
     pub(crate) fn external_light_epoch(&self) -> u64 {
         self.next_light_revision

@@ -64,7 +64,7 @@ pub fn compute_chunk_light_ambient<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     let pos = chunk.pos.origin();
     let summaries = *chunk.section_summaries();
     let (blocks, sky, block) = chunk.light_parts_mut();
-    compute_light_into::<_,true>(LightTarget { blocks, sky, block }, &summaries, pos, border, ambient_sky, true);
+    compute_light_into::<_,true,false>(LightTarget { blocks, sky, block }, &summaries, pos, border, ambient_sky, true,[false;4]);
 }
 
 /// Rascunho não altera os vetores visíveis, nem durante o cálculo.
@@ -75,9 +75,9 @@ pub(crate) fn draft_chunk_light<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     let blocks = chunk.blocks();
     let mut sky = vec![0; blocks.len()];
     let mut block = vec![0; blocks.len()];
-    compute_light_into::<_,true>(
+    compute_light_into::<_,true,false>(
         LightTarget { blocks, sky: &mut sky, block: &mut block },
-        chunk.section_summaries(), chunk.pos.origin(), border, ambient_sky, false,
+        chunk.section_summaries(), chunk.pos.origin(), border, ambient_sky, false,[false;4],
     );
     (sky, block)
 }
@@ -92,9 +92,9 @@ pub(crate) fn recompute_draft<F: Fn(IVec3) -> (BlockId, u8, u8)>(
         target.0.resize(blocks.len(), 0);
         target.1.resize(blocks.len(), 0);
     }
-    compute_light_into::<_,true>(
+    compute_light_into::<_,true,false>(
         LightTarget { blocks, sky: &mut target.0, block: &mut target.1 },
-        chunk.section_summaries(), chunk.pos.origin(), border, ambient_sky, reset,
+        chunk.section_summaries(), chunk.pos.origin(), border, ambient_sky, reset,[false;4],
     );
 }
 
@@ -114,13 +114,14 @@ impl LightTarget<'_> {
     fn block_light_mut(&mut self) -> &mut [u8] { self.block }
 }
 
-fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8), const BORDER:bool>(
+fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8), const BORDER:bool,const SKIP_DIRECT_ZERO:bool>(
     mut chunk: LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     (ox, oz): (i32, i32),
     border: F,
     ambient_sky: Option<u8>,
     reset: bool,
+    zero_block_faces:[bool;4],
 ) {
     if reset {
         chunk.sky_light_mut().fill(0);
@@ -147,7 +148,7 @@ fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8), const BORDER:bool>(
     }
 
     seed_emissives(&mut chunk, summaries, &mut block_queue);
-    if BORDER{seed_border(&mut chunk, summaries, ox, oz, &border, &mut sky_queue, &mut block_queue);}
+    if BORDER{seed_border::<_,SKIP_DIRECT_ZERO>(&mut chunk, summaries, ox, oz, &border, &mut sky_queue, &mut block_queue,zero_block_faces);}
 
     propagate(&mut chunk, &mut sky_queue, true);
     propagate(&mut chunk, &mut block_queue, false);
@@ -351,7 +352,7 @@ fn seed_emissives(
 /// `border` são exatamente as mesmas células/direções do cálculo
 /// célula a célula, incluindo y fora da faixa nas camadas extremas.
 #[allow(clippy::too_many_arguments)]
-fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8),const SKIP_DIRECT_ZERO:bool>(
     chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     ox: i32,
@@ -359,6 +360,7 @@ fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     border: &F,
     sky_queue: &mut Vec<(i32, i32, i32)>,
     block_queue: &mut Vec<(i32, i32, i32)>,
+    zero_block_faces:[bool;4],
 ) {
     let table = class_table();
     for (section, summary) in summaries.iter().enumerate() {
@@ -373,14 +375,14 @@ fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8)>(
         for lx in [0, CHUNK_SIZE - 1] {
             for y in y0..y0 + SECTION_HEIGHT {
                 for lz in 0..CHUNK_SIZE {
-                    seed_border_cell(chunk, table, ox, oz, border, sky_queue, block_queue, lx, y, lz);
+                    seed_border_cell::<_,SKIP_DIRECT_ZERO>(chunk, table, ox, oz, border, sky_queue, block_queue, lx, y, lz,zero_block_faces);
                 }
             }
         }
         for lz in [0, CHUNK_SIZE - 1] {
             for y in y0..y0 + SECTION_HEIGHT {
                 for lx in 1..CHUNK_SIZE - 1 {
-                    seed_border_cell(chunk, table, ox, oz, border, sky_queue, block_queue, lx, y, lz);
+                    seed_border_cell::<_,SKIP_DIRECT_ZERO>(chunk, table, ox, oz, border, sky_queue, block_queue, lx, y, lz,zero_block_faces);
                 }
             }
         }
@@ -389,7 +391,7 @@ fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8)>(
 
 /// Uma célula de perímetro recebendo luz de fora do chunk.
 #[allow(clippy::too_many_arguments)]
-fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8),const SKIP_DIRECT_ZERO:bool>(
     chunk: &mut LightTarget<'_>,
     table: &[crate::chunk::BlockClass],
     ox: i32,
@@ -400,6 +402,7 @@ fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     lx: i32,
     y: i32,
     lz: i32,
+    zero_block_faces:[bool;4],
 ) {
     let class = classify(table, chunk.blocks[Chunk::cell_index(lx, y, lz)]);
     if class.opaque {
@@ -435,9 +438,16 @@ fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
         n_dirs += 1;
     }
     for &(dx, dy, dz) in &dirs[..n_dirs] {
+        let i = Chunk::cell_index(lx, y, lz);
+        // Only QA canonical final has exact zero block channel
+        // witnesses for these cardinal neighbors. Sky already at 15
+        // cannot be raised by a boundary (attenuation >=1).
+        if SKIP_DIRECT_ZERO&&dy==0&&chunk.sky[i]==MAX_LIGHT{
+            let side=match (dx,dz){(1,0)=>0,(-1,0)=>1,(0,1)=>2,(0,-1)=>3,_=>unreachable!()};
+            if zero_block_faces[side]{continue;}
+        }
         let (nx, ny, nz) = (lx + dx, y + dy, lz + dz);
         let (_, nsky, nblock) = border(IVec3::new(ox + nx, ny, oz + nz));
-        let i = Chunk::cell_index(lx, y, lz);
         let sky_in = nsky.saturating_sub(att);
         if sky_in > chunk.sky_light_mut()[i] {
             chunk.sky_light_mut()[i] = sky_in;
@@ -514,7 +524,14 @@ pub fn face_brightness(sky: u8, block: u8, daylight: f32) -> [f32; 3] {
 #[cfg(all(test,feature="experimental-natural-springs"))]
 pub(crate) fn qa_draft_intrinsic_no_border(chunk:&Chunk,ambient:Option<u8>)->(Vec<u8>,Vec<u8>){
     let blocks=chunk.blocks();let mut sky=vec![0;blocks.len()];let mut block=vec![0;blocks.len()];
-    compute_light_into::<_,false>(LightTarget{blocks,sky:&mut sky,block:&mut block},chunk.section_summaries(),chunk.pos.origin(),
-        |_:IVec3|->(BlockId,u8,u8){panic!("intrinsic no-border called border")},ambient,false);
+    compute_light_into::<_,false,false>(LightTarget{blocks,sky:&mut sky,block:&mut block},chunk.section_summaries(),chunk.pos.origin(),
+        |_:IVec3|->(BlockId,u8,u8){panic!("intrinsic no-border called border")},ambient,false,[false;4]);
+    (sky,block)
+}
+
+#[cfg(all(test,feature="experimental-natural-springs"))]
+pub(crate) fn qa_draft_final_skip_direct_zero<F:Fn(IVec3)->(BlockId,u8,u8)>(chunk:&Chunk,border:F,ambient:Option<u8>,zero_block_faces:[bool;4])->(Vec<u8>,Vec<u8>){
+    let blocks=chunk.blocks();let mut sky=vec![0;blocks.len()];let mut block=vec![0;blocks.len()];
+    compute_light_into::<_,true,true>(LightTarget{blocks,sky:&mut sky,block:&mut block},chunk.section_summaries(),chunk.pos.origin(),border,ambient,false,zero_block_faces);
     (sky,block)
 }
