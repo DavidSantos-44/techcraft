@@ -33,9 +33,12 @@ jobs:
       - name: Actual recipe book and creative controls
         run: cargo +stable test --locked --features render --lib dark_oak_alias -- --nocapture --test-threads=1
       - name: Existing minor structures
-        run: cargo +stable test --locked --features render --lib estruturas_menores:: -- --test-threads=1
+        run: >-
+          cargo +stable test --locked --features render --lib estruturas_menores:: -- --test-threads=1
       - name: Existing mansion
-        run: cargo +stable test --locked --features render --lib mansao:: -- --test-threads=1
+        run: >-
+          cargo +stable test --locked --features render --lib mansao:: -- --test-threads=1
       - name: Existing recipe book
-        run: cargo +stable test --locked --features render --lib crafting::book:: -- --test-threads=1
+        run: >-
+          cargo +stable test --locked --features render --lib crafting::book:: -- --test-threads=1
       - run: cargo +stable check --locked --features render --all-targets
