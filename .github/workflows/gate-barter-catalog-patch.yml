@@ -29,7 +29,7 @@ jobs:
       - name: Apply exact QA-only patch and verify each file
         run: |
           $patch='jogo/qa/barter-catalog-df91296.patch'
-          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne 'd6df9a2faede547d4c35b46bb7fde9343986702858ff01468d5a5c91a787c8fe'){throw 'patch hash'}
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne 'ddbc9c88c704f677317c8c9e15bdcd06311a2f11dc22e25c7324991c150211d8'){throw 'patch hash'}
           git apply --check --index $patch
           if($LASTEXITCODE -ne 0){throw 'base mismatch'}
           git apply --index $patch
@@ -39,8 +39,8 @@ jobs:
             'jogo/examples/qa_barter_catalog.rs'='faa506752e7a0adee8eb32bead3d34900415aa32'
             'jogo/src/fauna_infernal.rs'='b4d50bd9b168b4923d9e3916ba69977775f06372'
             'jogo/src/mobs.rs'='09d258512a4b52bdfb7e8c6325ac30d47aaf8c94'
-            'jogo/src/vanilla_data.rs'='d05f805f7d846352ce2bde1adc35bae512f17eca'
-            'jogo/src/vanilla_loot.rs'='ec8d3833bf58c751b225b2b4f70a909b125fa7ab'
+            'jogo/src/vanilla_data.rs'='c6eeda61441733fa5413c83288b4a0d370152c33'
+            'jogo/src/vanilla_loot.rs'='c1050e93c01590fdc26bb1502dd8dd260bc477ad'
           }
           foreach($file in $expected.Keys){if((git hash-object $file) -cne $expected[$file]){throw "file identity $file"}}
           git diff --cached --check

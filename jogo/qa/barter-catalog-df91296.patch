@@ -367,7 +367,7 @@ index 6bc0515..09d2585 100644
  )->MobOutcome{
      let dt = dt.min(0.05);
 diff --git a/jogo/src/vanilla_data.rs b/jogo/src/vanilla_data.rs
-index 0c4b30e..d05f805 100644
+index 0c4b30e..c6eeda6 100644
 --- a/jogo/src/vanilla_data.rs
 +++ b/jogo/src/vanilla_data.rs
 @@ -1463,6 +1463,14 @@ impl VanillaData {
@@ -475,8 +475,32 @@ index 0c4b30e..d05f805 100644
      // Modelos de bloco: só blockstates do mapa + modelos/pais
      // referenciados, casando o caminho canônico ou com pasta extra
      // por cima (o caminho mais curto vence, = layout mais canônico).
+@@ -3303,6 +3352,9 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
+             data.advancements=catalog;
+         }else{data.warnings.push("catálogo de avanços inválido".into());}
+     }
++    #[cfg(feature="qa-barter-escrow")]
++    let barter_catalog_observed = loot.as_ref().is_some_and(|(_, files)|
++        files.iter().any(|(key,_)|key=="gameplay/piglin_bartering"));
+     if let Some((label, files)) = loot {
+         data.loot = crate::vanilla_loot::bake_loot(&files, &resolver);
+         source_parts.push(format!("loot de {label}"));
+@@ -3327,6 +3379,13 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
+     bake_merge_counters(&mut data);
+     data.source = source_parts.join("; ");
+     data.bake_ms = started.elapsed().as_millis() as u64;
++    #[cfg(feature="qa-barter-escrow")]
++    if barter_catalog_observed {
++        // Preserve the diagnostic even when every observed barter entry
++        // was refused and no usable vanilla data remains. No table or
++        // reward becomes usable by retaining this empty diagnostic object.
++        return Some(data);
++    }
+     if data.is_empty() {
+         None
+     } else {
 diff --git a/jogo/src/vanilla_loot.rs b/jogo/src/vanilla_loot.rs
-index 3f2e1e9..ec8d383 100644
+index 3f2e1e9..c1050e9 100644
 --- a/jogo/src/vanilla_loot.rs
 +++ b/jogo/src/vanilla_loot.rs
 @@ -1770,6 +1770,10 @@ impl NumberProvider {
@@ -646,7 +670,7 @@ index 3f2e1e9..ec8d383 100644
      if let Some(json) = raw.get("gameplay/fishing/fish") {
          bake.fishing_fish = crate::fishing::FishWeights::from_local_table(json);
          if bake.fishing_fish.is_none() {
-@@ -2047,3 +2184,158 @@ fn enchanted_golden_apple_local_loot_only_no_invented_fallback(){
+@@ -2047,3 +2184,161 @@ fn enchanted_golden_apple_local_loot_only_no_invented_fallback(){
      assert!(baked.chest_table(ChestLootKind::ShipwreckSupply).is_none());
      println!("ENCHANTED_GOLDEN_APPLE_LOOT_OK fixture=32 absent=2 normal_disabled=1 no_fallback=1");
  }
@@ -737,10 +761,12 @@ index 3f2e1e9..ec8d383 100644
 +        assert_eq!(got.loot.files_seen,1); // exact gameplay whitelist only
 +        std::fs::write(&jar,stored_zip(&[(key,SIMPLE.as_bytes()),(key,SIMPLE.as_bytes())])).unwrap();
 +        let duplicate=crate::vanilla_data::load_from_path(&jar).unwrap();
++        assert!(duplicate.is_empty());
 +        assert!(duplicate.piglin_barter_loot().is_none());
 +        assert_eq!(duplicate.piglin_barter_refusal(),Some("catálogo local duplicado"));
 +        std::fs::write(&jar,stored_zip(&[(key,SIMPLE.as_bytes()),(old_key,SIMPLE.as_bytes())])).unwrap();
 +        let duplicate=crate::vanilla_data::load_from_path(&jar).unwrap();
++        assert!(duplicate.is_empty());
 +        assert!(duplicate.piglin_barter_loot().is_none());
 +        assert_eq!(duplicate.piglin_barter_refusal(),Some("catálogo local duplicado"));
 +        // Distinct local folder layouts must not silently choose a paid table.
@@ -749,6 +775,7 @@ index 3f2e1e9..ec8d383 100644
 +            std::fs::write(f,SIMPLE).unwrap();
 +        }
 +        let dup_folder=crate::vanilla_data::load_from_path(&root).unwrap();
++        assert!(dup_folder.is_empty());
 +        assert!(dup_folder.piglin_barter_loot().is_none());
 +        assert_eq!(dup_folder.piglin_barter_refusal(),Some("catálogo local duplicado"));
 +        std::fs::remove_dir_all(root).unwrap();
