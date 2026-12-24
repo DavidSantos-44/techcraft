@@ -1,0 +1,482 @@
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index 4c749df..00c474c 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -19,7 +19,14 @@ name = "qa_pearl_runtime_stage"
+ path = "examples/qa_pearl_runtime_stage.rs"
+ required-features = ["qa-pearl-runtime"]
+ 
++[[example]]
++name = "dot_qa_golem_repair"
++path = "examples/dot_qa_golem_repair.rs"
++required-features = ["qa-golem-repair"]
++
+ [features]
++# Dedicated authenticated QA scene; no common world activation.
++qa-golem-repair = []
+ # Approximate Muse natural birch/nests: explicit disposable QA only.
+ qa-natural-bees = []
+ # Exact row-local flower transition scan, opt-in until measured.
+diff --git a/jogo/examples/dot_qa_golem_repair.rs b/jogo/examples/dot_qa_golem_repair.rs
+new file mode 100644
+index 0000000..f95a77c
+--- /dev/null
++++ b/jogo/examples/dot_qa_golem_repair.rs
+@@ -0,0 +1,61 @@
++// New disposable stage only; never overwrites or modifies an existing directory.
++use jogo_voxel::{block::{AIR,STONE,OAK_FENCE},chunk::{ChunkPos,WORLD_HEIGHT},
++    generation::generate_chunk,golem_repair::{SEED,SLUG,NAME,ROOT_MARKER,WORLD_MARKER,ROOT_MAGIC,WORLD_MAGIC},
++    item::{ItemRegistry,ItemStack,ITEM_IRON_INGOT},math::{IVec3,Vec3},mobs::{Mob,MobKind,nearest_mob_hit},
++    physics::Player,save::{self,PlayerSave,SaveExtras,VillageSave},shell::{create_world_entry,WorldEntry},
++    survival::{GameMode,SurvivalState},village::VillageState,world::World,raycast::raycast};
++use std::{collections::HashMap,path::{Path,PathBuf},io::Write};
++pub const ID:u64=91012301;
++fn create(path:&Path,bytes:&[u8])->std::io::Result<()>{
++    let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
++    file.write_all(bytes)?;file.sync_all()
++}
++fn real(path:&Path)->bool{
++    let Ok(m)=std::fs::symlink_metadata(path)else{return false;};
++    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&m.is_dir()
++}
++pub fn prepare(target:&Path)->Result<WorldEntry,Box<dyn std::error::Error>>{
++    if !target.is_absolute()||!target.parent().is_some_and(real){return Err("stage QA sem pai real/absoluto".into());}
++    std::fs::create_dir(target)?; // no takeover, even empty existing directory
++    let cp=ChunkPos::new(0,0);let mut w=World::new(SEED);w.insert_chunk(generate_chunk(SEED,cp));
++    let y=(2..=13).flat_map(|z|(2..=13).map(move|x|(x,z))).map(|(x,z)|w.surface_height(x,z)).max().unwrap()+2;
++    if y+5>=WORLD_HEIGHT{return Err("altura fixture".into());}
++    for x in 2..=13{for z in 2..=13{
++        for dy in -3..=0{w.set_block_quiet(IVec3::new(x,y+dy,z),STONE);}
++        for dy in 1..=4{
++            let edge=x==2||x==13||z==2||z==13;
++            w.set_block_quiet(IVec3::new(x,y+dy,z),if edge&&dy==1{OAK_FENCE}else{AIR});
++        }
++    }}
++    w.relight_positions(&[cp]);
++    let pos=Vec3::new(8.5,(y+1)as f32,7.5);let feet=Vec3::new(8.5,pos.y,10.5);
++    let mut g=Mob::new(MobKind::Golem,pos,ID);g.id=ID;g.health=40.;g.home_center=Some(pos.block_pos());
++    let mut state=SurvivalState::new();state.inventory.slots[0]=Some(ItemStack::new(&ItemRegistry::new(),ITEM_IRON_INGOT,4));
++    let d=pos+Vec3::new(0.,1.2,0.)-Player::new(feet).eye();let p=PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,state);
++    let entry=create_world_entry(&target.join("mundos"),NAME,SEED,GameMode::Survival.name())?;
++    assert_eq!(entry.slug,SLUG);
++    let village=VillageState::default();
++    let extras=SaveExtras{furnaces:&HashMap::new(),chests:&HashMap::new(),button_timers:&HashMap::new(),
++        enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,village:Some(VillageSave{state:&village,mobs:&[g]}),
++        endgame:None,structures:None,brewing:None,wither:None,beacons:None};
++    save::save_game_extras(&w,&p,&extras,&entry.save_path)?;
++    let loaded=save::load_game(&entry.save_path)?;
++    assert_eq!(loaded.base_seed,SEED);assert_eq!(loaded.village_mobs.len(),1);
++    let g=&loaded.village_mobs[0];assert_eq!((g.id,g.health),(ID,40.));
++    let mut camera=Player::new(p.pos);camera.yaw=p.yaw;camera.pitch=p.pitch;
++    let (i,t)=nearest_mob_hit(&loaded.village_mobs,camera.eye(),camera.look_dir(),4.).ok_or("golem fora da mira")?;
++    assert_eq!(i,0);assert!(t<3.);assert!(raycast(&loaded.world,camera.eye(),camera.look_dir(),6.).is_none_or(|h|h.distance>=t));
++    assert_eq!(loaded.player.unwrap().survival.inventory.held().unwrap().count,4);
++    create(&target.join(ROOT_MARKER),ROOT_MAGIC)?;
++    create(&entry.dir.join(WORLD_MARKER),WORLD_MAGIC)?;
++    println!("GOLEM_REPAIR_STAGE_OK seed={SEED} golem=1 health=40 iron=4 signed_root=1 signed_world=1 reopened=1 files=4");
++    Ok(entry)
++}
++#[allow(dead_code)]
++fn main()->Result<(),Box<dyn std::error::Error>>{
++    let mut args=std::env::args_os().skip(1);
++    let target=PathBuf::from(args.next().ok_or("use dot_qa_golem_repair <pasta-nova-absoluta>")?);
++    if args.next().is_some(){return Err("informe uma pasta nova".into());}
++    prepare(&target)?;Ok(())
++}
+diff --git a/jogo/qa/visual-b/prepare-golem-repair-scene.ps1 b/jogo/qa/visual-b/prepare-golem-repair-scene.ps1
+new file mode 100644
+index 0000000..f42ec43
+--- /dev/null
++++ b/jogo/qa/visual-b/prepare-golem-repair-scene.ps1
+@@ -0,0 +1,60 @@
++# Independent stage helper: never modifies an existing room or package version.
++# Integrator must add the four hashes to the consolidated T manifest whitelist.
++function Copy-GolemRepairStage([string]$Stage,[string]$QaRoot) {
++    $ErrorActionPreference='Stop'
++    function Real([string]$path,[bool]$directory) {
++        $f=Get-Item -LiteralPath $path -Force
++        if($f.PSIsContainer -ne $directory -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Arquivo/pasta QA inválido: $path"}
++        return $f
++    }
++    $stageDir=Real $Stage $true
++    $root=Real $QaRoot $true
++    if($root.Name -cne 'qa-end-nativo' -or $stageDir.FullName -ceq $root.FullName){throw 'Raiz QA consolidada inválida.'}
++    $worlds=Real (Join-Path $root.FullName 'mundos') $true
++    $slug='qa-reparo-golem'
++    $marker='qa-golem-repair-root.txt';$worldMarker='qa-golem-repair-world.txt'
++    $paths=@($marker,"mundos/$slug/$worldMarker","mundos/$slug/meta.cfg","mundos/$slug/mundo.dvxl")
++    $target=Join-Path $worlds.FullName $slug
++    $targetMarker=Join-Path $root.FullName $marker
++    if((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $targetMarker)){throw 'Cena ou marker já existe.'}
++    $room=Real (Join-Path $stageDir.FullName "mundos/$slug") $true
++    $null=Real (Join-Path $stageDir.FullName 'mundos') $true
++    $files=@(Get-ChildItem -LiteralPath $stageDir.FullName -Recurse -Force -File)
++    $dirs=@(Get-ChildItem -LiteralPath $stageDir.FullName -Recurse -Force -Directory)
++    if($files.Count -ne 4 -or $dirs.Count -ne 2){throw 'Stage do golem contém arquivos extras.'}
++    $hashes=@{}
++    foreach($p in $paths){
++        $f=Real (Join-Path $stageDir.FullName $p) $false
++        $hashes[$p]=(Get-FileHash -LiteralPath $f.FullName).Hash.ToLowerInvariant()
++    }
++    foreach($spec in @(@{P=$marker;Text="TECHCRAFT QA GOLEM REPAIR ROOT 1`n"},@{P="mundos/$slug/$worldMarker";Text="TECHCRAFT QA GOLEM REPAIR WORLD 1`n"})){
++        $expected=[Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($spec.Text))
++        $actual=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $stageDir.FullName $spec.P)))
++        if($actual -cne $expected){throw 'Marker do golem inválido.'}
++    }
++    try {
++        Copy-Item -LiteralPath $room.FullName -Destination $worlds.FullName -Recurse
++        Copy-Item -LiteralPath (Join-Path $stageDir.FullName $marker) -Destination $targetMarker
++        foreach($p in $paths){
++            if((Get-FileHash -LiteralPath (Join-Path $stageDir.FullName $p)).Hash.ToLowerInvariant() -cne $hashes[$p] -or
++               (Get-FileHash -LiteralPath (Join-Path $root.FullName $p)).Hash.ToLowerInvariant() -cne $hashes[$p]){throw "Cópia inválida: $p"}
++        }
++    } catch {
++        # Only the two names proven absent above belong to this transaction.
++        if(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Recurse -Force}
++        if(Test-Path -LiteralPath $targetMarker){Remove-Item -LiteralPath $targetMarker -Force}
++        throw
++    }
++    Write-Host "GOLEM_REPAIR_STAGE_COPY_OK worlds=1 files=4 source_unchanged=1"
++    return @{Worlds=@($slug);Hashes=$hashes}
++}
++function Add-GolemRepairScene([string]$QaRoot,[string]$Examples,[string]$TempRoot) {
++    $ErrorActionPreference='Stop'
++    $tool=Get-Item -LiteralPath (Join-Path $Examples 'dot_qa_golem_repair.exe') -Force
++    if($tool.PSIsContainer -or ($tool.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Preparador inválido.'}
++    $stage=Join-Path $TempRoot ('tc-golem-repair-'+[guid]::NewGuid().ToString('N'))
++    $out=@(& $tool.FullName $stage);$status=$LASTEXITCODE;$out|Write-Host
++    if($status -ne 0 -or $out -cnotcontains 'GOLEM_REPAIR_STAGE_OK seed=910123 golem=1 health=40 iron=4 signed_root=1 signed_world=1 reopened=1 files=4'){throw 'Cena do golem não verificada.'}
++    $result=Copy-GolemRepairStage $stage $QaRoot
++    return $result
++}
+diff --git a/jogo/qa/visual-b/testa-golem-repair-stage.ps1 b/jogo/qa/visual-b/testa-golem-repair-stage.ps1
+new file mode 100644
+index 0000000..9488367
+--- /dev/null
++++ b/jogo/qa/visual-b/testa-golem-repair-stage.ps1
+@@ -0,0 +1,39 @@
++# Actual generator and copy-only assembly, no executable/package publication.
++param([Parameter(Mandatory=$true)][string]$Examples,[Parameter(Mandatory=$true)][string]$TempRoot)
++$ErrorActionPreference='Stop'
++. (Join-Path $PSScriptRoot 'prepare-golem-repair-scene.ps1')
++$work=Join-Path $TempRoot ('tc-golem-stage-contract-'+[guid]::NewGuid().ToString('N'))
++[IO.Directory]::CreateDirectory($work)|Out-Null
++function Require([bool]$ok,[string]$msg){if(-not $ok){throw $msg}}
++function Refuse([scriptblock]$code){$refused=$false;try{& $code|Out-Null}catch{$refused=$true};Require $refused 'Expected refusal'}
++try{
++    $stage=Join-Path $work 'stage'
++    $tool=Join-Path $Examples 'dot_qa_golem_repair.exe'
++    $out=@(& $tool $stage);$status=$LASTEXITCODE;$out|Write-Host
++    Require ($status -eq 0 -and $out -ccontains 'GOLEM_REPAIR_STAGE_OK seed=910123 golem=1 health=40 iron=4 signed_root=1 signed_world=1 reopened=1 files=4') 'Generator'
++    & $tool $stage 2>$null;Require ($LASTEXITCODE -ne 0) 'Overwrite refused'
++    $qa=Join-Path $work 'qa-end-nativo'
++    [IO.Directory]::CreateDirectory((Join-Path $qa 'mundos/controle'))|Out-Null
++    $control=Join-Path $qa 'mundos/controle/mundo.dvxl'
++    [IO.File]::WriteAllBytes($control,[byte[]](1,2,3))
++    $ctrl=(Get-FileHash -LiteralPath $control).Hash
++    $res=Copy-GolemRepairStage $stage $qa
++    Require ($res.Worlds.Count -eq 1 -and $res.Worlds[0] -ceq 'qa-reparo-golem' -and $res.Hashes.Count -eq 4) 'Copy contract'
++    foreach($p in $res.Hashes.Keys){
++        Require ((Get-FileHash -LiteralPath (Join-Path $stage $p)).Hash.ToLowerInvariant() -ceq $res.Hashes[$p]) 'Source changed'
++        Require ((Get-FileHash -LiteralPath (Join-Path $qa $p)).Hash.ToLowerInvariant() -ceq $res.Hashes[$p]) 'Copy differs'
++    }
++    Refuse {Copy-GolemRepairStage $stage $qa}
++    Require ((Get-FileHash -LiteralPath $control).Hash -ceq $ctrl) 'Neighbor changed'
++    $bad=Join-Path $work 'bad';Copy-Item -LiteralPath $stage -Destination $bad -Recurse
++    [IO.File]::WriteAllText((Join-Path $bad 'qa-golem-repair-root.txt'),'TECHCRAFT QA GOLEM REPAIR ROOT 1')
++    $q2=Join-Path $work 'other/qa-end-nativo'
++    [IO.Directory]::CreateDirectory((Join-Path $q2 'mundos'))|Out-Null
++    Refuse {Copy-GolemRepairStage $bad $q2}
++    Require (-not(Test-Path -LiteralPath (Join-Path $q2 'mundos/qa-reparo-golem'))) 'Bad marker wrote scene'
++    [IO.File]::WriteAllBytes((Join-Path $bad 'qa-golem-repair-root.txt'),[IO.File]::ReadAllBytes((Join-Path $stage 'qa-golem-repair-root.txt')))
++    [IO.File]::WriteAllText((Join-Path $bad 'extra.txt'),'x')
++    Refuse {Copy-GolemRepairStage $bad $q2}
++    Require (-not(Test-Path -LiteralPath (Join-Path $q2 'qa-golem-repair-root.txt'))) 'Extra file wrote marker'
++    Write-Output 'GOLEM_REPAIR_STAGE_CONTRACT_OK files=4 worlds=1 refused=4 source_unchanged=1 neighbor_unchanged=1 package=0'
++}finally{Remove-Item -LiteralPath $work -Recurse -Force}
+diff --git a/jogo/src/golem_repair.rs b/jogo/src/golem_repair.rs
+new file mode 100644
+index 0000000..ac0cae3
+--- /dev/null
++++ b/jogo/src/golem_repair.rs
+@@ -0,0 +1,50 @@
++//! Isolated repair transaction. Java 1.21.1 HEALTH_PER_INGOT = 25
++//! (Yarn 1.21.1+build.3 constant-values). The caller owns target/scope checks.
++use crate::{item::{ItemRegistry,ITEM_IRON_INGOT,persistable_stack},mobs::{Mob,MobKind},survival::SurvivalState};
++
++pub const HEALTH_PER_INGOT:f32=25.;
++pub const SEED:u64=910123;
++pub const SLUG:&str="qa-reparo-golem";
++pub const NAME:&str="QA reparo golem";
++pub const ROOT_MARKER:&str="qa-golem-repair-root.txt";
++pub const WORLD_MARKER:&str="qa-golem-repair-world.txt";
++pub const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA GOLEM REPAIR ROOT 1\n";
++pub const WORLD_MAGIC:&[u8]=b"TECHCRAFT QA GOLEM REPAIR WORLD 1\n";
++
++
++pub fn repair_held(mob:&mut Mob,player:&mut SurvivalState,registry:&ItemRegistry)->bool{
++    if mob.kind!=MobKind::Golem || mob.eco_id.is_some() || player.is_dead() {return false;}
++    let max=mob.def().max_health;
++    if !mob.health.is_finite()||mob.health<=0.||mob.health>=max{return false;}
++    let slot=player.inventory.selected;
++    let Some(stack)=player.inventory.slots.get(slot).copied().flatten()else{return false;};
++    if stack.item!=ITEM_IRON_INGOT||!persistable_stack(stack,registry){return false;}
++    if !player.mode.is_creative()&&!player.inventory.consume_from(slot,1){return false;}
++    mob.health=(mob.health+HEALTH_PER_INGOT).min(max);true
++}
++
++#[cfg(test)]
++mod tests{
++    use super::*;
++    use crate::{item::{ItemStack,ITEM_STICK},math::Vec3,survival::GameMode};
++    #[test]
++    fn golem_repair_transaction_clamps_debits_and_refuses(){
++        let r=ItemRegistry::new();let mut p=SurvivalState::new();let mut g=Mob::new(MobKind::Golem,Vec3::new(1.,150.,2.),42);
++        p.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_IRON_INGOT,4));g.health=40.;
++        for (hp,count) in [(65.,3),(90.,2),(100.,1)]{
++            assert!(repair_held(&mut g,&mut p,&r));assert_eq!(g.health,hp);assert_eq!(p.inventory.held().unwrap().count,count);
++        }
++        assert!(!repair_held(&mut g,&mut p,&r));assert_eq!(p.inventory.held().unwrap().count,1);
++        p.mode=GameMode::Creative;g.health=42.;assert!(repair_held(&mut g,&mut p,&r));assert_eq!(g.health,67.);assert_eq!(p.inventory.held().unwrap().count,1);
++        for hp in [0.,-1.,f32::NAN,f32::INFINITY,100.,101.]{
++            g.health=hp;assert!(!repair_held(&mut g,&mut p,&r));assert_eq!(g.health.to_bits(),hp.to_bits());
++        }
++        g.health=40.;g.eco_id=Some(42);assert!(!repair_held(&mut g,&mut p,&r));g.eco_id=None;
++        let mut c=Mob::new(MobKind::Cow,g.pos,44);
++        c.health=1.;assert!(!repair_held(&mut c,&mut p,&r));
++        p.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_STICK,1));assert!(!repair_held(&mut g,&mut p,&r));
++        p.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_IRON_INGOT,1));p.health=0.;assert!(!repair_held(&mut g,&mut p,&r));
++        assert_eq!(g.health,40.);assert_eq!(p.inventory.held().unwrap().count,1);
++        println!("GOLEM_REPAIR_TRANSACTION_OK survival_debits=3 creative_debit=0 full_dead_invalid_other_eco_refused=1");
++    }
++}
+diff --git a/jogo/src/lib.rs b/jogo/src/lib.rs
+index e71c5c6..9c539a9 100644
+--- a/jogo/src/lib.rs
++++ b/jogo/src/lib.rs
+@@ -17,6 +17,7 @@ pub mod magic_combat_qa;
+ pub mod witch;
+ pub mod slime;
+ pub mod husk;
++#[cfg(feature="qa-golem-repair")] pub mod golem_repair;
+ pub mod cave_spider;
+ pub mod tipped_arrow;
+ pub mod lingering;
+diff --git a/jogo/src/main.rs b/jogo/src/main.rs
+index 6b7c6f0..b088694 100644
+--- a/jogo/src/main.rs
++++ b/jogo/src/main.rs
+@@ -74,6 +74,13 @@ fn main() {
+             eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
+         }
+         println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());
++        #[cfg(feature="qa-golem-repair")]
++        {
++            let signed=jogo_voxel::launch_root::authenticated_general_root("T").is_some();
++            assert_eq!(signed,binding.mode()=="T");
++            println!("GOLEM_PROCESS_SCOPE_OK mode={} signed_t={}",binding.mode(),usize::from(signed));
++        }
++
+         let (cam,cts,books,recipe)=jogo_voxel::launch_root::astra_profile_probe();
+         println!("ASTRA_PROFILE_PROBE cam={cam} cts={cts} books={books} recipe={recipe}");
+         #[cfg(feature="qa-redstone-block")]
+diff --git a/jogo/src/render/golem_repair_menu_test.rs b/jogo/src/render/golem_repair_menu_test.rs
+new file mode 100644
+index 0000000..0aebd43
+--- /dev/null
++++ b/jogo/src/render/golem_repair_menu_test.rs
+@@ -0,0 +1,48 @@
++//! Real menu selection of the copied prepared room, not a synthetic mob injection.
++use super::*;
++use crate::golem_repair::{SLUG,ROOT_MARKER,WORLD_MARKER};
++use crate::item::ITEM_IRON_INGOT;
++mod fixture{
++    use crate as jogo_voxel;
++    include!("../../examples/dot_qa_golem_repair.rs");
++}
++struct Scratch(PathBuf);
++impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++#[test]
++fn golem_repair_prepared_menu_entry_and_native_reopen(){
++    let work=std::env::temp_dir().join(format!("tc-golem-menu-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    std::fs::create_dir(&work).unwrap();let _clean=Scratch(work.clone());
++    let stage=work.join("stage");let prepared=fixture::prepare(&stage).unwrap();
++    assert!(fixture::prepare(&stage).is_err());
++    let root=work.join("qa-end-nativo");let worlds=root.join("mundos");let room=worlds.join(SLUG);std::fs::create_dir_all(&room).unwrap();
++    let rel=[ROOT_MARKER.to_owned(),format!("mundos/{SLUG}/{WORLD_MARKER}"),format!("mundos/{SLUG}/meta.cfg"),format!("mundos/{SLUG}/mundo.dvxl")];
++    let before:Vec<_>=rel.iter().map(|p|std::fs::read(stage.join(p)).unwrap()).collect();
++    for (p,bytes)in rel.iter().zip(&before){std::fs::copy(stage.join(p),root.join(p)).unwrap();assert_eq!(&std::fs::read(root.join(p)).unwrap(),bytes);}
++    let neighbor=crate::shell::create_world_entry(&worlds,"Controle",123,GameMode::Survival.name()).unwrap();
++    let save=crate::save::PlayerSave::new(Vec3::new(1.5,150.,1.5),0.,0.,Vec3::new(1.5,150.,1.5),SurvivalState::new());
++    crate::save::save_game(&World::new(123),&save,&HashMap::new(),&neighbor.save_path).unwrap();
++    let ctrl=std::fs::read(&neighbor.save_path).unwrap();
++    let mut app=App::build(AudioEngine::silent_for_test);
++    let open=|a:&mut App|{
++        a.refresh_worlds_at(&worlds,None,None);assert_eq!(a.worlds.len(),2);
++        a.goto(ShellScreen::Worlds);a.world_selected=a.worlds.iter().position(|e|e.slug==SLUG).unwrap();
++        assert!(!a.shell_key(KeyCode::Enter));for _ in 0..8{a.shell_after_draw();}
++        assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);assert_eq!(a.current_world.as_ref().unwrap().slug,SLUG);
++        assert!(a.eco.is_none());
++    };
++    open(&mut app);
++    let index=|a:&App|a.mobs.iter().position(|m|m.id==fixture::ID).unwrap();
++    assert_eq!(app.mobs[index(&app)].health,40.);assert_eq!(app.survival.inventory.count_item(ITEM_IRON_INGOT),4);
++    assert!(!app.golem_repair_scope());app.use_right(true);assert_eq!(app.mobs[index(&app)].health,40.);
++    app.golem_repair_test_root=Some(root.clone());assert!(app.golem_repair_scope());
++    app.use_right(true);assert_eq!(app.mobs[index(&app)].health,65.);assert_eq!(app.survival.inventory.count_item(ITEM_IRON_INGOT),3);
++    app.save_and_title();assert_eq!(app.screen,ShellScreen::Title,"{}",app.error_message);
++    open(&mut app);assert!(app.golem_repair_scope());assert_eq!(app.mobs[index(&app)].health,65.);assert_eq!(app.survival.inventory.count_item(ITEM_IRON_INGOT),3);
++    for hp in [90.,100.]{app.use_right(true);assert_eq!(app.mobs[index(&app)].health,hp);}
++    assert_eq!(app.survival.inventory.count_item(ITEM_IRON_INGOT),1);app.use_right(true);assert_eq!(app.survival.inventory.count_item(ITEM_IRON_INGOT),1);
++    app.save_and_title();assert_eq!(app.screen,ShellScreen::Title,"{}",app.error_message);open(&mut app);assert_eq!(app.mobs[index(&app)].health,100.);
++    assert_eq!(app.survival.inventory.count_item(ITEM_IRON_INGOT),1);
++    for (p,bytes)in rel.iter().zip(&before){assert_eq!(&std::fs::read(stage.join(p)).unwrap(),bytes);}
++    assert_eq!(std::fs::read(neighbor.save_path).unwrap(),ctrl);assert_eq!(std::fs::read(prepared.save_path).unwrap(),before[3]);
++    println!("GOLEM_REPAIR_MENU_OK world_list=2 real_enter=3 hp40_65_90_100=1 iron4_3_2_1=1 reopens=2 normal_off=1 stage_unchanged=4 neighbor_unchanged=1");
++}
+diff --git a/jogo/src/render/golem_repair_qa.rs b/jogo/src/render/golem_repair_qa.rs
+new file mode 100644
+index 0000000..a0f2d4b
+--- /dev/null
++++ b/jogo/src/render/golem_repair_qa.rs
+@@ -0,0 +1,87 @@
++//! No global enablement. Only a dedicated signed T root and prepared scene.
++use super::*;
++use crate::golem_repair::{SEED,SLUG,ROOT_MARKER,WORLD_MARKER,ROOT_MAGIC,WORLD_MAGIC};
++fn real(p:&Path,dir:bool)->bool{
++    let Ok(m)=p.symlink_metadata()else{return false;};
++    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
++}
++fn marker(p:&Path,magic:&[u8])->bool{
++    real(p,false)&&std::fs::metadata(p).is_ok_and(|m|m.len()==magic.len()as u64)&&std::fs::read(p).ok().as_deref()==Some(magic)
++}
++impl App{
++    pub(super)fn golem_repair_scope(&self)->bool{
++        if self.base_seed!=SEED||self.world.seed!=SEED||self.world.dimension!=Dimension::Overworld||self.eco.is_some(){return false;}
++        #[cfg(test)]let root=self.golem_repair_test_root.as_deref().or_else(||crate::launch_root::authenticated_general_root("T"));
++        #[cfg(not(test))]let root=crate::launch_root::authenticated_general_root("T");
++        let (Some(root),Some(entry))=(root,self.current_world.as_ref())else{return false;};
++        let worlds=root.join("mundos");let expected=worlds.join(SLUG);
++        entry.slug==SLUG&&entry.seed==Some(SEED)&&real(root,true)&&real(&worlds,true)
++            &&real(&expected,true)&&real(&entry.dir,true)
++            &&expected.canonicalize().ok().zip(entry.dir.canonicalize().ok()).is_some_and(|(a,b)|a==b)
++            &&entry.save_path==entry.dir.join(crate::shell::WORLD_SAVE_FILE)&&real(&entry.save_path,false)
++            &&marker(&root.join(ROOT_MARKER),ROOT_MAGIC)&&marker(&entry.dir.join(WORLD_MARKER),WORLD_MAGIC)
++    }
++}
++#[cfg(test)]
++mod tests{
++    use super::*;
++    use crate::item::{ITEM_IRON_INGOT,ITEM_STICK};
++    struct Scratch(std::path::PathBuf);
++    impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++    #[test]
++    fn golem_repair_app_click_wall_full_creative_and_reopen(){
++        let root=std::env::temp_dir().join(format!("tc-golem-repair-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++        std::fs::create_dir(&root).unwrap();let _clean=Scratch(root.clone());
++        std::fs::write(root.join(ROOT_MARKER),ROOT_MAGIC).unwrap();
++        let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA reparo golem",SEED,GameMode::Survival.name()).unwrap();
++        assert_eq!(entry.slug,SLUG);std::fs::write(entry.dir.join(WORLD_MARKER),WORLD_MAGIC).unwrap();
++        let mut world=World::new(SEED);let pos=Vec3::new(8.5,150.,8.5);let player_pos=Vec3::new(8.5,150.,11.5);
++        for x in 5..=11{for z in 5..=12{
++            world.set_block_quiet(IVec3::new(x,149,z),crate::block::STONE);
++            for y in 150..=154{world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
++        }}
++        let mut g=Mob::new(MobKind::Golem,pos,42);g.health=40.;let id=g.id;
++        let mut state=SurvivalState::new();let r=crate::item::ItemRegistry::new();
++        state.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_IRON_INGOT,4));
++        state.inventory.slots[1]=Some(ItemStack::new(&r,ITEM_STICK,1));
++        let player=save::PlayerSave::new(player_pos,0.,0.,player_pos,state);
++        let village_state=crate::village::VillageState::default();
++        let extras=save::SaveExtras{furnaces:&HashMap::new(),chests:&HashMap::new(),button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,village:Some(save::VillageSave{state:&village_state,mobs:&[g]}),endgame:None,structures:None,brewing:None,wither:None,beacons:None};
++        save::save_game_extras(&world,&player,&extras,&entry.save_path).unwrap();let original=std::fs::read(&entry.save_path).unwrap();
++        let mut app=App::build(AudioEngine::silent_for_test);
++        app.load_save_in_preview_scope(&entry.save_path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
++        let i=|a:&App|a.mobs.iter().position(|m|m.id==id).unwrap();
++        let aim=|a:&mut App|{
++            a.player=Player::new(player_pos);let d=pos+Vec3::new(0.,1.2,0.)-a.player.eye();
++            a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
++            assert_eq!(nearest_mob_hit(&a.mobs,a.player.eye(),a.player.look_dir(),4.).unwrap().0,i(a));
++        };
++        aim(&mut app);assert!(!app.golem_repair_scope());app.use_right(true);assert_eq!(app.mobs[i(&app)].health,40.);
++        app.golem_repair_test_root=Some(root.clone());assert!(app.golem_repair_scope());
++        for y in 150..=152{app.world.set_block_quiet(IVec3::new(8,y,10),crate::block::STONE);}
++        app.use_right(true);assert_eq!(app.mobs[i(&app)].health,40.);assert_eq!(app.held_stack().unwrap().count,4);
++        for y in 150..=152{app.world.set_block_quiet(IVec3::new(8,y,10),crate::block::AIR);}
++        app.survival.inventory.selected=1;app.use_right(true);assert_eq!(app.mobs[i(&app)].health,40.);
++        app.survival.inventory.selected=0;
++        app.use_right(true);assert_eq!(app.mobs[i(&app)].health,65.);assert_eq!(app.held_stack().unwrap().count,3);
++        assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
++        assert!(app.save_game(),"{}",app.error_message);
++        app.load_save_in_preview_scope(&entry.save_path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
++        assert!(app.golem_repair_scope());assert_eq!(app.mobs[i(&app)].health,65.);assert_eq!(app.held_stack().unwrap().count,3);
++        assert_eq!(save::load_game(&entry.save_path).unwrap().village_mobs.iter().find(|m|m.id==id).unwrap().health,65.);
++        aim(&mut app);
++        for (hp,count)in [(90.,2),(100.,1)]{app.use_right(true);assert_eq!(app.mobs[i(&app)].health,hp);assert_eq!(app.held_stack().unwrap().count,count);}
++        app.use_right(true);assert_eq!(app.held_stack().unwrap().count,1);
++        let idx=i(&app);app.mobs[idx].health=75.;app.survival.mode=GameMode::Creative;app.use_right(true);
++        assert_eq!(app.mobs[idx].health,100.);assert_eq!(app.held_stack().unwrap().count,1);
++        app.survival.mode=GameMode::Survival;
++        assert!(app.save_game(),"{}",app.error_message);
++        for _ in 0..2{
++            app.load_save_in_preview_scope(&entry.save_path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;
++            assert!(app.golem_repair_scope());assert_eq!(app.mobs[i(&app)].health,100.);assert_eq!(app.held_stack().unwrap().count,1);assert!(app.save_game());
++        }
++        std::fs::remove_file(entry.dir.join(WORLD_MARKER)).unwrap();assert!(!app.golem_repair_scope());
++        println!("GOLEM_REPAIR_APP_OK wall_refused=1 wrong_item_refused=1 normal_off=1 survival_debits=3 clamp=100 full_no_debit=1 creative_no_debit=1 reopens=3 nondefault65=1 marker_refused=1 source_unchanged=1");
++    }
++}
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index cab5bbf..8c22ccc 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -2500,6 +2500,7 @@ struct App {
+     advancement_scope:Option<std::path::PathBuf>,
+     advancement_session:Option<crate::advancement_qa::Session>,
+     magic_qa:Option<crate::magic_combat_qa::Trial>,
++    #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:Option<std::path::PathBuf>,
+     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
+     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:Option<pearl_qa_app::Trial>,
+     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test_root:Option<std::path::PathBuf>,
+@@ -2831,6 +2832,7 @@ impl App {
+             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
+             advancement_session:None,
+             magic_qa:None,
++            #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:None,
+             #[cfg(test)] magic_test_root:None,
+             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:None,
+             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
+@@ -6021,6 +6023,13 @@ impl App {
+             };
+             if let Some((index, dist)) = target {
+                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
++                #[cfg(feature="qa-golem-repair")]
++                if !block_closer && self.mobs[index].kind==MobKind::Golem
++                    && self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_IRON_INGOT)
++                    && self.golem_repair_scope() {
++                    let _=crate::golem_repair::repair_held(&mut self.mobs[index], &mut self.survival, &self.items);
++                    return;
++                }
+                 if !block_closer && self.use_leash_mob(index){return;}
+                 if !block_closer && self.try_use_pig(index){return;}
+                 if !block_closer && self.use_wolf_qa(index){return;}
+@@ -25936,3 +25945,5 @@ fn mansao_app_moradores_saque_save_reabre(){
+     assert_eq!(again.chests[&chest],remaining);
+     println!("MANSION_APP_MNS1_OK spawned={m} living={} dead=1 damaged=1 totem=1 loot_once=1 reopens=2",m-1);
+ }
++
++#[cfg(feature="qa-golem-repair")] mod golem_repair_qa;
+diff --git a/jogo/src/render/shell_ui.rs b/jogo/src/render/shell_ui.rs
+index bbbcc09..8496dc9 100644
+--- a/jogo/src/render/shell_ui.rs
++++ b/jogo/src/render/shell_ui.rs
+@@ -2713,3 +2713,7 @@ mod natural_spring_menu_tests {
+         println!("SPRING_PILOT_APP_OK seed={seed} writes={} edited={} reopens=2 cold=1 control_unchanged=1",writes.len(),expected.len());
+     }
+ }
++
++#[cfg(all(test,feature="qa-golem-repair"))]
++#[path="golem_repair_menu_test.rs"]
++mod golem_repair_menu_test;

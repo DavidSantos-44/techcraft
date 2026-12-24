@@ -1,0 +1,90 @@
+name: "TechCraft QA: G29 golem prepared menu and scope"
+on:
+  push:
+    branches: ['dot/qa-golem-repair-g29']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_BUILD_JOBS: '2'
+      RUST_MIN_STACK: '33554432'
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Materialize exact G29 source and isolated golem delta
+        run: |
+          $patch='qa/golem-repair-g29-stage.patch'
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '29c4c8ae6bc919e6f02c69c2b3fb7b0983457a9a99fb7d65123a2621c477cf46'){throw 'Patch hash'}
+          git -C .. apply --check --index jogo/$patch
+          if($LASTEXITCODE -ne 0){throw 'Patch preflight'}
+          git -C .. apply --index jogo/$patch
+          if($LASTEXITCODE -ne 0){throw 'Patch apply'}
+          $hashes=@{
+            'Cargo.toml'='00c474cbcf353ece5c65b0bfb6aca64c8fa5646c'
+            'examples/dot_qa_golem_repair.rs'='f95a77c09a9871d05909c3f4e3e29d912dde8d56'
+            'qa/visual-b/prepare-golem-repair-scene.ps1'='f42ec43b636317538a024c5d543351e2a2647613'
+            'qa/visual-b/testa-golem-repair-stage.ps1'='9488367617527cb252dd48a0b00924c43de6c430'
+            'src/golem_repair.rs'='ac0cae398f98a10553ad12a9cafe16291ac26c84'
+            'src/lib.rs'='9c539a9238de46c0f9310931865b9c215706cfed'
+            'src/main.rs'='b0886946a77b95a19f2dd067ad53410048a463ac'
+            'src/render/golem_repair_menu_test.rs'='0aebd43f7ed220e3a817026832481e5abf1a0a0e'
+            'src/render/golem_repair_qa.rs'='a0f2d4ba27dd6ac23e6f0a1488e0e2bbbd6c68b7'
+            'src/render/mod.rs'='8c22ccc07977ea71aae49c9bee378ff2b819dd83'
+            'src/render/shell_ui.rs'='8496dc9131eb846f135b372a5c255f56648bf395'
+          }
+          foreach($entry in $hashes.GetEnumerator()){
+            if((git hash-object $entry.Key) -cne $entry.Value){throw "File identity: $($entry.Key)"}
+          }
+          git diff --cached --check
+          if($LASTEXITCODE -ne 0){throw 'Diff check'}
+          Write-Output 'GOLEM_G29_EXACT_DELTA_OK files=11 base=53c0967'
+      - name: Core repair and actual disposable preparer
+        run: |
+          cargo +stable test --locked --lib --features qa-golem-repair golem_repair:: -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Core repair'}
+          cargo +stable build --locked --features qa-golem-repair --example dot_qa_golem_repair --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Build preparer and actual main'}
+          $stageOut=@(& ./qa/visual-b/testa-golem-repair-stage.ps1 -Examples (Join-Path (Get-Location) 'target/debug/examples') -TempRoot ([IO.Path]::GetTempPath()))
+          $stageOut|Write-Output
+          if($stageOut -cnotcontains 'GOLEM_REPAIR_STAGE_CONTRACT_OK files=4 worlds=1 refused=4 source_unchanged=1 neighbor_unchanged=1 package=0'){throw 'Stage copy'}
+      - name: Real process binding scopes T normal N S M-A M-B
+        run: |
+          $out=@(& ./qa/visual-b/testa-raiz-processo.ps1 -GameExe (Join-Path (Get-Location) 'target/debug/jogo-voxel-david.exe'))
+          $out|Write-Output
+          foreach($mode in @('T','N','S','M-A','M-B','normal')){
+            $expected="GOLEM_PROCESS_SCOPE_OK mode=$mode signed_t="+$(if($mode -ceq 'T'){1}else{0})
+            if(-not ($out -cmatch ([regex]::Escape($expected)))){throw "Scope marker missing: $mode"}
+          }
+          if($out -cnotcontains 'GENERAL_LAUNCH_PROCESS_OK modes=5 normal=1 refused=14 link=1 helper_hash=1 saves_unchanged=1 no_log=1'){throw 'Process matrix'}
+      - name: Combined G29 real prepared world menu and golem regression
+        run: |
+          $out=@(cargo +stable test --locked --lib --features $env:FEATURE_SET golem_repair -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^GOLEM_REPAIR_MENU_OK world_list=2 real_enter=3 hp40_65_90_100=1 iron4_3_2_1=1 reopens=2 normal_off=1 stage_unchanged=4 neighbor_unchanged=1') -or -not ($out -cmatch '^GOLEM_REPAIR_APP_OK .*reopens=3 nondefault65=1 ') -or -not ($out -cmatch '^GOLEM_REPAIR_TRANSACTION_OK ')){throw 'G29 menu or transaction proof'}
+      - name: Common feature-off and combined App binaries
+        run: |
+          cargo +stable check --locked --features render --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Common render'}
+          cargo +stable check --locked --features $env:FEATURE_SET --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Combined app'}
