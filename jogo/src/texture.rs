@@ -987,7 +987,11 @@ pub const TILE_ACACIA_LOG_TOP:u16=if cfg!(feature="qa-local-log-ends"){TILE_CERC
 /// 1296 no perfil padrão; jukebox +21, atlas separado de lobos -16.
 pub const ATLAS_LAYERS:u32=atlas_anchor(1296) as u32+SPECIES_LOG_END_LAYERS as u32;
 const _:()=assert!(ATLAS_LAYERS==TILE_CERCO_LAST as u32+1+SPECIES_LOG_END_LAYERS as u32);
-pub fn atlas_layers()->u32{ATLAS_LAYERS}
+pub fn atlas_layers()->u32{
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+    if crate::stonecutter_station_qa::active(){return ATLAS_LAYERS+4;}
+    ATLAS_LAYERS
+}
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -7437,6 +7441,8 @@ pub fn generate_atlas() -> Vec<u8> {
             }
         }
     }
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+    if crate::stonecutter_station_qa::active(){out.resize((atlas_layers()*TILE_SIZE*TILE_SIZE*4) as usize,0);}
     debug_assert_eq!(out.len(), (atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

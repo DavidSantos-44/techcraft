@@ -7482,3 +7482,7 @@ mod chorus_overlay_geometry_tests{
         println!("CHORUS_OVERLAY_HOTBAR_OK quads=1 cache=1 zero_identical=1");
     }
 }
+
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+#[path="hud/stonecutter_qa.rs"]
+pub(crate) mod stonecutter_qa;

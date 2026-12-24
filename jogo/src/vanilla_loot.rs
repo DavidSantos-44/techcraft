@@ -48,6 +48,8 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+    if crate::stonecutter_station_qa::state(block).is_some(){return Some("stonecutter");}
     if let Some(s)=crate::cave_vine::State::from_id(block){return Some(s.model());}
     if let Some(name)=crate::cavernas::vanilla_name(block){return Some(name);}
     if let Some(name)=crate::bastiao::vanilla_name(block){return Some(name);}

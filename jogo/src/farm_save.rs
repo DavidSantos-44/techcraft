@@ -145,6 +145,8 @@ fn decode_kind(tag: u8) -> Option<MobKind> {
 /// enchants, trim, bundle/box/fish payloads and any future fields fail
 /// the complete ItemStack comparison. Unknown/over-capacity are refused.
 pub(crate) fn compact_carrier_capacity(stack:crate::item::ItemStack)->Option<u8>{
+    // Quarantined Stonecutter QA item: animal compact carriers are not admitted.
+    if stack.item.0==3700{return None;}
     use crate::item::{ItemRegistry,ItemStack};
     static PROTOTYPES:std::sync::OnceLock<Vec<Option<(ItemStack,u8)>>>=std::sync::OnceLock::new();
     let table=PROTOTYPES.get_or_init(||{
