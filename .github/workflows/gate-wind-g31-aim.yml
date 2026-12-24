@@ -1,0 +1,70 @@
+name: QA G31 Wind Charge bounded actual aim
+on:
+  push:
+    branches: ['dot/qa-wind-g31-aim-carrier']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Materialize exact isolated source
+        run: |
+          git config core.autocrlf false
+          git cat-file blob HEAD:wind-g31-aim.delta > candidate.delta
+          echo "ffdaae1d18c1eecd93232c407b59b70657be3397ff2cadd86203f4d244a74293  candidate.delta" | sha256sum -c -
+          git rm --cached wind-g31-aim.delta .github/workflows/gate-wind-g31-aim.yml
+          test "$(git write-tree)" = 63584eaba89fc688f8013b6eff5c7ccb61e31476
+          git apply --cached --check candidate.delta
+          git apply --cached candidate.delta
+          test "$(git write-tree)" = 11ddb06ea0f16192990782dc1e264faf8d9a107a
+          git checkout-index -a -f
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Scoped item, exact prefix, actual App and authenticated process
+        working-directory: jogo
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --lib --features render,qa-camaras,qa-cidade-ancestral,qa-pearl-runtime,qa-wind-charge-room wind_charge -- --nocapture --test-threads=1 | tee wind-proof.txt
+          grep -F 'test result: ok. 7 passed; 0 failed' wind-proof.txt
+          grep -F 'WIND_CHARGE_ITEM_SCOPE_OK' wind-proof.txt
+          grep -F 'WIND_CHARGE_REAL_ITEM_APP_OK' wind-proof.txt
+          grep -F 'WIND_CHARGE_AIM_SIX_FACES_OK actual_faces6=1 oblique2=1 walked_close_horizontal1=1 pushed=1 no_push=7 reopens=17 unsupported_pre_debit=1 changed_domain_refund1=1 moved_save_refund1=1 no_duplicate1=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_LEGACY_LIVE_MIGRATION_OK exact_old_flight=1 impact1=1 stock3=1 no_duplicate=1 reopen1=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_CARRIERS_APP_OK real_chest1=1 q_drop1=1 exact_order3=1 ordinary_inner2=1 inner_chest_empty=1 pickup1=1 chest_take1=1 inventory4=1 duplicate0=1 forged_carriers7=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_DROP_EXPIRY_APP_OK ordinary_ttl=1 lost1=1 stock3=1 no_return=1 reopen1=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_REAL_AIR_LAND_OK moving_reopen1=1 real_collision1=1 protected_hp20=1 grounded_reopen1=1 forged_air5=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_LEGACY_MIGRATION_APP_OK' wind-proof.txt
+          grep -F 'WIND_CHARGE_AUTH_T_OK binding=1 local_jar=1 app=1 migration=1 aim=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_FOREIGN_PROCESS_REFUSED' wind-proof.txt
+          grep -F 'PLAYER_WIND_FALL_CORE_OK' wind-proof.txt
+          grep -F 'PLAYER_WIND_CHARGE_CORE_OK' wind-proof.txt
+          grep -F 'PLAYER_WIND_CHARGE_BURST_OK' wind-proof.txt
+      - name: Full G31 feature compatibility
+        working-directory: jogo
+        run: |
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-feather-runtime-room,qa-wolf-health-care,qa-rod-runtime-room,qa-wind-charge-room --lib --bin jogo-voxel-david
+      - name: Feature-off ordinary build
+        working-directory: jogo
+        run: cargo +stable check --locked --no-default-features --lib --bin jogo-voxel-david
