@@ -775,10 +775,14 @@ impl App {
         self.new_game(seed, mode, spawn);
         #[cfg(feature="qa-husk-fresh-evidence")]
         self.begin_fresh_husk(&entry);
+        #[cfg(feature="qa-regional-clock-prototype")]
+        self.begin_regional_clock(&entry)?;
         self.current_world = Some(entry);
         Ok(self.save_game_with_new_city(proof))
     }
 
+    #[cfg(all(test,feature="qa-omen-app"))]
+    pub(super) fn omen_test_open_world(&mut self,entry:WorldEntry){self.open_world(entry);}
     fn open_world(&mut self, entry: WorldEntry) {
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(&entry.save_path){self.show_error("MUNDO NÃO AUTORIZADO","Use apenas Cortador QA neste processo.".into(),ShellScreen::Worlds);return;}
@@ -899,6 +903,8 @@ impl App {
         self.magic_qa=None;
         #[cfg(feature="qa-pearl-runtime")]
         {self.pearl_test=None;}
+        #[cfg(feature="qa-regional-clock-prototype")]
+        {self.regional_clock_session=None;}
         #[cfg(feature="qa-husk-fresh-evidence")]
         {self.husk_fresh_trial=None;}
         self.phantom_timing = None;
@@ -918,6 +924,8 @@ impl App {
         self.shulker_session=None;
         self.shulker_box_open=None;
         self.hopper_qa_open=None;
+        #[cfg(feature="qa-omen-app")]
+        { self.omen_app=None; }
         self.world = World::new(seed);
         // Mesmo centro e ordem de prime do mundo normal. Somente o
         // piloto oferece chunks naturais completos já validados antes
@@ -1032,6 +1040,8 @@ impl App {
             self.apply_respawn_position();
         }
         if !self.save_game() { return; }
+        #[cfg(feature="qa-omen-app")]
+        { self.omen_app=None;self.world.camaras.saved_omen=None;for d in &mut self.inactive{d.world.camaras.saved_omen=None;} }
         self.refresh_worlds();
         self.set_grab(false);
         self.goto(ShellScreen::Title);
@@ -1088,6 +1098,8 @@ impl App {
     pub(super) fn on_player_death(&mut self) {
         #[cfg(feature="qa-pearl-runtime")]
         self.pearl_qa_owner_dead();
+        #[cfg(feature="qa-omen-app")]
+        if let Some(q)=self.omen_app.as_mut(){q.omen.clear();}
         self.nausea_camera = Default::default();
         self.detach_vehicle();
         self.player.on_ladder = false;

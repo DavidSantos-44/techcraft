@@ -1322,6 +1322,11 @@ fn validate_shulker_astra_scope(_game:&SaveGame)->Result<(),SaveError>{
             Some(crate::farm_save::FarmExtra::Fox{held,..})=>held.is_some_and(|s|!shulker_optional_qa_stack_supported(s)),
             _=>false,
         }){return Err(SaveError::CorruptChunk);}
+    // Private OMN1/2 is an actual Astra claim even with no chamber item
+    // or room state. SHK archives have an independent signed scope.
+    #[cfg(feature="qa-omen-app")]
+    if std::iter::once(&_game.world).chain(_game.others.iter().map(|d|&d.world))
+        .any(|w|w.camaras.saved_omen.is_some()){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-camaras")]
     if camaras::has_claims(_game)||std::iter::once(&_game.world).chain(_game.others.iter().map(|d|&d.world))
         .any(|w|w.camaras.pressagio||w.camaras.agouro!=0||!w.camaras.salas.is_empty()){
@@ -1354,6 +1359,8 @@ fn game_to_bytes_with_discoveries_inner(
 ) -> Result<Vec<u8>,SaveError> {
     validate_live_hives_mode(packed,Some(player),world,extras,others)?;
     cerco_profile::validate_mansion_live(world,extras,others)?;
+    #[cfg(feature="qa-omen-app")]
+    camaras::validate_live_omen(world,others)?;
     let encoded=if progress.known.is_empty() && progress.criteria.is_empty() { None }
         else { Some(progress.encode().ok_or(SaveError::CorruptChunk)?) };
     let base=game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref(),packed);

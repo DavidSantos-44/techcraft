@@ -8,6 +8,8 @@
 pub mod camara_desafio;
 #[cfg(feature="qa-camaras")]
 pub mod omen_qa;
+#[cfg(feature="qa-omen-app")]
+pub mod omen_stage_qa;
 #[cfg(feature="qa-cidade-ancestral")]
 pub mod cidade_ancestral;
 pub mod alchemy;
@@ -85,6 +87,8 @@ pub mod crafting;
 pub mod compass;
 pub mod diag;
 pub mod launch_root;
+#[cfg(feature="qa-regional-clock-prototype")]
+pub mod regional_clock_qa;
 pub mod digital;
 pub mod dimension;
 pub mod ecossistema;

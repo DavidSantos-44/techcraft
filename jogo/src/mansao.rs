@@ -790,13 +790,24 @@ pub(crate) fn snapshot_morador(m:&Mob)->Option<MoradorSalvo>{
     if !(m.health>0.) || !matches!(m.kind,MobKind::Evoker|MobKind::Vindicator){return None;}
     Some(MoradorSalvo{kind:m.kind,id:m.id,post:m.mansion_post?,pos:m.pos,yaw:m.yaw,health:m.health})
 }
+/// Use the same canonical plans that can generate the resident's chunk,
+/// then require exactly one plan to own its post and mob kind. The broad
+/// activation search may return a nearby mansion that does not own it.
+fn plan_for_morador(seed:u64,post:IVec3,kind:MobKind)->Option<Arc<MansionPlan>>{
+    if !(-30_000_000..=30_000_000).contains(&post.x)||!(-30_000_000..=30_000_000).contains(&post.z)
+        ||!(0..crate::chunk::WORLD_HEIGHT).contains(&post.y){return None;}
+    let mut matches=plans_intersecting_chunk(seed,ChunkPos::from_world(post.x,post.z)).into_iter()
+        .filter(|plan|match kind{MobKind::Evoker=>plan.evokers.contains(&post),MobKind::Vindicator=>plan.vindicators.contains(&post),_=>false});
+    let owner=matches.next()?;
+    if matches.next().is_some(){return None;}
+    Some(owner)
+}
 /// Valida contra a planta original e a mesma marca de entrega. Apenas
 /// registros positivos são restaurados; os mortos/legado não reaparecem.
 pub(crate) fn restaurar_morador(seed:u64,r:MoradorSalvo,state:&StructureState)->Option<Mob>{
     if !state.delivered.contains(&r.post) || r.id!=((morador_seed(seed,r.post)&!(1<<63))|1) {return None;}
-    let plan=plan_near(seed,r.post.x,r.post.z)?;
-    let valid=match r.kind{MobKind::Evoker=>plan.evokers.contains(&r.post),MobKind::Vindicator=>plan.vindicators.contains(&r.post),_=>false};
-    if !valid||!r.pos.x.is_finite()||!r.pos.y.is_finite()||!r.pos.z.is_finite()||r.pos.x.abs()>30_000_000.||r.pos.z.abs()>30_000_000.||!(0.0..crate::chunk::WORLD_HEIGHT as f32).contains(&r.pos.y)||!r.yaw.is_finite(){return None;}
+    let plan=plan_for_morador(seed,r.post,r.kind)?;
+    if !r.pos.x.is_finite()||!r.pos.y.is_finite()||!r.pos.z.is_finite()||r.pos.x.abs()>30_000_000.||r.pos.z.abs()>30_000_000.||!(0.0..crate::chunk::WORLD_HEIGHT as f32).contains(&r.pos.y)||!r.yaw.is_finite(){return None;}
     let mut m=Mob::new(r.kind,r.pos,morador_seed(seed,r.post));
     if !r.health.is_finite()||r.health<=0.||r.health>m.health{return None;}
     m.health=r.health;m.yaw=r.yaw;m.home_center=Some(plan.center);m.mansion_post=Some(r.post);Some(m)
@@ -886,6 +897,26 @@ mod tests {
 
     fn count(plan: &MansionPlan, id: BlockId) -> usize {
         plan.placements.iter().filter(|(_, b)| *b == id).count()
+    }
+
+    #[test]
+    fn mns1_owner_exact_post_not_first_nearby_mansion(){
+        let seed=1000;let post=IVec3::new(98,144,54);let kind=MobKind::Vindicator;
+        let broad=plan_near(seed,post.x,post.z).unwrap();
+        assert_eq!(broad.center,IVec3::new(51,137,-15));assert!(!broad.vindicators.contains(&post));
+        let owner=plan_for_morador(seed,post,kind).expect("canonical natural owner");
+        assert_ne!(owner.center,broad.center);assert!(owner.vindicators.contains(&post));
+        let pos=Vec3::new(post.x as f32+0.5,post.y as f32,post.z as f32+0.5);
+        let mut m=Mob::new(kind,pos,morador_seed(seed,post));m.mansion_post=Some(post);
+        let r=snapshot_morador(&m).unwrap();let mut state=StructureState::default();state.delivered.insert(post);
+        let restored=restaurar_morador(seed,r,&state).unwrap();assert_eq!(restored.home_center,Some(owner.center));
+        assert_eq!(snapshot_morador(&restored),Some(r));
+        assert!(restaurar_morador(seed,MoradorSalvo{kind:MobKind::Evoker,..r},&state).is_none());
+        assert!(restaurar_morador(seed,MoradorSalvo{id:r.id^2,..r},&state).is_none());
+        state.delivered.remove(&post);assert!(restaurar_morador(seed,r,&state).is_none());
+        let bad=IVec3::new(i32::MIN,post.y,post.z);state.delivered.insert(bad);
+        assert!(restaurar_morador(seed,MoradorSalvo{post:bad,id:(morador_seed(seed,bad)&!(1<<63))|1,..r},&state).is_none());
+        println!("MNS1_OWNER_EXACT_OK wrong_nearby=1 unique_owner=1 kind_refused=1 id_refused=1 undelivered_refused=1 outside_refused=1");
     }
 
     #[test]

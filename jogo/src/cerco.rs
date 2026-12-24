@@ -427,6 +427,8 @@ impl Estado {
         Evento::Onda(n)
     }
 
+    #[cfg(feature="qa-omen-app")]
+    pub(crate) fn qa_omen_center_for_origin(&self,w:&World,origin:Vec3)->Option<IVec3>{self.vila_perto(w,origin)}
     fn vila_perto(&self, w: &World, jogador: Vec3) -> Option<IVec3> {
         let q = jogador.block_pos();
         let (rx, rz) = crate::village::region_of(q.x, q.z);

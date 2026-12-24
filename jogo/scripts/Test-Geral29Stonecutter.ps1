@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Bins,[switch]$Golem)
+param([Parameter(Mandatory=$true)][string]$Bins,[switch]$Golem,[switch]$Omen)
 $ErrorActionPreference='Stop'
 $pkg=Join-Path ([IO.Path]::GetTempPath()) ('tc-geral29-stc-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $pkg|Out-Null;$pkg=(Resolve-Path $pkg).Path
@@ -6,9 +6,10 @@ $normal=Join-Path $pkg 'TechCraft-Visual-B.exe';$qaExe=Join-Path $pkg 'TechCraft
 Copy-Item (Join-Path $Bins 'normal.exe') $normal;Copy-Item (Join-Path $Bins 'qa.exe') $qaExe
 $normalHash=(Get-FileHash $normal -Algorithm SHA256).Hash.ToLowerInvariant()
 $qaHash=(Get-FileHash $qaExe -Algorithm SHA256).Hash.ToLowerInvariant()
-$sha=$env:GITHUB_SHA.ToLowerInvariant();$kind='previa-geral-29'
+$sha=$env:GITHUB_SHA.ToLowerInvariant();$kind=if($Omen){'previa-geral-30'}else{'previa-geral-29'}
 $identity=@{tipo=$kind;fonte=$sha;sha256=$normalHash;sha256_qa=$qaHash}
 if($Golem){$identity.qa_golem_repair=$true}
+if($Omen){$identity.qa_omen_app=$true}
 $identity|ConvertTo-Json -Compress|Set-Content -Encoding utf8NoBOM (Join-Path $pkg 'previa-manifesto.json')
 foreach($file in @('Jogar-Geral.ps1','Jogar-Geral.cmd','Liga-Raiz-Geral.ps1')){Copy-Item (Join-Path 'qa/visual-b' $file) (Join-Path $pkg $file)}
 . (Join-Path (Resolve-Path 'qa/visual-b').Path 'Add-Geral29Stonecutter.ps1')
@@ -58,6 +59,12 @@ if($Golem){
     Write-LF (Join-Path $g 'meta.cfg') "auth-fixture`n";Copy-Item $baseline (Join-Path $g 'mundo.dvxl')
     Write-LF (Join-Path $main 'qa-golem-repair-root.txt') "TECHCRAFT QA GOLEM REPAIR ROOT 1`n"
     Write-LF (Join-Path $g 'qa-golem-repair-world.txt') "TECHCRAFT QA GOLEM REPAIR WORLD 1`n"
+}
+if($Omen){
+    $o=Join-Path $main 'mundos/qa-agouro-compartilhado';New-Item -ItemType Directory -Force $o|Out-Null
+    Write-LF (Join-Path $o 'meta.cfg') "auth-fixture`n";Copy-Item $baseline (Join-Path $o 'mundo.dvxl')
+    Write-LF (Join-Path $main 'qa-omen-app-root.txt') "TECHCRAFT QA OMEN APP ROOT 1`n"
+    Write-LF (Join-Path $o 'qa-omen-app-world.txt') "TECHCRAFT QA OMEN APP WORLD 1`n"
 }
 $mainBefore=Geral-WorldSnapshot $main
 $env:TECHCRAFT_GERAL_PROVA_ROOT=$pkg

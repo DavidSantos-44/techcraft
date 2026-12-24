@@ -567,6 +567,45 @@ mod machine_carrier_tests{
     }
 }
 
+#[cfg(all(test,feature="qa-omen-app"))]
+#[test]
+fn shulker_actual_seal_and_forged_reader_reject_itemless_omen_capsules(){
+    use super::{PlayerSave,SaveExtras,game_to_bytes_shulker_projection,save_version_of};
+    use crate::{omen_qa::{Phase,SavedOmen,APP_SEED,APP_MARK},math::Vec3,survival::SurvivalState,weather::Weather};
+    let items=ItemRegistry::new();let mut w=World::new(APP_SEED);w.set_block_quiet(APP_MARK,crate::block::GOLD_BLOCK);
+    let mut boxes=ShulkerBoxes::default();let id=boxes.create_packed().unwrap();
+    let mut packed=ItemStack::new(&items,ITEM_SHULKER_BOX,1);packed.shulker_box=Some(id);
+    let mut s=SurvivalState::new();s.inventory.slots[0]=Some(packed);
+    let feet=Vec3::new(4.5,151.,4.5);let player=PlayerSave::new(feet,0.,0.,feet,s);
+    let bindings=[Binding{carrier:Carrier::Inventory(0),box_id:id}];
+    let f=HashMap::new();let c=HashMap::new();let t=HashMap::new();let e=HashMap::new();let a=HashMap::new();
+    let ex=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:None,
+        endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let encode=|w:&World|game_to_bytes_shulker_projection(APP_SEED,w,&player,&ex,&[],&Weather::new(APP_SEED),None,&Default::default()).unwrap();
+    let plain=encode(&w);let signed=seal(&plain,&boxes,&bindings,&items).unwrap();assert_eq!(save_version_of(&signed),Some(VERSION));
+    let (got,restored)=open(&signed,&items).unwrap();assert_eq!(got.player.unwrap().survival.inventory.slots[0],Some(packed));assert_eq!(seal(&plain,&restored,&bindings,&items).unwrap(),signed);
+    let start=signed.len()-4-plain.len();assert_eq!(&signed[start..signed.len()-4],plain);
+    let center=crate::village::village_center(APP_SEED,(0,0)).unwrap();
+    let origin=Vec3::new(center.x as f32+0.5,center.y as f32+1.,center.z as f32+0.5);
+    for record in [
+        SavedOmen{phase:Phase::None,captain_claimed:true,remainder:0},
+        SavedOmen{phase:Phase::Bad{level:1,ticks:120000},captain_claimed:false,remainder:0},
+        SavedOmen{phase:Phase::Trial{level:1,ticks:17999},captain_claimed:false,remainder:500000007},
+        SavedOmen{phase:Phase::Raid{level:1,ticks:0,origin,center},captain_claimed:true,remainder:0},
+    ]{
+        w.camaras.saved_omen=Some(record);let inner=encode(&w);
+        assert_eq!(game_from_bytes(&inner).unwrap().world.camaras.saved_omen,Some(record));
+        assert!(matches!(seal(&inner,&boxes,&bindings,&items),Err(SaveError::CorruptChunk)));
+        // Same canonical SHK carrier and archive, replaced inner with valid
+        // OMN1/2 bytes and recomputed outer CRC/length; reject before bind.
+        let mut forged=signed[..start].to_vec();forged[8..12].copy_from_slice(&(inner.len()as u32).to_le_bytes());
+        forged.extend_from_slice(&inner);forged.extend_from_slice(&crc32(&forged).to_le_bytes());
+        assert!(matches!(open(&forged,&items),Err(SaveError::CorruptChunk)));
+    }
+    w.camaras.saved_omen=None;assert_eq!(encode(&w),plain);assert_eq!(seal(&plain,&boxes,&bindings,&items).unwrap(),signed);
+    println!("OMN_SHK_ACTUAL_OK packed1=1 legacy_exact=1 seal_refused4=1 forged_crc_reader_refused4=1");
+}
+
 #[cfg(all(test,feature="qa-camaras",feature="qa-cidade-ancestral"))]
 #[test]
 fn shulker_projection_astra_scope_and_hidden_payload_negative(){

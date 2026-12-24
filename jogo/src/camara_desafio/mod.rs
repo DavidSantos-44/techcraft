@@ -336,6 +336,7 @@ pub struct Estado {
     pub salas: BTreeMap<(i32, i32), Ciclo>,
     pub pressagio: bool,
     pub agouro: u32,
+    #[cfg(feature="qa-omen-app")] pub(crate) saved_omen:Option<crate::omen_qa::SavedOmen>,
     pub(crate) tick: u64,
     pub(crate) arena: combate::Arena,
 }

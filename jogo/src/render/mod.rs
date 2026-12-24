@@ -180,6 +180,7 @@ use crate::keys::{
 use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 
 mod shell_ui;
+#[cfg(feature="qa-omen-app")] mod omen_app_qa;
 #[cfg(feature = "qa-end-native")]
 mod qa_end_native;
 mod shulker_box_ui;
@@ -2507,10 +2508,14 @@ struct App {
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:Option<std::path::PathBuf>,
+    #[cfg(feature="qa-omen-app")] omen_app:Option<omen_app_qa::Session>,
+    #[cfg(all(test,feature="qa-omen-app"))] omen_test_root:Option<std::path::PathBuf>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:Option<pearl_qa_app::Trial>,
     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test_root:Option<std::path::PathBuf>,
     #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:Option<husk_fresh_qa::Session>,
+    #[cfg(feature="qa-regional-clock-prototype")] regional_clock_session:Option<crate::regional_clock_qa::app::Session>,
+    #[cfg(all(test,feature="qa-regional-clock-prototype"))] regional_clock_test_root:Option<std::path::PathBuf>,
     #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:Option<std::path::PathBuf>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
     advancement_screen:Option<crate::hud::advancement_screen::Screen>,
@@ -2843,11 +2848,15 @@ impl App {
             advancement_session:None,
             magic_qa:None,
             #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:None,
+            #[cfg(feature="qa-omen-app")] omen_app:None,
+            #[cfg(all(test,feature="qa-omen-app"))] omen_test_root:None,
             #[cfg(test)] magic_test_root:None,
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:None,
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
             pearl_test_root:crate::launch_root::authenticated_general_root("T").map(Path::to_path_buf),
             #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:None,
+            #[cfg(feature="qa-regional-clock-prototype")] regional_clock_session:None,
+            #[cfg(all(test,feature="qa-regional-clock-prototype"))] regional_clock_test_root:None,
             #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:None,
             advancement_toasts:Default::default(),
             advancement_screen:None,
@@ -3610,7 +3619,17 @@ impl App {
         }
         // Cerco: capitao morto pelo jogador fora de invasao da
         // mau pressagio; devastador da onda derruba o cavaleiro.
-        if killed_by_player
+        #[cfg(feature="qa-omen-app")]
+        let isolated_omen=self.omen_app.is_some();
+        #[cfg(not(feature="qa-omen-app"))]
+        let isolated_omen=false;
+        #[cfg(feature="qa-omen-app")]
+        if let (Some(session),Some(m))=(self.omen_app.as_mut(),mob.as_ref()){
+            if let Some(stack)=(self.world.dimension==Dimension::Overworld).then(||session.captain_drop(m,&self.world.cerco,&self.items)).flatten(){
+                self.drops.push(DroppedItem::new(stack,pos+Vec3::new(0.,0.5,0.),Vec3::new(0.,2.,0.)));
+            }
+        }
+        if !isolated_omen && killed_by_player
             && mob.as_ref().is_some_and(|m| m.cerco.capitao)
             && self.world.cerco.capitao_morto()
         {
@@ -5516,9 +5535,17 @@ impl App {
         }
         self.drink = None;
         let made=self.advancement_session.is_some().then(||self.survival.inventory.slots[slot]).flatten();
+        #[cfg(feature="qa-omen-app")]
+        if item==crate::camara_desafio::PRESSAGIO && self.omen_app.is_some(){
+            let q=self.omen_app.as_mut().unwrap();if q.can_drink()&&q.omen.consume_bottle_level_one(&mut self.survival,&self.items){self.audio.play(Sound::Eat,0.8);}
+            return;
+        }
         if item == crate::item::ITEM_MILK_BUCKET {
-            if crate::milk::finish_drinking(&mut self.survival, &self.items)
-                == crate::milk::BucketUse::Applied
+            #[cfg(feature="qa-omen-app")]
+            let result=if let Some(session)=self.omen_app.as_mut(){session.omen.finish_milk(&mut self.survival,&self.items)}else{crate::milk::finish_drinking(&mut self.survival,&self.items)};
+            #[cfg(not(feature="qa-omen-app"))]
+            let result=crate::milk::finish_drinking(&mut self.survival,&self.items);
+            if result == crate::milk::BucketUse::Applied
             {
                 self.audio.play(Sound::Eat, 0.8);
                 if let Some(stack)=made.as_ref(){self.observe_qa_advancement(crate::advancement::Event::Consumed(stack));}
@@ -5725,6 +5752,13 @@ impl App {
         let item = self.held_stack().map(|s|s.item);
         let slot = self.survival.inventory.selected;
         if item == Some(cd::PRESSAGIO) {
+            #[cfg(feature="qa-omen-app")]
+            if let Some(session)=self.omen_app.as_ref(){
+                if self.drink.is_none()&&self.survival.mode==GameMode::Survival&&session.can_drink(){
+                    self.drink=Some((slot,cd::PRESSAGIO,DRINK_SECS));
+                }
+                return true;
+            }
             self.world.camaras.pressagio = true;
             self.survival.inventory.consume_from(slot,1);
             return true;
@@ -7758,6 +7792,8 @@ impl App {
         }
         match outcome {
             SleepResult::Slept => {
+                #[cfg(feature="qa-regional-clock-prototype")]
+                if self.regional_clock_frame_ready(){if let Some(clock)=self.regional_clock_session.as_mut(){clock.accepted_sleep();}}
                 self.sync_villager_restock_day();
                 self.survival.phantom_rest.slept();
                 self.observe_qa_advancement(crate::advancement::Event::Slept);
@@ -10846,6 +10882,8 @@ impl App {
         if self.pearl_test.as_ref().is_some_and(|t|t.has_flights()){
             return false; // QA flight has no save schema yet; never silently lose it.
         }
+        #[cfg(feature="qa-omen-app")]
+        if let Err(e)=self.prepare_omen_save(){self.show_error("QA AGOURO: RAIZ INVÁLIDA",e,ShellScreen::Paused);return false;}
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
@@ -11024,6 +11062,14 @@ impl App {
             .as_ref()
             .map(|entry| entry.save_path.clone())
             .unwrap_or_else(|| Path::new(SAVE_PATH).to_path_buf());
+        #[cfg(feature="qa-regional-clock-prototype")]
+        let regional_previous=if let Some(clock)=self.regional_clock_session.as_ref(){
+            if !clock.matches(&save_path,self.base_seed,&self.world)||new_city.is_some()||self.shulker_session.is_some()
+                ||self.city_profile.is_some()||self.phantom_timing.is_some()||self.advancement_session.is_some(){
+                self.show_error("NÃO DEU PARA SALVAR","Escopo QA do relógio incompatível; arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+            }
+            match clock.preflight(){Ok(old)=>Some(old),Err(e)=>{self.show_error("NÃO DEU PARA SALVAR",format!("Relógio regional QA: {e:?}; arquivo anterior mantido."),ShellScreen::Paused);return false;}}
+        }else{None};
         let player = save::PlayerSave::new(
             self.player.pos,
             self.player.yaw,
@@ -11162,6 +11208,11 @@ impl App {
         drop(other_extras);
         match result {
             Ok(()) => {
+                #[cfg(feature="qa-regional-clock-prototype")]
+                if let Some(previous)=regional_previous{
+                    let result=self.regional_clock_session.as_mut().expect("sessão QA validada").after_native(previous);
+                    if let Err(e)=result{self.show_error("NÃO DEU PARA SALVAR",format!("Checkpoint regional QA recusado: {e:?}. Não use o relógio sem um par nativo válido."),ShellScreen::Paused);return false;}
+                }
                 if let Some(profile) = native_profile {
                     // Liga antes do primeiro chunk do End. Nenhum mundo
                     // legado recebe o plano durante a troca de sessão.
@@ -11246,6 +11297,10 @@ impl App {
         if self.pearl_test.as_ref().is_some_and(|t|t.has_unarchived_flights()){
             return Err("Pérola QA em voo ainda não arquivada".into());
         }
+        #[cfg(feature="qa-omen-app")]
+        if self.omen_app.as_ref().is_some_and(|q|q.phase_for_entry()!=crate::omen_qa::Phase::None){return Err("QA agouro ativo: salve e volte ao título antes de trocar a sessão".into());}
+        #[cfg(feature="qa-regional-clock-prototype")]
+        let regional_clock=self.reopen_regional_clock(path)?;
         self.bow_draw.cancel();
         self.eating.cancel();
         self.shield.cancel();
@@ -11322,6 +11377,24 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-omen-app")]
+                let omen_session={
+                    let surface=std::iter::once(&loaded.world).chain(loaded.others.iter().map(|d|&d.world)).find(|w|w.dimension==Dimension::Overworld);
+                    let scope=surface.and_then(|w|omen_app_qa::open_authenticated(path,w));
+                    #[cfg(test)]
+                    let scope=if let Some(root)=self.omen_test_root.as_ref(){surface.and_then(|w|omen_app_qa::open_for_root(root,path,w))}else{scope};
+                    let had_capsule=surface.is_some_and(|w|w.camaras.saved_omen.is_some());
+                    if had_capsule&&scope.is_none(){return Err("OMN só abre na bancada T assinada".into());}
+                    if scope.is_some()&&(regional_clock.is_some()||loaded.base_seed!=crate::omen_qa::APP_SEED||loaded.world.seed!=loaded.world.dimension.seed_for(loaded.base_seed)){
+                        return Err("QA agouro: proprietários conflitantes ou dimensão inválida".into());
+                    }
+                    scope
+                };
+                #[cfg(feature="qa-regional-clock-prototype")]
+                if let Some(clock)=regional_clock.as_ref(){
+                    if !clock.matches(path,loaded.base_seed,&loaded.world)||profile.is_some()||shulker_session.is_some()||timing_session.is_some()||advancement_session.is_some(){return Err("Escopo regional QA incompatível".into());}
+                    clock.preflight().map_err(|e|format!("Relógio regional QA: {e:?}"))?;
+                }
                 #[cfg(feature = "qa-cat-arena")]
                 let cat_session = self.load_cat_qa(path, &loaded.world)?;
                 let natural_session = natural_day_fraction.is_some();
@@ -11367,8 +11440,12 @@ impl App {
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
+                #[cfg(feature="qa-regional-clock-prototype")]
+                {self.regional_clock_session=regional_clock;}
                 #[cfg(feature="qa-husk-fresh-evidence")]
                 {self.husk_fresh_trial=self.reopened_fresh_husk(path,loaded.base_seed);}
+                #[cfg(feature="qa-omen-app")]
+                { self.omen_app=omen_session; }
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
                 #[cfg(all(test,feature="qa-pearl-kinematics",not(feature="qa-pearl-flight-envelope")))]
                 {self.pearl_test=self.pearl_test_root.as_ref().and_then(|r|pearl_qa_app::Trial::open(r,path,&loaded.world));}
@@ -12081,6 +12158,8 @@ impl App {
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
         if self.advancement_screen.is_some(){return;}
+        #[cfg(feature="qa-regional-clock-prototype")]
+        let qa_clock_frame=self.capture_qa_clock_frame();
         #[cfg(feature="qa-husk-fresh-evidence")]
         if self.screen==ShellScreen::Playing&&!self.survival.is_dead(){
             if let Some(trial)=self.husk_fresh_trial.as_mut(){
@@ -13104,8 +13183,12 @@ impl App {
         }
         #[cfg(feature="qa-camaras")]
         if targetable {
-            let edits = crate::camara_desafio::combate::tick(&mut self.world, &mut self.player,
-                &mut self.survival, &mut self.mobs, &mut self.redstone, dt);
+            #[cfg(feature="qa-omen-app")]
+            let trial=self.omen_app.as_ref().map(|s|s.omen.trial_active()&&omen_app_qa::detected(&self.world,&self.player));
+            #[cfg(not(feature="qa-omen-app"))]
+            let trial=None;
+            let edits = crate::camara_desafio::combate::tick_with_omen(&mut self.world, &mut self.player,
+                &mut self.survival, &mut self.mobs, &mut self.redstone, dt,trial);
             for (pos,tile) in self.world.camaras.rastros() {
                 self.particles.spawn_burst(pos,tile,1,0.2,0.,0.08);
             }
@@ -13500,6 +13583,10 @@ impl App {
             }
         }
 
+        // The signed QA clock only receives a completed active frame, before
+        // portal travel can enter Loading. Never call it from the solar UI.
+        #[cfg(feature="qa-regional-clock-prototype")]
+        self.complete_qa_clock_frame(qa_clock_frame,dt);
         // Obsidiana: quatro segundos em Sobrevivência. O portal do End
         // viaja imediatamente, antes de atravessar a lâmina sem colisão.
         // Ambos usam a mesma trava até sair do portal de chegada.
@@ -25879,6 +25966,8 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod magic_combat_qa_test;
 #[cfg(test)] mod direct_arrow_combat_qa;
 #[cfg(feature="qa-husk-fresh-evidence")] mod husk_fresh_qa;
+#[cfg(feature="qa-regional-clock-prototype")] mod regional_clock_app;
+#[cfg(all(test,feature="qa-regional-clock-prototype"))] mod regional_clock_app_test;
 
 #[cfg(feature="qa-cidade-ancestral")]
 mod cidade;

@@ -21,11 +21,12 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
         throw 'Raiz geral: manifesto inválido.'
     }
     $hasQA=$null -ne $m.PSObject.Properties['sha256_qa']
-    if($version -cin @(28,29) -and -not $hasQA){throw 'Geral 28/29 exige identidade dual.'}
-    if($null -ne $m.PSObject.Properties['qa_golem_repair'] -and ($version -ne 29 -or -not $hasQA -or $m.qa_golem_repair -isnot [bool] -or -not $m.qa_golem_repair)){throw 'Geral29 golem capability inválida.'}
+    if($version -cin @(28,29,30) -and -not $hasQA){throw 'Geral 28/29/30 exige identidade dual.'}
+    if($null -ne $m.PSObject.Properties['qa_golem_repair'] -and ($version -cnotin @(29,30) -or -not $hasQA -or $m.qa_golem_repair -isnot [bool] -or -not $m.qa_golem_repair)){throw 'Geral29 golem capability inválida.'}
+    if($null -ne $m.PSObject.Properties['qa_omen_app'] -and ($version -ne 30 -or -not $hasQA -or $m.qa_omen_app -isnot [bool] -or -not $m.qa_omen_app)){throw 'Geral30 agouro capability inválida.'}
     if($hasQA -and ($m.sha256_qa -notmatch '^[0-9a-f]{64}$' -or $m.sha256_qa -ieq $m.sha256)){throw 'Raiz geral: manifesto dual inválido.'}
     $hasSTC=$null -ne $m.PSObject.Properties['sha256_stonecutter']
-    if($hasSTC -and ($version -ne 29 -or -not $hasQA -or $m.sha256_stonecutter -notmatch '^[0-9a-f]{64}$' -or $m.sha256_stonecutter -ieq $m.sha256 -or $m.sha256_stonecutter -ieq $m.sha256_qa)){throw 'Raiz geral: identidade Cortador inválida.'}
+    if($hasSTC -and ($version -cnotin @(29,30) -or -not $hasQA -or $m.sha256_stonecutter -notmatch '^[0-9a-f]{64}$' -or $m.sha256_stonecutter -ieq $m.sha256 -or $m.sha256_stonecutter -ieq $m.sha256_qa)){throw 'Raiz geral: identidade Cortador inválida.'}
     if($Stonecutter -and ($mode -cne 'T' -or -not $hasSTC)){throw 'Cortador exige perfil opcional Geral29 declarado.'}
     $hash=if($Stonecutter){$m.sha256_stonecutter}elseif($mode -ceq 'T' -and $hasQA){$m.sha256_qa}else{$m.sha256}
     if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $hash){throw 'Raiz geral: executável diferente do manifesto.'}
@@ -36,7 +37,7 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
 function Select-GeralExecutable([string]$package,[string]$exe,[string]$mode,[switch]$Stonecutter) {
     $m=Geral-Manifest $package $exe
     if($Stonecutter){
-        if($mode -cne 'T' -or $m.tipo -cne 'previa-geral-29' -or $null -eq $m.PSObject.Properties['sha256_stonecutter']){throw 'Cortador exige perfil Geral29.'}
+        if($mode -cne 'T' -or $m.tipo -cnotin @('previa-geral-29','previa-geral-30') -or $null -eq $m.PSObject.Properties['sha256_stonecutter']){throw 'Cortador exige perfil Geral29.'}
         $name=if([IO.Path]::GetExtension($exe) -ieq '.exe'){'TechCraft-Stonecutter.exe'}else{'TechCraft-Stonecutter'}
         $selected=Geral-Real (Join-Path $package $name) $false
         $null=Geral-Manifest $package $selected 'T' -Stonecutter
@@ -117,7 +118,7 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
             $null=Geral-Real (Join-Path $scene 'meta.cfg') $false
             $null=Geral-Real (Join-Path $scene 'mundo.dvxl') $false
         }
-        if($m.tipo -cin @('previa-geral-28','previa-geral-29')){
+        if($m.tipo -cin @('previa-geral-28','previa-geral-29','previa-geral-30')){
             $scene=Geral-Real (Join-Path $root 'mundos/qa-pearl-clock') $true
             $null=Geral-Real (Join-Path $scene 'meta.cfg') $false
             $null=Geral-Real (Join-Path $scene 'mundo.dvxl') $false
@@ -126,7 +127,7 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
                 if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz da pérola: marker inválido.'}
             }
         }
-        if($m.tipo -ceq 'previa-geral-29'){
+        if($m.tipo -cin @('previa-geral-29','previa-geral-30')){
             $scene=Geral-Real (Join-Path $root 'mundos/qa-mansao-nativa') $true
             $null=Geral-Real (Join-Path $scene 'meta.cfg') $false
             $null=Geral-Real (Join-Path $scene 'mundo.dvxl') $false
@@ -138,6 +139,15 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
             foreach($spec in @(@('qa-golem-repair-root.txt',"TECHCRAFT QA GOLEM REPAIR ROOT 1`n"),@('mundos/qa-reparo-golem/qa-golem-repair-world.txt',"TECHCRAFT QA GOLEM REPAIR WORLD 1`n"))){
                 $path=Geral-Real (Join-Path $root $spec[0]) $false
                 if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz do golem: marker inválido.'}
+            }
+        }
+        if($m.qa_omen_app -eq $true){
+            $scene=Geral-Real (Join-Path $root 'mundos/qa-agouro-compartilhado') $true
+            $null=Geral-Real (Join-Path $scene 'meta.cfg') $false
+            $null=Geral-Real (Join-Path $scene 'mundo.dvxl') $false
+            foreach($spec in @(@('qa-omen-app-root.txt',"TECHCRAFT QA OMEN APP ROOT 1`n"),@('mundos/qa-agouro-compartilhado/qa-omen-app-world.txt',"TECHCRAFT QA OMEN APP WORLD 1`n"))){
+                $path=Geral-Real (Join-Path $root $spec[0]) $false
+                if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz agouro: marker inválido.'}
             }
         }
     }

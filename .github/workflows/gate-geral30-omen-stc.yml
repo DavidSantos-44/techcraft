@@ -1,0 +1,91 @@
+name: TechCraft QA - Geral30 combined Omen and golem rooms
+on:
+  push:
+    branches: ['dot/qa-geral30-omen-stc']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app'
+jobs:
+  exact:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Actual shared clock and Omen App
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib omen_app_signed_real_drink_and_shared_clock -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'OMEN_GRAFT_APP_OK') -or -not($out -cmatch 'OMEN_GRAFT_PENDING_OK')){throw 'Omen graft actual App'}
+          foreach($filter in @('omn1_exact_phase_and_legacy_bytes','regional_clock_app_','golem_repair','direct_arrow_combat','mns1_owner_exact_post_not_first_nearby_mansion','omen_mns1_native_active_om2_real_reopen')){
+            cargo +stable test --locked --features $env:FEATURE_SET --lib $filter -- --nocapture --test-threads=1
+            if($LASTEXITCODE -ne 0){throw "Regression $filter"}
+          }
+      - name: Exact capability markers, both optional and older rooms
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          foreach($case in @(@('geral30_omen_capability','GERAL30_OMEN_CAPABILITY_OK'),@('geral29_golem_capability','GERAL29_GOLEM_CAPABILITY_OK'),@('geral29_mansion_scope_exact','GERAL29_MANSION_SCOPE_OK'),@('geral28_pearl_scope_exact','GERAL28_PEARL_SCOPE_OK'))){
+            $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib ($case[0]) -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$out|Write-Output
+            if($status -ne 0 -or -not($out -cmatch ($case[1]))){throw "Missing exact scope proof $($case[0])"}
+          }
+      - name: Omen claims cannot bypass the independent shulker scope
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          foreach($case in @(@('omn_scope_refuses_independent_shk_archive','OMN_SHK_SCOPE_OK'),@('shulker_actual_seal_and_forged_reader_reject_itemless_omen_capsules','OMN_SHK_ACTUAL_OK'))){
+            $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib ($case[0]) -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$out|Write-Output
+            if($status -ne 0 -or -not($out -cmatch ($case[1]))){throw "Omen scope isolation $($case[0])"}
+          }
+      - name: Exact new and previous isolated stonecutter identities
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features qa-local-log-ends,qa-stonecutter-runtime --lib geral29_stonecutter_third_identity_and_exact_room -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GERAL29_STONECUTTER_AUTH_OK') -or -not($out -cmatch 'GERAL30_STONECUTTER_AUTH_OK new_version=1 third=1 no_dual_refused=1 duplicate_refused=2')){throw 'C identities'}
+      - name: Build all seven real native room preparers
+        working-directory: jogo
+        run: cargo +stable build --locked --features render,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural --example qa_pearl_runtime_stage --example dot_qa_mansion_stage --example dot_qa_golem_repair --example qa_omen_runtime_stage
+      - name: Exact seven-room stage with both capabilities
+        shell: pwsh
+        run: |
+          $out=@(./jogo/qa/visual-b/testa-geral29-omen-combined.ps1 -Examples (Resolve-Path 'jogo/target/debug/examples').Path -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA)
+          $out|Write-Output
+          if($out -cnotcontains 'GERAL30_GOLEM_OMEN_STAGE_OK worlds=7 files=22 added=24 capabilities=2 refusals=4 source_unchanged=2 synthetic_binary=1 package=0'){throw 'Combined stage'}
+      - name: Actual child Omen process under both authenticated capabilities
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $tests=@(cargo +stable test --locked --features $env:FEATURE_SET --lib --no-run --message-format=json)
+          if($LASTEXITCODE -ne 0){throw 'Actual executable'}
+          $bins=@($tests|ForEach-Object{try{ConvertFrom-Json $_ -ErrorAction Stop}catch{}}|Where-Object{$_.reason -eq 'compiler-artifact' -and $_.profile.test -eq $true -and $_.executable})
+          if($bins.Count -ne 1){throw 'Unique test executable expected'}
+          & ./qa/visual-b/testa-omen-scene-stage.ps1 -Examples (Resolve-Path 'target/debug/examples').Path -TestExe $bins[0].executable -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA -Golem
+      - name: Ordinary reader rejects CAM1 fixture
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          if(-not (Test-Path -LiteralPath $env:TECHCRAFT_TEST_OMEN_STAGE_NATIVE)){throw 'Missing stage native'}
+          $out=@(cargo +stable test --locked --test omen_stage_normal_recusa -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'OMEN_STAGE_NORMAL_OFF_OK save_refused=1 item_absent=1')){throw 'Normal reader'}

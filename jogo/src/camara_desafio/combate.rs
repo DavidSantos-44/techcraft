@@ -104,6 +104,11 @@ pub fn tick(
     r: &mut Redstone,
     dt: f32,
 ) -> Vec<IVec3> {
+    tick_with_omen(w,p,s,mobs,r,dt,None)
+}
+/// Isolated shared App Omen branch. `None` is the exact legacy path;
+/// Some(_) is a read-only Trial observation and never advances a timer.
+pub(crate) fn tick_with_omen(w:&mut World,p:&mut Player,s:&mut SurvivalState,mobs:&mut Vec<Mob>,r:&mut Redstone,dt:f32,shared:Option<bool>)->Vec<IVec3>{
     let mut edits = vec![];
     let estado = &mut w.camaras;
     estado.arena.tempo += dt.min(0.25);
@@ -112,7 +117,7 @@ pub fn tick(
     }
     estado.arena.tempo -= 0.05;
     estado.tick = estado.tick.saturating_add(1);
-    estado.agouro = estado.agouro.saturating_sub(1);
+    if shared.is_none(){estado.agouro = estado.agouro.saturating_sub(1);}
     let sala = local(w, p.pos);
     let atual = sala.map(|(c, _)| (c.x, c.z));
     if w.camaras.arena.sala != atual {
@@ -144,11 +149,11 @@ pub fn tick(
     c.ultimo_tick = e.tick;
     let a = &mut e.arena;
     a.relogio = a.relogio.wrapping_add(1);
-    if c.espera == 0 && e.pressagio {
+    if shared.is_none() && c.espera == 0 && e.pressagio {
         e.pressagio = false;
         e.agouro = TRIAL_OMEN_I_TICKS;
     }
-    c.entrar(1, e.agouro > 0);
+    c.entrar(1, shared.unwrap_or(e.agouro > 0));
     if c.onda() {
         let vento = c.restantes % 2 == 1;
         let pos = Vec3::new(

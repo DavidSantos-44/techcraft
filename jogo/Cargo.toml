@@ -38,6 +38,8 @@ qa-barter-escrow = []
 # Procedural End geometry from Muse, explicitly prepared disposable QA only.
 qa-native-end-procedural = []
 qa-camaras = []
+# Bancada isolada App; nunca nas flags de prévia geral.
+qa-omen-app = ["qa-camaras","qa-cidade-ancestral","qa-regional-clock-prototype"]
 # Cidade Ancestral (PR #154): perfil experimental isolado, igual as
 # Camaras; nao promove ao jogo normal.
 qa-cidade-ancestral = []
@@ -86,6 +88,8 @@ experimental-hidden-effects = ["experimental-beacon-overlap"]
 # Reserved redstone block IDs and save profile; diagnostics only.
 qa-redstone-block = []
 qa-husk-fresh-evidence = []
+# Prototype only: dedicated authenticated headless clock, no App/runtime hook.
+qa-regional-clock-prototype = []
 qa-stonecutter-core = []
 qa-stonecutter-station = ["qa-stonecutter-core"]
 qa-stonecutter-runtime = ["qa-stonecutter-station"]
@@ -168,6 +172,11 @@ required-features = ["qa-camaras"]
 [[example]]
 name = "astra_cidade"
 required-features = ["qa-cidade-ancestral"]
+
+[[example]]
+name = "qa_omen_runtime_stage"
+path = "examples/qa_omen_runtime_stage.rs"
+required-features = ["qa-omen-app"]
 
 [[example]]
 name = "qa_stonecutter_scene"
