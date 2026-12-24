@@ -1,0 +1,57 @@
+name: TechCraft QA - G31 direct vertex upload bytes
+on:
+  push:
+    branches: ['dot/qa-g31-direct-upload-bytes']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-native-end-procedural,qa-local-log-ends'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Native CPU packing and same byte copy 10 pairs
+        run: |
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib upload_direct_native_cpu_ab -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'UPLOAD_DIRECT_CPU_AB_OK chunks=29 sections=464.*threshold15=1 exact=1')){throw 'CPU exactness or preset threshold veto'}
+      - name: Install software Vulkan for actual buffers
+        if: always() && runner.os == 'Linux'
+        shell: bash
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers libvulkan1
+      - name: Actual WGPU CPU create and GPU readback 10 pairs
+        if: always()
+        run: |
+          if($IsLinux){$env:WGPU_BACKEND='vulkan';$env:XDG_RUNTIME_DIR=$env:RUNNER_TEMP}
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib upload_direct_actual_gpu_ab -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0){throw 'Actual upload proof or threshold veto'}
+          if($out -cmatch 'UPLOAD_DIRECT_GPU_AB_OK chunks=29 sections=464.*threshold15=1 readback=1 order=1 indices=1 usage=1 quality=1'){Write-Output 'UPLOAD_DIRECT_GPU_GATE_OK'}
+          elseif($IsWindows -and ($out -cmatch 'UPLOAD_DIRECT_GPU_ADAPTER_UNAVAILABLE windows=1')){Write-Output 'UPLOAD_DIRECT_WINDOWS_NO_ADAPTER explicit=1 no_gpu_claim=1'}
+          else{throw 'Missing actual GPU proof'}
+      - name: Ordinary build layout left untouched
+        if: always()
+        run: |
+          cargo +stable check --locked --lib
+          if($LASTEXITCODE -ne 0){throw 'Ordinary feature-off build'}

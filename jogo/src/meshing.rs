@@ -125,6 +125,8 @@ use crate::math::IVec3;
 use crate::vanilla_model::{BakedQuad, ModelBake};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(all(test,feature="render"),repr(C))]
+#[cfg_attr(all(test,feature="render"),derive(bytemuck::Pod,bytemuck::Zeroable))]
 pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
