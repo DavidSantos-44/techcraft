@@ -15,7 +15,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: jogo
@@ -38,3 +38,13 @@ jobs:
           grep -F 'PLAYER_SNOWBALL_ARCHIVE_OK named=1 id_distinct=2 flags=3 two_roundtrips=2 legacy_exact=1 raw_refused=1 invalid_encode=5 invalid_decode=7 no_global_version=1' snowball.log
       - name: Common feature off
         run: cargo +stable check --locked --lib
+
+      - name: Build actual scoped game and disposable scene
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_BUILD_JOBS: '2'
+        run: |
+          cargo +stable build --locked --features qa-player-snowball-runtime --bin jogo-voxel-david
+          cargo +stable build --locked --features qa-player-snowball-flight --example qa_snowball_scene
+      - name: Actual process menu, flight and save isolation
+        run: python scripts/Test-SnowballRuntime.py target/debug

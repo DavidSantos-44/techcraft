@@ -111,3 +111,20 @@ mod tests{
         println!("PLAYER_SNOWBALL_ARCHIVE_OK named=1 id_distinct=2 flags=3 two_roundtrips=2 legacy_exact=1 raw_refused=1 invalid_encode=5 invalid_decode=7 no_global_version=1");
     }
 }
+
+pub const SEED:u64=184219;
+pub const SLUG:&str="qa-bola-de-neve";
+pub const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA SNOWBALL ROOT 1\n";
+pub const ROOM_MAGIC:&[u8]=b"TECHCRAFT QA SNOWBALL ROOM 1\n";
+pub fn room_block(p:crate::math::IVec3)->crate::block::BlockId{
+    use crate::block::*;
+    if p.y==80&&p.z==1&&p.x==1{return GOLD_BLOCK;}
+    if p.y==80&&p.z==1&&p.x==2{return EMERALD_BLOCK;}
+    if p.y==80&&p.z==1&&p.x==3{return DIAMOND_BLOCK;}
+    if p.y==80||p.y==86||p.x==0||p.x==15||p.z==0||p.z==15{STONE}else{AIR}
+}
+pub fn room_valid(w:&crate::world::World)->bool{
+    w.seed==SEED&&w.dimension==crate::dimension::Dimension::Overworld&&(80..=86).all(|y|(0..16).all(|x|(0..16).all(|z|{
+        let p=crate::math::IVec3::new(x,y,z);w.is_resident(p)&&w.get_block(p)==room_block(p)
+    })))
+}

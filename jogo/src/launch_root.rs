@@ -11,13 +11,15 @@ const ROOT_MARKER:&str="techcraft-geral-root.txt";
 const MAX_HASH_FILE:u64=256*1024*1024;
 const PERF_FLAGS:[&str;5]=["TECHCRAFT_MALHA_PARCIAL","TECHCRAFT_ENTITY_FACE_ARRAY","TECHCRAFT_PERF_HUD_EXATO","TECHCRAFT_PERF_VISIBLE_QUEUE","TECHCRAFT_PERF_FRUSTUM_MASK"];
 const T_ROOT_FLAGS:[&str;7]=["TECHCRAFT_QA_END_NATIVO_ROOT","TECHCRAFT_QA_PHANTOM_ROOT","TECHCRAFT_QA_CAT_ROOT","TECHCRAFT_QA_END_SHIP_DEFERRED_ROOT","TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT","TECHCRAFT_QA_SHULKER_ROOT","TECHCRAFT_QA_AVANCOS"];
+const SNOW_FLAG:&str="TECHCRAFT_QA_SNOWBALL";
+const SNOW_ROOT:&str="TECHCRAFT_QA_SNOWBALL_ROOT";
 const RSB_FLAG:&str="TECHCRAFT_QA_REDSTONE_BLOCK";
 const RSB_ROOT:&str="TECHCRAFT_QA_REDSTONE_BLOCK_ROOT";
 const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_SKY"];
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,snowball:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -31,9 +33,12 @@ pub fn install_process_binding(binding:&Binding)->Result<(),Error>{
 /// Outros módulos QA podem verificar a raiz aprovada, sem reabrir o
 /// manifesto nem confiar em env por conta própria.
 pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
-    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode).map(Binding::root)
+    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode&&!b.snowball).map(Binding::root)
 }
 /// Immutable permission captured only by select() after all checks.
+pub fn authenticated_snowball_root()->Option<&'static Path>{
+    PROCESS_BINDING.get().filter(|b|b.mode()=="T"&&b.snowball).map(Binding::root)
+}
 pub fn authenticated_redstone_scope()->bool{
     PROCESS_BINDING.get().is_some_and(|b|b.mode()=="T"&&b.redstone)
 }
@@ -42,7 +47,7 @@ pub fn authenticated_redstone_scope()->bool{
 /// read the light diagnostic flags; inherited normal-mode flags are off.
 #[cfg(feature="qa-light-boundary-closure")]
 pub(crate) fn permits_light_qa_in_process()->bool{
-    PROCESS_BINDING.get().map_or(true, |b|b.is_general()&&b.mode()=="T")
+    PROCESS_BINDING.get().map_or(true, |b|b.is_general()&&b.mode()=="T"&&!b.snowball)
 }
 #[cfg(feature="qa-light-boundary-closure")]
 pub fn light_qa_modes()->(bool,bool){
@@ -151,6 +156,15 @@ fn redstone_scope(env:&Env,root:&Path)->bool{
         &&real(&root.join("mundos/qa-bloco-redstone/meta.cfg"),false).is_ok()
         &&real(&root.join("mundos/qa-bloco-redstone/mundo.dvxl"),false).is_ok()
 }
+fn snowball_scope(env:&Env,root:&Path)->bool{
+    if !cfg!(feature="qa-player-snowball-runtime")||!env.value(SNOW_FLAG,"1")||!same_path(env,SNOW_ROOT,root)
+        ||T_ROOT_FLAGS[2..].iter().any(|k|env.present(k))||T_LIGHT_FLAGS.iter().any(|k|env.present(k))||env.present(RSB_FLAG)||env.present(RSB_ROOT){return false;}
+    let dir=root.join("mundos/qa-bola-de-neve");
+    real(&dir,true).is_ok()&&real(&dir.join("meta.cfg"),false).is_ok()&&real(&dir.join("mundo.dvxl"),false).is_ok()
+        &&read(&root.join("qa-snowball-root.txt"),64).ok().as_deref()==Some(b"TECHCRAFT QA SNOWBALL ROOT 1\n")
+        &&read(&dir.join("qa-snowball-world.txt"),64).ok().as_deref()==Some(b"TECHCRAFT QA SNOWBALL ROOM 1\n")
+        &&fs::read_dir(root.join("mundos")).ok().is_some_and(|it|it.count()==1)
+}
 fn astra_scope(root:&Path)->Result<(),Error>{
     for (name,expected) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{
         if read(&root.join(name),128)?!=expected.as_bytes(){return Err(Error::Marker);}
@@ -188,7 +202,8 @@ fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
             &&T_ROOT_FLAGS.iter().all(|k|!env.present(k)||same_path(env,k,root))
             &&T_BOOL_FLAGS.iter().all(|k|env.value(k,"1"))
             &&(!env.present(RSB_FLAG)&&!env.present(RSB_ROOT)||redstone_scope(env,root))
-            &&env.qa_keys().all(|k|T_ROOT_FLAGS.contains(&k)||T_BOOL_FLAGS.contains(&k)||T_LIGHT_FLAGS.contains(&k)||matches!(k,RSB_FLAG|RSB_ROOT)),
+            &&(!env.present(SNOW_FLAG)&&!env.present(SNOW_ROOT)||snowball_scope(env,root))
+            &&env.qa_keys().all(|k|T_ROOT_FLAGS.contains(&k)||T_BOOL_FLAGS.contains(&k)||T_LIGHT_FLAGS.contains(&k)||matches!(k,RSB_FLAG|RSB_ROOT|SNOW_FLAG|SNOW_ROOT)),
         "N"=>n&&strict&&no_s&&clean_perf&&env.qa_keys().next().is_none(),
         "S"=>s&&no_n&&clean_perf&&env.qa_keys().next().is_none(),
         "M-A"|"M-B"=>no_n&&no_s&&same_path(env,"TECHCRAFT_QA_MALHA_AB_ROOT",root)
@@ -229,7 +244,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let requested=env.present(MODE_ENV)||env.present(ROOT_ENV);
     let exe_dir=exe.parent().ok_or(Error::Path)?.to_owned();
     if !requested{
-        if ASTRA_ANY{return Err(Error::Flags);}
+        if ASTRA_ANY||env.present(SNOW_FLAG)||env.present(SNOW_ROOT){return Err(Error::Flags);}
         // Um modo geral antigo com flags explícitas, mas sem o novo
         // binding, não pode retornar à pasta do executável. O binário
         // comum sem flags e os lançadores independentes mantêm legado.
@@ -237,7 +252,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,snowball:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -255,6 +270,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // Um binário Astra só pode executar T com manifesto explícito dual;
     // o normal não pode abrir T de um manifesto dual. Legacy single segue
     // intocado quando as duas features estão ausentes.
+    let wants_snow=env.present(SNOW_FLAG)||env.present(SNOW_ROOT);
+    if wants_snow&&(mode!="T"||m.kind!="previa-geral-27"||m.qa_exe.is_some()||ASTRA_ANY||!snowball_scope(env,&root)){return Err(Error::Flags);}
     let wants_astra=mode=="T"&&m.qa_exe.is_some();
     if wants_astra!=ASTRA_ANY || (wants_astra&&!ASTRA_BOTH){return Err(Error::Flags);}
     if sha256_hex(&read(&exe,MAX_HASH_FILE)?)!=m.hash_for_mode(mode){return Err(Error::Manifest);}
@@ -273,8 +290,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     }
     flags(env,mode,&root)?;
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,m.hash_for_mode(mode),env)?;}
-    let redstone=mode=="T"&&redstone_scope(env,&root);
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone})
+    let redstone=mode=="T"&&!wants_snow&&redstone_scope(env,&root);
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,snowball:wants_snow})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())

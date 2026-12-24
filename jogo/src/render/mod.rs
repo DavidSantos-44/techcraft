@@ -2503,6 +2503,8 @@ struct App {
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:Option<pearl_qa_app::Trial>,
     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test_root:Option<std::path::PathBuf>,
+    #[cfg(feature="qa-player-snowball-runtime")] snowball_trial:Option<snowball_qa_app::Trial>,
+    #[cfg(feature="qa-player-snowball-runtime")] snowball_root:Option<std::path::PathBuf>,
     #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:Option<husk_fresh_qa::Session>,
     #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:Option<std::path::PathBuf>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
@@ -2835,6 +2837,8 @@ impl App {
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:None,
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
             pearl_test_root:crate::launch_root::authenticated_general_root("T").map(Path::to_path_buf),
+            #[cfg(feature="qa-player-snowball-runtime")] snowball_trial:None,
+            #[cfg(feature="qa-player-snowball-runtime")] snowball_root:crate::launch_root::authenticated_snowball_root().map(Path::to_path_buf),
             #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:None,
             #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:None,
             advancement_toasts:Default::default(),
@@ -3074,9 +3078,9 @@ impl App {
                     profile.accept_sentries(pos,&self.world,&mut self.endgame);
                 }
                 self.falling.loaded(&self.world,pos);
-                self.horses.spawn_chunk(&self.world, pos);
+                if !self.snowball_scope_active(){self.horses.spawn_chunk(&self.world, pos);}
                 self.campfire_view.load(&self.world,pos);
-                self.cod.spawn_chunk(&self.world,pos);
+                if !self.snowball_scope_active(){self.cod.spawn_chunk(&self.world,pos);}
                 // Fluido congelado na fronteira retoma ao carregar.
                 self.fluids.notify_chunk_border(&self.world, pos);
                 self.carts.refresh_detector_chunk(&self.world, pos);
@@ -3800,7 +3804,7 @@ impl App {
         let center = ChunkPos::from_world(cell.x, cell.z);
         for pos in self.streamer.prime(&mut self.world, center, 0) {
             self.falling.loaded(&self.world, pos);
-            self.horses.spawn_chunk(&self.world, pos);
+            if !self.snowball_scope_active(){self.horses.spawn_chunk(&self.world, pos);}
             self.campfire_view.load(&self.world, pos);
             self.cod.spawn_chunk(&self.world, pos);
             self.queue_chunk_and_neighbors(pos);
@@ -4888,6 +4892,8 @@ impl App {
     }
 
     fn break_tick(&mut self, dt: f32) {
+        #[cfg(feature="qa-player-snowball-runtime")]
+        if self.snowball_trial.is_some(){self.breaking.reset();return;}
         self.break_cooldown = (self.break_cooldown - dt).max(0.0);
         self.goat_horn_cooldown = (self.goat_horn_cooldown - dt).max(0.0);
         self.attack_cooldown = (self.attack_cooldown - dt).max(0.0);
@@ -5717,7 +5723,14 @@ impl App {
         false
     }
 
+    #[inline]
+    fn snowball_scope_active(&self)->bool{
+        #[cfg(feature="qa-player-snowball-runtime")] {return self.snowball_trial.is_some();}
+        #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
+    }
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(feature="qa-player-snowball-runtime")]
+        if self.snowball_trial.is_some(){if initial_click{self.snowball_qa_throw();}return;}
         let eye = self.player.eye();
         let dir = self.player.look_dir();
         #[cfg(feature = "qa-cat-arena")]
@@ -9874,9 +9887,9 @@ impl App {
             self.falling.loaded(&self.world, pos);
             self.fluids.notify_primed_chunk_border(&self.world, pos);
             self.fluids.notify_reopened_chunk_interior(&self.world, pos);
-            self.horses.spawn_chunk(&self.world, pos);
+            if !self.snowball_scope_active(){self.horses.spawn_chunk(&self.world, pos);}
             self.campfire_view.load(&self.world,pos);
-            self.cod.spawn_chunk(&self.world,pos);
+            if !self.snowball_scope_active(){self.cod.spawn_chunk(&self.world,pos);}
             self.queue_mesh(pos);
         }
         if let Some(profile)=&self.city_profile {
@@ -10024,6 +10037,8 @@ impl App {
     /// Viagem pelo portal de obsidiana: destino na escala 8:1, acha o
     /// portal correspondente do outro lado ou constrói um 4x5 novo lá.
     fn travel_through_portal(&mut self) {
+        #[cfg(feature="qa-player-snowball-runtime")]
+        if self.snowball_trial.is_some(){return;}
         #[cfg(feature="qa-pearl-runtime")]
         if self.pearl_test.is_some(){return;} // unsupported cross-dimension QA travel
         if self.shulker_session.is_some() { return; }
@@ -10058,6 +10073,8 @@ impl App {
     /// Viagem pelo portal final: principal -> ilha final (plataforma de
     /// chegada); portal de saída da final -> spawn do principal.
     fn travel_through_final_portal(&mut self) {
+        #[cfg(feature="qa-player-snowball-runtime")]
+        if self.snowball_trial.is_some(){return;}
         #[cfg(feature="qa-pearl-runtime")]
         if self.pearl_test.is_some(){return;} // unsupported cross-dimension QA travel
         if self.shulker_session.is_some() { return; }
@@ -11029,7 +11046,18 @@ impl App {
         });
         #[cfg(not(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime")))]
         let pearl_result:Option<Result<(),String>>=None;
-        let result = if let Some(result)=pearl_result { result }
+        #[cfg(feature="qa-player-snowball-runtime")]
+        let snowball_result=self.snowball_trial.as_mut().map(|trial|{
+            if new_city.is_some(){return Err("Bancadas incompatíveis".into());}
+            let root=self.snowball_root.as_ref().ok_or("Raiz QA de neve ausente")?;
+            let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+            trial.persist(root,&save_path,&bytes,&self.items)
+        });
+        #[cfg(not(feature="qa-player-snowball-runtime"))]
+        let snowball_result:Option<Result<(),String>>=None;
+        let result = if let Some(result)=snowball_result {result}
+        else if let Some(result)=pearl_result { result }
         else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
@@ -11165,6 +11193,11 @@ impl App {
         if self.pearl_test.as_ref().is_some_and(|t|t.has_unarchived_flights()){
             return Err("Pérola QA em voo ainda não arquivada".into());
         }
+        #[cfg(feature="qa-player-snowball-runtime")]
+        {
+            if self.snowball_trial.as_ref().is_some_and(|t|t.unarchived()){return Err("Neve QA em voo ainda não arquivada".into());}
+            if self.snowball_root.as_ref().is_some_and(|r|!snowball_qa_app::Trial::room_path(r,path)){return Err("Mundo fora da bancada de neve QA".into());}
+        }
         self.bow_draw.cancel();
         self.eating.cancel();
         self.shield.cancel();
@@ -11174,6 +11207,8 @@ impl App {
         let mut advancement_session=None;
         #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
         let mut loaded_pearl=None;
+        #[cfg(feature="qa-player-snowball-runtime")]
+        let mut loaded_snowball=None;
         let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
             && crate::phantom_arena::is_clock_save(path,p))
         {
@@ -11219,6 +11254,12 @@ impl App {
                     Err(e) => Err(e.to_string()),
                 }
             }; }
+            #[cfg(feature="qa-player-snowball-runtime")]
+            let snow_result=self.snowball_root.as_ref().filter(|r|snowball_qa_app::Trial::room_path(r,path)).map(|r|
+                snowball_qa_app::Trial::read(r,path,&self.items).map(|(game,t)|{loaded_snowball=Some(t);(None,None,game)}));
+            #[cfg(not(feature="qa-player-snowball-runtime"))]
+            let snow_result:Option<Result<_,String>>=None;
+            if let Some(result)=snow_result{result}else{
             #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
             {
                 if let Some(root)=self.pearl_test_root.as_ref().filter(|r|pearl_qa_app::Trial::is_room_path(r,path)){
@@ -11229,6 +11270,7 @@ impl App {
             }
             #[cfg(not(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime")))]
             {ordinary_load!()}
+            }
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
@@ -11284,6 +11326,8 @@ impl App {
                 {self.pearl_test=self.pearl_test_root.as_ref().and_then(|r|pearl_qa_app::Trial::open(r,path,&loaded.world));}
                 #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
                 {self.pearl_test=loaded_pearl;}
+                #[cfg(feature="qa-player-snowball-runtime")]
+                {self.snowball_trial=loaded_snowball;}
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){
                     self.magic_qa=crate::magic_combat_qa::open_for_root(root,path,&loaded.world);
@@ -11569,6 +11613,8 @@ impl App {
     fn tick_projectiles_with_loot(&mut self,dt:f32,targetable:bool,_loot_data:Option<&crate::vanilla_data::VanillaData>){
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
         self.pearl_test_tick(dt);
+        #[cfg(feature="qa-player-snowball-runtime")]
+        self.snowball_qa_tick(dt);
         if let Some(trial)=self.magic_qa.as_mut(){
             if crate::magic_combat_qa::scope(&self.world){trial.tick(dt);}
             else{self.magic_qa=None;}
@@ -12385,7 +12431,9 @@ impl App {
         };
         // A transição para a tela de morte acontece depois deste ponto
         // do frame. No Nether, um corpo já morto não ativa o gerador.
-        if self.world.dimension != Dimension::Infernal || !self.survival.is_dead() {
+        #[cfg(feature="qa-player-snowball-runtime")] let snow_spawn=self.snowball_trial.is_none();
+        #[cfg(not(feature="qa-player-snowball-runtime"))] let snow_spawn=true;
+        if snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
             if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
                 self.mobs.push(mob);
             }
@@ -14685,6 +14733,8 @@ impl App {
         }
         #[cfg(feature="qa-pearl-runtime")]
         self.pearl_qa_vertices(&mut out,view);
+        #[cfg(feature="qa-player-snowball-runtime")]
+        self.snowball_qa_vertices(&mut out,view);
         // Dimensão final: estrelas fixas ao redor da câmera, chefe e
         // feixes de cura dos cristais vivos até ele.
         if self.world.dimension == Dimension::Final {
@@ -25827,6 +25877,8 @@ fn eyeblossom_row_app_farm_cadence_mesh_and_reopen(){
 
 #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] mod pearl_qa_app;
 #[cfg(feature="qa-pearl-runtime")] pub use pearl_qa_app::pearl_process_probe;
+#[cfg(feature="qa-player-snowball-runtime")] mod snowball_qa_app;
+#[cfg(feature="qa-player-snowball-runtime")] pub use snowball_qa_app::snowball_process_probe;
 
 #[cfg(test)]
 mod qa_pearl_expiry {

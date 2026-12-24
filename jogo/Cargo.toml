@@ -23,6 +23,7 @@ required-features = ["qa-pearl-runtime"]
 # Isolated player snowball core; never changes the ordinary use handler.
 qa-player-snowball-core = ["qa-pearl-kinematics"]
 qa-player-snowball-flight = ["qa-player-snowball-core"]
+qa-player-snowball-runtime = ["qa-player-snowball-flight", "render"]
 # Exact local end-grain faces; old atlas prefix and raw block IDs unchanged.
 qa-local-log-ends = []
 # Approximate Muse natural birch/nests: explicit disposable QA only.

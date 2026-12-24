@@ -775,7 +775,9 @@ impl App {
         Ok(self.save_game_with_new_city(proof))
     }
 
-    fn open_world(&mut self, entry: WorldEntry) {
+    pub(super) fn open_world(&mut self, entry: WorldEntry) {
+        #[cfg(feature="qa-player-snowball-runtime")]
+        if self.snowball_root.as_ref().is_some_and(|r|!super::snowball_qa_app::Trial::room_path(r,&entry.save_path)||!entry.save_path.exists()){self.show_error("MUNDO FORA DA BANCADA", "A bancada de neve QA só abre a sala assinada.".into(),ShellScreen::Worlds);return;}
         if entry.save_path.exists() {
             match self.load_save_from(&entry.save_path.clone()) {
                 Ok(()) => {
@@ -997,14 +999,16 @@ impl App {
         self.mesh_version.clear();
         self.mesh_ready.clear();
         for pos in primed {
-            self.horses.spawn_chunk(&self.world, pos);
+            if !self.snowball_scope_active(){self.horses.spawn_chunk(&self.world, pos);}
             self.campfire_view.load(&self.world,pos);
-            self.cod.spawn_chunk(&self.world,pos);
+            if !self.snowball_scope_active(){self.cod.spawn_chunk(&self.world,pos);}
             self.queue_mesh(pos);
         }
     }
 
     fn create_world(&mut self) {
+        #[cfg(feature="qa-player-snowball-runtime")]
+        if self.snowball_root.is_some(){self.show_error("CRIAÇÃO BLOQUEADA","A bancada de neve QA é isolada.".into(),ShellScreen::Worlds);return;}
         let name = if self.create_name.trim().is_empty() {
             "Mundo novo".to_string()
         } else {
