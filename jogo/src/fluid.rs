@@ -122,6 +122,7 @@ pub struct FluidSystem {
     /// interior e adiciona no máximo 64 candidatos à fila normal.
     reopened_interior: VecDeque<ChunkPos>,
     #[cfg(test)] qa_canonical:Option<CanonicalLightQa>,
+    #[cfg(test)] qa_legacy_light_units:usize,
 }
 
 impl FluidSystem {
@@ -132,6 +133,10 @@ impl FluidSystem {
     #[cfg(test)]
     pub(crate) fn qa_enable_canonical_light(&mut self){
         assert_eq!(self.light_backlog(),0);self.qa_canonical=Some(CanonicalLightQa::default());
+    }
+    #[cfg(test)]
+    pub(crate) fn qa_relight_units(&self)->usize{
+        self.qa_canonical.as_ref().map_or(self.qa_legacy_light_units,|s|s.stats[1]+s.stats[3])
     }
     #[cfg(test)]
     pub(crate) fn qa_canonical_metrics(&self)->[usize;6]{
@@ -363,6 +368,7 @@ impl FluidSystem {
                 }
             }
         }
+        #[cfg(test)] {self.qa_legacy_light_units+=units;}
         done
     }
 

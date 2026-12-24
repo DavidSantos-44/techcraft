@@ -183,3 +183,6 @@ pub mod armor_stand;
 pub mod flower_pot;
 pub mod barrel;
 pub mod note_block;
+
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+mod spring_terrain_cache;

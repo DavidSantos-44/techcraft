@@ -1,0 +1,46 @@
+name: "TechCraft QA: Issue152 RED/55 GREEN sem relaxar"
+on:
+  push:
+    branches: ['dot/qa-nascentes-issue152-matrix']
+permissions:
+  contents: read
+jobs:
+  global:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 1
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: 55 casos antigos RED e 55 canônicos
+        run: |
+          $out=@(cargo +stable test --locked --release --features qa-spring-runtime-session --lib seed7_issue152_legacy_and_canonical_matrix -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_RELIGHT_MATRIX_OK canonical=true cases=55 ok=55 light=0 other=0')){throw 'Prova global canônica não comprovada'}
+      - name: Controle comum sem feature
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao --test dot_voo_streaming --test dot_gravidade_runtime
+          if($LASTEXITCODE -ne 0){throw 'Água/relight/streaming comum regressaram'}
