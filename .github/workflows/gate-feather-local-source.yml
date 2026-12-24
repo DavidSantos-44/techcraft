@@ -1,0 +1,29 @@
+name: "TechCraft QA: Feather Falling local ZIP identity"
+on:
+  push:
+    branches: ['dot/qa-feather-local-source']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Actual local source reader and identity
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-feather-identity feather_identity_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'FEATHER_LOCAL_ZIP_OK synthetic=1 exact_candidates=41 directories=1 zip=1 duplicate_refused=1 missing_refused=1 crc_refused=1 source_unchanged=1') -or -not ($out -cmatch 'FEATHER_IDENTITY_OK')){throw 'feather local ZIP'}

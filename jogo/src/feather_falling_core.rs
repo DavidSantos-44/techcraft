@@ -63,33 +63,35 @@ fn json_file(root:&Path,relative:&Path)->Option<Json>{
     let bytes=std::fs::read(cursor).ok()?;if bytes.len()as u64>MAX_FILE{return None;}
     parse_json(&bytes).ok()
 }
-fn tag(root:&Path,kind:&str,id:&str)->Option<BTreeSet<String>>{
-    fn visit(root:&Path,kind:&str,id:&str,stack:&mut Vec<String>,budget:&mut usize,out:&mut BTreeSet<String>)->Option<()>{
+fn tag(read:&mut impl FnMut(&str)->Option<Json>,kind:&str,id:&str)->Option<BTreeSet<String>>{
+    fn visit(read:&mut impl FnMut(&str)->Option<Json>,kind:&str,id:&str,stack:&mut Vec<String>,budget:&mut usize,out:&mut BTreeSet<String>)->Option<()>{
         let name=id_path(id)?;if stack.len()>=8||stack.iter().any(|x|x==id)||*budget>=MAX_TAGS{return None;}
         *budget+=1;stack.push(id.to_owned());
-        let path=PathBuf::from(format!("data/minecraft/tags/{kind}/{name}.json"));
-        let json=json_file(root,&path)?;
+        let path=format!("data/minecraft/tags/{kind}/{name}.json");
+        let json=read(&path)?;
         let rows=json.as_obj()?;
         if rows.iter().any(|(n,_)|n!="values"&&n!="replace")||rows.iter().filter(|(n,_)|n=="values").count()!=1
             ||rows.iter().filter(|(n,_)|n=="replace").count()>1{return None;}
         if let Some(replace)=json.get("replace"){if !matches!(replace,Json::Bool(_)){return None;}}
         for value in json.get("values")?.as_arr()?{
             let v=value.as_str()?;
-            if let Some(child)=v.strip_prefix('#'){visit(root,kind,child,stack,budget,out)?;}
+            if let Some(child)=v.strip_prefix('#'){visit(read,kind,child,stack,budget,out)?;}
             else{id_path(v)?;out.insert(v.to_owned());if out.len()>256{return None;}}
         }
         stack.pop();Some(())
     }
-    let mut out=BTreeSet::new();visit(root,kind,id,&mut vec![],&mut 0,&mut out)?;Some(out)
+    let mut out=BTreeSet::new();visit(read,kind,id,&mut vec![],&mut 0,&mut out)?;Some(out)
 }
 impl Profile{
     /// Reads only the relevant data files, plus the version id, from a
     /// caller-provided local data directory. No network or JAR extraction.
     /// A synthetic fixture can represent the schema but is not provenance.
-    pub fn from_local(root:&Path)->Option<Self>{
-        let version=json_file(root,Path::new("version.json"))?;
+    pub fn from_local(root:&Path)->Option<Self>{Self::from_reader(|relative|json_file(root,Path::new(relative)))}
+    /// Reader supplied by the existing local-data loader, not a network path.
+    pub(crate) fn from_reader(mut read:impl FnMut(&str)->Option<Json>)->Option<Self>{
+        let version=read("version.json")?;
         if version.as_obj()?.iter().filter(|(key,_)|key=="id").count()!=1||version.get("id")?.as_str()? != "1.21.1"{return None;}
-        let json=json_file(root,Path::new("data/minecraft/enchantment/feather_falling.json"))?;
+        let json=read("data/minecraft/enchantment/feather_falling.json")?;
         let rows=json.as_obj()?;let allowed=["description","max_level","supported_items","primary_items","slots","effects","weight","min_cost","max_cost","anvil_cost","exclusive_set"];
         if rows.iter().any(|(key,_)|!allowed.contains(&key.as_str())||rows.iter().filter(|(k,_)|k==key).count()!=1){return None;}
         if !fields(json.get("description")?,&["translate"])||json.get("description")?.get("translate")?.as_str()? != "enchantment.minecraft.feather_falling"
@@ -117,9 +119,9 @@ impl Profile{
         let pred=req.get("predicate")?;if !fields(pred,&["tags"]){return None;}
         let tags=pred.get("tags")?.as_arr()?;if tags.len()!=1||!fields(&tags[0],&["id","expected"]){return None;}
         if tags[0].get("id")?.as_str()? != FALLING_ID||!matches!(tags[0].get("expected")?,Json::Bool(true)){return None;}
-        let foot=tag(root,"item",FOOT_ID)?;let fall=tag(root,"damage_type",FALLING_ID)?;let bypass=tag(root,"damage_type",BYPASS_ID)?;
+        let foot=tag(&mut read,"item",FOOT_ID)?;let fall=tag(&mut read,"damage_type",FALLING_ID)?;let bypass=tag(&mut read,"damage_type",BYPASS_ID)?;
         if !foot.contains("minecraft:iron_boots")||!fall.contains("minecraft:fall"){return None;}
-        let table=tag(root,"enchantment","minecraft:in_enchanting_table")?;
+        let table=tag(&mut read,"enchantment","minecraft:in_enchanting_table")?;
         if !table.contains("minecraft:feather_falling"){return None;}
         Some(Self{weight,min,max,anvil_cost,foot,fall,bypass})
     }
@@ -226,6 +228,25 @@ mod tests{
          "requirements":{"condition":"minecraft:damage_source_properties","predicate":{"tags":[{"id":"minecraft:is_fall","expected":true}]}}}
       ]}
     }"##;
+    // Minimal stored ZIP only for synthetic fixture. Standard local
+    // header, central directory and CRC; never a Minecraft resource.
+    fn stored_zip(files:&[(&str,&str)])->Vec<u8>{
+        fn u16(out:&mut Vec<u8>,n:u16){out.extend_from_slice(&n.to_le_bytes());}
+        fn u32(out:&mut Vec<u8>,n:u32){out.extend_from_slice(&n.to_le_bytes());}
+        let(mut out,mut cd)=(vec![],vec![]);
+        for (name,body) in files{
+            let at=out.len()as u32;let len=body.len()as u32;let crc=crate::texpack::crc32(body.as_bytes());let n=name.len()as u16;
+            u32(&mut out,0x04034b50);for x in [20,0,0,0,0]{u16(&mut out,x);}
+            for x in [crc,len,len]{u32(&mut out,x);}u16(&mut out,n);u16(&mut out,0);
+            out.extend_from_slice(name.as_bytes());out.extend_from_slice(body.as_bytes());
+            u32(&mut cd,0x02014b50);for x in [20,20,0,0,0,0]{u16(&mut cd,x);}
+            for x in [crc,len,len]{u32(&mut cd,x);}for x in [n,0,0,0,0]{u16(&mut cd,x);}
+            u32(&mut cd,0);u32(&mut cd,at);cd.extend_from_slice(name.as_bytes());
+        }
+        let start=out.len()as u32;let size=cd.len()as u32;out.extend_from_slice(&cd);
+        u32(&mut out,0x06054b50);for x in [0,0,files.len()as u16,files.len()as u16]{u16(&mut out,x);}
+        u32(&mut out,size);u32(&mut out,start);u16(&mut out,0);out
+    }
     #[test]
     fn feather_identity_local_selection_book_anvil_and_record(){
         let root=std::env::temp_dir().join(format!("tc-feather-id-{}",std::process::id()));
@@ -242,6 +263,22 @@ mod tests{
         ];
         for (name,text) in files{let path=root.join(name);std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,text).unwrap();}
         let p=Profile::from_local(&root).unwrap();let items=ItemRegistry::new();
+        let archive=root.join("fixture.zip");let original=stored_zip(&files);std::fs::write(&archive,&original).unwrap();
+        let zip=crate::vanilla_data::qa_feather_profile_from_local(&archive).unwrap();
+        let folder=crate::vanilla_data::qa_feather_profile_from_local(&root).unwrap();
+        let iron=Identity{stack:ItemStack::new(&items,ITEM_IRON_BOOTS,1),feather:None};
+        for power in 0..=40{
+            assert_eq!(zip.candidate(iron,power,&items),p.candidate(iron,power,&items));
+            assert_eq!(folder.candidate(iron,power,&items),p.candidate(iron,power,&items));
+        }
+        assert_eq!(std::fs::read(&archive).unwrap(),original);
+        let bad=root.join("bad.zip");
+        let mut duplicate=files.to_vec();duplicate.push(files[1]);std::fs::write(&bad,stored_zip(&duplicate)).unwrap();
+        assert!(crate::vanilla_data::qa_feather_profile_from_local(&bad).is_none());
+        std::fs::write(&bad,stored_zip(&files[..7])).unwrap();assert!(crate::vanilla_data::qa_feather_profile_from_local(&bad).is_none());
+        let mut corrupt=original.clone();let offset=30+files[0].0.len();corrupt[offset]^=1;
+        std::fs::write(&bad,corrupt).unwrap();assert!(crate::vanilla_data::qa_feather_profile_from_local(&bad).is_none());
+        println!("FEATHER_LOCAL_ZIP_OK synthetic=1 exact_candidates=41 directories=1 zip=1 duplicate_refused=1 missing_refused=1 crc_refused=1 source_unchanged=1");
         let plain=|id|Identity{stack:ItemStack::new(&items,id,1),feather:None};
         let boots=plain(ITEM_IRON_BOOTS);let book=plain(ITEM_BOOK);
         assert!(p.fall_source_eligible("minecraft:fall"));
