@@ -1,0 +1,50 @@
+name: QA Trial VISUAL actual-world subset
+on:
+  push:
+    branches: [dot/qa-trial-visual-subset]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      DADOS_MINECRAFT: 'off'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-qa-clock-graft
+          save-if: 'false'
+      - name: Exact test-only patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' '327fb191ec22c4cc4dcf1ecc940265b3c40b3d9ad7f0eba45de371ab696ac9d9' 'jogo/qa/trial-visual-subset.delta' | sha256sum -c
+          git apply --check --index jogo/qa/trial-visual-subset.delta
+          git apply --index jogo/qa/trial-visual-subset.delta
+          git diff --cached --check
+      - name: Real resident world and fail-closed shape probe
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral --lib trial_visual_subset_tests -- --nocapture --test-threads=1 | tr -d '\r' | tee visual.log
+          grep -Eq '^(test .* \.\.\. )?TRIAL_VISUAL_WORLD_OK glass_pass=1 collision_glass_blocks=1 stone_blocks=1 partial_unknown=1 clear=2 inside_unknown=1$' visual.log
+          grep -Eq '^(test .* \.\.\. )?TRIAL_VISUAL_BOUNDARY_OK corner_unknown=1 boundary_unknown=1 nan_unknown=1 target_unknown=1 unloaded_unknown=1 resident_pass=1$' visual.log

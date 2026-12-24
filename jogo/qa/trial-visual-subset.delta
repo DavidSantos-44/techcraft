@@ -1,0 +1,91 @@
+diff --git a/docs/QA-TRIAL-VISUAL-SUBSET.md b/docs/QA-TRIAL-VISUAL-SUBSET.md
+new file mode 100644
+index 0000000..1014056
+--- /dev/null
++++ b/docs/QA-TRIAL-VISUAL-SUBSET.md
+@@ -0,0 +1,8 @@
++# Trial detector: VISUAL shape mismatch, independent diagnostic
++Official server Java1.21.1 SHA1 59353fb40c36d304f2035d51e7d6e6baa98dc05c (51,627,615 bytes) and server mappings SHA1 03f8985492bda0afc0898465341eb0acef35f570, read in RAM only. No original asset or binary retained or distributed.
++- PlayerDetector initial Ominous detection uses eye → spawner center, ClipContext.Block.VISUAL, Fluid.NONE, empty CollisionContext, accepts same block hit or MISS.
++- BlockBehaviour default VISUAL delegates getCollisionShape; default ordinary shape FULL. Stone is ordinary Block; AIR uses empty shape. TrialSpawnerBlock does not override its default visual/collision shape and has no-occlusion property, not no-collision.
++- Plain glass registers TransparentBlock, whose visual override returns EMPTY; StainedGlassBlock, TintedGlassBlock and WaterloggedTransparentBlock inherit this override. IronBarsBlock/glass panes also return empty. PowderSnowBlock visual is empty. MudBlock and SoulSandBlock visual FULL even though collision shape is reduced. Fence uses outline (not taller collision). SnowLayerBlock visual uses actual layer index, collision uses index minus one.
++- TechCraft's existing collision ray cannot represent this contract. It uses collision boxes and treats glass as solid. The two diagnostic tests trace actual resident World chunks with only four known IDs (AIR, GLASS, STONE, MATRIZ). Material selection is test-only; no new production ray, scheduler, registry or natural activation.
++- Unproven partial shape, absent chunk, endpoint mismatch, origin inside occupied shape, nonfinite input, boundary/corner ambiguity, and missing ray hit refuse instead of fabricating VISUAL evidence. The existing f32 DDA is not claimed as a full Java f64 clip traversal proof.
++- The current signed adjacent (2.5) Omen room remains unchanged. Its yellow landing is within Java strict14 integer range; future expansion must verify actual VISUAL obstruction or redesign the safe route. Do not infer safety from current adjacent gate.
+diff --git a/jogo/src/raycast.rs b/jogo/src/raycast.rs
+index 20d5bdc..a8cd78c 100644
+--- a/jogo/src/raycast.rs
++++ b/jogo/src/raycast.rs
+@@ -295,3 +295,72 @@ fn trace(
+         }
+     }
+ }
++
++#[cfg(all(test,feature="qa-camaras"))]
++mod trial_visual_subset_tests {
++    use super::*;
++    use crate::{block::{AIR,GLASS,STONE,STONE_SLAB_BOTTOM},camara_desafio::MATRIZ,chunk::{Chunk,ChunkPos}};
++
++    // Diagnostic only: Java 1.21.1 VISUAL shape is verified EMPTY for
++    // Air/TransparentBlock glass, FULL for ordinary stone and native
++    // trial spawner. All other block identities/shapes are unknown.
++    // This uses existing DDA to demonstrate the actual material mismatch;
++    // it is NOT a general Java clip traversal proof. Ambiguous edges,
++    // corner ties, unloaded cells, unknown geometry and inside-hit refuse.
++    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
++    enum Visual { Target, Other(IVec3), Unknown }
++    fn probe(w:&World,eye:Vec3,target:IVec3)->Visual {
++        if !crate::vehicle::finite(eye)||!w.is_resident(target)||w.get_block(target)!=MATRIZ{return Visual::Unknown;}
++        if [eye.x,eye.y,eye.z].into_iter().any(|v|(v-v.round()).abs()<1e-4){return Visual::Unknown;}
++        let center=Vec3::new(target.x as f32+0.5,target.y as f32+0.5,target.z as f32+0.5);
++        let d=center-eye;let reach=d.length();
++        if !reach.is_finite()||reach<0.01||reach>20.0{return Visual::Unknown;}
++        let mut unknown=false;
++        let hit=trace(w,eye,d,reach,|cell,id,_,entry,exit|{
++            if !w.is_resident(cell)||exit-entry<1e-4{
++                unknown=true;return Some(entry);
++            }
++            if matches!(id,AIR|GLASS){return None;}
++            if matches!(id,STONE|MATRIZ)&&entry>1e-4{return Some(entry);}
++            unknown=true;Some(entry)
++        });
++        if unknown{return Visual::Unknown;}
++        match hit{Some(h)if h.block==target=>Visual::Target,Some(h)=>Visual::Other(h.block),None=>Visual::Unknown}
++    }
++
++    #[test]
++    fn actual_world_visual_glass_vs_collision_stone_and_partial(){
++        let mut w=World::new(1);w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
++        let p=IVec3::new(14,100,1);let wall=IVec3::new(6,100,1);let eye=Vec3::new(1.5,100.5,1.5);
++        w.set_block_quiet(p,MATRIZ);
++        assert_eq!(probe(&w,eye,p),Visual::Target);
++        w.set_block_quiet(wall,GLASS);
++        assert_eq!(raycast_collision(&w,eye,Vec3::new(1.,0.,0.),13.).unwrap().block,wall);
++        assert_eq!(probe(&w,eye,p),Visual::Target);
++        w.set_block_quiet(wall,STONE);
++        assert_eq!(probe(&w,eye,p),Visual::Other(wall));
++        w.set_block_quiet(wall,STONE_SLAB_BOTTOM);
++        assert_eq!(probe(&w,eye,p),Visual::Unknown);
++        w.set_block_quiet(wall,AIR);
++        assert_eq!(probe(&w,eye,p),Visual::Target);
++        w.set_block_quiet(IVec3::new(1,100,1),STONE);
++        assert_eq!(probe(&w,eye,p),Visual::Unknown);
++        println!("TRIAL_VISUAL_WORLD_OK glass_pass=1 collision_glass_blocks=1 stone_blocks=1 partial_unknown=1 clear=2 inside_unknown=1");
++    }
++
++    #[test]
++    fn actual_world_visual_unknown_boundary_and_unloaded(){
++        let mut w=World::new(1);w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
++        let p=IVec3::new(3,100,3);w.set_block_quiet(p,MATRIZ);
++        assert_eq!(probe(&w,Vec3::new(1.5,100.5,1.5),p),Visual::Unknown); // exact XZ-plane corner tie
++        assert_eq!(probe(&w,Vec3::new(1.0,100.5,1.5),p),Visual::Unknown);
++        assert_eq!(probe(&w,Vec3::new(f32::NAN,100.5,1.5),p),Visual::Unknown);
++        assert_eq!(probe(&w,Vec3::new(1.5,100.5,1.5),IVec3::new(5,100,5)),Visual::Unknown);
++        let q=IVec3::new(17,100,20);w.insert_chunk(Chunk::new(ChunkPos::new(1,1)));w.set_block_quiet(q,MATRIZ);
++        let eye=Vec3::new(14.5,100.5,14.6);
++        assert_eq!(probe(&w,eye,q),Visual::Unknown); // intermediate chunk (0,1) absent
++        w.insert_chunk(Chunk::new(ChunkPos::new(0,1)));
++        assert_eq!(probe(&w,eye,q),Visual::Target);
++        println!("TRIAL_VISUAL_BOUNDARY_OK corner_unknown=1 boundary_unknown=1 nan_unknown=1 target_unknown=1 unloaded_unknown=1 resident_pass=1");
++    }
++}
