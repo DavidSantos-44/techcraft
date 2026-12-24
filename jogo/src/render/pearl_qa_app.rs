@@ -39,16 +39,24 @@ pub(super) struct Trial{
     // and its persistence are explicitly not being claimed.
     rng:u64,
     ticks:u64,
+    #[cfg(feature="qa-pearl-flight-envelope")] archived_flights:Vec<Flight>,
 }
 impl Trial{
     pub(super) fn open(root:&Path,path:&Path,world:&World)->Option<Self>{
-        let dir=root.join("mundos").join(SLUG);
-        if !scope(world)||!real(root,true)||!real(&root.join("mundos"),true)||!real(&dir,true)||!real(path,false)
-            ||!marker(&root.join(ROOT),ROOT_MAGIC)||!marker(&dir.join(ROOM),ROOM_MAGIC){return None;}
-        if path.canonicalize().ok()?!=dir.join(crate::shell::WORLD_SAVE_FILE).canonicalize().ok()?{return None;}
+        if !scope(world)||!Self::matches_path(root,path){return None;}
         Some(Self{rng:SEED,..Self::default()})
     }
+    fn matches_path(root:&Path,path:&Path)->bool{
+        let dir=root.join("mundos").join(SLUG);
+        real(root,true)&&real(&root.join("mundos"),true)&&real(&dir,true)&&real(path,false)
+            &&marker(&root.join(ROOT),ROOT_MAGIC)&&marker(&dir.join(ROOM),ROOM_MAGIC)
+            &&path.canonicalize().ok().zip(dir.join(crate::shell::WORLD_SAVE_FILE).canonicalize().ok()).is_some_and(|(a,b)|a==b)
+    }
     pub(super) fn has_flights(&self)->bool{!self.flights.is_empty()}
+    #[cfg(feature="qa-pearl-flight-envelope")]
+    pub(super) fn has_unarchived_flights(&self)->bool{self.has_flights()&&self.flights!=self.archived_flights}
+    #[cfg(not(feature="qa-pearl-flight-envelope"))]
+    pub(super) fn has_unarchived_flights(&self)->bool{self.has_flights()}
     fn sample(&mut self)->f64{
         self.rng=self.rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (self.rng>>11)as f64/(1u64<<53)as f64
@@ -128,6 +136,7 @@ fn fixture()->(App,Scratch,std::path::PathBuf,Vec<u8>){
     (a,cleanup,path,original)
 }
 #[test]
+#[cfg(not(feature="qa-pearl-flight-envelope"))]
 fn pearl_clock_app_real_input_tick_impact_and_reopen(){
     let(mut a,root,path,original)=fixture();
     // Same signed world without injected QA root is ordinary play.
@@ -177,6 +186,7 @@ fn pearl_clock_app_real_input_tick_impact_and_reopen(){
 }
 
 #[test]
+#[cfg(not(feature="qa-pearl-flight-envelope"))]
 fn pearl_clock_app_creative_mob_and_missing_boundary(){
     let(mut a,root,path,original)=fixture();
     a.pearl_test=Trial::open(&root.0,&path,&a.world);
@@ -208,4 +218,160 @@ fn pearl_clock_app_creative_mob_and_missing_boundary(){
     assert!(!a.save_game());
     assert_eq!(std::fs::read(&path).unwrap(),original);
     println!("PEARL_CLOCK_APP_CREATIVE_OK mob=1 mob_damage=0 owner_damage=0 debit=0 pending=1 source_unchanged=1");
+}
+
+/// The distinct QA envelope never allocates a DVXL version and is not
+/// accepted by the common reader. It contains the complete unchanged
+/// ordinary snapshot plus ordered double-precision flight records.
+#[cfg(feature="qa-pearl-flight-envelope")]
+mod flight_envelope {
+    use super::*;
+    const MAGIC:&[u8;4]=b"PRL1";
+    const LIMIT:usize=32*1024*1024;
+    const RECORD:usize=48;
+    const HEADER:usize=12;
+    fn valid(f:Flight)->bool{
+        Flight::new(f.position,f.motion).is_some()
+            && f.position[0].abs()<=30_000_000. && f.position[2].abs()<=30_000_000.
+            && (0.0..f64::from(crate::chunk::WORLD_HEIGHT)).contains(&f.position[1])
+            && f.motion.iter().all(|v|v.abs()<=16.)
+    }
+    fn wrap(base:&[u8],flights:&[Flight])->Result<Vec<u8>,String>{
+        if base.len()>LIMIT||flights.len()>16||flights.iter().any(|&f|!valid(f)){return Err("Estado de pérola QA inválido".into());}
+        if flights.is_empty(){return Ok(base.to_vec());}
+        let mut bytes=Vec::with_capacity(HEADER+flights.len()*RECORD+base.len()+4);
+        bytes.extend(MAGIC);
+        bytes.extend((base.len()as u32).to_le_bytes());
+        bytes.extend((flights.len()as u32).to_le_bytes());
+        for f in flights{for x in f.position.into_iter().chain(f.motion){bytes.extend(x.to_le_bytes());}}
+        bytes.extend(base);
+        bytes.extend(crate::texpack::crc32(&bytes).to_le_bytes());
+        Ok(bytes)
+    }
+    fn split(bytes:&[u8])->Result<(&[u8],Vec<Flight>),String>{
+        if !bytes.starts_with(MAGIC){
+            if bytes.len()>LIMIT{return Err("Snapshot QA grande demais".into());}
+            return Ok((bytes,Vec::new()));
+        }
+        if bytes.len()<HEADER+4{return Err("Envelope de pérola truncado".into());}
+        let base_len=u32::from_le_bytes(bytes[4..8].try_into().unwrap())as usize;
+        let n=u32::from_le_bytes(bytes[8..12].try_into().unwrap())as usize;
+        if base_len>LIMIT||n==0||n>16{return Err("Limite de envelope de pérola".into());}
+        let off=HEADER+n*RECORD;
+        if off+base_len+4!=bytes.len(){return Err("Comprimento de envelope de pérola inválido".into());}
+        let body=&bytes[..bytes.len()-4];
+        if crate::texpack::crc32(body)!=u32::from_le_bytes(bytes[bytes.len()-4..].try_into().unwrap()){
+            return Err("Checksum de pérola inválido".into());
+        }
+        let mut fs=Vec::with_capacity(n);
+        for record in bytes[HEADER..off].chunks_exact(RECORD){
+            let a:[f64;6]=std::array::from_fn(|i|f64::from_le_bytes(record[i*8..(i+1)*8].try_into().unwrap()));
+            let f=Flight{position:a[..3].try_into().unwrap(),motion:a[3..].try_into().unwrap()};
+            if !valid(f){return Err("Trajetória de pérola inválida".into());}
+            fs.push(f);
+        }
+        Ok((&bytes[off..off+base_len],fs))
+    }
+    fn read_bounded(path:&Path)->Result<Vec<u8>,String>{
+        use std::io::Read;
+        let file=std::fs::File::open(path).map_err(|e|e.to_string())?;
+        let max=(LIMIT+HEADER+16*RECORD+4)as u64;
+        if file.metadata().map_err(|e|e.to_string())?.len()>max{return Err("Snapshot QA grande demais".into());}
+        let mut bytes=Vec::new();file.take(max+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+        if bytes.len()as u64>max{return Err("Snapshot QA grande demais".into());}
+        Ok(bytes)
+    }
+    fn checked_game(bytes:&[u8])->Result<(save::SaveGame,Vec<Flight>),String>{
+        let (base,flights)=split(bytes)?;
+        let game=save::game_from_bytes(base).map_err(|e|e.to_string())?;
+        if game.base_seed!=SEED||game.dimension!=Dimension::Overworld||!scope(&game.world)||game.player.is_none()
+            ||game.endgame.projectiles.iter().any(|p|p.kind==ProjectileKind::Pearl)
+            ||game.others.iter().any(|d|d.endgame.projectiles.iter().any(|p|p.kind==ProjectileKind::Pearl)){
+            return Err("Snapshot não pertence à bancada de pérola".into());
+        }
+        Ok((game,flights))
+    }
+    impl Trial{
+        pub(in crate::render) fn claims_path(root:&Path,path:&Path)->bool{Self::matches_path(root,path)}
+        pub(in crate::render) fn read(root:&Path,path:&Path)->Result<(save::SaveGame,Self),String>{
+            if !Self::matches_path(root,path){return Err("Raiz QA de pérola não autenticada".into());}
+            let (game,flights)=checked_game(&read_bounded(path)?)?;
+            let mut trial=Self::open(root,path,&game.world).ok_or("Bancada de pérola inválida")?;
+            trial.archived_flights=flights.clone();trial.flights=flights;
+            // Cooldown, damage window and fractional frame clock are
+            // transient; previously launched trajectories remain exact.
+            Ok((game,trial))
+        }
+        pub(in crate::render) fn persist(&mut self,root:&Path,path:&Path,base:&[u8])->Result<(),String>{
+            use std::io::Write;
+            if !Self::matches_path(root,path){return Err("Raiz QA de pérola não autenticada".into());}
+            let old=read_bounded(path)?;
+            let _=checked_game(&old)?; // never replace a corrupt or foreign original
+            let bytes=wrap(base,&self.flights)?;
+            if checked_game(&bytes)?.1!=self.flights{return Err("Trajetória não reabre exatamente".into());}
+            let tmp=path.with_extension("pearl-qa.tmp");
+            let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e|e.to_string())?;
+            let written=file.write_all(&bytes).and_then(|_|file.sync_all());drop(file);
+            let result=written.map_err(|e|e.to_string()).and_then(|_|{
+                if !Self::matches_path(root,path)||read_bounded(path)?!=old{return Err("Snapshot anterior mudou".into());}
+                std::fs::rename(&tmp,path).map_err(|e|e.to_string())
+            });
+            if result.is_err(){let _=std::fs::remove_file(&tmp);}
+            result?;
+            self.archived_flights=self.flights.clone();
+            Ok(())
+        }
+    }
+    #[test]
+    fn pearl_envelope_two_real_app_reopens_and_rejects_foreign_data(){
+        let(mut a,root,path,original)=fixture();
+        a.pearl_test_root=Some(root.0.clone());
+        a.load_save_in_preview_scope(&path,None).unwrap();assert!(a.pearl_test.is_some());
+        a.player.on_ground=true;a.use_right(true);
+        let initial=a.pearl_test.as_ref().unwrap().flights[0];
+        assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
+        assert!(a.load_save_in_preview_scope(&path,None).is_err());assert_eq!(std::fs::read(&path).unwrap(),original);
+        assert!(a.save_game(),"{}",a.error_message);
+        let archived=std::fs::read(&path).unwrap();
+        assert!(archived.starts_with(MAGIC));
+        assert!(save::load_game(&path).is_err()); // never normal DVXL
+        let(base,fs)=split(&archived).unwrap();assert_eq!(fs,&[initial]);
+        assert_eq!(save::game_from_bytes(base).unwrap().player.unwrap().survival.inventory.count_item(ITEM_ENDER_PEARL),2);
+        let (_,mut invalid_trial)=Trial::read(&root.0,&path).unwrap();
+        invalid_trial.flights[0].motion[0]=f64::NAN;
+        assert!(invalid_trial.persist(&root.0,&path,base).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),archived);
+        let (_,mut valid_trial)=Trial::read(&root.0,&path).unwrap();
+        let occupied_temp=path.with_extension("pearl-qa.tmp");
+        std::fs::write(&occupied_temp,b"existing temp").unwrap();
+        assert!(valid_trial.persist(&root.0,&path,base).is_err());
+        assert_eq!(std::fs::read(&occupied_temp).unwrap(),b"existing temp");
+        assert_eq!(std::fs::read(&path).unwrap(),archived);
+        std::fs::remove_file(occupied_temp).unwrap();
+        let mut bad=archived.clone();bad[HEADER]^=1;assert!(split(&bad).is_err());
+        assert!(split(&archived[..archived.len()-1]).is_err());
+        let mut bad=archived.clone();bad[HEADER..HEADER+8].copy_from_slice(&f64::NAN.to_le_bytes());
+        let crc=crate::texpack::crc32(&bad[..bad.len()-4]);let n=bad.len();bad[n-4..].copy_from_slice(&crc.to_le_bytes());assert!(split(&bad).is_err());
+        let other=root.0.join("mundos").join("outra");std::fs::create_dir(&other).unwrap();
+        std::fs::copy(&path,other.join(crate::shell::WORLD_SAVE_FILE)).unwrap();
+        std::fs::write(other.join(ROOM),ROOM_MAGIC).unwrap();
+        assert!(Trial::read(&root.0,&other.join(crate::shell::WORLD_SAVE_FILE)).is_err());
+        a.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[initial]);assert_eq!(a.pearl_test.as_ref().unwrap().cooldown.remaining(),0);
+        a.tick_projectiles(0.05,false);
+        let next=initial.advance_clear(false).unwrap();
+        assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[next]);
+        assert!(a.load_save_in_preview_scope(&path,None).is_err());
+        assert!(a.save_game());a.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[next]);
+        let mut last=next;
+        for _ in 0..10{if !a.pearl_test.as_ref().unwrap().has_flights(){break;}
+            last=a.pearl_test.as_ref().unwrap().flights[0];a.tick_projectiles(0.05,false);}
+        assert!(!a.pearl_test.as_ref().unwrap().has_flights());assert_eq!(a.player.pos,v32(last.position));
+        assert_eq!(a.survival.health,15.);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
+        assert!(a.save_game());let plain=std::fs::read(&path).unwrap();assert!(!plain.starts_with(MAGIC));
+        assert!(save::load_game(&path).is_ok());a.load_save_in_preview_scope(&path,None).unwrap();
+        assert!(!a.pearl_test.as_ref().unwrap().has_flights());assert_eq!(a.survival.health,15.);
+        println!("PEARL_ENVELOPE_APP_OK reopens_in_flight=2 exact_records=2 transient_cooldown=1 debit=1 impact=1 duplicate=0 ordinary_refused=1 corruption=3 foreign=1 write_refused=2 source_unchanged=2 unsaved_load_refused=2 settled_plain=1");
+    }
 }

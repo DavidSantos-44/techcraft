@@ -9531,7 +9531,7 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
-        #[cfg(all(test,feature="qa-pearl-kinematics"))]
+        #[cfg(all(test,feature="qa-pearl-kinematics",not(feature="qa-pearl-flight-envelope")))]
         if self.pearl_test.as_ref().is_some_and(|t|t.has_flights()){
             return false; // QA flight has no save schema yet; never silently lose it.
         }
@@ -9771,7 +9771,18 @@ impl App {
             }
         }
         let mut native_profile = None;
-        let result = if let Some(proof) = new_city {
+        #[cfg(all(test,feature="qa-pearl-flight-envelope"))]
+        let pearl_result=self.pearl_test.as_mut().map(|trial|{
+            if new_city.is_some(){return Err("Bancadas incompatíveis".into());}
+            let root=self.pearl_test_root.as_ref().ok_or("Raiz QA de pérola ausente")?;
+            let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+            trial.persist(root,&save_path,&bytes)
+        });
+        #[cfg(not(all(test,feature="qa-pearl-flight-envelope")))]
+        let pearl_result:Option<Result<(),String>>=None;
+        let result = if let Some(result)=pearl_result { result }
+        else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
                 return false;
@@ -9903,8 +9914,8 @@ impl App {
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
         #[cfg(all(test,feature="qa-pearl-kinematics"))]
-        if self.pearl_test.as_ref().is_some_and(|t|t.has_flights()){
-            return Err("Pérola QA em voo: salvamento/carregamento ainda não suportado".into());
+        if self.pearl_test.as_ref().is_some_and(|t|t.has_unarchived_flights()){
+            return Err("Pérola QA em voo ainda não arquivada".into());
         }
         self.bow_draw.cancel();
         self.eating.cancel();
@@ -9913,6 +9924,8 @@ impl App {
         let mut natural_encounter = None;
         let mut natural_day_fraction = None;
         let mut advancement_session=None;
+        #[cfg(all(test,feature="qa-pearl-flight-envelope"))]
+        let mut loaded_pearl=None;
         let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
             && crate::phantom_arena::is_clock_save(path,p))
         {
@@ -9946,16 +9959,28 @@ impl App {
                 (None,None,game)
             }).map_err(|e|e.to_string())
         } else {
-            match save::load_game(path) {
-                Ok(game) => Ok((None,None,game)),
-                Err(save::SaveError::UnsupportedVersion(save::end_city_profile::NATIVE_VERSION))
-                    if path.file_name().and_then(|name| name.to_str())==Some(crate::shell::WORLD_SAVE_FILE) => {
-                        let dir=path.parent().ok_or("pasta do mundo nativo ausente")?;
-                        save::end_city_profile::CityProfile::open_native(dir)
-                            .map(|(profile,game)|(Some(profile),None,game)).map_err(|e|e.to_string())
-                    }
-                Err(e) => Err(e.to_string()),
+            macro_rules! ordinary_load { () => {
+                match save::load_game(path) {
+                    Ok(game) => Ok((None,None,game)),
+                    Err(save::SaveError::UnsupportedVersion(save::end_city_profile::NATIVE_VERSION))
+                        if path.file_name().and_then(|name| name.to_str())==Some(crate::shell::WORLD_SAVE_FILE) => {
+                            let dir=path.parent().ok_or("pasta do mundo nativo ausente")?;
+                            save::end_city_profile::CityProfile::open_native(dir)
+                                .map(|(profile,game)|(Some(profile),None,game)).map_err(|e|e.to_string())
+                        }
+                    Err(e) => Err(e.to_string()),
+                }
+            }; }
+            #[cfg(all(test,feature="qa-pearl-flight-envelope"))]
+            {
+                if let Some(root)=self.pearl_test_root.as_ref().filter(|r|pearl_qa_app::Trial::claims_path(r,path)){
+                    pearl_qa_app::Trial::read(root,path).map(|(game,trial)|{
+                        loaded_pearl=Some(trial);(None,None,game)
+                    })
+                }else{ordinary_load!()}
             }
+            #[cfg(not(all(test,feature="qa-pearl-flight-envelope")))]
+            {ordinary_load!()}
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
@@ -10005,8 +10030,10 @@ impl App {
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
-                #[cfg(all(test,feature="qa-pearl-kinematics"))]
+                #[cfg(all(test,feature="qa-pearl-kinematics",not(feature="qa-pearl-flight-envelope")))]
                 {self.pearl_test=self.pearl_test_root.as_ref().and_then(|r|pearl_qa_app::Trial::open(r,path,&loaded.world));}
+                #[cfg(all(test,feature="qa-pearl-flight-envelope"))]
+                {self.pearl_test=loaded_pearl;}
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){
                     self.magic_qa=crate::magic_combat_qa::open_for_root(root,path,&loaded.world);

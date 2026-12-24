@@ -32,6 +32,8 @@ qa-frustum-positive-mask = []
 qa-light-boundary-closure = []
 # Isolated Java pearl kinematics/cooldown planner; never enables App.
 qa-pearl-kinematics = []
+# Test-only independent envelope, no DVXL version allocated.
+qa-pearl-flight-envelope = ["qa-pearl-kinematics"]
 # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
 qa-mesh-sections = []
 experimental-mesh-sections-app = ["qa-mesh-sections", "render"]
