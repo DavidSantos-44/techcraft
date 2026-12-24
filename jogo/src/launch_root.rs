@@ -247,5 +247,9 @@ pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>
     let mut e=HashMap::new();e.insert(MODE_ENV.into(),"T".into());e.insert(ROOT_ENV.into(),root.as_os_str().into());e.insert("TECHCRAFT_UPDATE_URL".into(),"off".into());
     for k in T_ROOT_FLAGS.iter().take(2){e.insert((*k).into(),root.as_os_str().into());}
     for k in T_BOOL_FLAGS{e.insert(k.into(),"1".into());}
+    // Selector checks only the absolute real .jar path. No local catalog
+    // decode or third-party asset is part of this synthetic package.
+    let jar=package.join("fixture.jar");fs::write(&jar,b"synthetic path only").map_err(|_|Error::Io)?;
+    e.insert("TECHCRAFT_JAVA_REF".into(),jar.as_os_str().into());
     select(&exe,root,&Env(e))
 }
