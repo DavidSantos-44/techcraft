@@ -222,7 +222,7 @@ mod tests{
     use std::time::{SystemTime,UNIX_EPOCH};
 
     fn catalog()->SongCatalog{
-        SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:synthetic_disc","description":"fixture","length_in_seconds":2.5,"comparator_output":7}"#.to_vec())])
+        SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":{"range":64.0,"sound_id":"qa:synthetic_disc"},"description":"fixture","length_in_seconds":2.5,"comparator_output":7}"#.to_vec())])
     }
     fn aim(app:&mut App,target:Vec3){
         let delta=target-app.player.eye();

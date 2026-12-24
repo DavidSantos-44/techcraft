@@ -1,0 +1,52 @@
+name: "TechCraft QA: isolated Muse portal and jukebox fixes"
+on:
+  push:
+    branches: ['dot/qa-muse-two-fixes']
+permissions:
+  contents: read
+jobs:
+  focal:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exact delta base and only audited files
+        run: |
+          $parent=git rev-parse HEAD^
+          if($parent -ne 'c7060e03e8890ba90afc14c85c8cdd3e08bd93db'){throw "wrong base $parent"}
+          $changed=@(git diff --name-only HEAD^ HEAD)
+          $allowed=@('.github/workflows/gate-muse-two-fixes.yml','jogo/TESTE-MUSE-DUAS-CORRECOES.md','jogo/src/block.rs','jogo/src/texpack.rs','jogo/src/jukebox.rs','jogo/src/render/jukebox_ui.rs')
+          if($changed.Count -ne $allowed.Count -or @($changed|Where-Object {$_ -cnotin $allowed}).Count -ne 0){throw "unexpected files $changed"}
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Original portal fix plus all other atlas layers exact
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,experimental-jukebox,experimental-jukebox-loot,experimental-hidden-effects,experimental-beacon-parity,qa-end-native end_portal_starfield_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'END_PORTAL_STARFIELD_OK') -or -not ($out -cmatch 'END_PORTAL_PACK_OK') -or -not ($out -cmatch 'END_PORTAL_ATLAS_EXACT other_layers=\d+ changed=1')){throw 'portal exact delta'}
+      - name: Jukebox object metadata and silent App with synthetic object fixture
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,experimental-jukebox,experimental-jukebox-loot,experimental-hidden-effects,experimental-beacon-parity,qa-end-native jukebox::tests::catalogo_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'JUKEBOX_VANILLA_JAR_FORM_OK discs=19 rejected=0')){throw 'object catalog'}
+          cargo +stable test --locked --lib --features render,audio,experimental-jukebox,experimental-jukebox-loot,experimental-hidden-effects,experimental-beacon-parity,qa-end-native jukebox_app_coloca_toca_salva_reabre_ejeta_comparador -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'silent App metadata'}
+      - name: End travel and old ship profile unchanged
+        run: |
+          cargo +stable test --locked --lib --features render,audio,experimental-jukebox,experimental-jukebox-loot,experimental-hidden-effects,experimental-beacon-parity,qa-end-native vitoria_e_perola_abrem_ida_e_volta_no_mesmo_end -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'End travel'}
+          cargo +stable test --locked --lib --features render,audio,experimental-jukebox,experimental-jukebox-loot,experimental-hidden-effects,experimental-beacon-parity,qa-end-native navio_primeiro_abre_no_jogo_preserva_mundos_antigos_e_nao_recria_elitro -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'old ship profile'}
+      - name: Normal render feature off
+        run: cargo +stable check --locked --lib --features render,audio

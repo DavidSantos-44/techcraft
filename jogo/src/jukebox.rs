@@ -78,8 +78,28 @@ fn parse_song(data:&[u8])->Option<Song> {
     // uma duração ambígua ao acaso.
     let mut keys=HashSet::new();
     if !j.as_obj()?.iter().all(|(key,_)|keys.insert(key.as_str())){return None;}
-    let event=j.get("sound_event")?.as_str()?;
-    if !resource_id(event){return None;}
+    // O jar vanilla traz sound_event como objeto
+    // {"range":64.0,"sound_id":"minecraft:music_disc.cat"}; a forma
+    // string ("minecraft:music_disc.cat") é a de datapack que
+    // referencia um evento já registrado. Aceitar só a string
+    // rejeitava as 19 músicas da instalação real e o disco nunca
+    // entrava no toca-discos.
+    let event=match j.get("sound_event")?{
+        Json::Str(id)=>id.clone(),
+        Json::Obj(entries)=>{
+            let mut keys=HashSet::new();
+            if !entries.iter().all(|(key,_)|keys.insert(key.as_str())){return None;}
+            if let Some(range)=entries.iter().find(|(key,_)|key=="range").map(|(_,v)|v){
+                let range=range.as_f64()?;
+                if !range.is_finite()||range<=0.{return None;}
+            }
+            entries.iter().find(|(key,_)|key=="sound_id")?.1.as_str()?.to_owned()
+        }
+        _=>return None,
+    };
+    // ID sem namespace é minecraft: no vanilla.
+    let event=if event.contains(':'){event}else{format!("minecraft:{event}")};
+    if !resource_id(&event){return None;}
     let seconds=j.get("length_in_seconds")?.as_f64()? as f32;
     let ticks=seconds*20.;
     if !seconds.is_finite()||seconds<=0.||!ticks.is_finite()||ticks.ceil()>=u32::MAX as f32{return None;}
@@ -216,6 +236,41 @@ mod tests {
             ("ward".to_string(),br#"{"sound_event":"../x","description":"x","length_in_seconds":12,"comparator_output":3}"#.to_vec()),
         ];
         let m=SongCatalog::from_local(&malformed);assert!(m.is_empty());assert_eq!(m.rejected,4);
+    }
+    #[test]
+    fn catalogo_forma_real_do_jar_vanilla_insere_e_toca(){
+        // Forma que o jar Java 1.21.1 realmente traz em
+        // data/minecraft/jukebox_song/*.json: sound_event é OBJETO
+        // {sound_id, range}, não string. Com o parser só aceitando
+        // string, o catálogo vinha vazio da instalação real e o
+        // clique com o disco não inseria nada (defeito Geral 24).
+        let files:Vec<(String,Vec<u8>)>=DISC_NAMES.iter().enumerate().map(|(i,name)|{
+            (name.to_string(),format!(
+                r#"{{"comparator_output":{},"description":{{"translate":"jukebox_song.minecraft.{name}"}},"length_in_seconds":{}.0,"sound_event":{{"range":64.0,"sound_id":"minecraft:music_disc.{name}"}}}}"#,
+                i%16,i+2).into_bytes())
+        }).collect();
+        let c=SongCatalog::from_local(&files);
+        assert_eq!((c.len(),c.rejected),(19,0));
+        let cat=c.get(disc_id("cat").unwrap()).unwrap();
+        assert_eq!(cat.sound_event,"minecraft:music_disc.cat");
+        assert_eq!((cat.duration_ticks(),cat.comparator_output),(60,1));
+        // O fluxo do clique: inserir consome o disco e começa a tocar.
+        let a=anchor(Dimension::Overworld,0);
+        let mut boxes=Jukeboxes::default();
+        let mut slot=Some(stack(disc_id("cat").unwrap()));
+        assert_eq!(boxes.insert_player(a,&mut slot,&c,GameMode::Survival),
+            Some(Playback::Started{anchor:a,disc:disc_id("cat").unwrap()}));
+        assert!(slot.is_none());
+        assert!(boxes.record(a).unwrap().playing);
+        // Objeto sem sound_id, range inválido ou chave duplicada
+        // continua rejeitado; forma string (datapack) continua válida.
+        let malformed=[
+            ("cat".to_string(),br#"{"sound_event":{"range":64.0},"description":"x","length_in_seconds":12,"comparator_output":3}"#.to_vec()),
+            ("13".to_string(),br#"{"sound_event":{"range":0,"sound_id":"minecraft:music_disc.13"},"description":"x","length_in_seconds":12,"comparator_output":3}"#.to_vec()),
+            ("wait".to_string(),br#"{"sound_event":{"sound_id":"minecraft:music_disc.wait","sound_id":"minecraft:music_disc.cat"},"description":"x","length_in_seconds":12,"comparator_output":3}"#.to_vec()),
+        ];
+        let m=SongCatalog::from_local(&malformed);assert!(m.is_empty());assert_eq!(m.rejected,3);
+        println!("JUKEBOX_VANILLA_JAR_FORM_OK discs=19 rejected=0 insert=1 playing=1 malformed=3");
     }
     #[test]
     fn receita_planks_misturadas(){

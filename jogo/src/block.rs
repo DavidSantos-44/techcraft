@@ -2616,7 +2616,9 @@ impl BlockRegistry {
             opaque: false,
             breakable: false,
             colors: [[0.10, 0.06, 0.28]; 3],
-            alpha: 0.92,
+            // Starfield opaco no vanilla (alpha de saída cheio);
+            // translúcido deixava ver através da lâmina.
+            alpha: 1.0,
             emission: 15,
             light_attenuation: 1,
             tiles: [tex::TILE_FINAL_PORTAL; 3],
@@ -3016,7 +3018,8 @@ impl BlockRegistry {
             opaque: false,
             breakable: false,
             colors: [[0.12, 0.07, 0.30]; 3],
-            alpha: 0.96,
+            // Mesmo starfield opaco do portal final (tile compartilhado).
+            alpha: 1.0,
             emission: 15,
             light_attenuation: 1,
             tiles: [tex::TILE_FINAL_PORTAL; 3],

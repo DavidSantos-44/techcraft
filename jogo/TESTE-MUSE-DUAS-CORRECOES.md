@@ -1,0 +1,6 @@
+# Duas correções isoladas de Muse, base c7060e03
+Origem eee57325105e9a8f5b79e029160d28bb7861a460. Somente portal/gateway do End e parser jukebox; nenhum hunk de husk/cidade, estruturas, atlas IDs, saves, outros mobs, main/Muse/Astra/updater/pacote.
+- Portal: alpha 1 nos dois blocos (não altera opaque/colisão/iluminação); bake CPU de 15 camadas com folha local, congelado/aproximado em UV de tile, não shader Java animado. Testes originais sintéticos e auditoria byte-exata de todas outras camadas do atlas. Visual na tela ainda exige teste do David.
+- Jukebox: aceita sound_event string e objeto (sound_id e range), ID canônico, negativos. 19 entradas sintéticas comprovam parser, não 19 músicas originais do usuário. A fixture App autorizada permanece sintética qa:synthetic_disc, agora com sound_event objeto; somente eventos/silêncio, nenhuma reprodução de música. Arquivo original local e teste de áudio visual ainda pendentes.
+- Husk recusado: duração fallback 7/14/21 não é dificuldade regional Java; em mundo novo com relógio/ocupação zero, Easy0 Normal7 Hard14. Não promover aproximação.
+- Cidade recusada: baú legado/élitros em todas ilhas permanece e novos navios acrescentam duplicidade de recompensa; geração comum em saves existentes/loot inventado; dependência de ferraria/Trim fora deste delta.

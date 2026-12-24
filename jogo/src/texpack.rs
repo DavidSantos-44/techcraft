@@ -2782,6 +2782,94 @@ fn build_spec_image(
     })
 }
 
+/// Camadas do starfield do portal do End no vanilla: (escala,
+/// rotação em graus, multiplicador RGB) das 15 camadas de
+/// `entity/end_portal`. A camada 0 também tinge o fundo
+/// `environment/end_sky`.
+const END_PORTAL_LAYERS: [(f32, f32, [f32; 3]); 15] = [
+    (8.5, 20.0, [0.022087, 0.098399, 0.110818]),
+    (8.0, 44.0, [0.011892, 0.095924, 0.089485]),
+    (7.5, 72.0, [0.027636, 0.101689, 0.100326]),
+    (7.0, 104.0, [0.046564, 0.109883, 0.114838]),
+    (6.5, 140.0, [0.064901, 0.117696, 0.097189]),
+    (6.0, 180.0, [0.063761, 0.086895, 0.123646]),
+    (5.5, 224.0, [0.084817, 0.111994, 0.166380]),
+    (5.0, 272.0, [0.097489, 0.154120, 0.091064]),
+    (4.5, 324.0, [0.106152, 0.131144, 0.195191]),
+    (4.0, 20.0, [0.097721, 0.110188, 0.187229]),
+    (3.5, 80.0, [0.133516, 0.138278, 0.148582]),
+    (3.0, 144.0, [0.070006, 0.243332, 0.235792]),
+    (2.5, 212.0, [0.196766, 0.142899, 0.214696]),
+    (2.0, 284.0, [0.047281, 0.315338, 0.321970]),
+    (1.5, 0.0, [0.204675, 0.390010, 0.302066]),
+];
+
+/// Amostra nearest com wrap nos dois eixos (o endereçamento que o
+/// shader do starfield usa); `u`/`v` em unidades de textura.
+fn sample_wrap(image: &Image, u: f32, v: f32) -> [u8; 4] {
+    let x = (u.rem_euclid(1.0) * image.width as f32) as u32 % image.width.max(1);
+    let y = (v.rem_euclid(1.0) * image.height as f32) as u32 % image.height.max(1);
+    image.pixel(x, y)
+}
+
+/// Compõe o tile do portal do End como o vanilla o desenha, em vez
+/// de usar `entity/end_portal` como textura de bloco comum.
+///
+/// Essa folha (256×256) não é a textura do bloco: é só o padrão de
+/// estrelas de UMA camada do starfield. O vanilla soma 15 camadas
+/// dela (escala/rotação/cor próprias, em espaço de tela, com
+/// deslocamento no tempo) sobre o fundo `environment/end_sky`
+/// tingido, e emite o resultado opaco — o alpha da folha nem entra.
+/// Mapear a folha direto no tile (o comportamento anterior) dava
+/// uma lâmina quase preta, com as estrelas apagadas pela média de
+/// caixa 256→64 e repetidas idênticas em cada bloco: a textura
+/// "bugada" do teste da Geral 24.
+///
+/// Aqui a soma é bakeada uma vez no carregamento do pacote, na
+/// resolução cheia da folha (sem média de caixa), com o tempo
+/// congelado num deslocamento fixo por camada. A escala vanilla é
+/// em espaço de tela; dividida por 3 aproxima a densidade vista
+/// num portal 3×3. Sem `end_sky` no pacote, o fundo fica preto,
+/// como o fundo do starfield sem a textura do céu.
+fn compose_end_portal_tile(stars: &Image, sky: Option<&Image>) -> Image {
+    let size = tex::TILE_SIZE;
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / size as f32;
+            let v = (y as f32 + 0.5) / size as f32;
+            let mut acc = [0.0f32; 3];
+            if let Some(sky) = sky {
+                // O shader amostra o céu com o v de tela invertido.
+                let base = sample_wrap(sky, u, 1.0 - v);
+                for c in 0..3 {
+                    acc[c] += base[c] as f32 * END_PORTAL_LAYERS[0].2[c];
+                }
+            }
+            for (index, &(scale, rotation, color)) in END_PORTAL_LAYERS.iter().enumerate() {
+                let n = index as f32 + 1.0;
+                let (sin, cos) = rotation.to_radians().sin_cos();
+                let (du, dv) = (u - 0.5, v - 0.5);
+                let s = scale / 3.0;
+                // Deslocamento horizontal 17/n do vanilla; o vertical
+                // é o tempo congelado (constante áurea p/ decorrelacionar).
+                let su = (du * cos - dv * sin) * s + 17.0 / n;
+                let sv = (du * sin + dv * cos) * s + n * 0.618_034;
+                let star = sample_wrap(stars, su, sv);
+                for c in 0..3 {
+                    acc[c] += star[c] as f32 * color[c];
+                }
+            }
+            let o = ((y * size + x) * 4) as usize;
+            for c in 0..3 {
+                rgba[o + c] = acc[c].clamp(0.0, 255.0).round() as u8;
+            }
+            rgba[o + 3] = 255;
+        }
+    }
+    Image { width: size, height: size, rgba }
+}
+
 /// Tira de água Java: sprites quadrados, quadros consecutivos.
 fn water_frames(image: &Image) -> Option<Vec<Image>> {
     let side = image.width;
@@ -3343,6 +3431,23 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             }
             None => report.tiles_missing.push(spec.paths[0].to_string()),
         }
+    }
+    // Portal do End: a spec genérica mapeia `entity/end_portal`
+    // direto no tile, mas essa folha é só uma camada do starfield
+    // (ver `compose_end_portal_tile`). Se ela existe no pacote, o
+    // tile vira a composição das 15 camadas sobre o `end_sky`.
+    // Pacote só com `block/end_portal` (textura de bloco de resource
+    // pack) mantém o mapeamento genérico.
+    if let Ok(stars) = source.read_image(&texture_rel("entity/end_portal")) {
+        let sky = source
+            .read_image(&texture_rel("environment/end_sky"))
+            .ok()
+            .map(|image| image.first_frame());
+        tiles.insert(
+            tex::TILE_FINAL_PORTAL,
+            compose_end_portal_tile(&stars.first_frame(), sky.as_ref()),
+        );
+        report.tiles_missing.retain(|path| path != "entity/end_portal");
     }
     for (tile, path) in [
         (tex::TILE_WATER_STILL_BASE, "block/water_still"),
@@ -4531,3 +4636,153 @@ fn lingering_local_bottle_particle_frames_and_atlas(){
     for id in crate::lingering::ids(){assert!(!hand.itens[&id].malha.is_empty());}
     println!("LINGERING_ART_OK bottle=1 effect_frames=8 missing_fail_closed=1 prefix_exact=1");
 }
+
+#[cfg(test)]
+mod end_portal_starfield_tests {
+    use super::*;
+
+    /// Folha de estrelas sintética (sem asset de terceiros): fundo
+    /// preto TRANSPARENTE com pontos brancos — o alpha da folha não
+    /// pode vazar para o tile, porque no vanilla a soma das camadas
+    /// é aditiva em RGB e a saída é opaca.
+    fn synthetic_stars(size: u32) -> Image {
+        let mut rgba = vec![0u8; (size * size * 4) as usize];
+        for y in 0..size {
+            for x in 0..size {
+                if x % 16 == 3 && y % 16 == 5 {
+                    let o = ((y * size + x) * 4) as usize;
+                    rgba[o..o + 4].copy_from_slice(&[255, 255, 255, 255]);
+                }
+            }
+        }
+        Image { width: size, height: size, rgba }
+    }
+
+    fn png_bytes(image: &Image) -> Vec<u8> {
+        fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
+            out.extend((data.len() as u32).to_be_bytes());
+            let start = out.len();
+            out.extend(name);
+            out.extend(data);
+            out.extend(crc32(&out[start..]).to_be_bytes());
+        }
+        let mut raw = Vec::new();
+        for y in 0..image.height {
+            raw.push(0);
+            let start = (y * image.width * 4) as usize;
+            raw.extend_from_slice(&image.rgba[start..start + (image.width * 4) as usize]);
+        }
+        assert!(raw.len() <= u16::MAX as usize, "fixture cabe num bloco stored");
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65521;
+            b = (b + a) % 65521;
+        }
+        let mut idat = vec![0x78, 0x01, 0x01];
+        idat.extend((raw.len() as u16).to_le_bytes());
+        idat.extend((!(raw.len() as u16)).to_le_bytes());
+        idat.extend(&raw);
+        idat.extend(((b << 16) | a).to_be_bytes());
+        let mut ihdr = Vec::new();
+        ihdr.extend(image.width.to_be_bytes());
+        ihdr.extend(image.height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        chunk(&mut out, b"IHDR", &ihdr);
+        chunk(&mut out, b"IDAT", &idat);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    #[test]
+    fn portal_do_end_compoe_starfield_opaco_em_vez_da_folha_crua() {
+        let stars = synthetic_stars(256);
+        let sky = Image {
+            width: 16,
+            height: 16,
+            rgba: [10, 20, 30, 255].repeat(16 * 16),
+        };
+        let tile = compose_end_portal_tile(&stars, Some(&sky));
+        assert_eq!((tile.width, tile.height), (tex::TILE_SIZE, tex::TILE_SIZE));
+        // Saída opaca, mesmo com o fundo da folha transparente.
+        assert!(tile.rgba.chunks_exact(4).all(|px| px[3] == 255));
+        // Fundo escuro (céu tingido pela camada 0) e estrelas
+        // coloridas das camadas somadas: nem preto chapado, nem a
+        // folha crua reduzida por média de caixa.
+        let brightest = tile
+            .rgba
+            .chunks_exact(4)
+            .map(|px| *px[..3].iter().max().unwrap())
+            .max()
+            .unwrap();
+        let dark = tile
+            .rgba
+            .chunks_exact(4)
+            .filter(|px| px[..3].iter().all(|&c| c <= 16))
+            .count();
+        let colored = tile
+            .rgba
+            .chunks_exact(4)
+            .filter(|px| px[1] >= 50 && px[1] > px[0])
+            .count();
+        assert!(brightest >= 90, "camada mais clara soma verde forte: {brightest}");
+        assert!(dark > 0, "fundo do starfield continua escuro");
+        assert!(colored >= 8, "estrelas teal/verde das camadas: {colored}");
+        assert_ne!(tile, stars.scaled(tex::TILE_SIZE, tex::TILE_SIZE));
+        // Bake determinístico (tempo congelado).
+        assert_eq!(tile, compose_end_portal_tile(&stars, Some(&sky)));
+        // Sem end_sky no pacote: fundo preto, estrelas iguais.
+        let sem_ceu = compose_end_portal_tile(&stars, None);
+        assert!(sem_ceu.rgba.chunks_exact(4).all(|px| px[3] == 255));
+        assert!(sem_ceu.rgba.chunks_exact(4).any(|px| px[1] >= 50));
+        println!(
+            "END_PORTAL_STARFIELD_OK brightest={brightest} dark={dark} colored={colored} opaque=4096"
+        );
+    }
+
+    #[test]
+    fn pacote_com_folha_do_portal_carrega_tile_composto() {
+        let root = std::env::temp_dir()
+            .join(format!("techcraft-end-portal-{}", std::process::id()));
+        struct Remove(std::path::PathBuf);
+        impl Drop for Remove {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _clean = Remove(root.clone());
+        // Independent audit: compare all atlas layers with the same local
+        // synthetic stone fixture before and after adding the portal leaf.
+        let stone_file = root.join(texture_rel("block/stone"));
+        std::fs::create_dir_all(stone_file.parent().unwrap()).unwrap();
+        std::fs::write(&stone_file, png_bytes(&Image{width:16,height:16,rgba:[12,34,56,255].repeat(256)})).unwrap();
+        let baseline=load_from_path(&root).unwrap();
+        let original=tex::generate_atlas();
+        let mut atlas_before=original.clone();
+        apply_pack_to_atlas(&baseline,&mut atlas_before);
+        let stars_file = root.join(texture_rel("entity/end_portal"));
+        std::fs::create_dir_all(stars_file.parent().unwrap()).unwrap();
+        std::fs::write(&stars_file, png_bytes(&synthetic_stars(64))).unwrap();
+        let pack = load_from_path(&root).unwrap();
+        let tile = pack.tile(tex::TILE_FINAL_PORTAL).unwrap();
+        assert_eq!((tile.width, tile.height), (tex::TILE_SIZE, tex::TILE_SIZE));
+        assert!(tile.rgba.chunks_exact(4).all(|px| px[3] == 255));
+        assert!(tile.rgba.chunks_exact(4).any(|px| px[1] >= 50 && px[1] > px[0]));
+        assert!(!pack.report.tiles_missing.iter().any(|p| p == "entity/end_portal"));
+        let mut atlas_after=original;
+        apply_pack_to_atlas(&pack,&mut atlas_after);
+        let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+        let from=tex::TILE_FINAL_PORTAL as usize*bytes;let to=from+bytes;
+        assert_eq!(&atlas_before[..from],&atlas_after[..from]);
+        assert_eq!(&atlas_before[to..],&atlas_after[to..]);
+        assert_ne!(&atlas_before[from..to],&atlas_after[from..to]);
+        assert_eq!(&atlas_after[from..to],&tile.rgba);
+        println!("END_PORTAL_ATLAS_EXACT other_layers={} changed=1",atlas_after.len()/bytes-1);
+        // O bloco também é opaco: nada de ver através da lâmina.
+        let registry = crate::block::BlockRegistry::new();
+        assert_eq!(registry.get(crate::block::FINAL_PORTAL).alpha, 1.0);
+        assert_eq!(registry.get(crate::block::END_GATEWAY).alpha, 1.0);
+        println!("END_PORTAL_PACK_OK tile=64x64 opaque=1 alpha_bloco=1");
+    }
+}
+
