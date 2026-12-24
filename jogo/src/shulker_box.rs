@@ -205,8 +205,11 @@ pub(crate) fn valid_contents(stack: ItemStack, items: &ItemRegistry) -> bool {
     stack.item != SHULKER_BOX_ITEM && stack.shulker_box.is_none() && persistable_stack(stack,items)
 }
 
-/// V36/V37 optional profiles have no V94 fish envelope of their own.
-/// Reject the new payload at every entry instead of silently downgrading.
+/// The V36/V37/V105 optional archives cannot certify fish or TRM1.
+/// Share this preflight between transfers, archive collection and decoding.
+pub(crate) fn optional_contents_supported(stack:ItemStack)->bool{
+    stack.trim.is_none()&&stack.fish_bucket_health.is_none()&&stack.item!=crate::item::ITEM_SALMON_BUCKET&&stack.item!=crate::item::ITEM_PUFFERFISH_BUCKET&&stack.item!=crate::item::ITEM_TROPICAL_FISH_BUCKET&&stack.item!=crate::item::ITEM_REDSTONE_BLOCK
+}
 pub(crate) fn valid_optional_contents(stack:ItemStack,items:&ItemRegistry)->bool{
-    stack.fish_bucket_health.is_none()&&stack.item!=crate::item::ITEM_SALMON_BUCKET&&stack.item!=crate::item::ITEM_PUFFERFISH_BUCKET&&stack.item!=crate::item::ITEM_TROPICAL_FISH_BUCKET&&stack.item!=crate::item::ITEM_REDSTONE_BLOCK&&valid_contents(stack,items)
+    optional_contents_supported(stack)&&valid_contents(stack,items)
 }

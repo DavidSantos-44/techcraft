@@ -92,6 +92,7 @@ impl App {
             }
         }
         if agora % 10 == 0
+            && self.world.cidade_qa_em(self.player.pos.block_pos())
             && cidade::ruinas::trevas_profundas(self.world.seed, self.player.pos.block_pos())
         {
             let angulo = agora as f32 * 0.39;
@@ -220,7 +221,7 @@ fn cidade_ancestral_app_golpe_e_grito() {
     assert!(!app.world.gritador_natural(IVec3::new(8,32,6)));
     let c=cidade::ruinas::centro(app.world.seed,0,0);
     let natural=c+IVec3::new(3,1,9);
-    app.world.insert_chunk(crate::generation::generate_chunk(app.world.seed,ChunkPos::from_world(natural.x,natural.z)));
+    app.world.insert_chunk(crate::generation::generate_cidade_qa_chunk(app.world.seed,ChunkPos::from_world(natural.x,natural.z)));
     app.player.pos=cidade::meio(natural)+Vec3::new(0.,0.,2.);
     for n in 1..=4{
         app.ativar_gritador(natural);

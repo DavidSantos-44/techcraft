@@ -66,6 +66,9 @@ pub struct Estado {
     pub ira_alarme: f32,
     /// Examinando lingote do escambo, segundos restantes.
     pub troca_left: f32,
+    /// Uma unidade exata debitada, apenas na bancada de conservação.
+    #[cfg(feature="qa-barter-escrow")]
+    pub(crate) escrow: Option<BarterEscrow>,
     /// Tempo acumulado fora da dimensão infernal (conversão).
     pub fora_secs: f32,
     /// Brilho da flecha espectral, segundos restantes.
@@ -76,6 +79,85 @@ pub struct Estado {
     pub fuga_left: f32,
     pub fuga_x: f32,
     pub fuga_z: f32,
+}
+
+/// Token de bancada sem construtor de jogo/App. O mundo precisa ser o
+/// fixture infernal correspondente; integração T exige autorização própria
+/// antes de disponibilizar um construtor runtime.
+#[cfg(feature="qa-barter-escrow")]
+pub(crate) struct BarterQa { seed:u64, owner:u64 }
+#[cfg(feature="qa-barter-escrow")]
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct BarterEscrow{pub(crate) drop:crate::drops::DroppedItem, owner:u64}
+#[cfg(feature="qa-barter-escrow")]
+impl BarterQa {
+    #[cfg(test)]
+    pub(crate) fn fixture(w:&crate::world::World)->Self {
+        assert_eq!(w.dimension,crate::dimension::Dimension::Infernal);
+        static NEXT:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
+        let owner=NEXT.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+        assert_ne!(owner,0);
+        Self{seed:w.seed,owner}
+    }
+    pub(crate) fn accepts(&self,e:BarterEscrow)->bool{self.owner==e.owner}
+    pub(crate) fn owns(&self,w:&crate::world::World)->bool {
+        w.dimension==crate::dimension::Dimension::Infernal && w.seed==self.seed
+    }
+}
+
+/// Conservative escrow of existing material: no new stack identity, no
+/// guessed owner, no precomputed reward. Original coordinates and metadata.
+#[cfg(feature="qa-barter-escrow")]
+pub(crate) fn capture_gold(scope:&BarterQa,drop:crate::drops::DroppedItem)->Option<BarterEscrow>{
+    let reg=ItemRegistry::new();
+    if drop.stack.item!=crate::item::ITEM_GOLD_INGOT ||
+        crate::drops::validate_archive(std::slice::from_ref(&drop),&reg).is_err(){
+        return None;
+    }
+    Some(BarterEscrow{owner:scope.owner,drop:crate::drops::DroppedItem{stack:ItemStack{count:1,..drop.stack},..drop}})
+}
+
+/// A save projection, not a second live copy. Existing codec restores the
+/// exact unit if a pending piglin is not saved. Live escrow stays untouched;
+/// later autosaves after successful completion contain only the reward.
+/// No BST1 or new version, and no speculative re-creation of the mob/timer.
+#[cfg(feature="qa-barter-escrow")]
+pub(crate) fn project_barter_drops(
+    scope:&BarterQa,w:&crate::world::World,
+    mobs:&[crate::mobs::Mob],ground:&[crate::drops::DroppedItem],reg:&ItemRegistry
+)->Result<Vec<crate::drops::DroppedItem>,crate::drops::DropArchiveError>{
+    use crate::drops::{DropArchiveError,DROP_ARCHIVE_LIMIT};
+    if !scope.owns(w){return Err(DropArchiveError::InvalidRecord);}
+    let mut ids=std::collections::HashSet::new();
+    let mut out=ground.to_vec();
+    crate::drops::validate_archive(&out,reg)?;
+    for m in mobs{
+        if let Some(escrow)=m.infernal.escrow{
+            if !scope.accepts(escrow) || m.kind!=crate::mobs::MobKind::Piglin || !ids.insert(m.id)
+                || escrow.drop.stack.item!=crate::item::ITEM_GOLD_INGOT
+                || escrow.drop.stack.count!=1 {return Err(DropArchiveError::InvalidRecord);}
+            if out.len()>=DROP_ARCHIVE_LIMIT{return Err(DropArchiveError::TooMany);}
+            out.push(escrow.drop);
+        }
+    }
+    crate::drops::validate_archive(&out,reg)?;
+    Ok(out)
+}
+
+/// Explicit end of the same QA session, never transfer escrow into an
+/// unrelated world's loot vector. Preflight the entire result before mutation.
+#[cfg(feature="qa-barter-escrow")]
+pub(crate) fn rollback_barter_scope(
+    scope:&BarterQa,w:&crate::world::World,mobs:&mut [crate::mobs::Mob],
+    ground:&mut Vec<crate::drops::DroppedItem>,reg:&ItemRegistry
+)->Result<usize,crate::drops::DropArchiveError>{
+    let projected=project_barter_drops(scope,w,mobs,ground,reg)?;
+    let count=projected.len()-ground.len();
+    for m in mobs {
+        if m.infernal.escrow.take().is_some(){m.infernal.troca_left=0.;}
+    }
+    *ground=projected;
+    Ok(count)
 }
 
 /// Qualquer peça do conjunto de ouro acalma o piglin comum
@@ -612,5 +694,155 @@ mod tests {
         }
         assert_eq!(mobs[0].brilho_left(), 0.0);
         println!("FAUNA_STRIDER_OK lava=1 montaria=1 treme=1 brilho=1");
+    }
+}
+
+#[cfg(all(test,feature="qa-barter-escrow"))]
+mod barter_qa_tests{
+    use super::*;
+    use crate::{drops::{DroppedItem,DropArchiveError,DROP_ARCHIVE_LIMIT},dimension::Dimension,
+        item::{ItemName,ITEM_GOLD_INGOT},math::{IVec3,Vec3},mobs::{Mob,MobKind,update_mobs_full,
+        update_mobs_barter_qa,alarme_piglin},world::World,save::{world_to_bytes,game_from_bytes}};
+    fn arena()->World{
+        let mut w=World::new_dimension(7,Dimension::Infernal);
+        for x in -40..=40{for z in -40..=40{w.set_block_quiet(IVec3::new(x,100,z),crate::block::NETHERRACK);}}
+        w
+    }
+    fn gold(r:&ItemRegistry,count:u8)->DroppedItem{
+        let mut d=DroppedItem::new(ItemStack{name:ItemName::new("Lingote QA nomeado"),..ItemStack::new(r,ITEM_GOLD_INGOT,count)},
+            Vec3::new(1.5,101.3,0.5),Vec3::ZERO);
+        d.age=17.25;d.pickup_delay=0.25;d
+    }
+    fn piglin()->Vec<Mob>{vec![Mob::new(MobKind::Piglin,Vec3::new(0.5,101.,0.5),13)]}
+    fn step(scope:&BarterQa,w:&World,mobs:&mut Vec<Mob>,ground:&mut Vec<DroppedItem>){
+        assert!(update_mobs_barter_qa(scope,mobs,w,Vec3::new(20.5,101.,0.5),true,0.5,0.05,false,
+            None,None,None,None,ground,crate::golfinho::PlayerWater::Dry,true, |_|{}).is_some());
+    }
+    fn legacy(w:&World,mobs:&mut Vec<Mob>,ground:&mut Vec<DroppedItem>){
+        update_mobs_full(mobs,w,Vec3::new(20.5,101.,0.5),true,0.5,0.05,false,
+            None,None,None,None,ground,crate::golfinho::PlayerWater::Dry,true, |_|{});
+    }
+    fn start(scope:&BarterQa,w:&World,r:&ItemRegistry,count:u8)->(Vec<Mob>,Vec<DroppedItem>,DroppedItem){
+        let original=gold(r,count);let mut mobs=piglin();let mut ground=vec![original];
+        step(scope,w,&mut mobs,&mut ground);
+        let one=DroppedItem{stack:ItemStack{count:1,..original.stack},..original};
+        assert_eq!(mobs[0].infernal.escrow.map(|e|e.drop),Some(one));
+        assert!(mobs[0].escambando());
+        if count==1{assert!(ground.is_empty());}else{
+            assert_eq!(ground,vec![DroppedItem{stack:ItemStack{count:count-1,..original.stack},..original}]);
+        }
+        (mobs,ground,one)
+    }
+    #[test]
+    fn barter_qa_exact_debit_timing_result_and_no_phantom_reward(){
+        let w=arena();let scope=BarterQa::fixture(&w);let reg=ItemRegistry::new();
+        let (mut mobs,mut ground,one)=start(&scope,&w,&reg,3);
+        assert_eq!(one.stack.count,1);
+        for _ in 0..119{
+            step(&scope,&w,&mut mobs,&mut ground);
+            assert_eq!(ground.len(),1);assert_eq!(mobs[0].infernal.escrow.map(|e|e.drop),Some(one));
+        }
+        step(&scope,&w,&mut mobs,&mut ground);
+        assert_eq!(ground.len(),2);assert_eq!(ground[0].stack.count,2);
+        assert_eq!(mobs[0].infernal.escrow,None);
+        assert!(!mobs[0].escambando());
+        let reward=ground[1].stack;
+        // Existing RNG path unchanged, no speculative rolls during escrow.
+        let mut control=piglin();let mut drops=vec![gold(&reg,3)];
+        for _ in 0..123{
+            legacy(&w,&mut control,&mut drops);
+            if drops.len()>1{break;}
+        }
+        assert_eq!(drops.len(),2);assert_eq!(drops[1].stack,reward);
+        // No second reward without another captured unit.
+        ground.remove(0);
+        for _ in 0..140{step(&scope,&w,&mut mobs,&mut ground);}
+        assert_eq!(ground.len(),1);assert_eq!(ground[0].stack,reward);
+        println!("BARTER_QA_EXACT_OK debit=1 remain=2 elapsed=119 payout_tick=120 rng_equal=1 duplicates=0 named_escrow=1");
+    }
+    #[test]
+    fn barter_qa_alarm_and_save_projection_not_live_copy(){
+        let mut w=arena();let scope=BarterQa::fixture(&w);let reg=ItemRegistry::new();
+        let (mut mobs,mut ground,one)=start(&scope,&w,&reg,1);
+        assert_eq!(alarme_piglin(&mut mobs,Vec3::new(0.5,101.,0.5)),1);
+        assert!(!mobs[0].escambando());assert!(ground.is_empty());
+        step(&scope,&w,&mut mobs,&mut ground);
+        assert_eq!(ground,vec![one]);assert_eq!(mobs[0].infernal.escrow,None);
+        for _ in 0..140{step(&scope,&w,&mut mobs,&mut ground);}
+        assert_eq!(ground,vec![one]);
+
+        let (mut mobs,mut ground,one)=start(&scope,&w,&reg,1);
+        for _ in 0..29{step(&scope,&w,&mut mobs,&mut ground);}
+        let projection=project_barter_drops(&scope,&w,&mobs,&ground,&reg).unwrap();
+        assert_eq!(projection,vec![one]);assert!(ground.is_empty());assert!(mobs[0].escambando());
+        assert_eq!(project_barter_drops(&scope,&w,&mobs,&ground,&reg).unwrap(),projection);
+        w.set_drop_records(&projection,&reg).unwrap();
+        let bytes=world_to_bytes(&w);let loaded=game_from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.world.drop_records(),&[one]);
+        assert!(!loaded.village_mobs.iter().any(|m|m.escambando()));
+        // Original live trade still produces exactly its reward, never
+        // receives the snapshot refund. Next snapshot shows only reward.
+        for _ in 0..91{step(&scope,&w,&mut mobs,&mut ground);}
+        assert_eq!(ground.len(),1);assert_eq!(mobs[0].infernal.escrow,None);
+        assert_ne!(ground[0].stack.item,ITEM_GOLD_INGOT);
+        let next=project_barter_drops(&scope,&w,&mobs,&ground,&reg).unwrap();
+        assert_eq!(next,ground);w.set_drop_records(&next,&reg).unwrap();
+        let saved=game_from_bytes(&world_to_bytes(&w)).unwrap();
+        assert_eq!(saved.world.drop_records(),next.as_slice());
+        println!("BARTER_QA_CONSERVATION_OK alarm_refund=1 named_exact=1 projection_repeat=1 live_unchanged=1 reopen_gold=1 deadline_reward=1 reopen_reward=1 duplicates=0");
+    }
+    #[test]
+    fn barter_qa_refuses_invalid_and_preserves_on_removal(){
+        let w=arena();let scope=BarterQa::fixture(&w);let reg=ItemRegistry::new();
+        let mut mobs=piglin();let invalid=gold(&reg,65);let mut ground=vec![invalid];
+        step(&scope,&w,&mut mobs,&mut ground);
+        assert_eq!(ground,vec![invalid]);assert!(mobs[0].infernal.escrow.is_none());
+
+        let (mut mobs,mut ground,one)=start(&scope,&w,&reg,1);
+        let full=vec![one;DROP_ARCHIVE_LIMIT];
+        assert_eq!(project_barter_drops(&scope,&w,&mobs,&full,&reg),Err(DropArchiveError::TooMany));
+        assert_eq!(mobs[0].infernal.escrow.map(|e|e.drop),Some(one));assert!(ground.is_empty());
+        let mut duplicate=mobs.clone();duplicate.push(mobs[0].clone());
+        assert_eq!(project_barter_drops(&scope,&w,&duplicate,&ground,&reg),Err(DropArchiveError::InvalidRecord));
+        let wrong=World::new_dimension(8,Dimension::Infernal);
+        assert_eq!(project_barter_drops(&scope,&wrong,&mobs,&ground,&reg),Err(DropArchiveError::InvalidRecord));
+        mobs[0].health=0.;
+        step(&scope,&w,&mut mobs,&mut ground);
+        assert_eq!(ground,vec![one]);assert!(mobs.is_empty());
+
+        let (mut mobs,mut ground,one)=start(&scope,&w,&reg,1);
+        mobs[0].health=0.;
+        let (loot,_)=mobs[0].death_loot_with(None,&reg,true);
+        assert_eq!(loot.iter().filter(|s|s.name==one.stack.name).count(),1);
+        let (second,_)=mobs[0].death_loot_with(None,&reg,true);
+        assert_eq!(second.iter().filter(|s|s.name==one.stack.name).count(),0);
+        assert!(ground.is_empty());
+
+        let (mut mobs,mut ground,one)=start(&scope,&w,&reg,1);
+        let result=update_mobs_barter_qa(&scope,&mut mobs,&w,Vec3::new(500.,101.,0.5),
+            true,0.5,0.05,false,None,None,None,None,&mut ground,
+            crate::golfinho::PlayerWater::Dry,true, |_|{});
+        assert!(result.is_some());assert!(mobs.is_empty());assert_eq!(ground,vec![one]);
+
+        let (mut mobs,mut ground,one)=start(&scope,&w,&reg,1);
+        assert!(update_mobs_barter_qa(&scope,&mut mobs,&wrong,Vec3::new(20.5,101.,0.5),
+            true,0.5,0.05,false,None,None,None,None,&mut ground,
+            crate::golfinho::PlayerWater::Dry,true, |_|{}).is_none());
+        assert!(ground.is_empty());assert_eq!(mobs[0].infernal.escrow.map(|e|e.drop),Some(one));
+        let other_token=BarterQa::fixture(&w);
+        assert_eq!(project_barter_drops(&other_token,&w,&mobs,&ground,&reg),Err(DropArchiveError::InvalidRecord));
+        assert!(update_mobs_barter_qa(&other_token,&mut mobs,&w,Vec3::new(20.5,101.,0.5),
+            true,0.5,0.05,false,None,None,None,None,&mut ground,
+            crate::golfinho::PlayerWater::Dry,true, |_|{}).is_none());
+        let timer=mobs[0].infernal.troca_left;
+        legacy(&wrong,&mut mobs,&mut ground);
+        assert!(ground.is_empty());assert_eq!(mobs[0].infernal.troca_left,timer);
+        assert_eq!(mobs[0].infernal.escrow.map(|e|e.drop),Some(one));
+        assert_eq!(rollback_barter_scope(&other_token,&w,&mut mobs,&mut ground,&reg),Err(DropArchiveError::InvalidRecord));
+        assert_eq!(rollback_barter_scope(&scope,&w,&mut mobs,&mut ground,&reg),Ok(1));
+        assert_eq!(ground,vec![one]);assert_eq!(mobs[0].infernal.escrow,None);
+        assert_eq!(rollback_barter_scope(&scope,&w,&mut mobs,&mut ground,&reg),Ok(0));
+        assert_eq!(ground,vec![one]);
+        println!("BARTER_QA_NEGATIVE_OK invalid_debit=0 full_preserved=1 duplicate_refused=1 wrong_scope=1 wrong_owner=1 foreign_freeze=1 death_refund=1 direct_death_once=1 despawn_refund=1 scope_exit_refund=1");
     }
 }

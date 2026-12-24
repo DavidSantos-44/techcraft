@@ -271,10 +271,6 @@ impl World {
             if plan.has_markers_near(pos) {
                 plan.install_markers_on_arrival(pos, self);
             }
-        } else if self.dimension == Dimension::Final {
-            // Mundo normal: moldura de élitros e baús da cidade
-            // nativa entram quando o chunk deles chega.
-            crate::end_city::install_native_markers(self.seed, pos, self);
         }
     }
 
@@ -1389,6 +1385,16 @@ impl World {
     pub fn gritador_natural(&self,p:IVec3)->bool {
         self.dimension==Dimension::Overworld && self.chunk(ChunkPos::from_world(p.x,p.z)).is_some_and(|c|
             c.gritador_natural(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)))
+    }
+
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) fn cidade_qa_em(&self,p:IVec3)->bool{
+        self.dimension==Dimension::Overworld && self.chunk(ChunkPos::from_world(p.x,p.z)).is_some_and(|c|c.cidade_qa)
+    }
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) fn restaurar_cidade_qa(&mut self,cp:ChunkPos)->bool{
+        if self.dimension!=Dimension::Overworld{return false;}
+        self.chunks.get_mut(&cp).is_some_and(|c|{if !c.edited{return false;} c.cidade_qa=true;true})
     }
 
     // O leitor CTS1 valida a origem contra a planta antes de restaurar.

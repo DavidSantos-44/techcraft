@@ -53,3 +53,24 @@ constantes do atlas (`texture::ATLAS_LAYERS`), também reproduzido em
 `camaras`. Não se altera recursão nem atlas nesta branch. A correção
 da âncora pertence ao combinado; o gate focal usa testes no módulo
 de codec e entrada do App.
+
+## Isolamento do perfil QA
+
+A geração e o streaming comuns não chamam mais o gerador ancestral.
+`generate_cidade_qa_chunk` é a entrada explícita do preparador existente
+`astra_cidade`, recalcando a luz e registrando os chunks preparados.
+A cauda opcional CQA1 após NAT1 guarda somente a prova positiva dos
+chunks explicitamente carimbados; valida a planta original e recupera
+metadado, não voxels. Não inventa proveniência para saves anteriores.
+A ambiência e o saque das torres exigem chunk preparado; um baú comum
+coincidente com a coordenada não concede itens. Um save antigo sem esta
+prova preserva os blocos editados e seu inventário, mas não autoriza
+saque ancestral novo. Não há geração automática de cidades em mundos
+normais, nem expansão automática do cenário de QA além do preparado.
+
+CTS1 envolve somente estado ativo, blocos QA editados, cenário provado,
+itens/encanto Passo Velado ou carriers não resolvidos (mesma política
+conservadora de CAM1 para caixas e buffers fora da inspeção). Em ausência
+disso, o envelope anterior é devolvido byte por byte. Leitura bare
+recusa claims observáveis; quando CTS1 envolve CAM1, cada envelope ainda
+valida o próprio domínio. Não muda a versão global nem seus formatos.

@@ -943,7 +943,9 @@ pub(crate) fn tech_references_item(tech:&TechState,item:ItemId)->bool{
 }
 fn world_references_clay_pots(w:&World)->bool{
     let valid=|id:BlockId|id==crate::block::CLAY||crate::flower_pot::Pot::from_id(id).is_some();
-    w.chunks().any(|c|c.section_summaries().iter().enumerate().any(|(n,sum)|
+    // Only edited chunks are serialized. A generated clay bank in a
+    // resident cold chunk is not a POT1 claim and is regenerated later.
+    w.chunks().filter(|c| c.edited).any(|c|c.section_summaries().iter().enumerate().any(|(n,sum)|
         sum.any_id(valid)&&c.blocks()[n*crate::chunk::SECTION_VOLUME..(n+1)*crate::chunk::SECTION_VOLUME].iter().any(|&id|valid(id))))
 }
 
@@ -1029,6 +1031,7 @@ fn validate_live_hives_mode(packed:bool,player:Option<&PlayerSave>,world:&World,
     let valid=player.map_or(claims.is_empty(),|p|p.survival.hive_bundles.validate_claims(claims));
     if !valid{return Err(SaveError::CorruptChunk);}
     let items=ItemRegistry::new();
+    trim_profile::validate_live(player,world,extras,others,&items)?;
     for w in std::iter::once(world).chain(others.iter().map(|(w,_)|*w)){
         if !w.bees.hive_names.is_empty()&&!w.bees.valid(w){return Err(SaveError::CorruptChunk);}
         if !w.dispensers.valid_with_packed(w,&items,packed){return Err(SaveError::CorruptChunk);}
@@ -1186,7 +1189,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-camaras")]
     let out = camaras::wrap(out, world, player, extras, others);
     #[cfg(feature="qa-cidade-ancestral")]
-    let out = cidade::gravar(out,world,others);
+    let out = cidade::gravar(out,world,player,extras,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3379,7 +3382,8 @@ impl<'a> Reader<'a> {
             // (camaras) e continuam lidos como encantamento.
             let trimmable = crate::ferraria::is_trimmable_item(item);
             let trim = if trimmable {
-                crate::ferraria::Trim::from_code((packed >> 24) as u8)
+                let code=(packed >> 24) as u8;
+                if code==0{None}else{Some(crate::ferraria::Trim::from_code(code).ok_or(SaveError::CorruptChunk)?)}
             } else { None };
             // Em armadura o byte alto e do enfeite, nao dos
             // encantamentos QA (de arma, impossiveis numa peca).
@@ -3548,6 +3552,12 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     // recusado como versao nao suportada.
     #[cfg(feature="qa-cidade-ancestral")]
     if save_version_of(data)==Some(cidade::VERSAO) {return cidade::ler(data);}
+    let game=game_from_bytes_sem_cidade(data)?;
+    #[cfg(feature="qa-cidade-ancestral")]
+    if cidade::has_claims(&game) {return Err(SaveError::CorruptChunk);}
+    Ok(game)
+}
+fn game_from_bytes_sem_cidade(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(feature="qa-camaras")]
     if save_version_of(data) == Some(camaras::VERSION) { return camaras::open(data); }
     let game=game_from_bytes_sem_camaras(data)?;
@@ -5766,7 +5776,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_WOLF_COLLARS|SAVE_VERSION_WOLF_VARIANTS|SAVE_VERSION_ARMADILLOS|SAVE_VERSION_ARMADILLO_AGES|SAVE_VERSION_WOLF_ARMOR|SAVE_VERSION_BARREL|SAVE_VERSION_NOTE_BLOCK|SAVE_VERSION_DISPENSER|SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-jukebox")]
     if save_version_of(bytes)==Some(crate::jukebox_archive::VERSION){game_from_bytes(bytes)?;}
-    if matches!(save_version_of(bytes),Some(crate::projectile_archive::VERSION|arrow_pickup_profile::VERSION|SAVE_VERSION_FISH_BUCKET|SAVE_VERSION_FISH_SPECIES|crate::witch::VERSION|SAVE_VERSION_PUFFERFISH|SAVE_VERSION_TROPICAL_FISH|crate::slime::VERSION|crate::husk::VERSION|crate::cave_spider::VERSION|crate::tipped_arrow::VERSION|crate::lingering::VERSION)){game_from_bytes(bytes)?;}
+    if matches!(save_version_of(bytes),Some(crate::projectile_archive::VERSION|arrow_pickup_profile::VERSION|SAVE_VERSION_FISH_BUCKET|SAVE_VERSION_FISH_SPECIES|crate::witch::VERSION|SAVE_VERSION_PUFFERFISH|SAVE_VERSION_TROPICAL_FISH|crate::slime::VERSION|crate::husk::VERSION|crate::cave_spider::VERSION|crate::tipped_arrow::VERSION|crate::lingering::VERSION|trim_profile::VERSION)){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
 }
 
@@ -5900,6 +5910,10 @@ fn validate_basic_hives(world:&World,player:Option<&PlayerSave>,furnaces:&HashMa
     let mut claims=Vec::new();player_hive_claims(player,&mut claims);dimension_hive_claims(world,&slots,None,None,&mut claims);
     if !player.map_or(claims.is_empty(),|p|p.survival.hive_bundles.validate_claims(claims)){return Err(SaveError::CorruptChunk);}
     if !world.bees.hive_names.is_empty()&&!world.bees.valid(world){return Err(SaveError::CorruptChunk);}
+    let buttons=HashMap::new();
+    let extras=SaveExtras{furnaces,chests:&chests,button_timers:&buttons,enchanting:&enchanting,anvils:&anvils,
+        tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    trim_profile::validate_live(player,world,&extras,&[],&ItemRegistry::new())?;
     Ok(())
 }
 pub fn save_world(world: &World, path: &Path) -> Result<(), SaveError> {
@@ -8326,4 +8340,70 @@ mod cidade_cts1_recusado_tests {
         assert!(!supported_disk_version(u32::from_le_bytes(*b"CTS1")));
         assert!(game_from_bytes(&bytes).is_err());
     }
+}
+
+#[cfg(test)]
+mod cidade_escopo_comum_tests {
+    use super::*;
+    #[test]
+    fn cidade_escopo_comum_bytes_e_geracao() {
+        // Mesmo ponto da planta ancestral (seed7, distrito0,0), reproduzível
+        // também quando a feature não compila.
+        let h=crate::structures::hash_region(7,(0,0),0xa19e_28c4);
+        let p=IVec3::new(107+16*(h%27) as i32,23+((h>>16)%12) as i32,113+16*((h>>8)%27) as i32);
+        let cp=ChunkPos::from_world(p.x,p.z);
+        let mut w=World::new(7);
+        let c=crate::generation::generate_chunk(7,cp);
+        assert!(!c.blocks().iter().any(|b|(3100..=3104).contains(&b.0)));
+        let terrain:Vec<u8>=c.blocks().iter().flat_map(|b|b.0.to_le_bytes()).collect();
+        w.insert_chunk(c);
+        w.set_block(p,crate::block::DIRT);
+        let bytes=world_to_bytes(&w);
+        assert_ne!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"CTS1")));
+        assert_eq!(world_to_bytes(&world_from_bytes(&bytes).unwrap()),bytes);
+        if let Some(path)=std::env::var_os("TECHCRAFT_QA_CIDADE_COMMON_OUT"){
+            let mut data=terrain.clone();data.extend_from_slice(&bytes);std::fs::write(path,data).unwrap();
+        }
+        println!("SCULK_COMMON_OK terrain_crc={:08x} save_crc={:08x} bytes={} version={:?}",crc32(&terrain),crc32(&bytes[..bytes.len()-4]),bytes.len(),save_version_of(&bytes));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn pot1_claims_only_serialized_clay_chunks_mesh_seed7() {
+    use crate::{block::{AIR,CLAY,GLASS,GOLD_BLOCK,STONE},chunk::{ChunkPos,WORLD_HEIGHT},generation,
+        math::{IVec3,Vec3}, survival::GameMode};
+    let seed=7;
+    // Same terrain/edits as the existing mesh A/B scene; no render needed.
+    let y=(4..=12).flat_map(|x|(4..=14).map(move|z|generation::terrain_height(seed,x,z))).max().unwrap()+3;
+    assert!((2..WORLD_HEIGHT-3).contains(&y));
+    let mut w=World::new(seed);w.generate_area(ChunkPos::new(0,0),2);
+    for x in 4..=12 {for z in 4..=14 {
+        w.set_block_quiet(IVec3::new(x,y-1,z),STONE);
+        for yy in y..=y+3 {w.set_block_quiet(IVec3::new(x,yy,z),AIR);}
+    }}
+    w.set_block_quiet(IVec3::new(8,y-1,8),GOLD_BLOCK);w.set_block_quiet(IVec3::new(8,y,8),AIR);
+    w.relight_chunk(ChunkPos::new(0,0));
+    let is_clay=|b:BlockId|b==CLAY||crate::flower_pot::Pot::from_id(b).is_some();
+    assert_eq!(w.chunks().filter(|c|c.edited).count(),1);
+    assert!(w.chunks().filter(|c|!c.edited).any(|c|c.blocks().iter().copied().any(is_clay)));
+    assert!(!w.chunks().filter(|c|c.edited).any(|c|c.blocks().iter().copied().any(is_clay)));
+    let mut s=SurvivalState::new();s.mode=GameMode::Creative;let r=ItemRegistry::new();
+    s.inventory.slots[0]=Some(ItemStack::new(&r,r.item_for_block(GLASS).unwrap(),64));
+    let pos=Vec3::new(8.5,y as f32,12.5);
+    let p=PlayerSave::new(pos,0.,-0.27,pos,s);
+    let b=game_to_bytes(&w,Some(&p),&Default::default());
+    assert_ne!(save_version_of(&b),Some(SAVE_VERSION_CLAY_POTS));
+    let back=game_from_bytes(&b).unwrap();
+    assert_eq!(game_to_bytes(&back.world,back.player.as_ref(),&Default::default()),b);
+    // Persisting an actual clay block still claims POT1, and reopens.
+    let mut placed=World::new(seed);
+    let at=IVec3::new(1,120,1);
+    placed.set_block_quiet(at,CLAY);
+    let b=world_to_bytes(&placed);
+    assert_eq!(save_version_of(&b),Some(SAVE_VERSION_CLAY_POTS));
+    let restored=world_from_bytes(&b).unwrap();
+    assert_eq!(restored.get_block(at),CLAY);
+    assert_eq!(world_to_bytes(&restored),b);
+    println!("POT1_COLD_CLAY_SCOPE_OK seed=7 generated_chunks=25 edited=1 real_claim=75 reopened=2");
 }

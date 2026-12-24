@@ -761,6 +761,8 @@ impl App {
         let entry = crate::shell::create_world_entry(worlds, name, seed, mode.name())
             .map_err(|e| format!("ERRO DE ARQUIVO: {e}"))?;
         self.new_game(seed, mode, spawn);
+        #[cfg(feature="qa-husk-fresh-evidence")]
+        self.begin_fresh_husk(&entry);
         self.current_world = Some(entry);
         Ok(self.save_game_with_new_city(proof))
     }
@@ -881,6 +883,8 @@ impl App {
     fn new_game_with_initial(&mut self, seed:u64, mode:GameMode,
         (spawn_x,spawn_y,spawn_z):(i32,i32,i32), initial:Option<Vec<crate::chunk::Chunk>>) {
         self.magic_qa=None;
+        #[cfg(feature="qa-husk-fresh-evidence")]
+        {self.husk_fresh_trial=None;}
         self.phantom_timing = None;
         self.phantom_qa = None;
         self.phantom_clock_trial = None;

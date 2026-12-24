@@ -253,6 +253,8 @@ pub struct Chunk {
     // validado podem preencher; Chunk::set nunca concede invocação.
     #[cfg(feature="qa-cidade-ancestral")]
     pub(crate) gritadores_naturais: Vec<u32>,
+    #[cfg(feature="qa-cidade-ancestral")]
+    pub(crate) cidade_qa: bool,
 
     pub pos: ChunkPos,
     blocks: Vec<BlockId>,
@@ -300,6 +302,8 @@ impl Chunk {
             ecos: Vec::new(),
             #[cfg(feature="qa-cidade-ancestral")]
             gritadores_naturais: Vec::new(),
+            #[cfg(feature="qa-cidade-ancestral")]
+            cidade_qa: false,
             blocks: vec![AIR; VOLUME],
             surface: SurfaceCache::default(),
             river_columns: None,
@@ -556,6 +560,8 @@ impl Chunk {
                 ecos,
                 #[cfg(feature="qa-cidade-ancestral")]
                 gritadores_naturais: Vec::new(),
+                #[cfg(feature="qa-cidade-ancestral")]
+                cidade_qa: false,
                 blocks,
                 surface: SurfaceCache::default(),
                 river_columns: None,

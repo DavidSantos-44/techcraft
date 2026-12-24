@@ -13,24 +13,49 @@ pub(super) const VERSAO: u32 = u32::from_le_bytes(*b"CTS1");
 // Extensão opcional exclusiva do perfil QA. CTS1 legado sem NAT1
 // abre intacto, mas não prova origem de bloco de chunk já editado.
 const ORIGEM:&[u8;4]=b"NAT1";
+const CENARIO:&[u8;4]=b"CQA1";
 
 fn vetor(b: &mut Vec<u8>, v: Vec3) {
     for f in [v.x, v.y, v.z] {
         b.extend(f.to_le_bytes());
     }
 }
+fn qa_stack(s:ItemStack)->bool{crate::cidade_ancestral::ITENS.contains(&s.item)||s.enchants.level(crate::enchant::Enchantment::PassoVelado)>0}
+fn carrier(s:ItemStack)->bool{s.shulker_box.is_some()||s.item==crate::item::ITEM_SHULKER_BOX}
+fn qa_blocks(w:&World)->bool{w.chunks().any(|c|c.edited&&(c.cidade_qa||c.blocks().iter().any(|b|crate::cidade_ancestral::BLOCOS.contains(b))))}
+fn allay_claims(w:&World,accept:fn(ItemStack)->bool)->bool{
+    w.farm_records().iter().any(|r|match r.extra{
+        Some(crate::farm_save::FarmExtra::Allay{given,carry})=>[given,carry].into_iter().flatten().any(accept),
+        _=>false,
+    })
+}
+fn unresolved_live(w:&World,e:&SaveExtras)->bool{
+    w.chunks().any(|c|c.edited&&c.blocks().contains(&crate::block::SHULKER_BOX_QA))
+        || !w.dispensers.orphaned.is_empty()||allay_claims(w,|s|qa_stack(s)||carrier(s))
+        || e.tech.is_some_and(|t|t.kinetic.nodes.values().any(|n|n.hopper_extra_qa.as_ref().is_some_and(|s|s.iter().any(Option::is_some))))
+}
+fn estado_ativo(e:&Estado)->bool{
+    e.avisos!=0||e.decaimento!=0||e.intervalo!=0||e.trevas!=0||e.guardiao.is_some()
+        || !e.pulsos.is_empty()||!e.gritadores_sem_invocacao.is_empty()||!e.gritos_locais.is_empty()
+}
+pub(super) fn has_claims(g:&SaveGame)->bool{
+    std::iter::once(&g.world).chain(g.others.iter().map(|o|&o.world)).any(|w|qa_blocks(w)||allay_claims(w,qa_stack))
+        || !fish_bucket_profile::loaded_claims(g,qa_stack).is_empty()
+}
 pub(super) fn gravar(
     mut b: Vec<u8>,
     world: &World,
+    player: Option<&PlayerSave>,
+    extras: &SaveExtras<'_>,
     others: &[(&World, &SaveExtras<'_>)],
 ) -> Vec<u8> {
-    let Some(w) = std::iter::once(world)
-        .chain(others.iter().map(|o| o.0))
-        .find(|w| w.dimension == Dimension::Overworld)
-    else {
-        return b;
-    };
-    let e = &w.cidade;
+    let worlds=||std::iter::once(world).chain(others.iter().map(|o|o.0));
+    let w=worlds().find(|w|w.dimension==Dimension::Overworld);
+    let vazio=Estado::default();
+    let e=w.map_or(&vazio,|w|&w.cidade);
+    if !estado_ativo(e)&&!worlds().any(qa_blocks)
+        && !std::iter::once((world,extras)).chain(others.iter().copied()).any(|(w,e)|unresolved_live(w,e))
+        && fish_bucket_profile::live_claims(player,world,extras,others,|s|qa_stack(s)||carrier(s)).is_empty(){return b;}
     let versao = b[4..8].to_vec();
     b.truncate(b.len() - 4);
     let inicio = b.len();
@@ -68,17 +93,19 @@ pub(super) fn gravar(
             b.extend(n.to_le_bytes())
         }
     }
-    let mut naturais:Vec<_>=w.chunks().filter(|c|c.edited).flat_map(|c| {
+    let mut naturais:Vec<_>=w.into_iter().flat_map(|w|w.chunks()).filter(|c|c.edited).flat_map(|c| {
         let (ox,oz)=c.pos.origin();
         c.gritadores_naturais.iter().copied().map(move |i|
             IVec3::new(ox+(i%16) as i32,(i/256) as i32,oz+((i/16)%16) as i32))
     }).collect();
     naturais.sort_unstable_by_key(|p|(p.x,p.y,p.z));
     let mut locais:Vec<_>=e.gritos_locais.iter().copied().filter(|&(p,_)|
-        w.get_block(p)==GRITADOR && !w.gritador_natural(p)
-            && w.chunk(ChunkPos::from_world(p.x,p.z)).is_some_and(|c|c.edited)).collect();
+        w.is_some_and(|w|w.get_block(p)==GRITADOR && !w.gritador_natural(p)
+            && w.chunk(ChunkPos::from_world(p.x,p.z)).is_some_and(|c|c.edited))).collect();
     locais.sort_unstable_by_key(|(p,_)|(p.x,p.y,p.z));
-    if !naturais.is_empty()||!locais.is_empty() {
+    let mut cenario:Vec<_>=w.into_iter().flat_map(|w|w.chunks()).filter(|c|c.edited&&c.cidade_qa).map(|c|c.pos).collect();
+    cenario.sort_unstable_by_key(|p|(p.x,p.z));
+    if !naturais.is_empty()||!locais.is_empty()||!cenario.is_empty() {
         b.extend_from_slice(ORIGEM);b.extend((naturais.len() as u32).to_le_bytes());
         for p in naturais {for n in [p.x,p.y,p.z] {b.extend(n.to_le_bytes());}}
         b.push(locais.len() as u8);
@@ -86,6 +113,10 @@ pub(super) fn gravar(
             for n in [p.x,p.y,p.z] {b.extend(n.to_le_bytes());}
             b.push(ticks);
         }
+    }
+    if !cenario.is_empty(){
+        b.extend_from_slice(CENARIO);b.extend((cenario.len() as u32).to_le_bytes());
+        for p in cenario{b.extend(p.x.to_le_bytes());b.extend(p.z.to_le_bytes());}
     }
     b.extend(((b.len() - inicio) as u32).to_le_bytes());
     b[4..8].copy_from_slice(&VERSAO.to_le_bytes());
@@ -250,17 +281,27 @@ pub(super) fn ler(data: &[u8]) -> Result<SaveGame, SaveError> {
             e.gritos_locais.push((p,ticks));
         }
     }
-    if !l.0.is_empty() {
-        return Err(SaveError::CorruptChunk);
+    let mut cenario=Vec::new();
+    if !l.0.is_empty(){
+        if &l.bytes::<4>()?!=CENARIO{return Err(SaveError::CorruptChunk);}
+        let n=u32::from_le_bytes(l.bytes()?) as usize;
+        if n==0||n>l.0.len()/8{return Err(SaveError::CorruptChunk);}
+        for _ in 0..n{
+            let p=ChunkPos::new(i32::from_le_bytes(l.bytes()?),i32::from_le_bytes(l.bytes()?));
+            if p.x.unsigned_abs()>1875000||p.z.unsigned_abs()>1875000||cenario.last().is_some_and(|q:&ChunkPos|(q.x,q.z)>=(p.x,p.z)){return Err(SaveError::CorruptChunk);}
+            cenario.push(p);
+        }
     }
+    if !l.0.is_empty() {return Err(SaveError::CorruptChunk);}
     let mut base = corpo[..inicio].to_vec();
     base[4..8].copy_from_slice(&v);
     base.extend(crc32(&base).to_le_bytes());
-    let mut g = game_from_bytes(&base)?;
-    let w = std::iter::once(&mut g.world)
-        .chain(g.others.iter_mut().map(|o| &mut o.world))
-        .find(|w| w.dimension == Dimension::Overworld)
-        .ok_or(SaveError::CorruptChunk)?;
+    let mut g = game_from_bytes_sem_cidade(&base)?;
+    let Some(w)=std::iter::once(&mut g.world).chain(g.others.iter_mut().map(|o|&mut o.world))
+        .find(|w|w.dimension==Dimension::Overworld) else {
+        if estado_ativo(&e)||!naturais.is_empty()||!cenario.is_empty(){return Err(SaveError::CorruptChunk);}
+        return Ok(g);
+    };
     // Reconstitui somente prova POSITIVA gravada. A geometria da planta
     // valida posições no leitor sem regerar o terreno editado (1 chunk
     // descartável por posição de chunk). O legado sem seção nunca
@@ -275,6 +316,10 @@ pub(super) fn ler(data: &[u8]) -> Result<SaveGame, SaveError> {
         if !esperado.as_ref().unwrap().gritador_natural(p.x.rem_euclid(16),p.y,p.z.rem_euclid(16))
             || !w.restaurar_gritador_natural(p){return Err(SaveError::CorruptChunk);}
     }
+    for cp in cenario{
+        let mut previsto=Chunk::new(cp);crate::cidade_ancestral::ruinas::gerar(w.seed,&mut previsto);
+        if !previsto.cidade_qa||!w.restaurar_cidade_qa(cp){return Err(SaveError::CorruptChunk);}
+    }
     if e.gritos_locais.iter().any(|&(p,_)|w.get_block(p)!=GRITADOR||w.gritador_natural(p)){
         return Err(SaveError::CorruptChunk);
     }
@@ -285,12 +330,12 @@ pub(super) fn ler(data: &[u8]) -> Result<SaveGame, SaveError> {
 #[cfg(test)]
 mod origem_tests {
     use super::*;
-    use crate::{block::AIR,cidade_ancestral::{self as ca,Retorno},generation::generate_chunk};
+    use crate::{block::AIR,cidade_ancestral::{self as ca,Retorno},generation::generate_cidade_qa_chunk};
 
     fn fixture()->(World,IVec3,IVec3){
         let mut w=World::new(7);let c=ca::ruinas::centro(w.seed,0,0);let natural=c+IVec3::new(3,1,9);
         let colocado=natural+IVec3::new(1,0,0);
-        w.insert_chunk(generate_chunk(w.seed,ChunkPos::from_world(natural.x,natural.z)));
+        w.insert_chunk(generate_cidade_qa_chunk(w.seed,ChunkPos::from_world(natural.x,natural.z)));
         assert!(w.gritador_natural(natural));
         w.set_block(colocado,ca::GRITADOR);
         assert!(!w.gritador_natural(colocado));
@@ -345,6 +390,58 @@ mod origem_tests {
         assert!(!atual.gritador_natural(natural));assert!(!atual.gritador_natural(colocado));
         assert_eq!(world_from_bytes(&sem_natural).unwrap().get_block(natural),AIR);
         println!("SCULK_CTS1_ORIGIN_OK legacy_fail_closed=1 corrupt6=1 removed=1 replacement=1");
+    }
+    fn sem_cts1(bytes:&[u8])->Vec<u8>{
+        let fim=bytes.len()-8;let n=u32::from_le_bytes(bytes[fim..fim+4].try_into().unwrap()) as usize;let inicio=fim-n;
+        let mut out=bytes[..inicio].to_vec();out[4..8].copy_from_slice(&bytes[inicio..inicio+4]);out.extend(crc32(&out).to_le_bytes());out
+    }
+    #[test]
+    fn origem_tests_escopo_cenario_e_carriers(){
+        let (w,natural,_)=fixture();let cp=ChunkPos::from_world(natural.x,natural.z);
+        assert!(w.cidade_qa_em(natural));
+        let bytes=world_to_bytes(&w);assert_eq!(save_version_of(&bytes),Some(VERSAO));
+        assert!(game_from_bytes(&sem_cts1(&bytes)).is_err());
+        let got=world_from_bytes(&bytes).unwrap();assert!(got.cidade_qa_em(natural)&&got.gritador_natural(natural));
+        assert_eq!(got.chunk(cp).unwrap().blocks(),w.chunk(cp).unwrap().blocks());
+        // Cenário só é admitido por registro positivo, nunca coordenada.
+        let mut normal=World::new(7);normal.insert_chunk(crate::generation::generate_chunk(7,cp));
+        assert!(!normal.cidade_qa_em(natural)&&!normal.gritador_natural(natural));
+        normal.set_block(natural,GRITADOR);assert!(!normal.cidade_qa_em(natural));
+        let placed=world_to_bytes(&normal);assert_eq!(save_version_of(&placed),Some(VERSAO));
+        assert!(game_from_bytes(&sem_cts1(&placed)).is_err());
+        assert!(!world_from_bytes(&placed).unwrap().gritador_natural(natural));
+        // Um baú comum exatamente na coordenada da torre nunca recebe loot.
+        let at=ca::ruinas::baus(ca::ruinas::centro(7,0,0))[0];let cp2=ChunkPos::from_world(at.x,at.z);
+        let mut control=World::new(7);control.insert_chunk(crate::generation::generate_chunk(7,cp2));
+        control.set_block(at,crate::block::CHEST);
+        let items=ItemRegistry::new();let mut state=crate::structures::StructureState::default();let mut chests=HashMap::new();
+        crate::structures::activate_structures(7,&control,&mut chests,&mut state,&items,at.x as f32,at.z as f32);
+        assert!(!state.delivered.contains(&at)&&!chests.contains_key(&at));
+        let mut prepared=World::new(7);prepared.insert_chunk(generate_cidade_qa_chunk(7,cp2));
+        let prepared=world_from_bytes(&world_to_bytes(&prepared)).unwrap();assert!(prepared.cidade_qa_em(at));
+        crate::structures::activate_structures(7,&prepared,&mut chests,&mut state,&items,at.x as f32,at.z as f32);
+        assert!(state.delivered.contains(&at)&&chests.contains_key(&at));
+        // Item QA sem sculk no mundo: inventário e drop têm claim mesmo no Nether.
+        let items=ItemRegistry::new();let mut s=crate::survival::SurvivalState::new();
+        let stack=ItemStack::new(&items,ca::FRAGMENTO,3);s.inventory.slots[0]=Some(stack);
+        let feet=Vec3::new(1.,70.,1.);let player=PlayerSave::new(feet,0.,0.,feet,s);
+        let mut nether=World::new_dimension(7,Dimension::Infernal);
+        let data=game_to_bytes(&nether,Some(&player),&HashMap::new());assert_eq!(save_version_of(&data),Some(VERSAO));
+        assert!(game_from_bytes(&sem_cts1(&data)).is_err());assert_eq!(game_from_bytes(&data).unwrap().player.unwrap().survival.inventory.slots[0],Some(stack));
+        let mut botas=ItemStack::new(&items,crate::item::ITEM_IRON_BOOTS,1);
+        botas.enchants.set(crate::enchant::Enchantment::PassoVelado,3);
+        let mut solo=crate::survival::SurvivalState::new();solo.inventory.slots[0]=Some(botas);
+        let p=PlayerSave::new(feet,0.,0.,feet,solo);let data=game_to_bytes(&nether,Some(&p),&HashMap::new());
+        assert_eq!(save_version_of(&data),Some(VERSAO));assert!(game_from_bytes(&sem_cts1(&data)).is_err());
+        assert_eq!(game_from_bytes(&data).unwrap().player.unwrap().survival.inventory.slots[0],Some(botas));
+        nether.set_drop_records(&[crate::drops::DroppedItem::new(stack,feet,Vec3::ZERO)],&items).unwrap();
+        let data=world_to_bytes(&nether);assert_eq!(save_version_of(&data),Some(VERSAO));assert!(game_from_bytes(&sem_cts1(&data)).is_err());
+        assert_eq!(world_from_bytes(&data).unwrap().drop_records()[0].stack,stack);
+        #[cfg(feature="qa-camaras")]
+        {let mut mixed=normal;mixed.camaras.pressagio=true;let data=world_to_bytes(&mixed);
+         assert_eq!(save_version_of(&data),Some(VERSAO));assert_eq!(save_version_of(&sem_cts1(&data)),Some(super::super::camaras::VERSION));
+         assert!(game_from_bytes(&sem_cts1(&data)).is_err());let got=world_from_bytes(&data).unwrap();assert!(got.camaras.pressagio);assert_eq!(got.get_block(natural),GRITADOR);}
+        println!("SCULK_SCOPE_OK explicit=1 normal=1 bare_refused=5 carriers=3 loot_control=1 mixed={}",cfg!(feature="qa-camaras") as u8);
     }
     fn passar(w:&mut World,n:u32){for _ in 0..n{ca::avancar(w,None,0.05);}}
     #[test]

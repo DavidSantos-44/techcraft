@@ -17,6 +17,10 @@ path = "src/main.rs"
 [features]
 # Approximate Muse natural birch/nests: explicit disposable QA only.
 qa-natural-bees = []
+# Bancada de conservação do escambo, sem ativação App/global.
+qa-barter-escrow = []
+# Procedural End geometry from Muse, explicitly prepared disposable QA only.
+qa-native-end-procedural = []
 qa-camaras = []
 # Cidade Ancestral (PR #154): perfil experimental isolado, igual as
 # Camaras; nao promove ao jogo normal.
@@ -59,6 +63,7 @@ experimental-beacon-overlap = ["experimental-beacon-parity"]
 experimental-hidden-effects = ["experimental-beacon-overlap"]
 # Reserved redstone block IDs and save profile; diagnostics only.
 qa-redstone-block = []
+qa-husk-fresh-evidence = []
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
 # então `cargo test` roda rápido e sem GPU em qualquer máquina.
 render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]

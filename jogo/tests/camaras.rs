@@ -411,12 +411,24 @@ fn qa_envelope_conservador_para_portadores_e_pilhas() {
     let w = World::new(7);
     let items = ItemRegistry::new();
     let pos = Vec3::new(0.5, 80.0, 0.5);
+    // Both optional scopes conservatively claim an unresolved carrier.
+    // The city envelope is outside CAM1; assert the actual inner header
+    // rather than discarding a scope or accepting arbitrary version.
+    let assert_carrier_envelopes = |bytes:&[u8], opaque:bool| {
+        if cfg!(feature="qa-cidade-ancestral") && opaque {
+            assert_eq!(&bytes[4..8], b"CTS1");
+            let end=bytes.len()-8;
+            let n=u32::from_le_bytes(bytes[end..end+4].try_into().unwrap()) as usize;
+            assert!(n>=4 && n<=end-8);
+            assert_eq!(&bytes[end-n..end-n+4],b"CAM1");
+        } else {assert_eq!(&bytes[4..8], b"CAM1");}
+    };
     for id in [PRESSAGIO, ITEM_SHULKER_BOX] {
         let mut s = SurvivalState::new();
         s.inventory.slots[0] = Some(ItemStack::new(&items, id, 1));
         let p = PlayerSave::new(pos, 0., 0., pos, s);
         let bytes = game_to_bytes(&w, Some(&p), &Default::default());
-        assert_eq!(&bytes[4..8], b"CAM1");
+        assert_carrier_envelopes(&bytes,id==ITEM_SHULKER_BOX);
         // The packed shulker archive is separate; do not certify its contents.
         if id == PRESSAGIO {
             let g = jogo_voxel::save::game_from_bytes(&bytes).unwrap();
@@ -428,5 +440,5 @@ fn qa_envelope_conservador_para_portadores_e_pilhas() {
     c.set(2, 80, 2, jogo_voxel::block::SHULKER_BOX_QA);
     c.edited = true;
     w.insert_chunk(c);
-    assert_eq!(&world_to_bytes(&w)[4..8], b"CAM1");
+    assert_carrier_envelopes(&world_to_bytes(&w),true);
 }

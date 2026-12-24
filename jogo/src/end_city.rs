@@ -1,6 +1,6 @@
 //! Materiais e compilação dos moldes locais do End, mais a cidade
-//! nativa determinística das ilhas externas (gerada por chunk, sem
-//! depender do JAR local nem de opt-in: ver `stamp_native_cities`).
+//! nativa determinística das ilhas externas, preparada apenas em cena QA.
+//! Streaming normal e planos do catálogo local não mudam.
 
 use crate::block::{self as b, BlockId};
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, WORLD_HEIGHT};
@@ -394,11 +394,11 @@ pub fn load_baked_catalog(
 // de compilação + variável de ambiente + mundo novo + JAR encontrado
 // (render::shell_ui). Sem qualquer elo, o gerador normal só fazia as
 // ilhas com coro e o baú legado. A cidade abaixo é procedural,
-// determinística por seed, carimbada por chunk no gerador normal do
-// End (inclusive em mundos existentes: chunks não editados não vão
-// ao save e regeneram com a cidade). O caminho QA de moldes continua
-// existindo e não recebe a cidade nativa (generate_final_chunk_
-// without_legacy_rewards), para não sobrepor as duas.
+// determinística por seed, preservada como preparação descartável.
+// Não carimbar o streaming normal: uma estrutura nova num save antigo
+// não certifica progresso, e a recompensa legada duplicaria élitros.
+// A preparação grava todos os chunks da geometria e os oito centros
+// legados, com tombstones de baús, sem mudar envelope ou catálogo.
 
 /// Marcadores de entidade/loot de uma cidade nativa.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -830,6 +830,56 @@ pub fn stamp_native_cities(seed: u64, chunk: &mut Chunk) -> usize {
     writes
 }
 
+/// Conjunto de cena explicitamente novo, separado de qualquer save do jogador.
+/// Os oito centros legados são materializados sem recompensa antiga e
+/// marcados entregues antes de um jogador entrar. As formas de Muse
+/// ficam nos chunks editados; nenhuma dependência de JAR/worker global.
+#[cfg(any(test,feature="qa-native-end-procedural"))]
+pub struct PreparedNativeEndQa {
+    pub world: crate::world::World,
+    pub endgame: crate::endgame::EndgameState,
+    pub structures: crate::structures::StructureState,
+}
+#[cfg(any(test,feature="qa-native-end-procedural"))]
+pub fn generate_native_end_qa_chunk(seed:u64,at:ChunkPos)->Chunk {
+    let mut c=crate::generation::generate_final_chunk_without_legacy_rewards(seed,at);
+    stamp_native_cities(seed,&mut c);
+    crate::light::compute_chunk_light_ambient(&mut c,&crate::block::BlockRegistry::new(),
+        |_|(b::AIR,9,0),Some(9));
+    c.dirty=true;c.edited=true;c
+}
+#[cfg(any(test,feature="qa-native-end-procedural"))]
+pub fn prepare_native_end_qa(base_seed:u64)->Option<PreparedNativeEndQa> {
+    use crate::{dimension::Dimension,endgame::{self,EndgameState},structures::StructureState,world::World};
+    let seed=Dimension::Final.seed_for(base_seed);
+    let cities=native_city_markers(seed);
+    if cities.is_empty(){return None;}
+    let legacy=endgame::outer_island_chest_positions(seed);
+    let mut chunks=std::collections::BTreeSet::new();
+    for p in legacy {chunks.insert(ChunkPos::from_world(p.x,p.z));}
+    for city in &cities {
+        for &(p,_) in &native_city_cached(seed,city.island).0 {
+            chunks.insert(ChunkPos::from_world(p.x,p.z));
+        }
+        for p in [city.frame.at,city.frame.support()].into_iter()
+            .chain(city.treasure_markers.iter().copied()).chain(city.sentries.iter().copied()) {
+            chunks.insert(ChunkPos::from_world(p.x,p.z));
+        }
+    }
+    // Reject instead of returning a partial unproven scene.
+    let mut world=World::new_dimension(base_seed,Dimension::Final);
+    world.insert_chunks_batch(chunks.iter().map(|&at|generate_native_end_qa_chunk(seed,at)).collect());
+    for &at in &chunks {install_native_markers(seed,at,&mut world);}
+    let mut endgame=EndgameState::default();
+    let sentries=install_native_sentries_resident(seed,&world,&mut endgame);
+    if world.item_frames().len()!=cities.len()
+        ||world.ship_treasures().len()!=cities.iter().map(|c|c.treasure_markers.len()).sum::<usize>()
+        ||sentries!=cities.iter().map(|c|c.sentries.len()).sum::<usize>()
+        ||legacy.into_iter().any(|p|b::is_chest(world.get_block(p))) {return None;}
+    let structures=StructureState{delivered:legacy.into_iter().collect()};
+    Some(PreparedNativeEndQa{world,endgame,structures})
+}
+
 /// Registra moldura/élitros e baús de tesouro quando o chunk do
 /// marcador (ou do apoio/baú) entra no mundo. Idempotente: tombstone
 /// da moldura e registro resolvido do tesouro impedem loot repetido.
@@ -924,11 +974,11 @@ mod tests {
     use crate::vanilla_structure::TemplateCell;
 
     /// Regressão do teste do David (Geral 24): ilhas externas sem
-    /// cidade/navio. O gerador normal precisa entregar, por seed,
+    /// cidade/navio. A cena explícita precisa entregar, por seed,
     /// cidade+navio+élitros+shulkers+baús em todas as ilhas, sem
-    /// JAR/feature/opt-in — e o desembarque do gateway continua livre.
+    /// JAR — e o desembarque do gateway continua livre.
     #[test]
-    fn cidade_nativa_gera_em_todas_as_ilhas_externas() {
+    fn cidade_nativa_qa_gera_em_todas_as_ilhas_externas() {
         use crate::dimension::Dimension;
         use crate::endgame::{build_gateway, gateway_landing, EndGatewayPair, EndgameState};
         use crate::world::World;
@@ -969,9 +1019,10 @@ mod tests {
                 assert!(purpur > 400, "seed {base_seed} ilha {}: só {purpur} purpur", city.island);
                 assert_eq!(heads, 1, "seed {base_seed} ilha {}: proa do navio", city.island);
             }
-            for at in chunks {
-                world.ensure_chunk(at);
+            for &at in &chunks {
+                world.insert_chunk(generate_native_end_qa_chunk(seed,at));
             }
+            for &at in &chunks { install_native_markers(seed,at,&mut world); }
             let frames = world
                 .item_frames()
                 .iter()
@@ -1008,6 +1059,66 @@ mod tests {
                 world.ship_treasures().len()
             );
         }
+    }
+
+    #[test]
+    fn procedural_end_prepared_never_duplicates_legacy_elytra_after_reopen(){
+        use crate::{dimension::Dimension, endgame::{activate_outer_island_chests,outer_island_chest_positions},
+            item::{ItemRegistry,ItemStack,ITEM_DIAMOND}, item_frame::FrameState,
+            math::Vec3,save::{game_from_bytes,game_to_bytes_dimensions,SaveExtras},
+            ship_treasure::{open_ship_treasure,Outcome}, world::World};
+        let base=42;let seed=Dimension::Final.seed_for(base);
+        let pos=outer_island_chest_positions(seed)[0];
+        // Existing worlds and unaltered new streaming still use G25
+        // legacy reward, not a silently regenerated city or frame.
+        let mut common=World::new_dimension(base,Dimension::Final);
+        common.ensure_chunk(ChunkPos::from_world(pos.x,pos.z));
+        assert!(b::is_chest(common.get_block(pos)));
+        assert!(common.item_frames().is_empty()&&common.ship_treasures().is_empty());
+        assert!(!common.chunks().any(|c|c.blocks().contains(&b::PURPUR_BLOCK)));
+        let mut scene=prepare_native_end_qa(base).expect("complete prepared geometry");
+        let count=scene.world.item_frames().len();
+        assert!(count>0);
+        let treasure=scene.world.ship_treasures()[0].at;
+        let frame=scene.world.item_frames()[0].at;
+        let items=ItemRegistry::new();let mut chests=std::collections::HashMap::new();
+        assert_eq!(open_ship_treasure(&mut scene.world,&mut chests,treasure,&items,|_|None),Outcome::Unavailable);
+        assert_eq!(open_ship_treasure(&mut scene.world,&mut chests,treasure,&items,
+            |_|Some(vec![ItemStack::new(&items,ITEM_DIAMOND,1)])),Outcome::Filled(1));
+        assert!(scene.world.take_frame_elytra(frame));
+        assert!(!scene.world.take_frame_elytra(frame));
+        let legacy=outer_island_chest_positions(seed);
+        for p in legacy {
+            assert!(scene.structures.delivered.contains(&p));
+            assert!(!b::is_chest(scene.world.get_block(p)));
+            let center=Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5);
+            assert_eq!(activate_outer_island_chests(seed,&scene.world,&mut chests,&mut scene.structures.delivered,&items,center),0);
+        }
+        let (furnaces,buttons,enchanting,anvils)=(Default::default(),Default::default(),Default::default(),Default::default());
+        let extras=|chests,endgame,structures|SaveExtras{furnaces:&furnaces,chests,
+            button_timers:&buttons,enchanting:&enchanting,anvils:&anvils,tech:None,village:None,
+            endgame:Some(endgame),structures:Some(structures),brewing:None,wither:None,beacons:None};
+        let bytes=game_to_bytes_dimensions(base,&scene.world,None,&extras(&chests,&scene.endgame,&scene.structures),&[]);
+        let mut back=game_from_bytes(&bytes).expect("prepared End reopens");
+        assert_eq!(back.structures,scene.structures);
+        assert_eq!(back.world.item_frames().len(),count);
+        assert_eq!(back.world.item_frames().iter().filter(|f|f.state==FrameState::Elytra).count(),count-1);
+        assert!(!back.world.take_frame_elytra(frame));
+        assert_eq!(open_ship_treasure(&mut back.world,&mut back.chests,treasure,&items,
+            |_|panic!("resolved marker re-rolled")),Outcome::AlreadyResolved);
+        for p in legacy {
+            // Even a new chest at the old site is not a second reward.
+            back.world.set_block_quiet(p,b::CHEST);
+            assert_eq!(activate_outer_island_chests(seed,&back.world,&mut back.chests,&mut back.structures.delivered,&items,
+                Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5)),0);
+        }
+        assert_eq!(back.chests.len(),1);
+        let bytes2=game_to_bytes_dimensions(base,&back.world,None,&extras(&back.chests,&back.endgame,&back.structures),&[]);
+        let reopened=game_from_bytes(&bytes2).unwrap();
+        assert_eq!(reopened.structures.delivered.len(),8);
+        assert_eq!(reopened.world.item_frames().iter().filter(|f|f.state==FrameState::Elytra).count(),count-1);
+        assert_eq!(reopened.chests.len(),1);
+        println!("NATIVE_END_QA_NO_DUPLICATE_OK seed=42 ships={count} legacy_tombstones=8 local_loot=1 reopens=2 default_unchanged=1");
     }
 
     fn state(name: &str, fields: &[(&str, &str)]) -> TemplateState {

@@ -1185,6 +1185,12 @@ impl Mob {
     pub fn escambando(&self)->bool{
         self.kind==MobKind::Piglin&&self.infernal.troca_left>0.
     }
+    #[cfg(feature="qa-barter-escrow")]
+    fn take_barter_escrow(&mut self)->Option<crate::drops::DroppedItem>{
+        let escrow=self.infernal.escrow.take();
+        if escrow.is_some(){self.infernal.troca_left=0.;}
+        escrow.map(|e|e.drop)
+    }
     /// Strider fora da lava treme (modelo sacode).
     pub fn strider_tremendo(&self,world:&World)->bool{
         self.kind==MobKind::Strider&&!sobre_lava(world,self.pos)
@@ -3307,8 +3313,12 @@ impl Mob {
         snapshot:&[(u64,MobKind,Vec3,bool)],
         courtship:Option<Vec3>,follow_food:bool,
         ground_items:&mut Vec<crate::drops::DroppedItem>,
+        #[cfg(feature="qa-barter-escrow")] barter_scope:Option<&crate::fauna_infernal::BarterQa>,
+        #[cfg(feature="qa-barter-escrow")] barter_refunds:&mut Vec<crate::drops::DroppedItem>,
         out:&mut MobOutcome){
         use crate::fauna_infernal as fi;
+        #[cfg(feature="qa-barter-escrow")]
+        let barter_qa=barter_scope.is_some();
         let def=self.def();
         self.infernal.ira_alarme=(self.infernal.ira_alarme-dt).max(0.);
         self.infernal.brilho_left=(self.infernal.brilho_left-dt).max(0.);
@@ -3318,6 +3328,8 @@ impl Mob {
             && matches!(self.kind,MobKind::Piglin|MobKind::PiglinBrute|MobKind::Hoglin){
             self.infernal.fora_secs+=dt;
             if self.infernal.fora_secs>=fi::CONVERSAO_SECS{
+                #[cfg(feature="qa-barter-escrow")]
+                if let Some(refund)=self.take_barter_escrow(){barter_refunds.push(refund);}
                 self.kind=if self.kind==MobKind::Hoglin{
                     MobKind::Zoglin
                 }else{
@@ -3385,8 +3397,13 @@ impl Mob {
                     // jogador; no fim devolve o prêmio no chão.
                     self.state=MobState::Idle;
                     self.infernal.troca_left-=dt;
-                    if self.infernal.troca_left<=0.{
+                    let finished=self.infernal.troca_left<=0.;
+                    #[cfg(feature="qa-barter-escrow")]
+                    let finished=finished || (barter_qa&&self.infernal.troca_left<=1e-5);
+                    if finished{
                         self.infernal.troca_left=0.;
+                        #[cfg(feature="qa-barter-escrow")]
+                        if barter_qa && self.take_barter_escrow().is_none(){return;}
                         let registry=ItemRegistry::new();
                         let premio=fi::premio_escambo(self.next_rand(),&registry);
                         let (dir,_)=toward(self.pos,player_pos);
@@ -3420,13 +3437,24 @@ impl Mob {
                     // escambo; senão caça hoglin perto (clássico).
                     let ouro=ground_items.iter().enumerate()
                         .filter(|(_,d)|d.stack.item==crate::item::ITEM_GOLD_INGOT
-                            &&d.stack.count>0)
+                            &&d.stack.count>0 && {
+                                #[cfg(feature="qa-barter-escrow")]
+                                { !barter_qa || self.infernal.ira_alarme<=0. }
+                                #[cfg(not(feature="qa-barter-escrow"))]
+                                { true }
+                            })
                         .map(|(i,d)|(i,d.pos,(d.pos-self.pos).length()))
                         .filter(|(_,_,d)|*d<10.)
                         .min_by(|a,b|a.2.total_cmp(&b.2));
                     if let Some((i,pos,dist))=ouro{
                         if dist<1.4{
                             let item=&mut ground_items[i];
+                            #[cfg(feature="qa-barter-escrow")]
+                            if let Some(scope)=barter_scope {
+                                let Some(escrow)=fi::capture_gold(scope,*item) else{return;};
+                                if self.infernal.escrow.is_some(){return;}
+                                self.infernal.escrow=Some(escrow);
+                            }
                             item.stack.count-=1;
                             if item.stack.count==0{ground_items.remove(i);}
                             self.infernal.troca_left=fi::ESCAMBO_EXAMINA_SECS;
@@ -3736,6 +3764,20 @@ impl Mob {
         (stacks,if killed_by_player{xp}else{0})
     }
     fn death_loot_damage(
+        &mut self,
+        data:Option<&crate::vanilla_data::VanillaData>,
+        registry:&ItemRegistry,
+        killed_by_player:bool,
+        cause:crate::vanilla_loot::LootDamageCause,
+    )->(Vec<ItemStack>,u32){
+        #[cfg(feature="qa-barter-escrow")]
+        let escrow=self.take_barter_escrow();
+        let (stacks,xp)=self.death_loot_damage_inner(data,registry,killed_by_player,cause);
+        #[cfg(feature="qa-barter-escrow")]
+        let stacks=if let Some(e)=escrow{let mut s=stacks;s.insert(0,e.stack);s}else{stacks};
+        (stacks,xp)
+    }
+    fn death_loot_damage_inner(
         &mut self,
         data:Option<&crate::vanilla_data::VanillaData>,
         registry:&ItemRegistry,
@@ -4444,6 +4486,44 @@ pub fn update_mobs_full(
     ground_items:&mut Vec<crate::drops::DroppedItem>,
     player_water:crate::golfinho::PlayerWater,
     player_wears_gold:bool,
+    plate_contact:impl FnMut(&Mob),
+)->MobOutcome{
+    update_mobs_full_impl(mobs,world,player_pos,player_targetable,sun_elevation,dt,
+        precipitating,held_food,witch_target,player_look,jukebox_pos,ground_items,
+        player_water,player_wears_gold,#[cfg(feature="qa-barter-escrow")] None,plate_contact)
+}
+
+#[cfg(feature="qa-barter-escrow")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_mobs_barter_qa(
+    scope:&crate::fauna_infernal::BarterQa,
+    mobs:&mut Vec<Mob>, world:&World, player_pos:Vec3, player_targetable:bool,
+    sun_elevation:f32, dt:f32, precipitating:bool, held_food:Option<ItemId>,
+    witch_target:Option<crate::witch::Target>,
+    player_look:Option<Vec3>, jukebox_pos:Option<Vec3>,
+    ground_items:&mut Vec<crate::drops::DroppedItem>,
+    player_water:crate::golfinho::PlayerWater,player_wears_gold:bool,
+    plate_contact:impl FnMut(&Mob),
+)->Option<MobOutcome>{
+    if !scope.owns(world) || mobs.iter().any(|m| m.escambando()&&m.infernal.escrow.is_none()
+        || m.infernal.escrow.is_some_and(|e|!scope.accepts(e))){
+        return None;
+    }
+    Some(update_mobs_full_impl(mobs,world,player_pos,player_targetable,sun_elevation,dt,
+        precipitating,held_food,witch_target,player_look,jukebox_pos,ground_items,player_water,
+        player_wears_gold,Some(scope),plate_contact))
+}
+
+fn update_mobs_full_impl(
+    mobs:&mut Vec<Mob>, world:&World, player_pos:Vec3, player_targetable:bool,
+    sun_elevation:f32, dt:f32, precipitating:bool, held_food:Option<ItemId>,
+    witch_target:Option<crate::witch::Target>,
+    player_look:Option<Vec3>,
+    jukebox_pos:Option<Vec3>,
+    ground_items:&mut Vec<crate::drops::DroppedItem>,
+    player_water:crate::golfinho::PlayerWater,
+    player_wears_gold:bool,
+    #[cfg(feature="qa-barter-escrow")] barter_scope:Option<&crate::fauna_infernal::BarterQa>,
     mut plate_contact:impl FnMut(&Mob),
 )->MobOutcome{
     let dt = dt.min(0.05);
@@ -4576,7 +4656,19 @@ pub fn update_mobs_full(
     let mut husk_ids=if mobs.iter().any(|m|m.kind==MobKind::Husk){
         Some(mobs.iter().map(|m|m.id).collect::<std::collections::HashSet<_>>())
     }else{None};
+    #[cfg(feature="qa-barter-escrow")]
+    let mut barter_refunds=Vec::new();
     mobs.retain_mut(|mob| {
+        #[cfg(feature="qa-barter-escrow")]
+        if let Some(escrow)=mob.infernal.escrow {
+            if !barter_scope.is_some_and(|scope|scope.owns(world)&&scope.accepts(escrow)){
+                return true; // wrong/unscoped simulation never exports the escrow
+            }
+            if mob.infernal.troca_left<=0. || mob.health<=0. {
+                if let Some(refund)=mob.take_barter_escrow(){barter_refunds.push(refund);}
+            }
+        }
+
         if mob.kind.is_squid()&&(!world.is_resident(mob.pos.block_pos())||(mob.pos-player_pos).length()>80.){
             return true;
         }
@@ -4631,6 +4723,9 @@ pub fn update_mobs_full(
             }
         }
         if mob.health <= 0.0 {
+            #[cfg(feature="qa-barter-escrow")]
+            if let Some(refund)=mob.take_barter_escrow(){barter_refunds.push(refund);}
+
             // Allay morto devolve item dado/coletado ao chão
             // (o fantasma do loot só sorteia XP; ver casca).
             if mob.kind==MobKind::Allay{
@@ -4725,7 +4820,9 @@ pub fn update_mobs_full(
                 return true; // longe: congela, mas não some
             }
         } else if dist_player > DESPAWN_DIST && !mob.kind.is_squid(){
-            return false; // longe demais: despawn sem drop
+            #[cfg(feature="qa-barter-escrow")]
+            if let Some(refund)=mob.take_barter_escrow(){barter_refunds.push(refund);}
+            return false; // longe demais: despawn sem loot
         }
 
         if mob.kind.is_squid(){
@@ -4875,8 +4972,12 @@ pub fn update_mobs_full(
             if !world.is_resident(mob.pos.block_pos()){return true;}
             mob.tick_fauna_infernal(world,dt,player_pos,player_targetable,
                 player_wears_gold,&fauna_snapshot,courtship,follow_food,
-                ground_items,&mut outcome);
+                ground_items,#[cfg(feature="qa-barter-escrow")] barter_scope,
+                #[cfg(feature="qa-barter-escrow")] &mut barter_refunds,&mut outcome);
             if mob.health<=0.{
+                #[cfg(feature="qa-barter-escrow")]
+                if let Some(refund)=mob.take_barter_escrow(){barter_refunds.push(refund);}
+
                 outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
@@ -5855,6 +5956,8 @@ pub fn update_mobs_full(
         }
         true
     });
+    #[cfg(feature="qa-barter-escrow")]
+    ground_items.extend(barter_refunds);
     outcome
 }
 

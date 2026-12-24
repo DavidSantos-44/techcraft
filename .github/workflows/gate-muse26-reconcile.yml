@@ -19,9 +19,9 @@ jobs:
           - profile: default
             features: ''
           - profile: full-g25
-            features: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+            features: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-husk-fresh-evidence'
           - profile: astra-qa
-            features: 'qa-camaras,qa-cidade-ancestral,qa-natural-bees'
+            features: 'qa-camaras,qa-cidade-ancestral,qa-natural-bees,qa-barter-escrow,qa-native-end-procedural'
     defaults:
       run:
         working-directory: jogo

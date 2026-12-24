@@ -17,9 +17,10 @@
 //! baú do End do jogador, drops, molduras, fogueiras, baús,
 //! fornalhas, bigornas, mesas de encantamento, suporte de poções,
 //! máquinas/conduites/terminais/cinética e suportes de armadura,
-//! nas três dimensões. Fora dela (conteúdo de caixa de shulker e
-//! inventário de aldeão) o enfeite persiste no slot, só não dispara
-//! o envelope sozinho.
+//! nas três dimensões. Fora dela (SBX1, quatro slots adicionais do
+//! funil QA e inventário privado de aldeão) a transferência é recusada
+//! antes de consumir a pilha; nenhum arquivo legado pode certificar o
+//! enfeite sozinho. Não remover o estado nem criar novo esquema.
 
 use super::*;
 
@@ -31,23 +32,46 @@ fn trimmed(stack: ItemStack) -> bool {
     stack.trim.is_some()
 }
 
-fn live_claims(
+fn live_claims_matching(
     player: Option<&PlayerSave>,
     world: &World,
     extras: &SaveExtras,
     others: &[(&World, &SaveExtras)],
+    accept:fn(ItemStack)->bool,
 ) -> Vec<ItemStack> {
-    let mut claims = fish_bucket_profile::live_claims(player, world, extras, others, trimmed);
+    let mut claims = fish_bucket_profile::live_claims(player, world, extras, others, accept);
     for w in std::iter::once(world).chain(others.iter().map(|(w, _)| *w)) {
         for stand in w.armor_stands() {
             for stack in stand.armor.into_iter().flatten() {
-                if trimmed(stack) {
+                if accept(stack) {
                     claims.push(stack);
                 }
             }
         }
     }
     claims
+}
+
+fn live_claims(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras,others:&[(&World,&SaveExtras)])->Vec<ItemStack>{
+    live_claims_matching(player,world,extras,others,trimmed)
+}
+
+/// Saving is a separate boundary from UI admission: direct callers must
+/// not overwrite a world while an uncertified stack (or ambiguous high
+/// weapon-enchant bits on armor) would be discarded by the writer.
+pub(super) fn validate_live(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras,others:&[(&World,&SaveExtras)],items:&ItemRegistry)->Result<(),SaveError>{
+    let high_armor=|s:ItemStack|crate::ferraria::is_trimmable_item(s.item)&&(s.enchants.pack()>>24)!=0;
+    let selected=|s:ItemStack|s.trim.is_some()||(crate::ferraria::is_trimmable_item(s.item)&&(s.enchants.pack()>>24)!=0);
+    if live_claims_matching(player,world,extras,others,selected).into_iter().any(|s|high_armor(s)||!crate::item::persistable_stack(s,items)){
+        return Err(SaveError::CorruptChunk);
+    }
+    for (w,e) in std::iter::once((world,extras)).chain(others.iter().copied()){
+        if w.villager_farm.as_ref().is_some_and(|farm|farm.inventories.values().any(|inv|inv.slots.iter().flatten().any(|s|s.trim.is_some())))||
+            e.tech.is_some_and(|tech|tech.kinetic.nodes.values().any(|n|n.hopper_extra_qa.as_ref().is_some_and(|tail|tail.iter().flatten().any(|s|s.trim.is_some())))){
+            return Err(SaveError::CorruptChunk);
+        }
+    }
+    Ok(())
 }
 
 fn loaded_claims(game: &SaveGame) -> Vec<ItemStack> {
@@ -256,4 +280,130 @@ mod tests {
         assert_ne!(save_version_of(&legado), Some(VERSION));
         assert!(game_from_bytes(&legado).is_ok());
     }
+}
+
+#[cfg(test)]
+mod trim_optional_carrier_tests {
+    use super::*;
+    use crate::{item::{ITEM_IRON_BOOTS,ITEM_BREAD,ITEM_DIAMOND},math::Vec3,shulker_box::{ShulkerBoxes,BoxOwner,BoxAnchor},villager_farm::PrivateInventory};
+    fn boots(items:&ItemRegistry)->ItemStack {
+        let mut s=ItemStack::new(items,ITEM_IRON_BOOTS,1);
+        s.name=ItemName::new("V114 identity");s.durability=Some(37);
+        s.enchants.set(crate::enchant::Enchantment::Protection,3);
+        s.trim=crate::ferraria::Trim::new(2,4);s
+    }
+    #[test]
+    fn trim_optional_box_admission_and_legacy_archive_refuse() {
+        let items=ItemRegistry::new();let trim=boots(&items);assert!(crate::item::persistable_stack(trim,&items));
+        let mut boxes=ShulkerBoxes::default();let id=boxes.create_packed().unwrap();
+        let anchor=BoxAnchor{dimension:Dimension::Overworld,pos:IVec3::new(4,150,4)};boxes.place(id,anchor).unwrap();
+        let ordinary=ItemStack::new(&items,ITEM_DIAMOND,3);assert!(boxes.click(anchor,0,Some(ordinary),false,&items).is_none());
+        let insert=boxes.insert(anchor,trim,&items);let click=boxes.click(anchor,0,Some(trim),false,&items);
+        // Force malformed in-memory source (only test accesses private rows),
+        // and a genuine SBX1 legacy payload with recomputed CRC.
+        boxes.records.get_mut(&id).unwrap().chest.slots[1]=Some(trim);
+        let encoded=shulker_box_archive::encode(&boxes,[(id,BoxOwner::Placed(anchor))]);
+        let mut legacy=b"SBX1".to_vec();legacy.extend_from_slice(&2u32.to_le_bytes());legacy.extend_from_slice(&1u32.to_le_bytes());
+        legacy.extend_from_slice(&id.get().to_le_bytes());legacy.push(1);legacy.push(anchor.dimension.id());
+        for n in [anchor.pos.x,anchor.pos.y,anchor.pos.z]{legacy.extend_from_slice(&n.to_le_bytes());}
+        for slot in boxes.contents(id).unwrap().slots {write_slot(&mut legacy,slot);}
+        legacy.extend_from_slice(&crc32(&legacy).to_le_bytes());
+        let decoded=shulker_box_archive::decode(&legacy,[(id,BoxOwner::Placed(anchor))],&items);
+        assert_eq!((insert,click),(Some(trim),Some(trim)),"no debit or exchange");
+        assert_eq!(boxes.contents(id).unwrap().slots[0],Some(ordinary));
+        assert!(encoded.is_err(),"old SBX1 cannot certify V114");assert!(decoded.is_err(),"legacy trim payload must fail closed");
+    }
+    #[test]
+    fn trim_optional_hopper_tail_and_transfer_refuse() {
+        use crate::{block::{HOPPER,CHEST},save::shulker_box_profile as profile};
+        let items=ItemRegistry::new();let trim=boots(&items);let ordinary=ItemStack::new(&items,ITEM_DIAMOND,1);
+        let mut w=World::new(890);let hp=IVec3::new(5,150,5);let source=hp+IVec3::new(0,1,0);
+        w.set_block_quiet(hp,HOPPER);w.set_block_quiet(source,CHEST);
+        let mut t=TechState::new();t.ensure_kinetic(hp);let mut boxes=ShulkerBoxes::default();
+        let mut chest=ChestState::new();chest.slots[0]=Some(trim);chest.slots[1]=Some(ordinary);let mut chests=HashMap::from([(source,chest)]);
+        for _ in 0..20 {t.tick_shulker_qa(&mut w,&mut chests,&mut boxes,0.05,&items,|_|true);}
+        let source_after=chests[&source].slots[0];let moved=t.kinetic.nodes[&hp].hopper_slots_qa();
+        t.kinetic.nodes.get_mut(&hp).unwrap().store_hopper_slots_qa([Some(ordinary),None,None,None,Some(trim)]);
+        let collected=profile::collect_hopper_extensions([(&w,&t)]);
+        assert_eq!(source_after,Some(trim));assert_eq!(moved,[Some(ordinary),None,None,None,None]);
+        assert!(collected.is_err(),"V37/105 tail has no TRM1");
+    }
+    #[test]
+    fn trim_optional_villager_refuses_armor_and_malformed_food() {
+        let items=ItemRegistry::new();let trim=boots(&items);let mut food=ItemStack::new(&items,ITEM_BREAD,3);food.trim=trim.trim;
+        let mut inv=PrivateInventory::default();assert_eq!(inv.insert(trim),1);assert!(inv.is_empty());
+        assert_eq!(inv.insert(food),3);assert!(inv.is_empty());assert!(!crate::villager_farm::valid_stack(food));
+        let plain=ItemStack::new(&items,ITEM_BREAD,3);assert_eq!(inv.insert(plain),0);assert_eq!(inv.slots[0],Some(plain));
+    }
+    #[test]
+    fn trim_optional_invalid_high_code_cannot_silently_disappear() {
+        let items=ItemRegistry::new();let mut plain=boots(&items);plain.trim=None;
+        let mut raw=Vec::new();write_slot(&mut raw,Some(plain));let mut malformed=raw.clone();malformed[8]=255;
+        assert!(crate::ferraria::Trim::from_code(255).is_none());
+        assert!(Reader{data:&malformed,at:0}.slot(5).is_err());
+        let w=World::new(123);let eye=Vec3::new(7.5,151.,8.5);let mut s=SurvivalState::new();s.inventory.slots[0]=Some(plain);
+        let p=PlayerSave::new(eye,0.,0.,eye,s);let mut bytes=game_to_bytes(&w,Some(&p),&HashMap::new());
+        let at=bytes.windows(raw.len()).position(|r|r==raw).unwrap();assert_eq!(bytes.windows(raw.len()).filter(|r|*r==raw).count(),1);
+        let n=bytes.len();bytes[at+8]=255;let crc=crc32(&bytes[..n-4]);bytes[n-4..].copy_from_slice(&crc.to_le_bytes());
+        assert!(game_from_bytes(&bytes).is_err(),"bare high byte invalid must not open as plain armor");
+    }
+    #[test]
+    fn trim_optional_real_save_preflight_and_legacy_inner_coexist() {
+        use crate::{block::{HOPPER,SHULKER_BOX_QA},save::shulker_box_profile as profile,villager_farm::FarmState};
+        let items=ItemRegistry::new();let trim=boots(&items);let plain=ItemStack::new(&items,ITEM_DIAMOND,2);
+        let mut w=World::new(890);let hp=IVec3::new(5,150,5);let box_pos=IVec3::new(6,150,5);
+        w.set_block_quiet(hp,HOPPER);w.set_block_quiet(box_pos,SHULKER_BOX_QA);
+        let mut tech=TechState::new();tech.ensure_kinetic(hp);
+        let mut boxes=ShulkerBoxes::default();let id=boxes.create_packed().unwrap();
+        boxes.place(id,BoxAnchor{dimension:w.dimension,pos:box_pos}).unwrap();
+        let eye=Vec3::new(7.5,151.,8.5);let mut s=SurvivalState::new();s.inventory.slots[0]=Some(trim);
+        let player=PlayerSave::new(eye,0.,0.,eye,s);
+        let serialize=|w:&World,tech:&TechState| {
+            let e=SaveExtras{furnaces:&HashMap::new(),chests:&HashMap::new(),button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:Some(tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+            game_to_bytes_with_discoveries(w.seed,w,&player,&e,&[],&Weather::new(w.seed),None,&Default::default())
+        };
+        // A valid V114 inventory stack may coexist *inside* V36/V37; only
+        // additional SBX1/tail carriers cannot originate TRM1.
+        let inner=serialize(&w,&tech).unwrap();assert_eq!(save_version_of(&inner),Some(VERSION));
+        let valid_tail=profile::HopperExtension{dimension:w.dimension.id(),pos:hp,tail:[None,None,None,Some(plain)]};
+        let good=profile::seal_with_hoppers(&inner,&boxes,&[],&[valid_tail],&items).unwrap();
+        assert_eq!(save_version_of(&good),Some(37));let (loaded,opened)=profile::open(&good,&items).unwrap();
+        assert_eq!(loaded.player.unwrap().survival.inventory.slots[0],Some(trim));
+        assert_eq!(loaded.tech.kinetic.nodes[&hp].hopper_slots_qa()[4],Some(plain));
+        assert!(opened.contents(id).unwrap().is_empty());
+        let bad=profile::HopperExtension{tail:[None,None,None,Some(trim)],..valid_tail};
+        assert!(profile::seal_with_hoppers(&inner,&boxes,&[],&[bad],&items).is_err());
+        // A forged V37 file cannot hide a trim in its tail behind the
+        // genuine V114 certificate for a separate player item.
+        let legacy=profile::seal(&inner,&boxes,&[],&items).unwrap();
+        let mut forged=b"DVXL".to_vec();for n in [37,legacy.len() as u32,1]{forged.extend_from_slice(&n.to_le_bytes());}
+        forged.push(bad.dimension);for n in [hp.x,hp.y,hp.z]{forged.extend_from_slice(&n.to_le_bytes());}
+        for slot in bad.tail{write_slot(&mut forged,slot);}forged.extend_from_slice(&legacy);forged.extend_from_slice(&crc32(&forged).to_le_bytes());
+        assert!(profile::open(&forged,&items).is_err());
+        tech.kinetic.nodes.get_mut(&hp).unwrap().store_hopper_slots_qa([None,None,None,None,Some(trim)]);
+        assert!(serialize(&w,&tech).is_err());assert_eq!(tech.kinetic.nodes[&hp].hopper_slots_qa()[4],Some(trim));
+        tech.kinetic.nodes.get_mut(&hp).unwrap().store_hopper_slots_qa([None;5]);
+        let mut farm=FarmState::default();let mut inv=PrivateInventory::default();inv.slots[0]=Some(trim);farm.inventories.insert(1,inv);w.villager_farm=Some(farm);
+        assert!(serialize(&w,&tech).is_err());assert_eq!(w.villager_farm.as_ref().unwrap().inventories[&1].slots[0],Some(trim));
+    }
+    #[cfg(all(feature="qa-camaras",feature="qa-cidade-ancestral"))]
+    #[test]
+    fn trim_qa_weapon_high_bits_and_passo_velado_remain_disjoint() {
+        use crate::enchant::Enchantment;
+        let items=ItemRegistry::new();let mut mace=ItemStack::new(&items,crate::camara_desafio::MACA,1);
+        mace.enchants.set(Enchantment::Densidade,5);mace.enchants.set(Enchantment::Ruptura,4);mace.enchants.set(Enchantment::Ventania,3);
+        let mut raw=Vec::new();write_slot(&mut raw,Some(mace));assert_ne!(raw[8],0);
+        assert_eq!(Reader{data:&raw,at:0}.slot(5).unwrap(),Some(mace));
+        let mut armor=ItemStack::new(&items,crate::item::ITEM_IRON_LEGGINGS,1);armor.trim=crate::ferraria::Trim::new(2,4);
+        armor.enchants.set(Enchantment::Protection,4);armor.enchants.set(Enchantment::PassoVelado,3);
+        let mut raw=Vec::new();write_slot(&mut raw,Some(armor));assert_eq!(raw[8],armor.trim.unwrap().code());
+        assert_eq!(Reader{data:&raw,at:0}.slot(5).unwrap(),Some(armor));
+        let world=World::new(231);let eye=Vec3::new(7.5,151.,8.5);let mut s=SurvivalState::new();
+        s.inventory.slots[0]=Some(armor);let p=PlayerSave::new(eye,0.,0.,eye,s);
+        let e=SaveExtras{furnaces:&HashMap::new(),chests:&HashMap::new(),button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        assert!(validate_live(Some(&p),&world,&e,&[],&items).is_ok());
+        let mut forbidden=p.clone();forbidden.survival.inventory.slots[0].as_mut().unwrap().enchants.set(Enchantment::Densidade,1);
+        assert!(validate_live(Some(&forbidden),&world,&e,&[],&items).is_err());
+    }
+
 }

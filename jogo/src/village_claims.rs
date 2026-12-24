@@ -99,6 +99,22 @@ fn matches_search(id:BlockId,search:Search)->bool{
     }
 }
 
+/// The POI predicates enumerate exact IDs. A high unrelated block ID
+/// must not consume the entire conservative scan budget for a low ID.
+/// For an actual high POI ID, retain the summary's conservative fallback.
+fn section_matches_search(summary:&crate::chunk::SectionSummary,search:Search)->bool{
+    let may=|id:BlockId|{
+        let word=usize::from(id.0)/64;
+        summary.id_mask.get(word).map_or(summary.has_unknown_id,
+            |bits|bits&(1u64<<(id.0%64))!=0)
+    };
+    match search{
+        Search::Bed=>(0..4).any(|facing|may(bed_block(true,facing))),
+        Search::Work(Some(profession))=>may(profession.workstation()),
+        Search::Work(None)=>Profession::ALL.into_iter().any(|p|may(p.workstation())),
+    }
+}
+
 /// Procura num raio de 48 blocos, sem gerar chunks. A máscara é
 /// conservadora: IDs obsoletos só causam leitura extra, nunca falso
 /// candidato. O resultado é revalidado do bloco real antes da reserva.
@@ -122,7 +138,7 @@ fn candidates(world:&World,center:IVec3,search:Search,claims:&Claims)->(Vec<(IVe
         let(ox,oz)=chunk.pos.origin();
         for sy in (low/SECTION_HEIGHT)..=(high/SECTION_HEIGHT){
             stats.sections_considered+=1;
-            if !chunk.section_summary(sy as usize).any_id(|id|matches_search(id,search)){continue;}
+            if !section_matches_search(&chunk.section_summary(sy as usize),search){continue;}
             stats.sections_scanned+=1;
             for y in (sy*SECTION_HEIGHT).max(low)..=((sy+1)*SECTION_HEIGHT-1).min(high){
                 for z in 0..CHUNK_SIZE{for x in 0..CHUNK_SIZE{
@@ -237,4 +253,64 @@ pub fn vacant_bed_for_birth(world:&World,mobs:&[Mob],parent:Vec3,budget:&mut cra
     if matches!(result,crate::village_nav::Plan::NoPath)&&stats.cells_scanned>=MAX_POI_CELLS_PER_TICK{
         crate::village_nav::Plan::Deferred
     }else{result}
+}
+
+#[cfg(test)]
+#[test]
+fn villager_claims_reopen_loser_gets_second_poi_headless(){
+    use crate::{block::{STONE,AIR,COMPOSTER},save::{world_to_bytes,world_from_bytes},mobs::update_mobs,village_restock::DayStamp};
+    let mut w=World::new(7401);
+    let work=IVec3::new(8,160,7);let bed=IVec3::new(8,160,10);
+    let other_work=IVec3::new(12,160,7);let other_bed=IVec3::new(12,160,10);
+    for x in 5..=14{for z in 5..=14{for y in 159..=163{w.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{AIR});}}}
+    w.set_block_quiet(work,COMPOSTER);assert!(crate::building::place_bed(&mut w,bed,0));
+    let Probe::Valid(head)=bed_head(&w,bed)else{panic!("bed");};
+    w.restock_clock=DayStamp::new(5,0.25);
+    let mut w=world_from_bytes(&world_to_bytes(&w)).unwrap();
+    // App reset_streaming_around_player primes radius 2 on reopen.
+    w.generate_area(ChunkPos::new(0,0),2);
+    let unknown=w.chunks().map(|c|c.section_summaries().iter().filter(|s|s.has_unknown_id).count()).sum::<usize>();
+    assert_eq!(w.chunks().count(),25);
+    assert!(unknown>0);
+    // Both villager memories intentionally reference a shared bed/work
+    // after the initial trades, with the exact original App positions.
+    let mut mobs=Vec::new();
+    for (id,x,b,xp,uses) in [(91,8.5,bed,4,2),(92,10.5,head,2,1)]{
+        let mut m=Mob::new(MobKind::Villager,Vec3::new(x,160.,8.5),id);m.id=id;
+        let mut d=VillagerData::new(Some(Profession::Farmer),b,b,work,b);d.xp=xp;d.uses[0]=uses;
+        m.villager=Some(d);mobs.push(m);
+    }
+    let player=Vec3::new(8.5,160.,11.5);
+    update_mobs(&mut mobs,&w,player,false,1.,0.05);
+    w.set_block_quiet(other_work,COMPOSTER);assert!(crate::building::place_bed(&mut w,other_bed,0));
+    for m in &mut mobs{m.villager.as_mut().unwrap().claim_timer=0.;}
+    let c=reconcile(&w,&mut mobs,player,true,0.);
+    assert!(c.search.cells_scanned<MAX_POI_CELLS_PER_TICK);
+    assert_eq!(c.searches,2);
+    let beds=[c.bed_for(&w,91,&mobs[0].villager.unwrap()).unwrap(),c.bed_for(&w,92,&mobs[1].villager.unwrap()).unwrap()];
+    assert_ne!(beds[0],beds[1]);
+    println!("POI_EXACT_SUMMARY_REOPEN_OK resident=25 unknown_sections={unknown} scanned={} cells={} searches={} nav_nodes={} nav_probes={}",c.search.sections_scanned,c.search.cells_scanned,c.searches,c.nav.nodes,c.nav.probes);
+    assert_eq!(c.work_owner(work),Some(91));assert_eq!(c.work_owner(other_work),Some(92));
+}
+
+#[cfg(test)]
+#[test]
+fn poi_exact_summary_does_not_match_unrelated_high_ids(){
+    let mut chunk=crate::chunk::Chunk::new(ChunkPos::new(0,0));
+    chunk.set(1,160,1,BlockId(3000));
+    let summary=chunk.section_summary(160usize/SECTION_HEIGHT as usize);
+    assert!(summary.has_unknown_id);
+    assert!(summary.any_id(is_bed_head)); // generic conservative contract unchanged
+    assert!(!section_matches_search(&summary,Search::Bed));
+    assert!(!section_matches_search(&summary,Search::Work(None)));
+    for facing in 0..4{
+        chunk.set(1+facing as i32,160,2,bed_block(true,facing));
+    }
+    for (i, p) in Profession::ALL.into_iter().enumerate(){
+        chunk.set(1+i as i32,160,3,p.workstation());
+    }
+    let summary=chunk.section_summary(160usize/SECTION_HEIGHT as usize);
+    assert!(section_matches_search(&summary,Search::Bed));
+    assert!(section_matches_search(&summary,Search::Work(None)));
+    for p in Profession::ALL {assert!(section_matches_search(&summary,Search::Work(Some(p))));}
 }

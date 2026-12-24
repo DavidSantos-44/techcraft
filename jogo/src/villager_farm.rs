@@ -18,7 +18,7 @@ impl Default for PrivateInventory{fn default()->Self{Self{slots:[None;SLOTS]}}}
 pub fn gatherable(item:ItemId)->bool{matches!(item,ITEM_WHEAT|ITEM_SEEDS|ITEM_CARROT|ITEM_POTATO|ITEM_BREAD|ITEM_BEETROOT)}
 pub fn valid_stack(s:ItemStack)->bool{
     gatherable(s.item)&&(1..=64).contains(&s.count)&&s.durability.is_none()
-        &&s.enchants.is_empty()&&s.shulker_box.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
+        &&s.enchants.is_empty()&&s.trim.is_none()&&s.shulker_box.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
 }
 impl PrivateInventory{
     pub fn is_empty(&self)->bool{self.slots.iter().all(Option::is_none)}

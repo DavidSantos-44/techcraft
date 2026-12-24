@@ -757,7 +757,7 @@ pub fn activate_structures_with_chest_events(
         let centro = ruinas::distrito(seed,player_x as i32,player_z as i32);
         for pos in ruinas::baus(centro) {
             if (pos.x as f32-player_x).abs()>64. || (pos.z as f32-player_z).abs()>64.
-                || !world.is_resident(pos) || !state.delivered.insert(pos) { continue; }
+                || !world.cidade_qa_em(pos) || !world.is_resident(pos) || !state.delivered.insert(pos) { continue; }
             if crate::block::is_chest(world.get_block(pos)) {
                 let chest = chests.entry(pos).or_default();
                 for pilha in ruinas::saque(seed,pos,registry) { chest.add(pilha,registry); }

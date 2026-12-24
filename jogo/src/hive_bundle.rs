@@ -358,3 +358,40 @@ fn colmeia_toque_suave_qa_identidade_compacta(){
     assert!(new<=old+4);
     println!("HIVE_BUNDLE_SIZE_OK old={} new={} option=2",old,new);
 }
+
+#[cfg(test)]
+#[test]
+fn silk_touch_detaches_without_group_anger_with_or_without_smoke() {
+    use crate::block::{CAMPFIRE_LIT,AIR};
+    let items=ItemRegistry::new();
+    let p=IVec3::new(8,160,8);
+    for smoke in [false,true] {
+        let mut w=World::new(QA_SEED);
+        w.set_block_quiet(p,HivePose{nest:true,facing:1,full:false}.id());
+        if smoke { w.set_block_quiet(p+IVec3::new(0,-2,0),CAMPFIRE_LIT); }
+        for _ in 0..3 {assert!(w.bees.add_inside_qa(p));}
+        let mut outside=w.bees.bees[2];
+        outside.phase=Phase::Seek;
+        outside.pos=Vec3::new(10.5,160.5,8.5);
+        w.bees.bees[2]=outside;
+        // Another nearby bee not associated with this hive should not
+        // receive anger either; preserve phase/identity when breaking Silk.
+        let other=p+IVec3::new(3,0,0);
+        w.set_block_quiet(other,HivePose{nest:false,facing:0,full:false}.id());
+        assert!(w.bees.add_inside_qa(other));
+        w.bees.bees[3].phase=Phase::Seek;
+        let nearby=w.bees.bees[3];
+        let mut store=HiveBundles::default();
+        let stack=extract(&mut w,p,&mut store,&items).unwrap();
+        assert!(w.get_block(p).is_air());
+        assert_eq!(store.get(stack.hive_payload.unwrap()).unwrap().bees.len(),2);
+        let mut expected=outside;expected.hive=None;
+        assert_eq!(w.bees.bees,[expected,nearby]);
+        // Normal destruction still releases occupant(s) and reacts to
+        // smoke, including group anger for the now detached nearby bee.
+        w.set_block_quiet(other,AIR);
+        assert_eq!(w.bees.bees[0].phase,Phase::Angry);
+        assert!(w.bees.bees.iter().all(|b|b.hive.is_none()));
+    }
+    println!("HIVE_SILK_NO_GROUP_ANGER_OK smoke_variants=2 normal_anger=2 preserved_nearby=2");
+}

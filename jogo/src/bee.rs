@@ -138,7 +138,10 @@ impl Colony{
     /// Remoção normal libera ocupantes; Silk Touch com abelhas deve ser
     /// recusado na QA até as pilhas suportarem o componente minecraft:bees.
     pub fn remove(&mut self,w:&World,p:IVec3,angry:bool){
-        self.hives.remove(&p);
+        // Silk Touch already detached the colony and transferred its
+        // contents before removing the voxel. A second removal is not
+        // a new attack and must not anger unrelated nearby bees.
+        if self.hives.remove(&p).is_none() { return; }
         self.hive_names.remove(&p);
         // Fogueira acesa embaixo acalma também ao quebrar o ninho
         // (fumaça); sem ela, ocupantes, associadas e o grupo perto

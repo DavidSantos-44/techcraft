@@ -64,6 +64,7 @@ pub fn gerar(seed: u64, chunk: &mut Chunk) {
             }
             let h = hash_region(plano, (x, z), 47);
             if let Some(teto) = galeria {
+                chunk.cidade_qa=true;
                 for y in -1..=teto {
                     let id = if y < 0 || y == teto {
                         DEEPSLATE
@@ -92,6 +93,7 @@ pub fn gerar(seed: u64, chunk: &mut Chunk) {
             if r > borda {
                 continue;
             }
+            chunk.cidade_qa=true;
             let altura = if r <= 30 {
                 19
             } else {

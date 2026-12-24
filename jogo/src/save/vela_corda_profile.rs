@@ -251,16 +251,11 @@ mod tests {
         base
     }
 
-    /// Sob qa-camaras o CAM1 envolve tudo; devolve o arquivo de
-    /// dentro dele (sem a feature, o próprio arquivo).
-    fn sem_camaras(bytes: &[u8]) -> Vec<u8> {
-        #[cfg(feature = "qa-camaras")]
-        {
-            assert_eq!(save_version_of(bytes), Some(u32::from_le_bytes(*b"CAM1")));
-            let n = u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize;
-            return bytes[16..16 + n].to_vec();
-        }
-        #[cfg(not(feature = "qa-camaras"))]
+    // This fixture owns no chamber nor ancient-city claims. Enabling
+    // either QA feature must leave the exact normal envelope intact.
+    fn comum_sem_qa(bytes: &[u8]) -> Vec<u8> {
+        assert_ne!(save_version_of(bytes), Some(u32::from_le_bytes(*b"CAM1")));
+        assert_ne!(save_version_of(bytes), Some(u32::from_le_bytes(*b"CTS1")));
         bytes.to_vec()
     }
 
@@ -274,7 +269,7 @@ mod tests {
         // Sem cor/corda, sem enfeite e sem allay: legado, nenhum
         // envelope novo (nem v113, nem v114, nem v115).
         let limpo = World::new(4242);
-        let legado = sem_camaras(&game_to_bytes(&limpo, Some(&plain), &empty));
+        let legado = comum_sem_qa(&game_to_bytes(&limpo, Some(&plain), &empty));
         for v in [SAVE_VERSION_RESTANTES, trim_profile::VERSION, SAVE_VERSION_VELA_CORDA] {
             assert_ne!(save_version_of(&legado), Some(v), "legado sem v{v}");
         }
@@ -321,8 +316,8 @@ mod tests {
         let player = PlayerSave::new(eye, 0.0, 0.0, eye, survival);
 
         let bytes = game_to_bytes(&world, Some(&player), &empty);
-        // Ordem fora -> dentro: (CAM1) -> v115 -> v114 -> v113.
-        let sem_cam = sem_camaras(&bytes);
+        // Ordem fora -> dentro: v115 -> v114 -> v113, sem claim QA.
+        let sem_cam = comum_sem_qa(&bytes);
         assert_eq!(save_version_of(&sem_cam), Some(SAVE_VERSION_VELA_CORDA));
         assert_eq!(inner_version(&sem_cam), trim_profile::VERSION);
         let sem_vela = strip_envelope(&sem_cam);

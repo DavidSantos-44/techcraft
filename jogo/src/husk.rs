@@ -50,6 +50,69 @@ pub fn hunger_ticks_without_regional_clock(applied_damage:bool,unarmed:bool,diff
     match difficulty{Peaceful=>0,Easy=>140,Normal=>280,Hard=>420}
 }
 
+/// Certified early-world interval only. Until day 72,000 age and moon
+/// bonuses are zero; occupation cannot exceed total simulated ticks.
+/// We use the existing Java regional function at both extrema and
+/// return a duration only when the floor is invariant. No assumed
+/// chunk membership, no guessed occupation and no late-world fallback.
+pub fn hunger_ticks_fresh_bounds(applied:bool,unarmed:bool,difficulty:crate::shell::Difficulty,
+    age_upper:u64,occupation_upper:u64)->Option<u32>{
+    if !applied||!unarmed{return Some(0);}
+    if age_upper>72_000||occupation_upper>72_000{return None;}
+    let lo=crate::phantom_attempt::java_regional_difficulty_at(difficulty,0,Some(0));
+    let hi=crate::phantom_attempt::java_regional_difficulty_at(difficulty,age_upper,Some(occupation_upper));
+    let a=hunger_ticks(true,true,Some(lo));let b=hunger_ticks(true,true,Some(hi));
+    (a==b).then_some(a)
+}
+
+/// In-memory evidence starts only at an admitted fresh-world creation.
+/// The conservative bound double-counts visual age plus simulation time,
+/// including sleep/day-length differences, rather than map accelerated
+/// sunlight to precise Java occupation. Any uncertain reset expires it.
+#[cfg(any(test,feature="qa-husk-fresh-evidence"))]
+#[derive(Clone,Debug)]
+pub(crate) struct FreshBound{
+    elapsed:std::time::Duration,
+    visual_seen:u64,
+    valid:bool,
+}
+#[cfg(any(test,feature="qa-husk-fresh-evidence"))]
+impl FreshBound{
+    fn visual_upper(day:u64,phase:f32)->Option<u64>{
+        if !phase.is_finite()||!(0.0..1.0).contains(&phase){return None;}
+        day.checked_mul(24_000)?.checked_add((f64::from(phase)*24_000.).ceil()as u64)
+    }
+    pub(crate) fn new(day:u64,phase:f32)->Option<Self>{
+        if day!=0{return None;}
+        Some(Self{elapsed:std::time::Duration::ZERO,visual_seen:Self::visual_upper(day,phase)?,valid:true})
+    }
+    pub(crate) fn invalidate(&mut self){self.valid=false;}
+    pub(crate) fn observe(&mut self,dt:f32,day:u64,phase:f32){
+        if !self.valid{return;}
+        let Some(visual)=Self::visual_upper(day,phase)else{self.invalidate();return;};
+        if visual<self.visual_seen{self.invalidate();return;}
+        self.visual_seen=visual;
+        let Ok(duration)=std::time::Duration::try_from_secs_f32(dt)else{self.invalidate();return;};
+        let Some(elapsed)=self.elapsed.checked_add(duration)else{self.invalidate();return;};
+        self.elapsed=elapsed;
+        if self.bounds(day,phase).is_none(){self.invalidate();}
+    }
+    fn bounds(&self,day:u64,phase:f32)->Option<(u64,u64)>{
+        if !self.valid{return None;}
+        let visual=Self::visual_upper(day,phase)?;
+        if visual<self.visual_seen{return None;}
+        // Round up and allow a partial 20-Hz tick. A chunk receives at
+        // most one occupation increment per world tick in the Java rule.
+        let occupation=u64::try_from(self.elapsed.as_nanos().div_ceil(50_000_000)).ok()?.checked_add(1)?;
+        let age=visual.checked_add(occupation)?;
+        (age<=72_000&&occupation<=72_000).then_some((age,occupation))
+    }
+    pub(crate) fn duration(&self,difficulty:crate::shell::Difficulty,day:u64,phase:f32)->Option<u32>{
+        let (age,occupation)=self.bounds(day,phase)?;
+        hunger_ticks_fresh_bounds(true,true,difficulty,age,occupation)
+    }
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -237,4 +300,31 @@ fn husk_local_zombie_loot_player_gate(){
     }
     assert!(count>0);
     println!("HUSK_LOCAL_LOOT_OK seeds=1024 player_gate=1 rare_pool=1");
+}
+
+#[cfg(test)]
+#[test]
+fn husk_fresh_bound_is_exact_only_over_proven_interval(){
+    use crate::shell::Difficulty::*;
+    for (mode,expect)in [(Peaceful,0),(Easy,0),(Normal,140),(Hard,280)]{
+        for age in [0,1,24_000,48_000,72_000]{
+            for occ in [0,1,150,24_000,48_000,72_000]{
+                assert_eq!(hunger_ticks_fresh_bounds(true,true,mode,age,occ),Some(expect));
+                let actual=crate::phantom_attempt::java_regional_difficulty_at(mode,age,Some(occ));
+                assert_eq!(hunger_ticks(true,true,Some(actual)),expect);
+            }
+        }
+        assert_eq!(hunger_ticks_fresh_bounds(true,true,mode,72_001,0),None);
+        assert_eq!(hunger_ticks_fresh_bounds(true,true,mode,0,72_001),None);
+    }
+    assert_eq!(hunger_ticks_fresh_bounds(false,true,Hard,0,0),Some(0));assert_eq!(hunger_ticks_fresh_bounds(true,false,Hard,0,0),Some(0));
+    let mut fresh=FreshBound::new(0,0.08).unwrap();assert_eq!(fresh.duration(Normal,0,0.08),Some(140));
+    fresh.observe(0.05,0,0.08);assert_eq!(fresh.duration(Hard,1,0.),Some(280));
+    assert_eq!(fresh.duration(Normal,3,0.),None);
+    fresh.observe(0.05,0,0.07);assert_eq!(fresh.duration(Normal,0,0.08),None);
+    assert!(FreshBound::new(1,0.07).is_none());
+    let mut fresh=FreshBound::new(0,0.).unwrap();fresh.observe(f32::NAN,0,0.);assert_eq!(fresh.duration(Normal,0,0.),None);
+    let mut fresh=FreshBound::new(0,0.).unwrap();fresh.observe(3600.,0,0.);assert_eq!(fresh.duration(Normal,0,0.),None);
+    let mut fresh=FreshBound::new(0,0.).unwrap();fresh.invalidate();assert_eq!(fresh.duration(Normal,0,0.),None);
+    println!("HUSK_FRESH_BOUND_OK points=120 early_easy=0 normal=140 hard=280 unknown=none blocked=0 backward=refused expired=refused");
 }

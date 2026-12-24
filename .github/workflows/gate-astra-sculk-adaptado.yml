@@ -1,7 +1,7 @@
 name: "TechCraft: readapta origem e avisos da Cidade Ancestral (QA)"
 on:
   push:
-    branches: ['dot/qa-astra-sculk-adaptado']
+    branches: ['dot/qa-astra-sculk-adaptado', 'dot/qa-astra-sculk-scope', 'dot/qa-muse26-reconcile']
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,7 +34,22 @@ jobs:
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch 'SCULK_ORIGIN_SAVE_OK natural=1 placed=2 warning3=1 fourth=1 local90=1 cooldown_reopened=163 reposed=1 reopens=2') -or
-            -not ($out -cmatch 'SCULK_CTS1_ORIGIN_OK legacy_fail_closed=1 corrupt6=1 removed=1 replacement=1')) {throw 'Proveniência e retomada CTS1 não comprovadas'}
+            -not ($out -cmatch 'SCULK_CTS1_ORIGIN_OK legacy_fail_closed=1 corrupt6=1 removed=1 replacement=1') -or
+            -not ($out -cmatch 'SCULK_SCOPE_OK explicit=1 normal=1 bare_refused=5 carriers=3 loot_control=1 mixed=1')) {throw 'Proveniência e retomada CTS1 não comprovadas'}
+      - name: Geração e bytes comuns com e sem Cidade (CAM1 fixa)
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_QA_CIDADE_COMMON_OUT = "$env:RUNNER_TEMP/sculk-on.bin"
+          cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral --lib cidade_escopo_comum_bytes_e_geracao -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Cidade ON falhou'}
+          $env:TECHCRAFT_QA_CIDADE_COMMON_OUT = "$env:RUNNER_TEMP/sculk-off.bin"
+          cargo +stable test --locked --features qa-camaras --lib cidade_escopo_comum_bytes_e_geracao -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Cidade OFF falhou'}
+          Remove-Item Env:TECHCRAFT_QA_CIDADE_COMMON_OUT
+          $a=(Get-FileHash "$env:RUNNER_TEMP/sculk-on.bin" -Algorithm SHA256).Hash
+          $b=(Get-FileHash "$env:RUNNER_TEMP/sculk-off.bin" -Algorithm SHA256).Hash
+          if ($a -cne $b) {throw 'Mundo comum mudou com Cidade'}
+          Write-Output "SCULK_COMMON_BYTE_IDENTITY $a"
       - name: Entrada real de grito no App
         shell: pwsh
         run: |

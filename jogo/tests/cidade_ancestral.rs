@@ -40,7 +40,7 @@ fn pista() -> World {
 fn natural_no_mundo(w:&mut World)->IVec3 {
     let c=centro(w.seed,0,0);let p=c+IVec3::new(3,1,9);
     let cp=ChunkPos::from_world(p.x,p.z);
-    w.insert_chunk(jogo_voxel::generation::generate_chunk(w.seed,cp));
+    w.insert_chunk(jogo_voxel::generation::generate_cidade_qa_chunk(w.seed,cp));
     assert_eq!(w.get_block(p),GRITADOR);
     assert!(w.gritador_natural(p));
     assert!(Guardiao::nascer(w,p).is_some());

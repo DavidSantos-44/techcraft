@@ -2174,7 +2174,7 @@ mod family_generic_dispenser_tests{
     use super::*;
     use crate::{item::*,block::{AIR,DIRT}};
     // Independent fixture IDs: palette 689–719 (white wool is old ID),
-    // the 31 registered non-water drink variants, and only the actual
+    // the 31 original proven non-water drink variants, and only the actual
     // 19 Java 1.21.1 discs when their local feature exists.
     pub(super) fn expected_variants()->Vec<ItemId>{
         let mut out:Vec<_>=(689..=719).map(ItemId).collect();
@@ -2197,8 +2197,12 @@ mod family_generic_dispenser_tests{
         for c in crate::dye_palette::DyeColor::ALL{
             assert!(variants.contains(&c.dye()));if c!=crate::dye_palette::DyeColor::White{assert!(variants.contains(&c.wool()));}
         }
-        let drink:Vec<_>=crate::alchemy::all_potions().into_iter().filter(|s|!s.splash&&s.kind!=crate::alchemy::PotionKind::Water)
+        let all_drink:Vec<_>=crate::alchemy::all_potions().into_iter().filter(|s|!s.splash&&s.kind!=crate::alchemy::PotionKind::Water)
             .map(crate::alchemy::potion_item).collect();
+        assert_eq!(all_drink.len(),31+3);
+        let turtle_drink=[ItemId(2604),ItemId(2606),ItemId(2608)];
+        assert_eq!(all_drink.iter().copied().filter(|id|!variants.contains(id)).collect::<Vec<_>>(),turtle_drink);
+        let drink:Vec<_>=all_drink.into_iter().filter(|id|!turtle_drink.contains(id)).collect();
         assert_eq!(drink.len(),31);assert!(drink.iter().all(|id|variants.contains(id)));
         #[cfg(feature="experimental-jukebox")]
         assert_eq!(crate::jukebox::DISC_NAMES,["13","cat","blocks","chirp","far","mall","mellohi","stal","strad",
@@ -2238,7 +2242,11 @@ mod family_generic_dispenser_tests{
         }
         assert_eq!(dirt_potions,186);assert_eq!(expected.len(),variants.len()*6);
         // All actual arremessáveis remain specialized/unimplemented.
-        let splash:Vec<_>=crate::alchemy::all_potions().into_iter().filter(|s|s.splash).map(crate::alchemy::potion_item).collect();
+        let all_splash:Vec<_>=crate::alchemy::all_potions().into_iter().filter(|s|s.splash).map(crate::alchemy::potion_item).collect();
+        assert_eq!(all_splash.len(),32+3);
+        let turtle_splash=[ItemId(2605),ItemId(2607),ItemId(2609)];
+        assert_eq!(all_splash.iter().copied().filter(|id|id.0>=2600).collect::<Vec<_>>(),turtle_splash);
+        let splash:Vec<_>=all_splash.into_iter().filter(|id|!turtle_splash.contains(id)).collect();
         assert_eq!(splash.len(),32);
         for id in splash.iter().copied().chain(std::iter::once(ITEM_WATER_BOTTLE)){
             assert!(!dispenser::verified_generic_ejection(id));
@@ -2294,6 +2302,84 @@ mod family_generic_dispenser_tests{
         for _ in 0..8{a.tick_scoped_redstone(0.05);}assert_eq!(a.drops,final_drops);
         println!("DISPENSER_GENERIC_FAMILIES_APP_OK prior=252 total={} dyes=16 colored_wool=15 drinks=31 discs={} faces=6 pulses={} dirt_potions=186 splash_retained=32 water_retained=1 disc_no_insert={} pending=6 drops={} reopens=2 duplicate=0",
             252+variants.len(),discs,variants.len()*6,u8::from(discs>0),a.drops.len());
+    }
+
+    #[test]
+    fn turtle_master_drinks_eject_six_faces_and_keep_splash_v116() {
+        let mut a=App::build(AudioEngine::silent_for_test);
+        a.base_seed=33301;a.world=World::new(33301);a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;
+        a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+        a.player=Player::new(Vec3::new(13.5,150.,13.5));
+        // Exact IDs from the new separate turtle-master catalog. Same
+        // PotionItem (not water) uses the already-audited default ejection.
+        // Splash remains a specialized path and is not made generic.
+        let drink=[ItemId(2604),ItemId(2606),ItemId(2608)];
+        let splash=[ItemId(2605),ItemId(2607),ItemId(2609)];
+        let p=IVec3::new(8,150,8);
+        let install=|a:&mut App,pos:IVec3,f:u8,stack:ItemStack|{
+            let d=crate::observer::offset(f);let side=IVec3::new(0,0,-1);
+            let lever=pos+if d==side{IVec3::new(1,0,0)}else{side};
+            a.world.set_block_quiet(pos+d,DIRT);
+            a.world.set_block_quiet(pos,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:f,triggered:false}));
+            a.world.set_block_quiet(lever,LEVER_OFF);
+            a.world.dispensers.inventories.get_mut(&pos).unwrap().slots[0]=Some(stack);
+            assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));a.tick_scoped_redstone(0.);
+            assert!(a.world.dispensers.records().any(|(p,left,k)|p==pos&&left==200_000&&k==Kind::Dispenser));
+            lever
+        };
+        let reset=|a:&mut App,lever:IVec3|{assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(false));a.tick_scoped_redstone(0.);a.world.set_block_quiet(lever,AIR);};
+        let mut expected=Vec::new();
+        for (ids,admit) in [(drink,true),(splash,false)]{
+            for id in ids{
+                let spec=crate::alchemy::potion_spec(id).unwrap();
+                assert_eq!(spec.kind,crate::alchemy::PotionKind::MestreTartaruga);
+                assert_eq!(spec.splash,!admit);
+                assert_eq!(a.items.max_stack(id),1);
+                assert_eq!(dispenser::verified_generic_ejection(id),admit);
+                for facing in 0..6{
+                    let stack=ItemStack{name:ItemName::new(&format!("QA tartaruga {} f{facing}",id.0)),..ItemStack::new(&a.items,id,1)};
+                    let lever=install(&mut a,p,facing,stack);
+                    for _ in 0..3{a.tick_scoped_redstone(0.05);assert_eq!(a.drops,expected);assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(stack));}
+                    let mut next=a.world.dispensers.clone();next.advance(0.05);
+                    let want=dispenser::ejection(stack,p,facing,next.random(a.world.seed,p));
+                    a.tick_scoped_redstone(0.05);
+                    if admit{expected.push(want);assert!(a.world.dispensers.inventories[&p].slots[0].is_none());}
+                    else{assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(stack));}
+                    assert_eq!(a.drops,expected);
+                    assert_eq!(a.world.get_block(p+crate::observer::offset(facing)),DIRT);
+                    assert!(a.endgame.projectiles.is_empty());reset(&mut a,lever);
+                }
+            }
+        }
+        assert_eq!(expected.len(),18);
+        let mut pending=Vec::new();
+        for (i,id) in drink.into_iter().enumerate(){
+            let at=IVec3::new(4+i as i32*4,150,4);
+            let facing=(i*2) as u8;
+            let stack=ItemStack{name:ItemName::new(&format!("QA tartaruga pendente {i}")),..ItemStack::new(&a.items,id,1)};
+            install(&mut a,at,facing,stack);pending.push((at,facing,stack));
+        }
+        for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.drops,expected);
+        let dir=std::env::temp_dir().join(format!("tc-turtle-drinks-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-turtle-drinks".into(),dir,save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+        let bytes=std::fs::read(&path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(116));
+        assert_eq!(&bytes[bytes.len()-8..bytes.len()-4],b"TARF");
+        assert_eq!(u32::from_le_bytes(bytes[bytes.len()-12..bytes.len()-8].try_into().unwrap()),70);
+        a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry.clone());a.eco=None;
+        assert_eq!(a.drops,expected);
+        for &(at,_,stack) in &pending{assert_eq!(a.world.dispensers.inventories[&at].slots[0],Some(stack));}
+        a.tick_scoped_redstone(0.05);assert_eq!(a.drops,expected);
+        a.tick_scoped_redstone(0.05);assert_eq!(a.drops.len(),21);
+        for &(at,facing,stack) in &pending{assert!(a.world.dispensers.inventories[&at].slots[0].is_none());
+            let origin=dispenser::ejection(stack,at,facing,0).pos;assert_eq!(a.drops.iter().filter(|d|d.stack==stack&&d.pos==origin).count(),1);}
+        assert_eq!(&a.drops[..18],expected.as_slice());let final_drops=a.drops.clone();
+        assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();a.current_world=Some(entry);a.eco=None;
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}assert_eq!(a.drops,final_drops);
+        println!("DISPENSER_TURTLE_DRINKS_APP_OK new_drinks=3 faces=6 ejected=18 splash_retained=18 pending=3 reopens=2 v116=1 duplicate=0");
     }
 }
 

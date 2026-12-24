@@ -5,7 +5,7 @@ use jogo_voxel::{
         ruinas::{baus, centro},
         FRAGMENTO, GRITADOR, ITEM_GRITADOR, ITEM_SENSOR, SENSOR,
     },
-    generation::generate_chunk,
+    generation::generate_cidade_qa_chunk,
     item::*,
     math::{IVec3, Vec3},
     save::{load_game, save_game_extras, PlayerSave, SaveExtras},
@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut chunks = Vec::new();
     for x in -2..=2 {
         for z in -2..=2 {
-            let mut chunk = generate_chunk(seed, cp.offset(x, z));
+            let mut chunk = generate_cidade_qa_chunk(seed, cp.offset(x, z));
             chunk.edited = true;
             chunks.push(chunk)
         }

@@ -64,10 +64,10 @@ impl Instrument {
 /// e bloco/tijolos de resina são BaseDrum na JE (bloco é Flute na BE).
 fn instrument_by_name(name:&str)->Option<Instrument>{
     Some(match name{
-        "acacia_leaves"|"activator_rail"|"air"|"cake"|"brown_mushroom"|"red_mushroom"|"pumpkin_stem"|"flower_pot"|"shulker_box"|"anvil"|"beetroots"|"brewing_stand"|"cactus"|"carrots"|"carved_pumpkin"|"cauldron"|"chain"|"chipped_anvil"|"chorus_flower"|"chorus_plant"|"comparator"|"copper_block"|"crimson_fungus"|"warped_fungus"|"bamboo_sapling"|"podzol"|"birch_leaves"|"birch_sapling"|"damaged_anvil"|"dandelion"|"dark_oak_leaves"|"dead_bush"|"detector_rail"|"diamond_block"|"dirt"|"dirt_path"|"dragon_egg"|"dragon_head"|"dragon_wall_head"|"end_gateway"|"end_portal"|"end_rod"|"farmland"|"fire"|"grass_block"|"grindstone"|"honey_block"|"honeycomb_block"|"hopper"|"ice"|"jack_o_lantern"|"jungle_leaves"|"ladder"|"lantern"|"soul_lantern"|"cobweb"|"lava"|"lever"|"melon"|"melon_stem"|"nether_portal"|"nether_wart"|"nether_wart_block"|"oak_leaves"|"oak_sapling"|"piston"|"piston_head"|"poppy"|"potatoes"|"potted_acacia_sapling"|"potted_allium"|"potted_azalea"|"potted_azure_bluet"|"potted_bamboo"|"potted_birch_sapling"|"potted_blue_orchid"|"potted_brown_mushroom"|"potted_cactus"|"potted_cherry_sapling"|"potted_cornflower"|"potted_crimson_fungus"|"potted_crimson_roots"|"potted_dandelion"|"potted_dark_oak_sapling"|"potted_dead_bush"|"potted_fern"|"potted_flowering_azalea"|"potted_jungle_sapling"|"potted_lily_of_the_valley"|"potted_mangrove_propagule"|"potted_oak_sapling"|"potted_orange_tulip"|"potted_oxeye_daisy"|"potted_pink_tulip"|"potted_poppy"|"potted_red_mushroom"|"potted_red_tulip"|"potted_spruce_sapling"|"potted_torchflower"|"potted_warped_fungus"|"potted_warped_roots"|"potted_white_tulip"|"potted_wither_rose"|"powered_rail"|"rail"|"red_bed"|"redstone_block"|"redstone_lamp"|"redstone_torch"|"redstone_wire"|"repeater"|"short_grass"|"snow"|"snow_block"|"soul_fire"|"spruce_leaves"|"stone_button"|"sugar_cane"|"tall_grass"|"tnt"|"torch"|"water"|"water_cauldron"|"wheat"|"wither_skeleton_skull"|"iron_bars"|"pale_oak_leaves"|"pale_moss_block"|"sniffer_egg"|"torchflower_crop"|"pitcher_crop"|"red_carpet"|"decorated_pot"|"packed_mud"|"coarse_dirt"|"mud"|"ancient_debris"|"candle"|"candle_cake"|"blue_orchid"|"allium"|"red_tulip"|"orange_tulip"|"white_tulip"|"pink_tulip"|"oxeye_daisy"|"cornflower"|"lily_of_the_valley"|"wither_rose"|"azure_bluet"|"turtle_egg"|"seagrass"|"exposed_copper"|"weathered_copper"|"oxidized_copper"|"cut_copper"|"exposed_cut_copper"|"weathered_cut_copper"|"oxidized_cut_copper"|"copper_grate"|"exposed_copper_grate"|"weathered_copper_grate"|"oxidized_copper_grate"|"copper_bulb"|"exposed_copper_bulb"|"weathered_copper_bulb"|"oxidized_copper_bulb"|"copper_door"|"exposed_copper_door"|"weathered_copper_door"|"oxidized_copper_door"|"copper_trapdoor"|"exposed_copper_trapdoor"|"weathered_copper_trapdoor"|"oxidized_copper_trapdoor"|"lightning_rod"|"raw_copper_block"=>Instrument::Harp,
-        "acacia_log"|"bamboo"|"bamboo_block"|"bamboo_planks"|"bamboo_mosaic"|"scaffolding"|"birch_log"|"birch_planks"|"bee_nest"|"beehive"|"barrel"|"bookshelf"|"campfire"|"chest"|"composter"|"crafting_table"|"crimson_stem"|"dark_oak_log"|"dark_oak_planks"|"dark_oak_slab"|"dark_oak_stairs"|"jukebox"|"jungle_log"|"lectern"|"note_block"|"oak_door"|"oak_fence"|"oak_fence_gate"|"oak_hanging_sign"|"oak_log"|"oak_planks"|"oak_sign"|"oak_slab"|"oak_stairs"|"oak_trapdoor"|"oak_wall_hanging_sign"|"oak_wall_sign"|"spruce_log"|"spruce_planks"|"stripped_oak_log"|"pale_oak_log"|"stripped_pale_oak_log"|"pale_oak_wood"|"stripped_pale_oak_wood"|"pale_oak_planks"|"pale_oak_stairs"|"pale_oak_slab"|"pale_oak_fence"|"pale_oak_fence_gate"|"pale_oak_door"|"pale_oak_trapdoor"|"pale_oak_sign"|"pale_oak_wall_sign"|"white_banner"|"smithing_table"|"pale_oak_pressure_plate"=>Instrument::Bass,
+        "acacia_leaves"|"activator_rail"|"air"|"cake"|"brown_mushroom"|"red_mushroom"|"pumpkin_stem"|"flower_pot"|"shulker_box"|"anvil"|"beetroots"|"brewing_stand"|"cactus"|"carrots"|"carved_pumpkin"|"cauldron"|"chain"|"chipped_anvil"|"chorus_flower"|"chorus_plant"|"comparator"|"copper_block"|"crimson_fungus"|"warped_fungus"|"bamboo_sapling"|"podzol"|"birch_leaves"|"birch_sapling"|"damaged_anvil"|"dandelion"|"dark_oak_leaves"|"dead_bush"|"detector_rail"|"diamond_block"|"dirt"|"dirt_path"|"dragon_egg"|"dragon_head"|"dragon_wall_head"|"end_gateway"|"end_portal"|"end_rod"|"farmland"|"fire"|"grass_block"|"grindstone"|"honey_block"|"honeycomb_block"|"hopper"|"ice"|"jack_o_lantern"|"jungle_leaves"|"ladder"|"lantern"|"soul_lantern"|"cobweb"|"lava"|"lever"|"melon"|"melon_stem"|"nether_portal"|"nether_wart"|"nether_wart_block"|"oak_leaves"|"oak_sapling"|"piston"|"piston_head"|"poppy"|"potatoes"|"potted_acacia_sapling"|"potted_allium"|"potted_azalea"|"potted_azure_bluet"|"potted_bamboo"|"potted_birch_sapling"|"potted_blue_orchid"|"potted_brown_mushroom"|"potted_cactus"|"potted_cherry_sapling"|"potted_cornflower"|"potted_crimson_fungus"|"potted_crimson_roots"|"potted_dandelion"|"potted_dark_oak_sapling"|"potted_dead_bush"|"potted_fern"|"potted_flowering_azalea"|"potted_jungle_sapling"|"potted_lily_of_the_valley"|"potted_mangrove_propagule"|"potted_oak_sapling"|"potted_orange_tulip"|"potted_oxeye_daisy"|"potted_pink_tulip"|"potted_poppy"|"potted_red_mushroom"|"potted_red_tulip"|"potted_spruce_sapling"|"potted_torchflower"|"potted_warped_fungus"|"potted_warped_roots"|"potted_white_tulip"|"potted_wither_rose"|"powered_rail"|"rail"|"red_bed"|"redstone_block"|"redstone_lamp"|"redstone_torch"|"redstone_wire"|"repeater"|"short_grass"|"snow"|"snow_block"|"soul_fire"|"spruce_leaves"|"stone_button"|"sugar_cane"|"tall_grass"|"tnt"|"torch"|"water"|"water_cauldron"|"wheat"|"wither_skeleton_skull"|"iron_bars"|"pale_oak_leaves"|"pale_moss_block"|"sniffer_egg"|"torchflower_crop"|"pitcher_crop"|"red_carpet"|"decorated_pot"|"packed_mud"|"coarse_dirt"|"mud"|"ancient_debris"|"candle"|"candle_cake"|"blue_orchid"|"allium"|"red_tulip"|"orange_tulip"|"white_tulip"|"pink_tulip"|"oxeye_daisy"|"cornflower"|"lily_of_the_valley"|"wither_rose"|"azure_bluet"|"turtle_egg"|"seagrass"|"exposed_copper"|"weathered_copper"|"oxidized_copper"|"cut_copper"|"exposed_cut_copper"|"weathered_cut_copper"|"oxidized_cut_copper"|"copper_grate"|"exposed_copper_grate"|"weathered_copper_grate"|"oxidized_copper_grate"|"copper_bulb"|"exposed_copper_bulb"|"weathered_copper_bulb"|"oxidized_copper_bulb"|"copper_door"|"exposed_copper_door"|"weathered_copper_door"|"oxidized_copper_door"|"copper_trapdoor"|"exposed_copper_trapdoor"|"weathered_copper_trapdoor"|"oxidized_copper_trapdoor"|"lightning_rod"|"chiseled_copper"|"sculk_vein"|"sculk_sensor"|"sculk_shrieker"|"sculk_catalyst"|"bell"|"bamboo"|"scaffolding"=>Instrument::Harp,
+        "acacia_log"|"bamboo_block"|"bamboo_planks"|"bamboo_mosaic"|"birch_log"|"birch_planks"|"bee_nest"|"beehive"|"barrel"|"bookshelf"|"campfire"|"chest"|"composter"|"crafting_table"|"crimson_stem"|"dark_oak_log"|"dark_oak_planks"|"dark_oak_slab"|"dark_oak_stairs"|"jukebox"|"jungle_log"|"lectern"|"note_block"|"oak_door"|"oak_fence"|"oak_fence_gate"|"oak_hanging_sign"|"oak_log"|"oak_planks"|"oak_sign"|"oak_slab"|"oak_stairs"|"oak_trapdoor"|"oak_wall_hanging_sign"|"oak_wall_sign"|"spruce_log"|"spruce_planks"|"stripped_oak_log"|"pale_oak_log"|"stripped_pale_oak_log"|"pale_oak_wood"|"stripped_pale_oak_wood"|"pale_oak_planks"|"pale_oak_stairs"|"pale_oak_slab"|"pale_oak_fence"|"pale_oak_fence_gate"|"pale_oak_door"|"pale_oak_trapdoor"|"pale_oak_sign"|"pale_oak_wall_sign"|"white_banner"|"smithing_table"|"pale_oak_pressure_plate"=>Instrument::Bass,
         "beacon"|"glass"|"magenta_stained_glass"|"tinted_glass"|"sea_lantern"=>Instrument::Hat,
-        "bedrock"|"coal_ore"|"cobblestone"|"cobblestone_stairs"|"cobblestone_wall"|"copper_ore"|"deepslate"|"deepslate_coal_ore"|"deepslate_copper_ore"|"deepslate_diamond_ore"|"deepslate_emerald_ore"|"deepslate_gold_ore"|"deepslate_iron_ore"|"deepslate_lapis_ore"|"deepslate_redstone_ore"|"diamond_ore"|"dispenser"|"dropper"|"emerald_ore"|"enchanting_table"|"end_portal_frame"|"ender_chest"|"end_stone"|"end_stone_bricks"|"furnace"|"gold_ore"|"iron_ore"|"lapis_ore"|"magma_block"|"mossy_cobblestone"|"nether_bricks"|"nether_quartz_ore"|"netherrack"|"observer"|"obsidian"|"purpur_block"|"purpur_pillar"|"purpur_slab"|"purpur_stairs"|"quartz_block"|"redstone_ore"|"sandstone"|"smoker"|"smooth_stone"|"smooth_stone_slab"|"spawner"|"stone"|"stone_bricks"|"stone_pressure_plate"|"stone_slab"|"smooth_basalt"|"calcite"|"dripstone_block"|"pointed_dripstone"|"blackstone"|"polished_blackstone"|"polished_blackstone_bricks"|"cracked_polished_blackstone_bricks"|"chiseled_polished_blackstone"|"basalt"|"gilded_blackstone"|"prismarine"|"prismarine_bricks"|"dark_prismarine"|"resin_bricks"|"resin_brick_stairs"|"resin_brick_slab"|"resin_brick_wall"|"crying_obsidian"|"mossy_stone_bricks"|"chiseled_stone_bricks"|"creaking_heart"|"chiseled_sandstone"|"cut_sandstone"|"smooth_sandstone"|"cracked_stone_bricks"|"orange_terracotta"|"blue_terracotta"|"mud_bricks"|"terracotta"|"cobbled_deepslate"|"resin_block"=>Instrument::BaseDrum,
+        "bedrock"|"coal_ore"|"cobblestone"|"cobblestone_stairs"|"cobblestone_wall"|"copper_ore"|"deepslate"|"deepslate_coal_ore"|"deepslate_copper_ore"|"deepslate_diamond_ore"|"deepslate_emerald_ore"|"deepslate_gold_ore"|"deepslate_iron_ore"|"deepslate_lapis_ore"|"deepslate_redstone_ore"|"diamond_ore"|"dispenser"|"dropper"|"emerald_ore"|"enchanting_table"|"end_portal_frame"|"ender_chest"|"end_stone"|"end_stone_bricks"|"furnace"|"gold_ore"|"iron_ore"|"lapis_ore"|"magma_block"|"mossy_cobblestone"|"nether_bricks"|"nether_quartz_ore"|"netherrack"|"observer"|"obsidian"|"purpur_block"|"purpur_pillar"|"purpur_slab"|"purpur_stairs"|"quartz_block"|"redstone_ore"|"sandstone"|"smoker"|"smooth_stone"|"smooth_stone_slab"|"spawner"|"stone"|"stone_bricks"|"stone_pressure_plate"|"stone_slab"|"smooth_basalt"|"calcite"|"dripstone_block"|"pointed_dripstone"|"blackstone"|"polished_blackstone"|"polished_blackstone_bricks"|"cracked_polished_blackstone_bricks"|"chiseled_polished_blackstone"|"basalt"|"gilded_blackstone"|"prismarine"|"prismarine_bricks"|"dark_prismarine"|"resin_bricks"|"resin_brick_stairs"|"resin_brick_slab"|"resin_brick_wall"|"crying_obsidian"|"mossy_stone_bricks"|"chiseled_stone_bricks"|"creaking_heart"|"chiseled_sandstone"|"cut_sandstone"|"smooth_sandstone"|"cracked_stone_bricks"|"orange_terracotta"|"blue_terracotta"|"mud_bricks"|"terracotta"|"cobbled_deepslate"|"resin_block"|"raw_copper_block"|"polished_tuff"|"tuff_bricks"|"chiseled_tuff"|"trial_spawner"|"vault"=>Instrument::BaseDrum,
         "black_wool"|"blue_wool"|"brown_wool"|"cyan_wool"|"gray_wool"|"green_wool"|"light_blue_wool"|"light_gray_wool"|"lime_wool"|"magenta_wool"|"orange_wool"|"pink_wool"|"purple_wool"|"red_wool"|"white_wool"|"yellow_wool"=>Instrument::Guitar,
         "clay"=>Instrument::Flute,
         "cocoa"|"sweet_berry_bush"|"cave_vines"|"cave_vines_plant"|"amethyst_block"|"budding_amethyst"|"small_amethyst_bud"|"medium_amethyst_bud"|"large_amethyst_bud"|"amethyst_cluster"|"moss_block"|"moss_carpet"|"rooted_dirt"|"hanging_roots"|"azalea"|"flowering_azalea"|"azalea_leaves"|"flowering_azalea_leaves"|"big_dripleaf"|"big_dripleaf_stem"|"small_dripleaf"|"spore_blossom"|"sponge"|"wet_sponge"|"pale_moss_carpet"|"pale_hanging_moss"|"closed_eyeblossom"|"open_eyeblossom"|"pale_oak_sapling"|"pale_oak_button"|"resin_clump"=>Instrument::Harp,
@@ -138,8 +138,8 @@ fn instrument_table()->&'static [Option<Instrument>]{
             set(id,"candle_cake");
         }
         // Tartaruga (2600..=2612) e cobre completo (2900..=2982):
-        // sem nome via loot/modelo; ligação direta por família,
-        // padrão Harp como copper_block.
+        // sem nome via loot/modelo; ligação direta por família.
+        // Java 1.21.1: cobre trabalhado/oxidado Harp, bruto BaseDrum.
         for n in crate::tartaruga::EGG_FIRST.0..=crate::tartaruga::EGG_LAST.0{
             set(BlockId(n),"turtle_egg");
         }
@@ -167,9 +167,9 @@ fn instrument_table()->&'static [Option<Instrument>]{
             (crate::betula::PLANKS,"birch_planks"),
             (crate::betula::SAPLING,"birch_sapling"),
             (crate::fauna_infernal::BLOCO_FUNGO_DISTORCIDO,"warped_fungus"),
-            (crate::cerco::BLOCO_SINO,"gold_block"),
-            // Panda/bambu (3400..=3413): broto/podzol Harp,
-            // caule/andaime/madeiras de bambu Bass.
+            (crate::cerco::BLOCO_SINO,"bell"),
+            // Panda/bambu (3400..=3413): broto/caule/andaime/podzol
+            // Harp, apenas madeira bloca/tabuas/mosaico Bass.
             (crate::panda::BROTO,"bamboo_sapling"),
             (crate::panda::CAULE,"bamboo"),
             (crate::panda::CAULE_FOLHOSO,"bamboo"),
@@ -179,6 +179,28 @@ fn instrument_table()->&'static [Option<Instrument>]{
             (crate::panda::PODZOL,"podzol")]{set(id,name);}
         for n in crate::panda::ANDAIME_FIRST.0..=crate::panda::ANDAIME_LAST.0{
             set(BlockId(n),"scaffolding");
+        }
+        // Official Java server 1.21.1 defaultBlockState.instrument:
+        // all 8 oxidation/wax variants of each represented copper family
+        // are HARP. Open/lit/powered copies preserve that block property.
+        // Tuff/polished tuff/bricks/chiseled tuff and both trial
+        // spawner/vault variants are BASEDRUM. No QA IDs in the default build.
+        #[cfg(feature="qa-camaras")]
+        {
+            use crate::camara_desafio as cd;
+            let families=["chiseled_copper","copper_grate","copper_door","copper_bulb","copper_trapdoor",
+                "copper_door","copper_bulb","copper_trapdoor","copper_block","cut_copper"];
+            for i in 0..80 {set(BlockId(cd::BASE+i),families[(i/8) as usize]);}
+            for (i,name) in ["polished_tuff","tuff_bricks","chiseled_tuff","trial_spawner","vault","vault"].into_iter().enumerate(){
+                set(BlockId(cd::BASE+80+i as u16),name);
+            }
+            for i in 0..48 {set(BlockId(cd::ENERGIZADO+i),families[(i/8+2) as usize]);}
+        }
+        #[cfg(feature="qa-cidade-ancestral")]
+        {
+            use crate::cidade_ancestral as c;
+            for (id,name) in [(c::VEIA,"sculk_vein"),(c::SENSOR,"sculk_sensor"),(c::GRITADOR,"sculk_shrieker"),
+                (c::CATALISADOR,"sculk_catalyst"),(c::VELA,"candle")]{set(id,name);}
         }
         table
     })
@@ -253,7 +275,10 @@ mod tests{
             (crate::estruturas_restantes::BONE_BLOCK,Xylophone),(crate::estruturas_restantes::RED_CARPET,Harp),
             (crate::arqueologia::DECORATED_POT,Harp),(crate::ferraria::SMITHING_TABLE,Bass),
             (crate::ferraria::ANCIENT_DEBRIS,Harp),(crate::ferraria::COPPER_BLOCK,Harp),
-            (crate::ferraria::DEEPSLATE_COBBLED,BaseDrum)];
+            (crate::ferraria::DEEPSLATE_COBBLED,BaseDrum),
+            (crate::cobre::BLOCO_BRUTO,BaseDrum),(crate::cerco::BLOCO_SINO,Harp),
+            (crate::panda::CAULE,Harp),(crate::panda::CAULE_FOLHOSO,Harp),(crate::panda::ANDAIME_FIRST,Harp),
+            (crate::panda::BLOCO_BAMBU,Bass),(crate::panda::TABUAS,Bass),(crate::panda::MOSAICO,Bass)];
         for (id,want) in examples{assert_eq!(below(id),Some(want),"{id:?}");}
         for n in crate::arqueologia::SUSPICIOUS_FIRST.0..crate::arqueologia::DECORATED_POT.0{
             assert_eq!(below(BlockId(n)),Some(Snare),"suspeito auditado");
@@ -293,6 +318,19 @@ mod tests{
         assert_eq!(top(WITHER_SKULL),Some(WitherSkeleton));
         assert_eq!(below(GENERATOR),None);
         assert_eq!(below(BlockId(u16::MAX)),None);
+        #[cfg(feature="qa-camaras")]
+        {
+            use crate::camara_desafio as cd;
+            for raw in cd::BASE..cd::BASE+80{assert_eq!(below(BlockId(raw)),Some(Harp),"cobre QA {raw}");}
+            for raw in cd::BASE+80..cd::BASE+86{assert_eq!(below(BlockId(raw)),Some(BaseDrum),"tufo/matriz/cofre QA {raw}");}
+            for raw in cd::ENERGIZADO..cd::ENERGIZADO+48{assert_eq!(below(BlockId(raw)),Some(Harp),"cobre QA energizado {raw}");}
+        }
+        #[cfg(not(feature="qa-camaras"))]
+        for raw in 1000..=1133{assert_eq!(below(BlockId(raw)),None,"reserva CAM1 sem feature {raw}");}
+        #[cfg(feature="qa-cidade-ancestral")]
+        for id in crate::cidade_ancestral::BLOCOS{assert_eq!(below(id),Some(Harp),"escopo QA cidade {id:?}");}
+        #[cfg(not(feature="qa-cidade-ancestral"))]
+        for raw in 3100..=3104{assert_eq!(below(BlockId(raw)),None,"reserva CTS1 sem feature {raw}");}
         let reg=BlockRegistry::new();
         let skipped=(0..reg.len() as u16).map(BlockId).filter(|&id|below(id).is_none()).collect::<Vec<_>>();
         println!("NOTE_INSTRUMENTS total={} mapped={} skipped={} table_bytes={}",reg.len(),reg.len()-skipped.len(),skipped.len(),std::mem::size_of_val(instrument_table()));

@@ -1012,6 +1012,17 @@ pub fn generate_chunk_natural_bees_qa(seed: u64, pos: ChunkPos) -> NaturalBeesQa
 }
 
 
+/// Preparo explícito do cenário ancestral QA; nunca usado pelo streaming comum.
+/// O chunk é persistido inclusive nas partes sem sculk (geometria da ruína).
+#[cfg(feature="qa-cidade-ancestral")]
+pub fn generate_cidade_qa_chunk(seed:u64,pos:ChunkPos)->Chunk {
+    let mut chunk=generate_chunk(seed,pos);
+    crate::cidade_ancestral::ruinas::gerar(seed,&mut chunk);
+    light::compute_chunk_light(&mut chunk,&BlockRegistry::new(),|_|(crate::block::AIR,0,0));
+    chunk.edited=true;
+    chunk
+}
+
 const DEEP_LAVA_CEILING: i32 = 9;
 
 // No Overworld, água de aquífero só começa acima deste teto. Uma fonte
@@ -1941,8 +1952,6 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
 
     // A câmara experimental é preparada explicitamente no exemplo QA;
     // habilitar seu código não altera a geração comum.
-    #[cfg(feature="qa-cidade-ancestral")]
-    crate::cidade_ancestral::ruinas::gerar(seed, &mut chunk);
     // Luz inicial do chunk isolado; ao entrar no mundo, os vizinhos
     // recalculam junto (World::insert_chunk) para fechar as bordas.
     let registry = BlockRegistry::new();
@@ -2974,14 +2983,6 @@ fn generate_final_chunk_prepared<const CULL:bool>(seed:u64,pos:ChunkPos,legacy_r
                 chunk.set(lx, y, lz, crate::block::AIR);
             }
         }
-    }
-
-    // Cidade do End nativa (torres de purpur, pontes e navio) nas
-    // ilhas externas, sempre no gerador normal — sem JAR, feature
-    // ou opt-in. O caminho QA de moldes (legacy_rewards=false) fica
-    // sem ela para não sobrepor o plano explícito da bancada.
-    if legacy_rewards {
-        crate::end_city::stamp_native_cities(seed, &mut chunk);
     }
 
     // Luz ambiente fria fixa + emissivo do cristal/portal.
