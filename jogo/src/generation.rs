@@ -251,6 +251,50 @@ impl CaveFields {
     }
 }
 
+// Cache local de uma coluna: os quatro lerps no eixo X dependem
+// apenas da banda grossa de Y. Interpolação Y e Z conserva a ordem
+// exata da referência, e a consulta continua lazy por campo.
+#[derive(Copy,Clone)]
+struct ColumnBand {
+    gy:usize,
+    x:[f32;4],
+}
+struct CaveColumn<'a> {
+    fields:[&'a CoarseField;7],
+    lx:i32,lz:i32,
+    gx:usize,gz:usize,fx:f32,fz:f32,
+    bands:[ColumnBand;7],
+}
+impl<'a> CaveColumn<'a> {
+    fn new<const CACHE:bool>(fields:&'a CaveFields,lx:i32,lz:i32)->Self {
+        Self {
+            fields:[&fields.tunnel_a,&fields.tunnel_b,&fields.noodle_a,&fields.noodle_b,&fields.cheese,&fields.pillar,&fields.pockets],
+            lx,lz,gx:(lx/STEP) as usize,gz:(lz/STEP) as usize,
+            fx:if CACHE {smooth((lx%STEP) as f32/STEP as f32)} else {0.},
+            fz:if CACHE {smooth((lz%STEP) as f32/STEP as f32)} else {0.},
+            bands:[ColumnBand{gy:usize::MAX,x:[0.;4]};7],
+        }
+    }
+    #[inline]
+    fn at<const CACHE:bool>(&mut self,field:usize,y:i32)->f32 {
+        let f=self.fields[field];
+        if !CACHE{return f.at(self.lx,y,self.lz);}
+        let gy=(y/STEP) as usize;
+        let band=&mut self.bands[field];
+        let lerp=|a:f32,b:f32,t:f32|a+(b-a)*t;
+        if band.gy!=gy {
+            let i=(gy*GRID_XZ+self.gz)*GRID_XZ+self.gx;
+            let values=&f.values;
+            let x=|i:usize|lerp(values[i],values[i+1],self.fx);
+            band.x=[x(i),x(i+GRID_XZ*GRID_XZ),x(i+GRID_XZ),x(i+GRID_XZ*GRID_XZ+GRID_XZ)];
+            band.gy=gy;
+        }
+        let fy=smooth((y%STEP) as f32/STEP as f32);
+        let [x00,x10,x01,x11]=band.x;
+        lerp(lerp(x00,x10,fy),lerp(x01,x11,fy),self.fz)
+    }
+}
+
 /// É caverna nesta posição? Sistemas sobrepostos, como no subsolo
 /// real: túneis spaghetti (interseção de duas folhas), túneis noodle
 /// finos e longos, cavernas amplas cheese com pilares de pedra que
@@ -282,6 +326,35 @@ fn is_cave(fields: &CaveFields, lx: i32, y: i32, lz: i32, surface: i32) -> bool 
         // só onde o campo de pilares (reusado como ruído de entrada)
         // permite — entrada é evento, não cratera em toda colina.
         return (tunnel || noodle) && fields.pillar.at(lx, y, lz) > 0.55;
+    }
+    tunnel || noodle || cheese
+}
+
+fn is_cave_cached<const CACHE:bool>(column:&mut CaveColumn<'_>, y:i32, surface:i32) -> bool {
+    if y < 2 || y > surface - 1 {
+        return false;
+    }
+    let tunnel = (column.at::<CACHE>(0,y) - 0.5).abs() < 0.058
+        && (column.at::<CACHE>(1,y) - 0.5).abs() < 0.058;
+    let noodle = (column.at::<CACHE>(2,y) - 0.5).abs() < 0.034
+        && (column.at::<CACHE>(3,y) - 0.5).abs() < 0.034;
+    // Caverna ampla: mais comum e maior em profundidade; pilar de
+    // pedra sobra onde o campo de pilares é alto (estalagmite/coluna).
+    let cheese_limit = if y < DEEPSLATE_Y {
+        0.72
+    } else if y < SEA_LEVEL - 24 {
+        0.77
+    } else {
+        0.83
+    };
+    let cheese = y < surface - 8
+        && column.at::<CACHE>(4,y) > cheese_limit
+        && column.at::<CACHE>(5,y) < 0.82;
+    if y > surface - 4 {
+        // Boca de caverna: só túnel/noodle forte abre na superfície, e
+        // só onde o campo de pilares (reusado como ruído de entrada)
+        // permite — entrada é evento, não cratera em toda colina.
+        return (tunnel || noodle) && column.at::<CACHE>(5,y) > 0.55;
     }
     tunnel || noodle || cheese
 }
@@ -918,6 +991,13 @@ fn river_seams(
 }
 
 pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
+    #[cfg(feature="qa-cave-column-cache")]
+    {
+        static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+        if *ENABLED.get_or_init(||std::env::var("TECHCRAFT_PERF_CAVE_COLUMN").as_deref()==Ok("1")){
+            return generate_chunk_river_cached::<true,true,true,true>(seed,pos);
+        }
+    }
     generate_chunk_river::<true, true, true>(seed, pos)
 }
 
@@ -941,6 +1021,17 @@ fn cool_generated_vertical_contact(chunk: &mut Chunk) {
 
 // CONTINUITY=false só é instanciado pela comparação automatizada.
 fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool>(
+    seed: u64, pos: ChunkPos,
+) -> Chunk {
+    generate_chunk_river_cached::<CONTINUITY,NATURAL_COOL,CLEAN_FALL_MARGIN,false>(seed,pos)
+}
+#[cfg(feature="qa-cave-column-cache")]
+#[doc(hidden)]
+pub fn generate_chunk_cave_cache(seed:u64,pos:ChunkPos,cached:bool)->Chunk{
+    if cached{generate_chunk_river_cached::<true,true,true,true>(seed,pos)}
+    else{generate_chunk_river::<true,true,true>(seed,pos)}
+}
+fn generate_chunk_river_cached<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool,const CACHE:bool>(
     seed: u64, pos: ChunkPos,
 ) -> Chunk {
     let mut chunk = Chunk::new(pos);
@@ -1094,6 +1185,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     original + ((11 + a - original) as f32 * t_mar).round() as i32
                 }
             };
+            let mut cave_column=CaveColumn::new::<CACHE>(&caves,lx,lz);
             for y in 0..=h {
                 // Bedrock irregular nas 5 camadas do fundo (Y -64..-60).
                 if y == 0
@@ -1104,7 +1196,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     continue;
                 }
                 let cave = y <= h - 1
-                    && (is_cave(&caves, lx, y, lz, h)
+                    && ((if CACHE {is_cave_cached::<true>(&mut cave_column,y,h)} else {is_cave(&caves,lx,y,lz,h)})
                         || is_ravine(seed, wx, y, wz, h));
                 if cave && y < h {
                     if y <= DEEP_LAVA_CEILING {
@@ -1127,7 +1219,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     subsurface
                 } else if y == h - 4 && biome == Biome::Desert {
                     SANDSTONE
-                } else if caves.pockets.at(lx, y, lz) > 0.80 {
+                } else if (if CACHE {cave_column.at::<true>(6,y)} else {caves.pockets.at(lx,y,lz)}) > 0.80 {
                     // Bolsão sedimentar dentro da rocha.
                     if rand3(seed ^ 0x6A7E, wx, y, wz) < 0.6 {
                         GRAVEL
@@ -1140,7 +1232,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     ore
                 } else if deep {
                     DEEPSLATE
-                } else if caves.cheese.at(lx, y, lz) > 0.86
+                } else if (if CACHE {cave_column.at::<true>(4,y)} else {caves.cheese.at(lx,y,lz)}) > 0.86
                     && y < SEA_LEVEL - 20
                     && rand3(seed ^ 0x9055, wx, y, wz) < 0.25
                 {
@@ -2464,5 +2556,75 @@ mod end_chunk_bounds_gate {
         };
         let o=describe(&mut old);let n=describe(&mut new);
         println!("A/B {}/{} chamadas: P50 antigo/novo {} / {} ns, P95 {} / {} ns",old.len(),new.len(),o.0,n.0,o.1,n.1);
+    }
+}
+
+#[cfg(all(test,feature="qa-cave-column-cache"))]
+mod cave_cache_exact {
+    use super::*;
+    use crate::block::AIR;
+    use crate::meshing::{mesh_snapshot_sections,ChunkSnapshot,Mesh,Vertex};
+    fn bits(v:&Vertex)->Vec<u32>{
+        v.position.iter().chain(&v.normal).chain(&v.color).chain(&v.uv).chain(&v.light)
+            .map(|x|x.to_bits()).chain([v.tile]).collect()
+    }
+    fn exact_mesh(a:&[Mesh],b:&[Mesh])->usize{
+        assert_eq!(a.len(),b.len());let mut count=0;
+        for (a,b) in a.iter().zip(b){
+            assert_eq!(a.indices,b.indices);assert_eq!(a.transparent_indices,b.transparent_indices);
+            for (a,b) in [(&a.vertices,&b.vertices),(&a.transparent_vertices,&b.transparent_vertices)]{
+                assert_eq!(a.len(),b.len());count+=a.len();
+                for (a,b) in a.iter().zip(b){assert_eq!(bits(a),bits(b));}
+            }
+        }count
+    }
+    #[test]
+    fn cave_column_cache_bits(){
+        let mut samples=0;
+        for (seed,origin) in [(0,(0,0)),(7,(-320,-400)),(u64::MAX,(33520,-32272))]{
+            let fields=CaveFields::new(seed,origin);
+            for lx in 0..16{for lz in 0..16{
+                let mut column=CaveColumn::new::<true>(&fields,lx,lz);
+                // Test all y, including revisiting previously evicted bands.
+                for y in (0..WORLD_HEIGHT).chain((0..WORLD_HEIGHT).rev()){for field in 0..7{
+                    assert_eq!(column.at::<true>(field,y).to_bits(),column.fields[field].at(lx,y,lz).to_bits());
+                    samples+=1;
+                }}
+            }}
+        }
+        println!("CAVE_CACHE_FIELD_BITS_OK samples={samples}");
+    }
+    #[test]
+    fn cave_column_cache_chunks(){
+        let mut vertices=0;let mut voxels=0;let mut wet=0;let mut sources=0;let mut aquifer_border=0;
+        let registry=BlockRegistry::new();
+        for (seed,points) in [
+            (7,[(-20,-25),(-15,-25),(-10,-25),(-20,-30),(-20,-35),(-15,-35),(-10,-35),(-15,-40)]),
+            (7,[(-5,0),(-5,5),(-10,10),(-5,10),(0,10),(10,-15),(15,-15),(15,-10)]),
+            (0,[(-28,-17),(-27,-17),(-28,-18),(-27,-18),(0,0),(1,0),(0,1),(1,1)]),
+            (123456789,[(0,0),(1,0),(-1,0),(0,-1),(0,1),(2,2),(-2,-2),(200,-200)])
+        ]{
+            for (x,z) in points{
+                let p=ChunkPos::new(x,z);let a=generate_chunk_cave_cache(seed,p,false);let b=generate_chunk_cave_cache(seed,p,true);
+                let actual=generate_chunk(seed,p);
+                assert_eq!(a.section_summaries(),b.section_summaries());assert_eq!(a.section_summaries(),actual.section_summaries());
+                assert_eq!((a.dirty,a.edited),(b.dirty,b.edited));
+                for y in 0..WORLD_HEIGHT{for z in 0..16{for x in 0..16{
+                    let block=a.get(x,y,z);assert_eq!(block,b.get(x,y,z));assert_eq!(a.light(x,y,z),b.light(x,y,z));
+                    assert_eq!(a.river_surface_current(x,y,z),b.river_surface_current(x,y,z));
+                    assert_eq!(a.generated_aquifer_border(x,y,z),b.generated_aquifer_border(x,y,z));
+                    assert_eq!(block,actual.get(x,y,z));assert_eq!(a.light(x,y,z),actual.light(x,y,z));
+                    assert_eq!(a.river_surface_current(x,y,z),actual.river_surface_current(x,y,z));
+                    assert_eq!(a.generated_aquifer_border(x,y,z),actual.generated_aquifer_border(x,y,z));
+                    wet+=usize::from(crate::block::is_water(block));sources+=usize::from(a.river_surface_current(x,y,z)>0);
+                    aquifer_border+=usize::from(a.generated_aquifer_border(x,y,z));voxels+=1;
+                }}}
+                let sa=ChunkSnapshot::capture_tinted(&a,|_|AIR,|_|(15,0),Some(seed));
+                let sb=ChunkSnapshot::capture_tinted(&b,|_|AIR,|_|(15,0),Some(seed));
+                vertices+=exact_mesh(&mesh_snapshot_sections(&sa,&registry),&mesh_snapshot_sections(&sb,&registry));
+            }
+        }
+        assert!(wet>0&&sources>0&&aquifer_border>0);
+        println!("CAVE_CACHE_CHUNKS_EXACT_OK chunks=32 voxels={voxels} wet={wet} current={sources} aquifer_border={aquifer_border} vertices={vertices}");
     }
 }
