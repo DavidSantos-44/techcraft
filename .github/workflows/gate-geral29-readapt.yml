@@ -1,0 +1,39 @@
+name: TechCraft QA - Geral29 independent readaptations
+on:
+  push:
+    branches: ['dot/qa-geral29-readapt']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime'
+jobs:
+  combined:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Canonical identity, same legacy save bytes and mixed recipe
+        run: cargo +stable test --locked --features $env:FEATURE_SET --lib dark_oak_alias -- --nocapture --test-threads=1
+      - name: Actual chamber, ancestral save coexistence, and native Bogged
+        run: cargo +stable test --locked --features $env:FEATURE_SET --test camaras --test cidade_ancestral -- --nocapture --test-threads=1
+      - name: Real recipe book and existing wool groups
+        run: cargo +stable test --locked --features $env:FEATURE_SET --test livro_receitas --test dot_paleta_cores --test loot_tags_receitas -- --test-threads=1
+      - name: Common normal gameplay all targets
+        run: cargo +stable check --locked --features render --all-targets
+      - name: Combined real App and tools compile
+        run: cargo +stable check --locked --features $env:FEATURE_SET --all-targets

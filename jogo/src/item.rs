@@ -355,7 +355,13 @@ pub const ITEM_IRON_BARS:ItemId=ItemId(1600);
 pub const ITEM_CRYING_OBSIDIAN:ItemId=ItemId(1601);
 pub const ITEM_MOSSY_STONE_BRICKS:ItemId=ItemId(1602);
 pub const ITEM_CHISELED_STONE_BRICKS:ItemId=ItemId(1603);
-pub const ITEM_DARK_OAK_PLANKS_MINOR:ItemId=ItemId(1604);
+pub const ITEM_DARK_OAK_PLANKS_MINOR:ItemId=ItemId(1604); // ID legado; não emitir em conteúdo novo.
+
+/// A madeira da mansão e a do posto são a mesma espécie vanilla.
+/// Mantemos o ID legado em saves, sem expor uma segunda espécie.
+pub(crate) const fn canonical_item_id(id: ItemId) -> ItemId {
+    if id.0 == ITEM_DARK_OAK_PLANKS_MINOR.0 { ITEM_DARK_OAK_PLANKS } else { id }
+}
 pub const ITEM_OMINOUS_BANNER:ItemId=ItemId(1605);
 pub const ITEM_CROSSBOW:ItemId=ItemId(1606);
 pub const ITEM_HEART_OF_THE_SEA:ItemId=ItemId(1607);
@@ -1835,7 +1841,7 @@ impl ItemRegistry {
             (ITEM_CRYING_OBSIDIAN,"obsidiana chorosa",crate::estruturas_menores::CRYING_OBSIDIAN,[0.16,0.10,0.30],tex::TILE_CRYING_OBSIDIAN),
             (ITEM_MOSSY_STONE_BRICKS,"tijolos de pedra musgosos",crate::estruturas_menores::MOSSY_STONE_BRICKS,[0.42,0.50,0.40],tex::TILE_MOSSY_STONE_BRICKS),
             (ITEM_CHISELED_STONE_BRICKS,"tijolos de pedra entalhados",crate::estruturas_menores::CHISELED_STONE_BRICKS,[0.48,0.48,0.48],tex::TILE_CHISELED_STONE_BRICKS),
-            (ITEM_DARK_OAK_PLANKS_MINOR,"tabuas de carvalho escuro",crate::estruturas_menores::DARK_OAK_PLANKS,[0.30,0.21,0.12],tex::TILE_DARK_OAK_PLANKS),
+            (ITEM_DARK_OAK_PLANKS_MINOR,"tabuas de carvalho escuro",crate::mansao::DARK_OAK_PLANKS,[0.29,0.19,0.10],tex::TILE_DARK_OAK_PLANKS_MANSION),
             (ITEM_OMINOUS_BANNER,"estandarte dos saqueadores",crate::estruturas_menores::OMINOUS_BANNER,[0.75,0.72,0.66],tex::TILE_OMINOUS_BANNER),
         ] {
             add(ItemDef{places:Some(places),..material(id,name,color,tile)});
@@ -2110,6 +2116,7 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        if block == crate::estruturas_menores::DARK_OAK_PLANKS { return Some(ITEM_DARK_OAK_PLANKS); }
         if crate::vela_corda::is_candle(block) { return Some(ITEM_CANDLE); }
         if crate::vela_corda::is_cake_candle(block) { return Some(ITEM_CAKE); }
         if let Some(i) = crate::vela_corda::flower_index_of_block(block) {
@@ -2296,7 +2303,7 @@ impl ItemStack {
 
     /// Mesmos dados do item, sem comparar quantidade ou espaço disponível.
     fn stackable_with(&self, other: &Self) -> bool {
-        self.item == other.item
+        canonical_item_id(self.item) == canonical_item_id(other.item)
             && self.item != ITEM_SHULKER_BOX
             && self.shulker_box.is_none() && other.shulker_box.is_none()
             && self.hive_payload.is_none()&&other.hive_payload.is_none()
@@ -2643,4 +2650,76 @@ pub(crate) fn analog_stack_weight(stack: ItemStack, items: &ItemRegistry) -> u32
 
 pub(crate) fn inventory_analog_signal(weight: u32, slots: u32) -> u8 {
     if weight == 0 { 0 } else { (1 + 14 * weight / (slots * 64)) as u8 }
+}
+
+#[cfg(test)]
+mod dark_oak_legacy_alias_tests {
+    use super::*;
+    use crate::{block::BlockRegistry, crafting::{self, CraftingGrid}, math::{IVec3, Vec3}, save, survival::SurvivalState, world::World};
+    use std::collections::HashMap;
+    const OLD_BLOCK: BlockId = crate::estruturas_menores::DARK_OAK_PLANKS;
+    const NEW_BLOCK: BlockId = crate::mansao::DARK_OAK_PLANKS;
+    const OLD: ItemId = ITEM_DARK_OAK_PLANKS_MINOR;
+    const NEW: ItemId = ITEM_DARK_OAK_PLANKS;
+
+    #[test]
+    fn dark_oak_alias_registry_creative_pick_and_stack() {
+        let items=ItemRegistry::new();let blocks=BlockRegistry::new();
+        assert_ne!(OLD,NEW);assert_ne!(OLD_BLOCK,NEW_BLOCK);
+        assert_eq!(blocks.get(OLD_BLOCK),blocks.get(NEW_BLOCK));
+        assert_eq!(blocks.get(OLD_BLOCK).drop,Some((NEW,1,1)));
+        assert_eq!(items.get(OLD).copied(),Some(ItemDef{id:OLD,..*items.get(NEW).unwrap()}));
+        for id in [OLD_BLOCK,NEW_BLOCK] {
+            assert_eq!(items.item_for_block(id),Some(NEW));
+            assert_eq!(items.pick_item_for_block(id),Some(NEW));
+        }
+        let catalog=crate::hud::creative_catalog(&items);
+        assert_eq!(catalog.iter().filter(|&&v|v==NEW).count(),1);
+        assert!(!catalog.contains(&OLD));
+        let old=ItemStack::new(&items,OLD,3);let new=ItemStack::new(&items,NEW,4);
+        assert!(old.can_merge(&new,&items)&&new.can_merge(&old,&items));
+        let mut named=old;named.name=ItemName::new("Legado");
+        assert!(!named.can_merge(&new,&items));
+        let mut inv=Inventory::new();inv.slots[0]=Some(old);
+        assert!(inv.add(new,&items).is_none());
+        assert_eq!(inv.slots[0],Some(ItemStack{count:7,..old}));
+        assert_eq!(inv.slots.iter().flatten().count(),1);
+    }
+
+    #[test]
+    fn dark_oak_alias_recipe_book_and_grid() {
+        let items=ItemRegistry::new();let recipes=crafting::recipes();
+        let recipes_by_id:Vec<_>=recipes.iter().enumerate().filter(|(_,r)|r.output==NEW && r.ingredients==[ITEM_DARK_OAK_LOG]).map(|(i,_)|i).collect();
+        assert_eq!(recipes_by_id.len(),2); // IDs legados intactos.
+        assert_eq!(recipes[recipes_by_id[0]],recipes[recipes_by_id[1]]);
+        let mut inv=Inventory::new();let mut grid=CraftingGrid::new(3,3);
+        inv.slots[0]=Some(ItemStack::new(&items,OLD,2));inv.slots[1]=Some(ItemStack::new(&items,NEW,1));
+        let slab=recipes.iter().find(|r|r.output==ITEM_DARK_OAK_SLAB).unwrap();
+        crafting::book::place_once(slab,&mut grid,&mut inv,&items).unwrap();
+        assert_eq!(inv.slots.iter().flatten().count(),0);
+        assert_eq!(grid.craft_once(&recipes,&items),Some(ItemStack::new(&items,ITEM_DARK_OAK_SLAB,6)));
+        assert!(grid.cells.iter().all(Option::is_none));
+        let mut session=crafting::book::BookSession::default();
+        session.only_craftable=false;
+        session.refresh(&recipes,&inv,&grid,&items,None);
+        assert_eq!(session.available.iter().filter(|i|recipes_by_id.contains(i)).count(),1);
+        let mut allowed=vec![false;recipes.len()];allowed[recipes_by_id[1]]=true;
+        session.invalidate();session.refresh(&recipes,&inv,&grid,&items,Some(&allowed));
+        assert_eq!(session.available,vec![recipes_by_id[1]]);
+    }
+
+    #[test]
+    fn dark_oak_alias_legacy_save_raw_ids_and_bytes_unchanged() {
+        let items=ItemRegistry::new();let mut world=World::new(42);
+        let a=IVec3::new(4,121,4);let b=IVec3::new(5,121,4);
+        world.set_block(a,OLD_BLOCK);world.set_block(b,NEW_BLOCK);
+        let pos=Vec3::new(4.,125.,4.);let mut player=save::PlayerSave::new(pos,0.,0.,pos,SurvivalState::new());
+        let mut old=ItemStack::new(&items,OLD,7);old.name=ItemName::new("Legado");
+        player.survival.inventory.slots[0]=Some(old);player.survival.inventory.slots[1]=Some(ItemStack::new(&items,NEW,5));
+        let bytes=save::game_to_bytes(&world,Some(&player),&HashMap::new());
+        let loaded=save::game_from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.world.get_block(a),OLD_BLOCK);assert_eq!(loaded.world.get_block(b),NEW_BLOCK);
+        assert_eq!(loaded.player.as_ref().unwrap().survival.inventory,player.survival.inventory);
+        assert_eq!(save::game_to_bytes(&loaded.world,loaded.player.as_ref(),&HashMap::new()),bytes);
+    }
 }

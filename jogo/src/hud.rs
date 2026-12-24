@@ -3821,6 +3821,7 @@ pub fn creative_catalog(registry: &crate::item::ItemRegistry) -> Vec<crate::item
         // A definição do livro não representa um livro válido sem o
         // encantamento armazenado; creative_offers monta variantes válidas.
         if matches!(id, crate::item::ITEM_SHULKER_BOX | crate::item::ITEM_ENCHANTED_BOOK) { continue; }
+        if crate::item::canonical_item_id(id) != id { continue; }
         if !catalog.contains(&id) {
             catalog.push(id);
         }
