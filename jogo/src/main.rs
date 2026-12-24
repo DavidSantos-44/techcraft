@@ -60,6 +60,13 @@ fn main() {
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
     }
+    #[cfg(feature="qa-feather-runtime-room")]
+    if args.len()==1 && (args[0]=="--techcraft-qa-feather-prepare"||args[0]=="--techcraft-qa-feather-probe"){
+        let result=if args[0]=="--techcraft-qa-feather-prepare"{jogo_voxel::render::feather_room_prepare()}
+            else{jogo_voxel::render::feather_room_process_probe()};
+        if let Err(e)=result{eprintln!("FEATHER_RUNTIME_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
     #[cfg(feature="qa-pearl-runtime")]
     if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-qa-pearl-probe")]){
         if let Err(e)=jogo_voxel::render::pearl_process_probe(){

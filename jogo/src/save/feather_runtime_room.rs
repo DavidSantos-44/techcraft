@@ -1,0 +1,272 @@
+//! Authenticated disposable T Feather room; single atomic private file.
+//! Not a DVXL version or common item schema. Real executable QA only.
+use super::*;
+use crate::{item::{ItemComponents,ItemRegistry,ItemStack},updater::sha256_hex};
+use std::{collections::BTreeMap,fs,io::Write,path::{Path,PathBuf}};
+
+pub(crate) const SLUG:&str="qa-feather-falling";
+pub(crate) const SEED:u64=291211;
+const ROOT_MARKER:&str="qa-feather-root.txt";
+const ROOM_MARKER:&str="qa-feather-room.txt";
+const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA FEATHER ROOT 1\n";
+const ROOM_MAGIC:&[u8]=b"TECHCRAFT QA FEATHER ROOM 1\nseed=291211\n";
+const MARK:[(IVec3,crate::block::BlockId);3]=[
+    (IVec3::new(1,159,1),crate::block::GOLD_BLOCK),
+    (IVec3::new(2,159,1),crate::block::EMERALD_BLOCK),
+    (IVec3::new(3,159,1),crate::block::DIAMOND_BLOCK)];
+pub(crate) fn scope_world(w:&World)->bool{
+    w.seed==SEED&&w.dimension==Dimension::Overworld&&MARK.iter().all(|&(p,b)|w.is_resident(p)&&w.get_block(p)==b)
+}
+fn marker(path:&Path,bytes:&[u8])->bool{
+    real(path,false)&&fs::metadata(path).is_ok_and(|m|m.len()==bytes.len() as u64)
+        &&fs::read(path).ok().as_deref()==Some(bytes)
+}
+const MAGIC:&[u8;4]=b"ICM1";
+const MAX_BYTES:usize=128*1024*1024;
+const MAX_ROWS:usize=1024;
+
+fn real(path:&Path,dir:bool)->bool{
+    let Ok(m)=path.symlink_metadata()else{return false;};
+    #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
+    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
+}
+fn authorized_path(path:&Path)->Option<PathBuf>{
+    let root=crate::launch_root::authenticated_general_root("T")?;
+    let worlds=root.join("mundos");let scene=worlds.join(SLUG);
+    let expected=scene.join(crate::shell::WORLD_SAVE_FILE);
+    if !real(root,true)||!real(&worlds,true)||!real(&scene,true)||!real(&expected,false)
+        ||!real(path,false)||path.canonicalize().ok()?!=expected||expected.canonicalize().ok()?!=expected
+        ||!marker(&root.join(ROOT_MARKER),ROOT_MAGIC)||!marker(&scene.join(ROOM_MARKER),ROOM_MAGIC){return None;}
+    Some(expected)
+}
+fn bounded_read(path:&Path)->Option<Vec<u8>>{
+    if !real(path,false)||fs::metadata(path).ok()?.len()>MAX_BYTES as u64{return None;}
+    let b=fs::read(path).ok()?;(b.len()<=MAX_BYTES).then_some(b)
+}
+/// No public constructor. Captures old bytes' digest to refuse stale write.
+pub(crate) struct Session{path:PathBuf,old_hash:String}
+impl Session{
+    pub(crate) fn authorize(path:&Path)->Option<Self>{
+        let path=authorized_path(path)?;let old=bounded_read(&path)?;
+        Some(Self{path,old_hash:sha256_hex(&old)})
+    }
+    pub(crate) fn matches(&self,path:&Path)->bool{authorized_path(path).as_ref()==Some(&self.path)}
+    pub(crate) fn scope_authorized(path:&Path)->bool{authorized_path(path).is_some()}
+    pub(crate) fn open(path:&Path,items:&ItemRegistry)->Result<SaveGame,SaveError>{
+        let session=Self::authorize(path).ok_or(SaveError::CorruptChunk)?;
+        let bytes=bounded_read(&session.path).ok_or(SaveError::CorruptChunk)?;
+        let (_,game)=decode(&bytes,items)?;Ok(game)
+    }
+    pub(crate) fn is_file(path:&Path)->bool{
+        use std::io::Read;
+        authorized_path(path).and_then(|p|fs::File::open(p).ok()).is_some_and(|mut f|{
+            let mut b=[0u8;4];f.read_exact(&mut b).is_ok()&&&b==MAGIC
+        })
+    }
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
+pub(crate) enum Key{
+    Inventory(u16), Chest{dim:u8,pos:[i32;3],slot:u8},
+    Drop{dim:u8,row:u16}, Machine{dim:u8,pos:[i32;3],slot:u8},
+    Equipment{slot:u8},
+}
+impl Key{
+    fn write(self,out:&mut Vec<u8>){
+        match self{
+            Self::Inventory(i)=>{out.push(0);out.extend(i.to_le_bytes());}
+            Self::Chest{dim,pos,slot}|Self::Machine{dim,pos,slot}=>{
+                out.extend([if matches!(self,Self::Chest{..}){1}else{3},dim]);
+                for n in pos{out.extend(n.to_le_bytes());}out.push(slot);
+            }
+            Self::Drop{dim,row}=>{out.extend([2,dim]);out.extend(row.to_le_bytes());}
+                    Self::Equipment{slot}=>out.extend([4,slot]),
+        }
+    }
+    fn read(r:&mut Reader<'_>)->Result<Self,SaveError>{
+        let tag=r.u8()?;Ok(match tag{
+            0=>Self::Inventory(r.u16()?),
+            1|3=>{let dim=r.u8()?;let pos=[r.i32()?,r.i32()?,r.i32()?];let slot=r.u8()?;
+                if tag==1{Self::Chest{dim,pos,slot}}else{Self::Machine{dim,pos,slot}}}
+            2=>Self::Drop{dim:r.u8()?,row:r.u16()?},
+                    4=>Self::Equipment{slot:r.u8()?},
+            _=>return Err(SaveError::CorruptChunk),
+        })
+    }
+}
+pub(crate) type Rows=BTreeMap<Key,ItemStack>;
+fn canonical(core:ItemStack)->Vec<u8>{let mut bytes=Vec::new();write_slot(&mut bytes,Some(core));bytes}
+fn core(stack:ItemStack)->ItemStack{ItemStack{components:ItemComponents::EMPTY,..stack}}
+fn target<'a>(game:&'a mut SaveGame,key:Key)->Option<&'a mut ItemStack>{
+    // This first scene only certifies Overworld. Other dimensions explicitly fail closed.
+    if game.base_seed!=SEED||!scope_world(&game.world){return None;}
+    let dim=game.dimension.id();
+    match key{
+        Key::Inventory(i)=>game.player.as_mut()?.survival.inventory.slots.get_mut(i as usize)?.as_mut(),
+        Key::Chest{dim:d,pos:[x,y,z],slot} if d==dim=>{
+            let p=IVec3::new(x,y,z);if !game.world.is_resident(p)||!(crate::block::is_chest(game.world.get_block(p))||crate::barrel::is_barrel(game.world.get_block(p))){return None;}
+            game.chests.get_mut(&p)?.slots.get_mut(slot as usize)?.as_mut()
+        },
+        Key::Machine{dim:d,pos:[x,y,z],slot} if d==dim=>{
+            let p=IVec3::new(x,y,z);if !game.world.is_resident(p)||crate::dispenser::state(game.world.get_block(p)).is_none(){return None;}
+            game.world.dispensers.inventories.get_mut(&p)?.slots.get_mut(slot as usize)?.as_mut()
+        },
+        Key::Drop{dim:d,row} if d==dim=>Some(&mut game.world.feather_room_drop_rows_mut().get_mut(row as usize)?.stack),
+            Key::Equipment{slot} if slot==crate::item::ArmorSlot::Boots as u8=>
+            game.player.as_mut()?.survival.armor.get_mut(slot as usize)?.as_mut(),
+        _=>None,
+    }
+}
+fn validate_rows(native:&[u8],rows:&Rows,items:&ItemRegistry)->Result<SaveGame,SaveError>{
+    if rows.len()>MAX_ROWS||native.len()>MAX_BYTES{return Err(SaveError::CorruptChunk);}
+    let mut g=game_from_bytes(native)?;
+    if g.base_seed!=SEED||!scope_world(&g.world){return Err(SaveError::CorruptChunk);}
+    for (&key,&stack) in rows{
+        if stack.components.is_empty(){return Err(SaveError::CorruptChunk);}
+            if matches!(key,Key::Equipment{..})&&stack.components.bytes()[0]!=1{return Err(SaveError::CorruptChunk);}
+        let dest=target(&mut g,key).ok_or(SaveError::CorruptChunk)?;
+        if *dest!=core(stack)||ItemComponents::restore_feather(*dest,stack.components.bytes(),items)!=Some(stack){return Err(SaveError::CorruptChunk);}
+        *dest=stack;
+    }
+    Ok(g)
+}
+fn encode(native:&[u8],rows:&Rows,items:&ItemRegistry)->Result<Vec<u8>,SaveError>{
+    validate_rows(native,rows,items)?;
+    let mut bytes=MAGIC.to_vec();bytes.extend((native.len() as u32).to_le_bytes());
+    bytes.extend(sha256_hex(native).as_bytes());bytes.extend((rows.len() as u16).to_le_bytes());
+    bytes.extend(native);
+    for (&key,&stack) in rows{
+        key.write(&mut bytes);
+        let slot=canonical(core(stack));bytes.extend((slot.len()as u16).to_le_bytes());bytes.extend(slot);
+        bytes.extend(stack.components.bytes());
+    }
+    let sum=crc32(&bytes);bytes.extend(sum.to_le_bytes());
+    if bytes.len()>MAX_BYTES{return Err(SaveError::CorruptChunk);}Ok(bytes)
+}
+pub(crate) fn decode(bytes:&[u8],items:&ItemRegistry)->Result<(Vec<u8>,SaveGame),SaveError>{
+    if bytes.len()<4+4+64+2+4||bytes.len()>MAX_BYTES{return Err(SaveError::CorruptChunk);}
+    let(body,tail)=bytes.split_at(bytes.len()-4);
+    if crc32(body).to_le_bytes()!=tail{return Err(SaveError::ChecksumMismatch);}
+    let mut r=Reader{data:body,at:0};
+    if r.take(4)?!=MAGIC{return Err(SaveError::BadMagic);}
+    let len=r.u32()? as usize;let hash=r.take(64)?;let n=r.u16()? as usize;
+    if n>MAX_ROWS||len>MAX_BYTES{return Err(SaveError::CorruptChunk);}
+    let native=r.take(len)?;
+    if sha256_hex(native).as_bytes()!=hash{return Err(SaveError::CorruptChunk);}
+    let mut rows=Rows::new();let mut prev=None;
+    for _ in 0..n{
+        let key=Key::read(&mut r)?;
+        if prev.is_some_and(|p|p>=key){return Err(SaveError::CorruptChunk);}prev=Some(key);
+        let count=r.u16()? as usize;if !(10..=265).contains(&count){return Err(SaveError::CorruptChunk);}
+        let bytes=r.take(count)?;let mut slot=Reader{data:bytes,at:0};
+        let plain=slot.slot(5)?.ok_or(SaveError::CorruptChunk)?;
+        if slot.at!=bytes.len()||canonical(plain)!=bytes{return Err(SaveError::CorruptChunk);}
+        let component:[u8;4]=r.take(4)?.try_into().map_err(|_|SaveError::CorruptChunk)?;
+        let stack=ItemComponents::restore_feather(plain,component,items).ok_or(SaveError::CorruptChunk)?;
+        if rows.insert(key,stack).is_some(){return Err(SaveError::CorruptChunk);}
+    }
+    if r.at!=body.len(){return Err(SaveError::CorruptChunk);}
+    let game=validate_rows(native,&rows,items)?;
+    if encode(native,&rows,items)?.as_slice()!=bytes{return Err(SaveError::CorruptChunk);}
+    Ok((native.to_vec(),game))
+}
+/// Called only after the App removes supported components from all native
+/// slots. The native writer's typed-claim guard is intact; this private function
+/// holds the path-bound session and validates the legacy inner before write.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_projection(session:&Session,path:&Path,rows:&Rows,base_seed:u64,world:&World,
+    player:&PlayerSave,extras:&SaveExtras,others:&[(&World,&SaveExtras)],weather:&Weather,progress:&DiscoverySave,
+    items:&ItemRegistry)->Result<(),SaveError>{
+    if !session.matches(path)||base_seed!=SEED||!scope_world(world){return Err(SaveError::CorruptChunk);}
+    let old=bounded_read(&session.path).ok_or(SaveError::CorruptChunk)?;
+    if sha256_hex(&old)!=session.old_hash{return Err(SaveError::CorruptChunk);}
+    if old.starts_with(MAGIC){decode(&old,items)?;}else{
+        let g=game_from_bytes(&old)?;if g.base_seed!=SEED||!scope_world(&g.world){return Err(SaveError::CorruptChunk);}
+    }
+    let native=game_to_bytes_with_discoveries(base_seed,world,player,extras,others,weather,None,progress)?;
+    let sealed=encode(&native,rows,items)?;
+    let (inner,_)=decode(&sealed,items)?;if inner!=native||game_from_bytes(&sealed).is_ok(){return Err(SaveError::CorruptChunk);}
+    let tmp=session.path.with_extension("icm1-tmp");
+    let mut f=fs::OpenOptions::new().create_new(true).write(true).open(&tmp)?;
+    let result=(||{
+        f.write_all(&sealed)?;f.sync_all()?;drop(f);
+        if !session.matches(path)||bounded_read(&session.path).is_none_or(|b|sha256_hex(&b)!=session.old_hash){
+            return Err(SaveError::CorruptChunk);
+        }
+        fs::rename(&tmp,&session.path)?;Ok(())
+    })();
+    if result.is_err(){let _=fs::remove_file(&tmp);}result
+}
+
+
+
+fn create(path:&Path,bytes:&[u8])->std::io::Result<()>{
+    let mut f=fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    f.write_all(bytes)?;f.sync_all()
+}
+/// Explicit one-shot staging action, available only after the actual
+/// executable authenticated the T package. Never overwrites a scene.
+pub(crate) fn prepare()->Result<(),String>{
+    let root=crate::launch_root::authenticated_general_root("T").ok_or("Queda suave exige T autenticado")?;
+    let worlds=root.join("mundos");let dir=worlds.join(SLUG);
+    let manifest=root.join("qa-feather-copy-manifest.json");
+    if !real(root,true)||!real(&worlds,true)||[&dir,&root.join(ROOT_MARKER),&manifest].into_iter().any(|p|p.symlink_metadata().is_ok()){
+        return Err("Sala Queda suave já existe ou raiz inválida; nenhum save alterado".into());
+    }
+    let items=ItemRegistry::new();let mut w=World::new(SEED);
+    w.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    for x in 0..16{for z in 0..16{w.set_block_quiet(IVec3::new(x,160,z),crate::block::STONE);}}
+    for (p,b) in MARK{w.set_block_quiet(p,b);}
+    for y in 161..167{for z in 1..5{w.set_block_quiet(IVec3::new(8,y,z),crate::block::STONE);}}
+    // Stair up to eight-block landing test, with separate wall/pearl lane.
+    for step in 0..8{for z in 11..14{for y in 161..=161+step{w.set_block_quiet(IVec3::new(3+step,y,z),crate::block::STONE);}}}
+    for x in 10..14{for z in 10..14{w.set_block_quiet(IVec3::new(x,168,z),crate::block::STONE);}}
+    let p=Vec3::new(2.5,161.,2.5);let mut state=SurvivalState::new();state.mode=crate::survival::GameMode::Survival;state.hunger=17.;state.saturation=0.;
+    let mut rows=Rows::new();
+    for level in 1..=4u8{
+        let mut b=ItemStack::new(&items,crate::item::ITEM_IRON_BOOTS,1);
+        b.name=crate::item::ItemName::new(&format!("Queda suave {level}"));b.durability=Some(77);
+        b.enchants.set(crate::enchant::Enchantment::Protection,1);
+        b.enchants.set(crate::enchant::Enchantment::Unbreaking,2);
+        let typed=ItemComponents::restore_feather(b,[1,level,0,0],&items).ok_or("Bota de fábrica inválida")?;
+        let slot=(level-1)as usize;state.inventory.slots[slot]=Some(b);rows.insert(Key::Inventory(slot as u16),typed);
+    }
+    state.inventory.slots[4]=Some(ItemStack::new(&items,crate::item::ITEM_ENDER_PEARL,16));
+    state.inventory.slots[5]=Some(ItemStack::new(&items,crate::item::ITEM_BREAD,32));
+    let player=PlayerSave::new(p,-std::f32::consts::FRAC_PI_2,0.,p,state);
+    let native=game_to_bytes(&w,Some(&player),&HashMap::new());
+    let sealed=encode(&native,&rows,&items).map_err(|e|e.to_string())?;
+    let (inner,_)=decode(&sealed,&items).map_err(|e|e.to_string())?;
+    if inner!=native||game_from_bytes(&sealed).is_ok(){return Err("Codec Queda suave inválido".into());}
+    fs::create_dir(&dir).map_err(|e|e.to_string())?;
+    let mut root_created=false;let mut manifest_created=false;
+    let result=(||->Result<(),String>{
+        let save=dir.join(crate::shell::WORLD_SAVE_FILE);
+        create(&save,&sealed).map_err(|e|e.to_string())?;
+        let meta=format!("# QA Feather room\nname=QA Queda suave I-IV\nseed={SEED}\nmode=survival\n");
+        create(&dir.join("meta.cfg"),meta.as_bytes()).map_err(|e|e.to_string())?;
+        create(&dir.join(ROOM_MARKER),ROOM_MAGIC).map_err(|e|e.to_string())?;
+        let instructions=b"QA Queda suave: equipe as quatro botas (slots 1-4) uma por vez no inventario pessoal. Suba a escada de blocos, salte para o piso; teste a perola (slot 5) na parede. Salve e saia ao titulo, reabra e confira nome/desgaste e nivel. Somente esta sala T, sem portais/estacoes nao certificadas.\n";
+        create(&dir.join("LEIA-TESTE.txt"),instructions).map_err(|e|e.to_string())?;
+        create(&root.join(ROOT_MARKER),ROOT_MAGIC).map_err(|e|e.to_string())?;root_created=true;
+        let paths=[ROOT_MARKER.to_owned(),format!("mundos/{SLUG}/mundo.dvxl"),format!("mundos/{SLUG}/meta.cfg"),
+            format!("mundos/{SLUG}/{ROOM_MARKER}"),format!("mundos/{SLUG}/LEIA-TESTE.txt")];
+        let mut json=String::from("{\"schema\":1,\"room\":\"qa-feather-falling\",\"files\":[");
+        for (i,path) in paths.iter().enumerate(){
+            if i>0{json.push(',');}
+            let data=fs::read(root.join(path)).map_err(|e|e.to_string())?;
+            json.push_str(&format!("{{\"path\":\"{path}\",\"bytes\":{},\"sha256\":\"{}\"}}",data.len(),sha256_hex(&data)));
+        }
+        json.push_str("]}\n");create(&manifest,json.as_bytes()).map_err(|e|e.to_string())?;manifest_created=true;
+        Ok(())
+    })();
+    if result.is_err(){
+        // Only paths created by this failed staging action; existing files
+        // were rejected before creation.
+        let _=fs::remove_dir_all(&dir);if root_created{let _=fs::remove_file(root.join(ROOT_MARKER));}
+        if manifest_created{let _=fs::remove_file(&manifest);}
+    }
+    result?;
+    println!("FEATHER_RUNTIME_STAGE_OK seed={SEED} boots=4 pearls=16 files=5 new_room=1 copy_manifest=1");
+    Ok(())
+}

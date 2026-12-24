@@ -2285,6 +2285,27 @@ impl ItemName {
     }
 }
 
+/// Four-byte QA component carrier. No field in the ordinary build.
+#[cfg(feature="qa-item-components-live")]
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub struct ItemComponents([u8;4]);
+#[cfg(feature="qa-item-components-live")]
+impl ItemComponents{
+    pub const EMPTY:Self=Self([0;4]);
+    pub fn is_empty(self)->bool{self==Self::EMPTY}
+    #[cfg(feature="qa-feather-runtime-room")]
+    pub(crate) fn bytes(self)->[u8;4]{self.0}
+    /// Only Feather is admitted by this runtime room, never Rod/Omen.
+    #[cfg(feature="qa-feather-runtime-room")]
+    pub(crate) fn restore_feather(core:ItemStack,b:[u8;4],items:&ItemRegistry)->Option<ItemStack>{
+        if b[0]!=1||!(1..=4).contains(&b[1])||b[2]!=0||b[3]!=0
+            ||!persistable_stack(core,items)||core.count!=1||core.durability.is_none()
+            ||core.trim.is_some()||core.shulker_box.is_some()||core.hive_payload.is_some()||core.fish_bucket_health.is_some()
+            ||items.get(core.item).and_then(|d|d.armor).is_none_or(|a|a.slot!=ArmorSlot::Boots)
+            ||!core.enchants.iter().all(|(e,_)|matches!(e,crate::enchant::Enchantment::Protection|crate::enchant::Enchantment::Unbreaking)){return None;}
+        Some(ItemStack{components:Self(b),..core})
+    }
+}
 /// Uma pilha de itens num slot. `durability` só existe para ferramenta
 /// (None = item comum; a pilha de ferramenta é sempre de 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2301,16 +2322,20 @@ pub struct ItemStack {
     pub shulker_box: Option<crate::shulker_box::BoxId>,
     pub hive_payload:Option<crate::hive_bundle::HiveBundleId>,
     pub fish_bucket_health:Option<crate::cod::BucketFishHealth>,
+    #[cfg(feature="qa-item-components-live")]
+    pub components:ItemComponents,
 }
 
 impl ItemStack {
     pub fn new(registry: &ItemRegistry, item: ItemId, count: u8) -> Self {
         let durability = registry.get(item).and_then(ItemDef::max_durability);
-        Self { item, count, durability, enchants: EnchantSet::new(), name: None, trim: None, shulker_box: None, hive_payload:None, fish_bucket_health:None }
+        Self { item, count, durability, enchants: EnchantSet::new(), name: None, trim: None, shulker_box: None, hive_payload:None, fish_bucket_health:None, #[cfg(feature="qa-item-components-live")] components:ItemComponents::EMPTY }
     }
 
     /// Mesmos dados do item, sem comparar quantidade ou espaço disponível.
     fn stackable_with(&self, other: &Self) -> bool {
+        #[cfg(feature="qa-item-components-live")]
+        if self.components!=other.components{return false;}
         canonical_item_id(self.item) == canonical_item_id(other.item)
             && self.item != ITEM_SHULKER_BOX
             && self.shulker_box.is_none() && other.shulker_box.is_none()
@@ -2333,6 +2358,8 @@ impl ItemStack {
 
 /// Regra comum dos slots persistidos fora do inventário legado.
 pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bool {
+    #[cfg(feature="qa-item-components-live")]
+    if !stack.components.is_empty(){return false;}
     let Some(def) = registry.get(stack.item) else { return false; };
     let durable = match stack.durability {
         None => true, // preserva pilhas legadas sem desgaste explícito
@@ -2578,6 +2605,8 @@ impl Inventory {
             .iter()
             .flatten()
             .filter(|s| {
+                #[cfg(feature="qa-item-components-live")]
+                if !s.components.is_empty(){return false;}
                 s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
             })
             .map(|s| s.count as u32)
@@ -2600,6 +2629,8 @@ impl Inventory {
                 break;
             }
             if let Some(stack) = slot {
+                #[cfg(feature="qa-item-components-live")]
+                if !stack.components.is_empty(){continue;}
                 if stack.item == item
                     && stack.durability.is_none()
                     && stack.enchants.is_empty()

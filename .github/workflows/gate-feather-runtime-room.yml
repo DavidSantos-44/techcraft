@@ -1,0 +1,63 @@
+name: "TechCraft QA: Feather room actual authenticated executable"
+on:
+  push:
+    branches: ['dot/qa-feather-runtime-room']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    env:
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: G29 ordinary bytes/layout before feature
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,qa-camaras,qa-cidade-ancestral feather_runtime_empty_native_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          $line=@($out|ForEach-Object {if($_ -cmatch '(FEATHER_RUNTIME_NATIVE_EMPTY [0-9]+ [a-f0-9]{64} [0-9]+)$'){$Matches[1]}})
+          if($status -ne 0 -or $line.Count -ne 1){throw 'off baseline'}
+          $line[0]|Set-Content -Encoding ascii "$env:RUNNER_TEMP/feather-off.txt"
+      - name: Runtime executable and authenticated prepared room
+        run: |
+          cargo +stable build --locked --bin jogo-voxel-david --features render,qa-camaras,qa-cidade-ancestral,qa-feather-runtime-room
+          if($LASTEXITCODE -ne 0){throw 'runtime build'}
+          $exe=if($IsWindows){'target/debug/jogo-voxel-david.exe'}else{'target/debug/jogo-voxel-david'}
+          python ../qa-trabalho/integracao/feather_runtime_room_process.py --exe $exe --source "${{ github.sha }}" --out "$env:RUNNER_TEMP/feather-room-prepared"
+          if($LASTEXITCODE -ne 0){throw 'real process'}
+      - name: Old reader refuses wrapper and empty bytes remain exact
+        run: |
+          $env:TECHCRAFT_TEST_FEATHER_ICM1="$env:RUNNER_TEMP/feather-room-prepared/mundos/qa-feather-falling/mundo.dvxl"
+          $out=@(cargo +stable test --locked --lib --features render,qa-camaras,qa-cidade-ancestral feather_runtime_legacy_reader_refuses -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'FEATHER_LEGACY_READER_REFUSED magic=ICM1 bytes=')){throw 'old reader'}
+          $out=@(cargo +stable test --locked --lib --features render,qa-camaras,qa-cidade-ancestral,qa-feather-runtime-room feather_runtime_empty_native_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          $line=@($out|ForEach-Object {if($_ -cmatch '(FEATHER_RUNTIME_NATIVE_EMPTY [0-9]+ [a-f0-9]{64} [0-9]+)$'){$Matches[1]}})
+          if($status -ne 0 -or $line.Count -ne 1){throw 'on baseline'}
+          $a=(Get-Content "$env:RUNNER_TEMP/feather-off.txt").Split(' ');$b=$line[0].Split(' ')
+          if($a[1] -cne $b[1] -or $a[2] -cne $b[2] -or ([int]$b[3]) -gt ([int]$a[3]+4)){throw 'native/layout changed'}
+      - name: Prepared copy manifest only (for later consolidated T)
+        uses: actions/upload-artifact@v4
+        with:
+          name: feather-room-prepared-${{ matrix.os }}
+          path: ${{ runner.temp }}/feather-room-prepared
+          if-no-files-found: error
+          retention-days: 5
