@@ -44,10 +44,21 @@ name = "qa_snowball_scene"
 path = "examples/qa_snowball_scene.rs"
 required-features = ["qa-player-snowball-runtime"]
 
+[[example]]
+name = "dot_qa_golem_creation"
+path = "examples/dot_qa_golem_creation.rs"
+required-features = ["qa-golem-creation-app"]
+
 [features]
 qa-mesh-ordered-bitset = []
 # Dedicated authenticated QA scene; no common world activation.
 qa-golem-repair = []
+# GQA1 private creation and single existing App step; no common activation.
+qa-golem-creation-plan = []
+qa-golem-creation-native = ["qa-golem-creation-plan"]
+qa-golem-creation-app = ["qa-golem-creation-native", "render"]
+qa-golem-created-live = ["qa-golem-creation-app"]
+qa-golem-created-repair = ["qa-golem-created-live", "qa-golem-repair"]
 qa-item-components-live = []
 qa-feather-runtime-room = ["render","qa-item-components-live","qa-pearl-kinematics"]
 # Builds the same private ICM1 transaction, separate signed room capability.

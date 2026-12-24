@@ -1,0 +1,67 @@
+name: QA Geral32 PlayerCreated native Golem adapter
+on:
+  push:
+    branches: ['dot/qa-geral32-golem-creation-adapter']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: off
+  TEXTURAS_MINECRAFT: off
+  DADOS_MINECRAFT: off
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-feather-runtime-room,qa-wolf-health-care,qa-rod-runtime-room,qa-player-snowball-runtime,qa-rod-treasure,qa-wolf-armor-absorb,qa-golem-created-repair'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact GQA1 native state and actual previous App gates
+        run: |
+          foreach($case in @(@('geral32_golem_creation_explicit_manifest_and_scene_hash','GERAL32_GOLEM_CREATION_CAP_OK'),@('golem_native_qa_real_transaction_origin_roundtrip_and_refusals','GOLEM_NATIVE_QA_OK'),@('golem_native_qa_preserves_modern_discovery_and_other_construction','GOLEM_NATIVE_MODERN_BASE_OK'),@('golem_creation_app_menu_head_last_and_private_native_reopen','GOLEM_CREATION_APP_OK'),@('golem_created_live_actual_single_step_hostile_and_death_reopen','GOLEM_CREATED_LIVE_APP_OK'),@('golem_created_native_repair_reuses_real_click_and_preserves_origin','GOLEM_CREATED_REPAIR_APP_OK'),@('golem_created_origin_refuses_player_despite_forced_anger','GOLEM_ORIGIN_ADVERSARIAL_APP_OK'),@('golem_creation_g31_selector_root_and_private_marker','GOLEM_G31_SELECTOR_OK'))){
+            $o=@(cargo +stable test --locked --features $env:FEATURES --lib $case[0] -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$o|Write-Output
+            if($status -ne 0 -or -not($o -cmatch $case[1])){throw "Golem exact test $($case[0])"}
+          }
+      - name: Actual full G32 game and two native Golem preparers
+        run: |
+          cargo +stable build --locked --features $env:FEATURES --bin jogo-voxel-david --example dot_qa_golem_creation --example dot_qa_golem_repair
+          if($LASTEXITCODE -ne 0){throw 'G32 actual game and Golem preparers'}
+      - name: Actual signed native GQA1 game menu creation and reopens
+        run: |
+          $ext=if($IsWindows){'.exe'}else{''}
+          $out=@(python qa/visual-b/testa-geral32-golem-creation-process.py --exe "target/debug/jogo-voxel-david$ext" --creation-stage "target/debug/examples/dot_qa_golem_creation$ext" --repair-stage "target/debug/examples/dot_qa_golem_repair$ext" --source $env:GITHUB_SHA)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GOLEM_G32_ACTUAL_PROCESS_OK T=1 menu2=1 head=1 debit=1 materials5=1 origin=1 live_tick=1 ordinary_preserved=1 native_reopen=1 old_reader_refused=1 repair_kit4=1 neighbor_unchanged=1') -or -not($out -cmatch 'GOLEM_G32_ACTUAL_SCOPE_OK generic_off=1 normal_refused=1 cap_missing_refused=1 hash_refused2=1 marker_refused1=1 shipped_probe_refused=1 native_ready=1 save_reopen=1 prior_markers14=1')){throw 'Actual Golem process scope proof'}
+      - name: Native four-file stage and exact five-file G32 assembly
+        if: runner.os == 'Windows'
+        run: |
+          $out=@(./qa/visual-b/testa-geral32-golem-creation-stage.ps1 -Examples (Resolve-Path 'target/debug/examples').Path -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA)
+          $out|Write-Output
+          if($out -cnotcontains 'GERAL32_GOLEM_CREATION_ASSEMBLY_OK added5=1 cap_hash=1 stage_repeat_refused=1 source_unchanged=1 neighbor_unchanged=1 duplicate_refused=1 synthetic_binary=1 package=0'){throw 'Golem exact optional native stage'}
+      - name: Normal and C preserve existing behavior
+        run: |
+          $out=@(cargo +stable test --locked --features qa-local-log-ends,qa-stonecutter-runtime --lib geral32_golem_creation_explicit_manifest_and_scene_hash -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GERAL32_GOLEM_CREATION_CAP_OK')){throw 'Manifest compatibility'}
+          cargo +stable check --locked --all-targets
+          if($LASTEXITCODE -ne 0){throw 'ordinary feature-off build'}

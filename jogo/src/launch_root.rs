@@ -21,7 +21,7 @@ const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,golem_creation:bool,mesh_bitset:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -69,6 +69,11 @@ pub(crate) fn authenticated_rod_root()->Option<&'static Path>{
 #[cfg(feature="qa-player-snowball-runtime")]
 pub fn authenticated_snowball_root()->Option<&'static Path>{
     PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="T"&&b.snowball_room&&b.stonecutter_jar.is_none()).map(Binding::root)
+}
+/// Player-created golems use an independent signed GQA1 room only.
+#[cfg(feature="qa-golem-creation-app")]
+pub fn authenticated_golem_creation_root()->Option<&'static Path>{
+    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="T"&&b.golem_creation&&b.stonecutter_jar.is_none()).map(Binding::root)
 }
 pub fn authenticated_redstone_scope()->bool{
     PROCESS_BINDING.get().is_some_and(|b|b.mode()=="T"&&b.redstone)
@@ -128,7 +133,7 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,stonecutter_exe:Option<String>}
+struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,golem_creation_sha:Option<String>,stonecutter_exe:Option<String>}
 impl Manifest{
     fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
@@ -195,13 +200,19 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
         Some(value) if version==32&&qa_exe.is_some()&&wolf_care&&value.as_bool()==Some(true)=>true,
         Some(_)=>return Err(Error::Manifest),
     };
+    let golem_creation_sha=match (json.get("qa_golem_creation"),json.get("golem_creation_manifest_sha256")){
+        (None,None)=>None,
+        (Some(value),Some(hash)) if version==32&&qa_exe.is_some()&&golem_repair&&value.as_bool()==Some(true)
+            &&hash.as_str().is_some_and(|v|hex(v,64))=>Some(hash.as_str().unwrap().to_ascii_lowercase()),
+        _=>return Err(Error::Manifest),
+    };
     let stonecutter_exe=match json.get("sha256_stonecutter"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
             if !matches!(version,29|30|31|32)||qa_exe.is_none()||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
-    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,rod_extended_loot,wolf_absorption,stonecutter_exe})
+    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,rod_extended_loot,wolf_absorption,golem_creation_sha,stonecutter_exe})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
@@ -317,6 +328,17 @@ fn snowball_scene_scope(root:&Path)->Result<(),Error>{
     for file in ["meta.cfg","mundo.dvxl"]{real(&scene.join(file),false)?;}
     Ok(())
 }
+fn golem_creation_scene_scope(root:&Path,manifest_sha:&str)->Result<(),Error>{
+    for (name,expected) in [
+        ("qa-golem-create-root.txt",b"TECHCRAFT QA GOLEM CREATE ROOT 1\n".as_slice()),
+        ("mundos/qa-criacao-golem/qa-golem-create-world.txt",b"TECHCRAFT QA GOLEM CREATE WORLD 1\n".as_slice())]{
+        if read(&root.join(name),128)?!=expected{return Err(Error::Marker);}
+    }
+    let scene=root.join("mundos/qa-criacao-golem");real(&scene,true)?;
+    for f in ["meta.cfg","mundo.dvxl"]{real(&scene.join(f),false)?;}
+    if !sha256_hex(&read(&root.join("golem-creation-manifest.sha256"),4096)?).eq_ignore_ascii_case(manifest_sha){return Err(Error::Manifest);}
+    Ok(())
+}
 fn stonecutter_scope(env:&Env,root:&Path)->bool{
     if !cfg!(feature="qa-stonecutter-runtime")||!env.value(STC_FLAG,"1")||!same_path(env,STC_ROOT,root){return false;}
     for (name,expected) in [("qa-stonecutter-root.txt","TECHCRAFT STONECUTTER QA RUNTIME 1\n"),
@@ -405,7 +427,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,golem_creation:false,mesh_bitset:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -450,6 +472,10 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             rod_scene_scope(&root)?;
         }
         if m.wolf_care&&m.wolf_absorption!=cfg!(feature="qa-wolf-armor-absorb"){return Err(Error::Flags);}
+        if let Some(hash)=m.golem_creation_sha.as_deref(){
+            if !cfg!(feature="qa-golem-created-repair"){return Err(Error::Flags);}
+            golem_creation_scene_scope(&root,hash)?;
+        }
         if matches!(m.kind.as_str(),"previa-geral-31"|"previa-geral-32")&&m.snowball_room!=cfg!(feature="qa-player-snowball-runtime"){return Err(Error::Flags);}
         if m.snowball_room{snowball_scene_scope(&root)?;}
         astra_scope(&root)?;
@@ -476,7 +502,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let wolf_care=wants_astra&&m.wolf_care&&cfg!(feature="qa-wolf-armor-repair")&&cfg!(feature="qa-wolf-health-care");
     let rod_room=wants_astra&&m.rod_room&&cfg!(feature="qa-rod-runtime-room");
     let snowball_room=wants_astra&&m.snowball_room&&cfg!(feature="qa-player-snowball-runtime");
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset})
+    let golem_creation=wants_astra&&m.golem_creation_sha.is_some()&&cfg!(feature="qa-golem-created-repair");
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,golem_creation,mesh_bitset})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
@@ -631,7 +658,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
 #[cfg(all(test,feature="qa-omen-app"))]
 pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
-    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,rod_extended_loot:false,wolf_absorption:false,stonecutter_exe:None};
+    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,rod_extended_loot:false,wolf_absorption:false,golem_creation_sha:None,stonecutter_exe:None};
     fs::write(&exe,code).map_err(|_|Error::Io)?;
     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
@@ -916,4 +943,35 @@ fn geral32_extended_loot_absorb_manifest_requires_parent(){
     assert_eq!(m.hash_for_scope("T",false),q);assert_eq!(m.hash_for_scope("T",true),c);
     for mode in ["N","S","M-A","M-B"]{assert_eq!(m.hash_for_scope(mode,false),n);}
     println!("GERAL32_EXTENDED_CAPABILITY_OK old_refused=1 future_refused=1 parent_refused=1 malformed_refused=2 optional_off=1 previous_caps=6 binary_identities=3");
+}
+
+#[cfg(test)]
+#[test]
+fn geral32_golem_creation_explicit_manifest_and_scene_hash(){
+    let p=std::env::temp_dir().join(format!("tc-g32-created-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let scene=p.join("mundos/qa-criacao-golem");fs::create_dir_all(&scene).unwrap();
+    struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _g=Guard(p.clone());
+    let n="a".repeat(64);let q="b".repeat(64);let src="c".repeat(40);
+    let bytes=b"static golem fixture manifest";let h=sha256_hex(bytes);
+    let write=|v:u16,extra:&str|fs::write(p.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-{v}","fonte":"{src}","sha256":"{n}","sha256_qa":"{q}"{extra}}}"#)).unwrap();
+    let parent=r#","qa_golem_repair":true"#;
+    let caps=format!(r#","qa_golem_creation":true,"golem_creation_manifest_sha256":"{h}""#);
+    write(31,&format!("{parent}{caps}"));assert!(manifest(&p).is_err());
+    write(32,&caps);assert!(manifest(&p).is_err());
+    write(32,&format!("{parent}{}",r#","qa_golem_creation":true"#));assert!(manifest(&p).is_err());
+    write(32,&format!("{parent}{}",caps.replace(":true",":false")));assert!(manifest(&p).is_err());
+    write(32,parent);assert!(manifest(&p).unwrap().golem_creation_sha.is_none());
+    write(32,&format!("{parent}{caps}"));assert_eq!(manifest(&p).unwrap().golem_creation_sha.as_deref(),Some(h.as_str()));
+    assert!(golem_creation_scene_scope(&p,&h).is_err());
+    fs::write(p.join("qa-golem-create-root.txt"),b"TECHCRAFT QA GOLEM CREATE ROOT 1\n").unwrap();
+    fs::write(scene.join("qa-golem-create-world.txt"),b"TECHCRAFT QA GOLEM CREATE WORLD 1\n").unwrap();
+    fs::write(scene.join("meta.cfg"),b"fixture").unwrap();fs::write(scene.join("mundo.dvxl"),b"fixture").unwrap();
+    fs::write(p.join("golem-creation-manifest.sha256"),bytes).unwrap();
+    assert!(golem_creation_scene_scope(&p,&h).is_ok());
+    fs::write(scene.join("mundo.dvxl"),b"edited native fixture").unwrap();
+    assert!(golem_creation_scene_scope(&p,&h).is_ok());
+    fs::write(p.join("golem-creation-manifest.sha256"),b"changed").unwrap();
+    assert!(matches!(golem_creation_scene_scope(&p,&h),Err(Error::Manifest)));
+    println!("GERAL32_GOLEM_CREATION_CAP_OK old_refused=1 parent_refused=1 malformed_refused=2 optional_off=1 exact_markers=2 static_hash=1 mutable_save=1 tampered_hash_refused=1");
 }
