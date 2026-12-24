@@ -181,6 +181,18 @@ impl BoundaryRepair {
 // cache miss ou publica um chunk final; memória limitada.
 #[cfg(test)]
 #[derive(Default)]
+pub(crate) struct QaCanonicalUnitProfile{
+    // Each pair is full unit cost / intrinsic or final compute cost.
+    pub(crate) misses:Vec<(u64,u64)>,
+    pub(crate) finals:Vec<(u64,u64)>,
+    // Before last unit, engine total, successful units, backlog after.
+    pub(crate) walls:Vec<(u64,u64,usize,usize)>,
+    pub(crate) last_wall_ns:u64,
+}
+#[cfg(test)]
+fn qa_ns(at:Instant)->u64{at.elapsed().as_nanos().min(u64::MAX as u128)as u64}
+#[cfg(test)]
+#[derive(Default)]
 struct CanonicalLightQa{
     drafts:HashMap<ChunkPos,(Vec<u8>,Vec<u8>)>,
     revisions:HashMap<ChunkPos,u64>,
@@ -188,6 +200,7 @@ struct CanonicalLightQa{
     final_draft:(Vec<u8>,Vec<u8>),
     // peak bytes, misses, hits at final, finals, changed, pending peak
     stats:[usize;6],
+    profile:Option<QaCanonicalUnitProfile>,
 }
 #[cfg(test)]
 impl CanonicalLightQa{
@@ -250,6 +263,19 @@ impl FluidSystem {
         assert_eq!(self.light_backlog(),0);self.qa_canonical=Some(CanonicalLightQa::default());
     }
     #[cfg(test)]
+    pub(crate) fn qa_enable_unit_profile(&mut self){
+        let q=self.qa_canonical.as_mut().expect("canonical QA");assert!(q.profile.is_none());
+        q.profile=Some(QaCanonicalUnitProfile::default());
+    }
+    #[cfg(test)]
+    pub(crate) fn qa_last_profile_wall_ns(&self)->u64{
+        self.qa_canonical.as_ref().and_then(|q|q.profile.as_ref()).map_or(0,|p|p.last_wall_ns)
+    }
+    #[cfg(test)]
+    pub(crate) fn qa_take_unit_profile(&mut self)->QaCanonicalUnitProfile{
+        self.qa_canonical.as_mut().unwrap().profile.take().unwrap()
+    }
+    #[cfg(test)]
     pub(crate) fn qa_relight_units(&self)->usize{
         self.qa_canonical.as_ref().map_or(self.qa_legacy_light_units,|s|s.stats[1]+s.stats[3])
     }
@@ -272,6 +298,7 @@ impl FluidSystem {
             if !world.contains_chunk(pos){
                 self.light_pending.pop_front();self.light_queued.remove(&pos);continue;
             }
+            let started=state.profile.as_ref().map(|_|Instant::now());
             let neighbors=[pos.offset(1,0),pos.offset(-1,0),pos.offset(0,1),pos.offset(0,-1)];
             let mut miss=None;let mut hits=0;
             for neighbor in neighbors{
@@ -282,16 +309,23 @@ impl FluidSystem {
                 }
             }
             if let Some((neighbor,rev))=miss{
+                let t=started.map(|_|Instant::now());
                 let draft=world.qa_intrinsic_light(neighbor).expect("vizinho residente");
-                state.put(neighbor,rev,draft);units+=1;state.peak();continue;
+                let compute=t.map(qa_ns).unwrap_or(0);
+                state.put(neighbor,rev,draft);units+=1;state.peak();
+                if let Some(p)=state.profile.as_mut(){p.misses.push((qa_ns(started.unwrap()),compute));}
+                continue;
             }
             units+=1;state.stats[2]+=hits;state.stats[3]+=1;
+            let t=started.map(|_|Instant::now());
             if world.relight_chunk_phase2_compare(pos,&state.drafts,&mut state.final_draft){state.stats[4]+=1;}
+            let compute=t.map(qa_ns).unwrap_or(0);
             state.peak();
             self.light_pending.pop_front();self.light_queued.remove(&pos);
             // Entrega sempre o aviso conservador; política de meshing
             // otimizada fica fora desta prova.
             done.push(pos);
+            if let Some(p)=state.profile.as_mut(){p.finals.push((qa_ns(started.unwrap()),compute));}
         }done
     }
     pub fn pending(&self) -> usize {
@@ -374,13 +408,27 @@ impl FluidSystem {
     ) -> Vec<ChunkPos> {
         let start = Instant::now();
         let mut done = Vec::new();
+        #[cfg(test)]
+        let profiling=self.qa_canonical.as_ref().is_some_and(|q|q.profile.is_some());
+        #[cfg(test)]
+        let initial=(if profiling{self.light_backlog()}else{0},if profiling{self.qa_relight_units()}else{0});
+        #[cfg(test)]
+        let mut before_last=0;
         loop {
+            #[cfg(test)]
+            if profiling{before_last=qa_ns(start);}
             done.extend(self.process_light_units_inner::<SELECTIVE>(world, center, 1));
             if self.light_backlog() == 0
                 || start.elapsed().as_secs_f32() * 1000.0 >= LIGHT_BUDGET_MS
             {
                 break;
             }
+        }
+        #[cfg(test)]
+        if profiling{
+            let total=qa_ns(start);let units=self.qa_relight_units()-initial.1;let after=self.light_backlog();
+            let p=self.qa_canonical.as_mut().unwrap().profile.as_mut().unwrap();p.last_wall_ns=total;
+            if initial.0>0{p.walls.push((before_last,total,units,after));}
         }
         done
     }

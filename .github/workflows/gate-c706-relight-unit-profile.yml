@@ -1,0 +1,54 @@
+name: "TechCraft QA: c706 relight perfil unitario"
+on:
+  push:
+    branches: ['dot/qa-c706-relight-unit-profile']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  TECHCRAFT_QA_LIGHT_CLOSURE: 'off'
+  CARGO_BUILD_JOBS: 1
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+jobs:
+  c706:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: App tick fluido e relight, seed7 cold reopen reverse
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          $out=@(cargo +stable test --locked --release --features $features --lib canonical_fluid_tick_app_seed7_budget_and_backlog -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_CANONICAL_APP_TICK_OK') -or -not ($out -cmatch 'SPRING_CANONICAL_WALL_PROFILE') -or -not ($out -cmatch 'SPRING_CANONICAL_UNIT_PROFILE kind=intrinsic') -or -not ($out -cmatch 'SPRING_CANONICAL_UNIT_PROFILE kind=final')){throw 'App relight c706 recusado'}
+          # Timing veto separado da correção; um gate verde de diagnóstico
+          # não altera admission/default e não equivale a budget aprovado.
+      - name: Controles comuns sem provider e App comum
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao --test dot_voo_streaming --test criativo_mouse_voo --test dot_farinha --test dot_barco --test dot_carrinho --test dot_cavalo
+          if($LASTEXITCODE -ne 0){throw 'Comportamento comum regressou'}
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'App comum regressou'}

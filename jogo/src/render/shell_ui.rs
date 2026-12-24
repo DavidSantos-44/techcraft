@@ -3682,7 +3682,7 @@ mod natural_spring_menu_tests {
             app.fluids=FluidSystem::new();app.relight_legacy_mesh=false;
             let (x,z)=prime.origin();app.player.pos=Vec3::new(x as f32+8.5,230.,z as f32+8.5);
         }
-        trial.fluids.qa_enable_canonical_light();
+        trial.fluids.qa_enable_canonical_light();trial.fluids.qa_enable_unit_profile();
         for app in [&mut legacy,&mut trial]{for &p in &initial{
             assert_eq!(app.streamer.prime_resident_only(&app.world,p,0),vec![p]);
             app.fluids.notify_primed_chunk_border(&app.world,p);
@@ -3708,10 +3708,11 @@ mod natural_spring_menu_tests {
             (history,prior,light_ms,frame_ms,relit.len())
         };
         let mut times=[Vec::new(),Vec::new()];let mut frame_times=[Vec::new(),Vec::new()];
-        let mut peaks=[0;2];let mut over=[0;2];let mut notices=[0;2];let mut changes=0;let mut ticks=0;let mut settled=false;
+        let mut peaks=[0;2];let mut over=[0;2];let mut notices=[0;2];let mut callbacks=Vec::new();let mut changes=0;let mut ticks=0;let mut settled=false;
         for tick in 0..late.len()*5+1200{
             if tick%5==0{if let Some((p,c))=late.get(tick/5){arrive(&mut legacy,*p,c);arrive(&mut trial,*p,c);}}
             let x=measure(&mut legacy);let y=measure(&mut trial);
+            if y.1>0{callbacks.push((y.2-trial.fluids.qa_last_profile_wall_ns()as f64/1e6).max(0.));}
             assert_eq!(x.0,y.0,"histórico real do tick {tick}");
             assert!(y.0.iter().all(|(p,_)|!footprint.contains_key(p)));
             changes+=x.0.len();ticks=tick+1;
@@ -3742,6 +3743,20 @@ mod natural_spring_menu_tests {
             assert!(!times[i].is_empty());let p50=pct(&mut times[i],50);let p95=pct(&mut times[i],95);let max=pct(&mut times[i],100);let frame95=pct(&mut frame_times[i],95);let frame_max=pct(&mut frame_times[i],100);
             println!("SPRING_CANONICAL_APP_BUDGET canonical={} active={} budget_ms=0.5 p50_ms={p50:.4} p95_ms={p95:.4} max_ms={max:.4} over={} frame_p95_ms={frame95:.4} frame_max_ms={frame_max:.4} peak={} notices={} p95_budget_ok={}",i==1,times[i].len(),over[i],peaks[i],notices[i],u8::from(p95<=0.5));
         }
+        let profile=trial.fluids.qa_take_unit_profile();let stats=trial.fluids.qa_canonical_metrics();
+        assert_eq!(profile.misses.len(),stats[1]);assert_eq!(profile.finals.len(),stats[3]);assert_eq!(profile.walls.len(),callbacks.len());
+        assert_eq!(profile.finals.len(),notices[1]);
+        let report=|label:&str,unit:&[(u64,u64)]|{
+            let mut full=unit.iter().map(|x|x.0 as f64/1e6).collect();let mut compute=unit.iter().map(|x|x.1 as f64/1e6).collect();
+            let p50=pct(&mut full,50);let p95=pct(&mut full,95);let max=pct(&mut full,100);let compute50=pct(&mut compute,50);let compute95=pct(&mut compute,95);
+            println!("SPRING_CANONICAL_UNIT_PROFILE kind={label} count={} p50_ms={p50:.4} p95_ms={p95:.4} max_ms={max:.4} compute50_ms={compute50:.4} compute95_ms={compute95:.4} sum_ms={:.3} compute_sum_ms={:.3}",unit.len(),full.iter().sum::<f64>(),compute.iter().sum::<f64>());
+        };
+        report("intrinsic",&profile.misses);report("final",&profile.finals);
+        let mut before=profile.walls.iter().map(|x|x.0 as f64/1e6).collect();let mut last=profile.walls.iter().map(|x|(x.1-x.0)as f64/1e6).collect();let mut engine=profile.walls.iter().map(|x|x.1 as f64/1e6).collect();
+        let before95=pct(&mut before,95);let last95=pct(&mut last,95);let engine95=pct(&mut engine,95);let callback95=pct(&mut callbacks,95);
+        let overshoot=profile.walls.iter().filter(|x|x.0<500_000&&x.1>500_000).count();
+        let units=profile.walls.iter().map(|x|x.2).sum::<usize>();
+        println!("SPRING_CANONICAL_WALL_PROFILE frames={} units={units} engine_p95_ms={engine95:.4} before_last_p95_ms={before95:.4} last_p95_ms={last95:.4} callback_p95_ms={callback95:.4} crossed_budget_last={overshoot} peak_cache_bytes={} changed={} exact=1",profile.walls.len(),stats[0],stats[4]);
         println!("SPRING_CANONICAL_APP_TICK_OK seed=7 cold=1 reopen=1 reverse=1 chunks=169 writes={} ticks={ticks} changes={changes} history_exact=1 metadata_exact=1 pending_exact=1 canonical_full=169 legacy_diff_chunks={legacy_diff} final=0/0 meshes=169 test_only=1",footprint.len());
     }
 
