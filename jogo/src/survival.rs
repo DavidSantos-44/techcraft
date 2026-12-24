@@ -13,6 +13,7 @@ use crate::enchant::Enchantment;
 use crate::experience::Experience;
 use crate::item::{Inventory, ItemId, ItemRegistry, ItemStack};
 use crate::math::IVec3;
+use crate::storage::{ChestState, CHEST_SLOTS};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GameMode {
@@ -41,10 +42,19 @@ impl GameMode {
 
 pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_HUNGER: f32 = 20.0;
+const MAX_AIR_SECONDS: f32 = 15.0;
+const AIR_RECOVERY_RATE: f32 = 4.0;
+const DROWN_INTERVAL_SECONDS: f32 = 1.0;
 /// Fome mínima para regenerar vida.
 pub const REGEN_HUNGER: f32 = 18.0;
 /// Abaixo disso não dá para correr.
 pub const SPRINT_HUNGER: f32 = 6.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidOffhandStack;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidEnderSlot;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurvivalState {
@@ -55,27 +65,41 @@ pub struct SurvivalState {
     pub saturation: f32,
     /// Exaustão acumulada por atividade; a cada 4,0 consome saturação/fome.
     pub exhaustion: f32,
+    /// Pontos extras da absorção, separados da vida normal.
+    absorption: f32,
     pub inventory: Inventory,
+    offhand: Option<ItemStack>,
+    // Pertence ao jogador, não à dimensão nem a um bloco. Alocado quando usado.
+    ender_storage: Option<Box<ChestState>>,
+    pub hive_bundles:crate::hive_bundle::HiveBundles,
     /// Armadura vestida: capacete, peitoral, calça, botas.
     pub armor: [Option<ItemStack>; 4],
     pub experience: Experience,
+    pub phantom_rest: crate::phantom_rest::RestClock,
     /// Semente das opções da mesa de encantamento (gira a cada uso).
     pub enchant_seed: u64,
     /// Segundos restantes pegando fogo (lava acende; água apaga).
     pub fire_timer: f32,
-    /// Ar restante debaixo d'água (segundos; clássico ~15).
+    /// Segundos de ar. Negativo: sem bolhas, contando para o próximo dano.
     pub air_timer: f32,
-    /// Contador de usos de ferramenta/armadura: alimenta o sorteio
-    /// determinístico do Inquebrável sem RNG global.
+    /// Contador persistente de usos: alimenta os sorteios
+    /// determinísticos de Inquebrável e comida de risco, sem RNG global.
     pub use_counter: u64,
     /// Efeitos de poção ativos (persistem no save v14 com o tempo restante).
     pub effects: EffectSet,
+    #[cfg(feature="experimental-hidden-effects")]
+    pub(crate) hidden_effects:Option<Box<crate::hidden_effects::HiddenEffects>>,
     /// Temporizadores internos de regeneração/fome (segundos).
-    regen_timer: f32,
+    regen_timer: f64,
     starve_timer: f32,
     lava_timer: f32,
     burn_timer: f32,
-    cactus_timer: f32,
+    cactus_cooldown: f32,
+    berry_cooldown: f32,
+    berry_tick_time:f32,
+    berry_tick_motion:crate::math::Vec3,
+    suffocation_cooldown: f32,
+    campfire_cooldown: f32,
 }
 
 impl Default for SurvivalState {
@@ -92,20 +116,54 @@ impl SurvivalState {
             hunger: MAX_HUNGER,
             saturation: 5.0,
             exhaustion: 0.0,
+            absorption: 0.0,
             inventory: Inventory::new(),
+            offhand: None,
+            ender_storage: None,
+            hive_bundles:Default::default(),
             armor: [None; 4],
             experience: Experience::new(),
+            phantom_rest: Default::default(),
             enchant_seed: 0xE7C4_2026_1212,
             fire_timer: 0.0,
-            air_timer: 15.0,
+            air_timer: MAX_AIR_SECONDS,
             use_counter: 0,
             effects: EffectSet::new(),
+            #[cfg(feature="experimental-hidden-effects")]
+            hidden_effects:None,
             regen_timer: 0.0,
             starve_timer: 0.0,
             lava_timer: 0.0,
             burn_timer: 0.0,
-            cactus_timer: 0.0,
+            cactus_cooldown: 0.0,
+            berry_cooldown:0.,
+            berry_tick_time:0.,
+            berry_tick_motion:crate::math::Vec3::ZERO,
+            suffocation_cooldown: 0.0,
+            campfire_cooldown: 0.0,
         }
+    }
+
+    pub fn ender_storage(&self) -> Option<&ChestState> {
+        self.ender_storage.as_deref()
+    }
+
+    /// A caixa portátil ainda não tem vínculo de propriedade neste recipiente.
+    pub fn replace_ender_slot(
+        &mut self, slot: usize, next: Option<ItemStack>, items: &ItemRegistry,
+    ) -> Result<Option<ItemStack>, InvalidEnderSlot> {
+        if slot >= CHEST_SLOTS || next.is_some_and(|stack| !crate::shulker_box::valid_contents(stack, items)) {
+            return Err(InvalidEnderSlot);
+        }
+        if next.is_none() && self.ender_storage.is_none() {
+            return Ok(None);
+        }
+        let chest = self.ender_storage.get_or_insert_with(|| Box::new(ChestState::new()));
+        let previous = std::mem::replace(&mut chest.slots[slot], next);
+        if next.is_none() && chest.is_empty() {
+            self.ender_storage = None;
+        }
+        Ok(previous)
     }
 
     pub fn is_dead(&self) -> bool {
@@ -133,15 +191,92 @@ impl SurvivalState {
         }
     }
 
+    /// Locomoção seca: andar/agachar não tem custo, corrida só
+    /// contabiliza distância no chão, e o pulo cobra no impulso.
+    pub fn record_land_movement(
+        &mut self, horizontal: f32, sprinting: bool, on_ground: bool, ground_jump: bool,
+    ) {
+        if ground_jump {
+            self.add_exhaustion(if sprinting { 0.2 } else { 0.05 });
+        }
+        if sprinting && on_ground && horizontal > 0.0 {
+            self.add_exhaustion(horizontal * 0.1);
+        }
+    }
+
+    /// Pontos de absorção ainda utilizáveis; efeito removido não deixa escudo.
+    pub fn absorption(&self) -> f32 {
+        if self.effects.has(EffectKind::Absorption) { self.absorption } else { 0.0 }
+    }
+
+    pub(crate) fn restore_absorption(&mut self, amount: f32) -> bool {
+        let Some(level) = self.effects.amplifier(EffectKind::Absorption) else { return false; };
+        let max = 4.0 * (f32::from(level) + 1.0);
+        if !(0.0..=max).contains(&amount) { return false; }
+        self.absorption = amount;
+        true
+    }
+
+    pub fn clear_effects(&mut self) {
+        #[cfg(feature="experimental-hidden-effects")]
+        {self.hidden_effects=None;}
+        self.effects.clear();
+        self.absorption = 0.0;
+    }
+
+    /// Central application for player potion/beacon effects. Other builds
+    /// retain precisely the original EffectSet application.
+    pub fn apply_player_effect(&mut self,kind:EffectKind,amplifier:u8,duration:f32){
+        #[cfg(feature="experimental-hidden-effects")]
+        {
+            if let Some(hidden)=self.hidden_effects.as_mut(){
+                hidden.retain_matching(&self.effects);
+                let handled=hidden.offer(&mut self.effects,kind,amplifier,duration);
+                if hidden.is_empty(){self.hidden_effects=None;}
+                if handled{return;}
+            }else{
+                let mut hidden=crate::hidden_effects::HiddenEffects::default();
+                if hidden.offer(&mut self.effects,kind,amplifier,duration){
+                    self.hidden_effects=Some(Box::new(hidden));return;
+                }
+            }
+        }
+        self.effects.apply_java_duration(kind,amplifier,duration);
+    }
+    fn tick_player_effects(&mut self,dt:f32)->Vec<(EffectKind,u32)>{
+        #[cfg(feature="experimental-hidden-effects")]
+        if let Some(hidden)=self.hidden_effects.as_mut(){
+            hidden.retain_matching(&self.effects);
+            let pulses=self.effects.tick_using(dt,|kind|hidden.advance_kind(kind,dt));
+            if hidden.is_empty(){self.hidden_effects=None;}
+            return pulses;
+        }
+        self.effects.tick(dt)
+    }
+
+    fn grant_golden_apple_absorption(&mut self, amplifier:u8) {
+        // Reaplicações repõem até o teto do nível, sem somar escudos.
+        let before = self.absorption();
+        self.effects.apply(EffectKind::Absorption, amplifier, 120.0);
+        if self.effects.amplifier(EffectKind::Absorption)==Some(amplifier) {
+            self.absorption = before.max(4.0*(f32::from(amplifier)+1.));
+        }
+    }
+
     /// Avança vida/fome por `dt` segundos. Criativo não drena nem morre.
     pub fn tick(&mut self, dt: f32) {
-        if dt <= 0.0 || self.is_dead() {
+        if !dt.is_finite() || dt <= 0.0 || self.is_dead() {
             return;
         }
         // Efeitos de poção: temporizador corre também no criativo,
         // mas pulso de regeneração/veneno só age no survival. Veneno
         // não derruba abaixo de 1 de vida (clássico).
-        for (kind, pulses) in self.effects.tick(dt) {
+        let hunger_level = self.effects.amplifier(EffectKind::Hunger);
+        for (kind, pulses) in self.tick_player_effects(dt) {
+            if kind == EffectKind::Absorption && self.absorption <= 0.0 {
+                // Java retira o efeito no primeiro tick após consumir o escudo.
+                self.effects.remove(EffectKind::Absorption);
+            }
             if self.mode.is_creative() {
                 continue;
             }
@@ -150,27 +285,54 @@ impl SurvivalState {
                     self.health = (self.health + pulses as f32).min(MAX_HEALTH);
                 }
                 EffectKind::Poison => {
-                    self.health = (self.health - pulses as f32).max(1.0);
+                    if self.health > 1.0 {
+                        self.damage(pulses as f32);
+                        self.health = self.health.max(1.0);
+                    }
+                }
+                EffectKind::Hunger => {
+                    if let Some(level) = hunger_level {
+                        self.add_exhaustion(0.005 * (f32::from(level) + 1.0) * pulses as f32);
+                    }
+                }
+                EffectKind::Saturation => {
+                    // Clássico: cada tick do efeito restaura 1 de
+                    // fome e 2 de saturação (nível I), com teto.
+                    self.hunger = (self.hunger + pulses as f32).min(MAX_HUNGER);
+                    self.saturation = (self.saturation + 2.0 * pulses as f32).min(self.hunger);
                 }
                 EffectKind::Wither => {
                     // Murcha mata, diferente do veneno (clássico).
-                    self.health -= pulses as f32;
+                    self.damage(pulses as f32);
                 }
                 _ => {}
             }
         }
+        if !self.effects.has(EffectKind::Absorption) { self.absorption = 0.0; }
         if self.mode.is_creative() || self.is_dead() {
             return;
         }
-        // Regeneração: fome alta cura 1 a cada 4 s, custando exaustão.
-        if self.hunger >= REGEN_HUNGER && self.health < MAX_HEALTH {
-            self.regen_timer += dt;
-            if self.regen_timer >= 4.0 {
-                self.regen_timer = 0.0;
-                self.health = (self.health + 1.0).min(MAX_HEALTH);
-                self.add_exhaustion(6.0);
+        // Cura natural da Java: com fome cheia e saturação resta
+        // um pulso rápido a cada 10 ticks (0,5 s); com pelo menos 18
+        // pontos de fome, o ramo lento continua a cada 80 ticks.
+        // Trocar de lento para rápido pode disparar um pulso já
+        // vencido, não transformar todo o tempo lento em vários pulsos.
+        if self.hunger >= MAX_HUNGER && self.saturation > 0.0 {
+            self.regen_timer = self.regen_timer.min(0.5);
+        }
+        self.regen_timer += f64::from(dt.min(4.0));
+        while self.hunger >= REGEN_HUNGER && self.health < MAX_HEALTH {
+            let fast = self.hunger >= MAX_HUNGER && self.saturation > 0.0;
+            let interval = if fast { 0.5 } else { 4.0 };
+            if self.regen_timer + 1e-6 < interval {
+                break;
             }
-        } else {
+            self.regen_timer = (self.regen_timer - interval).max(0.0);
+            let exhaustion = if fast { self.saturation.min(6.0) } else { 6.0 };
+            self.health = (self.health + exhaustion / 6.0).min(MAX_HEALTH);
+            self.add_exhaustion(exhaustion);
+        }
+        if self.hunger < REGEN_HUNGER || self.health >= MAX_HEALTH {
             self.regen_timer = 0.0;
         }
         // Fome zero: perde 1 de vida a cada 4 s, mas para em 1 (não mata
@@ -179,7 +341,8 @@ impl SurvivalState {
             self.starve_timer += dt;
             if self.starve_timer >= 4.0 {
                 self.starve_timer = 0.0;
-                self.health = (self.health - 1.0).max(1.0);
+                self.damage(1.0);
+                self.health = self.health.max(1.0);
             }
         } else {
             self.starve_timer = 0.0;
@@ -187,12 +350,51 @@ impl SurvivalState {
     }
 
     /// Dano direto. Devolve true se morreu com esse dano.
+    /// Totem da imortalidade na mão principal ou secundária salva
+    /// da morte uma vez (clássico): consome o totem, volta a 1 de
+    /// vida, limpa os efeitos e ganha regeneração II (45 s),
+    /// absorção II (5 s) e resistência ao fogo (40 s).
     pub fn damage(&mut self, amount: f32) -> bool {
         if self.mode.is_creative() || amount <= 0.0 || self.is_dead() {
             return false;
         }
-        self.health -= amount;
+        let absorbed = self.absorption().min(amount);
+        if absorbed > 0.0 { self.absorption -= absorbed; }
+        self.health -= amount - absorbed;
+        if self.is_dead() && self.try_totem() {
+            return false;
+        }
         self.is_dead()
+    }
+
+    /// Consome um totem da mão (principal primeiro, depois a
+    /// secundária) e restaura o jogador. False se não há totem.
+    pub fn try_totem(&mut self) -> bool {
+        let slot = self.inventory.selected;
+        let in_main = self.inventory.slots.get(slot)
+            .and_then(|s| *s)
+            .is_some_and(|s| s.item == crate::item::ITEM_TOTEM && s.count > 0);
+        if in_main {
+            self.inventory.consume_from(slot, 1);
+        } else if self.offhand().is_some_and(|s| s.item == crate::item::ITEM_TOTEM && s.count > 0) {
+            let mut stack = self.offhand().unwrap();
+            stack.count -= 1;
+            let next = if stack.count == 0 { None } else { Some(stack) };
+            // Sem registro à mão aqui: troca direta no slot interno.
+            *self.offhand_slot_mut() = next;
+        } else {
+            return false;
+        }
+        self.health = 1.0;
+        for kind in crate::alchemy::EffectKind::ALL {
+            self.effects.remove(kind);
+        }
+        self.absorption = 0.0;
+        self.effects.apply(crate::alchemy::EffectKind::Regeneration, 1, 45.0);
+        self.effects.apply(crate::alchemy::EffectKind::Absorption, 1, 5.0);
+        self.absorption = 8.0;
+        self.effects.apply(crate::alchemy::EffectKind::FireResistance, 0, 40.0);
+        true
     }
 
     /// Pontos de armadura vestidos (0..20).
@@ -205,11 +407,38 @@ impl SurvivalState {
             .sum()
     }
 
-    /// Fração do dano que passa pela armadura + Proteção. Modelo
-    /// contido do clássico: cada ponto corta 4% (teto 80%); Proteção
-    /// soma EPF (teto 20) cortando até 80% do que sobrou.
+    /// Robustez total das peças vestidas (diamante 2/peça,
+    /// netherita 3/peça).
+    pub fn armor_toughness(&self, registry: &ItemRegistry) -> f32 {
+        self.armor
+            .iter()
+            .flatten()
+            .filter_map(|s| registry.get(s.item).and_then(|d| d.armor))
+            .map(|a| a.toughness)
+            .sum()
+    }
+
+    /// Fração do dano que passa pela armadura + Proteção, para um
+    /// golpe de `amount`. Fórmula clássica: a redução efetiva é
+    /// min(20, max(pontos/5, pontos - dano/(2+robustez/4)))/25 —
+    /// golpe pequeno corta 4%/ponto (teto 80%), golpe grande fura
+    /// armadura sem robustez. Proteção soma EPF (teto 20) cortando
+    /// até 80% do que sobrou.
+    pub fn damage_factor_for(&self, amount: f32, registry: &ItemRegistry) -> f32 {
+        let points = self.armor_points(registry) as f32;
+        let toughness = self.armor_toughness(registry);
+        let effective = (points / 5.0)
+            .max(points - amount.max(0.0) / (2.0 + toughness / 4.0))
+            .min(20.0)
+            .max(0.0);
+        (1.0 - effective / 25.0) * self.protection_factor() * self.effects.resistance_factor()
+    }
+
     pub fn damage_factor(&self, registry: &ItemRegistry) -> f32 {
-        let armor_red = (self.armor_points(registry) as f32 * 0.04).min(0.80);
+        self.damage_factor_for(0.0, registry)
+    }
+
+    fn protection_factor(&self) -> f32 {
         let epf: u32 = self
             .armor
             .iter()
@@ -217,7 +446,7 @@ impl SurvivalState {
             .map(|s| s.enchants.level(Enchantment::Protection) as u32)
             .sum::<u32>()
             .min(20);
-        (1.0 - armor_red) * (1.0 - epf as f32 * 0.04) * self.effects.resistance_factor()
+        1.0 - epf as f32 * 0.04
     }
 
     /// Dano que armadura/Proteção reduzem (mob, lava, fogo — queda não).
@@ -227,7 +456,7 @@ impl SurvivalState {
         if self.mode.is_creative() || amount <= 0.0 || self.is_dead() {
             return (0.0, false);
         }
-        let applied = amount * self.damage_factor(registry);
+        let applied = amount * self.damage_factor_for(amount, registry);
         self.wear_armor(amount, registry);
         let died = self.damage(applied);
         (applied, died)
@@ -278,6 +507,22 @@ impl SurvivalState {
     /// Ambiente por frame: lava machuca e acende, fogo queima por
     /// tempo, água apaga e enche o ar, cabeça submersa gasta ar e
     /// afoga. Devolve o dano aplicado neste passo (para a casca avisar).
+    /// Amostra a locomoção física em ticks de 50 ms; cooldown local
+    /// compartilha a aproximação de invulnerabilidade usada pelo cacto.
+    pub fn tick_sweet_berry(&mut self,age:Option<u8>,moved:crate::math::Vec3,dt:f32,items:&ItemRegistry)->f32{
+        if self.mode.is_creative()||self.is_dead()||!dt.is_finite()||dt<=0.{return 0.}
+        let dt=dt.min(0.05);self.berry_cooldown=(self.berry_cooldown-dt).max(0.);
+        if age.is_none_or(|a|a==0){self.berry_tick_time=0.;self.berry_tick_motion=crate::math::Vec3::ZERO;return 0.}
+        self.berry_tick_time+=dt;self.berry_tick_motion=self.berry_tick_motion+moved;
+        if self.berry_tick_time+0.000001<0.05{return 0.}
+        self.berry_tick_time=(self.berry_tick_time-0.05).max(0.);
+        let motion=std::mem::replace(&mut self.berry_tick_motion,crate::math::Vec3::ZERO);
+        if self.berry_cooldown<=0.000001&&crate::sweet_berry::movement_hurts(age,motion){
+            self.berry_cooldown=0.5;return self.damage_reduced(1.,items).0
+        }
+        0.
+    }
+
     pub fn tick_environment(
         &mut self,
         dt: f32,
@@ -331,73 +576,224 @@ impl SurvivalState {
                 self.burn_timer = 0.0;
             }
         }
-        // Cacto espetando: 1 de dano a cada 0,5 s de contato.
-        if touching_cactus {
-            self.cactus_timer += dt;
-            while self.cactus_timer >= 0.5 {
-                self.cactus_timer -= 0.5;
-                applied += self.damage_reduced(1.0, registry).0;
-            }
-        } else {
-            self.cactus_timer = 0.0;
+        // Primeiro contato fere na hora; afastar e reencostar não
+        // cancela a janela local entre danos.
+        self.cactus_cooldown = (self.cactus_cooldown - dt).max(0.0);
+        if touching_cactus && self.cactus_cooldown <= 0.000_001 {
+            self.cactus_cooldown = 0.5;
+            applied += self.damage_reduced(1.0, registry).0;
         }
-        if head_in_water && !in_lava && !self.effects.has(EffectKind::WaterBreathing) {
-            self.air_timer -= dt;
-            if self.air_timer <= 0.0 {
-                self.air_timer = 1.0; // afoga 2 a cada segundo sem ar
-                applied += 2.0;
-                self.damage(2.0);
+        // Capacete de tartaruga: fora d'água renova a respiração
+        // aquática de 10 s (dentro, o efeito conta até acabar).
+        crate::tartaruga::helmet_breath(self, head_in_water);
+        if head_in_water && !in_lava {
+            // A poção impede perder ar, mas não recupera bolhas sem emergir.
+            if !self.effects.has(EffectKind::WaterBreathing) {
+                self.air_timer -= dt;
+                // f32 persistido: tolera até 0,5 ms de erro acumulado,
+                // nunca um tick extra e nunca uma bolha criada pelo dano.
+                let epsilon = dt.min(0.005) * 0.1;
+                if self.air_timer.abs() <= epsilon {
+                    self.air_timer = 0.0;
+                }
+                while self.air_timer <= -DROWN_INTERVAL_SECONDS + epsilon && !self.is_dead() {
+                    self.air_timer = (self.air_timer + DROWN_INTERVAL_SECONDS).min(0.0);
+                    applied += 2.0;
+                    self.damage(2.0);
+                }
             }
-        } else {
-            self.air_timer = 15.0;
+        } else if self.air_timer < MAX_AIR_SECONDS {
+            self.air_timer = (self.air_timer + dt * AIR_RECOVERY_RATE).min(MAX_AIR_SECONDS);
         }
         applied
     }
 
-    /// Come a comida do slot selecionado, se houver e a fome não estiver
-    /// cheia. Devolve true se comeu.
+    /// Parede na altura dos olhos: um ponto no contato, no máximo a
+    /// cada 0,5 s. Ignora armadura base e não causa desgaste.
+    pub fn tick_suffocation(
+        &mut self, world: &crate::world::World, player: &crate::physics::Player, dt: f32,
+    ) -> f32 {
+        if self.mode.is_creative() || self.is_dead() || !dt.is_finite() || dt <= 0.0 {
+            return 0.0;
+        }
+        self.suffocation_cooldown = (self.suffocation_cooldown - dt.min(0.1)).max(0.0);
+        if self.suffocation_cooldown > 1e-6 || !player.eyes_inside_wall(world) {
+            return 0.0;
+        }
+        self.suffocation_cooldown = 0.5;
+        let applied = self.protection_factor() * self.effects.resistance_factor();
+        self.damage(applied);
+        applied
+    }
+
+    /// Contato direto com a fogueira é um golpe próprio: passa pelas
+    /// reduções de dano existentes, não inicia ou estende fogo no corpo.
+    pub fn tick_campfire_contact(&mut self, world: &crate::world::World,
+                                 body: crate::math::Aabb, dt: f32, registry: &ItemRegistry) -> f32 {
+        if self.mode.is_creative() || self.is_dead() || !dt.is_finite() || dt <= 0.0 {
+            return 0.0;
+        }
+        self.campfire_cooldown = (self.campfire_cooldown - dt.min(0.1)).max(0.0);
+        if self.campfire_cooldown > 0.000_001
+            || self.effects.has(EffectKind::FireResistance)
+            || !crate::campfire::touches_lit_top(world, body) {
+            return 0.0;
+        }
+        self.campfire_cooldown = 0.5;
+        self.damage_reduced(1.0, registry).0
+    }
+
+    /// Elegibilidade do consumo normal no Survival. A maçã dourada
+    /// e a fruta do coro preservam o uso com fome cheia.
+    pub fn can_eat_selected(&self, registry: &ItemRegistry) -> bool {
+        if self.mode.is_creative() || self.is_dead() {
+            return false;
+        }
+        let Some(stack) = self.inventory.slots.get(self.inventory.selected).copied().flatten() else {
+            return false;
+        };
+        stack.count > 0
+            // Mel usa somente a rota de gole, com recipiente e remoção de veneno.
+            && stack.item != crate::item::ITEM_HONEY_BOTTLE
+            && registry.get(stack.item).is_some_and(|d| d.food.is_some())
+            && (self.hunger < MAX_HUNGER || (matches!(stack.item, crate::item::ITEM_GOLDEN_APPLE | crate::item::ITEM_ENCHANTED_GOLDEN_APPLE | crate::item::ITEM_CHORUS_FRUIT) || crate::vela_corda::is_stew_item(stack.item)))
+            && (registry.food_remainder(stack.item).is_none() || stack.count == 1)
+    }
+
+    /// Aplica o consumo já confirmado. A cadência e a interrupção
+    /// pelo botão são responsabilidade de `eating::EatingUse`.
     pub fn eat_selected(&mut self, registry: &ItemRegistry) -> bool {
-        if self.mode.is_creative() {
+        if !self.can_eat_selected(registry) {
             return false;
         }
         let Some(stack) = self.inventory.held() else { return false };
-        let Some(food) = registry.get(stack.item).and_then(|d| d.food) else {
-            return false;
-        };
-        if self.hunger >= MAX_HUNGER {
-            return false;
-        }
-        if !self.inventory.consume_from(self.inventory.selected, 1) {
+        let Some(food) = registry.get(stack.item).and_then(|d| d.food) else { return false };
+        let slot = self.inventory.selected;
+        if let Some(container) = registry.food_remainder(stack.item) {
+            // Encaixa na mesma vaga do ensopado, até com 36 slots cheios.
+            self.inventory.slots[slot] = Some(ItemStack::new(registry, container, 1));
+        } else if !self.inventory.consume_from(slot, 1) {
             return false;
         }
         self.hunger = (self.hunger + food.hunger as f32).min(MAX_HUNGER);
         self.saturation = (self.saturation + food.saturation).min(self.hunger);
-        // Maçã dourada: regeneração curta (clássico; absorção fica
-        // para uma etapa futura, sem coração extra por enquanto).
+        // Java 1.21.1: regeneração II por 100 ticks, absorção I por 2400.
         if stack.item == crate::item::ITEM_GOLDEN_APPLE {
-            self.effects.apply(EffectKind::Regeneration, 1, 5.0);
+            self.apply_player_effect(EffectKind::Regeneration,1,5.0);
+            self.grant_golden_apple_absorption(0);
+        }
+        if stack.item == crate::item::ITEM_ENCHANTED_GOLDEN_APPLE {
+            self.apply_player_effect(EffectKind::Regeneration,1,20.);
+            self.apply_player_effect(EffectKind::Resistance,0,300.);
+            self.apply_player_effect(EffectKind::FireResistance,0,300.);
+            self.grant_golden_apple_absorption(3);
+        }
+        // Ensopado suspeito: efeito clássico da flor (oculto no
+        // nome), duração clássica; a tigela volta pelo
+        // `food_remainder` acima.
+        if let Some((efeito, duracao)) = crate::vela_corda::stew_effect(stack.item) {
+            self.apply_player_effect(efeito, 0, duracao);
+        }
+        if stack.item == crate::item::ITEM_EYEBLOSSOM_STEW {
+            // Ensopado de flor-olho (item próprio 2324, união no
+            // merge: o genérico da vela/corda segue sem efeito e
+            // as variantes por flor seguem acima): náusea por
+            // 7 s, da flor fechada. O de flor aberta daria
+            // cegueira, que o sistema de efeitos ainda não tem
+            // (limitação declarada no jardim_palido).
+            self.effects.apply(EffectKind::Nausea, 0, 7.0);
+        }
+        if stack.item == crate::item::ITEM_SPIDER_EYE {
+            // Java 1.21.1: veneno I por 100 ticks, chance 100%.
+            self.effects.apply_java_periodic(EffectKind::Poison, 0, 100);
+        }
+        // Baiacu: três efeitos garantidos. Veneno II usa período Java de
+        // 12 ticks; a duração de 1200 é divisível, pulso no primeiro tick.
+        if stack.item == crate::item::ITEM_PUFFERFISH {
+            self.effects.apply_java_periodic(EffectKind::Poison, 1, 1200);
+            self.effects.apply(EffectKind::Hunger, 2, 15.0);
+            self.effects.apply(EffectKind::Nausea, 0, 15.0);
+        }
+        // Java 1.21.1: frango cru 30%, carne podre 80%, ambos
+        // com Fome I por 600 ticks. Só sortear após consumo confirmado.
+        let status_chance = match stack.item {
+            crate::item::ITEM_RAW_CHICKEN => 30,
+            crate::item::ITEM_ROTTEN_FLESH => 80,
+            crate::item::ITEM_POISONOUS_POTATO => 60,
+            _ => 0,
+        };
+        if status_chance != 0 {
+            // Aleatoriedade determinística por uso, com sal separado
+            // de ferramentas/armaduras; o contador já é salvo.
+            let mut bits = self.enchant_seed
+                ^ self.use_counter.wrapping_add(0x46A8_315D_A1D3_8AE7)
+                ^ u64::from(stack.item.0).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            self.use_counter = self.use_counter.wrapping_add(1);
+            bits = (bits ^ (bits >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            bits = (bits ^ (bits >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            bits ^= bits >> 31;
+            if (bits % 100) < status_chance {
+                if stack.item==crate::item::ITEM_POISONOUS_POTATO{
+                    self.effects.apply_java_periodic(EffectKind::Poison,0,100);
+                }else{self.effects.apply(EffectKind::Hunger, 0, 30.0);}
+            }
         }
         true
+    }
+
+    pub fn offhand(&self) -> Option<ItemStack> {
+        self.offhand
+    }
+
+    pub fn set_offhand(
+        &mut self, stack: Option<ItemStack>, registry: &ItemRegistry,
+    ) -> Result<(), InvalidOffhandStack> {
+        if stack.is_some_and(|stack| !crate::item::persistable_stack(stack, registry)) {
+            return Err(InvalidOffhandStack);
+        }
+        self.offhand = stack;
+        Ok(())
+    }
+
+    /// O slot já existe: troca completa mesmo sem espaço na mochila.
+    pub fn swap_offhand(&mut self, registry: &ItemRegistry) -> bool {
+        let Some(main) = self.inventory.slots.get_mut(self.inventory.selected) else { return false; };
+        if main.is_some_and(|stack| !crate::item::persistable_stack(stack, registry))
+            || (main.is_none() && self.offhand.is_none())
+        {
+            return false;
+        }
+        std::mem::swap(main, &mut self.offhand);
+        true
+    }
+
+    /// Só a lógica de desgaste do escudo escreve por esta referência.
+    pub(crate) fn offhand_slot_mut(&mut self) -> &mut Option<ItemStack> {
+        &mut self.offhand
     }
 
     /// Morte: devolve tudo que cai no chão e restaura vida/fome para o
     /// respawn (quem teleporta o jogador é a casca).
     pub fn die_and_respawn(&mut self) -> Vec<ItemStack> {
         let mut drops = self.inventory.take_all();
+        if let Some(stack) = self.offhand.take() {
+            drops.push(stack);
+        }
         for piece in self.armor.iter_mut() {
             if let Some(stack) = piece.take() {
                 drops.push(stack);
             }
         }
         self.fire_timer = 0.0;
-        self.air_timer = 15.0;
+        self.air_timer = MAX_AIR_SECONDS;
         self.health = MAX_HEALTH;
         self.hunger = MAX_HUNGER;
         self.saturation = 5.0;
         self.exhaustion = 0.0;
         self.regen_timer = 0.0;
         self.starve_timer = 0.0;
-        self.effects.clear();
+        self.suffocation_cooldown = 0.0;
+        self.clear_effects();
         drops
     }
 }
@@ -503,7 +899,7 @@ fn fortune_applies(item: ItemId) -> bool {
     matches!(
         item,
         ITEM_COAL | ITEM_DIAMOND | ITEM_EMERALD | ITEM_LAPIS | ITEM_REDSTONE | ITEM_RAW_COPPER
-        | ITEM_SEEDS | ITEM_QUARTZ | ITEM_GLOWSTONE_DUST
+        | ITEM_SEEDS | ITEM_QUARTZ | ITEM_GLOWSTONE_DUST | ITEM_AMETHYST_SHARD
     )
 }
 
@@ -529,11 +925,15 @@ pub fn block_drop_id(
     held: Option<ItemStack>,
     registry: &ItemRegistry,
 ) -> Option<ItemStack> {
+    // Bolo não pode virar item novamente, nem com Toque Suave.
+    if crate::block::cake_bites(id).is_some() {
+        return None;
+    }
     if !can_harvest(def, held, registry) {
         return None;
     }
     let silk = held.map(|s| s.enchants.level(Enchantment::SilkTouch)).unwrap_or(0) > 0;
-    if silk && !id.is_air() {
+    if silk && !id.is_air() && id != crate::block::CHORUS_STEM {
         // Bloco que vira item dele mesmo (pelo `places` do registro,
         // não pelo número: item e bloco podem ter IDs diferentes);
         // variantes sem item próprio (laje dupla, bigorna danificada)
@@ -578,7 +978,9 @@ pub fn block_drop_id(
     } else {
         count
     };
-    Some(ItemStack::new(registry, item, count))
+    // A rolagem sem sementes não produz entidade no chão. Em particular,
+    // a água pode quebrar grama alta ao carregar chunks fora da tela.
+    (count > 0).then(|| ItemStack::new(registry, item, count))
 }
 
 /// Chance de maçã ao quebrar folhas (modelo clássico: 0,5% — aqui um
@@ -688,6 +1090,16 @@ pub fn unbreaking_spares(level: u8, use_counter: u64) -> bool {
 /// Ferramenta que chega a 0 quebra e some. Devolve true se quebrou.
 /// Inquebrável pode poupar o gasto.
 pub fn damage_held_tool(state: &mut SurvivalState, registry: &ItemRegistry) -> bool {
+    wear_held_tool(state, registry, false)
+}
+
+/// Desgaste causado por um golpe corpo a corpo que acertou. Picaretas
+/// gastam dois pontos por golpe, não um como na mineração.
+pub fn damage_held_on_melee_hit(state: &mut SurvivalState, registry: &ItemRegistry) -> bool {
+    wear_held_tool(state, registry, true)
+}
+
+fn wear_held_tool(state: &mut SurvivalState, registry: &ItemRegistry, melee: bool) -> bool {
     if state.mode.is_creative() {
         return false;
     }
@@ -695,21 +1107,30 @@ pub fn damage_held_tool(state: &mut SurvivalState, registry: &ItemRegistry) -> b
     let Some(stack) = state.inventory.slots[slot] else {
         return false;
     };
-    if registry.get(stack.item).and_then(|d| d.tool).is_none() {
-        return false;
-    }
-    let level = stack.enchants.level(Enchantment::Unbreaking);
-    let spares = unbreaking_spares(level, state.use_counter);
-    state.use_counter += 1;
-    if spares {
-        return false;
-    }
-    let Some(stack) = state.inventory.slots[slot].as_mut() else {
+    let Some(tool) = registry.get(stack.item).and_then(|d| d.tool) else {
         return false;
     };
+    let points = if melee && tool.kind == ToolKind::Pickaxe { 2 } else { 1 };
+    damage_held_tool_points(state,registry,points)
+}
+/// Reuse the same Unbreaking rolls and inventory mutation for multi-point uses.
+pub(crate) fn damage_held_tool_points(state:&mut SurvivalState,registry:&ItemRegistry,points:u16)->bool{
+    if state.mode.is_creative(){return false;}
+    let slot=state.inventory.selected;
+    let Some(stack)=state.inventory.slots[slot]else{return false;};
+    if registry.get(stack.item).and_then(|d|d.tool).is_none(){return false;}
+    let level = stack.enchants.level(Enchantment::Unbreaking);
+    let wear = (0..points).filter(|_| {
+        let spares = unbreaking_spares(level, state.use_counter);
+        state.use_counter += 1;
+        !spares
+    }).count() as u16;
+    if wear == 0 {
+        return false;
+    }
     match stack.durability {
-        Some(d) if d > 1 => {
-            stack.durability = Some(d - 1);
+        Some(d) if d > wear => {
+            state.inventory.slots[slot] = Some(ItemStack { durability: Some(d - wear), ..stack });
             false
         }
         _ => {
@@ -853,6 +1274,14 @@ pub fn block_drops_with(
     explosion_radius: Option<f32>,
     has_entity: bool,
 ) -> Vec<ItemStack> {
+    if crate::block::cake_bites(block).is_some() {
+        return Vec::new();
+    }
+    // Areia/cascalho suspeito quebrado perde o item escondido:
+    // nenhum drop, nem com Toque Suave nem tabela vanilla.
+    if crate::arqueologia::is_suspicious(block) {
+        return Vec::new();
+    }
     if let Some(table) = data.and_then(|d| d.block_loot(block)) {
         // Explosão ignora exigência de ferramenta (como no
         // clássico: a tabela decide com survives_explosion/decay);
@@ -864,6 +1293,9 @@ pub fn block_drops_with(
         }
         let mut ctx = LootContext::new(loot_seed(pos, block));
         ctx.fortune = held.map(|s| s.enchants.level(Enchantment::Fortune)).unwrap_or(0);
+        if has_entity && explosion_radius.is_none() && crate::block::wheat_stage(block) == Some(3) {
+            ctx.zero_fortune_binomial_item = Some(crate::item::ITEM_SEEDS);
+        }
         ctx.silk_touch =
             held.map(|s| s.enchants.level(Enchantment::SilkTouch)).unwrap_or(0) > 0;
         ctx.tool = held.map(|s| s.item);
@@ -875,14 +1307,42 @@ pub fn block_drops_with(
     if explosion_radius.is_some() {
         return Vec::new();
     }
+    // Ovo de tartaruga: só toque suave colhe (quantidade do
+    // bloco); quebrar na mão perde os ovos, como no clássico.
+    // Alga marinha: só tesoura colhe.
+    if let Some((count,_stage))=crate::tartaruga::egg_state(block) {
+        let silk=held.is_some_and(|stack|stack.enchants.level(Enchantment::SilkTouch)>0);
+        return if silk{vec![ItemStack::new(registry,crate::item::ITEM_TURTLE_EGG,count)]}
+            else{Vec::new()};
+    }
+    if block==crate::tartaruga::SEAGRASS {
+        let shears=held.is_some_and(|stack|stack.item==crate::item::ITEM_SHEARS);
+        return if shears{vec![ItemStack::new(registry,crate::item::ITEM_SEAGRASS,1)]}
+            else{Vec::new()};
+    }
+    if crate::campfire::is_campfire(block) {
+        let silk=held.is_some_and(|stack|stack.enchants.level(Enchantment::SilkTouch)>0);
+        let (item,count)=if silk{(crate::item::ITEM_CAMPFIRE,1)}else{(crate::item::ITEM_CHARCOAL,2)};
+        return vec![ItemStack::new(registry,item,count)];
+    }
+    if let Some(pot)=crate::flower_pot::Pot::from_id(block){return pot.drops(registry);}
+    if let Some(a)=crate::sweet_berry::age(block){
+        let fortune=held.map(|s|s.enchants.level(Enchantment::Fortune)).unwrap_or(0);
+        return crate::sweet_berry::fallback_drops(a,loot_seed(pos,block),u16::from(fortune),registry);
+    }
     // Fallback próprio completo (comportamento anterior à v-dados).
     let mut out = Vec::new();
+    if let Some((crate::block::BEETROOT_0,stage))=crate::block::crop_stage(block) {
+        let fortune=held.map(|s|s.enchants.level(Enchantment::Fortune)).unwrap_or(0);
+        return crate::farming::beetroot_drops(stage,pos,fortune,registry);
+    }
     if crate::block::crop_stage(block).is_some() {
         out.extend(crate::farming::crop_drops(block, pos, registry));
         return out;
     }
     if let Some(stage) = crate::block::wheat_stage(block) {
-        out.extend(crate::farming::wheat_drops(stage, pos, registry));
+        let fortune = held.map(|s| s.enchants.level(Enchantment::Fortune)).unwrap_or(0);
+        out.extend(crate::farming::wheat_drops_with_fortune(stage, pos, fortune, registry));
         return out;
     }
     if let Some(stack) = block_drop_id(block, def, pos, held, registry) {
@@ -890,11 +1350,30 @@ pub fn block_drops_with(
     }
     let silk = held.map(|s| s.enchants.level(Enchantment::SilkTouch)).unwrap_or(0) > 0;
     if crate::block::is_leaves(block) && !silk {
-        if let Some(apple) = leaf_apple_drop(pos, registry) {
-            out.push(apple);
-        }
-        if let Some(sapling) = crate::farming::leaf_sapling_drop(pos, registry) {
-            out.push(sapling);
+        if block == crate::mobs_novos::PALE_OAK_LEAVES {
+            // Folha pálida: muda pálida, sem maçã (clássico).
+            if let Some(sapling) = crate::farming::leaf_sapling_drop(pos, registry) {
+                out.push(ItemStack::new(
+                    registry,
+                    crate::item::ITEM_PALE_OAK_SAPLING,
+                    sapling.count,
+                ));
+            }
+        } else if block == crate::betula::LEAVES {
+            // Betula: muda de betula, sem maca (classico).
+            if let Some(sapling) = crate::farming::leaf_sapling_drop(pos, registry) {
+                out.push(ItemStack::new(registry, crate::betula::ITEM_SAPLING, sapling.count));
+            }
+        } else {
+            if let Some(apple) = leaf_apple_drop(pos, registry) {
+                out.push(apple);
+            }
+            // A muda escura 2×2 ainda não existe; não troque por carvalho comum.
+            if block != crate::block::DARK_OAK_LEAVES {
+                if let Some(sapling) = crate::farming::leaf_sapling_drop(pos, registry) {
+                    out.push(sapling);
+                }
+            }
         }
     }
     if block == crate::block::GRASS && !silk {

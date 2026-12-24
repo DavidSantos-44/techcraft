@@ -1,12 +1,15 @@
 //! Estruturas leves determinísticas de bioma (lógica pura).
 //!
 //! Duas estruturas bem feitas em vez de muitas mal feitas:
-//! - **Templo do deserto**: pirâmide escalonada de arenito com câmara,
-//!   dois baús de saque modesto e armadilha contida (placa de pressão
-//!   sobre TNT — pisar detona, explosão de raio pequeno que não apaga
-//!   baú nem bedrock).
+//! - **Templo do deserto**: pirâmide de arenito 21×21 com torres
+//!   frontais, câmara principal com padrão de terracota no piso e
+//!   câmara do tesouro embaixo: 4 baús nos cantos e placa de pressão
+//!   no centro sobre 3×3 de TNT (pisar detona, explosão contida que
+//!   não apaga baú nem bedrock).
 //! - **Navio naufragado**: casco de pinheiro parcialmente submerso no
-//!   fundo do oceano, proa quebrada, mastro, cabine e dois baús.
+//!   fundo do oceano, proa quebrada, mastro, cabine e os três baús
+//!   do clássico — mapa (cabine), tesouro (porão da proa) e
+//!   suprimentos (convés) — cada um com sua tabela de saque.
 //!
 //! Posição por região de 320 blocos com hash de seed (como a vila):
 //! mesma seed = mesma estrutura, carimbo em coordenadas de mundo só
@@ -20,6 +23,9 @@ use crate::biome::{biome_at, Biome};
 use crate::block::{
     BlockId, AIR, BEDROCK, CHEST, MOSSY_COBBLESTONE, PRESSURE_PLATE, SAND, SANDSTONE,
     SPRUCE_LOG, SPRUCE_PLANKS, TNT, TORCH, WATER,
+};
+use crate::estruturas_restantes::{
+    BLUE_TERRACOTTA, CHISELED_SANDSTONE, CUT_SANDSTONE, ORANGE_TERRACOTTA, SMOOTH_SANDSTONE,
 };
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE};
 use crate::generation::{terrain_height, SEA_LEVEL};
@@ -57,7 +63,7 @@ impl StructureKind {
     }
 }
 
-fn hash_region(seed: u64, region: (i32, i32), salt: u64) -> u64 {
+pub(crate) fn hash_region(seed: u64, region: (i32, i32), salt: u64) -> u64 {
     let mut h = seed
         ^ salt
         ^ (region.0 as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -149,6 +155,16 @@ pub fn structure_center(
     Some(IVec3::new(cx, h, cz))
 }
 
+/// Papel do baú na estrutura (tabela de saque própria por papel,
+/// como no clássico: mapa/tesouro/suprimentos do naufrágio).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChestRole {
+    Temple,
+    ShipMap,
+    ShipTreasure,
+    ShipSupply,
+}
+
 /// Plano de blocos da estrutura (coordenadas de mundo) + baús.
 #[derive(Clone, Debug)]
 pub struct StructurePlan {
@@ -156,11 +172,14 @@ pub struct StructurePlan {
     pub center: IVec3,
     pub placements: Vec<(IVec3, BlockId)>,
     pub chests: Vec<IVec3>,
+    /// Papel de cada baú, paralelo a `chests`.
+    pub chest_roles: Vec<ChestRole>,
 }
 
 struct Builder {
     placements: Vec<(IVec3, BlockId)>,
     chests: Vec<IVec3>,
+    chest_roles: Vec<ChestRole>,
 }
 
 impl Builder {
@@ -168,8 +187,12 @@ impl Builder {
         self.placements.push((IVec3::new(x, y, z), block));
     }
     fn chest(&mut self, x: i32, y: i32, z: i32) {
+        self.chest_role(x, y, z, ChestRole::Temple);
+    }
+    fn chest_role(&mut self, x: i32, y: i32, z: i32, role: ChestRole) {
         self.put(x, y, z, CHEST);
         self.chests.push(IVec3::new(x, y, z));
+        self.chest_roles.push(role);
     }
     /// Caixa oca/sólida entre cantos (inclusive).
     fn fill(&mut self, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32, block: BlockId) {
@@ -191,60 +214,182 @@ pub fn structure_plan(
     kind: StructureKind,
 ) -> Option<StructurePlan> {
     let center = structure_center(seed, region, kind)?;
-    let mut b = Builder { placements: Vec::new(), chests: Vec::new() };
+    let mut b = Builder { placements: Vec::new(), chests: Vec::new(), chest_roles: Vec::new() };
     match kind {
         StructureKind::DesertTemple => build_temple(&mut b, center),
         StructureKind::Shipwreck => build_shipwreck(seed, region, &mut b, center),
     }
-    Some(StructurePlan { kind, center, placements: b.placements, chests: b.chests })
+    // Dedup: a última colocação em cada voxel vence (o construtor
+    // enche e depois escava); plano final sem repetição, ordenado.
+    let mut cells: HashMap<IVec3, BlockId> = HashMap::new();
+    for (pos, id) in b.placements {
+        cells.insert(pos, id);
+    }
+    let mut placements: Vec<(IVec3, BlockId)> = cells.into_iter().collect();
+    placements.sort_by_key(|(pos, _)| (pos.y, pos.z, pos.x));
+    Some(StructurePlan {
+        kind,
+        center,
+        placements,
+        chests: b.chests,
+        chest_roles: b.chest_roles,
+    })
 }
 
-/// Pirâmide escalonada 13×13 de arenito, câmara interna com dois baús
-/// e placa de pressão sobre 3×3 de TNT enterrada (armadilha contida:
-/// a explosão abre o piso da câmara, não apaga o templo inteiro).
+/// Pirâmide 21×21 de arenito (entalhado/cortado/liso nas faixas),
+/// torres frontais, câmara principal com padrão de terracota
+/// laranja/azul no piso e câmara do tesouro embaixo do padrão:
+/// 4 baús nos cantos, placa de pressão no centro e 3×3 de TNT sob
+/// o piso da câmara (armadilha contida: a explosão abre o piso,
+/// não apaga o templo inteiro nem os baús).
 fn build_temple(b: &mut Builder, c: IVec3) {
-    let base = c.y; // piso da câmara = altura do terreno no centro
-    // Fundação e piso.
-    b.fill(c.x - 6, base - 2, c.z - 6, c.x + 6, base, c.z + 6, SANDSTONE);
-    // Degraus da pirâmide (anéis ocos): raio encolhe a cada nível.
-    for level in 0..5 {
-        let r = 6 - level;
-        let y = base + 1 + level;
-        for d in -r..=r {
-            b.put(c.x + d, y, c.z - r, SANDSTONE);
-            b.put(c.x + d, y, c.z + r, SANDSTONE);
-            b.put(c.x - r, y, c.z + d, SANDSTONE);
-            b.put(c.x + r, y, c.z + d, SANDSTONE);
+    let base = c.y; // piso da câmara principal = altura do terreno
+    // Fundação em casca (anel externo maciço; o miolo sob a câmara
+    // principal fica oco e invisível, a câmara do tesouro tem as
+    // próprias paredes) — custo de carimbo bem menor que maciço.
+    for dz in -10i32..=10 {
+        for dx in -10i32..=10 {
+            if dx.abs().max(dz.abs()) >= 6 {
+                for dy in -6..=-1 {
+                    b.put(c.x + dx, base + dy, c.z + dz, SANDSTONE);
+                }
+            }
         }
     }
-    // Topo fechado.
-    b.fill(c.x - 1, base + 6, c.z - 1, c.x + 1, base + 6, c.z + 1, SANDSTONE);
-    b.put(c.x, base + 7, c.z, SANDSTONE);
-    // Câmara interna limpa (ar) e entrada pelo sul com degraus.
-    b.fill(c.x - 4, base + 1, c.z - 4, c.x + 4, base + 4, c.z + 4, AIR);
-    for level in 0..3 {
-        let r = 6 - level;
+    // Degraus da pirâmide (anéis ocos): raio encolhe a cada nível,
+    // com faixa entalhada/cortada alternando p/ ler como o clássico.
+    for level in 0..8 {
+        let r = 10 - level;
         let y = base + 1 + level;
-        b.put(c.x, y, c.z + r, AIR);
-        b.put(c.x, y + 1, c.z + r, AIR);
+        for d in -r..=r {
+            let blk = match (level, d.rem_euclid(3)) {
+                (2, 0) => CHISELED_SANDSTONE,
+                (4, 0) => CUT_SANDSTONE,
+                _ => SANDSTONE,
+            };
+            b.put(c.x + d, y, c.z - r, blk);
+            b.put(c.x + d, y, c.z + r, blk);
+            b.put(c.x - r, y, c.z + d, blk);
+            b.put(c.x + r, y, c.z + d, blk);
+        }
     }
-    // Pilares internos nos cantos da câmara + tochas.
-    for (dx, dz) in [(-4, -4), (4, -4), (-4, 4), (4, 4)] {
-        b.fill(c.x + dx, base + 1, c.z + dz, c.x + dx, base + 4, c.z + dz, SANDSTONE);
-        b.put(c.x + dx, base + 5, c.z + dz, TORCH);
+    // Topo fechado com entalhe central.
+    b.fill(c.x - 2, base + 9, c.z - 2, c.x + 2, base + 9, c.z + 2, SMOOTH_SANDSTONE);
+    b.put(c.x, base + 10, c.z, CHISELED_SANDSTONE);
+    // Torres frontais nos cantos sul (+Z): pilares 3×3 com faixa
+    // entalhada, terracota laranja na face e capitel liso.
+    for sx in [-1i32, 1] {
+        for dx in 8..=10 {
+            for dz in 8..=10 {
+                for dy in 1..=7 {
+                    let blk = if dy == 4 { CHISELED_SANDSTONE } else { SANDSTONE };
+                    b.put(c.x + sx * dx, base + dy, c.z + dz, blk);
+                }
+                b.put(c.x + sx * dx, base + 8, c.z + dz, SMOOTH_SANDSTONE);
+            }
+        }
+        b.put(c.x + sx * 9, base + 5, c.z + 10, ORANGE_TERRACOTTA);
+        b.put(c.x + sx * 9, base + 6, c.z + 10, ORANGE_TERRACOTTA);
     }
-    // Armadilha: placa no centro sobre TNT enterrada sob o piso.
-    b.fill(c.x - 1, base - 2, c.z - 1, c.x + 1, base - 2, c.z + 1, TNT);
-    b.put(c.x, base, c.z, SANDSTONE);
-    b.put(c.x, base + 1, c.z, PRESSURE_PLATE);
-    // Baús nas paredes norte/leste da câmara.
-    b.chest(c.x - 3, base + 1, c.z - 4);
-    b.chest(c.x + 4, base + 1, c.z + 3);
+    // Câmara principal oca + pilares internos com tochas.
+    b.fill(c.x - 7, base + 1, c.z - 7, c.x + 7, base + 5, c.z + 7, AIR);
+    for (dx, dz) in [(-6, -6), (6, -6), (-6, 6), (6, 6)] {
+        b.fill(c.x + dx, base + 1, c.z + dz, c.x + dx, base + 5, c.z + dz, CUT_SANDSTONE);
+        b.put(c.x + dx, base + 6, c.z + dz, TORCH);
+    }
+    // Entrada pelo sul com degraus de arenito liso.
+    for dz in 8..=10 {
+        b.put(c.x, base + 1, c.z + dz, AIR);
+        b.put(c.x, base + 2, c.z + dz, AIR);
+    }
+    b.put(c.x, base, c.z + 11, SMOOTH_SANDSTONE);
+    b.put(c.x, base - 1, c.z + 12, SMOOTH_SANDSTONE);
+    // Piso da câmara principal com o padrão clássico: losango de
+    // terracota laranja e cruz azul no centro — minerar o centro
+    // azul cai na câmara do tesouro.
+    for dz in -7i32..=7 {
+        for dx in -7i32..=7 {
+            let manhattan = dx.abs() + dz.abs();
+            let blk = if manhattan == 0 || (manhattan == 1) {
+                BLUE_TERRACOTTA
+            } else if manhattan == 3 || manhattan == 5 {
+                ORANGE_TERRACOTTA
+            } else if dx.abs() == 7 || dz.abs() == 7 {
+                CUT_SANDSTONE
+            } else {
+                SANDSTONE
+            };
+            b.put(c.x + dx, base, c.z + dz, blk);
+        }
+    }
+    // Câmara do tesouro: sala 11×11 sob o padrão (interior 9×9,
+    // piso base-6), paredes de arenito cortado e teto maciço.
+    b.fill(c.x - 4, base - 5, c.z - 4, c.x + 4, base - 2, c.z + 4, AIR);
+    for d in -5i32..=5 {
+        for dy in -6..=-1 {
+            let blk = if dy == -3 { CHISELED_SANDSTONE } else { CUT_SANDSTONE };
+            b.put(c.x + d, base + dy, c.z - 5, blk);
+            b.put(c.x + d, base + dy, c.z + 5, blk);
+            b.put(c.x - 5, base + dy, c.z + d, blk);
+            b.put(c.x + 5, base + dy, c.z + d, blk);
+        }
+    }
+    b.fill(c.x - 5, base - 6, c.z - 5, c.x + 5, base - 6, c.z + 5, SMOOTH_SANDSTONE);
+    b.fill(c.x - 5, base - 1, c.z - 5, c.x + 5, base - 1, c.z + 5, SANDSTONE);
+    // Armadilha: 3×3 de TNT sob o piso, placa de pressão no centro
+    // da câmara (pisar detona — ver render: TNT até 2 abaixo).
+    b.fill(c.x - 1, base - 7, c.z - 1, c.x + 1, base - 7, c.z + 1, TNT);
+    b.put(c.x, base - 5, c.z, PRESSURE_PLATE);
+    // Quatro baús nos cantos da câmara, ao redor da placa.
+    for (dx, dz) in [(-3, -3), (3, -3), (-3, 3), (3, 3)] {
+        b.chest(c.x + dx, base - 5, c.z + dz);
+    }
+    // Tochas nas paredes da câmara do tesouro.
+    for (dx, dz) in [(0, -4), (0, 4), (-4, 0), (4, 0)] {
+        b.put(c.x + dx, base - 3, c.z + dz, TORCH);
+    }
+    // Sala de arqueologia anexa (leste, enterrada na fundacao):
+    // camara 5x5 com areia suspeita no piso, ligada a camara do
+    // tesouro por um tunel desmoronado — no classico a sala fica
+    // escondida atras de escada colapsada, com 6-8 suspeitos.
+    let sus = crate::arqueologia::suspicious(crate::arqueologia::LootContext::DesertPyramid, 0);
+    // Tunel da camara do tesouro (parede leste) ate a sala.
+    for dx in 5..=8 {
+        b.put(c.x + dx, base - 5, c.z, AIR);
+        b.put(c.x + dx, base - 4, c.z, AIR);
+        b.put(c.x + dx, base - 3, c.z, CUT_SANDSTONE);
+    }
+    // Paredes/teto/piso da sala (interior dx 9..13, dz -2..2).
+    for dz in -3i32..=3 {
+        for dy in -6..=-1 {
+            b.put(c.x + 14, base + dy, c.z + dz, CUT_SANDSTONE);
+            if dz.abs() == 3 {
+                for dx in 8..=14 {
+                    b.put(c.x + dx, base + dy, c.z + dz, CUT_SANDSTONE);
+                }
+            }
+        }
+    }
+    b.fill(c.x + 8, base - 1, c.z - 3, c.x + 14, base - 1, c.z + 3, SANDSTONE);
+    b.fill(c.x + 8, base - 6, c.z - 3, c.x + 14, base - 6, c.z + 3, SMOOTH_SANDSTONE);
+    b.fill(c.x + 9, base - 4, c.z - 2, c.x + 13, base - 2, c.z + 2, AIR);
+    // Piso da sala: areia comum com 7 areias suspeitas espalhadas.
+    for dz in -2i32..=2 {
+        for dx in 9..=13 {
+            b.put(c.x + dx, base - 5, c.z + dz, SAND);
+        }
+    }
+    for (dx, dz) in [(9, -2), (11, -2), (13, -1), (10, 0), (12, 1), (9, 2), (13, 2)] {
+        b.put(c.x + dx, base - 5, c.z + dz, sus);
+    }
+    b.put(c.x + 13, base - 3, c.z - 2, TORCH);
+    b.put(c.x + 13, base - 3, c.z + 2, TORCH);
 }
 
 /// Casco de pinheiro ~17 blocos, proa quebrada (falta o bico), mastro
-/// com vela de tábuas, cabine na popa e dois baús. Orientação 0°/90°
-/// sorteada pela região. Fundo assentado no leito do oceano.
+/// com verga, cabine na popa e os três baús do clássico: mapa na
+/// cabine, tesouro no porão da proa e suprimentos sob o convés.
+/// Orientação 0°/90° sorteada pela região. Fundo no leito do oceano.
 fn build_shipwreck(seed: u64, region: (i32, i32), b: &mut Builder, c: IVec3) {
     let rotated = hash_region(seed, region, StructureKind::Shipwreck.salt() ^ 0x02) % 2 == 1;
     // Coordenadas locais: u = ao longo do casco (-8..8), v = largura.
@@ -316,16 +461,20 @@ fn build_shipwreck(seed: u64, region: (i32, i32), b: &mut Builder, c: IVec3) {
         put(b, u, floor - 1, v, SAND);
         put(b, u, floor, v, MOSSY_COBBLESTONE);
     }
-    // Baús: cabine e porão da proa.
-    let chest = |b: &mut Builder, u: i32, y: i32, v: i32| {
+    // Os três baús do clássico, cada um com seu papel/tabela:
+    // mapa na cabine da popa, tesouro no porão da proa e
+    // suprimentos sob o convés do meio (vão aberto no convés).
+    let chest = |b: &mut Builder, u: i32, y: i32, v: i32, role: ChestRole| {
         if rotated {
-            b.chest(c.x + v, y, c.z + u);
+            b.chest_role(c.x + v, y, c.z + u, role);
         } else {
-            b.chest(c.x + u, y, c.z + v);
+            b.chest_role(c.x + u, y, c.z + v, role);
         }
     };
-    chest(b, -6, floor + 3, 0);
-    chest(b, 5, floor, 0);
+    chest(b, -6, floor + 3, 0, ChestRole::ShipMap);
+    chest(b, 5, floor, 0, ChestRole::ShipTreasure);
+    put(b, 0, floor + 2, 2, WATER); // escotilha p/ o baú de suprimentos
+    chest(b, 0, floor, 2, ChestRole::ShipSupply);
 }
 
 /// Planos que intersectam um chunk (para carimbar na geração).
@@ -416,62 +565,157 @@ pub fn nearest_structure(
     best
 }
 
-/// Saque modesto e determinístico do baú da estrutura.
+/// Saque determinístico do baú pelo papel dele na estrutura.
+/// Tabela vanilla do baú quando converteu inteira; senão o saque
+/// próprio abaixo, por papel (mapa/tesouro/suprimentos/templo).
+pub fn chest_loot_role(
+    seed: u64,
+    role: ChestRole,
+    pos: IVec3,
+    registry: &ItemRegistry,
+) -> Vec<ItemStack> {
+    let salt = match role {
+        ChestRole::Temple => StructureKind::DesertTemple.salt(),
+        ChestRole::ShipMap => StructureKind::Shipwreck.salt() ^ 0xAA9,
+        ChestRole::ShipTreasure => StructureKind::Shipwreck.salt() ^ 0x7E50,
+        ChestRole::ShipSupply => StructureKind::Shipwreck.salt() ^ 0x5099,
+    };
+    let h = hash_region(seed, (pos.x, pos.z), salt ^ (pos.y as u64) ^ 0x1007);
+    if let Some(data) = crate::vanilla_data::global() {
+        use crate::vanilla_loot::ChestLootKind;
+        let chest_kind = match role {
+            ChestRole::Temple => ChestLootKind::DesertTemple,
+            ChestRole::ShipMap => ChestLootKind::ShipwreckMap,
+            ChestRole::ShipTreasure => ChestLootKind::ShipwreckTreasure,
+            ChestRole::ShipSupply => ChestLootKind::ShipwreckSupply,
+        };
+        if let Some(loot) = data.chest_loot_roll(chest_kind, h, registry) {
+            // O mapa do tesouro é garantido no baú de mapa mesmo
+            // quando a tabela vanilla entra (ela o traz como mapa
+            // preenchido; sem sistema de mapa, garantimos o item).
+            let mut loot = loot;
+            if role == ChestRole::ShipMap
+                && !loot.iter().any(|st| st.item == crate::item::ITEM_TREASURE_MAP)
+            {
+                loot.insert(0, ItemStack::new(registry, crate::item::ITEM_TREASURE_MAP, 1));
+            }
+            // A tabela vanilla do templo nao traz ovo de farejador
+            // (la ele vem da areia suspeita); mantem a fonte rara
+            // tambem com a tabela local carregada (1 em 6).
+            if role == ChestRole::Temple
+                && (h >> 20) % 6 == 0
+                && !loot.iter().any(|st| st.item == crate::item::ITEM_SNIFFER_EGG)
+            {
+                loot.push(ItemStack::new(registry, crate::item::ITEM_SNIFFER_EGG, 1));
+            }
+            // Moldes clássicos sem duplicar o da tabela: dunas no
+            // templo (~14%), costa no tesouro do naufrágio (~17%).
+            let template = match role {
+                ChestRole::Temple => Some((crate::item::ITEM_TRIM_DUNE, 14)),
+                ChestRole::ShipTreasure => Some((crate::item::ITEM_TRIM_COAST, 17)),
+                _ => None,
+            };
+            if let Some((item, percent)) = template {
+                if crate::ferraria::template_roll(h, percent)
+                    && !loot.iter().any(|st| st.item == item)
+                {
+                    loot.push(ItemStack::new(registry, item, 1));
+                }
+            }
+            return loot;
+        }
+    }
+    let stack = |item: ItemId, count: u8| ItemStack::new(registry, item, count);
+    let mut loot = match role {
+        ChestRole::Temple => vec![
+            stack(ITEM_GOLD_INGOT, 1 + (h % 3) as u8),
+            stack(ITEM_IRON_INGOT, 2 + ((h >> 4) % 4) as u8),
+            stack(ITEM_BREAD, 2 + ((h >> 8) % 3) as u8),
+            stack(ITEM_REDSTONE, 3 + ((h >> 12) % 5) as u8),
+        ],
+        // Baú de mapa: mapa do tesouro garantido + papel/bússola/
+        // pena/livro (clássico; relógio não existe como item aqui).
+        ChestRole::ShipMap => vec![
+            stack(crate::item::ITEM_TREASURE_MAP, 1),
+            stack(ITEM_PAPER, 3 + ((h >> 4) % 6) as u8),
+            stack(crate::item::ITEM_COMPASS, 1),
+            stack(crate::item::ITEM_FEATHER, 1 + ((h >> 8) % 3) as u8),
+            stack(crate::item::ITEM_BOOK, 1),
+        ],
+        // Baú de tesouro: metais e esmeralda/lápis do clássico.
+        ChestRole::ShipTreasure => vec![
+            stack(ITEM_IRON_INGOT, 3 + (h % 5) as u8),
+            stack(ITEM_GOLD_INGOT, 1 + ((h >> 4) % 3) as u8),
+            stack(ITEM_GOLD_NUGGET, 3 + ((h >> 8) % 6) as u8),
+            stack(ITEM_EMERALD, 1 + ((h >> 12) % 3) as u8),
+            stack(ITEM_LAPIS, 2 + ((h >> 16) % 4) as u8),
+        ],
+        // Baú de suprimentos: comida e material de viagem.
+        ChestRole::ShipSupply => vec![
+            stack(crate::item::ITEM_WHEAT, 4 + (h % 6) as u8),
+            stack(crate::item::ITEM_CARROT, 2 + ((h >> 4) % 4) as u8),
+            stack(crate::item::ITEM_POTATO, 2 + ((h >> 8) % 4) as u8),
+            stack(ITEM_COAL, 3 + ((h >> 12) % 5) as u8),
+            stack(crate::item::ITEM_GUNPOWDER, 1 + ((h >> 16) % 3) as u8),
+            // Baiacu do navio: fonte da respiração aquática (o
+            // clérigo nível 5 também vende, renovável).
+            stack(ITEM_PUFFERFISH, 1 + ((h >> 20) % 2) as u8),
+        ],
+    };
+    if role == ChestRole::Temple {
+        if h % 3 == 0 {
+            loot.push(stack(ITEM_EMERALD, 1));
+        }
+        if h % 4 == 0 {
+            loot.push(stack(ITEM_LAPIS, 2 + ((h >> 16) % 4) as u8));
+        }
+        // Templo do deserto é fonte clássica da sela (sem receita em Java 1.21.1).
+        if (h >> 28) % 5 == 0 {
+            loot.push(stack(crate::item::ITEM_SADDLE, 1));
+        }
+        // Diamante é o prêmio raro do templo (1 em 8 baús).
+        if h % 8 == 0 {
+            loot.push(stack(ITEM_DIAMOND, 1));
+        }
+        if (h >> 24) % 6 == 0 {
+            loot.push(stack(crate::item::ITEM_GOLDEN_APPLE, 1));
+        }
+        // Ovo de farejador: no classico sai da areia suspeita do
+        // templo/oceano com pincel; aqui e saque raro do bau (1 em 6,
+        // bits proprios para nao vir sempre junto da maca dourada).
+        if (h >> 20) % 6 == 0 {
+            loot.push(stack(crate::item::ITEM_SNIFFER_EGG, 1));
+        }
+    }
+    if role == ChestRole::ShipTreasure && h % 6 == 0 {
+        loot.push(stack(ITEM_DIAMOND, 1));
+    }
+    // Moldes clássicos: dunas no templo (~14%), costa no naufrágio (~17%).
+    match role {
+        ChestRole::Temple if crate::ferraria::template_roll(h, 14) => {
+            loot.push(stack(crate::item::ITEM_TRIM_DUNE, 1));
+        }
+        ChestRole::ShipTreasure if crate::ferraria::template_roll(h, 17) => {
+            loot.push(stack(crate::item::ITEM_TRIM_COAST, 1));
+        }
+        _ => {}
+    }
+    loot
+}
+
+/// Saque do baú sem papel explícito (compatibilidade): templo usa
+/// a tabela do templo; navio, a de tesouro.
 pub fn chest_loot(
     seed: u64,
     kind: StructureKind,
     pos: IVec3,
     registry: &ItemRegistry,
 ) -> Vec<ItemStack> {
-    let h = hash_region(seed, (pos.x, pos.z), kind.salt() ^ (pos.y as u64) ^ 0x1007);
-    // Tabela vanilla do baú quando converteu inteira; senão o
-    // saque próprio abaixo. Navio alterna suprimentos/tesouro
-    // pela posição (temos um tipo de baú, vanilla tem dois).
-    if let Some(data) = crate::vanilla_data::global() {
-        use crate::vanilla_loot::ChestLootKind;
-        let chest_kind = match kind {
-            StructureKind::DesertTemple => ChestLootKind::DesertTemple,
-            StructureKind::Shipwreck => {
-                if h % 2 == 0 {
-                    ChestLootKind::ShipwreckSupply
-                } else {
-                    ChestLootKind::ShipwreckTreasure
-                }
-            }
-        };
-        if let Some(loot) = data.chest_loot_roll(chest_kind, h, registry) {
-            return loot;
-        }
-    }
-    let stack = |item: ItemId, count: u8| ItemStack::new(registry, item, count);
-    let mut loot = match kind {
-        StructureKind::DesertTemple => vec![
-            stack(ITEM_GOLD_INGOT, 1 + (h % 3) as u8),
-            stack(ITEM_IRON_INGOT, 2 + ((h >> 4) % 4) as u8),
-            stack(ITEM_BREAD, 2 + ((h >> 8) % 3) as u8),
-            stack(ITEM_REDSTONE, 3 + ((h >> 12) % 5) as u8),
-        ],
-        StructureKind::Shipwreck => vec![
-            stack(ITEM_IRON_INGOT, 2 + (h % 4) as u8),
-            stack(ITEM_GOLD_NUGGET, 3 + ((h >> 4) % 6) as u8),
-            stack(ITEM_PAPER, 2 + ((h >> 8) % 4) as u8),
-            stack(ITEM_COAL, 3 + ((h >> 12) % 5) as u8),
-            // Baiacu do navio: fonte da respiração aquática (o
-            // clérigo nível 5 também vende, renovável).
-            stack(ITEM_PUFFERFISH, 1 + ((h >> 20) % 2) as u8),
-        ],
+    let role = match kind {
+        StructureKind::DesertTemple => ChestRole::Temple,
+        StructureKind::Shipwreck => ChestRole::ShipTreasure,
     };
-    if h % 3 == 0 {
-        loot.push(stack(ITEM_EMERALD, 1));
-    }
-    if h % 4 == 0 {
-        loot.push(stack(ITEM_LAPIS, 2 + ((h >> 16) % 4) as u8));
-    }
-    // Diamante é o prêmio raro do templo (1 em 8 baús).
-    if kind == StructureKind::DesertTemple && h % 8 == 0 {
-        loot.push(stack(ITEM_DIAMOND, 1));
-    }
-    loot
+    chest_loot_role(seed, role, pos, registry)
 }
 
 /// Baús de estrutura cujo saque já foi entregue (persiste no save).
@@ -492,15 +736,43 @@ pub fn activate_structures(
     player_x: f32,
     player_z: f32,
 ) -> usize {
+    activate_structures_with_chest_events(seed, world, chests, state, registry, player_x, player_z, |_| {})
+}
+
+pub fn activate_structures_with_chest_events(
+    seed: u64,
+    world: &World,
+    chests: &mut HashMap<IVec3, ChestState>,
+    state: &mut StructureState,
+    registry: &ItemRegistry,
+    player_x: f32,
+    player_z: f32,
+    mut chest_changed: impl FnMut(IVec3),
+) -> usize {
     let (rx, rz) = region_of(player_x as i32, player_z as i32);
     let mut delivered_now = 0;
+    #[cfg(feature="qa-cidade-ancestral")]
+    if world.dimension == crate::dimension::Dimension::Overworld {
+        use crate::cidade_ancestral::ruinas;
+        let centro = ruinas::distrito(seed,player_x as i32,player_z as i32);
+        for pos in ruinas::baus(centro) {
+            if (pos.x as f32-player_x).abs()>64. || (pos.z as f32-player_z).abs()>64.
+                || !world.is_resident(pos) || !state.delivered.insert(pos) { continue; }
+            if crate::block::is_chest(world.get_block(pos)) {
+                let chest = chests.entry(pos).or_default();
+                for pilha in ruinas::saque(seed,pos,registry) { chest.add(pilha,registry); }
+                chest_changed(pos);
+                delivered_now += 1;
+            }
+        }
+    }
     for dz in -1..=1 {
         for dx in -1..=1 {
             for kind in [StructureKind::DesertTemple, StructureKind::Shipwreck] {
                 let Some(plan) = structure_plan(seed, (rx + dx, rz + dz), kind) else {
                     continue;
                 };
-                for pos in plan.chests {
+                for (pos, role) in plan.chests.iter().copied().zip(plan.chest_roles.iter().copied()) {
                     if state.delivered.contains(&pos) {
                         continue;
                     }
@@ -513,14 +785,15 @@ pub fn activate_structures(
                         continue;
                     }
                     state.delivered.insert(pos);
-                    if world.get_block(pos) == CHEST {
+                    if crate::block::is_chest(world.get_block(pos)) {
                         let entry = chests.entry(pos).or_default();
                         for (slot, stack) in
-                            entry.slots.iter_mut().zip(chest_loot(seed, kind, pos, registry))
+                            entry.slots.iter_mut().zip(chest_loot_role(seed, role, pos, registry))
                         {
                             *slot = Some(stack);
                         }
                         delivered_now += 1;
+                        chest_changed(pos);
                     }
                 }
             }
@@ -562,7 +835,7 @@ pub fn explode_destroyed(
                     }
                     let pos = IVec3::new(c.x + dx, c.y + dy, c.z + dz);
                     let id = world.get_block(pos);
-                    if id.is_air() || id == BEDROCK || id == CHEST {
+                    if id.is_air() || id == BEDROCK || id==crate::block::SHULKER_BOX_QA || crate::barrel::is_barrel(id) || crate::block::is_chest(id) {
                         continue;
                     }
                     if id == TNT && pos != c {
@@ -576,4 +849,160 @@ pub fn explode_destroyed(
         }
     }
     (changed, destroyed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn first(seed: u64, kind: StructureKind) -> ((i32, i32), StructurePlan) {
+        for rz in -10..=10 {
+            for rx in -10..=10 {
+                if let Some(plan) = structure_plan(seed, (rx, rz), kind) {
+                    return ((rx, rz), plan);
+                }
+            }
+        }
+        panic!("seed {seed} sem {kind:?} em 21x21 regiões");
+    }
+
+    fn count(plan: &StructurePlan, id: BlockId) -> usize {
+        plan.placements.iter().filter(|(_, b)| *b == id).count()
+    }
+
+    #[test]
+    fn templo_tem_piramide_camara_do_tesouro_4_baus_placa_e_tnt() {
+        for seed in [1u64, 42, 20261223] {
+            let (_, plan) = first(seed, StructureKind::DesertTemple);
+            assert!(count(&plan, SANDSTONE) > 400, "seed {seed}: arenito {}", count(&plan, SANDSTONE));
+            assert!(count(&plan, CHISELED_SANDSTONE) >= 10, "seed {seed}: entalhado");
+            assert!(count(&plan, CUT_SANDSTONE) >= 20, "seed {seed}: cortado");
+            assert!(count(&plan, ORANGE_TERRACOTTA) >= 20, "seed {seed}: padrão laranja");
+            assert!(count(&plan, BLUE_TERRACOTTA) >= 5, "seed {seed}: centro azul");
+            assert_eq!(plan.chests.len(), 4, "seed {seed}: 4 baús do tesouro");
+            assert!(plan.chest_roles.iter().all(|r| *r == ChestRole::Temple));
+            assert_eq!(count(&plan, PRESSURE_PLATE), 1, "seed {seed}: placa");
+            assert_eq!(count(&plan, TNT), 9, "seed {seed}: 3x3 de TNT");
+            // Placa no centro da câmara, TNT 2 abaixo (regra do render).
+            let plate = plan
+                .placements
+                .iter()
+                .find(|(_, b)| *b == PRESSURE_PLATE)
+                .map(|(p, _)| *p)
+                .unwrap();
+            assert_eq!(plate, IVec3::new(plan.center.x, plan.center.y - 5, plan.center.z));
+            let under = plan
+                .placements
+                .iter()
+                .find(|(p, _)| *p == IVec3::new(plate.x, plate.y - 2, plate.z))
+                .map(|(_, b)| *b);
+            assert_eq!(under, Some(TNT), "seed {seed}: TNT sob a placa");
+            // Baús ao redor da placa, no piso da câmara.
+            for chest in &plan.chests {
+                assert_eq!(chest.y, plate.y, "seed {seed}: baú fora do piso da câmara");
+                assert!((chest.x - plate.x).abs() == 3 && (chest.z - plate.z).abs() == 3);
+            }
+            assert!(plan.placements.len() < 5000, "custo: {}", plan.placements.len());
+        }
+    }
+
+    #[test]
+    fn naufrágio_tem_tres_baus_com_papeis_e_saque_proprio() {
+        let registry = ItemRegistry::new();
+        for seed in [1u64, 42, 20261223] {
+            let (_, plan) = first(seed, StructureKind::Shipwreck);
+            assert_eq!(plan.chests.len(), 3, "seed {seed}: mapa+tesouro+suprimentos");
+            for role in [ChestRole::ShipMap, ChestRole::ShipTreasure, ChestRole::ShipSupply] {
+                assert_eq!(
+                    plan.chest_roles.iter().filter(|r| **r == role).count(),
+                    1,
+                    "seed {seed}: papel {role:?}"
+                );
+                let pos = plan.chests[plan.chest_roles.iter().position(|r| *r == role).unwrap()];
+                let a = chest_loot_role(seed, role, pos, &registry);
+                let b = chest_loot_role(seed, role, pos, &registry);
+                assert_eq!(a, b, "seed {seed}: saque {role:?} não determinístico");
+                assert!(!a.is_empty() && a.len() <= 27, "seed {seed}: saque {role:?}");
+                if role == ChestRole::ShipMap {
+                    assert!(
+                        a.iter().any(|st| st.item == crate::item::ITEM_TREASURE_MAP),
+                        "seed {seed}: baú de mapa sem mapa do tesouro"
+                    );
+                }
+                if role == ChestRole::ShipSupply {
+                    assert!(
+                        a.iter().any(|st| st.item == crate::item::ITEM_WHEAT
+                            || st.item == crate::item::ITEM_CARROT
+                            || st.item == crate::item::ITEM_POTATO),
+                        "seed {seed}: suprimentos sem comida"
+                    );
+                }
+            }
+            assert!(count(&plan, SPRUCE_PLANKS) > 80, "seed {seed}: casco de pinheiro");
+            assert!(plan.placements.len() < 2500, "custo: {}", plan.placements.len());
+        }
+    }
+
+    #[test]
+    fn planos_deterministicos_e_carimbo_na_geracao() {
+        for kind in [StructureKind::DesertTemple, StructureKind::Shipwreck] {
+            let (region, a) = first(42, kind);
+            let b = structure_plan(42, region, kind).unwrap();
+            assert_eq!(a.center, b.center, "{kind:?}");
+            assert_eq!(a.placements, b.placements, "{kind:?}");
+            assert_eq!(a.chests, b.chests, "{kind:?}");
+            assert_eq!(a.chest_roles, b.chest_roles, "{kind:?}");
+            // Sem voxel repetido no plano (dedup).
+            let mut seen = std::collections::HashSet::new();
+            for (pos, _) in &a.placements {
+                assert!(seen.insert(*pos), "{kind:?}: voxel repetido {pos:?}");
+                assert!((pos.x - a.center.x).abs() <= STRUCTURE_RADIUS, "{kind:?} fora da pegada");
+                assert!((pos.z - a.center.z).abs() <= STRUCTURE_RADIUS, "{kind:?} fora da pegada");
+            }
+            // Geração normal carimba a estrutura no chunk do centro.
+            let pos = ChunkPos::from_world(a.center.x, a.center.z);
+            let chunk = crate::generation::generate_chunk(42, pos);
+            let (ox, oz) = pos.origin();
+            let mut stamped = 0;
+            for (p, id) in &a.placements {
+                let (lx, lz) = (p.x - ox, p.z - oz);
+                if Chunk::in_bounds(lx, p.y, lz) && chunk.get(lx, p.y, lz) == *id {
+                    stamped += 1;
+                }
+            }
+            assert!(stamped > 20, "{kind:?}: carimbo pequeno {stamped}");
+        }
+    }
+
+    #[test]
+    fn relatorio_numeros_e_tela() {
+        for kind in [StructureKind::DesertTemple, StructureKind::Shipwreck] {
+            for seed in [1u64, 42, 20261223] {
+                let mut found = Vec::new();
+                for rz in -10..=10 {
+                    for rx in -10..=10 {
+                        if let Some(plan) = structure_plan(seed, (rx, rz), kind) {
+                            found.push(plan.center);
+                        }
+                    }
+                }
+                let nearest = found.iter().min_by_key(|c| c.x * c.x + c.z * c.z);
+                eprintln!(
+                    "ESTRUTURA {kind:?} seed={seed} regioes_com={}/441 mais_perto_origem={nearest:?}",
+                    found.len()
+                );
+            }
+            let (region, plan) = first(42, kind);
+            eprintln!(
+                "ESTRUTURA_TELA {kind:?} seed=42 regiao={region:?} centro=({},{},{}) exibido_y={} placements={} baus={:?} papeis={:?}",
+                plan.center.x,
+                plan.center.y,
+                plan.center.z,
+                plan.center.y - 64,
+                plan.placements.len(),
+                plan.chests,
+                plan.chest_roles,
+            );
+        }
+    }
 }

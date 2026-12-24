@@ -28,7 +28,9 @@
 //!
 //! A variável de ambiente `SONS_MINECRAFT` pode apontar outro
 //! caminho (pasta ou zip), ou `nenhum`/`off` para desligar mesmo
-//! com arquivo ao lado do executável.
+//! com arquivo ao lado do executável. No Windows, a descoberta também
+//! tenta `%APPDATA%\.minecraft\assets` da instalação Java, direto no
+//! local original e somente se houver `indexes/` e `objects/`.
 //!
 //! Dentro de pasta/zip os layouts aceitos são
 //! `assets/minecraft/sounds/…`, `minecraft/sounds/…` e `sounds/…`,
@@ -122,8 +124,24 @@ pub fn candidate_paths(env: Option<&str>, dirs: &[PathBuf]) -> Vec<PathBuf> {
     candidates
 }
 
-/// Descoberta real: env `SONS_MINECRAFT`, pasta do executável e
-/// pasta atual (como nas texturas).
+/// Inclui os arquivos da instalação padrão como último candidato. O
+/// caminho explícito e os pacotes locais continuam ganhando no desempate.
+#[cfg(any(windows, test))]
+fn append_java_install(candidates: &mut Vec<PathBuf>, appdata: Option<&Path>) {
+    let Some(dir) = appdata.filter(|dir| dir.is_absolute()) else {
+        return;
+    };
+    let assets = dir.join(".minecraft").join("assets");
+    if assets.join("indexes").is_dir()
+        && assets.join("objects").is_dir()
+        && !candidates.contains(&assets)
+    {
+        candidates.push(assets);
+    }
+}
+
+/// Descoberta real: env `SONS_MINECRAFT`, pasta do executável,
+/// pasta atual e instalação Java padrão no Windows.
 pub fn discover_candidates() -> Vec<PathBuf> {
     let env = std::env::var("SONS_MINECRAFT").ok();
     if let Some(value) = &env {
@@ -143,7 +161,15 @@ pub fn discover_candidates() -> Vec<PathBuf> {
             dirs.push(cwd);
         }
     }
-    candidate_paths(env.as_deref(), &dirs)
+    let candidates = candidate_paths(env.as_deref(), &dirs);
+    #[cfg(windows)]
+    let candidates = {
+        let mut candidates = candidates;
+        let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+        append_java_install(&mut candidates, appdata.as_deref());
+        candidates
+    };
+    candidates
 }
 
 /// Avalia TODOS os candidatos e fica com o de maior cobertura
@@ -239,8 +265,8 @@ pub fn load_first(candidates: &[PathBuf], sample_rate: u32) -> Option<SoundPack>
     if candidates.is_empty() {
         crate::diag::info(
             "sons externos: nenhum sons-minecraft.zip, sounds.zip, pasta \
-             sons-minecraft/sounds ou assets da instalacao ao lado do \
-             executavel; usando audio procedural",
+             sons-minecraft/sounds ou assets da instalacao encontrados; \
+             usando audio procedural",
         );
     } else {
         crate::diag::info(
@@ -281,6 +307,17 @@ pub fn discover_and_load(sample_rate: u32) -> Option<SoundPack> {
 /// arquivo é `mob/pig/say`, `mob/zombie/say`, `damage/hit`.
 pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
     match sound {
+        Sound::NoteBlock(..)=>&[],
+        Sound::Silence=>&[],
+        Sound::WaterSplash => &["liquid/splash"],
+        Sound::SwimStroke => &["liquid/swim"],
+        Sound::UnderwaterEnter => &["ambient/underwater/enter"],
+        Sound::UnderwaterExit => &["ambient/underwater/exit"],
+        Sound::BucketFill(crate::block::FluidKind::Water) => &["item/bucket/fill"],
+        Sound::BucketFill(crate::block::FluidKind::Lava) => &["item/bucket/fill_lava"],
+        Sound::BucketEmpty(crate::block::FluidKind::Water) => &["item/bucket/empty"],
+        Sound::BucketEmpty(crate::block::FluidKind::Lava) => &["item/bucket/empty_lava"],
+        Sound::WaterEvaporate => &["random/fizz"],
         Sound::BlockBreak(material) => break_stems(material),
         Sound::BlockPlace(material) => place_stems(material),
         Sound::BlockHit(material) | Sound::Step(material) => step_stems(material),
@@ -298,9 +335,23 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
             "random/door_close",
         ],
         Sound::Chest => &["block/chest/open", "random/chestopen"],
+        Sound::BarrelOpen=>&["block/barrel/open"],
+        Sound::BarrelClose=>&["block/barrel/close"],
+        Sound::BerryPick=>&["item/sweet_berries/pick_from_bush"],
+        Sound::BerryHurt=>&["entity/player/hurt/berrybush_hurt"],
+        Sound::WitchDrink=>&["entity/witch/drink"],
+        Sound::WitchThrow=>&["entity/witch/throw"],
+        Sound::WitchHurt=>&["entity/witch/hurt"],
+        Sound::WitchDeath=>&["entity/witch/death"],
+        Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak=>&[],
         Sound::Thunder => &["ambient/weather/thunder"],
         Sound::Portal => &["portal/portal", "portal/travel"],
         Sound::Explosion => &["random/explode"],
+        Sound::CreeperFuse => &["random/fuse"],
+        Sound::BowShoot => &["random/bow"],
+        Sound::ShieldBlock => &["item/shield/block"],
+        Sound::ShieldBreak => &["item/shield/break"],
+        Sound::GoatHorn => &["item/goat_horn/call0"],
         // Genéricos legados; a casca usa MobAmbient(espécie).
         Sound::MobPassive => &["mob/pig/say"],
         Sound::MobHostile => &["mob/zombie/say"],
@@ -319,8 +370,16 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
 fn mob_stems(voice: MobVoice) -> &'static [&'static str] {
     match voice {
         MobVoice::Pig => &["mob/pig/say"],
+        MobVoice::Cow => &["mob/cow/say"],
+        MobVoice::Chicken => &["mob/chicken/say"],
+        MobVoice::Squid=>&["mob/squid/ambient"],
+        MobVoice::GlowSquid=>&["mob/glow_squid/ambient"],
         MobVoice::Sheep => &["mob/sheep/say"],
         MobVoice::Rabbit => &["mob/rabbit/idle"],
+        MobVoice::Wolf => &["mob/wolf/bark","mob/wolf/pant"],
+        MobVoice::Armadillo=>&[],
+        MobVoice::Witch => &["entity/witch/ambient"],
+        MobVoice::Husk|MobVoice::Stray=>&[],
         MobVoice::Zombie => &["mob/zombie/say"],
         MobVoice::Spider => &["mob/spider/say"],
         MobVoice::Enderman => &["mob/endermen/idle"],
@@ -328,12 +387,25 @@ fn mob_stems(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::IronGolem => &["mob/irongolem/walk", "mob/irongolem/hit"],
         MobVoice::Blaze => &["mob/blaze/breathe"],
         MobVoice::Ghast => &["mob/ghast/moan"],
+        MobVoice::Skeleton => &["mob/skeleton/say"],
+        MobVoice::Creeper => &["mob/creeper/say"],
         MobVoice::WitherSkeleton => {
             &["mob/wither_skeleton/idle", "mob/skeleton/say"]
         }
         MobVoice::ZombifiedPiglin => {
             &["mob/zombified_piglin/zpig", "mob/zombiepig/zpig"]
         }
+        MobVoice::Piglin => &["mob/piglin/idle"],
+        MobVoice::PiglinBrute => &["mob/piglin_brute/idle"],
+        MobVoice::Allay=>&["entity/allay/ambient"],
+        MobVoice::Axolotl=>&["entity/axolotl/idle"],
+        MobVoice::Goat=>&["entity/goat/ambient"],
+        MobVoice::Fox=>&["entity/fox/ambient"],
+        MobVoice::PolarBear=>&["entity/polar_bear/ambient"],
+        MobVoice::Panda=>&["entity/panda/idle"],
+        MobVoice::Hoglin=>&["entity/hoglin/ambient"],
+        MobVoice::Zoglin=>&["entity/zoglin/ambient"],
+        MobVoice::Strider=>&["entity/strider/ambient"],
     }
 }
 
@@ -342,6 +414,8 @@ fn break_stems(material: Material) -> &'static [&'static str] {
     match material {
         // Terra/grama e folhas: o vanilla usa o grupo "grass".
         Material::Earth | Material::Leaves => &["dig/grass", "dig/gravel"],
+        Material::BerryBush=>&["block/sweet_berry_bush/break"],
+        Material::CaveVine=>&[],
         Material::Sand => &["dig/sand", "dig/gravel"],
         Material::Wood => &["dig/wood"],
         Material::Stone => &["dig/stone"],
@@ -359,6 +433,7 @@ fn break_stems(material: Material) -> &'static [&'static str] {
 fn place_stems(material: Material) -> &'static [&'static str] {
     match material {
         Material::Glass => &["dig/stone", "random/glass"],
+        Material::BerryBush=>&["block/sweet_berry_bush/place"],
         other => break_stems(other),
     }
 }
@@ -368,6 +443,8 @@ fn place_stems(material: Material) -> &'static [&'static str] {
 fn step_stems(material: Material) -> &'static [&'static str] {
     match material {
         Material::Earth | Material::Leaves => &["step/grass", "step/gravel"],
+        Material::BerryBush=>&["step/grass","step/gravel"],
+        Material::CaveVine=>&[],
         Material::Sand => &["step/sand", "step/gravel"],
         Material::Wood => &["step/wood"],
         Material::Stone => &["step/stone"],
@@ -386,6 +463,17 @@ fn step_stems(material: Material) -> &'static [&'static str] {
 /// fixos acima — por isso eles precisam estar certos.
 fn vanilla_events(sound: Sound) -> &'static [&'static str] {
     match sound {
+        Sound::NoteBlock(i,_)=>i.event(),
+        Sound::Silence=>&[],
+        Sound::WaterSplash => &["entity.player.splash"],
+        Sound::SwimStroke => &["entity.player.swim"],
+        Sound::UnderwaterEnter => &["ambient.underwater.enter"],
+        Sound::UnderwaterExit => &["ambient.underwater.exit"],
+        Sound::BucketFill(crate::block::FluidKind::Water) => &["item.bucket.fill"],
+        Sound::BucketFill(crate::block::FluidKind::Lava) => &["item.bucket.fill_lava"],
+        Sound::BucketEmpty(crate::block::FluidKind::Water) => &["item.bucket.empty"],
+        Sound::BucketEmpty(crate::block::FluidKind::Lava) => &["item.bucket.empty_lava"],
+        Sound::WaterEvaporate => &["block.fire.extinguish"],
         Sound::BlockBreak(m) => block_events(m, 0),
         Sound::BlockPlace(m) => block_events(m, 1),
         Sound::BlockHit(m) => block_events(m, 2),
@@ -397,9 +485,25 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
         Sound::UiClick => &["ui.button.click"],
         Sound::Door => &["block.wooden_door.open", "block.wooden_door.close"],
         Sound::Chest => &["block.chest.open", "block.chest.close"],
+        // Yarn Java 1.21.1 SoundEvents: BLOCK_BARREL_OPEN/CLOSE.
+        // https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/sound/SoundEvents.html
+        Sound::BarrelOpen=>&["block.barrel.open"],
+        Sound::BarrelClose=>&["block.barrel.close"],
+        Sound::BerryPick=>&["block.sweet_berry_bush.pick_berries"],
+        Sound::BerryHurt=>&["entity.player.hurt_sweet_berry_bush"],
+        Sound::WitchDrink=>&["entity.witch.drink"],
+        Sound::WitchThrow=>&["entity.witch.throw"],
+        Sound::WitchHurt=>&["entity.witch.hurt"],
+        Sound::WitchDeath=>&["entity.witch.death"],
+        Sound::HuskHurt=>&["entity.husk.hurt"],Sound::HuskDeath=>&["entity.husk.death"],Sound::HuskConvert=>&["entity.husk.converted_to_zombie"],Sound::StrayHurt=>&["entity.stray.hurt"],Sound::StrayDeath=>&["entity.stray.death"],Sound::LingeringThrow=>&["entity.lingering_potion.throw"],Sound::LingeringBreak=>&["entity.splash_potion.break"],
         Sound::Thunder => &["entity.lightning_bolt.thunder", "ambient.weather.thunder"],
         Sound::Portal => &["block.portal.ambient", "block.portal.travel"],
         Sound::Explosion => &["entity.generic.explode"],
+        Sound::CreeperFuse => &["entity.creeper.primed", "entity.tnt.primed"],
+        Sound::BowShoot => &["entity.arrow.shoot"],
+        Sound::ShieldBlock => &["item.shield.block"],
+        Sound::ShieldBreak => &["item.shield.break"],
+        Sound::GoatHorn => &["item.goat_horn.sound.0"],
         Sound::MobPassive => &["entity.pig.ambient"],
         Sound::MobHostile => &["entity.zombie.ambient"],
         Sound::MobAmbient(voice) => mob_events(voice),
@@ -414,8 +518,17 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
 fn mob_events(voice: MobVoice) -> &'static [&'static str] {
     match voice {
         MobVoice::Pig => &["entity.pig.ambient"],
+        MobVoice::Cow => &["entity.cow.ambient"],
+        MobVoice::Chicken => &["entity.chicken.ambient"],
+        MobVoice::Squid=>&["entity.squid.ambient"],
+        MobVoice::GlowSquid=>&["entity.glow_squid.ambient"],
         MobVoice::Sheep => &["entity.sheep.ambient"],
         MobVoice::Rabbit => &["entity.rabbit.ambient"],
+        MobVoice::Wolf => &["entity.wolf.ambient"],
+        MobVoice::Armadillo=>&["entity.armadillo.ambient"],
+        MobVoice::Witch => &["entity.witch.ambient"],
+        MobVoice::Husk=>&["entity.husk.ambient"],
+        MobVoice::Stray=>&["entity.stray.ambient"],
         MobVoice::Zombie => &["entity.zombie.ambient"],
         MobVoice::Spider => &["entity.spider.ambient"],
         MobVoice::Enderman => &["entity.enderman.ambient"],
@@ -424,9 +537,22 @@ fn mob_events(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::Blaze => &["entity.blaze.ambient"],
         MobVoice::Ghast => &["entity.ghast.ambient"],
         MobVoice::WitherSkeleton => &["entity.wither_skeleton.ambient"],
+        MobVoice::Skeleton => &["entity.skeleton.ambient"],
+        MobVoice::Creeper => &["entity.creeper.hurt"],
         MobVoice::ZombifiedPiglin => {
             &["entity.zombified_piglin.ambient", "entity.zombie_pigman.ambient"]
         }
+        MobVoice::Piglin => &["entity.piglin.ambient"],
+        MobVoice::PiglinBrute => &["entity.piglin_brute.ambient"],
+        MobVoice::Allay=>&["entity.allay.ambient"],
+        MobVoice::Axolotl=>&["entity.axolotl.idle"],
+        MobVoice::Goat=>&["entity.goat.ambient"],
+        MobVoice::Fox=>&["entity.fox.ambient"],
+        MobVoice::PolarBear=>&["entity.polar_bear.ambient"],
+        MobVoice::Panda=>&["entity.panda.ambient"],
+        MobVoice::Hoglin=>&["entity.hoglin.ambient"],
+        MobVoice::Zoglin=>&["entity.zoglin.ambient"],
+        MobVoice::Strider=>&["entity.strider.ambient"],
     }
 }
 
@@ -435,6 +561,11 @@ fn mob_events(voice: MobVoice) -> &'static [&'static str] {
 /// e tecido no wool (legado: cloth), como no vanilla.
 fn block_events(material: Material, action: usize) -> &'static [&'static str] {
     match (material, action) {
+        (Material::CaveVine,_)=>&[],
+        (Material::BerryBush,0)=>&["block.sweet_berry_bush.break"],
+        (Material::BerryBush,1)=>&["block.sweet_berry_bush.place"],
+        (Material::BerryBush,2)=>&["block.grass.hit"],
+        (Material::BerryBush,_)=>&["block.grass.step"],
         (Material::Earth | Material::Leaves, 0) => &["block.grass.break"],
         (Material::Earth | Material::Leaves, 1) => &["block.grass.place"],
         (Material::Earth | Material::Leaves, 2) => &["block.grass.hit"],
@@ -479,6 +610,8 @@ pub fn sound_label(sound: Sound) -> String {
             Material::Sand => "areia",
             Material::Wood => "madeira",
             Material::Leaves => "folhas",
+            Material::BerryBush=>"arbusto de bagas",
+            Material::CaveVine=>"trepadeira de caverna",
             Material::Stone => "pedra",
             Material::Glass => "vidro",
             Material::Metal => "metal",
@@ -487,6 +620,17 @@ pub fn sound_label(sound: Sound) -> String {
         }
     }
     match sound {
+        Sound::NoteBlock(i,_)=>format!("bloco musical {:?}",i),
+        Sound::Silence=>"sem som".into(),
+        Sound::WaterSplash => "entrada do corpo na agua".into(),
+        Sound::SwimStroke => "bracada".into(),
+        Sound::UnderwaterEnter => "submergir".into(),
+        Sound::UnderwaterExit => "emergir".into(),
+        Sound::BucketFill(crate::block::FluidKind::Water) => "encher balde com agua".into(),
+        Sound::BucketFill(crate::block::FluidKind::Lava) => "encher balde com lava".into(),
+        Sound::BucketEmpty(crate::block::FluidKind::Water) => "esvaziar balde de agua".into(),
+        Sound::BucketEmpty(crate::block::FluidKind::Lava) => "esvaziar balde de lava".into(),
+        Sound::WaterEvaporate => "agua evaporando".into(),
         Sound::BlockBreak(m) => format!("quebrar {}", material(m)),
         Sound::BlockPlace(m) => format!("colocar {}", material(m)),
         Sound::BlockHit(m) => format!("bater {}", material(m)),
@@ -498,6 +642,16 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::UiClick => "clique UI".into(),
         Sound::Door => "porta".into(),
         Sound::Chest => "bau".into(),
+        Sound::BarrelOpen=>"barril abrindo".into(),
+        Sound::BerryPick=>"colher bagas doces".into(),
+        Sound::BerryHurt=>"dano bagas doces".into(),
+        Sound::BarrelClose=>"barril fechando".into(),
+        Sound::WitchDrink=>"bruxa bebendo".into(),
+        Sound::WitchThrow=>"bruxa arremessando".into(),
+        Sound::WitchHurt=>"bruxa ferida".into(),
+        Sound::WitchDeath=>"bruxa morrendo".into(),
+        Sound::GoatHorn=>"chifre de cabra".into(),
+        Sound::HuskHurt=>"husk ferido".into(),Sound::HuskDeath=>"husk morrendo".into(),Sound::HuskConvert=>"husk convertido".into(),Sound::StrayHurt=>"stray ferido".into(),Sound::StrayDeath=>"stray morrendo".into(),Sound::LingeringThrow=>"pocao persistente lancada".into(),Sound::LingeringBreak=>"pocao quebrada".into(),
         Sound::MachineHum => "maquina".into(),
         Sound::Thunder => "trovao".into(),
         Sound::AmbientDay => "ambiente dia".into(),
@@ -508,6 +662,10 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::Portal => "portal".into(),
         Sound::Boss => "chefe".into(),
         Sound::Explosion => "explosao".into(),
+        Sound::CreeperFuse => "pavio do creeper".into(),
+        Sound::BowShoot => "arco solto".into(),
+        Sound::ShieldBlock => "escudo bloqueando".into(),
+        Sound::ShieldBreak => "escudo quebrando".into(),
     }
 }
 
@@ -517,8 +675,7 @@ pub const RAIN_STEMS: &[&str] = &["ambient/weather/rain"];
 const RAIN_EVENTS: &[&str] = &["weather.rain", "ambient.weather.rain"];
 
 /// Todos os eventos mapeáveis (para o log "X/Y eventos
-/// cobertos"): 4 ações × 9 materiais + 11 eventos únicos + 12
-/// espécies de mob = 59. Ambiente dia/noite, máquina e música
+/// cobertos"): 4 ações por material, recipientes e sons de mobs. Ambiente dia/noite, máquina e música
 /// ficam fora: são sempre procedurais, por desenho. Os
 /// genéricos MobPassive/MobHostile também ficam fora (são
 /// apelidos de porco/zumbi, contariam dobrado).
@@ -528,6 +685,7 @@ fn mappable_sounds() -> Vec<Sound> {
         Material::Sand,
         Material::Wood,
         Material::Leaves,
+        Material::BerryBush,
         Material::Stone,
         Material::Glass,
         Material::Metal,
@@ -542,6 +700,15 @@ fn mappable_sounds() -> Vec<Sound> {
         sounds.push(Sound::Step(material));
     }
     sounds.extend([
+        Sound::WaterSplash,
+        Sound::SwimStroke,
+        Sound::UnderwaterEnter,
+        Sound::UnderwaterExit,
+        Sound::BucketFill(crate::block::FluidKind::Water),
+        Sound::BucketFill(crate::block::FluidKind::Lava),
+        Sound::BucketEmpty(crate::block::FluidKind::Water),
+        Sound::BucketEmpty(crate::block::FluidKind::Lava),
+        Sound::WaterEvaporate,
         Sound::Eat,
         Sound::Hurt,
         Sound::Xp,
@@ -549,11 +716,21 @@ fn mappable_sounds() -> Vec<Sound> {
         Sound::UiClick,
         Sound::Door,
         Sound::Chest,
+        Sound::BarrelOpen,
+        Sound::BarrelClose,
+        Sound::BerryPick,
+        Sound::BerryHurt,
+        Sound::WitchDrink,Sound::WitchThrow,Sound::WitchHurt,Sound::WitchDeath,Sound::HuskHurt,Sound::HuskDeath,Sound::HuskConvert,Sound::StrayHurt,Sound::StrayDeath,Sound::LingeringThrow,Sound::LingeringBreak,
         Sound::Thunder,
         Sound::Portal,
         Sound::Explosion,
+        Sound::CreeperFuse,
+        Sound::BowShoot,
+        Sound::ShieldBlock,
+        Sound::ShieldBreak,
         Sound::Boss,
     ]);
+    sounds.extend(crate::note_block::Instrument::ALL.into_iter().map(|i|Sound::NoteBlock(i,12)));
     sounds.extend(MobVoice::ALL.into_iter().map(Sound::MobAmbient));
     sounds
 }
@@ -962,12 +1139,14 @@ pub struct SoundPack {
     /// Caminho lógico `sounds/…ogg` → onde ler.
     files: HashMap<String, FileRef>,
     /// Bytes + entradas do zip, quando a fonte é zip.
-    zip: Option<(Vec<u8>, Vec<ZipEntry>)>,
+    zip: Option<(Arc<Vec<u8>>, Vec<ZipEntry>)>,
     /// `sounds.json` do pacote, quando presente.
     sounds_json: SoundsJson,
     /// Cache de decodificação: `None` = arquivo quebrado (fallback
     /// procedural sem tentar de novo nem repetir o aviso).
     cache: HashMap<String, Option<Arc<Vec<f32>>>>,
+    note_cache:HashMap<(String,u32),Vec<f32>>,
+    note_cache_frames:usize,
     warnings: Vec<String>,
     /// Linhas de diagnóstico da carga (avaliação de cada índice
     /// da instalação/zip, mescla, sounds.json escolhido): vão
@@ -1006,11 +1185,13 @@ impl SoundPack {
         let mut sem_arquivo: Vec<String> = Vec::new();
         let mut json_sem_evento: Vec<String> = Vec::new();
         let mut json_arquivo_ausente: Vec<String> = Vec::new();
+        let mut silencio_sem_recurso: Vec<String> = Vec::new();
         for sound in mappable_sounds() {
             if self.chosen_file(sound, 0).is_some() {
                 continue;
             }
             let label = sound_label(sound);
+            if matches!(sound,Sound::BarrelOpen|Sound::BarrelClose|Sound::BerryPick|Sound::BerryHurt|Sound::BlockBreak(Material::BerryBush)|Sound::BlockPlace(Material::BerryBush)|Sound::BlockHit(Material::BerryBush)|Sound::Step(Material::BerryBush)|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak|Sound::MobAmbient(MobVoice::Witch|MobVoice::Husk|MobVoice::Stray)|Sound::NoteBlock(..)){silencio_sem_recurso.push(label);continue;}
             if self.sounds_json.is_empty() {
                 sem_arquivo.push(label);
             } else if vanilla_events(sound)
@@ -1026,6 +1207,7 @@ impl SoundPack {
         if sem_arquivo.is_empty()
             && json_sem_evento.is_empty()
             && json_arquivo_ausente.is_empty()
+            && silencio_sem_recurso.is_empty()
         {
             lines.push(format!(
                 "todos os {} eventos mapeaveis tem arquivo no pacote",
@@ -1056,6 +1238,7 @@ impl SoundPack {
                 json_sem_evento.join(", ")
             ));
         }
+        if !silencio_sem_recurso.is_empty(){lines.push(format!("silencio por falta de recurso local ({}): {}",silencio_sem_recurso.len(),silencio_sem_recurso.join(", ")));}
         lines.push(format!(
             "procedural por desenho (sem equivalente honesto no \
              vanilla): ambiente dia, ambiente noite, maquina e \
@@ -1065,7 +1248,7 @@ impl SoundPack {
         lines.push(
             "cobertura acima = arquivo presente no pacote; o decode \
              e sob demanda e, se um arquivo estiver quebrado, o \
-             aviso nomeia evento e arquivo e o som volta ao procedural"
+             aviso nomeia evento e arquivo e o som usa o fallback definido pelo evento"
                 .to_string(),
         );
         lines
@@ -1699,7 +1882,7 @@ pub fn load_from_path(path: &Path, sample_rate: u32) -> Result<SoundPack, String
     let mut builder = IndexBuilder::new();
     let mut warnings: Vec<String> = Vec::new();
     let mut diagnostics: Vec<String> = Vec::new();
-    let mut zip: Option<(Vec<u8>, Vec<ZipEntry>)> = None;
+    let mut zip: Option<(Arc<Vec<u8>>, Vec<ZipEntry>)> = None;
     let mut source = path.display().to_string();
     if path.is_dir() {
         if let Some(assets_root) = install_assets_root(path) {
@@ -1745,7 +1928,7 @@ pub fn load_from_path(path: &Path, sample_rate: u32) -> Result<SoundPack, String
         if let Some(description) = description {
             source = format!("{} ({description})", path.display());
         }
-        zip = Some((bytes, entries));
+        zip = Some((Arc::new(bytes), entries));
     }
     let (files, sounds_json_bytes) = builder.finish();
     let sounds_json = match sounds_json_bytes {
@@ -1768,6 +1951,7 @@ pub fn load_from_path(path: &Path, sample_rate: u32) -> Result<SoundPack, String
         zip,
         sounds_json,
         cache: HashMap::new(),
+        note_cache:HashMap::new(),note_cache_frames:0,
         warnings,
         diagnostics,
         decode_failures: Vec::new(),
@@ -2011,6 +2195,54 @@ impl SoundPack {
             .map(|pick| pick.logical)
     }
 
+    /// Uma faixa de música já indexada. Abre e decodifica fora do
+    /// mixer; não usa o cache mono de efeitos curtos. A seleção é
+    /// experimental (não é o calendário/bioma do Minecraft).
+    pub fn local_music(&self, seed:u64)->Option<(String, crate::music_stream::MusicStream)>{
+        let mut picks=self.picks_all(&["music.game"],&[],seed);
+        if picks.is_empty(){
+            let mut names:Vec<_>=self.files.keys().filter(|p|p.starts_with("sounds/music/game/")&&p.ends_with(".ogg")).cloned().collect();
+            names.sort();
+            if !names.is_empty(){let i=(seed%names.len()as u64)as usize;names.rotate_left(i);}
+            picks=names.into_iter().map(|logical|Pick{logical,volume:1.,pitch:1.}).collect();
+        }
+        self.open_local_stream(picks.into_iter().next()?.logical,0)
+    }
+    /// Evento proveniente do catálogo local (ex.: disco da jukebox).
+    /// O fallback é apenas uma chave já indexada no pacote; nunca
+    /// caminho arbitrário no disco. Sem evento/arquivo retorna None.
+    pub fn stream_local_event(&self,event:&str,fallback_indexed:Option<&str>,seed:u64)
+        ->Option<(String,crate::music_stream::MusicStream)>{
+        self.stream_local_event_from(event,fallback_indexed,seed,0)
+    }
+    pub fn stream_local_event_from(&self,event:&str,fallback_indexed:Option<&str>,seed:u64,start_frame:u64)
+        ->Option<(String,crate::music_stream::MusicStream)>{
+        let event=event.strip_prefix("minecraft:").unwrap_or(event);
+        if event.is_empty()||event.len()>128||!event.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'_'|b'-'|b'.'|b'/')){return None;}
+        let logical=self.picks_all(&[event],&[],seed).into_iter().next().map(|p|p.logical)
+            .or_else(||fallback_indexed.filter(|name|self.files.contains_key(*name)).map(str::to_owned))?;
+        self.open_local_stream(logical,start_frame)
+    }
+    fn open_local_stream(&self,logical:String,start_frame:u64)->Option<(String,crate::music_stream::MusicStream)>{
+        let source=self.files.get(&logical)?.clone();
+        let rate=self.sample_rate;
+        let stream=match source{
+            FileRef::Disk(path)=>crate::music_stream::MusicStream::start_at(move||{
+                use std::io::Read;
+                let mut f=std::fs::File::open(&path).map_err(|e|e.to_string())?;
+                let mut bytes=Vec::new();
+                f.by_ref().take(crate::music_stream::MAX_ENCODED_BYTES as u64+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+                Ok(bytes)
+            },rate,start_frame),
+            FileRef::Zip(index)=>{
+                let (bytes,entries)=self.zip.as_ref()?;
+                let bytes=Arc::clone(bytes);let entry=entries.get(index)?.clone();
+                crate::music_stream::MusicStream::start_at(move||extract_zip_entry(&bytes,&entry),rate,start_frame)
+            }
+        }.ok()?;
+        Some((logical,stream))
+    }
+
     /// Lê os bytes crus de um arquivo lógico indexado.
     fn read_bytes(&self, logical: &str) -> Result<Vec<u8>, String> {
         match self.files.get(logical) {
@@ -2054,7 +2286,7 @@ impl SoundPack {
                 let failure = format!("{label} ({logical}): {error}");
                 crate::diag::warn(&format!(
                     "sons externos: decode falhou para {failure}; \
-                     tentando outra variante/tronco, senao procedural"
+                     tentando outra variante/tronco, senao fallback do evento"
                 ));
                 self.decode_failures.push(failure);
                 self.cache.insert(logical.to_string(), None);
@@ -2064,16 +2296,28 @@ impl SoundPack {
     }
 
     /// Amostras prontas para o mixer + fator de ganho deste toque,
-    /// ou `None` para o chamador usar a síntese procedural. A
+    /// ou `None` para o chamador usar o fallback do evento. A
     /// variação de pitch/volume por seed imita o vanilla (nunca
     /// dois toques idênticos). Variante quebrada cai para a
-    /// próxima da lista antes de desistir para o procedural.
+    /// próxima da lista antes de desistir para o fallback do evento.
     pub fn samples_for(&mut self, sound: Sound, seed: u64) -> Option<(Vec<f32>, f32)> {
         let label = sound_label(sound);
         for pick in self.picks_all(vanilla_events(sound), candidate_stems(sound), seed) {
             let Some(base) = self.decoded(&pick.logical, &label) else {
                 continue;
             };
+            if let Sound::NoteBlock(i,n)=sound {
+                if n>=crate::note_block::NOTES{return None;}
+                let pitch=pick.pitch*if i.tunable(){crate::note_block::pitch(n)}else{1.};
+                let gain=pick.volume*event_gain(sound);
+                let key=(pick.logical.clone(),pitch.to_bits());
+                if let Some(wave)=self.note_cache.get(&key){return Some((wave.clone(),gain));}
+                let wave=pitched(&base,pitch);
+                if self.note_cache.len()<256&&self.note_cache_frames+wave.len()<=8*1024*1024 {
+                    self.note_cache_frames+=wave.len();self.note_cache.insert(key,wave.clone());
+                }
+                return Some((wave,gain));
+            }
             // Variação determinística a partir do seed (bits altos,
             // para não correlacionar com a escolha da variante).
             let mut rng = crate::audio::AudioRng::new(seed ^ 0x50_4e_44_50_41_43_4b_21);
@@ -2111,4 +2355,50 @@ fn make_loopable(samples: &[f32], sample_rate: u32) -> Vec<f32> {
         out[i] = samples[i] * f + samples[keep + i] * (1.0 - f);
     }
     out
+}
+
+
+#[cfg(test)]
+mod java_install_discovery_test {
+    use super::*;
+
+    #[test]
+    fn instala_so_quando_ha_indice_e_objetos_preservando_prioridade() {
+        let root = std::env::temp_dir().join(format!(
+            "techcraft-descoberta-sons-{}",
+            std::process::id(),
+        ));
+        let assets = root.join(".minecraft").join("assets");
+        let explicit = root.join("custom.zip");
+        let mut candidates = vec![explicit.clone()];
+
+        append_java_install(&mut candidates, None);
+        append_java_install(&mut candidates, Some(Path::new("relativo")));
+        assert_eq!(candidates, [explicit.clone()]);
+        std::fs::create_dir_all(assets.join("indexes")).unwrap();
+        append_java_install(&mut candidates, Some(&root));
+        assert_eq!(candidates, [explicit.clone()]);
+        std::fs::create_dir_all(assets.join("objects")).unwrap();
+        append_java_install(&mut candidates, Some(&root));
+        append_java_install(&mut candidates, Some(&root));
+        assert_eq!(candidates, [explicit, assets]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn sweet_berry_pick_uses_local_event_or_silence(){
+    assert_eq!(vanilla_events(Sound::BerryPick),&["block.sweet_berry_bush.pick_berries"]);
+    assert_eq!(candidate_stems(Sound::BerryPick),&["item/sweet_berries/pick_from_bush"]);
+    assert_eq!(candidate_stems(Sound::BerryHurt),&["entity/player/hurt/berrybush_hurt"]);
+    assert_eq!(candidate_stems(Sound::BlockBreak(Material::BerryBush)),&["block/sweet_berry_bush/break"]);
+    assert_eq!(candidate_stems(Sound::BlockPlace(Material::BerryBush)),&["block/sweet_berry_bush/place"]);
+    assert_eq!(vanilla_events(Sound::BlockHit(Material::BerryBush)),&["block.grass.hit"]);
+    assert_eq!(vanilla_events(Sound::Step(Material::BerryBush)),&["block.grass.step"]);
+    assert!(crate::audio::synth(Sound::BerryPick,44100,1).is_empty());
+    assert_eq!(vanilla_events(Sound::BlockBreak(Material::BerryBush)),&["block.sweet_berry_bush.break"]);
+    assert_eq!(vanilla_events(Sound::BlockPlace(Material::BerryBush)),&["block.sweet_berry_bush.place"]);
+    assert_eq!(vanilla_events(Sound::BerryHurt),&["entity.player.hurt_sweet_berry_bush"]);
+    println!("SWEET_BERRY_SOUND_OK local_event=1 absent_silent=1");
 }
