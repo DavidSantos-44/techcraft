@@ -1,7 +1,7 @@
 name: "TechCraft: readapta origem e avisos da Cidade Ancestral (QA)"
 on:
   push:
-    branches: ['dot/qa-astra-sculk-adaptado', 'dot/qa-astra-sculk-scope', 'dot/qa-muse26-reconcile']
+    branches: ['dot/qa-astra-sculk-adaptado', 'dot/qa-astra-sculk-scope', 'dot/qa-muse26-reconcile', 'dot/qa-astra-shriek-phase']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +35,8 @@ jobs:
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch 'SCULK_ORIGIN_SAVE_OK natural=1 placed=2 warning3=1 fourth=1 local90=1 cooldown_reopened=163 reposed=1 reopens=2') -or
             -not ($out -cmatch 'SCULK_CTS1_ORIGIN_OK legacy_fail_closed=1 corrupt6=1 removed=1 replacement=1') -or
-            -not ($out -cmatch 'SCULK_SCOPE_OK explicit=1 normal=1 bare_refused=5 carriers=3 loot_control=1 mixed=1')) {throw 'Proveniência e retomada CTS1 não comprovadas'}
+            -not ($out -cmatch 'SCULK_SCOPE_OK explicit=1 normal=1 bare_refused=5 carriers=3 loot_control=1 mixed=1') -or
+            -not ($out -cmatch 'SCULK_PHASE90_OK save37=1 tick89=0 tick90=1 darkness260=1 remove2=1 legacy_no_pending=1 corrupt7=1 radius40=1')) {throw 'Proveniência e retomada CTS1 não comprovadas'}
       - name: Geração e bytes comuns com e sem Cidade (CAM1 fixa)
         shell: pwsh
         run: |
@@ -56,7 +57,10 @@ jobs:
           $out = @(cargo +stable test --locked --features render,audio,qa-camaras,qa-cidade-ancestral --lib cidade_ancestral_app_golpe_e_grito -- --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
-          if ($status -ne 0 -or -not ($out -cmatch 'SCULK_APP_ORIGIN_OK placed=0 natural=4 guardiao=1')) {throw 'Entrada real não comprovada'}
+          if ($status -ne 0 -or -not ($out -cmatch 'SCULK_APP_ORIGIN_OK placed=0 natural=4 guardiao=1') -or
+            -not ($out -cmatch 'SCULK_APP_PHASE_OK tick89=0 tick90=1 darkness260=1')) {throw 'Entrada real não comprovada'}
+      - name: Regressões externas da cidade
+        run: cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral --test cidade_ancestral -- --test-threads=1
       - name: Feature off, CTS1 não suportado
         run: cargo +stable test --locked --lib cidade_cts1_recusado_tests
       - name: Compilação normal sem feature Cidade

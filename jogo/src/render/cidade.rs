@@ -48,6 +48,7 @@ impl App {
         {
             return;
         }
+        self.world.cidade.alvo_ultimo=Some(self.player.pos);
         let nivel = self.survival.armor[3].map_or(0, |b| {
             b.enchants.level(crate::enchant::Enchantment::PassoVelado)
         });
@@ -62,6 +63,7 @@ impl App {
         self.efeitos_cidade(r)
     }
     pub(super) fn ativar_gritador(&mut self, p: IVec3) {
+        self.world.cidade.alvo_ultimo=(self.survival.mode==GameMode::Survival).then_some(self.player.pos);
         let mut r = Retorno::default();
         cidade::gritar(&mut self.world, p, self.player.pos, &mut r);
         self.efeitos_cidade(r)
@@ -226,8 +228,14 @@ fn cidade_ancestral_app_golpe_e_grito() {
     for n in 1..=4{
         app.ativar_gritador(natural);
         assert_eq!(app.world.cidade.avisos,n);
+        assert!(app.world.cidade.guardiao.is_none());
+        for _ in 0..89{app.tick_cidade(0.05,true);}
+        assert!(app.world.cidade.guardiao.is_none());
+        app.tick_cidade(0.05,true);
         assert_eq!(app.world.cidade.guardiao.is_some(),n==4);
-        if n<4 {for _ in 0..200{cidade::avancar(&mut app.world,None,0.05);}}
+        assert_eq!(app.world.cidade.trevas,260);
+        if n<4 {for _ in 0..110{app.tick_cidade(0.05,true);}}
     }
     println!("SCULK_APP_ORIGIN_OK placed=0 natural=4 guardiao=1");
+    println!("SCULK_APP_PHASE_OK tick89=0 tick90=1 darkness260=1");
 }
