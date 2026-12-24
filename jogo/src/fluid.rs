@@ -143,6 +143,13 @@ impl FluidSystem {
             let (x,z)=pos.origin();self.queue_light(world,IVec3::new(x,0,z));
         }
     }
+    /// Test-only: o streamer pode desativar sem remover um editado.
+    /// Somente a ausência real invalida os cardinais e revisão antiga.
+    #[cfg(test)]
+    pub(crate) fn qa_departure_light(&mut self,world:&World,pos:ChunkPos)->bool{
+        if self.qa_canonical.is_none()||world.contains_chunk(pos){return false;}
+        let (x,z)=pos.origin();self.queue_light(world,IVec3::new(x,0,z));true
+    }
     #[cfg(test)]
     fn qa_process_canonical(&mut self,world:&mut World,max_units:usize)->Vec<ChunkPos>{
         let state=self.qa_canonical.as_mut().unwrap();let mut units=0;let mut done=Vec::new();

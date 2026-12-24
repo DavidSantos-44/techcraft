@@ -1,0 +1,2 @@
+# S14 — saída e reentrada QA, não App
+Prova headless com ChunkStreamer real: ausência física só para não editados; editado inativo continua residente, sem invalidação artificial. Glowstone de borda 14→0 na saída; retorno no mesmo chunk com nova fonte em outra altura, luz antiga 0 e nova 14; total bitwise antes do relight integral, agendas 1/32. Test-only, sem solver/default/geração normal. Candidato não promove #77; espera CI.

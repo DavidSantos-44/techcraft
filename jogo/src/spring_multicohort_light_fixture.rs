@@ -351,3 +351,42 @@ fn multicohort_canonical_global_fourteen_arrivals(){
     }
     println!("SPRING_CANONICAL_GLOBAL_OK checks=14 writes={} offline_ready=3 cold_exact=1 edit_wins=1 full_light=1 solver_unchanged=1 budget_ok={} simulation_ms={simulation_ms:.3} offline_ms={offline_ms:.3} budget_ms=25000 peak_cache_bytes={peak} max_p95_us={max_p95:.3} runtime_admitted=0",footprint.len(),u8::from(budget_ok));
 }
+
+
+#[test]
+fn canonical_streamer_departure_reentry_no_ghost_and_edits(){
+    use crate::{block::{AIR,GLOWSTONE},streaming::{ChunkStreamer,StreamConfig}};
+    let a=ChunkPos::new(0,0);let b=a.offset(1,0);let saved=b.offset(1,0);
+    let glow=IVec3::new(16,79,8);let watched=IVec3::new(15,79,8);
+    let edit=IVec3::new(32,106,8);let fresh=IVec3::new(16,101,8);
+    let sample=|w:&World|[a,b,saved].iter().filter_map(|&p|w.chunk(p)).flat_map(|c|c.sky_light().iter().zip(c.block_light()).map(|(&s,&b)|(s<<4)|b)).collect::<Vec<_>>();
+    let mut result=None;
+    for units in [1,32]{
+        let mut world=World::new(0);let mut fluid=FluidSystem::new();fluid.qa_enable_canonical_light();
+        let mut source=Chunk::new(b);source.set(0,79,8,GLOWSTONE);
+        world.insert_chunk(Chunk::new(a));world.insert_chunk(source);world.insert_chunk(Chunk::new(saved));world.set_block(edit,STONE);
+        assert!(!world.chunk(b).unwrap().edited&&world.chunk(saved).unwrap().edited);
+        for p in [a,b,saved]{fluid.qa_arrival_light(&world,p);}
+        let drain=|f:&mut FluidSystem,w:&mut World|{for _ in 0..100{
+            f.process_light_units_for_mesh(w,Some(a),units);if f.light_backlog()==0{break;}
+        }assert_eq!(f.light_backlog(),0);};
+        drain(&mut fluid,&mut world);assert_eq!(world.get_light(watched).1,14);
+        let mut streamer=ChunkStreamer::new(StreamConfig{radius:1,unload_margin:0,load_budget:9});
+        assert_eq!(streamer.prime_resident_only(&world,b,1).len(),3);
+        let plan=streamer.plan(&mut world,a.offset(-1,0),0);
+        assert!(plan.unloaded.contains(&b)&&plan.unloaded.contains(&saved));
+        assert!(!world.contains_chunk(b)&&world.contains_chunk(saved));
+        assert!(!fluid.qa_departure_light(&world,saved));assert!(fluid.qa_departure_light(&world,b));
+        drain(&mut fluid,&mut world);assert_eq!(world.get_light(watched).1,0);
+        assert_eq!(world.get_block(edit),STONE);
+        let prior=sample(&world);world.relight_positions(&[a,saved]);assert!(prior==sample(&world),"luz depois da saída");
+        let plan=streamer.plan(&mut world,a,9);assert!(plan.load_requests.contains(&b));assert!(streamer.complete_load(b));
+        let mut replacement=Chunk::new(b);replacement.set(0,101,8,GLOWSTONE);assert!(world.insert_generated_chunk(replacement));
+        fluid.notify_chunk_border(&world,b);drain(&mut fluid,&mut world);
+        assert_eq!(world.get_block(glow),AIR);assert_eq!(world.get_block(fresh),GLOWSTONE);
+        assert_eq!(world.get_light(watched).1,0);assert_eq!(world.get_light(IVec3::new(15,101,8)).1,14);
+        assert_eq!(world.get_block(edit),STONE);let before=sample(&world);world.relight_positions(&[a,b,saved]);assert!(before==sample(&world),"luz depois da volta");
+        if let Some(old)=result.as_ref(){assert!(old==&before,"agendas diferem");}else{result=Some(before);}
+    }
+    println!("SPRING_CANONICAL_UNLOAD_OK actual_streamer=1 unedited_absent=1 edited_resident=1 ghost=14>0 reentry_new=14 old=0 agendas=2 full_light=1");
+}
