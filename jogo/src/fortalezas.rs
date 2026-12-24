@@ -523,7 +523,7 @@ mod tests {
         assert_eq!(ITEM_GOLDEN_SWORD.0, 2404);
         assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET, 1188);
         assert_eq!(crate::texture::TILE_FORTALEZAS_LAST, 1192);
-        assert_eq!(crate::texture::atlas_layers(), 1293); // +8 faixa Cidade Ancestral QA (1251..=1258)
+        assert_eq!(crate::texture::atlas_layers(), 1296); // +8 faixa Cidade Ancestral QA (1251..=1258)
     }
 
     #[test]

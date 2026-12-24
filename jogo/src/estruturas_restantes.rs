@@ -1046,10 +1046,10 @@ mod tests {
             assert!(def.drop.is_some(), "{} sem drop", def.name);
             assert!(vanilla_name(id).is_some(), "{} sem nome vanilla", def.name);
         }
-        assert_eq!(registry.len(), crate::fauna_infernal::BLOCO_FUNGO_DISTORCIDO.0 as usize + 1); // fauna infernal até 3500 // até 3003 (betula; cobre até 2982)
+        assert_eq!(registry.len(), crate::cerco::BLOCO_SINO.0 as usize + 1); // cerco ate 3600 (fauna 3500) // até 3003 (betula; cobre até 2982)
         // Tiles só no fim: 1009 anteriores + 15 destas
         // (1009..=1023) + 20 dos mobs novos (1024..=1043) = 1044.
-        assert_eq!(crate::texture::atlas_layers(), 1293); // +8 faixa Cidade Ancestral QA (1251..=1258) // +46 arqueologia (1044..=1089) +9 mobs restantes (1090..=1098) +45 ferraria (1099..=1143) +28 vela/corda (1144..=1171) +16 jardim palido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
+        assert_eq!(crate::texture::atlas_layers(), 1296); // +8 faixa Cidade Ancestral QA (1251..=1258) // +46 arqueologia (1044..=1089) +9 mobs restantes (1090..=1098) +45 ferraria (1099..=1143) +28 vela/corda (1144..=1171) +16 jardim palido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
         assert_eq!(crate::texture::TILE_RESTANTES_LAST, 1023);
         assert_eq!(
             crate::texture::TILE_CHISELED_SANDSTONE,
