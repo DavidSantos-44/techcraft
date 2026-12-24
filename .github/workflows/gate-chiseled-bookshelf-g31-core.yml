@@ -1,0 +1,28 @@
+name: QA G31 chiseled bookshelf core
+on:
+  push:
+    branches: [dot/qa-chiseled-bookshelf-g31-core]
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+      CARGO_BUILD_JOBS: 2
+      TECHCRAFT_UPDATE_URL: off
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Six slots, signal and conservation
+        run: cargo test --locked --lib --features qa-chiseled-bookshelf-core chiseled_bookshelf_java_ -- --nocapture --test-threads=1
+      - name: Ordinary feature-off check
+        run: cargo check --locked --lib --no-default-features
