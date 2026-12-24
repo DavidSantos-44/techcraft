@@ -34,13 +34,19 @@ fn catalogo_criativo_tem_todos_os_itens_publicos_sem_itens_que_exigem_dados() {
     let catalog = creative_catalog(&registry);
 
     // A caixa precisa de identidade e o livro, de encantamento armazenado.
-    let registrados: HashSet<_> = registry.ids()
-        .filter(|id| !matches!(*id, ITEM_SHULKER_BOX | ITEM_ENCHANTED_BOOK))
-        .collect();
+    // IDs históricos de uma espécie já representada não são itens públicos;
+    // a lista é explícita, não derivada do catálogo que estamos testando.
+    use jogo_voxel::item::{ITEM_DARK_OAK_PLANKS, ITEM_DARK_OAK_PLANKS_MINOR, ITEM_BREEZE_ROD};
+    let mut hidden = HashSet::from([ITEM_SHULKER_BOX, ITEM_ENCHANTED_BOOK, ITEM_DARK_OAK_PLANKS_MINOR]);
+    #[cfg(feature="qa-camaras")]
+    hidden.insert(jogo_voxel::camara_desafio::HASTE);
+    for id in &hidden { assert!(registry.get(*id).is_some(), "ID legado/especial não registrado {id:?}"); }
+    let registrados: HashSet<_> = registry.ids().filter(|id| !hidden.contains(id)).collect();
     let no_catalogo: HashSet<_> = catalog.iter().copied().collect();
     assert_eq!(catalog.len(), registrados.len());
-    assert!(!no_catalogo.contains(&ITEM_SHULKER_BOX));
-    assert!(!no_catalogo.contains(&ITEM_ENCHANTED_BOOK));
+    for id in &hidden{assert!(!no_catalogo.contains(id), "ID privado duplicado no catálogo {id:?}");}
+    assert_eq!(catalog.iter().filter(|&&id|id==ITEM_DARK_OAK_PLANKS).count(),1);
+    assert_eq!(catalog.iter().filter(|&&id|id==ITEM_BREEZE_ROD).count(),1);
     assert_eq!(no_catalogo, registrados);
 
     // Construção, ferramenta, tech, cinética, digital e élitros.

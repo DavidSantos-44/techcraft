@@ -1,0 +1,35 @@
+name: TechCraft QA - exact public creative catalog after alias consolidation
+on:
+  push:
+    branches: ['dot/qa-geral29-catalog-contract']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Every public item, exact exclusions, paginated normal creative
+        run: cargo +stable test --locked --features render,qa-local-log-ends --test criativo_mouse_voo -- --nocapture --test-threads=1
+      - name: Same exact coverage with Astra, Pearl, and legacy alias scope
+        run: cargo +stable test --locked --features render,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-pearl-runtime --test criativo_mouse_voo -- --nocapture --test-threads=1
