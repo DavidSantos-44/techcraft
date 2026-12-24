@@ -1,0 +1,43 @@
+name: "TechCraft QA: minecart ramp and curve admission matrix"
+on:
+  push:
+    branches: ['dot/qa-minecart-ramp-matrix']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Actual source block and shape reacquire matrix
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-minecart-dispenser minecart_dispenser_lane_reacquire_matrix_keeps_exact_geometry -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'MINECART_LANE_MATRIX_OK total=120 .*curve_ok=0 .*exact_reopen=1')){throw 'matrix'}
+      - name: Actual signed App ramp and perpendicular rejection
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,experimental-hidden-effects,qa-minecart-dispenser minecart_dispenser_ramp_app_exact_pre_movement_pose -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'MINECART_RAMP_APP_OK front=1 lower=1 perpendicular_refused=1 exact_spawn=1')){throw 'ramp App'}
+      - name: Previously validated six faces unchanged
+        run: cargo +stable test --locked --lib --features render,audio,experimental-hidden-effects,qa-minecart-dispenser minecart_dispenser_actual_app_six_faces_and_reopen -- --nocapture --test-threads=1

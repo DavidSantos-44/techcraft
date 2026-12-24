@@ -821,3 +821,88 @@ mod dispenser_pose_tests{
         println!("MINECART_DISPENSE_POSE_OK faces=6 flat=6 ascending=6 lower=6 lower_ascending=6 fallback=6 unknown=1");
     }
 }
+
+
+#[cfg(all(test,feature="qa-minecart-dispenser"))]
+mod dispenser_lane_matrix{
+    use super::*;
+    use crate::block::{AIR,RAIL,STONE};
+    #[test]
+    fn minecart_dispenser_lane_reacquire_matrix_keeps_exact_geometry(){
+        let source=IVec3::new(8,150,8);
+        let shapes=[RailShape::NorthSouth,RailShape::EastWest,RailShape::Ascending(0),
+            RailShape::Ascending(1),RailShape::Ascending(2),RailShape::Ascending(3),
+            RailShape::Curve(0),RailShape::Curve(1),RailShape::Curve(2),RailShape::Curve(3)];
+        let (mut impossible,mut admitted,mut refused,mut slope_ok,mut slope_no,mut curve_ok,mut curve_no,mut perpendicular_no,mut flat_ok)=(0,0,0,0,0,0,0,0,0);
+        for lower in [false,true]{for facing in 0..6u8{for shape in shapes{
+            let d=crate::observer::offset(facing);
+            let front=source+d;
+            let rail=front+IVec3::new(0,if lower{-1}else{0},0);
+            // Upward + lower branch cannot use a rail occupying source.
+            if rail==source{impossible+=1;continue;}
+            let mut world=World::new(151);
+            for x in 4..=12{for z in 4..=12{for y in 146..=154{world.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+            world.set_block_quiet(source,crate::dispenser::block(crate::dispenser::State{
+                kind:crate::dispenser::Kind::Dispenser,facing,triggered:false}));
+            let below=rail+IVec3::new(0,-1,0);
+            if below!=source{world.set_block_quiet(below,STONE);}
+            world.set_block_quiet(rail,RAIL);
+            let mut conflict=false;
+            if let RailShape::Ascending(high)=shape{
+                let side=next_cell(rail,high);
+                if side!=source{world.set_block_quiet(side,STONE);}
+                let upper=side+IVec3::new(0,1,0);
+                if upper==source||upper==front&&lower{conflict=true;}else{world.set_block_quiet(upper,RAIL);}
+            }else{
+                for side in shape.sides(){
+                    let neighbor=next_cell(rail,side);
+                    if neighbor==source{
+                        if matches!(shape,RailShape::Curve(_)){conflict=true;}
+                        continue;
+                    }
+                    let support=neighbor+IVec3::new(0,-1,0);
+                    if support!=source{world.set_block_quiet(support,STONE);}
+                    world.set_block_quiet(neighbor,RAIL);
+                }
+            }
+            if conflict{impossible+=1;continue;}
+            assert_eq!(known_rail_shape(&world,rail),Some(shape),"lower={lower} face={facing} requested={shape:?}");
+            let Some(DispensePlan::Spawn{rail:actual,pos})=plan_dispense_qa(&world,source,facing)
+                else{panic!("valid plan lower={lower} facing={facing} shape={shape:?}")};
+            assert_eq!(actual,rail);
+            let lane=RailLane::load(&world,rail).unwrap();
+            let near=lane.sample(lane.project(pos)).0;
+            let distance=(near-pos).length();
+            let perpendicular=facing<4&&!shape.sides().contains(&facing)&&!shape.sides().contains(&(facing^1))
+                &&matches!(shape,RailShape::NorthSouth|RailShape::EastWest);
+            let mut fleet=CartFleet::default();
+            match fleet.dispense_at_qa(&world,rail,pos){
+                Some(id)=>{
+                    admitted+=1;
+                    assert!(distance<=0.10);
+                    assert!(!perpendicular);
+                    let row=fleet.records().next().unwrap();
+                    assert_eq!(row.id,id);assert_eq!(row.pos,pos);
+                    let mut restored=CartFleet::default();assert!(restored.restore(&[row]));
+                    assert_eq!(restored.records().next(),Some(row));
+                    fleet.tick(&world,pos,0.,0.05);
+                    restored.tick(&world,pos,0.,0.05);
+                    assert_eq!(fleet.records().collect::<Vec<_>>(),restored.records().collect::<Vec<_>>());
+                    match shape{RailShape::Ascending(_)=>slope_ok+=1,RailShape::Curve(_)=>curve_ok+=1,_=>flat_ok+=1}
+                }
+                None=>{
+                    refused+=1;assert_eq!(fleet.records().len(),0);
+                    match shape{RailShape::Ascending(_)=>slope_no+=1,RailShape::Curve(_)=>curve_no+=1,_=>{}}
+                    if perpendicular{
+                        perpendicular_no+=1;
+                        assert!(distance>=0.125,"distance={distance}");
+                    }
+                }
+            }
+        }}}
+        assert_eq!(impossible+admitted+refused,120);
+        assert!(slope_ok>0&&slope_no>0&&curve_no>0&&perpendicular_no>0&&flat_ok>0);
+        assert_eq!(curve_ok,0,"no curved pose is within the current solver tolerance");
+        println!("MINECART_LANE_MATRIX_OK total=120 impossible={impossible} admitted={admitted} refused={refused} flat={flat_ok} slope_ok={slope_ok} slope_no={slope_no} curve_ok={curve_ok} curve_no={curve_no} perpendicular_no={perpendicular_no} exact_reopen=1");
+    }
+}

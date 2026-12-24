@@ -2853,4 +2853,53 @@ mod minecart_dispenser_app_tests{
         assert_eq!(std::fs::read(&path).unwrap(),saved);assert!(c.drops.is_empty());
         println!("MINECART_DISPENSE_APP_OK faces=6 one_per_pulse=6 occupied_refused=6 metadata_refused=1 unsigned_refused=1 fallback=1 pending_reopen=1 final_reopen=1 exact_record=1");
     }
+
+    #[test]
+    fn minecart_dispenser_ramp_app_exact_pre_movement_pose(){
+        let root=std::env::temp_dir().join(format!("tc-minecart-ramp-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let dir=root.join("mundos").join(minecart_scope::SLUG);std::fs::create_dir_all(&dir).unwrap();let _scratch=Scratch(root.clone());
+        let _signed=minecart_scope::begin_test_root(&root);
+        let path=dir.join(crate::shell::WORLD_SAVE_FILE);
+        let entry=WorldEntry{name:"QA minecart ramp".into(),slug:minecart_scope::SLUG.into(),dir:dir.clone(),save_path:path.clone(),
+            seed:Some(minecart_scope::SEED),mode:None,size_bytes:0,modified_unix:None};
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(minecart_scope::SEED);a.base_seed=minecart_scope::SEED;
+        a.current_world=Some(entry);a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Creative;
+        a.eco=None;a.player=Player::new(Vec3::new(2.5,155.,2.5));a.spawn=a.player.pos;
+        let p=IVec3::new(8,150,8);let mut ctrl=setup(&mut a,p,2);
+        assert!(a.save_game(),"{}",a.error_message);
+        let one=ItemStack::new(&a.items,ITEM_MINECART,1);
+        let east=IVec3::new(1,0,0);
+        for lower in [false,true]{
+            if lower{ctrl=setup(&mut a,p,2);}
+            let front=p+east;let rail=front+IVec3::new(0,if lower{-1}else{0},0);
+            if lower{
+                a.world.set_block_quiet(front,AIR);
+                a.world.set_block_quiet(front+east,AIR);
+                a.world.set_block_quiet(rail+IVec3::new(0,-1,0),STONE);
+                a.world.set_block_quiet(rail,RAIL);
+            }
+            a.world.set_block_quiet(rail+east,STONE);
+            a.world.set_block_quiet(rail+east+IVec3::new(0,1,0),RAIL);
+            let want=Vec3::new(9.625,150.+if lower{-0.4}else{0.6},8.5);
+            assert_eq!(crate::minecart::plan_dispense_qa(&a.world,p,2),Some(crate::minecart::DispensePlan::Spawn{rail,pos:want}));
+            a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(one);
+            pulse(&mut a,ctrl,4);
+            let rows=a.carts.records().collect::<Vec<_>>();
+            assert_eq!(rows.len(),1,"lower={lower}");
+            assert_eq!(rows[0].pos,want);assert_eq!(a.world.dispensers.inventories[&p].slots[0],None);assert!(a.drops.is_empty());
+            off(&mut a,ctrl);assert_eq!(a.carts.remove(rows[0].id),Some(rows[0]));
+        }
+        // Ejected along X, rail oriented N/S: exact X offset is .125
+        // outside the current solver's admission radius. Refuse, never
+        // place at the midpoint or mutate the item to fake equivalence.
+        ctrl=setup(&mut a,p,2);
+        let rail=p+east;
+        a.world.set_block_quiet(rail+east,AIR);
+        a.world.set_block_quiet(rail+IVec3::new(0,0,1),RAIL);
+        a.world.set_block_quiet(rail+IVec3::new(0,-1,1),STONE);
+        a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(one);
+        pulse(&mut a,ctrl,4);assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(one));assert!(a.carts.carts().is_empty()&&a.drops.is_empty());
+        println!("MINECART_RAMP_APP_OK front=1 lower=1 perpendicular_refused=1 exact_spawn=1");
+    }
+
 }
