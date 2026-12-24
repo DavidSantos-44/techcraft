@@ -252,3 +252,6 @@ fn multicohort_real_third_budget_and_exact_cache(){
 
 #[path = "spring_multicohort_light_fixture.rs"]
 mod spring_multicohort_light_fixture;
+
+#[path = "spring_arrival_txn_fixture.rs"]
+mod spring_arrival_txn_fixture;
