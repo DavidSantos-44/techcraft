@@ -19,7 +19,7 @@ jobs:
           git apply --cached qa-trabalho/integracao/gateway-state-qa.delta
           if ($LASTEXITCODE -ne 0) { throw "patch failed" }
           $tree=git write-tree
-          if ($tree -ne "9a0d8f8fc9fa46bef963eab8f7cbe83a226b1dda") { throw "wrong source tree $tree" }
+          if ($tree -ne "f9e9018694d69c9409856f36c4748599314589f0") { throw "wrong source tree $tree" }
           git checkout-index -a -f
       - run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2

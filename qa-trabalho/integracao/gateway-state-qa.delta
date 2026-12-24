@@ -193,13 +193,16 @@ index 0000000..4fca6d7
 +    println!("GATEWAY_BLOCK_STATE_APP_OK contact=1 exact=2 per_block=2 cooldown40=2 periodic2400=1 owner_unchanged=1 age_persisted=2 cooldown_transient=2 inner_exact=1 legacy_reopen=1 refusal=6");
 +}
 diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
-index 88f141b..a6d971a 100644
+index 88f141b..43616a0 100644
 --- a/jogo/src/render/mod.rs
 +++ b/jogo/src/render/mod.rs
-@@ -25722,3 +25722,6 @@ mod cave_vine_app_tests;
+@@ -20058,6 +20058,9 @@ fn dot_cristal_vinculado_perde_dez_hp_so_uma_vez() {
+     assert!(app.endgame.crystal_link.linked().is_none());
+ }
  
- #[cfg(feature="qa-cidade-ancestral")]
- mod cidade;
-+
 +#[cfg(test)]
 +mod gateway_state_qa;
++
+ #[cfg(test)]
+ mod tests_gateway_jogavel {
+     use super::*;
