@@ -1,0 +1,68 @@
+name: "TechCraft QA: golem repair transaction"
+on:
+  push:
+    branches: ['dot/qa-golem-repair']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      RUST_MIN_STACK: '33554432'
+      TECHCRAFT_UPDATE_URL: 'off'
+      CARGO_BUILD_JOBS: '2'
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Materialize exact isolated source
+        shell: pwsh
+        run: |
+          $patch = "qa/golem-repair-app.patch"
+          if ((Get-FileHash $patch -Algorithm SHA256).Hash.ToLower() -ne 'b2b9bf8c4df1b6c57ddb8a879795fe13c8d55489b582c260e418eca256cb2f4f') { throw 'Patch hash' }
+          git -C .. apply --check --index jogo/$patch
+          if ($LASTEXITCODE -ne 0) { throw 'Patch preflight' }
+          git -C .. apply --index jogo/$patch
+          if ($LASTEXITCODE -ne 0) { throw 'Patch application' }
+          $hashes = @{
+            'Cargo.toml'='5866bc378333dd5a3ac677aaf12778871733ba0e'
+            'src/lib.rs'='85a0192f0224aa713b9ef42006190fd3cd588e06'
+            'src/golem_repair.rs'='658f1150eee2d239f41785efbc25decec303d570'
+            'src/render/mod.rs'='442d49c17a990eefff340af348143ecd6878bf0f'
+            'src/render/golem_repair_qa.rs'='a0598a363a7c9e54013514d84a72dcc084decdfd'
+          }
+          foreach ($entry in $hashes.GetEnumerator()) {
+            if ((git hash-object $entry.Key) -ne $entry.Value) { throw "Source mismatch: $($entry.Key)" }
+          }
+      - name: Core transaction
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib --features qa-golem-repair golem_repair:: -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^GOLEM_REPAIR_TRANSACTION_OK ')) { throw 'Core repair failed' }
+      - name: Actual App raycast and native reopen
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib --features render,qa-golem-repair golem_repair_app_click_wall_full_creative_and_reopen -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^GOLEM_REPAIR_APP_OK ')) { throw 'App repair failed' }
+      - name: Default and feature-off render
+        run: |
+          cargo +stable check --locked --no-default-features --lib
+          if ($LASTEXITCODE -ne 0) { throw 'Default check' }
+          cargo +stable check --locked --features render --bin jogo-voxel-david
+          if ($LASTEXITCODE -ne 0) { throw 'Render check' }
