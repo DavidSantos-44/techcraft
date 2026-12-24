@@ -27,7 +27,7 @@ fn near_workstation(w:&World,data:&VillagerData,pos:Vec3)->bool{
     let p=data.workstation;
     let center=Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5);
     data.profession.is_some_and(|profession| w.is_resident(p)
-        &&w.get_block(p)==profession.workstation()&&(center-pos).length()<4.5)
+        &&profession.matches_workstation(w.get_block(p))&&(center-pos).length()<4.5)
 }
 
 pub fn can_access(w:&World,data:&VillagerData,pos:Vec3)->bool{

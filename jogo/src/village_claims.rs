@@ -54,7 +54,7 @@ pub fn bed_head(world:&World,p:IVec3)->Probe<IVec3>{
 fn workstation_probe(world:&World,data:&VillagerData)->Probe<IVec3>{
     let Some(profession)=data.profession else{return Probe::Missing;};
     match block_probe(world,data.workstation){
-        Probe::Valid(id) if id==profession.workstation()=>Probe::Valid(data.workstation),
+        Probe::Valid(id) if profession.matches_workstation(id)=>Probe::Valid(data.workstation),
         Probe::Cold=>Probe::Cold,
         _=>Probe::Missing,
     }

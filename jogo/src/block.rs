@@ -1120,7 +1120,7 @@ pub fn is_final_portal(id: BlockId) -> bool {
 
 /// É uma estação de trabalho de aldeão?
 pub fn is_workstation(id: BlockId) -> bool {
-    (COMPOSTER.0..=BREWING_STAND.0).contains(&id.0)
+    crate::village::Profession::from_workstation(id).is_some()
 }
 
 pub fn is_kinetic_block(id: BlockId) -> bool {

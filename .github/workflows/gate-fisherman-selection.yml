@@ -1,0 +1,37 @@
+name: "TechCraft QA: fisherman candidate selection and private persistence"
+on:
+  push:
+    branches: ['dot/qa-fisherman-selection-persistence']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TEXTURAS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Exact candidates, all draws and private QA reopens
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-fisherman-selection fisherman_selection_qa -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'FISHERMAN_CATALOG_QA_OK candidates=12 flat=10 levels=4,3,2,1,2 selected=2,2,2,1,2 complete_draw_layouts=288 types=8 native_rng_claim=0 unresolved_retained=1') -or -not ($out -cmatch 'FISHERMAN_PERSISTENCE_QA_OK levels=5 selected=9 reopens=2 uses_exact=1 blocked=2 malformed_crc_valid=9 bad_crc=1 owner_mismatch=1 source_unchanged=1 normal_ids=4 dvxl=none')) {throw 'fisherman private QA proof'}
+      - name: Legacy worker routing, stock, farm and breeding (feature off)
+        run: |
+          $out=@(cargo +stable test --locked --test dot_villager_poi_route --test dot_villager_farm --test dot_villager_breed -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'FISHERMAN_POI_PENDING_OK orientations=6 legacy_ids=4 block_domain=65536 no_claim=6 supported_claim=1 locked_stock=1 save_id=none')) {throw 'legacy worker scope'}

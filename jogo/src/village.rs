@@ -128,7 +128,14 @@ impl Profession {
     }
 
     pub fn from_workstation(block: BlockId) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| p.workstation() == block)
+        match workstation_candidate(block) {
+            Some(WorkstationCandidate::Implemented(profession)) => Some(profession),
+            _ => None,
+        }
+    }
+
+    pub fn matches_workstation(self, block: BlockId) -> bool {
+        Self::from_workstation(block) == Some(self)
     }
 
     pub fn id(self) -> u8 {
@@ -142,6 +149,26 @@ impl Profession {
 
     pub fn from_id(id: u8) -> Option<Self> {
         Self::ALL.get(id as usize).copied()
+    }
+}
+
+/// A physically recognized vanilla POI need not be a supported
+/// profession. Pending candidates cannot be acquired, saved or restocked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkstationCandidate {
+    Implemented(Profession),
+    FishermanPending,
+}
+pub fn workstation_candidate(block: BlockId) -> Option<WorkstationCandidate> {
+    use Profession::*;
+    use WorkstationCandidate::*;
+    match block {
+        COMPOSTER => Some(Implemented(Farmer)),
+        GRINDSTONE => Some(Implemented(Smith)),
+        LECTERN => Some(Implemented(Librarian)),
+        BREWING_STAND => Some(Implemented(Cleric)),
+        id if crate::barrel::is_barrel(id) => Some(FishermanPending),
+        _ => None,
     }
 }
 

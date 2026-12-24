@@ -170,3 +170,54 @@ fn poi_route_budget_does_not_starve_later_ids(){
     assert!(acquired>0,"aldeão acessível não deve perder sempre o orçamento para os 23 anteriores");
     println!("VILLAGER_POI_ROUTE_FAIR_OK villagers=24 trapped=23 acquired=24 ticks={acquired}");
 }
+
+#[test]
+fn candidate_barrels_do_not_create_an_unimplemented_profession(){
+    use jogo_voxel::{barrel::Facing,block::{BlockId,is_workstation,GRINDSTONE,LECTERN,BREWING_STAND},
+        village::{workstation_candidate,WorkstationCandidate},village_restock::{tick_daily,can_access}};
+    // Check complete historic BlockId domain, all four IDs, and all six
+    // rotations of the documented but not yet enabled fisherman POI.
+    let existing=[(COMPOSTER,Profession::Farmer),(GRINDSTONE,Profession::Smith),
+        (LECTERN,Profession::Librarian),(BREWING_STAND,Profession::Cleric)];
+    for n in 0..=u16::MAX{
+        let block=BlockId(n);
+        let previous=existing.iter().find(|(id,_)|*id==block).map(|(_,p)|*p);
+        assert_eq!(Profession::from_workstation(block),previous);
+        assert_eq!(is_workstation(block),previous.is_some());
+        for (id,profession) in existing{assert_eq!(profession.matches_workstation(block),id==block);}
+    }
+    for (n,(block,profession)) in existing.into_iter().enumerate(){
+        assert_eq!(profession.id(),n as u8);assert_eq!(Profession::from_id(n as u8),Some(profession));
+        assert_eq!(workstation_candidate(block),Some(WorkstationCandidate::Implemented(profession)));
+    }
+    assert_eq!(Profession::from_id(4),None,"nenhum ID temporário em saves");
+    let mut w=room();let start=pos(4,10);
+    let barrels:Vec<_>=(0..6).map(|i|IVec3::new(3+i,Y,9)).collect();
+    for(i,&p)in barrels.iter().enumerate(){
+        let id=Facing(i as u8).id();assert_eq!(workstation_candidate(id),Some(WorkstationCandidate::FishermanPending));
+        w.set_block_quiet(p,id);
+    }
+    let mut rows=vec![mob(101,start,start.block_pos(),start.block_pos(),None)];
+    let claims=reconcile(&w,&mut rows,start,true,0.);
+    assert_eq!(rows[0].villager.unwrap().profession,None);
+    assert_eq!(claims.work_owner(barrels[0]),None);
+    assert!(barrels.iter().all(|&p|claims.work_owner(p).is_none()));
+    let supported=IVec3::new(4,Y,14);w.set_block_quiet(supported,COMPOSTER);
+    let claims=reconcile(&w,&mut rows,start,true,2.5);
+    assert_eq!(rows[0].villager.unwrap().profession,Some(Profession::Farmer));
+    assert_eq!(claims.work_owner(supported),Some(101));
+    assert!(barrels.iter().all(|&p|claims.work_owner(p).is_none()));
+    // Perda da estação real não converte a memória de profissão antiga
+    // numa ocupação incompleta, nem repõe mercadoria de outro ofício.
+    w.set_block_quiet(supported,AIR);
+    let d=rows[0].villager.as_mut().unwrap();d.workstation=barrels[1];
+    d.xp=2;d.uses[0]=1;d.claim_timer=0.;d.restock_timer=0.;
+    let claims=reconcile(&w,&mut rows,start,true,0.);
+    let d=rows[0].villager.as_mut().unwrap();
+    assert_eq!(d.profession,Some(Profession::Farmer));assert_eq!(d.uses[0],1);
+    assert!(!can_access(&w,d,start));
+    assert!(!tick_daily(&w,d,start,2.5,true,DayStamp::new(7,0.25).unwrap()));
+    assert_eq!(d.uses[0],1);assert!(d.daily_restock.is_none());
+    assert!(barrels.iter().all(|&p|claims.work_owner(p).is_none()));
+    println!("FISHERMAN_POI_PENDING_OK orientations=6 legacy_ids=4 block_domain=65536 no_claim=6 supported_claim=1 locked_stock=1 save_id=none");
+}
