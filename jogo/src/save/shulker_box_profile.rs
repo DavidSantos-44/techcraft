@@ -269,6 +269,7 @@ pub fn seal(inner:&[u8], boxes:&ShulkerBoxes, bindings:&[Binding], items:&ItemRe
 {
     if inner.len() > CAP_INNER { return Err(corrupt()); }
     let mut model = game_from_bytes(inner)?;
+    super::validate_shulker_astra_scope(&model)?;
     let claims = bind_game(&mut model,boxes,bindings,&[],items)?;
     super::validate_hive_bundle_game(&model,Some(boxes))?;
     let payload = shulker_box_archive::encode(boxes,claims)?;
@@ -313,6 +314,7 @@ pub(crate) fn seal_with_machines(inner:&[u8],boxes:&ShulkerBoxes,bindings:&[Bind
     if machines.is_empty(){return seal_with_hoppers(inner,boxes,bindings,hoppers,items);}
     if inner.len()>CAP_INNER||bindings.len()+machines.len()>MAX_BOXES{return Err(corrupt());}
     let mut model=game_from_bytes(inner)?;
+    super::validate_shulker_astra_scope(&model)?;
     let claims=bind_game(&mut model,boxes,bindings,machines,items)?;
     apply_hoppers(&mut model,hoppers,items)?;
     super::validate_hive_bundle_game(&model,Some(boxes))?;
@@ -351,6 +353,7 @@ fn open_105(bytes:&[u8],items:&ItemRegistry)->Result<(SaveGame,ShulkerBoxes),Sav
     }
     let boxes=shulker_box_archive::decode_unbound(r.take(box_len)?,items)?;
     let mut model=game_from_bytes(r.take(inner_len)?)?;
+    super::validate_shulker_astra_scope(&model)?;
     if r.at!=payload.len(){return Err(corrupt());}
     bind_game(&mut model,&boxes,&bindings,&machines,items)?;apply_hoppers(&mut model,&hoppers,items)?;
     super::validate_hive_bundle_game(&model,Some(&boxes))?;Ok((model,boxes))
@@ -407,6 +410,7 @@ fn open_36(bytes:&[u8], items:&ItemRegistry) -> Result<(SaveGame,ShulkerBoxes),S
     }
     let boxes = shulker_box_archive::decode_unbound(r.take(box_len)?,items)?;
     let mut model = game_from_bytes(r.take(inner_len)?)?;
+    super::validate_shulker_astra_scope(&model)?;
     if r.at!=payload.len() { return Err(corrupt()); }
     bind_game(&mut model,&boxes,&bindings,&[],items)?;
     super::validate_hive_bundle_game(&model,Some(&boxes))?;
@@ -561,4 +565,124 @@ mod machine_carrier_tests{
         assert_eq!(super::super::save_version_of(&legacy),Some(36));
         println!("SHULKER_MACHINE_V105_CORE_OK canonical=1 malformed=13 duplicate=3 legacy_exact=1 preserve_slot=1");
     }
+}
+
+#[cfg(all(test,feature="qa-camaras",feature="qa-cidade-ancestral"))]
+#[test]
+fn shulker_projection_astra_scope_and_hidden_payload_negative(){
+    use super::{PlayerSave,SaveExtras,game_to_bytes_shulker_projection,save_version_of,game_to_bytes_extras};
+    use crate::{block::HOPPER,dimension::Dimension,enchant::Enchantment,item::{ITEM_DIAMOND,ITEM_DIAMOND_LEGGINGS},
+        math::Vec3,survival::SurvivalState,tech::TechState,weather::Weather};
+    let items=ItemRegistry::new();let mut world=World::new(1135);
+    let hp=IVec3::new(4,150,4);
+    world.set_block_quiet(hp,HOPPER);
+    let mp=IVec3::new(5,150,4);
+    let machine=crate::dispenser::block(crate::dispenser::State{kind:crate::dispenser::Kind::Dropper,facing:0,triggered:false});
+    world.set_block_quiet(mp,machine);
+    let mut tech=TechState::default();tech.ensure_kinetic(hp);
+    let f=HashMap::new();let c=HashMap::new();let t=HashMap::new();let e=HashMap::new();let a=HashMap::new();
+    let extras=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,
+        tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let no_tech=SaveExtras{tech:None,village:None,..extras};
+    let other_worlds:Vec<_>=Dimension::ALL.into_iter().filter(|&d|d!=world.dimension).map(|d|World::new_dimension(world.seed,d)).collect();
+    let others:Vec<_>=other_worlds.iter().map(|w|(w,&no_tech)).collect();
+    let feet=Vec3::new(4.5,151.,4.5);let mut player=PlayerSave::new(feet,0.,0.,feet,SurvivalState::new());
+    let mut boxes=ShulkerBoxes::default();let id=boxes.create_packed().unwrap();
+    let mut packed=ItemStack::new(&items,ITEM_SHULKER_BOX,1);packed.shulker_box=Some(id);
+    player.survival.inventory.slots[0]=Some(packed);
+    let ordinary=game_to_bytes_extras(&world,Some(&player),&extras);
+    assert_eq!(save_version_of(&ordinary),Some(u32::from_le_bytes(*b"CTS1")));
+    let encode=|w:&World,p:&PlayerSave|game_to_bytes_shulker_projection(w.seed,w,p,&extras,&others,&Weather::new(w.seed),None,&Default::default()).unwrap();
+    let inner=encode(&world,&player);
+    assert_eq!(save_version_of(&inner),Some(70));
+    let bindings=[Binding{carrier:Carrier::Inventory(0),box_id:id}];
+    let stone=ItemStack::new(&items,ITEM_DIAMOND,1);
+    boxes.records.get_mut(&id).unwrap().chest.slots[0]=Some(stone);
+    let signed36=seal(&inner,&boxes,&bindings,&items).unwrap();
+    assert_eq!(save_version_of(&signed36),Some(36));
+    let (g,restored)=open(&signed36,&items).unwrap();
+    assert_eq!(g.player.unwrap().survival.inventory.slots[0],Some(packed));
+    assert_eq!(seal(&inner,&restored,&bindings,&items).unwrap(),signed36);
+    // Conservative wrappers already written before the fix remain readable.
+    let conservative=seal(&ordinary,&boxes,&bindings,&items).unwrap();
+    assert!(open(&conservative,&items).is_ok());
+    let tail=HopperExtension{dimension:world.dimension.id(),pos:hp,tail:[Some(stone),None,None,None]};
+    let signed37=seal_with_hoppers(&inner,&boxes,&bindings,&[tail.clone()],&items).unwrap();
+    assert_eq!(save_version_of(&signed37),Some(37));
+    let (g,restored)=open(&signed37,&items).unwrap();
+    assert_eq!(g.tech.kinetic.nodes[&hp].hopper_extra_qa.as_ref().unwrap()[0],Some(stone));
+    assert_eq!(seal_with_hoppers(&inner,&restored,&bindings,&[tail.clone()],&items).unwrap(),signed37);
+    let mut leg=ItemStack::new(&items,ITEM_DIAMOND_LEGGINGS,1);
+    leg.enchants.set(Enchantment::PassoVelado,1);
+    let mut mace=ItemStack::new(&items,crate::camara_desafio::MACA,1);
+    mace.enchants.set(Enchantment::Densidade,1);
+    let denied=[ItemStack::new(&items,crate::cidade_ancestral::FRAGMENTO,1),
+        ItemStack::new(&items,crate::camara_desafio::CHAVE,1),leg,mace];
+    let mut good_slot=Vec::new();write_slot(&mut good_slot,Some(stone));
+    for bad in denied {
+        assert!(items.get(bad.item).is_some());
+        assert!(!crate::shulker_box::optional_contents_supported(bad));
+        let mut bad_slot=Vec::new();write_slot(&mut bad_slot,Some(bad));assert_eq!(good_slot.len(),bad_slot.len());
+        // Writer and malicious valid-CRC reader both fail; a raw ordinary
+        // slot cannot hide recognized QA content inside the nested SBX1.
+        boxes.records.get_mut(&id).unwrap().chest.slots[0]=Some(bad);
+        assert!(matches!(seal(&inner,&boxes,&bindings,&items),Err(SaveError::CorruptChunk)));
+        boxes.records.get_mut(&id).unwrap().chest.slots[0]=Some(stone);
+        let mut crafted=signed36.clone();
+        let archive_start=20+7; // one Inventory binding
+        let archive_len=u32::from_le_bytes(crafted[12..16].try_into().unwrap())as usize;
+        let first_slot=archive_start+12+5; // SBX1 header + packed record ID/owner
+        assert_eq!(&crafted[first_slot..first_slot+good_slot.len()],good_slot);
+        crafted[first_slot..first_slot+bad_slot.len()].copy_from_slice(&bad_slot);
+        let archive_crc=archive_start+archive_len-4;
+        let crc=crc32(&crafted[archive_start..archive_crc]);crafted[archive_crc..archive_crc+4].copy_from_slice(&crc.to_le_bytes());
+        let end=crafted.len()-4;let crc=crc32(&crafted[..end]);crafted[end..].copy_from_slice(&crc.to_le_bytes());
+        assert!(matches!(open(&crafted,&items),Err(SaveError::CorruptChunk)));
+        let mut bad_tail=tail.clone();bad_tail.tail[0]=Some(bad);
+        assert!(matches!(seal_with_hoppers(&inner,&boxes,&bindings,&[bad_tail],&items),Err(SaveError::CorruptChunk)));
+        let mut crafted=signed37.clone();
+        let first_slot=16+13; // V37 header + hopper dimension/pos
+        assert_eq!(&crafted[first_slot..first_slot+good_slot.len()],good_slot);
+        crafted[first_slot..first_slot+bad_slot.len()].copy_from_slice(&bad_slot);
+        let end=crafted.len()-4;let crc=crc32(&crafted[..end]);crafted[end..].copy_from_slice(&crc.to_le_bytes());
+        assert!(matches!(open(&crafted,&items),Err(SaveError::CorruptChunk)));
+        // Real, visible QA content still selects an actual profile; SHK
+        // cannot take it under a signed shulker-only root.
+        player.survival.inventory.slots[1]=Some(bad);
+        let scoped=encode(&world,&player);
+        assert_ne!(save_version_of(&scoped),Some(70));
+        assert!(matches!(seal(&scoped,&boxes,&bindings,&items),Err(SaveError::CorruptChunk)));
+        player.survival.inventory.slots[1]=None;
+    }
+    // Canonical QA item IDs may be represented in ALG1. They must not
+    // sneak through a shulker-only root even when not present in slots.
+    for item in [crate::cidade_ancestral::FRAGMENTO,crate::camara_desafio::CHAVE]{
+        let stack=ItemStack::new(&items,item,1);
+        assert!(crate::farm_save::compact_carrier_capacity(stack).is_some());
+        let mut fox=crate::mobs::Mob::new(crate::mobs::MobKind::Fox,feet,5102);
+        for carry in [false,true]{
+            let mut allay=crate::mobs::Mob::new(crate::mobs::MobKind::Allay,feet,5101);
+            allay.restore_allay((!carry).then_some(stack),carry.then_some(stack));allay.farm_kept=true;
+            let rows=crate::farm_save::snapshot(&[allay],0);
+            world.set_farm_records(&rows).unwrap();
+            let scoped=encode(&world,&player);
+            assert!(matches!(seal(&scoped,&boxes,&bindings,&items),Err(SaveError::CorruptChunk)));
+        }
+        fox.make_fox_trusting();fox.set_fox_held(Some(stack));
+        world.set_farm_records(&crate::farm_save::snapshot(&[fox],0)).unwrap();
+        let scoped=encode(&world,&player);
+        assert!(matches!(seal(&scoped,&boxes,&bindings,&items),Err(SaveError::CorruptChunk)));
+    }
+    world.set_farm_records(&[]).unwrap();
+    player.survival.inventory.slots[0]=None;
+    world.dispensers.inventories.get_mut(&mp).unwrap().slots[0]=Some(packed);
+    let projected=encode(&world,&player);
+    assert_eq!(save_version_of(&projected),Some(70));
+    let rows=collect_machine_carriers([&world],&items).unwrap();
+    let signed105=seal_with_machines(&projected,&boxes,&[],&[tail.clone()],&rows,&items).unwrap();
+    assert_eq!(save_version_of(&signed105),Some(105));
+    let (g,restored)=open(&signed105,&items).unwrap();
+    let rows=collect_machine_carriers([&g.world],&items).unwrap();
+    assert_eq!(seal_with_machines(&projected,&restored,&[],&[tail],&rows,&items).unwrap(),signed105);
+    println!("SHULKER_ASTRA_SCOPE_OK exact=36,37,105 conservative=1 hidden_ids=2 hidden_enchants=2 writer=8 malicious_crc=8 actual_claims=4 compact_claims=6");
 }

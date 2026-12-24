@@ -1116,10 +1116,10 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None,false);
-    wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,player,extras,others), world,player,extras,others),world,player,extras,others),world,player,extras,others),world,player,extras,others)
+    wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,player,extras,others), world,player,extras,others),world,player,extras,others),world,player,extras,others),world,player,extras,others,false)
 }
 #[allow(unused_variables,unused_mut)]
-fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
+fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],packed:bool)->Vec<u8>{
     #[cfg(feature="experimental-beacon-parity")]
     {
         let mut selected:Vec<_>=std::iter::once((world,extras)).chain(others.iter().copied())
@@ -1187,9 +1187,9 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     // Cerco a vila (v125) por fora da fauna (v124), dentro das camaras.
     let out = cerco_profile::wrap(out,world,player,extras,others);
     #[cfg(feature="qa-camaras")]
-    let out = camaras::wrap(out, world, player, extras, others);
+    let out = camaras::wrap(out, world, player, extras, others, packed);
     #[cfg(feature="qa-cidade-ancestral")]
-    let out = cidade::gravar(out,world,player,extras,others);
+    let out = cidade::gravar(out,world,player,extras,others,packed);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -1299,6 +1299,39 @@ pub fn game_to_bytes_with_discoveries(
 ) -> Result<Vec<u8>,SaveError> {
     game_to_bytes_with_discoveries_mode(base_seed,world,player,extras,others,weather,ecossistema,progress,false)
 }
+/// Hidden V36/V37/V105 payloads cannot independently claim CAM1/CTS1.
+/// Used by transfer preflight and the archive readers/writers.
+pub(crate) fn shulker_optional_qa_stack_supported(_stack:ItemStack)->bool{
+    #[cfg(feature="qa-camaras")]
+    if camaras::qa_stack(_stack){return false;}
+    #[cfg(feature="qa-cidade-ancestral")]
+    if cidade::qa_stack(_stack){return false;}
+    true
+}
+/// A signed shulker scope is distinct from the Astra scenes. A legacy
+/// conservative empty CAM1/CTS1 wrapper may be opened, but a real claim
+/// (including active scene state) cannot be smuggled under the SHK header.
+fn validate_shulker_astra_scope(_game:&SaveGame)->Result<(),SaveError>{
+    // ALG1 stores canonical item/count in separate farm extras; ordinary
+    // dimension_component_claims does not walk them. Reject actual Astra
+    // items here, not ordinary compact carriers or their existing codec.
+    #[cfg(any(feature="qa-camaras",feature="qa-cidade-ancestral"))]
+    if std::iter::once(&_game.world).chain(_game.others.iter().map(|d|&d.world))
+        .flat_map(|w|w.farm_records()).any(|r|match r.extra{
+            Some(crate::farm_save::FarmExtra::Allay{given,carry})=>[given,carry].into_iter().flatten().any(|s|!shulker_optional_qa_stack_supported(s)),
+            Some(crate::farm_save::FarmExtra::Fox{held,..})=>held.is_some_and(|s|!shulker_optional_qa_stack_supported(s)),
+            _=>false,
+        }){return Err(SaveError::CorruptChunk);}
+    #[cfg(feature="qa-camaras")]
+    if camaras::has_claims(_game)||std::iter::once(&_game.world).chain(_game.others.iter().map(|d|&d.world))
+        .any(|w|w.camaras.pressagio||w.camaras.agouro!=0||!w.camaras.salas.is_empty()){
+        return Err(SaveError::CorruptChunk);
+    }
+    #[cfg(feature="qa-cidade-ancestral")]
+    if cidade::has_claims(_game)||std::iter::once(&_game.world).chain(_game.others.iter().map(|d|&d.world))
+        .any(|w|cidade::estado_ativo(&w.cidade)){return Err(SaveError::CorruptChunk);}
+    Ok(())
+}
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn game_to_bytes_shulker_projection(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
@@ -1312,7 +1345,7 @@ fn game_to_bytes_with_discoveries_mode(
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
     let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress,packed)?;
-    Ok(wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others))
+    Ok(wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others,packed))
 }
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_with_discoveries_inner(

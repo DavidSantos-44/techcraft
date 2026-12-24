@@ -22,7 +22,7 @@ fn vetor(b: &mut Vec<u8>, v: Vec3) {
         b.extend(f.to_le_bytes());
     }
 }
-fn qa_stack(s:ItemStack)->bool{crate::cidade_ancestral::ITENS.contains(&s.item)||s.enchants.level(crate::enchant::Enchantment::PassoVelado)>0}
+pub(super) fn qa_stack(s:ItemStack)->bool{crate::cidade_ancestral::ITENS.contains(&s.item)||s.enchants.level(crate::enchant::Enchantment::PassoVelado)>0}
 fn carrier(s:ItemStack)->bool{s.shulker_box.is_some()||s.item==crate::item::ITEM_SHULKER_BOX}
 fn qa_blocks(w:&World)->bool{w.chunks().any(|c|c.edited&&(c.cidade_qa||c.blocks().iter().any(|b|crate::cidade_ancestral::BLOCOS.contains(b))))}
 fn allay_claims(w:&World,accept:fn(ItemStack)->bool)->bool{
@@ -31,12 +31,13 @@ fn allay_claims(w:&World,accept:fn(ItemStack)->bool)->bool{
         _=>false,
     })
 }
-fn unresolved_live(w:&World,e:&SaveExtras)->bool{
-    w.chunks().any(|c|c.edited&&c.blocks().contains(&crate::block::SHULKER_BOX_QA))
-        || !w.dispensers.orphaned.is_empty()||allay_claims(w,|s|qa_stack(s)||carrier(s))
-        || e.tech.is_some_and(|t|t.kinetic.nodes.values().any(|n|n.hopper_extra_qa.as_ref().is_some_and(|s|s.iter().any(Option::is_some))))
+fn unresolved_live(w:&World,e:&SaveExtras,packed:bool)->bool{
+    // Orphaned machines and allay carriers are not projected by SHK.
+    !w.dispensers.orphaned.is_empty()||allay_claims(w,|s|qa_stack(s)||carrier(s))
+        || (!packed && (w.chunks().any(|c|c.edited&&c.blocks().contains(&crate::block::SHULKER_BOX_QA))
+        || e.tech.is_some_and(|t|t.kinetic.nodes.values().any(|n|n.hopper_extra_qa.as_ref().is_some_and(|s|s.iter().any(Option::is_some))))))
 }
-fn estado_ativo(e:&Estado)->bool{
+pub(super) fn estado_ativo(e:&Estado)->bool{
     e.avisos!=0||e.decaimento!=0||e.intervalo!=0||e.trevas!=0||e.guardiao.is_some()
         || !e.pulsos.is_empty()||!e.gritadores_sem_invocacao.is_empty()||!e.gritos_locais.is_empty()||e.fase_natural.is_some()
 }
@@ -50,14 +51,16 @@ pub(super) fn gravar(
     player: Option<&PlayerSave>,
     extras: &SaveExtras<'_>,
     others: &[(&World, &SaveExtras<'_>)],
+    packed:bool,
 ) -> Vec<u8> {
     let worlds=||std::iter::once(world).chain(others.iter().map(|o|o.0));
     let w=worlds().find(|w|w.dimension==Dimension::Overworld);
     let vazio=Estado::default();
     let e=w.map_or(&vazio,|w|&w.cidade);
+    let claim:fn(ItemStack)->bool=if packed {qa_stack} else {|s|qa_stack(s)||carrier(s)};
     if !estado_ativo(e)&&!worlds().any(qa_blocks)
-        && !std::iter::once((world,extras)).chain(others.iter().copied()).any(|(w,e)|unresolved_live(w,e))
-        && fish_bucket_profile::live_claims(player,world,extras,others,|s|qa_stack(s)||carrier(s)).is_empty(){return b;}
+        && !std::iter::once((world,extras)).chain(others.iter().copied()).any(|(w,e)|unresolved_live(w,e,packed))
+        && fish_bucket_profile::live_claims(player,world,extras,others,claim).is_empty(){return b;}
     let versao = b[4..8].to_vec();
     b.truncate(b.len() - 4);
     let inicio = b.len();

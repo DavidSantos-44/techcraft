@@ -177,13 +177,22 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $features='render,audio,qa-end-native,qa-native-end-procedural,qa-cidade-ancestral,qa-camaras'
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural'
           $out=@(cargo +stable test --locked --features $features --lib native_end_procedural_prepared_app_reopens_interactions_without_legacy_reward -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not ($out -cmatch 'NATIVE_END_PREPARED_APP_OK frame_hit=1 elytra=1 reopens=2 tombstones=8 loot_once=1 missing_catalog_refused=1')){throw 'Prepared End App'}
           $out=@(cargo +stable test --locked --features $features --lib cidade_ancestral_app_golpe_e_grito -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not ($out -cmatch 'SCULK_APP_ORIGIN_OK placed=0 natural=4 guardiao=1') -or -not ($out -cmatch 'SCULK_APP_PHASE_OK tick89=0 tick90=1 darkness260=1')){throw 'Warden real App phase'}
+      - name: Full exact combined QA regression including legacy shulker scopes
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TEXTURAS_MINECRAFT='off'
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural'
+          cargo +stable test --locked --features $features --lib -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Combined regressions'}
+
       - name: Publish only the disposable playable preview artifact
         uses: actions/upload-artifact@v4
         with:

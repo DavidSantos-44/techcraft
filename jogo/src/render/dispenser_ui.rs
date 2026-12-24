@@ -565,8 +565,22 @@ mod recipient_tests{
         for p in controls{world.set_block_quiet(p,LEVER_OFF);}
         let feet=Vec3::new(8.5,150.,8.5);
         let player=save::PlayerSave::new(feet,0.,-0.1,feet,SurvivalState::new());
-        let inner=save::game_to_bytes(&world,Some(&player),&HashMap::new());
+        // A placed shulker in an ordinary serializer remains conservative.
+        // The signed SHK path explicitly projects its external archive.
+        let ordinary=save::game_to_bytes(&world,Some(&player),&HashMap::new());
+        let ordinary_version=if cfg!(feature="qa-cidade-ancestral"){u32::from_le_bytes(*b"CTS1")}
+            else if cfg!(feature="qa-camaras"){u32::from_le_bytes(*b"CAM1")}else{70};
+        assert_eq!(save::save_version_of(&ordinary),Some(ordinary_version));
+        let f=HashMap::new();let c=HashMap::new();let t=HashMap::new();let e=HashMap::new();let a=HashMap::new();
+        let extras=save::SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,
+            tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        let other_worlds:Vec<_>=crate::dimension::Dimension::ALL.into_iter().filter(|&d|d!=world.dimension)
+            .map(|d|World::new_dimension(world.seed,d)).collect();
+        let others:Vec<_>=other_worlds.iter().map(|w|(w,&extras)).collect();
+        let inner=save::game_to_bytes_shulker_projection(world.seed,&world,&player,&extras,&others,
+            &crate::weather::Weather::new(world.seed),None,&Default::default()).unwrap();
         assert_eq!(save::save_version_of(&inner),Some(70));
+        if ordinary_version==70{assert_eq!(inner,ordinary);}
         let file=shulker_box_profile::seal(&inner,&boxes,&[],&items).unwrap();
         assert_eq!(save::save_version_of(&file),Some(36));std::fs::write(&path,file).unwrap();
         let entry=WorldEntry{name:"QA".into(),slug:QA_SLUG.into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};

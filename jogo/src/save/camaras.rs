@@ -3,7 +3,7 @@
 use super::*;
 use crate::camara_desafio::{plano, Ciclo, Estado, RECARGA, TRIAL_OMEN_I_TICKS};
 pub(super) const VERSION: u32 = u32::from_le_bytes(*b"CAM1");
-fn qa_stack(stack: ItemStack) -> bool {
+pub(super) fn qa_stack(stack: ItemStack) -> bool {
     let id = stack.item.0;
     let qa_enchants = [
         crate::enchant::Enchantment::Densidade,
@@ -22,12 +22,12 @@ fn external_carrier(stack: ItemStack) -> bool {
 fn external_blocks(w: &World) -> bool {
     w.chunks().any(|c| c.edited && c.blocks().contains(&crate::block::SHULKER_BOX_QA))
 }
-fn unresolved_live(w: &World, e: &SaveExtras) -> bool {
-    external_blocks(w)
-        || !w.dispensers.orphaned.is_empty()
+fn unresolved_live(w: &World, e: &SaveExtras, packed:bool) -> bool {
+    !w.dispensers.orphaned.is_empty()
+        || (!packed && (external_blocks(w)
         || e.tech.is_some_and(|t| t.kinetic.nodes.values().any(|n| {
             n.hopper_extra_qa.as_ref().is_some_and(|slots| slots.iter().any(Option::is_some))
-        }))
+        }))))
 }
 fn qa_blocks(w: &World) -> bool {
     w.chunks().any(|c| c.edited && c.blocks().iter().any(|b| (1000..=1133).contains(&b.0)))
@@ -36,7 +36,7 @@ pub(super) fn has_claims(g: &SaveGame) -> bool {
     std::iter::once(&g.world).chain(g.others.iter().map(|o| &o.world)).any(qa_blocks)
         || !fish_bucket_profile::loaded_claims(g, qa_stack).is_empty()
 }
-pub(super) fn wrap(base: Vec<u8>, world: &World, player: Option<&PlayerSave>, extras: &SaveExtras, others: &[(&World, &SaveExtras<'_>)]) -> Vec<u8> {
+pub(super) fn wrap(base: Vec<u8>, world: &World, player: Option<&PlayerSave>, extras: &SaveExtras, others: &[(&World, &SaveExtras<'_>)], packed:bool) -> Vec<u8> {
     let Some(w) = std::iter::once(world)
         .chain(others.iter().map(|o| o.0))
         .find(|w| w.dimension == Dimension::Overworld)
@@ -44,10 +44,11 @@ pub(super) fn wrap(base: Vec<u8>, world: &World, player: Option<&PlayerSave>, ex
         return base;
     };
     let e = &w.camaras;
+    let claim:fn(ItemStack)->bool=if packed {qa_stack} else {|s|qa_stack(s)||external_carrier(s)};
     if !e.pressagio && e.agouro == 0 && e.salas.is_empty()
         && !std::iter::once(world).chain(others.iter().map(|o| o.0)).any(qa_blocks)
-        && !std::iter::once((world, extras)).chain(others.iter().copied()).any(|(w,e)| unresolved_live(w,e))
-        && fish_bucket_profile::live_claims(player, world, extras, others, |s| qa_stack(s) || external_carrier(s)).is_empty()
+        && !std::iter::once((world, extras)).chain(others.iter().copied()).any(|(w,e)| unresolved_live(w,e,packed))
+        && fish_bucket_profile::live_claims(player, world, extras, others, claim).is_empty()
     {
         return base;
     }
