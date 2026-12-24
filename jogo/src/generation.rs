@@ -1568,6 +1568,8 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
         cool_generated_vertical_contact(&mut chunk);
     }
 
+    #[cfg(feature="qa-oceano")]
+    crate::oceano::gerar(seed,&mut chunk);
     // Luz inicial do chunk isolado; ao entrar no mundo, os vizinhos
     // recalculam junto (World::insert_chunk) para fechar as bordas.
     let registry = BlockRegistry::new();

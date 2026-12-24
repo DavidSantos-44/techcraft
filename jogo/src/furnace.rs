@@ -59,6 +59,8 @@ pub struct SmeltRecipe {
 /// É o fallback sem arquivo vanilla e vence conflito na mescla.
 pub fn own_smelt_recipe(input: ItemId) -> Option<SmeltRecipe> {
     let (output, xp) = match input {
+        #[cfg(feature="qa-oceano")]
+        ItemId(1305)=>(ItemId(1304),0.15),
         ITEM_RAW_IRON => (ITEM_IRON_INGOT, 0.7),
         ITEM_RAW_COPPER => (ITEM_COPPER_INGOT, 0.7),
         ITEM_RAW_GOLD => (ITEM_GOLD_INGOT, 1.0),

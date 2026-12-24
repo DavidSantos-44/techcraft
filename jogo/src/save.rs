@@ -339,7 +339,10 @@ fn supported_pre_lingering_version(version:u32)->bool{supported_pre_arrow_metada
 fn supported_pre_fish_version(version:u32)->bool{supported_pre_lingering_version(version)||version==crate::lingering::VERSION}
 // The disk API can encounter the two new top-level wrappers, never use
 // this predicate for checking an older wrapper's inner version.
+#[cfg(feature="qa-oceano")]
+mod oceano;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-oceano")] if version==oceano::VERSAO{return true;}
     if crate::block::qa_redstone_block_enabled() && version==redstone_block_profile::VERSION{return true;}
     #[cfg(feature="experimental-hidden-effects")]
     if version==SAVE_VERSION_HIDDEN_EFFECTS{return true;}
@@ -1106,8 +1109,9 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
         out[4..8].copy_from_slice(&SAVE_VERSION_HIDDEN_EFFECTS.to_le_bytes());
         let crc=crc32(&out);out.extend_from_slice(&crc.to_le_bytes());
     }
-    if crate::block::qa_redstone_block_enabled(){redstone_block_profile::wrap(out,world,player,extras,others)}
-    else{out}
+    let out=if crate::block::qa_redstone_block_enabled(){redstone_block_profile::wrap(out,world,player,extras,others)}else{out};
+    #[cfg(feature="qa-oceano")] let out=oceano::gravar(out,world,others);
+    out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
     let worlds=||std::iter::once(world).chain(others.iter().map(|(w,_)|*w));
@@ -3431,6 +3435,7 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-oceano")] if save_version_of(data)==Some(oceano::VERSAO){return oceano::ler(data);}
     let game=if save_version_of(data)==Some(redstone_block_profile::VERSION){
         if !crate::block::qa_redstone_block_enabled(){return Err(SaveError::UnsupportedVersion(redstone_block_profile::VERSION));}
         redstone_block_profile::open(data)?
@@ -5491,6 +5496,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 }
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-oceano")] if save_version_of(bytes)==Some(oceano::VERSAO){game_from_bytes(bytes)?;}
     if crate::block::qa_redstone_block_enabled()&&save_version_of(bytes)==Some(redstone_block_profile::VERSION){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-hidden-effects")]
     if save_version_of(bytes)==Some(SAVE_VERSION_HIDDEN_EFFECTS){game_from_bytes(bytes)?;}
@@ -5768,6 +5774,7 @@ pub fn load_game(path: &Path) -> Result<SaveGame, SaveError> {
     let data = std::fs::read(path)?;
     let version = save_version_of(&data);
     let game = game_from_bytes(&data)?;
+    #[cfg(feature="qa-oceano")] let _=crate::oceano::plano(game.base_seed);
     if version.is_some_and(|v| v < SAVE_VERSION) {
         let backup = backup_path(path);
         match std::fs::OpenOptions::new()
@@ -6697,7 +6704,7 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_STRAY_CLOTHING,crate::texture::TILE_STRAY_BODY+1);
     assert_eq!(crate::texture::TILE_LINGERING_FIRST,crate::texture::TILE_STRAY_CLOTHING+1);
     assert_eq!(crate::texture::TILE_LINGERING_PARTICLE_FIRST,crate::texture::TILE_LINGERING_FIRST+12);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+crate::block::qa_redstone_block_enabled() as u32);
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+crate::block::qa_redstone_block_enabled() as u32+12*cfg!(feature="qa-oceano") as u32);
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",

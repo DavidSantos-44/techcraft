@@ -2645,3 +2645,18 @@ fn stray_original_clothing_dilation_and_layers(){
     assert_eq!(parts[13].pivot,parts[6].pivot);
     println!("STRAY_MODEL_OK body=7 clothing=7 dilation=0.25 hat=0.75");
 }
+
+#[cfg(feature="qa-oceano")]
+pub(crate) fn sentinela_mar(anciao:bool,t:f32)->[MobPart;6]{
+    let k=if anciao{1.9}else{1.};
+    let parte=|x:f32,y:f32,z:f32,w:f32,h:f32,d:f32,i| {
+        let tile=crate::oceano::tile(i);
+        MobPart::bx(k*x,k*y,k*z,k*w,k*h,k*d,tile,tile)
+    };
+    let a=(t*3.).sin()*0.4;
+    [parte(0.,-5.,0.,14.,10.,14.,if anciao{1}else{0}),
+     parte(0.,-2.,0.,16.,4.,16.,2),parte(0.,-1.,0.,17.,2.,17.,3),
+     parte(-8.,0.,0.,8.,1.,6.,1).rotated(Vec3::ZERO,0.,0.,a),
+     parte(8.,0.,0.,8.,1.,6.,1).rotated(Vec3::ZERO,0.,0.,-a),
+     parte(0.,-9.,0.,3.,18.,3.,2)]
+}

@@ -993,6 +993,19 @@ pub fn recipes() -> Vec<Recipe> {
         result.push(Recipe::shaped("bloco de redstone",&[&[r;3],&[r;3],&[r;3]],crate::item::ITEM_REDSTONE_BLOCK,1));
         result.push(Recipe::shapeless("po de redstone",vec![crate::item::ITEM_REDSTONE_BLOCK],ITEM_REDSTONE,9));
     }
+    #[cfg(feature="qa-oceano")]
+    {
+        use crate::oceano::*;
+        let c=Some(CONCHA);
+        result.push(Recipe::shaped("conduite marinho",&[&[c;3],&[c,Some(CORACAO),c],&[c;3]],ITEM_CONDUIT_BASIC,1));
+        let f=Some(FRAGMENTO);
+        let luz=Some(CRISTAL);
+        let tinta=Some(crate::dye_palette::DyeColor::Black.dye());
+        result.push(Recipe::shaped("prismarinho",&[&[f;2],&[f;2]],ItemId(PRISMA.0),1));
+        result.push(Recipe::shaped("tijolos de prismarinho",&[&[f;3],&[f;3],&[f;3]],ItemId(TIJOLO.0),1));
+        result.push(Recipe::shaped("prismarinho escuro",&[&[f;3],&[f,tinta,f],&[f;3]],ItemId(ESCURO.0),1));
+        result.push(Recipe::shaped("lanterna do mar",&[&[f,luz,f],&[luz;3],&[f,luz,f]],ItemId(LUZ.0),1));
+    }
     result
 }
 

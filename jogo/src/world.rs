@@ -73,6 +73,7 @@ fn light_faces(chunk: &Chunk, group: &HashSet<ChunkPos>) -> LightBorders {
 }
 
 pub struct World {
+    #[cfg(feature="qa-oceano")] pub oceano:crate::oceano::Estado,
     /// Seed de geração **desta** dimensão (derivada da seed base).
     pub seed: u64,
     /// Qual dimensão este mundo é (principal ou infernal).
@@ -147,6 +148,8 @@ impl World {
     /// Mundo de uma dimensão, com a seed derivada da seed base.
     pub fn new_dimension(base_seed: u64, dimension: Dimension) -> Self {
         Self {
+            #[cfg(feature="qa-oceano")]
+            oceano:Default::default(),
             seed: dimension.seed_for(base_seed),
             dimension,
             registry: BlockRegistry::new(),
