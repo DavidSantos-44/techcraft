@@ -1,0 +1,33 @@
+name: "TechCraft QA: vehicle name identity"
+on:
+  push:
+    branches: ['dot/qa-vehicle-names']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Native snapshot and fleets
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-vehicle-names vehicle_names_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'VEHICLE_NAMES_QA_CORE_OK reopens=2 identical_boats=2 kind_namespace=1 dimension_namespace=1 blocked_place=1 survival_drops=2 creative_keep_no_drop=1 no_loss_dupe=3 repeat_break_refused=2 corrupt=8 original_backup=1 normal_refused=2 empty_exact=1')){throw 'vehicle names core'}
+      - name: Feature off
+        run: cargo +stable check --locked --lib
+      - name: Feature-only no test bypass
+        run: cargo +stable check --locked --lib --features qa-vehicle-names

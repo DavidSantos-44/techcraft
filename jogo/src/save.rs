@@ -143,6 +143,8 @@ pub mod shulker_box_archive;
 pub mod shulker_box_profile;
 mod arrow_pickup_profile;
 mod redstone_block_profile;
+#[cfg(feature="qa-vehicle-names")]
+pub(crate) mod vehicle_name_qa;
 pub mod slow_fall_profile;
 
 use std::fmt;
@@ -5560,6 +5562,11 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) 
     }
     // Mantém o padrão temporário+rename. Só uma troca de formato faz
     // cópia e sync adicionais; saves repetidos não gravam novos backups.
+    atomic_save_replace(path, bytes)
+}
+
+/// Common last step after the caller validated format and previous file.
+fn atomic_save_replace(path:&Path,bytes:&[u8])->Result<(),SaveError>{
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path)?;
