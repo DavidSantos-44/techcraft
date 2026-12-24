@@ -1,0 +1,164 @@
+diff --git a/docs/qa-breeze-native-core.md b/docs/qa-breeze-native-core.md
+new file mode 100644
+index 0000000..d34360a
+--- /dev/null
++++ b/docs/qa-breeze-native-core.md
+@@ -0,0 +1,9 @@
++# Breeze native fragments, Java 1.21.1
++Evidence: official version metadata sha1 4716ef683133d703f02d4be1a8cea470c3b60808, server mappings 03f8985492bda0afc0898465341eb0acef35f570 and server JAR 59353fb40c36d304f2035d51e7d6e6baa98dc05c verified in RAM. No bytecode, client assets or sound files stored or distributed.
++- EntityType dimensions 0.6 x 1.77, eye height 1.3452; attributes HP30, speed0.63, follow24, attack3. Speed is an attribute, not a blocks/s value.
++- Shoot uses native Brain memory presence predicates, strict distance squared (4,256), and standing pose; out-of-range erases shoot memory. Charging expiry15, recovering expiry4, cooldown expiry10 at stop. Launch facing dot >0.5. Target eligibility Player/IronGolem. Core accepts observed memory snapshots; it does NOT implement scheduler/expiry ordering, movement, aiming or target acquisition. ShootWhenStuck sets a 60-tick shoot memory. LongJump inhale10 and angle candidates 40/55/60/75/80 degrees, not sufficient to implement trajectory selection.
++- BreezeWindCharge size .3125 x .3125 and shot speed 0.7 blocks/tick; spread expression 5-4*difficulty ID (including negative normal/hard input). It uses a power3 TRIGGER wind burst with no fire; SimpleExplosionDamageCalculator receives false for entity explosion damage, direct hit uses wind-charge damage source for 1 HP followed by burst even if damage is refused. Entity burst is at projectile current position; block burst at hit location plus the outward face normal times 0.25. Flying players have zero knockback multiplier in this calculator. Shoots from eye Y minus0.4, aims at target Y plus height*0.8 when passenger, otherwise *0.3. Barrier and bedrock are the wind-charge explosion immunity tag (resistance 3,600,000). Breeze deflects projectiles other than either wind charge kind.
++- Base rod loot is player-kill-only, uniform1-2; Looting count provider uniform1-2, rounding and actual RNG not represented here.
++- No native MobKind, entity ID, spawn, save, model or chamber code changed. Model dimensions/animation are not inferred from hitbox. No code path claims complete Breeze behavior.
++
++Client mapping metadata identifies model hierarchy head/eyes/rods/windTop/windMid/windBottom, separate eye/wind renderer layers and animations Shoot/Jump/Slide/SlideBack. Client JAR/art/audio were not fetched; no numeric cuboid, UV or animation curves are claimed.
+diff --git a/jogo/src/breeze_native_qa.rs b/jogo/src/breeze_native_qa.rs
+new file mode 100644
+index 0000000..b033827
+--- /dev/null
++++ b/jogo/src/breeze_native_qa.rs
+@@ -0,0 +1,130 @@
++//! Verified Java 1.21.1 Breeze behavior fragments. No MobKind, block/item
++//! IDs, normal spawning, world codec, renderer, or chamber integration.
++//! Brain and collision observations must be supplied by their real owners.
++pub const MAX_HEALTH:f32=30.;
++pub const WIDTH:f32=0.6;
++pub const HEIGHT:f32=1.77;
++pub const EYE_HEIGHT:f32=1.3452;
++pub const MOVEMENT_SPEED_ATTRIBUTE:f32=0.63;
++pub const FOLLOW_RANGE:f32=24.;
++pub const ATTACK_DAMAGE_ATTRIBUTE:f32=3.;
++pub const XP_REWARD:u8=10;
++pub const CHARGE_TICKS:u32=15;
++pub const RECOVER_TICKS:u32=4;
++pub const COOLDOWN_TICKS:u32=10;
++pub const STUCK_SHOOT_MEMORY_TICKS:u32=60;
++pub const JUMP_INHALE_TICKS:u32=10;
++pub const JUMP_ANGLES:[u8;5]=[40,55,60,75,80];
++pub const CHARGE_SIZE:f32=0.3125;
++pub const SHOOT_SPEED:f32=0.7;
++pub const WIND_BURST_POWER:f32=3.;
++pub const DIRECT_CONTACT_DAMAGE:f32=1.;
++pub const BLOCK_CONTACT_OUTSET:f64=0.25;
++pub const ENTITY_BURST_DAMAGE:bool=false;
++pub const BURST_LIGHTS_FIRE:bool=false;
++pub fn snout_y(eye_y:f64)->Option<f64>{eye_y.is_finite().then_some(eye_y-0.4)}
++pub fn target_height_fraction(passenger:bool)->f64{if passenger{0.8}else{0.3}}
++pub fn exact_block_burst_center(hit:[f64;3],normal:[i8;3])->Option<[f64;3]>{
++    if !hit.iter().all(|v|v.is_finite())||normal.iter().any(|n|!(-1..=1).contains(n))||normal.iter().map(|n|n.abs() as u8).sum::<u8>()!=1{return None;}
++    Some(std::array::from_fn(|i|hit[i]+f64::from(normal[i])*BLOCK_CONTACT_OUTSET))
++}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum Target { Player, IronGolem, Other }
++impl Target {pub fn attackable(self)->bool{matches!(self,Self::Player|Self::IronGolem)}}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum IncomingProjectile { PlayerWindCharge, BreezeWindCharge, Other }
++pub fn deflects(projectile:IncomingProjectile)->bool{matches!(projectile,IncomingProjectile::Other)}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum Pose { Standing, Shooting, Sliding, LongJump, Other }
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum Difficulty { Peaceful, Easy, Normal, Hard }
++impl Difficulty {pub fn shot_spread(self)->f32{5.-4.* match self{Self::Peaceful=>0.,Self::Easy=>1.,Self::Normal=>2.,Self::Hard=>3.}}}
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub struct ShootMemories {
++    pub target:Option<Target>,
++    pub shoot:bool,
++    pub charging:bool,
++    pub recovering:bool,
++    pub cooldown:bool,
++    pub walk_target:bool,
++    pub jump_target:bool,
++}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum StartShoot{Refuse, EraseShootMemory, BeginCharge{ttl:u32}}
++impl ShootMemories {
++    pub fn try_start(self, pose:Pose, distance_squared:f64)->StartShoot {
++        if !self.target.is_some_and(Target::attackable)||!self.shoot||self.charging||self.recovering
++            ||self.cooldown||self.walk_target||self.jump_target||pose!=Pose::Standing
++            ||!distance_squared.is_finite()||distance_squared<0. {return StartShoot::Refuse;}
++        if distance_squared<=4.||distance_squared>=256.{return StartShoot::EraseShootMemory;}
++        StartShoot::BeginCharge{ttl:CHARGE_TICKS}
++    }
++    pub fn continue_behavior(self)->bool{self.target.is_some_and(Target::attackable)&&self.shoot}
++    /// Receives the actual Brain's memory snapshot. We do not invent
++    /// a second clock or claim Java expiry scheduler parity.
++    pub fn tick_action(self, facing_dot:f64)->ShootTick{
++        if !self.continue_behavior(){return ShootTick::Stop{cooldown:COOLDOWN_TICKS};}
++        if self.charging||self.recovering{return ShootTick::Wait;}
++        ShootTick::BeginRecovery{ttl:RECOVER_TICKS,launch:facing_dot.is_finite()&&facing_dot>0.5}
++    }
++}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum ShootTick{Wait,BeginRecovery{ttl:u32,launch:bool},Stop{cooldown:u32}}
++/// Explicit loot inputs, not guessed RNG or a registered item ID. The
++/// exact provider draw and Looting rounding belong to the loot system.
++pub fn proven_base_rods(killed_by_player:bool,uniform_draw:u8)->Option<u8>{
++    if !(1..=2).contains(&uniform_draw){return None;}
++    Some(if killed_by_player{uniform_draw}else{0})
++}
++#[cfg(test)]
++mod tests{
++    use super::*;
++    fn ready()->ShootMemories{ShootMemories{target:Some(Target::Player),shoot:true,charging:false,recovering:false,cooldown:false,walk_target:false,jump_target:false}}
++    #[test]
++    fn breeze_verified_memories_and_boundaries(){
++        let r=ready();
++        assert_eq!((MAX_HEALTH,WIDTH,HEIGHT,EYE_HEIGHT),(30.,0.6,1.77,1.3452));
++        assert_eq!((MOVEMENT_SPEED_ATTRIBUTE,FOLLOW_RANGE,ATTACK_DAMAGE_ATTRIBUTE,XP_REWARD),(0.63,24.,3.,10));
++        assert_eq!(r.try_start(Pose::Standing,4.),StartShoot::EraseShootMemory);
++        assert_eq!(r.try_start(Pose::Standing,256.),StartShoot::EraseShootMemory);
++        assert_eq!(r.try_start(Pose::Standing,4.00001),StartShoot::BeginCharge{ttl:15});
++        assert_eq!(r.try_start(Pose::Standing,255.9999),StartShoot::BeginCharge{ttl:15});
++        assert_eq!(r.try_start(Pose::Standing,f64::NAN),StartShoot::Refuse);
++        for rejected in [
++            ShootMemories{target:None,..r},ShootMemories{target:Some(Target::Other),..r},
++            ShootMemories{shoot:false,..r},ShootMemories{charging:true,..r},
++            ShootMemories{recovering:true,..r},ShootMemories{cooldown:true,..r},
++            ShootMemories{walk_target:true,..r},ShootMemories{jump_target:true,..r}
++        ]{assert_eq!(rejected.try_start(Pose::Standing,25.),StartShoot::Refuse);}
++        for p in [Pose::Shooting,Pose::Sliding,Pose::LongJump,Pose::Other]{
++            assert_eq!(r.try_start(p,25.),StartShoot::Refuse);
++        }
++        assert_eq!(ShootMemories{target:Some(Target::IronGolem),..r}.try_start(Pose::Standing,25.),StartShoot::BeginCharge{ttl:15});
++        assert_eq!(ShootMemories{charging:true,..r}.tick_action(1.),ShootTick::Wait);
++        assert_eq!(ShootMemories{recovering:true,..r}.tick_action(1.),ShootTick::Wait);
++        for dot in [-1.,0.,0.5,f64::NAN]{assert_eq!(r.tick_action(dot),ShootTick::BeginRecovery{ttl:4,launch:false});}
++        assert_eq!(r.tick_action(0.50001),ShootTick::BeginRecovery{ttl:4,launch:true});
++        assert_eq!(ShootMemories{target:None,..r}.tick_action(1.),ShootTick::Stop{cooldown:10});
++        assert_eq!(ShootMemories{shoot:false,..r}.tick_action(1.),ShootTick::Stop{cooldown:10});
++        assert_eq!(STUCK_SHOOT_MEMORY_TICKS,60);assert_eq!(JUMP_INHALE_TICKS,10);
++        assert_eq!(JUMP_ANGLES,[40,55,60,75,80]);
++        println!("BREEZE_MEMORY_CORE_OK boundaries=4 start_refused=13 launch_facing=5 wait=2 stop=2 charge15=1 recover4=1 cooldown10=1");
++    }
++    #[test]
++    fn breeze_verified_wind_and_loot_descriptor(){
++        assert_eq!([Difficulty::Peaceful,Difficulty::Easy,Difficulty::Normal,Difficulty::Hard].map(Difficulty::shot_spread),[5.,1.,-3.,-7.]);
++        assert_eq!((CHARGE_SIZE,SHOOT_SPEED,WIND_BURST_POWER),(0.3125,0.7,3.));
++        assert_eq!((DIRECT_CONTACT_DAMAGE,ENTITY_BURST_DAMAGE,BURST_LIGHTS_FIRE),(1.,false,false));
++        assert_eq!((target_height_fraction(true),target_height_fraction(false)),(0.8,0.3));
++        assert_eq!(snout_y(10.5),Some(10.1));assert_eq!(snout_y(f64::NAN),None);
++        for axis in 0..3{for sign in [-1,1]{let mut n=[0;3];n[axis]=sign;let mut expected=[4.;3];expected[axis]+=f64::from(sign)*0.25;assert_eq!(exact_block_burst_center([4.;3],n),Some(expected));}}
++        assert_eq!(exact_block_burst_center([4.;3],[1,1,0]),None);
++        assert_eq!(exact_block_burst_center([4.;3],[0,0,0]),None);
++        assert!(deflects(IncomingProjectile::Other));
++        assert!(!deflects(IncomingProjectile::PlayerWindCharge));
++        assert!(!deflects(IncomingProjectile::BreezeWindCharge));
++        for draw in 1..=2{assert_eq!(proven_base_rods(true,draw),Some(draw));assert_eq!(proven_base_rods(false,draw),Some(0));}
++        assert_eq!(proven_base_rods(true,0),None);assert_eq!(proven_base_rods(false,3),None);
++        println!("BREEZE_WIND_LOOT_CORE_OK speed=0.7 burst=3 spread=4 deflect=3 base_loot=4 invalid=2 direct1=1 block_faces=6 bad_normal=2 aim_fraction=2 snout=1");
++    }
++}
+diff --git a/jogo/src/lib.rs b/jogo/src/lib.rs
+index 91278d1..322a3be 100644
+--- a/jogo/src/lib.rs
++++ b/jogo/src/lib.rs
+@@ -6,6 +6,8 @@
+ 
+ #[cfg(feature="qa-camaras")]
+ pub mod camara_desafio;
++#[cfg(all(test,feature="qa-camaras"))]
++mod breeze_native_qa;
+ #[cfg(feature="qa-camaras")]
+ pub mod omen_qa;
+ #[cfg(feature="qa-cidade-ancestral")]
