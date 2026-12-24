@@ -71,7 +71,7 @@ index cab5bbf..5f2eb55 100644
 +#[cfg(feature="qa-wolf-armor-repair")] mod wolf_repair_qa;
 diff --git a/jogo/src/render/wolf_repair_qa.rs b/jogo/src/render/wolf_repair_qa.rs
 new file mode 100644
-index 0000000..56ac83a
+index 0000000..77754d0
 --- /dev/null
 +++ b/jogo/src/render/wolf_repair_qa.rs
 @@ -0,0 +1,97 @@
@@ -108,7 +108,7 @@ index 0000000..56ac83a
 +#[cfg(test)]
 +mod tests{
 +    use super::*;
-+    use crate::{item::{ITEM_WOLF_ARMOR,ITEM_ARMADILLO_SCUTE,ItemName},wolf::{WolfRecord,TAMED_HEALTH},
++    use crate::{block::AIR,item::{ITEM_WOLF_ARMOR,ITEM_ARMADILLO_SCUTE,ItemName},wolf::{WolfRecord,TAMED_HEALTH},
 +        wolf_variant::WolfVariant,dye_palette::DyeColor};
 +    struct Scratch(std::path::PathBuf);
 +    impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}

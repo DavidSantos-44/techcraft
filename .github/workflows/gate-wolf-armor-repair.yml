@@ -34,7 +34,7 @@ jobs:
       - name: Materialize exact QA-only source
         run: |
           $patch='qa/wolf-armor-repair.patch'
-          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '18fcb452c3e17299025dcf6cb7083159308e7ad75f7e314c6f6850fcf2988aef'){throw 'Patch identity'}
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '1a56ff7d85fe7daf73be8ff25530017badfb6ff3e50df3ed40c40f2ec213ab28'){throw 'Patch identity'}
           git -C .. apply --check --index jogo/$patch
           if($LASTEXITCODE -ne 0){throw 'Preflight'}
           git -C .. apply --index jogo/$patch
@@ -43,7 +43,7 @@ jobs:
             'Cargo.toml'='47d61dffa387933a067db4543efad8f54057fca4'
             'src/mobs.rs'='f3c0f662db1ff2774f988213092bba393a2948ff'
             'src/render/mod.rs'='5f2eb55c9d608b21fe2e21e3bb28d8c9f12d8f16'
-            'src/render/wolf_repair_qa.rs'='56ac83a2f8a37436dba95736feae79b52f77f8bf'
+            'src/render/wolf_repair_qa.rs'='77754d0a73168c99d718de1be430be88b53dfdf4'
             'src/render/wolf_ui.rs'='a7f5e7b9dfee926ee14ba27bf49ca040ea3c268d'
             'src/wolf.rs'='8560f34f7dd776fe29a3fd4b4750302a64b7480e'
           }
