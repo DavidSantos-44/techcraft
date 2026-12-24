@@ -1,0 +1,25 @@
+name: QA Trial detector facts only
+on:
+  push:
+    branches: [dot/qa-trial-detector-facts]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  standalone:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - shell: bash
+        run: |
+          set -euo pipefail
+          rustc +stable --edition=2021 --test jogo/qa/trial_detector_facts.rs -o detector-test.exe
+          ./detector-test.exe --nocapture --test-threads=1 | tee detector.log
+          grep -Eq '^(test .* \.\.\. )?TRIAL_DETECTOR_INTEGER_OK admitted=11459 refused=18332 strict14=1 floor_negative=1 cadence20=20$' detector.log
+          grep -Eq '^(test .* \.\.\. )?TRIAL_DETECTOR_VISUAL_OK hit_spawner=1 miss=1 other_refused=1 unknown=3 modes=4 normal_cooldown_conversion=1 ominous_cooldown_refused=1 phase_refused=3$' detector.log

@@ -1,0 +1,8 @@
+# Java 1.21.1 Trial detector: diagnostic facts only
+Source: official Java1.21.1 server metadata SHA1 59353fb40c36d304f2035d51e7d6e6baa98dc05c (51627615 bytes) and mappings 03f8985492bda0afc0898465341eb0acef35f570. Bytecode inspected in RAM; no Mojang file retained or distributed.
+- PlayerDetector.NO_CREATIVE_PLAYERS checks integer player blockPosition, Vec3i.closerThan spawner pos: strict squared <196, not <=. Then Creative and Spectator excluded.
+- Initial LOS eye → spawner center, VISUAL shape, Fluid.NONE, empty collision context; accept matching hit block OR MISS. Existing collision raycast cannot be assumed equivalent.
+- TrialSpawnerData.tryDetectPlayers scans only when (BlockPos.asLong + gameTime) %20 ==0. Verified BlockPos encoding X26/Z26/Y12 with signed wrapping. World clock integration needs actual shared authoritative gameTime; no new timer.
+- Default range14, cooldown36000. Waiting/active call detection only after canSpawn + configured mob guards. Cooldown invokes detection; already ominous returns early, ordinary can become ominous with effect. Inactive/ejection no scan. For normal spawner initial LOS scan detects Bad or Trial Omen; Bad transforms, Trial makes it ominous without requiring re-drink. Later participant re-registration may skip LOS; not modeled.
+- Single-player planner only; does not reproduce registered participants, effect ordering across multiple players, VISUAL shape geometry, spawn, state transitions, worldgen, or save. No default/runtime registration or new IDs.
+- Tests are independent rustc --test. Unknown scheduler, eligibility, ray geometry are not admitted. Exact source evidence should guide later real App detector; current signed adjacent scene must not be silently expanded.
