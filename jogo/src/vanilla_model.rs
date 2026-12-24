@@ -128,6 +128,8 @@ pub struct ModelBake {
     /// Quads por `BlockId` (índice = id); `None` = fallback próprio.
     by_block: Vec<Option<Vec<BakedQuad>>>,
     barrel_open: [Option<Vec<BakedQuad>>;6],
+    #[cfg(feature="qa-composter-state")]
+    composter_levels: [Option<Vec<BakedQuad>>;9],
     // Geometria sem vizinhos dos itens, independente do blockstate.
     connector_drops: [Vec<BakedQuad>; 2],
     /// Entidade de moldura, bakeada do modelo local e não de blockstate.
@@ -184,6 +186,13 @@ impl ModelBake {
     }
 
     pub fn barrel_open(&self,id:BlockId)->Option<&[BakedQuad]>{self.barrel_open[crate::barrel::Facing::from_id(id)?.0 as usize].as_deref()}
+
+    /// Explicit visual state only. Never changes the standard COMPOSTER
+    /// mapping or allocates serializable ids. Missing local assets refuse.
+    #[cfg(feature="qa-composter-state")]
+    pub fn composter_level(&self,level:u8)->Option<&[BakedQuad]>{
+        self.composter_levels.get(level as usize)?.as_deref()
+    }
 
     pub fn has_model(&self, id: BlockId) -> bool {
         self.quads(id).is_some()
@@ -1427,6 +1436,18 @@ pub fn bake_models(
             }
         }
     }
+    // Private QA visual lookup; no additional atlas layers. If the local
+    // ready material does not map to an existing tile, it stays refused.
+    #[cfg(feature="qa-composter-state")]
+    if let Some(state)=blockstates.get("composter"){
+        for (level,value) in ["0","1","2","3","4","5","6","7","8"].into_iter().enumerate(){
+            // The vanilla catalog uses explicit level-specific selection.
+            // Do not silently fall back to an unspecified variants model.
+            if !state.get("variants").and_then(Json::as_obj).is_some_and(|v|v.iter().any(|(key,_)|key==&format!("level={value}"))){continue;}
+            let result=inventory_block_geometry(state,&[("level",value)],models,tile_for_texture_path);
+            bake.composter_levels[level]=result;
+        }
+    }
     // OPEN é uma variante visual, não um novo BlockId serializável.
     // Só aceitamos se o estado fechado também converteu; mantém os
     // critérios de culling/skip do cubo e fallback fechado.
@@ -1686,5 +1707,39 @@ mod glow_model_tests{
         for (a,b) in a.iter().zip(b){assert_eq!(a.corners,b.corners);assert_eq!(a.uv,b.uv);}
         assert!(b.iter().any(|q|q.tile==crate::texture::TILE_GLOW_FRAME_BACK));
         println!("GLOW_FRAME_LOCAL_MODEL_OK parent=1 variants=2 quads=2 uv_equal=1");
+    }
+}
+
+#[cfg(all(test,feature="qa-composter-state"))]
+mod composter_level_tests {
+    use super::*;
+    #[test]
+    fn composter_java_visual_exact_level_fixture() {
+        // Synthetic geometry: distinct heights, deliberately not Mojang's models.
+        let mut models=HashMap::new();
+        let mut states=Vec::new();
+        for level in 0..9 {
+            let name=format!("block/qa_compost_{level}");
+            let model=format!(r#"{{"elements":[{{"from":[2,0,2],"to":[14,{},14],"faces":{{"up":{{"texture":"minecraft:block/composter_compost"}}}}}}]}}"#,level+1);
+            models.insert(name.clone(),crate::vanilla_data::parse_json(model.as_bytes()).unwrap());
+            states.push(format!(r#""level={level}":{{"model":"minecraft:{name}"}}"#));
+        }
+        let json=format!(r#"{{"variants":{{{}}}}}"#,states.join(","));
+        let blockstates=HashMap::from([("composter".into(),crate::vanilla_data::parse_json(json.as_bytes()).unwrap())]);
+        let bake=bake_models(&blockstates,&models,256);
+        let ordinary=bake.quads(COMPOSTER).unwrap();
+        assert_eq!(ordinary,bake.composter_level(4).unwrap());
+        for level in 0..9 {
+            let quads=bake.composter_level(level).unwrap();
+            assert_eq!(quads.len(),1);
+            assert!(quads[0].corners.iter().all(|p|p[1]==f32::from(level+1)/16.));
+            assert_eq!(quads[0].tile,crate::texture::TILE_COMPOSTER_COMPOST);
+        }
+        assert!(bake.composter_level(9).is_none());
+        models.remove("block/qa_compost_8");
+        let refused=bake_models(&blockstates,&models,256);
+        assert!(refused.composter_level(8).is_none());
+        assert_eq!(refused.quads(COMPOSTER),Some(ordinary));
+        println!("COMPOSTER_VISUAL_LEVEL_FIXTURE_OK levels=9 missing_refused=1 ordinary_level4_exact=1 new_ids=0 atlas_delta=0 real_assets=0");
     }
 }

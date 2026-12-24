@@ -262,3 +262,6 @@ fn stonecutter_raw_unknown_claims_refused_without_scope(){
 
 #[cfg(feature="qa-composter-state")]
 pub mod composter;
+
+#[cfg(all(test,feature="qa-composter-state"))]
+mod composter_scene;
