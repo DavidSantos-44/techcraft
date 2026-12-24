@@ -48,8 +48,40 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    if let Some(s)=crate::cave_vine::State::from_id(block){return Some(s.model());}
+    if let Some(name)=crate::cavernas::vanilla_name(block){return Some(name);}
+    if let Some(name)=crate::bastiao::vanilla_name(block){return Some(name);}
+    if let Some(name)=crate::monumento::vanilla_name(block){return Some(name);}
+    if let Some(name)=crate::estruturas_menores::vanilla_name(block){return Some(name);}
+    if let Some(name)=crate::mansao::vanilla_name(block){return Some(name);}
+    if let Some(name)=crate::estruturas_restantes::vanilla_name(block){return Some(name);}
+    if let Some(name)=crate::arqueologia::vanilla_name(block){return Some(name);}
+    if let Some(name)=crate::mobs_novos::vanilla_name(block){return Some(name);}
+    if let Some(name)=crate::jardim_palido::vanilla_name(block){return Some(name);}
+    if block==crate::block::COBWEB{return Some("cobweb");}
+    if block==crate::block::CAVE_SPIDER_SPAWNER{return Some("spawner");}
+    if crate::sweet_berry::age(block).is_some(){return Some("sweet_berry_bush");}
+    if let Some(pot)=crate::flower_pot::Pot::from_id(block){return Some(pot.model());}
+    if block==crate::block::CLAY{return Some("clay");}
+    if let Some(p)=crate::sign::SignPose::from_id(block){
+        if crate::sign::SignPose::is_pale(block){
+            return Some(match p{crate::sign::SignPose::Wall(_)=>"pale_oak_wall_sign",_=>"pale_oak_sign"});
+        }
+        return Some(match p{crate::sign::SignPose::Hanging(crate::hanging_sign::HangingPose::Wall{..})=>"oak_wall_hanging_sign",crate::sign::SignPose::Hanging(_)=>"oak_hanging_sign",crate::sign::SignPose::Wall(_)=>"oak_wall_sign",_=>"oak_sign"});
+    }
+    if let Some(c)=crate::dye_palette::DyeColor::from_block(block) {return Some(c.art().block_id);}
+    if crate::observer::state(block).is_some(){return Some("observer");}
+    if crate::cocoa::State::from_id(block).is_some(){return Some("cocoa");}
+    if block==crate::block::DANDELION {return Some("dandelion");}
+    #[cfg(feature="experimental-jukebox")]
+    if block==crate::jukebox::JUKEBOX_BLOCK{return Some("jukebox");}
     use crate::block as b;
     let id = match block {
+        b::HONEYCOMB_BLOCK=>"honeycomb_block",
+        b::HONEY_BLOCK=>"honey_block",
+        b::CHAIN_X|b::CHAIN_Y|b::CHAIN_Z=>"chain",
+        b::OAK_LOG_X|b::OAK_LOG_Z=>"oak_log",
+        b::STRIPPED_OAK_X|b::STRIPPED_OAK_Y|b::STRIPPED_OAK_Z=>"stripped_oak_log",
         b::GRASS => "grass_block",
         b::DIRT => "dirt",
         b::STONE => "stone",
@@ -74,7 +106,9 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::SMOOTH_STONE => "smooth_stone",
         b::FARMLAND => "farmland",
         b::SAPLING => "oak_sapling",
-        b::CHEST => "chest",
+        id if b::is_chest(id) => "chest",
+        id if crate::barrel::is_barrel(id) => "barrel",
+        id if crate::note_block::is_note(id) => "note_block",
         b::WOOL => "white_wool",
         b::BOOKSHELF => "bookshelf",
         b::ENCHANTING_TABLE => "enchanting_table",
@@ -109,25 +143,31 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::DEAD_BUSH => "dead_bush",
         b::SPRUCE_LOG => "spruce_log",
         b::SPRUCE_LEAVES => "spruce_leaves",
+        b::DARK_OAK_LOG => "dark_oak_log",
+        b::DARK_OAK_LEAVES => "dark_oak_leaves",
         b::JUNGLE_LOG => "jungle_log",
         b::JUNGLE_LEAVES => "jungle_leaves",
         b::ACACIA_LOG => "acacia_log",
         b::ACACIA_LEAVES => "acacia_leaves",
         b::SANDSTONE => "sandstone",
         b::TNT => "tnt",
-        b::PRESSURE_PLATE => "stone_pressure_plate",
+        b::PRESSURE_PLATE | b::STONE_PLATE_OFF | b::STONE_PLATE_ON => "stone_pressure_plate",
         b::CAULDRON => "cauldron",
-        b::CAULDRON_WATER => "water_cauldron",
+        b::CAULDRON_WATER | b::CAULDRON_WATER_1 | b::CAULDRON_WATER_2 => "water_cauldron",
         b::MOSSY_COBBLESTONE => "mossy_cobblestone",
         b::SPRUCE_PLANKS => "spruce_planks",
         b::TALL_GRASS => "tall_grass",
         b::FLOWER => "poppy",
+        b::PUMPKIN => "pumpkin",
+        id if crate::pumpkin::face(id).is_some_and(|(lit,_)|!lit) => "carved_pumpkin",
+        id if crate::pumpkin::face(id).is_some_and(|(lit,_)|lit) => "jack_o_lantern",
         b::MELON_BLOCK => "melon",
         b::WITHER_SKULL => "wither_skeleton_skull",
         b::BEACON => "beacon",
         b::GOLD_BLOCK => "gold_block",
         b::DIAMOND_BLOCK => "diamond_block",
         b::EMERALD_BLOCK => "emerald_block",
+        b::REDSTONE_BLOCK if b::qa_redstone_block_enabled() => "redstone_block",
         // Novos minérios: cada variante na sua loot table própria
         // (Toque Suave devolve a variante, não o minério de pedra).
         b::EMERALD_ORE => "emerald_ore",
@@ -145,6 +185,16 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::LANTERN => "lantern",
         b::LANTERN_HANGING => "lantern",
         b::RAIL => "rail",
+        b::POWERED_RAIL_OFF | b::POWERED_RAIL_ON => "powered_rail",
+        b::DETECTOR_RAIL_OFF | b::DETECTOR_RAIL_ON => "detector_rail",
+        b::ACTIVATOR_RAIL_OFF | b::ACTIVATOR_RAIL_ON => "activator_rail",
+        b::LADDER_NORTH | b::LADDER_SOUTH | b::LADDER_EAST | b::LADDER_WEST => "ladder",
+        state if b::door_info(state).is_some() => "oak_door",
+        state if b::repeater_state(state).is_some() => "repeater",
+        state if b::comparator_state(state).is_some() => "comparator",
+        b::CAMPFIRE_LIT | b::CAMPFIRE_UNLIT => "campfire",
+        _ if (b::BEETROOT_0.0..=b::BEETROOT_LAST.0).contains(&block.0) => "beetroots",
+        _ if (b::POTATO_0.0..=b::POTATO_LAST.0).contains(&block.0) => "potatoes",
         _ => {
             return match block.0 {
                 // Trigo/cenoura/verruga: estágios nossos.
@@ -153,7 +203,6 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
                 220..=223 => Some("carrots"),
                 // Cama (pé/cabeça x direção), porta, lajes, escadas.
                 34..=41 => Some("red_bed"),
-                42..=57 => Some("oak_door"),
                 58..=60 => Some("oak_slab"),
                 61..=63 => Some("stone_slab"),
                 64..=67 => Some("oak_stairs"),
@@ -194,7 +243,15 @@ pub fn block_vanilla_map() -> Vec<(BlockId, &'static str)> {
 /// cama, metade da porta, tipo da laje, TNT não instável, camada
 /// de neve única, composteira vazia.
 pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
+    if let Some(s)=crate::cave_vine::State::from_id(block){return vec![("berries",s.berry_property())];}
+    if crate::cavernas::is_cavern_block(block){return crate::cavernas::state_props(block);}
+    if let Some(a)=crate::sweet_berry::age(block){return vec![("age",["0","1","2","3"][a as usize])];}
     use crate::block as b;
+    if let Some(s)=crate::cocoa::State::from_id(block){return s.properties().to_vec();}
+    if let Some(s)=crate::observer::state(block){
+        return vec![("facing",match s.facing{0=>"north",1=>"south",2=>"east",3=>"west",4=>"up",_=>"down"}),
+            ("powered",if s.powered{"true"}else{"false"})];
+    }
     match block.0 {
         27..=29 => vec![("age", "0")],
         30 => vec![("age", "7")],
@@ -203,17 +260,33 @@ pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
         218 => vec![("age", "2")],
         219 => vec![("age", "3")],
         220..=222 => vec![("age", "0")],
+        // Only equivalent maturity is exposed (four visual stages vs 8 Java ages).
+        _ if block==b::POTATO_LAST => vec![("age","7")],
+        _ if (b::POTATO_0.0..b::POTATO_LAST.0).contains(&block.0) => vec![("age","0")],
+        293 => vec![("age", "0")],
+        297 => vec![("facing", "north"),("waterlogged","false")],
+        298 => vec![("facing", "south"),("waterlogged","false")],
+        299 => vec![("facing", "east"),("waterlogged","false")],
+        300 => vec![("facing", "west"),("waterlogged","false")],
+        294 => vec![("age", "1")],
+        295 => vec![("age", "2")],
+        296 => vec![("age", "3")],
+        301 => vec![("lit","true"),("waterlogged","false")],
+        302 => vec![("lit","false"),("waterlogged","false")],
         223 => vec![("age", "7")],
         34..=37 => vec![("part", "foot")],
         38..=41 => vec![("part", "head")],
-        42..=45 | 50..=53 => vec![("half", "lower")],
-        46..=49 | 54..=57 => vec![("half", "upper")],
+        _ if b::door_info(block).is_some_and(|(upper, _, _)| !upper) => vec![("half", "lower")],
+        _ if b::door_info(block).is_some() => vec![("half", "upper")],
         58 | 61 => vec![("type", "bottom")],
         59 | 62 => vec![("type", "top")],
         60 | 63 => vec![("type", "double")],
         _ if block == b::TNT => vec![("unstable", "false")],
         _ if block == b::SNOW_LAYER => vec![("layers", "1")],
         _ if block == b::COMPOSTER => vec![("level", "0")],
+        _ if block == b::CAULDRON_WATER_1 => vec![("level", "1")],
+        _ if block == b::CAULDRON_WATER_2 => vec![("level", "2")],
+        _ if block == b::CAULDRON_WATER => vec![("level", "3")],
         _ => Vec::new(),
     }
 }
@@ -222,6 +295,9 @@ pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
 pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
     match kind {
         MobKind::Pig => "pig",
+        MobKind::Cow => "cow",
+        MobKind::MooshroomRed|MobKind::MooshroomBrown=>"mooshroom",
+        MobKind::Chicken => "chicken",
         MobKind::Sheep => "sheep",
         MobKind::Zombie => "zombie",
         MobKind::Villager => "villager",
@@ -232,7 +308,20 @@ pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
         MobKind::Spider => "spider",
         MobKind::Rabbit => "rabbit",
         MobKind::WitherSkeleton => "wither_skeleton",
+        MobKind::Skeleton => "skeleton",
+        MobKind::Creeper => "creeper",
         MobKind::Ghast => "ghast",
+        MobKind::Squid => "squid",
+        MobKind::GlowSquid => "glow_squid",
+        MobKind::Wolf => "wolf",MobKind::Armadillo=>"armadillo",
+        MobKind::Witch => "witch",
+        MobKind::Slime=>"slime",MobKind::MagmaCube=>"magma_cube",MobKind::Husk=>"husk",MobKind::CaveSpider=>"cave_spider",MobKind::Stray=>"stray",
+        MobKind::Piglin=>"piglin",MobKind::PiglinBrute=>"piglin_brute",
+        MobKind::Guardian=>"guardian",MobKind::ElderGuardian=>"elder_guardian",
+        MobKind::Pillager=>"pillager",MobKind::Cat=>"cat",
+        MobKind::Evoker=>"evoker",MobKind::Vindicator=>"vindicator",MobKind::Vex=>"vex",
+        MobKind::Drowned=>"drowned",MobKind::ZombieVillager=>"zombie_villager",
+        MobKind::Camel=>"camel",MobKind::Sniffer=>"sniffer",MobKind::Bogged=>"bogged",MobKind::Creaking=>"creaking",MobKind::Allay=>"allay",MobKind::Axolotl=>"axolotl",MobKind::Goat=>"goat",MobKind::Turtle=>"turtle",MobKind::Dolphin=>"dolphin",MobKind::Fox=>"fox",MobKind::PolarBear=>"polar_bear",MobKind::Panda=>"panda",MobKind::Hoglin=>"hoglin",MobKind::Zoglin=>"zoglin",MobKind::Strider=>"strider",
     }
 }
 
@@ -240,6 +329,9 @@ pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
 pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
     Some(match id {
         "pig" => MobKind::Pig,
+        "cow" => MobKind::Cow,
+        "mooshroom"=>MobKind::MooshroomRed,
+        "chicken" => MobKind::Chicken,
         "sheep" => MobKind::Sheep,
         "zombie" => MobKind::Zombie,
         "villager" => MobKind::Villager,
@@ -250,12 +342,33 @@ pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
         "spider" => MobKind::Spider,
         "rabbit" => MobKind::Rabbit,
         "wither_skeleton" => MobKind::WitherSkeleton,
+        "skeleton" => MobKind::Skeleton,
+        "creeper" => MobKind::Creeper,
         "ghast" => MobKind::Ghast,
+        "squid" => MobKind::Squid,
+        "glow_squid" => MobKind::GlowSquid,
+        "wolf" => MobKind::Wolf,"armadillo"=>MobKind::Armadillo,
+        "witch" => MobKind::Witch,
+        "slime"=>MobKind::Slime,"magma_cube"=>MobKind::MagmaCube,"husk"=>MobKind::Husk,"cave_spider"=>MobKind::CaveSpider,"stray"=>MobKind::Stray,
+        "piglin"=>MobKind::Piglin,"piglin_brute"=>MobKind::PiglinBrute,
+        "guardian"=>MobKind::Guardian,"elder_guardian"=>MobKind::ElderGuardian,
+        "pillager"=>MobKind::Pillager,"cat"=>MobKind::Cat,
+        "evoker"=>MobKind::Evoker,"vindicator"=>MobKind::Vindicator,"vex"=>MobKind::Vex,
+        "drowned"=>MobKind::Drowned,"zombie_villager"=>MobKind::ZombieVillager,
+        "camel"=>MobKind::Camel,"sniffer"=>MobKind::Sniffer,"bogged"=>MobKind::Bogged,"creaking"=>MobKind::Creaking,"allay"=>MobKind::Allay,"axolotl"=>MobKind::Axolotl,"goat"=>MobKind::Goat,
+        "turtle" => MobKind::Turtle,
+        "dolphin" => MobKind::Dolphin,
+        "fox" => MobKind::Fox,
+        "polar_bear" => MobKind::PolarBear,
+        "panda" => MobKind::Panda,
+        "hoglin" => MobKind::Hoglin,
+        "zoglin" => MobKind::Zoglin,
+        "strider" => MobKind::Strider,
         _ => return None,
     })
 }
 
-pub const ALL_MOBS: [MobKind; 12] = [
+pub const ALL_MOBS: [MobKind; 53] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Zombie,
@@ -268,6 +381,11 @@ pub const ALL_MOBS: [MobKind; 12] = [
     MobKind::Rabbit,
     MobKind::WitherSkeleton,
     MobKind::Ghast,
+    MobKind::Cow,
+    MobKind::Chicken,
+    MobKind::Skeleton,
+    MobKind::Creeper,
+    MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,MobKind::CaveSpider,MobKind::Stray,MobKind::Piglin,MobKind::PiglinBrute,MobKind::Guardian,MobKind::ElderGuardian,MobKind::Pillager,MobKind::Cat,MobKind::Evoker,MobKind::Vindicator,MobKind::Vex,MobKind::Drowned,MobKind::ZombieVillager,MobKind::Camel,MobKind::Sniffer,MobKind::Bogged,MobKind::Creaking,MobKind::Allay,MobKind::Axolotl,MobKind::Goat,MobKind::Dolphin,MobKind::Fox,MobKind::PolarBear,MobKind::Panda,MobKind::Hoglin,MobKind::Zoglin,MobKind::Strider,
 ];
 
 /// Baús de estrutura nossos e a tabela vanilla correspondente.
@@ -279,8 +397,16 @@ pub enum ChestLootKind {
     DesertTemple,
     ShipwreckSupply,
     ShipwreckTreasure,
+    ShipwreckMap,
     VillageHouse,
     OuterIsland,
+    Mineshaft,
+    BastionOther,
+    BastionTreasure,
+    WoodlandMansion,
+    StrongholdLibrary,
+    StrongholdCorridor,
+    NetherBridge,
 }
 
 impl ChestLootKind {
@@ -289,8 +415,16 @@ impl ChestLootKind {
             ChestLootKind::DesertTemple => "chests/desert_pyramid",
             ChestLootKind::ShipwreckSupply => "chests/shipwreck_supply",
             ChestLootKind::ShipwreckTreasure => "chests/shipwreck_treasure",
+            ChestLootKind::ShipwreckMap => "chests/shipwreck_map",
             ChestLootKind::VillageHouse => "chests/village/village_plains_house",
             ChestLootKind::OuterIsland => "chests/end_city_treasure",
+            ChestLootKind::Mineshaft => "chests/abandoned_mineshaft",
+            ChestLootKind::BastionOther => "chests/bastion_other",
+            ChestLootKind::BastionTreasure => "chests/bastion_treasure",
+            ChestLootKind::WoodlandMansion => "chests/woodland_mansion",
+            ChestLootKind::StrongholdLibrary => "chests/stronghold_library",
+            ChestLootKind::StrongholdCorridor => "chests/stronghold_corridor",
+            ChestLootKind::NetherBridge => "chests/nether_bridge",
         }
     }
 
@@ -299,24 +433,68 @@ impl ChestLootKind {
             ChestLootKind::DesertTemple => "templo",
             ChestLootKind::ShipwreckSupply => "navio-suprimentos",
             ChestLootKind::ShipwreckTreasure => "navio-tesouro",
+            ChestLootKind::ShipwreckMap => "navio-mapa",
             ChestLootKind::VillageHouse => "vila",
             ChestLootKind::OuterIsland => "ilha-externa",
+            ChestLootKind::Mineshaft => "mina-abandonada",
+            ChestLootKind::BastionOther => "bastiao",
+            ChestLootKind::BastionTreasure => "bastiao-tesouro",
+            ChestLootKind::WoodlandMansion => "mansao",
+            ChestLootKind::StrongholdLibrary => "fortaleza-biblioteca",
+            ChestLootKind::StrongholdCorridor => "fortaleza-corredor",
+            ChestLootKind::NetherBridge => "fortaleza-infernal",
         }
     }
 }
 
-pub const ALL_CHESTS: [ChestLootKind; 5] = [
+pub const ALL_CHESTS: [ChestLootKind; 13] = [
     ChestLootKind::DesertTemple,
     ChestLootKind::ShipwreckSupply,
     ChestLootKind::ShipwreckTreasure,
+    ChestLootKind::ShipwreckMap,
     ChestLootKind::VillageHouse,
     ChestLootKind::OuterIsland,
+    ChestLootKind::Mineshaft,
+    ChestLootKind::BastionOther,
+    ChestLootKind::BastionTreasure,
+    ChestLootKind::WoodlandMansion,
+    ChestLootKind::StrongholdLibrary,
+    ChestLootKind::StrongholdCorridor,
+    ChestLootKind::NetherBridge,
 ];
 
 // ------------------------------------------------------------------
 // Contexto e sorteio
 // ------------------------------------------------------------------
 
+/// Identidade da entidade causadora, distinta do projétil direto.
+/// Não inferir tipo a partir de `killed_by_player` ou `has_entity`.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum LootActor { Player, Mob(MobKind), Arrow }
+impl LootActor{
+    #[cfg(feature="experimental-jukebox-loot")]
+    fn vanilla_type(self)->&'static str{
+        match self{Self::Player=>"player",Self::Mob(kind)=>mob_vanilla_id(kind),Self::Arrow=>"arrow"}
+    }
+}
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub struct LootDamageCause{
+    pub attacker:Option<LootActor>,
+    pub direct:Option<LootActor>,
+}
+
+/// Arrow attribution from the origin frozen by the projectile producer,
+/// not its visual kind or the existence of a shooter near the impact.
+#[cfg(feature="experimental-jukebox-loot")]
+pub fn arrow_loot_cause(origin:crate::endgame::ProjectileOrigin)->(LootDamageCause,bool){
+    use crate::endgame::ProjectileOrigin;
+    let attacker=match origin{
+        ProjectileOrigin::Player=>Some(LootActor::Player),
+        ProjectileOrigin::Mob{kind,..}=>Some(LootActor::Mob(kind)),
+        _=>None,
+    };
+    (LootDamageCause{attacker,direct:Some(LootActor::Arrow)},attacker==Some(LootActor::Player))
+}
 /// Tudo que uma loot table pode consultar no nosso jogo. Fora
 /// daqui (bioma, hora, clima...) não existe no nosso mundo: tabela
 /// que pede isso não converte e cai no fallback próprio.
@@ -324,11 +502,15 @@ pub const ALL_CHESTS: [ChestLootKind; 5] = [
 pub struct LootContext {
     pub seed: u64,
     pub fortune: u8,
+    /// Um resultado de colheita que recebe as tentativas base de
+    /// Fortuna binomial mesmo com nível zero; padrão não muda outras tabelas.
+    pub(crate) zero_fortune_binomial_item: Option<ItemId>,
     pub silk_touch: bool,
     /// Saque (looting). Não temos o encantamento: sempre 0 hoje,
     /// mas a semântica está pronta se ele entrar.
     pub looting: u8,
     pub killed_by_player: bool,
+    pub damage:LootDamageCause,
     /// Raio da explosão que destruiu, se foi explosão.
     pub explosion_radius: Option<f32>,
     /// Item na mão (ferramenta) de quem causou, se houver.
@@ -338,6 +520,7 @@ pub struct LootContext {
     /// Há uma entidade causadora (jogador/mob) — `entity_properties
     /// this {}`. Explosão e bloco sem suporte não têm.
     pub has_entity: bool,
+    pub slime_size:Option<u8>,
     pub block_props: Vec<(&'static str, &'static str)>,
 }
 
@@ -346,13 +529,16 @@ impl LootContext {
         LootContext {
             seed,
             fortune: 0,
+            zero_fortune_binomial_item: None,
             silk_touch: false,
             looting: 0,
             killed_by_player: false,
+            damage:LootDamageCause::default(),
             explosion_radius: None,
             tool: None,
             on_fire: false,
             has_entity: false,
+            slime_size:None,
             block_props: Vec::new(),
         }
     }
@@ -392,6 +578,12 @@ impl LootRng {
         let span = (max - min + 1) as u64;
         min + (self.next_u64() % span) as i64
     }
+}
+
+/// Reserva própria para instalações sem a tabela local. O combate atual
+/// não oferece o encantamento Saque; o contexto real sempre é nível zero.
+pub(crate) fn shulker_shell_fallback(ctx: &LootContext) -> bool {
+    ctx.rng().chance(0.5)
 }
 
 // ------------------------------------------------------------------
@@ -454,13 +646,33 @@ enum EnchantKind {
 }
 
 #[derive(Clone, Debug)]
+enum EnchantedChance {
+    Table(Vec<f64>),
+    Linear { base: f64, per_extra: f64 },
+}
+
+impl EnchantedChance {
+    fn for_level(&self, level: u8, base_chance: f64) -> f64 {
+        if level == 0 { return base_chance; }
+        let extra = usize::from(level - 1);
+        match self {
+            Self::Table(rows) => rows.get(extra).or_else(|| rows.last()).copied().unwrap_or(base_chance),
+            Self::Linear { base, per_extra } => base + extra as f64 * per_extra,
+        }
+    }
+}
+
+#[cfg(feature="experimental-jukebox-loot")]
+#[derive(Clone,Copy,Debug)]
+enum EntitySubject{Attacker,DirectAttacker}
+
+#[derive(Clone, Debug)]
 enum Condition {
     SurvivesExplosion,
     RandomChance(f64),
     RandomChanceWithEnchantedBonus {
         unenchanted: f64,
-        /// (nível, chance) da tabela, se vier como lista.
-        table: Option<Vec<f64>>,
+        enchanted: Option<EnchantedChance>,
         enchantment: EnchantKind,
     },
     TableBonus { enchantment: EnchantKind, chances: Vec<f64> },
@@ -472,6 +684,9 @@ enum Condition {
     BlockStateProperty(Vec<(String, String)>),
     /// `entity_properties` reduzido ao que sabemos responder.
     Entity { on_fire: Option<bool>, is_attacker: bool },
+    SlimeSize{min:u8,max:u8},
+    #[cfg(feature="experimental-jukebox-loot")]
+    EntityType{subject:EntitySubject,types:Vec<String>},
     /// Nunca verdadeiro no nosso universo (ex.: dano de fogo de
     /// encantamento que não temos), sem derrubar a tabela.
     Never,
@@ -486,16 +701,10 @@ impl Condition {
                 Some(_) => true,
             },
             Condition::RandomChance(p) => rng.chance(*p),
-            Condition::RandomChanceWithEnchantedBonus { unenchanted, table, enchantment } => {
+            Condition::RandomChanceWithEnchantedBonus { unenchanted, enchanted, enchantment } => {
                 let level = enchant_level(ctx, *enchantment);
-                let p = match table {
-                    Some(chances) if level > 0 => chances
-                        .get((level - 1) as usize)
-                        .copied()
-                        .unwrap_or_else(|| chances.last().copied().unwrap_or(*unenchanted)),
-                    _ => *unenchanted,
-                };
-                rng.chance(p)
+                rng.chance(enchanted.as_ref().map_or(*unenchanted,
+                    |curve| curve.for_level(level, *unenchanted)))
             }
             Condition::TableBonus { enchantment, chances } => {
                 let level = enchant_level(ctx, *enchantment) as usize;
@@ -524,6 +733,7 @@ impl Condition {
                     .iter()
                     .any(|(k, v)| k == key && v == value)
             }),
+            Condition::SlimeSize{min,max}=>ctx.slime_size.is_some_and(|n|n>=*min&&n<=*max),
             Condition::Entity { on_fire, is_attacker } => {
                 if *is_attacker && !ctx.has_entity {
                     return false;
@@ -532,6 +742,14 @@ impl Condition {
                     Some(expected) => ctx.on_fire == *expected,
                     None => ctx.has_entity,
                 }
+            }
+            #[cfg(feature="experimental-jukebox-loot")]
+            Condition::EntityType{subject,types}=>{
+                let actor=match subject{
+                    EntitySubject::Attacker=>ctx.damage.attacker,
+                    EntitySubject::DirectAttacker=>ctx.damage.direct,
+                };
+                actor.is_some_and(|a|types.binary_search_by(|s|s.as_str().cmp(a.vanilla_type())).is_ok())
             }
             Condition::Never => false,
         }
@@ -560,7 +778,7 @@ fn enchant_kind(id: &str) -> EnchantKind {
 enum LootFunction {
     SetCount(NumberProvider, bool), // provider, add
     ApplyBonus { enchantment: EnchantKind, formula: BonusFormula },
-    EnchantedCountIncrease { enchantment: EnchantKind, count: NumberProvider },
+    EnchantedCountIncrease { enchantment: EnchantKind, count: NumberProvider, limit:Option<i64> },
     ExplosionDecay,
     FurnaceSmelt,
     LimitCount { min: Option<i64>, max: Option<i64> },
@@ -583,6 +801,10 @@ enum EntryKind {
     Empty,
     /// Tag resolvida por completo: escolhe um membro uniforme.
     Tag(Vec<ItemId>),
+    #[cfg(feature="experimental-jukebox-loot")]
+    TagExpanded(Vec<ItemId>),
+    #[cfg(feature="experimental-jukebox-loot")]
+    TagAll(Vec<ItemId>),
     Nested(Box<LootTable>),
     Alternatives(Vec<LootEntry>),
     Group(Vec<LootEntry>),
@@ -684,7 +906,7 @@ impl LootTable {
                 let total_weight: i64 = eligible
                     .iter()
                     .map(|entry| entry.effective_weight(ctx))
-                    .sum();
+                    .fold(0,i64::saturating_add);
                 if total_weight <= 0 {
                     continue;
                 }
@@ -709,7 +931,10 @@ impl LootTable {
 impl LootEntry {
     fn effective_weight(&self, ctx: &LootContext) -> i64 {
         let luck = enchant_level(ctx, EnchantKind::Looting) as i64;
-        (self.weight + self.quality * luck).max(0)
+        let base=self.weight.saturating_add(self.quality.saturating_mul(luck)).max(0);
+        #[cfg(feature="experimental-jukebox-loot")]
+        if let EntryKind::TagExpanded(items)=&self.kind{return base.saturating_mul(items.len() as i64);}
+        base
     }
 
     fn produce(
@@ -729,6 +954,15 @@ impl LootEntry {
                     stacks.push((items[index], 1));
                 }
             }
+            #[cfg(feature="experimental-jukebox-loot")]
+            EntryKind::TagExpanded(items)=>{
+                if !items.is_empty(){
+                    let index=rng.range_i64(0,items.len() as i64-1) as usize;
+                    stacks.push((items[index],1));
+                }
+            }
+            #[cfg(feature="experimental-jukebox-loot")]
+            EntryKind::TagAll(items)=>stacks.extend(items.iter().map(|&id|(id,1))),
             EntryKind::Nested(table) => table.roll_into(ctx, rng, smelt, &mut stacks),
             EntryKind::Alternatives(children) => {
                 for child in children {
@@ -779,10 +1013,20 @@ fn apply_functions(
             }
             LootFunction::ApplyBonus { enchantment, formula } => {
                 let level = enchant_level(ctx, *enchantment) as i64;
-                if level <= 0 {
+                let allow_base = if *enchantment == EnchantKind::Fortune
+                    && matches!(formula, BonusFormula::BinomialWithBonusCount { .. })
+                {
+                    ctx.zero_fortune_binomial_item
+                } else {
+                    None
+                };
+                if level == 0 && allow_base.is_none() {
                     continue;
                 }
                 for stack in stacks.iter_mut() {
+                    if level == 0 && allow_base != Some(stack.0) {
+                        continue;
+                    }
                     stack.1 = match formula {
                         BonusFormula::OreDrops => {
                             // Vanilla: multiplicador 1 com p=2/(L+2),
@@ -803,13 +1047,14 @@ fn apply_functions(
                     };
                 }
             }
-            LootFunction::EnchantedCountIncrease { enchantment, count } => {
+            LootFunction::EnchantedCountIncrease { enchantment, count, limit } => {
                 let level = enchant_level(ctx, *enchantment) as f64;
                 if level <= 0.0 {
                     continue;
                 }
                 for stack in stacks.iter_mut() {
                     stack.1 += (count.roll(rng) * level).round() as i64;
+                    if let Some(limit)=limit{stack.1=stack.1.min(*limit);}
                 }
             }
             LootFunction::ExplosionDecay => {
@@ -914,18 +1159,26 @@ impl Converter<'_> {
                 json.get("chance").and_then(|v| v.as_f64()).unwrap_or(0.0),
             ),
             "random_chance_with_enchanted_bonus" => {
-                let table = match json.get("enchanted_chance") {
-                    Some(Json::Arr(values)) => Some(
-                        values.iter().filter_map(|v| v.as_f64()).collect::<Vec<f64>>(),
-                    ),
-                    _ => None,
+                let enchanted = match json.get("enchanted_chance") {
+                    Some(Json::Arr(values)) => Some(EnchantedChance::Table(
+                        values.iter().map(|v| v.as_f64().filter(|v| v.is_finite())
+                            .ok_or("chance encantada inválida")).collect::<Result<_, _>>()?,
+                    )),
+                    Some(value) if value.get("type").and_then(|v| v.as_str())
+                        .map(strip_namespace) == Some("linear") => {
+                        let number = |key| value.get(key).and_then(|v| v.as_f64())
+                            .filter(|v| v.is_finite()).ok_or("chance linear inválida");
+                        Some(EnchantedChance::Linear {
+                            base: number("base")?, per_extra: number("per_level_above_first")?,
+                        })
+                    }
+                    Some(_) => return Err("chance encantada sem conversor".into()),
+                    None => None,
                 };
                 Condition::RandomChanceWithEnchantedBonus {
-                    unenchanted: json
-                        .get("unenchanted_chance")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.0),
-                    table,
+                    unenchanted: json.get("unenchanted_chance").and_then(|v| v.as_f64())
+                        .filter(|v| v.is_finite()).ok_or("chance sem encantamento inválida")?,
+                    enchanted,
                     enchantment: enchant_kind(
                         json.get("enchantment").and_then(|v| v.as_str()).unwrap_or(""),
                     ),
@@ -977,6 +1230,38 @@ impl Converter<'_> {
         }
     }
 
+    #[cfg(feature="experimental-jukebox-loot")]
+    fn entity_type_condition(&self,subject:EntitySubject,value:&Json)->Result<Condition,String>{
+        fn canonical(s:&str)->Option<&str>{
+            let s=s.strip_prefix("minecraft:").unwrap_or(s);
+            (!s.is_empty()&&s.len()<=128&&s.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'_'|b'-'|b'.'|b'/'))
+                &&!s.split('/').any(|p|p.is_empty()||p==".."||p==".")).then_some(s)
+        }
+        let ids:Vec<&str>=match value{
+            Json::Str(id)=>vec![id.as_str()],
+            Json::Arr(ids)=>ids.iter().map(|v|v.as_str().ok_or("tipo de entidade inválido".to_string())).collect::<Result<_,_>>()?,
+            _=>return Err("tipo de entidade não é id/tag/lista".into()),
+        };
+        if ids.is_empty()||ids.len()>128{return Err("lista de tipos de entidade vazia/grande".into());}
+        let mut types=Vec::new();
+        for id in ids{
+            if let Some(tag)=id.strip_prefix('#'){
+                let tag=canonical(tag).ok_or("tag de entidade inválida")?;
+                let resolved=self.resolver.tags.as_ref().and_then(|t|t.get("entity_type",tag))
+                    .ok_or_else(||format!("tag entity_type/{tag} ausente"))?;
+                if resolved.incomplete{return Err(format!("tag entity_type/{tag} incompleta"));}
+                if types.len().saturating_add(resolved.raw_ids.len())>1024{return Err("expansão de entidades acima do teto".into());}
+                for raw in &resolved.raw_ids{
+                    types.push(canonical(raw).ok_or("id cru de entidade inválido")?.to_owned());
+                }
+            }else{
+                types.push(canonical(id).ok_or("id de entidade inválido")?.to_owned());
+            }
+        }
+        types.sort();types.dedup();
+        if types.is_empty(){return Err("tag de entidade vazia".into());}
+        Ok(Condition::EntityType{subject,types})
+    }
     /// `entity_properties`: só aceitamos o que sabemos responder —
     /// presença de entidade (`this {}`) e `flags.is_on_fire`.
     /// Qualquer outra chave (equipamento, efeito, localização...)
@@ -984,19 +1269,60 @@ impl Converter<'_> {
     fn entity_condition(&self, json: &Json) -> Result<Condition, String> {
         let entity = json.get("entity").and_then(|v| v.as_str()).unwrap_or("this");
         let predicate = json.get("predicate");
+        #[cfg(feature="experimental-jukebox-loot")]
+        if predicate.is_some_and(|p|!matches!(p,Json::Obj(_))){return Err("predicado de entidade inválido".into());}
+        if entity=="this"{
+            if let Some(Json::Obj(fields))=predicate{
+                if fields.len()==1&&fields[0].0=="type_specific"{
+                    let Json::Obj(parts)=&fields[0].1 else{return Err("type_specific inválido".into());};
+                    if parts.len()!=2||fields[0].1.get("type").and_then(Json::as_str)!=Some("minecraft:slime"){return Err("type_specific sem equivalente".into());}
+                    let n=|j:&Json|j.as_f64().filter(|x|x.is_finite()&&x.fract()==0.&&(1. ..=127.).contains(x)).map(|x|x as u8).ok_or("tamanho slime inválido");
+                    let (min,max)=match fields[0].1.get("size"){
+                        Some(Json::Num(_))=>{let x=n(fields[0].1.get("size").unwrap())?;(x,x)},
+                        Some(Json::Obj(bounds))=>{
+                            if bounds.is_empty()||bounds.iter().any(|(k,_)|k!="min"&&k!="max")||bounds.len()>2{return Err("faixa slime inválida".into());}
+                            let min=fields[0].1.get("size").unwrap().get("min").map(n).transpose()?.unwrap_or(1);
+                            let max=fields[0].1.get("size").unwrap().get("max").map(n).transpose()?.unwrap_or(127);
+                            (min,max)
+                        },
+                        _=>return Err("size slime ausente".into()),
+                    };
+                    if min>max{return Err("faixa slime invertida".into());}
+                    return Ok(Condition::SlimeSize{min,max});
+                }
+            }
+        }
         let mut on_fire = None;
+        #[cfg(feature="experimental-jukebox-loot")]
+        let mut type_predicate=None;
         if let Some(Json::Obj(map)) = predicate {
+            #[cfg(feature="experimental-jukebox-loot")]
+            if map.iter().any(|(k,_)|k=="type")&&map.iter().map(|(k,_)|k).collect::<HashSet<_>>().len()!=map.len(){return Err("predicado de entidade duplicado".into());}
             for (key, value) in map {
                 match key.as_str() {
+                    #[cfg(feature="experimental-jukebox-loot")]
+                    "type"=>{
+                        let subject=match entity{
+                            "attacker"=>EntitySubject::Attacker,
+                            "direct_attacker"=>EntitySubject::DirectAttacker,
+                            _=>return Err(format!("entidade {entity} sem equivalente")),
+                        };
+                        type_predicate=Some(self.entity_type_condition(subject,value)?);
+                    }
                     "flags" => {
                         if let Json::Obj(flags) = value {
                             for (flag, flag_value) in flags {
                                 if flag == "is_on_fire" {
                                     on_fire = flag_value.as_bool();
+                                    #[cfg(feature="experimental-jukebox-loot")]
+                                    if on_fire.is_none(){return Err("flag is_on_fire inválida".into());}
                                 } else {
                                     return Err(format!("flag de entidade {flag} sem equivalente"));
                                 }
                             }
+                        }else{
+                            #[cfg(feature="experimental-jukebox-loot")]
+                            return Err("flags de entidade inválidas".into());
                         }
                     }
                     // Equipamento com encantamento que não temos
@@ -1015,6 +1341,11 @@ impl Converter<'_> {
                     }
                 }
             }
+        }
+        #[cfg(feature="experimental-jukebox-loot")]
+        if let Some(typed)=type_predicate{
+            if on_fire.is_some(){return Err("fogo do atacante sem equivalente".into());}
+            return Ok(typed);
         }
         match entity {
             // `this` na tabela de mob é o morto; em bloco, quem
@@ -1039,6 +1370,41 @@ impl Converter<'_> {
         let Some(predicate) = json.get("predicate") else {
             return Err("damage_source_properties sem predicate".into());
         };
+        // Frog is not a modeled source yet. Official slime/magma loot
+        // contains a frog-only branch; refuse unknown fields and only mark
+        // precisely the absent frog/variant predicate as impossible.
+        if let Json::Obj(root)=predicate{
+            if root.len()==1&&root[0].0=="source_entity"{
+                let entity=&root[0].1;
+                if entity.get("type").and_then(Json::as_str)==Some("minecraft:frog"){
+                    if let Json::Obj(fields)=entity{
+                        if fields.len()==1{return Ok(Condition::Never);}
+                        if fields.len()==2&&entity.get("type_specific").is_some_and(|v|
+                            matches!(v,Json::Obj(p)if p.len()==2&&v.get("type").and_then(Json::as_str)==Some("minecraft:frog")
+                            &&matches!(v.get("variant").and_then(Json::as_str),Some("minecraft:warm"|"minecraft:cold"|"minecraft:temperate")))){
+                            return Ok(Condition::Never);
+                        }
+                    }
+                }
+            }
+        }
+        #[cfg(feature="experimental-jukebox-loot")]
+        if let Json::Obj(map)=predicate{
+            // Suporta somente causa efetivamente modelada. Outras
+            // propriedades do dano não viram equivalentes aproximados.
+            if !map.is_empty()&&map.iter().all(|(k,_)|matches!(k.as_str(),"source_entity"|"direct_entity")){
+                if map.len()>2||map.iter().map(|(k,_)|k).collect::<HashSet<_>>().len()!=map.len(){return Err("causa duplicada".into());}
+                let mut terms=Vec::new();
+                for (key,value) in map{
+                    let Json::Obj(entity)=value else{return Err("predicado da causa inválido".into());};
+                    if entity.len()!=1{return Err("predicado da causa sem equivalente".into());}
+                    let typed=value.get("type").ok_or("causa sem tipo")?;
+                    let subject=if key=="source_entity"{EntitySubject::Attacker}else{EntitySubject::DirectAttacker};
+                    terms.push(self.entity_type_condition(subject,typed)?);
+                }
+                return Ok(Condition::AllOf(terms));
+            }
+        }
         let text = format!("{predicate:?}");
         if text.contains("fire_aspect") || text.contains("smelts_loot") {
             Ok(Condition::Never)
@@ -1111,6 +1477,8 @@ impl Converter<'_> {
     /// inteira cai no fallback).
     fn tag_items(&self, tag: &str) -> Result<HashSet<ItemId>, String> {
         let name = strip_namespace(tag);
+        #[cfg(feature="experimental-jukebox-loot")]
+        if tag.contains(':')&&!tag.starts_with("minecraft:"){return Err("namespace da tag item não suportado".into());}
         let bake = self
             .resolver
             .tags
@@ -1119,6 +1487,8 @@ impl Converter<'_> {
         let resolved = bake
             .get("item", name)
             .ok_or_else(|| format!("tag item/{name} ausente"))?;
+        #[cfg(feature="experimental-jukebox-loot")]
+        if resolved.incomplete{return Err(format!("tag item/{name} incompleta"));}
         if resolved.unmapped > 0 {
             return Err(format!(
                 "tag item/{name} tem {} valores sem equivalente",
@@ -1195,6 +1565,7 @@ impl Converter<'_> {
                     json.get("enchantment").and_then(|v| v.as_str()).unwrap_or(""),
                 ),
                 count: self.number(json.get("count"))?,
+                limit:json.get("limit").and_then(|v|v.as_f64()).map(|v|v.round()as i64).filter(|&v|v>0),
             },
             "explosion_decay" => LootFunction::ExplosionDecay,
             "furnace_smelt" => LootFunction::FurnaceSmelt,
@@ -1234,14 +1605,52 @@ impl Converter<'_> {
             .and_then(|v| v.as_str())
             .map(strip_namespace)
             .ok_or("entrada sem tipo")?;
+        // Resolve constant, unconditional PotionContents at bake time.
+        // Unknown/custom/conditional tipped arrows remain unsupported rather
+        // than silently becoming a regular arrow or losing their metadata.
+        let tipped=kind_id=="item"&&json.get("name").and_then(Json::as_str).is_some_and(|id|strip_namespace(id)=="tipped_arrow");
+        let mut tipped_functions=None;
+        let tipped_item=if tipped{
+            let Some(Json::Arr(functions))=json.get("functions")else{return Err("tipped_arrow sem set_potion".into());};
+            let mut potion=None;let mut other=Vec::new();
+            for f in functions{
+                if f.get("function").and_then(Json::as_str).is_some_and(|id|strip_namespace(id)=="set_potion"){
+                    if potion.is_some()||f.get("conditions").is_some(){return Err("set_potion dinamica/duplicada".into());}
+                    potion=f.get("id").and_then(Json::as_str).and_then(crate::tipped_arrow::item_for_key);
+                    if potion.is_none(){return Err("pocao tipped desconhecida".into());}
+                }else{other.push(f.clone());}
+            }
+            tipped_functions=Some(Json::Arr(other));
+            Some(potion.ok_or("tipped_arrow sem conteudo")?)
+        }else{None};
         let kind = match kind_id {
             "item" => {
                 let id = json.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                let item = self
-                    .resolver
-                    .item(id)
-                    .ok_or_else(|| format!("item {} sem equivalente", strip_namespace(id)))?;
-                EntryKind::Item(item)
+                if let Some(item)=tipped_item.or_else(||self.resolver.item(id)){EntryKind::Item(item)}
+                else{
+                    // In the local magma cube table, frog-only lamps are
+                    // unreachable until frog actors/variants exist. Leave
+                    // their exact Never condition attached, not an
+                    // equivalent item or a dropped condition.
+                    let expected=match strip_namespace(id){
+                        "pearlescent_froglight"=>Some("minecraft:warm"),
+                        "verdant_froglight"=>Some("minecraft:cold"),
+                        "ochre_froglight"=>Some("minecraft:temperate"),_=>None,
+                    };
+                    let frog_only=expected.is_some_and(|variant| matches!(json.get("conditions"),Some(Json::Arr(terms)) if terms.iter().any(|t|{
+                        let Some(p)=t.get("predicate")else{return false;};
+                        let Some(source)=p.get("source_entity")else{return false;};
+                        t.get("condition").and_then(Json::as_str)==Some("minecraft:damage_source_properties")
+                            &&matches!(p,Json::Obj(entries)if entries.len()==1)
+                            &&matches!(source,Json::Obj(entries)if entries.len()==2)
+                            &&source.get("type").and_then(Json::as_str)==Some("minecraft:frog")
+                            &&source.get("type_specific").is_some_and(|v|matches!(v,Json::Obj(entries)if entries.len()==2)
+                                &&v.get("type").and_then(Json::as_str)==Some("minecraft:frog")
+                                &&v.get("variant").and_then(Json::as_str)==Some(variant))
+                    })));
+                    if !frog_only{return Err(format!("item {} sem equivalente",strip_namespace(id)));}
+                    EntryKind::Empty
+                }
             }
             "empty" => EntryKind::Empty,
             "tag" => {
@@ -1251,6 +1660,16 @@ impl Converter<'_> {
                 if items.is_empty() {
                     return Err(format!("tag {} vazia para nós", strip_namespace(name)));
                 }
+                #[cfg(feature="experimental-jukebox-loot")]
+                {
+                    match json.get("expand"){
+                        Some(Json::Bool(true))=>EntryKind::TagExpanded(items),
+                        Some(Json::Bool(false))=>EntryKind::TagAll(items),
+                        Some(_)=>return Err("expand de tag inválido".into()),
+                        None=>EntryKind::Tag(items),
+                    }
+                }
+                #[cfg(not(feature="experimental-jukebox-loot"))]
                 EntryKind::Tag(items)
             }
             "loot_table" => {
@@ -1298,7 +1717,7 @@ impl Converter<'_> {
                 .unwrap_or(0.0)
                 .round() as i64,
             conditions: self.conditions(json.get("conditions"))?,
-            functions: self.functions(json.get("functions"))?,
+            functions: self.functions(tipped_functions.as_ref().or_else(||json.get("functions")))?,
         })
     }
 
@@ -1349,8 +1768,10 @@ impl NumberProvider {
 /// Quem não está aqui usa o drop próprio (fallback), contado.
 #[derive(Clone, Debug, Default)]
 pub struct LootBake {
+    pub fishing_fish: Option<crate::fishing::FishWeights>,
     pub by_block: HashMap<BlockId, LootTable>,
     pub by_mob: HashMap<MobKind, LootTable>,
+    pub shulker: Option<LootTable>,
     pub by_chest: HashMap<ChestLootKind, LootTable>,
     pub files_seen: usize,
     pub blocks_mapped: usize,
@@ -1362,6 +1783,8 @@ pub struct LootBake {
     pub chests_mapped: usize,
     pub chests_converted: usize,
     pub chests_fallback: usize,
+    /// Diagnóstico específico do baú, mesmo quando a amostra global lota.
+    pub chest_fallback_reasons: HashMap<ChestLootKind, String>,
     /// Amostra de motivos de fallback (`diamond_ore: ...`), para o
     /// log dizer exatamente o que ficou próprio e por quê.
     pub fallback_reasons: Vec<String>,
@@ -1381,7 +1804,7 @@ impl LootBake {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.by_block.is_empty() && self.by_mob.is_empty() && self.by_chest.is_empty()
+        self.fishing_fish.is_none() && self.by_block.is_empty() && self.by_mob.is_empty() && self.by_chest.is_empty() && self.shulker.is_none()
     }
 }
 
@@ -1413,6 +1836,13 @@ pub(crate) fn bake_loot(files: &[(String, Vec<u8>)], resolver: &IdResolver) -> L
             bake.fallback_reasons.push(format!("{label}: {why}"));
         }
     };
+
+    if let Some(json) = raw.get("gameplay/fishing/fish") {
+        bake.fishing_fish = crate::fishing::FishWeights::from_local_table(json);
+        if bake.fishing_fish.is_none() {
+            reason(&mut bake, "gameplay/fishing/fish", "formato de espécies incompatível".into());
+        }
+    }
 
     // Blocos: variantes do mesmo id compartilham a conversão.
     let mut converted_by_id: HashMap<&'static str, Option<LootTable>> = HashMap::new();
@@ -1477,6 +1907,21 @@ pub(crate) fn bake_loot(files: &[(String, Vec<u8>)], resolver: &IdResolver) -> L
         }
     }
 
+    // A sentinela é ancorada e não pertence ao enum de mobs móveis.
+    const SHULKER: &str = "entities/shulker";
+    bake.mobs_mapped += 1;
+    match raw.get(SHULKER).ok_or_else(|| "sem arquivo de loot".into())
+        .and_then(|json| convert_table(json, resolver, &raw)) {
+        Ok(table) => {
+            bake.shulker = Some(table);
+            bake.mobs_converted += 1;
+        }
+        Err(why) => {
+            reason(&mut bake, SHULKER, why);
+            bake.mobs_fallback += 1;
+        }
+    }
+
     for chest in ALL_CHESTS {
         bake.chests_mapped += 1;
         let key = chest.vanilla_id().to_string();
@@ -1487,15 +1932,117 @@ pub(crate) fn bake_loot(files: &[(String, Vec<u8>)], resolver: &IdResolver) -> L
                     bake.chests_converted += 1;
                 }
                 Err(why) => {
+                    bake.chest_fallback_reasons.insert(chest, why.clone());
                     reason(&mut bake, &key, why);
                     bake.chests_fallback += 1;
                 }
             },
             None => {
+                bake.chest_fallback_reasons.insert(chest, "sem arquivo de loot".into());
                 reason(&mut bake, &key, "sem arquivo de loot".into());
                 bake.chests_fallback += 1;
             }
         }
     }
     bake
+}
+
+#[cfg(test)]
+mod shulker_loot_tests {
+    use super::*;
+    use crate::item::ITEM_SHULKER_SHELL;
+
+    #[test]
+    fn shulker_casco_registrado_e_fallback_sem_saque() {
+        let registry = ItemRegistry::new();
+        assert_eq!(registry.get(ITEM_SHULKER_SHELL).unwrap().max_stack, 64);
+        let count = (0..8192).filter(|&seed| shulker_shell_fallback(&LootContext::new(seed))).count();
+        assert!((3890..4302).contains(&count), "{count}");
+    }
+
+    #[test]
+    fn shulker_bake_aceita_curva_linear_sem_ignorar_nivel() {
+        // Fixture original de teste, com probabilidades extremas
+        // para mostrar comportamento sem depender de amostra aleatória.
+        let fixture = |provider: &str| format!(r#"{{
+            "pools": [{{
+                "rolls": 1,
+                "conditions": [{{
+                    "condition": "minecraft:random_chance_with_enchanted_bonus",
+                    "enchantment": "minecraft:looting", "unenchanted_chance": 0,
+                    "enchanted_chance": {provider}
+                }}],
+                "entries": [{{ "type": "minecraft:item", "name": "minecraft:shulker_shell" }}]
+            }}]
+        }}"#);
+        let data = |p| bake_loot(&[("entities/shulker".into(), fixture(p).into_bytes())], &IdResolver::new());
+        let linear = data(r#"{"type":"minecraft:linear","base":0,"per_level_above_first":1}"#);
+        let table = linear.shulker.as_ref().unwrap();
+        let registry = ItemRegistry::new();
+        let mut ctx = LootContext::new(7);
+        for level in [0, 1] {
+            ctx.looting = level;
+            assert!(table.roll(&ctx, &registry, &|_| None).is_empty());
+        }
+        ctx.looting = 2;
+        let rolled = table.roll(&ctx, &registry, &|_| None);
+        assert_eq!(rolled.len(), 1);
+        assert_eq!((rolled[0].item, rolled[0].count), (ITEM_SHULKER_SHELL, 1));
+        assert!(data(r#"{"type":"minecraft:unsupported","base":1}"#).shulker.is_none());
+        assert!(data(r#"{"type":"minecraft:linear","base":1}"#).shulker.is_none());
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requer o JAR local original; nenhum dado externo é embutido"]
+fn shulker_audita_probabilidade_no_jar_local() {
+    use crate::item::ITEM_SHULKER_SHELL;
+    let path = std::env::var_os("TECHCRAFT_JAVA_REF").expect("caminho local do JAR");
+    let data = crate::vanilla_data::load_from_path(std::path::Path::new(&path)).unwrap();
+    let table = data.loot.shulker.as_ref().expect("tabela inteira convertida");
+    let registry = ItemRegistry::new();
+    const N: u64 = 65536;
+    let mut counts = [0u64; 4];
+    for (level, count) in counts.iter_mut().enumerate() {
+        for seed in 0..N {
+            let mut ctx = LootContext::new(seed);
+            ctx.looting = level as u8;
+            let rolled = data.roll_loot(table, &ctx, &registry);
+            assert!(rolled.len() <= 1);
+            if let Some(stack) = rolled.first() {
+                assert_eq!((stack.item, stack.count), (ITEM_SHULKER_SHELL, 1));
+                *count += 1;
+            }
+            if level == 0 {
+                assert_eq!(!rolled.is_empty(), shulker_shell_fallback(&ctx));
+            }
+        }
+    }
+    let probs = [0.5, 0.5625, 0.625, 0.6875];
+    for (n, p) in counts.into_iter().zip(probs) {
+        assert!((n as f64 / N as f64 - p).abs() < 0.012);
+    }
+    println!("amostra de {N} sementes por nível: {counts:?}");
+}
+
+#[cfg(test)]
+#[test]
+fn enchanted_golden_apple_local_loot_only_no_invented_fallback(){
+    use crate::item::ITEM_ENCHANTED_GOLDEN_APPLE;
+    let fixture=br#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:enchanted_golden_apple"}]}]}"#;
+    let registry=ItemRegistry::new();
+    let absent=bake_loot(&[],&IdResolver::new());assert!(absent.chest_table(ChestLootKind::DesertTemple).is_none());
+    let raw=[("chests/desert_pyramid".into(),fixture.to_vec())];
+    let mut resolver=IdResolver::new();
+    assert!(bake_loot(&raw,&resolver).chest_table(ChestLootKind::DesertTemple).is_none());
+    // Injeção explícita somente no teste; nunca no resolvedor de mundos comuns.
+    resolver.by_vanilla_id.insert("enchanted_golden_apple".into(),"maca dourada encantada");
+    let baked=bake_loot(&raw,&resolver);
+    let table=baked.chest_table(ChestLootKind::DesertTemple).unwrap();
+    for seed in 0..32{
+        assert_eq!(table.roll(&LootContext::new(seed),&registry,&|_|None),vec![ItemStack::new(&registry,ITEM_ENCHANTED_GOLDEN_APPLE,1)]);
+    }
+    assert!(baked.chest_table(ChestLootKind::ShipwreckSupply).is_none());
+    println!("ENCHANTED_GOLDEN_APPLE_LOOT_OK fixture=32 absent=2 normal_disabled=1 no_fallback=1");
 }
