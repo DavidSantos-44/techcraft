@@ -894,6 +894,17 @@ impl World {
         c.exchange_light(&mut light);Some(true)
     }
 
+    // Canonical queue notifies even equal light. Swap is identical
+    // to compare+publish in all visible state: exchange_light only
+    // swaps Vecs, does not touch dirty, raw stamp or revision.
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_publish_fluid_light_swap(&mut self,pos:ChunkPos,mut light:(Vec<u8>,Vec<u8>))->Option<()>{
+        if self.dimension!=Dimension::Overworld{return None;}
+        let c=self.chunks.get_mut(&pos)?;
+        if light.0.len()!=c.blocks().len()||light.1.len()!=c.blocks().len(){return None;}
+        c.exchange_light(&mut light);Some(())
+    }
+
     #[cfg(all(test,feature="experimental-natural-springs"))]
     pub(crate) fn qa_publish_departure_light(&mut self,pos:ChunkPos,mut lights:Vec<(ChunkPos,(Vec<u8>,Vec<u8>))>)->bool{
         if self.dimension!=Dimension::Overworld||self.chunk(pos).is_none_or(|c|c.edited){return false;}

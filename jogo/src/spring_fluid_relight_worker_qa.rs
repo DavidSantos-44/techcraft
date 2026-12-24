@@ -98,10 +98,17 @@ struct Stage{identity:Identity,epoch:u64,pos:ChunkPos,witnesses:[Witness;5],ligh
 impl Stage{
     // False/None means keep pending or discard missing target by caller.
     // No writes on rejected identity, order, or any stale witness.
+    fn valid(&self,identity:Identity,epoch:u64,expected:ChunkPos,world:&World)->bool{
+        identity==self.identity&&epoch==self.epoch&&expected==self.pos&&valid_world(identity,world)
+            &&self.witnesses.iter().all(|w|w.matches(world))
+    }
     fn commit(self,identity:Identity,epoch:u64,expected:ChunkPos,world:&mut World)->Option<bool>{
-        if identity!=self.identity||epoch!=self.epoch||expected!=self.pos||!valid_world(identity,world)
-            ||self.witnesses.iter().any(|w|!w.matches(world)){return None;}
+        if !self.valid(identity,epoch,expected,world){return None;}
         world.qa_publish_fluid_light(self.pos,self.light)
+    }
+    fn commit_swap(self,identity:Identity,epoch:u64,expected:ChunkPos,world:&mut World)->Option<()>{
+        if !self.valid(identity,epoch,expected,world){return None;}
+        world.qa_publish_fluid_light_swap(self.pos,self.light)
     }
 }
 fn run_capture(mut cap:Capture,cache:&mut Cache,world:&World,frame:&mut Vec<f64>,copies:&mut usize)->Batch{
@@ -126,7 +133,9 @@ fn canonical_fluid_worker_batch_seed7_full169(){
     let mut reference=World::spring_probe_from_chunks(7,live.chunks().cloned().collect());
     reference.relight_positions(&positions);
 
-    for reset_light in [false,true]{
+    let metadata:Vec<_>=positions.iter().map(|&p|{let c=live.chunk(p).unwrap();(p,c.dirty,c.edited,live.external_light_revision(p))}).collect();
+    let mut timings=[[0.;2];2];
+    for (case,reset_light) in [false,true].into_iter().enumerate(){for (mode,swap) in [false,true].into_iter().enumerate(){
         // A/B correctness oracle outside measured commit. In second
         // pass, adversarial stale channels require real exchanges.
         if reset_light{for &p in &positions{
@@ -147,8 +156,10 @@ fn canonical_fluid_worker_batch_seed7_full169(){
             while !batch.finals.is_empty(){
                 let mut checked=Vec::with_capacity(4);let t=Instant::now();
                 for _ in 0..4{let Some(stage)=batch.finals.pop_front()else{break;};let expected=*fifo.front().unwrap();
-                    assert_eq!(stage.pos,expected);let result=stage.commit(id,1,expected,&mut live).expect("snapshot estável");
-                    changed+=usize::from(result);published+=1;fifo.pop_front();checked.push(expected);
+                    assert_eq!(stage.pos,expected);
+                    if swap{stage.commit_swap(id,1,expected,&mut live).expect("snapshot estável swap");}
+                    else{changed+=usize::from(stage.commit(id,1,expected,&mut live).expect("snapshot estável compare"));}
+                    published+=1;fifo.pop_front();checked.push(expected);
                 }
                 // Do not charge test oracle full-array comparisons to
                 // runtime commit. Keep the exact same equality asserts.
@@ -159,12 +170,16 @@ fn canonical_fluid_worker_batch_seed7_full169(){
                 backlogs.push(fifo.len()as f64);
             }
         }
-        assert_eq!(published,169);assert_eq!(changed,expected_changed);assert!(fifo.is_empty()&&cache.peak<=CAP&&cache.hits>0&&copies==cache.misses);
+        assert_eq!(published,169);if !swap{assert_eq!(changed,expected_changed);}assert!(fifo.is_empty()&&cache.peak<=CAP&&cache.hits>0&&copies==cache.misses);
         for c in live.chunks(){let b=reference.chunk(c.pos).unwrap();assert!(c.blocks()==b.blocks()&&c.sky_light()==b.sky_light()&&c.block_light()==b.block_light());}
         for (&p,&id) in &footprint{assert_eq!(live.get_block(p),id);}
+        for &(p,dirty,edited,rev) in &metadata{let c=live.chunk(p).unwrap();assert_eq!((c.dirty,c.edited,live.external_light_revision(p)),(dirty,edited,rev));}
         let cap95=pct(&mut captures,95);let cap_max=pct(&mut captures,100);let commit95=pct(&mut commits,95);let commit_max=pct(&mut commits,100);let worker95=pct(&mut workers,95);let backlog95=pct(&mut backlogs,95);
-        println!("SPRING_FLUID_WORKER_BATCH_OK chunks=169 reset_light={reset_light} writes={} published={published} changed={changed} fifo=1 exact=1 copy_limit=1 copies={copies} cache_hits={} cache_peak={} evictions={} capture_frames={} capture_p95_ms={cap95:.4} capture_max_ms={cap_max:.4} commit_frames={} commit_p95_ms={commit95:.4} commit_max_ms={commit_max:.4} batches={} worker_p95_ms={worker95:.4} backlog_p95={backlog95:.0} final_backlog=0 test_only=1",footprint.len(),cache.hits,cache.peak,cache.evictions,captures.len(),commits.len(),workers.len());
-    }
+        timings[case][mode]=commit95;
+        let payload_bytes=169*crate::chunk::WORLD_HEIGHT as usize*crate::chunk::CHUNK_SIZE as usize*crate::chunk::CHUNK_SIZE as usize*2;
+        println!("SPRING_FLUID_WORKER_SWAP_AB chunks=169 reset_light={reset_light} swap={swap} writes={} published={published} changed_oracle={expected_changed} payload_bytes={payload_bytes} fifo=1 exact=1 copy_limit=1 copies={copies} cache_hits={} cache_peak={} evictions={} capture_frames={} capture_p95_ms={cap95:.4} capture_max_ms={cap_max:.4} commit_frames={} commit_p95_ms={commit95:.4} commit_max_ms={commit_max:.4} batches={} worker_p95_ms={worker95:.4} backlog_p95={backlog95:.0} final_backlog=0 test_only=1",footprint.len(),cache.hits,cache.peak,cache.evictions,captures.len(),commits.len(),workers.len());
+    }}
+    println!("SPRING_FLUID_WORKER_SWAP_AB_OK exact=1 metadata=1 notifications=169 natural_compare_p95={:.4} natural_swap_p95={:.4} dense_compare_p95={:.4} dense_swap_p95={:.4} natural_budget_ok={} dense_budget_ok={}",timings[0][0],timings[0][1],timings[1][0],timings[1][1],u8::from(timings[0][1]<=0.5),u8::from(timings[1][1]<=0.5));
 }
 
 #[test]
@@ -180,19 +195,19 @@ fn canonical_fluid_worker_batch_stale_order_and_source_removal(){
     let before=take(&mut cache,&w,&mut frames,&mut copies);
     w.ensure_chunk(neighbor).set(0,230,8,AIR); // silent direct raw edit, revision can be unchanged
     assert_eq!(w.get_light(watch).1,14);
-    assert_eq!(before.commit(id,1,pos,&mut w),None);assert_eq!(w.get_light(watch).1,14);
+    assert_eq!(before.commit_swap(id,1,pos,&mut w),None);assert_eq!(w.get_light(watch).1,14);
     let fresh=take(&mut cache,&w,&mut frames,&mut copies);
-    assert_eq!(fresh.commit(id,1,pos,&mut w),Some(true));assert_eq!(w.get_light(watch).1,0);
+    assert_eq!(fresh.commit_swap(id,1,pos,&mut w),Some(()));assert_eq!(w.get_light(watch).1,0);
     let stage=take(&mut cache,&w,&mut frames,&mut copies);let mut other=id;other.world+=1;
-    assert_eq!(stage.commit(other,1,pos,&mut w),None);
-    let stage=take(&mut cache,&w,&mut frames,&mut copies);assert_eq!(stage.commit(id,2,pos,&mut w),None);
-    let stage=take(&mut cache,&w,&mut frames,&mut copies);assert_eq!(stage.commit(id,1,neighbor,&mut w),None);
+    assert_eq!(stage.commit_swap(other,1,pos,&mut w),None);
+    let stage=take(&mut cache,&w,&mut frames,&mut copies);assert_eq!(stage.commit_swap(id,2,pos,&mut w),None);
+    let stage=take(&mut cache,&w,&mut frames,&mut copies);assert_eq!(stage.commit_swap(id,1,neighbor,&mut w),None);
     let stage=take(&mut cache,&w,&mut frames,&mut copies);w.ensure_chunk(pos).set(8,230,8,STONE);
-    assert_eq!(stage.commit(id,1,pos,&mut w),None);assert_eq!(w.get_block(IVec3::new(8,230,8)),STONE);
+    assert_eq!(stage.commit_swap(id,1,pos,&mut w),None);assert_eq!(w.get_block(IVec3::new(8,230,8)),STONE);
     let stage=take(&mut cache,&w,&mut frames,&mut copies);w.remove_chunk(neighbor);
-    assert_eq!(stage.commit(id,1,pos,&mut w),None);
+    assert_eq!(stage.commit_swap(id,1,pos,&mut w),None);
     let stage=take(&mut cache,&w,&mut frames,&mut copies);let mut recreated=Chunk::new(neighbor);recreated.edited=true;w.insert_chunk(recreated);
-    assert_eq!(stage.commit(id,1,pos,&mut w),None);
-    let fresh=take(&mut cache,&w,&mut frames,&mut copies);assert!(fresh.commit(id,1,pos,&mut w).is_some());
+    assert_eq!(stage.commit_swap(id,1,pos,&mut w),None);
+    let fresh=take(&mut cache,&w,&mut frames,&mut copies);assert!(fresh.commit_swap(id,1,pos,&mut w).is_some());
     println!("SPRING_FLUID_WORKER_STALE_OK source14to0=1 quiet=1 identity=1 epoch=1 fifo=1 target_edit=1 absent=1 replacement=1 cache_hits={} no_partial=1",cache.hits);
 }

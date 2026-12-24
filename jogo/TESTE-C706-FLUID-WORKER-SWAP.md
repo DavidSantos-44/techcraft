@@ -1,0 +1,3 @@
+# QA A/B publicação canônica sem comparação redundante
+
+`exchange_light` somente troca dois Vec; não modifica dirty, edited, raw stamp, external revision. Mesma notificação conservadora FIFO, mesmos bytes e validação. Compare antiga e swap unconditional em duas condições naturais/169 canais resetados, mesmas 169 publicações e oracle externo intacto, asserts metadata/revisions, negativos stale com swap. Timing inclui commit/FIFO mas não oracle. Não altera solver/budget/default/normal; App candidato só se ambos P95 <=0,5ms e ganho estrutural em unchanged. Changed é oracle de diferença de bytes, nunca inferido de swap.
