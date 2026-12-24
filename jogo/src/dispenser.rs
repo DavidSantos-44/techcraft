@@ -292,7 +292,7 @@ pub fn projectile(item:ItemId,p:IVec3,facing:u8,random:u64)->Option<crate::endga
     if item==crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL{
         shot.arrow_pickup=Some(crate::item::ItemStack{item,count:1,durability:None,
             enchants:crate::enchant::EnchantSet::new(),name:None,trim:None,
-            shulker_box:None,hive_payload:None,fish_bucket_health:None});
+            shulker_box:None,hive_payload:None,fish_bucket_health:None, #[cfg(feature="qa-item-components-live")] components:crate::item::ItemComponents::EMPTY});
     }
     // The owner is a block, never a creative player.
     shot.creative_owner=false;

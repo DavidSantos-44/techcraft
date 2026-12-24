@@ -66,6 +66,12 @@ fn main() {
     }
     #[cfg(feature="qa-stonecutter-runtime")]
     if let Err(reason)=jogo_voxel::stonecutter_station_qa::initialize_runtime(){eprintln!("STONECUTTER_RUNTIME_REFUSED {reason}");std::process::exit(1);}
+    #[cfg(feature="qa-feather-runtime-room")]
+    if args.len()==1 && args[0]=="--techcraft-qa-feather-probe"{
+        let result=jogo_voxel::render::feather_room_process_probe();
+        if let Err(e)=result{eprintln!("FEATHER_RUNTIME_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
     #[cfg(feature="qa-pearl-runtime")]
     if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-qa-pearl-probe")]){
         if let Err(e)=jogo_voxel::render::pearl_process_probe(){

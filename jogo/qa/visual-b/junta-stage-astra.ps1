@@ -3,12 +3,13 @@
 # The caller must build both executables from the same SourceCommit.
 function Join-AstraPreviewStage(
     [string]$BasePackage,[string]$AstraStage,[string]$QaExe,
-    [string]$DualLauncherDir,[string]$OutputRoot,[string]$SourceCommit,[int]$Version=27,[switch]$Golem,[switch]$Omen
+    [string]$DualLauncherDir,[string]$OutputRoot,[string]$SourceCommit,[int]$Version=27,[switch]$Golem,[switch]$Omen,[switch]$Feather
 ) {
     $ErrorActionPreference='Stop'
     if($Version -cnotin @(27,28,29,30)){throw 'Explicit supported Geral version required'}
     if($Golem -and $Version -cnotin @(29,30)){throw 'Golem requires Geral29/30 capability'}
     if($Omen -and $Version -ne 30){throw 'Omen requires distinct Geral30 capability'}
+    if($Feather -and $Version -ne 30){throw 'Feather requires distinct Geral30 capability'}
     if($SourceCommit -cnotmatch '^[a-f0-9]{40}$'){throw 'Exact source commit required'}
     if(Test-Path -LiteralPath $OutputRoot){throw 'Output exists; no overwrite'}
     $base=Get-Item -LiteralPath $BasePackage -Force
@@ -57,6 +58,7 @@ function Join-AstraPreviewStage(
     if($Version -cin @(29,30)){$expected+=@('mundos/qa-mansao-nativa/meta.cfg','mundos/qa-mansao-nativa/mundo.dvxl')}
     if($Golem){$expected+=@('qa-golem-repair-root.txt','mundos/qa-reparo-golem/meta.cfg','mundos/qa-reparo-golem/mundo.dvxl','mundos/qa-reparo-golem/qa-golem-repair-world.txt')}
     if($Omen){$expected+=@('qa-omen-app-root.txt','mundos/qa-agouro-compartilhado/meta.cfg','mundos/qa-agouro-compartilhado/mundo.dvxl','mundos/qa-agouro-compartilhado/qa-omen-app-world.txt')}
+    if($Feather){$expected+=@('qa-feather-root.txt','mundos/qa-feather-falling/meta.cfg','mundos/qa-feather-falling/mundo.dvxl','mundos/qa-feather-falling/qa-feather-room.txt','mundos/qa-feather-falling/LEIA-TESTE.txt')}
     $stageManifest=Join-Path $stage.FullName 'astra-manifest.sha256'
     $stageAll=@(Get-ChildItem -LiteralPath $stage.FullName -Recurse -Force)
     if($stageAll|Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){throw 'Stage reparse point'}
@@ -86,6 +88,10 @@ function Join-AstraPreviewStage(
         if([IO.File]::ReadAllText((Join-Path $stage.FullName 'qa-omen-app-root.txt')) -cne "TECHCRAFT QA OMEN APP ROOT 1`n" -or
            [IO.File]::ReadAllText((Join-Path $stage.FullName 'mundos/qa-agouro-compartilhado/qa-omen-app-world.txt')) -cne "TECHCRAFT QA OMEN APP WORLD 1`n"){throw 'Wrong Omen proof markers'}
     }
+    if($Feather){
+        if([IO.File]::ReadAllText((Join-Path $stage.FullName 'qa-feather-root.txt')) -cne "TECHCRAFT QA FEATHER ROOT 1`n" -or
+           [IO.File]::ReadAllText((Join-Path $stage.FullName 'mundos/qa-feather-falling/qa-feather-room.txt')) -cne "TECHCRAFT QA FEATHER ROOM 1`nseed=291211`n"){throw 'Wrong Feather proof markers'}
+    }
     $stageManifestHash=(Get-FileHash -LiteralPath $stageManifest -Algorithm SHA256).Hash.ToLowerInvariant()
     if($baseHashes.ContainsKey('qa-end-nativo/astra-manifest.sha256')){throw 'Stage manifest collision'}
     $launcherHashes=@{}
@@ -113,6 +119,7 @@ function Join-AstraPreviewStage(
     $identity.astra_stage_sha256=$stageManifestHash
     if($Golem){$identity.qa_golem_repair=$true}
     if($Omen){$identity.qa_omen_app=$true}
+    if($Feather){$identity.qa_feather_room=$true}
     $identity | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $dest $identityRel)
     @(
         'Candidata geral: somente pasta nova e Jogar-Geral.cmd; atualizador desligado.',
@@ -140,6 +147,7 @@ function Join-AstraPreviewStage(
     }
     if($Golem){'T > QA reparo golem: 3 barras de ferro restauram 40→65→90→100 HP; barra restante e vida persistem ao reabrir.'|Add-Content -Encoding utf8 -LiteralPath (Join-Path $dest 'LEIA-TESTE.txt')}
     if($Omen){'T > QA agouro compartilhado: beba frasco I; rota vermelha vila, rota azul câmara; leite limpa. Salve e reabra durante efeito ativo.'|Add-Content -Encoding utf8 -LiteralPath (Join-Path $dest 'LEIA-TESTE.txt')}
+    if($Feather){'T > QA Queda suave I-IV: equipe as botas, pule da escada, teste perola contra a parede, salve e reabra. Somente esta sala, sem portais.'|Add-Content -Encoding utf8 -LiteralPath (Join-Path $dest 'LEIA-TESTE.txt')}
     foreach($rel in $baseHashes.Keys){
         if((Get-FileHash -LiteralPath (Join-Path $base.FullName $rel)).Hash.ToLowerInvariant() -cne $baseHashes[$rel]){throw "Base source mutated $rel"}
         if($rel -cnotin $overwrites -and (Get-FileHash -LiteralPath (Join-Path $dest $rel)).Hash.ToLowerInvariant() -cne $baseHashes[$rel]){throw "Copied base differs $rel"}
@@ -157,7 +165,7 @@ function Join-AstraPreviewStage(
     $added=$expected.Count+2
     if($count -ne ($baseHashes.Count+$added)){throw "Unexpected output file count $count"}
     $worldCount=if($Version -cin @(29,30)){5}elseif($Version -eq 28){4}else{3}
-    if($Golem){$worldCount+=1};if($Omen){$worldCount+=1}
+    if($Golem){$worldCount+=1};if($Omen){$worldCount+=1};if($Feather){$worldCount+=1}
     Write-Host "ASTRA_PACKAGE_ASSEMBLY_OK worlds=$worldCount added_files=$added base_unchanged=1 stage_unchanged=1 normal_qa_distinct=1 updater=off"
     return @{NormalSha=$baseHashes[$normalRel];QaSha=$qaHash;Files=$count}
 }

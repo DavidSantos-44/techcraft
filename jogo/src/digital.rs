@@ -115,6 +115,8 @@ pub fn cell_tier_for_item(item: ItemId) -> Option<u8> {
 
 /// Pilha simples pode entrar na rede? (Sem metadado para perder.)
 pub fn is_storable(stack: &ItemStack) -> bool {
+    #[cfg(feature="qa-item-components-live")]
+    if !stack.components.is_empty(){return false;}
     stack.item != crate::item::ITEM_SHULKER_BOX && stack.shulker_box.is_none() && stack.hive_payload.is_none()&&stack.fish_bucket_health.is_none()
         && stack.durability.is_none() && stack.enchants.is_empty() && stack.name.is_none()
 }
@@ -1365,6 +1367,8 @@ impl DigitalState {
 
             // Buffer em trânsito primeiro: tenta entregar e liberar.
             if let Some(buffer) = interface.buffer {
+                #[cfg(feature="qa-item-components-live")]
+                if !buffer.components.is_empty(){self.interfaces.insert(pos,interface);continue;}
                 if buffer.hive_payload.is_some(){
                     // Colônia não vira contagem digital: se o retorno
                     // anterior ficou bloqueado, conserva a identidade no buffer.

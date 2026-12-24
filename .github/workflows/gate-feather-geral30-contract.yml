@@ -1,0 +1,82 @@
+name: TechCraft QA - optional Feather G30 source and copy contract
+on:
+  push:
+    branches: ['dot/qa-feather-g30-contract']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  QA: 'render,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app'
+jobs:
+  exact:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact capabilities and old native bytes
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --features $env:QA --lib geral30_feather_capability_exact -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'manifest'}
+          $out=@(cargo +stable test --locked --features $env:QA --lib feather_runtime_empty_native_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          $line=@($out|ForEach-Object {if($_ -cmatch '(FEATHER_RUNTIME_NATIVE_EMPTY [0-9]+ [a-f0-9]{64} [0-9]+)$'){$Matches[1]}})
+          if($status -ne 0 -or $line.Count -ne 1){throw 'off bytes'}
+          $line[0]|Set-Content -Encoding ascii "$env:RUNNER_TEMP/feather-g30-off.txt"
+      - name: Build real combined executable and eight preparers
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --features "$env:QA,qa-feather-runtime-room" --bin jogo-voxel-david --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural --example qa_pearl_runtime_stage --example dot_qa_mansion_stage --example dot_qa_golem_repair --example qa_omen_runtime_stage --example qa_feather_runtime_stage
+          if($LASTEXITCODE -ne 0){throw 'combined build'}
+      - name: Actual combined process and five untouched copy entries
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          python ../qa-trabalho/integracao/feather_runtime_room_process.py --exe target/debug/jogo-voxel-david.exe --stage-exe target/debug/examples/qa_feather_runtime_stage.exe --source "$env:GITHUB_SHA" --out "$env:RUNNER_TEMP/feather-stage"
+          if($LASTEXITCODE -ne 0){throw 'combined real process'}
+      - name: Optional eight-room synthetic package contract only
+        shell: pwsh
+        run: |
+          $out=@(./jogo/qa/visual-b/testa-geral30-feather-combined.ps1 -Examples (Resolve-Path 'jogo/target/debug/examples').Path -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA)
+          $out|Write-Output
+          if($out -cnotcontains 'GERAL30_FEATHER_COMBINED_STAGE_OK worlds=8 files=27 added=29 capabilities=3 refusals=6 source_unchanged=2 synthetic_binary=1 package=0'){throw 'combined stage'}
+      - name: Old reader, exact native bytes, existing Omen and Golem tests
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_FEATHER_ICM1="$env:RUNNER_TEMP/feather-stage/mundos/qa-feather-falling/mundo.dvxl"
+          cargo +stable test --locked --features $env:QA --lib feather_runtime_legacy_reader_refuses -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'old reader'}
+          $out=@(cargo +stable test --locked --features "$env:QA,qa-feather-runtime-room" --lib feather_runtime_empty_native_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          $line=@($out|ForEach-Object{if($_ -cmatch '(FEATHER_RUNTIME_NATIVE_EMPTY [0-9]+ [a-f0-9]{64} [0-9]+)$'){$Matches[1]}})
+          if($status -ne 0 -or $line.Count -ne 1){throw 'on bytes'}
+          $a=(Get-Content "$env:RUNNER_TEMP/feather-g30-off.txt").Split(' ');$b=$line[0].Split(' ')
+          if($a[1] -cne $b[1] -or $a[2] -cne $b[2] -or ([int]$b[3]) -gt ([int]$a[3]+4)){throw 'native/layout changed'}
+          foreach($filter in @('geral30_feather_capability_exact','omen_app_signed_real_drink_and_shared_clock','golem_repair','geral30_omen_capability','geral29_golem_capability')){
+            cargo +stable test --locked --features "$env:QA,qa-feather-runtime-room" --lib $filter -- --nocapture --test-threads=1
+            if($LASTEXITCODE -ne 0){throw "Regression $filter"}
+          }
+      - name: Actual normal and third identity selector without Feather
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features qa-stonecutter-runtime --lib geral30_feather_off_real_selector -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GERAL30_FEATHER_OTHER_SCOPE_OK normal=1 N=1 C=1')){throw 'normal/C scope'}
