@@ -53,6 +53,8 @@ jobs:
           $result=Join-AstraPreviewStage $base $stage $qa $launcher $out $commit
           if($result.Files -ne 19 -or $result.NormalSha -ceq $result.QaSha){throw 'file count / identity'}
           $outManifest=Join-Path $out 'previa-manifesto.json'
+          $identity=Get-Content -LiteralPath $outManifest -Raw|ConvertFrom-Json
+          if($identity.tipo -cne 'previa-geral-27' -or $identity.status -cne 'candidata-qa' -or $identity.fonte -cne $commit){throw 'invalid dual launcher version identity'}
           $before=(Get-FileHash -LiteralPath $outManifest).Hash
           function Must-Refuse([string]$target,[string]$exe,[string]$source){
             $denied=$false

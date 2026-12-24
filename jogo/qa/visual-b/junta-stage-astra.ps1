@@ -85,7 +85,8 @@ function Join-AstraPreviewStage(
     Copy-New $stageManifest (Join-Path $dest 'qa-end-nativo/astra-manifest.sha256')
     Copy-New $qa.FullName (Join-Path $dest $qaRel)
     foreach($rel in $launcherHashes.Keys){Copy-New (Join-Path $launcher.FullName $rel) (Join-Path $dest $rel)}
-    $identity.tipo='candidata-geral-astra-consolidada'
+    $identity.tipo='previa-geral-27'
+    $identity.status='candidata-qa'
     $identity.sha256=$baseHashes[$normalRel]
     $identity.sha256_qa=$qaHash
     $identity.astra_stage_sha256=$stageManifestHash
