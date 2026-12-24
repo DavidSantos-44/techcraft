@@ -263,6 +263,8 @@ fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
         if dy != 0 && (!allow_weak || dy < 0) { continue; }
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
         let id = if dy>0{above_id}else{world.get_block(n)};
+        #[cfg(feature="qa-cidade-ancestral")]
+        if id == crate::cidade_ancestral::SENSOR { best=best.max(world.cidade.sinal(n)); }
         best=best.max(diode_output_to(id,n,pos));
         if best==15 {return 15;}
         if allow_weak {
@@ -290,6 +292,8 @@ pub fn power_at(world: &World, pos: IVec3) -> u8 {
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
         let id = world.get_block(n);
         if source_output_to(world,id,n,pos) {return 15;}
+        #[cfg(feature="qa-cidade-ancestral")]
+        if id == crate::cidade_ancestral::SENSOR { best=best.max(world.cidade.sinal(n)); }
         best=best.max(diode_output_to(id,n,pos));
         if best==15 {return 15;}
         if let Some(p) = wire_power(id) {
@@ -355,6 +359,8 @@ fn wire_target_power(world: &World, pos: IVec3) -> u8 {
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
         let id = world.get_block(n);
         if source_output_to(world,id,n,pos) {return 15;}
+        #[cfg(feature="qa-cidade-ancestral")]
+        if id == crate::cidade_ancestral::SENSOR { best=best.max(world.cidade.sinal(n)); }
         best=best.max(diode_output_to(id,n,pos));
         if best==15 {return 15;}
         if let Some(p) = wire_power(id) {

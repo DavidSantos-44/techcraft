@@ -57,7 +57,7 @@ impl StructureKind {
     }
 }
 
-fn hash_region(seed: u64, region: (i32, i32), salt: u64) -> u64 {
+pub(crate) fn hash_region(seed: u64, region: (i32, i32), salt: u64) -> u64 {
     let mut h = seed
         ^ salt
         ^ (region.0 as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -511,6 +511,21 @@ pub fn activate_structures_with_chest_events(
 ) -> usize {
     let (rx, rz) = region_of(player_x as i32, player_z as i32);
     let mut delivered_now = 0;
+    #[cfg(feature="qa-cidade-ancestral")]
+    if world.dimension == crate::dimension::Dimension::Overworld {
+        use crate::cidade_ancestral::ruinas;
+        let centro = ruinas::distrito(seed,player_x as i32,player_z as i32);
+        for pos in ruinas::baus(centro) {
+            if (pos.x as f32-player_x).abs()>64. || (pos.z as f32-player_z).abs()>64.
+                || !world.is_resident(pos) || !state.delivered.insert(pos) { continue; }
+            if crate::block::is_chest(world.get_block(pos)) {
+                let chest = chests.entry(pos).or_default();
+                for pilha in ruinas::saque(seed,pos,registry) { chest.add(pilha,registry); }
+                chest_changed(pos);
+                delivered_now += 1;
+            }
+        }
+    }
     for dz in -1..=1 {
         for dx in -1..=1 {
             for kind in [StructureKind::DesertTemple, StructureKind::Shipwreck] {

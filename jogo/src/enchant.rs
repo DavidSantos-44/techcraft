@@ -27,9 +27,11 @@ pub enum Enchantment {
     SilkTouch = 3,
     Sharpness = 4,
     Protection = 5,
+    #[cfg(feature="qa-cidade-ancestral")]
+    PassoVelado = 6,
 }
 
-pub const ENCHANT_COUNT: usize = 6;
+pub const ENCHANT_COUNT: usize = 6 + cfg!(feature="qa-cidade-ancestral") as usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnchantTarget {
@@ -61,6 +63,8 @@ pub const ENCHANT_DEFS: [EnchantDef; ENCHANT_COUNT] = [
     EnchantDef { enchant: Enchantment::SilkTouch, name: "Toque Suave", short: "TOQUE", max_level: 1, target: EnchantTarget::Tool, weight: 1, min_power: 15 },
     EnchantDef { enchant: Enchantment::Sharpness, name: "Afiação", short: "AFIA", max_level: 5, target: EnchantTarget::Weapon, weight: 10, min_power: 1 },
     EnchantDef { enchant: Enchantment::Protection, name: "Proteção", short: "PROT", max_level: 4, target: EnchantTarget::Armor, weight: 10, min_power: 1 },
+    #[cfg(feature="qa-cidade-ancestral")]
+    EnchantDef { enchant: Enchantment::PassoVelado, name:"Passo velado", short:"PASSO", max_level:3, target:EnchantTarget::Armor, weight:1, min_power:1 },
 ];
 
 impl Enchantment {
@@ -69,6 +73,8 @@ impl Enchantment {
     }
     pub fn translation_key(self) -> &'static str {
         match self {
+            #[cfg(feature="qa-cidade-ancestral")]
+            Self::PassoVelado=>"techcraft.passo_velado",
             Self::Efficiency=>"enchantment.minecraft.efficiency",
             Self::Unbreaking=>"enchantment.minecraft.unbreaking",
             Self::Fortune=>"enchantment.minecraft.fortune",
@@ -163,6 +169,8 @@ impl EnchantSet {
 /// O item pode receber este encantamento na mesa/bigorna?
 pub fn can_enchant(stack: ItemStack, enchant: Enchantment, registry: &ItemRegistry) -> bool {
     let Some(def) = registry.get(stack.item) else { return false };
+    #[cfg(feature="qa-cidade-ancestral")]
+    if enchant == Enchantment::PassoVelado { return false; } // exclusivo dos baús da cidade
     if stack.item == ITEM_BOOK {
         return true; // armazenar na mesa não depende do alvo final
     }
@@ -282,6 +290,8 @@ fn level_for(enchant: Enchantment, modified: u32) -> u8 {
     // Cada nível extra pede ~8 de nível modificado a mais.
     let step = match enchant {
         Enchantment::Efficiency | Enchantment::Sharpness => 8,
+        #[cfg(feature="qa-cidade-ancestral")]
+        Enchantment::PassoVelado => 10,
         Enchantment::Protection => 10,
         Enchantment::Unbreaking => 12,
         Enchantment::Fortune => 14,

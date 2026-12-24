@@ -1,0 +1,271 @@
+//! Sistemas locais da Cidade do Silêncio. Os relógios usam ticks de 50 ms.
+use crate::{
+    block::BlockId,
+    chunk::ChunkPos,
+    item::*,
+    math::{IVec3, Vec3},
+    world::World,
+};
+pub mod guardiao;
+pub mod ruinas;
+use guardiao::Guardiao;
+pub const VEIA: BlockId = BlockId(1150);
+pub const SENSOR: BlockId = BlockId(1151);
+pub const GRITADOR: BlockId = BlockId(1152);
+pub const CATALISADOR: BlockId = BlockId(1153);
+pub const VELA: BlockId = BlockId(1154);
+pub const FRAGMENTO: ItemId = ItemId(1155);
+pub const NOMES: [&str; 6] = [
+    "Veia de trevas",
+    "Sensor sonoro",
+    "Gritador",
+    "Catalisador",
+    "Vela de âmbar",
+    "Fragmento de disco",
+];
+pub fn tile(i: u16) -> u16 {
+    crate::texture::TILE_REDSTONE_BLOCK + crate::block::qa_redstone_block_enabled() as u16 + i
+}
+pub fn pixel(i: u16, x: u32, y: u32) -> [u8; 4] {
+    let (x, y) = (x / 4, y / 4);
+    let (a, b) = (x.abs_diff(8), y.abs_diff(8));
+    let c = match i {
+        0 if (x + 2 * y) % 9 < 2 || (x + 16 - y) % 11 == 0 => [32, 136, 136],
+        1 if a + b == 5 || a + b <= 1 => [48, 229, 212],
+        2 if (a == 3 || a == 6) && b <= 5 => [214, 198, 158],
+        3 if (a + b) % 4 == 0 => [127, 211, 165],
+        4 if a <= 2 && y >= 6 => [248, 183, 98],
+        4 if a + b.min(5) <= 6 && y < 6 && a <= 1 => [255, 247, 196],
+        4 => return [0; 4],
+        5 if x >= y && a * a + b * b < 48 && a + b > 2 => [81, 178, 153],
+        5 => return [0; 4],
+        6 if a <= 1 && b <= 4 => [245, 141, 57],
+        7 if b % 4 == 0 => [93, 151, 139],
+        _ => [12, 25 + ((x * 5 + y * 7) % 13) as u8, 42],
+    };
+    [c[0], c[1], c[2], 255]
+}
+pub fn indexado(b: BlockId) -> bool {
+    matches!(b, SENSOR | GRITADOR | CATALISADOR)
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Evento {
+    Passo = 1,
+    Corrida = 2,
+    Impacto = 3,
+    Porta = 6,
+    Dano = 7,
+    Bau = 10,
+    Quebra = 12,
+    Coloca = 13,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pulso {
+    pub pos: IVec3,
+    pub forca: u8,
+    pub frequencia: u8,
+    pub ticks: u8,
+}
+#[derive(Default, Debug)]
+pub struct Estado {
+    pub avisos: u8,
+    pub decaimento: u16,
+    pub intervalo: u16,
+    pub trevas: u16,
+    pub guardiao: Option<Guardiao>,
+    pub pulsos: Vec<Pulso>,
+    pub(crate) tempo: f32,
+    pub(crate) ambiente: u16,
+}
+#[derive(Default)]
+pub struct Retorno {
+    pub mudou: Vec<IVec3>,
+    pub grito: Option<IVec3>,
+    pub ataque: Option<guardiao::Ataque>,
+    pub som: Option<IVec3>,
+    pub surgir: bool,
+}
+impl Estado {
+    pub fn sinal(&self, p: IVec3) -> u8 {
+        self.pulsos
+            .iter()
+            .find(|v| v.pos == p && v.ticks > 10)
+            .map_or(0, |v| v.forca)
+    }
+    pub fn nevoa(&self, intensidade: f32) -> f32 {
+        let r = self.trevas as f32;
+        (r / 30.).min(1.) * (0.76 + 0.22 * (r * 0.07854).sin()) * intensidade.clamp(0., 1.)
+    }
+}
+pub fn meio(p: IVec3) -> Vec3 {
+    Vec3::new(p.x as f32 + 0.5, p.y as f32 + 0.5, p.z as f32 + 0.5)
+}
+fn distancia(p: IVec3, q: IVec3) -> f32 {
+    (meio(p) - meio(q)).length()
+}
+fn la(w: &World, p: IVec3) -> bool {
+    crate::dye_palette::DyeColor::from_block(w.get_block(p)).is_some()
+}
+fn abafado(w: &World, p: IVec3, q: IVec3) -> bool {
+    let d = meio(q) - meio(p);
+    let n = (d.length() * 3.).ceil() as u32;
+    (1..n).any(|i| la(w, (meio(p) + d * (i as f32 / n as f32)).block_pos()))
+}
+// Consulta somente os índices dos chunks que cruzam o raio. A ordem local
+// independe de quando os chunks chegaram ou foram restaurados.
+fn proximos(w: &World, p: IVec3, r: i32, alvo: BlockId, oclusao: bool) -> Vec<(IVec3, f32)> {
+    let mut lista = Vec::new();
+    for z in (p.z - r).div_euclid(16)..=(p.z + r).div_euclid(16) {
+        for x in (p.x - r).div_euclid(16)..=(p.x + r).div_euclid(16) {
+            if let Some(c) = w.chunk(ChunkPos::new(x, z)) {
+                for &i in &c.ecos {
+                    let i = i as i32;
+                    let q = IVec3::new(x * 16 + i % 16, i / 256, z * 16 + (i / 16) % 16);
+                    let d = distancia(p, q);
+                    if d <= r as f32 && w.get_block(q) == alvo && (!oclusao || !abafado(w, p, q)) {
+                        lista.push((q, d))
+                    }
+                }
+            }
+        }
+    }
+    lista.sort_unstable_by_key(|(v, d)| (d.to_bits(), v.x, v.y, v.z));
+    lista
+}
+pub fn gritar(w: &mut World, p: IVec3, jogador: Vec3, out: &mut Retorno) {
+    if w.get_block(p) != GRITADOR || w.cidade.intervalo > 0 || (meio(p) - jogador).length() > 32. {
+        return;
+    }
+    let e = &mut w.cidade;
+    out.grito = Some(p);
+    e.intervalo = 200;
+    e.trevas = 240;
+    e.decaimento = 12000;
+    e.avisos = (e.avisos + 1).min(4);
+    if e.avisos == 4 && e.guardiao.is_none() {
+        if let Some(g) = Guardiao::nascer(w, p) {
+            w.cidade.guardiao = Some(g);
+            out.surgir = true;
+        }
+    }
+}
+pub fn publicar(
+    w: &mut World,
+    p: IVec3,
+    tipo: Evento,
+    jogador: Vec3,
+    agachado: bool,
+    passo_velado: u8,
+) -> Retorno {
+    let mut out = Retorno::default();
+    let passo = matches!(tipo, Evento::Passo | Evento::Corrida);
+    if passo && (agachado || la(w, p + IVec3::new(0, -1, 0))) || la(w, p) {
+        return out;
+    }
+    let raio = if passo {
+        8 - 2 * passo_velado.min(3) as i32
+    } else {
+        8
+    };
+    if let Some(g) = &w.cidade.guardiao {
+        let q = g.pos.block_pos();
+        if distancia(p, q) <= raio as f32 * 2. && !abafado(w, p, q) {
+            w.cidade.guardiao.as_mut().unwrap().ouvir(meio(p), tipo);
+        }
+    }
+    for (q, d) in proximos(w, p, raio, SENSOR, true) {
+        if w.cidade.pulsos.len() >= 64 {
+            break;
+        }
+        if w.cidade.pulsos.iter().any(|a| a.pos == q) {
+            continue;
+        }
+        let forca = 15 - ((d / 8. * 15.) as u8).min(14);
+        w.cidade.pulsos.push(Pulso {
+            pos: q,
+            forca,
+            frequencia: tipo as u8,
+            ticks: 40,
+        });
+        out.mudou.push(q);
+        out.som.get_or_insert(q);
+        if w.cidade.intervalo == 0 {
+            if let Some(&(s, _)) = proximos(w, q, 8, GRITADOR, true).first() {
+                gritar(w, s, jogador, &mut out)
+            }
+        }
+    }
+    out
+}
+pub fn avancar(w: &mut World, alvo: Option<Vec3>, dt: f32) -> Retorno {
+    let mut out = Retorno::default();
+    w.cidade.tempo += dt.clamp(0., 0.25);
+    while w.cidade.tempo >= 0.05 {
+        let e = &mut w.cidade;
+        e.tempo -= 0.05;
+        e.ambiente = e.ambiente.wrapping_add(1);
+        e.intervalo = e.intervalo.saturating_sub(1);
+        e.trevas = e.trevas.saturating_sub(1);
+        if e.avisos > 0 {
+            e.decaimento = e.decaimento.saturating_sub(1);
+            if e.decaimento == 0 {
+                e.avisos -= 1;
+                e.decaimento = 12000;
+            }
+        }
+        e.pulsos.retain_mut(|v| {
+            v.ticks -= 1;
+            if v.ticks == 10 {
+                out.mudou.push(v.pos)
+            }
+            v.ticks != 0
+        });
+        if let Some(mut g) = e.guardiao.take() {
+            let a = g.tick(w, alvo);
+            if a.is_some() {
+                out.ataque = a;
+            }
+            if !g.sumiu() {
+                w.cidade.guardiao = Some(g)
+            }
+        }
+    }
+    out
+}
+// Cada bloco convertido consome exatamente um ponto. O excedente continua
+// para o sistema normal de orbes. Não substitui contêineres nem construções.
+pub fn espalhar(w: &mut World, p: IVec3, xp: u32) -> Vec<IVec3> {
+    let mut mudou = vec![];
+    if xp == 0 || proximos(w, p, 8, CATALISADOR, false).is_empty() {
+        return mudou;
+    }
+    for r in 0i32..=4 {
+        for dx in -r..=r {
+            for dz in -r..=r {
+                if dx.abs().max(dz.abs()) != r {
+                    continue;
+                }
+                let q = p + IVec3::new(dx, -1, dz);
+                use crate::block::{AIR, DEEPSLATE, DIRT, STONE, STONE_BRICKS};
+                if !matches!(w.get_block(q), STONE | DEEPSLATE | DIRT | STONE_BRICKS)
+                    || w.get_block(q + IVec3::new(0, 1, 0)) != AIR
+                {
+                    continue;
+                }
+                let h = crate::structures::hash_region(w.seed, (q.x, q.z), q.y as u64);
+                let b = match h % 32 {
+                    0 => GRITADOR,
+                    1..=3 => SENSOR,
+                    _ => VEIA,
+                };
+                w.set_block_quiet(q, b);
+                mudou.push(q);
+                if mudou.len() >= xp.min(32) as usize {
+                    return mudou;
+                }
+            }
+        }
+    }
+    mudou
+}

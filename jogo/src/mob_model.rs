@@ -2645,3 +2645,6 @@ fn stray_original_clothing_dilation_and_layers(){
     assert_eq!(parts[13].pivot,parts[6].pivot);
     println!("STRAY_MODEL_OK body=7 clothing=7 dilation=0.25 hat=0.75");
 }
+
+#[cfg(feature="qa-cidade-ancestral")]
+include!("sentinela.rs");

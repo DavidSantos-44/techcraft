@@ -4,6 +4,8 @@
 //! blocos, geração, meshing, física/colisão, raycast e salvamento.
 //! A janela/GPU (`render`, feature opcional) é só uma casca sobre este núcleo.
 
+#[cfg(feature="qa-cidade-ancestral")]
+pub mod cidade_ancestral;
 pub mod alchemy;
 pub mod damage_window;
 pub mod instant_pending;
