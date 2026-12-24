@@ -891,6 +891,8 @@ impl App {
     fn new_game_with_initial(&mut self, seed:u64, mode:GameMode,
         (spawn_x,spawn_y,spawn_z):(i32,i32,i32), initial:Option<Vec<crate::chunk::Chunk>>) {
         self.magic_qa=None;
+        #[cfg(feature="qa-pearl-runtime")]
+        {self.pearl_test=None;}
         #[cfg(feature="qa-husk-fresh-evidence")]
         {self.husk_fresh_trial=None;}
         self.phantom_timing = None;
@@ -1076,6 +1078,8 @@ impl App {
     /// morte espera a decisão (renascer ou salvar e sair). O mundo
     /// para enquanto a tela está aberta.
     pub(super) fn on_player_death(&mut self) {
+        #[cfg(feature="qa-pearl-runtime")]
+        self.pearl_qa_owner_dead();
         self.nausea_camera = Default::default();
         self.detach_vehicle();
         self.player.on_ladder = false;

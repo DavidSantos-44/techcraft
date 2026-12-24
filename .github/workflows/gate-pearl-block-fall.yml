@@ -1,0 +1,38 @@
+name: "TechCraft QA: pérola, colisão e dano de queda"
+on:
+  push:
+    branches: ["dot/qa-pearl-block-fall"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Seis contratos de cinemática, contato e dano
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-pearl-kinematics pearl_kinematics -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0){throw "Core pérola falhou"}
+          foreach($marker in @('PEARL_JAVA_COOLDOWN_CORE_OK','PEARL_JAVA_FREE_TICK_CORE_OK','PEARL_JAVA_IMPACT_CORE_OK','PEARL_JAVA_LAUNCH_CORE_OK','PEARL_BLOCK_SEGMENT_QA_OK slab_pass=1 slab_hit=1 water_pass=2 gateway=1 prior_wall=1 missing=2 stationary=1','PEARL_FALL_DAMAGE_QA_OK raw=5 armor_wear=0 window=20/10 resistance=1 epf_cap=20 absorb=1 creative_off=1')){
+            if(-not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: Núcleo comum, sem a feature experimental
+        run: cargo +stable test --locked --lib -- --test-threads=1

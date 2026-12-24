@@ -1,0 +1,45 @@
+name: "TechCraft QA: persistência da pérola em voo"
+on:
+  push:
+    branches: ["dot/qa-pearl-flight-envelope"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: "Duas reaberturas App, integridade e recusa de corrupção"
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,qa-pearl-flight-envelope pearl_envelope_two -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0){throw "Persistência pérola falhou"}
+          if(-not ($out -cmatch 'PEARL_ENVELOPE_APP_OK reopens_in_flight=2 exact_records=2 transient_cooldown=1 debit=1 impact=1 duplicate=0 ordinary_refused=1 corruption=3 foreign=1 write_refused=2 source_unchanged=2 unsaved_load_refused=2 settled_plain=1')){throw "Faltou marcador exato"}
+      - name: "Controle App anterior sem envelope"
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,qa-pearl-kinematics pearl_clock_app -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0){throw "Controle pérola falhou"}
+          foreach($marker in @('PEARL_CLOCK_APP_OK','PEARL_CLOCK_APP_CREATIVE_OK')){
+            if(-not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: "App comum, sem feature QA"
+        run: cargo +stable check --locked --lib --features render

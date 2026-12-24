@@ -14,9 +14,16 @@ path = "src/lib.rs"
 name = "jogo-voxel-david"
 path = "src/main.rs"
 
+[[example]]
+name = "qa_pearl_runtime_stage"
+path = "examples/qa_pearl_runtime_stage.rs"
+required-features = ["qa-pearl-runtime"]
+
 [features]
 # Approximate Muse natural birch/nests: explicit disposable QA only.
 qa-natural-bees = []
+# Exact row-local flower transition scan, opt-in until measured.
+qa-eyeblossom-row = []
 # Bancada de conservação do escambo, sem ativação App/global.
 qa-barter-escrow = []
 # Procedural End geometry from Muse, explicitly prepared disposable QA only.
@@ -40,6 +47,12 @@ qa-wolf-entity-atlas = ["render"]
 # Ensaio isolado de seis planos; side-only permanece intocado.
 qa-frustum-positive-mask = []
 qa-light-boundary-closure = []
+# Isolated Java pearl kinematics/cooldown planner; never enables App.
+qa-pearl-kinematics = []
+# Test-only independent envelope, no DVXL version allocated.
+qa-pearl-flight-envelope = ["qa-pearl-kinematics"]
+# Signed, disposable T scene only. Never enabled by the ordinary build.
+qa-pearl-runtime = ["render", "qa-pearl-flight-envelope"]
 # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
 qa-mesh-sections = []
 experimental-mesh-sections-app = ["qa-mesh-sections", "render"]

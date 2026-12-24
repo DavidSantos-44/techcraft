@@ -1,0 +1,38 @@
+name: "TechCraft QA: cinemática Java da pérola"
+on:
+  push:
+    branches: ["dot/qa-pearl-kinematics"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Quatro contratos de cinemática
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-pearl-kinematics pearl_kinematics -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0){throw "Core pérola falhou"}
+          foreach($marker in @('PEARL_JAVA_COOLDOWN_CORE_OK ticks=20 no_refresh=20','PEARL_JAVA_FREE_TICK_CORE_OK dry=1 water=1 gravity=0.03 old_motion=1 beyond100ticks=1','PEARL_JAVA_IMPACT_CORE_OK pre_move=1 invalid_owner=2 gateway_pearl_only=1 damage=5','PEARL_JAVA_LAUNCH_CORE_OK speed=1.5 triangle=0.0172275 ground_y=0 airborne_y=1 normalized_once=1')){
+            if(-not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: Feature comum desligada
+        run: cargo +stable check --locked --lib

@@ -2501,6 +2501,8 @@ struct App {
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
+    #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:Option<pearl_qa_app::Trial>,
+    #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test_root:Option<std::path::PathBuf>,
     #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:Option<husk_fresh_qa::Session>,
     #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:Option<std::path::PathBuf>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
@@ -2830,6 +2832,9 @@ impl App {
             advancement_session:None,
             magic_qa:None,
             #[cfg(test)] magic_test_root:None,
+            #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:None,
+            #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
+            pearl_test_root:crate::launch_root::authenticated_general_root("T").map(Path::to_path_buf),
             #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:None,
             #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:None,
             advancement_toasts:Default::default(),
@@ -5950,6 +5955,8 @@ impl App {
         // Pérola do vazio jogada: teleporta ao bater (dano de queda do
         // teleporte contido: 2 de vida no survival).
         if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_ENDER_PEARL) {
+            #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
+            if self.pearl_test.is_some(){self.pearl_test_throw();return;}
             let mut pearl=Projectile::new(ProjectileKind::Pearl,eye+dir*0.6,
                 dir*18.0+Vec3::new(0.,2.,0.),0.).with_origin(crate::endgame::ProjectileOrigin::Player);
             pearl.creative_owner=self.survival.mode.is_creative();
@@ -9937,6 +9944,8 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
+        #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
+        if self.pearl_test.is_some(){return;} // signed fixture is Overworld only
         if self.shulker_session.is_some() { return; }
         if self.world.dimension == target {
             return;
@@ -10015,6 +10024,8 @@ impl App {
     /// Viagem pelo portal de obsidiana: destino na escala 8:1, acha o
     /// portal correspondente do outro lado ou constrói um 4x5 novo lá.
     fn travel_through_portal(&mut self) {
+        #[cfg(feature="qa-pearl-runtime")]
+        if self.pearl_test.is_some(){return;} // unsupported cross-dimension QA travel
         if self.shulker_session.is_some() { return; }
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
@@ -10047,6 +10058,8 @@ impl App {
     /// Viagem pelo portal final: principal -> ilha final (plataforma de
     /// chegada); portal de saída da final -> spawn do principal.
     fn travel_through_final_portal(&mut self) {
+        #[cfg(feature="qa-pearl-runtime")]
+        if self.pearl_test.is_some(){return;} // unsupported cross-dimension QA travel
         if self.shulker_session.is_some() { return; }
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
@@ -10751,6 +10764,10 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(all(test,feature="qa-pearl-kinematics",not(feature="qa-pearl-flight-envelope")))]
+        if self.pearl_test.as_ref().is_some_and(|t|t.has_flights()){
+            return false; // QA flight has no save schema yet; never silently lose it.
+        }
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
@@ -10996,7 +11013,18 @@ impl App {
             }
         }
         let mut native_profile = None;
-        let result = if let Some(proof) = new_city {
+        #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
+        let pearl_result=self.pearl_test.as_mut().map(|trial|{
+            if new_city.is_some(){return Err("Bancadas incompatíveis".into());}
+            let root=self.pearl_test_root.as_ref().ok_or("Raiz QA de pérola ausente")?;
+            let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+            trial.persist(root,&save_path,&bytes)
+        });
+        #[cfg(not(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime")))]
+        let pearl_result:Option<Result<(),String>>=None;
+        let result = if let Some(result)=pearl_result { result }
+        else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
                 return false;
@@ -11127,6 +11155,10 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
+        if self.pearl_test.as_ref().is_some_and(|t|t.has_unarchived_flights()){
+            return Err("Pérola QA em voo ainda não arquivada".into());
+        }
         self.bow_draw.cancel();
         self.eating.cancel();
         self.shield.cancel();
@@ -11134,6 +11166,8 @@ impl App {
         let mut natural_encounter = None;
         let mut natural_day_fraction = None;
         let mut advancement_session=None;
+        #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
+        let mut loaded_pearl=None;
         let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
             && crate::phantom_arena::is_clock_save(path,p))
         {
@@ -11167,16 +11201,28 @@ impl App {
                 (None,None,game)
             }).map_err(|e|e.to_string())
         } else {
-            match save::load_game(path) {
-                Ok(game) => Ok((None,None,game)),
-                Err(save::SaveError::UnsupportedVersion(save::end_city_profile::NATIVE_VERSION))
-                    if path.file_name().and_then(|name| name.to_str())==Some(crate::shell::WORLD_SAVE_FILE) => {
-                        let dir=path.parent().ok_or("pasta do mundo nativo ausente")?;
-                        save::end_city_profile::CityProfile::open_native(dir)
-                            .map(|(profile,game)|(Some(profile),None,game)).map_err(|e|e.to_string())
-                    }
-                Err(e) => Err(e.to_string()),
+            macro_rules! ordinary_load { () => {
+                match save::load_game(path) {
+                    Ok(game) => Ok((None,None,game)),
+                    Err(save::SaveError::UnsupportedVersion(save::end_city_profile::NATIVE_VERSION))
+                        if path.file_name().and_then(|name| name.to_str())==Some(crate::shell::WORLD_SAVE_FILE) => {
+                            let dir=path.parent().ok_or("pasta do mundo nativo ausente")?;
+                            save::end_city_profile::CityProfile::open_native(dir)
+                                .map(|(profile,game)|(Some(profile),None,game)).map_err(|e|e.to_string())
+                        }
+                    Err(e) => Err(e.to_string()),
+                }
+            }; }
+            #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
+            {
+                if let Some(root)=self.pearl_test_root.as_ref().filter(|r|pearl_qa_app::Trial::is_room_path(r,path)){
+                    pearl_qa_app::Trial::read(root,path).map(|(game,trial)|{
+                        loaded_pearl=Some(trial);(None,None,game)
+                    })
+                }else{ordinary_load!()}
             }
+            #[cfg(not(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime")))]
+            {ordinary_load!()}
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
@@ -11228,6 +11274,10 @@ impl App {
                 #[cfg(feature="qa-husk-fresh-evidence")]
                 {self.husk_fresh_trial=self.reopened_fresh_husk(path,loaded.base_seed);}
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
+                #[cfg(all(test,feature="qa-pearl-kinematics",not(feature="qa-pearl-flight-envelope")))]
+                {self.pearl_test=self.pearl_test_root.as_ref().and_then(|r|pearl_qa_app::Trial::open(r,path,&loaded.world));}
+                #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
+                {self.pearl_test=loaded_pearl;}
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){
                     self.magic_qa=crate::magic_combat_qa::open_for_root(root,path,&loaded.world);
@@ -11511,6 +11561,8 @@ impl App {
         self.tick_projectiles_with_loot(dt,targetable,data);
     }
     fn tick_projectiles_with_loot(&mut self,dt:f32,targetable:bool,_loot_data:Option<&crate::vanilla_data::VanillaData>){
+        #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
+        self.pearl_test_tick(dt);
         if let Some(trial)=self.magic_qa.as_mut(){
             if crate::magic_combat_qa::scope(&self.world){trial.tick(dt);}
             else{self.magic_qa=None;}
@@ -11898,6 +11950,9 @@ impl App {
                     (ProjectileKind::Pearl, ProjectileEvent::HitGateway(at)) => {
                         self.try_end_gateway(at);
                     }
+                    // Expiração é descarte sem impacto. A pérola só deve
+                    // transportar o jogador quando atingir um alvo real.
+                    (ProjectileKind::Pearl, ProjectileEvent::Expired) => {}
                     (ProjectileKind::Pearl, event) => {
                         match event {
                             ProjectileEvent::HitItemFrame(frame)=>{self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());},
@@ -14631,6 +14686,8 @@ impl App {
                 [0.6, 1.0],
             );
         }
+        #[cfg(feature="qa-pearl-runtime")]
+        self.pearl_qa_vertices(&mut out,view);
         // Dimensão final: estrelas fixas ao redor da câmera, chefe e
         // feixes de cura dos cristais vivos até ele.
         if self.world.dimension == Dimension::Final {
@@ -25722,3 +25779,128 @@ mod cave_vine_app_tests;
 
 #[cfg(feature="qa-cidade-ancestral")]
 mod cidade;
+
+// Real App update / mesh queue / save path for the exact scan candidate.
+// The core A/B separately proves the legacy edit order and bytes.
+#[cfg(all(test,feature="qa-eyeblossom-row"))]
+#[test]
+fn eyeblossom_row_app_farm_cadence_mesh_and_reopen(){
+    use crate::jardim_palido::{EYEBLOSSOM_CLOSED as CLOSED,EYEBLOSSOM_OPEN as OPEN};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(207);app.base_seed=207;
+    app.config.load_budget=0;
+    app.streamer=ChunkStreamer::new(StreamConfig{radius:2,unload_margin:1,load_budget:0});
+    app.eco=None;app.survival.mode=GameMode::Creative;
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.player=Player::new(Vec3::new(-0.5,150.,15.5));app.player.flying=true;
+    app.day.paused=true;app.day.time_of_day=0.75;
+    let center=app.player.pos.block_pos();
+    let cp=ChunkPos::from_world(center.x,center.z);
+    assert_eq!(app.streamer.prime(&mut app.world,cp,2).len(),25);
+    let targets=[center+IVec3::new(-16,0,0),center+IVec3::new(1,0,1),center+IVec3::new(16,6,-16)];
+    let outside=center+IVec3::new(17,0,0);
+    for p in targets.into_iter().chain([outside]){
+        app.world.set_block_quiet(p+IVec3::new(0,-1,0),crate::block::GRASS);
+        app.world.set_block_quiet(p,CLOSED);
+    }
+    app.mesh_queue.clear();app.mesh_queued.clear();app.mesh_version.clear();
+    app.farm_timer=0.0;
+    for _ in 0..3{app.update(0.05);}
+    assert!(targets.iter().all(|&p|app.world.get_block(p)==CLOSED));
+    app.update(0.05);
+    assert!(targets.iter().all(|&p|app.world.get_block(p)==OPEN));
+    assert_eq!(app.world.get_block(outside),CLOSED);
+    for p in targets {assert!(app.mesh_queued.contains(&ChunkPos::from_world(p.x,p.z)));}
+    let dir=std::env::temp_dir().join(format!("tc-eyeblossom-row-app-{}",std::process::id()));
+    let entry=crate::shell::create_world_entry(&dir.join("mundos"),"QA flor-olho",207,GameMode::Creative.name()).unwrap();
+    app.current_world=Some(entry.clone());
+    assert!(app.save_game());app.load_save_from(&entry.save_path).unwrap();
+    assert!(targets.iter().all(|&p|app.world.get_block(p)==OPEN));
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.day.paused=true;app.day.time_of_day=0.25;
+    app.player=Player::new(Vec3::new(-0.5,150.,15.5));app.player.flying=true;
+    app.farm_timer=0.0;
+    for _ in 0..4{app.update(0.05);}
+    assert!(targets.iter().all(|&p|app.world.get_block(p)==CLOSED));
+    assert_eq!(app.world.get_block(outside),CLOSED);
+    assert!(app.save_game());app.load_save_from(&entry.save_path).unwrap();
+    assert!(targets.iter().all(|&p|app.world.get_block(p)==CLOSED));
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("EYEBLOSSOM_ROW_APP_OK cadence4=1 edge=3 outside=1 mesh=3 reopens=2");
+}
+
+#[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] mod pearl_qa_app;
+#[cfg(feature="qa-pearl-runtime")] pub use pearl_qa_app::pearl_process_probe;
+
+#[cfg(test)]
+mod qa_pearl_expiry {
+    use super::*;
+    use crate::{block::STONE, chunk::{Chunk, ChunkPos}};
+
+    fn arena(dimension: Dimension, mode: GameMode) -> App {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.world = World::new_dimension(53, dimension);
+        app.world.insert_chunk(Chunk::new(ChunkPos::new(0, 0)));
+        app.survival = SurvivalState::new();
+        app.survival.mode = mode;
+        app.player.pos = Vec3::new(2.5, 40.0, 2.5);
+        app.player.vel = Vec3::new(0.1, 0.0, 0.2);
+        app.player.yaw = -std::f32::consts::FRAC_PI_2;
+        app.player.pitch = 0.0;
+        app.fall_peak_y = 41.0;
+        app.screen = ShellScreen::Playing;
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_ENDER_PEARL, 2));
+        app
+    }
+
+    #[test]
+    fn expiry_is_not_impact_on_any_dimension_or_mode() {
+        for dimension in [Dimension::Overworld, Dimension::Infernal, Dimension::Final] {
+            for mode in [GameMode::Survival, GameMode::Creative] {
+                let mut app = arena(dimension, mode);
+                app.use_right(true);
+                assert_eq!(app.endgame.projectiles.len(), 1);
+                // The projectile's existing bounded lifetime is deliberately
+                // exhausted above air: expiry must not fabricate an impact.
+                let pearl = &mut app.endgame.projectiles[0];
+                pearl.pos = Vec3::new(10.5, 154.25, 10.5);
+                pearl.age = pearl.lifetime;
+                let state = (app.player.pos, app.player.vel, app.fall_peak_y,
+                    app.survival.health, app.survival.inventory.slots[0]);
+                app.tick_projectiles_with_loot(0.05, false, None);
+                assert!(app.endgame.projectiles.is_empty());
+                assert_eq!((app.player.pos, app.player.vel, app.fall_peak_y,
+                    app.survival.health, app.survival.inventory.slots[0]), state,
+                    "expired pearl moved/damaged player in {dimension:?}/{mode:?}");
+                assert_eq!(app.world.dimension, dimension);
+            }
+        }
+        println!("PEARL_EXPIRY_APP_OK cases=6 moved=0 hurt=0 duplicate=0");
+    }
+
+    #[test]
+    fn real_impact_keeps_existing_travel_including_deep_overworld() {
+        for (dimension, y) in [(Dimension::Overworld, 22),
+            (Dimension::Infernal, 40), (Dimension::Final, 40)] {
+            let mut app = arena(dimension, GameMode::Survival);
+            app.player.pos.y = y as f32;
+            for z in 1..4 {
+                for dy in 0..4 { app.world.set_block_quiet(IVec3::new(5, y+dy, z), STONE); }
+            }
+            let start = app.player.pos;
+            app.use_right(true);
+            for _ in 0..10 {
+                app.tick_projectiles_with_loot(0.05, false, None);
+                if app.endgame.projectiles.is_empty() { break; }
+            }
+            assert!(app.endgame.projectiles.is_empty());
+            assert!(app.player.pos.x >= 5.0 && app.player.pos.x < 6.0,
+                "did not reach physical wall in {dimension:?}: {:?}", app.player.pos);
+            assert_ne!(app.player.pos, start);
+            assert_eq!(app.player.vel, Vec3::ZERO);
+            assert_eq!(app.fall_peak_y, app.player.pos.y);
+            assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 1);
+            assert_eq!(app.world.dimension, dimension);
+        }
+        println!("PEARL_IMPACT_APP_OK cases=3 underground=1 consume=1");
+    }
+}

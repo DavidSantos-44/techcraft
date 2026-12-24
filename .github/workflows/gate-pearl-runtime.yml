@@ -1,0 +1,37 @@
+name: "TechCraft QA: pérola no executável T autenticado"
+on:
+  push:
+    branches: ["dot/qa-pearl-runtime"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  process:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: "App nativo e fixture nova"
+        run: cargo +stable build --locked --bin jogo-voxel-david --example qa_pearl_runtime_stage --features qa-pearl-runtime
+      - name: "Processo real: modos, sprite, voo, snapshot e impacto"
+        run: python ../qa-trabalho/integracao/pearl_runtime_process.py --exe target/debug/jogo-voxel-david.exe --stage target/debug/examples/qa_pearl_runtime_stage.exe --source ${{ github.sha }}
+      - name: "Controle App envelope QA"
+        run: cargo +stable test --locked --lib --features render,qa-pearl-flight-envelope pearl_envelope_two -- --nocapture --test-threads=1
+      - name: "App normal sem feature QA"
+        run: cargo +stable check --locked --bin jogo-voxel-david --features render

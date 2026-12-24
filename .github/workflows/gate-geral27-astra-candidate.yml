@@ -122,10 +122,29 @@ jobs:
         shell: pwsh
         run: |
           $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural'
-          cargo +stable build --locked --release --target-dir target-astra --features $features --bin jogo-voxel-david
-          if($LASTEXITCODE -ne 0){throw 'QA game build'}
-          cargo +stable build --locked --target-dir target-astra --features qa-camaras,qa-cidade-ancestral,qa-native-end-procedural --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural
+          # Base assembly already froze the normal executable. Reuse Cargo
+          # dependency artifacts, never the previous normal executable.
+          $base=Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral'
+          $normal=Join-Path $base 'TechCraft-Visual-B.exe'
+          $normalHash=(Get-FileHash -LiteralPath $normal -Algorithm SHA256).Hash
+          $timer=[Diagnostics.Stopwatch]::StartNew()
+          $messages=@(cargo +stable build --locked --release --features $features --bin jogo-voxel-david --message-format=json)
+          $status=$LASTEXITCODE;$timer.Stop()
+          if($status -ne 0){$messages|Write-Output;throw 'QA game build'}
+          $artifacts=@($messages|ForEach-Object {try{$v=$_|ConvertFrom-Json -ErrorAction Stop;if($v.reason -ceq 'compiler-artifact'){$v}}catch{}})
+          $deps=@($artifacts|Where-Object{$_.package_id -notmatch 'jogo-voxel-david'})
+          $fresh=@($deps|Where-Object{$_.fresh -eq $true}).Count
+          $compiled=@($artifacts|Where-Object{$_.target.name -ceq 'jogo-voxel-david' -and $_.executable})
+          if($deps.Count -eq 0 -or $compiled.Count -ne 1){throw 'Missing Cargo artifact proof'}
+          $qaStage=Join-Path $env:RUNNER_TEMP ('tc-shared-target-qa-'+[guid]::NewGuid().ToString('N')+'.exe')
+          Copy-Item -LiteralPath $compiled[0].executable -Destination $qaStage
+          $qaHash=(Get-FileHash -LiteralPath $qaStage -Algorithm SHA256).Hash
+          if($normalHash -ceq $qaHash -or $normalHash -cne (Get-FileHash -LiteralPath $normal -Algorithm SHA256).Hash){throw 'Frozen normal changed or not dual'}
+          cargo +stable build --locked --features qa-camaras,qa-cidade-ancestral,qa-native-end-procedural --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural
           if($LASTEXITCODE -ne 0){throw 'Astra scene preparers'}
+          if($normalHash -cne (Get-FileHash -LiteralPath $normal -Algorithm SHA256).Hash -or $qaHash -cne (Get-FileHash -LiteralPath $qaStage -Algorithm SHA256).Hash){throw 'Frozen binaries changed after examples'}
+          Write-Output "DUAL_BUILD_REUSE_MEASURE artifacts=$($deps.Count) fresh=$fresh qa_ms=$($timer.ElapsedMilliseconds) normal_unchanged=1 distinct=1"
+          "TECHCRAFT_QA_BUILD_EXE=$qaStage"|Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Assemble one Geral27 candidate with exact source identity
         shell: pwsh
         run: |
@@ -133,10 +152,10 @@ jobs:
           . ./jogo/qa/visual-b/junta-stage-astra.ps1
           $base=Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral'
           $stage=Join-Path $env:RUNNER_TEMP ('tc-astra-scenes-'+[guid]::NewGuid().ToString('N'))
-          $prep=New-AstraSceneStage $stage (Join-Path $PWD 'jogo/target-astra/debug/examples') $env:RUNNER_TEMP
+          $prep=New-AstraSceneStage $stage (Join-Path $PWD 'jogo/target/debug/examples') $env:RUNNER_TEMP
           if($prep.Worlds.Count -ne 3 -or $prep.Hashes.Count -ne 8){throw 'Astra stage missing'}
           $package=Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral 27 QA'
-          $r=Join-AstraPreviewStage $base $stage (Join-Path $PWD 'jogo/target-astra/release/jogo-voxel-david.exe') (Join-Path $PWD 'jogo/qa/visual-b') $package $env:GITHUB_SHA
+          $r=Join-AstraPreviewStage $base $stage $env:TECHCRAFT_QA_BUILD_EXE (Join-Path $PWD 'jogo/qa/visual-b') $package $env:GITHUB_SHA
           if($r.NormalSha -ceq $r.QaSha){throw 'QA identity'}
           "TECHCRAFT_CONSOLIDATED_PACKAGE=$package"|Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Validate two real executables and actual assembled T/N/S roots

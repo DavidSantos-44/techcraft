@@ -1,0 +1,40 @@
+name: "TechCraft QA: clique e relógio da pérola no App"
+on:
+  push:
+    branches: ["dot/qa-pearl-clock-app"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: "App real: clique, 20 Hz, contato, save e reabertura"
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,qa-pearl-kinematics pearl_clock_app -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0){throw "App pérola falhou"}
+          foreach($marker in @('PEARL_CLOCK_APP_OK signed=1 ordinary_off=1 debit=1 duplicate=0 frame_split=1 contact_pre_move=1 velocity=1 damage=4.6 wear=0 cooldown20=1 flight_save_load_refused=2 settled_reopen=1 bad_marker=1','PEARL_CLOCK_APP_CREATIVE_OK mob=1 mob_damage=0 owner_damage=0 debit=0 pending=1 source_unchanged=1')){
+            if(-not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: "Sete contratos do núcleo"
+        run: cargo +stable test --locked --lib --features qa-pearl-kinematics pearl_kinematics -- --nocapture --test-threads=1
+      - name: "App comum, sem feature QA"
+        run: cargo +stable check --locked --lib --features render

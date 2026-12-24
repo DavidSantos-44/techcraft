@@ -1147,6 +1147,16 @@ impl Redstone {
             let upper=pos+IVec3::new(0,1,0);
             let powered=power_at(world,pos)>0||power_at(world,upper)>0;
             if powered!=s.triggered && (powered||door_inputs_resident(world,pos)&&door_inputs_resident(world,upper)){
+                // A generated temple machine may be powered before the
+                // normal proximity activation grants its arrows. Materialize
+                // only its proven pending empty inventory before changing
+                // the state (which invalidates the volatile provenance).
+                if !world.dispensers.inventories.contains_key(&pos) {
+                    let proven=world.chunk(ChunkPos::from_world(pos.x,pos.z))
+                        .is_some_and(|c|c.natural_dispensers().any(|p|p==pos));
+                    if !proven{return false;}
+                    world.dispensers.inventories.insert(pos,Default::default());
+                }
                 if powered{world.dispensers.schedule(pos,s.kind);}
                 s.triggered=powered;world.set_block_quiet(pos,crate::dispenser::block(s));changed.push(pos);
             }
@@ -1702,4 +1712,46 @@ fn redstone_block_qa_six_weak_faces_no_solid_leak_and_recipes(){
     for subtract in [false,true]{assert_eq!(comparator_target(&w,cmp,ComparatorState{facing:2,subtract,output:0},None),0);}
     w.set_block_quiet(cmp,repeater_block(2,1,false));assert!(!repeater_locked(&w,cmp));
     println!("REDSTONE_BLOCK_CORE_OK block=946 item=970 recipe=9 inverse=9 weak_faces=6 solids_unpowered=6 lamps_on_off=12 comparator_side=2 no_repeater_lock=1 reserved_holes=5");
+}
+
+#[cfg(test)]
+#[test]
+fn temple_early_trigger_preserves_proven_empty_machine_and_timer() {
+    use crate::{chunk::Chunk,dispenser::{self,Kind},save,math::Vec3};
+    use std::collections::HashMap;
+    let seed=693;let cp=ChunkPos::new(1,1);
+    let p=IVec3::new(19,132,17);let lever=p+IVec3::new(-1,0,0);
+    let mut w=World::new(seed);w.ensure_chunk(cp);
+    let before=w.get_block(p);let s=dispenser::state(before).unwrap();
+    assert_eq!(s.kind,Kind::Dispenser);assert!(!s.triggered);
+    assert!(w.chunk(cp).unwrap().natural_dispensers().any(|at|at==p));
+    assert!(!w.dispensers.inventories.contains_key(&p));
+    w.set_block_quiet(lever,crate::block::LEVER_ON);
+    let mut red=Redstone::new();red.notify(p);red.tick(&mut w,0.);
+    assert!(dispenser::state(w.get_block(p)).unwrap().triggered);
+    assert!(!w.chunk(cp).unwrap().natural_dispensers().any(|at|at==p));
+    assert!(w.dispensers.inventories[&p].slots.iter().all(Option::is_none));
+    assert_eq!(w.dispensers.records().collect::<Vec<_>>(),vec![(p,200000,Kind::Dispenser)]);
+    let bytes=save::game_to_bytes(&w,None,&HashMap::new());
+    let mut loaded=save::game_from_bytes(&bytes).unwrap();
+    assert_eq!(loaded.world.dispensers.inventories.len(),4);
+    assert_eq!(loaded.world.dispensers.records().collect::<Vec<_>>(),vec![(p,200000,Kind::Dispenser)]);
+    let mut resumed=Redstone::new();
+    resumed.tick(&mut loaded.world,0.15);assert!(resumed.take_dispense_events().is_empty());
+    resumed.tick(&mut loaded.world,0.05);assert_eq!(resumed.take_dispense_events(),vec![(p,Kind::Dispenser)]);
+    assert!(loaded.world.dispensers.inventories[&p].slots.iter().all(Option::is_none));
+    resumed.tick(&mut loaded.world,0.2);assert!(resumed.take_dispense_events().is_empty());
+    let items=crate::item::ItemRegistry::new();let near=Vec3::new(23.5,133.,17.5);
+    let result=crate::estruturas_menores::activate_minor(seed,&mut loaded.world,&mut loaded.chests,&mut Vec::new(),&mut loaded.structures,&items,near,|_|{});
+    assert_eq!(result.dispensers,4);assert_eq!(loaded.world.dispensers.inventories[&p].slots[0].unwrap().count,16);
+    // Same geometry without generator proof cannot manufacture a record
+    // or start an unsupported timer.
+    let mut foreign=World::new(seed);let mut raw=Chunk::new(cp);
+    raw.set(p.x.rem_euclid(16),p.y,p.z.rem_euclid(16),before);
+    foreign.insert_chunk(raw);foreign.set_block_quiet(lever,crate::block::LEVER_ON);
+    let mut red=Redstone::new();red.notify(p);red.tick(&mut foreign,0.);
+    assert_eq!(foreign.get_block(p),before);assert!(foreign.dispensers.inventories.is_empty());
+    assert_eq!(foreign.dispensers.records().count(),0);
+    assert!(save::game_from_bytes(&save::game_to_bytes(&foreign,None,&HashMap::new())).is_err());
+    println!("TEMPLE_EARLY_TRIGGER_OK proof=1 pending_us=200000 resumed_once=1 before_loot_empty=1 late_loot=64 unproven_timer=0");
 }
