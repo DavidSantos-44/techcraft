@@ -27,6 +27,9 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
     if($null -ne $m.PSObject.Properties['qa_feather_room'] -and ($version -cnotin @(30,31) -or -not $hasQA -or $m.qa_feather_room -isnot [bool] -or -not $m.qa_feather_room)){throw 'Geral30 Feather capability inválida.'}
     if($null -ne $m.PSObject.Properties['qa_rod_room'] -and ($version -ne 31 -or -not $hasQA -or $m.qa_feather_room -ne $true -or $m.qa_rod_room -isnot [bool] -or -not $m.qa_rod_room)){throw 'Geral31 Rod capability inválida.'}
     if($null -ne $m.PSObject.Properties['qa_wolf_care'] -and ($version -ne 31 -or -not $hasQA -or $m.qa_wolf_care -isnot [bool] -or -not $m.qa_wolf_care)){throw 'Geral31 Wolf care capability inválida.'}
+    $hasBitset=$null -ne $m.PSObject.Properties['qa_mesh_bitset_ab']
+    $hasBitsetHash=$null -ne $m.PSObject.Properties['malha_bitset_helper_sha256']
+    if($hasBitset -ne $hasBitsetHash -or ($hasBitset -and ($version -ne 31 -or -not $hasQA -or $m.qa_mesh_bitset_ab -isnot [bool] -or -not $m.qa_mesh_bitset_ab -or $m.malha_bitset_helper_sha256 -notmatch '^[0-9a-f]{64}$' -or $m.malha_preparador_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral31 bitset capability inválida.'}
     if($hasQA -and ($m.sha256_qa -notmatch '^[0-9a-f]{64}$' -or $m.sha256_qa -ieq $m.sha256)){throw 'Raiz geral: manifesto dual inválido.'}
     $hasSTC=$null -ne $m.PSObject.Properties['sha256_stonecutter']
     if($hasSTC -and ($version -cnotin @(29,30,31) -or -not $hasQA -or $m.sha256_stonecutter -notmatch '^[0-9a-f]{64}$' -or $m.sha256_stonecutter -ieq $m.sha256 -or $m.sha256_stonecutter -ieq $m.sha256_qa)){throw 'Raiz geral: identidade Cortador inválida.'}

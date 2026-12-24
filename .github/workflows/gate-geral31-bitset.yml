@@ -1,0 +1,70 @@
+name: QA Geral31 opt-in mesh bitset comparator
+on:
+  push:
+    branches: ['dot/qa-geral31-bitset-adapter']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: off
+  TEXTURAS_MINECRAFT: off
+  DADOS_MINECRAFT: off
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact scope and dense worker semantics
+        run: |
+          foreach($case in @(@('ordered_bitset_scope_exact','MESH_BITSET_SCOPE_TEST_OK feature=1 invalid=10 baseline=1'),@('geral31_mesh_bitset_manifest_capability','GERAL31_BITSET_CAPABILITY_OK earlier_refused=1 absent_off=1 malformed_refused=3 explicit=1'))){
+            $o=@(cargo +stable test --locked --features $env:FEATURES --lib $case[0] -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$o|Write-Output
+            if($status -ne 0 -or -not($o -cmatch $case[1])){throw "Bitset scope $($case[0])"}
+          }
+          cargo +stable test --locked --features $env:FEATURES --lib mesh_bitset_dense -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'dense exact tests'}
+          cargo +stable test --locked --features $env:FEATURES --lib mesh_worker_partial_preserva_ordem_conectividade_e_totais -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Original partial protocol'}
+      - name: Actual ignored Full and Partial worker gates execute explicitly
+        run: |
+          foreach($case in @(@('mesh_bitset_app_full_worker_exact','MESH_BITSET_APP_FULL_OK jobs=29.*threshold15=1 exact=1 connectivity=1 fifo=1 stale_rejected=1 final=0/0'),@('mesh_bitset_partial_full_delta_stale_rows','MESH_BITSET_PARTIAL_OK full29=29.*threshold15=1 delta4=4.*row_equal=1 stale_discarded=2 exact=1 connectivity=1 final=0/0'))){
+            $o=@(cargo +stable test --locked --features $env:FEATURES --lib $case[0] -- --ignored --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$o|Write-Output
+            if($status -ne 0 -or -not($o -cmatch $case[1])){throw "Actual Bitset gate $($case[0])"}
+          }
+      - name: Build only the normal identity and actual existing preparer
+        run: |
+          cargo +stable build --locked --features $env:FEATURES --bin jogo-voxel-david --example dot_qa_malha_ab
+          if($LASTEXITCODE -ne 0){throw 'Bitset normal executable and preparer'}
+      - name: Actual two process roots and negatives
+        if: runner.os == 'Windows'
+        run: |
+          $o=@(./qa/visual-b/testa-malha-bitset-processo.ps1 -GameExe (Resolve-Path 'target/debug/jogo-voxel-david.exe').Path -SceneExe (Resolve-Path 'target/debug/examples/dot_qa_malha_ab.exe').Path)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'MESH_BITSET_PAIR_PROCESS_OK roots=2 enabled=1 disabled=1 writes=0')){throw 'Bitset process comparator'}
+      - name: Exact normal feature-off scope
+        run: |
+          $o=@(cargo +stable test --locked --lib ordered_bitset_scope_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'MESH_BITSET_SCOPE_TEST_OK feature=0 invalid=10 baseline=1')){throw 'Feature-off scope'}

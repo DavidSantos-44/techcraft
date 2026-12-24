@@ -198,7 +198,12 @@ pub struct MeshPool {
 }
 
 impl MeshPool {
-    pub fn new(workers: usize) -> Self {
+    pub fn new(workers:usize)->Self{
+        Self::new_impl(workers, #[cfg(test)] false, #[cfg(all(not(test),feature="qa-mesh-ordered-bitset"))] crate::launch_root::authenticated_mesh_bitset_scope())
+    }
+    #[cfg(test)]
+    pub(crate) fn new_qa_bitset(workers:usize)->Self{Self::new_impl(workers,true)}
+    fn new_impl(workers: usize, #[cfg(any(test,feature="qa-mesh-ordered-bitset"))] qa_bitset:bool) -> Self {
         let workers = workers.clamp(1, 8);
         let (req_tx, req_rx) = channel::<MeshRequest>();
         let (res_tx, res_rx) = channel::<MeshJobResult>();
@@ -219,6 +224,13 @@ impl MeshPool {
                             Ok(MeshRequest::Full(job)) => {
                                 #[cfg(feature = "qa-mesh-sections")]
                                 let began=std::time::Instant::now();
+                                #[cfg(all(test,not(feature="qa-mesh-ordered-bitset")))]
+                                let sections=if qa_bitset{crate::meshing::qa_mesh_snapshot_sections_bitset(&job.snapshot,&job.registry,true,false).0}
+                                    else{mesh_snapshot_sections(&job.snapshot,&job.registry)};
+                                #[cfg(feature="qa-mesh-ordered-bitset")]
+                                let sections=if qa_bitset{crate::meshing::mesh_snapshot_sections_bitset_runtime(&job.snapshot,&job.registry)}
+                                    else{mesh_snapshot_sections(&job.snapshot,&job.registry)};
+                                #[cfg(not(any(test,feature="qa-mesh-ordered-bitset")))]
                                 let sections =
                                     mesh_snapshot_sections(&job.snapshot, &job.registry);
                                 let connectivity = connectivity_with_summaries(
@@ -245,10 +257,10 @@ impl MeshPool {
                                 }
                             }
                             #[cfg(feature = "qa-mesh-sections")]
-                            Ok(MeshRequest::Partial(job)) => job.process(),
+                            Ok(MeshRequest::Partial(job)) => job.process(#[cfg(any(test,feature="qa-mesh-ordered-bitset"))] qa_bitset),
                             #[cfg(feature = "qa-mesh-sections")]
                             Ok(MeshRequest::AppPartial(job)) => {
-                                let partial = job.process();
+                                let partial = job.process(#[cfg(any(test,feature="qa-mesh-ordered-bitset"))] qa_bitset);
                                 let result = MeshJobResult {
                                     pos: partial.ticket.chunk,
                                     epoch: partial.ticket.epoch,
