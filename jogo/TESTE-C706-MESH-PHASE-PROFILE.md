@@ -1,0 +1,3 @@
+# QA diagnóstico medido das fases mesh
+
+S36 AO reuse exact but Linux CPU regression, discarded. No new optimization here. Profile opt-in only cfg(test), actual real ChunkSnapshot section meshing natural29 (25 center+4 edge), 464 sections, 3 alternating pairs profile on/off, full bitwise vertex/index/transparent output exact. Per density bins 0,1-256,257-1024,1025-2048,>2048 non-air: skipped, counts, setup/tint, greedy mask fill including voxel scan/AO, greedy merge, special shapes, total. Capture CPU separate and profile overhead explicit. Use evidence to decide structural sparse scan only if sufficiently dominant; no speculative default/runtime/geometry changes, no FPS claim.

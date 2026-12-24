@@ -329,16 +329,30 @@ impl TintGrid {
 /// compartilhado entre as seções: antes cada seção montava o seu
 /// (16 × 36 amostras de clima por chunk). Preguiçoso de propósito:
 /// chunk de seções todas puláveis (vazio/selado) não paga nada.
+#[cfg(test)]
+#[derive(Clone,Copy,Default)]
+pub(crate) struct QaMeshBin{
+    pub(crate) sections:usize,pub(crate) skipped:usize,pub(crate) non_air:usize,pub(crate) scanned_cells:usize,
+    pub(crate) setup_ns:u64,pub(crate) mask_ns:u64,pub(crate) merge_ns:u64,pub(crate) shape_ns:u64,pub(crate) total_ns:u64,
+}
+#[cfg(test)]
+#[derive(Clone,Default)]
+pub(crate) struct QaMeshPhaseProfile{pub(crate) bins:[QaMeshBin;5]}
+#[cfg(test)]
+fn qa_mesh_ns(t:std::time::Instant)->u64{t.elapsed().as_nanos().min(u64::MAX as u128)as u64}
+#[cfg(test)]
+fn qa_mesh_density(n:usize)->usize{match n{0=>0,1..=256=>1,257..=1024=>2,1025..=2048=>3,_=>4}}
 struct TintCache {
     seed: Option<u64>,
     pos: ChunkPos,
     grid: std::cell::OnceCell<TintGrid>,
     ramps: std::cell::RefCell<[[u16; CHUNK_SIZE as usize]; CHUNK_SIZE as usize]>,
+    #[cfg(test)] qa_phase_profile:Option<std::cell::RefCell<QaMeshPhaseProfile>>,
 }
 
 impl TintCache {
     fn new(seed: Option<u64>, pos: ChunkPos) -> Self {
-        Self { seed, pos, grid: std::cell::OnceCell::new(), ramps: Default::default() }
+        Self { seed, pos, grid: std::cell::OnceCell::new(), ramps: Default::default(), #[cfg(test)] qa_phase_profile:None }
     }
     /// Cache visual do último Y por coluna. O zero é sentinela.
     fn ramp<F: Fn([i32; 3]) -> BlockId>(&self, get: &F, c: [i32; 3]) -> bool {
@@ -765,6 +779,18 @@ pub fn mesh_snapshot_sections(snapshot: &ChunkSnapshot, registry: &BlockRegistry
         .collect()
 }
 
+
+#[cfg(test)]
+pub(crate) fn qa_mesh_snapshot_sections_profile(snapshot:&ChunkSnapshot,registry:&BlockRegistry,profile:bool)->(Vec<Mesh>,QaMeshPhaseProfile){
+    let mut tint=TintCache::new(snapshot.tint_seed,snapshot.pos);
+    if profile{tint.qa_phase_profile=Some(std::cell::RefCell::new(QaMeshPhaseProfile::default()));}
+    let meshes=(0..SECTIONS_PER_CHUNK).map(|section|{
+        let y0=section as i32*SECTION_HEIGHT;
+        mesh_impl(snapshot.pos,registry,&|c|snapshot.get(c),&|c|snapshot.light(c),y0,y0+SECTION_HEIGHT,&tint,
+            global_models(),Some(&snapshot.summaries),snapshot.river_columns.as_deref(),&snapshot.lit_furnaces,snapshot.open_barrel)
+    }).collect();
+    (meshes,tint.qa_phase_profile.map(|p|p.into_inner()).unwrap_or_default())
+}
 /// Modelos bakeados globais (arquivo do David ao lado do exe), se
 /// houver e converteram algo. Consulta barata (OnceLock já resolvido
 /// na abertura); sem arquivo, `None` e o meshing é o de sempre.
@@ -909,6 +935,14 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     lit_furnaces: &[[i32; 3]],
     open_barrel: Option<[i32;3]>,
 ) -> Mesh {
+    #[cfg(test)]
+    let qa_profile=tint.qa_phase_profile.as_ref();
+    #[cfg(test)]
+    let qa_start=qa_profile.map(|_|std::time::Instant::now());
+    #[cfg(test)]
+    let qa_nonair=if qa_profile.is_some(){summaries.and_then(|s|s.get((y_min/SECTION_HEIGHT).max(0)as usize)).map_or(4096,|s|s.non_air as usize)}else{0};
+    #[cfg(test)]
+    let qa_bin=qa_mesh_density(qa_nonair);
     // Skip de seção inteira (o caminho quente é por seção): céu
     // vazio e subsolo selado retornam antes até do tint de bioma.
     let single_section = y_max - y_min == SECTION_HEIGHT
@@ -917,6 +951,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     if single_section {
         if let Some(summary) = summaries.map(|all| &all[(y_min / SECTION_HEIGHT) as usize]) {
             if section_skippable(summary, models, get, y_min, y_max) {
+                #[cfg(test)] if let Some(p)=qa_profile{let b=&mut p.borrow_mut().bins[qa_bin];b.sections+=1;b.skipped+=1;b.non_air+=qa_nonair;b.total_ns+=qa_mesh_ns(qa_start.unwrap());}
                 return Mesh::default();
             }
         }
@@ -935,6 +970,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     let mut mask: Vec<Option<FaceKey>> =
         vec![None; (CHUNK_SIZE * (y_max - y_min).max(CHUNK_SIZE)) as usize];
 
+    #[cfg(test)] if let Some(p)=qa_profile{let b=&mut p.borrow_mut().bins[qa_bin];b.sections+=1;b.non_air+=qa_nonair;b.setup_ns+=qa_mesh_ns(qa_start.unwrap());}
     for axis in 0..3 {
         let u = (axis + 1) % 3;
         let v = (axis + 2) % 3;
@@ -956,6 +992,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 let j_range = if v == 1 { y_min as usize..y_max as usize } else { 0..dv };
                 let i_len = i_range.end - i_range.start;
                 let mask_idx = |i: usize, j: usize| (j - j_range.start) * i_len + (i - i_range.start);
+                #[cfg(test)] let qa_fill_start=qa_profile.map(|_|std::time::Instant::now());
                 for j in j_range.clone() {
                     for i in i_range.clone() {
                         let mut c = [0i32; 3];
@@ -1073,6 +1110,8 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     }
                 }
 
+                #[cfg(test)] if let Some(p)=qa_profile{let b=&mut p.borrow_mut().bins[qa_bin];b.mask_ns+=qa_mesh_ns(qa_fill_start.unwrap());b.scanned_cells+=(j_range.end-j_range.start)*(i_range.end-i_range.start);}
+                #[cfg(test)] let qa_merge_start=qa_profile.map(|_|std::time::Instant::now());
                 // Greedy: estica retângulos de mesma chave na máscara.
                 for j in j_range.clone() {
                     let mut i = i_range.start;
@@ -1106,10 +1145,12 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         i += w;
                     }
                 }
+                #[cfg(test)] if let Some(p)=qa_profile{p.borrow_mut().bins[qa_bin].merge_ns+=qa_mesh_ns(qa_merge_start.unwrap());}
             }
         }
     }
 
+    #[cfg(test)] let qa_shape_start=qa_profile.map(|_|std::time::Instant::now());
     // Formas especiais: modelo real bakeado, se o bloco converteu
     // (quads prontos, só transladar/tingir); senão cada caixa da
     // forma própria vira 6 faces (sem AO, com a luz da própria
@@ -1455,6 +1496,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
         }
         }
     }
+    #[cfg(test)] if let Some(p)=qa_profile{let b=&mut p.borrow_mut().bins[qa_bin];b.shape_ns+=qa_mesh_ns(qa_shape_start.unwrap());b.total_ns+=qa_mesh_ns(qa_start.unwrap());}
     mesh
 }
 
