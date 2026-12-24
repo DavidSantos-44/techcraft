@@ -3138,7 +3138,7 @@ impl App {
 
     #[cfg(all(test,feature="qa-spring-runtime-session"))]
     fn qa_advance_arrival(&mut self,budget:&mut FrameBudget)->usize{
-        let frame=Instant::now();let mut ready=None;
+        let frame=Instant::now();let mut ready=None;let mut attempted_commit=false;
         {
             let q=self.qa_arrival.as_mut().unwrap();
             if q.world_epoch!=self.stream_epoch||q.identity.seed!=self.world.seed||self.world.dimension!=Dimension::Overworld{
@@ -3148,11 +3148,10 @@ impl App {
             if capture&&q.captures.len()<4096{q.captures.push(t.elapsed().as_secs_f64()*1000.);}
             if let Some(stage)=q.lane.take(){
                 if let Some(pos)=q.target.take(){
-                    let t=Instant::now();
+                    attempted_commit=true;
                     if stage.commit(q.identity,q.serial,&mut self.world,&mut self.streamer){
                         q.completed+=1;ready=Some(pos);
                     }else{q.stale+=1;self.streamer.retry_load(pos);}
-                    if q.commits.len()<4096{q.commits.push(t.elapsed().as_secs_f64()*1000.);}
                 }
             }
         }
@@ -3177,6 +3176,7 @@ impl App {
         }
         let ms=frame.elapsed().as_secs_f64()*1000.;
         let q=self.qa_arrival.as_mut().unwrap();if q.costs.len()<4096{q.costs.push(ms);}
+        if attempted_commit&&q.commits.len()<4096{q.commits.push(ms);}
         budget.spend(StreamQueue::Insert,ms as f32);
         usize::from(ready.is_some())
     }
