@@ -767,6 +767,8 @@ impl App {
         Ok(self.save_game_with_new_city(proof))
     }
 
+    #[cfg(all(test,feature="qa-omen-app"))]
+    pub(super) fn omen_test_open_world(&mut self,entry:WorldEntry){self.open_world(entry);}
     fn open_world(&mut self, entry: WorldEntry) {
         if entry.save_path.exists() {
             match self.load_save_from(&entry.save_path.clone()) {

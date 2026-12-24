@@ -114,7 +114,7 @@ mod tests{
         let bad_bytes=std::fs::read(&entry.save_path).unwrap();assert_ne!(bad_bytes,before);
         let mut outsider=App::build(AudioEngine::silent_for_test);
         assert!(outsider.load_save_from(&entry.save_path).is_err());assert_eq!(std::fs::read(&entry.save_path).unwrap(),bad_bytes);
-        app.open_world(entry.clone());assert_eq!(app.screen,ShellScreen::Playing);app.eco=None;app.grabbed=true;
+        app.omen_test_open_world(entry.clone());assert_eq!(app.screen,ShellScreen::Playing);app.eco=None;app.grabbed=true;
         assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Bad{level:1,ticks:120000});
         assert!(app.omen_app.as_ref().unwrap().captain_claimed);
         assert_eq!(app.survival.inventory.count_item(cd::PRESSAGIO),0);
@@ -124,7 +124,7 @@ mod tests{
         // wall-clock equivalence for unconstrained frame times.
         app.player.pos=far;for _ in 0..598{app.tick_omen_app_once();}assert!(app.world.cerco.invasao.is_none());
         app.save_and_title();assert_eq!(app.screen,ShellScreen::Title);
-        app.open_world(entry.clone());assert_eq!(app.screen,ShellScreen::Playing);app.eco=None;
+        app.omen_test_open_world(entry.clone());assert_eq!(app.screen,ShellScreen::Playing);app.eco=None;
         assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Raid{level:1,ticks:2,origin:acquired,center:c});
         app.mouse_right=false;app.farm_acc=0.;app.update(0.025);assert!(matches!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Raid{ticks:2,..}));
         app.update(0.025);assert!(matches!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Raid{ticks:1,..}));assert!(app.world.cerco.invasao.is_none());
@@ -152,7 +152,7 @@ mod tests{
         assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Trial{level:1,ticks:17999});
         assert!(app.world.camaras.salas[&(cp.x,cp.z)].sombrio);
         app.save_and_title();assert_eq!(app.screen,ShellScreen::Title);
-        app.open_world(entry.clone());assert_eq!(app.screen,ShellScreen::Playing);
+        app.omen_test_open_world(entry.clone());assert_eq!(app.screen,ShellScreen::Playing);
         assert_eq!(app.omen_app.as_ref().unwrap().omen.phase(),Phase::Trial{level:1,ticks:17999});
         assert!(app.world.camaras.salas[&(cp.x,cp.z)].sombrio);assert_eq!(app.world.camaras.agouro,0);
         app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_MILK_BUCKET,1));app.mouse_right=true;app.grabbed=true;app.use_right(true);
