@@ -917,6 +917,29 @@ fn river_seams(
     out
 }
 
+#[cfg(feature="qa-worldgen-write-profile")]
+#[derive(Clone,Copy,Debug)]
+enum TerrainWrite {
+    Set(i32,i32,i32,BlockId),
+    Aquifer(i32,i32,i32),
+    River(i32,i32,i32,u8),
+}
+#[cfg(feature="qa-worldgen-write-profile")]
+#[derive(Default,Clone,Copy,Debug)]
+pub struct TerrainWriteProfile {
+    pub sets:u64, pub old_air:u64, pub changed:u64, pub aquifer:u64, pub river:u64,
+    pub replay_ns:u64,
+}
+#[cfg(feature="qa-worldgen-write-profile")]
+std::thread_local! {
+    static WRITE_PROFILE: std::cell::RefCell<Option<TerrainWriteProfile>> = const { std::cell::RefCell::new(None) };
+}
+#[cfg(feature="qa-worldgen-write-profile")]
+pub fn generate_chunk_write_profile(seed:u64,pos:ChunkPos)->(Chunk,TerrainWriteProfile){
+    WRITE_PROFILE.with(|p|*p.borrow_mut()=Some(TerrainWriteProfile::default()));
+    let chunk=generate_chunk(seed,pos);
+    (chunk,WRITE_PROFILE.with(|p|p.borrow_mut().take().unwrap()))
+}
 pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
     generate_chunk_river::<true, true, true>(seed, pos)
 }
@@ -1016,6 +1039,34 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
     let mut river_sides = [[0; RIVER_GRID]; RIVER_GRID];
     let surface_ext = has_channel.then(|| grade_river(seed, ox, oz, CONTINUITY.then_some(&mut core), Some(&mut old_grade), Some(&mut river_sides)));
     let river_seam = surface_ext.as_ref().filter(|_| CONTINUITY).map(|grade| river_seams(seed, pos, grade, &core));
+    // Instrumentação somente na bancada. Os três tipos de operação
+    // são registrados na ordem original, inclusive marcadores de água.
+    #[cfg(feature="qa-worldgen-write-profile")]
+    let mut writes=WRITE_PROFILE.with(|p|p.borrow().is_some().then(Vec::<TerrainWrite>::new));
+    macro_rules! terrain_write {
+        ($x:expr,$y:expr,$z:expr,$id:expr)=>{{
+            let (x,y,z,id)=($x,$y,$z,$id);
+            #[cfg(feature="qa-worldgen-write-profile")]
+            if let Some(log)=writes.as_mut(){log.push(TerrainWrite::Set(x,y,z,id));}
+            chunk.set(x,y,z,id);
+        }};
+    }
+    macro_rules! terrain_aquifer {
+        ($x:expr,$y:expr,$z:expr)=>{{
+            let (x,y,z)=($x,$y,$z);
+            #[cfg(feature="qa-worldgen-write-profile")]
+            if let Some(log)=writes.as_mut(){log.push(TerrainWrite::Aquifer(x,y,z));}
+            chunk.mark_generated_aquifer(x,y,z);
+        }};
+    }
+    macro_rules! terrain_river {
+        ($x:expr,$y:expr,$z:expr,$code:expr)=>{{
+            let (x,y,z,code)=($x,$y,$z,$code);
+            #[cfg(feature="qa-worldgen-write-profile")]
+            if let Some(log)=writes.as_mut(){log.push(TerrainWrite::River(x,y,z,code));}
+            chunk.mark_river_surface(x,y,z,code);
+        }};
+    }
     let mut solo_fall = Vec::new();
     for lz in 0..CHUNK_SIZE {
         for lx in 0..CHUNK_SIZE {
@@ -1100,7 +1151,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     || (y < 5
                         && rand3(seed ^ 0xBED, wx, y, wz) < (5 - y) as f32 / 5.0)
                 {
-                    chunk.set(lx, y, lz, BEDROCK);
+                    terrain_write!(lx, y, lz, BEDROCK);
                     continue;
                 }
                 let cave = y <= h - 1
@@ -1109,11 +1160,11 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                 if cave && y < h {
                     if y <= DEEP_LAVA_CEILING {
                         // Lago de lava no fundo do mundo.
-                        chunk.set(lx, y, lz, LAVA);
+                        terrain_write!(lx, y, lz, LAVA);
                     } else if y <= water_table {
                         // Aquífero: caverna alagada abaixo do lençol.
-                        chunk.set(lx, y, lz, WATER);
-                        chunk.mark_generated_aquifer(lx, y, lz);
+                        terrain_write!(lx, y, lz, WATER);
+                        terrain_aquifer!(lx, y, lz);
                     }
                     continue;
                 }
@@ -1149,7 +1200,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                 } else {
                     STONE
                 };
-                chunk.set(lx, y, lz, id);
+                terrain_write!(lx, y, lz, id);
             }
             // Água do mar/lago/rio sobre o leito.
             let mut water_top = match river {
@@ -1234,16 +1285,16 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
             }
             let h = if bed < h {
                 for y in (water_top + 1)..=h {
-                    chunk.set(lx, y, lz, crate::block::AIR);
+                    terrain_write!(lx, y, lz, crate::block::AIR);
                 }
-                chunk.set(lx, bed, lz, surface);
+                terrain_write!(lx, bed, lz, surface);
                 bed
             } else {
                 h
             };
             for y in (h + 1)..=water_top {
                 if y <= SEA_LEVEL || in_channel {
-                    chunk.set(lx, y, lz, WATER);
+                    terrain_write!(lx, y, lz, WATER);
                 }
             }
             // Cachoeira: o degrau do curso ganha textura de água
@@ -1260,7 +1311,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                         if Chunk::in_bounds(lx, y, lz)
                             && chunk.get(lx, y, lz) == WATER
                         {
-                            chunk.set(lx, y, lz, WATER_FALLING);
+                            terrain_write!(lx, y, lz, WATER_FALLING);
                             if CLEAN_FALL_MARGIN && y == water_top && y == h + 1 && !river_core(river) {
                                 solo_fall.push((lx, y, lz));
                             }
@@ -1272,7 +1323,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
             // água de balde nunca nasce com este marcador.
             if water_top > h.max(SEA_LEVEL) {
                 if let Some(dir) = river.and_then(|info|info.current_direction()) {
-                    chunk.mark_river_surface(lx,water_top,lz,crate::geography::current_octant(dir));
+                    terrain_river!(lx,water_top,lz,crate::geography::current_octant(dir));
                 }
             }
             // Neve por temperatura (inclui pico alto em zona quente,
@@ -1283,7 +1334,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     && chunk.get(lx, h, lz) == GRASS
                     && hash2(seed ^ 0x54A0, wx, wz) % 5 != 0
                 {
-                    chunk.set(lx, h + 1, lz, SNOW_LAYER);
+                    terrain_write!(lx, h + 1, lz, SNOW_LAYER);
                 } else if h < SEA_LEVEL
                     && chunk.get(lx, SEA_LEVEL, lz) == WATER
                     && chunk.get(lx, SEA_LEVEL + 1, lz).is_air()
@@ -1291,7 +1342,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     // O campo climático já é contínuo. Sortear gelo por
                     // voxel furava a placa fria; só congela a superfície
                     // existente, nunca coloca gelo no ar ou sob a água.
-                    chunk.set(lx, SEA_LEVEL, lz, ICE);
+                    terrain_write!(lx, SEA_LEVEL, lz, ICE);
                 }
             }
         }
@@ -1319,10 +1370,52 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
             top >= y && (river_core(Some(r)) || terrain_height(seed,ox+nx,oz+nz) < y)
         });
         if !connected {
-            chunk.set(x,y,z,crate::block::AIR);
+            terrain_write!(x,y,z,crate::block::AIR);
         }
     }
 
+    #[cfg(feature="qa-worldgen-write-profile")]
+    if let Some(writes)=writes {
+        // A replay sem cronômetro contabiliza os estados anteriores e
+        // prova identidade do prefixo; a cronometrada só executa as
+        // escritas e marcadores (sem contar/get adicional por voxel).
+        let mut proof=Chunk::new(pos);
+        let mut profile=TerrainWriteProfile::default();
+        for &op in &writes {
+            match op {
+                TerrainWrite::Set(x,y,z,id)=>{
+                    if Chunk::in_bounds(x,y,z){
+                        let old=proof.get(x,y,z);
+                        profile.old_air+=u64::from(old.is_air()&&old!=id);
+                        profile.changed+=u64::from(old!=id);
+                    }
+                    profile.sets+=1;proof.set(x,y,z,id);
+                }
+                TerrainWrite::Aquifer(x,y,z)=>{profile.aquifer+=1;proof.mark_generated_aquifer(x,y,z);}
+                TerrainWrite::River(x,y,z,code)=>{profile.river+=1;proof.mark_river_surface(x,y,z,code);}
+            }
+        }
+        assert_eq!(proof.section_summaries(),chunk.section_summaries());
+        for z in 0..CHUNK_SIZE{for x in 0..CHUNK_SIZE{
+            for y in 0..WORLD_HEIGHT{
+                assert_eq!(proof.get(x,y,z),chunk.get(x,y,z));
+                assert_eq!(proof.generated_aquifer_border(x,y,z),chunk.generated_aquifer_border(x,y,z));
+                assert_eq!(proof.river_surface_current(x,y,z),chunk.river_surface_current(x,y,z));
+            }
+        }}
+        let mut timed=Chunk::new(pos);
+        let t=std::time::Instant::now();
+        for &op in std::hint::black_box(&writes) {
+            match op {
+                TerrainWrite::Set(x,y,z,id)=>timed.set(x,y,z,id),
+                TerrainWrite::Aquifer(x,y,z)=>timed.mark_generated_aquifer(x,y,z),
+                TerrainWrite::River(x,y,z,code)=>timed.mark_river_surface(x,y,z,code),
+            }
+        }
+        profile.replay_ns=t.elapsed().as_nanos() as u64;
+        assert_eq!(timed.section_summaries(),proof.section_summaries());
+        WRITE_PROFILE.with(|p|*p.borrow_mut()=Some(profile));
+    }
     // Cana-de-açúcar na beira da água: margem de mar, rio ou lago,
     // com água ao lado do apoio (mata ciliar baixa).
     for lz in 0..CHUNK_SIZE {

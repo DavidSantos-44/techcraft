@@ -1,0 +1,31 @@
+name: "TechCraft QA: perfil de escritas reais de terreno"
+on:
+  push:
+    branches: ['dot/qa-worldgen-write-profile']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  profile:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Perfil de operações real, identidade do prefixo e chunk inteiro
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(& cargo +stable test --locked --release --features qa-worldgen-write-profile --test dot_worldgen_write_profile -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0){throw 'Perfil ou identidade falhou'}
+          if(@($out | Where-Object {$_ -cmatch 'WORLDGEN_WRITE_PROFILE scene='}).Count -ne 3){throw 'Perfil incompleto'}
+          Write-Output 'WORLDGEN_WRITE_PROFILE_OK scenes=3 chunks=192 diagnostic_only=1'
