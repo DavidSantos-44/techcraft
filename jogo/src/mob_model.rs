@@ -943,6 +943,13 @@ pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<Mo
     if mob.kind.is_mooshroom() && mob.is_juvenile(){
         parts.retain(|part|!matches!(part.tex,PartTex::CrossPlant{..}));
     }
+    if mob.cerco.capitao {
+        // Estandarte dos saqueadores nas costas do capitao.
+        parts.push(MobPart::bx(0.0,18.0,4.5,1.2,26.0,1.2,
+            tex::TILE_SPRUCE_PLANKS,tex::TILE_SPRUCE_PLANKS));
+        parts.push(MobPart::bx(0.0,30.0,5.5,11.0,13.0,1.0,
+            tex::TILE_OMINOUS_BANNER,tex::TILE_OMINOUS_BANNER));
+    }
     parts
 }
 
@@ -1343,6 +1350,32 @@ fn hoglin_parts(params:&MobModelParams,zoglin:bool)->Vec<MobPart>{
     parts
 }
 
+/// Devastador do cerco: besta corpulenta cinzenta de cabeca
+/// baixa com chifres, sela de couro e pernas grossas.
+fn ravager_parts(params:&MobModelParams)->Vec<MobPart>{
+    let (body,face)=(tex::TILE_DEVASTADOR_CORPO,tex::TILE_DEVASTADOR_ROSTO);
+    let mut parts=vec![
+        MobPart::bx(0.0,13.0,2.0,20.0,16.0,26.0,body,body),
+        // Sela de couro sobre o dorso.
+        MobPart::bx(0.0,29.0,0.0,14.0,3.0,14.0,tex::TILE_SPRUCE_PLANKS,tex::TILE_SPRUCE_PLANKS),
+        MobPart::bx(0.0,20.0,16.0,5.0,7.0,3.0,body,body),
+    ];
+    parts.extend(head_parts(vec![
+        MobPart::bx(0.0,14.0,-15.0,16.0,14.0,12.0,body,face),
+        MobPart::bx(0.0,12.0,-23.0,10.0,7.0,5.0,face,face),
+        // Chifres curvados dos lados da cabeca.
+        MobPart::bx(-10.0,16.0,-19.0,3.0,9.0,3.0,face,face),
+        MobPart::bx(10.0,16.0,-19.0,3.0,9.0,3.0,face,face),
+        MobPart::bx(-7.0,28.0,-13.0,4.0,5.0,2.0,body,face),
+        MobPart::bx(7.0,28.0,-13.0,4.0,5.0,2.0,body,face),
+    ],[0.0,18.0,-9.0],params,0.12));
+    for (cx,cz,swing) in [(-6.5,-7.0,params.pose.leg_l),(6.5,-7.0,params.pose.leg_r),
+                           (-6.5,10.0,params.pose.leg_r),(6.5,10.0,params.pose.leg_l)]{
+        parts.push(MobPart::bx(cx,0.0,cz,6.0,14.0,7.0,body,body).limb(swing));
+    }
+    parts
+}
+
 /// Strider: corpo avermelhado sobre duas pernas longas e
 /// finas, cabeça com boca larga; treme fora da lava (o
 /// sacode vem do balanço do passo na casca).
@@ -1475,6 +1508,7 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
         PolarBear=>bear_parts(params,0.),
         Panda=>panda_parts(params,false,false,0.),
         Hoglin=>hoglin_parts(params,false),
+        Ravager=>ravager_parts(params),
         Zoglin=>hoglin_parts(params,true),
         Strider=>strider_parts(params),
         Camel=>camel_parts(false,params),
@@ -2559,7 +2593,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 54] = [
+pub const ALL_MOBS: [MobKind; 55] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -2575,7 +2609,7 @@ pub const ALL_MOBS: [MobKind; 54] = [
     MobKind::Cow,
     MobKind::Chicken,
     MobKind::Skeleton,
-    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,MobKind::CaveSpider,MobKind::Stray,MobKind::Piglin,MobKind::PiglinBrute,MobKind::Guardian,MobKind::ElderGuardian,MobKind::Pillager,MobKind::Cat,MobKind::Evoker,MobKind::Vindicator,MobKind::Vex,MobKind::Drowned,MobKind::ZombieVillager,MobKind::Camel,MobKind::Sniffer,MobKind::Bogged,MobKind::Creaking,MobKind::Allay,MobKind::Axolotl,MobKind::Goat,MobKind::Turtle,MobKind::Dolphin,MobKind::Fox,MobKind::PolarBear,MobKind::Panda,MobKind::Hoglin,MobKind::Zoglin,MobKind::Strider,
+    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,MobKind::CaveSpider,MobKind::Stray,MobKind::Piglin,MobKind::PiglinBrute,MobKind::Guardian,MobKind::ElderGuardian,MobKind::Pillager,MobKind::Cat,MobKind::Evoker,MobKind::Vindicator,MobKind::Vex,MobKind::Drowned,MobKind::ZombieVillager,MobKind::Camel,MobKind::Sniffer,MobKind::Bogged,MobKind::Creaking,MobKind::Allay,MobKind::Axolotl,MobKind::Goat,MobKind::Turtle,MobKind::Dolphin,MobKind::Fox,MobKind::PolarBear,MobKind::Panda,MobKind::Hoglin,MobKind::Zoglin,MobKind::Strider,MobKind::Ravager,
 ];
 
 
