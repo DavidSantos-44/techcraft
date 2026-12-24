@@ -1,0 +1,34 @@
+name: "TechCraft QA: private typed item component carrier"
+on:
+  push:
+    branches: ['dot/qa-item-component-carrier']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    env:
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Private component values and real frozen projection
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-item-component-carrier,qa-camaras item_component_qa -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ITEM_COMPONENT_VALUE_QA_OK feather=4 rod=15 omen=5 transfers=96 merge=1 split=1 distinct_refused=1 cap_refused=1 unsupported=15 optional_refused=4 legacy_stack=48 typed_size=') -or -not ($out -cmatch 'ITEM_COMPONENT_PRIVATE_QA_OK inventory=6 chest=6 drop=6 dpt1=6 rows=24 reopens=2 exact=1 missing_sidecar=1 wrong_native=1 bad_crc=1 invalid_level_crc=1 changed_digest=1 duplicate_crc=1 unsupported=1 wrong_slot=1 wrong_dimension=1 source_unchanged=2 new_dvxl=0')){throw 'private typed carrier'}

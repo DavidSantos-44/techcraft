@@ -8477,3 +8477,7 @@ fn generated_temple_pending_dispenser_rows_preserve_scope_and_late_loot() {
     assert!(game_from_bytes(&game_to_bytes(&fresh,None,&HashMap::new())).is_ok());
     println!("TEMPLE_PENDING_DPR1_OK cold_exact=1 pending=4 empty=4 reopened=2 loot=64 repeat=0 unproven_refused=1 cold_activation=1");
 }
+
+#[cfg(all(test,feature="qa-item-component-carrier",feature="qa-camaras"))]
+#[path="save/item_component_qa.rs"]
+mod item_component_qa;
