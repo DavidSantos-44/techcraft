@@ -31,9 +31,9 @@ jobs:
           git rm --cached -- "$patch" .github/workflows/gate-direct-arrow-combat.yml
           git apply --cached --check "$patch"
           git apply --cached "$patch"
-          test "$(git write-tree)" = 589e323653ba79c09fb7b41bc5142f6783d81815
+          test "$(git write-tree)" = 4ff192d9a1b48dfb51f665eff982243fcd0b7ae7
           git checkout-index -a -f
-          echo DIRECT_ARROW_TREE_OK base=cca2e87e1520adffb86b9abeecb0493b61b2cd6a tree=589e323653ba79c09fb7b41bc5142f6783d81815
+          echo DIRECT_ARROW_TREE_OK base=cca2e87e1520adffb86b9abeecb0493b61b2cd6a tree=4ff192d9a1b48dfb51f665eff982243fcd0b7ae7
       - run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
           cargo +stable test --locked --lib --features render,experimental-jukebox-loot direct_arrow_combat_ -- --nocapture --test-threads=1 2>&1 | tee combat.log
           grep -F 'DIRECT_ARROW_SHIELD_SOURCE_OK sources=2 grazing_front=2 grazing_back=2 threshold3=2 below3_wear0=2 armor_blocked_wear0=4 raise5=2' combat.log
-          grep -F 'DIRECT_ARROW_ARMOR_OK sources=2 raw_cases=14 minimum1=8 floor=6 armor20=1 toughness8=1 protection4=1 resistance1=1 duplicate=0 reopens=1 old_source_unchanged=1' combat.log
+          grep -F 'DIRECT_ARROW_ARMOR_OK sources=2 raw_cases=14 under4=7 at_least4=7 armor20=1 toughness8=1 protection4=1 resistance1=1 duplicate=0 reopens=1 old_source_unchanged=1' combat.log
       - name: Existing shield and award control
         working-directory: jogo
         shell: bash
