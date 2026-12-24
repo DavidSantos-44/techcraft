@@ -3189,6 +3189,17 @@ impl BlockRegistry {
             r.defs.push(convert(base("bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)
                 .hardness(5.0).tool(ToolKind::Pickaxe,1).drop(it::ITEM_REDSTONE_BLOCK,1,1)));
         }
+        #[cfg(feature="qa-bastiao")]
+        {
+            use crate::bastiao as b;
+            r.defs.resize(b::TIJOLO.0 as usize, r.defs[0]);
+            for (i,&nome) in b::NOMES[..9].iter().enumerate(){
+                let id=it::ItemId(b::TIJOLO.0+i as u16);
+                r.defs.push(BlockDef{name:nome, tiles:[b::tile(i as u16);3],
+                    emission:match i {5=>10,6=>4,7=>10,8=>12,_=>0},
+                    drop:if i==6 || i==8 {None} else {Some((id,1,1))}, ..stone});
+            }
+        }
         r
     }
 

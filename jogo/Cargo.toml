@@ -15,6 +15,7 @@ name = "jogo-voxel-david"
 path = "src/main.rs"
 
 [features]
+qa-bastiao = []
 # Bancada de jukebox. Ativação somente no executável de prova.
 experimental-jukebox = []
 # Causa de loot por tipo/tag local, antes da ligação ao solver de projéteis.
@@ -124,3 +125,7 @@ required-features = ["experimental-jukebox"]
 [[example]]
 name = "dot_qa_farol_efeitos"
 required-features = ["experimental-beacon-parity"]
+
+[[example]]
+name="astra_bastiao"
+required-features=["qa-bastiao"]

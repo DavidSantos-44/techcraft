@@ -1848,6 +1848,10 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
 /// `None` = sem equivalente: o bloco inteiro cai no fallback de
 /// geometria própria (nunca textura errada silenciosa).
 pub fn tile_for_texture_path(path: &str) -> Option<u16> {
+    #[cfg(feature="qa-bastiao")]
+    if let Some(i)=crate::bastiao::CAMINHOS.iter().position(|&p|p==path){
+        return Some(crate::bastiao::tile(i as u16));
+    }
     for spec in TILE_SPECS {
         if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
         if spec.paths.contains(&path) {
@@ -3343,6 +3347,13 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             }
             None => report.tiles_missing.push(spec.paths[0].to_string()),
         }
+    }
+    #[cfg(feature="qa-bastiao")]
+    for (i,path) in crate::bastiao::CAMINHOS.into_iter().enumerate(){
+        report.tiles_mapped+=1;
+        if let Some(image)=build_spec_image(&source,&[path],None,None,None,&mut report.warnings){
+            tiles.insert(crate::bastiao::tile(i as u16),image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));
+        }else{report.tiles_missing.push(path.to_string());}
     }
     for (tile, path) in [
         (tex::TILE_WATER_STILL_BASE, "block/water_still"),

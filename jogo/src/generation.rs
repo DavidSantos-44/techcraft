@@ -1811,6 +1811,8 @@ pub fn generate_infernal_chunk(seed: u64, pos: ChunkPos) -> Chunk {
         }
     }
 
+    #[cfg(feature="qa-bastiao")]
+    crate::bastiao::gerar(seed,&mut chunk);
     // Luz ambiente fixa (sem céu) + emissivos (lava, pedra luminosa,
     // portal): o canal "céu" vira o lusco-fusco avermelhado.
     let registry = BlockRegistry::new();

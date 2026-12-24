@@ -861,7 +861,7 @@ pub struct Projectile {
     pub damage: f32,
     pub age: f32,
     pub lifetime: f32,
-    /// Item da poção, só para `SplashPotion` (qual efeito aplicar).
+    /// Item da poção em `SplashPotion` ou munição espectral do perfil de bastião.
     pub item: Option<crate::item::ItemId>,
     /// Pilha de recuperação não-padrão da flecha do dispensador.
     /// Não participa de dano, física ou decisão de colisão.

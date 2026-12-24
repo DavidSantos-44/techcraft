@@ -1487,6 +1487,23 @@ impl ItemRegistry {
             let d=crate::lingering::definition(id).unwrap();let name=crate::lingering::name(id).unwrap();
             add(ItemDef{max_stack:1,..material(id,name,crate::tipped_arrow::color(d.kind).unwrap().map(|v|v as f32/255.),tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap())});
         }
+        #[cfg(feature="qa-bastiao")]
+        {
+            use crate::bastiao as b;
+            for (i,&nome) in b::NOMES.iter().enumerate(){
+                let id=ItemId(b::TIJOLO.0+i as u16);
+                let cor=[0.94,0.68,0.22];
+                let mut d=material(id,nome,cor,b::tile(i as u16));
+                match i {
+                    0..=8=>d.places=Some(crate::block::BlockId(id.0)),
+                    9=>d.max_stack=1,
+                    10=>d=tool(id,nome,ToolKind::Axe,1,cor,b::tile(10)),
+                    11=>{d.max_stack=1;d.armor=Some(ArmorDef{slot:ArmorSlot::Boots,points:1,max_durability:91});}
+                    _=>{}
+                }
+                add(d);
+            }
+        }
         if crate::block::qa_redstone_block_enabled(){
             add(ItemDef{places:Some(crate::block::REDSTONE_BLOCK),..material(ITEM_REDSTONE_BLOCK,"bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)});
         }

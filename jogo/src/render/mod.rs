@@ -4619,6 +4619,8 @@ impl App {
         // quebra o bloco atrás dele entre um golpe e outro).
         let eye = self.player.eye();
         let dir = self.player.look_dir();
+        #[cfg(feature="qa-bastiao")]
+        if self.atacar_bastiao(eye,dir){return;}
         if self.attack_cart(eye, dir) || self.attack_boat(eye, dir) || self.attack_horse(eye, dir) || self.attack_cod(eye, dir) {
             return;
         }
@@ -4723,6 +4725,8 @@ impl App {
             self.breaking.reset();
             return;
         }
+        #[cfg(feature="qa-bastiao")]
+        if matches!(hit.id,crate::block::GOLD_BLOCK|crate::block::GOLD_ORE|crate::bastiao::DOURADO){self.world.bastiao.alarme(crate::bastiao::meio(hit.block));}
         self.play_at_block(Sound::BlockBreak(material_for_block(hit.id)), hit.block);
         self.particles.burst_break(hit.block, def.face_tile(0));
         if crate::block::is_ender_chest(hit.id) && self.ender_chest_open == Some(hit.block) {
@@ -5315,6 +5319,8 @@ impl App {
         let dir = self.player.look_dir();
         #[cfg(feature = "qa-cat-arena")]
         if initial_click && self.use_cat_qa(eye, dir) { return; }
+        #[cfg(feature="qa-bastiao")]
+        if initial_click && self.selar_bastiao(eye,dir){return;}
         if self.pig_mount.is_some(){return;} // no unverified boost/item use on the mount
         if initial_click && self.bottle_dragon_breath() { return; }
         if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
@@ -6920,6 +6926,8 @@ impl App {
     }
 
     fn open_chest_with_loot(&mut self, pos:IVec3, mut roll:impl FnMut(u64,&ItemRegistry)->Option<Vec<ItemStack>>) {
+        #[cfg(feature="qa-bastiao")]
+        if world_chest_view(&self.world,pos).is_some(){self.world.bastiao.alarme(crate::bastiao::meio(pos));}
         let Some(view)=world_chest_view(&self.world,pos) else {return;};
         if !crate::barrel::is_barrel(self.world.get_block(pos))&&!self.world.ship_treasures().is_empty() {
             let (first,second)=view.halves();
@@ -8985,6 +8993,8 @@ impl App {
         self.bow_draw.cancel();
         self.eating.cancel();
         self.shield.cancel();
+        #[cfg(feature="qa-bastiao")]
+        {self.world.bastiao.montado=None;}
         self.detach_vehicle();
         self.stone_plates.release_where(&mut self.world,&mut self.redstone,|_,_|true);
         self.stone_plate_acc=0.0;
@@ -9060,6 +9070,8 @@ impl App {
             }
         };
         let arrival = frame.center();
+        #[cfg(feature="qa-bastiao")]
+        self.travessia_bastiao(target_dimension,arrival);
         self.swap_to_dimension(target_dimension);
         self.swim_audio.reset();
         self.player.pos = arrival;
@@ -10285,6 +10297,8 @@ impl App {
                     let by_player=player_arrow;
                     let advancement_player=by_player&&projectile.origin==crate::endgame::ProjectileOrigin::Player;
                     use crate::bow::ArrowEvent;
+                    #[cfg(feature="qa-bastiao")]
+                    let origem_bastiao=projectile.pos;
                     let event=if player_arrow{
                         crate::bow::step_player_arrow_with_targets(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,dt)
@@ -10292,6 +10306,8 @@ impl App {
                         crate::bow::step_dispenser_arrow(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,targetable.then(||self.player.aabb()),dt)
                     };
+                    #[cfg(feature="qa-bastiao")]
+                    if self.flecha_bastiao(origem_bastiao,projectile.pos,projectile.damage,projectile.item==Some(crate::bastiao::ESPECTRAL)){continue;}
                     match event {
                         ArrowEvent::HitShulker {index,damage} => {
                             self.apply_shulker_hit(index,damage,true,by_player,advancement_player);
@@ -10307,7 +10323,7 @@ impl App {
                         ArrowEvent::HitBlock { recoverable } => {
                             if recoverable {
                                 self.drops.push(DroppedItem::new(
-                                    projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items, projectile.arrow_effect.and_then(|e|e.item).unwrap_or(crate::item::ITEM_ARROW), 1)),
+                                    projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items, projectile.arrow_effect.and_then(|e|e.item).or(projectile.item).unwrap_or(crate::item::ITEM_ARROW), 1)),
                                     projectile.pos, Vec3::ZERO,
                                 ));
                             }
@@ -10327,7 +10343,7 @@ impl App {
                                 self.pop_unsupported(pos);
                             }
                             if recoverable {
-                                let arrow=projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items,projectile.arrow_effect.and_then(|e|e.item).unwrap_or(crate::item::ITEM_ARROW),1));
+                                let arrow=projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items,projectile.arrow_effect.and_then(|e|e.item).or(projectile.item).unwrap_or(crate::item::ITEM_ARROW),1));
                                 self.drops.push(DroppedItem::new(arrow,projectile.pos,Vec3::ZERO));
                             }
                         }
@@ -10346,6 +10362,10 @@ impl App {
                             }
                         }
                         ArrowEvent::HitMob { index, damage } => {
+                            #[cfg(feature="qa-bastiao")]
+                            if projectile.item==Some(crate::bastiao::ESPECTRAL){
+                                self.world.bastiao.marcas.insert(self.mobs[index].id,100);
+                            }
                             #[cfg(feature="experimental-jukebox-loot")]
                             self.hit_causal_arrow_mob(index,damage,&projectile,_loot_data);
                             #[cfg(not(feature="experimental-jukebox-loot"))]
@@ -10823,6 +10843,8 @@ impl App {
         self.close_invalid_horse_equipment();
         let on_horse = self.update_horses(dt);
         let on_pig=self.update_pig(dt);
+        #[cfg(feature="qa-bastiao")]
+        let on_pig=on_pig||self.guiar_bastiao(wish,down,dt);
         let ground_jump = !in_boat && !in_cart && !on_horse && !on_pig
             && self.player.update_with_jump_event(&self.world, wish, jump, down, dt);
         let moved = self.player.pos - before;
@@ -11042,6 +11064,8 @@ impl App {
         self.village_timer -= dt;
         if self.village_timer <= 0.0 {
             self.village_timer = 1.0;
+            #[cfg(feature="qa-bastiao")]
+            self.ativar_bastiao();
             let report = activate_villages_with_chest_events(
                 self.base_seed,
                 &self.world,
@@ -11095,6 +11119,8 @@ impl App {
             }
         }
         let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
+        #[cfg(feature="qa-bastiao")]
+        self.tick_bastiao(dt,targetable);
         self.update_shulker_sentries(targetable,dt);
         // Olhar nos olhos do enderman agride (antes da IA andar).
         if targetable
@@ -12946,6 +12972,8 @@ impl App {
                 }
             }
         }
+        #[cfg(feature="qa-bastiao")]
+        self.desenhar_bastiao(&mut out,time);
         // Chefe wither e feixes dos faróis ativos (visíveis de longe
         // dentro dos chunks carregados; feixe fino até o teto do mundo).
         if let Some(boss) = &self.wither {
@@ -13394,6 +13422,10 @@ impl App {
         } else {
             [1.0, 1.0, 1.0]
         };
+        #[cfg(feature="qa-bastiao")]
+        let tint=if self.world.bastiao.marcas.contains_key(&mob.id){
+            light[1]=1.;[1.8,1.5,0.6]
+        }else{tint};
         // Pose animada (anim.rs): pernas/braços girando no pivô,
         // cabeça olhando ao redor no idle, golpe quando o cooldown
         // de ataque acabou de disparar.
@@ -23896,3 +23928,6 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+#[cfg(feature="qa-bastiao")]
+mod bastiao;
