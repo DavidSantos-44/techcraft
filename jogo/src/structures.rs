@@ -57,7 +57,7 @@ impl StructureKind {
     }
 }
 
-fn hash_region(seed: u64, region: (i32, i32), salt: u64) -> u64 {
+pub(crate) fn hash_region(seed: u64, region: (i32, i32), salt: u64) -> u64 {
     let mut h = seed
         ^ salt
         ^ (region.0 as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -594,4 +594,17 @@ pub fn explode_destroyed(
         }
     }
     (changed, destroyed)
+}
+
+#[cfg(feature="qa-oceano")]
+pub(crate) fn naufragio(seed:u64,c:IVec3)->StructurePlan {
+    let mut b=Builder{placements:Vec::new(),chests:Vec::new()};
+    let region=region_of(c.x,c.z);
+    build_shipwreck(seed,region,&mut b,c);
+    if hash_region(seed,region,187)&1!=0 {
+        // Variante sem a seção alta do mastro e a verga.
+        b.placements.retain(|(p,_)| p.y<c.y+6);
+    }
+    b.chest(c.x+1,c.y+4,c.z+1);
+    StructurePlan{kind:StructureKind::Shipwreck,center:c,placements:b.placements,chests:b.chests}
 }

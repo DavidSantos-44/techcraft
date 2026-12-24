@@ -27,9 +27,13 @@ pub enum Enchantment {
     SilkTouch = 3,
     Sharpness = 4,
     Protection = 5,
+    #[cfg(feature="qa-oceano")] Lealdade=6,
+    #[cfg(feature="qa-oceano")] Empalacao=7,
+    #[cfg(feature="qa-oceano")] Canalizacao=8,
+    #[cfg(feature="qa-oceano")] Correnteza=9,
 }
 
-pub const ENCHANT_COUNT: usize = 6;
+pub const ENCHANT_COUNT: usize = 6+4*cfg!(feature="qa-oceano") as usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnchantTarget {
@@ -61,6 +65,14 @@ pub const ENCHANT_DEFS: [EnchantDef; ENCHANT_COUNT] = [
     EnchantDef { enchant: Enchantment::SilkTouch, name: "Toque Suave", short: "TOQUE", max_level: 1, target: EnchantTarget::Tool, weight: 1, min_power: 15 },
     EnchantDef { enchant: Enchantment::Sharpness, name: "Afiação", short: "AFIA", max_level: 5, target: EnchantTarget::Weapon, weight: 10, min_power: 1 },
     EnchantDef { enchant: Enchantment::Protection, name: "Proteção", short: "PROT", max_level: 4, target: EnchantTarget::Armor, weight: 10, min_power: 1 },
+    #[cfg(feature="qa-oceano")]
+    EnchantDef { enchant: Enchantment::Lealdade, name:"Lealdade", short:"LEAL",max_level:3,target:EnchantTarget::Weapon,weight:4,min_power:10 },
+    #[cfg(feature="qa-oceano")]
+    EnchantDef { enchant: Enchantment::Empalacao, name:"Empalação", short:"EMPA",max_level:5,target:EnchantTarget::Weapon,weight:4,min_power:10 },
+    #[cfg(feature="qa-oceano")]
+    EnchantDef { enchant: Enchantment::Canalizacao, name:"Canalização", short:"CANA",max_level:1,target:EnchantTarget::Weapon,weight:1,min_power:20 },
+    #[cfg(feature="qa-oceano")]
+    EnchantDef { enchant: Enchantment::Correnteza, name:"Correnteza", short:"CORR",max_level:3,target:EnchantTarget::Weapon,weight:2,min_power:10 },
 ];
 
 impl Enchantment {
@@ -74,6 +86,14 @@ impl Enchantment {
             Self::Fortune=>"enchantment.minecraft.fortune",
             Self::SilkTouch=>"enchantment.minecraft.silk_touch",
             Self::Sharpness=>"enchantment.minecraft.sharpness",
+            #[cfg(feature="qa-oceano")]
+            Self::Lealdade=> "oceano.lealdade",
+            #[cfg(feature="qa-oceano")]
+            Self::Empalacao=> "oceano.empalacao",
+            #[cfg(feature="qa-oceano")]
+            Self::Canalizacao=> "oceano.canalizacao",
+            #[cfg(feature="qa-oceano")]
+            Self::Correnteza=> "oceano.correnteza",
             Self::Protection=>"enchantment.minecraft.protection",
         }
     }
@@ -82,6 +102,9 @@ impl Enchantment {
     }
     /// Fortuna e Toque Suave se excluem (clássico).
     pub fn conflicts(self, other: Self) -> bool {
+        #[cfg(feature="qa-oceano")]
+        if matches!((self,other),(Self::Correnteza,Self::Canalizacao|Self::Lealdade)|
+            (Self::Canalizacao|Self::Lealdade,Self::Correnteza)){return true;}
         matches!(
             (self, other),
             (Self::Fortune, Self::SilkTouch) | (Self::SilkTouch, Self::Fortune)
@@ -119,11 +142,16 @@ impl EnchantSet {
     pub fn total_levels(&self) -> u32 {
         self.levels.iter().map(|&l| l as u32).sum()
     }
-    /// Empacota para o save: 4 bits por encantamento num u32.
+    // Os primeiros 24 bits mantêm os seis índices históricos.
+    // Lealdade e Correnteza usam dois bits cada, Empalação três e Canalização um.
+    fn campo(i:usize)->(usize,u32){
+        match i {6=>(24,3),7=>(28,7),8=>(31,1),9=>(26,3),_=>(i*4,15)}
+    }
     pub fn pack(&self) -> u32 {
         let mut out = 0u32;
         for (i, &l) in self.levels.iter().enumerate() {
-            out |= (l as u32 & 0xF) << (i * 4);
+            let (offset,mask)=Self::campo(i);
+            out |= (l as u32 & mask) << offset;
         }
         out
     }
@@ -131,7 +159,8 @@ impl EnchantSet {
         let mut set = Self::new();
         for i in 0..ENCHANT_COUNT {
             if let Some(enchant) = Enchantment::from_index(i) {
-                set.set(enchant, ((packed >> (i * 4)) & 0xF) as u8);
+                let (offset,mask)=Self::campo(i);
+                set.set(enchant, ((packed >> offset) & mask) as u8);
             }
         }
         set
@@ -166,6 +195,8 @@ pub fn can_enchant(stack: ItemStack, enchant: Enchantment, registry: &ItemRegist
     if stack.item == ITEM_BOOK {
         return true; // armazenar na mesa não depende do alvo final
     }
+    #[cfg(feature="qa-oceano")]
+    if matches!(enchant,Enchantment::Lealdade|Enchantment::Empalacao|Enchantment::Correnteza|Enchantment::Canalizacao){return stack.item==crate::oceano::TRIDENTE;}
     match enchant.def().target {
         EnchantTarget::Tool => matches!(
             def.tool.map(|t| t.kind),
@@ -281,6 +312,7 @@ fn level_for(enchant: Enchantment, modified: u32) -> u8 {
     }
     // Cada nível extra pede ~8 de nível modificado a mais.
     let step = match enchant {
+        #[cfg(feature="qa-oceano")] Enchantment::Lealdade|Enchantment::Empalacao|Enchantment::Correnteza|Enchantment::Canalizacao=>10,
         Enchantment::Efficiency | Enchantment::Sharpness => 8,
         Enchantment::Protection => 10,
         Enchantment::Unbreaking => 12,

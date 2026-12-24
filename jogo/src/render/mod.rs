@@ -4619,6 +4619,8 @@ impl App {
         // quebra o bloco atrás dele entre um golpe e outro).
         let eye = self.player.eye();
         let dir = self.player.look_dir();
+        #[cfg(feature="qa-oceano")]
+        if self.golpe_oceano(eye,dir){return;}
         if self.attack_cart(eye, dir) || self.attack_boat(eye, dir) || self.attack_horse(eye, dir) || self.attack_cod(eye, dir) {
             return;
         }
@@ -4684,7 +4686,11 @@ impl App {
             &self.items,
             self.survival.mode,
             dt,
-            self.survival.effects.mining_multiplier(),
+            self.survival.effects.mining_multiplier()*{
+                #[cfg(feature="qa-oceano")] let lento=self.world.oceano.fadiga>0;
+                #[cfg(not(feature="qa-oceano"))] let lento=false;
+                if lento{0.09}else{1.}
+            },
         ) {
             // Batida repetida enquanto quebra (espaçada, baixa).
             self.audio_dig_timer -= dt;
@@ -5320,6 +5326,8 @@ impl App {
         if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
             return;
         }
+        #[cfg(feature="qa-oceano")]
+        if self.held_stack().is_some_and(|s|s.item==crate::oceano::TRIDENTE){if initial_click{self.lancar_tridente(eye,dir);}return;}
         if initial_click&&self.feed_bee_qa(eye,dir){return;}
         if self.use_item_frame(eye,dir,initial_click){return;}
         if self.painting_hit(eye,dir,if self.survival.mode.is_creative(){5.}else{3.}).is_some(){return;}
@@ -6658,6 +6666,13 @@ impl App {
                     self.queue_affected(pos);
                     self.redstone.notify(pos);
                     self.fluids.notify(pos);
+                    #[cfg(feature="qa-oceano")]
+                    if placed==crate::oceano::ESPONJA{
+                        let edits=crate::oceano::absorver(&mut self.world,pos);
+                        self.fluids.notify_external_voxel_light(&mut self.world,&edits);
+                        self.queue_affected_many(&edits);
+                        for p in edits{self.fluids.notify(p);self.redstone.notify(p);}
+                    }
                     self.check_chorus_neighbors(pos);
                     consume(self);
                     if placed == crate::block::BEACON {
@@ -10285,6 +10300,8 @@ impl App {
                     let by_player=player_arrow;
                     let advancement_player=by_player&&projectile.origin==crate::endgame::ProjectileOrigin::Player;
                     use crate::bow::ArrowEvent;
+                    #[cfg(feature="qa-oceano")]
+                    let origem_mar=projectile.pos;
                     let event=if player_arrow{
                         crate::bow::step_player_arrow_with_targets(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,dt)
@@ -10292,6 +10309,8 @@ impl App {
                         crate::bow::step_dispenser_arrow(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,targetable.then(||self.player.aabb()),dt)
                     };
+                    #[cfg(feature="qa-oceano")]
+                    if self.flecha_oceano(origem_mar,projectile.pos,projectile.damage){continue;}
                     match event {
                         ArrowEvent::HitShulker {index,damage} => {
                             self.apply_shulker_hit(index,damage,true,by_player,advancement_player);
@@ -11052,6 +11071,8 @@ impl App {
                 &self.items,
                 |pos| self.redstone.notify_chest_inventory(&self.world, pos),
             );
+            #[cfg(feature="qa-oceano")]
+            self.ativar_oceano();
             // Estruturas de bioma: saque do templo/navio entra uma vez.
             if self.world.dimension == Dimension::Overworld {
                 activate_structures_with_chest_events(
@@ -11095,6 +11116,8 @@ impl App {
             }
         }
         let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
+        #[cfg(feature="qa-oceano")]
+        self.tick_oceano(dt,targetable);
         self.update_shulker_sentries(targetable,dt);
         // Olhar nos olhos do enderman agride (antes da IA andar).
         if targetable
@@ -12946,6 +12969,8 @@ impl App {
                 }
             }
         }
+        #[cfg(feature="qa-oceano")]
+        self.modelo_oceano(&mut out,time);
         // Chefe wither e feixes dos faróis ativos (visíveis de longe
         // dentro dos chunks carregados; feixe fino até o teto do mundo).
         if let Some(boss) = &self.wither {
@@ -15204,6 +15229,10 @@ impl ApplicationHandler for App {
                                 ));
                             }
                         }
+                    }
+                    #[cfg(feature="qa-oceano")]
+                    if self.screen==ShellScreen::Playing&&!self.ui_open{
+                        if let Some(t)=self.aviso_mar(){crate::hud::push_text_centered(&mut hud,&t,0.,0.92,0.011,aspect,[0.55,1.,0.97,1.]);}
                     }
                     // Efeitos ativos no HUD (detalhes no inventário Java) e
                     // barra do gole em andamento.
@@ -23896,3 +23925,5 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+#[cfg(feature="qa-oceano")] mod oceano;

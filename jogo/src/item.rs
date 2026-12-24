@@ -1487,6 +1487,19 @@ impl ItemRegistry {
             let d=crate::lingering::definition(id).unwrap();let name=crate::lingering::name(id).unwrap();
             add(ItemDef{max_stack:1,..material(id,name,crate::tipped_arrow::color(d.kind).unwrap().map(|v|v as f32/255.),tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap())});
         }
+        #[cfg(feature="qa-oceano")]
+        for (i,&nome) in crate::oceano::NOMES.iter().enumerate(){
+            let id=ItemId(1300+i as u16);
+            let tile=crate::oceano::tile(i as u16);
+            let c=[0.1,0.6,0.7];
+            let mut d=if id==crate::oceano::TRIDENTE {tool(id,nome,ToolKind::Sword,4,c,tile)}else{material(id,nome,c,tile)};
+            if i<6 {d.places=Some(BlockId(id.0))}
+            if let Some(info)=d.tool.as_mut(){
+                info.attack_damage=9.;
+                info.max_durability=crate::oceano::DURABILIDADE;
+            }
+            add(d);
+        }
         if crate::block::qa_redstone_block_enabled(){
             add(ItemDef{places:Some(crate::block::REDSTONE_BLOCK),..material(ITEM_REDSTONE_BLOCK,"bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)});
         }

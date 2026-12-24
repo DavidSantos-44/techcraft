@@ -106,6 +106,13 @@ fn instrument_table()->&'static [Option<Instrument>]{
             let state=crate::cave_vine::State::from_id(id).expect("registered cave vine");
             set(id,if state.age.is_some(){"cave_vines"}else{"cave_vines_plant"});
         }
+        #[cfg(feature="qa-oceano")]
+        {
+            use crate::oceano as o;
+            for id in [o::PRISMA,o::TIJOLO,o::ESCURO]{table[id.0 as usize]=Some(Instrument::BaseDrum);}
+            table[o::LUZ.0 as usize]=Some(Instrument::Hat);
+            for id in [o::ESPONJA,o::MOLHADA]{table[id.0 as usize]=Some(Instrument::Harp);}
+        }
         table
     })
 }

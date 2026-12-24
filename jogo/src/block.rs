@@ -3189,6 +3189,18 @@ impl BlockRegistry {
             r.defs.push(convert(base("bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)
                 .hardness(5.0).tool(ToolKind::Pickaxe,1).drop(it::ITEM_REDSTONE_BLOCK,1,1)));
         }
+        #[cfg(feature="qa-oceano")]
+        {
+            use crate::oceano as o;
+            assert!(r.defs.len()<=1300);
+            r.defs.resize(1300,r.defs[0]);
+            for (i,&nome) in o::NOMES[..6].iter().enumerate(){
+                let id=it::ItemId(1300+i as u16);
+                let mut def=BlockDef{name:nome,tiles:[o::tile(i as u16);3],emission:if i==3{15}else{0},drop:Some((id,1,1)),..stone};
+                if i>=4 {def.hardness=0.6;def.min_tool_tier=0;def.preferred_tool=Some(ToolKind::Hoe);}
+                r.defs.push(def);
+            }
+        }
         r
     }
 
