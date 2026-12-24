@@ -1,0 +1,2099 @@
+diff --git a/.github/workflows/gate-pearl-block-fall.yml b/.github/workflows/gate-pearl-block-fall.yml
+new file mode 100644
+index 0000000..c3c1d1d
+--- /dev/null
++++ b/.github/workflows/gate-pearl-block-fall.yml
+@@ -0,0 +1,38 @@
++name: "TechCraft QA: pérola, colisão e dano de queda"
++on:
++  push:
++    branches: ["dot/qa-pearl-block-fall"]
++permissions:
++  contents: read
++env:
++  TECHCRAFT_UPDATE_URL: 'off'
++  CARGO_PROFILE_TEST_DEBUG: '0'
++  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
++jobs:
++  core:
++    runs-on: windows-latest
++    timeout-minutes: 25
++    defaults:
++      run:
++        working-directory: jogo
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          persist-credentials: false
++      - run: rustup toolchain install stable --profile minimal
++      - uses: Swatinem/rust-cache@v2
++        with:
++          workspaces: jogo
++          shared-key: techcraft-windows
++          save-if: 'false'
++      - name: Seis contratos de cinemática, contato e dano
++        shell: pwsh
++        run: |
++          $out=@(cargo +stable test --locked --lib --features qa-pearl-kinematics pearl_kinematics -- --nocapture --test-threads=1)
++          $status=$LASTEXITCODE;$out|Write-Output
++          if($status -ne 0){throw "Core pérola falhou"}
++          foreach($marker in @('PEARL_JAVA_COOLDOWN_CORE_OK','PEARL_JAVA_FREE_TICK_CORE_OK','PEARL_JAVA_IMPACT_CORE_OK','PEARL_JAVA_LAUNCH_CORE_OK','PEARL_BLOCK_SEGMENT_QA_OK slab_pass=1 slab_hit=1 water_pass=2 gateway=1 prior_wall=1 missing=2 stationary=1','PEARL_FALL_DAMAGE_QA_OK raw=5 armor_wear=0 window=20/10 resistance=1 epf_cap=20 absorb=1 creative_off=1')){
++            if(-not ($out -cmatch $marker)){throw "Faltou $marker"}
++          }
++      - name: Núcleo comum, sem a feature experimental
++        run: cargo +stable test --locked --lib -- --test-threads=1
+diff --git a/.github/workflows/gate-pearl-clock-app.yml b/.github/workflows/gate-pearl-clock-app.yml
+new file mode 100644
+index 0000000..2f777ef
+--- /dev/null
++++ b/.github/workflows/gate-pearl-clock-app.yml
+@@ -0,0 +1,40 @@
++name: "TechCraft QA: clique e relógio da pérola no App"
++on:
++  push:
++    branches: ["dot/qa-pearl-clock-app"]
++permissions:
++  contents: read
++env:
++  TECHCRAFT_UPDATE_URL: 'off'
++  CARGO_PROFILE_TEST_DEBUG: '0'
++  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
++jobs:
++  app:
++    runs-on: windows-latest
++    timeout-minutes: 25
++    defaults:
++      run:
++        working-directory: jogo
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          persist-credentials: false
++      - run: rustup toolchain install stable --profile minimal
++      - uses: Swatinem/rust-cache@v2
++        with:
++          workspaces: jogo
++          shared-key: techcraft-windows
++          save-if: 'false'
++      - name: "App real: clique, 20 Hz, contato, save e reabertura"
++        shell: pwsh
++        run: |
++          $out=@(cargo +stable test --locked --lib --features render,qa-pearl-kinematics pearl_clock_app -- --nocapture --test-threads=1)
++          $status=$LASTEXITCODE;$out|Write-Output
++          if($status -ne 0){throw "App pérola falhou"}
++          foreach($marker in @('PEARL_CLOCK_APP_OK signed=1 ordinary_off=1 debit=1 duplicate=0 frame_split=1 contact_pre_move=1 velocity=1 damage=4.6 wear=0 cooldown20=1 flight_save_load_refused=2 settled_reopen=1 bad_marker=1','PEARL_CLOCK_APP_CREATIVE_OK mob=1 mob_damage=0 owner_damage=0 debit=0 pending=1 source_unchanged=1')){
++            if(-not ($out -cmatch $marker)){throw "Faltou $marker"}
++          }
++      - name: "Sete contratos do núcleo"
++        run: cargo +stable test --locked --lib --features qa-pearl-kinematics pearl_kinematics -- --nocapture --test-threads=1
++      - name: "App comum, sem feature QA"
++        run: cargo +stable check --locked --lib --features render
+diff --git a/.github/workflows/gate-pearl-expiry.yml b/.github/workflows/gate-pearl-expiry.yml
+new file mode 100644
+index 0000000..c33dfe1
+--- /dev/null
++++ b/.github/workflows/gate-pearl-expiry.yml
+@@ -0,0 +1,46 @@
++name: "TechCraft: pérola só teleporta em impacto"
++on:
++  push:
++    branches: ["dot/qa-pearl-expiry"]
++permissions:
++  contents: read
++env:
++  TECHCRAFT_UPDATE_URL: 'off'
++  CARGO_PROFILE_TEST_DEBUG: '0'
++  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
++jobs:
++  windows:
++    runs-on: windows-latest
++    timeout-minutes: 35
++    defaults:
++      run:
++        working-directory: jogo
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          persist-credentials: false
++      - run: rustup toolchain install stable --profile minimal
++      - uses: Swatinem/rust-cache@v2
++        with:
++          workspaces: jogo
++          shared-key: techcraft-windows
++          save-if: 'false'
++      - name: App base, seis expirações e três impactos
++        shell: pwsh
++        run: |
++          $out=@(cargo +stable test --locked --lib --features render qa_pearl_expiry -- --nocapture --test-threads=1)
++          $status=$LASTEXITCODE;$out|Write-Output
++          if($status -ne 0){throw "App base falhou"}
++          if(-not ($out -match 'PEARL_EXPIRY_APP_OK cases=6 moved=0 hurt=0 duplicate=0')){throw "faltou prova expiração"}
++          if(-not ($out -match 'PEARL_IMPACT_APP_OK cases=3 underground=1 consume=1')){throw "faltou prova impacto"}
++      - name: App cumulativo e regressão de gateway
++        shell: pwsh
++        run: |
++          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
++          foreach($test in @('qa_pearl_expiry','tests_gateway_jogavel')){
++            $out=@(cargo +stable test --locked --lib --features $features $test -- --nocapture --test-threads=1)
++            $status=$LASTEXITCODE;$out|Write-Output
++            if($status -ne 0){throw "Falhou $test"}
++            if($test -eq 'qa_pearl_expiry' -and (-not ($out -match 'PEARL_EXPIRY_APP_OK'))){throw "Faltou marker cumulativo"}
++            if($test -eq 'tests_gateway_jogavel' -and (-not ($out -match '3 passed; 0 failed'))){throw "Faltou gateway"}
++          }
+diff --git a/.github/workflows/gate-pearl-flight-envelope.yml b/.github/workflows/gate-pearl-flight-envelope.yml
+new file mode 100644
+index 0000000..089b444
+--- /dev/null
++++ b/.github/workflows/gate-pearl-flight-envelope.yml
+@@ -0,0 +1,45 @@
++name: "TechCraft QA: persistência da pérola em voo"
++on:
++  push:
++    branches: ["dot/qa-pearl-flight-envelope"]
++permissions:
++  contents: read
++env:
++  TECHCRAFT_UPDATE_URL: 'off'
++  CARGO_PROFILE_TEST_DEBUG: '0'
++  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
++jobs:
++  app:
++    runs-on: windows-latest
++    timeout-minutes: 25
++    defaults:
++      run:
++        working-directory: jogo
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          persist-credentials: false
++      - run: rustup toolchain install stable --profile minimal
++      - uses: Swatinem/rust-cache@v2
++        with:
++          workspaces: jogo
++          shared-key: techcraft-windows
++          save-if: 'false'
++      - name: "Duas reaberturas App, integridade e recusa de corrupção"
++        shell: pwsh
++        run: |
++          $out=@(cargo +stable test --locked --lib --features render,qa-pearl-flight-envelope pearl_envelope_two -- --nocapture --test-threads=1)
++          $status=$LASTEXITCODE;$out|Write-Output
++          if($status -ne 0){throw "Persistência pérola falhou"}
++          if(-not ($out -cmatch 'PEARL_ENVELOPE_APP_OK reopens_in_flight=2 exact_records=2 transient_cooldown=1 debit=1 impact=1 duplicate=0 ordinary_refused=1 corruption=3 foreign=1 write_refused=2 source_unchanged=2 unsaved_load_refused=2 settled_plain=1')){throw "Faltou marcador exato"}
++      - name: "Controle App anterior sem envelope"
++        shell: pwsh
++        run: |
++          $out=@(cargo +stable test --locked --lib --features render,qa-pearl-kinematics pearl_clock_app -- --nocapture --test-threads=1)
++          $status=$LASTEXITCODE;$out|Write-Output
++          if($status -ne 0){throw "Controle pérola falhou"}
++          foreach($marker in @('PEARL_CLOCK_APP_OK','PEARL_CLOCK_APP_CREATIVE_OK')){
++            if(-not ($out -cmatch $marker)){throw "Faltou $marker"}
++          }
++      - name: "App comum, sem feature QA"
++        run: cargo +stable check --locked --lib --features render
+diff --git a/.github/workflows/gate-pearl-kinematics.yml b/.github/workflows/gate-pearl-kinematics.yml
+new file mode 100644
+index 0000000..3c89548
+--- /dev/null
++++ b/.github/workflows/gate-pearl-kinematics.yml
+@@ -0,0 +1,38 @@
++name: "TechCraft QA: cinemática Java da pérola"
++on:
++  push:
++    branches: ["dot/qa-pearl-kinematics"]
++permissions:
++  contents: read
++env:
++  TECHCRAFT_UPDATE_URL: 'off'
++  CARGO_PROFILE_TEST_DEBUG: '0'
++  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
++jobs:
++  core:
++    runs-on: windows-latest
++    timeout-minutes: 20
++    defaults:
++      run:
++        working-directory: jogo
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          persist-credentials: false
++      - run: rustup toolchain install stable --profile minimal
++      - uses: Swatinem/rust-cache@v2
++        with:
++          workspaces: jogo
++          shared-key: techcraft-windows
++          save-if: 'false'
++      - name: Quatro contratos de cinemática
++        shell: pwsh
++        run: |
++          $out=@(cargo +stable test --locked --lib --features qa-pearl-kinematics pearl_kinematics -- --nocapture --test-threads=1)
++          $status=$LASTEXITCODE;$out|Write-Output
++          if($status -ne 0){throw "Core pérola falhou"}
++          foreach($marker in @('PEARL_JAVA_COOLDOWN_CORE_OK ticks=20 no_refresh=20','PEARL_JAVA_FREE_TICK_CORE_OK dry=1 water=1 gravity=0.03 old_motion=1 beyond100ticks=1','PEARL_JAVA_IMPACT_CORE_OK pre_move=1 invalid_owner=2 gateway_pearl_only=1 damage=5','PEARL_JAVA_LAUNCH_CORE_OK speed=1.5 triangle=0.0172275 ground_y=0 airborne_y=1 normalized_once=1')){
++            if(-not ($out -cmatch $marker)){throw "Faltou $marker"}
++          }
++      - name: Feature comum desligada
++        run: cargo +stable check --locked --lib
+diff --git a/.github/workflows/gate-pearl-resident-contact.yml b/.github/workflows/gate-pearl-resident-contact.yml
+new file mode 100644
+index 0000000..4db2f4b
+--- /dev/null
++++ b/.github/workflows/gate-pearl-resident-contact.yml
+@@ -0,0 +1,38 @@
++name: "TechCraft QA: pérola, prioridade de contato residente"
++on:
++  push:
++    branches: ["dot/qa-pearl-resident-contact"]
++permissions:
++  contents: read
++env:
++  TECHCRAFT_UPDATE_URL: 'off'
++  CARGO_PROFILE_TEST_DEBUG: '0'
++  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
++jobs:
++  core:
++    runs-on: windows-latest
++    timeout-minutes: 25
++    defaults:
++      run:
++        working-directory: jogo
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          persist-credentials: false
++      - run: rustup toolchain install stable --profile minimal
++      - uses: Swatinem/rust-cache@v2
++        with:
++          workspaces: jogo
++          shared-key: techcraft-windows
++          save-if: 'false'
++      - name: Sete contratos de cinemática, contato e dano
++        shell: pwsh
++        run: |
++          $out=@(cargo +stable test --locked --lib --features qa-pearl-kinematics pearl_kinematics -- --nocapture --test-threads=1)
++          $status=$LASTEXITCODE;$out|Write-Output
++          if($status -ne 0){throw "Core pérola falhou"}
++          foreach($marker in @('PEARL_JAVA_COOLDOWN_CORE_OK','PEARL_JAVA_FREE_TICK_CORE_OK','PEARL_JAVA_IMPACT_CORE_OK','PEARL_JAVA_LAUNCH_CORE_OK','PEARL_BLOCK_SEGMENT_QA_OK slab_pass=1 slab_hit=1 water_pass=2 gateway=1 prior_wall=1 missing=2 stationary=1','PEARL_FALL_DAMAGE_QA_OK raw=5 armor_wear=0 window=20/10 resistance=1 epf_cap=20 absorb=1 creative_off=1','PEARL_RESIDENT_CONTACT_QA_OK mob_before_wall=1 wall_before_mob=1 gateway=1 frame=2 pending=1 resident_before_gap=1 media=2 mutation=0')){
++            if(-not ($out -cmatch $marker)){throw "Faltou $marker"}
++          }
++      - name: Núcleo comum, sem a feature experimental
++        run: cargo +stable test --locked --lib -- --test-threads=1
+diff --git a/.github/workflows/gate-pearl-runtime.yml b/.github/workflows/gate-pearl-runtime.yml
+new file mode 100644
+index 0000000..8403370
+--- /dev/null
++++ b/.github/workflows/gate-pearl-runtime.yml
+@@ -0,0 +1,37 @@
++name: "TechCraft QA: pérola no executável T autenticado"
++on:
++  push:
++    branches: ["dot/qa-pearl-runtime"]
++permissions:
++  contents: read
++env:
++  TECHCRAFT_UPDATE_URL: 'off'
++  CARGO_PROFILE_DEV_DEBUG: '0'
++  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
++  CARGO_PROFILE_TEST_DEBUG: '0'
++  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
++jobs:
++  process:
++    runs-on: windows-latest
++    timeout-minutes: 25
++    defaults:
++      run:
++        working-directory: jogo
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          persist-credentials: false
++      - run: rustup toolchain install stable --profile minimal
++      - uses: Swatinem/rust-cache@v2
++        with:
++          workspaces: jogo
++          shared-key: techcraft-windows
++          save-if: 'false'
++      - name: "App nativo e fixture nova"
++        run: cargo +stable build --locked --bin jogo-voxel-david --example qa_pearl_runtime_stage --features qa-pearl-runtime
++      - name: "Processo real: modos, sprite, voo, snapshot e impacto"
++        run: python ../qa-trabalho/integracao/pearl_runtime_process.py --exe target/debug/jogo-voxel-david.exe --stage target/debug/examples/qa_pearl_runtime_stage.exe --source ${{ github.sha }}
++      - name: "Controle App envelope QA"
++        run: cargo +stable test --locked --lib --features render,qa-pearl-flight-envelope pearl_envelope_two -- --nocapture --test-threads=1
++      - name: "App normal sem feature QA"
++        run: cargo +stable check --locked --bin jogo-voxel-david --features render
+diff --git a/docs/qa-pearl-block-fall.md b/docs/qa-pearl-block-fall.md
+new file mode 100644
+index 0000000..c6f1e57
+--- /dev/null
++++ b/docs/qa-pearl-block-fall.md
+@@ -0,0 +1,17 @@
++# QA: impacto de pérola, colisão e dano de queda
++
++Continuação isolada da cinemática Java 1.21.1, sobre a base Geral25. Não faz parte de uma prévia nem modifica o gameplay padrão.
++
++## Prova de colisão do terreno TechCraft
++
++Um segmento de um tick usa o movimento anterior. As caixas reais do terreno (incluindo laje) deixam passar acima/impedem na metade ocupada. Água em-fonte/corrente não é o alvo de colisão. Gateway é evento distinto; célula não residente é ausência pendente, não impacto inventado. Os resultados marcados como bloco delimitam apenas a parte do terreno: a futura integração deve arbitrar entidades e molduras, verificar carregamento/dimensão/owner e a política de portal. Não existe suposição de igualdade bitwise do DDA float do TechCraft com o double do Java.
++
++## Dano de fonte fall
++
++Auditoria factual Java 1.21.1 de tags de dano, LivingEntity e encantamentos: `fall` ignora armadura-base e desgaste, mas não Resistance, enchantments, cooldown comum nem absorção. Admissão raw 20/10 ticks antes de reduzir; Resistance usa (25−5×(amp+1))/25, limitado a zero; Protection soma um EPF por nível e Feather Falling três por nível, cap20, passa 1−EPF/25. Depois absorção e HP.
++
++A função QA usa o estado real de SurvivalState para Proteção, Resistance, absorção e saúde; Feather Falling é argumento explícito 0..4 de uma futura integração de botas, **não** um nível persistido/reinterpretado em save. Teleporte do owner é planejado separadamente e não desaparece por dano recusado. Não altera dano normal de queda, inventário de encantamentos, render, gateway aprovado, App ou formatos de save.
++
++Referência de comportamento geral: [Minecraft Ender Pearl](https://www.minecraft.net/en-us/article/ender-pearl). Auditoria factual da referência oficial 1.21.1, sem código ou assets da Mojang no repositório.
++
++Gate dedicado verifica seis focais, regressão do núcleo e feature-off. CI e testes reais do terreno não equivalem a aprovação na tela ou garantia de implementação completa.
+diff --git a/docs/qa-pearl-clock-app.md b/docs/qa-pearl-clock-app.md
+new file mode 100644
+index 0000000..470ef45
+--- /dev/null
++++ b/docs/qa-pearl-clock-app.md
+@@ -0,0 +1,9 @@
++# Pérola: integração isolada do clique e relógio no App
++
++Base: c706 Geral25 + provas de cinemática, terreno, efeitos e prioridade de contato. Esta branch é somente QA de desenvolvimento, sem pacote, sem promoção para o jogo padrão. Não altera as frentes do portal/cidade End, nem a numeração de saves na Geral26 do Muse.
++
++O recorte usa os handlers reais `use_right` e `tick_projectiles`, exclusivamente sob `cfg(test)` com `qa-pearl-kinematics` e fixture assinada (raiz, caminho canônico, seed e três blocos). O clique cria uma trajetória usando velocidade por tick e a orientação/velocidade reais do jogador; débito em Survival somente depois de validar o lançamento; Creative conserva a pilha. Relógio 20 Hz com resto entre frames, cooldown de 20 ticks, segmento antigo, drag/gravidade somente se livre. No impacto confirmado de bloco/mob, posição anterior ao movimento, velocidade do jogador mantida, queda reiniciada, dano bruto de queda 5, usando o mesmo helper de proteção/resistência/absorção sem desgaste.
++
++O centro/altura usados são a âncora eye do motor; âncora exata do construtor Java e sequência RNG original ainda não foram auditadas. O stream QA é próprio. Mobs ordinários são selecionados pelas AABBs do motor; dano direto de mob é zero neste recorte. Gateway e entidades penduradas não são resolvidos; dados ausentes mantêm a trajetória pendente sem teleporte ou dano. A fixture não passa de Overworld, sem transferir pérola entre dimensões. Nenhum ID, versão de save ou recurso de terceiros.
++
++O teste usa um mundo descartável real, abre pelo carregador App, prova modo comum desligado, perda de marcador, clique/cooldown, separação 0,02+0,03 s, dano e velocidade e save/reopen após impacto. Enquanto qualquer pérola QA está em voo, save e load são recusados ANTES de alterar o arquivo. Sem persistência de voo, sem render/GUI/launcher; não é uma prévia jogável e não altera o lançamento atual normal. Próximo recorte é persistência autenticada em envelope independente (sem alocar V119/V120 antes de conciliar os mapas) e prova de App com estado em voo.
+diff --git a/docs/qa-pearl-flight-envelope.md b/docs/qa-pearl-flight-envelope.md
+new file mode 100644
+index 0000000..3917411
+--- /dev/null
++++ b/docs/qa-pearl-flight-envelope.md
+@@ -0,0 +1,9 @@
++# Pérola em voo — envelope QA PRL1
++
++Nenhuma versão DVXL nova, nenhum ID de bloco/item, nenhuma ativação normal ou compatibilidade cruzada com Muse/Astra. O recorte usa o App de teste na mesma sala assinada da prova de relógio e clique. Feature `qa-pearl-flight-envelope` só abre o caminho via `cfg(test)`.
++
++O envelope externo identificado por `PRL1` contém o comprimento do snapshot completo de jogo (bytes DVXL normais já gerados pelo mesmo App), número de pérolas 1–16, e registros ordenados de posição/movimento em seis f64 LE. O CRC cobre cabeçalho, registros e snapshot. Comprimentos exatos, limite de snapshot QA de 32 MiB, domínio finito e coordenadas/movimento limitados antes de decodificar; o snapshot interno é lido pelo codec comum e deve conter a seed, dimensão, marcadores, jogador e nenhuma pérola legada paralela. Sem arquivo parcial, sem sidecar que possa divergir do inventário. Uma cópia em caminho diferente não autentica.
++
++A gravação usa snapshot real, verifica o arquivo anterior e saída antes de escrever temporário exclusivo, sync, revalida a raiz e os bytes anteriores, e somente então renomeia. Temporário existente não é sobrescrito. Quando não há mais trajetórias, o snapshot volta a DVXL ordinário sem envelope. Estado de cooldown, dano e fração de frame não é persistido; a pérola em voo reabre com a mesma posição/movimento e o jogador já debitado, sem nova cobrança. Se o voo mudou desde a última gravação, recusar recarga evita perda silenciosa na bancada.
++
++Provas: duas reaberturas durante voo, três corrupções (CRC, truncamento, NaN com CRC válido), path estranho recusado, duas gravações inválidas não alteram original, modo normal não lê PRL1, impacto exatamente uma vez, HP15, pilha2 após consumo1, volta a DVXL ordinário. Gates anteriores preservados com feature de envelope desligada. A sala é descartável, com App headless/test-only; nenhum arquivo pessoal, renderer, ponte de portal ou launcher alterado. Próximo passo após consolidação de numeração e escopos é representação persistente dos projéteis no App real e render, sem reutilizar este envelope arbitrariamente em saves do jogo.
+diff --git a/docs/qa-pearl-gateway-limits.md b/docs/qa-pearl-gateway-limits.md
+new file mode 100644
+index 0000000..5cbace3
+--- /dev/null
++++ b/docs/qa-pearl-gateway-limits.md
+@@ -0,0 +1,45 @@
++# QA: pérola e gateway do End — recorte comprovado e limites
++
++Escopo: desenvolvimento isolado após PRL1 e Geral27. Sem novo ID, save,
++mundo normal, portal aprovado ou pacote. Esta prova não promove travessia.
++
++Referência Java 1.21.1: [EndGatewayBlock](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/block/EndGatewayBlock.html)
++expõe a interface de portal createTeleportTarget; [EndGatewayBlockEntity](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/block/entity/EndGatewayBlockEntity.html)
++expõe estado e seleção getOrCreateExitPortalPos. A [nota oficial 1.21](https://www.minecraft.net/fi-fi/article/minecraft-java-edition-1-21)
++confirma que pérolas por portais podem posteriormente transportar o dono à
++dimensão em que colidiram. A auditoria factual anterior (1.21.1) e a prova
++Flight::gateway já registram posição de destino fornecida externamente,
++movimento (0,-1,0), nenhum dano/teleporte do dono durante a transição e
++impacto posterior distinto. Não distribuímos código ou ativos. Neste
++check atual o acesso ao manifesto oficial esgotou tempo; seleção exata
++do exit, âncora, cooldown do bloco e persistência do estado não receberam
++nova prova por bytecode. Não inventar esses dados.
++
++O caminho TechCraft disponível não é equivalente por construção:
++- EndGatewayPair::for_seed é um único par determinístico adaptado à
++  geografia do jogo, não um registro Java de exit/exactTeleport.
++- gateway_landing gera chunk ausente, escolhe o primeiro piso de pedra
++  do End em anéis e dois blocos livres. Não prova regra Java de
++  localização nem estado do bloco. Não usar como oráculo exato.
++- App::try_end_gateway teleporta diretamente o dono, zera velocidade,
++  muda seu estado de voo e usa cooldown global de dois segundos. Não
++  deve ser chamado para uma pérola.
++- PRL1 atual certifica apenas a sala Overworld assinada, seed e três
++  marcas, com a dimensão ativa definida no DVXL interno. Não há endereço
++  de exit nem relógio de gateway; não estender esse escopo escondendo
++  estado novo no record de 48 bytes.
++
++Prova App negativa: lançamento real contra a parede da sala descartável;
++só o voxel que de fato seria acertado vira um gateway falso, sem exit.
++O contato identifica gateway, mantém o registro do voo exacto (inclusive
++duas reaberturas PRL1), mantém o dono e a única unidade consumida,
++normal recusa as duas gravações. Ao trocar o gateway falso pelo bloco
++de pedra conhecido, a colisão real posterior resolve apenas uma vez,
++5 HP, retorna DVXL sem envelope. Nenhuma rota falsa, teleporte precoce,
++dano ou perda de item. É recusa explícita, não prova de travessia.
++
++Próxima condição para ativação: prova positiva Java 1.21.1 da escolha
++do exit, âncora, cooldown/estado e gatilho de entrada; destino residente
++certificado no motor, com sessão End assinada própria. Só então integrar
++a atualização da própria pérola e testar a reabertura entre transição
++e impacto sem alargar o leitor PRL1 comum.
+diff --git a/docs/qa-pearl-kinematics.md b/docs/qa-pearl-kinematics.md
+new file mode 100644
+index 0000000..34c97d9
+--- /dev/null
++++ b/docs/qa-pearl-kinematics.md
+@@ -0,0 +1,13 @@
++# QA: cinemática Java 1.21.1 da pérola do Ender
++
++Recorte isolado, sem alterar App, registro, portal aprovado, save ou jogo comum. Feature `qa-pearl-kinematics` não pertence à prévia.
++
++Referências: [Ender Pearl, Minecraft](https://www.minecraft.net/en-us/article/ender-pearl) para a regra de teleporte ao chegar; [EnderPearlEntity, Yarn 1.21.1+build.3](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/entity/projectile/thrown/EnderPearlEntity.html) para a interface de projeção/colisão; auditoria factual da referência oficial 1.21.1, sem distribuir código ou recursos.
++
++- Movimento em blocos por tick, 20 Hz. Velocidade inicial 1,5; inaccuracy 1; direção normalizada antes de ruído triangular, amplitude 0,0172275 por eixo, sem normalização extra. Movimento horizontal do dono herdado, vertical apenas quando no ar.
++- Sem impacto: posição seguinte usa movimento antigo; depois arrasto float .99 ar/.8 água convertido a double e gravidade .03 double no eixo Y.
++- Impacto válido: destino é a posição atual antes de avançar, raw fall 5 HP, movimento do dono preservado, queda reiniciada. Dono inválido não gera teleporte.
++- Entrada em gateway: transição da própria pérola com velocidade vertical -1 bloco/tick; não gera teleporte ou dano ao dono nesse evento. Eventual impacto posterior é distinto.
++- Cooldown de 20 ticks sem renovar por tentativa recusada. Transiente, não componente salvo no jogador.
++
++As quatro provas Linux cobrem lançamento (amostras explícitas), 20 ticks, avanço ar/água e destino pré-movimento/gateway. Não se afirma sequência RNG Java, tabela trigonométrica bit-exact, integração de portal, física de colisão, dano reduzido/Feather Falling, endermite, owner lifecycle ou persistência completa. Esses requisitos precedem promoção ao App.
+diff --git a/docs/qa-pearl-resident-contact.md b/docs/qa-pearl-resident-contact.md
+new file mode 100644
+index 0000000..b6c672f
+--- /dev/null
++++ b/docs/qa-pearl-resident-contact.md
+@@ -0,0 +1,9 @@
++# Pérola — adaptador QA de contato residente
++
++Base: Geral25 + cinemática/colisão/dano de queda. Sem App, registro, mudança de save, asset ou alteração do gameplay comum.
++
++O adaptador percorre uma vez o segmento de um tick e limita a busca de alvos pela primeira geometria de bloco, gateway ou fronteira não residente. Mobs vivos residentes e molduras/quadros suportados podem vencer apenas quando mais próximos. Empates seguem a ordem conservadora do motor; nenhuma ação de impacto é executada. Se todos os alvos conhecidos ficam atrás de uma fronteira ausente, o resultado permanece pendente (não teleporte nem dano). Só o caminho livre avança posição e aplica arrasto e gravidade.
++
++As AABBs são do próprio TechCraft, não uma declaração de equivalência do predicado de alvo, margem ou hitbox de Java. Dragão, shulkers, balas, outros carriers, owner/veículos, portais e carregamento fora dos chunks residentes ainda precisam de suas provas. O estado de dano/teleporte é intencionalmente separado da seleção. Nenhuma moldura ou mob é alterado.
++
++O passo posterior deve integrar o relógio de 20 ticks/s e cooldown transitório no App sob raiz QA assinada, persistência de pérolas em voo via schema dedicado (não reinterpretar registros legados) e não mudar as frentes de cidade/portal do End do Muse.
+diff --git a/docs/qa-pearl-runtime.md b/docs/qa-pearl-runtime.md
+new file mode 100644
+index 0000000..8fa4d22
+--- /dev/null
++++ b/docs/qa-pearl-runtime.md
+@@ -0,0 +1,11 @@
++# Pérola no executável QA autenticado
++
++Feature `qa-pearl-runtime` ativa exclusivamente a sala descartável `qa-pearl-clock` em modo T realmente autenticado pelo executável. Raiz do processo, dois marcadores, caminho/seed/dimensão são obrigatórios; normal, N, S, M-A e M-B não ativam. Esta branch não é pacote da Geral26, não mexe sem autorização nos arquivos Muse/Astra, não reserva ID/versão DVXL e não muda o build padrão.
++
++A ponte usa os mesmos handlers App de clique e tick, inventário e dano real; representação de voo PRL1 preservada. Interpolação visual por relógio 20Hz, lista anterior reaproveitada sem alocações por quadro após aquecimento, sprite de item já assado no atlas local (fallback próprio existente), 12 vértices por pérola com billboard. Não há novo asset/áudio/música. Prova headless de geometria não é aprovação visual.
++
++No recorte deste mundo, troca de dimensão é recusada antes de alterar portal/mundo/posição; a morte encerra voos do owner na bancada; criar outro mundo limpa sessão. Não afirma equivalência de morte/veículos, passagem por portal, gateway/quadros, carregamento distante, RNG/âncora Java nem integração normal. Validação somente do App e do executável real, no limite Linux 1MiB e reserva PE padrão Windows, sem aumentar stack.
++
++Gerador QA cria uma *sala nova* (não sobrescreve), sem consultar arquivos do usuário. Harness usa JAR sintético apenas como sentinela da validação de lançamento, não contém assets, não é fonte de fidelidade. Copia a mesma fixture para modos negativos e verifica hash inalterado; modo T marcador incorreto é recusado; no T correto, executa clique, cooldown, sprite interpolado, save/reopen PRL1, impacto, dano5, modo normal DVXL após settle. Sem janela/GPU/FPS, nem publicação de pacote.
++
++Na readaptação sobre Muse ac535057, o Windows já traz reserva PE de 8 MiB explícita em `jogo/build.rs`; a bancada exige exatamente esse valor, sem acrescentar reserva. A origem anterior mantém expectativa padrão de 1 MiB; o processo Linux continua limitado a 1 MiB.
+diff --git a/docs/qa-perola-impacto.md b/docs/qa-perola-impacto.md
+new file mode 100644
+index 0000000..0711f96
+--- /dev/null
++++ b/docs/qa-perola-impacto.md
+@@ -0,0 +1,17 @@
++# QA: pérola expirada não é colisão
++
++Referência primária: [Ender Pearl, Minecraft](https://www.minecraft.net/pt-br/article/ender-pearl) descreve o teleporte para o lugar onde a pérola chega. O jogador não deve ser movido para uma posição no ar apenas porque venceu o limite de vida do projétil do motor.
++
++Reprodução no App de Geral 25, sem alterar mundo pessoal:
++- Pérola disparada pelo clique direito, sem impacto, na posição interna (10,5; 154,25; 10,5).
++- Ao atingir a vida-limite, o evento é `Expired`. O App anterior o tratava como impacto, mudava posição, zerava velocidade, atribuía novo pico de queda e retirava 2 pontos de vida no modo sobrevivência.
++- A posição original era (2,5; 40; 2,5), vida 20. Após o evento indevido, posição da pérola e vida 18.
++- Correção: ramo terminal explícito de descarte para `Pearl + Expired`. Nenhuma alteração em física, posição do impacto real, duração-limite existente, dano já implementado, gateway, geração, assets ou formato de save.
++
++Regressão:
++1. App real: três dimensões × sobrevivência/criativo (seis casos), nenhuma movimentação, dano, mudança de velocidade/pico de queda, consumo adicional ou mudança de dimensão ao expirar.
++2. App real: três impactos contra parede, incluindo subsolo do Overworld (Y exibido -42), ainda consomem uma pérola e teleportam.
++3. Gateway existente: vitória, ida/volta, bloqueio por parede, falso bloco, reabertura de dois destinos permanecem nas três provas.
++4. Windows: configurações render base e render cumulativa. Não há afirmação de paridade do dano de teleporte, duração de voo ou stasis chamber nesta etapa. Tais comportamentos precisam de auditoria separada da versão Java 1.21.1.
++
++Sem código ou assets da Mojang distribuídos.
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index 362ffc2..d51c9f2 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -14,6 +14,11 @@ path = "src/lib.rs"
+ name = "jogo-voxel-david"
+ path = "src/main.rs"
+ 
++[[example]]
++name = "qa_pearl_runtime_stage"
++path = "examples/qa_pearl_runtime_stage.rs"
++required-features = ["qa-pearl-runtime"]
++
+ [features]
+ # Approximate Muse natural birch/nests: explicit disposable QA only.
+ qa-natural-bees = []
+@@ -40,6 +45,12 @@ qa-wolf-entity-atlas = ["render"]
+ # Ensaio isolado de seis planos; side-only permanece intocado.
+ qa-frustum-positive-mask = []
+ qa-light-boundary-closure = []
++# Isolated Java pearl kinematics/cooldown planner; never enables App.
++qa-pearl-kinematics = []
++# Test-only independent envelope, no DVXL version allocated.
++qa-pearl-flight-envelope = ["qa-pearl-kinematics"]
++# Signed, disposable T scene only. Never enabled by the ordinary build.
++qa-pearl-runtime = ["render", "qa-pearl-flight-envelope"]
+ # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
+ qa-mesh-sections = []
+ experimental-mesh-sections-app = ["qa-mesh-sections", "render"]
+diff --git a/jogo/examples/qa_pearl_runtime_stage.rs b/jogo/examples/qa_pearl_runtime_stage.rs
+new file mode 100644
+index 0000000..e5cf606
+--- /dev/null
++++ b/jogo/examples/qa_pearl_runtime_stage.rs
+@@ -0,0 +1,45 @@
++//! Creates exactly one NEW disposable fixture; no user saves/asset access.
++use jogo_voxel::{block::{GOLD_BLOCK,EMERALD_BLOCK,DIAMOND_BLOCK,STONE},
++    world::World,chunk::{Chunk,ChunkPos},math::{Vec3,IVec3},save::{self,PlayerSave},
++    survival::SurvivalState,item::{ItemRegistry,ItemStack,ITEM_ENDER_PEARL},shell::{self,WorldEntry}};
++use std::{path::PathBuf,io::Write};
++fn create(path:&std::path::Path,bytes:&[u8])->std::io::Result<()>{
++    let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
++    f.write_all(bytes)?;f.sync_all()
++}
++fn real(path:&std::path::Path,dir:bool)->bool{
++    let Ok(m)=std::fs::symlink_metadata(path)else{return false;};
++    #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
++}
++fn main()->Result<(),Box<dyn std::error::Error>>{
++    let root=PathBuf::from(std::env::args_os().nth(1).ok_or("root QA ausente")?);
++    if !root.is_absolute()||root.file_name().and_then(|n|n.to_str())!=Some("qa-end-nativo")
++        ||!real(&root,true)||!real(&root.join("mundos"),true)||!real(&root.join("atualizador.txt"),false)
++        ||!real(&root.join("techcraft-geral-root.txt"),false)
++        ||std::fs::read_to_string(root.join("atualizador.txt"))?.trim()!="off"
++        ||!std::fs::read_to_string(root.join("techcraft-geral-root.txt"))?.lines().any(|l|l=="mode=T"){
++        return Err("root QA inválido".into());
++    }
++    let seed=910121u64;let slug="qa-pearl-clock";
++    let dir=root.join("mundos").join(slug);
++    if std::fs::symlink_metadata(root.join("qa-pearl-root.txt")).is_ok()||std::fs::symlink_metadata(&dir).is_ok(){
++        return Err("fixture QA já existe; não sobrescrever".into());
++    }
++    std::fs::create_dir(&dir)?;
++    let mut w=World::new(seed);w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
++    for(p,b)in [(IVec3::new(1,141,1),GOLD_BLOCK),(IVec3::new(2,141,1),EMERALD_BLOCK),(IVec3::new(3,141,1),DIAMOND_BLOCK)]{w.set_block_quiet(p,b);}
++    for x in 0..16{for z in 0..16{w.set_block_quiet(IVec3::new(x,79,z),STONE);}}
++    for z in 1..5{for y in 80..85{w.set_block_quiet(IVec3::new(8,y,z),STONE);}}
++    let pos=Vec3::new(2.5,80.,2.5);
++    let mut s=SurvivalState::new();s.inventory.slots[0]=Some(ItemStack::new(&ItemRegistry::new(),ITEM_ENDER_PEARL,3));
++    let player=PlayerSave::new(pos,-std::f32::consts::FRAC_PI_2,0.,pos,s);
++    let bytes=save::game_to_bytes(&w,Some(&player),&std::collections::HashMap::new());
++    let path=dir.join(shell::WORLD_SAVE_FILE);create(&path,&bytes)?;
++    shell::write_world_meta(&WorldEntry{name:"QA Pérola: voo e teleporte".into(),slug:slug.into(),dir:dir.clone(),save_path:path,
++        seed:Some(seed),mode:Some("survival".into()),size_bytes:bytes.len()as u64,modified_unix:None})?;
++    create(&root.join("qa-pearl-root.txt"),b"TECHCRAFT QA PEARL ROOT 1\n")?;
++    create(&dir.join("qa-pearl-world.txt"),b"TECHCRAFT QA PEARL ROOM 1\n")?;
++    println!("PEARL_RUNTIME_STAGE_OK seed=910121 source_items=3 new_room=1");
++    Ok(())
++}
+diff --git a/jogo/src/lib.rs b/jogo/src/lib.rs
+index 91278d1..e71c5c6 100644
+--- a/jogo/src/lib.rs
++++ b/jogo/src/lib.rs
+@@ -88,6 +88,8 @@ pub mod digital;
+ pub mod dimension;
+ pub mod ecossistema;
+ pub mod endgame;
++#[cfg(feature="qa-pearl-kinematics")]
++pub mod pearl_kinematics;
+ mod projectile_archive;
+ pub mod end_city;
+ pub mod end_city_scene;
+diff --git a/jogo/src/main.rs b/jogo/src/main.rs
+index 0934f54..6b7c6f0 100644
+--- a/jogo/src/main.rs
++++ b/jogo/src/main.rs
+@@ -60,6 +60,14 @@ fn main() {
+     if install_process_binding(&binding).is_err(){
+         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
+     }
++    #[cfg(feature="qa-pearl-runtime")]
++    if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-qa-pearl-probe")]){
++        if let Err(e)=jogo_voxel::render::pearl_process_probe(){
++            eprintln!("PEARL_RUNTIME_PROCESS_REFUSED {e}");
++            std::process::exit(1);
++        }
++        return;
++    }
+     if check{
+         let cwd=std::env::current_dir().expect("cwd verificado");
+         if cwd.canonicalize().ok()!=binding.root().canonicalize().ok(){
+diff --git a/jogo/src/pearl_kinematics.rs b/jogo/src/pearl_kinematics.rs
+new file mode 100644
+index 0000000..44872e2
+--- /dev/null
++++ b/jogo/src/pearl_kinematics.rs
+@@ -0,0 +1,388 @@
++//! Pure, QA-only Java 1.21.1 pearl contract. Position uses blocks and
++//! motion blocks per *game tick* (20 Hz), not render-frame seconds.
++//! No projectile registry, save version, World/App call, or RNG code from
++//! Java. The caller must provide the verified collision and medium.
++pub const LAUNCH_SPEED: f64 = 1.5;
++pub const INACCURACY: f64 = 1.0;
++pub const TRIANGLE_SCALE: f64 = 0.0172275;
++pub const GRAVITY: f64 = 0.03;
++pub const AIR_DRAG: f64 = 0.99_f32 as f64;
++pub const WATER_DRAG: f64 = 0.8_f32 as f64;
++pub const RAW_FALL_DAMAGE: f32 = 5.0;
++pub const COOLDOWN_TICKS: u8 = 20;
++pub type Vec3d = [f64;3];
++
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Flight {
++    pub position: Vec3d,
++    pub motion: Vec3d,
++}
++impl Flight {
++    pub fn new(position: Vec3d, motion: Vec3d) -> Option<Self> {
++        position.iter().chain(motion.iter()).all(|v| v.is_finite())
++            .then_some(Self{position,motion})
++    }
++
++    /// The launch caller supplies the look vector (Java yaw/pitch
++    /// trig is an independent concern), six independent doubles in
++    /// [0,1), and owner movement in blocks per tick. Normalize once,
++    /// then add triangular deviation, multiply by speed, and inherit
++    /// x/z owner motion; y is inherited only when not grounded.
++    /// No RNG sequence or lookup-table trig equivalence is claimed.
++    pub fn launch(position:Vec3d, direction:Vec3d, samples:[f64;6],
++        owner_motion:Vec3d, grounded:bool)->Option<Self>{
++        if !direction.iter().chain(owner_motion.iter()).all(|v|v.is_finite())
++            || !samples.iter().all(|v|(0.0..1.0).contains(v)){return None;}
++        let length=(direction[0]*direction[0]+direction[1]*direction[1]+direction[2]*direction[2]).sqrt();
++        if !length.is_finite()||length<1e-4{return None;}
++        let mut motion=[0.;3];
++        for i in 0..3{
++            let noise=(TRIANGLE_SCALE*INACCURACY)*(samples[2*i]-samples[2*i+1]);
++            let own=if i==1&&grounded{0.}else{owner_motion[i]};
++            motion[i]=(direction[i]/length+noise)*LAUNCH_SPEED+own;
++        }
++        Self::new(position,motion)
++    }
++
++    /// No collision on this game tick. The swept segment ends at
++    /// position + old motion; drag and gravity affect the next tick.
++    /// The medium is queried at the current projectile position.
++    pub fn advance_clear(self, in_water: bool) -> Option<Self> {
++        let drag=if in_water{WATER_DRAG}else{AIR_DRAG};
++        let next=[self.position[0]+self.motion[0],self.position[1]+self.motion[1],
++            self.position[2]+self.motion[2]];
++        let motion=[self.motion[0]*drag,self.motion[1]*drag-GRAVITY,self.motion[2]*drag];
++        Self::new(next,motion)
++    }
++
++    /// A confirmed hit resolves from the pearl's pre-movement position,
++    /// not the endpoint of the swept segment or the impacted block center.
++    /// Damage is a raw fall-source amount; actual armor/enchantment,
++    /// Resistance, absorption and gamemode reductions belong to the owner.
++    pub fn impact(self, owner_valid: bool, owner_motion: Vec3d) -> Impact {
++        if !owner_valid || !owner_motion.iter().all(|v|v.is_finite()) {
++            return Impact::Discard;
++        }
++        Impact::OwnerTeleport{destination:self.position, retained_motion:owner_motion,
++            raw_fall_damage:RAW_FALL_DAMAGE, reset_fall:true}
++    }
++
++    /// A resolved gateway transition moves the pearl, not its owner.
++    /// Destination search and portal cadence must be supplied by the
++    /// gateway system; there is no owner damage on this event itself.
++    pub fn gateway(self, destination: Vec3d) -> Option<Self> {
++        Self::new(destination,[0.0,-1.0,0.0])
++    }
++}
++
++/// Only the block part of the swept old-motion segment. Entity and
++/// hanging-item candidates need separate arbitration before resolving
++/// contact. No chunk is loaded or treated as a physical wall.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum BlockSegment {
++    Clear,
++    Block(crate::raycast::RayHit),
++    Gateway(crate::raycast::RayHit),
++    Missing(crate::math::IVec3),
++    Invalid,
++}
++pub fn block_segment(world:&crate::world::World, flight:Flight)->BlockSegment{
++    use crate::math::Vec3;
++    let origin=Vec3::new(flight.position[0] as f32,flight.position[1] as f32,flight.position[2] as f32);
++    let delta=Vec3::new(flight.motion[0] as f32,flight.motion[1] as f32,flight.motion[2] as f32);
++    let distance=delta.length();
++    if !crate::vehicle::finite(origin)||!crate::vehicle::finite(delta)||!distance.is_finite(){
++        return BlockSegment::Invalid;
++    }
++    if !world.is_resident(origin.block_pos()){return BlockSegment::Missing(origin.block_pos());}
++    if distance<1e-6{return BlockSegment::Clear;}
++    let Some(hit)=crate::raycast::raycast_pearl_kinematics_block(world,origin,delta*(1.0/distance),distance)else{
++        return BlockSegment::Clear;
++    };
++    if !world.is_resident(hit.block){return BlockSegment::Missing(hit.block);}
++    if hit.id==crate::block::END_GATEWAY {BlockSegment::Gateway(hit)}else{BlockSegment::Block(hit)}
++}
++
++/// Non-mutating arbitration of the actual resident TechCraft terrain,
++/// ordinary mob AABBs and hanging geometry. This is an engine contact
++/// adapter, not a claim that every Java entity is pickable or has this
++/// hit margin. The owner is not in the mob list. Special entities and
++/// portal transitions are deliberately not resolved by this adapter.
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub enum SegmentContact {
++    Clear(Flight),
++    Block(crate::raycast::RayHit),
++    Gateway(crate::raycast::RayHit),
++    Mob(u64),
++    Hanging(crate::painting::HangingTarget),
++    Pending(crate::math::IVec3),
++    Invalid,
++}
++pub fn resident_contact(world:&crate::world::World, flight:Flight,
++    mobs:&[crate::mobs::Mob])->SegmentContact{
++    use crate::math::Vec3;
++    let origin=Vec3::new(flight.position[0] as f32,flight.position[1] as f32,flight.position[2] as f32);
++    let delta=Vec3::new(flight.motion[0] as f32,flight.motion[1] as f32,flight.motion[2] as f32);
++    let distance=delta.length();
++    if !crate::vehicle::finite(origin)||!crate::vehicle::finite(delta)||!distance.is_finite(){
++        return SegmentContact::Invalid;
++    }
++    if !world.is_resident(origin.block_pos()){return SegmentContact::Pending(origin.block_pos());}
++    let advance=|| flight.advance_clear(crate::block::is_water(world.get_block(origin.block_pos())))
++        .map_or(SegmentContact::Invalid,SegmentContact::Clear);
++    if distance<1e-6{return advance();}
++    let direction=delta*(1./distance);
++    let block=crate::raycast::raycast_pearl_kinematics_block(world,origin,direction,distance);
++    let cutoff=block.map_or(distance,|hit|hit.distance);
++    // A candidate strictly before the block/unknown boundary is known
++    // even when later cells are absent. Never create a terminal contact
++    // at the absent boundary itself.
++    let hanging=world.projectile_hanging_hit(origin,direction,cutoff)
++        .filter(|(_,d)|block.is_none()||*d<cutoff);
++    let limit=hanging.map_or(cutoff,|(_,d)|d);
++    let terminal=block.is_some()||hanging.is_some();
++    let mob=mobs.iter()
++        .filter(|m|m.health.is_finite()&&m.health>0.&&crate::vehicle::finite(m.pos)
++            &&world.is_resident(m.pos.block_pos()))
++        .filter_map(|m|crate::endgame::ray_hit_aabb(m.aabb(),origin,direction,limit)
++            .filter(|d|d.is_finite()&&(!terminal||*d<limit)).map(|d|(m.id,d)))
++        .min_by(|a,b|a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
++    if let Some((id,_))=mob{return SegmentContact::Mob(id);}
++    if let Some((target,_))=hanging{return SegmentContact::Hanging(target);}
++    match block {
++        Some(hit) if !world.is_resident(hit.block)=>SegmentContact::Pending(hit.block),
++        Some(hit) if hit.id==crate::block::END_GATEWAY=>SegmentContact::Gateway(hit),
++        Some(hit)=>SegmentContact::Block(hit),
++        None=>advance(),
++    }
++}
++
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum Impact {
++    Discard,
++    OwnerTeleport{destination:Vec3d,retained_motion:Vec3d,raw_fall_damage:f32,reset_fall:bool},
++}
++
++/// Result of the fall-source damage stage only. Owner travel is already
++/// planned separately; refusing damage must not cancel a valid teleport.
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub struct FallDamage {
++    pub admitted_raw:f32,
++    pub reduced:f32,
++    pub absorbed:f32,
++    pub health_lost:f32,
++    pub died:bool,
++}
++
++/// Headless fall-source QA. Protection is read from equipped stacks.
++/// Feather Falling is an explicit verified input for the future boots
++/// adapter, not a hidden enchantment nibble; no new registry or save
++/// interpretation. Fall bypasses base armor/wear, not the hit window,
++/// Resistance, protection effects or absorption.
++pub fn apply_fall_damage_qa(s:&mut crate::survival::SurvivalState,
++    window:&mut crate::damage_window::DamageWindow,raw:f32,feather_falling:u8)
++    ->Option<FallDamage>{
++    use crate::{alchemy::EffectKind,damage_window::Admission,enchant::Enchantment};
++    if feather_falling>4||!raw.is_finite()||raw<=0.||s.mode.is_creative()||s.is_dead(){return None;}
++    let admission=window.admit(raw,false)?;
++    let admitted_raw=match admission{Admission::Full(v)|Admission::Difference(v)=>v};
++    let resistance=s.effects.amplifier(EffectKind::Resistance).map_or(25i32,|a|(25-5*(i32::from(a)+1)).max(0));
++    let resist=admitted_raw*(resistance as f32)/25.;
++    let epf=s.armor.iter().flatten().map(|stack|u32::from(stack.enchants.level(Enchantment::Protection)))
++        .sum::<u32>()+3*u32::from(feather_falling);
++    let reduced=resist*(1.-(epf.min(20) as f32)/25.);
++    let health=s.health;let absorption=s.absorption();
++    let died=s.damage(reduced);
++    Some(FallDamage{admitted_raw,reduced,absorbed:absorption-s.absorption(),health_lost:health-s.health,died})
++}
++
++// Player item cooldown is session-transient, not a save field.
++#[derive(Default,Clone,Copy,Debug,PartialEq,Eq)]
++pub struct Cooldown(u8);
++impl Cooldown{
++    pub fn ready(self)->bool{self.0==0}
++    pub fn start(&mut self)->bool{
++        if !self.ready(){return false;}
++        self.0=COOLDOWN_TICKS;true
++    }
++    pub fn tick(&mut self){self.0=self.0.saturating_sub(1);}
++    pub fn remaining(self)->u8{self.0}
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn block_segment_respects_slab_fluid_gateway_and_missing_chunk(){
++        use crate::{block::{AIR, STONE, STONE_SLAB_BOTTOM, WATER, WATER_FLOWING, END_GATEWAY},
++            chunk::{Chunk,ChunkPos},dimension::Dimension,math::IVec3,world::World};
++        let mut world=World::new_dimension(44,Dimension::Final);
++        world.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
++        let cell=IVec3::new(4,80,4);
++        world.set_block_quiet(cell,STONE_SLAB_BOTTOM);
++        let low=Flight::new([3.25,80.25,4.5],[1.5,0.,0.]).unwrap();
++        let high=Flight::new([3.25,80.75,4.5],[1.5,0.,0.]).unwrap();
++        assert!(matches!(block_segment(&world,low),BlockSegment::Block(hit) if hit.block==cell));
++        assert_eq!(block_segment(&world,high),BlockSegment::Clear);
++        for fluid in [WATER,WATER_FLOWING] {
++            world.set_block_quiet(cell,fluid);
++            assert_eq!(block_segment(&world,low),BlockSegment::Clear);
++        }
++        world.set_block_quiet(cell,END_GATEWAY);
++        assert!(matches!(block_segment(&world,high),BlockSegment::Gateway(hit) if hit.block==cell));
++        world.set_block_quiet(IVec3::new(3,80,4),STONE);
++        assert!(matches!(block_segment(&world,high),BlockSegment::Block(hit) if hit.block==IVec3::new(3,80,4)));
++        world.set_block_quiet(IVec3::new(3,80,4),AIR);
++        let boundary=Flight::new([15.5,80.75,4.5],[1.5,0.,0.]).unwrap();
++        assert_eq!(block_segment(&world,boundary),BlockSegment::Missing(IVec3::new(16,80,4)));
++        assert_eq!(block_segment(&world,Flight::new([16.5,80.75,4.5],[0.,0.,0.]).unwrap()),
++            BlockSegment::Missing(IVec3::new(16,80,4)));
++        assert_eq!(block_segment(&world,Flight::new([3.25,80.75,4.5],[0.,0.,0.]).unwrap()),BlockSegment::Clear);
++        assert!(matches!(low.impact(true,[0.;3]),Impact::OwnerTeleport{destination,..} if destination==low.position));
++        println!("PEARL_BLOCK_SEGMENT_QA_OK slab_pass=1 slab_hit=1 water_pass=2 gateway=1 prior_wall=1 missing=2 stationary=1");
++    }
++
++    #[test]
++    fn resident_contact_orders_geometry_without_mutating_owner_or_targets(){
++        use crate::{block::{AIR,STONE,WATER,END_GATEWAY},chunk::{Chunk,ChunkPos},
++            dimension::Dimension,math::{IVec3,Vec3},world::World,
++            mobs::{Mob,MobKind},item_frame::ItemFrame,painting::HangingTarget};
++        let mut w=World::new_dimension(44,Dimension::Final);
++        w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
++        let p=Flight::new([2.5,80.5,4.5],[8.,0.,0.]).unwrap();
++        let a=Mob::new(MobKind::Cow,Vec3::new(4.5,80.,4.5),41);
++        let b=Mob::new(MobKind::Cow,Vec3::new(7.5,80.,4.5),43);
++        let health=(a.health,b.health);
++        let mut dead=Mob::new(MobKind::Cow,Vec3::new(3.5,80.,4.5),45);
++        dead.health=0.;
++        assert_eq!(resident_contact(&w,p,&[b.clone(),dead,a.clone()]),SegmentContact::Mob(a.id));
++        let wall=IVec3::new(6,80,4);
++        w.set_block_quiet(wall,STONE);
++        assert_eq!(resident_contact(&w,p,&[b.clone(),a.clone()]),SegmentContact::Mob(a.id));
++        assert!(matches!(resident_contact(&w,p,&[b.clone()]),SegmentContact::Block(h) if h.block==wall));
++        w.set_block_quiet(wall,END_GATEWAY);
++        assert!(matches!(resident_contact(&w,p,&[b.clone()]),SegmentContact::Gateway(h) if h.block==wall));
++        w.set_block_quiet(wall,STONE);
++        let frame=ItemFrame::placed(IVec3::new(5,80,4),IVec3::new(-1,0,0)).unwrap();
++        assert!(w.place_item_frame(frame));
++        assert_eq!(resident_contact(&w,p,&[b.clone()]),SegmentContact::Hanging(HangingTarget::Frame(frame)));
++        assert_eq!(resident_contact(&w,p,&[a.clone()]),SegmentContact::Mob(a.id));
++        assert_eq!(w.item_frames(),&[frame]);assert_eq!((a.health,b.health),health);
++        w.set_block_quiet(wall,AIR);
++        let p=Flight::new([14.5,80.5,4.5],[3.,0.,0.]).unwrap();
++        let edge=Mob::new(MobKind::Cow,Vec3::new(15.25,80.,4.5),47);
++        let unloaded=Mob::new(MobKind::Cow,Vec3::new(16.25,80.,4.5),49);
++        assert_eq!(resident_contact(&w,p,&[unloaded.clone()]),SegmentContact::Pending(IVec3::new(16,80,4)));
++        assert_eq!(resident_contact(&w,p,&[unloaded,edge.clone()]),SegmentContact::Mob(edge.id));
++        let wet=Flight::new([8.5,80.5,2.5],[1.5,0.,0.]).unwrap();
++        w.set_block_quiet(IVec3::new(8,80,2),WATER);
++        assert_eq!(resident_contact(&w,wet,&[]),SegmentContact::Clear(wet.advance_clear(true).unwrap()));
++        w.set_block_quiet(IVec3::new(8,80,2),AIR);
++        assert_eq!(resident_contact(&w,wet,&[]),SegmentContact::Clear(wet.advance_clear(false).unwrap()));
++        println!("PEARL_RESIDENT_CONTACT_QA_OK mob_before_wall=1 wall_before_mob=1 gateway=1 frame=2 pending=1 resident_before_gap=1 media=2 mutation=0");
++    }
++
++    #[test]
++    fn fall_bypasses_wear_but_not_resistance_protection_absorption_or_window(){
++        use crate::{alchemy::EffectKind,damage_window::DamageWindow,enchant::Enchantment,
++            item::{ItemRegistry,ItemStack,ITEM_IRON_HELMET,ITEM_IRON_CHESTPLATE},survival::{SurvivalState,GameMode}};
++        let reg=ItemRegistry::new();
++        let plain=ItemStack::new(&reg,ITEM_IRON_HELMET,1);
++        let mut s=SurvivalState::new();s.armor[0]=Some(plain);
++        let mut window=DamageWindow::default();
++        let h=apply_fall_damage_qa(&mut s,&mut window,5.,0).unwrap();
++        assert_eq!((h.admitted_raw,h.reduced,h.health_lost),(5.,5.,5.));
++        assert_eq!(s.armor[0],Some(plain));assert_eq!(s.health,15.);
++        assert!(apply_fall_damage_qa(&mut s,&mut window,5.,0).is_none());assert_eq!(s.health,15.);
++        let h=apply_fall_damage_qa(&mut s,&mut window,8.,0).unwrap();
++        assert_eq!((h.admitted_raw,h.health_lost),(3.,3.));assert_eq!(window.remaining(),20);
++        for _ in 0..10{window.tick();}
++        assert_eq!(apply_fall_damage_qa(&mut s,&mut window,2.,0).unwrap().admitted_raw,2.);
++        let mut s=SurvivalState::new();
++        let mut enchanted=plain;enchanted.enchants.set(Enchantment::Protection,4);
++        let mut chest=ItemStack::new(&reg,ITEM_IRON_CHESTPLATE,1);chest.enchants.set(Enchantment::Protection,4);
++        s.armor[0]=Some(enchanted);s.armor[1]=Some(chest);
++        s.effects.apply(EffectKind::Resistance,0,30.);
++        s.effects.apply(EffectKind::Absorption,0,30.);
++        assert!(s.restore_absorption(0.5));
++        let mut window=DamageWindow::default();
++        let hit=apply_fall_damage_qa(&mut s,&mut window,5.,4).unwrap();
++        let expected=(5.*20./25.)*(1.-20./25.);
++        assert_eq!(hit.reduced,expected);assert!((hit.absorbed-0.5).abs()<1e-5);
++        assert!((hit.health_lost-(expected-0.5)).abs()<1e-5);
++        assert_eq!(s.armor[0],Some(enchanted));assert_eq!(s.armor[1],Some(chest));
++        assert_eq!(s.absorption(),0.);assert_eq!(s.use_counter,0);
++        let mut creative=SurvivalState::new();creative.mode=GameMode::Creative;
++        let mut fresh=DamageWindow::default();assert!(apply_fall_damage_qa(&mut creative,&mut fresh,5.,0).is_none());
++        assert_eq!(fresh.remaining(),0);assert_eq!(creative.health,20.);
++        assert!(apply_fall_damage_qa(&mut creative,&mut fresh,5.,5).is_none());
++        println!("PEARL_FALL_DAMAGE_QA_OK raw=5 armor_wear=0 window=20/10 resistance=1 epf_cap=20 absorb=1 creative_off=1");
++    }
++
++    #[test]
++    fn impact_is_pre_movement_and_owner_state_is_not_fabricated(){
++        let p=Flight::new([10.0,80.0,3.0],[1.5,-0.3,0.0]).unwrap();
++        let motion=[-0.2,0.15,0.4];
++        assert_eq!(p.impact(false,motion),Impact::Discard);
++        assert_eq!(p.impact(true,[f64::NAN,0.,0.]),Impact::Discard);
++        assert_eq!(p.impact(true,motion),Impact::OwnerTeleport{destination:[10.0,80.0,3.0],
++            retained_motion:motion,raw_fall_damage:5.0,reset_fall:true});
++        assert!(Flight::new([f64::INFINITY,0.,0.],[0.,0.,0.]).is_none());
++        let far=p.gateway([1000.5,75.0,-60.5]).unwrap();
++        assert_eq!(far.motion,[0.,-1.,0.]);
++        assert_eq!(far.position,[1000.5,75.0,-60.5]);
++        assert_eq!(far.impact(true,motion),Impact::OwnerTeleport{destination:far.position,
++            retained_motion:motion,raw_fall_damage:5.0,reset_fall:true});
++        assert!(p.gateway([0.,f64::NAN,0.]).is_none());
++        println!("PEARL_JAVA_IMPACT_CORE_OK pre_move=1 invalid_owner=2 gateway_pearl_only=1 damage=5");
++    }
++    #[test]
++    fn launch_normalizes_before_noise_and_inherits_grounded_motion(){
++        let samples=[0.9,0.1,0.2,0.8,0.5,0.5];
++        let own=[0.1,-0.07,-0.25];
++        let ground=Flight::launch([1.,2.,3.],[0.,0.,2.],samples,own,true).unwrap();
++        let air=Flight::launch([1.,2.,3.],[0.,0.,2.],samples,own,false).unwrap();
++        let a=TRIANGLE_SCALE*(samples[0]-samples[1])*LAUNCH_SPEED;
++        let b=TRIANGLE_SCALE*(samples[2]-samples[3])*LAUNCH_SPEED;
++        assert_eq!(ground.motion,[a+own[0],b,LAUNCH_SPEED+own[2]]);
++        assert_eq!(air.motion,[a+own[0],b+own[1],LAUNCH_SPEED+own[2]]);
++        let no_owner=Flight::launch([0.;3],[1.,0.,0.],[0.5;6],[0.;3],false).unwrap();
++        assert_eq!(no_owner.motion,[1.5,0.,0.]);
++        let noisy=Flight::launch([0.;3],[0.,0.,1.],samples,[0.;3],true).unwrap();
++        assert_eq!(noisy.motion,[a,b,1.5]); // no post-noise normalization
++        assert!(Flight::launch([0.;3],[0.;3],samples,own,true).is_none());
++        assert!(Flight::launch([0.;3],[1.,0.,0.],[1.;6],own,true).is_none());
++        println!("PEARL_JAVA_LAUNCH_CORE_OK speed=1.5 triangle=0.0172275 ground_y=0 airborne_y=1 normalized_once=1");
++    }
++
++    #[test]
++    fn dry_and_wet_use_old_motion_then_drag_then_gravity(){
++        let p=Flight::new([1.,10.,3.],[1.5,0.5,-0.25]).unwrap();
++        let air=p.advance_clear(false).unwrap();
++        let water=p.advance_clear(true).unwrap();
++        assert_eq!(air.position,[2.5,10.5,2.75]);
++        assert_eq!(air.position,water.position);
++        assert_eq!(air.motion,[1.5*AIR_DRAG,0.5*AIR_DRAG-GRAVITY,-0.25*AIR_DRAG]);
++        assert_eq!(water.motion,[1.5*WATER_DRAG,0.5*WATER_DRAG-GRAVITY,-0.25*WATER_DRAG]);
++        assert_ne!(AIR_DRAG,0.99_f64);
++        assert_ne!(WATER_DRAG,0.8_f64);
++        // No synthetic expiry: the pure planner can advance beyond the
++        // previous engine's 5 s limit; lifetime/void ownership policy is
++        // supplied by the outer system, which remains unchanged.
++        let long=(0..120).fold(p,|v,_|v.advance_clear(false).unwrap());
++        assert!(long.motion[1]<0.&&long.position[1]<p.position[1]);
++        assert!(Flight::new([f64::MAX,0.,0.],[f64::MAX,0.,0.]).unwrap().advance_clear(false).is_none());
++        println!("PEARL_JAVA_FREE_TICK_CORE_OK dry=1 water=1 gravity=0.03 old_motion=1 beyond100ticks=1");
++    }
++
++    #[test]
++    fn cooldown_is_twenty_ticks_no_refresh_on_refusal(){
++        let mut c=Cooldown::default();assert!(c.ready());assert!(c.start());
++        for i in 0..20 {
++            assert_eq!(c.remaining(),20-i);assert!(!c.start());
++            c.tick();
++        }
++        assert!(c.ready());c.tick();assert!(c.start());assert_eq!(c.remaining(),20);
++        println!("PEARL_JAVA_COOLDOWN_CORE_OK ticks=20 no_refresh=20");
++    }
++}
+diff --git a/jogo/src/raycast.rs b/jogo/src/raycast.rs
+index 11fe2d7..20d5bdc 100644
+--- a/jogo/src/raycast.rs
++++ b/jogo/src/raycast.rs
+@@ -143,6 +143,21 @@ pub(crate) fn raycast_pearl(world: &World, origin: Vec3, dir: Vec3, max_dist: f3
+     })
+ }
+ 
++/// QA swept block segment. Partial shapes use the canonical collision
++/// boxes; an absent chunk is surfaced separately by the caller.
++#[cfg(feature="qa-pearl-kinematics")]
++pub(crate) fn raycast_pearl_kinematics_block(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
++    trace(world, origin, dir, max_dist, |cell,id,dir,entry,exit| {
++        if !world.is_resident(cell) || id==crate::block::END_GATEWAY {
++            return Some(entry);
++        }
++        world.collision_boxes(cell).into_iter()
++            .filter_map(|shape|crate::endgame::ray_hit_aabb(shape,origin,dir,max_dist))
++            .filter(|distance| *distance>=entry-1e-5&&*distance<=exit+1e-5)
++            .min_by(f32::total_cmp)
++    })
++}
++
+ pub fn raycast_solid(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
+     trace(world, origin, dir, max_dist, |cell, _, _, entry, _| {
+         (!world.is_resident(cell) || world.is_solid(cell)).then_some(entry)
+diff --git a/jogo/src/redstone.rs b/jogo/src/redstone.rs
+index dd899d5..ea627c5 100644
+--- a/jogo/src/redstone.rs
++++ b/jogo/src/redstone.rs
+@@ -1147,6 +1147,16 @@ impl Redstone {
+             let upper=pos+IVec3::new(0,1,0);
+             let powered=power_at(world,pos)>0||power_at(world,upper)>0;
+             if powered!=s.triggered && (powered||door_inputs_resident(world,pos)&&door_inputs_resident(world,upper)){
++                // A generated temple machine may be powered before the
++                // normal proximity activation grants its arrows. Materialize
++                // only its proven pending empty inventory before changing
++                // the state (which invalidates the volatile provenance).
++                if !world.dispensers.inventories.contains_key(&pos) {
++                    let proven=world.chunk(ChunkPos::from_world(pos.x,pos.z))
++                        .is_some_and(|c|c.natural_dispensers().any(|p|p==pos));
++                    if !proven{return false;}
++                    world.dispensers.inventories.insert(pos,Default::default());
++                }
+                 if powered{world.dispensers.schedule(pos,s.kind);}
+                 s.triggered=powered;world.set_block_quiet(pos,crate::dispenser::block(s));changed.push(pos);
+             }
+@@ -1703,3 +1713,45 @@ fn redstone_block_qa_six_weak_faces_no_solid_leak_and_recipes(){
+     w.set_block_quiet(cmp,repeater_block(2,1,false));assert!(!repeater_locked(&w,cmp));
+     println!("REDSTONE_BLOCK_CORE_OK block=946 item=970 recipe=9 inverse=9 weak_faces=6 solids_unpowered=6 lamps_on_off=12 comparator_side=2 no_repeater_lock=1 reserved_holes=5");
+ }
++
++#[cfg(test)]
++#[test]
++fn temple_early_trigger_preserves_proven_empty_machine_and_timer() {
++    use crate::{chunk::Chunk,dispenser::{self,Kind},save,math::Vec3};
++    use std::collections::HashMap;
++    let seed=693;let cp=ChunkPos::new(1,1);
++    let p=IVec3::new(19,132,17);let lever=p+IVec3::new(-1,0,0);
++    let mut w=World::new(seed);w.ensure_chunk(cp);
++    let before=w.get_block(p);let s=dispenser::state(before).unwrap();
++    assert_eq!(s.kind,Kind::Dispenser);assert!(!s.triggered);
++    assert!(w.chunk(cp).unwrap().natural_dispensers().any(|at|at==p));
++    assert!(!w.dispensers.inventories.contains_key(&p));
++    w.set_block_quiet(lever,crate::block::LEVER_ON);
++    let mut red=Redstone::new();red.notify(p);red.tick(&mut w,0.);
++    assert!(dispenser::state(w.get_block(p)).unwrap().triggered);
++    assert!(!w.chunk(cp).unwrap().natural_dispensers().any(|at|at==p));
++    assert!(w.dispensers.inventories[&p].slots.iter().all(Option::is_none));
++    assert_eq!(w.dispensers.records().collect::<Vec<_>>(),vec![(p,200000,Kind::Dispenser)]);
++    let bytes=save::game_to_bytes(&w,None,&HashMap::new());
++    let mut loaded=save::game_from_bytes(&bytes).unwrap();
++    assert_eq!(loaded.world.dispensers.inventories.len(),4);
++    assert_eq!(loaded.world.dispensers.records().collect::<Vec<_>>(),vec![(p,200000,Kind::Dispenser)]);
++    let mut resumed=Redstone::new();
++    resumed.tick(&mut loaded.world,0.15);assert!(resumed.take_dispense_events().is_empty());
++    resumed.tick(&mut loaded.world,0.05);assert_eq!(resumed.take_dispense_events(),vec![(p,Kind::Dispenser)]);
++    assert!(loaded.world.dispensers.inventories[&p].slots.iter().all(Option::is_none));
++    resumed.tick(&mut loaded.world,0.2);assert!(resumed.take_dispense_events().is_empty());
++    let items=crate::item::ItemRegistry::new();let near=Vec3::new(23.5,133.,17.5);
++    let result=crate::estruturas_menores::activate_minor(seed,&mut loaded.world,&mut loaded.chests,&mut Vec::new(),&mut loaded.structures,&items,near,|_|{});
++    assert_eq!(result.dispensers,4);assert_eq!(loaded.world.dispensers.inventories[&p].slots[0].unwrap().count,16);
++    // Same geometry without generator proof cannot manufacture a record
++    // or start an unsupported timer.
++    let mut foreign=World::new(seed);let mut raw=Chunk::new(cp);
++    raw.set(p.x.rem_euclid(16),p.y,p.z.rem_euclid(16),before);
++    foreign.insert_chunk(raw);foreign.set_block_quiet(lever,crate::block::LEVER_ON);
++    let mut red=Redstone::new();red.notify(p);red.tick(&mut foreign,0.);
++    assert_eq!(foreign.get_block(p),before);assert!(foreign.dispensers.inventories.is_empty());
++    assert_eq!(foreign.dispensers.records().count(),0);
++    assert!(save::game_from_bytes(&save::game_to_bytes(&foreign,None,&HashMap::new())).is_err());
++    println!("TEMPLE_EARLY_TRIGGER_OK proof=1 pending_us=200000 resumed_once=1 before_loot_empty=1 late_loot=64 unproven_timer=0");
++}
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index 88f141b..89afec4 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -2501,6 +2501,8 @@ struct App {
+     advancement_session:Option<crate::advancement_qa::Session>,
+     magic_qa:Option<crate::magic_combat_qa::Trial>,
+     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
++    #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:Option<pearl_qa_app::Trial>,
++    #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test_root:Option<std::path::PathBuf>,
+     #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:Option<husk_fresh_qa::Session>,
+     #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:Option<std::path::PathBuf>,
+     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
+@@ -2830,6 +2832,9 @@ impl App {
+             advancement_session:None,
+             magic_qa:None,
+             #[cfg(test)] magic_test_root:None,
++            #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:None,
++            #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
++            pearl_test_root:crate::launch_root::authenticated_general_root("T").map(Path::to_path_buf),
+             #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:None,
+             #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:None,
+             advancement_toasts:Default::default(),
+@@ -5950,6 +5955,8 @@ impl App {
+         // Pérola do vazio jogada: teleporta ao bater (dano de queda do
+         // teleporte contido: 2 de vida no survival).
+         if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_ENDER_PEARL) {
++            #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
++            if self.pearl_test.is_some(){self.pearl_test_throw();return;}
+             let mut pearl=Projectile::new(ProjectileKind::Pearl,eye+dir*0.6,
+                 dir*18.0+Vec3::new(0.,2.,0.),0.).with_origin(crate::endgame::ProjectileOrigin::Player);
+             pearl.creative_owner=self.survival.mode.is_creative();
+@@ -9937,6 +9944,8 @@ impl App {
+     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
+     /// Jogador e inventário ficam.
+     fn swap_to_dimension(&mut self, target: Dimension) {
++        #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
++        if self.pearl_test.is_some(){return;} // signed fixture is Overworld only
+         if self.shulker_session.is_some() { return; }
+         if self.world.dimension == target {
+             return;
+@@ -10015,6 +10024,8 @@ impl App {
+     /// Viagem pelo portal de obsidiana: destino na escala 8:1, acha o
+     /// portal correspondente do outro lado ou constrói um 4x5 novo lá.
+     fn travel_through_portal(&mut self) {
++        #[cfg(feature="qa-pearl-runtime")]
++        if self.pearl_test.is_some(){return;} // unsupported cross-dimension QA travel
+         if self.shulker_session.is_some() { return; }
+         self.audio.play(Sound::Portal, 1.0);
+         let from = self.world.dimension;
+@@ -10047,6 +10058,8 @@ impl App {
+     /// Viagem pelo portal final: principal -> ilha final (plataforma de
+     /// chegada); portal de saída da final -> spawn do principal.
+     fn travel_through_final_portal(&mut self) {
++        #[cfg(feature="qa-pearl-runtime")]
++        if self.pearl_test.is_some(){return;} // unsupported cross-dimension QA travel
+         if self.shulker_session.is_some() { return; }
+         self.audio.play(Sound::Portal, 1.0);
+         let from = self.world.dimension;
+@@ -10751,6 +10764,10 @@ impl App {
+     fn save_game_with_new_city(
+         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
+     ) -> bool {
++        #[cfg(all(test,feature="qa-pearl-kinematics",not(feature="qa-pearl-flight-envelope")))]
++        if self.pearl_test.as_ref().is_some_and(|t|t.has_flights()){
++            return false; // QA flight has no save schema yet; never silently lose it.
++        }
+         // A grade e o cursor viram inventário ou drop antes do snapshot;
+         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
+         self.close_ui();
+@@ -10996,7 +11013,18 @@ impl App {
+             }
+         }
+         let mut native_profile = None;
+-        let result = if let Some(proof) = new_city {
++        #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
++        let pearl_result=self.pearl_test.as_mut().map(|trial|{
++            if new_city.is_some(){return Err("Bancadas incompatíveis".into());}
++            let root=self.pearl_test_root.as_ref().ok_or("Raiz QA de pérola ausente")?;
++            let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
++                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
++            trial.persist(root,&save_path,&bytes)
++        });
++        #[cfg(not(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime")))]
++        let pearl_result:Option<Result<(),String>>=None;
++        let result = if let Some(result)=pearl_result { result }
++        else if let Some(proof) = new_city {
+             let Some(entry) = self.current_world.as_ref() else {
+                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
+                 return false;
+@@ -11127,6 +11155,10 @@ impl App {
+         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
+         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
+     ) -> Result<(),String> {
++        #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
++        if self.pearl_test.as_ref().is_some_and(|t|t.has_unarchived_flights()){
++            return Err("Pérola QA em voo ainda não arquivada".into());
++        }
+         self.bow_draw.cancel();
+         self.eating.cancel();
+         self.shield.cancel();
+@@ -11134,6 +11166,8 @@ impl App {
+         let mut natural_encounter = None;
+         let mut natural_day_fraction = None;
+         let mut advancement_session=None;
++        #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
++        let mut loaded_pearl=None;
+         let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
+             && crate::phantom_arena::is_clock_save(path,p))
+         {
+@@ -11167,16 +11201,28 @@ impl App {
+                 (None,None,game)
+             }).map_err(|e|e.to_string())
+         } else {
+-            match save::load_game(path) {
+-                Ok(game) => Ok((None,None,game)),
+-                Err(save::SaveError::UnsupportedVersion(save::end_city_profile::NATIVE_VERSION))
+-                    if path.file_name().and_then(|name| name.to_str())==Some(crate::shell::WORLD_SAVE_FILE) => {
+-                        let dir=path.parent().ok_or("pasta do mundo nativo ausente")?;
+-                        save::end_city_profile::CityProfile::open_native(dir)
+-                            .map(|(profile,game)|(Some(profile),None,game)).map_err(|e|e.to_string())
+-                    }
+-                Err(e) => Err(e.to_string()),
++            macro_rules! ordinary_load { () => {
++                match save::load_game(path) {
++                    Ok(game) => Ok((None,None,game)),
++                    Err(save::SaveError::UnsupportedVersion(save::end_city_profile::NATIVE_VERSION))
++                        if path.file_name().and_then(|name| name.to_str())==Some(crate::shell::WORLD_SAVE_FILE) => {
++                            let dir=path.parent().ok_or("pasta do mundo nativo ausente")?;
++                            save::end_city_profile::CityProfile::open_native(dir)
++                                .map(|(profile,game)|(Some(profile),None,game)).map_err(|e|e.to_string())
++                        }
++                    Err(e) => Err(e.to_string()),
++                }
++            }; }
++            #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
++            {
++                if let Some(root)=self.pearl_test_root.as_ref().filter(|r|pearl_qa_app::Trial::is_room_path(r,path)){
++                    pearl_qa_app::Trial::read(root,path).map(|(game,trial)|{
++                        loaded_pearl=Some(trial);(None,None,game)
++                    })
++                }else{ordinary_load!()}
+             }
++            #[cfg(not(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime")))]
++            {ordinary_load!()}
+         };
+         match loaded {
+             Ok((profile,shulker_session,mut loaded)) => {
+@@ -11228,6 +11274,10 @@ impl App {
+                 #[cfg(feature="qa-husk-fresh-evidence")]
+                 {self.husk_fresh_trial=self.reopened_fresh_husk(path,loaded.base_seed);}
+                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
++                #[cfg(all(test,feature="qa-pearl-kinematics",not(feature="qa-pearl-flight-envelope")))]
++                {self.pearl_test=self.pearl_test_root.as_ref().and_then(|r|pearl_qa_app::Trial::open(r,path,&loaded.world));}
++                #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
++                {self.pearl_test=loaded_pearl;}
+                 #[cfg(test)]
+                 if let Some(root)=self.magic_test_root.as_ref(){
+                     self.magic_qa=crate::magic_combat_qa::open_for_root(root,path,&loaded.world);
+@@ -11511,6 +11561,8 @@ impl App {
+         self.tick_projectiles_with_loot(dt,targetable,data);
+     }
+     fn tick_projectiles_with_loot(&mut self,dt:f32,targetable:bool,_loot_data:Option<&crate::vanilla_data::VanillaData>){
++        #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
++        self.pearl_test_tick(dt);
+         if let Some(trial)=self.magic_qa.as_mut(){
+             if crate::magic_combat_qa::scope(&self.world){trial.tick(dt);}
+             else{self.magic_qa=None;}
+@@ -11898,6 +11950,9 @@ impl App {
+                     (ProjectileKind::Pearl, ProjectileEvent::HitGateway(at)) => {
+                         self.try_end_gateway(at);
+                     }
++                    // Expiração é descarte sem impacto. A pérola só deve
++                    // transportar o jogador quando atingir um alvo real.
++                    (ProjectileKind::Pearl, ProjectileEvent::Expired) => {}
+                     (ProjectileKind::Pearl, event) => {
+                         match event {
+                             ProjectileEvent::HitItemFrame(frame)=>{self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());},
+@@ -14631,6 +14686,8 @@ impl App {
+                 [0.6, 1.0],
+             );
+         }
++        #[cfg(feature="qa-pearl-runtime")]
++        self.pearl_qa_vertices(&mut out,view);
+         // Dimensão final: estrelas fixas ao redor da câmera, chefe e
+         // feixes de cura dos cristais vivos até ele.
+         if self.world.dimension == Dimension::Final {
+@@ -25722,3 +25779,79 @@ mod cave_vine_app_tests;
+ 
+ #[cfg(feature="qa-cidade-ancestral")]
+ mod cidade;
++#[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] mod pearl_qa_app;
++#[cfg(feature="qa-pearl-runtime")] pub use pearl_qa_app::pearl_process_probe;
++
++#[cfg(test)]
++mod qa_pearl_expiry {
++    use super::*;
++    use crate::{block::STONE, chunk::{Chunk, ChunkPos}};
++
++    fn arena(dimension: Dimension, mode: GameMode) -> App {
++        let mut app = App::build(AudioEngine::silent_for_test);
++        app.world = World::new_dimension(53, dimension);
++        app.world.insert_chunk(Chunk::new(ChunkPos::new(0, 0)));
++        app.survival = SurvivalState::new();
++        app.survival.mode = mode;
++        app.player.pos = Vec3::new(2.5, 40.0, 2.5);
++        app.player.vel = Vec3::new(0.1, 0.0, 0.2);
++        app.player.yaw = -std::f32::consts::FRAC_PI_2;
++        app.player.pitch = 0.0;
++        app.fall_peak_y = 41.0;
++        app.screen = ShellScreen::Playing;
++        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_ENDER_PEARL, 2));
++        app
++    }
++
++    #[test]
++    fn expiry_is_not_impact_on_any_dimension_or_mode() {
++        for dimension in [Dimension::Overworld, Dimension::Infernal, Dimension::Final] {
++            for mode in [GameMode::Survival, GameMode::Creative] {
++                let mut app = arena(dimension, mode);
++                app.use_right(true);
++                assert_eq!(app.endgame.projectiles.len(), 1);
++                // The projectile's existing bounded lifetime is deliberately
++                // exhausted above air: expiry must not fabricate an impact.
++                let pearl = &mut app.endgame.projectiles[0];
++                pearl.pos = Vec3::new(10.5, 154.25, 10.5);
++                pearl.age = pearl.lifetime;
++                let state = (app.player.pos, app.player.vel, app.fall_peak_y,
++                    app.survival.health, app.survival.inventory.slots[0]);
++                app.tick_projectiles_with_loot(0.05, false, None);
++                assert!(app.endgame.projectiles.is_empty());
++                assert_eq!((app.player.pos, app.player.vel, app.fall_peak_y,
++                    app.survival.health, app.survival.inventory.slots[0]), state,
++                    "expired pearl moved/damaged player in {dimension:?}/{mode:?}");
++                assert_eq!(app.world.dimension, dimension);
++            }
++        }
++        println!("PEARL_EXPIRY_APP_OK cases=6 moved=0 hurt=0 duplicate=0");
++    }
++
++    #[test]
++    fn real_impact_keeps_existing_travel_including_deep_overworld() {
++        for (dimension, y) in [(Dimension::Overworld, 22),
++            (Dimension::Infernal, 40), (Dimension::Final, 40)] {
++            let mut app = arena(dimension, GameMode::Survival);
++            app.player.pos.y = y as f32;
++            for z in 1..4 {
++                for dy in 0..4 { app.world.set_block_quiet(IVec3::new(5, y+dy, z), STONE); }
++            }
++            let start = app.player.pos;
++            app.use_right(true);
++            for _ in 0..10 {
++                app.tick_projectiles_with_loot(0.05, false, None);
++                if app.endgame.projectiles.is_empty() { break; }
++            }
++            assert!(app.endgame.projectiles.is_empty());
++            assert!(app.player.pos.x >= 5.0 && app.player.pos.x < 6.0,
++                "did not reach physical wall in {dimension:?}: {:?}", app.player.pos);
++            assert_ne!(app.player.pos, start);
++            assert_eq!(app.player.vel, Vec3::ZERO);
++            assert_eq!(app.fall_peak_y, app.player.pos.y);
++            assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 1);
++            assert_eq!(app.world.dimension, dimension);
++        }
++        println!("PEARL_IMPACT_APP_OK cases=3 underground=1 consume=1");
++    }
++}
+diff --git a/jogo/src/render/pearl_qa_app.rs b/jogo/src/render/pearl_qa_app.rs
+new file mode 100644
+index 0000000..12b3aca
+--- /dev/null
++++ b/jogo/src/render/pearl_qa_app.rs
+@@ -0,0 +1,556 @@
++//! Actual App input/tick/owner adapter for a disposable signed test room.
++//! Compiled only in tests with qa-pearl-kinematics. Ordinary play, renderer,
++//! gateway routing and disk formats do not change. No flight may be saved,
++//! reloaded or moved to another dimension until an explicit archive exists.
++use super::*;
++use crate::{damage_window::DamageWindow,pearl_kinematics::{Flight,Cooldown,Impact,SegmentContact,resident_contact,apply_fall_damage_qa}};
++const SEED:u64=910121;
++const SLUG:&str="qa-pearl-clock";
++const ROOT:&str="qa-pearl-root.txt";
++const ROOM:&str="qa-pearl-world.txt";
++const ROOT_MAGIC:&[u8]=b"TECHCRAFT QA PEARL ROOT 1\n";
++const ROOM_MAGIC:&[u8]=b"TECHCRAFT QA PEARL ROOM 1\n";
++const MARK:[(IVec3,crate::block::BlockId);3]=[
++    (IVec3::new(1,141,1),crate::block::GOLD_BLOCK),
++    (IVec3::new(2,141,1),crate::block::EMERALD_BLOCK),
++    (IVec3::new(3,141,1),crate::block::DIAMOND_BLOCK)];
++fn scope(w:&World)->bool{
++    w.seed==SEED && w.dimension==Dimension::Overworld
++        && MARK.iter().all(|&(p,b)|w.is_resident(p)&&w.get_block(p)==b)
++}
++fn real(path:&Path,dir:bool)->bool{
++    let Ok(m)=std::fs::symlink_metadata(path)else{return false;};
++    #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
++}
++fn marker(path:&Path,bytes:&[u8])->bool{
++    real(path,false)&&std::fs::metadata(path).is_ok_and(|m|m.len()==bytes.len()as u64)
++        &&std::fs::read(path).ok().as_deref()==Some(bytes)
++}
++fn v64(v:Vec3)->[f64;3]{[v.x as f64,v.y as f64,v.z as f64]}
++fn v32(v:[f64;3])->Vec3{Vec3::new(v[0]as f32,v[1]as f32,v[2]as f32)}
++#[derive(Default)]
++pub(super) struct Trial{
++    flights:Vec<Flight>,
++    clock:f64,
++    cooldown:Cooldown,
++    damage:DamageWindow,
++    // QA uses a deterministic independent stream; Java RNG sequence
++    // and its persistence are explicitly not being claimed.
++    rng:u64,
++    ticks:u64,
++    #[cfg(feature="qa-pearl-flight-envelope")] archived_flights:Vec<Flight>,
++    #[cfg(feature="qa-pearl-runtime")] render_prev:Vec<[f64;3]>,
++}
++impl Trial{
++    pub(super) fn open(root:&Path,path:&Path,world:&World)->Option<Self>{
++        if !scope(world)||!Self::matches_path(root,path){return None;}
++        Some(Self{rng:SEED,..Self::default()})
++    }
++    fn matches_path(root:&Path,path:&Path)->bool{
++        let dir=root.join("mundos").join(SLUG);
++        real(root,true)&&real(&root.join("mundos"),true)&&real(&dir,true)&&real(path,false)
++            &&marker(&root.join(ROOT),ROOT_MAGIC)&&marker(&dir.join(ROOM),ROOM_MAGIC)
++            &&path.canonicalize().ok().zip(dir.join(crate::shell::WORLD_SAVE_FILE).canonicalize().ok()).is_some_and(|(a,b)|a==b)
++    }
++    pub(super) fn has_flights(&self)->bool{!self.flights.is_empty()}
++    #[cfg(feature="qa-pearl-flight-envelope")]
++    pub(super) fn has_unarchived_flights(&self)->bool{self.has_flights()&&self.flights!=self.archived_flights}
++    #[cfg(not(feature="qa-pearl-flight-envelope"))]
++    pub(super) fn has_unarchived_flights(&self)->bool{self.has_flights()}
++    fn sample(&mut self)->f64{
++        self.rng=self.rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
++        (self.rng>>11)as f64/(1u64<<53)as f64
++    }
++}
++impl App{
++    pub(super) fn pearl_test_throw(&mut self){
++        if !scope(&self.world)||self.survival.is_dead()||self.player.seated
++            ||!self.held_stack().is_some_and(|s|s.item==ITEM_ENDER_PEARL&&s.count>0){return;}
++        let Some(t)=self.pearl_test.as_mut()else{return;};
++        if !t.cooldown.ready()||t.flights.len()>=16{return;}
++        // Build the candidate before debiting inventory. The engine eye
++        // anchor is used here; exact Java spawn anchor needs separate proof.
++        let mut samples=[0.;6];
++        for sample in &mut samples{*sample=t.sample();}
++        let Some(f)=Flight::launch(v64(self.player.eye()),v64(self.player.look_dir()),samples,
++            v64(self.player.vel*0.05),self.player.on_ground)else{return;};
++        if !self.survival.mode.is_creative()&&!self.survival.inventory.consume_from(self.survival.inventory.selected,1){return;}
++        assert!(t.cooldown.start());
++        #[cfg(feature="qa-pearl-runtime")] t.render_prev.push(f.position);
++        t.flights.push(f);
++    }
++    pub(super) fn pearl_test_tick(&mut self,dt:f32){
++        let Some(mut t)=self.pearl_test.take()else{return;};
++        if scope(&self.world)&&dt.is_finite()&&dt>0.{
++            t.clock+=f64::from(dt.min(0.25));
++            while t.clock+1e-8>=0.05{
++                t.clock=(t.clock-0.05).max(0.);
++                t.ticks+=1;
++                t.cooldown.tick();t.damage.tick();
++                #[cfg(feature="qa-pearl-runtime")] t.render_prev.clear();
++                t.flights.retain_mut(|f|{
++                    if self.survival.is_dead(){return false;}
++                    #[cfg(feature="qa-pearl-runtime")] let prior=f.position;
++                    let keep=match resident_contact(&self.world,*f,&self.mobs){
++                        SegmentContact::Clear(next)=>{*f=next;true},
++                        // No synthetic wall or owner teleport on missing data.
++                        // Gateway/hanging effects are not proven yet, so retain
++                        // the flight instead of silently resolving them.
++                        SegmentContact::Pending(_)|SegmentContact::Gateway(_)|SegmentContact::Hanging(_)=>true,
++                        SegmentContact::Block(_)|SegmentContact::Mob(_)=>{
++                            if let Impact::OwnerTeleport{destination,retained_motion,raw_fall_damage,..}=f.impact(true,v64(self.player.vel)){
++                                self.swim_audio.reset();
++                                self.player.pos=v32(destination);
++                                self.player.vel=v32(retained_motion);
++                                self.fall_peak_y=self.player.pos.y;
++                                apply_fall_damage_qa(&mut self.survival,&mut t.damage,raw_fall_damage,0);
++                            }
++                            false
++                        }
++                        SegmentContact::Invalid=>false // never fabricates an impact
++                    };
++                    #[cfg(feature="qa-pearl-runtime")] if keep{t.render_prev.push(prior);}
++                    keep
++                });
++            }
++        }
++        self.pearl_test=Some(t);
++    }
++}
++#[cfg(test)]
++struct Scratch(std::path::PathBuf);
++#[cfg(test)]
++impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++#[cfg(test)]
++fn fixture()->(App,Scratch,std::path::PathBuf,Vec<u8>){
++    let root=std::env::temp_dir().join(format!("tc-pearl-app-{}-{}",std::process::id(),
++        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    std::fs::create_dir(&root).unwrap();let cleanup=Scratch(root.clone());
++    let room=root.join("mundos").join(SLUG);std::fs::create_dir_all(&room).unwrap();
++    let path=room.join(crate::shell::WORLD_SAVE_FILE);
++    let mut a=App::build(AudioEngine::silent_for_test);
++    a.world=World::new(SEED);a.base_seed=SEED;a.eco=None;
++    a.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
++    for(p,b)in MARK{a.world.set_block_quiet(p,b);}
++    for z in 1..5 {for y in 80..85{a.world.set_block_quiet(IVec3::new(8,y,z),crate::block::STONE);}}
++    a.player=Player::new(Vec3::new(2.5,80.,2.5));a.player.yaw=-std::f32::consts::FRAC_PI_2;
++    a.player.on_ground=true;a.screen=ShellScreen::Playing;
++    a.survival=SurvivalState::new();a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_ENDER_PEARL,3));
++    a.current_world=Some(WorldEntry{name:"QA perola".into(),slug:SLUG.into(),dir:room.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
++    assert!(a.save_game(),"{}",a.error_message);
++    std::fs::write(root.join(ROOT),ROOT_MAGIC).unwrap();
++    std::fs::write(room.join(ROOM),ROOM_MAGIC).unwrap();
++    let original=std::fs::read(&path).unwrap();
++    (a,cleanup,path,original)
++}
++#[test]
++#[cfg(not(feature="qa-pearl-flight-envelope"))]
++fn pearl_clock_app_real_input_tick_impact_and_reopen(){
++    let(mut a,root,path,original)=fixture();
++    // Same signed world without injected QA root is ordinary play.
++    a.load_save_in_preview_scope(&path,None).unwrap();
++    assert!(a.pearl_test.is_none());
++    a.pearl_test_root=Some(root.0.clone());
++    a.load_save_in_preview_scope(&path,None).unwrap();
++    assert!(a.pearl_test.is_some());
++    a.player.vel=Vec3::new(0.3,0.0,0.2);a.player.on_ground=true;
++    let original_vel=a.player.vel;
++    let mut armor=ItemStack::new(&a.items,crate::item::ITEM_IRON_CHESTPLATE,1);
++    armor.enchants.set(crate::enchant::Enchantment::Protection,2);
++    a.survival.armor[1]=Some(armor);
++    a.use_right(true);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++    let flight=a.pearl_test.as_ref().unwrap().flights[0];
++    assert!(flight.motion[0]>1.45 && flight.motion[0]<1.56);
++    a.use_right(true);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++    assert_eq!(a.pearl_test.as_ref().unwrap().flights.len(),1);
++    assert!(!a.save_game());assert!(a.load_save_in_preview_scope(&path,None).is_err());
++    assert_eq!(std::fs::read(&path).unwrap(),original);
++    a.tick_projectiles(0.02,false);assert_eq!(a.pearl_test.as_ref().unwrap().flights[0],flight);
++    a.tick_projectiles(0.03,false);
++    assert_eq!(a.pearl_test.as_ref().unwrap().flights[0],flight.advance_clear(false).unwrap());
++    let mut last=flight;
++    for _ in 0..10{
++        if !a.pearl_test.as_ref().unwrap().has_flights(){break;}
++        last=a.pearl_test.as_ref().unwrap().flights[0];
++        a.tick_projectiles(0.05,false);
++    }
++    assert!(!a.pearl_test.as_ref().unwrap().has_flights());
++    assert_eq!(a.player.pos,v32(last.position));
++    assert_eq!(a.player.vel,original_vel);assert_eq!(a.fall_peak_y,a.player.pos.y);
++    assert!((a.survival.health-15.4).abs()<1e-5);assert_eq!(a.survival.armor[1],Some(armor));
++    while a.pearl_test.as_ref().unwrap().cooldown.remaining()>1{a.tick_projectiles(0.05,false);}
++    a.use_right(true);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++    a.tick_projectiles(0.05,false);assert_eq!(a.pearl_test.as_ref().unwrap().cooldown.remaining(),0);
++    assert!(a.save_game(),"{}",a.error_message);
++    a.load_save_in_preview_scope(&path,None).unwrap();
++    assert_eq!(a.pearl_test.as_ref().unwrap().cooldown.remaining(),0);
++    assert!((a.survival.health-15.4).abs()<1e-5);
++    assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++    assert_eq!(a.survival.armor[1],Some(armor));
++    // Negative scope: wrong marker must leave ordinary path off.
++    std::fs::write(root.0.join(ROOT),b"wrong").unwrap();
++    a.load_save_in_preview_scope(&path,None).unwrap();assert!(a.pearl_test.is_none());
++    println!("PEARL_CLOCK_APP_OK signed=1 ordinary_off=1 debit=1 duplicate=0 frame_split=1 contact_pre_move=1 velocity=1 damage=4.6 wear=0 cooldown20=1 flight_save_load_refused=2 settled_reopen=1 bad_marker=1");
++}
++
++#[test]
++#[cfg(not(feature="qa-pearl-flight-envelope"))]
++fn pearl_clock_app_creative_mob_and_missing_boundary(){
++    let(mut a,root,path,original)=fixture();
++    a.pearl_test=Trial::open(&root.0,&path,&a.world);
++    assert!(a.pearl_test.is_some());
++    a.survival.mode=GameMode::Creative;
++    let mob=Mob::new(MobKind::Cow,Vec3::new(5.0,80.5,2.5),53);
++    let mob_health=mob.health;
++    a.mobs=vec![mob];
++    a.use_right(true);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),3);
++    let mut last=a.pearl_test.as_ref().unwrap().flights[0];
++    for _ in 0..7{
++        if !a.pearl_test.as_ref().unwrap().has_flights(){break;}
++        last=a.pearl_test.as_ref().unwrap().flights[0];
++        a.tick_projectiles(0.05,false);
++    }
++    assert!(!a.pearl_test.as_ref().unwrap().has_flights());
++    assert_eq!(a.player.pos,v32(last.position));
++    assert!(a.player.pos.x<5.0);
++    assert_eq!(a.mobs[0].health,mob_health);assert_eq!(a.survival.health,20.);
++    // Force an already launched flight towards absent data. This is
++    // the exact pending branch of the App tick, not an invented hit.
++    let p=Flight::new([15.5,81.0,2.5],[1.5,0.,0.]).unwrap();
++    assert!(!a.world.is_resident(IVec3::new(16,81,2)));
++    a.pearl_test.as_mut().unwrap().flights.push(p);
++    let owner=(a.player.pos,a.player.vel,a.survival.health);
++    a.tick_projectiles(0.05,false);
++    assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[p]);
++    assert_eq!((a.player.pos,a.player.vel,a.survival.health),owner);
++    assert!(!a.save_game());
++    assert_eq!(std::fs::read(&path).unwrap(),original);
++    println!("PEARL_CLOCK_APP_CREATIVE_OK mob=1 mob_damage=0 owner_damage=0 debit=0 pending=1 source_unchanged=1");
++}
++
++/// The distinct QA envelope never allocates a DVXL version and is not
++/// accepted by the common reader. It contains the complete unchanged
++/// ordinary snapshot plus ordered double-precision flight records.
++#[cfg(feature="qa-pearl-flight-envelope")]
++mod flight_envelope {
++    use super::*;
++    const MAGIC:&[u8;4]=b"PRL1";
++    const LIMIT:usize=32*1024*1024;
++    const RECORD:usize=48;
++    const HEADER:usize=12;
++    fn valid(f:Flight)->bool{
++        Flight::new(f.position,f.motion).is_some()
++            && f.position[0].abs()<=30_000_000. && f.position[2].abs()<=30_000_000.
++            && (0.0..f64::from(crate::chunk::WORLD_HEIGHT)).contains(&f.position[1])
++            && f.motion.iter().all(|v|v.abs()<=16.)
++    }
++    fn wrap(base:&[u8],flights:&[Flight])->Result<Vec<u8>,String>{
++        if base.len()>LIMIT||flights.len()>16||flights.iter().any(|&f|!valid(f)){return Err("Estado de pérola QA inválido".into());}
++        if flights.is_empty(){return Ok(base.to_vec());}
++        let mut bytes=Vec::with_capacity(HEADER+flights.len()*RECORD+base.len()+4);
++        bytes.extend(MAGIC);
++        bytes.extend((base.len()as u32).to_le_bytes());
++        bytes.extend((flights.len()as u32).to_le_bytes());
++        for f in flights{for x in f.position.into_iter().chain(f.motion){bytes.extend(x.to_le_bytes());}}
++        bytes.extend(base);
++        bytes.extend(crate::texpack::crc32(&bytes).to_le_bytes());
++        Ok(bytes)
++    }
++    fn split(bytes:&[u8])->Result<(&[u8],Vec<Flight>),String>{
++        if !bytes.starts_with(MAGIC){
++            if bytes.len()>LIMIT{return Err("Snapshot QA grande demais".into());}
++            return Ok((bytes,Vec::new()));
++        }
++        if bytes.len()<HEADER+4{return Err("Envelope de pérola truncado".into());}
++        let base_len=u32::from_le_bytes(bytes[4..8].try_into().unwrap())as usize;
++        let n=u32::from_le_bytes(bytes[8..12].try_into().unwrap())as usize;
++        if base_len>LIMIT||n==0||n>16{return Err("Limite de envelope de pérola".into());}
++        let off=HEADER+n*RECORD;
++        if off+base_len+4!=bytes.len(){return Err("Comprimento de envelope de pérola inválido".into());}
++        let body=&bytes[..bytes.len()-4];
++        if crate::texpack::crc32(body)!=u32::from_le_bytes(bytes[bytes.len()-4..].try_into().unwrap()){
++            return Err("Checksum de pérola inválido".into());
++        }
++        let mut fs=Vec::with_capacity(n);
++        for record in bytes[HEADER..off].chunks_exact(RECORD){
++            let a:[f64;6]=std::array::from_fn(|i|f64::from_le_bytes(record[i*8..(i+1)*8].try_into().unwrap()));
++            let f=Flight{position:a[..3].try_into().unwrap(),motion:a[3..].try_into().unwrap()};
++            if !valid(f){return Err("Trajetória de pérola inválida".into());}
++            fs.push(f);
++        }
++        Ok((&bytes[off..off+base_len],fs))
++    }
++    fn read_bounded(path:&Path)->Result<Vec<u8>,String>{
++        use std::io::Read;
++        let file=std::fs::File::open(path).map_err(|e|e.to_string())?;
++        let max=(LIMIT+HEADER+16*RECORD+4)as u64;
++        if file.metadata().map_err(|e|e.to_string())?.len()>max{return Err("Snapshot QA grande demais".into());}
++        let mut bytes=Vec::new();file.take(max+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
++        if bytes.len()as u64>max{return Err("Snapshot QA grande demais".into());}
++        Ok(bytes)
++    }
++    fn checked_game(bytes:&[u8])->Result<(save::SaveGame,Vec<Flight>),String>{
++        let (base,flights)=split(bytes)?;
++        let game=save::game_from_bytes(base).map_err(|e|e.to_string())?;
++        if game.base_seed!=SEED||game.dimension!=Dimension::Overworld||!scope(&game.world)||game.player.is_none()
++            ||game.endgame.projectiles.iter().any(|p|p.kind==ProjectileKind::Pearl)
++            ||game.others.iter().any(|d|d.endgame.projectiles.iter().any(|p|p.kind==ProjectileKind::Pearl)){
++            return Err("Snapshot não pertence à bancada de pérola".into());
++        }
++        Ok((game,flights))
++    }
++    impl Trial{
++        #[cfg(feature="qa-pearl-runtime")]
++        pub(in crate::render) fn claims_path(root:&Path,path:&Path)->bool{Self::matches_path(root,path)}
++        /// Identify the designated room without trusting its marker or
++        /// following the save file itself. A damaged room must fail
++        /// closed rather than silently loading as ordinary gameplay.
++        pub(in crate::render) fn is_room_path(root:&Path,path:&Path)->bool{
++            if path.file_name().and_then(|n|n.to_str())!=Some(crate::shell::WORLD_SAVE_FILE){return false;}
++            let Some(dir)=path.parent()else{return false;};
++            if dir.file_name().and_then(|n|n.to_str())!=Some(SLUG){return false;}
++            dir.parent().and_then(|d|d.canonicalize().ok()).zip(root.join("mundos").canonicalize().ok())
++                .is_some_and(|(a,b)|a==b)
++        }
++        pub(in crate::render) fn read(root:&Path,path:&Path)->Result<(save::SaveGame,Self),String>{
++            if !Self::matches_path(root,path){return Err("Raiz QA de pérola não autenticada".into());}
++            let (game,flights)=checked_game(&read_bounded(path)?)?;
++            let mut trial=Self::open(root,path,&game.world).ok_or("Bancada de pérola inválida")?;
++            trial.archived_flights=flights.clone();
++            #[cfg(feature="qa-pearl-runtime")] {trial.render_prev=flights.iter().map(|f|f.position).collect();}
++            trial.flights=flights;
++            // Cooldown, damage window and fractional frame clock are
++            // transient; previously launched trajectories remain exact.
++            Ok((game,trial))
++        }
++        pub(in crate::render) fn persist(&mut self,root:&Path,path:&Path,base:&[u8])->Result<(),String>{
++            use std::io::Write;
++            if !Self::matches_path(root,path){return Err("Raiz QA de pérola não autenticada".into());}
++            let old=read_bounded(path)?;
++            let _=checked_game(&old)?; // never replace a corrupt or foreign original
++            let bytes=wrap(base,&self.flights)?;
++            if checked_game(&bytes)?.1!=self.flights{return Err("Trajetória não reabre exatamente".into());}
++            let tmp=path.with_extension("pearl-qa.tmp");
++            let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e|e.to_string())?;
++            let written=file.write_all(&bytes).and_then(|_|file.sync_all());drop(file);
++            let result=written.map_err(|e|e.to_string()).and_then(|_|{
++                if !Self::matches_path(root,path)||read_bounded(path)?!=old{return Err("Snapshot anterior mudou".into());}
++                std::fs::rename(&tmp,path).map_err(|e|e.to_string())
++            });
++            if result.is_err(){let _=std::fs::remove_file(&tmp);}
++            result?;
++            self.archived_flights=self.flights.clone();
++            Ok(())
++        }
++    }
++    #[test]
++    fn pearl_gateway_unresolved_retains_flight_across_real_app_reopens() {
++        let(mut a,root,path,original)=fixture();
++        a.pearl_test_root=Some(root.0.clone());
++        a.load_save_in_preview_scope(&path,None).unwrap();
++        assert!(a.pearl_test.is_some());
++        a.player.on_ground=true;a.use_right(true);a.use_right(true);
++        assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++        assert_eq!(a.pearl_test.as_ref().unwrap().flights.len(),1);
++        let initial=a.pearl_test.as_ref().unwrap().flights[0];
++        // Find the real first wall contact of this actual throw. Only
++        // replace that one voxel: no synthetic flight or arbitrary ray.
++        let mut expected=initial;
++        let cell=loop{
++            match resident_contact(&a.world,expected,&a.mobs){
++                SegmentContact::Clear(next)=>{expected=next;assert!(expected.position[0]<9.);},
++                SegmentContact::Block(hit)=>break hit.block,
++                _=>panic!("fixture must hit its stone wall"),
++            }
++        };
++        assert_eq!(a.world.get_block(cell),crate::block::STONE);
++        a.world.set_block_quiet(cell,crate::block::END_GATEWAY);
++        // This Overworld fake has NO authenticated Java exit record.
++        // Both false transfer and false ordinary hit must be refused.
++        assert!(matches!(resident_contact(&a.world,expected,&a.mobs),SegmentContact::Gateway(hit) if hit.block==cell));
++        let owner=(a.world.dimension,a.player.pos,a.player.vel,a.survival.health);
++        for _ in 0..20{a.tick_projectiles(0.05,false);}
++        assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[expected]);
++        assert_eq!(a.pearl_test.as_ref().unwrap().cooldown.remaining(),0);
++        assert_eq!((a.world.dimension,a.player.pos,a.player.vel,a.survival.health),owner);
++        assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++        assert_eq!(std::fs::read(&path).unwrap(),original);
++        for _ in 0..2{
++            assert!(a.save_game(),"{}",a.error_message);
++            let archived=std::fs::read(&path).unwrap();
++            let(base,fs)=split(&archived).unwrap();
++            assert_eq!(fs,&[expected]);assert!(save::load_game(&path).is_err());
++            let stored=save::game_from_bytes(base).unwrap();
++            assert_eq!(stored.world.get_block(cell),crate::block::END_GATEWAY);
++            assert_eq!(stored.player.unwrap().survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++            a.load_save_in_preview_scope(&path,None).unwrap();
++            for _ in 0..4{a.tick_projectiles(0.05,false);}
++            assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[expected]);
++            assert_eq!((a.world.dimension,a.player.pos,a.player.vel,a.survival.health),owner);
++        }
++        // If the unknown gateway is removed/replaced by known geometry,
++        // exactly one genuine impact can now resolve the original flight.
++        a.world.set_block_quiet(cell,crate::block::STONE);
++        a.tick_projectiles(0.05,false);
++        assert!(!a.pearl_test.as_ref().unwrap().has_flights());
++        assert_eq!(a.player.pos,v32(expected.position));assert_eq!(a.survival.health,15.);
++        a.tick_projectiles(0.25,false);
++        assert_eq!(a.survival.health,15.);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++        assert!(a.save_game());assert!(save::load_game(&path).is_ok());
++        a.load_save_in_preview_scope(&path,None).unwrap();
++        assert!(!a.pearl_test.as_ref().unwrap().has_flights());
++        assert_eq!(a.survival.health,15.);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++        println!("PEARL_GATEWAY_REFUSAL_APP_OK fake_gateway=1 unresolved=1 owner_unchanged=1 reopens=2 exact_flight=2 debit=1 ordinary_refused=2 cooldown20=1 terminal_known=1 impact5_once=1 settled_plain=1");
++    }
++
++    #[test]
++    fn pearl_envelope_two_real_app_reopens_and_rejects_foreign_data(){
++        let(mut a,root,path,original)=fixture();
++        a.pearl_test_root=Some(root.0.clone());
++        a.load_save_in_preview_scope(&path,None).unwrap();assert!(a.pearl_test.is_some());
++        a.player.on_ground=true;a.use_right(true);
++        let initial=a.pearl_test.as_ref().unwrap().flights[0];
++        assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++        assert!(a.load_save_in_preview_scope(&path,None).is_err());assert_eq!(std::fs::read(&path).unwrap(),original);
++        assert!(a.save_game(),"{}",a.error_message);
++        let archived=std::fs::read(&path).unwrap();
++        assert!(archived.starts_with(MAGIC));
++        assert!(save::load_game(&path).is_err()); // never normal DVXL
++        let(base,fs)=split(&archived).unwrap();assert_eq!(fs,&[initial]);
++        assert_eq!(save::game_from_bytes(base).unwrap().player.unwrap().survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++        let (_,mut invalid_trial)=Trial::read(&root.0,&path).unwrap();
++        invalid_trial.flights[0].motion[0]=f64::NAN;
++        assert!(invalid_trial.persist(&root.0,&path,base).is_err());
++        assert_eq!(std::fs::read(&path).unwrap(),archived);
++        let (_,mut valid_trial)=Trial::read(&root.0,&path).unwrap();
++        let occupied_temp=path.with_extension("pearl-qa.tmp");
++        std::fs::write(&occupied_temp,b"existing temp").unwrap();
++        assert!(valid_trial.persist(&root.0,&path,base).is_err());
++        assert_eq!(std::fs::read(&occupied_temp).unwrap(),b"existing temp");
++        assert_eq!(std::fs::read(&path).unwrap(),archived);
++        std::fs::remove_file(occupied_temp).unwrap();
++        let mut bad=archived.clone();bad[HEADER]^=1;assert!(split(&bad).is_err());
++        assert!(split(&archived[..archived.len()-1]).is_err());
++        let mut bad=archived.clone();bad[HEADER..HEADER+8].copy_from_slice(&f64::NAN.to_le_bytes());
++        let crc=crate::texpack::crc32(&bad[..bad.len()-4]);let n=bad.len();bad[n-4..].copy_from_slice(&crc.to_le_bytes());assert!(split(&bad).is_err());
++        let other=root.0.join("mundos").join("outra");std::fs::create_dir(&other).unwrap();
++        std::fs::copy(&path,other.join(crate::shell::WORLD_SAVE_FILE)).unwrap();
++        std::fs::write(other.join(ROOM),ROOM_MAGIC).unwrap();
++        assert!(Trial::read(&root.0,&other.join(crate::shell::WORLD_SAVE_FILE)).is_err());
++        a.load_save_in_preview_scope(&path,None).unwrap();
++        assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[initial]);assert_eq!(a.pearl_test.as_ref().unwrap().cooldown.remaining(),0);
++        a.tick_projectiles(0.05,false);
++        let next=initial.advance_clear(false).unwrap();
++        assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[next]);
++        assert!(a.load_save_in_preview_scope(&path,None).is_err());
++        assert!(a.save_game());a.load_save_in_preview_scope(&path,None).unwrap();
++        assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[next]);
++        let mut last=next;
++        for _ in 0..10{if !a.pearl_test.as_ref().unwrap().has_flights(){break;}
++            last=a.pearl_test.as_ref().unwrap().flights[0];a.tick_projectiles(0.05,false);}
++        assert!(!a.pearl_test.as_ref().unwrap().has_flights());assert_eq!(a.player.pos,v32(last.position));
++        assert_eq!(a.survival.health,15.);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++        assert!(a.save_game());let plain=std::fs::read(&path).unwrap();assert!(!plain.starts_with(MAGIC));
++        assert!(save::load_game(&path).is_ok());a.load_save_in_preview_scope(&path,None).unwrap();
++        assert!(!a.pearl_test.as_ref().unwrap().has_flights());assert_eq!(a.survival.health,15.);
++        let marker_path=path.parent().unwrap().join(ROOM);
++        std::fs::write(&marker_path,b"wrong").unwrap();
++        assert!(a.load_save_in_preview_scope(&path,None).is_err());
++        assert_eq!(std::fs::read(&path).unwrap(),plain);
++        std::fs::write(marker_path,ROOM_MAGIC).unwrap();
++        println!("PEARL_ENVELOPE_APP_OK reopens_in_flight=2 exact_records=2 transient_cooldown=1 debit=1 impact=1 duplicate=0 ordinary_refused=1 corruption=3 foreign=1 write_refused=2 source_unchanged=2 unsaved_load_refused=2 settled_plain=1");
++    }
++}
++
++#[cfg(feature="qa-pearl-runtime")]
++impl App {
++    pub(super) fn pearl_qa_owner_dead(&mut self){
++        if let Some(t)=self.pearl_test.as_mut(){
++            // The signed arena does not retain flights belonging to a
++            // dead owner. No owner can be synthesized after respawn.
++            t.flights.clear();t.render_prev.clear();
++        }
++    }
++    pub(super) fn pearl_qa_vertices(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>){
++        let Some(t)=self.pearl_test.as_ref()else{return;};
++        if t.flights.is_empty(){return;}
++        let atlas=crate::viewmodel::sprite_atlas();
++        let limit=self.gfx.as_ref().map_or(u32::MAX,|g|g.drop_layer_limit);
++        let tile=atlas.drop_layers.get(&ITEM_ENDER_PEARL).copied().filter(|&t|u32::from(t)<limit)
++            .or_else(||atlas.itens.get(&ITEM_ENDER_PEARL).and_then(|s|u16::try_from(s.camada).ok()))
++            .unwrap_or(crate::texture::TILE_ENDER_PEARL);
++        let fwd=self.player.look_dir();
++        let(s,c)=self.player.yaw.sin_cos();
++        let side=Vec3::new(c,0.,-s)*0.14;
++        let up=Vec3::new(c,0.,-s).cross(fwd)*0.14;
++        let alpha=(t.clock/0.05).clamp(0.,1.);
++        for(i,p)in t.flights.iter().enumerate(){
++            let prev=t.render_prev.get(i).copied().unwrap_or(p.position);
++            let center=v32(std::array::from_fn(|k|prev[k]+(p.position[k]-prev[k])*alpha));
++            if view.is_some_and(|v|outside_entity_sides(v,center,0.25)){continue;}
++            // Flat, camera-facing use of the same item sprite already
++            // baked from the player's local installation. No new asset.
++            let corners=[center-side-up,center+side-up,center+side+up,center-side+up];
++            let uv=[[0.,1.],[1.,1.],[1.,0.],[0.,0.]];
++            let light=self.light_at(center);
++            for(sign,order)in [(1.,[0,1,2,0,2,3]),(-1.,[0,2,1,0,3,2])]{
++                for j in order{let p=corners[j];out.push(GpuVertex{
++                    position:[p.x,p.y,p.z],normal:[-fwd.x*sign,-fwd.y*sign,-fwd.z*sign],
++                    color:[1.;4],uv:uv[j],tile:u32::from(tile),light
++                });}
++            }
++        }
++    }
++}
++/// Explicit headless process probe. Executable main must already have
++/// authenticated the T binding. It never creates worlds or selects a
++/// path from environment/arguments; the disposable room is fixed.
++#[cfg(feature="qa-pearl-runtime")]
++#[doc(hidden)]
++pub fn pearl_process_probe()->Result<(),String>{
++    let root=crate::launch_root::authenticated_general_root("T").ok_or("Pérola QA exige modo T autenticado")?;
++    let path=root.join("mundos").join(SLUG).join(crate::shell::WORLD_SAVE_FILE);
++    if !Trial::claims_path(root,&path){return Err("Sala QA de pérola não assinada".into());}
++    let mut a=App::build(||AudioEngine::without_output_for_qa(root.join("pearl-probe-audio.cfg")));
++    a.current_world=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|w|w.slug==SLUG);
++    if a.current_world.is_none(){return Err("Sala de pérola ausente".into());}
++    a.load_save_from(&path)?;
++    if !a.pearl_test.as_ref().is_some_and(|t|!t.has_flights())||a.survival.inventory.count_item(ITEM_ENDER_PEARL)!=3{
++        return Err("Fixture QA de pérola não está no estado de fábrica".into());
++    }
++    a.player.on_ground=true;
++    a.use_right(true);a.use_right(true);
++    if a.survival.inventory.count_item(ITEM_ENDER_PEARL)!=2{return Err("Débito de pérola inválido".into());}
++    let initial=a.pearl_test.as_ref().unwrap().flights[0];
++    a.tick_projectiles(0.05,false);
++    let next=initial.advance_clear(false).ok_or("Trajetória inválida")?;
++    assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[next]);
++    let mut vertices=Vec::new();a.pearl_qa_vertices(&mut vertices,None);
++    assert_eq!(vertices.len(),12);
++    let first=vertices[0].position;
++    a.tick_projectiles(0.025,false);
++    let mut later=Vec::new();a.pearl_qa_vertices(&mut later,None);
++    assert_eq!(later.len(),12);assert_ne!(first,later[0].position);
++    assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[next]);
++    if !a.save_game(){return Err(a.error_message.clone());}
++    assert!(save::load_game(&path).is_err());
++    a.load_save_from(&path)?;
++    assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[next]);
++    assert_eq!(a.pearl_test.as_ref().unwrap().cooldown.remaining(),0);
++    for _ in 0..10{
++        if !a.pearl_test.as_ref().unwrap().has_flights(){break;}
++        a.tick_projectiles(0.05,false);
++    }
++    assert!(!a.pearl_test.as_ref().unwrap().has_flights());
++    assert_eq!(a.survival.health,15.);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++    let state=(a.world.dimension,a.player.pos);
++    a.travel_through_portal();a.travel_through_final_portal();
++    assert_eq!((a.world.dimension,a.player.pos),state);
++    if !a.save_game(){return Err(a.error_message.clone());}
++    assert!(save::load_game(&path).is_ok());
++    a.load_save_from(&path)?;
++    assert_eq!(a.survival.health,15.);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
++    println!("PEARL_RUNTIME_PROCESS_OK authenticated_t=1 debit=1 cooldown=1 sprite_vertices=12 interpolation=1 prl1_reopen=1 impact=1 damage5=1 portal_refused=2 settled_plain=1");
++    Ok(())
++}
+diff --git a/jogo/src/render/shell_ui.rs b/jogo/src/render/shell_ui.rs
+index ea61077..bbbcc09 100644
+--- a/jogo/src/render/shell_ui.rs
++++ b/jogo/src/render/shell_ui.rs
+@@ -891,6 +891,8 @@ impl App {
+     fn new_game_with_initial(&mut self, seed:u64, mode:GameMode,
+         (spawn_x,spawn_y,spawn_z):(i32,i32,i32), initial:Option<Vec<crate::chunk::Chunk>>) {
+         self.magic_qa=None;
++        #[cfg(feature="qa-pearl-runtime")]
++        {self.pearl_test=None;}
+         #[cfg(feature="qa-husk-fresh-evidence")]
+         {self.husk_fresh_trial=None;}
+         self.phantom_timing = None;
+@@ -1076,6 +1078,8 @@ impl App {
+     /// morte espera a decisão (renascer ou salvar e sair). O mundo
+     /// para enquanto a tela está aberta.
+     pub(super) fn on_player_death(&mut self) {
++        #[cfg(feature="qa-pearl-runtime")]
++        self.pearl_qa_owner_dead();
+         self.nausea_camera = Default::default();
+         self.detach_vehicle();
+         self.player.on_ladder = false;
+diff --git a/qa-trabalho/integracao/pearl_runtime_process.py b/qa-trabalho/integracao/pearl_runtime_process.py
+new file mode 100644
+index 0000000..0c1a2dd
+--- /dev/null
++++ b/qa-trabalho/integracao/pearl_runtime_process.py
+@@ -0,0 +1,141 @@
++"""CI-only actual process gate. No external assets or personal saves."""
++import argparse
++import hashlib
++import json
++import os
++from pathlib import Path
++import shutil
++import struct
++import subprocess
++import tempfile
++
++PROBE = "--techcraft-qa-pearl-probe"
++PERF = ("TECHCRAFT_MALHA_PARCIAL", "TECHCRAFT_ENTITY_FACE_ARRAY",
++        "TECHCRAFT_PERF_HUD_EXATO", "TECHCRAFT_PERF_VISIBLE_QUEUE",
++        "TECHCRAFT_PERF_FRUSTUM_MASK")
++SLUG = "qa-pearl-clock"
++def sha(path):
++    return hashlib.sha256(path.read_bytes()).hexdigest()
++def clean_env():
++    return {k:v for k,v in os.environ.items() if not (
++        k.startswith(("TECHCRAFT_QA_", "TECHCRAFT_GERAL_", "TECHCRAFT_NASCENTES_", "TECHCRAFT_END_NAVIO_",
++                      "TECHCRAFT_PERF_")) or k in PERF or k == "TECHCRAFT_JAVA_REF")}
++def run(exe, args, cwd, env, ok, marker):
++    p = subprocess.run([str(exe), *args], cwd=cwd, env=env, text=True,
++                       encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
++    print(p.stdout, end="")
++    if p.returncode != (0 if ok else 1) or marker not in p.stdout:
++        raise RuntimeError(f"Unexpected process result {p.returncode}; expected {marker}")
++def binding_marker(root, relative, mode, source, exe_sha, kind="previa-geral-25"):
++    (root / "techcraft-geral-root.txt").write_text(
++        f"TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={kind}\nsource={source}\n"
++        f"exe_sha256={exe_sha}\nrelative={relative}",encoding="utf-8")
++    (root/"atualizador.txt").write_text("off\n",encoding="utf-8")
++def environment(mode, root, jar):
++    env=clean_env()
++    env.update(TECHCRAFT_UPDATE_URL="off",JOGO_SEM_PAUSA="1")
++    if mode=="normal":return env
++    env.update(TECHCRAFT_GERAL_LAUNCH_MODE=mode,TECHCRAFT_GERAL_LAUNCH_ROOT=str(root),
++               TECHCRAFT_JAVA_REF=str(jar))
++    if mode=="T":
++        env.update(TECHCRAFT_QA_END_NATIVO_ROOT=str(root),TECHCRAFT_QA_PHANTOM_ROOT=str(root),
++                   TECHCRAFT_QA_PHANTOM_TIMING="1",TECHCRAFT_QA_PHANTOM_NATURAL="1",TECHCRAFT_QA_ICONES="1")
++    if mode=="N":
++        env.update(TECHCRAFT_END_NAVIO_NOVOS_MUNDOS="1",TECHCRAFT_END_NAVIO_EXIGIR="1")
++    if mode=="S":
++        env["TECHCRAFT_NASCENTES_NOVO_MUNDO"]="1"
++    if mode in ("M-A","M-B"):
++        env.update(TECHCRAFT_QA_MALHA_AB_ROOT=str(root),TECHCRAFT_QA_MALHA_AB_MODE=mode[-1])
++        if mode=="M-B":env.update({k:"1" for k in PERF})
++    return env
++def main():
++    p=argparse.ArgumentParser()
++    p.add_argument("--exe",required=True,type=Path)
++    p.add_argument("--stage",required=True,type=Path)
++    p.add_argument("--normal-exe",type=Path,
++                   help="Actual feature-off normal executable for the ASTRA dual manifest; absent uses legacy single binding")
++    p.add_argument("--source",required=True)
++    p.add_argument("--expected-pe-stack",type=int,choices=(1048576,8388608),default=1048576,
++                   help="Exact PE stack reserve of the selected source baseline")
++    args=p.parse_args()
++    if len(args.source)!=40 or any(c not in "0123456789abcdef" for c in args.source.lower()):
++        raise ValueError("Source must be full commit")
++    if os.name=="nt":
++        raw=args.exe.read_bytes(); pe=struct.unpack_from("<I",raw,0x3c)[0]
++        magic=struct.unpack_from("<H",raw,pe+24)[0]
++        assert raw[pe:pe+4]==b"PE\0\0" and magic==0x20b
++        reserve,commit=struct.unpack_from("<QQ",raw,pe+24+72)
++        print(f"PEARL_RUNTIME_PE_STACK reserve={reserve} commit={commit} expected={args.expected_pe_stack}")
++        assert reserve==args.expected_pe_stack, "PE stack must equal selected baseline, not a larger reserve to mask a failure"
++    with tempfile.TemporaryDirectory(prefix="tc-pearl-runtime-") as temp:
++        pkg=Path(temp).resolve();exe=Path(shutil.copy2(args.exe.resolve(),pkg/args.exe.name))
++        exe_sha=sha(exe)
++        dual=args.normal_exe is not None
++        kind="previa-geral-27" if dual else "previa-geral-25"
++        normal=exe
++        identity={"tipo":kind,"fonte":args.source,"sha256":exe_sha}
++        if dual:
++            normal=Path(shutil.copy2(args.normal_exe.resolve(),pkg/("normal-"+args.exe.name)))
++            if sha(normal)==exe_sha:raise RuntimeError("Dual executables must differ")
++            identity.update(sha256=sha(normal),sha256_qa=exe_sha)
++        (pkg/"previa-manifesto.json").write_text(json.dumps(identity),encoding="utf-8")
++        refusal="TECHCRAFT_LAUNCH_ROOT_REFUSED Flags" if dual else "PEARL_RUNTIME_PROCESS_REFUSED"
++        jar=pkg/"synthetic-binding-only.jar";jar.write_bytes(b"Binding fixture, no Java asset")
++        t=pkg/"qa-end-nativo";(t/"mundos").mkdir(parents=True)
++        binding_marker(t,t.name,"T",args.source,exe_sha,kind)
++        run(args.stage.resolve(),[str(t)],pkg,clean_env(),True,"PEARL_RUNTIME_STAGE_OK")
++        scene=t/"mundos"/SLUG/"mundo.dvxl"
++        original=sha(scene)
++        # Each non-T mode carries the SAME signed room bytes; real binding
++        # is authenticated before the probe refuses the mode.
++        if dual:
++            run(normal,["--techcraft-launch-root-check"],pkg,environment("normal",pkg,jar),True,"TECHCRAFT_LAUNCH_ROOT_OK mode=normal")
++        run(exe,[PROBE],pkg,environment("normal",pkg,jar),False,refusal)
++        assert sha(scene)==original
++        for mode,leaf in (("N","mundo-livre"),("S","mundo-nascentes-piloto")):
++            root=pkg/leaf;shutil.copytree(t,root)
++            binding_marker(root,leaf,mode,args.source,sha(normal),kind)
++            source=root/"mundos"/SLUG/"mundo.dvxl"
++            env=environment(mode,root,jar)
++            run(normal,["--techcraft-launch-root-check"],root,env,True,f"TECHCRAFT_LAUNCH_ROOT_OK mode={mode}")
++            run(exe,[PROBE],root,env,False,refusal)
++            assert sha(source)==original
++        pair=pkg/("malha-ab-"+"1"*32);pair.mkdir()
++        (pair/"identidade.txt").write_text(f"exe_sha256={sha(normal)}\njava_sha256={sha(jar)}\nsave_inicial_sha256={original}\n",encoding="utf-8")
++        for mode,leaf in (("M-A","A"),("M-B","B")):
++            root=pair/leaf;shutil.copytree(t,root)
++            binding_marker(root,pair.name+"/"+leaf,mode,args.source,sha(normal),kind)
++            source=root/"mundos"/SLUG/"mundo.dvxl"
++            env=environment(mode,root,jar)
++            run(normal,["--techcraft-launch-root-check"],root,env,True,f"TECHCRAFT_LAUNCH_ROOT_OK mode={mode}")
++            run(exe,[PROBE],root,env,False,refusal)
++            assert sha(source)==original
++        env=environment("T",t,jar)
++        controls={}
++        if dual:
++            # Same binding-only controls as testa-astra-dual.ps1.
++            # Never load these as worlds; only the actual Pearl stage is
++            # selected by its fixed slug. Add AFTER cloning other modes,
++            # whose M-A/M-B identity requires exactly one save.
++            for name,magic in (("qa-astra-root.txt",b"TECHCRAFT QA ASTRA ROOT 1\n"),
++                               ("qa-end-procedural.txt",b"TECHCRAFT QA END PROCEDURAL 1\n")):
++                control=t/name;control.write_bytes(magic);controls[control]=sha(control)
++            for slug in ("qa-camara-da-patina","qa-cidade-do-silencio","qa-end-procedural"):
++                folder=t/"mundos"/slug;folder.mkdir()
++                for name in ("meta.cfg","mundo.dvxl"):
++                    control=folder/name;control.write_bytes(b"binding control, not a playable save")
++                    controls[control]=sha(control)
++            run(normal,["--techcraft-launch-root-check"],t,env,False,"TECHCRAFT_LAUNCH_ROOT_REFUSED Flags")
++        run(exe,["--techcraft-launch-root-check"],t,env,True,"TECHCRAFT_LAUNCH_ROOT_OK mode=T")
++        marker=t/"mundos"/SLUG/"qa-pearl-world.txt"
++        old=marker.read_bytes();marker.write_bytes(b"wrong scene marker")
++        run(exe,[PROBE],t,env,False,"PEARL_RUNTIME_PROCESS_REFUSED")
++        assert sha(scene)==original
++        marker.write_bytes(old)
++        run(exe,[PROBE],t,env,True,"PEARL_RUNTIME_PROCESS_OK authenticated_t=1 debit=1 cooldown=1 sprite_vertices=12 interpolation=1 prl1_reopen=1 impact=1 damage5=1 portal_refused=2 settled_plain=1")
++        assert sha(scene)!=original and scene.read_bytes().startswith(b"DVXL")
++        assert all(sha(control)==digest for control,digest in controls.items())
++        if dual:
++            print("PEARL_RUNTIME_DUAL_BINDING_OK normal_exe=1 qa_exe=1 swapped_t_refused=1 qa_non_t_refused=5 binding_controls=8 unchanged=1")
++        print("PEARL_RUNTIME_MODES_OK normal_off=1 n_off=1 s_off=1 ma_off=1 mb_off=1 bad_marker=1 t=1")
++if __name__=="__main__":main()
