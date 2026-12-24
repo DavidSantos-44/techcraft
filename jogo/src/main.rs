@@ -72,6 +72,11 @@ fn main() {
         if let Err(e)=result{eprintln!("FEATHER_RUNTIME_REFUSED {e}");std::process::exit(1);}
         return;
     }
+    #[cfg(feature="qa-rod-runtime-room")]
+    if args.len()==1&&args[0]=="--techcraft-qa-rod-probe"{
+        if let Err(e)=jogo_voxel::render::rod_room_process_probe(){eprintln!("ROD_RUNTIME_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
     #[cfg(feature="qa-pearl-runtime")]
     if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-qa-pearl-probe")]){
         if let Err(e)=jogo_voxel::render::pearl_process_probe(){

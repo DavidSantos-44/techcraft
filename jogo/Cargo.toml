@@ -29,11 +29,18 @@ name = "qa_feather_runtime_stage"
 path = "examples/qa_feather_runtime_stage.rs"
 required-features = ["qa-feather-runtime-room"]
 
+[[example]]
+name = "qa_rod_runtime_stage"
+path = "examples/qa_rod_runtime_stage.rs"
+required-features = ["qa-rod-runtime-room"]
+
 [features]
 # Dedicated authenticated QA scene; no common world activation.
 qa-golem-repair = []
 qa-item-components-live = []
 qa-feather-runtime-room = ["render","qa-item-components-live","qa-pearl-kinematics"]
+# Builds the same private ICM1 transaction, separate signed room capability.
+qa-rod-runtime-room = ["qa-feather-runtime-room"]
 # Exact local end-grain faces; old atlas prefix and raw block IDs unchanged.
 qa-local-log-ends = []
 # Approximate Muse natural birch/nests: explicit disposable QA only.
