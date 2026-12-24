@@ -2247,6 +2247,7 @@ struct QaArrivalState {
     identity:crate::spring_runtime::Identity,
     world_epoch:u64,
     serial:u64,
+    stamped:bool,
     target:Option<ChunkPos>,
     lane:crate::spring_arrival_txn_qa::Lane,
     costs:Vec<f64>,
@@ -2262,7 +2263,7 @@ struct QaArrivalState {
 #[cfg(all(test,feature="qa-spring-runtime-session"))]
 impl QaArrivalState {
     fn new(identity:crate::spring_runtime::Identity,world_epoch:u64)->Self{
-        Self{identity,world_epoch,serial:0,target:None,lane:crate::spring_arrival_txn_qa::Lane::Idle,
+        Self{identity,world_epoch,serial:0,stamped:false,target:None,lane:crate::spring_arrival_txn_qa::Lane::Idle,
             costs:Vec::new(),captures:Vec::new(),commits:Vec::new(),profiles:Vec::new(),callbacks:Vec::new(),staged:0,stale:0,cancelled:0,completed:0}
     }
 }
@@ -3073,7 +3074,9 @@ impl App {
                                 self.streamer.defer_load(pos,true);
                             }else{
                                 q.serial+=1;
-                                if q.lane.submit(q.identity,q.serial,&self.world,&self.streamer,c){
+                                let accepted=if q.stamped{q.lane.submit_stamped(q.identity,q.serial,&self.world,&self.streamer,c)}
+                                    else{q.lane.submit(q.identity,q.serial,&self.world,&self.streamer,c)};
+                                if accepted{
                                     q.target=Some(pos);q.staged+=1;
                                 }else{self.streamer.retry_load(pos);q.stale+=1;}
                             }

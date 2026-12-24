@@ -186,3 +186,13 @@ pub mod note_block;
 
 #[cfg(all(test,feature="qa-spring-runtime-session"))]
 pub(crate) mod spring_arrival_txn_qa;
+
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+pub(crate) mod spring_departure_txn_qa;
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+mod spring_departure_txn_fixture;
+
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+mod spring_terrain_cache;
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+mod spring_stamp_ab_fixture;

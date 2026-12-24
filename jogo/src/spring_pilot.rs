@@ -563,3 +563,7 @@ pub(crate) use spring_provider_fixture::spring_background_fixture::Producer;
 
 #[cfg(feature="qa-spring-runtime-persistence")]
 pub(crate) use spring_provider_fixture::spring_background_fixture::Restore;
+
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+#[path="spring_issue152_fixture.rs"]
+mod spring_issue152_fixture;

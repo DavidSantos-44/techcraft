@@ -245,10 +245,55 @@ impl Clone for SurfaceCache {
         self.0[i].load(std::sync::atomic::Ordering::Relaxed)))) }
 }
 
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+struct QaRawStamp(std::sync::atomic::AtomicU64);
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+static QA_RAW_STAMP_NEXT:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+fn next_qa_raw_stamp()->Option<u64>{
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut n=QA_RAW_STAMP_NEXT.load(Relaxed);
+    loop{
+        if n>=u64::MAX-1{return None;}
+        match QA_RAW_STAMP_NEXT.compare_exchange_weak(n,n+1,Relaxed,Relaxed){
+            Ok(_)=>return Some(n),Err(actual)=>n=actual,
+        }
+    }
+}
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+impl Default for QaRawStamp{fn default()->Self{Self(std::sync::atomic::AtomicU64::new(0))}}
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+impl Clone for QaRawStamp{fn clone(&self)->Self{Self(std::sync::atomic::AtomicU64::new(self.0.load(std::sync::atomic::Ordering::Relaxed)))}}
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+impl QaRawStamp {
+    fn get(&self)->Option<u64>{
+        let n=self.0.load(std::sync::atomic::Ordering::Relaxed);(n!=0&&n!=u64::MAX).then_some(n)
+    }
+    fn pin(&self)->Option<u64>{
+        use std::sync::atomic::Ordering::Relaxed;
+        let current=self.0.load(Relaxed);
+        if current==u64::MAX{return None;}
+        if current!=0{return Some(current);}
+        let next=next_qa_raw_stamp().unwrap_or(u64::MAX);
+        let actual=match self.0.compare_exchange(0,next,Relaxed,Relaxed){Ok(_)=>next,Err(v)=>v};
+        (actual!=0&&actual!=u64::MAX).then_some(actual)
+    }
+    // Untracked pure generation paga somente load QA. A partir do pin
+    // cada mutação raw recebe revisão GLOBAL única, inclusive clones
+    // que divergiram em paralelo; overflow envenena token para fail closed.
+    fn changed(&self){
+        use std::sync::atomic::Ordering::Relaxed;
+        let n=self.0.load(Relaxed);
+        if n!=0&&n!=u64::MAX{self.0.store(next_qa_raw_stamp().unwrap_or(u64::MAX),Relaxed);}
+    }
+}
+
 #[derive(Clone)]
 pub struct Chunk {
     pub pos: ChunkPos,
     blocks: Vec<BlockId>,
+    #[cfg(all(test,feature="qa-spring-runtime-session"))]
+    qa_raw_stamp:QaRawStamp,
     surface: SurfaceCache,
     /// Proveniência de topo gerado: (Y << 4) | código, 0 = sem marca.
     /// Só ocupa 512 B no heap em chunks com canal corrente.
@@ -290,6 +335,8 @@ impl Chunk {
         Self {
             pos,
             blocks: vec![AIR; VOLUME],
+            #[cfg(all(test,feature="qa-spring-runtime-session"))]
+            qa_raw_stamp:QaRawStamp::default(),
             surface: SurfaceCache::default(),
             river_columns: None,
             aquifer_perimeter: None,
@@ -354,6 +401,8 @@ impl Chunk {
                 // abaixo não pode. Geração nova continua sem pré-calcular.
                 if *cached != -2 && y >= i32::from(*cached) {*cached=-2;}
                 self.blocks[i] = id;
+                #[cfg(all(test,feature="qa-spring-runtime-session"))]
+                self.qa_raw_stamp.changed();
                 self.dirty = true;
             }
         }
@@ -394,6 +443,8 @@ impl Chunk {
         debug_assert!((0..128).contains(&y));
         if let Some(idx) = Self::perimeter_index(x,z) {
             self.aquifer_perimeter.get_or_insert_with(|| Box::new([0;60]))[idx] |= 1 << y;
+            #[cfg(all(test,feature="qa-spring-runtime-session"))]
+            self.qa_raw_stamp.changed();
         }
     }
 
@@ -424,6 +475,8 @@ impl Chunk {
             mask &= mask-1;
         }
         self.aquifer_perimeter.get_or_insert_with(|| Box::new([0;60]))[usize::from(index)] = initial;
+        #[cfg(all(test,feature="qa-spring-runtime-session"))]
+        self.qa_raw_stamp.changed();
         true
     }
 
@@ -433,6 +486,8 @@ impl Chunk {
         {
             let cols = self.river_columns.get_or_insert_with(|| Box::new([0; 256]));
             cols[(x + z * CHUNK_SIZE) as usize] = (y as u16) << 4 | code as u16;
+            #[cfg(all(test,feature="qa-spring-runtime-session"))]
+            self.qa_raw_stamp.changed();
         }
     }
 
@@ -443,6 +498,11 @@ impl Chunk {
     pub fn river_surface_current(&self, x: i32, y: i32, z: i32) -> u8 {
         if Self::in_bounds(x, y, z) { river_code(self.river_columns(), [x, y, z]) } else { 0 }
     }
+
+    #[cfg(all(test,feature="qa-spring-runtime-session"))]
+    pub(crate) fn qa_pin_raw_stamp(&self)->Option<u64>{self.qa_raw_stamp.pin()}
+    #[cfg(all(test,feature="qa-spring-runtime-session"))]
+    pub(crate) fn qa_get_raw_stamp(&self)->Option<u64>{self.qa_raw_stamp.get()}
 
     pub fn blocks(&self) -> &[BlockId] {
         &self.blocks
@@ -511,6 +571,8 @@ impl Chunk {
             Some(Self {
                 pos,
                 blocks,
+                #[cfg(all(test,feature="qa-spring-runtime-session"))]
+                qa_raw_stamp:QaRawStamp::default(),
                 surface: SurfaceCache::default(),
                 river_columns: None,
                 aquifer_perimeter: None,
@@ -600,4 +662,24 @@ mod high_id_summary_tests {
         assert!(unknown.any_id(|_|false)); // fail-conservative outside mask.
         println!("SECTION_ID_MASK_OK known=1024 stale=1 rebuilt=1 unknown=1 bytes={}",std::mem::size_of::<SectionSummary>());
     }
+}
+
+
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+#[test]
+fn qa_raw_stamp_fork_and_all_metadata(){
+    use crate::block::{WATER,STONE,DIRT};
+    let mut c=Chunk::new(ChunkPos::new(0,0));c.set(0,40,0,WATER);
+    assert!(c.qa_get_raw_stamp().is_none());let a=c.qa_pin_raw_stamp().unwrap();assert_eq!(c.qa_pin_raw_stamp(),Some(a));
+    let mut left=c.clone();let mut right=c.clone();assert_eq!(left.qa_get_raw_stamp(),Some(a));assert_eq!(right.qa_get_raw_stamp(),Some(a));
+    left.set(1,40,0,STONE);right.set(1,40,0,DIRT);
+    assert_ne!(left.qa_get_raw_stamp(),right.qa_get_raw_stamp());assert_eq!(c.qa_get_raw_stamp(),Some(a));
+    let before=left.qa_get_raw_stamp();left.set(1,40,0,STONE);assert_eq!(left.qa_get_raw_stamp(),before);
+    let before=c.qa_get_raw_stamp();c.mark_generated_aquifer(0,40,0);assert_ne!(c.qa_get_raw_stamp(),before);
+    let before=c.qa_get_raw_stamp();assert!(c.restore_aquifer_column(0,1u128<<40));assert_ne!(c.qa_get_raw_stamp(),before);
+    let before=c.qa_get_raw_stamp();c.mark_river_surface(0,40,0,3);assert_ne!(c.qa_get_raw_stamp(),before);
+    let before=c.qa_get_raw_stamp();c.set(0,40,0,STONE);assert_ne!(c.qa_get_raw_stamp(),before);
+    let replaced=Chunk::from_blocks(c.pos,c.blocks().to_vec()).unwrap();assert!(replaced.qa_get_raw_stamp().is_none());
+    let exhausted=QaRawStamp(std::sync::atomic::AtomicU64::new(u64::MAX));assert!(exhausted.get().is_none()&&exhausted.pin().is_none());
+    println!("SPRING_RAW_STAMP_OK four_mutators=1 clone_fork=1 replace_untracked=1 same_id=1 overflow_refused=1");
 }

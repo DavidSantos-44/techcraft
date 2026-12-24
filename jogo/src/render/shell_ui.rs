@@ -3464,7 +3464,13 @@ mod natural_spring_menu_tests {
     #[cfg(feature="qa-spring-runtime-session")]
     #[test]
     #[ignore="QA App staged arrival real provider, sem luz/mesh/colisão provisórios"]
-    fn certified_arrival_app_pending_commit_cancel_and_resident(){
+    fn certified_arrival_app_pending_commit_cancel_and_resident(){certified_arrival_app_pending_commit_cancel_and_resident_mode(false);}
+    #[cfg(feature="qa-spring-runtime-session")]
+    #[test]
+    #[ignore="QA App real com stamp exato e staged arrival"]
+    fn certified_stamped_arrival_app_pending_commit_cancel_and_resident(){certified_arrival_app_pending_commit_cancel_and_resident_mode(true);}
+    #[cfg(feature="qa-spring-runtime-session")]
+    fn certified_arrival_app_pending_commit_cancel_and_resident_mode(stamped:bool){
         use crate::{spring_runtime::{Identity,Snapshot,PROVIDER_RECIPE},streaming::FrameBudget,spring_arrival_txn_qa::same_raw};
         let root=Scratch(std::env::temp_dir().join(format!("tc-arrival-app-{}-{}",std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
@@ -3481,6 +3487,7 @@ mod natural_spring_menu_tests {
         assert_eq!(trial.screen,ShellScreen::Playing);let source=trial.current_world.clone().unwrap();let original=std::fs::read(&source.save_path).unwrap();
         let (pool,_)=crate::jobs::GenerationPool::with_qa_spring_runtime(snapshot,trial.stream_epoch).unwrap();
         trial.generation=pool;trial.qa_arrival=Some(QaArrivalState::new(identity,trial.stream_epoch));
+        trial.qa_arrival.as_mut().unwrap().stamped=stamped;
         let locate=|app:&mut App,p:ChunkPos|{
             let (x,z)=p.origin();app.player.pos=Vec3::new(x as f32+8.5,210.,z as f32+8.5);app.player.vel=Vec3::new(0.,0.,0.);
         };
@@ -3550,10 +3557,13 @@ mod natural_spring_menu_tests {
         let success:Vec<_>=q.profiles.iter().filter(|p|p.success).collect();
         assert!(success.len()>=2);
         let max=|f:fn(&crate::spring_arrival_txn_qa::CommitProfile)->f64|success.iter().map(|p|f(p)).fold(0.,f64::max);
-        println!("SPRING_APP_COMMIT_PROFILE_OK commits={} validate_max_ms={:.4} publish_max_ms={:.4} release_max_ms={:.4} stage_total_max_ms={:.4} callbacks_max_ms={:.4} full_commit_max_ms={:.4} halo_max={} bytes_max={}",
+        println!("SPRING_APP_COMMIT_PROFILE_OK stamped={stamped} commits={} validate_max_ms={:.4} publish_max_ms={:.4} release_max_ms={:.4} stage_total_max_ms={:.4} callbacks_max_ms={:.4} full_commit_max_ms={:.4} halo_max={} bytes_max={}",
             success.len(),max(|p|p.validate_ms),max(|p|p.publish_ms),max(|p|p.release_ms),max(|p|p.total_ms),
             q.callbacks.iter().copied().fold(0.,f64::max),q.commits.iter().copied().fold(0.,f64::max),
             success.iter().map(|p|p.halo_resident).max().unwrap(),success.iter().map(|p|p.halo_bytes).max().unwrap());
+        let full_max=q.costs.iter().copied().fold(0.,f64::max);
+        println!("SPRING_STAMP_APP_BUDGET stamped={stamped} full_frame_max_ms={full_max:.4} full_commit_max_ms={:.4} accept={}",
+            q.commits.iter().copied().fold(0.,f64::max),u8::from(full_max<=0.5));
         println!("SPRING_ARRIVAL_APP_OK pending_frames={pending_frames} no_mesh=1 no_collision=1 no_interaction=1 ready=1 light_exact=1 resident_wins=1 cancel=1 re_request=1 source_unchanged=1 frames={} frame_p95_ms={:.4} capture_p95_ms={:.4} commit_p95_ms={:.4} budget_ok={} test_only=1",q.costs.len(),p95(&q.costs),p95(&q.captures),p95(&q.commits),u8::from(p95(&q.costs).max(p95(&q.captures)).max(p95(&q.commits))<=0.5));
     }
 
