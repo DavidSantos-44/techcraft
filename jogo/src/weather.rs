@@ -221,20 +221,24 @@ pub fn exposed_to_sky(world: &crate::world::World, pos: crate::math::IVec3) -> b
     world.get_light(pos).0 >= 15
 }
 
-/// Chuva enche caldeirão vazio exposto ao céu (um nível só nesta
-/// etapa: vazio → com água). Devolve true se encheu agora.
+/// Cada evento de chuva sobe um nível em caldeirão exposto.
 pub fn rain_fill_cauldron(
     world: &mut crate::world::World,
     pos: crate::math::IVec3,
     raining: bool,
 ) -> bool {
-    if !raining || world.get_block(pos) != crate::block::CAULDRON {
+    if !raining || world.dimension != crate::dimension::Dimension::Overworld {
         return false;
     }
+    let Some(next) = crate::block::cauldron_level(world.get_block(pos))
+        .and_then(|level| crate::block::cauldron_block(level + 1))
+    else {
+        return false;
+    };
     let above = crate::math::IVec3::new(pos.x, pos.y + 1, pos.z);
     if !exposed_to_sky(world, above) {
         return false;
     }
-    world.set_block(pos, crate::block::CAULDRON_WATER);
+    world.set_block(pos, next);
     true
 }

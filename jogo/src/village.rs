@@ -35,7 +35,7 @@ use crate::block::{
     COMPOSTER, DIRT, DIRT_PATH, FARMLAND, FURNACE, GLASS, GRINDSTONE, JUNGLE_LOG, LANTERN,
     LANTERN_HANGING, LECTERN, LOG, MOSSY_COBBLESTONE, OAK_FENCE, PLANKS, CARROT_0,
     MELON_STEM_0, SANDSTONE, SNOW_LAYER, SPRUCE_LOG, SPRUCE_PLANKS, STONE_SLAB_BOTTOM,
-    TORCH, WATER, WHEAT_0, WOOL, WOOD_SLAB_BOTTOM,
+    TORCH, WATER, WHEAT_0, WOOL, WOOD_SLAB_BOTTOM, BEETROOT_0,
 };
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE};
 use crate::dimension::Dimension;
@@ -384,6 +384,8 @@ pub struct VillagerData {
     /// Tempo até poder descansar (0 = pode, se for dia e estiver perto
     /// da estação).
     pub restock_timer: f32,
+    /// Somente candidato com relógio VRC2; saves legados começam None.
+    pub daily_restock: Option<crate::village_restock::DailyRestock>,
     /// Alvo atual da rotina (passeio/estação/cama), se houver.
     pub target: Option<Vec3>,
     /// POI reservado na rotina atual (v13, transitório — não entra no
@@ -391,6 +393,11 @@ pub struct VillagerData {
     pub poi: Option<Poi>,
     /// Segundos restantes da reserva do POI.
     pub poi_timer: f32,
+    /// Cadência transitória para recuperar POIs ausentes; não gravada.
+    pub claim_timer: f32,
+    /// Prefixo de rota e espera de nova busca, transitórios.
+    pub poi_route: Option<crate::village_nav::RoutePrefix>,
+    pub poi_route_retry:f32,
 }
 
 impl VillagerData {
@@ -411,9 +418,13 @@ impl VillagerData {
             village_center,
             uses: [0; OFFERS_PER_PROFESSION],
             restock_timer: 0.0,
+            daily_restock: None,
             target: None,
             poi: None,
             poi_timer: 0.0,
+            claim_timer:0.0,
+            poi_route:None,
+            poi_route_retry:0.,
         }
     }
 }
@@ -424,6 +435,8 @@ pub struct TradeOffer {
     pub level: u8,
     pub cost_item: ItemId,
     pub cost_count: u8,
+    /// Segunda entrada independente (livro + esmeraldas em negociação futura).
+    pub second_cost: Option<(ItemId,u8)>,
     pub result_item: ItemId,
     pub result_count: u8,
     pub max_uses: u8,
@@ -440,7 +453,7 @@ const fn offer(
     max_uses: u8,
     xp: u32,
 ) -> TradeOffer {
-    TradeOffer { level, cost_item, cost_count, result_item, result_count, max_uses, xp }
+    TradeOffer { level, cost_item, cost_count, second_cost: None, result_item, result_count, max_uses, xp }
 }
 
 /// Tabela de trocas por profissão (dados, não código): vender colheita/
@@ -465,12 +478,12 @@ pub fn trade_offers(profession: Profession) -> [TradeOffer; OFFERS_PER_PROFESSIO
             offer(1, ITEM_COAL, 15, ITEM_EMERALD, 1, 16, 2),
             offer(1, ITEM_EMERALD, 3, ITEM_IRON_PICKAXE, 1, 8, 2),
             offer(2, ITEM_IRON_INGOT, 4, ITEM_EMERALD, 1, 12, 5),
-            offer(2, ITEM_EMERALD, 5, ITEM_IRON_CHESTPLATE, 1, 8, 5),
+            offer(2, ITEM_EMERALD, 7, crate::item::ITEM_CHAINMAIL_LEGGINGS, 1, 12, 5),
             offer(3, ITEM_GOLD_INGOT, 3, ITEM_EMERALD, 1, 12, 10),
             offer(3, ITEM_EMERALD, 8, ITEM_DIAMOND_PICKAXE, 1, 6, 10),
             offer(4, ITEM_DIAMOND, 2, ITEM_EMERALD, 1, 10, 15),
             offer(4, ITEM_EMERALD, 10, ITEM_DIAMOND_SWORD, 1, 6, 15),
-            offer(5, ITEM_IRON_INGOT, 3, ITEM_EMERALD, 1, 12, 20),
+            offer(5, ITEM_EMERALD, 11, ITEM_IRON_CHESTPLATE, 1, 12, 30),
             offer(5, ITEM_EMERALD, 6, ITEM_ANVIL, 1, 6, 20),
         ],
         Profession::Librarian => [
@@ -552,29 +565,29 @@ pub fn execute_trade(
     inventory: &mut Inventory,
     registry: &ItemRegistry,
 ) -> Result<TradeReceipt, TradeError> {
-    let profession = data.profession.ok_or(TradeError::NoProfession)?;
-    let offers = trade_offers(profession);
-    let offer = offers.get(offer_index).copied().ok_or(TradeError::InvalidOffer)?;
-    if data.level < offer.level {
-        return Err(TradeError::LockedLevel);
-    }
-    if data.uses[offer_index] >= offer.max_uses {
-        return Err(TradeError::SoldOut);
-    }
-    let cost = effective_cost(data, offer_index, &offer);
-    if inventory.count_plain_item(offer.cost_item) < cost as u32 {
+    let (offer,cost)=trade_quote(data,offer_index)?;
+    let mut simulated=inventory.clone();
+    if !simulated.remove_plain_item(offer.cost_item,cost as u32)
+        || offer.second_cost.is_some_and(|(item,count)|!simulated.remove_plain_item(item,count as u32))
+    {
         return Err(TradeError::MissingItems);
     }
-    // Simula na cópia: tirar o custo pode abrir o espaço do resultado.
-    let mut simulated = inventory.clone();
-    if !simulated.remove_plain_item(offer.cost_item, cost as u32) {
-        return Err(TradeError::MissingItems);
-    }
-    let result = ItemStack::new(registry, offer.result_item, offer.result_count);
-    if simulated.add(result, registry).is_some() {
-        return Err(TradeError::NoRoom);
-    }
-    *inventory = simulated;
+    let result=ItemStack::new(registry,offer.result_item,offer.result_count);
+    if simulated.add(result,registry).is_some(){return Err(TradeError::NoRoom);}
+    *inventory=simulated;
+    Ok(record_trade(data,offer_index,offer,cost))
+}
+
+pub(crate) fn trade_quote(data:&VillagerData,index:usize)->Result<(TradeOffer,u8),TradeError>{
+    let p=data.profession.ok_or(TradeError::NoProfession)?;
+    let offer=trade_offers(p).get(index).copied().ok_or(TradeError::InvalidOffer)?;
+    if data.level<offer.level{return Err(TradeError::LockedLevel);}
+    if data.uses[index]>=offer.max_uses{return Err(TradeError::SoldOut);}
+    Ok((offer,effective_cost(data,index,&offer)))
+}
+
+/// Só após os dois custos e destino do resultado estarem confirmados.
+pub(crate) fn record_trade(data:&mut VillagerData,offer_index:usize,offer:TradeOffer,cost:u8)->TradeReceipt{
     data.uses[offer_index] = data.uses[offer_index].saturating_add(1);
     if data.restock_timer <= 0.0 {
         data.restock_timer = RESTOCK_SECS;
@@ -582,14 +595,14 @@ pub fn execute_trade(
     let old_level = data.level;
     data.xp = data.xp.saturating_add(offer.xp);
     data.level = level_for_xp(data.xp).max(old_level);
-    Ok(TradeReceipt {
+    TradeReceipt {
         xp: offer.xp,
         leveled_up: data.level > old_level,
         cost_item: offer.cost_item,
         cost_count: cost,
         result_item: offer.result_item,
         result_count: offer.result_count,
-    })
+    }
 }
 
 /// Descanso das trocas: o relógio corre sempre (mais rápido perto da
@@ -602,10 +615,21 @@ pub fn tick_restock(
     near_workstation: bool,
     is_day: bool,
 ) -> bool {
+    tick_restock_when(data, dt, is_day, |_| near_workstation)
+}
+
+/// Só consulta o bloco de trabalho se existe estoque a repor.
+pub(crate) fn tick_restock_when(
+    data: &mut VillagerData,
+    dt: f32,
+    is_day: bool,
+    at_workstation: impl FnOnce(&VillagerData) -> bool,
+) -> bool {
     if data.uses.iter().all(|u| *u == 0) {
         data.restock_timer = 0.0;
         return false;
     }
+    let near_workstation = at_workstation(data);
     if data.restock_timer > 0.0 {
         let speed = if near_workstation { 1.5 } else { 1.0 };
         data.restock_timer = (data.restock_timer - dt.max(0.0) * speed).max(0.0);
@@ -863,6 +887,14 @@ impl PlanBuilder {
         self.placements.push((IVec3::new(x, y, z), block));
     }
 
+    fn support_column(&mut self, x:i32, z:i32, floor_y:i32) {
+        let ground = terrain_height(self.seed,x,z);
+        // Não altere as colunas vizinhas nem escave terreno.
+        for y in (floor_y-3).min(ground).max(0)..floor_y {
+            self.put(x,y,z,DIRT);
+        }
+    }
+
     /// Coluna achatada: fundação de terra até o terreno real (sem
     /// flutuar sobre encosta), piso em `floor_y` e ar limpo acima
     /// até passar do terreno (sem enterrar a construção na encosta:
@@ -885,9 +917,7 @@ impl PlanBuilder {
 /// Poste de lanterna (v13): cerca como poste, lanterna em pé em cima
 /// (luz 15 da v12) — substitui a lamparina de redstone dos postes.
 fn lantern_post(b: &mut PlanBuilder, x: i32, ground_y: i32, z: i32) {
-    for fy in (ground_y - 3)..ground_y {
-        b.put(x, fy, z, DIRT);
-    }
+    b.support_column(x,z,ground_y);
     b.put(x, ground_y, z, COBBLESTONE);
     b.put(x, ground_y + 1, z, OAK_FENCE);
     b.put(x, ground_y + 2, z, OAK_FENCE);
@@ -1041,7 +1071,12 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
     }
     for dz in -1..=1 {
         for dx in -1..=1 {
-            b.put(cx + dx, base_y + 4, cz + dz, style.roof_slab());
+            let roof = if dx == 0 && dz == 0 {
+                // A base da cumeeira de uma laje acima toca agora o
+                // teto; a lanterna continua tocando a face inferior.
+                crate::block::slab_block(style.roof_stone(), 2)
+            } else { style.roof_slab() };
+            b.put(cx + dx, base_y + 4, cz + dz, roof);
         }
     }
     b.put(cx, base_y + 3, cz, LANTERN_HANGING);
@@ -1080,8 +1115,12 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
                 let base = match dz {
                     -1 => CARROT_0,
                     1 => MELON_STEM_0,
+                    2 => BEETROOT_0,
                     _ => WHEAT_0,
                 };
+                // Uma muda madura garantida para também haver
+                // colheita inicial em mundos novos (não altera casas).
+                let stage=if base==BEETROOT_0 && dx==0 {3}else{stage};
                 b.put(x, farm_y + 1, z, BlockId(base.0 + stage));
             }
         }
@@ -1257,9 +1296,7 @@ fn build_house(
                 continue; // degrau da porta, abaixo
             }
             let (x, z) = at(a, bb);
-            for fy in (hy - 3)..hy {
-                b.put(x, fy, z, DIRT);
-            }
+            b.support_column(x,z,hy);
             b.put(x, hy, z, DIRT_PATH);
             b.put(x, hy + 1, z, AIR);
             b.put(x, hy + 2, z, AIR);
@@ -1295,9 +1332,7 @@ fn build_house(
     b.put(dx, hy + 1, dz, door_block(false, false, facing));
     b.put(dx, hy + 2, dz, door_block(true, false, facing));
     let (sx, sz) = at(0, 3);
-    for fy in (hy - 3)..hy {
-        b.put(sx, fy, sz, DIRT);
-    }
+    b.support_column(sx,sz,hy);
     b.put(sx, hy, sz, COBBLESTONE);
     b.put(sx, hy + 1, sz, AIR);
     b.put(sx, hy + 2, sz, AIR);
@@ -1557,6 +1592,19 @@ pub fn activate_villages(
     player_pos: Vec3,
     registry: &ItemRegistry,
 ) -> ActivationReport {
+    activate_villages_with_chest_events(seed, world, state, mobs, chests, player_pos, registry, |_| {})
+}
+
+pub fn activate_villages_with_chest_events(
+    seed: u64,
+    world: &World,
+    state: &mut VillageState,
+    mobs: &mut Vec<Mob>,
+    chests: &mut HashMap<IVec3, ChestState>,
+    player_pos: Vec3,
+    registry: &ItemRegistry,
+    mut chest_changed: impl FnMut(IVec3),
+) -> ActivationReport {
     let mut report = ActivationReport::default();
     if world.dimension != Dimension::Overworld {
         return report;
@@ -1581,13 +1629,14 @@ pub fn activate_villages(
                 {
                     state.claimed_chests.insert(chest_pos);
                     if !chests.contains_key(&chest_pos)
-                        && world.get_block(chest_pos) == CHEST
+                        && crate::block::is_chest(world.get_block(chest_pos))
                     {
                         let mut chest = ChestState::new();
                         for stack in chest_loot(seed, chest_pos, registry) {
                             let _ = chest.add(stack, registry);
                         }
                         chests.insert(chest_pos, chest);
+                        chest_changed(chest_pos);
                         report.chests_filled += 1;
                     }
                 }
@@ -1617,6 +1666,29 @@ pub fn activate_villages(
                 mob.home_center = Some(plan.center);
                 mobs.push(mob);
                 report.villagers_spawned += 1;
+            }
+            // Vila de arenito (deserto) tem um camelo na praça,
+            // como no clássico; ele persiste pelo curral (FAR5).
+            if plan.style == VillageStyle::Arenito {
+                let key = (region.0, region.1, 5u8);
+                if !state.spawned.contains(&key)
+                    && world.contains_chunk(ChunkPos::from_world(plan.center.x, plan.center.z))
+                {
+                    state.spawned.insert(key);
+                    let id = entity_id(seed, region, 5);
+                    if !mobs.iter().any(|m| m.id == id) {
+                        let pos = Vec3::new(
+                            plan.center.x as f32 - 2.5,
+                            plan.center.y as f32 + 1.0,
+                            plan.center.z as f32 + 0.5,
+                        );
+                        let mut mob = Mob::new(MobKind::Camel, pos, id);
+                        mob.id = id;
+                        mob.home_center = Some(plan.center);
+                        mob.farm_kept = true;
+                        mobs.push(mob);
+                    }
+                }
             }
             // Um golem por vila, na praça.
             let key = (region.0, region.1, 4u8);

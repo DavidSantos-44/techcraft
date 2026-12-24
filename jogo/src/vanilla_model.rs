@@ -40,12 +40,12 @@ use std::collections::HashMap;
 use crate::block::{
     anvil_damage, bed_block, door_info, gate_info, piston_info, stairs_info, trapdoor_info,
     BlockId, ANVIL, BEACON, BOOKSHELF, BREWING_STAND, BUTTON_OFF, BUTTON_ON, CACTUS, CARROT_0,
-    CAULDRON, CAULDRON_WATER, CHEST, CHORUS_FLOWER, CHORUS_STEM, COBBLESTONE_WALL, COMPOSTER,
+    CAULDRON, CAULDRON_WATER, CAULDRON_WATER_1, CAULDRON_WATER_2, CHEST, CHORUS_FLOWER, CHORUS_STEM, COBBLESTONE_WALL, COMPOSTER,
     CRAFTING_TABLE, DEAD_BUSH, DIRT_PATH, DRAGON_EGG, END_CRYSTAL, ENCHANTING_TABLE, FARMLAND,
     FINAL_FRAME, FINAL_FRAME_EYE, FINAL_PORTAL, FLOWER, FURNACE, GRINDSTONE, HOPPER,
     INFERNAL_FUNGUS, LANTERN, LANTERN_HANGING, LECTERN, LEVER_OFF, LEVER_ON, MELON_STEM_0,
     NETHER_WART_0, OAK_FENCE, PISTON, PORTAL_X, PORTAL_Z, PRESSURE_PLATE, RAIL,
-    REDSTONE_TORCH_OFF, REDSTONE_TORCH_ON, SAPLING, SNOW_LAYER, SUGAR_CANE, TALL_GRASS, TORCH,
+    REDSTONE_TORCH_OFF, REDSTONE_TORCH_ON, SAPLING, SMOKER, SNOW_LAYER, SUGAR_CANE, TALL_GRASS, TORCH,
     WITHER_SKULL,
 };
 use crate::texpack::tile_for_texture_path;
@@ -115,7 +115,7 @@ impl RailShapes {
     pub fn for_shape(&self, shape: crate::block::RailShape) -> Option<&[BakedQuad]> {
         use crate::block::RailShape;
         match shape {
-            RailShape::NorthSouth => None, // base do mapa
+            RailShape::NorthSouth | RailShape::Ascending(_) => None, // base ou rampa procedural
             RailShape::EastWest => Some(&self.east_west),
             RailShape::Curve(corner) => Some(&self.curves[(corner % 4) as usize]),
         }
@@ -127,6 +127,12 @@ impl RailShapes {
 pub struct ModelBake {
     /// Quads por `BlockId` (índice = id); `None` = fallback próprio.
     by_block: Vec<Option<Vec<BakedQuad>>>,
+    barrel_open: [Option<Vec<BakedQuad>>;6],
+    // Geometria sem vizinhos dos itens, independente do blockstate.
+    connector_drops: [Vec<BakedQuad>; 2],
+    /// Entidade de moldura, bakeada do modelo local e não de blockstate.
+    item_frame:Vec<BakedQuad>,
+    glow_frame:Vec<BakedQuad>,
     /// Braços do fio, se o modelo do fio converteu.
     pub wire_arms: Option<WireArms>,
     /// Braços de cerca/muro, se os modelos laterais converteram.
@@ -154,10 +160,30 @@ impl ModelBake {
 
     /// Quads bakeados do bloco, se ele converteu.
     pub fn quads(&self, id: BlockId) -> Option<&[BakedQuad]> {
+        let id=if crate::note_block::is_note(id){crate::block::NOTE_BLOCK}else{id};
         self.by_block
             .get(id.0 as usize)
             .and_then(|entry| entry.as_deref())
     }
+
+    pub fn connector_drop(&self, id: BlockId) -> Option<&[BakedQuad]> {
+        let index = match id {
+            OAK_FENCE => 0,
+            COBBLESTONE_WALL => 1,
+            _ => return None,
+        };
+        let quads = &self.connector_drops[index];
+        (!quads.is_empty()).then_some(quads.as_slice())
+    }
+
+    pub fn glow_frame(&self)->Option<&[BakedQuad]>{
+        (!self.glow_frame.is_empty()).then_some(self.glow_frame.as_slice())
+    }
+    pub fn item_frame(&self)->Option<&[BakedQuad]>{
+        (!self.item_frame.is_empty()).then_some(self.item_frame.as_slice())
+    }
+
+    pub fn barrel_open(&self,id:BlockId)->Option<&[BakedQuad]>{self.barrel_open[crate::barrel::Facing::from_id(id)?.0 as usize].as_deref()}
 
     pub fn has_model(&self, id: BlockId) -> bool {
         self.quads(id).is_some()
@@ -205,9 +231,42 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(SAPLING, "oak_sapling", vec![]);
     push(TALL_GRASS, "short_grass", vec![]);
     push(FLOWER, "poppy", vec![]);
+    for n in 0..=8u8{let pot=crate::flower_pot::Pot(n);push(pot.id(),pot.model(),vec![]);}
+    push(crate::block::CLAY,"clay",vec![]);
+    for i in 0..6 {let f=crate::barrel::Facing(i);push(f.id(),"barrel",vec![("facing",f.name()),("open","false")]);}
+    push(crate::block::NOTE_BLOCK,"note_block",vec![]);
+    push(crate::block::DANDELION,"dandelion",vec![]);
+    for face in 0..6 {
+        let name=match face{4=>"up",5=>"down",_=>facing_name(face)};
+        for powered in [false,true]{
+            push(crate::observer::block(face,powered),"observer",vec![
+                ("facing",name),("powered",if powered{"true"}else{"false"})]);
+        }
+    }
+    for raw in crate::dispenser::FIRST.0..=crate::dispenser::LAST.0{
+        let id=BlockId(raw);let s=crate::dispenser::state(id).unwrap();
+        let face=match s.facing{4=>"up",5=>"down",_=>facing_name(s.facing)};
+        push(id,if s.kind==crate::dispenser::Kind::Dropper{"dropper"}else{"dispenser"},
+             vec![("facing",face),("triggered",if s.triggered{"true"}else{"false"})]);
+    }
+    for c in crate::dye_palette::DyeColor::ALL {
+        push(c.block(),c.art().block_id,vec![]);
+    }
     push(DEAD_BUSH, "dead_bush", vec![]);
     push(SUGAR_CANE, "sugar_cane", vec![]);
     push(INFERNAL_FUNGUS, "crimson_fungus", vec![]);
+    for raw in crate::cave_vine::FIRST.0..=crate::cave_vine::LAST.0{let id=BlockId(raw);let s=crate::cave_vine::State::from_id(id).unwrap();push(id,s.model(),vec![("berries",s.berry_property())]);}
+    for raw in crate::cavernas::SMOOTH_BASALT.0..=crate::cavernas::LAST.0{
+        let id=BlockId(raw);
+        if let Some(name)=crate::cavernas::vanilla_name(id){
+            push(id,name,crate::cavernas::state_props(id));
+        }
+    }
+    for a in 0..=3{push(crate::sweet_berry::id(a),"sweet_berry_bush",vec![("age",["0","1","2","3"][a as usize])]);}
+    for raw in crate::cocoa::FIRST.0..=crate::cocoa::LAST.0{
+        let b=BlockId(raw);let s=crate::cocoa::State::from_id(b).unwrap();
+        push(b,"cocoa",s.properties().to_vec());
+    }
     // Idades escolhidas para casar com os tiles de estágio que já
     // usávamos (trigo 0/2/5/7, cenoura 0/2/4/7, verruga 0..3).
     for stage in 0..4u8 {
@@ -242,7 +301,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
 
     // Porta: metade/aberta/direção nossos; dobradiça esquerda (a
     // nossa colisão simplificada não distingue dobradiça).
-    for id in 42..58u16 {
+    for id in (42..58u16).chain(crate::block::POWERED_DOOR_FIRST.0..=crate::block::POWERED_DOOR_LAST.0) {
         let block = BlockId(id);
         let (upper, open, facing) = door_info(block).expect("porta");
         // Nossa direção é a borda onde o painel fechado encosta
@@ -256,6 +315,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
                 ("half", if upper { "upper" } else { "lower" }),
                 ("hinge", "left"),
                 ("open", if open { "true" } else { "false" }),
+                ("powered", if crate::block::door_powered(block) { "true" } else { "false" }),
             ],
         );
     }
@@ -302,6 +362,8 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(BUTTON_OFF, "stone_button", vec![("face", "floor"), ("facing", "north"), ("powered", "false")]);
     push(BUTTON_ON, "stone_button", vec![("face", "floor"), ("facing", "north"), ("powered", "true")]);
     push(PRESSURE_PLATE, "stone_pressure_plate", vec![("powered", "false")]);
+    push(crate::block::STONE_PLATE_OFF, "stone_pressure_plate", vec![("powered", "false")]);
+    push(crate::block::STONE_PLATE_ON, "stone_pressure_plate", vec![("powered", "true")]);
 
     // Pistão: recolhido/estendido/cabeça × direção. O nosso só gira
     // na horizontal; a cabeça é sempre a curta (encostada na base).
@@ -321,9 +383,21 @@ pub fn block_mappings() -> Vec<BlockMapping> {
 
     // Estações e blocos de forma especial.
     push(CRAFTING_TABLE, "crafting_table", vec![]);
+    push(crate::block::HONEY_BLOCK,"honey_block",vec![]);
+    // LOG/Y legado continua greedy; apenas estados que o jogador cria.
+    for (id,axis) in [(crate::block::OAK_LOG_X,"x"),(crate::block::OAK_LOG_Z,"z")]{
+        push(id,"oak_log",vec![("axis",axis)]);
+    }
+    for (id,axis) in [(crate::block::STRIPPED_OAK_X,"x"),(crate::block::STRIPPED_OAK_Y,"y"),(crate::block::STRIPPED_OAK_Z,"z")]{
+        push(id,"stripped_oak_log",vec![("axis",axis)]);
+    }
+    for (id,axis) in [(crate::block::CHAIN_X,"x"),(crate::block::CHAIN_Y,"y"),(crate::block::CHAIN_Z,"z")]{
+        push(id,"chain",vec![("axis",axis),("waterlogged","false")]);
+    }
     // Fornalha sem estado de direção nosso: frente para o norte,
     // como o modelo sem rotação. Lado/topo param de repetir a frente.
     push(FURNACE, "furnace", vec![("facing", "north"), ("lit", "false")]);
+    push(SMOKER, "smoker", vec![("facing", "north"), ("lit", "false")]);
     push(BOOKSHELF, "bookshelf", vec![]);
     push(ENCHANTING_TABLE, "enchanting_table", vec![]);
     for damage in 0..3u16 {
@@ -351,6 +425,8 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(HOPPER, "hopper", vec![("facing", "down"), ("enabled", "true")]);
     push(CAULDRON, "cauldron", vec![]);
     push(CAULDRON_WATER, "water_cauldron", vec![("level", "3")]);
+    push(CAULDRON_WATER_1, "water_cauldron", vec![("level", "1")]);
+    push(CAULDRON_WATER_2, "water_cauldron", vec![("level", "2")]);
     push(BEACON, "beacon", vec![]);
     push(FARMLAND, "farmland", vec![("moisture", "7")]);
     push(DIRT_PATH, "dirt_path", vec![]);
@@ -419,10 +495,128 @@ pub fn block_mappings() -> Vec<BlockMapping> {
             ],
         );
     }
+    // Vela: quantidade/acesa no blockstate; a cor tinge no meshing
+    // (mapa por posicao), entao o modelo e o da vela sem cor.
+    for count in 1..=4u8 {
+        for lit in [false, true] {
+            push(crate::vela_corda::candle_block(count, lit), "candle", vec![
+                ("candles", match count { 1 => "1", 2 => "2", 3 => "3", _ => "4" }),
+                ("lit", if lit { "true" } else { "false" }),
+                ("waterlogged", "false"),
+            ]);
+        }
+    }
+    // Flores novas: modelo cruzado do arquivo local.
+    for (i, flor) in crate::vela_corda::FLOWERS.iter().enumerate() {
+        push(crate::vela_corda::flower_block(i), flor.asset_id, vec![]);
+    }
     push(LANTERN, "lantern", vec![("hanging", "false")]);
     push(LANTERN_HANGING, "lantern", vec![("hanging", "true")]);
     // Trilho base norte-sul; as outras formas vêm de `rail_shapes`.
     push(RAIL, "rail", vec![("shape", "north_south")]);
+
+    // Jardim pálido completo (jardim_palido): mesmos estados das
+    // famílias de carvalho, com os nomes pálidos/resina. Cerca e
+    // muro de resina ficam no fallback procedural de propósito: os
+    // braços bakeados são os da cerca de carvalho/muro de pedregulho
+    // e misturariam textura; poste+braços próprios usam o tile certo.
+    {
+        use crate::jardim_palido as jp;
+        for (id, axis) in [(jp::PALE_LOG_X, "x"), (jp::PALE_LOG_Z, "z")] {
+            push(id, "pale_oak_log", vec![("axis", axis)]);
+        }
+        for axis in 0..3u8 {
+            push(
+                jp::log_block(true, axis),
+                "stripped_pale_oak_log",
+                vec![("axis", ["x", "y", "z"][axis as usize])],
+            );
+        }
+        for id in jp::DOOR_FIRST.0..jp::DOOR_FIRST.0 + 16 {
+            let block = BlockId(id);
+            let (upper, open, facing) = door_info(block).expect("porta palida");
+            push(
+                block,
+                "pale_oak_door",
+                vec![
+                    ("facing", facing_name(facing ^ 1)),
+                    ("half", if upper { "upper" } else { "lower" }),
+                    ("hinge", "left"),
+                    ("open", if open { "true" } else { "false" }),
+                    ("powered", "false"),
+                ],
+            );
+        }
+        for (block, name, kind) in [
+            (jp::slab(0), "pale_oak_slab", "bottom"),
+            (jp::slab(1), "pale_oak_slab", "top"),
+            (jp::resin_brick_slab(0), "resin_brick_slab", "bottom"),
+            (jp::resin_brick_slab(1), "resin_brick_slab", "top"),
+        ] {
+            push(block, name, vec![("type", kind)]);
+        }
+        for facing in 0..4u8 {
+            for (block, name) in [
+                (jp::stairs(facing), "pale_oak_stairs"),
+                (jp::resin_brick_stairs(facing), "resin_brick_stairs"),
+            ] {
+                push(
+                    block,
+                    name,
+                    vec![
+                        ("facing", facing_name(facing)),
+                        ("half", "bottom"),
+                        ("shape", "straight"),
+                    ],
+                );
+            }
+        }
+        for id in jp::GATE_CLOSED_FIRST.0..jp::GATE_OPEN_FIRST.0 + 4 {
+            let block = BlockId(id);
+            let (open, facing) = gate_info(block).expect("portao palido");
+            push(
+                block,
+                "pale_oak_fence_gate",
+                vec![
+                    ("facing", facing_name(facing)),
+                    ("in_wall", "false"),
+                    ("open", if open { "true" } else { "false" }),
+                ],
+            );
+        }
+        for id in jp::TRAPDOOR_FIRST.0..jp::TRAPDOOR_FIRST.0 + 16 {
+            let block = BlockId(id);
+            let (top, open, facing) = trapdoor_info(block).expect("alcapao palido");
+            push(
+                block,
+                "pale_oak_trapdoor",
+                vec![
+                    ("facing", facing_name(facing ^ 1)),
+                    ("half", if top { "top" } else { "bottom" }),
+                    ("open", if open { "true" } else { "false" }),
+                ],
+            );
+        }
+        push(jp::BUTTON_OFF, "pale_oak_button", vec![("face", "floor"), ("facing", "north"), ("powered", "false")]);
+        push(jp::BUTTON_ON, "pale_oak_button", vec![("face", "floor"), ("facing", "north"), ("powered", "true")]);
+        push(jp::PLATE_OFF, "pale_oak_pressure_plate", vec![("powered", "false")]);
+        push(jp::PLATE_ON, "pale_oak_pressure_plate", vec![("powered", "true")]);
+        // Aglomerado de uma face só: multiface com a face do apoio.
+        for dir in 0..6u8 {
+            let face = ["north", "south", "east", "west", "up", "down"][dir as usize];
+            let mut state: Vec<(&'static str, &'static str)> = ["north", "south", "east", "west", "up", "down"]
+                .into_iter()
+                .map(|f| (f, if f == face { "true" } else { "false" }))
+                .collect();
+            state.push(("waterlogged", "false"));
+            push(jp::resin_clump(dir), "resin_clump", state);
+        }
+        push(jp::HANGING_MOSS, "pale_hanging_moss", vec![("tip", "false")]);
+        push(jp::MOSS_CARPET, "pale_moss_carpet", vec![]);
+        push(jp::EYEBLOSSOM_CLOSED, "closed_eyeblossom", vec![]);
+        push(jp::EYEBLOSSOM_OPEN, "open_eyeblossom", vec![]);
+        push(jp::SAPLING, "pale_oak_sapling", vec![]);
+    }
 
     out
 }
@@ -615,7 +809,7 @@ fn shade_for_normal(normal: [f32; 3], shade: bool) -> f32 {
 
 /// Rotaciona ponto ao redor de um eixo (graus, regra da mão direita
 /// no sistema x=leste, y=cima, z=sul).
-fn rotate_axis(point: [f32; 3], origin: [f32; 3], axis: usize, degrees: f32) -> [f32; 3] {
+pub(crate) fn rotate_axis(point: [f32; 3], origin: [f32; 3], axis: usize, degrees: f32) -> [f32; 3] {
     let (sin, cos) = degrees.to_radians().sin_cos();
     let p = [
         point[0] - origin[0],
@@ -744,6 +938,14 @@ fn rotate_uv(uv: [[f32; 2]; 4], degrees: i32) -> [[f32; 2]; 4] {
 /// Converte os elements resolvidos em quads bakeados (sem rotação
 /// de blockstate ainda). Erro = conversão incompleta (fallback).
 fn elements_to_quads(model: &ResolvedModel) -> Result<Vec<BakedQuad>, String> {
+    elements_to_quads_with(model, tile_for_texture_path, false)
+}
+
+fn elements_to_quads_with(
+    model: &ResolvedModel,
+    mut texture_index: impl FnMut(&str) -> Option<u16>,
+    inventory: bool,
+) -> Result<Vec<BakedQuad>, String> {
     let mut quads = Vec::new();
     for element in &model.elements {
         let from = json_vec3(element.get("from")).ok_or("element sem from valido")?;
@@ -783,7 +985,7 @@ fn elements_to_quads(model: &ResolvedModel) -> Result<Vec<BakedQuad>, String> {
                 .and_then(Json::as_str)
                 .ok_or("face sem texture")?;
             let texture_path = resolve_texture(&model.textures, texture_ref)?;
-            let tile = tile_for_texture_path(&texture_path)
+            let tile = texture_index(&texture_path)
                 .ok_or_else(|| format!("textura {texture_path} sem tile nosso"))?;
             let uv = match face.get("uv").and_then(Json::as_arr) {
                 Some(arr) if arr.len() == 4 => {
@@ -802,7 +1004,11 @@ fn elements_to_quads(model: &ResolvedModel) -> Result<Vec<BakedQuad>, String> {
             if uv_rotation % 90 != 0 {
                 return Err("rotacao de uv nao multipla de 90".into());
             }
-            uvs = rotate_uv(uvs, uv_rotation);
+            if inventory {
+                uvs.rotate_left((uv_rotation.rem_euclid(360) / 90) as usize);
+            } else {
+                uvs = rotate_uv(uvs, uv_rotation);
+            }
             let mut normal = [0.0f32; 3];
             normal[axis] = sign as f32;
             // Cullface só vale sem rotação de element (com rotação a
@@ -874,6 +1080,40 @@ fn elements_to_quads(model: &ResolvedModel) -> Result<Vec<BakedQuad>, String> {
         return Err("modelo sem nenhum quad".into());
     }
     Ok(quads)
+}
+
+/// GUI effective (rotation, translation, scale) + geometry. The desktop
+/// renderer supplies a private index of source PNGs, not world-atlas tiles.
+pub(crate) fn inventory_geometry(
+    models: &HashMap<String, Json>,
+    reference: &str,
+    texture_index: impl FnMut(&str) -> Option<u16>,
+) -> Option<(Vec<BakedQuad>, [[f32; 3]; 3])> {
+    let model = resolve_model(models, reference, &HashMap::new()).ok()?;
+    let mut gui = [[0.; 3], [0.; 3], [1.; 3]];
+    let mut current = reference;
+    for _ in 0..MAX_PARENT_DEPTH {
+        let json = models.get(strip_namespace(current)?)?;
+        if let Some(display) = json.get("display").and_then(|v| v.get("gui")) {
+            for (i, key) in ["rotation", "translation", "scale"].into_iter().enumerate() {
+                if let Some(v) = display.get(key) {
+                    let vec = json_vec3(Some(v))?;
+                    if !vec.iter().all(|v| v.is_finite()) { return None; }
+                    gui[i] = match i {
+                        1 => vec.map(|n| n.clamp(-80.,80.)/16.),
+                        2 => vec.map(|n| n.clamp(-4.,4.)),
+                        _ => vec,
+                    };
+                }
+            }
+            break;
+        }
+        match json.get("parent").and_then(Json::as_str) {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    Some((elements_to_quads_with(&model, texture_index, true).ok()?, gui))
 }
 
 /// Aplica rotação de blockstate (x/y em múltiplos de 90 ao redor do
@@ -1066,6 +1306,30 @@ fn select_applied(
 // Bake completo a partir dos arquivos crus
 // ------------------------------------------------------------------
 
+/// Modelos que o fallback de inventário precisa ler da mesma fonte
+/// local, reaproveitando a seleção dos estados feita pelo mundo.
+pub(crate) fn inventory_block_references(blockstate: &Json, state: &[(&str, &str)])
+    -> Option<Vec<String>>
+{
+    Some(select_applied(blockstate,state).ok()?.into_iter().map(|a| a.model).collect())
+}
+
+pub(crate) fn inventory_block_geometry(
+    blockstate: &Json, state: &[(&str, &str)], models: &HashMap<String, Json>,
+    mut tile: impl FnMut(&str) -> Option<u16>,
+) -> Option<Vec<BakedQuad>> {
+    let overrides = HashMap::new();
+    let mut quads = Vec::new();
+    for application in select_applied(blockstate,state).ok()? {
+        let model = resolve_model(models,&application.model,&overrides).ok()?;
+        let mut part = elements_to_quads_with(&model,&mut tile,false).ok()?;
+        apply_blockstate_rotation(&mut part,application.x,application.y,application.uvlock);
+        quads.extend(part);
+        if quads.len() > MAX_QUADS_PER_BLOCK { return None; }
+    }
+    (!quads.is_empty()).then_some(quads)
+}
+
 /// Nomes de blockstate/modelo de que o bake precisa, para a leitura
 /// da fonte extrair só o necessário (não os 3.894 modelos).
 /// Devolve (blockstates, modelos-semente): os pais são descobertos
@@ -1079,6 +1343,13 @@ pub fn needed_blockstates() -> Vec<&'static str> {
     names.dedup();
     names
 }
+
+/// Modelos dedicados dos dois itens no Java 1.21.1. O bloco colocado
+/// carrega multipart por vizinho e não substitui estes modelos.
+pub(crate) const CONNECTOR_DROP_MODELS: [&str; 2] = ["item/oak_fence", "item/cobblestone_wall"];
+pub(crate) const ITEM_FRAME_MODEL:&str="block/item_frame";
+pub(crate) const GLOW_FRAME_MODEL:&str="block/glow_item_frame";
+pub(crate) const MAX_CONNECTOR_DROP_QUADS: usize = 36;
 
 /// Bakeia todos os blocos do mapa a partir dos JSON crus:
 /// `blockstates` por nome (`oak_door`), `models` por caminho
@@ -1119,7 +1390,16 @@ pub fn bake_models(
             for application in applied {
                 let resolved = resolve_model(models, &application.model, &no_overrides)?;
                 let mut part = elements_to_quads(&resolved)?;
-                apply_blockstate_rotation(&mut part, application.x, application.y, application.uvlock);
+                if matches!(mapping.blockstate,"chain"|"oak_log"|"stripped_oak_log"){
+                    // Pillar/chain: inclina o eixo Y pelo X, e então
+                    // orienta horizontal pelo Y. O caminho legado Y→X
+                    // fazia axis=x (90,90) aparecer com o corpo em Z.
+                    // Não mexemos nos modelos já aprovados de outros blocos.
+                    apply_blockstate_rotation(&mut part,application.x,0,false);
+                    apply_blockstate_rotation(&mut part,0,application.y,application.uvlock);
+                }else{
+                    apply_blockstate_rotation(&mut part, application.x, application.y, application.uvlock);
+                }
                 quads.extend(part);
             }
             if quads.len() > MAX_QUADS_PER_BLOCK {
@@ -1143,6 +1423,27 @@ pub fn bake_models(
             }
         }
     }
+    // OPEN é uma variante visual, não um novo BlockId serializável.
+    // Só aceitamos se o estado fechado também converteu; mantém os
+    // critérios de culling/skip do cubo e fallback fechado.
+    if let Some(state)=blockstates.get("barrel"){
+        for i in 0..6 {
+            let f=crate::barrel::Facing(i);
+            if !bake.has_model(f.id()){continue;}
+            let result=(||->Result<Vec<BakedQuad>,String>{
+                let mut quads=Vec::new();
+                for app in select_applied(state,&[("facing",f.name()),("open","true")])?{
+                    let model=resolve_model(models,&app.model,&no_overrides)?;
+                    let mut part=elements_to_quads(&model)?;
+                    apply_blockstate_rotation(&mut part,app.x,app.y,app.uvlock);
+                    quads.extend(part);
+                }
+                if quads.len()>MAX_QUADS_PER_BLOCK || !quads.iter().any(|q|q.tile==crate::texture::TILE_BARREL_OPEN){return Err("modelo aberto sem tampa local".into());}
+                Ok(quads)
+            })();
+            if let Ok(quads)=result{bake.barrel_open[i as usize]=Some(quads);}
+        }
+    }
     // Braços do fio: modelo lateral do multipart, girado para cada
     // direção. `#line` é injetado (o vanilla faz isso por código).
     bake.wire_arms = bake_wire_arms(models).ok();
@@ -1161,6 +1462,23 @@ pub fn bake_models(
             }
         }
     }
+    for (index, model) in CONNECTOR_DROP_MODELS.into_iter().enumerate() {
+        if let Ok(baked) = resolve_model(models, model, &no_overrides)
+            .and_then(|resolved| elements_to_quads(&resolved))
+        {
+            if !baked.is_empty() && baked.len() <= MAX_CONNECTOR_DROP_QUADS {
+                bake.quads_total += baked.len();
+                bake.connector_drops[index] = baked;
+            }
+        }
+    }
+    if let Ok(quads)=bake_item_frame(models){
+        bake.quads_total+=quads.len();
+        bake.item_frame=quads;
+    }
+    if let Ok(quads)=bake_frame_variant(models,GLOW_FRAME_MODEL,crate::texture::TILE_GLOW_FRAME_BACK){
+        bake.quads_total+=quads.len();bake.glow_frame=quads;
+    }
     bake.rail_shapes = blockstates
         .get("rail")
         .and_then(|blockstate| bake_rail_shapes(blockstate, models).ok());
@@ -1174,6 +1492,49 @@ pub fn bake_models(
         }
     }
     bake
+}
+
+/// Resolve a moldura inteira pelo parent local. O lado revestido de
+/// couro identifica a normal para fora; não presume a orientação Z
+/// do arquivo. Mantém UVs/medidas, mas centraliza no AABB da entidade.
+fn bake_item_frame(models:&HashMap<String,Json>)->Result<Vec<BakedQuad>,String>{
+    bake_frame_variant(models,ITEM_FRAME_MODEL,crate::texture::TILE_ITEM_FRAME_BACK)
+}
+fn bake_frame_variant(models:&HashMap<String,Json>,key:&str,back_tile:u16)->Result<Vec<BakedQuad>,String>{
+    let resolved=resolve_model(models,key,&HashMap::new())?;
+    let mut quads=elements_to_quads(&resolved)?;
+    if quads.is_empty()||quads.len()>MAX_QUADS_PER_BLOCK{return Err("geometria de moldura inválida".into());}
+    let mut min=[f32::INFINITY;3];let mut max=[f32::NEG_INFINITY;3];
+    for q in &quads{
+        for p in q.corners{
+            for axis in 0..3{
+                if !p[axis].is_finite(){return Err("vértice de moldura inválido".into());}
+                min[axis]=min[axis].min(p[axis]);max[axis]=max[axis].max(p[axis]);
+            }
+        }
+    }
+    if max[0]-min[0]>1.0||max[1]-min[1]>1.0||max[2]-min[2]>0.25{
+        return Err("moldura sem plano reconhecido".into());
+    }
+    let mut front=0.;let mut inset=f32::NEG_INFINITY;
+    for q in quads.iter().filter(|q|q.tile==back_tile&&q.normal[2].abs()>0.99){
+        let sign=q.normal[2].signum();
+        let depth=if sign>0.{max[2]-q.corners[0][2]}else{q.corners[0][2]-min[2]};
+        // Se a textura cobre ambos os lados, a frente é o fundo
+        // recuado em relação ao aro, não a face externa do suporte.
+        if depth>inset+1e-6{front=sign;inset=depth;}
+        else if (depth-inset).abs()<=1e-6&&front!=sign{front=0.;}
+    }
+    if front==0.{return Err("sem face frontal inequívoca do couro".into());}
+    let center_x=(min[0]+max[0])*0.5;let center_y=(min[1]+max[1])*0.5;
+    let back=if front>0.{min[2]}else{max[2]};
+    for q in &mut quads{
+        for p in &mut q.corners{
+            *p=[front*(p[0]-center_x),p[1]-center_y,front*(p[2]-back)-1./32.];
+        }
+        q.normal=[front*q.normal[0],q.normal[1],front*q.normal[2]];
+    }
+    Ok(quads)
 }
 
 /// Gira um modelo lateral (braço norte) para as 4 direções, na
@@ -1276,5 +1637,50 @@ mod tests {
         assert_eq!(quads.len(), 6);
         assert!(quads.iter().all(|q| q.tile == crate::texture::TILE_STONE));
         assert!(quads.iter().all(|q| q.cull.is_some()));
+    }
+}
+
+#[cfg(test)]
+mod frame_local_bake_test{
+    use super::*;
+    #[test]
+    fn moldura_modelo_parent_local_preserva_medidas_uv_e_texturas(){
+        let child=crate::vanilla_data::parse_json(br#"{"parent":"minecraft:block/fixture_frame","textures":{"wood":"minecraft:block/birch_planks","back":"minecraft:block/item_frame"}}"#).unwrap();
+        // Fixture criada para este teste; não é o JSON da Mojang.
+        let parent=crate::vanilla_data::parse_json(br##"{"elements":[{"from":[3,4,12],"to":[13,12,14],"faces":{"south":{"texture":"#back","uv":[2,3,12,11]},"north":{"texture":"#wood"}}}]}"##).unwrap();
+        let mut models=HashMap::from([(ITEM_FRAME_MODEL.to_string(),child),("block/fixture_frame".into(),parent)]);
+        let quads=bake_item_frame(&models).unwrap();
+        assert_eq!(quads.len(),2);
+        let front=quads.iter().find(|q|q.tile==crate::texture::TILE_ITEM_FRAME_BACK).unwrap();
+        assert_eq!(front.normal,[0.,0.,1.]);
+        assert!(front.corners.iter().all(|p|p[2]==0.09375));
+        assert!(front.uv.iter().any(|uv|uv[0]==2./16.));
+        assert!(front.uv.iter().any(|uv|uv[0]==12./16.));
+        assert_eq!(quads.iter().filter(|q|q.tile==crate::texture::TILE_ITEM_FRAME_WOOD).count(),1);
+        let bake=bake_models(&HashMap::new(),&models,0);
+        assert_eq!(bake.item_frame(),Some(quads.as_slice()));
+        models.remove("block/fixture_frame");
+        assert!(bake_item_frame(&models).is_err());
+        assert!(bake_models(&HashMap::new(),&models,0).item_frame().is_none());
+        println!("GENERAL_FRAME_LOCAL_MODEL_OK quads=2 parent=1 uv=1 missing_fallback=1");
+    }
+}
+
+#[cfg(test)]
+mod glow_model_tests{
+    use super::*;
+    #[test]
+    fn glow_and_normal_bake_same_parent_different_local_texture(){
+        let parent=crate::vanilla_data::parse_json(br##"{"elements":[{"from":[3,4,12],"to":[13,12,14],"faces":{"south":{"texture":"#back","uv":[2,3,12,11]},"north":{"texture":"#wood"}}}]}"##).unwrap();
+        let normal=crate::vanilla_data::parse_json(br#"{"parent":"minecraft:block/fixture_frame","textures":{"wood":"minecraft:block/birch_planks","back":"minecraft:block/item_frame"}}"#).unwrap();
+        let glow=crate::vanilla_data::parse_json(br#"{"parent":"minecraft:block/fixture_frame","textures":{"wood":"minecraft:block/birch_planks","back":"minecraft:block/glow_item_frame"}}"#).unwrap();
+        let models=HashMap::from([(ITEM_FRAME_MODEL.to_string(),normal),(GLOW_FRAME_MODEL.to_string(),glow),("block/fixture_frame".into(),parent)]);
+        let baked=bake_models(&HashMap::new(),&models,0);
+        let a=baked.item_frame().unwrap();let b=baked.glow_frame().unwrap();
+        assert_eq!(a.len(),2);assert_eq!(b.len(),2);
+        assert!(a.iter().zip(b).any(|(a,b)|a.tile!=b.tile));
+        for (a,b) in a.iter().zip(b){assert_eq!(a.corners,b.corners);assert_eq!(a.uv,b.uv);}
+        assert!(b.iter().any(|q|q.tile==crate::texture::TILE_GLOW_FRAME_BACK));
+        println!("GLOW_FRAME_LOCAL_MODEL_OK parent=1 variants=2 quads=2 uv_equal=1");
     }
 }
