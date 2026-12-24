@@ -3715,7 +3715,7 @@ mod natural_spring_menu_tests {
             assert_eq!(x.0,y.0,"histórico real do tick {tick}");
             assert!(y.0.iter().all(|(p,_)|!footprint.contains_key(p)));
             changes+=x.0.len();ticks=tick+1;
-            assert!(legacy.fluids.spring_probe_same_pending(&trial.fluids,&legacy.world,&trial.world));
+            assert!(legacy.fluids.qa_same_fluid_pending(&trial.fluids,&legacy.world,&trial.world),"fila fluido tick {tick}");
             for (i,(prior,light,frame,n,after)) in [(x.1,x.2,x.3,x.4,legacy.fluids.light_backlog()),(y.1,y.2,y.3,y.4,trial.fluids.light_backlog())].into_iter().enumerate(){
                 peaks[i]=peaks[i].max(prior).max(after);notices[i]+=n;frame_times[i].push(frame);
                 if prior>0{times[i].push(light);over[i]+=usize::from(light>0.5);}
@@ -3723,6 +3723,7 @@ mod natural_spring_menu_tests {
             if tick>=late.len()*5&&legacy.fluids.spring_probe_quiescent()&&trial.fluids.spring_probe_quiescent()&&legacy.fluids.light_backlog()==0&&trial.fluids.light_backlog()==0{settled=true;break;}
         }
         assert!(settled,"backlog final: {:?} {:?}",legacy.fluids.light_backlog(),trial.fluids.light_backlog());
+        assert!(legacy.fluids.spring_probe_same_pending(&trial.fluids,&legacy.world,&trial.world));
         assert!(changes>0&&notices[0]>0&&notices[1]>0);assert_eq!(trial.world.chunk_count(),169);
         assert_eq!(legacy.world.chunk_count(),trial.world.chunk_count());
         for (&p,&id) in &footprint{assert_eq!(trial.world.get_block(p),id);}

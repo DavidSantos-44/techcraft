@@ -319,6 +319,14 @@ impl FluidSystem {
     /// cursores de retomada, além da mesma fila de luz vazia.
     #[cfg(all(test, feature = "qa-spring-probe"))]
     pub(crate) fn spring_probe_same_pending(&self,other:&Self,world:&World,other_world:&World)->bool {
+        self.qa_same_fluid_pending(other,world,other_world)
+            && self.light_backlog()==0 && other.light_backlog()==0
+    }
+
+    // Fila de fluidos exata durante relight ainda ativo; a prova anterior
+    // mantém o requisito adicional de luz zerada.
+    #[cfg(all(test, feature = "qa-spring-probe"))]
+    pub(crate) fn qa_same_fluid_pending(&self,other:&Self,world:&World,other_world:&World)->bool {
         self.tick_count==other.tick_count && self.accumulator.to_bits()==other.accumulator.to_bits()
             && self.queue.len()==other.queue.len()
             && self.queue.iter().zip(&other.queue).all(|(&(p,a),&(q,b))|
@@ -331,7 +339,6 @@ impl FluidSystem {
             })
             && self.explicit_edge_edits==other.explicit_edge_edits
             && self.awaiting_edge_edits==other.awaiting_edge_edits
-            && self.light_backlog()==0 && other.light_backlog()==0
     }
 
     /// Backlog do relight em unidades chunk-fase (2 por chunk:
