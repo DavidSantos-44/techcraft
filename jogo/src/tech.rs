@@ -616,6 +616,7 @@ pub struct TechTickReport {
     pub budget_exhausted: bool,
     /// Posições de bloco alteradas (fluido colocado/removido): remesh.
     pub changed_blocks: Vec<IVec3>,
+    pub changed_inventories: Vec<IVec3>,
 }
 
 /// Estado tech de uma dimensão: máquinas e conduítes por posição.
@@ -704,6 +705,28 @@ impl TechState {
         registry: &ItemRegistry,
     ) -> TechTickReport {
         self.tick_with_budget(world, chests, furnaces, dt, registry, DEFAULT_NODE_BUDGET)
+    }
+
+    /// No mundo QA só o funil físico está ligado. As outras rotas
+    /// não podem transportar componentes de caixa até serem auditadas.
+    pub(crate) fn tick_shulker_qa(
+        &mut self,world:&mut World,chests:&mut HashMap<IVec3,ChestState>,
+        boxes:&mut crate::shulker_box::ShulkerBoxes,dt:f32,items:&ItemRegistry,
+        active:impl Fn(crate::chunk::ChunkPos)->bool,
+    ) -> TechTickReport {
+        let mut report=TechTickReport::default();
+        if !dt.is_finite() || dt<=0. {return report;}
+        self.accumulator+=dt.min(0.25);
+        let mut ticks=0;
+        while self.accumulator>=TECH_TICK_SECS && ticks<4 {
+            self.accumulator-=TECH_TICK_SECS;
+            ticks+=1;
+            let moved=self.kinetic.tick_shulker_hoppers(world,chests,boxes,items,&active,&mut report.changed_inventories);
+            report.items_moved+=moved;
+            report.kinetic.items_moved+=moved;
+        }
+        if ticks==4 {self.accumulator=0.;}
+        report
     }
 
     pub fn tick_with_budget(
@@ -1065,7 +1088,7 @@ impl TechState {
                             if back.mode.can_extract() && back.accepts(buffer.item) {
                                 let room = match other.item_buffer {
                                     None => per_op,
-                                    Some(existing) if existing.item == buffer.item => {
+                                    Some(existing) if existing.item == buffer.item&&existing.hive_payload.is_none()&&buffer.hive_payload.is_none() => {
                                         (registry.max_stack(buffer.item)
                                             .saturating_sub(existing.count))
                                         .min(per_op)
@@ -1120,6 +1143,7 @@ impl TechState {
                     }
                     // Endpoint de inventário (baú/fornalha/máquina).
                     let amount = insert_into_endpoint(
+                        world,
                         target,
                         buffer,
                         per_op,
@@ -1143,6 +1167,7 @@ impl TechState {
             // Puxa de um vizinho se o buffer tem espaço.
             let buffer_room = match conduit.item_buffer {
                 None => per_op,
+                Some(existing) if crate::hive_bundle::hive_item(existing.item)=>0,
                 Some(existing) => registry
                     .max_stack(existing.item)
                     .saturating_sub(existing.count)
@@ -1327,6 +1352,7 @@ impl std::ops::Neg for IVec3 {
 /// gerador. Devolve quantos entraram (0 = nada, sem perder item).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn insert_into_endpoint(
+    world: &World,
     target: IVec3,
     stack: ItemStack,
     max: u8,
@@ -1341,7 +1367,8 @@ pub(crate) fn insert_into_endpoint(
         return offer.count - leftover.map(|l| l.count).unwrap_or(0);
     }
     if let Some(furnace) = furnaces.get_mut(&target) {
-        let slot = if smelt_recipe(stack.item).is_some() {
+        let kind = crate::furnace::FurnaceKind::from_block(world.get_block(target)).unwrap_or_default();
+        let slot = if kind.recipe(stack.item).is_some() {
             &mut furnace.input
         } else if is_fuel(stack.item) {
             &mut furnace.fuel
@@ -1373,7 +1400,7 @@ pub fn insert_into_slot(
             *slot = Some(offer);
             offer.count
         }
-        Some(existing) if existing.item == offer.item && existing.durability.is_none() => {
+        Some(existing) if existing.item == offer.item && existing.durability.is_none()&&existing.hive_payload.is_none()&&offer.hive_payload.is_none() => {
             let moved = registry
                 .max_stack(offer.item)
                 .saturating_sub(existing.count)
