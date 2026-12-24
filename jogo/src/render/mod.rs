@@ -10954,6 +10954,57 @@ impl App {
         }
     }
 
+    // O mesmo trecho de update é acessível à bancada headless: nenhuma
+    // alteração de solver, orçamento, ordem de avisos ou modo comum.
+    #[inline]
+    fn tick_fluid_app(&mut self, dt:f32)->Vec<IVec3>{
+        let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
+        let changed = fluids.tick(&mut self.world, dt.min(0.1));
+        // Planta quebrada pela água dropa pelo loot existente.
+        let broken_plants = fluids.take_broken_plants();
+        self.fluids = fluids;
+        if self.survival.mode == GameMode::Survival {
+            for (pos, id) in broken_plants {
+                let def = *self.world.registry.get(id);
+                for stack in block_drops(id, &def, pos, None, &self.items, None, false) {
+                    self.drops.push(DroppedItem::from_block(stack, pos));
+                }
+            }
+        }
+        for &pos in &changed {
+            self.queue_affected(pos);
+            self.redstone.notify(pos);
+            self.pop_unsupported(pos);
+        }
+        changed
+    }
+
+    #[inline]
+    fn relight_fluid_app(&mut self)->Vec<ChunkPos>{
+        // Relight do fluido fora do tick, com orçamento por
+        // frame: chunk que terminou pede remesh com a luz nova.
+        // Roda todo frame (não só com mudança) para o backlog
+        // drenar entre um espalhamento e outro.
+        let center = ChunkPos::from_world(
+            self.player.pos.x.floor() as i32,
+            self.player.pos.z.floor() as i32,
+        );
+        let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
+        let relit = if self.relight_legacy_mesh {
+            fluids.process_light_legacy_mesh(&mut self.world, Some(center))
+        } else {
+            fluids.process_light(&mut self.world, Some(center))
+        };
+        self.fluids = fluids;
+        if let Some(probe) = &mut self.snapshot_probe {
+            probe.records_relight(relit.len());
+        }
+        for &pos in &relit {
+            self.queue_chunk_and_neighbors(pos);
+        }
+        relit
+    }
+
     fn update(&mut self, dt: f32) {
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
@@ -11802,49 +11853,9 @@ impl App {
             self.queue_affected_many(&changed);
         }
         self.tick_falling(dt);
-        // Fluidos: fila com orçamento; célula que mudou pede remesh,
-        // avisa redstone e pode derrubar planta sem apoio.
-        {
-            let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
-            let changed = fluids.tick(&mut self.world, dt.min(0.1));
-            // Planta quebrada pela água dropa pelo loot existente.
-            let broken_plants = fluids.take_broken_plants();
-            self.fluids = fluids;
-            if self.survival.mode == GameMode::Survival {
-                for (pos, id) in broken_plants {
-                    let def = *self.world.registry.get(id);
-                    for stack in block_drops(id, &def, pos, None, &self.items, None, false) {
-                        self.drops.push(DroppedItem::from_block(stack, pos));
-                    }
-                }
-            }
-            for pos in changed {
-                self.queue_affected(pos);
-                self.redstone.notify(pos);
-                self.pop_unsupported(pos);
-            }
-            // Relight do fluido fora do tick, com orçamento por
-            // frame: chunk que terminou pede remesh com a luz nova.
-            // Roda todo frame (não só com mudança) para o backlog
-            // drenar entre um espalhamento e outro.
-            let center = ChunkPos::from_world(
-                self.player.pos.x.floor() as i32,
-                self.player.pos.z.floor() as i32,
-            );
-            let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
-            let relit = if self.relight_legacy_mesh {
-                fluids.process_light_legacy_mesh(&mut self.world, Some(center))
-            } else {
-                fluids.process_light(&mut self.world, Some(center))
-            };
-            self.fluids = fluids;
-            if let Some(probe) = &mut self.snapshot_probe {
-                probe.records_relight(relit.len());
-            }
-            for pos in relit {
-                self.queue_chunk_and_neighbors(pos);
-            }
-        }
+        // Fluidos e relight: mesmos avisos e orçamento por frame.
+        self.tick_fluid_app(dt);
+        self.relight_fluid_app();
         // Agricultura: random tick ao redor do jogador (principal e infernal,
         // onde a verruga cresce na areia de almas).
         self.farm_timer += dt;

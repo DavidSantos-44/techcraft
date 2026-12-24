@@ -767,3 +767,6 @@ mod closure_seed7 {
 #[cfg(all(test,feature="experimental-natural-springs"))]
 #[path="spring_issue152_fixture.rs"]
 mod spring_issue152_fixture;
+
+#[cfg(all(test,feature="experimental-natural-springs"))]
+pub(crate) use spring_issue152_fixture::qa_issue152_app_inputs;

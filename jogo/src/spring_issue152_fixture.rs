@@ -342,3 +342,23 @@ fn compare_real_arrivals_probe(
     Ok(())
 }
 
+
+/// Fixture App: duas reaberturas independentes do mesmo save de seed7,
+/// até os cursores do codec; os chunks tardios são os mesmos da matriz.
+#[cfg(test)]
+pub(crate) fn qa_issue152_app_inputs()->(World,World,Vec<ChunkPos>,Vec<(ChunkPos,Arc<Chunk>)>,HashMap<IVec3,BlockId>,ChunkPos){
+    let r=reference();let prime=r.center.offset(0,4);
+    let initial:Vec<_>=(-2..=2).flat_map(|dz|(-2..=2).map(move |dx|prime.offset(dx,dz))).collect();
+    let mut late:Vec<_>=r.prepared.keys().copied().filter(|p|!initial.contains(p)).collect();
+    late.sort_unstable_by_key(|p|(p.chebyshev(prime),p.dist2(prime),p.x,p.z));late.reverse();
+    let edited:Vec<_>=r.prepared.values().filter(|c|c.edited).map(|c|c.as_ref().clone()).collect();
+    let archive=world_to_bytes(&World::spring_probe_from_chunks(7,edited));
+    let open=||{
+        let mut w=world_from_bytes(&archive).unwrap();
+        for &p in &initial{if !w.contains_chunk(p){w.insert_chunk(r.prepared[&p].as_ref().clone());}}
+        w
+    };
+    let a=open();let b=open();
+    let late=late.into_iter().map(|p|(p,Arc::clone(&r.prepared[&p]))).collect();
+    (a,b,initial,late,r.footprint,prime)
+}

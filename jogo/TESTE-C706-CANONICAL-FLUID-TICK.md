@@ -1,0 +1,3 @@
+# QA de fluido/relight no App, seed7
+
+Pai exato 5fcb76f9f2346f107f41b92c009e38947f03a0fa e gate 51517557530 verde Win/Linux, matriz 55/55. Extrai os mesmos dois blocos de App::update para funções compartilhadas, com os mesmos efeitos, ordem e orçamento 0,5 ms. Apenas a bancada ativa canonical cfg(test). Dois App reais headless, save em memória reaberto pelo codec, seed7 cold reverse, 169 residentes, fluxo e ordem de eventos idênticos, compara buffers integrais canônicos contra cópia relight descartável. Meshing callbacks reais; não desenha GPU. P50/P95/máximo e contagem >0,5ms na fila ativa, frame fluido+relight, backlog. Se P95 >0,5ms é veto de timing mesmo com teste de correção verde. Nenhuma ativação normal, mudança de solver, pacote ou main.
