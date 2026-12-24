@@ -1,0 +1,119 @@
+# Adds the separately verified Astra stage to a disposable, already
+# assembled base package. It never releases or uploads a package.
+# The caller must build both executables from the same SourceCommit.
+function Join-AstraPreviewStage(
+    [string]$BasePackage,[string]$AstraStage,[string]$QaExe,
+    [string]$DualLauncherDir,[string]$OutputRoot,[string]$SourceCommit
+) {
+    $ErrorActionPreference='Stop'
+    if($SourceCommit -cnotmatch '^[a-f0-9]{40}$'){throw 'Exact source commit required'}
+    if(Test-Path -LiteralPath $OutputRoot){throw 'Output exists; no overwrite'}
+    $base=Get-Item -LiteralPath $BasePackage -Force
+    $stage=Get-Item -LiteralPath $AstraStage -Force
+    $launcher=Get-Item -LiteralPath $DualLauncherDir -Force
+    foreach($d in @($base,$stage,$launcher)){
+        if(-not $d.PSIsContainer -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Invalid input root'}
+    }
+    $dest=[IO.Path]::GetFullPath($OutputRoot)
+    foreach($d in @($base,$stage,$launcher)){
+        if($dest.StartsWith($d.FullName.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Output inside input root'}
+    }
+    $allBase=@(Get-ChildItem -LiteralPath $base.FullName -Recurse -Force)
+    if($allBase|Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){throw 'Base reparse point'}
+    $baseFiles=@($allBase|Where-Object{-not $_.PSIsContainer})
+    $baseHashes=@{}
+    foreach($f in $baseFiles){
+        $rel=[IO.Path]::GetRelativePath($base.FullName,$f.FullName).Replace('\','/')
+        if($rel -cnotmatch '\.(exe|cmd|ps1|txt|json|cfg|dvxl)$'){throw "Unexpected base package file $rel"}
+        $baseHashes[$rel]=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    $normalRel='TechCraft-Visual-B.exe'
+    $identityRel='previa-manifesto.json'
+    $qaRel='TechCraft-QA.exe'
+    $overwrites=@('Jogar-Geral.ps1','Liga-Raiz-Geral.ps1',$identityRel,'LEIA-TESTE.txt')
+    foreach($rel in @($normalRel,$identityRel,'qa-end-nativo/atualizador.txt')+$overwrites){
+        if(-not $baseHashes.ContainsKey($rel)){throw "Missing base file $rel"}
+    }
+    if($baseHashes.ContainsKey($qaRel)){throw 'Base already contains QA executable'}
+    $identity=Get-Content -LiteralPath (Join-Path $base.FullName $identityRel) -Raw|ConvertFrom-Json -AsHashtable
+    if($identity.ContainsKey('sha256_qa') -or [string]$identity.fonte -cne $SourceCommit -or
+        ([string]$identity.sha256).ToLowerInvariant() -cne $baseHashes[$normalRel]){throw 'Base identity mismatch'}
+    if((Get-Content -LiteralPath (Join-Path $base.FullName 'qa-end-nativo/atualizador.txt') -Raw).Trim() -cne 'off'){throw 'Updater must be off'}
+    $qa=Get-Item -LiteralPath $QaExe -Force
+    if($qa.PSIsContainer -or ($qa.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $qa.Length -eq 0){throw 'Invalid QA executable'}
+    $qaHash=(Get-FileHash -LiteralPath $qa.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    if($qaHash -ceq $baseHashes[$normalRel]){throw 'Normal and QA executables must be distinct'}
+
+    $expected=@('qa-astra-root.txt','qa-end-procedural.txt')
+    foreach($slug in @('qa-camara-da-patina','qa-cidade-do-silencio','qa-end-procedural')){
+        $expected+=@("mundos/$slug/meta.cfg","mundos/$slug/mundo.dvxl")
+    }
+    $stageManifest=Join-Path $stage.FullName 'astra-manifest.sha256'
+    $stageAll=@(Get-ChildItem -LiteralPath $stage.FullName -Recurse -Force)
+    if($stageAll|Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){throw 'Stage reparse point'}
+    if(@($stageAll|Where-Object{-not $_.PSIsContainer}).Count -ne 9){throw 'Unexpected stage file count'}
+    $stageHashes=@{}
+    foreach($line in Get-Content -LiteralPath $stageManifest){
+        if($line -cnotmatch '^([0-9a-f]{64})  (.+)$'){throw 'Invalid stage manifest row'}
+        $hash=$Matches[1];$rel=$Matches[2]
+        if($rel -cnotin $expected -or $stageHashes.ContainsKey($rel)){throw "Unlisted/duplicate stage file $rel"}
+        $actual=(Get-FileHash -LiteralPath (Join-Path $stage.FullName $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
+        if($actual -cne $hash){throw "Stage source changed $rel"}
+        if($baseHashes.ContainsKey("qa-end-nativo/$rel")){throw "Stage collision $rel"}
+        $stageHashes[$rel]=$hash
+    }
+    if($stageHashes.Count -ne 8){throw 'Stage manifest incomplete'}
+    if([IO.File]::ReadAllText((Join-Path $stage.FullName 'qa-astra-root.txt')) -cne "TECHCRAFT QA ASTRA ROOT 1`n" -or
+       [IO.File]::ReadAllText((Join-Path $stage.FullName 'qa-end-procedural.txt')) -cne "TECHCRAFT QA END PROCEDURAL 1`n"){throw 'Wrong QA proof markers'}
+    $stageManifestHash=(Get-FileHash -LiteralPath $stageManifest -Algorithm SHA256).Hash.ToLowerInvariant()
+    if($baseHashes.ContainsKey('qa-end-nativo/astra-manifest.sha256')){throw 'Stage manifest collision'}
+    $launcherHashes=@{}
+    foreach($rel in @('Jogar-Geral.ps1','Liga-Raiz-Geral.ps1')){
+        $f=Get-Item -LiteralPath (Join-Path $launcher.FullName $rel) -Force
+        if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Invalid launcher'}
+        $launcherHashes[$rel]=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+
+    New-Item -ItemType Directory -Path $dest -ErrorAction Stop|Out-Null
+    function Copy-New([string]$from,[string]$to){
+        $parent=Split-Path -Parent $to
+        [IO.Directory]::CreateDirectory($parent)|Out-Null
+        [IO.File]::Copy($from,$to,$false)
+    }
+    foreach($rel in $baseHashes.Keys){if($rel -cnotin $overwrites){Copy-New (Join-Path $base.FullName $rel) (Join-Path $dest $rel)}}
+    foreach($rel in $stageHashes.Keys){Copy-New (Join-Path $stage.FullName $rel) (Join-Path $dest "qa-end-nativo/$rel")}
+    Copy-New $stageManifest (Join-Path $dest 'qa-end-nativo/astra-manifest.sha256')
+    Copy-New $qa.FullName (Join-Path $dest $qaRel)
+    foreach($rel in $launcherHashes.Keys){Copy-New (Join-Path $launcher.FullName $rel) (Join-Path $dest $rel)}
+    $identity.tipo='candidata-geral-astra-consolidada'
+    $identity.sha256=$baseHashes[$normalRel]
+    $identity.sha256_qa=$qaHash
+    $identity.astra_stage_sha256=$stageManifestHash
+    $identity | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $dest $identityRel)
+    @(
+        'Candidata geral: somente pasta nova e Jogar-Geral.cmd; atualizador desligado.',
+        'T: cenários QA. N/S/M usam executável normal, sem itens e receitas Astra.',
+        '1. QA Camara da Patina: ondas, chave/cofre, agouro e reabertura.',
+        '2. QA Cidade do Silencio: movimento/sonoridade, aviso e origem do gritador; quatro avisos naturais.',
+        '3. QA End procedural: cabine, élitro, baú, reabrir e não receber prêmio dos oito pedestais.',
+        '4. M: compare mesma seed, cena e qualidade (FPS no Acer).',
+        'Cenas anteriores preservadas; assets somente da instalação local.'
+    )|Set-Content -Encoding utf8 -LiteralPath (Join-Path $dest 'LEIA-TESTE.txt')
+    foreach($rel in $baseHashes.Keys){
+        if((Get-FileHash -LiteralPath (Join-Path $base.FullName $rel)).Hash.ToLowerInvariant() -cne $baseHashes[$rel]){throw "Base source mutated $rel"}
+        if($rel -cnotin $overwrites -and (Get-FileHash -LiteralPath (Join-Path $dest $rel)).Hash.ToLowerInvariant() -cne $baseHashes[$rel]){throw "Copied base differs $rel"}
+    }
+    foreach($rel in $stageHashes.Keys){
+        if((Get-FileHash -LiteralPath (Join-Path $stage.FullName $rel)).Hash.ToLowerInvariant() -cne $stageHashes[$rel] -or
+           (Get-FileHash -LiteralPath (Join-Path $dest "qa-end-nativo/$rel")).Hash.ToLowerInvariant() -cne $stageHashes[$rel]){throw "Stage content differs $rel"}
+    }
+    foreach($rel in $launcherHashes.Keys){
+        if((Get-FileHash -LiteralPath (Join-Path $dest $rel)).Hash.ToLowerInvariant() -cne $launcherHashes[$rel]){throw "Launcher differs $rel"}
+    }
+    if((Get-FileHash -LiteralPath (Join-Path $dest $qaRel)).Hash.ToLowerInvariant() -cne $qaHash -or
+       (Get-FileHash -LiteralPath (Join-Path $dest 'qa-end-nativo/astra-manifest.sha256')).Hash.ToLowerInvariant() -cne $stageManifestHash){throw 'Copied executable/manifest differs'}
+    $count=@(Get-ChildItem -LiteralPath $dest -File -Force -Recurse).Count
+    if($count -ne $baseHashes.Count+10){throw "Unexpected output file count $count"}
+    Write-Host "ASTRA_PACKAGE_ASSEMBLY_OK worlds=3 added_files=10 base_unchanged=1 stage_unchanged=1 normal_qa_distinct=1 updater=off"
+    return @{NormalSha=$baseHashes[$normalRel];QaSha=$qaHash;Files=$count}
+}

@@ -1,0 +1,78 @@
+name: "TechCraft QA: dual package assembly identity (synthetic contract)"
+on:
+  push:
+    branches: ["dot/qa-astra-package-assembler"]
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: "Synthetic file contract; never launch or upload this fixture"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          . ./jogo/qa/visual-b/junta-stage-astra.ps1
+          $temp=Join-Path $env:RUNNER_TEMP ('tc-dual-contract-'+[guid]::NewGuid().ToString('N'))
+          $base=Join-Path $temp 'base';$stage=Join-Path $temp 'stage';$launcher=Join-Path $temp 'launcher';$out=Join-Path $temp 'output'
+          foreach($d in @($base,$stage,$launcher)){[IO.Directory]::CreateDirectory($d)|Out-Null}
+          function Put([string]$root,[string]$relative,[string]$text){
+            $p=Join-Path $root $relative
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $p))|Out-Null
+            [IO.File]::WriteAllText($p,$text,[Text.UTF8Encoding]::new($false))
+          }
+          $commit='df91296a1aeaf768a1b968a27e549db405805f6c'
+          Put $base 'TechCraft-Visual-B.exe' 'SYNTHETIC normal executable stub'
+          Put $base 'Jogar-Geral.ps1' 'old launcher'
+          Put $base 'Liga-Raiz-Geral.ps1' 'old binding'
+          Put $base 'Jogar-Geral.cmd' 'old entry'
+          Put $base 'LEIA-TESTE.txt' 'old guide'
+          Put $base 'qa-end-nativo/atualizador.txt' "off`n"
+          Put $base 'qa-end-nativo/mundos/qa-legado/mundo.dvxl' 'synthetic existing old save'
+          Put $base 'qa-end-nativo/mundos/qa-legado/meta.cfg' 'synthetic meta'
+          $normalHash=(Get-FileHash -LiteralPath (Join-Path $base 'TechCraft-Visual-B.exe')).Hash
+          @{tipo='previa-geral-25';fonte=$commit;sha256=$normalHash}|ConvertTo-Json|Set-Content -Encoding utf8 -LiteralPath (Join-Path $base 'previa-manifesto.json')
+          Put $launcher 'Jogar-Geral.ps1' 'synthetic dual launcher'
+          Put $launcher 'Liga-Raiz-Geral.ps1' 'synthetic dual binding'
+          $qa=Join-Path $temp 'qa.exe';[IO.File]::WriteAllText($qa,'SYNTHETIC QA executable stub')
+          $files=@('qa-astra-root.txt','qa-end-procedural.txt')
+          foreach($slug in @('qa-camara-da-patina','qa-cidade-do-silencio','qa-end-procedural')){
+            $files+=@("mundos/$slug/meta.cfg","mundos/$slug/mundo.dvxl")
+          }
+          foreach($r in $files){
+            if($r -ceq 'qa-astra-root.txt'){Put $stage $r "TECHCRAFT QA ASTRA ROOT 1`n"}
+            elseif($r -ceq 'qa-end-procedural.txt'){Put $stage $r "TECHCRAFT QA END PROCEDURAL 1`n"}
+            else{Put $stage $r "synthetic $r"}
+          }
+          $manifest=@($files|Sort-Object|ForEach-Object {((Get-FileHash -LiteralPath (Join-Path $stage $_)).Hash.ToLowerInvariant()+"  "+$_)})
+          Put $stage 'astra-manifest.sha256' (($manifest -join "`n")+"`n")
+          $result=Join-AstraPreviewStage $base $stage $qa $launcher $out $commit
+          if($result.Files -ne 19 -or $result.NormalSha -ceq $result.QaSha){throw 'file count / identity'}
+          $outManifest=Join-Path $out 'previa-manifesto.json'
+          $before=(Get-FileHash -LiteralPath $outManifest).Hash
+          function Must-Refuse([string]$target,[string]$exe,[string]$source){
+            $denied=$false
+            try{Join-AstraPreviewStage $base $stage $exe $launcher $target $source|Out-Null}catch{$denied=$true}
+            if(-not $denied){throw 'unexpected assembly'}
+          }
+          Must-Refuse $out $qa $commit
+          if((Get-FileHash -LiteralPath $outManifest).Hash -cne $before){throw 'existing output modified'}
+          $bad1=Join-Path $temp 'bad-sha'
+          Must-Refuse $bad1 (Join-Path $base 'TechCraft-Visual-B.exe') $commit
+          $bad2=Join-Path $temp 'bad-source'
+          Must-Refuse $bad2 $qa ('a'*40)
+          $tamper=Join-Path $stage 'mundos/qa-camara-da-patina/mundo.dvxl'
+          $saved=[IO.File]::ReadAllBytes($tamper);[IO.File]::AppendAllText($tamper,'modified')
+          $bad3=Join-Path $temp 'bad-stage'
+          Must-Refuse $bad3 $qa $commit
+          [IO.File]::WriteAllBytes($tamper,$saved)
+          Put $base 'qa-end-nativo/atualizador.txt' "on`n"
+          $bad4=Join-Path $temp 'bad-updater'
+          Must-Refuse $bad4 $qa $commit
+          Put $base 'qa-end-nativo/atualizador.txt' "off`n"
+          foreach($bad in @($bad1,$bad2,$bad3,$bad4)){if(Test-Path -LiteralPath $bad){throw 'rejected output root was created'}}
+          Write-Output 'ASTRA_PACKAGE_SYNTHETIC_CONTRACT_OK files=19 rejected=5 normal_qa_distinct=1 source_unchanged=1 no_executable_launched=1'
