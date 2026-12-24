@@ -1,0 +1,41 @@
+name: TechCraft QA - canonical dark oak identity
+on:
+  push:
+    branches: ['dot/qa-dark-oak-alias']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Canonical identity, legacy bytes and recipe book
+        run: cargo +stable test --locked --lib dark_oak_alias -- --nocapture --test-threads=1
+      - name: Actual recipe book and creative controls
+        run: cargo +stable test --locked --features render --lib dark_oak_alias -- --nocapture --test-threads=1
+      - name: Existing minor structures
+        run: cargo +stable test --locked --features render --lib estruturas_menores:: -- --test-threads=1
+      - name: Existing mansion
+        run: cargo +stable test --locked --features render --lib mansao:: -- --test-threads=1
+      - name: Existing recipe book
+        run: cargo +stable test --locked --features render --lib crafting::book:: -- --test-threads=1
+      - run: cargo +stable check --locked --features render --all-targets

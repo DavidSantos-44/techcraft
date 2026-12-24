@@ -72,7 +72,7 @@ fn placement_amount(
     let mut matches = required.iter().enumerate().filter_map(|(cell,&wanted)| {
         let wanted = wanted?;
         let possible: Vec<_> = items.iter().enumerate().filter_map(|(i,&actual)| {
-            (amounts[i]>0 && (if recipe.is_shapeless() { wanted==actual }
+            (amounts[i]>0 && (if recipe.is_shapeless() { crate::item::canonical_item_id(wanted)==crate::item::canonical_item_id(actual) }
                 else { ingredient_matches(recipe,Some(wanted),Some(actual)) })).then_some(i)
         }).collect();
         Some((cell,possible))
@@ -194,6 +194,7 @@ impl BookSession {
         let can_clear=grid.cells.iter().copied().flatten().all(|stack|combined.add(stack,registry).is_none());
         let query=crate::hud::normalize_search(self.search.trim());
         let mut wool_groups=[None::<usize>;16];
+        let mut dark_oak_recipe: Option<usize> = None;
         for (i,recipe) in recipes.iter().enumerate() {
             let fits=if recipe.is_shapeless() { recipe.ingredients.len()<=grid.cells.len() }
                 else { recipe.width<=grid.width && recipe.height<=grid.height };
@@ -225,6 +226,14 @@ impl BookSession {
                     if let Some(at)=*slot {
                         if ready && !self.craftable.contains(&self.available[at]) {self.available[at]=i;}
                     } else { *slot=Some(self.available.len());self.available.push(i); }
+                } else if recipe.output == crate::item::ITEM_DARK_OAK_PLANKS
+                    && recipe.is_shapeless() && recipe.ingredients == [crate::item::ITEM_DARK_OAK_LOG]
+                    && recipe.output_count == 4 {
+                    // Dois registros legados idênticos: um botão no livro,
+                    // sem renumerar os índices de descoberta já persistidos.
+                    if let Some(at)=dark_oak_recipe {
+                        if ready && !self.craftable.contains(&self.available[at]) {self.available[at]=i;}
+                    } else {dark_oak_recipe=Some(self.available.len());self.available.push(i);}
                 } else {self.available.push(i);}
             }
         }

@@ -1301,6 +1301,8 @@ pub(crate) fn recipes_for_initial_planks(allowed: Option<(bool, bool)>) -> Vec<R
 pub mod book;
 
 pub(crate) fn ingredient_matches(recipe: &Recipe, expected: Option<ItemId>, actual: Option<ItemId>) -> bool {
+    let expected = expected.map(crate::item::canonical_item_id);
+    let actual = actual.map(crate::item::canonical_item_id);
     let initial_planks = recipe.initial_planks.map(|allowed| {
         (Some(initial_plank_representative(allowed)), allowed)
     });
@@ -1347,7 +1349,7 @@ fn shapeless_matches_sorted(recipe:&Recipe,present:&[ItemId])->bool {
     while i<present.len() {
         let id=present[i];let mut end=i+1;
         while end<present.len() && present[end]==id {end+=1;}
-        if recipe.ingredients.iter().filter(|&&needed|needed==id).count()!=end-i {return false;}
+        if recipe.ingredients.iter().filter(|&&needed|crate::item::canonical_item_id(needed)==id).count()!=end-i {return false;}
         i=end;
     }
     true
@@ -1364,7 +1366,7 @@ pub fn find_recipe<'a>(
 ) -> Option<&'a Recipe> {
     if width.checked_mul(height)!=Some(grid.len()) {return None;}
     let (cells,w,h)=trim(grid,width,height);
-    let mut present:Vec<ItemId>=grid.iter().flatten().copied().collect();
+    let mut present:Vec<ItemId>=grid.iter().flatten().copied().map(crate::item::canonical_item_id).collect();
     present.sort_unstable();
     recipes.iter().find(|r| {
         if r.is_shapeless() {shapeless_matches_sorted(r,&present)}

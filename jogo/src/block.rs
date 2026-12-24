@@ -3653,8 +3653,9 @@ impl BlockRegistry {
                 .hardness(1.5).tool(pick,1).drop(it::ITEM_MOSSY_STONE_BRICKS,1,1));
             add(base("tijolos de pedra entalhados",[0.48,0.48,0.48],tex::TILE_CHISELED_STONE_BRICKS)
                 .hardness(1.5).tool(pick,1).drop(it::ITEM_CHISELED_STONE_BRICKS,1,1));
-            add(base("tabuas de carvalho escuro",[0.30,0.21,0.12],tex::TILE_DARK_OAK_PLANKS)
-                .hardness(2.0).tool(ToolKind::Axe,0).drop(it::ITEM_DARK_OAK_PLANKS_MINOR,1,1));
+            // Alias físico legado: mesma definição e drop canônico, sem mudar o ID no save.
+            add(base("tabuas de carvalho escuro",[0.29,0.19,0.10],tex::TILE_DARK_OAK_PLANKS_MANSION)
+                .hardness(2.0).tool(ToolKind::Axe,0).drop(it::ITEM_DARK_OAK_PLANKS,1,1));
             add(Def{opaque:false,light_attenuation:1,..base("estandarte dos saqueadores",[0.75,0.72,0.66],tex::TILE_OMINOUS_BANNER)}
                 .hardness(1.0).tool(ToolKind::Axe,0).drop(it::ITEM_OMINOUS_BANNER,1,1));
             debug_assert_eq!(r.defs.len(),crate::estruturas_menores::LAST.0 as usize+1);
