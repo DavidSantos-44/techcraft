@@ -2242,6 +2242,29 @@ impl Gfx {
 
 // ---- aplicação ----
 
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+struct QaArrivalState {
+    identity:crate::spring_runtime::Identity,
+    world_epoch:u64,
+    serial:u64,
+    target:Option<ChunkPos>,
+    lane:crate::spring_arrival_txn_qa::Lane,
+    costs:Vec<f64>,
+    captures:Vec<f64>,
+    commits:Vec<f64>,
+    staged:usize,
+    stale:usize,
+    cancelled:usize,
+    completed:usize,
+}
+#[cfg(all(test,feature="qa-spring-runtime-session"))]
+impl QaArrivalState {
+    fn new(identity:crate::spring_runtime::Identity,world_epoch:u64)->Self{
+        Self{identity,world_epoch,serial:0,target:None,lane:crate::spring_arrival_txn_qa::Lane::Idle,
+            costs:Vec::new(),captures:Vec::new(),commits:Vec::new(),staged:0,stale:0,cancelled:0,completed:0}
+    }
+}
+
 struct App {
     gfx: Option<Gfx>,
     /// Erro fatal de inicializacao (janela/GPU) para o main mostrar de
@@ -2469,6 +2492,8 @@ struct App {
     /// Época do streaming: sobe em toda troca de dimensão/load para
     /// descartar geração/mesh em voo da dimensão anterior.
     stream_epoch: u64,
+    #[cfg(all(test,feature="qa-spring-runtime-session"))]
+    qa_arrival:Option<QaArrivalState>,
     /// Resultados de meshing prontos esperando orçamento de upload.
     mesh_ready: VecDeque<MeshJobResult>,
     #[cfg(feature = "experimental-mesh-sections-app")]
@@ -2780,6 +2805,8 @@ impl App {
             mesh_version: HashMap::new(),
             mesh_next_seq: 0,
             stream_epoch: 0,
+            #[cfg(all(test,feature="qa-spring-runtime-session"))]
+            qa_arrival:None,
             mesh_ready: VecDeque::new(),
             #[cfg(feature = "experimental-mesh-sections-app")]
             mesh_partial: None,
@@ -2941,7 +2968,11 @@ impl App {
         let room=if self.world.dimension==Dimension::Overworld {
             self.generation.spring_room().map_or(room,|limit|room.min(limit))
         }else{room};
+        #[cfg(all(test,feature="qa-spring-runtime-session"))]
+        let room=if self.qa_arrival.as_ref().is_some_and(|q|q.lane.busy()){0}else{room};
         let plan = self.streamer.plan(&mut self.world, center, room);
+        #[cfg(all(test,feature="qa-spring-runtime-session"))]
+        if let Some(q)=&mut self.qa_arrival{if q.target.is_some_and(|p|plan.cancelled.contains(&p)){q.lane.cancel();q.target=None;q.cancelled+=1;}}
         #[cfg(feature="experimental-natural-springs")]
         if self.world.dimension==Dimension::Overworld&&self.generation.has_spring(){
             for &pos in &plan.cancelled{self.generation.cancel_spring(pos);}
@@ -3009,6 +3040,11 @@ impl App {
     /// reserva de upload/snapshot. Custo real de cada inserção
     /// (relight indivisível) é medido e reportado ao orçamento.
     fn insert_ready(&mut self, budget: &mut FrameBudget) -> usize {
+        #[cfg(all(test,feature="qa-spring-runtime-session"))]
+        if self.qa_arrival.as_ref().is_some_and(|q|q.lane.busy()){
+            if !budget.allow(StreamQueue::Insert){return 0;}
+            return self.qa_advance_arrival(budget);
+        }
         let mut inserted = 0;
         let mut discarded = 0;
         while inserted < self.config.insert_budget && budget.allow(StreamQueue::Insert) {
@@ -3028,6 +3064,21 @@ impl App {
                         (d,s,c)
                     }
                     Some(StreamGeneration::Spring(Event::Ready(c))) if self.world.dimension==Dimension::Overworld=>{
+                        #[cfg(all(test,feature="qa-spring-runtime-session"))]
+                        if let Some(q)=&mut self.qa_arrival{
+                            let t=Instant::now();let pos=c.pos;
+                            if q.world_epoch!=self.stream_epoch||q.identity.seed!=self.world.seed||q.serial==u64::MAX{
+                                self.streamer.defer_load(pos,true);
+                            }else{
+                                q.serial+=1;
+                                if q.lane.submit(q.identity,q.serial,&self.world,&self.streamer,c){
+                                    q.target=Some(pos);q.staged+=1;
+                                }else{self.streamer.retry_load(pos);q.stale+=1;}
+                            }
+                            let ms=t.elapsed().as_secs_f64()*1000.;if q.costs.len()<4096{q.costs.push(ms);}
+                            budget.spend(StreamQueue::Insert,ms as f32);
+                            return inserted;
+                        }
                         (Dimension::Overworld,self.world.seed,c)
                     }
                     Some(StreamGeneration::Spring(event))=>{
@@ -3082,6 +3133,52 @@ impl App {
             // Pedido cancelado (jogador foi embora): descarta o chunk.
         }
         inserted
+    }
+
+
+    #[cfg(all(test,feature="qa-spring-runtime-session"))]
+    fn qa_advance_arrival(&mut self,budget:&mut FrameBudget)->usize{
+        let frame=Instant::now();let mut ready=None;
+        {
+            let q=self.qa_arrival.as_mut().unwrap();
+            if q.world_epoch!=self.stream_epoch||q.identity.seed!=self.world.seed||self.world.dimension!=Dimension::Overworld{
+                q.lane.cancel();q.target=None;
+            }
+            let capture=q.lane.capturing();let t=Instant::now();q.lane.advance(&self.world);
+            if capture&&q.captures.len()<4096{q.captures.push(t.elapsed().as_secs_f64()*1000.);}
+            if let Some(stage)=q.lane.take(){
+                if let Some(pos)=q.target.take(){
+                    let t=Instant::now();
+                    if stage.commit(q.identity,q.serial,&mut self.world,&mut self.streamer){
+                        q.completed+=1;ready=Some(pos);
+                    }else{q.stale+=1;self.streamer.retry_load(pos);}
+                    if q.commits.len()<4096{q.commits.push(t.elapsed().as_secs_f64()*1000.);}
+                }
+            }
+        }
+        if let Some(pos)=ready{
+            // Os MESMOS consumidores da chegada normal, agora após a
+            // publicação atômica World + Streamer. Nenhum chamado Pending.
+            assert!(self.world.contains_chunk(pos)&&self.streamer.is_active(pos));
+            self.check_block_support_on_arrival(pos);
+            if let Some(profile)=&self.city_profile {
+                profile.accept_sentries(pos,&self.world,&mut self.endgame);
+            }
+            self.falling.loaded(&self.world,pos);
+            self.horses.spawn_chunk(&self.world,pos);
+            self.campfire_view.load(&self.world,pos);
+            self.cod.spawn_chunk(&self.world,pos);
+            self.fluids.notify_chunk_border(&self.world,pos);
+            self.carts.refresh_detector_chunk(&self.world,pos);
+            self.flush_cart_detectors();
+            self.redstone.revalidate_detector_chunk(&self.world,pos);
+            self.redstone.revalidate_powered_rails(&self.world,pos);
+            self.queue_chunk_and_neighbors(pos);
+        }
+        let ms=frame.elapsed().as_secs_f64()*1000.;
+        let q=self.qa_arrival.as_mut().unwrap();if q.costs.len()<4096{q.costs.push(ms);}
+        budget.spend(StreamQueue::Insert,ms as f32);
+        usize::from(ready.is_some())
     }
 
     fn queue_chunk_and_neighbors(&mut self, pos: ChunkPos) {
@@ -8886,6 +8983,8 @@ impl App {
         self.fishing_use_elapsed = None;
         self.campfire_view.clear();
         self.falling.suspend_all();
+        #[cfg(all(test,feature="qa-spring-runtime-session"))]
+        if let Some(q)=&mut self.qa_arrival{q.lane.cancel();q.target=None;}
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
         #[cfg(feature = "experimental-mesh-sections-app")]
         if let Some(state)=&mut self.mesh_partial {state.gate.reset_epoch(self.stream_epoch);}
@@ -14471,6 +14570,8 @@ impl ApplicationHandler for App {
                     let insert_eligible = self.generation.in_flight() > 0;
                     #[cfg(feature="experimental-natural-springs")]
                     let insert_eligible = self.generation.has_stream_work();
+                    #[cfg(all(test,feature="qa-spring-runtime-session"))]
+                    let insert_eligible=insert_eligible||self.qa_arrival.as_ref().is_some_and(|q|q.lane.busy());
                     let eligible = [
                         insert_eligible,
                         !self.mesh_ready.is_empty(),
