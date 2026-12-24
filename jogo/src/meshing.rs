@@ -334,11 +334,18 @@ struct TintCache {
     pos: ChunkPos,
     grid: std::cell::OnceCell<TintGrid>,
     ramps: std::cell::RefCell<[[u16; CHUNK_SIZE as usize]; CHUNK_SIZE as usize]>,
+    #[cfg(test)] qa_neighbor_first:bool,
+    #[cfg(test)] qa_neighbor_count:bool,
+    #[cfg(test)] qa_neighbor_scans:std::cell::Cell<usize>,
+    #[cfg(test)] qa_neighbor_rejected:std::cell::Cell<usize>,
+    #[cfg(test)] qa_dense_sections:std::cell::Cell<usize>,
 }
 
 impl TintCache {
     fn new(seed: Option<u64>, pos: ChunkPos) -> Self {
-        Self { seed, pos, grid: std::cell::OnceCell::new(), ramps: Default::default() }
+        Self { seed, pos, grid: std::cell::OnceCell::new(), ramps: Default::default(),
+            #[cfg(test)] qa_neighbor_first:false,#[cfg(test)] qa_neighbor_count:false,
+            #[cfg(test)] qa_neighbor_scans:std::cell::Cell::new(0),#[cfg(test)] qa_neighbor_rejected:std::cell::Cell::new(0),#[cfg(test)] qa_dense_sections:std::cell::Cell::new(0) }
     }
     /// Cache visual do último Y por coluna. O zero é sentinela.
     fn ramp<F: Fn([i32; 3]) -> BlockId>(&self, get: &F, c: [i32; 3]) -> bool {
@@ -765,6 +772,17 @@ pub fn mesh_snapshot_sections(snapshot: &ChunkSnapshot, registry: &BlockRegistry
         .collect()
 }
 
+
+#[cfg(test)]
+pub(crate) fn qa_mesh_snapshot_sections_neighbor_first(snapshot:&ChunkSnapshot,registry:&BlockRegistry,first:bool,count:bool)->(Vec<Mesh>,(usize,usize,usize)){
+    let mut tint=TintCache::new(snapshot.tint_seed,snapshot.pos);tint.qa_neighbor_first=first;tint.qa_neighbor_count=count;
+    let meshes=(0..SECTIONS_PER_CHUNK).map(|section|{
+        let y0=section as i32*SECTION_HEIGHT;
+        mesh_impl(snapshot.pos,registry,&|c|snapshot.get(c),&|c|snapshot.light(c),y0,y0+SECTION_HEIGHT,&tint,
+            global_models(),Some(&snapshot.summaries),snapshot.river_columns.as_deref(),&snapshot.lit_furnaces,snapshot.open_barrel)
+    }).collect();
+    (meshes,(tint.qa_dense_sections.get(),tint.qa_neighbor_scans.get(),tint.qa_neighbor_rejected.get()))
+}
 /// Modelos bakeados globais (arquivo do David ao lado do exe), se
 /// houver e converteram algo. Consulta barata (OnceLock já resolvido
 /// na abertura); sem arquivo, `None` e o meshing é o de sempre.
@@ -921,6 +939,9 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
             }
         }
     }
+    #[cfg(test)]
+    let qa_dense=tint.qa_neighbor_first&&single_section&&summaries.is_some_and(|s|s[(y_min/SECTION_HEIGHT)as usize].non_air>2048);
+    #[cfg(test)] if qa_dense&&tint.qa_neighbor_count{tint.qa_dense_sections.set(tint.qa_dense_sections.get()+1);}
     let (ox, oz) = pos.origin();
     let tint_grid = tint.get();
     let table = class_table();
@@ -962,6 +983,16 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         c[axis] = slice;
                         c[u] = i as i32;
                         c[v] = j as i32;
+                        // QA candidate: in a dense immutable snapshot,
+                        // an opaque neighbor always rejects this greedy
+                        // face (opaque IDs are never fluids, verified).
+                        #[cfg(test)]
+                        let prefetched=if qa_dense{
+                            let mut n=c;n[axis]+=sign;let nid=get(n);let ndef=classify(table,nid);
+                            if tint.qa_neighbor_count{tint.qa_neighbor_scans.set(tint.qa_neighbor_scans.get()+1);}
+                            if ndef.opaque{if tint.qa_neighbor_count{tint.qa_neighbor_rejected.set(tint.qa_neighbor_rejected.get()+1);}continue;}
+                            Some((nid,ndef))
+                        }else{None};
                         let id = get(c);
                         if id.is_air()
                             || models.map(|m| m.has_model(id)).unwrap_or(false)
@@ -977,7 +1008,11 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         }
                         let mut n = c;
                         n[axis] += sign;
+                        #[cfg(test)]
+                        let (nid,ndef)=prefetched.unwrap_or_else(||{let nid=get(n);(nid,classify(table,nid))});
+                        #[cfg(not(test))]
                         let nid = get(n);
+                        #[cfg(not(test))]
                         let ndef = classify(table, nid);
                         // Mesmo fluido: a parte compartilhada da face é
                         // interna, mas a faixa exposta do desnível
