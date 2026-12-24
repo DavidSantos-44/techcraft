@@ -1,0 +1,550 @@
+diff --git a/docs/qa-breeze-native-core.md b/docs/qa-breeze-native-core.md
+new file mode 100644
+index 0000000..f6f89e1
+--- /dev/null
++++ b/docs/qa-breeze-native-core.md
+@@ -0,0 +1,13 @@
++# Breeze native fragments, Java 1.21.1
++Evidence: official version metadata sha1 4716ef683133d703f02d4be1a8cea470c3b60808, server mappings 03f8985492bda0afc0898465341eb0acef35f570 and server JAR 59353fb40c36d304f2035d51e7d6e6baa98dc05c verified in RAM. No bytecode, client assets or sound files stored or distributed.
++- EntityType dimensions 0.6 x 1.77, eye height 1.3452; attributes HP30, speed0.63, follow24, attack3. Speed is an attribute, not a blocks/s value.
++- Shoot uses native Brain memory presence predicates, strict distance squared (4,256), and standing pose; out-of-range erases shoot memory. Charging expiry15, recovering expiry4, cooldown expiry10 at stop. Launch facing dot >0.5. Target eligibility Player/IronGolem. Core accepts observed memory snapshots; it does NOT implement scheduler/expiry ordering, movement, aiming or target acquisition. ShootWhenStuck sets a 60-tick shoot memory. LongJump inhale10 and angle candidates 40/55/60/75/80 degrees, not sufficient to implement trajectory selection.
++- BreezeWindCharge size .3125 x .3125 and shot speed 0.7 blocks/tick; spread expression 5-4*difficulty ID (including negative normal/hard input). It uses a power3 TRIGGER wind burst with no fire; SimpleExplosionDamageCalculator receives false for entity explosion damage, direct hit uses wind-charge damage source for 1 HP followed by burst even if damage is refused. Entity burst is at projectile current position; block burst at hit location plus the outward face normal times 0.25. Flying players have zero knockback multiplier in this calculator. Shoots from eye Y minus0.4, aims at target Y plus height*0.8 when passenger, otherwise *0.3. Barrier and bedrock are the wind-charge explosion immunity tag (resistance 3,600,000). Breeze deflects projectiles other than either wind charge kind.
++- Base rod loot is player-kill-only, uniform1-2; Looting count provider uniform1-2, rounding and actual RNG not represented here.
++- No native MobKind, entity ID, spawn, save, model or chamber code changed. Model dimensions/animation are not inferred from hitbox. No code path claims complete Breeze behavior.
++
++Client mapping metadata identifies model hierarchy head/eyes/rods/windTop/windMid/windBottom, separate eye/wind renderer layers and animations Shoot/Jump/Slide/SlideBack. Client JAR/art/audio were not fetched; no numeric cuboid, UV or animation curves are claimed.
++
++## Native resident App proof (isolated test adapter)
++Brain forgets expired memories before decrementing TTL, then runs sensors, starts behaviors, ticks running behaviors. ExpirableValue expires at TTL <= 0; Behavior timedOut only when timestamp > endTimestamp. A standing shot started at S has charge present through S+15, fires at S+16, recovery through S+20, stops at S+21, cooldown remains through S+31 and is removed at S+32. The fixture uses a proven pre-existing shoot memory, an explicit resident target, no movement scheduler, and the single standing shot sequence.
++Projectile launch samples are six equal fixture values (zero triangle noise); vanilla formula is .0172275*(u1-u2)*spread before multiplying by .7. The typed owner remains the native Breeze. Inertia1, acceleration0. ProjectileUtil uses .3 entity-hit margin. Scope is one resident chunk and uncomplicated unarmored Normal player; real App collision observes direct1 damage and retains a typed pending burst (no invented blast or block toggles). The App test refuses save/load while the entity, projectile or pending burst is active. With a separately proven melee death before firing, player loot uses existing Item2143 and 10 XP, exactly once, and ordinary save/reopen works. Java RNG/looting/deflection movement, leap/slide, general armor/difficulty, explosion exposure, persistent Brain and visual model are not promoted.
+diff --git a/jogo/src/breeze_native_qa.rs b/jogo/src/breeze_native_qa.rs
+new file mode 100644
+index 0000000..b033827
+--- /dev/null
++++ b/jogo/src/breeze_native_qa.rs
+@@ -0,0 +1,130 @@
++//! Verified Java 1.21.1 Breeze behavior fragments. No MobKind, block/item
++//! IDs, normal spawning, world codec, renderer, or chamber integration.
++//! Brain and collision observations must be supplied by their real owners.
++pub const MAX_HEALTH:f32=30.;
++pub const WIDTH:f32=0.6;
++pub const HEIGHT:f32=1.77;
++pub const EYE_HEIGHT:f32=1.3452;
++pub const MOVEMENT_SPEED_ATTRIBUTE:f32=0.63;
++pub const FOLLOW_RANGE:f32=24.;
++pub const ATTACK_DAMAGE_ATTRIBUTE:f32=3.;
++pub const XP_REWARD:u8=10;
++pub const CHARGE_TICKS:u32=15;
++pub const RECOVER_TICKS:u32=4;
++pub const COOLDOWN_TICKS:u32=10;
++pub const STUCK_SHOOT_MEMORY_TICKS:u32=60;
++pub const JUMP_INHALE_TICKS:u32=10;
++pub const JUMP_ANGLES:[u8;5]=[40,55,60,75,80];
++pub const CHARGE_SIZE:f32=0.3125;
++pub const SHOOT_SPEED:f32=0.7;
++pub const WIND_BURST_POWER:f32=3.;
++pub const DIRECT_CONTACT_DAMAGE:f32=1.;
++pub const BLOCK_CONTACT_OUTSET:f64=0.25;
++pub const ENTITY_BURST_DAMAGE:bool=false;
++pub const BURST_LIGHTS_FIRE:bool=false;
++pub fn snout_y(eye_y:f64)->Option<f64>{eye_y.is_finite().then_some(eye_y-0.4)}
++pub fn target_height_fraction(passenger:bool)->f64{if passenger{0.8}else{0.3}}
++pub fn exact_block_burst_center(hit:[f64;3],normal:[i8;3])->Option<[f64;3]>{
++    if !hit.iter().all(|v|v.is_finite())||normal.iter().any(|n|!(-1..=1).contains(n))||normal.iter().map(|n|n.abs() as u8).sum::<u8>()!=1{return None;}
++    Some(std::array::from_fn(|i|hit[i]+f64::from(normal[i])*BLOCK_CONTACT_OUTSET))
++}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum Target { Player, IronGolem, Other }
++impl Target {pub fn attackable(self)->bool{matches!(self,Self::Player|Self::IronGolem)}}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum IncomingProjectile { PlayerWindCharge, BreezeWindCharge, Other }
++pub fn deflects(projectile:IncomingProjectile)->bool{matches!(projectile,IncomingProjectile::Other)}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum Pose { Standing, Shooting, Sliding, LongJump, Other }
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum Difficulty { Peaceful, Easy, Normal, Hard }
++impl Difficulty {pub fn shot_spread(self)->f32{5.-4.* match self{Self::Peaceful=>0.,Self::Easy=>1.,Self::Normal=>2.,Self::Hard=>3.}}}
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub struct ShootMemories {
++    pub target:Option<Target>,
++    pub shoot:bool,
++    pub charging:bool,
++    pub recovering:bool,
++    pub cooldown:bool,
++    pub walk_target:bool,
++    pub jump_target:bool,
++}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum StartShoot{Refuse, EraseShootMemory, BeginCharge{ttl:u32}}
++impl ShootMemories {
++    pub fn try_start(self, pose:Pose, distance_squared:f64)->StartShoot {
++        if !self.target.is_some_and(Target::attackable)||!self.shoot||self.charging||self.recovering
++            ||self.cooldown||self.walk_target||self.jump_target||pose!=Pose::Standing
++            ||!distance_squared.is_finite()||distance_squared<0. {return StartShoot::Refuse;}
++        if distance_squared<=4.||distance_squared>=256.{return StartShoot::EraseShootMemory;}
++        StartShoot::BeginCharge{ttl:CHARGE_TICKS}
++    }
++    pub fn continue_behavior(self)->bool{self.target.is_some_and(Target::attackable)&&self.shoot}
++    /// Receives the actual Brain's memory snapshot. We do not invent
++    /// a second clock or claim Java expiry scheduler parity.
++    pub fn tick_action(self, facing_dot:f64)->ShootTick{
++        if !self.continue_behavior(){return ShootTick::Stop{cooldown:COOLDOWN_TICKS};}
++        if self.charging||self.recovering{return ShootTick::Wait;}
++        ShootTick::BeginRecovery{ttl:RECOVER_TICKS,launch:facing_dot.is_finite()&&facing_dot>0.5}
++    }
++}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum ShootTick{Wait,BeginRecovery{ttl:u32,launch:bool},Stop{cooldown:u32}}
++/// Explicit loot inputs, not guessed RNG or a registered item ID. The
++/// exact provider draw and Looting rounding belong to the loot system.
++pub fn proven_base_rods(killed_by_player:bool,uniform_draw:u8)->Option<u8>{
++    if !(1..=2).contains(&uniform_draw){return None;}
++    Some(if killed_by_player{uniform_draw}else{0})
++}
++#[cfg(test)]
++mod tests{
++    use super::*;
++    fn ready()->ShootMemories{ShootMemories{target:Some(Target::Player),shoot:true,charging:false,recovering:false,cooldown:false,walk_target:false,jump_target:false}}
++    #[test]
++    fn breeze_verified_memories_and_boundaries(){
++        let r=ready();
++        assert_eq!((MAX_HEALTH,WIDTH,HEIGHT,EYE_HEIGHT),(30.,0.6,1.77,1.3452));
++        assert_eq!((MOVEMENT_SPEED_ATTRIBUTE,FOLLOW_RANGE,ATTACK_DAMAGE_ATTRIBUTE,XP_REWARD),(0.63,24.,3.,10));
++        assert_eq!(r.try_start(Pose::Standing,4.),StartShoot::EraseShootMemory);
++        assert_eq!(r.try_start(Pose::Standing,256.),StartShoot::EraseShootMemory);
++        assert_eq!(r.try_start(Pose::Standing,4.00001),StartShoot::BeginCharge{ttl:15});
++        assert_eq!(r.try_start(Pose::Standing,255.9999),StartShoot::BeginCharge{ttl:15});
++        assert_eq!(r.try_start(Pose::Standing,f64::NAN),StartShoot::Refuse);
++        for rejected in [
++            ShootMemories{target:None,..r},ShootMemories{target:Some(Target::Other),..r},
++            ShootMemories{shoot:false,..r},ShootMemories{charging:true,..r},
++            ShootMemories{recovering:true,..r},ShootMemories{cooldown:true,..r},
++            ShootMemories{walk_target:true,..r},ShootMemories{jump_target:true,..r}
++        ]{assert_eq!(rejected.try_start(Pose::Standing,25.),StartShoot::Refuse);}
++        for p in [Pose::Shooting,Pose::Sliding,Pose::LongJump,Pose::Other]{
++            assert_eq!(r.try_start(p,25.),StartShoot::Refuse);
++        }
++        assert_eq!(ShootMemories{target:Some(Target::IronGolem),..r}.try_start(Pose::Standing,25.),StartShoot::BeginCharge{ttl:15});
++        assert_eq!(ShootMemories{charging:true,..r}.tick_action(1.),ShootTick::Wait);
++        assert_eq!(ShootMemories{recovering:true,..r}.tick_action(1.),ShootTick::Wait);
++        for dot in [-1.,0.,0.5,f64::NAN]{assert_eq!(r.tick_action(dot),ShootTick::BeginRecovery{ttl:4,launch:false});}
++        assert_eq!(r.tick_action(0.50001),ShootTick::BeginRecovery{ttl:4,launch:true});
++        assert_eq!(ShootMemories{target:None,..r}.tick_action(1.),ShootTick::Stop{cooldown:10});
++        assert_eq!(ShootMemories{shoot:false,..r}.tick_action(1.),ShootTick::Stop{cooldown:10});
++        assert_eq!(STUCK_SHOOT_MEMORY_TICKS,60);assert_eq!(JUMP_INHALE_TICKS,10);
++        assert_eq!(JUMP_ANGLES,[40,55,60,75,80]);
++        println!("BREEZE_MEMORY_CORE_OK boundaries=4 start_refused=13 launch_facing=5 wait=2 stop=2 charge15=1 recover4=1 cooldown10=1");
++    }
++    #[test]
++    fn breeze_verified_wind_and_loot_descriptor(){
++        assert_eq!([Difficulty::Peaceful,Difficulty::Easy,Difficulty::Normal,Difficulty::Hard].map(Difficulty::shot_spread),[5.,1.,-3.,-7.]);
++        assert_eq!((CHARGE_SIZE,SHOOT_SPEED,WIND_BURST_POWER),(0.3125,0.7,3.));
++        assert_eq!((DIRECT_CONTACT_DAMAGE,ENTITY_BURST_DAMAGE,BURST_LIGHTS_FIRE),(1.,false,false));
++        assert_eq!((target_height_fraction(true),target_height_fraction(false)),(0.8,0.3));
++        assert_eq!(snout_y(10.5),Some(10.1));assert_eq!(snout_y(f64::NAN),None);
++        for axis in 0..3{for sign in [-1,1]{let mut n=[0;3];n[axis]=sign;let mut expected=[4.;3];expected[axis]+=f64::from(sign)*0.25;assert_eq!(exact_block_burst_center([4.;3],n),Some(expected));}}
++        assert_eq!(exact_block_burst_center([4.;3],[1,1,0]),None);
++        assert_eq!(exact_block_burst_center([4.;3],[0,0,0]),None);
++        assert!(deflects(IncomingProjectile::Other));
++        assert!(!deflects(IncomingProjectile::PlayerWindCharge));
++        assert!(!deflects(IncomingProjectile::BreezeWindCharge));
++        for draw in 1..=2{assert_eq!(proven_base_rods(true,draw),Some(draw));assert_eq!(proven_base_rods(false,draw),Some(0));}
++        assert_eq!(proven_base_rods(true,0),None);assert_eq!(proven_base_rods(false,3),None);
++        println!("BREEZE_WIND_LOOT_CORE_OK speed=0.7 burst=3 spread=4 deflect=3 base_loot=4 invalid=2 direct1=1 block_faces=6 bad_normal=2 aim_fraction=2 snout=1");
++    }
++}
+diff --git a/jogo/src/lib.rs b/jogo/src/lib.rs
+index 91278d1..322a3be 100644
+--- a/jogo/src/lib.rs
++++ b/jogo/src/lib.rs
+@@ -6,6 +6,8 @@
+ 
+ #[cfg(feature="qa-camaras")]
+ pub mod camara_desafio;
++#[cfg(all(test,feature="qa-camaras"))]
++mod breeze_native_qa;
+ #[cfg(feature="qa-camaras")]
+ pub mod omen_qa;
+ #[cfg(feature="qa-cidade-ancestral")]
+diff --git a/jogo/src/render/breeze_resident_qa.rs b/jogo/src/render/breeze_resident_qa.rs
+new file mode 100644
+index 0000000..36ede8a
+--- /dev/null
++++ b/jogo/src/render/breeze_resident_qa.rs
+@@ -0,0 +1,301 @@
++//! QA-only native resident Breeze. Actual App melee and projectile tick
++//! hooks exist only in test builds. No model, normal registry or fake jump.
++use super::*;
++use crate::{breeze_native_qa as b,damage_window::{DamageWindow,Admission}};
++const SEED:u64=910127;
++const ROOM:&str="qa-native-breeze";
++const MARK:IVec3=IVec3::new(1,159,1);
++const ACTOR_POS:Vec3=Vec3::new(8.5,160.,8.5);
++const ACTOR_ID:u64=771;
++const ROOT_MARKER:&[u8]=b"TECHCRAFT QA NATIVE BREEZE ROOT 1\n";
++const ROOM_MARKER:&[u8]=b"TECHCRAFT QA NATIVE BREEZE ROOM 1\n";
++fn real(path:&Path,dir:bool)->bool{
++    let Ok(m)=std::fs::symlink_metadata(path)else{return false;};
++    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
++}
++fn marker(path:&Path,data:&[u8])->bool{
++    real(path,false)&&std::fs::metadata(path).is_ok_and(|m|m.len()==data.len()as u64)&&std::fs::read(path).ok().as_deref()==Some(data)
++}
++fn scoped(w:&World)->bool{
++    w.seed==SEED&&w.dimension==Dimension::Overworld&&w.is_resident(MARK)&&w.get_block(MARK)==crate::block::DIAMOND_BLOCK
++        &&w.is_resident(ACTOR_POS.block_pos())&&w.get_block(ACTOR_POS.block_pos())==crate::block::AIR
++        &&w.get_block(ACTOR_POS.block_pos()+IVec3::new(0,1,0))==crate::block::AIR
++        &&w.get_block(ACTOR_POS.block_pos()+IVec3::new(0,-1,0))==crate::block::STONE
++}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++enum StandingPhase{Idle, Charging{start:u64}, Recovering{start:u64}, Cooldown{stopped:u64}}
++#[derive(Clone,Copy,Debug,PartialEq)]
++struct NativeBreeze{
++    id:u64,pos:Vec3,health:f32,phase:StandingPhase,damage:DamageWindow,shoot_memory:bool,
++}
++impl NativeBreeze{
++    fn fresh()->Self{Self{id:ACTOR_ID,pos:ACTOR_POS,health:b::MAX_HEALTH,phase:StandingPhase::Idle,damage:DamageWindow::default(),shoot_memory:false}}
++    fn aabb(self)->crate::math::Aabb{
++        let hw=b::WIDTH*0.5;
++        crate::math::Aabb{min:self.pos+Vec3::new(-hw,0.,-hw),max:self.pos+Vec3::new(hw,b::HEIGHT,hw)}
++    }
++    fn damage(&mut self,amount:f32)->bool{
++        if self.health<=0.{return false;}
++        let Some(admit)=self.damage.admit(amount,false)else{return false;};
++        let n=match admit{Admission::Full(v)|Admission::Difference(v)=>v};
++        self.health=(self.health-n).max(0.);true
++    }
++    fn pose(self)->b::Pose{match self.phase{StandingPhase::Charging{..}|StandingPhase::Recovering{..}=>b::Pose::Shooting,_=>b::Pose::Standing}}
++    /// Exact timed subset: Brain removes expired memories before reducing
++    /// TTL; Behavior expires only at now>end. No autonomous target acquisition,
++    /// jump, slide, pathfinder, or synthetic shoot memory.
++    fn tick(&mut self,now:u64,target:Option<Vec3>)->bool{
++        self.damage.tick();
++        if self.health<=0.{return false;}
++        if matches!(self.phase,StandingPhase::Charging{..}|StandingPhase::Recovering{..})
++            &&(target.is_none()||!self.shoot_memory){
++            self.phase=StandingPhase::Cooldown{stopped:now};self.shoot_memory=false;return false;
++        }
++        match self.phase{
++            StandingPhase::Cooldown{stopped}if now-stopped>u64::from(b::COOLDOWN_TICKS)=>{
++                self.phase=StandingPhase::Idle;
++            }
++            StandingPhase::Charging{start} if now-start>u64::from(b::CHARGE_TICKS)=>{
++                self.phase=StandingPhase::Recovering{start};return true;
++            }
++            StandingPhase::Recovering{start} if now-start>u64::from(b::CHARGE_TICKS+1+b::RECOVER_TICKS)=>{
++                self.phase=StandingPhase::Cooldown{stopped:now};self.shoot_memory=false;return false;
++            }
++            _=>{}
++        }
++        if self.phase==StandingPhase::Idle{
++            let Some(target)=target else{return false;};
++            let delta=target-self.pos;
++            let mem=b::ShootMemories{target:Some(b::Target::Player),shoot:self.shoot_memory,
++                charging:false,recovering:false,cooldown:false,walk_target:false,jump_target:false};
++            match mem.try_start(b::Pose::Standing,f64::from(delta.dot(delta))){
++                b::StartShoot::BeginCharge{..}=>self.phase=StandingPhase::Charging{start:now},
++                b::StartShoot::EraseShootMemory=>self.shoot_memory=false,
++                b::StartShoot::Refuse=>{}
++            }
++        }
++        false
++    }
++}
++#[derive(Clone,Copy,Debug,PartialEq)]
++struct WindFlight{owner:u64,pos:Vec3,velocity:Vec3}
++#[derive(Clone,Copy,Debug,PartialEq)]
++enum BurstPending{Entity{center:Vec3,owner:u64},Block{center:Vec3,owner:u64}}
++#[derive(Clone,Copy,Debug,PartialEq)]
++enum Contact{Clear,Unknown,Entity,Block(crate::raycast::RayHit)}
++fn contact(w:&World,flight:WindFlight,player:crate::math::Aabb)->Contact{
++    let next=flight.pos+flight.velocity;
++    // Fixture is one resident full chunk. Monotonic segment between
++    // endpoints inside that chunk cannot traverse unknown chunks.
++    let a=flight.pos.block_pos();let z=next.block_pos();
++    if !w.is_resident(a)||!w.is_resident(z)||ChunkPos::from_world(a.x,a.z)!=ChunkPos::from_world(z.x,z.z)
++        ||!(a.y==160&&z.y==160){return Contact::Unknown;}
++    let len=flight.velocity.length();let dir=flight.velocity.normalized();
++    if !len.is_finite()||len<=0.{return Contact::Unknown;}
++    let block=crate::raycast::raycast_collision(w,flight.pos,dir,len);
++    let limit=block.map_or(len,|h|h.distance);
++    let e=Vec3::new(0.3,0.3,0.3);
++    let player=crate::math::Aabb{min:player.min-e,max:player.max+e};
++    if crate::endgame::ray_hit_aabb(player,flight.pos,dir,limit).is_some_and(|d|block.is_none()||d<limit){
++        Contact::Entity
++    }else if let Some(hit)=block{Contact::Block(hit)}else{Contact::Clear}
++}
++pub(super) struct Trial{
++    root:std::path::PathBuf, actor:NativeBreeze, flight:Option<WindFlight>,
++    pending:Option<BurstPending>,clock:f64,ticks:u64,launches:u32,draw:u8,
++    player_damage:DamageWindow,
++}
++impl Trial{
++    fn open_for_root(root:&Path,path:&Path,w:&World,draw:u8)->Option<Self>{
++        let dir=root.join("mundos").join(ROOM);
++        if !scoped(w)||!(1..=2).contains(&draw)||!real(root,true)||!real(&root.join("mundos"),true)||!real(&dir,true)||!real(path,false)
++            ||!marker(&root.join("qa-breeze-root.txt"),ROOT_MARKER)||!marker(&dir.join("qa-breeze-room.txt"),ROOM_MARKER)
++            ||!path.canonicalize().ok().zip(dir.join(crate::shell::WORLD_SAVE_FILE).canonicalize().ok()).is_some_and(|(a,b)|a==b){return None;}
++        Some(Self{root:root.to_path_buf(),actor:NativeBreeze::fresh(),flight:None,pending:None,clock:0.,ticks:0,launches:0,draw,player_damage:DamageWindow::default()})
++    }
++    #[allow(dead_code)]
++    fn open_authenticated(path:&Path,w:&World,draw:u8)->Option<Self>{
++        Self::open_for_root(crate::launch_root::authenticated_general_root("T")?,path,w,draw)
++    }
++    pub(super) fn unsettled(&self)->bool{self.actor.health>0.||self.flight.is_some()||self.pending.is_some()}
++    fn bound(&self,app:&App)->bool{
++        let dir=self.root.join("mundos").join(ROOM);
++        scoped(&app.world)&&marker(&self.root.join("qa-breeze-root.txt"),ROOT_MARKER)&&marker(&dir.join("qa-breeze-room.txt"),ROOM_MARKER)
++            &&app.current_world.as_ref().is_some_and(|e|e.save_path.canonicalize().ok().zip(dir.join(crate::shell::WORLD_SAVE_FILE).canonicalize().ok()).is_some_and(|(a,b)|a==b))
++            &&app.mobs.is_empty()&&app.endgame.boss.is_none()&&app.wither.is_none()
++    }
++}
++impl App{
++    pub(super) fn breeze_resident_tick(&mut self,dt:f32,targetable:bool){
++        let Some(mut t)=self.breeze_resident_qa.take()else{return;};
++        if t.bound(self)&&dt.is_finite()&&dt>0.{
++            t.clock+=f64::from(dt.min(0.25));
++            while t.clock+1e-8>=0.05{
++                t.clock=(t.clock-0.05).max(0.);t.ticks+=1;t.player_damage.tick();
++                let eligible=targetable&&self.settings.difficulty==crate::shell::Difficulty::Normal&&!self.survival.mode.is_creative()&&!self.survival.is_dead()&&!self.player.seated;
++                let target=eligible.then_some(self.player.pos);
++                let launch=t.actor.tick(t.ticks,target);
++                if let Some(mut f)=t.flight{
++                    match contact(&self.world,f,self.player.aabb()){
++                        Contact::Clear=>{f.pos=f.pos+f.velocity;t.flight=Some(f);}
++                        Contact::Unknown=>{}, // preserve unresolved flight, never synthesize hit
++                        Contact::Entity=>{
++                            // Direct hit path proven for unarmored survival player,
++                            // no effects/shield/absorption. Burst/exposure is not
++                            // modeled, so retain its typed pending terminal.
++                            if eligible&&self.survival.armor.iter().all(Option::is_none)&&self.survival.absorption()==0.
++                                &&self.survival.effects.resistance_factor()==1.&&self.shield.is_blocking_in_hands(&self.survival)==false{
++                                if let Some(a)=t.player_damage.admit(b::DIRECT_CONTACT_DAMAGE,false){
++                                    let amount=match a{Admission::Full(x)|Admission::Difference(x)=>x};
++                                    self.survival.damage(amount);
++                                }
++                                t.pending=Some(BurstPending::Entity{center:f.pos,owner:f.owner});t.flight=None;
++                            }
++                        }
++                        Contact::Block(hit)=>{
++                            let p=f.pos+f.velocity.normalized()*hit.distance;
++                            let normal=[hit.normal.x as i8,hit.normal.y as i8,hit.normal.z as i8];
++                            if let Some(c)=b::exact_block_burst_center([f64::from(p.x),f64::from(p.y),f64::from(p.z)],normal){
++                                t.pending=Some(BurstPending::Block{center:Vec3::new(c[0]as f32,c[1]as f32,c[2]as f32),owner:f.owner});t.flight=None;
++                            }
++                        }
++                    }
++                    // No native player/npc deflection or overlapping flights
++                    // until full scheduler/burst proof. Never overwrite one.
++                }
++                if launch&&t.flight.is_none()&&t.pending.is_none(){
++                    if let Some(target)=target{
++                        let origin=t.actor.pos+Vec3::new(0.,b::EYE_HEIGHT-0.4,0.);
++                        let aim=target+Vec3::new(0.,crate::physics::PLAYER_HEIGHT*b::target_height_fraction(false)as f32,0.);
++                        let direction=(aim-origin).normalized();
++                        let facing=b::ShootMemories{target:Some(b::Target::Player),shoot:true,charging:false,recovering:false,cooldown:false,walk_target:false,jump_target:false};
++                        let dot=f64::from(direction.dot(direction)); // verified face-at-target fixture
++                        // Test fixture supplies six equal uniform samples
++                        // (triangle variation zero). No Java RNG claim.
++                        if direction.length()>0.&&matches!(facing.tick_action(dot),b::ShootTick::BeginRecovery{launch:true,..}){
++                            let sample=[0.5f64;6];let spread=0.0172275*f64::from(b::Difficulty::Normal.shot_spread());
++                            let noise=Vec3::new((spread*(sample[0]-sample[1]))as f32,(spread*(sample[2]-sample[3]))as f32,(spread*(sample[4]-sample[5]))as f32);
++                            t.flight=Some(WindFlight{owner:t.actor.id,pos:origin,velocity:(direction+noise)*b::SHOOT_SPEED});t.launches+=1;
++                        }
++                    }
++                }
++            }
++        }
++        self.breeze_resident_qa=Some(t);
++    }
++    pub(super) fn breeze_resident_melee(&mut self,eye:Vec3,dir:Vec3)->bool{
++        let Some(mut t)=self.breeze_resident_qa.take()else{return false;};
++        let hit=t.bound(self)&&t.actor.health>0.&&self.survival.mode==GameMode::Survival
++            &&crate::endgame::ray_hit_aabb(t.actor.aabb(),eye,dir,3.).is_some_and(|d|{
++                crate::raycast::raycast_collision(&self.world,eye,dir,d).is_none()
++            });
++        if hit{
++            self.attack_cooldown=0.4;self.breaking.reset();
++            let raw=(attack_damage(self.held_stack(),&self.items)+self.survival.effects.attack_bonus()).max(0.);
++            if t.actor.damage(raw){
++                crate::survival::damage_held_on_melee_hit(&mut self.survival,&self.items);
++                self.survival.add_exhaustion(0.1);
++                if t.actor.health==0.{
++                    let count=b::proven_base_rods(true,t.draw).expect("uniform fixture");
++                    let stack=ItemStack::new(&self.items,crate::item::ITEM_BREEZE_ROD,count);
++                    self.drops.push(DroppedItem::new(stack,t.actor.pos,Vec3::ZERO));
++                    self.orbs.extend(split_xp_orbs(u32::from(b::XP_REWARD),t.actor.pos));
++                }
++            }
++        }
++        self.breeze_resident_qa=Some(t);hit
++    }
++}
++struct Scratch(std::path::PathBuf);
++impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++fn fixture()->(App,Scratch,std::path::PathBuf,Vec<u8>){
++    let root=std::env::temp_dir().join(format!("tc-native-breeze-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    std::fs::create_dir(&root).unwrap();let cleanup=Scratch(root.clone());
++    let dir=root.join("mundos").join(ROOM);std::fs::create_dir_all(&dir).unwrap();
++    let path=dir.join(crate::shell::WORLD_SAVE_FILE);
++    let mut a=App::build(AudioEngine::silent_for_test);
++    a.base_seed=SEED;a.world=World::new(SEED);a.inactive.clear();a.eco=None;
++    a.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
++    a.world.set_block_quiet(MARK,crate::block::DIAMOND_BLOCK);
++    a.world.set_block_quiet(ACTOR_POS.block_pos()+IVec3::new(0,-1,0),crate::block::STONE);
++    a.player=Player::new(Vec3::new(4.5,160.,8.5));a.screen=ShellScreen::Playing;
++    a.settings.difficulty=crate::shell::Difficulty::Normal;
++    a.survival=SurvivalState::new();a.mobs.clear();a.endgame.boss=None;a.wither=None;
++    a.current_world=Some(WorldEntry{name:"QA native Breeze".into(),slug:ROOM.into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
++    assert!(a.save_game(),"{}",a.error_message);
++    std::fs::write(root.join("qa-breeze-root.txt"),ROOT_MARKER).unwrap();
++    std::fs::write(dir.join("qa-breeze-room.txt"),ROOM_MARKER).unwrap();
++    let data=std::fs::read(&path).unwrap();
++    assert!(Trial::open_authenticated(&path,&a.world,2).is_none());
++    a.breeze_resident_qa=Trial::open_for_root(&root,&path,&a.world,2);assert!(a.breeze_resident_qa.is_some());
++    (a,cleanup,path,data)
++}
++#[test]
++fn breeze_resident_actual_app_shoot_sequence(){
++    let(mut a,_root,path,original)=fixture();
++    assert_eq!(a.breeze_resident_qa.as_ref().unwrap().actor.health,30.);
++    assert!(!a.save_game());assert!(a.load_save_in_preview_scope(&path,None).is_err());
++    a.screen=ShellScreen::Playing;
++    assert_eq!(std::fs::read(&path).unwrap(),original);
++    a.breeze_resident_qa.as_mut().unwrap().actor.shoot_memory=true;
++    a.tick_projectiles(0.02,true);assert_eq!(a.breeze_resident_qa.as_ref().unwrap().ticks,0);
++    a.tick_projectiles(0.03,true);assert_eq!(a.breeze_resident_qa.as_ref().unwrap().actor.phase,StandingPhase::Charging{start:1});
++    assert_eq!(a.breeze_resident_qa.as_ref().unwrap().actor.pose(),b::Pose::Shooting);
++    for _ in 0..15{a.tick_projectiles(0.05,true);}
++    assert!(a.breeze_resident_qa.as_ref().unwrap().flight.is_none());
++    a.tick_projectiles(0.05,true);
++    let t=a.breeze_resident_qa.as_ref().unwrap();let f=t.flight.unwrap();
++    assert_eq!(t.ticks,17);assert_eq!(t.launches,1);assert_eq!(f.owner,ACTOR_ID);
++    assert!((f.velocity.length()-0.7).abs()<1e-6);assert_eq!(f.pos,ACTOR_POS+Vec3::new(0.,b::EYE_HEIGHT-0.4,0.));
++    assert_eq!(t.actor.phase,StandingPhase::Recovering{start:1});
++    for _ in 0..4{a.tick_projectiles(0.05,true);}
++    assert_eq!(a.breeze_resident_qa.as_ref().unwrap().actor.phase,StandingPhase::Recovering{start:1});
++    a.tick_projectiles(0.05,true);
++    assert_eq!(a.breeze_resident_qa.as_ref().unwrap().actor.phase,StandingPhase::Cooldown{stopped:22});
++    for _ in 0..10{a.tick_projectiles(0.05,true);}
++    let t=a.breeze_resident_qa.as_ref().unwrap();
++    assert_eq!(t.actor.phase,StandingPhase::Cooldown{stopped:22});assert_eq!(t.launches,1);
++    assert!(matches!(t.pending,Some(BurstPending::Entity{owner:ACTOR_ID,..})));
++    assert_eq!(a.survival.health,19.);assert!(t.flight.is_none());
++    a.tick_projectiles(0.05,true);
++    assert_eq!(a.breeze_resident_qa.as_ref().unwrap().actor.phase,StandingPhase::Idle);
++    assert_eq!(a.survival.health,19.);assert!(!a.save_game());assert_eq!(std::fs::read(&path).unwrap(),original);
++    println!("BREEZE_RESIDENT_SHOOT_APP_OK hp30=1 charge15=1 launch_offset16=1 recovery4=1 stop21=1 cooldown10=1 release32=1 owner=1 direct1=1 pending_burst=1 duplicate=0 save_refused=2 source_unchanged=1");
++}
++#[test]
++fn breeze_resident_actual_app_melee_loot_reopen(){
++    let(mut a,root,path,_)=fixture();
++    let shape=a.breeze_resident_qa.as_ref().unwrap().actor.aabb();
++    assert!((shape.max.x-shape.min.x-b::WIDTH).abs()<1e-5);
++    assert!((shape.max.y-shape.min.y-b::HEIGHT).abs()<1e-5);
++    assert_eq!(a.breeze_resident_qa.as_ref().unwrap().actor.pose(),b::Pose::Standing);
++    a.player.pos=Vec3::new(6.0,160.,8.5);a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.pitch=0.;
++    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_DIAMOND_SWORD,1));
++    let raw=attack_damage(a.held_stack(),&a.items);
++    assert!(raw>0.&&raw<30.);
++    a.world.set_block_quiet(IVec3::new(7,161,8),crate::block::STONE);
++    assert!(!a.attack_tick());assert_eq!(a.breeze_resident_qa.as_ref().unwrap().actor.health,30.);
++    a.world.set_block_quiet(IVec3::new(7,161,8),crate::block::AIR);
++    assert!(a.attack_tick());assert_eq!(a.breeze_resident_qa.as_ref().unwrap().actor.health,30.-raw);
++    assert!(!a.attack_tick());
++    for _ in 0..10{
++        if !a.breeze_resident_qa.as_ref().unwrap().unsettled(){break;}
++        // Advance actual entity damage clock; input-cooldown boundary is
++        // controlled by fixture separately, not claimed as vanilla melee.
++        for _ in 0..10{a.tick_projectiles(0.05,false);}
++        a.attack_cooldown=0.;assert!(a.attack_tick());
++    }
++    assert!(!a.breeze_resident_qa.as_ref().unwrap().unsettled());assert!(a.mobs.is_empty());
++    assert_eq!(a.drops.len(),1);assert_eq!((a.drops[0].stack.item,a.drops[0].stack.count),(crate::item::ITEM_BREEZE_ROD,2));
++    assert_eq!(a.orbs.iter().map(|o|o.amount).sum::<u32>(),10);
++    a.attack_cooldown=0.;assert!(!a.attack_tick());assert_eq!(a.drops.len(),1);
++    assert!(a.save_game(),"{}",a.error_message);
++    let saved=std::fs::read(&path).unwrap();a.load_save_in_preview_scope(&path,None).unwrap();
++    assert!(a.breeze_resident_qa.is_none());
++    assert_eq!((a.drops[0].stack.item,a.drops[0].stack.count),(crate::item::ITEM_BREEZE_ROD,2));
++    assert_eq!(a.orbs.iter().map(|o|o.amount).sum::<u32>(),10);assert_eq!(std::fs::read(&path).unwrap(),saved);
++    std::fs::write(root.0.join("qa-breeze-root.txt"),b"bad").unwrap();
++    assert!(Trial::open_for_root(&root.0,&path,&a.world,2).is_none());
++    println!("BREEZE_RESIDENT_MELEE_APP_OK native_box=1 hp30=1 wall_refused=1 cooldown_refused=1 rod2143=2 xp10=1 duplicate=0 settled_reopen=1 ordinary_off=1 bad_marker=1");
++}
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index 88f141b..90ca8d6 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -2501,6 +2501,7 @@ struct App {
+     advancement_session:Option<crate::advancement_qa::Session>,
+     magic_qa:Option<crate::magic_combat_qa::Trial>,
+     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
++    #[cfg(all(test,feature="qa-camaras"))] breeze_resident_qa:Option<breeze_resident_qa::Trial>,
+     #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:Option<husk_fresh_qa::Session>,
+     #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:Option<std::path::PathBuf>,
+     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
+@@ -2830,6 +2831,7 @@ impl App {
+             advancement_session:None,
+             magic_qa:None,
+             #[cfg(test)] magic_test_root:None,
++            #[cfg(all(test,feature="qa-camaras"))] breeze_resident_qa:None,
+             #[cfg(feature="qa-husk-fresh-evidence")] husk_fresh_trial:None,
+             #[cfg(all(test,feature="qa-husk-fresh-evidence"))] husk_fresh_test_root:None,
+             advancement_toasts:Default::default(),
+@@ -4067,6 +4069,8 @@ impl App {
+         }
+         let eye = self.player.eye();
+         let dir = self.player.look_dir();
++        #[cfg(all(test,feature="qa-camaras"))]
++        if self.breeze_resident_melee(eye,dir){return true;}
+         // Chefe wither na mira (qualquer dimensão).
+         if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
+             let block_closer = raycast(&self.world, eye, dir, 6.0)
+@@ -10744,6 +10748,8 @@ impl App {
+     }
+ 
+     fn save_game(&mut self) -> bool {
++        #[cfg(all(test,feature="qa-camaras"))]
++        if self.breeze_resident_qa.as_ref().is_some_and(breeze_resident_qa::Trial::unsettled){return false;}
+         self.save_game_with_new_city(None)
+     }
+ 
+@@ -11127,6 +11133,8 @@ impl App {
+         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
+         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
+     ) -> Result<(),String> {
++        #[cfg(all(test,feature="qa-camaras"))]
++        if self.breeze_resident_qa.as_ref().is_some_and(breeze_resident_qa::Trial::unsettled){return Err("Breeze QA unsettled".into());}
+         self.bow_draw.cancel();
+         self.eating.cancel();
+         self.shield.cancel();
+@@ -11227,6 +11235,8 @@ impl App {
+                 self.advancement_session=advancement_session;
+                 #[cfg(feature="qa-husk-fresh-evidence")]
+                 {self.husk_fresh_trial=self.reopened_fresh_husk(path,loaded.base_seed);}
++                #[cfg(all(test,feature="qa-camaras"))]
++                {self.breeze_resident_qa=None;}
+                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
+                 #[cfg(test)]
+                 if let Some(root)=self.magic_test_root.as_ref(){
+@@ -11504,6 +11514,8 @@ impl App {
+     }
+ 
+     fn tick_projectiles(&mut self,dt:f32,targetable:bool){
++        #[cfg(all(test,feature="qa-camaras"))]
++        self.breeze_resident_tick(dt,targetable);
+         #[cfg(feature="experimental-jukebox-loot")]
+         let data=if self.endgame.projectiles.is_empty(){None}else{crate::vanilla_data::global()};
+         #[cfg(not(feature="experimental-jukebox-loot"))]
+@@ -20058,6 +20070,9 @@ fn dot_cristal_vinculado_perde_dez_hp_so_uma_vez() {
+     assert!(app.endgame.crystal_link.linked().is_none());
+ }
+ 
++#[cfg(all(test,feature="qa-camaras"))]
++mod breeze_resident_qa;
++
+ #[cfg(test)]
+ mod tests_gateway_jogavel {
+     use super::*;
