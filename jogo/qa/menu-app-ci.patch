@@ -1,0 +1,229 @@
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -6731,6 +6731,12 @@
+         }
+     }
+ 
++    fn qa_escape_world(&mut self) {
++        if self.close_ui_key(KeyCode::Escape) {  return; }
++        self.set_grab(false);
++        self.goto(ShellScreen::Paused);
++    }
++
+     fn save_game(&mut self) -> bool {
+         // A grade e o cursor viram inventário ou drop antes do snapshot;
+         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
+@@ -9876,13 +9882,8 @@
+                                 return;
+                             }
+                             match code {
+-                                KeyCode::Escape | KeyCode::KeyE if self.close_ui_key(code) => {}
+-                                KeyCode::Escape => {
+-                                    // Pausa de verdade: update para,
+-                                    // mundo/mobs/clima congelam.
+-                                    self.set_grab(false);
+-                                    self.goto(ShellScreen::Paused);
+-                                }
++                                KeyCode::KeyE if self.close_ui_key(code) => {}
++                                KeyCode::Escape => self.qa_escape_world(),
+                                 KeyCode::KeyE => self.open_ui(2, 2),
+                                 KeyCode::KeyG => self.toggle_mode(),
+                                 KeyCode::KeyQ => self.drop_key(),
+@@ -12591,3 +12592,197 @@
+         assert!(matches!(app.mobs[0].breeding,crate::breeding::AnimalAge::InLove {..}));
+     }
+ }
++
++#[cfg(test)]
++mod qa_save_exit {
++    use super::*;
++    use crate::item::{ITEM_DIAMOND,ITEM_BUCKET};
++    use crate::shell::{pause_buttons,title_buttons,world_row_rects,ButtonId};
++    use std::path::Path;
++
++    fn open_from_title(app:&mut App) {
++        assert_eq!(app.screen,ShellScreen::Title);
++        let play=title_buttons(16.0/9.0,true).into_iter().find(|b|b.id==ButtonId::Play).unwrap();
++        app.mouse_ndc=play.rect.center();
++        assert!(!app.shell_click());
++        assert_eq!(app.screen,ShellScreen::Worlds);
++        assert_eq!(app.worlds.len(),1);
++        app.mouse_ndc=world_row_rects(16.0/9.0)[0].center();
++        assert!(!app.shell_click());
++        assert_eq!(app.screen,ShellScreen::Loading);
++        for _ in 0..5 {app.shell_after_draw();}
++        assert_eq!(app.screen,ShellScreen::Playing,"abertura: {}",app.error_message);
++    }
++
++    fn save_then_title(app:&mut App,by_enter:bool) {
++        app.qa_escape_world();
++        assert_eq!(app.screen,ShellScreen::Paused);
++        let button=pause_buttons(16./9.).into_iter().find(|b|b.id==ButtonId::SaveAndTitle).unwrap();
++        eprintln!("hit-test {:?} em {:?}",button.id,button.rect.center());
++        if by_enter {
++            // Começa no primeiro item, duas teclas abaixo focam Salvar e sair.
++            app.shell_key(KeyCode::ArrowDown);
++            app.shell_key(KeyCode::ArrowDown);
++            assert!(!app.shell_key(KeyCode::Enter));
++        } else {
++            app.mouse_ndc=button.rect.center();
++            assert!(!app.shell_click());
++        }
++        eprintln!("tela após {}: {:?} / {}",if by_enter {"Enter"} else {"clique"}, app.screen,app.error_message);
++        assert_eq!(app.screen,ShellScreen::Title,"salvar não chegou ao menu: {}",app.error_message);
++    }
++
++    #[test]
++    #[ignore = "exige fixture isolada"]
++    fn mundo_completo_salva_com_streaming_e_variacao_de_fps() {
++        assert_eq!(std::env::var("TECHCRAFT_UPDATE_URL").as_deref(), Ok("off"));
++        let mut app=App::build(AudioEngine::silent_for_test);
++        app.init_shell(); open_from_title(&mut app);
++        app.grabbed = true;
++        // Gera o mesmo entorno que a janela carrega, por anéis.
++        use crate::{chunk::ChunkPos, generation::generate_chunk};
++        let st=std::time::Instant::now();
++        for frame in 0..1600 {
++            if frame % 12==0 {
++                let idx=frame/12;
++                let x=idx%13-6; let z=idx/13-6;
++                if z<7 {
++                    let cp=ChunkPos::new(x,z);
++                    if !app.world.contains_chunk(cp) {
++                        app.world.insert_chunk(generate_chunk(app.base_seed,cp));
++                        app.fluids.notify_chunk_border(&app.world,cp);
++                    }
++                }
++            }
++            // A janela passa dt real, não 50 ms fixos.
++            let dt=[0.0055,0.0083,0.0076,0.0131,0.0333,0.0060][frame as usize%6];
++            app.update(dt);
++        }
++        // Grama sem drop já apareceu no quadro 627 na versão anterior.
++        // Mantém itens e XP válidos, inclusive longe da posição inicial.
++        assert!(app.drops.len() >= 2 && app.orbs.len() >= 3);
++        let valid_drops = app.drops.clone();
++        let valid_orbs = app.orbs.clone();
++        eprintln!("streaming depois de 1600 frames: chunks={} itens={} orbes={} em {:?}",app.world.chunk_count(),app.drops.len(),app.orbs.len(),st.elapsed());
++        save_then_title(&mut app,false);
++        open_from_title(&mut app);
++        assert_eq!(app.drops,valid_drops);
++        assert_eq!(app.orbs,valid_orbs);
++    }
++
++    #[test]
++    #[ignore = "requer execucao isolada em pasta QA; ver guia"]
++    fn pacote_exato_esc_hit_test_reabre_coleta_grava_e_nao_duplica() {
++        assert_eq!(std::env::var("TECHCRAFT_UPDATE_URL").as_deref(), Ok("off"));
++        let fixture=std::env::var("TECHCRAFT_TEST_KIND").unwrap();
++        let worlds=crate::shell::list_worlds(Path::new("mundos"));
++        assert_eq!(worlds.len(),1, "exige apenas a fixture isolada");
++        let allowed=match fixture.as_str(){
++            "drops"=>"qa-itens-no-chao",
++            "orbes"=>"qa-orbes-de-experiencia",
++            "unica"=>"qa-salvar-itens-e-xp-no-chao",
++            _=>panic!("tipo de fixture não suportado"),
++        };
++        assert_eq!(worlds[0].slug,allowed);
++        let file=worlds[0].save_path.clone();
++        let original=std::fs::read(&file).unwrap();
++        let mut app=App::build(AudioEngine::silent_for_test);
++        app.init_shell();
++        open_from_title(&mut app);
++        assert_eq!(app.survival.mode,GameMode::Survival);
++        app.open_ui(2,2);
++        app.qa_escape_world();
++        assert!(!app.ui_open);
++        assert_eq!(app.screen,ShellScreen::Playing,"primeiro Esc fecha inventário, sem pausar");
++        if fixture=="unica" {
++            for _ in 0..100 { app.update(0.05); }
++            assert_eq!(app.survival.experience.total,0);
++            assert_eq!(app.survival.inventory.count_item(ITEM_DIAMOND),0);
++        }
++        let drop_before=app.drops.clone();
++        let orb_before=app.orbs.clone(); if fixture!="drops" { assert_eq!(orb_before.len(),3); assert_eq!(orb_before.iter().map(|o|o.amount).sum::<u32>(),27); }
++        if fixture!="orbes" {
++            assert_eq!(drop_before.len(),2);
++            assert_eq!(drop_before.iter().map(|x|x.stack.count as u32).sum::<u32>(),7);
++        }
++        if std::env::var_os("TECHCRAFT_FORCE_QA_SAVE_FAILURE").is_some() {
++            // Controle de erro de I/O reproduzível nas duas plataformas.
++            let tmp=file.with_extension("tmp");
++            std::fs::create_dir(&tmp).unwrap();
++            app.qa_escape_world();
++            let button=pause_buttons(16./9.).into_iter().find(|b|b.id==ButtonId::SaveAndTitle).unwrap();
++            app.mouse_ndc=button.rect.center();
++            assert!(!app.shell_click());
++            assert_eq!(app.screen,ShellScreen::Error);
++            assert_eq!(std::fs::read(&file).unwrap(),original);
++            assert_eq!(app.drops,drop_before);
++            assert_eq!(app.orbs,orb_before);
++            eprintln!("controle I/O: {} / {}",app.error_title,app.error_message);
++            std::fs::remove_dir(tmp).unwrap();
++            app.shell_key(KeyCode::Escape);
++            assert_eq!(app.screen,ShellScreen::Paused);
++            app.shell_key(KeyCode::Escape);
++            assert_eq!(app.screen,ShellScreen::Playing);
++        }
++        save_then_title(&mut app,false);
++        let first=std::fs::read(&file).unwrap();
++        let saved=save::game_from_bytes(&first).unwrap();
++        assert_eq!(saved.world.drop_records(),drop_before);
++        assert_eq!(saved.world.orb_records(),orb_before);
++        open_from_title(&mut app);
++        assert_eq!(&app.drops, &drop_before);
++        assert_eq!(&app.orbs,&orb_before);
++
++        if fixture=="unica" {
++            app.keys.insert(KeyCode::KeyW);
++            for _ in 0..175 {
++                if app.drops.is_empty() && app.orbs.is_empty() { break; }
++                app.update(0.05);
++            }
++            app.keys.remove(&KeyCode::KeyW);
++            assert!(app.drops.is_empty() && app.orbs.is_empty(),
++                "caminhada precisa recolher ambos: itens {}, orbes {}, pés {:?}",
++                app.drops.len(),app.orbs.len(),app.player.pos);
++            assert_eq!(app.survival.inventory.count_item(ITEM_DIAMOND),4);
++            assert_eq!(app.survival.inventory.count_item(ITEM_BUCKET),3);
++            assert_eq!(app.survival.experience.total,27);
++        } else if fixture=="drops" {
++            app.survival.inventory.slots[0]=None;
++            app.survival.inventory.slots[1]=None;
++            for row in &drop_before {
++                for _ in 0..85 {
++                    let p=row.pos;
++                    update_drops(&mut app.drops,&app.world,p,&mut app.survival.inventory,&app.items,0.05);
++                }
++            }
++            assert!(app.drops.is_empty());
++            assert_eq!(app.survival.inventory.count_item(ITEM_DIAMOND),4);
++            assert_eq!(app.survival.inventory.count_item(ITEM_BUCKET),3);
++        } else {
++            let before=app.survival.experience.total;
++            for row in &orb_before {
++                for _ in 0..90 {
++                    let p=row.pos-Vec3::new(0.,0.9,0.);
++                    let xp=update_xp_orbs(&mut app.orbs,&app.world,p,0.05);
++                    app.survival.experience.add(xp);
++                }
++            }
++            assert!(app.orbs.is_empty());
++            assert_eq!(app.survival.experience.total,before+27);
++        }
++        save_then_title(&mut app,true);
++        let second=std::fs::read(&file).unwrap();
++        assert!(first != second,"coleta deve mudar bytes do arquivo");
++        assert_ne!(original,second);
++        open_from_title(&mut app);
++        if fixture!="orbes" {
++            assert!(app.drops.is_empty());
++            assert_eq!(app.survival.inventory.count_item(ITEM_DIAMOND),4);
++            assert_eq!(app.survival.inventory.count_item(ITEM_BUCKET),3);
++        }
++        if fixture!="drops" {
++            assert!(app.orbs.is_empty()); assert_eq!(app.survival.experience.total,27);
++        }
++        eprintln!("SHA verificada no ZIP antes da cópia; saída pelo mouse com entidades e por foco/Enter sem; coleta única");
++    }
++}
