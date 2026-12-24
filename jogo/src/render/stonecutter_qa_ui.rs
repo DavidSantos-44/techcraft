@@ -168,7 +168,7 @@ impl App {
 #[test]
 fn stonecutter_station_real_placement_collision_ui_private_reopen(){
     use crate::stonecutter_station_qa as qa;
-    use crate::{chunk::{Chunk,ChunkPos},block::STONE,item::{ITEM_PURPUR_BLOCK,ITEM_PURPUR_SLAB}};
+    use crate::{chunk::{Chunk,ChunkPos},block::{STONE,AIR},item::{ITEM_PURPUR_BLOCK,ITEM_PURPUR_SLAB}};
     let root=std::env::temp_dir().join(format!("tc-stonecutter-physical-{}",std::process::id()));
     struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
     std::fs::create_dir(&root).unwrap();let _clean=Clean(root.clone());
@@ -179,11 +179,14 @@ fn stonecutter_station_real_placement_collision_ui_private_reopen(){
     for (_,name) in qa::TILES {write(&format!("assets/minecraft/textures/{name}.png"),&STONECUTTER_SYNTHETIC_PANEL);}
     // Deliberately synthetic asymmetric test model, not original art or proof of appearance.
     write("assets/minecraft/blockstates/stonecutter.json",br#"{"variants":{"facing=north":{"model":"minecraft:block/stonecutter"},"facing=east":{"model":"minecraft:block/stonecutter","y":90},"facing=south":{"model":"minecraft:block/stonecutter","y":180},"facing=west":{"model":"minecraft:block/stonecutter","y":270}}}"#);
-    write("assets/minecraft/models/block/stonecutter.json",br#"{"textures":{"top":"minecraft:block/stonecutter_top","side":"minecraft:block/stonecutter_side","bottom":"minecraft:block/stonecutter_bottom","saw":"minecraft:block/stonecutter_saw"},"elements":[{"from":[0,0,0],"to":[16,9,16],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side"},"east":{"texture":"#side"}}},{"from":[2,9,4],"to":[6,12,12],"faces":{"east":{"texture":"#saw"},"west":{"texture":"#saw"}}}]}"#);
+    write("assets/minecraft/models/block/stonecutter.json",br##"{"textures":{"top":"minecraft:block/stonecutter_top","side":"minecraft:block/stonecutter_side","bottom":"minecraft:block/stonecutter_bottom","saw":"minecraft:block/stonecutter_saw"},"elements":[{"from":[0,0,0],"to":[16,9,16],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side"},"east":{"texture":"#side"}}},{"from":[2,9,4],"to":[6,12,12],"faces":{"east":{"texture":"#saw"},"west":{"texture":"#saw"}}}]}"##);
     let world_dir=root.join("world");std::fs::create_dir(&world_dir).unwrap();let path=world_dir.join("mundo.dvxl");
     let prefix=crate::texture::generate_atlas();
     assert!(crate::block::BlockRegistry::new().get(crate::block::BlockId(3700)).name==crate::block::BlockRegistry::new().get(AIR).name);
     assert!(qa::Scope::enter(&root.join("missing")).is_err());
+    let missing=root.join("assets/minecraft/textures/block/stonecutter_saw.png");
+    std::fs::remove_file(&missing).unwrap();assert!(qa::Scope::enter(&root).is_err());assert!(!qa::active());
+    write("assets/minecraft/textures/block/stonecutter_saw.png",&STONECUTTER_SYNTHETIC_PANEL);
     let scope=qa::Scope::enter(&root).unwrap();
     let expanded=crate::texture::generate_atlas();assert_eq!(&expanded[..prefix.len()],prefix.as_slice());
     assert_eq!(expanded.len()-prefix.len(),(4*crate::texture::TILE_SIZE*crate::texture::TILE_SIZE*4)as usize);

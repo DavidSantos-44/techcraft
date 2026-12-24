@@ -70,8 +70,13 @@ pub fn positions()->[IVec3;4]{[IVec3::new(2,90,6),IVec3::new(5,90,6),IVec3::new(
 pub fn block_count(w:&crate::world::World)->usize{
     w.chunks().filter(|c|c.edited).map(|c|c.blocks().iter().filter(|&&id|reserved(id)).count()).sum()
 }
+pub fn no_extra_carriers(w:&crate::world::World)->bool{
+    w.farm_records().is_empty()&&w.armor_stands().is_empty()&&w.horse_records().is_empty()
+        &&w.boat_records().is_empty()&&w.cart_records().is_empty()&&w.falling_records().is_empty()
+        &&w.villager_farm.is_none()
+}
 pub fn valid_world(w:&crate::world::World)->bool{
-    w.seed==SEED&&w.dimension==crate::dimension::Dimension::Overworld
+    no_extra_carriers(w)&&w.seed==SEED&&w.dimension==crate::dimension::Dimension::Overworld
         &&positions().iter().filter(|&&p|reserved(w.get_block(p))).count()==block_count(w)
 }
 pub fn placement(yaw:f32)->Option<BlockId>{Some(id(State::placed_by(Some(Facing::from_java_yaw(180.-yaw.to_degrees())?))))}

@@ -3553,10 +3553,15 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     // qa-cidade-ancestral o CTS1 cai na cadeia comum e e
     // recusado como versao nao suportada.
     #[cfg(feature="qa-cidade-ancestral")]
-    if save_version_of(data)==Some(cidade::VERSAO) {return cidade::ler(data);}
+    if save_version_of(data)==Some(cidade::VERSAO) {return cidade::ler(data).and_then(reject_private_station_item_references);}
     let game=game_from_bytes_sem_cidade(data)?;
     #[cfg(feature="qa-cidade-ancestral")]
     if cidade::has_claims(&game) {return Err(SaveError::CorruptChunk);}
+    reject_private_station_item_references(game)
+}
+fn reject_private_station_item_references(game:SaveGame)->Result<SaveGame,SaveError>{
+    let id=ItemId(3700);
+    if tech_references_item(&game.tech,id)||game.others.iter().any(|d|tech_references_item(&d.tech,id)){return Err(SaveError::CorruptChunk);}
     Ok(game)
 }
 fn game_from_bytes_sem_cidade(data:&[u8])->Result<SaveGame,SaveError>{
@@ -8421,7 +8426,7 @@ fn pot1_claims_only_serialized_clay_chunks_mesh_seed7() {
 fn decode_private_stonecutter(inner:&[u8])->Result<SaveGame,SaveError>{
     use crate::stonecutter_station_qa as qa;
     let game=qa::with_private_read(||game_from_bytes(inner))?;
-    if game.base_seed!=qa::SEED||!qa::valid_world(&game.world)||game.others.iter().any(|d|qa::block_count(&d.world)>0)
+    if game.base_seed!=qa::SEED||!qa::valid_world(&game.world)||game.others.iter().any(|d|qa::block_count(&d.world)>0||!qa::no_extra_carriers(&d.world))
         ||player_save_has_item(game.player.as_ref(),qa::ITEM)||tech_references_item(&game.tech,qa::ITEM)
         ||game.others.iter().any(|d|tech_references_item(&d.tech,qa::ITEM)){return Err(SaveError::CorruptChunk);}
     let mut claims=Vec::new();
