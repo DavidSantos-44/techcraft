@@ -43,6 +43,7 @@ impl std::fmt::Display for SpringPilotError {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArrivalFailure {
+    #[cfg(test)] Cancelled,
     MissingChunk(ChunkPos),
     SaveCodec,
     FootprintMoved { tick: usize, at: IVec3 },
@@ -66,6 +67,7 @@ pub struct SpringPilotTiming {
     pub cold_admission_ms: f64,
 }
 
+#[cfg_attr(test, derive(Clone))]
 pub struct PreparedSpringWorld {
     seed: u64,
     spawn: (i32, i32, i32),
@@ -173,6 +175,20 @@ fn compare_real_arrivals(
     prepared:&HashMap<ChunkPos, Arc<Chunk>>,
     footprint:&HashMap<IVec3,BlockId>, reopened:bool, reverse:bool,
 )->Result<(),ArrivalFailure> {
+    #[cfg(test)]
+    {compare_real_arrivals_window(seed,origin,radius,prime,original,prepared,footprint,reopened,reverse,STEPS,&||false).map(|_|())}
+    #[cfg(not(test))]
+    {compare_real_arrivals_window(seed,origin,radius,prime,original,prepared,footprint,reopened,reverse,STEPS).map(|_|())}
+}
+
+fn compare_real_arrivals_window(
+    seed:u64, origin:ChunkPos, radius:i32, prime:ChunkPos,
+    original:&HashMap<ChunkPos, Arc<Chunk>>,
+    prepared:&HashMap<ChunkPos, Arc<Chunk>>,
+    footprint:&HashMap<IVec3,BlockId>, reopened:bool, reverse:bool, settle_ticks:usize,
+    #[cfg(test)] cancelled:&dyn Fn()->bool,
+)->Result<usize,ArrivalFailure> {
+    #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
     let initial:Vec<_>=(-2..=2).flat_map(|dz|(-2..=2).map(move |dx|prime.offset(dx,dz))).collect();
     if let Some(&pos)=initial.iter().find(|p|!original.contains_key(p) || !prepared.contains_key(p)) {
         return Err(ArrivalFailure::MissingChunk(pos));
@@ -209,7 +225,9 @@ fn compare_real_arrivals(
         Some((w,fluid))
     };
     let (mut a,mut fa)=make(original,false).ok_or(ArrivalFailure::SaveCodec)?;
+    #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
     let (mut b,mut fb)=make(prepared,true).ok_or(ArrivalFailure::SaveCodec)?;
+    #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
     let arrive=|world:&mut World,fluid:&mut FluidSystem,cache:&HashMap<ChunkPos,Arc<Chunk>>,pos:ChunkPos|{
         if world.insert_generated_chunk(cache[&pos].as_ref().clone()) {
             fluid.notify_chunk_border(world,pos);
@@ -227,8 +245,10 @@ fn compare_real_arrivals(
     // última chegada. No recorte frio, 144 regiões entram em ~720
     // ticks; usar 1.200 totais encurtava a janela de estabilização
     // para <500, tanto no terreno original quanto no candidato.
-    let horizon=late.len()*5+STEPS;
+    let original_horizon=late.len()*5+STEPS;
+    let horizon=late.len()*5+settle_ticks;
     for tick in 0..horizon {
+        #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
         if tick%5==0 {
             if let Some(&pos)=late.get(tick/5) {
                 arrive(&mut a,&mut fa,original,pos);
@@ -255,8 +275,18 @@ fn compare_real_arrivals(
             && fa.light_backlog()==0 && fb.light_backlog()==0 {
             settled=true; break;
         }
+        // O piloto existente mantém STEPS sem alteração. Na bancada
+        // regional, a segunda janela verifica cascatas naturais longas;
+        // não aceita diferença na agenda ou luz ainda pendente na fronteira
+        // original, nem um único tick diferente de histórico.
+        #[cfg(test)]
+        if tick+1==original_horizon && horizon>original_horizon
+            && !fa.spring_probe_same_pending(&fb,&a,&b) {break;}
     }
     if !settled || count==0 {
+        #[cfg(test)]
+        println!("SPRING_ARRIVAL_PENDING_SNAPSHOT horizon={horizon} baseline={:?} candidate={:?}",
+            fa.spring_probe_pending_snapshot(&a),fb.spring_probe_pending_snapshot(&b));
         return Err(ArrivalFailure::Pending {
             ticks:count,late_chunks:late.len(),baseline_fluid:fa.pending(),candidate_fluid:fb.pending(),
             baseline_light:fa.light_backlog(),candidate_light:fb.light_backlog(),
@@ -264,6 +294,7 @@ fn compare_real_arrivals(
         });
     }
     for &pos in original.keys() {
+        #[cfg(test)] if cancelled(){return Err(ArrivalFailure::Cancelled);}
         let ca=a.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
         let cb=b.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
         let (ox,oz)=pos.origin();
@@ -304,7 +335,11 @@ fn compare_real_arrivals(
             return Err(ArrivalFailure::Current {at});
         }
     }
-    Ok(())
+    if count>original_horizon {
+        #[cfg(test)]
+        println!("SPRING_ARRIVAL_EXTENSION_OK seed={seed} ticks={count} original={original_horizon} max={horizon}");
+    }
+    Ok(count)
 }
 
 #[cfg(test)]
@@ -357,6 +392,174 @@ mod pilot_tests {
         println!("SPRING_PILOT_COLD_AB_OK seed={} chunks=169 writes={} reopens=1 orders=2",p.seed,p.writes.len());
     }
 }
+
+// Matriz diagnóstica opcional: sem modificar terreno, rotina de jogo ou
+// seleção da nascente. Uma escada de mineração é só um plano de percurso.
+#[cfg(test)]
+mod pilot_matrix {
+    use super::*;
+    use crate::{block::{is_full_cube, GRAVEL, SAND}, chunk::WORLD_MIN_Y, math::Vec3, raycast::raycast_solid};
+    use std::{cmp::Reverse, collections::BinaryHeap, time::Instant};
+    type Pos=(i32,i32,i32);
+    fn pt(p:Pos)->IVec3 {IVec3::new(p.0,p.1,p.2)}
+    fn key(p:IVec3)->Pos {(p.x,p.y,p.z)}
+    fn shown(p:IVec3)->Pos {(p.x,p.y+WORLD_MIN_Y,p.z)}
+    fn distance(a:IVec3,b:IVec3)->i32 {(a.x-b.x).abs()+(a.y-b.y).abs()+(a.z-b.z).abs()}
+    fn dry_stance(w:&World,p:IVec3)->bool {
+        [p,p+UP,p+DOWN].into_iter().all(|q|w.is_resident(q))
+            && w.get_block(p)==AIR && w.get_block(p+UP)==AIR
+            && w.is_solid(p+DOWN) && is_full_cube(w.get_block(p+DOWN)) && !crate::block::is_fluid(w.get_block(p+DOWN))
+    }
+    fn visible(w:&World,p:IVec3,water:IVec3)->bool {
+        let eye=Vec3::new(p.x as f32+0.5,p.y as f32+1.62,p.z as f32+0.5);
+        let center=Vec3::new(water.x as f32+0.5,water.y as f32+0.5,water.z as f32+0.5);
+        let delta=center-eye;
+        delta.length()<=5. && raycast_solid(w,eye,delta.normalized(),delta.length()).is_none()
+    }
+    fn excavable(w:&World,q:IVec3)->bool {
+        if !w.is_resident(q) {return false;}
+        let b=w.get_block(q);
+        if b==AIR {return true;}
+        let def=w.registry.get(b);
+        // Não cortar água nem abrir faces de bloco diretamente adjacentes a
+        // fluido. Evitar queda de areia/cascalho por cima da escada.
+        def.breakable && def.solid && is_full_cube(b) && !crate::block::is_fluid(b)
+            && !matches!(b,SAND|GRAVEL) && !matches!(w.get_block(q+UP),SAND|GRAVEL)
+            && SIDES.into_iter().chain([UP,DOWN]).all(|d|w.is_resident(q+d) && !crate::block::is_fluid(w.get_block(q+d)))
+    }
+    // Uma etapa muda exatamente uma coluna, +/-1 Y. Para subir tem de
+    // liberar a cabeça na coluna anterior; para descer, a cabeça na nova
+    // coluna no nível anterior. Pisos permanecem sólidos, não há voo/pulo
+    // de mais de um bloco nem remoção de bedrock. Busca limitada e explícita.
+    fn transition(w:&World,p:IVec3,q:IVec3)->Option<Vec<IVec3>> {
+        if !w.is_resident(q+DOWN) || !w.is_solid(q+DOWN) || !is_full_cube(w.get_block(q+DOWN))
+            || crate::block::is_fluid(w.get_block(q+DOWN)) {return None;}
+        let mut cells=vec![q,q+UP];
+        if q.y>p.y {cells.push(p+UP+UP);}
+        if q.y<p.y {cells.push(q+UP+UP);}
+        if !cells.iter().all(|&c|excavable(w,c)) {return None;}
+        Some(cells.into_iter().filter(|&c|w.get_block(c)!=AIR).collect())
+    }
+    fn path(w:&World,spawn:IVec3,goal:IVec3)->Option<(Vec<IVec3>,HashSet<IVec3>)> {
+        let mut open=BinaryHeap::new();let mut costs=HashMap::new();let mut prev=HashMap::new();
+        // Não procuramos custo ótimo; precisamos de uma rota geométrica
+        // que passe na prova. A heurística ponderada prioriza aproximar Y
+        // (mais de 90 degraus de profundidade na seed de referência).
+        let heuristic=|p:IVec3|5*((p.x-goal.x).abs()+(p.z-goal.z).abs()).max((p.y-goal.y).abs()) as u32;
+        costs.insert(key(spawn),0u32);open.push(Reverse((heuristic(spawn),0,key(spawn))));
+        let mut visits=0;
+        while let Some(Reverse((_,g,pk)))=open.pop() {
+            if costs.get(&pk)!=Some(&g) {continue;}
+            let p=pt(pk); if p==goal {break;}
+            visits+=1;if visits>180_000 {println!("SPRING_MATRIX_ROUTE_SEARCH limit={visits} goal={:?}",shown(goal));return None;}
+            for side in SIDES {for dy in [0,-1,1] {
+                let q=p+side+IVec3::new(0,dy,0);if q.y<3 || q.y>spawn.y+12 {continue;}
+                let Some(cuts)=transition(w,p,q) else{continue;};
+                let next=g+1+cuts.len() as u32*2;
+                if costs.get(&key(q)).is_some_and(|&c|c<=next) {continue;}
+                // O predecessor faz parte da viabilidade: não escavar
+                // nenhum degrau anterior nem apoiar o próximo passo numa
+                // célula já escavada. Verificador final ainda confirma a
+                // rota inteira caso um predecessor tenha sido relaxado.
+                let mut ancestor=p;let mut compatible=true;
+                loop {
+                    if cuts.contains(&(ancestor+DOWN)) {compatible=false;break;}
+                    let Some(&before)=prev.get(&key(ancestor)) else {break;};
+                    let parent=pt(before);
+                    if distance(ancestor,q)<=4 && transition(w,parent,ancestor)
+                        .is_some_and(|prior|prior.contains(&(q+DOWN))) {compatible=false;break;}
+                    ancestor=parent;
+                }
+                if !compatible {continue;}
+                costs.insert(key(q),next);prev.insert(key(q),pk);open.push(Reverse((next+heuristic(q),next,key(q))));
+            }}
+        }
+        if !costs.contains_key(&key(goal)) {println!("SPRING_MATRIX_ROUTE_SEARCH exhausted={visits} goal={:?}",shown(goal));return None;}
+        let mut route=vec![goal];let mut at=key(goal);
+        while at!=key(spawn) {at=*prev.get(&at)?;route.push(pt(at));}route.reverse();
+        let mut removed=HashSet::new();
+        for edge in route.windows(2) {removed.extend(transition(w,edge[0],edge[1])?);}
+        // Nenhum piso pode ter sido cortado em outra volta da mesma rota.
+        if route.iter().any(|&p|removed.contains(&(p+DOWN))) {println!("SPRING_MATRIX_ROUTE_SEARCH floor_conflict={visits} goal={:?}",shown(goal));return None;}
+        Some((route,removed))
+    }
+    fn report_seed0(p:&PreparedSpringWorld) {
+        let mut w=World::new(p.seed);w.insert_chunks_batch(p.chunks.clone());
+        let spawn=IVec3::new(p.spawn.0,p.spawn.1,p.spawn.2);
+        let sources:Vec<_>=p.writes.iter().filter_map(|&(x,y,z,b,a)|(matches!(b,STONE|DEEPSLATE)&&a==WATER).then_some(IVec3::new(x,y,z))).collect();
+        assert_eq!(sources.len(),p.source_count());
+        println!("SPRING_MATRIX_SEED0 spawn={:?} sources={:?}",shown(spawn),sources.iter().map(|&s|shown(s)).collect::<Vec<_>>());
+        let falling:Vec<_>=p.writes.iter().filter_map(|&(x,y,z,_,_)|{let q=IVec3::new(x,y,z);(water_flow_direction(&w,q).y < -1e-6).then_some(q)}).collect();
+        let mut viewpoints=Vec::new();
+        for &water in &falling {for dy in -4..=3 {for dz in -4..=4 {for dx in -4..=4 {
+            let q=water+IVec3::new(dx,dy,dz);
+            if dry_stance(&w,q)&&visible(&w,q,water) {viewpoints.push((q,water));}
+        }}}}
+        viewpoints.sort_by_key(|(q,water)|(distance(*q,spawn),distance(*q,*water),key(*q),key(*water)));
+        let mut unique=HashSet::new();viewpoints.retain(|(q,_)|unique.insert(*q));
+        println!("SPRING_MATRIX_SEED0_VIEWPOINTS dry_visible={} nearest={:?}",viewpoints.len(),viewpoints.iter().take(4).map(|(q,w)|(shown(*q),shown(*w))).collect::<Vec<_>>());
+        for (look,water) in viewpoints.into_iter().take(8) {
+            if let Some((route,cut))=path(&w,spawn,look) {
+                // Confirma a escavação em cópia descartável do mundo, não
+                // salva e não altera a proposta. Cada passo fica seco e
+                // com piso; nem uma boca/derivado pode ser removido.
+                assert!(cut.iter().all(|q|!is_water(w.get_block(*q))));
+                let mut w2=World::new(p.seed);w2.insert_chunks_batch(p.chunks.clone());
+                let mut fluid=FluidSystem::new();
+                let mut sorted:Vec<_>=cut.iter().copied().collect();sorted.sort_by_key(|q|key(*q));
+                for q in sorted {w2.set_block_quiet(q,AIR);fluid.notify(q);}
+                for _ in 0..STEPS {fluid.tick(&mut w2,0.05);if fluid.spring_probe_quiescent(){break;}}
+                if !fluid.spring_probe_quiescent() || !route.iter().all(|&q|dry_stance(&w2,q))
+                    || !visible(&w2,look,water) || !is_water(w2.get_block(water)) {continue;}
+                if p.writes.iter().any(|&(x,y,z,_,id)|w2.get_block(IVec3::new(x,y,z))!=id) {continue;}
+                let waypoints:Vec<_>=route.iter().enumerate().filter(|(i,_)|*i==0||*i==route.len()-1||*i%16==0).map(|(_,q)|shown(*q)).collect();
+                println!("SPRING_MATRIX_SEED0_ROUTE_OK viewpoint={:?} water={:?} steps={} excavate={} waypoints={:?}",shown(look),shown(water),route.len()-1,cut.len(),waypoints);
+                println!("SPRING_MATRIX_SEED0_ROUTE_FULL {:?}",route.iter().map(|&q|shown(q)).collect::<Vec<_>>());
+                return;
+            }
+        }
+        println!("SPRING_MATRIX_SEED0_ROUTE_UNPROVEN");
+    }
+    #[test]
+    #[ignore="diagnóstico explícito da rota seca; nenhuma alteração do mapa"]
+    fn rota_seca_nascente_seed0() {
+        let p=prepare_new_world(0).expect("seed de referência");report_seed0(&p);
+    }
+    #[test]
+    #[ignore="matriz diagnóstica explícita: mede 9 seeds, não roda nas suites comuns"]
+    fn matriz_fixa_nascentes_spawn_normal() {
+        let seeds=[0,1,5,23,123456789,(-1i64) as u64,(-7i64) as u64,i64::MIN as u64,10972397103727567392];
+        let mut admitted=0;let mut rejected=0;
+        for seed in seeds {
+            let start=Instant::now();let result=prepare_new_world(seed);let ms=start.elapsed().as_secs_f64()*1000.;
+            match result {
+                Ok(p)=>{
+                    admitted+=1;assert_eq!(p.arrival_checks(),6);
+                    let t=p.timing();
+                    println!("SPRING_MATRIX_CASE seed_signed={} seed_bits={} admitted=1 sources={} writes={} worker_ms={ms:.3} spawn_ms={:.3} base_ms={:.3} solver_ms={:.3} halo_ms={:.3} proof_ms={:.3}",seed as i64,seed,p.source_count(),p.written_blocks().len(),t.spawn_ms,t.base_generation_ms,t.solver_ms,t.outer_generation_ms+t.cold_generation_ms,t.admission_ms+t.cold_admission_ms);
+                    if seed==0 {report_seed0(&p);}
+                }
+                Err(e)=>{rejected+=1;println!("SPRING_MATRIX_CASE seed_signed={} seed_bits={} admitted=0 worker_ms={ms:.3} reason={e:?}",seed as i64,seed);}
+            }
+        }
+        assert_eq!(admitted+rejected,seeds.len());
+        println!("SPRING_MATRIX_OK seeds={} admitted={admitted} rejected={rejected}",seeds.len());
+    }
+}
+
+// A expansão regional permanece uma bancada privada. Nem o streamer nem o
+// menu comum conhecem este fornecedor; ele não troca o gerador do perfil.
+#[cfg(test)]
+#[path = "spring_provider_fixture.rs"]
+mod spring_provider_fixture;
+
+#[cfg(all(test,feature="render"))]
+pub(crate) fn qa_provider_app_fixture()->(PreparedSpringWorld,HashMap<ChunkPos,Arc<Chunk>>,HashMap<IVec3,BlockId>) {
+    spring_provider_fixture::app_ready_pair()
+}
+
+#[cfg(all(test,feature="render"))]
+pub(crate) use spring_provider_fixture::spring_background_fixture::Producer;
 
 #[cfg(all(test, feature="qa-light-boundary-closure"))]
 fn closure_compare_real_arrivals(

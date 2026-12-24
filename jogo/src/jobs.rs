@@ -23,6 +23,11 @@ use crate::chunk::{Chunk, ChunkPos};
 use crate::dimension::Dimension;
 use crate::end_city_scene::EndCityWorkerPlan;
 
+#[cfg(feature="experimental-natural-springs")]
+pub(crate) enum StreamGeneration{
+    Standard(Dimension,u64,Chunk),
+    Spring(crate::spring_runtime::Event),
+}
 pub struct GenerationPool {
     requests: Option<Sender<(Dimension, u64, ChunkPos)>>,
     /// Resultado etiquetado com dimensão+seed do pedido: chunk gerado
@@ -30,6 +35,8 @@ pub struct GenerationPool {
     results: Receiver<(Dimension, u64, Chunk)>,
     in_flight: usize,
     workers: Vec<JoinHandle<()>>,
+    #[cfg(feature="experimental-natural-springs")]
+    spring:Option<crate::spring_runtime::SpringLane>,
 }
 
 impl GenerationPool {
@@ -79,7 +86,28 @@ impl GenerationPool {
                     .expect("criar thread de geração"),
             );
         }
-        Self { requests: Some(req_tx), results: res_rx, in_flight: 0, workers: handles }
+        Self { requests: Some(req_tx), results: res_rx, in_flight: 0, workers: handles,
+            #[cfg(feature="experimental-natural-springs")]
+            spring:None,
+        }
+    }
+
+    /// Pool real de canal e worker, somente teste da coorte já certificada.
+    /// Nunca fornece terreno fallback. O teste limita o planejador ao tile
+    /// Ready; uma requisição fora dele é uma falha da bancada, não chunk vazio.
+    #[cfg(all(test,feature="experimental-natural-springs",feature="render"))]
+    pub(crate) fn with_qa_spring_ready(seed:u64,ready:std::collections::HashMap<ChunkPos,Arc<Chunk>>)->Self {
+        let (req_tx,req_rx)=channel::<(Dimension,u64,ChunkPos)>();
+        let (res_tx,res_rx)=channel::<(Dimension,u64,Chunk)>();
+        let worker=std::thread::spawn(move|| {
+            while let Ok((dimension,requested_seed,pos))=req_rx.recv() {
+                assert_eq!(dimension,Dimension::Overworld);
+                assert_eq!(requested_seed,seed);
+                let chunk=ready.get(&pos).expect("planner pediu tile não certificado");
+                if res_tx.send((dimension,requested_seed,chunk.as_ref().clone())).is_err(){break;}
+            }
+        });
+        Self{requests:Some(req_tx),results:res_rx,in_flight:0,workers:vec![worker],spring:None}
     }
 
     /// Pool dimensionado pela máquina: metade dos núcleos lógicos,
@@ -96,7 +124,55 @@ impl GenerationPool {
     }
 
     pub fn in_flight(&self) -> usize {
+        #[cfg(feature="experimental-natural-springs")]
+        if let Some(lane)=&self.spring{return self.in_flight+lane.in_flight();}
         self.in_flight
+    }
+
+    // O provider só é instalado explicitamente pelo QA depois da prova
+    // e da criação descartável; não há botão/menu que o ative no jogo comum.
+    #[cfg(all(test,feature="experimental-natural-springs",feature="render"))]
+    pub(crate) fn with_qa_spring_runtime(snapshot:Arc<crate::spring_runtime::Snapshot>,epoch:u64)
+        ->Option<(Self,crate::spring_runtime::Publisher)>{
+        let (lane,publisher)=crate::spring_runtime::SpringLane::new(snapshot,epoch)?;
+        let mut pool=Self::new(1);pool.spring=Some(lane);Some((pool,publisher))
+    }
+    #[cfg(all(test,feature="experimental-natural-springs",feature="render"))]
+    pub(crate) fn with_qa_spring_demand(snapshot:Arc<crate::spring_runtime::Snapshot>,epoch:u64,
+        demand:Box<dyn Fn(ChunkPos)+Send>)->Option<(Self,crate::spring_runtime::Publisher)>{
+        let (lane,publisher)=crate::spring_runtime::SpringLane::new_with_demand(snapshot,epoch,Some(demand))?;
+        let mut pool=Self::new(1);pool.spring=Some(lane);Some((pool,publisher))
+    }
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn has_spring(&self)->bool{self.spring.is_some()}
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn spring_room(&self)->Option<usize>{
+        self.spring.as_ref().map(|l|if l.is_closed(){16}else{l.room()})
+    }
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn spring_terminal_for(&self,seed:u64)->bool{self.spring.as_ref().is_some_and(|l|l.terminal_for(seed))}
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn cancel_spring(&mut self,pos:ChunkPos){
+        if let Some(lane)=&mut self.spring{lane.cancel(pos);}
+    }
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn reset_spring_epoch(&mut self,epoch:u64){
+        if let Some(lane)=&mut self.spring{lane.reset_epoch(epoch);}
+    }
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn submit_spring(&mut self,seed:u64,pos:ChunkPos)->Option<bool>{
+        self.spring.as_mut().map(|lane|lane.submit(seed,pos))
+    }
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn has_stream_work(&mut self)->bool{
+        self.in_flight>0||self.spring.as_mut().is_some_and(|lane|lane.has_work())
+    }
+    #[cfg(feature="experimental-natural-springs")]
+    pub(crate) fn try_recv_stream(&mut self)->Option<StreamGeneration>{
+        if let Some(lane)=&mut self.spring{
+            if let Some(event)=lane.poll(){return Some(StreamGeneration::Spring(event));}
+        }
+        self.try_recv().map(|(dimension,seed,chunk)|StreamGeneration::Standard(dimension,seed,chunk))
     }
 
     /// Pede a geração de um chunk. Quem chama controla o teto olhando

@@ -220,6 +220,34 @@ impl FluidSystem {
         self.queue.is_empty() && self.reopened_interior.is_empty()
     }
 
+    /// Diagnóstico da bancada: conserva ordem e atraso restantes; não
+    /// consulta no frame, não modifica fila, não força quiescência.
+    #[cfg(all(test, feature = "qa-spring-probe"))]
+    pub(crate) fn spring_probe_pending_snapshot(&self, world:&World)->(Vec<(IVec3,u64,BlockId)>,Vec<ChunkPos>) {
+        let cells=self.queue.iter().take(8).map(|&(p,due)|
+            (p,due.saturating_sub(self.tick_count),world.get_block(p))).collect();
+        (cells,self.reopened_interior.iter().take(8).copied().collect())
+    }
+    /// Uma janela adicional de observação não está autorizada por
+    /// contagens iguais. Exige as mesmas posições, ordem, atrasos e
+    /// cursores de retomada, além da mesma fila de luz vazia.
+    #[cfg(all(test, feature = "qa-spring-probe"))]
+    pub(crate) fn spring_probe_same_pending(&self,other:&Self,world:&World,other_world:&World)->bool {
+        self.tick_count==other.tick_count && self.accumulator.to_bits()==other.accumulator.to_bits()
+            && self.queue.len()==other.queue.len()
+            && self.queue.iter().zip(&other.queue).all(|(&(p,a),&(q,b))|
+                p==q && a.saturating_sub(self.tick_count)==b.saturating_sub(other.tick_count)
+                    && world.get_block(p)==other_world.get_block(q))
+            && self.queued==other.queued && self.reopened_interior==other.reopened_interior
+            && self.reopened_interior.iter().all(|&p| {
+                let cursor=|w:&World| w.chunk(p).map(|c|(c.reopened_flow_mask,c.reopened_flow_cursor));
+                cursor(world)==cursor(other_world)
+            })
+            && self.explicit_edge_edits==other.explicit_edge_edits
+            && self.awaiting_edge_edits==other.awaiting_edge_edits
+            && self.light_backlog()==0 && other.light_backlog()==0
+    }
+
     /// Backlog do relight em unidades chunk-fase (2 por chunk:
     /// rascunho + final), incluindo o grupo em andamento. É o
     /// número que diz se a luz está atrasando: com o orçamento por frame ele
@@ -1936,4 +1964,31 @@ mod high_id_border_bench {
         println!("SECTION_FLUID_BORDER_AB_OK worlds=4 cases=40 exact_queue=1 scans_old={total_old} scans_new={total_new} p50_old_ms={:.4} p50_new_ms={:.4}",
             old_times[old_times.len()/2],new_times[new_times.len()/2]);
     }
+}
+
+#[cfg(all(test,feature="qa-spring-probe"))]
+#[test]
+fn spring_probe_extensao_exige_agenda_exata() {
+    let p=IVec3::new(3,70,3);let q=IVec3::new(3,70,4);
+    let world=||{let mut w=World::new(0);w.set_block_quiet(p,WATER);w.set_block_quiet(q,WATER);w};
+    let a_world=world();let mut b_world=world();
+    let mut a=FluidSystem::new();a.enqueue(p,1);a.enqueue(q,1);
+    let queue=|reverse:bool,delay:u64| {
+        let mut f=FluidSystem::new();
+        if reverse{f.enqueue(q,1);f.enqueue(p,delay);}else{f.enqueue(p,delay);f.enqueue(q,1);}
+        f
+    };
+    let b=queue(false,1);
+    assert!(a.spring_probe_same_pending(&b,&a_world,&b_world));
+    let initial=a.spring_probe_pending_snapshot(&a_world);
+    assert!(!a.spring_probe_same_pending(&queue(true,1),&a_world,&b_world),"mesma contagem não autoriza ordem diferente");
+    assert!(!a.spring_probe_same_pending(&queue(false,2),&a_world,&b_world),"atraso diferente não autoriza nova janela");
+    b_world.set_block_quiet(q,fluid_block(FluidKind::Water,1,false));
+    assert!(!a.spring_probe_same_pending(&b,&a_world,&b_world),"IDs diferentes não autorizam extensão");
+    b_world.set_block_quiet(q,WATER);
+    let mut light=queue(false,1);light.light_pending.push_back(ChunkPos::new(0,0));
+    assert!(!a.spring_probe_same_pending(&light,&a_world,&b_world),"luz pendente veta extensão");
+    assert_eq!(a.spring_probe_pending_snapshot(&a_world),initial);
+    assert!(a.spring_probe_same_pending(&b,&a_world,&b_world));
+    println!("SPRING_EXTENSION_GUARD_OK equal=1 order=1 delay=1 block=1 light=1 unchanged=1");
 }

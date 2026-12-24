@@ -1,0 +1,67 @@
+name: "TechCraft QA: reconciliação guardas de nascentes sobre c706"
+on:
+  push:
+    branches: ['dot/qa-c706-spring-guards']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_BUILD_JOBS: 1
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+jobs:
+  guards:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Núcleo regional e ruptura das receitas anteriores
+        run: |
+          $out=@(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw 'Núcleo regional falhou'}
+          foreach($marker in @('SPRING_PENDING_TREE_CORE_OK','SPRING_PENDING_MOVEMENT_CORE_OK','SPRING_PENDING_BONEMEAL_CORE_OK','SPRING_RUNTIME_CHANNEL_OK','SPRING_RUNTIME_PLANNER_OK','SPRING_C706_SNAPSHOT_RECIPE_OK','SPRING_C706_SPR1_RECIPE_OK','SPRING_C706_SPR2_SPR3_RECIPE_OK')){if(-not ($out -cmatch $marker)){throw "Marcador ausente: $marker"}}
+      - name: Provas frias da nova receita (cache, restore, cancelamento)
+        run: |
+          foreach($case in @('provider_certificate_cache_reopen_exact_raw_only','provider_background_cancel_live_worker_releases_permit','provider_spr3_independent_restore_two_reopens')){
+            cargo +stable test --locked --release --features experimental-natural-springs --lib $case -- --ignored --nocapture --test-threads=1
+            if($LASTEXITCODE -ne 0){throw "Nova receita recusada em $case"}
+          }
+      - name: App real com conjunto de features c706
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          $out=@(cargo +stable test --locked --release --features $features --lib provider_pending -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw 'Guardas App falharam'}
+          foreach($marker in @('SPRING_PENDING_UNIFIED_APP_OK','SPRING_PENDING_INTERACTION_OK','SPRING_PENDING_TREE_APP_OK','SPRING_PENDING_MOVEMENT_APP_OK','SPRING_PENDING_BONEMEAL_APP_OK','SPRING_PENDING_VEHICLE_APP_OK')){if(-not ($out -cmatch $marker)){throw "Marcador ausente: $marker"}}
+          cargo +stable test --locked --release --features $features --lib provider_background_app_real_pending_bounded -- --ignored --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Produtor real no App c706 recusado'}
+      - name: Controles comuns (sem provider e sem feature)
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao --test dot_voo_streaming --test criativo_mouse_voo --test dot_farinha --test dot_barco --test dot_carrinho --test dot_cavalo
+          if($LASTEXITCODE -ne 0){throw 'Comportamento comum regressou'}
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'App comum regressou'}
