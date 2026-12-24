@@ -2491,8 +2491,8 @@ struct App {
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
-    #[cfg(all(test,feature="qa-pearl-kinematics"))] pearl_test:Option<pearl_qa_app::Trial>,
-    #[cfg(all(test,feature="qa-pearl-kinematics"))] pearl_test_root:Option<std::path::PathBuf>,
+    #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:Option<pearl_qa_app::Trial>,
+    #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test_root:Option<std::path::PathBuf>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
     advancement_screen:Option<crate::hud::advancement_screen::Screen>,
     #[cfg(test)]
@@ -2815,8 +2815,9 @@ impl App {
             advancement_session:None,
             magic_qa:None,
             #[cfg(test)] magic_test_root:None,
-            #[cfg(all(test,feature="qa-pearl-kinematics"))] pearl_test:None,
-            #[cfg(all(test,feature="qa-pearl-kinematics"))] pearl_test_root:None,
+            #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:None,
+            #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
+            pearl_test_root:crate::launch_root::authenticated_general_root("T").map(Path::to_path_buf),
             advancement_toasts:Default::default(),
             advancement_screen:None,
             #[cfg(test)]
@@ -5477,7 +5478,7 @@ impl App {
         // Pérola do vazio jogada: teleporta ao bater (dano de queda do
         // teleporte contido: 2 de vida no survival).
         if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_ENDER_PEARL) {
-            #[cfg(all(test,feature="qa-pearl-kinematics"))]
+            #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
             if self.pearl_test.is_some(){self.pearl_test_throw();return;}
             let mut pearl=Projectile::new(ProjectileKind::Pearl,eye+dir*0.6,
                 dir*18.0+Vec3::new(0.,2.,0.),0.).with_origin(crate::endgame::ProjectileOrigin::Player);
@@ -8977,7 +8978,7 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
-        #[cfg(all(test,feature="qa-pearl-kinematics"))]
+        #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
         if self.pearl_test.is_some(){return;} // signed fixture is Overworld only
         if self.shulker_session.is_some() { return; }
         if self.world.dimension == target {
@@ -9055,6 +9056,8 @@ impl App {
     /// Viagem pelo portal de obsidiana: destino na escala 8:1, acha o
     /// portal correspondente do outro lado ou constrói um 4x5 novo lá.
     fn travel_through_portal(&mut self) {
+        #[cfg(feature="qa-pearl-runtime")]
+        if self.pearl_test.is_some(){return;} // unsupported cross-dimension QA travel
         if self.shulker_session.is_some() { return; }
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
@@ -9087,6 +9090,8 @@ impl App {
     /// Viagem pelo portal final: principal -> ilha final (plataforma de
     /// chegada); portal de saída da final -> spawn do principal.
     fn travel_through_final_portal(&mut self) {
+        #[cfg(feature="qa-pearl-runtime")]
+        if self.pearl_test.is_some(){return;} // unsupported cross-dimension QA travel
         if self.shulker_session.is_some() { return; }
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
@@ -9771,7 +9776,7 @@ impl App {
             }
         }
         let mut native_profile = None;
-        #[cfg(all(test,feature="qa-pearl-flight-envelope"))]
+        #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
         let pearl_result=self.pearl_test.as_mut().map(|trial|{
             if new_city.is_some(){return Err("Bancadas incompatíveis".into());}
             let root=self.pearl_test_root.as_ref().ok_or("Raiz QA de pérola ausente")?;
@@ -9779,7 +9784,7 @@ impl App {
                 &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
             trial.persist(root,&save_path,&bytes)
         });
-        #[cfg(not(all(test,feature="qa-pearl-flight-envelope")))]
+        #[cfg(not(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime")))]
         let pearl_result:Option<Result<(),String>>=None;
         let result = if let Some(result)=pearl_result { result }
         else if let Some(proof) = new_city {
@@ -9913,7 +9918,7 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
-        #[cfg(all(test,feature="qa-pearl-kinematics"))]
+        #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
         if self.pearl_test.as_ref().is_some_and(|t|t.has_unarchived_flights()){
             return Err("Pérola QA em voo ainda não arquivada".into());
         }
@@ -9924,7 +9929,7 @@ impl App {
         let mut natural_encounter = None;
         let mut natural_day_fraction = None;
         let mut advancement_session=None;
-        #[cfg(all(test,feature="qa-pearl-flight-envelope"))]
+        #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
         let mut loaded_pearl=None;
         let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
             && crate::phantom_arena::is_clock_save(path,p))
@@ -9971,15 +9976,15 @@ impl App {
                     Err(e) => Err(e.to_string()),
                 }
             }; }
-            #[cfg(all(test,feature="qa-pearl-flight-envelope"))]
+            #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
             {
-                if let Some(root)=self.pearl_test_root.as_ref().filter(|r|pearl_qa_app::Trial::claims_path(r,path)){
+                if let Some(root)=self.pearl_test_root.as_ref().filter(|r|pearl_qa_app::Trial::is_room_path(r,path)){
                     pearl_qa_app::Trial::read(root,path).map(|(game,trial)|{
                         loaded_pearl=Some(trial);(None,None,game)
                     })
                 }else{ordinary_load!()}
             }
-            #[cfg(not(all(test,feature="qa-pearl-flight-envelope")))]
+            #[cfg(not(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime")))]
             {ordinary_load!()}
         };
         match loaded {
@@ -10032,7 +10037,7 @@ impl App {
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
                 #[cfg(all(test,feature="qa-pearl-kinematics",not(feature="qa-pearl-flight-envelope")))]
                 {self.pearl_test=self.pearl_test_root.as_ref().and_then(|r|pearl_qa_app::Trial::open(r,path,&loaded.world));}
-                #[cfg(all(test,feature="qa-pearl-flight-envelope"))]
+                #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
                 {self.pearl_test=loaded_pearl;}
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){
@@ -10311,7 +10316,7 @@ impl App {
         self.tick_projectiles_with_loot(dt,targetable,data);
     }
     fn tick_projectiles_with_loot(&mut self,dt:f32,targetable:bool,_loot_data:Option<&crate::vanilla_data::VanillaData>){
-        #[cfg(all(test,feature="qa-pearl-kinematics"))]
+        #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
         self.pearl_test_tick(dt);
         if let Some(trial)=self.magic_qa.as_mut(){
             if crate::magic_combat_qa::scope(&self.world){trial.tick(dt);}
@@ -12939,6 +12944,8 @@ impl App {
                 [0.6, 1.0],
             );
         }
+        #[cfg(feature="qa-pearl-runtime")]
+        self.pearl_qa_vertices(&mut out,view);
         // Dimensão final: estrelas fixas ao redor da câmera, chefe e
         // feixes de cura dos cristais vivos até ele.
         if self.world.dimension == Dimension::Final {
@@ -23946,7 +23953,8 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
-#[cfg(all(test,feature="qa-pearl-kinematics"))] mod pearl_qa_app;
+#[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] mod pearl_qa_app;
+#[cfg(feature="qa-pearl-runtime")] pub use pearl_qa_app::pearl_process_probe;
 
 #[cfg(test)]
 mod qa_pearl_expiry {

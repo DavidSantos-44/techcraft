@@ -14,6 +14,11 @@ path = "src/lib.rs"
 name = "jogo-voxel-david"
 path = "src/main.rs"
 
+[[example]]
+name = "qa_pearl_runtime_stage"
+path = "examples/qa_pearl_runtime_stage.rs"
+required-features = ["qa-pearl-runtime"]
+
 [features]
 # Bancada de jukebox. Ativação somente no executável de prova.
 experimental-jukebox = []
@@ -34,6 +39,8 @@ qa-light-boundary-closure = []
 qa-pearl-kinematics = []
 # Test-only independent envelope, no DVXL version allocated.
 qa-pearl-flight-envelope = ["qa-pearl-kinematics"]
+# Signed, disposable T scene only. Never enabled by the ordinary build.
+qa-pearl-runtime = ["render", "qa-pearl-flight-envelope"]
 # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
 qa-mesh-sections = []
 experimental-mesh-sections-app = ["qa-mesh-sections", "render"]

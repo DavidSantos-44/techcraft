@@ -40,6 +40,7 @@ pub(super) struct Trial{
     rng:u64,
     ticks:u64,
     #[cfg(feature="qa-pearl-flight-envelope")] archived_flights:Vec<Flight>,
+    #[cfg(feature="qa-pearl-runtime")] render_prev:Vec<[f64;3]>,
 }
 impl Trial{
     pub(super) fn open(root:&Path,path:&Path,world:&World)->Option<Self>{
@@ -76,6 +77,7 @@ impl App{
             v64(self.player.vel*0.05),self.player.on_ground)else{return;};
         if !self.survival.mode.is_creative()&&!self.survival.inventory.consume_from(self.survival.inventory.selected,1){return;}
         assert!(t.cooldown.start());
+        #[cfg(feature="qa-pearl-runtime")] t.render_prev.push(f.position);
         t.flights.push(f);
     }
     pub(super) fn pearl_test_tick(&mut self,dt:f32){
@@ -86,15 +88,16 @@ impl App{
                 t.clock=(t.clock-0.05).max(0.);
                 t.ticks+=1;
                 t.cooldown.tick();t.damage.tick();
-                let flights=std::mem::take(&mut t.flights);
-                for f in flights{
-                    if self.survival.is_dead(){continue;}
-                    match resident_contact(&self.world,f,&self.mobs){
-                        SegmentContact::Clear(next)=>t.flights.push(next),
+                #[cfg(feature="qa-pearl-runtime")] t.render_prev.clear();
+                t.flights.retain_mut(|f|{
+                    if self.survival.is_dead(){return false;}
+                    #[cfg(feature="qa-pearl-runtime")] let prior=f.position;
+                    let keep=match resident_contact(&self.world,*f,&self.mobs){
+                        SegmentContact::Clear(next)=>{*f=next;true},
                         // No synthetic wall or owner teleport on missing data.
                         // Gateway/hanging effects are not proven yet, so retain
                         // the flight instead of silently resolving them.
-                        SegmentContact::Pending(_)|SegmentContact::Gateway(_)|SegmentContact::Hanging(_)=>t.flights.push(f),
+                        SegmentContact::Pending(_)|SegmentContact::Gateway(_)|SegmentContact::Hanging(_)=>true,
                         SegmentContact::Block(_)|SegmentContact::Mob(_)=>{
                             if let Impact::OwnerTeleport{destination,retained_motion,raw_fall_damage,..}=f.impact(true,v64(self.player.vel)){
                                 self.swim_audio.reset();
@@ -103,17 +106,23 @@ impl App{
                                 self.fall_peak_y=self.player.pos.y;
                                 apply_fall_damage_qa(&mut self.survival,&mut t.damage,raw_fall_damage,0);
                             }
+                            false
                         }
-                        SegmentContact::Invalid=>{} // never fabricates an impact
-                    }
-                }
+                        SegmentContact::Invalid=>false // never fabricates an impact
+                    };
+                    #[cfg(feature="qa-pearl-runtime")] if keep{t.render_prev.push(prior);}
+                    keep
+                });
             }
         }
         self.pearl_test=Some(t);
     }
 }
+#[cfg(test)]
 struct Scratch(std::path::PathBuf);
+#[cfg(test)]
 impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+#[cfg(test)]
 fn fixture()->(App,Scratch,std::path::PathBuf,Vec<u8>){
     let root=std::env::temp_dir().join(format!("tc-pearl-app-{}-{}",std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
@@ -292,12 +301,25 @@ mod flight_envelope {
         Ok((game,flights))
     }
     impl Trial{
+        #[cfg(feature="qa-pearl-runtime")]
         pub(in crate::render) fn claims_path(root:&Path,path:&Path)->bool{Self::matches_path(root,path)}
+        /// Identify the designated room without trusting its marker or
+        /// following the save file itself. A damaged room must fail
+        /// closed rather than silently loading as ordinary gameplay.
+        pub(in crate::render) fn is_room_path(root:&Path,path:&Path)->bool{
+            if path.file_name().and_then(|n|n.to_str())!=Some(crate::shell::WORLD_SAVE_FILE){return false;}
+            let Some(dir)=path.parent()else{return false;};
+            if dir.file_name().and_then(|n|n.to_str())!=Some(SLUG){return false;}
+            dir.parent().and_then(|d|d.canonicalize().ok()).zip(root.join("mundos").canonicalize().ok())
+                .is_some_and(|(a,b)|a==b)
+        }
         pub(in crate::render) fn read(root:&Path,path:&Path)->Result<(save::SaveGame,Self),String>{
             if !Self::matches_path(root,path){return Err("Raiz QA de pérola não autenticada".into());}
             let (game,flights)=checked_game(&read_bounded(path)?)?;
             let mut trial=Self::open(root,path,&game.world).ok_or("Bancada de pérola inválida")?;
-            trial.archived_flights=flights.clone();trial.flights=flights;
+            trial.archived_flights=flights.clone();
+            #[cfg(feature="qa-pearl-runtime")] {trial.render_prev=flights.iter().map(|f|f.position).collect();}
+            trial.flights=flights;
             // Cooldown, damage window and fractional frame clock are
             // transient; previously launched trajectories remain exact.
             Ok((game,trial))
@@ -372,6 +394,103 @@ mod flight_envelope {
         assert!(a.save_game());let plain=std::fs::read(&path).unwrap();assert!(!plain.starts_with(MAGIC));
         assert!(save::load_game(&path).is_ok());a.load_save_in_preview_scope(&path,None).unwrap();
         assert!(!a.pearl_test.as_ref().unwrap().has_flights());assert_eq!(a.survival.health,15.);
+        let marker_path=path.parent().unwrap().join(ROOM);
+        std::fs::write(&marker_path,b"wrong").unwrap();
+        assert!(a.load_save_in_preview_scope(&path,None).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),plain);
+        std::fs::write(marker_path,ROOM_MAGIC).unwrap();
         println!("PEARL_ENVELOPE_APP_OK reopens_in_flight=2 exact_records=2 transient_cooldown=1 debit=1 impact=1 duplicate=0 ordinary_refused=1 corruption=3 foreign=1 write_refused=2 source_unchanged=2 unsaved_load_refused=2 settled_plain=1");
     }
+}
+
+#[cfg(feature="qa-pearl-runtime")]
+impl App {
+    pub(super) fn pearl_qa_owner_dead(&mut self){
+        if let Some(t)=self.pearl_test.as_mut(){
+            // The signed arena does not retain flights belonging to a
+            // dead owner. No owner can be synthesized after respawn.
+            t.flights.clear();t.render_prev.clear();
+        }
+    }
+    pub(super) fn pearl_qa_vertices(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>){
+        let Some(t)=self.pearl_test.as_ref()else{return;};
+        if t.flights.is_empty(){return;}
+        let atlas=crate::viewmodel::sprite_atlas();
+        let limit=self.gfx.as_ref().map_or(u32::MAX,|g|g.drop_layer_limit);
+        let tile=atlas.drop_layers.get(&ITEM_ENDER_PEARL).copied().filter(|&t|u32::from(t)<limit)
+            .or_else(||atlas.itens.get(&ITEM_ENDER_PEARL).and_then(|s|u16::try_from(s.camada).ok()))
+            .unwrap_or(crate::texture::TILE_ENDER_PEARL);
+        let fwd=self.player.look_dir();
+        let(s,c)=self.player.yaw.sin_cos();
+        let side=Vec3::new(c,0.,-s)*0.14;
+        let up=Vec3::new(c,0.,-s).cross(fwd)*0.14;
+        let alpha=(t.clock/0.05).clamp(0.,1.);
+        for(i,p)in t.flights.iter().enumerate(){
+            let prev=t.render_prev.get(i).copied().unwrap_or(p.position);
+            let center=v32(std::array::from_fn(|k|prev[k]+(p.position[k]-prev[k])*alpha));
+            if view.is_some_and(|v|outside_entity_sides(v,center,0.25)){continue;}
+            // Flat, camera-facing use of the same item sprite already
+            // baked from the player's local installation. No new asset.
+            let corners=[center-side-up,center+side-up,center+side+up,center-side+up];
+            let uv=[[0.,1.],[1.,1.],[1.,0.],[0.,0.]];
+            let light=self.light_at(center);
+            for(sign,order)in [(1.,[0,1,2,0,2,3]),(-1.,[0,2,1,0,3,2])]{
+                for j in order{let p=corners[j];out.push(GpuVertex{
+                    position:[p.x,p.y,p.z],normal:[-fwd.x*sign,-fwd.y*sign,-fwd.z*sign],
+                    color:[1.;4],uv:uv[j],tile:u32::from(tile),light
+                });}
+            }
+        }
+    }
+}
+/// Explicit headless process probe. Executable main must already have
+/// authenticated the T binding. It never creates worlds or selects a
+/// path from environment/arguments; the disposable room is fixed.
+#[cfg(feature="qa-pearl-runtime")]
+#[doc(hidden)]
+pub fn pearl_process_probe()->Result<(),String>{
+    let root=crate::launch_root::authenticated_general_root("T").ok_or("Pérola QA exige modo T autenticado")?;
+    let path=root.join("mundos").join(SLUG).join(crate::shell::WORLD_SAVE_FILE);
+    if !Trial::claims_path(root,&path){return Err("Sala QA de pérola não assinada".into());}
+    let mut a=App::build(||AudioEngine::without_output_for_qa(root.join("pearl-probe-audio.cfg")));
+    a.current_world=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|w|w.slug==SLUG);
+    if a.current_world.is_none(){return Err("Sala de pérola ausente".into());}
+    a.load_save_from(&path)?;
+    if !a.pearl_test.as_ref().is_some_and(|t|!t.has_flights())||a.survival.inventory.count_item(ITEM_ENDER_PEARL)!=3{
+        return Err("Fixture QA de pérola não está no estado de fábrica".into());
+    }
+    a.player.on_ground=true;
+    a.use_right(true);a.use_right(true);
+    if a.survival.inventory.count_item(ITEM_ENDER_PEARL)!=2{return Err("Débito de pérola inválido".into());}
+    let initial=a.pearl_test.as_ref().unwrap().flights[0];
+    a.tick_projectiles(0.05,false);
+    let next=initial.advance_clear(false).ok_or("Trajetória inválida")?;
+    assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[next]);
+    let mut vertices=Vec::new();a.pearl_qa_vertices(&mut vertices,None);
+    assert_eq!(vertices.len(),12);
+    let first=vertices[0].position;
+    a.tick_projectiles(0.025,false);
+    let mut later=Vec::new();a.pearl_qa_vertices(&mut later,None);
+    assert_eq!(later.len(),12);assert_ne!(first,later[0].position);
+    assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[next]);
+    if !a.save_game(){return Err(a.error_message.clone());}
+    assert!(save::load_game(&path).is_err());
+    a.load_save_from(&path)?;
+    assert_eq!(a.pearl_test.as_ref().unwrap().flights,&[next]);
+    assert_eq!(a.pearl_test.as_ref().unwrap().cooldown.remaining(),0);
+    for _ in 0..10{
+        if !a.pearl_test.as_ref().unwrap().has_flights(){break;}
+        a.tick_projectiles(0.05,false);
+    }
+    assert!(!a.pearl_test.as_ref().unwrap().has_flights());
+    assert_eq!(a.survival.health,15.);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
+    let state=(a.world.dimension,a.player.pos);
+    a.travel_through_portal();a.travel_through_final_portal();
+    assert_eq!((a.world.dimension,a.player.pos),state);
+    if !a.save_game(){return Err(a.error_message.clone());}
+    assert!(save::load_game(&path).is_ok());
+    a.load_save_from(&path)?;
+    assert_eq!(a.survival.health,15.);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
+    println!("PEARL_RUNTIME_PROCESS_OK authenticated_t=1 debit=1 cooldown=1 sprite_vertices=12 interpolation=1 prl1_reopen=1 impact=1 damage5=1 portal_refused=2 settled_plain=1");
+    Ok(())
 }

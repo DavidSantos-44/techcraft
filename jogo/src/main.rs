@@ -43,6 +43,14 @@ fn main() {
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
     }
+    #[cfg(feature="qa-pearl-runtime")]
+    if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-qa-pearl-probe")]){
+        if let Err(e)=jogo_voxel::render::pearl_process_probe(){
+            eprintln!("PEARL_RUNTIME_PROCESS_REFUSED {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if check{
         let cwd=std::env::current_dir().expect("cwd verificado");
         if cwd.canonicalize().ok()!=binding.root().canonicalize().ok(){
