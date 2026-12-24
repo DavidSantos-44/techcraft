@@ -125,6 +125,8 @@ pub mod ship_treasure;
 pub mod shield;
 pub mod tech;
 pub mod updater;
+#[cfg(feature="qa-draw-breakdown")]
+pub(crate) mod draw_breakdown;
 pub mod texture;
 pub mod texpack;
 pub mod vanilla_data;

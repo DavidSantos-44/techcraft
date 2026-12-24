@@ -1,0 +1,41 @@
+name: "TechCraft QA: decomposição CPU do Draw autenticado"
+on:
+  push:
+    branches: ['dot/qa-draw-breakdown']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+jobs:
+  draw-probe:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Relatório, resets, scope e overhead de relógio
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --release --features qa-draw-breakdown --lib draw_breakdown -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Prova do timer/relatório'}
+          cargo +stable test --locked --release --features qa-draw-breakdown --lib draw_breakdown_calibration_gate -- --ignored --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Overhead de instrumentação acima de 0.010 ms/frame'}
+      - name: App real com feature QA e sem feature
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,experimental-mesh-sections-app,qa-draw-breakdown'
+          cargo +stable test --locked --features $features --lib mesh_ab_ -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Regressão App A/B'}
+          cargo +stable check --locked --features render --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Build normal regressivo'}
+          Write-Output 'DRAW_BREAKDOWN_COMPILE_OK core=1 app=1 normal=1 gpu=0'

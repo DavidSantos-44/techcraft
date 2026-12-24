@@ -758,6 +758,8 @@ struct DrawStats {
     shadow_quads: usize,
     hud_vertices: usize,
     entity_vertices: usize,
+    #[cfg(all(feature="qa-draw-breakdown",feature="experimental-mesh-sections-app"))]
+    draw_cpu:Option<crate::draw_breakdown::Sample>,
 }
 
 struct Gfx {
@@ -1966,7 +1968,11 @@ impl Gfx {
         sky_uniforms: Option<&SkyUniforms>,
         viewmodel: &[GpuVertex],
         viewmodel_uniforms: &Uniforms,
+        #[cfg(all(feature="qa-draw-breakdown",feature="experimental-mesh-sections-app"))]
+        draw_probe:bool,
     ) -> DrawStats {
+        #[cfg(all(feature="qa-draw-breakdown",feature="experimental-mesh-sections-app"))]
+        let mut draw_timer=crate::draw_breakdown::Timer::new(draw_probe);
         let mut stats = DrawStats {
             sections_total: self.chunks.len() * SECTIONS_PER_CHUNK,
             ..Default::default()
@@ -2042,6 +2048,8 @@ impl Gfx {
                 bytemuck::bytes_of(viewmodel_uniforms),
             );
         }
+        #[cfg(all(feature="qa-draw-breakdown",feature="experimental-mesh-sections-app"))]
+        draw_timer.mark();
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -2053,6 +2061,8 @@ impl Gfx {
                 return stats;
             }
         };
+        #[cfg(all(feature="qa-draw-breakdown",feature="experimental-mesh-sections-app"))]
+        draw_timer.mark();
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = self
             .device
@@ -2280,8 +2290,21 @@ impl Gfx {
                 pass.draw(0..hud_count as u32, 0..1);
             }
         }
+        #[cfg(all(feature="qa-draw-breakdown",feature="experimental-mesh-sections-app"))]
+        {
+            let commands=encoder.finish();
+            draw_timer.mark(); // includes finish in CPU encode
+            self.queue.submit([commands]);
+            draw_timer.mark();
+        }
+        #[cfg(not(all(feature="qa-draw-breakdown",feature="experimental-mesh-sections-app")))]
         self.queue.submit([encoder.finish()]);
         frame.present();
+        #[cfg(all(feature="qa-draw-breakdown",feature="experimental-mesh-sections-app"))]
+        {
+            draw_timer.mark();
+            stats.draw_cpu=draw_timer.finish();
+        }
         self.frames_presented += 1;
         if self.frames_presented == 1 {
             crate::diag::info(
@@ -15361,6 +15384,8 @@ impl ApplicationHandler for App {
                         + t_entities.duration_since(t_scene_middle)
                         + t_scene_end.duration_since(t_scene_after)
                     ).as_secs_f32() * 1000.0;
+                    #[cfg(all(feature="qa-draw-breakdown",feature="experimental-mesh-sections-app"))]
+                    let draw_probe=self.mesh_ab_probe.as_ref().is_some_and(|p|p.draw_probe_enabled());
                     let t_draw = Instant::now();
                     if let Some(gfx) = &mut self.gfx {
                         self.last_draw = gfx.draw(
@@ -15377,6 +15402,8 @@ impl ApplicationHandler for App {
                             sky_uniforms.as_ref(),
                             &viewmodel_verts,
                             &viewmodel_uniforms,
+                            #[cfg(all(feature="qa-draw-breakdown",feature="experimental-mesh-sections-app"))]
+                            draw_probe,
                         );
                         gfx.window.request_redraw();
                     }

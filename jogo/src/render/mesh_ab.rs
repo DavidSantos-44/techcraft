@@ -58,6 +58,10 @@ pub(super) struct Probe {
     root:PathBuf,pub entry:WorldEntry,scene:Scene,mode:char,began:Instant,done:bool,
     stamp:Option<(u32,u32,wgpu::PresentMode)>,stable:usize,pending:Option<Pending>,
     samples:Vec<Sample>,initial_draw:Option<(usize,usize,usize)>,steady_hud:SteadyHud,
+    #[cfg(feature="qa-draw-breakdown")]
+    draw_calibration:Option<crate::draw_breakdown::Calibration>,
+    #[cfg(feature="qa-draw-breakdown")]
+    steady_draw:crate::draw_breakdown::Steady,
 }
 
 impl Probe {
@@ -75,10 +79,21 @@ impl Probe {
             || std::env::current_dir().ok().and_then(|p|std::fs::canonicalize(p).ok()).as_ref()!=Some(&root) {
             return Err("O App A/B só abre na própria raiz descartável".into());
         }
+        #[cfg(feature="qa-draw-breakdown")]
+        let draw_calibration=crate::draw_breakdown::permitted(&root,
+            crate::launch_root::authenticated_general_root(if mode=='A'{"M-A"}else{"M-B"}))
+            .then(crate::draw_breakdown::calibrate);
         Ok(Some(Self{root,entry,scene:Scene::new(),mode,began:Instant::now(),done:false,
-            stamp:None,stable:0,pending:None,samples:Vec::with_capacity(ROUNDS),initial_draw:None,steady_hud:Default::default()}))
+            stamp:None,stable:0,pending:None,samples:Vec::with_capacity(ROUNDS),initial_draw:None,steady_hud:Default::default(),
+            #[cfg(feature="qa-draw-breakdown")] draw_calibration,
+            #[cfg(feature="qa-draw-breakdown")] steady_draw:Default::default(),
+        }))
     }
     pub fn pending(&self)->bool {!self.done}
+    #[cfg(feature="qa-draw-breakdown")]
+    pub(super) fn draw_probe_enabled(&self)->bool{
+        !self.done&&self.draw_calibration.is_some()&&!self.steady_draw.ready()
+    }
     fn matches_world(&self,app:&App)->bool {
         app.base_seed==scene::SEED && app.world.dimension==Dimension::Overworld
             && app.current_world.as_ref().is_some_and(|w|w.name==self.entry.name
@@ -147,6 +162,12 @@ impl Probe {
         let _=writeln!(out,"frustum_mask={}",crate::math::qa_frustum_mask_enabled() as u8);
         if let Some([h50,h95,f50,f95])=self.steady_hud.summarize(){
             let _=writeln!(out,"HUD_F3_STEADY_OK samples=120 warmup=60 cpu_hud_p50_ms={h50:.3} cpu_hud_p95_ms={h95:.3} interval_p50_ms={f50:.3} interval_p95_ms={f95:.3}");
+        }
+        #[cfg(feature="qa-draw-breakdown")]
+        if let Some(calibration)=self.draw_calibration {
+            let _=writeln!(out,"CPU draw: estágios independentes do mesmo F3 estável; acquire/submit/present podem esperar driver, não são tempos GPU.");
+            if let Some(row)=crate::draw_breakdown::report(&self.steady_draw,calibration){let _=writeln!(out,"{row}");}
+            else{let _=writeln!(out,"DRAW_CPU_BREAKDOWN_INCOMPLETE");}
         }
         let _=writeln!(out,"CPU: captura + worker + upload (inclui criação/guarda wgpu nesta máquina).");
         let _=writeln!(out,"Prazo edição até cena assentada + quadro seguinte: inclui relight, escalonamento e desenho; não é tempo GPU.");
@@ -231,10 +252,16 @@ impl Probe {
             return;
         }
         if self.samples.is_empty(){self.steady_hud.observe(ready,dt_ms,cpu.hud_ms);}
+        #[cfg(feature="qa-draw-breakdown")]
+        if self.samples.is_empty()&&self.draw_calibration.is_some(){
+            self.steady_draw.observe(ready,app.last_draw.draw_cpu,cpu.draw_ms);
+        }
         if !ready {self.stable=0;return;}
         self.stable+=1;
         let required=if self.samples.is_empty(){HUD_WARMUP+HUD_SAMPLES}else{15};
         if self.stable<required||(self.samples.is_empty()&&!self.steady_hud.ready()){return;}
+        #[cfg(feature="qa-draw-breakdown")]
+        if self.samples.is_empty()&&self.draw_calibration.is_some()&&!self.steady_draw.ready(){return;}
         if self.initial_draw.is_none(){self.initial_draw=Some((app.last_draw.chunks_drawn,app.last_draw.sections_drawn,app.last_draw.quads_drawn));}
         let expected=self.expected();
         if app.world.get_block(self.scene.edit)!=expected {
@@ -264,7 +291,10 @@ mod tests {
         let entry=WorldEntry{name:scene::NAME.into(),slug:"qa-malha-ab".into(),dir:base.clone(),
             save_path:base.join("mundo.dvxl"),seed:Some(scene::SEED),mode:None,size_bytes:0,modified_unix:None};
         Probe{root:base,entry,scene:Scene::new(),mode:'B',began:Instant::now(),done:false,
-            stamp:None,stable:0,pending:None,samples:Vec::new(),initial_draw:None,steady_hud:Default::default()}
+            stamp:None,stable:0,pending:None,samples:Vec::new(),initial_draw:None,steady_hud:Default::default(),
+            #[cfg(feature="qa-draw-breakdown")] draw_calibration:None,
+            #[cfg(feature="qa-draw-breakdown")] steady_draw:Default::default(),
+        }
     }
     #[test]
     fn mesh_ab_gpu_identity_records_actual_backend_and_atlas(){
@@ -322,7 +352,10 @@ mod tests {
         let mut p=Probe{root:base,entry,scene:Scene::new(),mode:'B',began:Instant::now(),done:false,
             stamp:None,stable:0,pending:Some(Pending{start:Instant::now(),want:GLASS,submitted:None,
                 published:None,worst:0.,over:0,frames:0,stream_peak:0.,ready_once:false}),
-            samples:Vec::new(),initial_draw:None,steady_hud:Default::default()};
+            samples:Vec::new(),initial_draw:None,steady_hud:Default::default(),
+            #[cfg(feature="qa-draw-breakdown")] draw_calibration:None,
+            #[cfg(feature="qa-draw-breakdown")] steady_draw:Default::default(),
+        };
         p.capture(POS,11,0.25);p.capture(POS,12,0.30);
         p.upload(POS,11,1.,2.,100,5,true);
         assert!(p.pending.as_ref().unwrap().published.is_none());
