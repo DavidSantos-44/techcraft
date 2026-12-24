@@ -13,14 +13,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Exact source tree materialization
-        shell: pwsh
+        shell: bash
         run: |
-          git rm --cached qa-trabalho/integracao/gateway-state-qa.delta .github/workflows/gate-gateway-state-qa.yml
-          git apply --cached qa-trabalho/integracao/gateway-state-qa.delta
-          if ($LASTEXITCODE -ne 0) { throw "patch failed" }
-          $tree=git write-tree
-          if ($tree -ne "f9e9018694d69c9409856f36c4748599314589f0") { throw "wrong source tree $tree" }
+          set -euo pipefail
+          patch=qa-trabalho/integracao/gateway-state-qa.delta
+          git config core.autocrlf false
+          git cat-file blob "HEAD:$patch" > "$patch"
+          python -c "import hashlib,pathlib;assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='ed190934cc30bf0aab68533bf70080aed82a55edf51ec6a6742daba9db3d0f3b'"
+          git rm --cached -- "$patch" .github/workflows/gate-gateway-state-qa.yml
+          test "$(git write-tree)" = 79e667490d05467cde87989fd2d9be73d680f2e1
+          git apply --cached --check "$patch"
+          git apply --cached "$patch"
+          test "$(git write-tree)" = f9e9018694d69c9409856f36c4748599314589f0
           git checkout-index -a -f
+          echo EXACT_QA_SOURCE_TREE_OK f9e9018694d69c9409856f36c4748599314589f0
       - run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
