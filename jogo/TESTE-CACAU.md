@@ -1,0 +1,17 @@
+# Cacau e biscoito — candidato de jogo-base
+
+- Referência: Java 1.21.1, dados/modelos conferidos em arquivo oficial temporário (SHA-1 do cliente `30c73b1c5da787909b2f73340419fdf13b9def88`, mapeamentos `2244b6f072256667bcd9a73df124d6c58de77992`). Nenhum arquivo Mojang foi incluído.
+- Grão mantém ID721 e receita de corante marrom. Biscoito tem ID787, nutrição 2, saturação 0,4, 64 por pilha. Receita em linha horizontal trigo/cacau/trigo dá oito. Cacau tem 12 estados compactos 821–832 (três idades, quatro direções do apoio), sem novo formato de save.
+- Plante no lado de um tronco de selva, em célula vazia residente. Uma unidade gasta em Survival, nenhum gasto no Criativo. Farinha de osso aumenta uma idade; idade dois recusa sem gastar. Em random tick selecionado, probabilidade 1/5, sem requisito de luz; usa a cadência local já existente, não afirma equivalência temporal global com Java.
+- Quebra dá um grão verde, três maduros, sem bônus de Fortuna; tabela de loot local inclui decadência por explosão. Perder apoio residente remove e dropa sem duplicar. Fluxo usa a regra existente de plantas quebráveis, sem mexer em geometria/físicas de água.
+- Limites explícitos: variantes de madeira de selva descascada e com casca integral não existem nesta base, não são inventadas. Geração natural de cacau, interação especial com pistão, destruição indireta através de fronteira de chunk frio e direção alternativa do contexto de colocação de bloco continuam pendentes; não há alegação de paridade completa. Opt-in de QA apenas no ramo, main, updater e saves pessoais intactos.
+- Modelos de bloco e sprites vêm da instalação local em runtime; atlas/cache único, 5 novas camadas (3 estágios e 2 itens). Arte neutra própria na falta do pack, como o restante do projeto.
+
+Teste no cenário preparado: colocar, duas aplicações de farinha, quebrar, fabricar biscoito, comer, salvar/reabrir. Para prova com arquivo original local sem embutir, executar `TECHCRAFT_TEST_COCOA_JAVA=<jar> cargo test --locked --test dot_cacau cocoa_reference_actual_local_1211 -- --ignored --nocapture`.
+## Apoio de vagem em fronteira de chunk carregado depois
+
+Ao inserir ou reativar um chunk, consulta a máscara de IDs já mantida pelas seções (duas palavras por seção, até cinco chunks; nenhuma varredura de células nas seções sem cacau). Somente a vagem sem apoio de madeira real é removida quando os dois lados estão residentes. Se um chunk faltar, não presume ar. A chegada em qualquer ordem mantém o par válido; se o tronco foi destruído enquanto a vagem natural estava fria, remove e gera o drop apenas uma vez quando ela volta. Não precisa de uma fila efêmera nem de versão nova do save. A geração natural experimental não integra esta prévia geral.
+
+## Cacau no terminal de pistão
+
+A inscrição oficial do bloco Java 1.21.1 usa PushReaction.DESTROY, força de quebra 0,2 e tag mineable/axe. O pistão comum desta frente destrói a vagem no terminal da fileira (até 12 blocos móveis antes dela), preserva o estado original em evento consumido uma única vez e produz seu loot local conforme idade. O ovo do dragão conserva seu caminho anterior. Três idades foram exercitadas com 0, 1 e 12 pedras, respectivamente; o apoio de tronco ao lado ficou intacto e a fileira reabriu sem novo drop. Não amplia os tipos de pistão atualmente representados.
