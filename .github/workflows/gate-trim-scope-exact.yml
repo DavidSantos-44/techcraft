@@ -1,0 +1,62 @@
+name: "TechCraft QA: trim legacy scope exact"
+on:
+  push:
+    branches: ["dot/qa-trim-scope-exact"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scope: normal
+            features: ''
+            cts: 0
+            cam: 0
+          - scope: cam-only
+            features: 'qa-camaras'
+            cts: 0
+            cam: 1
+          - scope: city-only
+            features: 'qa-cidade-ancestral'
+            cts: 1
+            cam: 0
+          - scope: astra
+            features: 'qa-camaras,qa-cidade-ancestral,qa-natural-bees,qa-barter-escrow,qa-native-end-procedural'
+            cts: 1
+            cam: 1
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: "Exact carrier and downgrade tests"
+        shell: pwsh
+        env:
+          QA_FEATURES: ${{ matrix.features }}
+          QA_CTS: ${{ matrix.cts }}
+          QA_CAM: ${{ matrix.cam }}
+        run: |
+          $args2=@('--locked','--lib')
+          if($env:QA_FEATURES){$args2+=@('--features',$env:QA_FEATURES)}
+          $out=@(cargo +stable test @args2 trim_optional -- --nocapture --test-threads=1 2>&1)
+          $code=$LASTEXITCODE
+          $out | ForEach-Object { Write-Host $_ }
+          if($code -ne 0){throw 'Trim regression'}
+          $marker="TRIM_OPTIONAL_SCOPE_CHAIN_OK outer37=1 inner36=1 cts1=$env:QA_CTS cam1=$env:QA_CAM trim114=1 bare_trim_refused=1 tail_refused=3 farm_refused=1"
+          if(-not (($out -join "`n").Contains($marker))){throw "Missing exact scope marker: $marker"}
