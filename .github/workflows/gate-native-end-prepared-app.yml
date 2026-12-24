@@ -37,9 +37,16 @@ jobs:
           $saved=@(Get-ChildItem -LiteralPath (Join-Path $root 'mundos') -Recurse -File -Filter mundo.dvxl)
           if($saved.Count -ne 1){throw 'expected exactly one world'}
           $hash=(Get-FileHash $saved[0].FullName -Algorithm SHA256).Hash
-          cargo +stable run --locked --example dot_qa_native_end_procedural --features qa-native-end-procedural -- $root
-          if($LASTEXITCODE -eq 0){throw 'existing destination must be refused'}
+          $exe=(Get-Item -LiteralPath target/debug/examples/dot_qa_native_end_procedural.exe).FullName
+          $stdout=Join-Path $env:RUNNER_TEMP ('tc-refused-'+[guid]::NewGuid().ToString('N')+'.out')
+          $stderr="$stdout.err"
+          # Expected refusal must be measured explicitly: avoid leaving a
+          # failed Cargo/native process exit status as the step's exit code.
+          $p=Start-Process -FilePath $exe -ArgumentList ('"'+$root+'"') -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
+          Get-Content -LiteralPath $stderr | Write-Output
+          if($p.ExitCode -ne 1){throw "existing destination expected refusal exit 1: $($p.ExitCode)"}
           if((Get-FileHash $saved[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'source changed'}
+          Write-Output 'NATIVE_END_PREPARED_REFUSAL_OK source_unchanged=1'
       - name: "Real App frame, chest and two saves"
         run: |
           $out=@(cargo +stable test --locked --lib --features render,audio,qa-end-native,qa-native-end-procedural native_end_procedural_prepared_app_reopens_interactions_without_legacy_reward -- --nocapture --test-threads=1)
