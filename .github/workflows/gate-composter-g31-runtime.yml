@@ -1,0 +1,40 @@
+name: QA G31 signed composter entity process
+on:
+  push:
+    branches: [dot/qa-composter-g31-runtime]
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+      CARGO_BUILD_JOBS: 2
+      TECHCRAFT_UPDATE_URL: off
+      TEXTURAS_MINECRAFT: off
+      DADOS_MINECRAFT: off
+      FEATURES: 'render,qa-camaras,qa-cidade-ancestral,qa-pearl-runtime,qa-composter-room'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exact core/archive/model regressions
+        run: cargo test --locked --lib --features $env:FEATURES composter_java_ -- --nocapture --test-threads=1
+      - name: Actual executable and isolated fixture preparer
+        run: cargo build --locked --features $env:FEATURES --bin jogo-voxel-david --example qa_composter_stage
+      - name: Signed T process and physical reopen
+        run: |
+          $ext=if($IsWindows){'.exe'}else{''}
+          python ../qa-trabalho/integracao/composter_room_process.py --exe "target/debug/jogo-voxel-david$ext" --stage-exe "target/debug/examples/qa_composter_stage$ext" --source $env:GITHUB_SHA
+          if($LASTEXITCODE -ne 0){throw 'Scoped composter process'}
+      - name: Ordinary compile without private profile
+        run: cargo check --locked --lib --no-default-features

@@ -77,6 +77,11 @@ fn main() {
         if let Err(e)=jogo_voxel::render::wolf_care_process_probe(){eprintln!("WOLF_CARE_PROCESS_REFUSED {e}");std::process::exit(1);}
         return;
     }
+    #[cfg(feature="qa-composter-room")]
+    if args.len()==1&&args[0]=="--techcraft-qa-composter-probe"{
+        if let Err(e)=jogo_voxel::composter_scene::process_probe(){eprintln!("COMPOSTER_PROCESS_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
     #[cfg(feature="qa-rod-runtime-room")]
     if args.len()==1&&args[0]=="--techcraft-qa-rod-probe"{
         if let Err(e)=jogo_voxel::render::rod_room_process_probe(){eprintln!("ROD_RUNTIME_REFUSED {e}");std::process::exit(1);}

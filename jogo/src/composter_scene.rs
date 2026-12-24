@@ -1,5 +1,5 @@
-//! Private positional composter QA snapshot. This module is test-only until
-//! authenticated room, edit lifecycle and actual App ownership are connected.
+//! Private positional composter QA snapshot. Tests and authenticated
+//! dedicated process probe only; no normal App ownership or menu entry.
 //! No save-version increment or parser dispatch for normal worlds.
 use crate::{block::{AIR,COMPOSTER},composter::{Attempt,State},dimension::Dimension,
     item::{ItemRegistry,ItemStack},math::{IVec3,Vec3},save,world::World,updater::sha256_hex};
@@ -106,3 +106,81 @@ mod tests{
         println!("COMPOSTER_POSITIONAL_ARCHIVE_OK reopens=3 mid_ticks=11 ready=8 remove_reset=1 replaced_empty=1 legacy_exact=2 wrong_pos_refused=1 corrupt=2 wrong_world=1 ordinary_refused=1 new_versions=0 source_inventory_reopens=2");
     }
 }
+
+#[cfg(feature="qa-composter-room")]
+mod runtime {
+    use super::*;
+    use std::{fs,io::Write,path::{Path,PathBuf}};
+    const ROOT_MARK:&[u8]=b"TECHCRAFT QA COMPOSTER ROOT 1\n";
+    const ROOM_MARK:&[u8]=b"TECHCRAFT QA COMPOSTER ENTITY 1\nseed=291213\n";
+    fn real(path:&Path,dir:bool)->bool{
+        let Ok(meta)=path.symlink_metadata()else{return false;};
+        #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return false;}}
+        !meta.file_type().is_symlink()&&if dir{meta.is_dir()}else{meta.is_file()}
+    }
+    fn exact(path:&Path,bytes:&[u8])->bool{real(path,false)&&fs::metadata(path).is_ok_and(|m|m.len()==bytes.len() as u64)&&fs::read(path).ok().as_deref()==Some(bytes)}
+    fn authorized()->Option<PathBuf>{
+        let root=crate::launch_root::authenticated_composter_root()?;
+        let room=root.join("qa-composter-entity");let save=room.join("scene.cpq");
+        if !real(root,true)||!real(&room,true)||!real(&save,false)||save.canonicalize().ok()?!=save
+            ||!exact(&root.join("qa-composter-root.txt"),ROOT_MARK)||!exact(&room.join("qa-composter-room.txt"),ROOM_MARK){return None;}
+        Some(save)
+    }
+    fn read(path:&Path)->Result<Vec<u8>,String>{
+        if !real(path,false)||fs::metadata(path).map_err(|e|e.to_string())?.len()>(MAX+86)as u64{return Err("invalid size/path".into());}
+        let data=fs::read(path).map_err(|e|e.to_string())?;if data.len()>MAX+86{return Err("invalid size".into());}Ok(data)
+    }
+    fn create(path:&Path,data:&[u8])->Result<(),String>{
+        let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?;
+        file.write_all(data).and_then(|_|file.sync_all()).map_err(|e|e.to_string())
+    }
+    pub fn prepare(root:&Path)->Result<(),String>{
+        if !root.is_absolute()||root.exists()||root.symlink_metadata().is_ok(){return Err("new absolute destination required".into());}
+        let parent=root.parent().ok_or("no parent")?;
+        if !real(parent,true)||root.components().any(|part|matches!(part,std::path::Component::ParentDir|std::path::Component::CurDir)){return Err("invalid parent".into());}
+        let scene=Scene::fresh();let data=scene.encode().ok_or("fixture encoding")?;
+        fs::create_dir(root).map_err(|e|e.to_string())?;
+        let room=root.join("qa-composter-entity");fs::create_dir(&room).map_err(|e|e.to_string())?;
+        create(&root.join("qa-composter-root.txt"),ROOT_MARK)?;
+        create(&room.join("qa-composter-room.txt"),ROOM_MARK)?;
+        create(&room.join("scene.cpq"),&data)?;
+        println!("COMPOSTER_STAGE_OK seed=291213 files=3 native_empty=1 outside_menu=1");Ok(())
+    }
+    fn write(scene:&Scene,expected:&[u8])->Result<Vec<u8>,String>{
+        let path=authorized().ok_or("scope refused")?;
+        if read(&path)?!=expected{return Err("stale snapshot".into());}
+        let bytes=scene.encode().ok_or("invalid state")?;
+        if Scene::open(&bytes).and_then(|s|s.encode()).as_deref()!=Some(bytes.as_slice()){return Err("encode round trip".into());}
+        let tmp=path.with_extension("cpq-tmp");
+        create(&tmp,&bytes)?;
+        let result=(||{if authorized().as_ref()!=Some(&path)||read(&path)?!=expected{return Err("stale scope".into());}fs::rename(&tmp,&path).map_err(|e|e.to_string())})();
+        if result.is_err(){let _=fs::remove_file(&tmp);}result?;Ok(bytes)
+    }
+    pub fn process_probe()->Result<(),String>{
+        let path=authorized().ok_or("exact authenticated T composter scope required")?;
+        let original=read(&path)?;
+        let mut scene=Scene::open(&original).ok_or("invalid fixture")?;
+        if original!=Scene::fresh().encode().ok_or("fixture encode")?{return Err("fresh source only".into());}
+        let reg=ItemRegistry::new();let source=scene.player.survival.inventory.slots[4].ok_or("missing source")?;
+        assert_eq!(scene.insert(4,&reg,||panic!("first draw")),Attempt::Accepted{raised:true});
+        assert_eq!(scene.insert(4,&reg,||0.99),Attempt::Accepted{raised:false});
+        for i in 5..11{assert_eq!(scene.insert(i,&reg,||0.99),Attempt::Accepted{raised:true});}
+        assert_eq!(scene.state,State::checked(7,20));for _ in 0..9{assert!(!scene.tick());}
+        let mid=write(&scene,&original)?;assert!(save::game_from_bytes(&mid).is_err());
+        assert!(write(&scene,&original).is_err()); // rejected stale write, file intact
+        let mut scene=Scene::open(&read(&path)?).ok_or("mid reopen")?;
+        assert_eq!(scene.state,State::checked(7,11));assert_eq!(scene.player.survival.inventory.slots[4],Some(ItemStack{count:1,..source}));
+        for _ in 0..10{assert!(!scene.tick());}assert!(scene.tick());
+        let ready=write(&scene,&mid)?;assert!(save::game_from_bytes(&ready).is_err());
+        let mut scene=Scene::open(&read(&path)?).ok_or("ready reopen")?;
+        assert_eq!(scene.state,State::checked(8,0));assert_eq!(scene.player.survival.inventory.slots[4],Some(ItemStack{count:1,..source}));
+        assert!(scene.remove());let removed=write(&scene,&ready)?;assert_eq!(removed,scene.native());
+        let mut scene=Scene::open(&read(&path)?).ok_or("removed reopen")?;
+        assert!(scene.place());assert_eq!(scene.state,Some(State::default()));let empty=write(&scene,&removed)?;
+        assert_eq!(empty,scene.native());assert_eq!(read(&path)?,empty);assert_ne!(empty,original);
+        assert!(scene.player.survival.inventory.slots[5..11].iter().all(Option::is_none));
+        println!("COMPOSTER_PROCESS_OK T=1 spent=8 failed_roll=1 ticks=20 physical_reopens=3 named_remainder=1 stale_refused=1 native_empty=1 ready_reader_refused=2 replace_reset=1 normal_menu=0 player_use=0");Ok(())
+    }
+}
+#[cfg(feature="qa-composter-room")]
+pub use runtime::{prepare,process_probe};

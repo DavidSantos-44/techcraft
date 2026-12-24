@@ -39,7 +39,13 @@ name = "qa_rod_runtime_stage"
 path = "examples/qa_rod_runtime_stage.rs"
 required-features = ["qa-rod-runtime-room"]
 
+[[example]]
+name = "qa_composter_stage"
+path = "examples/qa_composter_stage.rs"
+required-features = ["qa-composter-room"]
+
 [features]
+qa-composter-room = ["qa-composter-state"]
 qa-composter-state = []
 # Dedicated authenticated QA scene; no common world activation.
 qa-golem-repair = []
