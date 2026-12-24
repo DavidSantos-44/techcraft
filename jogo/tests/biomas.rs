@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use jogo_voxel::biome::{biome_at, biome_from, climate_at, vegetation_tint, Biome};
 use jogo_voxel::block::{
     BlockId, BlockRegistry, ACACIA_LEAVES, ACACIA_LOG, AIR, BEDROCK, CACTUS, CAULDRON,
-    CAULDRON_WATER, CHEST, DEAD_BUSH, FLOWER, GRASS, ICE, JUNGLE_LEAVES, JUNGLE_LOG, LEAVES,
+    CAULDRON_WATER, CHEST, DARK_OAK_LOG, DARK_OAK_LEAVES, DEAD_BUSH, FLOWER, GRASS, ICE, JUNGLE_LEAVES, JUNGLE_LOG, LEAVES,
     LOG, PRESSURE_PLATE, SAND, SANDSTONE, SNOW_LAYER, SPRUCE_LEAVES, SPRUCE_LOG, TALL_GRASS,
     TNT, WATER,
 };
@@ -29,11 +29,11 @@ use jogo_voxel::save::{
     game_from_bytes, game_to_bytes_dimensions_weather, PlayerSave, SaveExtras, SAVE_VERSION,
 };
 use jogo_voxel::structures::{
-    activate_structures, chest_loot, explode, nearest_structure, plans_intersecting_chunk,
+    activate_structures_with_chest_events, chest_loot, explode, nearest_structure, plans_intersecting_chunk,
     structure_center, structure_plan, StructureKind, StructureState,
 };
 use jogo_voxel::survival::SurvivalState;
-use jogo_voxel::texture::TILE_COUNT;
+use jogo_voxel::texture::{generate_atlas, ATLAS_LAYERS, TILE_SIZE};
 use jogo_voxel::weather::{
     precipitation_at, rain_fill_cauldron, Precipitation, Weather, WeatherKind,
 };
@@ -51,9 +51,18 @@ fn registros_bioma_ids_append_only_e_receitas() {
     assert_eq!(names[11], "arenito");
     assert_eq!(names[12], "tnt");
     assert_eq!(names[19], "flor");
-    for id in 0..216u16 {
-        let def = blocks.get(BlockId(id));
-        assert!(def.tiles.iter().all(|tile| (*tile as u32) < TILE_COUNT));
+    // TILE_COUNT cobre terreno e variantes; alguns blocos (ex.: laje
+    // lisa e defumador) apontam a camadas anexadas ao atlas completo.
+    let atlas = generate_atlas();
+    let stride = (TILE_SIZE * TILE_SIZE * 4) as usize;
+    assert_eq!(atlas.len(), jogo_voxel::texture::atlas_layers() as usize * stride);
+    for id in 0..blocks.len() {
+        let def = blocks.get(BlockId(u16::try_from(id).unwrap()));
+        for &tile in &def.tiles {
+            let begin = tile as usize * stride;
+            assert!(atlas.get(begin..begin + stride).is_some(),
+                "bloco {id} ({}) aponta para camada {tile} fora do atlas", def.name);
+        }
     }
     let items = ItemRegistry::new();
     let mut seen = HashSet::new();
@@ -84,10 +93,13 @@ fn registros_bioma_ids_append_only_e_receitas() {
         "bloco de neve 2x2 de bolas"
     );
     assert_eq!(
-        craft(&[Some(ITEM_SPRUCE_LOG)], 2, 2),
+        craft(&[Some(ITEM_SPRUCE_LOG), None, None, None], 2, 2),
         Some((ITEM_SPRUCE_PLANKS, 4)),
         "tronco de pinheiro vira tábua de pinheiro"
     );
+    // A grade do chamador informa todas as células; a versão otimizada
+    // do matcher rejeita tamanhos incompatíveis, sem inferir slots.
+    assert_eq!(craft(&[Some(ITEM_SPRUCE_LOG)],2,2),None);
     let (g, st) = (Some(ITEM_GUNPOWDER), Some(ITEM_STONE));
     assert_eq!(
         craft(
@@ -99,7 +111,7 @@ fn registros_bioma_ids_append_only_e_receitas() {
         "TNT pólvora/areia alternadas"
     );
     assert_eq!(
-        craft(&[st, st], 2, 2),
+        craft(&[st, st, None, None], 2, 2),
         Some((jogo_voxel::item::ITEM_PRESSURE_PLATE, 1)),
         "placa de pressão de 2 pedras"
     );
@@ -381,8 +393,11 @@ fn chuva_apaga_fogo_encha_caldeirao_e_hostil_nao_queima() {
         world.set_block(IVec3::new(8, y, 8), AIR);
     }
     world.set_block(pos, CAULDRON);
-    assert!(rain_fill_cauldron(&mut world, pos, true));
-    assert_eq!(world.get_block(pos), CAULDRON_WATER);
+    for level in 1..=3 {
+        assert!(rain_fill_cauldron(&mut world, pos, true));
+        assert_eq!(jogo_voxel::block::cauldron_level(world.get_block(pos)), Some(level));
+    }
+    assert!(!rain_fill_cauldron(&mut world, pos, true));
     assert_eq!(fill_bucket(&mut world, pos), Some(ITEM_WATER_BUCKET));
     assert_eq!(world.get_block(pos), CAULDRON);
     assert_eq!(
@@ -488,7 +503,8 @@ fn estruturas_deterministicas_bioma_certo_e_saque_uma_vez() {
     }
     let mut chests: HashMap<IVec3, jogo_voxel::storage::ChestState> = HashMap::new();
     let mut state = StructureState::default();
-    let delivered = activate_structures(
+    let mut events = Vec::new();
+    let delivered = activate_structures_with_chest_events(
         SEED,
         &world,
         &mut chests,
@@ -496,13 +512,16 @@ fn estruturas_deterministicas_bioma_certo_e_saque_uma_vez() {
         &items,
         temple.center.x as f32,
         temple.center.z as f32,
+        |pos| events.push(pos),
     );
     assert_eq!(delivered, 2);
+    assert_eq!(events.len(), 2);
+    assert!(temple.chests.iter().all(|p| events.contains(p)));
     assert!(chests[&temple.chests[0]].slots.iter().any(|s| s.is_some()));
     for chest in chests.values_mut() {
         chest.slots = [None; jogo_voxel::storage::CHEST_SLOTS];
     }
-    let again = activate_structures(
+    let again = activate_structures_with_chest_events(
         SEED,
         &world,
         &mut chests,
@@ -510,8 +529,10 @@ fn estruturas_deterministicas_bioma_certo_e_saque_uma_vez() {
         &items,
         temple.center.x as f32,
         temple.center.z as f32,
+        |pos| events.push(pos),
     );
     assert_eq!(again, 0, "saque não reenche");
+    assert_eq!(events.len(), 2, "saque já entregue não notifica de novo");
     assert!(chests.values().all(|c| c.slots.iter().all(|s| s.is_none())));
 }
 
@@ -667,8 +688,9 @@ fn selva_so_nucleo_quente_umido_e_distribuicao() {
     // Quente e meio-seco: savana. Quente e seco: deserto (inalterado).
     assert_eq!(biome_from(clima(0.85, 0.48), terra), Biome::Savanna);
     assert_eq!(biome_from(clima(0.85, 0.30), terra), Biome::Desert);
-    // Temperado/frio/praia inalterados.
-    assert_eq!(biome_from(clima(0.50, 0.75), terra), Biome::Forest);
+    // O cenário temperado úmido com weirdness baixo é floresta negra.
+    assert_eq!(biome_from(clima(0.50, 0.75), terra), Biome::DarkForest);
+    assert_eq!(biome_from(clima(0.50, 0.70), terra), Biome::Forest);
     assert_eq!(biome_from(clima(0.50, 0.40), terra), Biome::Plains);
     assert_eq!(biome_from(clima(0.20, 0.75), terra), Biome::SnowyTaiga);
     assert_eq!(biome_from(clima(0.85, 0.75), SEA_LEVEL + 1), Biome::Beach);
@@ -688,7 +710,7 @@ fn selva_so_nucleo_quente_umido_e_distribuicao() {
                 land += 1;
                 match biome_at(seed, x, z) {
                     Biome::Jungle => jungle += 1,
-                    Biome::Forest => forest += 1,
+                    Biome::Forest | Biome::DarkForest => forest += 1,
                     Biome::Desert => desert += 1,
                     Biome::Savanna => savanna += 1,
                     Biome::SnowyTaiga => taiga += 1,
@@ -713,7 +735,8 @@ fn selva_so_nucleo_quente_umido_e_distribuicao() {
 fn especie_estrita_tronco_so_no_bioma_da_arvore() {
     // Varredura de chunks/seeds: tronco de selva/pinheiro/acácia só
     // em coluna do próprio bioma (galho incluso); copa pode cruzar a
-    // fronteira, mas só até o raio 2 da copa. Única exceção: o
+    // fronteira, mas só até o raio da espécie: 3 para fuste 2×2 e
+    // 2 para pinheiro/acácia. Única exceção: o
     // pinheiro do navio naufragado (estrutura, no oceano).
     let mut biome_cache: HashMap<(u64, i32, i32), Biome> = HashMap::new();
     let biome_of = |seed: u64, x: i32, z: i32, cache: &mut HashMap<(u64, i32, i32), Biome>| {
@@ -755,6 +778,8 @@ fn especie_estrita_tronco_so_no_bioma_da_arvore() {
                                     spruce_logs += 1;
                                     (Some(Biome::SnowyTaiga), None)
                                 }
+                                DARK_OAK_LOG => (Some(Biome::DarkForest), None),
+                                DARK_OAK_LEAVES => (None, Some(Biome::DarkForest)),
                                 JUNGLE_LEAVES => (None, Some(Biome::Jungle)),
                                 ACACIA_LEAVES => (None, Some(Biome::Savanna)),
                                 SPRUCE_LEAVES => (None, Some(Biome::SnowyTaiga)),
@@ -780,8 +805,9 @@ fn especie_estrita_tronco_so_no_bioma_da_arvore() {
                                 }
                             }
                             if let Some(want) = leaf_biome {
-                                let near = (-2..=2).any(|dx| {
-                                    (-2..=2).any(|dz| {
+                                let radius = if matches!(want, Biome::Jungle | Biome::DarkForest) { 3 } else { 2 };
+                                let near = (-radius..=radius).any(|dx| {
+                                    (-radius..=radius).any(|dz| {
                                         let b = biome_of(seed, wx + dx, wz + dz, &mut biome_cache);
                                         b == want
                                             || (want == Biome::SnowyTaiga

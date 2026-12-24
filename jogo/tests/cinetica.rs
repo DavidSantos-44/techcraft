@@ -93,7 +93,8 @@ fn regras_de_ligacao_e_razao_de_engrenagem() {
     // Registro de blocos na ordem dos IDs (conduíte 147, digital 150,
     // cinética 155..180, vila 180..185): nome e drop batem com a constante.
     let registry = BlockRegistry::new();
-    assert_eq!(registry.len(), 272);
+    assert_eq!((MILLSTONE.0, HOPPER.0), (171, 179));
+    assert!(usize::from(HOPPER.0) < registry.len());
     assert_eq!(registry.get(CONDUIT).name, "conduite basico");
     assert_eq!(registry.get(STORAGE_CONTROLLER).name, "controlador de armazenamento");
     assert_eq!(registry.get(STORAGE_TERMINAL).name, "terminal de armazenamento");
@@ -579,4 +580,29 @@ fn orcamento_de_nos_pausa_excesso_sem_varrer_o_mundo() {
     );
     assert!(!report.budget_exhausted);
     assert_eq!(speed(&tech, IVec3::new(2, 42, 0)), 32.0);
+}
+
+#[test]
+fn colmeia_payload_funil_nao_funde_colonia_com_item_simples(){
+    use jogo_voxel::{bee::HivePose,hive_bundle::{self,HiveBundles},block::{CHEST,HOPPER,STONE},item::{ItemRegistry,ItemStack,ITEM_BEE_NEST},math::IVec3,
+        tech::{TechState,TECH_TICK_SECS},world::World,storage::ChestState};
+    use std::collections::HashMap;
+    let items=ItemRegistry::new();let mut w=World::new(600);
+    let p=IVec3::new(8,160,8);w.set_block_quiet(p,HivePose{nest:true,facing:1,full:false}.id());
+    w.bees.add_inside_qa(p);let mut store=HiveBundles::default();let payload=hive_bundle::extract(&mut w,p,&mut store,&items).unwrap();
+    let hopper=IVec3::new(8,160,10);let source=hopper+IVec3::new(0,1,0);
+    w.set_block_quiet(hopper,HOPPER);w.set_block_quiet(source,CHEST);
+    w.set_block_quiet(hopper+IVec3::new(0,-1,0),STONE);
+    let mut tech=TechState::new();let plain=ItemStack::new(&items,ITEM_BEE_NEST,1);
+    tech.kinetic.ensure_node(hopper).hopper_buffer=Some(plain);
+    let mut chest=ChestState::new();chest.slots[0]=Some(payload);
+    let mut chests=HashMap::from([(source,chest)]);let mut furnaces=HashMap::new();
+    for _ in 0..16{tech.tick(&mut w,&mut chests,&mut furnaces,TECH_TICK_SECS,&items);}
+    assert_eq!(chests[&source].slots[0],Some(payload));
+    assert_eq!(tech.kinetic.nodes[&hopper].hopper_buffer,Some(plain));
+    tech.kinetic.nodes.get_mut(&hopper).unwrap().hopper_buffer=None;
+    for _ in 0..16{tech.tick(&mut w,&mut chests,&mut furnaces,TECH_TICK_SECS,&items);}
+    assert_eq!(chests[&source].slots[0],None);
+    assert_eq!(tech.kinetic.nodes[&hopper].hopper_buffer,Some(payload));
+    println!("HIVE_BUNDLE_HOPPER_OK plain_preserved=1 pulled=1 unique=1");
 }

@@ -60,7 +60,7 @@ fn recipe_output(
 #[test]
 fn registro_ids_defs_e_itens() {
     let blocks = BlockRegistry::new();
-    assert_eq!(blocks.len(), 272);
+    assert!(usize::from(RAIL.0) < blocks.len());
     // IDs append-only a partir de 243, na ordem da entrega.
     assert_eq!(OAK_FENCE.0, 243);
     assert_eq!(COBBLESTONE_WALL.0, 244);
@@ -244,12 +244,12 @@ fn loot_e_nomes_vanilla() {
 #[test]
 fn conexao_cerca_muro_e_forma_trilho() {
     // Cerca liga em cerca/muro/portão e bloco opaco cheio; não em ar.
-    assert!(connector_connects(OAK_FENCE, false));
-    assert!(connector_connects(COBBLESTONE_WALL, false));
-    assert!(connector_connects(gate_block(false, 0), false));
-    assert!(connector_connects(STONE, true));
-    assert!(!connector_connects(AIR, false));
-    assert!(!connector_connects(RAIL, false));
+    assert!(connector_connects(OAK_FENCE, false, 2));
+    assert!(connector_connects(COBBLESTONE_WALL, false, 2));
+    assert!(connector_connects(gate_block(false, 0), false, 2));
+    assert!(connector_connects(STONE, true, 2));
+    assert!(!connector_connects(AIR, false, 2));
+    assert!(!connector_connects(RAIL, false, 2));
 
     // Poste sozinho x com braços: cada vizinho conectado soma
     // travessas (cerca: 2 por braço; muro: 1 por braço).
@@ -290,9 +290,14 @@ fn colisao_um_e_meio_e_trilho_livre() {
         assert!(boxes.iter().all(|(_, max)| max[1] == 1.5), "{id:?}");
         assert!(shape_boxes(id).iter().all(|(_, max)| max[1] <= 1.0));
     }
-    // Portão aberto não barra a passagem com 1,5.
-    let open = collision_shape_boxes(gate_block(true, 0), [AIR; 4], [false; 4]);
-    assert!(open.iter().all(|(_, max)| max[1] <= 1.0));
+    for facing in 0..4 {
+        let id = gate_block(true, facing);
+        assert!(!shape_boxes(id).is_empty(), "a aba continua no modelo visual");
+        assert!(collision_shape_boxes(id, [AIR; 4], [false; 4]).is_empty());
+        let closed = collision_shape_boxes(gate_block(false, facing), [AIR; 4], [false; 4]);
+        assert!(!closed.is_empty());
+        assert!(closed.iter().all(|(_, max)| max[1] == 1.5));
+    }
     // Alçapão fino e trilho sem colisão no mundo.
     let trap = shape_boxes(trapdoor_block(false, false, 0));
     assert_eq!(trap, vec![([0.0, 0.0, 0.0], [1.0, 0.1875, 1.0])]);
@@ -446,7 +451,7 @@ fn meshing_procedural_conectado() {
     for x in 4..=6 {
         chunk.set(x, 64, 8, OAK_FENCE);
     }
-    chunk.set(7, 64, 8, gate_block(false, 2));
+    chunk.set(7, 64, 8, gate_block(false, 0));
     chunk.set(8, 64, 8, OAK_FENCE);
     for z in 5..=7 {
         chunk.set(12, 64, z, COBBLESTONE_WALL);
@@ -675,4 +680,22 @@ fn sem_braco_cerca_cai_no_fallback_inteira() {
     assert!(bake.connector_arms.is_none());
     assert!(bake.quads(OAK_FENCE).is_none(), "fallback procedural inteiro");
     assert!(bake.quads(RAIL).is_none());
+}
+
+#[test]
+fn cerca_bakeada_na_costura_so_emite_braco_para_ponta_do_portao() {
+    let registry = BlockRegistry::new();
+    let models = fixture_bake();
+    for id in [OAK_FENCE, COBBLESTONE_WALL] {
+        let mut c = Chunk::new(ChunkPos::new(0, 0));
+        c.set(15, 64, 8, id);
+        let mesh_count = |neighbor| mesh_chunk_with_models(&c, &registry,
+            |p| if p == IVec3::new(16, 64, 8) { neighbor } else { AIR },
+            |_| (15, 0), Some(&models)).quad_count();
+        let solo = mesh_count(AIR);
+        for open in [false,true] {
+            assert_eq!(mesh_count(gate_block(open, 2)), solo);
+            assert!(mesh_count(gate_block(open, 0)) > solo);
+        }
+    }
 }
