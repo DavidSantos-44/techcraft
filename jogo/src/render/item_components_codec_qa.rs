@@ -29,6 +29,8 @@ impl App{
         self.base_seed==codec::SEED&&self.world.seed==codec::SEED&&self.world.dimension==Dimension::Overworld
         &&!self.ui_open&&self.cursor_stack.is_none()&&self.craft_grid.cells.iter().all(Option::is_none)
         &&self.cpu_grid.iter().all(Option::is_none)&&self.trade_session.inputs.iter().all(Option::is_none)
+        &&[self.smithing.template,self.smithing.base,self.smithing.addition].into_iter().all(|s|s.is_none())
+        &&self.world.drop_records().iter().all(|d|d.stack.components.is_empty())
         &&self.survival.armor.iter().all(Option::is_none)&&self.survival.offhand().is_none()
         &&self.survival.ender_storage().is_none_or(|c|c.slots.iter().all(Option::is_none))
         &&!self.survival.hive_bundles.has_archive()&&self.shulker_session.is_none()
@@ -99,13 +101,14 @@ fn make_entry(root:&Path)->WorldEntry{
 #[ignore="must run in isolated authenticated process"]
 fn component_codec_child(){
     let Ok(mode)=std::env::var(CHILD)else{return;};
-    let binding=crate::launch_root::select_process().unwrap();
-    crate::launch_root::install_process_binding(&binding).unwrap();
+    let selection=crate::launch_root::select_process();
     let root=std::env::current_dir().unwrap().canonicalize().unwrap();
     let entry=make_entry(&root);
     let path=entry.save_path.clone();
     let old=fs::read(&path).unwrap();
     if mode=="normal"{
+        // Astra dual test executable itself cannot launch normally.
+        assert!(matches!(selection,Err(crate::launch_root::Error::Flags)));
         assert!(Session::authorize(&path).is_none());
         let mut app=App::build(AudioEngine::silent_for_test);
         assert!(!Session::is_file(&path));
@@ -113,18 +116,26 @@ fn component_codec_child(){
         assert_eq!(fs::read(&path).unwrap(),old);
         println!("ITEM_COMPONENT_CODEC_NORMAL_REFUSED");return;
     }
+    let binding=selection.unwrap();
+    crate::launch_root::install_process_binding(&binding).unwrap();
     assert_eq!(binding.mode(),"T");
     let mut app=App::build(AudioEngine::silent_for_test);
     app.world=World::new(codec::SEED);app.base_seed=codec::SEED;app.inactive.clear();
+    app.player=Player::new(Vec3::new(8.5,81.,10.5));app.spawn=app.player.pos;
+    app.horses=crate::horse::HorseFleet::new(codec::SEED);app.cod=Default::default();
     app.survival=SurvivalState::new();app.mobs.clear();app.current_world=Some(entry.clone());
     app.screen=ShellScreen::Playing;app.eco=None;app.eco_texto=None;
     let p=IVec3::new(8,81,8);let m=IVec3::new(10,81,8);
     app.world.set_block_quiet(p,crate::storage::chest_block(crate::storage::ChestPose{facing:ChestFacing::North,half:crate::storage::ChestHalf::Single}));
-    app.world.set_block_quiet(p+IVec3::new(0,1,0),AIR);
+    app.world.set_block_quiet(p+IVec3::new(0,1,0),crate::block::AIR);
     app.world.set_block_quiet(m,crate::dispenser::block(crate::dispenser::State{kind:crate::dispenser::Kind::Dropper,facing:0,triggered:false}));
     let raw=ItemStack::new(&app.items,PRESSAGIO,6);
-    let rod=ItemStack::new(&app.items,ITEM_FISHING_ROD,1);
-    let boots=ItemStack::new(&app.items,ITEM_IRON_BOOTS,1);
+    let mut rod=ItemStack::new(&app.items,ITEM_FISHING_ROD,1);
+    rod.durability=Some(45);rod.name=crate::item::ItemName::new("QA vara");
+    rod.enchants.set(crate::enchant::Enchantment::Unbreaking,2);
+    let mut boots=ItemStack::new(&app.items,ITEM_IRON_BOOTS,1);
+    boots.durability=Some(77);boots.name=crate::item::ItemName::new("QA botas");
+    boots.enchants.set(crate::enchant::Enchantment::Protection,2);
     let a=ItemComponents::attach(raw,3,0,0,&app.items).unwrap();
     let b=ItemComponents::attach(raw,3,4,0,&app.items).unwrap();
     let c=ItemComponents::attach(rod,2,3,1,&app.items).unwrap();
@@ -139,6 +150,10 @@ fn component_codec_child(){
     assert!(!app.save_game());assert_eq!(app.survival.armor[ArmorSlot::Boots as usize],Some(d));
     assert_eq!(fs::read(&path).unwrap(),old);
     app.survival.armor[ArmorSlot::Boots as usize]=None;
+    let marker=entry.dir.join("qa-item-components.txt");
+    fs::write(&marker,b"wrong marker").unwrap();
+    assert!(!app.save_game());assert_eq!(fs::read(&path).unwrap(),old);
+    fs::write(&marker,codec::SCENE_MARKER).unwrap();
     app.save_and_title();assert_eq!(app.screen,ShellScreen::Title,"{}",app.error_message);
     assert_eq!(app.component_rows().unwrap(),rows);
     let first=fs::read(&path).unwrap();assert_ne!(first,old);
@@ -151,8 +166,12 @@ fn component_codec_child(){
     assert!(app.load_save_from(&path).is_err());assert_eq!(fs::read(&path).unwrap(),bad);
     fs::write(&path,&first).unwrap();
     let mut reopened=App::build(AudioEngine::silent_for_test);
-    reopened.current_world=Some(entry);
-    reopened.load_save_from(&path).unwrap();reopened.eco=None;reopened.eco_texto=None;
+    reopened.refresh_worlds();
+    let shown=reopened.worlds.iter().find(|e|e.slug==codec::SLUG).expect("visible in real worlds list").clone();
+    reopened.start_loading("Abrir QA",PendingAction::Open(shown));
+    for _ in 0..5{reopened.shell_after_draw();}
+    assert_eq!(reopened.screen,ShellScreen::Playing,"{}",reopened.error_message);
+    reopened.eco=None;reopened.eco_texto=None;
     assert_eq!(reopened.component_rows().unwrap(),rows);
     reopened.screen=ShellScreen::Playing;
     reopened.save_and_title();assert_eq!(reopened.screen,ShellScreen::Title,"{}",reopened.error_message);
@@ -160,9 +179,12 @@ fn component_codec_child(){
     // Native bytes can include time/discovery updates across real App reopen.
     // Each native inner is exact, legacy decodable and bound to its own rows.
     assert!(save::game_from_bytes(&inner2).is_ok());assert!(save::game_from_bytes(&second).is_err());
-    reopened.load_save_from(&path).unwrap();reopened.eco=None;
+    let shown=reopened.worlds.iter().find(|e|e.slug==codec::SLUG).expect("visible on second title").clone();
+    reopened.start_loading("Reabrir QA",PendingAction::Open(shown));
+    for _ in 0..5{reopened.shell_after_draw();}
+    assert_eq!(reopened.screen,ShellScreen::Playing,"{}",reopened.error_message);reopened.eco=None;
     assert_eq!(reopened.component_rows().unwrap(),rows);
-    println!("ITEM_COMPONENT_CODEC_APP_OK inventory=2 chest=1 dpt1=1 drop=1 save_title=2 reopen=2 old_reader_refused=2 corrupt_refused=1 forged_crc=5 unsupported_refused=1 live_restored=1 no_world_clone=1");
+    println!("ITEM_COMPONENT_CODEC_APP_OK inventory=2 chest=1 dpt1=1 drop=1 save_title=2 menu_reopen=2 old_reader_refused=2 corrupt_refused=1 forged_crc=5 unsupported_refused=1 wrong_marker=1 live_restored=1 no_world_clone=1");
 }
 fn run_child(exe:&Path,root:&Path,jar:&Path,mode:&str)->String{
     let mut cmd=Command::new(exe);

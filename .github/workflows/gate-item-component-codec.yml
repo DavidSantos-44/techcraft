@@ -37,4 +37,4 @@ jobs:
         run: |
           $out=@(cargo +stable test --locked --lib --features render,qa-camaras,qa-cidade-ancestral,qa-item-components-codec component_codec_authenticated_app -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
-          if($status -ne 0 -or -not ($out -cmatch 'ITEM_COMPONENT_CODEC_APP_OK inventory=2 chest=1 dpt1=1 drop=1 save_title=2 reopen=2 old_reader_refused=2 corrupt_refused=1 forged_crc=5 unsupported_refused=1 live_restored=1 no_world_clone=1') -or -not ($out -cmatch 'ITEM_COMPONENT_CODEC_AUTH_QA_OK actual_T=1 normal_refused=1 old_file_untouched=1')){throw 'private codec'}
+          if($status -ne 0 -or -not ($out -cmatch 'ITEM_COMPONENT_CODEC_APP_OK inventory=2 chest=1 dpt1=1 drop=1 save_title=2 menu_reopen=2 old_reader_refused=2 corrupt_refused=1 forged_crc=5 unsupported_refused=1 wrong_marker=1 live_restored=1 no_world_clone=1') -or -not ($out -cmatch 'ITEM_COMPONENT_CODEC_AUTH_QA_OK actual_T=1 normal_refused=1 old_file_untouched=1')){throw 'private codec'}
