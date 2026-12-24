@@ -162,3 +162,53 @@ fn canonical_arrival_transaction_pending_stale_abort_exact(){
     let p95=|a:&[f64]|a[(a.len()-1)*95/100];let frame=p95(&frame_ms).max(p95(&commits));let worker=workers.last().copied().unwrap();
     println!("SPRING_ARRIVAL_TXN_OK pending_absent=1 no_consumer_before=1 abort=1 foreign=1 stale_epoch=1 stale_raw=1 resident_wins=1 ready=1 natural=10 exact_light=1 capture_frames={} capture_p95_ms={:.4} commit_p95_ms={:.4} worker_max_ms={worker:.4} frame_budget_ok={} worker_budget_ok={} test_only=1",frame_ms.len(),p95(&frame_ms),p95(&commits),u8::from(frame<=0.5),u8::from(worker<=25000.));
 }
+
+
+#[test]
+#[ignore="bancada provider real: certificado seed0, Pending→Ready e Veto terminal"]
+fn canonical_arrival_real_certified_provider_no_fallback(){
+    let identity=Identity{world:91,seed:0,profile_epoch:1,recipe:PROVIDER_RECIPE};
+    let prepared=prepare_new_world(0).unwrap();let spawn=prepared.spawn();
+    let center=ChunkPos::from_world(spawn.0,spawn.2);let veto=center.offset(3,0);
+    let sources:Vec<_>=prepared.written_blocks().iter().filter_map(|&(x,y,z,b,a)|{
+        (matches!(b,crate::block::STONE|crate::block::DEEPSLATE)&&a==crate::block::WATER
+         &&ChunkPos::from_world(x,z)==center).then_some(IVec3::new(x,y,z))
+    }).collect();assert!(!sources.is_empty());
+    let provider=Provider::from_pilot(91,1,prepared).unwrap();let all_ready=provider.ready.clone();
+    assert_eq!(all_ready.len(),25);
+    let expected=Arc::clone(&all_ready[&center]);
+    let mut partial=all_ready.clone();partial.remove(&center);
+    let (mut provider_lane,publisher)=SpringLane::new(Snapshot::qa_certified(identity,0,partial.clone(),HashSet::from([veto])),1).unwrap();
+    let poll=|lane:&mut SpringLane|{let start=Instant::now();loop{
+        if let Some(event)=lane.poll(){break event;}
+        assert!(start.elapsed()<Duration::from_secs(5));std::thread::sleep(Duration::from_millis(1));
+    }};
+    let mut world=World::new(0);
+    let mut positions:Vec<_>=partial.keys().copied().collect();positions.sort_unstable();
+    for p in positions.iter().copied(){assert!(world.insert_generated_chunk(partial[&p].as_ref().clone()));}
+    world.relight_positions(&positions);
+    let (x,z)=center.offset(1,0).origin();let edit=IVec3::new(x+8,210,z+8);world.set_block(edit,GLOWSTONE);
+    world.relight_positions(&positions);
+    let mut stream=ChunkStreamer::new(StreamConfig{radius:1,unload_margin:2,load_budget:9});
+    stream.prime_resident_only(&world,center,2);assert!(stream.plan(&mut world,center,9).load_requests.contains(&center));
+    assert!(provider_lane.submit(0,center));assert!(matches!(poll(&mut provider_lane),Event::Pending(p)if p==center));
+    stream.defer_load(center,false);assert!(!stream.is_loading(center)&&!active(&world,&stream,center)&&!world.contains_chunk(center));
+    for _ in 0..2{assert!(provider_lane.submit(0,veto));assert!(matches!(poll(&mut provider_lane),Event::Veto(p)if p==veto));assert!(!world.contains_chunk(veto));}
+    assert!(publisher.try_publish(Snapshot::qa_certified(identity,1,all_ready,HashSet::from([veto]))));
+    assert!(matches!(poll(&mut provider_lane),Event::Published));stream.wake_deferred();
+    assert!(stream.plan(&mut world,center,9).load_requests.contains(&center));
+    assert!(provider_lane.submit(0,center));let Event::Ready(chunk)=poll(&mut provider_lane)else{panic!("certificado Ready não chegou");};
+    assert!(same_raw(&chunk,&expected));assert!(!active(&world,&stream,center)&&!world.contains_chunk(center));
+    let mut costs=Vec::new();let stage=detached_stage(&world,&stream,identity,1,chunk,&mut costs);let worker=stage.worker_ms;
+    assert!(!world.contains_chunk(center)&&!stream.is_active(center));let t=Instant::now();
+    assert!(stage.commit(identity,1,&mut world,&mut stream));let commit=t.elapsed().as_secs_f64()*1000.;
+    assert!(active(&world,&stream,center));assert!(same_raw(world.chunk(center).unwrap(),&expected));
+    assert_eq!(world.get_block(edit),GLOWSTONE);
+    for &p in &sources{assert_eq!(world.get_block(p),crate::block::WATER);}
+    let before=sample(&world);positions.push(center);world.relight_positions(&positions);assert!(before==sample(&world));
+    let raw=crate::save::world_to_bytes(&world);let reopened=crate::save::world_from_bytes(&raw).unwrap();
+    assert_eq!(reopened.get_block(edit),GLOWSTONE);for &p in &sources{assert_eq!(reopened.get_block(p),crate::block::WATER);}
+    assert!(!reopened.contains_chunk(veto));
+    costs.sort_by(f64::total_cmp);
+    println!("SPRING_CERTIFIED_ARRIVAL_OK pending=1 veto=2 ready=1 no_fallback=1 sources={} edit=1 save_reopen=1 light_exact=1 capture_p95_ms={:.4} commit_ms={commit:.4} worker_ms={worker:.4} test_only=1",sources.len(),costs[(costs.len()-1)*95/100]);
+}

@@ -1,0 +1,2 @@
+# S16 — cadeia certificada real QA
+Prepara seed0 por prepare_new_world, 25 chunks certificados. Partial snapshot retém os demais sem target; SpringLane Pending e Veto terminal duas vezes, Streamer não ativa, sem fallback. Publica revisão superior, wake_deferred -> Ready real, ainda ausente até transação S15. Commit canais finais + active, fontes naturais do target, edição vizinha preservada e save/reopen. Comparação luz total antes de relight de referência. Sem App/default; não elimina Veto global do terceiro tile. Worker/p95 medidos, sem FPS.
