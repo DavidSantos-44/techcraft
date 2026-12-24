@@ -3745,4 +3745,83 @@ mod natural_spring_menu_tests {
         println!("SPRING_CANONICAL_APP_TICK_OK seed=7 cold=1 reopen=1 reverse=1 chunks=169 writes={} ticks={ticks} changes={changes} history_exact=1 metadata_exact=1 pending_exact=1 canonical_full=169 legacy_diff_chunks={legacy_diff} final=0/0 meshes=169 test_only=1",footprint.len());
     }
 
+    #[test]
+    #[ignore="App QA canonical serial old vs intrinsic no-border, seed7"]
+    fn canonical_intrinsic_no_border_app_seed7_exact(){
+        use crate::{fluid::FluidSystem,streaming::{ChunkStreamer,StreamConfig},world::World};
+        let (a,b,initial,late,footprint,prime)=crate::spring_pilot::qa_issue152_app_inputs();
+        let mut legacy=App::build(AudioEngine::silent_for_test);let mut trial=App::build(AudioEngine::silent_for_test);
+        legacy.world=a;trial.world=b;
+        for app in [&mut legacy,&mut trial]{
+            app.screen=ShellScreen::Playing;
+            app.survival.mode=GameMode::Survival;
+            app.streamer=ChunkStreamer::new(StreamConfig{radius:6,unload_margin:2,load_budget:1});
+            app.fluids=FluidSystem::new();app.relight_legacy_mesh=false;
+            let (x,z)=prime.origin();app.player.pos=Vec3::new(x as f32+8.5,230.,z as f32+8.5);
+        }
+        legacy.fluids.qa_enable_canonical_light();trial.fluids.qa_enable_canonical_light_no_border();
+        for app in [&mut legacy,&mut trial]{for &p in &initial{
+            assert_eq!(app.streamer.prime_resident_only(&app.world,p,0),vec![p]);
+            app.fluids.notify_primed_chunk_border(&app.world,p);
+            app.fluids.notify_reopened_chunk_interior(&app.world,p);
+            app.queue_chunk_and_neighbors(p);
+        }}
+        let arrive=|app:&mut App,p:ChunkPos,c:&crate::chunk::Chunk|{
+            if app.world.insert_generated_chunk(c.clone()){app.fluids.notify_chunk_border(&app.world,p);}
+            else if app.fluids.notify_reopened_chunk_interior(&app.world,p){app.fluids.notify_primed_chunk_border(&app.world,p);}
+            assert_eq!(app.streamer.prime_resident_only(&app.world,p,0),vec![p]);
+            app.queue_chunk_and_neighbors(p);
+        };
+        let measure=|a:&mut App|{
+            let frame=Instant::now();
+            let changed=a.tick_fluid_app(0.05);
+            let prior=a.fluids.light_backlog();
+            let light=Instant::now();
+            let relit=a.relight_fluid_app();
+            let light_ms=light.elapsed().as_secs_f64()*1000.;
+            let frame_ms=frame.elapsed().as_secs_f64()*1000.;
+            for p in &relit{if a.streamer.is_active(*p){assert!(a.mesh_queued.contains(p));}}
+            let history=changed.into_iter().map(|p|(p,a.world.get_block(p))).collect::<Vec<_>>();
+            (history,prior,light_ms,frame_ms,relit.len())
+        };
+        let mut times=[Vec::new(),Vec::new()];let mut frame_times=[Vec::new(),Vec::new()];
+        let mut peaks=[0;2];let mut over=[0;2];let mut notices=[0;2];let mut totals=[0.;2];let mut backlog=[Vec::new(),Vec::new()];let mut settle=[None,None];let mut changes=0;let mut ticks=0;let mut settled=false;
+        for tick in 0..late.len()*5+1200{
+            if tick%5==0{if let Some((p,c))=late.get(tick/5){arrive(&mut legacy,*p,c);arrive(&mut trial,*p,c);}}
+            let x=measure(&mut legacy);let y=measure(&mut trial);
+            assert_eq!(x.0,y.0,"histórico real do tick {tick}");
+            assert!(y.0.iter().all(|(p,_)|!footprint.contains_key(p)));
+            changes+=x.0.len();ticks=tick+1;
+            assert!(legacy.fluids.qa_same_fluid_pending(&trial.fluids,&legacy.world,&trial.world),"fila fluido tick {tick}");
+            for (i,(prior,light,frame,n,after)) in [(x.1,x.2,x.3,x.4,legacy.fluids.light_backlog()),(y.1,y.2,y.3,y.4,trial.fluids.light_backlog())].into_iter().enumerate(){
+                peaks[i]=peaks[i].max(prior).max(after);notices[i]+=n;frame_times[i].push(frame);totals[i]+=light;backlog[i].push(after as f64);
+                if prior>0{times[i].push(light);over[i]+=usize::from(light>0.5);}
+            }
+            for (i,a) in [&legacy,&trial].into_iter().enumerate(){if tick>=late.len()*5&&a.fluids.spring_probe_quiescent()&&a.fluids.light_backlog()==0&&settle[i].is_none(){settle[i]=Some(tick+1);}}
+            if tick>=late.len()*5&&legacy.fluids.spring_probe_quiescent()&&trial.fluids.spring_probe_quiescent()&&legacy.fluids.light_backlog()==0&&trial.fluids.light_backlog()==0{settled=true;break;}
+        }
+        assert!(settled,"backlog final: {:?} {:?}",legacy.fluids.light_backlog(),trial.fluids.light_backlog());
+        assert!(legacy.fluids.spring_probe_same_pending(&trial.fluids,&legacy.world,&trial.world));
+        assert!(changes>0&&notices[0]>0&&notices[1]>0);assert_eq!(trial.world.chunk_count(),169);
+        assert_eq!(legacy.world.chunk_count(),trial.world.chunk_count());
+        for (&p,&id) in &footprint{assert_eq!(trial.world.get_block(p),id);}
+        let mut reference=World::spring_probe_from_chunks(trial.world.seed,trial.world.chunks().cloned().collect());
+        let all:Vec<_>=reference.chunks().map(|c|c.pos).collect();reference.relight_positions(&all);
+        let mut legacy_diff=0;
+        for c in trial.world.chunks(){
+            let a=legacy.world.chunk(c.pos).unwrap();let b=reference.chunk(c.pos).unwrap();
+            assert_eq!(a.blocks(),c.blocks());assert_eq!(a.river_columns(),c.river_columns());assert_eq!(a.aquifer_perimeter(),c.aquifer_perimeter());
+            assert_eq!(a.edited,c.edited);assert!(b.sky_light()==c.sky_light()&&b.block_light()==c.block_light(),"canonical mismatch {:?}",c.pos);
+            legacy_diff+=usize::from(a.sky_light()!=c.sky_light()||a.block_light()!=c.block_light());
+            assert!(trial.mesh_queued.contains(&c.pos)&&legacy.mesh_queued.contains(&c.pos));
+        }
+        let pct=|v:&mut Vec<f64>,p:usize|{v.sort_by(f64::total_cmp);v[((v.len()*p+99)/100).saturating_sub(1).min(v.len()-1)]};
+        for i in 0..2{
+            assert!(!times[i].is_empty());let p50=pct(&mut times[i],50);let p95=pct(&mut times[i],95);let max=pct(&mut times[i],100);let frame95=pct(&mut frame_times[i],95);let frame_max=pct(&mut frame_times[i],100);
+            println!("SPRING_INTRINSIC_APP_BUDGET no_border={} active={} budget_ms=0.5 p50_ms={p50:.4} p95_ms={p95:.4} max_ms={max:.4} over={} frame_p95_ms={frame95:.4} frame_max_ms={frame_max:.4} peak={} notices={} backlog_p95={:.0} settle={:?} light_total_ms={:.3} units={} p95_budget_ok={}",i==1,times[i].len(),over[i],peaks[i],notices[i],pct(&mut backlog[i],95),settle[i],totals[i],if i==0{legacy.fluids.qa_relight_units()}else{trial.fluids.qa_relight_units()},u8::from(p95<=0.5));
+        }
+        assert_eq!(legacy_diff,0);
+        println!("SPRING_INTRINSIC_APP_OK seed=7 cold=1 reopen=1 reverse=1 chunks=169 writes={} ticks={ticks} changes={changes} history_exact=1 metadata_exact=1 pending_exact=1 canonical_full=169 serial_diff_chunks={legacy_diff} final=0/0 meshes=169 test_only=1",footprint.len());
+    }
+
 }

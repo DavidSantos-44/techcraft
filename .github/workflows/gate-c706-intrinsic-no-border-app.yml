@@ -1,0 +1,59 @@
+name: "TechCraft QA: c706 intrinsic no-border serial matrix App"
+on:
+  push:
+    branches: ['dot/qa-c706-intrinsic-no-border-app']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  TECHCRAFT_QA_LIGHT_CLOSURE: 'off'
+  CARGO_BUILD_JOBS: 1
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+jobs:
+  c706:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Matriz 152 mesma 55 casos no-border QA
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          $out=@(cargo +stable test --locked --release --features $features --lib seed7_issue152_intrinsic_no_border_matrix -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_INTRINSIC_NO_BORDER_MATRIX_OK cases=55 full_exact=55 final=0/0')){throw 'Matriz no-border recusada'}
+      - name: App serial canonical old vs no-border
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          $out=@(cargo +stable test --locked --release --features $features --lib canonical_intrinsic_no_border_app_seed7_exact -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_INTRINSIC_APP_OK') -or -not ($out -cmatch 'SPRING_INTRINSIC_APP_BUDGET no_border=true')){throw 'App no-border recusado'}
+      - name: Controles comuns sem provider e App comum
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao --test dot_voo_streaming --test criativo_mouse_voo --test dot_farinha --test dot_barco --test dot_carrinho --test dot_cavalo
+          if($LASTEXITCODE -ne 0){throw 'Comportamento comum regressou'}
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'App comum regressou'}

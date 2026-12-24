@@ -57,7 +57,7 @@ fn schedules()->[RelightProbeSchedule;7] {
 fn label(schedule:RelightProbeSchedule)->String {
     match schedule {RelightProbeSchedule::Wall=>"wall".into(),RelightProbeSchedule::Units{left,right}=>format!("{left}x{right}")}
 }
-fn one(r:&Reference,case:Case,reopened:bool,cold:bool,reverse:bool,schedule:RelightProbeSchedule,repetition:usize,canonical:bool)->(Result<(),ArrivalFailure>,RelightProbeMetrics) {
+fn one(r:&Reference,case:Case,reopened:bool,cold:bool,reverse:bool,schedule:RelightProbeSchedule,repetition:usize,canonical:bool,no_border:bool)->(Result<(),ArrivalFailure>,RelightProbeMetrics) {
     let empty=HashMap::new();
     let (a,b,footprint,archive_control)=match case {
         Case::Spring=>(&r.original,&r.prepared,&r.footprint,false),
@@ -67,13 +67,13 @@ fn one(r:&Reference,case:Case,reopened:bool,cold:bool,reverse:bool,schedule:Reli
     let prime=if cold {r.center.offset(0,4)}else{r.center};
     let mut metrics=RelightProbeMetrics::default();let start=Instant::now();
     let outcome=compare_real_arrivals_probe(7,r.center,6,prime,a,b,footprint,reopened,reverse,
-        RelightProbeConfig{schedule,archive_control,capture:true,canonical_on_difference:true,canonical},&mut metrics);
+        RelightProbeConfig{schedule,archive_control,capture:true,canonical_on_difference:true,canonical,no_border},&mut metrics);
     let ms=start.elapsed().as_secs_f64()*1000.;
     println!("SPRING_RELIGHT_CASE canonical={canonical} case={case:?} reopen={reopened} cold={cold} reverse={reverse} budget={} rep={repetition} outcome={outcome:?} ticks={} backlog_diff={} net_diff={} peak={}/{} final={}/{} net_drain={}/{} surface_cells={} sky={} block={} witness={:?} canonical_cells={:?} ms={ms:.3}",
         label(schedule),metrics.ticks,metrics.backlog_diff_ticks,metrics.net_drain_diff_ticks,metrics.left_peak,metrics.right_peak,metrics.left_final,metrics.right_final,metrics.left_net_drain,metrics.right_net_drain,metrics.surface_cells,metrics.surface_sky,metrics.surface_block,metrics.witness,metrics.canonical_cells);
     (outcome,metrics)
 }
-fn matrix(canonical:bool)->(usize,usize,usize,usize) {
+fn matrix(canonical:bool,no_border:bool)->(usize,usize,usize,usize) {
     let r=reference();let mut total=0;let mut ok=0;let mut light=0;let mut other=0;let mut no_spring_light=0;let mut identical_light=0;
     let mut canonical_equal=0;let mut canonical_diff=0;
     let mut witness_outside=0;let mut total_cpu=0.;let mut total_units=0;let mut full_exact=0;
@@ -99,15 +99,15 @@ fn matrix(canonical:bool)->(usize,usize,usize,usize) {
     for case in [Case::Spring,Case::ArchivedNatural,Case::IdenticalArchived] {
         for schedule in schedules() {
             for reverse in [false,true] {
-                let (result,m)=one(&r,case,true,true,reverse,schedule,0,canonical);classify(case,result,m);
+                let (result,m)=one(&r,case,true,true,reverse,schedule,0,canonical,no_border);classify(case,result,m);
             }
             if matches!(case,Case::Spring) {
-                let (result,m)=one(&r,case,false,false,true,schedule,0,canonical);classify(case,result,m);
+                let (result,m)=one(&r,case,false,false,true,schedule,0,canonical,no_border);classify(case,result,m);
             }
         }
         // Três observações de orçamento real cold reverse por cenário,
         // sem rerodar até passar e sem escolher o resultado favorável.
-        for rep in 1..=2 {let (result,m)=one(&r,case,true,true,true,RelightProbeSchedule::Wall,rep,canonical);classify(case,result,m);}
+        for rep in 1..=2 {let (result,m)=one(&r,case,true,true,true,RelightProbeSchedule::Wall,rep,canonical,no_border);classify(case,result,m);}
     }
     assert_eq!(total,55);assert_eq!(ok+light+other,total);assert_eq!(canonical_equal+canonical_diff,light);
     println!("SPRING_RELIGHT_MATRIX_OK canonical={canonical} cases={total} ok={ok} light={light} other={other} no_spring_light={no_spring_light} identical_light={identical_light} outside={witness_outside} canonical_equal={canonical_equal} canonical_diff={canonical_diff} edited={} final=0/0 cpu_ms={total_cpu:.3} units={total_units} full_exact={full_exact}",r.edited);
@@ -117,7 +117,7 @@ fn matrix(canonical:bool)->(usize,usize,usize,usize) {
 #[test]
 #[ignore="issue152 RED e GREEN, mesmas 55 entradas, sem alterar orçamento"]
 fn seed7_issue152_legacy_and_canonical_matrix(){
-    let red=matrix(false);let green=matrix(true);
+    let red=matrix(false,false);let green=matrix(true,false);
     println!("SPRING_ISSUE152_CHECK legacy={red:?} canonical={green:?}");
     assert!(red.1>0&&red.2==0,"RED original não reproduzido na base atual");
     assert_eq!(green,(55,0,0,55),"matriz canônica não fechou");
@@ -127,7 +127,7 @@ fn seed7_issue152_legacy_and_canonical_matrix(){
 #[derive(Clone,Copy,Debug,Default)]
 enum RelightProbeSchedule {#[default] Wall, Units{left:usize,right:usize}}
 #[derive(Clone,Copy,Debug,Default)]
-struct RelightProbeConfig {schedule:RelightProbeSchedule,archive_control:bool,capture:bool,canonical_on_difference:bool,canonical:bool}
+struct RelightProbeConfig {schedule:RelightProbeSchedule,archive_control:bool,capture:bool,canonical_on_difference:bool,canonical:bool,no_border:bool}
 #[derive(Clone,Copy,Debug)]
 struct RelightSurfaceWitness {at:IVec3,left:(u8,u8),right:(u8,u8),left_id:BlockId,right_id:BlockId}
 #[derive(Debug,Default)]
@@ -173,7 +173,8 @@ fn compare_real_arrivals_probe(
     let make = |chunks:&HashMap<ChunkPos, Arc<Chunk>>, candidate:bool| {
         let mut w=World::new(seed);
         let mut fluid=FluidSystem::new();
-        if config.canonical{fluid.qa_enable_canonical_light();}
+        if config.no_border{assert!(config.canonical);fluid.qa_enable_canonical_light_no_border();}
+        else if config.canonical{fluid.qa_enable_canonical_light();}
         if reopened {
             if candidate || config.archive_control {
                 let edited:Vec<_>=chunks.values().filter(|c|c.edited).map(|c|c.as_ref().clone()).collect();
@@ -361,4 +362,12 @@ pub(crate) fn qa_issue152_app_inputs()->(World,World,Vec<ChunkPos>,Vec<(ChunkPos
     let a=open();let b=open();
     let late=late.into_iter().map(|p|(p,Arc::clone(&r.prepared[&p]))).collect();
     (a,b,initial,late,r.footprint,prime)
+}
+
+#[test]
+#[ignore="Same issue152 55 cases, canonical intrinsic omission only QA"]
+fn seed7_issue152_intrinsic_no_border_matrix(){
+    let result=matrix(true,true);
+    assert_eq!(result,(55,0,0,55));
+    println!("SPRING_INTRINSIC_NO_BORDER_MATRIX_OK cases=55 full_exact=55 final=0/0");
 }

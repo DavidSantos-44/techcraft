@@ -1,0 +1,3 @@
+# QA serial canonical intrinsic no-border — matrix + App
+
+S32 b2b476b7432b23a0f9ceafc75eac8042c21cbc32 gate51537869109 green both, intrinsic CPU -50.85% Win/-68.89% Linux, 221,511,680B exact. No-border flag applies only cfg(test) canonical QA. All original matrix tests unchanged selection (old canonical remains false flag); added same 55 green cases with flag, full exact. Real App old serial canonical vs candidate serial canonical, seed7 cold reopen reverse, full169 reference, history/metadata/queue, meshes, CPU total and active P50/P95/max, backlog peak/P95/settle, original 0.5ms wall. No worker activation: S31 throughput veto retained. CPU improvement not full frame/FPS, timing >.5 remains veto. Default common solver and all calls BORDER=true preserved.

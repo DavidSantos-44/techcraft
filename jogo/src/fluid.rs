@@ -188,6 +188,7 @@ struct CanonicalLightQa{
     final_draft:(Vec<u8>,Vec<u8>),
     // peak bytes, misses, hits at final, finals, changed, pending peak
     stats:[usize;6],
+    intrinsic_no_border:bool,
 }
 #[cfg(test)]
 impl CanonicalLightQa{
@@ -249,6 +250,10 @@ impl FluidSystem {
         assert!(!boundary_closure_enabled(),"não misturar dois candidatos de luz");
         assert_eq!(self.light_backlog(),0);self.qa_canonical=Some(CanonicalLightQa::default());
     }
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_enable_canonical_light_no_border(&mut self){
+        self.qa_enable_canonical_light();self.qa_canonical.as_mut().unwrap().intrinsic_no_border=true;
+    }
     #[cfg(test)]
     pub(crate) fn qa_relight_units(&self)->usize{
         self.qa_canonical.as_ref().map_or(self.qa_legacy_light_units,|s|s.stats[1]+s.stats[3])
@@ -282,6 +287,9 @@ impl FluidSystem {
                 }
             }
             if let Some((neighbor,rev))=miss{
+                #[cfg(feature="experimental-natural-springs")]
+                let draft=(if state.intrinsic_no_border{world.qa_intrinsic_light_no_border(neighbor)}else{world.qa_intrinsic_light(neighbor)}).expect("vizinho residente");
+                #[cfg(not(feature="experimental-natural-springs"))]
                 let draft=world.qa_intrinsic_light(neighbor).expect("vizinho residente");
                 state.put(neighbor,rev,draft);units+=1;state.peak();continue;
             }

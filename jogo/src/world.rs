@@ -1107,6 +1107,11 @@ impl World {
         let group=HashSet::from([pos,pos.offset(1,0),pos.offset(-1,0),pos.offset(0,1),pos.offset(0,-1)]);
         self.relight_chunk_phase1(pos,&group)
     }
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_intrinsic_light_no_border(&self,pos:ChunkPos)->Option<(Vec<u8>,Vec<u8>)>{
+        let chunk=self.chunks.get(&pos)?;
+        Some(crate::light::qa_draft_intrinsic_no_border(chunk,self.dimension.ambient_sky_light()))
+    }
     pub(crate) fn external_light_epoch(&self) -> u64 {
         self.next_light_revision
     }
