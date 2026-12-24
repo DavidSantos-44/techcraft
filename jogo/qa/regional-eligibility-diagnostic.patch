@@ -1,0 +1,66 @@
+diff --git a/jogo/TESTE-REGIONAL-ELIGIBILIDADE-BLOQUEIO.md b/jogo/TESTE-REGIONAL-ELIGIBILIDADE-BLOQUEIO.md
+new file mode 100644
+index 0000000..19b9442
+--- /dev/null
++++ b/jogo/TESTE-REGIONAL-ELIGIBILIDADE-BLOQUEIO.md
+@@ -0,0 +1,18 @@
++# QA: por que residência/streaming não prova ocupação de chunk Java
++
++Base green App bridge v3 `b3d29bedd9fcf1331841538b1e319e9bff331609`, restabelecido pelo carrier exato. Somente teste/relatório; nenhum novo estado de jogo, owner de relógio, schema, ID, Geral27/Geral28 ou `main`.
++
++Fatos Java 1.21.1 comprovados na auditoria primária anterior (manifesto oficial Mojang, `TESTE-PHANTOM-REGRAS.md`, seção de dificuldade regional): um incremento de ocupação por tick concluído; o chunk deve pertencer à lista de spawn do scheduler, o spawn natural deve ser permitido e pelo menos um jogador não-espectador daquela dimensão deve estar a distância horizontal **estritamente <128** do centro do chunk. Múltiplos jogadores não multiplicam o incremento. Dia/sono, servidor e ocupação são relógios distintos. Não se deve concluir que a lista é o raio visual, conjunto residente ou a lista de pedidos de streaming; o predicate existente `java_chunk_occupation_delta` só calcula quando o chamador fornece a lista verdadeira. A lista exata do scheduler não foi materializada neste perfil. Nenhum novo JAR/asset/data foi baixado nesta rodada.
++
++## Divergências reais em ac535/bridge
++
++| Fonte TechCraft | Observação | Por que não é testemunho Java |
++|---|---|---|
++| `streaming.rs::ChunkStreamer` `active`, `housekeeping`, `plan` | raio quadrado visual configurável + margem/histerese; editado saindo do ativo continua armazenado no World; pendente/carregando é distinto; cancelado pode chegar tarde | seleção de render/streaming, não status/tickets/lista de spawn comprovada |
++| `render/mod.rs::insert_ready` | complete_load publica active; depois insere World, relight, suportes, callbacks, meshes; o trabalho de streaming roda depois de `App::update` na entrada de frame | eventos de streaming não coincidem com limite do tick global 20Hz |
++| `mobs.rs::Spawner::tick_difficulty_passivos` | timers próprios float por espécie, caps e retorno de no máximo uma entidade por chamada, não iteração de lista de chunks Java | comportamento/timing de spawn comum ainda não oferece lista completa de elegíveis |
++| `render/mod.rs::update` | física/IA/fluidos por dt, farm e outros subsistemas com acumuladores próprios; o bridge regional registra somente relógio lógico QA no fim do frame | não garante ordem/participação de chunks em cada tick real do servidor Java |
++
++Teste causal com `ChunkStreamer` e `World` reais: editar chunk (0,0), mudar centro a três chunks com raio1/margem1; o editado fica residente/inativo e ainda a menos de 128 blocos. O mesmo ponto atende o predicado Java se a lista disser sim, mas não se disser não. Pedido pendente não está residente; complete_load e inserção são eventos distintos; cancelamento rejeita resultado atrasado; voltar reativa o editado. Nenhum desses eventos altera o relógio/ocupação Unknown já existente, em três dimensões. Não são simulações de status Java: demonstram a ausência do testemunho necessário.
++
++**Bloqueio:** antes de admitir qualquer histórico completo, falta provar e implementar o scheduler da lista de chunks Java 1.21.1, incluindo equivalência dos tickets/nível de simulação, presença de jogador elegível e permissões por dimensão/região, no limite de tick global autoritativo que também execute os subsistemas. Sem isso seria inventar idade a partir de residência ou raio visual; a regra QA continua fail-closed. Omen não integra neste branch e não recebe novo relógio.
+diff --git a/jogo/src/regional_clock_qa.rs b/jogo/src/regional_clock_qa.rs
+index 95c694f..582c3af 100644
+--- a/jogo/src/regional_clock_qa.rs
++++ b/jogo/src/regional_clock_qa.rs
+@@ -277,6 +277,37 @@ mod tests{
+         println!("REGIONAL_CLOCK_SCOPE_FIXTURE_OK existing_refused=2 duplicate_demo=1 wrong_marker=1 same_seed_different_native=1 valid_crc_invented_history=1 native_source_restored=1");
+     }
+     #[test]
++    fn regional_clock_streamer_is_not_java_eligible_spawn_list(){
++        use crate::{streaming::{ChunkStreamer,StreamConfig},math::IVec3,block::{AIR,STONE}};
++        let mut world=World::new(SEED);let mut streamer=ChunkStreamer::new(StreamConfig{radius:1,unload_margin:1,load_budget:1});
++        let edited=ChunkPos::new(0,0);let center=ChunkPos::new(3,0);let player=[[56.,8.]];
++        assert_eq!(streamer.prime(&mut world,edited,0),vec![edited]);
++        let cell=IVec3::new(8,220,8);let before=world.get_block(cell);world.set_block_quiet(cell,if before==AIR{STONE}else{AIR});
++        assert!(world.chunk(edited).unwrap().edited);assert!(streamer.is_active(edited));assert!(world.is_resident(cell));
++        let mut clock=Clock::fresh();clock.completed_tick_unknown_chunks(true).unwrap();let unknown=clock.clone();
++        let request=streamer.plan(&mut world,center,1);
++        assert!(request.unloaded.contains(&edited));assert!(!streamer.is_active(edited));assert!(world.is_resident(cell));
++        // Edited, resident but inactive; still inside the exact Java 128
++        // sphere horizontally. Neither residency nor the visual active bit
++        // proves whether it belongs to Java's scheduler list.
++        assert_eq!(java::java_chunk_occupation_delta(1,edited,true,true,player),1);
++        assert_eq!(java::java_chunk_occupation_delta(1,edited,false,true,player),0);
++        assert_eq!(request.load_requests.len(),1);let pending=request.load_requests[0];
++        assert!(streamer.is_loading(pending));assert!(!streamer.is_active(pending));assert!(!world.contains_chunk(pending));
++        // Completion is a streaming event, not a completed server tick.
++        assert!(streamer.complete_load(pending));assert!(streamer.is_active(pending));assert!(!world.contains_chunk(pending));
++        world.ensure_chunk(pending);assert!(world.contains_chunk(pending));
++        let more=streamer.plan(&mut world,center,1);assert_eq!(more.load_requests.len(),1);let cancelled=more.load_requests[0];
++        let far=streamer.plan(&mut world,ChunkPos::new(20,0),0);assert!(far.cancelled.contains(&cancelled));
++        assert!(!streamer.complete_load(cancelled));assert!(!world.contains_chunk(cancelled));
++        // Returning to edited content activates it immediately, but must
++        // not reconstruct the unknown history during unload/reload.
++        let returned=streamer.plan(&mut world,edited,1);assert!(returned.loaded.contains(&edited));assert!(streamer.is_active(edited));
++        assert_eq!(clock,unknown);assert_eq!(clock.inhabited(Dimension::Overworld,edited),None);
++        assert_eq!(clock.inhabited(Dimension::Infernal,edited),None);assert_eq!(clock.inhabited(Dimension::Final,edited),None);
++        println!("REGIONAL_ELIGIBILITY_BLOCKER_OK edited_resident_inactive=1 strict128_both_list_cases=1 pending_nonresident=1 completed_before_insert=1 late_cancel_refused=1 edited_reactivated=1 clock_unchanged=1 runtime_admission=0");
++    }
++    #[test]
+     fn regional_clock_cost_diagnostic_no_frame_claim(){
+         let mut measurements=Vec::new();let mut clock=Clock::fresh();
+         for _ in 0..31{let now=std::time::Instant::now();for _ in 0..20_000{std::hint::black_box(&mut clock).completed_tick_unknown_chunks(true).unwrap();}

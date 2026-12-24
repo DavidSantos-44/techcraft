@@ -1,0 +1,59 @@
+name: 'TechCraft QA: regional eligibility evidence gap'
+on:
+  push:
+    branches: ['dot/qa-regional-eligibility-audit']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Apply exact green bridge and test-only delta
+        run: |
+          $base='jogo/qa/regional-clock-app-47b74c9.patch'
+          $patch='jogo/qa/regional-eligibility-diagnostic.patch'
+          if((Get-FileHash -Algorithm SHA256 $base).Hash.ToLowerInvariant() -cne '9ceea44601170ab1479d7a728818ed074d921e426b757aa7afde8c68c2dab0f9'){throw 'green bridge hash'}
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '3a1e5c9905a348b2e6cf20a8aa234cf70f84891ded73bdb52484a8a9c29ce320'){throw 'diagnostic patch hash'}
+          git apply --check --index $base
+          if($LASTEXITCODE -ne 0){throw 'bridge base mismatch'}
+          git apply --index $base
+          if($LASTEXITCODE -ne 0){throw 'bridge apply mismatch'}
+          if((git hash-object jogo/src/regional_clock_qa.rs) -cne '95c694ffdee7c4965e70ccbfe414442de076a909'){throw 'green clock identity'}
+          git apply --check --index $patch
+          if($LASTEXITCODE -ne 0){throw 'diagnostic base mismatch'}
+          git apply --index $patch
+          if($LASTEXITCODE -ne 0){throw 'diagnostic apply mismatch'}
+          if((git hash-object jogo/src/regional_clock_qa.rs) -cne '582c3af1fc4e3444ff1bc96e51f7444e07a83f39'){throw 'diagnostic identity'}
+          if((git hash-object jogo/TESTE-REGIONAL-ELIGIBILIDADE-BLOQUEIO.md) -cne '19b9442b90e5c762a1829645c8fcc97e9b05ec55'){throw 'audit identity'}
+          git diff --cached --check
+          if($LASTEXITCODE -ne 0){throw 'diff invalid'}
+          Write-Output 'REGIONAL_ELIGIBILITY_PATCH_OK green_parent=b3d29bed new_files=2 runtime_delta=0'
+      - name: Real streaming counterexample, prior Java predicate and unknown history
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-regional-clock-prototype regional_clock_qa:: -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REGIONAL_ELIGIBILITY_BLOCKER_OK edited_resident_inactive=1 strict128_both_list_cases=1 pending_nonresident=1 completed_before_insert=1 late_cancel_refused=1 edited_reactivated=1 clock_unchanged=1 runtime_admission=0') -or -not ($out -cmatch 'REGIONAL_CLOCK_SYNTHETIC_ELIGIBILITY_OK dimensions=3 strict128=1 players_no_double=1 spawn_list=1 allowed=1 malformed=2 lost_history_irrecoverable=1 runtime_admission=0')){throw 'eligibility proof'}
+          cargo +stable test --locked --lib --features qa-regional-clock-prototype phantom_attempt:: -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'previous Java timing proof'}
+      - name: Ordinary library build
+        working-directory: jogo
+        run: cargo +stable check --locked --lib
