@@ -1,0 +1,63 @@
+name: TechCraft QA - exact ordinary Grindstone and native App conservation
+on:
+  push:
+    branches: ['dot/qa-grindstone-core']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  QA: 'render,qa-camaras,qa-cidade-ancestral,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-rod-runtime-room'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Exact standard core without render or typed fields
+        run: |
+          $out=@(cargo +stable test --locked --features qa-grindstone-core --lib grindstone_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GRINDSTONE_MATRIX_OK variants=52 repair_pairs=468 levels=21 xp_rolls=216') -or
+             -not($out -cmatch 'GRINDSTONE_ATOMIC_OK full_inventory_refused=1 occupied_cursor_refused=1 invalid_draw_refused=1 duplicate_refused=1') -or -not($out -cmatch 'GRINDSTONE_ORB_VALUES_OK totals=1025 denominations=11')){throw 'exact core'}
+      - name: Prior G31 native empty bytes with grindstone feature off
+        run: |
+          $out=@(cargo +stable test --locked --features $env:QA --lib feather_runtime_empty_native_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          $line=@($out|ForEach-Object{if($_ -cmatch '(FEATHER_RUNTIME_NATIVE_EMPTY [0-9]+ [a-f0-9]{64} [0-9]+)$'){$Matches[1]}})
+          if($status -ne 0 -or $line.Count -ne 1){throw 'off bytes'}
+          $line[0]|Set-Content -Encoding ascii "$env:RUNNER_TEMP/grindstone-off.txt"
+      - name: Actual G31 App click and native reopen plus typed refusal
+        run: |
+          $out=@(cargo +stable test --locked --features "$env:QA,qa-grindstone-app" --lib grindstone_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GRINDSTONE_MATRIX_OK variants=52 repair_pairs=468 levels=21 xp_rolls=216') -or
+             -not($out -cmatch 'GRINDSTONE_ATOMIC_OK') -or
+             -not($out -cmatch 'GRINDSTONE_APP_OK opens=4 repair_remaining=82 book=1 rod=53 xp=[0-9]+ repair_xp=[0-9]+ book_xp=[0-9]+ no_levels_debit=1 full_shift_refused=1 occupied_refused=1 duplicate_refused=1 native_reopen=1 pending_drop=1 repeated_save=1 orb_cap_refused=1 curse_unrepresented=1')){throw 'actual App'}
+      - name: Native empty bytes/layout identical and release feature inert
+        run: |
+          $out=@(cargo +stable test --locked --features "$env:QA,qa-grindstone-app" --lib feather_runtime_empty_native_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          $line=@($out|ForEach-Object{if($_ -cmatch '(FEATHER_RUNTIME_NATIVE_EMPTY [0-9]+ [a-f0-9]{64} [0-9]+)$'){$Matches[1]}})
+          if($status -ne 0 -or $line.Count -ne 1){throw 'on bytes'}
+          if((Get-Content "$env:RUNNER_TEMP/grindstone-off.txt") -cne $line[0]){throw 'native/layout changed'}
+          cargo +stable check --locked --lib --features render,qa-grindstone-app
+          if($LASTEXITCODE -ne 0){throw 'release compile'}

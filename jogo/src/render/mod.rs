@@ -2480,6 +2480,12 @@ struct App {
     stonecutter_qa:Option<stonecutter_qa_ui::Session>,
     enchant_open: Option<IVec3>,
     anvil_open: Option<IVec3>,
+    #[cfg(all(test,feature="qa-grindstone-app"))]
+    grindstone_qa:Option<grindstone_qa::Session>,
+    #[cfg(all(test,feature="qa-grindstone-app"))]
+    grindstone_trial:bool,
+    #[cfg(all(test,feature="qa-grindstone-app"))]
+    grindstone_rng:crate::grindstone::MenuRng,
     /// Mesa de ferraria aberta + entradas da sessão (transitórias:
     /// fechar devolve ao inventário, como no clássico).
     smithing_open: Option<IVec3>,
@@ -2836,6 +2842,12 @@ impl App {
             stonecutter_qa:None,
             enchant_open: None,
             anvil_open: None,
+            #[cfg(all(test,feature="qa-grindstone-app"))]
+            grindstone_qa:None,
+            #[cfg(all(test,feature="qa-grindstone-app"))]
+            grindstone_trial:false,
+            #[cfg(all(test,feature="qa-grindstone-app"))]
+            grindstone_rng:crate::grindstone::MenuRng::new(SEED^0x4752494e44),
             smithing_open: None,
             smithing: Default::default(),
             brewing_open: None,
@@ -5157,6 +5169,8 @@ impl App {
                 self.close_ui();
             }
         }
+        #[cfg(all(test,feature="qa-grindstone-app"))]
+        if hit.id==crate::block::GRINDSTONE&&self.grindstone_qa.as_ref().is_some_and(|s|s.at==hit.block){self.close_ui();}
         // Mesa de encantamento/bigorna quebradas dropam o conteúdo.
         if hit.id == ENCHANTING_TABLE {
             if let Some(mut state) = self.enchanting.remove(&hit.block) {
@@ -6906,6 +6920,8 @@ impl App {
                     self.open_enchant(hit.block);
                     return;
                 }
+                #[cfg(all(test,feature="qa-grindstone-app"))]
+                if hit.id==crate::block::GRINDSTONE&&self.grindstone_trial{self.open_grindstone_qa(hit.block);return;}
                 if is_anvil(hit.id) {
                     self.open_anvil(hit.block);
                     return;
@@ -8637,6 +8653,12 @@ impl App {
             return;
         }
         self.ui_open = false;
+        #[cfg(all(test,feature="qa-grindstone-app"))]
+        if let Some(mut session)=self.grindstone_qa.take(){
+            for stack in session.station.take_inputs().into_iter().flatten(){
+                if let Some(left)=self.survival.inventory.add(stack,&self.items){self.drop_stack(left,0.);}
+            }
+        }
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
         if let Some(mut session)=self.stonecutter_qa.take(){
             if let Some(left)=session.station.close(&self.items,&mut self.survival.inventory){self.drop_stack(left,0.);}
@@ -8686,6 +8708,7 @@ impl App {
     /// outra tela por cima e sem bancada 3x3 — bancada continua a
     /// tela de crafting comum, e sobrevivência nunca vê o catálogo.)
     fn creative_inventory_open(&self) -> bool {
+        if self.grindstone_qa_open(){return false;}
         self.ui_open
             && self.survival.mode.is_creative()
             && self.craft_grid.width == 2
@@ -8850,6 +8873,8 @@ impl App {
     }
 
     fn drop_key(&mut self) {
+        #[cfg(all(test,feature="qa-grindstone-app"))]
+        if self.grindstone_qa.is_some(){self.grindstone_qa_drop();return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
         if self.stonecutter_qa_open(){return;} // no Q output semantics claimed in this QA
         if !self.ui_open {
@@ -9738,6 +9763,8 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        #[cfg(all(test,feature="qa-grindstone-app"))]
+        if self.grindstone_qa.is_some(){self.grindstone_qa_click(right_button);return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
         if self.stonecutter_qa.is_some(){self.stonecutter_qa_click(right_button);return;}
         #[cfg(feature="qa-feather-runtime-room")]
@@ -10089,7 +10116,7 @@ impl App {
         if let Some(trial)=self.husk_fresh_trial.as_mut(){trial.invalidate();}
         // O endereço da sessão pertence à dimensão de origem, não
         // a uma eventual mesa legada nas mesmas coordenadas no destino.
-        if self.enchant_open.is_some() || self.ender_chest_open.is_some() {
+        if self.enchant_open.is_some() || self.ender_chest_open.is_some() || self.grindstone_qa_open() {
             self.close_ui();
         }
         self.furnace_clock.reset();
@@ -16904,6 +16931,8 @@ impl ApplicationHandler for App {
                         )).unwrap_or_else(||build_enchant_ui(
                             aspect,&layout,&inventory_views,item,lapis,&option_views,power,cursor,self.mouse_ndc,
                         ))
+                    } else if self.grindstone_qa_open(){
+                        self.grindstone_qa_vertices()
                     } else if self.stonecutter_qa_open() {
                         self.stonecutter_qa_vertices()
                     } else if self.ui_open && self.anvil_open.is_some() {
@@ -26254,3 +26283,5 @@ pub use feather_runtime_room_app::rod_room_prepare;
 mod rod_runtime_room_app;
 #[cfg(feature="qa-rod-runtime-room")]
 pub use rod_runtime_room_app::rod_room_process_probe;
+
+mod grindstone_qa;

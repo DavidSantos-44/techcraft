@@ -40,6 +40,10 @@ path = "examples/qa_rod_runtime_stage.rs"
 required-features = ["qa-rod-runtime-room"]
 
 [features]
+# Verified ordinary Grindstone subset. Actual App proof in disposable tests.
+qa-grindstone-core = []
+qa-grindstone-app = ["qa-grindstone-core","render"]
+
 # Dedicated authenticated QA scene; no common world activation.
 qa-golem-repair = []
 qa-item-components-live = []

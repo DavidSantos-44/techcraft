@@ -3021,6 +3021,8 @@ pub struct HudSprites {
     pub enchant_buttons: [Option<HudSpriteMesh>; 3],
     pub enchant_level_icons: [[Option<HudSpriteMesh>; 3]; 2],
     pub anvil_panel: Option<HudSpriteMesh>,
+    #[cfg(all(test,feature="qa-grindstone-app"))]
+    pub grindstone_panel:Option<HudSpriteMesh>,
     #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
     pub stonecutter_panel: Option<HudSpriteMesh>,
     pub anvil_name_fields: [Option<HudSpriteMesh>; 2],
@@ -3555,6 +3557,12 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
                 .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(16,16))))),
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
         stonecutter_panel: sprite("gui/container/stonecutter",warnings)
+            .filter(|image|image.width>=256&&image.width==image.height)
+            .map(|image|image.crop_frac([0.,0.,176./256.,166./256.]))
+            .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(176,166)))
+            .filter(|panel|!panel.rects.is_empty()),
+        #[cfg(all(test,feature="qa-grindstone-app"))]
+        grindstone_panel:sprite("gui/container/grindstone",warnings)
             .filter(|image|image.width>=256&&image.width==image.height)
             .map(|image|image.crop_frac([0.,0.,176./256.,166./256.]))
             .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(176,166)))

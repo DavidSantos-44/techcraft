@@ -6333,6 +6333,52 @@ pub fn build_anvil_ui(
     v
 }
 
+#[cfg(all(test,feature="qa-grindstone-app"))]
+#[derive(Clone,Debug,PartialEq)]
+pub(crate) struct GrindstoneLayout{pub inventory:[Rect;36],pub inputs:[Rect;2],pub output:Rect,pub panel:Rect}
+#[cfg(all(test,feature="qa-grindstone-app"))]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum GrindstoneHit{Inventory(usize),Input(usize),Output}
+#[cfg(all(test,feature="qa-grindstone-app"))]
+pub(crate) fn java_grindstone_layout(width:u32,height:u32)->GrindstoneLayout{
+    let inv=java_inventory_layout(width,height);let p=inv.panel;
+    GrindstoneLayout{inventory:inv.inventory,panel:p,inputs:[java_panel_rect(p,49.,19.,16.,16.),java_panel_rect(p,49.,40.,16.,16.)],
+        output:java_panel_rect(p,129.,34.,16.,16.)}
+}
+#[cfg(all(test,feature="qa-grindstone-app"))]
+pub(crate) fn grindstone_hit(layout:&GrindstoneLayout,mouse:(f32,f32))->Option<GrindstoneHit>{
+    if inside_rect(&layout.output,mouse){return Some(GrindstoneHit::Output);}
+    if let Some(i)=layout.inputs.iter().position(|r|inside_rect(r,mouse)){return Some(GrindstoneHit::Input(i));}
+    layout.inventory.iter().position(|r|inside_rect(r,mouse)).map(GrindstoneHit::Inventory)
+}
+#[cfg(all(test,feature="qa-grindstone-app"))]
+pub(crate) fn build_grindstone_ui(aspect:f32,layout:&GrindstoneLayout,inventory:&[SlotView;36],inputs:[SlotView;2],output:SlotView,
+    cursor:Option<SlotView>,mouse:(f32,f32),pack:Option<&crate::texpack::TexturePack>)->Vec<HudVertex>{
+    let mut v=Vec::with_capacity(4096);let p=layout.panel;push_screen_veil(&mut v);
+    let slots=||layout.inventory.iter().copied().zip(inventory.iter().copied())
+        .chain([(layout.inputs[0],inputs[0]),(layout.inputs[1],inputs[1]),(layout.output,output)]);
+    if let Some(pack)=pack.filter(|pack|pack.hud().grindstone_panel.is_some()){
+        let art=pack.hud();push_baked_hud_sprite(&mut v,p,art.grindstone_panel.as_ref().unwrap());
+        push_java_inventory_label(&mut v,p,aspect,&art.inventory_font,"Reparar e desencantar",[8.,6.]);
+        push_java_inventory_label(&mut v,p,aspect,&art.inventory_font,"Inventário",[8.,73.]);
+        let mut hovered=None;
+        for (rect,view) in slots(){push_java_inventory_item(&mut v,rect,view,aspect,pack);
+            if contains_slot(rect,mouse){hovered=Some(view);push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.4]);}}
+        if let Some(view)=cursor{let w=(layout.inputs[0].2-layout.inputs[0].0)*0.5;let h=(layout.inputs[0].3-layout.inputs[0].1)*0.5;
+            push_java_inventory_item(&mut v,(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h),view,aspect,pack);
+        }else if let Some(view)=hovered{push_java_item_tooltip(&mut v,p,166.,mouse,view,pack,aspect);}
+    }else{
+        push_panel(&mut v,p,aspect);
+        for (rect,view) in slots(){push_slot(&mut v,rect,view,aspect,false);}
+        let title=java_panel_rect(p,8.,6.,150.,12.);
+        push_text_fitted(&mut v,"REBOLO: REPARAR E DESENCANTAR",title.0,title.3,0.012,title.2-title.0,aspect,[0.9,0.9,0.9,1.]);
+        let arrow=java_panel_rect(p,84.,32.,30.,12.);
+        push_text_fitted(&mut v,"->",arrow.0,arrow.3,0.015,arrow.2-arrow.0,aspect,[0.9,0.9,0.9,1.]);
+        push_cursor(&mut v,cursor,mouse,aspect);
+    }
+    v
+}
+
 // ---- mesa de ferraria (3 entradas -> saída) ----
 
 #[derive(Clone, Debug, PartialEq)]
