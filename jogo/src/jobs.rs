@@ -16,12 +16,12 @@
 //! O pool tem teto de trabalhos em voo controlado por quem chama
 //! (`in_flight`), para a fila não crescer sem limite voando rápido.
 
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{mpsc::{channel, Receiver, Sender}, Arc};
 use std::thread::JoinHandle;
 
 use crate::chunk::{Chunk, ChunkPos};
 use crate::dimension::Dimension;
-use crate::generation;
+use crate::end_city_scene::EndCityWorkerPlan;
 
 pub struct GenerationPool {
     requests: Option<Sender<(Dimension, u64, ChunkPos)>>,
@@ -36,6 +36,16 @@ impl GenerationPool {
     /// Pool com `workers` threads (limitado a 1–8). Para o Ryzen 5 5600H
     /// do David (6 núcleos/12 threads), 4 deixa folga para o jogo e o SO.
     pub fn new(workers: usize) -> Self {
+        Self::with_profile(workers, None)
+    }
+
+    /// Só para uma sessão descartável de QA. O plano é fixo durante a
+    /// vida do pool, para não misturar respostas de dois perfis na fila.
+    pub fn with_end_city_preview(workers: usize, plan: Arc<EndCityWorkerPlan>) -> Self {
+        Self::with_profile(workers, Some(plan))
+    }
+
+    fn with_profile(workers: usize, city_plan: Option<Arc<EndCityWorkerPlan>>) -> Self {
         let workers = workers.clamp(1, 8);
         let (req_tx, req_rx) = channel::<(Dimension, u64, ChunkPos)>();
         let (res_tx, res_rx) = channel::<(Dimension, u64, Chunk)>();
@@ -47,6 +57,7 @@ impl GenerationPool {
         for i in 0..workers {
             let req_rx = req_rx.clone();
             let res_tx = res_tx.clone();
+            let city_plan = city_plan.clone();
             handles.push(
                 std::thread::Builder::new()
                     .name(format!("geracao-chunks-{i}"))
@@ -57,7 +68,7 @@ impl GenerationPool {
                         };
                         match job {
                             Ok((dimension, seed, pos)) => {
-                                let chunk = generation::generate_chunk_for(dimension, seed, pos);
+                                let chunk = EndCityWorkerPlan::generate_for(city_plan.as_deref(), dimension, seed, pos);
                                 if res_tx.send((dimension, seed, chunk)).is_err() {
                                     break; // jogo fechando
                                 }
@@ -149,6 +160,10 @@ pub struct MeshJobResult {
     pub sections: Vec<Mesh>,
     pub connectivity: [Connectivity; SECTIONS_PER_CHUNK],
     pub quad_count: usize,
+    #[cfg(feature = "qa-mesh-sections")]
+    pub partial: Option<PartialResult>,
+    #[cfg(feature = "qa-mesh-sections")]
+    pub worker_elapsed: std::time::Duration,
 }
 
 struct MeshJob {
@@ -158,12 +173,25 @@ struct MeshJob {
     registry: BlockRegistry,
 }
 
+enum MeshRequest {
+    Full(MeshJob),
+    #[cfg(feature = "qa-mesh-sections")]
+    Partial(partial::PartialJob),
+    #[cfg(feature = "qa-mesh-sections")]
+    AppPartial(partial::AppPartialJob),
+}
+
+#[cfg(feature = "qa-mesh-sections")]
+mod partial;
+#[cfg(feature = "qa-mesh-sections")]
+pub use partial::{PartialBase, PartialResult};
+
 /// Pool de threads de meshing, irmão do de geração. O trabalho é função
 /// pura do snapshot (blocos + luz com borda), então não toca no mundo
 /// nem na GPU: a thread principal copia o snapshot, pede, e depois só
 /// sobe os buffers prontos com orçamento de upload por frame.
 pub struct MeshPool {
-    requests: Option<Sender<MeshJob>>,
+    requests: Option<Sender<MeshRequest>>,
     results: Receiver<MeshJobResult>,
     in_flight: usize,
     workers: Vec<JoinHandle<()>>,
@@ -172,7 +200,7 @@ pub struct MeshPool {
 impl MeshPool {
     pub fn new(workers: usize) -> Self {
         let workers = workers.clamp(1, 8);
-        let (req_tx, req_rx) = channel::<MeshJob>();
+        let (req_tx, req_rx) = channel::<MeshRequest>();
         let (res_tx, res_rx) = channel::<MeshJobResult>();
         let req_rx = std::sync::Arc::new(std::sync::Mutex::new(req_rx));
         let mut handles = Vec::new();
@@ -188,7 +216,9 @@ impl MeshPool {
                             rx.recv()
                         };
                         match job {
-                            Ok(job) => {
+                            Ok(MeshRequest::Full(job)) => {
+                                #[cfg(feature = "qa-mesh-sections")]
+                                let began=std::time::Instant::now();
                                 let sections =
                                     mesh_snapshot_sections(&job.snapshot, &job.registry);
                                 let connectivity = connectivity_with_summaries(
@@ -205,6 +235,29 @@ impl MeshPool {
                                     sections,
                                     connectivity,
                                     quad_count,
+                                    #[cfg(feature = "qa-mesh-sections")]
+                                    partial: None,
+                                    #[cfg(feature = "qa-mesh-sections")]
+                                    worker_elapsed: began.elapsed(),
+                                };
+                                if res_tx.send(result).is_err() {
+                                    break;
+                                }
+                            }
+                            #[cfg(feature = "qa-mesh-sections")]
+                            Ok(MeshRequest::Partial(job)) => job.process(),
+                            #[cfg(feature = "qa-mesh-sections")]
+                            Ok(MeshRequest::AppPartial(job)) => {
+                                let partial = job.process();
+                                let result = MeshJobResult {
+                                    pos: partial.ticket.chunk,
+                                    epoch: partial.ticket.epoch,
+                                    seq: partial.ticket.seq,
+                                    sections: Vec::new(),
+                                    connectivity: partial.connectivity,
+                                    quad_count: partial.quad_count,
+                                    worker_elapsed: partial.worker_elapsed,
+                                    partial: Some(partial),
                                 };
                                 if res_tx.send(result).is_err() {
                                     break;
@@ -235,7 +288,7 @@ impl MeshPool {
         registry: BlockRegistry,
     ) {
         if let Some(tx) = &self.requests {
-            if tx.send(MeshJob { epoch, seq, snapshot, registry }).is_ok() {
+            if tx.send(MeshRequest::Full(MeshJob { epoch, seq, snapshot, registry })).is_ok() {
                 self.in_flight += 1;
             }
         }

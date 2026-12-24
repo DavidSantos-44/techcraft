@@ -92,6 +92,36 @@ pub const ITEM_PISTON: ItemId = ItemId(120);
 // Encantamento/preparo: cadeia do livro, balde e blocos novos.
 pub const ITEM_PAPER: ItemId = ItemId(121);
 pub const ITEM_BOOK: ItemId = ItemId(122);
+// 666–679 ficam reservados para as variantes experimentais de poções.
+pub const ITEM_ENCHANTED_BOOK: ItemId = ItemId(680);
+pub const ITEM_SALMON: ItemId = ItemId(681);
+pub const ITEM_COOKED_SALMON: ItemId = ItemId(682);
+pub const ITEM_TROPICAL_FISH: ItemId = ItemId(683);
+pub const ITEM_HONEYCOMB:ItemId=ItemId(722);
+pub const ITEM_HONEY_BOTTLE:ItemId=ItemId(723);
+pub const ITEM_BEE_NEST:ItemId=ItemId(724);
+pub const ITEM_BEEHIVE:ItemId=ItemId(725);
+pub const ITEM_HONEYCOMB_BLOCK:ItemId=ItemId(726);
+pub const ITEM_HONEY_BLOCK:ItemId=ItemId(727);
+pub const ITEM_CHAIN:ItemId=ItemId(742);
+pub const ITEM_STRIPPED_OAK_LOG:ItemId=ItemId(765);
+pub const ITEM_OAK_HANGING_SIGN:ItemId=ItemId(crate::hanging_sign::ITEM);
+pub const ITEM_ITEM_FRAME: ItemId = ItemId(684);
+pub const ITEM_INK_SAC: ItemId = ItemId(685);
+pub const ITEM_GLOW_INK_SAC: ItemId = ItemId(686);
+pub const ITEM_GLOW_ITEM_FRAME: ItemId=ItemId(687);
+pub const ITEM_ARMOR_STAND:ItemId=ItemId(771);
+pub const ITEM_OAK_SIGN:ItemId=ItemId(688);
+pub const ITEM_OBSERVER:ItemId=ItemId(740);
+pub const ITEM_PAINTING:ItemId=ItemId(741);
+pub const ITEM_FLOWER_POT:ItemId=ItemId(772);
+pub const ITEM_BRICK:ItemId=ItemId(773);
+pub const ITEM_CLAY_BALL:ItemId=ItemId(774);
+pub const ITEM_CLAY:ItemId=ItemId(775);
+pub const ITEM_DROPPER:ItemId=ItemId(766);
+pub const ITEM_DISPENSER:ItemId=ItemId(767);
+pub const ITEM_BARREL:ItemId=ItemId(776);
+pub const ITEM_NOTE_BLOCK:ItemId=ItemId(788);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
 pub const ITEM_BUCKET: ItemId = ItemId(125);
@@ -190,6 +220,7 @@ pub const ITEM_GRINDSTONE: ItemId = ItemId(425);
 pub const ITEM_LECTERN: ItemId = ItemId(426);
 pub const ITEM_BREWING_STAND: ItemId = ItemId(427);
 pub const ITEM_GOLDEN_APPLE: ItemId = ItemId(428);
+pub const ITEM_ENCHANTED_GOLDEN_APPLE: ItemId = ItemId(797);
 pub const ITEM_DIRT_PATH: ItemId = ItemId(429);
 // Dimensão final/progressão (430+): pérola/vara/pó/olho/fruta/ovo e
 // itens dos blocos novos em 440+ (places explícito, sem colisão).
@@ -238,14 +269,23 @@ pub const ITEM_FERMENTED_SPIDER_EYE: ItemId = ItemId(471);
 pub const ITEM_GHAST_TEAR: ItemId = ItemId(472);
 pub const ITEM_GLISTENING_MELON: ItemId = ItemId(473);
 pub const ITEM_GOLDEN_CARROT: ItemId = ItemId(474);
+pub const ITEM_CARROT_ON_A_STICK:ItemId=ItemId(770);
 pub const ITEM_RABBIT_FOOT: ItemId = ItemId(475);
+pub const ITEM_RABBIT_HIDE: ItemId = ItemId(768);
 pub const ITEM_CARROT: ItemId = ItemId(476);
 pub const ITEM_MELON_SLICE: ItemId = ItemId(477);
 pub const ITEM_MELON_SEEDS: ItemId = ItemId(478);
 pub const ITEM_MAGMA_CREAM: ItemId = ItemId(479);
+pub const ITEM_SLIME_BALL: ItemId = ItemId(794);
 pub const ITEM_PUFFERFISH: ItemId = ItemId(480);
 pub const ITEM_RAW_RABBIT: ItemId = ItemId(481);
 pub const ITEM_COOKED_RABBIT: ItemId = ItemId(482);
+pub const ITEM_RABBIT_STEW:ItemId=ItemId(783);
+pub const ITEM_PUMPKIN_PIE:ItemId=ItemId(784);
+pub const ITEM_POISONOUS_POTATO:ItemId=ItemId(785);
+pub const ITEM_COOKIE:ItemId=ItemId(787);
+pub const ITEM_SWEET_BERRIES:ItemId=ItemId(791);
+pub const ITEM_GLOW_BERRIES:ItemId=ItemId(792);
 pub const ITEM_STRING: ItemId = ItemId(483);
 pub const ITEM_MELON_BLOCK: ItemId = ItemId(484);
 // Chefe wither/farol/voo (485..493; poções começam em 500).
@@ -258,6 +298,208 @@ pub const ITEM_BONE: ItemId = ItemId(490);
 pub const ITEM_GOLD_BLOCK: ItemId = ItemId(491);
 pub const ITEM_DIAMOND_BLOCK: ItemId = ItemId(492);
 pub const ITEM_EMERALD_BLOCK: ItemId = ItemId(493);
+pub const ITEM_REDSTONE_BLOCK:ItemId=ItemId(970);
+// Cavernas especiais (971..=990): geodo/lush/dripstone. Brotos e
+// ametista brotante não têm item no Java (só o aglomerado).
+pub const ITEM_AMETHYST_SHARD:ItemId=ItemId(971);
+pub const ITEM_SPYGLASS:ItemId=ItemId(972);
+pub const ITEM_SMOOTH_BASALT:ItemId=ItemId(973);
+pub const ITEM_CALCITE:ItemId=ItemId(974);
+pub const ITEM_AMETHYST_BLOCK:ItemId=ItemId(975);
+pub const ITEM_TINTED_GLASS:ItemId=ItemId(976);
+pub const ITEM_DRIPSTONE_BLOCK:ItemId=ItemId(977);
+pub const ITEM_POINTED_DRIPSTONE:ItemId=ItemId(978);
+pub const ITEM_MOSS_BLOCK:ItemId=ItemId(979);
+pub const ITEM_MOSS_CARPET:ItemId=ItemId(980);
+pub const ITEM_ROOTED_DIRT:ItemId=ItemId(981);
+pub const ITEM_HANGING_ROOTS:ItemId=ItemId(982);
+pub const ITEM_AZALEA:ItemId=ItemId(983);
+pub const ITEM_FLOWERING_AZALEA:ItemId=ItemId(984);
+pub const ITEM_AZALEA_LEAVES:ItemId=ItemId(985);
+pub const ITEM_FLOWERING_AZALEA_LEAVES:ItemId=ItemId(986);
+pub const ITEM_BIG_DRIPLEAF:ItemId=ItemId(987);
+pub const ITEM_SMALL_DRIPLEAF:ItemId=ItemId(988);
+pub const ITEM_SPORE_BLOSSOM:ItemId=ItemId(989);
+pub const ITEM_AMETHYST_CLUSTER:ItemId=ItemId(990);
+// Bastião (1300..=1307): blocos 1300..=1309 em bastiao.rs; a
+// lanterna pendurada compartilha o item da em pé e o gerador de
+// magma não tem item (como os demais geradores).
+pub const ITEM_BLACKSTONE:ItemId=ItemId(1300);
+pub const ITEM_POLISHED_BLACKSTONE:ItemId=ItemId(1301);
+pub const ITEM_POLISHED_BLACKSTONE_BRICKS:ItemId=ItemId(1302);
+pub const ITEM_CRACKED_POLISHED_BLACKSTONE_BRICKS:ItemId=ItemId(1303);
+pub const ITEM_CHISELED_POLISHED_BLACKSTONE:ItemId=ItemId(1304);
+pub const ITEM_BASALT:ItemId=ItemId(1305);
+pub const ITEM_GILDED_BLACKSTONE:ItemId=ItemId(1306);
+pub const ITEM_SOUL_LANTERN:ItemId=ItemId(1307);
+// Monumento oceânico: itens a partir de 1400 (outra frente usa 1300).
+pub const ITEM_PRISMARINE:ItemId=ItemId(1400);
+pub const ITEM_PRISMARINE_BRICKS:ItemId=ItemId(1401);
+pub const ITEM_DARK_PRISMARINE:ItemId=ItemId(1402);
+pub const ITEM_SEA_LANTERN:ItemId=ItemId(1403);
+pub const ITEM_SPONGE:ItemId=ItemId(1404);
+pub const ITEM_WET_SPONGE:ItemId=ItemId(1405);
+pub const ITEM_PRISMARINE_SHARD:ItemId=ItemId(1406);
+pub const ITEM_PRISMARINE_CRYSTALS:ItemId=ItemId(1407);
+// Mansão da floresta: itens a partir de 1500.
+pub const ITEM_DARK_OAK_PLANKS:ItemId=ItemId(1500);
+pub const ITEM_DARK_OAK_STAIRS:ItemId=ItemId(1501);
+pub const ITEM_DARK_OAK_SLAB:ItemId=ItemId(1502);
+/// Totem da imortalidade: drop garantido do evocador; na mão
+/// (principal ou secundária) salva da morte uma vez.
+pub const ITEM_TOTEM:ItemId=ItemId(1503);
+// Estruturas menores: itens a partir de 1600 (1500s mansão).
+// Tábuas têm item próprio aqui (1604) e na mansão (1500): cada
+// frente registrou o seu bloco/item, sem renumerar nenhum.
+pub const ITEM_IRON_BARS:ItemId=ItemId(1600);
+pub const ITEM_CRYING_OBSIDIAN:ItemId=ItemId(1601);
+pub const ITEM_MOSSY_STONE_BRICKS:ItemId=ItemId(1602);
+pub const ITEM_CHISELED_STONE_BRICKS:ItemId=ItemId(1603);
+pub const ITEM_DARK_OAK_PLANKS_MINOR:ItemId=ItemId(1604);
+pub const ITEM_OMINOUS_BANNER:ItemId=ItemId(1605);
+pub const ITEM_CROSSBOW:ItemId=ItemId(1606);
+pub const ITEM_HEART_OF_THE_SEA:ItemId=ItemId(1607);
+// Mobs novos + jardim pálido: itens a partir de 1700 (1600s
+// estruturas menores). Blocos em mobs_novos.rs, mesma faixa.
+pub const ITEM_PALE_OAK_LOG:ItemId=ItemId(1700);
+pub const ITEM_PALE_OAK_LEAVES:ItemId=ItemId(1701);
+pub const ITEM_PALE_OAK_PLANKS:ItemId=ItemId(1702);
+pub const ITEM_PALE_MOSS_BLOCK:ItemId=ItemId(1703);
+pub const ITEM_CREAKING_HEART:ItemId=ItemId(1704);
+pub const ITEM_SNIFFER_EGG:ItemId=ItemId(1705);
+pub const ITEM_TORCHFLOWER_SEEDS:ItemId=ItemId(1706);
+pub const ITEM_TORCHFLOWER:ItemId=ItemId(1707);
+pub const ITEM_PITCHER_POD:ItemId=ItemId(1708);
+pub const ITEM_PITCHER_PLANT:ItemId=ItemId(1709);
+// Estruturas restantes (1800s): blocos colocáveis + mapa/concha.
+pub const ITEM_CHISELED_SANDSTONE:ItemId=ItemId(1800);
+pub const ITEM_CUT_SANDSTONE:ItemId=ItemId(1801);
+pub const ITEM_SMOOTH_SANDSTONE:ItemId=ItemId(1802);
+pub const ITEM_PACKED_ICE:ItemId=ItemId(1803);
+pub const ITEM_RED_CARPET:ItemId=ItemId(1804);
+pub const ITEM_BONE_BLOCK:ItemId=ItemId(1805);
+pub const ITEM_CRACKED_STONE_BRICKS:ItemId=ItemId(1806);
+pub const ITEM_ORANGE_TERRACOTTA:ItemId=ItemId(1807);
+pub const ITEM_BLUE_TERRACOTTA:ItemId=ItemId(1808);
+pub const ITEM_TREASURE_MAP:ItemId=ItemId(1809);
+pub const ITEM_NAUTILUS_SHELL:ItemId=ItemId(1810);
+// Arqueologia (1900s): 23 fragmentos de cerâmica (1900..=1922, na
+// ordem de arqueologia::SHERDS), vaso decorado e blocos das ruínas
+// de trilha, ensopado suspeito, disco Relic, moldes de enfeite de
+// armadura, vela e trela (saque comum das ruínas).
+pub const ITEM_SHERD_FIRST:ItemId=ItemId(1900);
+pub const ITEM_DECORATED_POT:ItemId=ItemId(1923);
+pub const ITEM_MUD_BRICKS:ItemId=ItemId(1924);
+pub const ITEM_PACKED_MUD:ItemId=ItemId(1925);
+pub const ITEM_TERRACOTTA:ItemId=ItemId(1926);
+pub const ITEM_COARSE_DIRT:ItemId=ItemId(1927);
+pub const ITEM_MUD:ItemId=ItemId(1928);
+pub const ITEM_SUSPICIOUS_STEW:ItemId=ItemId(1929);
+pub const ITEM_RELIC_DISC:ItemId=ItemId(1930);
+pub const ITEM_TRIM_WAYFINDER:ItemId=ItemId(1931);
+pub const ITEM_TRIM_RAISER:ItemId=ItemId(1932);
+pub const ITEM_TRIM_SHAPER:ItemId=ItemId(1933);
+pub const ITEM_TRIM_HOST:ItemId=ItemId(1934);
+pub const ITEM_CANDLE:ItemId=ItemId(1935);
+pub const ITEM_LEAD:ItemId=ItemId(1936);
+// Mobs restantes (allay/axolote/cabra): itens 2000..=2001,
+// depois da arqueologia (1900..=1936). Nenhum bloco novo: o allay não
+// tem item próprio e a lula brilhante já existia (686).
+pub const ITEM_GOAT_HORN:ItemId=ItemId(2000);
+pub const ITEM_AXOLOTL_BUCKET:ItemId=ItemId(2001);
+// Ferraria/enfeites (2100s, faixa reservada da frente): mesa de
+// ferraria, cadeia da netherita, moldes de enfeite que faltavam
+// (ala/arvoreta/modelador/hospedeiro já são 1931..=1934) e os
+// conjuntos de armadura que faltavam (couro/ouro/diamante/
+// netherita; ferro já existia) + ferramentas de netherita.
+pub const ITEM_SMITHING_TABLE:ItemId=ItemId(2100);
+pub const ITEM_ANCIENT_DEBRIS:ItemId=ItemId(2101);
+pub const ITEM_NETHERITE_SCRAP:ItemId=ItemId(2102);
+pub const ITEM_NETHERITE_INGOT:ItemId=ItemId(2103);
+pub const ITEM_TRIM_NETHERITE_UPGRADE:ItemId=ItemId(2104);
+pub const ITEM_TRIM_COAST:ItemId=ItemId(2105);
+pub const ITEM_TRIM_DUNE:ItemId=ItemId(2106);
+pub const ITEM_TRIM_EYE:ItemId=ItemId(2107);
+pub const ITEM_TRIM_SILENCE:ItemId=ItemId(2108);
+pub const ITEM_TRIM_TIDE:ItemId=ItemId(2109);
+pub const ITEM_TRIM_VEX:ItemId=ItemId(2110);
+pub const ITEM_TRIM_WARD:ItemId=ItemId(2111);
+pub const ITEM_TRIM_WILD:ItemId=ItemId(2112);
+pub const ITEM_TRIM_RIB:ItemId=ItemId(2113);
+pub const ITEM_TRIM_SENTRY:ItemId=ItemId(2114);
+pub const ITEM_TRIM_SPIRE:ItemId=ItemId(2115);
+pub const ITEM_TRIM_FLOW:ItemId=ItemId(2116);
+pub const ITEM_TRIM_BOLT:ItemId=ItemId(2117);
+pub const ITEM_TRIM_SNOUT:ItemId=ItemId(2118);
+pub const ITEM_DIAMOND_HELMET:ItemId=ItemId(2119);
+pub const ITEM_DIAMOND_CHESTPLATE:ItemId=ItemId(2120);
+pub const ITEM_DIAMOND_LEGGINGS:ItemId=ItemId(2121);
+pub const ITEM_DIAMOND_BOOTS:ItemId=ItemId(2122);
+pub const ITEM_NETHERITE_HELMET:ItemId=ItemId(2123);
+pub const ITEM_NETHERITE_CHESTPLATE:ItemId=ItemId(2124);
+pub const ITEM_NETHERITE_LEGGINGS:ItemId=ItemId(2125);
+pub const ITEM_NETHERITE_BOOTS:ItemId=ItemId(2126);
+pub const ITEM_NETHERITE_PICKAXE:ItemId=ItemId(2127);
+pub const ITEM_NETHERITE_AXE:ItemId=ItemId(2128);
+pub const ITEM_NETHERITE_SHOVEL:ItemId=ItemId(2129);
+pub const ITEM_NETHERITE_SWORD:ItemId=ItemId(2130);
+pub const ITEM_NETHERITE_HOE:ItemId=ItemId(2131);
+pub const ITEM_LEATHER_HELMET:ItemId=ItemId(2132);
+pub const ITEM_LEATHER_CHESTPLATE:ItemId=ItemId(2133);
+pub const ITEM_LEATHER_LEGGINGS:ItemId=ItemId(2134);
+pub const ITEM_LEATHER_BOOTS:ItemId=ItemId(2135);
+pub const ITEM_GOLDEN_HELMET:ItemId=ItemId(2136);
+pub const ITEM_GOLDEN_CHESTPLATE:ItemId=ItemId(2137);
+pub const ITEM_GOLDEN_LEGGINGS:ItemId=ItemId(2138);
+pub const ITEM_GOLDEN_BOOTS:ItemId=ItemId(2139);
+pub const ITEM_COPPER_BLOCK:ItemId=ItemId(2140);
+pub const ITEM_DEEPSLATE_COBBLED:ItemId=ItemId(2142);
+pub const ITEM_BREEZE_ROD:ItemId=ItemId(2143);
+// Jardim pálido completo: itens 2300..=2324 (blocos em
+// jardim_palido.rs, mesma faixa reservada 2300..=2399).
+pub const ITEM_STRIPPED_PALE_OAK_LOG:ItemId=ItemId(2300);
+pub const ITEM_PALE_OAK_WOOD:ItemId=ItemId(2301);
+pub const ITEM_STRIPPED_PALE_OAK_WOOD:ItemId=ItemId(2302);
+pub const ITEM_PALE_OAK_STAIRS:ItemId=ItemId(2303);
+pub const ITEM_PALE_OAK_SLAB:ItemId=ItemId(2304);
+pub const ITEM_PALE_OAK_FENCE:ItemId=ItemId(2305);
+pub const ITEM_PALE_OAK_FENCE_GATE:ItemId=ItemId(2306);
+pub const ITEM_PALE_OAK_DOOR:ItemId=ItemId(2307);
+pub const ITEM_PALE_OAK_TRAPDOOR:ItemId=ItemId(2308);
+pub const ITEM_PALE_OAK_BUTTON:ItemId=ItemId(2309);
+pub const ITEM_PALE_OAK_PRESSURE_PLATE:ItemId=ItemId(2310);
+pub const ITEM_PALE_OAK_SIGN:ItemId=ItemId(2311);
+pub const ITEM_RESIN_CLUMP:ItemId=ItemId(2312);
+pub const ITEM_RESIN_BRICK:ItemId=ItemId(2313);
+pub const ITEM_RESIN_BRICKS:ItemId=ItemId(2314);
+pub const ITEM_RESIN_BRICK_STAIRS:ItemId=ItemId(2315);
+pub const ITEM_RESIN_BRICK_SLAB:ItemId=ItemId(2316);
+pub const ITEM_RESIN_BRICK_WALL:ItemId=ItemId(2317);
+pub const ITEM_RESIN_BLOCK:ItemId=ItemId(2318);
+pub const ITEM_PALE_HANGING_MOSS:ItemId=ItemId(2319);
+pub const ITEM_PALE_MOSS_CARPET:ItemId=ItemId(2320);
+pub const ITEM_CLOSED_EYEBLOSSOM:ItemId=ItemId(2321);
+pub const ITEM_OPEN_EYEBLOSSOM:ItemId=ItemId(2322);
+pub const ITEM_PALE_OAK_SAPLING:ItemId=ItemId(2323);
+// Ensopado suspeito de flor-olho (náusea): item próprio na união
+// do merge — o genérico 1929 da vela/corda segue sem efeito e as
+// variantes por flor seguem 2227..=2234.
+pub const ITEM_EYEBLOSSOM_STEW:ItemId=ItemId(2324);
+// Saque das fortalezas (faixa reservada 2400..=2499): conjunto de
+// malha (só saque/comércio, sem receita, como no clássico) e a
+// espada de ouro dos baús da fortaleza infernal.
+pub const ITEM_CHAINMAIL_HELMET:ItemId=ItemId(2400);
+pub const ITEM_CHAINMAIL_CHESTPLATE:ItemId=ItemId(2401);
+pub const ITEM_CHAINMAIL_LEGGINGS:ItemId=ItemId(2402);
+pub const ITEM_CHAINMAIL_BOOTS:ItemId=ItemId(2403);
+pub const ITEM_GOLDEN_SWORD:ItemId=ItemId(2404);
+// Tartaruga/capacete (faixa reservada 2600..=2699): escama,
+// capacete, ovo e alga colocáveis e a poção do mestre tartaruga
+// (2604..=2609, variante x arremessável; ver tartaruga.rs).
+pub const ITEM_TURTLE_SCUTE:ItemId=crate::tartaruga::ITEM_SCUTE;
+pub const ITEM_TURTLE_HELMET:ItemId=crate::tartaruga::ITEM_HELMET;
+pub const ITEM_TURTLE_EGG:ItemId=crate::tartaruga::ITEM_EGG;
+pub const ITEM_SEAGRASS:ItemId=crate::tartaruga::ITEM_SEAGRASS;
 // Novos minérios (584..593): faixa logo após as poções (500..584,
 // ver alchemy.rs) — o número do bloco (234..243) colide com
 // ferramentas/armadura, então o `places` é explícito, como nos
@@ -283,6 +525,18 @@ pub const ITEM_LANTERN: ItemId = ItemId(597);
 pub const ITEM_RAIL: ItemId = ItemId(598);
 /// Pepita de ferro: ingrediente da lanterna (clássico).
 pub const ITEM_IRON_NUGGET: ItemId = ItemId(599);
+
+// 600/601 são das árvores. IDs novos da pesca não deslocam saves.
+pub const ITEM_DARK_OAK_LOG: ItemId = ItemId(600);
+pub const ITEM_DARK_OAK_LEAVES: ItemId = ItemId(601);
+pub const ITEM_FISHING_ROD: ItemId = ItemId(605);
+pub const ITEM_COD: ItemId = ItemId(606);
+pub const ITEM_COOKED_COD: ItemId = ItemId(607);
+pub const ITEM_ARMADILLO_SCUTE:ItemId=ItemId(777);
+pub const ITEM_BRUSH:ItemId=ItemId(778);
+pub const ITEM_WOLF_ARMOR:ItemId=ItemId(781);
+pub const ITEM_SHEARS: ItemId = ItemId(608);
+pub const SHEARS_DURABILITY: u16 = 238;
 
 // Ferramentas: tier 1 madeira, 2 pedra, 3 ferro (modelo clássico).
 pub const ITEM_WOODEN_PICKAXE: ItemId = ItemId(200);
@@ -320,6 +574,68 @@ pub const ITEM_COOKED_PORK: ItemId = ItemId(303);
 pub const ITEM_ROTTEN_FLESH: ItemId = ItemId(304);
 pub const ITEM_RAW_MUTTON: ItemId = ItemId(305);
 pub const ITEM_COOKED_MUTTON: ItemId = ItemId(306);
+pub const ITEM_RAW_BEEF: ItemId = ItemId(609);
+pub const ITEM_COOKED_BEEF: ItemId = ItemId(610);
+pub const ITEM_MILK_BUCKET: ItemId = ItemId(611);
+pub const ITEM_RAW_CHICKEN: ItemId = ItemId(612);
+pub const ITEM_COOKED_CHICKEN: ItemId = ItemId(613);
+pub const ITEM_FEATHER: ItemId = ItemId(614);
+pub const ITEM_EGG: ItemId = ItemId(615);
+pub const ITEM_CAKE: ItemId = ItemId(616);
+pub const ITEM_ARROW: ItemId = ItemId(617);
+pub const ITEM_BONE_MEAL: ItemId = ItemId(618);
+pub const ITEM_BOW: ItemId = ItemId(619);
+pub const ITEM_POTATO: ItemId = ItemId(620);
+pub const ITEM_BAKED_POTATO: ItemId = ItemId(621);
+pub const ITEM_BROWN_MUSHROOM: ItemId = ItemId(622);
+pub const ITEM_RED_MUSHROOM: ItemId = ItemId(623);
+pub const ITEM_BOWL: ItemId = ItemId(624);
+pub const ITEM_MUSHROOM_STEW: ItemId = ItemId(625);
+pub const ITEM_OAK_BOAT: ItemId = ItemId(627);
+pub const ITEM_SHIELD: ItemId = ItemId(628);
+pub const ITEM_MINECART: ItemId = ItemId(629);
+pub const ITEM_POWERED_RAIL: ItemId = ItemId(630);
+pub const ITEM_DETECTOR_RAIL: ItemId = ItemId(631);
+pub const ITEM_ACTIVATOR_RAIL: ItemId = ItemId(632);
+pub const ITEM_BEETROOT_SEEDS: ItemId = ItemId(633);
+pub const ITEM_BEETROOT: ItemId = ItemId(634);
+pub const ITEM_BEETROOT_SOUP: ItemId = ItemId(635);
+pub const ITEM_SADDLE: ItemId = ItemId(636);
+pub const ITEM_LADDER: ItemId = ItemId(637);
+pub const ITEM_CAMPFIRE: ItemId = ItemId(638);
+pub const ITEM_COD_BUCKET: ItemId = ItemId(639);
+pub const ITEM_SALMON_BUCKET:ItemId=ItemId(789);
+pub const ITEM_PUFFERFISH_BUCKET:ItemId=ItemId(793);
+pub const ITEM_TROPICAL_FISH_BUCKET:ItemId=ItemId(796);
+pub const ITEM_PUMPKIN_SEEDS: ItemId = ItemId(640);
+pub const ITEM_PUMPKIN: ItemId = ItemId(641);
+pub const ITEM_CARVED_PUMPKIN: ItemId = ItemId(642);
+pub const ITEM_JACK_O_LANTERN: ItemId = ItemId(643);
+pub const ITEM_REPEATER: ItemId = ItemId(644);
+pub const ITEM_COMPARATOR: ItemId = ItemId(645);
+pub const ITEM_SMOKER: ItemId = ItemId(646);
+pub const ITEM_DRAGON_BREATH: ItemId = ItemId(647);
+pub const ITEM_END_STONE_BRICKS: ItemId = ItemId(648);
+pub const ITEM_PURPUR_BLOCK: ItemId = ItemId(649);
+pub const ITEM_PURPUR_PILLAR: ItemId = ItemId(650);
+pub const ITEM_PURPUR_SLAB: ItemId = ItemId(651);
+pub const ITEM_PURPUR_STAIRS: ItemId = ItemId(652);
+pub const ITEM_END_ROD: ItemId = ItemId(653);
+pub const ITEM_MAGENTA_GLASS: ItemId = ItemId(654);
+pub const ITEM_SHULKER_SHELL: ItemId = ItemId(655);
+pub const ITEM_LEATHER_HORSE_ARMOR: ItemId = ItemId(656);
+pub const ITEM_IRON_HORSE_ARMOR: ItemId = ItemId(657);
+pub const ITEM_GOLDEN_HORSE_ARMOR: ItemId = ItemId(658);
+pub const ITEM_DIAMOND_HORSE_ARMOR: ItemId = ItemId(659);
+pub const ITEM_POPPED_CHORUS_FRUIT: ItemId = ItemId(660);
+pub const ITEM_SHULKER_BOX: ItemId = ItemId(661);
+pub const ITEM_ENDER_CHEST: ItemId = ItemId(662);
+pub const ITEM_DRAGON_HEAD: ItemId = ItemId(663);
+pub const ITEM_CHORUS_FLOWER: ItemId = ItemId(664);
+pub const ITEM_PHANTOM_MEMBRANE: ItemId = ItemId(665);
+pub const ITEM_COMPASS: ItemId = ItemId(626);
+pub const BOW_MAX_DURABILITY: u16 = 384;
+pub const SHIELD_MAX_DURABILITY: u16 = 336;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolDef {
@@ -347,6 +663,9 @@ pub struct ArmorDef {
     /// Pontos de armadura (clássico: ferro 2/6/5/2 = 15 no total).
     pub points: u8,
     pub max_durability: u16,
+    /// Robustez clássica por peça (diamante 2, netherita 3, resto 0):
+    /// segura a redução contra golpes grandes.
+    pub toughness: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -373,6 +692,21 @@ pub struct ItemDef {
     pub tile: u16,
 }
 
+impl ItemDef {
+    /// Capacidade de desgaste compartilhada entre pilhas, save de
+    /// drops e HUD. Arco não vira ferramenta de mineração.
+    pub fn max_durability(&self) -> Option<u16> {
+        match self.id {
+            ITEM_FISHING_ROD => return Some(64),
+            ITEM_BOW => return Some(BOW_MAX_DURABILITY),
+            ITEM_SHIELD => return Some(SHIELD_MAX_DURABILITY),
+            ITEM_WOLF_ARMOR => return Some(crate::wolf::ARMOR_DURABILITY),
+            _ => {}
+        }
+        self.tool.map(|t| t.max_durability).or_else(|| self.armor.map(|a| a.max_durability))
+    }
+}
+
 pub struct ItemRegistry {
     defs: Vec<ItemDef>,
 }
@@ -384,6 +718,24 @@ impl Default for ItemRegistry {
 }
 
 impl ItemRegistry {
+    /// Recipiente devolvido após ingerir uma comida de recipiente único.
+    pub fn food_remainder(&self, item: ItemId) -> Option<ItemId> {
+        match item {
+            ITEM_MUSHROOM_STEW | ITEM_BEETROOT_SOUP | ITEM_RABBIT_STEW | ITEM_SUSPICIOUS_STEW | ITEM_EYEBLOSSOM_STEW => Some(ITEM_BOWL),
+            _ if crate::vela_corda::stew_effect(item).is_some() => Some(ITEM_BOWL),
+            _ => None,
+        }
+    }
+
+    /// Container restante de um ingrediente, independente do tipo de receita.
+    pub fn crafting_remainder(&self, ingredient: ItemId) -> Option<ItemId> {
+        match ingredient {
+            ITEM_MILK_BUCKET | ITEM_WATER_BUCKET => Some(ITEM_BUCKET),
+            ITEM_HONEY_BOTTLE|ITEM_DRAGON_BREATH=>Some(ITEM_GLASS_BOTTLE),
+            _ => None,
+        }
+    }
+
     pub fn new() -> Self {
         use crate::texture as tex;
         let mut defs: Vec<ItemDef> = Vec::new();
@@ -402,6 +754,17 @@ impl ItemRegistry {
             color,
             tile,
         };
+        for (id, name, places, color, tile) in [
+            (ITEM_END_STONE_BRICKS, "tijolos de pedra do End", crate::block::END_STONE_BRICKS, [0.85, 0.83, 0.60], tex::TILE_END_STONE_BRICKS),
+            (ITEM_PURPUR_BLOCK, "bloco de purpur", crate::block::PURPUR_BLOCK, [0.67, 0.48, 0.67], tex::TILE_PURPUR),
+            (ITEM_PURPUR_PILLAR, "pilar de purpur", crate::block::PURPUR_PILLAR_Y, [0.67, 0.48, 0.67], tex::TILE_PURPUR_PILLAR),
+            (ITEM_PURPUR_SLAB, "laje de purpur", crate::block::PURPUR_SLAB, [0.67, 0.48, 0.67], tex::TILE_PURPUR),
+            (ITEM_PURPUR_STAIRS, "escadas de purpur", crate::block::PURPUR_STAIRS, [0.67, 0.48, 0.67], tex::TILE_PURPUR),
+            (ITEM_END_ROD, "vara do End", BlockId(crate::block::END_ROD.0 + 4), [0.89, 0.83, 0.91], tex::TILE_END_ROD),
+            (ITEM_MAGENTA_GLASS, "vidro magenta", crate::block::MAGENTA_GLASS, [0.70, 0.24, 0.61], tex::TILE_MAGENTA_GLASS),
+        ] {
+            add(ItemDef { places: Some(places), ..block_item(id, name, color, tile) });
+        }
         add(block_item(ITEM_GRASS, "bloco de grama", [0.36, 0.72, 0.25], tex::TILE_GRASS_SIDE));
         add(block_item(ITEM_DIRT, "terra", [0.55, 0.38, 0.22], tex::TILE_DIRT));
         add(block_item(ITEM_STONE, "pedra", [0.52, 0.52, 0.55], tex::TILE_STONE));
@@ -421,6 +784,10 @@ impl ItemRegistry {
             tex::TILE_CRAFTING_TABLE,
         ));
         add(block_item(ITEM_FURNACE, "fornalha", [0.42, 0.42, 0.45], tex::TILE_FURNACE));
+        add(ItemDef {
+            places: Some(crate::block::SMOKER),
+            ..block_item(ITEM_SMOKER, "defumador", [0.42, 0.36, 0.31], tex::TILE_SMOKER_SIDE)
+        });
         add(block_item(ITEM_SMOOTH_STONE, "pedra lisa", [0.58, 0.58, 0.61], tex::TILE_SMOOTH_STONE));
         add(block_item(ITEM_CHEST, "bau", [0.62, 0.44, 0.24], tex::TILE_CHEST_SIDE));
         add(block_item(ITEM_WOOL, "la", [0.92, 0.92, 0.90], tex::TILE_WOOL));
@@ -481,6 +848,85 @@ impl ItemRegistry {
             tile,
         };
         add(material(ITEM_STICK, "graveto", [0.55, 0.42, 0.25], tex::TILE_PLANKS));
+        add(ItemDef {
+            max_stack: 1,
+            ..material(ITEM_OAK_BOAT, "barco de carvalho", [0.63, 0.43, 0.24], tex::TILE_OAK_BOAT)
+        });
+        add(ItemDef {
+            max_stack: 1,
+            ..material(ITEM_SHIELD, "escudo", [0.66, 0.55, 0.43], tex::TILE_SHIELD)
+        });
+        add(ItemDef {
+            max_stack: 1,
+            ..material(ITEM_MINECART, "carrinho de mina", [0.54, 0.56, 0.59], tex::TILE_MINECART)
+        });
+        add(ItemDef {
+            places: Some(crate::block::POWERED_RAIL_OFF),
+            ..material(ITEM_POWERED_RAIL, "trilho energizado", [0.74,0.52,0.25], tex::TILE_POWERED_RAIL_OFF)
+        });
+        add(ItemDef {
+            places: Some(crate::block::DETECTOR_RAIL_OFF),
+            ..material(ITEM_DETECTOR_RAIL, "trilho detector", [0.59,0.51,0.47], tex::TILE_DETECTOR_RAIL_OFF)
+        });
+        add(ItemDef {
+            places: Some(crate::block::ACTIVATOR_RAIL_OFF),
+            ..material(ITEM_ACTIVATOR_RAIL, "trilho ativador", [0.58,0.46,0.42], tex::TILE_ACTIVATOR_RAIL_OFF)
+        });
+        add(material(ITEM_BEETROOT_SEEDS,"sementes de beterraba",[0.53,0.35,0.22],tex::TILE_BEETROOT_SEEDS));
+        add(ItemDef {
+            id: ITEM_BEETROOT_SOUP, name: "sopa de beterraba", max_stack: 1,
+            places: None, tool: None, armor: None,
+            food: Some(FoodDef{hunger:6,saturation:7.2}),
+            color: [0.68,0.20,0.25], tile: tex::TILE_BEETROOT_SOUP,
+        });
+        add(ItemDef { max_stack: 1, ..material(ITEM_SADDLE,"sela",[0.58,0.33,0.16],tex::TILE_SADDLE) });
+        add(ItemDef { max_stack:1, ..material(ITEM_COD_BUCKET,"balde de bacalhau",[0.55,0.66,0.70],tex::TILE_COD_BUCKET) });
+        add(ItemDef {max_stack:1,..material(ITEM_SALMON_BUCKET,"balde de salmão",[0.65,0.48,0.42],tex::TILE_SALMON_BUCKET)});
+        add(ItemDef{max_stack:1,..material(ITEM_PUFFERFISH_BUCKET,"balde de baiacu",[0.75,0.62,0.34],tex::TILE_PUFFERFISH_BUCKET)});
+        add(ItemDef{max_stack:1,..material(ITEM_TROPICAL_FISH_BUCKET,"balde de peixe tropical",[0.9,0.45,0.2],tex::TILE_TROPICAL_FISH_BUCKET)});
+        add(material(ITEM_LADDER,"escada de mao",[0.63,0.45,0.24],tex::TILE_LADDER));
+        add(ItemDef {
+            places: Some(crate::block::CAMPFIRE_LIT),
+            ..material(ITEM_CAMPFIRE,"fogueira",[0.71,0.41,0.23],tex::TILE_CAMPFIRE_LIT)
+        });
+        add(material(ITEM_COMPASS, "bussola", [0.72, 0.72, 0.77], tex::TILE_COMPASS_FIRST));
+        add(material(ITEM_BOWL, "tigela", [0.55, 0.34, 0.20], tex::TILE_BOWL));
+        for (id, name, block, color, tile) in [
+            (ITEM_BROWN_MUSHROOM, "cogumelo marrom", crate::block::BROWN_MUSHROOM, [0.54, 0.38, 0.24], tex::TILE_BROWN_MUSHROOM),
+            (ITEM_RED_MUSHROOM, "cogumelo vermelho", crate::block::RED_MUSHROOM, [0.72, 0.25, 0.19], tex::TILE_RED_MUSHROOM),
+        ] {
+            add(ItemDef {
+                id, name, max_stack: 64, places: Some(block), tool: None, armor: None, food: None, color, tile,
+            });
+        }
+        // Vanilla Java 1.21.1 item components: one bowl, nutrition 10,
+        // saturation 12.0, consuming it returns the same empty bowl.
+        add(ItemDef{id:ITEM_RABBIT_STEW,name:"ensopado de coelho",max_stack:1,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:10,saturation:12.}),
+            color:[0.76,0.48,0.27],tile:tex::TILE_RABBIT_STEW});
+        add(ItemDef{id:ITEM_PUMPKIN_PIE,name:"torta de abobora",max_stack:64,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:8,saturation:4.8}),
+            color:[0.86,0.48,0.16],tile:tex::TILE_PUMPKIN_PIE});
+        add(ItemDef{id:ITEM_POISONOUS_POTATO,name:"batata venenosa",max_stack:64,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:1.2}),
+            color:[0.55,0.68,0.26],tile:tex::TILE_POISONOUS_POTATO});
+        add(ItemDef{id:ITEM_COOKIE,name:"biscoito",max_stack:64,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:0.4}),
+            color:[0.72,0.47,0.23],tile:tex::TILE_COOKIE});
+        add(ItemDef{id:ITEM_SWEET_BERRIES,name:"bagas doces",max_stack:64,
+            places:Some(crate::sweet_berry::FIRST),tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:0.4}),
+            color:[0.72,0.11,0.20],tile:tex::TILE_SWEET_BERRIES});
+        add(ItemDef{id:ITEM_GLOW_BERRIES,name:"bagas luminosas",max_stack:64,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:2,saturation:0.4}),
+            color:[0.95,0.75,0.17],tile:tex::TILE_GLOW_BERRIES});
+
+
+        add(ItemDef {
+            id: ITEM_MUSHROOM_STEW, name: "ensopado de cogumelos", max_stack: 1,
+            places: None, tool: None, armor: None,
+            food: Some(FoodDef { hunger: 6, saturation: 7.2 }),
+            color: [0.69, 0.42, 0.24], tile: tex::TILE_MUSHROOM_STEW,
+        });
         add(material(ITEM_COAL, "carvao", [0.16, 0.16, 0.18], tex::TILE_COAL_ORE));
         add(material(ITEM_RAW_COPPER, "cobre bruto", [0.85, 0.48, 0.30], tex::TILE_COPPER_ORE));
         add(material(ITEM_RAW_IRON, "ferro bruto", [0.82, 0.66, 0.52], tex::TILE_IRON_ORE));
@@ -539,7 +985,32 @@ impl ItemRegistry {
 
         add(material(ITEM_PAPER, "papel", [0.94, 0.92, 0.84], tex::TILE_WOOL));
         add(material(ITEM_BOOK, "livro", [0.62, 0.30, 0.24], tex::TILE_BOOKSHELF));
+        add(ItemDef {
+            max_stack: 1,
+            ..material(ITEM_ENCHANTED_BOOK, "livro encantado", [0.74, 0.30, 0.53], tex::TILE_BOOKSHELF)
+        });
         add(material(ITEM_LEATHER, "couro", [0.58, 0.38, 0.24], tex::TILE_PLANKS));
+        add(material(ITEM_HONEYCOMB,"favo de mel",[0.93,0.62,0.10],tex::TILE_HONEYCOMB));
+        add(ItemDef{max_stack:16,food:Some(FoodDef{hunger:6,saturation:1.2}),..material(ITEM_HONEY_BOTTLE,"garrafa de mel",[0.94,0.55,0.08],tex::TILE_HONEY_BOTTLE)});
+        add(ItemDef{places:Some(crate::bee::HIVE_FIRST),..material(ITEM_BEE_NEST,"ninho de abelhas",[0.85,0.65,0.36],tex::TILE_BEE_NEST_FRONT)});
+        add(ItemDef{places:Some(crate::bee::HivePose{nest:false,facing:0,full:false}.id()),..material(ITEM_BEEHIVE,"colmeia",[0.83,0.58,0.24],tex::TILE_BEEHIVE_FRONT)});
+        add(ItemDef{places:Some(crate::block::HONEYCOMB_BLOCK),..material(ITEM_HONEYCOMB_BLOCK,"bloco de favo de mel",[0.93,0.62,0.12],tex::TILE_HONEYCOMB_BLOCK)});
+        add(ItemDef{places:Some(crate::block::HONEY_BLOCK),..material(ITEM_HONEY_BLOCK,"bloco de mel",[0.95,0.62,0.10],tex::TILE_HONEY_BLOCK_SIDE)});
+        add(ItemDef{places:Some(crate::block::CHAIN_Y),..material(ITEM_CHAIN,"corrente de ferro",[0.35,0.37,0.39],tex::TILE_CHAIN_ITEM)});
+        add(ItemDef{places:Some(crate::block::STRIPPED_OAK_Y),..material(ITEM_STRIPPED_OAK_LOG,"tronco de carvalho descascado",[0.72,0.58,0.34],tex::TILE_STRIPPED_OAK_SIDE)});
+        add(material(ITEM_ITEM_FRAME, "moldura de item", [0.68,0.48,0.28], tex::TILE_ITEM_FRAME));
+        add(material(ITEM_INK_SAC,"bolsa de tinta",[0.12,0.13,0.19],tex::TILE_INK_SAC));
+        add(material(ITEM_GLOW_INK_SAC,"bolsa de tinta brilhante",[0.25,0.87,0.74],tex::TILE_GLOW_INK_SAC));
+        add(material(ITEM_GLOW_ITEM_FRAME,"moldura brilhante",[0.76,0.68,0.38],tex::TILE_GLOW_ITEM_FRAME));
+        add(ItemDef{max_stack:16,places:Some(crate::block::HANGING_OAK_FIRST),..material(ITEM_OAK_HANGING_SIGN,"placa suspensa de carvalho",[0.68,0.50,0.29],tex::TILE_HANGING_OAK_ITEM)});
+        add(ItemDef{max_stack:16,..material(ITEM_ARMOR_STAND,"suporte de armadura",[0.66,0.48,0.25],tex::TILE_ARMOR_STAND_ITEM)});
+        add(ItemDef{places:Some(crate::block::FLOWER_POT),..material(ITEM_FLOWER_POT,"vaso de flor",[0.70,0.40,0.25],tex::TILE_FLOWER_POT_ITEM)});
+        add(material(ITEM_BRICK,"tijolo",[0.70,0.34,0.20],tex::TILE_BRICK_ITEM));
+        add(material(ITEM_CLAY_BALL,"bola de argila",[0.65,0.68,0.70],tex::TILE_CLAY_BALL));
+        add(ItemDef{places:Some(crate::block::CLAY),..material(ITEM_CLAY,"argila",[0.62,0.66,0.70],tex::TILE_CLAY)});
+        add(ItemDef{places:Some(crate::block::BARREL),..material(ITEM_BARREL,"barril",[0.64,0.49,0.27],tex::TILE_BARREL_SIDE)});
+        add(ItemDef{places:Some(crate::block::NOTE_BLOCK),..material(ITEM_NOTE_BLOCK,"bloco musical",[0.63,0.47,0.31],tex::TILE_NOTE_BLOCK)});
+        add(ItemDef{max_stack:16,places:Some(crate::block::OAK_SIGN_FIRST),..material(ITEM_OAK_SIGN,"placa de carvalho",[0.68,0.50,0.29],tex::TILE_OAK_SIGN)});
         add(material(ITEM_SUGAR, "acucar", [0.96, 0.96, 0.94], tex::TILE_WOOL));
         add(material(ITEM_QUARTZ, "quartzo", [0.94, 0.90, 0.84], tex::TILE_QUARTZ_BLOCK));
         add(material(ITEM_GLOWSTONE_DUST, "po luminoso", [0.98, 0.78, 0.34], tex::TILE_GLOWSTONE));
@@ -645,11 +1116,34 @@ impl ItemRegistry {
             color: [0.72, 0.73, 0.77],
             tile: tex::TILE_IRON_BLOCK,
         });
+        add(ItemDef {
+            id: ITEM_SHEARS,
+            name: "tesoura",
+            max_stack: 1,
+            places: None,
+            tool: Some(ToolDef {
+                kind: ToolKind::Shears,
+                tier: 0,
+                speed: 1.0,
+                max_durability: SHEARS_DURABILITY,
+                attack_damage: 1.0,
+            }),
+            armor: None,
+            food: None,
+            color: [0.72, 0.73, 0.77],
+            tile: tex::TILE_IRON_BLOCK,
+        });
+        add(material(ITEM_ARMADILLO_SCUTE,"escama de tatu",[0.58,0.39,0.28],tex::TILE_ARMADILLO_SCUTE));
+        add(ItemDef{id:ITEM_BRUSH,name:"pincel",max_stack:1,places:None,
+            tool:Some(ToolDef{kind:ToolKind::Brush,tier:0,speed:1.,max_durability:crate::armadillo::BRUSH_DURABILITY,attack_damage:1.}),
+            armor:None,food:None,color:[0.68,0.44,0.24],tile:tex::TILE_BRUSH});
+        add(ItemDef{id:ITEM_WOLF_ARMOR,name:"armadura de lobo",max_stack:1,places:None,tool:None,armor:None,food:None,color:[0.62,0.43,0.31],tile:tex::TILE_WOLF_ARMOR_ITEM});
         // Baldes não empilham (clássico: balde cheio é 1; vazio empilha
         // 16 — aqui 16 também, para a troca na mão ser simples).
         for (id, name, max_stack, color, tile) in [
             (ITEM_BUCKET, "balde", 16, [0.72, 0.73, 0.77], tex::TILE_IRON_BLOCK),
             (ITEM_WATER_BUCKET, "balde de agua", 1, [0.25, 0.45, 0.92], tex::TILE_WATER),
+            (ITEM_MILK_BUCKET, "balde de leite", 1, [0.90, 0.91, 0.92], tex::TILE_WOOL),
             (ITEM_LAVA_BUCKET, "balde de lava", 1, [0.95, 0.45, 0.12], tex::TILE_LAVA),
         ] {
             add(ItemDef { id, name, max_stack, places: None, tool: None, armor: None, food: None, color, tile });
@@ -667,6 +1161,7 @@ impl ItemRegistry {
                 1 => (2.0, 59),
                 2 => (4.0, 131),
                 3 => (6.0, 250),
+                5 => (9.0, 2031), // netherita
                 _ => (8.0, 1561), // diamante
             };
             // Dano clássico aproximado: espada 4/5/6, machado 7/9/9,
@@ -675,8 +1170,10 @@ impl ItemRegistry {
                 (ToolKind::Sword, 1) => 4.0,
                 (ToolKind::Sword, 2) => 5.0,
                 (ToolKind::Sword, 3) => 6.0,
+                (ToolKind::Sword, 5) => 8.0,
                 (ToolKind::Sword, _) => 7.0,
                 (ToolKind::Axe, 1) => 7.0,
+                (ToolKind::Axe, 5) => 10.0,
                 (ToolKind::Axe, _) => 9.0,
                 _ => 2.0,
             };
@@ -713,12 +1210,42 @@ impl ItemRegistry {
         add(tool(ITEM_DIAMOND_SWORD, "espada de diamante", ToolKind::Sword, 4, [0.50, 0.95, 0.96], tex::TILE_DIAMOND_ORE));
         add(tool(ITEM_DIAMOND_HOE, "enxada de diamante", ToolKind::Hoe, 4, [0.45, 0.92, 0.94], tex::TILE_DIAMOND_ORE));
 
-        // Armadura de ferro: pontos e durabilidade clássicos.
-        for (id, name, slot, points, max_durability) in [
-            (ITEM_IRON_HELMET, "capacete de ferro", ArmorSlot::Helmet, 2, 165),
-            (ITEM_IRON_CHESTPLATE, "peitoral de ferro", ArmorSlot::Chestplate, 6, 240),
-            (ITEM_IRON_LEGGINGS, "calca de ferro", ArmorSlot::Leggings, 5, 225),
-            (ITEM_IRON_BOOTS, "botas de ferro", ArmorSlot::Boots, 2, 195),
+        // Ferramentas de netherita: tier 5 (só via melhoria na mesa
+        // de ferraria, sem receita de bancada, como no clássico).
+        add(tool(ITEM_NETHERITE_PICKAXE, "picareta de netherita", ToolKind::Pickaxe, 5, [0.35,0.28,0.30], tex::TILE_NETHERITE_PICKAXE));
+        add(tool(ITEM_NETHERITE_AXE, "machado de netherita", ToolKind::Axe, 5, [0.35,0.28,0.30], tex::TILE_NETHERITE_AXE));
+        add(tool(ITEM_NETHERITE_SHOVEL, "pa de netherita", ToolKind::Shovel, 5, [0.35,0.28,0.30], tex::TILE_NETHERITE_SHOVEL));
+        add(tool(ITEM_NETHERITE_SWORD, "espada de netherita", ToolKind::Sword, 5, [0.40,0.32,0.34], tex::TILE_NETHERITE_SWORD));
+        add(tool(ITEM_NETHERITE_HOE, "enxada de netherita", ToolKind::Hoe, 5, [0.35,0.28,0.30], tex::TILE_NETHERITE_HOE));
+
+        // Armaduras: pontos, durabilidade e robustez clássicos.
+        // (id, nome, slot, pontos, durabilidade, robustez, cor, tile)
+        for (id, name, slot, points, max_durability, toughness, color, tile) in [
+            (ITEM_IRON_HELMET, "capacete de ferro", ArmorSlot::Helmet, 2, 165, 0.0, [0.85,0.86,0.90], tex::TILE_IRON_BLOCK),
+            (ITEM_IRON_CHESTPLATE, "peitoral de ferro", ArmorSlot::Chestplate, 6, 240, 0.0, [0.85,0.86,0.90], tex::TILE_IRON_BLOCK),
+            (ITEM_IRON_LEGGINGS, "calca de ferro", ArmorSlot::Leggings, 5, 225, 0.0, [0.85,0.86,0.90], tex::TILE_IRON_BLOCK),
+            (ITEM_IRON_BOOTS, "botas de ferro", ArmorSlot::Boots, 2, 195, 0.0, [0.85,0.86,0.90], tex::TILE_IRON_BLOCK),
+            // Malha: pontos 2/5/4/1 e durabilidade do ferro (clássico).
+            (ITEM_CHAINMAIL_HELMET, "capacete de malha", ArmorSlot::Helmet, 2, 165, 0.0, [0.62,0.64,0.68], tex::TILE_CHAINMAIL_HELMET),
+            (ITEM_CHAINMAIL_CHESTPLATE, "peitoral de malha", ArmorSlot::Chestplate, 5, 240, 0.0, [0.62,0.64,0.68], tex::TILE_CHAINMAIL_CHESTPLATE),
+            (ITEM_CHAINMAIL_LEGGINGS, "calca de malha", ArmorSlot::Leggings, 4, 225, 0.0, [0.62,0.64,0.68], tex::TILE_CHAINMAIL_LEGGINGS),
+            (ITEM_CHAINMAIL_BOOTS, "botas de malha", ArmorSlot::Boots, 1, 195, 0.0, [0.62,0.64,0.68], tex::TILE_CHAINMAIL_BOOTS),
+            (ITEM_LEATHER_HELMET, "capuz de couro", ArmorSlot::Helmet, 1, 55, 0.0, [0.62,0.44,0.30], tex::TILE_LEATHER_HELMET),
+            (ITEM_LEATHER_CHESTPLATE, "tunica de couro", ArmorSlot::Chestplate, 3, 80, 0.0, [0.62,0.44,0.30], tex::TILE_LEATHER_CHESTPLATE),
+            (ITEM_LEATHER_LEGGINGS, "calca de couro", ArmorSlot::Leggings, 2, 75, 0.0, [0.62,0.44,0.30], tex::TILE_LEATHER_LEGGINGS),
+            (ITEM_LEATHER_BOOTS, "botas de couro", ArmorSlot::Boots, 1, 65, 0.0, [0.62,0.44,0.30], tex::TILE_LEATHER_BOOTS),
+            (ITEM_GOLDEN_HELMET, "capacete de ouro", ArmorSlot::Helmet, 2, 77, 0.0, [0.98,0.85,0.25], tex::TILE_GOLDEN_HELMET),
+            (ITEM_GOLDEN_CHESTPLATE, "peitoral de ouro", ArmorSlot::Chestplate, 5, 112, 0.0, [0.98,0.85,0.25], tex::TILE_GOLDEN_CHESTPLATE),
+            (ITEM_GOLDEN_LEGGINGS, "calca de ouro", ArmorSlot::Leggings, 3, 105, 0.0, [0.98,0.85,0.25], tex::TILE_GOLDEN_LEGGINGS),
+            (ITEM_GOLDEN_BOOTS, "botas de ouro", ArmorSlot::Boots, 1, 91, 0.0, [0.98,0.85,0.25], tex::TILE_GOLDEN_BOOTS),
+            (ITEM_DIAMOND_HELMET, "capacete de diamante", ArmorSlot::Helmet, 3, 363, 2.0, [0.35,0.92,0.90], tex::TILE_DIAMOND_HELMET),
+            (ITEM_DIAMOND_CHESTPLATE, "peitoral de diamante", ArmorSlot::Chestplate, 8, 528, 2.0, [0.35,0.92,0.90], tex::TILE_DIAMOND_CHESTPLATE),
+            (ITEM_DIAMOND_LEGGINGS, "calca de diamante", ArmorSlot::Leggings, 6, 495, 2.0, [0.35,0.92,0.90], tex::TILE_DIAMOND_LEGGINGS),
+            (ITEM_DIAMOND_BOOTS, "botas de diamante", ArmorSlot::Boots, 3, 429, 2.0, [0.35,0.92,0.90], tex::TILE_DIAMOND_BOOTS),
+            (ITEM_NETHERITE_HELMET, "capacete de netherita", ArmorSlot::Helmet, 3, 407, 3.0, [0.35,0.28,0.30], tex::TILE_NETHERITE_HELMET),
+            (ITEM_NETHERITE_CHESTPLATE, "peitoral de netherita", ArmorSlot::Chestplate, 8, 592, 3.0, [0.35,0.28,0.30], tex::TILE_NETHERITE_CHESTPLATE),
+            (ITEM_NETHERITE_LEGGINGS, "calca de netherita", ArmorSlot::Leggings, 6, 555, 3.0, [0.35,0.28,0.30], tex::TILE_NETHERITE_LEGGINGS),
+            (ITEM_NETHERITE_BOOTS, "botas de netherita", ArmorSlot::Boots, 3, 481, 3.0, [0.35,0.28,0.30], tex::TILE_NETHERITE_BOOTS),
         ] {
             add(ItemDef {
                 id,
@@ -726,12 +1253,26 @@ impl ItemRegistry {
                 max_stack: 1,
                 places: None,
                 tool: None,
-                armor: Some(ArmorDef { slot, points, max_durability }),
+                armor: Some(ArmorDef { slot, points, max_durability, toughness }),
                 food: None,
-                color: [0.85, 0.86, 0.90],
-                tile: tex::TILE_IRON_BLOCK,
+                color,
+                tile,
             });
         }
+
+        // Espada de ouro: dano da de madeira, durabilidade curta do
+        // clássico (32) e velocidade alta; reparo com lingote de ouro.
+        add(ItemDef {
+            id: ITEM_GOLDEN_SWORD,
+            name: "espada de ouro",
+            max_stack: 1,
+            places: None,
+            tool: Some(ToolDef { kind: ToolKind::Sword, tier: 1, speed: 12.0, max_durability: 32, attack_damage: 4.0 }),
+            armor: None,
+            food: None,
+            color: [0.98, 0.85, 0.25],
+            tile: tex::TILE_GOLDEN_SWORD,
+        });
 
         add(ItemDef {
             id: ITEM_APPLE,
@@ -769,13 +1310,47 @@ impl ItemRegistry {
         add(food(ITEM_RAW_PORK, "porco cru", 3, 1.8, [0.94, 0.62, 0.64]));
         add(food(ITEM_COOKED_PORK, "porco assado", 8, 12.8, [0.72, 0.42, 0.30]));
         add(food(ITEM_ROTTEN_FLESH, "carne podre", 4, 0.8, [0.45, 0.42, 0.28]));
+        add(food(ITEM_RAW_CHICKEN, "frango cru", 2, 1.2, [0.91, 0.67, 0.61]));
+        add(food(ITEM_COOKED_CHICKEN, "frango assado", 6, 7.2, [0.67, 0.42, 0.25]));
+        add(material(ITEM_FEATHER, "pena", [0.92, 0.92, 0.88], tex::TILE_WOOL));
+        add(ItemDef {
+            id: ITEM_EGG,
+            name: "ovo",
+            max_stack: 16,
+            places: None,
+            tool: None,
+            armor: None,
+            food: None,
+            color: [0.96, 0.91, 0.79],
+            tile: tex::TILE_WOOL,
+        });
+        add(ItemDef {
+            id: ITEM_CAKE,
+            name: "bolo",
+            max_stack: 1,
+            places: Some(crate::block::CAKE),
+            tool: None,
+            armor: None,
+            food: None, // O bolo só é comido colocado no mundo.
+            color: [0.92, 0.78, 0.62],
+            tile: tex::TILE_CAKE_TOP,
+        });
+        add(food(ITEM_RAW_BEEF, "carne bovina crua", 3, 1.8, [0.84, 0.31, 0.30]));
+        add(food(ITEM_COOKED_BEEF, "bife", 8, 12.8, [0.59, 0.32, 0.21]));
         add(food(ITEM_RAW_MUTTON, "carneiro cru", 2, 1.2, [0.85, 0.55, 0.52]));
         add(food(ITEM_COOKED_MUTTON, "carneiro assado", 6, 9.6, [0.65, 0.40, 0.30]));
         // Progressão final: pilha de 16 para pérola/olho (clássico),
         // fruta do coro com tile próprio e blocos com places explícito.
         for (id, name, max_stack, color, tile) in [
+            (ITEM_LEATHER_HORSE_ARMOR, "armadura de couro para cavalo", 1, [0.61, 0.43, 0.25], tex::TILE_LEATHER_HORSE_ARMOR),
+            (ITEM_IRON_HORSE_ARMOR, "armadura de ferro para cavalo", 1, [0.82, 0.84, 0.84], tex::TILE_IRON_HORSE_ARMOR),
+            (ITEM_GOLDEN_HORSE_ARMOR, "armadura de ouro para cavalo", 1, [0.88, 0.69, 0.22], tex::TILE_GOLDEN_HORSE_ARMOR),
+            (ITEM_DIAMOND_HORSE_ARMOR, "armadura de diamante para cavalo", 1, [0.33, 0.83, 0.81], tex::TILE_DIAMOND_HORSE_ARMOR),
+            (ITEM_SHULKER_SHELL, "casco de shulker", 64, [0.65, 0.44, 0.68], tex::TILE_SHULKER_SHELL),
+            (ITEM_SHULKER_BOX, "caixa de shulker", 1, [0.62, 0.43, 0.64], tex::TILE_SHULKER_SHELL),
             (ITEM_ENDER_PEARL, "perola do vazio", 16, [0.08, 0.55, 0.50], tex::TILE_ENDER_PEARL),
             (ITEM_BLAZE_ROD, "vara de blaze", 64, [0.98, 0.72, 0.16], tex::TILE_BLAZE_ROD),
+            (ITEM_POPPED_CHORUS_FRUIT, "fruta do coro estourada", 64, [0.81, 0.64, 0.76], tex::TILE_POPPED_CHORUS_FRUIT),
             (ITEM_BLAZE_POWDER, "po de blaze", 64, [0.98, 0.62, 0.14], tex::TILE_BLAZE_POWDER),
             (ITEM_EYE_OF_ENDER, "olho do vazio", 16, [0.12, 0.72, 0.60], tex::TILE_EYE_OF_ENDER),
         ] {
@@ -836,6 +1411,19 @@ impl ItemRegistry {
             tile: tex::TILE_GOLDEN_APPLE,
         });
 
+        add(ItemDef {
+            id: ITEM_ENCHANTED_GOLDEN_APPLE,
+            name: "maca dourada encantada",
+            max_stack: 64,
+            places: None,
+            tool: None,
+            armor: None,
+            food: Some(FoodDef { hunger: 4, saturation: 9.6 }),
+            color: [0.98, 0.78, 0.18],
+            // O desenho local do item é resolvido por nome, sem deslocar tiles do mundo.
+            tile: tex::TILE_GOLDEN_APPLE,
+        });
+
         // Biomas/clima/estruturas: bloco colocável com places explícito;
         // bola de neve é material (empilha 16, como no clássico).
         for (id, name, places, color, tile) in [
@@ -845,13 +1433,15 @@ impl ItemRegistry {
             (ITEM_DEAD_BUSH, "arbusto seco", crate::block::DEAD_BUSH, [0.52, 0.40, 0.24], tex::TILE_DEAD_BUSH),
             (ITEM_SPRUCE_LOG, "tronco de pinheiro", crate::block::SPRUCE_LOG, [0.30, 0.22, 0.14], tex::TILE_SPRUCE_LOG_SIDE),
             (ITEM_SPRUCE_LEAVES, "folhas de pinheiro", crate::block::SPRUCE_LEAVES, [0.14, 0.40, 0.22], tex::TILE_SPRUCE_LEAVES),
+            (ITEM_DARK_OAK_LOG, "tronco de carvalho escuro", crate::block::DARK_OAK_LOG, [0.27, 0.19, 0.11], tex::TILE_DARK_OAK_LOG_SIDE),
+            (ITEM_DARK_OAK_LEAVES, "folhas de carvalho escuro", crate::block::DARK_OAK_LEAVES, [0.19, 0.34, 0.14], tex::TILE_DARK_OAK_LEAVES),
             (ITEM_JUNGLE_LOG, "tronco de selva", crate::block::JUNGLE_LOG, [0.38, 0.28, 0.16], tex::TILE_JUNGLE_LOG_SIDE),
             (ITEM_JUNGLE_LEAVES, "folhas de selva", crate::block::JUNGLE_LEAVES, [0.18, 0.58, 0.18], tex::TILE_JUNGLE_LEAVES),
             (ITEM_ACACIA_LOG, "tronco de acacia", crate::block::ACACIA_LOG, [0.48, 0.38, 0.28], tex::TILE_ACACIA_LOG_SIDE),
             (ITEM_ACACIA_LEAVES, "folhas de acacia", crate::block::ACACIA_LEAVES, [0.42, 0.56, 0.20], tex::TILE_ACACIA_LEAVES),
             (ITEM_SANDSTONE, "arenito", crate::block::SANDSTONE, [0.86, 0.78, 0.56], tex::TILE_SANDSTONE_SIDE),
             (ITEM_TNT, "tnt", crate::block::TNT, [0.86, 0.24, 0.14], tex::TILE_TNT_SIDE),
-            (ITEM_PRESSURE_PLATE, "placa de pressao de pedra", crate::block::PRESSURE_PLATE, [0.58, 0.58, 0.61], tex::TILE_PRESSURE_PLATE),
+            (ITEM_PRESSURE_PLATE, "placa de pressao de pedra", crate::block::STONE_PLATE_OFF, [0.58, 0.58, 0.61], tex::TILE_PRESSURE_PLATE),
             (ITEM_CAULDRON, "caldeirao", crate::block::CAULDRON, [0.36, 0.36, 0.39], tex::TILE_CAULDRON_SIDE),
             (ITEM_MOSSY_COBBLESTONE, "pedregulho musgoso", crate::block::MOSSY_COBBLESTONE, [0.40, 0.48, 0.38], tex::TILE_MOSSY_COBBLESTONE),
             (ITEM_SPRUCE_PLANKS, "tabuas de pinheiro", crate::block::SPRUCE_PLANKS, [0.54, 0.40, 0.24], tex::TILE_SPRUCE_PLANKS),
@@ -897,15 +1487,20 @@ impl ItemRegistry {
         // e comidas da agricultura nova.
         for (id, name, max_stack, color, tile) in [
             (ITEM_GLASS_BOTTLE, "garrafa de vidro", 64, [0.80, 0.92, 0.95], tex::TILE_GLASS_BOTTLE),
+            (ITEM_DRAGON_BREATH, "bafo de dragão", 64, [0.72, 0.20, 0.88], tex::TILE_DRAGON_BREATH),
             (ITEM_WATER_BOTTLE, "garrafa com agua", 1, [0.25, 0.45, 0.92], tex::TILE_WATER_BOTTLE),
             (ITEM_NETHER_WART, "verruga infernal", 64, [0.74, 0.16, 0.18], tex::TILE_NETHER_WART_ITEM),
             (ITEM_SPIDER_EYE, "olho de aranha", 64, [0.78, 0.14, 0.16], tex::TILE_SPIDER_EYE),
             (ITEM_FERMENTED_SPIDER_EYE, "olho de aranha fermentado", 64, [0.55, 0.30, 0.55], tex::TILE_FERMENTED_SPIDER_EYE),
             (ITEM_GHAST_TEAR, "lagrima de ghast", 64, [0.88, 0.94, 0.98], tex::TILE_GHAST_TEAR),
             (ITEM_GLISTENING_MELON, "fatia de melancia reluzente", 64, [0.92, 0.40, 0.30], tex::TILE_GLISTENING_MELON),
+            (ITEM_CARROT_ON_A_STICK, "cenoura no graveto", 1, [0.75,0.45,0.16], tex::TILE_CARROT_ON_A_STICK),
             (ITEM_RABBIT_FOOT, "pe de coelho", 64, [0.88, 0.82, 0.74], tex::TILE_RABBIT_FOOT),
+            (ITEM_RABBIT_HIDE, "pele de coelho", 64, [0.68, 0.48, 0.35], tex::TILE_RABBIT_HIDE),
+            (ITEM_PUMPKIN_SEEDS, "sementes de abobora", 64, [0.66, 0.60, 0.36], tex::TILE_PUMPKIN_SEEDS),
             (ITEM_MELON_SEEDS, "sementes de melancia", 64, [0.22, 0.18, 0.12], tex::TILE_MELON_SEEDS),
             (ITEM_MAGMA_CREAM, "creme de magma", 64, [0.92, 0.44, 0.14], tex::TILE_MAGMA_CREAM),
+            (ITEM_SLIME_BALL,"bola de slime",64,[0.47,0.77,0.36],tex::TILE_SLIME_BALL),
             (ITEM_PUFFERFISH, "baiacu", 64, [0.85, 0.68, 0.28], tex::TILE_PUFFERFISH),
             (ITEM_STRING, "linha", 64, [0.90, 0.90, 0.88], tex::TILE_STRING),
         ] {
@@ -916,13 +1511,30 @@ impl ItemRegistry {
                 places: None,
                 tool: None,
                 armor: None,
-                food: None,
+                food: match id {
+                    ITEM_SPIDER_EYE => Some(FoodDef { hunger: 2, saturation: 3.2 }),
+                    ITEM_PUFFERFISH => Some(FoodDef { hunger: 1, saturation: 0.2 }),
+                    _ => None,
+                },
                 color,
                 tile,
             });
         }
+        add(ItemDef {
+            id: ITEM_FISHING_ROD, name: "vara de pesca", max_stack: 1,
+            places: None, tool: None, armor: None, food: None,
+            color: [0.55, 0.37, 0.19], tile: tex::TILE_PLANKS,
+        });
         for (id, name, hunger, saturation, color, tile) in [
+            (ITEM_COD, "bacalhau cru", 2, 0.4, [0.62, 0.66, 0.7], tex::TILE_PUFFERFISH),
+            (ITEM_COOKED_COD, "bacalhau assado", 5, 6.0, [0.76, 0.57, 0.38], tex::TILE_COOKED_COD),
+            (ITEM_SALMON, "salmão cru", 2, 0.4, [0.72, 0.34, 0.32], tex::TILE_SALMON),
+            (ITEM_COOKED_SALMON, "salmão assado", 6, 9.6, [0.77, 0.46, 0.31], tex::TILE_COOKED_SALMON),
+            (ITEM_TROPICAL_FISH, "peixe tropical", 1, 0.2, [0.87, 0.42, 0.18], tex::TILE_TROPICAL_FISH),
             (ITEM_CARROT, "cenoura", 3, 3.6, [0.95, 0.52, 0.14], tex::TILE_CARROT_ITEM),
+            (ITEM_BEETROOT, "beterraba", 1, 1.2, [0.58,0.17,0.25], tex::TILE_BEETROOT_ITEM),
+            (ITEM_POTATO, "batata", 1, 0.6, [0.82, 0.63, 0.37], tex::TILE_POTATO_ITEM),
+            (ITEM_BAKED_POTATO, "batata assada", 5, 6.0, [0.80, 0.50, 0.22], tex::TILE_BAKED_POTATO),
             (ITEM_GOLDEN_CARROT, "cenoura dourada", 6, 14.4, [0.98, 0.78, 0.20], tex::TILE_GOLDEN_CARROT),
             (ITEM_MELON_SLICE, "fatia de melancia", 2, 1.2, [0.92, 0.28, 0.32], tex::TILE_MELON_SLICE),
             (ITEM_RAW_RABBIT, "coelho cru", 3, 1.8, [0.88, 0.58, 0.52], tex::TILE_RAW_RABBIT),
@@ -939,6 +1551,16 @@ impl ItemRegistry {
                 color,
                 tile,
             });
+        }
+        for (id, name, block, tile) in [
+            (ITEM_PUMPKIN,"abobora",crate::block::PUMPKIN,tex::TILE_PUMPKIN_SIDE),
+            (ITEM_CARVED_PUMPKIN,"abobora esculpida",crate::block::CARVED_PUMPKIN_FIRST,tex::TILE_CARVED_PUMPKIN_FACE),
+            (ITEM_REPEATER,"repetidor de redstone",crate::block::REPEATER_FIRST,tex::TILE_REDSTONE_TORCH),
+            (ITEM_COMPARATOR,"comparador de redstone",crate::block::COMPARATOR_FIRST,tex::TILE_REDSTONE_TORCH),
+            (ITEM_JACK_O_LANTERN,"lanterna de abobora",crate::block::JACK_O_LANTERN_FIRST,tex::TILE_JACK_FACE),
+        ] {
+            add(ItemDef{id,name,max_stack:64,places:Some(block),tool:None,armor:None,food:None,
+                color:[0.85,0.48,0.15],tile});
         }
         add(ItemDef {
             id: ITEM_MELON_BLOCK,
@@ -961,9 +1583,26 @@ impl ItemRegistry {
         ] {
             add(ItemDef { id, name, max_stack: 64, places, tool: None, armor: None, food: None, color, tile });
         }
+        add(ItemDef { id: ITEM_ENDER_CHEST, name: "baú do Ender", max_stack: 64,
+            places: Some(crate::block::ENDER_CHEST), tool: None, armor: None, food: None,
+            color: [0.17, 0.25, 0.24], tile: tex::TILE_OBSIDIAN });
+        add(ItemDef { id: ITEM_DRAGON_HEAD, name: "cabeça de dragão", max_stack: 64,
+            places: Some(crate::block::DRAGON_HEAD), tool: None, armor: None, food: None,
+            color: [0.23,0.16,0.28], tile: tex::TILE_DRAGON_FACE });
+        add(ItemDef { id: ITEM_CHORUS_FLOWER, name: "flor do coro", max_stack: 64,
+            places: Some(crate::block::CHORUS_FLOWER), tool: None, armor: None, food: None,
+            color: [0.72, 0.56, 0.86], tile: tex::TILE_CHORUS_FLOWER });
+        add(material(ITEM_PHANTOM_MEMBRANE, "membrana de phantom", [0.76, 0.75, 0.61], tex::TILE_BONE_MEAL));
         add(material(ITEM_NETHER_STAR, "estrela do vazio", [0.72, 0.98, 1.0], tex::TILE_NETHER_STAR));
         add(material(ITEM_FIREWORK_ROCKET, "foguete de papel", [0.88, 0.30, 0.24], tex::TILE_FIREWORK));
         add(material(ITEM_BONE, "osso", [0.92, 0.90, 0.82], tex::TILE_BONE));
+        add(material(ITEM_ARROW, "flecha", [0.76, 0.64, 0.47], tex::TILE_ARROW));
+        add(material(ITEM_BONE_MEAL, "farinha de osso", [0.89, 0.87, 0.82], tex::TILE_BONE_MEAL));
+        add(ItemDef {
+            id: ITEM_BOW, name: "arco", max_stack: 1, places: None,
+            tool: None, armor: None, food: None,
+            color: [0.55, 0.35, 0.21], tile: tex::TILE_BOW,
+        });
         // Élitros: peça de peito sem pontos de armadura, durabilidade
         // clássica aproximada; o desgaste é por segundo planando.
         add(ItemDef {
@@ -972,7 +1611,7 @@ impl ItemRegistry {
             max_stack: 1,
             places: None,
             tool: None,
-            armor: Some(ArmorDef { slot: ArmorSlot::Chestplate, points: 0, max_durability: 432 }),
+            armor: Some(ArmorDef { slot: ArmorSlot::Chestplate, points: 0, max_durability: 432, toughness: 0.0 }),
             food: None,
             color: [0.62, 0.68, 0.78],
             tile: tex::TILE_ELYTRA,
@@ -1001,11 +1640,20 @@ impl ItemRegistry {
             if id == ITEM_WATER_BOTTLE {
                 continue; // já registrada acima
             }
-            let kind_idx = ((spec.item_id().0 - crate::alchemy::POTION_ID_BASE) / 6) as usize;
-            let tile = tex::TILE_POTION_BASE + kind_idx as u16 + if spec.splash { 14 } else { 0 };
+            // Mestre tartaruga mora na faixa 2604..=2609 (tile e
+            // nome próprios); o resto segue a grade 500+.
+            let (tile, name) = if spec.kind == crate::alchemy::PotionKind::MestreTartaruga {
+                (if spec.splash { tex::TILE_TURTLE_POTION_SPLASH } else { tex::TILE_TURTLE_POTION },
+                 if spec.splash { "pocao arremessavel do mestre tartaruga" }
+                 else { "pocao do mestre tartaruga" })
+            } else {
+                let kind_idx = ((spec.item_id().0 - crate::alchemy::POTION_ID_BASE) / 6) as usize;
+                (tex::TILE_POTION_BASE + kind_idx as u16 + if spec.splash { 14 } else { 0 },
+                 if spec.splash { SPLASH_NAMES[kind_idx] } else { POTION_NAMES[kind_idx] })
+            };
             add(ItemDef {
                 id,
-                name: if spec.splash { SPLASH_NAMES[kind_idx] } else { POTION_NAMES[kind_idx] },
+                name,
                 max_stack: 1,
                 places: None,
                 tool: None,
@@ -1066,6 +1714,381 @@ impl ItemRegistry {
 
         add(material(ITEM_IRON_NUGGET, "pepita de ferro", [0.85, 0.85, 0.88], tex::TILE_STONE));
 
+        for color in crate::dye_palette::DyeColor::ALL {
+            let art=color.art();
+            add(material(color.dye(),art.dye_name,color.rgb(),color.tile()));
+            if color!=crate::dye_palette::DyeColor::White {
+                add(ItemDef{places:Some(color.block()),..material(color.wool(),art.wool_name,color.rgb(),color.tile())});
+            }
+        }
+        add(ItemDef{places:Some(crate::block::DANDELION),..material(crate::dye_palette::DANDELION_ITEM,
+            "dente-de-leao",[0.82,0.74,0.16],tex::TILE_DANDELION)});
+        add(material(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau",[0.48,0.28,0.12],tex::TILE_COCOA_BEANS));
+        #[cfg(feature="experimental-jukebox")]
+        {
+            add(ItemDef{places:Some(crate::jukebox::JUKEBOX_BLOCK),..material(
+                crate::jukebox::JUKEBOX_ITEM,"toca-discos",[0.55,0.43,0.33],tex::TILE_JUKEBOX_TOP)});
+            for (i,&label) in crate::jukebox::DISC_LABELS.iter().enumerate(){
+                add(ItemDef{max_stack:1,..material(ItemId(crate::jukebox::DISC_FIRST+i as u16),
+                    label,[0.25,0.25,0.25],tex::TILE_JUKEBOX_DISC_FIRST+i as u16)});
+            }
+        }
+
+        for (kind,name,tile) in [(crate::dispenser::Kind::Dropper,"ejetor",tex::TILE_DROPPER_FRONT),(crate::dispenser::Kind::Dispenser,"dispensador",tex::TILE_DISPENSER_FRONT)]{
+            add(ItemDef{places:Some(crate::dispenser::block(crate::dispenser::State{kind,facing:0,triggered:false})),..material(crate::dispenser::item(kind),name,[0.5;3],tile)});
+        }
+        add(ItemDef{places:Some(crate::observer::FIRST),..material(ITEM_OBSERVER,"observador",[0.48,0.48,0.49],tex::TILE_OBSERVER_FRONT)});
+        add(material(ITEM_PAINTING,"quadro",[0.67,0.49,0.31],tex::TILE_PAINTING_ITEM));
+        for (i,d) in crate::tipped_arrow::DEFS.iter().enumerate(){
+            if d.kind.is_instant(){continue;}
+            let color=crate::tipped_arrow::color_index(d.kind).unwrap();
+            add(material(ItemId(crate::tipped_arrow::FIRST+i as u16),d.name,crate::tipped_arrow::color(d.kind).unwrap().map(|v|v as f32/255.),tex::TILE_TIPPED_ARROW_FIRST+color));
+        }
+        for id in crate::lingering::ids(){
+            let d=crate::lingering::definition(id).unwrap();let name=crate::lingering::name(id).unwrap();
+            add(ItemDef{max_stack:1,..material(id,name,crate::tipped_arrow::color(d.kind).unwrap().map(|v|v as f32/255.),tex::TILE_LINGERING_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap())});
+        }
+        if crate::block::qa_redstone_block_enabled(){
+            add(ItemDef{places:Some(crate::block::REDSTONE_BLOCK),..material(ITEM_REDSTONE_BLOCK,"bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)});
+        }
+        #[cfg(feature="qa-camaras")]
+        {
+            use crate::camara_desafio as cd;
+            for i in (0..83).filter(|&i| cd::fechado(i) == i) {
+                add(ItemDef { places: Some(crate::block::BlockId(cd::BASE + i)),
+                    ..material(ItemId(cd::BASE + i), cd::nome(i), [0.55;3], cd::tile(i)) });
+            }
+            for (i, name) in cd::ITENS.into_iter().enumerate() {
+                let id = ItemId(cd::CHAVE.0 + i as u16);
+                add(ItemDef {
+                    tool: (id == cd::MACA).then_some(ToolDef {
+                        kind: ToolKind::Sword, tier: 3, speed: 1., max_durability: 500, attack_damage: 6.,
+                    }),
+                    max_stack: if id == cd::MACA { 1 } else { 64 },
+                    ..material(id, name, [0.7;3], cd::tile(86 + i as u16)) });
+            }
+        }
+        // Cavernas especiais: fragmento/luneta e blocos colocáveis.
+        add(material(ITEM_AMETHYST_SHARD,"fragmento de ametista",[0.66,0.48,0.95],tex::TILE_AMETHYST_SHARD));
+        add(ItemDef{max_stack:1,..material(ITEM_SPYGLASS,"luneta",[0.62,0.44,0.72],tex::TILE_SPYGLASS)});
+        for (id,name,places,color,tile) in [
+            (ITEM_SMOOTH_BASALT,"basalto liso",crate::cavernas::SMOOTH_BASALT,[0.30,0.29,0.33],tex::TILE_SMOOTH_BASALT_SIDE),
+            (ITEM_CALCITE,"calcita",crate::cavernas::CALCITE,[0.90,0.88,0.84],tex::TILE_CALCITE),
+            (ITEM_AMETHYST_BLOCK,"bloco de ametista",crate::cavernas::AMETHYST_BLOCK,[0.52,0.36,0.78],tex::TILE_AMETHYST_BLOCK),
+            (ITEM_TINTED_GLASS,"vidro fume",crate::cavernas::TINTED_GLASS,[0.16,0.12,0.22],tex::TILE_TINTED_GLASS),
+            (ITEM_DRIPSTONE_BLOCK,"bloco de gotejamento",crate::cavernas::DRIPSTONE_BLOCK,[0.55,0.44,0.36],tex::TILE_DRIPSTONE_BLOCK),
+            (ITEM_POINTED_DRIPSTONE,"gotejamento pontiagudo",crate::cavernas::Pointed{up:true,thickness:crate::cavernas::Thickness::Tip}.id(),[0.58,0.47,0.38],tex::TILE_POINTED_FIRST),
+            (ITEM_MOSS_BLOCK,"bloco de musgo",crate::cavernas::MOSS_BLOCK,[0.30,0.52,0.18],tex::TILE_MOSS_BLOCK),
+            (ITEM_MOSS_CARPET,"tapete de musgo",crate::cavernas::MOSS_CARPET,[0.30,0.52,0.18],tex::TILE_MOSS_CARPET),
+            (ITEM_ROOTED_DIRT,"terra enraizada",crate::cavernas::ROOTED_DIRT,[0.50,0.38,0.26],tex::TILE_ROOTED_DIRT),
+            (ITEM_HANGING_ROOTS,"raizes pendentes",crate::cavernas::HANGING_ROOTS,[0.45,0.38,0.26],tex::TILE_HANGING_ROOTS),
+            (ITEM_AZALEA,"azaleia",crate::cavernas::AZALEA,[0.32,0.55,0.24],tex::TILE_AZALEA_TOP),
+            (ITEM_FLOWERING_AZALEA,"azaleia florida",crate::cavernas::FLOWERING_AZALEA,[0.70,0.42,0.52],tex::TILE_FLOWERING_AZALEA_TOP),
+            (ITEM_AZALEA_LEAVES,"folhas de azaleia",crate::cavernas::AZALEA_LEAVES,[0.32,0.55,0.24],tex::TILE_AZALEA_LEAVES),
+            (ITEM_FLOWERING_AZALEA_LEAVES,"folhas de azaleia florida",crate::cavernas::FLOWERING_AZALEA_LEAVES,[0.70,0.42,0.52],tex::TILE_FLOWERING_AZALEA_LEAVES),
+            (ITEM_BIG_DRIPLEAF,"folha grande",crate::cavernas::BigDripleaf{facing:0,tilt:0}.id(),[0.28,0.55,0.20],tex::TILE_BIG_DRIPLEAF_TOP),
+            (ITEM_SMALL_DRIPLEAF,"folha pequena",crate::cavernas::SmallDripleaf{facing:0,upper:false}.id(),[0.28,0.55,0.20],tex::TILE_SMALL_DRIPLEAF_TOP),
+            (ITEM_SPORE_BLOSSOM,"flor de esporos",crate::cavernas::SPORE_BLOSSOM,[0.80,0.45,0.62],tex::TILE_SPORE_BLOSSOM),
+            (ITEM_AMETHYST_CLUSTER,"aglomerado de ametista",crate::cavernas::Bud{stage:3,facing:4}.id(),[0.66,0.48,0.95],tex::TILE_AMETHYST_BUD_FIRST+3),
+        ] {
+            add(ItemDef{places:Some(places),..material(id,name,color,tile)});
+        }
+        // Bastião: blocos colocáveis de pedra negra/basalto e a
+        // lanterna de alma (em pé; a casca pendura ao clicar embaixo).
+        for (id,name,places,color,tile) in [
+            (ITEM_BLACKSTONE,"pedra negra",crate::bastiao::BLACKSTONE,[0.14,0.13,0.16],tex::TILE_BLACKSTONE),
+            (ITEM_POLISHED_BLACKSTONE,"pedra negra polida",crate::bastiao::POLISHED_BLACKSTONE,[0.19,0.18,0.22],tex::TILE_POLISHED_BLACKSTONE),
+            (ITEM_POLISHED_BLACKSTONE_BRICKS,"tijolos de pedra negra polida",crate::bastiao::POLISHED_BLACKSTONE_BRICKS,[0.19,0.18,0.22],tex::TILE_POLISHED_BLACKSTONE_BRICKS),
+            (ITEM_CRACKED_POLISHED_BLACKSTONE_BRICKS,"tijolos lascados de pedra negra polida",crate::bastiao::CRACKED_POLISHED_BLACKSTONE_BRICKS,[0.17,0.16,0.20],tex::TILE_CRACKED_POLISHED_BLACKSTONE_BRICKS),
+            (ITEM_CHISELED_POLISHED_BLACKSTONE,"pedra negra polida entalhada",crate::bastiao::CHISELED_POLISHED_BLACKSTONE,[0.18,0.17,0.21],tex::TILE_CHISELED_POLISHED_BLACKSTONE),
+            (ITEM_BASALT,"basalto",crate::bastiao::BASALT,[0.21,0.20,0.24],tex::TILE_BASALT_SIDE),
+            (ITEM_GILDED_BLACKSTONE,"pedra negra dourada",crate::bastiao::GILDED_BLACKSTONE,[0.30,0.24,0.14],tex::TILE_GILDED_BLACKSTONE),
+            (ITEM_SOUL_LANTERN,"lanterna de alma",crate::bastiao::SOUL_LANTERN,[0.35,0.85,0.85],tex::TILE_SOUL_LANTERN),
+        ] {
+            add(ItemDef{places:Some(places),..material(id,name,color,tile)});
+        }
+        // Monumento oceânico: blocos colocáveis + fragmento/cristais.
+        for (id,name,places,color,tile) in [
+            (ITEM_PRISMARINE,"prismarina",crate::monumento::PRISMARINE,[0.36,0.62,0.58],tex::TILE_PRISMARINE),
+            (ITEM_PRISMARINE_BRICKS,"tijolos de prismarina",crate::monumento::PRISMARINE_BRICKS,[0.30,0.58,0.54],tex::TILE_PRISMARINE_BRICKS),
+            (ITEM_DARK_PRISMARINE,"prismarina escura",crate::monumento::DARK_PRISMARINE,[0.20,0.42,0.40],tex::TILE_DARK_PRISMARINE),
+            (ITEM_SEA_LANTERN,"lanterna do mar",crate::monumento::SEA_LANTERN,[0.72,0.88,0.86],tex::TILE_SEA_LANTERN),
+            (ITEM_SPONGE,"esponja",crate::monumento::SPONGE,[0.82,0.78,0.36],tex::TILE_SPONGE),
+            (ITEM_WET_SPONGE,"esponja molhada",crate::monumento::WET_SPONGE,[0.62,0.60,0.30],tex::TILE_WET_SPONGE),
+        ] {
+            add(ItemDef{places:Some(places),..material(id,name,color,tile)});
+        }
+        add(material(ITEM_PRISMARINE_SHARD,"fragmento de prismarina",[0.42,0.70,0.64],tex::TILE_PRISMARINE_SHARD));
+        add(material(ITEM_PRISMARINE_CRYSTALS,"cristais de prismarina",[0.62,0.88,0.84],tex::TILE_PRISMARINE_CRYSTALS));
+        // Mansão da floresta: madeira escura colocável + totem.
+        for (id,name,places,color,tile) in [
+            (ITEM_DARK_OAK_PLANKS,"tabuas de carvalho escuro",crate::mansao::DARK_OAK_PLANKS,[0.29,0.19,0.10],tex::TILE_DARK_OAK_PLANKS_MANSION),
+            (ITEM_DARK_OAK_STAIRS,"escada de carvalho escuro",crate::mansao::dark_oak_stairs(0),[0.29,0.19,0.10],tex::TILE_DARK_OAK_PLANKS_MANSION),
+            (ITEM_DARK_OAK_SLAB,"laje de carvalho escuro",crate::mansao::dark_oak_slab(0),[0.29,0.19,0.10],tex::TILE_DARK_OAK_PLANKS_MANSION),
+        ] {
+            add(ItemDef{places:Some(places),..material(id,name,color,tile)});
+        }
+        add(ItemDef{max_stack:1,..material(ITEM_TOTEM,"totem da imortalidade",[0.85,0.68,0.25],tex::TILE_TOTEM)});
+        // Estruturas menores: blocos colocáveis + besta/coração do mar.
+        for (id,name,places,color,tile) in [
+            (ITEM_IRON_BARS,"grades de ferro",crate::estruturas_menores::IRON_BARS,[0.55,0.57,0.60],tex::TILE_IRON_BARS),
+            (ITEM_CRYING_OBSIDIAN,"obsidiana chorosa",crate::estruturas_menores::CRYING_OBSIDIAN,[0.16,0.10,0.30],tex::TILE_CRYING_OBSIDIAN),
+            (ITEM_MOSSY_STONE_BRICKS,"tijolos de pedra musgosos",crate::estruturas_menores::MOSSY_STONE_BRICKS,[0.42,0.50,0.40],tex::TILE_MOSSY_STONE_BRICKS),
+            (ITEM_CHISELED_STONE_BRICKS,"tijolos de pedra entalhados",crate::estruturas_menores::CHISELED_STONE_BRICKS,[0.48,0.48,0.48],tex::TILE_CHISELED_STONE_BRICKS),
+            (ITEM_DARK_OAK_PLANKS_MINOR,"tabuas de carvalho escuro",crate::estruturas_menores::DARK_OAK_PLANKS,[0.30,0.21,0.12],tex::TILE_DARK_OAK_PLANKS),
+            (ITEM_OMINOUS_BANNER,"estandarte dos saqueadores",crate::estruturas_menores::OMINOUS_BANNER,[0.75,0.72,0.66],tex::TILE_OMINOUS_BANNER),
+        ] {
+            add(ItemDef{places:Some(places),..material(id,name,color,tile)});
+        }
+        add(material(ITEM_CROSSBOW,"besta",[0.45,0.34,0.22],tex::TILE_CROSSBOW));
+        add(material(ITEM_HEART_OF_THE_SEA,"coracao do mar",[0.20,0.55,0.85],tex::TILE_HEART_OF_THE_SEA));
+        // Mobs novos + jardim pálido: blocos colocáveis e sementes
+        // antigas que o farejador escava (plantam em terra arada).
+        for (id,name,places,color,tile) in [
+            (ITEM_PALE_OAK_LOG,"tronco de carvalho palido",crate::mobs_novos::PALE_OAK_LOG,[0.72,0.69,0.64],tex::TILE_PALE_OAK_LOG_SIDE),
+            (ITEM_PALE_OAK_LEAVES,"folhas de carvalho palido",crate::mobs_novos::PALE_OAK_LEAVES,[0.58,0.64,0.55],tex::TILE_PALE_OAK_LEAVES),
+            (ITEM_PALE_OAK_PLANKS,"tabuas de carvalho palido",crate::mobs_novos::PALE_OAK_PLANKS,[0.76,0.71,0.62],tex::TILE_PALE_OAK_PLANKS),
+            (ITEM_PALE_MOSS_BLOCK,"bloco de musgo palido",crate::mobs_novos::PALE_MOSS_BLOCK,[0.55,0.62,0.50],tex::TILE_PALE_MOSS),
+            (ITEM_CREAKING_HEART,"coracao de creaking",crate::mobs_novos::CREAKING_HEART,[0.85,0.55,0.18],tex::TILE_CREAKING_HEART),
+            (ITEM_SNIFFER_EGG,"ovo de farejador",crate::mobs_novos::sniffer_egg(0),[0.42,0.72,0.62],tex::TILE_SNIFFER_EGG),
+        ] {
+            add(ItemDef{places:Some(places),..material(id,name,color,tile)});
+        }
+        add(material(ITEM_TORCHFLOWER_SEEDS,"sementes de flor-tocha",[0.85,0.45,0.18],tex::TILE_TORCHFLOWER_SEEDS));
+        add(material(ITEM_TORCHFLOWER,"flor-tocha",[0.92,0.48,0.16],tex::TILE_TORCHFLOWER));
+        add(material(ITEM_PITCHER_POD,"vagem de jarro",[0.35,0.62,0.55],tex::TILE_PITCHER_POD));
+        add(material(ITEM_PITCHER_PLANT,"planta-jarro",[0.40,0.68,0.62],tex::TILE_PITCHER_PLANT));
+        // Estruturas restantes: blocos colocáveis + mapa do tesouro
+        // (item do baú de mapa do naufrágio; sem renderização de
+        // mapa ainda) e concha de náutilo (ruínas/afogado).
+        for (id,name,places,color,tile) in [
+            (ITEM_CHISELED_SANDSTONE,"arenito entalhado",crate::estruturas_restantes::CHISELED_SANDSTONE,[0.85,0.76,0.55],tex::TILE_CHISELED_SANDSTONE),
+            (ITEM_CUT_SANDSTONE,"arenito cortado",crate::estruturas_restantes::CUT_SANDSTONE,[0.85,0.76,0.55],tex::TILE_CUT_SANDSTONE),
+            (ITEM_SMOOTH_SANDSTONE,"arenito liso",crate::estruturas_restantes::SMOOTH_SANDSTONE,[0.88,0.79,0.58],tex::TILE_SMOOTH_SANDSTONE),
+            (ITEM_PACKED_ICE,"gelo compactado",crate::estruturas_restantes::PACKED_ICE,[0.55,0.72,0.92],tex::TILE_PACKED_ICE),
+            (ITEM_RED_CARPET,"tapete vermelho",crate::estruturas_restantes::RED_CARPET,[0.68,0.14,0.12],tex::TILE_RED_CARPET),
+            (ITEM_BONE_BLOCK,"bloco de ossos",crate::estruturas_restantes::BONE_BLOCK,[0.90,0.86,0.72],tex::TILE_BONE_BLOCK),
+            (ITEM_CRACKED_STONE_BRICKS,"tijolos de pedra lascados",crate::estruturas_restantes::CRACKED_STONE_BRICKS,[0.50,0.50,0.52],tex::TILE_CRACKED_STONE_BRICKS),
+            (ITEM_ORANGE_TERRACOTTA,"terracota laranja",crate::estruturas_restantes::ORANGE_TERRACOTTA,[0.72,0.42,0.22],tex::TILE_ORANGE_TERRACOTTA),
+            (ITEM_BLUE_TERRACOTTA,"terracota azul",crate::estruturas_restantes::BLUE_TERRACOTTA,[0.30,0.34,0.52],tex::TILE_BLUE_TERRACOTTA),
+        ] {
+            add(ItemDef{places:Some(places),..material(id,name,color,tile)});
+        }
+        add(ItemDef{max_stack:1,..material(ITEM_TREASURE_MAP,"mapa do tesouro",[0.88,0.80,0.60],tex::TILE_TREASURE_MAP)});
+        add(material(ITEM_NAUTILUS_SHELL,"concha de nautilo",[0.92,0.86,0.74],tex::TILE_NAUTILUS_SHELL));
+        // Arqueologia: fragmentos (motivo próprio por tile), vaso
+        // decorado e blocos de lama/terracota colocáveis, e o resto
+        // do saque (ensopado, disco, moldes, vela, trela).
+        for (i,(name,_)) in crate::arqueologia::SHERDS.iter().enumerate() {
+            add(material(ItemId(ITEM_SHERD_FIRST.0+i as u16),name,
+                [0.72,0.48,0.34],tex::TILE_SHERD_FIRST+i as u16));
+        }
+        for (id,name,places,color,tile) in [
+            (ITEM_DECORATED_POT,"vaso decorado",crate::arqueologia::DECORATED_POT,[0.72,0.48,0.34],tex::TILE_DECORATED_POT_SIDE),
+            (ITEM_MUD_BRICKS,"tijolos de lama",crate::arqueologia::MUD_BRICKS,[0.55,0.44,0.36],tex::TILE_MUD_BRICKS),
+            (ITEM_PACKED_MUD,"lama compactada",crate::arqueologia::PACKED_MUD,[0.52,0.42,0.34],tex::TILE_PACKED_MUD),
+            (ITEM_TERRACOTTA,"terracota",crate::arqueologia::TERRACOTTA,[0.60,0.42,0.34],tex::TILE_TERRACOTTA),
+            (ITEM_COARSE_DIRT,"terra grossa",crate::arqueologia::COARSE_DIRT,[0.50,0.38,0.26],tex::TILE_COARSE_DIRT),
+            (ITEM_MUD,"lama",crate::arqueologia::MUD,[0.42,0.34,0.28],tex::TILE_MUD),
+        ] {
+            add(ItemDef{places:Some(places),..material(id,name,color,tile)});
+        }
+        add(ItemDef{max_stack:1,food:Some(FoodDef{hunger:6,saturation:7.2}),..material(ITEM_SUSPICIOUS_STEW,"ensopado suspeito",[0.62,0.48,0.30],tex::TILE_SUSPICIOUS_STEW)});
+        add(ItemDef{max_stack:1,..material(ITEM_RELIC_DISC,"disco relic",[0.30,0.55,0.62],tex::TILE_RELIC_DISC)});
+        for (i,(id,name)) in [
+            (ITEM_TRIM_WAYFINDER,"molde de enfeite desbravador"),
+            (ITEM_TRIM_RAISER,"molde de enfeite criador"),
+            (ITEM_TRIM_SHAPER,"molde de enfeite moldador"),
+            (ITEM_TRIM_HOST,"molde de enfeite anfitriao"),
+        ].into_iter().enumerate() {
+            add(ItemDef{max_stack:1,..material(id,name,[0.78,0.72,0.62],tex::TILE_TRIM_FIRST+i as u16)});
+        }
+        add(ItemDef{places:Some(crate::vela_corda::candle_block(1,false)),
+            ..material(ITEM_CANDLE,"vela",[0.92,0.86,0.72],tex::TILE_CANDLE)});
+        add(material(ITEM_LEAD,"trela",[0.62,0.50,0.36],tex::TILE_LEAD));
+        // Mobs restantes: chifre que a cabra perde batendo na
+        // pedra (toca com botão direito) e balde de axolote.
+        add(ItemDef{max_stack:1,..material(ITEM_GOAT_HORN,"chifre de cabra",[0.82,0.76,0.62],tex::TILE_GOAT_HORN)});
+        add(ItemDef{max_stack:1,..material(ITEM_AXOLOTL_BUCKET,"balde de axolote",[0.92,0.62,0.72],tex::TILE_AXOLOTL_BUCKET)});
+        // Ferraria (2100s): mesa, cadeia da netherita e moldes.
+        // Armadura/ferramentas de netherita e conjuntos novos estão
+        // junto das outras armaduras/ferramentas acima.
+        for (id,name,places,color,tile) in [
+            (ITEM_SMITHING_TABLE,"mesa de ferraria",crate::ferraria::SMITHING_TABLE,[0.42,0.34,0.30],tex::TILE_SMITHING_TABLE_FRONT),
+            (ITEM_ANCIENT_DEBRIS,"detritos antigos",crate::ferraria::ANCIENT_DEBRIS,[0.42,0.30,0.26],tex::TILE_ANCIENT_DEBRIS),
+            (ITEM_COPPER_BLOCK,"bloco de cobre",crate::cobre::bloco(0),[0.85,0.48,0.32],tex::TILE_COPPER_BLOCK),
+            (ITEM_DEEPSLATE_COBBLED,"pedra profunda lascada",crate::ferraria::DEEPSLATE_COBBLED,[0.30,0.30,0.34],tex::TILE_DEEPSLATE_COBBLED),
+        ] {
+            add(ItemDef{places:Some(places),..material(id,name,color,tile)});
+        }
+        add(material(ITEM_NETHERITE_SCRAP,"fragmento de netherita",[0.45,0.34,0.30],tex::TILE_NETHERITE_SCRAP));
+        add(material(ITEM_NETHERITE_INGOT,"lingote de netherita",[0.35,0.28,0.30],tex::TILE_NETHERITE_INGOT));
+        add(material(ITEM_BREEZE_ROD,"vara de brisa",[0.78,0.84,0.92],tex::TILE_BREEZE_ROD));
+        // Moldes: melhoria + os 14 padrões que faltavam (os outros 4
+        // são os das ruínas de trilha, registrados acima).
+        for (i,(id,name)) in [
+            (ITEM_TRIM_NETHERITE_UPGRADE,"molde de melhoria de netherita"),
+            (ITEM_TRIM_COAST,"molde de enfeite costa"),
+            (ITEM_TRIM_DUNE,"molde de enfeite dunas"),
+            (ITEM_TRIM_EYE,"molde de enfeite olho"),
+            (ITEM_TRIM_SILENCE,"molde de enfeite silencio"),
+            (ITEM_TRIM_TIDE,"molde de enfeite mare"),
+            (ITEM_TRIM_VEX,"molde de enfeite vex"),
+            (ITEM_TRIM_WARD,"molde de enfeite corado"),
+            (ITEM_TRIM_WILD,"molde de enfeite selvagem"),
+            (ITEM_TRIM_RIB,"molde de enfeite costela"),
+            (ITEM_TRIM_SENTRY,"molde de enfeite sentinela"),
+            (ITEM_TRIM_SPIRE,"molde de enfeite espiga"),
+            (ITEM_TRIM_FLOW,"molde de enfeite fluxo"),
+            (ITEM_TRIM_BOLT,"molde de enfeite parafuso"),
+            (ITEM_TRIM_SNOUT,"molde de enfeite focinho"),
+        ].into_iter().enumerate() {
+            add(ItemDef{max_stack:1,..material(id,name,[0.78,0.72,0.62],tex::TILE_TRIM2_FIRST+i as u16)});
+        }
+        // Vela/corda/ensopado (itens 2200..=2234): velas coloridas
+        // colocam a vela de 1 apagada (a cor vai ao mapa por
+        // posicao), flores novas colocam o bloco da flor, variantes
+        // de ensopado sao comida com efeito oculto.
+        for color in crate::dye_palette::DyeColor::ALL {
+            add(ItemDef{places:Some(crate::vela_corda::candle_block(1,false)),
+                ..material(crate::vela_corda::candle_item(Some(color)),
+                    crate::vela_corda::candle_name(color),color.rgb(),
+                    tex::TILE_CANDLE_COLORED_FIRST+color as u16)});
+        }
+        for (i,flor) in crate::vela_corda::FLOWERS.iter().enumerate() {
+            add(ItemDef{places:Some(crate::vela_corda::flower_block(i)),
+                ..material(crate::vela_corda::flower_item(i),flor.name,flor.color,
+                    tex::TILE_FLOWER_FIRST+i as u16)});
+        }
+        for i in 0..crate::vela_corda::STEW_VARIANTS.len() {
+            add(ItemDef{max_stack:1,food:Some(FoodDef{hunger:6,saturation:7.2}),
+                ..material(ItemId(crate::vela_corda::ITEM_STEW_FIRST.0+i as u16),
+                    "ensopado suspeito",[0.62,0.48,0.30],tex::TILE_SUSPICIOUS_STEW)});
+        }
+        // Jardim pálido completo: madeira pálida colocável (variante
+        // canônica; a casca escolhe direção/metade ao colocar),
+        // resina, musgo, flor-olho e muda.
+        for (id,name,places,color,tile) in [
+            (ITEM_STRIPPED_PALE_OAK_LOG,"tronco de carvalho palido descascado",crate::jardim_palido::log_block(true,1),[0.80,0.75,0.66],tex::TILE_PALE_STRIPPED_SIDE),
+            (ITEM_PALE_OAK_WOOD,"lenha de carvalho palido",crate::jardim_palido::PALE_WOOD,[0.72,0.69,0.64],tex::TILE_PALE_OAK_LOG_SIDE),
+            (ITEM_STRIPPED_PALE_OAK_WOOD,"lenha de carvalho palido descascada",crate::jardim_palido::STRIPPED_WOOD,[0.80,0.75,0.66],tex::TILE_PALE_STRIPPED_SIDE),
+            (ITEM_PALE_OAK_STAIRS,"escada de carvalho palido",crate::jardim_palido::stairs(0),[0.76,0.71,0.62],tex::TILE_PALE_OAK_PLANKS),
+            (ITEM_PALE_OAK_SLAB,"laje de carvalho palido",crate::jardim_palido::slab(0),[0.76,0.71,0.62],tex::TILE_PALE_OAK_PLANKS),
+            (ITEM_PALE_OAK_FENCE,"cerca de carvalho palido",crate::jardim_palido::FENCE,[0.76,0.71,0.62],tex::TILE_PALE_OAK_PLANKS),
+            (ITEM_PALE_OAK_FENCE_GATE,"portao de carvalho palido",crate::jardim_palido::gate(false,0),[0.76,0.71,0.62],tex::TILE_PALE_OAK_PLANKS),
+            (ITEM_PALE_OAK_DOOR,"porta de carvalho palido",crate::jardim_palido::door(false,false,0),[0.76,0.71,0.62],tex::TILE_PALE_DOOR_ITEM),
+            (ITEM_PALE_OAK_TRAPDOOR,"alcapao de carvalho palido",crate::jardim_palido::trapdoor(false,false,0),[0.76,0.71,0.62],tex::TILE_PALE_TRAPDOOR),
+            (ITEM_PALE_OAK_BUTTON,"botao de carvalho palido",crate::jardim_palido::BUTTON_OFF,[0.76,0.71,0.62],tex::TILE_PALE_OAK_PLANKS),
+            (ITEM_PALE_OAK_PRESSURE_PLATE,"placa de pressao de carvalho palido",crate::jardim_palido::PLATE_OFF,[0.76,0.71,0.62],tex::TILE_PALE_OAK_PLANKS),
+            (ITEM_PALE_OAK_SIGN,"placa de carvalho palido",crate::jardim_palido::SIGN_FIRST,[0.76,0.71,0.62],tex::TILE_PALE_SIGN_ITEM),
+            (ITEM_RESIN_CLUMP,"aglomerado de resina",crate::jardim_palido::resin_clump(0),[0.85,0.52,0.16],tex::TILE_RESIN_CLUMP),
+            (ITEM_RESIN_BRICKS,"tijolos de resina",crate::jardim_palido::RESIN_BRICKS,[0.82,0.53,0.18],tex::TILE_RESIN_BRICKS),
+            (ITEM_RESIN_BRICK_STAIRS,"escada de tijolos de resina",crate::jardim_palido::resin_brick_stairs(0),[0.82,0.53,0.18],tex::TILE_RESIN_BRICKS),
+            (ITEM_RESIN_BRICK_SLAB,"laje de tijolos de resina",crate::jardim_palido::resin_brick_slab(0),[0.82,0.53,0.18],tex::TILE_RESIN_BRICKS),
+            (ITEM_RESIN_BRICK_WALL,"muro de tijolos de resina",crate::jardim_palido::RESIN_BRICK_WALL,[0.82,0.53,0.18],tex::TILE_RESIN_BRICKS),
+            (ITEM_RESIN_BLOCK,"bloco de resina",crate::jardim_palido::RESIN_BLOCK,[0.82,0.53,0.18],tex::TILE_RESIN_BLOCK),
+            (ITEM_PALE_HANGING_MOSS,"musgo palido pendurado",crate::jardim_palido::HANGING_MOSS,[0.58,0.66,0.52],tex::TILE_PALE_HANGING_MOSS),
+            (ITEM_PALE_MOSS_CARPET,"tapete de musgo palido",crate::jardim_palido::MOSS_CARPET,[0.57,0.64,0.52],tex::TILE_PALE_MOSS_CARPET),
+            (ITEM_CLOSED_EYEBLOSSOM,"flor olho fechada",crate::jardim_palido::EYEBLOSSOM_CLOSED,[0.88,0.85,0.76],tex::TILE_EYEBLOSSOM_CLOSED),
+            (ITEM_OPEN_EYEBLOSSOM,"flor olho aberta",crate::jardim_palido::EYEBLOSSOM_OPEN,[0.90,0.80,0.60],tex::TILE_EYEBLOSSOM_OPEN),
+            (ITEM_PALE_OAK_SAPLING,"muda de carvalho palido",crate::jardim_palido::SAPLING,[0.58,0.64,0.55],tex::TILE_PALE_SAPLING),
+        ] {
+            add(ItemDef{places:Some(places),..material(id,name,color,tile)});
+        }
+        add(material(ITEM_RESIN_BRICK,"tijolo de resina",[0.82,0.53,0.18],tex::TILE_RESIN_BRICK_ITEM));
+        add(ItemDef{max_stack:1,food:Some(FoodDef{hunger:6,saturation:7.2}),
+            ..material(ITEM_EYEBLOSSOM_STEW,"ensopado suspeito",[0.62,0.48,0.30],tex::TILE_SUSPICIOUS_STEW)});
+        // Tartaruga/capacete (2600..=2603; poções 2604..=2609 vêm
+        // do laço de poções via alchemy::all_potions).
+        add(material(ITEM_TURTLE_SCUTE,"escama de tartaruga",[0.32,0.52,0.30],tex::TILE_TURTLE_SCUTE));
+        add(ItemDef{max_stack:1,armor:Some(ArmorDef{slot:ArmorSlot::Helmet,
+            points:crate::tartaruga::HELMET_POINTS,
+            max_durability:crate::tartaruga::HELMET_DURABILITY,toughness:0.0}),
+            ..material(ITEM_TURTLE_HELMET,"capacete de tartaruga",[0.32,0.52,0.30],tex::TILE_TURTLE_HELMET)});
+        add(ItemDef{places:Some(crate::tartaruga::egg_block(1,0)),
+            ..material(ITEM_TURTLE_EGG,"ovo de tartaruga",[0.90,0.84,0.68],tex::TILE_TURTLE_EGG_FIRST)});
+        add(ItemDef{places:Some(crate::tartaruga::SEAGRASS),
+            ..material(ITEM_SEAGRASS,"alga marinha",[0.24,0.62,0.30],tex::TILE_SEAGRASS)});
+        // Cobre completo (itens 2900..=2965): família x estágio x
+        // cera; bloco estágio 0 sem cera é o ITEM_COPPER_BLOCK
+        // antigo. `places` canônico; a casca aplica direção,
+        // metade, estágio da porta/alçapão e cera ao colocar.
+        for familia in crate::cobre::Familia::ALL {
+            for waxed in [false,true] {
+                for stage in 0..4u8 {
+                    if familia==crate::cobre::Familia::Bloco && stage==0 && !waxed { continue; }
+                    let id=crate::cobre::item(familia,stage,waxed);
+                    let tile=match familia {
+                        crate::cobre::Familia::Bloco=>crate::cobre::tile_bloco(stage),
+                        crate::cobre::Familia::Cortado|crate::cobre::Familia::Escada
+                        |crate::cobre::Familia::Laje=>crate::cobre::tile_cortado(stage),
+                        crate::cobre::Familia::Grade=>crate::cobre::tile_grade(stage),
+                        crate::cobre::Familia::Lampada=>crate::cobre::tile_lampada(stage,false),
+                        crate::cobre::Familia::Porta=>crate::cobre::tile_porta_item(stage),
+                        crate::cobre::Familia::Alcapao=>crate::cobre::tile_alcapao(stage),
+                    };
+                    add(ItemDef{places:crate::cobre::places(id),
+                        ..material(id,crate::cobre::nome(familia,stage,waxed),
+                            crate::cobre::CORES[stage as usize],tile)});
+                }
+            }
+        }
+        add(ItemDef{places:Some(crate::cobre::PARA_RAIOS),
+            ..material(crate::cobre::ITEM_PARA_RAIOS,"para-raios",crate::cobre::CORES[0],
+                tex::TILE_COBRE_PARA_RAIOS)});
+        add(ItemDef{places:Some(crate::cobre::BLOCO_BRUTO),
+            ..material(crate::cobre::ITEM_BLOCO_BRUTO,"bloco de cobre bruto",[0.72,0.44,0.32],
+                tex::TILE_COBRE_BLOCO_BRUTO)});
+        // Betula minima (itens 3000..=3003, frente abelha/mel).
+        add(ItemDef{places:Some(crate::betula::LOG),
+            ..material(crate::betula::ITEM_LOG,"tronco de betula",[0.86,0.83,0.76],tex::TILE_BETULA_LOG_SIDE)});
+        add(ItemDef{places:Some(crate::betula::LEAVES),
+            ..material(crate::betula::ITEM_LEAVES,"folhas de betula",[0.38,0.58,0.26],tex::TILE_BETULA_LEAVES)});
+        add(ItemDef{places:Some(crate::betula::PLANKS),
+            ..material(crate::betula::ITEM_PLANKS,"tabuas de betula",[0.80,0.72,0.52],tex::TILE_BETULA_PLANKS)});
+        add(ItemDef{places:Some(crate::betula::SAPLING),
+            ..material(crate::betula::ITEM_SAPLING,"muda de betula",[0.42,0.62,0.28],tex::TILE_BETULA_SAPLING)});
+        // Fauna infernal (porte PR #155): itens 3500..=3505.
+        {
+            use crate::fauna_infernal as fi;
+            add(ItemDef{places:Some(fi::BLOCO_FUNGO_DISTORCIDO),
+                ..material(fi::ITEM_FUNGO_DISTORCIDO,"fungo distorcido",[0.16,0.55,0.55],tex::TILE_FUNGO_DISTORCIDO)});
+            add(ItemDef{max_stack:1,
+                ..material(fi::ITEM_VARA_FUNGO_DISTORCIDO,"vara de fungo distorcido",[0.16,0.58,0.58],tex::TILE_VARA_FUNGO)});
+            // Machado de ouro: dano alto, durabilidade curta do
+            // clássico (32), como a espada de ouro.
+            add(ItemDef{id:fi::ITEM_MACHADO_OURO,name:"machado de ouro",max_stack:1,
+                places:None,
+                tool:Some(ToolDef{kind:ToolKind::Axe,tier:1,speed:12.0,max_durability:32,attack_damage:7.0}),
+                armor:None,food:None,color:[0.99,0.84,0.25],tile:tex::TILE_MACHADO_OURO});
+            add(material(fi::ITEM_FLECHA_ESPECTRAL,"flecha espectral",[0.98,0.90,0.45],tex::TILE_FLECHA_ESPECTRAL));
+            add(material(fi::ITEM_CARGA_FOGO,"carga de fogo",[0.92,0.42,0.12],tex::TILE_CARGA_FOGO));
+            add(material(fi::ITEM_TIJOLO_NETHER,"tijolo do nether",[0.42,0.20,0.18],tex::TILE_TIJOLO_NETHER));
+        }
+        // Cidade Ancestral QA (PR #154): itens 3100..=3105, so com
+        // a feature. O item que coloca cada bloco vem da tabela
+        // BLOCOS/ITENS, sem assumir id de bloco igual ao de item;
+        // o fragmento (ultimo) nao coloca bloco.
+        // Panda/bambu (itens 3400/3403/3410..=3413).
+        add(ItemDef{places:Some(crate::panda::BROTO),
+            ..material(crate::panda::ITEM_BAMBU,"bambu",[0.50,0.72,0.28],tex::TILE_BAMBU_ITEM)});
+        add(ItemDef{places:Some(crate::panda::ANDAIME_FIRST),
+            ..material(crate::panda::ITEM_ANDAIME,"andaime",[0.76,0.66,0.38],tex::TILE_ANDAIME_LADO)});
+        add(ItemDef{places:Some(crate::panda::TABUAS),
+            ..material(crate::panda::ITEM_TABUAS,"tabuas de bambu",[0.80,0.74,0.44],tex::TILE_BAMBU_TABUAS)});
+        add(ItemDef{places:Some(crate::panda::MOSAICO),
+            ..material(crate::panda::ITEM_MOSAICO,"mosaico de bambu",[0.82,0.76,0.46],tex::TILE_BAMBU_MOSAICO)});
+        add(ItemDef{places:Some(crate::panda::BLOCO_BAMBU),
+            ..material(crate::panda::ITEM_BLOCO_BAMBU,"bloco de bambu",[0.42,0.66,0.24],tex::TILE_BAMBU_BLOCO)});
+        add(ItemDef{places:Some(crate::panda::PODZOL),
+            ..material(crate::panda::ITEM_PODZOL,"podzol",[0.52,0.34,0.18],tex::TILE_PODZOL_TOPO)});
+        #[cfg(feature="qa-cidade-ancestral")]
+        for (i,nome) in crate::cidade_ancestral::NOMES.into_iter().enumerate() {
+            use crate::cidade_ancestral as cidade;
+            let places = cidade::BLOCOS.get(i).copied();
+            add(ItemDef { places,
+                ..material(cidade::ITENS[i],nome,[0.12,0.51,0.48],cidade::tile(i as u16)) });
+        }
         Self { defs }
     }
 
@@ -1083,11 +2106,74 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        if crate::vela_corda::is_candle(block) { return Some(ITEM_CANDLE); }
+        if crate::vela_corda::is_cake_candle(block) { return Some(ITEM_CAKE); }
+        if let Some(i) = crate::vela_corda::flower_index_of_block(block) {
+            return Some(crate::vela_corda::flower_item(i));
+        }
+        if crate::tartaruga::is_egg(block){return Some(ITEM_TURTLE_EGG);}
+        if crate::panda::eh_andaime(block){return Some(crate::panda::ITEM_ANDAIME);}
+        if crate::panda::eh_bambu(block){return Some(crate::panda::ITEM_BAMBU);}
+        if block==crate::tartaruga::SEAGRASS{return Some(ITEM_SEAGRASS);}
+        if let Some(id)=crate::jardim_palido::item_for_block(block){return Some(id);}
+        if let Some(id)=crate::cobre::item_for_block(block){return Some(id);}
+        if crate::cavernas::Pointed::from_id(block).is_some(){return Some(ITEM_POINTED_DRIPSTONE);}
+        if let Some(b)=crate::cavernas::Bud::from_id(block){return (b.stage==3).then_some(ITEM_AMETHYST_CLUSTER);}
+        if crate::cavernas::BigDripleaf::from_id(block).is_some()||crate::cavernas::stem_facing(block).is_some(){return Some(ITEM_BIG_DRIPLEAF);}
+        if crate::cavernas::SmallDripleaf::from_id(block).is_some(){return Some(ITEM_SMALL_DRIPLEAF);}
+        if crate::block::chain_axis(block).is_some(){return Some(ITEM_CHAIN);}
+        if let Some((stripped,_))=crate::block::oak_log_state(block){return Some(if stripped{ITEM_STRIPPED_OAK_LOG}else{ITEM_LOG});}
+        if crate::barrel::is_barrel(block){return Some(ITEM_BARREL);}
+        if crate::note_block::is_note(block){return Some(ITEM_NOTE_BLOCK);}
+        if let Some(pose)=crate::bee::HivePose::from_id(block){return Some(if pose.nest{ITEM_BEE_NEST}else{ITEM_BEEHIVE});}
+        if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
+        if crate::block::dragon_head_pose(block).is_some() { return Some(ITEM_DRAGON_HEAD); }
+        if crate::hanging_sign::HangingPose::from_raw(block.0).is_some(){return Some(ITEM_OAK_HANGING_SIGN);}
+        if crate::sign::SignPose::from_id(block).is_some(){return Some(ITEM_OAK_SIGN);}
+        if let Some(s)=crate::dispenser::state(block){return Some(crate::dispenser::item(s.kind));}
+        if crate::observer::state(block).is_some(){return Some(ITEM_OBSERVER);}
         self.defs
             .iter()
             .filter(|d| d.places == Some(block))
             .map(|d| d.id)
             .min()
+    }
+
+    /// Item pegável de um bloco mirado. Estados de colocação que não
+    /// têm um item próprio resolvem para a família, e não para o drop.
+    pub fn pick_item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        use crate::block as b;
+        if block.is_air() || b::fluid_info(block).is_some() { return None; }
+        if let Some(pot)=crate::flower_pot::Pot::from_id(block){return Some(pot.pick());}
+        if crate::cave_vine::State::from_id(block).is_some(){return Some(ITEM_GLOW_BERRIES);}
+        if crate::sweet_berry::age(block).is_some(){return Some(ITEM_SWEET_BERRIES);}
+        if crate::cocoa::State::from_id(block).is_some(){return Some(crate::dye_palette::COCOA_BEANS_ITEM);}
+        if let Some(id)=self.item_for_block(block) { return Some(id); }
+        if b::is_chest(block) { return Some(ITEM_CHEST); }
+        if crate::barrel::is_barrel(block){return Some(ITEM_BARREL);}
+        if crate::note_block::is_note(block){return Some(ITEM_NOTE_BLOCK);}
+        if b::is_bed(block) { return Some(ITEM_BED); }
+        if b::is_anvil(block) { return Some(ITEM_ANVIL); }
+        if b::door_info(block).is_some() { return Some(ITEM_WOODEN_DOOR); }
+        if b::trapdoor_info(block).is_some() { return Some(ITEM_OAK_TRAPDOOR); }
+        if b::gate_info(block).is_some() { return Some(ITEM_OAK_FENCE_GATE); }
+        if (crate::mansao::DARK_OAK_STAIRS_FIRST.0..crate::mansao::DARK_OAK_STAIRS_FIRST.0+4).contains(&block.0) {
+            return Some(ITEM_DARK_OAK_STAIRS);
+        }
+        if (crate::mansao::DARK_OAK_SLAB_FIRST.0..=crate::mansao::LAST.0).contains(&block.0) {
+            return Some(ITEM_DARK_OAK_SLAB);
+        }
+        if let Some((stone,_))=b::stairs_info(block) {
+            return Some(if stone { ITEM_STONE_STAIRS } else { ITEM_WOOD_STAIRS });
+        }
+        if let Some((stone,_))=b::slab_info(block) {
+            return Some(if stone { ITEM_STONE_SLAB } else { ITEM_WOOD_SLAB });
+        }
+        match block {
+            b::PURPUR_SLAB_TOP | b::PURPUR_SLAB_DOUBLE => Some(ITEM_PURPUR_SLAB),
+            b::REDSTONE_TORCH_OFF => Some(ITEM_REDSTONE_TORCH),
+            _ => None,
+        }
     }
 
     pub fn max_stack(&self, id: ItemId) -> u8 {
@@ -1123,26 +2209,50 @@ pub fn attack_damage(held: Option<ItemStack>, registry: &ItemRegistry) -> f32 {
     }
 }
 
-/// Nome personalizado da bigorna: texto curto em buffer fixo (Copy,
-/// sem alocação na pilha). Só ASCII imprimível, até 24 caracteres —
-/// a fonte bitmap da UI não tem acento.
+pub(crate) const ITEM_NAME_BYTES: usize = 24;
+
+fn item_name_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().filter(|&c| {
+        c.is_ascii_graphic() || c == ' ' ||
+        matches!(c, 'Á'|'À'|'Â'|'Ã'|'Ä'|'É'|'Ê'|'Í'|'Ó'|'Ô'|'Õ'|'Ö'|'Ú'|'Ü'|'Ç'|'Ñ'
+                    |'á'|'à'|'â'|'ã'|'ä'|'é'|'ê'|'í'|'ó'|'ô'|'õ'|'ö'|'ú'|'ü'|'ç'|'ñ')
+    })
+}
+
+pub(crate) fn append_item_name(target: &mut String, text: &str) {
+    for c in item_name_chars(text) {
+        if target.len() + c.len_utf8() > ITEM_NAME_BYTES { break; }
+        target.push(c);
+    }
+}
+
+pub(crate) fn item_name_prefix(text: &str) -> &str {
+    let mut end = text.len().min(ITEM_NAME_BYTES);
+    while !text.is_char_boundary(end) { end -= 1; }
+    &text[..end]
+}
+
+/// Nome da bigorna em UTF-8, com os acentos que a fonte da UI cobre.
+/// O orçamento continua em 24 bytes para preservar o tamanho da pilha
+/// e o mesmo formato DVXL. Sem alocação ao calcular a prévia.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ItemName {
-    bytes: [u8; 24],
+    bytes: [u8; ITEM_NAME_BYTES],
     len: u8,
 }
 
 impl ItemName {
     pub fn new(text: &str) -> Option<Self> {
-        let clean: String = text
-            .chars()
-            .filter(|c| c.is_ascii_graphic() || *c == ' ')
-            .take(24)
-            .collect();
-        let clean = clean.trim();
-        if clean.is_empty() {
-            return None;
+        let mut buffer = [0; ITEM_NAME_BYTES];
+        let mut len = 0;
+        for c in item_name_chars(text) {
+            let end = len + c.len_utf8();
+            if end > buffer.len() { break; }
+            c.encode_utf8(&mut buffer[len..end]);
+            len = end;
         }
+        let clean = std::str::from_utf8(&buffer[..len]).ok()?.trim();
+        if clean.is_empty() { return None; }
         let mut name = Self::default();
         name.bytes[..clean.len()].copy_from_slice(clean.as_bytes());
         name.len = clean.len() as u8;
@@ -1163,35 +2273,65 @@ pub struct ItemStack {
     pub item: ItemId,
     pub count: u8,
     pub durability: Option<u16>,
-    /// Encantamentos da pilha (ferramenta/arma/armadura).
+    /// Encantamentos aplicados ao equipamento ou armazenados no livro.
     pub enchants: EnchantSet,
     /// Nome dado na bigorna, se houver.
     pub name: Option<ItemName>,
+    /// Enfeite de armadura aplicado na mesa de ferraria, se houver.
+    pub trim: Option<crate::ferraria::Trim>,
+    pub shulker_box: Option<crate::shulker_box::BoxId>,
+    pub hive_payload:Option<crate::hive_bundle::HiveBundleId>,
+    pub fish_bucket_health:Option<crate::cod::BucketFishHealth>,
 }
 
 impl ItemStack {
     pub fn new(registry: &ItemRegistry, item: ItemId, count: u8) -> Self {
-        let durability = registry.get(item).and_then(|d| {
-            d.tool
-                .map(|t| t.max_durability)
-                .or_else(|| d.armor.map(|a| a.max_durability))
-        });
-        Self { item, count, durability, enchants: EnchantSet::new(), name: None }
+        let durability = registry.get(item).and_then(ItemDef::max_durability);
+        Self { item, count, durability, enchants: EnchantSet::new(), name: None, trim: None, shulker_box: None, hive_payload:None, fish_bucket_health:None }
     }
 
-    /// Pilha pode receber mais do mesmo item? (Ferramenta nunca funde.)
-    pub fn can_merge(&self, other: &ItemStack, registry: &ItemRegistry) -> bool {
+    /// Mesmos dados do item, sem comparar quantidade ou espaço disponível.
+    fn stackable_with(&self, other: &Self) -> bool {
         self.item == other.item
+            && self.item != ITEM_SHULKER_BOX
+            && self.shulker_box.is_none() && other.shulker_box.is_none()
+            && self.hive_payload.is_none()&&other.hive_payload.is_none()
+            && self.fish_bucket_health==other.fish_bucket_health
             && self.durability.is_none()
             && other.durability.is_none()
-            && self.enchants.is_empty()
-            && other.enchants.is_empty()
-            && self.name.is_none()
-            && other.name.is_none()
-            && self.count < registry.max_stack(self.item)
+            && self.enchants == other.enchants
+            && self.trim == other.trim
+            && self.name == other.name
     }
+
+    /// Pilha com dados idênticos e espaço para mais (ferramenta não funde).
+    pub fn can_merge(&self, other: &ItemStack, registry: &ItemRegistry) -> bool {
+        self.stackable_with(other) && self.count < registry.max_stack(self.item)
+    }
+
 }
 
+
+/// Regra comum dos slots persistidos fora do inventário legado.
+pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bool {
+    let Some(def) = registry.get(stack.item) else { return false; };
+    let durable = match stack.durability {
+        None => true, // preserva pilhas legadas sem desgaste explícito
+        Some(d) => stack.count == 1 && d > 0 && d < u16::MAX
+            && def.max_durability().is_some_and(|max| d <= max),
+    };
+    (1..=def.max_stack).contains(&stack.count)
+        && (stack.shulker_box.is_none() || (stack.item == ITEM_SHULKER_BOX
+            && stack.count == 1 && stack.durability.is_none() && stack.enchants.is_empty()))
+        && (stack.hive_payload.is_none()||(crate::hive_bundle::hive_item(stack.item)&&stack.count==1
+            &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.enchants.is_empty()))
+        && (stack.fish_bucket_health.is_none()||(stack.fish_bucket_health.is_some_and(|h|h.compatible(stack.item))&&stack.count==1
+            &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.hive_payload.is_none()&&stack.enchants.is_empty()))
+        && !stack.name.is_some_and(|name| name.is_empty())
+        && (stack.trim.is_none() || (stack.count == 1
+            && crate::ferraria::is_trimmable_item(stack.item)))
+        && durable
+}
 
 /// Clique num slot solto qualquer (inventário, baú, grade, fornalha):
 /// mesma lógica clássica de pegar/largar/metade/fundir/trocar.
@@ -1225,12 +2365,10 @@ pub fn click_stack_slot(
             }
         }
         (Some(mut existing), Some(mut held)) => {
-            if existing.can_merge(&held, registry)
-                || existing.item == held.item && existing.durability.is_none()
-            {
+            if existing.stackable_with(&held) {
                 let max = registry.max_stack(existing.item);
                 let want = if right_button { 1 } else { held.count };
-                let moved = (max - existing.count).min(want);
+                let moved = max.saturating_sub(existing.count).min(want);
                 existing.count += moved;
                 held.count -= moved;
                 *slot = Some(existing);
@@ -1243,6 +2381,30 @@ pub fn click_stack_slot(
     }
 }
 
+/// Slot de resultado só permite retirar. Cursor ocupado pode juntar a
+/// saída se os componentes coincidirem e couber mais; nunca deposita.
+pub fn take_result_slot(
+    slot: &mut Option<ItemStack>,
+    cursor: Option<ItemStack>,
+    right_button: bool,
+    registry: &ItemRegistry,
+) -> Option<ItemStack> {
+    let Some(mut held) = cursor else {
+        return click_stack_slot(slot, None, right_button, registry);
+    };
+    if let Some(out) = slot.as_mut() {
+        if held.can_merge(out, registry) {
+            let moved = (registry.max_stack(held.item) - held.count).min(out.count);
+            held.count += moved;
+            out.count -= moved;
+            if out.count == 0 {
+                *slot = None;
+            }
+        }
+    }
+    Some(held)
+}
+
 /// Adiciona a pilha a um conjunto de slots (inventário ou baú): funde com
 /// pilhas iguais primeiro, depois ocupa vazios. Devolve o que não coube.
 pub fn add_to_slots(
@@ -1253,6 +2415,7 @@ pub fn add_to_slots(
     if stack.count == 0 {
         return None;
     }
+    if stack.hive_payload.is_some()&&stack.count!=1{return Some(stack);}
     let max = registry.max_stack(stack.item);
     for slot in slots.iter_mut() {
         if stack.count == 0 {
@@ -1311,6 +2474,37 @@ impl Inventory {
         }
     }
 
+    /// Seleciona a pilha existente ou a traz do inventário. Só o
+    /// Criativo pode obter um bloco que ainda não carrega.
+    pub fn pick_block(&mut self, desired: ItemStack, creative: bool) -> bool {
+        let found=self.slots.iter().position(|slot| {
+            slot.is_some_and(|stack| ItemStack { count:desired.count, ..stack }==desired)
+        });
+        if let Some(i)=found.filter(|i| *i<HOTBAR_SLOTS) {
+            self.selected=i;
+            return true;
+        }
+        if found.is_none() && (!creative || desired.item == ITEM_SHULKER_BOX
+            || desired.shulker_box.is_some()||desired.hive_payload.is_some()||desired.fish_bucket_health.is_some()) { return false; }
+        let current=self.selected.min(HOTBAR_SLOTS-1);
+        let ordered=|| (0..HOTBAR_SLOTS).map(move |step|(current+step)%HOTBAR_SLOTS);
+        let target=ordered().find(|i|self.slots[*i].is_none()).or_else(||
+            ordered().find(|i| self.slots[*i].is_some_and(|s|s.enchants.is_empty()))
+        ).unwrap_or(current);
+        if let Some(i)=found {
+            self.slots.swap(target,i);
+        } else {
+            if let Some(previous)=self.slots[target] {
+                let Some(empty)=self.slots[HOTBAR_SLOTS..].iter_mut().find(|s|s.is_none())
+                    else { return false; };
+                *empty=Some(previous);
+            }
+            self.slots[target]=Some(desired);
+        }
+        self.selected=target;
+        true
+    }
+
     /// Adiciona a pilha fundindo com pilhas iguais (hotbar primeiro, como
     /// no clássico) e depois ocupando slots vazios. Devolve o que não
     /// coube (None se coube tudo).
@@ -1365,7 +2559,7 @@ impl Inventory {
             .iter()
             .flatten()
             .filter(|s| {
-                s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()
+                s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
             })
             .map(|s| s.count as u32)
             .sum()
@@ -1391,6 +2585,7 @@ impl Inventory {
                     && stack.durability.is_none()
                     && stack.enchants.is_empty()
                     && stack.name.is_none()
+                    && stack.hive_payload.is_none()&&stack.fish_bucket_health.is_none()
                 {
                     let take = (stack.count as u32).min(left);
                     stack.count -= take as u8;
@@ -1407,8 +2602,8 @@ impl Inventory {
     /// Clique num slot com a pilha do cursor (modelo clássico):
     /// - cursor vazio: pega a pilha do slot (botão direito pega metade);
     /// - cursor cheio e slot vazio: larga (direito larga 1);
-    /// - mesmo item: funde até o limite (direito move 1);
-    /// - item diferente: troca as pilhas.
+    /// - mesmos componentes: funde até o limite (direito move 1);
+    /// - pilha diferente: troca as pilhas.
     /// Devolve a nova pilha do cursor.
     pub fn click_slot(
         &mut self,
@@ -1433,4 +2628,15 @@ impl Inventory {
         }
         out
     }
+}
+
+
+/// Peso analógico de um slot: os limites atuais (1, 16, 64) dividem 64.
+pub(crate) fn analog_stack_weight(stack: ItemStack, items: &ItemRegistry) -> u32 {
+    let cap = u32::from(items.max_stack(stack.item)).max(1);
+    u32::from(stack.count).min(cap) * 64 / cap
+}
+
+pub(crate) fn inventory_analog_signal(weight: u32, slots: u32) -> u8 {
+    if weight == 0 { 0 } else { (1 + 14 * weight / (slots * 64)) as u8 }
 }
