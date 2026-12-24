@@ -1,0 +1,134 @@
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index bcdbc7c..a4005ee 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -48,6 +48,8 @@ required-features = ["qa-player-snowball-runtime"]
+ qa-mesh-ordered-bitset = []
+ # Dedicated authenticated QA scene; no common world activation.
+ qa-golem-repair = []
++# Isolated Guardian active beam reset/visual duration proof, not default.
++qa-guardian-beam-reset = []
+ qa-item-components-live = []
+ qa-feather-runtime-room = ["render","qa-item-components-live","qa-pearl-kinematics"]
+ # Builds the same private ICM1 transaction, separate signed room capability.
+diff --git a/jogo/src/mobs.rs b/jogo/src/mobs.rs
+index bfa731d..d9a266c 100644
+--- a/jogo/src/mobs.rs
++++ b/jogo/src/mobs.rs
+@@ -1897,8 +1897,13 @@ impl Mob {
+ 
+ 
+     /// Progresso visual do raio (0 desarmado, 1 disparando).
++    fn beam_active_duration(&self)->f32{
++        #[cfg(feature="qa-guardian-beam-reset")]
++        if self.kind==MobKind::ElderGuardian{return 60.0/20.0;}
++        BEAM_CHARGE_SECS
++    }
+     pub fn beam_progress(&self)->f32{
+-        if self.kind.is_guardian(){(self.beam_charge/BEAM_CHARGE_SECS).clamp(0.,1.)}else{0.}
++        if self.kind.is_guardian(){(self.beam_charge/self.beam_active_duration()).clamp(0.,1.)}else{0.}
+     }
+ 
+     /// Guardião/ancião: nada em 3D, mantém distância de tiro, carrega
+@@ -1924,7 +1929,7 @@ impl Mob {
+                 self.state=MobState::Chase;
+                 self.beam_charge+=dt;
+                 out.guardian_beams.push((center,player_pos+Vec3::new(0.,0.9,0.),self.beam_progress()));
+-                if self.beam_charge>=BEAM_CHARGE_SECS{
++                if self.beam_charge>=self.beam_active_duration(){
+                     self.beam_charge=0.;
+                     out.add_player_strike(PlayerStrike{
+                         source:center,damage:def.damage,
+@@ -1933,7 +1938,13 @@ impl Mob {
+                     });
+                 }
+             }else{
+-                self.beam_charge=(self.beam_charge-dt*2.).max(0.);
++                // Java's attack goal loses its target and active beam
++                // immediately when LOS fails. A later acquisition cannot
++                // consume the old charge. Preserve the legacy path when off.
++                #[cfg(feature="qa-guardian-beam-reset")]
++                {self.beam_charge=0.;}
++                #[cfg(not(feature="qa-guardian-beam-reset"))]
++                {self.beam_charge=(self.beam_charge-dt*2.).max(0.);}
+             }
+             // Nado: aproxima até a faixa de tiro, recua se colado;
+             // sem alvo, patrulha ao redor do centro do monumento.
+diff --git a/jogo/src/render/guardian_beam_qa.rs b/jogo/src/render/guardian_beam_qa.rs
+new file mode 100644
+index 0000000..ab57dde
+--- /dev/null
++++ b/jogo/src/render/guardian_beam_qa.rs
+@@ -0,0 +1,58 @@
++//! Native actual App fixed-pose combat test. No worldgen, natural AI,
++//! entity tick scheduler, damage model or fatigue cadence claim.
++use super::*;
++use crate::{block::{STONE,WATER},chunk::{Chunk,ChunkPos}};
++const FROM:Vec3=Vec3::new(8.5,110.,8.5);
++const TO:Vec3=Vec3::new(8.5,110.,20.5);
++fn arena(kind:MobKind)->App{
++    let mut a=App::build(AudioEngine::silent_for_test);
++    a.base_seed=901;a.world=World::new(901);a.eco=None;a.loading=None;a.screen=ShellScreen::Playing;
++    a.grabbed=true;a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
++    a.settings.difficulty=crate::shell::Difficulty::Normal;
++    for z in 0..2{a.world.insert_chunk(Chunk::new(ChunkPos::new(0,z)));}
++    for z in 0..32{for x in 0..16{for y in 100..120{a.world.set_block_quiet(IVec3::new(x,y,z),WATER);}}}
++    a.player=Player::new(TO);a.fall_peak_y=TO.y;a.mobs=vec![Mob::new(kind,FROM,9001)];a
++}
++fn frame(a:&mut App,id:u64){
++    // Fixed pose diagnostic only: the gameplay tick runs, but geometry
++    // and movement are held constant to isolate the actual beam gate.
++    a.mobs.retain(|m|m.id==id);
++    let m=a.mobs.iter_mut().find(|m|m.id==id).unwrap();m.pos=FROM;m.vel=Vec3::ZERO;
++    a.player.pos=TO;a.player.vel=Vec3::ZERO;a.fall_peak_y=TO.y;a.was_on_ground=false;
++    a.update(0.05);
++}
++fn wall(a:&mut App,block:crate::block::BlockId){
++    for x in 7..=9{for y in 109..=113{a.world.set_block_quiet(IVec3::new(x,y,14),block);}}
++}
++#[test]
++fn guardian_beam_actual_app_los_clears_and_older_active_duration(){
++    let mut hit_frames=Vec::new();
++    for (kind,active_ticks) in [(MobKind::Guardian,80usize),(MobKind::ElderGuardian,60usize)]{
++        let mut a=arena(kind);let id=a.mobs[0].id;let health=a.survival.health;
++        for _ in 0..30{frame(&mut a,id);}
++        let m=a.mobs.iter().find(|m|m.id==id).unwrap();assert!(m.beam_charge>1.4&&m.beam_charge<1.6);
++        let expected=30./active_ticks as f32;assert!((m.beam_progress()-expected).abs()<0.001);
++        assert_eq!(a.survival.health,health);
++        wall(&mut a,STONE);frame(&mut a,id);
++        assert_eq!(a.mobs.iter().find(|m|m.id==id).unwrap().beam_charge,0.);
++        assert_eq!(a.mobs.iter().find(|m|m.id==id).unwrap().beam_progress(),0.);
++        assert_eq!(a.survival.health,health);
++        wall(&mut a,WATER);frame(&mut a,id);
++        let m=a.mobs.iter().find(|m|m.id==id).unwrap();
++        assert!(m.beam_charge>0.049&&m.beam_charge<0.051);
++        assert!(m.beam_progress()<0.02);
++        // Legacy elapsed-f32 scheduler: no charge reused before the fresh
++        // active duration. At 50ms App frames rounding may delay a hit by
++        // one frame; this test does NOT claim exact Java server cadence,
++        // initial ten-tick wind-up, cooldown, attack damage or targeting.
++        for _ in 1..active_ticks-1{frame(&mut a,id);}
++        assert_eq!(a.survival.health,health);
++        let mut count=active_ticks-1;
++        while count<=active_ticks+1&&a.survival.health==health{frame(&mut a,id);count+=1;}
++        assert!(a.survival.health<health,"no actual App beam hit for {kind:?}");
++        assert!((active_ticks..=active_ticks+1).contains(&count),"unexpected charge frames {count}");
++        hit_frames.push(count);
++    }
++    assert!(hit_frames[0]>hit_frames[1]);
++    println!("GUARDIAN_BEAM_RESET_APP_OK types=2 blocked_reset2=1 reacquire_zero2=1 no_early_hit2=1 actual_hit2=1 normal_active_secs4=1 elder_active_secs3=1 normal_frames={} elder_frames={} exact_scheduler_claim0=1",hit_frames[0],hit_frames[1]);
++}
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index 88a877d..e636684 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -15915,6 +15915,9 @@ fn push_flat_drop(out: &mut Vec<GpuVertex>, center: Vec3, yaw: f32, tile: u16, l
+ #[cfg(test)]
+ #[path = "block_drop_art_test.rs"]
+ mod block_drop_art_test;
++#[cfg(all(test,feature="qa-guardian-beam-reset"))]
++#[path="guardian_beam_qa.rs"]
++mod guardian_beam_qa;
+ 
+ fn push_box(
+     out: &mut Vec<GpuVertex>,

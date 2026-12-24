@@ -1,0 +1,45 @@
+name: QA Monument Guardian active beam cancellation
+on:
+  push:
+    branches: [dot/qa-monument-guardian-beam-reset]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  guardian:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{matrix.os}}
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-qa-monument-guardian
+          save-if: 'false'
+      - shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' 'c4b8413b5c6b546e2483f45b53932344fb8ddf8b73781d7fe14c52c466a54c2d' 'jogo/qa/monument-guardian-los.delta' | sha256sum -c
+          git apply --check --index jogo/qa/monument-guardian-los.delta
+          git apply --index jogo/qa/monument-guardian-los.delta
+          git diff --cached --check
+          cd jogo
+          cargo +stable test --locked --features render,audio,qa-guardian-beam-reset --lib guardian_beam_actual_app_los_clears_and_older_active_duration -- --nocapture --test-threads=1 | tr -d '\r' | tee App.log
+          grep -Eq '^(test .* \.\.\. )?GUARDIAN_BEAM_RESET_APP_OK types=2 blocked_reset2=1 reacquire_zero2=1 no_early_hit2=1 actual_hit2=1 normal_active_secs4=1 elder_active_secs3=1 normal_frames=8[01] elder_frames=6[01] exact_scheduler_claim0=1$' App.log
+          cargo +stable test --locked --features render,audio,qa-guardian-beam-reset --lib anciao_aplica_fadiga_e_guardiao_dispara_raio -- --nocapture
+          cargo +stable test --locked --features render,audio --lib anciao_aplica_fadiga_e_guardiao_dispara_raio -- --nocapture
