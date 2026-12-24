@@ -125,28 +125,46 @@ fn canonical_fluid_worker_batch_seed7_full169(){
     let mut positions:Vec<_>=live.chunks().map(|c|c.pos).collect();positions.sort_unstable_by_key(|p|(p.chebyshev(center),p.dist2(center),p.x,p.z));
     let mut reference=World::spring_probe_from_chunks(7,live.chunks().cloned().collect());
     reference.relight_positions(&positions);
-    let id=identity(7);let mut cache=Cache::new(id,1);let mut captures=Vec::new();let mut commits=Vec::new();let mut workers=Vec::new();let mut backlogs=Vec::new();
-    let mut copies=0;let mut fifo=VecDeque::from(positions.clone());let mut published=0;let mut changed=0;
-    while !fifo.is_empty(){
-        let targets:Vec<_>=fifo.iter().take(BATCH).copied().collect();
-        let cap=Capture::new(id,1,&live,targets.clone()).unwrap();
-        let mut batch=run_capture(cap,&mut cache,&live,&mut captures,&mut copies);workers.push(batch.worker_ms);
-        assert_eq!(batch.finals.len(),targets.len());
-        while !batch.finals.is_empty(){
-            let t=Instant::now();let mut count=0;
-            while count<4{let Some(stage)=batch.finals.pop_front()else{break;};let expected=*fifo.front().unwrap();
-                assert_eq!(stage.pos,expected);let result=stage.commit(id,1,expected,&mut live).expect("snapshot estável");
-                changed+=usize::from(result);published+=1;fifo.pop_front();count+=1;
-                let a=live.chunk(expected).unwrap();let b=reference.chunk(expected).unwrap();assert!(a.sky_light()==b.sky_light()&&a.block_light()==b.block_light());
+
+    for reset_light in [false,true]{
+        // A/B correctness oracle outside measured commit. In second
+        // pass, adversarial stale channels require real exchanges.
+        if reset_light{for &p in &positions{
+            let c=live.ensure_chunk(p);let len=c.blocks().len();
+            c.exchange_light(&mut (vec![0;len],vec![0;len]));
+        }}
+        let expected_changed=live.chunks().filter(|c|{
+            let b=reference.chunk(c.pos).unwrap();c.sky_light()!=b.sky_light()||c.block_light()!=b.block_light()
+        }).count();
+        if reset_light{assert!(expected_changed>0);}
+        let id=identity(7);let mut cache=Cache::new(id,1);let mut captures=Vec::new();let mut commits=Vec::new();let mut workers=Vec::new();let mut backlogs=Vec::new();
+        let mut copies=0;let mut fifo=VecDeque::from(positions.clone());let mut published=0;let mut changed=0;
+        while !fifo.is_empty(){
+            let targets:Vec<_>=fifo.iter().take(BATCH).copied().collect();
+            let cap=Capture::new(id,1,&live,targets.clone()).unwrap();
+            let mut batch=run_capture(cap,&mut cache,&live,&mut captures,&mut copies);workers.push(batch.worker_ms);
+            assert_eq!(batch.finals.len(),targets.len());
+            while !batch.finals.is_empty(){
+                let mut checked=Vec::with_capacity(4);let t=Instant::now();
+                for _ in 0..4{let Some(stage)=batch.finals.pop_front()else{break;};let expected=*fifo.front().unwrap();
+                    assert_eq!(stage.pos,expected);let result=stage.commit(id,1,expected,&mut live).expect("snapshot estável");
+                    changed+=usize::from(result);published+=1;fifo.pop_front();checked.push(expected);
+                }
+                // Do not charge test oracle full-array comparisons to
+                // runtime commit. Keep the exact same equality asserts.
+                commits.push(t.elapsed().as_secs_f64()*1000.);
+                for expected in checked{
+                    let a=live.chunk(expected).unwrap();let b=reference.chunk(expected).unwrap();assert!(a.sky_light()==b.sky_light()&&a.block_light()==b.block_light());
+                }
+                backlogs.push(fifo.len()as f64);
             }
-            commits.push(t.elapsed().as_secs_f64()*1000.);backlogs.push(fifo.len()as f64);
         }
+        assert_eq!(published,169);assert_eq!(changed,expected_changed);assert!(fifo.is_empty()&&cache.peak<=CAP&&cache.hits>0&&copies==cache.misses);
+        for c in live.chunks(){let b=reference.chunk(c.pos).unwrap();assert!(c.blocks()==b.blocks()&&c.sky_light()==b.sky_light()&&c.block_light()==b.block_light());}
+        for (&p,&id) in &footprint{assert_eq!(live.get_block(p),id);}
+        let cap95=pct(&mut captures,95);let cap_max=pct(&mut captures,100);let commit95=pct(&mut commits,95);let commit_max=pct(&mut commits,100);let worker95=pct(&mut workers,95);let backlog95=pct(&mut backlogs,95);
+        println!("SPRING_FLUID_WORKER_BATCH_OK chunks=169 reset_light={reset_light} writes={} published={published} changed={changed} fifo=1 exact=1 copy_limit=1 copies={copies} cache_hits={} cache_peak={} evictions={} capture_frames={} capture_p95_ms={cap95:.4} capture_max_ms={cap_max:.4} commit_frames={} commit_p95_ms={commit95:.4} commit_max_ms={commit_max:.4} batches={} worker_p95_ms={worker95:.4} backlog_p95={backlog95:.0} final_backlog=0 test_only=1",footprint.len(),cache.hits,cache.peak,cache.evictions,captures.len(),commits.len(),workers.len());
     }
-    assert_eq!(published,169);assert!(fifo.is_empty()&&cache.peak<=CAP&&cache.hits>0&&copies==cache.misses);
-    for c in live.chunks(){let b=reference.chunk(c.pos).unwrap();assert!(c.blocks()==b.blocks()&&c.sky_light()==b.sky_light()&&c.block_light()==b.block_light());}
-    for (&p,&id) in &footprint{assert_eq!(live.get_block(p),id);}
-    let cap95=pct(&mut captures,95);let cap_max=pct(&mut captures,100);let commit95=pct(&mut commits,95);let commit_max=pct(&mut commits,100);let worker95=pct(&mut workers,95);let backlog95=pct(&mut backlogs,95);
-    println!("SPRING_FLUID_WORKER_BATCH_OK chunks=169 writes={} published={published} changed={changed} fifo=1 exact=1 copy_limit=1 copies={copies} cache_hits={} cache_peak={} evictions={} capture_frames={} capture_p95_ms={cap95:.4} capture_max_ms={cap_max:.4} commit_frames={} commit_p95_ms={commit95:.4} commit_max_ms={commit_max:.4} batches={} worker_p95_ms={worker95:.4} backlog_p95={backlog95:.0} final_backlog=0 test_only=1",footprint.len(),cache.hits,cache.peak,cache.evictions,captures.len(),commits.len(),workers.len());
 }
 
 #[test]

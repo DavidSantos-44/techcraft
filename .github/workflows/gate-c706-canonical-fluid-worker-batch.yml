@@ -48,7 +48,7 @@ jobs:
           $out=@(cargo +stable test --locked --release --no-default-features --features experimental-natural-springs --lib canonical_fluid_worker_batch_seed7_full169 -- --ignored --nocapture --test-threads=1)
           $status=$LASTEXITCODE
           $out|Write-Output
-          if($status -ne 0 -or -not ($out -cmatch 'SPRING_FLUID_WORKER_BATCH_OK chunks=169')){throw 'Worker natural recusado'}
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_FLUID_WORKER_BATCH_OK chunks=169 reset_light=false') -or -not ($out -cmatch 'SPRING_FLUID_WORKER_BATCH_OK chunks=169 reset_light=true')){throw 'Worker natural recusado'}
       - name: Controles comuns
         run: |
           cargo +stable test --locked --release --test dot_agua_java_empurrao
