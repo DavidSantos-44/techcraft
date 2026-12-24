@@ -42,6 +42,7 @@ qa-feather-runtime-room = ["render","qa-item-components-live","qa-pearl-kinemati
 # Builds the same private ICM1 transaction, separate signed room capability.
 qa-rod-runtime-room = ["qa-feather-runtime-room"]
 qa-rod-junk-damage = ["qa-rod-runtime-room"]
+qa-rod-treasure = ["qa-rod-junk-damage"]
 # Exact local end-grain faces; old atlas prefix and raw block IDs unchanged.
 qa-local-log-ends = []
 # Approximate Muse natural birch/nests: explicit disposable QA only.

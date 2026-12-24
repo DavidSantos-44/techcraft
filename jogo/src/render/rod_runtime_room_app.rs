@@ -182,6 +182,8 @@ pub fn rod_room_process_probe()->Result<(),String>{
     println!("ROD_RUNTIME_PROCESS_OK T=1 casts=6 caught={caught} unresolved={unresolved} typed_xp={xp_total} normal=1 menu_reopen=7 active_hook_cancel=1 name_wear_exact=1 cross_room_refused=2 legacy_reader_refused=2 rng_sequence_claim=0");
     #[cfg(feature="qa-rod-junk-damage")]
     damaged_loot_probe(&mut app)?;
+    #[cfg(feature="qa-rod-treasure")]
+    treasure_rod_probe(&mut app)?;
     Ok(())
 }
 
@@ -219,5 +221,83 @@ fn damaged_loot_probe(app:&mut App)->Result<(),String>{
         println!("ROD_JUNK_DAMAGE_REAL_ITEM id={} seed={seed} remaining={} xp={gain} source_wear=1 reopen=1",id.0,reward.durability.unwrap());
     }
     println!("ROD_JUNK_DAMAGE_APP_OK entries=2 actual_casts=2 reopens=2 plain_metadata=1 source_wear=2 exact_seed_probe=1 natural_rng_claim=0");
+    Ok(())
+}
+
+#[cfg(feature="qa-rod-treasure")]
+fn find_reel(app:&App,mut accepts:impl FnMut(QaReel)->bool)->Result<(u64,QaReel),String>{
+    let slot=app.survival.inventory.selected;let rod=app.held_stack().ok_or("Missing typed probe rod")?;
+    let ctx=app.fishing_context();let eye=app.player.eye();let aim=app.player.look_dir();
+    for seed in 0..8192{
+        let mut f=fishing::Fishing::new(seed);
+        f.cast_typed_qa(ctx,eye,aim,slot,rod,&app.items).map_err(|_|"Invalid treasure probe cast")?;
+        for _ in 0..2000{f.tick(ctx,|p|fishing::world_cell(&app.world,p));if f.phase()==Phase::Biting{break;}}
+        if f.phase()!=Phase::Biting{continue;}
+        let pos=f.bobber().unwrap().block_pos();
+        let jungle=crate::biome::biome_at(app.world.seed,pos.x,pos.z)==crate::biome::Biome::Jungle;
+        let result=f.reel_typed_qa(ctx,|p|fishing::world_cell(&app.world,p),jungle,&app.items);
+        if accepts(result){return Ok((seed,result));}
+    }
+    Err("No independent deterministic treasure witness in bound".into())
+}
+#[cfg(feature="qa-rod-treasure")]
+fn run_reel(app:&mut App,seed:u64,expected:QaReel){
+    app.fishing=fishing::Fishing::new(seed);cast(app);wait_bite(app);app.use_right(true);
+    assert_eq!(app.rod_component_result,Some(expected));
+}
+#[cfg(feature="qa-rod-treasure")]
+fn treasure_rod_probe(app:&mut App)->Result<(),String>{
+    use crate::fishing::rod_component_qa::Category;
+    use crate::enchant::Enchantment;
+    app.survival.inventory.selected=5;aim(app);
+    // From the complete original pool, require one unsupported real
+    // selected set and witness zero inventory/XP mutation.
+    let (seed,expected)=find_reel(app,|r|matches!(r,QaReel::Unresolved{category:Category::Treasure,key:"random_rod_mending_not_supported"|"random_rod_vanishing_not_supported"}))?;
+    let inv=app.survival.inventory.clone();let xp=app.survival.experience.total;let drops=app.drops.clone();
+    run_reel(app,seed,expected);assert_eq!(app.survival.inventory,inv);assert_eq!(app.survival.experience.total,xp);assert_eq!(app.drops,drops);
+    println!("ROD_TREASURE_UNRESOLVED seed={seed} result={expected:?} no_debit=1");
+    // A complete representable selected set, including mixed existing
+    // Unbreaking + typed fishing enchantment. No reroll during gameplay.
+    let (seed,expected)=find_reel(app,|r|matches!(r,QaReel::Caught{category:Category::Treasure,reward,..}
+        if reward.item==crate::item::ITEM_FISHING_ROD&&!reward.components.is_empty()
+            &&reward.enchants.level(Enchantment::Unbreaking)>0&&reward.durability.is_some_and(|v|v>=2)))?;
+    let QaReel::Caught{reward,xp:gain,..}=expected else{unreachable!()};
+    let source=app.held_stack().unwrap();let xp=app.survival.experience.total;
+    assert!(!app.survival.inventory.slots.contains(&Some(reward)));
+    run_reel(app,seed,expected);
+    assert_eq!(app.survival.inventory.slots[5],Some(ItemStack{durability:Some(source.durability.unwrap()-1),..source}));
+    assert_eq!(app.survival.experience.total,xp+u32::from(gain));assert!(app.survival.inventory.slots.contains(&Some(reward)));
+    assert!(reward.name.is_none());assert_eq!(reward.count,1);assert!(reward.durability.unwrap()<=16);
+    reopen(app)?;assert!(app.survival.inventory.slots.contains(&Some(reward)));
+    assert_eq!(app.survival.experience.total,xp+u32::from(gain));
+    // Equip the caught item through the actual personal inventory grid,
+    // not by minting or replacing the ItemStack.
+    let slot=app.survival.inventory.slots.iter().position(|&s|s==Some(reward)).unwrap();
+    if slot!=8{
+        let old=app.survival.inventory.slots[8];app.open_ui(2,2);
+        let layout=crate::hud::java_inventory_layout(1280,720);
+        let center=|(l,b,r,t):crate::hud::Rect|((l+r)*0.5,(b+t)*0.5);
+        app.mouse_ndc=center(layout.inventory[slot]);app.personal_inventory_click(&layout,false);
+        assert_eq!(app.cursor_stack,Some(reward));
+        app.mouse_ndc=center(layout.inventory[8]);app.personal_inventory_click(&layout,false);
+        assert_eq!(app.cursor_stack,old);
+        if old.is_some(){app.mouse_ndc=center(layout.inventory[slot]);app.personal_inventory_click(&layout,false);}
+        assert!(app.cursor_stack.is_none());app.close_ui();
+    }
+    app.survival.inventory.selected=8;assert_eq!(app.held_stack(),Some(reward));aim(app);
+    let (consume_seed,consume)=find_reel(app,|r|matches!(r,QaReel::Caught{category:Category::Fish,..}))?;
+    let QaReel::Caught{reward:fish,xp:gain2,..}=consume else{unreachable!()};
+    let xp=app.survival.experience.total;let prior=app.survival.inventory.count_item(fish.item);
+    let counter=app.survival.use_counter;let n=reward.enchants.level(Enchantment::Unbreaking);
+    let spare=crate::survival::unbreaking_spares(n,counter);
+    let worn=ItemStack{durability:Some(reward.durability.unwrap()-u16::from(!spare)),..reward};
+    run_reel(app,consume_seed,consume);
+    assert_eq!(app.held_stack(),Some(worn));assert_eq!(app.survival.use_counter,counter.wrapping_add(1));
+    assert_eq!(app.survival.inventory.count_item(fish.item),prior+u32::from(fish.count));
+    assert_eq!(app.survival.experience.total,xp+u32::from(gain2));
+    reopen(app)?;assert_eq!(app.survival.inventory.slots[8],Some(worn));
+    assert_eq!(app.survival.experience.total,xp+u32::from(gain2));
+    println!("ROD_TREASURE_REAL_ITEM seed={seed} consume_seed={consume_seed} durability={} components={:?} unbreaking={n} spared={} catch_xp={gain} consume_xp={gain2}",reward.durability.unwrap(),reward.components.bytes(),u8::from(spare));
+    println!("ROD_TREASURE_APP_OK complete_pool=5 unsupported_no_debit=1 caught_rod=1 equip_ui=1 actual_consume=1 reopens=2 metadata_exact=1 rng_sequence_claim=0");
     Ok(())
 }
