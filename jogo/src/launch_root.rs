@@ -290,7 +290,8 @@ pub fn astra_profile_probe()->(usize,usize,usize,u16){
     let mut grid=CraftingGrid::new(2,2);grid.cells[0]=Some(ItemStack::new(&items,ITEM_COPPER_PLATE,1));grid.cells[1]=Some(ItemStack::new(&items,ITEM_STONE_BRICKS,1));
     let result=grid.craft_once(&recipes(),&items).map_or(0,|s|s.item.0);
     assert_eq!((cam,cts,books,result),(
-        if cfg!(feature="qa-camaras"){65}else{0},if cfg!(feature="qa-cidade-ancestral"){6}else{0},
+        // One legacy rod alias is no longer offered.
+        if cfg!(feature="qa-camaras"){64}else{0},if cfg!(feature="qa-cidade-ancestral"){6}else{0},
         12*usize::from(cfg!(feature="qa-camaras"))+3*usize::from(cfg!(feature="qa-cidade-ancestral")),if cfg!(feature="qa-camaras"){1000}else{0}));
     if result!=0{assert!(grid.cells.iter().all(Option::is_none));}
     else{assert_eq!(grid.cells.iter().flatten().count(),2);}

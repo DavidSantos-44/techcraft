@@ -36,3 +36,9 @@ jobs:
         run: cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral,render --test camaras --test livro_receitas -- --nocapture --test-threads=1
       - name: Shared local data and smithing recipes
         run: cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral,render --lib duplicacao_de_molde_e_receita_da_mesa -- --test-threads=1
+      - name: Exact Astra creative profile counts one fewer legacy alias
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features qa-camaras,qa-cidade-ancestral,render --lib astra_runtime_registry_catalog_and_craft_probe -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'ASTRA_PROFILE_PROBE cam=64 cts=6 books=15 recipe=1000')){throw 'Exact canonical Astra profile'}
