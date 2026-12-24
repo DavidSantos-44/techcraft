@@ -13,13 +13,15 @@ const PERF_FLAGS:[&str;5]=["TECHCRAFT_MALHA_PARCIAL","TECHCRAFT_ENTITY_FACE_ARRA
 const T_ROOT_FLAGS:[&str;7]=["TECHCRAFT_QA_END_NATIVO_ROOT","TECHCRAFT_QA_PHANTOM_ROOT","TECHCRAFT_QA_CAT_ROOT","TECHCRAFT_QA_END_SHIP_DEFERRED_ROOT","TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT","TECHCRAFT_QA_SHULKER_ROOT","TECHCRAFT_QA_AVANCOS"];
 const SNOW_FLAG:&str="TECHCRAFT_QA_SNOWBALL";
 const SNOW_ROOT:&str="TECHCRAFT_QA_SNOWBALL_ROOT";
+const SNOW_TARGET:&str="TECHCRAFT_QA_SNOWBALL_TARGET";
+const SNOW_TARGET_ROOT:&str="TECHCRAFT_QA_SNOWBALL_TARGET_ROOT";
 const RSB_FLAG:&str="TECHCRAFT_QA_REDSTONE_BLOCK";
 const RSB_ROOT:&str="TECHCRAFT_QA_REDSTONE_BLOCK_ROOT";
 const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_SKY"];
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,snowball:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,snowball:bool,snowball_target:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -38,6 +40,9 @@ pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
 /// Immutable permission captured only by select() after all checks.
 pub fn authenticated_snowball_root()->Option<&'static Path>{
     PROCESS_BINDING.get().filter(|b|b.mode()=="T"&&b.snowball).map(Binding::root)
+}
+pub fn authenticated_snowball_target_root()->Option<&'static Path>{
+    PROCESS_BINDING.get().filter(|b|b.mode()=="T"&&b.snowball&&b.snowball_target).map(Binding::root)
 }
 pub fn authenticated_redstone_scope()->bool{
     PROCESS_BINDING.get().is_some_and(|b|b.mode()=="T"&&b.redstone)
@@ -165,6 +170,11 @@ fn snowball_scope(env:&Env,root:&Path)->bool{
         &&read(&dir.join("qa-snowball-world.txt"),64).ok().as_deref()==Some(b"TECHCRAFT QA SNOWBALL ROOM 1\n")
         &&fs::read_dir(root.join("mundos")).ok().is_some_and(|it|it.count()==1)
 }
+fn snowball_target_scope(env:&Env,root:&Path)->bool{
+    cfg!(feature="qa-player-snowball-target-runtime")&&snowball_scope(env,root)&&env.value(SNOW_TARGET,"1")&&same_path(env,SNOW_TARGET_ROOT,root)
+        &&read(&root.join("qa-snowball-target-root.txt"),64).ok().as_deref()==Some(b"TECHCRAFT QA SNOWBALL TARGET ROOT 1\n")
+        &&read(&root.join("mundos/qa-bola-de-neve/qa-snowball-target-world.txt"),64).ok().as_deref()==Some(b"TECHCRAFT QA SNOWBALL TARGET ROOM 1\n")
+}
 fn astra_scope(root:&Path)->Result<(),Error>{
     for (name,expected) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{
         if read(&root.join(name),128)?!=expected.as_bytes(){return Err(Error::Marker);}
@@ -203,7 +213,8 @@ fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
             &&T_BOOL_FLAGS.iter().all(|k|env.value(k,"1"))
             &&(!env.present(RSB_FLAG)&&!env.present(RSB_ROOT)||redstone_scope(env,root))
             &&(!env.present(SNOW_FLAG)&&!env.present(SNOW_ROOT)||snowball_scope(env,root))
-            &&env.qa_keys().all(|k|T_ROOT_FLAGS.contains(&k)||T_BOOL_FLAGS.contains(&k)||T_LIGHT_FLAGS.contains(&k)||matches!(k,RSB_FLAG|RSB_ROOT|SNOW_FLAG|SNOW_ROOT)),
+            &&(!env.present(SNOW_TARGET)&&!env.present(SNOW_TARGET_ROOT)||snowball_target_scope(env,root))
+            &&env.qa_keys().all(|k|T_ROOT_FLAGS.contains(&k)||T_BOOL_FLAGS.contains(&k)||T_LIGHT_FLAGS.contains(&k)||matches!(k,RSB_FLAG|RSB_ROOT|SNOW_FLAG|SNOW_ROOT|SNOW_TARGET|SNOW_TARGET_ROOT)),
         "N"=>n&&strict&&no_s&&clean_perf&&env.qa_keys().next().is_none(),
         "S"=>s&&no_n&&clean_perf&&env.qa_keys().next().is_none(),
         "M-A"|"M-B"=>no_n&&no_s&&same_path(env,"TECHCRAFT_QA_MALHA_AB_ROOT",root)
@@ -244,7 +255,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let requested=env.present(MODE_ENV)||env.present(ROOT_ENV);
     let exe_dir=exe.parent().ok_or(Error::Path)?.to_owned();
     if !requested{
-        if ASTRA_ANY||env.present(SNOW_FLAG)||env.present(SNOW_ROOT){return Err(Error::Flags);}
+        if ASTRA_ANY||env.present(SNOW_FLAG)||env.present(SNOW_ROOT)||env.present(SNOW_TARGET)||env.present(SNOW_TARGET_ROOT){return Err(Error::Flags);}
         // Um modo geral antigo com flags explícitas, mas sem o novo
         // binding, não pode retornar à pasta do executável. O binário
         // comum sem flags e os lançadores independentes mantêm legado.
@@ -252,7 +263,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false,snowball:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,snowball:false,snowball_target:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -270,7 +281,9 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // Um binário Astra só pode executar T com manifesto explícito dual;
     // o normal não pode abrir T de um manifesto dual. Legacy single segue
     // intocado quando as duas features estão ausentes.
+    let wants_target=env.present(SNOW_TARGET)||env.present(SNOW_TARGET_ROOT);
     let wants_snow=env.present(SNOW_FLAG)||env.present(SNOW_ROOT);
+    if wants_target&&(!wants_snow||mode!="T"||!snowball_target_scope(env,&root)){return Err(Error::Flags);}
     if wants_snow&&(mode!="T"||m.kind!="previa-geral-27"||m.qa_exe.is_some()||ASTRA_ANY||!snowball_scope(env,&root)){return Err(Error::Flags);}
     let wants_astra=mode=="T"&&m.qa_exe.is_some();
     if wants_astra!=ASTRA_ANY || (wants_astra&&!ASTRA_BOTH){return Err(Error::Flags);}
@@ -291,7 +304,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     flags(env,mode,&root)?;
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,m.hash_for_mode(mode),env)?;}
     let redstone=mode=="T"&&!wants_snow&&redstone_scope(env,&root);
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,snowball:wants_snow})
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,snowball:wants_snow,snowball_target:wants_target})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())

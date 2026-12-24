@@ -60,6 +60,17 @@ fn main() {
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
     }
+    #[cfg(feature="qa-player-snowball-target-runtime")]
+    {
+        if args.len()==1&&args[0]=="--techcraft-qa-snowball-target-probe"{
+            if let Err(e)=jogo_voxel::render::snowball_target_process_probe(){eprintln!("SNOWBALL_TARGET_PROCESS_REFUSED {e}");std::process::exit(1);}return;
+        }
+        // This is an explicit fixed-target process test, not a playable
+        // natural AI preview. No ordinary interactive launch in this mode.
+        if jogo_voxel::launch_root::authenticated_snowball_target_root().is_some()&&!check{
+            eprintln!("SNOWBALL_TARGET_PROCESS_ONLY");std::process::exit(1);
+        }
+    }
     #[cfg(feature="qa-player-snowball-runtime")]
     if args.len()==1&&args[0]=="--techcraft-qa-snowball-probe"{
         if let Err(e)=jogo_voxel::render::snowball_process_probe(){eprintln!("SNOWBALL_PROCESS_REFUSED {e}");std::process::exit(1);}return;
@@ -80,6 +91,8 @@ fn main() {
         println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());
         #[cfg(feature="qa-player-snowball-runtime")]
         {let active=jogo_voxel::launch_root::authenticated_snowball_root().is_some();if active{assert!(jogo_voxel::launch_root::authenticated_general_root("T").is_none());}println!("SNOWBALL_RUNTIME_ROOT_OK active={}",u8::from(active));}
+        #[cfg(feature="qa-player-snowball-target-runtime")]
+        println!("SNOWBALL_TARGET_RUNTIME_ROOT_OK active={}",u8::from(jogo_voxel::launch_root::authenticated_snowball_target_root().is_some()));
         let (cam,cts,books,recipe)=jogo_voxel::launch_root::astra_profile_probe();
         println!("ASTRA_PROFILE_PROBE cam={cam} cts={cts} books={books} recipe={recipe}");
         #[cfg(feature="qa-redstone-block")]

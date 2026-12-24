@@ -199,3 +199,82 @@ mod tests{
         println!("SNOWBALL_TARGET_CARRIER_QA_OK origins=2 ids=2 hp_blaze3=1 hp_cow0=1 motion=2 hurt7=2 timestamp=2 reopens=2 window_reset=2 owner_reset=2 tick_reset=2 post_reopen_full3=1 mixed_sbq1=1 ordinary_refused=2 downgrade_exact=2 corrupt_refused=8 foreign_refused=1 duplicate_claim_refused=1 duplicate_identity_refused=1 bad_pose_refused=1");
     }
 }
+
+/// Collision is deliberately limited to robust, non-edge contacts in
+/// this two-target room. Java 1.21.1 ThrowableProjectile/ProjectileUtil:
+/// COLLIDER block hit first, truncate segment there, broadphase swept
+/// physical projectile AABB inflated 1.0, inflate candidate by 0.3f,
+/// pick strictly nearest squared distance. Unknown Java enumeration
+/// order at ties and numerical face/endpoint boundaries fail closed.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Pick{None,Hit(u64),Refuse}
+const PICK_MARGIN:f64=0.3_f32 as f64;
+const AMBIGUITY:f64=1.0e-6;
+fn java_box(t:&Target)->([f64;3],[f64;3]){
+    let p=t.mob.pos;let x=f64::from(p.x);let y=f64::from(p.y);let z=f64::from(p.z);
+    let (width,height)=match t.origin{Origin::Blaze=>(f64::from(0.6_f32),f64::from(1.8_f32)),Origin::Cow=>(f64::from(0.9_f32),f64::from(1.4_f32))};
+    let h=width/2.;([x-h,y,z-h],[x+h,y+height,z+h])
+}
+fn broad(f:crate::pearl_kinematics::Flight,min:[f64;3],max:[f64;3])->bool{
+    let p=f.position;let d=f.motion;let lo=[p[0]-0.125,p[1],p[2]-0.125];let hi=[p[0]+0.125,p[1]+0.25,p[2]+0.125];
+    (0..3).all(|i|hi[i]+d[i].max(0.)+1.>min[i]&&lo[i]+d[i].min(0.)-1.<max[i])
+}
+/// Caller already established a resident solid block cutoff on the
+/// same segment; 1.0 means no earlier block. No dimension transitions,
+/// vehicles, hanging entities, player self-hit or unloaded cells.
+pub fn pick(f:crate::pearl_kinematics::Flight,targets:&[Target],cutoff:f64)->Pick{
+    if !f.position.iter().chain(f.motion.iter()).all(|x|x.is_finite())||!(0.0..=1.0).contains(&cutoff)||targets.len()>2{return Pick::Refuse;}
+    let mut nearest:Option<(f64,u64)>=None;
+    for target in targets{
+        let Some(rec)=target.record()else{return Pick::Refuse;};
+        let(min,max)=java_box(target);if !broad(f,min,max){continue;}
+        let min:[f64;3]=std::array::from_fn(|i|min[i]-PICK_MARGIN);
+        let max:[f64;3]=std::array::from_fn(|i|max[i]+PICK_MARGIN);
+        if (0..3).all(|i|f.position[i]>=min[i]-AMBIGUITY&&f.position[i]<=max[i]+AMBIGUITY){return Pick::Refuse;}
+        let mut entry=f64::NEG_INFINITY;let mut exit=f64::INFINITY;
+        for i in 0..3{
+            let p=f.position[i];let d=f.motion[i];
+            if d.abs()<1e-12{
+                if p<min[i]-AMBIGUITY||p>max[i]+AMBIGUITY{entry=f64::INFINITY;break;}
+                if (p-min[i]).abs()<AMBIGUITY||(p-max[i]).abs()<AMBIGUITY{return Pick::Refuse;}
+            }else{
+                let a=(min[i]-p)/d;let b=(max[i]-p)/d;entry=entry.max(a.min(b));exit=exit.min(a.max(b));
+            }
+        }
+        if entry>exit+AMBIGUITY||exit< -AMBIGUITY||entry>cutoff+AMBIGUITY{continue;}
+        // Tangency, exact endpoint and near block tie are not admitted.
+        if entry<=AMBIGUITY||entry>=cutoff-AMBIGUITY||(entry-exit).abs()<=AMBIGUITY{return Pick::Refuse;}
+        match nearest{
+            Some((best,_)) if (entry-best).abs()<=AMBIGUITY=>return Pick::Refuse,
+            Some((best,_)) if entry>=best=>{},
+            _=>nearest=Some((entry,rec.id)),
+        }
+    }
+    nearest.map_or(Pick::None,|(_,id)|Pick::Hit(id))
+}
+#[cfg(test)]
+mod collision_test{
+    use super::*;use crate::pearl_kinematics::Flight;
+    #[test]
+    fn snowball_target_qa_java_margin_order_and_boundary_refusal(){
+        let make=|o,x,z|Target::new(o,Vec3::new(x,81.,z),0.,true).unwrap();
+        let targets=[make(Origin::Blaze,8.5,6.5),make(Origin::Cow,10.5,9.5)];
+        let f=|z|Flight::new([2.5,82.4,z],[10.,0.,0.]).unwrap();
+        assert_eq!(pick(f(6.5),&targets,1.),Pick::Hit(Origin::Blaze.id()));
+        assert_eq!(pick(f(7.09),&targets,1.),Pick::Hit(Origin::Blaze.id()));
+        // TechCraft Blaze half-width .35 would wrongly hit this ray;
+        // Java .6 width plus .3f margin must miss.
+        assert_eq!(pick(f(7.12),&targets,1.),Pick::None);
+        assert_eq!(pick(f(10.24),&targets,1.),Pick::Hit(Origin::Cow.id()));
+        assert_eq!(pick(f(10.27),&targets,1.),Pick::None);
+        assert_eq!(pick(f(6.5),&targets,0.4),Pick::None);
+        let cut=(8.5-f64::from(0.6_f32)/2.-PICK_MARGIN-2.5)/10.;
+        assert_eq!(pick(f(6.5),&targets,cut),Pick::Refuse);
+        assert_eq!(pick(Flight::new([8.5,82.4,6.5],[1.,0.,0.]).unwrap(),&targets,1.),Pick::Refuse);
+        let ordered=[make(Origin::Cow,10.5,6.5),make(Origin::Blaze,8.5,6.5)];
+        assert_eq!(pick(f(6.5),&ordered,1.),Pick::Hit(Origin::Blaze.id()));
+        let tied=[make(Origin::Blaze,8.5,6.5),make(Origin::Cow,8.65,6.5)];
+        assert_eq!(pick(f(6.5),&tied,1.),Pick::Refuse);
+        println!("SNOWBALL_TARGET_COLLISION_QA_OK blaze_exact_width=1 cow_exact_width=1 margin_hit=2 margin_miss=2 nearer=1 block_first=1 tied_refused=2 inside_refused=1");
+    }
+}

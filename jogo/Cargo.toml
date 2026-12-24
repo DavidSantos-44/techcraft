@@ -26,6 +26,7 @@ qa-player-snowball-flight = ["qa-player-snowball-core"]
 qa-player-snowball-runtime = ["qa-player-snowball-flight", "render"]
 qa-player-snowball-damage = ["qa-player-snowball-core"]
 qa-player-snowball-target = ["qa-player-snowball-flight","qa-player-snowball-damage"]
+qa-player-snowball-target-runtime = ["qa-player-snowball-target","qa-player-snowball-runtime"]
 # Exact local end-grain faces; old atlas prefix and raw block IDs unchanged.
 qa-local-log-ends = []
 # Approximate Muse natural birch/nests: explicit disposable QA only.

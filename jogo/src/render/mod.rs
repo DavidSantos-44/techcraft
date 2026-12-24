@@ -14735,6 +14735,8 @@ impl App {
         self.pearl_qa_vertices(&mut out,view);
         #[cfg(feature="qa-player-snowball-runtime")]
         self.snowball_qa_vertices(&mut out,view);
+        #[cfg(feature="qa-player-snowball-target-runtime")]
+        self.snowball_target_vertices(&mut out,view);
         // Dimensão final: estrelas fixas ao redor da câmera, chefe e
         // feixes de cura dos cristais vivos até ele.
         if self.world.dimension == Dimension::Final {
@@ -25879,6 +25881,7 @@ fn eyeblossom_row_app_farm_cadence_mesh_and_reopen(){
 #[cfg(feature="qa-pearl-runtime")] pub use pearl_qa_app::pearl_process_probe;
 #[cfg(feature="qa-player-snowball-runtime")] mod snowball_qa_app;
 #[cfg(feature="qa-player-snowball-runtime")] pub use snowball_qa_app::snowball_process_probe;
+#[cfg(feature="qa-player-snowball-target-runtime")] pub use snowball_qa_app::snowball_target_process_probe;
 
 #[cfg(test)]
 mod qa_pearl_expiry {

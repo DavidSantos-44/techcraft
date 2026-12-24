@@ -15,7 +15,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: jogo
@@ -33,6 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo +stable test --locked --features qa-player-snowball-target --lib snowball_target_qa -- --nocapture --test-threads=1 2>&1 | tee target.log
+          grep -F 'SNOWBALL_TARGET_COLLISION_QA_OK blaze_exact_width=1 cow_exact_width=1 margin_hit=2 margin_miss=2 nearer=1 block_first=1 tied_refused=2 inside_refused=1' target.log
           grep -F 'SNOWBALL_TARGET_CARRIER_QA_OK origins=2 ids=2 hp_blaze3=1 hp_cow0=1 motion=2 hurt7=2 timestamp=2 reopens=2 window_reset=2 owner_reset=2 tick_reset=2 post_reopen_full3=1 mixed_sbq1=1 ordinary_refused=2 downgrade_exact=2 corrupt_refused=8 foreign_refused=1 duplicate_claim_refused=1 duplicate_identity_refused=1 bad_pose_refused=1' target.log
       - name: predecessor flight and actual Mob damage regressions
         run: |
@@ -41,3 +42,15 @@ jobs:
           cargo +stable test --locked --features qa-player-snowball-target --lib damage_window -- --nocapture --test-threads=1
       - name: Common feature off
         run: cargo +stable check --locked --lib
+
+      - name: Build actual target process and both disposable scenes
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_BUILD_JOBS: '2'
+        run: |
+          cargo +stable build --locked --features qa-player-snowball-target-runtime --bin jogo-voxel-david
+          cargo +stable build --locked --features qa-player-snowball-target --example qa_snowball_scene --example qa_snowball_target_scene
+      - name: Old block-only actual entry remains exact
+        run: python scripts/Test-SnowballRuntime.py target/debug
+      - name: Actual signed target process and nested save
+        run: python scripts/Test-SnowballTargetRuntime.py target/debug
