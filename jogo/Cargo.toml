@@ -39,7 +39,13 @@ name = "qa_rod_runtime_stage"
 path = "examples/qa_rod_runtime_stage.rs"
 required-features = ["qa-rod-runtime-room"]
 
+[[example]]
+name = "qa_snowball_scene"
+path = "examples/qa_snowball_scene.rs"
+required-features = ["qa-player-snowball-runtime"]
+
 [features]
+qa-mesh-ordered-bitset = []
 # Dedicated authenticated QA scene; no common world activation.
 qa-golem-repair = []
 qa-item-components-live = []

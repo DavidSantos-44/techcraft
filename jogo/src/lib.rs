@@ -264,3 +264,6 @@ pub mod player_snowball_qa;
 
 #[cfg(feature="qa-player-snowball-flight")]
 pub mod snowball_flight_qa;
+
+#[cfg(test)]
+mod mesh_bitset_dense_qa;

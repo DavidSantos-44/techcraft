@@ -1,4 +1,4 @@
-param([switch]$CheckOnly, [switch]$PrepararSemAbrir, [switch]$MundoNovo, [switch]$NascentesPiloto, [switch]$MalhaAB, [switch]$ProvarProcesso, [switch]$CortadorQA)
+param([switch]$CheckOnly, [switch]$PrepararSemAbrir, [switch]$MundoNovo, [switch]$NascentesPiloto, [switch]$MalhaAB, [switch]$ProvarProcesso, [switch]$CortadorQA, [switch]$MalhaBitsetAB)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Liga-Raiz-Geral.ps1')
 Clear-GeralLaunchRoot
@@ -163,13 +163,13 @@ function Try-Prepare-Ship([string]$Tool, [string]$Java, [string]$QaRoot) {
 try {
     if($ProvarProcesso){Assert-GeralProcessProof $PSScriptRoot; if($CheckOnly -or $PrepararSemAbrir){throw "Prova exige caminho real."}}
     Get-ChildItem Env:|Where-Object {$_.Name -like 'TECHCRAFT_QA_*'}|ForEach-Object {Remove-Item -LiteralPath ("Env:" + $_.Name)}
-    $malhaFlags=@('TECHCRAFT_MALHA_PARCIAL','TECHCRAFT_ENTITY_FACE_ARRAY','TECHCRAFT_PERF_HUD_EXATO','TECHCRAFT_PERF_VISIBLE_QUEUE','TECHCRAFT_PERF_FRUSTUM_MASK','TECHCRAFT_QA_MALHA_AB_ROOT','TECHCRAFT_QA_MALHA_AB_MODE')
+    $malhaFlags=@('TECHCRAFT_MALHA_PARCIAL','TECHCRAFT_ENTITY_FACE_ARRAY','TECHCRAFT_PERF_HUD_EXATO','TECHCRAFT_PERF_VISIBLE_QUEUE','TECHCRAFT_PERF_FRUSTUM_MASK','TECHCRAFT_QA_MALHA_AB_ROOT','TECHCRAFT_QA_MALHA_AB_MODE','TECHCRAFT_QA_MESH_BITSET','TECHCRAFT_QA_MESH_BITSET_ROOT')
     foreach ($flag in $malhaFlags) { Remove-Item -LiteralPath ("Env:" + $flag) -ErrorAction SilentlyContinue }
-    if (-not $MalhaAB) {
+    if (-not ($MalhaAB -or $MalhaBitsetAB)) {
         if (@($malhaFlags | Where-Object {Test-Path -LiteralPath ("Env:" + $_)}).Count -ne 0) { throw 'Malha parcial herdada fora da bancada.' }
         if ($PrepararSemAbrir) { Write-Output 'GENERAL_MESH_OPTIN_CLEAN_OK' }
     }
-    if (@(@($MundoNovo,$NascentesPiloto,$MalhaAB,$CortadorQA) | Where-Object {$_}).Count -gt 1) { throw "Escolha um modo de mundo por vez." }
+    if (@(@($MundoNovo,$NascentesPiloto,$MalhaAB,$CortadorQA,$MalhaBitsetAB) | Where-Object {$_}).Count -gt 1) { throw "Escolha um modo de mundo por vez." }
     if($CortadorQA){
         $exe=Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe'
         $root=Geral-Real (Join-Path $PSScriptRoot 'qa-cortador-pedra') $true
@@ -247,7 +247,24 @@ try {
     $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } elseif ($MundoNovo) { Resolve-EndJava $exe } else { Resolve-Java }
     if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly -and -not $MundoNovo) { $java = Resolve-Java }
     if (-not $java) { throw 'Nenhum JAR local de Minecraft Java foi encontrado.' }
-    if (@(@($MundoNovo,$NascentesPiloto,$MalhaAB) | Where-Object {$_}).Count -gt 1) { throw "Escolha um modo de mundo por vez." }
+    if (@(@($MundoNovo,$NascentesPiloto,$MalhaAB,$MalhaBitsetAB) | Where-Object {$_}).Count -gt 1) { throw "Escolha um modo de mundo por vez." }
+    if ($MalhaBitsetAB) {
+        $helper=Join-Path $PSScriptRoot 'Jogar-Malha-Bitset-AB.ps1'
+        $prep=Join-Path $PSScriptRoot 'Preparar-Malha-AB.exe'
+        $manifest=Geral-Manifest $PSScriptRoot $exe
+        if($manifest.tipo -cne 'previa-geral-31' -or $manifest.qa_mesh_bitset_ab -isnot [bool] -or -not $manifest.qa_mesh_bitset_ab){throw 'B0/B1 exige capability Geral31.'}
+        Assert-GeralHelper $PSScriptRoot $helper 'malha_bitset_helper_sha256' $manifest
+        Assert-GeralHelper $PSScriptRoot $prep 'malha_preparador_sha256' $manifest
+        if ($CheckOnly) { Write-Output 'GENERAL_MESH_BITSET_AB_PREFLIGHT_OK'; exit 0 }
+        if ($PrepararSemAbrir) {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $helper -GameExe $exe -SceneExe $prep -JavaJar $java -PrepararSemAbrir
+        } elseif($ProvarProcesso) {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $helper -GameExe $exe -SceneExe $prep -JavaJar $java -ProvarProcesso
+        } else {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $helper -GameExe $exe -SceneExe $prep -JavaJar $java
+        }
+        exit $LASTEXITCODE
+    }
     if ($MalhaAB) {
         $helper=Join-Path $PSScriptRoot 'Jogar-Malha-AB.ps1'
         $prep=Join-Path $PSScriptRoot 'Preparar-Malha-AB.exe'

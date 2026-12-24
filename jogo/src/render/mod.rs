@@ -26323,3 +26323,5 @@ pub use feather_runtime_room_app::rod_room_prepare;
 mod rod_runtime_room_app;
 #[cfg(feature="qa-rod-runtime-room")]
 pub use rod_runtime_room_app::rod_room_process_probe;
+
+#[cfg(test)] mod mesh_bitset_app_qa;

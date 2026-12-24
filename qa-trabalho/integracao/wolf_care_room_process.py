@@ -50,6 +50,7 @@ def main():
     ap.add_argument("--stage-exe", required=True, type=Path)
     ap.add_argument("--source", required=True)
     ap.add_argument("--rod-scope", action="store_true")
+    ap.add_argument("--snowball-scope", action="store_true")
     args = ap.parse_args()
     assert len(args.source) == 40 and all(c in "0123456789abcdef" for c in args.source)
     source_exe, prep = args.exe.resolve(strict=True), args.stage_exe.resolve(strict=True)
@@ -80,6 +81,7 @@ def main():
                      "qa-pearl-clock", "qa-mansao-nativa", "qa-reparo-golem",
                      "qa-agouro-compartilhado", "qa-feather-falling")
         if args.rod_scope: slugs += ("qa-rod-fishing",)
+        if args.snowball_scope: slugs += ("qa-bola-de-neve",)
         for slug in slugs:
             d = root / "mundos" / slug
             write(d / "meta.cfg", "selector fixture only\n")
@@ -101,6 +103,9 @@ def main():
             markers["qa-rod-root.txt"]="TECHCRAFT QA ROD ROOT 1\n"
             markers["mundos/qa-rod-fishing/qa-rod-room.txt"]="TECHCRAFT QA ROD ROOM 1\nseed=291212\n"
             write(root / "mundos/qa-rod-fishing/LEIA-TESTE.txt","selector fixture only\n")
+        if args.snowball_scope:
+            markers["qa-snowball-root.txt"]="TECHCRAFT QA SNOWBALL ROOT 1\n"
+            markers["mundos/qa-bola-de-neve/qa-snowball-world.txt"]="TECHCRAFT QA SNOWBALL ROOM 1\n"
         for rel, data in markers.items():
             write(root / rel, data)
         manifest = package / "previa-manifesto.json"
@@ -108,6 +113,7 @@ def main():
                  "sha256_qa": sha(exe), "qa_golem_repair": True, "qa_omen_app": True,
                  "qa_feather_room": True, "qa_wolf_care": True}
         if args.rod_scope: ident["qa_rod_room"]=True
+        if args.snowball_scope: ident["qa_snowball_room"]=True
         write(manifest, json.dumps(ident))
         write(root / "techcraft-geral-root.txt",
               f"TECHCRAFT GERAL ROOT 1\nmode=T\ntipo=previa-geral-31\nsource={args.source}\nexe_sha256={sha(exe)}\nrelative=qa-end-nativo")

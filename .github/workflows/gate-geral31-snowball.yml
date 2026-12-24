@@ -58,7 +58,7 @@ jobs:
           if($out -cnotcontains 'GERAL31_SNOWBALL_COMBINED_STAGE_OK worlds=11 files=40 added=42 capabilities=6 refusals=12 source_unchanged=2 synthetic_binary=1 package=0'){throw 'Snowball consolidated stage exact contract'}
       - name: Ordinary and C binaries remain feature-off
         run: |
-          cargo +stable check --locked --lib --features qa-local-log-ends,qa-stonecutter-runtime
+          cargo +stable check --locked --all-targets --features qa-local-log-ends,qa-stonecutter-runtime
           if($LASTEXITCODE -ne 0){throw 'C feature-off build'}
-          cargo +stable check --locked --lib
+          cargo +stable check --locked --all-targets
           if($LASTEXITCODE -ne 0){throw 'ordinary feature-off build'}

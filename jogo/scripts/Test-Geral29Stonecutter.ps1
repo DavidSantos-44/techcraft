@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Bins,[switch]$Golem,[switch]$Omen,[switch]$Feather)
+param([Parameter(Mandatory=$true)][string]$Bins,[switch]$Golem,[switch]$Omen,[switch]$Feather,[string]$FixtureOut)
 $ErrorActionPreference='Stop'
 $pkg=Join-Path ([IO.Path]::GetTempPath()) ('tc-geral29-stc-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $pkg|Out-Null;$pkg=(Resolve-Path $pkg).Path
@@ -164,5 +164,10 @@ Clear-Profile
 Push-Location $pkg
 try{$rows=@(& $stc '--techcraft-launch-root-check' 2>&1);$s=$LASTEXITCODE;$rows|ForEach-Object {Write-Host $_};if($s -ne 0 -or -not ($rows -cmatch 'STONECUTTER_RUNTIME_ROOT_OK active=0 item=0 block=0 recipe=0')){throw 'third normal off'}}finally{Pop-Location}
 if((Geral-WorldSnapshot $main) -cne $mainBefore){throw 'old T worlds changed'}
+if($FixtureOut){
+    if(Test-Path -LiteralPath $FixtureOut){throw 'Stonecutter fixture output must be new'}
+    Copy-Item -LiteralPath $jar -Destination $FixtureOut
+    if((Get-FileHash -LiteralPath $FixtureOut).Hash.ToLowerInvariant() -cne $jarHash){throw 'Synthetic C fixture copy changed'}
+}
 Write-Output 'GENERAL29_STONECUTTER_CONSOLIDATED_OK launcher_C=1 third_hash=1 T_main=1 N=1 S=1 M_A=1 M_B=1 normal_off=1 cross_exe_refused=4 cross_modes_refused=4 scene_marker_refused=1 duplicate_hash_refused=1 local_missing_refused=1 main_worlds_unchanged=1 legacy_backup=1 local_unchanged=1'
 $global:LASTEXITCODE=0
