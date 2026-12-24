@@ -11588,7 +11588,10 @@ impl App {
                     let by_player=player_arrow;
                     let advancement_player=by_player&&projectile.origin==crate::endgame::ProjectileOrigin::Player;
                     use crate::bow::ArrowEvent;
-                    #[cfg(feature="qa-cidade-ancestral")]
+                    // Java DamageSource.getSourcePosition reads the
+                    // direct arrow position before AbstractArrow.tick
+                    // advances it after contact. Never infer source from
+                    // reverse velocity (grazing hits can disagree).
                     let inicio_flecha=projectile.pos;
                     let event=if player_arrow{
                         crate::bow::step_player_arrow_with_targets(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
@@ -11679,7 +11682,7 @@ impl App {
                             debug_assert!(!by_player);
                             // A block is not a hostile mob: no difficulty
                             // multiplier and no player ownership/XP.
-                            if self.try_shield_block(projectile.vel*-1.,damage){
+                            if self.try_shield_block(inicio_flecha-self.player.pos,damage){
                                 self.observe_qa_advancement(crate::advancement::Event::ShieldProjectileBlocked);
                                 let direction=projectile.vel.normalized();
                                 projectile.pos=projectile.pos-direction*0.06;
@@ -11687,7 +11690,7 @@ impl App {
                                 projectile.age=0.;projectile.lifetime=1.;
                                 self.endgame.projectiles.push(projectile);
                             }else{
-                                let (applied,_)=self.survival.damage_reduced(damage,&self.items);
+                                let (applied,_)=self.survival.damage_reduced_direct_arrow(damage,&self.items);
                                 if applied>0.{
                                     if let Some(e)=projectile.arrow_effect{crate::alchemy::apply_arrow_effect_to_player(&mut self.survival,e);}
                                     self.player.knockback=self.player.knockback+Vec3::new(projectile.vel.x,0.,projectile.vel.z).normalized()*1.8;
@@ -11919,14 +11922,14 @@ impl App {
                         println!("Bola de fogo: -{applied:.0} de vida ({:.0}/20)", self.survival.health);
                     }
                     (ProjectileKind::SkeletonArrow, ProjectileEvent::HitPlayer) => {
-                        if self.try_shield_block(projectile.vel * -1.0, self.hostile_damage(projectile.damage)) {
+                        if self.try_shield_block(before-self.player.pos, self.hostile_damage(projectile.damage)) {
                             self.observe_qa_advancement(crate::advancement::Event::ShieldProjectileBlocked);
                             if projectile.deflect_skeleton_arrow() {
                                 self.endgame.projectiles.push(projectile);
                             }
                             continue;
                         }
-                        let (applied, _) = self.survival.damage_reduced(
+                        let (applied, _) = self.survival.damage_reduced_direct_arrow(
                             self.hostile_damage(projectile.damage), &self.items,
                         );
                         if applied > 0.0 {
@@ -25772,6 +25775,7 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+#[cfg(test)] mod direct_arrow_combat_qa;
 #[cfg(feature="qa-husk-fresh-evidence")] mod husk_fresh_qa;
 
 #[cfg(feature="qa-cidade-ancestral")]

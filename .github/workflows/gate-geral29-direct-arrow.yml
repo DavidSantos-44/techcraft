@@ -1,0 +1,37 @@
+name: TechCraft QA - Geral29 direct arrow regression
+on:
+  push:
+    branches: ['dot/qa-geral29-arrow-next']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-local-log-ends'
+jobs:
+  exact:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Both direct arrow origins exact real App tests in combined QA
+        run: cargo +stable test --locked --features $env:FEATURE_SET --lib direct_arrow_combat -- --nocapture --test-threads=1
+      - name: Real direct arrow also without Astra scopes
+        run: cargo +stable test --locked --features render,experimental-jukebox-loot,qa-local-log-ends --lib direct_arrow_combat -- --nocapture --test-threads=1
+      - name: Existing physical shield and advancement tests
+        run: cargo +stable test --locked --features $env:FEATURE_SET --lib advancement_shield_real_arrows_melee_refused_and_reopen -- --nocapture --test-threads=1
+      - name: Common renderer compile
+        run: cargo +stable check --locked --features render,qa-local-log-ends --all-targets

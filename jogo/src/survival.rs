@@ -462,6 +462,17 @@ impl SurvivalState {
         (applied, died)
     }
 
+    /// Positive, already accepted direct arrow damage. Java 1.21.1
+    /// equipment damage is int(max(1, raw/4)); preserve the legacy
+    /// reduction/Unbreaking implementation and all other sources.
+    pub(crate) fn damage_reduced_direct_arrow(&mut self, amount:f32, registry:&ItemRegistry)->(f32,bool){
+        if self.mode.is_creative()||!amount.is_finite()||amount<=0.||self.is_dead(){return (0.,false);}
+        let applied=amount*self.damage_factor_for(amount,registry);
+        self.wear_armor_points((amount/4.).max(1.) as u16);
+        let died=self.damage(applied);
+        (applied,died)
+    }
+
     /// Gasta durabilidade da armadura por um golpe recebido.
     pub fn wear_armor(&mut self, amount: f32, _registry: &ItemRegistry) {
         if self.mode.is_creative() || amount <= 0.0 {
@@ -469,6 +480,9 @@ impl SurvivalState {
         }
         // Clássico aproximado: 1 de durabilidade a cada 4 de dano.
         let wear = (amount / 4.0).floor() as u16;
+        self.wear_armor_points(wear);
+    }
+    fn wear_armor_points(&mut self, wear:u16){
         if wear == 0 {
             return;
         }
