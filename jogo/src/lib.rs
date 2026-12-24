@@ -212,3 +212,6 @@ pub mod armor_stand;
 pub mod flower_pot;
 pub mod barrel;
 pub mod note_block;
+
+#[cfg(feature="qa-player-snowball-core")]
+pub mod player_snowball_qa;

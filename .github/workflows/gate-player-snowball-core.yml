@@ -1,0 +1,39 @@
+name: TechCraft QA - native player snowball core
+on:
+  push:
+    branches: ['dot/qa-player-snowball-core']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact player snowball launch inventory and shared physics
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked --features qa-player-snowball-core --lib snowball_qa -- --nocapture --test-threads=1 2>&1 | tee snowball.log
+          grep -F 'PLAYER_SNOWBALL_LAUNCH_CORE_OK survival2=1 creative1=1 no_cooldown=1 named_copy=1 exact_anchor=1 air_inherit=1 invalid_refused=1 wrong_item=1' snowball.log
+          grep -F 'PLAYER_SNOWBALL_FLIGHT_CORE_OK air=1 water=1 left_owner_once=1 blaze3=1 zero4=1 event3=1 discard=1' snowball.log
+      - name: Common feature off and shared pearl physics remain unchanged
+        run: cargo +stable check --locked --lib
