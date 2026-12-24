@@ -2270,6 +2270,46 @@ impl ItemName {
     }
 }
 
+/// QA-only compact value. The private bytes cannot be constructed by normal
+/// game code. [tag, level/amplifier, lure, reserved]; all-zero is empty.
+#[cfg(feature="qa-item-components-live")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ItemComponents([u8;4]);
+
+#[cfg(feature="qa-item-components-live")]
+impl ItemComponents {
+    pub const EMPTY:Self=Self([0;4]);
+    pub fn is_empty(self)->bool {self==Self::EMPTY}
+    #[cfg(test)]
+    pub(crate) fn attach(stack:ItemStack,tag:u8,a:u8,b:u8,items:&ItemRegistry)->Option<ItemStack>{
+        if !persistable_stack(stack,items)||stack.trim.is_some()||stack.shulker_box.is_some()
+            ||stack.hive_payload.is_some()||stack.fish_bucket_health.is_some(){return None;}
+        let valid=match tag {
+            1=>(1..=4).contains(&a)&&b==0&&stack.count==1&&stack.durability.is_some()
+                &&items.get(stack.item).and_then(|d|d.armor).is_some_and(|d|d.slot==ArmorSlot::Boots)
+                &&stack.enchants.iter().all(|(e,_)|matches!(e,crate::enchant::Enchantment::Protection|crate::enchant::Enchantment::Unbreaking)),
+            2=>stack.item==ITEM_FISHING_ROD&&stack.count==1&&stack.durability.is_some()
+                &&a<=3&&b<=3&&(a!=0||b!=0)&&stack.enchants.iter().all(|(e,_)|e==crate::enchant::Enchantment::Unbreaking),
+            #[cfg(feature="qa-camaras")]
+            3=>stack.item==crate::camara_desafio::PRESSAGIO&&a<=4&&b==0&&stack.durability.is_none()&&stack.enchants.is_empty(),
+            _=>false,
+        };
+        if !valid{return None;}
+        COMPONENT_QA_STARTED.store(true,std::sync::atomic::Ordering::SeqCst);
+        Some(ItemStack{components:Self([tag,a,b,0]),..stack})
+    }
+}
+/// Monotonic test-process barrier. A typed value can be copied to any
+/// carrier; until persistence exists no save may occur in this process.
+/// Test launched alone. No environment switch, no runtime constructor.
+#[cfg(all(test,feature="qa-item-components-live"))]
+static COMPONENT_QA_STARTED:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+#[cfg(feature="qa-item-components-live")]
+pub(crate) fn component_qa_save_blocked()->bool {
+    #[cfg(test)] {return COMPONENT_QA_STARTED.load(std::sync::atomic::Ordering::SeqCst);}
+    #[cfg(not(test))] false
+}
+
 /// Uma pilha de itens num slot. `durability` só existe para ferramenta
 /// (None = item comum; a pilha de ferramenta é sempre de 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2286,16 +2326,20 @@ pub struct ItemStack {
     pub shulker_box: Option<crate::shulker_box::BoxId>,
     pub hive_payload:Option<crate::hive_bundle::HiveBundleId>,
     pub fish_bucket_health:Option<crate::cod::BucketFishHealth>,
+    #[cfg(feature="qa-item-components-live")]
+    pub components:ItemComponents,
 }
 
 impl ItemStack {
     pub fn new(registry: &ItemRegistry, item: ItemId, count: u8) -> Self {
         let durability = registry.get(item).and_then(ItemDef::max_durability);
-        Self { item, count, durability, enchants: EnchantSet::new(), name: None, trim: None, shulker_box: None, hive_payload:None, fish_bucket_health:None }
+        Self { item, count, durability, enchants: EnchantSet::new(), name: None, trim: None, shulker_box: None, hive_payload:None, fish_bucket_health:None, #[cfg(feature="qa-item-components-live")] components:ItemComponents::EMPTY }
     }
 
     /// Mesmos dados do item, sem comparar quantidade ou espaço disponível.
     fn stackable_with(&self, other: &Self) -> bool {
+        #[cfg(feature="qa-item-components-live")]
+        if self.components!=other.components{return false;}
         self.item == other.item
             && self.item != ITEM_SHULKER_BOX
             && self.shulker_box.is_none() && other.shulker_box.is_none()
@@ -2318,6 +2362,8 @@ impl ItemStack {
 
 /// Regra comum dos slots persistidos fora do inventário legado.
 pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bool {
+    #[cfg(feature="qa-item-components-live")]
+    if !stack.components.is_empty(){return false;}
     let Some(def) = registry.get(stack.item) else { return false; };
     let durable = match stack.durability {
         None => true, // preserva pilhas legadas sem desgaste explícito
@@ -2643,4 +2689,22 @@ pub(crate) fn analog_stack_weight(stack: ItemStack, items: &ItemRegistry) -> u32
 
 pub(crate) fn inventory_analog_signal(weight: u32, slots: u32) -> u8 {
     if weight == 0 { 0 } else { (1 + 14 * weight / (slots * 64)) as u8 }
+}
+
+#[cfg(test)]
+#[test]
+fn item_components_live_empty_legacy_exact(){
+    let registry=ItemRegistry::new();
+    let mut state=crate::survival::SurvivalState::new();
+    state.inventory.slots[0]=Some(ItemStack::new(&registry,ITEM_FISHING_ROD,1));
+    state.inventory.slots[1]=Some(ItemStack::new(&registry,ITEM_IRON_BOOTS,1));
+    #[cfg(feature="qa-item-components-live")]
+    assert!(state.inventory.slots[0].unwrap().components.is_empty());
+    let p=crate::math::Vec3::new(8.,81.,8.);
+    let player=crate::save::PlayerSave::new(p,0.,0.,p,state);
+    let world=crate::world::World::new(42);
+    let bytes=crate::save::game_to_bytes(&world,Some(&player),&std::collections::HashMap::new());
+    assert!(crate::save::game_from_bytes(&bytes).is_ok());
+    println!("ITEM_COMPONENT_EMPTY_BYTES {} {}",bytes.len(),crate::updater::sha256_hex(&bytes));
+    println!("ITEM_COMPONENT_LAYOUT {}",std::mem::size_of::<ItemStack>());
 }

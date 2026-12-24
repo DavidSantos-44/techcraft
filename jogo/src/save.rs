@@ -739,6 +739,8 @@ pub fn world_to_bytes(world: &World) -> Vec<u8> {
 /// Slot no formato v5: item, quantidade, durabilidade, encantamentos
 /// empacotados e nome da bigorna.
 fn write_slot(out: &mut Vec<u8>, slot: Option<ItemStack>) {
+    #[cfg(feature="qa-item-components-live")]
+    assert!(slot.is_none_or(|s|s.components.is_empty()),"component QA cannot encode a legacy slot");
     match slot {
         None => {
             out.extend_from_slice(&0u16.to_le_bytes());
@@ -1115,6 +1117,8 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     weather: &Weather,
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
+    #[cfg(feature="qa-item-components-live")]
+    if crate::item::component_qa_save_blocked(){return Vec::new();}
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None,false);
     wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,player,extras,others), world,player,extras,others),world,player,extras,others),world,player,extras,others),world,player,extras,others)
 }
@@ -1319,6 +1323,8 @@ fn game_to_bytes_with_discoveries_inner(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave, packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
+    #[cfg(feature="qa-item-components-live")]
+    if crate::item::component_qa_save_blocked(){return Err(SaveError::CorruptChunk);}
     validate_live_hives_mode(packed,Some(player),world,extras,others)?;
     let encoded=if progress.known.is_empty() && progress.criteria.is_empty() { None }
         else { Some(progress.encode().ok_or(SaveError::CorruptChunk)?) };
@@ -3423,6 +3429,8 @@ impl<'a> Reader<'a> {
             shulker_box: None,
             hive_payload,
             fish_bucket_health,
+            #[cfg(feature="qa-item-components-live")]
+            components:crate::item::ItemComponents::EMPTY,
         }))
     }
     fn amounts(&mut self) -> Result<Vec<(ItemId, u32)>, SaveError> {
@@ -5777,6 +5785,8 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 }
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-item-components-live")]
+    if crate::item::component_qa_save_blocked(){return Err(SaveError::CorruptChunk);}
     if crate::block::qa_redstone_block_enabled()&&save_version_of(bytes)==Some(redstone_block_profile::VERSION){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-hidden-effects")]
     if save_version_of(bytes)==Some(SAVE_VERSION_HIDDEN_EFFECTS){game_from_bytes(bytes)?;}
@@ -5791,6 +5801,8 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
 }
 
 fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-item-components-live")]
+    if crate::item::component_qa_save_blocked(){return Err(SaveError::CorruptChunk);}
     use std::fs::{File, OpenOptions};
     use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 

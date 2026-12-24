@@ -1,0 +1,50 @@
+name: "TechCraft QA: live typed item values (no persistence)"
+on:
+  push:
+    branches: ['dot/qa-item-component-value']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    env:
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Empty legacy bytes and layout with feature absent
+        run: |
+          $out=@(cargo +stable test --locked --lib --features qa-camaras item_components_live_empty_legacy_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          $digest=@($out -cmatch '^ITEM_COMPONENT_EMPTY_BYTES ')
+          $size=@($out -cmatch '^ITEM_COMPONENT_LAYOUT ')
+          if($status -ne 0 -or $digest.Count -ne 1 -or $size.Count -ne 1){throw 'legacy reference'}
+          @($digest[0],$size[0])|Set-Content -Encoding ascii "$env:RUNNER_TEMP/component-reference.txt"
+      - name: Empty bytes, feature present; real App movement in fresh process
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,qa-camaras,qa-item-components-live item_components_live_empty_legacy_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          $digest=@($out -cmatch '^ITEM_COMPONENT_EMPTY_BYTES ')
+          $size=@($out -cmatch '^ITEM_COMPONENT_LAYOUT ')
+          $reference=Get-Content "$env:RUNNER_TEMP/component-reference.txt"
+          if($status -ne 0 -or $digest.Count -ne 1 -or $size.Count -ne 1 -or $digest[0] -cne $reference[0]){throw 'empty bytes changed'}
+          $old=[int]($reference[1].Split(' ')[1]);$new=[int]($size[0].Split(' ')[1])
+          if($new -lt $old -or $new -gt ($old+4)){throw 'component layout grew more than four bytes'}
+          $out=@(cargo +stable test --locked --lib --features render,qa-camaras,qa-item-components-live item_components_live_app_isolated -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ITEM_COMPONENT_LIVE_APP_QA_OK feather=4 rod=15 omen=2 split=1 merge=1 swap=1 q=1 pickup=1 dropper_ui=1 app_save_refused=1 legacy_vec_refused=1 disk_unchanged=1 nested_refused=1 field_bytes=4')){throw 'live typed carrier'}

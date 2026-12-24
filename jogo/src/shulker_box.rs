@@ -208,6 +208,8 @@ pub(crate) fn valid_contents(stack: ItemStack, items: &ItemRegistry) -> bool {
 /// The V36/V37/V105 optional archives cannot certify fish or TRM1.
 /// Share this preflight between transfers, archive collection and decoding.
 pub(crate) fn optional_contents_supported(stack:ItemStack)->bool{
+    #[cfg(feature="qa-item-components-live")]
+    if !stack.components.is_empty(){return false;}
     stack.trim.is_none()&&stack.fish_bucket_health.is_none()&&stack.item!=crate::item::ITEM_SALMON_BUCKET&&stack.item!=crate::item::ITEM_PUFFERFISH_BUCKET&&stack.item!=crate::item::ITEM_TROPICAL_FISH_BUCKET&&stack.item!=crate::item::ITEM_REDSTONE_BLOCK
 }
 pub(crate) fn valid_optional_contents(stack:ItemStack,items:&ItemRegistry)->bool{

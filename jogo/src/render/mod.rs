@@ -10751,6 +10751,8 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-item-components-live")]
+        if crate::item::component_qa_save_blocked(){return false;}
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
@@ -25722,3 +25724,6 @@ mod cave_vine_app_tests;
 
 #[cfg(feature="qa-cidade-ancestral")]
 mod cidade;
+
+#[cfg(all(test,feature="qa-item-components-live",feature="qa-camaras"))]
+mod item_components_live_qa;
