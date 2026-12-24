@@ -2295,6 +2295,45 @@ impl Gfx {
 
 // ---- aplicação ----
 
+#[cfg(all(test,feature="experimental-natural-springs"))]
+struct QaArrivalState {
+    identity:crate::spring_runtime::Identity,
+    world_epoch:u64,
+    serial:u64,
+    stamped:bool,
+    target:Option<ChunkPos>,
+    lane:crate::spring_arrival_txn_qa::Lane,
+    costs:Vec<f64>,
+    captures:Vec<f64>,
+    commits:Vec<f64>,
+    profiles:Vec<crate::spring_arrival_txn_qa::CommitProfile>,
+    callbacks:Vec<f64>,
+    staged:usize,
+    stale:usize,
+    cancelled:usize,
+    completed:usize,
+    departure_enabled:bool,
+    departure_lane:crate::spring_departure_txn_qa::DepartureLane,
+    departure_target:Option<ChunkPos>,
+    departures:usize,
+    departure_cancelled:usize,
+    departure_stale:usize,
+    departure_costs:Vec<f64>,
+    departure_captures:Vec<f64>,
+    departure_commits:Vec<f64>,
+    departure_workers:Vec<f64>,
+}
+#[cfg(all(test,feature="experimental-natural-springs"))]
+impl QaArrivalState {
+    fn new(identity:crate::spring_runtime::Identity,world_epoch:u64)->Self{
+        Self{identity,world_epoch,serial:0,stamped:false,target:None,lane:crate::spring_arrival_txn_qa::Lane::Idle,
+            costs:Vec::new(),captures:Vec::new(),commits:Vec::new(),profiles:Vec::new(),callbacks:Vec::new(),staged:0,stale:0,cancelled:0,completed:0,departure_enabled:false,
+            departure_lane:crate::spring_departure_txn_qa::DepartureLane::Idle,departure_target:None,
+            departures:0,departure_cancelled:0,departure_stale:0,departure_costs:Vec::new(),departure_captures:Vec::new(),departure_commits:Vec::new(),departure_workers:Vec::new()}
+    }
+    fn busy(&self)->bool{self.lane.busy()||self.departure_lane.busy()}
+}
+
 struct App {
     gfx: Option<Gfx>,
     /// Erro fatal de inicializacao (janela/GPU) para o main mostrar de
@@ -2524,6 +2563,8 @@ struct App {
     /// Época do streaming: sobe em toda troca de dimensão/load para
     /// descartar geração/mesh em voo da dimensão anterior.
     stream_epoch: u64,
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    qa_arrival:Option<QaArrivalState>,
     /// Resultados de meshing prontos esperando orçamento de upload.
     mesh_ready: VecDeque<MeshJobResult>,
     #[cfg(feature = "experimental-mesh-sections-app")]
@@ -2837,6 +2878,8 @@ impl App {
             mesh_version: HashMap::new(),
             mesh_next_seq: 0,
             stream_epoch: 0,
+            #[cfg(all(test,feature="experimental-natural-springs"))]
+            qa_arrival:None,
             mesh_ready: VecDeque::new(),
             #[cfg(feature = "experimental-mesh-sections-app")]
             mesh_partial: None,
@@ -2998,7 +3041,16 @@ impl App {
         let room=if self.world.dimension==Dimension::Overworld {
             self.generation.spring_room().map_or(room,|limit|room.min(limit))
         }else{room};
+        #[cfg(all(test,feature="experimental-natural-springs"))]
+        let room=if self.qa_arrival.as_ref().is_some_and(|q|q.busy()){0}else{room};
         let plan = self.streamer.plan(&mut self.world, center, room);
+        #[cfg(all(test,feature="experimental-natural-springs"))]
+        if let Some(q)=&mut self.qa_arrival{
+            if q.target.is_some_and(|p|plan.cancelled.contains(&p)){q.lane.cancel();q.target=None;q.cancelled+=1;}
+            if q.departure_target.is_some_and(|p|self.streamer.qa_departure_pending()!=Some(p)){
+                q.departure_lane.cancel();q.departure_target=None;q.departure_cancelled+=1;
+            }
+        }
         #[cfg(feature="experimental-natural-springs")]
         if self.world.dimension==Dimension::Overworld&&self.generation.has_spring(){
             for &pos in &plan.cancelled{self.generation.cancel_spring(pos);}
@@ -3066,6 +3118,16 @@ impl App {
     /// reserva de upload/snapshot. Custo real de cada inserção
     /// (relight indivisível) é medido e reportado ao orçamento.
     fn insert_ready(&mut self, budget: &mut FrameBudget) -> usize {
+        #[cfg(all(test,feature="experimental-natural-springs"))]
+        if self.qa_arrival.as_ref().is_some_and(|q|q.lane.busy()){
+            if !budget.allow(StreamQueue::Insert){return 0;}
+            return self.qa_advance_arrival(budget);
+        }
+        #[cfg(all(test,feature="experimental-natural-springs"))]
+        if self.qa_arrival.as_ref().is_some_and(|q|q.departure_enabled&&(q.departure_lane.busy()||self.streamer.qa_departure_pending().is_some())){
+            if budget.allow(StreamQueue::Insert){self.qa_advance_departure(budget);}
+            return 0;
+        }
         let mut inserted = 0;
         let mut discarded = 0;
         while inserted < self.config.insert_budget && budget.allow(StreamQueue::Insert) {
@@ -3085,6 +3147,23 @@ impl App {
                         (d,s,c)
                     }
                     Some(StreamGeneration::Spring(Event::Ready(c))) if self.world.dimension==Dimension::Overworld=>{
+                        #[cfg(all(test,feature="experimental-natural-springs"))]
+                        if let Some(q)=&mut self.qa_arrival{
+                            let t=Instant::now();let pos=c.pos;
+                            if q.world_epoch!=self.stream_epoch||q.identity.seed!=self.world.seed||q.serial==u64::MAX{
+                                self.streamer.defer_load(pos,true);
+                            }else{
+                                q.serial+=1;
+                                let accepted=if q.stamped{q.lane.submit_stamped(q.identity,q.serial,&self.world,&self.streamer,c)}
+                                    else{q.lane.submit(q.identity,q.serial,&self.world,&self.streamer,c)};
+                                if accepted{
+                                    q.target=Some(pos);q.staged+=1;
+                                }else{self.streamer.retry_load(pos);q.stale+=1;}
+                            }
+                            let ms=t.elapsed().as_secs_f64()*1000.;if q.costs.len()<4096{q.costs.push(ms);}
+                            budget.spend(StreamQueue::Insert,ms as f32);
+                            return inserted;
+                        }
                         (Dimension::Overworld,self.world.seed,c)
                     }
                     Some(StreamGeneration::Spring(event))=>{
@@ -3139,6 +3218,100 @@ impl App {
             // Pedido cancelado (jogador foi embora): descarta o chunk.
         }
         inserted
+    }
+
+
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    fn qa_advance_arrival(&mut self,budget:&mut FrameBudget)->usize{
+        let frame=Instant::now();let mut ready=None;let mut attempted_commit=false;
+        {
+            let q=self.qa_arrival.as_mut().unwrap();
+            if q.world_epoch!=self.stream_epoch||q.identity.seed!=self.world.seed||self.world.dimension!=Dimension::Overworld{
+                q.lane.cancel();q.target=None;
+            }
+            let capture=q.lane.capturing();let t=Instant::now();q.lane.advance(&self.world);
+            if capture&&q.captures.len()<4096{q.captures.push(t.elapsed().as_secs_f64()*1000.);}
+            if let Some(stage)=q.lane.take(){
+                if let Some(pos)=q.target.take(){
+                    attempted_commit=true;
+                    let (ok,profile)=stage.commit_profiled(q.identity,q.serial,&mut self.world,&mut self.streamer);
+                    if q.profiles.len()<4096{q.profiles.push(profile);}
+                    if ok{
+                        q.completed+=1;ready=Some(pos);
+                    }else{q.stale+=1;self.streamer.retry_load(pos);}
+                }
+            }
+        }
+        let callback_start=Instant::now();
+        if let Some(pos)=ready{
+            // Os MESMOS consumidores da chegada normal, agora após a
+            // publicação atômica World + Streamer. Nenhum chamado Pending.
+            assert!(self.world.contains_chunk(pos)&&self.streamer.is_active(pos));
+            self.check_block_support_on_arrival(pos);
+            if let Some(profile)=&self.city_profile {
+                profile.accept_sentries(pos,&self.world,&mut self.endgame);
+            }
+            self.falling.loaded(&self.world,pos);
+            self.horses.spawn_chunk(&self.world,pos);
+            self.campfire_view.load(&self.world,pos);
+            self.cod.spawn_chunk(&self.world,pos);
+            self.fluids.notify_chunk_border(&self.world,pos);
+            self.carts.refresh_detector_chunk(&self.world,pos);
+            self.flush_cart_detectors();
+            self.redstone.revalidate_detector_chunk(&self.world,pos);
+            self.redstone.revalidate_powered_rails(&self.world,pos);
+            self.queue_chunk_and_neighbors(pos);
+        }
+        let ms=frame.elapsed().as_secs_f64()*1000.;
+        let q=self.qa_arrival.as_mut().unwrap();if q.costs.len()<4096{q.costs.push(ms);}
+        if attempted_commit&&q.commits.len()<4096{q.commits.push(ms);}
+        if ready.is_some()&&q.callbacks.len()<4096{q.callbacks.push(callback_start.elapsed().as_secs_f64()*1000.);}
+        budget.spend(StreamQueue::Insert,ms as f32);
+        usize::from(ready.is_some())
+    }
+
+
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    fn qa_advance_departure(&mut self,budget:&mut FrameBudget){
+        let frame=Instant::now();let mut removed=None;let mut attempted=false;
+        {
+            let q=self.qa_arrival.as_mut().unwrap();
+            assert!(!q.lane.busy(),"um worker compartilhado chegada/saída");
+            if q.world_epoch!=self.stream_epoch||q.identity.seed!=self.world.seed||self.world.dimension!=Dimension::Overworld{
+                q.departure_lane.cancel();q.departure_target=None;
+            }
+            if !q.departure_lane.busy(){
+                if let Some(pos)=self.streamer.qa_departure_pending(){
+                    // Não consome Ready de geração enquanto existe
+                    // saída retida. Só submit QA stamped, sem fallback.
+                    if q.stamped&&q.world_epoch==self.stream_epoch&&q.identity.seed==self.world.seed&&self.world.dimension==Dimension::Overworld&&q.serial!=u64::MAX{
+                        q.serial+=1;let t=Instant::now();
+                        if q.departure_lane.submit_stamped(q.identity,q.serial,&self.world,&self.streamer,pos){q.departure_target=Some(pos);}
+                        if q.departure_captures.len()<4096{q.departure_captures.push(t.elapsed().as_secs_f64()*1000.);}
+                    }
+                }
+            }else{
+                let capture=q.departure_lane.capturing();let t=Instant::now();q.departure_lane.advance(&self.world);
+                if capture&&q.departure_captures.len()<4096{q.departure_captures.push(t.elapsed().as_secs_f64()*1000.);}
+                if let Some(stage)=q.departure_lane.take(){
+                    if let Some(pos)=q.departure_target.take(){
+                        attempted=true;if q.departure_workers.len()<4096{q.departure_workers.push(stage.worker_ms);}
+                        let (ok,_)=stage.commit_profiled(q.identity,q.serial,&mut self.world,&mut self.streamer);
+                        if ok{q.departures+=1;removed=Some(pos);}else{q.departure_stale+=1;}
+                    }
+                }
+            }
+        }
+        if let Some(pos)=removed{
+            // Outros callbacks de unload já aconteceram ao sair do
+            // ativo. Só agora a ausência e a luz final existem.
+            assert!(!self.world.contains_chunk(pos)&&!self.streamer.is_active(pos));
+            self.queue_chunk_and_neighbors(pos);
+        }
+        let ms=frame.elapsed().as_secs_f64()*1000.;let q=self.qa_arrival.as_mut().unwrap();
+        if q.departure_costs.len()<4096{q.departure_costs.push(ms);}
+        if attempted&&q.departure_commits.len()<4096{q.departure_commits.push(ms);}
+        budget.spend(StreamQueue::Insert,ms as f32);
     }
 
     fn queue_chunk_and_neighbors(&mut self, pos: ChunkPos) {
@@ -8964,6 +9137,8 @@ impl App {
         self.fishing_use_elapsed = None;
         self.campfire_view.clear();
         self.falling.suspend_all();
+        #[cfg(all(test,feature="experimental-natural-springs"))]
+        if let Some(q)=&mut self.qa_arrival{q.lane.cancel();q.target=None;q.departure_lane.cancel();q.departure_target=None;}
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
         #[cfg(feature = "experimental-mesh-sections-app")]
         if let Some(state)=&mut self.mesh_partial {state.gate.reset_epoch(self.stream_epoch);}
@@ -14584,6 +14759,8 @@ impl ApplicationHandler for App {
                     let insert_eligible = self.generation.in_flight() > 0;
                     #[cfg(feature="experimental-natural-springs")]
                     let insert_eligible = self.generation.has_stream_work();
+                    #[cfg(all(test,feature="experimental-natural-springs"))]
+                    let insert_eligible=insert_eligible||self.qa_arrival.as_ref().is_some_and(|q|q.busy()||(q.departure_enabled&&self.streamer.qa_departure_pending().is_some()));
                     let eligible = [
                         insert_eligible,
                         !self.mesh_ready.is_empty(),

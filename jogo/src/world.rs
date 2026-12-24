@@ -863,6 +863,42 @@ impl World {
         self.register_end_city_arrival(pos);
     }
 
+    /// QA-only: publica chunk e canais finais preparados e validados
+    /// pela transação de chegada. Nenhuma fase parcial é exposta.
+    #[cfg(test)]
+    pub(crate) fn qa_publish_arrival_light(&mut self,chunk:Chunk,mut lights:Vec<(ChunkPos,(Vec<u8>,Vec<u8>))>)->bool{
+        let pos=chunk.pos;
+        if self.dimension!=Dimension::Overworld||self.end_city_plan.is_some()||self.contains_chunk(pos){return false;}
+        let affected=[pos.offset(1,0),pos.offset(-1,0),pos.offset(0,1),pos.offset(0,-1)];
+        if affected.iter().filter(|&&p|self.contains_chunk(p)).count()!=lights.len(){return false;}
+        let mut seen=HashSet::new();
+        for (p,(sky,block)) in &lights{
+            let Some(c)=self.chunk(*p)else{return false;};
+            if !affected.contains(p)||!seen.insert(*p)||sky.len()!=c.blocks().len()||block.len()!=c.blocks().len(){return false;}
+        }
+        for (p,light) in &mut lights{
+            self.chunks.get_mut(p).unwrap().exchange_light(light);self.bump_external_light_revision(*p);
+        }
+        self.replace_observer_chunk(&chunk);self.chunks.insert(pos,chunk);self.bump_external_light_revision(pos);
+        true
+    }
+
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_publish_departure_light(&mut self,pos:ChunkPos,mut lights:Vec<(ChunkPos,(Vec<u8>,Vec<u8>))>)->bool{
+        if self.dimension!=Dimension::Overworld||self.chunk(pos).is_none_or(|c|c.edited){return false;}
+        let affected=[pos.offset(1,0),pos.offset(-1,0),pos.offset(0,1),pos.offset(0,-1)];
+        if affected.iter().filter(|&&p|self.contains_chunk(p)).count()!=lights.len(){return false;}
+        let mut seen=HashSet::new();
+        for (p,(sky,block)) in &lights{
+            let Some(c)=self.chunk(*p)else{return false;};
+            if !affected.contains(p)||!seen.insert(*p)||sky.len()!=c.blocks().len()||block.len()!=c.blocks().len(){return false;}
+        }
+        for (p,light) in &mut lights{
+            self.chunks.get_mut(p).unwrap().exchange_light(light);self.bump_external_light_revision(*p);
+        }
+        assert!(self.remove_chunk(pos).is_some());true
+    }
+
     /// Insere vários chunks de uma vez com um único relight da união das
     /// áreas. Inserir um a um relightava os mesmos vizinhos repetidos
     /// (4 chunks vizinhos = 20 relights de chunk; em lote, ~8).
@@ -1064,6 +1100,13 @@ impl World {
         true
     }
 
+    /// Intrínseco igual à fase1 de relight global: exclui TODO vizinho
+    /// cardinal. Ausente e excluído respondem o mesmo ambiente.
+    #[cfg(test)]
+    pub(crate) fn qa_intrinsic_light(&self,pos:ChunkPos)->Option<(Vec<u8>,Vec<u8>)>{
+        let group=HashSet::from([pos,pos.offset(1,0),pos.offset(-1,0),pos.offset(0,1),pos.offset(0,-1)]);
+        self.relight_chunk_phase1(pos,&group)
+    }
     pub(crate) fn external_light_epoch(&self) -> u64 {
         self.next_light_revision
     }

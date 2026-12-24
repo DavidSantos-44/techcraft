@@ -270,6 +270,12 @@ pub struct ChunkStreamer {
     pending: VecDeque<ChunkPos>,
     #[cfg(feature="experimental-natural-springs")]
     deferred:Option<DeferredLoads>,
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    qa_hold_departures:bool,
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    qa_departure:Option<ChunkPos>,
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    qa_reactivated:Option<ChunkPos>,
 }
 
 impl ChunkStreamer {
@@ -283,7 +289,23 @@ impl ChunkStreamer {
             pending: VecDeque::new(),
             #[cfg(feature="experimental-natural-springs")]
             deferred:None,
+            #[cfg(all(test,feature="experimental-natural-springs"))]
+            qa_hold_departures:false,
+            #[cfg(all(test,feature="experimental-natural-springs"))]
+            qa_departure:None,
+            #[cfg(all(test,feature="experimental-natural-springs"))]
+            qa_reactivated:None,
         }
+    }
+
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_hold_departures(&mut self){self.qa_hold_departures=true;}
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_departure_pending(&self)->Option<ChunkPos>{self.qa_departure}
+    #[cfg(all(test,feature="experimental-natural-springs"))]
+    pub(crate) fn qa_finish_departure(&mut self,pos:ChunkPos)->bool{
+        if self.qa_departure!=Some(pos)||self.active.contains(&pos){return false;}
+        self.qa_departure=None;self.center=None;true
     }
 
     pub fn config(&self) -> StreamConfig {
@@ -403,14 +425,41 @@ impl ChunkStreamer {
         center: ChunkPos,
     ) -> (Vec<ChunkPos>, Vec<ChunkPos>) {
         let limit = self.config.radius + self.config.unload_margin;
+        #[cfg(all(test,feature="experimental-natural-springs"))]
+        let qa_reentered=self.qa_hold_departures&&self.qa_departure.is_some_and(|p|p.chebyshev(center)<=self.config.radius);
+        #[cfg(all(test,feature="experimental-natural-springs"))]
+        if self.qa_hold_departures{
+            if let Some(p)=self.qa_departure{
+                // Se o jogador voltou ou se tornou editado, o residente
+                // é autoritativo. Reconstrução ativa via plan.loaded.
+                if p.chebyshev(center)<=self.config.radius||world.chunk(p).is_none_or(|c|c.edited){
+                    if p.chebyshev(center)<=self.config.radius&&world.contains_chunk(p)&&self.active.insert(p){
+                        // Reentrada de residente válido não compete com
+                        // orçamento de geração (worker cancelando pode
+                        // ainda estar ocupado e room=0).
+                        self.qa_reactivated=Some(p);
+                    }
+                    self.qa_departure=None;self.center=None;
+                }
+            }
+        }
         let leaving: Vec<ChunkPos> = self
             .active
             .iter()
             .copied()
             .filter(|p| p.chebyshev(center) > limit)
             .collect();
+        #[cfg(all(test,feature="experimental-natural-springs"))]
+        let leaving=if self.qa_hold_departures{let mut ordered=leaving;ordered.sort_unstable();ordered}else{leaving};
         let mut unloaded = Vec::new();
         for pos in leaving {
+            #[cfg(all(test,feature="experimental-natural-springs"))]
+            if self.qa_hold_departures&&world.chunk(pos).is_some_and(|c|!c.edited){
+                // Um único não editado retido até luz final. Outros
+                // saem em frames seguintes; nenhum novo load enquanto retido.
+                if qa_reentered||self.qa_departure.is_some(){continue;}
+                self.qa_departure=Some(pos);self.active.remove(&pos);unloaded.push(pos);continue;
+            }
             self.active.remove(&pos);
             unloaded.push(pos);
             let edited = world.chunk(pos).map(|c| c.edited).unwrap_or(false);
@@ -465,7 +514,11 @@ impl ChunkStreamer {
     pub fn plan(&mut self, world: &mut World, center: ChunkPos, max_requests: usize) -> StreamPlan {
         let (unloaded, cancelled) = self.housekeeping(world, center);
         let mut plan = StreamPlan { unloaded, cancelled, ..Default::default() };
+        #[cfg(all(test,feature="experimental-natural-springs"))]
+        if let Some(p)=self.qa_reactivated.take(){plan.loaded.push(p);}
         let mut budget = max_requests;
+        #[cfg(all(test,feature="experimental-natural-springs"))]
+        if self.qa_hold_departures&&self.qa_departure.is_some(){budget=0;}
         while budget > 0 {
             let Some(pos) = self.pending.pop_front() else { break };
             if self.active.contains(&pos)

@@ -1,0 +1,86 @@
+name: "TechCraft QA: c706 staged arrival/departure, guardas e matriz152"
+on:
+  push:
+    branches: ['dot/qa-c706-stamped-provider-app']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  TECHCRAFT_QA_LIGHT_CLOSURE: 'off'
+  CARGO_BUILD_JOBS: 1
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+jobs:
+  c706:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cache: techcraft-windows
+          - os: ubuntu-latest
+            cache: techcraft-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: ${{ matrix.cache }}
+          save-if: 'false'
+      - name: Guardas App c706 com features reais
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          $out=@(cargo +stable test --locked --release --features $features --lib provider_pending -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw 'Guardas App c706 falharam'}
+          foreach($marker in @('SPRING_PENDING_UNIFIED_APP_OK','SPRING_PENDING_INTERACTION_OK','SPRING_PENDING_TREE_APP_OK','SPRING_PENDING_MOVEMENT_APP_OK','SPRING_PENDING_BONEMEAL_APP_OK','SPRING_PENDING_VEHICLE_APP_OK')){if(-not ($out -cmatch $marker)){throw "Marcador ausente: $marker"}}
+      - name: Stamp mutadores, negativos e A/B denso
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          $out=@(cargo +stable test --locked --release --features $features --lib qa_raw_stamp_fork_and_all_metadata -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_RAW_STAMP_OK')){throw 'Stamp c706 recusado'}
+          $out=@(cargo +stable test --locked --release --features $features --lib canonical_stamp_stale_metadata_clone_fork_replace_edit_save -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_STAMP_STALE_OK')){throw 'Stale c706 recusado'}
+          $out=@(cargo +stable test --locked --release --features $features --lib canonical_stamp_arrival_departure_ab -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_STAMP_AB_OK arrival_pairs=10 departure_pairs=10 exact=1')){throw 'A/B c706 recusado'}
+      - name: App real staged chegada e saída compartilhadas
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          $out=@(cargo +stable test --locked --release --features $features --lib certified_stamped_arrival_app_pending_commit_cancel_and_resident -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_ARRIVAL_APP_OK') -or -not ($out -cmatch 'SPRING_STAMP_APP_BUDGET stamped=true')){throw 'Chegada c706 recusada'}
+          $out=@(cargo +stable test --locked --release --features $features --lib certified_stamp_app_arrival_departure_shared_reentry_room_zero -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_SHARED_APP_ARRIVAL_DEPARTURE_OK')){throw 'Ida/volta c706 recusada'}
+      - name: Matriz152 RED e GREEN no mesmo build c706
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          $out=@(cargo +stable test --locked --release --features $features --lib seed7_issue152_legacy_and_canonical_matrix -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'SPRING_RELIGHT_MATRIX_OK canonical=true cases=55 ok=55 light=0 other=0')){throw 'Matriz c706 recusada'}
+      - name: Controles comuns sem provider e App comum
+        run: |
+          cargo +stable test --locked --release --test dot_agua_java_empurrao --test dot_voo_streaming --test criativo_mouse_voo --test dot_farinha --test dot_barco --test dot_carrinho --test dot_cavalo
+          if($LASTEXITCODE -ne 0){throw 'Comportamento comum regressou'}
+          cargo +stable check --locked --lib --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'App comum regressou'}
