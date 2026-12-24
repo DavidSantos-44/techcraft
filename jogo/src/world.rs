@@ -73,6 +73,7 @@ fn light_faces(chunk: &Chunk, group: &HashSet<ChunkPos>) -> LightBorders {
 }
 
 pub struct World {
+    #[cfg(feature="qa-masmorra")] pub masmorra:crate::masmorra::Estado,
     /// Seed de geração **desta** dimensão (derivada da seed base).
     pub seed: u64,
     /// Qual dimensão este mundo é (principal ou infernal).
@@ -147,6 +148,8 @@ impl World {
     /// Mundo de uma dimensão, com a seed derivada da seed base.
     pub fn new_dimension(base_seed: u64, dimension: Dimension) -> Self {
         Self {
+            #[cfg(feature="qa-masmorra")]
+            masmorra:Default::default(),
             seed: dimension.seed_for(base_seed),
             dimension,
             registry: BlockRegistry::new(),
@@ -1357,6 +1360,7 @@ impl World {
     }
 
     fn replace_observer_chunk(&mut self,chunk:&Chunk){
+        #[cfg(feature="qa-masmorra")] self.masmorra.indexar(chunk);
         if let Some(old)=self.chunks.get(&chunk.pos){
             if !self.observers.is_empty(){
                 for (p,_) in crate::observer::positions(old){self.observers.remove(p);}
@@ -1395,6 +1399,7 @@ impl World {
         let cp = ChunkPos::from_world(p.x, p.z);
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
+        #[cfg(feature="qa-masmorra")] self.masmorra.editar(p,old,id);
         chunk.edited = true;
         self.dispensers.edit(p,old,id);
         self.observer_edit(p,old,id);
@@ -1444,6 +1449,7 @@ impl World {
         let cp = ChunkPos::from_world(p.x, p.z);
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
+        #[cfg(feature="qa-masmorra")] self.masmorra.editar(p,old,id);
         chunk.edited = true;
         self.dispensers.edit(p,old,id);
         self.observer_edit(p,old,id);

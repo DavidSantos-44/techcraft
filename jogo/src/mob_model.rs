@@ -2645,3 +2645,13 @@ fn stray_original_clothing_dilation_and_layers(){
     assert_eq!(parts[13].pivot,parts[6].pivot);
     println!("STRAY_MODEL_OK body=7 clothing=7 dilation=0.25 hat=0.75");
 }
+
+#[cfg(feature="qa-masmorra")]
+pub(crate) fn peixe_prata(t:f32)->[MobPart;5]{
+    std::array::from_fn(|i|{
+        let z=i as f32-2.;
+        let w=4.-z.abs();
+        let x=(t*15.+z).sin()*0.6;
+        MobPart::bx(x,0.,z*1.45,w,w,1.5,crate::texture::TILE_IRON_BLOCK,crate::texture::TILE_STONE)
+    })
+}

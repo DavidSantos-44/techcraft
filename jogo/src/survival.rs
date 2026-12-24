@@ -1190,6 +1190,12 @@ pub fn block_drops_with(
     explosion_radius: Option<f32>,
     has_entity: bool,
 ) -> Vec<ItemStack> {
+    #[cfg(feature="qa-masmorra")]
+    if crate::masmorra::infestacao(block).is_some(){
+        return if held.is_some_and(|s|s.enchants.level(crate::enchant::Enchantment::SilkTouch)>0){
+            vec![ItemStack::new(registry,crate::item::ItemId(block.0),1)]
+        }else{Vec::new()};
+    }
     if crate::block::cake_bites(block).is_some() {
         return Vec::new();
     }
