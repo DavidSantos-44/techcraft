@@ -1080,6 +1080,9 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
         }
     }
     b.put(cx, base_y + 3, cz, LANTERN_HANGING);
+    // Sino da vila (cerco, porte PR #156) no canto da praca:
+    // botao direito destaca os invasores perto (cerco.rs).
+    b.put(cx + 2, base_y + 1, cz + 2, crate::cerco::BLOCO_SINO);
     b.put(cx, base_y + 5, cz, style.roof_slab());
 
     // Postes de lanterna nos cantos da praça (v13).

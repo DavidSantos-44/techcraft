@@ -560,7 +560,7 @@ mod tests {
     #[test]
     fn vela_corda_registros_e_tiles() {
         let blocks = crate::block::BlockRegistry::new();
-        assert_eq!(blocks.len(), crate::fauna_infernal::BLOCO_FUNGO_DISTORCIDO.0 as usize + 1); // até 3500 (fauna infernal; vela/corda até 2220)
+        assert_eq!(blocks.len(), crate::cerco::BLOCO_SINO.0 as usize + 1); // ate 3600 (cerco; fauna 3500; vela/corda até 2220)
         for count in 1..=4u8 {
             for lit in [false, true] {
                 let def = blocks.get(candle_block(count, lit));
@@ -605,7 +605,7 @@ mod tests {
         assert_eq!(crate::texture::TILE_FLOWER_FIRST, 1160);
         assert_eq!(crate::texture::TILE_CAKE_CANDLE, 1171);
         assert_eq!(crate::texture::TILE_VELA_CORDA_LAST, 1171);
-        assert_eq!(crate::texture::atlas_layers(), 1293); // +8 faixa Cidade Ancestral QA (1251..=1258) // +16 jardim pálido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
+        assert_eq!(crate::texture::atlas_layers(), 1296); // +8 faixa Cidade Ancestral QA (1251..=1258) // +16 jardim pálido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
     }
 
     #[test]

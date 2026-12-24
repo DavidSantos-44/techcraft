@@ -73,6 +73,8 @@ fn light_faces(chunk: &Chunk, group: &HashSet<ChunkPos>) -> LightBorders {
 }
 
 pub struct World {
+    /// Cerco à vila (porte PR #156): presságio, ondas, herói.
+    pub cerco: crate::cerco::Estado,
     #[cfg(feature="qa-camaras")]
     pub camaras: crate::camara_desafio::Estado,
     #[cfg(feature="qa-cidade-ancestral")]
@@ -165,6 +167,7 @@ impl World {
     pub fn new_dimension(base_seed: u64, dimension: Dimension) -> Self {
         Self {
             seed: dimension.seed_for(base_seed),
+            cerco: Default::default(),
             dimension,
             registry: BlockRegistry::new(),
             restock_clock: None,
