@@ -1000,7 +1000,7 @@ impl App {
         }
     }
 
-    fn create_world(&mut self) {
+    pub(super) fn create_world(&mut self) {
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active(){self.show_error("CRIAÇÃO BLOQUEADA","A bancada Cortador QA usa apenas o mundo preparado.".into(),ShellScreen::Worlds);return;}
         let name = if self.create_name.trim().is_empty() {

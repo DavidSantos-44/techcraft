@@ -253,3 +253,23 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
 }
+
+#[cfg(all(test,feature="qa-stonecutter-runtime"))]
+#[test]
+fn stonecutter_scope_only_exact_root_and_pair(){
+    let root=std::env::temp_dir().join(format!("tc-stc-auth-{}",std::process::id()));
+    struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    fs::create_dir(&root).unwrap();let _clean=Clean(root.clone());let root=root.canonicalize().unwrap();
+    let world=root.join("mundos/qa-cortador-pedra");fs::create_dir_all(&world).unwrap();
+    fs::write(world.join("meta.cfg"),b"fixture").unwrap();fs::write(world.join("mundo.dvxl"),b"fixture").unwrap();
+    fs::write(root.join("qa-stonecutter-root.txt"),b"TECHCRAFT STONECUTTER QA RUNTIME 1").unwrap();
+    let mk=|flag:Option<&str>,path:Option<&Path>|{
+        let mut env=HashMap::new();if let Some(v)=flag{env.insert(OsString::from(STC_FLAG),OsString::from(v));}
+        if let Some(v)=path{env.insert(OsString::from(STC_ROOT),v.as_os_str().to_owned());}Env(env)
+    };
+    assert!(stonecutter_scope(&mk(Some("1"),Some(&root)),&root));
+    for env in [mk(None,Some(&root)),mk(Some("1"),None),mk(Some("0"),Some(&root)),mk(Some("1"),Some(&world))]{assert!(!stonecutter_scope(&env,&root));}
+    fs::create_dir(root.join("mundos/other")).unwrap();assert!(!stonecutter_scope(&mk(Some("1"),Some(&root)),&root));fs::remove_dir(root.join("mundos/other")).unwrap();
+    fs::remove_file(root.join("qa-stonecutter-root.txt")).unwrap();assert!(!stonecutter_scope(&mk(Some("1"),Some(&root)),&root));
+    println!("STONECUTTER_AUTH_SCOPE_OK exact=1 half_wrong=4 extra=1 missing_marker=1");
+}

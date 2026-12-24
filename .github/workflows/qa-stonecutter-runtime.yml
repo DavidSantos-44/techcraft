@@ -34,9 +34,11 @@ jobs:
           $o=@(cargo test --locked --lib --features render,audio,experimental-hidden-effects,qa-stonecutter-runtime stonecutter_ -- --nocapture --test-threads=1)
           $s=$LASTEXITCODE;$o|Write-Output
           if($s -ne 0 -or -not ($o -cmatch 'STONECUTTER_CARRIERS_APP_OK')){throw 'carrier regression'}
-      - name: Existing root authentication regression
+      - name: Exact optional root capability unit negatives
         run: |
-          cargo test --locked --lib --features qa-stonecutter-runtime launch_root:: -- --nocapture --test-threads=1
+          $o=@(cargo test --locked --lib --features qa-stonecutter-runtime stonecutter_scope_only_exact_root_and_pair -- --nocapture --test-threads=1)
+          $s=$LASTEXITCODE;$o|Write-Output
+          if($s -ne 0 -or -not ($o -cmatch 'STONECUTTER_AUTH_SCOPE_OK exact=1 half_wrong=4 extra=1 missing_marker=1')){throw 'scope test'}
       - name: Combined feature registry and legacy bytes exact without scope
         run: |
           $o=@(cargo test --locked --lib --features qa-camaras,qa-cidade-ancestral,qa-redstone-block,experimental-jukebox,qa-wolf-entity-atlas,qa-stonecutter-runtime stonecutter_preallocation_registry_atlas_legacy_identity -- --nocapture --test-threads=1)

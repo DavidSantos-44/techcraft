@@ -302,13 +302,13 @@ fn stonecutter_station_real_placement_collision_ui_private_reopen(){
 #[cfg(feature="qa-stonecutter-runtime")]
 pub fn stonecutter_process_proof()->Result<(),String>{
     use crate::stonecutter_station_qa as qa;
-    use crate::item::{ITEM_IRON_INGOT,ITEM_STONE,ITEM_WOODEN_PICKAXE};
+    use crate::item::{ITEM_IRON_INGOT,ITEM_STONE,ITEM_WOODEN_PICKAXE,ITEM_STONE_BRICKS};
     if !qa::runtime_active(){return Err("runtime off".into());}
     let (root,_) = crate::launch_root::authenticated_stonecutter_scope().ok_or("auth missing")?;
     let dir=root.join("mundos/qa-cortador-pedra");let path=dir.join("mundo.dvxl");
     let entry=WorldEntry{name:"QA Cortador Pedra".into(),slug:"qa-cortador-pedra".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
     let mut app=App::build(AudioEngine::silent_for_test);
-    app.current_world=Some(entry.clone());app.load_save_in_preview_scope(&path,None)?;
+    app.current_world=Some(entry.clone());app.load_save_from(&path)?;
     app.current_world=Some(entry.clone());app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;
     assert_eq!(app.survival.inventory.count_item(ITEM_IRON_INGOT),8);
     assert_eq!(app.survival.inventory.count_item(ITEM_STONE),24);
@@ -333,13 +333,21 @@ pub fn stonecutter_process_proof()->Result<(),String>{
     assert_eq!(app.survival.inventory.count_item(ITEM_IRON_INGOT),7);assert_eq!(app.survival.inventory.count_item(ITEM_STONE),21);
     app.survival.inventory.selected=4;app.swap_secondary();assert!(app.survival.offhand().is_none());assert_eq!(app.survival.inventory.count_item(qa::ITEM),1);
     app.toggle_mode();assert_eq!(app.survival.mode,GameMode::Survival);
-    assert!(app.create_world_from_menu(&root.join("mundos"),"forbidden",1,GameMode::Survival,None,None,false).is_err());
-    assert!(app.load_save_in_preview_scope(&root.join("foreign/mundo.dvxl"),None).is_err());
+    app.create_world();assert_eq!(app.screen,ShellScreen::Error);assert_eq!(app.error_title,"CRIAÇÃO BLOQUEADA");app.screen=ShellScreen::Playing;app.grabbed=true;
+    assert!(app.load_save_from(&root.join("foreign/mundo.dvxl")).is_err());
     let p=qa::positions()[0];app.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5);app.player.pitch=-std::f32::consts::FRAC_PI_2;app.player.yaw=0.;
     app.use_right(true);assert!(qa::reserved(app.world.get_block(p)));assert_eq!(app.survival.inventory.count_item(qa::ITEM),0);
+    app.use_right(true);assert!(app.stonecutter_qa_open());
+    let cut=app.stonecutter_qa_layout();
+    click(&mut app,cut.inventory[1],false);click(&mut app,cut.input,true);click(&mut app,cut.inventory[1],false);
+    let menu=app.stonecutter_qa.as_ref().unwrap();assert_eq!(menu.station.input.unwrap().count,1);
+    let idx=menu.catalog.for_input(menu.station.input).position(|r|r.stack(&app.items).item==ITEM_STONE_BRICKS).unwrap();
+    click(&mut app,cut.recipes[idx],false);assert_eq!(app.stonecutter_qa.as_ref().unwrap().station.input.unwrap().count,1);
+    click(&mut app,cut.output,false);click(&mut app,cut.inventory[5],false);app.close_ui();
+    assert_eq!(app.survival.inventory.count_item(ITEM_STONE),20);assert_eq!(app.survival.inventory.count_item(ITEM_STONE_BRICKS),1);
     assert!(app.save_game(),"{}",app.error_message);
-    app.load_save_in_preview_scope(&path,None)?;app.current_world=Some(entry.clone());app.eco=None;
-    assert!(qa::reserved(app.world.get_block(p)));
+    app.load_save_from(&path)?;app.current_world=Some(entry.clone());app.eco=None;
+    assert!(qa::reserved(app.world.get_block(p)));assert_eq!(app.survival.inventory.count_item(ITEM_STONE_BRICKS),1);
     app.survival.inventory.selected=2;assert!(app.held_stack().is_some_and(|s|s.item==ITEM_WOODEN_PICKAXE));let durability=app.held_stack().unwrap().durability.unwrap();
     app.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5);app.player.pitch=-std::f32::consts::FRAC_PI_2;app.grabbed=true;app.mouse_left=true;
     for _ in 0..100{app.break_tick(0.05);if app.world.get_block(p).is_air(){break;}}
@@ -347,8 +355,8 @@ pub fn stonecutter_process_proof()->Result<(),String>{
     assert_eq!(app.drops.iter().filter(|d|d.stack.item==qa::ITEM).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
     assert!(app.save_game(),"{}",app.error_message);
     let bytes=std::fs::read(&path).map_err(|e|e.to_string())?;assert!(bytes.starts_with(b"STC1"));assert!(save::game_from_bytes(&bytes[8..bytes.len()-4]).is_err());
-    for _ in 0..2{app.load_save_in_preview_scope(&path,None)?;app.current_world=Some(entry.clone());app.eco=None;assert_eq!(app.drops.iter().filter(|d|d.stack.item==qa::ITEM).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);assert!(app.save_game(),"{}",app.error_message);}
+    for _ in 0..2{app.load_save_from(&path)?;app.current_world=Some(entry.clone());app.eco=None;assert_eq!(app.drops.iter().filter(|d|d.stack.item==qa::ITEM).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);assert!(app.save_game(),"{}",app.error_message);}
     assert!(qa::room_valid(&app.world));assert!(std::fs::read_dir(root.join("mundos")).map_err(|e|e.to_string())?.count()==1);
-    println!("STONECUTTER_PROCESS_APP_OK craft=1 actual_ui=1 placed=1 break=1 wooden_wear=1 ground_reopens=2 raw_refused=1 offhand_refused=2 creative_refused=1 foreign_refused=1 create_refused=1 ordinary_place_refused=2 room=1");
+    println!("STONECUTTER_PROCESS_APP_OK craft=1 actual_ui=1 placed=1 cut=1 break=1 wooden_wear=1 ground_reopens=2 raw_refused=1 offhand_refused=2 creative_refused=1 foreign_refused=1 create_refused=1 ordinary_place_refused=2 room=1");
     Ok(())
 }
