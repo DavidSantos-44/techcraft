@@ -64,7 +64,7 @@ pub fn compute_chunk_light_ambient<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     let pos = chunk.pos.origin();
     let summaries = *chunk.section_summaries();
     let (blocks, sky, block) = chunk.light_parts_mut();
-    compute_light_into(LightTarget { blocks, sky, block }, &summaries, pos, border, ambient_sky, true);
+    compute_light_into::<_,true>(LightTarget { blocks, sky, block }, &summaries, pos, border, ambient_sky, true);
 }
 
 /// Rascunho não altera os vetores visíveis, nem durante o cálculo.
@@ -75,7 +75,7 @@ pub(crate) fn draft_chunk_light<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     let blocks = chunk.blocks();
     let mut sky = vec![0; blocks.len()];
     let mut block = vec![0; blocks.len()];
-    compute_light_into(
+    compute_light_into::<_,true>(
         LightTarget { blocks, sky: &mut sky, block: &mut block },
         chunk.section_summaries(), chunk.pos.origin(), border, ambient_sky, false,
     );
@@ -92,7 +92,7 @@ pub(crate) fn recompute_draft<F: Fn(IVec3) -> (BlockId, u8, u8)>(
         target.0.resize(blocks.len(), 0);
         target.1.resize(blocks.len(), 0);
     }
-    compute_light_into(
+    compute_light_into::<_,true>(
         LightTarget { blocks, sky: &mut target.0, block: &mut target.1 },
         chunk.section_summaries(), chunk.pos.origin(), border, ambient_sky, reset,
     );
@@ -114,7 +114,7 @@ impl LightTarget<'_> {
     fn block_light_mut(&mut self) -> &mut [u8] { self.block }
 }
 
-fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8), const BORDER:bool>(
     mut chunk: LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     (ox, oz): (i32, i32),
@@ -147,7 +147,7 @@ fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     }
 
     seed_emissives(&mut chunk, summaries, &mut block_queue);
-    seed_border(&mut chunk, summaries, ox, oz, &border, &mut sky_queue, &mut block_queue);
+    if BORDER{seed_border(&mut chunk, summaries, ox, oz, &border, &mut sky_queue, &mut block_queue);}
 
     propagate(&mut chunk, &mut sky_queue, true);
     propagate(&mut chunk, &mut block_queue, false);
@@ -505,4 +505,16 @@ pub fn face_brightness(sky: u8, block: u8, daylight: f32) -> [f32; 3] {
         sky_b.max(block_b * 0.82),
         sky_b.max(block_b * 0.58),
     ]
+}
+
+/// QA proof only: intrinsic group excludes ALL cardinals. For sky None
+/// the border returns zero, and ambient Some fills non-opaque with
+/// ambient before border (incoming <= ambient-1), so no seeds are
+/// added. Neither BFS nor any light rule changes.
+#[cfg(all(test,feature="experimental-natural-springs"))]
+pub(crate) fn qa_draft_intrinsic_no_border(chunk:&Chunk,ambient:Option<u8>)->(Vec<u8>,Vec<u8>){
+    let blocks=chunk.blocks();let mut sky=vec![0;blocks.len()];let mut block=vec![0;blocks.len()];
+    compute_light_into::<_,false>(LightTarget{blocks,sky:&mut sky,block:&mut block},chunk.section_summaries(),chunk.pos.origin(),
+        |_:IVec3|->(BlockId,u8,u8){panic!("intrinsic no-border called border")},ambient,false);
+    (sky,block)
 }
