@@ -886,7 +886,7 @@ pub fn prepare_native_end_qa(base_seed:u64)->Option<PreparedNativeEndQa> {
 pub fn prepare_native_end_qa_save(root:&std::path::Path,base_seed:u64)
     -> Result<crate::shell::WorldEntry,Box<dyn std::error::Error>> {
     use crate::{end_city_scene::ship_progression::ship_cabin_pose,math::Vec3,physics::{aabb_collides,Player},
-        recipe_discovery::DiscoverySave,save::{PlayerSave,SaveExtras,save_game_with_discoveries},
+        vanilla_data::recipe_discovery::DiscoverySave,save::{PlayerSave,SaveExtras,save_game_with_discoveries},
         shell::create_world_entry,survival::{GameMode,SurvivalState},weather::Weather};
     use std::{collections::HashMap,io::Write};
     // Never append to a player's existing directory or overwrite a save.
