@@ -3382,6 +3382,7 @@ impl App {
             MobKind::Hoglin => MobVoice::Hoglin,
             MobKind::Zoglin => MobVoice::Zoglin,
             MobKind::Strider => MobVoice::Strider,
+            MobKind::Ravager => MobVoice::Ravager,
         })
     }
 
@@ -3573,6 +3574,27 @@ impl App {
             for (id,n) in self.world.camaras.morte(m.id) {
                 self.drop_stack(ItemStack::new(&self.items,id,n), 1.);
             }
+        }
+        // Cerco: capitao morto pelo jogador fora de invasao da
+        // mau pressagio; devastador da onda derruba o cavaleiro.
+        if killed_by_player
+            && mob.as_ref().is_some_and(|m| m.cerco.capitao)
+            && self.world.cerco.capitao_morto()
+        {
+            println!("Mau pressagio! Entrar numa vila dispara a invasao.");
+        }
+        if kind == MobKind::Ravager
+            && mob.as_ref().is_some_and(|m| m.cerco.onda)
+            && self.world.cerco.invasao.is_some()
+        {
+            let mut cavaleiro = Mob::new(
+                MobKind::Pillager,
+                pos,
+                (pos.x as i64 as u64) ^ 0xCA7A,
+            );
+            cavaleiro.cerco.onda = true;
+            cavaleiro.home_center = self.world.cerco.invasao.map(|r| r.centro);
+            self.mobs.push(cavaleiro);
         }
         if kind==MobKind::Witch {
             let (listener,right)=(self.player.eye(),self.right_vec());
@@ -5706,6 +5728,18 @@ impl App {
         if self.painting_hit(eye,dir,if self.survival.mode.is_creative(){5.}else{3.}).is_some(){return;}
         if self.use_armor_stand_qa(eye,dir,initial_click){return;}
         let hit = raycast(&self.world, eye, dir, 6.0);
+        // Sino da vila (cerco): botao direito destaca invasores.
+        if initial_click && !sneak_pressed(self.mod_keys()) {
+            if let Some(h) = hit.filter(|h| h.id == crate::cerco::BLOCO_SINO) {
+                let pos = Vec3::new(h.block.x as f32 + 0.5, h.block.y as f32, h.block.z as f32 + 0.5);
+                self.world.cerco.tocar_sino(pos, &mut self.mobs);
+                self.play_at_block(
+                    Sound::NoteBlock(crate::note_block::Instrument::Bell, 12),
+                    h.block,
+                );
+                return;
+            }
+        }
         #[cfg(feature="qa-camaras")]
         if initial_click && self.usar_camara(hit) { return; }
         #[cfg(feature="qa-cidade-ancestral")]
@@ -8301,6 +8335,7 @@ impl App {
     /// Abre o comércio com um aldeão (botão direito nele).
     fn open_trade(&mut self, villager_id: u64) {
         self.close_ui();
+        self.trade_session.heroi = self.world.cerco.heroi > 0.0;
         self.trade_open = Some(villager_id);
         debug_assert!(self.trade_session.inputs.iter().all(Option::is_none));
         self.furnace_open = None;
@@ -10846,6 +10881,11 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar esqueletos errantes. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        // Cerco: fotografa invasores vivos p/ o envelope v125.
+        self.world.cerco.snapshot(&self.mobs);
+        for dim in &mut self.inactive {
+            dim.world.cerco.snapshot(&dim.mobs);
+        }
         if !self.world.set_witch_records(&crate::witch::snapshot(&self.mobs))
             || self.inactive.iter_mut().any(|d|!d.world.set_witch_records(&crate::witch::snapshot(&d.mobs))){
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar bruxas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
@@ -12460,6 +12500,50 @@ impl App {
                     println!("Bau de ilha externa por perto: dentro tem elitros e foguetes de papel.");
                 }
             }
+            // Cerco a vila (porte PR #156): dispara com pressagio
+            // ao entrar na vila, avanca ondas, patrulha periodica.
+            if self.world.dimension == Dimension::Overworld
+                && (self.survival.mode == GameMode::Survival
+                    || self.world.cerco.invasao.is_some())
+            {
+                let mut cerco = std::mem::take(&mut self.world.cerco);
+                let evento = cerco.vila(
+                    &self.world,
+                    self.player.pos,
+                    self.settings.difficulty,
+                    &mut self.mobs,
+                );
+                self.world.cerco = cerco;
+                use crate::cerco::Evento;
+                match evento {
+                    Evento::Comecou | Evento::Onda(_) => {
+                        self.audio.play(
+                            Sound::NoteBlock(crate::note_block::Instrument::Bell, 3),
+                            1.0,
+                        );
+                        println!("Invasao! Defenda os aldeoes.");
+                    }
+                    Evento::Vitoria => {
+                        self.audio.play(Sound::LevelUp, 1.0);
+                        println!("Vitoria! Heroi da vila: desconto no comercio.");
+                    }
+                    Evento::Derrota => {
+                        self.audio.play(
+                            Sound::NoteBlock(crate::note_block::Instrument::Bell, 0),
+                            1.0,
+                        );
+                        println!("A vila caiu...");
+                    }
+                    Evento::Nada => {}
+                }
+                if self.survival.mode == GameMode::Survival
+                    && crate::cerco::ondas(self.settings.difficulty) > 0
+                {
+                    let mut cerco = std::mem::take(&mut self.world.cerco);
+                    cerco.patrulhar(&self.world, self.player.pos, &mut self.mobs);
+                    self.world.cerco = cerco;
+                }
+            }
             if report.villagers_spawned > 0 || report.golems_spawned > 0 {
                 println!(
                     "Vila por perto: {} aldeao(oes) e {} golem. Botao direito num aldeao abre o comercio (esmeralda e a moeda).",
@@ -12567,6 +12651,19 @@ impl App {
                 });
             },
         );
+        if self.world.dimension == Dimension::Overworld {
+            self.world.cerco.passo(dt, &mut self.mobs);
+            self.trade_session.heroi = self.world.cerco.heroi > 0.0;
+        }
+        // Plantacao pisoteada pelo devastador quebra sem drop.
+        for cell in outcome.trampled.iter().copied() {
+            if crate::block::is_crop(self.world.get_block(cell)) {
+                self.world.set_block(cell, crate::block::AIR);
+                self.queue_affected(cell);
+                self.redstone.notify(cell);
+                self.fluids.notify(cell);
+            }
+        }
         self.apply_fox_fish_bites(&outcome.fox_fish_bites);
         self.apply_fox_fish_bites(&outcome.bear_fish_bites);
         self.play_witch_actions(&outcome.witch_sounds);
@@ -15032,7 +15129,9 @@ impl App {
             light=[light[0].max(0.95),light[1].max(0.95)];
         }
         let fuse = mob.creeper_fuse_progress();
-        let tint = if mob.brilho_left()>0. && mob.hurt_timer<=0. {
+        let tint = if mob.cerco.brilho > 0.0 && mob.hurt_timer <= 0.0 {
+            [2.0, 1.7, 0.45]
+        } else if mob.brilho_left()>0. && mob.hurt_timer<=0. {
             [1.45, 1.45, 1.45]
         } else if fuse > 0.0 && (fuse * 12.0) as u32 % 2 == 1 {
             [1.70, 1.70, 1.70]
@@ -16382,7 +16481,10 @@ impl ApplicationHandler for App {
                                         .skip(self.trade_session.offset(&data))
                                         .take(crate::merchant::VISIBLE_OFFERS)
                                         .map(|(i,offer)| {
-                                            let cost = effective_cost(&data, i, offer);
+                                            let cost = crate::cerco::preco(
+                                                effective_cost(&data, i, offer),
+                                                self.trade_session.heroi,
+                                            );
                                             let cost_name = self
                                                 .items
                                                 .get(offer.cost_item)
@@ -16889,6 +16991,29 @@ impl ApplicationHandler for App {
                                     "DRAGAO DO VAZIO",
                                     boss.health_fraction(),
                                 ));
+                            }
+                        }
+                    }
+                    // Cerco: barra da invasao ou aviso de pressagio/heroi.
+                    if self.screen == ShellScreen::Playing && !self.ui_open
+                        && self.wither.is_none()
+                        && self.world.dimension == Dimension::Overworld
+                    {
+                        if let Some((nome, valor)) = self.world.cerco.progresso(&self.mobs) {
+                            hud.extend(build_boss_bar(aspect, &nome, valor));
+                        } else {
+                            let aviso = if self.world.cerco.pressagio > 0.0 {
+                                Some("MAU PRESSAGIO")
+                            } else if self.world.cerco.heroi > 0.0 {
+                                Some("HEROI DA VILA")
+                            } else {
+                                None
+                            };
+                            if let Some(texto) = aviso {
+                                crate::hud::push_text_centered(
+                                    &mut hud, texto, 0., 0.96, 0.011, aspect,
+                                    [1., 0.83, 0.27, 1.],
+                                );
                             }
                         }
                     }
