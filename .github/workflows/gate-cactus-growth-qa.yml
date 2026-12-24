@@ -1,7 +1,7 @@
-name: "TechCraft QA: cactus Java 1.21.1 isolated age"
+name: "TechCraft QA: cactus and cane Java 1.21.1 shared isolated age"
 on:
   push:
-    branches: ['dot/qa-cactus-growth-semantic']
+    branches: ['dot/qa-cane-age-shared']
 permissions:
   contents: read
 jobs:
@@ -26,7 +26,7 @@ jobs:
         run: |
           $out=@(cargo +stable run --locked --example qa_cactus_growth)
           $status=$LASTEXITCODE;$out|Write-Output
-          if($status -ne 0 -or -not ($out -cmatch 'CACTUS_QA_GROWTH_OK increments=30 growth=2 max_column=3 parent_resets=2 child_age0=2 max_refusals=32 real_edits=2 age_only_edits=0 extra_chunks=0 native_ids=0') -or -not ($out -cmatch 'CACTUS_QA_REFUSALS_OK fixtures=6 unchanged_age15=6 restored_growth=1 replacement_reset=1 missing_chunk=1 ceiling=1 overflow_guard=1 extra_chunks=0')){throw 'cactus growth'}
+          if($status -ne 0 -or -not ($out -cmatch 'CACTUS_QA_GROWTH_OK increments=30 growth=2 max_column=3 parent_resets=2 child_age0=2 max_refusals=32 real_edits=2 age_only_edits=0 extra_chunks=0 native_ids=0') -or -not ($out -cmatch 'CACTUS_QA_REFUSALS_OK fixtures=6 unchanged_age15=6 restored_growth=1 replacement_reset=1 missing_chunk=1 ceiling=1 overflow_guard=1 extra_chunks=0' ) -or -not ($out -cmatch 'CANE_QA_AGE_OK cases=3 increments=90 growth=6 real_edits=6 age_only_edits=0 max_column=3 support_preserved=3 water_preserved=3 native_ids=0') -or -not ($out -cmatch 'CANE_QA_REFUSED unsupported=6 age_preserved=6 exact_restoration=1 no_frosted_ice_alias=1 replacement_reset=1 missing_chunk=1 extra_chunks=0')){throw 'shared age growth'}
       - name: Common build unchanged
         run: |
           cargo +stable check --locked --lib
