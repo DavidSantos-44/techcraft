@@ -1,0 +1,49 @@
+name: "TechCraft QA: Windows example stack"
+on:
+  push:
+    branches: ['dot/qa-muse-example-stack']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  example:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Verify PE stack and run disposable End preparer
+        run: |
+          cargo +stable build --locked --example dot_qa_entrada_end
+          if($LASTEXITCODE -ne 0){throw 'example build'}
+          $exe=(Get-Item -LiteralPath target/debug/examples/dot_qa_entrada_end.exe).FullName
+          $stream=[IO.File]::OpenRead($exe)
+          $reader=[IO.BinaryReader]::new($stream)
+          try {
+            $stream.Position=0x3c;$pe=$reader.ReadUInt32()
+            $stream.Position=$pe
+            if($reader.ReadUInt32() -ne 0x4550){throw 'invalid PE signature'}
+            $stream.Position=$pe+24
+            if($reader.ReadUInt16() -ne 0x20b){throw 'expected PE32+ x64'}
+            $stream.Position=$pe+24+72
+            $reserve=$reader.ReadUInt64();$commit=$reader.ReadUInt64()
+            if($reserve -ne 8388608){throw "Wrong example stack reserve: $reserve"}
+            Write-Output "EXAMPLE_PE_STACK_OK reserve=$reserve commit=$commit"
+          } finally {$reader.Dispose();$stream.Dispose()}
+          $root=Join-Path $env:RUNNER_TEMP ('tc-entry-example-'+[guid]::NewGuid().ToString('N'))
+          $out=@(& $exe $root)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'QA reabriu com 11 olhos .*12º ativou')){throw 'End example failed'}
+          if(-not (Test-Path -LiteralPath "$root/mundos")){throw 'Disposable save missing'}
