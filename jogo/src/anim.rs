@@ -189,6 +189,21 @@ impl ViewmodelAnim {
     /// `+z` para o olho); rot `[pitch, yaw, roll]` em radianos.
     /// Parado e sem swing sobra só o idle sway sutil (±4 mm).
     pub fn transform(&self) -> ([f32; 3], [f32; 3]) {
+        self.transform_impl(self.swing_progress())
+    }
+
+    /// Gesto de uso da mão, separado do relógio de ataque. O chamador
+    /// aplica apenas enquanto o item que iniciou a animação está ativo.
+    pub(crate) fn transform_item_use(&self, progress: f32) -> ([f32; 3], [f32; 3]) {
+        self.transform_impl(Some(progress.clamp(0.0, 1.0)))
+    }
+
+    /// Movimento de repouso/passo/pouso sem reaplicar o golpe genérico.
+    pub fn transform_without_swing(&self) -> ([f32; 3], [f32; 3]) {
+        self.transform_impl(None)
+    }
+
+    fn transform_impl(&self, swing: Option<f32>) -> ([f32; 3], [f32; 3]) {
         // Idle sway: respiração quase imperceptível, sempre presente.
         let mut ox = (self.time * 0.9).sin() * 0.004;
         let mut oy = (self.time * 1.3 + 1.7).sin() * 0.003;
@@ -207,7 +222,7 @@ impl ViewmodelAnim {
 
         // Swing: arco para baixo/esquerda/frente com envelope senoidal
         // (começa e termina exatamente na pose base).
-        if let Some(t) = self.swing_progress() {
+        if let Some(t) = swing {
             let e = swing_envelope(t);
             // Leve assimetria: o golpe "cai" rápido e volta mais devagar.
             let fall = ease_out_cubic((t * 2.0).min(1.0));
@@ -264,6 +279,21 @@ pub fn crack_stage(progress: f32) -> Option<usize> {
 pub const PARTICLE_CAP_LEVE: usize = 256;
 pub const PARTICLE_CAP_BONITO: usize = 1024;
 pub const PARTICLE_CAP_ULTRA: usize = 2048;
+pub const HEART_PARTICLE_CAP: usize = 32;
+pub const HEART_MAX_LIFE: f32 = 1.15;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeartBurst {
+    Fed,
+    Birth,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ParticleQuad {
+    pub corners: [Vec3; 4],
+    pub normal: Vec3,
+    pub uv: [[f32; 2]; 4],
+}
 
 /// Uma partícula: quadradinho com textura de tile (fragmento de bloco) ou
 /// cor tingida. A casca desenha como billboard ou cubinho de `size` blocos.
@@ -286,6 +316,42 @@ pub struct Particle {
 }
 
 impl Particle {
+    pub fn is_heart(&self) -> bool {
+        self.tile == crate::texture::TILE_HEART_PARTICLE
+    }
+
+    pub fn is_note(&self)->bool{self.tile==crate::texture::TILE_NOTE_PARTICLE}
+
+    /// O sprite permanece de frente para a câmera; UV de textura recortada
+    /// e triângulos CCW [0,1,2] / [0,2,3]. Fragmentos usam o cubo legado.
+    pub fn is_lingering_effect(&self)->bool{
+        self.tile==crate::texture::TILE_LINGERING_PARTICLE_FIRST
+    }
+    pub fn particle_frame_tile(&self)->u16{
+        if self.is_lingering_effect(){crate::texture::TILE_LINGERING_PARTICLE_FIRST+(self.life_frac()*7.).floor().min(7.) as u16}else{self.tile}
+    }
+    pub fn heart_quad(&self, eye: Vec3) -> Option<ParticleQuad> {
+        if !self.is_heart() && !self.is_note() && !self.is_lingering_effect() {
+            return None;
+        }
+        let view = eye - self.pos;
+        let normal = if view.dot(view) > 0.001 { view.normalized() } else { Vec3::new(0.0, 0.0, 1.0) };
+        let right = Vec3::new(normal.z, 0.0, -normal.x).normalized();
+        let right = if right == Vec3::ZERO { Vec3::new(1.0, 0.0, 0.0) } else { right };
+        let scale=if self.is_note(){(self.life_frac()*32.0).clamp(0.0,1.0)}else if self.is_lingering_effect(){1.}else{self.alpha()};
+        let half = (self.size * scale * 0.5).max(0.004);
+        let up = normal.cross(right) * half;
+        let right = right * half;
+        Some(ParticleQuad {
+            corners: [
+                self.pos - right - up, self.pos + right - up,
+                self.pos + right + up, self.pos - right + up,
+            ],
+            normal,
+            uv: [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+        })
+    }
+
     /// Fração da vida já vivida `0..1`.
     pub fn life_frac(&self) -> f32 {
         if self.life > 0.0 {
@@ -316,6 +382,7 @@ pub struct ParticleSystem {
     /// Multiplicador de contagem das receitas (`burst_*`): preset Leve
     /// pode usar 0.5, Ultra 1.5. `spawn_burst` explícito ignora.
     density: f32,
+    live_hearts: usize,
     rng: u64,
 }
 
@@ -327,6 +394,7 @@ impl ParticleSystem {
             particles: Vec::with_capacity(cap),
             cap,
             density: 1.0,
+            live_hearts: 0,
             rng: seed | 1,
         }
     }
@@ -349,7 +417,7 @@ impl ParticleSystem {
         self.cap = cap;
         if self.particles.len() > cap {
             let excess = self.particles.len() - cap;
-            self.particles.drain(..excess);
+            self.live_hearts -= self.particles.drain(..excess).filter(|p| p.is_heart()).count();
         }
         if self.particles.capacity() < cap {
             self.particles.reserve(cap - self.particles.len());
@@ -367,6 +435,7 @@ impl ParticleSystem {
 
     pub fn clear(&mut self) {
         self.particles.clear();
+        self.live_hearts = 0;
     }
 
     /// Partículas vivas para a casca montar os vértices (sem cópia).
@@ -410,12 +479,44 @@ impl ParticleSystem {
         if self.particles.len() >= self.cap {
             return false;
         }
+        if p.is_heart() {
+            if self.live_hearts >= HEART_PARTICLE_CAP {
+                return false;
+            }
+            self.live_hearts += 1;
+        }
         self.particles.push(p);
         true
     }
 
     /// Insere uma partícula pronta (efeitos especiais da casca).
     /// Devolve `false` se o pool está cheio.
+    /// Original entity_effect sprite family; Java AreaEffectCloud samples
+    /// uniformly inside a disk, ceil(pi*r²), two waiting samples on half
+    /// of the ticks. Existing pool/culling remains the quality budget.
+    pub fn emit_lingering_cloud(&mut self,pos:Vec3,radius:f32,waiting:bool,color:[f32;3]){
+        if waiting&&self.next_f32()<0.5{return;}
+        let count=if waiting{2}else{(std::f32::consts::PI*radius*radius).ceil()as usize};
+        let r=if waiting{0.2}else{radius};
+        for _ in 0..count{
+            if self.particles.len()>=self.cap{break;}
+            let angle=self.next_f32()*std::f32::consts::TAU;let distance=r*self.next_f32().sqrt();
+            let tint=if waiting&&self.next_f32()<0.5{[1.;3]}else{color};
+            // SpellParticle's ctor: perturbed initial vector, normalize,
+            // random amplitude, vertical +.1, then .1 horizontal/.2
+            // vertical multipliers for zero supplied velocity.
+            let base=Vec3::new(0.5-self.next_f32()+self.next_signed()*0.4,self.next_signed()*0.4,
+                0.5-self.next_f32()+self.next_signed()*0.4).normalized();
+            let speed=(self.next_f32()+self.next_f32()+1.)*0.15*0.4;
+            let vel=Vec3::new(base.x*speed*0.1,(base.y*speed+0.1)*0.2,base.z*speed*0.1)*20.;
+            let life=(8./(0.2+0.8*self.next_f32())).floor()/20.;
+            let size=0.15*(1.+self.next_f32());
+            // Original .96 friction per tick and negative gravity .1,
+            // converted to the existing frame-based pool units.
+            self.spawn_particle(Particle{pos:pos+Vec3::new(angle.cos()*distance,0.,angle.sin()*distance),
+                vel,tile:crate::texture::TILE_LINGERING_PARTICLE_FIRST,tint,age:0.,life,size,gravity:-1.6,drag:0.8164399});
+        }
+    }
     pub fn spawn_particle(&mut self, p: Particle) -> bool {
         self.push(p)
     }
@@ -643,6 +744,50 @@ impl ParticleSystem {
         spawned
     }
 
+    /// Curto feixe de corações ascendentes no mesmo pool; reserva orçamento
+    /// para poeira e outros efeitos quando vários casais se reproduzem.
+    pub fn burst_hearts(&mut self, center: Vec3, event: HeartBurst) -> usize {
+        if ![center.x, center.y, center.z].iter().all(|v| v.is_finite()) {
+            return 0;
+        }
+        let base = match event {
+            HeartBurst::Fed => 4,
+            HeartBurst::Birth => 7,
+        };
+        let count = self.scaled(base)
+            .min(base + 2)
+            .min(HEART_PARTICLE_CAP.saturating_sub(self.live_hearts))
+            .min(self.cap.saturating_sub(self.particles.len()));
+        for _ in 0..count {
+            let p = Particle {
+                pos: center + Vec3::new(self.next_signed() * 0.28, self.next_f32() * 0.18, self.next_signed() * 0.28),
+                vel: Vec3::new(self.next_signed() * 0.18, 0.48 + self.next_f32() * 0.28, self.next_signed() * 0.18),
+                tile: crate::texture::TILE_HEART_PARTICLE,
+                tint: [1.0, 1.0, 1.0],
+                age: 0.0,
+                life: 0.8 + self.next_f32() * (HEART_MAX_LIFE - 0.8),
+                size: 0.24 + self.next_f32() * 0.11,
+                gravity: 0.0,
+                drag: 0.35,
+            };
+            self.push(p);
+        }
+        count
+    }
+
+    /// Nota local Java 1.21.1: uma partícula por evento musical, 6 ticks,
+    /// fase cromática note/24, sem som adicional/duplicação de estado.
+    pub fn spawn_note(&mut self, at:crate::math::IVec3, note:u8)->bool {
+        if note>=crate::note_block::NOTES{return false;}
+        let phase=note as f32/24.;
+        let tint=[0.,1./3.,2./3.].map(|offset|((phase+offset)*std::f32::consts::TAU).sin().mul_add(0.65,0.35).max(0.));
+        // O tamanho visual e deslocamento sub-tick adaptam-se ao pool
+        // contínuo existente; nenhum sprite sintetizado.
+        self.push(Particle{pos:Vec3::new(at.x as f32+0.5,at.y as f32+1.2,at.z as f32+0.5),
+            vel:Vec3::new(0.,4.,0.),tile:crate::texture::TILE_NOTE_PARTICLE,tint,age:0.,life:0.3,
+            size:0.36,gravity:0.,drag:-0.66f32.ln()*20.})
+    }
+
     /// Avança todas as partículas (gravidade + arrasto + morte por idade).
     /// Sem colisão: para poeira/fragmento curto, basta.
     pub fn update(&mut self, dt: f32) {
@@ -674,7 +819,8 @@ impl ParticleSystem {
             if p.age >= p.life {
                 // swap_remove: O(1), sem alocação; a ordem das vivas muda,
                 // mas de forma determinística para a mesma sequência.
-                self.particles.swap_remove(i);
+                let removed = self.particles.swap_remove(i);
+                self.live_hearts -= usize::from(removed.is_heart());
                 continue;
             }
             p.vel.y -= p.gravity * dt;
@@ -683,7 +829,7 @@ impl ParticleSystem {
                 p.vel = p.vel * k;
             }
             p.pos = p.pos + p.vel * dt;
-            if let Some(ground) = &ground {
+            if let Some(ground) = ground.as_ref().filter(|_| !p.is_heart()) {
                 if let Some(floor) = ground(p.pos) {
                     let rest = floor + p.size * 0.5;
                     if p.pos.y < rest && p.vel.y < 0.0 {
@@ -877,4 +1023,20 @@ pub fn sway_offset(pos: Vec3, time: f32, strength: f32) -> Vec3 {
 pub fn foliage_sway_weight(height_frac: f32) -> f32 {
     let h = clamp01(height_frac);
     h * h
+}
+#[cfg(test)]
+#[test]
+fn lingering_particles_use_original_frame_range_and_pool(){
+    let mut ps=ParticleSystem::new(16,908);
+    ps.emit_lingering_cloud(Vec3::new(0.,10.,0.),3.,false,[139./255.,175./255.,224./255.]);
+    assert_eq!(ps.len(),16,"potential 29 original samples constrained by existing pool");
+    for p in ps.particles(){
+        assert!(p.is_lingering_effect());
+        assert_eq!(p.particle_frame_tile(),crate::texture::TILE_LINGERING_PARTICLE_FIRST);
+        assert!((0.4..=2.0).contains(&p.life));
+        assert!((0.15..=0.30).contains(&p.size));
+        assert!(p.heart_quad(Vec3::new(3.,12.,4.)).is_some());
+        assert!((p.pos-Vec3::new(0.,10.,0.)).length()<=3.00001);
+    }
+    println!("LINGERING_PARTICLE_OK pool16=1 radius=3 lifetime=8..40ticks billboard=1");
 }

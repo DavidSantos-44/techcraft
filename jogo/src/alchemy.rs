@@ -20,7 +20,8 @@ use crate::item::{
     ITEM_REDSTONE, ITEM_SPIDER_EYE, ITEM_SUGAR, ITEM_WATER_BOTTLE,
 };
 use crate::math::Vec3;
-use crate::mobs::Mob;
+use crate::mobs::{Mob, MobKind};
+use crate::wither::{WitherBoss, WITHER_MAX_HEALTH};
 use crate::survival::SurvivalState;
 
 /// Tempo de um preparo no suporte (clássico: 20 s por etapa).
@@ -53,10 +54,25 @@ pub enum EffectKind {
     Haste,
     /// Resistência do farol: corta dano recebido.
     Resistance,
+    Levitation,
+    /// Efeito de comida contaminada: exaustão por tick.
+    Hunger,
+    /// Corações dourados adicionais, consumidos depois das reduções de dano.
+    Absorption,
+    Nausea,
+    /// Fadiga de mineração do ancião guardião: quebra muito mais
+    /// devagar (nível III no monumento, como no clássico).
+    MiningFatigue,
+    /// Saciedade do ensopado suspeito (dente-de-leão/orquídea azul):
+    /// pulso por tick restaura fome/saturação. ID novo no fim.
+    Saturation,
+    /// Graça do Golfinho: nado muito mais rápido perto de golfinho
+    /// (golfinho.rs). ID novo no fim (21).
+    DolphinsGrace,
 }
 
 impl EffectKind {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 22] = [
         Self::Healing,
         Self::Harming,
         Self::Regeneration,
@@ -73,6 +89,13 @@ impl EffectKind {
         Self::Wither,
         Self::Haste,
         Self::Resistance,
+        Self::Levitation,
+        Self::Hunger,
+        Self::Absorption,
+        Self::Nausea,
+        Self::MiningFatigue,
+        Self::Saturation,
+        Self::DolphinsGrace,
     ];
 
     pub fn id(self) -> u8 {
@@ -100,6 +123,13 @@ impl EffectKind {
             Self::Wither => "murcha",
             Self::Haste => "pressa",
             Self::Resistance => "resistencia",
+            Self::Levitation => "levitação",
+            Self::Hunger => "fome",
+            Self::Absorption => "absorção",
+            Self::Nausea => "náusea",
+            Self::MiningFatigue => "fadiga de mineração",
+            Self::Saturation => "saciedade",
+            Self::DolphinsGrace => "graça do golfinho",
         }
     }
 
@@ -121,6 +151,40 @@ impl EffectKind {
             Self::Wither => [0.16, 0.14, 0.18],
             Self::Haste => [0.98, 0.82, 0.30],
             Self::Resistance => [0.62, 0.70, 0.78],
+            Self::Levitation => [0.72, 0.90, 0.82],
+            Self::Hunger => [0.35, 0.46, 0.17],
+            Self::Absorption => [0.91, 0.70, 0.18],
+            Self::Nausea => [0.33, 0.14, 0.29],
+            Self::MiningFatigue => [0.30, 0.34, 0.36],
+            Self::Saturation => [0.85, 0.55, 0.25],
+            Self::DolphinsGrace => [0.35, 0.65, 0.85],
+        }
+    }
+
+    /// Identificadores do atlas de efeitos da instalação local Java.
+    pub fn asset_key(self) -> &'static str {
+        match self {
+            Self::Healing=>"instant_health",Self::Harming=>"instant_damage",Self::Regeneration=>"regeneration",
+            Self::Strength=>"strength",Self::Speed=>"speed",Self::FireResistance=>"fire_resistance",
+            Self::NightVision=>"night_vision",Self::WaterBreathing=>"water_breathing",Self::Weakness=>"weakness",
+            Self::Poison=>"poison",Self::Slowness=>"slowness",Self::Leaping=>"jump_boost",Self::Wither=>"wither",
+            Self::Haste=>"haste",Self::Resistance=>"resistance",Self::Levitation=>"levitation",
+            Self::Hunger=>"hunger",Self::Absorption=>"absorption",Self::Nausea=>"nausea",Self::MiningFatigue=>"mining_fatigue",Self::Saturation=>"saturation",Self::DolphinsGrace=>"dolphins_grace",
+        }
+    }
+
+    pub fn translation_key(self) -> &'static str {
+        match self {
+            Self::Healing=>"effect.minecraft.instant_health",Self::Harming=>"effect.minecraft.instant_damage",
+            Self::Regeneration=>"effect.minecraft.regeneration",Self::Strength=>"effect.minecraft.strength",
+            Self::Speed=>"effect.minecraft.speed",Self::FireResistance=>"effect.minecraft.fire_resistance",
+            Self::NightVision=>"effect.minecraft.night_vision",Self::WaterBreathing=>"effect.minecraft.water_breathing",
+            Self::Weakness=>"effect.minecraft.weakness",Self::Poison=>"effect.minecraft.poison",
+            Self::Slowness=>"effect.minecraft.slowness",Self::Leaping=>"effect.minecraft.jump_boost",
+            Self::Wither=>"effect.minecraft.wither",Self::Haste=>"effect.minecraft.haste",
+            Self::Resistance=>"effect.minecraft.resistance",Self::Levitation=>"effect.minecraft.levitation",
+            Self::Hunger=>"effect.minecraft.hunger",Self::Absorption=>"effect.minecraft.absorption",
+            Self::Nausea=>"effect.minecraft.nausea",Self::MiningFatigue=>"effect.minecraft.mining_fatigue",Self::Saturation=>"effect.minecraft.saturation",Self::DolphinsGrace=>"effect.minecraft.dolphins_grace",
         }
     }
 
@@ -129,7 +193,7 @@ impl EffectKind {
     }
 
     pub fn is_harmful(self) -> bool {
-        matches!(self, Self::Harming | Self::Weakness | Self::Poison | Self::Slowness | Self::Wither)
+        matches!(self, Self::Harming | Self::Weakness | Self::Poison | Self::Slowness | Self::Wither | Self::Levitation | Self::Hunger | Self::Nausea | Self::MiningFatigue)
     }
 }
 
@@ -142,11 +206,36 @@ pub struct ActiveEffect {
     pub amplifier: u8,
     pub remaining: f32,
     pub tick_accum: f32,
+    // O leitor histórico preserva a fase em segundos; efeitos Java novos
+    // contam a duração em ticks inteiros (sem drift e sem fase duplicada).
+    java_periodic: bool,
 }
 
 impl ActiveEffect {
     pub fn new(kind: EffectKind, amplifier: u8, remaining: f32) -> Self {
-        Self { kind, amplifier, remaining, tick_accum: 0.0 }
+        Self { kind, amplifier, remaining, tick_accum: 0.0, java_periodic: false }
+    }
+
+    #[cfg(feature="experimental-hidden-effects")]
+    pub(crate) fn hidden_projection(kind:EffectKind,amplifier:u8,ticks:u32,phase:f64)->Self{
+        let java_periodic=java_period(kind,amplifier).is_some();
+        let remaining=if java_periodic{f64::from(ticks)/20.}else{(f64::from(ticks)-phase)/20.};
+        Self{kind,amplifier,remaining:remaining as f32,tick_accum:if java_periodic{(phase/20.)as f32}else{0.},java_periodic}
+    }
+    #[cfg(feature="experimental-hidden-effects")]
+    pub(crate) fn hidden_clock(self)->Option<(u32,f64)>{
+        // Legacy periodic saves count a different phase; do not guess.
+        if java_period(self.kind,self.amplifier).is_some()&&!self.java_periodic{return None;}
+        let raw=f64::from(self.remaining)*20.;
+        if !raw.is_finite()||raw<=0.||raw>1_000_000.001{return None;}
+        let nearest=raw.round();
+        let aligned=(raw-nearest).abs()<=(raw*f64::from(f32::EPSILON)).max(0.00001);
+        let ticks=if aligned{nearest.max(1.)}else{raw.ceil()} as u32;
+        let phase=if self.java_periodic{
+            f64::from(self.tick_accum)*20.
+        }else if aligned{0.}else{f64::from(ticks)-raw};
+        if !phase.is_finite()||!(0.0..1.0).contains(&phase){return None;}
+        Some((ticks,phase))
     }
 
     /// Intervalo entre pulsos de regeneração/veneno (clássico
@@ -163,11 +252,18 @@ impl ActiveEffect {
     }
 }
 
+pub(crate) fn java_period(kind:EffectKind,amp:u8)->Option<u32> {
+    let base:u32=match kind {
+        EffectKind::Poison=>25,EffectKind::Regeneration=>50,EffectKind::Wither=>40,_=>return None,
+    };
+    Some(base.checked_shr(u32::from(amp)).unwrap_or(0).max(1))
+}
+
 /// Coleção pequena de efeitos ativos (jogador ou mob). Array fixo
 /// sem alocação: mob continua `Copy` e o custo por frame é nulo.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EffectSet {
-    slots: [Option<ActiveEffect>; 16],
+    slots: [Option<ActiveEffect>; 22],
 }
 
 impl Default for EffectSet {
@@ -178,7 +274,7 @@ impl Default for EffectSet {
 
 impl EffectSet {
     pub fn new() -> Self {
-        Self { slots: [None; 16] }
+        Self { slots: [None; 22] }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &ActiveEffect> {
@@ -209,7 +305,7 @@ impl EffectSet {
     /// nível só substitui se durar mais; nível menor não rebaixa o
     /// que já está ativo (modelo clássico contido).
     pub fn apply(&mut self, kind: EffectKind, amplifier: u8, duration: f32) {
-        if kind.is_instant() || duration <= 0.0 {
+        if kind.is_instant() || !duration.is_finite() || duration <= 0.0 {
             return;
         }
         for slot in self.slots.iter_mut() {
@@ -221,6 +317,7 @@ impl EffectSet {
                         existing.amplifier = amplifier;
                         existing.remaining = duration;
                         existing.tick_accum = 0.0;
+                        existing.java_periodic = false;
                     }
                     return;
                 }
@@ -231,27 +328,115 @@ impl EffectSet {
         }
     }
 
+    /// A cadência Java depende da duração restante divisível pelo
+    /// período em ticks (veneno II: 25 >> 1 = 12, e não 12,5).
+    pub fn apply_java_periodic(&mut self, kind: EffectKind, amplifier: u8, ticks: u32) {
+        if ticks == 0 || ticks > 1_000_000 || java_period(kind, amplifier).is_none() { return; }
+        let duration = ticks as f32 / 20.0;
+        if self.get(kind).is_some_and(|old| old.amplifier > amplifier ||
+            (old.amplifier == amplifier && old.remaining >= duration)) { return; }
+        self.apply(kind, amplifier, duration);
+        if let Some(effect) = self.slots.iter_mut().flatten().find(|e| e.kind == kind) {
+            effect.java_periodic = true;
+        }
+    }
+
+    /// Efeitos periódicos novos usam ticks inteiros; a fase antiga só
+    /// é restaurada a partir de saves anteriores. Os outros efeitos
+    /// conservam a aplicação existente, sem mudar suas durações.
+    pub fn apply_java_duration(&mut self, kind: EffectKind, amplifier: u8, duration: f32) {
+        if java_period(kind, amplifier).is_some() {
+            if !duration.is_finite() || duration <= 0.0 { return; }
+            let ticks = (f64::from(duration) * 20.0).round();
+            if ticks >= 1.0 && ticks <= 1_000_000.0 {
+                self.apply_java_periodic(kind, amplifier, ticks as u32);
+            }
+        } else {
+            self.apply(kind, amplifier, duration);
+        }
+    }
+
+    pub(crate) fn java_periodic_mask(&self) -> u32 {
+        self.iter().filter(|e| e.java_periodic).fold(0, |bits,e|bits | (1u32 << e.kind.id()))
+    }
+
+    pub(crate) fn restore_java_periodic_mask(&mut self, mask: u32) -> bool {
+        let mut seen = 0;
+        for e in self.slots.iter_mut().flatten() {
+            let bit = 1u32 << e.kind.id();
+            if mask & bit != 0 {
+                let ticks = f64::from(e.remaining)*20.0;
+                if java_period(e.kind,e.amplifier).is_none()
+                    || !(0.0..0.050001).contains(&e.tick_accum)
+                    || (ticks - ticks.round()).abs() > (ticks * f64::from(f32::EPSILON)).max(0.001) || ticks < 1.0 || ticks > 1_000_001.0 { return false; }
+                e.java_periodic = true;
+                seen |= bit;
+            }
+        }
+        seen == mask
+    }
+
     /// Avança os temporizadores e devolve os pulsos periódicos que
     /// venceram neste passo: (efeito, quantidade de pulsos). Quem
     /// chama aplica cura/dano no dono dos efeitos.
     pub fn tick(&mut self, dt: f32) -> Vec<(EffectKind, u32)> {
+        self.tick_using(dt, |_|None)
+    }
+    pub(crate) fn tick_using(&mut self,dt:f32,mut override_kind:impl FnMut(EffectKind)->Option<(Option<ActiveEffect>,u32)>)->Vec<(EffectKind,u32)> {
         let mut pulses = Vec::new();
-        if dt <= 0.0 {
+        if !dt.is_finite() || dt <= 0.0 {
             return pulses;
         }
         for slot in self.slots.iter_mut() {
             let Some(effect) = slot else { continue };
+            if let Some((replacement,count))=override_kind(effect.kind){
+                if count!=0{pulses.push((effect.kind,count));}
+                *slot=replacement;continue;
+            }
+            if effect.java_periodic || matches!(effect.kind, EffectKind::Hunger | EffectKind::Absorption | EffectKind::Nausea | EffectKind::Saturation) {
+                // Fome e absorção têm atualização por tick (independente do nível).
+                // Guarda duração em ticks inteiros e fração sub-tick,
+                // sem os erros cumulativos da subtração de segundos.
+                let remaining = f64::from(effect.remaining) * 20.0;
+                let remaining_ticks = if effect.java_periodic {
+                    remaining.round().max(1.0) as u32
+                } else {
+                    (remaining - 1e-4).ceil().max(1.0) as u32
+                };
+                let total = (f64::from(effect.tick_accum) + f64::from(dt)).max(0.0);
+                let ticks = ((total * 20.0 + 1e-7).floor() as u32).min(remaining_ticks);
+                let left = remaining_ticks - ticks;
+                let pulses_due = if effect.java_periodic {
+                    let period = java_period(effect.kind,effect.amplifier).unwrap();
+                    remaining_ticks / period - left / period
+                } else if effect.kind == EffectKind::Nausea { 0 } else { ticks };
+                if pulses_due != 0 { pulses.push((effect.kind, pulses_due)); }
+                if left == 0 {
+                    *slot = None;
+                } else {
+                    effect.remaining = left as f32 / 20.0;
+                    effect.tick_accum = (total - f64::from(ticks) * 0.05).max(0.0) as f32;
+                }
+                continue;
+            }
+            // A parte do quadro depois da expiração não pode causar
+            // cura ou dano. Mantém o pulso que cai no fim exato do efeito.
+            let active = dt.min(effect.remaining);
             effect.remaining -= dt;
             if let Some(interval) = effect.pulse_interval() {
-                effect.tick_accum += dt;
-                let mut count = 0u32;
-                while effect.tick_accum >= interval {
-                    effect.tick_accum -= interval;
-                    count += 1;
-                }
-                if count > 0 {
-                    pulses.push((effect.kind, count));
-                }
+                let interval = f64::from(interval);
+                let total = f64::from(effect.tick_accum) + f64::from(active);
+                effect.tick_accum = if total < interval {
+                    total as f32
+                } else if total < 2.0 * interval {
+                    pulses.push((effect.kind, 1));
+                    (total - interval) as f32
+                } else {
+                    // Passo grande: conta sem iterar por pulso. O cast
+                    // satura no limite representável da contagem.
+                    pulses.push((effect.kind, (total / interval) as u32));
+                    (total % interval) as f32
+                };
             }
             if effect.remaining <= 0.0 {
                 *slot = None;
@@ -260,22 +445,34 @@ impl EffectSet {
         pulses
     }
 
+    #[cfg(feature="experimental-hidden-effects")]
+    pub(crate) fn replace_hidden_projection(&mut self,effect:ActiveEffect){
+        if let Some(slot)=self.slots.iter_mut().find(|s|s.is_some_and(|e|e.kind==effect.kind)){*slot=Some(effect);}
+        else if let Some(slot)=self.slots.iter_mut().find(|s|s.is_none()){*slot=Some(effect);}
+    }
+    pub fn remove(&mut self, kind: EffectKind) {
+        if let Some(slot) = self.slots.iter_mut().find(|s| s.is_some_and(|e| e.kind == kind)) {
+            *slot = None;
+        }
+    }
+
     pub fn clear(&mut self) {
-        self.slots = [None; 16];
+        self.slots = [None; 22];
     }
 
     /// Restaura um efeito vindo do save, incluindo o resto do pulso
     /// periódico (regeneração/veneno), sem passar pela regra de
     /// substituição de `apply`.
     pub fn restore(&mut self, kind: EffectKind, amplifier: u8, remaining: f32, tick_accum: f32) {
-        if kind.is_instant() || remaining <= 0.0 {
+        if kind.is_instant() || !remaining.is_finite() || remaining <= 0.0 {
             return;
         }
         let effect = ActiveEffect {
             kind,
             amplifier,
             remaining,
-            tick_accum: tick_accum.max(0.0),
+            tick_accum: if tick_accum.is_finite() { tick_accum.max(0.0) } else { 0.0 },
+            java_periodic: false,
         };
         for slot in self.slots.iter_mut() {
             if slot.map(|e| e.kind) == Some(kind) {
@@ -301,6 +498,16 @@ impl EffectSet {
         mult
     }
 
+    /// Multiplicador do nado (só dentro d'água): Graça do
+    /// Golfinho quase dobra a velocidade de natação (clássico).
+    pub fn swim_multiplier(&self) -> f32 {
+        if self.has(EffectKind::DolphinsGrace) {
+            crate::golfinho::GRACE_SWIM_MULTIPLIER
+        } else {
+            1.0
+        }
+    }
+
     /// Bônus de dano corpo a corpo (força +3 por nível, fraqueza −4).
     pub fn attack_bonus(&self) -> f32 {
         let mut bonus = 0.0f32;
@@ -321,12 +528,19 @@ impl EffectSet {
         }
     }
 
-    /// Multiplicador de velocidade de quebra (pressa: +20% por nível).
+    /// Multiplicador de velocidade de quebra: pressa +20% por nível,
+    /// fadiga de mineração ×0,3 por nível (clássico: nível III do
+    /// ancião deixa a quebra ~37× mais lenta).
     pub fn mining_multiplier(&self) -> f32 {
-        match self.amplifier(EffectKind::Haste) {
+        let haste = match self.amplifier(EffectKind::Haste) {
             Some(amp) => 1.0 + 0.20 * (amp as f32 + 1.0),
             None => 1.0,
-        }
+        };
+        let fatigue = match self.amplifier(EffectKind::MiningFatigue) {
+            Some(amp) => 0.3f32.powi(amp as i32 + 1),
+            None => 1.0,
+        };
+        haste * fatigue
     }
 
     /// Fração do dano que a resistência deixa passar (−20% por nível).
@@ -345,6 +559,10 @@ pub enum PotionKind {
     Water,
     Awkward,
     Effect(EffectKind),
+    /// Poção do mestre tartaruga: efeito duplo (lentidão +
+    /// resistência), fora da grade 500+ — itens 2604..=2609
+    /// (tartaruga.rs). Preparo: estranha + capacete de tartaruga.
+    MestreTartaruga,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -385,6 +603,14 @@ impl PotionSpec {
     /// ID estável: base + ((tipo × 3 + variante) × 2 + arremessável).
     /// Combinações inválidas simplesmente não são registradas.
     pub fn item_id(self) -> ItemId {
+        if self.kind == PotionKind::MestreTartaruga {
+            let variant = match self.variant {
+                PotionVariant::Base => 0,
+                PotionVariant::Extended => 1,
+                PotionVariant::Strong => 2,
+            };
+            return ItemId(crate::tartaruga::ITEM_POTION_FIRST.0 + variant * 2 + self.splash as u16);
+        }
         let kind = POTION_KINDS.iter().position(|k| *k == self.kind).unwrap_or(0) as u16;
         let variant = match self.variant {
             PotionVariant::Base => 0,
@@ -397,6 +623,9 @@ impl PotionSpec {
     pub fn is_valid(self) -> bool {
         match self.kind {
             PotionKind::Water | PotionKind::Awkward => self.variant == PotionVariant::Base,
+            // Base/longa/forte existem, como no clássico.
+            PotionKind::MestreTartaruga => true,
+            PotionKind::Effect(EffectKind::Hunger | EffectKind::Absorption | EffectKind::Nausea) => false,
             PotionKind::Effect(EffectKind::Healing | EffectKind::Harming) => {
                 self.variant != PotionVariant::Extended
             }
@@ -415,6 +644,7 @@ impl PotionSpec {
             PotionKind::Water => "garrafa com agua".to_string(),
             PotionKind::Awkward => "pocao estranha".to_string(),
             PotionKind::Effect(kind) => format!("pocao de {}", kind.name()),
+            PotionKind::MestreTartaruga => "pocao do mestre tartaruga".to_string(),
         };
         let variant = match self.variant {
             PotionVariant::Base => "",
@@ -427,7 +657,9 @@ impl PotionSpec {
                 }
             }
         };
-        if self.splash {
+        if self.splash && self.kind == PotionKind::MestreTartaruga {
+            format!("pocao arremessavel do mestre tartaruga{variant}")
+        } else if self.splash {
             format!("pocao arremessavel de {}{}", base.trim_start_matches("pocao de "), variant)
                 .replace("pocao arremessavel de garrafa com agua", "garrafa arremessavel com agua")
                 .replace("pocao arremessavel de pocao estranha", "pocao arremessavel estranha")
@@ -441,12 +673,40 @@ impl PotionSpec {
             PotionKind::Water => [0.25, 0.45, 0.92],
             PotionKind::Awkward => [0.55, 0.35, 0.75],
             PotionKind::Effect(kind) => kind.color(),
+            PotionKind::MestreTartaruga => [0.30, 0.55, 0.52],
         }
     }
 
     /// (efeito, amplificador, duração em segundos) ao beber/arremessar.
     /// Instantâneo devolve duração 0 e o valor vai em `instant_amount`.
+    /// Todos os efeitos da poção (mestre tartaruga tem dois).
+    /// Quem aplica (beber/arremessar) usa esta lista; `effect()`
+    /// segue sendo o efeito primário p/ HUD/compatibilidade.
+    pub fn effects(self) -> [(EffectKind, u8, f32); 2] {
+        if self.kind == PotionKind::MestreTartaruga {
+            // Clássico: base lentidão IV + resistência III por
+            // 20 s; longa dobra o tempo; forte sobe os dois
+            // níveis (lentidão VI + resistência IV) por 20 s.
+            // Arremessável rende 75% do tempo, como as demais.
+            let factor = if self.splash { 0.75 } else { 1.0 };
+            let (slow, resist, secs) = match self.variant {
+                PotionVariant::Base => (3, 2, 20.0),
+                PotionVariant::Extended => (3, 2, 40.0),
+                PotionVariant::Strong => (5, 3, 20.0),
+            };
+            return [
+                (EffectKind::Slowness, slow, secs * factor),
+                (EffectKind::Resistance, resist, secs * factor),
+            ];
+        }
+        let primary = self.effect().unwrap_or((EffectKind::Slowness, 0, 0.0));
+        [primary, (EffectKind::Slowness, 0, 0.0)]
+    }
+
     pub fn effect(self) -> Option<(EffectKind, u8, f32)> {
+        if self.kind == PotionKind::MestreTartaruga {
+            return Some(self.effects()[0]);
+        }
         let PotionKind::Effect(kind) = self.kind else {
             return None;
         };
@@ -482,6 +742,8 @@ impl PotionSpec {
             // Murcha/pressa/resistência não são poção (chefe e farol);
             // o braço só existe para o match fechar.
             (EffectKind::Wither | EffectKind::Haste | EffectKind::Resistance, _) => (0, 30.0),
+            (EffectKind::Levitation, _) => (0, 10.0), // não é produzido na bancada
+            (EffectKind::Hunger | EffectKind::Absorption | EffectKind::Nausea | EffectKind::MiningFatigue | EffectKind::Saturation | EffectKind::DolphinsGrace, _) => return None,
         };
         Some((kind, amplifier, duration * splash_factor))
     }
@@ -502,7 +764,7 @@ impl PotionSpec {
 /// Todas as variantes válidas, para o registro de itens.
 pub fn all_potions() -> Vec<PotionSpec> {
     let mut out = Vec::new();
-    for kind in POTION_KINDS {
+    for kind in POTION_KINDS.into_iter().chain([PotionKind::MestreTartaruga]) {
         for variant in [PotionVariant::Base, PotionVariant::Extended, PotionVariant::Strong] {
             for splash in [false, true] {
                 let spec = PotionSpec { kind, variant, splash };
@@ -522,6 +784,20 @@ pub fn potion_spec(item: ItemId) -> Option<PotionSpec> {
             kind: PotionKind::Water,
             variant: PotionVariant::Base,
             splash: false,
+        });
+    }
+    if (crate::tartaruga::ITEM_POTION_FIRST.0..=crate::tartaruga::ITEM_POTION_LAST.0)
+        .contains(&item.0)
+    {
+        let offset = item.0 - crate::tartaruga::ITEM_POTION_FIRST.0;
+        return Some(PotionSpec {
+            kind: PotionKind::MestreTartaruga,
+            variant: match offset / 2 {
+                0 => PotionVariant::Base,
+                1 => PotionVariant::Extended,
+                _ => PotionVariant::Strong,
+            },
+            splash: offset % 2 == 1,
         });
     }
     if item.0 < POTION_ID_BASE {
@@ -544,7 +820,7 @@ pub fn potion_spec(item: ItemId) -> Option<PotionSpec> {
 }
 
 pub fn is_potion(item: ItemId) -> bool {
-    potion_spec(item).is_some()
+    potion_spec(item).is_some()||crate::lingering::definition(item).is_some()
 }
 
 /// Item que representa a poção no inventário (água de beber tem ID
@@ -577,6 +853,8 @@ pub fn is_brewing_ingredient(item: ItemId) -> bool {
             | ITEM_REDSTONE
             | ITEM_GLOWSTONE_DUST
             | ITEM_GUNPOWDER
+            | crate::item::ITEM_DRAGON_BREATH
+            | crate::item::ITEM_TURTLE_HELMET
     )
 }
 
@@ -588,6 +866,13 @@ pub fn is_bottle(item: ItemId) -> bool {
 /// Um passo de preparo: garrafa + ingrediente → garrafa nova, ou
 /// `None` se a combinação não faz nada (ingrediente não é consumido).
 pub fn brew_step(bottle: ItemId, ingredient: ItemId) -> Option<ItemId> {
+    if ingredient==crate::item::ITEM_DRAGON_BREATH{return crate::lingering::from_splash(bottle);}
+    if crate::lingering::definition(bottle).is_some(){
+        // Only reference-verified lingering container conversion is
+        // enabled in this front. Other ingredient mixes need their exact
+        // Java potion table; do not inherit approximate legacy mixes.
+        return None;
+    }
     let spec = potion_spec(bottle)?;
     let out = |kind: PotionKind, variant: PotionVariant, splash: bool| {
         let next = PotionSpec { kind, variant, splash };
@@ -664,6 +949,9 @@ pub fn brew_step(bottle: ItemId, ingredient: ItemId) -> Option<ItemId> {
                 ITEM_BLAZE_POWDER => effect(EffectKind::Strength),
                 ITEM_MAGMA_CREAM => effect(EffectKind::FireResistance),
                 ITEM_PUFFERFISH => effect(EffectKind::WaterBreathing),
+                crate::item::ITEM_TURTLE_HELMET => {
+                    out(PotionKind::MestreTartaruga, PotionVariant::Base, spec.splash)
+                }
                 _ => None,
             }
         }
@@ -682,6 +970,9 @@ pub struct BrewingStandState {
     pub fuel_charges: u8,
     /// Segundos restantes do preparo em andamento (0 = parado).
     pub brew_remaining: f32,
+    /// Tipo que iniciou o preparo. Reconstruído ao abrir um save;
+    /// não ocupa bytes porque o escritor invalida um preparo trocado.
+    pub(crate) brewing_ingredient: Option<ItemId>,
 }
 
 impl Default for BrewingStandState {
@@ -698,12 +989,17 @@ impl BrewingStandState {
             bottles: [None; 3],
             fuel_charges: 0,
             brew_remaining: 0.0,
+            brewing_ingredient: None,
         }
     }
 
     /// Dá para preparar agora? Precisa de ingrediente, pelo menos uma
     /// garrafa que transforme e combustível (carga ou pó no slot).
     pub fn can_brew(&self) -> bool {
+        self.can_brew_with(brew_step)
+    }
+
+    fn can_brew_with(&self, step: impl Fn(ItemId, ItemId) -> Option<ItemId>) -> bool {
         let Some(ingredient) = self.ingredient else { return false };
         if self.fuel_charges == 0
             && self.fuel.map(|f| f.item) != Some(ITEM_BLAZE_POWDER)
@@ -713,7 +1009,16 @@ impl BrewingStandState {
         self.bottles
             .iter()
             .flatten()
-            .any(|b| b.count == 1 && brew_step(b.item, ingredient.item).is_some())
+            .any(|b| b.count == 1 && step(b.item, ingredient.item).is_some())
+    }
+
+    fn ingredient_changed(&self) -> bool {
+        self.brewing_ingredient.is_some()
+            && self.ingredient.map(|stack| stack.item) != self.brewing_ingredient
+    }
+
+    pub(crate) fn remaining_for_save(&self) -> f32 {
+        if self.ingredient_changed() { 0.0 } else { self.brew_remaining }
     }
 
     /// Fração do preparo concluída (0..1) para a barra da tela.
@@ -729,13 +1034,46 @@ impl BrewingStandState {
     /// preparo (para som/aviso da casca). Conservação: ingrediente e
     /// carga só são gastos na conclusão, e só garrafa que transforma
     /// muda — as outras ficam intactas.
-    pub fn tick(&mut self, dt: f32) -> bool {
-        if dt <= 0.0 {
-            return false;
+    pub fn tick(&mut self,dt:f32)->bool{
+        // This legacy API has no world position to drop a remainder.
+        // Never silently discard a bottle from a multi-item ingredient.
+        if self.ingredient.is_some_and(|s|s.item==crate::item::ITEM_DRAGON_BREATH&&s.count>1){return false;}
+        self.tick_with_remainder(dt).0
+    }
+    pub fn tick_with_remainder(&mut self,dt:f32)->(bool,Option<ItemStack>){
+        self.tick_with_rule_remainder(dt,brew_step,true)
+    }
+
+    pub(crate) fn tick_with_rule(
+        &mut self, dt: f32, step: impl Fn(ItemId, ItemId) -> Option<ItemId> + Copy,
+    ) -> bool {
+        if self.ingredient.is_some_and(|s|s.item==crate::item::ITEM_DRAGON_BREATH&&s.count>1){return false;}
+        self.tick_with_rule_remainder(dt,step,true).0
+    }
+    /// Own the ground-remainder transaction. At the save archive cap,
+    /// defer stacked dragon breath; do not consume fuel/breath, change
+    /// bottles or create an unsavable drop. No capacity is needed when
+    /// the ingredient slot itself receives the last empty glass bottle.
+    pub fn tick_in_world(&mut self,dt:f32,pos:crate::math::IVec3,drops:&mut Vec<crate::drops::DroppedItem>)->bool{
+        let room=drops.len()<crate::drops::DROP_ARCHIVE_LIMIT;
+        let (done,remainder)=self.tick_with_rule_remainder(dt,brew_step,room);
+        if let Some(stack)=remainder{
+            debug_assert!(room);
+            drops.push(crate::drops::DroppedItem::from_block(stack,pos));
         }
-        if !self.can_brew() {
+        done
+    }
+    fn tick_with_rule_remainder(&mut self,dt:f32,step:impl Fn(ItemId,ItemId)->Option<ItemId>+Copy,room:bool)->(bool,Option<ItemStack>){
+        if dt <= 0.0 {
+            return (false,None);
+        }
+        if self.ingredient_changed() || !self.can_brew_with(step) {
             self.brew_remaining = 0.0;
-            return false;
+            self.brewing_ingredient = None;
+            return (false,None);
+        }
+        if !room&&self.ingredient.is_some_and(|s|s.item==crate::item::ITEM_DRAGON_BREATH&&s.count>1){
+            return (false,None);
         }
         if self.brew_remaining <= 0.0 {
             // Começando: se não há carga, consome 1 pó de blaze do
@@ -750,20 +1088,22 @@ impl BrewingStandState {
                 self.fuel_charges = BREWS_PER_BLAZE_POWDER;
             }
             self.brew_remaining = BREW_SECS;
+            self.brewing_ingredient = self.ingredient.map(|stack| stack.item);
         }
         self.brew_remaining -= dt;
         if self.brew_remaining > 0.0 {
-            return false;
+            return (false,None);
         }
         self.brew_remaining = 0.0;
-        let Some(ingredient) = self.ingredient else { return false };
-        let mut transformed = false;
+        self.brewing_ingredient = None;
+        let Some(ingredient) = self.ingredient else { return (false,None) };
+        let mut transformed = false;let mut remainder=None;
         for bottle in self.bottles.iter_mut() {
             if let Some(stack) = bottle {
                 // Pilha com mais de 1 garrafa nunca transforma: a tela
                 // só aceita 1 por slot e o núcleo não destrói itens.
                 if stack.count == 1 {
-                    if let Some(next) = brew_step(stack.item, ingredient.item) {
+                    if let Some(next) = step(stack.item, ingredient.item) {
                         stack.item = next;
                         stack.count = 1;
                         transformed = true;
@@ -775,12 +1115,14 @@ impl BrewingStandState {
             self.fuel_charges = self.fuel_charges.saturating_sub(1);
             if let Some(ing) = self.ingredient.as_mut() {
                 ing.count -= 1;
-                if ing.count == 0 {
-                    self.ingredient = None;
-                }
+                if ingredient.item==crate::item::ITEM_DRAGON_BREATH{
+                    let bottle=ItemStack{item:crate::item::ITEM_GLASS_BOTTLE,count:1,durability:None,enchants:crate::enchant::EnchantSet::new(),trim:None,name:None,shulker_box:None,hive_payload:None,fish_bucket_health:None};
+                    if ing.count==0{self.ingredient=Some(bottle);}else{remainder=Some(bottle);}
+                }else if ing.count==0{self.ingredient=None;}
+
             }
         }
-        transformed
+        (transformed,remainder)
     }
 
     /// Tudo que cai ao quebrar o suporte (ingrediente, combustível e
@@ -800,6 +1142,7 @@ impl BrewingStandState {
         }
         self.fuel_charges = 0;
         self.brew_remaining = 0.0;
+        self.brewing_ingredient = None;
         out
     }
 }
@@ -809,44 +1152,151 @@ impl BrewingStandState {
 /// Aplica o efeito de uma poção no jogador. Instantâneo cura/machuca
 /// na hora; o resto entra no conjunto de efeitos ativos.
 pub fn apply_potion_to_player(survival: &mut SurvivalState, spec: PotionSpec, factor: f32) {
+    // Efeito duplo do mestre tartaruga: aplica os dois.
+    if spec.kind == PotionKind::MestreTartaruga {
+        for (kind, amplifier, duration) in spec.effects() {
+            survival.apply_player_effect(kind, amplifier, duration * factor.clamp(0.0, 1.0));
+        }
+        return;
+    }
     let Some((kind, amplifier, duration)) = spec.effect() else {
         return;
     };
     if kind.is_instant() {
-        let amount = spec.instant_amount() * factor.clamp(0.0, 1.0);
-        match kind {
-            EffectKind::Healing => {
-                survival.health = (survival.health + amount).min(crate::survival::MAX_HEALTH);
-            }
-            EffectKind::Harming => {
-                survival.damage(amount);
-            }
-            _ => {}
-        }
+        // Java's indirect instantaneous application rounds at the point
+        // of applying the effect, not before the distance multiplier.
+        let delta=instant_health_delta(kind,amplifier,factor,false);
+        if delta>0. {survival.health=(survival.health+delta).min(crate::survival::MAX_HEALTH);}
+        else if delta<0. {survival.damage(-delta);}
     } else {
-        survival.effects.apply(kind, amplifier, duration * factor.clamp(0.0, 1.0));
+        survival.apply_player_effect(kind, amplifier, duration * factor.clamp(0.0, 1.0));
+    }
+}
+
+/// Java's magic damage source depends on presence of the direct entity;
+/// owner is separate from the direct cloud/potion. Unknown owner must
+/// remain unknown, never be silently converted to Player.
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum InstantSource {
+    Magic,
+    IndirectMagic { owner: crate::endgame::ProjectileOrigin },
+}
+#[derive(Debug,Clone,Copy,PartialEq)]
+pub enum InstantOutcome {
+    Heal(f32),
+    Damage { amount:f32, source:InstantSource },
+}
+/// Verified Java 1.21.1 HealOrHarmMobEffect arithmetic for the four
+/// canonical potions (amplifier 0/1). Arbitrary custom levels are outside
+/// the supported registry. Use factor=1 for effect ticks, factor=.5 for
+/// AreaEffectCloud's instantaneous path, and the splash solver's factor
+/// for thrown potions. No special protection/kill attribution is
+/// implied by this calculation alone.
+pub fn instant_outcome(kind:EffectKind,amplifier:u8,factor:f64,inverted:bool,source:InstantSource)->Option<InstantOutcome>{
+    if !kind.is_instant()||amplifier>1||!factor.is_finite()||!(0.0..=1.0).contains(&factor){return None;}
+    let heals=(kind==EffectKind::Healing)!=inverted;
+    let nominal=(if heals{4u32}else{6u32})<<amplifier;
+    let amount=(factor*f64::from(nominal)+0.5) as u32 as f32;
+    Some(if heals{InstantOutcome::Heal(amount)}else{InstantOutcome::Damage{amount,source}})
+}
+fn instant_health_delta(kind: EffectKind, amplifier: u8, factor: f32, undead: bool) -> f32 {
+    match instant_outcome(kind,amplifier,f64::from(factor),undead,InstantSource::Magic){
+        Some(InstantOutcome::Heal(n))=>n,Some(InstantOutcome::Damage{amount,..})=>-amount,None=>0.,
+    }
+}
+
+/// LivingEntity.isInvertedHealAndHarm uses the local entity-type tag.
+/// Java 1.21.1 vanilla tag points at undead; fallback is restricted to
+/// the six undead kinds currently represented by ordinary Mob.
+fn inverted_heal_and_harm(kind:MobKind,tags:Option<&crate::vanilla_data::TagBake>)->bool{
+    tags.and_then(|t|t.get("entity_type","inverted_healing_and_harm"))
+        .map_or_else(||matches!(kind,MobKind::Zombie|MobKind::Husk|MobKind::PigZombie|MobKind::Skeleton|MobKind::Stray|MobKind::WitherSkeleton),|tag|tag.mobs.contains(&kind))
+}
+
+fn ignores_poison_and_regen(kind: MobKind, tags: Option<&crate::vanilla_data::TagBake>) -> bool {
+    tags.and_then(|t| t.get("entity_type", "ignores_poison_and_regen"))
+        .map_or_else(|| matches!(kind, MobKind::Zombie | MobKind::Husk | MobKind::PigZombie |
+            MobKind::Skeleton | MobKind::Stray | MobKind::WitherSkeleton), |tag| tag.mobs.contains(&kind))
+}
+
+#[cfg(test)]
+mod poison_regen_tag_test {
+    use super::*;
+    use crate::vanilla_data::{ResolvedTag,TagBake};
+    #[test]
+    fn tag_local_e_fallback_nao_releem_jar() {
+        for kind in [MobKind::Zombie,MobKind::PigZombie,MobKind::Skeleton,MobKind::WitherSkeleton] {
+            assert!(ignores_poison_and_regen(kind,None));
+        }
+        assert!(!ignores_poison_and_regen(MobKind::Cow,None));
+        let mut data=TagBake::default();
+        let mut tag=ResolvedTag::default();
+        tag.mobs.insert(MobKind::Cow);
+        data.by_key.insert("entity_type/ignores_poison_and_regen".into(),tag);
+        // Fixture sintética prova que a decisão é da tag carregada,
+        // e não um novo hardcode. Não representa a tag real da Mojang.
+        assert!(ignores_poison_and_regen(MobKind::Cow,Some(&data)));
+        assert!(!ignores_poison_and_regen(MobKind::Zombie,Some(&data)));
+        println!("JAVA_EFFECT_LOCAL_TAG_OK fallback=4 loaded_override=2");
     }
 }
 
 /// Aplica o efeito de uma poção num mob (arremessável). Devolve true
 /// se o mob morreu do efeito instantâneo.
 pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool {
+    if spec.kind == PotionKind::MestreTartaruga {
+        if mob.health <= 0.0 {
+            return false;
+        }
+        for (kind, amplifier, duration) in spec.effects() {
+            mob.effects.apply_java_duration(kind, amplifier, duration * factor.clamp(0.0, 1.0));
+        }
+        return false;
+    }
     let Some((kind, amplifier, duration)) = spec.effect() else {
         return false;
     };
+    if mob.health <= 0.0 {
+        return false;
+    }
+    // Java 1.20.5+ usa a tag entity_type/ignores_poison_and_regen.
+    // Reutiliza a tag local já convertida, sem reler arquivos em jogo.
+    if kind==EffectKind::Poison&&mob.kind==MobKind::CaveSpider{return false;}
+    if matches!(kind, EffectKind::Poison | EffectKind::Regeneration) {
+        if ignores_poison_and_regen(mob.kind, crate::vanilla_data::global().map(|d| &d.tags)) {
+            return false;
+        }
+    }
     if kind.is_instant() {
-        let amount = spec.instant_amount() * factor.clamp(0.0, 1.0);
-        match kind {
-            EffectKind::Healing => {
-                mob.health = (mob.health + amount).min(mob.def().max_health);
-                false
-            }
-            EffectKind::Harming => mob.hurt(amount, Vec3::ZERO),
-            _ => false,
+        let undead=inverted_heal_and_harm(mob.kind,crate::vanilla_data::global().map(|d|&d.tags));
+        let delta = instant_health_delta(kind, amplifier, factor, undead);
+        if delta > 0.0 {
+            mob.health = (mob.health + delta).min(mob.def().max_health);
+            false
+        } else {
+            mob.hurt(-delta*if mob.kind==MobKind::Witch{0.15}else{1.}, Vec3::ZERO)
         }
     } else {
-        mob.effects.apply(kind, amplifier, duration * factor.clamp(0.0, 1.0));
+        mob.effects.apply_java_duration(kind, amplifier, duration * factor.clamp(0.0, 1.0));
         false
+    }
+}
+
+/// A garrafa quebra antes do efeito: dano mágico não é dano de flecha.
+/// A invulnerabilidade inicial do Wither continua valendo.
+pub fn apply_potion_to_wither(boss: &mut WitherBoss, spec: PotionSpec, factor: f32) -> bool {
+    let Some((kind, amplifier, _)) = spec.effect() else {
+        return false;
+    };
+    if boss.health <= 0.0 {
+        return false;
+    }
+    let delta = instant_health_delta(kind, amplifier, factor, true);
+    if delta > 0.0 {
+        boss.health = (boss.health + delta).min(WITHER_MAX_HEALTH);
+        false
+    } else {
+        boss.hurt(-delta, false)
     }
 }
 
@@ -868,4 +1318,133 @@ pub fn splash_targets(center: Vec3, mobs: &[Mob]) -> Vec<(usize, f32)> {
             (dist <= SPLASH_RADIUS).then(|| (i, splash_factor(dist)))
         })
         .collect()
+}
+/// Tipped-arrow potion effect after an accepted damage event. Reuses
+/// the existing status/instant effect engine rather than brewing math.
+pub fn apply_arrow_effect_to_player(survival:&mut SurvivalState,e:crate::tipped_arrow::ArrowEffect){
+    if !crate::tipped_arrow::valid(e)||survival.is_dead(){return;}
+    if e.kind.is_instant(){
+        let delta=instant_health_delta(e.kind,e.amplifier,1.,false);
+        if delta>0.{survival.health=(survival.health+delta).min(crate::survival::MAX_HEALTH);}
+        else if delta<0.{survival.damage(-delta);}
+    }else{survival.effects.apply_java_duration(e.kind,e.amplifier,e.ticks as f32/20.);}
+}
+pub fn apply_arrow_effect_to_mob(mob:&mut Mob,e:crate::tipped_arrow::ArrowEffect)->bool{
+    if !crate::tipped_arrow::valid(e)||mob.health<=0.{return false;}
+    if e.kind==EffectKind::Poison&&mob.kind==MobKind::CaveSpider{return false;}
+    if matches!(e.kind,EffectKind::Poison|EffectKind::Regeneration)&&ignores_poison_and_regen(mob.kind,crate::vanilla_data::global().map(|d|&d.tags)){return false;}
+    if e.kind.is_instant(){
+        let undead=inverted_heal_and_harm(mob.kind,crate::vanilla_data::global().map(|d|&d.tags));
+        let delta=instant_health_delta(e.kind,e.amplifier,1.,undead);
+        if delta>0.{mob.health=(mob.health+delta).min(mob.def().max_health);false}
+        else{mob.hurt(-delta*if mob.kind==MobKind::Witch{0.15}else{1.},Vec3::ZERO)}
+    }else{mob.effects.apply_java_duration(e.kind,e.amplifier,e.ticks as f32/20.);false}
+}
+
+/// Lingering cloud checks target eligibility before consuming radius.
+pub fn lingering_mob_eligible(mob:&Mob,kind:EffectKind)->bool{
+    mob.health>0.&&mob.health.is_finite()&&!(kind==EffectKind::Poison&&matches!(mob.kind,MobKind::Spider|MobKind::CaveSpider))
+    &&!(matches!(kind,EffectKind::Poison|EffectKind::Regeneration)&&ignores_poison_and_regen(mob.kind,crate::vanilla_data::global().map(|d|&d.tags)))
+}
+
+#[cfg(test)]
+#[test]
+fn dragon_breath_remainder_at_archive_cap(){
+    use crate::{block::BREWING_STAND,drops::{DroppedItem,DROP_ARCHIVE_LIMIT},item::{ItemRegistry,ITEM_DRAGON_BREATH,ITEM_GLASS_BOTTLE,ITEM_ARROW},
+        math::IVec3,world::World,save::{SaveExtras,game_to_bytes_extras,game_from_bytes}};
+    use std::collections::HashMap;
+    let reg=ItemRegistry::new();let at=IVec3::new(1,150,1);
+    let splash=potion_item(PotionSpec{kind:PotionKind::Effect(EffectKind::Slowness),variant:PotionVariant::Base,splash:true});
+    let mut stand=BrewingStandState::new();stand.ingredient=Some(ItemStack::new(&reg,ITEM_DRAGON_BREATH,2));
+    stand.fuel=Some(ItemStack::new(&reg,ITEM_BLAZE_POWDER,1));stand.bottles[0]=Some(ItemStack::new(&reg,splash,1));
+    let mut drops=vec![DroppedItem::from_block(ItemStack::new(&reg,ITEM_ARROW,1),at);DROP_ARCHIVE_LIMIT];
+    let initial=stand;for _ in 0..410{assert!(!stand.tick_in_world(0.05,at,&mut drops));}
+    assert_eq!(stand,initial);assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);
+    // Start one brew, then the last available record is occupied by a
+    // distinct producer. The in-progress brew must freeze, not reset.
+    drops.pop();assert!(!stand.tick_in_world(10.,at,&mut drops));assert!(stand.brew_remaining>0.);
+    drops.push(DroppedItem::from_block(ItemStack::new(&reg,ITEM_ARROW,1),at));let pending=stand;
+    for _ in 0..410{assert!(!stand.tick_in_world(0.05,at,&mut drops));}
+    assert_eq!(stand,pending);assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);
+    let mut world=World::new(908);world.set_block_quiet(at,BREWING_STAND);
+    world.set_drop_records(&drops,&reg).unwrap();
+    let save_roundtrip=|world:&World,stand:BrewingStandState|{
+        let brewing=HashMap::from([(at,stand)]);
+        let furnaces=HashMap::new();let chests=HashMap::new();let buttons=HashMap::new();let enchanting=HashMap::new();let anvils=HashMap::new();
+        let extras=SaveExtras{furnaces:&furnaces,chests:&chests,button_timers:&buttons,enchanting:&enchanting,anvils:&anvils,
+            tech:None,village:None,endgame:None,structures:None,brewing:Some(&brewing),wither:None,beacons:None};
+        game_from_bytes(&game_to_bytes_extras(world,None,&extras)).unwrap()
+    };
+    let mut loaded=save_roundtrip(&world,stand);assert_eq!(loaded.world.drop_records().len(),DROP_ARCHIVE_LIMIT);
+    stand=loaded.brewing[&at];assert_eq!(stand,pending);
+    drops=loaded.world.take_drop_records();drops.pop();assert!(stand.tick_in_world(10.1,at,&mut drops));
+    assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);assert_eq!(drops.last().unwrap().stack.item,ITEM_GLASS_BOTTLE);
+    assert_eq!(stand.ingredient.unwrap().count,1);
+    assert!(crate::lingering::definition(stand.bottles[0].unwrap().item).is_some());
+    let mut rival=initial;assert!(!rival.tick_in_world(BREW_SECS+0.1,at+IVec3::new(1,0,0),&mut drops));
+    assert_eq!(rival,initial);assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);
+    // Last breath replaces the ingredient slot even at capacity; it
+    // must not be blocked or emit a second drop.
+    stand.bottles[0]=Some(ItemStack::new(&reg,splash,1));assert!(stand.tick_in_world(BREW_SECS+0.1,at,&mut drops));
+    assert_eq!(stand.ingredient.unwrap().item,ITEM_GLASS_BOTTLE);assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);
+    world.set_drop_records(&drops,&reg).unwrap();let loaded=save_roundtrip(&world,stand);
+    assert_eq!(loaded.world.drop_records().len(),DROP_ARCHIVE_LIMIT);
+    assert_eq!(loaded.brewing[&at].ingredient.unwrap().item,ITEM_GLASS_BOTTLE);
+    assert_eq!(loaded.world.drop_records().iter().filter(|d|d.stack.item==ITEM_GLASS_BOTTLE).count(),1);
+    println!("BREATH_REMAINDER_CAP_OK limit=4096 deferred_idle=1 deferred_active=1 reopens=2 remainder_drop=1 remainder_slot=1 contested=1 lost=0");
+}
+
+#[cfg(test)]
+mod instant_java_tests{
+    use super::*;
+    use crate::endgame::ProjectileOrigin;
+    #[test]
+    fn instant_java_amount_and_attribution(){
+        use InstantOutcome::*;
+        use InstantSource::*;
+        let sources=[Magic,IndirectMagic{owner:ProjectileOrigin::Player},IndirectMagic{owner:ProjectileOrigin::Unknown}];
+        for source in sources{
+            for (kind,inverted,heal) in [(EffectKind::Healing,false,true),(EffectKind::Harming,true,true),(EffectKind::Harming,false,false),(EffectKind::Healing,true,false)]{
+                for amp in 0..=1{
+                    let base=(if heal{4u32}else{6u32})<<amp;
+                    for n in 0..=128{
+                        let factor=f64::from(n)/128.;
+                        let expected=((factor*f64::from(base))+0.5).floor() as f32;
+                        let outcome=instant_outcome(kind,amp,factor,inverted,source);
+                        assert_eq!(outcome,Some(if heal{Heal(expected)}else{Damage{amount:expected,source}}));
+                    }
+                }
+            }
+        }
+        assert_eq!(instant_outcome(EffectKind::Harming,1,0.5,false,Magic),Some(Damage{amount:6.,source:Magic}));
+        assert_eq!(instant_outcome(EffectKind::Healing,0,0.5,true,Magic),Some(Damage{amount:3.,source:Magic}));
+        assert_eq!(instant_outcome(EffectKind::Harming,0,0.5,true,Magic),Some(Heal(2.)));
+        for bad in [-1.,f64::NAN,f64::INFINITY,1.1]{assert_eq!(instant_outcome(EffectKind::Healing,0,bad,false,Magic),None);}
+        assert_eq!(instant_outcome(EffectKind::Poison,0,1.,false,Magic),None);
+        assert_eq!(instant_outcome(EffectKind::Healing,2,1.,false,Magic),None);
+        println!("INSTANT_CORE_OK cases=3096 sources=3 inversion=1 cloud_factor=.5 custom_refused=1");
+    }
+    #[test]
+    fn instant_local_inversion_tag(){
+        use crate::vanilla_data::{TagBake,ResolvedTag};
+        for kind in [MobKind::Zombie,MobKind::Husk,MobKind::PigZombie,MobKind::Skeleton,MobKind::Stray,MobKind::WitherSkeleton]{
+            assert!(inverted_heal_and_harm(kind,None));
+        }
+        assert!(!inverted_heal_and_harm(MobKind::Cow,None));
+        let mut tags=TagBake::default();let mut tag=ResolvedTag::default();tag.mobs.insert(MobKind::Cow);
+        tags.by_key.insert("entity_type/inverted_healing_and_harm".into(),tag);
+        assert!(inverted_heal_and_harm(MobKind::Cow,Some(&tags)));
+        assert!(!inverted_heal_and_harm(MobKind::Zombie,Some(&tags)));
+        println!("INSTANT_INVERSION_TAG_OK fallback=6 local_override=2");
+    }
+    #[test]
+    fn instant_player_rounds_like_java(){
+        let mut p=SurvivalState::new();p.mode=crate::survival::GameMode::Survival;p.health=10.;
+        let spec=|kind|PotionSpec{kind:PotionKind::Effect(kind),variant:PotionVariant::Base,splash:true};
+        apply_potion_to_player(&mut p,spec(EffectKind::Healing),0.13);assert_eq!(p.health,11.);
+        apply_potion_to_player(&mut p,spec(EffectKind::Harming),0.24);assert_eq!(p.health,10.);
+        apply_potion_to_player(&mut p,spec(EffectKind::Healing),0.1);assert_eq!(p.health,10.);
+        apply_potion_to_player(&mut p,spec(EffectKind::Healing),f32::NAN);assert_eq!(p.health,10.);
+        println!("INSTANT_PLAYER_ROUND_OK healing=.13 damage=.24 below_half=1 nan_refused=1");
+    }
 }
