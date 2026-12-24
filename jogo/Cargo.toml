@@ -19,7 +19,14 @@ name = "qa_pearl_runtime_stage"
 path = "examples/qa_pearl_runtime_stage.rs"
 required-features = ["qa-pearl-runtime"]
 
+[[example]]
+name = "dot_qa_golem_repair"
+path = "examples/dot_qa_golem_repair.rs"
+required-features = ["qa-golem-repair"]
+
 [features]
+# Dedicated authenticated QA scene; no common world activation.
+qa-golem-repair = []
 # Exact local end-grain faces; old atlas prefix and raw block IDs unchanged.
 qa-local-log-ends = []
 # Approximate Muse natural birch/nests: explicit disposable QA only.

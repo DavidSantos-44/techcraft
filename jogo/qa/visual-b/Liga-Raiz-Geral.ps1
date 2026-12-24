@@ -22,6 +22,7 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N') {
     }
     $hasQA=$null -ne $m.PSObject.Properties['sha256_qa']
     if($version -cin @(28,29) -and -not $hasQA){throw 'Geral 28/29 exige identidade dual.'}
+    if($null -ne $m.PSObject.Properties['qa_golem_repair'] -and ($version -ne 29 -or -not $hasQA -or $m.qa_golem_repair -isnot [bool] -or -not $m.qa_golem_repair)){throw 'Geral29 golem capability inválida.'}
     if($hasQA -and ($m.sha256_qa -notmatch '^[0-9a-f]{64}$' -or $m.sha256_qa -ieq $m.sha256)){throw 'Raiz geral: manifesto dual inválido.'}
     $hash=if($mode -ceq 'T' -and $hasQA){$m.sha256_qa}else{$m.sha256}
     if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $hash){throw 'Raiz geral: executável diferente do manifesto.'}
@@ -106,6 +107,15 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
             $scene=Geral-Real (Join-Path $root 'mundos/qa-mansao-nativa') $true
             $null=Geral-Real (Join-Path $scene 'meta.cfg') $false
             $null=Geral-Real (Join-Path $scene 'mundo.dvxl') $false
+        }
+        if($m.qa_golem_repair -eq $true){
+            $scene=Geral-Real (Join-Path $root 'mundos/qa-reparo-golem') $true
+            $null=Geral-Real (Join-Path $scene 'meta.cfg') $false
+            $null=Geral-Real (Join-Path $scene 'mundo.dvxl') $false
+            foreach($spec in @(@('qa-golem-repair-root.txt',"TECHCRAFT QA GOLEM REPAIR ROOT 1`n"),@('mundos/qa-reparo-golem/qa-golem-repair-world.txt',"TECHCRAFT QA GOLEM REPAIR WORLD 1`n"))){
+                $path=Geral-Real (Join-Path $root $spec[0]) $false
+                if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz do golem: marker inválido.'}
+            }
         }
     }
     $marker=Join-Path $root 'techcraft-geral-root.txt'

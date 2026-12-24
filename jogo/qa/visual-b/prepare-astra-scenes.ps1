@@ -1,8 +1,9 @@
 # Independent disposable QA scene stage. This is not a package or launcher.
 # The eventual T-only assembler may copy validated scenes from this root.
-function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempRoot,[switch]$Pearl,[switch]$Mansion) {
+function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempRoot,[switch]$Pearl,[switch]$Mansion,[switch]$Golem) {
     $ErrorActionPreference='Stop'
     if($Mansion -and -not $Pearl){throw 'Geral29 must retain the Pearl stage'}
+    if($Golem -and -not $Mansion){throw 'Golem option requires the consolidated Geral29 base'}
     if(Test-Path -LiteralPath $AstraRoot){throw 'Astra root already exists; no overwrite'}
     $examplesDir=Get-Item -LiteralPath $Examples -Force
     $tempDir=Get-Item -LiteralPath $TempRoot -Force
@@ -16,6 +17,7 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
     )
     if($Pearl){$specs+=@(@{Name='qa_pearl_runtime_stage.exe';Slug='qa-pearl-clock';RootMarker='qa-pearl-root.txt';WorldMarker='qa-pearl-world.txt';PreparedRoot=$true})}
     if($Mansion){$specs+=@(@{Name='dot_qa_mansion_stage.exe';Slug='qa-mansao-nativa';RootMarker='';Mansion=$true})}
+    if($Golem){$specs+=@(@{Name='dot_qa_golem_repair.exe';Slug='qa-reparo-golem';RootMarker='qa-golem-repair-root.txt';WorldMarker='qa-golem-repair-world.txt';Golem=$true})}
     $sources=[System.Collections.Generic.List[object]]::new()
     $hashes=@{}
     foreach($spec in $specs){
@@ -37,6 +39,7 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
         if($status -ne 0){throw "Preparer failed $($spec.Name)"}
         if($spec.PreparedRoot -and $output -cnotcontains 'PEARL_RUNTIME_STAGE_OK seed=910121 source_items=3 new_room=1'){throw 'Pearl stage did not prove one new room'}
         if($spec.Mansion -and -not($output -cmatch '^MANSION_NATIVE_STAGE_OK seed=42 chunks=49 blocks_exact=1 residents=10 fresh_loot=1 spawn=.* slug=qa-mansao-nativa$')){throw 'Mansion stage did not prove native room'}
+        if($spec.Golem -and $output -cnotcontains 'GOLEM_REPAIR_STAGE_OK seed=910123 golem=1 health=40 iron=4 signed_root=1 signed_world=1 reopened=1 files=4'){throw 'Golem native stage proof'}
         $files=@("mundos/$($spec.Slug)/meta.cfg","mundos/$($spec.Slug)/mundo.dvxl")
         if($spec.RootMarker){$files+=@($spec.RootMarker)}
         if($spec.WorldMarker){$files+=@("mundos/$($spec.Slug)/$($spec.WorldMarker)")}
@@ -70,7 +73,7 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
     $hashes[$rootMarker]=(Get-FileHash -LiteralPath $markerPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $manifest=@($hashes.Keys|Sort-Object|ForEach-Object {"$($hashes[$_])  $_"})
     [IO.File]::WriteAllText((Join-Path $AstraRoot 'astra-manifest.sha256'),(($manifest -join "`n")+"`n"),[Text.UTF8Encoding]::new($false))
-    $expectedCount=if($Mansion){14}elseif($Pearl){12}else{8}
+    $expectedCount=if($Golem){18}elseif($Mansion){14}elseif($Pearl){12}else{8}
     if($hashes.Count -ne $expectedCount){throw 'Wrong stage file count'}
     Write-Host "ASTRA_SCENE_STAGE_OK worlds=$($specs.Count) files=$expectedCount source_unchanged=1"
     return @{Worlds=@($specs|ForEach-Object {$_.Slug});Hashes=$hashes}

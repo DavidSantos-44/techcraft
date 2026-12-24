@@ -1,0 +1,50 @@
+name: TechCraft QA - Geral29 optional Golem room combined
+on:
+  push:
+    branches: ['dot/qa-geral29-golem-next']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair'
+jobs:
+  exact:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Actual combined App consumes iron and preserves prepared world on reopens
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib golem_repair -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GOLEM_REPAIR_MENU_OK world_list=2 real_enter=3 hp40_65_90_100=1 iron4_3_2_1=1 reopens=2 normal_off=1 stage_unchanged=4 neighbor_unchanged=1')){throw 'Golem combined App'}
+      - name: Exact optional version29 capability
+        working-directory: jogo
+        run: cargo +stable test --locked --features $env:FEATURE_SET --lib geral29_golem_capability_requires_exact_manifest_and_scene -- --nocapture --test-threads=1
+      - name: Build six actual scene preparers
+        working-directory: jogo
+        run: cargo +stable build --locked --features render,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural --example qa_pearl_runtime_stage --example dot_qa_mansion_stage --example dot_qa_golem_repair
+      - name: Exact GoIem stage and existing single launcher
+        shell: pwsh
+        run: |
+          $out=@(./jogo/qa/visual-b/testa-geral29-golem-combined.ps1 -Examples (Resolve-Path 'jogo/target/debug/examples').Path -TempRoot $env:RUNNER_TEMP -SourceCommit $env:GITHUB_SHA)
+          $out|Write-Output
+          if($out -cnotcontains 'GERAL29_GOLEM_STAGE_OK worlds=6 files=18 added=20 capability=1 refusals=2 source_unchanged=2 synthetic_binary=1 package=0'){throw 'Consolidated Golem stage'}
+      - name: Normal feature-off renderer
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,qa-local-log-ends --all-targets

@@ -17,6 +17,7 @@ pub mod magic_combat_qa;
 pub mod witch;
 pub mod slime;
 pub mod husk;
+#[cfg(feature="qa-golem-repair")] pub mod golem_repair;
 pub mod cave_spider;
 pub mod tipped_arrow;
 pub mod lingering;

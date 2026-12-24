@@ -2713,3 +2713,7 @@ mod natural_spring_menu_tests {
         println!("SPRING_PILOT_APP_OK seed={seed} writes={} edited={} reopens=2 cold=1 control_unchanged=1",writes.len(),expected.len());
     }
 }
+
+#[cfg(all(test,feature="qa-golem-repair"))]
+#[path="golem_repair_menu_test.rs"]
+mod golem_repair_menu_test;

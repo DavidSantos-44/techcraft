@@ -117,11 +117,11 @@ jobs:
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not ($out -cmatch 'GENERAL18_ADVANCEMENT_SCENE_OK pickup=1 food=1 tabs=2 key_l=1 reopen=1 source_before_save=1')){throw 'Advancement scene real App'}
 
-      - name: Build separate QA executable and the five disposable scenes
+      - name: Build separate QA executable and the six disposable scenes
         working-directory: jogo
         shell: pwsh
         run: |
-          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime'
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair'
           # Base assembly already froze the normal executable. Reuse the
           # exact Cargo dependency cache, but preserve both binary hashes.
           $base=Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral'
@@ -135,7 +135,7 @@ jobs:
           Copy-Item -LiteralPath 'target/release/jogo-voxel-david.exe' -Destination $qaStage
           $qaHash=(Get-FileHash -LiteralPath $qaStage -Algorithm SHA256).Hash
           if($normalHash -ceq $qaHash -or $normalHash -cne (Get-FileHash -LiteralPath $normal -Algorithm SHA256).Hash){throw 'Frozen normal changed or not dual'}
-          cargo +stable build --locked --features qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural --example qa_pearl_runtime_stage --example dot_qa_mansion_stage
+          cargo +stable build --locked --features qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural --example qa_pearl_runtime_stage --example dot_qa_mansion_stage --example dot_qa_golem_repair
           if($LASTEXITCODE -ne 0){throw 'Astra scene preparers'}
           if($normalHash -cne (Get-FileHash -LiteralPath $normal -Algorithm SHA256).Hash -or $qaHash -cne (Get-FileHash -LiteralPath $qaStage -Algorithm SHA256).Hash){throw 'Frozen binaries changed after examples'}
           Write-Output "DUAL_BUILD_REUSE_OK qa_ms=$($timer.ElapsedMilliseconds) normal_unchanged=1 distinct=1"
@@ -147,10 +147,10 @@ jobs:
           . ./jogo/qa/visual-b/junta-stage-astra.ps1
           $base=Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral'
           $stage=Join-Path $env:RUNNER_TEMP ('tc-astra-scenes-'+[guid]::NewGuid().ToString('N'))
-          $prep=New-AstraSceneStage $stage (Join-Path $PWD 'jogo/target/debug/examples') $env:RUNNER_TEMP -Pearl -Mansion
-          if($prep.Worlds.Count -ne 5 -or $prep.Hashes.Count -ne 14){throw 'Astra stage missing'}
+          $prep=New-AstraSceneStage $stage (Join-Path $PWD 'jogo/target/debug/examples') $env:RUNNER_TEMP -Pearl -Mansion -Golem
+          if($prep.Worlds.Count -ne 6 -or $prep.Hashes.Count -ne 18){throw 'Astra stage missing'}
           $package=Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral 29 QA'
-          $r=Join-AstraPreviewStage $base $stage $env:TECHCRAFT_QA_BUILD_EXE (Join-Path $PWD 'jogo/qa/visual-b') $package $env:GITHUB_SHA -Version 29
+          $r=Join-AstraPreviewStage $base $stage $env:TECHCRAFT_QA_BUILD_EXE (Join-Path $PWD 'jogo/qa/visual-b') $package $env:GITHUB_SHA -Version 29 -Golem
           if($r.NormalSha -ceq $r.QaSha){throw 'QA identity'}
           "TECHCRAFT_CONSOLIDATED_PACKAGE=$package"|Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Validate two real executables and actual assembled T/N/S roots
@@ -188,6 +188,8 @@ jobs:
                -not ($out -cmatch "ASTRA_PROFILE_PROBE $profile") -or
                -not ($out -cmatch "REDSTONE_ROOT_SCOPE $rsb") -or
                $out -cnotcontains "GENERAL_LAUNCH_ENTRY_OK mode=$mode writes=0 log=0"){throw "Final actual launcher profile $mode"}
+            if($mode -ceq 'T' -and -not($out -cmatch 'GOLEM_PROCESS_SCOPE_OK mode=T signed_t=1')){throw 'Golem T scope missing'}
+            if($mode -cne 'T' -and ($out -cmatch 'GOLEM_PROCESS_SCOPE_OK')){throw 'Golem feature leaked into normal executable'}
             if(Test-Path -LiteralPath (Join-Path $root 'jogo.log')){throw 'Unexpected gameplay log'}
           }
           Remove-Item Env:TECHCRAFT_GERAL_PROVA_ROOT -ErrorAction SilentlyContinue
@@ -205,7 +207,7 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime'
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair'
           $out=@(cargo +stable test --locked --features $features --lib native_end_procedural_prepared_app_reopens_interactions_without_legacy_reward -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not ($out -cmatch 'NATIVE_END_PREPARED_APP_OK frame_hit=1 elytra=1 reopens=2 tombstones=8 loot_once=1 missing_catalog_refused=1')){throw 'Prepared End App'}
@@ -223,19 +225,30 @@ jobs:
           $srcHash=(Get-FileHash -LiteralPath (Join-Path $src 'mundo.dvxl')).Hash
           if((Get-FileHash -LiteralPath (Join-Path $root 'mundos/qa-mansao-nativa/mundo.dvxl')).Hash -cne $srcHash){throw 'Mansion stage copy differs'}
           $env:TECHCRAFT_TEST_MANSION_STAGE=$root
-          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime'
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair'
           $out=@(cargo +stable test --locked --features $features --lib native_mansion_prepared_room_real_app_reopen -- --ignored --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not($out -cmatch 'MANSION_PREPARED_NATIVE_APP_OK spawned=10 alive=9 totem=1 reopen=1 source_unchanged=1')){throw 'Mansion package proof'}
           if((Get-FileHash -LiteralPath (Join-Path $src 'mundo.dvxl')).Hash -cne $srcHash){throw 'Packaged source mutated'}
           Remove-Item Env:TECHCRAFT_TEST_MANSION_STAGE
           Write-Output 'GERAL29_MANSION_PACKAGE_OK actual=1 source_unchanged=1'
+      - name: Actual Golem room capability and native repair regression
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair'
+          $out=@(cargo +stable test --locked --features $features --lib geral29_golem_capability_requires_exact_manifest_and_scene -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GERAL29_GOLEM_CAPABILITY_OK manifest_refused=3 optional_off=1 exact_markers=2 wrong_marker_refused=1')){throw 'Golem capability'}
+          $out=@(cargo +stable test --locked --features $features --lib golem_repair -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'GOLEM_REPAIR_MENU_OK world_list=2 real_enter=3 hp40_65_90_100=1 iron4_3_2_1=1 reopens=2 normal_off=1 stage_unchanged=4 neighbor_unchanged=1')){throw 'Golem native menu proof'}
       - name: Full exact combined QA regression including legacy shulker scopes
         working-directory: jogo
         shell: pwsh
         run: |
           $env:TEXTURAS_MINECRAFT='off'
-          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime'
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair'
           cargo +stable test --locked --features $features --lib -- --test-threads=1
           if($LASTEXITCODE -ne 0){throw 'Combined regressions'}
 

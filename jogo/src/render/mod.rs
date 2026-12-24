@@ -2500,6 +2500,7 @@ struct App {
     advancement_scope:Option<std::path::PathBuf>,
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
+    #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:Option<std::path::PathBuf>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:Option<pearl_qa_app::Trial>,
     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test_root:Option<std::path::PathBuf>,
@@ -2831,6 +2832,7 @@ impl App {
             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
             advancement_session:None,
             magic_qa:None,
+            #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:None,
             #[cfg(test)] magic_test_root:None,
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:None,
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
@@ -6021,6 +6023,13 @@ impl App {
             };
             if let Some((index, dist)) = target {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
+                #[cfg(feature="qa-golem-repair")]
+                if !block_closer && self.mobs[index].kind==MobKind::Golem
+                    && self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_IRON_INGOT)
+                    && self.golem_repair_scope() {
+                    let _=crate::golem_repair::repair_held(&mut self.mobs[index], &mut self.survival, &self.items);
+                    return;
+                }
                 if !block_closer && self.use_leash_mob(index){return;}
                 if !block_closer && self.try_use_pig(index){return;}
                 if !block_closer && self.use_wolf_qa(index){return;}
@@ -25973,3 +25982,5 @@ fn native_mansion_prepared_room_real_app_reopen(){
     assert_eq!(std::fs::read(entry.dir.join("meta.cfg")).unwrap(),source_meta);
     println!("MANSION_PREPARED_NATIVE_APP_OK spawned=10 alive=9 totem=1 reopen=1 source_unchanged=1");
 }
+
+#[cfg(feature="qa-golem-repair")] mod golem_repair_qa;

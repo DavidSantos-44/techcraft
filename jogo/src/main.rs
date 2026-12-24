@@ -74,6 +74,13 @@ fn main() {
             eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
         }
         println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());
+        #[cfg(feature="qa-golem-repair")]
+        {
+            let signed=jogo_voxel::launch_root::authenticated_general_root("T").is_some();
+            assert_eq!(signed,binding.mode()=="T");
+            println!("GOLEM_PROCESS_SCOPE_OK mode={} signed_t={}",binding.mode(),usize::from(signed));
+        }
+
         let (cam,cts,books,recipe)=jogo_voxel::launch_root::astra_profile_probe();
         println!("ASTRA_PROFILE_PROBE cam={cam} cts={cts} books={books} recipe={recipe}");
         #[cfg(feature="qa-redstone-block")]
