@@ -339,8 +339,26 @@ pub const TILE_OAK_TRAPDOOR: u16 = 302;
 pub const TILE_LANTERN: u16 = 303;
 pub const TILE_RAIL: u16 = 304;
 pub const TILE_RAIL_CORNER: u16 = 305;
+// Quatro faces próprias do bolo (incluindo o miolo exposto).
+pub const TILE_CAKE_TOP: u16 = 306;
+pub const TILE_CAKE_SIDE: u16 = 307;
+pub const TILE_CAKE_BOTTOM: u16 = 308;
+pub const TILE_CAKE_INNER: u16 = 309;
 /// Tiles-base (índices TILE_* estáveis): 0..TILE_BASE_COUNT.
-pub const TILE_BASE_COUNT: u32 = 306;
+pub const TILE_DRAGON_BREATH: u16 = 310;
+pub const TILE_PURPUR: u16 = 311;
+pub const TILE_PURPUR_PILLAR: u16 = 312;
+pub const TILE_PURPUR_PILLAR_TOP: u16 = 313;
+pub const TILE_END_STONE_BRICKS: u16 = 314;
+pub const TILE_END_ROD: u16 = 315;
+pub const TILE_MAGENTA_GLASS: u16 = 316;
+pub const TILE_SHULKER_SHELL: u16 = 317;
+pub const TILE_LEATHER_HORSE_ARMOR: u16 = 318;
+pub const TILE_IRON_HORSE_ARMOR: u16 = 319;
+pub const TILE_GOLDEN_HORSE_ARMOR: u16 = 320;
+pub const TILE_DIAMOND_HORSE_ARMOR: u16 = 321;
+pub const TILE_POPPED_CHORUS_FRUIT: u16 = 322;
+pub const TILE_BASE_COUNT: u32 = 323;
 
 /// Tiles naturais mais repetidos no mundo, com 4 variantes de desenho
 /// cada (mesma paleta, ruído diferente) para o mesmo bloco não repetir
@@ -361,9 +379,591 @@ pub const VARIANT_TILES: &[u16] = &[
 pub const VARIANT_BASE: u32 = TILE_BASE_COUNT;
 /// Total de camadas do atlas (tiles-base + 3 variantes por tile da lista).
 pub const TILE_COUNT: u32 = TILE_BASE_COUNT + VARIANT_TILES.len() as u32 * 3;
-/// Total de camadas do atlas: tiles/variantes + folhas de entidade
-/// (mob_model::EntitySheet, uma camada 64×64 por folha).
-pub const ATLAS_LAYERS: u32 = TILE_COUNT + crate::mob_model::ENTITY_SHEET_COUNT;
+/// Sprite de efeito após as folhas de entidade anteriores ao esqueleto.
+/// Não desloca índices nem variantes anteriores.
+pub const TILE_HEART_PARTICLE: u16 =
+    (TILE_COUNT + crate::mob_model::EntitySheet::Skeleton as u32) as u16;
+/// Atlas: tiles/variantes, folhas de entidade e sprite de efeito.
+pub const TILE_ARROW: u16 = TILE_HEART_PARTICLE + 2;
+pub const TILE_BONE_MEAL: u16 = TILE_ARROW + 1;
+pub const TILE_BOW: u16 = TILE_BONE_MEAL + 2;
+pub const TILE_POTATO_CROP_0: u16 = TILE_BOW + 1;
+pub const TILE_POTATO_CROP_LAST: u16 = TILE_POTATO_CROP_0 + 3;
+pub const TILE_POTATO_ITEM: u16 = TILE_POTATO_CROP_LAST + 1;
+pub const TILE_BAKED_POTATO: u16 = TILE_POTATO_ITEM + 1;
+pub const TILE_BROWN_MUSHROOM: u16 = TILE_BAKED_POTATO + 1;
+pub const TILE_RED_MUSHROOM: u16 = TILE_BROWN_MUSHROOM + 1;
+pub const TILE_BOWL: u16 = TILE_RED_MUSHROOM + 1;
+pub const TILE_MUSHROOM_STEW: u16 = TILE_BOWL + 1;
+pub const TILE_COMPASS_FIRST: u16 = TILE_MUSHROOM_STEW + 1;
+pub const TILE_OAK_BOAT: u16 = TILE_COMPASS_FIRST + crate::compass::FRAMES as u16;
+pub const TILE_SHIELD: u16 = TILE_OAK_BOAT + 1;
+pub const TILE_MINECART: u16 = TILE_SHIELD + 1;
+pub const TILE_POWERED_RAIL_OFF: u16 = TILE_MINECART + 1;
+pub const TILE_POWERED_RAIL_ON: u16 = TILE_POWERED_RAIL_OFF + 1;
+pub const TILE_DETECTOR_RAIL_OFF: u16 = TILE_POWERED_RAIL_ON + 1;
+pub const TILE_DETECTOR_RAIL_ON: u16 = TILE_DETECTOR_RAIL_OFF + 1;
+pub const TILE_ACTIVATOR_RAIL_OFF: u16 = TILE_DETECTOR_RAIL_ON + 1;
+pub const TILE_ACTIVATOR_RAIL_ON: u16 = TILE_ACTIVATOR_RAIL_OFF + 1;
+pub const TILE_BEETROOT_CROP_0: u16 = TILE_ACTIVATOR_RAIL_ON + 1;
+pub const TILE_BEETROOT_CROP_LAST: u16 = TILE_BEETROOT_CROP_0 + 3;
+pub const TILE_BEETROOT_SEEDS: u16 = TILE_BEETROOT_CROP_LAST + 1;
+pub const TILE_BEETROOT_ITEM: u16 = TILE_BEETROOT_SEEDS + 1;
+pub const TILE_BEETROOT_SOUP: u16 = TILE_BEETROOT_ITEM + 1;
+pub const TILE_SADDLE: u16 = TILE_BEETROOT_SOUP + 1;
+pub const TILE_LADDER: u16 = TILE_SADDLE + 1;
+pub const TILE_CAMPFIRE_LIT: u16 = TILE_LADDER + 1;
+pub const TILE_CAMPFIRE_UNLIT: u16 = TILE_CAMPFIRE_LIT + 1;
+pub const TILE_COD_BUCKET: u16 = TILE_CAMPFIRE_UNLIT + 1;
+pub const TILE_DARK_OAK_LOG_TOP: u16 = TILE_COD_BUCKET + 1;
+pub const TILE_DARK_OAK_LEAVES: u16 = TILE_DARK_OAK_LOG_TOP + 1;
+pub const TILE_PUMPKIN_STEM_0: u16 = TILE_DARK_OAK_LEAVES + 1;
+pub const TILE_PUMPKIN_STEM_LAST: u16 = TILE_PUMPKIN_STEM_0 + 3;
+pub const TILE_PUMPKIN_SIDE: u16 = TILE_PUMPKIN_STEM_LAST + 1;
+pub const TILE_PUMPKIN_TOP: u16 = TILE_PUMPKIN_SIDE + 1;
+pub const TILE_CARVED_PUMPKIN_FACE: u16 = TILE_PUMPKIN_TOP + 1;
+pub const TILE_JACK_FACE: u16 = TILE_CARVED_PUMPKIN_FACE + 1;
+pub const TILE_PUMPKIN_SEEDS: u16 = TILE_JACK_FACE + 1;
+pub const TILE_SMOKER_SIDE: u16 = TILE_PUMPKIN_SEEDS + 1;
+pub const TILE_SMOKER_TOP: u16 = TILE_SMOKER_SIDE + 1;
+pub const WATER_ANIM_FRAMES: u16 = 32;
+// Âncora equivalente para limitar a profundidade de consultas const em
+// crates consumidores. A asserção garante que nenhum índice mudou.
+pub const TILE_WATER_STILL_BASE: u16 = TILE_HEART_PARTICLE + 50 + crate::compass::FRAMES as u16;
+const _: () = assert!(TILE_WATER_STILL_BASE == TILE_SMOKER_TOP + 1);
+pub const TILE_WATER_FLOW_BASE: u16 = TILE_WATER_STILL_BASE + WATER_ANIM_FRAMES;
+pub const WATER_FLOW_FACE_FLAG: u32 = 1 << 20;
+pub const WATER_FLOW_REPEAT_FLAG: u32 = 1 << 21;
+pub const TILE_ENDER_CHEST_SHEET: u16 = TILE_WATER_FLOW_BASE + WATER_ANIM_FRAMES;
+// Nova camada no fim: nenhum índice antigo, inclusive água e mobs, muda.
+pub const TILE_SMOOTH_STONE_SLAB_SIDE: u16 = TILE_ENDER_CHEST_SHEET + 1;
+pub const TILE_SMOKER_FRONT: u16 = TILE_SMOOTH_STONE_SLAB_SIDE + 1;
+pub const TILE_SMOKER_BOTTOM: u16 = TILE_SMOKER_FRONT + 1;
+/// Sprite do item que cai, separado dos dois materiais da porta no mundo.
+pub const TILE_OAK_DOOR_DROP: u16 = TILE_SMOKER_BOTTOM + 1;
+pub const TILE_FURNACE_LIT: u16 = TILE_OAK_DOOR_DROP + 1;
+pub const TILE_SMOKER_LIT: u16 = TILE_FURNACE_LIT + 1;
+pub const TILE_SALMON: u16 = TILE_SMOKER_LIT + 1;
+pub const TILE_COOKED_SALMON: u16 = TILE_SALMON + 1;
+pub const TILE_TROPICAL_FISH: u16 = TILE_COOKED_SALMON + 1;
+pub const TILE_ITEM_FRAME: u16 = TILE_TROPICAL_FISH + 1;
+pub const TILE_ITEM_FRAME_BACK: u16 = TILE_ITEM_FRAME + 1;
+pub const TILE_ITEM_FRAME_WOOD: u16 = TILE_ITEM_FRAME_BACK + 1;
+pub const TILE_INK_SAC:u16=TILE_ITEM_FRAME_WOOD+1;
+pub const TILE_GLOW_INK_SAC:u16=TILE_INK_SAC+1;
+pub const TILE_SQUID_SHEET:u16=TILE_GLOW_INK_SAC+1;
+pub const TILE_GLOW_SQUID_SHEET:u16=TILE_SQUID_SHEET+1;
+pub const TILE_GLOW_ITEM_FRAME:u16=TILE_GLOW_SQUID_SHEET+1;
+pub const TILE_GLOW_FRAME_BACK:u16=TILE_GLOW_ITEM_FRAME+1;
+pub const TILE_OAK_SIGN:u16=TILE_GLOW_FRAME_BACK+1;
+pub const TILE_OAK_SIGN_SHEET:u16=TILE_OAK_SIGN+1;
+pub const TILE_COLORED_WOOL_FIRST:u16=TILE_OAK_SIGN_SHEET+1;
+pub const TILE_DANDELION:u16=TILE_COLORED_WOOL_FIRST+15;
+pub const TILE_BEE_NEST_TOP:u16=TILE_DANDELION+1;
+pub const TILE_BEE_NEST_SIDE:u16=TILE_BEE_NEST_TOP+1;
+pub const TILE_BEE_NEST_BOTTOM:u16=TILE_BEE_NEST_SIDE+1;
+pub const TILE_BEE_NEST_FRONT:u16=TILE_BEE_NEST_BOTTOM+1;
+pub const TILE_BEE_NEST_FULL:u16=TILE_BEE_NEST_FRONT+1;
+pub const TILE_BEEHIVE_END:u16=TILE_BEE_NEST_FULL+1;
+pub const TILE_BEEHIVE_SIDE:u16=TILE_BEEHIVE_END+1;
+pub const TILE_BEEHIVE_FRONT:u16=TILE_BEEHIVE_SIDE+1;
+pub const TILE_BEEHIVE_FULL:u16=TILE_BEEHIVE_FRONT+1;
+pub const TILE_HONEYCOMB:u16=TILE_BEEHIVE_FULL+1;
+pub const TILE_HONEY_BOTTLE:u16=TILE_HONEYCOMB+1;
+pub const TILE_HONEYCOMB_BLOCK:u16=TILE_HONEY_BOTTLE+1;
+pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
+// Camadas próprias relativas, após os quatro sheets de abelha.
+pub const TILE_OBSERVER_FRONT:u16=TILE_BEE_SHEET+4;
+pub const TILE_OBSERVER_BACK:u16=TILE_OBSERVER_FRONT+1;
+pub const TILE_OBSERVER_BACK_ON:u16=TILE_OBSERVER_BACK+1;
+pub const TILE_OBSERVER_SIDE:u16=TILE_OBSERVER_BACK_ON+1;
+pub const TILE_OBSERVER_TOP:u16=TILE_OBSERVER_SIDE+1;
+// Quadros: slots reservados após todos os legados. Apenas arte própria
+// neutra quando não há recurso local; o catálogo decide a colocação.
+pub const TILE_PAINTING_FIRST:u16=TILE_OBSERVER_TOP+1;
+pub const TILE_PAINTING_BACK:u16=TILE_PAINTING_FIRST+crate::painting::MAX_VARIANTS as u16;
+pub const TILE_PAINTING_ITEM:u16=TILE_PAINTING_BACK+1;
+pub const TILE_HONEY_BLOCK_TOP:u16=TILE_PAINTING_ITEM+1;
+pub const TILE_HONEY_BLOCK_SIDE:u16=TILE_HONEY_BLOCK_TOP+1;
+pub const TILE_HONEY_BLOCK_BOTTOM:u16=TILE_HONEY_BLOCK_SIDE+1;
+pub const TILE_CHAIN_BLOCK:u16=TILE_HONEY_BLOCK_BOTTOM+1;
+pub const TILE_CHAIN_ITEM:u16=TILE_CHAIN_BLOCK+1;
+pub const TILE_STRIPPED_OAK_SIDE:u16=TILE_CHAIN_ITEM+1;
+pub const TILE_STRIPPED_OAK_TOP:u16=TILE_STRIPPED_OAK_SIDE+1;
+pub const TILE_HANGING_OAK_ITEM:u16=TILE_STRIPPED_OAK_TOP+1;
+pub const TILE_HANGING_OAK_SHEET:u16=TILE_HANGING_OAK_ITEM+1;
+pub const TILE_ARMOR_STAND_ITEM:u16=TILE_HANGING_OAK_SHEET+1;
+pub const TILE_ARMOR_STAND_SHEET:u16=TILE_ARMOR_STAND_ITEM+1;
+pub const TILE_FLOWER_POT:u16=TILE_ARMOR_STAND_SHEET+1;
+pub const TILE_FLOWER_POT_ITEM:u16=TILE_FLOWER_POT+1;
+pub const TILE_CLAY:u16=TILE_FLOWER_POT_ITEM+1;
+pub const TILE_CLAY_BALL:u16=TILE_CLAY+1;
+pub const TILE_BRICK_ITEM:u16=TILE_CLAY_BALL+1;
+pub const TILE_MOOSHROOM_RED_SHEET:u16=TILE_BRICK_ITEM+1;
+pub const TILE_MOOSHROOM_BROWN_SHEET:u16=TILE_MOOSHROOM_RED_SHEET+1;
+pub const TILE_RABBIT_HIDE:u16=TILE_MOOSHROOM_BROWN_SHEET+1;
+pub const TILE_COOKED_COD:u16=TILE_RABBIT_HIDE+1;
+pub const TILE_CARROT_ON_A_STICK:u16=TILE_COOKED_COD+1;
+pub const TILE_PIG_SADDLE:u16=TILE_CARROT_ON_A_STICK+1;
+pub const TILE_WOLF_SHEET:u16=TILE_PIG_SADDLE+1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_JUKEBOX_SIDE:u16=TILE_WOLF_SHEET+3;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_JUKEBOX_TOP:u16=TILE_JUKEBOX_SIDE+1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_JUKEBOX_DISC_FIRST:u16=TILE_JUKEBOX_TOP+1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_DROPPER_FRONT:u16=TILE_JUKEBOX_DISC_FIRST+crate::jukebox::DISC_NAMES.len() as u16;
+#[cfg(not(feature="experimental-jukebox"))]
+pub const TILE_DROPPER_FRONT:u16=TILE_WOLF_SHEET+3;
+pub const TILE_DROPPER_VERTICAL:u16=TILE_DROPPER_FRONT+1;
+pub const TILE_DISPENSER_FRONT:u16=TILE_DROPPER_VERTICAL+1;
+pub const TILE_DISPENSER_VERTICAL:u16=TILE_DISPENSER_FRONT+1;
+pub const TILE_BARREL_TOP:u16=TILE_DISPENSER_VERTICAL+1;
+pub const TILE_BARREL_SIDE:u16=TILE_BARREL_TOP+1;
+pub const TILE_BARREL_BOTTOM:u16=TILE_BARREL_SIDE+1;
+pub const TILE_BARREL_OPEN:u16=TILE_BARREL_BOTTOM+1;
+// Anchor the appended atlas range without recursive const evaluation in downstream crates.
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_RABBIT_STEW:u16=757;
+#[cfg(not(feature="experimental-jukebox"))]
+pub const TILE_RABBIT_STEW:u16=736;
+const _:()=assert!(TILE_RABBIT_STEW==TILE_BARREL_OPEN+1);
+pub const TILE_PUMPKIN_PIE:u16=TILE_RABBIT_STEW+1;
+pub const TILE_POISONOUS_POTATO:u16=TILE_PUMPKIN_PIE+1;
+pub const TILE_COCOA_STAGE_0:u16=TILE_POISONOUS_POTATO+1;
+pub const TILE_COCOA_STAGE_LAST:u16=TILE_COCOA_STAGE_0+2;
+pub const TILE_COCOA_BEANS:u16=TILE_COCOA_STAGE_LAST+1;
+pub const TILE_COOKIE:u16=TILE_COCOA_BEANS+1;
+/// The sixteen tamed skins are pre-composited at startup from the local mask.
+pub const TILE_WOLF_COLLAR_FIRST:u16=TILE_COOKIE+1;
+#[cfg(not(feature="qa-wolf-entity-atlas"))]
+pub const TILE_ARMADILLO_SCUTE:u16=TILE_WOLF_COLLAR_FIRST+16;
+#[cfg(feature="qa-wolf-entity-atlas")]
+pub const TILE_ARMADILLO_SCUTE:u16=TILE_WOLF_COLLAR_FIRST;
+/// Low 16 bits stay the original base tile; flow flags 20/21 remain untouched.
+pub const ENTITY_ATLAS_FLAG:u32=1<<23;
+pub const fn entity_atlas_tile(base:u16,layer:u8)->u32{base as u32|ENTITY_ATLAS_FLAG|((layer as u32)<<24)}
+pub const fn wolf_collar_tile(color:crate::dye_palette::DyeColor)->u16{TILE_WOLF_COLLAR_FIRST+color as u16}
+pub const TILE_BRUSH:u16=TILE_ARMADILLO_SCUTE+1;
+pub const TILE_ARMADILLO_SHEET:u16=TILE_BRUSH+1;
+pub const TILE_WOLF_ARMOR_ITEM:u16=TILE_ARMADILLO_SHEET+1;
+pub const TILE_SALMON_BUCKET:u16=TILE_WOLF_ARMOR_ITEM+1;
+pub const TILE_SALMON_SHEET:u16=TILE_SALMON_BUCKET+1;
+pub const TILE_SWEET_BERRY_FIRST:u16=TILE_SALMON_SHEET+1;
+pub const TILE_SWEET_BERRIES:u16=TILE_SWEET_BERRY_FIRST+4;
+pub const TILE_WITCH_BODY:u16=TILE_SWEET_BERRIES+1;
+pub const TILE_WITCH_HAT:u16=TILE_WITCH_BODY+1;
+pub const TILE_NOTE_BLOCK:u16=TILE_WITCH_HAT+1;
+pub const TILE_NOTE_PARTICLE:u16=TILE_NOTE_BLOCK+1;
+pub const TILE_CAVE_VINE_FIRST:u16=TILE_NOTE_PARTICLE+1;
+pub const TILE_GLOW_BERRIES:u16=TILE_CAVE_VINE_FIRST+4;
+
+pub const TILE_PUFFERFISH_BUCKET:u16=TILE_GLOW_BERRIES+1;
+pub const TILE_PUFFERFISH_SHEET:u16=TILE_PUFFERFISH_BUCKET+1;
+pub const TILE_TROPICAL_FISH_BUCKET:u16=TILE_PUFFERFISH_SHEET+1;
+pub const TILE_TROPICAL_A:u16=TILE_TROPICAL_FISH_BUCKET+1;
+pub const TILE_TROPICAL_B:u16=TILE_TROPICAL_A+1;
+pub const TILE_TROPICAL_PATTERN_FIRST:u16=TILE_TROPICAL_B+1;
+pub const TILE_SLIME_BALL:u16=TILE_TROPICAL_PATTERN_FIRST+12;
+pub const TILE_SLIME_SHEET:u16=TILE_SLIME_BALL+1;
+pub const TILE_MAGMA_CUBE_SHEET:u16=TILE_SLIME_SHEET+1;
+pub const TILE_HUSK_SHEET:u16=TILE_MAGMA_CUBE_SHEET+1;
+pub const TILE_CAVE_SPIDER_SHEET:u16=TILE_HUSK_SHEET+1;
+pub const TILE_TIPPED_ARROW_FIRST:u16=TILE_CAVE_SPIDER_SHEET+1;
+pub const TILE_STRAY_BODY:u16=TILE_TIPPED_ARROW_FIRST+12;
+pub const TILE_STRAY_CLOTHING:u16=TILE_STRAY_BODY+1;
+pub const TILE_LINGERING_FIRST:u16=TILE_STRAY_CLOTHING+1;
+pub const TILE_LINGERING_PARTICLE_FIRST:u16=TILE_LINGERING_FIRST+12;
+pub const TILE_REDSTONE_BLOCK:u16=TILE_LINGERING_PARTICLE_FIRST+8;
+/// Teia de aranha (mina abandonada): índice fixo, não desloca nada.
+pub const TILE_COBWEB:u16=TILE_REDSTONE_BLOCK+1;
+/// Camadas das Câmaras de Desafio QA (`camara_desafio::tile`):
+/// TILE_COBWEB+1..=TILE_COBWEB+92. A faixa existe sempre (transparente
+/// sem a feature) para nenhum índice depender da feature.
+pub const TILE_CAMARAS_LAYERS:u16=92;
+// Cavernas especiais (geodo/lush/dripstone): tiles novos só no fim do
+// atlas, depois da teia e da faixa reservada das Câmaras QA.
+pub const TILE_SMOOTH_BASALT_SIDE:u16=TILE_COBWEB+1+TILE_CAMARAS_LAYERS;
+pub const TILE_SMOOTH_BASALT_TOP:u16=TILE_SMOOTH_BASALT_SIDE+1;
+pub const TILE_CALCITE:u16=TILE_SMOOTH_BASALT_TOP+1;
+pub const TILE_AMETHYST_BLOCK:u16=TILE_CALCITE+1;
+pub const TILE_BUDDING_AMETHYST:u16=TILE_AMETHYST_BLOCK+1;
+pub const TILE_TINTED_GLASS:u16=TILE_BUDDING_AMETHYST+1;
+pub const TILE_DRIPSTONE_BLOCK:u16=TILE_TINTED_GLASS+1;
+/// Pontiagudo: ponta/tronco/meio/base para cima, depois para baixo.
+pub const TILE_POINTED_FIRST:u16=TILE_DRIPSTONE_BLOCK+1;
+pub const TILE_MOSS_BLOCK:u16=TILE_POINTED_FIRST+8;
+pub const TILE_MOSS_CARPET:u16=TILE_MOSS_BLOCK+1;
+pub const TILE_ROOTED_DIRT:u16=TILE_MOSS_CARPET+1;
+pub const TILE_HANGING_ROOTS:u16=TILE_ROOTED_DIRT+1;
+pub const TILE_AZALEA_TOP:u16=TILE_HANGING_ROOTS+1;
+pub const TILE_AZALEA_SIDE:u16=TILE_AZALEA_TOP+1;
+pub const TILE_FLOWERING_AZALEA_TOP:u16=TILE_AZALEA_SIDE+1;
+pub const TILE_FLOWERING_AZALEA_SIDE:u16=TILE_FLOWERING_AZALEA_TOP+1;
+pub const TILE_AZALEA_LEAVES:u16=TILE_FLOWERING_AZALEA_SIDE+1;
+pub const TILE_FLOWERING_AZALEA_LEAVES:u16=TILE_AZALEA_LEAVES+1;
+pub const TILE_SPORE_BLOSSOM:u16=TILE_FLOWERING_AZALEA_LEAVES+1;
+pub const TILE_SPORE_BLOSSOM_BASE:u16=TILE_SPORE_BLOSSOM+1;
+pub const TILE_BIG_DRIPLEAF_TOP:u16=TILE_SPORE_BLOSSOM_BASE+1;
+pub const TILE_BIG_DRIPLEAF_SIDE:u16=TILE_BIG_DRIPLEAF_TOP+1;
+pub const TILE_BIG_DRIPLEAF_STEM:u16=TILE_BIG_DRIPLEAF_SIDE+1;
+pub const TILE_SMALL_DRIPLEAF_TOP:u16=TILE_BIG_DRIPLEAF_STEM+1;
+pub const TILE_SMALL_DRIPLEAF_SIDE:u16=TILE_SMALL_DRIPLEAF_TOP+1;
+pub const TILE_SMALL_DRIPLEAF_STEM_TOP:u16=TILE_SMALL_DRIPLEAF_SIDE+1;
+pub const TILE_SMALL_DRIPLEAF_STEM_BOTTOM:u16=TILE_SMALL_DRIPLEAF_STEM_TOP+1;
+/// Brotos de ametista: pequeno/médio/grande/aglomerado.
+pub const TILE_AMETHYST_BUD_FIRST:u16=TILE_SMALL_DRIPLEAF_STEM_BOTTOM+1;
+pub const TILE_AMETHYST_SHARD:u16=TILE_AMETHYST_BUD_FIRST+4;
+pub const TILE_SPYGLASS:u16=TILE_AMETHYST_SHARD+1;
+pub const TILE_CAVERN_LAST:u16=TILE_SPYGLASS;
+// Bastião (fortaleza de piglins do Nether): tiles novos só no fim do
+// atlas, depois das cavernas, sem deslocar nenhum índice existente.
+pub const TILE_BLACKSTONE:u16=TILE_CAVERN_LAST+1;
+pub const TILE_POLISHED_BLACKSTONE:u16=TILE_BLACKSTONE+1;
+pub const TILE_POLISHED_BLACKSTONE_BRICKS:u16=TILE_POLISHED_BLACKSTONE+1;
+pub const TILE_CRACKED_POLISHED_BLACKSTONE_BRICKS:u16=TILE_POLISHED_BLACKSTONE_BRICKS+1;
+pub const TILE_CHISELED_POLISHED_BLACKSTONE:u16=TILE_CRACKED_POLISHED_BLACKSTONE_BRICKS+1;
+pub const TILE_BASALT_SIDE:u16=TILE_CHISELED_POLISHED_BLACKSTONE+1;
+pub const TILE_BASALT_TOP:u16=TILE_BASALT_SIDE+1;
+pub const TILE_GILDED_BLACKSTONE:u16=TILE_BASALT_TOP+1;
+pub const TILE_SOUL_LANTERN:u16=TILE_GILDED_BLACKSTONE+1;
+/// Folhas de entidade do piglin e do piglin bruto (64×64 cada).
+pub const TILE_PIGLIN_SHEET:u16=TILE_SOUL_LANTERN+1;
+pub const TILE_PIGLIN_BRUTE_SHEET:u16=TILE_PIGLIN_SHEET+1;
+pub const TILE_BASTION_LAST:u16=TILE_PIGLIN_BRUTE_SHEET;
+// Monumento oceânico: tiles novos só no fim do atlas, depois do
+// bastião (970..=980); nenhum índice existente se desloca.
+pub const TILE_PRISMARINE:u16=TILE_BASTION_LAST+1;
+pub const TILE_PRISMARINE_BRICKS:u16=TILE_PRISMARINE+1;
+pub const TILE_DARK_PRISMARINE:u16=TILE_PRISMARINE_BRICKS+1;
+pub const TILE_SEA_LANTERN:u16=TILE_DARK_PRISMARINE+1;
+pub const TILE_SPONGE:u16=TILE_SEA_LANTERN+1;
+pub const TILE_WET_SPONGE:u16=TILE_SPONGE+1;
+pub const TILE_PRISMARINE_SHARD:u16=TILE_WET_SPONGE+1;
+pub const TILE_PRISMARINE_CRYSTALS:u16=TILE_PRISMARINE_SHARD+1;
+/// Corpo/olho do guardião (modelo por caixas, sem folha nova).
+pub const TILE_GUARDIAN_BODY:u16=TILE_PRISMARINE_CRYSTALS+1;
+pub const TILE_GUARDIAN_EYE:u16=TILE_GUARDIAN_BODY+1;
+pub const TILE_MONUMENT_LAST:u16=TILE_GUARDIAN_EYE;
+// Estruturas menores (posto/templo da selva/cabana/portal/tesouro):
+// tiles novos só no fim do atlas, depois do monumento (981..=990);
+// nenhum índice existente se desloca.
+pub const TILE_IRON_BARS:u16=TILE_MONUMENT_LAST+1;
+pub const TILE_CRYING_OBSIDIAN:u16=TILE_IRON_BARS+1;
+pub const TILE_MOSSY_STONE_BRICKS:u16=TILE_CRYING_OBSIDIAN+1;
+pub const TILE_CHISELED_STONE_BRICKS:u16=TILE_MOSSY_STONE_BRICKS+1;
+pub const TILE_DARK_OAK_PLANKS:u16=TILE_CHISELED_STONE_BRICKS+1;
+pub const TILE_OMINOUS_BANNER:u16=TILE_DARK_OAK_PLANKS+1;
+pub const TILE_CROSSBOW:u16=TILE_OMINOUS_BANNER+1;
+pub const TILE_HEART_OF_THE_SEA:u16=TILE_CROSSBOW+1;
+/// Corpo/rosto do saqueador e do gato preto (modelo por caixas).
+pub const TILE_PILLAGER_BODY:u16=TILE_HEART_OF_THE_SEA+1;
+pub const TILE_PILLAGER_FACE:u16=TILE_PILLAGER_BODY+1;
+pub const TILE_CAT_BODY:u16=TILE_PILLAGER_FACE+1;
+pub const TILE_CAT_FACE:u16=TILE_CAT_BODY+1;
+pub const TILE_MINOR_LAST:u16=TILE_CAT_FACE;
+// Mansão da floresta: tiles deslocados p/ depois das estruturas
+// menores (991..=1002), sem deslocar nenhum tile existente;
+// tábuas têm tile próprio aqui (1003) e nas menores (995).
+pub const TILE_DARK_OAK_PLANKS_MANSION:u16=TILE_MINOR_LAST+1;
+pub const TILE_TOTEM:u16=TILE_DARK_OAK_PLANKS_MANSION+1;
+/// Folhas de entidade do evocador, vindicador e vex (64×64 cada).
+pub const TILE_EVOKER_SHEET:u16=TILE_TOTEM+1;
+pub const TILE_VINDICATOR_SHEET:u16=TILE_EVOKER_SHEET+1;
+pub const TILE_VEX_SHEET:u16=TILE_VINDICATOR_SHEET+1;
+/// Presas do evocador (partícula/modelo transitório).
+pub const TILE_EVOKER_FANGS:u16=TILE_VEX_SHEET+1;
+pub const TILE_MANSION_LAST:u16=TILE_EVOKER_FANGS;
+// Estruturas restantes (templo do deserto/iglu/naufrágio/ruínas
+// oceânicas/fóssil): tiles novos só no fim do atlas, depois da
+// mansão (1003..=1008); nenhum índice existente se desloca.
+pub const TILE_CHISELED_SANDSTONE:u16=TILE_MANSION_LAST+1;
+pub const TILE_CUT_SANDSTONE:u16=TILE_CHISELED_SANDSTONE+1;
+pub const TILE_SMOOTH_SANDSTONE:u16=TILE_CUT_SANDSTONE+1;
+pub const TILE_PACKED_ICE:u16=TILE_SMOOTH_SANDSTONE+1;
+pub const TILE_RED_CARPET:u16=TILE_PACKED_ICE+1;
+pub const TILE_BONE_BLOCK:u16=TILE_RED_CARPET+1;
+pub const TILE_CRACKED_STONE_BRICKS:u16=TILE_BONE_BLOCK+1;
+pub const TILE_ORANGE_TERRACOTTA:u16=TILE_CRACKED_STONE_BRICKS+1;
+pub const TILE_BLUE_TERRACOTTA:u16=TILE_ORANGE_TERRACOTTA+1;
+pub const TILE_TREASURE_MAP:u16=TILE_BLUE_TERRACOTTA+1;
+pub const TILE_NAUTILUS_SHELL:u16=TILE_TREASURE_MAP+1;
+/// Corpo/rosto do afogado e do zumbi aldeão (modelo por caixas).
+pub const TILE_DROWNED_BODY:u16=TILE_NAUTILUS_SHELL+1;
+pub const TILE_DROWNED_FACE:u16=TILE_DROWNED_BODY+1;
+pub const TILE_ZOMBIE_VILLAGER_BODY:u16=TILE_DROWNED_FACE+1;
+pub const TILE_ZOMBIE_VILLAGER_FACE:u16=TILE_ZOMBIE_VILLAGER_BODY+1;
+pub const TILE_RESTANTES_LAST:u16=TILE_ZOMBIE_VILLAGER_FACE;
+// Mobs novos (camelo/farejador/bogged/creaking + jardim palido):
+// tiles so no fim do atlas, depois das estruturas restantes
+// (1009..=1023); faixa 1024..=1043, sem deslocar existente.
+pub const TILE_PALE_OAK_LOG_SIDE:u16=TILE_RESTANTES_LAST+1;
+pub const TILE_PALE_OAK_LOG_TOP:u16=TILE_PALE_OAK_LOG_SIDE+1;
+pub const TILE_PALE_OAK_LEAVES:u16=TILE_PALE_OAK_LOG_TOP+1;
+pub const TILE_PALE_OAK_PLANKS:u16=TILE_PALE_OAK_LEAVES+1;
+pub const TILE_PALE_MOSS:u16=TILE_PALE_OAK_PLANKS+1;
+pub const TILE_CREAKING_HEART:u16=TILE_PALE_MOSS+1;
+pub const TILE_SNIFFER_EGG:u16=TILE_CREAKING_HEART+1;
+pub const TILE_TORCHFLOWER_SEEDS:u16=TILE_SNIFFER_EGG+1;
+pub const TILE_TORCHFLOWER:u16=TILE_TORCHFLOWER_SEEDS+1;
+pub const TILE_PITCHER_POD:u16=TILE_TORCHFLOWER+1;
+pub const TILE_PITCHER_PLANT:u16=TILE_PITCHER_POD+1;
+pub const TILE_ANCIENT_SPROUT:u16=TILE_PITCHER_PLANT+1;
+/// Corpo/rosto dos quatro mobs (modelo por caixas, sem folha nova).
+pub const TILE_CAMEL_BODY:u16=TILE_ANCIENT_SPROUT+1;
+pub const TILE_CAMEL_FACE:u16=TILE_CAMEL_BODY+1;
+pub const TILE_SNIFFER_BODY:u16=TILE_CAMEL_FACE+1;
+pub const TILE_SNIFFER_FACE:u16=TILE_SNIFFER_BODY+1;
+pub const TILE_BOGGED_BODY:u16=TILE_SNIFFER_FACE+1;
+pub const TILE_BOGGED_FACE:u16=TILE_BOGGED_BODY+1;
+pub const TILE_CREAKING_BODY:u16=TILE_BOGGED_FACE+1;
+pub const TILE_CREAKING_FACE:u16=TILE_CREAKING_BODY+1;
+pub const TILE_NEW_MOBS_LAST:u16=TILE_CREAKING_FACE;
+// Arqueologia: tiles so no fim do atlas, depois dos mobs novos
+// (1024..=1043); faixa 1044..=1089, sem deslocar existente.
+/// Areia suspeita por estagio de escavacao (0 intacta .. 3 quase).
+pub const TILE_SUSPICIOUS_SAND_FIRST:u16=TILE_NEW_MOBS_LAST+1;
+/// Cascalho suspeito por estagio de escavacao.
+pub const TILE_SUSPICIOUS_GRAVEL_FIRST:u16=TILE_SUSPICIOUS_SAND_FIRST+4;
+pub const TILE_DECORATED_POT_SIDE:u16=TILE_SUSPICIOUS_GRAVEL_FIRST+4;
+pub const TILE_DECORATED_POT_TOP:u16=TILE_DECORATED_POT_SIDE+1;
+/// Fragmentos de ceramica: 23 motivos (ordem de arqueologia::SHERDS).
+pub const TILE_SHERD_FIRST:u16=TILE_DECORATED_POT_TOP+1;
+pub const TILE_MUD_BRICKS:u16=TILE_SHERD_FIRST+23;
+pub const TILE_PACKED_MUD:u16=TILE_MUD_BRICKS+1;
+pub const TILE_TERRACOTTA:u16=TILE_PACKED_MUD+1;
+pub const TILE_COARSE_DIRT:u16=TILE_TERRACOTTA+1;
+pub const TILE_MUD:u16=TILE_COARSE_DIRT+1;
+pub const TILE_SUSPICIOUS_STEW:u16=TILE_MUD+1;
+pub const TILE_RELIC_DISC:u16=TILE_SUSPICIOUS_STEW+1;
+/// Moldes de enfeite de armadura (desbravador/criador/moldador/anfitriao).
+pub const TILE_TRIM_FIRST:u16=TILE_RELIC_DISC+1;
+pub const TILE_CANDLE:u16=TILE_TRIM_FIRST+4;
+pub const TILE_LEAD:u16=TILE_CANDLE+1;
+pub const TILE_ARQUEOLOGIA_LAST:u16=TILE_LEAD;
+// Mobs restantes (allay/axolote/cabra): tiles so no fim do atlas,
+// depois da arqueologia (1044..=1089); faixa 1090..=1098, na ordem
+// original da frente (allay, axolote, cabra, itens), sem deslocar
+// nenhum tile existente.
+pub const TILE_ALLAY_BODY:u16=TILE_ARQUEOLOGIA_LAST+1;
+pub const TILE_ALLAY_FACE:u16=TILE_ALLAY_BODY+1;
+pub const TILE_ALLAY_WING:u16=TILE_ALLAY_FACE+1;
+pub const TILE_AXOLOTL_BODY:u16=TILE_ALLAY_WING+1;
+pub const TILE_AXOLOTL_FACE:u16=TILE_AXOLOTL_BODY+1;
+pub const TILE_GOAT_BODY:u16=TILE_AXOLOTL_FACE+1;
+pub const TILE_GOAT_FACE:u16=TILE_GOAT_BODY+1;
+pub const TILE_GOAT_HORN:u16=TILE_GOAT_FACE+1;
+pub const TILE_AXOLOTL_BUCKET:u16=TILE_GOAT_HORN+1;
+pub const TILE_RESTANTES2_LAST:u16=TILE_AXOLOTL_BUCKET;
+// Ferraria/enfeites: tiles so no fim do atlas, depois dos mobs
+// restantes (1090..=1098); faixa 1099..=1143 (45 tiles, deslocada
+// +9 no merge), sem deslocar nenhum tile existente.
+pub const TILE_SMITHING_TABLE_TOP:u16=TILE_RESTANTES2_LAST+1;
+pub const TILE_SMITHING_TABLE_SIDE:u16=TILE_SMITHING_TABLE_TOP+1;
+pub const TILE_SMITHING_TABLE_FRONT:u16=TILE_SMITHING_TABLE_SIDE+1;
+pub const TILE_ANCIENT_DEBRIS:u16=TILE_SMITHING_TABLE_FRONT+1;
+pub const TILE_NETHERITE_SCRAP:u16=TILE_ANCIENT_DEBRIS+1;
+pub const TILE_NETHERITE_INGOT:u16=TILE_NETHERITE_SCRAP+1;
+/// Moldes novos (melhoria + 14 padroes), ordem do registro de itens.
+pub const TILE_TRIM2_FIRST:u16=TILE_NETHERITE_INGOT+1;
+pub const TILE_DIAMOND_HELMET:u16=TILE_TRIM2_FIRST+15;
+pub const TILE_DIAMOND_CHESTPLATE:u16=TILE_DIAMOND_HELMET+1;
+pub const TILE_DIAMOND_LEGGINGS:u16=TILE_DIAMOND_CHESTPLATE+1;
+pub const TILE_DIAMOND_BOOTS:u16=TILE_DIAMOND_LEGGINGS+1;
+pub const TILE_NETHERITE_HELMET:u16=TILE_DIAMOND_BOOTS+1;
+pub const TILE_NETHERITE_CHESTPLATE:u16=TILE_NETHERITE_HELMET+1;
+pub const TILE_NETHERITE_LEGGINGS:u16=TILE_NETHERITE_CHESTPLATE+1;
+pub const TILE_NETHERITE_BOOTS:u16=TILE_NETHERITE_LEGGINGS+1;
+pub const TILE_LEATHER_HELMET:u16=TILE_NETHERITE_BOOTS+1;
+pub const TILE_LEATHER_CHESTPLATE:u16=TILE_LEATHER_HELMET+1;
+pub const TILE_LEATHER_LEGGINGS:u16=TILE_LEATHER_CHESTPLATE+1;
+pub const TILE_LEATHER_BOOTS:u16=TILE_LEATHER_LEGGINGS+1;
+pub const TILE_GOLDEN_HELMET:u16=TILE_LEATHER_BOOTS+1;
+pub const TILE_GOLDEN_CHESTPLATE:u16=TILE_GOLDEN_HELMET+1;
+pub const TILE_GOLDEN_LEGGINGS:u16=TILE_GOLDEN_CHESTPLATE+1;
+pub const TILE_GOLDEN_BOOTS:u16=TILE_GOLDEN_LEGGINGS+1;
+pub const TILE_NETHERITE_PICKAXE:u16=TILE_GOLDEN_BOOTS+1;
+pub const TILE_NETHERITE_AXE:u16=TILE_NETHERITE_PICKAXE+1;
+pub const TILE_NETHERITE_SHOVEL:u16=TILE_NETHERITE_AXE+1;
+pub const TILE_NETHERITE_SWORD:u16=TILE_NETHERITE_SHOVEL+1;
+pub const TILE_NETHERITE_HOE:u16=TILE_NETHERITE_SWORD+1;
+pub const TILE_COPPER_BLOCK:u16=TILE_NETHERITE_HOE+1;
+pub const TILE_DEEPSLATE_COBBLED:u16=TILE_COPPER_BLOCK+1;
+pub const TILE_BREEZE_ROD:u16=TILE_DEEPSLATE_COBBLED+1;
+pub const TILE_FERRARIA_LAST:u16=TILE_BREEZE_ROD;
+/// Vela/corda/ensopado: tiles só no fim do atlas, depois da
+/// ferraria (1099..=1143); faixa 1144..=1171 (28 tiles,
+/// deslocada +54 no merge), sem deslocar nenhum tile
+/// existente. Velas coloridas na ordem de DyeColor::ALL,
+/// flores na ordem de vela_corda::FLOWERS, bolo com vela.
+pub const TILE_CANDLE_COLORED_FIRST:u16=TILE_FERRARIA_LAST+1;
+pub const TILE_FLOWER_FIRST:u16=TILE_CANDLE_COLORED_FIRST+16;
+pub const TILE_CAKE_CANDLE:u16=TILE_FLOWER_FIRST+11;
+pub const TILE_VELA_CORDA_LAST:u16=TILE_CAKE_CANDLE;
+// Jardim pálido completo (madeira pálida/resina/musgo/flor-olho):
+// tiles só no fim do atlas, depois da vela/corda (1144..=1171);
+// faixa 1172..=1187 (16 tiles, deslocada +73 no merge), sem
+// deslocar existente. Escada/
+// laje/cerca/portão/botão/placa de pressão reusam o tile das tábuas
+// pálidas; lenha reusa a casca do tronco.
+pub const TILE_PALE_STRIPPED_SIDE:u16=TILE_VELA_CORDA_LAST+1;
+pub const TILE_PALE_STRIPPED_TOP:u16=TILE_PALE_STRIPPED_SIDE+1;
+pub const TILE_PALE_DOOR_BOTTOM:u16=TILE_PALE_STRIPPED_TOP+1;
+pub const TILE_PALE_DOOR_TOP:u16=TILE_PALE_DOOR_BOTTOM+1;
+pub const TILE_PALE_TRAPDOOR:u16=TILE_PALE_DOOR_TOP+1;
+pub const TILE_PALE_DOOR_ITEM:u16=TILE_PALE_TRAPDOOR+1;
+pub const TILE_RESIN_CLUMP:u16=TILE_PALE_DOOR_ITEM+1;
+pub const TILE_RESIN_BRICKS:u16=TILE_RESIN_CLUMP+1;
+pub const TILE_RESIN_BLOCK:u16=TILE_RESIN_BRICKS+1;
+pub const TILE_RESIN_BRICK_ITEM:u16=TILE_RESIN_BLOCK+1;
+pub const TILE_PALE_HANGING_MOSS:u16=TILE_RESIN_BRICK_ITEM+1;
+pub const TILE_PALE_MOSS_CARPET:u16=TILE_PALE_HANGING_MOSS+1;
+pub const TILE_EYEBLOSSOM_CLOSED:u16=TILE_PALE_MOSS_CARPET+1;
+pub const TILE_EYEBLOSSOM_OPEN:u16=TILE_EYEBLOSSOM_CLOSED+1;
+pub const TILE_PALE_SAPLING:u16=TILE_EYEBLOSSOM_OPEN+1;
+pub const TILE_PALE_SIGN_ITEM:u16=TILE_PALE_SAPLING+1;
+pub const TILE_JARDIM_PALIDO_LAST:u16=TILE_PALE_SIGN_ITEM;
+// Saque das fortalezas (armadura de malha + espada de ouro): tiles
+// só no fim do atlas, depois do jardim pálido (1172..=1187); faixa
+// 1188..=1192 (5 tiles), sem deslocar existente.
+pub const TILE_CHAINMAIL_HELMET:u16=TILE_JARDIM_PALIDO_LAST+1;
+pub const TILE_CHAINMAIL_CHESTPLATE:u16=TILE_CHAINMAIL_HELMET+1;
+pub const TILE_CHAINMAIL_LEGGINGS:u16=TILE_CHAINMAIL_CHESTPLATE+1;
+pub const TILE_CHAINMAIL_BOOTS:u16=TILE_CHAINMAIL_LEGGINGS+1;
+pub const TILE_GOLDEN_SWORD:u16=TILE_CHAINMAIL_BOOTS+1;
+pub const TILE_FORTALEZAS_LAST:u16=TILE_GOLDEN_SWORD;
+// Tartaruga/capacete (frente muse/tartaruga-capacete): tiles só no
+// fim do atlas, depois das fortalezas (1188..=1192); faixa
+// 1193..=1203 (11 tiles placeholders, o coordenador desloca no
+// merge), sem deslocar existente. Escama, capacete, ovo nos três
+// estágios de rachadura, alga, poção do mestre (beber/arremessar)
+// e corpo/casco/rosto da tartaruga.
+pub const TILE_TURTLE_SCUTE:u16=TILE_FORTALEZAS_LAST+1;
+pub const TILE_TURTLE_HELMET:u16=TILE_TURTLE_SCUTE+1;
+pub const TILE_TURTLE_EGG_FIRST:u16=TILE_TURTLE_HELMET+1;
+pub const TILE_SEAGRASS:u16=TILE_TURTLE_EGG_FIRST+3;
+pub const TILE_TURTLE_POTION:u16=TILE_SEAGRASS+1;
+pub const TILE_TURTLE_POTION_SPLASH:u16=TILE_TURTLE_POTION+1;
+pub const TILE_TURTLE_BODY:u16=TILE_TURTLE_POTION_SPLASH+1;
+pub const TILE_TURTLE_SHELL:u16=TILE_TURTLE_BODY+1;
+pub const TILE_TURTLE_FACE:u16=TILE_TURTLE_SHELL+1;
+pub const TILE_TARTARUGA_LAST:u16=TILE_TURTLE_FACE;
+// Golfinho (frente muse/golfinho): tiles só no fim do atlas,
+// depois da tartaruga (1193..=1203); faixa 1204..=1207 (4 tiles
+// placeholders, o coordenador desloca no merge), sem deslocar
+// existente. Dorso, barriga, rosto e nadadeira/cauda.
+pub const TILE_DOLPHIN_BODY:u16=TILE_TARTARUGA_LAST+1;
+pub const TILE_DOLPHIN_BELLY:u16=TILE_DOLPHIN_BODY+1;
+pub const TILE_DOLPHIN_FACE:u16=TILE_DOLPHIN_BELLY+1;
+pub const TILE_DOLPHIN_FIN:u16=TILE_DOLPHIN_FACE+1;
+pub const TILE_GOLFINHO_LAST:u16=TILE_DOLPHIN_FIN;
+// Cobre completo (frente muse/cobre-completo): tiles só no fim do
+// atlas, depois do golfinho (1204..=1207); faixa 1208..=1245
+// (38 tiles placeholders, o coordenador desloca no merge), sem
+// deslocar existente. Bloco estágio 0 reusa TILE_COPPER_BLOCK;
+// escada/laje reusam o tile do cortado; encerado reusa o do
+// estágio (sem diferença visual, como no clássico).
+pub const TILE_COBRE_FIRST:u16=TILE_GOLFINHO_LAST+1;
+/// Bloco exposto/desgastado/oxidado (estágios 1..3).
+pub const TILE_COBRE_BLOCO_FIRST:u16=TILE_COBRE_FIRST;
+pub const TILE_COBRE_CORTADO_FIRST:u16=TILE_COBRE_BLOCO_FIRST+3;
+pub const TILE_COBRE_GRADE_FIRST:u16=TILE_COBRE_CORTADO_FIRST+4;
+/// Lâmpada apagada 0..3, acesa 4..7 (por estágio).
+pub const TILE_COBRE_LAMPADA_FIRST:u16=TILE_COBRE_GRADE_FIRST+4;
+/// Porta metade de baixo 0..3, de cima 4..7 (por estágio).
+pub const TILE_COBRE_PORTA_FIRST:u16=TILE_COBRE_LAMPADA_FIRST+8;
+pub const TILE_COBRE_PORTA_ITEM_FIRST:u16=TILE_COBRE_PORTA_FIRST+8;
+pub const TILE_COBRE_ALCAPAO_FIRST:u16=TILE_COBRE_PORTA_ITEM_FIRST+4;
+pub const TILE_COBRE_PARA_RAIOS:u16=TILE_COBRE_ALCAPAO_FIRST+4;
+pub const TILE_COBRE_PARA_RAIOS_ON:u16=TILE_COBRE_PARA_RAIOS+1;
+pub const TILE_COBRE_BLOCO_BRUTO:u16=TILE_COBRE_PARA_RAIOS_ON+1;
+pub const TILE_COBRE_LAST:u16=TILE_COBRE_BLOCO_BRUTO;
+// Betula (frente muse/abelha-mel): tiles so no fim do atlas,
+// depois do cobre (1208..=1245); faixa 1246..=1250 (5 tiles
+// placeholders, o coordenador desloca no merge), sem deslocar
+// existente. Tronco lado/topo, folhas, tabuas e muda.
+pub const TILE_BETULA_LOG_SIDE:u16=TILE_COBRE_LAST+1;
+pub const TILE_BETULA_LOG_TOP:u16=TILE_BETULA_LOG_SIDE+1;
+pub const TILE_BETULA_LEAVES:u16=TILE_BETULA_LOG_TOP+1;
+pub const TILE_BETULA_PLANKS:u16=TILE_BETULA_LEAVES+1;
+pub const TILE_BETULA_SAPLING:u16=TILE_BETULA_PLANKS+1;
+pub const TILE_BETULA_LAST:u16=TILE_BETULA_SAPLING;
+/// Cidade Ancestral QA (PR #154): 8 tiles no fim do atlas,
+/// 1251..=1258 (`cidade_ancestral::tile`). A faixa existe sempre
+/// (transparente sem a feature), como a das Camaras QA, para
+/// nenhum indice depender da feature nem deslocar os existentes.
+pub const TILE_CIDADE_FIRST:u16=TILE_BETULA_LAST+1;
+pub const TILE_CIDADE_LAYERS:u16=8;
+pub const TILE_CIDADE_LAST:u16=TILE_CIDADE_FIRST+TILE_CIDADE_LAYERS-1;
+// Raposa (frente muse/raposa): tiles só no fim do atlas, depois
+// da faixa da Cidade Ancestral QA (1251..=1258); faixa
+// 1259..=1264 (6 tiles placeholders, o coordenador desloca no
+// merge), sem deslocar existente. Vermelha: corpo/rosto/cauda;
+// neve: corpo/rosto/cauda.
+pub const TILE_RAPOSA_CORPO:u16=TILE_CIDADE_LAST+1;
+pub const TILE_RAPOSA_ROSTO:u16=TILE_RAPOSA_CORPO+1;
+pub const TILE_RAPOSA_CAUDA:u16=TILE_RAPOSA_ROSTO+1;
+pub const TILE_RAPOSA_NEVE_CORPO:u16=TILE_RAPOSA_CAUDA+1;
+pub const TILE_RAPOSA_NEVE_ROSTO:u16=TILE_RAPOSA_NEVE_CORPO+1;
+pub const TILE_RAPOSA_NEVE_CAUDA:u16=TILE_RAPOSA_NEVE_ROSTO+1;
+pub const TILE_RAPOSA_LAST:u16=TILE_RAPOSA_NEVE_CAUDA;
+// Urso polar (frente muse/urso-polar): tiles só no fim do
+// atlas, depois da raposa; faixa 1265..=1267 (3 tiles
+// placeholders, o coordenador desloca no merge), sem deslocar
+// existente. Corpo/rosto/pata.
+pub const TILE_URSO_CORPO:u16=TILE_RAPOSA_LAST+1;
+pub const TILE_URSO_ROSTO:u16=TILE_URSO_CORPO+1;
+pub const TILE_URSO_PATA:u16=TILE_URSO_ROSTO+1;
+pub const TILE_URSO_LAST:u16=TILE_URSO_PATA;
+// Panda + bambu (frente muse/panda-bambu): tiles só no fim do
+// atlas, depois do urso; faixa 1268..=1280 (13 tiles
+// placeholders, o coordenador desloca no merge), sem deslocar
+// existente. Caule/folhas/broto-item do bambu, andaime
+// lado/topo, tábuas/mosaico/bloco de bambu, podzol e panda
+// corpo/rosto (normal e marrom).
+pub const TILE_BAMBU_CAULE:u16=TILE_URSO_LAST+1;
+pub const TILE_BAMBU_FOLHAS:u16=TILE_BAMBU_CAULE+1;
+pub const TILE_BAMBU_ITEM:u16=TILE_BAMBU_FOLHAS+1;
+pub const TILE_ANDAIME_LADO:u16=TILE_BAMBU_ITEM+1;
+pub const TILE_ANDAIME_TOPO:u16=TILE_ANDAIME_LADO+1;
+pub const TILE_BAMBU_TABUAS:u16=TILE_ANDAIME_TOPO+1;
+pub const TILE_BAMBU_MOSAICO:u16=TILE_BAMBU_TABUAS+1;
+pub const TILE_BAMBU_BLOCO:u16=TILE_BAMBU_MOSAICO+1;
+pub const TILE_PODZOL_TOPO:u16=TILE_BAMBU_BLOCO+1;
+pub const TILE_PANDA_CORPO:u16=TILE_PODZOL_TOPO+1;
+pub const TILE_PANDA_ROSTO:u16=TILE_PANDA_CORPO+1;
+pub const TILE_PANDA_MARROM_CORPO:u16=TILE_PANDA_ROSTO+1;
+pub const TILE_PANDA_MARROM_ROSTO:u16=TILE_PANDA_MARROM_CORPO+1;
+pub const TILE_PANDA_LAST:u16=TILE_PANDA_MARROM_ROSTO;
+// Fauna infernal (porte PR #155): tiles só no fim do atlas,
+// depois do panda/bambu; faixa 1281..=1292 (12 tiles
+// placeholders, o coordenador desloca no merge), sem deslocar
+// existente. Hoglin/zoglin/strider corpo+rosto, fungo e vara
+// distorcidos, machado de ouro, flecha espectral, carga de
+// fogo e tijolo do nether.
+pub const TILE_HOGLIN_CORPO:u16=TILE_PANDA_LAST+1;
+pub const TILE_HOGLIN_ROSTO:u16=TILE_HOGLIN_CORPO+1;
+pub const TILE_ZOGLIN_CORPO:u16=TILE_HOGLIN_ROSTO+1;
+pub const TILE_ZOGLIN_ROSTO:u16=TILE_ZOGLIN_CORPO+1;
+pub const TILE_STRIDER_CORPO:u16=TILE_ZOGLIN_ROSTO+1;
+pub const TILE_STRIDER_ROSTO:u16=TILE_STRIDER_CORPO+1;
+pub const TILE_FUNGO_DISTORCIDO:u16=TILE_STRIDER_ROSTO+1;
+pub const TILE_VARA_FUNGO:u16=TILE_FUNGO_DISTORCIDO+1;
+pub const TILE_MACHADO_OURO:u16=TILE_VARA_FUNGO+1;
+pub const TILE_FLECHA_ESPECTRAL:u16=TILE_MACHADO_OURO+1;
+pub const TILE_CARGA_FOGO:u16=TILE_FLECHA_ESPECTRAL+1;
+pub const TILE_TIJOLO_NETHER:u16=TILE_CARGA_FOGO+1;
+pub const TILE_FAUNA_INFERNAL_LAST:u16=TILE_TIJOLO_NETHER;
+/// Camadas do atlas procedural (prefixo legado + teia + faixa das
+/// Câmaras QA + cavernas + bastião + monumento + estruturas
+/// menores + mansão + restantes + mobs novos + arqueologia +
+/// mobs restantes + ferraria + vela/corda + jardim pálido +
+/// fortalezas + tartaruga + golfinho + cobre + betula + faixa da
+/// Cidade Ancestral QA + raposa + urso polar + panda/bambu + fauna infernal);
+/// 1293 com ou sem as features QA.
+pub const ATLAS_LAYERS:u32=TILE_FAUNA_INFERNAL_LAST as u32+1;
+pub fn atlas_layers()->u32{ATLAS_LAYERS}
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -1490,6 +2090,54 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
                 grain(tile, x, y, [0.86, 0.84, 0.62], 0.20)
             }
         }
+        TILE_PURPUR | TILE_PURPUR_PILLAR | TILE_PURPUR_PILLAR_TOP => {
+            let edge = if tile == TILE_PURPUR_PILLAR { x % 4 == 0 }
+                else { x == 0 || y == 0 || x == 15 || y == 15 };
+            grain(tile, x, y, if edge { [0.50, 0.34, 0.50] } else { [0.67, 0.48, 0.67] }, 0.10)
+        }
+        TILE_END_STONE_BRICKS => {
+            let seam = y % 4 == 3 || (x + ((y / 4) % 2) * 4) % 8 == 7;
+            grain(tile, x, y, if seam { [0.71, 0.68, 0.49] } else { [0.85, 0.83, 0.60] }, 0.10)
+        }
+        TILE_END_ROD => grain(tile, x, y,
+            if y < 3 || y > 12 { [0.63, 0.53, 0.67] } else { [0.91, 0.87, 0.92] }, 0.04),
+        TILE_MAGENTA_GLASS => {
+            let border = x == 0 || x == 15 || y == 0 || y == 15;
+            [if border { 142 } else { 182 }, if border { 45 } else { 71 }, 161, if border { 230 } else { 110 }]
+        }
+        TILE_LEATHER_HORSE_ARMOR..=TILE_DIAMOND_HORSE_ARMOR => {
+            // Ícone de reserva próprio, de manta/peitoral em dois níveis.
+            if !(3..=12).contains(&x) || !(2..=13).contains(&y)
+                || (y < 5 && x > 8) || ((x < 5 || x > 10) && y > 10)
+            {
+                [0, 0, 0, 0]
+            } else {
+                let color = match tile {
+                    TILE_LEATHER_HORSE_ARMOR => [0.61, 0.43, 0.25],
+                    TILE_IRON_HORSE_ARMOR => [0.82, 0.84, 0.84],
+                    TILE_GOLDEN_HORSE_ARMOR => [0.88, 0.69, 0.22],
+                    _ => [0.33, 0.83, 0.81],
+                };
+                let light = if x == 3 || y == 5 { 1.16 } else if x == 12 || y == 10 { 0.68 } else { 0.94 };
+                grain(tile, x, y, color.map(|channel| channel * light), 0.07)
+            }
+        }
+        TILE_SHULKER_SHELL => {
+            // Ícone próprio: casco lilás chanfrado, com a fenda escura.
+            if !(2..=13).contains(&x) || !(3..=12).contains(&y)
+                || ((x == 2 || x == 13) && (y == 3 || y == 12))
+            {
+                [0, 0, 0, 0]
+            } else {
+                let tone = match y {
+                    3..=5 => [0.72, 0.53, 0.76],
+                    8 => [0.33, 0.21, 0.41],
+                    12 => [0.43, 0.28, 0.51],
+                    _ => [0.59, 0.38, 0.64],
+                };
+                grain(tile, x, y, tone, 0.05)
+            }
+        }
         TILE_FINAL_FRAME | TILE_FINAL_FRAME_EYE => {
             // Moldura verde-azulada com cavidade central; com olho, a
             // cavidade vira olho roxo brilhante.
@@ -1542,6 +2190,18 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
                 grain(tile, x, y, [0.08, 0.06, 0.12], 0.18)
             }
         }
+        TILE_COBWEB => {
+            // Teia procedural: fios radiais + anéis, fundo transparente.
+            let (cx, cy) = (x - 8, y - 8);
+            let d2 = cx * cx + cy * cy;
+            let ring = matches!(d2, 4..=8 | 18..=26 | 44..=56);
+            let spoke = cx == 0 || cy == 0 || cx.abs() == cy.abs();
+            if ring || (spoke && d2 <= 64) {
+                [232, 232, 238, 235]
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
         TILE_BLAZE_SPAWNER => {
             // Grade escura com núcleo de fogo (gerador da fortaleza).
             if x % 4 == 0 || y % 4 == 0 {
@@ -1587,6 +2247,16 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
                 shade([0.68, 0.44, 0.86], if x < 7 { 1.12 } else { 0.92 })
             } else if (7..=8).contains(&x) && y <= 3 {
                 shade([0.42, 0.30, 0.55], 1.0)
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+        TILE_POPPED_CHORUS_FRUIT => {
+            let outer = (x - 7).abs() + (y - 8).abs();
+            if outer <= 6 {
+                let brightness = if x + y < 15 { 1.06 } else { 0.88 };
+                let color = if outer <= 3 { [0.92, 0.81, 0.87] } else { [0.70, 0.48, 0.64] };
+                shade(color, brightness)
             } else {
                 [0, 0, 0, 0]
             }
@@ -1764,6 +2434,7 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             grain(tile, x, y, if ring { [0.18, 0.46, 0.20] } else { [0.38, 0.70, 0.32] }, 0.18)
         }
         TILE_GLASS_BOTTLE => bottle_pixel(x, y, None, false),
+        TILE_DRAGON_BREATH => bottle_pixel(x, y, Some([0.70, 0.18, 0.88]), false),
         TILE_WATER_BOTTLE => bottle_pixel(x, y, Some([0.25, 0.45, 0.92]), false),
         t if (TILE_POTION_BASE..TILE_POTION_BASE + 28).contains(&t) => {
             // Cores na ordem dos tipos de poção (ver alchemy.rs).
@@ -1844,6 +2515,103 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
                 shade(if (x + y) % 3 == 0 { [0.98, 0.62, 0.16] } else { [0.88, 0.34, 0.12] }, 1.0)
             } else {
                 [0, 0, 0, 0]
+            }
+        }
+        TILE_INK_SAC | TILE_GLOW_INK_SAC=>{
+            let x=x-8;let y=y-8;
+            if x*x+y*y>35 || (y < -4 && x.abs()>2){[0;4]}
+            else{shade(if tile==TILE_INK_SAC{[0.12,0.15,0.23]}else{[0.18,0.8,0.73]},0.83+rand(tile,x+8,y+8,171)*0.27)}
+        }
+        TILE_DROPPER_FRONT | TILE_DROPPER_VERTICAL | TILE_DISPENSER_FRONT | TILE_DISPENSER_VERTICAL=>{
+            let center=if matches!(tile,TILE_DROPPER_VERTICAL|TILE_DISPENSER_VERTICAL){8}else{9};
+            if (5..=10).contains(&x)&&(center-3..=center+2).contains(&y){[30,30,30,255]}
+            else {stone_pixel(tile,x,y,[0.45,0.45,0.45])}
+        }
+        TILE_OBSERVER_FRONT | TILE_OBSERVER_BACK | TILE_OBSERVER_BACK_ON | TILE_OBSERVER_SIDE | TILE_OBSERVER_TOP=>{
+            // Fallback procedural próprio. Arte do Java somente lida
+            // do pacote local pelo texpack na inicialização.
+            if tile==TILE_OBSERVER_FRONT && (3..=5).contains(&y) && ((3..=5).contains(&x)||(10..=12).contains(&x)){[28,28,30,255]}
+            else if matches!(tile,TILE_OBSERVER_BACK|TILE_OBSERVER_BACK_ON)&&(6..=9).contains(&x)&&(6..=9).contains(&y){
+                if tile==TILE_OBSERVER_BACK_ON{[230,32,18,255]}else{[80,34,34,255]}
+            } else {grain(tile,x,y,[0.43,0.43,0.45],0.20)}
+        }
+        TILE_ARMOR_STAND_ITEM=>{
+            if y>=13&&(2..14).contains(&x){[135,135,135,255]}else if (x==7||x==8)||(y==5&&(3..13).contains(&x))||((y>8)&&(x==5||x==10)){[152,108,58,255]}else{[0,0,0,0]}
+        },
+        TILE_FLOWER_POT=>shade([0.69,0.36,0.22],0.83+0.17*rand(tile,x,y,192)),
+        TILE_CLAY=>shade([0.64,0.67,0.71],0.86+0.14*rand(tile,x,y,193)),
+        TILE_FLOWER_POT_ITEM=>{
+            if (3..13).contains(&x)&&(5..7).contains(&y)||(4..12).contains(&x)&&(7..14).contains(&y){shade([0.69,0.36,0.22],0.82+0.18*rand(tile,x,y,194))}else{[0,0,0,0]}
+        },
+        TILE_CLAY_BALL=>{
+            let d=(x-8)*(x-8)+(y-8)*(y-8);if d<26{shade([0.64,0.67,0.71],0.90+0.10*rand(tile,x,y,195))}else{[0,0,0,0]}
+        },
+        TILE_BRICK_ITEM=>{
+            if (3..13).contains(&x)&&(6..12).contains(&y){shade([0.69,0.36,0.22],0.85+0.15*rand(tile,x,y,196))}else{[0,0,0,0]}
+        },
+        TILE_BARREL_TOP|TILE_BARREL_BOTTOM|TILE_BARREL_SIDE=>{
+            if tile==TILE_BARREL_SIDE&&(y<=2||y>=13){grain(tile,x,y,[0.34,0.28,0.20],0.18)}
+            else if tile==TILE_BARREL_TOP&&(6..=9).contains(&x)&&(6..=9).contains(&y){[86,64,42,255]}
+            else {grain(tile,x,y,[0.63,0.47,0.26],0.22)}
+        }
+        TILE_OAK_SIGN=>{
+            if (1..=14).contains(&x)&&(2..=9).contains(&y)||(7..=8).contains(&x)&&(10..=15).contains(&y){
+                shade([0.70,0.52,0.30],0.86+rand(tile,x,y,175)*0.19)
+            }else{[0;4]}
+        }
+        TILE_BEE_NEST_TOP|TILE_BEE_NEST_BOTTOM|TILE_BEE_NEST_SIDE|TILE_BEEHIVE_END|TILE_BEEHIVE_SIDE=>shade([0.78,0.56,0.25],0.84+0.14*rand(tile,x,y,172)),
+        TILE_BEE_NEST_FRONT|TILE_BEEHIVE_FRONT|TILE_BEE_NEST_FULL|TILE_BEEHIVE_FULL=>{
+            if (5..11).contains(&x)&&(9..12).contains(&y){if matches!(tile,TILE_BEE_NEST_FULL|TILE_BEEHIVE_FULL){[222,150,17,255]}else{[47,32,13,255]}}
+            else{shade([0.78,0.57,0.24],0.82+0.15*rand(tile,x,y,173))}
+        },
+        TILE_HONEYCOMB|TILE_HONEY_BOTTLE|TILE_HONEYCOMB_BLOCK=>shade([0.94,0.59,0.08],0.85+0.12*rand(tile,x,y,174)),
+        TILE_HONEY_BLOCK_TOP|TILE_HONEY_BLOCK_SIDE|TILE_HONEY_BLOCK_BOTTOM=>{
+            let mut c=shade([0.98,0.68,0.12],0.82+0.12*rand(tile,x,y,175));c[3]=200;c
+        },
+        TILE_HANGING_OAK_ITEM=>{
+            if (3..13).contains(&x)&&(7..14).contains(&y){shade([0.72,0.58,0.34],0.9+0.1*rand(tile,x,y,183))}
+            else if (2..7).contains(&y)&&(x==5||x==10){[108,112,118,255]}else{[0,0,0,0]}
+        },
+        TILE_STRIPPED_OAK_SIDE=>{
+            let vein=if x.rem_euclid(5)==1{0.89}else{1.};
+            shade([0.76,0.61,0.37],vein*(0.94+0.06*rand(tile,x,y,178)))
+        },
+        TILE_STRIPPED_OAK_TOP=>{
+            let d=((x-8)*(x-8)+(y-8)*(y-8)) as f32;
+            shade([0.76,0.61,0.37],if (d.sqrt()as i32)%3==1{0.86}else{0.98})
+        },
+        TILE_CHAIN_BLOCK|TILE_CHAIN_ITEM=>{
+            // Fallback de elos, arte própria; o pacote local precede.
+            let w=if tile==TILE_CHAIN_ITEM{4}else{8};
+            let cx=(x-8).abs();let py=y.rem_euclid(8);
+            if cx<=w&&(cx>=w-1||py<=1||py>=6){
+                if cx==w||py==7{[70,77,85,255]}else{[145,153,161,255]}
+            }else{[0,0,0,0]}
+        },
+        TILE_ITEM_FRAME_WOOD => shade([0.72,0.57,0.36],0.85+0.15*rand(tile,x,y,172)),
+        TILE_ITEM_FRAME | TILE_ITEM_FRAME_BACK | TILE_GLOW_ITEM_FRAME | TILE_GLOW_FRAME_BACK => {
+            let frame = matches!(tile,TILE_ITEM_FRAME|TILE_GLOW_ITEM_FRAME);
+            let bright=matches!(tile,TILE_GLOW_ITEM_FRAME|TILE_GLOW_FRAME_BACK);
+            if frame && !(2..=13).contains(&x) || frame && !(2..=13).contains(&y) { [0,0,0,0] }
+            else if frame && (x<4 || x>11 || y<4 || y>11) {shade([0.67,0.47,0.27],1.)}
+            else {shade(if bright{[0.45,0.55,0.36]}else{[0.45,0.28,0.15]},0.9+0.15*rand(tile,x,y,173))}
+        }
+        TILE_SALMON | TILE_COOKED_SALMON | TILE_TROPICAL_FISH => {
+            // Desenho próprio só no fallback sem a instalação local.
+            let d = (y - 8).abs();
+            let body = (4..=13).contains(&x) && d <= 1 + i32::from((x - 9).abs() < 3);
+            let tail = (2..=4).contains(&x) && d <= 4 - x;
+            let fin = (7..=9).contains(&x) && y == 5;
+            if !body && !tail && !fin {
+                [0, 0, 0, 0]
+            } else if x == 12 && y == 7 {
+                shade([0.16, 0.11, 0.12], 1.0)
+            } else {
+                let cooked = tile == TILE_COOKED_SALMON;
+                let color = if tile == TILE_TROPICAL_FISH {
+                    if x == 6 || x == 10 { [0.93, 0.84, 0.70] } else { [0.88, 0.36, 0.16] }
+                } else if cooked { [0.78, 0.43, 0.27] } else { [0.76, 0.36, 0.46] };
+                shade(color, if tail || fin || y <= 7 { 0.76 } else { 1.0 })
             }
         }
         TILE_PUFFERFISH => {
@@ -2800,9 +3568,1632 @@ fn blades_pixel(
 /// Desenho 32×32 de um tile. `seed` é a semente do ruído: igual ao
 /// tile na variante 0, deslocada nas variantes 1..=3 (mesma paleta e
 /// estrutura, desenho diferente).
+
+/// Fallback procedural das cavernas especiais (a textura Java local
+/// do David sobrescreve no texpack). Desenho próprio, sem asset.
+/// Fallback procedural dos blocos do bastião (sem pacote do jogador):
+/// pedra negra escura, tijolos polidos com junta, variante lascada,
+/// entalhe central, basalto em colunas, veio dourado e lanterna de
+/// alma azul-turquesa. Desenho próprio, nenhum asset do clássico.
+fn bastion_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.84 + rand(tile, x, y, salt) * 0.32;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    // Junta de tijolo: fiadas de 8px com deslocamento alternado.
+    let brick_joint = y % 8 == 0 || (x + if (y / 8) % 2 == 0 { 0 } else { 8 }) % 16 == 0;
+    match t {
+        TILE_BLACKSTONE => {
+            let blotch = rand(tile, x / 4, y / 4, 6201);
+            let base = if blotch > 0.6 { [0.16, 0.15, 0.18] } else { [0.12, 0.11, 0.14] };
+            grain(base, 6202)
+        }
+        TILE_POLISHED_BLACKSTONE => {
+            // Placa lisa com moldura fina e leve brilho diagonal.
+            if x == 0 || y == 0 || x == 31 || y == 31 {
+                grain([0.10, 0.10, 0.12], 6203)
+            } else if (x - y).abs() < 2 {
+                grain([0.24, 0.23, 0.27], 6204)
+            } else {
+                grain([0.19, 0.18, 0.22], 6205)
+            }
+        }
+        TILE_POLISHED_BLACKSTONE_BRICKS | TILE_CRACKED_POLISHED_BLACKSTONE_BRICKS => {
+            if brick_joint {
+                return grain([0.08, 0.08, 0.10], 6206);
+            }
+            // Lasca: rachaduras finas atravessando alguns tijolos.
+            if t == TILE_CRACKED_POLISHED_BLACKSTONE_BRICKS
+                && ((x * 3 + y * 7) % 23 == 0 || (x + y * 5) % 29 == 0)
+            {
+                return grain([0.05, 0.05, 0.06], 6207);
+            }
+            let tone = rand(tile, (x + if (y / 8) % 2 == 0 { 0 } else { 8 }) / 16, y / 8, 6208);
+            let base = if tone > 0.5 { [0.21, 0.20, 0.24] } else { [0.17, 0.16, 0.20] };
+            grain(base, 6209)
+        }
+        TILE_CHISELED_POLISHED_BLACKSTONE => {
+            // Entalhe: moldura + losango central (focinho estilizado).
+            let frame = x < 2 || y < 2 || x > 29 || y > 29;
+            let diamond = (x - 15).abs() + (y - 15).abs();
+            if frame {
+                grain([0.10, 0.10, 0.12], 6210)
+            } else if diamond == 7 || diamond == 3 {
+                grain([0.30, 0.29, 0.34], 6211)
+            } else if diamond < 3 {
+                grain([0.08, 0.08, 0.10], 6212)
+            } else {
+                grain([0.18, 0.17, 0.21], 6213)
+            }
+        }
+        TILE_BASALT_SIDE => {
+            // Colunas verticais ásperas, mais escuras que o basalto liso.
+            let col = 0.78 + rand(tile, x / 4, 0, 6214) * 0.44;
+            let seam = x % 4 == 0;
+            let f = col * if seam { 0.58 } else { 1.0 };
+            let streak = if rand(tile, x, y / 6, 6215) > 0.9 { 1.18 } else { 1.0 };
+            rgba([0.20 * f * streak, 0.19 * f * streak, 0.23 * f * streak], 255)
+        }
+        TILE_BASALT_TOP => grain([0.23, 0.22, 0.26], 6216),
+        TILE_GILDED_BLACKSTONE => {
+            // Pedra negra com veios/pepitas de ouro incrustadas.
+            let vein = rand(tile, x / 3, y / 3, 6217) > 0.78
+                || (x * 5 + y * 3) % 31 == 0;
+            if vein {
+                grain([0.85, 0.66, 0.20], 6218)
+            } else {
+                grain([0.13, 0.12, 0.15], 6219)
+            }
+        }
+        TILE_SOUL_LANTERN => {
+            // Gaiola escura com chama azul-turquesa no centro.
+            let cage = x < 3 || x > 28 || y < 3 || y > 28 || x == 15 || x == 16;
+            let (dx, dy) = (x - 15, y - 16);
+            if cage {
+                grain([0.16, 0.18, 0.20], 6220)
+            } else if dx * dx + dy * dy < 42 {
+                grain([0.45, 0.95, 0.92], 6221)
+            } else if dx * dx + dy * dy < 110 {
+                grain([0.16, 0.62, 0.66], 6222)
+            } else {
+                [10, 26, 30, 255]
+            }
+        }
+        _ => grain([0.15, 0.14, 0.17], 6223),
+    }
+}
+
+fn cavern_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.86 + rand(tile, x, y, salt) * 0.28;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    match t {
+        TILE_SMOOTH_BASALT_SIDE => {
+            // Colunas verticais lisas de basalto.
+            let col = 0.82 + rand(tile, x / 5, 0, 6101) * 0.36;
+            let seam = x % 5 == 0;
+            let f = col * if seam { 0.62 } else { 1.0 };
+            rgba([0.30 * f, 0.29 * f, 0.33 * f], 255)
+        }
+        TILE_SMOOTH_BASALT_TOP => grain([0.34, 0.33, 0.37], 6102),
+        TILE_CALCITE => {
+            let vein = (x + y * 2) % 11 == 0 || rand(tile, x, y, 6103) > 0.96;
+            if vein { grain([0.78, 0.75, 0.70], 6104) } else { grain([0.90, 0.88, 0.84], 6105) }
+        }
+        TILE_AMETHYST_BLOCK | TILE_BUDDING_AMETHYST => {
+            let cell = rand(tile, x / 4, y / 4, 6106);
+            let sparkle = rand(tile, x, y, 6107) > 0.90;
+            let base = if t == TILE_BUDDING_AMETHYST && cell > 0.62 {
+                [0.62, 0.44, 0.85]
+            } else if cell > 0.5 {
+                [0.52, 0.36, 0.78]
+            } else {
+                [0.42, 0.28, 0.66]
+            };
+            if sparkle { grain([0.82, 0.68, 1.0], 6108) } else { grain(base, 6109) }
+        }
+        TILE_TINTED_GLASS => {
+            if x == 0 || y == 0 || x == 31 || y == 31 {
+                [38, 30, 48, 255]
+            } else if (x - y).abs() < 3 {
+                [70, 56, 92, 120]
+            } else {
+                [30, 24, 42, 150]
+            }
+        }
+        TILE_DRIPSTONE_BLOCK => {
+            let band = (y / 4) % 2 == 0;
+            grain(if band { [0.55, 0.44, 0.36] } else { [0.48, 0.38, 0.31] }, 6110)
+        }
+        t if (TILE_POINTED_FIRST..TILE_POINTED_FIRST + 8).contains(&t) => {
+            // Faixas horizontais do calcário do gotejamento.
+            let band = ((y + (t as i32 % 4) * 3) / 5) % 2 == 0;
+            grain(if band { [0.58, 0.47, 0.38] } else { [0.50, 0.40, 0.33] }, 6111)
+        }
+        TILE_MOSS_BLOCK | TILE_MOSS_CARPET => {
+            let patch = fbm(tile, x, y, 6112);
+            let base = if patch > 0.55 { [0.30, 0.52, 0.18] } else { [0.22, 0.42, 0.14] };
+            if rand(tile, x, y, 6113) > 0.93 { grain([0.45, 0.68, 0.25], 6114) }
+            else { grain(base, 6115) }
+        }
+        TILE_ROOTED_DIRT => {
+            if rand(tile, x / 3, y, 6116) > 0.82 && x % 3 == 1 {
+                grain([0.62, 0.52, 0.38], 6117)
+            } else {
+                rgba(dirt_color(tile, x, y), 255)
+            }
+        }
+        TILE_HANGING_ROOTS => {
+            let strand = x % 4 == 1 || (x % 7 == 3 && y < 22);
+            if strand && rand(tile, x, y, 6118) > 0.12 {
+                grain([0.45, 0.38, 0.26], 6119)
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+        TILE_AZALEA_TOP | TILE_FLOWERING_AZALEA_TOP => {
+            let flower = t == TILE_FLOWERING_AZALEA_TOP && rand(tile, x / 3, y / 3, 6120) > 0.72;
+            if flower { grain([0.85, 0.45, 0.65], 6121) }
+            else { leaves_pixel(tile, x, y, rgb(0x2c, 0x4a, 0x22), rgb(0x3f, 0x66, 0x30), rgb(0x54, 0x82, 0x3e), 0.5) }
+        }
+        TILE_AZALEA_SIDE | TILE_FLOWERING_AZALEA_SIDE => {
+            if y > 24 {
+                // Caule fino na base do arbusto.
+                if (13..=18).contains(&x) { grain([0.40, 0.30, 0.18], 6122) } else { [0, 0, 0, 0] }
+            } else {
+                let flower = t == TILE_FLOWERING_AZALEA_SIDE && rand(tile, x / 3, y / 3, 6123) > 0.75;
+                if flower { grain([0.85, 0.45, 0.65], 6124) }
+                else { leaves_pixel(tile, x, y, rgb(0x2c, 0x4a, 0x22), rgb(0x3f, 0x66, 0x30), rgb(0x54, 0x82, 0x3e), 0.5) }
+            }
+        }
+        TILE_AZALEA_LEAVES | TILE_FLOWERING_AZALEA_LEAVES => {
+            let flower = t == TILE_FLOWERING_AZALEA_LEAVES && rand(tile, x / 3, y / 3, 6125) > 0.70;
+            if flower { grain([0.88, 0.50, 0.70], 6126) }
+            else { leaves_pixel(tile, x, y, rgb(0x2c, 0x4a, 0x22), rgb(0x3f, 0x66, 0x30), rgb(0x54, 0x82, 0x3e), 0.45) }
+        }
+        TILE_SPORE_BLOSSOM => {
+            let (dx, dy) = (x - 15, y - 13);
+            let petal = dx * dx + dy * dy < 130 && (dx + dy) % 5 != 0;
+            if petal {
+                if dx * dx + dy * dy < 30 { grain([0.95, 0.80, 0.35], 6127) }
+                else { grain([0.80, 0.45, 0.62], 6128) }
+            } else if (14..=17).contains(&x) && y < 8 {
+                grain([0.35, 0.55, 0.25], 6129)
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+        TILE_SPORE_BLOSSOM_BASE => grain([0.40, 0.58, 0.28], 6130),
+        TILE_BIG_DRIPLEAF_TOP | TILE_SMALL_DRIPLEAF_TOP => {
+            let vein = x == 15 || (x - 15).abs() == (y / 3);
+            if vein { grain([0.45, 0.72, 0.30], 6131) }
+            else { grain([0.28, 0.55, 0.20], 6132) }
+        }
+        TILE_BIG_DRIPLEAF_SIDE | TILE_SMALL_DRIPLEAF_SIDE => {
+            if y < 6 { grain([0.28, 0.55, 0.20], 6133) }
+            else if (14..=17).contains(&x) { grain([0.35, 0.60, 0.24], 6134) }
+            else { [0, 0, 0, 0] }
+        }
+        TILE_BIG_DRIPLEAF_STEM | TILE_SMALL_DRIPLEAF_STEM_TOP
+        | TILE_SMALL_DRIPLEAF_STEM_BOTTOM => {
+            if (11..=20).contains(&x) { grain([0.38, 0.62, 0.26], 6135) }
+            else { [0, 0, 0, 0] }
+        }
+        t if (TILE_AMETHYST_BUD_FIRST..TILE_AMETHYST_BUD_FIRST + 4).contains(&t) => {
+            // Cristal apontando para cima, maior a cada estágio.
+            let stage = (t - TILE_AMETHYST_BUD_FIRST) as i32;
+            let height = 10 + stage * 6;
+            let half = 3 + stage * 2 - (31 - y) / 6;
+            if y > 31 - height && (x - 15).abs() <= half.max(1) {
+                if x < 15 { grain([0.66, 0.48, 0.95], 6136) }
+                else { grain([0.50, 0.34, 0.80], 6137) }
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+        TILE_AMETHYST_SHARD => {
+            let shard = (x - 10).abs() + (y - 8).abs() < 9 && x + y > 12;
+            if shard { grain([0.72, 0.55, 1.0], 6138) } else { [0, 0, 0, 0] }
+        }
+        TILE_SPYGLASS => {
+            // Luneta diagonal: tubo de cobre e lente de ametista.
+            let tube = (x - y).abs() <= 3 && (6..=26).contains(&x);
+            if tube {
+                if x > 21 { grain([0.62, 0.44, 0.90], 6139) }
+                else { grain([0.72, 0.45, 0.28], 6140) }
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+        _ => grain([0.5, 0.5, 0.5], 6141),
+    }
+}
+
+
+/// Fallback procedural do monumento oceânico (a textura Java local
+/// do David sobrescreve no texpack). Desenho próprio, sem asset.
+fn monument_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.86 + rand(tile, x, y, salt) * 0.28;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    match t {
+        TILE_PRISMARINE => {
+            // Placas irregulares verde-azuladas com veios claros.
+            let cell = rand(tile, x / 6, y / 6, 6201);
+            let base = if cell > 0.66 { [0.42, 0.70, 0.64] }
+                else if cell > 0.33 { [0.36, 0.62, 0.58] }
+                else { [0.30, 0.54, 0.52] };
+            if (x + y * 3) % 13 == 0 { grain([0.62, 0.86, 0.80], 6202) }
+            else { grain(base, 6203) }
+        }
+        TILE_PRISMARINE_BRICKS => {
+            // Tijolos grandes com argamassa escura desencontrada.
+            let row = y / 8;
+            let mortar = y % 8 == 0 || (x + row * 8) % 16 == 0;
+            if mortar { grain([0.22, 0.42, 0.40], 6204) }
+            else { grain([0.34, 0.62, 0.56], 6205) }
+        }
+        TILE_DARK_PRISMARINE => {
+            let cell = rand(tile, x / 5, y / 5, 6206);
+            let base = if cell > 0.5 { [0.24, 0.48, 0.44] } else { [0.18, 0.40, 0.38] };
+            if (x * 2 + y) % 11 == 0 { grain([0.36, 0.62, 0.56], 6207) }
+            else { grain(base, 6208) }
+        }
+        TILE_SEA_LANTERN => {
+            // Grade escura sobre núcleo luminoso ciano.
+            let frame = x < 3 || y < 3 || x > 28 || y > 28 || x == 15 || x == 16 || y == 15 || y == 16;
+            if frame { grain([0.30, 0.52, 0.50], 6209) }
+            else if rand(tile, x, y, 6210) > 0.85 { grain([0.92, 1.0, 0.98], 6211) }
+            else { grain([0.72, 0.92, 0.90], 6212) }
+        }
+        TILE_SPONGE | TILE_WET_SPONGE => {
+            let wet = t == TILE_WET_SPONGE;
+            let pore = rand(tile, x / 3, y / 3, 6213) > 0.72;
+            let base = if wet { [0.62, 0.60, 0.30] } else { [0.84, 0.80, 0.38] };
+            if pore { grain([base[0] * 0.62, base[1] * 0.62, base[2] * 0.7], 6214) }
+            else { grain(base, 6215) }
+        }
+        TILE_PRISMARINE_SHARD => {
+            let shard = (x - 9).abs() + (y - 9).abs() < 10 && x + y > 10;
+            if shard { grain([0.46, 0.76, 0.68], 6216) } else { [0, 0, 0, 0] }
+        }
+        TILE_PRISMARINE_CRYSTALS => {
+            let crystal = ((x - 10).abs() < 3 && (8..=26).contains(&y))
+                || ((x - 20).abs() < 2 && (12..=28).contains(&y))
+                || ((x - 15).abs() < 2 && (4..=20).contains(&y));
+            if crystal { grain([0.66, 0.92, 0.88], 6217) } else { [0, 0, 0, 0] }
+        }
+        TILE_GUARDIAN_BODY => {
+            // Couro espinhoso verde-acinzentado do guardião.
+            let cell = rand(tile, x / 4, y / 4, 6218);
+            let base = if cell > 0.55 { [0.42, 0.56, 0.48] } else { [0.34, 0.48, 0.42] };
+            if rand(tile, x, y, 6219) > 0.94 { grain([0.78, 0.72, 0.52], 6220) }
+            else { grain(base, 6221) }
+        }
+        TILE_GUARDIAN_EYE => {
+            // Olho único central (frente do guardião).
+            let (dx, dy) = (x - 15, y - 15);
+            let d2 = dx * dx + dy * dy;
+            if d2 < 18 { grain([0.10, 0.08, 0.10], 6222) }
+            else if d2 < 72 { grain([0.88, 0.52, 0.18], 6223) }
+            else if d2 < 120 { grain([0.92, 0.90, 0.82], 6224) }
+            else { grain([0.38, 0.52, 0.46], 6225) }
+        }
+        _ => grain([0.5, 0.5, 0.5], 6226),
+    }
+}
+
+/// Fallback procedural das estruturas menores (a textura Java local
+/// do David sobrescreve no texpack). Desenho próprio, sem asset.
+fn minor_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.86 + rand(tile, x, y, salt) * 0.28;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    match t {
+        TILE_IRON_BARS => {
+            // Barras verticais de ferro com travessa no meio; vão
+            // transparente entre elas (jaula do posto).
+            let bar = x % 8 < 3 || (14..=17).contains(&y);
+            if bar { grain([0.62, 0.64, 0.68], 6301) } else { [0, 0, 0, 0] }
+        }
+        TILE_CRYING_OBSIDIAN => {
+            // Obsidiana roxa escura com veios roxos "chorando".
+            let vein = (x * 2 + y) % 9 == 0 || rand(tile, x / 4, y / 2, 6302) > 0.82;
+            if vein { grain([0.42, 0.20, 0.72], 6303) }
+            else { grain([0.13, 0.08, 0.24], 6304) }
+        }
+        TILE_MOSSY_STONE_BRICKS | TILE_CHISELED_STONE_BRICKS => {
+            let row = y / 8;
+            let mortar = y % 8 == 0 || (x + row * 8) % 16 == 0;
+            if t == TILE_CHISELED_STONE_BRICKS {
+                // Moldura entalhada com losango central.
+                let frame = x < 3 || y < 3 || x > 28 || y > 28;
+                let diamond = (x - 15).abs() + (y - 15).abs() == 7;
+                if frame || diamond { grain([0.38, 0.38, 0.40], 6305) }
+                else { grain([0.52, 0.52, 0.54], 6306) }
+            } else if mortar {
+                grain([0.30, 0.36, 0.28], 6307)
+            } else if rand(tile, x / 5, y / 5, 6308) > 0.55 {
+                grain([0.36, 0.52, 0.30], 6309) // mancha de musgo
+            } else {
+                grain([0.50, 0.52, 0.48], 6310)
+            }
+        }
+        TILE_DARK_OAK_PLANKS => {
+            if y % 8 == 7 { grain([0.18, 0.12, 0.06], 6311) }
+            else { grain([0.32, 0.22, 0.12], 6312) }
+        }
+        TILE_OMINOUS_BANNER => {
+            // Estandarte claro com rosto cinza estampado (desenho
+            // próprio): olhos e boca sobre fundo de lã.
+            let eye = ((8..=11).contains(&x) || (20..=23).contains(&x)) && (10..=13).contains(&y);
+            let mouth = (12..=19).contains(&x) && (20..=23).contains(&y);
+            let border = x < 2 || x > 29 || y > 29;
+            if eye || mouth { grain([0.30, 0.30, 0.34], 6313) }
+            else if border { grain([0.55, 0.52, 0.46], 6314) }
+            else { grain([0.82, 0.79, 0.72], 6315) }
+        }
+        TILE_CROSSBOW => {
+            // Besta diagonal: coronha de madeira e arco de ferro.
+            let stock = (x - y).abs() <= 3 && (5..=27).contains(&x);
+            let bow = (x + y - 34).abs() <= 2 && (6..=26).contains(&x);
+            if bow { grain([0.55, 0.57, 0.60], 6316) }
+            else if stock { grain([0.42, 0.30, 0.18], 6317) }
+            else { [0, 0, 0, 0] }
+        }
+        TILE_HEART_OF_THE_SEA => {
+            // Gema azul do mar com brilho central.
+            let d = ((x - 15) as f32).hypot((y - 15) as f32);
+            if d < 4.0 { grain([0.65, 0.92, 1.0], 6318) }
+            else if d < 9.0 { grain([0.20, 0.55, 0.90], 6319) }
+            else if d < 12.0 { grain([0.12, 0.36, 0.70], 6320) }
+            else { [0, 0, 0, 0] }
+        }
+        TILE_PILLAGER_BODY => {
+            // Túnica cinza-esverdeada com cinto marrom.
+            if (18..=21).contains(&y) { grain([0.36, 0.24, 0.14], 6321) }
+            else { grain([0.42, 0.46, 0.40], 6322) }
+        }
+        TILE_PILLAGER_FACE => {
+            // Rosto cinzento, sobrancelha pesada e nariz grande.
+            let brow = (9..=11).contains(&y) && (5..=26).contains(&x);
+            let eye = ((8..=11).contains(&x) || (20..=23).contains(&x)) && (13..=15).contains(&y);
+            let nose = (14..=17).contains(&x) && (14..=24).contains(&y);
+            if eye { grain([0.10, 0.10, 0.12], 6323) }
+            else if brow { grain([0.22, 0.22, 0.24], 6324) }
+            else if nose { grain([0.58, 0.60, 0.56], 6325) }
+            else { grain([0.66, 0.68, 0.64], 6326) }
+        }
+        TILE_CAT_BODY => grain([0.10, 0.10, 0.12], 6327),
+        TILE_CAT_FACE => {
+            // Gato preto: olhos verdes e focinho.
+            let eye = ((8..=11).contains(&x) || (20..=23).contains(&x)) && (13..=17).contains(&y);
+            let muzzle = (13..=18).contains(&x) && (21..=25).contains(&y);
+            if eye { grain([0.30, 0.85, 0.40], 6328) }
+            else if muzzle { grain([0.22, 0.20, 0.24], 6329) }
+            else { grain([0.10, 0.10, 0.12], 6330) }
+        }
+        _ => grain([0.5, 0.5, 0.5], 6331),
+    }
+}
+
+/// Fallback procedural da mansão da floresta (a textura Java local
+/// do David sobrescreve no texpack). Desenho próprio, sem asset.
+/// As folhas de entidade são pintadas em `mob_model::procedural_sheet`.
+fn mansion_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.86 + rand(tile, x, y, salt) * 0.28;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    match t {
+        TILE_DARK_OAK_PLANKS_MANSION => {
+            // Tábuas horizontais escuras com junta desencontrada.
+            let row = y / 8;
+            let joint = y % 8 == 0 || (x + row * 11) % 32 == 0;
+            if joint { grain([0.16, 0.10, 0.05], 6301) }
+            else if (x + y * 2) % 17 == 0 { grain([0.38, 0.26, 0.14], 6302) }
+            else { grain([0.29, 0.19, 0.10], 6303) }
+        }
+        TILE_TOTEM => {
+            // Totem dourado de olhos verdes (desenho próprio).
+            let (dx, dy) = (x - 15, y - 13);
+            let head = dx.abs() <= 6 && (-7..=7).contains(&dy);
+            let body = (x - 15).abs() <= 4 && (20..=29).contains(&y);
+            let arms = (8..=23).contains(&x) && (16..=19).contains(&y);
+            if head || body || arms {
+                let eye = dy == -2 && dx.abs() == 3;
+                if eye { grain([0.20, 0.75, 0.35], 6304) }
+                else if dy == 4 && dx.abs() <= 2 { grain([0.45, 0.30, 0.10], 6305) }
+                else { grain([0.85, 0.68, 0.25], 6306) }
+            } else { [0, 0, 0, 0] }
+        }
+        TILE_EVOKER_FANGS => {
+            // Presa branca afunilando para cima sobre base escura.
+            let half = (28 - y).max(0) / 4;
+            if y >= 24 { grain([0.35, 0.32, 0.34], 6307) }
+            else if (x - 15).abs() <= half { grain([0.92, 0.90, 0.84], 6308) }
+            else { [0, 0, 0, 0] }
+        }
+        _ => grain([0.5, 0.5, 0.5], 6309),
+    }
+}
+
+/// Fallback procedural das estruturas restantes (a textura Java
+/// local do David sobrescreve no texpack). Desenho próprio, sem asset.
+fn restantes_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.86 + rand(tile, x, y, salt) * 0.28;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    let sand = [0.85, 0.76, 0.55];
+    match t {
+        TILE_CHISELED_SANDSTONE => {
+            // Moldura entalhada com rosto/losango central (templo).
+            let frame = x < 3 || y < 3 || x > 28 || y > 28;
+            let diamond = (x - 15).abs() + (y - 15).abs() == 7;
+            let eye = ((10..=12).contains(&x) || (19..=21).contains(&x)) && (12..=14).contains(&y);
+            if eye { grain([0.45, 0.36, 0.22], 6401) }
+            else if frame || diamond { grain([0.72, 0.62, 0.42], 6402) }
+            else { grain(sand, 6403) }
+        }
+        TILE_CUT_SANDSTONE => {
+            // Arenito cortado: sulco horizontal e junta vertical.
+            if y == 15 || y == 16 || x == 15 { grain([0.70, 0.60, 0.40], 6404) }
+            else { grain(sand, 6405) }
+        }
+        TILE_SMOOTH_SANDSTONE => grain([0.88, 0.79, 0.58], 6406),
+        TILE_PACKED_ICE => {
+            // Gelo compactado: azul denso com veios brancos.
+            let vein = (x * 2 + y) % 11 == 0 || rand(tile, x / 4, y / 4, 6407) > 0.85;
+            if vein { grain([0.82, 0.92, 1.0], 6408) }
+            else { grain([0.55, 0.72, 0.92], 6409) }
+        }
+        TILE_RED_CARPET => {
+            // Tapete vermelho com borda mais escura.
+            let border = x < 3 || y < 3 || x > 28 || y > 28;
+            if border { grain([0.45, 0.08, 0.08], 6410) }
+            else { grain([0.68, 0.14, 0.12], 6411) }
+        }
+        TILE_BONE_BLOCK => {
+            // Bloco de ossos: marfim com juntas verticais (fóssil).
+            if x % 10 == 0 || y == 0 || y == 31 { grain([0.72, 0.68, 0.56], 6412) }
+            else { grain([0.90, 0.86, 0.72], 6413) }
+        }
+        TILE_CRACKED_STONE_BRICKS => {
+            let row = y / 8;
+            let mortar = y % 8 == 0 || (x + row * 8) % 16 == 0;
+            let crack = (x - y).abs() <= 1 || (x + y - 30).abs() <= 1;
+            if crack { grain([0.22, 0.22, 0.24], 6414) }
+            else if mortar { grain([0.34, 0.34, 0.36], 6415) }
+            else { grain([0.52, 0.52, 0.54], 6416) }
+        }
+        TILE_ORANGE_TERRACOTTA => grain([0.72, 0.42, 0.22], 6417),
+        TILE_BLUE_TERRACOTTA => grain([0.30, 0.34, 0.52], 6418),
+        TILE_TREASURE_MAP => {
+            // Pergaminho com rota pontilhada e X vermelho (desenho
+            // próprio; sem sistema de mapa ainda, é o item do baú).
+            let paper = (4..=27).contains(&x) && (4..=27).contains(&y);
+            let cross = ((x - 21).abs() == (y - 10).abs()) && (18..=24).contains(&x) && (7..=13).contains(&y);
+            let route = (x + y) % 6 < 2 && (8..=20).contains(&x) && (12..=24).contains(&y);
+            if cross { grain([0.80, 0.12, 0.10], 6419) }
+            else if route { grain([0.45, 0.32, 0.18], 6420) }
+            else if paper { grain([0.88, 0.80, 0.60], 6421) }
+            else { [0, 0, 0, 0] }
+        }
+        TILE_NAUTILUS_SHELL => {
+            // Concha espiral clara com faixas marrons.
+            let d = ((x - 15) as f32).hypot((y - 15) as f32);
+            if d > 12.0 { [0, 0, 0, 0] }
+            else if (d as i32) % 4 == 0 { grain([0.55, 0.38, 0.24], 6422) }
+            else { grain([0.92, 0.86, 0.74], 6423) }
+        }
+        TILE_DROWNED_BODY => {
+            // Roupa encharcada verde-azulada com cinto escuro.
+            if (18..=21).contains(&y) { grain([0.16, 0.24, 0.22], 6424) }
+            else { grain([0.24, 0.42, 0.40], 6425) }
+        }
+        TILE_DROWNED_FACE => {
+            let eye = ((8..=11).contains(&x) || (20..=23).contains(&x)) && (13..=15).contains(&y);
+            let mouth = (12..=19).contains(&x) && (22..=24).contains(&y);
+            if eye { grain([0.75, 0.95, 0.90], 6426) }
+            else if mouth { grain([0.14, 0.24, 0.22], 6427) }
+            else { grain([0.38, 0.58, 0.52], 6428) }
+        }
+        TILE_ZOMBIE_VILLAGER_BODY => {
+            // Túnica de aldeão apodrecida, tom esverdeado.
+            if (18..=21).contains(&y) { grain([0.30, 0.26, 0.16], 6429) }
+            else { grain([0.42, 0.46, 0.30], 6430) }
+        }
+        TILE_ZOMBIE_VILLAGER_FACE => {
+            let eye = ((8..=11).contains(&x) || (20..=23).contains(&x)) && (13..=15).contains(&y);
+            let nose = (14..=17).contains(&x) && (14..=24).contains(&y);
+            if eye { grain([0.55, 0.10, 0.10], 6431) }
+            else if nose { grain([0.48, 0.58, 0.38], 6432) }
+            else { grain([0.55, 0.66, 0.44], 6433) }
+        }
+        _ => grain([0.5, 0.5, 0.5], 6434),
+    }
+}
+
+/// Fallback procedural dos mobs novos e do jardim palido (desenho
+/// proprio, sem asset; o pacote local do jogador sobrescreve).
+fn new_mobs_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.86 + rand(tile, x, y, salt) * 0.28;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    match t {
+        TILE_PALE_OAK_LOG_SIDE => {
+            // Casca pálida acinzentada com sulcos verticais.
+            if x % 8 == 0 { grain([0.42, 0.40, 0.38], 6401) }
+            else { grain([0.72, 0.69, 0.64], 6402) }
+        }
+        TILE_PALE_OAK_LOG_TOP => {
+            let d = ((x - 15) as f32).hypot((y - 15) as f32);
+            if (d as i32) % 4 == 0 { grain([0.55, 0.50, 0.42], 6403) }
+            else { grain([0.78, 0.73, 0.62], 6404) }
+        }
+        TILE_PALE_OAK_LEAVES => {
+            // Folha dessaturada com furos, como as demais copas.
+            if rand(tile, x, y, 6405) < 0.14 { [0, 0, 0, 0] }
+            else if (x + y) % 5 == 0 { grain([0.45, 0.52, 0.44], 6406) }
+            else { grain([0.58, 0.64, 0.55], 6407) }
+        }
+        TILE_PALE_OAK_PLANKS => {
+            let row = y / 8;
+            if y % 8 == 0 || (x + row * 11) % 32 == 0 { grain([0.52, 0.48, 0.42], 6408) }
+            else { grain([0.76, 0.71, 0.62], 6409) }
+        }
+        TILE_PALE_MOSS => {
+            if (x * 7 + y * 13) % 11 == 0 { grain([0.40, 0.48, 0.38], 6410) }
+            else { grain([0.55, 0.62, 0.50], 6411) }
+        }
+        TILE_CREAKING_HEART => {
+            // Coração âmbar pulsante no meio da casca pálida.
+            let d = ((x - 15) as f32).hypot((y - 15) as f32);
+            if d < 5.0 { grain([0.95, 0.62, 0.18], 6412) }
+            else if d < 8.0 { grain([0.62, 0.38, 0.16], 6413) }
+            else if x % 8 == 0 { grain([0.42, 0.40, 0.38], 6414) }
+            else { grain([0.68, 0.65, 0.60], 6415) }
+        }
+        TILE_SNIFFER_EGG => {
+            // Ovo verde-azulado manchado (sprite de item e bloco).
+            let d = ((x - 15) as f32 / 9.0).powi(2) + ((y - 16) as f32 / 12.0).powi(2);
+            if d > 1.0 { [0, 0, 0, 0] }
+            else if (x * 5 + y * 9) % 13 == 0 { grain([0.20, 0.48, 0.42], 6416) }
+            else { grain([0.42, 0.72, 0.62], 6417) }
+        }
+        TILE_TORCHFLOWER_SEEDS => {
+            let seed = ((x - 11) as f32).hypot((y - 18) as f32) < 4.0
+                || ((x - 20) as f32).hypot((y - 13) as f32) < 4.0;
+            if seed { grain([0.85, 0.45, 0.18], 6418) } else { [0, 0, 0, 0] }
+        }
+        TILE_TORCHFLOWER => {
+            // Flor laranja em caule verde (cultura madura e item).
+            let bloom = ((x - 15) as f32).hypot((y - 9) as f32) < 6.0;
+            let stem = (14..=17).contains(&x) && y >= 12;
+            if bloom && ((x - 15) as f32).hypot((y - 9) as f32) < 2.5 {
+                grain([0.98, 0.80, 0.30], 6419)
+            } else if bloom { grain([0.92, 0.48, 0.16], 6420) }
+            else if stem { grain([0.30, 0.52, 0.26], 6421) }
+            else { [0, 0, 0, 0] }
+        }
+        TILE_PITCHER_POD => {
+            let pod = ((x - 15) as f32 / 6.0).powi(2) + ((y - 17) as f32 / 9.0).powi(2) < 1.0;
+            if pod { grain([0.35, 0.62, 0.55], 6422) } else { [0, 0, 0, 0] }
+        }
+        TILE_PITCHER_PLANT => {
+            // Jarro azul-esverdeado aberto sobre folhas.
+            let jar = (10..=21).contains(&x) && (8..=24).contains(&y)
+                && (x - 15).abs() <= 3 + (24 - y) / 3;
+            let leaf = y >= 25 && (6..=25).contains(&x);
+            if jar && y <= 10 { grain([0.25, 0.45, 0.55], 6423) }
+            else if jar { grain([0.40, 0.68, 0.62], 6424) }
+            else if leaf { grain([0.32, 0.55, 0.30], 6425) }
+            else { [0, 0, 0, 0] }
+        }
+        TILE_ANCIENT_SPROUT => {
+            let stem = (14..=17).contains(&x) && y >= 14;
+            let leaf = ((x - 10) as f32).hypot((y - 14) as f32) < 4.0
+                || ((x - 21) as f32).hypot((y - 12) as f32) < 4.0;
+            if stem || leaf { grain([0.36, 0.60, 0.30], 6426) } else { [0, 0, 0, 0] }
+        }
+        TILE_CAMEL_BODY => {
+            if y >= 26 { grain([0.62, 0.47, 0.30], 6427) }
+            else { grain([0.80, 0.65, 0.45], 6428) }
+        }
+        TILE_CAMEL_FACE => {
+            let eye = ((7..=10).contains(&x) || (21..=24).contains(&x)) && (10..=13).contains(&y);
+            let muzzle = (11..=20).contains(&x) && y >= 20;
+            if eye { grain([0.12, 0.09, 0.06], 6429) }
+            else if muzzle { grain([0.68, 0.52, 0.36], 6430) }
+            else { grain([0.80, 0.65, 0.45], 6431) }
+        }
+        TILE_SNIFFER_BODY => {
+            // Corpo vermelho com faixa verde nas costas.
+            if y < 9 { grain([0.30, 0.55, 0.38], 6432) }
+            else if y >= 24 { grain([0.55, 0.30, 0.22], 6433) }
+            else { grain([0.72, 0.38, 0.28], 6434) }
+        }
+        TILE_SNIFFER_FACE => {
+            let eye = ((6..=9).contains(&x) || (22..=25).contains(&x)) && (9..=12).contains(&y);
+            let nose = (12..=19).contains(&x) && y >= 18;
+            if eye { grain([0.10, 0.08, 0.08], 6435) }
+            else if nose { grain([0.85, 0.62, 0.30], 6436) }
+            else { grain([0.72, 0.38, 0.28], 6437) }
+        }
+        TILE_BOGGED_BODY => {
+            // Osso esverdeado de pântano com musgo.
+            if (x * 3 + y * 7) % 9 == 0 { grain([0.38, 0.52, 0.32], 6438) }
+            else { grain([0.72, 0.74, 0.66], 6439) }
+        }
+        TILE_BOGGED_FACE => {
+            let eye = ((7..=11).contains(&x) || (20..=24).contains(&x)) && (11..=16).contains(&y);
+            let teeth = (12..=19).contains(&x) && (23..=27).contains(&y) && x % 2 == 0;
+            if eye { grain([0.08, 0.10, 0.08], 6440) }
+            else if teeth { grain([0.85, 0.86, 0.78], 6441) }
+            else if (x + y) % 7 == 0 { grain([0.42, 0.55, 0.34], 6442) }
+            else { grain([0.74, 0.76, 0.68], 6443) }
+        }
+        TILE_CREAKING_BODY => {
+            // Madeira pálida rachada com veios âmbar.
+            if (x * 11 + y * 5) % 17 == 0 { grain([0.85, 0.55, 0.18], 6444) }
+            else if x % 9 == 0 { grain([0.40, 0.38, 0.36], 6445) }
+            else { grain([0.66, 0.63, 0.58], 6446) }
+        }
+        TILE_CREAKING_FACE => {
+            // Olhos âmbar brilhantes na casca pálida.
+            let eye = ((7..=11).contains(&x) || (20..=24).contains(&x)) && (12..=15).contains(&y);
+            let mouth = (13..=18).contains(&x) && (23..=25).contains(&y);
+            if eye { grain([0.98, 0.66, 0.16], 6447) }
+            else if mouth { grain([0.30, 0.27, 0.24], 6448) }
+            else { grain([0.66, 0.63, 0.58], 6449) }
+        }
+        _ => grain([0.5, 0.5, 0.5], 6450),
+    }
+}
+
+/// Fallback procedural do saque das fortalezas (desenho próprio,
+/// sem asset; o pacote local do jogador sobrescreve pelos nomes
+/// vanilla): peças de malha com elos entrelaçados e espada de ouro.
+fn fortalezas_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.86 + rand(tile, x, y, salt) * 0.28;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    if t == TILE_GOLDEN_SWORD {
+        // Lâmina diagonal dourada, guarda e cabo de madeira.
+        let blade = (x - y).abs() <= 2 && y <= 21 && x >= 9;
+        let guard = (x + y - 44).abs() <= 2 && (18..=29).contains(&x);
+        let handle = (x - (50 - y)).abs() <= 1 && y >= 24;
+        if blade { return grain([0.98, 0.82, 0.25], 6740); }
+        if guard { return grain([0.72, 0.55, 0.18], 6741); }
+        if handle { return grain([0.45, 0.32, 0.20], 6742); }
+        return [0, 0, 0, 0];
+    }
+    // Silhueta da peça (capacete/peitoral/calça/botas) preenchida
+    // com elos: anéis claros sobre fundo escuro em grade alternada.
+    let inside = match t {
+        TILE_CHAINMAIL_HELMET => (7..=24).contains(&x) && (5..=20).contains(&y)
+            && !(11..=20).contains(&x) || (7..=24).contains(&x) && (5..=13).contains(&y),
+        TILE_CHAINMAIL_CHESTPLATE => (8..=23).contains(&x) && (6..=27).contains(&y)
+            || (3..=7).contains(&x) && (6..=14).contains(&y)
+            || (24..=28).contains(&x) && (6..=14).contains(&y),
+        TILE_CHAINMAIL_LEGGINGS => (8..=23).contains(&x) && (5..=12).contains(&y)
+            || (8..=14).contains(&x) && (13..=28).contains(&y)
+            || (17..=23).contains(&x) && (13..=28).contains(&y),
+        _ => (6..=13).contains(&x) && (14..=27).contains(&y)
+            || (18..=25).contains(&x) && (14..=27).contains(&y)
+            || (5..=14).contains(&x) && (25..=28).contains(&y)
+            || (17..=26).contains(&x) && (25..=28).contains(&y),
+    };
+    if !inside { return [0, 0, 0, 0]; }
+    let ring = ((x / 4) + (y / 4)) % 2 == 0 && (x % 4 == 0 || y % 4 == 0);
+    if ring { grain([0.78, 0.80, 0.84], 6743) }
+    else { grain([0.42, 0.44, 0.48], 6744) }
+}
+
+/// Fallback procedural da tartaruga/capacete (desenho próprio,
+/// sem asset; o pacote local do jogador sobrescreve pelos nomes
+/// vanilla): escama verde em leque, capacete-casquinho, ovo
+/// pintado rachando por estágio, alga em lâminas, garrafa da
+/// poção do mestre e pele/casco/rosto da tartaruga.
+/// Fallback procedural do golfinho (desenho próprio, sem asset;
+/// o pacote local do jogador sobrescreve pelo nome vanilla):
+/// dorso cinza-azulado liso, barriga clara, rosto com olhos e
+/// nadadeira mais escura.
+/// Fallback procedural da raposa (desenho próprio, sem asset; o
+/// pacote local do jogador sobrescreve pelo nome vanilla):
+/// vermelha laranja com barriga/focinho claros e ponta de cauda
+/// branca; neve branca-azulada com sombra cinza.
+fn raposa_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.88 + rand(tile, x, y, salt) * 0.24;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    let neve = t >= TILE_RAPOSA_NEVE_CORPO;
+    let pelo = if neve { [0.90, 0.92, 0.95] } else { [0.85, 0.45, 0.18] };
+    let pelo_escuro = if neve { [0.68, 0.72, 0.80] } else { [0.62, 0.30, 0.12] };
+    let claro = if neve { [0.97, 0.98, 1.0] } else { [0.95, 0.88, 0.78] };
+    let kind = if neve { t - 3 } else { t };
+    match kind {
+        TILE_RAPOSA_CORPO => {
+            // Dorso em cima, barriga clara embaixo, patas escuras.
+            if y >= 26 { grain(pelo_escuro, 6950) }
+            else if y >= 20 { grain(claro, 6951) }
+            else if rand(tile, x / 4, y / 4, 6952) > 0.85 { grain(pelo_escuro, 6953) }
+            else { grain(pelo, 6954) }
+        }
+        TILE_RAPOSA_CAUDA => {
+            // Cauda peluda com a ponta clara (faixa de baixo).
+            if y >= 22 { grain(claro, 6955) }
+            else if (x + y) % 7 == 0 { grain(pelo_escuro, 6956) }
+            else { grain(pelo, 6957) }
+        }
+        _ => {
+            // Rosto: orelhas escuras no topo, olhos pretos,
+            // focinho claro com nariz escuro no centro.
+            let orelha = y <= 5 && ((2..=8).contains(&x) || (23..=29).contains(&x));
+            let olho = ((6..=9).contains(&x) || (22..=25).contains(&x)) && (12..=16).contains(&y);
+            let focinho = (11..=20).contains(&x) && (19..=28).contains(&y);
+            let nariz = (14..=17).contains(&x) && (20..=23).contains(&y);
+            if orelha || nariz { grain([0.16, 0.12, 0.10], 6958) }
+            else if olho { grain([0.05, 0.05, 0.06], 6959) }
+            else if focinho || y >= 24 { grain(claro, 6960) }
+            else { grain(pelo, 6961) }
+        }
+    }
+}
+
+/// Fallback procedural do urso polar (desenho próprio, sem
+/// asset; o pacote local do jogador sobrescreve pelo nome
+/// vanilla): pelo branco-creme com sombra azulada, rosto com
+/// olhos/nariz pretos e focinho alongado, pata com garras.
+fn urso_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.90 + rand(tile, x, y, salt) * 0.18;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    let pelo = [0.93, 0.92, 0.88];
+    let sombra = [0.74, 0.78, 0.84];
+    let claro = [0.98, 0.97, 0.94];
+    match t {
+        TILE_URSO_CORPO => {
+            // Dorso claro, barriga sombreada, manchas de pelo.
+            if y >= 24 { grain(sombra, 6970) }
+            else if y <= 6 { grain(claro, 6971) }
+            else if rand(tile, x / 4, y / 4, 6972) > 0.82 { grain(sombra, 6973) }
+            else { grain(pelo, 6974) }
+        }
+        TILE_URSO_PATA => {
+            // Perna branca com garras escuras embaixo.
+            let garra = y >= 27 && matches!(x % 8, 1 | 4);
+            if garra { grain([0.20, 0.19, 0.18], 6975) }
+            else if y >= 24 { grain(sombra, 6976) }
+            else { grain(pelo, 6977) }
+        }
+        _ => {
+            // Rosto: orelhas redondas no topo, olhos pretos,
+            // focinho alongado claro com nariz preto.
+            let orelha = y <= 6 && ((3..=9).contains(&x) || (22..=28).contains(&x));
+            let olho = ((7..=10).contains(&x) || (21..=24).contains(&x))
+                && (11..=15).contains(&y);
+            let focinho = (10..=21).contains(&x) && (17..=29).contains(&y);
+            let nariz = (13..=18).contains(&x) && (18..=22).contains(&y);
+            if nariz || olho { grain([0.06, 0.06, 0.07], 6978) }
+            else if orelha { grain(sombra, 6979) }
+            else if focinho { grain(claro, 6980) }
+            else { grain(pelo, 6981) }
+        }
+    }
+}
+
+
+/// Fallback procedural panda/bambu (desenho próprio, sem
+/// asset; o pacote local sobrescreve pelo nome vanilla):
+/// caule verde com nós, folhas, broto, andaime de ripas,
+/// tábuas/mosaico/bloco de bambu, podzol e panda branco/preto
+/// (marrom: marrom/creme).
+fn panda_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.90 + rand(tile, x, y, salt) * 0.18;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    let verde = [0.42, 0.66, 0.24];
+    let verde_claro = [0.58, 0.78, 0.32];
+    let verde_escuro = [0.28, 0.48, 0.18];
+    match t {
+        TILE_BAMBU_CAULE => {
+            // Caule fino no centro com nós a cada 8 px.
+            if !(11..=20).contains(&x) { return [0, 0, 0, 0]; }
+            if y % 8 == 7 { grain(verde_escuro, 7100) }
+            else if x <= 13 { grain(verde_claro, 7101) }
+            else { grain(verde, 7102) }
+        }
+        TILE_BAMBU_FOLHAS => {
+            // Folhas lanceoladas recortadas sobre o caule.
+            let folha = (x + y) % 9 < 3 || (x - y).rem_euclid(11) < 2;
+            if (13..=18).contains(&x) {
+                if y % 8 == 7 { grain(verde_escuro, 7103) }
+                else { grain(verde, 7104) }
+            } else if folha {
+                grain(if rand(tile, x / 3, y / 3, 7105) > 0.5 {
+                    verde_claro
+                } else { verde_escuro }, 7106)
+            } else { [0, 0, 0, 0] }
+        }
+        TILE_BAMBU_ITEM => {
+            // Vara diagonal de bambu com nós e folhinha.
+            let d = (x - (31 - y)).abs();
+            if d <= 2 {
+                if y % 8 == 3 { grain(verde_escuro, 7107) }
+                else { grain(verde_claro, 7108) }
+            } else if y < 8 && x > 20 && (x + y) % 5 < 2 {
+                grain(verde, 7109)
+            } else { [0, 0, 0, 0] }
+        }
+        TILE_ANDAIME_LADO => {
+            // Ripas verticais nas bordas + travessa diagonal.
+            let ripa = x <= 3 || x >= 28 || y <= 3;
+            let diagonal = (x - y).abs() <= 2 || (x + y - 31).abs() <= 2;
+            if ripa || diagonal {
+                grain([0.76, 0.66, 0.38], 7110)
+            } else { [0, 0, 0, 0] }
+        }
+        TILE_ANDAIME_TOPO => {
+            // Plataforma de ripas paralelas com vãos.
+            if y % 8 <= 5 { grain([0.80, 0.70, 0.42], 7111) }
+            else { grain([0.62, 0.52, 0.30], 7112) }
+        }
+        TILE_BAMBU_TABUAS => {
+            if y % 8 == 7 { grain([0.62, 0.56, 0.30], 7113) }
+            else { grain([0.80, 0.74, 0.44], 7114) }
+        }
+        TILE_BAMBU_MOSAICO => {
+            // Trançado: quadrantes alternando a direção das ripas.
+            let quad = (x / 8 + y / 8) % 2 == 0;
+            let linha = if quad { y % 4 == 3 } else { x % 4 == 3 };
+            if linha { grain([0.60, 0.54, 0.28], 7115) }
+            else { grain([0.82, 0.76, 0.46], 7116) }
+        }
+        TILE_BAMBU_BLOCO => {
+            // Feixe de varas verticais com nós desencontrados.
+            let vara = x / 6;
+            if x % 6 == 5 { grain(verde_escuro, 7117) }
+            else if (y + vara * 3) % 10 == 9 { grain(verde_escuro, 7118) }
+            else { grain(verde, 7119) }
+        }
+        TILE_PODZOL_TOPO => {
+            // Manta marrom-avermelhada de agulhas sobre a terra.
+            if rand(tile, x / 2, y / 2, 7120) > 0.72 {
+                grain([0.38, 0.24, 0.14], 7121)
+            } else {
+                grain([0.52, 0.34, 0.18], 7122)
+            }
+        }
+        TILE_PANDA_CORPO | TILE_PANDA_MARROM_CORPO => {
+            let marrom = t == TILE_PANDA_MARROM_CORPO;
+            let claro = if marrom { [0.92, 0.86, 0.74] } else { [0.95, 0.94, 0.90] };
+            let escuro = if marrom { [0.42, 0.28, 0.18] } else { [0.16, 0.16, 0.18] };
+            // Ombros/pernas escuros, dorso claro.
+            if y >= 22 || x <= 4 || x >= 27 { grain(escuro, 7123) }
+            else { grain(claro, 7124) }
+        }
+        _ => {
+            // Rosto: orelhas e manchas dos olhos escuras, focinho
+            // claro com nariz escuro (marrom troca a paleta).
+            let marrom = t == TILE_PANDA_MARROM_ROSTO;
+            let claro = if marrom { [0.94, 0.88, 0.76] } else { [0.96, 0.95, 0.92] };
+            let escuro = if marrom { [0.40, 0.26, 0.16] } else { [0.12, 0.12, 0.14] };
+            let orelha = y <= 6 && ((2..=8).contains(&x) || (23..=29).contains(&x));
+            let mancha = ((6..=12).contains(&x) || (19..=25).contains(&x))
+                && (10..=19).contains(&y);
+            let olho = ((8..=10).contains(&x) || (21..=23).contains(&x))
+                && (13..=16).contains(&y);
+            let nariz = (13..=18).contains(&x) && (21..=24).contains(&y);
+            if orelha || mancha || nariz { grain(escuro, 7125) }
+            else if olho { grain([0.30, 0.22, 0.16], 7126) }
+            else { grain(claro, 7127) }
+        }
+    }
+}
+
+fn golfinho_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.90 + rand(tile, x, y, salt) * 0.20;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    let back = [0.42, 0.52, 0.62];
+    let back_dark = [0.30, 0.40, 0.50];
+    let belly = [0.82, 0.88, 0.90];
+    match t {
+        TILE_DOLPHIN_BODY => {
+            // Dorso com faixa lateral mais escura embaixo.
+            if y >= 24 { grain(back_dark, 6900) }
+            else if rand(tile, x / 4, y / 4, 6901) > 0.82 { grain([0.52, 0.62, 0.70], 6902) }
+            else { grain(back, 6903) }
+        }
+        TILE_DOLPHIN_BELLY => {
+            if y <= 5 { grain(back, 6904) } else { grain(belly, 6905) }
+        }
+        TILE_DOLPHIN_FIN => {
+            if (x + y) % 9 == 0 { grain([0.22, 0.32, 0.42], 6906) }
+            else { grain(back_dark, 6907) }
+        }
+        _ => {
+            // Rosto: dorso em cima, barriga embaixo, olhos pretos
+            // e focinho claro no centro.
+            let eye = ((6..=9).contains(&x) || (22..=25).contains(&x)) && (12..=16).contains(&y);
+            let snout = (12..=19).contains(&x) && (19..=26).contains(&y);
+            if eye { grain([0.06, 0.06, 0.08], 6908) }
+            else if snout { grain(belly, 6909) }
+            else if y >= 20 { grain(belly, 6910) }
+            else { grain(back, 6911) }
+        }
+    }
+}
+
+fn tartaruga_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.86 + rand(tile, x, y, salt) * 0.28;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    let shell = [0.32, 0.52, 0.30];
+    let shell_dark = [0.20, 0.38, 0.22];
+    let skin = [0.45, 0.62, 0.38];
+    match t {
+        TILE_TURTLE_SCUTE => {
+            // Placa em leque: elipse com veios radiais.
+            let d = ((x - 15) as f32 / 11.0).powi(2) + ((y - 16) as f32 / 12.0).powi(2);
+            if d > 1.0 { return [0, 0, 0, 0]; }
+            let vein = (x - 15).abs() <= 1 || (x + y - 31).abs() <= 1 || (x - y + 1).abs() <= 1;
+            if vein || d > 0.78 { grain(shell_dark, 6810) } else { grain(shell, 6811) }
+        }
+        TILE_TURTLE_HELMET => {
+            // Casquinho: cúpula com placas e aba.
+            let dome = (6..=25).contains(&x) && (7..=20).contains(&y)
+                && ((x - 15) as f32 / 10.0).powi(2) + ((y - 20) as f32 / 13.0).powi(2) <= 1.0;
+            let brim = (5..=26).contains(&x) && (20..=23).contains(&y);
+            if !dome && !brim { return [0, 0, 0, 0]; }
+            let plate = x % 7 == 0 || y % 6 == 0;
+            if plate || brim { grain(shell_dark, 6812) } else { grain(shell, 6813) }
+        }
+        t if (TILE_TURTLE_EGG_FIRST..TILE_TURTLE_EGG_FIRST + 3).contains(&t) => {
+            // Ovo bege pintado; rachadura cresce com o estágio.
+            let stage = t - TILE_TURTLE_EGG_FIRST;
+            let d = ((x - 15) as f32 / 9.0).powi(2) + ((y - 16) as f32 / 12.0).powi(2);
+            if d > 1.0 { return [0, 0, 0, 0]; }
+            let crack = stage >= 1 && ((x - 15).abs() <= 1 && y >= 8)
+                || stage >= 2 && ((x + y - 31).abs() <= 1 || (x - y).abs() <= 1);
+            if crack { grain([0.35, 0.28, 0.20], 6814) }
+            else if rand(tile, x, y, 6815) > 0.82 { grain([0.72, 0.62, 0.44], 6816) }
+            else { grain([0.90, 0.84, 0.68], 6817) }
+        }
+        TILE_SEAGRASS => {
+            // Lâminas verdes ondulando do fundo.
+            let blade = [6, 12, 18, 24].iter().any(|&bx| {
+                let sway = ((y as f32) * 0.35 + bx as f32).sin() * 2.0;
+                (x as f32 - bx as f32 - sway).abs() <= 1.6 && y >= 4 + (bx % 7)
+            });
+            if !blade { return [0, 0, 0, 0]; }
+            if x % 3 == 0 { grain([0.16, 0.48, 0.24], 6818) } else { grain([0.24, 0.62, 0.30], 6819) }
+        }
+        TILE_TURTLE_POTION | TILE_TURTLE_POTION_SPLASH => {
+            // Garrafa com líquido verde-azulado; arremessável tem
+            // o gargalo mais curto e faixa no pescoço.
+            let splash = t == TILE_TURTLE_POTION_SPLASH;
+            let neck = (13..=18).contains(&x) && y >= if splash { 6 } else { 3 } && y <= 11;
+            let body = (9..=22).contains(&x) && (12..=28).contains(&y)
+                && !((9..=10).contains(&x) && y < 15) && !((21..=22).contains(&x) && y < 15);
+            if !neck && !body { return [0, 0, 0, 0]; }
+            if neck && y <= 8 { grain([0.62, 0.48, 0.30], 6820) }
+            else if body && y >= 17 { grain([0.30, 0.55, 0.52], 6821) }
+            else { grain([0.78, 0.88, 0.90], 6822) }
+        }
+        TILE_TURTLE_BODY => {
+            // Pele verde com manchas claras.
+            if rand(tile, x / 3, y / 3, 6823) > 0.78 { grain([0.62, 0.74, 0.50], 6824) }
+            else { grain(skin, 6825) }
+        }
+        TILE_TURTLE_SHELL => {
+            // Casco: placas hexagonais escuras sobre verde.
+            let plate = (x % 8 == 0) || (y % 8 == 0) || ((x + y) % 16 == 0);
+            if plate { grain(shell_dark, 6826) }
+            else if rand(tile, x / 4, y / 4, 6827) > 0.7 { grain([0.42, 0.60, 0.34], 6828) }
+            else { grain(shell, 6829) }
+        }
+        _ => {
+            // Rosto: pele, olhos pretos e focinho claro.
+            let eye = ((7..=10).contains(&x) || (21..=24).contains(&x)) && (11..=15).contains(&y);
+            let snout = (12..=19).contains(&x) && (20..=26).contains(&y);
+            if eye { grain([0.08, 0.08, 0.08], 6830) }
+            else if snout { grain([0.66, 0.76, 0.54], 6831) }
+            else { grain(skin, 6832) }
+        }
+    }
+}
+
+/// Fallback procedural do jardim pálido completo (desenho próprio,
+/// sem asset; o pacote local do jogador sobrescreve).
+fn jardim_palido_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.86 + rand(tile, x, y, salt) * 0.28;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    // Madeira pálida base (tábuas) e sua sombra de junta.
+    let wood = [0.76, 0.71, 0.62];
+    let wood_dark = [0.52, 0.48, 0.42];
+    match t {
+        TILE_PALE_STRIPPED_SIDE => {
+            // Madeira clara sem casca, veios verticais suaves.
+            if x % 7 == 0 { grain([0.66, 0.61, 0.52], 6601) }
+            else { grain([0.80, 0.75, 0.66], 6602) }
+        }
+        TILE_PALE_STRIPPED_TOP => {
+            let d = ((x - 15) as f32).hypot((y - 15) as f32);
+            if (d as i32) % 4 == 0 { grain([0.64, 0.59, 0.49], 6603) }
+            else { grain([0.82, 0.77, 0.68], 6604) }
+        }
+        TILE_PALE_DOOR_BOTTOM | TILE_PALE_DOOR_TOP => {
+            // Porta pálida: moldura e painel rebaixado; a metade de
+            // cima tem a janelinha escura do clássico.
+            let frame = x < 3 || x > 28 || y < 3 || y > 28;
+            let window = t == TILE_PALE_DOOR_TOP
+                && (9..=22).contains(&x) && (6..=17).contains(&y);
+            let panel = (7..=24).contains(&x)
+                && ((5..=13).contains(&y) || (18..=26).contains(&y));
+            if window { grain([0.24, 0.26, 0.28], 6605) }
+            else if frame { grain(wood_dark, 6606) }
+            else if panel { grain([0.68, 0.63, 0.54], 6607) }
+            else { grain(wood, 6608) }
+        }
+        TILE_PALE_TRAPDOOR => {
+            let frame = x < 3 || x > 28 || y < 3 || y > 28;
+            let slat = (y % 8) < 2 && (5..=26).contains(&x);
+            if frame || slat { grain(wood_dark, 6609) }
+            else { grain(wood, 6610) }
+        }
+        TILE_PALE_DOOR_ITEM => {
+            // Sprite da porta inteira na mão/inventário.
+            if !(8..=23).contains(&x) { [0, 0, 0, 0] }
+            else if x < 10 || x > 21 || y < 2 || y > 29 { grain(wood_dark, 6611) }
+            else if (12..=19).contains(&x) && (5..=12).contains(&y) {
+                grain([0.24, 0.26, 0.28], 6612)
+            } else { grain(wood, 6613) }
+        }
+        TILE_RESIN_CLUMP => {
+            // Gotas âmbar grudadas, com respiro transparente nas bordas.
+            let blob = ((x - 10) as f32).hypot((y - 12) as f32) < 6.0
+                || ((x - 21) as f32).hypot((y - 19) as f32) < 7.0
+                || ((x - 14) as f32).hypot((y - 24) as f32) < 4.5;
+            if !blob { [0, 0, 0, 0] }
+            else if (x * 3 + y * 5) % 9 == 0 { grain([0.98, 0.70, 0.22], 6614) }
+            else { grain([0.85, 0.52, 0.16], 6615) }
+        }
+        TILE_RESIN_BRICKS => {
+            // Tijolos âmbar assentados com junta escura.
+            let row = y / 8;
+            if y % 8 == 0 || (x + row * 16) % 32 == 0 { grain([0.45, 0.28, 0.12], 6616) }
+            else { grain([0.78, 0.50, 0.20], 6617) }
+        }
+        TILE_RESIN_BLOCK => {
+            if (x * 7 + y * 11) % 13 == 0 { grain([0.95, 0.64, 0.20], 6618) }
+            else { grain([0.82, 0.53, 0.18], 6619) }
+        }
+        TILE_RESIN_BRICK_ITEM => {
+            if !(3..=28).contains(&x) || !(11..=20).contains(&y) { [0, 0, 0, 0] }
+            else if x < 5 || x > 26 || y < 13 || y > 18 { grain([0.58, 0.36, 0.14], 6620) }
+            else { grain([0.82, 0.53, 0.18], 6621) }
+        }
+        TILE_PALE_HANGING_MOSS => {
+            // Fios pendurados dessaturados, ralos nas pontas.
+            let strand = (x * 5 + 3) % 7 < 3;
+            let reach = 18 + ((x * 13) % 13);
+            if !strand || y > reach { [0, 0, 0, 0] }
+            else if y > reach - 4 { grain([0.48, 0.56, 0.44], 6622) }
+            else { grain([0.58, 0.66, 0.52], 6623) }
+        }
+        TILE_PALE_MOSS_CARPET => {
+            if (x * 7 + y * 13) % 11 == 0 { grain([0.42, 0.50, 0.40], 6624) }
+            else { grain([0.57, 0.64, 0.52], 6625) }
+        }
+        TILE_EYEBLOSSOM_CLOSED | TILE_EYEBLOSSOM_OPEN => {
+            // Flor-olho: caule pálido e botão; aberta mostra o olho
+            // âmbar, fechada é só pétalas claras enroladas.
+            let stem = (14..=17).contains(&x) && y >= 14;
+            let leaf = ((x - 9) as f32).hypot((y - 24) as f32) < 4.0
+                || ((x - 22) as f32).hypot((y - 22) as f32) < 4.0;
+            let bloom = ((x - 15) as f32).hypot((y - 9) as f32) < 7.0;
+            let eye = ((x - 15) as f32).hypot((y - 9) as f32) < 3.0;
+            if t == TILE_EYEBLOSSOM_OPEN && eye { grain([0.95, 0.62, 0.16], 6626) }
+            else if bloom && (x + y) % 4 == 0 { grain([0.72, 0.68, 0.60], 6627) }
+            else if bloom { grain([0.88, 0.85, 0.76], 6628) }
+            else if stem || leaf { grain([0.52, 0.60, 0.48], 6629) }
+            else { [0, 0, 0, 0] }
+        }
+        TILE_PALE_SAPLING => {
+            let stem = (14..=17).contains(&x) && y >= 16;
+            let crown = ((x - 15) as f32).hypot((y - 10) as f32) < 8.0
+                && rand(tile, x, y, 6630) > 0.18;
+            if crown { grain([0.58, 0.64, 0.55], 6631) }
+            else if stem { grain([0.62, 0.58, 0.52], 6632) }
+            else { [0, 0, 0, 0] }
+        }
+        TILE_PALE_SIGN_ITEM => {
+            let board = (3..=28).contains(&x) && (4..=17).contains(&y);
+            let post = (14..=17).contains(&x) && y > 17;
+            if board && (x < 5 || x > 26 || y < 6 || y > 15) { grain(wood_dark, 6633) }
+            else if board || post { grain(wood, 6634) }
+            else { [0, 0, 0, 0] }
+        }
+        _ => grain([0.5, 0.5, 0.5], 6635),
+    }
+}
+
+/// Fallback procedural da arqueologia (desenho proprio, sem asset;
+/// o pacote local do jogador sobrescreve pelos nomes vanilla).
+fn arqueologia_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.86 + rand(tile, x, y, salt) * 0.28;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    // Areia/cascalho suspeito: base do material com manchas escuras
+    // (o sinal visual do classico) e a escavacao abrindo um buraco
+    // central que cresce por estagio, com a ponta do item no fim.
+    if (TILE_SUSPICIOUS_SAND_FIRST..TILE_SUSPICIOUS_GRAVEL_FIRST + 4).contains(&t) {
+        let sand = t < TILE_SUSPICIOUS_GRAVEL_FIRST;
+        let stage = if sand {
+            t - TILE_SUSPICIOUS_SAND_FIRST
+        } else {
+            t - TILE_SUSPICIOUS_GRAVEL_FIRST
+        } as i32;
+        let base = if sand { [0.86, 0.80, 0.55] } else { [0.52, 0.48, 0.46] };
+        let dark = if sand { [0.62, 0.52, 0.34] } else { [0.34, 0.32, 0.30] };
+        let hole = stage > 0
+            && (x - 15).abs() <= 2 + stage * 2
+            && (y - 16).abs() <= 2 + stage * 2;
+        if hole {
+            if stage == 3 && (x - 15).abs() <= 2 && (y - 16).abs() <= 3 {
+                return grain([0.72, 0.48, 0.34], 6501); // ponta do achado
+            }
+            return grain([dark[0] * 0.7, dark[1] * 0.7, dark[2] * 0.7], 6502);
+        }
+        if (x * 7 + y * 11) % 13 == 0 || (x * 3 + y * 5) % 17 == 0 {
+            return grain(dark, 6503);
+        }
+        return grain(base, 6504);
+    }
+    if (TILE_SHERD_FIRST..TILE_SHERD_FIRST + 23).contains(&t) {
+        // Caco de ceramica triangular com motivo gravado proprio
+        // por fragmento (padrao deterministico do indice).
+        let idx = (t - TILE_SHERD_FIRST) as i32;
+        let inside = y >= 6 && y <= 26 && (x - 15).abs() <= (y - 4) / 2 + 2;
+        if !inside {
+            return [0, 0, 0, 0];
+        }
+        let motif = (x * (idx + 3) + y * (idx + 7)) % 11 < 2
+            && (10..=21).contains(&x)
+            && (11..=22).contains(&y);
+        if motif {
+            return grain([0.42, 0.26, 0.18], 6510 + idx as u64);
+        }
+        return grain([0.72, 0.48, 0.34], 6540 + idx as u64);
+    }
+    if (TILE_TRIM_FIRST..TILE_TRIM_FIRST + 4).contains(&t) {
+        // Molde de enfeite: placa clara com desenho central.
+        let idx = (t - TILE_TRIM_FIRST) as i32;
+        let plate = (7..=24).contains(&x) && (5..=26).contains(&y);
+        if !plate {
+            return [0, 0, 0, 0];
+        }
+        let motif = ((x - 15).abs() + (y - 15).abs()) % (5 + idx) == 0;
+        if motif {
+            return grain([0.45, 0.38, 0.30], 6570 + idx as u64);
+        }
+        return grain([0.78, 0.72, 0.62], 6580 + idx as u64);
+    }
+    if (TILE_TRIM2_FIRST..TILE_TRIM2_FIRST + 15).contains(&t) {
+        // Moldes novos: mesma placa, motivo proprio por indice; o
+        // primeiro (melhoria de netherita) e escuro.
+        let idx = (t - TILE_TRIM2_FIRST) as i32;
+        let plate = (7..=24).contains(&x) && (5..=26).contains(&y);
+        if !plate {
+            return [0, 0, 0, 0];
+        }
+        let motif = ((x - 15).abs() * (idx + 2) + (y - 15).abs()) % 7 == 0;
+        if idx == 0 {
+            return if motif { grain([0.72, 0.60, 0.45], 6600) } else { grain([0.32, 0.26, 0.28], 6601) };
+        }
+        if motif {
+            return grain([0.45, 0.38, 0.30], 6610 + idx as u64);
+        }
+        return grain([0.78, 0.72, 0.62], 6630 + idx as u64);
+    }
+    if (TILE_DIAMOND_HELMET..TILE_NETHERITE_PICKAXE).contains(&t) {
+        // Pecas de armadura (diamante/netherita/couro/ouro): silhueta
+        // por slot na cor do material, desenho proprio.
+        let idx = (t - TILE_DIAMOND_HELMET) as usize;
+        let (set, slot) = (idx / 4, idx % 4);
+        let color = [[0.35,0.92,0.90],[0.35,0.28,0.30],[0.62,0.44,0.30],[0.98,0.85,0.25]][set];
+        let dark = [color[0]*0.62, color[1]*0.62, color[2]*0.62];
+        let inside = match slot {
+            0 => (6..=25).contains(&x) && (6..=20).contains(&y) && !((12..=19).contains(&x) && y >= 14),
+            1 => (5..=26).contains(&x) && (7..=26).contains(&y) && !((12..=19).contains(&x) && y <= 10),
+            2 => (7..=24).contains(&x) && (6..=27).contains(&y) && !((13..=18).contains(&x) && y >= 16),
+            _ => ((5..=13).contains(&x) || (18..=26).contains(&x)) && (12..=27).contains(&y),
+        };
+        if !inside {
+            return [0, 0, 0, 0];
+        }
+        let edge = x <= 7 || x >= 24 || y <= 7 || y >= 25;
+        return grain(if edge { dark } else { color }, 6650 + idx as u64);
+    }
+    if (TILE_NETHERITE_PICKAXE..TILE_COPPER_BLOCK).contains(&t) {
+        // Ferramentas de netherita: cabo diagonal + cabeca escura.
+        let idx = (t - TILE_NETHERITE_PICKAXE) as i32;
+        let handle = (x - (28 - y)).abs() <= 1 && y >= 10;
+        let head = match idx {
+            0 => y <= 9 && (4..=27).contains(&x) && (x - 15).abs() <= 11 - y,
+            1 => (16..=28).contains(&x) && (3..=15).contains(&y),
+            2 => (11..=20).contains(&x) && (3..=12).contains(&y),
+            3 => (x - y).abs() <= 2 && y <= 22,
+            _ => y <= 8 && (8..=27).contains(&x),
+        };
+        if head {
+            return grain([0.35, 0.28, 0.30], 6680 + idx as u64);
+        }
+        if handle {
+            return grain([0.45, 0.32, 0.20], 6690 + idx as u64);
+        }
+        return [0, 0, 0, 0];
+    }
+    match t {
+        TILE_SMITHING_TABLE_TOP => {
+            // Tampo: tabuas com placa de metal e molde desenhado.
+            if (9..=22).contains(&x) && (9..=22).contains(&y) {
+                if (13..=18).contains(&x) && (13..=18).contains(&y) {
+                    grain([0.78, 0.72, 0.62], 6700)
+                } else {
+                    grain([0.40, 0.40, 0.44], 6701)
+                }
+            } else if y % 8 == 0 {
+                grain([0.45, 0.32, 0.20], 6702)
+            } else {
+                grain([0.62, 0.46, 0.30], 6703)
+            }
+        }
+        TILE_SMITHING_TABLE_SIDE | TILE_SMITHING_TABLE_FRONT => {
+            // Lateral/frente: madeira com faixa de ferro e ferramentas
+            // penduradas (frente tem a bigorna desenhada no meio).
+            if y <= 5 {
+                grain([0.40, 0.40, 0.44], 6704)
+            } else if t == TILE_SMITHING_TABLE_FRONT
+                && (11..=20).contains(&x) && (12..=22).contains(&y)
+            {
+                grain([0.30, 0.30, 0.34], 6705)
+            } else if x % 10 == 0 {
+                grain([0.45, 0.32, 0.20], 6706)
+            } else {
+                grain([0.58, 0.43, 0.28], 6707)
+            }
+        }
+        TILE_ANCIENT_DEBRIS => {
+            // Rocha infernal escura com veios de metal antigo.
+            if (x * 5 + y * 9) % 11 == 0 || (x * 3 - y * 7).rem_euclid(13) == 0 {
+                grain([0.55, 0.42, 0.34], 6708)
+            } else {
+                grain([0.38, 0.27, 0.24], 6709)
+            }
+        }
+        TILE_NETHERITE_SCRAP => {
+            let inside = (8..=23).contains(&x) && (10..=22).contains(&y)
+                && (x + y) % 9 != 0;
+            if inside { grain([0.45, 0.34, 0.30], 6710) } else { [0, 0, 0, 0] }
+        }
+        TILE_NETHERITE_INGOT => {
+            let inside = (6..=25).contains(&x) && (12..=21).contains(&y);
+            if !inside {
+                [0, 0, 0, 0]
+            } else if y <= 14 {
+                grain([0.48, 0.39, 0.40], 6711)
+            } else {
+                grain([0.35, 0.28, 0.30], 6712)
+            }
+        }
+        TILE_COPPER_BLOCK => {
+            if x % 16 == 0 || y % 16 == 0 {
+                grain([0.62, 0.33, 0.20], 6713)
+            } else {
+                grain([0.85, 0.48, 0.32], 6714)
+            }
+        }
+        TILE_DEEPSLATE_COBBLED => {
+            let cell = ((x / 8) + (y / 8) * 3) % 3;
+            if x % 8 == 0 || y % 8 == 0 {
+                grain([0.18, 0.18, 0.20], 6715)
+            } else {
+                grain([[0.30,0.30,0.34],[0.34,0.34,0.38],[0.27,0.27,0.31]][cell as usize], 6716)
+            }
+        }
+        TILE_BREEZE_ROD => {
+            let inside = (13..=18).contains(&x) && (4..=27).contains(&y);
+            if inside {
+                grain(if x <= 14 { [0.88,0.92,0.98] } else { [0.62,0.72,0.88] }, 6717)
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+        TILE_DECORATED_POT_SIDE => {
+            // Vaso de terracota: boca estreita, bojo largo, faixa
+            // gravada no meio (o motivo do fragmento vira faixa).
+            let half = if y < 5 {
+                6
+            } else if y < 9 {
+                8
+            } else if y > 26 {
+                7
+            } else {
+                11
+            };
+            if (x - 15).abs() > half {
+                [0, 0, 0, 0]
+            } else if (14..=19).contains(&y) && (x + y) % 6 < 2 {
+                grain([0.42, 0.26, 0.18], 6590)
+            } else if y < 5 {
+                grain([0.55, 0.36, 0.26], 6591)
+            } else {
+                grain([0.72, 0.48, 0.34], 6592)
+            }
+        }
+        TILE_DECORATED_POT_TOP => {
+            let d = ((x - 15) as f32).hypot((y - 15) as f32);
+            if d > 13.0 {
+                [0, 0, 0, 0]
+            } else if d < 7.0 {
+                grain([0.30, 0.20, 0.14], 6593)
+            } else {
+                grain([0.66, 0.44, 0.32], 6594)
+            }
+        }
+        TILE_MUD_BRICKS => {
+            let row = y / 8;
+            if y % 8 == 0 || (x + row * 16) % 32 == 0 {
+                grain([0.40, 0.32, 0.26], 6595)
+            } else {
+                grain([0.55, 0.44, 0.36], 6596)
+            }
+        }
+        TILE_PACKED_MUD => {
+            if (x * 5 + y * 9) % 15 == 0 {
+                grain([0.42, 0.34, 0.27], 6597)
+            } else {
+                grain([0.52, 0.42, 0.34], 6598)
+            }
+        }
+        TILE_TERRACOTTA => grain([0.60, 0.42, 0.34], 6599),
+        TILE_COARSE_DIRT => {
+            if (x * 7 + y * 3) % 9 == 0 {
+                grain([0.62, 0.58, 0.54], 6600)
+            } else {
+                grain([0.50, 0.38, 0.26], 6601)
+            }
+        }
+        TILE_MUD => {
+            if (x + y * 2) % 13 == 0 {
+                grain([0.34, 0.27, 0.22], 6602)
+            } else {
+                grain([0.42, 0.34, 0.28], 6603)
+            }
+        }
+        TILE_SUSPICIOUS_STEW => {
+            // Tigela com ensopado e cogumelo espiando.
+            let bowl = y >= 17 && (x - 15).abs() <= 11 - (y - 17) / 2;
+            let stew = (13..=17).contains(&y) && (x - 15).abs() <= 10;
+            let mushroom = ((x - 19) as f32).hypot((y - 11) as f32) < 4.0;
+            if mushroom {
+                grain([0.72, 0.30, 0.24], 6604)
+            } else if stew {
+                grain([0.62, 0.48, 0.30], 6605)
+            } else if bowl {
+                grain([0.55, 0.38, 0.24], 6606)
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+        TILE_RELIC_DISC => {
+            let d = ((x - 15) as f32).hypot((y - 15) as f32);
+            if d > 13.0 {
+                [0, 0, 0, 0]
+            } else if d < 3.0 {
+                grain([0.85, 0.82, 0.70], 6607)
+            } else if (d as i32) % 4 == 0 {
+                grain([0.16, 0.20, 0.24], 6608)
+            } else {
+                grain([0.30, 0.55, 0.62], 6609)
+            }
+        }
+        TILE_CANDLE => {
+            let body = (12..=19).contains(&x) && y >= 12;
+            let flame = ((x - 15) as f32).hypot((y - 8) as f32) < 3.5;
+            if flame {
+                grain([0.98, 0.72, 0.24], 6610)
+            } else if body {
+                grain([0.92, 0.86, 0.72], 6611)
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+        TILE_LEAD => {
+            // Trela: laco de corda com no.
+            let d = ((x - 15) as f32).hypot((y - 14) as f32);
+            let knot = (13..=17).contains(&x) && (24..=28).contains(&y);
+            if knot {
+                grain([0.48, 0.38, 0.26], 6612)
+            } else if (8.0..=11.0).contains(&d) {
+                grain([0.62, 0.50, 0.36], 6613)
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+        t if (TILE_CANDLE_COLORED_FIRST..TILE_CANDLE_COLORED_FIRST+16).contains(&t) => {
+            // Vela colorida: mesmo desenho da vela, corpo na cor do
+            // corante (tabela espelha dye_palette::PALETTE).
+            const CORES:[[f32;3];16]=[
+                [0.98,1.0,1.0],[0.98,0.50,0.11],[0.78,0.31,0.75],[0.23,0.70,0.85],
+                [1.0,0.85,0.24],[0.50,0.78,0.12],[0.95,0.54,0.67],[0.28,0.31,0.32],
+                [0.62,0.62,0.59],[0.09,0.61,0.61],[0.54,0.20,0.72],[0.24,0.27,0.67],
+                [0.51,0.33,0.20],[0.37,0.49,0.09],[0.69,0.18,0.15],[0.11,0.11,0.13]];
+            let cor=CORES[(t-TILE_CANDLE_COLORED_FIRST) as usize];
+            let body = (12..=19).contains(&x) && y >= 12;
+            let flame = ((x - 15) as f32).hypot((y - 8) as f32) < 3.5;
+            if flame {
+                grain([0.98, 0.72, 0.24], 6700)
+            } else if body {
+                grain(cor, 6701)
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+        t if (TILE_FLOWER_FIRST..TILE_FLOWER_FIRST+11).contains(&t) => {
+            // Flor nova: caule verde e pétalas na cor da espécie
+            // (ordem de vela_corda::FLOWERS), desenho próprio.
+            const PETALAS:[[f32;3];11]=[
+                [0.35,0.62,0.92],[0.72,0.45,0.92],[0.85,0.20,0.18],[0.94,0.52,0.16],
+                [0.94,0.94,0.90],[0.95,0.62,0.76],[0.96,0.94,0.82],[0.35,0.45,0.95],
+                [0.90,0.96,0.88],[0.22,0.18,0.22],[0.82,0.88,0.96]];
+            let cor=PETALAS[(t-TILE_FLOWER_FIRST) as usize];
+            let centro=((x-15) as f32).hypot((y-10) as f32);
+            let caule=(14..=16).contains(&x)&&y>=14;
+            let folha=(y>=20&&y<=24)&&((9..=13).contains(&x)||(17..=21).contains(&x));
+            if centro<2.6 {
+                grain([0.98,0.80,0.25],6710)
+            } else if centro<6.5 {
+                grain(cor,6711)
+            } else if caule||folha {
+                grain([0.24,0.55,0.20],6712)
+            } else {
+                [0,0,0,0]
+            }
+        }
+        TILE_CAKE_CANDLE => {
+            // Bolo com vela (ícone/fallback): bolo e vela no centro.
+            let vela=(14..=17).contains(&x)&&(6..=15).contains(&y);
+            let chama=((x-15) as f32).hypot((y-4) as f32)<2.6;
+            let bolo=(4..=27).contains(&x)&&(16..=27).contains(&y);
+            if chama {
+                grain([0.98,0.72,0.24],6720)
+            } else if vela {
+                grain([0.92,0.86,0.72],6721)
+            } else if bolo {
+                grain(if y<=19{[0.96,0.89,0.79]}else{[0.57,0.34,0.19]},6722)
+            } else {
+                [0,0,0,0]
+            }
+        }
+        _ => grain([0.5, 0.5, 0.5], 6614),
+    }
+}
+
+/// Allay/axolote/cabra: desenho procedural próprio por tile
+/// (corpo/rosto dos modelos por caixas + itens novos).
+fn restantes2_pixel(t: u16, tile: u16, x: i32, y: i32) -> [u8; 4] {
+    let grain = |base: [f32; 3], salt: u64| {
+        let f = 0.86 + rand(tile, x, y, salt) * 0.28;
+        rgba([base[0] * f, base[1] * f, base[2] * f], 255)
+    };
+    match t {
+        TILE_ALLAY_BODY => {
+            // Azul celeste com barriga clara.
+            if y >= 22 { grain([0.78, 0.88, 0.95], 6501) }
+            else { grain([0.42, 0.68, 0.92], 6502) }
+        }
+        TILE_ALLAY_FACE => {
+            let eye = ((7..=11).contains(&x) || (20..=24).contains(&x)) && (11..=16).contains(&y);
+            let mouth = (14..=17).contains(&x) && (22..=24).contains(&y);
+            if eye { grain([0.08, 0.10, 0.16], 6503) }
+            else if mouth { grain([0.30, 0.42, 0.62], 6504) }
+            else { grain([0.50, 0.74, 0.94], 6505) }
+        }
+        TILE_ALLAY_WING => {
+            // Asa translúcida azulada com veios.
+            if (x + y) % 6 == 0 { rgba([0.62, 0.82, 0.98], 200) }
+            else { rgba([0.78, 0.90, 1.0], 150) }
+        }
+        TILE_AXOLOTL_BODY => {
+            // Rosa claro (o tint da variante multiplica por cima).
+            if (x * 5 + y * 3) % 13 == 0 { grain([0.88, 0.55, 0.66], 6506) }
+            else { grain([0.96, 0.74, 0.80], 6507) }
+        }
+        TILE_AXOLOTL_FACE => {
+            let eye = ((6..=9).contains(&x) || (22..=25).contains(&x)) && (10..=13).contains(&y);
+            let smile = (12..=19).contains(&x) && (20..=22).contains(&y) && (x == 12 || x == 19 || y == 22);
+            if eye { grain([0.10, 0.08, 0.10], 6508) }
+            else if smile { grain([0.72, 0.38, 0.48], 6509) }
+            else { grain([0.96, 0.76, 0.82], 6510) }
+        }
+        TILE_GOAT_BODY => {
+            // Pelagem branca acinzentada com faixa dorsal.
+            if y < 8 { grain([0.62, 0.60, 0.56], 6511) }
+            else if (x * 3 + y * 7) % 11 == 0 { grain([0.78, 0.76, 0.70], 6512) }
+            else { grain([0.90, 0.88, 0.82], 6513) }
+        }
+        TILE_GOAT_FACE => {
+            let eye = ((6..=9).contains(&x) || (22..=25).contains(&x)) && (10..=13).contains(&y);
+            let muzzle = (11..=20).contains(&x) && y >= 20;
+            let beard = (14..=17).contains(&x) && y >= 26;
+            if eye { grain([0.12, 0.10, 0.08], 6514) }
+            else if beard { grain([0.55, 0.52, 0.48], 6515) }
+            else if muzzle { grain([0.80, 0.76, 0.68], 6516) }
+            else { grain([0.90, 0.88, 0.82], 6517) }
+        }
+        TILE_GOAT_HORN => {
+            // Chifre curvo marfim sobre fundo transparente.
+            let d = ((x - 12) as f32).hypot((y - 20) as f32);
+            let horn = (6.0..=11.0).contains(&d) && x >= 10 && y <= 24;
+            if horn && d > 9.5 { grain([0.68, 0.60, 0.46], 6518) }
+            else if horn { grain([0.86, 0.80, 0.66], 6519) }
+            else { [0, 0, 0, 0] }
+        }
+        TILE_AXOLOTL_BUCKET => {
+            // Balde de ferro com água e o axolote rosa dentro.
+            let bucket = (8..=23).contains(&x) && (12..=28).contains(&y)
+                && (x - 15).abs() <= 8 - (y - 12) / 6;
+            let water = bucket && y <= 16;
+            let axo = ((x - 15) as f32).hypot((y - 14) as f32) < 4.0;
+            if axo { grain([0.96, 0.66, 0.76], 6520) }
+            else if water { grain([0.30, 0.55, 0.92], 6521) }
+            else if bucket { grain([0.72, 0.73, 0.77], 6522) }
+            else { [0, 0, 0, 0] }
+        }
+        _ => grain([0.5, 0.5, 0.5], 6523),
+    }
+}
+
 fn pixel32(tile_real: u16, seed: u16, x: i32, y: i32) -> [u8; 4] {
     let tile = seed;
     match tile_real {
+        TILE_CAKE_TOP | TILE_CAKE_SIDE | TILE_CAKE_BOTTOM | TILE_CAKE_INNER => {
+            let cream = rgb(245, 226, 202);
+            let crust = rgb(145, 86, 47);
+            let crumb = rgb(198, 129, 71);
+            let flip = (x - 2).rem_euclid(7);
+            let color = match tile_real {
+                TILE_CAKE_TOP if (flip - 2).abs() + (y.rem_euclid(10) - 5).abs() <= 2 =>
+                    rgb(179, 49, 44),
+                TILE_CAKE_TOP => cream,
+                TILE_CAKE_BOTTOM => crust,
+                TILE_CAKE_SIDE if y < 19 + (x / 4) % 3 => cream,
+                TILE_CAKE_INNER if y < 19 => cream,
+                TILE_CAKE_INNER if (23..26).contains(&y) => rgb(170, 68, 54),
+                TILE_CAKE_INNER => crumb,
+                _ => crust,
+            };
+            let noise = rand(seed, x, y, 5017) * 0.10;
+            rgba(mix(color, rgb(65, 34, 22), noise), 255)
+        }
         TILE_GRASS_TOP => rgba(grass_color(tile, x, y), 255),
         TILE_GRASS_SIDE => {
             // Faixa de grama irregular descendo pela lateral, com raízes
@@ -3583,7 +5974,117 @@ fn pixel32(tile_real: u16, seed: u16, x: i32, y: i32) -> [u8; 4] {
                 [0, 0, 0, 0]
             }
         }
+        TILE_PUMPKIN_STEM_0..=TILE_PUMPKIN_STEM_LAST => crop_pixel(tile,x,y,
+            (tile_real-TILE_PUMPKIN_STEM_0) as i32,[0.41,0.60,0.23],[0.56,0.68,0.30]),
+        TILE_PUMPKIN_SIDE | TILE_CARVED_PUMPKIN_FACE | TILE_JACK_FACE => {
+            let (px,py)=(x/2,y/2);
+            let eye = (4..=7).contains(&py) && matches!(px, 3..=5 | 10..=12)
+                && (py>=6 || px==4 || px==11);
+            let teeth = (10..=12).contains(&py) && (3..=12).contains(&px)
+                && (py==11 || (px!=5 && px!=10));
+            let nose=(8..=9).contains(&py)&&(7..=8).contains(&px);
+            if tile_real!=TILE_PUMPKIN_SIDE && (eye||teeth||nose) {
+                if tile_real==TILE_JACK_FACE {[255,221,120,255]}else{[49,22,9,255]}
+            } else {
+                let ridge=if matches!(px,0|3|7|11|15){0.72}else{0.97};
+                shade([0.86,0.46,0.11],ridge+rand(tile,x,y,714)*0.11)
+            }
+        }
+        TILE_PUMPKIN_TOP => {
+            let (dx,dz)=((x-15).abs(),(y-15).abs());
+            if dx<=2 && dz<=4 {shade([0.30,0.33,0.14],0.85+rand(tile,x,y,715)*0.18)}
+            else {shade([0.81,0.43,0.09],0.85+((dx+dz)%5) as f32*0.05)}
+        }
+        TILE_SMOKER_SIDE => {
+            // Caixa refratária com boca escura e duas barras de ferro.
+            let (x, y) = (x / 2, y / 2);
+            let mut p = stone_pixel(tile, x, y, [0.46, 0.39, 0.32]);
+            if (3..13).contains(&x) && (7..14).contains(&y) {
+                p = if y == 8 || y == 12 { [96, 100, 101, 255] } else { [29, 25, 23, 255] };
+            }
+            p
+        }
+        TILE_SMOKER_TOP => {
+            let (x, y) = (x / 2, y / 2);
+            let c = if (2..14).contains(&x) && (2..14).contains(&y) {
+                [0.24, 0.23, 0.21]
+            } else {
+                [0.44, 0.37, 0.30]
+            };
+            stone_pixel(tile, x, y, c)
+        }
+        TILE_PUMPKIN_SEEDS => {
+            let (px,py)=(x/2,y/2);
+            if [(4,5),(11,6),(7,10),(10,12)].into_iter().any(|(a,b)|(a-px).abs()+2*(b-py).abs()<=2) {
+                shade([0.73,0.66,0.38],0.86+rand(tile,x,y,716)*0.19)
+            }else{[0;4]}
+        }
+        TILE_DARK_OAK_LOG_TOP => rgba(log_top_color(tile, x, y, rgb(0x59, 0x3c, 0x24), rgb(0x72, 0x50, 0x2e), rgb(0x85, 0x60, 0x3a), rgb(0x30, 0x22, 0x15)), 255),
+        TILE_DARK_OAK_LEAVES => leaves_pixel(tile, x, y, rgb(0x20, 0x35, 0x19), rgb(0x34, 0x4f, 0x24), rgb(0x4a, 0x64, 0x32), 0.48),
         TILE_DARK_OAK_LOG_SIDE => rgba(bark_color(tile, x, y, rgb(0x2e, 0x20, 0x12), rgb(0x45, 0x32, 0x1e), rgb(0x5c, 0x44, 0x2a)), 255),
+        t if (TILE_SMOOTH_BASALT_SIDE..=TILE_CAVERN_LAST).contains(&t) => {
+            cavern_pixel(t, tile, x, y)
+        }
+        t if (TILE_BLACKSTONE..=TILE_SOUL_LANTERN).contains(&t) => {
+            bastion_pixel(t, tile, x, y)
+        }
+        t if (TILE_PRISMARINE..=TILE_MONUMENT_LAST).contains(&t) => {
+            monument_pixel(t, tile, x, y)
+        }
+        t if (TILE_IRON_BARS..=TILE_MINOR_LAST).contains(&t) => {
+            minor_pixel(t, tile, x, y)
+        }
+        t if (TILE_DARK_OAK_PLANKS_MANSION..=TILE_MANSION_LAST).contains(&t) => {
+            mansion_pixel(t, tile, x, y)
+        }
+        t if (TILE_CHISELED_SANDSTONE..=TILE_RESTANTES_LAST).contains(&t) => {
+            restantes_pixel(t, tile, x, y)
+        }
+        t if (TILE_PALE_OAK_LOG_SIDE..=TILE_NEW_MOBS_LAST).contains(&t) => {
+            new_mobs_pixel(t, tile, x, y)
+        }
+        t if (TILE_SUSPICIOUS_SAND_FIRST..=TILE_ARQUEOLOGIA_LAST).contains(&t) => {
+            arqueologia_pixel(t, tile, x, y)
+        }
+        t if (TILE_ALLAY_BODY..=TILE_RESTANTES2_LAST).contains(&t) => {
+            restantes2_pixel(t, tile, x, y)
+        }
+        // Vela/corda (1144..=1171): desenho no mesmo arqueologia_pixel
+        // (velas coloridas/flores/bolo com vela), faixa própria para
+        // não engolir mobs restantes (1090..=1098) nem ferraria.
+        t if (TILE_CANDLE_COLORED_FIRST..=TILE_VELA_CORDA_LAST).contains(&t) => {
+            arqueologia_pixel(t, tile, x, y)
+        }
+        t if (TILE_PALE_STRIPPED_SIDE..=TILE_JARDIM_PALIDO_LAST).contains(&t) => {
+            jardim_palido_pixel(t, tile, x, y)
+        }
+        t if (TILE_CHAINMAIL_HELMET..=TILE_FORTALEZAS_LAST).contains(&t) => {
+            fortalezas_pixel(t, tile, x, y)
+        }
+        t if (TILE_TURTLE_SCUTE..=TILE_TARTARUGA_LAST).contains(&t) => {
+            tartaruga_pixel(t, tile, x, y)
+        }
+        t if (TILE_DOLPHIN_BODY..=TILE_GOLFINHO_LAST).contains(&t) => {
+            golfinho_pixel(t, tile, x, y)
+        }
+        t if (TILE_COBRE_FIRST..=TILE_COBRE_LAST).contains(&t) => {
+            crate::cobre::pixel(t, x, y)
+        }
+        t if (TILE_BETULA_LOG_SIDE..=TILE_BETULA_LAST).contains(&t) => {
+            crate::betula::pixel(t, x, y)
+        }
+        t if (TILE_RAPOSA_CORPO..=TILE_RAPOSA_LAST).contains(&t) => {
+            raposa_pixel(t, tile, x, y)
+        }
+        t if (TILE_URSO_CORPO..=TILE_URSO_LAST).contains(&t) => {
+            urso_pixel(t, tile, x, y)
+        }
+        t if (TILE_BAMBU_CAULE..=TILE_PANDA_LAST).contains(&t) => {
+            panda_pixel(t, tile, x, y)
+        }
+        t if (TILE_HOGLIN_CORPO..=TILE_FAUNA_INFERNAL_LAST).contains(&t) => {
+            crate::fauna_infernal::pixel(t, x, y)
+        }
         _ => naturalize_legacy(tile_real, seed, x, y),
     }
 }
@@ -3612,7 +6113,7 @@ fn detail64(tile: u16, seed: u16, x: i32, y: i32, base: [u8; 4]) -> [u8; 4] {
         // Vegetação: fibras/lâminas verticais finas (varia rápido em x,
         // devagar em y), claras na crista e escuras entre lâminas.
         TILE_GRASS_TOP | TILE_GRASS_SIDE | TILE_LEAVES | TILE_SPRUCE_LEAVES
-        | TILE_JUNGLE_LEAVES | TILE_ACACIA_LEAVES | TILE_CRIMSON_LEAVES | TILE_TALL_GRASS
+        | TILE_JUNGLE_LEAVES | TILE_ACACIA_LEAVES | TILE_CRIMSON_LEAVES | TILE_DARK_OAK_LEAVES | TILE_TALL_GRASS
         | TILE_SAPLING | TILE_CACTUS_SIDE | TILE_MELON_SIDE => {
             let blade = vnoise_sized(seed, x, y, 64, 8, 6010, 64);
             if blade > 0.76 {
@@ -3749,6 +6250,29 @@ fn dither_rgb555(c: [f32; 3], x: i32, y: i32) -> [f32; 3] {
     out
 }
 
+pub(crate) fn inventory_procedural_tile(tile: u16) -> Option<crate::texpack::Image> {
+    // Os materiais anexados usam os mesmos fallbacks do atlas.
+    let tile = match tile {
+        TILE_SMOOTH_STONE_SLAB_SIDE => TILE_SMOOTH_STONE,
+        TILE_SMOKER_FRONT => TILE_SMOKER_SIDE,
+        TILE_SMOKER_BOTTOM => TILE_SMOKER_TOP,
+        _ => tile,
+    };
+    // Não fingir que uma folha/partícula anexada é um material de bloco.
+    if u32::from(tile) >= TILE_BASE_COUNT && !(TILE_DARK_OAK_LOG_TOP..=TILE_SMOKER_TOP).contains(&tile) {
+        return None;
+    }
+    let mut rgba = Vec::with_capacity((TILE_SIZE*TILE_SIZE*4) as usize);
+    let design: Vec<_> = (0..32).flat_map(|y| (0..32).map(move |x| pixel32(tile,tile,x,y))).collect();
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let base = design[(y/2*32 + x/2) as usize];
+            rgba.extend_from_slice(&detail64(tile,tile,x as i32,y as i32,base));
+        }
+    }
+    Some(crate::texpack::Image { width:TILE_SIZE, height:TILE_SIZE, rgba })
+}
+
 /// Atlas completo: `TILE_COUNT` camadas RGBA 64×64 em sequência
 /// (tiles-base e, no fim, as variantes de `VARIANT_TILES`).
 ///
@@ -3762,7 +6286,7 @@ fn dither_rgb555(c: [f32; 3], x: i32, y: i32) -> [f32; 3] {
 /// vez na inicialização. Cada texel do desenho 32×32 vira 2×2 com o
 /// detalhe fino de `detail64`.
 pub fn generate_atlas() -> Vec<u8> {
-    let mut out = Vec::with_capacity((ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
+    let mut out = Vec::with_capacity((atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     for layer in 0..TILE_COUNT {
         // Resolve camada -> (tile real, variante). Variante muda só a
         // semente do ruído: mesma paleta/estrutura, desenho diferente.
@@ -3798,9 +6322,1126 @@ pub fn generate_atlas() -> Vec<u8> {
     // Folhas de entidade procedurais (layout clássico, desenho
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
+        if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::HangingSignOak | crate::mob_model::EntitySheet::ArmorStand | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry | crate::mob_model::EntitySheet::Armadillo | crate::mob_model::EntitySheet::Salmon | crate::mob_model::EntitySheet::WitchBody | crate::mob_model::EntitySheet::WitchHat | crate::mob_model::EntitySheet::Pufferfish | crate::mob_model::EntitySheet::TropicalA | crate::mob_model::EntitySheet::TropicalB | crate::mob_model::EntitySheet::Slime | crate::mob_model::EntitySheet::MagmaCube | crate::mob_model::EntitySheet::Husk | crate::mob_model::EntitySheet::CaveSpider | crate::mob_model::EntitySheet::StrayBody | crate::mob_model::EntitySheet::StrayClothing | crate::mob_model::EntitySheet::Piglin | crate::mob_model::EntitySheet::PiglinBrute | crate::mob_model::EntitySheet::Evoker | crate::mob_model::EntitySheet::Vindicator | crate::mob_model::EntitySheet::Vex) {
+            continue; // camadas anexadas depois dos sprites legados
+        }
+        if sheet == crate::mob_model::EntitySheet::Skeleton {
+            append_procedural_heart(&mut out);
+        }
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x, y) = ((x / 4) as i32, (y / 4) as i32);
+            let along = x + 15 - y;
+            let across = (x + y - 15).abs();
+            let rgba = if (23..=29).contains(&along) && across <= (29 - along).min(3) {
+                [170, 174, 176, 255]
+            } else if (3..=9).contains(&along) && across <= 3 {
+                [219, 214, 189, 255]
+            } else if (8..24).contains(&along) && across <= 1 {
+                [127, 83, 45, 255]
+            } else {
+                [0, 0, 0, 0]
+            };
+            out.extend_from_slice(&rgba);
+        }
+    }
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x, y) = ((x / 4) as i32, (y / 4) as i32);
+            let radius = ((y - 5) / 2 + 1).clamp(1, 5);
+            let inside = (5..=13).contains(&y) && (x - 8).abs() <= radius
+                || matches!((x,y), (3,10) | (11,7) | (12,5) | (6,3) | (5,6));
+            let rgba = if !inside {
+                [0, 0, 0, 0]
+            } else if (x + 2 * y) % 5 == 0 || y == 13 {
+                [180, 167, 146, 255]
+            } else if (x + y) % 3 == 0 {
+                [252, 245, 226, 255]
+            } else {
+                [222, 212, 193, 255]
+            };
+            out.extend_from_slice(&rgba);
+        }
+    }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Creeper));
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x, y) = ((x / 4) as i32, (y / 4) as i32);
+            let side = 12 - ((y - 7).abs() * (y - 7).abs() / 13);
+            let rgba = if (2..=13).contains(&y) && (x - side).abs() <= 1 {
+                if x == side { [169, 114, 64, 255] } else { [114, 69, 36, 255] }
+            } else if (2..=13).contains(&y) && x == 9 {
+                [218, 205, 174, 255]
+            } else {
+                [0, 0, 0, 0]
+            };
+            out.extend_from_slice(&rgba);
+        }
+    }
+    for tile in TILE_POTATO_CROP_0..=TILE_BAKED_POTATO {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x, y) = ((x / 4) as i32, (y / 4) as i32);
+                let px = if tile <= TILE_POTATO_CROP_LAST {
+                    crop_pixel(tile, x, y, (tile - TILE_POTATO_CROP_0) as i32, [0.28, 0.55, 0.18], [0.42, 0.62, 0.24])
+                } else {
+                    // Ilustração original, crua com pequenos olhos;
+                    // assada com pele tostada e miolo claro no talho.
+                    let dx = x as f32 - 7.5;
+                    let dy = y as f32 - 7.5;
+                    let inside = (dx + 0.30 * dy).powi(2) / 38.0 + dy.powi(2) / 26.0 <= 1.0;
+                    if !inside {
+                        [0, 0, 0, 0]
+                    } else if tile == TILE_BAKED_POTATO && (x - 8).abs() + (y - 6).abs() < 4 {
+                        shade([0.96, 0.77, 0.41], 1.0 - (x.rem_euclid(3) as f32) * 0.03)
+                    } else {
+                        let color = if tile == TILE_BAKED_POTATO { [0.73, 0.43, 0.21] } else { [0.82, 0.63, 0.37] };
+                        let eye = if (x * 7 + y * 11) % 19 == 0 { 0.66 } else { 1.0 };
+                        shade(color, eye * (0.81 + 0.23 * rand(tile, x, y, 447)))
+                    }
+                };
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    for tile in TILE_BROWN_MUSHROOM..=TILE_MUSHROOM_STEW {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x, y) = ((x / 4) as i32, (y / 4) as i32);
+                let px = if matches!(tile, TILE_BROWN_MUSHROOM | TILE_RED_MUSHROOM) {
+                    let dx = (x - 7).abs();
+                    let cap = (5..=9).contains(&y) && dx <= (y - 2).min(6);
+                    let stalk = (6..=8).contains(&x) && (9..=14).contains(&y);
+                    if cap {
+                        if tile == TILE_RED_MUSHROOM && (x * 5 + y * 7) % 11 < 2 {
+                            shade([0.91, 0.82, 0.69], 1.0)
+                        } else {
+                            let base = if tile == TILE_RED_MUSHROOM { [0.68, 0.18, 0.13] } else { [0.51, 0.33, 0.21] };
+                            shade(base, 0.78 + rand(tile, x, y, 624) * 0.32)
+                        }
+                    } else if stalk {
+                        shade([0.76, 0.67, 0.50], if x == 6 { 0.86 } else { 1.0 })
+                    } else { [0, 0, 0, 0] }
+                } else {
+                    let dx = (x - 8).abs();
+                    let rim = y == 6 && dx <= 6 || y == 7 && dx <= 7;
+                    if rim && tile == TILE_MUSHROOM_STEW && dx < 6 {
+                        shade([0.84, 0.51, 0.25], if (x + y) % 4 == 0 { 0.78 } else { 1.0 })
+                    } else if rim || ((8..=12).contains(&y) && dx <= 7 - (y - 8) / 2) {
+                        shade([0.49, 0.29, 0.16], if y <= 8 { 1.23 } else { 0.77 + rand(tile, x, y, 625) * 0.2 })
+                    } else { [0, 0, 0, 0] }
+                };
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    for frame in 0..crate::compass::FRAMES {
+        let angle = f32::from(frame) * std::f32::consts::TAU / f32::from(crate::compass::FRAMES);
+        let (sin, cos) = angle.sin_cos();
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let dx = (x * 16 / TILE_SIZE) as f32 - 7.5;
+                let dy = (y * 16 / TILE_SIZE) as f32 - 7.5;
+                let radial = dx * dx + dy * dy;
+                let along = dx * sin - dy * cos;
+                let across = dx * cos + dy * sin;
+                let px = if radial > 54.0 {
+                    [0, 0, 0, 0]
+                } else if radial > 40.0 {
+                    shade([0.29, 0.32, 0.38], 1.0)
+                } else if radial > 27.0 {
+                    shade([0.68, 0.70, 0.73], if dx + dy < 0.0 { 1.14 } else { 0.82 })
+                } else if across.abs() < 1.15 && along.abs() < 5.0 {
+                    if along > 0.0 { [221, 60, 45, 255] } else { [210, 215, 217, 255] }
+                } else {
+                    [40, 44, 51, 255]
+                };
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x, y) = ((x * 16 / TILE_SIZE) as i32, (y * 16 / TILE_SIZE) as i32);
+            let px = if (4..=12).contains(&y) && (x - 8).abs() <= (14-y).clamp(0,6) {
+                let bright = if y == 4 || x == 3 || y == 10 { 1.23 } else if y < 8 { 0.67 } else { 0.94 };
+                shade([0.61,0.40,0.23], bright)
+            } else { [0,0,0,0] };
+            out.extend_from_slice(&px);
+        }
+    }
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x, y) = ((x * 16 / TILE_SIZE) as i32, (y * 16 / TILE_SIZE) as i32);
+            let half = if y < 9 { 5 } else { (15 - y).min(5) };
+            let d = (x - 7).abs();
+            let px = if y < 2 || y > 14 || d > half { [0,0,0,0] }
+                else if y == 2 || d == half { shade([0.62,0.65,0.71], if x < 7 {1.12} else {0.83}) }
+                else if d <= 1 && (6..=8).contains(&y) { shade([0.71,0.73,0.77],1.0) }
+                else { shade([0.55,0.37,0.22], if x % 3 == 0 {0.79} else {1.0}) };
+            out.extend_from_slice(&px);
+        }
+    }
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+            let d=(x-7).abs();
+            let px=if (5..=12).contains(&y)&&d<=(18-y).min(6) {
+                shade([0.58,0.62,0.66],if y==5 {1.16}else if y<8 {0.54}else {0.93})
+            }else if y==13&&(x==4||x==10){[48,48,53,255]}
+            else{[0,0,0,0]};
+            out.extend_from_slice(&px);
+        }
+    }
+    for on in [false,true] {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+                let px = if matches!(x,3|11) { shade([0.85,0.66,0.33],1.05) }
+                    else if matches!(x,4|12) { shade([0.63,0.46,0.18],1.0) }
+                    else if (6..=9).contains(&x) && y%4<=1 {
+                        if on {[227,69,41,255]} else {[104,40,31,255]}
+                    } else if (2..=13).contains(&x) && matches!(y%4,1|2) {
+                        shade([0.42,0.30,0.17],1.0)
+                    } else {[0;4]};
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    for on in [false,true] {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+                let px = if matches!(x,3|11) { [154,157,163,255] }
+                    else if matches!(x,4|12) { [96,98,105,255] }
+                    else if (5..=10).contains(&x) && (5..=10).contains(&y) {
+                        if on {[228,58,44,255]} else {[118,91,88,255]}
+                    } else if (2..=13).contains(&x) && matches!(y%4,1|2) {
+                        shade([0.42,0.30,0.17],1.0)
+                    } else {[0;4]};
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    for on in [false,true] {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+                let red = if on {[225,69,38,255]} else {[113,60,46,255]};
+                let px=if matches!(x,3|11){[153,155,161,255]}
+                    else if matches!(x,4|12){[97,99,105,255]}
+                    else if matches!(x,5|10) || ((6..=9).contains(&x)&&y%4==2){red}
+                    else if (2..=13).contains(&x)&&matches!(y%4,1|2){[107,77,54,255]}
+                    else {[0;4]};
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    for tile in TILE_BEETROOT_CROP_0..=TILE_BEETROOT_SOUP {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+                let d=(x-7).abs();
+                let px=match tile {
+                    TILE_BEETROOT_SEEDS if (x*7+y*11)%23<5 && (3..=12).contains(&x) && (4..=13).contains(&y)
+                        => shade([0.62,0.46,0.32],1.0),
+                    TILE_BEETROOT_ITEM if ((4..=6).contains(&y)&&d<=1+y-4) || ((7..=12).contains(&y)&&d<=4-(y-8).abs()/2)
+                        => shade(if y<7 {[0.31,0.51,0.22]}else{[0.58,0.17,0.28]},if x<7{1.15}else{0.85}),
+                    TILE_BEETROOT_SOUP if (5..=12).contains(&y)&&d<=(15-y).min(6)
+                        => shade(if y<8{[0.72,0.19,0.27]}else{[0.53,0.31,0.19]},if y==5{1.2}else{0.92}),
+                    _ if tile<=TILE_BEETROOT_CROP_LAST =>
+                        crop_pixel(tile,x,y,(tile-TILE_BEETROOT_CROP_0) as i32,[0.38,0.52,0.23],[0.66,0.23,0.35]),
+                    _ => [0;4],
+                };
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+            let pixel = match (x,y) {
+                (3..=12,4..=8) => shade([0.61,0.34,0.18], if y==4 {1.3} else {1.}),
+                (4..=6|9..=11,9..=12) => [133,79,43,255],
+                (4..=6|9..=11,13) => [201,173,108,255],
+                _ => [0;4],
+            };
+            out.extend_from_slice(&pixel);
+        }
+    }
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+            let siderail=matches!(x,2|3|12|13);
+            let rung=(2..=13).contains(&x)&&matches!(y%5,1|2);
+            let rgba=if siderail||rung {
+                shade([0.64,0.45,0.24],if matches!(x,2|12)||y%5==1{1.13}else{0.80})
+            }else{[0;4]};
+            out.extend_from_slice(&rgba);
+        }
+    }
+    for on in [true,false] {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+                let dx=(x-8).abs();
+                let rgba=if on && dx<=((y+1)/2).min(6) && (2..=12).contains(&y) {
+                    shade(if dx<2 {[0.98,0.69,0.25]}else{[0.86,0.33,0.10]},0.83+rand(TILE_CAMPFIRE_LIT,x,y,632)*0.22)
+                }else if matches!(y,11..=15){
+                    grain(TILE_CAMPFIRE_UNLIT,x,y,[0.48,0.32,0.19],0.22)
+                }else if on {[0;4]}
+                else{grain(TILE_CAMPFIRE_UNLIT,x,y,[0.39,0.27,0.17],0.24)};
+                out.extend_from_slice(&rgba);
+            }
+        }
+    }
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+            let px=match (x,y) {
+                (6..=11,7..=8)|(5..=6,6|9) => [214,155,93,255],
+                (3..=12,4) => [189,193,201,255],
+                (4|11,5..=12)|(5..=10,13) => [111,120,135,255],
+                (5..=10,5..=12) => [47,104,174,255],
+                _ => [0;4],
+            };
+            out.extend_from_slice(&px);
+        }
+    }
+    for tile in TILE_DARK_OAK_LOG_TOP..=TILE_SMOKER_TOP {
+        for y in 0..TILE_SIZE as i32 {
+            for x in 0..TILE_SIZE as i32 {
+                let design = pixel32(tile, tile, x / 2, y / 2);
+                out.extend_from_slice(&detail64(tile, tile, x, y, design));
+            }
+        }
+    }
+    // Animação própria quando o jogador não tem sprites locais.
+    // A fase, inclusive nas laterais, é construída uma vez no atlas.
+    for flowing in [false, true] {
+        for frame in 0..WATER_ANIM_FRAMES as u32 {
+            for y in 0..TILE_SIZE {
+                for x in 0..TILE_SIZE {
+                    let yy = if flowing {
+                        (y + TILE_SIZE - frame * TILE_SIZE / 32) % TILE_SIZE
+                    } else { y };
+                    let index = ((TILE_WATER as u32 * TILE_SIZE + yy) * TILE_SIZE + x) as usize * 4;
+                    let px: [u8; 4] = out[index..index+4].try_into().unwrap();
+                    let a = if flowing { (u16::from(px[3]) * 4 / 5) as u8 } else { px[3] };
+                    out.extend_from_slice(&[px[0],px[1],px[2],a]);
+                }
+            }
+        }
+    }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::EnderChest));
+    let tile_bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;
+    let side_fallback = TILE_SMOOTH_STONE as usize * tile_bytes;
+    out.extend_from_within(side_fallback..side_fallback + tile_bytes);
+    for tile in [TILE_SMOKER_SIDE, TILE_SMOKER_TOP] {
+        let begin = usize::from(tile) * tile_bytes;
+        out.extend_from_within(begin..begin + tile_bytes);
+    }
+    // Sem Java local: caixa transparente com a silhueta de meia
+    // largura, feita das duas metades da porta procedural já carregadas.
+    let size = TILE_SIZE as usize;
+    for y in 0..size {
+        let tile = if y < size / 2 { TILE_DOOR_UPPER } else { TILE_DOOR_LOWER };
+        let src_y = (y % (size / 2)) * 2;
+        for x in 0..size {
+            if (size / 4..3 * size / 4).contains(&x) {
+                let src_x = (x - size / 4) * 2;
+                let start = usize::from(tile) * tile_bytes + (src_y * size + src_x) * 4;
+                out.extend_from_within(start..start + 4);
+            } else {
+                out.extend_from_slice(&[0; 4]);
+            }
+        }
+    }
+    // Fallback procedural: só a boca recebe brasas no material aceso.
+    for tile in [TILE_FURNACE, TILE_SMOKER_FRONT] {
+        let begin = usize::from(tile) * tile_bytes;
+        let start = out.len();
+        out.extend_from_within(begin..begin + tile_bytes);
+        for y in (size * 9 / 16)..(size * 12 / 16) {
+            for x in (size * 5 / 16)..(size * 11 / 16) {
+                let index = start + (y * size + x) * 4;
+                let noise = ((x * 13 + y * 17) % 31) as u8;
+                out[index..index + 4].copy_from_slice(&[210 + noise, 73 + noise, 20, 255]);
+            }
+        }
+    }
+    for tile in [TILE_SALMON, TILE_COOKED_SALMON, TILE_TROPICAL_FISH,TILE_ITEM_FRAME,TILE_ITEM_FRAME_BACK,TILE_ITEM_FRAME_WOOD,TILE_INK_SAC,TILE_GLOW_INK_SAC] {
+        for y in 0..TILE_SIZE as i32 {
+            for x in 0..TILE_SIZE as i32 {
+                let px = pixel_legado16(tile, x * 16 / TILE_SIZE as i32, y * 16 / TILE_SIZE as i32);
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Squid));
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::GlowSquid));
+    for tile in [TILE_GLOW_ITEM_FRAME,TILE_GLOW_FRAME_BACK]{
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+        }}
+    }
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        out.extend_from_slice(&pixel_legado16(TILE_OAK_SIGN,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+    }}
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::SignOak));
+    // Fallback próprio com a mesma textura de tecido, sem converter
+    // nenhum asset da Mojang até o carregamento de runtime.
+    for color in crate::dye_palette::DyeColor::ALL.into_iter().skip(1) {
+        let begin=usize::from(TILE_WOOL)*tile_bytes;
+        let rgb=color.art().rgb;
+        for i in 0..tile_bytes/4 {
+            let px=[out[begin+i*4],out[begin+i*4+1],out[begin+i*4+2],out[begin+i*4+3]];
+            let light=(u16::from(px[0])+u16::from(px[1])+u16::from(px[2]))/3;
+            out.extend_from_slice(&[(light*u16::from(rgb[0])/255) as u8,
+                (light*u16::from(rgb[1])/255) as u8,(light*u16::from(rgb[2])/255) as u8,px[3]]);
+        }
+    }
+    let begin=usize::from(TILE_FLOWER)*tile_bytes;
+    for i in 0..tile_bytes/4 {
+        let mut px=[out[begin+i*4],out[begin+i*4+1],out[begin+i*4+2],out[begin+i*4+3]];
+        if px[0]>px[1].saturating_add(25) {px[1]=(px[0] as u16*4/5) as u8;px[2]=px[2]/3;}
+        out.extend_from_slice(&px);
+    }
+    for tile in TILE_BEE_NEST_TOP..=TILE_HONEYCOMB_BLOCK {
+        for y in 0..TILE_SIZE as i32 {for x in 0..TILE_SIZE as i32{
+            out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+        }}
+    }
+    for sheet in [crate::mob_model::EntitySheet::Bee,crate::mob_model::EntitySheet::BeeNectar,crate::mob_model::EntitySheet::BeeAngry,crate::mob_model::EntitySheet::BeeAngryNectar]{
+        out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
+    }
+    for tile in TILE_OBSERVER_FRONT..=TILE_OBSERVER_TOP {
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+        }}
+    }
+    // Tela neutra e madeira próprias, não pinturas de terceiros.
+    for tile in TILE_PAINTING_FIRST..=TILE_PAINTING_ITEM{
+        for y in 0..TILE_SIZE as usize{for x in 0..TILE_SIZE as usize{
+            let edge=x<4||y<4||x>=TILE_SIZE as usize-4||y>=TILE_SIZE as usize-4;
+            let rgb=if tile==TILE_PAINTING_BACK||edge{[125,89,49,255]}else{[222,215,195,255]};
+            out.extend_from_slice(&rgb);
+        }}
+    }
+    for tile in TILE_HONEY_BLOCK_TOP..=TILE_HANGING_OAK_ITEM{
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+        }}
+    }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::HangingSignOak));
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{out.extend_from_slice(&pixel_legado16(TILE_ARMOR_STAND_ITEM,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));}}
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::ArmorStand));
+    for tile in TILE_FLOWER_POT..=TILE_BRICK_ITEM{for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+    }}}
+    for sheet in [crate::mob_model::EntitySheet::MooshroomRed,crate::mob_model::EntitySheet::MooshroomBrown]{
+        out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
+    }
+    // Own neutral placeholders; the local runtime resource pack replaces both.
+    for y in 0..TILE_SIZE as i32 {for x in 0..TILE_SIZE as i32 {
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let body=(4..=11).contains(&x)&&(3..=12).contains(&y);
+        let lobes=(2..=13).contains(&x)&&(5..=10).contains(&y);
+        let px=if body||lobes {shade([0.68,0.48,0.35],0.85+0.15*rand(TILE_RABBIT_HIDE,x,y,173))}else{[0,0,0,0]};
+        out.extend_from_slice(&px);
+    }}
+    let cod=crate::icones::icone_plano_do_nome("bacalhau assado").expect("existing own icon").pixels();
+    for y in 0..TILE_SIZE as usize {for x in 0..TILE_SIZE as usize {
+        out.extend_from_slice(&cod[(y*16/TILE_SIZE as usize)*16+x*16/TILE_SIZE as usize]);
+    }}
+    // Own neutral rod silhouette until local original is read at startup.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let px=if (x+y-15).abs()<=1&&(2..=11).contains(&x){[126,80,48,255]}
+            else if (11..=14).contains(&x)&&(1..=5).contains(&y){[205,115,38,255]}
+            else if x==13&&y==1{[70,125,45,255]}else{[0;4]};
+        out.extend_from_slice(&px);
+    }}
+    // Empty overlay without local art. No copied saddle image.
+    out.resize(out.len()+tile_bytes,0);
+    for sheet in [crate::mob_model::EntitySheet::WolfWild,crate::mob_model::EntitySheet::WolfTame,crate::mob_model::EntitySheet::WolfAngry]{
+        out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
+    }
+    #[cfg(feature="experimental-jukebox")]
+    {
+        // Marcadores cinza neutros de QA, NÃO textura original.
+        // A fonte local substitui as 21 camadas uma vez ao abrir.
+        for top in [false,true]{
+            for y in 0..TILE_SIZE {for x in 0..TILE_SIZE {
+                let edge=x==0||y==0||x==TILE_SIZE-1||y==TILE_SIZE-1;
+                let value=if edge{90}else if top{155}else{120};
+                out.extend_from_slice(&[value,value,value,255]);
+            }}
+        }
+        for _ in crate::jukebox::DISC_NAMES{
+            for y in 0..TILE_SIZE {for x in 0..TILE_SIZE{
+                let dx=x as f32+0.5-TILE_SIZE as f32/2.;
+                let dy=y as f32+0.5-TILE_SIZE as f32/2.;
+                let d=dx*dx+dy*dy;
+                let value=if d<(TILE_SIZE as f32*0.12).powi(2){155}else{70};
+                out.extend_from_slice(&[value,value,value,if d<(TILE_SIZE as f32*0.44).powi(2){255}else{0}]);
+            }}
+        }
+    }
+    for tile in TILE_DROPPER_FRONT..=TILE_DISPENSER_VERTICAL {
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+        }}
+    }
+    for tile in TILE_BARREL_TOP..=TILE_BARREL_BOTTOM{for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+    }}}
+    // Sem arte local OPEN, duplica exatamente a tampa fechada.
+    let tile_bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+    let start=TILE_BARREL_TOP as usize*tile_bytes;
+    out.extend_from_within(start..start+tile_bytes);
+    // Neutral project-owned bowl fallback; original art comes from local pack.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);let d=(x-7).abs();
+        let rgba=if (5..=12).contains(&y)&&d<=(15-y).min(6){
+            if y<=7&&d<6{[184,123,66,255]}else{[121,76,37,255]}
+        }else{[0,0,0,0]};
+        out.extend_from_slice(&rgba);
+    }}
+    // Neutral project-authored fallback for pie, distinct from soup.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let rgba=if (3..=12).contains(&y)&&(3..=12).contains(&x)&&(x-7).abs()+(y-7).abs()<9{
+            if y>=10||x==3||x==12{[166,99,37,255]}else{[226,134,37,255]}
+        }else{[0,0,0,0]};
+        out.extend_from_slice(&rgba);
+    }}
+    // Own neutral fallback, original food sprite imported from local pack.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let rgba=if (3..=12).contains(&x)&&(4..=11).contains(&y)&&(x-7).abs()+(y-7).abs()<8{
+            if (x+2*y)%5==0{[96,119,43,255]}else{[155,163,63,255]}
+        }else{[0,0,0,0]};out.extend_from_slice(&rgba);
+    }}
+    // Fallback autoral neutro. O modelo/UV e arte original vêm do pack local.
+    for color in [[55u8,107,43],[127,94,47],[180,105,39]]{
+        for y in 0..TILE_SIZE{for x in 0..TILE_SIZE{
+            let n=((x/4+y/4)%4) as u8;
+            out.extend_from_slice(&[color[0]+n*3,color[1]+n*3,color[2]+n,255]);
+        }}
+    }
+    for cookie in [false,true]{
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+            let d=(x-7)*(x-7)+(y-7)*(y-7);
+            let px=if cookie&&d<=36{
+                if (x*3+y*7)%13==0{[78,44,20,255]}else{[180,122,63,255]}
+            }else if !cookie&&(((x-5)*(x-5)+(y-6)*(y-6)*2)<16||((x-10)*(x-10)+(y-10)*(y-10)*2)<14){
+                [111,62,31,255]
+            }else{[0;4]};out.extend_from_slice(&px);
+        }}
+    }
+    // If the player's local mask is unavailable, retain a neutral fallback.
+    #[cfg(not(feature="qa-wolf-entity-atlas"))]
+    {
+        let wolf=crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::WolfTame);
+        for _ in crate::dye_palette::DyeColor::ALL{out.extend_from_slice(&wolf);}
+    }
+    // Project-authored neutral fallback icons; local original art overrides these.
+    for brush in [false,true]{
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+            let rgba=if brush {
+                let d=x+y-15;
+                if d.abs()<=1&&x<10{[139,86,47,255]}
+                else if (10..=14).contains(&x)&&(1..=7).contains(&y)&&d.abs()<=3{[194,157,120,255]}
+                else{[0,0,0,0]}
+            }else if (3..=12).contains(&x)&&(3..=12).contains(&y)&&(x-7).abs()+(y-7).abs()<9{
+                [142,95,72,255]
+            }else{[0,0,0,0]};
+            out.extend_from_slice(&rgba);
+        }}
+    }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Armadillo));
+    // Original neutral project fallback; local item artwork overrides it.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let a=if (3..=12).contains(&x)&&(4..=9).contains(&y)||((3..=5).contains(&x)||(10..=12).contains(&x))&&(10..=13).contains(&y){[150,103,79,255]}else{[0,0,0,0]};
+        out.extend_from_slice(&a);
+    }}
+    // New layers are appended, never renumbering previous world art.
+    // Own fallback sprite; installed Java salmon_bucket replaces it at startup.
+    for y in 0..TILE_SIZE {for x in 0..TILE_SIZE{
+        let (x,y)=((x*16/TILE_SIZE)as i32,(y*16/TILE_SIZE)as i32);
+        let px=match (x,y){
+            (6..=10,7..=8)|(5..=6,6|9)=>[203,91,83,255],
+            (3..=12,4)=>[189,193,201,255],
+            (4|11,5..=12)|(5..=10,13)=>[111,120,135,255],
+            (5..=10,5..=12)=>[47,104,174,255],
+            _=>[0;4],
+        };out.extend_from_slice(&px);
+    }}
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Salmon));
+    // Fallback neutro próprio, arte original carregada em runtime.
+    for a in 0..=4{for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let px=if a==4{
+            if [(5,6),(10,6),(8,11)].iter().any(|&(cx,cy)|(x-cx)*(x-cx)+(y-cy)*(y-cy)<=5){[155,32,38,255]}else{[0;4]}
+        }else{
+            let stem=(6..=9).contains(&x)&&y>=3;
+            let leaf=y>=2&&(x-7).abs()<=((y+2)/2).min(7)&&((x+y)%5!=0);
+            if a>=2&&leaf&&(x*3+y*7)%17<if a==3{4}else{2}{[155,32,38,255]}
+            else if stem{[83,59,30,255]}else if leaf{[65,104,44,255]}else{[0;4]}
+        };out.extend_from_slice(&px);
+    }}}
+    // No local witch textures: transparent, not fabricated.
+    out.resize(out.len()+2*tile_bytes,0);
+    // Append somente; o prefixo do atlas Geral19 permanece byte a byte.
+    let tile_bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+    debug_assert_eq!(out.len(),TILE_NOTE_BLOCK as usize*tile_bytes);
+    let planks=TILE_PLANKS as usize*tile_bytes;out.extend_from_within(planks..planks+tile_bytes);
+    out.resize(out.len()+tile_bytes,0);
+    // Fallback neutro próprio (quatro plantas e um item).
+    for a in 0..=4{for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let fruit=[(5,6),(10,9),(7,13)].iter().any(|&(cx,cy)|(x-cx)*(x-cx)+(y-cy)*(y-cy)<=3);
+        let leaf=(x-7).abs()<=2||((x-7).abs()<6&&(x+y)%7<2);
+        let px=if (a==4||a%2==1)&&fruit{[235,187,45,255]}
+            else if a!=4&&leaf{[72,116,44,255]}else{[0;4]};out.extend_from_slice(&px);
+    }}}
+    // Original local é carregado no início; este glifo próprio só é fallback.
+    for y in 0..TILE_SIZE {for x in 0..TILE_SIZE{
+        let (x,y)=((x*16/TILE_SIZE)as i32,(y*16/TILE_SIZE)as i32);
+        let px=match (x,y){
+            (6..=9,7..=10)|(5|10,8..=9)|(7|8,6|11)=>[221,177,57,255],
+            (3..=12,4)=>[189,193,201,255],
+            (4|11,5..=12)|(5..=10,13)=>[111,120,135,255],
+            (5..=10,5..=12)=>[47,104,174,255],
+            _=>[0;4],
+        };out.extend_from_slice(&px);
+    }}
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Pufferfish));
+    // Próprio glifo neutro; a arte local do balde substitui ao iniciar.
+    for y in 0..TILE_SIZE{for x in 0..TILE_SIZE{
+        let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+        let px=match (x,y){
+            (6..=9,7..=10)|(10,8..=9)=>[226,124,53,255],
+            (3..=12,4)=>[189,193,201,255],
+            (4|11,5..=12)|(5..=10,13)=>[111,120,135,255],
+            (5..=10,5..=12)=>[47,104,174,255], _=>[0;4]
+        };out.extend_from_slice(&px);
+    }}
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::TropicalA));
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::TropicalB));
+    // Sem recursos originais, não inventa máscara equivalente.
+    out.resize(out.len()+12*(TILE_SIZE*TILE_SIZE*4) as usize,0);
+    // Slimeball and both optional local entity sheets: transparent absent art.
+    out.resize(out.len()+3*tile_bytes,0);
+    // Husk and Cave Spider: original sheets only, blank if absent.
+    out.resize(out.len()+2*tile_bytes,0);
+    // Tipped arrows: 12 effect tints, no fabricated local art.
+    out.resize(out.len()+12*tile_bytes,0);
+    out.resize(out.len()+2*tile_bytes,0);
+    out.resize(out.len()+12*tile_bytes,0);
+    out.resize(out.len()+8*tile_bytes,0);
+    // Own neutral placeholder, local Java texture replaces it once.
+    // A camada do bloco de redstone QA existe sempre (transparente sem
+    // o gate) para a teia da mina abandonada manter o índice fixo.
+    if crate::block::qa_redstone_block_enabled(){
+        for _ in 0..(TILE_SIZE*TILE_SIZE){out.extend_from_slice(&[171,22,26,255]);}
+    } else {
+        out.resize(out.len()+tile_bytes,0);
+    }
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        out.extend_from_slice(&pixel_legado16(TILE_COBWEB,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+    }}
+    // Faixa das Câmaras QA: pixels da feature ou transparente, para os
+    // tiles das cavernas manterem o índice fixo nos dois perfis.
+    #[cfg(feature="qa-camaras")]
+    for i in 0..TILE_CAMARAS_LAYERS {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                out.extend(crate::camara_desafio::pixel(i, x, y));
+            }
+        }
+    }
+    #[cfg(not(feature="qa-camaras"))]
+    out.resize(out.len()+(TILE_CAMARAS_LAYERS as usize)*tile_bytes,0);
+    // Cavernas: fallback procedural próprio por tile.
+    for tile in TILE_SMOOTH_BASALT_SIDE..=TILE_CAVERN_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Bastião: blocos com fallback procedural + folhas do piglin e
+    // do piglin bruto (procedural própria; o pacote do jogador
+    // substitui em runtime via texpack, como as demais folhas).
+    for tile in TILE_BLACKSTONE..=TILE_SOUL_LANTERN {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(
+        crate::mob_model::EntitySheet::Piglin,
+    ));
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(
+        crate::mob_model::EntitySheet::PiglinBrute,
+    ));
+    // Monumento oceânico: fallback procedural próprio por tile, no
+    // fim do atlas (981..=990), depois do bastião.
+    for tile in TILE_PRISMARINE..=TILE_MONUMENT_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Estruturas menores: fallback procedural próprio por tile, no
+    // fim do atlas (991..=1002), depois do monumento.
+    for tile in TILE_IRON_BARS..=TILE_MINOR_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Mansão da floresta: tábuas/totem procedurais + folhas do
+    // evocador/vindicador/vex e presas, no fim do atlas
+    // (1003..=1008), depois das estruturas menores.
+    for tile in [TILE_DARK_OAK_PLANKS_MANSION, TILE_TOTEM] {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(
+        crate::mob_model::EntitySheet::Evoker,
+    ));
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(
+        crate::mob_model::EntitySheet::Vindicator,
+    ));
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(
+        crate::mob_model::EntitySheet::Vex,
+    ));
+    for design_y in 0..32 {
+        let row: Vec<[u8; 4]> = (0..32)
+            .map(|design_x| pixel32(TILE_EVOKER_FANGS, TILE_EVOKER_FANGS, design_x, design_y))
+            .collect();
+        for sub_y in 0..2 {
+            for (design_x, base) in row.iter().enumerate() {
+                for sub_x in 0..2 {
+                    let px = detail64(
+                        TILE_EVOKER_FANGS,
+                        TILE_EVOKER_FANGS,
+                        design_x as i32 * 2 + sub_x,
+                        design_y * 2 + sub_y,
+                        *base,
+                    );
+                    out.extend_from_slice(&px);
+                }
+            }
+        }
+    }
+    // Estruturas restantes: fallback procedural próprio por tile,
+    // no fim do atlas (1009..=1023), depois da mansão.
+    for tile in TILE_CHISELED_SANDSTONE..=TILE_RESTANTES_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Mobs novos + jardim palido e arqueologia: fallback
+    // procedural por tile, no fim do atlas (1024..=1089).
+    for tile in TILE_PALE_OAK_LOG_SIDE..=TILE_ARQUEOLOGIA_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Mobs restantes: fallback procedural por tile, no fim do
+    // atlas (1090..=1098), depois da arqueologia.
+    for tile in TILE_ALLAY_BODY..=TILE_RESTANTES2_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Ferraria/enfeites: fallback procedural por tile, no fim do
+    // atlas (1099..=1143), depois dos mobs restantes.
+    for tile in TILE_SMITHING_TABLE_TOP..=TILE_FERRARIA_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Vela/corda/ensopado: fallback procedural por tile, no fim
+    // do atlas (1144..=1171), depois da ferraria.
+    for tile in TILE_CANDLE_COLORED_FIRST..=TILE_VELA_CORDA_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Jardim pálido completo: fallback procedural por tile, no
+    // fim do atlas (1172..=1187), depois da vela/corda.
+    for tile in TILE_PALE_STRIPPED_SIDE..=TILE_JARDIM_PALIDO_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Saque das fortalezas: fallback procedural por tile, no fim
+    // do atlas (1188..=1192), depois do jardim pálido.
+    for tile in TILE_CHAINMAIL_HELMET..=TILE_FORTALEZAS_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Tartaruga/capacete: fallback procedural por tile, no fim do
+    // atlas (1193..=1203), depois das fortalezas.
+    for tile in TILE_TURTLE_SCUTE..=TILE_TARTARUGA_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Golfinho: fallback procedural por tile, no fim do atlas
+    // (1204..=1207), depois da tartaruga.
+    for tile in TILE_DOLPHIN_BODY..=TILE_GOLFINHO_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Cobre completo: fallback procedural por tile, no fim do
+    // atlas (1208..=1245), depois do golfinho.
+    for tile in TILE_COBRE_FIRST..=TILE_COBRE_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Betula: fallback procedural por tile, no fim do atlas
+    // (1246..=1250), depois do cobre.
+    for tile in TILE_BETULA_LOG_SIDE..=TILE_BETULA_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    // Faixa da Cidade Ancestral QA: pixels da feature ou
+    // transparente, para o atlas ter as mesmas camadas nos dois perfis.
+    #[cfg(feature="qa-cidade-ancestral")]
+    for i in 0..TILE_CIDADE_LAYERS {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE { out.extend(crate::cidade_ancestral::pixel(i,x,y)); }
+        }
+    }
+    #[cfg(not(feature="qa-cidade-ancestral"))]
+    out.resize(out.len()+(TILE_CIDADE_LAYERS as usize)*tile_bytes,0);
+    // Raposa: fallback procedural por tile, no fim do atlas
+    // (1259..=1264), depois da faixa da Cidade Ancestral QA.
+    for tile in TILE_RAPOSA_CORPO..=TILE_FAUNA_INFERNAL_LAST {
+        for design_y in 0..32 {
+            let row: Vec<[u8; 4]> = (0..32)
+                .map(|design_x| pixel32(tile, tile, design_x, design_y))
+                .collect();
+            for sub_y in 0..2 {
+                for (design_x, base) in row.iter().enumerate() {
+                    for sub_x in 0..2 {
+                        let px = detail64(
+                            tile,
+                            tile,
+                            design_x as i32 * 2 + sub_x,
+                            design_y * 2 + sub_y,
+                            *base,
+                        );
+                        out.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    debug_assert_eq!(out.len(), (atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
+}
+
+/// Textura própria de 16x16, ampliada com nearest em coordenadas inteiras.
+fn append_procedural_heart(out: &mut Vec<u8>) {
+    const ART: [&[u8; 16]; 16] = [
+        b"................",
+        b"..####....####..",
+        b".#++++#..#RRRR#.",
+        b"#++RRRR##RRRRRr#",
+        b"#+RRRRRRRRRRRrr#",
+        b"#RRRRRRRRRRRRrr#",
+        b".#RRRRRRRRRRrr#.",
+        b"..#RRRRRRRRrr#..",
+        b"...#RRRRRRrr#...",
+        b"....#RRRRrr#....",
+        b".....#RRrr#.....",
+        b"......#rr#......",
+        b".......##.......",
+        b"................",
+        b"................",
+        b"................",
+    ];
+    for y in 0..TILE_SIZE as usize {
+        for x in 0..TILE_SIZE as usize {
+            let px = match ART[y * 16 / TILE_SIZE as usize][x * 16 / TILE_SIZE as usize] {
+                b'#' => [96, 17, 44, 255],
+                b'+' => [255, 164, 168, 255],
+                b'R' => [233, 48, 77, 255],
+                b'r' => [182, 30, 62, 255],
+                _ => [0, 0, 0, 0],
+            };
+            out.extend_from_slice(&px);
+        }
+    }
 }
 
 /// Um nível de mipmap de um tile (média 2×2 do nível anterior).
@@ -3820,6 +7461,64 @@ pub fn tile_mip(atlas: &[u8], tile: u16, level: u32) -> (u32, Vec<u8>) {
     let start = tile as usize * tile_bytes;
     let mut side = TILE_SIZE;
     let mut data: Vec<u8> = atlas[start..start + tile_bytes].to_vec();
+    if level == 0 {
+        return (side, data);
+    }
+    let cutout = mip_cutout(&data);
+    for _ in 0..level {
+        (side, data) = downsample_tile_mip(side, &data, cutout);
+    }
+    (side, data)
+}
+
+/// Dois buffers reaproveitados no upload de todas as camadas do atlas.
+pub(crate) struct MipScratch {
+    previous: Vec<u8>,
+    next: Vec<u8>,
+}
+
+impl MipScratch {
+    pub(crate) fn new() -> Self {
+        let bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+        Self { previous:Vec::with_capacity(bytes/4), next:Vec::with_capacity(bytes/16) }
+    }
+
+    /// Gera a cadeia uma vez preservando o alpha e a ordem do upload.
+    pub(crate) fn visit(&mut self, atlas: &[u8], tile:u16, mut visit:impl FnMut(u32,u32,&[u8])) {
+        let bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+        let offset=usize::from(tile)*bytes;
+        let base=&atlas[offset..offset+bytes];
+        visit(0,TILE_SIZE,base);
+        let (cutout, opaque) = mip_alpha_mode(base);
+        let downsample = |side, source: &[u8], destination: &mut Vec<u8>| {
+            if opaque {
+                downsample_opaque_mip(side, source, destination)
+            } else {
+                downsample_tile_mip_into(side, source, cutout, destination)
+            }
+        };
+        let mut side = downsample(TILE_SIZE, base, &mut self.previous);
+        visit(1,side,&self.previous);
+        for level in 2..MIP_LEVELS {
+            let (source,destination)=if level%2==0 {
+                (&self.previous,&mut self.next)
+            } else {
+                (&self.next,&mut self.previous)
+            };
+            side = downsample(side, source, destination);
+            visit(level,side,destination);
+        }
+    }
+}
+
+fn mip_cutout(data: &[u8]) -> bool {
+    mip_alpha_mode(data).0
+}
+
+fn mip_alpha_mode(data: &[u8]) -> (bool, bool) {
+    if data.iter().skip(3).step_by(4).all(|&alpha| alpha == u8::MAX) {
+        return (false, true);
+    }
     // Tile cutout (alpha binário: planta, folhas, fio) precisa de
     // alpha que preserve a COBERTURA no mipmap: com a média pura, um
     // galho de 2px tem alpha médio ~0,25 no mip 2 e cai no discard
@@ -3828,58 +7527,146 @@ pub fn tile_mip(atlas: &[u8], tile: u16, level: u32) -> (u32, Vec<u8>) {
     // fio, como o alpha-to-coverage dos jogos profissionais). Tile
     // translúcido de verdade (vidro, rachadura) tem alpha intermediário
     // e fica com a média pura, sem virar leitoso de longe.
-    let cutout = {
-        let mut binary = 0usize;
-        let mut transparent = 0usize;
-        for px in data.chunks_exact(4) {
-            if px[3] < 10 {
-                binary += 1;
-                transparent += 1;
-            } else if px[3] > 245 {
-                binary += 1;
-            }
+    let mut binary = 0usize;
+    let mut transparent = 0usize;
+    for px in data.chunks_exact(4) {
+        if px[3] < 10 {
+            binary += 1;
+            transparent += 1;
+        } else if px[3] > 245 {
+            binary += 1;
         }
-        let n = (TILE_SIZE * TILE_SIZE) as usize;
-        binary * 100 >= n * 98 && transparent > 0 && transparent < n
-    };
-    for _ in 0..level {
-        let half = (side / 2).max(1);
-        let mut next = vec![0u8; (half * half * 4) as usize];
-        for y in 0..half {
-            for x in 0..half {
-                let mut alpha_sum = 0.0f32;
-                let mut rgb_sum = [0.0f32; 3];
-                for dy in 0..2 {
-                    for dx in 0..2 {
-                        let sx = (x * 2 + dx).min(side - 1);
-                        let sy = (y * 2 + dy).min(side - 1);
-                        let i = ((sy * side + sx) * 4) as usize;
-                        let a = data[i + 3] as f32 / 255.0;
-                        alpha_sum += a;
-                        for c in 0..3 {
-                            rgb_sum[c] += data[i + c] as f32 * a;
-                        }
-                    }
-                }
-                let mean_alpha = alpha_sum / 4.0;
-                let out_alpha = if cutout {
-                    (mean_alpha * 1.55).min(1.0)
-                } else if mean_alpha > 0.5 {
-                    mean_alpha + (1.0 - mean_alpha) * 0.35
-                } else {
-                    mean_alpha
-                };
-                let o = ((y * half + x) * 4) as usize;
-                if alpha_sum > 0.0 {
-                    for c in 0..3 {
-                        next[o + c] = (rgb_sum[c] / alpha_sum).round().clamp(0.0, 255.0) as u8;
-                    }
-                }
-                next[o + 3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
-            }
-        }
-        side = half;
-        data = next;
     }
-    (side, data)
+    let n = (TILE_SIZE * TILE_SIZE) as usize;
+    (binary * 100 >= n * 98 && transparent > 0 && transparent < n, false)
+}
+
+// With four opaque pixels, the original RGB expression is a sum of
+// integers divided by four. All intermediates are exactly representable
+// as f32; adding two before dividing implements the same half-up round.
+fn downsample_opaque_mip(side: u32, data: &[u8], next: &mut Vec<u8>) -> u32 {
+    debug_assert!(side >= 2 && side.is_power_of_two());
+    let half = side / 2;
+    let stride = side as usize * 4;
+    next.resize((half * half * 4) as usize, 0);
+    for (pair, out) in data.chunks_exact(stride * 2).zip(next.chunks_exact_mut(stride / 2)) {
+        let (top, bottom) = pair.split_at(stride);
+        for ((top, bottom), px) in top.chunks_exact(8).zip(bottom.chunks_exact(8)).zip(out.chunks_exact_mut(4)) {
+            for c in 0..3 {
+                let sum = u16::from(top[c]) + u16::from(top[c + 4])
+                    + u16::from(bottom[c]) + u16::from(bottom[c + 4]);
+                px[c] = ((sum + 2) / 4) as u8;
+            }
+            px[3] = u8::MAX;
+        }
+    }
+    half
+}
+
+fn downsample_tile_mip(side: u32, data: &[u8], cutout: bool) -> (u32, Vec<u8>) {
+    let mut next=Vec::new();
+    let half=downsample_tile_mip_into(side,data,cutout,&mut next);
+    (half,next)
+}
+
+fn downsample_tile_mip_into(side:u32,data:&[u8],cutout:bool,next:&mut Vec<u8>) -> u32 {
+    let half = (side / 2).max(1);
+    next.resize((half * half * 4) as usize,0);
+    for y in 0..half {
+        for x in 0..half {
+            let mut alpha_sum = 0.0f32;
+            let mut rgb_sum = [0.0f32; 3];
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let sx = (x * 2 + dx).min(side - 1);
+                    let sy = (y * 2 + dy).min(side - 1);
+                    let i = ((sy * side + sx) * 4) as usize;
+                    let a = data[i + 3] as f32 / 255.0;
+                    alpha_sum += a;
+                    for c in 0..3 {
+                        rgb_sum[c] += data[i + c] as f32 * a;
+                    }
+                }
+            }
+            let mean_alpha = alpha_sum / 4.0;
+            let out_alpha = if cutout {
+                (mean_alpha * 1.55).min(1.0)
+            } else if mean_alpha > 0.5 {
+                mean_alpha + (1.0 - mean_alpha) * 0.35
+            } else {
+                mean_alpha
+            };
+            let o = ((y * half + x) * 4) as usize;
+            if alpha_sum > 0.0 {
+                for c in 0..3 {
+                    next[o + c] = (rgb_sum[c] / alpha_sum).round().clamp(0.0, 255.0) as u8;
+                }
+            } else {
+                // O pixel transparente também sobrescreve a camada anterior.
+                next[o..o+3].fill(0);
+            }
+            next[o + 3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    half
+}
+
+#[cfg(test)]
+mod mip_chain_tests {
+    use super::*;
+
+    #[test]
+    fn opaque_downsample_matches_all_possible_channel_sums() {
+        let mut source = [255u8; 16];
+        let mut output = Vec::new();
+        for sum in 0u16..=1020 {
+            let mut remaining = sum;
+            for px in source.chunks_exact_mut(4) {
+                let term = remaining.min(255);
+                remaining -= term;
+                px[0] = term as u8;
+                px[1] = 255 - term as u8;
+                px[2] = term as u8;
+            }
+            let (side, expected) = downsample_tile_mip(2, &source, false);
+            assert_eq!(downsample_opaque_mip(2, &source, &mut output), side);
+            assert_eq!(output, expected, "channel sum {sum}");
+        }
+    }
+
+    #[test]
+    fn upload_chain_matches_individual_levels_including_extra_layers() {
+        let mut atlas = generate_atlas();
+        let side = TILE_SIZE as usize;
+        // Exercise opaque, cutout, and translucent layers outside the
+        // base atlas, as used by runtime packs and item sprites.
+        let first_extra = atlas.len() / (side * side * 4);
+        for alpha_kind in 0..5 {
+            for i in 0..side * side {
+                let alpha = match alpha_kind {
+                    0 => 255,
+                    1 => if (i / side + i) % 5 == 1 { 0 } else { 255 },
+                    2 => (i.wrapping_mul(17) % 256) as u8,
+                    3 => if i == 1 { 254 } else { 255 },
+                    _ => 0,
+                };
+                atlas.extend_from_slice(&[(i % 256) as u8, 92, 180, alpha]);
+            }
+        }
+        let mut scratch=MipScratch::new();
+        let buffers=[scratch.previous.as_ptr(),scratch.next.as_ptr()];
+        for tile in 0..first_extra+5 {
+            let mut count = 0;
+            scratch.visit(&atlas, tile as u16, |level, side, data| {
+                assert_eq!(level, count);
+                let (expected_side, expected) = tile_mip(&atlas, tile as u16, count);
+                assert_eq!(side, expected_side);
+                assert_eq!(data, expected);
+                count += 1;
+            });
+            assert_eq!(count, MIP_LEVELS);
+            assert_eq!([scratch.previous.as_ptr(),scratch.next.as_ptr()],buffers,
+                "o upload nao pode realocar temporarios por camada");
+        }
+    }
 }
