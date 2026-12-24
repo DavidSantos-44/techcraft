@@ -356,7 +356,7 @@ mod qa_bitset_partial {
             }
             let t=og.dirty(p).unwrap();assert_eq!(ng.dirty(p).unwrap(),t);
             let (_,ob)=og.base_for(t,Some(accepted)).unwrap();let(_,nb)=ng.base_for(t,Some(accepted)).unwrap();
-            job(&mut old_pool,&world,t,&registry,Some(ob));let a=receive(&mut old_pool);job(&mut new_pool,&world,t,&registry,Some(nb));let b=receive(&mut new_pool);
+            job(&mut old_pool,&world,t,&registry,Some(ob.clone()));let a=receive(&mut old_pool);job(&mut new_pool,&world,t,&registry,Some(nb.clone()));let b=receive(&mut new_pool);
             assert_eq!(a.ticket,b.ticket);assert_eq!(a.connectivity,b.connectivity);assert_eq!(a.quad_count,b.quad_count);
             rows(&a.next,&b.next,&mut row_stats);
             let ac=a.sections.iter().flatten().count();let bc=b.sections.iter().flatten().count();delta_old+=ac;delta_new+=bc;
@@ -373,10 +373,10 @@ mod qa_bitset_partial {
         world.set_block(IVec3::new(x+8,127,z+8),GLOWSTONE);
         let stale=og.dirty(p).unwrap();assert_eq!(ng.dirty(p).unwrap(),stale);
         let(_,ob)=og.base_for(stale,Some(accepted)).unwrap();let(_,nb)=ng.base_for(stale,Some(accepted)).unwrap();
-        job(&mut old_pool,&world,stale,&registry,Some(ob));job(&mut new_pool,&world,stale,&registry,Some(nb));
+        job(&mut old_pool,&world,stale,&registry,Some(ob.clone()));job(&mut new_pool,&world,stale,&registry,Some(nb.clone()));
         world.set_block(IVec3::new(x+8,127,z+8),AIR);let latest=og.dirty(p).unwrap();assert_eq!(ng.dirty(p).unwrap(),latest);
         let(_,ob)=og.base_for(latest,Some(accepted)).unwrap();let(_,nb)=ng.base_for(latest,Some(accepted)).unwrap();
-        job(&mut old_pool,&world,latest,&registry,Some(ob));job(&mut new_pool,&world,latest,&registry,Some(nb));
+        job(&mut old_pool,&world,latest,&registry,Some(ob.clone()));job(&mut new_pool,&world,latest,&registry,Some(nb.clone()));
         let a=receive(&mut old_pool);let b=receive(&mut new_pool);assert_eq!((a.ticket,b.ticket),(stale,stale));
         assert_eq!(og.publish(stale,a.work,Some(accepted),a.next,||panic!("stale old upload")),Outcome::Discarded);
         assert_eq!(ng.publish(stale,b.work,Some(accepted),b.next,||panic!("stale bitset upload")),Outcome::Discarded);
