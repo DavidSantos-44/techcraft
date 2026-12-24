@@ -321,7 +321,7 @@ pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
         MobKind::Pillager=>"pillager",MobKind::Cat=>"cat",
         MobKind::Evoker=>"evoker",MobKind::Vindicator=>"vindicator",MobKind::Vex=>"vex",
         MobKind::Drowned=>"drowned",MobKind::ZombieVillager=>"zombie_villager",
-        MobKind::Camel=>"camel",MobKind::Sniffer=>"sniffer",MobKind::Bogged=>"bogged",MobKind::Creaking=>"creaking",MobKind::Allay=>"allay",MobKind::Axolotl=>"axolotl",MobKind::Goat=>"goat",MobKind::Turtle=>"turtle",MobKind::Dolphin=>"dolphin",MobKind::Fox=>"fox",MobKind::PolarBear=>"polar_bear",MobKind::Panda=>"panda",MobKind::Hoglin=>"hoglin",MobKind::Zoglin=>"zoglin",MobKind::Strider=>"strider",
+        MobKind::Camel=>"camel",MobKind::Sniffer=>"sniffer",MobKind::Bogged=>"bogged",MobKind::Creaking=>"creaking",MobKind::Allay=>"allay",MobKind::Axolotl=>"axolotl",MobKind::Goat=>"goat",MobKind::Turtle=>"turtle",MobKind::Dolphin=>"dolphin",MobKind::Fox=>"fox",MobKind::PolarBear=>"polar_bear",MobKind::Panda=>"panda",MobKind::Hoglin=>"hoglin",MobKind::Zoglin=>"zoglin",MobKind::Strider=>"strider",MobKind::Ravager=>"ravager",
     }
 }
 
@@ -364,11 +364,12 @@ pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
         "hoglin" => MobKind::Hoglin,
         "zoglin" => MobKind::Zoglin,
         "strider" => MobKind::Strider,
+        "ravager" => MobKind::Ravager,
         _ => return None,
     })
 }
 
-pub const ALL_MOBS: [MobKind; 53] = [
+pub const ALL_MOBS: [MobKind; 54] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Zombie,
@@ -385,7 +386,7 @@ pub const ALL_MOBS: [MobKind; 53] = [
     MobKind::Chicken,
     MobKind::Skeleton,
     MobKind::Creeper,
-    MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,MobKind::CaveSpider,MobKind::Stray,MobKind::Piglin,MobKind::PiglinBrute,MobKind::Guardian,MobKind::ElderGuardian,MobKind::Pillager,MobKind::Cat,MobKind::Evoker,MobKind::Vindicator,MobKind::Vex,MobKind::Drowned,MobKind::ZombieVillager,MobKind::Camel,MobKind::Sniffer,MobKind::Bogged,MobKind::Creaking,MobKind::Allay,MobKind::Axolotl,MobKind::Goat,MobKind::Dolphin,MobKind::Fox,MobKind::PolarBear,MobKind::Panda,MobKind::Hoglin,MobKind::Zoglin,MobKind::Strider,
+    MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Wolf,MobKind::Armadillo,MobKind::Witch,MobKind::Slime,MobKind::MagmaCube,MobKind::Husk,MobKind::CaveSpider,MobKind::Stray,MobKind::Piglin,MobKind::PiglinBrute,MobKind::Guardian,MobKind::ElderGuardian,MobKind::Pillager,MobKind::Cat,MobKind::Evoker,MobKind::Vindicator,MobKind::Vex,MobKind::Drowned,MobKind::ZombieVillager,MobKind::Camel,MobKind::Sniffer,MobKind::Bogged,MobKind::Creaking,MobKind::Allay,MobKind::Axolotl,MobKind::Goat,MobKind::Dolphin,MobKind::Fox,MobKind::PolarBear,MobKind::Panda,MobKind::Hoglin,MobKind::Zoglin,MobKind::Strider,MobKind::Ravager,
 ];
 
 /// Baús de estrutura nossos e a tabela vanilla correspondente.

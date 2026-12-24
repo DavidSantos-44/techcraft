@@ -1019,6 +1019,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("flecha espectral",&["item.minecraft.spectral_arrow"]),
     ("carga de fogo",&["item.minecraft.fire_charge"]),
     ("tijolo do nether",&["item.minecraft.nether_brick"]),
+    ("devastador",&["entity.minecraft.ravager"]),
+    ("sino da vila",&["block.minecraft.bell"]),
     ("graça do golfinho",&["effect.minecraft.dolphins_grace"]),
     ("escama de tartaruga",&["item.minecraft.scute"]),
     ("capacete de tartaruga",&["item.minecraft.turtle_helmet"]),
