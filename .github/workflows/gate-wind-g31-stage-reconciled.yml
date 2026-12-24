@@ -1,0 +1,80 @@
+name: QA cumulative G31 Wind Charge native stage and local visual
+on:
+  push:
+    branches: ['dot/qa-wind-g31-stage-reconciled']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Materialize exact isolated source
+        run: |
+          git config core.autocrlf false
+          git cat-file blob HEAD:wind-g31-stage-reconciled.delta > candidate.delta
+          echo "6fb2842dc19f7a111f4643cd88a9df41f29aeaa7eee43d179e0ab92ded7f673d  candidate.delta" | sha256sum -c -
+          git rm --cached wind-g31-stage-reconciled.delta .github/workflows/gate-wind-g31-stage-reconciled.yml
+          test "$(git write-tree)" = a35510ec5e38347b8a6cbbb4d9b06f1105cb87da
+          git apply --cached --check candidate.delta
+          git apply --cached candidate.delta
+          test "$(git write-tree)" = 56dfd5ef10d68a058547e0c5e40581463c865e2a
+          git checkout-index -a -f
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Scoped item, exact prefix, actual App and authenticated process
+        working-directory: jogo
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --lib --features render,qa-camaras,qa-cidade-ancestral,qa-pearl-runtime,qa-wind-charge-room wind_charge -- --nocapture --test-threads=1 | tee wind-proof.txt
+          grep -F 'test result: ok. 7 passed; 0 failed' wind-proof.txt
+          grep -F 'WIND_CHARGE_ITEM_SCOPE_OK' wind-proof.txt
+          grep -F 'WIND_CHARGE_REAL_ITEM_APP_OK' wind-proof.txt
+          grep -F 'WIND_CHARGE_NATIVE_STAGE_OK seed=553901 rod2=1 plain_dvxl=1 files=5 root_marker=1 chest_window=1 copy_manifest=1 overwrite_refused=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_PREPARED_APP_OK native_spawn=1 natural_off=1 inventory_ui4=1 actual_chest_ray1=1 chest1=1 floor_impulse1=1 stock2=1 real_reopen1=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_LOCAL_VISUAL_OK base_prefix_exact=1 sprite_prefix_exact=1 hand_local_layer=1 drop_local_layer=1 menu_hotbar_pixels=1 no_pack_required=1 projectile_model=unavailable' wind-proof.txt
+          grep -F 'WIND_CHARGE_AIM_SIX_FACES_OK actual_faces6=1 oblique2=1 walked_close_horizontal1=1 pushed=1 no_push=7 reopens=17 unsupported_pre_debit=1 changed_domain_refund1=1 moved_save_refund1=1 no_duplicate1=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_LEGACY_LIVE_MIGRATION_OK exact_old_flight=1 impact1=1 stock3=1 no_duplicate=1 reopen1=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_CARRIERS_APP_OK real_chest1=1 q_drop1=1 exact_order3=1 ordinary_inner2=1 inner_chest_empty=1 pickup1=1 chest_take1=1 inventory4=1 duplicate0=1 forged_carriers7=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_DROP_EXPIRY_APP_OK ordinary_ttl=1 lost1=1 stock3=1 no_return=1 reopen1=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_REAL_AIR_LAND_OK moving_reopen1=1 real_collision1=1 protected_hp20=1 grounded_reopen1=1 forged_air5=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_LEGACY_MIGRATION_APP_OK' wind-proof.txt
+          grep -F 'WIND_CHARGE_AUTH_T_OK binding=1 local_jar=1 app=1 migration=1 aim=1 prepared=1' wind-proof.txt
+          grep -F 'WIND_CHARGE_FOREIGN_PROCESS_REFUSED' wind-proof.txt
+          grep -F 'PLAYER_WIND_FALL_CORE_OK' wind-proof.txt
+          grep -F 'PLAYER_WIND_CHARGE_CORE_OK' wind-proof.txt
+          grep -F 'PLAYER_WIND_CHARGE_BURST_OK' wind-proof.txt
+      - name: Full G31 feature compatibility
+        working-directory: jogo
+        run: |
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-feather-runtime-room,qa-wolf-health-care,qa-rod-runtime-room,qa-player-snowball-runtime,qa-mesh-ordered-bitset,qa-wind-charge-room --lib --bin jogo-voxel-david --example qa_wind_runtime_stage
+      - name: Feature-off ordinary build
+        working-directory: jogo
+        run: cargo +stable check --locked --no-default-features --lib --bin jogo-voxel-david
+      - name: Ordinary App refuses the signed initial plain stage
+        working-directory: jogo
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --features render --lib wind_stage_marker_feature_off_refused -- --nocapture | tee normal-proof.txt
+          grep -F 'WIND_STAGE_NORMAL_REFUSED marker=1 id_off=1 source_unchanged=1' normal-proof.txt
+          grep -F 'test result: ok. 1 passed; 0 failed' normal-proof.txt

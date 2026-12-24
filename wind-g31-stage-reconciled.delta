@@ -1,0 +1,2107 @@
+diff --git a/jogo/Cargo.toml b/jogo/Cargo.toml
+index bcdbc7c..ffebcc6 100644
+--- a/jogo/Cargo.toml
++++ b/jogo/Cargo.toml
+@@ -56,6 +56,8 @@ qa-rod-runtime-room = ["qa-feather-runtime-room"]
+ qa-player-snowball-core = ["qa-pearl-kinematics"]
+ qa-player-snowball-flight = ["qa-player-snowball-core"]
+ qa-player-snowball-runtime = ["qa-player-snowball-flight", "render"]
++# Dedicated provisional WindCharge item/room, never normal.
++qa-wind-charge-room = ["render","qa-pearl-kinematics"]
+ # Exact local end-grain faces; old atlas prefix and raw block IDs unchanged.
+ qa-local-log-ends = []
+ # Exact equipped wolf armor repair in dedicated authenticated QA scene.
+@@ -213,3 +215,7 @@ required-features = ["qa-omen-app"]
+ [[example]]
+ name = "qa_stonecutter_scene"
+ required-features = ["qa-stonecutter-runtime"]
++
++[[example]]
++name = "qa_wind_runtime_stage"
++required-features = ["qa-wind-charge-room"]
+diff --git a/jogo/examples/qa_wind_runtime_stage.rs b/jogo/examples/qa_wind_runtime_stage.rs
+new file mode 100644
+index 0000000..4ee0a4e
+--- /dev/null
++++ b/jogo/examples/qa_wind_runtime_stage.rs
+@@ -0,0 +1,7 @@
++//! Fresh disposable signed Wind Charge room only, no package or live saves.
++fn main()->Result<(),String>{
++    let mut args=std::env::args_os().skip(1);
++    let root=std::path::PathBuf::from(args.next().ok_or("fresh absolute destination required")?);
++    if args.next().is_some(){return Err("one destination required".into());}
++    jogo_voxel::wind_charge_room::prepare_fresh_stage(&root)
++}
+diff --git a/jogo/src/hud.rs b/jogo/src/hud.rs
+index a9f1194..278a73d 100644
+--- a/jogo/src/hud.rs
++++ b/jogo/src/hud.rs
+@@ -3019,7 +3019,15 @@ fn push_slot_contents_style(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotVi
+     let inset_x = (rect.2 - rect.0) * 0.11;
+     let inset_y = (rect.3 - rect.1) * 0.11;
+     let icon_rect = (rect.0 + inset_x, rect.1 + inset_y, rect.2 - inset_x, rect.3 - inset_y);
+-    if view.name.is_some_and(|name| push_own_icon(verts, icon_rect, name)) {
++    #[cfg(feature="qa-wind-charge-room")]
++    let wind_local=if view.name==Some(crate::wind_charge_room::NAME){
++        crate::wind_charge_room::with_image(|img|push_image(verts,icon_rect,img)).is_some()
++    }else{false};
++    #[cfg(not(feature="qa-wind-charge-room"))]
++    let wind_local=false;
++    if wind_local {
++        // Exact local item sprite, even without another resource pack.
++    } else if view.name.is_some_and(|name| push_own_icon(verts, icon_rect, name)) {
+         // Ícone próprio (dot/máquina): o pacote não tem esses itens.
+     } else {
+         match view.name.and_then(crate::texpack::item_icon) {
+@@ -3559,6 +3567,8 @@ fn push_java_panel_label(v:&mut Vec<HudVertex>,panel:Rect,aspect:f32,
+ fn push_menu_item_visual(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
+     pack: Option<&crate::texpack::TexturePack>,
+ ) {
++    #[cfg(feature="qa-wind-charge-room")]
++    if view.name==Some(crate::wind_charge_room::NAME)&&crate::wind_charge_room::with_image(|img|push_image(v,rect,img)).is_some(){return;}
+     if let Some(mesh) = pack.and_then(|p| compass_inventory_sprite(view,p)) {
+         push_baked_hud_sprite(v, rect, mesh);
+     } else if !view.name.is_some_and(|name| push_own_icon(v, rect, name)) {
+@@ -7486,3 +7496,15 @@ mod chorus_overlay_geometry_tests{
+ #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+ #[path="hud/stonecutter_qa.rs"]
+ pub(crate) mod stonecutter_qa;
++
++#[cfg(all(test,feature="qa-wind-charge-room"))]
++pub(crate) fn wind_local_hud_probe(img:&crate::texpack::Image){
++    let rect=(-0.2,-0.2,0.2,0.2);
++    let view=SlotView{name:Some(crate::wind_charge_room::NAME),tile:crate::texture::TILE_WIND_CHARGE,..SlotView::new(IconKind::Empty,[1.;4],1)};
++    let mut expected=Vec::new();push_image(&mut expected,rect,img);
++    let mut menu=Vec::new();push_menu_item_visual(&mut menu,rect,view,None);
++    assert_eq!(menu,expected);assert!(!menu.is_empty());
++    let inset_x=(rect.2-rect.0)*0.11;let inset_y=(rect.3-rect.1)*0.11;
++    expected.clear();push_image(&mut expected,(rect.0+inset_x,rect.1+inset_y,rect.2-inset_x,rect.3-inset_y),img);
++    let mut bar=Vec::new();push_slot_contents_style(&mut bar,rect,view,16./9.,true);assert_eq!(bar,expected);
++}
+diff --git a/jogo/src/item.rs b/jogo/src/item.rs
+index fe58dcf..5c2c8cb 100644
+--- a/jogo/src/item.rs
++++ b/jogo/src/item.rs
+@@ -2112,6 +2112,14 @@ impl ItemRegistry {
+         Self { defs }
+     }
+ 
++    #[cfg(feature="qa-wind-charge-room")]
++    pub(crate) fn configure_wind_room(&mut self,path:Option<&std::path::Path>)->bool{
++        self.defs.retain(|d|d.id!=crate::wind_charge_room::ITEM);
++        if path.is_some_and(crate::wind_charge_room::matches){
++            self.defs.push(crate::wind_charge_room::item_def());true
++        }else{false}
++    }
++
+     pub fn get(&self, id: ItemId) -> Option<&ItemDef> {
+         self.defs.iter().find(|d| d.id == id)
+     }
+diff --git a/jogo/src/launch_root.rs b/jogo/src/launch_root.rs
+index c50c9e9..8a981b3 100644
+--- a/jogo/src/launch_root.rs
++++ b/jogo/src/launch_root.rs
+@@ -21,7 +21,7 @@ const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_
+ const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
+ 
+ #[derive(Clone,Debug,PartialEq,Eq)]
+-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset:bool}
++pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset:bool,wind_jar:Option<PathBuf>}
+ impl Binding{
+     pub fn root(&self)->&Path{&self.root}
+     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
+@@ -70,6 +70,11 @@ pub(crate) fn authenticated_rod_root()->Option<&'static Path>{
+ pub fn authenticated_snowball_root()->Option<&'static Path>{
+     PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="T"&&b.snowball_room&&b.stonecutter_jar.is_none()).map(Binding::root)
+ }
++#[cfg(feature="qa-wind-charge-room")]
++pub fn authenticated_wind_charge_scope()->Option<(&'static Path,&'static Path)>{
++    let b=PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="T"&&b.stonecutter_jar.is_none())?;
++    Some((b.root(),b.wind_jar.as_deref()?))
++}
+ pub fn authenticated_redstone_scope()->bool{
+     PROCESS_BINDING.get().is_some_and(|b|b.mode()=="T"&&b.redstone)
+ }
+@@ -128,7 +133,7 @@ fn text(raw:&[u8])->Result<String,Error>{
+     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
+ }
+ #[derive(Clone)]
+-struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,stonecutter_exe:Option<String>}
++struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,wind_room:bool,stonecutter_exe:Option<String>}
+ impl Manifest{
+     fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
+     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
+@@ -185,13 +190,17 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
+             &&json.get("malha_preparador_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))=>true,
+         _=>return Err(Error::Manifest),
+     };
++    let wind_room=match json.get("qa_wind_charge_room"){
++        None=>false,Some(v) if version==31&&qa_exe.is_some()&&v.as_bool()==Some(true)=>true,
++        Some(_)=>return Err(Error::Manifest),
++    };
+     let stonecutter_exe=match json.get("sha256_stonecutter"){
+         None=>None,
+         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
+             if !matches!(version,29|30|31)||qa_exe.is_none()||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
+             Some(raw.to_ascii_lowercase())}
+     };
+-    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,stonecutter_exe})
++    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,wind_room,stonecutter_exe})
+ }
+ fn marker(m:&Manifest,mode:&str,relative:&str)->String{
+     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
+@@ -307,6 +316,15 @@ fn snowball_scene_scope(root:&Path)->Result<(),Error>{
+     for file in ["meta.cfg","mundo.dvxl"]{real(&scene.join(file),false)?;}
+     Ok(())
+ }
++fn wind_scene_scope(root:&Path)->Result<(),Error>{
++    for (name,expected) in [("qa-wind-root.txt",b"TECHCRAFT QA PLAYER WIND CHARGE ROOT 1\n".as_slice()),
++        ("mundos/qa-player-wind-charge/qa-wind-room.txt",b"TECHCRAFT QA PLAYER WIND CHARGE ROOM 1\nseed=553901\n".as_slice())]{
++        if read(&root.join(name),128)?!=expected{return Err(Error::Marker);}
++    }
++    let room=root.join("mundos/qa-player-wind-charge");real(&room,true)?;
++    for file in ["meta.cfg","mundo.dvxl","LEIA-TESTE.txt"]{real(&room.join(file),false)?;}
++    Ok(())
++}
+ fn stonecutter_scope(env:&Env,root:&Path)->bool{
+     if !cfg!(feature="qa-stonecutter-runtime")||!env.value(STC_FLAG,"1")||!same_path(env,STC_ROOT,root){return false;}
+     for (name,expected) in [("qa-stonecutter-root.txt","TECHCRAFT STONECUTTER QA RUNTIME 1\n"),
+@@ -395,7 +413,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
+             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
+             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
+         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
+-        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset:false});
++        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset:false,wind_jar:None});
+     }
+     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
+     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
+@@ -437,6 +455,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
+         if m.rod_room{rod_scene_scope(&root)?;}
+         if m.kind=="previa-geral-31"&&m.snowball_room!=cfg!(feature="qa-player-snowball-runtime"){return Err(Error::Flags);}
+         if m.snowball_room{snowball_scene_scope(&root)?;}
++        if m.kind=="previa-geral-31"&&m.wind_room!=cfg!(feature="qa-wind-charge-room"){return Err(Error::Flags);}
++        if m.wind_room{wind_scene_scope(&root)?;}
+         astra_scope(&root)?;
+         if matches!(m.kind.as_str(),"previa-geral-28"|"previa-geral-29"|"previa-geral-30"|"previa-geral-31"){
+             if !cfg!(feature="qa-pearl-runtime"){return Err(Error::Flags);}
+@@ -461,7 +481,10 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
+     let wolf_care=wants_astra&&m.wolf_care&&cfg!(feature="qa-wolf-armor-repair")&&cfg!(feature="qa-wolf-health-care");
+     let rod_room=wants_astra&&m.rod_room&&cfg!(feature="qa-rod-runtime-room");
+     let snowball_room=wants_astra&&m.snowball_room&&cfg!(feature="qa-player-snowball-runtime");
+-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset})
++    let wind_jar=if wants_astra&&m.wind_room&&cfg!(feature="qa-wind-charge-room"){
++        Some(canonical(&env.path("TECHCRAFT_JAVA_REF").ok_or(Error::Flags)?)?)
++    }else{None};
++    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset,wind_jar})
+ }
+ pub fn select_process()->Result<Binding,Error>{
+     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
+@@ -616,7 +639,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
+ #[cfg(all(test,feature="qa-omen-app"))]
+ pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
+     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
+-    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,stonecutter_exe:None};
++    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,wind_room:false,stonecutter_exe:None};
+     fs::write(&exe,code).map_err(|_|Error::Io)?;
+     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
+     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
+diff --git a/jogo/src/lib.rs b/jogo/src/lib.rs
+index 641a449..e8bb448 100644
+--- a/jogo/src/lib.rs
++++ b/jogo/src/lib.rs
+@@ -267,3 +267,9 @@ pub mod snowball_flight_qa;
+ 
+ #[cfg(test)]
+ mod mesh_bitset_dense_qa;
++
++#[cfg(feature="qa-wind-charge-room")]
++pub mod wind_charge_room;
++
++#[cfg(feature="qa-wind-charge-room")]
++mod player_wind_charge_qa;
+diff --git a/jogo/src/main.rs b/jogo/src/main.rs
+index 2e04276..9b1fb2d 100644
+--- a/jogo/src/main.rs
++++ b/jogo/src/main.rs
+@@ -64,6 +64,8 @@ fn main() {
+     if install_process_binding(&binding).is_err(){
+         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
+     }
++    #[cfg(feature="qa-wind-charge-room")]
++    if let Err(reason)=jogo_voxel::wind_charge_room::initialize_runtime(){eprintln!("WIND_CHARGE_RUNTIME_REFUSED {reason}");std::process::exit(1);}
+     #[cfg(feature="qa-stonecutter-runtime")]
+     if let Err(reason)=jogo_voxel::stonecutter_station_qa::initialize_runtime(){eprintln!("STONECUTTER_RUNTIME_REFUSED {reason}");std::process::exit(1);}
+     #[cfg(feature="qa-feather-runtime-room")]
+@@ -192,7 +194,11 @@ fn main() {
+             let stc_layers=if jogo_voxel::stonecutter_station_qa::runtime_active(){4}else{0};
+             #[cfg(not(feature="qa-stonecutter-runtime"))]
+             let stc_layers=0;
+-            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1296+offset) as u32+texture::SPECIES_LOG_END_LAYERS as u32+stc_layers,(836+offset) as usize,(837+offset) as u16));
++            #[cfg(feature="qa-wind-charge-room")]
++            let wind_layers=if jogo_voxel::wind_charge_room::active(){1}else{0};
++            #[cfg(not(feature="qa-wind-charge-room"))]
++            let wind_layers=0;
++            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1296+offset) as u32+texture::SPECIES_LOG_END_LAYERS as u32+stc_layers+wind_layers,(836+offset) as usize,(837+offset) as u16));
+             assert_eq!(atlas.len(),texture::atlas_layers() as usize*stride);
+             let (prefix,rest)=atlas.split_at(reserved*stride);
+             let (tile,suffix)=rest.split_at(stride);
+diff --git a/jogo/src/player_wind_charge_qa.rs b/jogo/src/player_wind_charge_qa.rs
+new file mode 100644
+index 0000000..3749c04
+--- /dev/null
++++ b/jogo/src/player_wind_charge_qa.rs
+@@ -0,0 +1,164 @@
++//! Player-only Wind Charge verified Java 1.21.1 mechanics. Private test
++//! adapter; no item ID, normal inventory, recipe registration or save tag.
++pub const COOLDOWN_TICKS:u8=10;
++pub const NO_DEFLECT_TICKS:u8=5;
++pub const THROW_SPEED:f64=1.5;
++pub const THROW_SPREAD:f64=1.;
++pub const BURST_POWER:f32=1.2;
++pub const BURST_KNOCKBACK:f32=1.22;
++pub const DIRECT_DAMAGE:f32=1.;
++pub const BLOCK_OUTSET:f64=0.25;
++pub const AABB_Y_OFFSET:f64=WIND_CHARGE_AABB_Y_OFFSET;
++pub const SIZE:f64=0.3125;
++pub const IMPULSE_GRACE_TICKS:u8=40;
++pub const RECIPE_OUTPUT:u8=4;
++type V=[f64;3];
++fn finite(v:V)->bool{v.iter().all(|x|x.is_finite()&&x.abs()<30_000_000.)}
++fn norm(v:V)->f64{v.iter().map(|n|n*n).sum::<f64>().sqrt()}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub struct Stock { pub rods:u8,pub charges:u8,pub capacity:u8,pub cooldown:u8 }
++impl Stock {
++    pub fn craft_one(&mut self)->bool{
++        if self.rods==0||self.charges>self.capacity||self.capacity-self.charges<RECIPE_OUTPUT{return false;}
++        self.rods-=1;self.charges+=RECIPE_OUTPUT;true
++    }
++    pub fn tick(&mut self){self.cooldown=self.cooldown.saturating_sub(1);}
++    // Caller proves real scope/hand/geometry before asking this private adapter
++    // to use the typed stock; no global ID or synthetic ordinary item.
++    pub fn use_verified(&mut self,creative:bool,owner:u64,origin:V,yaw_deg:f32,pitch_deg:f32,motion:V,on_ground:bool,samples:[f64;6])->Option<Flight>{
++        if self.charges==0||self.charges>self.capacity||self.cooldown!=0||owner==0||!finite(origin){return None;}
++        let velocity=shoot(yaw_deg,pitch_deg,motion,on_ground,samples)?;
++        if !creative{self.charges-=1;}
++        self.cooldown=COOLDOWN_TICKS;
++        Some(Flight{owner,position:origin,velocity,left_owner:false,has_been_shot:false,no_deflect:NO_DEFLECT_TICKS})
++    }
++}
++/// Observed Java yaw/pitch and player delta in blocks/tick; exact formula.
++/// Trig uses host libm rather than Java's Mth float lookup table, so this
++/// adapter is admitted to exact cardinal fixtures only for gameplay proofs.
++fn shoot(yaw:f32,pitch:f32,motion:V,on_ground:bool,s:[f64;6])->Option<V>{
++    if !yaw.is_finite()||!pitch.is_finite()||!finite(motion)||s.iter().any(|v|!(0.0..1.0).contains(v)){return None;}
++    let y=f64::from(yaw).to_radians();let p=f64::from(pitch).to_radians();
++    let direction=[-y.sin()*p.cos(),-p.sin(),y.cos()*p.cos()];
++    let n=norm(direction);if n<1e-12||!n.is_finite(){return None;}
++    let noise=0.0172275*THROW_SPREAD;
++    Some(std::array::from_fn(|i|(direction[i]/n+noise*(s[i*2]-s[i*2+1]))*THROW_SPEED+if i==1&&on_ground{0.}else{motion[i]}))
++}
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub struct Flight {
++    pub owner:u64,pub position:V,pub velocity:V,pub left_owner:bool,pub has_been_shot:bool,pub no_deflect:u8
++}
++impl Flight {
++    /// WindCharge-specific noDeflectTicks decreases AFTER superclass
++    /// processing. Geometry/owner queries are supplied by the actual world.
++    pub fn finish_tick(&mut self){self.no_deflect=self.no_deflect.saturating_sub(1);}
++    pub fn advance_clear(&mut self){self.has_been_shot=true;for i in 0..3{self.position[i]+=self.velocity[i];}self.finish_tick();}
++    pub fn can_deflect(self)->bool{self.no_deflect==0}
++    pub fn can_hit(self,target_owner_or_vehicle:bool,target_is_wind_charge:bool,target_end_crystal:bool,can_be_hit:bool)->bool{
++        can_be_hit&&!target_is_wind_charge&&!target_end_crystal&&(self.left_owner||!target_owner_or_vehicle)
++    }
++}
++pub fn block_center(hit:V,normal:[i8;3])->Option<V>{
++    // Shared exact AbstractWindCharge's contact offset, not a Breeze constant
++    // independently inferred for player.
++    {
++        if !finite(hit)||normal.iter().any(|v|!(-1..=1).contains(v))||normal.iter().map(|v|v.abs()as u8).sum::<u8>()!=1{return None;}
++        Some(std::array::from_fn(|i|hit[i]+f64::from(normal[i])*BLOCK_OUTSET))
++    }
++}
++pub fn blast_delta(center:V,feet:V,eye_y:f64,clear:u16,samples:u16,flying:bool,resistance:f64)->Option<V>{
++    wind_impulse(center,feet,eye_y,clear,samples,f64::from(BURST_POWER*2.),if flying{0.}else{f64::from(BURST_KNOCKBACK)},resistance)
++}
++/// Certified Player impulse context, independent of projectile runtime.
++/// Java persists position, ignore flag and grace; no normal TechCraft save
++/// field is created. A certified caller provides the observed impact position.
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub struct FallContext { pub impact_pos:Option<V>,pub ignoring:bool,pub grace:u8 }
++impl FallContext {
++    pub fn verified_install(feet:V)->Option<Self>{
++        if !finite(feet){return None;}
++        Some(Self{impact_pos:Some(feet),ignoring:true,grace:IMPULSE_GRACE_TICKS})
++    }
++    pub fn tick(&mut self){self.grace=self.grace.saturating_sub(1);}
++    pub fn clear(&mut self){self.impact_pos=None;self.ignoring=false;self.grace=0;}
++    pub fn try_reset(&mut self){if self.grace==0{self.clear();}}
++    pub fn fall_distance(&mut self,true_distance:f32,feet_y:f64,may_fly:bool)->Option<f32>{
++        if !true_distance.is_finite()||true_distance<0.||!feet_y.is_finite(){return None;}
++        if may_fly{return Some(0.);}
++        if self.ignoring{if let Some(pos)=self.impact_pos{
++            let y=pos[1];
++            self.try_reset();
++            if feet_y>y{return Some(0.);}
++            return Some(true_distance.min((y-feet_y)as f32));
++        }}
++        Some(true_distance)
++    }
++    pub fn on_actual_fall_damage(&mut self,applied:bool){if applied{self.clear();}}
++}
++/// Java LivingEntity.calculateFallDamage for the witnessed plain
++/// stone, default player attribute safe distance3/multiplier1 subset.
++/// The ordinary TechCraft fall rule is deliberately not modified.
++pub fn plain_stone_fall_damage(distance:f32)->Option<f32>{
++    if !distance.is_finite()||distance<0.{return None;}
++    Some(f64::from(distance-3.).ceil().max(0.) as f32)
++}
++#[test]
++fn player_wind_charge_fall_context_verified_bounds(){
++    let mut c=FallContext::verified_install([0.,64.,0.]).unwrap();
++    assert_eq!(c.fall_distance(9.,64.,false),Some(0.));
++    assert_eq!(c.fall_distance(9.,65.,false),Some(0.));
++    assert_eq!(c.fall_distance(9.,60.,false),Some(4.));
++    assert_eq!(c.fall_distance(2.,60.,false),Some(2.));
++    for _ in 0..40{c.tick();}
++    assert!(c.ignoring&&c.grace==0); // grace expiry alone does not clear
++    assert_eq!(c.fall_distance(9.,60.,false),Some(4.)); // local saved Y before tryReset
++    assert!(!c.ignoring);
++    let mut c=FallContext::verified_install([0.,64.,0.]).unwrap();assert_eq!(c.fall_distance(9.,60.,true),Some(0.));
++    assert!(c.ignoring);c.on_actual_fall_damage(false);assert!(c.ignoring);
++    c.on_actual_fall_damage(true);assert!(!c.ignoring);
++    println!("PLAYER_WIND_FALL_CORE_OK same_height=1 above=1 below=2 grace40=1 expiry_on_reset=1 actual_damage_reset=1 mayfly=1");
++}
++#[test]
++fn player_wind_charge_recipe_use_and_no_deflect(){
++    let mut s=Stock{rods:2,charges:0,capacity:7,cooldown:0};
++    assert!(s.craft_one());let old=s;assert!(!s.craft_one());assert_eq!(s,old);
++    let mut f=s.use_verified(false,9,[0.5,65.62,0.5],0.,0.,[0.1,0.2,-0.1],true,[0.5;6]).unwrap();
++    assert_eq!(f.velocity,[0.1,0.,1.4]);assert_eq!(s.charges,3);assert_eq!(s.cooldown,10);
++    assert!(!f.can_hit(true,false,false,true));assert!(!f.can_hit(false,true,false,true));assert!(!f.can_hit(false,false,true,true));
++    assert!(f.can_hit(false,false,false,true));f.left_owner=true;assert!(f.can_hit(true,false,false,true));
++    for _ in 0..5{assert!(!f.can_deflect());f.advance_clear();}
++    assert!(f.can_deflect());assert!(f.has_been_shot);assert!((f.position[0]-1.).abs()<1e-12&&(f.position[2]-7.5).abs()<1e-12);assert_eq!(f.position[1],65.62);
++    for _ in 0..9{let old=s;assert!(s.use_verified(true,9,[0.,0.,0.],0.,0.,[0.;3],false,[0.5;6]).is_none());assert_eq!(s,old);s.tick();}
++    assert_eq!(s.cooldown,1);s.tick();
++    let f=s.use_verified(true,9,[0.,64.,0.],0.,0.,[0.1,0.2,-0.1],false,[0.5;6]).unwrap();
++    assert_eq!(f.velocity,[0.1,0.2,1.4]);assert_eq!(s.charges,3);assert_eq!(s.cooldown,10);
++    println!("PLAYER_WIND_CHARGE_CORE_OK rod1_output4=1 full_refused=1 survival_debit1=1 creative_debit0=1 cooldown10=1 no_deflect5=1 owner_exclusion=1 charge_crystal_exclusion=2");
++}
++#[test]
++fn player_wind_charge_burst_profile_not_breeze(){
++    let radius=f64::from(1.2f32*2.);let expected=(1.-1./radius)*f64::from(1.22f32);
++    let v=blast_delta([0.;3],[1.,0.,0.],0.,45,45,false,0.).unwrap();
++    assert_eq!(v,[expected,0.,0.]);
++    let half=blast_delta([0.;3],[1.,0.,0.],0.,45,45,false,0.5).unwrap();assert_eq!(half[0],v[0]*0.5);
++    for (clear,flying) in [(0,false),(45,true)]{assert_eq!(blast_delta([0.;3],[1.,0.,0.],0.,clear,45,flying,0.),Some([0.;3]));}
++    assert_eq!(blast_delta([0.;3],[2.5,0.,0.],0.,45,45,false,0.),Some([0.;3]));
++    assert_eq!(block_center([0.;3],[1,0,0]),Some([0.25,0.,0.]));assert_eq!(block_center([0.;3],[1,1,0]),None);
++    assert_eq!(DIRECT_DAMAGE,1.);assert_eq!(BLOCK_OUTSET,0.25);
++    println!("PLAYER_WIND_CHARGE_BURST_OK power1_2=1 multiplier1_22=1 out_of_range=1 occluded=1 flying=1 resistance_half=1 direct1=1");
++}
++
++pub const WIND_CHARGE_AABB_Y_OFFSET:f64=0.15000000596046448;
++/// Shared Java Explosion formula. Radius and knockback multiplier are
++/// separately verified per source; do not substitute Breeze values.
++pub fn wind_impulse(center:[f64;3],feet:[f64;3],eye_y:f64,clear:u16,samples:u16,radius:f64,multiplier:f64,resistance:f64)->Option<[f64;3]>{
++    let finite=|v:[f64;3]|v.iter().all(|x|x.is_finite()&&x.abs()<30_000_000.);
++    let norm=|v:[f64;3]|(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]).sqrt();
++    if !finite(center)||!finite(feet)||!eye_y.is_finite()||samples==0||clear>samples||!(0.0..=1.0).contains(&resistance)||!radius.is_finite()||radius<=0.||!multiplier.is_finite()||multiplier<0.{return None;}
++    let distance=norm(std::array::from_fn(|i|feet[i]-center[i]));
++    if distance>radius{return Some([0.;3]);}
++    let dir=[feet[0]-center[0],eye_y-center[1],feet[2]-center[2]];
++    let length=norm(dir);if length==0.{return Some([0.;3]);}
++    let seen=f64::from(f32::from(clear)/f32::from(samples));
++    let scale=(1.-distance/radius)*seen*multiplier*(1.-resistance);
++    Some(dir.map(|x|x/length*scale))
++}
+diff --git a/jogo/src/render/mod.rs b/jogo/src/render/mod.rs
+index 88a877d..602ba70 100644
+--- a/jogo/src/render/mod.rs
++++ b/jogo/src/render/mod.rs
+@@ -2350,6 +2350,8 @@ struct App {
+     phantom_clock_trial: Option<phantom_qa::ClockTrial>,
+     phantom_timing: Option<phantom_qa::TimingTrial>,
+     phantom_timing_opt_in: bool,
++    #[cfg(feature="qa-wind-charge-room")]
++    wind_charge_room:Option<wind_charge_room_app::Trial>,
+     items: ItemRegistry,
+     recipes: Vec<Recipe>,
+     breaking: Breaking,
+@@ -2714,6 +2716,8 @@ impl App {
+             phantom_clock_trial: None,
+             phantom_timing: None,
+             phantom_timing_opt_in: std::env::var_os(phantom_qa::TIMING_ENV).is_some_and(|v| v == "1"),
++            #[cfg(feature="qa-wind-charge-room")]
++            wind_charge_room:None,
+             items: ItemRegistry::new(),
+             // Bake dos dados vanilla na abertura (antes do 1º
+             // frame): receitas mescladas próprias + vanilla; sem
+@@ -3113,9 +3117,9 @@ impl App {
+                     profile.accept_sentries(pos,&self.world,&mut self.endgame);
+                 }
+                 self.falling.loaded(&self.world,pos);
+-                if !self.snowball_scope_active(){self.horses.spawn_chunk(&self.world, pos);}
++                if !self.snowball_scope_active()&&!self.wind_scope_active(){self.horses.spawn_chunk(&self.world, pos);}
+                 self.campfire_view.load(&self.world,pos);
+-                if !self.snowball_scope_active(){self.cod.spawn_chunk(&self.world,pos);}
++                if !self.snowball_scope_active()&&!self.wind_scope_active(){self.cod.spawn_chunk(&self.world,pos);}
+                 // Fluido congelado na fronteira retoma ao carregar.
+                 self.fluids.notify_chunk_border(&self.world, pos);
+                 self.carts.refresh_detector_chunk(&self.world, pos);
+@@ -3593,6 +3597,8 @@ impl App {
+     }
+ 
+     fn swap_secondary(&mut self) {
++        #[cfg(feature="qa-wind-charge-room")]
++        if self.held_stack().is_some_and(|s|s.item==crate::wind_charge_room::ITEM){return;}
+         #[cfg(feature="qa-stonecutter-runtime")]
+         if crate::stonecutter_station_qa::runtime_active()&&self.held_stack().is_some_and(|s|s.item==crate::stonecutter_station_qa::ITEM){return;}
+         if self.survival.swap_offhand(&self.items) {
+@@ -3857,7 +3863,7 @@ impl App {
+         let center = ChunkPos::from_world(cell.x, cell.z);
+         for pos in self.streamer.prime(&mut self.world, center, 0) {
+             self.falling.loaded(&self.world, pos);
+-            if !self.snowball_scope_active(){self.horses.spawn_chunk(&self.world, pos);}
++            if !self.snowball_scope_active()&&!self.wind_scope_active(){self.horses.spawn_chunk(&self.world, pos);}
+             self.campfire_view.load(&self.world, pos);
+             self.cod.spawn_chunk(&self.world, pos);
+             self.queue_chunk_and_neighbors(pos);
+@@ -5816,7 +5822,15 @@ impl App {
+         #[cfg(feature="qa-player-snowball-runtime")] {return self.snowball_trial.is_some();}
+         #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
+     }
++    #[inline]
++    fn wind_scope_active(&self)->bool{
++        #[cfg(feature="qa-wind-charge-room")] {return self.wind_charge_room.is_some();}
++        #[cfg(not(feature="qa-wind-charge-room"))] {false}
++    }
+     fn use_right(&mut self, initial_click: bool) {
++        #[cfg(feature="qa-wind-charge-room")]
++        if self.wind_room_use(initial_click){return;}
++
+         #[cfg(feature="qa-player-snowball-runtime")]
+         if self.snowball_trial.is_some(){if initial_click{self.snowball_qa_throw();}return;}
+         let eye = self.player.eye();
+@@ -9292,6 +9306,11 @@ impl App {
+     fn chest_click_at(&mut self,pos:IVec3,view:crate::storage::ChestView,layout:&crate::hud::ChestLayout,right_button:bool) {
+         let Some(hit) = chest_hit_test(layout,self.mouse_ndc) else { return; };
+         let shift = ui_shift_pressed(self.mod_keys());
++        #[cfg(feature="qa-wind-charge-room")]
++        if self.wind_charge_room.is_some()&&view.halves()!=(wind_charge_room_app::CARRY_CHEST,None){
++            let wind=crate::wind_charge_room::ITEM;
++            if self.cursor_stack.is_some_and(|s|s.item==wind)||matches!(hit,ChestHit::Inventory(i) if shift&&self.survival.inventory.slots[i].is_some_and(|s|s.item==wind)){return;}
++        }
+         match hit {
+             ChestHit::Chest(slot) if shift => {
+                 if view.shift_to_inventory(&mut self.chests,slot,&mut self.survival.inventory.slots,&self.items) {
+@@ -9751,6 +9770,13 @@ impl App {
+ 
+     /// Clique na tela de inventário/crafting.
+     fn ui_click(&mut self, right_button: bool) {
++        #[cfg(feature="qa-wind-charge-room")]
++        if self.wind_charge_room.is_some(){
++            let unsupported=self.horse_equipment_open.is_some()||self.ender_chest_open.is_some()||self.dispenser_open.is_some()
++                ||self.hopper_qa_open.is_some()||self.shulker_box_open.is_some()||self.trade_open.is_some()||self.terminal_open.is_some()||self.cpu_open.is_some()
++                ||self.enchant_open.is_some()||self.anvil_open.is_some()||self.smithing_open.is_some()||self.machine_open.is_some()||self.brewing_open.is_some()||self.furnace_open.is_some();
++            if unsupported&&(self.cursor_stack.is_some_and(|s|s.item==crate::wind_charge_room::ITEM)||ui_shift_pressed(self.mod_keys())){return;}
++        }
+         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
+         if self.stonecutter_qa.is_some(){self.stonecutter_qa_click(right_button);return;}
+         #[cfg(feature="qa-feather-runtime-room")]
+@@ -9852,6 +9878,8 @@ impl App {
+         #[cfg(feature="qa-feather-runtime-room")]
+         if self.feather_room_active&&matches!(hit,UiHit::Craft(_))
+             &&self.cursor_stack.is_some_and(|s|!s.components.is_empty()){return;}
++        #[cfg(feature="qa-wind-charge-room")]
++        if self.cursor_stack.is_some_and(|s|s.item==crate::wind_charge_room::ITEM)&&matches!(hit,UiHit::Armor(_)|UiHit::Offhand|UiHit::Craft(_)){return;}
+         match hit {
+             UiHit::Inventory(slot) => {
+                 let cursor = self.cursor_stack.take();
+@@ -10019,9 +10047,9 @@ impl App {
+             self.falling.loaded(&self.world, pos);
+             self.fluids.notify_primed_chunk_border(&self.world, pos);
+             self.fluids.notify_reopened_chunk_interior(&self.world, pos);
+-            if !self.snowball_scope_active(){self.horses.spawn_chunk(&self.world, pos);}
++            if !self.snowball_scope_active()&&!self.wind_scope_active(){self.horses.spawn_chunk(&self.world, pos);}
+             self.campfire_view.load(&self.world,pos);
+-            if !self.snowball_scope_active(){self.cod.spawn_chunk(&self.world,pos);}
++            if !self.snowball_scope_active()&&!self.wind_scope_active(){self.cod.spawn_chunk(&self.world,pos);}
+             self.queue_mesh(pos);
+         }
+         if let Some(profile)=&self.city_profile {
+@@ -11009,7 +11037,19 @@ impl App {
+                 ShellScreen::Paused);
+             return false;
+         }
+-        if let Err(error) = self.world.set_drop_records(&self.drops, &self.items)
++        #[cfg(feature="qa-wind-charge-room")]
++        self.wind_room_before_save();
++        #[cfg(feature="qa-wind-charge-room")]
++        let wind_projection=if let Some(t)=self.wind_charge_room.as_mut(){
++            match t.capture_carries(&self.world,&self.drops,&self.chests){
++                Ok(value)=>Some(value),Err(e)=>{self.show_error("NÃO DEU PARA SALVAR",e,ShellScreen::Paused);return false;}
++            }
++        }else{None};
++        #[cfg(feature="qa-wind-charge-room")]
++        let save_drops=wind_projection.as_ref().map_or(self.drops.as_slice(),|v|v.0.as_slice());
++        #[cfg(not(feature="qa-wind-charge-room"))]
++        let save_drops=self.drops.as_slice();
++        if let Err(error) = self.world.set_drop_records(save_drops, &self.items)
+             .and_then(|()| self.world.set_orb_records(&self.orbs))
+             .and_then(|()| {
+                 for dim in &mut self.inactive {
+@@ -11140,16 +11180,32 @@ impl App {
+             }
+             match clock.preflight(){Ok(old)=>Some(old),Err(e)=>{self.show_error("NÃO DEU PARA SALVAR",format!("Relógio regional QA: {e:?}; arquivo anterior mantido."),ShellScreen::Paused);return false;}}
+         }else{None};
+-        let player = save::PlayerSave::new(
++        let mut player = save::PlayerSave::new(
+             self.player.pos,
+             self.player.yaw,
+             self.player.pitch,
+             self.spawn,
+             self.survival.clone(),
+         );
++        #[cfg(feature="qa-wind-charge-room")]
++        let wind_rows=if let Some(t)=self.wind_charge_room.as_ref(){
++            #[cfg(feature="qa-player-snowball-runtime")]
++            if self.snowball_trial.is_some(){self.show_error("NÃO DEU PARA SALVAR","Wind/Snowball profile conflict".into(),ShellScreen::Paused);return false;}
++            #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
++            if self.pearl_test.is_some(){self.show_error("NÃO DEU PARA SALVAR","Wind/Pearl profile conflict".into(),ShellScreen::Paused);return false;}
++            #[cfg(feature="qa-feather-runtime-room")]
++            if feather_projection.is_some(){self.show_error("NÃO DEU PARA SALVAR","Wind/Feather profile conflict".into(),ShellScreen::Paused);return false;}
++            if new_city.is_some()||self.shulker_session.is_some()||self.city_profile.is_some()||self.phantom_timing.is_some()||self.advancement_session.is_some()
++                ||!crate::wind_charge_room::matches(&save_path){self.show_error("NÃO DEU PARA SALVAR","Wind Charge scope incompatible".into(),ShellScreen::Paused);return false;}
++            match t.project_player(&mut player){Ok(r)=>Some(r),Err(e)=>{self.show_error("NÃO DEU PARA SALVAR",e,ShellScreen::Paused);return false;}}
++        }else{None};
++        #[cfg(feature="qa-wind-charge-room")]
++        let save_chests=wind_projection.as_ref().map_or(&self.chests,|v|&v.1);
++        #[cfg(not(feature="qa-wind-charge-room"))]
++        let save_chests=&self.chests;
+         let extras = save::SaveExtras {
+             furnaces: &self.furnaces,
+-            chests: &self.chests,
++            chests: save_chests,
+             button_timers: self.redstone.button_timers(),
+             enchanting: &self.enchanting,
+             anvils: &self.anvils,
+@@ -11240,7 +11296,15 @@ impl App {
+         });
+         #[cfg(not(feature="qa-player-snowball-runtime"))]
+         let snowball_result:Option<Result<(),String>>=None;
+-        let result = if let Some(r)=feather_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
++        #[cfg(feature="qa-wind-charge-room")]
++        let wind_result=self.wind_charge_room.as_mut().zip(wind_rows.as_ref()).map(|(trial,rows)|{
++            if pearl_result.is_some()||feather_result.is_some()||snowball_result.is_some(){return Err("Wind Charge/other profile conflict".into());}
++            let base=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
++            trial.persist(&save_path,&base,rows,self.player.vel)
++        });
++        #[cfg(not(feature="qa-wind-charge-room"))]
++        let wind_result:Option<Result<(),String>>=None;
++        let result = if let Some(r)=wind_result{r}else if let Some(r)=feather_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
+         else if let Some(proof) = new_city {
+             let Some(entry) = self.current_world.as_ref() else {
+                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
+@@ -11377,6 +11441,8 @@ impl App {
+         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
+         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
+     ) -> Result<(),String> {
++        #[cfg(feature="qa-wind-charge-room")]
++        if self.wind_charge_room.as_ref().is_some_and(|t|t.blocks_load(&self.survival,self.player.vel)||!t.matches_carries(&self.drops,&self.chests)){return Err("Wind Charge state not archived".into());}
+         #[cfg(feature="qa-stonecutter-runtime")]
+         if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(path){return Err("Mundo fora do escopo Cortador QA".into());}
+         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
+@@ -11387,6 +11453,12 @@ impl App {
+         if self.omen_app.as_ref().is_some_and(|q|q.phase_for_entry()!=crate::omen_qa::Phase::None){return Err("QA agouro ativo: salve e volte ao título antes de trocar a sessão".into());}
+         #[cfg(feature="qa-regional-clock-prototype")]
+         let regional_clock=self.reopen_regional_clock(path)?;
++        // Plain initial Wind DVXL stage is private just as WCH1.
++        let wind_marker=path.parent().is_some_and(|dir|dir.join("qa-wind-room.txt").exists());
++        #[cfg(feature="qa-wind-charge-room")]
++        if wind_marker&&!crate::wind_charge_room::matches(path){return Err("Mundo carga de vento exige escopo T explícito".into());}
++        #[cfg(not(feature="qa-wind-charge-room"))]
++        if wind_marker{return Err("Mundo carga de vento exige executável QA".into());}
+         // A signed snowball room may not leak into ordinary or another QA scope.
+         let snowball_marker=path.parent().is_some_and(|dir|dir.join("qa-snowball-world.txt").exists());
+         #[cfg(feature="qa-player-snowball-runtime")]
+@@ -11421,7 +11493,13 @@ impl App {
+         let feather_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
+         #[cfg(feature="qa-feather-runtime-room")]
+         let feather_room=feather_loaded.is_some();
+-        let loaded=if let Some(r)=feather_loaded{r}else if private_stonecutter {
++        #[cfg(feature="qa-wind-charge-room")]
++        let mut loaded_wind=None;
++        #[cfg(feature="qa-wind-charge-room")]
++        let wind_loaded=crate::wind_charge_room::is_room_path(path).then(||wind_charge_room_app::Trial::read(path).map(|(g,t)|{loaded_wind=Some(t);(None,None,g)}));
++        #[cfg(not(feature="qa-wind-charge-room"))]
++        let wind_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
++        let loaded=if let Some(r)=wind_loaded{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
+             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+             {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
+             #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
+@@ -11536,6 +11614,8 @@ impl App {
+                 // A tela em aberto pertence à sessão anterior, não ao
+                 // inventário do arquivo que acabou de ser validado.
+                 self.close_ui();
++                #[cfg(feature="qa-wind-charge-room")]
++                {self.wind_charge_room=loaded_wind;self.wind_room_register(self.wind_charge_room.is_some().then_some(path));}
+                 #[cfg(feature="qa-feather-runtime-room")]
+                 {self.feather_room_active=feather_room;self.feather_room_runtime=Default::default();}
+                 self.farm_clock = 0;
+@@ -11736,11 +11816,17 @@ impl App {
+                     self.player.yaw = player.yaw;
+                     self.player.pitch = player.pitch;
+                     self.player.vel = Vec3::ZERO;
++                    #[cfg(feature="qa-wind-charge-room")]
++                    if let Some(t)=self.wind_charge_room.as_ref(){self.player.vel=t.motion;}
+                     // O pico só vale para a queda da sessão atual;
+                     // reabrir um save não é cair do mundo anterior.
+                     self.fall_peak_y = player.pos.y;
+                     self.was_on_ground = false;
+                     self.player.on_ground = false;
++                    #[cfg(feature="qa-wind-charge-room")]
++                    if let Some(p)=self.wind_charge_room.as_ref().and_then(|t|t.air_pose){ self.fall_peak_y=p.peak;self.player.on_ground=p.grounded;self.was_on_ground=p.was_grounded;self.player.knockback=p.knockback; }
++                    #[cfg(feature="qa-wind-charge-room")]
++                    if self.wind_charge_room.as_ref().is_some_and(|t|t.aim_origin.is_some()){self.player.on_ground=true;self.was_on_ground=true;}
+                     self.spawn = player.spawn;
+                     #[cfg(feature="qa-stonecutter-runtime")]
+                     if crate::stonecutter_station_qa::runtime_active(){self.world_spawn=player.spawn;}
+@@ -11847,6 +11933,9 @@ impl App {
+     }
+ 
+     fn tick_projectiles(&mut self,dt:f32,targetable:bool){
++        #[cfg(feature="qa-wind-charge-room")]
++        self.wind_room_tick(dt);
++
+         #[cfg(feature="experimental-jukebox-loot")]
+         let data=if self.endgame.projectiles.is_empty(){None}else{crate::vanilla_data::global()};
+         #[cfg(not(feature="experimental-jukebox-loot"))]
+@@ -12278,6 +12367,22 @@ impl App {
+         }
+     }
+ 
++    fn tick_dropped_items(&mut self,dt:f32){
++        self.expire_shulker_drops(dt);
++        #[cfg(feature="qa-wind-charge-room")]
++        let wind_before=self.wind_room_count_drop_inventory();
++        update_drops(
++            &mut self.drops,
++            &self.world,
++            self.player.pos,
++            &mut self.survival.inventory,
++            &self.items,
++            dt,
++        );
++        #[cfg(feature="qa-wind-charge-room")]
++        self.wind_room_track_drop_expiry(wind_before);
++    }
++
+     fn update(&mut self, dt: f32) {
+         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
+         // ou progressão enquanto o painel está aberto.
+@@ -12580,7 +12685,11 @@ impl App {
+                     .unwrap_or(0.0);
+                 // Pouso planando é seguro; só mergulho rápido demais
+                 // machuca (pelo impacto, não pela altura do voo).
+-                let damage = if was_gliding {
++                #[cfg(feature="qa-wind-charge-room")]
++                let wind_landing=self.wind_room_landing_damage(distance,!was_gliding&&!was_flying&&!in_boat&&!in_cart&&!on_horse&&!on_pig);
++                #[cfg(not(feature="qa-wind-charge-room"))]
++                let wind_landing:Option<f32>=None;
++                let damage = if let Some(d)=wind_landing{d}else if was_gliding {
+                     if pre_vel_y < -12.0 { (-pre_vel_y - 12.0) * 0.5 } else { 0.0 }
+                 } else {
+                     fall_damage((distance - cushion).max(0.0))
+@@ -12614,6 +12723,8 @@ impl App {
+             self.fall_peak_y = self.fall_peak_y.max(self.player.pos.y);
+         }
+         self.was_on_ground = self.player.on_ground;
++        #[cfg(feature="qa-wind-charge-room")]
++        self.wind_room_capture_pose();
+         // Durabilidade dos élitros: 1 por segundo planando (survival).
+         if self.player.gliding && self.survival.mode == GameMode::Survival {
+             self.elytra_wear_timer += dt;
+@@ -12698,7 +12809,7 @@ impl App {
+         let stonecutter_spawn_allowed=true;
+         #[cfg(feature="qa-player-snowball-runtime")] let snow_spawn=self.snowball_trial.is_none();
+         #[cfg(not(feature="qa-player-snowball-runtime"))] let snow_spawn=true;
+-        if stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
++        if stonecutter_spawn_allowed&&snow_spawn&&!self.wind_scope_active()&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
+             if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
+                 self.mobs.push(mob);
+             }
+@@ -13457,15 +13568,7 @@ impl App {
+             self.place_timer = 0.0;
+         }
+ 
+-        self.expire_shulker_drops(dt);
+-        update_drops(
+-            &mut self.drops,
+-            &self.world,
+-            self.player.pos,
+-            &mut self.survival.inventory,
+-            &self.items,
+-            dt,
+-        );
++        self.tick_dropped_items(dt);
+         self.observe_qa_inventory_advancements(dt,false);
+         self.tick_villager_farm(dt,sun>0.02);
+         // Orbes de XP coletados somam pontos (e nível).
+@@ -26325,3 +26428,21 @@ mod rod_runtime_room_app;
+ pub use rod_runtime_room_app::rod_room_process_probe;
+ 
+ #[cfg(test)] mod mesh_bitset_app_qa;
++#[cfg(feature="qa-wind-charge-room")]
++mod wind_charge_room_app;
++
++#[cfg(all(test,not(feature="qa-wind-charge-room")))]
++#[test]
++fn wind_stage_marker_feature_off_refused(){
++    let root=std::env::temp_dir().join(format!("tc-wind-normal-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++    std::fs::create_dir(&root).unwrap();let _clean=Clean(root.clone());
++    let path=root.join("mundo.dvxl");let mut world=World::new(553901);world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
++    let p=Vec3::new(8.5,160.,8.5);let player=save::PlayerSave::new(p,0.,0.,p,SurvivalState::new());
++    let bytes=save::game_to_bytes(&world,Some(&player),&HashMap::new());std::fs::write(&path,&bytes).unwrap();
++    std::fs::write(root.join("qa-wind-room.txt"),b"TECHCRAFT QA PLAYER WIND CHARGE ROOM 1\nseed=553901\n").unwrap();
++    let mut app=Box::new(App::build(AudioEngine::silent_for_test));
++    assert!(app.items.get(crate::item::ItemId(2144)).is_none());assert!(app.load_save_from(&path).unwrap_err().contains("executável QA"));
++    assert_eq!(std::fs::read(&path).unwrap(),bytes);
++    println!("WIND_STAGE_NORMAL_REFUSED marker=1 id_off=1 source_unchanged=1");
++}
+diff --git a/jogo/src/render/shell_ui.rs b/jogo/src/render/shell_ui.rs
+index 9ae36ae..363fd01 100644
+--- a/jogo/src/render/shell_ui.rs
++++ b/jogo/src/render/shell_ui.rs
+@@ -783,6 +783,9 @@ impl App {
+ 
+     #[cfg(all(test,feature="qa-omen-app"))]
+     pub(super) fn omen_test_open_world(&mut self,entry:WorldEntry){self.open_world(entry);}
++    #[cfg(all(test,feature="qa-wind-charge-room"))]
++    pub(super) fn wind_menu_open_for_test(&mut self,entry:WorldEntry){self.open_world(entry);}
++
+     pub(super) fn open_world(&mut self, entry: WorldEntry) {
+         #[cfg(feature="qa-stonecutter-runtime")]
+         if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(&entry.save_path){self.show_error("MUNDO NÃO AUTORIZADO","Use apenas Cortador QA neste processo.".into(),ShellScreen::Worlds);return;}
+@@ -900,6 +903,9 @@ impl App {
+     /// jogador, survival, entidades e streaming. O panorama do título
+     /// é substituído por este mundo.
+     pub(super) fn new_game(&mut self, seed: u64, mode: GameMode, spawn: (i32,i32,i32)) {
++        #[cfg(feature="qa-wind-charge-room")]
++        {self.wind_charge_room=None;self.wind_room_register(None);}
++
+         self.new_game_with_initial(seed,mode,spawn,None);
+     }
+ 
+diff --git a/jogo/src/render/wind_charge_room_app.rs b/jogo/src/render/wind_charge_room_app.rs
+new file mode 100644
+index 0000000..20fb4fa
+--- /dev/null
++++ b/jogo/src/render/wind_charge_room_app.rs
+@@ -0,0 +1,591 @@
++//! Java 1.21.1 Wind Charge actual isolated App geometry: ordinary
++//! air and full stone/diamond cubes, no trigger blocks or missing chunks.
++//! Client model/render assets do not enter this calculation.
++use super::*;
++use std::path::PathBuf;
++use crate::block::{AIR,STONE,DIAMOND_BLOCK};
++type V=[f64;3];
++fn xyz(v:Vec3)->V{[f64::from(v.x),f64::from(v.y),f64::from(v.z)]}
++fn norm(v:V)->f64{(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]).sqrt()}
++fn finite(v:V)->bool{v.iter().all(|x|x.is_finite()&&x.abs()<30_000_000.)}
++fn supported(id:crate::block::BlockId)->bool{matches!(id,AIR|STONE|DIAMOND_BLOCK)}
++fn cell_box(w:&World,a:V,b:V,mut f:impl FnMut(IVec3,crate::block::BlockId)->Option<()>)->Option<()>{
++    if !finite(a)||!finite(b){return None;}
++    let lo=[0,1,2].map(|i|a[i].min(b[i]).floor()as i32);
++    let hi=[0,1,2].map(|i|a[i].max(b[i]).floor()as i32);
++    if (0..3).any(|i|hi[i]-lo[i]>20){return None;}
++    for x in lo[0]..=hi[0]{for y in lo[1]..=hi[1]{for z in lo[2]..=hi[2]{
++        let p=IVec3::new(x,y,z);
++        if !w.is_resident(p){return None;}
++        f(p,w.get_block(p))?;
++    }}}
++    Some(())
++}
++// Full cubes only. Contact exactly at a boundary (including tangency)
++// is deliberately refused, rather than inventing Java clip epsilon.
++fn voxel_intersection(from:V,to:V,at:IVec3)->Option<bool>{
++    let mins=[at.x as f64,at.y as f64,at.z as f64];
++    let mut lo=0f64;let mut hi=1f64;let mut boundary=false;
++    for i in 0..3{
++        let d=to[i]-from[i];
++        if d==0.{
++            if from[i]<mins[i]||from[i]>mins[i]+1.{return Some(false);}
++            if from[i]==mins[i]||from[i]==mins[i]+1.{boundary=true;}
++        }else{
++            let x=(mins[i]-from[i])/d;let y=(mins[i]+1.-from[i])/d;
++            lo=lo.max(x.min(y));hi=hi.min(x.max(y));
++            if hi<lo{return Some(false);}
++        }
++    }
++    if boundary||(hi-lo).abs()<1e-10||lo<=1e-10||hi>=1.-1e-10{return None;}
++    Some(true)
++}
++fn clear_ray(w:&World,a:V,b:V)->Option<bool>{
++    let mut hits=false;let mut boundary=false;
++    cell_box(w,a,b,|p,id|{
++        if !supported(id){return None;}
++        if id!=AIR{match voxel_intersection(a,b,p){Some(true)=>hits=true,Some(false)=>{},None=>boundary=true}}
++        Some(())
++    })?;
++    if hits{Some(false)}else if boundary{None}else{Some(true)}
++}
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub(super) struct Exposure { pub clear:u16,pub samples:u16 }
++fn exposure(w:&World,center:V,min:V,max:V)->Option<Exposure>{
++    if !finite(center)||!finite(min)||!finite(max){return None;}
++    let extent=[0,1,2].map(|i|max[i]-min[i]);
++    if extent.iter().any(|x|*x<=0.||*x>2.){return None;}
++    let step=extent.map(|x|1./(2.*x+1.));
++    let off=[(1.-(1./step[0]).floor()*step[0])*0.5,0.,(1.-(1./step[2]).floor()*step[2])*0.5];
++    let mut out=Exposure{clear:0,samples:0};let mut x=0.;
++    while x<=1.{let mut y=0.;while y<=1.{let mut z=0.;while z<=1.{
++        let xyz=[x,y,z];let point=[0,1,2].map(|i|min[i]+xyz[i]*extent[i]+off[i]);
++        out.samples+=1;if clear_ray(w,point,center)?{out.clear+=1;}
++        z+=step[2];
++    }y+=step[1];}x+=step[0];}
++    Some(out)
++}
++use crate::player_wind_charge_qa as w;
++use crate::wind_charge_room::{self as room,SEED,ROOM};
++const MARK:IVec3=IVec3::new(3,159,3);
++const FLOOR:IVec3=IVec3::new(8,159,8);
++struct Scratch(std::path::PathBuf);
++impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++#[derive(Clone,Copy,Debug,PartialEq)]
++struct Proof{center:V,seen:Exposure,delta:V,feet:Vec3}
++fn proof(app:&App,center:V)->Option<Proof>{
++    if app.survival.mode!=GameMode::Survival||app.survival.is_dead()||app.player.seated||app.player.sneaking||app.player.gliding||app.player.in_water||app.player.flying
++        ||!app.mobs.is_empty()||app.endgame.boss.is_some()||app.wither.is_some()||!app.endgame.projectiles.is_empty()
++        ||!app.drops.is_empty()||!app.orbs.is_empty()||!app.world.armor_stands().is_empty()||!app.world.paintings().is_empty()||!app.world.item_frames().is_empty()
++        ||!app.horses.records().is_empty()||app.boats.records().len()!=0||app.carts.records().len()!=0||app.cod.records().next().is_some()
++        ||!app.endgame.shulkers.guards.is_empty()||!app.endgame.shulkers.bolts.is_empty(){return None;}
++    geometry(&app.world,app.player.pos,center)
++}
++fn geometry(world:&World,pos:Vec3,center:V)->Option<Proof>{
++    // Player power1.2, max energy1.56, loss>=.225/step. ±4 covers
++    // every possible selected block. Reject any trigger, non-full shape.
++    cell_box(world,center.map(|v|v-4.),center.map(|v|v+4.),|_,id|supported(id).then_some(()))?;
++    let feet=xyz(pos);let hw=f64::from(crate::physics::PLAYER_HALF_WIDTH);
++    let seen=exposure(world,center,[feet[0]-hw,feet[1],feet[2]-hw],[feet[0]+hw,feet[1]+f64::from(crate::physics::PLAYER_HEIGHT),feet[2]+hw])?;
++    let delta=w::blast_delta(center,feet,f64::from(pos.y+crate::physics::EYE_HEIGHT),seen.clear,seen.samples,false,0.)?;
++    Some(Proof{center,seen,delta,feet:pos})
++}
++fn owner_observe(f:&mut w::Flight,player:crate::math::Aabb){
++    f.has_been_shot=true;
++    if !f.left_owner{
++        let next=std::array::from_fn::<_,3,_>(|i|f.position[i]+f.velocity[i]);
++        let min=[f64::from(player.min.x),f64::from(player.min.y),f64::from(player.min.z)];
++        let max=[f64::from(player.max.x),f64::from(player.max.y),f64::from(player.max.z)];
++        f.left_owner=(0..3).any(|i|{
++            let (lo,hi)=if i==1{(-w::AABB_Y_OFFSET,w::SIZE-w::AABB_Y_OFFSET)}else{(-w::SIZE/2.,w::SIZE/2.)};
++            f.position[i].min(next[i])+lo-1.>=max[i]||f.position[i].max(next[i])+hi+1.<=min[i]
++        });
++    }
++}
++fn step_contact(app:&App,f:w::Flight)->Option<Option<V>>{step_contact_world(&app.world,f)}
++fn step_contact_world(world:&World,f:w::Flight)->Option<Option<V>>{
++    // This deliberately narrow route has no other targets, and the
++    // player's owner/vehicle exclusion must still hold on contact.
++    if f.can_hit(true,false,false,true){return None;}
++    let o=Vec3::new(f.position[0]as f32,f.position[1]as f32,f.position[2]as f32);
++    let v=Vec3::new(f.velocity[0]as f32,f.velocity[1]as f32,f.velocity[2]as f32);
++    if v.x.abs()>0.12||v.z.abs()>0.12||v.y>=-1.4||!world.is_resident(o.block_pos())||!world.is_resident((o+v).block_pos()){return None;}
++    let Some(hit)=crate::raycast::raycast_collision(world,o,v.normalized(),v.length())else{return Some(None);};
++    if hit.block!=FLOOR||hit.normal!=IVec3::new(0,1,0)||hit.id!=STONE{return None;}
++    let t=(160.-f.position[1])/f.velocity[1];if !(0.0..=1.0).contains(&t){return None;}
++    let h=[f.position[0]+t*f.velocity[0],160.,f.position[2]+t*f.velocity[2]];
++    if !(8.000001..8.999999).contains(&h[0])||!(8.000001..8.999999).contains(&h[2]){return None;}
++    Some(Some(w::block_center(h,[0,1,0])?))
++}
++
++// Bounded QA rays: full-cube resident air/stone/diamond, f64
++// face contact. Edge/corner ties and unsupported non-full shapes refuse
++// before debit. The legacy downward route above stays available to WCH1.
++const AIM_TICKS:usize=16;
++fn aim_domain(p:V)->bool{finite(p)&&(2.0..=14.0).contains(&p[0])&&(155.0..=185.0).contains(&p[1])&&(2.0..=14.0).contains(&p[2])}
++fn step_aim_world(world:&World,f:w::Flight,owner:Vec3)->Option<Option<V>>{
++    let o=f.position;let v=f.velocity;let end=std::array::from_fn::<_,3,_>(|i|o[i]+v[i]);
++    // Launch retains triangular per-axis spread without renormalization.
++    let spread=3f64.sqrt()*crate::pearl_kinematics::TRIANGLE_SCALE;let speed=norm(v);
++    if !aim_domain(o)||!aim_domain(end)||!(1.5*(1.-spread)..=1.5*(1.+spread)).contains(&speed){return None;}
++    // Owner may become hittable only after leaving its swept inflated box.
++    // The admitted stationary owner is excluded; after left_owner require
++    // conservative disjoint swept bounds rather than inventing a direct hit.
++    if f.left_owner{let bb=Player::new(owner).aabb();let lo=xyz(bb.min);let hi=xyz(bb.max);
++        if !(0..3).any(|i|o[i].max(end[i])+0.5<lo[i]||o[i].min(end[i])-0.5>hi[i]){return None;}
++    }
++    cell_box(world,o,end,|_,id|supported(id).then_some(()))?;
++    // Check exact earliest full cube before relying on the f32 world ray.
++    let mut earliest=1.0f64;let mut first=None;
++    cell_box(world,o,end,|pos,id|{
++        if id==AIR{return Some(());}let min=[pos.x,pos.y,pos.z].map(f64::from);
++        let mut entry=0.0f64;let mut exit=1.0f64;
++        for i in 0..3{if v[i]==0.{if o[i]<min[i]||o[i]>min[i]+1.{return Some(());}}
++            else{let a=(min[i]-o[i])/v[i];let b=(min[i]+1.-o[i])/v[i];entry=entry.max(a.min(b));exit=exit.min(a.max(b));}}
++        if entry<=exit&&entry<=1.&&exit>=0.{if first.is_none()||entry<earliest{earliest=entry;first=Some(pos);}else if entry==earliest{return None;}}
++        Some(())
++    })?;
++    let ov=Vec3::new(o[0]as f32,o[1]as f32,o[2]as f32);let vv=Vec3::new(v[0]as f32,v[1]as f32,v[2]as f32);
++    let Some(hit)=crate::raycast::raycast_collision(world,ov,vv.normalized(),vv.length())else{return first.is_none().then_some(None);};
++    if !matches!(hit.id,STONE|DIAMOND_BLOCK){return None;}
++    let face=[hit.normal.x,hit.normal.y,hit.normal.z];let axis=(0..3).find(|i|face[*i]!=0)?;
++    if face.iter().map(|n|n.abs()).sum::<i32>()!=1||v[axis]*f64::from(face[axis])>=0.{return None;}
++    let cell=[hit.block.x,hit.block.y,hit.block.z].map(f64::from);
++    let plane=cell[axis]+if face[axis]>0{1.}else{0.};
++    let t=(plane-o[axis])/v[axis];if !(0.0..=1.0).contains(&t){return None;}
++    let p=std::array::from_fn::<_,3,_>(|i|o[i]+t*v[i]);
++    if (0..3).any(|i|i!=axis&&(p[i]<=cell[i]+1e-6||p[i]>=cell[i]+1.-1e-6)){return None;}
++    if first!=Some(hit.block)||(earliest-t).abs()>1e-10{return None;}
++    Some(Some(w::block_center(p,face.map(|x|x as i8))?))
++}
++fn aim_terminal(world:&World,mut f:w::Flight,feet:Vec3)->Option<Proof>{
++    for _ in 0..AIM_TICKS{owner_observe(&mut f,Player::new(feet).aabb());match step_aim_world(world,f,feet)?{
++        Some(c)=>return geometry(world,feet,c),None=>f.advance_clear(),
++    }}None
++}
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub(super) struct AirPose{pub(super) pos:Vec3,pub(super) peak:f32,pub(super) grounded:bool,pub(super) was_grounded:bool,pub(super) knockback:Vec3}
++pub(super) const CARRY_CHEST:IVec3=IVec3::new(13,160,8);
++pub(super) struct Trial{
++    root:PathBuf,flight:Option<w::Flight>,plan:Option<Proof>,fall:Option<w::FallContext>,
++    landed:Option<Vec3>,last_center:Option<V>,launch_look:Option<V>,cooldown:u8,
++    bursts:u8,clock:f64,archived:Option<Vec<u8>>,pub(super) motion:Vec3,pub(super) air_pose:Option<AirPose>,
++    carried_drops:Vec<(u16,DroppedItem)>,carried_chest:Vec<(u8,u8)>,lost:u8,
++    pub(super) aim_origin:Option<Vec3>,aim_resolved:bool,
++}
++impl Trial{
++    fn new(root:PathBuf)->Self{Self{root,flight:None,plan:None,fall:None,landed:None,last_center:None,launch_look:None,cooldown:0,bursts:0,clock:0.,archived:None,motion:Vec3::ZERO,air_pose:None,carried_drops:Vec::new(),carried_chest:Vec::new(),lost:0,aim_origin:None,aim_resolved:false}}
++    fn bound(&self,a:&App)->bool{
++        a.current_world.as_ref().is_some_and(|e|room::matches(&e.save_path))
++            &&a.world.seed==SEED&&a.world.dimension==Dimension::Overworld&&a.world.is_resident(MARK)&&a.world.get_block(MARK)==DIAMOND_BLOCK
++            &&a.world.is_resident(FLOOR)&&a.world.get_block(FLOOR)==STONE&&a.screen==ShellScreen::Playing&&a.survival.mode==GameMode::Survival
++    }
++    fn samples(&self)->[f64;6]{
++        // Original deterministic QA draws, not Java RNG sequence. The
++        // triangular transform itself is shared with the existing Pearl.
++        let mut x=SEED^u64::from(self.bursts).wrapping_mul(0x9e3779b97f4a7c15);
++        std::array::from_fn(|_|{x=x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);(x>>11)as f64/(1u64<<53)as f64})
++    }
++    fn use_charge(&mut self,a:&mut App)->bool{
++        if !self.bound(a)||self.flight.is_some()||self.fall.as_ref().is_some_and(|c|c.ignoring)||self.cooldown!=0
++            ||a.player.vel!=Vec3::ZERO||!a.player.on_ground||!archive::ground_supported(&a.world,a.player.pos)
++            ||!a.held_stack().is_some_and(room::plain){return false;}
++        let feet=a.player.pos;let look=xyz(a.player.look_dir());
++        let Some(p)=crate::pearl_kinematics::Flight::launch(xyz(a.player.eye()),look,self.samples(),[0.;3],true)else{return false;};
++        let f=w::Flight{owner:31,position:p.position,velocity:p.motion,left_owner:false,has_been_shot:false,no_deflect:w::NO_DEFLECT_TICKS};
++        let Some(terminal)=aim_terminal(&a.world,f,feet)else{return false;};
++        if proof(a,terminal.center)!=Some(terminal){return false;}
++        if !a.survival.inventory.consume_from(a.survival.inventory.selected,1){return false;}
++        self.flight=Some(f);self.plan=Some(terminal);self.launch_look=Some(look);self.aim_origin=Some(feet);self.aim_resolved=false;
++        self.last_center=None;self.landed=None;self.air_pose=None;self.cooldown=10;true
++    }
++    fn rollback_unsupported_aim(&mut self,a:&mut App){
++        if self.flight.is_none()||self.aim_origin.is_none(){return;}
++        let stack=ItemStack::new(&a.items,room::ITEM,1);
++        if let Some(left)=a.survival.inventory.add(stack,&a.items){a.drops.push(DroppedItem::new(left,a.player.pos+Vec3::new(0.,0.6,0.),Vec3::ZERO));}
++        self.flight=None;self.plan=None;self.launch_look=None;self.aim_origin=None;self.cooldown=0;
++    }
++    fn tick(&mut self,a:&mut App,dt:f32){
++        if !self.bound(a)||!dt.is_finite()||dt<=0.{return;}
++        self.clock+=f64::from(dt.min(0.25));
++        while self.clock+1e-8>=0.05{
++            self.clock=(self.clock-0.05).max(0.);self.cooldown=self.cooldown.saturating_sub(1);
++            if let Some(c)=self.fall.as_mut(){c.tick();}
++            let Some(mut f)=self.flight else{continue;};
++            if let Some(feet)=self.aim_origin{if a.player.pos!=feet||a.player.vel!=Vec3::ZERO||!a.player.on_ground{
++                self.rollback_unsupported_aim(a);continue;}}
++            owner_observe(&mut f,a.player.aabb());
++            let contact=if let Some(feet)=self.aim_origin{step_aim_world(&a.world,f,feet)}else{step_contact(a,f)};
++            match contact{
++                Some(None)=>{f.advance_clear();self.flight=Some(f);}
++                Some(Some(center))=>{
++                    let Some(p)=self.plan else{continue;};
++                    if proof(a,center)!=Some(p)||p.center!=center{self.rollback_unsupported_aim(a);continue;}
++                    let c=if p.delta!=[0.;3]{w::FallContext::verified_install(xyz(a.player.pos))}else{None};
++                    let d=p.delta;a.player.vel=a.player.vel+Vec3::new(d[0]as f32,d[1]as f32,d[2]as f32)*20.;
++                    a.player.knockback.x+=d[0]as f32*20.;a.player.knockback.z+=d[2]as f32*20.;
++                    self.aim_resolved=self.aim_origin.is_some()&&c.is_some();self.aim_origin=None;
++                    self.fall=c;self.flight=None;self.plan=None;self.launch_look=None;self.last_center=c.map(|_|center);self.bursts+=1;
++                }
++                None=>{self.rollback_unsupported_aim(a);}
++            }
++        }
++    }
++}
++impl App{
++    pub(super) fn wind_room_use(&mut self,initial:bool)->bool{
++        if !self.held_stack().is_some_and(|s|s.item==room::ITEM){return false;}
++        if initial{if let Some(mut t)=self.wind_charge_room.take(){t.use_charge(self);self.wind_charge_room=Some(t);}}
++        true
++    }
++    pub(super) fn wind_room_tick(&mut self,dt:f32){if let Some(mut t)=self.wind_charge_room.take(){t.tick(self,dt);self.wind_charge_room=Some(t);}}
++
++    pub(super) fn wind_room_before_save(&mut self){
++        if let Some(mut t)=self.wind_charge_room.take(){
++            if let (Some(f),Some(feet))=(t.flight,t.aim_origin){
++                if aim_terminal(&self.world,f,feet)!=t.plan||t.plan.is_none_or(|p|proof(self,p.center)!=Some(p)){
++                    t.rollback_unsupported_aim(self);
++                }
++            }
++            self.wind_charge_room=Some(t);
++        }
++        self.wind_room_capture_pose();
++    }
++    pub(super) fn wind_room_capture_pose(&mut self){
++        if let Some(mut t)=self.wind_charge_room.take(){
++            if t.aim_origin.is_some_and(|feet|self.player.pos!=feet||self.player.vel!=Vec3::ZERO||!self.player.on_ground){t.rollback_unsupported_aim(self);}
++            if t.flight.is_none(){
++                t.air_pose=Some(AirPose{pos:self.player.pos,peak:self.fall_peak_y,grounded:self.player.on_ground,was_grounded:self.was_on_ground,knockback:self.player.knockback});
++            }else{t.air_pose=None;}
++            self.wind_charge_room=Some(t);
++        }
++    }
++    pub(super) fn wind_room_landing_damage(&mut self,distance:f32,eligible:bool)->Option<f32>{
++        if !eligible||!distance.is_finite()||distance<0.||self.survival.armor.iter().any(Option::is_some)
++            ||self.survival.absorption()!=0.||self.survival.effects.iter().next().is_some()||!self.player.on_ground
++            ||self.player.flying||self.player.seated||self.player.gliding||self.player.in_water||self.player.in_lava
++            ||self.player.on_ladder||self.player.on_scaffold||self.player.on_honey_slide{return None;}
++        if !archive::ground_supported(&self.world,self.player.pos){return None;}
++        let mut t=self.wind_charge_room.take()?;
++        let result=if t.bound(self)&&t.flight.is_none(){
++            t.fall.as_mut().filter(|c|c.ignoring).and_then(|c|c.fall_distance(distance,f64::from(self.player.pos.y),false)).and_then(w::plain_stone_fall_damage)
++        }else{None};
++        if let Some(damage)=result{
++            if let Some(c)=t.fall.as_mut(){c.on_actual_fall_damage(damage>0.);}
++            if t.fall.is_some_and(|c|!c.ignoring){t.fall=None;t.last_center=None;t.air_pose=None;t.aim_resolved=false;}
++            t.landed=Some(self.player.pos);
++        }
++        self.wind_charge_room=Some(t);result
++    }
++    pub(super) fn wind_room_count_drop_inventory(&self)->Option<u16>{
++        self.wind_charge_room.as_ref().map(|_|self.survival.inventory.slots.iter().flatten().filter(|s|s.item==room::ITEM).map(|s|u16::from(s.count)).sum::<u16>()
++            + self.drops.iter().filter(|d|d.stack.item==room::ITEM).map(|d|u16::from(d.stack.count)).sum::<u16>())
++    }
++    pub(super) fn wind_room_track_drop_expiry(&mut self,before:Option<u16>){
++        let Some((before,after))=before.zip(self.wind_room_count_drop_inventory())else{return;};
++        if let Some(t)=self.wind_charge_room.as_mut(){if after<before{t.lost=t.lost.saturating_add((before-after).min(255)as u8);}}
++    }
++    pub(super) fn wind_room_register(&mut self,path:Option<&Path>){
++        self.recipes.retain(|r|r.output!=room::ITEM);
++        if self.items.configure_wind_room(path){if let Some(r)=room::recipe(){self.recipes.push(r);}}
++    }
++}
++#[path="wind_charge_room_archive.rs"]
++mod archive;
++
++#[cfg(test)]
++mod tests{
++use super::*;
++fn center((l,b,r,t):crate::hud::Rect)->(f32,f32){((l+r)*0.5,(b+t)*0.5)}
++#[test]
++fn wind_charge_real_inventory_craft_throw_reopen(){
++    let root=std::env::temp_dir().join(format!("tc-wind-g31-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    struct Cleanup(PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++    let _cleanup=Cleanup(root.clone());let local=room::synthetic_local(&root);let _scope=room::Scope::enter(&root,&local).unwrap();
++    run_real_inventory(&root);
++}
++#[test]
++fn wind_charge_actual_bounded_aim_six_faces(){
++    let root=std::env::temp_dir().join(format!("tc-wind-aim-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    let _cleanup=Scratch(root.clone());let local=room::synthetic_local(&root);let _scope=room::Scope::enter(&root,&local).unwrap();
++    run_aim(&root);
++}
++pub(super) fn run_aim(root:&Path){
++    let dir=root.join("mundos").join(room::ROOM);let path=dir.join(crate::shell::WORLD_SAVE_FILE);
++    let entry=WorldEntry{name:"QA mira carga de vento".into(),slug:room::ROOM.into(),dir,save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
++    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(SEED);a.base_seed=SEED;a.inactive.clear();a.eco=None;
++    a.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
++    for x in 3..=13{for z in 3..=13{a.world.set_block_quiet(IVec3::new(x,159,z),STONE);}}
++    for x in 5..=11{for z in 5..=11{
++        a.world.set_block_quiet(IVec3::new(x,166,z),STONE);
++        if x==5||x==11||z==5||z==11{for y in 160..166{a.world.set_block_quiet(IVec3::new(x,y,z),STONE);}}
++    }}
++    a.world.set_block_quiet(MARK,DIAMOND_BLOCK);a.player=Player::new(Vec3::new(8.5,160.,8.5));a.spawn=a.player.pos;a.player.on_ground=true;
++    a.screen=ShellScreen::Playing;a.survival=SurvivalState::new();a.mobs.clear();a.endgame.boss=None;a.wither=None;a.current_world=Some(entry.clone());
++    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_BREEZE_ROD,1));
++    assert!(a.save_game(),"{}",a.error_message);let base=std::fs::read(&path).unwrap();let source=archive::legacy_balance_fixture(&root,&base);
++    let open=|a:&mut App|{a.wind_menu_open_for_test(entry.clone());assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);};
++    let mut hits=0;let mut pushes=0;let mut no_push=0;let mut reopens=0;
++    let cases=[(0.,-1.54,1,160.25),(0.,1.54,1,165.75),(0.,0.,2,6.25),
++        (std::f32::consts::PI,0.,2,10.75),(-std::f32::consts::FRAC_PI_2,0.,0,10.75),(std::f32::consts::FRAC_PI_2,0.,0,6.25),(0.45,-0.20,2,6.25),(-1.2,0.22,0,10.75)];
++    for (yaw,pitch,axis,face) in cases{
++        drop(a);std::fs::write(&path,&source).unwrap();a=Box::new(App::build(AudioEngine::silent_for_test));open(&mut a);
++        assert!(archive::ground_supported(&a.world,a.player.pos));a.player.on_ground=true;a.was_on_ground=true;
++        a.player.yaw=yaw;a.player.pitch=pitch;a.survival.inventory.selected=1;
++        a.use_right(true);assert_eq!(a.survival.inventory.slots[1].unwrap().count,3,"aim yaw={yaw} pitch={pitch}");
++        let plan=a.wind_charge_room.as_ref().unwrap().plan.unwrap();assert!((plan.center[axis]-face).abs()<1e-8,"plan {:?}",plan.center);
++        a.tick_projectiles(0.05,true);
++        if a.wind_charge_room.as_ref().unwrap().flight.is_some(){
++            a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);open(&mut a);
++            assert_eq!(a.survival.inventory.slots[1].unwrap().count,3);reopens+=1;
++        }
++        for _ in 0..AIM_TICKS{if a.wind_charge_room.as_ref().unwrap().flight.is_none(){break;}a.tick_projectiles(0.05,true);}
++        assert_eq!(a.wind_charge_room.as_ref().unwrap().bursts,1);assert_eq!(a.survival.inventory.slots[1].unwrap().count,3);
++        assert_eq!(a.player.vel,Vec3::new(plan.delta[0]as f32,plan.delta[1]as f32,plan.delta[2]as f32)*20.);
++        if plan.delta==[0.;3]{no_push+=1;assert!(a.wind_charge_room.as_ref().unwrap().fall.is_none());}else{pushes+=1;assert!(a.wind_charge_room.as_ref().unwrap().fall.is_some());}
++        let motion=a.player.vel;a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);open(&mut a);
++        assert_eq!(a.player.vel,motion);assert_eq!(a.survival.health,20.);hits+=1;reopens+=1;
++    }
++    assert_eq!(hits,8);assert!(pushes>0&&no_push>0);
++    // Close wall from an actual walked-to position, proving lateral
++    // impulse as well as the six face contacts from room center.
++    drop(a);std::fs::write(&path,&source).unwrap();a=Box::new(App::build(AudioEngine::silent_for_test));open(&mut a);a.player.on_ground=true;
++    let center=a.player.pos;
++    for _ in 0..6{let _=a.player.update_with_jump_event(&a.world,Vec3::new(1.,0.,0.),false,false,0.05);}
++    let _=a.player.update_with_jump_event(&a.world,Vec3::ZERO,false,false,0.05);
++    assert!(a.player.pos.x>center.x+1.&&a.player.on_ground&&a.player.vel==Vec3::ZERO);
++    a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.pitch=-0.20;a.survival.inventory.selected=1;
++    a.use_right(true);assert_eq!(a.survival.inventory.slots[1].unwrap().count,3);
++    let close=a.wind_charge_room.as_ref().unwrap().plan.unwrap();assert!(close.delta[0]<0.&&close.delta[1]>0.);
++    for _ in 0..AIM_TICKS{if a.wind_charge_room.as_ref().unwrap().flight.is_none(){break;}a.tick_projectiles(0.05,true);}
++    let v=a.player.vel;assert!(v.x<0.&&v.y>0.);assert_eq!(a.player.knockback.x,v.x);
++    a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);open(&mut a);
++    assert_eq!(a.player.vel,v);assert_eq!(a.player.knockback.x,v.x);assert_eq!(a.survival.inventory.slots[1].unwrap().count,3);
++    reopens+=1;
++    // Unsupported shape inside the ray/possible trigger region: no debit.
++    drop(a);std::fs::write(&path,&source).unwrap();a=Box::new(App::build(AudioEngine::silent_for_test));open(&mut a);
++    a.player.on_ground=true;a.player.yaw=0.;a.player.pitch=0.;a.survival.inventory.selected=1;
++    let trigger=IVec3::new(8,161,7);a.world.set_block_quiet(trigger,crate::block::LEVER_OFF);
++    a.use_right(true);assert_eq!(a.survival.inventory.slots[1].unwrap().count,4);assert!(a.wind_charge_room.as_ref().unwrap().flight.is_none());
++    a.world.set_block_quiet(trigger,AIR);
++    a.use_right(true);assert_eq!(a.survival.inventory.slots[1].unwrap().count,3);
++    // Change in certified flight domain before contact is rolled back once,
++    // no fabricated terminal hit or lost charge.
++    a.world.set_block_quiet(trigger,crate::block::LEVER_OFF);a.tick_projectiles(0.05,true);
++    assert!(a.wind_charge_room.as_ref().unwrap().flight.is_none());assert_eq!(a.survival.inventory.slots[1].unwrap().count,4);
++    a.tick_projectiles(0.05,true);assert_eq!(a.survival.inventory.slots[1].unwrap().count,4);assert_eq!(a.wind_charge_room.as_ref().unwrap().bursts,0);
++    a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);open(&mut a);assert_eq!(a.survival.inventory.slots[1].unwrap().count,4);
++    // A stationary shot whose player moves before contact leaves the
++    // certified owner path. Real walking physics, then save's rollback.
++    a.world.set_block_quiet(trigger,AIR);a.player.on_ground=true;a.player.yaw=0.;a.player.pitch=0.;a.survival.inventory.selected=1;
++    a.use_right(true);assert_eq!(a.survival.inventory.slots[1].unwrap().count,3);
++    let before=a.player.pos;let _=a.player.update_with_jump_event(&a.world,Vec3::new(1.,0.,0.),false,false,0.05);
++    assert_ne!(a.player.pos,before);a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);open(&mut a);
++    assert_eq!(a.survival.inventory.slots[1].unwrap().count,4);assert!(a.wind_charge_room.as_ref().unwrap().flight.is_none());assert_ne!(a.player.pos,before);
++    // Exact legacy private WCH1 with an already advanced live projectile,
++    // not only the empty typed stock migration. Resolve original trajectory
++    // unchanged, then rewrite with real Item2144 rows.
++    drop(a);
++    let legacy_flight=archive::legacy_live_fixture(&root,&base);
++    std::fs::write(&path,&legacy_flight).unwrap();
++    a=Box::new(App::build(AudioEngine::silent_for_test));open(&mut a);
++    assert_eq!(a.survival.inventory.slots[1].unwrap().count,3);assert!(a.wind_charge_room.as_ref().unwrap().aim_origin.is_none());
++    assert_eq!(a.wind_charge_room.as_ref().unwrap().flight.unwrap().no_deflect,5);
++    a.tick_projectiles(0.05,true);
++    assert!(a.wind_charge_room.as_ref().unwrap().flight.is_none());assert_eq!(a.wind_charge_room.as_ref().unwrap().bursts,1);assert!(a.player.vel.y>20.);
++    let old_velocity=a.player.vel;a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);open(&mut a);
++    assert_eq!(a.player.vel,old_velocity);assert_eq!(a.survival.inventory.slots[1].unwrap().count,3);assert_eq!(a.survival.health,20.);
++    println!("WIND_CHARGE_LEGACY_LIVE_MIGRATION_OK exact_old_flight=1 impact1=1 stock3=1 no_duplicate=1 reopen1=1");
++    println!("WIND_CHARGE_AIM_SIX_FACES_OK actual_faces6=1 oblique2=1 walked_close_horizontal1=1 pushed={pushes} no_push={no_push} reopens={reopens} unsupported_pre_debit=1 changed_domain_refund1=1 moved_save_refund1=1 no_duplicate1=1");
++}
++pub(super) fn run_prepared_stage(root:&Path){
++    let dir=root.join("mundos").join(room::ROOM);let path=dir.join(crate::shell::WORLD_SAVE_FILE);
++    let entry=WorldEntry{name:"QA Carga de vento".into(),slug:room::ROOM.into(),dir,save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
++    let original=std::fs::read(&path).unwrap();assert!(save::game_from_bytes(&original).is_ok());
++    let mut a=Box::new(App::build(AudioEngine::silent_for_test));
++    let open=|a:&mut App|{a.wind_menu_open_for_test(entry.clone());assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);};
++    open(&mut a);assert_eq!(a.player.pos,Vec3::new(8.5,160.,8.5));assert!(a.wind_scope_active());
++    a.update(0.05);assert!(a.player.on_ground);assert!(a.mobs.is_empty()&&a.horses.records().is_empty()&&a.cod.records().next().is_none());
++    a.open_ui(2,2);let layout=crate::hud::java_inventory_layout(1280,720);
++    a.mouse_ndc=center(layout.inventory[0]);a.personal_inventory_click(&layout,false);
++    a.mouse_ndc=center(layout.craft[0]);a.personal_inventory_click(&layout,true);
++    a.mouse_ndc=center(layout.inventory[0]);a.personal_inventory_click(&layout,false);
++    a.mouse_ndc=center(layout.output);a.personal_inventory_click(&layout,false);
++    a.mouse_ndc=center(layout.inventory[1]);a.personal_inventory_click(&layout,false);a.close_ui();
++    assert_eq!(a.survival.inventory.slots[1].unwrap().count,4);assert_eq!(a.survival.inventory.slots[0].unwrap().count,1);
++    // Actual input ray through the native stage window, from spawn and an
++    // empty hand; no test shortcut opening a remote chest.
++    a.survival.inventory.selected=2;a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.pitch=-0.16;
++    a.use_right(true);assert_eq!(a.chest_open,Some(CARRY_CHEST),"real window ray");
++    let (l,_)=a.chest_layout_for(false);a.mouse_ndc=center(l.inventory[1]);a.chest_click(CARRY_CHEST,false);
++    a.mouse_ndc=center(l.chest[4]);a.chest_click(CARRY_CHEST,true);
++    a.mouse_ndc=center(l.inventory[1]);a.chest_click(CARRY_CHEST,false);a.close_ui();
++    assert_eq!(a.chests[&CARRY_CHEST].slots[4].unwrap().count,1);assert_eq!(a.survival.inventory.slots[1].unwrap().count,3);
++    a.survival.inventory.selected=1;a.player.pitch=-1.54;a.player.yaw=0.;a.use_right(true);assert_eq!(a.survival.inventory.slots[1].unwrap().count,2);
++    for _ in 0..AIM_TICKS{if a.wind_charge_room.as_ref().unwrap().flight.is_none(){break;}a.tick_projectiles(0.05,true);}
++    assert_eq!(a.wind_charge_room.as_ref().unwrap().bursts,1);assert!(a.player.vel.y>20.);
++    let v=a.player.vel;a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);open(&mut a);
++    assert_eq!(a.survival.inventory.slots[1].unwrap().count,2);assert_eq!(a.chests[&CARRY_CHEST].slots[4].unwrap().count,1);assert_eq!(a.player.vel,v);
++    assert_eq!(a.survival.health,20.);
++    println!("WIND_CHARGE_PREPARED_APP_OK native_spawn=1 natural_off=1 inventory_ui4=1 actual_chest_ray1=1 chest1=1 floor_impulse1=1 stock2=1 real_reopen1=1");
++}
++pub(super) fn run_real_inventory(root:&Path){
++    let dir=root.join("mundos").join(room::ROOM);let path=dir.join(crate::shell::WORLD_SAVE_FILE);
++    let entry=WorldEntry{name:"QA carga de vento".into(),slug:room::ROOM.into(),dir,save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
++    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(SEED);a.base_seed=SEED;a.inactive.clear();a.eco=None;
++    a.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
++    a.world.set_block_quiet(MARK,DIAMOND_BLOCK);
++    for x in 4..=12{for z in 4..=12{a.world.set_block_quiet(IVec3::new(x,159,z),STONE);}}
++    a.world.set_block_quiet(FLOOR,STONE);a.world.set_block_quiet(IVec3::new(13,159,8),STONE);a.world.set_block_quiet(CARRY_CHEST,crate::block::CHEST);
++    a.player=Player::new(Vec3::new(8.5,160.,8.5));a.spawn=a.player.pos;a.player.on_ground=true;a.player.pitch=-1.54;
++    a.screen=ShellScreen::Playing;a.survival=SurvivalState::new();a.mobs.clear();a.endgame.boss=None;a.wither=None;
++    a.current_world=Some(entry.clone());a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_BREEZE_ROD,2));
++    assert!(a.save_game(),"{}",a.error_message);let orig=std::fs::read(&path).unwrap();assert!(save::game_from_bytes(&orig).is_ok());
++    let open=|a:&mut App|{a.wind_menu_open_for_test(entry.clone());assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);assert!(a.wind_charge_room.is_some());assert!(a.items.get(room::ITEM).is_some());};
++    open(&mut a);
++    a.open_ui(2,2);let layout=crate::hud::java_inventory_layout(1280,720);
++    a.mouse_ndc=center(layout.inventory[0]);a.personal_inventory_click(&layout,false);
++    assert_eq!(a.cursor_stack.unwrap().count,2);
++    a.mouse_ndc=center(layout.craft[0]);a.personal_inventory_click(&layout,true);
++    assert_eq!(a.craft_grid.cells[0].unwrap().count,1);assert_eq!(a.cursor_stack.unwrap().count,1);
++    a.mouse_ndc=center(layout.inventory[0]);a.personal_inventory_click(&layout,false);
++    assert_eq!(a.craft_grid.preview(&a.recipes,&a.items).unwrap().count,4);
++    a.mouse_ndc=center(layout.output);a.personal_inventory_click(&layout,false);
++    assert_eq!(a.cursor_stack.unwrap().item,room::ITEM);assert_eq!(a.cursor_stack.unwrap().count,4);assert!(a.craft_grid.cells.iter().all(Option::is_none));
++    a.mouse_ndc=center(layout.inventory[1]);a.personal_inventory_click(&layout,false);
++    a.close_ui();assert!(a.cursor_stack.is_none());assert_eq!(a.survival.inventory.slots[0].unwrap().count,1);
++    let held=|a:&App|a.survival.inventory.slots[1].unwrap().count;
++    assert_eq!(held(&a),4);
++    // Actual chest click transfers exactly one real charge. Q drops one
++    // from the selected real stack; two ordinary records bracket it.
++    a.open_chest(CARRY_CHEST);assert_eq!(a.chest_open,Some(CARRY_CHEST));
++    let (chest_layout,_)=a.chest_layout_for(false);
++    a.mouse_ndc=center(chest_layout.inventory[1]);a.chest_click(CARRY_CHEST,false);
++    a.mouse_ndc=center(chest_layout.chest[4]);a.chest_click(CARRY_CHEST,true);
++    a.mouse_ndc=center(chest_layout.inventory[1]);a.chest_click(CARRY_CHEST,false);
++    a.close_ui();assert_eq!(held(&a),3);assert_eq!(a.chests[&CARRY_CHEST].slots[4].unwrap().count,1);
++    // use stone instead of a rod: rod conservation counts only the original two.
++    let ordinary=ItemStack::new(&a.items,crate::item::ItemId(crate::block::STONE.0),1);
++    let d1=DroppedItem::new(ordinary,Vec3::new(2.5,160.15,2.5),Vec3::ZERO);
++    let d2=DroppedItem::new(ordinary,Vec3::new(3.5,160.15,2.5),Vec3::ZERO);
++    a.drops.push(d1);a.survival.inventory.selected=1;a.drop_key();assert_eq!(held(&a),2);
++    assert_eq!(a.drops[1].stack.item,room::ITEM);let wind_drop=a.drops[1];a.drops.push(d2);
++    a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
++    let carrier=std::fs::read(&path).unwrap();let(raw,_)=archive::inspect_fixture(&carrier);let raw=save::game_from_bytes(raw).unwrap();
++    assert_eq!(raw.world.drop_records(),&[d1,d2]);assert!(raw.chests[&CARRY_CHEST].slots[4].is_none());
++    for bad in archive::forged_carry_cases(&carrier){std::fs::write(&path,&bad).unwrap();assert!(Trial::read(&path).is_err());assert_eq!(std::fs::read(&path).unwrap(),bad);}
++    std::fs::write(&path,&carrier).unwrap();
++    open(&mut a);assert_eq!(a.drops,vec![d1,wind_drop,d2]);assert_eq!(held(&a),2);assert_eq!(a.chests[&CARRY_CHEST].slots[4].unwrap().count,1);
++    for _ in 0..40{a.tick_dropped_items(0.05);if a.drops.iter().all(|d|d.stack.item!=room::ITEM){break;}}
++    assert_eq!(held(&a),3);assert!(a.drops.iter().all(|d|d.stack.item!=room::ITEM));
++    a.open_chest(CARRY_CHEST);let (chest_layout,_)=a.chest_layout_for(false);
++    a.mouse_ndc=center(chest_layout.chest[4]);a.chest_click(CARRY_CHEST,false);
++    a.mouse_ndc=center(chest_layout.inventory[1]);a.chest_click(CARRY_CHEST,false);a.close_ui();
++    assert_eq!(held(&a),4);assert!(a.chests[&CARRY_CHEST].slots[4].is_none());
++    // Ordinary brace controls were only for archive order; leave no falling
++    // entities during the subsequent independently scoped launch proof.
++    a.drops.clear();
++    println!("WIND_CHARGE_CARRIERS_APP_OK real_chest1=1 q_drop1=1 exact_order3=1 ordinary_inner2=1 inner_chest_empty=1 pickup1=1 chest_take1=1 inventory4=1 duplicate0=1 forged_carriers7=1");
++    a.survival.inventory.selected=1;a.player=Player::new(Vec3::new(8.5,160.,8.5));a.player.on_ground=true;a.player.pitch=-1.54;
++    a.use_right(true);assert_eq!(held(&a),3);assert!(a.wind_charge_room.as_ref().unwrap().flight.is_some());
++    a.use_right(true);assert_eq!(held(&a),3);a.tick_projectiles(0.05,true);
++    assert!(a.wind_charge_room.as_ref().unwrap().flight.unwrap().has_been_shot);
++    let reopen=|a:&mut App|{a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);let bytes=std::fs::read(&path).unwrap();assert!(bytes.starts_with(b"WCH1")&&save::game_from_bytes(&bytes).is_err());open(a);assert_eq!(held(a),3);assert_eq!(a.survival.inventory.slots[0].unwrap().count,1);};
++    reopen(&mut a);assert_eq!(a.wind_charge_room.as_ref().unwrap().cooldown,0);assert_eq!(a.wind_charge_room.as_ref().unwrap().flight.unwrap().no_deflect,5);
++    a.tick_projectiles(0.05,true);assert!(a.wind_charge_room.as_ref().unwrap().flight.is_none());assert!(a.player.vel.y>20.);assert_eq!(a.survival.health,20.);
++    let impulse=a.player.vel;reopen(&mut a);assert_eq!(a.player.vel,impulse);assert_eq!(a.wind_charge_room.as_ref().unwrap().bursts,1);assert!(a.wind_charge_room.as_ref().unwrap().fall.unwrap().ignoring);
++    // Real App update, not a teleported test pose. Preserve current
++    // movement and actual highest point, then finish collision landing.
++    a.player.on_ground=false;a.was_on_ground=false;a.fall_peak_y=a.player.pos.y;
++    for _ in 0..6{a.update(0.05);}
++    assert!(a.player.pos.y>160.5,"actual airborne position {:?}",a.player.pos);
++    let pos=a.player.pos;let vel=a.player.vel;let peak=a.fall_peak_y;
++    reopen(&mut a);assert_eq!(a.player.pos,pos);assert_eq!(a.player.vel,vel);assert_eq!(a.fall_peak_y,peak);
++    let airborne=std::fs::read(&path).unwrap();
++    for bad in archive::forged_air_cases(&airborne){
++        std::fs::write(&path,&bad).unwrap();assert!(Trial::read(&path).is_err());assert_eq!(std::fs::read(&path).unwrap(),bad);
++    }
++    std::fs::write(&path,&airborne).unwrap();
++
++    for _ in 0..160{a.update(0.05);if a.player.on_ground{break;}}
++    assert!(a.player.on_ground,"landing {:?}",a.player.pos);assert_eq!(a.survival.health,20.);
++    reopen(&mut a);assert_eq!(a.survival.health,20.);assert!(a.player.on_ground);
++    println!("WIND_CHARGE_REAL_AIR_LAND_OK moving_reopen1=1 real_collision1=1 protected_hp20=1 grounded_reopen1=1 forged_air5=1");
++    // Migration of exact old private WCH1 typed balance into a real
++    // item stack, preserving the ordinary player source and one spent rod.
++    drop(a);
++    let mut a=Box::new(App::build(AudioEngine::silent_for_test));std::fs::write(&path,&orig).unwrap();open(&mut a);
++    a.wind_charge_room=None;a.wind_room_register(None);a.survival.inventory.slots[0].as_mut().unwrap().count=1;
++    assert!(a.save_game(),"{}",a.error_message);let base=std::fs::read(&path).unwrap();
++    let legacy=archive::legacy_balance_fixture(&root,&base);assert!(save::game_from_bytes(&legacy).is_err());
++    std::fs::write(&path,&legacy).unwrap();open(&mut a);assert_eq!(held(&a),4);assert_eq!(a.survival.inventory.slots[0].unwrap().count,1);
++    assert_eq!(std::fs::read(&path).unwrap(),legacy);
++    a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
++    let migrated=std::fs::read(&path).unwrap();let (inner,state)=archive::inspect_fixture(&migrated);
++    assert!(state.unwrap().ends_with(&[b'I',1,1,4]));let raw=save::game_from_bytes(inner).unwrap().player.unwrap();
++    assert!(raw.survival.inventory.slots[1].is_none());assert_eq!(raw.survival.inventory.slots[0].unwrap().count,1);
++    open(&mut a);assert_eq!(held(&a),4);assert_eq!(a.survival.inventory.slots[0].unwrap().count,1);
++    a.survival.inventory.selected=1;a.drop_key();assert_eq!(held(&a),3);assert_eq!(a.drops.len(),1);
++    a.drops[0].age=crate::drops::DROP_LIFETIME_SECS-0.01;
++    a.tick_dropped_items(0.05);assert!(a.drops.is_empty());assert_eq!(a.wind_charge_room.as_ref().unwrap().lost,1);
++    a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);open(&mut a);
++    assert_eq!(held(&a),3);assert_eq!(a.wind_charge_room.as_ref().unwrap().lost,1);assert!(a.drops.is_empty());
++    println!("WIND_CHARGE_DROP_EXPIRY_APP_OK ordinary_ttl=1 lost1=1 stock3=1 no_return=1 reopen1=1");
++    println!("WIND_CHARGE_LEGACY_MIGRATION_APP_OK old_balance4=1 real_stack4=1 raw_inner_off=1 rod1=1 source_unchanged_before_save=1 reopen1=1 duplicate0=1");
++    println!("WIND_CHARGE_REAL_ITEM_APP_OK ui_craft4=1 rod_debit1=1 real_stack3=1 input_debit1=1 cooldown_reset1=1 flight_reopen1=1 impulse_reopen1=1 owner_excluded1=1 zero_damage1=1");
++}
++}
++
++#[cfg(all(test,feature="qa-cidade-ancestral",not(feature="qa-feather-runtime-room"),not(feature="qa-golem-repair"),not(feature="qa-omen-app"),not(feature="qa-wolf-health-care")))]
++mod auth_tests{
++use super::*;
++fn zip(entries:&[(&str,Vec<u8>)])->Vec<u8>{
++    fn u16(d:&mut Vec<u8>,n:u16){d.extend(n.to_le_bytes());}fn u32(d:&mut Vec<u8>,n:u32){d.extend(n.to_le_bytes());}
++    let mut result=Vec::new();let mut index=Vec::new();
++    for (name,data) in entries{let crc=crate::texpack::crc32(data);let n=data.len()as u32;let off=result.len()as u32;let l=name.len()as u16;
++        u32(&mut result,0x04034b50);u16(&mut result,20);for _ in 0..4{u16(&mut result,0);}u32(&mut result,crc);u32(&mut result,n);u32(&mut result,n);u16(&mut result,l);u16(&mut result,0);result.extend(name.as_bytes());result.extend(data);
++        u32(&mut index,0x02014b50);u16(&mut index,20);u16(&mut index,20);for _ in 0..4{u16(&mut index,0);}u32(&mut index,crc);u32(&mut index,n);u32(&mut index,n);u16(&mut index,l);for _ in 0..4{u16(&mut index,0);}u32(&mut index,0);u32(&mut index,off);index.extend(name.as_bytes());
++    }let offset=result.len()as u32;let n=index.len()as u32;result.extend(index);u32(&mut result,0x06054b50);u16(&mut result,0);u16(&mut result,0);u16(&mut result,entries.len()as u16);u16(&mut result,entries.len()as u16);u32(&mut result,n);u32(&mut result,offset);u16(&mut result,0);result
++}
++#[test]
++fn wind_charge_authenticated_t_process(){
++    const CHILD:&str="TECHCRAFT_TEST_WIND_G31_CHILD";const TEST:&str="render::wind_charge_room_app::auth_tests::wind_charge_authenticated_t_process";
++    if let Some(mode)=std::env::var_os(CHILD){
++        if mode!="T"{assert!(crate::launch_root::select_process().is_err());assert!(!room::active());println!("WIND_CHARGE_FOREIGN_PROCESS_REFUSED");return;}
++        let binding=crate::launch_root::select_process().unwrap();assert_eq!(binding.mode(),"T");crate::launch_root::install_process_binding(&binding).unwrap();assert!(room::initialize_runtime().unwrap());
++        // Fixture is synthetic, created by the parent process specifically
++        // for this disposable QA test executable.
++        tests::run_prepared_stage(binding.root());
++        std::fs::remove_file(binding.root().join("mundos").join(ROOM).join(crate::shell::WORLD_SAVE_FILE)).unwrap();
++        tests::run_real_inventory(binding.root());
++        std::fs::remove_file(binding.root().join("mundos").join(ROOM).join(crate::shell::WORLD_SAVE_FILE)).unwrap();
++        tests::run_aim(binding.root());
++        println!("WIND_CHARGE_AUTH_T_OK binding=1 local_jar=1 app=1 migration=1 aim=1 prepared=1");return;
++    }
++    let package=std::env::temp_dir().join(format!("tc-wind31-process-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    std::fs::create_dir(&package).unwrap();let _cleanup=Scratch(package.clone());let root=package.join("qa-end-nativo");let _=room::synthetic_local(&root);
++    for slug in ["qa-camara-da-patina","qa-cidade-do-silencio","qa-end-procedural","qa-pearl-clock","qa-mansao-nativa",ROOM]{let dir=root.join("mundos").join(slug);std::fs::create_dir_all(&dir).unwrap();for f in ["meta.cfg","mundo.dvxl","LEIA-TESTE.txt"]{std::fs::write(dir.join(f),b"fixture").unwrap();}}
++    for (name,b) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n"),("qa-pearl-root.txt","TECHCRAFT QA PEARL ROOT 1\n"),("mundos/qa-pearl-clock/qa-pearl-world.txt","TECHCRAFT QA PEARL ROOM 1\n"),("atualizador.txt","off\n")]{std::fs::write(root.join(name),b).unwrap();}
++    // Actual standalone stage then exact copied files into this synthetic
++    // process root. Attempted repeat must leave the source bytes intact.
++    let stage=package.join("prepared-wind");room::prepare_fresh_stage(&stage).unwrap();
++    let stage_save=stage.join("mundos").join(ROOM).join(crate::shell::WORLD_SAVE_FILE);
++    let bytes=std::fs::read(&stage_save).unwrap();assert!(room::prepare_fresh_stage(&stage).is_err());
++    assert_eq!(std::fs::read(&stage_save).unwrap(),bytes);
++    let manifest=crate::vanilla_data::parse_json(&std::fs::read(stage.join("wind-copy-manifest.json")).unwrap()).unwrap();
++    let files=manifest.get("files").unwrap().as_arr().unwrap();assert_eq!(files.len(),5);
++    for row in files{let p=row.get("path").unwrap().as_str().unwrap();let b=std::fs::read(stage.join(p)).unwrap();
++        assert_eq!(row.get("bytes").unwrap().as_f64().unwrap(),b.len()as f64);assert_eq!(row.get("sha256").unwrap().as_str().unwrap(),crate::updater::sha256_hex(&b));}
++    for path in ["qa-wind-root.txt".to_owned(),format!("mundos/{ROOM}/mundo.dvxl"),format!("mundos/{ROOM}/meta.cfg"),format!("mundos/{ROOM}/qa-wind-room.txt"),format!("mundos/{ROOM}/LEIA-TESTE.txt")]{std::fs::copy(stage.join(&path),root.join(&path)).unwrap();}
++    let exe=package.join(if cfg!(windows){"qa-probe.exe"}else{"qa-probe"});std::fs::copy(std::env::current_exe().unwrap(),&exe).unwrap();
++    let hash=crate::updater::sha256_hex(&std::fs::read(&exe).unwrap());let source="1".repeat(40);let normal="2".repeat(64);
++    std::fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-31","fonte":"{source}","sha256":"{normal}","sha256_qa":"{hash}","qa_wind_charge_room":true}}"#)).unwrap();
++    std::fs::write(root.join("techcraft-geral-root.txt"),format!("TECHCRAFT GERAL ROOT 1\nmode=T\ntipo=previa-geral-31\nsource={source}\nexe_sha256={hash}\nrelative=qa-end-nativo\n")).unwrap();
++    let jar=package.join("local-synthetic.jar");std::fs::write(&jar,zip(&[("assets/minecraft/textures/item/wind_charge.png",room::synthetic_png()),("data/minecraft/recipe/wind_charge.json",room::SYN_RECIPE.to_vec())])).unwrap();
++    for mode in ["C","N","T"]{let output=std::process::Command::new(&exe).current_dir(&root).args(["--exact",TEST,"--nocapture","--test-threads=1"]).env(CHILD,mode)
++        .env(crate::launch_root::MODE_ENV,mode).env(crate::launch_root::ROOT_ENV,&root).env("TECHCRAFT_UPDATE_URL","off").env("TECHCRAFT_QA_END_NATIVO_ROOT",&root).env("TECHCRAFT_QA_PHANTOM_ROOT",&root)
++        .env("TECHCRAFT_QA_PHANTOM_TIMING","1").env("TECHCRAFT_QA_PHANTOM_NATURAL","1").env("TECHCRAFT_QA_ICONES","1").env("TECHCRAFT_JAVA_REF",&jar).output().unwrap();
++        let stdout=String::from_utf8_lossy(&output.stdout);println!("{stdout}\n{}",String::from_utf8_lossy(&output.stderr));assert!(output.status.success());assert!(stdout.contains(if mode=="T"{"WIND_CHARGE_AUTH_T_OK"}else{"WIND_CHARGE_FOREIGN_PROCESS_REFUSED"}));
++    }
++}
++}
+diff --git a/jogo/src/render/wind_charge_room_archive.rs b/jogo/src/render/wind_charge_room_archive.rs
+new file mode 100644
+index 0000000..d7f2b4c
+--- /dev/null
++++ b/jogo/src/render/wind_charge_room_archive.rs
+@@ -0,0 +1,293 @@
++//! WCH1 projection: real scoped Item2144 exists only in player inventory.
++//! Ordinary DVXL inner never contains 2144. Legacy typed balances migrate
++//! into a deterministic free slot, with no second retained pile.
++use super::*;
++const MAGIC:&[u8;4]=b"WCH1";const MAX_BASE:usize=64*1024*1024;const MAX_STATE:usize=512;
++const FEET:Vec3=Vec3::new(8.5,160.,8.5);
++type Rows=Vec<(u8,u8)>;
++fn finite(v:V)->bool{v.iter().all(|x|x.is_finite()&&x.abs()<30_000_000.)}
++fn put(v:V,d:&mut Vec<u8>){for x in v{d.extend(x.to_le_bytes());}}
++fn v3(v:V)->Vec3{Vec3::new(v[0]as f32,v[1]as f32,v[2]as f32)}
++fn world_scope(w:&World)->bool{w.seed==SEED&&w.dimension==Dimension::Overworld&&w.is_resident(MARK)&&w.get_block(MARK)==DIAMOND_BLOCK&&w.is_resident(FLOOR)&&w.get_block(FLOOR)==STONE}
++pub(super) fn ground_supported(w:&World,pos:Vec3)->bool{
++    if !finite(xyz(pos))||!(4.5..=11.5).contains(&pos.x)||!(4.5..=11.5).contains(&pos.z)||!(156.0..=161.0).contains(&pos.y){return false;}
++    let below=IVec3::new(pos.x.floor()as i32,(pos.y-0.5).floor()as i32,pos.z.floor()as i32);w.is_resident(below)&&w.get_block(below)==STONE
++        &&!crate::physics::aabb_collides(w,Player::new(pos).aabb())
++}
++fn landed_supported(w:&World,pos:Vec3)->bool{
++    if ![FEET,Vec3::new(9.5,161.,8.5),Vec3::new(10.5,156.,8.5)].contains(&pos){return false;}
++    let below=IVec3::new(pos.x.floor()as i32,pos.y as i32-1,pos.z.floor()as i32);w.is_resident(below)&&w.get_block(below)==STONE
++}
++fn valid_air(w:&World,p:AirPose,motion:Vec3,aim:bool)->bool{
++    let v=p.pos;
++    if !finite(xyz(v))||!(4.5..=11.5).contains(&v.x)||!(4.5..=11.5).contains(&v.z)||!(156.0..=185.0).contains(&v.y)
++        ||!p.peak.is_finite()||p.peak<v.y||p.peak>185.||!finite(xyz(p.knockback))||p.knockback.length()>(if aim{25.}else{8.})
++        ||!finite(xyz(motion))||motion.y.abs()>32.||motion.x.abs()>(if aim{32.}else{12.})||motion.z.abs()>(if aim{32.}else{12.})
++        ||(p.grounded&&!ground_supported(w,v))||crate::physics::aabb_collides(w,Player::new(v).aabb()){return false;}
++    let bb=Player::new(v).aabb();
++    cell_box(w,xyz(bb.min),xyz(bb.max),|_,id|supported(id).then_some(())).is_some()
++}
++fn aim_center_valid(w:&World,center:V)->bool{
++    if !aim_domain(center){return false;}let mut count=0u8;
++    for axis in 0..3{for face in [-1,1]{
++        let plane=center[axis]-f64::from(face)*0.25;
++        if plane.fract()!=0.{continue;}
++        let mut cell=center.map(|x|x.floor()as i32);cell[axis]=plane as i32-if face>0{1}else{0};
++        let p=IVec3::new(cell[0],cell[1],cell[2]);if !w.is_resident(p)||!matches!(w.get_block(p),STONE|DIAMOND_BLOCK){continue;}
++        let mut out=cell;out[axis]+=face;let q=IVec3::new(out[0],out[1],out[2]);
++        if w.is_resident(q)&&w.get_block(q)==AIR{count+=1;}
++    }}count==1
++}
++fn rods(s:&SurvivalState)->Option<u8>{if s.mode!=GameMode::Survival||s.is_dead(){return None;}
++    let count=s.inventory.slots.iter().flatten().filter(|x|crate::item::canonical_item_id(x.item)==crate::item::ITEM_BREEZE_ROD).map(|x|u32::from(x.count)).sum::<u32>();
++    (count<=2).then_some(count as u8)
++}
++fn rows(s:&SurvivalState)->Result<Rows,String>{
++    if s.offhand().is_some_and(|v|v.item==room::ITEM)||s.armor.iter().flatten().any(|v|v.item==room::ITEM)
++        ||s.ender_storage().is_some_and(|c|c.slots.iter().flatten().any(|v|v.item==room::ITEM)){return Err("Wind unsupported equipment/storage carrier".into());}
++    let mut out=Vec::new();for (i,x) in s.inventory.slots.iter().enumerate(){if let Some(v)=x.filter(|v|v.item==room::ITEM){
++        if !room::plain(v){return Err("Wind stack metadata refused".into());}out.push((i as u8,v.count));
++    }}
++    if total(&out)>8{return Err("Wind stock conservation".into());}Ok(out)
++}
++fn total(rows:&Rows)->u16{rows.iter().map(|x|u16::from(x.1)).sum()}
++fn validate_rows(r:&Rows)->bool{r.len()<=crate::item::INVENTORY_SLOTS&&r.windows(2).all(|p|p[0].0<p[1].0)&&r.iter().all(|x|usize::from(x.0)<crate::item::INVENTORY_SLOTS&&(1..=64).contains(&x.1))&&total(r)<=8}
++fn drop_rows(d:&[DroppedItem])->Result<Vec<(u16,DroppedItem)>,String>{
++    if d.len()>crate::drops::DROP_ARCHIVE_LIMIT{return Err("Wind total drop limit".into());}
++    let mut result=Vec::new();for (i,x) in d.iter().enumerate().filter(|(_,x)|x.stack.item==room::ITEM){
++        if !room::plain(x.stack)||!crate::drops::ground_state_valid(x.pos,x.vel,x.age,x.pickup_delay){return Err("Wind ground record".into());}
++        result.push((i as u16,*x));
++    }if result.len()>8{return Err("Wind ground count".into());}Ok(result)
++}
++fn chest_rows(chests:&HashMap<IVec3,ChestState>)->Result<Vec<(u8,u8)>,String>{
++    let mut result=Vec::new();for (p,c) in chests{for (i,x) in c.slots.iter().enumerate(){
++        if let Some(x)=x.filter(|s|s.item==room::ITEM){
++            if *p!=CARRY_CHEST||!room::plain(x){return Err("Wind unsupported chest carrier".into());}result.push((i as u8,x.count));
++        }
++    }}if result.len()>8{return Err("Wind chest count".into());}result.sort_unstable();Ok(result)
++}
++fn valid_chest(w:&World)->bool{w.is_resident(CARRY_CHEST)&&world_chest_view(w,CARRY_CHEST).is_some_and(|v|v.halves()==(CARRY_CHEST,None))}
++fn extras_count(d:&[(u16,DroppedItem)],h:&[(u8,u8)],lost:u8)->u16{
++    d.iter().map(|x|u16::from(x.1.stack.count)).sum::<u16>()+h.iter().map(|x|u16::from(x.1)).sum::<u16>()+u16::from(lost)
++}
++fn f32vec(d:&mut Vec<u8>,v:Vec3){for x in [v.x,v.y,v.z]{d.extend(x.to_le_bytes());}}
++struct Read<'a>{d:&'a[u8],i:usize}
++impl<'a> Read<'a>{
++    fn get<const N:usize>(&mut self)->Result<[u8;N],String>{let n=self.i.checked_add(N).ok_or("Wind overflow")?;let o=self.d.get(self.i..n).ok_or("Wind truncated")?.try_into().unwrap();self.i=n;Ok(o)}
++    fn u8(&mut self)->Result<u8,String>{Ok(self.get::<1>()?[0])}
++    fn boolean(&mut self)->Result<bool,String>{match self.u8()?{0=>Ok(false),1=>Ok(true),_=>Err("Wind flag".into())}}
++    fn u64(&mut self)->Result<u64,String>{Ok(u64::from_le_bytes(self.get()?))}
++    fn f64(&mut self)->Result<f64,String>{Ok(f64::from_le_bytes(self.get()?))}
++    fn v(&mut self)->Result<V,String>{Ok([self.f64()?,self.f64()?,self.f64()?])}
++    fn f32(&mut self)->Result<f32,String>{Ok(f32::from_le_bytes(self.get()?))}
++    fn v32(&mut self)->Result<Vec3,String>{Ok(Vec3::new(self.f32()?,self.f32()?,self.f32()?))}
++    fn peek(&self)->Option<u8>{self.d.get(self.i).copied()}
++}
++impl Trial{
++    pub(in crate::render) fn project_player(&self,p:&mut save::PlayerSave)->Result<Rows,String>{
++        let r=rows(&p.survival)?;for &(i,_) in &r{p.survival.inventory.slots[i as usize]=None;}Ok(r)
++    }
++    pub(in crate::render) fn capture_carries(&mut self,w:&World,d:&[DroppedItem],chests:&HashMap<IVec3,ChestState>)->Result<(Vec<DroppedItem>,HashMap<IVec3,ChestState>),String>{
++        let dr=drop_rows(d)?;let hr=chest_rows(chests)?;
++        if !hr.is_empty()&&!valid_chest(w){return Err("Wind chest anchor".into());}
++        let mut ordinary=chests.clone();if let Some(c)=ordinary.get_mut(&CARRY_CHEST){for &(i,_) in &hr{c.slots[i as usize]=None;}}
++        self.carried_drops=dr;self.carried_chest=hr;
++        Ok((d.iter().filter(|x|x.stack.item!=room::ITEM).copied().collect(),ordinary))
++    }
++    pub(in crate::render) fn matches_carries(&self,d:&[DroppedItem],c:&HashMap<IVec3,ChestState>)->bool{
++        drop_rows(d).is_ok_and(|x|x==self.carried_drops)&&chest_rows(c).is_ok_and(|x|x==self.carried_chest)
++    }
++    fn active(&self,r:&Rows)->bool{!r.is_empty()||!self.carried_drops.is_empty()||!self.carried_chest.is_empty()||self.flight.is_some()||self.fall.as_ref().is_some_and(|c|c.ignoring)}
++    fn snapshot(&self,r:&Rows,motion:Vec3,slots:bool)->Result<Vec<u8>,String>{
++        if !self.active(r)||!validate_rows(r)||self.bursts>8||self.flight.is_some()!=self.plan.is_some()||!finite(xyz(motion))||motion.length()>128.{return Err("Wind state refused".into());}
++        let mut d=vec![total(r)as u8,self.bursts];put(xyz(motion),&mut d);d.push(self.flight.is_some()as u8);
++        if let (Some(f),Some(p))=(self.flight,self.plan){
++            if f.owner!=31||(f.left_owner&&self.aim_origin.is_none())||!finite(f.position)||!finite(f.velocity)||!finite(p.center)||!finite(p.delta)||p.feet!=self.aim_origin.unwrap_or(FEET)||p.seen.samples!=45||p.seen.clear>45||motion!=Vec3::ZERO{return Err("Wind flight refused".into());}
++            d.extend(f.owner.to_le_bytes());put(f.position,&mut d);put(f.velocity,&mut d);d.push(f.left_owner as u8);d.push(f.has_been_shot as u8);
++            put(p.center,&mut d);d.extend(p.seen.clear.to_le_bytes());d.extend(p.seen.samples.to_le_bytes());put(p.delta,&mut d);
++        }
++        let fall=self.fall.filter(|c|c.ignoring);d.push(fall.is_some()as u8);
++        if let Some(c)=fall{if c.grace>40||(!self.aim_resolved&&c.impact_pos!=Some(xyz(FEET)))||c.impact_pos.is_none_or(|p|!finite(p)){return Err("Wind impact refused".into());}put(c.impact_pos.unwrap(),&mut d);d.push(c.grace);}
++        if let Some(pos)=self.landed{if self.flight.is_some()||(self.air_pose.is_none()&&motion!=Vec3::ZERO){return Err("Wind landed motion".into());}d.push(b'L');put(xyz(pos),&mut d);}
++        if let Some(c)=self.last_center{if fall.is_none()||!finite(c){return Err("Wind unexpected center".into());}d.push(b'C');put(c,&mut d);}
++        if let Some(look)=self.launch_look{if self.flight.is_none()||!finite(look){return Err("Wind unexpected launch vector".into());}d.push(b'F');put(look,&mut d);}
++        if self.aim_resolved{if fall.is_none()||self.last_center.is_none(){return Err("Wind aim context".into());}d.push(b'G');}
++        if let Some(o)=self.aim_origin{if self.flight.is_none()||self.launch_look.is_none()||!finite(xyz(o)){return Err("Wind aim origin".into());}d.push(b'O');put(xyz(o),&mut d);}
++        if let Some(p)=self.air_pose{if self.flight.is_some(){return Err("Wind airborne flight conflict".into());}d.push(b'A');put(xyz(p.pos),&mut d);d.extend(p.peak.to_le_bytes());d.extend([p.grounded as u8,p.was_grounded as u8]);put(xyz(p.knockback),&mut d);}
++        if !self.carried_drops.is_empty()||self.lost!=0{
++            d.extend([b'D',self.lost,self.carried_drops.len()as u8]);
++            for (i,x) in &self.carried_drops{d.extend(i.to_le_bytes());d.push(x.stack.count);f32vec(&mut d,x.pos);f32vec(&mut d,x.vel);d.extend(x.age.to_le_bytes());d.extend(x.pickup_delay.to_le_bytes());}
++        }
++        if !self.carried_chest.is_empty(){d.extend([b'H',self.carried_chest.len()as u8]);for &(i,n) in &self.carried_chest{d.extend([i,n]);}}
++        if slots{d.push(b'I');d.push(r.len()as u8);for &(i,n) in r{d.extend([i,n]);}}
++        if d.len()>MAX_STATE{return Err("Wind state too large".into());}Ok(d)
++    }
++    pub(in crate::render) fn blocks_load(&self,s:&SurvivalState,motion:Vec3)->bool{
++        let Ok(r)=rows(s)else{return true;};
++        self.active(&r)&&match (&self.archived,self.snapshot(&r,motion,true)){(Some(a),Ok(b))=>*a!=b,_=>true}
++    }
++    fn decode(root:&Path,path:&Path,g:&mut save::SaveGame,state:&[u8])->Result<Self,String>{
++        let player=g.player.as_mut().ok_or("Wind player missing")?;let rod=rods(&player.survival).ok_or("Wind rod count")?;
++        let mut rd=Read{d:state,i:0};let charge_count=rd.u8()?;let bursts=rd.u8()?;let motion=v3(rd.v()?);
++        let flight=if rd.boolean()?{
++            let f=w::Flight{owner:rd.u64()?,position:rd.v()?,velocity:rd.v()?,left_owner:rd.boolean()?,has_been_shot:rd.boolean()?,no_deflect:5};
++            let p=Proof{center:rd.v()?,seen:Exposure{clear:u16::from_le_bytes(rd.get()?),samples:u16::from_le_bytes(rd.get()?)},delta:rd.v()?,feet:FEET};Some((f,p))
++        }else{None};
++        let fall=if rd.boolean()?{Some(w::FallContext{impact_pos:Some(rd.v()?),ignoring:true,grace:rd.u8()?})}else{None};
++        let landed=if rd.peek()==Some(b'L'){rd.u8()?;Some(v3(rd.v()?))}else{None};
++        let last_center=if rd.peek()==Some(b'C'){rd.u8()?;Some(rd.v()?)}else{None};
++        let launch_look=if rd.peek()==Some(b'F'){rd.u8()?;Some(rd.v()?)}else{None};
++        let aim_resolved=if rd.peek()==Some(b'G'){rd.u8()?;true}else{false};
++        let aim_origin=if rd.peek()==Some(b'O'){rd.u8()?;Some(v3(rd.v()?))}else{None};
++        let air=if rd.peek()==Some(b'A'){rd.u8()?;Some(AirPose{pos:v3(rd.v()?),peak:f32::from_le_bytes(rd.get()?),grounded:rd.boolean()?,was_grounded:rd.boolean()?,knockback:v3(rd.v()?)})}else{None};
++        let registry=room::registry(path)?;
++        let mut dr=Vec::new();let mut lost=0;
++        if rd.peek()==Some(b'D'){
++            rd.u8()?;lost=rd.u8()?;let n=rd.u8()?;if n>8||lost>8{return Err("Wind ground counts".into());}
++            for _ in 0..n{
++                let i=u16::from_le_bytes(rd.get()?);let count=rd.u8()?;if !(1..=64).contains(&count){return Err("Wind ground count".into());}
++                let x=DroppedItem{stack:ItemStack::new(&registry,room::ITEM,count),pos:rd.v32()?,vel:rd.v32()?,age:rd.f32()?,pickup_delay:rd.f32()?};
++                if !crate::drops::ground_state_valid(x.pos,x.vel,x.age,x.pickup_delay){return Err("Wind ground invalid".into());}dr.push((i,x));
++            }
++            if dr.windows(2).any(|p|p[0].0>=p[1].0){return Err("Wind ground order".into());}
++        }
++        let mut hr=Vec::new();if rd.peek()==Some(b'H'){rd.u8()?;let n=rd.u8()?;if n==0||n>8||!valid_chest(&g.world){return Err("Wind chest rows".into());}
++            for _ in 0..n{let i=rd.u8()?;let n=rd.u8()?;if usize::from(i)>=crate::storage::CHEST_SLOTS||!(1..=64).contains(&n){return Err("Wind chest row".into());}hr.push((i,n));}
++            if hr.windows(2).any(|p|p[0].0>=p[1].0){return Err("Wind chest order".into());}
++        }
++        let encoded_rows=rd.peek()==Some(b'I');
++        let mut r=Vec::new();
++        if encoded_rows{rd.u8()?;let n=rd.u8()?;for _ in 0..n{r.push((rd.u8()?,rd.u8()?));}}
++        else if charge_count>0{
++            // Old private WCH1 has a typed balance but no actual item;
++            // place it into one deterministic empty ordinary base slot.
++            let i=player.survival.inventory.slots.iter().position(Option::is_none).ok_or("Wind migration inventory full")?;
++            r.push((i as u8,charge_count));
++        }
++        if rd.i!=state.len()||!validate_rows(&r)||total(&r)!=u16::from(charge_count)
++            ||total(&r)+extras_count(&dr,&hr,lost)+u16::from(bursts)+u16::from(flight.is_some())!=u16::from(2-rod)*4{return Err("Wind conservation/slot rows refused".into());}
++        if let Some(p)=air{if p.pos!=player.pos||flight.is_some()||!valid_air(&g.world,p,motion,aim_resolved){return Err("Wind airborne pose refused".into());}}
++        else if let Some(pos)=landed{
++            if pos!=player.pos||!landed_supported(&g.world,pos)||flight.is_some()||motion!=Vec3::ZERO{return Err("Wind landed scope refused".into());}
++        }else if player.pos!=aim_origin.unwrap_or(FEET)||!player.pitch.is_finite()||aim_origin.is_some_and(|o|!ground_supported(&g.world,o)){return Err("Wind fixture pose refused".into());}
++        let mut t=Self::new(root.to_path_buf());t.bursts=bursts;t.fall=fall;t.landed=landed;t.last_center=last_center;t.launch_look=launch_look;t.motion=motion;t.air_pose=air;t.carried_drops=dr;t.carried_chest=hr;t.lost=lost;t.aim_origin=aim_origin;t.aim_resolved=aim_resolved;
++        if let Some((f,mut p))=flight{
++            let feet=aim_origin.unwrap_or(FEET);p.feet=feet;
++            if fall.is_some(){return Err("Wind overlapping context".into());}
++            let origin=xyz(feet+Vec3::new(0.,crate::physics::EYE_HEIGHT,0.));
++            let mut prior=if let Some(look)=launch_look{
++                let launch=crate::pearl_kinematics::Flight::launch(origin,look,t.samples(),[0.;3],true).ok_or("Wind launch")?;
++                w::Flight{owner:31,position:launch.position,velocity:launch.motion,left_owner:false,has_been_shot:false,no_deflect:5}
++            }else{
++                // Exact old WCH1 private launch (no RNG variation).
++                w::Stock{rods:0,charges:1,capacity:7,cooldown:0}.use_verified(false,31,origin,0.,90.,[0.;3],true,[0.5;6]).unwrap()
++            };
++            let bb=Player::new(feet).aabb();
++            let steps=if aim_origin.is_some(){AIM_TICKS}else{4};
++            let contact=|f|if aim_origin.is_some(){step_aim_world(&g.world,f,feet)}else{step_contact_world(&g.world,f)};
++            let same=|a:w::Flight,b:w::Flight|a.owner==b.owner&&a.position==b.position&&a.velocity==b.velocity&&a.left_owner==b.left_owner&&a.has_been_shot==b.has_been_shot;
++            let mut provenance=false;for _ in 0..steps{if same(prior,f){provenance=true;break;}owner_observe(&mut prior,bb);match contact(prior){Some(None)=>prior.advance_clear(),_=>break}}
++            if !provenance{return Err("Wind flight owner/provenance".into());}
++            let mut replay=f;let mut terminal=None;for _ in 0..steps{owner_observe(&mut replay,bb);match contact(replay){Some(None)=>replay.advance_clear(),Some(Some(c))=>{terminal=geometry(&g.world,feet,c);break;},None=>break}}
++            if terminal!=Some(p){return Err("Wind contact geometry changed".into());}t.flight=Some(f);t.plan=Some(p);
++        }
++        if fall.is_some()&&bursts==0{return Err("Wind missing impulse burst".into());}
++        if air.is_some(){
++            if fall.is_some()&&aim_resolved{let c=last_center.ok_or("Wind aim missing center")?;let o=v3(fall.unwrap().impact_pos.ok_or("Wind aim missing impact")?);if !ground_supported(&g.world,o)||!aim_center_valid(&g.world,c)||geometry(&g.world,o,c).is_none_or(|p|p.delta==[0.;3]){return Err("Wind aim impact proof".into());}}
++            else if fall.is_some(){if last_center.is_some_and(|c|c[1]!=160.25||!(8.000001..8.999999).contains(&c[0])||!(8.000001..8.999999).contains(&c[2])){return Err("Wind airborne source center".into());}let p=geometry(&g.world,FEET,last_center.unwrap_or([8.5,160.25,8.5])).ok_or("Wind impulse geometry")?;if p.delta[1]<=0.{return Err("Wind initial impulse".into());}}
++        }else if aim_resolved{return Err("Wind aim requires pose".into());}
++        else if landed.is_none()&&fall.is_some(){
++            let p=geometry(&g.world,FEET,last_center.unwrap_or([8.5,160.25,8.5])).ok_or("Wind impulse geometry")?;
++            let expected=v3(p.delta)*20.;if motion!=expected{return Err("Wind restore motion".into());}
++        }else if motion!=Vec3::ZERO{return Err("Wind uncertified motion".into());}
++        if t.snapshot(&r,motion,encoded_rows)?!=state{return Err("Wind noncanonical state".into());}
++        let mut ordinary=g.world.take_drop_records();
++        for &(i,x) in &t.carried_drops{
++            if usize::from(i)>ordinary.len(){return Err("Wind ground index".into());}ordinary.insert(i as usize,x);
++        }
++        g.world.set_drop_records(&ordinary,&registry).map_err(|_|"Wind ground archive")?;
++        if !t.carried_chest.is_empty(){let c=g.chests.get_mut(&CARRY_CHEST).ok_or("Wind base chest missing")?;
++            for &(i,n) in &t.carried_chest{let slot=&mut c.slots[i as usize];if slot.is_some(){return Err("Wind base chest occupied".into());}*slot=Some(ItemStack::new(&registry,room::ITEM,n));}
++        }
++        for &(i,n) in &r{let slot=&mut player.survival.inventory.slots[i as usize];if slot.is_some(){return Err("Wind migration occupied slot".into());}*slot=Some(ItemStack::new(&registry,room::ITEM,n));}
++        t.archived=Some(state.to_vec());Ok(t)
++    }
++    pub(in crate::render) fn read(path:&Path)->Result<(save::SaveGame,Self),String>{
++        let root=room::root().ok_or("Wind root missing")?;checked(&root,path,&read(path)?)
++    }
++    pub(in crate::render) fn persist(&mut self,path:&Path,base:&[u8],r:&Rows,motion:Vec3)->Result<(),String>{
++        use std::io::Write;
++        if !room::matches(path)||base.len()>MAX_BASE{return Err("Wind scope/size".into());}
++        let old=read(path)?;checked(&self.root,path,&old)?;
++        let g=save::game_from_bytes(base).map_err(|e|e.to_string())?;let rod=rods(&g.player.as_ref().ok_or("Wind player missing")?.survival).ok_or("Wind rod count")?;
++        if total(r)+extras_count(&self.carried_drops,&self.carried_chest,self.lost)+u16::from(self.bursts)+u16::from(self.flight.is_some())!=u16::from(2-rod)*4{return Err("Wind conservation before write".into());}
++        let state=if self.active(r){Some(self.snapshot(r,motion,true)?)}else{if motion!=Vec3::ZERO{return Err("Wind motion cannot lose state".into());}None};
++        let all=if let Some(s)=&state{let mut d=MAGIC.to_vec();d.extend((s.len()as u32).to_le_bytes());d.extend((base.len()as u32).to_le_bytes());d.extend(s);d.extend(base);d.extend(crate::texpack::crc32(&d).to_le_bytes());d}else{base.to_vec()};
++        let (_,proof)=checked(&self.root,path,&all)?;if proof.archived!=state{return Err("Wind proof mismatch".into());}
++        let tmp=path.with_extension("wind-qa.tmp");let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e|e.to_string())?;
++        let result=f.write_all(&all).and_then(|_|f.sync_all());drop(f);
++        let result=result.map_err(|e|e.to_string()).and_then(|_|{if read(path)?!=old||!room::matches(path){return Err("Wind prior changed".into());}std::fs::rename(&tmp,path).map_err(|e|e.to_string())});
++        if result.is_err(){let _=std::fs::remove_file(&tmp);}result?;self.archived=state;self.motion=motion;Ok(())
++    }
++}
++fn read(path:&Path)->Result<Vec<u8>,String>{
++    use std::io::Read;let f=std::fs::File::open(path).map_err(|e|e.to_string())?;let cap=(MAX_BASE+MAX_STATE+16)as u64;
++    if f.metadata().map_err(|e|e.to_string())?.len()>cap{return Err("Wind file too large".into());}
++    let mut d=Vec::new();f.take(cap+1).read_to_end(&mut d).map_err(|e|e.to_string())?;if d.len()as u64>cap{return Err("Wind file too large".into());}Ok(d)
++}
++fn split(d:&[u8])->Result<(&[u8],Option<&[u8]>),String>{
++    if !d.starts_with(MAGIC){if d.len()>MAX_BASE{return Err("Wind base too large".into());}return Ok((d,None));}
++    if d.len()<16{return Err("Wind header".into());}let n=u32::from_le_bytes(d[4..8].try_into().unwrap())as usize;let m=u32::from_le_bytes(d[8..12].try_into().unwrap())as usize;
++    if n==0||n>MAX_STATE||m>MAX_BASE||d.len()!=n+m+16||crate::texpack::crc32(&d[..d.len()-4])!=u32::from_le_bytes(d[d.len()-4..].try_into().unwrap()){return Err("Wind envelope".into());}Ok((&d[12+n..12+n+m],Some(&d[12..12+n])))
++}
++fn checked(root:&Path,path:&Path,bytes:&[u8])->Result<(save::SaveGame,Trial),String>{
++    let (base,state)=split(bytes)?;let mut g=save::game_from_bytes(base).map_err(|e|e.to_string())?;
++    if !room::matches(path)||g.base_seed!=SEED||!world_scope(&g.world){return Err("Wind room scope".into());}
++    let t=if let Some(s)=state{Trial::decode(root,path,&mut g,s)?}else{
++        let rod=rods(&g.player.as_ref().ok_or("Wind player missing")?.survival).ok_or("Wind rod count")?;
++        let mut t=Trial::new(root.to_path_buf());t.bursts=(2-rod)*4;t
++    };Ok((g,t))
++}
++
++#[cfg(test)]
++pub(super) fn legacy_balance_fixture(root:&Path,base:&[u8])->Vec<u8>{
++    let t=Trial::new(root.to_path_buf());let s=t.snapshot(&vec![(1,4)],Vec3::ZERO,false).unwrap();
++    assert_eq!(s.len(),28);
++    let mut done=MAGIC.to_vec();done.extend((s.len()as u32).to_le_bytes());done.extend((base.len()as u32).to_le_bytes());done.extend(s);done.extend(base);done.extend(crate::texpack::crc32(&done).to_le_bytes());done
++}
++#[cfg(test)]
++pub(super) fn inspect_fixture(bytes:&[u8])->(&[u8],Option<&[u8]>){split(bytes).unwrap()}
++
++#[cfg(test)]
++pub(super) fn forged_air_cases(bytes:&[u8])->Vec<Vec<u8>>{
++    let (base,state)=split(bytes).unwrap();let state=state.unwrap();
++    // The optional suffix A is exactly 1 +24+4+2+24 followed by I.
++    let i=state.len()-4-55;assert_eq!(state[i],b'A');assert_eq!(state[i+55],b'I');
++    let mut out=Vec::new();
++    for (offset,replacement) in [(i+1,1000f64.to_le_bytes().to_vec()),(i+25,0f32.to_le_bytes().to_vec()),(i+29,vec![1]),(i+31,100f64.to_le_bytes().to_vec()),(10,100f64.to_le_bytes().to_vec())]{
++        let mut bad=state.to_vec();bad[offset..offset+replacement.len()].copy_from_slice(&replacement);
++        let mut all=MAGIC.to_vec();all.extend((bad.len()as u32).to_le_bytes());all.extend((base.len()as u32).to_le_bytes());all.extend(bad);all.extend(base);all.extend(crate::texpack::crc32(&all).to_le_bytes());out.push(all);
++    }
++    out
++}
++#[cfg(test)]
++pub(super) fn forged_carry_cases(bytes:&[u8])->Vec<Vec<u8>>{
++    let (base,state)=split(bytes).unwrap();let state=state.unwrap();let h=state.len()-4-4;let d=h-38;
++    assert_eq!(&state[h..h+4],&[b'H',1,4,1]);assert_eq!(&state[d..d+6],&[b'D',0,1,1,0,1]);
++    let mut out=Vec::new();
++    for (offset,replacement) in [(d+3,4095u16.to_le_bytes().to_vec()),(d+5,vec![65]),(d+30,301f32.to_le_bytes().to_vec()),(d+34,3f32.to_le_bytes().to_vec()),(h+2,vec![27]),(h+3,vec![2]),(d+1,vec![9])]{
++        let mut bad=state.to_vec();bad[offset..offset+replacement.len()].copy_from_slice(&replacement);
++        let mut all=MAGIC.to_vec();all.extend((bad.len()as u32).to_le_bytes());all.extend((base.len()as u32).to_le_bytes());all.extend(bad);all.extend(base);all.extend(crate::texpack::crc32(&all).to_le_bytes());out.push(all);
++    }out
++}
++
++#[cfg(test)]
++pub(super) fn legacy_live_fixture(root:&Path,base:&[u8])->Vec<u8>{
++    let game=save::game_from_bytes(base).unwrap();let mut t=Trial::new(root.to_path_buf());
++    let origin=xyz(FEET+Vec3::new(0.,crate::physics::EYE_HEIGHT,0.));
++    let mut f=w::Stock{rods:0,charges:1,capacity:7,cooldown:0}.use_verified(false,31,origin,0.,90.,[0.;3],true,[0.5;6]).unwrap();
++    owner_observe(&mut f,Player::new(FEET).aabb());assert_eq!(step_contact_world(&game.world,f),Some(None));f.advance_clear();
++    let center=step_contact_world(&game.world,f).unwrap().unwrap();t.plan=geometry(&game.world,FEET,center);t.flight=Some(f);
++    let state=t.snapshot(&vec![(1,3)],Vec3::ZERO,false).unwrap();assert_eq!(state.len(),138);
++    let mut d=MAGIC.to_vec();d.extend((state.len()as u32).to_le_bytes());d.extend((base.len()as u32).to_le_bytes());d.extend(state);d.extend(base);d.extend(crate::texpack::crc32(&d).to_le_bytes());d
++}
+\ No newline at end of file
+diff --git a/jogo/src/save.rs b/jogo/src/save.rs
+index 6294c8c..357f38c 100644
+--- a/jogo/src/save.rs
++++ b/jogo/src/save.rs
+@@ -1339,6 +1339,7 @@ pub fn game_to_bytes_with_discoveries(
+ /// Hidden V36/V37/V105 payloads cannot independently claim CAM1/CTS1.
+ /// Used by transfer preflight and the archive readers/writers.
+ pub(crate) fn shulker_optional_qa_stack_supported(_stack:ItemStack)->bool{
++    if _stack.item.0==2144{return false;}
+     #[cfg(feature="qa-camaras")]
+     if camaras::qa_stack(_stack){return false;}
+     #[cfg(feature="qa-cidade-ancestral")]
+@@ -1394,6 +1395,7 @@ fn game_to_bytes_with_discoveries_inner(
+     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
+     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave, packed:bool,
+ ) -> Result<Vec<u8>,SaveError> {
++    if wind_raw_live_claim(player,world,extras,others){return Err(SaveError::CorruptChunk);}
+     #[cfg(feature="qa-item-components-live")]
+     if !typed_claims(Some(player),world,extras,others).is_empty(){return Err(SaveError::CorruptChunk);}
+     validate_live_hives_mode(packed,Some(player),world,extras,others)?;
+@@ -3460,6 +3462,8 @@ impl<'a> Reader<'a> {
+     }
+     fn slot(&mut self, version: u32) -> Result<Option<ItemStack>, SaveError> {
+         let item = ItemId(self.u16()?);
++        // Wind Charge is projected outside ordinary DVXL, even in the T process.
++        if item.0==2144{return Err(SaveError::CorruptChunk);}
+         if item.0==3700{
+             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+             let permitted=crate::stonecutter_station_qa::private_read();
+@@ -3670,8 +3674,33 @@ pub(crate) fn private_station_no_extra_claims(w:&World)->bool{
+     &&!w.villager_farm.as_ref().is_some_and(|f|f.inventories.values().any(|i|i.slots.iter().copied().any(reserved_item)))
+     &&!w.falling_records().iter().any(|r|match *r{crate::falling_blocks::FallRecord::Flying{piece,..}=>reserved_block(piece.block),crate::falling_blocks::FallRecord::Pending{pos,..}=>reserved_block(w.get_block(pos))})
+ }
++fn wind_raw_extra_claim(w:&World)->bool{
++    let reserved=|s:Option<ItemStack>|s.is_some_and(|s|s.item.0==2144);
++    use crate::farm_save::FarmExtra;
++    w.farm_records().iter().any(|r|match r.extra{
++        Some(FarmExtra::Allay{given,carry})=>reserved(given)||reserved(carry),
++        Some(FarmExtra::Fox{held,..})=>reserved(held),_=>false})
++        ||w.wolf_records().iter().any(|r|reserved(r.armor))
++        ||w.armor_stands().iter().any(|a|a.armor.iter().copied().any(reserved))
++        ||w.villager_farm.as_ref().is_some_and(|f|f.inventories.values().any(|i|i.slots.iter().copied().any(reserved)))
++}
++fn wind_raw_live_claim(player:&PlayerSave,world:&World,extras:&SaveExtras,others:&[(&World,&SaveExtras)])->bool{
++    let wind=|s:ItemStack|s.item.0==2144;
++    let mut rows=Vec::new();collect_survival_component_claims(&player.survival,&mut rows,wind);
++    for (w,e) in std::iter::once((world,extras)).chain(others.iter().copied()){
++        dimension_component_claims(w,&VanillaSavedSlots::from(e),e.tech,None,&mut rows,wind,true);
++        if wind_raw_extra_claim(w)||e.tech.is_some_and(|t|tech_references_item(t,ItemId(2144))){return true;}
++        if let Some(v)=&e.village{for m in v.mobs{for s in [m.allay_given(),m.allay_carry(),m.fox_held(),m.wolf_armor()]{push_component_claim(&mut rows,s,wind);}}}
++        if let Some(end)=e.endgame{for p in &end.projectiles{push_component_claim(&mut rows,p.arrow_pickup,wind);}}
++        #[cfg(feature="experimental-jukebox")]
++        for r in w.jukeboxes.occupied.values(){push_component_claim(&mut rows,Some(r.stack),wind);}
++    }
++    !rows.is_empty()
++}
+ fn reject_private_station_item_references(game:SaveGame)->Result<SaveGame,SaveError>{
+     let id=ItemId(3700);
++    let wind=ItemId(2144);
++    if wind_raw_extra_claim(&game.world)||tech_references_item(&game.tech,wind)||game.others.iter().any(|d|wind_raw_extra_claim(&d.world)||tech_references_item(&d.tech,wind)){return Err(SaveError::CorruptChunk);}
+     if !private_station_no_extra_claims(&game.world)||tech_references_item(&game.tech,id)||game.others.iter().any(|d|!private_station_no_extra_claims(&d.world)||tech_references_item(&d.tech,id)){return Err(SaveError::CorruptChunk);}
+     Ok(game)
+ }
+diff --git a/jogo/src/texpack.rs b/jogo/src/texpack.rs
+index 1b66a8d..150e29b 100644
+--- a/jogo/src/texpack.rs
++++ b/jogo/src/texpack.rs
+@@ -992,7 +992,8 @@ fn index_zip(bytes: Vec<u8>) -> Result<Source, String> {
+             || name.starts_with("assets/minecraft/models/block/")
+             || name.starts_with("assets/minecraft/items/")
+             || name.starts_with("assets/minecraft/blockstates/")) && name.ends_with(".json");
+-        if name.ends_with('/') || !(json_font || json_model || name.to_ascii_lowercase().ends_with(".png")) {
++        let json_wind = cfg!(feature="qa-wind-charge-room") && name == "data/minecraft/recipe/wind_charge.json";
++        if name.ends_with('/') || !(json_font || json_model || json_wind || name.to_ascii_lowercase().ends_with(".png")) {
+             continue; // a arte e os metadados da fonte são lidos localmente
+         }
+         // Cabeçalho local: o dado começa depois de nome+extra locais
+@@ -3947,6 +3948,15 @@ fn chest_icon(sheet: &Image) -> Image {
+ /// Carrega e decodifica o pacote de `path` (.jar/.zip ou pasta).
+ /// Erro só se a fonte nem abrir; textura faltante vira fallback
+ /// procedural e entra no relatório, nunca derruba o jogo.
++#[cfg(feature="qa-wind-charge-room")]
++pub(crate) fn wind_local_evidence(path:&Path)->Result<(Image,Vec<u8>),String>{
++    let source=Source::open(path)?;
++    let png=source.read_exact_capped("assets/minecraft/textures/item/wind_charge.png",128*1024).ok_or("Wind Charge local texture missing")?;
++    let img=decode_png_capped(&png,16,16*16*4+256)?;
++    if img.width!=16||img.height!=16||!img.rgba.chunks_exact(4).any(|p|p[3]!=0){return Err("Wind Charge local icon invalid".into());}
++    let recipe=source.read_exact_capped("data/minecraft/recipe/wind_charge.json",16*1024).ok_or("Wind Charge local recipe missing")?;
++    Ok((img,recipe))
++}
+ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
+     let source = Source::open(path)?;
+     let mut report = PackReport {
+@@ -4095,9 +4105,17 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
+     let mut paintings=crate::vanilla_data::painting_catalog_from_local(path).unwrap_or_default();
+     for (i,image) in paintings.images.drain(..).enumerate(){tiles.insert(tex::TILE_PAINTING_FIRST+i as u16,image);}
+     if let Some(image)=paintings.back.take(){tiles.insert(tex::TILE_PAINTING_BACK,image);}
++    #[cfg(feature="qa-wind-charge-room")]
++    if let Some(img)=crate::wind_charge_room::image(){
++        report.tiles_mapped+=1;
++        tiles.insert(tex::TILE_WIND_CHARGE,img.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
++    }
+     report.tiles_loaded = tiles.len();
+ 
+     let mut item_icons: HashMap<&'static str, Image> = HashMap::new();
++    #[cfg(feature="qa-wind-charge-room")]
++    if let Some(img)=crate::wind_charge_room::image(){item_icons.insert(crate::wind_charge_room::NAME,img);}
++
+     let mut lingering_local:HashMap<u16,Image>=HashMap::new();
+     if let (Ok(overlay),Ok(base))=(source.read_image(&texture_rel("item/potion_overlay")),source.read_image(&texture_rel("item/lingering_potion"))){
+         let overlay=overlay.first_frame();let base=base.first_frame().scaled(overlay.width,overlay.height);
+@@ -4184,6 +4202,8 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
+     }).collect();
+ 
+ 
++    #[cfg(feature="qa-wind-charge-room")]
++    if let Some(img)=crate::wind_charge_room::image(){drop_icons.push((crate::wind_charge_room::ITEM,img));}
+     for (i,d) in crate::tipped_arrow::DEFS.iter().enumerate(){
+         if d.kind.is_instant(){continue;}
+         let tile=tex::TILE_TIPPED_ARROW_FIRST+crate::tipped_arrow::color_index(d.kind).unwrap();
+@@ -4201,6 +4221,11 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
+     let mut baked = inventory_models::bake(&source, &tiles);
+     report.inventory_models_missing = baked.missing;
+     let mut inventory_models = baked.icons;
++    #[cfg(feature="qa-wind-charge-room")]
++    if let Some(img)=crate::wind_charge_room::image(){
++        if let Some(sprite)=inventory_models::finish(img.clone()){inventory_models.insert(crate::wind_charge_room::NAME,sprite);}
++    }
++
+     let registry = crate::item::ItemRegistry::new();
+     // Todas as variantes usam o frasco e a camada tingida já carregados
+     // da fonte local. Não tocar a configuração antiga da barra rápida.
+@@ -4377,6 +4402,8 @@ pub(crate) fn bake_advancement_icons(path:&Path,keys:&[String])->HashMap<String,
+ }
+ 
+ pub fn item_icon(name: &str) -> Option<&'static Image> {
++    #[cfg(feature="qa-wind-charge-room")]
++    if name==crate::wind_charge_room::NAME{if let Some(img)=crate::wind_charge_room::runtime_image(){return Some(img);}}
+     global()?.item_icon(name)
+ }
+ 
+@@ -4391,10 +4418,22 @@ pub fn hud_sprites() -> Option<&'static HudSprites> {
+ /// vanilla). Devolve quantos tiles-base foram substituídos.
+ /// Sem pacote, não toca em nada e devolve 0.
+ pub fn apply_to_atlas(atlas: &mut [u8]) -> usize {
+-    let Some(pack) = global() else { return 0 };
+-    let procedural_terrain =
+-        std::env::var("TECHCRAFT_QA_TERRENO").as_deref() == Ok("procedural");
+-    apply_pack_for_terrain_ab(pack, atlas, procedural_terrain)
++    let pack=global();
++    let procedural_terrain=std::env::var("TECHCRAFT_QA_TERRENO").as_deref()==Ok("procedural");
++    let applied=pack.map_or(0,|pack|apply_pack_for_terrain_ab(pack,atlas,procedural_terrain));
++    #[cfg(feature="qa-wind-charge-room")]
++    if apply_wind_local_atlas(atlas)&&pack.is_none_or(|p|!p.tiles.contains_key(&tex::TILE_WIND_CHARGE)){return applied+1;}
++    applied
++}
++/// Scoped exact PNG overlay, independent of whether the ordinary pack
++/// selection admits the rest of a Java resource archive.
++#[cfg(feature="qa-wind-charge-room")]
++pub(crate) fn apply_wind_local_atlas(atlas:&mut [u8])->bool{
++    crate::wind_charge_room::with_image(|img|{
++        let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let start=tex::TILE_WIND_CHARGE as usize*n;
++        let Some(dst)=atlas.get_mut(start..start+n)else{return false;};
++        dst.copy_from_slice(&img.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE).rgba);true
++    }).unwrap_or(false)
+ }
+ 
+ /// Versão testável de `apply_to_atlas`, com pacote explícito.
+diff --git a/jogo/src/texture.rs b/jogo/src/texture.rs
+index 91c589f..f47878a 100644
+--- a/jogo/src/texture.rs
++++ b/jogo/src/texture.rs
+@@ -987,7 +987,12 @@ pub const TILE_ACACIA_LOG_TOP:u16=if cfg!(feature="qa-local-log-ends"){TILE_CERC
+ /// 1296 no perfil padrão; jukebox +21, atlas separado de lobos -16.
+ pub const ATLAS_LAYERS:u32=atlas_anchor(1296) as u32+SPECIES_LOG_END_LAYERS as u32;
+ const _:()=assert!(ATLAS_LAYERS==TILE_CERCO_LAST as u32+1+SPECIES_LOG_END_LAYERS as u32);
++#[cfg(feature="qa-wind-charge-room")]
++pub const TILE_WIND_CHARGE:u16=ATLAS_LAYERS as u16;
+ pub fn atlas_layers()->u32{
++    #[cfg(feature="qa-wind-charge-room")]
++    if crate::wind_charge_room::active(){return ATLAS_LAYERS+1;}
++
+     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+     if crate::stonecutter_station_qa::active(){return ATLAS_LAYERS+4;}
+     ATLAS_LAYERS
+@@ -7443,6 +7448,8 @@ pub fn generate_atlas() -> Vec<u8> {
+     }
+     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+     if crate::stonecutter_station_qa::active(){out.resize((atlas_layers()*TILE_SIZE*TILE_SIZE*4) as usize,0);}
++    #[cfg(feature="qa-wind-charge-room")]
++    if crate::wind_charge_room::active(){out.resize((atlas_layers()*TILE_SIZE*TILE_SIZE*4)as usize,0);}
+     debug_assert_eq!(out.len(), (atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
+     out
+ }
+diff --git a/jogo/src/viewmodel.rs b/jogo/src/viewmodel.rs
+index b0eb760..199aa64 100644
+--- a/jogo/src/viewmodel.rs
++++ b/jogo/src/viewmodel.rs
+@@ -425,12 +425,23 @@ impl SpriteAtlas {
+         let mut drop_layers = HashMap::new();
+         if let Some(pack) = pack {
+             for (id, img) in &pack.drop_icons {
++                #[cfg(feature="qa-wind-charge-room")]
++                if *id==crate::wind_charge_room::ITEM{continue;}
+                 let layer = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
+                 let Ok(layer) = u16::try_from(layer) else { break; };
+                 camadas.extend_from_slice(&img.scaled_nearest(64, 64).rgba);
+                 drop_layers.insert(*id, layer);
+             }
+         }
++        #[cfg(feature="qa-wind-charge-room")]
++        if let Some(pixels)=crate::wind_charge_room::with_image(|img|{
++            let mut pixels=[[0u8;4];256];for y in 0..16{for x in 0..16{pixels[y*16+x]=img.pixel(x as u32,y as u32);}}pixels
++        }){
++            let cat=Categoria::Plano;let layer=crate::texture::TILE_WIND_CHARGE;
++            let malha=extrudar(&Mascara::de_pixels(&pixels,16),pose(cat).tamanho,ESPESSURA);
++            itens.insert(crate::wind_charge_room::ITEM,SpriteItem{camada:u32::from(layer),categoria:cat,malha,ponto_cabo:None,ponto_ponta_vara:None});
++            drop_layers.insert(crate::wind_charge_room::ITEM,layer);malhas_geradas+=1;
++        }
+         Self { camadas, primeira_camada, itens, drop_layers, uv_debug_camada, uv_debug_malha, malhas_geradas }
+     }
+ 
+diff --git a/jogo/src/wind_charge_room.rs b/jogo/src/wind_charge_room.rs
+new file mode 100644
+index 0000000..5f81264
+--- /dev/null
++++ b/jogo/src/wind_charge_room.rs
+@@ -0,0 +1,186 @@
++//! Provisional Wind Charge item/resolved-local evidence, only in the
++//! explicitly authorized G31 T room. The ordinary registry is unchanged.
++use crate::{item::{ItemId,ItemDef,ItemRegistry,ItemStack,ITEM_BREEZE_ROD},crafting::Recipe,texpack::Image};
++use std::path::{Path,PathBuf};
++pub const ITEM:ItemId=ItemId(2144);
++pub const NAME:&str="carga de vento";
++pub const ROOM:&str="qa-player-wind-charge";
++pub const SEED:u64=553901;
++pub const ROOT_MARK:&[u8]=b"TECHCRAFT QA PLAYER WIND CHARGE ROOT 1\n";
++pub const ROOM_MARK:&[u8]=b"TECHCRAFT QA PLAYER WIND CHARGE ROOM 1\nseed=553901\n";
++struct Evidence{root:PathBuf,image:Image,recipe:Recipe}
++static RUNTIME:std::sync::OnceLock<Evidence>=std::sync::OnceLock::new();
++#[cfg(test)]
++thread_local!{static TEST:std::cell::RefCell<Option<Evidence>>=const{std::cell::RefCell::new(None)};}
++fn real(p:&Path,dir:bool)->bool{
++    let Ok(m)=std::fs::symlink_metadata(p)else{return false;};
++    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
++    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
++}
++fn verified_marker(p:&Path,data:&[u8])->bool{real(p,false)&&std::fs::metadata(p).is_ok_and(|m|m.len()==data.len()as u64)&&std::fs::read(p).ok().as_deref()==Some(data)}
++fn exact_recipe(b:&[u8])->Option<Recipe>{
++    let j=crate::vanilla_data::parse_json(b).ok()?;
++    if j.get("type")?.as_str()? != "minecraft:crafting_shapeless"{return None;}
++    let ingredients=j.get("ingredients")?.as_arr()?;if ingredients.len()!=1{return None;}
++    let i=ingredients[0].as_obj()?;if i.len()!=1||i[0].0!="item"||i[0].1.as_str()? != "minecraft:breeze_rod"{return None;}
++    let result=j.get("result")?;let fields=result.as_obj()?;
++    if fields.len()!=2||fields.iter().filter(|(k,_)|k=="id").count()!=1||fields.iter().filter(|(k,_)|k=="count").count()!=1
++        ||result.get("id")?.as_str()? != "minecraft:wind_charge"||result.get("count")?.as_f64()?!=4.{return None;}
++    Some(Recipe{name:NAME,pattern:Vec::new(),width:0,height:0,ingredients:vec![ITEM_BREEZE_ROD],output:ITEM,output_count:4,initial_planks:None})
++}
++fn evidence(root:&Path,source:&Path)->Result<Evidence,String>{
++    let root=root.canonicalize().map_err(|e|e.to_string())?;
++    if !verified_marker(&root.join("qa-wind-root.txt"),ROOT_MARK)||!verified_marker(&root.join("mundos").join(ROOM).join("qa-wind-room.txt"),ROOM_MARK){return Err("Wind Charge scene marker refused".into());}
++    let (image,recipe)=crate::texpack::wind_local_evidence(source)?;
++    let recipe=exact_recipe(&recipe).ok_or("Wind Charge exact local recipe refused")?;
++    Ok(Evidence{root,image,recipe})
++}
++pub fn initialize_runtime()->Result<bool,String>{
++    let Some((root,jar))=crate::launch_root::authenticated_wind_charge_scope()else{return Ok(false);};
++    let e=evidence(root,jar)?;RUNTIME.set(e).map_err(|_|"Wind Charge runtime already initialized".to_string())?;Ok(true)
++}
++fn with_evidence<T>(f:impl FnOnce(&Evidence)->T)->Option<T>{
++    if let Some(r)=RUNTIME.get(){return Some(f(r));}
++    #[cfg(test)]
++    {return TEST.with(|x|x.borrow().as_ref().map(f));}
++    #[cfg(not(test))]
++    {None}
++}
++pub fn active()->bool{with_evidence(|_|()).is_some()}
++pub fn image()->Option<Image>{with_evidence(|e|e.image.clone())}
++pub(crate) fn with_image<T>(f:impl FnOnce(&Image)->T)->Option<T>{with_evidence(|e|f(&e.image))}
++pub(crate) fn runtime_image()->Option<&'static Image>{RUNTIME.get().map(|e|&e.image)}
++pub fn recipe()->Option<Recipe>{with_evidence(|e|e.recipe.clone())}
++pub fn root()->Option<PathBuf>{with_evidence(|e|e.root.clone())}
++pub fn is_room_path(path:&Path)->bool{with_evidence(|e|path.file_name().and_then(|v|v.to_str())==Some("mundo.dvxl")
++    &&path.parent().and_then(|p|p.canonicalize().ok()).zip(e.root.join("mundos").join(ROOM).canonicalize().ok()).is_some_and(|(a,b)|a==b)).unwrap_or(false)}
++pub fn matches(path:&Path)->bool{with_evidence(|e|{
++    let room=e.root.join("mundos").join(ROOM);
++    real(&e.root,true)&&real(&e.root.join("mundos"),true)&&real(&room,true)&&real(path,false)
++        &&verified_marker(&e.root.join("qa-wind-root.txt"),ROOT_MARK)&&verified_marker(&room.join("qa-wind-room.txt"),ROOM_MARK)
++        &&path.file_name().and_then(|v|v.to_str())==Some("mundo.dvxl")
++        &&path.canonicalize().ok().zip(room.join("mundo.dvxl").canonicalize().ok()).is_some_and(|(a,b)|a==b)
++}).unwrap_or(false)}
++pub fn item_def()->ItemDef{ItemDef{id:ITEM,name:NAME,max_stack:64,places:None,tool:None,armor:None,food:None,color:[1.;3],tile:crate::texture::TILE_WIND_CHARGE}}
++pub fn plain(s:ItemStack)->bool{s.item==ITEM&&(1..=64).contains(&s.count)&&s.durability.is_none()&&s.name.is_none()&&s.enchants.is_empty()&&s.trim.is_none()&&s.shulker_box.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
++    &&{#[cfg(feature="qa-item-components-live")]{s.components.is_empty()}#[cfg(not(feature="qa-item-components-live"))]{true}}}
++pub fn registry(path:&Path)->Result<ItemRegistry,String>{let mut r=ItemRegistry::new();if !r.configure_wind_room(Some(path)){return Err("Wind Charge item outside authorized room".into());}Ok(r)}
++#[cfg(test)]
++pub struct Scope;
++#[cfg(test)]
++impl Scope{pub fn enter(root:&Path,source:&Path)->Result<Self,String>{if active(){return Err("Wind Charge nested scope".into());}let e=evidence(root,source)?;TEST.with(|x|*x.borrow_mut()=Some(e));Ok(Self)}}
++#[cfg(test)]
++impl Drop for Scope{fn drop(&mut self){TEST.with(|x|*x.borrow_mut()=None);}}
++
++#[cfg(test)]
++pub(crate) fn synthetic_png()->Vec<u8>{
++    fn chunk(o:&mut Vec<u8>,name:&[u8;4],d:&[u8]){o.extend((d.len()as u32).to_be_bytes());let start=o.len();o.extend(name);o.extend(d);o.extend(crate::texpack::crc32(&o[start..]).to_be_bytes());}
++    let mut raw=Vec::new();for y in 0..16{raw.push(0);for x in 0..16{raw.extend([17+x as u8,93+y as u8,177,255]);}}
++    let(mut a,mut b)=(1u32,0u32);for &x in &raw{a=(a+u32::from(x))%65521;b=(b+a)%65521;}
++    let mut data=vec![0x78,0x01,0x01];let n=raw.len()as u16;data.extend(n.to_le_bytes());data.extend((!n).to_le_bytes());data.extend(raw);data.extend(((b<<16)|a).to_be_bytes());
++    let mut o=vec![137,80,78,71,13,10,26,10];let mut h=Vec::new();h.extend(16u32.to_be_bytes());h.extend(16u32.to_be_bytes());h.extend([8,6,0,0,0]);
++    chunk(&mut o,b"IHDR",&h);chunk(&mut o,b"IDAT",&data);chunk(&mut o,b"IEND",&[]);o
++}
++#[cfg(test)]
++pub(crate) const SYN_RECIPE:&[u8]=br#"{"type":"minecraft:crafting_shapeless","category":"misc","ingredients":[{"item":"minecraft:breeze_rod"}],"result":{"count":4,"id":"minecraft:wind_charge"}}"#;
++#[cfg(test)]
++pub(crate) fn synthetic_local(root:&Path)->PathBuf{
++    let room=root.join("mundos").join(ROOM);
++    std::fs::create_dir_all(&room).unwrap();std::fs::write(root.join("qa-wind-root.txt"),ROOT_MARK).unwrap();std::fs::write(room.join("qa-wind-room.txt"),ROOM_MARK).unwrap();
++    let local=root.join("local-fixture");let tex=local.join("assets/minecraft/textures/item");let recipes=local.join("data/minecraft/recipe");
++    std::fs::create_dir_all(&tex).unwrap();std::fs::create_dir_all(&recipes).unwrap();
++    std::fs::write(tex.join("wind_charge.png"),synthetic_png()).unwrap();std::fs::write(recipes.join("wind_charge.json"),SYN_RECIPE).unwrap();local
++}
++#[cfg(test)]
++#[test]
++fn wind_charge_item_scoped_local_recipe_atlas_and_raw_refusal(){
++    use crate::{texture as t,crafting::CraftingGrid,survival::SurvivalState,save,world::World,math::Vec3};
++    let root=std::env::temp_dir().join(format!("tc-wind-item-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
++    struct Cleanup(PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
++    let _cleanup=Cleanup(root.clone());let local=synthetic_local(&root);
++    let path=root.join("mundos").join(ROOM).join("mundo.dvxl");std::fs::write(&path,b" fixture ").unwrap();
++    assert!(ItemRegistry::new().get(ITEM).is_none());assert!(registry(&path).is_err());
++    let old=t::generate_atlas();let old_sprites=crate::viewmodel::SpriteAtlas::com_pacote(&old,None);let n=(t::TILE_SIZE*t::TILE_SIZE*4)as usize;assert_eq!(old.len(),t::ATLAS_LAYERS as usize*n);
++    // Strict local evidence, not built-in recipe fallback.
++    let rec=local.join("data/minecraft/recipe/wind_charge.json");
++    std::fs::write(&rec,br#"{"type":"minecraft:crafting_shapeless","ingredients":[{"item":"minecraft:breeze_rod"}],"result":{"id":"minecraft:wind_charge","count":3}}"#).unwrap();
++    assert!(Scope::enter(&root,&local).is_err());std::fs::write(&rec,SYN_RECIPE).unwrap();
++    let png=local.join("assets/minecraft/textures/item/wind_charge.png");std::fs::remove_file(&png).unwrap();assert!(Scope::enter(&root,&local).is_err());std::fs::write(&png,synthetic_png()).unwrap();
++    let scope=Scope::enter(&root,&local).unwrap();assert!(ItemRegistry::new().get(ITEM).is_none());
++    let mut items=registry(&path).unwrap();assert_eq!(items.get(ITEM).unwrap().max_stack,64);assert_eq!(items.get(ITEM).unwrap().tile,t::TILE_WIND_CHARGE);
++    assert_eq!(items.ids().filter(|id|*id==ITEM).count(),1);
++    assert!(registry(&root.join("other.dvxl")).is_err());
++    let mut new=t::generate_atlas();assert_eq!(&new[..old.len()],old.as_slice());assert_eq!(new.len(),old.len()+n);assert!(new[old.len()..].iter().all(|v|*v==0));
++    assert!(crate::texpack::apply_wind_local_atlas(&mut new));
++    assert_eq!(&new[..old.len()],old.as_slice());
++    assert_eq!(&new[old.len()..],image().unwrap().scaled_nearest(64,64).rgba.as_slice());
++    let sprites=crate::viewmodel::SpriteAtlas::com_pacote(&new,None);
++    assert_eq!(sprites.camadas,old_sprites.camadas);assert_eq!(sprites.primeira_camada,old_sprites.primeira_camada+1);
++    assert_eq!(sprites.itens[&ITEM].camada,u32::from(t::TILE_WIND_CHARGE));assert!(!sprites.itens[&ITEM].malha.is_empty());
++    assert_eq!(sprites.drop_layers[&ITEM],t::TILE_WIND_CHARGE);
++    crate::hud::wind_local_hud_probe(&image().unwrap());
++    println!("WIND_CHARGE_LOCAL_VISUAL_OK base_prefix_exact=1 sprite_prefix_exact=1 hand_local_layer=1 drop_local_layer=1 menu_hotbar_pixels=1 no_pack_required=1 projectile_model=unavailable");
++    let pack=crate::texpack::load_from_path(&local).unwrap();assert_eq!(pack.item_icon(NAME).unwrap().pixel(0,0),[17,93,177,255]);
++    assert_eq!(pack.tile(t::TILE_WIND_CHARGE).unwrap().pixel(0,0),[17,93,177,255]);
++    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==ITEM).unwrap().1.pixel(0,0),[17,93,177,255]);
++    let r=recipe().unwrap();assert_eq!(r.output_count,4);assert_eq!(r.ingredients,vec![ITEM_BREEZE_ROD]);
++    let mut grid=CraftingGrid::new(2,2);grid.cells[3]=Some(ItemStack::new(&items,ITEM_BREEZE_ROD,2));
++    let out=grid.preview(&[r.clone()],&items).unwrap();assert_eq!(out.count,4);assert_eq!(grid.cells[3].unwrap().count,2);
++    let out=grid.craft_once(&[r],&items).unwrap();assert_eq!(out.item,ITEM);assert_eq!(out.count,4);assert_eq!(grid.cells[3].unwrap().count,1);
++    let mut s=SurvivalState::new();s.inventory.slots[0]=Some(out);let w=World::new(SEED);
++    let p=save::PlayerSave::new(Vec3::new(0.,80.,0.),0.,0.,Vec3::new(0.,80.,0.),s);
++    let bytes=save::game_to_bytes(&w,Some(&p),&std::collections::HashMap::new());assert!(save::game_from_bytes(&bytes).is_err());
++    assert!(!items.configure_wind_room(None));assert!(items.get(ITEM).is_none());
++    drop(scope);assert!(!active());assert_eq!(t::generate_atlas(),old);
++    println!("WIND_CHARGE_ITEM_SCOPE_OK item2144=1 stack64=1 recipe4=1 prefix_bytes={} suffix1=1 local_texture=1 missing_asset_refused=2 ordinary_registry_off=1 raw_reader_refused=1 outside_refused=1",old.len());
++}
++
++/// A fresh ordinary-DVXL source for the explicitly signed T-only arena.
++/// Does not inspect a live package or overwrite any existing directory.
++pub fn prepare_fresh_stage(root:&Path)->Result<(),String>{
++    use crate::{block::{STONE,DIAMOND_BLOCK,CHEST,AIR},chunk::{Chunk,ChunkPos},math::{IVec3,Vec3},world::World,save,survival::SurvivalState};
++    use std::io::Write;
++    fn create(path:&Path,data:&[u8])->Result<(),String>{let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(path).map_err(|e|e.to_string())?;f.write_all(data).and_then(|_|f.sync_all()).map_err(|e|e.to_string())}
++    if !root.is_absolute()||root.symlink_metadata().is_ok()||root.components().any(|c|matches!(c,std::path::Component::ParentDir|std::path::Component::CurDir))
++        ||root.parent().is_none_or(|p|!real(p,true)){return Err("Fresh absolute Wind Charge stage required".into());}
++    std::fs::create_dir(root).map_err(|e|e.to_string())?;
++    let result:Result<(),String>=(||{
++        let worlds=root.join("mundos");std::fs::create_dir(&worlds).map_err(|e|e.to_string())?;
++        let dir=worlds.join(ROOM);std::fs::create_dir(&dir).map_err(|e|e.to_string())?;
++        let mut w=World::new(SEED);
++        // Authenticated QA scene: surrounding empty edited chunks prevent
++        // generated structures from entering this small full-cube room.
++        for cx in -2..=2{for cz in -2..=2{w.insert_chunk(Chunk::new(ChunkPos::new(cx,cz)));if cx!=0||cz!=0{w.set_block_quiet(IVec3::new(cx*16,220,cz*16),STONE);}}}
++        for x in 3..=13{for z in 3..=13{w.set_block_quiet(IVec3::new(x,159,z),STONE);}}
++        for x in 5..=9{for z in 5..=11{
++            w.set_block_quiet(IVec3::new(x,166,z),STONE);
++            if x==5||x==9||z==5||z==11{for y in 160..166{w.set_block_quiet(IVec3::new(x,y,z),STONE);}}
++        }}
++        // A one-block eye-level window permits direct chest interaction
++        // from inside the room; the solid lower wall forbids walking out.
++        w.set_block_quiet(IVec3::new(9,161,8),AIR);
++        w.set_block_quiet(IVec3::new(13,160,8),CHEST);
++        w.set_block_quiet(IVec3::new(3,159,3),DIAMOND_BLOCK);
++        let p=Vec3::new(8.5,160.,8.5);let mut survival=SurvivalState::new();
++        survival.inventory.slots[0]=Some(ItemStack::new(&ItemRegistry::new(),ITEM_BREEZE_ROD,2));
++        let player=save::PlayerSave::new(p,0.,0.,p,survival);
++        let bytes=save::game_to_bytes(&w,Some(&player),&std::collections::HashMap::new());
++        let read=save::game_from_bytes(&bytes).map_err(|e|e.to_string())?;
++        if read.base_seed!=SEED||read.player.as_ref().is_none_or(|r|r.pos!=p||r.survival.inventory.slots[0].is_none_or(|s|s.item!=ITEM_BREEZE_ROD||s.count!=2))
++            ||read.world.get_block(IVec3::new(13,160,8))!=CHEST||read.world.get_block(IVec3::new(9,161,8))!=AIR{return Err("Wind stage native proof".into());}
++        create(&dir.join("mundo.dvxl"),&bytes)?;
++        create(&dir.join("meta.cfg"),format!("# QA Wind Charge room\nname=QA Carga de vento\nseed={SEED}\nmode=survival\n").as_bytes())?;
++        create(&dir.join("qa-wind-room.txt"),ROOM_MARK)?;
++        create(&dir.join("LEIA-TESTE.txt"),b"QA carga de vento. Use uma vara de Breeze na grade 2x2 do inventario: quatro cargas. Mire no piso, teto ou paredes de pedra, clique direito parado no piso e veja o impulso quando estiver perto. Uma janela estreita a leste (direita ao nascer) permite abrir o bau com a mao vazia: olhe levemente para baixo atraves dela. Q larga uma carga; recolha apos o atraso normal. Salve e saia, reabra e confira pilhas/impulso. Raios fora da sala, blocos interativos e alvos dinamicos ficam explicitamente recusados sem consumir; mudar o dominio durante o voo devolve a carga. Textura local do item; modelo/animacao do projetil ainda nao certificados.\n")?;
++        create(&root.join("qa-wind-root.txt"),ROOT_MARK)?;
++        let paths=["qa-wind-root.txt".to_owned(),format!("mundos/{ROOM}/mundo.dvxl"),format!("mundos/{ROOM}/meta.cfg"),format!("mundos/{ROOM}/qa-wind-room.txt"),format!("mundos/{ROOM}/LEIA-TESTE.txt")];
++        let mut manifest=format!("{{\"schema\":1,\"room\":\"{ROOM}\",\"files\":[");
++        for (i,p) in paths.iter().enumerate(){if i!=0{manifest.push(',');}let b=std::fs::read(root.join(p)).map_err(|e|e.to_string())?;manifest.push_str(&format!("{{\"path\":\"{p}\",\"bytes\":{},\"sha256\":\"{}\"}}",b.len(),crate::updater::sha256_hex(&b)));}
++        manifest.push_str("]}\n");create(&root.join("wind-copy-manifest.json"),manifest.as_bytes())?;
++        Ok(())
++    })();
++    if result.is_err(){let _=std::fs::remove_dir_all(root);}
++    result?;
++    println!("WIND_CHARGE_NATIVE_STAGE_OK seed={SEED} rod2=1 plain_dvxl=1 files=5 root_marker=1 chest_window=1 copy_manifest=1 overwrite_refused=1");
++    Ok(())
++}
