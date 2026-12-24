@@ -121,6 +121,13 @@ function Raw([string]$cwd) {
     $p=Start-Process -FilePath $exe -WorkingDirectory $cwd -ArgumentList '--techcraft-launch-root-check' -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
     return @{code=$p.ExitCode;stdout=(Get-Content -LiteralPath $stdout -Raw);stderr=(Get-Content -LiteralPath $stderr -Raw)}
 }
+function Assert-RawSuccess($r,[string]$context) {
+    if($r.code -ne 0){
+        Write-Output $r.stdout
+        Write-Output $r.stderr
+        throw "$context process exited $($r.code) before proof"
+    }
+}
 function Refuse([string]$cwd,[string]$reason) {
     $r=Raw $cwd
     Write-Output $r.stderr
@@ -133,6 +140,7 @@ foreach($mode in @('T','N','S','M-A','M-B')){
     $p=Start-GeralGame $package $exe $root $mode -CheckProcess -Stdout $stdout -Stderr $stderr
     $line=Get-Content -LiteralPath $stdout -Raw
     Write-Output $line
+    if($p.ExitCode -ne 0){Write-Output (Get-Content -LiteralPath $stderr -Raw);throw "Binding $mode process exited $($p.ExitCode) before proof"}
     Assert-AtlasScope $line 0
     if($p.ExitCode -ne 0 -or $line -cnotmatch ("TECHCRAFT_LAUNCH_ROOT_OK mode="+$mode+" root=") -or $line -cnotmatch $offLayerProof -or $line -cnotmatch "REDSTONE_ROOT_DVXL enabled=0 same_fixture=1 version=111 refused"){throw "Binding $mode falhou"}
 }
@@ -140,6 +148,7 @@ foreach($mode in @('T','N','S','M-A','M-B')){
 Clear-Mode
 $env:TECHCRAFT_UPDATE_URL=$null;$env:TECHCRAFT_JAVA_REF=$null
 $r=Raw $outside;Write-Output $r.stdout
+Assert-RawSuccess $r 'normal'
 Assert-AtlasScope $r.stdout 0
 if($r.code -ne 0 -or $r.stdout -cnotmatch 'TECHCRAFT_LAUNCH_ROOT_OK mode=normal root=' -or $r.stdout -notmatch ([regex]::Escape((Split-Path -Leaf $package)))){throw 'Modo comum não preservou exe-dir'}
 # Even valid-looking env/marker cannot authorize the legacy process.
@@ -154,11 +163,13 @@ $controls[(Join-Path $scene 'mundo.dvxl')]=$fixtureHash
 $env:TECHCRAFT_QA_REDSTONE_BLOCK='1'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots.T
 $r=Raw $roots.T
+Assert-RawSuccess $r 'inherited normal'
 Assert-AtlasScope $r.stdout 0
 if($r.code -ne 0 -or $r.stdout -cnotmatch 'mode=normal root=' -or $r.stdout -cnotmatch $offLayerProof -or $r.stdout -cnotmatch 'REDSTONE_ROOT_DVXL enabled=0 same_fixture=1 version=111 refused'){throw 'Legado aceitou autorização herdada'}
 Mode T;Set-GeralLaunchRoot $package $exe $roots.T 'T'
 $env:TECHCRAFT_QA_REDSTONE_BLOCK='1';$env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$roots.T
 $r=Raw $roots.T;Write-Output $r.stdout
+Assert-RawSuccess $r 'authenticated T-on'
 Assert-AtlasScope $r.stdout 1
 if($r.code -ne 0 -or $r.stdout -cnotmatch $onLayerProof -or $r.stdout -cnotmatch 'REDSTONE_ROOT_DVXL enabled=1 same_fixture=1 version=111 opened'){throw 'T não ativou V111'}
 $env:TECHCRAFT_QA_REDSTONE_BLOCK_ROOT=$null;Refuse $roots.T 'Flags'

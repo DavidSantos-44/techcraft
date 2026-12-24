@@ -1,0 +1,49 @@
+name: "TechCraft QA: diagnostic authenticated atlas process"
+on:
+  push:
+    branches: ['dot/qa-muse-atlas-diagnostic']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prefix:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c7060e03e8890ba90afc14c85c8cdd3e08bd93db
+          path: g25
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Prepare exact legacy V111 disposable world
+        working-directory: g25/jogo
+        run: |
+          $env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT=Join-Path $env:RUNNER_TEMP ('tc-combo-rsb-'+[guid]::NewGuid().ToString('N'))
+          "TECHCRAFT_TEST_REDSTONE_PREP_ROOT=$env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT"|Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $out=@(cargo +stable test --locked --lib --features qa-redstone-block redstone_block_prepare_disposable_scene -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REDSTONE_BLOCK_PREPARE_OK stations=2 block=1 lamps_on=1 lamps_off=3 dust=9 pick=1 table=1 v111=1 reopened=1 source_unchanged=1')){throw 'G25 V111 fixture'}
+      - name: Build candidate with combined atlas profile
+        working-directory: candidate/jogo
+        run: |
+          cargo +stable build --locked --bin jogo-voxel-david --features experimental-jukebox,qa-wolf-entity-atlas,qa-redstone-block
+          if($LASTEXITCODE -ne 0){throw 'candidate build'}
+          $exe=(Get-Item -LiteralPath target/debug/jogo-voxel-david.exe).FullName
+          $out=@(& pwsh -NoProfile -File qa/visual-b/testa-raiz-redstone.ps1 -GameExe $exe -RedstonePrepRoot $env:TECHCRAFT_TEST_REDSTONE_PREP_ROOT -ExpectedBaseLayers 1301 -ExpectedPrefixHash '3aafd7248c4bfe902914e8ff60733551a67b3073aca8c45d6b5aedd53f3fde2a')
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'REDSTONE_AUTH_DVXL_OK on=1 off=6 source_unchanged=1') -or -not ($out -cmatch 'REDSTONE_AUTH_PROCESS_OK on=1 off=6 inherited_normal_off=1 invalid_pair=4 invalid_fixture=2 non_t_refused=4') -or -not ($out -cmatch 'GENERAL_LAUNCH_PROCESS_OK modes=5 normal=1 refused=14 link=1 helper_hash=1 saves_unchanged=1 no_log=1')) {throw 'candidate combined atlas/process guard'}

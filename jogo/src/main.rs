@@ -58,17 +58,18 @@ fn main() {
             let registered=items.get(ITEM_REDSTONE_BLOCK).is_some();
             let block=blocks.get(REDSTONE_BLOCK).drop==Some((ITEM_REDSTONE_BLOCK,1,1));
             let recipe=jogo_voxel::crafting::recipes().iter().any(|r|r.output==ITEM_REDSTONE_BLOCK);
-            assert_eq!((registered,block,recipe),(enabled,enabled,enabled));
+            assert_eq!((registered,block,recipe),(enabled,enabled,enabled),"REDSTONE_CHECK registry/block/recipe");
             use jogo_voxel::{world::World,save::{game_to_bytes,game_from_bytes,save_version_of,SaveError}};
             let mut v111=World::new(28312);
             let at=jogo_voxel::math::IVec3::new(7,150,7);
             if enabled{
                 v111.set_block(at,REDSTONE_BLOCK);
                 let bytes=game_to_bytes(&v111,None,&std::collections::HashMap::new());
-                assert_eq!(save_version_of(&bytes),Some(111));
-                let got=game_from_bytes(&bytes).unwrap();
-                assert_eq!(got.world.get_block(at),REDSTONE_BLOCK);
-                assert_eq!(game_to_bytes(&got.world,None,&std::collections::HashMap::new()),bytes);
+                assert_eq!(save_version_of(&bytes),Some(111),"REDSTONE_CHECK mini V111 write");
+                let got=game_from_bytes(&bytes).expect("REDSTONE_CHECK mini V111 read");
+                assert_eq!(got.world.get_block(at),REDSTONE_BLOCK,"REDSTONE_CHECK mini loaded block");
+                let rewritten=game_to_bytes(&got.world,None,&std::collections::HashMap::new());
+                assert!(rewritten==bytes,"REDSTONE_CHECK mini exact roundtrip original_len={} rewritten_len={} original_sha={} rewritten_sha={}",bytes.len(),rewritten.len(),jogo_voxel::updater::sha256_hex(&bytes),jogo_voxel::updater::sha256_hex(&rewritten));
             }else{
                 let mut bytes=game_to_bytes(&v111,None,&std::collections::HashMap::new());
                 bytes[4..8].copy_from_slice(&111u32.to_le_bytes());
