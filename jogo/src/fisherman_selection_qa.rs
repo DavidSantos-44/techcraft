@@ -225,3 +225,6 @@ fn fisherman_selection_qa_private_persistence_atomic_and_negative(){
     assert_eq!(crate::village::Profession::ALL.len(),4);assert!(crate::village::Profession::from_id(4).is_none());
     println!("FISHERMAN_PERSISTENCE_QA_OK levels=5 selected=9 reopens=2 uses_exact=1 blocked=2 malformed_crc_valid=9 bad_crc=1 owner_mismatch=1 source_unchanged=1 normal_ids=4 dvxl=none");
 }
+
+#[path="fisherman_type_scope_qa.rs"]
+mod type_scope_qa;
