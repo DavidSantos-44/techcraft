@@ -813,6 +813,19 @@ pub(crate) fn restaurar_morador(seed:u64,r:MoradorSalvo,state:&StructureState)->
     m.health=r.health;m.yaw=r.yaw;m.home_center=Some(plan.center);m.mansion_post=Some(r.post);Some(m)
 }
 
+/// Broad phase for every plan that can own a post within the existing
+/// 64-block activation radius. Each post is still checked against its exact
+/// position and resident chunk; the broad phase does not activate it.
+fn activation_regions(player: Vec3) -> Option<((i32,i32),(i32,i32))> {
+    if !player.x.is_finite() || !player.y.is_finite() || !player.z.is_finite()
+        || player.x.abs()>30_000_000. || player.z.abs()>30_000_000. {return None;}
+    // +1 covers block center and fractional position without truncating
+    // negative coordinates. The maximum radius is less than one region.
+    let reach=(64+RADIUS+1) as f32;
+    Some((region_of((player.x-reach).floor() as i32,(player.z-reach).floor() as i32),
+          region_of((player.x+reach).floor() as i32,(player.z+reach).floor() as i32)))
+}
+
 /// Entrega o saque dos baús e nasce os moradores da mansão perto do
 /// jogador, uma única vez (mesmo `StructureState` do templo/mina).
 /// Baú quebrado antes de abrir marca como entregue; chunk não
@@ -829,51 +842,58 @@ pub fn activate_mansion(
     player_pos: Vec3,
     mut chest_changed: impl FnMut(IVec3),
 ) -> (usize, usize) {
-    let Some(plan) = plan_near(seed, player_pos.x as i32, player_pos.z as i32) else {
-        return (0, 0);
-    };
+    let Some(((rx0,rz0),(rx1,rz1)))=activation_regions(player_pos) else{return (0,0);};
     let near = |pos: IVec3| {
         let d = Vec3::new(pos.x as f32 + 0.5, pos.y as f32, pos.z as f32 + 0.5) - player_pos;
         d.length() <= 64.0 && world.chunk(ChunkPos::from_world(pos.x, pos.z)).is_some()
     };
     let mut delivered = 0;
-    for &(pos, treasure) in &plan.chests {
-        if state.delivered.contains(&pos) || !near(pos) {
-            continue;
-        }
-        state.delivered.insert(pos);
-        if crate::block::is_chest(world.get_block(pos)) {
-            let entry = chests.entry(pos).or_default();
-            for (slot, stack) in
-                entry.slots.iter_mut().zip(chest_loot(seed, pos, treasure, registry))
-            {
-                *slot = Some(stack);
-            }
-            delivered += 1;
-            chest_changed(pos);
-        }
-    }
     let mut spawned = 0;
-    let posts = plan
-        .evokers
-        .iter()
-        .map(|p| (MobKind::Evoker, *p))
-        .chain(plan.vindicators.iter().map(|p| (MobKind::Vindicator, *p)));
-    for (kind, pos) in posts {
-        if state.delivered.contains(&pos) || !near(pos) {
-            continue;
+    // At most four region cache lookups, instead of nine before the old
+    // first-match broad search. Never let an adjacent plan hide another.
+    for rz in rz0..=rz1 {
+        for rx in rx0..=rx1 {
+            let Some(plan)=cached_plan(seed,(rx,rz)) else{continue;};
+            if (plan.center.x as f32-player_pos.x).abs()>(64+RADIUS+1) as f32
+                || (plan.center.z as f32-player_pos.z).abs()>(64+RADIUS+1) as f32 {continue;}
+            for &(pos, treasure) in &plan.chests {
+                if state.delivered.contains(&pos) || !near(pos) {
+                    continue;
+                }
+                state.delivered.insert(pos);
+                if crate::block::is_chest(world.get_block(pos)) {
+                    let entry = chests.entry(pos).or_default();
+                    for (slot, stack) in
+                        entry.slots.iter_mut().zip(chest_loot(seed, pos, treasure, registry))
+                    {
+                        *slot = Some(stack);
+                    }
+                    delivered += 1;
+                    chest_changed(pos);
+                }
+            }
+            let posts = plan
+                .evokers
+                .iter()
+                .map(|p| (MobKind::Evoker, *p))
+                .chain(plan.vindicators.iter().map(|p| (MobKind::Vindicator, *p)));
+            for (kind, pos) in posts {
+                if state.delivered.contains(&pos) || !near(pos) {
+                    continue;
+                }
+                state.delivered.insert(pos);
+                let mob_seed = morador_seed(seed,pos);
+                let mut mob = Mob::new(
+                    kind,
+                    Vec3::new(pos.x as f32 + 0.5, pos.y as f32, pos.z as f32 + 0.5),
+                    mob_seed,
+                );
+                mob.home_center = Some(plan.center);
+                mob.mansion_post=Some(pos);
+                mobs.push(mob);
+                spawned += 1;
+            }
         }
-        state.delivered.insert(pos);
-        let mob_seed = morador_seed(seed,pos);
-        let mut mob = Mob::new(
-            kind,
-            Vec3::new(pos.x as f32 + 0.5, pos.y as f32, pos.z as f32 + 0.5),
-            mob_seed,
-        );
-        mob.home_center = Some(plan.center);
-        mob.mansion_post=Some(pos);
-        mobs.push(mob);
-        spawned += 1;
     }
     (delivered, spawned)
 }
@@ -917,6 +937,75 @@ mod tests {
         let bad=IVec3::new(i32::MIN,post.y,post.z);state.delivered.insert(bad);
         assert!(restaurar_morador(seed,MoradorSalvo{post:bad,id:(morador_seed(seed,bad)&!(1<<63))|1,..r},&state).is_none());
         println!("MNS1_OWNER_EXACT_OK wrong_nearby=1 unique_owner=1 kind_refused=1 id_refused=1 undelivered_refused=1 outside_refused=1");
+    }
+
+    #[test]
+    fn ativacao_varre_duas_mansoes_naturais_sem_ocultar_postos() {
+        use std::collections::HashSet;
+        let seed=1000;
+        let post=IVec3::new(98,144,54);
+        let second=plan_for_morador(seed,post,MobKind::Vindicator).unwrap();
+        let first=plan_near(seed,post.x,post.z).unwrap();
+        assert_ne!(first.center,second.center);
+        assert!(!first.vindicators.contains(&post)&&second.vindicators.contains(&post));
+        // Choose the midpoint; both natural sites have posts within the
+        // unchanged 64-block sphere. The old search returns just one plan.
+        let player=Vec3::new((first.center.x+second.center.x) as f32*0.5,
+            (first.center.y+second.center.y) as f32*0.5+6.,
+            (first.center.z+second.center.z) as f32*0.5);
+        let near=|p:IVec3| (Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5)-player).length()<=64.;
+        let mut expected_posts=HashMap::new();let mut expected_chests=HashSet::new();
+        let mut chunks=HashSet::new();
+        for plan in [&first,&second]{
+            let posts=plan.evokers.iter().map(|p|(MobKind::Evoker,*p))
+                .chain(plan.vindicators.iter().map(|p|(MobKind::Vindicator,*p)));
+            let mut count=0;
+            for (kind,p) in posts {
+                chunks.insert(ChunkPos::from_world(p.x,p.z));
+                if near(p){assert!(expected_posts.insert(p,(kind,plan.center)).is_none());count+=1;}
+            }
+            assert!(count>0,"both real plans must have reachable posts");
+            for &(p,_) in &plan.chests {chunks.insert(ChunkPos::from_world(p.x,p.z));if near(p){assert!(expected_chests.insert(p));}}
+        }
+        let legacy=plan_near(seed,player.x as i32,player.z as i32).unwrap();
+        let legacy_posts=legacy.evokers.iter().chain(&legacy.vindicators).filter(|&&p|near(p)).count();
+        assert_eq!((legacy_posts,expected_posts.len(),expected_chests.len()),(10,20,24),
+            "old first-plan path would activate only 10 of the 20 actual posts");
+        let omitted=*expected_posts.keys().min_by_key(|p|(p.x,p.y,p.z)).unwrap();
+        let cold=ChunkPos::from_world(omitted.x,omitted.z);
+        let mut world=World::new(seed);
+        for &p in &chunks{if p!=cold{world.insert_chunk(crate::generation::generate_chunk(seed,p));}}
+        let registry=ItemRegistry::new();let mut chest_map=HashMap::new();let mut mobs=Vec::new();let mut state=StructureState::default();
+        let mut notifications=Vec::new();
+        let counts=activate_mansion(seed,&world,&mut chest_map,&mut mobs,&mut state,&registry,player,|p|notifications.push(p));
+        let ready_posts=expected_posts.keys().filter(|p|ChunkPos::from_world(p.x,p.z)!=cold).count();
+        let ready_chests=expected_chests.iter().filter(|p|ChunkPos::from_world(p.x,p.z)!=cold).count();
+        assert_eq!(counts,(ready_chests,ready_posts));
+        assert!(!state.delivered.contains(&omitted));assert_eq!(notifications.len(),ready_chests);
+        for mob in &mobs {
+            let p=mob.mansion_post.unwrap();let (kind,center)=expected_posts[&p];
+            assert_eq!(mob.kind,kind);assert_eq!(mob.home_center,Some(center));assert!(state.delivered.contains(&p));
+            let record=snapshot_morador(mob).unwrap();assert_eq!(snapshot_morador(&restaurar_morador(seed,record,&state).unwrap()),Some(record));
+        }
+        world.insert_chunk(crate::generation::generate_chunk(seed,cold));
+        let rest=activate_mansion(seed,&world,&mut chest_map,&mut mobs,&mut state,&registry,player,|p|notifications.push(p));
+        assert_eq!(rest,(expected_chests.len()-ready_chests,expected_posts.len()-ready_posts));
+        assert!(state.delivered.contains(&omitted));assert_eq!(mobs.len(),expected_posts.len());
+        assert_eq!(mobs.iter().map(|m|m.id).collect::<HashSet<_>>().len(),mobs.len());
+        assert_eq!(notifications.iter().copied().collect::<HashSet<_>>(),expected_chests);
+        let dead=mobs.remove(0).id;
+        assert_eq!(activate_mansion(seed,&world,&mut chest_map,&mut mobs,&mut state,&registry,player,|_|panic!("duplicate chest")),(0,0));
+        assert!(!mobs.iter().any(|m|m.id==dead));
+        // Broad phase remains small at negative coordinates, corners and
+        // near the world border. Non-finite positions never touch a cache.
+        for x in [-29_999_999.,-513.5,-512.,-0.1,0.,511.99,512.,29_999_999.] {
+            for z in [-513.5,-0.01,0.,511.99,512.]{
+                let ((x0,z0),(x1,z1))=activation_regions(Vec3::new(x,100.,z)).unwrap();
+                assert!((1..=4).contains(&((x1-x0+1)*(z1-z0+1))));
+            }
+        }
+        assert!(activation_regions(Vec3::new(f32::NAN,100.,0.)).is_none());
+        println!("MANSION_ACTIVATION_TWO_NATIVE_OK plans=2 legacy_posts={legacy_posts} posts={} chests={} cold_pending=1 restored=1 no_duplicate=1 max_regions=4",expected_posts.len(),expected_chests.len());
     }
 
     #[test]

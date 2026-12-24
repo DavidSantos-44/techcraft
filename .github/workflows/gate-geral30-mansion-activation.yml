@@ -1,0 +1,66 @@
+name: QA Geral30 native mansion activation, two plans
+on:
+  push:
+    branches: ['dot/qa-geral30-mansion-activation']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: off
+  TEXTURAS_MINECRAFT: off
+  DADOS_MINECRAFT: off
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Actual native two-plan RED versus fixed owner scope, ordinary core
+        run: |
+          $out=@(cargo +stable test --locked --lib ativacao_varre_duas_mansoes_naturais_sem_ocultar_postos -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'MANSION_ACTIVATION_TWO_NATIVE_OK plans=2 legacy_posts=10 posts=20 chests=24 cold_pending=1 restored=1 no_duplicate=1 max_regions=4')){throw 'Two-plan native activation'}
+          $out=@(cargo +stable test --locked --lib mns1_owner_exact_post_not_first_nearby_mansion -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'MNS1_OWNER_EXACT_OK')){throw 'MNS1 owner regression'}
+          cargo +stable test --locked --lib ativacao_entrega_baus_e_moradores_uma_vez -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Single-plan native regression'}
+      - name: Full combined T native activity and Omen reopen
+        run: |
+          foreach($case in @(@('ativacao_varre_duas_mansoes_naturais_sem_ocultar_postos','MANSION_ACTIVATION_TWO_NATIVE_OK plans=2 legacy_posts=10 posts=20 chests=24 cold_pending=1 restored=1 no_duplicate=1 max_regions=4'),@('mansao_app_moradores_saque_save_reabre','MANSION_APP_MNS1_OK spawned=10 living=9 dead=1 damaged=1 totem=1 loot_once=1 reopens=2'),@('omen_mns1_native_active_om2_real_reopen','OMEN_MNS1_NATIVE_OK residents=10 bad120000=1 fractional=1 native_reopen=1 no_duplicate=1'),@('omen_app_signed_real_drink_and_shared_clock','OMEN_GRAFT_APP_OK'))){
+            $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib ($case[0]) -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$out|Write-Output
+            if($status -ne 0 -or -not($out -cmatch ($case[1]))){throw "Native combined regression $($case[0])"}
+          }
+      - name: Actual prepared native mansion menu and existing loot, no source writes
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP ('tc-mansion-activation-'+[guid]::NewGuid().ToString('N'))
+          $out=@(cargo +stable run --locked --features $env:FEATURE_SET --example dot_qa_mansion_stage -- $root)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'MANSION_NATIVE_STAGE_OK seed=42 chunks=49 blocks_exact=1 residents=10 fresh_loot=1')){throw 'Mansion preparer'}
+          $env:TECHCRAFT_TEST_MANSION_STAGE=$root
+          $file=Join-Path $root 'mundos/qa-mansao-nativa/mundo.dvxl'
+          $sha=(Get-FileHash -LiteralPath $file).Hash
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib native_mansion_prepared_room_real_app_reopen -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'MANSION_PREPARED_NATIVE_APP_OK spawned=10 alive=9 totem=1 reopen=1 source_unchanged=1')){throw 'Native prepared App'}
+          if((Get-FileHash -LiteralPath $file).Hash -cne $sha){throw 'Prepared source changed'}
