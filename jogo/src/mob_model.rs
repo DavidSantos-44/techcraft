@@ -2645,3 +2645,23 @@ fn stray_original_clothing_dilation_and_layers(){
     assert_eq!(parts[13].pivot,parts[6].pivot);
     println!("STRAY_MODEL_OK body=7 clothing=7 dilation=0.25 hat=0.75");
 }
+
+#[cfg(feature="qa-bastiao")]
+pub(crate) fn adornos_bastiao(partes:&mut Vec<MobPart>,a:&crate::bastiao::Animal){
+    use crate::bastiao::{tile,Tipo::*};
+    let mut caixa=|x,y,z,w,h,d,i|partes.push(MobPart::bx(x,y,z,w,h,d,tile(i),tile(i)));
+    match a.tipo{
+        Bruto=>{
+            caixa(6.,19.,0.,6.,4.,7.,3);
+            caixa(-6.,9.,-4.,1.,13.,1.,4);
+            caixa(-6.,18.,-6.,2.,5.,5.,3);
+        }
+        Comum if a.troca>0=>caixa(0.,14.,-6.,6.,3.,3.,3),
+        Montaria=>{
+            caixa(0.,12.,0.,8.,2.,10.,if a.sela{3}else{4});
+            for x in [-5.,5.]{caixa(x,5.,0.,2.,6.,10.,5);}
+        }
+        Javali|Zumbi|Filhote=>for x in [-3.,3.]{caixa(x,6.,-14.,1.,5.,2.,4);},
+        _=>{}
+    }
+}

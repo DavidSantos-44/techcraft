@@ -578,7 +578,7 @@ pub const TILE_LINGERING_PARTICLE_FIRST:u16=TILE_LINGERING_FIRST+12;
 pub const TILE_REDSTONE_BLOCK:u16=TILE_LINGERING_PARTICLE_FIRST+8;
 /// Legacy static prefix. QA's optional extra layer is obtained at runtime.
 pub const ATLAS_LAYERS:u32=TILE_REDSTONE_BLOCK as u32;
-pub fn atlas_layers()->u32{ATLAS_LAYERS+crate::block::qa_redstone_block_enabled() as u32}
+pub fn atlas_layers()->u32{ATLAS_LAYERS+crate::block::qa_redstone_block_enabled() as u32+13*cfg!(feature="qa-bastiao") as u32}
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4887,6 +4887,8 @@ pub fn generate_atlas() -> Vec<u8> {
     if crate::block::qa_redstone_block_enabled(){
         for _ in 0..(TILE_SIZE*TILE_SIZE){out.extend_from_slice(&[171,22,26,255]);}
     }
+    #[cfg(feature="qa-bastiao")]
+    crate::bastiao::texturas(&mut out,TILE_SIZE);
     debug_assert_eq!(out.len(), (atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

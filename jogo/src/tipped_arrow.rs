@@ -69,7 +69,10 @@ pub fn effect(id:ItemId)->Option<ArrowEffect>{
 }
 pub fn stray_effect()->ArrowEffect{ArrowEffect{kind:Slowness,amplifier:0,ticks:600,item:None}}
 pub fn valid(effect:ArrowEffect)->bool{match effect.item{Some(id)=>self::effect(id)==Some(effect),None=>effect==stray_effect()}}
-pub fn is_ammo(item:ItemId)->bool{item==crate::item::ITEM_ARROW||definition(item).is_some()}
+pub fn is_ammo(item:ItemId)->bool{
+    #[cfg(feature="qa-bastiao")]
+    if item==crate::bastiao::ESPECTRAL{return true}
+    item==crate::item::ITEM_ARROW||definition(item).is_some()}
 pub fn color_index(kind:EffectKind)->Option<u16>{[Healing,Harming,Regeneration,Strength,Speed,FireResistance,NightVision,WaterBreathing,Weakness,Poison,Slowness,Leaping].iter().position(|&k|k==kind).map(|i|i as u16)}
 
 /// V106 stores only the added arrow metadata. V78 retains the canonical

@@ -85,6 +85,8 @@ impl BowDraw {
         arrow.creative_owner=mode.is_creative();
         let ammo=ammo_slot(inventory).and_then(|slot|inventory.slots[slot].map(|s|s.item));
         arrow.arrow_effect=ammo.and_then(crate::tipped_arrow::effect);
+        #[cfg(feature="qa-bastiao")]
+        if ammo==Some(crate::bastiao::ESPECTRAL){arrow.item=ammo;}
         if !mode.is_creative() {
             let slot = ammo_slot(inventory)?;
             if !inventory.consume_from(slot, 1) {
