@@ -1,0 +1,49 @@
+name: "TechCraft QA: prepared procedural End, real App save and frame"
+on:
+  push:
+    branches: ["dot/qa-native-end-prepared-world"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  prepared:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: "Disposable preparation; no upload or external art"
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP ('tc-end-prepared-'+[guid]::NewGuid().ToString('N'))
+          $out=@(cargo +stable run --locked --example dot_qa_native_end_procedural --features qa-native-end-procedural -- $root)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'NATIVE_END_PREPARED_SAVE_OK seed=42 mode=survival legacy_tombstones=8')){throw 'failed actual disposable preparation'}
+          if(-not(Test-Path -LiteralPath (Join-Path $root 'qa-end-procedural.txt'))){throw 'missing explicit marker'}
+          $saved=@(Get-ChildItem -LiteralPath (Join-Path $root 'mundos') -Recurse -File -Filter mundo.dvxl)
+          if($saved.Count -ne 1){throw 'expected exactly one world'}
+          $hash=(Get-FileHash $saved[0].FullName -Algorithm SHA256).Hash
+          cargo +stable run --locked --example dot_qa_native_end_procedural --features qa-native-end-procedural -- $root
+          if($LASTEXITCODE -eq 0){throw 'existing destination must be refused'}
+          if((Get-FileHash $saved[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'source changed'}
+      - name: "Real App frame, chest and two saves"
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,audio,qa-end-native,qa-native-end-procedural native_end_procedural_prepared_app_reopens_interactions_without_legacy_reward -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'NATIVE_END_PREPARED_APP_OK frame_hit=1 elytra=1 reopens=2 tombstones=8 loot_once=1 missing_catalog_refused=1')){throw 'failed actual App proof'}
+      - name: "Common End/legacy control"
+        run: cargo +stable test --locked --lib end_city::tests -- --test-threads=1

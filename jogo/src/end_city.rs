@@ -880,6 +880,52 @@ pub fn prepare_native_end_qa(base_seed:u64)->Option<PreparedNativeEndQa> {
     Some(PreparedNativeEndQa{world,endgame,structures})
 }
 
+/// Materializa uma cena nova de teste com entrada segura na cabine.
+/// A rotina só existe no perfil QA e nunca importa/edita save existente.
+#[cfg(feature="qa-native-end-procedural")]
+pub fn prepare_native_end_qa_save(root:&std::path::Path,base_seed:u64)
+    -> Result<crate::shell::WorldEntry,Box<dyn std::error::Error>> {
+    use crate::{end_city_scene::ship_progression::ship_cabin_pose,math::Vec3,physics::{aabb_collides,Player},
+        recipe_discovery::DiscoverySave,save::{PlayerSave,SaveExtras,save_game_with_discoveries},
+        shell::create_world_entry,survival::{GameMode,SurvivalState},weather::Weather};
+    use std::{collections::HashMap,io::Write};
+    // Never append to a player's existing directory or overwrite a save.
+    std::fs::create_dir(root)?;
+    let mut scene=prepare_native_end_qa(base_seed).ok_or("cidade procedural não validou")?;
+    let mut pose=None;
+    for &frame in scene.world.item_frames(){
+        let center=frame.center();let mut feet=Vec::new();
+        for dz in -12..=12 {for dx in -12..=12 {for dy in -12..=4 {
+            let p=Vec3::new(frame.at.x as f32+0.5+dx as f32*0.25,
+                frame.at.y as f32+dy as f32*0.25,frame.at.z as f32+0.5+dz as f32*0.25);
+            let pl=Player::new(p);
+            if (pl.eye()-center).length()>2.95||(pl.eye()-center).dot(frame.normal())<0.2 {continue;}
+            let below=Player::new(p-Vec3::new(0.,0.10,0.));
+            if !aabb_collides(&scene.world,pl.aabb())&&aabb_collides(&scene.world,below.aabb()){feet.push(p);}
+        }}}
+        feet.sort_by(|a,b|(*b-center).length().total_cmp(&(*a-center).length()));
+        if let Some(p)=ship_cabin_pose(&scene.world,frame,&feet){pose=Some(p);break;}
+    }
+    let pose=pose.ok_or("não há cabine com posição alcançável")?;
+    scene.endgame.boss_defeated=true;
+    let mut s=SurvivalState::new();s.mode=GameMode::Survival;
+    let p=PlayerSave::new(pose.pos,pose.yaw,pose.pitch,pose.pos,s);
+    let entry=create_world_entry(&root.join("mundos"),"QA End procedural",base_seed,GameMode::Survival.name())?;
+    let extras=SaveExtras{furnaces:&HashMap::new(),chests:&HashMap::new(),button_timers:&HashMap::new(),
+        enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,village:None,
+        endgame:Some(&scene.endgame),structures:Some(&scene.structures),brewing:None,wither:None,beacons:None};
+    save_game_with_discoveries(base_seed,&scene.world,&p,&extras,&[],&Weather::new(base_seed),None,
+        &DiscoverySave::default(),&entry.save_path)?;
+    let g=crate::save::load_game(&entry.save_path)?;
+    if g.base_seed!=base_seed||g.dimension!=crate::dimension::Dimension::Final
+        ||g.structures.delivered.len()!=8||g.world.item_frames().len()!=scene.world.item_frames().len()
+        ||g.player.as_ref().is_none_or(|p|p.pos!=pose.pos) {return Err("save preparado divergiu".into());}
+    let mut marker=std::fs::OpenOptions::new().create_new(true).write(true)
+        .open(root.join("qa-end-procedural.txt"))?;
+    marker.write_all(b"TECHCRAFT QA END PROCEDURAL 1\n")?;
+    Ok(entry)
+}
+
 /// Registra moldura/élitros e baús de tesouro quando o chunk do
 /// marcador (ou do apoio/baú) entra no mundo. Idempotente: tombstone
 /// da moldura e registro resolvido do tesouro impedem loot repetido.

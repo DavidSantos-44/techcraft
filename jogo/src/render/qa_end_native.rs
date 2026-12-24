@@ -627,3 +627,54 @@ mod tests {
         println!("END_NATIVE_SHORTCUT_OK");
     }
 }
+
+#[cfg(all(test,feature="qa-native-end-procedural"))]
+#[test]
+fn native_end_procedural_prepared_app_reopens_interactions_without_legacy_reward(){
+    use crate::{dimension::Dimension,item::ITEM_ELYTRA,item_frame::FrameState};
+    let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-end-procedural-{}-{stamp}",std::process::id()));
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(root.clone());
+    let entry=crate::end_city::prepare_native_end_qa_save(&root,42).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    app.current_world=Some(entry.clone());app.screen=ShellScreen::Playing;app.eco=None;
+    assert_eq!(app.world.dimension,Dimension::Final);
+    assert!(!app.survival.mode.is_creative());
+    assert_eq!(app.structures.delivered.len(),8);
+    let frame=app.frame_hit(app.player.eye(),app.player.look_dir(),3.).expect("real pose ray hits frame");
+    assert_eq!(frame.state,FrameState::Elytra);
+    let total=app.world.item_frames().len();
+    assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+    let count_elytra=|app:&App|app.drops.iter().filter(|d|d.stack.item==ITEM_ELYTRA).map(|d|u32::from(d.stack.count)).sum::<u32>();
+    assert_eq!(count_elytra(&app),1);
+    assert_eq!(app.world.item_frames().iter().find(|f|f.at==frame.at).unwrap().state,FrameState::Empty);
+    assert!(app.save_game(),"{}",app.error_message);
+    app.load_save_in_preview_scope(&entry.save_path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;
+    assert_eq!(count_elytra(&app),1);
+    assert_eq!(app.world.item_frames().len(),total);
+    // An actual chest UI transaction with a synthetic, non-vanilla loot
+    // row tests conservation. No local asset or table is distributed.
+    let marker=app.world.ship_treasures().iter().min_by_key(|m|{
+        let x=i64::from(m.at.x-frame.at.x);let z=i64::from(m.at.z-frame.at.z);x*x+z*z
+    }).unwrap().at;
+    app.world.ensure_chunk(ChunkPos::from_world(marker.x,marker.z));
+    app.open_chest_with_loot(marker,|_,_|None);
+    assert!(app.world.ship_treasures().iter().any(|m|m.at==marker&&!m.resolved));
+    app.close_ui();
+    app.open_chest_with_loot(marker,|_,r|Some(vec![ItemStack::new(r,crate::item::ITEM_DIAMOND,1)]));
+    assert!(app.world.ship_treasures().iter().any(|m|m.at==marker&&m.resolved));
+    app.close_ui();
+    assert!(app.save_game(),"{}",app.error_message);
+    app.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(count_elytra(&app),1);
+    assert_eq!(app.structures.delivered.len(),8);
+    app.world.ensure_chunk(ChunkPos::from_world(marker.x,marker.z));
+    let mut rerolls=0;
+    app.open_chest_with_loot(marker,|_,_|{rerolls+=1;None});
+    assert_eq!(rerolls,0);
+    assert_eq!(app.chests[&marker].slots.iter().flatten().map(|s|u32::from(s.count)).sum::<u32>(),1);
+    println!("NATIVE_END_PREPARED_APP_OK frame_hit=1 elytra=1 reopens=2 tombstones=8 loot_once=1 missing_catalog_refused=1");
+}
