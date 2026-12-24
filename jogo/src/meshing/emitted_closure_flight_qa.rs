@@ -265,7 +265,7 @@ fn emitted_closure_original_flight_exact() {
             let (fp50,fp95,fmax)=stats(combined);
             let veto=fp95>500||pp95>500;
             timing_veto|=veto;
-            println!("EMITTED_CLOSURE_FLIGHT_TIMING seed={seed} order={label} groups={} max_group={} changed={} capture_us={cp50}/{cp95}/{cmax} publish_us={pp50}/{pp95}/{pmax} work_us={wp50}/{wp95}/{wmax} frame_sum_us={fp50}/{fp95}/{fmax} veto={} blocking_headless=1",s.closure.groups.len(),s.closure.groups.iter().max().unwrap(),s.closure.changed,u8::from(veto));
+            println!("EMITTED_CLOSURE_FLIGHT_TIMING seed={seed} order={label} groups={} max_group={} changed={} capture_us={cp50}/{cp95}/{cmax} publish_us={pp50}/{pp95}/{pmax} work_us={wp50}/{wp95}/{wmax} frame_sum_us={fp50}/{fp95}/{fmax} veto={} blocking_headless=1 stamped=1 retirement_fifo=1 cache_hits={} cache_misses={} cache_cap=64",s.closure.groups.len(),s.closure.groups.iter().max().unwrap(),s.closure.changed,u8::from(veto),s.closure.cache_hits,s.closure.cache_misses);
             for (name, data) in [
                 ("plan", s.plan_us),
                 ("insert_relight_2", s.insert_us),

@@ -245,6 +245,49 @@ impl Clone for SurfaceCache {
         self.0[i].load(std::sync::atomic::Ordering::Relaxed)))) }
 }
 
+#[cfg(test)]
+struct QaEmissionStamp(std::sync::atomic::AtomicU64);
+#[cfg(test)]
+static QA_EMISSION_STAMP_NEXT:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
+#[cfg(test)]
+fn next_qa_emission_stamp()->Option<u64>{
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut n=QA_EMISSION_STAMP_NEXT.load(Relaxed);
+    loop{
+        if n>=u64::MAX-1{return None;}
+        match QA_EMISSION_STAMP_NEXT.compare_exchange_weak(n,n+1,Relaxed,Relaxed){
+            Ok(_)=>return Some(n),Err(actual)=>n=actual,
+        }
+    }
+}
+#[cfg(test)]
+impl Default for QaEmissionStamp{fn default()->Self{Self(std::sync::atomic::AtomicU64::new(0))}}
+#[cfg(test)]
+impl Clone for QaEmissionStamp{fn clone(&self)->Self{Self(std::sync::atomic::AtomicU64::new(self.0.load(std::sync::atomic::Ordering::Relaxed)))}}
+#[cfg(test)]
+impl QaEmissionStamp {
+    fn get(&self)->Option<u64>{
+        let n=self.0.load(std::sync::atomic::Ordering::Relaxed);(n!=0&&n!=u64::MAX).then_some(n)
+    }
+    fn pin(&self)->Option<u64>{
+        use std::sync::atomic::Ordering::Relaxed;
+        let current=self.0.load(Relaxed);
+        if current==u64::MAX{return None;}
+        if current!=0{return Some(current);}
+        let next=next_qa_emission_stamp().unwrap_or(u64::MAX);
+        let actual=match self.0.compare_exchange(0,next,Relaxed,Relaxed){Ok(_)=>next,Err(v)=>v};
+        (actual!=0&&actual!=u64::MAX).then_some(actual)
+    }
+    // Untracked pure generation paga somente load QA. A partir do pin
+    // cada mutação raw recebe revisão GLOBAL única, inclusive clones
+    // que divergiram em paralelo; overflow envenena token para fail closed.
+    fn changed(&self){
+        use std::sync::atomic::Ordering::Relaxed;
+        let n=self.0.load(Relaxed);
+        if n!=0&&n!=u64::MAX{self.0.store(next_qa_emission_stamp().unwrap_or(u64::MAX),Relaxed);}
+    }
+}
+
 #[derive(Clone)]
 pub struct Chunk {
     #[cfg(feature="qa-cidade-ancestral")]
@@ -262,6 +305,10 @@ pub struct Chunk {
     natural_dispensers: Option<Box<Vec<crate::math::IVec3>>>,
     pub pos: ChunkPos,
     blocks: Vec<BlockId>,
+    #[cfg(test)]
+    qa_emission_raw_stamp:QaEmissionStamp,
+    #[cfg(test)]
+    qa_emission_light_stamp:QaEmissionStamp,
     surface: SurfaceCache,
     /// Proveniência de topo gerado: (Y << 4) | código, 0 = sem marca.
     /// Só ocupa 512 B no heap em chunks com canal corrente.
@@ -310,6 +357,10 @@ impl Chunk {
             #[cfg(feature="qa-cidade-ancestral")]
             cidade_qa: false,
             blocks: vec![AIR; VOLUME],
+            #[cfg(test)]
+            qa_emission_raw_stamp:QaEmissionStamp::default(),
+            #[cfg(test)]
+            qa_emission_light_stamp:QaEmissionStamp::default(),
             surface: SurfaceCache::default(),
             river_columns: None,
             aquifer_perimeter: None,
@@ -417,6 +468,8 @@ impl Chunk {
                 // abaixo não pode. Geração nova continua sem pré-calcular.
                 if *cached != -2 && y >= i32::from(*cached) {*cached=-2;}
                 self.blocks[i] = id;
+                #[cfg(test)]
+                self.qa_emission_raw_stamp.changed();
                 self.dirty = true;
             }
         }
@@ -507,6 +560,10 @@ impl Chunk {
         if Self::in_bounds(x, y, z) { river_code(self.river_columns(), [x, y, z]) } else { 0 }
     }
 
+    #[cfg(test)]
+    pub(crate) fn qa_pin_emission_stamp(&self)->Option<(u64,u64)>{Some((self.qa_emission_raw_stamp.pin()?,self.qa_emission_light_stamp.pin()?))}
+    #[cfg(test)]
+    pub(crate) fn qa_get_emission_stamp(&self)->Option<(u64,u64)>{Some((self.qa_emission_raw_stamp.get()?,self.qa_emission_light_stamp.get()?))}
     pub fn blocks(&self) -> &[BlockId] {
         &self.blocks
     }
@@ -536,6 +593,8 @@ impl Chunk {
         &mut self.sky_light
     }
     pub fn block_light_mut(&mut self) -> &mut [u8] {
+        #[cfg(test)]
+        self.qa_emission_light_stamp.changed();
         &mut self.block_light
     }
     /// Fatias de luz para leitura (snapshot copia por `copy_from_slice`).
@@ -548,13 +607,18 @@ impl Chunk {
     #[cfg(test)]
     pub(crate) fn qa_exchange_emitted(&mut self,next:&mut Vec<u8>){
         assert_eq!(next.len(),self.block_light.len());
+        self.qa_emission_light_stamp.changed();
         std::mem::swap(&mut self.block_light,next);
     }
     pub(crate) fn exchange_light(&mut self, next: &mut (Vec<u8>, Vec<u8>)) {
+        #[cfg(test)]
+        self.qa_emission_light_stamp.changed();
         std::mem::swap(&mut self.sky_light, &mut next.0);
         std::mem::swap(&mut self.block_light, &mut next.1);
     }
     pub(crate) fn light_parts_mut(&mut self) -> (&[BlockId], &mut [u8], &mut [u8]) {
+        #[cfg(test)]
+        self.qa_emission_light_stamp.changed();
         (&self.blocks, &mut self.sky_light, &mut self.block_light)
     }
     /// Índice linear de uma célula local (mesma ordem de `blocks`).
@@ -590,7 +654,11 @@ impl Chunk {
                 #[cfg(feature="qa-cidade-ancestral")]
                 cidade_qa: false,
                 blocks,
-                surface: SurfaceCache::default(),
+                #[cfg(test)]
+            qa_emission_raw_stamp:QaEmissionStamp::default(),
+            #[cfg(test)]
+            qa_emission_light_stamp:QaEmissionStamp::default(),
+            surface: SurfaceCache::default(),
                 river_columns: None,
                 aquifer_perimeter: None,
                 sky_light: vec![0; VOLUME],
@@ -679,4 +747,22 @@ mod high_id_summary_tests {
         assert!(unknown.any_id(|_|false)); // fail-conservative outside mask.
         println!("SECTION_ID_MASK_OK known=1024 stale=1 rebuilt=1 unknown=1 bytes={}",std::mem::size_of::<SectionSummary>());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn qa_emission_stamp_all_relevant_mutators(){
+    let mut c=Chunk::new(ChunkPos::new(0,0));assert!(c.qa_get_emission_stamp().is_none());
+    let a=c.qa_pin_emission_stamp().unwrap();assert_eq!(c.qa_pin_emission_stamp(),Some(a));
+    let mut left=c.clone();let mut right=c.clone();assert_eq!(left.qa_get_emission_stamp(),Some(a));
+    left.set(0,40,0,crate::block::STONE);right.set(0,40,0,crate::block::GLOWSTONE);
+    assert_ne!(left.qa_get_emission_stamp(),right.qa_get_emission_stamp());assert_eq!(c.qa_get_emission_stamp(),Some(a));
+    let before=left.qa_get_emission_stamp();left.set(0,40,0,crate::block::STONE);assert_eq!(left.qa_get_emission_stamp(),before);
+    let before=c.qa_get_emission_stamp().unwrap();c.block_light_mut()[0]=1;let next=c.qa_get_emission_stamp().unwrap();assert_eq!(next.0,before.0);assert_ne!(next.1,before.1);
+    let before=c.qa_get_emission_stamp();c.light_parts_mut().2[0]=2;assert_ne!(c.qa_get_emission_stamp(),before);
+    let before=c.qa_get_emission_stamp();let mut draft=(vec![0;c.sky_light.len()],vec![0;c.block_light.len()]);c.exchange_light(&mut draft);assert_ne!(c.qa_get_emission_stamp(),before);
+    let before=c.qa_get_emission_stamp();c.qa_exchange_emitted(&mut draft.1);assert_ne!(c.qa_get_emission_stamp(),before);
+    let replaced=Chunk::from_blocks(c.pos,c.blocks().to_vec()).unwrap();assert!(replaced.qa_get_emission_stamp().is_none());
+    let exhausted=QaEmissionStamp(std::sync::atomic::AtomicU64::new(u64::MAX));assert!(exhausted.get().is_none()&&exhausted.pin().is_none());
+    println!("EMITTED_STAMP_MUTATORS_OK set=1 fork=1 noop=1 light_mut=1 parts=1 exchange=2 replaced=1 overflow=1");
 }

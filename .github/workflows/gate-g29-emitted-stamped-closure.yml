@@ -1,0 +1,47 @@
+name: TechCraft QA - G29 bounded stamped emitted arrival closure
+on:
+  push:
+    branches: ['dot/qa-g29-emitted-stamped-closure']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-local-log-ends'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Stamp mutators and fail closed
+        run: |
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib qa_emission_stamp_all_relevant_mutators -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'EMITTED_STAMP_MUTATORS_OK')){throw 'Stamp coverage'}
+      - name: Glowstone diagonal removal stale cold
+        run: |
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib emitted_closure_glowstone_stale_and_cold -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'EMITTED_CLOSURE_GLOW_OK source14_to0=2 stale_refused=4')){throw 'Emitted closure control'}
+      - name: Original exact flight order and bounded timing
+        run: |
+          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib emitted_closure_original_flight_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'EMITTED_CLOSURE_FLIGHT_EXACT_OK.*timing_veto=0')){throw 'Flight or required timing veto'}
