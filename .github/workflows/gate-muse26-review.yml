@@ -1,0 +1,57 @@
+name: "TechCraft: auditoria independente snapshot Geral26"
+on:
+  push:
+    branches: ["dot/qa-muse26-review"]
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  validate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: defaults
+            features: ''
+          - mode: ordinary-windows
+            features: 'render,audio'
+          - mode: g25-feature-regression
+            features: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure'
+          - mode: astra-experimental
+            features: 'qa-camaras,qa-cidade-ancestral'
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: "Compile and independent full lib/integration tests"
+        shell: pwsh
+        env:
+          REVIEW_FEATURES: ${{ matrix.features }}
+        run: |
+          $args2=@('--locked','--lib','--tests')
+          if($env:REVIEW_FEATURES){$args2+=@('--features',$env:REVIEW_FEATURES)}
+          cargo +stable test @args2 -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw "Suite failed"}
+      - name: "Check all targets"
+        shell: pwsh
+        env:
+          REVIEW_FEATURES: ${{ matrix.features }}
+        run: |
+          $args2=@('--locked','--all-targets')
+          if($env:REVIEW_FEATURES){$args2+=@('--features',$env:REVIEW_FEATURES)}
+          cargo +stable check @args2
+          if($LASTEXITCODE -ne 0){throw "Check failed"}
