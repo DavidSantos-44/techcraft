@@ -30,7 +30,7 @@ jobs:
           workspaces: jogo
           shared-key: ${{ matrix.cache }}
           save-if: 'false'
-      - name: World e Streamer: Pending, abort, stale, Ready e 10 naturais
+      - name: 'World e Streamer: Pending, abort, stale, Ready e 10 naturais'
         run: |
           $out=@(cargo +stable test --locked --release --features qa-spring-runtime-session --lib canonical_arrival_transaction_pending_stale_abort_exact -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE
