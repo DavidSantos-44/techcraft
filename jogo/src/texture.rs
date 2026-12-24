@@ -983,7 +983,7 @@ pub const TILE_CERCO_LAST:u16=TILE_DEVASTADOR_ROSTO;
 pub const ATLAS_LAYERS:u32=atlas_anchor(1296) as u32;
 const _:()=assert!(ATLAS_LAYERS==TILE_CERCO_LAST as u32+1);
 pub fn atlas_layers()->u32{
-    #[cfg(all(test,feature="qa-stonecutter-station"))]
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){return ATLAS_LAYERS+4;}
     ATLAS_LAYERS
 }
@@ -7432,7 +7432,7 @@ pub fn generate_atlas() -> Vec<u8> {
             }
         }
     }
-    #[cfg(all(test,feature="qa-stonecutter-station"))]
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){out.resize((atlas_layers()*TILE_SIZE*TILE_SIZE*4) as usize,0);}
     debug_assert_eq!(out.len(), (atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     out

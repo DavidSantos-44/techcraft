@@ -3371,9 +3371,9 @@ impl<'a> Reader<'a> {
     fn slot(&mut self, version: u32) -> Result<Option<ItemStack>, SaveError> {
         let item = ItemId(self.u16()?);
         if item.0==3700{
-            #[cfg(all(test,feature="qa-stonecutter-station"))]
+            #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             let permitted=crate::stonecutter_station_qa::private_read();
-            #[cfg(not(all(test,feature="qa-stonecutter-station")))]
+            #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
             let permitted=false;
             if !permitted{return Err(SaveError::CorruptChunk);}
         }
@@ -5211,9 +5211,9 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<u
             let count = r.u32()? as usize;
             let id = BlockId(r.u16()?);
             if (3700..=3703).contains(&id.0){
-                #[cfg(all(test,feature="qa-stonecutter-station"))]
+                #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
                 let permitted=crate::stonecutter_station_qa::private_read();
-                #[cfg(not(all(test,feature="qa-stonecutter-station")))]
+                #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
                 let permitted=false;
                 if !permitted{return Err(SaveError::CorruptChunk);}
             }
@@ -8441,18 +8441,19 @@ fn pot1_claims_only_serialized_clay_chunks_mesh_seed7() {
     println!("POT1_COLD_CLAY_SCOPE_OK seed=7 generated_chunks=25 edited=1 real_claim=75 reopened=2");
 }
 
-#[cfg(all(test,feature="qa-stonecutter-station"))]
+#[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
 fn private_station_claim_count(game:&SaveGame)->usize{
     use crate::stonecutter_station_qa as qa;
     qa::block_count(&game.world)+game.player.as_ref().map_or(0,|p|p.survival.inventory.slots.iter().flatten().filter(|s|s.item==qa::ITEM).map(|s|usize::from(s.count)).sum::<usize>())
         +game.world.drop_records().iter().filter(|d|d.stack.item==qa::ITEM).map(|d|usize::from(d.stack.count)).sum::<usize>()
 }
-#[cfg(all(test,feature="qa-stonecutter-station"))]
+#[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
 fn decode_private_stonecutter(inner:&[u8])->Result<SaveGame,SaveError>{
     use crate::stonecutter_station_qa as qa;
     let game=qa::with_private_read(||game_from_bytes(inner))?;
     if game.base_seed!=qa::SEED||!qa::valid_world(&game.world)||game.others.iter().any(|d|qa::block_count(&d.world)>0||!qa::no_extra_carriers(&d.world))
         ||tech_references_item(&game.tech,qa::ITEM)||game.others.iter().any(|d|tech_references_item(&d.tech,qa::ITEM)){return Err(SaveError::CorruptChunk);}
+    if qa::runtime_active()&&!game.player.as_ref().is_some_and(|p|p.survival.mode==crate::survival::GameMode::Survival&&qa::room_player(p.pos)&&qa::room_player(p.spawn)){return Err(SaveError::CorruptChunk);}
     let no_item=|s:Option<ItemStack>|!s.is_some_and(|s|s.item==qa::ITEM);
     let plain_claim=|s:ItemStack|s.item!=qa::ITEM||qa::plain(s);
     if !game.player.as_ref().is_some_and(|p|{
@@ -8471,7 +8472,7 @@ fn decode_private_stonecutter(inner:&[u8])->Result<SaveGame,SaveError>{
     if !claims.is_empty(){return Err(SaveError::CorruptChunk);}
     Ok(game)
 }
-#[cfg(all(test,feature="qa-stonecutter-station"))]
+#[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
 fn split_private_stonecutter(bytes:&[u8])->Result<&[u8],SaveError>{
     let n=bytes.len().checked_sub(4).filter(|&n|n>=8).ok_or(SaveError::Truncated)?;
     let (body,check)=bytes.split_at(n);
@@ -8480,7 +8481,7 @@ fn split_private_stonecutter(bytes:&[u8])->Result<&[u8],SaveError>{
     if body.len()!=size.checked_add(8).ok_or(SaveError::CorruptChunk)?{return Err(SaveError::CorruptChunk);}
     Ok(&body[8..])
 }
-#[cfg(all(test,feature="qa-stonecutter-station"))]
+#[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
 pub(crate) fn load_private_stonecutter(path:&Path)->Result<SaveGame,SaveError>{
     use crate::stonecutter_station_qa as qa;
     if !qa::matches(path){return Err(SaveError::CorruptChunk);}
@@ -8489,9 +8490,9 @@ pub(crate) fn load_private_stonecutter(path:&Path)->Result<SaveGame,SaveError>{
         let game=decode_private_stonecutter(split_private_stonecutter(&bytes)?)?;
         if private_station_claim_count(&game)==0{return Err(SaveError::CorruptChunk);}
         Ok(game)
-    }else{let game=game_from_bytes(&bytes)?;if !qa::valid_world(&game.world){return Err(SaveError::CorruptChunk);}Ok(game)}
+    }else{let game=game_from_bytes(&bytes)?;if !qa::valid_world(&game.world)||qa::runtime_active()&&!game.player.as_ref().is_some_and(|p|p.survival.mode==crate::survival::GameMode::Survival&&qa::room_player(p.pos)&&qa::room_player(p.spawn)){return Err(SaveError::CorruptChunk);}Ok(game)}
 }
-#[cfg(all(test,feature="qa-stonecutter-station"))]
+#[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
 pub(crate) fn write_private_stonecutter(path:&Path,inner:&[u8])->Result<(),SaveError>{
     use crate::stonecutter_station_qa as qa;
     if !qa::matches(path){return Err(SaveError::CorruptChunk);}

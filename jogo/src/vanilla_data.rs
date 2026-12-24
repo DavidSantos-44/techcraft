@@ -1285,11 +1285,11 @@ pub struct VanillaData {
     /// Fundições convertidas: entrada -> saída/XP.
     pub smelting: Vec<(ItemId, SmeltRecipe)>,
     pub campfire_cooking: Vec<(ItemId, crate::campfire::CookRecipe)>,
-    #[cfg(all(test,feature="qa-stonecutter-core"))]
+    #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
     pub stonecutting: crate::stonecutter_core::Catalog,
-    #[cfg(all(test,feature="qa-stonecutter-station"))]
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     pub(crate) stonecutter_acquisition:Option<Recipe>,
-    #[cfg(all(test,feature="qa-stonecutter-station"))]
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     pub(crate) stonecutter_break_verified:bool,
     /// Arquivos de receita vistos / pulados (sem equivalente nosso,
     /// tipo não suportado, JSON quebrado...).
@@ -1349,7 +1349,7 @@ impl VanillaData {
     }
 
     pub fn is_empty(&self) -> bool {
-        #[cfg(all(test,feature="qa-stonecutter-core"))]
+        #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
         if !self.stonecutting.is_empty(){return false;}
         self.names_by_our.is_empty()
             && self.recipes.is_empty()
@@ -1616,7 +1616,7 @@ impl IdResolver {
                 by_vanilla_id.entry((*id).to_string()).or_insert(our_name);
             }
         }
-        #[cfg(all(test,feature="qa-stonecutter-station"))]
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if crate::stonecutter_station_qa::active(){by_vanilla_id.insert("stonecutter".into(),"cortador de pedra (QA)");}
         let mut blocks_by_vanilla_id: HashMap<String, Vec<BlockId>> = HashMap::new();
         for (block, vanilla_id) in crate::vanilla_loot::block_vanilla_map() {
@@ -1888,13 +1888,13 @@ fn bake_recipes(data: &mut VanillaData, files: &[(String, Vec<u8>)], resolver: &
     for (name, bytes) in files {
         data.recipes_seen += 1;
         let json=parse_json(bytes).ok();
-        #[cfg(all(test,feature="qa-stonecutter-station"))]
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if crate::stonecutter_station_qa::active(){
             if let Some(recipe)=json.as_ref().and_then(crate::stonecutter_station_qa::acquisition_recipe){
                 data.stonecutter_acquisition=Some(recipe);continue;
             }
         }
-        #[cfg(all(test,feature="qa-stonecutter-core"))]
+        #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
         if let Some(row)=json.as_ref().and_then(crate::stonecutter_core::Recipe::from_java_json){
             data.stonecutting.insert(row);continue;
         }
@@ -3324,7 +3324,7 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
         }else{data.warnings.push("catálogo de avanços inválido".into());}
     }
     if let Some((label, files)) = loot {
-        #[cfg(all(test,feature="qa-stonecutter-station"))]
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if crate::stonecutter_station_qa::active(){
             data.stonecutter_break_verified=crate::stonecutter_station_qa::exact_tool_tags(&data.tags)
                 &&files.iter().filter(|(key,_)|key=="blocks/stonecutter").count()==1
@@ -3421,6 +3421,8 @@ static GLOBAL: OnceLock<Option<VanillaData>> = OnceLock::new();
 /// na abertura (antes do primeiro frame) para o custo ficar fora do
 /// jogo; depois é só consulta.
 pub fn global() -> Option<&'static VanillaData> {
+    #[cfg(feature="qa-stonecutter-runtime")]
+    if let Some(data)=crate::stonecutter_station_qa::runtime_data(){return Some(data);}
     GLOBAL
         .get_or_init(|| {
             if parse_env_value(std::env::var("DADOS_MINECRAFT").ok().as_deref())
@@ -4193,7 +4195,7 @@ fn enchanted_golden_apple_audit_real_chest(){
     assert!(count>0);println!("ENCHANTED_GOLDEN_APPLE_REAL_LOOT_OK temple_positive={count}/65536");
 }
 
-#[cfg(all(test,feature="qa-stonecutter-core"))]
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
 #[test]
 fn stonecutter_core_local_bake_exact_and_no_fallback(){
     let mut data=VanillaData::default();let resolver=IdResolver::new();
@@ -4215,7 +4217,7 @@ fn stonecutter_core_local_bake_exact_and_no_fallback(){
 }
 
 
-#[cfg(all(test,feature="qa-stonecutter-core"))]
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
 #[test]
 fn stonecutter_core_real_local_directory_only_recipe(){
     let root=std::env::temp_dir().join(format!("tc-stonecutter-local-directory-{}",std::process::id()));

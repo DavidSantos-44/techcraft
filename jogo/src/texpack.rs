@@ -2246,7 +2246,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
 /// `None` = sem equivalente: o bloco inteiro cai no fallback de
 /// geometria própria (nunca textura errada silenciosa).
 pub fn tile_for_texture_path(path: &str) -> Option<u16> {
-    #[cfg(all(test,feature="qa-stonecutter-station"))]
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){if let Some((id,_))=crate::stonecutter_station_qa::TILES.into_iter().find(|(_,name)|*name==path){return Some(id);}}
     for spec in TILE_SPECS {
         if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
@@ -3017,7 +3017,7 @@ pub struct HudSprites {
     pub enchant_buttons: [Option<HudSpriteMesh>; 3],
     pub enchant_level_icons: [[Option<HudSpriteMesh>; 3]; 2],
     pub anvil_panel: Option<HudSpriteMesh>,
-    #[cfg(all(test,feature="qa-stonecutter-core"))]
+    #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
     pub stonecutter_panel: Option<HudSpriteMesh>,
     pub anvil_name_fields: [Option<HudSpriteMesh>; 2],
     pub anvil_error: Option<HudSpriteMesh>,
@@ -3549,7 +3549,7 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
         enchant_level_icons: ["_disabled",""].map(|suffix| [1,2,3].map(|level|
             sprite(&format!("gui/sprites/container/enchanting_table/level_{level}{suffix}"),warnings)
                 .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(16,16))))),
-        #[cfg(all(test,feature="qa-stonecutter-core"))]
+        #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
         stonecutter_panel: sprite("gui/container/stonecutter",warnings)
             .filter(|image|image.width>=256&&image.width==image.height)
             .map(|image|image.crop_frac([0.,0.,176./256.,166./256.]))
@@ -3961,7 +3961,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             None => report.tiles_missing.push(spec.paths[0].to_string()),
         }
     }
-    #[cfg(all(test,feature="qa-stonecutter-station"))]
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){
         for (tile,name) in crate::stonecutter_station_qa::TILES {
             report.tiles_mapped+=1;
@@ -4295,6 +4295,8 @@ static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
 /// Pacote global, descoberto e carregado na primeira chamada
 /// (atlas ou HUD). Registra o resumo no `jogo.log` uma única vez.
 pub fn global() -> Option<&'static TexturePack> {
+    #[cfg(feature="qa-stonecutter-runtime")]
+    if let Some(data)=crate::stonecutter_station_qa::runtime_pack(){return Some(data);}
     GLOBAL
         .get_or_init(|| {
             let setting = std::env::var("TEXTURAS_MINECRAFT").ok();

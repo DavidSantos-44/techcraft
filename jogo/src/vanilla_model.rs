@@ -224,7 +224,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
         out.push(BlockMapping { block, blockstate, state });
     };
 
-    #[cfg(all(test,feature="qa-stonecutter-station"))]
+    #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){
         for (id,name) in crate::stonecutter_station_qa::MAPPINGS {push(id,"stonecutter",vec![("facing",name)]);}
     }

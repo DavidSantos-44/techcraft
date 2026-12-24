@@ -211,8 +211,8 @@ pub mod flower_pot;
 pub mod barrel;
 pub mod note_block;
 
-#[cfg(all(test,feature="qa-stonecutter-core"))] pub mod stonecutter_core;
-#[cfg(all(test,feature="qa-stonecutter-core"))] pub mod stonecutter_geometry;
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))] pub mod stonecutter_core;
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))] pub mod stonecutter_geometry;
 
 #[cfg(test)]
 #[test]
@@ -235,5 +235,5 @@ fn stonecutter_preallocation_registry_atlas_legacy_identity(){
         crate::texture::atlas_layers(),crate::updater::sha256_hex(&atlas),crate::updater::sha256_hex(&bytes));
 }
 
-#[cfg(all(test,feature="qa-stonecutter-station"))]
-mod stonecutter_station_qa;
+#[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
+pub mod stonecutter_station_qa;

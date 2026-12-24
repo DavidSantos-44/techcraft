@@ -63,7 +63,7 @@ fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoo
             let off = Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);
             crate::math::Aabb { min: off+Vec3::new(a[0],a[1],a[2]), max: off+Vec3::new(b[0],b[1],b[2]) }
         }));
-        #[cfg(all(test,feature="qa-stonecutter-station"))]
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         let shape=shape.or_else(||crate::stonecutter_station_qa::shape_at(id,cell));
         if let Some(box_shape) = shape {
             let distance = crate::endgame::ray_hit_aabb(box_shape,origin,dir,max_dist)

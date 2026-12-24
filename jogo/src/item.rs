@@ -2093,7 +2093,7 @@ impl ItemRegistry {
             add(ItemDef { places,
                 ..material(cidade::ITENS[i],nome,[0.12,0.51,0.48],cidade::tile(i as u16)) });
         }
-        #[cfg(all(test,feature="qa-stonecutter-station"))]
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if crate::stonecutter_station_qa::active(){ defs.push(crate::stonecutter_station_qa::item_def()); }
         Self { defs }
     }

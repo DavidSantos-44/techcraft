@@ -137,9 +137,10 @@ fn stonecutter_ui_real_app_local_click_shift_and_save(){
     println!("STONECUTTER_APP_OK local_recipes=3 select_no_debit=1 cursor=2 shift=8 partial_refused=1 close_drop=2 reopens=2 source_unchanged=4 no_v118=1 panel_synthetic=1");
 }
 
+#[cfg(test)]
 const STONECUTTER_SYNTHETIC_PANEL:[u8;1012]=[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 1, 0, 0, 0, 1, 0, 8, 6, 0, 0, 0, 92, 114, 168, 102, 0, 0, 3, 187, 73, 68, 65, 84, 120, 156, 237, 206, 33, 1, 192, 64, 16, 4, 177, 245, 175, 234, 156, 245, 101, 12, 104, 64, 120, 118, 119, 31, 240, 79, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 89, 29, 0, 58, 171, 3, 64, 103, 117, 0, 232, 172, 14, 0, 157, 213, 1, 160, 179, 58, 0, 116, 86, 7, 128, 206, 234, 0, 208, 121, 138, 171, 48, 178, 61, 95, 13, 250, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
 
-#[cfg(all(test,feature="qa-stonecutter-station"))]
+#[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
 impl App {
     pub(super) fn use_stonecutter_station_qa(&mut self,hit:Option<crate::raycast::RayHit>,click:bool)->bool{
         use crate::stonecutter_station_qa as qa;
@@ -149,6 +150,7 @@ impl App {
         if !click||!self.current_world.as_ref().is_some_and(|e|qa::matches(&e.save_path))||!qa::valid_world(&self.world){return true;}
         let Some(catalog)=qa::catalog()else{return true;};
         let Some(h)=hit else{return true;};
+        if station_held&&h.id==crate::block::CRAFTING_TABLE&&!sneak_pressed(self.mod_keys()){return false;}
         if station_hit&&!sneak_pressed(self.mod_keys()) {let _=self.open_stonecutter_qa(catalog);return true;}
         if !station_held||!self.held_stack().is_some_and(qa::plain){return true;}
         let p=h.place_pos();let Some(id)=qa::placement(self.player.yaw)else{return true;};
@@ -164,7 +166,7 @@ impl App {
     }
 }
 
-#[cfg(all(test,feature="qa-stonecutter-station"))]
+#[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
 #[test]
 fn stonecutter_station_real_placement_collision_ui_private_reopen(){
     use crate::stonecutter_station_qa as qa;
@@ -295,4 +297,58 @@ fn stonecutter_station_real_placement_collision_ui_private_reopen(){
     drop(a);drop(scope);assert!(!qa::active());
     assert_eq!(crate::texture::generate_atlas(),prefix);assert!(crate::item::ItemRegistry::new().get(qa::ITEM).is_none());
     println!("STONECUTTER_CARRIERS_APP_OK places=4 collision=9/16 ray=4 blade=0 local_models=4 local_tiles=4 survival_debits=4 ui=2 reopens=2 stripped_refused=1 corrupt_refused=1 unsigned_refused=1 item_craft=5 item_inventory_reopens=2 item_ground_reopens=2 named_refused=1 chest_refused=1 wood_pick_drop=1 wrong_tool_drop=0 creative_drop=0 recovered_pickup=2 recovery_reopens=3 legacy_backup=1 atlas_prefix=1 normal_off=1 synthetic=1");
+}
+
+#[cfg(feature="qa-stonecutter-runtime")]
+pub fn stonecutter_process_proof()->Result<(),String>{
+    use crate::stonecutter_station_qa as qa;
+    use crate::item::{ITEM_IRON_INGOT,ITEM_STONE,ITEM_WOODEN_PICKAXE};
+    if !qa::runtime_active(){return Err("runtime off".into());}
+    let (root,_) = crate::launch_root::authenticated_stonecutter_scope().ok_or("auth missing")?;
+    let dir=root.join("mundos/qa-cortador-pedra");let path=dir.join("mundo.dvxl");
+    let entry=WorldEntry{name:"QA Cortador Pedra".into(),slug:"qa-cortador-pedra".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.current_world=Some(entry.clone());app.load_save_in_preview_scope(&path,None)?;
+    app.current_world=Some(entry.clone());app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;
+    assert_eq!(app.survival.inventory.count_item(ITEM_IRON_INGOT),8);
+    assert_eq!(app.survival.inventory.count_item(ITEM_STONE),24);
+    assert!(qa::room_valid(&app.world));assert!(app.recipes.iter().any(|r|r.output==qa::ITEM));
+    // Ordinary item placement, including sneak-click at the table,
+    // must not mutate the signed room or consume the held stack.
+    app.survival.inventory.selected=1;app.player.pos=Vec3::new(2.5,92.,6.5);app.player.pitch=-std::f32::consts::FRAC_PI_2;
+    app.use_right(true);assert!(app.world.get_block(qa::positions()[0]).is_air());
+    app.player.pos=Vec3::new(3.5,92.,3.5);app.keys.insert(KeyCode::ControlLeft);app.use_right(true);app.keys.clear();
+    assert!(qa::room_valid(&app.world));assert_eq!(app.survival.inventory.count_item(ITEM_STONE),24);assert!(!app.ui_open);
+    // Actual right-click crafting table, real cursor clicks, no fixture
+    // insertion of Item3700 or ingredients into the crafting grid.
+    app.player.pos=Vec3::new(3.5,92.,3.5);app.player.pitch=-std::f32::consts::FRAC_PI_2;app.player.yaw=0.;
+    app.use_right(true);assert!(app.ui_open);assert_eq!(app.craft_grid.width,3);
+    let layout=app.personal_inventory_base_layout();
+    let click=|a:&mut App,r:crate::hud::Rect,right:bool|{a.mouse_ndc=((r.0+r.2)/2.,(r.1+r.3)/2.);a.ui_click(right);};
+    click(&mut app,layout.inventory[0],false);click(&mut app,layout.craft[1],true);click(&mut app,layout.inventory[0],false);
+    click(&mut app,layout.inventory[1],false);for n in 3..6{click(&mut app,layout.craft[n],true);}click(&mut app,layout.inventory[1],false);
+    click(&mut app,layout.output,false);assert!(app.cursor_stack.is_some_and(|s|s.item==qa::ITEM&&s.count==1));
+    app.personal_equipment_click(None,false);assert!(app.cursor_stack.is_some_and(|s|s.item==qa::ITEM));assert!(app.survival.offhand().is_none());
+    click(&mut app,layout.inventory[4],false);app.close_ui();assert_eq!(app.survival.inventory.count_item(qa::ITEM),1);
+    assert_eq!(app.survival.inventory.count_item(ITEM_IRON_INGOT),7);assert_eq!(app.survival.inventory.count_item(ITEM_STONE),21);
+    app.survival.inventory.selected=4;app.swap_secondary();assert!(app.survival.offhand().is_none());assert_eq!(app.survival.inventory.count_item(qa::ITEM),1);
+    app.toggle_mode();assert_eq!(app.survival.mode,GameMode::Survival);
+    assert!(app.create_world_from_menu(&root.join("mundos"),"forbidden",1,GameMode::Survival,None,None,false).is_err());
+    assert!(app.load_save_in_preview_scope(&root.join("foreign/mundo.dvxl"),None).is_err());
+    let p=qa::positions()[0];app.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5);app.player.pitch=-std::f32::consts::FRAC_PI_2;app.player.yaw=0.;
+    app.use_right(true);assert!(qa::reserved(app.world.get_block(p)));assert_eq!(app.survival.inventory.count_item(qa::ITEM),0);
+    assert!(app.save_game(),"{}",app.error_message);
+    app.load_save_in_preview_scope(&path,None)?;app.current_world=Some(entry.clone());app.eco=None;
+    assert!(qa::reserved(app.world.get_block(p)));
+    app.survival.inventory.selected=2;assert!(app.held_stack().is_some_and(|s|s.item==ITEM_WOODEN_PICKAXE));let durability=app.held_stack().unwrap().durability.unwrap();
+    app.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5);app.player.pitch=-std::f32::consts::FRAC_PI_2;app.grabbed=true;app.mouse_left=true;
+    for _ in 0..100{app.break_tick(0.05);if app.world.get_block(p).is_air(){break;}}
+    app.mouse_left=false;assert!(app.world.get_block(p).is_air());assert_eq!(app.held_stack().unwrap().durability,Some(durability-1));
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==qa::ITEM).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    assert!(app.save_game(),"{}",app.error_message);
+    let bytes=std::fs::read(&path).map_err(|e|e.to_string())?;assert!(bytes.starts_with(b"STC1"));assert!(save::game_from_bytes(&bytes[8..bytes.len()-4]).is_err());
+    for _ in 0..2{app.load_save_in_preview_scope(&path,None)?;app.current_world=Some(entry.clone());app.eco=None;assert_eq!(app.drops.iter().filter(|d|d.stack.item==qa::ITEM).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);assert!(app.save_game(),"{}",app.error_message);}
+    assert!(qa::room_valid(&app.world));assert!(std::fs::read_dir(root.join("mundos")).map_err(|e|e.to_string())?.count()==1);
+    println!("STONECUTTER_PROCESS_APP_OK craft=1 actual_ui=1 placed=1 break=1 wooden_wear=1 ground_reopens=2 raw_refused=1 offhand_refused=2 creative_refused=1 foreign_refused=1 create_refused=1 ordinary_place_refused=2 room=1");
+    Ok(())
 }

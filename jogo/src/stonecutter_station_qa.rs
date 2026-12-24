@@ -14,10 +14,13 @@ thread_local! {
     static CRAFT: RefCell<Option<crate::crafting::Recipe>>=const{RefCell::new(None)};
     static PRIVATE_READ: Cell<bool>=const{Cell::new(false)};
 }
+#[cfg(test)]
 pub struct Scope;
+#[cfg(test)]
 impl Drop for Scope{
     fn drop(&mut self){CRAFT.with(|s|*s.borrow_mut()=None);CATALOG.with(|s|*s.borrow_mut()=None);ROOT.with(|s|*s.borrow_mut()=None);assert!(!private_read());}
 }
+#[cfg(test)]
 impl Scope {
     pub fn enter(root:&Path)->Result<Self,String>{
         let root=root.canonicalize().map_err(|e|e.to_string())?;
@@ -25,25 +28,67 @@ impl Scope {
         if active(){return Err("nested scope".into());}
         ROOT.with(|s|*s.borrow_mut()=Some(root.clone()));
         let guard=Self;
-        let pack=crate::texpack::load_from_path(&root)?;
-        let data=crate::vanilla_data::load_from_path(&root)?;
-        // No fallback art: four exact local names and all model states.
-        if TILES.iter().any(|&(t,_)|pack.tile(t).is_none())||pack.hud().stonecutter_panel.is_none()
-            ||MAPPINGS.iter().any(|&(id,_)|data.models.quads(id).is_none_or(|q|q.is_empty()||q.iter().any(|q|!TILES.iter().any(|(t,_)|*t==q.tile))))
-            ||data.stonecutting.is_empty()||data.stonecutter_acquisition.is_none()||!data.stonecutter_break_verified
-            ||MAPPINGS.iter().any(|&(id,_)|data.tool_for_block(id)!=Some((crate::block::ToolKind::Pickaxe,0))||data.block_loot(id).is_none()){return Err("incomplete local asset/recipe evidence".into());}
+        let (_pack,data)=validate_local(&root)?;
         CRAFT.with(|s|*s.borrow_mut()=data.stonecutter_acquisition);
         CATALOG.with(|s|*s.borrow_mut()=Some(data.stonecutting));
         Ok(guard)
     }
 }
-pub fn active()->bool{ROOT.with(|s|s.borrow().is_some())}
+
+fn validate_local(source:&Path)->Result<(crate::texpack::TexturePack,crate::vanilla_data::VanillaData),String>{
+        let pack=crate::texpack::load_from_path(source)?;
+        let data=crate::vanilla_data::load_from_path(source)?;
+        // No fallback art: four exact local names and all model states.
+        if TILES.iter().any(|&(t,_)|pack.tile(t).is_none())||pack.hud().stonecutter_panel.is_none()
+            ||MAPPINGS.iter().any(|&(id,_)|data.models.quads(id).is_none_or(|q|q.is_empty()||q.iter().any(|q|!TILES.iter().any(|(t,_)|*t==q.tile))))
+            ||data.stonecutting.is_empty()||data.stonecutter_acquisition.is_none()||!data.stonecutter_break_verified
+            ||MAPPINGS.iter().any(|&(id,_)|data.tool_for_block(id)!=Some((crate::block::ToolKind::Pickaxe,0))||data.block_loot(id).is_none()){return Err("incomplete local asset/recipe evidence".into());}
+    Ok((pack,data))
+}
+#[cfg(feature="qa-stonecutter-runtime")]
+struct RuntimeScope{root:PathBuf,pack:crate::texpack::TexturePack,data:crate::vanilla_data::VanillaData}
+#[cfg(feature="qa-stonecutter-runtime")]
+static RUNTIME:std::sync::OnceLock<RuntimeScope>=std::sync::OnceLock::new();
+pub fn runtime_active()->bool{
+    #[cfg(feature="qa-stonecutter-runtime")]
+    {return RUNTIME.get().is_some();}
+    #[cfg(not(feature="qa-stonecutter-runtime"))]
+    {false}
+}
+#[cfg(feature="qa-stonecutter-runtime")]
+pub(crate) fn runtime_pack()->Option<&'static crate::texpack::TexturePack>{RUNTIME.get().map(|s|&s.pack)}
+#[cfg(feature="qa-stonecutter-runtime")]
+pub(crate) fn runtime_data()->Option<&'static crate::vanilla_data::VanillaData>{RUNTIME.get().map(|s|&s.data)}
+#[cfg(feature="qa-stonecutter-runtime")]
+pub fn initialize_runtime()->Result<bool,String>{
+    let Some((root,jar))=crate::launch_root::authenticated_stonecutter_scope()else{return Ok(false);};
+    if RUNTIME.get().is_some()||ROOT.with(|s|s.borrow().is_some()){return Err("nested stonecutter runtime".into());}
+    struct Clear;impl Drop for Clear{fn drop(&mut self){ROOT.with(|s|*s.borrow_mut()=None);}}
+    ROOT.with(|s|*s.borrow_mut()=Some(root.to_path_buf()));let _clear=Clear;
+    let (pack,data)=validate_local(jar)?;
+    RUNTIME.set(RuntimeScope{root:root.to_path_buf(),pack,data}).map_err(|_|"runtime already installed".to_string())?;
+    Ok(true)
+}
+pub fn active()->bool{
+    if runtime_active(){return true;}
+    #[cfg(test)]
+    if ROOT.with(|s|s.borrow().is_some()){return true;}
+    #[cfg(feature="qa-stonecutter-runtime")]
+    if crate::launch_root::authenticated_stonecutter_scope().is_some(){return ROOT.with(|s|s.borrow().is_some());}
+    false
+}
 pub fn private_read()->bool{PRIVATE_READ.with(|s|s.get())}
 pub fn with_private_read<T>(f:impl FnOnce()->T)->T{
     struct Reset;impl Drop for Reset{fn drop(&mut self){PRIVATE_READ.with(|s|s.set(false));}}
     assert!(active()&&!private_read());PRIVATE_READ.with(|s|s.set(true));let _reset=Reset;f()
 }
 pub fn matches(path:&Path)->bool {
+    #[cfg(feature="qa-stonecutter-runtime")]
+    if let Some(scope)=RUNTIME.get(){
+        return path.file_name().and_then(|n|n.to_str())==Some("mundo.dvxl")
+            &&path.parent().and_then(|p|p.canonicalize().ok()).as_ref()==Some(&scope.root.join("mundos/qa-cortador-pedra"))
+            &&std::fs::read_to_string(scope.root.join("qa-stonecutter-root.txt")).ok().is_some_and(|s|s.trim()=="TECHCRAFT STONECUTTER QA RUNTIME 1");
+    }
     ROOT.with(|s|{
         let r=s.borrow();let Some(root)=r.as_ref()else{return false;};
         path.file_name().and_then(|n|n.to_str())==Some("mundo.dvxl")
@@ -51,10 +96,14 @@ pub fn matches(path:&Path)->bool {
             &&std::fs::read(root.join("STONECUTTER-QA.txt")).ok().as_deref()==Some(MARKER.as_bytes())
     })
 }
-pub fn catalog()->Option<Catalog>{CATALOG.with(|s|s.borrow().clone())}
+pub fn catalog()->Option<Catalog>{
+    #[cfg(feature="qa-stonecutter-runtime")]
+    if let Some(scope)=RUNTIME.get(){return Some(scope.data.stonecutting.clone());}
+    CATALOG.with(|s|s.borrow().clone())
+}
 pub const fn reserved(id:BlockId)->bool{ id.0>=3700&&id.0<=3703 }
 pub fn state(id:BlockId)->Option<State>{
-    if !active(){return None;}
+    if !reserved(id)||!active(){return None;}
     Some(State{facing:match id.0{3700=>Facing::North,3701=>Facing::South,3702=>Facing::East,3703=>Facing::West,_=>return None}})
 }
 pub fn id(state:State)->BlockId{match state.facing{Facing::North=>BlockId(3700),Facing::South=>BlockId(3701),Facing::East=>BlockId(3702),Facing::West=>BlockId(3703)}}
@@ -77,11 +126,16 @@ pub fn no_extra_carriers(w:&crate::world::World)->bool{crate::save::private_stat
 pub fn valid_world(w:&crate::world::World)->bool{
     no_extra_carriers(w)&&w.seed==SEED&&w.dimension==crate::dimension::Dimension::Overworld
         &&positions().iter().filter(|&&p|reserved(w.get_block(p))).count()==block_count(w)
+        &&(!runtime_active()||room_valid(w))
 }
 pub fn placement(yaw:f32)->Option<BlockId>{Some(id(State::placed_by(Some(Facing::from_java_yaw(180.-yaw.to_degrees())?))))}
 pub fn shape_at(block:BlockId,p:IVec3)->Option<crate::math::Aabb>{Some(state(block)?.collision_at(Vec3::new(p.x as f32,p.y as f32,p.z as f32)))}
 
-pub fn craft_recipe()->Option<crate::crafting::Recipe>{CRAFT.with(|r|r.borrow().clone())}
+pub fn craft_recipe()->Option<crate::crafting::Recipe>{
+    #[cfg(feature="qa-stonecutter-runtime")]
+    if let Some(scope)=RUNTIME.get(){return scope.data.stonecutter_acquisition.clone();}
+    CRAFT.with(|r|r.borrow().clone())
+}
 /// Accept exactly the local Java recipe semantics, with no tag aliases or
 /// arbitrary component/result changes. 1.21.1's compact ingredient
 /// object and string spelling are both parsed as an exact singleton ID.
@@ -141,3 +195,18 @@ pub fn exact_tool_tags(tags:&crate::vanilla_data::TagBake)->bool{
     has("mineable/pickaxe")==Some(true)
         &&["mineable/axe","mineable/hoe","mineable/shovel","needs_stone_tool","needs_iron_tool","needs_diamond_tool"].into_iter().all(|n|has(n)==Some(false))
 }
+
+pub const ROOM_TABLE:IVec3=IVec3::new(3,90,3);
+pub fn room_block(p:IVec3)->BlockId{
+    use crate::block::{STONE,AIR,GLOWSTONE,CRAFTING_TABLE};
+    if p.y==89||p.x==0||p.x==15||p.z==0||p.z==15{STONE}
+    else if p.y==95{if ((p.x+p.z)&3)==0{GLOWSTONE}else{STONE}}
+    else if p==ROOM_TABLE{CRAFTING_TABLE}else{AIR}
+}
+pub fn room_valid(w:&crate::world::World)->bool{
+    (89..=95).all(|y|(0..16).all(|x|(0..16).all(|z|{
+        let p=IVec3::new(x,y,z);let b=w.get_block(p);
+        if allowed(p){b.is_air()||reserved(b)}else{b==room_block(p)}
+    })))
+}
+pub fn room_player(p:Vec3)->bool{p.x.is_finite()&&p.y.is_finite()&&p.z.is_finite()&&(1.0..=15.0).contains(&p.x)&&(89.5..=95.).contains(&p.y)&&(1.0..=15.0).contains(&p.z)}

@@ -1,0 +1,45 @@
+name: QA Stonecutter authenticated runtime process
+on:
+  push:
+    branches: [dot/qa-stonecutter-runtime]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Private App carrier and local asset gate regression
+        run: |
+          $o=@(cargo test --locked --lib --features render,audio,experimental-hidden-effects,qa-stonecutter-runtime stonecutter_ -- --nocapture --test-threads=1)
+          $s=$LASTEXITCODE;$o|Write-Output
+          if($s -ne 0 -or -not ($o -cmatch 'STONECUTTER_CARRIERS_APP_OK')){throw 'carrier regression'}
+      - name: Existing root authentication regression
+        run: cargo test --locked --lib --features qa-stonecutter-runtime launch_root:: -- --nocapture --test-threads=1
+      - name: Build actual runtime executable
+        run: cargo build --locked --bin jogo-voxel-david --features render,audio,experimental-hidden-effects,qa-stonecutter-runtime
+      - name: Dedicated T/N/S/M/normal process matrix and real App roundtrip
+        run: |
+          $o=@(./scripts/Test-StonecutterRuntime.ps1)
+          $s=$LASTEXITCODE;$o|Write-Output
+          if($s -ne 0 -or -not ($o -cmatch 'STONECUTTER_RUNTIME_MATRIX_OK')){throw 'runtime gate'}

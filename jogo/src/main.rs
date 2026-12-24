@@ -28,7 +28,11 @@ fn fatal(message: &str) -> ! {
 
 fn main() {
     use jogo_voxel::launch_root::{select_process,install_process_binding,CHECK_ARG};
-    let check=std::env::args_os().skip(1).eq([std::ffi::OsString::from(CHECK_ARG)]);
+    #[cfg(feature="qa-stonecutter-runtime")]
+    let stone_proof=std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-stonecutter-process-proof")]);
+    #[cfg(not(feature="qa-stonecutter-runtime"))]
+    let stone_proof=false;
+    let check=stone_proof||std::env::args_os().skip(1).eq([std::ffi::OsString::from(CHECK_ARG)]);
     // Validação antes de qualquer log/config/save. Um lançamento
     // geral inválido jamais cai na pasta do executável.
     let binding=match select_process(){
@@ -43,6 +47,8 @@ fn main() {
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
     }
+    #[cfg(feature="qa-stonecutter-runtime")]
+    if let Err(reason)=jogo_voxel::stonecutter_station_qa::initialize_runtime(){eprintln!("STONECUTTER_RUNTIME_REFUSED {reason}");std::process::exit(1);}
     if check{
         let cwd=std::env::current_dir().expect("cwd verificado");
         if cwd.canonicalize().ok()!=binding.root().canonicalize().ok(){
@@ -136,6 +142,20 @@ fn main() {
                     assert!(matches!(game_from_bytes(&bytes),Err(SaveError::UnsupportedVersion(111))));
                 }
                 println!("REDSTONE_ROOT_DVXL enabled={} same_fixture=1 version=111 {}",u8::from(enabled),if enabled{"opened"}else{"refused"});
+            }
+        }
+        #[cfg(feature="qa-stonecutter-runtime")]
+        {
+            use jogo_voxel::stonecutter_station_qa as qa;
+            let active=qa::runtime_active();let item=jogo_voxel::item::ItemRegistry::new().get(qa::ITEM).is_some();
+            let block=jogo_voxel::block::BlockRegistry::new().get(jogo_voxel::block::BlockId(3700)).drop==Some((qa::ITEM,1,1));
+            let recipe=qa::craft_recipe().is_some();assert_eq!((item,block,recipe),(active,active,active));
+            println!("STONECUTTER_RUNTIME_ROOT_OK active={} item={} block={} recipe={} layers={}",u8::from(active),u8::from(item),u8::from(block),u8::from(recipe),jogo_voxel::texture::atlas_layers());
+            if stone_proof{
+                #[cfg(feature="render")]
+                if let Err(e)=jogo_voxel::render::stonecutter_process_proof(){eprintln!("STONECUTTER_PROCESS_REFUSED {e}");std::process::exit(1);}
+                #[cfg(not(feature="render"))]
+                {eprintln!("STONECUTTER_PROCESS_REFUSED render disabled");std::process::exit(1);}
             }
         }
         #[cfg(feature="qa-light-boundary-closure")]

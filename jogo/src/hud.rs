@@ -7482,6 +7482,6 @@ mod chorus_overlay_geometry_tests{
     }
 }
 
-#[cfg(all(test,feature="qa-stonecutter-core"))]
+#[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
 #[path="hud/stonecutter_qa.rs"]
 pub(crate) mod stonecutter_qa;
