@@ -176,10 +176,10 @@ index 91278d1..322a3be 100644
  #[cfg(feature="qa-cidade-ancestral")]
 diff --git a/jogo/src/render/breeze_archive_qa.rs b/jogo/src/render/breeze_archive_qa.rs
 new file mode 100644
-index 0000000..1d42477
+index 0000000..a2e1a1a
 --- /dev/null
 +++ b/jogo/src/render/breeze_archive_qa.rs
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,297 @@
 +//! Scoped BRZ1 envelope; common DVXL reader remains unchanged.
 +//! QA continuity snapshot includes runtime phase and TTL separately;
 +//! Java NBT stores TTL memories, not Behavior endTimestamp.
@@ -381,7 +381,7 @@ index 0000000..1d42477
 +        let mut ordinary=App::build(AudioEngine::silent_for_test);ordinary.breeze_archive_root=None;
 +        assert!(ordinary.load_save_from(&path).is_err());assert_eq!(std::fs::read(&path).unwrap(),bytes);
 +        let mut loaded=App::build(AudioEngine::silent_for_test);loaded.breeze_archive_root=Some(root.0.clone());loaded.current_world=Some(entry.clone());
-+        loaded.load_save_from(&path).unwrap();loaded.screen=ShellScreen::Playing;
++        loaded.breeze_live_menu_open_for_test(entry.clone());assert_eq!(loaded.screen,ShellScreen::Playing,"{}",loaded.error_message);
 +        assert_eq!(loaded.breeze_resident_qa.as_ref().unwrap().snapshot(loaded.player.vel).unwrap(),expected);
 +        assert_eq!(loaded.breeze_resident_qa.as_ref().unwrap().actor.health,actor_hp);
 +        assert_eq!(std::fs::read(&path).unwrap(),bytes);loaded
@@ -414,14 +414,20 @@ index 0000000..1d42477
 +    std::fs::write(root.0.join("qa-breeze-root.txt"),ROOT_MARKER).unwrap();
 +    let mut corrupt=bytes.clone();corrupt[12]^=1;std::fs::write(&path,&corrupt).unwrap();
 +    assert!(invalid.load_save_from(&path).is_err());assert_eq!(std::fs::read(&path).unwrap(),corrupt);
++    for offset in [12+44,12+72] { // cooldown TTL and typed projectile owner
++        let mut forged=bytes.clone();forged[offset]^=1;
++        let end=forged.len()-4;let crc=crate::texpack::crc32(&forged[..end]);
++        forged[end..].copy_from_slice(&crc.to_le_bytes());std::fs::write(&path,&forged).unwrap();
++        assert!(invalid.load_save_from(&path).is_err());assert_eq!(std::fs::read(&path).unwrap(),forged);
++    }
 +    std::fs::write(&path,&bytes).unwrap();
 +    a.player.pos=Vec3::new(6.,160.,8.5);a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.pitch=0.;
 +    for _ in 0..10{if !a.breeze_resident_qa.as_ref().unwrap().unsettled(){break;}for _ in 0..10{a.tick_projectiles(0.05,false);}a.attack_cooldown=0.;assert!(a.attack_tick());}
 +    assert!(!a.breeze_resident_qa.as_ref().unwrap().unsettled());a.save_and_title();assert_eq!(a.screen,ShellScreen::Title);
 +    let settled=std::fs::read(&path).unwrap();assert!(!settled.starts_with(MAGIC));assert!(save::game_from_bytes(&settled).is_ok());assert_ne!(settled,original);
-+    a.load_save_from(&path).unwrap();assert!(a.breeze_resident_qa.is_none());
++    a.breeze_live_menu_open_for_test(entry.clone());assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);assert!(a.breeze_resident_qa.is_none());
 +    assert_eq!((a.drops[0].stack.item,a.drops[0].stack.count),(crate::item::ITEM_BREEZE_ROD,2));assert_eq!(a.orbs.iter().map(|o|o.amount).sum::<u32>(),10);
-+    println!("BREEZE_LIVE_ARCHIVE_APP_OK title_reopens=4 live_health=1 charge_ttl=1 recovery_ttl=2 flight_owner=2 cooldown_ttl=1 launches=2 settled_bursts=2 direct_hits=2 ordinary_refused=4 corrupt_refused=1 bad_marker_refused=1 duplicate=0 final_plain=1 rod2143=2 xp10=1");
++    println!("BREEZE_LIVE_ARCHIVE_APP_OK title_reopens=4 live_health=1 charge_ttl=1 recovery_ttl=2 flight_owner=2 cooldown_ttl=1 launches=2 settled_bursts=2 direct_hits=2 ordinary_refused=4 corrupt_refused=1 forged_crc_refused=2 bad_marker_refused=1 duplicate=0 final_plain=1 rod2143=2 xp10=1");
 +}
 +
 +#[cfg(feature="qa-cidade-ancestral")]
@@ -1037,6 +1043,20 @@ index 88f141b..bfe472e 100644
  #[cfg(test)]
  mod tests_gateway_jogavel {
      use super::*;
+diff --git a/jogo/src/render/shell_ui.rs b/jogo/src/render/shell_ui.rs
+index ea61077..666cc08 100644
+--- a/jogo/src/render/shell_ui.rs
++++ b/jogo/src/render/shell_ui.rs
+@@ -775,6 +775,9 @@ impl App {
+         Ok(self.save_game_with_new_city(proof))
+     }
+ 
++    #[cfg(all(test,feature="qa-camaras"))]
++    pub(super) fn breeze_live_menu_open_for_test(&mut self, entry:WorldEntry){self.open_world(entry);}
++
+     fn open_world(&mut self, entry: WorldEntry) {
+         if entry.save_path.exists() {
+             match self.load_save_from(&entry.save_path.clone()) {
 diff --git a/jogo/src/render/wind_burst_qa.rs b/jogo/src/render/wind_burst_qa.rs
 new file mode 100644
 index 0000000..9a8a547

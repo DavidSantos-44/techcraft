@@ -24,12 +24,12 @@ jobs:
           patch=qa-trabalho/integracao/breeze-native-live-archive.delta
           git config core.autocrlf false
           git cat-file blob "HEAD:$patch" > "$patch"
-          python -c "import hashlib,pathlib;assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='9db8c170332a52b0dc75029936f1e32c5d285957f4e1a96703bfb4ccc1b739d0'"
+          python -c "import hashlib,pathlib;assert hashlib.sha256(pathlib.Path('$patch').read_bytes()).hexdigest()=='67880f523541251ccb3e916dd29ce72073ee9947e71ab91739e535a759b1e7bc'"
           git rm --cached -- "$patch" .github/workflows/gate-breeze-native-live-archive.yml
           test "$(git write-tree)" = 79e667490d05467cde87989fd2d9be73d680f2e1
           git apply --cached --check "$patch"
           git apply --cached "$patch"
-          test "$(git write-tree)" = 096e157c0f37c6a5a68cd0ef606cbe326d9edd20
+          test "$(git write-tree)" = 0b0620157edf6f182eec30b4f0d96a9ce84b8f2a
           git checkout-index -a -f
       - run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2
@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo +stable test --locked --lib --features render,qa-camaras,qa-cidade-ancestral breeze_live_archive_authenticated_process -- --nocapture --test-threads=1 2>&1 | tee breeze.log
-          grep -F 'BREEZE_LIVE_ARCHIVE_APP_OK title_reopens=4 live_health=1 charge_ttl=1 recovery_ttl=2 flight_owner=2 cooldown_ttl=1 launches=2 settled_bursts=2 direct_hits=2 ordinary_refused=4 corrupt_refused=1 bad_marker_refused=1 duplicate=0 final_plain=1 rod2143=2 xp10=1' breeze.log
+          grep -F 'BREEZE_LIVE_ARCHIVE_APP_OK title_reopens=4 live_health=1 charge_ttl=1 recovery_ttl=2 flight_owner=2 cooldown_ttl=1 launches=2 settled_bursts=2 direct_hits=2 ordinary_refused=4 corrupt_refused=1 forged_crc_refused=2 bad_marker_refused=1 duplicate=0 final_plain=1 rod2143=2 xp10=1' breeze.log
           grep -F 'BREEZE_LIVE_ARCHIVE_T_PROCESS_OK authenticated=1 four_phase_title_reopens=4' breeze.log
       - name: Private fixture and resident legacy controls
         working-directory: jogo
