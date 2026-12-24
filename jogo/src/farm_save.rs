@@ -1,0 +1,721 @@
+//! Codec opcional de curral. Não grava animais selvagens nem o modo amor.
+use crate::{
+    chunk::WORLD_HEIGHT,
+    math::Vec3,
+    mobs::{mob_def, MobKind},
+};
+pub(crate) const CAP: usize = 4096;
+const ROW_BYTES: usize = 33;
+const MAGIC: &[u8; 4] = b"FAR1";
+const MAGIC_FUR: &[u8; 4] = b"FAR2";
+pub(crate) const MAGIC_COLOR: &[u8; 4] = b"FAR3";
+pub(crate) const MAGIC_MOOSHROOM: &[u8;4]=b"FAR4";
+/// FAR5: camelo/farejador no curral. Linha de 34 B com kind e
+/// flags em bytes próprios (a tag de 3 bits do FAR3/FAR4 não
+/// comporta espécies novas); só é usado se houver um deles.
+pub(crate) const MAGIC_NEW_MOBS: &[u8;4]=b"FAR5";
+const ROW_BYTES_NEW: usize = 34;
+
+/// Consulta no payload já validado: FAR4 pode conter lã colorida junto
+/// das duas espécies novas. Não muda o significado do envelope v58.
+pub(crate) fn has_sheep_color(data:&[u8])->bool{
+    if data.starts_with(MAGIC_COLOR){return true;}
+    let Some(count)=data.get(4..6).map(|v|u16::from_le_bytes(v.try_into().unwrap())as usize)else{return false;};
+    if data.starts_with(MAGIC_NEW_MOBS){
+        return data.get(6..6+count*ROW_BYTES_NEW).is_some_and(|rows|
+            rows.chunks_exact(ROW_BYTES_NEW).any(|row|row[0]==1&&row[1]&15!=0));
+    }
+    if !data.starts_with(MAGIC_MOOSHROOM){return false;}
+    data.get(6..6+count*ROW_BYTES).is_some_and(|rows|
+        rows.chunks_exact(ROW_BYTES).any(|row|row[0]&7==1&&row[0]&0x78!=0))
+}
+use crate::dye_palette::DyeColor;
+const SHORN: u8 = 0x80;
+const LAYING: &[u8; 4] = b"LAY1";
+/// Sufixo dos mobs restantes (cabra/axolote/allay): estado que
+/// não cabe na linha FAR5. Só existe se houver um deles.
+const RESTANTES: &[u8; 4] = b"ALG1";
+const LAYING_ROW_BYTES: usize = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FarmRecord {
+    pub id: u64,
+    pub kind: MobKind,
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub health: f32,
+    pub juvenile_ticks: u16,
+    pub cooldown_ticks: u16,
+    pub sheared: bool,
+    pub wool_color: DyeColor,
+    /// Segundos de mundo ativo até a próxima postura, ou o fallback legado.
+    pub egg_seconds_left: Option<f64>,
+    /// Estado dos mobs restantes (sufixo ALG1); None p/ os demais.
+    /// Item do allay persiste só item+quantidade (nome/encanto
+    /// se perdem no save — limitação assumida).
+    pub extra: Option<FarmExtra>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FarmExtra {
+    Goat { horns: u8, screaming: bool },
+    Axolotl { variant: u8 },
+    Allay {
+        given: Option<crate::item::ItemStack>,
+        carry: Option<crate::item::ItemStack>,
+    },
+    /// Tartaruga: praia natal e gravidez (sufixo ALG1, tag 4).
+    Turtle {
+        home: Option<crate::math::IVec3>,
+        pregnant: bool,
+    },
+    /// Golfinho persistido (alimentado/amarrado): tesouro da
+    /// guia e umidade restante em segundos (sufixo ALG1, tag 5).
+    Dolphin {
+        guide: Option<crate::math::IVec3>,
+        moist_secs: u16,
+    },
+    /// Raposa persistida (confiante/amarrada/alimentada):
+    /// variante, item da boca e confiança (sufixo ALG1, tag 6).
+    /// Item persiste só item+quantidade, como o do allay.
+    Fox {
+        variant: crate::raposa::Variante,
+        held: Option<crate::item::ItemStack>,
+        trusting: bool,
+    },
+    /// Panda persistido (alimentado/amarrado): genes principal
+    /// e oculto (sufixo ALG1, tag 7).
+    Panda {
+        principal: crate::panda::Personalidade,
+        oculto: crate::panda::Personalidade,
+    },
+}
+
+fn encode_kind(kind: MobKind) -> Option<u8> {
+    Some(match kind {
+        MobKind::Sheep => 1,
+        MobKind::Pig => 2,
+        MobKind::Rabbit => 3,
+        MobKind::Cow => 4,
+        MobKind::Chicken => 5,
+        MobKind::MooshroomRed=>6,
+        MobKind::MooshroomBrown=>7,
+        MobKind::Camel=>8,
+        MobKind::Sniffer=>9,
+        MobKind::Goat=>10,
+        MobKind::Axolotl=>11,
+        MobKind::Allay=>12,
+        MobKind::Turtle=>13,
+        MobKind::Dolphin=>14,
+        MobKind::Fox=>15,
+        MobKind::PolarBear=>16,
+        MobKind::Panda=>17,
+        MobKind::Hoglin=>18,
+        MobKind::Strider=>19,
+        _ => return None,
+    })
+}
+fn decode_kind(tag: u8) -> Option<MobKind> {
+    Some(match tag {
+        1 => MobKind::Sheep,
+        2 => MobKind::Pig,
+        3 => MobKind::Rabbit,
+        4 => MobKind::Cow,
+        5 => MobKind::Chicken,
+        6=>MobKind::MooshroomRed,
+        7=>MobKind::MooshroomBrown,
+        8=>MobKind::Camel,
+        9=>MobKind::Sniffer,
+        10=>MobKind::Goat,
+        11=>MobKind::Axolotl,
+        12=>MobKind::Allay,
+        13=>MobKind::Turtle,
+        14=>MobKind::Dolphin,
+        15=>MobKind::Fox,
+        16=>MobKind::PolarBear,
+        17=>MobKind::Panda,
+        18=>MobKind::Hoglin,
+        19=>MobKind::Strider,
+        _ => return None,
+    })
+}
+fn valid(r: FarmRecord) -> bool {
+    r.id != 0
+        && encode_kind(r.kind).is_some()
+        && r.pos.x.abs() < 30_000_000.0
+        && r.pos.z.abs() < 30_000_000.0
+        && (0.0..WORLD_HEIGHT as f32).contains(&r.pos.y)
+        && r.yaw.is_finite()
+        && (0.0..=mob_def(r.kind).max_health).contains(&r.health)
+        && r.health > 0.0
+        && (r.kind == MobKind::Sheep || r.wool_color == DyeColor::White)
+        && (!r.sheared || (r.kind == MobKind::Sheep && r.juvenile_ticks == 0))
+        && r.egg_seconds_left.is_none_or(|s| r.kind == MobKind::Chicken
+            && s > 0.0 && s <= crate::mobs::CHICKEN_EGG_MAX_SECS)
+        && match (r.kind, r.extra) {
+            (_, None) => true,
+            (MobKind::Goat, Some(FarmExtra::Goat { horns, .. })) => horns <= 2,
+            (MobKind::Axolotl, Some(FarmExtra::Axolotl { variant })) => {
+                variant < crate::mobs_restantes::AXOLOTL_VARIANTS
+            }
+            (MobKind::Allay, Some(FarmExtra::Allay { given, carry })) => {
+                given.is_none_or(|s| s.count == 1)
+                    && carry.is_none_or(|s| (1..=64).contains(&s.count))
+            }
+            (MobKind::Turtle, Some(FarmExtra::Turtle { home, pregnant })) => {
+                home.is_none_or(|h| {
+                    h.x.abs() < 30_000_000 && h.z.abs() < 30_000_000
+                        && (0..WORLD_HEIGHT).contains(&h.y)
+                }) && !(pregnant && r.juvenile_ticks > 0)
+            }
+            (MobKind::Dolphin, Some(FarmExtra::Dolphin { guide, moist_secs })) => {
+                guide.is_none_or(|h| {
+                    h.x.abs() < 30_000_000 && h.z.abs() < 30_000_000
+                        && (0..WORLD_HEIGHT).contains(&h.y)
+                }) && f32::from(moist_secs) <= crate::golfinho::MOIST_SECS
+            }
+            (MobKind::Fox, Some(FarmExtra::Fox { held, .. })) => {
+                held.is_none_or(|s| s.count == 1)
+            }
+            (MobKind::Panda, Some(FarmExtra::Panda { .. })) => true,
+            // Raposa sempre grava o extra (variante/boca/confiança).
+            (MobKind::Fox, None) => false,
+            // Tartaruga sempre grava o extra (praia natal).
+            (MobKind::Turtle, None) => false,
+            _ => false,
+        }
+        && !(r.juvenile_ticks > 0 && r.cooldown_ticks > 0)
+        && u64::from(r.juvenile_ticks) <= crate::breeding::GROW_TICKS
+        && u64::from(r.cooldown_ticks) <= crate::breeding::COOLDOWN_TICKS
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FarmCodecError {
+    BadMagic,
+    Truncated,
+    InvalidRecord,
+    TooMany,
+    Duplicate,
+}
+
+pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
+    if rows.len() > CAP {
+        return Err(FarmCodecError::TooMany);
+    }
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut ordered = rows.to_vec();
+    ordered.sort_unstable_by_key(|r| r.id);
+    if ordered.windows(2).any(|w| w[0].id == w[1].id) {
+        return Err(FarmCodecError::Duplicate);
+    }
+    let new_mobs=ordered.iter().any(|r|r.kind.is_new_farm_mob());
+    let mut out = Vec::with_capacity(6 + ordered.len() * if new_mobs{ROW_BYTES_NEW}else{ROW_BYTES});
+    let color_format = ordered.iter().any(|r| r.wool_color != DyeColor::White);
+    let mooshroom=ordered.iter().any(|r|r.kind.is_mooshroom());
+    out.extend_from_slice(if new_mobs{MAGIC_NEW_MOBS}else if mooshroom{MAGIC_MOOSHROOM}else if color_format { MAGIC_COLOR } else if ordered.iter().any(|r| r.sheared) { MAGIC_FUR } else { MAGIC });
+    out.extend_from_slice(&(ordered.len() as u16).to_le_bytes());
+    for &r in &ordered {
+        if !valid(r) {
+            return Err(FarmCodecError::InvalidRecord);
+        }
+        if new_mobs {
+            out.push(encode_kind(r.kind).unwrap());
+            out.push((r.wool_color as u8) | if r.sheared { SHORN } else { 0 });
+        } else {
+            out.push(encode_kind(r.kind).unwrap() | (r.wool_color as u8) << 3 | if r.sheared { SHORN } else { 0 });
+        }
+        out.extend_from_slice(&r.id.to_le_bytes());
+        for v in [r.pos.x, r.pos.y, r.pos.z, r.yaw, r.health] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&r.juvenile_ticks.to_le_bytes());
+        out.extend_from_slice(&r.cooldown_ticks.to_le_bytes());
+    }
+    // Sufixo ALG1 vai depois do LAY1 (ordem fixa de leitura).
+    // Sufixo opcional: 6 B de cabeçalho + 10 B só por galinha gravada.
+    // Registros sem relógio mantêm os bytes antigos.
+    let timers = ordered.iter().filter(|r| r.egg_seconds_left.is_some()).count();
+    if timers > 0 {
+        out.extend_from_slice(LAYING);
+        out.extend_from_slice(&(timers as u16).to_le_bytes());
+        for (index, r) in ordered.iter().enumerate() {
+            if let Some(left) = r.egg_seconds_left {
+                out.extend_from_slice(&(index as u16).to_le_bytes());
+                out.extend_from_slice(&left.to_le_bytes());
+            }
+        }
+    }
+    let extras: Vec<(usize, FarmExtra)> = ordered
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| r.extra.map(|e| (i, e)))
+        .collect();
+    if !extras.is_empty() {
+        out.extend_from_slice(RESTANTES);
+        out.extend_from_slice(&(extras.len() as u16).to_le_bytes());
+        for (index, extra) in extras {
+            out.extend_from_slice(&(index as u16).to_le_bytes());
+            match extra {
+                FarmExtra::Goat { horns, screaming } => {
+                    out.push(1);
+                    out.push(horns);
+                    out.push(u8::from(screaming));
+                }
+                FarmExtra::Axolotl { variant } => {
+                    out.push(2);
+                    out.push(variant);
+                }
+                FarmExtra::Turtle { home, pregnant } => {
+                    out.push(4);
+                    out.push(u8::from(pregnant));
+                    match home {
+                        Some(h) => {
+                            out.push(1);
+                            for n in [h.x, h.y, h.z] {
+                                out.extend_from_slice(&n.to_le_bytes());
+                            }
+                        }
+                        None => out.push(0),
+                    }
+                }
+                FarmExtra::Dolphin { guide, moist_secs } => {
+                    out.push(5);
+                    out.extend_from_slice(&moist_secs.to_le_bytes());
+                    match guide {
+                        Some(h) => {
+                            out.push(1);
+                            for n in [h.x, h.y, h.z] {
+                                out.extend_from_slice(&n.to_le_bytes());
+                            }
+                        }
+                        None => out.push(0),
+                    }
+                }
+                FarmExtra::Fox { variant, held, trusting } => {
+                    out.push(6);
+                    out.push(variant as u8);
+                    out.push(u8::from(trusting));
+                    match held {
+                        Some(s) => {
+                            out.push(1);
+                            out.extend_from_slice(&s.item.0.to_le_bytes());
+                            out.push(s.count);
+                        }
+                        None => {
+                            out.push(0);
+                            out.extend_from_slice(&0u16.to_le_bytes());
+                            out.push(0);
+                        }
+                    }
+                }
+                FarmExtra::Panda { principal, oculto } => {
+                    out.push(7);
+                    out.push(principal.to_u8());
+                    out.push(oculto.to_u8());
+                }
+                FarmExtra::Allay { given, carry } => {
+                    out.push(3);
+                    for stack in [given, carry] {
+                        match stack {
+                            Some(s) => {
+                                out.push(1);
+                                out.extend_from_slice(&s.item.0.to_le_bytes());
+                                out.push(s.count);
+                            }
+                            None => {
+                                out.push(0);
+                                out.extend_from_slice(&0u16.to_le_bytes());
+                                out.push(0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// O payload FAR5 contém cabra/axolote/allay (kinds 10..=12)?
+/// O save usa isto p/ marcar a versão 113.
+pub(crate) fn has_restantes(data: &[u8]) -> bool {
+    if !data.starts_with(MAGIC_NEW_MOBS) {
+        return false;
+    }
+    let Some(count) = data
+        .get(4..6)
+        .map(|v| u16::from_le_bytes(v.try_into().unwrap()) as usize)
+    else {
+        return false;
+    };
+    data.get(6..6 + count * ROW_BYTES_NEW).is_some_and(|rows| {
+        rows.chunks_exact(ROW_BYTES_NEW).any(|row| row[0] >= 10)
+    })
+}
+
+/// O payload FAR5 contém tartaruga (kind 13)? O save usa isto
+/// p/ marcar o envelope condicional v116.
+pub(crate) fn has_tartaruga(data: &[u8]) -> bool {
+    if !data.starts_with(MAGIC_NEW_MOBS) {
+        return false;
+    }
+    let Some(count) = data
+        .get(4..6)
+        .map(|v| u16::from_le_bytes(v.try_into().unwrap()) as usize)
+    else {
+        return false;
+    };
+    data.get(6..6 + count * ROW_BYTES_NEW).is_some_and(|rows| {
+        rows.chunks_exact(ROW_BYTES_NEW).any(|row| row[0] == 13)
+    })
+}
+
+/// Devolve a quantidade consumida para o save continuar lendo seções
+/// irmãs, como os metadados de correnteza RIV1.
+pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
+    let (fur_format,color_format,mooshroom_format) = match data.get(..4) {
+        Some(magic) if magic == MAGIC => (false,false,false),
+        Some(magic) if magic == MAGIC_FUR => (true,false,false),
+        Some(magic) if magic == MAGIC_COLOR => (true,true,false),
+        Some(magic) if magic == MAGIC_MOOSHROOM => (true,true,true),
+        Some(magic) if magic == MAGIC_NEW_MOBS => (true,true,true),
+        _ => return Err(FarmCodecError::BadMagic),
+    };
+    let new_mobs_format = data.starts_with(MAGIC_NEW_MOBS);
+    let count = u16::from_le_bytes(
+        data.get(4..6)
+            .ok_or(FarmCodecError::Truncated)?
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    if count > CAP {
+        return Err(FarmCodecError::TooMany);
+    }
+    let row_bytes = if new_mobs_format { ROW_BYTES_NEW } else { ROW_BYTES };
+    let len = 6 + count * row_bytes;
+    let body = data.get(6..len).ok_or(FarmCodecError::Truncated)?;
+    let mut out = Vec::with_capacity(count);
+    let mut prev = 0;
+    for row in body.chunks_exact(row_bytes) {
+        // FAR5: kind e flags em bytes próprios; demais formatos
+        // empacotam kind/cor/tosquia num byte só.
+        let (tag, flags, at) = if new_mobs_format {
+            (row[0], row[1], 2usize)
+        } else if color_format {
+            (row[0] & 7, row[0], 1usize)
+        } else if fur_format {
+            (row[0] & !SHORN, row[0], 1usize)
+        } else {
+            (row[0], row[0], 1usize)
+        };
+        let kind = decode_kind(tag).ok_or(FarmCodecError::InvalidRecord)?;
+        if kind.is_mooshroom()&&!mooshroom_format{return Err(FarmCodecError::InvalidRecord);}
+        if kind.is_new_farm_mob()&&!new_mobs_format{return Err(FarmCodecError::InvalidRecord);}
+        let id = u64::from_le_bytes(row[at..at + 8].try_into().unwrap());
+        let f32_at = |i: usize| f32::from_le_bytes(row[at + i..at + i + 4].try_into().unwrap());
+        let u16_at = |i: usize| u16::from_le_bytes(row[at + i..at + i + 2].try_into().unwrap());
+        let r = FarmRecord {
+            id,
+            kind,
+            pos: Vec3::new(f32_at(8), f32_at(12), f32_at(16)),
+            yaw: f32_at(20),
+            health: f32_at(24),
+            juvenile_ticks: u16_at(28),
+            cooldown_ticks: u16_at(30),
+            sheared: fur_format && flags & SHORN != 0,
+            wool_color: if new_mobs_format {
+                DyeColor::ALL[(flags & 15) as usize]
+            } else if color_format {
+                DyeColor::ALL[((flags >> 3) & 15) as usize]
+            } else { DyeColor::White },
+            egg_seconds_left: None,
+            extra: None,
+        };
+        if !valid(r) {
+            return Err(FarmCodecError::InvalidRecord);
+        }
+        if id <= prev {
+            return Err(FarmCodecError::Duplicate);
+        }
+        prev = id;
+        out.push(r);
+    }
+    if new_mobs_format && !out.iter().any(|r|r.kind.is_new_farm_mob()){return Err(FarmCodecError::InvalidRecord);}
+    if mooshroom_format && !new_mobs_format && !out.iter().any(|r|r.kind.is_mooshroom()){return Err(FarmCodecError::InvalidRecord);}
+    if color_format && !mooshroom_format && !out.iter().any(|r|r.wool_color!=DyeColor::White) { return Err(FarmCodecError::InvalidRecord); }
+    let mut at = len;
+    let suffix = &data[at..];
+    if suffix.starts_with(LAYING) {
+        let timers = u16::from_le_bytes(
+            suffix.get(4..6).ok_or(FarmCodecError::Truncated)?.try_into().unwrap()
+        ) as usize;
+        if timers == 0 || timers > out.len() {
+            return Err(FarmCodecError::InvalidRecord);
+        }
+        let suffix_len = 6 + timers * LAYING_ROW_BYTES;
+        let body = suffix.get(6..suffix_len).ok_or(FarmCodecError::Truncated)?;
+        let mut previous = None;
+        for row in body.chunks_exact(LAYING_ROW_BYTES) {
+            let index = u16::from_le_bytes(row[..2].try_into().unwrap()) as usize;
+            if previous.is_some_and(|p| p >= index) {
+                return Err(FarmCodecError::Duplicate);
+            }
+            previous = Some(index);
+            let record = out.get_mut(index).ok_or(FarmCodecError::InvalidRecord)?;
+            record.egg_seconds_left = Some(f64::from_le_bytes(row[2..].try_into().unwrap()));
+            if !valid(*record) {
+                return Err(FarmCodecError::InvalidRecord);
+            }
+        }
+        at += suffix_len;
+    }
+    // Sufixo ALG1 (cabra/axolote/allay), sempre depois do LAY1.
+    let suffix = &data[at..];
+    if suffix.starts_with(RESTANTES) {
+        if !new_mobs_format {
+            return Err(FarmCodecError::InvalidRecord);
+        }
+        let entries = u16::from_le_bytes(
+            suffix.get(4..6).ok_or(FarmCodecError::Truncated)?.try_into().unwrap()
+        ) as usize;
+        if entries == 0 || entries > out.len() {
+            return Err(FarmCodecError::InvalidRecord);
+        }
+        let mut pos = 6usize;
+        let mut previous = None;
+        for _ in 0..entries {
+            let head = suffix.get(pos..pos + 3).ok_or(FarmCodecError::Truncated)?;
+            let index = u16::from_le_bytes(head[..2].try_into().unwrap()) as usize;
+            let tag = head[2];
+            pos += 3;
+            if previous.is_some_and(|p| p >= index) {
+                return Err(FarmCodecError::Duplicate);
+            }
+            previous = Some(index);
+            fn take<'a>(suffix: &'a [u8], pos: &mut usize, n: usize)
+                -> Result<&'a [u8], FarmCodecError> {
+                let bytes = suffix.get(*pos..*pos + n).ok_or(FarmCodecError::Truncated)?;
+                *pos += n;
+                Ok(bytes)
+            }
+            let extra = match tag {
+                1 => {
+                    let b = take(suffix, &mut pos, 2)?;
+                    FarmExtra::Goat { horns: b[0], screaming: b[1] != 0 }
+                }
+                2 => {
+                    let b = take(suffix, &mut pos, 1)?;
+                    FarmExtra::Axolotl { variant: b[0] }
+                }
+                4 => {
+                    let b = take(suffix, &mut pos, 2)?;
+                    let pregnant = match b[0] {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(FarmCodecError::InvalidRecord),
+                    };
+                    let home = match b[1] {
+                        0 => None,
+                        1 => {
+                            let raw = take(suffix, &mut pos, 12)?;
+                            let n = |i: usize| {
+                                i32::from_le_bytes(raw[i..i + 4].try_into().unwrap())
+                            };
+                            Some(crate::math::IVec3::new(n(0), n(4), n(8)))
+                        }
+                        _ => return Err(FarmCodecError::InvalidRecord),
+                    };
+                    FarmExtra::Turtle { home, pregnant }
+                }
+                5 => {
+                    let b = take(suffix, &mut pos, 3)?;
+                    let moist_secs = u16::from_le_bytes(b[..2].try_into().unwrap());
+                    let guide = match b[2] {
+                        0 => None,
+                        1 => {
+                            let raw = take(suffix, &mut pos, 12)?;
+                            let n = |i: usize| {
+                                i32::from_le_bytes(raw[i..i + 4].try_into().unwrap())
+                            };
+                            Some(crate::math::IVec3::new(n(0), n(4), n(8)))
+                        }
+                        _ => return Err(FarmCodecError::InvalidRecord),
+                    };
+                    FarmExtra::Dolphin { guide, moist_secs }
+                }
+                6 => {
+                    let b = take(suffix, &mut pos, 6)?;
+                    let variant = crate::raposa::Variante::from_u8(b[0])
+                        .ok_or(FarmCodecError::InvalidRecord)?;
+                    let trusting = match b[1] {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(FarmCodecError::InvalidRecord),
+                    };
+                    let held = if b[2] != 0 {
+                        let registry = crate::item::ItemRegistry::new();
+                        let item = crate::item::ItemId(
+                            u16::from_le_bytes(b[3..5].try_into().unwrap()),
+                        );
+                        if registry.get(item).is_none() || b[5] != 1 {
+                            return Err(FarmCodecError::InvalidRecord);
+                        }
+                        Some(crate::item::ItemStack::new(&registry, item, 1))
+                    } else {
+                        None
+                    };
+                    FarmExtra::Fox { variant, held, trusting }
+                }
+                7 => {
+                    let b = take(suffix, &mut pos, 2)?;
+                    let principal = crate::panda::Personalidade::from_u8(b[0])
+                        .ok_or(FarmCodecError::InvalidRecord)?;
+                    let oculto = crate::panda::Personalidade::from_u8(b[1])
+                        .ok_or(FarmCodecError::InvalidRecord)?;
+                    FarmExtra::Panda { principal, oculto }
+                }
+                3 => {
+                    let mut stacks = [None, None];
+                    for slot in &mut stacks {
+                        let b = take(suffix, &mut pos, 4)?;
+                        if b[0] != 0 {
+                            let registry = crate::item::ItemRegistry::new();
+                            let item = crate::item::ItemId(
+                                u16::from_le_bytes(b[1..3].try_into().unwrap()),
+                            );
+                            if registry.get(item).is_none() || b[3] == 0 {
+                                return Err(FarmCodecError::InvalidRecord);
+                            }
+                            *slot = Some(crate::item::ItemStack::new(&registry, item, b[3]));
+                        }
+                    }
+                    FarmExtra::Allay { given: stacks[0], carry: stacks[1] }
+                }
+                _ => return Err(FarmCodecError::InvalidRecord),
+            };
+            let record = out.get_mut(index).ok_or(FarmCodecError::InvalidRecord)?;
+            record.extra = Some(extra);
+            if !valid(*record) {
+                return Err(FarmCodecError::InvalidRecord);
+            }
+        }
+        at += pos;
+    }
+    Ok((out, at))
+}
+
+pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
+    use crate::breeding::{age, AnimalAge};
+    mobs.iter()
+        .filter_map(|mob| {
+            if !mob.farm_kept || mob.health <= 0.0 || mob.eco_id.is_some() {
+                return None;
+            }
+            encode_kind(mob.kind)?;
+            let left = |until: u64| until.saturating_sub(now).min(u16::MAX as u64) as u16;
+            let (juvenile_ticks, cooldown_ticks) = match age(mob, now) {
+                AnimalAge::Juvenile { until } => (left(until), 0),
+                AnimalAge::Cooldown { until } => (0, left(until)),
+                _ => (0, 0), // amor não persiste
+            };
+            Some(FarmRecord {
+                id: mob.id,
+                kind: mob.kind,
+                pos: mob.pos,
+                yaw: mob.yaw,
+                health: mob.health,
+                juvenile_ticks,
+                cooldown_ticks,
+                sheared: mob.is_sheared(),
+                wool_color: mob.wool_color(),
+                egg_seconds_left: mob.egg_remaining_secs(),
+                extra: match mob.kind {
+                    MobKind::Goat => Some(FarmExtra::Goat {
+                        horns: mob.goat_horns(),
+                        screaming: mob.goat_screaming(),
+                    }),
+                    MobKind::Axolotl => Some(FarmExtra::Axolotl {
+                        variant: mob.axolotl_variant(),
+                    }),
+                    MobKind::Allay => Some(FarmExtra::Allay {
+                        given: mob.allay_given(),
+                        carry: mob.allay_carry(),
+                    }),
+                    MobKind::Turtle => Some(FarmExtra::Turtle {
+                        home: mob.turtle_home(),
+                        pregnant: mob.turtle_pregnant(),
+                    }),
+                    MobKind::Dolphin => Some(FarmExtra::Dolphin {
+                        guide: mob.dolphin_guide(),
+                        moist_secs: mob.dolphin_moist_secs().ceil() as u16,
+                    }),
+                    MobKind::Fox => Some(FarmExtra::Fox {
+                        variant: mob.fox_variant(),
+                        held: mob.fox_held(),
+                        trusting: mob.fox_trusting(),
+                    }),
+                    MobKind::Panda => Some(FarmExtra::Panda {
+                        principal: mob.panda_genes().0,
+                        oculto: mob.panda_genes().1,
+                    }),
+                    _ => None,
+                },
+            })
+        })
+        .collect()
+}
+
+pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u64) {
+    use crate::breeding::AnimalAge;
+    let mut used = mobs
+        .iter()
+        .map(|m| m.id)
+        .collect::<std::collections::HashSet<_>>();
+    for &r in records {
+        if !valid(r) || !used.insert(r.id) {
+            continue;
+        }
+        let mut mob = crate::mobs::Mob::new(r.kind, r.pos, r.id);
+        mob.id = r.id;
+        mob.farm_kept = true;
+        mob.restore_sheared(r.sheared);
+        mob.restore_wool_color(r.wool_color);
+        mob.yaw = r.yaw;
+        mob.health = r.health;
+        if let Some(left) = r.egg_seconds_left { mob.restore_egg_remaining(left); }
+        match r.extra {
+            Some(FarmExtra::Goat { horns, screaming }) => {
+                mob.restore_goat(horns, screaming)
+            }
+            Some(FarmExtra::Axolotl { variant }) => mob.set_axolotl_variant(variant),
+            Some(FarmExtra::Allay { given, carry }) => mob.restore_allay(given, carry),
+            Some(FarmExtra::Turtle { home, pregnant }) => {
+                mob.restore_turtle(home, pregnant)
+            }
+            Some(FarmExtra::Dolphin { guide, moist_secs }) => {
+                mob.restore_dolphin(guide, f32::from(moist_secs))
+            }
+            Some(FarmExtra::Fox { variant, held, trusting }) => {
+                mob.restore_fox(variant, held, trusting)
+            }
+            Some(FarmExtra::Panda { principal, oculto }) => {
+                mob.restore_panda(principal, oculto)
+            }
+            None => {}
+        }
+        mob.breeding = if r.juvenile_ticks > 0 {
+            AnimalAge::Juvenile {
+                until: now.saturating_add(r.juvenile_ticks as u64),
+            }
+        } else if r.cooldown_ticks > 0 {
+            AnimalAge::Cooldown {
+                until: now.saturating_add(r.cooldown_ticks as u64),
+            }
+        } else {
+            AnimalAge::Adult
+        };
+        mobs.push(mob);
+    }
+}
