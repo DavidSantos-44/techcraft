@@ -7,7 +7,7 @@ function Add-Geral29Stonecutter([string]$OutputRoot,[string]$StonecutterExe,[str
     $package=Geral-Real $OutputRoot $true
     $normal=Geral-Real (Join-Path $package 'TechCraft-Visual-B.exe') $false
     $m=Geral-Manifest $package $normal
-    if($m.tipo -cnotin @('previa-geral-29','previa-geral-30') -or $null -eq $m.PSObject.Properties['sha256_qa'] -or $null -ne $m.PSObject.Properties['sha256_stonecutter']){throw 'Montagem exige manifesto dual Geral29/30 sem Cortador anterior.'}
+    if($m.tipo -cnotin @('previa-geral-29','previa-geral-30','previa-geral-31') -or $null -eq $m.PSObject.Properties['sha256_qa'] -or $null -ne $m.PSObject.Properties['sha256_stonecutter']){throw 'Montagem exige manifesto dual Geral29/30 sem Cortador anterior.'}
     $source=Geral-Real $StonecutterExe $false;$prep=Geral-Real $StonecutterSceneExe $false
     $target=Join-Path $package 'TechCraft-Stonecutter.exe';$root=Join-Path $package 'qa-cortador-pedra'
     if((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $root)){throw 'Montagem Cortador exige destino novo.'}

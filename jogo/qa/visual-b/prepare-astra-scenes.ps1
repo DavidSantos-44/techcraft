@@ -1,9 +1,9 @@
 # Independent disposable QA scene stage. This is not a package or launcher.
 # The eventual T-only assembler may copy validated scenes from this root.
-function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempRoot,[switch]$Pearl,[switch]$Mansion,[switch]$Golem,[switch]$Omen,[switch]$Feather) {
+function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempRoot,[switch]$Pearl,[switch]$Mansion,[switch]$Golem,[switch]$Omen,[switch]$Feather,[switch]$Wolf) {
     $ErrorActionPreference='Stop'
     if($Mansion -and -not $Pearl){throw 'Geral29 must retain the Pearl stage'}
-    if(($Golem -or $Omen -or $Feather) -and -not $Mansion){throw 'Additional rooms require the consolidated Geral29 base'}
+    if(($Golem -or $Omen -or $Feather -or $Wolf) -and -not $Mansion){throw 'Additional rooms require the consolidated Geral29 base'}
     if(Test-Path -LiteralPath $AstraRoot){throw 'Astra root already exists; no overwrite'}
     $examplesDir=Get-Item -LiteralPath $Examples -Force
     $tempDir=Get-Item -LiteralPath $TempRoot -Force
@@ -20,6 +20,7 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
     if($Golem){$specs+=@(@{Name='dot_qa_golem_repair.exe';Slug='qa-reparo-golem';RootMarker='qa-golem-repair-root.txt';WorldMarker='qa-golem-repair-world.txt';Golem=$true})}
     if($Omen){$specs+=@(@{Name='qa_omen_runtime_stage.exe';Slug='qa-agouro-compartilhado';RootMarker='qa-omen-app-root.txt';WorldMarker='qa-omen-app-world.txt';PreparedRoot=$true;Omen=$true})}
     if($Feather){$specs+=@(@{Name='qa_feather_runtime_stage.exe';Slug='qa-feather-falling';RootMarker='qa-feather-root.txt';WorldMarker='qa-feather-room.txt';Feather=$true})}
+    if($Wolf){$specs+=@(@{Name='qa_wolf_care_stage.exe';Slug='qa-reparo-armadura-lobo';RootMarker='qa-wolf-repair-root.txt';WorldMarker='qa-wolf-repair-world.txt';Wolf=$true})}
     $sources=[System.Collections.Generic.List[object]]::new()
     $hashes=@{}
     foreach($spec in $specs){
@@ -43,6 +44,7 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
         if($spec.Mansion -and -not($output -cmatch '^MANSION_NATIVE_STAGE_OK seed=42 chunks=49 blocks_exact=1 residents=10 fresh_loot=1 spawn=.* slug=qa-mansao-nativa$')){throw 'Mansion stage did not prove native room'}
         if($spec.Golem -and $output -cnotcontains 'GOLEM_REPAIR_STAGE_OK seed=910123 golem=1 health=40 iron=4 signed_root=1 signed_world=1 reopened=1 files=4'){throw 'Golem native stage proof'}
         if($spec.Omen -and $output -cnotcontains 'OMEN_RUNTIME_STAGE_OK seed=1000 bottles=3 milk=3 villagers=4 red_steps=39 blue_steps=94 ladder=84 new_room=1'){throw 'Omen native stage proof'}
+        if($spec.Wolf -and $output -cnotcontains 'WOLF_CARE_STAGE_OK seed=910124 native_v88=1 health10=1 armor46=1 food2_1=1 scutes4=1 files=4 new_room=1'){throw 'Wolf native stage proof'}
         $files=@("mundos/$($spec.Slug)/meta.cfg","mundos/$($spec.Slug)/mundo.dvxl")
         if($spec.RootMarker){$files+=@($spec.RootMarker)}
         if($spec.WorldMarker){$files+=@("mundos/$($spec.Slug)/$($spec.WorldMarker)")}
@@ -93,7 +95,7 @@ function New-AstraSceneStage([string]$AstraRoot,[string]$Examples,[string]$TempR
     $manifest=@($hashes.Keys|Sort-Object|ForEach-Object {"$($hashes[$_])  $_"})
     [IO.File]::WriteAllText((Join-Path $AstraRoot 'astra-manifest.sha256'),(($manifest -join "`n")+"`n"),[Text.UTF8Encoding]::new($false))
     $expectedCount=if($Mansion){14}elseif($Pearl){12}else{8}
-    if($Golem){$expectedCount+=4};if($Omen){$expectedCount+=4};if($Feather){$expectedCount+=5}
+    if($Golem){$expectedCount+=4};if($Omen){$expectedCount+=4};if($Feather){$expectedCount+=5};if($Wolf){$expectedCount+=4}
     if($hashes.Count -ne $expectedCount){throw 'Wrong stage file count'}
     Write-Host "ASTRA_SCENE_STAGE_OK worlds=$($specs.Count) files=$expectedCount source_unchanged=1"
     return @{Worlds=@($specs|ForEach-Object {$_.Slug});Hashes=$hashes}

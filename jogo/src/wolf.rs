@@ -3,12 +3,20 @@
 use crate::{dye_palette::DyeColor,math::Vec3,mobs::Mob,wolf_variant::WolfVariant};
 pub const CAP:usize=1024;
 // Vanilla Java 1.21.1 generated item component max_damage=64.
-// Protection and repair amount deliberately not enabled in this QA slice.
+// Protection remains separate. Scoped equipped repair is verified at 8/64.
 pub const ARMOR_DURABILITY:u16=64;
 pub fn valid_armor(s:crate::item::ItemStack)->bool{
     s.item==crate::item::ITEM_WOLF_ARMOR&&s.count==1&&
         s.durability.is_some_and(|d|(1..=ARMOR_DURABILITY).contains(&d))&&
         s.shulker_box.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()&&!s.name.is_some_and(|n|n.is_empty())
+}
+/// Java 1.21.1 wolf_food resolves to the eleven meat items only.
+#[cfg(feature="qa-wolf-health-care")]
+pub fn wolf_food(item:crate::item::ItemId)->bool {
+    use crate::item::*;
+    matches!(item,ITEM_RAW_BEEF|ITEM_RAW_CHICKEN|ITEM_COOKED_BEEF|ITEM_COOKED_CHICKEN|
+        ITEM_COOKED_MUTTON|ITEM_COOKED_PORK|ITEM_COOKED_RABBIT|ITEM_RAW_MUTTON|
+        ITEM_RAW_PORK|ITEM_RAW_RABBIT|ITEM_ROTTEN_FLESH)
 }
 pub const WILD_HEALTH:f32=8.; // candidate, not measured against local Java
 pub const TAMED_HEALTH:f32=40.; // Mojang Java 1.20.5 release
@@ -65,4 +73,64 @@ pub fn decode(data:&[u8])->Option<Vec<WolfRecord>>{
     }
     let highest=if out.iter().any(|r|r.variant!=WolfVariant::Pale){3}else if out.iter().any(|r|r.collar!=DyeColor::Red){2}else{1};
     (valid(&out)&&highest==format).then_some(out)
+}
+
+#[cfg(all(test,feature="qa-wolf-armor-repair"))]
+#[test]
+fn wolf_armor_repair_transaction_exact_debit_metadata_and_guards(){
+    use crate::{item::{ItemRegistry,ItemStack,ItemName,ITEM_WOLF_ARMOR,ITEM_ARMADILLO_SCUTE,ITEM_STICK},
+        mobs::MobKind,survival::{SurvivalState,GameMode}};
+    let r=ItemRegistry::new();let mut armor=ItemStack::new(&r,ITEM_WOLF_ARMOR,1);
+    armor.durability=Some(46);armor.name=ItemName::new("Guardiao QA");
+    let mut w=Mob::from_wolf_record(WolfRecord{id:91012401,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:40.,
+        anger:0.,tamed:true,sitting:true,collar:DyeColor::Blue,variant:WolfVariant::Woods,armor:Some(armor)});
+    let mut p=SurvivalState::new();p.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_ARMADILLO_SCUTE,4));
+    for (mode,hp,count)in [(GameMode::Survival,54,3),(GameMode::Creative,62,2),(GameMode::Creative,64,1)]{
+        p.mode=mode;assert!(w.wolf_repair_armor_held(&mut p,&r));armor.durability=Some(hp);
+        assert_eq!(w.wolf_armor(),Some(armor));assert_eq!(p.inventory.held().unwrap().count,count);
+    }
+    assert!(!w.wolf_repair_armor_held(&mut p,&r));assert_eq!(p.inventory.held().unwrap().count,1);
+    w.wolf_remove_armor();armor.durability=Some(46);assert!(w.wolf_equip_armor(armor));
+    w.wolf_toggle_sit();assert!(!w.wolf_repair_armor_held(&mut p,&r));w.wolf_toggle_sit();
+    p.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_STICK,1));assert!(!w.wolf_repair_armor_held(&mut p,&r));
+    p.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_ARMADILLO_SCUTE,1));p.health=0.;assert!(!w.wolf_repair_armor_held(&mut p,&r));
+    p.health=20.;let mut wild=Mob::new(MobKind::Wolf,w.pos,9);assert!(!wild.wolf_repair_armor_held(&mut p,&r));
+    assert_eq!(w.wolf_armor(),Some(armor));assert_eq!(p.inventory.held().unwrap().count,1);
+    println!("WOLF_REPAIR_CORE_OK durability46_54_62_64=1 survival_debit=1 creative_debits=2 full_no_debit=1 standing_wild_wrong_dead_refused=1 metadata_preserved=1");
+}
+
+#[cfg(all(test,feature="qa-wolf-health-care"))]
+#[test]
+fn wolf_health_exact_meat_after_consume() {
+    use crate::{item::*,mobs::MobKind,survival::{SurvivalState,GameMode}};
+    let r=ItemRegistry::new();
+    let mut armor=ItemStack::new(&r,ITEM_WOLF_ARMOR,1);armor.durability=Some(46);armor.name=ItemName::new("Guardiao QA");
+    let record=WolfRecord{id:91012401,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:1.,
+        anger:0.,tamed:true,sitting:false,collar:DyeColor::Blue,variant:WolfVariant::Woods,armor:Some(armor)};
+    let mut w=Mob::from_wolf_record(record);let mut p=SurvivalState::new();
+    for (item,nutrition) in [(ITEM_RAW_BEEF,3),(ITEM_RAW_CHICKEN,2),(ITEM_COOKED_BEEF,8),
+        (ITEM_COOKED_CHICKEN,6),(ITEM_COOKED_MUTTON,6),(ITEM_COOKED_PORK,8),(ITEM_COOKED_RABBIT,5),
+        (ITEM_RAW_MUTTON,2),(ITEM_RAW_PORK,3),(ITEM_RAW_RABBIT,3),(ITEM_ROTTEN_FLESH,4)] {
+        assert!(wolf_food(item));assert_eq!(r.get(item).unwrap().food.unwrap().hunger,nutrition);
+        for (mode,count,remaining,heal) in [(GameMode::Survival,2,1,2*nutrition),
+            (GameMode::Survival,1,0,2),(GameMode::Creative,1,1,2*nutrition)] {
+            let mut s=ItemStack::new(&r,item,count);s.name=ItemName::new("Carne QA");
+            w.health=1.;p.mode=mode;p.inventory.slots[0]=Some(s);
+            assert!(w.wolf_heal_held(&mut p,&r));assert_eq!(w.health,1.+f32::from(heal));
+            s.count=remaining;assert_eq!(p.inventory.held(),(remaining>0).then_some(s));
+            assert!(!w.wolf_sitting());assert_eq!(w.wolf_armor(),Some(armor));
+            assert_eq!((w.wolf_collar(),w.wolf_variant()),(DyeColor::Blue,WolfVariant::Woods));
+        }
+    }
+    p.mode=GameMode::Survival;w.health=1.;
+    for item in [ITEM_COD,ITEM_COOKED_COD,ITEM_SALMON,ITEM_PUFFERFISH,ITEM_POISONOUS_POTATO] {
+        assert!(!wolf_food(item));let s=ItemStack::new(&r,item,1);p.inventory.slots[0]=Some(s);
+        assert!(!w.wolf_heal_held(&mut p,&r));assert_eq!(p.inventory.held(),Some(s));assert_eq!(w.health,1.);
+    }
+    let s=ItemStack::new(&r,ITEM_COOKED_BEEF,1);p.inventory.slots[0]=Some(s);
+    w.health=TAMED_HEALTH;assert!(!w.wolf_heal_held(&mut p,&r));w.health=0.;assert!(!w.wolf_heal_held(&mut p,&r));
+    p.health=0.;w.health=1.;assert!(!w.wolf_heal_held(&mut p,&r));
+    p.health=20.;let mut wild=Mob::new(MobKind::Wolf,w.pos,9);assert!(!wild.wolf_heal_held(&mut p,&r));
+    assert_eq!(p.inventory.held(),Some(s));
+    println!("WOLF_HEALTH_CORE_OK meat=11 scenarios=33 last_unit_fallback2=11 creative_retains=11 metadata=33 negatives=9");
 }

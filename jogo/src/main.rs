@@ -72,6 +72,11 @@ fn main() {
         if let Err(e)=result{eprintln!("FEATHER_RUNTIME_REFUSED {e}");std::process::exit(1);}
         return;
     }
+    #[cfg(all(feature="render",feature="qa-wolf-health-care"))]
+    if args.len()==1 && args[0]=="--techcraft-qa-wolf-care-probe"{
+        if let Err(e)=jogo_voxel::render::wolf_care_process_probe(){eprintln!("WOLF_CARE_PROCESS_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
     #[cfg(feature="qa-pearl-runtime")]
     if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--techcraft-qa-pearl-probe")]){
         if let Err(e)=jogo_voxel::render::pearl_process_probe(){

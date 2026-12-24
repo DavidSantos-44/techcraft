@@ -3,9 +3,12 @@ use super::*;
 use crate::wolf::WolfUse;
 impl App{
     pub(super) fn use_wolf_qa(&mut self,index:usize)->bool{
+        let held=self.held_stack();
+        #[cfg(feature="qa-wolf-health-care")]
+        if held.is_some_and(|s|crate::wolf::wolf_food(s.item))&&self.wolf_repair_scope()
+            &&self.mobs[index].wolf_heal_held(&mut self.survival,&self.items){return true;}
         let mob=&self.mobs[index];
         if mob.kind!=MobKind::Wolf||mob.health<=0.||mob.eco_id.is_some(){return false;}
-        let held=self.held_stack();
         if let Some(color)=held.and_then(|s|crate::dye_palette::DyeColor::from_dye(s.item)){
             if !mob.wolf_tamed()||mob.wolf_collar()==color{return true;}
             if self.survival.mode==GameMode::Survival&&!self.survival.inventory.consume_from(self.survival.inventory.selected,1){return true;}
@@ -28,8 +31,15 @@ impl App{
             }
             return true;
         }
-        // Repair amount still requires Java 1.21.1 reference, never consume scute yet.
-        if held.is_some_and(|s|s.item==crate::item::ITEM_ARMADILLO_SCUTE){return true;}
+        // Exact verified repair is opt-in for the dedicated signed scene;
+        // legacy/ordinary worlds retain the original non-consuming refusal.
+        if held.is_some_and(|s|s.item==crate::item::ITEM_ARMADILLO_SCUTE){
+            #[cfg(feature="qa-wolf-armor-repair")]
+            if self.wolf_repair_scope(){
+                let _=self.mobs[index].wolf_repair_armor_held(&mut self.survival,&self.items);
+            }
+            return true;
+        }
         let result=if held.is_some_and(|s|s.item==crate::item::ITEM_BONE){
             if !mob.wolf_can_tame(){return true;}
             if self.survival.mode==GameMode::Survival&&!self.survival.inventory.consume_from(self.survival.inventory.selected,1){

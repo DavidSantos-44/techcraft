@@ -2514,6 +2514,7 @@ struct App {
     #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:Option<std::path::PathBuf>,
     #[cfg(feature="qa-omen-app")] omen_app:Option<omen_app_qa::Session>,
     #[cfg(all(test,feature="qa-omen-app"))] omen_test_root:Option<std::path::PathBuf>,
+    #[cfg(all(test,feature="qa-wolf-armor-repair"))] wolf_repair_test_root:Option<std::path::PathBuf>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:Option<pearl_qa_app::Trial>,
     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test_root:Option<std::path::PathBuf>,
@@ -2858,6 +2859,7 @@ impl App {
             #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:None,
             #[cfg(feature="qa-omen-app")] omen_app:None,
             #[cfg(all(test,feature="qa-omen-app"))] omen_test_root:None,
+            #[cfg(all(test,feature="qa-wolf-armor-repair"))] wolf_repair_test_root:None,
             #[cfg(test)] magic_test_root:None,
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:None,
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
@@ -26234,3 +26236,5 @@ fn native_mansion_prepared_room_real_app_reopen(){
 mod feather_runtime_room_app;
 #[cfg(feature="qa-feather-runtime-room")]
 pub use feather_runtime_room_app::{feather_room_prepare,feather_room_process_probe};
+#[cfg(feature="qa-wolf-armor-repair")] mod wolf_repair_qa;
+#[cfg(feature="qa-wolf-health-care")] pub use wolf_repair_qa::wolf_care_process_probe;

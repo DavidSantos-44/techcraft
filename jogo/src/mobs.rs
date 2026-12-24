@@ -1553,6 +1553,41 @@ impl Mob {
         if !self.wolf_tamed()||self.health<=0.||self.eco_id.is_some(){return None;}
         self.wolf_armor.take()
     }
+    /// Java 1.21.1 Wolf.interactMob repair: same owner (singleplayer
+    /// tamed), sitting pose, damaged equipped body armor, exact scute.
+    /// Direct shrink(1) applies even in Creative. Native durability uses
+    /// remaining points, so Java's damage subtraction becomes +8.
+    #[cfg(feature="qa-wolf-armor-repair")]
+    pub(crate) fn wolf_repair_armor_held(&mut self,player:&mut crate::survival::SurvivalState,registry:&crate::item::ItemRegistry)->bool{
+        if !self.wolf_tamed()||!self.wolf_sitting()||!self.health.is_finite()||self.health<=0.
+            ||self.eco_id.is_some()||player.is_dead(){return false;}
+        let Some(mut armor)=self.wolf_armor else{return false;};
+        if !crate::wolf::valid_armor(armor)||!crate::item::persistable_stack(armor,registry){return false;}
+        let Some(left)=armor.durability else{return false;};
+        if left>=crate::wolf::ARMOR_DURABILITY{return false;}
+        let slot=player.inventory.selected;
+        let Some(scute)=player.inventory.slots.get(slot).copied().flatten()else{return false;};
+        if scute.item!=crate::item::ITEM_ARMADILLO_SCUTE||!crate::item::persistable_stack(scute,registry){return false;}
+        armor.durability=Some((left+crate::wolf::ARMOR_DURABILITY/8).min(crate::wolf::ARMOR_DURABILITY));
+        // All validation precedes the single debit; no operation afterwards
+        // can fail under exclusive ownership of the mob and inventory.
+        if !player.inventory.consume_from(slot,1){return false;}
+        self.wolf_armor=Some(armor);true
+    }
+    /// Java reads FOOD *after* consume. A last survival unit has no
+    /// components, hence the fallback nutrition=1. Creative retains FOOD.
+    #[cfg(feature="qa-wolf-health-care")]
+    pub(crate) fn wolf_heal_held(&mut self,player:&mut crate::survival::SurvivalState,registry:&crate::item::ItemRegistry)->bool {
+        if !self.wolf_tamed()||!self.health.is_finite()||self.health<=0.||self.health>=self.def().max_health
+            ||self.eco_id.is_some()||player.is_dead(){return false;}
+        let slot=player.inventory.selected;
+        let Some(stack)=player.inventory.slots.get(slot).copied().flatten()else{return false;};
+        if !crate::wolf::wolf_food(stack.item)||!crate::item::persistable_stack(stack,registry){return false;}
+        if !player.mode.is_creative()&&!player.inventory.consume_from(slot,1){return false;}
+        let nutrition=player.inventory.slots.get(slot).copied().flatten()
+            .and_then(|s|registry.get(s.item).and_then(|d|d.food).map(|f|f.hunger)).unwrap_or(1);
+        self.health=(self.health+2.*f32::from(nutrition)).min(self.def().max_health);true
+    }
     pub fn wolf_angered(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&self.aggro_timer>0.}
     pub fn wolf_can_tame(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&!self.wolf_angered()&&self.health>0.}
     pub(crate) fn wolf_attempt_tame(&mut self)->crate::wolf::WolfUse{
