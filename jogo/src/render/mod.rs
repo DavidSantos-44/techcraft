@@ -2491,6 +2491,8 @@ struct App {
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
+    #[cfg(all(test,feature="qa-pearl-kinematics"))] pearl_test:Option<pearl_qa_app::Trial>,
+    #[cfg(all(test,feature="qa-pearl-kinematics"))] pearl_test_root:Option<std::path::PathBuf>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
     advancement_screen:Option<crate::hud::advancement_screen::Screen>,
     #[cfg(test)]
@@ -2813,6 +2815,8 @@ impl App {
             advancement_session:None,
             magic_qa:None,
             #[cfg(test)] magic_test_root:None,
+            #[cfg(all(test,feature="qa-pearl-kinematics"))] pearl_test:None,
+            #[cfg(all(test,feature="qa-pearl-kinematics"))] pearl_test_root:None,
             advancement_toasts:Default::default(),
             advancement_screen:None,
             #[cfg(test)]
@@ -5473,6 +5477,8 @@ impl App {
         // Pérola do vazio jogada: teleporta ao bater (dano de queda do
         // teleporte contido: 2 de vida no survival).
         if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_ENDER_PEARL) {
+            #[cfg(all(test,feature="qa-pearl-kinematics"))]
+            if self.pearl_test.is_some(){self.pearl_test_throw();return;}
             let mut pearl=Projectile::new(ProjectileKind::Pearl,eye+dir*0.6,
                 dir*18.0+Vec3::new(0.,2.,0.),0.).with_origin(crate::endgame::ProjectileOrigin::Player);
             pearl.creative_owner=self.survival.mode.is_creative();
@@ -8971,6 +8977,8 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
+        #[cfg(all(test,feature="qa-pearl-kinematics"))]
+        if self.pearl_test.is_some(){return;} // signed fixture is Overworld only
         if self.shulker_session.is_some() { return; }
         if self.world.dimension == target {
             return;
@@ -9523,6 +9531,10 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(all(test,feature="qa-pearl-kinematics"))]
+        if self.pearl_test.as_ref().is_some_and(|t|t.has_flights()){
+            return false; // QA flight has no save schema yet; never silently lose it.
+        }
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
@@ -9890,6 +9902,10 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(all(test,feature="qa-pearl-kinematics"))]
+        if self.pearl_test.as_ref().is_some_and(|t|t.has_flights()){
+            return Err("Pérola QA em voo: salvamento/carregamento ainda não suportado".into());
+        }
         self.bow_draw.cancel();
         self.eating.cancel();
         self.shield.cancel();
@@ -9989,6 +10005,8 @@ impl App {
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
                 self.magic_qa=crate::magic_combat_qa::open_authenticated(path,&loaded.world);
+                #[cfg(all(test,feature="qa-pearl-kinematics"))]
+                {self.pearl_test=self.pearl_test_root.as_ref().and_then(|r|pearl_qa_app::Trial::open(r,path,&loaded.world));}
                 #[cfg(test)]
                 if let Some(root)=self.magic_test_root.as_ref(){
                     self.magic_qa=crate::magic_combat_qa::open_for_root(root,path,&loaded.world);
@@ -10266,6 +10284,8 @@ impl App {
         self.tick_projectiles_with_loot(dt,targetable,data);
     }
     fn tick_projectiles_with_loot(&mut self,dt:f32,targetable:bool,_loot_data:Option<&crate::vanilla_data::VanillaData>){
+        #[cfg(all(test,feature="qa-pearl-kinematics"))]
+        self.pearl_test_tick(dt);
         if let Some(trial)=self.magic_qa.as_mut(){
             if crate::magic_combat_qa::scope(&self.world){trial.tick(dt);}
             else{self.magic_qa=None;}
@@ -23899,6 +23919,7 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+#[cfg(all(test,feature="qa-pearl-kinematics"))] mod pearl_qa_app;
 
 #[cfg(test)]
 mod qa_pearl_expiry {
