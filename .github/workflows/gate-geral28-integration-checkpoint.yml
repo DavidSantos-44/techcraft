@@ -1,0 +1,49 @@
+name: "TechCraft QA: next consolidated source integration, no preview"
+on:
+  push:
+    branches: ['dot/qa-geral28-integration-checkpoint']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Reconciled actual App and legacy carrier proofs
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-eyeblossom-row'
+          $checks=@(
+            @{Filter='mansao';Markers=@('MANSION_MNS1_OK spawned=10 living=9 dead=1 damaged=1 loot_once=1 legacy_no_resurrection=1 corrupt5=1','MANSION_APP_MNS1_OK spawned=10 living=9 dead=1 damaged=1 totem=1 loot_once=1 reopens=2')},
+            @{Filter='pearl';Markers=@('PEARL_ENVELOPE_APP_OK reopens_in_flight=2 exact_records=2 transient_cooldown=1 debit=1 impact=1 duplicate=0 ordinary_refused=1 corruption=3 foreign=1 write_refused=2 source_unchanged=2 unsaved_load_refused=2 settled_plain=1','PEARL_EXPIRY_APP_OK cases=6 moved=0 hurt=0 duplicate=0')},
+            @{Filter='eyeblossom_row';Markers=@('EYEBLOSSOM_ROW_EXACT_OK cases=80 order=1 events=1 dvxl=1 cold=1 quality=unchanged','EYEBLOSSOM_ROW_APP_OK cadence4=1 edge=3 outside=1 mesh=3 reopens=2')},
+            @{Filter='temple_';Markers=@('TEMPLE_EARLY_TRIGGER_OK proof=1 pending_us=200000 resumed_once=1 before_loot_empty=1 late_loot=64 unproven_timer=0','TEMPLE_PENDING_DPR1_OK cold_exact=1 pending=4 empty=4 reopened=2 loot=64 repeat=0 unproven_refused=1 cold_activation=1')},
+            @{Filter='shulker_projection_astra_scope_and_hidden_payload_negative';Markers=@('SHULKER_ASTRA_SCOPE_OK exact=36,37,105 conservative=1 hidden_ids=2 hidden_enchants=2 writer=8 malicious_crc=8 actual_claims=4 compact_claims=6')},
+            @{Filter='decoracao_animais_mixed_envelopes_all_twenty_four';Markers=@('NATIVE_TWENTY_SIX_FOOTERS_OK')}
+          )
+          foreach($c in $checks){
+            $out=@(cargo +stable test --locked --features $features --lib $c.Filter -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$out|Write-Output
+            if($status -ne 0){throw "Combined source failed: $($c.Filter)"}
+            foreach($marker in $c.Markers){if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Missing combined proof: $marker"}}
+          }
+          Write-Output 'GERAL28_INTEGRATION_FOCAL_OK groups=6 package=0 main=0'
+      - name: Normal build without experimental QA profiles
+        run: cargo +stable check --locked --no-default-features --lib
