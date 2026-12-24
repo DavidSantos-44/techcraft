@@ -1,0 +1,79 @@
+name: "TechCraft QA: combined wolf care and absorption"
+on:
+  push:
+    branches: ['dot/qa-wolf-combined']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_BUILD_JOBS: '2'
+      RUST_MIN_STACK: '33554432'
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Materialize exact QA-only source
+        run: |
+          $patch='qa/wolf-combined.patch'
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '5bdc15f42b0fdac724d2d062c5055f1fcfbf8b434cee8de7217809dfa638ad78'){throw 'Patch identity'}
+          git -C .. apply --check --index jogo/$patch
+          if($LASTEXITCODE -ne 0){throw 'Preflight'}
+          git -C .. apply --index jogo/$patch
+          if($LASTEXITCODE -ne 0){throw 'Apply'}
+          $hashes=@{
+            'Cargo.toml'='e8178c2ea5340f05176646d9a59f888d1b0cb587'
+            'src/mobs.rs'='9369cd920162236b379d94d8c288bf4ae40cd955'
+            'src/render/mod.rs'='19b48cb73459ca9fe3198d0979626f9bcc206cbb'
+            'src/render/wolf_repair_qa.rs'='b943a42e947bd06c546cf42df7637a7f78b9f193'
+            'src/render/wolf_ui.rs'='d004b5400e9b1360991ceb13b95df63f449ff026'
+            'src/wolf.rs'='e1738620ad71bf7abf09a329833deb2e32841124'
+          }
+          foreach($entry in $hashes.GetEnumerator()){
+            if((git hash-object $entry.Key) -cne $entry.Value){throw "Source identity: $($entry.Key)"}
+          }
+          git diff --cached --check
+          if($LASTEXITCODE -ne 0){throw 'Diff'}
+      - name: Combined signed care and absorption using actual mixed App
+        run: |
+          $out=@(cargo +stable test --locked --lib --features render,qa-wolf-health-care,qa-wolf-armor-absorb,qa-camaras wolf_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 13 passed; 0 failed; 1 ignored;')){throw 'Combined exact test result'}
+          $markers=@(
+            'WOLF_HEALTH_CORE_OK meat=11 scenarios=33 last_unit_fallback2=11 creative_retains=11 metadata=33 negatives=9',
+            'WOLF_HEALTH_APP_OK normal_off=1 standing=1 health10_26_28_40=1 last_unit2=1 creative_retains=1 fish_refused=1 full_no_debit=1 metadata=1 reopens=2 native_v88=1 marker_refused=1 source_unchanged=1',
+            'WOLF_ARMOR_ABSORB_CORE_OK stages=64 cases=576 invalid=6 overflow0=1 last_break=1 stands=1 ordinary_after=1',
+            'WOLF_ARMOR_ABSORB_APP_OK normal_off=1 hand3_2=1 hp10=2 final_break=1 overflow0=1 sword_wear=1 stands=1 unarmored_hp9=1 reopens=3 native_v88=1 metadata=1 marker_refused=1 source_unchanged=1',
+            'WOLF_ARMOR_MIXED_MACE_REFUSED intact=1 debit0=1 cooldown0=1',
+            'WOLF_REPAIR_CORE_OK durability46_54_62_64=1 survival_debit=1 creative_debits=2 full_no_debit=1 standing_wild_wrong_dead_refused=1 metadata_preserved=1',
+            'WOLF_REPAIR_APP_OK normal_off=1 standing_refused=1 wall_refused=1 survival_debit=1 creative_debits=2 full_no_debit=1 nondefault54=1 reopens=2 name_variant_collar_preserved=1 marker_refused=1 source_unchanged=1 native_v88=1',
+            'WOLF_ARMOR_APP_OK wild_refused=1 equipped=1 named_wear=39 reload=2 shear_drop=1 repeat_refused=1 creative=1',
+            'ADVANCEMENT_ANIMAL_APP_OK feeds=2 before_birth=0 births=1 tame_fail=1 tame=1 xp=6 reopens=2 duplicate=0'
+          )
+          foreach($marker in $markers){
+            if(-not ($out -cmatch ('^(?:test [a-zA-Z0-9_:]+ \.\.\. )?'+[regex]::Escape($marker)+'$'))){throw "Missing exact proof: $marker"}
+          }
+      - name: Ordinary and mixed QA executable checks
+        run: |
+          cargo +stable check --locked --features render --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Ordinary render'}
+          cargo +stable check --locked --features render,qa-wolf-health-care,qa-wolf-armor-absorb,qa-camaras --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Mixed QA render'}
