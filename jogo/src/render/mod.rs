@@ -10743,6 +10743,12 @@ impl App {
         }
     }
 
+    fn activate_mansion_tick(&mut self)->(usize,usize){
+        if self.world.dimension!=Dimension::Overworld{return (0,0);}
+        crate::mansao::activate_mansion(self.base_seed,&self.world,&mut self.chests,&mut self.mobs,&mut self.structures,
+            &self.items,self.player.pos,|pos|self.redstone.notify_chest_inventory(&self.world,pos))
+    }
+
     fn save_game(&mut self) -> bool {
         self.save_game_with_new_city(None)
     }
@@ -12468,16 +12474,7 @@ impl App {
             }
             // Mansão da floresta: saque único + moradores uma vez.
             if self.world.dimension == Dimension::Overworld {
-                let (chests, spawned) = crate::mansao::activate_mansion(
-                    self.base_seed,
-                    &self.world,
-                    &mut self.chests,
-                    &mut self.mobs,
-                    &mut self.structures,
-                    &self.items,
-                    self.player.pos,
-                    |pos| self.redstone.notify_chest_inventory(&self.world, pos),
-                );
+                let (chests, spawned) = self.activate_mansion_tick();
                 if spawned > 0 {
                     println!("Mansão da floresta: {spawned} morador(es) despertou(aram) ({chests} baú(s) com saque)!");
                 }
@@ -25722,3 +25719,38 @@ mod cave_vine_app_tests;
 
 #[cfg(feature="qa-cidade-ancestral")]
 mod cidade;
+
+#[cfg(test)]
+#[test]
+fn mansao_app_moradores_saque_save_reabre(){
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let t=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir=Scratch(std::env::temp_dir().join(format!("tc-mansao-app-{}-{t}",std::process::id())));
+    let worlds=dir.0.join("mundos");let entry=crate::shell::create_world_entry(&worlds,"Mansão QA",42,GameMode::Survival.name()).unwrap();
+    let mut plan=None;'search:for rz in -10..=10{for rx in -10..=10{if let Some(p)=crate::mansao::mansion_plan(42,(rx,rz)){plan=Some(p);break 'search;}}}
+    let plan=plan.unwrap();let cp=ChunkPos::from_world(plan.center.x,plan.center.z);
+    let prepare=|w:&mut World|{for dz in -3..=3{for dx in -3..=3{w.ensure_chunk(cp.offset(dx,dz));}}};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.new_game(42,GameMode::Survival,(plan.center.x,plan.center.y+6,plan.center.z));prepare(&mut app.world);
+    app.current_world=Some(entry.clone());app.screen=ShellScreen::Playing;
+    let (c,m)=app.activate_mansion_tick();assert_eq!(c,plan.chests.len());assert_eq!(m,plan.evokers.len()+plan.vindicators.len());
+    let index=app.mobs.iter().position(|m|m.mansion_post.is_some()&&m.kind==MobKind::Evoker).unwrap();
+    let mut dead=app.mobs.remove(index);let dead_id=dead.id;dead.health=0.;let pos=dead.pos;
+    app.mob_loot_attributed(MobKind::Evoker,pos,Some(dead),true,true,false);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_TOTEM).count(),1);
+    let damaged=app.mobs.iter_mut().find(|m|m.mansion_post.is_some()).unwrap();damaged.health=7.5;let damaged_id=damaged.id;
+    let chest=plan.chests[0].0;assert!(app.chests.get_mut(&chest).unwrap().slots[0].take().is_some());let remaining=app.chests[&chest].clone();
+    assert!(app.save_game(),"{}",app.error_message);assert_eq!(save::load_game(&entry.save_path).unwrap().versao,125);
+    let mut reopened=App::build(AudioEngine::silent_for_test);reopened.load_save_from(&entry.save_path).unwrap();prepare(&mut reopened.world);
+    assert_eq!(reopened.mobs.iter().filter(|m|m.mansion_post.is_some()).count(),m-1);
+    assert!(!reopened.mobs.iter().any(|m|m.id==dead_id));assert_eq!(reopened.mobs.iter().find(|m|m.id==damaged_id).unwrap().health,7.5);
+    assert_eq!(reopened.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_TOTEM).count(),1);
+    assert_eq!(reopened.activate_mansion_tick(),(0,0));assert_eq!(reopened.chests[&chest],remaining);
+    reopened.current_world=Some(entry.clone());assert!(reopened.save_game(),"{}",reopened.error_message);
+    let mut again=App::build(AudioEngine::silent_for_test);again.load_save_from(&entry.save_path).unwrap();prepare(&mut again.world);
+    assert_eq!(again.activate_mansion_tick(),(0,0));assert_eq!(again.mobs.iter().filter(|m|m.mansion_post.is_some()).count(),m-1);
+    assert_eq!(again.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_TOTEM).count(),1);
+    assert_eq!(again.chests[&chest],remaining);
+    println!("MANSION_APP_MNS1_OK spawned={m} living={} dead=1 damaged=1 totem=1 loot_once=1 reopens=2",m-1);
+}

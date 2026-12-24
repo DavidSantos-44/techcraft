@@ -164,6 +164,8 @@ pub struct Estado {
     pub sino: Option<(Vec3, f32)>,
     /// Snapshot dos invasores vivos (só p/ gravar o save).
     pub membros: Vec<Membro>,
+    /// Snapshot positivo das mansões, dentro do mesmo envelope v125.
+    pub(crate) moradores_mansao:Vec<crate::mansao::MoradorSalvo>,
 }
 
 impl Default for Estado {
@@ -178,6 +180,7 @@ impl Default for Estado {
             patrulha_cooldown: PATRULHA_INTERVALO_SECS,
             sino: None,
             membros: Vec::new(),
+            moradores_mansao:Vec::new(),
         }
     }
 }
@@ -198,7 +201,7 @@ impl Estado {
             && self.heroi <= 0.0
             && self.invasao.is_none()
             && !self.derrota
-            && self.membros.is_empty()
+            && self.membros.is_empty() && self.moradores_mansao.is_empty()
     }
 
     /// Capitão morto pelo jogador fora de invasão concede o
@@ -483,6 +486,8 @@ impl Estado {
     /// Fotografa os invasores vivos p/ o save (a casca chama
     /// antes de gravar, como o snapshot das bruxas).
     pub fn snapshot(&mut self, mobs: &[Mob]) {
+        self.moradores_mansao=mobs.iter().filter_map(crate::mansao::snapshot_morador).collect();
+        self.moradores_mansao.sort_unstable_by_key(|r|(r.post.x,r.post.y,r.post.z));
         self.membros = mobs
             .iter()
             .filter(|m| m.cerco.onda && m.health > 0.0)

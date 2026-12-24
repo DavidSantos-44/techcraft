@@ -1,0 +1,34 @@
+name: QA Astra mansion residents
+on:
+  push:
+    branches: [dot/qa-astra-raid-review]
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Core, deterministic generation, legacy invasion and V125
+        run: |
+          cargo test --locked --lib mansao::tests -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Mansion generation failed' }
+          cargo test --locked --lib cerco::tests -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy invasion failed' }
+          $output = cargo test --locked --lib save::cerco_profile::tests -- --nocapture --test-threads=1 | Tee-Object -FilePath "$env:RUNNER_TEMP/mansion-core.txt"
+          $output | Write-Host
+          if ($LASTEXITCODE -ne 0 -or -not ($output -cmatch '^(test .* \.\.\. )?MANSION_MNS1_OK spawned=10 living=9 dead=1 damaged=1 loot_once=1 legacy_no_resurrection=1 corrupt5=1$')) { throw 'MNS1 core proof failed' }
+      - name: Actual App activation, loot, disk save and reopen
+        run: |
+          $output = cargo test --locked --features render,audio --lib mansao_app_moradores_saque_save_reabre -- --nocapture --test-threads=1 | Tee-Object -FilePath "$env:RUNNER_TEMP/mansion-app.txt"
+          $output | Write-Host
+          if ($LASTEXITCODE -ne 0 -or -not ($output -cmatch '^(test .* \.\.\. )?MANSION_APP_MNS1_OK spawned=10 living=9 dead=1 damaged=1 totem=1 loot_once=1 reopens=2$')) { throw 'MNS1 App proof failed' }
