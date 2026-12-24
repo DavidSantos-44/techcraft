@@ -152,10 +152,10 @@ index 0000000..f42ec43
 +}
 diff --git a/jogo/qa/visual-b/testa-golem-repair-stage.ps1 b/jogo/qa/visual-b/testa-golem-repair-stage.ps1
 new file mode 100644
-index 0000000..9488367
+index 0000000..406ee14
 --- /dev/null
 +++ b/jogo/qa/visual-b/testa-golem-repair-stage.ps1
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,51 @@
 +# Actual generator and copy-only assembly, no executable/package publication.
 +param([Parameter(Mandatory=$true)][string]$Examples,[Parameter(Mandatory=$true)][string]$TempRoot)
 +$ErrorActionPreference='Stop'
@@ -169,7 +169,19 @@ index 0000000..9488367
 +    $tool=Join-Path $Examples 'dot_qa_golem_repair.exe'
 +    $out=@(& $tool $stage);$status=$LASTEXITCODE;$out|Write-Host
 +    Require ($status -eq 0 -and $out -ccontains 'GOLEM_REPAIR_STAGE_OK seed=910123 golem=1 health=40 iron=4 signed_root=1 signed_world=1 reopened=1 files=4') 'Generator'
-+    & $tool $stage 2>$null;Require ($LASTEXITCODE -ne 0) 'Overwrite refused'
++    # Rejected generator is a separate process, with explicit exit code.
++    # Check every original fixture byte before and after the rejection.
++    $before=@(Get-ChildItem -LiteralPath $stage -Recurse -File|Sort-Object FullName|ForEach-Object{
++        [IO.Path]::GetRelativePath($stage,$_.FullName)+' '+(Get-FileHash -LiteralPath $_.FullName).Hash
++    }) -join "`n"
++    $dupOut=Join-Path $work 'duplicate.stdout';$dupErr=Join-Path $work 'duplicate.stderr'
++    $dup=Start-Process -FilePath $tool -ArgumentList @(('"' + $stage + '"')) -Wait -PassThru -RedirectStandardOutput $dupOut -RedirectStandardError $dupErr
++    Require ($dup.ExitCode -eq 1) 'Overwrite refused with exit1'
++    $after=@(Get-ChildItem -LiteralPath $stage -Recurse -File|Sort-Object FullName|ForEach-Object{
++        [IO.Path]::GetRelativePath($stage,$_.FullName)+' '+(Get-FileHash -LiteralPath $_.FullName).Hash
++    }) -join "`n"
++    Require ($before -ceq $after) 'Refused overwrite altered stage bytes'
++
 +    $qa=Join-Path $work 'qa-end-nativo'
 +    [IO.Directory]::CreateDirectory((Join-Path $qa 'mundos/controle'))|Out-Null
 +    $control=Join-Path $qa 'mundos/controle/mundo.dvxl'

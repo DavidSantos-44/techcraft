@@ -35,7 +35,7 @@ jobs:
       - name: Materialize exact G29 source and isolated golem delta
         run: |
           $patch='qa/golem-repair-g29-stage.patch'
-          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne '29c4c8ae6bc919e6f02c69c2b3fb7b0983457a9a99fb7d65123a2621c477cf46'){throw 'Patch hash'}
+          if((Get-FileHash -Algorithm SHA256 $patch).Hash.ToLowerInvariant() -cne 'facdafb560d9b97478f2e4feff4ad98516e5d81828b6624e78a15e7b8deded80'){throw 'Patch hash'}
           git -C .. apply --check --index jogo/$patch
           if($LASTEXITCODE -ne 0){throw 'Patch preflight'}
           git -C .. apply --index jogo/$patch
@@ -44,7 +44,7 @@ jobs:
             'Cargo.toml'='00c474cbcf353ece5c65b0bfb6aca64c8fa5646c'
             'examples/dot_qa_golem_repair.rs'='f95a77c09a9871d05909c3f4e3e29d912dde8d56'
             'qa/visual-b/prepare-golem-repair-scene.ps1'='f42ec43b636317538a024c5d543351e2a2647613'
-            'qa/visual-b/testa-golem-repair-stage.ps1'='9488367617527cb252dd48a0b00924c43de6c430'
+            'qa/visual-b/testa-golem-repair-stage.ps1'='406ee14de437dda2a530a4066abdfbf525823295'
             'src/golem_repair.rs'='ac0cae398f98a10553ad12a9cafe16291ac26c84'
             'src/lib.rs'='9c539a9238de46c0f9310931865b9c215706cfed'
             'src/main.rs'='b0886946a77b95a19f2dd067ad53410048a463ac'
