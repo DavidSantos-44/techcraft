@@ -8395,6 +8395,19 @@ impl App {
         }
     }
 
+    #[cfg(feature="qa-native-clock-new-world")]
+    fn maybe_begin_native_clock_new_world(&mut self)->bool{
+        let Some(path)=self.current_world.as_ref().map(|w|w.save_path.as_path())else{return false;};
+        if !java_end_runtime::ordinary_path(path)
+            ||!matches!(path.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+            ||!path.parent().and_then(|p|std::fs::read_dir(p).ok()).is_some_and(|mut entries|entries.all(|e|e.is_ok_and(|e|e.file_name()=="meta.cfg")))
+            ||self.native_clock.is_some()||self.world.native_clock.is_some()||self.world.dimension!=Dimension::Overworld{return false;}
+        let clock=crate::native_world_clock::Clock::fresh();
+        self.native_clock=Some(clock);clock.project(&mut self.day);
+        self.eco_hora_anterior=self.day.time_of_day;
+        crate::diag::info("Relogio nativo de mundo novo: 24000 ticks por dia");
+        true
+    }
     #[cfg(feature="qa-native-world-clock")]
     fn advance_native_world_clock(&mut self,dt:f32){
         if self.screen!=ShellScreen::Playing||self.loading.is_some()||self.survival.is_dead()||!dt.is_finite()||dt<0.{return;}
