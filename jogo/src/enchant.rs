@@ -165,6 +165,8 @@ impl Enchantment {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct EnchantSet {
     levels: [u8; ENCHANT_COUNT],
+    #[cfg(feature="qa-extended-enchant-carrier")]
+    extended:crate::extended_enchant::ExtendedEnchantments,
 }
 
 impl EnchantSet {
@@ -178,8 +180,22 @@ impl EnchantSet {
         self.levels[enchant as usize] = level.min(enchant.def().max_level);
     }
     pub fn is_empty(&self) -> bool {
+        #[cfg(feature="qa-extended-enchant-carrier")]
+        if !self.extended.is_empty(){return false;}
         self.levels.iter().all(|&l| l == 0)
     }
+    #[cfg(feature="qa-extended-enchant-carrier")]
+    pub fn extended(&self)->crate::extended_enchant::ExtendedEnchantments{self.extended}
+    #[cfg(feature="qa-extended-enchant-player-save")]
+    pub(crate) fn projected_legacy(mut self)->Self{self.extended=crate::extended_enchant::ExtendedEnchantments::EMPTY;self}
+    #[cfg(feature="qa-extended-enchant-player-save")]
+    pub(crate) fn restore_extended(mut self,extra:crate::extended_enchant::ExtendedEnchantments)->Option<Self>{
+        if !self.extended.is_empty()||extra.is_empty(){return None;}self.extended=extra;Some(self)
+    }
+    // Test fixture admission only. Gameplay minting and persistence require
+    // explicit native effect and authenticated sidecar support.
+    #[cfg(all(test,feature="qa-extended-enchant-carrier"))]
+    pub(crate) fn set_extended_fixture(&mut self,extra:crate::extended_enchant::ExtendedEnchantments){self.extended=extra;}
     pub fn iter(&self) -> impl Iterator<Item = (Enchantment, u8)> + '_ {
         self.levels
             .iter()

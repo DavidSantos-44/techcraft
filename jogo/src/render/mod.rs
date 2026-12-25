@@ -14420,10 +14420,19 @@ impl App {
         self.observe_qa_inventory_advancements(dt,false);
         self.tick_villager_farm(dt,sun>0.02);
         // Orbes de XP coletados somam pontos (e nível).
-        let xp_gained = update_xp_orbs(&mut self.orbs, &self.world, self.player.pos, dt);
-        if xp_gained > 0 {
+        #[cfg(not(feature="qa-mending-app"))]
+        let (xp_gained,had_pickup)={let xp=update_xp_orbs(&mut self.orbs,&self.world,self.player.pos,dt);(xp,xp>0)};
+        #[cfg(feature="qa-mending-app")]
+        let (xp_gained,had_pickup)={
+            let mut picked=false;let survival=&mut self.survival;let rng=&mut self.farm_rng;let items=&self.items;
+            let xp=crate::drops::update_xp_orbs_per_pickup(&mut self.orbs,&self.world,self.player.pos,dt,|amount|{
+                picked=true;survival.repair_mending_orb(amount,items,||rng.next())
+            });
+            (xp,picked)
+        };
+        if had_pickup {
             self.audio.play(Sound::Xp, 0.65);
-            let levels = self.survival.experience.add(xp_gained);
+            let levels = if xp_gained>0{self.survival.experience.add(xp_gained)}else{0};
             if levels > 0 {
                 self.audio.play(Sound::LevelUp, 0.9);
                 println!("Nível {}!", self.survival.experience.level);
@@ -27842,6 +27851,53 @@ mod trader_menu_qa;
 #[path="light_hybrid_app_test.rs"]
 mod light_hybrid_app_test;
 
+#[cfg(all(test,feature="qa-extended-enchant-carrier",not(feature="qa-extended-enchant-player-save")))]
+#[test]
+fn extended_enchant_carrier_actual_app_save_refused_without_native_sidecar(){
+    use crate::{extended_enchant::{ExtendedEnchantments,ExtendedKind},item::ITEM_ENCHANTED_BOOK};
+    struct Temp(std::path::PathBuf);impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-extended-enchant-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Ordinary enchant guard",18,GameMode::Survival.name()).unwrap();
+    let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(18);a.base_seed=18;a.inactive.clear();a.current_world=Some(entry.clone());a.eco=None;
+    a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+    let plain=ItemStack::new(&a.items,ITEM_ENCHANTED_BOOK,1);a.survival.inventory.slots[0]=Some(plain);
+    assert!(a.save_game(),"{}",a.error_message);let baseline=std::fs::read(&entry.save_path).unwrap();
+    let mut ext=ExtendedEnchantments::EMPTY;assert!(ext.set(ExtendedKind::Mending,1));let mut typed=plain;typed.enchants.set_extended_fixture(ext);a.survival.inventory.slots[0]=Some(typed);
+    assert!(!a.save_game());assert_eq!(std::fs::read(&entry.save_path).unwrap(),baseline);assert_eq!(a.survival.inventory.slots[0],Some(typed));
+    a.survival.inventory.slots[0]=Some(plain);assert!(a.save_game(),"{}",a.error_message);
+    a.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert_eq!(a.survival.inventory.slots[0],Some(plain));
+    println!("EXTENDED_ENCHANT_ACTUAL_APP_GUARD_OK no_destructive_write=1 native_reopen=1 live_stack_retained=1");
+}
+
+
+#[cfg(all(test,feature="qa-mending-app"))]
+#[test]
+fn mending_kernel_actual_app_per_orb_equipment_and_inventory_exclusion(){
+    use crate::{extended_enchant::{ExtendedKind,ExtendedEnchantments},item::{ITEM_DIAMOND_PICKAXE,ITEM_IRON_BOOTS}};
+    let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(73);a.base_seed=73;a.inactive.clear();a.eco=None;
+    a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;a.survival=SurvivalState::new();
+    let p=Vec3::new(7.5,150.,7.5);a.spawn=p;a.world_spawn=p;a.player=Player::new(p);a.player.on_ground=true;
+    a.streamer.prime(&mut a.world,ChunkPos::new(0,0),0);
+    for x in 4..11{for z in 4..11{for y in 149..153{a.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{crate::block::AIR});}}}
+    let tagged=|id,deficit|{
+        let mut s=ItemStack::new(&a.items,id,1);s.durability=Some(s.durability.unwrap()-deficit);
+        let mut e=ExtendedEnchantments::EMPTY;assert!(e.set(ExtendedKind::Mending,1));s.enchants.set_extended_fixture(e);s
+    };
+    let main=tagged(ITEM_DIAMOND_PICKAXE,5);let unused=tagged(ITEM_DIAMOND_PICKAXE,9);let off=tagged(ITEM_IRON_BOOTS,1);
+    a.survival.inventory.selected=0;a.survival.inventory.slots[0]=Some(main);a.survival.inventory.slots[4]=Some(unused);
+    let center=p+Vec3::new(0.,0.9,0.);a.orbs=vec![XpOrb::new(1,center),XpOrb::new(7,center)];
+    a.update(0.05);
+    assert!(a.orbs.is_empty());assert_eq!(a.survival.experience.total,6);
+    assert_eq!(a.survival.inventory.slots[0].unwrap().durability, a.items.get(main.item).unwrap().max_durability());
+    assert_eq!(a.survival.inventory.slots[4],Some(unused));
+    assert_eq!(a.audio.drain_test_events().into_iter().filter(|s|*s==Sound::Xp).count(),1);
+    *a.survival.offhand_slot_mut()=Some(off);
+    a.orbs=vec![XpOrb::new(1,a.player.pos+Vec3::new(0.,0.9,0.))];a.update(0.05);
+    assert_eq!(a.survival.offhand().unwrap().durability,a.items.get(off.item).unwrap().max_durability());
+    assert_eq!(a.survival.experience.total,7);assert_eq!(a.survival.inventory.slots[4],Some(unused));
+    println!("MENDING_KERNEL_ACTUAL_APP_OK two_orb_order=1 xp_left=6 offhand=1 inventory_excluded=1 pickup_once=1");
+}
+
 #[cfg(feature="qa-end-java-runtime")]
 #[doc(hidden)]
 pub fn java_end_runtime_process_proof()->Result<(),String>{java_end_runtime::process_proof()}
@@ -27849,3 +27905,30 @@ pub fn java_end_runtime_process_proof()->Result<(),String>{java_end_runtime::pro
 
 #[cfg(feature="qa-end-normal-world")]
 pub fn end_normal_runtime_process_proof(refuse:bool,fallback:bool)->Result<(),String>{java_end_runtime::normal_process_proof(refuse,fallback)}
+
+#[cfg(all(test,feature="qa-extended-enchant-player-save"))]
+#[test]
+fn extended_enchant_player_save_actual_app_mending_after_reopen(){
+    use crate::{extended_enchant::{ExtendedEnchantments,ExtendedKind},item::ITEM_DIAMOND_PICKAXE};
+    struct Temp(std::path::PathBuf);impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-xen1-player-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Normal Mending save",18,GameMode::Survival.name()).unwrap();
+    let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(18);a.base_seed=18;a.inactive.clear();a.current_world=Some(entry.clone());a.eco=None;
+    let p=Vec3::new(7.5,150.,7.5);a.spawn=p;a.world_spawn=p;a.player=Player::new(p);a.player.on_ground=true;a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;
+    a.survival=SurvivalState::new();a.streamer.prime(&mut a.world,ChunkPos::new(0,0),0);
+    for x in 4..11{for z in 4..11{for y in 149..153{a.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{crate::block::AIR});}}}
+    let mut pick=ItemStack::new(&a.items,ITEM_DIAMOND_PICKAXE,1);
+    let max=pick.durability.unwrap();pick.durability=Some(max-9);
+    let mut e=ExtendedEnchantments::EMPTY;e.set(ExtendedKind::Mending,1);pick.enchants.set_extended_fixture(e);
+    a.survival.inventory.slots[0]=Some(pick);a.survival.inventory.selected=0;
+    assert!(a.save_game(),"{}",a.error_message);
+    let b=std::fs::read(&entry.save_path).unwrap();assert_eq!(save::save_version_of(&b),Some(u32::from_le_bytes(*b"XEN1")));
+    a.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert_eq!(a.survival.inventory.slots[0],Some(pick));
+    a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;a.eco=None;
+    a.orbs=vec![XpOrb::new(7,a.player.pos+Vec3::new(0.,0.9,0.))];a.update(0.05);
+    assert_eq!(a.survival.inventory.slots[0].unwrap().durability,Some(max));assert_eq!(a.survival.experience.total,3);
+    assert!(a.save_game(),"{}",a.error_message);
+    let final_stack=a.survival.inventory.slots[0];a.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(a.survival.inventory.slots[0],final_stack);assert_eq!(a.survival.experience.total,3);
+    println!("EXTENDED_ENCHANT_PLAYER_SAVE_APP_OK native_reopens=2 mending_after_reopen=1 xp_remaining=3");
+}

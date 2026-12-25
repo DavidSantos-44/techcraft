@@ -1,0 +1,41 @@
+name: XEN1 native player enchant save on approved End base
+on:
+  push:
+    branches: ['dot/qa-extended-enchant-player-save']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  xen:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: xen1-player-native
+      - name: Actual XEN1 player slots, repair after save and approved End nesting
+        run: |
+          export TECHCRAFT_XEN1_WITNESS="$RUNNER_TEMP/xen1-native.dvxl"
+          cargo test --locked --features main-consolidada,qa-extended-enchant-player-save --lib extended_enchant_player_save -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-extended-enchant-player-save --lib end_normal_unvisited_archive_portal_gateway_and_isolation -- --nocapture
+          cargo test --locked --features main-consolidada,qa-extended-enchant-player-save --lib mending_kernel -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-mending-app --lib extended_enchant_player_save_feature_off_refuses -- --nocapture
+          cargo test --locked --features main-consolidada,qa-mending-app --lib extended_enchant_carrier -- --nocapture --test-threads=1
+          cargo test --locked --no-default-features --lib extended_enchant_player_save_feature_off_refuses -- --nocapture

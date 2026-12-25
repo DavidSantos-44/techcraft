@@ -374,7 +374,11 @@ mod masmorra;
 #[cfg(feature="qa-tridente")]
 mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
+#[cfg(feature="qa-extended-enchant-player-save")]
+mod extended_enchant_player;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-extended-enchant-player-save")]
+    if version==extended_enchant_player::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
     if version==SAVE_VERSION_VELA_CORDA{return true;}
     #[cfg(feature="qa-camaras")]
@@ -753,6 +757,8 @@ pub fn world_to_bytes(world: &World) -> Vec<u8> {
 /// Slot no formato v5: item, quantidade, durabilidade, encantamentos
 /// empacotados e nome da bigorna.
 fn write_slot(out: &mut Vec<u8>, slot: Option<ItemStack>) {
+    #[cfg(feature="qa-extended-enchant-carrier")]
+    assert!(slot.is_none_or(|s|s.enchants.extended().is_empty()),"extended enchant slot requires a native sidecar");
     #[cfg(feature="qa-item-components-live")]
     assert!(slot.is_none_or(|s|s.components.is_empty()),"typed slot must have authenticated projection");
     match slot {
@@ -1041,13 +1047,19 @@ fn dimension_component_claims(world:&World,slots:&VanillaSavedSlots<'_>,tech:Opt
     }
 }
 
-#[cfg(feature="qa-item-components-live")]
-fn typed_slot(s:ItemStack)->bool{!s.components.is_empty()}
-#[cfg(feature="qa-item-components-live")]
+#[cfg(any(feature="qa-item-components-live",feature="qa-extended-enchant-carrier"))]
+fn typed_slot(s:ItemStack)->bool{
+    #[cfg(feature="qa-item-components-live")]
+    if !s.components.is_empty(){return true;}
+    #[cfg(feature="qa-extended-enchant-carrier")]
+    if !s.enchants.extended().is_empty(){return true;}
+    false
+}
+#[cfg(any(feature="qa-item-components-live",feature="qa-extended-enchant-carrier"))]
 pub(crate) fn collect_typed_survival(s:&SurvivalState,out:&mut Vec<ItemStack>){
     collect_survival_component_claims(s,out,typed_slot);
 }
-#[cfg(feature="qa-item-components-live")]
+#[cfg(any(feature="qa-item-components-live",feature="qa-extended-enchant-carrier"))]
 pub(crate) fn collect_typed_dim(w:&World,e:&SaveExtras<'_>,live:Option<&[crate::drops::DroppedItem]>,out:&mut Vec<ItemStack>){
     dimension_component_claims(w,&VanillaSavedSlots::from(e),e.tech,live,out,typed_slot,true);
     for stand in w.armor_stands(){for &s in &stand.armor{push_component_claim(out,s,typed_slot);}}
@@ -1061,11 +1073,13 @@ pub(crate) fn collect_typed_dim(w:&World,e:&SaveExtras<'_>,live:Option<&[crate::
     if let Some(v)=&e.village{for m in v.mobs{
         for s in [m.allay_given(),m.allay_carry(),m.fox_held(),m.wolf_armor()]{push_component_claim(out,s,typed_slot);}
     }}
+    #[cfg(all(feature="qa-extended-enchant-carrier",feature="qa-aldeia"))]
+    for l in &w.aldeia.lhamas{for &s in &l.carga{push_component_claim(out,Some(s),typed_slot);}}
     if let Some(end)=e.endgame{for projectile in &end.projectiles{push_component_claim(out,projectile.arrow_pickup,typed_slot);}}
     #[cfg(feature="experimental-jukebox")]
     for r in w.jukeboxes.occupied.values(){push_component_claim(out,Some(r.stack),typed_slot);}
 }
-#[cfg(feature="qa-item-components-live")]
+#[cfg(any(feature="qa-item-components-live",feature="qa-extended-enchant-carrier"))]
 fn typed_claims(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<ItemStack>{
     let mut out=Vec::new();
     if let Some(p)=player{collect_typed_survival(&p.survival,&mut out);}
@@ -1177,7 +1191,13 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     weather: &Weather,
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
-    #[cfg(feature="qa-item-components-live")]
+    #[cfg(feature="qa-extended-enchant-player-save")]
+    if let Some(p)=player.filter(|p|extended_enchant_player::has_player_claims(p)){
+        let Ok((projected,rows))=extended_enchant_player::project(p)else{return Vec::new();};
+        let inner=game_to_bytes_dimensions_weather_ecossistema(base_seed,world,Some(&projected),extras,others,weather,ecossistema);
+        return extended_enchant_player::wrap(inner,&rows).unwrap_or_default();
+    }
+    #[cfg(any(feature="qa-item-components-live",feature="qa-extended-enchant-carrier"))]
     if !typed_claims(player,world,extras,others).is_empty(){return Vec::new();}
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None,false);
     wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,player,extras,others), world,player,extras,others),world,player,extras,others),world,player,extras,others),world,player,extras,others,false)
@@ -1370,6 +1390,12 @@ pub fn game_to_bytes_with_discoveries(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
 ) -> Result<Vec<u8>,SaveError> {
+    #[cfg(feature="qa-extended-enchant-player-save")]
+    if extended_enchant_player::has_player_claims(player){
+        let (projected,rows)=extended_enchant_player::project(player)?;
+        let inner=game_to_bytes_with_discoveries_mode(base_seed,world,&projected,extras,others,weather,ecossistema,progress,false)?;
+        return extended_enchant_player::wrap(inner,&rows);
+    }
     game_to_bytes_with_discoveries_mode(base_seed,world,player,extras,others,weather,ecossistema,progress,false)
 }
 /// Hidden V36/V37/V105 payloads cannot independently claim CAM1/CTS1.
@@ -1430,7 +1456,7 @@ fn game_to_bytes_with_discoveries_inner(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave, packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
-    #[cfg(feature="qa-item-components-live")]
+    #[cfg(any(feature="qa-item-components-live",feature="qa-extended-enchant-carrier"))]
     if !typed_claims(Some(player),world,extras,others).is_empty(){return Err(SaveError::CorruptChunk);}
     validate_live_hives_mode(packed,Some(player),world,extras,others)?;
     cerco_profile::validate_mansion_live(world,extras,others)?;
@@ -3713,6 +3739,8 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-extended-enchant-player-save")]
+    if save_version_of(data)==Some(extended_enchant_player::VERSION){return extended_enchant_player::open(data);}
     // Aldeia zumbi QA (ALZ1) e o envelope mais externo (porte
     // PR #159); ler() desembrulha e recorre em game_from_bytes,
     // entao TRI1/MSR1/CTS1/CAM1 internos seguem a cadeia G35.
@@ -8925,11 +8953,67 @@ pub(crate) fn recovery_no_opaque_claims(world:&World,tech:&TechState)->bool{
     private_station_no_extra_claims(world)&&[4100,4101].into_iter().all(|id|!tech_references_item(tech,ItemId(id)))
 }
 
+#[cfg(test)]
+#[test]
+fn extended_enchant_carrier_legacy_save_witness(){
+    let w=World::new(138);let reg=crate::item::ItemRegistry::new();
+    let mut sv=crate::survival::SurvivalState::new();
+    let mut stack=ItemStack::new(&reg,crate::item::ITEM_DIAMOND_PICKAXE,1);
+    stack.enchants.set(crate::enchant::Enchantment::Efficiency,3);
+    stack.durability=Some(1000);sv.inventory.slots[0]=Some(stack);
+    let pos=Vec3::new(5.5,150.,8.5);let p=PlayerSave::new(pos,0.,0.,pos,sv);
+    let bytes=game_to_bytes(&w,Some(&p),&HashMap::new());
+    let loaded=game_from_bytes(&bytes).unwrap();assert_eq!(loaded.player.unwrap().survival.inventory.slots[0],Some(stack));
+    println!("EXTENDED_ENCHANT_LEGACY_WITNESS bytes={} sha={}",bytes.len(),crate::updater::sha256_hex(&bytes));
+}
+
+#[cfg(all(test,feature="qa-extended-enchant-carrier",not(feature="qa-extended-enchant-player-save")))]
+#[test]
+fn extended_enchant_carrier_native_stack_guards_all_common_paths(){
+    use crate::{extended_enchant::{ExtendedEnchantments,ExtendedKind},item::{ITEM_ENCHANTED_BOOK,ItemRegistry}};
+    let reg=ItemRegistry::new();let plain=ItemStack::new(&reg,ITEM_ENCHANTED_BOOK,1);
+    let mut ext=ExtendedEnchantments::EMPTY;assert!(ext.set(ExtendedKind::Mending,1));
+    let mut typed=plain;typed.enchants.set_extended_fixture(ext);
+    assert_ne!(typed,plain);assert!(!typed.enchants.is_empty());assert_eq!(typed.enchants.pack(),plain.enchants.pack());
+    assert!(!crate::item::persistable_stack(typed,&reg));assert!(crate::item::persistable_stack(plain,&reg));
+    assert!(!typed.can_merge(&plain,&reg));assert!(!plain.can_merge(&typed,&reg));
+    let mut world=World::new(138);
+    let pos=Vec3::new(5.5,150.,8.5);
+    let mut sv=crate::survival::SurvivalState::new();sv.inventory.slots[0]=Some(plain);
+    let baseline=PlayerSave::new(pos,0.,0.,pos,sv.clone());
+    let plain_bytes=game_to_bytes(&world,Some(&baseline),&HashMap::new());assert!(!plain_bytes.is_empty());
+    sv.inventory.slots[0]=Some(typed);
+    let bad=PlayerSave::new(pos,0.,0.,pos,sv.clone());
+    assert!(game_to_bytes(&world,Some(&bad),&HashMap::new()).is_empty());
+    // Entire native chest rejected before serializing a typed claim.
+    let at=IVec3::new(4,150,8);world.set_block_quiet(at,crate::block::CHEST);
+    let mut chest=ChestState::new();chest.slots[0]=Some(typed);
+    let ch=HashMap::from([(at,chest)]);
+    let(f,b,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+    let extras=SaveExtras{furnaces:&f,chests:&ch,button_timers:&b,enchanting:&e,anvils:&a,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    assert!(game_to_bytes_extras(&world,Some(&baseline),&extras).is_empty());
+    // Test the raw slot serializer's defense in depth; no bytes emitted.
+    let mut bytes=Vec::new();
+    let refuse=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||write_slot(&mut bytes,Some(typed))));
+    assert!(refuse.is_err()&&bytes.is_empty());
+    println!("EXTENDED_ENCHANT_NATIVE_GUARD_OK player_refused=1 chest_refused=1 raw_refused=1 legacy_pack_unchanged=1 ItemStack_bytes={}",std::mem::size_of::<ItemStack>());
+}
+
 #[cfg(all(test,not(feature="qa-end-normal-world")))]
 #[test]
 fn end_normal_feature_off_archive_refused(){
     if let Some(path)=std::env::var_os("TECHCRAFT_EJN1_WITNESS"){
         let bytes=std::fs::read(path).unwrap();assert_eq!(&bytes[..4],b"EJN1");assert!(game_from_bytes(&bytes).is_err());
         println!("END_NORMAL_FEATURE_OFF_REFUSED=1");
+    }
+}
+
+#[cfg(all(test,not(feature="qa-extended-enchant-player-save")))]
+#[test]
+fn extended_enchant_player_save_feature_off_refuses(){
+    if let Some(path)=std::env::var_os("TECHCRAFT_XEN1_WITNESS"){
+        let b=std::fs::read(path).unwrap();
+        assert_eq!(save_version_of(&b),Some(u32::from_le_bytes(*b"XEN1")));assert!(game_from_bytes(&b).is_err());
+        println!("EXTENDED_ENCHANT_PLAYER_SAVE_FEATURE_OFF_REFUSED=1");
     }
 }

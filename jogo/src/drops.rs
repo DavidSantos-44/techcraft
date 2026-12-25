@@ -279,6 +279,19 @@ pub fn update_xp_orbs(
     player_pos: Vec3,
     dt: f32,
 ) -> u32 {
+    update_xp_orbs_inner(orbs,world,player_pos,dt,|amount|amount)
+}
+#[cfg(feature="qa-mending-kernel")]
+pub(crate) fn update_xp_orbs_per_pickup(
+    orbs:&mut Vec<XpOrb>,world:&World,player_pos:Vec3,dt:f32,
+    collect:impl FnMut(u32)->u32,
+)->u32{
+    update_xp_orbs_inner(orbs,world,player_pos,dt,collect)
+}
+fn update_xp_orbs_inner(
+    orbs:&mut Vec<XpOrb>,world:&World,player_pos:Vec3,dt:f32,
+    mut collect:impl FnMut(u32)->u32,
+)->u32{
     let dt = dt.min(0.05);
     let center = player_pos + Vec3::new(0.0, 0.9, 0.0);
     let mut collected = 0u32;
@@ -293,7 +306,7 @@ pub fn update_xp_orbs(
         let can_pick_up = orb.pickup_delay <= 0.0;
         let attracted = can_pick_up && dist <= 8.0;
         if can_pick_up && dist <= 1.2 {
-            collected += orb.amount;
+            collected += collect(orb.amount);
             return false;
         }
         // Correnteza transporta o orbe também; perto do jogador, a
@@ -366,4 +379,22 @@ pub fn split_xp_orbs(total: u32, pos: Vec3) -> Vec<XpOrb> {
         left -= amount;
     }
     out
+}
+
+
+#[cfg(all(test,feature="qa-mending-kernel"))]
+#[test]
+fn mending_kernel_per_orb_callback_preserves_approved_pickup_physics(){
+    let world=World::new(73);let p=Vec3::new(5.5,150.,8.5);let center=p+Vec3::new(0.,0.9,0.);
+    let mut delay=XpOrb::new(17,center);delay.pickup_delay=5.;
+    let source=vec![XpOrb::new(1,center),XpOrb::new(7,center),delay,XpOrb::new(37,center+Vec3::new(10.,0.,0.))];
+    let mut legacy=source.clone();let mut changed=source.clone();let mut seen=Vec::new();
+    assert_eq!(update_xp_orbs(&mut legacy,&world,p,0.05),8);
+    assert_eq!(update_xp_orbs_per_pickup(&mut changed,&world,p,0.05,|n|{seen.push(n);n}),8);
+    assert_eq!(seen,[1,7]);assert_eq!(legacy.len(),changed.len());
+    for (a,b) in legacy.iter().zip(&changed){assert_eq!((a.amount,a.pos,a.vel,a.age,a.pickup_delay),(b.amount,b.pos,b.vel,b.age,b.pickup_delay));}
+    let mut consume=source;
+    assert_eq!(update_xp_orbs_per_pickup(&mut consume,&world,p,0.05,|n|n.saturating_sub(1)),6);
+    assert_eq!(consume.len(),2);
+    println!("MENDING_KERNEL_ORB_CALLBACK_OK invocation_order=1,7 delay_untouched=1 old_physics_exact=1 remaining_xp=6");
 }

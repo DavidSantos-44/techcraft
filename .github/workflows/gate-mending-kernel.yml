@@ -1,0 +1,39 @@
+name: Mending kernel and actual App isolated gate
+on:
+  push:
+    branches: ['dot/qa-mending-kernel']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  mending:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: mending-kernel
+      - name: Native equipped repair and XP pickup ordering
+        run: |
+          cargo test --locked --features main-consolidada,qa-mending-app --lib mending_kernel -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-mending-app --lib extended_enchant_carrier -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-mending-app --lib xp_orb -- --test-threads=1
+          cargo test --locked --features main-consolidada --lib xp_orb -- --test-threads=1
+          cargo test --locked --no-default-features --features qa-mending-kernel --lib mending_kernel -- --nocapture

@@ -659,6 +659,12 @@ fn end_normal_unvisited_archive_portal_gateway_and_isolation(){
     let mut app=Box::new(App::build(AudioEngine::silent_for_test));app.eco=None;
     app.new_game(base,GameMode::Survival,crate::generation::find_dry_spawn(base).unwrap());app.current_world=Some(entry.clone());
     app.prepare_ordinary_end_with_session(&entry.save_path,session.clone()).unwrap();
+    #[cfg(feature="qa-extended-enchant-player-save")]
+    let typed={
+        let mut s=ItemStack::new(&app.items,crate::item::ITEM_ENCHANTED_BOOK,1);
+        let mut extra=crate::extended_enchant::ExtendedEnchantments::EMPTY;extra.set(crate::extended_enchant::ExtendedKind::Mending,1);
+        s.enchants.set_extended_fixture(extra);app.survival.inventory.slots[4]=Some(s);s
+    };
     assert!(app.save_game(),"{}",app.error_message);
     assert!(app.java_end_runtime.as_ref().unwrap().pool.is_none());
     let original=std::fs::read(&entry.save_path).unwrap();assert_eq!(&original[..4],b"EJN1");
@@ -668,6 +674,8 @@ fn end_normal_unvisited_archive_portal_gateway_and_isolation(){
     assert!(Archive::open_normal(&entry.dir,Arc::new(Session::new(base,Placement{salt:18,..p},catalog).unwrap())).is_err());
     let cold=Archive::open_normal(&entry.dir,Arc::new(session.fresh().unwrap())).unwrap();
     assert_eq!(cold.1.dimension,Dimension::Overworld);
+    #[cfg(feature="qa-extended-enchant-player-save")]
+    assert_eq!(cold.1.player.as_ref().unwrap().survival.inventory.slots[4],Some(typed));
     assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
     app.screen=ShellScreen::Playing;app.travel_through_final_portal();
     assert!(app.java_end_active()&&app.java_end_runtime.as_ref().unwrap().normal_world());
@@ -684,6 +692,8 @@ fn end_normal_unvisited_archive_portal_gateway_and_isolation(){
     assert!(app.save_game(),"{}",app.error_message);
     let reopened=Arc::new(session.fresh().unwrap());let (archive,game)=Archive::open_normal(&entry.dir,reopened.clone()).unwrap();
     assert_eq!(game.dimension,Dimension::Final);
+    #[cfg(feature="qa-extended-enchant-player-save")]
+    assert_eq!(game.player.as_ref().unwrap().survival.inventory.slots[4],Some(typed));
     let mut b=Box::new(App::build(AudioEngine::silent_for_test));b.eco=None;b.current_world=Some(entry.clone());
     b.java_end_runtime=Some(Runtime::new(reopened,Some(archive)));b.load_save_from(&entry.save_path).unwrap();b.screen=ShellScreen::Playing;
     assert_eq!(b.java_session().unwrap().gateway_links(),[pair]);
@@ -693,6 +703,8 @@ fn end_normal_unvisited_archive_portal_gateway_and_isolation(){
     assert!(b.java_end_runtime.as_ref().unwrap().pool.is_none());assert!(b.save_game(),"{}",b.error_message);
     b.load_save_from(&entry.save_path).unwrap();assert_eq!(b.world.dimension,Dimension::Overworld);
     assert!(b.java_end_runtime.as_ref().unwrap().normal_world());
+    #[cfg(feature="qa-extended-enchant-player-save")]
+    {assert_eq!(b.survival.inventory.slots[4],Some(typed));println!("XEN1_EJN1_NESTED_NATIVE_OK before_and_after_end=1");}
     if let Some(path)=std::env::var_os("TECHCRAFT_EJN1_WITNESS"){std::fs::copy(&entry.save_path,path).unwrap();}
     println!("END_NORMAL_NATIVE_APP_OK seed={base} initial_overworld=1 boss=1 gateway=1 native_edit=1 reopens=2 normal_magic=1 old_reader_refused=1 source_and_seed_refused=1 qa_shortcut_refused=1 inactive_workers=0");
 }
