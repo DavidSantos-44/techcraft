@@ -602,7 +602,7 @@ impl SurvivalState {
         crate::tartaruga::helmet_breath(self, head_in_water);
         if head_in_water && !in_lava {
             // A poção impede perder ar, mas não recupera bolhas sem emergir.
-            if !self.effects.has(EffectKind::WaterBreathing) {
+            if !self.effects.has(EffectKind::WaterBreathing) && !self.effects.has(EffectKind::ConduitPower) {
                 self.air_timer -= dt;
                 // f32 persistido: tolera até 0,5 ms de erro acumulado,
                 // nunca um tick extra e nunca uma bolha criada pelo dano.

@@ -973,20 +973,25 @@ pub const TILE_SINO:u16=TILE_FAUNA_INFERNAL_LAST+1;
 pub const TILE_DEVASTADOR_CORPO:u16=TILE_SINO+1;
 pub const TILE_DEVASTADOR_ROSTO:u16=TILE_DEVASTADOR_CORPO+1;
 pub const TILE_CERCO_LAST:u16=TILE_DEVASTADOR_ROSTO;
+// Condutor oceanico: tiles 1296..=1297 no fim do atlas (base/
+// gaiola e nucleo/olho), sem deslocar existente.
+pub const TILE_CONDUTOR_BASE:u16=TILE_CERCO_LAST+1;
+pub const TILE_CONDUTOR_NUCLEO:u16=TILE_CONDUTOR_BASE+1;
+pub const TILE_CONDUTOR_LAST:u16=TILE_CONDUTOR_NUCLEO;
 // Two species previously incorrectly used oak end-grain. The normal
 // profile stays byte-exact; QA appends only these two layers.
 pub const SPECIES_LOG_END_LAYERS:u16=if cfg!(feature="qa-local-log-ends"){2}else{0};
-pub const TILE_JUNGLE_LOG_TOP:u16=if cfg!(feature="qa-local-log-ends"){TILE_CERCO_LAST+1}else{TILE_LOG_TOP};
-pub const TILE_ACACIA_LOG_TOP:u16=if cfg!(feature="qa-local-log-ends"){TILE_CERCO_LAST+2}else{TILE_LOG_TOP};
+pub const TILE_JUNGLE_LOG_TOP:u16=if cfg!(feature="qa-local-log-ends"){TILE_CONDUTOR_LAST+1}else{TILE_LOG_TOP};
+pub const TILE_ACACIA_LOG_TOP:u16=if cfg!(feature="qa-local-log-ends"){TILE_CONDUTOR_LAST+2}else{TILE_LOG_TOP};
 /// Camadas do atlas procedural (prefixo legado + teia + faixa das
 /// Câmaras QA + cavernas + bastião + monumento + estruturas
 /// menores + mansão + restantes + mobs novos + arqueologia +
 /// mobs restantes + ferraria + vela/corda + jardim pálido +
 /// fortalezas + tartaruga + golfinho + cobre + betula + faixa da
 /// Cidade Ancestral QA + raposa + urso polar + panda/bambu + fauna infernal);
-/// 1296 no perfil padrão; jukebox +21, atlas separado de lobos -16.
-pub const ATLAS_LAYERS:u32=atlas_anchor(1296) as u32+SPECIES_LOG_END_LAYERS as u32;
-const _:()=assert!(ATLAS_LAYERS==TILE_CERCO_LAST as u32+1+SPECIES_LOG_END_LAYERS as u32);
+/// 1298 no perfil padrão; jukebox +21, atlas separado de lobos -16.
+pub const ATLAS_LAYERS:u32=atlas_anchor(1298) as u32+SPECIES_LOG_END_LAYERS as u32;
+const _:()=assert!(ATLAS_LAYERS==TILE_CONDUTOR_LAST as u32+1+SPECIES_LOG_END_LAYERS as u32);
 /// Camadas extras QA no fim do atlas: masmorra +4..=+7 e
 /// tridente +8 (reserva fixa, tile nao muda conforme as outras).
 pub fn qa_atlas_extra()->u32{
@@ -6129,6 +6134,9 @@ fn pixel32(tile_real: u16, seed: u16, x: i32, y: i32) -> [u8; 4] {
         t if (TILE_SINO..=TILE_CERCO_LAST).contains(&t) => {
             crate::cerco::pixel(t, x, y)
         }
+        t if (TILE_CONDUTOR_BASE..=TILE_CONDUTOR_LAST).contains(&t) => {
+            crate::condutor::pixel(t, x, y)
+        }
         #[cfg(feature="qa-local-log-ends")]
         TILE_JUNGLE_LOG_TOP => rgba(log_top_color(tile,x,y,rgb(0x8c,0x63,0x43),rgb(0xa8,0x79,0x50),rgb(0xc3,0x96,0x67),rgb(0x6b,0x50,0x30)),255),
         #[cfg(feature="qa-local-log-ends")]
@@ -7433,7 +7441,7 @@ pub fn generate_atlas() -> Vec<u8> {
     out.resize(out.len()+(TILE_CIDADE_LAYERS as usize)*tile_bytes,0);
     // Raposa: fallback procedural por tile, no fim do atlas
     // (1259..=1264), depois da faixa da Cidade Ancestral QA.
-    for tile in TILE_RAPOSA_CORPO..=TILE_CERCO_LAST+SPECIES_LOG_END_LAYERS {
+    for tile in TILE_RAPOSA_CORPO..=TILE_CONDUTOR_LAST+SPECIES_LOG_END_LAYERS {
         for design_y in 0..32 {
             let row: Vec<[u8; 4]> = (0..32)
                 .map(|design_x| pixel32(tile, tile, design_x, design_y))

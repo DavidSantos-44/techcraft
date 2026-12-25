@@ -212,6 +212,24 @@ pub fn plano(seed: u64, rx: i32, rz: i32) -> (ChunkPos, i32, bool) {
 pub fn gerar(seed: u64, c: &mut Chunk) {
     let (p, y, espelho) = plano(seed, c.pos.x.div_euclid(16), c.pos.z.div_euclid(16));
     if p != c.pos {
+        // Corredor de entrada enterrado (promoção ao normal): a
+        // galeria sul abre para um corredor de 8 blocos no chunk
+        // vizinho ao sul, como a entrada soterrada clássica. Quem
+        // minera ou acha a caverna que cruza o corredor entra sem
+        // quebrar a caixa; o fim é a rocha natural, sem porta para
+        // a superfície. O deslocamento do plano (2..=13) garante o
+        // vizinho na mesma região, então o plano é o mesmo aqui.
+        if c.pos == p.offset(0, 1) {
+            for lz in 0..8 {
+                for x in 6..=9 {
+                    c.set(x, y + 2, lz, BlockId(BASE + 81));
+                    c.set(x, y + 5, lz, BlockId(BASE + 81));
+                    for a in y + 3..=y + 4 {
+                        c.set(x, a, lz, if x == 6 || x == 9 { BlockId(BASE + 80) } else { AIR });
+                    }
+                }
+            }
+        }
         return;
     }
     // Galeria sul e salão ligados por escadaria central. Tudo cabe no chunk.
@@ -257,6 +275,13 @@ pub fn gerar(seed: u64, c: &mut Chunk) {
                 };
                 c.set(if espelho { 15 - x } else { x }, a, z, b);
             }
+        }
+    }
+    // Porta da galeria para o corredor sul (par simétrico ao
+    // espelho: 7<->8). O piso da galeria fica em y+2.
+    for x in [7, 8] {
+        for a in y + 3..=y + 4 {
+            c.set(x, a, 15, AIR);
         }
     }
 }
@@ -320,8 +345,13 @@ impl Ciclo {
         self.sombrio = false;
         Some([(chave, n), (ITEM_BREAD, n)])
     }
+    fn registrar_abertura(&mut self, id: u64, escuro: bool, chave: ItemId) -> bool {
+        chave == if escuro { SOMBRIA } else { CHAVE } && self.abertos.insert((escuro, id))
+    }
+    /// Saque fixo legado da cena QA; o jogo normal usa
+    /// `abrir_sorteado` (tabela ponderada determinística).
     pub fn abrir(&mut self, id: u64, escuro: bool, chave: ItemId) -> Option<[(ItemId, u8); 2]> {
-        if chave != if escuro { SOMBRIA } else { CHAVE } || !self.abertos.insert((escuro, id)) {
+        if !self.registrar_abertura(id, escuro, chave) {
             return None;
         }
         Some(if escuro {
@@ -329,6 +359,81 @@ impl Ciclo {
         } else {
             [(ITEM_IRON_INGOT, 4), (PRESSAGIO, 1)]
         })
+    }
+    /// Cofre do jogo normal: tabela ponderada no espírito da
+    /// clássica (esmeralda/comida/minério comuns; diamante, maçã
+    /// dourada e frasco de presságio raros no cofre comum; núcleo
+    /// denso e moldes fluxo/parafuso só no de eclipse, raros).
+    /// `sorteio` vem de (seed, chunk da sala, nº de aberturas), então
+    /// o mesmo cofre sorteia igual após save/load e jogadores
+    /// seguintes não repetem o saque do primeiro.
+    pub fn abrir_sorteado(
+        &mut self,
+        id: u64,
+        escuro: bool,
+        chave: ItemId,
+        sorteio: u64,
+    ) -> Option<Vec<(ItemId, u8)>> {
+        if !self.registrar_abertura(id, escuro, chave) {
+            return None;
+        }
+        // (item, peso, mínimo, máximo)
+        const COMUM: &[(ItemId, u64, u8, u8)] = &[
+            (ITEM_EMERALD, 20, 2, 4),
+            (ITEM_ARROW, 15, 8, 16),
+            (ITEM_BREAD, 15, 2, 4),
+            (ITEM_IRON_INGOT, 12, 2, 4),
+            (ITEM_COPPER_INGOT, 12, 2, 4),
+            (ITEM_HONEY_BOTTLE, 8, 1, 2),
+            (PRESSAGIO, 8, 1, 1),
+            (ITEM_DIAMOND, 6, 1, 2),
+            (ITEM_GOLDEN_APPLE, 4, 1, 1),
+        ];
+        const ECLIPSE_TABELA: &[(ItemId, u64, u8, u8)] = &[
+            (ITEM_EMERALD, 15, 3, 6),
+            (ITEM_DIAMOND, 12, 2, 3),
+            (ITEM_ARROW, 10, 8, 16),
+            (ITEM_BREAD, 8, 2, 4),
+            (ITEM_GOLDEN_APPLE, 10, 1, 2),
+            (NUCLEO, 3, 1, 1),
+            (ITEM_TRIM_BOLT, 2, 1, 1),
+            (ITEM_TRIM_FLOW, 2, 1, 1),
+            (ITEM_ENCHANTED_GOLDEN_APPLE, 2, 1, 1),
+        ];
+        let tabela = if escuro { ECLIPSE_TABELA } else { COMUM };
+        let total: u64 = tabela.iter().map(|t| t.1).sum();
+        let mut estado = sorteio ^ if escuro { 0xec11_95e } else { 0xc0f7_e };
+        let mut proximo = move || {
+            estado = estado.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = estado;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let rolagens = if escuro { 4 } else { 3 };
+        let mut saque: Vec<(ItemId, u8)> = Vec::new();
+        for _ in 0..rolagens {
+            let mut r = proximo() % total;
+            let (item, _, min, max) = tabela
+                .iter()
+                .find(|t| {
+                    if r < t.1 {
+                        true
+                    } else {
+                        r -= t.1;
+                        false
+                    }
+                })
+                .copied()
+                .unwrap();
+            let n = min + (proximo() % u64::from(max - min + 1)) as u8;
+            if let Some(e) = saque.iter_mut().find(|e| e.0 == item) {
+                e.1 = e.1.saturating_add(n);
+            } else {
+                saque.push((item, n));
+            }
+        }
+        Some(saque)
     }
 }
 #[derive(Default)]

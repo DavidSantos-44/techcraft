@@ -367,8 +367,14 @@ fn recarga_com_jogador_na_sala_desconta_um_por_tick() {
 
 #[test]
 fn qa_geracao_e_save_nao_contaminam_mundo_comum() {
+    // Promoção #153: a geração comum agora carimba a câmara no
+    // chunk do plano; chunk fora do plano continua limpo e o save
+    // sem claim continua sem envelope CAM1.
     let (p, _, _) = plano(7, 0, 0);
-    let mut chunk = jogo_voxel::generation::generate_chunk(7, p);
+    let promovido = jogo_voxel::generation::generate_chunk(7, p);
+    assert!(promovido.blocks().contains(&MATRIZ));
+    assert!(!promovido.edited);
+    let mut chunk = jogo_voxel::generation::generate_chunk(7, p.offset(3, 3));
     assert!(!chunk.blocks().iter().any(|b| (1000..=1133).contains(&b.0)));
     chunk.edited = true;
     let mut comum = World::new(7);

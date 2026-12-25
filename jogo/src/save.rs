@@ -153,6 +153,7 @@ mod urso_profile;
 mod panda_profile;
 mod fauna_infernal_profile;
 mod cerco_profile;
+mod condutor_profile;
 pub mod slow_fall_profile;
 
 use std::fmt;
@@ -393,6 +394,7 @@ fn supported_disk_version(version:u32)->bool{
     if version==panda_profile::VERSION{return true;}
     if version==fauna_infernal_profile::VERSION{return true;}
     if version==cerco_profile::VERSION{return true;}
+    if version==condutor_profile::VERSION{return true;}
     #[cfg(feature="experimental-hidden-effects")]
     if version==SAVE_VERSION_HIDDEN_EFFECTS{return true;}
     #[cfg(feature="experimental-beacon-parity")]
@@ -1231,6 +1233,8 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     let out = fauna_infernal_profile::wrap(out,world,player,extras,others);
     // Cerco a vila (v125) por fora da fauna (v124), dentro das camaras.
     let out = cerco_profile::wrap(out,world,player,extras,others);
+    // Condutor oceanico (v126) por fora do cerco (v125), dentro das camaras.
+    let out = condutor_profile::wrap(out,world,player,extras,others);
     #[cfg(feature="qa-camaras")]
     let out = camaras::wrap(out, world, player, extras, others, packed);
     #[cfg(feature="qa-cidade-ancestral")]
@@ -3708,6 +3712,18 @@ fn game_from_bytes_sem_cidade(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_sem_camaras(data:&[u8])->Result<SaveGame,SaveError>{
+    if save_version_of(data)==Some(condutor_profile::VERSION){
+        return condutor_profile::open(data);
+    }
+    let game=game_from_bytes_sem_condutor(data)?;
+    // Claim do condutor sem o envelope v126: recusado, nao perde
+    // bloco/item/efeito em silencio.
+    if condutor_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
+    Ok(game)
+}
+/// Cadeia sem a checagem de claim do condutor: o envelope v126
+/// ja certificou por fora. Dentro dela, o cerco (v125).
+fn game_from_bytes_sem_condutor(data:&[u8])->Result<SaveGame,SaveError>{
     if save_version_of(data)==Some(cerco_profile::VERSION){
         return cerco_profile::open(data);
     }
@@ -3864,105 +3880,113 @@ fn game_from_bytes_without_puffer(data:&[u8])->Result<SaveGame,SaveError>{
     if fish_species_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
     Ok(game)
 }
-fn game_from_bytes_body(data:&[u8])->Result<SaveGame,SaveError>{
-    if save_version_of(data)==Some(crate::lingering::VERSION){
-        let (base,payload)=crate::lingering::split(data)?;
-        let version=save_version_of(&base).ok_or(SaveError::CorruptChunk)?;
-        if !supported_pre_lingering_version(version){return Err(SaveError::CorruptChunk);}
-        let mut game=game_from_bytes_body(&base)?;crate::lingering::restore_save(&mut game,payload)?;return Ok(game);
-    }
-    if save_version_of(data)==Some(crate::tipped_arrow::VERSION){
-        let (base,payload)=crate::tipped_arrow::split(data)?;
-        let version=save_version_of(&base).ok_or(SaveError::CorruptChunk)?;
-        if !supported_pre_arrow_metadata_version(version){return Err(SaveError::CorruptChunk);}
-        let mut game=game_from_bytes_body(&base)?;crate::tipped_arrow::restore_save(&mut game,payload)?;return Ok(game);
-    }
-    if save_version_of(data)==Some(crate::cave_spider::VERSION){
-        let (base,payload)=crate::cave_spider::split(data)?;
-        let version=save_version_of(&base).ok_or(SaveError::CorruptChunk)?;
-        if !supported_pre_cave_spider_version(version){return Err(SaveError::CorruptChunk);}
-        let mut game=game_from_bytes_body(&base)?;crate::cave_spider::restore_save(&mut game,payload)?;return Ok(game);
-    }
-    if save_version_of(data)==Some(crate::husk::VERSION){
-        let (base,payload)=crate::husk::split(data)?;
-        let version=save_version_of(&base).ok_or(SaveError::CorruptChunk)?;
-        if !supported_pre_husk_version(version){return Err(SaveError::CorruptChunk);}
-        let mut game=game_from_bytes_body(&base)?;crate::husk::restore_save(&mut game,payload)?;return Ok(game);
-    }
-    if save_version_of(data)==Some(crate::slime::VERSION){
-        let (base,payload)=crate::slime::split(data)?;
-        let version=save_version_of(&base).ok_or(SaveError::BadMagic)?;
-        if !supported_pre_slime_version(version){return Err(SaveError::CorruptChunk);}
-        let mut game=game_from_bytes_body(&base)?;crate::slime::restore_save(&mut game,payload)?;return Ok(game);
-    }
-
-    if save_version_of(data)==Some(crate::witch::VERSION){
-        let (base,payload)=crate::witch::split(data)?;
-        let version=save_version_of(&base).ok_or(SaveError::BadMagic)?;
-        if !supported_pre_witch_version(version){return Err(SaveError::CorruptChunk);}
-        let mut game=game_from_bytes_body(&base)?;crate::witch::restore_save(&mut game,payload)?;return Ok(game);
-    }
-
-    if save_version_of(data)==Some(SAVE_VERSION_VILLAGER_BREED){
-        let (base,payload)=split_villager_breed(data)?;
-        let mut loaded=read_villager_inventory_envelope(&base,true)?;
-        apply_villager_breed(&mut loaded,payload)?;
-        loaded.versao=SAVE_VERSION_VILLAGER_BREED;return Ok(loaded);
-    }
-    if save_version_of(data)==Some(SAVE_VERSION_VILLAGER_INVENTORY){return read_villager_inventory_envelope(data,false);}
-    if save_version_of(data)==Some(arrow_pickup_profile::VERSION){
-        let (base,payload)=arrow_pickup_profile::split_game(data)?;
-        let mut loaded=game_from_bytes_body(&base)?;
-        arrow_pickup_profile::restore_game(&mut loaded,payload)?;
-        return Ok(loaded);
-    }
-    if save_version_of(data)==Some(crate::projectile_archive::VERSION){
-        let (base,payload)=crate::projectile_archive::split_game(data)?;
-        let inner=save_version_of(&base).ok_or(SaveError::BadMagic)?;
-        if inner==crate::projectile_archive::VERSION||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
-        let mut loaded=game_from_bytes_body(&base)?;
-        crate::projectile_archive::restore_game(&mut loaded,payload)?;
-        return Ok(loaded);
-    }
-    #[cfg(feature="experimental-jukebox")]
-    {
-        let machine=if save_version_of(data)==Some(SAVE_VERSION_DISPENSER)
-            &&data.len()>=24&&data.get(data.len()-12..data.len()-8)==Some(&crate::jukebox_archive::VERSION.to_le_bytes()) {
-            Some(split_machine_outer(data)?)
-        }else{None};
-        let jukebox_bytes=match &machine{
-            Some((base,_)) if save_version_of(base)==Some(crate::jukebox_archive::VERSION)=>Some(base.as_slice()),
-            _ if save_version_of(data)==Some(crate::jukebox_archive::VERSION)=>Some(data),
-            _=>None,
-        };
-        if let Some(jukebox_bytes)=jukebox_bytes{
-            let split=crate::jukebox_archive::split_game(jukebox_bytes).map_err(|_|SaveError::CorruptChunk)?;
-            // Restore machine slots before checking inner item-carrier
-            // requirements (observer, painting, and finally the discs).
-            let mut loaded=if let Some((_,payload))=&machine{
-                let machine_without_jukebox=wrap_machine_payload(split.base.as_ref().to_vec(),payload)?;
-                game_from_bytes_inner(&machine_without_jukebox)?
-            }else{game_from_bytes_inner(split.base.as_ref())?};
-            let records=crate::jukebox_archive::decode(split.base.as_ref(),split.archive,|a|{
-                std::iter::once(&loaded.world).chain(loaded.others.iter().map(|d|&d.world)).any(|w|
-                    w.dimension==a.dimension&&w.is_resident(a.pos)&&w.get_block(a.pos)==crate::jukebox::JUKEBOX_BLOCK)
-            }).map_err(|_|SaveError::CorruptChunk)?;
-            for (a,record) in records.occupied{
-                let w=if a.dimension==loaded.world.dimension{&mut loaded.world}else{
-                    &mut loaded.others.iter_mut().find(|d|d.dimension==a.dimension).ok_or(SaveError::CorruptChunk)?.world
-                };
-                if w.jukeboxes.occupied.insert(a,record).is_some(){return Err(SaveError::CorruptChunk);}
-            }
-            if !jukebox_loaded_content(&loaded){return Err(SaveError::CorruptChunk);}
-            loaded.versao=if machine.is_some(){SAVE_VERSION_DISPENSER}else{crate::jukebox_archive::VERSION};
-            return Ok(loaded);
+// Cada envelope abaixo recursa em game_from_bytes_body. Os ramos ficam
+// em helpers #[inline(never)] para o frame de body nao somar, em debug,
+// os temporarios de todos os envelopes a cada nivel de recursao: o
+// frame unico era de ~360 KiB e saves com varios envelopes (ex.:
+// lingering v108 sobre tipped v106 sobre flecha v98) estouravam a
+// pilha de 2 MiB da thread de teste. Comportamento e erros identicos.
+#[inline(never)]
+fn open_typed_envelope(data:&[u8],supported:fn(u32)->bool,missing:fn()->SaveError,
+    split:fn(&[u8])->Result<(Vec<u8>,&[u8]),SaveError>,
+    restore:fn(&mut SaveGame,&[u8])->Result<(),SaveError>)->Result<SaveGame,SaveError>{
+    let (base,payload)=split(data)?;
+    let version=save_version_of(&base).ok_or_else(missing)?;
+    if !supported(version){return Err(SaveError::CorruptChunk);}
+    let mut game=game_from_bytes_body(&base)?;restore(&mut game,payload)?;Ok(game)
+}
+#[inline(never)]
+fn open_villager_breed_envelope(data:&[u8])->Result<SaveGame,SaveError>{
+    let (base,payload)=split_villager_breed(data)?;
+    let mut loaded=read_villager_inventory_envelope(&base,true)?;
+    apply_villager_breed(&mut loaded,payload)?;
+    loaded.versao=SAVE_VERSION_VILLAGER_BREED;Ok(loaded)
+}
+#[inline(never)]
+fn open_arrow_pickup_envelope(data:&[u8])->Result<SaveGame,SaveError>{
+    let (base,payload)=arrow_pickup_profile::split_game(data)?;
+    let mut loaded=game_from_bytes_body(&base)?;
+    arrow_pickup_profile::restore_game(&mut loaded,payload)?;
+    Ok(loaded)
+}
+#[inline(never)]
+fn open_projectile_envelope(data:&[u8])->Result<SaveGame,SaveError>{
+    let (base,payload)=crate::projectile_archive::split_game(data)?;
+    let inner=save_version_of(&base).ok_or(SaveError::BadMagic)?;
+    if inner==crate::projectile_archive::VERSION||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+    let mut loaded=game_from_bytes_body(&base)?;
+    crate::projectile_archive::restore_game(&mut loaded,payload)?;
+    Ok(loaded)
+}
+#[cfg(feature="experimental-jukebox")]
+#[inline(never)]
+fn read_jukebox_or_inner(data:&[u8])->Result<SaveGame,SaveError>{
+    let machine=if save_version_of(data)==Some(SAVE_VERSION_DISPENSER)
+        &&data.len()>=24&&data.get(data.len()-12..data.len()-8)==Some(&crate::jukebox_archive::VERSION.to_le_bytes()) {
+        Some(split_machine_outer(data)?)
+    }else{None};
+    let jukebox_bytes=match &machine{
+        Some((base,_)) if save_version_of(base)==Some(crate::jukebox_archive::VERSION)=>Some(base.as_slice()),
+        _ if save_version_of(data)==Some(crate::jukebox_archive::VERSION)=>Some(data),
+        _=>None,
+    };
+    if let Some(jukebox_bytes)=jukebox_bytes{
+        let split=crate::jukebox_archive::split_game(jukebox_bytes).map_err(|_|SaveError::CorruptChunk)?;
+        // Restore machine slots before checking inner item-carrier
+        // requirements (observer, painting, and finally the discs).
+        let mut loaded=if let Some((_,payload))=&machine{
+            let machine_without_jukebox=wrap_machine_payload(split.base.as_ref().to_vec(),payload)?;
+            game_from_bytes_inner(&machine_without_jukebox)?
+        }else{game_from_bytes_inner(split.base.as_ref())?};
+        let records=crate::jukebox_archive::decode(split.base.as_ref(),split.archive,|a|{
+            std::iter::once(&loaded.world).chain(loaded.others.iter().map(|d|&d.world)).any(|w|
+                w.dimension==a.dimension&&w.is_resident(a.pos)&&w.get_block(a.pos)==crate::jukebox::JUKEBOX_BLOCK)
+        }).map_err(|_|SaveError::CorruptChunk)?;
+        for (a,record) in records.occupied{
+            let w=if a.dimension==loaded.world.dimension{&mut loaded.world}else{
+                &mut loaded.others.iter_mut().find(|d|d.dimension==a.dimension).ok_or(SaveError::CorruptChunk)?.world
+            };
+            if w.jukeboxes.occupied.insert(a,record).is_some(){return Err(SaveError::CorruptChunk);}
         }
-        let loaded=game_from_bytes_inner(data)?;
-        if jukebox_loaded_content(&loaded){return Err(SaveError::CorruptChunk);}
+        if !jukebox_loaded_content(&loaded){return Err(SaveError::CorruptChunk);}
+        loaded.versao=if machine.is_some(){SAVE_VERSION_DISPENSER}else{crate::jukebox_archive::VERSION};
         return Ok(loaded);
     }
-    #[cfg(not(feature="experimental-jukebox"))]
-    game_from_bytes_inner(data)
+    let loaded=game_from_bytes_inner(data)?;
+    if jukebox_loaded_content(&loaded){return Err(SaveError::CorruptChunk);}
+    return Ok(loaded);
+}
+fn game_from_bytes_body(data:&[u8])->Result<SaveGame,SaveError>{
+    match save_version_of(data){
+        Some(v) if v==crate::lingering::VERSION=>open_typed_envelope(data,
+            supported_pre_lingering_version,||SaveError::CorruptChunk,
+            crate::lingering::split,crate::lingering::restore_save),
+        Some(v) if v==crate::tipped_arrow::VERSION=>open_typed_envelope(data,
+            supported_pre_arrow_metadata_version,||SaveError::CorruptChunk,
+            crate::tipped_arrow::split,crate::tipped_arrow::restore_save),
+        Some(v) if v==crate::cave_spider::VERSION=>open_typed_envelope(data,
+            supported_pre_cave_spider_version,||SaveError::CorruptChunk,
+            crate::cave_spider::split,crate::cave_spider::restore_save),
+        Some(v) if v==crate::husk::VERSION=>open_typed_envelope(data,
+            supported_pre_husk_version,||SaveError::CorruptChunk,
+            crate::husk::split,crate::husk::restore_save),
+        Some(v) if v==crate::slime::VERSION=>open_typed_envelope(data,
+            supported_pre_slime_version,||SaveError::BadMagic,
+            crate::slime::split,crate::slime::restore_save),
+        Some(v) if v==crate::witch::VERSION=>open_typed_envelope(data,
+            supported_pre_witch_version,||SaveError::BadMagic,
+            crate::witch::split,crate::witch::restore_save),
+        Some(SAVE_VERSION_VILLAGER_BREED)=>open_villager_breed_envelope(data),
+        Some(SAVE_VERSION_VILLAGER_INVENTORY)=>read_villager_inventory_envelope(data,false),
+        Some(v) if v==arrow_pickup_profile::VERSION=>open_arrow_pickup_envelope(data),
+        Some(v) if v==crate::projectile_archive::VERSION=>open_projectile_envelope(data),
+        _=>{
+            #[cfg(feature="experimental-jukebox")]
+            {read_jukebox_or_inner(data)}
+            #[cfg(not(feature="experimental-jukebox"))]
+            {game_from_bytes_inner(data)}
+        }
+    }
 }
 #[cfg(feature="experimental-beacon-parity")]
 fn read_beacon_effects(data:&[u8])->Result<SaveGame,SaveError>{
@@ -5917,19 +5941,24 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
     name.into()
 }
 
+// Decodifica so para validar; fora de checked_save_write para o frame
+// dele nao somar um slot de SaveGame por envelope checado em debug.
+#[inline(never)]
+fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)?;Ok(())}
+
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
-    #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){game_from_bytes(bytes)?;}
-    #[cfg(feature="qa-tridente")] if save_version_of(bytes)==Some(tridente::VERSAO){game_from_bytes(bytes)?;}
-    if crate::block::qa_redstone_block_enabled()&&save_version_of(bytes)==Some(redstone_block_profile::VERSION){game_from_bytes(bytes)?;}
+    #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-tridente")] if save_version_of(bytes)==Some(tridente::VERSAO){validate_save_bytes(bytes)?;}
+    if crate::block::qa_redstone_block_enabled()&&save_version_of(bytes)==Some(redstone_block_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="experimental-hidden-effects")]
-    if save_version_of(bytes)==Some(SAVE_VERSION_HIDDEN_EFFECTS){game_from_bytes(bytes)?;}
+    if save_version_of(bytes)==Some(SAVE_VERSION_HIDDEN_EFFECTS){validate_save_bytes(bytes)?;}
     #[cfg(feature="experimental-beacon-parity")]
-    if save_version_of(bytes)==Some(SAVE_VERSION_BEACON_SELECTION){game_from_bytes(bytes)?;}
+    if save_version_of(bytes)==Some(SAVE_VERSION_BEACON_SELECTION){validate_save_bytes(bytes)?;}
     // Valida o novo envelope antes de renomear; formato de mundo comum intacto.
-    if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_WOLF_COLLARS|SAVE_VERSION_WOLF_VARIANTS|SAVE_VERSION_ARMADILLOS|SAVE_VERSION_ARMADILLO_AGES|SAVE_VERSION_WOLF_ARMOR|SAVE_VERSION_BARREL|SAVE_VERSION_NOTE_BLOCK|SAVE_VERSION_DISPENSER|SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)){game_from_bytes(bytes)?;}
+    if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_WOLF_COLLARS|SAVE_VERSION_WOLF_VARIANTS|SAVE_VERSION_ARMADILLOS|SAVE_VERSION_ARMADILLO_AGES|SAVE_VERSION_WOLF_ARMOR|SAVE_VERSION_BARREL|SAVE_VERSION_NOTE_BLOCK|SAVE_VERSION_DISPENSER|SAVE_VERSION_VILLAGER_INVENTORY|SAVE_VERSION_VILLAGER_BREED)){validate_save_bytes(bytes)?;}
     #[cfg(feature="experimental-jukebox")]
-    if save_version_of(bytes)==Some(crate::jukebox_archive::VERSION){game_from_bytes(bytes)?;}
-    if matches!(save_version_of(bytes),Some(crate::projectile_archive::VERSION|arrow_pickup_profile::VERSION|SAVE_VERSION_FISH_BUCKET|SAVE_VERSION_FISH_SPECIES|crate::witch::VERSION|SAVE_VERSION_PUFFERFISH|SAVE_VERSION_TROPICAL_FISH|crate::slime::VERSION|crate::husk::VERSION|crate::cave_spider::VERSION|crate::tipped_arrow::VERSION|crate::lingering::VERSION|trim_profile::VERSION)){game_from_bytes(bytes)?;}
+    if save_version_of(bytes)==Some(crate::jukebox_archive::VERSION){validate_save_bytes(bytes)?;}
+    if matches!(save_version_of(bytes),Some(crate::projectile_archive::VERSION|arrow_pickup_profile::VERSION|SAVE_VERSION_FISH_BUCKET|SAVE_VERSION_FISH_SPECIES|crate::witch::VERSION|SAVE_VERSION_PUFFERFISH|SAVE_VERSION_TROPICAL_FISH|crate::slime::VERSION|crate::husk::VERSION|crate::cave_spider::VERSION|crate::tipped_arrow::VERSION|crate::lingering::VERSION|trim_profile::VERSION)){validate_save_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
 }
 
@@ -7142,7 +7171,7 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_JARDIM_PALIDO_LAST,(1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET,(1188+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_FORTALEZAS_LAST,(1192+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
     assert_eq!(crate::texture::TILE_RESTANTES_LAST,(1023+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_PALE_OAK_LOG_SIDE,crate::texture::TILE_RESTANTES_LAST+1);
     assert_eq!(crate::texture::TILE_NEW_MOBS_LAST,(1043+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
@@ -7150,9 +7179,9 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_ARQUEOLOGIA_LAST,(1089+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_ALLAY_BODY,(1090+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_RESTANTES2_LAST,(1098+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(crate::texture::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(crate::texture::atlas_layers(), (1298+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
     assert_eq!(crate::texture::TILE_PRISMARINE,crate::texture::TILE_BASTION_LAST+1);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",

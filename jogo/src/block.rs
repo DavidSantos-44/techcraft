@@ -4125,9 +4125,21 @@ impl BlockRegistry {
                 .hardness(5.0).tool(ToolKind::Pickaxe,0).drop(crate::cerco::ITEM_SINO,1,1));
             debug_assert_eq!(r.defs.len(),crate::cerco::BLOCO_SINO.0 as usize+1);
         }
+        // Condutor oceanico 3620: cubo cheio nao opaco com emissao
+        // (classico emite luz 15 ativo; aqui fixa, ver condutor.rs),
+        // dureza 3 do classico, quebra com picareta e devolve o item.
+        while r.defs.len()<crate::condutor::BLOCO.0 as usize{r.defs.push(reserved);}
+        {
+            let mut add=|d:Def|r.defs.push(convert(d));
+            add(Def{tiles:[tex::TILE_CONDUTOR_NUCLEO,tex::TILE_CONDUTOR_BASE,tex::TILE_CONDUTOR_BASE],
+                emission:15,alpha:0.92,
+                ..custom("condutor oceanico",[0.25,0.75,0.72],tex::TILE_CONDUTOR_BASE,true)}
+                .hardness(3.0).tool(ToolKind::Pickaxe,0).drop(crate::condutor::ITEM,1,1));
+            debug_assert_eq!(r.defs.len(),crate::condutor::BLOCO.0 as usize+1);
+        }
         #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if crate::stonecutter_station_qa::active() {
-            assert_eq!(r.defs.len(),3601);
+            assert_eq!(r.defs.len(),crate::condutor::BLOCO.0 as usize+1);
             while r.defs.len()<3700 {r.defs.push(reserved);}
             for _ in 0..4 {r.defs.push(crate::stonecutter_station_qa::block_def());}
         }

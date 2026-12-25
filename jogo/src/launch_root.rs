@@ -133,7 +133,7 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,stonecutter_exe:Option<String>}
+struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,stonecutter_exe:Option<String>}
 impl Manifest{
     fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
@@ -212,7 +212,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             if !matches!(version,29|30|31|32)||qa_exe.is_none()||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
-    Ok(Manifest{kind,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,stonecutter_exe})
+    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,stonecutter_exe})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
@@ -422,7 +422,11 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let stonecutter=env.present(STC_FLAG)||env.present(STC_ROOT);
     let exe_dir=exe.parent().ok_or(Error::Path)?.to_owned();
     if !requested{
-        if ASTRA_ANY||stonecutter||env.present(MESH_BITSET_FLAG)||env.present(MESH_BITSET_ROOT){return Err(Error::Flags);}
+        // Promoção #153/#154: o binário com AS DUAS features é o
+        // jogo normal (geração comum) e pode abrir na pasta do
+        // executável como qualquer binário comum. Perfil parcial
+        // (só uma feature) continua recusado fora do manifesto.
+        if (ASTRA_ANY&&!ASTRA_BOTH)||stonecutter||env.present(MESH_BITSET_FLAG)||env.present(MESH_BITSET_ROOT){return Err(Error::Flags);}
         // Um modo geral antigo com flags explícitas, mas sem o novo
         // binding, não pode retornar à pasta do executável. O binário
         // comum sem flags e os lançadores independentes mantêm legado.
@@ -451,9 +455,18 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // Um binário Astra só pode executar T com manifesto explícito dual;
     // o normal não pode abrir T de um manifesto dual. Legacy single segue
     // intocado quando as duas features estão ausentes.
+    // Promoção #153/#154 (manifesto G33+): as duas estruturas são
+    // conteúdo do jogo normal, então N e T exigem o binário com as
+    // duas features (mesmo exe, ou exe QA distinto com extras, via
+    // sha256_qa). Manifesto <=32 mantém a identidade dual antiga.
     if stonecutter&&(!cfg!(feature="qa-stonecutter-runtime")||ASTRA_ANY||!matches!(m.kind.as_str(),"previa-geral-29"|"previa-geral-30"|"previa-geral-31"|"previa-geral-32")||m.stonecutter_exe.is_none()){return Err(Error::Flags);}
-    let wants_astra=mode=="T"&&m.qa_exe.is_some()&&!stonecutter;
-    if wants_astra!=ASTRA_ANY || (wants_astra&&!ASTRA_BOTH){return Err(Error::Flags);}
+    let promoted=m.version>=33;
+    let wants_astra=if promoted{mode=="T"&&!stonecutter}else{mode=="T"&&m.qa_exe.is_some()&&!stonecutter};
+    // S/M-A/M-B são identidades próprias sem as features Astra:
+    // mantêm a regra antiga mesmo em manifesto promovido.
+    if promoted&&matches!(mode,"N"|"T"){
+        if !ASTRA_BOTH{return Err(Error::Flags);}
+    }else if wants_astra!=ASTRA_ANY || (wants_astra&&!ASTRA_BOTH){return Err(Error::Flags);}
     if sha256_hex(&read(&exe,MAX_HASH_FILE)?)!=m.hash_for_scope(mode,stonecutter){return Err(Error::Manifest);}
     real(&root.join("mundos"),true)?;
     if text(&read(&root.join("atualizador.txt"),64)?)?.trim()!="off"{return Err(Error::Updater);}
@@ -661,7 +674,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
 #[cfg(all(test,feature="qa-omen-app"))]
 pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
-    let m=Manifest{kind:"previa-geral-27".into(),source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,stonecutter_exe:None};
+    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,stonecutter_exe:None};
     fs::write(&exe,code).map_err(|_|Error::Io)?;
     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
@@ -977,4 +990,54 @@ fn geral32_trial_visual_explicit_manifest_and_scene_hash(){
     fs::write(p.join("trial-visual-manifest.sha256"),b"changed").unwrap();
     assert!(matches!(trial_visual_scene_scope(&p,&h),Err(Error::Manifest)));
     println!("GERAL32_TRIAL_VISUAL_CAP_OK old_refused=1 parent_refused=1 malformed_refused=2 optional_off=1 exact_markers=2 static_hash=1 mutable_save=1 tampered_hash_refused=1");
+}
+
+/// Promoção #153/#154: manifesto G33+ aceita o binário com as duas
+/// features nos modos N e T (mesmo exe, sem sha256_qa); manifesto
+/// antigo mantém a recusa do binário Astra no modo N.
+#[cfg(all(test,feature="qa-camaras",feature="qa-cidade-ancestral"))]
+#[test]
+fn geral33_promovido_mesmo_exe_n_e_t(){
+    let package=std::env::temp_dir().join(format!("tc-g33-promovido-{}",std::process::id()));
+    fs::create_dir(&package).unwrap();
+    struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _guard=Guard(package.clone());let p=package.canonicalize().unwrap();
+    let exe=p.join("TechCraft.exe");fs::write(&exe,b"promoted identity probe").unwrap();
+    let n=sha256_hex(b"promoted identity probe");let src="d".repeat(40);
+    let jar=p.join("fixture.jar");fs::write(&jar,b"identity path only").unwrap();
+    // Modo N, manifesto G35 sem sha256_qa.
+    fs::write(p.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-35","fonte":"{src}","sha256":"{n}"}}"#)).unwrap();
+    let m=manifest(&p).unwrap();assert_eq!(m.version,35);
+    let nr=p.join("mundo-livre");fs::create_dir_all(nr.join("mundos")).unwrap();
+    fs::write(nr.join("atualizador.txt"),"off").unwrap();fs::write(nr.join(ROOT_MARKER),marker(&m,"N","mundo-livre")).unwrap();
+    let mut e=HashMap::new();e.insert(MODE_ENV.into(),"N".into());e.insert(ROOT_ENV.into(),nr.as_os_str().into());
+    e.insert("TECHCRAFT_UPDATE_URL".into(),"off".into());e.insert("TECHCRAFT_JAVA_REF".into(),jar.as_os_str().into());
+    e.insert("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS".into(),"1".into());e.insert("TECHCRAFT_END_NAVIO_EXIGIR".into(),"1".into());
+    assert_eq!(select(&exe,&nr,&Env(e)).unwrap().mode(),"N");
+    // Standalone (sem env) também abre: é o jogo normal.
+    assert!(select(&exe,&p,&Env(HashMap::new())).is_ok());
+    // Modo T com o mesmo exe e as cenas Astra presentes.
+    let tr=p.join("qa-end-nativo");
+    for slug in ["qa-camara-da-patina","qa-cidade-do-silencio","qa-end-procedural"]{
+        let scene=tr.join("mundos").join(slug);fs::create_dir_all(&scene).unwrap();
+        fs::write(scene.join("meta.cfg"),b"fixture").unwrap();fs::write(scene.join("mundo.dvxl"),b"fixture").unwrap();
+    }
+    fs::write(tr.join("qa-astra-root.txt"),b"TECHCRAFT QA ASTRA ROOT 1\n").unwrap();
+    fs::write(tr.join("qa-end-procedural.txt"),b"TECHCRAFT QA END PROCEDURAL 1\n").unwrap();
+    fs::write(tr.join("atualizador.txt"),"off").unwrap();fs::write(tr.join(ROOT_MARKER),marker(&m,"T","qa-end-nativo")).unwrap();
+    let mut e=HashMap::new();e.insert(MODE_ENV.into(),"T".into());e.insert(ROOT_ENV.into(),tr.as_os_str().into());
+    e.insert("TECHCRAFT_UPDATE_URL".into(),"off".into());e.insert("TECHCRAFT_JAVA_REF".into(),jar.as_os_str().into());
+    for k in T_ROOT_FLAGS.iter().take(2){e.insert((*k).into(),tr.as_os_str().into());}
+    for k in T_BOOL_FLAGS{e.insert(k.into(),"1".into());}
+    assert_eq!(select(&exe,&tr,&Env(e)).unwrap().mode(),"T");
+    // Manifesto antigo (G32 dual) continua recusando este binário no N.
+    let q="c".repeat(64);
+    fs::write(p.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-32","fonte":"{src}","sha256":"{n}","sha256_qa":"{q}"}}"#)).unwrap();
+    let m32=manifest(&p).unwrap();
+    fs::write(nr.join(ROOT_MARKER),marker(&m32,"N","mundo-livre")).unwrap();
+    let mut e=HashMap::new();e.insert(MODE_ENV.into(),"N".into());e.insert(ROOT_ENV.into(),nr.as_os_str().into());
+    e.insert("TECHCRAFT_UPDATE_URL".into(),"off".into());e.insert("TECHCRAFT_JAVA_REF".into(),jar.as_os_str().into());
+    e.insert("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS".into(),"1".into());e.insert("TECHCRAFT_END_NAVIO_EXIGIR".into(),"1".into());
+    assert!(select(&exe,&nr,&Env(e)).is_err());
+    println!("GERAL33_PROMOVIDO_OK N=1 T=1 standalone=1 legado32_recusa_N=1");
 }

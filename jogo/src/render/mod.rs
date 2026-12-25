@@ -4126,6 +4126,65 @@ impl App {
         });
     }
 
+    /// Pulso dos condutores oceanicos (1x/s, so registrados):
+    /// aura Poder do Condutor em quem esta molhado no raio e,
+    /// com armacao completa, ataque a hostis molhados perto.
+    /// Particulas do nucleo marcam o condutor ativo (animacao
+    /// contida; sem nucleo flutuante girando).
+    fn condutor_tick(&mut self, dt: f32) {
+        if self.world.condutores.is_empty() {
+            return;
+        }
+        let chovendo = self.world.dimension == Dimension::Overworld
+            && precipitation_at(
+                self.weather.kind,
+                crate::biome::biome_at(
+                    self.base_seed,
+                    self.player.pos.x.floor() as i32,
+                    self.player.pos.z.floor() as i32,
+                ),
+            ) == Precipitation::Rain;
+        let jogador = if self.survival.is_dead() {
+            None
+        } else {
+            let centro = self.player.pos + Vec3::new(0.0, 0.9, 0.0);
+            let molhado = crate::fluid::water_contains_point(&self.world, centro)
+                || crate::fluid::water_contains_point(&self.world, self.player.eye())
+                || (chovendo && crate::condutor::exposto_ao_ceu(&self.world, centro));
+            Some((self.player.pos, molhado))
+        };
+        let mut estado = std::mem::take(&mut self.world.condutores);
+        let eventos = crate::condutor::tick(
+            &self.world,
+            &mut estado,
+            dt,
+            jogador,
+            &mut self.survival,
+            &mut self.mobs,
+            chovendo,
+        );
+        self.world.condutores = estado;
+        for (pos, _nivel) in eventos.ativos {
+            let centro = Vec3::new(pos.x as f32 + 0.5, pos.y as f32 + 0.5, pos.z as f32 + 0.5);
+            self.particles.spawn_burst_tinted(
+                centro,
+                crate::texture::TILE_CONDUTOR_NUCLEO,
+                [0.55, 1.0, 0.95],
+                6,
+                0.7,
+                0.0,
+                0.9,
+            );
+        }
+        for alvo in eventos.atingidos {
+            self.particles.burst_hit(alvo, crate::texture::TILE_CONDUTOR_NUCLEO);
+        }
+        for mob in eventos.mortos {
+            let (kind, pos) = (mob.kind, mob.pos);
+            self.mob_loot(kind, pos, Some(mob), false);
+        }
+    }
+
     fn elytra_equipped_usable(&self) -> bool {
         self.survival.armor[1]
             .filter(|stack| stack.item == ITEM_ELYTRA)
@@ -5840,7 +5899,14 @@ impl App {
             }
             if let (Some(chave),Some((p,_))) = (item, cd::local(&self.world,self.player.pos)) {
                 let ciclo = self.world.camaras.salas.entry((p.x,p.z)).or_default();
-                if let Some(loot) = ciclo.abrir(1,h.id==cd::ECLIPSE,chave) {
+                // Jogo normal: tabela ponderada determinística por
+                // (seed, sala, aberturas anteriores).
+                let sorteio = crate::structures::hash_region(
+                    self.world.seed,
+                    (p.x, p.z),
+                    0xc0f7_e5 ^ ciclo.abertos.len() as u64,
+                );
+                if let Some(loot) = ciclo.abrir_sorteado(1,h.id==cd::ECLIPSE,chave,sorteio) {
                     self.survival.inventory.consume_from(slot,1);
                     for (id,n) in loot { self.drop_stack(ItemStack::new(&self.items,id,n),1.); }
                 }
@@ -12738,6 +12804,7 @@ impl App {
             self.elytra_wear_timer = 0.0;
         }
         self.beacon_tick(dt);
+        self.condutor_tick(dt);
 
         // Mobs: spawn por distância/luz e IA leve (orçamento em mobs.rs).
         // Fora do principal não há sol nem ciclo: elevação 0 sempre.
@@ -16859,8 +16926,11 @@ impl ApplicationHandler for App {
                     }
                     // Visao noturna: clareia ceu/névoa/luz so no desenho
                     // (a luz do mundo nao muda); pisca suave no fim.
-                    if let Some(effect) =
-                        self.survival.effects.get(EffectKind::NightVision)
+                    if let Some(effect) = self
+                        .survival
+                        .effects
+                        .get(EffectKind::NightVision)
+                        .or_else(|| self.survival.effects.get(EffectKind::ConduitPower))
                     {
                         let fade = if effect.remaining < 10.0 {
                             0.75 + 0.25 * (self.start.elapsed().as_secs_f32() * 6.0).sin()
@@ -16896,7 +16966,8 @@ impl ApplicationHandler for App {
                         let (sky_light, block_light) = self.world.get_light(at);
                         let local = crate::perf::WaterViewFog::from_light(
                             sky_light, block_light, light[0],
-                            self.survival.effects.get(EffectKind::NightVision).is_some(),
+                            self.survival.effects.get(EffectKind::NightVision).is_some()
+                                || self.survival.effects.has(EffectKind::ConduitPower),
                         );
                         sky = local.color;
                         fog_start = local.start;

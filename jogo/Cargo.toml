@@ -78,6 +78,9 @@ qa-eyeblossom-row = []
 qa-barter-escrow = []
 # Procedural End geometry from Muse, explicitly prepared disposable QA only.
 qa-native-end-procedural = []
+# Camaras de Desafio (#153) promovidas ao jogo normal: geracao comum
+# deterministica + cena QA/T. O executavel da previa geral (G33+)
+# compila com as duas features; perfil parcial nao e o jogo normal.
 qa-camaras = []
 # Bancada isolada App; nunca nas flags de prévia geral.
 qa-omen-app = ["qa-camaras","qa-cidade-ancestral","qa-regional-clock-prototype"]
@@ -85,8 +88,8 @@ qa-omen-app = ["qa-camaras","qa-cidade-ancestral","qa-regional-clock-prototype"]
 qa-omen-visual14 = ["qa-omen-app"]
 qa-trial-shared-clock = ["qa-omen-visual14"]
 qa-trial-vault-origin = ["qa-trial-shared-clock"]
-# Cidade Ancestral (PR #154): perfil experimental isolado, igual as
-# Camaras; nao promove ao jogo normal.
+# Cidade Ancestral (PR #154) promovida ao jogo normal, igual as
+# Camaras: geracao comum deterministica + cena QA/T.
 qa-cidade-ancestral = []
 qa-masmorra = ["experimental-jukebox"]
 # Tridente + afogado equipado (porte PR #158): perfil QA isolado.

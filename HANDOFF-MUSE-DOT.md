@@ -1,3 +1,18 @@
+# Handoff Muse ↔ dot — Prévia Geral 35 (24/12/2026 noite)
+
+## ⚠️ LEIA PRIMEIRO — estado G35, para o dot ler ao voltar (~01:16 de 25/12)
+
+- **David mandou seguir desenvolvendo até o dot voltar** (24/12 17:59), após G33 publicada e G34 entregue. Muse só em `muse/*`; nenhuma atividade nova do dot/astra detectada no remoto durante a janela (ls-remote conferido). Se o dot voltou: Muse para a corrida, David decide a divisão. Nunca esperar teste do David.
+- **Branch:** `muse/previa-geral-35` sobre `muse/previa-geral-33` `8412ab1c2` (base dot G31 `0c17d47d`). Merges: stack-overflow `88c0193cd`, promoção QA `283e954f2`, condutor `8528c724f`, ajuste atlas `ba509acd9`.
+- **Promoção QA→normal #153/#154 FEITA:** Câmaras e Cidade Ancestral geram no mundo normal determinístico (câmara 1/região 16×16 chunks y32..59 + corredor de entrada sul; cidade 1/distrito 40×40 y22..33), loot ponderado, save CAM1/CTS1 como formato normal, launcher manifesto G33+ aceita exe único nos modos N/T. Exige compilar exe com `qa-camaras,qa-cidade-ancestral`. Fora registrado em `jogo/PROMOCAO-153-154.md`: bússola de recuperação, mapa do cartógrafo, breeze sem MobKind próprio, guardião único, câmara 1 chunk.
+- **Condutor oceânico FEITO (normal, não QA):** bloco/item 3620, tiles 1296/1297 (atlas 1298), receita coração+8 conchas, armação 16/24/42 → raio 32/64/96, aura Poder do Condutor (efeito 22), ataque 4 dano/2s no completo, save envelope v126 condicional. Limitações: sem waterlogged (água vizinha), visual contido, emissão fixa 15, sem som.
+- **2 stack overflows CORRIGIDOS na raiz:** frame debug de `game_from_bytes_body` 360.448B→168B (ramos em helpers inline(never)); `checked_save_write` 118.784B→488B. Assert MSR1 ajustado p/ versão interna. Testes antes abort 134 → depois 3/3, regressão save/lingering/tipped 74/74.
+- **Testes integração G35:** camaras 17/17, cidade_ancestral 9/9, promocao_estruturas 5/5, condutor 7/7, lingering_v108 1/1, dispenser_v98 1/1 (features render,qa-masmorra,qa-tridente,qa-camaras,qa-cidade-ancestral). Verde ≠ tela do David (ele não testou G28/G29/G33/G34/G35).
+- **Aldeia zumbi do Astra:** sem branch/PR até o fechamento da G35 — não duplicar, revisar quando voltar.
+- **Pendências:** golem-creation/wind da G32, bússola/mapa, breeze MobKind, visual do condutor, workflows não publicáveis pelo conector.
+
+---
+
 # Handoff Muse ↔ dot — retomada temporária 24/12/2026 (Prévia Geral 33)
 
 ## ⚠️ LEIA PRIMEIRO — estado 24/12, para o dot ler ao voltar (~01:16 de 25/12)

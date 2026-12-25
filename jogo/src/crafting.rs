@@ -962,6 +962,13 @@ pub fn recipes() -> Vec<Recipe> {
               &[Some(crate::item::ITEM_PRISMARINE_CRYSTALS),Some(crate::item::ITEM_PRISMARINE_SHARD),Some(crate::item::ITEM_PRISMARINE_CRYSTALS)],
               &[Some(crate::item::ITEM_PRISMARINE_SHARD),Some(crate::item::ITEM_PRISMARINE_CRYSTALS),Some(crate::item::ITEM_PRISMARINE_SHARD)]],
             crate::item::ITEM_SEA_LANTERN,1),
+        // Condutor oceânico clássico: coração do mar no centro,
+        // 8 conchas de náutilo ao redor.
+        Recipe::shaped("condutor oceanico",
+            &[&[Some(crate::item::ITEM_NAUTILUS_SHELL);3],
+              &[Some(crate::item::ITEM_NAUTILUS_SHELL),Some(crate::item::ITEM_HEART_OF_THE_SEA),Some(crate::item::ITEM_NAUTILUS_SHELL)],
+              &[Some(crate::item::ITEM_NAUTILUS_SHELL);3]],
+            crate::condutor::ITEM,1),
         // Estruturas menores, receitas clássicas.
         Recipe::shaped("grades de ferro",
             &[&[Some(ITEM_IRON_INGOT);3],&[Some(ITEM_IRON_INGOT);3]],

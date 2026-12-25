@@ -75,6 +75,9 @@ fn light_faces(chunk: &Chunk, group: &HashSet<ChunkPos>) -> LightBorders {
 pub struct World {
     /// Cerco à vila (porte PR #156): presságio, ondas, herói.
     pub cerco: crate::cerco::Estado,
+    /// Condutores oceânicos registrados (condutor.rs): posições
+    /// alimentadas por edição/inserção de chunk, sem varredura.
+    pub condutores: crate::condutor::Estado,
     #[cfg(feature="qa-camaras")]
     pub camaras: crate::camara_desafio::Estado,
     #[cfg(feature="qa-cidade-ancestral")]
@@ -174,6 +177,7 @@ impl World {
             tridente:Default::default(),
             seed: dimension.seed_for(base_seed),
             cerco: Default::default(),
+            condutores: Default::default(),
             dimension,
             registry: BlockRegistry::new(),
             restock_clock: None,
@@ -1341,6 +1345,7 @@ impl World {
             if !self.observers.is_empty() {
                 if let Some(c)=&removido {for (p,_) in crate::observer::positions(c){self.observers.remove(p);}}
             }
+            if let Some(c)=&removido {self.condutores.desindexar_chunk(c);}
             self.registrar(MudancaMundo::ChunkDescarregado(pos));
         }
         removido
@@ -1534,6 +1539,7 @@ impl World {
 
     fn replace_observer_chunk(&mut self,chunk:&Chunk){
         #[cfg(feature="qa-masmorra")] self.masmorra.indexar(chunk);
+        self.condutores.indexar_chunk(chunk,self.chunks.get(&chunk.pos));
         if let Some(old)=self.chunks.get(&chunk.pos){
             if !self.observers.is_empty(){
                 for (p,_) in crate::observer::positions(old){self.observers.remove(p);}
@@ -1580,6 +1586,7 @@ impl World {
         let cp = ChunkPos::from_world(p.x, p.z);
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
+        self.condutores.editar(p,old,id);
         #[cfg(feature="qa-masmorra")] self.masmorra.editar(p,old,id);
         chunk.edited = true;
         self.dispensers.edit(p,old,id);
@@ -1638,6 +1645,7 @@ impl World {
         let cp = ChunkPos::from_world(p.x, p.z);
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
+        self.condutores.editar(p,old,id);
         #[cfg(feature="qa-masmorra")] self.masmorra.editar(p,old,id);
         chunk.edited = true;
         self.dispensers.edit(p,old,id);

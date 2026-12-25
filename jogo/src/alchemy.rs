@@ -69,10 +69,14 @@ pub enum EffectKind {
     /// Graça do Golfinho: nado muito mais rápido perto de golfinho
     /// (golfinho.rs). ID novo no fim (21).
     DolphinsGrace,
+    /// Poder do Condutor: respiração aquática + visão noturna +
+    /// pressa de mineração enquanto molhado no raio da aura
+    /// (condutor.rs). ID novo no fim (22).
+    ConduitPower,
 }
 
 impl EffectKind {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Healing,
         Self::Harming,
         Self::Regeneration,
@@ -96,6 +100,7 @@ impl EffectKind {
         Self::MiningFatigue,
         Self::Saturation,
         Self::DolphinsGrace,
+        Self::ConduitPower,
     ];
 
     pub fn id(self) -> u8 {
@@ -130,6 +135,7 @@ impl EffectKind {
             Self::MiningFatigue => "fadiga de mineração",
             Self::Saturation => "saciedade",
             Self::DolphinsGrace => "graça do golfinho",
+            Self::ConduitPower => "poder do condutor",
         }
     }
 
@@ -158,6 +164,7 @@ impl EffectKind {
             Self::MiningFatigue => [0.30, 0.34, 0.36],
             Self::Saturation => [0.85, 0.55, 0.25],
             Self::DolphinsGrace => [0.35, 0.65, 0.85],
+            Self::ConduitPower => [0.25, 0.85, 0.80],
         }
     }
 
@@ -169,7 +176,7 @@ impl EffectKind {
             Self::NightVision=>"night_vision",Self::WaterBreathing=>"water_breathing",Self::Weakness=>"weakness",
             Self::Poison=>"poison",Self::Slowness=>"slowness",Self::Leaping=>"jump_boost",Self::Wither=>"wither",
             Self::Haste=>"haste",Self::Resistance=>"resistance",Self::Levitation=>"levitation",
-            Self::Hunger=>"hunger",Self::Absorption=>"absorption",Self::Nausea=>"nausea",Self::MiningFatigue=>"mining_fatigue",Self::Saturation=>"saturation",Self::DolphinsGrace=>"dolphins_grace",
+            Self::Hunger=>"hunger",Self::Absorption=>"absorption",Self::Nausea=>"nausea",Self::MiningFatigue=>"mining_fatigue",Self::Saturation=>"saturation",Self::DolphinsGrace=>"dolphins_grace",Self::ConduitPower=>"conduit_power",
         }
     }
 
@@ -184,7 +191,7 @@ impl EffectKind {
             Self::Wither=>"effect.minecraft.wither",Self::Haste=>"effect.minecraft.haste",
             Self::Resistance=>"effect.minecraft.resistance",Self::Levitation=>"effect.minecraft.levitation",
             Self::Hunger=>"effect.minecraft.hunger",Self::Absorption=>"effect.minecraft.absorption",
-            Self::Nausea=>"effect.minecraft.nausea",Self::MiningFatigue=>"effect.minecraft.mining_fatigue",Self::Saturation=>"effect.minecraft.saturation",Self::DolphinsGrace=>"effect.minecraft.dolphins_grace",
+            Self::Nausea=>"effect.minecraft.nausea",Self::MiningFatigue=>"effect.minecraft.mining_fatigue",Self::Saturation=>"effect.minecraft.saturation",Self::DolphinsGrace=>"effect.minecraft.dolphins_grace",Self::ConduitPower=>"effect.minecraft.conduit_power",
         }
     }
 
@@ -263,7 +270,7 @@ pub(crate) fn java_period(kind:EffectKind,amp:u8)->Option<u32> {
 /// sem alocação: mob continua `Copy` e o custo por frame é nulo.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EffectSet {
-    slots: [Option<ActiveEffect>; 22],
+    slots: [Option<ActiveEffect>; 23],
 }
 
 impl Default for EffectSet {
@@ -274,7 +281,7 @@ impl Default for EffectSet {
 
 impl EffectSet {
     pub fn new() -> Self {
-        Self { slots: [None; 22] }
+        Self { slots: [None; 23] }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &ActiveEffect> {
@@ -457,7 +464,7 @@ impl EffectSet {
     }
 
     pub fn clear(&mut self) {
-        self.slots = [None; 22];
+        self.slots = [None; 23];
     }
 
     /// Restaura um efeito vindo do save, incluindo o resto do pulso
@@ -532,7 +539,14 @@ impl EffectSet {
     /// fadiga de mineração ×0,3 por nível (clássico: nível III do
     /// ancião deixa a quebra ~37× mais lenta).
     pub fn mining_multiplier(&self) -> f32 {
-        let haste = match self.amplifier(EffectKind::Haste) {
+        // Poder do Condutor conta como pressa I (clássico), sem
+        // somar com pressa de farol/poção: vale o maior.
+        let amp = self
+            .amplifier(EffectKind::Haste)
+            .into_iter()
+            .chain(self.has(EffectKind::ConduitPower).then_some(0))
+            .max();
+        let haste = match amp {
             Some(amp) => 1.0 + 0.20 * (amp as f32 + 1.0),
             None => 1.0,
         };
@@ -743,7 +757,7 @@ impl PotionSpec {
             // o braço só existe para o match fechar.
             (EffectKind::Wither | EffectKind::Haste | EffectKind::Resistance, _) => (0, 30.0),
             (EffectKind::Levitation, _) => (0, 10.0), // não é produzido na bancada
-            (EffectKind::Hunger | EffectKind::Absorption | EffectKind::Nausea | EffectKind::MiningFatigue | EffectKind::Saturation | EffectKind::DolphinsGrace, _) => return None,
+            (EffectKind::Hunger | EffectKind::Absorption | EffectKind::Nausea | EffectKind::MiningFatigue | EffectKind::Saturation | EffectKind::DolphinsGrace | EffectKind::ConduitPower, _) => return None,
         };
         Some((kind, amplifier, duration * splash_factor))
     }

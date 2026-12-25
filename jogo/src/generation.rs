@@ -1953,10 +1953,21 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
         cool_generated_vertical_contact(&mut chunk);
     }
 
-    // A câmara experimental é preparada explicitamente no exemplo QA;
-    // habilitar seu código não altera a geração comum.
     #[cfg(feature="qa-masmorra")]
     crate::masmorra::gerar(seed,&mut chunk);
+    // Promoção QA->normal (#153/#154): com as features no executável
+    // (prévia geral G33+), as duas estruturas carimbam na geração
+    // comum determinística por seed, como monumento/mansão. Custo:
+    // um hash de região por chunk (câmara) e um hash de distrito com
+    // saída rápida fora do raio (cidade); nada por frame. Chunk
+    // editado nunca regenera, então save antigo não ganha estrutura
+    // por cima da edição do jogador. Por último: vencem caverna/mina
+    // no voxel delas. O preparo QA explícito continua existindo e é
+    // idempotente sobre este carimbo.
+    #[cfg(feature="qa-cidade-ancestral")]
+    crate::cidade_ancestral::ruinas::gerar(seed,&mut chunk);
+    #[cfg(feature="qa-camaras")]
+    crate::camara_desafio::gerar(seed,&mut chunk);
     // Luz inicial do chunk isolado; ao entrar no mundo, os vizinhos
     // recalculam junto (World::insert_chunk) para fechar as bordas.
     let registry = BlockRegistry::new();

@@ -1811,6 +1811,10 @@ pub const TILE_SPECS: &[TileSpec] = &[
     tc!(tex::TILE_SINO, "entity/bell/bell_body", [0.0, 0.0, 0.5, 0.5]),
     tc!(tex::TILE_DEVASTADOR_CORPO, "entity/ravager", [0.0, 0.25, 0.25, 0.25]),
     tc!(tex::TILE_DEVASTADOR_ROSTO, "entity/ravager", [0.06, 0.06, 0.12, 0.12]),
+    // Condutor oceanico (1296..=1297): base e olho aberto da
+    // instalacao local; sem o arquivo, fica o fallback procedural.
+    t!(tex::TILE_CONDUTOR_BASE, "block/conduit_base"),
+    t!(tex::TILE_CONDUTOR_NUCLEO, "entity/conduit/open_eye"),
     tc!(tex::TILE_TURTLE_SHELL, "entity/turtle/big_sea_turtle", TURTLE_SHELL_CROP),
     tc!(tex::TILE_TURTLE_FACE, "entity/turtle/big_sea_turtle", TURTLE_FACE_CROP),
     to!(tex::TILE_TURTLE_POTION, "item/potion", "item/potion_overlay", [0x4d, 0x8c, 0x85]),
@@ -3043,7 +3047,7 @@ pub struct HudSprites {
     pub heart_poisoned_half: Option<Image>,
     pub heart_withered_full: Option<Image>,
     pub heart_withered_half: Option<Image>,
-    pub effect_icons: [Option<HudSpriteMesh>;22],
+    pub effect_icons: [Option<HudSpriteMesh>;23],
     pub effect_hud_background: Option<HudSpriteMesh>,
     pub effect_inventory_large: Option<HudSpriteMesh>,
     pub effect_inventory_small: Option<HudSpriteMesh>,
@@ -5402,7 +5406,7 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(tex::atlas_layers(), (1296+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::atlas_layers(), (1298+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));
@@ -5504,7 +5508,7 @@ fn local_log_end_grain_scope_and_prefix() {
     use crate::block::{BlockRegistry,LOG,SPRUCE_LOG,JUNGLE_LOG,ACACIA_LOG,DARK_OAK_LOG};
     let blocks=BlockRegistry::new();
     let n=(tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
-    let prefix=(tex::TILE_CERCO_LAST as usize+1)*n;
+    let prefix=(tex::TILE_CONDUTOR_LAST as usize+1)*n;
     let before=tex::generate_atlas();
     assert_eq!(before.len(),prefix+tex::SPECIES_LOG_END_LAYERS as usize*n);
     let mut fnv=0xcbf29ce484222325u64;
@@ -5528,8 +5532,8 @@ fn local_log_end_grain_scope_and_prefix() {
     let mut procedural=before.clone();apply_pack_for_terrain_ab(&pack,&mut procedural,true);assert_eq!(procedural,before);
     if cfg!(feature="qa-local-log-ends") {
         assert_ne!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_ACACIA_LOG_TOP);
-        assert_eq!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_CERCO_LAST+1);
-        assert_eq!(tex::TILE_ACACIA_LOG_TOP,tex::TILE_CERCO_LAST+2);
+        assert_eq!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_CONDUTOR_LAST+1);
+        assert_eq!(tex::TILE_ACACIA_LOG_TOP,tex::TILE_CONDUTOR_LAST+2);
         for (tile,color) in [(tex::TILE_JUNGLE_LOG_TOP,[17,93,155,255]),(tex::TILE_ACACIA_LOG_TOP,[218,61,24,255])] {
             let start=tile as usize*n;assert!(after[start..start+n].chunks_exact(4).all(|v|v==color));
         }

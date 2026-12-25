@@ -2098,6 +2098,9 @@ impl ItemRegistry {
         // como no classico: nasce na praca, quebra e recoloca).
         add(ItemDef{places:Some(crate::cerco::BLOCO_SINO),
             ..material(crate::cerco::ITEM_SINO,"sino da vila",[0.91,0.70,0.25],tex::TILE_SINO)});
+        // Condutor oceanico 3620 (receita em crafting.rs).
+        add(ItemDef{places:Some(crate::condutor::BLOCO),
+            ..material(crate::condutor::ITEM,"condutor oceanico",[0.25,0.75,0.72],tex::TILE_CONDUTOR_NUCLEO)});
         // Cidade Ancestral QA (PR #154): itens 3100..=3105, so com
         // a feature. O item que coloca cada bloco vem da tabela
         // BLOCOS/ITENS, sem assumir id de bloco igual ao de item;

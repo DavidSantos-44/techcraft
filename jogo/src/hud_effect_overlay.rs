@@ -3,8 +3,8 @@
 use super::*;
 use crate::{alchemy::{ActiveEffect,EffectSet},texpack::{HudSprites,HudSpriteMesh}};
 
-fn sorted(effects:&EffectSet)->([Option<&ActiveEffect>;22],usize) {
-    let mut array=[None;22];
+fn sorted(effects:&EffectSet)->([Option<&ActiveEffect>;23],usize) {
+    let mut array=[None;23];
     let mut count=0;
     for e in effects.iter() {
         array[count]=Some(e);
@@ -36,7 +36,7 @@ fn icon(v:&mut Vec<HudVertex>,r:Rect,e:&ActiveEffect,sprites:&HudSprites,alpha:f
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 struct OverlayKey {
-    aspect:u32, sprites:usize, order:[u8;22], dim:u32, len:usize
+    aspect:u32, sprites:usize, order:[u8;23], dim:u32, len:usize
 }
 
 /// No allocation or rebuilding on stable frames; the caller appends
@@ -50,7 +50,7 @@ pub struct EffectOverlayCache {
 impl EffectOverlayCache {
     pub fn build<'a>(&'a mut self,aspect:f32,effects:&EffectSet,blink_on:bool,sprites:&HudSprites)->&'a[HudVertex] {
         let (ordered,len)=sorted(effects);
-        let mut key=OverlayKey{aspect:aspect.to_bits(),sprites:sprites as *const HudSprites as usize,order:[0;22],dim:0,len};
+        let mut key=OverlayKey{aspect:aspect.to_bits(),sprites:sprites as *const HudSprites as usize,order:[0;23],dim:0,len};
         for (i,e) in ordered[..len].iter().flatten().enumerate() {
             key.order[i]=e.kind.id();
             if e.remaining<=10. && !blink_on {key.dim|=1<<i;}

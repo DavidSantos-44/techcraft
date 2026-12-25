@@ -196,16 +196,63 @@ pub fn gerar(seed: u64, chunk: &mut Chunk) {
         }
     }
 }
+/// Saque do baú da torre: botas com Passo velado e fragmento de
+/// disco garantidos (como antes) + 4 rolagens de tabela ponderada
+/// determinística por (seed, posição) no espírito da clássica:
+/// diamante/maçã/cenoura douradas comuns, enxada/calça de diamante
+/// incomuns, moldes silêncio/corado e maçã encantada raros. Sem
+/// bússola de recuperação: o item não existe no registro (pendência
+/// registrada, não falsificada com outro item).
 pub fn saque(seed: u64, pos: IVec3, items: &ItemRegistry) -> Vec<ItemStack> {
     let h = hash_region(seed, (pos.x, pos.z), 0xf871);
     let mut botas = ItemStack::new(items, ITEM_IRON_BOOTS, 1);
     botas
         .enchants
         .set(crate::enchant::Enchantment::PassoVelado, 1 + (h % 3) as u8);
-    vec![
+    let mut saque = vec![
         botas,
         ItemStack::new(items, FRAGMENTO, 1 + ((h >> 8) % 3) as u8),
-        ItemStack::new(items, ITEM_DIAMOND, 2 + ((h >> 16) % 4) as u8),
-        ItemStack::new(items, ITEM_GOLDEN_APPLE, 2),
-    ]
+    ];
+    const TABELA: &[(ItemId, u64, u8, u8)] = &[
+        (ITEM_DIAMOND, 20, 2, 5),
+        (ITEM_GOLDEN_APPLE, 16, 1, 2),
+        (ITEM_GOLDEN_CARROT, 14, 2, 4),
+        (FRAGMENTO, 10, 1, 2),
+        (ITEM_DIAMOND_HOE, 8, 1, 1),
+        (ITEM_DIAMOND_LEGGINGS, 6, 1, 1),
+        (ITEM_TRIM_WARD, 5, 1, 1),
+        (ITEM_TRIM_SILENCE, 3, 1, 1),
+        (ITEM_ENCHANTED_GOLDEN_APPLE, 2, 1, 1),
+    ];
+    let total: u64 = TABELA.iter().map(|t| t.1).sum();
+    let mut estado = h;
+    let mut proximo = move || {
+        estado = estado.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = estado;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    for _ in 0..4 {
+        let mut r = proximo() % total;
+        let (item, _, min, max) = TABELA
+            .iter()
+            .find(|t| {
+                if r < t.1 {
+                    true
+                } else {
+                    r -= t.1;
+                    false
+                }
+            })
+            .copied()
+            .unwrap();
+        let n = min + (proximo() % u64::from(max - min + 1)) as u8;
+        if let Some(e) = saque.iter_mut().find(|e| e.item == item) {
+            e.count = e.count.saturating_add(n);
+        } else {
+            saque.push(ItemStack::new(items, item, n));
+        }
+    }
+    saque
 }

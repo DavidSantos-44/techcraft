@@ -862,7 +862,8 @@ mod projectile_persistence_app_tests{
         settle(&mut reopened);assert_eq!(arrows(&reopened),1);
         assert_eq!(reopened.drops.iter().find(|d|d.stack.item==ITEM_ARROW).unwrap().pos,expected_drop);
         reopened.current_world=Some(entry.clone());assert!(reopened.save_game(),"{}",reopened.error_message);
-        assert_eq!(save_version_of(&std::fs::read(&path).unwrap()),Some(70));
+        // MSR1 (qa-masmorra) pode ser o envelope externo; vale a interna.
+        assert_eq!(crate::save::game_from_bytes(&std::fs::read(&path).unwrap()).unwrap().versao,70);
         reopened.load_save_in_preview_scope(&path,None).unwrap();reopened.eco=None;
         for _ in 0..8{reopened.tick_scoped_redstone(0.05);reopened.tick_projectiles(0.05,false);}
         assert_eq!(arrows(&reopened),1);assert!(reopened.world.dispensers.inventories[&p].slots[0].is_none());
@@ -877,13 +878,13 @@ mod projectile_persistence_app_tests{
         assert_eq!(crate::eggs::hatch_count(egg.egg_roll),1);assert_eq!(egg.origin,ProjectileOrigin::Dispenser{pos:egg_at});
         reopened.tick_projectiles(0.05,false);let mid=reopened.endgame.projectiles[0];
         reopened.current_world=Some(entry.clone());assert!(reopened.save_game(),"{}",reopened.error_message);
-        assert_eq!(save_version_of(&std::fs::read(&path).unwrap()),Some(78));
+        assert_eq!(crate::save::game_from_bytes(&std::fs::read(&path).unwrap()).unwrap().versao,78);
         reopened.load_save_in_preview_scope(&path,None).unwrap();reopened.eco=None;
         assert_eq!(reopened.endgame.projectiles.as_slice(),&[mid]);settle(&mut reopened);
         let chicks=|a:&App|a.mobs.iter().filter(|m|m.kind==MobKind::Chicken).count();
         assert_eq!(chicks(&reopened),1);assert!(reopened.drops.iter().all(|d|d.stack.item!=ITEM_EGG));
         reopened.current_world=Some(entry);assert!(reopened.save_game(),"{}",reopened.error_message);
-        assert_eq!(save_version_of(&std::fs::read(&path).unwrap()),Some(70));
+        assert_eq!(crate::save::game_from_bytes(&std::fs::read(&path).unwrap()).unwrap().versao,70);
         reopened.load_save_in_preview_scope(&path,None).unwrap();reopened.eco=None;
         for _ in 0..8{reopened.tick_scoped_redstone(0.05);reopened.tick_projectiles(0.05,false);}
         assert_eq!(chicks(&reopened),1);assert_eq!(arrows(&reopened),1);
@@ -1754,7 +1755,7 @@ mod flint_dispenser_tests{
 mod arrow_pickup_app_tests{
     use super::*;
     use crate::{endgame::ProjectileOrigin,item::{ITEM_ARROW,ITEM_STICK,ItemName},
-        enchant::Enchantment,save::save_version_of};
+        enchant::Enchantment};
     #[test]
     fn dispenser_named_arrow_pulse_v98_ground_pickup_full_inventory_and_reopen(){
         let seed=98102;let mut app=App::build(AudioEngine::silent_for_test);
@@ -1793,7 +1794,10 @@ mod arrow_pickup_app_tests{
         let entry=WorldEntry{name:"QA".into(),slug:"qa-arrow-pickup-v98".into(),dir:dir.clone(),save_path:path.clone(),
             seed:None,mode:None,size_bytes:0,modified_unix:None};
         app.current_world=Some(entry.clone());assert!(app.save_game(),"{}",app.error_message);
-        let bytes=std::fs::read(&path).unwrap();assert_eq!(save_version_of(&bytes),Some(98));
+        let bytes=std::fs::read(&path).unwrap();
+        // Com qa-masmorra o envelope MSR1 pode ser o mais externo; a
+        // versao interna decodificada e a que prova o v98/v70.
+        assert_eq!(crate::save::game_from_bytes(&bytes).unwrap().versao,98);
         let settle=|a:&mut App|{
             for _ in 0..24{if a.endgame.projectiles.is_empty(){break;}a.tick_projectiles(0.05,false);}
             assert!(a.endgame.projectiles.is_empty());assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack,named);
@@ -1802,7 +1806,7 @@ mod arrow_pickup_app_tests{
         app.load_save_in_preview_scope(&path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;
         assert_eq!(app.endgame.projectiles.as_slice(),&[mid]);assert!(app.drops.is_empty());
         settle(&mut app);assert_eq!(app.drops[0].pos,expected.pos);assert_eq!(app.drops[0].stack,expected.stack);
-        assert!(app.save_game(),"{}",app.error_message);assert_eq!(save_version_of(&std::fs::read(&path).unwrap()),Some(70));
+        assert!(app.save_game(),"{}",app.error_message);assert_eq!(crate::save::game_from_bytes(&std::fs::read(&path).unwrap()).unwrap().versao,70);
         app.load_save_in_preview_scope(&path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;
         assert_eq!(app.drops.len(),1);assert_eq!(app.drops[0].stack,named);
         for _ in 0..12{
@@ -1818,7 +1822,7 @@ mod arrow_pickup_app_tests{
         }
         assert!(app.drops.is_empty());assert_eq!(app.survival.inventory.slots[0],Some(named));
         assert_eq!(app.world.dispensers.inventories[&p].slots[0],Some(named));
-        assert!(app.save_game(),"{}",app.error_message);assert_eq!(save_version_of(&std::fs::read(&path).unwrap()),Some(70));
+        assert!(app.save_game(),"{}",app.error_message);assert_eq!(crate::save::game_from_bytes(&std::fs::read(&path).unwrap()).unwrap().versao,70);
         app.load_save_in_preview_scope(&path,None).unwrap();app.current_world=Some(entry);app.eco=None;
         for _ in 0..12{app.tick_scoped_redstone(0.05);app.tick_projectiles(0.05,false);}
         assert!(app.drops.is_empty());assert!(app.endgame.projectiles.is_empty());
