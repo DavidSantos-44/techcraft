@@ -85,13 +85,23 @@ pub fn stage_scene(root:&Path)->Result<PathBuf,String>{
         w.set_block_quiet(IVec3::new(x,y,z),id);
     }}}
     for p in [IVec3::new(5,150,8),IVec3::new(10,150,8)]{w.set_block_quiet(p,COMPOSTER);w.set_block_quiet(p+IVec3::new(1,0,0),comparator_block(2,false,0));}
+    #[cfg(feature="qa-composter-lifecycle")]
+    {
+        for p in crate::composter_lifecycle::POINTS{w.set_block_quiet(p+IVec3::new(1,0,0),comparator_block(2,false,0));}
+        write_new(&dir.join("qa-compoteira-lifecycle-world.txt"),crate::composter_lifecycle::MARKER)?;
+    }
     let items=ItemRegistry::new();let mut sv=SurvivalState::new();sv.mode=GameMode::Survival;
     sv.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,32));sv.inventory.slots[1]=Some(ItemStack::new(&items,ITEM_SEEDS,64));sv.inventory.slots[2]=Some(ItemStack::new(&items,ITEM_STONE,1));
+    #[cfg(feature="qa-composter-lifecycle")]
+    {sv.inventory.slots[4]=Some(ItemStack::new(&items,crate::item::ITEM_COMPOSTER,2));sv.inventory.slots[5]=Some(ItemStack::new(&items,crate::item::ITEM_IRON_AXE,1));}
     let spawn=Vec3::new(5.5,150.,5.5);let player=PlayerSave::new(spawn,std::f32::consts::PI,0.,spawn,sv);
     let native=save::game_to_bytes(&w,Some(&player),&Default::default());let path=dir.join("mundo.dvxl");clock::persist(&root,&path,&native,&qa::Rack::default(),clock::State::default())?;
     let entry=WorldEntry{name:"QA Compoteira".into(),slug:"qa-compoteira-tempo".into(),dir:dir.clone(),save_path:path.clone(),seed:Some(qa::SEED),mode:Some(GameMode::Survival.name().to_string()),size_bytes:std::fs::metadata(&path).map_err(|e|e.to_string())?.len(),modified_unix:None};
     write_world_meta(&entry).map_err(|e|e.to_string())?;
+    #[cfg(not(feature="qa-composter-lifecycle"))]
     write_new(&dir.join("LEIA-TESTE.txt"),b"Teste duas compoteiras: torta de abobora preenche, sementes podem falhar consumindo uma. Observe o nivel, comparador e maturacao. Extraia farinha, salve e reabra. Colocacao, mineracao e funil automatico ainda nao habilitados nesta sala.\n")?;
+    #[cfg(feature="qa-composter-lifecycle")]
+    write_new(&dir.join("LEIA-TESTE.txt"),b"Teste as duas compoteiras iniciais; depois coloque outras nos dois pisos diante dos comparadores em z=11 (x=5 e 10), encha e quebre com mao vazia ou machado de ferro simples. Uma compoteira pronta devolve bloco e farinha. Salve/reabra. Funil automatico ainda nao habilitado.\n")?;
     clean.armed=false;Ok(path)
 }
 #[cfg(test)]

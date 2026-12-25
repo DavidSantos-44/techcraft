@@ -83,6 +83,8 @@ impl Rack{
             (p.z>=z&&p.z<z+crate::chunk::CHUNK_SIZE&&resident(w,p)).then_some(([p.x-x,p.y,p.z-z],s.level()))
         }).collect()
     }
+    #[cfg(feature="qa-composter-lifecycle")]
+    pub(crate) fn may_place_empty(&self,w:&World,p:IVec3)->bool{scope(w)&&w.is_resident(p)&&w.get_block(p)==crate::block::AIR&&!self.rows.contains_key(&key(p))}
     fn valid(&self,w:&World)->bool{
         scope(w)&&self.rows.len()<=LIMIT&&self.rows.iter().all(|(&k,s)|s.level()!=0&&resident(w,pos(k)))
             &&self.pending.iter().copied().eq(self.rows.iter().filter_map(|(&k,s)|(s.level()==7).then_some(k)))

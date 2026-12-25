@@ -14,7 +14,11 @@ impl App{
     pub(super) fn composter_use(&mut self,initial:bool){
         if !initial||!self.composter_scope()||self.survival.is_dead()||sneak_pressed(self.mod_keys()){return;}
         let Some(hit)=raycast(&self.world,self.player.eye(),self.player.look_dir(),4.5)else{return;};
-        if hit.id!=crate::block::COMPOSTER{return;}
+        if hit.id!=crate::block::COMPOSTER{
+            #[cfg(feature="qa-composter-lifecycle")]
+            self.composter_place_hit(hit);
+            return;
+        }
         let Some(mut rack)=self.world.qa_composter.take()else{return;};
         let before=rack.analog(&self.world,hit.block);let index=self.survival.inventory.selected;
         let mut slot=self.survival.inventory.held();
@@ -196,5 +200,88 @@ pub fn composter_runtime_process_probe()->Result<(),String>{
     if rack(&a,p)!=Some(0)||a.drops.iter().filter(|d|d.stack.item==ITEM_BONE_MEAL).count()!=1||a.composter_clock_state.is_none_or(|s|s.draws()!=11){return Err("P final reopen mismatch".into());}
     let after=std::fs::read(&path).map_err(|e|e.to_string())?;
     if save::game_from_bytes(&after).is_ok(){return Err("P ordinary reader unexpectedly accepted".into());}
-    println!("COMPOSTER_RUNTIME_PROCESS_OK actual_exe=1 rays=9 half_tick_reopened=1 two_reopens=1 levels=9 model_transitions=2 atlas_tail_exact=1 cmp8=1 unique_drop=1 ordinary_refused=1 rng11=1");Ok(())
+    println!("COMPOSTER_RUNTIME_PROCESS_OK actual_exe=1 rays=9 half_tick_reopened=1 two_reopens=1 levels=9 model_transitions=2 atlas_tail_exact=1 cmp8=1 unique_drop=1 ordinary_refused=1 rng11=1");
+    #[cfg(feature="qa-composter-lifecycle")]
+    {
+        use crate::{item::{ITEM_COMPOSTER,ITEM_IRON_AXE},block::{AIR,STONE},composter_lifecycle as life};
+        let [pa,pb]=life::POINTS;
+        if !a.composter_lifecycle_active()||a.survival.inventory.count_item(ITEM_COMPOSTER)!=2{return Err("P lifecycle stage missing".into());}
+        let floor_aim=|a:&mut App,p:IVec3,inside:bool|->Result<(),String>{
+            a.player.pos=Vec3::new(p.x as f32+0.5,150.,if inside{p.z as f32+0.5}else{p.z as f32-1.8});
+            let d=Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5)-a.player.eye();
+            a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+            let floor=p+IVec3::new(0,-1,0);if !raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).is_some_and(|h|h.block==floor&&h.id==STONE&&h.normal==IVec3::new(0,1,0)){return Err("P floor ray failed".into());}
+            a.use_right(true);Ok(())
+        };
+        a.survival.inventory.set_selected(4);floor_aim(&mut a,pa,true)?;
+        if a.world.get_block(pa)!=AIR||a.survival.inventory.count_item(ITEM_COMPOSTER)!=2{return Err("P colliding placement admitted".into());}
+        floor_aim(&mut a,pa,false)?;floor_aim(&mut a,pb,false)?;
+        if rack(&a,pa)!=Some(0)||rack(&a,pb)!=Some(0)||a.survival.inventory.count_item(ITEM_COMPOSTER)!=0{return Err("P placement not empty/debit".into());}
+        let aim=|a:&mut App,p:IVec3|{
+            a.player.pos=Vec3::new(p.x as f32+0.5,150.,p.z as f32-1.8);
+            let d=Vec3::new(p.x as f32+0.5,p.y as f32+0.6,p.z as f32)-a.player.eye();
+            a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        };
+        a.survival.inventory.set_selected(0);aim(&mut a,pa);for _ in 0..7{a.use_right(true);}
+        for _ in 0..20{a.update(0.05);}
+        if rack(&a,pa)!=Some(8){return Err("P placed composter not ready".into());}
+        let begin=|a:&mut App,p:IVec3,i:usize|{aim(a,p);a.grabbed=true;a.player.on_ground=true;a.player.in_water=false;a.player.head_in_water=false;a.player.in_lava=false;a.player.flying=false;a.player.gliding=false;a.survival.inventory.set_selected(i);a.mouse_left=true;};
+        let block_drops=|a:&App|a.drops.iter().filter(|d|d.stack.item==ITEM_COMPOSTER).count();
+        let meal_drops=|a:&App|a.drops.iter().filter(|d|d.stack.item==ITEM_BONE_MEAL).count();
+        let b=block_drops(&a);let m=meal_drops(&a);
+        // A prior bone-meal pickup may occupy the originally empty
+        // slot. Select a genuinely empty hotbar cell, as the user would.
+        let hand=a.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter().position(Option::is_none).ok_or("P empty hand missing")?;
+        begin(&mut a,pb,hand);for _ in 0..17{a.break_tick(0.05);}if rack(&a,pb)!=Some(0)||a.breaking.progress<0.9{return Err(format!("P hand admission/progress invalid: {}",a.breaking.progress));}
+        a.break_tick(0.05);if a.world.get_block(pb)!=AIR||block_drops(&a)!=b+1{return Err("P hand break mismatch".into());}
+        let axe=a.survival.inventory.slots[5].ok_or("P axe missing")?;if axe.item!=ITEM_IRON_AXE{return Err("P axe wrong".into());}
+        begin(&mut a,pa,5);a.break_tick(0.05);a.mouse_left=false;a.break_tick(0.05);
+        begin(&mut a,pa,5);for _ in 0..2{a.break_tick(0.05);}if rack(&a,pa)!=Some(8){return Err("P axe early/cancel mismatch".into());}
+        a.break_tick(0.05);if a.world.get_block(pa)!=AIR||block_drops(&a)!=b+2||meal_drops(&a)!=m+1||a.survival.inventory.slots[5].and_then(|s|s.durability)!=axe.durability.map(|v|v-1){return Err("P ready break loot/wear mismatch".into());}
+        a.mouse_left=false;a.break_tick(0.05);let expected=a.drops.clone();if !a.save_game(){return Err(a.error_message.clone());}
+        a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("composter-proof-audio.cfg"))));open(&mut a)?;
+        if a.world.get_block(pa)!=AIR||a.world.get_block(pb)!=AIR||a.drops!=expected{return Err("P lifecycle save mismatch".into());}
+        println!("COMPOSTER_LIFECYCLE_PROCESS_OK actual_placements=2 collision_refused=1 hand18=1 axe3=1 release_cancel=1 ready_loot=2 empty_loot=1 wear1=1 reopen_exact=1 designated_only=1");
+    }
+    Ok(())
+}
+
+#[cfg(feature="qa-composter-lifecycle")]
+impl App{
+    fn composter_lifecycle_active(&self)->bool{
+        self.composter_clock_state.is_some()&&self.current_world.as_ref().is_some_and(|e|self.composter_test_root.as_ref().is_some_and(|r|crate::composter_lifecycle::matches(r,&e.save_path)))
+    }
+    fn composter_place_hit(&mut self,hit:crate::raycast::RayHit){
+        if !self.composter_lifecycle_active()||hit.id!=crate::block::STONE||hit.normal!=IVec3::new(0,1,0){return;}
+        let p=hit.place_pos();let Some(mut rack)=self.world.qa_composter.take()else{return;};
+        let i=self.survival.inventory.selected;let mut slot=self.survival.inventory.held();
+        let player=self.player.aabb();let mobs=&self.mobs;
+        let placed=crate::composter_lifecycle::place(&mut rack,&mut self.world,p,&mut slot,&self.items,self.survival.mode==GameMode::Creative,|boxes|{
+            boxes.iter().all(|b|!b.intersects(player)&&mobs.iter().all(|m|!m.aabb().intersects(*b)))
+        });
+        self.world.qa_composter=Some(rack);
+        if placed{self.survival.inventory.slots[i]=slot;self.world.relight_positions(&affected_chunks(p));self.queue_affected(p);self.redstone.notify(p);self.redstone.notify_furnace_inventory(&self.world,p);self.fluids.notify(p);}
+    }
+    fn composter_mining_reset(&mut self){self.composter_mining.reset();self.breaking.reset();}
+    pub(super) fn composter_break_tick(&mut self,dt:f32){
+        if !self.mouse_left||!self.grabbed||self.ui_open||self.survival.is_dead()||!self.composter_lifecycle_active()||!dt.is_finite()||!(0.0..=0.25).contains(&dt){
+            self.composter_mining_reset();return;
+        }
+        let creative=self.survival.mode==GameMode::Creative;
+        if !creative&&(!self.player.on_ground||self.player.in_water||self.player.head_in_water||self.player.in_lava||self.player.flying||self.player.gliding||!self.survival.effects.is_empty()){
+            self.composter_mining_reset();return;
+        }
+        let Some(hit)=raycast(&self.world,self.player.eye(),self.player.look_dir(),4.5)else{self.composter_mining_reset();return;};
+        if hit.id!=crate::block::COMPOSTER||!crate::composter_lifecycle::POINTS.contains(&hit.block){self.composter_mining_reset();return;}
+        let p=hit.block;
+        let progress=if creative{1.}else{
+            let Some(v)=self.composter_mining.advance(p,self.survival.inventory.selected,self.survival.inventory.held(),&self.items,dt)else{self.composter_mining_reset();return;};v
+        };
+        self.breaking.target=Some(p);self.breaking.block=hit.id;self.breaking.progress=progress.min(1.);
+        if progress<1.{return;}
+        let Some(mut rack)=self.world.qa_composter.take()else{self.composter_mining_reset();return;};
+        let broken=crate::composter_lifecycle::break_admitted(&mut rack,&mut self.world,p,&mut self.survival,&mut self.drops,&self.items);
+        self.world.qa_composter=Some(rack);self.composter_mining_reset();
+        if broken{self.world.relight_positions(&affected_chunks(p));self.queue_affected(p);self.redstone.notify(p);self.redstone.notify_furnace_inventory(&self.world,p);self.fluids.notify(p);}
+    }
 }

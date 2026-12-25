@@ -38,6 +38,8 @@ with tempfile.TemporaryDirectory(prefix='tc-composter-process-') as tmp:
     (root/'qa-compoteira-process-proof.txt').write_bytes(b'TECHCRAFT COMPOSTER DISPOSABLE PROCESS PROOF 1\n')
     out=run([binary,'--techcraft-qa-composter-probe'],root,env)
     assert 'COMPOSTER_RUNTIME_PROCESS_OK actual_exe=1 rays=9 half_tick_reopened=1 two_reopens=1 levels=9 model_transitions=2 atlas_tail_exact=1 cmp8=1 unique_drop=1 ordinary_refused=1 rng11=1' in out
+    if '--lifecycle' in sys.argv:
+        assert 'COMPOSTER_LIFECYCLE_PROCESS_OK actual_placements=2 collision_refused=1 hand18=1 axe3=1 release_cancel=1 ready_loot=2 empty_loot=1 wear1=1 reopen_exact=1 designated_only=1' in out
     assert world.read_bytes()!=pristine and world.read_bytes()[:4]==b'CPS2' and jar.read_bytes()==goodjar
     run([binary,'--techcraft-qa-composter-probe'],root,env,False)
     print('COMPOSTER_P_REAL_PROCESS_GATE_OK checks=1 invalid_refused=7 replay_refused=1 native_cps2=1 synthetic_only=1 no_assets_packaged=1')

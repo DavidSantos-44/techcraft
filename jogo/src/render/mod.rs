@@ -2361,6 +2361,8 @@ struct App {
     composter_test_root:Option<std::path::PathBuf>,
     #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
     composter_clock_state:Option<crate::composter_clock::State>,
+    #[cfg(feature="qa-composter-lifecycle")]
+    composter_mining:crate::composter_lifecycle::Mining,
     #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
     shelf_test_root:Option<std::path::PathBuf>,
     gfx: Option<Gfx>,
@@ -2766,6 +2768,8 @@ impl App {
             },
             #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
             composter_clock_state:None,
+            #[cfg(feature="qa-composter-lifecycle")]
+            composter_mining:Default::default(),
             #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
             shelf_test_root:{
                 #[cfg(feature="qa-chiseled-bookshelf-runtime")]
@@ -5146,7 +5150,11 @@ impl App {
 
     fn break_tick(&mut self, dt: f32) {
         #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
-        if self.world.qa_composter.is_some(){return;}
+        if self.world.qa_composter.is_some(){
+            #[cfg(feature="qa-composter-lifecycle")]
+            self.composter_break_tick(dt);
+            return;
+        }
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if self.world.qa_shelf.is_some(){return;}
         #[cfg(feature="qa-player-snowball-runtime")]
@@ -11957,6 +11965,8 @@ impl App {
                 self.farm_acc = 0.0;
                 #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
                 {self.composter_clock_state=loaded_composter_clock;}
+                #[cfg(feature="qa-composter-lifecycle")]
+                {self.composter_mining.reset();}
                 self.eating=crate::eating::EatingUse::default(); // sessão nova; cooldown não é salvo
                 self.base_seed = loaded.base_seed;
                 // Um save guarda o ponto de renascer do jogador, que
