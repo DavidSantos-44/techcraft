@@ -187,3 +187,8 @@ A medição original do PR em Vulkan por software mostrou custo maior nos
 três LODs, especialmente próximo (3,92→16,03 ms). Isso não é medição
 no Acer; a meta de 180 FPS no jogo inteiro ainda precisa de evidência.
 As otimizações futuras devem preservar o visual aprovado.
+
+### Geral 51 — aprovação visual de David em 25/12/2026, 20h17 BRT
+- Funis nativos: saída lateral para baú duplo, cinco espaços (recolhimento, alavanca, salvamento) e automação de fornalha por três faces. Todo o pacote foi aprovado na tela de David. A cadeia nativa comum inclui a composteira previamente aprovada.
+- Perfil desktop `main-consolidada` incorpora `qa-common-hopper-drops` (mesma cadeia de recursos da prévia 51 aprovada). O perfil histórico `main-consolidada-g50-reference` conserva o leitor anterior para testes de compatibilidade.
+- Fonte testada `11ca0cfde22300149300be7567387f3752d08ebb`, [workflow completo](https://github.com/DavidSantos-44/techcraft/actions/runs/51858244399), [pacote aprovado](https://github.com/DavidSantos-44/techcraft/actions/runs/51858244399/artifacts/17878565561). A promoção depende de validação da composição exata do perfil desktop. Geral 52/53 continuam candidatas separadas, não fazem parte desta promoção.

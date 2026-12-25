@@ -77,7 +77,9 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 [features]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
-main-consolidada = [
+main-consolidada = ["main-consolidada-g50-reference", "qa-common-hopper-drops"]
+# Prior exact desktop feature cohort for older-reader and atlas regressions.
+main-consolidada-g50-reference = [
     "render", "audio", "qa-end-native", "qa-cat-arena",
     "experimental-end-new-world", "experimental-natural-springs", "experimental-mesh-sections-app", "qa-entity-face-array",
     "qa-f3-region-cache", "qa-hud-scratch", "experimental-jukebox-audio", "experimental-jukebox-loot",
@@ -104,7 +106,7 @@ qa-end-local-sky = ["qa-end-chorus-runtime", "render"]
 qa-end-panorama = ["qa-end-local-sky"]
 qa-end-normal-world = ["qa-end-panorama"]
 qa-composter-core = []
-# Internal native ordinary-world carrier; not enrolled in the desktop profile.
+# Native ordinary-world carrier, enrolled in the approved G51 desktop profile.
 qa-composter-common-native = ["qa-composter-core"]
 qa-composter-common-shape = ["qa-composter-common-native"]
 qa-composter-common-mesh = ["qa-composter-common-shape", "qa-composter-local-catalog"]
