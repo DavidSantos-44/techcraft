@@ -1,7 +1,32 @@
-# TechCraft — auditoria da consolidação (25/12)
+# TechCraft — relatório final da consolidação (25/12/2026)
 
-Este documento distingue código integrado, disponibilização em mundo comum,
+**Resultado:** main consolidada e confirmada no GitHub em 25/12/2026.
+O código consolidado foi validado no commit
+[`1c316f5a33b9c109877f6aa7f7a80692172d9411`](https://github.com/DavidSantos-44/techcraft/commit/1c316f5a33b9c109877f6aa7f7a80692172d9411),
+árvore `099836ac6cf13a71561cc511b8394ffd5b37c06b`. O avanço foi
+fast-forward, 88 commits à frente e zero atrás, sem reescrever a main.
+Este relatório é uma atualização documental posterior dessa árvore de código.
+
+O documento distingue código integrado, disponibilização em mundo comum,
 aceite visual e medição técnica. Não é uma declaração de jogo completo.
+
+## Validação final
+
+- [Execução de validação 51820130110](https://github.com/DavidSantos-44/techcraft/actions/runs/51820130110):
+  os três jobs concluíram com sucesso (Linux, Windows, build/boot Windows).
+- Linux: 3.414 resultados de testes passando, 0 falhas, 95 ignorados nas
+  diversas configurações, inclusive GPU/software Umbra. Windows: 3.412
+  resultados passando, 0 falhas, 95 ignorados. São somas de execuções
+  sobre perfis que se sobrepõem, não milhares de funcionalidades distintas.
+- Build real do executável Windows e primeiro frame apresentado sem recursos
+  Java locais, sem tela branca. Preservação do leitor histórico/fixtures
+  e suites no perfil sem flags desktop.
+- A percepção visual e FPS na GTX 1650 de David continuam dependentes da
+  tela/medição no Acer. A validação técnica não foi tratada como novo aceite.
+- Main não contém as features de geração Java procedural G47/G48/G49
+  (`qa-end-java-runtime`, `qa-end-small-islands`, `qa-end-long-view`,
+  `qa-end-chorus-runtime` estão ausentes). Nenhuma prévia reprovada foi
+  promovida, nenhum save pessoal manipulado, nenhuma tag/release publicada.
 
 ## Base e fronteiras
 - Main de partida: `6f4263fa` (15/12). A Geral 46 `0c5bed36` é descendente
@@ -13,8 +38,8 @@ aceite visual e medição técnica. Não é uma declaração de jogo completo.
   David em 25/12 às 13:21 BRT. Base antiga G25; portou-se o trabalho para a
   base G46, não se substituiu a renderização e o save posteriores.
 - Geral 48 do End: enviada após reprovação da G47, novamente reprovada
-  por David às 13:41. R2 separada em validação; não faz parte desta base.
-  Coro G49 ainda técnico.
+  por David às 13:41. R2 também reprovada às 14:21 BRT; não faz parte desta base.
+  G49 (coro natural e raio ampliado, solicitado às 14:22) está isolada, em validação.
 
 ## Perfil de uso
 `cargo build --locked --release --no-default-features --features main-consolidada`
@@ -57,8 +82,7 @@ biblioteca/testes de núcleo.
   cidades continuam em desenvolvimento.
 - Multiplayer está fora do escopo por decisão de David.
 
-A lista final da main e os itens faltantes serão confirmados contra o hash
-publicado e resultados dos testes, não inferidos de uma branch local.
+A ref main e o hash acima foram confirmados remotamente; as pendências abaixo não foram declaradas prontas por estarem presentes num ramo de QA.
 
 A correção da bancada de modelos passou a validar a camada realmente
 registrada e o pixel procedural visível, além de proporções das duas
@@ -72,13 +96,13 @@ pacotes.
 
 | Frente | Ainda falta / limite atual |
 |---|---|
-| End | G47/G48 rejeitadas na tela: distribuição, percepção de vazios, cidades/navios e geração integrada. G48 R2 isolada, névoa/densidade medidas sem assumir aceite; coro G49 ainda sem registro e ciclo normal. Preservar dragão, élitros, shulker e moldura já aprovados. |
+| End | G47/G48 rejeitadas na tela: distribuição, percepção de vazios, cidades/navios e geração integrada. G48 R2 reprovada; G49 isolada inclui geração de coro natural, geometria, textura madura e raio aumentado de 6 para 12 no preset Bonito. Prova local de campo e save passou; gate cruzado/pacote e aprovação visual pendentes. Crescimento/suporte ainda não completos. Preservar dragão, élitros, shulker e moldura já aprovados. |
 | Overworld | Auditoria de cavernas profundas em ardósia, aquíferos, copas de acácia e suporte de árvores na neve em múltiplas seeds; distribuição/variantes de biomas, geografia e estrutura não equivalem a uma reprodução integral do Java. |
 | Nether | Geração/loot/registros de fortalezas, bastião, biomas e fauna infernal; completar e validar variantes naturais, portais e progressão cruzada sem recompensas duplicadas. |
 | Estruturas / vilas | Mansão/saqueadores/invasão, monumento/guardião e condutor, masmorras/geradores, aldeia zumbi e comerciante: completar comportamento, geração normal quando ainda em QA, loot/profissões, trajetos e estrutura específica. |
 | Fauna | Promover morcego, endermite, trela de lhama e novos fluxos aprovados à geração/estado nativo comum com identidade e save corretos. Cobrir papagaio, jaguatirica, burro/mula, cavalos esqueleto/zumbi e outras variantes que ainda não foram portadas; evitar duplicar gato/cavalo já existentes. |
 | Arte | Modelos e animações dos demais mobs, variantes de lobo sobre o modelo aprovado sem perder peles, retratos/itens raros, partículas, iluminação e ambience. Texturas locais já aprovadas não serão substituídas por aproximações genéricas. Sem assets de terceiros incluídos. |
-| Armazenamento e estações | Port normal dos fluxos privados aprovados (compoteira/funis, estante, cortador, rebolo, bússola, golem, menu comerciante), compatibilidade de inventários e save, ação completa por redstone e continuidade em chunks não carregados. |
+| Armazenamento e estações | Port normal dos fluxos privados aprovados (compoteira/funis, estante, cortador, rebolo, bússola, golem, menu comerciante); compoteira manual já em branch independente com nove estados, colisão, comparador e dois reopens nativos em teste local. Ainda precisa da automação normal completa e validação; compatibilidade de inventários e save, ação completa por redstone e continuidade em chunks não carregados. |
 | Navegação | Bússola de recuperação aprovada na sala assinada: registrar receita, alvo de morte e fragmentos de eco no mundo normal. Mapa/cartografia real e persistência do map ID/raster, sem mapa de fortaleza inventado. |
 | Combate e progressão | Camadas de efeitos/encantamentos, encantamentos de tridente e de pesca, componentes e desgaste, fluxo de XP, livro de receitas, avanços, bosses, relight, redes de redstone e interações com recipientes: completar cobertura, sem tratar testes técnicos como aprovação visual. |
 | Performance | Validar 180 FPS e frame times no Acer em cenas comparáveis, mesma resolução, seed, rota, raio 6 e Bonito. Otimizar streaming, meshing, relight, culling, desenho de entidades e alocação sem redução de qualidade. O comparador executado pelo David não forneceu números confirmados. |
@@ -109,3 +133,21 @@ substituir o solver de céu; marca snapshots alterados para remesh.
 O replay conserva a igualdade de luz final e de cada snapshot,
 meshes e hashes nas duas seeds e três ordens. Nenhuma alegação de
 FPS no Acer decorre desse teste.
+
+
+## Próximas prioridades
+
+1. Fechar a aparência do End conforme as referências de David (campo de
+   coro, ilhas maiores e menores em conjunto, horizonte ampliado, torres,
+   pontes e navios). O pacote será entregue apenas após validação e manterá
+   o End reprovado isolado da main.
+2. Promover as funcionalidades aprovadas que ainda exigem salas assinadas
+   para mundos normais, preservando os formatos de save e a compatibilidade.
+3. Preencher lacunas de fauna, estruturas, cartografia, encantamentos e
+   progressão; não duplicar sistemas nativos que já existem.
+4. Medir e otimizar no hardware-alvo com a mesma configuração visual,
+   incluindo o impacto específico da distância pedida no End.
+
+O desenvolvimento continua em branches separadas sem esperar por novos
+testes do David. A main validada serve como referência estável; a próxima
+consolidação exigirá validação e os aceites cabíveis.
