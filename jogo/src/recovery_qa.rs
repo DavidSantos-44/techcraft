@@ -27,8 +27,8 @@ pub fn item_defs()->[ItemDef;2]{[
     ItemDef{id:ECHO,name:ECHO_NAME,max_stack:64,places:None,tool:None,armor:None,food:None,color:[0.12,0.46,0.46],tile:echo_tile()}
 ]}
 pub fn recipe()->Recipe{
-    let echo=Some(ECHO);
-    Recipe::shaped(COMPASS_NAME,&[&[echo;3],&[echo,Some(ITEM_COMPASS),echo],&[echo;3]],COMPASS,1)
+    let mut pattern=vec![Some(ECHO);9];pattern[4]=Some(ITEM_COMPASS);
+    Recipe{name:COMPASS_NAME,pattern,width:3,height:3,ingredients:Vec::new(),output:COMPASS,output_count:1,initial_planks:None}
 }
 fn markers(root:&Path)->bool{
     std::fs::read(root.join(ROOT_FILE)).ok().as_deref()==Some(ROOT_MARKER.as_bytes())
