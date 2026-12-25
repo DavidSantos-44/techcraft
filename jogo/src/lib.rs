@@ -327,6 +327,8 @@ pub mod composter_rack;
 pub mod composter_world_rack;
 #[cfg(feature="qa-composter-world-clock")]
 pub mod composter_world_clock;
+#[cfg(feature="qa-composter-world-file")]
+pub mod composter_world_file;
 
 #[cfg(feature="qa-composter-shape")]
 pub mod composter_shape;
