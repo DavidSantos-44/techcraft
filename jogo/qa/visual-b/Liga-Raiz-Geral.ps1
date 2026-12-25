@@ -10,6 +10,16 @@ function Geral-Real([string]$path,[bool]$directory) {
     if($item.PSIsContainer -ne $directory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Raiz geral: arquivo ou pasta não real.'}
     return $item.FullName
 }
+# Keep selected-mode hashes in one place: markers, selector and process agree.
+function Geral-ModeHash($m,[string]$mode,[switch]$Stonecutter){
+    if($Stonecutter){return $m.sha256_stonecutter}
+    if($mode -ceq 'T' -and $null -ne $m.PSObject.Properties['sha256_qa']){return $m.sha256_qa}
+    if($m.tipo -ceq 'previa-geral-38' -and $mode -cin @('S','M-A','M-B')){
+        if($null -eq $m.PSObject.Properties['sha256_perf']){throw 'Geral38 sem companion de desempenho.'}
+        return $m.sha256_perf
+    }
+    return $m.sha256
+}
 function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]$Stonecutter) {
     $package=Geral-Real $package $true
     $exe=Geral-Real $exe $false
@@ -21,6 +31,8 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
         throw 'Raiz geral: manifesto inválido.'
     }
     $hasQA=$null -ne $m.PSObject.Properties['sha256_qa']
+    $hasPerf=$null -ne $m.PSObject.Properties['sha256_perf']
+    if($hasPerf -and ($version -ne 38 -or $m.sha256_perf -isnot [string] -or $m.sha256_perf -notmatch '^[0-9a-f]{64}$' -or $m.sha256_perf -ieq $m.sha256 -or ($hasQA -and $m.sha256_perf -ieq $m.sha256_qa))){throw 'Identidade companion Geral38 inválida.'}
     if($version -cin @(28,29,30,31,32) -and -not $hasQA){throw 'Geral 28/29/30/31 exige identidade dual.'}
     if($null -ne $m.PSObject.Properties['qa_golem_repair'] -and ($version -cnotin @(29,30,31,32) -or -not $hasQA -or $m.qa_golem_repair -isnot [bool] -or -not $m.qa_golem_repair)){throw 'Geral29 golem capability inválida.'}
     if($null -ne $m.PSObject.Properties['qa_omen_app'] -and ($version -cnotin @(30,31,32) -or -not $hasQA -or $m.qa_omen_app -isnot [bool] -or -not $m.qa_omen_app)){throw 'Geral30 agouro capability inválida.'}
@@ -35,17 +47,20 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
     if($hasTrialVisual -ne $hasTrialVisualHash -or ($hasTrialVisual -and ($version -ne 32 -or -not $hasQA -or $m.qa_omen_app -ne $true -or $m.qa_trial_visual14 -isnot [bool] -or -not $m.qa_trial_visual14 -or $m.trial_visual_manifest_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral32 TrialVisual capability inválida.'}
     $hasBitset=$null -ne $m.PSObject.Properties['qa_mesh_bitset_ab']
     $hasBitsetHash=$null -ne $m.PSObject.Properties['malha_bitset_helper_sha256']
-    if($hasBitset -ne $hasBitsetHash -or ($hasBitset -and ($version -cnotin @(31,32) -or -not $hasQA -or $m.qa_mesh_bitset_ab -isnot [bool] -or -not $m.qa_mesh_bitset_ab -or $m.malha_bitset_helper_sha256 -notmatch '^[0-9a-f]{64}$' -or $m.malha_preparador_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral31 bitset capability inválida.'}
+    if($hasBitset -ne $hasBitsetHash -or ($hasBitset -and ((-not (($version -cin @(31,32) -and $hasQA) -or ($version -eq 38 -and $hasPerf))) -or $m.qa_mesh_bitset_ab -isnot [bool] -or -not $m.qa_mesh_bitset_ab -or $m.malha_bitset_helper_sha256 -notmatch '^[0-9a-f]{64}$' -or $m.malha_preparador_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral31 bitset capability inválida.'}
+    $hasMap=$null -ne $m.PSObject.Properties['qa_connectivity_map_ab']
+    $hasMapHash=$null -ne $m.PSObject.Properties['malha_map_helper_sha256']
+    if($hasMap -ne $hasMapHash -or ($hasMap -and ((-not (($version -eq 31 -and $hasQA) -or ($version -eq 37 -and -not $hasQA -and -not $hasBitset) -or ($version -eq 38 -and $hasPerf))) -or $m.qa_connectivity_map_ab -isnot [bool] -or -not $m.qa_connectivity_map_ab -or $m.malha_map_helper_sha256 -notmatch '^[0-9a-f]{64}$' -or $m.malha_preparador_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Connectivity map capability inválida.'}
     if($hasQA -and ($m.sha256_qa -notmatch '^[0-9a-f]{64}$' -or $m.sha256_qa -ieq $m.sha256)){throw 'Raiz geral: manifesto dual inválido.'}
     $hasSTC=$null -ne $m.PSObject.Properties['sha256_stonecutter']
     if($hasSTC -and ($version -cnotin @(29,30,31,32) -or -not $hasQA -or $m.sha256_stonecutter -notmatch '^[0-9a-f]{64}$' -or $m.sha256_stonecutter -ieq $m.sha256 -or $m.sha256_stonecutter -ieq $m.sha256_qa)){throw 'Raiz geral: identidade Cortador inválida.'}
     if($Stonecutter -and ($mode -cne 'T' -or -not $hasSTC)){throw 'Cortador exige perfil opcional Geral29 declarado.'}
-    $hash=if($Stonecutter){$m.sha256_stonecutter}elseif($mode -ceq 'T' -and $hasQA){$m.sha256_qa}else{$m.sha256}
+    $hash=Geral-ModeHash $m $mode -Stonecutter:$Stonecutter
     if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $hash){throw 'Raiz geral: executável diferente do manifesto.'}
     return $m
 }
-# O argumento legado é sempre o executável normal. Só T escolhe o
-# binário separado e só quando seu hash foi declarado explicitamente.
+# O argumento é sempre o executável normal. T legado ou S/M da G38
+# escolhem outro binário somente com hash explicitamente declarado.
 function Select-GeralExecutable([string]$package,[string]$exe,[string]$mode,[switch]$Stonecutter) {
     $m=Geral-Manifest $package $exe
     if($Stonecutter){
@@ -53,6 +68,13 @@ function Select-GeralExecutable([string]$package,[string]$exe,[string]$mode,[swi
         $name=if([IO.Path]::GetExtension($exe) -ieq '.exe'){'TechCraft-Stonecutter.exe'}else{'TechCraft-Stonecutter'}
         $selected=Geral-Real (Join-Path $package $name) $false
         $null=Geral-Manifest $package $selected 'T' -Stonecutter
+        return $selected
+    }
+    if($m.tipo -ceq 'previa-geral-38' -and $mode -cin @('S','M-A','M-B')){
+        if($null -eq $m.PSObject.Properties['sha256_perf']){throw 'Geral38 sem companion de desempenho.'}
+        $name=if([IO.Path]::GetExtension($exe) -ieq '.exe'){'TechCraft-Perf.exe'}else{'TechCraft-Perf'}
+        $selected=Geral-Real (Join-Path $package $name) $false
+        $null=Geral-Manifest $package $selected $mode
         return $selected
     }
     if($mode -ceq 'T' -and $null -ne $m.PSObject.Properties['sha256_qa']){
@@ -99,7 +121,7 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
     $root=Geral-Real $root $true
     $selected=Select-GeralExecutable $package $exe $mode -Stonecutter:$Stonecutter
     $m=Geral-Manifest $package $selected $mode -Stonecutter:$Stonecutter
-    $hash=if($Stonecutter){$m.sha256_stonecutter}elseif($mode -ceq 'T' -and $null -ne $m.PSObject.Properties['sha256_qa']){$m.sha256_qa}else{$m.sha256}
+    $hash=Geral-ModeHash $m $mode -Stonecutter:$Stonecutter
     $relative=if($Stonecutter){if($mode -cne 'T'){throw 'Cortador exige T.'};'qa-cortador-pedra'}else{switch -CaseSensitive ($mode) {
         'T' {'qa-end-nativo'}
         'N' {'mundo-livre'}

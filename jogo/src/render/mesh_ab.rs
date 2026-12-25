@@ -141,6 +141,8 @@ impl Probe {
         if let Some(gfx)=&app.gfx{let _=writeln!(out,"{}",gfx.qa_gpu_identity);}
         #[cfg(feature="qa-mesh-ordered-bitset")]
         let _=writeln!(out,"mesh_bitset={}",crate::launch_root::authenticated_mesh_bitset_scope() as u8);
+        #[cfg(feature="qa-connectivity-map-retention")]
+        let _=writeln!(out,"connectivity_map={}",crate::launch_root::authenticated_connectivity_map_scope() as u8);
         let _=writeln!(out,"faces_array={}",crate::mob_model::part_faces_direct_array() as u8);
         let _=writeln!(out,"hud_exato={}",crate::perf::hud_exact_runtime_enabled() as u8);
         #[cfg(feature="qa-visible-index-queue")]

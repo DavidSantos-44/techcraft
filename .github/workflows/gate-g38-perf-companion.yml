@@ -1,0 +1,83 @@
+name: G38 QA optional authenticated performance companion
+on:
+  push:
+    branches: ['dot/qa-g38-perf-companion']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  PERF_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-native-end-procedural,qa-local-log-ends,qa-mesh-ordered-bitset,qa-connectivity-map-retention,qa-g38-perf-companion'
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Companion, normal, feature-off and older identities
+        run: |
+          $o=@(cargo +stable test --locked --no-default-features --features qa-g38-perf-companion --lib geral38_perf_companion_identity -- --nocapture)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'G38_PERF_IDENTITY_OK companion=1 astra=0 perf_modes=3 normal_modes=0 mutual_refused=1 invalid_manifest=7 hash_separated=1')){throw 'Companion profiles'}
+          $o=@(cargo +stable test --locked --no-default-features --features 'qa-camaras,qa-cidade-ancestral' --lib geral38_perf_companion_identity -- --nocapture)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'G38_PERF_IDENTITY_OK companion=0 astra=1 perf_modes=0 normal_modes=2 mutual_refused=1 invalid_manifest=7 hash_separated=1')){throw 'Promoted normal profiles'}
+          $o=@(cargo +stable test --locked --no-default-features --lib geral38_perf_companion_identity -- --nocapture)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'G38_PERF_IDENTITY_OK companion=0 astra=0 perf_modes=0 normal_modes=0 mutual_refused=1 invalid_manifest=7 hash_separated=1')){throw 'Feature off'}
+          $o=@(cargo +stable test --locked --no-default-features --features 'qa-connectivity-map-retention,qa-mesh-ordered-bitset' --lib connectivity_map_ -- --nocapture)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'CONNECTIVITY_MAP_SCOPE_TEST_OK feature=1 mutual_refused=1 legacy=1 marker=1 capability=1') -or -not($o -cmatch 'CONNECTIVITY_MAP_G37_IDENTITY_OK feature=1 astra=0 dedicated=1 modes_refused=4')){throw 'Legacy G31/G37'}
+          $o=@(cargo +stable test --locked --no-default-features --features 'qa-connectivity-map-retention,qa-mesh-ordered-bitset' --lib ordered_bitset_scope_exact -- --nocapture)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'MESH_BITSET_SCOPE_TEST_OK feature=1 invalid=10 baseline=1')){throw 'Legacy bitset'}
+  process:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse scripts before build
+        run: |
+          foreach($script in @('Liga-Raiz-Geral.ps1','Jogar-Malha-Mapa-AB.ps1','Jogar-Malha-AB.ps1','Jogar-Malha-Bitset-AB.ps1','testa-g38-perf-companion-processo.ps1')){
+            $tokens=$null;$errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path ./qa/visual-b $script)).Path,[ref]$tokens,[ref]$errors)
+            if($errors.Count -ne 0){$errors|Format-List|Out-String|Write-Output;throw "Parse failed: $script"}
+          }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Real promoted identity and complete non-Astra companion
+        run: |
+          cargo +stable build --locked --no-default-features --features 'qa-camaras,qa-cidade-ancestral' --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Promoted identity build'}
+          $normal=Join-Path $env:RUNNER_TEMP 'G38-normal-proof.exe'
+          Copy-Item -LiteralPath ./target/debug/jogo-voxel-david.exe -Destination $normal
+          cargo +stable build --locked --features $env:PERF_FEATURES --bin jogo-voxel-david --example dot_qa_malha_ab
+          if($LASTEXITCODE -ne 0){throw 'Companion executable build'}
+          ./qa/visual-b/testa-g38-perf-companion-processo.ps1 -NormalExe $normal -PerfExe (Resolve-Path ./target/debug/jogo-voxel-david.exe) -SceneExe (Resolve-Path ./target/debug/examples/dot_qa_malha_ab.exe)

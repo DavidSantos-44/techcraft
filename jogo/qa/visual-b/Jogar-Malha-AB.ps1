@@ -33,10 +33,15 @@ try {
         if((Split-Path -Parent $file) -ine $package){throw 'Use os executaveis do mesmo pacote geral.'}
     }
     if([IO.Path]::GetExtension($jar) -ine '.jar'){throw 'Referencia Java invalida.'}
+    $runExe=$exe
     if(-not $PrepararSemAbrir){
         $manifest=Geral-Manifest $package $exe
+        $runExe=Select-GeralExecutable $package $exe 'M-B'
         Assert-GeralHelper $package (Join-Path $package "Jogar-Malha-AB.ps1") 'malha_helper_sha256' $manifest
         Assert-GeralHelper $package $scene 'malha_preparador_sha256' $manifest
+    }elseif(Test-Path -LiteralPath (Join-Path $package 'previa-manifesto.json') -PathType Leaf){
+        $prepManifest=Get-Content -LiteralPath (Join-Path $package 'previa-manifesto.json') -Raw|ConvertFrom-Json
+        if($prepManifest.tipo -ceq 'previa-geral-38'){$runExe=Select-GeralExecutable $package $exe 'M-B'}
     }
     $pair=Join-Path $package ('malha-ab-'+[Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $pair | Out-Null
@@ -63,7 +68,7 @@ try {
     }
     $save=@($filesA | Where-Object Name -eq 'mundo.dvxl')
     if($save.Count -ne 1){throw 'Bancada exige um unico save.'}
-    $exeSha=(Get-FileHash -LiteralPath $exe).Hash
+    $exeSha=(Get-FileHash -LiteralPath $runExe).Hash
     $javaSha=(Get-FileHash -LiteralPath $jar).Hash
     @(("save_inicial_sha256="+(Get-FileHash -LiteralPath $save[0].FullName).Hash),
       ("exe_sha256="+$exeSha),
@@ -88,7 +93,7 @@ try {
     $env:TECHCRAFT_UPDATE_URL='off'
     $order=if($PrimeiroB){@('B','A')}else{@('A','B')}
     foreach($mode in $order) {
-        if((Get-FileHash -LiteralPath $exe).Hash -cne $exeSha -or
+        if((Get-FileHash -LiteralPath $runExe).Hash -cne $exeSha -or
            (Get-FileHash -LiteralPath $jar).Hash -cne $javaSha){throw 'Executavel ou Java mudou entre A e B.'}
         $root=Join-Path $pair $mode
         $env:TECHCRAFT_QA_MALHA_AB_ROOT=$root

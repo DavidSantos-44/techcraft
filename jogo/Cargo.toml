@@ -50,6 +50,9 @@ path = "examples/dot_qa_jukebox_local_discovery.rs"
 required-features = ["qa-jukebox-local-discovery"]
 
 [features]
+qa-connectivity-map-retention = []
+# Separate G38 QA binary only: never starts standalone or N/T.
+qa-g38-perf-companion = ["qa-connectivity-map-retention","qa-mesh-ordered-bitset"]
 qa-mesh-ordered-bitset = []
 qa-loom-core = []
 qa-chiseled-bookshelf-core = []

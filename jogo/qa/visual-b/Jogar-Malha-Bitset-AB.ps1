@@ -34,7 +34,8 @@ try {
     }
     if([IO.Path]::GetExtension($jar) -ine '.jar'){throw 'Referencia Java invalida.'}
     $manifest=Geral-Manifest $package $exe
-        if($manifest.tipo -cnotin @('previa-geral-31','previa-geral-32') -or $manifest.qa_mesh_bitset_ab -isnot [bool] -or -not $manifest.qa_mesh_bitset_ab){throw 'B0/B1 exige capability Geral31.'}
+    $runExe=Select-GeralExecutable $package $exe 'M-B'
+        if($manifest.tipo -cnotin @('previa-geral-31','previa-geral-32','previa-geral-38') -or $manifest.qa_mesh_bitset_ab -isnot [bool] -or -not $manifest.qa_mesh_bitset_ab){throw 'B0/B1 exige capability Geral31.'}
         Assert-GeralHelper $package (Join-Path $package "Jogar-Malha-Bitset-AB.ps1") 'malha_bitset_helper_sha256' $manifest
         Assert-GeralHelper $package $scene 'malha_preparador_sha256' $manifest
     $pair0=Join-Path $package ('malha-ab-'+[Guid]::NewGuid().ToString('N'))
@@ -63,7 +64,7 @@ try {
     }
     $save=@($filesA | Where-Object Name -eq 'mundo.dvxl')
     if($save.Count -ne 1){throw 'Bancada exige um unico save.'}
-    $exeSha=(Get-FileHash -LiteralPath $exe).Hash
+    $exeSha=(Get-FileHash -LiteralPath $runExe).Hash
     $javaSha=(Get-FileHash -LiteralPath $jar).Hash
     foreach($parent in @($pair0,$pair1)) { @(("save_inicial_sha256="+(Get-FileHash -LiteralPath $save[0].FullName).Hash),
       ("exe_sha256="+$exeSha),
@@ -89,7 +90,7 @@ try {
     $env:TECHCRAFT_UPDATE_URL='off'
     $order=if($PrimeiroB){@('B','A')}else{@('A','B')}
     foreach($mode in $order) {
-        if((Get-FileHash -LiteralPath $exe).Hash -cne $exeSha -or
+        if((Get-FileHash -LiteralPath $runExe).Hash -cne $exeSha -or
            (Get-FileHash -LiteralPath $jar).Hash -cne $javaSha){throw 'Executavel ou Java mudou entre A e B.'}
         $root=if($mode -ceq 'A'){$a}else{$b}
         $env:TECHCRAFT_QA_MALHA_AB_ROOT=$root
