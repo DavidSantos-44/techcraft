@@ -150,3 +150,17 @@ amostras a 102 computações, máximo nove por chunk, resultados idênticos.
 Valores terminais saturados/NaN pulam os vizinhos sem mudar semântica.
 Ainda falta o restante do NoiseRouter/interpolação vertical, carimbo
 de terreno e integração à geração normal do End.
+
+## Terreno-base Java do End: colunas e grade de chunks
+Old blended noise legado, 40 octaves Perlin, escalas/fatores do End,
+slide vertical e interpolação de densidade implementados em Rust.
+Comparação direta com classes oficiais Java 1.21.1: 3.200 valores de
+blended bit-exatos e 676 colunas de 128 blocos (296 sólidas, 380 vazias,
+11.845 blocos sólidos), máscaras exatamente iguais. Sem arquivos
+originais incluídos; o CI compara hashes de saída numérica. A grade
+local 3×3×33 compartilha os 297 pontos de ruído do chunk em vez de
+33.792 chamadas independentes das suas 256 colunas, e guarda a
+ocupação numa máscara de 4 KiB; 12 chunks comparados com cada coluna.
+Isso é terreno-base, não inclui plantas, estruturas, dragão/gateways ou
+tradução vertical para o mundo existente do TechCraft. Nenhuma mudança
+ao gerador normal até a integração isolada ser concluída.
