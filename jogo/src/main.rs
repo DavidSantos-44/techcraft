@@ -137,6 +137,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-qa-bat-native-probe"{
         if let Err(e)=jogo_voxel::render::bat_native_process_probe(){eprintln!("BAT_NATIVE_PROCESS_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-endermite-native")]
+    if args.len()==1&&args[0]=="--techcraft-qa-endermite-native-probe"{
+        if let Err(e)=jogo_voxel::render::endermite_native_process_probe(){eprintln!("ENDERMITE_NATIVE_PROCESS_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-golem-created-repair")]
     if args.len()==1&&args[0]=="--techcraft-qa-golem-creation-probe"{
         if let Err(e)=jogo_voxel::render::golem_creation_process_probe(){eprintln!("GOLEM_CREATION_PROCESS_REFUSED {e}");std::process::exit(1);}return;

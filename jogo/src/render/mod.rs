@@ -828,6 +828,7 @@ struct Gfx {
     banner_atlas: Option<(wgpu::Texture, u32, u32)>,
     phantom_tile: Option<u32>,
     #[cfg(feature="qa-bat-native")] bat_tile:Option<u32>,
+    #[cfg(feature="qa-endermite-native")] endermite_tile:Option<u32>,
     #[cfg(feature = "qa-cat-arena")]
     cat_atlas: Option<crate::cat_qa::visual::atlas::CatAtlas>,
     shadow_view: wgpu::TextureView,
@@ -1169,8 +1170,10 @@ impl Gfx {
         let want_banners = !recovery_room&&std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some();
         #[cfg(feature="qa-bat-native")] let want_bat=crate::launch_root::authenticated_bat_root().is_some();
         #[cfg(not(feature="qa-bat-native"))] let want_bat=false;
+        #[cfg(feature="qa-endermite-native")] let want_endermite=crate::launch_root::authenticated_endermite_root().is_some();
+        #[cfg(not(feature="qa-endermite-native"))] let want_endermite=false;
         let available = max_layers - (sprite_atlas.uv_debug_camada + 1);
-        let reserved = available.min(u32::from(want_phantom)+u32::from(want_bat)
+        let reserved = available.min(u32::from(want_phantom)+u32::from(want_bat)+u32::from(want_endermite)
             + if want_banners { city_banner::MAX_TILES } else { 0 });
         #[cfg(feature="qa-recovery-compass-runtime")]
         if crate::recovery_qa::active()&&sprite_atlas.total_camadas()>max_layers-reserved{
@@ -1209,7 +1212,7 @@ impl Gfx {
             });
             let source = std::env::var_os("TECHCRAFT_JAVA_REF");
             let atlas = match crate::cat_qa::visual::atlas::CatAtlas::append(
-                &mut atlas_data, max_layers, banner_layers+u32::from(want_bat), opted_in, source.as_deref().map(Path::new),
+                &mut atlas_data, max_layers, banner_layers+u32::from(want_bat)+u32::from(want_endermite), opted_in, source.as_deref().map(Path::new),
             ) {
                 Ok(atlas) => atlas,
                 Err(error) => {
@@ -1227,6 +1230,19 @@ impl Gfx {
                     match crate::texpack::load_local_bat_sheet(Path::new(&path)){
                         Ok(image)=>{tile=Some(total_layers);atlas_data.extend_from_slice(&image.rgba);},
                         Err(e)=>crate::diag::warn(&format!("Morcego QA sem folha: {e}")),
+                    }
+                }
+            }
+            (total_layers+u32::from(tile.is_some()),tile)
+        };
+        #[cfg(feature="qa-endermite-native")]
+        let (total_layers,endermite_tile)={
+            let mut tile=None;
+            if want_endermite&&total_layers+banner_layers<max_layers&&total_layers<u16::MAX.into(){
+                if let Some(path)=std::env::var_os("TECHCRAFT_JAVA_REF"){
+                    match crate::texpack::load_local_endermite_sheet(Path::new(&path)){
+                        Ok(image)=>{tile=Some(total_layers);atlas_data.extend_from_slice(&image.rgba);},
+                        Err(e)=>crate::diag::warn(&format!("Endermite QA sem folha: {e}")),
                     }
                 }
             }
@@ -1733,6 +1749,7 @@ impl Gfx {
             banner_atlas: (banner_layers != 0).then_some((atlas_texture, total_layers, banner_layers)),
             phantom_tile,
             #[cfg(feature="qa-bat-native")] bat_tile,
+            #[cfg(feature="qa-endermite-native")] endermite_tile,
             #[cfg(feature = "qa-cat-arena")]
             cat_atlas,
             shadow_view,
@@ -2615,6 +2632,7 @@ struct App {
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:Option<std::path::PathBuf>,
     #[cfg(feature="qa-bat-native")] bat_session:Option<bat_native_app::Session>,
+    #[cfg(feature="qa-endermite-native")] endermite_session:Option<endermite_native_app::Session>,
     #[cfg(feature="qa-golem-creation-app")] golem_creation_session:Option<golem_creation_qa::Session>,
     #[cfg(all(test,feature="qa-golem-creation-app"))] golem_creation_test_root:Option<std::path::PathBuf>,
     #[cfg(feature="qa-omen-app")] omen_app:Option<omen_app_qa::Session>,
@@ -3008,6 +3026,7 @@ impl App {
             magic_qa:None,
             #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:None,
             #[cfg(feature="qa-bat-native")] bat_session:None,
+            #[cfg(feature="qa-endermite-native")] endermite_session:None,
             #[cfg(feature="qa-golem-creation-app")] golem_creation_session:None,
             #[cfg(all(test,feature="qa-golem-creation-app"))] golem_creation_test_root:None,
             #[cfg(feature="qa-omen-app")] omen_app:None,
@@ -3541,6 +3560,7 @@ impl App {
         if kind==MobKind::Cat{return Sound::Silence;}
         Sound::MobAmbient(match kind {
             #[cfg(feature="qa-bat-native")] MobKind::Bat=>return Sound::Silence,
+            #[cfg(feature="qa-endermite-native")] MobKind::Endermite=>return Sound::Silence,
             MobKind::Pig => MobVoice::Pig,
             MobKind::Cow | MobKind::MooshroomRed | MobKind::MooshroomBrown => MobVoice::Cow,
             MobKind::Chicken => MobVoice::Chicken,
@@ -6447,6 +6467,17 @@ impl App {
                     && (self.golem_repair_scope()||created_scope) {
                     let _=crate::golem_repair::repair_held(&mut self.mobs[index], &mut self.survival, &self.items);
                     return;
+                }
+                #[cfg(all(feature="qa-endermite-native",feature="qa-masmorra"))]
+                if !block_closer&&self.endermite_session.is_some()&&self.mobs[index].kind==MobKind::Endermite {
+                    if let Some(tag)=self.held_stack().filter(|s|s.item==crate::masmorra::ETIQUETA){
+                        if let Some(name)=tag.name{
+                            if self.survival.mode.is_creative()||self.survival.inventory.consume_from(self.survival.inventory.selected,1){
+                                self.mobs[index].endermite_lifetime.name=Some(name);
+                            }
+                        }
+                        return;
+                    }
                 }
                 if !block_closer && self.use_leash_mob(index){return;}
                 if !block_closer && self.try_use_pig(index){return;}
@@ -10429,6 +10460,8 @@ impl App {
         if crate::composter_runtime::active()&&target!=Dimension::Overworld{return;}
         #[cfg(feature="qa-bat-native")]
         if self.bat_session.is_some(){return;}
+        #[cfg(feature="qa-endermite-native")]
+        if self.endermite_session.is_some(){return;}
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some(){return;} // private Overworld room
         #[cfg(feature="qa-stonecutter-runtime")]
@@ -11330,6 +11363,10 @@ impl App {
         }
         #[cfg(feature="qa-bat-native")]
         if !self.bat_can_save(new_city.is_some()){self.show_error("QA MORCEGO","Escopo nativo BTQ1 inválido.".into(),ShellScreen::Paused);return false;}
+        #[cfg(all(feature="qa-bat-native",feature="qa-endermite-native"))]
+        if self.bat_session.is_some()&&self.endermite_session.is_some(){self.show_error("QA FAUNA","Dois proprietários privados incompatíveis.".into(),ShellScreen::Paused);return false;}
+        #[cfg(feature="qa-endermite-native")]
+        if !self.endermite_can_save(new_city.is_some()){self.show_error("QA ENDERMITE","Escopo nativo EMQ1 inválido.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some(){
             let mixed=new_city.is_some()||!self.golem_creation_save_compatible();
@@ -11682,8 +11719,15 @@ impl App {
                 &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
             session.persist(&save_path,&base,&self.mobs)
         });
+        #[cfg(feature="qa-endermite-native")]
+        let endermite_result=self.endermite_session.as_mut().map(|session|{
+            let base=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+            session.persist(&save_path,&base,&self.mobs)
+        });
+        #[cfg(not(feature="qa-endermite-native"))] let endermite_result:Option<Result<(),String>>=None;
         #[cfg(not(feature="qa-bat-native"))] let bat_result:Option<Result<(),String>>=None;
-        let result = if let Some(result)=bat_result{result} else if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
+        let result = if let Some(result)=bat_result{result} else if let Some(result)=endermite_result{result} else if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
         else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
@@ -11927,7 +11971,15 @@ impl App {
         #[cfg(not(feature="qa-bat-native"))] let bat_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         #[cfg(feature="qa-bat-native")]
         if bat_loaded.is_some()&&(golem_result.is_some()||private_stonecutter||feather_loaded.is_some()||snowball_marker||shelf_loaded.is_some()||compost_loaded.is_some()||compost_clock_loaded.is_some()){return Err("Bancadas BTQ1 incompatíveis".into());}
-        let loaded=if let Some(r)=bat_loaded{r}else if let Some(r)=compost_clock_loaded{r}else if let Some(r)=compost_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
+        #[cfg(feature="qa-endermite-native")] let mut loaded_endermite=None;
+        #[cfg(feature="qa-endermite-native")]
+        let endermite_loaded=self.endermite_open_if_room(path).map(|result|result.map(|(game,session,endermite)|{
+            loaded_endermite=Some((session,endermite));(None,None,game)
+        }));
+        #[cfg(not(feature="qa-endermite-native"))] let endermite_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
+        #[cfg(feature="qa-endermite-native")]
+        if endermite_loaded.is_some()&&(golem_result.is_some()||private_stonecutter||feather_loaded.is_some()||snowball_marker||bat_loaded.is_some()||shelf_loaded.is_some()||compost_loaded.is_some()||compost_clock_loaded.is_some()){return Err("Bancadas EMQ1 incompatíveis".into());}
+        let loaded=if let Some(r)=endermite_loaded{r}else if let Some(r)=bat_loaded{r}else if let Some(r)=compost_clock_loaded{r}else if let Some(r)=compost_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
             #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
@@ -12062,8 +12114,13 @@ impl App {
                     let mixed=mixed||loaded_snowball.is_some();
                     if mixed{return Err("GQA1 não compartilha outro proprietário QA".into());}
                 }
-                #[cfg(feature="qa-bat-native")]
-                if loaded_bat.is_some(){
+                #[cfg(any(feature="qa-bat-native",feature="qa-endermite-native"))]
+                if {
+                    let mut fauna=false;
+                    #[cfg(feature="qa-bat-native")] {fauna=fauna||loaded_bat.is_some();}
+                    #[cfg(feature="qa-endermite-native")] {fauna=fauna||loaded_endermite.is_some();}
+                    fauna
+                }{
                     let mixed=profile.is_some()||shulker_session.is_some()||timing_session.is_some()
                         ||advancement_session.is_some()||phantom_encounter.is_some()||phantom_clock_trial.is_some();
                     #[cfg(feature="qa-cat-arena")] let mixed=mixed||cat_session.is_some();
@@ -12071,7 +12128,7 @@ impl App {
                     #[cfg(feature="qa-player-snowball-runtime")] let mixed=mixed||loaded_snowball.is_some();
                     #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))] let mixed=mixed||loaded_pearl.is_some();
                     #[cfg(feature="qa-regional-clock-prototype")] let mixed=mixed||regional_clock.is_some();
-                    if mixed{return Err("BTQ1 não compartilha outro proprietário QA".into());}
+                    if mixed{return Err("BTQ1/EMQ1 não compartilha outro proprietário QA".into());}
                 }
                 let mut archived_falling=HashMap::new();
                 for world in std::iter::once(&mut loaded.world).chain(loaded.others.iter_mut().map(|d|&mut d.world)) {
@@ -12289,6 +12346,8 @@ impl App {
                 Self::restore_leashes(&mut self.mobs,&mut self.world);
                 #[cfg(feature="qa-bat-native")]
                 {self.bat_session=None;if let Some((session,bat))=loaded_bat.take(){self.bat_session=Some(session);if let Some(m)=bat{self.mobs.push(m);}}}
+                #[cfg(feature="qa-endermite-native")]
+                {self.endermite_session=None;if let Some((session,endermite))=loaded_endermite.take(){self.endermite_session=Some(session);if let Some(m)=endermite{self.mobs.push(m);}}}
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -16223,6 +16282,22 @@ impl App {
             let (sin,cos)=mob.yaw.sin_cos();let rot=|v:Vec3|Vec3::new(v.x*cos+v.z*sin,v.y,-v.x*sin+v.z*cos);
             let light=self.light_at(mob.pos);
             for part in crate::mob_model::bat_local_parts(mob.bat_roosting,mob.age){
+                for face in crate::mob_model::part_faces(&part){
+                    let n=rot(face.normal);
+                    for &i in &[0usize,1,2,0,2,3]{
+                        let p=mob.pos+rot(face.corners[i]);
+                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[face.shade,face.shade,face.shade,1.],uv:face.uvs[i],tile,light});
+                    }
+                }
+            }
+            return;
+        }
+        #[cfg(feature="qa-endermite-native")]
+        if mob.kind==MobKind::Endermite{
+            let Some(tile)=self.gfx.as_ref().and_then(|g|g.endermite_tile)else{return;};
+            let (sin,cos)=mob.yaw.sin_cos();let rot=|v:Vec3|Vec3::new(v.x*cos+v.z*sin,v.y,-v.x*sin+v.z*cos);
+            let light=self.light_at(mob.pos);
+            for part in crate::mob_model::endermite_local_parts(mob.age){
                 for face in crate::mob_model::part_faces(&part){
                     let n=rot(face.normal);
                     for &i in &[0usize,1,2,0,2,3]{
@@ -27434,6 +27509,8 @@ fn native_mansion_prepared_room_real_app_reopen(){
 #[cfg(feature="qa-golem-repair")] mod golem_repair_qa;
 #[cfg(feature="qa-bat-native")] mod bat_native_app;
 #[cfg(feature="qa-bat-native")] pub use bat_native_app::bat_native_process_probe;
+#[cfg(feature="qa-endermite-native")] mod endermite_native_app;
+#[cfg(feature="qa-endermite-native")] pub use endermite_native_app::endermite_native_process_probe;
 #[cfg(feature="qa-golem-creation-app")] mod golem_creation_qa;
 #[cfg(feature="qa-feather-runtime-room")]
 mod feather_runtime_room_app;

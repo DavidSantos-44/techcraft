@@ -300,6 +300,7 @@ pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
 pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
     match kind {
         #[cfg(feature="qa-bat-native")] MobKind::Bat=>"bat",
+        #[cfg(feature="qa-endermite-native")] MobKind::Endermite=>"endermite",
         MobKind::Pig => "pig",
         MobKind::Cow => "cow",
         MobKind::MooshroomRed|MobKind::MooshroomBrown=>"mooshroom",

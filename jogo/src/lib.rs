@@ -135,6 +135,7 @@ pub mod mesh_ab_scene;
 pub mod mob_model;
 pub mod mobs;
 #[cfg(feature="qa-bat-native")] pub mod bat_native;
+#[cfg(feature="qa-endermite-native")] pub mod endermite_native;
 pub mod occlusion;
 pub mod perf;
 pub mod physics;

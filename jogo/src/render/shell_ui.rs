@@ -929,6 +929,8 @@ impl App {
         {self.golem_creation_session=None;}
         #[cfg(feature="qa-bat-native")]
         {self.bat_session=None;self.mobs.retain(|m|m.kind!=MobKind::Bat);}
+        #[cfg(feature="qa-endermite-native")]
+        {self.endermite_session=None;self.mobs.retain(|m|m.kind!=MobKind::Endermite);}
         #[cfg(feature="qa-husk-fresh-evidence")]
         {self.husk_fresh_trial=None;}
         self.phantom_timing = None;
@@ -1072,6 +1074,8 @@ impl App {
         {self.golem_creation_session=None;}
         #[cfg(feature="qa-bat-native")]
         {self.bat_session=None;self.mobs.retain(|m|m.kind!=MobKind::Bat);}
+        #[cfg(feature="qa-endermite-native")]
+        {self.endermite_session=None;self.mobs.retain(|m|m.kind!=MobKind::Endermite);}
         #[cfg(feature="qa-omen-app")]
         { self.omen_app=None;self.world.camaras.saved_omen=None;for d in &mut self.inactive{d.world.camaras.saved_omen=None;} }
         #[cfg(feature="qa-player-snowball-runtime")]
