@@ -5,8 +5,8 @@ A consolidação inicial foi validada no commit
 [`1c316f5a33b9c109877f6aa7f7a80692172d9411`](https://github.com/DavidSantos-44/techcraft/commit/1c316f5a33b9c109877f6aa7f7a80692172d9411),
 árvore `099836ac6cf13a71561cc511b8394ffd5b37c06b`. O avanço foi
 fast-forward, 88 commits à frente e zero atrás, sem reescrever a main.
-Depois dessa base, a Geral 50 do End e o visual Linho do PR #165, ambos
-aprovados pelo David, foram integrados. A documentação abaixo distingue
+Depois dessa base, a Geral 50 do End, o visual Linho do PR #165 e o dragão
+Prisma do PR #166, aprovados pelo David, foram integrados. A documentação abaixo distingue
 a base histórica dos avanços posteriores.
 
 O documento distingue código integrado, disponibilização em mundo comum,
@@ -48,7 +48,7 @@ aceite visual e medição técnica. Não é uma declaração de jogo completo.
 ## Perfil de uso
 `cargo build --locked --release --no-default-features --features main-consolidada`
 
-Esta opção usa as flags da Geral 46 normal e as três visuais; as flags
+Esta opção usa as flags da Geral 46 normal e os quatro visuais; as flags
 isoladas exigem a raiz assinada e **não** passam a funcionar em qualquer
 mundo só por estarem compiladas. Fonte aprovada na main e ativação normal
 são afirmações diferentes. O perfil sem flags permanece disponível para
@@ -73,6 +73,7 @@ biblioteca/testes de núcleo.
 | PR #163 | lobo visual | Novo desenho para a variante Pale; outras oito peles locais/anteriores preservadas. Se o atlas não tiver margem, mantém arte anterior sem reduzir outros recursos |
 | PR #164 | Enderman visual Umbra | Visual pré-calculado, instâncias em lote e LODs aprovados; compactação exata sem alterar triângulos; a demonstração de segurar pedra fica de teste, sem inventar estado de IA |
 | PR #165 | Aldeão visual Linho (David aprovou às 17:15 BRT) | Visual integrado para aldeões comuns das quatro profissões atuais; vestes adicionais exibidas na galeria, sem novas trocas, IA ou formato de save |
+| PR #166 | Dragão visual Prisma (David aprovou às 17:35 BRT) | Escultura e animação em três LODs, escamas geradas no Rust, sopro ligado à nuvem real e efeitos visuais de morte; IA, colisão, dano, progressão e save preservados |
 
 ## Não confundir com aprovação
 - Relight e medidor de desempenho foram executados. A meta de 180 FPS na
@@ -175,3 +176,14 @@ pode demonstrar outras vestes, mas não habilita novas profissões ou trocas.
 [Gate de integração 51843218616](https://github.com/DavidSantos-44/techcraft/actions/runs/51843218616).
 O benchmark de software do PR não representa a GTX 1650; otimizações
 posteriores não devem alterar o visual aprovado nem reduzir a qualidade.
+
+## Dragão Prisma (PR #166)
+
+David confirmou o teste de tela e aprovou o PR #166 em 25/12, 17h35 BRT.
+A integração preserva o End G50 e os visuais Pale, Umbra e Linho.
+O modelo e o shader aprovados permanecem byte a byte iguais ao PR;
+a lógica de vitória, XP, ovo e portal não é substituída pela animação.
+A medição original do PR em Vulkan por software mostrou custo maior nos
+três LODs, especialmente próximo (3,92→16,03 ms). Isso não é medição
+no Acer; a meta de 180 FPS no jogo inteiro ainda precisa de evidência.
+As otimizações futuras devem preservar o visual aprovado.

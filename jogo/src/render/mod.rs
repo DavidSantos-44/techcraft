@@ -207,9 +207,10 @@ mod jukebox_causal_app_tests;
 mod pigs_ui;
 mod wolf_ui;
 mod carving;
-#[cfg(all(test, not(feature="qa-wolf-entity-atlas")))]
-mod rig_test;
+mod prisma;
 mod linho;
+#[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
+mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
 mod wolf_visual;
 #[cfg(feature="visual-enderman-astra")]
@@ -863,6 +864,7 @@ struct Gfx {
     hud_buffer: wgpu::Buffer,
     hud_backdrop: Option<(wgpu::Buffer, (u32, usize), u32)>,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
+    prisma:prisma::Renderer,
     linho:linho::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
@@ -1751,6 +1753,7 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let prisma=prisma::Renderer::new(&device,&queue,format,&bind_layout);
         let linho=linho::Renderer::new(&device,format,&pipeline_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
@@ -1818,6 +1821,7 @@ impl Gfx {
             shadow_cache: ShadowCache::default(),
             hud_buffer,
             hud_backdrop: None,
+            prisma,
             linho,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
@@ -2111,6 +2115,7 @@ impl Gfx {
         java_hotbar: Option<(f32, usize)>,
         menu_atlas_active: bool,
         entities: &[GpuVertex],
+        wings:&prisma::Frame,
         tailored:&linho::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
@@ -2165,6 +2170,7 @@ impl Gfx {
         }
         let entity_count = entities.len().min(ENTITY_CAPACITY);
         stats.entity_vertices = entity_count;
+        {stats.entity_vertices+=self.prisma.upload(&self.queue,wings);}
         {stats.entity_vertices+=self.linho.upload(&self.queue,tailored);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
@@ -2346,9 +2352,10 @@ impl Gfx {
                 }
             }
 
-                self.linho.draw(&mut pass,&self.bind_group);
-                pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0,&self.bind_group,&[]);
+            self.prisma.draw(&mut pass,&self.bind_group);
+            self.linho.draw(&mut pass,&self.bind_group);
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
             {
                 self.umbra.draw(&mut pass,&self.bind_group);
@@ -2837,6 +2844,7 @@ struct App {
     audio_dig_timer: f32,
     last_draw: DrawStats,
     last_frame: Instant,
+    prisma:std::cell::RefCell<prisma::Frame>,
     linen:std::cell::RefCell<linho::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
@@ -3225,6 +3233,7 @@ impl App {
             audio_dig_timer: 0.0,
             last_draw: DrawStats::default(),
             last_frame: Instant::now(),
+            prisma:Default::default(),
             linen:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
@@ -4124,6 +4133,7 @@ impl App {
     /// Morte do chefe: chuva de XP, portal de saída + ovo no centro da
     /// ilha e estado persistido (não renasce nesta fase).
     fn on_dragon_death(&mut self, death_pos: Vec3) {
+        self.prisma.get_mut().die(self.endgame.boss,self.start.elapsed().as_secs_f32());
         self.audio.play(Sound::Boss, 1.0);
         self.audio.play(Sound::Explosion, 0.7);
         self.endgame.boss = None;
@@ -15751,6 +15761,7 @@ impl App {
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
         let scratch = std::mem::take(&mut self.entity_scratch);
         if self.in_title_background() {
+            *self.prisma.get_mut()=Default::default();
             self.linen.get_mut().reset();
             #[cfg(feature="visual-enderman-astra")]
             self.umbra.get_mut().clear();
@@ -15778,6 +15789,7 @@ impl App {
     }
 
     fn entity_vertices_with_view(&self, time: f32, mut out: Vec<GpuVertex>, view: Option<&Frustum>) -> Vec<GpuVertex> {
+        self.prisma.borrow_mut().active=false;
         self.linen.borrow_mut().clear();
         self.linen_gallery(time);
         #[cfg(feature="visual-enderman-astra")]
@@ -16052,8 +16064,9 @@ impl App {
                     [1.0, 1.0],
                 );
             }
+            if self.gfx.is_some(){ self.prism_frame(time,&mut out); }
             if let Some(boss) = &self.endgame.boss {
-                self.dragon_vertices(&mut out, boss, time);
+                if self.gfx.is_none(){self.dragon_vertices(&mut out, boss, time);}
                 // Só o cristal que está curando desenha feixe.
                 if let Some(crystal) = self.endgame.crystal_link.linked()
                     .and_then(|index| crystal_positions().get(index).copied()) {
@@ -18741,6 +18754,7 @@ impl ApplicationHandler for App {
                             split_hotbar.then_some((aspect, self.survival.inventory.selected)),
                             self.screen==ShellScreen::Playing && self.ui_open,
                             &entities,
+                            &self.prisma.borrow(),
                             &self.linen.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),

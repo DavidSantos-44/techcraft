@@ -26,7 +26,7 @@ fn umbra_offscreen() {
     u.sun_dir = [0., 1., 0., 0.];
     u.anim_params = [0., 1., 0., 0.];
     u.water_sprite_layers = water_sprite_layers(0);
-    let rig_test::Scene{device,queue,format,pl,opaque,ib,ub:_}=rig_test::scene(&u);
+    let rig_test::Scene{device,queue,format,pl,opaque,ib,ub:_,..}=rig_test::scene(&u);
     let mut rig = umbra::Renderer::new(&device, format, &pl);
     let mut app = App::build(AudioEngine::silent_for_test);
     app.player.pos = Vec3::new(0., 0., -6.);

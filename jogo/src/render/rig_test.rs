@@ -58,6 +58,7 @@ pub(super) struct Scene {
     pub queue: wgpu::Queue,
     pub format: wgpu::TextureFormat,
     pub pl: wgpu::PipelineLayout,
+    pub layout: wgpu::BindGroupLayout,
     pub opaque: wgpu::RenderPipeline,
     pub ib: wgpu::BindGroup,
     pub ub: wgpu::Buffer,
@@ -139,9 +140,9 @@ pub(super) fn scene(u: &Uniforms) -> Scene {
     };
     let iv = make_atlas("oracle integrated", integrated_layers, &combined);
 
-    let sampler = Gfx::make_atlas_sampler(&device, GraphicsPreset::default().settings());
+    let sampler = Gfx::make_atlas_sampler(&device, GraphicsPreset::Bonito.settings());
     let shadow = Gfx::make_shadow_view(&device, 32);
-    let shadow_sampler = Gfx::make_shadow_sampler(&device, GraphicsPreset::default().settings());
+    let shadow_sampler = Gfx::make_shadow_sampler(&device, GraphicsPreset::Bonito.settings());
     let ub = device.create_buffer_init(&BufferInitDescriptor {
         label: None,
         contents: bytemuck::bytes_of(u),
@@ -248,6 +249,7 @@ pub(super) fn scene(u: &Uniforms) -> Scene {
         queue,
         format,
         pl,
+        layout: original_layout,
         opaque,
         ib,
         ub,

@@ -34,6 +34,7 @@ fn linho_offscreen() {
         opaque,
         ib,
         ub,
+        ..
     } = rig_test::scene(&u);
     let mut rig = linho::Renderer::new(&device, format, &pl);
     rig.reverse = std::env::var_os("ASTRA_REVERSE").is_some();

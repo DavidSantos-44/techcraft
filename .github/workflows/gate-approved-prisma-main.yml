@@ -1,0 +1,95 @@
+name: Approved PR166 Prisma on Linho and normal End
+on:
+  push:
+    branches: ['dot/qa-approved-prisma-main']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  main:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: approved-end-normal-main
+          cache-on-failure: true
+      - name: Consolidated regression and prior approved End runtime
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          cargo test --locked --features main-consolidada --lib -- --test-threads=1
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david
+          cargo test --locked --features main-consolidada --test casca --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test telas_chefes --test fortaleza --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos -- --test-threads=1
+      - name: Actual Prisma, Linho, Umbra and End sky GPU pipeline
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          WGPU_BACKEND: vulkan
+          ASTRA_PORTRAIT: '1'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          export ASTRA_STAGE="$RUNNER_TEMP/linho-stage"
+          cargo run --locked --features render,visual-enderman-astra --example astra_linho -- "$ASTRA_STAGE"
+          cargo test --locked --features render,visual-enderman-astra --lib linho_offscreen -- --ignored --nocapture --test-threads=1
+          cargo test --locked --features render,visual-enderman-astra --lib umbra_offscreen -- --ignored --nocapture --test-threads=1
+          export ASTRA_STAGE="$RUNNER_TEMP/prisma-stage"
+          cargo run --locked --features render,visual-enderman-astra --example dot_qa_pouso_dragao -- "$ASTRA_STAGE"
+          for pose in side flight perch-front perch; do
+            export ASTRA_RGBA="$RUNNER_TEMP/prisma-$pose.rgba"
+            cargo test --locked --features render,visual-enderman-astra --lib prisma_offscreen -- --ignored --nocapture --test-threads=1
+            test -s "$ASTRA_RGBA"
+          done
+          unset ASTRA_RGBA
+          cargo test --locked --features main-consolidada --lib end_sky_actual_gpu_native_texture_and_depth -- --ignored --nocapture --test-threads=1
+      - name: Standalone normal End compatibility
+        run: |
+          cargo build --locked --features main-consolidada --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == "Windows" ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/end_normal_process.py "$exe"
+      - name: Actual Windows first frame no installed assets
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'approved-prisma-main-smoke'
+          New-Item -ItemType Directory $root -Force|Out-Null
+          Copy-Item target/debug/jogo-voxel-david.exe (Join-Path $root 'TechCraft.exe')
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),"off",[Text.UTF8Encoding]::new($false))
+          $env:TECHCRAFT_UPDATE_URL='off'
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $env:JOGO_SEM_PAUSA='1'
+          $proc=Start-Process (Join-Path $root 'TechCraft.exe') -WorkingDirectory $root -PassThru
+          $log=Join-Path $root 'jogo.log'
+          try {
+            $ok=$false
+            for($i=0;$i -lt 180;$i++){
+              Start-Sleep -Seconds 1;$proc.Refresh()
+              if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado') -and !$proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true;break}}
+              if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content $log|Write-Output}
+            if(!$ok){throw 'Normal first frame with Linho and Prisma'}
+            Write-Output 'PR166_PRISMA_MAIN_WINDOWS_FIRST_FRAME_OK'
+          }finally{$proc.Refresh();if(!$proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}
