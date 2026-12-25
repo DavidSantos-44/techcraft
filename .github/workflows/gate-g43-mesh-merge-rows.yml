@@ -1,0 +1,47 @@
+name: G43 QA final face mask greedy row merge
+on:
+  push:
+    branches: ['dot/qa-g43-mesh-merge-rows']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_QA_DIRECT_SKY: '0'
+  TECHCRAFT_QA_LIGHT_CLOSURE: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+  GEN_FEATURES: 'qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-light-boundary-closure'
+jobs:
+  exact-and-mesh:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact native mesh including six slabs fluid special halo and independent K
+        run: |
+          $o=@(cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --lib mesh_bitset_dense_six_slabs_fluid_special_halo -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'MESH_MERGE_ROWS_NEGATIVE_OK .*order=1 K_off=1 exact=1') -or -not($o -cmatch 'MESH_BITSET_NEGATIVE_OK .*exact=1')){throw 'Exact final row occupancy/legacy K'}
+      - name: Natural real ordered mesh profile and fixed timing veto
+        run: |
+          $o=@(cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --lib mesh_merge_rows_natural_ab -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'MESH_MERGE_ROWS_PROFILE .*order=1 exact=1') -or -not($o -cmatch 'MESH_MERGE_ROWS_AB .*threshold15=1 K_off=1 exact=1')){throw 'Predeclared 15% and P95 veto'}
