@@ -56,3 +56,13 @@ truncamento e apoio de frame adulterado. Reabertura explícita do arquivo
 nativo preserva edições e dois frames já esvaziados. O perfil é técnico,
 separado do save comum: falta vinculá-lo atomicamente à sessão e ao
 catálogo local; não há promoção normal, nem promessa de algoritmo Java.
+
+## Arquivo descartável EAW1
+Um único envelope específico de QA contém o EAP1 e o arquivo nativo,
+com comprimentos limitados e CRC; o leitor comum recusa o tipo.
+Criação exclusiva, reabertura e substituição atômica dentro de pasta
+descartável. A sessão retém apenas SHA-256/tamanho do arquivo anterior
+(além do plano), e a verificação usa leitura incremental de 16 KiB.
+Sessões antigas, seed trocada e corrupção não sobrescrevem o destino.
+Duas reaberturas preservam edições e retirada dos dois élitros. Não é
+um save normal nem um perfil de streaming ilimitado.

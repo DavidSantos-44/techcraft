@@ -1771,5 +1771,40 @@ mod archipelago_city_cohort_qa{
         for at in [fa.at,fb.at]{assert!(!reopened.world.take_frame_elytra(at));}
         assert!(reopened.world.item_frames().iter().all(|f|f.state==crate::item_frame::FrameState::Empty));
         println!("END_CITY_ARCHIPELAGO_EAP1_OK regions=2 canonical_order=1 old_reader_refused=1 wrong_seed=1 crc=1 truncated=1 retag_refused=1 unsupported_frame_refused=1 native_reopen=1 edit_preserved=1 collected_preserved=2 bytes={}",bytes.len());
+        use crate::save::end_city_profile::archipelago_qa::Session;
+        let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root=std::env::temp_dir().join(format!("techcraft-eaw-{}-{stamp}",std::process::id()));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&root).unwrap();let _cleanup=Cleanup(root.clone());
+        let dir=root.join("disposable");
+        let mut session=Session::create(&dir,&saved,&plan).unwrap();
+        let path=session.path();let first=std::fs::read(&path).unwrap();
+        assert!(game_from_bytes(&first).is_err());
+        assert!(Session::create(&dir,&saved,&plan).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),first);
+        let (mut stale,mut opened)=Session::open(&dir).unwrap();
+        assert_eq!(stale.plan().to_archipelago_bytes().unwrap(),bytes);
+        for p in &positions{opened.world.ensure_chunk(*p);}
+        let edit2=footprints[1].at+IVec3::new(1,1,1);
+        opened.world.set_block(edit2,crate::block::STONE);
+        let updated=game_to_bytes_dimensions(base,&opened.world,None,&extras,&[]);
+        session.save(&updated).unwrap();
+        let second=std::fs::read(&path).unwrap();assert_ne!(first,second);
+        assert!(stale.save(&saved).is_err());assert_eq!(std::fs::read(&path).unwrap(),second);
+        let wrong=World::new_dimension(base+1,Dimension::Final);
+        let wrong_save=game_to_bytes_dimensions(base+1,&wrong,None,&extras,&[]);
+        assert!(session.save(&wrong_save).is_err());assert_eq!(std::fs::read(&path).unwrap(),second);
+        let (_,mut final_game)=Session::open(&dir).unwrap();
+        for p in &positions{final_game.world.ensure_chunk(*p);}
+        for at in [fa.at,fb.at]{assert!(!final_game.world.take_frame_elytra(at));}
+        assert_eq!(final_game.world.get_block(edit),crate::block::STONE);
+        assert_eq!(final_game.world.get_block(edit2),crate::block::STONE);
+        let mut broken=second.clone();broken[17]^=1;std::fs::write(&path,&broken).unwrap();
+        assert!(Session::open(&dir).is_err());assert!(session.save(&updated).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),broken);
+        assert!(!dir.join("archipelago.eaw.tmp").exists());
+        println!("END_CITY_ARCHIPELAGO_EAW1_OK file=1 two_reopens=1 native_old_refused=1 existing_refused=1 stale_refused=1 wrong_seed_refused=1 corrupt_refused=1 prior_preserved=1 collected_preserved=2 edits_preserved=2 no_tmp=1");
+
     }
 }

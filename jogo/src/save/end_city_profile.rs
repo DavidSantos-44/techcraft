@@ -8,6 +8,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+#[cfg(all(test,feature="qa-end-city-region-catalog"))]
+pub(crate) mod archipelago_qa;
+
 pub const QA_CITY_SLUG: &str = "qa-cidade-streaming";
 pub const QA_CITY_ROOT_ENV: &str = "TECHCRAFT_QA_CIDADE_STREAMING_ROOT";
 
