@@ -3,7 +3,10 @@ use crate::{block::HOPPER,item::click_stack_slot,shulker_box::valid_optional_con
 
 impl App {
     fn hopper_qa_resident(&self,pos:IVec3)->bool {
-        self.shulker_session.is_some() && self.world.get_block(pos)==HOPPER
+        let allowed=self.shulker_session.is_some();
+        #[cfg(any(all(test,feature="qa-composter-hopper-ui"),feature="qa-composter-hopper-runtime"))]
+        let allowed=allowed||(self.composter_hopper_active&&self.composter_scope()&&save::composter_hopper_profile::HOPPERS.contains(&pos));
+        allowed && self.world.get_block(pos)==HOPPER
             && self.streamer.is_active(ChunkPos::from_world(pos.x,pos.z))
     }
 
@@ -28,6 +31,11 @@ impl App {
         if !self.hopper_qa_resident(pos) {self.close_ui();return;}
         let Some(hit)=chest_hit_test(&self.hopper_qa_layout(),self.mouse_ndc) else {return;};
         let shift=ui_shift_pressed(self.mod_keys());
+        #[cfg(any(all(test,feature="qa-composter-hopper-ui"),feature="qa-composter-hopper-runtime"))]
+        let cps3=self.composter_hopper_active;
+        #[cfg(not(any(all(test,feature="qa-composter-hopper-ui"),feature="qa-composter-hopper-runtime")))]
+        let cps3=false;
+        let accept=|s|if cps3{crate::item::persistable_stack(s,&self.items)}else{valid_contents(s,&self.items)};
         let Some(node)=self.tech.kinetic.nodes.get_mut(&pos) else {return;};
         let before=node.hopper_slots_qa();
         let mut slots=before;
@@ -38,12 +46,12 @@ impl App {
                 }
             }
             ChestHit::Inventory(i) if shift && self.cursor_stack.is_none() => {
-                if let Some(item)=self.survival.inventory.slots[i].filter(|&s|valid_contents(s,&self.items)) {
+                if let Some(item)=self.survival.inventory.slots[i].filter(|&s|accept(s)) {
                     self.survival.inventory.slots[i]=crate::item::add_to_slots(&mut slots,item,&self.items);
                 }
             }
             ChestHit::Chest(i) => {
-                if self.cursor_stack.is_none_or(|s|valid_contents(s,&self.items)) {
+                if self.cursor_stack.is_none_or(accept) {
                     self.cursor_stack=click_stack_slot(&mut slots[i],self.cursor_stack.take(),right_button,&self.items);
                 }
             }
@@ -185,6 +193,11 @@ mod tests {
 
 impl App {
     pub(super) fn tick_scoped_tech(&mut self,dt:f32)->Vec<IVec3>{
+            // Only the signed CPS3 test owns these two nodes. Never tick
+            // ordinary single-slot tech a second time, even if the room
+            // marker or block is invalidated mid-session.
+            #[cfg(any(all(test,feature="qa-composter-hopper-app"),feature="qa-composter-hopper-runtime"))]
+            if self.composter_hopper_active&&self.world.qa_composter.is_some(){return Vec::new();}
             let mut tech = std::mem::replace(&mut self.tech, TechState::new());
             let report = if let Some(session)=&mut self.shulker_session {
                 tech.tick_shulker_qa(&mut self.world,&mut self.chests,&mut session.boxes,dt.min(0.1),&self.items,

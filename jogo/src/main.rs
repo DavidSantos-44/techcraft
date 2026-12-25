@@ -69,7 +69,21 @@ fn main() {
     }
     #[cfg(feature="qa-composter-runtime")]
     if let Err(reason)=jogo_voxel::composter_runtime::initialize_runtime(){eprintln!("COMPOSTER_RUNTIME_REFUSED {reason}");std::process::exit(1);}
-    #[cfg(feature="qa-composter-runtime")]
+    #[cfg(feature="qa-composter-dual-runtime")]
+    if args.len()==1&&args[0]=="--techcraft-qa-composter-dual-probe"{
+        if let Err(e)=jogo_voxel::render::composter_dual_runtime_process_probe(){eprintln!("COMPOSTER_DUAL_PROCESS_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
+    #[cfg(feature="qa-composter-dual-runtime")]
+    if args.len()==1&&args[0]=="--techcraft-qa-composter-hopper-probe"{eprintln!("single CPS3 probe unavailable in dual P");std::process::exit(1);}
+    #[cfg(all(feature="qa-composter-hopper-runtime",not(feature="qa-composter-dual-runtime")))]
+    if args.len()==1&&args[0]=="--techcraft-qa-composter-hopper-probe"{
+        if let Err(reason)=jogo_voxel::render::composter_hopper_runtime_process_probe(){eprintln!("COMPOSTER_CPS3_PROCESS_REFUSED {reason}");std::process::exit(1);}
+        return;
+    }
+    #[cfg(feature="qa-composter-hopper-runtime")]
+    if args.len()==1&&args[0]=="--techcraft-qa-composter-probe"{eprintln!("CPS2 probe unavailable in CPS3 executable");std::process::exit(1);}
+    #[cfg(all(feature="qa-composter-runtime",not(feature="qa-composter-hopper-runtime")))]
     if args.len()==1&&args[0]=="--techcraft-qa-composter-probe"{
         if let Err(reason)=jogo_voxel::render::composter_runtime_process_probe(){eprintln!("COMPOSTER_PROCESS_REFUSED {reason}");std::process::exit(1);}
         return;

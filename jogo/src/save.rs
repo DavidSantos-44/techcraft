@@ -141,6 +141,8 @@
 pub mod end_city_profile;
 pub mod shulker_box_archive;
 pub mod shulker_box_profile;
+#[cfg(feature="qa-composter-hopper-carrier")]
+pub mod composter_hopper_profile;
 mod arrow_pickup_profile;
 mod redstone_block_profile;
 mod trim_profile;

@@ -1,4 +1,4 @@
-TECHCRAFT — Geral 43
+TECHCRAFT — Geral 44
 Uma pasta, um ZIP. Atualizador desligado. Extraia inteiro em pasta nova e
 coloque seu textures.zip ao lado do TechCraft.exe. Nenhum recurso original
 Java foi incluído. O jogo normal abre mesmo sem o JAR local.
@@ -37,10 +37,13 @@ NOVIDADES OPCIONAIS (se ainda não aprovou):
    qualidade Bonito/raio6/sombra1280. CPU/intervalos são enviados em relatório.
    Não é ativado no jogo normal.
 
-9. Compoteira: teste torta e sementes, níveis, comparador, maturação e
-   farinha; coloque nas duas células junto aos comparadores, quebre com
-   mão vazia/machado de ferro simples; pronta devolve compoteira+farinha.
-   Funil automático ainda não está ativado. A sala P exige JAR local.
+9. Compoteira: duas salas no mesmo menu P (JAR local).
+   Na sala anterior, teste torta/sementes, níveis, comparador, maturação,
+   colocação nas duas células e quebra com mão/machado; pronta devolve
+   compoteira e farinha. Na sala com funis, há 7 tortas no baú superior.
+   Desligue a alavanca superior, aguarde o comparador chegar a 8,
+   desligue a inferior e confirme uma farinha no baú de baixo.
+   Teste abrir o funil de cinco posições, salvar/reabrir e trocar sala.
 
 Os modos 2–9 procuram seu Java local e pedem o JAR se necessário. Uma falha
 na referência local não impede o modo normal. Se houver erro, preserve o

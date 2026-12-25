@@ -6,7 +6,7 @@ $ErrorActionPreference='Stop'
 $package=Geral-Real $PSScriptRoot $true
 $normal=Geral-Real (Join-Path $package 'TechCraft.exe') $false
 $m=Geral-Manifest $package $normal 'N'
-if($m.tipo -cnotin @('previa-geral-42','previa-geral-43') -or $null -eq $m.PSObject.Properties['sha256_light_hybrid']){throw 'Bancada H exige manifesto Geral42 dedicado.'}
+if($m.tipo -cnotin @('previa-geral-42','previa-geral-43','previa-geral-44') -or $null -eq $m.PSObject.Properties['sha256_light_hybrid']){throw 'Bancada H exige manifesto Geral42 dedicado.'}
 $exe=Select-GeralExecutable $package $normal 'H-B'
 $prep=Geral-Real (Join-Path $package 'Preparar-Malha.exe') $false
 Assert-GeralHelper $package $PSCommandPath 'light_hybrid_helper_sha256' $m

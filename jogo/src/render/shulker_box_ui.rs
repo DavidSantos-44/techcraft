@@ -7,6 +7,13 @@ impl App {
         let scoped=self.shulker_session.as_ref().map(|s|crate::redstone::BoxComparator {
             boxes:&s.boxes,kinetic:Some(&self.tech.kinetic),active:&active,
         });
+        #[cfg(any(all(test,feature="qa-composter-hopper-ui"),feature="qa-composter-hopper-runtime"))]
+        let empty=crate::shulker_box::ShulkerBoxes::default();
+        #[cfg(any(all(test,feature="qa-composter-hopper-ui"),feature="qa-composter-hopper-runtime"))]
+        let admitted=self.composter_hopper_active&&self.composter_scope()
+            &&save::composter_hopper_profile::live_allowed(&self.world,&self.tech,&self.chests,&self.items);
+        #[cfg(any(all(test,feature="qa-composter-hopper-ui"),feature="qa-composter-hopper-runtime"))]
+        let scoped=scoped.or_else(||admitted.then_some(crate::redstone::BoxComparator{boxes:&empty,kinetic:Some(&self.tech.kinetic),active:&active}));
         let changed=self.redstone.tick_with_shulker_boxes(&mut self.world,dt,&self.furnaces,&self.chests,&self.items,scoped);
         self.perform_dispense_events();
         for event in self.redstone.take_note_events(){self.play_note_event(event);}

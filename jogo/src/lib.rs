@@ -335,3 +335,6 @@ pub mod composter_runtime;
 
 #[cfg(feature="qa-composter-lifecycle")]
 pub mod composter_lifecycle;
+
+#[cfg(feature="qa-composter-hopper-core")]
+pub mod composter_hopper;

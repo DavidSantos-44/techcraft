@@ -32,7 +32,7 @@ const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,trial_visual14:bool,golem_creation:bool,mesh_bitset:bool,grindstone_room:bool,connectivity_map:bool,recovery_jar:Option<PathBuf>,shelf_jar:Option<PathBuf>,composter_jar:Option<PathBuf>}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,trial_visual14:bool,golem_creation:bool,mesh_bitset:bool,grindstone_room:bool,connectivity_map:bool,recovery_jar:Option<PathBuf>,shelf_jar:Option<PathBuf>,composter_jar:Option<PathBuf>,composter_dual:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -52,9 +52,9 @@ pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
     PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode&&b.stonecutter_jar.is_none()&&b.recovery_jar.is_none()&&b.shelf_jar.is_none()&&b.composter_jar.is_none()).map(Binding::root)
 }
 #[cfg(feature="qa-composter-runtime")]
-pub(crate) fn authenticated_composter_scope()->Option<(&'static Path,&'static Path)>{
+pub(crate) fn authenticated_composter_scope()->Option<(&'static Path,&'static Path,bool)>{
     let b=PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="P"&&b.stonecutter_jar.is_none()&&b.recovery_jar.is_none()&&b.shelf_jar.is_none())?;
-    Some((b.root(),b.composter_jar.as_deref()?))
+    Some((b.root(),b.composter_jar.as_deref()?,b.composter_dual))
 }
 /// Isolated R scope. The heap-owned root and local JAR are captured by
 /// select, not supplied again by mutable environment variables.
@@ -192,7 +192,7 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,perf_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,connectivity_map_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,golem_creation_sha:Option<String>,stonecutter_exe:Option<String>,grindstone_room:bool,recovery_exe:Option<String>,shelf_exe:Option<String>,light_hybrid_exe:Option<String>,composter_exe:Option<String>}
+struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,perf_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,connectivity_map_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,golem_creation_sha:Option<String>,stonecutter_exe:Option<String>,grindstone_room:bool,recovery_exe:Option<String>,shelf_exe:Option<String>,light_hybrid_exe:Option<String>,composter_exe:Option<String>,composter_dual:bool}
 impl Manifest{
     fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else if matches!(mode,"S"|"M-A"|"M-B"){self.perf_exe.as_deref().unwrap_or(&self.exe)}else if mode=="R"{self.recovery_exe.as_deref().unwrap_or(&self.exe)}else if mode=="L"{self.shelf_exe.as_deref().unwrap_or(&self.exe)}else if mode=="P"{self.composter_exe.as_deref().unwrap_or(&self.exe)}else if matches!(mode,"H-A"|"H-B"){self.light_hybrid_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
@@ -215,7 +215,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     let perf_exe=match json.get("sha256_perf"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
-            if !matches!(version,38|39|40|41|42|43)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
+            if !matches!(version,38|39|40|41|42|43|44)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
     let golem_repair=match json.get("qa_golem_repair") {
@@ -250,14 +250,14 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     };
     let mesh_bitset_ab=match json.get("qa_mesh_bitset_ab"){
         None if json.get("malha_bitset_helper_sha256").is_none()=>false,
-        Some(value) if ((matches!(version,31|32)&&qa_exe.is_some())||(matches!(version,38|39|40|41|42|43)&&perf_exe.is_some()))&&value.as_bool()==Some(true)
+        Some(value) if ((matches!(version,31|32)&&qa_exe.is_some())||(matches!(version,38|39|40|41|42|43|44)&&perf_exe.is_some()))&&value.as_bool()==Some(true)
             &&json.get("malha_bitset_helper_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))
             &&json.get("malha_preparador_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))=>true,
         _=>return Err(Error::Manifest),
     };
     let connectivity_map_ab=match json.get("qa_connectivity_map_ab"){
         None if json.get("malha_map_helper_sha256").is_none()=>false,
-        Some(value) if ((version==31&&qa_exe.is_some())||(version==37&&qa_exe.is_none()&&!mesh_bitset_ab)||(matches!(version,38|39|40|41|42|43)&&perf_exe.is_some()))
+        Some(value) if ((version==31&&qa_exe.is_some())||(version==37&&qa_exe.is_none()&&!mesh_bitset_ab)||(matches!(version,38|39|40|41|42|43|44)&&perf_exe.is_some()))
             &&value.as_bool()==Some(true)
             &&json.get("malha_map_helper_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))
             &&json.get("malha_preparador_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))=>true,
@@ -281,18 +281,18 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     };
     let golem_creation_sha=match (json.get("qa_golem_creation"),json.get("golem_creation_manifest_sha256")){
         (None,None)=>None,
-        (Some(value),Some(hash)) if matches!(version,37|38|39|40|41|42|43)&&qa_exe.is_none()&&value.as_bool()==Some(true)
+        (Some(value),Some(hash)) if matches!(version,37|38|39|40|41|42|43|44)&&qa_exe.is_none()&&value.as_bool()==Some(true)
             &&hash.as_str().is_some_and(|v|hex(v,64))=>Some(hash.as_str().unwrap().to_ascii_lowercase()),
         _=>return Err(Error::Manifest),
     };
     let grindstone_room=match json.get("qa_grindstone_room"){
-        None=>false,Some(v)if matches!(version,38|39|40|41|42|43)&&v.as_bool()==Some(true)=>true,_=>return Err(Error::Manifest),
+        None=>false,Some(v)if matches!(version,38|39|40|41|42|43|44)&&v.as_bool()==Some(true)=>true,_=>return Err(Error::Manifest),
     };
     let stonecutter_exe=match json.get("sha256_stonecutter"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
             let legacy=matches!(version,29|30|31|32)&&qa_exe.is_some();
-            let dedicated=matches!(version,39|40|41|42|43);
+            let dedicated=matches!(version,39|40|41|42|43|44);
             if !(legacy||dedicated)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)
                 ||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw))
                 ||perf_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
@@ -307,7 +307,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_recovery").count()!=1
                 ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_recovery"
                     &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
-            if !matches!(version,40|41|42|43)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
+            if !matches!(version,40|41|42|43|44)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
     // Shelf L must have a separate digest; the old T-wide opt-in is not
@@ -319,7 +319,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_shelf").count()!=1
                 ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_shelf"
                     &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
-            if !matches!(version,40|41|42|43)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
+            if !matches!(version,40|41|42|43|44)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
     let light_hybrid_exe=match (json.get("sha256_light_hybrid"),json.get("light_hybrid_helper_sha256"),json.get("light_hybrid_preparador_sha256")){
@@ -329,7 +329,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_light_hybrid").count()!=1
                 ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_light_hybrid"
                     &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
-            if !matches!(version,42|43)||!hex(raw,64)||collision||!helper.as_str().is_some_and(|h|hex(h,64))||!prep.as_str().is_some_and(|h|hex(h,64)){return Err(Error::Manifest);}
+            if !matches!(version,42|43|44)||!hex(raw,64)||collision||!helper.as_str().is_some_and(|h|hex(h,64))||!prep.as_str().is_some_and(|h|hex(h,64)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())
         },_=>return Err(Error::Manifest)
     };
@@ -339,11 +339,17 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_composter").count()!=1
                 ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_composter"
                     &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
-            if version!=43||!hex(raw,64)||collision{return Err(Error::Manifest);}
+            if !matches!(version,43|44)||!hex(raw,64)||collision{return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
-    if version==43&&composter_exe.is_none(){return Err(Error::Manifest);}
-    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,perf_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,connectivity_map_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,golem_creation_sha,stonecutter_exe,grindstone_room,recovery_exe,shelf_exe,light_hybrid_exe,composter_exe})
+    if matches!(version,43|44)&&composter_exe.is_none(){return Err(Error::Manifest);}
+    let composter_dual=match json.get("qa_composter_dual"){
+        None=>false,
+        Some(v) if matches!(version,43|44)&&composter_exe.is_some()&&v.as_bool()==Some(true)&&json.as_obj().is_some_and(|o|o.iter().filter(|(k,_)|k=="qa_composter_dual").count()==1)=>true,
+        _=>return Err(Error::Manifest),
+    };
+    if version==44&&!composter_dual{return Err(Error::Manifest);}
+    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,perf_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,connectivity_map_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,golem_creation_sha,stonecutter_exe,grindstone_room,recovery_exe,shelf_exe,light_hybrid_exe,composter_exe,composter_dual})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
@@ -573,17 +579,23 @@ fn shelf_flags(env:&Env,root:&Path)->Result<PathBuf,Error>{
     if jar.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){return Err(Error::Flags);}
     canonical(&jar)
 }
-fn composter_flags(env:&Env,root:&Path)->Result<PathBuf,Error>{
+fn composter_flags(env:&Env,root:&Path,dual:bool)->Result<PathBuf,Error>{
     if !cfg!(feature="qa-composter-runtime")||!env.value(COMPOSTER_FLAG,"1")||!same_path(env,COMPOSTER_ROOT,root)
         ||!env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION")
         ||env.present("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS")||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_NASCENTES_NOVO_MUNDO")
         ||PERF_FLAGS.iter().any(|k|env.present(k))||!env.qa_keys().all(|k|matches!(k,COMPOSTER_FLAG|COMPOSTER_ROOT)){return Err(Error::Flags);}
-    for (name,marker) in [("qa-compoteira-tempo-root.txt",b"TECHCRAFT CPS2 QA ROOT\n".as_slice()),("mundos/qa-compoteira-tempo/qa-compoteira-tempo-world.txt",b"TECHCRAFT CPS2 QA ROOM\n".as_slice())]{
-        if read(&root.join(name),128)?!=marker{return Err(Error::Marker);}
-    }
-    let room=root.join("mundos/qa-compoteira-tempo");real(&room,true)?;real(&room.join("meta.cfg"),false)?;real(&room.join("mundo.dvxl"),false)?;
+    if dual!=cfg!(feature="qa-composter-dual-runtime"){return Err(Error::Flags);}
+    let validate=|slug:&str,markers:&[(&str,&[u8])]|->Result<PathBuf,Error>{
+        for &(name,marker) in markers{if read(&root.join(name),128)?!=marker{return Err(Error::Marker);}}
+        let room=root.join(slug);real(&room,true)?;real(&room.join("meta.cfg"),false)?;real(&room.join("mundo.dvxl"),false)?;Ok(room)
+    };
+    let cps2=[("qa-compoteira-tempo-root.txt",b"TECHCRAFT CPS2 QA ROOT\n".as_slice()),("mundos/qa-compoteira-tempo/qa-compoteira-tempo-world.txt",b"TECHCRAFT CPS2 QA ROOM\n".as_slice())];
+    let cps3=[("qa-compoteira-funis-root.txt",b"TECHCRAFT CPS3 QA ROOT\n".as_slice()),("mundos/qa-compoteira-funis/qa-compoteira-funis-world.txt",b"TECHCRAFT CPS3 QA ROOM\n".as_slice())];
+    let mut expected=Vec::with_capacity(if dual{2}else{1});
+    if dual||!cfg!(feature="qa-composter-hopper-runtime"){expected.push(validate("mundos/qa-compoteira-tempo",&cps2)?);}
+    if dual||cfg!(feature="qa-composter-hopper-runtime"){expected.push(validate("mundos/qa-compoteira-funis",&cps3)?);}
     let dirs=fs::read_dir(root.join("mundos")).map_err(|_|Error::Io)?.collect::<Result<Vec<_>,_>>().map_err(|_|Error::Io)?;
-    if dirs.len()!=1||dirs[0].path()!=room{return Err(Error::Root);}
+    if dirs.len()!=expected.len()||dirs.iter().any(|d|!expected.contains(&d.path())){return Err(Error::Root);}
     let jar=env.path("TECHCRAFT_JAVA_REF").filter(|p|p.is_absolute()).ok_or(Error::Flags)?;
     real(&jar,false)?;if jar.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){return Err(Error::Flags);}
     canonical(&jar)
@@ -673,7 +685,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,trial_visual14:false,golem_creation:false,mesh_bitset:false,grindstone_room:false,connectivity_map:false,recovery_jar:None,shelf_jar:None,composter_jar:None});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,trial_visual14:false,golem_creation:false,mesh_bitset:false,grindstone_room:false,connectivity_map:false,recovery_jar:None,shelf_jar:None,composter_jar:None,composter_dual:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -692,10 +704,10 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let m=manifest(package)?;
     let composter=mode=="P";
     if cfg!(feature="qa-composter-runtime")!=composter||composter_requested&&!composter{return Err(Error::Flags);}
-    if composter&&(m.version!=43||m.composter_exe.is_none()||ASTRA_ANY||stonecutter||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")||cfg!(feature="qa-chiseled-bookshelf-runtime")||cfg!(feature="qa-light-hybrid-runtime")){return Err(Error::Flags);}
+    if composter&&(!matches!(m.version,43|44)||m.composter_exe.is_none()||ASTRA_ANY||stonecutter||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")||cfg!(feature="qa-chiseled-bookshelf-runtime")||cfg!(feature="qa-light-hybrid-runtime")){return Err(Error::Flags);}
     let light_mode=matches!(mode,"H-A"|"H-B");
     if cfg!(feature="qa-light-hybrid-runtime")!=light_mode||light_requested&&!light_mode{return Err(Error::Flags);}
-    if light_mode&&(!matches!(m.version,42|43)||m.light_hybrid_exe.is_none()||!ASTRA_BOTH||stonecutter
+    if light_mode&&(!matches!(m.version,42|43|44)||m.light_hybrid_exe.is_none()||!ASTRA_BOTH||stonecutter
         ||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-chiseled-bookshelf-runtime")
         ||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")){return Err(Error::Flags);}
     let recovery=mode=="R";
@@ -718,7 +730,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
         // Legacy G29-32 used mode T with a different root/capability.
         // G39/40 requires explicit C; it cannot impersonate promoted T/N or K.
         let old=matches!(m.version,29|30|31|32)&&mode=="T";
-        let modern=matches!(m.version,39|40|41|42|43)&&mode=="C";
+        let modern=matches!(m.version,39|40|41|42|43|44)&&mode=="C";
         if !cfg!(feature="qa-stonecutter-runtime")||ASTRA_ANY||!(old||modern)||m.stonecutter_exe.is_none(){return Err(Error::Flags);}
     }
     // G37 comparator has its own non-Astra executable + manifest. Never let
@@ -728,8 +740,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // The companion is unusable outside S/M and cannot impersonate legacy,
     // standalone, N/T, or an Astra-feature executable.
     let perf_mode=matches!(mode,"S"|"M-A"|"M-B");
-    let wants_perf=matches!(m.version,38|39|40|41|42|43)&&perf_mode&&m.perf_exe.is_some();
-    if cfg!(feature="qa-g38-perf-companion")!=wants_perf || (matches!(m.version,38|39|40|41|42|43)&&perf_mode&&!wants_perf) || (wants_perf&&ASTRA_ANY){return Err(Error::Flags);}
+    let wants_perf=matches!(m.version,38|39|40|41|42|43|44)&&perf_mode&&m.perf_exe.is_some();
+    if cfg!(feature="qa-g38-perf-companion")!=wants_perf || (matches!(m.version,38|39|40|41|42|43|44)&&perf_mode&&!wants_perf) || (wants_perf&&ASTRA_ANY){return Err(Error::Flags);}
     let promoted=m.version>=33;
     let wants_astra=if promoted{mode=="T"&&!stonecutter}else{mode=="T"&&m.qa_exe.is_some()&&!stonecutter};
     // S/M-A/M-B são identidades próprias sem as features Astra:
@@ -790,7 +802,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     }
     let recovery_jar=if recovery{Some(recovery_flags(env,&root)?)}else{None};
     let shelf_jar=if shelf{Some(shelf_flags(env,&root)?)}else{None};
-    let composter_jar=if composter{Some(composter_flags(env,&root)?)}else{None};
+    let composter_jar=if composter{Some(composter_flags(env,&root,m.composter_dual)?)}else{None};
     if stonecutter{stonecutter_flags(env,&root)?;}else if !shelf&&!recovery&&!composter{flags(env,mode,&root)?;}
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,m.hash_for_mode(mode),env)?;}
     if light_mode{
@@ -816,7 +828,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let snowball_room=wants_astra&&m.snowball_room&&cfg!(feature="qa-player-snowball-runtime");
     let trial_visual14=wants_astra&&m.trial_visual_sha.is_some()&&cfg!(feature="qa-trial-vault-origin");
     let golem_creation=wants_astra&&m.golem_creation_sha.is_some()&&cfg!(feature="qa-golem-created-repair");
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,trial_visual14,golem_creation,mesh_bitset,grindstone_room,connectivity_map,recovery_jar,shelf_jar,composter_jar})
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,trial_visual14,golem_creation,mesh_bitset,grindstone_room,connectivity_map,recovery_jar,shelf_jar,composter_jar,composter_dual:composter&&m.composter_dual})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
@@ -995,7 +1007,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
 #[cfg(all(test,feature="qa-omen-app"))]
 pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
-    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),perf_exe:None,golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,connectivity_map_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,golem_creation_sha:None,stonecutter_exe:None,grindstone_room:false,recovery_exe:None,shelf_exe:None,light_hybrid_exe:None,composter_exe:None};
+    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),perf_exe:None,golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,connectivity_map_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,golem_creation_sha:None,stonecutter_exe:None,grindstone_room:false,recovery_exe:None,shelf_exe:None,light_hybrid_exe:None,composter_exe:None,composter_dual:false};
     fs::write(&exe,code).map_err(|_|Error::Io)?;
     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
@@ -1858,7 +1870,8 @@ fn g43_seven_manifest_composter_scope(){
     use std::time::{SystemTime,UNIX_EPOCH};
     let package=std::env::temp_dir().join(format!("tc-g43-seven-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir(&package).unwrap();
     struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}let _g=Guard(package.clone());
-    let root=package.join("qa-compoteira");let world=root.join("mundos/qa-compoteira-tempo");fs::create_dir_all(&world).unwrap();
+    let root=package.join("qa-compoteira");
+    let (slug,root_name,room_name,root_bytes,room_bytes,fake)=if cfg!(feature="qa-composter-hopper-runtime"){("qa-compoteira-funis","qa-compoteira-funis-root.txt","qa-compoteira-funis-world.txt",b"TECHCRAFT CPS3 QA ROOT\n".as_slice(),b"TECHCRAFT CPS3 QA ROOM\n".as_slice(),b"CPS3 fake".as_slice())}else{("qa-compoteira-tempo","qa-compoteira-tempo-root.txt","qa-compoteira-tempo-world.txt",b"TECHCRAFT CPS2 QA ROOT\n".as_slice(),b"TECHCRAFT CPS2 QA ROOM\n".as_slice(),b"CPS2 fake".as_slice())};let world=root.join("mundos").join(slug);fs::create_dir_all(&world).unwrap();
     let pexe=package.join("p.exe");let normal=package.join("n.exe");fs::write(&pexe,b"dedicated P fake executable").unwrap();fs::write(&normal,b"N fake executable").unwrap();
     let p=sha256_hex(&fs::read(&pexe).unwrap());let n=sha256_hex(&fs::read(&normal).unwrap());let k="2".repeat(64);let c="3".repeat(64);let r="4".repeat(64);let l="5".repeat(64);let h="6".repeat(64);let helper="7".repeat(64);let prep="8".repeat(64);let source="a".repeat(40);
     let content=|version:u16,composter:&str|format!(r#"{{"tipo":"previa-geral-{version}","fonte":"{source}","sha256":"{n}","sha256_perf":"{k}","sha256_stonecutter":"{c}","sha256_recovery":"{r}","sha256_shelf":"{l}","sha256_light_hybrid":"{h}","light_hybrid_helper_sha256":"{helper}","light_hybrid_preparador_sha256":"{prep}","sha256_composter":"{composter}"}}"#);
@@ -1867,17 +1880,67 @@ fn g43_seven_manifest_composter_scope(){
     for other in [&n,&k,&c,&r,&l,&h]{fs::write(&mf,content(43,other)).unwrap();assert!(manifest(&package).is_err());}
     fs::write(&mf,content(42,&p)).unwrap();assert!(manifest(&package).is_err());fs::write(&mf,content(44,&p)).unwrap();assert!(manifest(&package).is_err());fs::write(&mf,content(43,&p)).unwrap();
     fs::write(root.join(ROOT_MARKER),marker(&m,"P","qa-compoteira")).unwrap();fs::write(root.join("atualizador.txt"),b"off").unwrap();
-    fs::write(root.join("qa-compoteira-tempo-root.txt"),b"TECHCRAFT CPS2 QA ROOT\n").unwrap();fs::write(world.join("qa-compoteira-tempo-world.txt"),b"TECHCRAFT CPS2 QA ROOM\n").unwrap();fs::write(world.join("meta.cfg"),b"meta").unwrap();fs::write(world.join("mundo.dvxl"),b"CPS2 fake").unwrap();
+    fs::write(root.join(root_name),root_bytes).unwrap();fs::write(world.join(room_name),room_bytes).unwrap();fs::write(world.join("meta.cfg"),b"meta").unwrap();fs::write(world.join("mundo.dvxl"),fake).unwrap();
     let jar=package.join("local.jar");fs::write(&jar,b"synthetic no assets").unwrap();
     let values=[(MODE_ENV,"P".into()),(ROOT_ENV,root.as_os_str().to_os_string()),(COMPOSTER_ROOT,root.as_os_str().to_os_string()),(COMPOSTER_FLAG,"1".into()),("TECHCRAFT_JAVA_REF",jar.as_os_str().to_os_string()),("TECHCRAFT_UPDATE_URL","off".into())];
     let mut env=Env(values.into_iter().map(|(k,v)|(k.into(),v)).collect());
-    let allowed=cfg!(feature="qa-composter-runtime")&&!ASTRA_ANY&&!cfg!(feature="qa-g38-perf-companion")&&!cfg!(feature="qa-stonecutter-runtime")&&!cfg!(feature="qa-recovery-compass-runtime")&&!cfg!(feature="qa-chiseled-bookshelf-runtime")&&!cfg!(feature="qa-light-hybrid-runtime");
+    let allowed=cfg!(feature="qa-composter-runtime")&&!cfg!(feature="qa-composter-dual-runtime")&&!ASTRA_ANY&&!cfg!(feature="qa-g38-perf-companion")&&!cfg!(feature="qa-stonecutter-runtime")&&!cfg!(feature="qa-recovery-compass-runtime")&&!cfg!(feature="qa-chiseled-bookshelf-runtime")&&!cfg!(feature="qa-light-hybrid-runtime");
     let binding=select(&pexe,&root,&env);assert_eq!(binding.is_ok(),allowed,"P binding {binding:?}");
     if let Ok(b)=binding{assert_eq!(b.mode(),"P");assert!(b.composter_jar.is_some());assert!(b.shelf_jar.is_none());}
     assert!(select(&normal,&root,&env).is_err());for key in [SHELF_FLAG,RECOVERY_FLAG,STC_FLAG,MAP_CACHE_FLAG,LIGHT_HYBRID_ROOT,PERF_FLAGS[0]]{env.0.insert(key.into(),"1".into());assert!(select(&pexe,&root,&env).is_err());env.0.remove(std::ffi::OsStr::new(key));}
     env.0.remove(std::ffi::OsStr::new(COMPOSTER_FLAG));assert!(select(&pexe,&root,&env).is_err());env.0.insert(COMPOSTER_FLAG.into(),"1".into());
-    fs::write(root.join("qa-compoteira-tempo-root.txt"),b"wrong").unwrap();assert!(select(&pexe,&root,&env).is_err());fs::write(root.join("qa-compoteira-tempo-root.txt"),b"TECHCRAFT CPS2 QA ROOT\n").unwrap();
+    fs::write(root.join(root_name),b"wrong").unwrap();assert!(select(&pexe,&root,&env).is_err());fs::write(root.join(root_name),root_bytes).unwrap();
     fs::create_dir(root.join("mundos/extra")).unwrap();assert!(select(&pexe,&root,&env).is_err());
-    assert_eq!(fs::read(world.join("mundo.dvxl")).unwrap(),b"CPS2 fake");
+    assert_eq!(fs::read(world.join("mundo.dvxl")).unwrap(),fake);
     println!("G43_SEVEN_MANIFEST_OK identities=7 modes=10 collision_refused=6 version_refused=2 mixed_refused=6 exclusive_P={} bytes_unchanged=1",u8::from(allowed));
+}
+
+#[cfg(test)]
+#[test]
+fn g43_composter_dual_explicit_capability_scope(){
+    let tmp=std::env::temp_dir().join(format!("tc-g43-composter-dual-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir(&tmp).unwrap();struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}let _clean=Clean(tmp.clone());let package=canonical(&tmp).unwrap();let root=package.join("qa-compoteira");fs::create_dir_all(root.join("mundos")).unwrap();
+    let normal=package.join("n.exe");let p=package.join("p.exe");fs::write(&normal,b"test normal").unwrap();fs::write(&p,b"test dual P").unwrap();
+    let n=sha256_hex(b"test normal");let h=sha256_hex(b"test dual P");let source="b".repeat(40);
+    let write=|extra:&str|fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-43","fonte":"{source}","sha256":"{n}","sha256_composter":"{h}"{extra}}}"#)).unwrap();
+    for bad in [",\"qa_composter_dual\":false",",\"qa_composter_dual\":\"true\"",",\"qa_composter_dual\":true,\"qa_composter_dual\":true"]{write(bad);assert!(manifest(&package).is_err());}
+    write(",\"qa_composter_dual\":true");let m=manifest(&package).unwrap();assert!(m.composter_dual);
+    fs::write(root.join(ROOT_MARKER),marker(&m,"P","qa-compoteira")).unwrap();fs::write(root.join("atualizador.txt"),b"off").unwrap();
+    for (slug,rm,wm,rootbytes,worldbytes) in [("qa-compoteira-tempo","qa-compoteira-tempo-root.txt","qa-compoteira-tempo-world.txt",b"TECHCRAFT CPS2 QA ROOT\n".as_slice(),b"TECHCRAFT CPS2 QA ROOM\n".as_slice()),("qa-compoteira-funis","qa-compoteira-funis-root.txt","qa-compoteira-funis-world.txt",b"TECHCRAFT CPS3 QA ROOT\n".as_slice(),b"TECHCRAFT CPS3 QA ROOM\n".as_slice())]{
+        let dir=root.join("mundos").join(slug);fs::create_dir(&dir).unwrap();fs::write(root.join(rm),rootbytes).unwrap();fs::write(dir.join(wm),worldbytes).unwrap();fs::write(dir.join("meta.cfg"),b"fixture").unwrap();fs::write(dir.join("mundo.dvxl"),slug).unwrap();
+    }
+    let jar=package.join("local.jar");fs::write(&jar,b"fixture only").unwrap();
+    let values=[(MODE_ENV,"P".into()),(ROOT_ENV,root.as_os_str().to_os_string()),(COMPOSTER_ROOT,root.as_os_str().to_os_string()),(COMPOSTER_FLAG,"1".into()),("TECHCRAFT_JAVA_REF",jar.as_os_str().to_os_string()),("TECHCRAFT_UPDATE_URL","off".into())];
+    let env=Env(values.into_iter().map(|(k,v)|(k.into(),v)).collect());
+    let permitted=cfg!(feature="qa-composter-dual-runtime")&&!ASTRA_ANY&&!cfg!(feature="qa-g38-perf-companion")&&!cfg!(feature="qa-stonecutter-runtime")&&!cfg!(feature="qa-recovery-compass-runtime")&&!cfg!(feature="qa-chiseled-bookshelf-runtime")&&!cfg!(feature="qa-light-hybrid-runtime");
+    let b=select(&p,&root,&env);assert_eq!(b.is_ok(),permitted);if let Ok(b)=b{assert!(b.composter_dual);}
+    assert!(select(&normal,&root,&env).is_err());write("");assert!(select(&p,&root,&env).is_err());write(",\"qa_composter_dual\":true");
+    let x=root.join("qa-compoteira-tempo-root.txt");fs::write(&x,b"wrong").unwrap();assert!(select(&p,&root,&env).is_err());fs::write(&x,b"TECHCRAFT CPS2 QA ROOT\n").unwrap();
+    fs::create_dir(root.join("mundos/other")).unwrap();assert!(select(&p,&root,&env).is_err());fs::remove_dir(root.join("mundos/other")).unwrap();
+    let cps3=root.join("mundos/qa-compoteira-funis");let moved=root.join("cps3-outside");fs::rename(&cps3,&moved).unwrap();assert!(select(&p,&root,&env).is_err());fs::rename(&moved,&cps3).unwrap();
+    assert_eq!(fs::read(cps3.join("mundo.dvxl")).unwrap(),b"qa-compoteira-funis");assert_eq!(fs::read(root.join("mundos/qa-compoteira-tempo/mundo.dvxl")).unwrap(),b"qa-compoteira-tempo");
+    println!("COMPOSTER_DUAL_CAPABILITY_OK explicit={} invalid_bool=3 missing_flag_refused=1 missing_marker_refused=1 extra_world_refused=1 missing_world_refused=1 native_unchanged=2",u8::from(permitted));
+}
+
+#[cfg(test)]
+#[test]
+fn g44_composter_dual_manifest_identity_all_profiles(){
+    let tmp=std::env::temp_dir().join(format!("tc-g44-manifest-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir(&tmp).unwrap();struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}let _clean=Clean(tmp.clone());let package=canonical(&tmp).unwrap();let root=package.join("qa-compoteira");fs::create_dir_all(root.join("mundos")).unwrap();
+    let normal=package.join("n.exe");let p=package.join("p.exe");fs::write(&normal,b"g44 normal").unwrap();fs::write(&p,b"g44 P dual").unwrap();
+    let n=sha256_hex(b"g44 normal");let pd=sha256_hex(b"g44 P dual");let k="2".repeat(64);let c="3".repeat(64);let r="4".repeat(64);let l="5".repeat(64);let h="6".repeat(64);let helper="7".repeat(64);let prep="8".repeat(64);let source="a".repeat(40);
+    let write=|version:u16,dual:&str|fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-{version}","fonte":"{source}","sha256":"{n}","sha256_perf":"{k}","sha256_stonecutter":"{c}","sha256_recovery":"{r}","sha256_shelf":"{l}","sha256_light_hybrid":"{h}","light_hybrid_helper_sha256":"{helper}","light_hybrid_preparador_sha256":"{prep}","sha256_composter":"{pd}"{dual}}}"#)).unwrap();
+    write(44,"");assert!(manifest(&package).is_err());write(45,",\"qa_composter_dual\":true");assert!(manifest(&package).is_err());
+    write(44,",\"qa_composter_dual\":true");let m=manifest(&package).unwrap();assert!(m.composter_dual);
+    for (mode,hash) in [("N",&n),("T",&n),("S",&k),("M-B",&k),("R",&r),("L",&l),("H-A",&h),("H-B",&h),("P",&pd)]{assert_eq!(m.hash_for_mode(mode),hash);}assert_eq!(m.hash_for_scope("C",true),c);
+    fs::write(root.join(ROOT_MARKER),marker(&m,"P","qa-compoteira")).unwrap();fs::write(root.join("atualizador.txt"),b"off").unwrap();
+    for (slug,rm,wm,rb,wb) in [("qa-compoteira-tempo","qa-compoteira-tempo-root.txt","qa-compoteira-tempo-world.txt",b"TECHCRAFT CPS2 QA ROOT\n".as_slice(),b"TECHCRAFT CPS2 QA ROOM\n".as_slice()),("qa-compoteira-funis","qa-compoteira-funis-root.txt","qa-compoteira-funis-world.txt",b"TECHCRAFT CPS3 QA ROOT\n".as_slice(),b"TECHCRAFT CPS3 QA ROOM\n".as_slice())]{
+        let dir=root.join("mundos").join(slug);fs::create_dir(&dir).unwrap();fs::write(root.join(rm),rb).unwrap();fs::write(dir.join(wm),wb).unwrap();fs::write(dir.join("meta.cfg"),b"fixture").unwrap();fs::write(dir.join("mundo.dvxl"),slug).unwrap();
+    }
+    let jar=package.join("local.jar");fs::write(&jar,b"fixture no assets").unwrap();
+    let values=[(MODE_ENV,"P".into()),(ROOT_ENV,root.as_os_str().to_os_string()),(COMPOSTER_ROOT,root.as_os_str().to_os_string()),(COMPOSTER_FLAG,"1".into()),("TECHCRAFT_JAVA_REF",jar.as_os_str().to_os_string()),("TECHCRAFT_UPDATE_URL","off".into())];
+    let env=Env(values.into_iter().map(|(k,v)|(k.into(),v)).collect());
+    let allowed=cfg!(feature="qa-composter-dual-runtime")&&!ASTRA_ANY&&!cfg!(feature="qa-g38-perf-companion")&&!cfg!(feature="qa-stonecutter-runtime")&&!cfg!(feature="qa-recovery-compass-runtime")&&!cfg!(feature="qa-chiseled-bookshelf-runtime")&&!cfg!(feature="qa-light-hybrid-runtime");
+    assert_eq!(select(&p,&root,&env).is_ok(),allowed);assert!(select(&normal,&root,&env).is_err());
+    println!("G44_COMPOSTER_DUAL_MANIFEST_OK identities=7 modes=10 dual_scope={} missing_capability_refused=1 future_refused=1",u8::from(allowed));
 }

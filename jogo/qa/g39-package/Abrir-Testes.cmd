@@ -12,11 +12,11 @@ echo 5 - Estante entalhada: quatro faces, fabricar, colocar, quebrar
 echo 6 - Comparador de desempenho opcional
 echo 7 - Mundo novo: cidade/navio do End com seu Java local
 echo 8 - Comparador de relight H-A/H-B opcional
-echo 9 - Compoteira: encher, comparador, colocar e minerar
+echo 9 - Compoteira: duas salas, funis automaticos e mineracao
 echo Q - Sair
 choice /C 123456789Q /N /M "Escolha: "
 if errorlevel 10 exit /b 0
-if errorlevel 9 (call Testar-Compoteira.cmd & goto menu)
+if errorlevel 9 (call Testar-Compoteira-Dual.cmd & goto menu)
 if errorlevel 8 (call Testar-Luz-Geral42.cmd & goto menu)
 if errorlevel 7 (call Testar-Mundo-Novo.cmd & goto menu)
 if errorlevel 6 (call Medir-Desempenho.cmd & goto menu)

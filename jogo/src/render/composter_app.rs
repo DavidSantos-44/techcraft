@@ -9,8 +9,10 @@ impl App{
         let right=Vec3::new(cy,0.,-sy);
         self.audio.play_at(sound,self.player.eye(),right,Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5));
     }
-    fn composter_scope(&self)->bool{
+    pub(super) fn composter_scope(&self)->bool{
         self.current_world.as_ref().is_some_and(|e|self.composter_test_root.as_ref().is_some_and(|r|{
+            #[cfg(any(all(test,feature="qa-composter-hopper-app"),feature="qa-composter-hopper-runtime"))]
+            if self.composter_hopper_active{return save::composter_hopper_profile::matches(r,&e.save_path);}
             #[cfg(feature="qa-composter-clock")]
             if self.composter_clock_state.is_some(){return crate::composter_clock::matches(r,&e.save_path);}
             qa::matches(r,&e.save_path)
@@ -20,6 +22,15 @@ impl App{
     pub(super) fn composter_use(&mut self,initial:bool){
         if !initial||!self.composter_scope()||self.survival.is_dead()||sneak_pressed(self.mod_keys()){return;}
         let Some(hit)=raycast(&self.world,self.player.eye(),self.player.look_dir(),4.5)else{return;};
+        #[cfg(any(all(test,feature="qa-composter-hopper-ui"),feature="qa-composter-hopper-runtime"))]
+        if self.composter_hopper_active{
+            use save::composter_hopper_profile as profile;
+            if hit.id==crate::block::HOPPER&&profile::HOPPERS.contains(&hit.block){self.open_hopper_qa(hit.block);return;}
+            if hit.id==crate::block::CHEST&&profile::CHESTS.contains(&hit.block){self.open_chest(hit.block);return;}
+            if [profile::LEVER,profile::LOWER_LEVER].contains(&hit.block)&&matches!(hit.id,crate::block::LEVER_ON|crate::block::LEVER_OFF){
+                self.redstone.toggle_lever(&mut self.world,hit.block);self.queue_affected(hit.block);return;
+            }
+        }
         if hit.id!=crate::block::COMPOSTER{
             #[cfg(feature="qa-composter-lifecycle")]
             self.composter_place_hit(hit);
@@ -65,8 +76,28 @@ impl App{
     #[cfg(feature="qa-composter-clock")]
     pub(super) fn composter_clock_frame(&mut self,dt:f32){
         if !self.composter_scope(){return;}
+        #[cfg(any(all(test,feature="qa-composter-hopper-app"),feature="qa-composter-hopper-runtime"))]
+        if self.composter_hopper_active&&(!save::composter_hopper_profile::live_allowed(&self.world,&self.tech,&self.chests,&self.items)
+            ||self.composter_clock_state.is_none_or(|s|!s.can_draw(2))){return;}
         let Some(n)=self.composter_clock_state.as_mut().and_then(|s|s.advance(dt))else{return;};
-        for _ in 0..n{self.composter_tick();}
+        for _ in 0..n{
+            self.composter_tick();
+            #[cfg(any(all(test,feature="qa-composter-hopper-app"),feature="qa-composter-hopper-runtime"))]
+            if self.composter_hopper_active{self.composter_hopper_tick();}
+        }
+    }
+    #[cfg(any(all(test,feature="qa-composter-hopper-app"),feature="qa-composter-hopper-runtime"))]
+    fn composter_hopper_tick(&mut self){
+        use crate::{composter_hopper as h,save::composter_hopper_profile as profile};
+        if !self.composter_scope()||!profile::live_allowed(&self.world,&self.tech,&self.chests,&self.items){return;}
+        let Some(mut rack)=self.world.qa_composter.take()else{return;};
+        let Some(mut state)=self.composter_clock_state else{self.world.qa_composter=Some(rack);return;};
+        let old=rack.analog(&self.world,profile::COMPOST);
+        let input=h::tick_in(&mut rack,&self.world,profile::HOPPERS[1],self.tech.kinetic.nodes.get_mut(&profile::HOPPERS[1]).unwrap(),self.chests.get_mut(&profile::CHESTS[1]).unwrap(),&self.items,||state.uniform());
+        let output=h::tick_out(&mut rack,&self.world,profile::HOPPERS[0],self.tech.kinetic.nodes.get_mut(&profile::HOPPERS[0]).unwrap(),self.chests.get_mut(&profile::CHESTS[0]).unwrap(),&self.items);
+        let new=rack.analog(&self.world,profile::COMPOST);self.world.qa_composter=Some(rack);self.composter_clock_state=Some(state);
+        if old!=new{self.redstone.notify_furnace_inventory(&self.world,profile::COMPOST);self.world.notify_observer_sensor(profile::COMPOST);#[cfg(feature="qa-composter-mesh")] self.queue_affected(profile::COMPOST);}
+        for (i,r) in [(1,input),(0,output)]{if r.is_some_and(|r|r.pushed||r.pulled){self.redstone.notify_chest_inventory(&self.world,profile::CHESTS[i]);self.redstone.notify_chest_inventory(&self.world,profile::HOPPERS[i]);}}
     }
     pub(super) fn composter_tick(&mut self){
         if !self.composter_scope(){return;}
@@ -321,6 +352,92 @@ impl App{
     }
 }
 
+#[cfg(feature="qa-composter-hopper-app")]
+#[test]fn composter_hopper_actual_app_cps3_two_native_timers(){
+    use crate::{save::composter_hopper_profile as profile,composter_clock as clock,block::{AIR,COMPOSTER,HOPPER,CHEST,STONE,LEVER_ON},item::{ITEM_PUMPKIN_PIE,ITEM_BONE_MEAL,ITEM_SEEDS,ITEM_STONE},save::{SaveExtras,PlayerSave}};
+    let root=std::env::temp_dir().join(format!("tc-cps3-app-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Clean(root.clone());let dir=root.join("mundos/qa-compoteira-funis");std::fs::create_dir_all(&dir).unwrap();
+    let marker=root.join("qa-compoteira-funis-root.txt");std::fs::write(&marker,profile::ROOT).unwrap();std::fs::write(dir.join("qa-compoteira-funis-world.txt"),profile::ROOM).unwrap();
+    let path=dir.join("mundo.dvxl");let mut world=World::new(qa::SEED);
+    for x in 2..=9{for z in 2..=9{for y in 147..=154{world.set_block_quiet(IVec3::new(x,y,z),if y==147{STONE}else{AIR});}}}
+    world.set_block_quiet(profile::COMPOST,COMPOSTER);let mut tech=TechState::new();let mut chests=HashMap::new();
+    for p in profile::HOPPERS{world.set_block_quiet(p,HOPPER);tech.ensure_kinetic(p);}
+    for p in profile::CHESTS{world.set_block_quiet(p,CHEST);chests.insert(p,crate::storage::ChestState::new());}
+    let items=ItemRegistry::new();let in_h=profile::HOPPERS[1];let out_h=profile::HOPPERS[0];
+    let source=profile::CHESTS[1];let sink=profile::CHESTS[0];
+    tech.kinetic.nodes.get_mut(&in_h).unwrap().store_hopper_slots_qa([None,None,Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,7)),None,Some(ItemStack::new(&items,ITEM_STONE,5))]);
+    chests.get_mut(&source).unwrap().slots[0]=Some(ItemStack::new(&items,ITEM_SEEDS,2));
+    let lever=in_h+IVec3::new(0,0,1);world.set_block_quiet(lever,LEVER_ON);
+    #[cfg(feature="qa-composter-hopper-ui")]
+    let comparator=in_h+IVec3::new(1,0,0);
+    #[cfg(feature="qa-composter-hopper-ui")]
+    world.set_block_quiet(comparator,crate::block::comparator_block(2,false,0));
+    let mut sv=SurvivalState::new();sv.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_STONE,64));let spawn=Vec3::new(3.5,148.,3.5);let player=PlayerSave::new(spawn,0.,0.,spawn,sv);
+    let extras=SaveExtras{furnaces:&HashMap::new(),chests:&chests,button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let native=save::game_to_bytes_dimensions(qa::SEED,&world,Some(&player),&extras,&[]);
+    profile::persist(&root,&path,&native,&qa::Rack::default(),clock::State::default(),&tech,&items).unwrap();
+    let entry=crate::shell::WorldEntry{name:"QA funis".into(),slug:"qa-compoteira-funis".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=App::build(AudioEngine::silent_for_test);a.composter_test_root=Some(root.clone());a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;a};
+    let level=|a:&App|a.world.qa_composter.as_ref().unwrap().analog(&a.world,profile::COMPOST).unwrap();
+    let mut a=open();assert!(a.composter_hopper_active);assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_slots_qa()[2].unwrap().count,7);
+    #[cfg(feature="qa-composter-hopper-ui")]
+    {
+        let original=a.player.pos;
+        // Real view/click into the upper hopper. From the north side,
+        // the chest above and composter below cannot intercept this ray.
+        a.player.pos=Vec3::new(5.5,150.,2.5);
+        let d=Vec3::new(5.5,151.5,5.5)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        assert_eq!(raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).unwrap().block,in_h);
+        a.use_right(true);assert_eq!(a.hopper_qa_open,Some(in_h));
+        let layout=a.hopper_qa_layout();assert_eq!(layout.chest_len,5);assert!(!a.hopper_qa_vertices().is_empty());
+        let aim=|(x0,y0,x1,y1):(f32,f32,f32,f32)|((x0+x1)/2.,(y0+y1)/2.);
+        let settle=|a:&mut App|{for _ in 0..5{a.tick_scoped_redstone(0.1);}crate::block::comparator_state(a.world.get_block(comparator)).unwrap().output};
+        assert_eq!(settle(&mut a),1);
+        a.mouse_ndc=aim(layout.inventory[0]);a.ui_click(false);
+        assert_eq!(a.cursor_stack.unwrap().count,64);
+        a.mouse_ndc=aim(layout.chest[3]);a.ui_click(false);assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_slots_qa()[3].unwrap().count,64);assert_eq!(settle(&mut a),4);
+        assert!(a.save_game(),"{}",a.error_message);drop(a);a=open();
+        assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_slots_qa()[3].unwrap().count,64);assert_eq!(settle(&mut a),4);
+        a.player.pos=Vec3::new(5.5,150.,2.5);let d=Vec3::new(5.5,151.5,5.5)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));a.use_right(true);assert_eq!(a.hopper_qa_open,Some(in_h));a.mouse_ndc=aim(a.hopper_qa_layout().chest[3]);
+        a.keys.insert(KeyCode::ShiftLeft);a.ui_click(false);a.keys.remove(&KeyCode::ShiftLeft);
+        assert!(a.tech.kinetic.nodes[&in_h].hopper_slots_qa()[3].is_none());assert_eq!(a.survival.inventory.count_item(ITEM_STONE),64);assert_eq!(settle(&mut a),1);
+        a.close_ui();a.player.pos=Vec3::new(5.5,151.,2.5);
+        let d=Vec3::new(5.5,152.5,5.5)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));assert_eq!(raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).unwrap().block,source);
+        a.use_right(true);assert_eq!(a.chest_open,Some(source));assert_eq!(a.chests[&source].slots[0].unwrap().count,2);
+        a.close_ui();a.player.pos=original;a.grabbed=true;
+        println!("COMPOSTER_CPS3_HOPPER_UI_OK real_raycast=2 five_slots=1 hud_vertices=1 move64=1 shift_return64=1 comparator_1_4_1=1 ui_reopen=1 chest_open=1 native_tail_unchanged=1");
+    }
+    a.update(0.05);assert_eq!(level(&a),0);assert_eq!(a.chests[&source].slots[0].unwrap().count,2);
+    a.world.set_block_quiet(lever,AIR);
+    let unrelated:HashMap<_,_>=a.chests.iter().filter(|(p,_)|!profile::CHESTS.contains(p)).map(|(p,c)|(*p,c.clone())).collect();
+    assert!(!unrelated.is_empty(),"App materializes independent native chests");
+    assert!(profile::live_allowed(&a.world,&a.tech,&a.chests,&a.items));
+    a.update(0.025);assert_eq!(level(&a),0);assert_eq!(a.composter_clock_state.unwrap().phase(),f64::from(0.025f32));
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();a.screen=ShellScreen::Paused;a.update(0.05);assert_eq!(level(&a),0);a.screen=ShellScreen::Playing;
+    a.update(0.025);assert_eq!(level(&a),1);assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_cooldown,8);assert_eq!(a.chests[&source].slots[0].unwrap().count,1);
+    // If common tech ticks these two nodes a second time, cooldown/slot
+    // count changes immediately; native scheduler is explicitly bypassed.
+    for _ in 0..7{a.update(0.05);}assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_cooldown,1);assert_eq!(level(&a),1);
+    a.update(0.05);assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_cooldown,8);assert!(a.chests[&source].is_empty());assert_eq!(a.composter_clock_state.unwrap().draws(),1);
+    // Finish via actual update; it spends remaining seeds and seven pies,
+    // then automatic output resets only once and enters the bottom hopper.
+    for _ in 0..180{a.update(0.05);if a.tech.kinetic.nodes[&out_h].hopper_slots_qa().iter().flatten().any(|s|s.item==ITEM_BONE_MEAL){break;}}
+    assert_eq!(level(&a),0);assert_eq!(a.tech.kinetic.nodes[&out_h].hopper_buffer.unwrap().item,ITEM_BONE_MEAL);assert!(a.chests[&sink].is_empty());
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();assert_eq!(a.tech.kinetic.nodes[&out_h].hopper_cooldown,8);assert_eq!(a.tech.kinetic.nodes[&out_h].hopper_buffer.unwrap().item,ITEM_BONE_MEAL);
+    for _ in 0..8{a.update(0.05);}assert_eq!(a.chests[&sink].slots[0],Some(ItemStack::new(&items,ITEM_BONE_MEAL,1)));
+    for _ in 0..16{a.update(0.05);}assert_eq!(a.chests[&sink].slots.iter().flatten().map(|s|s.count as u32).sum::<u32>(),1);
+    assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_slots_qa()[4].unwrap().count,5);assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();assert_eq!(a.chests[&sink].slots[0].unwrap().count,1);for (p,c) in unrelated{assert_eq!(a.chests.get(&p),Some(&c));}let old=std::fs::read(&path).unwrap();let snapshot=a.tech.clone();
+    std::fs::write(&marker,b"invalid").unwrap();a.update(0.05);assert_eq!(a.tech,snapshot);assert!(!a.save_game());assert_eq!(std::fs::read(&path).unwrap(),old);
+    let blank=App::build(AudioEngine::silent_for_test);assert!(!blank.composter_hopper_active);
+    println!("COMPOSTER_CPS3_APP_OK powered_hold=1 exact8=1 double_tick_refused=1 half_tick_reopen=1 paused_hold=1 source_empty=1 output_transit=1 delivery_once=1 reopens=3 marker_invalid_freeze=1 old_file_intact=1 normal_off=1");
+}
+
+
 #[cfg(feature="qa-composter-feedback")]
 #[test]
 fn composter_feedback_observer_only_real_state_change(){
@@ -351,4 +468,137 @@ fn composter_feedback_observer_only_real_state_change(){
     let events:Vec<_>=a.audio.drain_test_events().into_iter().filter(|s|matches!(s,Sound::ComposterFill|Sound::ComposterFillSuccess)).collect();
     assert_eq!(events,[Sound::ComposterFillSuccess,Sound::ComposterFill]);
     println!("COMPOSTER_OBSERVER_FEEDBACK_OK changed_state_pulse=1 two_50ms=1 clear100ms=1 failed_roll_spent=1 failed_roll_no_pulse=1 local_event_order=1");
+}
+
+#[cfg(feature="qa-composter-hopper-runtime")]
+pub fn composter_hopper_runtime_process_probe()->Result<(),String>{
+    use crate::{composter_clock as clock,composter_runtime as runtime,save::composter_hopper_profile as profile,item::{ITEM_PUMPKIN_PIE,ITEM_STONE,ITEM_BONE_MEAL},block::{LEVER_OFF,LEVER_ON,comparator_state}};
+    let root=runtime::root().ok_or("missing P CPS3 root")?;
+    let marker=root.join("qa-compoteira-funis-process-proof.txt");
+    if !marker.symlink_metadata().is_ok_and(|m|m.is_file()&&!m.file_type().is_symlink())||std::fs::read(&marker).ok().as_deref()!=Some(b"TECHCRAFT CPS3 DISPOSABLE PROCESS PROOF 1\n"){return Err("missing disposable CPS3 process marker".into());}
+    let open=||->Result<Box<App>,String>{
+        let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("composter-hopper-proof-audio.cfg"))));
+        a.refresh_worlds();let e=a.worlds.iter().find(|e|e.slug=="qa-compoteira-funis").cloned().ok_or("P CPS3 room missing")?;
+        a.start_loading("Abrir funis QA",PendingAction::Open(e));for _ in 0..8{a.shell_after_draw();}
+        if a.screen!=ShellScreen::Playing||a.world.qa_composter.is_none()||!a.composter_hopper_active{return Err(format!("CPS3 open failed: {}",a.error_message));}
+        a.grabbed=true;a.eco=None;Ok(a)
+    };
+    let mut a=open()?;
+    let [out_h,in_h]=profile::HOPPERS;let [sink,source]=profile::CHESTS;
+    let level=|a:&App|a.world.qa_composter.as_ref().and_then(|r|r.analog(&a.world,profile::COMPOST));
+    let slots=|a:&App,p|a.tech.kinetic.nodes[&p].hopper_slots_qa();
+    if level(&a)!=Some(0)||a.composter_clock_state!=Some(clock::State::default())||slots(&a,in_h)!=[None;5]||slots(&a,out_h)!=[None;5]||
+        a.chests[&source].slots[0].is_none_or(|s|s.item!=ITEM_PUMPKIN_PIE||s.count!=7)||!a.chests[&sink].is_empty()||
+        a.survival.inventory.count_item(ITEM_STONE)!=64||a.world.get_block(profile::LEVER)!=LEVER_ON||a.world.get_block(profile::LOWER_LEVER)!=LEVER_ON{return Err("CPS3 scene not pristine (replay refused)".into());}
+    let aim=|a:&mut App,pos:IVec3,feet:Vec3|->Result<(),String>{
+        a.player.pos=feet;let d=Vec3::new(pos.x as f32+0.5,pos.y as f32+0.5,pos.z as f32+0.5)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        if !raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).is_some_and(|h|h.block==pos){return Err(format!("CPS3 ray refused at {pos:?}"));}
+        a.use_right(true);Ok(())
+    };
+    let rect=|(x0,y0,x1,y1):(f32,f32,f32,f32)|((x0+x1)/2.,(y0+y1)/2.);
+    let settle=|a:&mut App,p|{for _ in 0..5{a.tick_scoped_redstone(0.1);}comparator_state(a.world.get_block(p)).map(|s|s.output)};
+    aim(&mut a,in_h,Vec3::new(5.5,150.,2.5))?;
+    if a.hopper_qa_open!=Some(in_h)||a.hopper_qa_layout().chest_len!=5||a.hopper_qa_vertices().is_empty(){return Err("CPS3 native UI missing".into());}
+    let layout=a.hopper_qa_layout();a.mouse_ndc=rect(layout.inventory[0]);a.ui_click(false);a.mouse_ndc=rect(layout.chest[4]);a.ui_click(false);
+    if slots(&a,in_h)[4].is_none_or(|s|s.item!=ITEM_STONE||s.count!=64)||settle(&mut a,profile::INPUT_COMPARATOR)!=Some(3){return Err("CPS3 UI or native analog mismatch".into());}
+    if !a.save_game(){return Err(a.error_message.clone());}a=open()?;
+    if slots(&a,in_h)[4].is_none_or(|s|s.count!=64){return Err("CPS3 UI reopen mismatch".into());}
+    aim(&mut a,in_h,Vec3::new(5.5,150.,2.5))?;a.mouse_ndc=rect(a.hopper_qa_layout().chest[4]);a.keys.insert(KeyCode::ShiftLeft);a.ui_click(false);a.keys.remove(&KeyCode::ShiftLeft);a.close_ui();
+    if slots(&a,in_h)!=[None;5]||a.survival.inventory.count_item(ITEM_STONE)!=64||settle(&mut a,profile::INPUT_COMPARATOR)!=Some(0){return Err("CPS3 UI return mismatch".into());}
+    aim(&mut a,source,Vec3::new(5.5,151.,2.5))?;if a.chest_open!=Some(source){return Err("CPS3 input chest not open".into());}a.close_ui();
+    runtime::check_runtime()?;
+    let mesh=|a:&App|->Result<Vec<crate::meshing::Vertex>,String>{
+        let cp=crate::chunk::ChunkPos::from_world(profile::COMPOST.x,profile::COMPOST.z);
+        let ch=a.world.chunk(cp).ok_or("CPS3 mesh chunk missing")?;let snapshot=crate::meshing::ChunkSnapshot::capture_world(ch,&a.world,None);
+        let mut sections=crate::meshing::mesh_snapshot_sections_with_models(&snapshot,&a.world.registry,Some(&runtime::data().ok_or("CPS3 local models missing")?.models));
+        let m=std::mem::take(&mut sections[(profile::COMPOST.y/crate::chunk::SECTION_HEIGHT)as usize]);
+        let extra=runtime::extra_layers();let end=crate::texture::atlas_layers();let base=end.checked_sub(extra).ok_or("CPS3 atlas range")?;
+        Ok(m.vertices.into_iter().chain(m.transparent_vertices).filter(|v|v.tile>=base&&v.tile<end).collect())
+    };
+    let empty=mesh(&a)?;if empty.is_empty(){return Err("CPS3 local empty mesh missing".into());}
+    aim(&mut a,profile::LEVER,Vec3::new(5.5,150.,9.5))?;
+    if a.world.get_block(profile::LEVER)!=LEVER_OFF||crate::redstone::power_at(&a.world,in_h)>0||crate::redstone::power_at(&a.world,out_h)==0{return Err("CPS3 upper switch failed or cross-powered".into());}
+    a.player.pos=a.spawn;a.grabbed=true;a.update(0.025);
+    if level(&a)!=Some(0)||a.composter_clock_state.is_none_or(|s|s.phase()!=f64::from(0.025f32)){return Err("CPS3 half-tick phase mismatch".into());}
+    if !a.save_game(){return Err(a.error_message.clone());}a=open()?;a.update(0.025);
+    let mut filled=None;
+    for _ in 0..150{a.update(0.05);if level(&a)==Some(1)&&filled.is_none(){filled=Some(mesh(&a)?);}if level(&a)==Some(8){break;}}
+    let filled=filled.ok_or("CPS3 no fill mesh")?;let ready=mesh(&a)?;
+    if filled==empty||ready==filled||ready.is_empty()||level(&a)!=Some(8)||settle(&mut a,profile::COMPOST_COMPARATOR)!=Some(8)||!a.chests[&source].is_empty()||!a.chests[&sink].is_empty()||slots(&a,out_h)!=[None;5]{return Err("CPS3 fill, readiness, or local geometry mismatch".into());}
+    aim(&mut a,profile::LOWER_LEVER,Vec3::new(5.5,148.,2.5))?;
+    if a.world.get_block(profile::LOWER_LEVER)!=LEVER_OFF||crate::redstone::power_at(&a.world,out_h)>0{return Err("CPS3 output switch failed".into());}
+    a.player.pos=a.spawn;a.update(0.05);
+    if level(&a)!=Some(0)||a.tech.kinetic.nodes[&out_h].hopper_cooldown!=8||slots(&a,out_h)[0].is_none_or(|s|s.item!=ITEM_BONE_MEAL)||!a.chests[&sink].is_empty(){return Err("CPS3 output transit mismatch".into());}
+    if !a.save_game(){return Err(a.error_message.clone());}a=open()?;
+    if slots(&a,out_h)[0].is_none_or(|s|s.item!=ITEM_BONE_MEAL)||a.tech.kinetic.nodes[&out_h].hopper_cooldown!=8{return Err("CPS3 transit reopen mismatch".into());}
+    for _ in 0..24{a.update(0.05);}
+    if a.chests[&sink].slots[0].is_none_or(|s|s.item!=ITEM_BONE_MEAL||s.count!=1)||a.chests[&sink].slots.iter().flatten().map(|s|u32::from(s.count)).sum::<u32>()!=1||slots(&a,out_h)!=[None;5]||!a.drops.is_empty(){return Err("CPS3 delivery mismatch or duplicate".into());}
+    if !a.save_game(){return Err(a.error_message.clone());}a=open()?;
+    if a.chests[&sink].slots[0].is_none_or(|s|s.item!=ITEM_BONE_MEAL||s.count!=1){return Err("CPS3 final reopen mismatch".into());}
+    println!("COMPOSTER_CPS3_ACTUAL_PROCESS_OK signed=1 real_rays=5 five_slots=1 ui_reopen=1 chest_ui=1 power_controls=2 local_model_transitions=2 composter_cmp8=1 half_tick=1 transit_reopen=1 delivered_once=1 final_reopen=1 no_drop=1");
+    Ok(())
+}
+
+#[cfg(feature="qa-composter-dual-runtime")]
+pub fn composter_dual_runtime_process_probe()->Result<(),String>{
+    use crate::{composter_clock as clock,composter_runtime as runtime,save::composter_hopper_profile as profile,item::ITEM_PUMPKIN_PIE};
+    let root=runtime::root().ok_or("missing dual P root")?;
+    let marker=root.join("qa-compoteira-dual-process-proof.txt");
+    if !marker.symlink_metadata().is_ok_and(|m|m.is_file()&&!m.file_type().is_symlink())||std::fs::read(&marker).ok().as_deref()!=Some(b"TECHCRAFT CPS2 CPS3 DISPOSABLE DUAL PROCESS PROOF 1\n"){return Err("missing disposable dual proof".into());}
+    let p2=root.join("mundos/qa-compoteira-tempo/mundo.dvxl");let p3=root.join("mundos/qa-compoteira-funis/mundo.dvxl");
+    let initial2=std::fs::read(&p2).map_err(|e|e.to_string())?;let initial3=std::fs::read(&p3).map_err(|e|e.to_string())?;
+    let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("composter-dual-proof-audio.cfg"))));
+    let open=|a:&mut App,slug:&str,cps3:bool|->Result<(),String>{
+        a.refresh_worlds();let e=a.worlds.iter().find(|e|e.slug==slug).cloned().ok_or("dual room missing")?;
+        a.start_loading("Trocar sala P",PendingAction::Open(e));for _ in 0..8{a.shell_after_draw();}
+        if a.screen!=ShellScreen::Playing||a.world.qa_composter.is_none()||a.composter_hopper_active!=cps3{return Err(format!("dual room switch failed: {}",a.error_message));}
+        a.grabbed=true;a.eco=None;Ok(())
+    };
+    let native=|a:&App,p:IVec3|a.world.qa_composter.as_ref().and_then(|r|r.analog(&a.world,p));
+    let aim=|a:&mut App,pos:IVec3,feet:Vec3|->Result<(),String>{
+        a.player.pos=feet;let d=Vec3::new(pos.x as f32+0.5,pos.y as f32+0.6,pos.z as f32+0.5)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        if !raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).is_some_and(|h|h.block==pos){return Err(format!("dual real ray refused {pos:?}"));}a.use_right(true);Ok(())
+    };
+    let p=IVec3::new(5,150,8);
+    open(&mut a,"qa-compoteira-tempo",false)?;
+    if native(&a,p)!=Some(0)||a.survival.inventory.count_item(ITEM_PUMPKIN_PIE)!=32||a.composter_clock_state!=Some(clock::State::default())||!a.tech.kinetic.nodes.is_empty(){return Err("dual CPS2 not pristine".into());}
+    a.survival.inventory.set_selected(0);aim(&mut a,p,Vec3::new(5.5,150.,5.5))?;
+    if native(&a,p)!=Some(1)||a.survival.inventory.count_item(ITEM_PUMPKIN_PIE)!=31||!a.save_game(){return Err("dual CPS2 action/save".into());}
+    let saved2=std::fs::read(&p2).map_err(|e|e.to_string())?;
+    if saved2==initial2||std::fs::read(&p3).ok().as_deref()!=Some(&initial3){return Err("dual CPS2 wrote other room".into());}
+    open(&mut a,"qa-compoteira-funis",true)?;
+    let in_h=profile::HOPPERS[1];let source=profile::CHESTS[1];
+    if native(&a,profile::COMPOST)!=Some(0)||a.composter_clock_state!=Some(clock::State::default())||a.tech.kinetic.nodes.len()!=2||a.chests[&source].slots[0].is_none_or(|s|s.count!=7){return Err("dual CPS3 not pristine".into());}
+    aim(&mut a,profile::LEVER,Vec3::new(5.5,150.,9.5))?;if crate::redstone::power_at(&a.world,in_h)>0{return Err("dual upper lever not toggled".into());}
+    a.player.pos=a.spawn;a.update(0.025);
+    let half=a.composter_clock_state.ok_or("dual half clock")?;if half.phase()!=f64::from(0.025f32)||!a.save_game(){return Err("dual CPS3 half/save".into());}
+    let saved3=std::fs::read(&p3).map_err(|e|e.to_string())?;
+    if saved3==initial3||std::fs::read(&p2).ok().as_deref()!=Some(&saved2){return Err("dual CPS3 wrote other room".into());}
+    open(&mut a,"qa-compoteira-tempo",false)?;
+    if native(&a,p)!=Some(1)||a.survival.inventory.count_item(ITEM_PUMPKIN_PIE)!=31||a.composter_clock_state!=Some(clock::State::default())||!a.tech.kinetic.nodes.is_empty(){return Err("dual CPS2 contamination".into());}
+    a.update(0.025);if a.composter_clock_state.is_none_or(|s|s.phase()!=f64::from(0.025f32))||!a.save_game(){return Err("dual CPS2 independent clock".into());}
+    let saved2b=std::fs::read(&p2).map_err(|e|e.to_string())?;
+    open(&mut a,"qa-compoteira-funis",true)?;
+    if a.composter_clock_state!=Some(half)||a.tech.kinetic.nodes[&in_h].hopper_slots_qa()!=[None;5]{return Err("dual CPS3 contamination".into());}
+    a.update(0.025);
+    if a.chests[&source].slots[0].is_none_or(|s|s.count!=6)||a.tech.kinetic.nodes[&in_h].hopper_buffer.is_none_or(|s|s.item!=ITEM_PUMPKIN_PIE||s.count!=1)||a.tech.kinetic.nodes[&in_h].hopper_cooldown!=8||!a.save_game(){return Err("dual CPS3 real tick/save".into());}
+    let final3=std::fs::read(&p3).map_err(|e|e.to_string())?;
+    if std::fs::read(&p2).ok().as_deref()!=Some(&saved2b)||final3==saved3||clock::open(root,&p3).is_ok()||profile::open(root,&p2,&a.items).is_ok()||save::game_from_bytes(&saved2b).is_ok()||save::game_from_bytes(&final3).is_ok(){return Err("dual codec cross-read or write".into());}
+    // Finish the automatic chain in the same dual executable; the
+    // lower lever holds level 8 until an admitted real player click.
+    let out_h=profile::HOPPERS[0];let sink=profile::CHESTS[0];
+    for _ in 0..150{a.update(0.05);if native(&a,profile::COMPOST)==Some(8){break;}}
+    if native(&a,profile::COMPOST)!=Some(8)||!a.chests[&source].is_empty()||!a.chests[&sink].is_empty(){return Err("dual CPS3 full input chain".into());}
+    aim(&mut a,profile::LOWER_LEVER,Vec3::new(5.5,148.,2.5))?;if crate::redstone::power_at(&a.world,out_h)>0{return Err("dual output lever failed".into());}
+    a.player.pos=a.spawn;a.update(0.05);
+    if native(&a,profile::COMPOST)!=Some(0)||a.tech.kinetic.nodes[&out_h].hopper_cooldown!=8||a.tech.kinetic.nodes[&out_h].hopper_buffer.is_none_or(|s|s.item!=crate::item::ITEM_BONE_MEAL)||!a.chests[&sink].is_empty()||!a.save_game(){return Err("dual transit save".into());}
+    open(&mut a,"qa-compoteira-tempo",false)?;
+    if native(&a,p)!=Some(1)||a.survival.inventory.count_item(ITEM_PUMPKIN_PIE)!=31||a.composter_clock_state.is_none_or(|s|s.phase()!=f64::from(0.025f32))||std::fs::read(&p2).ok().as_deref()!=Some(&saved2b){return Err("dual CPS2 contamination during output".into());}
+    open(&mut a,"qa-compoteira-funis",true)?;
+    if a.tech.kinetic.nodes[&out_h].hopper_cooldown!=8||a.tech.kinetic.nodes[&out_h].hopper_buffer.is_none_or(|s|s.item!=crate::item::ITEM_BONE_MEAL){return Err("dual output transit reopen".into());}
+    for _ in 0..24{a.update(0.05);}
+    if a.chests[&sink].slots[0].is_none_or(|s|s.item!=crate::item::ITEM_BONE_MEAL||s.count!=1)||a.chests[&sink].slots.iter().flatten().map(|s|u32::from(s.count)).sum::<u32>()!=1||a.tech.kinetic.nodes[&out_h].hopper_slots_qa()!=[None;5]||!a.save_game()||std::fs::read(&p2).ok().as_deref()!=Some(&saved2b){return Err("dual output not unique or CPS2 wrote".into());}
+    println!("G44_COMPOSTER_DUAL_FULL_PROCESS_OK same_app=1 native_switches=5 independent_clocks=2 independent_saves=2 cps2_manual=1 cps3_tick=1 no_cross_read=4 no_cross_write=1 full_auto=1 transit_reopen=1 delivered_once=1 separate_owners=1");
+    Ok(())
 }
