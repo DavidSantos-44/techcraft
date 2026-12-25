@@ -13,7 +13,7 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
   CARGO_PROFILE_TEST_OPT_LEVEL: '1'
   CARGO_INCREMENTAL: '0'
-  FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-feather-runtime-room,qa-wolf-health-care,qa-rod-runtime-room,qa-player-snowball-runtime,qa-rod-treasure,qa-wolf-armor-absorb,qa-golem-created-repair,qa-masmorra,qa-tridente,qa-aldeia'
+  FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-camaras,qa-cidade-ancestral,qa-native-end-procedural,qa-pearl-runtime,qa-golem-repair,qa-omen-app,qa-feather-runtime-room,qa-wolf-health-care,qa-rod-runtime-room,qa-player-snowball-runtime,qa-rod-treasure,qa-wolf-armor-absorb,qa-golem-created-repair,qa-masmorra,qa-tridente,qa-aldeia'
 jobs:
   exact:
     strategy:
@@ -35,6 +35,9 @@ jobs:
         with:
           workspaces: jogo
           save-if: 'false'
+      # The source-only G37 tree excludes the unrelated OGG test fixture.
+      # Golem unit tests omit its dependent audio-test feature; the actual
+      # executable still compiles with jukebox audio below. No audio is synthesized.
       - name: Exact GQA1 native state and actual previous App gates
         run: |
           foreach($case in @(@('geral37_golem_creation_explicit_manifest_and_scene_hash','GERAL37_GOLEM_CREATION_CAP_OK'),@('golem_native_qa_real_transaction_origin_roundtrip_and_refusals','GOLEM_NATIVE_QA_OK'),@('golem_native_qa_preserves_modern_discovery_and_other_construction','GOLEM_NATIVE_MODERN_BASE_OK'),@('golem_creation_app_menu_head_last_and_private_native_reopen','GOLEM_CREATION_APP_OK'),@('golem_created_live_actual_single_step_hostile_and_death_reopen','GOLEM_CREATED_LIVE_APP_OK'),@('golem_created_native_repair_reuses_real_click_and_preserves_origin','GOLEM_CREATED_REPAIR_APP_OK'),@('golem_created_origin_refuses_player_despite_forced_anger','GOLEM_ORIGIN_ADVERSARIAL_APP_OK'),@('golem_creation_g31_selector_root_and_private_marker','GOLEM_G31_SELECTOR_OK'))){
@@ -44,7 +47,7 @@ jobs:
           }
       - name: Actual full G37 game and two native Golem preparers
         run: |
-          cargo +stable build --locked --features $env:FEATURES --bin jogo-voxel-david --example dot_qa_golem_creation --example dot_qa_golem_repair
+          cargo +stable build --locked --features "$env:FEATURES,experimental-jukebox-audio" --bin jogo-voxel-david --example dot_qa_golem_creation --example dot_qa_golem_repair
           if($LASTEXITCODE -ne 0){throw 'G37 actual game and Golem preparers'}
       - name: Actual signed native GQA1 game menu creation and reopens
         run: |
