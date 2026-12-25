@@ -2878,8 +2878,18 @@ fn write_player(out: &mut Vec<u8>, player: Option<&PlayerSave>) {
 match player {
     None => out.push(0),
     Some(player) => {
-        out.push(1);
         let st = &player.survival;
+        #[cfg(all(test,feature="qa-recovery-compass-death"))]
+        if let Some(death)=st.last_death{
+            out.push(2);
+            out.extend_from_slice(b"RCP1");
+            out.push(death.dimension.id());
+            for coordinate in [death.block.x,death.block.y,death.block.z]{
+                out.extend_from_slice(&coordinate.to_le_bytes());
+            }
+        }else{out.push(1);}
+        #[cfg(not(all(test,feature="qa-recovery-compass-death")))]
+        out.push(1);
         out.push(match st.mode {
             GameMode::Survival => 0,
             GameMode::Creative => 1,
@@ -4486,7 +4496,19 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
     let mut chunk_features = read_chunks_into(&mut r, &mut world, version)?;
     // Jogador: só existe na v2 com a flag ligada; v1 volta padrão.
     let mut player = None;
-    if version >= 2 && r.u8()? == 1 {
+    let player_flag=if version>=2{r.u8()?}else{0};
+    #[cfg(not(all(test,feature="qa-recovery-compass-death")))]
+    if player_flag>1{return Err(SaveError::CorruptChunk);}
+    #[cfg(all(test,feature="qa-recovery-compass-death"))]
+    if player_flag>2{return Err(SaveError::CorruptChunk);}
+    if player_flag!=0{
+        #[cfg(all(test,feature="qa-recovery-compass-death"))]
+        let last_death=if player_flag==2{
+            if version<SAVE_VERSION||dy!=0||r.take(4)?!=b"RCP1"{return Err(SaveError::CorruptChunk);}
+            let dimension=Dimension::from_id(r.u8()?).ok_or(SaveError::CorruptChunk)?;
+            let block=IVec3::new(r.i32()?,r.i32()?,r.i32()?);
+            Some(crate::compass::LastDeath::new(dimension,block).ok_or(SaveError::CorruptChunk)?)
+        }else{None};
         let mode = if r.u8()? == 1 { GameMode::Creative } else { GameMode::Survival };
         let health = r.f32()?;
         let hunger = r.f32()?;
@@ -4502,6 +4524,8 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
             *slot = r.slot(version)?;
         }
         let mut survival = SurvivalState::new();
+        #[cfg(all(test,feature="qa-recovery-compass-death"))]
+        { survival.last_death=last_death; }
         survival.mode = mode;
         survival.health = health;
         survival.hunger = hunger;
@@ -8755,4 +8779,62 @@ fn feather_runtime_legacy_reader_refuses(){
     let bytes=std::fs::read(path).unwrap();assert_eq!(bytes.get(..4),Some(b"ICM1".as_slice()));
     assert!(game_from_bytes(&bytes).is_err());
     println!("FEATHER_LEGACY_READER_REFUSED magic=ICM1 bytes={}",bytes.len());
+}
+
+#[cfg(test)]
+mod recovery_compass_g37_codec_test {
+    use super::*;
+    use crate::item::{ITEM_AMETHYST_SHARD,ITEM_SPYGLASS,ITEM_SMOOTH_BASALT,ITEM_TREASURE_MAP,ITEM_COMPASS};
+    fn fixture()->(World,PlayerSave){
+        let mut state=SurvivalState::new();
+        let items=ItemRegistry::new();
+        for (i,id) in [ITEM_AMETHYST_SHARD,ITEM_SPYGLASS,ITEM_SMOOTH_BASALT,ITEM_TREASURE_MAP,ITEM_COMPASS].into_iter().enumerate(){
+            state.inventory.slots[i]=Some(ItemStack::new(&items,id,1));
+            assert!(items.get(id).is_some());
+        }
+        assert_eq!((ITEM_AMETHYST_SHARD.0,ITEM_SPYGLASS.0,ITEM_SMOOTH_BASALT.0,ITEM_TREASURE_MAP.0),(971,972,973,1809));
+        let pos=Vec3::new(8.5,150.,8.5);
+        (World::new(7),PlayerSave::new(pos,0.,0.,pos,state))
+    }
+
+    #[test]
+    fn g37_recovery_compass_legacy_bytes(){
+        let (world,p)=fixture();
+        let bytes=game_to_bytes(&world,Some(&p),&HashMap::new());
+        let read=game_from_bytes(&bytes).unwrap();
+        assert_eq!(read.player.as_ref().unwrap().survival.inventory.slots,p.survival.inventory.slots);
+        assert!(!bytes.windows(4).any(|b|b==b"RCP1"));
+        #[cfg(not(feature="qa-recovery-compass-death"))]
+        if let Some(path)=std::env::var_os("TECHCRAFT_RECOVERY_QA_OUT"){
+            let candidate=std::fs::read(path).unwrap();
+            assert!(game_from_bytes(&candidate).is_err());
+            println!("RECOVERY_ORDINARY_QA_REFUSED=1");
+        }
+        println!("RECOVERY_LEGACY_SHA={} bytes={}",crate::updater::sha256_hex(&bytes),bytes.len());
+    }
+
+    #[cfg(feature="qa-recovery-compass-death")]
+    #[test]
+    fn g37_recovery_compass_codec_refuses_corruption(){
+        let (world,mut p)=fixture();
+        p.survival.last_death=crate::compass::LastDeath::new(Dimension::Infernal,IVec3::new(-31,-7,19));
+        let bytes=game_to_bytes(&world,Some(&p),&HashMap::new());
+        let read=game_from_bytes(&bytes).unwrap();
+        assert_eq!(read.player.as_ref().unwrap().survival.last_death,p.survival.last_death);
+        assert_eq!(read.player.unwrap().survival.inventory.slots,p.survival.inventory.slots);
+        let marker=bytes.windows(4).position(|b|b==b"RCP1").unwrap();
+        assert_eq!(bytes[marker-1],2);
+        for case in 0..4{
+            let mut bad=bytes.clone();
+            match case{
+                0=>bad[marker-1]=3,
+                1=>bad[marker]=b'X',
+                2=>bad[marker+4]=255,
+                _=>bad[marker+5..marker+9].copy_from_slice(&i32::MAX.to_le_bytes()),
+            }
+            let n=bad.len()-4;let crc=crc32(&bad[..n]);bad[n..].copy_from_slice(&crc.to_le_bytes());
+            assert!(game_from_bytes(&bad).is_err(),"invalid recovery record case {case}");
+        }
+        println!("RECOVERY_CODEC_QA_OK roundtrip=1 crc_valid_corrupt=4 legacy_items=5");
+    }
 }

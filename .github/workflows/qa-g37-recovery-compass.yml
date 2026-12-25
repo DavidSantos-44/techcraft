@@ -1,0 +1,50 @@
+name: QA G37 recovery compass target
+on:
+  push:
+    branches: [dot/qa-g37-recovery-compass-carrier]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  recovery:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-qa-g37-recovery-compass
+          save-if: 'false'
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git diff --check 970504cd07c735490256c3d7e0761cc3da42a880 HEAD
+          cd jogo
+          export TECHCRAFT_RECOVERY_QA_OUT="$PWD/recovery-qa-disposable.dvxl"
+          cargo +stable test --locked --features render,audio,qa-recovery-compass-death --lib g37_recovery_compass -- --nocapture --test-threads=1 | tr -d '\r' | tee Candidate.log
+          grep -Eq '^(test .* \.\.\. )?RECOVERY_APP_QA_OK deaths=2 same_dim=2 wrong_or_absent=4 native_reopens=2 compass_drop=1$' Candidate.log
+          grep -Eq '^(test .* \.\.\. )?RECOVERY_CODEC_QA_OK roundtrip=1 crc_valid_corrupt=4 legacy_items=5$' Candidate.log
+          cargo +stable test --locked --features render,audio --lib g37_recovery_compass -- --nocapture --test-threads=1 | tr -d '\r' | tee Legacy.log
+          grep -Eq '^(test .* \.\.\. )?RECOVERY_ORDINARY_QA_REFUSED=1$' Legacy.log
+          grep -oE 'RECOVERY_LEGACY_SHA=[0-9a-f]{64} bytes=[0-9]+' Candidate.log > candidate.sha
+          grep -oE 'RECOVERY_LEGACY_SHA=[0-9a-f]{64} bytes=[0-9]+' Legacy.log > legacy.sha
+          test "$(wc -l < candidate.sha)" = 1
+          cmp candidate.sha legacy.sha
+          rm -f recovery-qa-disposable.dvxl

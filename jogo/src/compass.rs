@@ -47,3 +47,42 @@ pub fn frame(
 pub const fn tile(frame: u8) -> u16 {
     TILE_COMPASS_FIRST + (frame % FRAMES) as u16
 }
+
+// Isolated carrier for the verified recovery-compass target. No raw item
+// registration or renderer spin: the existing spawn compass uses its own
+// deterministic approximation when out of dimension.
+#[cfg(all(test,feature="qa-recovery-compass-death"))]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct LastDeath {
+    pub dimension: Dimension,
+    pub block: crate::math::IVec3,
+}
+
+#[cfg(all(test,feature="qa-recovery-compass-death"))]
+impl LastDeath {
+    pub fn new(dimension:Dimension,block:crate::math::IVec3)->Option<Self> {
+        let limit=dimension.coord_limit();
+        if !(-limit..=limit).contains(&block.x)||!(-limit..=limit).contains(&block.z) {
+            return None;
+        }
+        // Death below the world is meaningful. Keep its signed Y.
+        Some(Self{dimension,block})
+    }
+
+    pub fn capture(dimension:Dimension,pos:Vec3)->Option<Self> {
+        if ![pos.x,pos.y,pos.z].into_iter().all(|v|
+            v.is_finite()&&f64::from(v)>=f64::from(i32::MIN)&&f64::from(v)<=f64::from(i32::MAX)) {return None;}
+        Self::new(dimension,pos.block_pos())
+    }
+}
+
+/// A frame only when the player's saved death target belongs to the
+/// current dimension. None requires the separate Java random-spin path.
+/// The angle is the existing TechCraft bearing, not Java's visual wobble.
+#[cfg(all(test,feature="qa-recovery-compass-death"))]
+pub fn recovery_frame(last:Option<LastDeath>,dimension:Dimension,pos:Vec3,forward:Vec3)->Option<u8>{
+    let target=last.filter(|death|death.dimension==dimension)?;
+    let p=target.block;
+    let center=Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5);
+    Some(frame(Dimension::Overworld,pos,forward,center,0,0))
+}

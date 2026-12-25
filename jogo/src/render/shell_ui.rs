@@ -1117,6 +1117,10 @@ impl App {
         self.drink = None;
         println!("Você morreu.");
         let death_pos = self.player.pos;
+        #[cfg(all(test,feature="qa-recovery-compass-death"))]
+        if let Some(death)=crate::compass::LastDeath::capture(self.world.dimension,death_pos){
+            self.survival.last_death=Some(death);
+        }
         let xp_dropped = self.survival.experience.die();
         if xp_dropped > 0 {
             for mut orb in split_xp_orbs(xp_dropped, death_pos + Vec3::new(0.0, 0.5, 0.0)) {
@@ -2748,3 +2752,66 @@ mod natural_spring_menu_tests {
 #[cfg(all(test,feature="qa-golem-repair"))]
 #[path="golem_repair_menu_test.rs"]
 mod golem_repair_menu_test;
+
+#[cfg(all(test,feature="qa-recovery-compass-death"))]
+mod recovery_compass_g37_app_test{
+    use super::*;
+    use crate::{compass::{LastDeath,recovery_frame},item::ITEM_COMPASS};
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    #[test]
+    fn g37_recovery_compass_real_death_and_disk(){
+        let temp=Temp(std::env::temp_dir().join(format!("techcraft-recovery-g37-{}",std::process::id())));
+        let entry=crate::shell::create_world_entry(&temp.0,"QA Recovery",7,GameMode::Survival.name()).unwrap();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(7);app.base_seed=7;app.inactive.clear();
+        app.current_world=Some(entry.clone());
+        app.spawn=Vec3::new(0.5,150.,0.5);app.world_spawn=app.spawn;
+        app.screen=ShellScreen::Playing;app.survival.mode=GameMode::Survival;
+        let north=Vec3::new(0.,0.,-1.);
+        assert_eq!(app.survival.last_death,None);
+        assert_eq!(recovery_frame(None,Dimension::Overworld,Vec3::ZERO,north),None);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_COMPASS,1));
+        app.player=Player::new(Vec3::new(10.25,150.75,0.75));
+        app.on_player_death();
+        assert_eq!(app.screen,ShellScreen::Death);
+        let first=LastDeath::new(Dimension::Overworld,IVec3::new(10,150,0));
+        assert_eq!(app.survival.last_death,first);
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_COMPASS).count(),1);
+        assert_eq!(recovery_frame(first,Dimension::Overworld,Vec3::new(0.5,150.,0.5),north),Some(8));
+        app.screen=ShellScreen::Playing;
+        app.swap_to_dimension(Dimension::Infernal);
+        assert_eq!(app.world.dimension,Dimension::Infernal);
+        assert_eq!(app.survival.last_death,first);
+        assert_eq!(recovery_frame(first,app.world.dimension,Vec3::ZERO,north),None);
+        app.player=Player::new(Vec3::new(-20.25,150.5,0.75));
+        app.on_player_death();
+        let second=LastDeath::new(Dimension::Infernal,IVec3::new(-21,150,0));
+        assert_eq!(app.survival.last_death,second);
+        assert_ne!(first,second);
+        assert_eq!(recovery_frame(second,Dimension::Infernal,Vec3::new(0.5,150.,0.5),north),Some(24));
+        assert_eq!(recovery_frame(second,Dimension::Final,Vec3::ZERO,north),None);
+        app.respawn_player();
+        assert_eq!(app.world.dimension,Dimension::Overworld);
+        assert_eq!(app.survival.last_death,second);
+        assert_eq!(recovery_frame(second,app.world.dimension,app.player.pos,north),None);
+        assert!(app.save_game());
+        let bytes=std::fs::read(&entry.save_path).unwrap();
+        let read=crate::save::game_from_bytes(&bytes).unwrap();
+        assert_eq!(read.player.unwrap().survival.last_death,second);
+        let mut reopened=App::build(AudioEngine::silent_for_test);
+        reopened.current_world=Some(entry.clone());
+        reopened.load_save_from(&entry.save_path).unwrap();
+        assert_eq!(reopened.survival.last_death,second);
+        assert_eq!(reopened.world.dimension,Dimension::Overworld);
+        reopened.swap_to_dimension(Dimension::Infernal);
+        assert_eq!(reopened.survival.last_death,second);
+        assert_eq!(recovery_frame(reopened.survival.last_death,reopened.world.dimension,Vec3::new(0.5,150.,0.5),north),Some(24));
+        assert!(reopened.save_game());
+        reopened.load_save_from(&entry.save_path).unwrap();
+        assert_eq!(reopened.world.dimension,Dimension::Infernal);
+        assert_eq!(reopened.survival.last_death,second);
+        if let Some(path)=std::env::var_os("TECHCRAFT_RECOVERY_QA_OUT"){std::fs::write(path,&bytes).unwrap();}
+        println!("RECOVERY_APP_QA_OK deaths=2 same_dim=2 wrong_or_absent=4 native_reopens=2 compass_drop=1");
+    }
+}
