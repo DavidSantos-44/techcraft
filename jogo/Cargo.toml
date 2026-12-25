@@ -194,6 +194,7 @@ qa-extended-enchant-player-save = ["qa-mending-app"]
 qa-extended-enchant-container-save = ["qa-extended-enchant-player-save"]
 qa-extended-enchant-drop-save = ["qa-extended-enchant-container-save"]
 qa-mending-native-anvil = ["qa-extended-enchant-drop-save"]
+qa-mending-native-grindstone = ["qa-mending-native-anvil","qa-grindstone-app"]
 qa-masmorra = ["experimental-jukebox"]
 # Tridente + afogado equipado (porte PR #158): perfil QA isolado.
 qa-tridente = []

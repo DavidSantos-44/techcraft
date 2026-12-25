@@ -1,0 +1,39 @@
+name: Native Mending grindstone removal and XP
+on:
+  push:
+    branches: ['dot/qa-mending-native-grindstone']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: mending-native-grindstone
+      - name: Native UI, exact XP and unchanged ordinary grindstone
+        run: |
+          cargo test --locked --features main-consolidada,qa-mending-native-grindstone --lib grindstone -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-mending-native-grindstone --lib mending_native_anvil -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-mending-native-grindstone --lib end_normal_unvisited_archive_portal_gateway_and_isolation -- --nocapture
+          cargo test --locked --features main-consolidada,qa-mending-native-anvil --lib grindstone -- --test-threads=1
+          cargo test --locked --no-default-features --features qa-grindstone-core --lib grindstone -- --test-threads=1

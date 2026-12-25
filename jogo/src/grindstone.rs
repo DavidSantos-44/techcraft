@@ -35,7 +35,10 @@ fn standard_max(id:ItemId)->Option<u16>{
 /// exists in this build; do not interpret unknown QA or typed components as
 /// removals. Legacy durable stacks with absent remaining value are refused.
 pub fn accepts(s:ItemStack,items:&ItemRegistry)->bool{
-    if !persistable_stack(s,items)||s.trim.is_some()||s.shulker_box.is_some()
+    let valid=persistable_stack(s,items);
+    #[cfg(feature="qa-mending-native-grindstone")]
+    let valid=valid||crate::save::native_mending_stack_valid(s,items);
+    if !valid||s.trim.is_some()||s.shulker_box.is_some()
         ||s.hive_payload.is_some()||s.fish_bucket_health.is_some()
         ||!s.enchants.iter().all(|(e,l)|min_cost(e,l).is_some()){return false;}
     if s.item==ITEM_ENCHANTED_BOOK{return s.durability.is_none()&&!s.enchants.is_empty();}
@@ -54,7 +57,14 @@ impl Preview{
         let roll=draw(n);(roll<n).then_some(n+roll)
     }
 }
-fn enchant_cost(s:ItemStack)->u32{s.enchants.iter().map(|(e,l)|min_cost(e,l).expect("accepted ordinary enchant")).sum()}
+fn enchant_cost(s:ItemStack)->u32{
+    let ordinary:u32=s.enchants.iter().map(|(e,l)|min_cost(e,l).expect("accepted ordinary enchant")).sum();
+    // The audited 1.21.1 Mending I minimum is 25. See QA-ROD-TREASURE.md.
+    // Only the typed Mending I subset passed accepts(); curses remain refused.
+    #[cfg(feature="qa-mending-native-grindstone")]
+    let ordinary=ordinary+if s.enchants.extended().get(crate::extended_enchant::ExtendedKind::Mending)==1{25}else{0};
+    ordinary
+}
 fn disenchant(s:ItemStack,items:&ItemRegistry)->ItemStack{
     let mut out=s;
     if out.item==ITEM_ENCHANTED_BOOK{
@@ -234,4 +244,19 @@ mod tests{
         println!("GRINDSTONE_ORB_VALUES_OK totals=1025 denominations=11 global_split_untouched=1");
         println!("GRINDSTONE_ATOMIC_OK full_inventory_refused=1 occupied_cursor_refused=1 invalid_draw_refused=1 duplicate_refused=1 merge_book=1 plain_xp0=1");
     }
+}
+
+#[cfg(all(test,feature="qa-mending-native-grindstone"))]
+#[test]
+fn mending_grindstone_exact_xp_wear_book_and_curse_refusal(){
+    use crate::extended_enchant::{ExtendedEnchantments,ExtendedKind};
+    let r=ItemRegistry::new();let mut ext=ExtendedEnchantments::EMPTY;ext.set(ExtendedKind::Mending,1);
+    let mut book=ItemStack::new(&r,ITEM_ENCHANTED_BOOK,1);book.name=ItemName::new("Reparação");book.enchants.set_extended_fixture(ext);
+    let p=preview([Some(book),None],&r).unwrap();assert_eq!(p.removed_cost,25);assert_eq!(p.xp_bounds(),(13,25));assert_eq!(p.output.item,ITEM_BOOK);assert!(p.output.enchants.is_empty());assert_eq!(p.output.name,book.name);
+    for roll in 0..13{let mut s=Station{inputs:[Some(book),None]};let mut c=None;let got=s.take_cursor(&mut c,&r,|n|{assert_eq!(n,13);roll}).unwrap();assert_eq!(got.xp,13+roll);assert_eq!(c,Some(p.output));assert!(s.take_cursor(&mut c,&r,|_|panic!()).is_none());}
+    let mut gear=ItemStack::new(&r,ITEM_DIAMOND_PICKAXE,1);gear.durability=Some(500);gear.enchants.set_extended_fixture(ext);gear.enchants.set(Enchantment::Efficiency,3);
+    let p=preview([Some(gear),None],&r).unwrap();assert_eq!(p.removed_cost,46);assert_eq!(p.xp_bounds(),(23,45));assert_eq!(p.output.durability,gear.durability);assert!(p.output.enchants.is_empty());
+    let mut other=gear;other.durability=Some(20);other.enchants=EnchantSet::new();let p=preview([Some(gear),Some(other)],&r).unwrap();assert_eq!(p.output.durability,Some(598));assert_eq!(p.removed_cost,46);
+    let mut curse=ext;curse.set(ExtendedKind::VanishingCurse,1);let mut foreign=book;foreign.enchants.set_extended_fixture(curse);assert!(preview([Some(foreign),None],&r).is_none());
+    println!("MENDING_GRINDSTONE_OK book_rolls=13 native_wear=1 repair=1 curse_refused=1 no_duplicate=1");
 }

@@ -354,3 +354,37 @@ pub fn grindstone_process_probe()->Result<(),String>{
     println!("GRINDSTONE_RUNTIME_PROCESS_OK opens=4 repair_remaining=82 rod_remaining=53 book=1 repair_xp={repair_xp} book_xp={book_xp} native_reopen=1 pending_drop=1 repeated_save=1 full_shift_refused=1 occupied_refused=1 duplicate_refused=1");
     Ok(())
 }
+
+#[cfg(all(test,feature="qa-mending-native-grindstone"))]
+#[test]
+fn mending_grindstone_actual_app_save_reopen_and_xp(){
+    use crate::{block::GRINDSTONE,extended_enchant::{ExtendedEnchantments,ExtendedKind},item::{ITEM_ENCHANTED_BOOK,ITEM_BOOK,ITEM_DIAMOND_PICKAXE}};
+    struct Temp(std::path::PathBuf);impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-native-mending-grindstone-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Mending grindstone",73,GameMode::Survival.name()).unwrap();
+    let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(73);a.base_seed=73;a.inactive.clear();a.current_world=Some(entry.clone());a.eco=None;
+    let p=Vec3::new(8.5,150.,11.5);a.spawn=p;a.world_spawn=p;a.player=Player::new(p);a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;a.survival=SurvivalState::new();
+    a.survival.mode=GameMode::Survival;a.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    for x in 5..12{for z in 6..14{a.world.set_block_quiet(IVec3::new(x,149,z),STONE);}}
+    let at=IVec3::new(8,150,8);a.world.set_block_quiet(at,GRINDSTONE);
+    let mut ext=ExtendedEnchantments::EMPTY;ext.set(ExtendedKind::Mending,1);
+    let mut book=ItemStack::new(&a.items,ITEM_ENCHANTED_BOOK,1);book.enchants.set_extended_fixture(ext);
+    let mut pick=ItemStack::new(&a.items,ITEM_DIAMOND_PICKAXE,1);pick.enchants.set_extended_fixture(ext);pick.durability=Some(200);
+    a.survival.inventory.slots[0]=Some(book);a.survival.inventory.slots[1]=Some(pick);
+    assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(a.survival.inventory.slots[0],Some(book));assert_eq!(a.survival.inventory.slots[1],Some(pick));a.screen=ShellScreen::Playing;a.eco=None;a.player=Player::new(p);a.grindstone_trial=true;
+    let direction=Vec3::new(8.5,150.5,8.5)-a.player.eye();a.player.yaw=(-direction.x).atan2(-direction.z);a.player.pitch=direction.y.atan2(direction.x.hypot(direction.z));
+    a.survival.inventory.selected=8;a.grabbed=true;a.use_right(true);assert!(a.grindstone_qa_open());
+    let l=a.grindstone_qa_layout();let tap=|a:&mut App,r:crate::hud::Rect|{a.mouse_ndc=((r.0+r.2)*0.5,(r.1+r.3)*0.5);a.ui_click(false);};
+    tap(&mut a,l.inventory[0]);tap(&mut a,l.inputs[0]);assert!(a.cursor_stack.is_none());assert_eq!(a.grindstone_qa.as_ref().unwrap().station.inputs[0],Some(book));
+    assert_eq!(a.grindstone_qa.as_ref().unwrap().station.preview(&a.items).unwrap().xp_bounds(),(13,25));
+    tap(&mut a,l.output);assert_eq!(a.cursor_stack.unwrap().item,ITEM_BOOK);assert!(a.cursor_stack.unwrap().enchants.is_empty());
+    let xp=a.orbs.iter().map(|o|o.amount).sum::<u32>();assert!((13..=25).contains(&xp));
+    tap(&mut a,l.output);assert_eq!(a.orbs.iter().map(|o|o.amount).sum::<u32>(),xp);tap(&mut a,l.inventory[0]);
+    tap(&mut a,l.inventory[1]);tap(&mut a,l.inputs[1]);assert!(a.cursor_stack.is_none());
+    tap(&mut a,l.output);let plain=a.cursor_stack.unwrap();assert_eq!(plain.durability,Some(200));assert!(plain.enchants.is_empty());tap(&mut a,l.inventory[1]);
+    let total=a.orbs.iter().map(|o|o.amount).sum::<u32>();assert!((13..=25).contains(&(total-xp)));a.close_ui();
+    assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(a.survival.inventory.slots[0].unwrap().item,ITEM_BOOK);assert_eq!(a.survival.inventory.slots[1],Some(plain));assert_eq!(a.orbs.iter().map(|o|o.amount).sum::<u32>(),total);
+    println!("MENDING_GRINDSTONE_ACTUAL_APP_OK typed_book=1 typed_pick=1 xp_orbs=1 duplicate_refused=1 native_reopens=2 wear=200");
+}
