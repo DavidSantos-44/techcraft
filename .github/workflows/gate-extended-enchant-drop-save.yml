@@ -1,0 +1,42 @@
+name: Native Mending ground metadata and pickup
+on:
+  push:
+    branches: ['dot/qa-extended-enchant-drop-save']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  ground:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: xen2-ground-native
+      - name: Exact ground state, actual pickup, old-reader refusal and approved End
+        run: |
+          export TECHCRAFT_XEN2_DROP_WITNESS="$RUNNER_TEMP/xen2-ground.dvxl"
+          cargo test --locked --features main-consolidada,qa-extended-enchant-drop-save --lib extended_enchant_drop_save -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-extended-enchant-drop-save --lib extended_enchant_container_save -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-extended-enchant-drop-save --lib extended_enchant_player_save -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-extended-enchant-drop-save --lib end_normal_unvisited_archive_portal_gateway_and_isolation -- --nocapture
+          cargo test --locked --features main-consolidada,qa-extended-enchant-drop-save --lib mending_kernel -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-extended-enchant-container-save --lib extended_enchant_drop_save_feature_off_refused -- --nocapture
+          cargo test --locked --no-default-features --lib extended_enchant_drop_save_feature_off_refused -- --nocapture

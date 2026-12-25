@@ -19,7 +19,10 @@ impl Key{
     fn encode(self,out:&mut Vec<u8>){out.extend([self.dim,self.kind]);for x in self.xyz{out.extend(x.to_le_bytes());}out.extend(self.slot.to_le_bytes());}
     fn decode(b:&[u8])->Option<Self>{
         let key=Self{dim:b[0],kind:b[1],xyz:std::array::from_fn(|i|i32::from_le_bytes(b[2+i*4..6+i*4].try_into().unwrap())),slot:u16::from_le_bytes(b[14..16].try_into().unwrap())};
-        if key.dim>=3||!matches!((key.kind,key.slot),(0,0..=26)|(1,0..=1)){return None;}
+        if key.dim>=3{return None;}
+        #[cfg(feature="qa-extended-enchant-drop-save")]
+        if key.kind==2{return (key.xyz==[0;3]).then_some(key);}
+        if !matches!((key.kind,key.slot),(0,0..=26)|(1,0..=1)){return None;}
         Some(key)
     }
 }
@@ -29,6 +32,8 @@ pub(super) struct Claim{key:Key,extra:ExtendedEnchantments,core:[u8;64]}
 pub(super) struct DimensionProjection{
     chests:Option<HashMap<IVec3,ChestState>>,
     anvils:Option<HashMap<IVec3,AnvilState>>,
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    drops:Option<Vec<crate::drops::DroppedItem>>,
 }
 impl DimensionProjection{
     pub(super) fn extras<'a>(&'a self,e:&'a SaveExtras<'a>)->SaveExtras<'a>{
@@ -38,11 +43,19 @@ impl DimensionProjection{
     }
 }
 pub(super) struct Projection{dims:[DimensionProjection;3],pub rows:Vec<Claim>}
-impl Projection{pub fn dim(&self,d:Dimension)->&DimensionProjection{&self.dims[d.id()as usize]}}
+impl Projection{
+    pub fn dim(&self,d:Dimension)->&DimensionProjection{&self.dims[d.id()as usize]}
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    pub(super) fn drops(&self,d:Dimension)->Option<&[crate::drops::DroppedItem]>{self.dim(d).drops.as_deref()}
+}
 fn typed(s:Option<ItemStack>)->bool{s.is_some_and(|s|!s.enchants.extended().is_empty())}
 fn chest_has(map:&HashMap<IVec3,ChestState>)->bool{map.values().any(|c|c.slots.into_iter().any(typed))}
 fn anvil_has(map:&HashMap<IVec3,AnvilState>)->bool{map.values().any(|a|typed(a.left)||typed(a.right))}
-pub(super) fn has_claims(e:&SaveExtras,others:&[(&World,&SaveExtras)])->bool{
+pub(super) fn has_claims(w:&World,e:&SaveExtras,others:&[(&World,&SaveExtras)])->bool{
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    if std::iter::once(w).chain(others.iter().map(|(w,_)|*w)).any(|w|w.drop_records().iter().any(|d|typed(Some(d.stack)))){return true;}
+    #[cfg(not(feature="qa-extended-enchant-drop-save"))]
+    let _=w;
     std::iter::once(e).chain(others.iter().map(|(_,e)|*e)).any(|e|chest_has(e.chests)||anvil_has(e.anvils))
 }
 fn project_slot(key:Key,slot:&mut Option<ItemStack>,r:&ItemRegistry,out:&mut Vec<Claim>)->Result<(),SaveError>{
@@ -51,6 +64,8 @@ fn project_slot(key:Key,slot:&mut Option<ItemStack>,r:&ItemRegistry,out:&mut Vec
     let core=core_of(s);out.push(Claim{key,extra:s.enchants.extended(),core:core_digest(core)});*slot=Some(core);Ok(())
 }
 fn valid_location(w:&World,key:Key)->bool{
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    if key.kind==2{return true;}
     let p=key.pos();
     if !w.is_resident(p){return true;} // archived inactive chunk retains native container state
     let id=w.get_block(p);
@@ -78,6 +93,19 @@ pub(super) fn project(w:&World,e:&SaveExtras,others:&[(&World,&SaveExtras)])->Re
             }
             d.chests=Some(map);
         }
+        #[cfg(feature="qa-extended-enchant-drop-save")]
+        if w.drop_records().iter().any(|d|typed(Some(d.stack))){
+            let mut rows=w.drop_records().to_vec();
+            for (i,drop) in rows.iter_mut().enumerate(){
+                let s=drop.stack;if !typed(Some(s)){continue;}
+                if !valid_ground_stack(s,&r)||p.rows.len()>=CAP{return Err(SaveError::CorruptChunk);}
+                let key=Key::at(dim,2,IVec3::new(0,0,0),u16::try_from(i).map_err(|_|SaveError::CorruptChunk)?);
+                let extra=s.enchants.extended();drop.stack=core_of(s);
+                p.rows.push(Claim{key,extra,core:ground_digest(drop)});
+            }
+            crate::drops::validate_archive(&rows,&r).map_err(|_|SaveError::CorruptChunk)?;
+            d.drops=Some(rows);
+        }
         if anvil_has(e.anvils){
             let mut map=e.anvils.clone();
             for (&pos,a) in &mut map{
@@ -101,6 +129,14 @@ pub(super) fn wrap(inner:Vec<u8>,rows:&[Claim])->Result<Vec<u8>,SaveError>{
     for row in rows{row.key.encode(&mut out);out.extend(row.extra.encode());out.extend(row.core);}
     out.extend(crc32(&out).to_le_bytes());Ok(out)
 }
+#[cfg(feature="qa-extended-enchant-drop-save")]
+pub(super) fn valid_ground_stack(s:ItemStack,r:&ItemRegistry)->bool{
+    // Trim-bearing dropped equipment is still refused until the native
+    // trim/ground validators participate in this projection.
+    s.trim.is_none()&&valid(s,r)
+}
+#[cfg(feature="qa-extended-enchant-drop-save")]
+fn ground_digest(d:&crate::drops::DroppedItem)->[u8;64]{let mut b=Vec::with_capacity(80);write_drop(&mut b,d);digest(&b)}
 fn restore_slot(slot:&mut Option<ItemStack>,extra:ExtendedEnchantments,hash:&[u8],r:&ItemRegistry)->Result<(),SaveError>{
     let core=slot.ok_or(SaveError::CorruptChunk)?;
     if typed(Some(core))||!crate::item::persistable_stack(core,r)||core_digest(core)!=hash{return Err(SaveError::CorruptChunk);}
@@ -120,11 +156,20 @@ pub(super) fn open(data:&[u8])->Result<SaveGame,SaveError>{
         let key=Key::decode(&row[..KEY]).ok_or(SaveError::CorruptChunk)?;
         if last.is_some_and(|v|v>=key){return Err(SaveError::CorruptChunk);}last=Some(key);
         let extra=ExtendedEnchantments::decode(row[KEY..KEY+8].try_into().unwrap()).ok_or(SaveError::CorruptChunk)?;
-        let (w,chests,anvils)=if g.world.dimension.id()==key.dim{(&g.world,&mut g.chests,&mut g.anvils)}else{
+        let (w,chests,anvils)=if g.world.dimension.id()==key.dim{(&mut g.world,&mut g.chests,&mut g.anvils)}else{
             let d=g.others.iter_mut().find(|d|d.world.dimension.id()==key.dim).ok_or(SaveError::CorruptChunk)?;
-            (&d.world,&mut d.chests,&mut d.anvils)
+            (&mut d.world,&mut d.chests,&mut d.anvils)
         };
         if !valid_location(w,key){return Err(SaveError::CorruptChunk);}
+        #[cfg(feature="qa-extended-enchant-drop-save")]
+        if key.kind==2{
+            let drop=w.extended_drop_rows_mut().get_mut(key.slot as usize).ok_or(SaveError::CorruptChunk)?;
+            let s=drop.stack;
+            if typed(Some(s))||!crate::item::persistable_stack(s,&r)||ground_digest(drop)!=row[KEY+8..ROW]{return Err(SaveError::CorruptChunk);}
+            let enchants=s.enchants.restore_extended(extra).ok_or(SaveError::CorruptChunk)?;
+            let stack=ItemStack{enchants,..s};if !valid_ground_stack(stack,&r){return Err(SaveError::CorruptChunk);}drop.stack=stack;
+            continue;
+        }
         let slot=match key.kind{
             0=>chests.get_mut(&key.pos()).and_then(|c|c.slots.get_mut(key.slot as usize)),
             1=>anvils.get_mut(&key.pos()).map(|a|if key.slot==0{&mut a.left}else{&mut a.right}),
@@ -186,4 +231,41 @@ fn extended_enchant_container_save_dimension_chests_anvil_and_strict_keys(){
     assert!(game_to_bytes_dimensions(73,&w,Some(&p),&invalid,&others).is_empty());
     if let Some(path)=std::env::var_os("TECHCRAFT_XEN2_WITNESS"){std::fs::write(path,&b).unwrap();}
     println!("EXTENDED_ENCHANT_CONTAINER_SAVE_OK active_chest=1 inactive_chest=1 anvil_slots=2 player_nested=1 exact_inner=1 crc_valid_forgeries=6 unsupported_refused=1");
+}
+
+#[cfg(all(test,feature="qa-extended-enchant-drop-save"))]
+#[test]
+fn extended_enchant_drop_save_native_active_inactive_ground_state_exact_and_refusals(){
+    use crate::{item::{ITEM_DIAMOND_PICKAXE,ITEM_ENCHANTED_BOOK},drops::DroppedItem};
+    let r=ItemRegistry::new();let mut w=World::new(73);let mut n=World::new_dimension(73,Dimension::Infernal);
+    let mut pick=fixture(&r,ITEM_DIAMOND_PICKAXE);pick.durability=Some(500);let book=fixture(&r,ITEM_ENCHANTED_BOOK);
+    let mut a=DroppedItem::new(pick,Vec3::new(7.25,150.75,-3.5),Vec3::new(0.25,0.5,-0.5));a.age=27.25;a.pickup_delay=0.75;
+    let mut b=DroppedItem::new(book,Vec3::new(-5.75,79.5,3.5),Vec3::new(0.,1.25,0.5));b.age=19.5;b.pickup_delay=0.2;
+    let mut c=b;c.pos.x+=2.;c.age+=0.5;
+    w.set_drop_records(&[a],&r).unwrap();n.set_drop_records(&[b,c],&r).unwrap();
+    let(f,ch,bt,e,av)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+    let extras=SaveExtras{furnaces:&f,chests:&ch,button_timers:&bt,enchanting:&e,anvils:&av,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let p=crate::survival::SurvivalState::new();let pos=Vec3::new(7.5,150.,8.5);let p=PlayerSave::new(pos,0.,0.,pos,p);
+    let data=game_to_bytes_dimensions(73,&w,Some(&p),&extras,&[(&n,&extras)]);assert_eq!(save_version_of(&data),Some(VERSION));
+    // Construct independent native legacy worlds with only the metadata
+    // removed. Ground positions, velocities and age/pickup ticks exact.
+    let mut w0=World::new(73);let mut n0=World::new_dimension(73,Dimension::Infernal);
+    let strip=|mut d:DroppedItem|{d.stack=core_of(d.stack);d};
+    w0.set_drop_records(&[strip(a)],&r).unwrap();n0.set_drop_records(&[strip(b),strip(c)],&r).unwrap();
+    let inner=game_to_bytes_dimensions(73,&w0,Some(&p),&extras,&[(&n0,&extras)]);assert_eq!(&data[HEADER..HEADER+inner.len()],inner.as_slice());
+    let game=game_from_bytes(&data).unwrap();assert_eq!(game.world.drop_records(),&[a]);assert_eq!(game.others.iter().find(|d|d.world.dimension==Dimension::Infernal).unwrap().world.drop_records(),&[b,c]);
+    let first=HEADER+inner.len();
+    for case in 0..5{
+        let mut bad=data.clone();
+        match case{
+            0=>bad[first+2]=1, // noncanonical ground key position
+            1=>bad[first+14]=5, // wrong row index
+            2=>bad[first+1]=1, // forged anvil key
+            3=>bad[first+KEY+7]|=0x80,
+            _=>{let hash=bad[first+ROW+KEY+8..first+2*ROW].to_vec();bad[first+KEY+8..first+ROW].copy_from_slice(&hash);}
+        }
+        let e=bad.len()-4;let crc=crc32(&bad[..e]).to_le_bytes();bad[e..].copy_from_slice(&crc);assert!(game_from_bytes(&bad).is_err(),"forgery {case}");
+    }
+    if let Some(path)=std::env::var_os("TECHCRAFT_XEN2_DROP_WITNESS"){std::fs::write(path,&data).unwrap();}
+    println!("EXTENDED_ENCHANT_DROP_SAVE_OK active=1 inactive=2 identical_core_different_ground=1 exact_inner=1 crc_valid_forgeries=5");
 }

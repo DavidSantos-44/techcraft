@@ -27955,3 +27955,28 @@ fn extended_enchant_container_save_actual_app_chest_anvil_reopen(){
     assert_eq!(a.chests[&at].slots[5],Some(pick));assert_eq!(a.anvils[&av].right,Some(book));
     println!("EXTENDED_ENCHANT_CONTAINER_SAVE_ACTUAL_APP_OK chest_exact=1 anvil_exact=1 native_reopens=2");
 }
+
+#[cfg(all(test,feature="qa-extended-enchant-drop-save"))]
+#[test]
+fn extended_enchant_drop_save_actual_app_pickup_and_resave(){
+    use crate::{extended_enchant::{ExtendedEnchantments,ExtendedKind},item::ITEM_DIAMOND_PICKAXE};
+    struct Temp(std::path::PathBuf);impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-xen2-drop-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Normal Mending drop",20,GameMode::Survival.name()).unwrap();
+    let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(20);a.base_seed=20;a.inactive.clear();a.current_world=Some(entry.clone());a.eco=None;
+    let p=Vec3::new(7.5,150.,7.5);a.spawn=p;a.world_spawn=p;a.player=Player::new(p);a.player.on_ground=true;a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;
+    a.survival=SurvivalState::new();a.streamer.prime(&mut a.world,ChunkPos::new(0,0),0);
+    for x in 4..11{for z in 4..11{for y in 149..153{a.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{crate::block::AIR});}}}
+    let mut pick=ItemStack::new(&a.items,ITEM_DIAMOND_PICKAXE,1);pick.durability=Some(701);
+    let mut ext=ExtendedEnchantments::EMPTY;ext.set(ExtendedKind::Mending,1);pick.enchants.set_extended_fixture(ext);
+    let mut drop=DroppedItem::new(pick,p+Vec3::new(0.,0.9,0.),Vec3::ZERO);drop.age=2.5;drop.pickup_delay=0.5;a.drops=vec![drop];
+    assert!(a.save_game(),"{}",a.error_message);
+    let bytes=std::fs::read(&entry.save_path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(u32::from_le_bytes(*b"XEN2")));
+    a.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert_eq!(a.drops,vec![drop]);
+    a.screen=ShellScreen::Playing;a.eco=None;a.grabbed=true;a.ui_open=false;a.drops[0].pickup_delay=0.;
+    a.update(0.05);assert!(a.drops.is_empty());
+    let found:Vec<_>=a.survival.inventory.slots.iter().flatten().filter(|s|s.item==pick.item).copied().collect();assert_eq!(found,vec![pick]);
+    assert!(a.save_game(),"{}",a.error_message);let bytes=std::fs::read(&entry.save_path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(u32::from_le_bytes(*b"XEN1")));
+    a.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert!(a.drops.is_empty());assert!(a.survival.inventory.slots.contains(&Some(pick)));
+    println!("EXTENDED_ENCHANT_DROP_SAVE_ACTUAL_APP_OK pickup=1 exact_wear=1 no_duplicate=1 native_reopens=2");
+}

@@ -378,6 +378,8 @@ mod tridente;
 mod extended_enchant_player;
 #[cfg(feature="qa-extended-enchant-container-save")]
 mod extended_enchant_container;
+#[cfg(feature="qa-extended-enchant-drop-save")]
+pub(crate) fn extended_mending_ground_valid(s:ItemStack,r:&ItemRegistry)->bool{extended_enchant_container::valid_ground_stack(s,r)}
 fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-extended-enchant-container-save")]
     if version==extended_enchant_container::VERSION{return true;}
@@ -1091,6 +1093,15 @@ fn typed_claims(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras<'_>,o
     for (w,e) in others{collect_typed_dim(w,e,None,&mut out);}
     out
 }
+#[cfg(feature="qa-extended-enchant-drop-save")]
+fn typed_claims_projected(player:Option<&PlayerSave>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],projection:Option<&extended_enchant_container::Projection>)->Vec<ItemStack>{
+    let Some(p)=projection else{return typed_claims(player,world,extras,others);};
+    let mut out=Vec::new();if let Some(player)=player{collect_typed_survival(&player.survival,&mut out);}
+    for(w,e)in std::iter::once((world,extras)).chain(others.iter().copied()){
+        collect_typed_dim(w,e,p.drops(w.dimension),&mut out);
+    }
+    out
+}
 fn dimension_hive_claims(world:&World,slots:&VanillaSavedSlots<'_>,tech:Option<&TechState>,live_drops:Option<&[crate::drops::DroppedItem]>,out:&mut Vec<ItemStack>){
     dimension_component_claims(world,slots,tech,live_drops,out,|s|s.hive_payload.is_some(),true);
 }
@@ -1195,24 +1206,37 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     weather: &Weather,
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
+    game_to_bytes_ecossistema_projected(base_seed,world,player,extras,others,weather,ecossistema,#[cfg(feature="qa-extended-enchant-drop-save")]None)
+}
+#[allow(clippy::too_many_arguments)]
+fn game_to_bytes_ecossistema_projected(
+    base_seed:u64,world:&World,player:Option<&PlayerSave>,extras:&SaveExtras,others:&[(&World,&SaveExtras)],weather:&Weather,ecossistema:Option<&str>,
+    #[cfg(feature="qa-extended-enchant-drop-save")]drop_projection:Option<&extended_enchant_container::Projection>,
+)->Vec<u8>{
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    let allow_projection=drop_projection.is_none();
+    #[cfg(all(feature="qa-extended-enchant-container-save",not(feature="qa-extended-enchant-drop-save")))]
+    let allow_projection=true;
     #[cfg(feature="qa-extended-enchant-container-save")]
-    if extended_enchant_container::has_claims(extras,others){
+    if allow_projection&&extended_enchant_container::has_claims(world,extras,others){
         let Ok(projection)=extended_enchant_container::project(world,extras,others)else{return Vec::new();};
         let active=projection.dim(world.dimension).extras(extras);
         let inactive:Vec<_>=others.iter().map(|(w,e)|projection.dim(w.dimension).extras(e)).collect();
         let refs:Vec<_>=others.iter().zip(&inactive).map(|((w,_),e)|(*w,e)).collect();
-        let inner=game_to_bytes_dimensions_weather_ecossistema(base_seed,world,player,&active,&refs,weather,ecossistema);
+        let inner=game_to_bytes_ecossistema_projected(base_seed,world,player,&active,&refs,weather,ecossistema,#[cfg(feature="qa-extended-enchant-drop-save")]Some(&projection));
         return extended_enchant_container::wrap(inner,&projection.rows).unwrap_or_default();
     }
     #[cfg(feature="qa-extended-enchant-player-save")]
     if let Some(p)=player.filter(|p|extended_enchant_player::has_player_claims(p)){
         let Ok((projected,rows))=extended_enchant_player::project(p)else{return Vec::new();};
-        let inner=game_to_bytes_dimensions_weather_ecossistema(base_seed,world,Some(&projected),extras,others,weather,ecossistema);
+        let inner=game_to_bytes_ecossistema_projected(base_seed,world,Some(&projected),extras,others,weather,ecossistema,#[cfg(feature="qa-extended-enchant-drop-save")]drop_projection);
         return extended_enchant_player::wrap(inner,&rows).unwrap_or_default();
     }
-    #[cfg(any(feature="qa-item-components-live",feature="qa-extended-enchant-carrier"))]
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    if !typed_claims_projected(player,world,extras,others,drop_projection).is_empty(){return Vec::new();}
+    #[cfg(all(not(feature="qa-extended-enchant-drop-save"),any(feature="qa-item-components-live",feature="qa-extended-enchant-carrier")))]
     if !typed_claims(player,world,extras,others).is_empty(){return Vec::new();}
-    let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None,false);
+    let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None,false,#[cfg(feature="qa-extended-enchant-drop-save")]drop_projection);
     wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,player,extras,others), world,player,extras,others),world,player,extras,others),world,player,extras,others),world,player,extras,others,false)
 }
 #[allow(unused_variables,unused_mut)]
@@ -1403,22 +1427,33 @@ pub fn game_to_bytes_with_discoveries(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
 ) -> Result<Vec<u8>,SaveError> {
+    game_to_bytes_with_discoveries_projected(base_seed,world,player,extras,others,weather,ecossistema,progress,#[cfg(feature="qa-extended-enchant-drop-save")]None)
+}
+#[allow(clippy::too_many_arguments)]
+fn game_to_bytes_with_discoveries_projected(
+    base_seed:u64,world:&World,player:&PlayerSave,extras:&SaveExtras,others:&[(&World,&SaveExtras)],weather:&Weather,ecossistema:Option<&str>,progress:&DiscoverySave,
+    #[cfg(feature="qa-extended-enchant-drop-save")]drop_projection:Option<&extended_enchant_container::Projection>,
+)->Result<Vec<u8>,SaveError>{
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    let allow_projection=drop_projection.is_none();
+    #[cfg(all(feature="qa-extended-enchant-container-save",not(feature="qa-extended-enchant-drop-save")))]
+    let allow_projection=true;
     #[cfg(feature="qa-extended-enchant-container-save")]
-    if extended_enchant_container::has_claims(extras,others){
+    if allow_projection&&extended_enchant_container::has_claims(world,extras,others){
         let projection=extended_enchant_container::project(world,extras,others)?;
         let active=projection.dim(world.dimension).extras(extras);
         let inactive:Vec<_>=others.iter().map(|(w,e)|projection.dim(w.dimension).extras(e)).collect();
         let refs:Vec<_>=others.iter().zip(&inactive).map(|((w,_),e)|(*w,e)).collect();
-        let inner=game_to_bytes_with_discoveries(base_seed,world,player,&active,&refs,weather,ecossistema,progress)?;
+        let inner=game_to_bytes_with_discoveries_projected(base_seed,world,player,&active,&refs,weather,ecossistema,progress,#[cfg(feature="qa-extended-enchant-drop-save")]Some(&projection))?;
         return extended_enchant_container::wrap(inner,&projection.rows);
     }
     #[cfg(feature="qa-extended-enchant-player-save")]
     if extended_enchant_player::has_player_claims(player){
         let (projected,rows)=extended_enchant_player::project(player)?;
-        let inner=game_to_bytes_with_discoveries_mode(base_seed,world,&projected,extras,others,weather,ecossistema,progress,false)?;
+        let inner=game_to_bytes_with_discoveries_mode(base_seed,world,&projected,extras,others,weather,ecossistema,progress,false,#[cfg(feature="qa-extended-enchant-drop-save")]drop_projection)?;
         return extended_enchant_player::wrap(inner,&rows);
     }
-    game_to_bytes_with_discoveries_mode(base_seed,world,player,extras,others,weather,ecossistema,progress,false)
+    game_to_bytes_with_discoveries_mode(base_seed,world,player,extras,others,weather,ecossistema,progress,false,#[cfg(feature="qa-extended-enchant-drop-save")]drop_projection)
 }
 /// Hidden V36/V37/V105 payloads cannot independently claim CAM1/CTS1.
 /// Used by transfer preflight and the archive readers/writers.
@@ -1463,22 +1498,26 @@ pub(crate) fn game_to_bytes_shulker_projection(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
 ) -> Result<Vec<u8>,SaveError> {
-    game_to_bytes_with_discoveries_mode(base_seed,world,player,extras,others,weather,ecossistema,progress,true)
+    game_to_bytes_with_discoveries_mode(base_seed,world,player,extras,others,weather,ecossistema,progress,true,#[cfg(feature="qa-extended-enchant-drop-save")]None)
 }
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_with_discoveries_mode(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,packed:bool,
+    #[cfg(feature="qa-extended-enchant-drop-save")]drop_projection:Option<&extended_enchant_container::Projection>,
 ) -> Result<Vec<u8>,SaveError> {
-    let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress,packed)?;
+    let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress,packed,#[cfg(feature="qa-extended-enchant-drop-save")]drop_projection)?;
     Ok(wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others,packed))
 }
 #[allow(clippy::too_many_arguments)]
 fn game_to_bytes_with_discoveries_inner(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave, packed:bool,
+    #[cfg(feature="qa-extended-enchant-drop-save")]drop_projection:Option<&extended_enchant_container::Projection>,
 ) -> Result<Vec<u8>,SaveError> {
-    #[cfg(any(feature="qa-item-components-live",feature="qa-extended-enchant-carrier"))]
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    if !typed_claims_projected(Some(player),world,extras,others,drop_projection).is_empty(){return Err(SaveError::CorruptChunk);}
+    #[cfg(all(not(feature="qa-extended-enchant-drop-save"),any(feature="qa-item-components-live",feature="qa-extended-enchant-carrier")))]
     if !typed_claims(Some(player),world,extras,others).is_empty(){return Err(SaveError::CorruptChunk);}
     validate_live_hives_mode(packed,Some(player),world,extras,others)?;
     cerco_profile::validate_mansion_live(world,extras,others)?;
@@ -1486,7 +1525,7 @@ fn game_to_bytes_with_discoveries_inner(
     camaras::validate_live_omen(world,others)?;
     let encoded=if progress.known.is_empty() && progress.criteria.is_empty() { None }
         else { Some(progress.encode().ok_or(SaveError::CorruptChunk)?) };
-    let base=game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref(),packed);
+    let base=game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref(),packed,#[cfg(feature="qa-extended-enchant-drop-save")]drop_projection);
     #[cfg(feature="experimental-jukebox")]
     {
         use crate::jukebox::Jukeboxes;
@@ -1520,6 +1559,7 @@ fn game_to_bytes_with_discoveries_inner(
 fn game_to_bytes_body(
     base_seed:u64, world:&World, player:Option<&PlayerSave>, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, discovery:Option<&[u8]>, packed:bool,
+    #[cfg(feature="qa-extended-enchant-drop-save")]drop_projection:Option<&extended_enchant_container::Projection>,
 ) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
@@ -1616,6 +1656,16 @@ fn game_to_bytes_body(
         out.push(0); // v18 mantém a flag ecológica do layout v17
     }
     write_farm_archives(&mut out, world, others);
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    if let Some(projection)=drop_projection{
+        let mut sections=[None;3];
+        for w in std::iter::once(world).chain(others.iter().map(|(w,_)|*w)){
+            let r=projection.drops(w.dimension).unwrap_or_else(||w.drop_records());
+            if !r.is_empty(){sections[w.dimension.id()as usize]=Some(r);}
+        }
+        write_ground_sections(&mut out,DROP_ARCHIVES,sections,write_drop);
+    }else{write_ground_archives(&mut out,DROP_ARCHIVES,world,others,World::drop_records,write_drop);}
+    #[cfg(not(feature="qa-extended-enchant-drop-save"))]
     write_ground_archives(&mut out, DROP_ARCHIVES, world, others, World::drop_records, write_drop);
     write_ground_archives(&mut out, ORB_ARCHIVES, world, others, World::orb_records, write_orb);
     write_ground_archives(&mut out, BOAT_ARCHIVES, world, others, World::boat_records, write_boat);
@@ -2260,10 +2310,11 @@ fn write_ground_archives<T>(
             sections[w.dimension.id() as usize] = Some(rows);
         }
     }
+    write_ground_sections(out,magic,sections,write_record);
+}
+fn write_ground_sections<T>(out:&mut Vec<u8>,magic:&[u8;4],sections:[Option<&[T]>;3],write_record:fn(&mut Vec<u8>,&T)){
     let count = sections.iter().flatten().count();
-    if count == 0 {
-        return;
-    }
+    if count == 0 {return;}
     out.extend_from_slice(magic);
     out.push(count as u8);
     for (id, rows) in sections.into_iter().enumerate() {
@@ -7611,7 +7662,7 @@ fn cumulative_forty_save_footers_fixture(){
                         let e=SaveExtras{village:Some(VillageSave{state:&state,mobs:std::slice::from_ref(mob)}),endgame:Some(end),beacons:Some(&beacons),..plain};
                         let worlds:Vec<_>=Dimension::ALL.into_iter().filter(|d|*d!=w.dimension).map(|d|World::new_dimension(w.seed,d)).collect();
                         let others:Vec<_>=worlds.iter().map(|w|(w,&plain)).collect();
-                        game_to_bytes_with_discoveries_mode(w.seed,w,p,&e,&others,&Weather::new(w.seed),None,&Default::default(),packed).unwrap()
+                        game_to_bytes_with_discoveries_mode(w.seed,w,p,&e,&others,&Weather::new(w.seed),None,&Default::default(),packed,#[cfg(feature="qa-extended-enchant-drop-save")]None).unwrap()
                     };
                     let encode=|w:&World,p:&PlayerSave,mob:&Mob,end:&EndgameState,beacon:BeaconState|encode_mode(w,p,mob,end,beacon,false);
                     let before=encode(&w,&plain_player,&farmer,&end,legacy);
@@ -9048,5 +9099,14 @@ fn extended_enchant_container_save_feature_off_refused(){
     if let Some(path)=std::env::var_os("TECHCRAFT_XEN2_WITNESS"){
         let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"XEN2")));
         assert!(game_from_bytes(&bytes).is_err());println!("EXTENDED_ENCHANT_CONTAINER_SAVE_FEATURE_OFF_REFUSED=1");
+    }
+}
+
+#[cfg(all(test,not(feature="qa-extended-enchant-drop-save")))]
+#[test]
+fn extended_enchant_drop_save_feature_off_refused(){
+    if let Some(path)=std::env::var_os("TECHCRAFT_XEN2_DROP_WITNESS"){
+        let b=std::fs::read(path).unwrap();assert_eq!(save_version_of(&b),Some(u32::from_le_bytes(*b"XEN2")));
+        assert!(game_from_bytes(&b).is_err());println!("EXTENDED_ENCHANT_DROP_SAVE_FEATURE_OFF_REFUSED=1");
     }
 }

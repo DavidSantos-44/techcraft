@@ -756,6 +756,8 @@ impl World {
 
     #[cfg(feature="qa-feather-runtime-room")]
     pub(crate) fn feather_room_drop_rows_mut(&mut self)->&mut [crate::drops::DroppedItem]{&mut self.drop_archive}
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    pub(crate) fn extended_drop_rows_mut(&mut self)->&mut [crate::drops::DroppedItem]{&mut self.drop_archive}
     pub fn drop_records(&self) -> &[crate::drops::DroppedItem] {
         &self.drop_archive
     }

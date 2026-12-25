@@ -35,7 +35,10 @@ pub(crate) fn validate_archive(
         return Err(DropArchiveError::TooMany);
     }
     for record in records {
-        if !crate::item::persistable_stack(record.stack, registry)
+        let valid=crate::item::persistable_stack(record.stack,registry);
+        #[cfg(feature="qa-extended-enchant-drop-save")]
+        let valid=valid||crate::save::extended_mending_ground_valid(record.stack,registry);
+        if !valid
             || !ground_state_valid(record.pos, record.vel, record.age, record.pickup_delay)
         {
             return Err(DropArchiveError::InvalidRecord);

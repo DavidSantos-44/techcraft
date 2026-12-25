@@ -670,6 +670,8 @@ fn end_normal_unvisited_archive_portal_gateway_and_isolation(){
         let p=app.player.pos.block_pos()+IVec3::new(2,0,0);
         app.world.set_block(p,crate::block::CHEST);app.chests.entry(p).or_default().slots[4]=Some(typed);p
     };
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    let typed_ground={let mut d=DroppedItem::new(typed,app.player.pos+Vec3::new(4.,1.,0.),Vec3::ZERO);d.pickup_delay=1.25;app.drops.push(d);d};
     assert!(app.save_game(),"{}",app.error_message);
     assert!(app.java_end_runtime.as_ref().unwrap().pool.is_none());
     let original=std::fs::read(&entry.save_path).unwrap();assert_eq!(&original[..4],b"EJN1");
@@ -683,6 +685,8 @@ fn end_normal_unvisited_archive_portal_gateway_and_isolation(){
     assert_eq!(cold.1.player.as_ref().unwrap().survival.inventory.slots[4],Some(typed));
     #[cfg(feature="qa-extended-enchant-container-save")]
     assert_eq!(cold.1.chests[&typed_chest_at].slots[4],Some(typed));
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    assert!(cold.1.world.drop_records().contains(&typed_ground));
     assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
     app.screen=ShellScreen::Playing;app.travel_through_final_portal();
     assert!(app.java_end_active()&&app.java_end_runtime.as_ref().unwrap().normal_world());
@@ -703,6 +707,8 @@ fn end_normal_unvisited_archive_portal_gateway_and_isolation(){
     assert_eq!(game.player.as_ref().unwrap().survival.inventory.slots[4],Some(typed));
     #[cfg(feature="qa-extended-enchant-container-save")]
     assert_eq!(game.others.iter().find(|d|d.world.dimension==Dimension::Overworld).unwrap().chests[&typed_chest_at].slots[4],Some(typed));
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    assert!(game.others.iter().find(|d|d.world.dimension==Dimension::Overworld).unwrap().world.drop_records().contains(&typed_ground));
     let mut b=Box::new(App::build(AudioEngine::silent_for_test));b.eco=None;b.current_world=Some(entry.clone());
     b.java_end_runtime=Some(Runtime::new(reopened,Some(archive)));b.load_save_from(&entry.save_path).unwrap();b.screen=ShellScreen::Playing;
     assert_eq!(b.java_session().unwrap().gateway_links(),[pair]);
@@ -716,6 +722,8 @@ fn end_normal_unvisited_archive_portal_gateway_and_isolation(){
     {assert_eq!(b.survival.inventory.slots[4],Some(typed));println!("XEN1_EJN1_NESTED_NATIVE_OK before_and_after_end=1");}
     #[cfg(feature="qa-extended-enchant-container-save")]
     {assert_eq!(b.chests[&typed_chest_at].slots[4],Some(typed));println!("XEN2_EJN1_NESTED_NATIVE_OK inactive_chest=1 return=1");}
+    #[cfg(feature="qa-extended-enchant-drop-save")]
+    {assert!(b.drops.contains(&typed_ground));println!("XEN2_EJN1_GROUND_NATIVE_OK inactive_drop=1 return=1");}
     if let Some(path)=std::env::var_os("TECHCRAFT_EJN1_WITNESS"){std::fs::copy(&entry.save_path,path).unwrap();}
     println!("END_NORMAL_NATIVE_APP_OK seed={base} initial_overworld=1 boss=1 gateway=1 native_edit=1 reopens=2 normal_magic=1 old_reader_refused=1 source_and_seed_refused=1 qa_shortcut_refused=1 inactive_workers=0");
 }
