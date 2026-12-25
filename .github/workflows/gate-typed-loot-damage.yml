@@ -1,0 +1,38 @@
+name: Typed loot damage isolated gate
+on:
+  push:
+    branches: ['dot/qa-typed-loot-damage']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  typed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: typed-loot-damage
+      - name: Actual native damage loot and legacy exact witness
+        run: |
+          cargo test --locked --features main-consolidada,qa-recovery-common-items,qa-typed-loot-damage --lib typed_loot -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-recovery-common-items,qa-typed-loot-damage --test loot_tags_receitas -- --test-threads=1
+          cargo test --locked --features main-consolidada,qa-recovery-common-items --lib typed_loot_legacy_exact_witness -- --nocapture
+          cargo test --locked --features main-consolidada,qa-recovery-common-items --test loot_tags_receitas -- --test-threads=1

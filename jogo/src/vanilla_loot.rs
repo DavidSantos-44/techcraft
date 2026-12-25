@@ -782,9 +782,71 @@ fn enchant_kind(id: &str) -> EnchantKind {
     }
 }
 
+/// A native rolled stack retains count independently from item metadata.
+/// The optional wear field is absent in the legacy feature-off build.
+#[derive(Clone, Copy, Debug)]
+struct RolledStack {
+    item: ItemId,
+    count: i64,
+    #[cfg(feature="qa-typed-loot-damage")]
+    remaining: Option<u16>,
+}
+impl RolledStack {
+    fn plain(item:ItemId,count:i64)->Self{
+        Self{item,count,#[cfg(feature="qa-typed-loot-damage")] remaining:None}
+    }
+    fn materialize(self,registry:&ItemRegistry,count:u8)->ItemStack{
+        let stack=ItemStack::new(registry,self.item,count);
+        #[cfg(feature="qa-typed-loot-damage")]
+        let stack=if let Some(remaining)=self.remaining{ItemStack{durability:Some(remaining),..stack}}else{stack};
+        stack
+    }
+}
+#[cfg(feature="qa-typed-loot-damage")]
+#[derive(Clone, Copy, Debug)]
+struct RemainingRange(f32,f32);
+#[cfg(feature="qa-typed-loot-damage")]
+impl RemainingRange {
+    // Java 1.21.1 SetItemDamageFunction computes floor((1-f)*maxDamage)
+    // in f32. Functions that could create nonpersistable zero durability
+    // are refused at conversion rather than clamping, forging or deleting.
+    // Official server SHA1 59353fb40c36d304f2035d51e7d6e6baa98dc05c.
+    fn parse(j:&Json)->Result<Self,String>{
+        fn bounded(v:&Json)->Result<f32,String>{
+            v.as_f64().filter(|v|v.is_finite()&&(1./65536. ..=1.).contains(v)).map(|v|v as f32)
+                .ok_or("unsupported remaining-durability fraction".into())
+        }
+        let (lo,hi)=if j.as_f64().is_some(){let v=bounded(j)?;(v,v)}else{
+            strict_damage_fields(j,&["type","min","max"])?;
+            if j.get("type").and_then(Json::as_str)!=Some("minecraft:uniform"){return Err("unsupported damage number provider".into());}
+            (bounded(j.get("min").ok_or("damage min missing")?)?,bounded(j.get("max").ok_or("damage max missing")?)?)
+        };
+        if lo>hi{return Err("reversed damage interval".into());}
+        Ok(Self(lo,hi))
+    }
+    fn roll(self,rng:&mut LootRng)->f32{
+        if self.0==self.1{return self.0;}
+        self.0+((rng.next_u64()>>40)as f32)*(1./16777216.)*(self.1-self.0)
+    }
+    fn remaining(max:u16,fraction:f32)->u16{
+        let damage=((1.-fraction.clamp(0.,1.))*f32::from(max)).floor() as u16;
+        max-damage
+    }
+}
+#[cfg(feature="qa-typed-loot-damage")]
+fn strict_damage_fields(j:&Json,expected:&[&str])->Result<(),String>{
+    let rows=j.as_obj().ok_or("damage object required")?;
+    for (i,(key,_)) in rows.iter().enumerate(){
+        if !expected.contains(&key.as_str())||rows[..i].iter().any(|(old,_)|old==key){return Err(format!("unsupported/duplicate damage field {key}"));}
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 enum LootFunction {
     SetCount(NumberProvider, bool), // provider, add
+    #[cfg(feature="qa-typed-loot-damage")]
+    SetDamage(RemainingRange),
     ApplyBonus { enchantment: EnchantKind, formula: BonusFormula },
     EnchantedCountIncrease { enchantment: EnchantKind, count: NumberProvider, limit:Option<i64> },
     ExplosionDecay,
@@ -848,6 +910,22 @@ impl LootTable {
     pub fn is_empty(&self) -> bool {
         self.pools.is_empty()
     }
+    #[cfg(feature="qa-typed-loot-damage")]
+    fn typed_function_flags(&self)->(bool,bool){
+        fn flags(f:&[ConditionedFunction])->(bool,bool){
+            (f.iter().any(|(v,_)|matches!(v,LootFunction::SetDamage(_))),f.iter().any(|(v,_)|matches!(v,LootFunction::FurnaceSmelt)))
+        }
+        fn union(a:(bool,bool),b:(bool,bool))->(bool,bool){(a.0||b.0,a.1||b.1)}
+        fn entry(e:&LootEntry)->(bool,bool){
+            let nested=match &e.kind{
+                EntryKind::Nested(t)=>t.typed_function_flags(),
+                EntryKind::Alternatives(v)|EntryKind::Group(v)|EntryKind::Sequence(v)=>v.iter().map(entry).fold((false,false),union),
+                _=>(false,false)
+            };
+            union(flags(&e.functions),nested)
+        }
+        self.pools.iter().fold(flags(&self.functions),|acc,p|union(acc,union(flags(&p.functions),p.entries.iter().map(entry).fold((false,false),union))))
+    }
 
     /// Sorteia as pilhas. `smelt` resolve `furnace_smelt` pela
     /// fundição mesclada (própria + vanilla) de quem chama.
@@ -858,11 +936,12 @@ impl LootTable {
         smelt: &dyn Fn(ItemId) -> Option<SmeltRecipe>,
     ) -> Vec<ItemStack> {
         let mut rng = ctx.rng();
-        let mut out: Vec<(ItemId, i64)> = Vec::new();
-        self.roll_into(ctx, &mut rng, smelt, &mut out);
+        let mut out: Vec<RolledStack> = Vec::new();
+        self.roll_into(ctx, &mut rng, registry, smelt, &mut out);
         // Junta iguais e divide pelo teto da pilha.
         let mut merged: Vec<ItemStack> = Vec::new();
-        for (item, count) in out {
+        for raw in out {
+            let item=raw.item;let count=raw.count;
             if count <= 0 {
                 continue;
             }
@@ -870,7 +949,12 @@ impl LootTable {
             let mut left = count;
             while left > 0 {
                 let take = left.min(max) as u8;
-                match merged.iter_mut().find(|s| s.item == item && s.count < max as u8) {
+                match merged.iter_mut().find(|s| s.item == item && s.count < max as u8 && {
+                    #[cfg(feature="qa-typed-loot-damage")]
+                    {raw.remaining.is_none()}
+                    #[cfg(not(feature="qa-typed-loot-damage"))]
+                    {true}
+                }) {
                     Some(stack) => {
                         let room = max as u8 - stack.count;
                         let add = take.min(room);
@@ -878,7 +962,7 @@ impl LootTable {
                         left -= add as i64;
                     }
                     None => {
-                        merged.push(ItemStack::new(registry, item, take));
+                        merged.push(raw.materialize(registry,take));
                         left -= take as i64;
                     }
                 }
@@ -891,8 +975,9 @@ impl LootTable {
         &self,
         ctx: &LootContext,
         rng: &mut LootRng,
+        registry: &ItemRegistry,
         smelt: &dyn Fn(ItemId) -> Option<SmeltRecipe>,
-        out: &mut Vec<(ItemId, i64)>,
+        out: &mut Vec<RolledStack>,
     ) {
         for pool in &self.pools {
             if !pool.conditions.iter().all(|c| c.test(ctx, rng)) {
@@ -923,9 +1008,9 @@ impl LootTable {
                     let weight = entry.effective_weight(ctx);
                     if pick < weight {
                         let mut stacks = Vec::new();
-                        entry.produce(ctx, rng, smelt, &mut stacks);
-                        apply_functions(&pool.functions, ctx, rng, smelt, &mut stacks);
-                        apply_functions(&self.functions, ctx, rng, smelt, &mut stacks);
+                        entry.produce(ctx, rng, registry, smelt, &mut stacks);
+                        apply_functions(&pool.functions, ctx, rng, registry, smelt, &mut stacks);
+                        apply_functions(&self.functions, ctx, rng, registry, smelt, &mut stacks);
                         out.extend(stacks);
                         break;
                     }
@@ -949,33 +1034,34 @@ impl LootEntry {
         &self,
         ctx: &LootContext,
         rng: &mut LootRng,
+        registry: &ItemRegistry,
         smelt: &dyn Fn(ItemId) -> Option<SmeltRecipe>,
-        out: &mut Vec<(ItemId, i64)>,
+        out: &mut Vec<RolledStack>,
     ) {
-        let mut stacks: Vec<(ItemId, i64)> = Vec::new();
+        let mut stacks: Vec<RolledStack> = Vec::new();
         match &self.kind {
-            EntryKind::Item(item) => stacks.push((*item, 1)),
+            EntryKind::Item(item) => stacks.push(RolledStack::plain(*item,1)),
             EntryKind::Empty => {}
             EntryKind::Tag(items) => {
                 if !items.is_empty() {
                     let index = rng.range_i64(0, items.len() as i64 - 1) as usize;
-                    stacks.push((items[index], 1));
+                    stacks.push(RolledStack::plain(items[index],1));
                 }
             }
             #[cfg(feature="experimental-jukebox-loot")]
             EntryKind::TagExpanded(items)=>{
                 if !items.is_empty(){
                     let index=rng.range_i64(0,items.len() as i64-1) as usize;
-                    stacks.push((items[index],1));
+                    stacks.push(RolledStack::plain(items[index],1));
                 }
             }
             #[cfg(feature="experimental-jukebox-loot")]
-            EntryKind::TagAll(items)=>stacks.extend(items.iter().map(|&id|(id,1))),
-            EntryKind::Nested(table) => table.roll_into(ctx, rng, smelt, &mut stacks),
+            EntryKind::TagAll(items)=>stacks.extend(items.iter().map(|&id|RolledStack::plain(id,1))),
+            EntryKind::Nested(table) => table.roll_into(ctx, rng, registry, smelt, &mut stacks),
             EntryKind::Alternatives(children) => {
                 for child in children {
                     if child.conditions.iter().all(|c| c.test(ctx, rng)) {
-                        child.produce(ctx, rng, smelt, &mut stacks);
+                        child.produce(ctx, rng, registry, smelt, &mut stacks);
                         break;
                     }
                 }
@@ -983,7 +1069,7 @@ impl LootEntry {
             EntryKind::Group(children) => {
                 for child in children {
                     if child.conditions.iter().all(|c| c.test(ctx, rng)) {
-                        child.produce(ctx, rng, smelt, &mut stacks);
+                        child.produce(ctx, rng, registry, smelt, &mut stacks);
                     }
                 }
             }
@@ -992,11 +1078,11 @@ impl LootEntry {
                     if !child.conditions.iter().all(|c| c.test(ctx, rng)) {
                         break;
                     }
-                    child.produce(ctx, rng, smelt, &mut stacks);
+                    child.produce(ctx, rng, registry, smelt, &mut stacks);
                 }
             }
         }
-        apply_functions(&self.functions, ctx, rng, smelt, &mut stacks);
+        apply_functions(&self.functions, ctx, rng, registry, smelt, &mut stacks);
         out.extend(stacks);
     }
 }
@@ -1005,9 +1091,12 @@ fn apply_functions(
     functions: &[ConditionedFunction],
     ctx: &LootContext,
     rng: &mut LootRng,
+    registry: &ItemRegistry,
     smelt: &dyn Fn(ItemId) -> Option<SmeltRecipe>,
-    stacks: &mut Vec<(ItemId, i64)>,
+    stacks: &mut Vec<RolledStack>,
 ) {
+    #[cfg(not(feature="qa-typed-loot-damage"))]
+    let _=registry;
     for (function, conditions) in functions {
         if !conditions.iter().all(|c| c.test(ctx, rng)) {
             continue;
@@ -1016,7 +1105,15 @@ fn apply_functions(
             LootFunction::SetCount(provider, add) => {
                 for stack in stacks.iter_mut() {
                     let value = provider.roll_i64(rng);
-                    stack.1 = if *add { stack.1 + value } else { value };
+                    stack.count = if *add { stack.count + value } else { value };
+                }
+            }
+            #[cfg(feature="qa-typed-loot-damage")]
+            LootFunction::SetDamage(range)=>{
+                for stack in stacks.iter_mut(){
+                    if let Some(max)=registry.get(stack.item).and_then(crate::item::ItemDef::max_durability){
+                        stack.remaining=Some(RemainingRange::remaining(max,range.roll(rng)));
+                    }
                 }
             }
             LootFunction::ApplyBonus { enchantment, formula } => {
@@ -1032,25 +1129,25 @@ fn apply_functions(
                     continue;
                 }
                 for stack in stacks.iter_mut() {
-                    if level == 0 && allow_base != Some(stack.0) {
+                    if level == 0 && allow_base != Some(stack.item) {
                         continue;
                     }
-                    stack.1 = match formula {
+                    stack.count = match formula {
                         BonusFormula::OreDrops => {
                             // Vanilla: multiplicador 1 com p=2/(L+2),
                             // cada 2..=L+1 com p=1/(L+2).
                             let roll = rng.range_i64(0, level + 1);
                             let multiplier = if roll < 2 { 1 } else { roll };
-                            stack.1 * multiplier
+                            stack.count * multiplier
                         }
                         BonusFormula::UniformBonusCount(multiplier) => {
-                            stack.1 + rng.range_i64(0, level * multiplier)
+                            stack.count + rng.range_i64(0, level * multiplier)
                         }
                         BonusFormula::BinomialWithBonusCount { extra, probability } => {
                             let trials = (level as u32).saturating_add(*extra);
                             let bonus =
                                 (0..trials).filter(|_| rng.chance(*probability)).count() as i64;
-                            stack.1 + bonus
+                            stack.count + bonus
                         }
                     };
                 }
@@ -1061,15 +1158,15 @@ fn apply_functions(
                     continue;
                 }
                 for stack in stacks.iter_mut() {
-                    stack.1 += (count.roll(rng) * level).round() as i64;
-                    if let Some(limit)=limit{stack.1=stack.1.min(*limit);}
+                    stack.count += (count.roll(rng) * level).round() as i64;
+                    if let Some(limit)=limit{stack.count=stack.count.min(*limit);}
                 }
             }
             LootFunction::ExplosionDecay => {
                 if let Some(radius) = ctx.explosion_radius {
                     if radius > 0.0 {
                         for stack in stacks.iter_mut() {
-                            stack.1 = (0..stack.1.max(0))
+                            stack.count = (0..stack.count.max(0))
                                 .filter(|_| rng.chance(1.0 / radius as f64))
                                 .count() as i64;
                         }
@@ -1078,24 +1175,26 @@ fn apply_functions(
             }
             LootFunction::FurnaceSmelt => {
                 for stack in stacks.iter_mut() {
-                    if let Some(recipe) = smelt(stack.0) {
-                        stack.0 = recipe.output;
+                    if let Some(recipe) = smelt(stack.item) {
+                        stack.item = recipe.output;
+                        #[cfg(feature="qa-typed-loot-damage")]
+                        {stack.remaining=None;}
                     }
                 }
             }
             LootFunction::LimitCount { min, max } => {
                 for stack in stacks.iter_mut() {
                     if let Some(min) = min {
-                        stack.1 = stack.1.max(*min);
+                        stack.count = stack.count.max(*min);
                     }
                     if let Some(max) = max {
-                        stack.1 = stack.1.min(*max);
+                        stack.count = stack.count.min(*max);
                     }
                 }
             }
         }
     }
-    stacks.retain(|(_, count)| *count > 0);
+    stacks.retain(|stack| stack.count > 0);
 }
 
 // ------------------------------------------------------------------
@@ -1530,6 +1629,16 @@ impl Converter<'_> {
                 self.number(json.get("count"))?,
                 json.get("add").and_then(|v| v.as_bool()).unwrap_or(false),
             ),
+            #[cfg(feature="qa-typed-loot-damage")]
+            "set_damage"=>{
+                strict_damage_fields(json,&["function","damage","add","conditions"])?;
+                if json.get("function").and_then(Json::as_str)!=Some("minecraft:set_damage")
+                    ||json.get("add").is_some_and(|j|j.as_bool()!=Some(false))
+                    ||json.get("conditions").is_some_and(|j|j.as_arr().is_none_or(|a|!a.is_empty())){
+                    return Err("unsupported additive/conditional damage".into());
+                }
+                LootFunction::SetDamage(RemainingRange::parse(json.get("damage").ok_or("damage missing")?)?)
+            }
             "apply_bonus" => {
                 let formula = match json
                     .get("formula")
@@ -1755,7 +1864,10 @@ impl Converter<'_> {
                 });
             }
         }
-        Ok(LootTable { pools, functions: self.functions(json.get("functions"))? })
+        let table=LootTable { pools, functions: self.functions(json.get("functions"))? };
+        #[cfg(feature="qa-typed-loot-damage")]
+        if table.typed_function_flags()==(true,true){return Err("damage and smelting combination not verified".into());}
+        Ok(table)
     }
 }
 
@@ -2053,4 +2165,68 @@ fn enchanted_golden_apple_local_loot_only_no_invented_fallback(){
     }
     assert!(baked.chest_table(ChestLootKind::ShipwreckSupply).is_none());
     println!("ENCHANTED_GOLDEN_APPLE_LOOT_OK fixture=32 absent=2 normal_disabled=1 no_fallback=1");
+}
+
+
+#[cfg(test)]
+#[test]
+fn typed_loot_legacy_exact_witness(){
+    // Authored fixture: mixed weighting, count, repeat and merging.
+    let r=ItemRegistry::new();let mut resolver=IdResolver::new();
+    resolver.by_vanilla_id.insert("diamond_hoe".into(),"enxada de diamante");
+    resolver.by_vanilla_id.insert("diamond".into(),"diamante");
+    let fixture=br#"{"pools":[{"rolls":{"type":"minecraft:uniform","min":2,"max":7},"entries":[{"type":"minecraft:item","name":"minecraft:diamond_hoe","weight":2},{"type":"minecraft:item","name":"minecraft:diamond","weight":5,"functions":[{"function":"minecraft:set_count","count":{"type":"minecraft:uniform","min":1,"max":4}}]},{"type":"minecraft:empty","weight":3}]}]}"#;
+    let table=convert_table(&parse_json(fixture).unwrap(),&resolver,&HashMap::new()).unwrap();
+    let mut bytes=Vec::new();
+    for seed in 0..16384{
+        let out=table.roll(&LootContext::new(seed),&r,&|_|None);
+        bytes.extend((out.len()as u32).to_le_bytes());
+        for s in out{bytes.extend(s.item.0.to_le_bytes());bytes.push(s.count);bytes.extend(s.durability.unwrap_or(0).to_le_bytes());assert!(s.enchants.is_empty());}
+    }
+    let hash=crate::updater::sha256_hex(&bytes);
+    assert_eq!(bytes.len(),214306);
+    assert_eq!(hash,"70ef9ca10802e2ddbb416d805e070d6a721d962b34d64f5db90232ce05a5fec5");
+    println!("TYPED_LOOT_LEGACY_WITNESS seeds=16384 bytes={} sha={hash}",bytes.len());
+}
+#[cfg(all(test,feature="qa-typed-loot-damage"))]
+#[test]
+fn typed_loot_damage_real_roll_native_chest_and_refusals(){
+    use crate::{item::{ITEM_DIAMOND_HOE,ITEM_DIAMOND},math::IVec3,world::World,storage::ChestState};
+    let r=ItemRegistry::new();let mut resolver=IdResolver::new();
+    resolver.by_vanilla_id.insert("diamond_hoe".into(),"enxada de diamante");
+    resolver.by_vanilla_id.insert("diamond".into(),"diamante");
+    let f=|provider:&str,add:&str|format!(r#"{{"pools":[{{"rolls":2,"entries":[{{"type":"minecraft:item","name":"minecraft:diamond_hoe","functions":[{{"function":"minecraft:set_damage","add":{add},"damage":{provider}}}]}}]}}]}}"#);
+    let convert=|s:&str|convert_table(&parse_json(s.as_bytes()).unwrap(),&resolver,&HashMap::new());
+    let t=convert(&f(r#"{"type":"minecraft:uniform","min":0.8,"max":1}"#,"false")).unwrap();
+    let max=r.get(ITEM_DIAMOND_HOE).unwrap().max_durability().unwrap();
+    assert_eq!(max,1561);
+    let min=RemainingRange::remaining(max,0.8);
+    let mut values=std::collections::BTreeSet::new();
+    for seed in 0..65536{
+        let out=t.roll(&LootContext::new(seed),&r,&|_|None);
+        assert_eq!(out.len(),2);for s in out{
+            assert_eq!((s.item,s.count),(ITEM_DIAMOND_HOE,1));let rem=s.durability.unwrap();assert!((min..=max).contains(&rem));
+            assert!(crate::item::persistable_stack(s,&r));values.insert(rem);
+        }
+    }
+    assert_eq!(min,1249);assert_eq!(values.len(),313);
+    for (value,remaining) in [(0.8,1249u16),(1.,1561),(0.5,781)]{
+        let t=convert(&f(&value.to_string(),"false")).unwrap();assert!(t.roll(&LootContext::new(7),&r,&|_|None).iter().all(|s|s.durability==Some(remaining)));
+    }
+    for bad in [f("0","false"),f("0.000000001","false"),f("1.1","false"),f("0.8","true"),f("0.8","2"),f(r#"{"type":"minecraft:uniform","min":0.9,"max":0.8}"#,"false"),f(r#"{"type":"minecraft:uniform","min":0.8,"min":0.9,"max":1}"#,"false"),f("0.8","false").replace("minecraft:set_damage","custom:set_damage"),f("0.8","false").replace(r#""damage":0.8}"#,r#""damage":0.8},{"function":"minecraft:furnace_smelt"}"#)]{
+        assert!(convert(&bad).is_err(),"unsupported damage admitted");
+    }
+    let nd=f("0.8","false").replace("diamond_hoe","diamond");
+    let nd=convert(&nd).unwrap().roll(&LootContext::new(1),&r,&|_|None);
+    assert_eq!(nd,vec![ItemStack::new(&r,ITEM_DIAMOND,2)]);
+    let a=t.roll(&LootContext::new(77),&r,&|_|None);assert_ne!(a[0].durability,a[1].durability);
+    let p=IVec3::new(3,150,9);let mut w=World::new(7);w.set_block_quiet(p,crate::block::CHEST);
+    let mut chest=ChestState::new();for &s in &a{chest.add(s,&r);}
+    let chests=HashMap::from([(p,chest)]);
+    let (fu,bt,en,an)=(Default::default(),Default::default(),Default::default(),Default::default());
+    let e=crate::save::SaveExtras{furnaces:&fu,chests:&chests,button_timers:&bt,enchanting:&en,anvils:&an,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let bytes=crate::save::game_to_bytes_extras(&w,None,&e);
+    let loaded=crate::save::game_from_bytes(&bytes).unwrap();
+    assert_eq!(loaded.chests[&p].slots.iter().flatten().copied().collect::<Vec<_>>(),a);
+    println!("TYPED_LOOT_DAMAGE_OK seeds=65536 max={max} min={min} distinct_wear={} native_chest_reopen=1 strict_refusals=9",values.len());
 }

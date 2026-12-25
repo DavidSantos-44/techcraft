@@ -116,6 +116,7 @@ qa-g38-perf-companion = ["qa-connectivity-map-retention","qa-mesh-ordered-bitset
 qa-recovery-compass-death = ["render"]
 qa-recovery-common-death = ["qa-recovery-compass-death"]
 qa-recovery-common-items = ["qa-recovery-common-death"]
+qa-typed-loot-damage = []
 qa-recovery-compass-runtime = ["qa-recovery-compass-death","render"]
 qa-mesh-ordered-bitset = []
 qa-loom-core = []
