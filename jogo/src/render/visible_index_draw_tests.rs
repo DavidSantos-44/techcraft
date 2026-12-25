@@ -149,3 +149,63 @@ fn visible_index_draw_trace_real(){
     assert!(total.hits>0&&total.misses>0);
     println!("VISIBLE_DRAW_EXACT_OK worlds=2 radius=6 shadows=1280 views={} opaque={} transparent={} bytes={} cache_hits={} cache_misses={} stable_sort=1 missing_upload=1 gpu=0",total.views,total.opaque,total.transparent,total.bytes,total.hits,total.misses);
 }
+
+#[test]
+#[ignore="G31 real runtime retained map helper exact native trace and timing"]
+fn connectivity_runtime_visible_frame_trace(){
+    use super::connectivity_map_retention::{RetainedConnectivityMap,visible_for_frame};
+    assert!(crate::occlusion::visible_index_enabled(),"same M-B dense BFS flag");
+    let preset=GraphicsPreset::Bonito.settings();assert_eq!((preset.radius,preset.shadow_resolution),(6,1280));
+    let mut total=Counters::default();let mut veto=false;
+    for (dim,seed,center) in [(Dimension::Overworld,10972397103727567392,ChunkPos::new(23,-15)),(Dimension::Infernal,23,ChunkPos::new(-2,-3))]{
+        let mut scene=Scene::new(dim,seed,center);let chosen=center.offset(4,4);
+        let mut chunks:HashMap<ChunkPos,ChunkBuffers>=scene.published.iter().map(|(&p,(c,_))|(p,ChunkBuffers{
+            #[cfg(feature="experimental-mesh-sections-app")] ticket:None,
+            sections:Vec::new(),connectivity:*c})).collect();
+        for cadence in [0usize,3,1]{
+            let mut old_cache=VisibleCache::default();let mut new_cache=VisibleCache::default();
+            let mut retained=std::cell::RefCell::new(RetainedConnectivityMap::default());
+            let mut removed=None;let mut removed_gpu=None;let mut version=1u64;
+            let mut old=Vec::<u128>::new();let mut new=Vec::<u128>::new();
+            for frame in 0..144{
+                if cadence!=0&&frame%cadence==0{
+                    if let Some(row)=removed.take(){assert!(scene.published.insert(chosen,row).is_none());assert!(chunks.insert(chosen,removed_gpu.take().unwrap()).is_none());if cadence==1{assert!(scene.active.insert(chosen));}}
+                    else{removed=Some(scene.published.remove(&chosen).unwrap());removed_gpu=Some(chunks.remove(&chosen).unwrap());if cadence==1{assert!(scene.active.remove(&chosen));}}
+                    version+=1;retained.get_mut().invalidate_version();
+                }
+                let (eye,frustum)=scene.camera((frame%24)as i32);
+                let mut a_run=||{
+                    let t=Instant::now();let visible=old_cache.get_or_compute(eye,version,scene.active.len(),6,||{
+                        let map=connectivity_map_from_chunks(&chunks);visible_sections(eye,&map,&scene.active.clone())
+                    });let rows=scene.rows(eye,&frustum,&visible);black_box(&rows);(visible,rows,t.elapsed().as_nanos())
+                };
+                let mut b_run=||{
+                    let t=Instant::now();let visible=visible_for_frame(&mut new_cache,eye,version,scene.active.len(),6,&chunks,&retained,||scene.active.clone());
+                    let rows=scene.rows(eye,&frustum,&visible);black_box(&rows);(visible,rows,t.elapsed().as_nanos())
+                };
+                let(a,b)=if frame%2==0{let a=a_run();let b=b_run();(a,b)}else{let b=b_run();let a=a_run();(a,b)};
+                assert_eq!(a.0,b.0);verify(a.1,b.1,&mut total);
+                assert_eq!(retained.borrow().qa_map(),&connectivity_map_from_chunks(&chunks));
+                old.push(a.2);new.push(b.2);
+            }
+            if let Some(row)=removed.take(){assert!(scene.published.insert(chosen,row).is_none());assert!(chunks.insert(chosen,removed_gpu.take().unwrap()).is_none());if cadence==1{assert!(scene.active.insert(chosen));}}
+            assert_eq!((scene.published.len(),chunks.len(),scene.active.len()),(169,169,169));
+            assert_eq!(old_cache.misses,new_cache.misses);assert_eq!(old_cache.hits,new_cache.hits);
+            let expected=if cadence==0{1}else{144/cadence};let r=retained.borrow();assert_eq!(r.builds,expected);assert_eq!(r.hits,144-expected);assert_eq!(r.growths,1);
+            let cap=r.capacity();drop(r);
+            retained.get_mut().invalidate_device();new_cache.invalidate();assert_eq!(retained.borrow().capacity(),0);
+            let (eye,_)=scene.camera(23);
+            let v=visible_for_frame(&mut new_cache,eye,version,scene.active.len(),6,&chunks,&retained,||scene.active.clone());
+            assert_eq!(*v,visible_sections(eye,&connectivity_map_from_chunks(&chunks),&scene.active));
+            let before=retained.borrow().builds;let again=visible_for_frame(&mut new_cache,eye,version,scene.active.len(),6,&chunks,&retained,||panic!("stationary recompute"));
+            assert!(std::rc::Rc::ptr_eq(&v,&again));assert_eq!(retained.borrow().builds,before);
+            let pct=|mut v:Vec<u128>,p:usize|{v.sort_unstable();v[(v.len()*p).div_ceil(100).saturating_sub(1)]as f64/1e6};
+            let(a50,a95,b50,b95)=(pct(old.clone(),50),pct(old,95),pct(new.clone(),50),pct(new,95));let gain=100.*(a50-b50)/a50;
+            let ok=if cadence==0{gain>=15.}else{gain>=-5.};veto|=!ok;
+            println!("CONNECTIVITY_MAP_RUNTIME_AB dim={dim:?} cadence={cadence} views=144 builds={expected} hits={} old_p50_ms={a50:.5} old_p95_ms={a95:.5} new_p50_ms={b50:.5} new_p95_ms={b95:.5} gain_percent={gain:.2} pass={} capacity={cap} payload_min_bytes={} growths=1 exact=1",144-expected,usize::from(ok),cap*std::mem::size_of::<(SectionPos,Connectivity)>());
+        }
+    }
+    assert_eq!(total.views,864);
+    println!("CONNECTIVITY_MAP_RUNTIME_TRACE_OK worlds=2 radius=6 shadows=1280 views=864 opaque={} transparent={} bytes={} exact=1 order=1 actual_helper=1 visible_cache=1 device=1 veto={}",total.opaque,total.transparent,total.bytes,usize::from(veto));
+    assert!(!veto,"runtime map gain/churn veto; no promotion");
+}

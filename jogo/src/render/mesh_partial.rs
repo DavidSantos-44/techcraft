@@ -129,6 +129,8 @@ impl Gfx {
             return false;
         }
         self.chunk_version=self.chunk_version.wrapping_add(1);
+        #[cfg(feature="qa-connectivity-map-retention")]
+        self.connectivity_map_cache.get_mut().invalidate_version();
         self.shadow_cache.invalidate();
         true
     }
