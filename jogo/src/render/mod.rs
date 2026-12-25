@@ -4760,6 +4760,8 @@ impl App {
     }
 
     fn check_block_support_on_arrival(&mut self,at:ChunkPos){
+        #[cfg(feature="qa-vine-native")]
+        for p in crate::vine_native::recheck_on_arrival(&mut self.world,at){self.queue_affected(p);self.redstone.notify(p);self.fluids.notify(p);}
         self.check_chorus_support_on_arrival(at);
         let lost=crate::cocoa::lost_on_arrival(&mut self.world,at);
         self.finish_cocoa_lost(lost);
@@ -4886,7 +4888,30 @@ impl App {
         self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);self.viewmodel.trigger_swing();
         self.play_at_block(Sound::BlockPlace(material_for_block(crate::block::LILY_PAD)),at);
     }
+    #[cfg(feature="qa-vine-native")]
+    fn use_native_vine(&mut self,eye:Vec3,dir:Vec3){
+        use crate::vine_native::{Side,Vine};
+        let max=if self.survival.mode.is_creative(){5.}else{4.5};
+        let Some(hit)=raycast(&self.world,eye,dir,max)else{return;};
+        let at=if Vine::from_block(hit.id).is_some(){hit.block}else{hit.block+hit.normal};
+        if !self.world.is_resident(at){return;}
+        let mut sides=Side::ALL;
+        if Vine::from_block(hit.id).is_none(){
+            let Some(side)=sides.into_iter().find(|s|s.offset()==IVec3::new(-hit.normal.x,-hit.normal.y,-hit.normal.z))else{return;};
+            sides=[side;5];
+        }else{sides.sort_by(|a,b|{
+            let score=|s:Side|{let p=s.offset();dir.x*p.x as f32+dir.y*p.y as f32+dir.z*p.z as f32};
+            score(*b).total_cmp(&score(*a))
+        });}
+        for side in sides{
+            if !crate::vine_native::try_attach(&mut self.world,at,side){continue;}
+            if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+            self.queue_affected(at);self.fluids.notify(at);self.redstone.notify(at);self.viewmodel.trigger_swing();return;
+        }
+    }
     fn pop_unsupported(&mut self, below: IVec3) {
+        #[cfg(feature="qa-vine-native")]
+        for at in crate::vine_native::prune_support(&mut self.world,below){self.queue_affected(at);self.fluids.notify(at);self.redstone.notify(at);}
         #[cfg(feature="qa-lily-pad")]
         self.pop_lily_pad_at_support(below);
         // Bambu sem apoio quebra em cadeia (dropa cada segmento).
@@ -6369,6 +6394,8 @@ impl App {
             let _=self.use_stonecutter_station_qa(hit,initial_click);
             return;
         }
+        #[cfg(feature="qa-vine-native")]
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_VINE){if initial_click{self.use_native_vine(eye,dir);}return;}
         #[cfg(feature="qa-lily-pad")]
         if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_LILY_PAD){if initial_click{self.use_lily_pad(eye,dir);}return;}
         #[cfg(feature = "qa-cat-arena")]
@@ -16914,6 +16941,8 @@ fn push_dropped_item_bounded(
         }
     }
     let flat_tile = item.and_then(|def| match def.id {
+        #[cfg(feature="qa-vine-native")]
+        crate::item::ITEM_VINE=>crate::viewmodel::sprite_atlas().drop_layers.get(&def.id).copied().filter(|&tile|u32::from(tile)<drop_layer_limit).or(Some(def.tile)),
         #[cfg(feature="qa-lily-pad")]
         crate::item::ITEM_LILY_PAD=>crate::viewmodel::sprite_atlas().drop_layers.get(&def.id).copied()
             .filter(|&tile|u32::from(tile)<drop_layer_limit).or_else(||crate::viewmodel::sprite_atlas().itens.get(&def.id)
@@ -28018,4 +28047,41 @@ fn lily_pad_boat_actual_hull_contact_breaks_once_and_wall_still_blocks(){
     let p=a.boats.boats()[0].record.pos;assert!(p.z<7.5&&p.z>=5.0+crate::boat::HALF_WIDTH-0.001,"wall collision {p:?}");
     for _ in 0..20{a.update_boats(0.05);}assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
     println!("LILY_PAD_BOAT_APP_OK real_steer=1 pad_contact=1 drop_once=1 remote_pad_unchanged=1 wall_blocks=1");
+}
+
+#[cfg(all(test,feature="qa-vine-native"))]
+#[test]
+fn vine_native_actual_app_placement_and_player_climb(){
+    use crate::{block::{AIR,STONE},item::{ITEM_VINE,ItemRegistry,ItemStack},vine_native::{Side,Vine}};
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(73);a.eco=None;
+    a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Survival;
+    let items=ItemRegistry::new();a.survival.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_VINE,4));
+    let target=IVec3::new(8,150,8);
+    for y in 148..=154{for x in 4..=12{for z in 4..=12{a.world.set_block_quiet(IVec3::new(x,y,z),if y==148{STONE}else{AIR});}}}
+    a.world.set_block_quiet(target+Side::North.offset(),STONE);
+    let aim=|a:&mut App,feet:Vec3,at:Vec3|{a.player.pos=feet;let d=at-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+    aim(&mut a,Vec3::new(8.5,149.,11.5),Vec3::new(8.5,150.5,7.5));a.use_right(true);
+    assert_eq!(Vine::from_block(a.world.get_block(target)).unwrap().mask(),Side::North.bit());
+    assert_eq!(a.survival.inventory.count_item(ITEM_VINE),3);a.use_right(true);
+    assert_eq!(a.survival.inventory.count_item(ITEM_VINE),3);
+    a.world.set_block_quiet(target+Side::East.offset(),STONE);
+    aim(&mut a,Vec3::new(5.5,149.,8.5),Vec3::new(9.5,150.5,8.5));a.use_right(true);
+    assert_eq!(Vine::from_block(a.world.get_block(target)).unwrap().mask(),Side::North.bit()|Side::East.bit());
+    assert_eq!(a.survival.inventory.count_item(ITEM_VINE),2);
+    for y in 151..=153{let p=IVec3::new(8,y,8);a.world.set_block_quiet(p+Side::North.offset(),STONE);assert!(crate::vine_native::try_attach(&mut a.world,p,Side::North));}
+    a.player.pos=Vec3::new(8.5,150.1,8.5);a.player.vel=Vec3::ZERO;
+    for _ in 0..5{a.player.update(&a.world,Vec3::ZERO,true,false,0.05);}
+    assert!(a.player.pos.y>150.6,"climb {:?}",a.player.pos);assert!(a.player.on_ladder);
+    a.world.set_block_quiet(target+Side::East.offset(),AIR);a.pop_unsupported(target+Side::East.offset());
+    assert_eq!(Vine::from_block(a.world.get_block(target)).unwrap().mask(),Side::North.bit());
+    assert_eq!(a.survival.inventory.count_item(ITEM_VINE),2);assert!(a.drops.is_empty());
+    // Real mining uses the same thin selection and ordinary shears.
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&items,crate::item::ITEM_SHEARS,1));
+    let shears_before=a.survival.inventory.slots[0].unwrap();
+    aim(&mut a,Vec3::new(8.5,149.,11.5),Vec3::new(8.5,150.5,8.02));a.mouse_left=true;
+    for _ in 0..60{if a.world.get_block(target).is_air(){break;}a.break_tick(0.05);}
+    assert_eq!(a.world.get_block(target),AIR);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_VINE).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    assert_ne!(a.survival.inventory.slots[0].unwrap(),shears_before);
+    println!("VINE_NATIVE_APP_OK actual_clicks=2 duplicate_no_debit=1 climb=1 partial_support_no_drop=1 real_shears_drop_once=1");
 }

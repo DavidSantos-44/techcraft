@@ -300,9 +300,18 @@ impl Player {
         let ladder = can_climb
             .then(|| ladder_at(world, self.pos.block_pos()))
             .flatten();
+        #[cfg(feature="qa-vine-native")]
+        let (vine_climb,vine_press)=crate::vine_native::supported_vine(world,self.pos.block_pos())
+            .filter(|_|can_climb).map(|v|{
+                let pressing=crate::vine_native::Side::ALL.into_iter().any(|s|{
+                    let d=s.offset();v.has(s)&&wish.x*d.x as f32+wish.z*d.z as f32>0.05
+                });(true,pressing)
+            }).unwrap_or((false,false));
+        #[cfg(not(feature="qa-vine-native"))]
+        let(vine_climb,vine_press)=(false,false);
         // Andaime: pés dentro da célula ou plataforma logo
         // abaixo dos pés (em cima dela, Control desce).
-        let scaffold = can_climb && ladder.is_none() && {
+        let scaffold = can_climb && ladder.is_none() && !vine_climb && {
             let feet = self.pos.block_pos();
             crate::panda::eh_andaime(world.get_block(feet))
                 || crate::panda::eh_andaime(
@@ -349,6 +358,9 @@ impl Player {
             } else {
                 (self.vel.y + GRAVITY * dt).clamp(-LADDER_DOWN_SPEED, LADDER_UP_SPEED)
             };
+        } else if vine_climb {
+            self.vel.x=self.vel.x.clamp(-3.0,3.0);self.vel.z=self.vel.z.clamp(-3.0,3.0);
+            self.vel.y=if down||self.sneaking{0.0}else if jump||vine_press{LADDER_UP_SPEED}else{(self.vel.y+GRAVITY*dt).clamp(-LADDER_DOWN_SPEED,LADDER_UP_SPEED)};
         } else if gliding {
             self.vel = crate::flight::glide_velocity(
                 self.vel,
@@ -402,7 +414,7 @@ impl Player {
             delta.y = delta.y.clamp(-0.6 * dt, 0.6 * dt);
             self.vel.y = self.vel.y.clamp(-0.6, 0.6);
         }
-        if self.sneaking && self.on_ground && can_climb && ladder.is_none()
+        if self.sneaking && self.on_ground && can_climb && ladder.is_none() && !vine_climb
             && delta.y <= 0.0 && (delta.x != 0.0 || delta.z != 0.0)
         {
             keep_sneaking_on_support(world, self.aabb(), &mut delta);
@@ -411,7 +423,7 @@ impl Player {
         self.move_axis(world, 0, delta.x);
         self.move_axis(world, 2, delta.z);
         let mut dy = delta.y;
-        if can_climb&&ladder.is_none()&&self.vel.y < -crate::honey::SLIDE_QA
+        if can_climb&&ladder.is_none()&&!vine_climb&&self.vel.y < -crate::honey::SLIDE_QA
             &&crate::honey::side_contact(world,self.aabb()){
             self.on_honey_slide=true;self.vel.y=-crate::honey::SLIDE_QA;dy=self.vel.y*dt;
         }
@@ -457,9 +469,13 @@ impl Player {
             self.vel.y = 0.0;
         }
         self.on_scaffold = scaffold;
+        #[cfg(feature="qa-vine-native")]
+        let vine_caught=crate::vine_native::supported_vine(world,self.pos.block_pos()).is_some();
+        #[cfg(not(feature="qa-vine-native"))]
+        let vine_caught=false;
         self.on_ladder = can_climb
-            && (ladder.is_some() || caught)
-            && ladder_at(world, self.pos.block_pos()).is_some();
+            && (ladder.is_some() || vine_climb || caught || vine_caught)
+            && (ladder_at(world, self.pos.block_pos()).is_some() || vine_caught);
         if self.on_ground || swimming {
             // Pousou ou entrou na água: asas fecham.
             self.gliding = false;

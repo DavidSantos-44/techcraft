@@ -1004,8 +1004,11 @@ pub const TILE_COMPOSTER_READY:u16=TILE_PORTA_FERRO_TOPO+1+END_CHORUS_EXTRA as u
 pub const LILY_PAD_EXTRA:u32=if cfg!(feature="qa-lily-pad"){1}else{0};
 #[cfg(feature="qa-lily-pad")]
 pub const TILE_LILY_PAD:u16=TILE_PORTA_FERRO_TOPO+1+END_CHORUS_EXTRA as u16+COMMON_COMPOSTER_EXTRA as u16;
-pub const ATLAS_LAYERS:u32=atlas_anchor(1300) as u32+SPECIES_LOG_END_LAYERS as u32+END_CHORUS_EXTRA+COMMON_COMPOSTER_EXTRA+LILY_PAD_EXTRA;
-const _:()=assert!(ATLAS_LAYERS==TILE_PORTA_FERRO_TOPO as u32+1+END_CHORUS_EXTRA+COMMON_COMPOSTER_EXTRA+LILY_PAD_EXTRA);
+pub const VINE_EXTRA:u32=if cfg!(feature="qa-vine-native"){1}else{0};
+#[cfg(feature="qa-vine-native")]
+pub const TILE_VINE:u16=TILE_LILY_PAD+1;
+pub const ATLAS_LAYERS:u32=atlas_anchor(1300) as u32+SPECIES_LOG_END_LAYERS as u32+END_CHORUS_EXTRA+COMMON_COMPOSTER_EXTRA+LILY_PAD_EXTRA+VINE_EXTRA;
+const _:()=assert!(ATLAS_LAYERS==TILE_PORTA_FERRO_TOPO as u32+1+END_CHORUS_EXTRA+COMMON_COMPOSTER_EXTRA+LILY_PAD_EXTRA+VINE_EXTRA);
 /// Camadas extras QA no fim do atlas: masmorra +4..=+7 e
 /// tridente +8 (reserva fixa, tile nao muda conforme as outras).
 pub fn qa_atlas_extra()->u32{
@@ -7517,6 +7520,18 @@ pub fn generate_atlas() -> Vec<u8> {
             out.extend_from_slice(&[43+k,96+k,38+k,if inside{255}else{0}]);
         }}
     }
+    #[cfg(feature="qa-vine-native")]
+    {
+        let n=(TILE_SIZE*TILE_SIZE*4)as usize;assert_eq!(out.len(),usize::from(TILE_VINE)*n);
+        // Own alpha-cutout vine art, not extracted Java pixels.
+        for y in 0..TILE_SIZE{for x in 0..TILE_SIZE{
+            let phase=y as i32/4;let xx=x as i32;
+            let stem=(xx-(17+(phase%7)-3)).abs()<2||(xx-(45-(phase%9))).abs()<2;
+            let leaf=((x/4+y/7*3)%11<3)&&((y%13)<9)&&((xx-17).abs()<13||(xx-43).abs()<12);
+            let k=((x/4).wrapping_mul(23)^(y/4).wrapping_mul(71))as u8%36;
+            out.extend_from_slice(&[48+k,95+k,39+k,if stem||leaf{255}else{0}]);
+        }}
+    }
     #[cfg(feature="qa-masmorra")]
     {
         out.resize(((ATLAS_LAYERS+4)*TILE_SIZE*TILE_SIZE*4) as usize,0);
@@ -7805,6 +7820,8 @@ mod mip_chain_tests {
 fn approved_end_legacy_atlas_content_witness(){
     let bytes=generate_atlas();
     let stride=(TILE_SIZE*TILE_SIZE*4)as usize;
+    #[cfg(feature="qa-vine-native")]
+    let bytes={let off=TILE_VINE as usize*stride;let mut old=Vec::with_capacity(bytes.len()-stride);old.extend_from_slice(&bytes[..off]);old.extend_from_slice(&bytes[off+stride..]);old};
     #[cfg(feature="qa-lily-pad")]
     let bytes={
         let off=TILE_LILY_PAD as usize*stride;
@@ -7825,7 +7842,7 @@ fn approved_end_legacy_atlas_content_witness(){
     };
     #[cfg(not(feature="qa-end-chorus-runtime"))]
     let old=bytes;
-    assert_eq!(old.len(),(atlas_layers()-END_CHORUS_EXTRA-COMMON_COMPOSTER_EXTRA-LILY_PAD_EXTRA)as usize*stride);
+    assert_eq!(old.len(),(atlas_layers()-END_CHORUS_EXTRA-COMMON_COMPOSTER_EXTRA-LILY_PAD_EXTRA-VINE_EXTRA)as usize*stride);
     println!("APPROVED_END_LEGACY_ATLAS_WITNESS layers={} sha={}",old.len()/stride,crate::updater::sha256_hex(&old));
 }
 
@@ -7833,6 +7850,8 @@ fn approved_end_legacy_atlas_content_witness(){
 #[test]
 fn general51_original_main_atlas_exact_witness(){
     let bytes=generate_atlas();let stride=(TILE_SIZE*TILE_SIZE*4)as usize;
+    #[cfg(feature="qa-vine-native")]
+    let bytes={let off=TILE_VINE as usize*stride;let mut old=Vec::with_capacity(bytes.len()-stride);old.extend_from_slice(&bytes[..off]);old.extend_from_slice(&bytes[off+stride..]);old};
     #[cfg(feature="qa-lily-pad")]
     let bytes={
         let off=TILE_LILY_PAD as usize*stride;
@@ -7849,6 +7868,6 @@ fn general51_original_main_atlas_exact_witness(){
         let mut old=Vec::with_capacity(bytes.len()-stride);
         old.extend_from_slice(&bytes[..offset]);old.extend_from_slice(&bytes[offset+stride..]);old
     };
-    assert_eq!(bytes.len(),(atlas_layers()-COMMON_COMPOSTER_EXTRA-LILY_PAD_EXTRA)as usize*stride);
+    assert_eq!(bytes.len(),(atlas_layers()-COMMON_COMPOSTER_EXTRA-LILY_PAD_EXTRA-VINE_EXTRA)as usize*stride);
     println!("GENERAL51_ORIGINAL_MAIN_ATLAS layers={} sha={}",bytes.len()/stride,crate::updater::sha256_hex(&bytes));
 }

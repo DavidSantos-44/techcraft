@@ -1482,6 +1482,8 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_LOG_SIDE, "block/oak_log"),
     t!(tex::TILE_LOG_TOP, "block/oak_log_top"),
     tt!(tex::TILE_LEAVES, "block/oak_leaves", TINT_FOLIAGE),
+    #[cfg(feature="qa-vine-native")]
+    tt!(tex::TILE_VINE,"block/vine",TINT_FOLIAGE),
     t!(tex::TILE_PLANKS, "block/oak_planks"),
     t!(tex::TILE_GLASS, "block/glass"),
     t!(tex::TILE_BEDROCK, "block/bedrock"),
@@ -2854,6 +2856,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("bigorna", "block/anvil"),
     ib!("obsidiana", "block/obsidian", "block/obsidian"),
     i!("cana-de-acucar", "block/sugar_cane"),
+    #[cfg(feature="qa-vine-native")]
+    ItemIconSpec{name:"trepadeira",paths:&["item/vine","block/vine"],tint:Some(TINT_FOLIAGE),overlay:None,crop:None,iso_top:None,iso_height:1.0},
     #[cfg(feature="qa-lily-pad")]
     ItemIconSpec{name:"nenufar",paths:&["item/lily_pad","block/lily_pad"],tint:None,overlay:None,crop:None,iso_top:None,iso_height:1.0},
     ib!("bloco de ferro", "block/iron_block", "block/iron_block"),
@@ -4478,6 +4482,8 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.dedup();
     report.warnings.truncate(8);
 
+    #[cfg(feature="qa-vine-native")]
+    if let Some(image)=item_icons.get("trepadeira"){drop_icons.push((crate::item::ITEM_VINE,image.clone()));}
     #[cfg(feature="qa-lily-pad")]
     if let Some(image)=item_icons.get("nenufar"){drop_icons.push((crate::item::ITEM_LILY_PAD,image.clone()));}
     #[cfg(feature="qa-recovery-compass-runtime")]
@@ -5694,7 +5700,7 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA+crate::texture::LILY_PAD_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA+crate::texture::LILY_PAD_EXTRA+crate::texture::VINE_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));
@@ -5798,7 +5804,7 @@ fn local_log_end_grain_scope_and_prefix() {
     let n=(tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
     let prefix=(tex::TILE_CONDUTOR_LAST as usize+1)*n;
     let before=tex::generate_atlas();
-    let base_end=prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2+tex::END_CHORUS_EXTRA as usize+tex::COMMON_COMPOSTER_EXTRA as usize+tex::LILY_PAD_EXTRA as usize)*n; // +2 porta de ferro
+    let base_end=prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2+tex::END_CHORUS_EXTRA as usize+tex::COMMON_COMPOSTER_EXTRA as usize+tex::LILY_PAD_EXTRA as usize+tex::VINE_EXTRA as usize)*n; // +2 porta de ferro
     assert_eq!(base_end,tex::ATLAS_LAYERS as usize*n);
     assert_eq!(before.len(),tex::atlas_layers() as usize*n);
     assert_eq!(before.len()-base_end,tex::qa_atlas_extra() as usize*n);
@@ -5853,4 +5859,25 @@ fn lily_pad_local_distinct_block_and_item_paths(){
     let hand=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));let sprite=hand.itens.get(&ITEM_LILY_PAD).unwrap();
     assert_eq!(sprite.categoria,crate::viewmodel::Categoria::Plano);
     println!("LILY_PAD_ART_OK distinct_world_item=1 inventory=1 creative=1 hotbar=1 ground=1 hand=1 synthetic=1");
+}
+
+#[cfg(all(test,feature="qa-vine-native"))]
+#[test]
+fn vine_native_local_world_and_flat_icon_tinted(){
+    use crate::item::ITEM_VINE;
+    let tmp=std::env::temp_dir().join(format!("tc-vine-art-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(tmp.clone());
+    let block=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let item=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for(asset,data)in [("block/vine",block),("item/vine",item)]{let p=tmp.join(texture_rel(asset));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,data).unwrap();}
+    let tint=|rgb:[u8;3]|[(rgb[0]as u16*TINT_FOLIAGE[0]as u16/255)as u8,(rgb[1]as u16*TINT_FOLIAGE[1]as u16/255)as u8,(rgb[2]as u16*TINT_FOLIAGE[2]as u16/255)as u8,255];
+    let pack=load_from_path(&tmp).unwrap();let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let stride=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let at=tex::TILE_VINE as usize*stride;
+    assert_eq!(&atlas[at..at+4],&tint([80,120,40]));
+    let rgba=tint([40,80,120]);assert_eq!(pack.item_icon("trepadeira").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("trepadeira").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("trepadeira").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==ITEM_VINE).unwrap().1.pixel(0,0),rgba);
+    let hand=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));assert_eq!(hand.itens[&ITEM_VINE].categoria,crate::viewmodel::Categoria::Plano);
+    println!("VINE_NATIVE_LOCAL_ART_OK world=1 item=1 tint=1 inventory=1 creative=1 ground=1 hand=1 synthetic=1");
 }
