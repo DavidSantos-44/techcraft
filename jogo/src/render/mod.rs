@@ -27255,7 +27255,21 @@ fn hidden_effects_v92_app_drink_beacon_save_milk_death(){
         assert!(loaded.survival.effects.is_empty());assert!(loaded.survival.hidden_effects.is_none());
         loaded.survival.tick(17.05);assert!(loaded.survival.effects.is_empty());
         loaded.current_world=Some(entry);assert!(loaded.save_game(),"{}",loaded.error_message);
-        assert_eq!(crate::save::save_version_of(&std::fs::read(&path).unwrap()),Some(83));
+        let cleared=std::fs::read(&path).unwrap();
+        // Native load streams neighboring chunks, and may discover a
+        // naturally generated dungeon. MSR1 is an independent validated
+        // outer carrier; assert the exact legacy inner version, not the
+        // absence of unrelated discovered structures.
+        let mut cleared_version=crate::save::save_version_of(&cleared);
+        #[cfg(feature="qa-masmorra")]
+        if cleared_version==Some(u32::from_le_bytes(*b"MSR1")){
+            assert!(loaded.world.masmorra.perfil);
+            assert!(cleared.len()>=27);
+            let n=cleared.len();
+            assert_eq!(crate::texpack::crc32(&cleared[..n-4]).to_le_bytes(),cleared[n-4..]);
+            cleared_version=Some(u32::from_le_bytes(cleared[n-8..n-4].try_into().unwrap()));
+        }
+        assert_eq!(cleared_version,Some(83));
         loaded.load_save_from(&path).unwrap();assert!(loaded.survival.effects.is_empty());assert!(loaded.survival.hidden_effects.is_none());
     }
     assert!(milk_checked&&death_checked);
