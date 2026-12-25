@@ -1,0 +1,47 @@
+name: TechCraft QA - G37 K0/K1 real process only
+on:
+  push:
+    branches: ['dot/qa-g37-connectivity-map-process']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURE_SET: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-native-end-procedural,qa-local-log-ends,qa-mesh-ordered-bitset,qa-connectivity-map-retention'
+jobs:
+  process:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify timing-tested source unchanged and parse all scripts
+        run: |
+          $base='a3136dccac43ab967d2714832cf955b1d43dcbce'
+          if((git rev-parse HEAD^) -cne $base){throw 'Wrong timing-tested parent'}
+          $changed=@(git diff --name-only $base HEAD)
+          if($changed.Count -ne 2 -or $changed -cnotcontains 'jogo/qa/visual-b/testa-malha-mapa-processo.ps1' -or $changed -cnotcontains '.github/workflows/gate-g37-connectivity-map-process.yml'){throw 'Source changed after timing gate'}
+          foreach($script in @('Liga-Raiz-Geral.ps1','Jogar-Malha-Mapa-AB.ps1','Jogar-Malha-AB.ps1','Jogar-Malha-Bitset-AB.ps1','testa-malha-mapa-processo.ps1')){
+            $tokens=$null;$errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path ./qa/visual-b $script)).Path,[ref]$tokens,[ref]$errors)
+            if($errors.Count -ne 0){$errors|Format-List|Out-String|Write-Output;throw "Parse failed: $script"}
+          }
+          Write-Output 'K37_PROCESS_SCRIPT_PARSE_OK source_unchanged=1 scripts=5'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Real executable K0 K1 and legacy M and B scopes
+        run: |
+          cargo +stable build --locked --features $env:FEATURE_SET --bin jogo-voxel-david --example dot_qa_malha_ab
+          if($LASTEXITCODE -ne 0){throw 'Real normal executable'}
+          ./qa/visual-b/testa-malha-mapa-processo.ps1 -GameExe (Resolve-Path ./target/debug/jogo-voxel-david.exe) -SceneExe (Resolve-Path ./target/debug/examples/dot_qa_malha_ab.exe)
