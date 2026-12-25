@@ -1,5 +1,5 @@
 # QA G38 — tapete vermelho de lhama
-Base exata 39a2c3bc35f69cdeeed6e82da0011d1f4582a917. Somente qa-aldeia. 
+Base exata 39a2c3bc35f69cdeeed6e82da0011d1f4582a917. Somente qa-aldeia.
 - Referência oficial: [Llama](https://www.minecraft.net/nb-no/article/llama) confirma tapetes para decoração; [Java 1.21.1 LlamaEntity](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/entity/passive/LlamaEntity.html) distingue a cor do tapete.
 - Reutiliza ITEM_RED_CARPET existente (1804). Os demais tapetes de lã não estão registrados nesta base. Não há novo ID, textura, modelo, atlas ou asset.
 - Clicar com tapete em lhama já domada e sem decoração: Survival consome 1, Creative não consome. Mortes devolvem 1 tapete pago, não produzem item de origem Creative. Decorações de lã antigas são preservadas e devolvem lã antiga (não convertidas arbitrariamente).
