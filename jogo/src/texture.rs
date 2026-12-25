@@ -1013,6 +1013,10 @@ pub fn atlas_layers()->u32{
     let mut extra=qa_atlas_extra();
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){extra=extra.max(4);}
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    if crate::recovery_qa::active(){extra+=crate::recovery_qa::ATLAS_EXTRA;}
+    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+    {extra+=crate::chiseled_bookshelf_runtime::extra_layers();}
     ATLAS_LAYERS+extra
 }
 
@@ -7482,6 +7486,10 @@ pub fn generate_atlas() -> Vec<u8> {
     }
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){out.resize((atlas_layers()*TILE_SIZE*TILE_SIZE*4) as usize,0);}
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    if crate::recovery_qa::active(){out.resize((atlas_layers()*TILE_SIZE*TILE_SIZE*4) as usize,0);}
+    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+    crate::chiseled_bookshelf_runtime::append_layers(&mut out);
     debug_assert_eq!(out.len(), (atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

@@ -25,7 +25,7 @@ pub(super) fn gravar(
         .village
         .iter()
         .flat_map(|v| v.mobs)
-        .filter(|m| m.kind == MobKind::Zombie && m.villager.is_some() && m.health > 0.)
+        .filter(|m| infectado(m) && m.health > 0.)
         .map(|m| m.id)
         .collect();
     if ids.is_empty() && a == &Estado::default() {

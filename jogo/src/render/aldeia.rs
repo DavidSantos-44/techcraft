@@ -80,7 +80,7 @@ impl App {
         }
         if let Some((i, s)) = nearest_mob_hit(&self.mobs, o, d, t) {
             let m = &self.mobs[i];
-            if m.kind != MobKind::Zombie || m.villager.is_none() {
+            if !infectado(m) {
                 return None;
             }
             alvo = Some(Alvo::Doente(i));
@@ -251,9 +251,9 @@ impl App {
                 Alvo::Doente(_) => "Use fraqueza e maca dourada".into(),
                 Alvo::Visita => {
                     let v = a.visita.as_ref()?;
-                    let k = v.indice as usize;
-                    let o = v.ofertas()[k];
-                    format!("Ambulante  {}x {} por {} esmeraldas  |  Restam {}  |  Mao vazia troca oferta",o.result_count,self.items.get(o.result_item)?.name,o.cost_count,o.max_uses-v.usos[k])
+                    let Some((k,o))=v.oferta_atual() else{return Some("Ambulante | Oferta indisponivel".into());};
+                    let estado=v.estado_compra(&self.survival.inventory,&self.items);
+                    format!("Ambulante  {}x {} por {} esmeraldas  |  Restam {}  |  {}",o.result_count,nome_exibido(self.items.get(o.result_item)?.name),o.cost_count,o.max_uses.saturating_sub(v.usos[k]),estado.dica())
                 }
                 Alvo::Lhama(k) => {
                     let l = &a.lhamas[k];
@@ -472,4 +472,156 @@ fn g38_llama_real_carpet_app_and_save(){
     assert_eq!(drop_count(&b,DyeColor::Red.wool()),0);
     assert_eq!(b.survival.inventory.count_item(ITEM_RED_CARPET),1);
     println!("G38_LLAMA_CARPET_APP_OK wool_refused=1 paid=1 duplicate_refused=1 creative=1 carpet_drop=1 legacy_wool_drop=1 native_reopens=2 conserved=2");
+}
+
+#[test]
+fn g39_infected_native_resident_app_reopens(){
+    use crate::alchemy::EffectKind;
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let mut a=App::build(AudioEngine::silent_for_test);
+    a.world=World::new(993);a.base_seed=993;a.inactive.clear();
+    a.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    a.screen=ShellScreen::Playing;a.eco=None;a.grabbed=true;a.ui_open=false;
+    let pos=Vec3::new(8.5,150.,8.5);let home=pos.block_pos();
+    a.spawn=pos+Vec3::new(0.,0.,2.5);a.world_spawn=a.spawn;a.player=Player::new(a.spawn);
+    a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+    let mut m=Mob::new(MobKind::Villager,pos,987);
+    let id=m.id;
+    let data=crate::village::VillagerData::new(Some(crate::village::Profession::Farmer),home,home,home,home);
+    m.villager=Some(data);m.home_center=Some(home);infectar(&mut m);
+    assert_eq!(m.kind,MobKind::ZombieVillager);
+    assert_eq!(crate::vanilla_loot::mob_vanilla_id(m.kind),"zombie_villager");
+    assert_eq!(crate::advancement::mob_entity_key(m.kind),"minecraft:zombie_villager");
+    let mut out=vec![];a.mob_vertices(&mut out,&m);
+    assert!(out.iter().any(|v|v.tile==crate::texture::TILE_ZOMBIE_VILLAGER_BODY as u32));
+    assert!(out.iter().any(|v|v.tile==crate::texture::TILE_ZOMBIE_VILLAGER_FACE as u32));
+    a.mobs.push(m);
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_GOLDEN_APPLE,1));
+    let temp=Temp(std::env::temp_dir().join(format!("tc-g39-infected-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Residente QA",993,GameMode::Survival.name()).unwrap();
+    a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+    let bytes=std::fs::read(&entry.save_path).unwrap();
+    assert_eq!(crate::save::save_version_of(&bytes),Some(u32::from_le_bytes(*b"ALZ1")));
+    let mut b=App::build(AudioEngine::silent_for_test);b.current_world=Some(entry.clone());
+    b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    let idx=b.mobs.iter().position(|mob|mob.id==id).unwrap();
+    assert_eq!(b.mobs[idx].kind,MobKind::ZombieVillager);
+    assert_eq!(b.mobs[idx].villager.unwrap().profession,data.profession);
+    assert_eq!(b.mobs[idx].home_center,Some(home));
+    assert_eq!(b.mobs[idx].cure_timer,0.);
+    assert_eq!(b.survival.inventory.count_item(ITEM_GOLDEN_APPLE),1);
+    out.clear();b.mob_vertices(&mut out,&b.mobs[idx]);
+    assert!(out.iter().any(|v|v.tile==crate::texture::TILE_ZOMBIE_VILLAGER_FACE as u32));
+    b.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    b.screen=ShellScreen::Playing;b.grabbed=true;b.ui_open=false;
+    b.player=Player::new(a.spawn);
+    b.use_right(true);assert_eq!(b.mobs[idx].kind,MobKind::ZombieVillager);
+    assert_eq!(b.survival.inventory.count_item(ITEM_GOLDEN_APPLE),1);
+    b.mobs[idx].effects.apply(EffectKind::Weakness,0,30.);
+    assert!(!b.mobs[idx].try_start_cure(ITEM_GOLDEN_APPLE)); // do not cross into native timer
+    b.use_right(true);assert_eq!(b.mobs[idx].kind,MobKind::Villager);
+    assert_eq!(b.mobs[idx].id,id);
+    assert_eq!(b.mobs[idx].villager.unwrap().profession,data.profession);
+    assert_eq!(b.survival.inventory.count_item(ITEM_GOLDEN_APPLE),0);
+    assert!(b.save_game(),"{}",b.error_message);
+    b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    let resumed=b.mobs.iter().find(|mob|mob.id==id).unwrap();
+    assert_eq!(resumed.kind,MobKind::Villager);
+    assert_eq!(resumed.villager.unwrap().profession,data.profession);
+    assert_eq!(b.survival.inventory.count_item(ITEM_GOLDEN_APPLE),0);
+    println!("G39_NATIVE_INFECTED_APP_OK id_preserved=1 native_face_body=1 loot_key=1 advancement_key=1 native_reopens=2 weakness_refused=1 legacy_cure_retained=1 no_native_timer=1");
+}
+
+#[test]
+fn g41_trader_atomic_feedback_app_native_save(){
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let mut a=App::build(AudioEngine::silent_for_test);
+    a.world=World::new(993);a.base_seed=993;a.inactive.clear();
+    a.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    a.screen=ShellScreen::Playing;a.eco=None;a.grabbed=true;a.ui_open=false;
+    let pos=Vec3::new(8.5,150.,8.5);
+    a.spawn=pos+Vec3::new(0.,0.,2.5);a.world_spawn=a.spawn;a.player=Player::new(a.spawn);
+    a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+    assert!(a.world.aldeia.chegar(pos,993));
+    let hint=|a:&App,expected:&str|{
+        let before=a.survival.inventory.clone();
+        let v=a.world.aldeia.visita.clone();
+        assert!(a.dica_aldeia().unwrap().contains(expected),"esperado {expected}, recebeu {:?}",a.dica_aldeia());
+        assert_eq!(a.survival.inventory,before);
+        assert_eq!(a.world.aldeia.visita,v);
+    };
+    // Empty hand changes offer once on a real click, never a purchase.
+    hint(&a,"Mao vazia: proxima oferta");
+    a.use_right(false);assert_eq!(a.world.aldeia.visita.as_ref().unwrap().indice,0);
+    for k in [1,2,3,0]{
+        a.use_right(true);
+        let v=a.world.aldeia.visita.as_ref().unwrap();
+        assert_eq!(v.indice,k);assert_eq!(v.usos,[0;4]);
+    }
+    // A renamed emerald cannot accidentally authorize a debit of
+    // otherwise plain backpack emeralds.
+    let mut special=ItemStack::new(&a.items,ITEM_EMERALD,1);
+    special.name=ItemName::new("Lembranca");
+    a.survival.inventory.slots[0]=Some(special);
+    a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_EMERALD,64));
+    let before=a.survival.inventory.clone();
+    hint(&a,"Use esmeralda comum");a.use_right(true);
+    assert_eq!(a.survival.inventory,before);
+    assert_eq!(a.world.aldeia.visita.as_ref().unwrap().usos,[0;4]);
+    // Missing cost and capacity rollback both money and stock.
+    a.survival.inventory=Inventory::new();
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_EMERALD,2));
+    let before=a.survival.inventory.clone();
+    hint(&a,"Esmeraldas insuficientes");a.use_right(true);
+    assert_eq!(a.survival.inventory,before);
+    assert_eq!(a.world.aldeia.visita.as_ref().unwrap().usos,[0;4]);
+    a.survival.inventory.slots.fill(Some(ItemStack::new(&a.items,ITEM_COBBLESTONE,64)));
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_EMERALD,64));
+    let before=a.survival.inventory.clone();
+    hint(&a,"Inventario cheio");a.use_right(true);
+    assert_eq!(a.survival.inventory,before);
+    assert_eq!(a.world.aldeia.visita.as_ref().unwrap().usos,[0;4]);
+    // Full inventory is valid if exact payment empties a slot.
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_EMERALD,3));
+    hint(&a,"Botao direito: comprar");
+    a.use_right(false);assert_eq!(a.survival.inventory.count_item(ITEM_EMERALD),3);
+    a.use_right(true);
+    assert_eq!(a.survival.inventory.slots[0],Some(ItemStack::new(&a.items,ITEM_SAPLING,1)));
+    assert_eq!(a.survival.inventory.count_item(ITEM_EMERALD),0);
+    assert_eq!(a.world.aldeia.visita.as_ref().unwrap().usos,[1,0,0,0]);
+    // Prepare an additional inventory fixture, keeping the one result
+    // and buying the four remaining units. This is not a refill.
+    a.survival.inventory=Inventory::new();
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_EMERALD,15));
+    a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_SAPLING,1));
+    for _ in 0..4{hint(&a,"Botao direito: comprar");a.use_right(true);}
+    assert_eq!(a.survival.inventory.count_item(ITEM_EMERALD),3);
+    assert_eq!(a.survival.inventory.count_item(ITEM_SAPLING),5);
+    hint(&a,"Esgotado");
+    let before=a.survival.inventory.clone();
+    a.use_right(true);assert_eq!(a.survival.inventory,before);
+    assert_eq!(a.world.aldeia.visita.as_ref().unwrap().usos,[5,0,0,0]);
+    // The existing day/night transition must not re-stock this visit.
+    let mut state=std::mem::take(&mut a.world.aldeia);
+    assert_eq!(state.ciclo(&a.world,a.spawn,0.01,true),Some(Bebida::Invisibilidade));
+    assert_eq!(state.ciclo(&a.world,a.spawn,0.01,false),Some(Bebida::Leite));
+    assert_eq!(state.visita.as_ref().unwrap().usos,[5,0,0,0]);a.world.aldeia=state;
+    let temp=Temp(std::env::temp_dir().join(format!("tc-g41-trader-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Ambulante QA",993,GameMode::Survival.name()).unwrap();
+    a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+    let saved=a.world.aldeia.clone();
+    let mut b=App::build(AudioEngine::silent_for_test);b.current_world=Some(entry.clone());
+    b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(b.world.aldeia,saved);assert_eq!(b.survival.inventory,before);
+    b.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    b.player=Player::new(a.spawn);b.screen=ShellScreen::Playing;b.grabbed=true;b.ui_open=false;
+    hint(&b,"Esgotado");b.use_right(true);
+    assert_eq!(b.survival.inventory,before);
+    assert_eq!(b.world.aldeia.visita.as_ref().unwrap().usos,[5,0,0,0]);
+    assert!(b.save_game(),"{}",b.error_message);
+    b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(b.world.aldeia,saved);assert_eq!(b.survival.inventory,before);
+    println!("G41_TRADER_APP_OK empty_cycle4=1 no_hold_repeat=1 named_refused=1 insufficient_refused=1 no_room_rollback=1 freed_slot_paid=1 total_paid=5 exhausted_refused=1 day_night_no_restock=1 native_reopens=2");
 }

@@ -3217,6 +3217,8 @@ pub struct TexturePack {
     inventory_models: HashMap<&'static str, inventory_models::InventoryModelSprite>,
     menu_icon_atlas: Option<Image>,
     compass_hud: Vec<HudSpriteMesh>,
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    recovery_hud:Vec<HudSpriteMesh>,
     hud: HudSprites,
     sheets: HashMap<crate::mob_model::EntitySheet, Image>,
     pub paintings: crate::painting::Catalog,
@@ -3259,6 +3261,8 @@ impl TexturePack {
     pub fn lingering_particles_present(&self)->bool{
         (0..8).all(|i|self.tiles.contains_key(&(tex::TILE_LINGERING_PARTICLE_FIRST+i)))
     }
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    pub fn recovery_compass_sprite(&self,frame:u8)->Option<&HudSpriteMesh>{self.recovery_hud.get(usize::from(frame))}
     pub fn item_icon(&self, name: &str) -> Option<&Image> {
         self.item_icons.get(name)
     }
@@ -4193,6 +4197,37 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.tiles_loaded = tiles.len();
 
     let mut item_icons: HashMap<&'static str, Image> = HashMap::new();
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    let mut recovery_hud=Vec::new();
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    if crate::recovery_qa::active(){
+        use crate::recovery_qa as qa;
+        let frames=(0..32u8).map(|frame|{
+            let index=(frame+16)%32;
+            let path=format!("item/recovery_compass_{index:02}");
+            build_spec_image(&source,&[&path],None,None,None,&mut report.warnings)
+        }).collect::<Option<Vec<_>>>();
+        let echo=build_spec_image(&source,&["item/echo_shard"],None,None,None,&mut report.warnings);
+        if let (Some(frames),Some(echo))=(frames,echo){
+            if frames.iter().all(|im|(im.width,im.height)==(16,16))&&(echo.width,echo.height)==(16,16){
+                let mut pages=std::array::from_fn::<_,4,_>(|_|Image{width:64,height:64,rgba:vec![0;64*64*4]});
+                for (frame,image) in frames.into_iter().enumerate(){
+                    let (tile,x,y)=qa::frame_cell(frame as u8);
+                    let page=&mut pages[usize::from(tile-qa::compass_tile(0))];
+                    for dy in 0..20u32{for dx in 0..20u32{
+                        let pixel=image.pixel((dx as i32-2).clamp(0,15)as u32,(dy as i32-2).clamp(0,15)as u32);
+                        let i=(((y+dy-2)*64+x+dx-2)*4)as usize;
+                        page.rgba[i..i+4].copy_from_slice(&pixel);
+                    }}
+                    if frame==0{item_icons.insert(qa::COMPASS_NAME,image.clone());}
+                    recovery_hud.push(HudSpriteMesh::bake(&image));
+                }
+                for (i,page) in pages.into_iter().enumerate(){tiles.insert(qa::compass_tile(0)+i as u16,page);}
+                tiles.insert(qa::echo_tile(),echo.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+                item_icons.insert(qa::ECHO_NAME,echo);
+            }
+        }
+    }
     let mut lingering_local:HashMap<u16,Image>=HashMap::new();
     if let (Ok(overlay),Ok(base))=(source.read_image(&texture_rel("item/potion_overlay")),source.read_image(&texture_rel("item/lingering_potion"))){
         let overlay=overlay.first_frame();let base=base.first_frame().scaled(overlay.width,overlay.height);
@@ -4277,7 +4312,6 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         }
         img.rgba.chunks_exact(4).any(|px| px[3] >= 128).then_some((id, img))
     }).collect();
-
 
     for (i,d) in crate::tipped_arrow::DEFS.iter().enumerate(){
         if d.kind.is_instant(){continue;}
@@ -4386,7 +4420,14 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.dedup();
     report.warnings.truncate(8);
 
-    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, hud, sheets, paintings })
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    if crate::recovery_qa::active(){
+        for (id,name) in [(crate::recovery_qa::COMPASS,crate::recovery_qa::COMPASS_NAME),(crate::recovery_qa::ECHO,crate::recovery_qa::ECHO_NAME)]{
+            if let Some(image)=item_icons.get(name){drop_icons.push((id,image.clone()));}
+        }
+    }
+
+    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, #[cfg(feature="qa-recovery-compass-runtime")] recovery_hud, hud, sheets, paintings })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
@@ -4394,6 +4435,10 @@ static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
 /// Pacote global, descoberto e carregado na primeira chamada
 /// (atlas ou HUD). Registra o resumo no `jogo.log` uma única vez.
 pub fn global() -> Option<&'static TexturePack> {
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    if let Some(pack)=crate::recovery_qa::runtime_pack(){return Some(pack);}
+    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+    if let Some(pack)=crate::chiseled_bookshelf_runtime::pack(){return Some(pack);}
     #[cfg(feature="qa-stonecutter-runtime")]
     if let Some(data)=crate::stonecutter_station_qa::runtime_pack(){return Some(data);}
     GLOBAL
@@ -4810,7 +4855,7 @@ fn witch_sheet_64x128_retains_each_texel_in_two_local_atlas_layers(){
     let mut pack=TexturePack{report:PackReport::default(),source_path:PathBuf::new(),
         tiles:HashMap::new(),item_icons:HashMap::new(),drop_icons:Vec::new(),
         inventory_cubes:HashMap::new(),inventory_models:HashMap::new(),
-        menu_icon_atlas:None,compass_hud:Vec::new(),hud:HudSprites::default(),
+        menu_icon_atlas:None,compass_hud:Vec::new(),#[cfg(feature="qa-recovery-compass-runtime")] recovery_hud:Vec::new(),hud:HudSprites::default(),
         sheets:HashMap::new(),paintings:crate::painting::Catalog::default()};
     let mut before=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut before);
     let mut after=before.clone();

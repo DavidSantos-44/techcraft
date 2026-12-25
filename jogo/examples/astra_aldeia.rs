@@ -56,9 +56,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (ITEM_GOLDEN_APPLE, 4),
         (ITEM_EMERALD, 32),
         (ITEM_WHEAT, 6),
-        (ITEM_STRING, 1),
-        (ITEM_CHEST, 2),
+        (ITEM_RED_CARPET, 2),
         (crate_cor(), 1),
+        (ITEM_CHEST, 2),
         (ITEM_BREAD, 8),
     ]
     .into_iter()
@@ -103,8 +103,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(j
         .village_mobs
         .iter()
-        .all(|m| m.kind == jogo_voxel::mobs::MobKind::Zombie));
-    std::fs::write(pasta.join("ROTEIRO.txt"),"Use a compilação com render,qa-aldeia. Abra Aldeia da nevoa.\n1. À luz do dia, clique direito com esmeraldas no ambulante. Mão vazia muda de oferta.\n2. Dê trigo a cada lhama. Use baú, lã e depois linha na líder. Caminhe. Deposite uma pilha com clique direito e retire com mão vazia.\n3. Procure uma casa com teias. Lance fraqueza no morador e use a maçã dourada. Confira a profissão.\n4. Salve e reabra. Confira estoque, animais e cura.\n")?;
+        .all(|m| m.kind == jogo_voxel::mobs::MobKind::ZombieVillager));
+    std::fs::write(pasta.join("ROTEIRO.txt"),"Use a compilação com render,qa-aldeia. Abra Aldeia da nevoa.\n1. À luz do dia, clique direito com esmeraldas no ambulante. Mão vazia muda de oferta.\n2. Dê trigo a uma lhama. Antes de instalar baú, tente lã: não deve decorar nem consumir. Use tapete vermelho: consome um e decora; repetir não consome outro. Depois pode usar baú e testar carga.\n3. Procure uma casa com teias. Confira o modelo de aldeão zumbi e a profissão preservada. O tempo de cura ainda não é teste de paridade.\n4. Salve e reabra. Confira estoque, animais e tapete.\n")?;
+    let restored=j.player.ok_or("jogador ausente")?.survival;
+    assert_eq!(restored.inventory.count_item(ITEM_RED_CARPET),2);
+    assert_eq!(restored.inventory.count_item(crate_cor()),1);
+    assert!(j.world.aldeia.visita.is_some() && j.world.aldeia.lhamas.len()==2);
+    println!("G41_ALDEIA_STAGE_OK native_zombie_villagers={} trader=1 llamas=2 red_carpet=2 wool=1 reopen=1",j.village_mobs.len());
     Ok(())
 }
 fn crate_cor() -> ItemId {

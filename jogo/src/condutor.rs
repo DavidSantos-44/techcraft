@@ -4,8 +4,8 @@
 //!
 //! Números do clássico (Java): a armação são três anéis 5×5 que
 //! se cruzam a 2 blocos do centro (42 posições únicas); ativa
-//! com 16 blocos de armação, raio da aura 32/64/96 nos marcos
-//! 16/24/42 e, com a armação completa (42), ataca hostis
+//! com 16 blocos de armação, raio da aura 32/48/64/80/96
+//! nos marcos 16/21/28/35/42 e, com a armação completa (42), ataca hostis
 //! molhados a até 8 blocos com 4 de dano a cada 2 s. A aura só
 //! pega em quem está na água ou na chuva e concede respiração
 //! aquática, visão noturna e pressa de mineração (efeito único
@@ -44,21 +44,20 @@ use crate::world::World;
 pub const BLOCO: BlockId = BlockId(3620);
 pub const ITEM: ItemId = ItemId(3620);
 
-/// Marcos da armação (clássico): ativa com 16, raio sobe em 24
-/// e a armação completa de 42 libera o ataque.
+/// Marcos da armação: ativa com 16, a faixa visual intermediária
+/// permanece em 24 e a armação completa de 42 libera o ataque.
+/// O raio da aura usa a contagem exata, não a faixa visual.
 pub const MINIMO: u8 = 16;
 pub const INTERMEDIARIO: u8 = 24;
 pub const COMPLETO: u8 = 42;
-/// Raio da aura por nível (1/2/3), clássico 32/64/96.
-pub const RAIOS: [f32; 3] = [32.0, 64.0, 96.0];
 /// Ataque da armação completa: alcance, dano e período.
 pub const ATAQUE_RAIO: f32 = 8.0;
 pub const ATAQUE_DANO: f32 = 4.0;
 pub const ATAQUE_PERIODO: f32 = 2.0;
 /// Pulso da aura e duração reaplicada a cada pulso (a aura
-/// expira sozinha ~12 s depois de sair do alcance/molhado).
+/// expira sozinha 13 s depois da última reaplicação).
 pub const PULSO_PERIODO: f32 = 1.0;
-pub const AURA_DURACAO: f32 = 12.0;
+pub const AURA_DURACAO: f32 = 13.0; // Java 1.21.1: 260 ticks
 
 /// Claim do envelope condicional v126: bloco ou item novo.
 pub fn is_new_block(id: BlockId) -> bool {
@@ -105,8 +104,8 @@ pub fn contar_armacao(world: &World, pos: IVec3) -> u8 {
     total
 }
 
-/// Nível pela contagem da armação: 0 desligado, 1/2/3 nos
-/// marcos 16/24/42.
+/// Faixa visual/ataque da armação: 0 desligado, 1/2/3 nos
+/// marcos históricos 16/24/42; não determina o alcance da aura.
 pub fn nivel_por_contagem(contagem: u8) -> u8 {
     if contagem >= COMPLETO {
         3
@@ -119,9 +118,14 @@ pub fn nivel_por_contagem(contagem: u8) -> u8 {
     }
 }
 
-/// Raio da aura do nível (0 = desligado).
-pub fn raio(nivel: u8) -> f32 {
-    RAIOS.get(nivel.wrapping_sub(1) as usize).copied().unwrap_or(0.0)
+/// Alcance da aura pela quantidade de suportes: lotes completos
+/// de sete suportes dão 16 blocos cada (Java 1.21.1).
+pub fn raio(armacao: u8) -> i32 {
+    if (MINIMO..=COMPLETO).contains(&armacao) {
+        i32::from(armacao / 7) * 16
+    } else {
+        0
+    }
 }
 
 /// Água em alguma célula vizinha (substituto do waterlogged).
@@ -149,26 +153,31 @@ pub fn avaliar(world: &World, pos: IVec3) -> (u8, u8) {
     (contagem, nivel_por_contagem(contagem))
 }
 
-/// O ponto está dentro do raio da aura deste condutor?
-pub fn cobre(nivel: u8, pos: IVec3, ponto: Vec3) -> bool {
-    let r = raio(nivel);
-    if r <= 0.0 {
+/// Alcance estrito pela célula dos pés, não pelo centro do jogador.
+/// Distância quadrática em coordenadas de blocos; evita sqrt e
+/// evita overflow na subtração de coordenadas distantes.
+pub fn cobre(armacao: u8, pos: IVec3, pes: Vec3) -> bool {
+    let r = f64::from(raio(armacao));
+    if r == 0.0 || !pes.x.is_finite() || !pes.y.is_finite() || !pes.z.is_finite() {
         return false;
     }
-    let centro = Vec3::new(pos.x as f32 + 0.5, pos.y as f32 + 0.5, pos.z as f32 + 0.5);
-    (ponto - centro).length() <= r
+    let p = pes.block_pos();
+    let dx = f64::from(p.x) - f64::from(pos.x);
+    let dy = f64::from(p.y) - f64::from(pos.y);
+    let dz = f64::from(p.z) - f64::from(pos.z);
+    dx*dx + dy*dy + dz*dz < r*r
 }
 
-/// Céu livre acima do ponto (para "na chuva"): nenhum bloco
-/// opaco entre a cabeça e o topo do mundo.
+/// Chuva não atravessa uma cobertura sólida, inclusive vidro.
+/// Usa a superfície sólida já cacheada do chunk (invalidada ao editar),
+/// não opacidade do renderer nem uma varredura por jogador/mob.
+/// Água do corpo continua sendo testada separadamente; não é um
+/// heightmap Java completo para todos os fluidos/waterlogged.
 pub fn exposto_ao_ceu(world: &World, ponto: Vec3) -> bool {
     let x = ponto.x.floor() as i32;
     let z = ponto.z.floor() as i32;
-    let inicio = ponto.y.floor() as i32 + 1;
-    (inicio..WORLD_HEIGHT).all(|y| {
-        let id = world.get_block(IVec3::new(x, y, z));
-        id.is_air() || !world.registry.get(id).opaque
-    })
+    let y = ponto.y.floor() as i32;
+    world.surface_height(x, z) <= y
 }
 
 /// Molhado para a aura/ataque: dentro da água ou exposto à chuva.
@@ -231,17 +240,27 @@ impl Estado {
     }
 }
 
-/// Posições de condutor num chunk (varredura só na inserção/
-/// remoção do chunk, nunca por tick).
+/// Posições de condutor num chunk (inserção/remoção, nunca por tick).
+/// O resumo de seção é um superconjunto de IDs e portanto só descarta
+/// uma seção quando é impossível conter BLOCO. IDs altos ativam o
+/// marcador conservador; um marcador antigo pode custar uma varredura,
+/// nunca perder um condutor. Não cria nenhuma nova estrutura de cache.
 pub fn posicoes(chunk: &Chunk) -> Vec<IVec3> {
+    use crate::chunk::{SECTION_HEIGHT,SECTION_VOLUME};
     let (ox, oz) = chunk.pos.origin();
     let mut out = Vec::new();
-    for y in 0..WORLD_HEIGHT {
-        for lz in 0..CHUNK_SIZE {
-            for lx in 0..CHUNK_SIZE {
-                if chunk.get(lx, y, lz) == BLOCO {
-                    out.push(IVec3::new(ox + lx, y, oz + lz));
-                }
+    let side=CHUNK_SIZE as usize;
+    for (section,(summary,blocks)) in chunk.section_summaries().iter()
+        .zip(chunk.blocks().chunks_exact(SECTION_VOLUME)).enumerate() {
+        if summary.is_empty()||!summary.any_id(|id|id==BLOCO){continue;}
+        // Chunk::blocks tem a ordem x + z*16 + y*256, igual à
+        // varredura anterior. Só decodifica coordenadas ao encontrar.
+        for (i,&id) in blocks.iter().enumerate() {
+            if id==BLOCO {
+                let lx=(i%side)as i32;
+                let lz=((i/side)%side)as i32;
+                let y=section as i32*SECTION_HEIGHT+(i/(side*side))as i32;
+                out.push(IVec3::new(ox+lx,y,oz+lz));
             }
         }
     }
@@ -299,8 +318,7 @@ pub fn tick(
         }
         eventos.ativos.push((pos, nivel));
         if let Some((pes, molhado_jogador)) = jogador {
-            let centro = pes + Vec3::new(0.0, 0.9, 0.0);
-            if molhado_jogador && cobre(nivel, pos, centro) {
+            if molhado_jogador && cobre(armacao, pos, pes) {
                 survival.apply_player_effect(EffectKind::ConduitPower, 0, AURA_DURACAO);
             }
         }
@@ -423,7 +441,37 @@ mod tests {
         assert_eq!(nivel_por_contagem(24), 2);
         assert_eq!(nivel_por_contagem(41), 2);
         assert_eq!(nivel_por_contagem(42), 3);
-        assert_eq!([raio(0), raio(1), raio(2), raio(3)], [0.0, 32.0, 64.0, 96.0]);
+        assert_eq!([raio(0), raio(16), raio(21), raio(28), raio(35), raio(42)], [0, 32, 48, 64, 80, 96]);
+    }
+
+    #[test]
+    fn condutor_shelter_glass_roof_and_cache_invalidation(){
+        use crate::block::{AIR,GLASS,STONE};
+        let mut w=World::new(7);let p=Vec3::new(8.5,150.5,8.5);
+        let floor=IVec3::new(8,149,8);let roof=IVec3::new(8,154,8);
+        w.set_block_quiet(floor,STONE);
+        assert!(w.registry.get(GLASS).solid&&!w.registry.get(GLASS).opaque);
+        assert!(exposto_ao_ceu(&w,p));
+        assert!(!molhado(&w,p,false));assert!(molhado(&w,p,true));
+        // Prime and verify the existing solid surface cache, then edit.
+        assert_eq!(w.surface_height(8,8),149);
+        w.set_block_quiet(roof,GLASS);
+        assert_eq!(w.surface_height(8,8),154);
+        assert!(!exposto_ao_ceu(&w,p),"weather under a solid glass roof");
+        assert!(!molhado(&w,p,true));
+        assert!(exposto_ao_ceu(&w,Vec3::new(8.5,155.5,8.5)));
+        w.set_block_quiet(roof,AIR);
+        assert_eq!(w.surface_height(8,8),149);
+        assert!(exposto_ao_ceu(&w,p));assert!(molhado(&w,p,true));
+        w.set_block_quiet(roof,STONE);assert!(!exposto_ao_ceu(&w,p));
+        w.set_block_quiet(p.block_pos(),WATER);assert!(molhado(&w,p,false),"swimming is still wet under roof");
+        // The cached highest-solid predicate must preserve prior
+        // opaque roof behavior for every registered block.
+        for i in 0..w.registry.len(){
+            let def=w.registry.get(BlockId(i as u16));
+            assert!(!def.opaque||def.solid,"opaque non-solid block {i}");
+        }
+        println!("CONDUTOR_SHELTER_CORE_OK glass=1 stone=1 cache_invalidation=2 wet_water=1 registry_opaque_implies_solid=1");
     }
 
     #[test]
@@ -453,20 +501,45 @@ mod tests {
     }
 
     #[test]
-    fn raio_por_nivel_e_aura_aplica_e_expira() {
+    fn condutor_aura_core_all_support_counts_and_boundaries() {
+        let p=IVec3::new(-100,120,90);
+        let feet=Vec3::new(-100.,120.,90.);
+        for n in 0..=u8::MAX {
+            let expected=match n {
+                16..=20=>32,21..=27=>48,28..=34=>64,35..=41=>80,42=>96,_=>0
+            };
+            assert_eq!(raio(n),expected,"support count {n}");
+            if expected>0{
+                let r=expected as f32;
+                assert!(cobre(n,p,feet+Vec3::new(r-0.1,0.,0.)));
+                assert!(!cobre(n,p,feet+Vec3::new(r,0.,0.)));
+                assert!(!cobre(n,p,feet+Vec3::new(-r+0.1,0.,0.)));
+                assert!(cobre(n,p,feet+Vec3::new(-r+1.1,0.,0.)));
+                assert!(!cobre(n,p,feet+Vec3::new(0.75*r,0.,0.75*r)));
+            }else{
+                assert!(!cobre(n,p,feet));
+            }
+        }
+        assert!(!cobre(42,p,Vec3::new(f32::NAN,0.,0.)));
+        assert!(!cobre(42,IVec3::new(i32::MIN,0,0),Vec3::new(i32::MAX as f32,0.,0.)));
+        println!("CONDUTOR_AURA_CORE_OK counts=256 strict=1 nonfinite=1 overflow_guard=1");
+    }
+
+    #[test]
+    fn raio_por_contagem_e_aura_aplica_e_expira() {
         for (n, nivel, dentro, fora) in
-            [(16usize, 1u8, 31.0f32, 33.0f32), (24, 2, 63.0, 65.0), (42, 3, 95.0, 97.0)]
+            [(16usize, 1u8, 31.0f32, 32.0f32), (24, 2, 47.0, 48.0), (42, 3, 95.0, 96.0)]
         {
             let (mut world, pos) = mundo_com_armacao(n);
             assert_eq!(avaliar(&world, pos).1, nivel);
             let centro = Vec3::new(8.5, 64.5, 8.5);
-            assert!(cobre(nivel, pos, centro + Vec3::new(dentro, 0.0, 0.0)));
-            assert!(!cobre(nivel, pos, centro + Vec3::new(fora, 0.0, 0.0)));
+            assert!(cobre(n as u8, pos, centro + Vec3::new(dentro, 0.0, 0.0)));
+            assert!(!cobre(n as u8, pos, centro + Vec3::new(fora, 0.0, 0.0)));
             // Aura: molhado dentro do raio ganha o efeito; seco ou
             // fora, não. O registro vem do set_block do mundo.
             let mut survival = SurvivalState::new();
             let mut mobs = Vec::new();
-            let pes = Vec3::new(8.5 + dentro, 63.6, 8.5);
+            let pes = Vec3::new(8.5 + dentro, 64.01, 8.5);
             let mut estado = std::mem::take(&mut world.condutores);
             tick(&world, &mut estado, 1.0, Some((pes, true)), &mut survival, &mut mobs, false);
             assert!(survival.effects.has(EffectKind::ConduitPower), "nível {nivel}");
@@ -518,6 +591,102 @@ mod tests {
         let ev = tick(&world, &mut estado, 1.0, None, &mut survival, &mut mobs, false);
         assert!(ev.atingidos.is_empty());
         assert_eq!(mobs[0].health, vida);
+    }
+
+    fn index_reference(chunk:&Chunk)->Vec<IVec3>{
+        let (ox,oz)=chunk.pos.origin();let mut result=Vec::new();
+        for y in 0..WORLD_HEIGHT{for z in 0..CHUNK_SIZE{for x in 0..CHUNK_SIZE{
+            if chunk.get(x,y,z)==BLOCO{result.push(IVec3::new(ox+x,y,oz+z));}
+        }}}
+        result
+    }
+
+    #[test]
+    fn condutor_index_exact_order_stale_high_ids_and_rebuild(){
+        use crate::block::{AIR,STONE};
+        use crate::chunk::SECTION_HEIGHT;
+        let mut c=Chunk::new(ChunkPos::new(-3,5));
+        for (x,y,z) in [(15,0,0),(0,15,15),(8,16,3),(1,127,9),(4,128,7),(0,255,15),(15,255,15)]{
+            c.set(x,y,z,BLOCO);
+        }
+        c.set(1,33,2,BlockId(4095)); // unknown non-conduit
+        let expected=index_reference(&c);
+        assert_eq!(expected.len(),7);assert_eq!(posicoes(&c),expected);
+        // Stale unknown marker in a still-nonempty section is safe.
+        c.set(0,15,15,AIR);c.set(15,0,0,AIR);c.set(2,1,3,STONE);
+        assert!(c.section_summary(0).has_unknown_id);
+        assert_eq!(posicoes(&c),index_reference(&c));
+        let rebuilt=Chunk::from_blocks(c.pos,c.blocks().to_vec()).unwrap();
+        assert!(!rebuilt.section_summary(0).has_unknown_id);
+        assert_eq!(posicoes(&rebuilt),posicoes(&c));
+        for sec in 0..crate::chunk::SECTIONS_PER_CHUNK{
+            let y=sec as i32*SECTION_HEIGHT+15;
+            c.set(3,y,5,BLOCO);
+        }
+        assert_eq!(posicoes(&c),index_reference(&c));
+        // Independent native generated chunks, including negative coordinates.
+        for seed in [7,42,91]{for (x,z) in [(0,0),(1,-3),(-2,4)]{
+            let mut ch=crate::generation::generate_chunk(seed,ChunkPos::new(x,z));
+            assert_eq!(posicoes(&ch),index_reference(&ch));
+            ch.set(5,112,7,BLOCO);ch.set(11,191,8,BLOCO);
+            assert_eq!(posicoes(&ch),index_reference(&ch));
+        }}
+        // World replacement/removal only touches that chunk's registry.
+        let mut w=World::new(7);let cp=c.pos;
+        let expected=posicoes(&c);
+        w.insert_chunk(c);
+        assert_eq!(w.condutores.mapa.len(),expected.len());
+        for at in expected{assert!(w.condutores.mapa.contains_key(&at));}
+        let mut replacement=Chunk::new(cp);replacement.set(1,52,3,BLOCO);
+        let only=posicoes(&replacement)[0];w.insert_chunk(replacement);
+        assert_eq!(w.condutores.mapa.len(),1);assert!(w.condutores.mapa.contains_key(&only));
+        w.remove_chunk(cp).unwrap();assert!(w.condutores.mapa.is_empty());
+        println!("CONDUTOR_INDEX_EXACT_OK boundaries=7 stale=1 rebuilt=1 generated=9 all_sections=1 lifecycle=1 order_exact=1");
+    }
+
+    #[test]
+    #[ignore]
+    fn condutor_index_ab_benchmark(){
+        use std::{hint::black_box,time::Instant};
+        use crate::{block::STONE,chunk::{SECTION_HEIGHT,SECTION_VOLUME,SECTIONS_PER_CHUNK}};
+        let generated=(0..12).map(|i|crate::generation::generate_chunk(7+i as u64,ChunkPos::new(i-6,(i*3)%5-2))).collect::<Vec<_>>();
+        let mut sparse=Vec::new();let mut dense=Vec::new();
+        for i in 0..12 {
+            let mut c=Chunk::new(ChunkPos::new(i,0));
+            for y in 0..128{c.set(1,y,1,STONE);}
+            c.set(5,(i*17)%240,7,BLOCO);
+            c.set(6,(i*17+16)%240,8,BlockId(4095)); // other high ID
+            sparse.push(c);
+            let mut d=Chunk::new(ChunkPos::new(i,1));
+            for sec in 0..SECTIONS_PER_CHUNK{
+                d.set(2,sec as i32*SECTION_HEIGHT,4,BlockId(4095));
+            }
+            d.set(8,53,4,BLOCO);
+            dense.push(d);
+        }
+        for (name,chunks) in [("generated",generated),("sparse",sparse),("all_sections_marked",dense)]{
+            let full=chunks.len()*SECTION_VOLUME*SECTIONS_PER_CHUNK;
+            let scan=chunks.iter().flat_map(|c|c.section_summaries()).filter(|s|!s.is_empty()&&s.any_id(|id|id==BLOCO)).count()*SECTION_VOLUME;
+            for c in &chunks{assert_eq!(posicoes(c),index_reference(c));}
+            let run=|f:fn(&Chunk)->Vec<IVec3>|{
+                let start=Instant::now();let mut count=0;
+                for _ in 0..30{for c in &chunks{count+=black_box(f(black_box(c))).len();}}
+                (start.elapsed().as_secs_f64()*1000.,black_box(count))
+            };
+            let (mut before,mut after)=(Vec::new(),Vec::new());
+            for pass in 0..11{
+                let (a,b)=if pass%2==0{(run(index_reference),run(posicoes))}else{let n=run(posicoes);let old=run(index_reference);(old,n)};
+                assert_eq!(a.1,b.1);before.push(a.0);after.push(b.0);
+            }
+            before.sort_by(f64::total_cmp);after.sort_by(f64::total_cmp);
+            let (old,new)=(before[5],after[5]);
+            println!("CONDUTOR_INDEX_AB cohort={name} chunks={} scanned_before={full} scanned_after={scan} old_p50_ms={old:.4} new_p50_ms={new:.4} reduction_pct={:.2}",chunks.len(),100.*(1.-new/old));
+            // Declare guard before measurement: >=15% gain ordinary
+            // and sparse, <=5% slowdown all marked (worst case).
+            if name=="all_sections_marked"{assert!(new<=1.05*old);}
+            else{assert!(new<=0.85*old);}
+        }
+        println!("CONDUTOR_INDEX_AB_OK order_exact=1 cohorts=3 rounds=11");
     }
 
     #[test]

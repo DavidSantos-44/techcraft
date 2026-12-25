@@ -59,7 +59,7 @@ fn moradores_e_cura() {
     assert_eq!(mobs.len(), v.houses.len());
     assert!(mobs
         .iter()
-        .all(|m| m.kind == MobKind::Zombie && m.villager.unwrap().profession.is_some()));
+        .all(|m| m.kind == MobKind::ZombieVillager && m.villager.unwrap().profession.is_some()));
     let m = &mut mobs[0];
     let id = m.id;
     let oficio = m.villager.unwrap().profession;
@@ -99,7 +99,7 @@ fn moradores_e_cura() {
             assert_eq!(m.kind, MobKind::Villager);
             assert_eq!(m.villager.unwrap().profession, oficio)
         } else {
-            assert_eq!(m.kind, MobKind::Zombie)
+            assert_eq!(m.kind, MobKind::ZombieVillager)
         }
     }
 }
@@ -245,4 +245,64 @@ fn legacy_wool_decorations_preserve_old_alz1_without_car1(){
     assert_eq!(decoded.world.aldeia,w.aldeia);
     assert_eq!(game_to_bytes(&decoded.world,None,&HashMap::new()),bytes);
     println!("ALDEIA_CARPET_LEGACY_OK no_trailer=1 exact_roundtrip=1 wool_preserved=1");
+}
+
+#[test]
+fn g39_typed_alz1_legacy_bytes_and_native_loot_dispatch(){
+    use jogo_voxel::mobs::{Mob,MobKind};
+    let world=World::new(993);let state=VillageState::default();
+    let pos=Vec3::new(8.5,150.,8.5);let at=pos.block_pos();let reg=ItemRegistry::new();
+    let mut old=Mob::new(MobKind::Villager,pos,44);
+    old.villager=Some(VillagerData::new(Some(Profession::Farmer),at,at,at,at));
+    old.home_center=Some(at);old.kind=MobKind::Zombie; // exact pre-G39 legacy representation
+    let mut typed=old.clone();infectar(&mut typed);
+    let encode=|m:&Mob|game_to_bytes_extras(&world,None,&SaveExtras{
+        furnaces:&HashMap::new(),chests:&HashMap::new(),button_timers:&HashMap::new(),
+        enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,
+        village:Some(VillageSave{state:&state,mobs:std::slice::from_ref(m)}),endgame:None,
+        structures:None,brewing:None,wither:None,beacons:None,
+    });
+    let prior=encode(&old);let new=encode(&typed);
+    assert_eq!(prior,new); // never reinterpret bytes as a different on-disk type
+    assert_eq!(save_version_of(&new),Some(u32::from_le_bytes(*b"ALZ1")));
+    let decoded=game_from_bytes(&prior).unwrap();let m=&decoded.village_mobs[0];
+    assert_eq!(m.kind,MobKind::ZombieVillager);
+    assert_eq!(m.id,old.id);assert_eq!(m.villager.unwrap().profession,old.villager.unwrap().profession);
+    assert_eq!(encode(m),prior);
+    // A genuine ordinary Zombie and an untagged native igloo resident
+    // remain outside the QA tag. Their existing cure path is unchanged.
+    let mut z=Mob::new(MobKind::Zombie,pos,45);let mut igloo=Mob::new(MobKind::ZombieVillager,pos,46);
+    assert!(!infectado(&z));assert!(!infectado(&igloo));
+    igloo.effects.apply(EffectKind::Weakness,0,90.);
+    assert!(igloo.try_start_cure(ITEM_GOLDEN_APPLE));
+    assert!(igloo.cure_timer>0.);
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-g39-native-zv-loot-{}",std::process::id())));
+    let dir=temp.0.join("data/minecraft/loot_table/entities");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Synthetic discriminator tables, NOT original drop content.
+    std::fs::write(dir.join("zombie.json"),r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:potato"}]}]}"#).unwrap();
+    std::fs::write(dir.join("zombie_villager.json"),r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:apple"}]}]}"#).unwrap();
+    let catalog=jogo_voxel::vanilla_data::load_from_path(&temp.0).unwrap();
+    assert_eq!(z.death_loot_with(Some(&catalog),&reg,true).0,vec![ItemStack::new(&reg,ITEM_POTATO,1)]);
+    assert_eq!(typed.death_loot_with(Some(&catalog),&reg,true).0,vec![ItemStack::new(&reg,ITEM_APPLE,1)]);
+    assert_eq!(igloo.death_loot_with(Some(&catalog),&reg,true).0,vec![ItemStack::new(&reg,ITEM_APPLE,1)]);
+    println!("G39_TYPED_ALZ1_OK exact_legacy=1 canonical_roundtrip=1 id_preserved=1 loot_dispatch=3 untagged_native_timer=1");
+}
+
+#[test]
+fn g41_trader_invalid_quote_fails_closed(){
+    let mut a=Estado::default();assert!(a.chegar(Vec3::new(8.5,101.,8.5),993));
+    let v=a.visita.as_mut().unwrap();let mut i=Inventory::new();let r=ItemRegistry::new();
+    v.indice=255;
+    assert_eq!(v.estado_compra(&i,&r),CompraEstado::Indisponivel);
+    assert!(!v.usar(&mut i,&r));assert_eq!(v.indice,255);
+    i.slots[0]=Some(ItemStack::new(&r,ITEM_EMERALD,64));let before=i.clone();
+    assert_eq!(v.estado_compra(&i,&r),CompraEstado::Indisponivel);
+    assert!(!v.usar(&mut i,&r));assert_eq!(i,before);assert_eq!(v.usos,[0;4]);
+    v.indice=0;v.invisivel=true;
+    assert_eq!(v.estado_compra(&i,&r),CompraEstado::Indisponivel);
+    assert!(!v.usar(&mut i,&r));assert_eq!(i,before);assert_eq!(v.usos,[0;4]);
+    println!("G41_TRADER_REFUSAL_OK invalid_index_empty=1 invalid_index_paid=1 invisible=1 unchanged=1");
 }

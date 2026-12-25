@@ -3019,6 +3019,14 @@ fn push_slot_contents_style(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotVi
     let inset_x = (rect.2 - rect.0) * 0.11;
     let inset_y = (rect.3 - rect.1) * 0.11;
     let icon_rect = (rect.0 + inset_x, rect.1 + inset_y, rect.2 - inset_x, rect.3 - inset_y);
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    if view.name==Some(crate::recovery_qa::COMPASS_NAME){
+        if let Some(pack)=crate::texpack::global(){
+            if let Some(mesh)=compass_inventory_sprite(view,pack){push_baked_hud_sprite(verts,icon_rect,mesh);}
+            else if let Some(image)=pack.item_icon(crate::recovery_qa::COMPASS_NAME){push_pack_item_icon(verts,icon_rect,image);}
+        }
+        push_slot_details(verts,rect,view,aspect);push_cooldown_overlay(verts,icon_rect,view);return;
+    }
     if view.name.is_some_and(|name| push_own_icon(verts, icon_rect, name)) {
         // Ícone próprio (dot/máquina): o pacote não tem esses itens.
     } else {
@@ -4135,10 +4143,14 @@ pub fn creative_hit_test(layout: &CreativeLayout, mouse_ndc: (f32, f32)) -> Opti
 /// nome do item sob o mouse (oficial quando houver) ou ajuda,
 /// página atual, inventário inteiro e pilha do cursor.
 #[allow(clippy::too_many_arguments)]
-fn compass_inventory_sprite(view: SlotView, pack: &crate::texpack::TexturePack)
+pub(crate) fn compass_inventory_sprite(view: SlotView, pack: &crate::texpack::TexturePack)
     -> Option<&crate::texpack::HudSpriteMesh>
 {
     if view.icon != IconKind::Compass { return None; }
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    if view.name==Some(crate::recovery_qa::COMPASS_NAME){
+        return pack.recovery_compass_sprite(view.tile as u8);
+    }
     pack.inventory_compass_sprite(view.tile.min(31) as u8)
 }
 

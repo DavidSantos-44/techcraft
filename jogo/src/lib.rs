@@ -276,6 +276,12 @@ pub mod loom_core;
 
 #[cfg(feature="qa-chiseled-bookshelf-core")]
 pub mod chiseled_bookshelf;
+#[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
+pub(crate) mod chiseled_bookshelf_app_carrier;
+#[cfg(feature="qa-chiseled-bookshelf-catalog")]
+pub mod chiseled_bookshelf_catalog_qa;
+#[cfg(feature="qa-chiseled-bookshelf-runtime")]
+pub mod chiseled_bookshelf_runtime;
 
 #[cfg(feature="qa-grindstone-core")]
 pub mod grindstone;
@@ -283,3 +289,26 @@ pub mod grindstone;
 #[cfg(feature="qa-tridente")] pub mod tridente;
 #[cfg(feature="qa-aldeia")]
 pub mod aldeia_zumbi;
+
+#[cfg(feature="qa-recovery-compass-runtime")]
+pub mod recovery_qa;
+#[cfg(test)]
+#[test]
+fn chiseled_bookshelf_normal_raw_refused(){
+    use crate::{block::{BlockId,BlockRegistry,AIR,STONE},item::{ItemRegistry,ItemId,ItemStack},world::World,
+        math::{IVec3,Vec3},survival::SurvivalState,save};
+    let reg=ItemRegistry::new();let blocks=BlockRegistry::new();
+    assert!(reg.ids().all(|id|id.0!=3800));assert!(blocks.len()<3800);
+    for raw in 3800..=4055 {assert_eq!(blocks.get(BlockId(raw)),blocks.get(AIR));}
+    let mut w=World::new(380021);let p=IVec3::new(2,150,2);
+    for raw in [3800,3863,3864,4055]{
+        w.set_block_quiet(p,BlockId(raw));
+        assert!(save::world_from_bytes(&save::world_to_bytes(&w)).is_err());
+    }
+    w.set_block_quiet(p,STONE);
+    let mut s=SurvivalState::new();s.inventory.slots[0]=Some(ItemStack::new(&reg,ItemId(3800),1));
+    let pos=Vec3::new(2.5,151.,2.5);let player=save::PlayerSave::new(pos,0.,0.,pos,s);
+    assert!(save::game_from_bytes(&save::game_to_bytes(&w,Some(&player),&Default::default())).is_err());
+    let b=save::world_to_bytes(&w);assert_eq!(save::world_to_bytes(&save::world_from_bytes(&b).unwrap()),b);
+    println!("CHISELED_SHELF_NORMAL_RESERVED_OK registry_empty=256 raw_blocks=4 raw_item=1 legacy_exact=1");
+}

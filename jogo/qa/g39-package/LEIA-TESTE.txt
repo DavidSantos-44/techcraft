@@ -1,23 +1,32 @@
-TECHCRAFT — Geral 40
-Uma pasta, um ZIP. Atualizador desligado. Nada de arquivos do Minecraft
-distribuídos. Extraia inteiro em pasta nova e coloque seu textures.zip ao
-lado do TechCraft.exe. O jogo normal continua abrindo sem JAR local.
-Jogar-Geral.cmd: modo normal, incluindo os mundos de toca-discos e molduras
-da G38 e a fortaleza (não repita testes já aprovados).
-Testar-Novidades.cmd: mundos descartáveis autenticados, com a referência
-local Java. Não usa mundos pessoais. Seleciona automaticamente a instalação
-local; só pede o JAR se não encontrou uma opção válida.
-  1. QA criação de golem: coloque a abóbora na estrutura de ferro em T,
-     confira o golem e a remoção dos quatro blocos; salve e reabra.
-  2. QA rebolo: junte as duas picaretas, confira a saída/durabilidade
-     e XP; desencante um livro; varas sem encantamento não dão XP.
-     Salve e reabra. As salas anteriores permanecem separadas.
-Medir-Desempenho.cmd: comparador K0/K1 opcional e separado do jogo normal.
-Não altere configuração gráfica no meio; aguarde a medição e envie os
-números, se quiser testar FPS. Sem ativação automática do cache candidato.
+TECHCRAFT — Geral 41
+Uma pasta, um ZIP. Atualizador desligado. Extraia inteiro em pasta nova e
+coloque seu textures.zip ao lado do TechCraft.exe. Nenhum recurso original
+Java foi incluído. O jogo normal abre mesmo sem o JAR local.
 
-Testar-Cortador.cmd: sala C separada com recursos da sua própria instalação
-Java. Faça o cortador com 1 ferro e 3 pedras, coloque-o, transforme pedra
-em tijolos de pedra, quebre com a picareta e salve/reabra. Não usa seus
-mundos pessoais. Se a referência local não estiver disponível, o jogo
-normal e outros testes continuam funcionando.
+Abrir-Testes.cmd: atalhos de todos os modos num único menu. Ou use
+Jogar-Geral.cmd diretamente. Os modos opcionais usam salas descartáveis
+separadas, nunca seus mundos pessoais. Se já aprovou um teste, pule-o.
+
+PRIORIDADE NO JOGO NORMAL (opção 1):
+1. QA toca-discos e molduras: inserir/retirar discos, ouvir com sons da sua
+   instalação local, comparar moldura vazia/cheia. Se já aprovou, pule.
+2. QA Condutor abrigo: começa embaixo de vidro, seco e chovendo; sem aura.
+   Saia para o aberto: aura. Volte ao vidro, aguarde 15 segundos: expira.
+3. Aldeia da nevoa: veja o aldeão zumbi (modelo/profissão), tente lã numa
+   lhama sem baú e depois tapete vermelho. Confirme consumo único e save.
+   No ambulante, confira mensagens de estoque, custo e mochila cheia.
+
+NOVIDADES OPCIONAIS (uma sala por modo, se ainda não aprovou):
+2. Golem: criar com abóbora/ferro, reparar, salve/reabra. Rebolo: repare
+   duas picaretas, desencante livro, verifique XP e reabertura.
+3. Cortador: faça com 1 ferro + 3 pedras, corte pedra em tijolos e salve.
+4. Bússola de recuperação: fabrique com bússola + 8 fragmentos, morra
+   dentro da sala descartável, confira direção do último local e reabra.
+5. Estante entalhada: coloque/remova livros na estante preparada, confira
+   ocupação, comparador e save. Use seu Java local; não é teste de fabricação.
+6. Comparador K0/K1 opcional: mantenha mesmo gráfico e envie números apenas
+   se quiser testar desempenho. Candidato não é ativado no jogo normal.
+
+Os modos 2–6 procuram seu Java local e pedem o JAR se necessário. Uma falha
+na referência local não impede o modo normal. Se houver erro, preserve o
+jogo.log da sala e informe em qual opção ocorreu.

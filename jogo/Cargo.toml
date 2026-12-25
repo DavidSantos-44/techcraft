@@ -59,13 +59,29 @@ name = "qa_grindstone_scene"
 path = "examples/qa_grindstone_scene.rs"
 required-features = ["qa-grindstone-runtime"]
 
+[[example]]
+name = "qa_recovery_scene"
+path = "examples/qa_recovery_scene.rs"
+required-features = ["qa-recovery-compass-runtime"]
+
+[[example]]
+name = "qa_shelf_runtime_stage"
+path = "examples/qa_shelf_runtime_stage.rs"
+required-features = ["qa-chiseled-bookshelf-runtime"]
+
 [features]
 qa-connectivity-map-retention = []
 # Separate G38 QA binary only: never starts standalone or N/T.
 qa-g38-perf-companion = ["qa-connectivity-map-retention","qa-mesh-ordered-bitset"]
+# Recovery target and native player carrier exist in disposable tests only.
+qa-recovery-compass-death = ["render"]
+qa-recovery-compass-runtime = ["qa-recovery-compass-death","render"]
 qa-mesh-ordered-bitset = []
 qa-loom-core = []
 qa-chiseled-bookshelf-core = []
+qa-chiseled-bookshelf-app = ["qa-chiseled-bookshelf-core","render"]
+qa-chiseled-bookshelf-catalog = ["qa-chiseled-bookshelf-core"]
+qa-chiseled-bookshelf-runtime = ["qa-chiseled-bookshelf-app","qa-chiseled-bookshelf-catalog"]
 # Verified ordinary Grindstone subset. Actual App proof in disposable tests.
 qa-grindstone-core = []
 qa-grindstone-app = ["qa-grindstone-core","render"]

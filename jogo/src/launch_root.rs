@@ -17,13 +17,17 @@ const MESH_BITSET_FLAG:&str="TECHCRAFT_QA_MESH_BITSET";
 const MESH_BITSET_ROOT:&str="TECHCRAFT_QA_MESH_BITSET_ROOT";
 const RSB_FLAG:&str="TECHCRAFT_QA_REDSTONE_BLOCK";
 const RSB_ROOT:&str="TECHCRAFT_QA_REDSTONE_BLOCK_ROOT";
+const SHELF_FLAG:&str="TECHCRAFT_QA_SHELF";
+const SHELF_ROOT:&str="TECHCRAFT_QA_SHELF_ROOT";
 const STC_FLAG:&str="TECHCRAFT_QA_STONECUTTER";
 const STC_ROOT:&str="TECHCRAFT_QA_STONECUTTER_ROOT";
+const RECOVERY_FLAG:&str="TECHCRAFT_QA_RECOVERY_COMPASS";
+const RECOVERY_ROOT:&str="TECHCRAFT_QA_RECOVERY_ROOT";
 const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_SKY"];
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,trial_visual14:bool,golem_creation:bool,mesh_bitset:bool,grindstone_room:bool,connectivity_map:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,trial_visual14:bool,golem_creation:bool,mesh_bitset:bool,grindstone_room:bool,connectivity_map:bool,recovery_jar:Option<PathBuf>,shelf_jar:Option<PathBuf>}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -40,7 +44,20 @@ pub fn install_process_binding(binding:&Binding)->Result<(),Error>{
 /// Outros módulos QA podem verificar a raiz aprovada, sem reabrir o
 /// manifesto nem confiar em env por conta própria.
 pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
-    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode&&b.stonecutter_jar.is_none()).map(Binding::root)
+    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode&&b.stonecutter_jar.is_none()&&b.recovery_jar.is_none()&&b.shelf_jar.is_none()).map(Binding::root)
+}
+/// Isolated R scope. The heap-owned root and local JAR are captured by
+/// select, not supplied again by mutable environment variables.
+#[cfg(feature="qa-recovery-compass-runtime")]
+pub(crate) fn authenticated_recovery_scope()->Option<(&'static Path,&'static Path)>{
+    let b=PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="R"&&b.stonecutter_jar.is_none()&&b.shelf_jar.is_none())?;
+    Some((b.root(),b.recovery_jar.as_deref()?))
+}
+/// Dedicated L identity never borrows normal/T/C or performance authorization.
+#[cfg(feature="qa-chiseled-bookshelf-runtime")]
+pub fn authenticated_shelf_scope()->Option<(&'static Path,&'static Path)>{
+    let b=PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="L"&&b.stonecutter_jar.is_none()&&b.recovery_jar.is_none())?;
+    Some((b.root(),b.shelf_jar.as_deref()?))
 }
 /// Immutable permission captured only by select() after all checks.
 pub fn authenticated_stonecutter_scope()->Option<(&'static Path,&'static Path)>{
@@ -156,9 +173,9 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,perf_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,connectivity_map_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,golem_creation_sha:Option<String>,stonecutter_exe:Option<String>,grindstone_room:bool}
+struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,perf_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,connectivity_map_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,golem_creation_sha:Option<String>,stonecutter_exe:Option<String>,grindstone_room:bool,recovery_exe:Option<String>,shelf_exe:Option<String>}
 impl Manifest{
-    fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else if matches!(mode,"S"|"M-A"|"M-B"){self.perf_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
+    fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else if matches!(mode,"S"|"M-A"|"M-B"){self.perf_exe.as_deref().unwrap_or(&self.exe)}else if mode=="R"{self.recovery_exe.as_deref().unwrap_or(&self.exe)}else if mode=="L"{self.shelf_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
 }
 const ASTRA_ANY:bool=cfg!(feature="qa-camaras")||cfg!(feature="qa-cidade-ancestral");
@@ -179,7 +196,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     let perf_exe=match json.get("sha256_perf"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
-            if !matches!(version,38|39|40)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
+            if !matches!(version,38|39|40|41)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
     let golem_repair=match json.get("qa_golem_repair") {
@@ -214,14 +231,14 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     };
     let mesh_bitset_ab=match json.get("qa_mesh_bitset_ab"){
         None if json.get("malha_bitset_helper_sha256").is_none()=>false,
-        Some(value) if ((matches!(version,31|32)&&qa_exe.is_some())||(matches!(version,38|39|40)&&perf_exe.is_some()))&&value.as_bool()==Some(true)
+        Some(value) if ((matches!(version,31|32)&&qa_exe.is_some())||(matches!(version,38|39|40|41)&&perf_exe.is_some()))&&value.as_bool()==Some(true)
             &&json.get("malha_bitset_helper_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))
             &&json.get("malha_preparador_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))=>true,
         _=>return Err(Error::Manifest),
     };
     let connectivity_map_ab=match json.get("qa_connectivity_map_ab"){
         None if json.get("malha_map_helper_sha256").is_none()=>false,
-        Some(value) if ((version==31&&qa_exe.is_some())||(version==37&&qa_exe.is_none()&&!mesh_bitset_ab)||(matches!(version,38|39|40)&&perf_exe.is_some()))
+        Some(value) if ((version==31&&qa_exe.is_some())||(version==37&&qa_exe.is_none()&&!mesh_bitset_ab)||(matches!(version,38|39|40|41)&&perf_exe.is_some()))
             &&value.as_bool()==Some(true)
             &&json.get("malha_map_helper_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))
             &&json.get("malha_preparador_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))=>true,
@@ -245,30 +262,54 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     };
     let golem_creation_sha=match (json.get("qa_golem_creation"),json.get("golem_creation_manifest_sha256")){
         (None,None)=>None,
-        (Some(value),Some(hash)) if matches!(version,37|38|39|40)&&qa_exe.is_none()&&value.as_bool()==Some(true)
+        (Some(value),Some(hash)) if matches!(version,37|38|39|40|41)&&qa_exe.is_none()&&value.as_bool()==Some(true)
             &&hash.as_str().is_some_and(|v|hex(v,64))=>Some(hash.as_str().unwrap().to_ascii_lowercase()),
         _=>return Err(Error::Manifest),
     };
     let grindstone_room=match json.get("qa_grindstone_room"){
-        None=>false,Some(v)if matches!(version,38|39|40)&&v.as_bool()==Some(true)=>true,_=>return Err(Error::Manifest),
+        None=>false,Some(v)if matches!(version,38|39|40|41)&&v.as_bool()==Some(true)=>true,_=>return Err(Error::Manifest),
     };
     let stonecutter_exe=match json.get("sha256_stonecutter"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
             let legacy=matches!(version,29|30|31|32)&&qa_exe.is_some();
-            let dedicated=matches!(version,39|40);
+            let dedicated=matches!(version,39|40|41);
             if !(legacy||dedicated)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)
                 ||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw))
                 ||perf_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
-    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,perf_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,connectivity_map_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,golem_creation_sha,stonecutter_exe,grindstone_room})
+    // The previous candidate's T-wide capability is intentionally not
+    // accepted. R always has a distinct executable identity.
+    if json.get("qa_recovery_compass").is_some(){return Err(Error::Manifest);}
+    let recovery_exe=match json.get("sha256_recovery"){
+        None=>None,
+        Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
+            let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_recovery").count()!=1
+                ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_recovery"
+                    &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
+            if !matches!(version,40|41)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
+            Some(raw.to_ascii_lowercase())}
+    };
+    // Shelf L must have a separate digest; the old T-wide opt-in is not
+    // accepted. Check all sha256_* identities, including future R/K fields.
+    if json.get("qa_shelf_room").is_some(){return Err(Error::Manifest);}
+    let shelf_exe=match json.get("sha256_shelf"){
+        None=>None,
+        Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
+            let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_shelf").count()!=1
+                ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_shelf"
+                    &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
+            if !matches!(version,40|41)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
+            Some(raw.to_ascii_lowercase())}
+    };
+    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,perf_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,connectivity_map_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,golem_creation_sha,stonecutter_exe,grindstone_room,recovery_exe,shelf_exe})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
 }
 fn expected_root(package:&Path,root:&Path,mode:&str)->Result<String,Error>{
-    let leaf=match mode{"T"=>"qa-end-nativo","N"=>"mundo-livre","S"=>"mundo-nascentes-piloto",
+    let leaf=match mode{"T"=>"qa-end-nativo","N"=>"mundo-livre","S"=>"mundo-nascentes-piloto","R"=>"qa-bussola-recuperacao","L"=>"qa-estante-entalhada",
         "M-A"|"M-B"=>{
             let pair=root.parent().ok_or(Error::Root)?;
             if pair.parent()!=Some(package){return Err(Error::Root);}
@@ -446,6 +487,51 @@ fn stonecutter_flags(env:&Env,root:&Path)->Result<(),Error>{
     if jar.extension().and_then(|x|x.to_str()).is_none_or(|x|!x.eq_ignore_ascii_case("jar")){return Err(Error::Flags);}
     Ok(())
 }
+fn recovery_scene_scope(root:&Path)->Result<(),Error>{
+    for (name,expected) in [
+        ("qa-recovery-root.txt",b"TECHCRAFT RECOVERY COMPASS QA 1\n".as_slice()),
+        ("mundos/qa-bussola-recuperacao/qa-recovery-world.txt",b"TECHCRAFT RECOVERY COMPASS QA ROOM 1\n".as_slice())]{
+        if read(&root.join(name),128)?!=expected{return Err(Error::Marker);}
+    }
+    let world=root.join("mundos/qa-bussola-recuperacao");
+    real(&world,true)?;real(&world.join("meta.cfg"),false)?;real(&world.join("mundo.dvxl"),false)?;
+    let dirs=fs::read_dir(root.join("mundos")).map_err(|_|Error::Io)?.collect::<Result<Vec<_>,_>>().map_err(|_|Error::Io)?;
+    if dirs.len()!=1||dirs[0].path()!=world{return Err(Error::Root);}
+    Ok(())
+}
+fn recovery_flags(env:&Env,root:&Path)->Result<PathBuf,Error>{
+    if !cfg!(feature="qa-recovery-compass-runtime")||!env.value(RECOVERY_FLAG,"1")||!same_path(env,RECOVERY_ROOT,root)
+        ||!env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION")
+        ||env.present("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS")||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_NASCENTES_NOVO_MUNDO")
+        ||PERF_FLAGS.iter().any(|k|env.present(k))||!env.qa_keys().all(|k|matches!(k,RECOVERY_FLAG|RECOVERY_ROOT)){return Err(Error::Flags);}
+    recovery_scene_scope(root)?;
+    let jar=env.path("TECHCRAFT_JAVA_REF").filter(|p|p.is_absolute()).ok_or(Error::Flags)?;
+    real(&jar,false)?;if jar.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){return Err(Error::Flags);}
+    canonical(&jar)
+}
+fn shelf_scene_scope(root:&Path)->Result<(),Error>{
+    for (name,expected) in [
+        ("qa-estante-root.txt",b"TECHCRAFT CSQ1 TEST ROOT\n".as_slice()),
+        ("mundos/qa-estante/qa-estante-world.txt",b"TECHCRAFT CSQ1 TEST ROOM\n".as_slice())]{
+        if read(&root.join(name),128)?!=expected{return Err(Error::Marker);}
+    }
+    let room=root.join("mundos/qa-estante");
+    real(&room,true)?;real(&room.join("meta.cfg"),false)?;real(&room.join("mundo.dvxl"),false)?;
+    let dirs=fs::read_dir(root.join("mundos")).map_err(|_|Error::Io)?.collect::<Result<Vec<_>,_>>().map_err(|_|Error::Io)?;
+    if dirs.len()!=1||dirs[0].path()!=room{return Err(Error::Root);}
+    Ok(())
+}
+fn shelf_flags(env:&Env,root:&Path)->Result<PathBuf,Error>{
+    if !cfg!(feature="qa-chiseled-bookshelf-runtime")||!env.value(SHELF_FLAG,"1")||!same_path(env,SHELF_ROOT,root)
+        ||!env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION")
+        ||env.present("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS")||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_NASCENTES_NOVO_MUNDO")
+        ||PERF_FLAGS.iter().any(|k|env.present(k))||!env.qa_keys().all(|k|matches!(k,SHELF_FLAG|SHELF_ROOT)){return Err(Error::Flags);}
+    shelf_scene_scope(root)?;
+    let jar=env.path("TECHCRAFT_JAVA_REF").filter(|p|p.is_absolute()).ok_or(Error::Flags)?;
+    real(&jar,false)?;
+    if jar.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){return Err(Error::Flags);}
+    canonical(&jar)
+}
 fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
     if !env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION"){return Err(Error::Flags);}
     let n=env.value("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS","1");
@@ -503,13 +589,15 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // Flags novas incompletas são explícitas e não podem cair no legado.
     let requested=env.present(MODE_ENV)||env.present(ROOT_ENV);
     let stonecutter=env.present(STC_FLAG)||env.present(STC_ROOT);
+    let recovery_flags_requested=env.present(RECOVERY_FLAG)||env.present(RECOVERY_ROOT);
+    let shelf_requested=env.present(SHELF_FLAG)||env.present(SHELF_ROOT);
     let exe_dir=exe.parent().ok_or(Error::Path)?.to_owned();
     if !requested{
         // Promoção #153/#154: o binário com AS DUAS features é o
         // jogo normal (geração comum) e pode abrir na pasta do
         // executável como qualquer binário comum. Perfil parcial
         // (só uma feature) continua recusado fora do manifesto.
-        if cfg!(feature="qa-g38-perf-companion")||(ASTRA_ANY&&!ASTRA_BOTH)||stonecutter||env.present(MESH_BITSET_FLAG)||env.present(MESH_BITSET_ROOT)||env.present(MAP_CACHE_FLAG)||env.present(MAP_CACHE_ROOT){return Err(Error::Flags);}
+        if cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-chiseled-bookshelf-runtime")||(ASTRA_ANY&&!ASTRA_BOTH)||stonecutter||shelf_requested||recovery_flags_requested||env.present(MESH_BITSET_FLAG)||env.present(MESH_BITSET_ROOT)||env.present(MAP_CACHE_FLAG)||env.present(MAP_CACHE_ROOT){return Err(Error::Flags);}
         // Um modo geral antigo com flags explícitas, mas sem o novo
         // binding, não pode retornar à pasta do executável. O binário
         // comum sem flags e os lançadores independentes mantêm legado.
@@ -517,7 +605,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,trial_visual14:false,golem_creation:false,mesh_bitset:false,grindstone_room:false,connectivity_map:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,trial_visual14:false,golem_creation:false,mesh_bitset:false,grindstone_room:false,connectivity_map:false,recovery_jar:None,shelf_jar:None});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -534,6 +622,14 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     }else{expected_root(package,&root,mode)?};
     if canonical(cwd)?!=root{return Err(Error::Cwd);}
     let m=manifest(package)?;
+    let recovery=mode=="R";
+    if recovery_flags_requested&&!recovery{return Err(Error::Flags);}
+    if recovery&&(!cfg!(feature="qa-recovery-compass-runtime")||stonecutter||ASTRA_ANY||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-chiseled-bookshelf-runtime")||cfg!(feature="qa-stonecutter-runtime")||m.recovery_exe.is_none()){return Err(Error::Flags);}
+    let shelf=mode=="L";
+    // The dedicated binary is never a normal/T/C/performance executable,
+    // even if somebody copies its digest into another manifest field.
+    if cfg!(feature="qa-chiseled-bookshelf-runtime")!=shelf||shelf_requested&&!shelf{return Err(Error::Flags);}
+    if shelf&&(stonecutter||ASTRA_ANY||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")||m.shelf_exe.is_none()){return Err(Error::Flags);}
     // CAM1/CTS1 contaminaram registro e receitas comuns quando compilados.
     // Um binário Astra só pode executar T com manifesto explícito dual;
     // o normal não pode abrir T de um manifesto dual. Legacy single segue
@@ -546,7 +642,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
         // Legacy G29-32 used mode T with a different root/capability.
         // G39/40 requires explicit C; it cannot impersonate promoted T/N or K.
         let old=matches!(m.version,29|30|31|32)&&mode=="T";
-        let modern=matches!(m.version,39|40)&&mode=="C";
+        let modern=matches!(m.version,39|40|41)&&mode=="C";
         if !cfg!(feature="qa-stonecutter-runtime")||ASTRA_ANY||!(old||modern)||m.stonecutter_exe.is_none(){return Err(Error::Flags);}
     }
     // G37 comparator has its own non-Astra executable + manifest. Never let
@@ -556,8 +652,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // The companion is unusable outside S/M and cannot impersonate legacy,
     // standalone, N/T, or an Astra-feature executable.
     let perf_mode=matches!(mode,"S"|"M-A"|"M-B");
-    let wants_perf=matches!(m.version,38|39|40)&&perf_mode&&m.perf_exe.is_some();
-    if cfg!(feature="qa-g38-perf-companion")!=wants_perf || (matches!(m.version,38|39|40)&&perf_mode&&!wants_perf) || (wants_perf&&ASTRA_ANY){return Err(Error::Flags);}
+    let wants_perf=matches!(m.version,38|39|40|41)&&perf_mode&&m.perf_exe.is_some();
+    if cfg!(feature="qa-g38-perf-companion")!=wants_perf || (matches!(m.version,38|39|40|41)&&perf_mode&&!wants_perf) || (wants_perf&&ASTRA_ANY){return Err(Error::Flags);}
     let promoted=m.version>=33;
     let wants_astra=if promoted{mode=="T"&&!stonecutter}else{mode=="T"&&m.qa_exe.is_some()&&!stonecutter};
     // S/M-A/M-B são identidades próprias sem as features Astra:
@@ -616,7 +712,9 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
         if !cfg!(feature="qa-grindstone-runtime"){return Err(Error::Flags);}
         grindstone_scene_scope(&root)?;
     }
-    if stonecutter{stonecutter_flags(env,&root)?;}else{flags(env,mode,&root)?;}
+    let recovery_jar=if recovery{Some(recovery_flags(env,&root)?)}else{None};
+    let shelf_jar=if shelf{Some(shelf_flags(env,&root)?)}else{None};
+    if stonecutter{stonecutter_flags(env,&root)?;}else if !shelf&&!recovery{flags(env,mode,&root)?;}
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,m.hash_for_mode(mode),env)?;}
     let mesh_bitset=mode=="M-B"&&mesh_bitset_scope(env,&root);
     if mesh_bitset&&!m.mesh_bitset_ab{return Err(Error::Flags);}
@@ -631,7 +729,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let snowball_room=wants_astra&&m.snowball_room&&cfg!(feature="qa-player-snowball-runtime");
     let trial_visual14=wants_astra&&m.trial_visual_sha.is_some()&&cfg!(feature="qa-trial-vault-origin");
     let golem_creation=wants_astra&&m.golem_creation_sha.is_some()&&cfg!(feature="qa-golem-created-repair");
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,trial_visual14,golem_creation,mesh_bitset,grindstone_room,connectivity_map})
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,trial_visual14,golem_creation,mesh_bitset,grindstone_room,connectivity_map,recovery_jar,shelf_jar})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
@@ -786,7 +884,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
 #[cfg(all(test,feature="qa-omen-app"))]
 pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
-    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),perf_exe:None,golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,connectivity_map_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,golem_creation_sha:None,stonecutter_exe:None,grindstone_room:false};
+    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),perf_exe:None,golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,connectivity_map_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,golem_creation_sha:None,stonecutter_exe:None,grindstone_room:false,recovery_exe:None,shelf_exe:None};
     fs::write(&exe,code).map_err(|_|Error::Io)?;
     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
@@ -1297,6 +1395,10 @@ fn geral39_perf_companion_identity(){perf_companion_identity(39);}
 fn geral40_perf_companion_identity(){perf_companion_identity(40);}
 
 #[cfg(test)]
+#[test]
+fn geral41_perf_companion_identity(){perf_companion_identity(41);}
+
+#[cfg(test)]
 fn perf_companion_identity(version:u16){
     let temp=std::env::temp_dir().join(format!("tc-perf-g38-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
     fs::create_dir_all(&temp).unwrap();let package=canonical(&temp).unwrap();
@@ -1370,7 +1472,7 @@ fn perf_companion_identity(version:u16){
     assert!(select(&perf,&b,&e).is_err());
     e.0.remove(std::ffi::OsStr::new(MAP_CACHE_FLAG));e.0.remove(std::ffi::OsStr::new(MAP_CACHE_ROOT));
     assert_eq!(select(&perf,&b,&e).is_ok_and(|binding|binding.mesh_bitset&&!binding.connectivity_map),perf_ok);
-    if matches!(version,39|40){
+    if matches!(version,39|40|41){
         let stc="f".repeat(64);
         let both=format!(r#"{ph_cap}{caps},"qa_golem_creation":true,"golem_creation_manifest_sha256":"{h}","qa_grindstone_room":true,"sha256_stonecutter":"{stc}""#);
         write(version,&both);let both=manifest(&package).unwrap();
@@ -1383,7 +1485,7 @@ fn perf_companion_identity(version:u16){
         assert_eq!(binding.is_ok_and(|x|!x.golem_creation&&!x.grindstone_room&&!x.mesh_bitset&&!x.connectivity_map),perf_ok);
         set(&mut base,MAP_CACHE_FLAG,"1".into());set(&mut base,MAP_CACHE_ROOT,b.as_os_str().into());
         assert_eq!(select(&perf,&b,&base).is_ok_and(|x|x.connectivity_map&&!x.golem_creation&&!x.grindstone_room),perf_ok);
-        write(41,&format!(r#"{ph_cap}{caps}"#));assert!(manifest(&package).is_err());
+        write(42,&format!(r#"{ph_cap}{caps}"#));assert!(manifest(&package).is_err());
         println!("G39_SHARED_CAPS_OK golem=1 grindstone=1 perf_isolated=1 future_version_refused=1");
     }
     // Missing companion declaration cannot fall through to old ordinary identity.
@@ -1413,7 +1515,7 @@ fn geral39_stonecutter_dedicated_mode_isolation(){
     };
     let enabled=cfg!(feature="qa-stonecutter-runtime")&&!ASTRA_ANY&&!cfg!(feature="qa-g38-perf-companion");
     let modern=format!(r#","sha256_perf":"{p}","sha256_stonecutter":"{ch}","qa_grindstone_room":true,"qa_golem_creation":true,"golem_creation_manifest_sha256":"{h}","qa_connectivity_map_ab":true,"malha_map_helper_sha256":"{h}","malha_preparador_sha256":"{h}""#);
-    for version in [39,40]{
+    for version in [39,40,41]{
         write(version,&modern);let m=manifest(&package).unwrap();
         fs::write(root.join(ROOT_MARKER),marker(&m,"C","qa-cortador-pedra")).unwrap();
         assert_eq!(select(&c,&root,&env("C")).is_ok_and(|b|b.mode()=="C"&&b.stonecutter_jar.is_some()&&!b.grindstone_room&&!b.golem_creation&&!b.connectivity_map&&!b.mesh_bitset),enabled);
@@ -1430,5 +1532,99 @@ fn geral39_stonecutter_dedicated_mode_isolation(){
     assert_eq!(select(&c,&root,&env("T")).is_ok_and(|b|b.mode()=="T"&&b.stonecutter_jar.is_some()),enabled);
     assert!(select(&c,&root,&env("C")).is_err());
     write(38,&format!(r#","sha256_stonecutter":"{ch}""#));assert!(manifest(&package).is_err());
-    println!("STONECUTTER_G39_IDENTITY_OK C_39_40={} legacy_T={} swapped_refused=4 wrong_mode_refused=3 missing_flag_refused=2 duplicate_refused=4 v38_refused=1",2*usize::from(enabled),usize::from(enabled));
+    println!("STONECUTTER_G39_IDENTITY_OK C_39_40_41={} legacy_T={} swapped_refused=6 wrong_mode_refused=4 missing_flag_refused=3 duplicate_refused=6 v38_refused=1",3*usize::from(enabled),usize::from(enabled));
+}
+
+#[test]
+fn g40_recovery_launch_scope(){
+    let tmp=std::env::temp_dir().join(format!("tc-recovery-r-selector-{}",std::process::id()));
+    fs::create_dir(&tmp).unwrap();let package=canonical(&tmp).unwrap();
+    struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _guard=Guard(package.clone());
+    let n=package.join("normal.exe");let p=package.join("perf.exe");let c=package.join("c.exe");let r=package.join("r.exe");let jar=package.join("local.jar");
+    for(path,b)in [(&n,b"normal".as_slice()),(&p,b"performance".as_slice()),(&c,b"cutter".as_slice()),(&r,b"recovery".as_slice()),(&jar,b"synthetic path".as_slice())]{fs::write(path,b).unwrap();}
+    let nh=sha256_hex(b"normal");let ph=sha256_hex(b"performance");let ch=sha256_hex(b"cutter");let rh=sha256_hex(b"recovery");let src="d".repeat(40);
+    let root=package.join("qa-bussola-recuperacao");let world=root.join("mundos/qa-bussola-recuperacao");
+    fs::create_dir_all(&world).unwrap();fs::write(world.join("meta.cfg"),b"fixture").unwrap();fs::write(world.join("mundo.dvxl"),b"fixture").unwrap();
+    fs::write(root.join("atualizador.txt"),b"off").unwrap();fs::write(root.join("qa-recovery-root.txt"),b"TECHCRAFT RECOVERY COMPASS QA 1\n").unwrap();
+    fs::write(world.join("qa-recovery-world.txt"),b"TECHCRAFT RECOVERY COMPASS QA ROOM 1\n").unwrap();
+    let write=|version:u16,rhash:&str|{
+        fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-{version}","fonte":"{src}","sha256":"{nh}","sha256_perf":"{ph}","sha256_stonecutter":"{ch}","sha256_recovery":"{rhash}"}}"#)).unwrap();
+    };
+    let env=|mode:&str|{
+        Env([(MODE_ENV,OsString::from(mode)),(ROOT_ENV,root.as_os_str().into()),(RECOVERY_FLAG,"1".into()),(RECOVERY_ROOT,root.as_os_str().into()),("TECHCRAFT_UPDATE_URL","off".into()),("TECHCRAFT_JAVA_REF",jar.as_os_str().into())].into_iter().map(|(k,v)|(k.into(),v)).collect())
+    };
+    let enabled=cfg!(feature="qa-recovery-compass-runtime")&&!ASTRA_ANY&&!cfg!(feature="qa-g38-perf-companion")&&!cfg!(feature="qa-chiseled-bookshelf-runtime")&&!cfg!(feature="qa-stonecutter-runtime");
+    for version in [40,41]{
+        write(version,&rh);let m=manifest(&package).unwrap();
+        fs::write(root.join(ROOT_MARKER),marker(&m,"R","qa-bussola-recuperacao")).unwrap();
+        assert_eq!(select(&r,&root,&env("R")).is_ok_and(|b|b.mode()=="R"&&b.recovery_jar.is_some()&&b.stonecutter_jar.is_none()&&!b.grindstone_room&&!b.golem_creation&&!b.connectivity_map&&!b.mesh_bitset),enabled);
+        for other in [&n,&p,&c]{assert!(select(other,&root,&env("R")).is_err());}
+        for mode in ["T","C","N","M-B"]{assert!(select(&r,&root,&env(mode)).is_err());}
+        let mut missing=env("R");missing.0.remove(std::ffi::OsStr::new(RECOVERY_FLAG));assert!(select(&r,&root,&missing).is_err());
+        let mut crossed=env("R");crossed.0.insert(STC_FLAG.into(),"1".into());assert!(select(&r,&root,&crossed).is_err());
+        for duplicate in [&nh,&ph,&ch]{write(version,duplicate);assert!(manifest(&package).is_err());}
+    }
+    write(41,&rh);
+    let mfpath=package.join("previa-manifesto.json");let base=fs::read_to_string(&mfpath).unwrap();
+    let lh=sha256_hex(b"shelf independent");let combined=format!(r#"{},"sha256_shelf":"{lh}"}}"#,base.strip_suffix('}').unwrap());
+    fs::write(&mfpath,&combined).unwrap();let m=manifest(&package).unwrap();assert_eq!(m.hash_for_mode("L"),lh);assert_eq!(m.hash_for_mode("R"),rh);
+    fs::write(root.join(ROOT_MARKER),marker(&m,"R","qa-bussola-recuperacao")).unwrap();
+    assert_eq!(select(&r,&root,&env("R")).is_ok_and(|b|b.recovery_jar.is_some()&&b.shelf_jar.is_none()),enabled);
+    let mut cross=env("R");cross.0.insert(SHELF_FLAG.into(),"1".into());assert!(select(&r,&root,&cross).is_err());
+    fs::write(&mfpath,combined.replace(&lh,&rh)).unwrap();assert!(manifest(&package).is_err());
+    for key in ["sha256_recovery","sha256_k"]{
+        fs::write(&mfpath,format!(r#"{},"{key}":"{rh}"}}"#,combined.strip_suffix('}').unwrap())).unwrap();assert!(manifest(&package).is_err());
+    }
+    println!("G41_R_L_HASH_SEPARATION_OK mode=R cross_flag_refused=1 duplicate_refused=1");
+    write(39,&rh);assert!(manifest(&package).is_err());
+    write(40,&rh);
+    let manifest_path=package.join("previa-manifesto.json");let data=fs::read_to_string(&manifest_path).unwrap();
+    fs::write(&manifest_path,data.replace("\",\"sha256_recovery\"","\",\"qa_recovery_compass\":true,\"sha256_recovery\"")).unwrap();assert!(manifest(&package).is_err());
+    println!("RECOVERY_R_SELECTOR_OK modern={} swapped_refused=6 cross_mode_refused=8 missing_flag_refused=2 c_cross_refused=2 duplicate_refused=6 old_t_cap_refused=1",2*usize::from(enabled));
+}
+
+#[cfg(test)]
+#[test]
+fn chiseled_bookshelf_g40_l_dedicated_identity(){
+    let tmp=std::env::temp_dir().join(format!("tc-g40-shelf-auth-{}",std::process::id()));
+    fs::create_dir(&tmp).unwrap();let package=canonical(&tmp).unwrap();
+    struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _c=Clean(package.clone());let exe=package.join("shelf.exe");let normal=package.join("normal.exe");
+    fs::write(&exe,b"shelf fixture").unwrap();fs::write(&normal,b"normal").unwrap();
+    let sh=sha256_hex(b"shelf fixture");let nh=sha256_hex(b"normal");let ph="b".repeat(64);let ch="c".repeat(64);let kh="d".repeat(64);let src="e".repeat(40);
+    let root=package.join("qa-estante-entalhada");let room=root.join("mundos/qa-estante");fs::create_dir_all(&room).unwrap();
+    fs::write(root.join("atualizador.txt"),b"off").unwrap();
+    fs::write(root.join("qa-estante-root.txt"),b"TECHCRAFT CSQ1 TEST ROOT\n").unwrap();
+    fs::write(room.join("qa-estante-world.txt"),b"TECHCRAFT CSQ1 TEST ROOM\n").unwrap();
+    fs::write(room.join("meta.cfg"),b"fixture").unwrap();fs::write(room.join("mundo.dvxl"),b"fixture").unwrap();
+    let jar=package.join("fixture.jar");fs::write(&jar,b"fixture").unwrap();
+    let write=|v:u16,shelf:Option<&str>,extra:&str|{
+        let cap=shelf.map_or(String::new(),|h|format!(r#","sha256_shelf":"{h}""#));
+        fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-{v}","fonte":"{src}","sha256":"{nh}","sha256_perf":"{ph}","sha256_stonecutter":"{ch}"{cap}{extra}}}"#)).unwrap();
+    };
+    write(39,Some(&sh),"");assert!(manifest(&package).is_err());
+    write(40,None,"");assert!(manifest(&package).unwrap().shelf_exe.is_none());
+    for h in [&nh,&ph,&ch]{write(40,Some(h),"");assert!(manifest(&package).is_err());}
+    write(40,Some(&sh),&format!(r#","sha256_recovery":"{sh}""#));assert!(manifest(&package).is_err());
+    write(40,Some(&sh),&format!(r#","sha256_k":"{sh}""#));assert!(manifest(&package).is_err());
+    write(40,Some(&sh),&format!(r#","sha256_shelf":"{kh}""#));assert!(manifest(&package).is_err());
+    write(40,Some(&sh),r#","qa_shelf_room":true"#);assert!(manifest(&package).is_err());
+    let rh=sha256_hex(b"recovery independent");
+    write(41,Some(&sh),&format!(r#","sha256_k":"{kh}","sha256_recovery":"{rh}""#));
+    let m=manifest(&package).unwrap();assert_eq!(m.hash_for_mode("L"),sh);assert_eq!(m.hash_for_mode("R"),rh);assert_eq!(m.hash_for_mode("N"),nh);assert_eq!(m.hash_for_mode("T"),nh);assert_eq!(m.hash_for_mode("M-B"),ph);assert_eq!(m.hash_for_scope("C",true),ch);
+    fs::write(root.join(ROOT_MARKER),marker(&m,"L","qa-estante-entalhada")).unwrap();
+    let mut env=Env(HashMap::new());let set=|e:&mut Env,k:&str,v:OsString|{e.0.insert(k.into(),v);};
+    set(&mut env,MODE_ENV,"L".into());set(&mut env,ROOT_ENV,root.as_os_str().into());set(&mut env,SHELF_FLAG,"1".into());
+    set(&mut env,SHELF_ROOT,root.as_os_str().into());set(&mut env,"TECHCRAFT_UPDATE_URL","off".into());set(&mut env,"TECHCRAFT_JAVA_REF",jar.as_os_str().into());
+    let enabled=cfg!(feature="qa-chiseled-bookshelf-runtime")&&!ASTRA_ANY&&!cfg!(feature="qa-stonecutter-runtime")&&!cfg!(feature="qa-g38-perf-companion")&&!cfg!(feature="qa-recovery-compass-runtime");
+    assert_eq!(select(&exe,&root,&env).is_ok_and(|b|b.mode()=="L"&&b.shelf_jar.is_some()&&b.stonecutter_jar.is_none()&&!b.golem_creation&&!b.grindstone_room&&!b.mesh_bitset&&!b.connectivity_map),enabled);
+    assert!(select(&normal,&root,&env).is_err());
+    let mut cross=Env(env.0.clone());set(&mut cross,RECOVERY_FLAG,"1".into());assert!(select(&exe,&root,&cross).is_err());
+    println!("G41_R_L_HASH_SEPARATION_OK mode=L cross_flag_refused=1 exact_l=1");
+    let mut invalid=Env(env.0.clone());invalid.0.remove(std::ffi::OsStr::new(SHELF_FLAG));assert!(select(&exe,&root,&invalid).is_err());
+    let mut invalid=Env(env.0.clone());set(&mut invalid,STC_FLAG,"1".into());assert!(select(&exe,&root,&invalid).is_err());
+    fs::create_dir(root.join("mundos/other")).unwrap();assert!(select(&exe,&root,&env).is_err());fs::remove_dir(root.join("mundos/other")).unwrap();
+    fs::write(room.join("qa-estante-world.txt"),b"wrong").unwrap();assert!(select(&exe,&root,&env).is_err());
+    println!("SHELF_L_IDENTITY_OK enabled={} old39_refused=1 no_manifest_off=1 collisions=5 duplicate_digest_field_refused=1 old_t_cap_refused=1 other_hashes_preserved=4 mixed_c_refused=1 extra_world_refused=1 marker_refused=1",u8::from(enabled));
 }

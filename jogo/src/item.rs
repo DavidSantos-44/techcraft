@@ -2127,6 +2127,8 @@ impl ItemRegistry {
         }
         #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if crate::stonecutter_station_qa::active(){ defs.push(crate::stonecutter_station_qa::item_def()); }
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        if crate::recovery_qa::active(){defs.extend(crate::recovery_qa::item_defs());}
         Self { defs }
     }
 

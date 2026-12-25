@@ -180,6 +180,8 @@ use crate::keys::{
 use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 
 mod shell_ui;
+#[cfg(feature="qa-recovery-compass-runtime")]
+pub use shell_ui::{recovery_room_prepare,recovery_process_proof};
 #[cfg(feature="qa-omen-app")] mod omen_app_qa;
 #[cfg(feature = "qa-end-native")]
 mod qa_end_native;
@@ -1152,12 +1154,24 @@ impl Gfx {
         }
         // Extras de drop são opcionais: não elevam a exigência do atlas
         // da mão em adaptadores com menos camadas.
-        let want_phantom = std::env::var_os(crate::phantom_arena::ROOT_ENV).is_some()
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        let recovery_room=crate::recovery_qa::active();
+        #[cfg(not(feature="qa-recovery-compass-runtime"))]
+        let recovery_room=false;
+        // This dedicated room has no End-banner/phantom visual scene.
+        // Do not reserve their optional layers here; all other T/normal
+        // launches keep the existing reservation and visual behavior.
+        let want_phantom = !recovery_room&&std::env::var_os(crate::phantom_arena::ROOT_ENV).is_some()
             && std::env::var_os("TECHCRAFT_JAVA_REF").is_some();
-        let want_banners = std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some();
+        let want_banners = !recovery_room&&std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some();
         let available = max_layers - (sprite_atlas.uv_debug_camada + 1);
         let reserved = available.min(u32::from(want_phantom)
             + if want_banners { city_banner::MAX_TILES } else { 0 });
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        if crate::recovery_qa::active()&&sprite_atlas.total_camadas()>max_layers-reserved{
+            return Err(format!("Bússola QA: atlas completo exige {}, limite disponível {} (nenhuma qualidade reduzida)",
+                sprite_atlas.total_camadas(),max_layers-reserved));
+        }
         let total_layers = sprite_atlas.total_camadas().min(max_layers - reserved);
         let drop_layer_limit = total_layers;
         let bytes = (crate::texture::TILE_SIZE * crate::texture::TILE_SIZE * 4) as usize;
@@ -2332,7 +2346,13 @@ impl Gfx {
 
 // ---- aplicação ----
 
+#[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
+mod chiseled_bookshelf_app;
+#[cfg(feature="qa-chiseled-bookshelf-runtime")]
+pub use chiseled_bookshelf_app::shelf_runtime_process_probe;
 struct App {
+    #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
+    shelf_test_root:Option<std::path::PathBuf>,
     gfx: Option<Gfx>,
     /// Erro fatal de inicializacao (janela/GPU) para o main mostrar de
     /// forma amigavel em vez de a janela fechar calada.
@@ -2721,6 +2741,13 @@ impl App {
             crate::generation::terrain_height(SEED, spawn_x, spawn_z) as f32 + 1.0;
         let spawn = Vec3::new(spawn_x as f32 + 0.5, spawn_y, spawn_z as f32 + 0.5);
         let mut app = Self {
+            #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
+            shelf_test_root:{
+                #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+                {crate::chiseled_bookshelf_runtime::root().map(Path::to_path_buf)}
+                #[cfg(not(feature="qa-chiseled-bookshelf-runtime"))]
+                {None}
+            },
             gfx: None,
             startup_error: None,
             config,
@@ -2761,6 +2788,11 @@ impl App {
                 let mut recipes = match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()};
                 #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
                 if let Some(recipe)=crate::stonecutter_station_qa::craft_recipe(){recipes.push(recipe);}
+                #[cfg(feature="qa-recovery-compass-runtime")]
+                if crate::recovery_qa::active(){
+                    recipes.retain(|r|r.output!=crate::recovery_qa::COMPASS);
+                    recipes.push(crate::recovery_qa::recipe());
+                }
                 recipes
             },
             breaking: Breaking::default(),
@@ -5079,6 +5111,8 @@ impl App {
     }
 
     fn break_tick(&mut self, dt: f32) {
+        #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
+        if self.world.qa_shelf.is_some(){return;}
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){self.breaking.reset();return;}
         self.break_cooldown = (self.break_cooldown - dt).max(0.0);
@@ -5976,6 +6010,8 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
     }
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
+        if self.world.qa_shelf.is_some(){self.shelf_use(initial_click);return;}
         #[cfg(feature="qa-golem-created-repair")]
         let created_repair=initial_click&&self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_IRON_INGOT)
             &&self.golem_creation_save_compatible()&&self.begin_golem_live_tick();
@@ -10291,6 +10327,8 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if crate::chiseled_bookshelf_runtime::active()&&target!=Dimension::Overworld{return;}
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some(){return;} // private Overworld room
         #[cfg(feature="qa-stonecutter-runtime")]
@@ -10375,6 +10413,8 @@ impl App {
     /// Viagem pelo portal de obsidiana: destino na escala 8:1, acha o
     /// portal correspondente do outro lado ou constrói um 4x5 novo lá.
     fn travel_through_portal(&mut self) {
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if crate::chiseled_bookshelf_runtime::active(){return;}
         #[cfg(feature="qa-feather-runtime-room")]
         if self.feather_room_active{return;}
         #[cfg(feature="qa-player-snowball-runtime")]
@@ -11129,9 +11169,17 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if crate::chiseled_bookshelf_runtime::active()&&(self.world.qa_shelf.is_none()||new_city.is_some()){return false;}
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some()&&(new_city.is_some()||!self.golem_creation_save_compatible()){
             self.show_error("NÃO DEU PARA SALVAR","Escopo QA de criação de golem inválido.".into(),ShellScreen::Paused);return false;
+        }
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        if crate::recovery_qa::active()&&(!self.current_world.as_ref().is_some_and(|entry|crate::recovery_qa::matches(&entry.save_path))||new_city.is_some()
+            ||(crate::recovery_qa::runtime_active()&&self.base_seed!=crate::recovery_qa::SEED)
+            ||!save::recovery_no_opaque_claims(&self.world,&self.tech)||self.inactive.iter().any(|d|!save::recovery_no_opaque_claims(&d.world,&d.tech))){
+            self.show_error("BÚSSOLA QA","Mundo ou portador fora do escopo de teste.".into(),ShellScreen::Paused);return false;
         }
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){
@@ -11426,6 +11474,16 @@ impl App {
                 self.eco_versao_carregada = save::SAVE_VERSION_ECO;
             }
         }
+        #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
+        if let Some(state)=self.world.qa_shelf.as_ref(){
+            let result=(||->Result<(),String>{
+                let root=self.shelf_test_root.as_ref().ok_or("missing signed bookshelf root")?;
+                if new_city.is_some(){return Err("mixed bookshelf session".into());}
+                let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+                crate::chiseled_bookshelf_app_carrier::persist(root,&save_path,&bytes,state,&self.items)
+            })();
+            return match result{Ok(())=>true,Err(e)=>{self.show_error("QA ESTANTE",e,ShellScreen::Paused);false}};
+        }
         let mut native_profile = None;
         #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if crate::stonecutter_station_qa::active(){
@@ -11605,6 +11663,13 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        let recovery_marker=path.parent().is_some_and(|p|p.join("qa-recovery-world.txt").exists());
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        if (crate::recovery_qa::active()||recovery_marker)&&!crate::recovery_qa::matches(path){return Err("Mundo fora do escopo Bússola QA".into());}
+        #[cfg(not(feature="qa-recovery-compass-runtime"))]
+        if recovery_marker{return Err("Mundo de bússola exige executável QA".into());}
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if crate::chiseled_bookshelf_runtime::active()&&!self.shelf_test_root.as_ref().is_some_and(|r|crate::chiseled_bookshelf_app_carrier::matches(r,path)){return Err("mundo fora da Estante QA".into());}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(path){return Err("Mundo fora do escopo Cortador QA".into());}
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
@@ -11664,7 +11729,14 @@ impl App {
             let mixed=mixed||regional_clock.is_some();
             if mixed{return Err("Bancadas GQA1 incompatíveis".into());}
         }
-        let loaded=if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
+        #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
+        let shelf_loaded=self.shelf_test_root.as_ref().filter(|root|crate::chiseled_bookshelf_app_carrier::matches(root,path))
+            .map(|root|crate::chiseled_bookshelf_app_carrier::open(root,path,&self.items).map(|g|(None,None,g)));
+        #[cfg(not(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime")))]
+        let shelf_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
+        #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
+        if shelf_loaded.is_some()&&(golem_result.is_some()||feather_loaded.is_some()||private_stonecutter||snowball_marker){return Err("bancadas Estante QA incompatíveis".into());}
+        let loaded=if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
             #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
@@ -11734,6 +11806,10 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-recovery-compass-runtime")]
+                if crate::recovery_qa::runtime_active()&&(loaded.base_seed!=crate::recovery_qa::SEED||profile.is_some()||shulker_session.is_some()){
+                    return Err("Mundo R fora da seed ou perfil autorizado".into());
+                }
                 #[cfg(feature="qa-omen-app")]
                 let omen_session={
                     let surface=std::iter::once(&loaded.world).chain(loaded.others.iter().map(|d|&d.world)).find(|w|w.dimension==Dimension::Overworld);
@@ -14337,6 +14413,11 @@ impl App {
         }
     }
 
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    fn recovery_display_frame(&self)->Option<u8>{
+        let (sy,cy)=self.player.yaw.sin_cos();
+        crate::compass::recovery_frame(self.survival.last_death,self.world.dimension,self.player.pos,Vec3::new(-sy,0.,-cy))
+    }
     fn compass_display_frame(&self) -> u8 {
         if let Some(frame) = self.compass_frame.get() { return frame; }
         let (sy, cy) = self.player.yaw.sin_cos();
@@ -14353,6 +14434,12 @@ impl App {
             None => SlotView::default(),
             Some(stack) => {
                 let def = self.items.get(stack.item);
+                #[cfg(feature="qa-recovery-compass-runtime")]
+                if crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS{
+                    return SlotView{color:Some([0.82,0.86,0.88,1.]),count:stack.count,icon:IconKind::Compass,
+                        tile:u16::from(self.recovery_display_frame().unwrap_or(32)),name:Some(crate::recovery_qa::COMPASS_NAME),
+                        custom_name:stack.name,enchantments:stack.enchants,trim:stack.trim,..SlotView::default()};
+                }
                 if stack.item == crate::item::ITEM_COMPASS {
                     return SlotView {
                         color: Some([0.82, 0.86, 0.88, 1.0]),
@@ -14601,6 +14688,11 @@ impl App {
                     } else {
                         camada
                     };
+                    #[cfg(feature="qa-recovery-compass-runtime")]
+                    let recovery_frame=(crate::recovery_qa::active()&&def.id==crate::recovery_qa::COMPASS&&!crate::viewmodel::uv_debug_ligado())
+                        .then(||self.recovery_display_frame().unwrap_or(0));
+                    #[cfg(feature="qa-recovery-compass-runtime")]
+                    let camada=recovery_frame.map_or(camada,|f|u32::from(crate::recovery_qa::compass_tile(f)));
                     let p = pose(cat);
                     let origin = Vec3::new(
                         p.pos[0] + offset[0],
@@ -14645,11 +14737,15 @@ impl App {
                         for &i in &[0usize, 1, 2, 0, 2, 3] {
                             let c = quad.corners[i];
                             let pos = origin + rotate(Vec3::new(c[0], c[1], c[2]) * escala);
+                            #[cfg(feature="qa-recovery-compass-runtime")]
+                            let uv=recovery_frame.map_or(quad.uv[i],|f|crate::recovery_qa::frame_uv(f,quad.uv[i]));
+                            #[cfg(not(feature="qa-recovery-compass-runtime"))]
+                            let uv=quad.uv[i];
                             out.push(GpuVertex {
                                 position: [pos.x, pos.y, pos.z],
                                 normal: [n.x, n.y, n.z],
                                 color: [quad.shade, quad.shade, quad.shade, 1.0],
-                                uv: quad.uv[i],
+                                uv,
                                 tile: camada,
                                 light,
                             });
@@ -14688,14 +14784,23 @@ impl App {
             } else {
                 sprite.camada
             };
+            #[cfg(feature="qa-recovery-compass-runtime")]
+            let recovery_frame=(crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS)
+                .then(||self.recovery_display_frame().unwrap_or(0));
+            #[cfg(feature="qa-recovery-compass-runtime")]
+            let tile=recovery_frame.map_or(tile,|f|u32::from(crate::recovery_qa::compass_tile(f)));
             for quad in &sprite.malha {
                 for &i in &[0usize, 1, 2, 0, 2, 3] {
                     let p = quad.corners[i];
+                    #[cfg(feature="qa-recovery-compass-runtime")]
+                    let uv=recovery_frame.map_or(quad.uv[i],|f|crate::recovery_qa::frame_uv(f,quad.uv[i]));
+                    #[cfg(not(feature="qa-recovery-compass-runtime"))]
+                    let uv=quad.uv[i];
                     out.push(GpuVertex {
                         position: [pos.x + p[0], pos.y + p[1], pos.z + p[2]],
                         normal: quad.normal,
                         color: [quad.shade, quad.shade, quad.shade, 1.0],
-                        uv: quad.uv[i], tile, light,
+                        uv, tile, light,
                     });
                 }
             }
@@ -18959,6 +19064,135 @@ mod tests_gerador_blaze_real {
             else { assert_eq!(app.screen, ShellScreen::Death); }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn condutor_shelter_real_app_player_and_hostile(){
+    use crate::{block::{AIR,GLASS,WATER,STONE},condutor,alchemy::EffectKind};
+    let seed=7;let mut app=App::build(AudioEngine::silent_for_test);
+    app.base_seed=seed;app.world=World::new(seed);app.eco=None;
+    app.screen=ShellScreen::Playing;app.survival=SurvivalState::new();app.survival.mode=GameMode::Survival;
+    app.weather.kind=crate::weather::WeatherKind::Rain;app.weather.intensity=1.;
+    let (px,pz)=(-64..=64).flat_map(|x|(-64..=64).map(move|z|(x,z))).find(|&(x,z)|
+        crate::weather::precipitation_at(app.weather.kind,crate::biome::biome_at(seed,x,z))==crate::weather::Precipitation::Rain).unwrap();
+    let center=IVec3::new(px-6,150,pz);
+    for dy in -2..=2{for dz in -2..=2{for dx in -2..=2{
+        let d=IVec3::new(dx,dy,dz);
+        app.world.set_block_quiet(center+d,if condutor::posicao_de_armacao(d){crate::monumento::PRISMARINE}else{WATER});
+    }}}
+    app.world.set_block_quiet(center,condutor::BLOCO);
+    assert_eq!(condutor::avaliar(&app.world,center),(42,3));
+    let player_pos=Vec3::new(px as f32+0.5,150.,pz as f32+0.5);
+    let mob_pos=player_pos+Vec3::new(-1.,0.,0.);
+    let roofs=[IVec3::new(px,154,pz),IVec3::new(px-1,154,pz)];
+    for roof in roofs{
+        app.world.set_block_quiet(IVec3::new(roof.x,149,roof.z),STONE);
+        app.world.set_block_quiet(roof,GLASS);
+    }
+    app.player=Player::new(player_pos);
+    app.mobs=vec![crate::mobs::Mob::new(crate::mobs::MobKind::Zombie,mob_pos,99)];
+    let health=app.mobs[0].health;
+    assert!(!crate::fluid::water_contains_point(&app.world,app.player.eye()));
+    app.condutor_tick(1.);
+    assert!(!app.survival.effects.has(EffectKind::ConduitPower),"dry player under glass received rain-only aura");
+    assert_eq!(app.mobs[0].health,health,"dry zombie under glass received rain-only attack");
+    for roof in roofs{app.world.set_block_quiet(roof,AIR);}
+    app.condutor_tick(1.);app.condutor_tick(1.);
+    assert!(app.survival.effects.has(EffectKind::ConduitPower));
+    assert_eq!(app.mobs[0].health,health-condutor::ATAQUE_DANO);
+    for roof in roofs{app.world.set_block_quiet(roof,GLASS);}
+    app.survival=SurvivalState::new();
+    app.condutor_tick(1.);app.condutor_tick(1.);
+    assert!(!app.survival.effects.has(EffectKind::ConduitPower));
+    assert_eq!(app.mobs[0].health,health-condutor::ATAQUE_DANO);
+    println!("CONDUTOR_SHELTER_APP_OK player_roof=0 hostile_roof=0 open_aura=1 open_damage=4 replaced_roof=1 full_frame=42");
+}
+
+#[cfg(test)]
+fn condutor_aura_fixture(app:&mut App,center:IVec3,n:usize){
+    use crate::{block::WATER,condutor};
+    app.world=World::new(7);app.base_seed=7;app.eco=None;
+    app.screen=ShellScreen::Playing;app.weather.kind=crate::weather::WeatherKind::Clear;
+    app.survival=SurvivalState::new();app.survival.mode=GameMode::Survival;app.mobs.clear();
+    let mut count=0;
+    for dy in -2..=2 {for dz in -2..=2 {for dx in -2..=2 {
+        let d=IVec3::new(dx,dy,dz);
+        let id=if count<n&&condutor::posicao_de_armacao(d){
+            count+=1;crate::monumento::PRISMARINE
+        }else{WATER};
+        app.world.set_block_quiet(center+d,id);
+    }}}
+    app.world.set_block_quiet(center,condutor::BLOCO);
+    assert_eq!(condutor::contar_armacao(&app.world,center),n as u8);
+}
+
+#[cfg(test)]
+fn condutor_aura_wet_player(app:&mut App,feet:Vec3){
+    use crate::block::WATER;
+    let p=feet.block_pos();
+    for dy in 0..=2{app.world.set_block_quiet(p+IVec3::new(0,dy,0),WATER);}
+    app.player=Player::new(feet);
+    app.survival=SurvivalState::new();app.survival.mode=GameMode::Survival;
+    assert!(crate::fluid::water_contains_point(&app.world,feet+Vec3::new(0.,0.9,0.)));
+}
+
+#[cfg(test)]
+#[test]
+fn condutor_aura_app_radius_exact_block_position(){
+    use crate::alchemy::EffectKind;
+    let mut app=App::build(AudioEngine::silent_for_test);
+    let center=IVec3::new(-40,145,-40);
+    let base=Vec3::new(center.x as f32,center.y as f32,center.z as f32);
+    // Explicit table is independent from the production radius helper.
+    for (frame,range) in [(21,48),(24,48),(27,48),(28,64),(34,64),(35,80),(41,80),(42,96),(16,32),(20,32)]{
+        condutor_aura_fixture(&mut app,center,frame);
+        let r=range as f32;
+        let q=(range*3/4) as f32;
+        for (offset,expected,label) in [
+            (Vec3::new(r-0.01,0.01,0.01),true,"last included positive block"),
+            (Vec3::new(r+0.01,0.01,0.01),false,"first excluded positive block"),
+            (Vec3::new(-r+0.01,0.01,0.01),false,"negative equality"),
+            (Vec3::new(-r+1.01,0.01,0.01),true,"negative inside"),
+            (Vec3::new(q+0.01,0.01,q+0.01),false,"diagonal sphere"),
+            (Vec3::new(0.01,r-0.01,0.01),true,"feet vertical inside"),
+            (Vec3::new(0.01,r+0.01,0.01),false,"feet vertical equality"),
+        ]{
+            condutor_aura_wet_player(&mut app,base+offset);
+            app.condutor_tick(1.);
+            assert_eq!(app.survival.effects.has(EffectKind::ConduitPower),expected,
+                "conduit range frame={frame} radius={range} {label}");
+        }
+    }
+    // Fewer than sixteen supports must not grant any aura.
+    condutor_aura_fixture(&mut app,center,15);
+    condutor_aura_wet_player(&mut app,base+Vec3::new(3.01,0.01,0.01));
+    app.condutor_tick(1.);
+    assert!(!app.survival.effects.has(EffectKind::ConduitPower));
+    println!("CONDUTOR_AURA_APP_RADIUS_OK counts=11 positions=71 strict=1 feet=1 negative=1 diagonal=1");
+}
+
+#[cfg(test)]
+#[test]
+fn condutor_aura_app_duration_260_ticks(){
+    use crate::alchemy::EffectKind;
+    let mut app=App::build(AudioEngine::silent_for_test);
+    let center=IVec3::new(-40,145,-40);
+    condutor_aura_fixture(&mut app,center,16);
+    condutor_aura_wet_player(&mut app,Vec3::new(-35.5,145.01,-39.5));
+    app.condutor_tick(1.);
+    let e=app.survival.effects.get(EffectKind::ConduitPower).unwrap();
+    assert_eq!(e.amplifier,0);
+    assert_eq!(e.remaining,13.,"conduit duration must be 260 ticks");
+    // Exit all water/rain; the existing real App path must not regrant.
+    app.player=Player::new(Vec3::new(-30.,145.,-30.));
+    app.survival.tick(12.95);
+    assert!(app.survival.effects.has(EffectKind::ConduitPower),"still active before 260 ticks");
+    app.condutor_tick(1.);
+    assert!(app.survival.effects.get(EffectKind::ConduitPower).unwrap().remaining<0.1);
+    app.survival.tick(0.1);
+    assert!(!app.survival.effects.has(EffectKind::ConduitPower));
+    println!("CONDUTOR_AURA_APP_DURATION_OK amplifier=0 ticks=260 dry_no_refresh=1 expiry=1");
 }
 
 #[cfg(test)]

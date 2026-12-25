@@ -103,6 +103,9 @@ def main():
         # Existing G40 caps retain the same separate hashes; legacy G31 T still works.
         set_manifest({**modern,"tipo":"previa-geral-40"},"C")
         run(True,expected="TECHCRAFT_LAUNCH_ROOT_OK mode=C")
+        set_manifest({**modern,"tipo":"previa-geral-41","sha256_recovery":"a"*64,"sha256_shelf":"b"*64},"C")
+        run(True,expected="TECHCRAFT_LAUNCH_ROOT_OK mode=C")
+        print("STONECUTTER_G41_RL_COMBINED_MANIFEST_OK C=1 recovery=1 shelf=1")
         legacy={"tipo":"previa-geral-31","fonte":source,"sha256":sha(normal),"sha256_qa":sha(oldqa),"sha256_stonecutter":digest}
         set_manifest(legacy,"T")
         run(True,env={**env,"TECHCRAFT_GERAL_LAUNCH_MODE":"T"},expected="TECHCRAFT_LAUNCH_ROOT_OK mode=T")

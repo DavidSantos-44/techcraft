@@ -1,0 +1,50 @@
+name: G41 candidate native conduit and resident integration
+on:
+  push:
+    branches: ['dot/qa-g41-consolidation-core']
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      DADOS_MINECRAFT: 'off'
+      SONS_MINECRAFT: 'off'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime'
+      FULL_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Actual native game state, prior llama and infected resident
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --features $env:FEATURES --lib render::aldeia:: -- --nocapture --test-threads=1 2>&1)
+          $status=$LASTEXITCODE;$rows|Write-Output
+          foreach($marker in @('G38_ALDEIA_SPIT_CONTACT_OK','G38_LLAMA_CARPET_APP_OK','G39_NATIVE_INFECTED_APP_OK')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "Native aldeia missing $marker"}}
+          $rows=@(cargo test --locked --features $env:FEATURES --test aldeia_zumbi -- --nocapture 2>&1)
+          $status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G39_TYPED_ALZ1_OK exact_legacy=1 canonical_roundtrip=1 id_preserved=1 loot_dispatch=3 untagged_native_timer=1') -or -not($rows -cmatch 'ALDEIA_CARPET_LEGACY_OK')){throw 'Legacy ALZ1 or CAR1 regression'}
+      - name: Conduit exact solid roof and ordered section discovery
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --features $env:FEATURES --lib condutor -- --nocapture --test-threads=1 2>&1)
+          $status=$LASTEXITCODE;$rows|Write-Output
+          foreach($marker in @('CONDUTOR_INDEX_EXACT_OK boundaries=7 stale=1 rebuilt=1 generated=9 all_sections=1 lifecycle=1 order_exact=1','CONDUTOR_SHELTER_CORE_OK glass=1 stone=1 cache_invalidation=2 wet_water=1 registry_opaque_implies_solid=1','CONDUTOR_SHELTER_APP_OK player_roof=0 hostile_roof=0 open_aura=1 open_damage=4 replaced_roof=1 full_frame=42')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "Conduit missing $marker"}}
+      - name: Original ordinary package compilation and examples
+        shell: pwsh
+        working-directory: jogo
+        run: cargo check --locked --features $env:FULL_FEATURES --lib --bins --examples
