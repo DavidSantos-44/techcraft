@@ -105,3 +105,14 @@ de auditoria Java local antes da ativação. Duas regiões aceitaram uma cidade
 com navio e outra sem; marcadores reais sintéticos do navio e cidade
 usam o worker nativo e o arquivo EAP1, sem blocos de apoio artificiais,
 com remoção única de élitros e saque de teste preservado na reabertura.
+
+## Índice de regiões sob demanda (candidato isolado)
+Catálogo imutável compartilhado, resolução por seed base/posição, consulta
+local de até 81 regiões e cache LRU de até 128 entradas positivas ou
+negativas, orçamento lógico de 24 MiB (não é medição RSS). Inicialização
+single-flight por entrada viva. Evicção não altera os blocos gerados;
+recebimentos concorrentes reusam plano. Duas regiões distantes foram
+descobertas novamente após evicção e inseridas no World nativo. Sobreposição
+de donos no mesmo chunk é recusada explicitamente, não resolvida por
+precedência inventada. Ainda não existe ligação desse cache ao save,
+GenerationPool normal ou menu; falta política Java e catálogo local real.

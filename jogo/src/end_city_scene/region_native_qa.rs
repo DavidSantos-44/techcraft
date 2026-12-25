@@ -19,7 +19,7 @@ fn fixed_foundation(seed:u64,lo:IVec3,hi:IVec3)->Option<Foundation>{
     Some(Foundation{origin:IVec3::new(lo.x,height,lo.z),fills:tops.into_iter().filter_map(|(x,z,y)|
         (y+1<height).then_some((IVec3::new(x,y+1,z),height))).collect()})
 }
-fn plan_from_region(
+pub(super) fn plan_from_region(
     world_seed:u64,terrain_seed:u64,placement:Placement,region:(i32,i32),
     catalog:&Catalog,carve:impl Fn(Kind)->Option<bool>,
 )->Option<EndCityWorkerPlan>{
@@ -60,12 +60,12 @@ fn plan_from_region(
 }
 
 #[cfg(test)]
-mod tests{
+pub(super) mod tests{
     use std::{sync::Arc,time::{Instant,Duration},collections::HashMap};
     use super::*;
     use crate::{block::{PURPUR_BLOCK,CHEST},dimension::Dimension,math::IVec3,
         vanilla_structure::{Template,TemplateCell,TemplateState},world::World};
-    fn synthetic_catalog()->Catalog{
+    pub(crate) fn synthetic_catalog()->Catalog{
         Kind::ALL.into_iter().map(|k|{
             let size=layout::tests::fixture(k).unwrap();
             let palette=vec![

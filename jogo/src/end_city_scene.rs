@@ -14,6 +14,8 @@ use crate::shulker::SentryPlacement;
 mod persistence;
 #[cfg(all(test,feature="qa-end-city-region-catalog"))]
 mod region_native_qa;
+#[cfg(all(test,feature="qa-end-city-region-catalog"))]
+mod region_cache_qa;
 mod walk;
 pub mod ship_progression;
 pub use persistence::CityPlanError;
