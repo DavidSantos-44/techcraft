@@ -1,0 +1,42 @@
+name: Natural jungle and swamp vine decoration
+on:
+  push:
+    branches: ['dot/qa-vine-worldgen']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-vine-worldgen'
+jobs:
+  plants:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: vine-worldgen
+      - name: Anchored natural decoration and exact non-vine world bytes
+        run: |
+          TECHCRAFT_VINE_WORLDGEN_WITNESS="$RUNNER_TEMP/vine-native.bin" cargo test --locked --features "$FEATURES" --lib vine_worldgen_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/vine-worldgen.log"
+          grep -q VINE_WORLDGEN_REAL_OK "$RUNNER_TEMP/vine-worldgen.log"
+          grep -q VINE_WORLDGEN_SYNTHETIC_OK "$RUNNER_TEMP/vine-worldgen.log"
+          TECHCRAFT_VINE_WORLDGEN_WITNESS="$RUNNER_TEMP/vine-prior.bin" cargo test --locked --features main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-vine-native --lib vine_worldgen_existing_voxel_witness -- --nocapture
+          cmp "$RUNNER_TEMP/vine-native.bin" "$RUNNER_TEMP/vine-prior.bin"
+          cargo test --locked --features "$FEATURES" --lib vine_native_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib swamp_native_generated_landscape_census -- --nocapture

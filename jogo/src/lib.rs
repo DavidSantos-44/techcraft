@@ -377,3 +377,6 @@ pub mod swamp_native;
 
 #[cfg(feature="qa-vine-kernel")]
 pub mod vine_native;
+
+#[cfg(feature="qa-vine-worldgen")]
+pub(crate) mod vine_worldgen;
