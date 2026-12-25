@@ -100,6 +100,8 @@ pub mod endgame;
 pub mod end_outer_archipelago_qa;
 #[cfg(feature="qa-end-city-region-catalog")]
 pub mod end_city_region_qa;
+#[cfg(all(test,feature="qa-end-city-region-catalog"))]
+mod end_city_layout_qa;
 #[cfg(feature="qa-pearl-kinematics")]
 pub mod pearl_kinematics;
 mod projectile_archive;

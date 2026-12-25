@@ -99,13 +99,22 @@ impl Placement{
         Some(out)
     }
 }
-struct Java48(u64);
+pub(crate) struct Java48(u64);
 impl Java48{
     const MASK:u64=(1<<48)-1;
     const A:u64=0x5deece66d;
-    fn new(seed:u64)->Self{Self((seed^Self::A)&Self::MASK)}
-    fn bits31(&mut self)->u32{self.0=self.0.wrapping_mul(Self::A).wrapping_add(11)&Self::MASK;(self.0>>17)as u32}
-    fn bounded(&mut self,b:u32)->Option<u32>{
+    pub(crate) fn new(seed:u64)->Self{Self((seed^Self::A)&Self::MASK)}
+    pub(crate) fn bits(&mut self,n:u32)->u32{
+        self.0=self.0.wrapping_mul(Self::A).wrapping_add(11)&Self::MASK;
+        (self.0>>(48-n))as u32
+    }
+    fn bits31(&mut self)->u32{self.bits(31)}
+    pub(crate) fn next_long(&mut self)->u64{
+        let high=i64::from(self.bits(32) as i32);
+        let low=i64::from(self.bits(32) as i32);
+        (high.wrapping_shl(32).wrapping_add(low))as u64
+    }
+    pub(crate) fn bounded(&mut self,b:u32)->Option<u32>{
         if b==0||b>i32::MAX as u32{return None;}
         if b.is_power_of_two(){return Some(((u64::from(b)*u64::from(self.bits31()))>>31)as u32);}
         loop{let bits=self.bits31();let n=bits%b;if bits-n<=i32::MAX as u32-(b-1){return Some(n);}}

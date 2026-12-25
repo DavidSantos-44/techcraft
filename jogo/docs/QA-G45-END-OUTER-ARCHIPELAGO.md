@@ -80,3 +80,16 @@ regiões por chunk e alcance fornecido pelo futuro layout, conferida com
 enumeração mais ampla. A seed base do mundo é distinta da seed de terreno
 do TechCraft. Isso comprova a aritmética de posicionamento candidata,
 não a paridade da densidade, bioma, altura ou disposição de peças Java.
+
+## Composição variável (sem carimbar ainda)
+A bancada de composição é Rust próprio, com dados de dimensões fornecidos
+pelo catálogo local, pivô/rotações e transações de cada ramificação. RNG
+JDK, altura relativa, interseções ordenadas, limite de profundidade/peças
+e no máximo um navio por plano. A referência independente de geometria
+é [Cubiomes e61f90580](https://github.com/Cubitect/cubiomes/tree/e61f90580cbdd883214a8054670dacae655e59c0)
+(MIT, apenas ferramenta externa de comparação; não é distribuída nem
+vinculada ao jogo). A comparação local verificou todos os 3.740 registros
+ordenados e caixas em 64 casos (37 navios, 27 sem navio). O CI usa apenas
+64 hashes de saída numérica, sem código de terceiros ou assets vinculados.
+Não é prova de Java 1.21.1 direto; falta o catálogo autorizado real, a
+altura/rotação de fundação, regras de sobreposição e carimbo nativo.
