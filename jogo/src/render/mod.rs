@@ -1140,6 +1140,11 @@ impl Gfx {
         let available = max_layers - (sprite_atlas.uv_debug_camada + 1);
         let reserved = available.min(u32::from(want_phantom)
             + if want_banners { city_banner::MAX_TILES } else { 0 });
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        if crate::recovery_qa::active()&&sprite_atlas.total_camadas()>max_layers-reserved{
+            return Err(format!("Bússola QA: atlas completo exige {}, limite disponível {} (nenhuma qualidade reduzida)",
+                sprite_atlas.total_camadas(),max_layers-reserved));
+        }
         let total_layers = sprite_atlas.total_camadas().min(max_layers - reserved);
         let drop_layer_limit = total_layers;
         let bytes = (crate::texture::TILE_SIZE * crate::texture::TILE_SIZE * 4) as usize;
@@ -14508,9 +14513,10 @@ impl App {
                         camada
                     };
                     #[cfg(feature="qa-recovery-compass-runtime")]
-                    let camada=if crate::recovery_qa::active()&&def.id==crate::recovery_qa::COMPASS&&!crate::viewmodel::uv_debug_ligado(){
-                        u32::from(crate::recovery_qa::compass_tile(self.recovery_display_frame().unwrap_or(0)))
-                    }else{camada};
+                    let recovery_frame=(crate::recovery_qa::active()&&def.id==crate::recovery_qa::COMPASS&&!crate::viewmodel::uv_debug_ligado())
+                        .then(||self.recovery_display_frame().unwrap_or(0));
+                    #[cfg(feature="qa-recovery-compass-runtime")]
+                    let camada=recovery_frame.map_or(camada,|f|u32::from(crate::recovery_qa::compass_tile(f)));
                     let p = pose(cat);
                     let origin = Vec3::new(
                         p.pos[0] + offset[0],
@@ -14555,11 +14561,15 @@ impl App {
                         for &i in &[0usize, 1, 2, 0, 2, 3] {
                             let c = quad.corners[i];
                             let pos = origin + rotate(Vec3::new(c[0], c[1], c[2]) * escala);
+                            #[cfg(feature="qa-recovery-compass-runtime")]
+                            let uv=recovery_frame.map_or(quad.uv[i],|f|crate::recovery_qa::frame_uv(f,quad.uv[i]));
+                            #[cfg(not(feature="qa-recovery-compass-runtime"))]
+                            let uv=quad.uv[i];
                             out.push(GpuVertex {
                                 position: [pos.x, pos.y, pos.z],
                                 normal: [n.x, n.y, n.z],
                                 color: [quad.shade, quad.shade, quad.shade, 1.0],
-                                uv: quad.uv[i],
+                                uv,
                                 tile: camada,
                                 light,
                             });
@@ -14599,17 +14609,22 @@ impl App {
                 sprite.camada
             };
             #[cfg(feature="qa-recovery-compass-runtime")]
-            let tile=if crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS{
-                u32::from(crate::recovery_qa::compass_tile(self.recovery_display_frame().unwrap_or(0)))
-            }else{tile};
+            let recovery_frame=(crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS)
+                .then(||self.recovery_display_frame().unwrap_or(0));
+            #[cfg(feature="qa-recovery-compass-runtime")]
+            let tile=recovery_frame.map_or(tile,|f|u32::from(crate::recovery_qa::compass_tile(f)));
             for quad in &sprite.malha {
                 for &i in &[0usize, 1, 2, 0, 2, 3] {
                     let p = quad.corners[i];
+                    #[cfg(feature="qa-recovery-compass-runtime")]
+                    let uv=recovery_frame.map_or(quad.uv[i],|f|crate::recovery_qa::frame_uv(f,quad.uv[i]));
+                    #[cfg(not(feature="qa-recovery-compass-runtime"))]
+                    let uv=quad.uv[i];
                     out.push(GpuVertex {
                         position: [pos.x + p[0], pos.y + p[1], pos.z + p[2]],
                         normal: quad.normal,
                         color: [quad.shade, quad.shade, quad.shade, 1.0],
-                        uv: quad.uv[i], tile, light,
+                        uv, tile, light,
                     });
                 }
             }

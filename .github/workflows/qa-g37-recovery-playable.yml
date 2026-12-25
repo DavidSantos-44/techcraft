@@ -38,6 +38,6 @@ jobs:
           git diff --check c0e0fba8a278417404175a53ef14973e58b3acd2 HEAD
           cd jogo
           cargo +stable test --locked --features render,audio,qa-recovery-compass-runtime --lib g37_recovery_playable_app -- --nocapture --test-threads=1 | tr -d '\r' | tee Play.log
-          grep -Eq '^(test .* \.\.\. )?RECOVERY_PLAYABLE_APP_OK creative=2 craft=1 echo_used=8 frames=32 atlas_append=33 reopens=2 ordinary_refused=2 outside_unchanged=1 valid_bearing=1 wrong_target_deferred=1$' Play.log
+          grep -Eq '^(test .* \.\.\. )?RECOVERY_PLAYABLE_APP_OK creative=2 craft=1 echo_used=8 frames=32 atlas_append=5 sprite_total_extra=9 packed_cells=32 reopens=2 ordinary_refused=2 outside_unchanged=1 valid_bearing=1 wrong_target_deferred=1$' Play.log
           cargo +stable check --locked --features render,audio,qa-camaras,qa-cidade-ancestral,qa-recovery-compass-runtime --bin jogo-voxel-david
           cargo +stable test --locked --features render,audio --lib g37_recovery_compass_legacy_bytes -- --nocapture

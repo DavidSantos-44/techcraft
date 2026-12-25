@@ -2832,9 +2832,28 @@ mod recovery_compass_playable_test {
     use crate::{recovery_qa as qa,item::{ITEM_COMPASS,ItemId}};
     struct Temp(std::path::PathBuf);
     impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
-    // A project-generated one-pixel PNG, fixture only. It proves local
-    // ingestion and frame selection, not visual parity with Java.
-    const PIXEL:&[u8]=&[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,16,141,40,253,15,0,3,74,1,226,84,156,61,133,0,0,0,0,73,69,78,68,174,66,96,130];
+    // Project-generated 16x16 RGBA fixtures, deliberately distinct
+    // per frame. No Java artwork or visual-parity claim.
+    fn fixture_color(frame:u8)->[u8;4]{[frame*7,40,200,255]}
+    fn fixture_png(color:[u8;4])->Vec<u8>{
+        fn chunk(out:&mut Vec<u8>,kind:&[u8;4],data:&[u8]){
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            let start=out.len();out.extend_from_slice(kind);out.extend_from_slice(data);
+            let mut crc=!0u32;
+            for &b in &out[start..]{crc^=u32::from(b);for _ in 0..8{crc=(crc>>1)^(0xedb88320&0u32.wrapping_sub(crc&1));}}
+            out.extend_from_slice(&(!crc).to_be_bytes());
+        }
+        let mut raw=Vec::new();
+        for _ in 0..16{raw.push(0);for _ in 0..16{raw.extend_from_slice(&color);}}
+        let n=raw.len() as u16;
+        let mut data=vec![0x78,0x01,0x01];data.extend_from_slice(&n.to_le_bytes());data.extend_from_slice(&(!n).to_le_bytes());
+        data.extend_from_slice(&raw);
+        let (mut a,mut b)=(1u32,0u32);for &v in &raw{a=(a+u32::from(v))%65521;b=(b+a)%65521;}
+        data.extend_from_slice(&((b<<16)|a).to_be_bytes());
+        let mut out=b"\x89PNG\r\n\x1a\n".to_vec();
+        chunk(&mut out,b"IHDR",&[0,0,0,16,0,0,0,16,8,6,0,0,0]);
+        chunk(&mut out,b"IDAT",&data);chunk(&mut out,b"IEND",&[]);out
+    }
     #[test]
     fn g37_recovery_playable_app(){
         assert!(!qa::active());
@@ -2856,18 +2875,37 @@ mod recovery_compass_playable_test {
         let assets=temp.0.join("local-fixture");
         let dir=assets.join("assets/minecraft/textures/item");
         std::fs::create_dir_all(&dir).unwrap();
-        for i in 0..31{std::fs::write(dir.join(format!("recovery_compass_{i:02}.png")),PIXEL).unwrap();}
-        std::fs::write(dir.join("echo_shard.png"),PIXEL).unwrap();
+        for i in 0..31u8{std::fs::write(dir.join(format!("recovery_compass_{i:02}.png")),fixture_png(fixture_color(i))).unwrap();}
+        std::fs::write(dir.join("echo_shard.png"),fixture_png([19,200,120,255])).unwrap();
         assert!(qa::Scope::enter(&temp.0,&assets).is_err());assert!(!qa::active());
-        std::fs::write(dir.join("recovery_compass_31.png"),PIXEL).unwrap();
+        std::fs::write(dir.join("recovery_compass_31.png"),fixture_png(fixture_color(31))).unwrap();
+        let base_pack=crate::texpack::load_from_path(&assets).unwrap();
+        let base_sprites=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&base_pack));
+        let base_total=base_sprites.total_camadas();
+        drop(base_sprites);drop(base_pack);
         let qa_save;
         {
             let scope=qa::Scope::enter(&temp.0,&assets).unwrap();
             assert!(qa::active()&&qa::matches(&entry.save_path)&&!qa::matches(&other.save_path));
             let mut active_atlas=crate::texture::generate_atlas();
             assert_eq!(&active_atlas[..atlas.len()],atlas.as_slice());
-            assert_eq!(crate::texture::atlas_layers(),base_layers+33);
+            assert_eq!(crate::texture::atlas_layers(),base_layers+5);
             crate::texpack::apply_pack_to_atlas(&scope.pack,&mut active_atlas);
+            for frame in 0..32u8{
+                let (tile,x,y)=qa::frame_cell(frame);
+                let page=scope.pack.tile(tile).unwrap();
+                let color=fixture_color((frame+16)%32);
+                for dy in 0..16{for dx in 0..16{assert_eq!(page.pixel(x+dx,y+dy),color);}}
+                assert_eq!(page.pixel(x-1,y-1),color);
+                assert_eq!(page.pixel(x+16,y+16),color);
+                let uv=qa::frame_uv(frame,[0.5,0.5]);
+                assert_eq!(page.pixel((uv[0]*64.).floor()as u32,(uv[1]*64.).floor()as u32),color);
+            }
+            let full_sprites=crate::viewmodel::SpriteAtlas::com_pacote(&active_atlas,Some(&scope.pack));
+            let delta=full_sprites.total_camadas()-base_total;
+            assert_eq!(delta,9);
+            assert!(2031+delta<=2048);
+            drop(full_sprites);
             let bytes=(crate::texture::TILE_SIZE*crate::texture::TILE_SIZE*4)as usize;
             for layer in qa::compass_tile(0)..=qa::echo_tile(){
                 let from=usize::from(layer)*bytes;
@@ -2950,6 +2988,6 @@ mod recovery_compass_playable_test {
         let raw=crate::save::game_to_bytes(&World::new(7),Some(&p),&HashMap::new());
         assert!(crate::save::game_from_bytes(&raw).is_err());
         assert_eq!(crate::texture::generate_atlas(),atlas);
-        println!("RECOVERY_PLAYABLE_APP_OK creative=2 craft=1 echo_used=8 frames=32 atlas_append=33 reopens=2 ordinary_refused=2 outside_unchanged=1 valid_bearing=1 wrong_target_deferred=1");
+        println!("RECOVERY_PLAYABLE_APP_OK creative=2 craft=1 echo_used=8 frames=32 atlas_append=5 sprite_total_extra=9 packed_cells=32 reopens=2 ordinary_refused=2 outside_unchanged=1 valid_bearing=1 wrong_target_deferred=1");
     }
 }

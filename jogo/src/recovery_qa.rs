@@ -20,8 +20,23 @@ pub fn active()->bool{RUNTIME.get().is_some()||TEMP_ROOT.with(|s|s.borrow().is_s
 pub fn runtime_active()->bool{RUNTIME.get().is_some()}
 pub(crate) fn runtime_pack()->Option<&'static TexturePack>{RUNTIME.get().map(|r|&r.pack)}
 pub const fn reserved(id:ItemId)->bool{id.0==4100||id.0==4101}
-pub fn compass_tile(frame:u8)->u16{(crate::texture::ATLAS_LAYERS+crate::texture::qa_atlas_extra())as u16+u16::from(frame.min(31))}
-pub fn echo_tile()->u16{compass_tile(0)+32}
+pub const ATLAS_EXTRA:u32=5;
+const CELL:u32=20;
+const GUTTER:u32=2;
+// 3x3 cells per 64px page, four pages. Preserve every original 16px
+// texel and duplicate 2px edge gutters rather than rescaling frames.
+pub fn frame_cell(frame:u8)->(u16,u32,u32){
+    let frame=frame.min(31);
+    let base=(crate::texture::ATLAS_LAYERS+crate::texture::qa_atlas_extra())as u16;
+    let index=u32::from(frame%9);
+    (base+u16::from(frame/9),(index%3)*CELL+GUTTER,(index/3)*CELL+GUTTER)
+}
+pub fn compass_tile(frame:u8)->u16{frame_cell(frame).0}
+pub fn echo_tile()->u16{compass_tile(0)+4}
+pub fn frame_uv(frame:u8,uv:[f32;2])->[f32;2]{
+    let (_,x,y)=frame_cell(frame);
+    [(x as f32+16.*uv[0])/64.,(y as f32+16.*uv[1])/64.]
+}
 pub fn item_defs()->[ItemDef;2]{[
     ItemDef{id:COMPASS,name:COMPASS_NAME,max_stack:64,places:None,tool:None,armor:None,food:None,color:[0.22,0.65,0.67],tile:compass_tile(0)},
     ItemDef{id:ECHO,name:ECHO_NAME,max_stack:64,places:None,tool:None,armor:None,food:None,color:[0.12,0.46,0.46],tile:echo_tile()}

@@ -4142,13 +4142,23 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         }).collect::<Option<Vec<_>>>();
         let echo=build_spec_image(&source,&["item/echo_shard"],None,None,None,&mut report.warnings);
         if let (Some(frames),Some(echo))=(frames,echo){
-            for (frame,image) in frames.into_iter().enumerate(){
-                if frame==0{item_icons.insert(qa::COMPASS_NAME,image.scaled_nearest(16,16));}
-                recovery_hud.push(HudSpriteMesh::bake(&image.scaled_nearest(16,16)));
-                tiles.insert(qa::compass_tile(frame as u8),image.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+            if frames.iter().all(|im|(im.width,im.height)==(16,16))&&(echo.width,echo.height)==(16,16){
+                let mut pages=std::array::from_fn::<_,4,_>(|_|Image{width:64,height:64,rgba:vec![0;64*64*4]});
+                for (frame,image) in frames.into_iter().enumerate(){
+                    let (tile,x,y)=qa::frame_cell(frame as u8);
+                    let page=&mut pages[usize::from(tile-qa::compass_tile(0))];
+                    for dy in 0..20u32{for dx in 0..20u32{
+                        let pixel=image.pixel((dx as i32-2).clamp(0,15)as u32,(dy as i32-2).clamp(0,15)as u32);
+                        let i=(((y+dy-2)*64+x+dx-2)*4)as usize;
+                        page.rgba[i..i+4].copy_from_slice(&pixel);
+                    }}
+                    if frame==0{item_icons.insert(qa::COMPASS_NAME,image.clone());}
+                    recovery_hud.push(HudSpriteMesh::bake(&image));
+                }
+                for (i,page) in pages.into_iter().enumerate(){tiles.insert(qa::compass_tile(0)+i as u16,page);}
+                tiles.insert(qa::echo_tile(),echo.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+                item_icons.insert(qa::ECHO_NAME,echo);
             }
-            tiles.insert(qa::echo_tile(),echo.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
-            item_icons.insert(qa::ECHO_NAME,echo.scaled_nearest(16,16));
         }
     }
     let mut lingering_local:HashMap<u16,Image>=HashMap::new();
@@ -4235,12 +4245,6 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         }
         img.rgba.chunks_exact(4).any(|px| px[3] >= 128).then_some((id, img))
     }).collect();
-    #[cfg(feature="qa-recovery-compass-runtime")]
-    if crate::recovery_qa::active(){
-        for (id,name) in [(crate::recovery_qa::COMPASS,crate::recovery_qa::COMPASS_NAME),(crate::recovery_qa::ECHO,crate::recovery_qa::ECHO_NAME)]{
-            if let Some(image)=item_icons.get(name){drop_icons.push((id,image.clone()));}
-        }
-    }
 
     for (i,d) in crate::tipped_arrow::DEFS.iter().enumerate(){
         if d.kind.is_instant(){continue;}
@@ -4348,6 +4352,13 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.sort();
     report.warnings.dedup();
     report.warnings.truncate(8);
+
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    if crate::recovery_qa::active(){
+        for (id,name) in [(crate::recovery_qa::COMPASS,crate::recovery_qa::COMPASS_NAME),(crate::recovery_qa::ECHO,crate::recovery_qa::ECHO_NAME)]{
+            if let Some(image)=item_icons.get(name){drop_icons.push((id,image.clone()));}
+        }
+    }
 
     Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, #[cfg(feature="qa-recovery-compass-runtime")] recovery_hud, hud, sheets, paintings })
 }

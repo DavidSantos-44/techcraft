@@ -1014,7 +1014,7 @@ pub fn atlas_layers()->u32{
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){extra=extra.max(4);}
     #[cfg(feature="qa-recovery-compass-runtime")]
-    if crate::recovery_qa::active(){extra+=33;}
+    if crate::recovery_qa::active(){extra+=crate::recovery_qa::ATLAS_EXTRA;}
     ATLAS_LAYERS+extra
 }
 
