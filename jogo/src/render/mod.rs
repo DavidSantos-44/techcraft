@@ -19005,6 +19005,92 @@ fn condutor_shelter_real_app_player_and_hostile(){
 }
 
 #[cfg(test)]
+fn condutor_aura_fixture(app:&mut App,center:IVec3,n:usize){
+    use crate::{block::WATER,condutor};
+    app.world=World::new(7);app.base_seed=7;app.eco=None;
+    app.screen=ShellScreen::Playing;app.weather.kind=crate::weather::WeatherKind::Clear;
+    app.survival=SurvivalState::new();app.survival.mode=GameMode::Survival;app.mobs.clear();
+    let mut count=0;
+    for dy in -2..=2 {for dz in -2..=2 {for dx in -2..=2 {
+        let d=IVec3::new(dx,dy,dz);
+        let id=if count<n&&condutor::posicao_de_armacao(d){
+            count+=1;crate::monumento::PRISMARINE
+        }else{WATER};
+        app.world.set_block_quiet(center+d,id);
+    }}}
+    app.world.set_block_quiet(center,condutor::BLOCO);
+    assert_eq!(condutor::contar_armacao(&app.world,center),n as u8);
+}
+
+#[cfg(test)]
+fn condutor_aura_wet_player(app:&mut App,feet:Vec3){
+    use crate::block::WATER;
+    let p=feet.block_pos();
+    for dy in 0..=2{app.world.set_block_quiet(p+IVec3::new(0,dy,0),WATER);}
+    app.player=Player::new(feet);
+    app.survival=SurvivalState::new();app.survival.mode=GameMode::Survival;
+    assert!(crate::fluid::water_contains_point(&app.world,feet+Vec3::new(0.,0.9,0.)));
+}
+
+#[cfg(test)]
+#[test]
+fn condutor_aura_app_radius_exact_block_position(){
+    use crate::alchemy::EffectKind;
+    let mut app=App::build(AudioEngine::silent_for_test);
+    let center=IVec3::new(-40,145,-40);
+    let base=Vec3::new(center.x as f32,center.y as f32,center.z as f32);
+    // Explicit table is independent from the production radius helper.
+    for (frame,range) in [(21,48),(24,48),(27,48),(28,64),(34,64),(35,80),(41,80),(42,96),(16,32),(20,32)]{
+        condutor_aura_fixture(&mut app,center,frame);
+        let r=range as f32;
+        let q=(range*3/4) as f32;
+        for (offset,expected,label) in [
+            (Vec3::new(r-0.01,0.01,0.01),true,"last included positive block"),
+            (Vec3::new(r+0.01,0.01,0.01),false,"first excluded positive block"),
+            (Vec3::new(-r+0.01,0.01,0.01),false,"negative equality"),
+            (Vec3::new(-r+1.01,0.01,0.01),true,"negative inside"),
+            (Vec3::new(q+0.01,0.01,q+0.01),false,"diagonal sphere"),
+            (Vec3::new(0.01,r-0.01,0.01),true,"feet vertical inside"),
+            (Vec3::new(0.01,r+0.01,0.01),false,"feet vertical equality"),
+        ]{
+            condutor_aura_wet_player(&mut app,base+offset);
+            app.condutor_tick(1.);
+            assert_eq!(app.survival.effects.has(EffectKind::ConduitPower),expected,
+                "conduit range frame={frame} radius={range} {label}");
+        }
+    }
+    // Fewer than sixteen supports must not grant any aura.
+    condutor_aura_fixture(&mut app,center,15);
+    condutor_aura_wet_player(&mut app,base+Vec3::new(3.01,0.01,0.01));
+    app.condutor_tick(1.);
+    assert!(!app.survival.effects.has(EffectKind::ConduitPower));
+    println!("CONDUTOR_AURA_APP_RADIUS_OK counts=11 positions=71 strict=1 feet=1 negative=1 diagonal=1");
+}
+
+#[cfg(test)]
+#[test]
+fn condutor_aura_app_duration_260_ticks(){
+    use crate::alchemy::EffectKind;
+    let mut app=App::build(AudioEngine::silent_for_test);
+    let center=IVec3::new(-40,145,-40);
+    condutor_aura_fixture(&mut app,center,16);
+    condutor_aura_wet_player(&mut app,Vec3::new(-35.5,145.01,-39.5));
+    app.condutor_tick(1.);
+    let e=app.survival.effects.get(EffectKind::ConduitPower).unwrap();
+    assert_eq!(e.amplifier,0);
+    assert_eq!(e.remaining,13.,"conduit duration must be 260 ticks");
+    // Exit all water/rain; the existing real App path must not regrant.
+    app.player=Player::new(Vec3::new(-30.,145.,-30.));
+    app.survival.tick(12.95);
+    assert!(app.survival.effects.has(EffectKind::ConduitPower),"still active before 260 ticks");
+    app.condutor_tick(1.);
+    assert!(app.survival.effects.get(EffectKind::ConduitPower).unwrap().remaining<0.1);
+    app.survival.tick(0.1);
+    assert!(!app.survival.effects.has(EffectKind::ConduitPower));
+    println!("CONDUTOR_AURA_APP_DURATION_OK amplifier=0 ticks=260 dry_no_refresh=1 expiry=1");
+}
+
+#[cfg(test)]
 mod tests_entrada_end_real {
     use super::*;
     use crate::block::{FINAL_FRAME, FINAL_FRAME_EYE, FINAL_PORTAL, OBSIDIAN, VOID_STONE};
