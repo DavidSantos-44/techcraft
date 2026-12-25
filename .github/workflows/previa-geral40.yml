@@ -29,6 +29,11 @@ jobs:
         run: |
           if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) {throw 'Checkout diferente do SHA disparado'}
           rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: g40-package-windows
+          cache-on-failure: true
       - name: Verificar sintaxe de todos os launchers antes da compilação
         run: |
           foreach($helper in @('Liga-Raiz-Geral.ps1','Resolve-Java-Geral39.ps1','Jogar-Testes-Geral39.ps1','Jogar-Desempenho-Geral39.ps1','Jogar-Cortador-Geral40.ps1','Jogar-Malha-AB.ps1','Jogar-Malha-Bitset-AB.ps1','Jogar-Malha-Mapa-AB.ps1','testa-g38-perf-companion-processo.ps1')){
@@ -191,10 +196,15 @@ jobs:
           [IO.Compression.ZipFile]::CreateFromDirectory($fake,$jar)
           $env:TECHCRAFT_JAVA_REF=$jar;$env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
           $env:TECHCRAFT_UPDATE_URL='off'
-          $rows=@(& (Join-Path $smoke 'Jogar-Testes-Geral39.ps1') -CheckOnly)
-          $status=$LASTEXITCODE;$rows|Write-Output
+          $env:TECHCRAFT_G40_SMOKE='1'
+          $stdout=Join-Path $env:RUNNER_TEMP 'g40-t-launcher-stdout.log'
+          $stderr=Join-Path $env:RUNNER_TEMP 'g40-t-launcher-stderr.log'
+          # Test the exact Windows PowerShell 5.1 entry available on the user's PC.
+          Push-Location $smoke
+          try{$rows=@(& cmd.exe /d /c Testar-Novidades.cmd --check 2>&1);$status=$LASTEXITCODE}finally{Pop-Location}
+          $rows|Write-Output
           if($status -ne 0 -or -not($rows -cmatch 'GOLEM_CREATION_RUNTIME_ROOT_OK active=1') -or -not($rows -cmatch 'GRINDSTONE_RUNTIME_ROOT_OK active=1')){throw 'T stage real não autenticado'}
-          $proc=Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File Jogar-Testes-Geral39.ps1" -WorkingDirectory $smoke -PassThru
+          $proc=Start-Process cmd.exe -ArgumentList '/d /c Testar-Novidades.cmd' -WorkingDirectory $smoke -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
           $log=Join-Path $smoke 'qa-end-nativo/jogo.log'
           try{
             $ok=$false
@@ -212,7 +222,12 @@ jobs:
               $proc.Refresh();if($proc.HasExited){break}
             }
             if(Test-Path $log){Get-Content -LiteralPath $log|Write-Output}
-            if(-not $ok){throw 'Smoke T sem assets falhou'}
+            if(-not $ok){
+              $proc.Refresh()
+              if($proc.HasExited){Write-Output ('T launcher exit code: '+$proc.ExitCode)}
+              foreach($f in @($stdout,$stderr)){if(Test-Path -LiteralPath $f){Get-Content -LiteralPath $f|Write-Output}}
+              throw 'Smoke T sem assets falhou; stdout/stderr preservados'
+            }
             Write-Output 'G39_T_WINDOWS_FIRST_FRAME_OK rooms=6 assets=0'
           }finally{
             $proc.Refresh()
@@ -246,4 +261,6 @@ jobs:
           path: |
             ${{ runner.temp }}/g39-no-assets-smoke/jogo.log
             ${{ runner.temp }}/g39-t-no-assets/qa-end-nativo/jogo.log
+            ${{ runner.temp }}/g40-t-launcher-stdout.log
+            ${{ runner.temp }}/g40-t-launcher-stderr.log
           if-no-files-found: ignore
