@@ -109,6 +109,8 @@ pub struct BoatFleet {
     boats: Vec<Boat>,
     ridden: Option<BoatId>,
     last_id: BoatId,
+    #[cfg(feature="qa-lily-pad")]
+    lily_contacts:Vec<IVec3>,
 }
 
 impl BoatFleet {
@@ -136,6 +138,8 @@ impl BoatFleet {
             })
             .collect();
         self.ridden = None;
+        #[cfg(feature="qa-lily-pad")]
+        self.lily_contacts.clear();
         true
     }
 
@@ -295,6 +299,8 @@ impl BoatFleet {
     /// Entrada local: wish.z positivo rema para frente e wish.x
     /// positivo vira à direita. Só o barco ocupado obedece. Barcos distantes e chunks ausentes permanecem congelados.
     pub fn tick(&mut self, world: &World, near: Vec3, wish: Vec3, dt: f32) {
+        #[cfg(feature="qa-lily-pad")]
+        self.lily_contacts.clear();
         if !dt.is_finite() || dt <= 0.0 || !finite(near) {
             return;
         }
@@ -327,9 +333,17 @@ impl BoatFleet {
                         index != i && hull(other.record.pos).intersects(hull(test))
                     })
                 });
+                #[cfg(feature="qa-lily-pad")]
+                crate::lily_pad::contacts(world,hull(boat.record.pos),&mut self.lily_contacts);
             }
             self.boats[i] = boat;
         }
+    }
+
+    #[cfg(feature="qa-lily-pad")]
+    pub(crate) fn take_lily_contacts(&mut self)->Vec<IVec3>{
+        let mut result=std::mem::take(&mut self.lily_contacts);
+        result.sort_unstable_by_key(|p|(p.x,p.y,p.z));result.dedup();result
     }
 }
 
@@ -422,7 +436,11 @@ fn step_boat(
         if pos == boat.record.pos {
             continue;
         }
-        if blocked(world, hull(pos), true)
+        #[cfg(not(feature="qa-lily-pad"))]
+        let hull_blocked=blocked(world,hull(pos),true);
+        #[cfg(feature="qa-lily-pad")]
+        let hull_blocked=vehicle::blocked_boat_hull(world,hull(pos));
+        if hull_blocked
             || (occupied && blocked(world, player_box(seat(pos)), true))
             || entity_blocked(pos)
         {

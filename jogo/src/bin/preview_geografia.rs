@@ -91,6 +91,8 @@ fn aerial_color(x: i32, z: i32) -> [u8; 3] {
         Biome::Jungle => [34, 110, 52],
         Biome::Forest | Biome::DarkForest => [58, 128, 66],
         Biome::PaleGarden => [140, 150, 132],
+        #[cfg(feature="qa-swamp-native")]
+        Biome::Swamp => [64, 94, 62],
         Biome::Savanna => [176, 168, 92],
         Biome::Mountains => {
             if climate.temperature < 0.24 {

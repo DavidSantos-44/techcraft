@@ -270,6 +270,8 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(SAPLING, "oak_sapling", vec![]);
     push(TALL_GRASS, "short_grass", vec![]);
     push(FLOWER, "poppy", vec![]);
+    #[cfg(feature="qa-lily-pad")]
+    push(crate::block::LILY_PAD,"lily_pad",vec![]);
     for n in 0..=8u8{let pot=crate::flower_pot::Pot(n);push(pot.id(),pot.model(),vec![]);}
     push(crate::block::CLAY,"clay",vec![]);
     for i in 0..6 {let f=crate::barrel::Facing(i);push(f.id(),"barrel",vec![("facing",f.name()),("open","false")]);}

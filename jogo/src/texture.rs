@@ -1001,8 +1001,11 @@ pub const TILE_CHORUS_MATURE:u16=TILE_PORTA_FERRO_TOPO+1;
 pub const COMMON_COMPOSTER_EXTRA:u32=if cfg!(feature="qa-composter-common-mesh"){1}else{0};
 #[cfg(feature="qa-composter-common-mesh")]
 pub const TILE_COMPOSTER_READY:u16=TILE_PORTA_FERRO_TOPO+1+END_CHORUS_EXTRA as u16;
-pub const ATLAS_LAYERS:u32=atlas_anchor(1300) as u32+SPECIES_LOG_END_LAYERS as u32+END_CHORUS_EXTRA+COMMON_COMPOSTER_EXTRA;
-const _:()=assert!(ATLAS_LAYERS==TILE_PORTA_FERRO_TOPO as u32+1+END_CHORUS_EXTRA+COMMON_COMPOSTER_EXTRA);
+pub const LILY_PAD_EXTRA:u32=if cfg!(feature="qa-lily-pad"){1}else{0};
+#[cfg(feature="qa-lily-pad")]
+pub const TILE_LILY_PAD:u16=TILE_PORTA_FERRO_TOPO+1+END_CHORUS_EXTRA as u16+COMMON_COMPOSTER_EXTRA as u16;
+pub const ATLAS_LAYERS:u32=atlas_anchor(1300) as u32+SPECIES_LOG_END_LAYERS as u32+END_CHORUS_EXTRA+COMMON_COMPOSTER_EXTRA+LILY_PAD_EXTRA;
+const _:()=assert!(ATLAS_LAYERS==TILE_PORTA_FERRO_TOPO as u32+1+END_CHORUS_EXTRA+COMMON_COMPOSTER_EXTRA+LILY_PAD_EXTRA);
 /// Camadas extras QA no fim do atlas: masmorra +4..=+7 e
 /// tridente +8 (reserva fixa, tile nao muda conforme as outras).
 pub fn qa_atlas_extra()->u32{
@@ -7503,6 +7506,17 @@ pub fn generate_atlas() -> Vec<u8> {
             out.extend_from_slice(&[129+k,105+k,72+k,255]);
         }}
     }
+    #[cfg(feature="qa-lily-pad")]
+    {
+        let n=(TILE_SIZE*TILE_SIZE*4)as usize;assert_eq!(out.len(),usize::from(TILE_LILY_PAD)*n);
+        // Original procedural leaf fallback; user's local pack can replace it.
+        for y in 0..TILE_SIZE{for x in 0..TILE_SIZE{
+            let dx=x as i32-32;let dy=y as i32-32;
+            let inside=dx*dx+dy*dy<=29*29&&!(dx>=0&&dy.abs()*3<dx);
+            let k=((x/4).wrapping_mul(41)^(y/4).wrapping_mul(73))as u8%22;
+            out.extend_from_slice(&[43+k,96+k,38+k,if inside{255}else{0}]);
+        }}
+    }
     #[cfg(feature="qa-masmorra")]
     {
         out.resize(((ATLAS_LAYERS+4)*TILE_SIZE*TILE_SIZE*4) as usize,0);
@@ -7791,6 +7805,12 @@ mod mip_chain_tests {
 fn approved_end_legacy_atlas_content_witness(){
     let bytes=generate_atlas();
     let stride=(TILE_SIZE*TILE_SIZE*4)as usize;
+    #[cfg(feature="qa-lily-pad")]
+    let bytes={
+        let off=TILE_LILY_PAD as usize*stride;
+        let mut prior=Vec::with_capacity(bytes.len()-stride);
+        prior.extend_from_slice(&bytes[..off]);prior.extend_from_slice(&bytes[off+stride..]);prior
+    };
     #[cfg(feature="qa-composter-common-mesh")]
     let bytes={
         let off=TILE_COMPOSTER_READY as usize*stride;
@@ -7805,7 +7825,7 @@ fn approved_end_legacy_atlas_content_witness(){
     };
     #[cfg(not(feature="qa-end-chorus-runtime"))]
     let old=bytes;
-    assert_eq!(old.len(),(atlas_layers()-END_CHORUS_EXTRA-COMMON_COMPOSTER_EXTRA)as usize*stride);
+    assert_eq!(old.len(),(atlas_layers()-END_CHORUS_EXTRA-COMMON_COMPOSTER_EXTRA-LILY_PAD_EXTRA)as usize*stride);
     println!("APPROVED_END_LEGACY_ATLAS_WITNESS layers={} sha={}",old.len()/stride,crate::updater::sha256_hex(&old));
 }
 
@@ -7813,6 +7833,12 @@ fn approved_end_legacy_atlas_content_witness(){
 #[test]
 fn general51_original_main_atlas_exact_witness(){
     let bytes=generate_atlas();let stride=(TILE_SIZE*TILE_SIZE*4)as usize;
+    #[cfg(feature="qa-lily-pad")]
+    let bytes={
+        let off=TILE_LILY_PAD as usize*stride;
+        let mut prior=Vec::with_capacity(bytes.len()-stride);
+        prior.extend_from_slice(&bytes[..off]);prior.extend_from_slice(&bytes[off+stride..]);prior
+    };
     #[cfg(feature="qa-composter-common-mesh")]
     let bytes={
         let offset=TILE_COMPOSTER_READY as usize*stride;
@@ -7823,6 +7849,6 @@ fn general51_original_main_atlas_exact_witness(){
         let mut old=Vec::with_capacity(bytes.len()-stride);
         old.extend_from_slice(&bytes[..offset]);old.extend_from_slice(&bytes[offset+stride..]);old
     };
-    assert_eq!(bytes.len(),(atlas_layers()-COMMON_COMPOSTER_EXTRA)as usize*stride);
+    assert_eq!(bytes.len(),(atlas_layers()-COMMON_COMPOSTER_EXTRA-LILY_PAD_EXTRA)as usize*stride);
     println!("GENERAL51_ORIGINAL_MAIN_ATLAS layers={} sha={}",bytes.len()/stride,crate::updater::sha256_hex(&bytes));
 }

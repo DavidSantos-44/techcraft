@@ -1934,6 +1934,8 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
 
     #[cfg(feature="qa-composter-common-mesh")]
     (tex::TILE_COMPOSTER_READY,"block/composter_ready"),
+    #[cfg(feature="qa-lily-pad")]
+    (tex::TILE_LILY_PAD,"block/lily_pad"),
     #[cfg(feature="qa-local-log-ends")]
     (tex::TILE_JUNGLE_LOG_TOP,"block/jungle_log_top"),
     #[cfg(feature="qa-local-log-ends")]
@@ -2852,6 +2854,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("bigorna", "block/anvil"),
     ib!("obsidiana", "block/obsidian", "block/obsidian"),
     i!("cana-de-acucar", "block/sugar_cane"),
+    #[cfg(feature="qa-lily-pad")]
+    ItemIconSpec{name:"nenufar",paths:&["item/lily_pad","block/lily_pad"],tint:None,overlay:None,crop:None,iso_top:None,iso_height:1.0},
     ib!("bloco de ferro", "block/iron_block", "block/iron_block"),
     ib!("bloco de ouro", "block/gold_block", "block/gold_block"),
     ib!("bloco de diamante", "block/diamond_block", "block/diamond_block"),
@@ -4474,6 +4478,8 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.dedup();
     report.warnings.truncate(8);
 
+    #[cfg(feature="qa-lily-pad")]
+    if let Some(image)=item_icons.get("nenufar"){drop_icons.push((crate::item::ITEM_LILY_PAD,image.clone()));}
     #[cfg(feature="qa-recovery-compass-runtime")]
     if crate::recovery_qa::active(){
         for (id,name) in [(crate::recovery_qa::COMPASS,crate::recovery_qa::COMPASS_NAME),(crate::recovery_qa::ECHO,crate::recovery_qa::ECHO_NAME)]{
@@ -5688,7 +5694,7 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA+crate::texture::LILY_PAD_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));
@@ -5792,7 +5798,7 @@ fn local_log_end_grain_scope_and_prefix() {
     let n=(tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
     let prefix=(tex::TILE_CONDUTOR_LAST as usize+1)*n;
     let before=tex::generate_atlas();
-    let base_end=prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2+tex::END_CHORUS_EXTRA as usize+tex::COMMON_COMPOSTER_EXTRA as usize)*n; // +2 porta de ferro
+    let base_end=prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2+tex::END_CHORUS_EXTRA as usize+tex::COMMON_COMPOSTER_EXTRA as usize+tex::LILY_PAD_EXTRA as usize)*n; // +2 porta de ferro
     assert_eq!(base_end,tex::ATLAS_LAYERS as usize*n);
     assert_eq!(before.len(),tex::atlas_layers() as usize*n);
     assert_eq!(before.len()-base_end,tex::qa_atlas_extra() as usize*n);
@@ -5825,4 +5831,26 @@ fn local_log_end_grain_scope_and_prefix() {
         }
     }else{assert_eq!(after,before);assert_eq!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_LOG_TOP);assert_eq!(tex::TILE_ACACIA_LOG_TOP,tex::TILE_LOG_TOP);}
     println!("LOG_END_PREFIX_OK bytes={prefix} fnv={fnv:016x} added={}",tex::SPECIES_LOG_END_LAYERS);
+}
+
+#[cfg(all(test,feature="qa-lily-pad"))]
+#[test]
+fn lily_pad_local_distinct_block_and_item_paths(){
+    use crate::item::ITEM_LILY_PAD;
+    let tmp=std::env::temp_dir().join(format!("tc-lily-pad-art-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(tmp.clone());
+    let block=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let item=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for (asset,data) in [("block/lily_pad",block),("item/lily_pad",item)]{
+        let p=tmp.join(texture_rel(asset));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,data).unwrap();
+    }
+    let pack=load_from_path(&tmp).unwrap();let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let index=tex::TILE_LILY_PAD as usize*n;assert_eq!(&atlas[index..index+4],&[80,120,40,255]);
+    let rgba=[40,80,120,255];assert_eq!(pack.item_icon("nenufar").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("nenufar").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("nenufar").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==ITEM_LILY_PAD).unwrap().1.pixel(0,0),rgba);
+    let hand=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));let sprite=hand.itens.get(&ITEM_LILY_PAD).unwrap();
+    assert_eq!(sprite.categoria,crate::viewmodel::Categoria::Plano);
+    println!("LILY_PAD_ART_OK distinct_world_item=1 inventory=1 creative=1 hotbar=1 ground=1 hand=1 synthetic=1");
 }

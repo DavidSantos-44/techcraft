@@ -4860,7 +4860,35 @@ impl App {
         }
     }
 
+    #[cfg(feature="qa-lily-pad")]
+    fn pop_lily_pad_at_support(&mut self,below:IVec3){
+        let at=below+IVec3::new(0,1,0);
+        if self.world.get_block(at)!=crate::block::LILY_PAD||!self.world.is_resident(below)||crate::lily_pad::supported(&self.world,at){return;}
+        self.break_native_lily_pad(at);
+    }
+    #[cfg(feature="qa-lily-pad")]
+    fn break_native_lily_pad(&mut self,at:IVec3){
+        if self.world.get_block(at)!=crate::block::LILY_PAD{return;}
+        self.world.set_block(at,crate::block::AIR);self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+        self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_LILY_PAD,1),at));
+    }
+    #[cfg(feature="qa-lily-pad")]
+    fn use_lily_pad(&mut self,eye:Vec3,dir:Vec3){
+        let max=if self.survival.mode.is_creative(){5.}else{4.5};
+        let target=crate::raycast::raycast_fluid_source(&self.world,eye,dir,max).filter(|h|h.id==crate::block::WATER).map(|h|h.block)
+            .or_else(||raycast(&self.world,eye,dir,max).filter(|h|h.id==crate::block::ICE&&h.normal.y==1).map(|h|h.block));
+        let Some(support)=target else{return;};let at=support+IVec3::new(0,1,0);
+        let base=Vec3::new(at.x as f32,at.y as f32,at.z as f32);
+        let [x0,y0,z0]=crate::lily_pad::MIN;let [x1,y1,z1]=crate::lily_pad::MAX;
+        if self.player.aabb().intersects(Aabb{min:base+Vec3::new(x0,y0,z0),max:base+Vec3::new(x1,y1,z1)}){return;}
+        if !crate::lily_pad::place(&mut self.world,at){return;}
+        if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+        self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);self.viewmodel.trigger_swing();
+        self.play_at_block(Sound::BlockPlace(material_for_block(crate::block::LILY_PAD)),at);
+    }
     fn pop_unsupported(&mut self, below: IVec3) {
+        #[cfg(feature="qa-lily-pad")]
+        self.pop_lily_pad_at_support(below);
         // Bambu sem apoio quebra em cadeia (dropa cada segmento).
         for at in crate::panda::quebrar_bambu_sem_apoio(&mut self.world, below) {
             self.queue_affected(at);
@@ -5833,6 +5861,8 @@ impl App {
             self.queue_affected(pos);
             self.fluids.notify(pos);
             self.redstone.notify(pos);
+            #[cfg(feature="qa-lily-pad")]
+            self.pop_lily_pad_at_support(pos);
         }
         if let Some(stack) = result.overflow {
             self.drop_stack(stack, 0.0);
@@ -6339,6 +6369,8 @@ impl App {
             let _=self.use_stonecutter_station_qa(hit,initial_click);
             return;
         }
+        #[cfg(feature="qa-lily-pad")]
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_LILY_PAD){if initial_click{self.use_lily_pad(eye,dir);}return;}
         #[cfg(feature = "qa-cat-arena")]
         if initial_click && self.use_cat_qa(eye, dir) { return; }
         #[cfg(feature="qa-aldeia")] if self.usar_aldeia(eye,dir,initial_click){return;}
@@ -7514,7 +7546,9 @@ impl App {
                     let scoped=self.shulker_session.as_ref().map(|s|crate::redstone::BoxComparator {
                         boxes:&s.boxes,kinetic:Some(&self.tech.kinetic),active:&active,
                     });
-                    #[cfg(feature="qa-common-hopper-runtime")]
+                    #[cfg(feature="qa-common-hopper-brewing")]
+                    let cycled=self.redstone.cycle_comparator_with_common_brewing(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items,scoped,&self.tech.kinetic,&active,&self.brewing);
+                    #[cfg(all(feature="qa-common-hopper-runtime",not(feature="qa-common-hopper-brewing")))]
                     let cycled=self.redstone.cycle_comparator_with_common_hoppers(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items,scoped,&self.tech.kinetic,&active);
                     #[cfg(not(feature="qa-common-hopper-runtime"))]
                     let cycled=if scoped.is_some() {
@@ -11360,6 +11394,8 @@ impl App {
         let biome = crate::biome::biome_at(seed, x, z);
         let bioma = match biome {
             Biome::Plains => BiomaClima::Plains,
+            #[cfg(feature="qa-swamp-native")]
+            Biome::Swamp=>BiomaClima::Forest,
             Biome::Forest | Biome::DarkForest | Biome::PaleGarden => BiomaClima::Forest,
             Biome::Desert => BiomaClima::Desert,
             Biome::SnowyTaiga => BiomaClima::SnowyTaiga,
@@ -12725,7 +12761,11 @@ impl App {
         let mut brewing_state_changes:Vec<(IVec3,u8,u8)>=Vec::new();
         for (pos,state) in self.brewing.iter_mut() {
             let before=Self::brewing_bottle_mask(state);
+            #[cfg(feature="qa-common-hopper-brewing")]
+            let before_inventory=(state.ingredient,state.fuel,state.bottles);
             if state.tick_in_world(dt.min(0.1),*pos,&mut self.drops){brewed+=1;}
+            #[cfg(feature="qa-common-hopper-brewing")]
+            if before_inventory!=(state.ingredient,state.fuel,state.bottles){self.redstone.notify_furnace_inventory(&self.world,*pos);}
             let after=Self::brewing_bottle_mask(state);
             if before!=after{brewing_state_changes.push((*pos,before,after));}
         }
@@ -16874,6 +16914,10 @@ fn push_dropped_item_bounded(
         }
     }
     let flat_tile = item.and_then(|def| match def.id {
+        #[cfg(feature="qa-lily-pad")]
+        crate::item::ITEM_LILY_PAD=>crate::viewmodel::sprite_atlas().drop_layers.get(&def.id).copied()
+            .filter(|&tile|u32::from(tile)<drop_layer_limit).or_else(||crate::viewmodel::sprite_atlas().itens.get(&def.id)
+            .and_then(|v|u16::try_from(v.camada).ok()).filter(|&tile|u32::from(tile)<drop_layer_limit)).or(Some(def.tile)),
         crate::item::ITEM_WOODEN_DOOR => Some(crate::texture::TILE_OAK_DOOR_DROP),
         // Modelos de item planos; não usar geometria posicionada,
         // conexões ou o estado energizado do bloco dentro do mundo.
@@ -27921,3 +27965,57 @@ pub fn java_end_runtime_process_proof()->Result<(),String>{java_end_runtime::pro
 
 #[cfg(feature="qa-end-normal-world")]
 pub fn end_normal_runtime_process_proof(refuse:bool,fallback:bool)->Result<(),String>{java_end_runtime::normal_process_proof(refuse,fallback)}
+
+#[cfg(all(test,feature="qa-lily-pad"))]
+#[test]
+fn lily_pad_actual_app_source_and_ice_bucket_support_reopen(){
+    use crate::{block::{AIR,ICE,WATER,WATER_FLOWING,LILY_PAD},item::{ITEM_LILY_PAD,ITEM_BUCKET,ITEM_WATER_BUCKET},save::PlayerSave};
+    let root=std::env::temp_dir().join(format!("tc-lily-pad-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let water=IVec3::new(5,149,8);let ice=IVec3::new(9,149,8);let flowing=IVec3::new(12,149,8);
+    let mut world=World::new(73);
+    for x in 2..=14{for z in 3..=13{for y in 148..=155{world.set_block_quiet(IVec3::new(x,y,z),if y==148{STONE}else{AIR});}}}
+    for(p,id)in[(water,WATER),(ice,ICE),(flowing,WATER_FLOWING)]{world.set_block_quiet(p,id);}
+    let items=ItemRegistry::new();let mut s=crate::survival::SurvivalState::new();s.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_LILY_PAD,3));s.inventory.slots[1]=Some(ItemStack::new(&items,ITEM_BUCKET,1));
+    let feet=Vec3::new(5.5,150.,5.5);let player=PlayerSave::new(feet,0.,0.,feet,s);
+    std::fs::write(&path,save::game_to_bytes(&world,Some(&player),&Default::default())).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;a};
+    let aim=|a:&mut App,p:IVec3|{a.player.pos=Vec3::new(p.x as f32+0.5,150.,5.5);let d=Vec3::new(p.x as f32+0.5,149.9,8.5)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+    let above=|q|q+IVec3::new(0,1,0);let mut a=open();
+    for p in [water,ice]{aim(&mut a,p);a.use_right(true);assert_eq!(a.world.get_block(above(p)),LILY_PAD);}
+    aim(&mut a,flowing);a.use_right(true);assert_eq!(a.world.get_block(above(flowing)),AIR);assert_eq!(a.survival.inventory.count_item(ITEM_LILY_PAD),1);
+    a.survival.inventory.set_selected(1);assert!(a.apply_bucket_action(crate::bucket::BucketAction::Collect(water)));
+    assert_eq!(a.world.get_block(water),AIR);assert_eq!(a.world.get_block(above(water)),AIR);
+    assert_eq!(a.survival.inventory.count_item(ITEM_WATER_BUCKET),1);assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
+    a.pop_lily_pad_at_support(water);assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
+    assert!(a.save_game(),"{}",a.error_message);
+    if let Some(witness)=std::env::var_os("TECHCRAFT_LILY_PAD_WITNESS"){std::fs::copy(&path,witness).unwrap();}
+    drop(a);let a=open();
+    assert_eq!(a.world.get_block(above(ice)),LILY_PAD);assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
+    assert_eq!(a.survival.inventory.count_item(ITEM_LILY_PAD),1);
+    println!("LILY_PAD_APP_OK actual_clicks=2 flowing_refused=1 bucket_support_drop_once=1 native_reopen=1");
+}
+
+#[cfg(all(test,feature="qa-lily-pad"))]
+#[test]
+fn lily_pad_boat_actual_hull_contact_breaks_once_and_wall_still_blocks(){
+    use crate::{block::{AIR,WATER,LILY_PAD},item::ITEM_LILY_PAD};
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;
+    a.world=World::new(73);
+    for x in 2..=13{for z in 2..=13{for y in 149..=154{
+        a.world.set_block_quiet(IVec3::new(x,y,z),match y{149=>STONE,150=>WATER,_=>AIR});
+    }}}
+    for x in 5..=11{for y in 150..=153{a.world.set_block_quiet(IVec3::new(x,y,4),STONE);}}
+    let pad=IVec3::new(8,151,7);assert!(crate::lily_pad::place(&mut a.world,pad));
+    let remote=IVec3::new(11,151,7);assert!(crate::lily_pad::place(&mut a.world,remote));
+    let id=a.boats.place(&a.world,Vec3::new(8.5,150.9,10.5),0.).unwrap();
+    a.player.pos=Vec3::new(8.5,151.,10.5);assert!(a.boats.board(&a.world,id,a.player.pos));a.keys.insert(KeyCode::KeyW);
+    for _ in 0..100{a.update_boats(0.05);}
+    assert_eq!(a.world.get_block(pad),AIR);assert_eq!(a.world.get_block(remote),LILY_PAD);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
+    let p=a.boats.boats()[0].record.pos;assert!(p.z<7.5&&p.z>=5.0+crate::boat::HALF_WIDTH-0.001,"wall collision {p:?}");
+    for _ in 0..20{a.update_boats(0.05);}assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
+    println!("LILY_PAD_BOAT_APP_OK real_steer=1 pad_contact=1 drop_once=1 remote_pad_unchanged=1 wall_blocks=1");
+}

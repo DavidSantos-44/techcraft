@@ -466,6 +466,8 @@ fn qualidade_ponto(seed: u64, x: i32, z: i32) -> (f32, f32, f32) {
     // baixo) e a região do spawn ficava com K de 3,7 ovelhas.
     let base = match biome_from(clima, h) {
         Biome::Plains => 1.15,
+        #[cfg(feature="qa-swamp-native")]
+        Biome::Swamp=>0.95,
         Biome::Forest | Biome::DarkForest | Biome::PaleGarden => 1.05,
         Biome::Jungle => 1.10,
         Biome::Savanna => 0.85,

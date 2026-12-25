@@ -1,0 +1,63 @@
+name: General 52 native wetland and automation technical candidate
+on:
+  push:
+    branches: ['dot/qa-general52-swamp-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-swamp-native'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general52-swamp-native
+          cache-on-failure: true
+      - name: Complete mixed profile, native fixtures and unchanged atlas
+        run: |
+          export TECHCRAFT_SWAMP_WATER_WITNESS="$RUNNER_TEMP/g52-swamp-water.bin"
+          export TECHCRAFT_LILY_PAD_WITNESS="$RUNNER_TEMP/g52-lily.dvxl"
+          export TECHCRAFT_HPC_ORIENTED_WITNESS="$RUNNER_TEMP/g52-hpc.dvxl"
+          export TECHCRAFT_EJN1_WITNESS="$RUNNER_TEMP/g52-ejn.dvxl"
+          cargo test --locked --features "$FEATURES" --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/g52-mixed.log" 2>&1 || { tail -500 "$RUNNER_TEMP/g52-mixed.log"; exit 1; }
+          grep -E 'SWAMP_NATIVE_|COMMON_HOPPER_|LILY_PAD_|GENERAL51_ORIGINAL_MAIN_ATLAS|test result:' "$RUNNER_TEMP/g52-mixed.log"
+          grep -q 'SWAMP_NATIVE_WORLDGEN_CENSUS' "$RUNNER_TEMP/g52-mixed.log"
+          grep -q 'LILY_PAD_BOAT_APP_OK' "$RUNNER_TEMP/g52-mixed.log"
+          grep -q 'GENERAL51_EJN1_HPC1_MIXED_OK' "$RUNNER_TEMP/g52-mixed.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -q 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g52-mixed.log"; fi
+          TECHCRAFT_SWAMP_WATER_WITNESS="$RUNNER_TEMP/g52-prior-water.bin" cargo test --locked --features main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-lily-pad --lib swamp_native_generated_water_witness -- --nocapture
+          cmp "$RUNNER_TEMP/g52-swamp-water.bin" "$RUNNER_TEMP/g52-prior-water.bin"
+          cargo test --locked --features main-consolidada --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g52-main-atlas.log"
+          diff <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/g52-mixed.log") <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/g52-main-atlas.log")
+          cargo test --locked --features main-consolidada,qa-common-hopper-drops --lib lily_pad_old_reader_refuses_actual_native_witness -- --nocapture
+          cargo test --locked --features main-consolidada,qa-common-hopper-facing --lib common_hopper_oriented_old_hpc_reader_refusal -- --nocapture
+          cargo test --locked --features "$FEATURES" --test casca --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test telas_chefes --test fortaleza --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos -- --test-threads=1
+      - name: Actual executable and geography preview compile
+        run: |
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --bin preview_geografia --bin preview_ecossistema --example qa_general52_native_automation_stage
+          exe=target/debug/jogo-voxel-david
+          stage=target/debug/examples/qa_general52_native_automation_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          python ../qa-trabalho/integracao/end_normal_process.py "$exe"
+          "$stage" "$RUNNER_TEMP/g52-stage-proof"

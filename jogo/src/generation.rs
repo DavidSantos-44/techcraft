@@ -373,6 +373,8 @@ fn tree_species(biome: Biome) -> Option<(BlockId, BlockId, u64)> {
     match biome {
         Biome::Plains => Some((LOG, LEAVES, 110)),
         Biome::Forest => Some((LOG, LEAVES, 42)),
+        #[cfg(feature="qa-swamp-native")]
+        Biome::Swamp=>Some((LOG,LEAVES,42)),
         Biome::DarkForest => Some((crate::block::DARK_OAK_LOG, crate::block::DARK_OAK_LEAVES, 42)),
         Biome::PaleGarden => Some((crate::mobs_novos::PALE_OAK_LOG, crate::mobs_novos::PALE_OAK_LEAVES, 38)),
         Biome::SnowyTaiga => Some((SPRUCE_LOG, SPRUCE_LEAVES, 52)),
@@ -783,6 +785,8 @@ fn stamp_bee_nest(chunk: &mut Chunk, ox: i32, oz: i32, seed: u64, wx: i32, groun
                     1 => crate::block::DANDELION,
                     n => crate::vela_corda::flower_block((n - 2) as usize),
                 };
+                #[cfg(feature="qa-swamp-native")]
+                let flower=if flower==crate::vela_corda::flower_block(0){FLOWER}else{flower};
                 chunk.set(fx, fy + 1, fz, flower);
                 placed += 1;
                 break;
@@ -1590,6 +1594,11 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                         leaves,
                     );
                 }
+                #[cfg(feature="qa-swamp-native")]
+                Biome::Swamp=>{
+                    let shape=tree_shape(seed,TreeSpecies::Oak,wx,wz);
+                    stamp_tree(&mut chunk,ox,oz,wx,ground+1,wz,&shape,LOG,LEAVES);
+                }
                 // Carvalho/betula (planicie/floresta): sem galho
                 // lateral. Betula entra misturada (floresta 1/3,
                 // planicie 1/5; nao ha bioma de betulas proprio) e
@@ -1649,6 +1658,13 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                         chunk.set(lx, h + 1, lz, DEAD_BUSH);
                     }
                 }
+                #[cfg(feature="qa-swamp-native")]
+                Biome::Swamp=>{
+                    if chunk.get(lx,h,lz)==GRASS{
+                        if roll%35==0{chunk.set(lx,h+1,lz,crate::vela_corda::flower_block(0));}
+                        else if roll%11==0{chunk.set(lx,h+1,lz,TALL_GRASS);}
+                    }
+                }
                 Biome::Plains | Biome::Forest | Biome::DarkForest | Biome::PaleGarden | Biome::Jungle | Biome::Savanna | Biome::Mountains => {
                     if chunk.get(lx, h, lz) != GRASS {
                         continue;
@@ -1673,6 +1689,8 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                             3..=5 => crate::block::DANDELION,
                             n => crate::vela_corda::flower_block([0,1,2,3,4,5,6,7,8,10][(n - 6) as usize]),
                         };
+                        #[cfg(feature="qa-swamp-native")]
+                        let id=if id==crate::vela_corda::flower_block(0){FLOWER}else{id};
                         chunk.set(lx, h + 1, lz, id);
                     } else if roll % grass_density == 0 {
                         chunk.set(lx, h + 1, lz, TALL_GRASS);
@@ -1963,6 +1981,8 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
     crate::cidade_ancestral::ruinas::gerar(seed,&mut chunk);
     #[cfg(feature="qa-camaras")]
     crate::camara_desafio::gerar(seed,&mut chunk);
+    #[cfg(feature="qa-swamp-native")]
+    crate::swamp_native::decorate_lilies(seed,pos,&mut chunk,&heights,&biomes,|x,z|near_village(x,z)||near_structure(x,z));
     // Luz inicial do chunk isolado; ao entrar no mundo, os vizinhos
     // recalculam junto (World::insert_chunk) para fechar as bordas.
     let registry = BlockRegistry::new();
@@ -3601,4 +3621,35 @@ fn natural_bees_qa_provenance_common_and_save() {
     assert!(invalid.bees.hives.is_empty()&&invalid.bees.bees.is_empty());
     assert!(world_from_bytes(&world_to_bytes(&invalid)).is_err());
     println!("NATURAL_BEES_QA_ISOLATION_OK seed={seed} pos={pos:?} normal_edited=0 batch_edited=0 qa_bees={} placed_bees=0 raw_rejected=1",qa.bees.bees.len());
+}
+
+// Full fluid ID/column-height witness for the two real wetland sites.
+// Run with the same profile once with and once without the swamp feature.
+#[cfg(test)]
+#[test]
+fn swamp_native_generated_water_witness(){
+    use std::io::Write;
+    let mut bytes=Vec::new();
+    let mut water=0usize;
+    for (seed,cx,cz) in [(191u64,60,-36),(404,-96,28)]{
+        bytes.extend(seed.to_le_bytes());
+        for dz in -1..=1 {for dx in -1..=1{
+            let pos=ChunkPos::new(cx+dx,cz+dz);
+            let chunk=generate_chunk(seed,pos);
+            let(ox,oz)=pos.origin();
+            for z in 0..CHUNK_SIZE {for x in 0..CHUNK_SIZE{
+                bytes.extend(terrain_height(seed,ox+x,oz+z).to_le_bytes());
+                for y in 0..WORLD_HEIGHT{
+                    let id=chunk.get(x,y,z);
+                    let v=if crate::block::is_water(id){water+=1;id.0}else{0};
+                    bytes.extend(v.to_le_bytes());
+                }
+            }}
+        }}
+    }
+    assert!(water>100);
+    if let Some(path)=std::env::var_os("TECHCRAFT_SWAMP_WATER_WITNESS"){
+        let mut f=std::fs::File::create(path).unwrap();f.write_all(&bytes).unwrap();f.sync_all().unwrap();
+    }
+    println!("SWAMP_NATIVE_WATER_WITNESS bytes={} water={water}",bytes.len());
 }
