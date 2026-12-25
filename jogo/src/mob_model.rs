@@ -864,6 +864,14 @@ pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<Mo
         return wolf_parts(sheet,mob.wolf_sitting(),params.swing);
     }
     let mut parts = mob_parts(mob.kind, params);
+    #[cfg(feature="qa-aldeia")]
+    if mob.kind==MobKind::Zombie {
+        if let Some(oficio)=mob.villager.and_then(|v|v.profession) {
+            let t=crate::dye_palette::DyeColor::ALL[oficio.id() as usize%16].tile();
+            parts.push(MobPart::bx(0.,13.,0.,8.5,3.,4.5,t,t));
+            parts.push(MobPart::bx(0.,25.,4.,2.,3.,2.,crate::texture::TILE_PLANKS,crate::texture::TILE_PLANKS));
+        }
+    }
     if mob.is_sheared() {
         parts.retain(|part| !matches!(part.tex, PartTex::Sheet { sheet: EntitySheet::SheepFur, .. }));
     }
@@ -2644,4 +2652,19 @@ fn stray_original_clothing_dilation_and_layers(){
     assert!((parts[13].width()-9.5*PX).abs()<1e-5);
     assert_eq!(parts[13].pivot,parts[6].pivot);
     println!("STRAY_MODEL_OK body=7 clothing=7 dilation=0.25 hat=0.75");
+}
+
+#[cfg(feature="qa-aldeia")]
+pub(crate) fn lhama(l:&crate::aldeia_zumbi::Lhama)->Vec<MobPart>{
+    use crate::texture::{TILE_WOOL as w,TILE_PLANKS as p,TILE_CHEST_SIDE as c};
+    let mut partes=vec![MobPart::bx(0.,9.,0.,10.,9.,16.,w,w),
+        MobPart::bx(0.,15.,6.,6.,12.,6.,w,w),MobPart::bx(0.,23.,10.,5.,4.,4.,p,p)];
+    for x in [-3.,3.]{
+        for z in [-5.,5.]{partes.push(MobPart::bx(x,0.,z,3.,10.,3.,w,w));}
+        partes.push(MobPart::bx(x*0.7,27.,6.,2.,3.,2.,p,p));
+        partes.push(MobPart::bx(x,25.,7.,1.,1.,1.,p,p));
+        if l.bau{partes.push(MobPart::bx(x*2.,9.,-2.,3.,7.,9.,c,c));}
+    }
+    if let Some(cor)=l.cor{let t=cor.tile();partes.push(MobPart::bx(0.,17.,-2.,11.,2.,10.,t,t));}
+    partes
 }

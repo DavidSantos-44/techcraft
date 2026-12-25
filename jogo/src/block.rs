@@ -3189,6 +3189,13 @@ impl BlockRegistry {
             r.defs.push(convert(base("bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)
                 .hardness(5.0).tool(ToolKind::Pickaxe,1).drop(it::ITEM_REDSTONE_BLOCK,1,1)));
         }
+        #[cfg(feature="qa-aldeia")]
+        {
+            use crate::aldeia_zumbi as a;
+            assert!(r.defs.len()<=a::TEIA.0 as usize);
+            r.defs.resize(a::TEIA.0 as usize,r.defs[0]);
+            r.defs.push(BlockDef{name:"Teia", tiles:[a::tile();3],solid:false,opaque:false,light_attenuation:1,hardness:0.3,preferred_tool:None,min_tool_tier:0,drop:Some((it::ITEM_STRING,1,1)),..stone});
+        }
         r
     }
 

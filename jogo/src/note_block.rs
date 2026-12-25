@@ -106,6 +106,7 @@ fn instrument_table()->&'static [Option<Instrument>]{
             let state=crate::cave_vine::State::from_id(id).expect("registered cave vine");
             set(id,if state.age.is_some(){"cave_vines"}else{"cave_vines_plant"});
         }
+        #[cfg(feature="qa-aldeia")] {table[crate::aldeia_zumbi::TEIA.0 as usize]=Some(Instrument::Harp);}
         table
     })
 }
