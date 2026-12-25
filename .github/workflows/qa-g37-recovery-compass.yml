@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           git diff --check 970504cd07c735490256c3d7e0761cc3da42a880 HEAD
           cd jogo
-          export TECHCRAFT_RECOVERY_QA_OUT="$PWD/recovery-qa-disposable.dvxl"
+          export TECHCRAFT_RECOVERY_QA_OUT="recovery-qa-disposable.dvxl"
           cargo +stable test --locked --features render,audio,qa-recovery-compass-death --lib g37_recovery_compass -- --nocapture --test-threads=1 | tr -d '\r' | tee Candidate.log
           grep -Eq '^(test .* \.\.\. )?RECOVERY_APP_QA_OK deaths=2 same_dim=2 wrong_or_absent=4 native_reopens=2 compass_drop=1$' Candidate.log
           grep -Eq '^(test .* \.\.\. )?RECOVERY_CODEC_QA_OK roundtrip=1 crc_valid_corrupt=4 legacy_items=5$' Candidate.log
