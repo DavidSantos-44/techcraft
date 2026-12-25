@@ -49,7 +49,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then grep -q 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g51-mixed.log"; fi
           cargo test --locked --features main-consolidada --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g51-original-atlas.log"
           cargo test --locked --features main-consolidada --lib common_hopper_side_raw_dvxl_rejected_without_native_envelope -- --nocapture
-          diff <(grep 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=' "$RUNNER_TEMP/g51-mixed.log") <(grep 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=' "$RUNNER_TEMP/g51-original-atlas.log")
+          diff <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/g51-mixed.log") <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/g51-original-atlas.log")
           cargo test --locked --features main-consolidada,qa-common-hopper-facing --lib common_hopper_oriented_old_hpc_reader_refusal -- --nocapture
           cargo test --locked --features "$FEATURES" --test casca --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test telas_chefes --test fortaleza --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos -- --test-threads=1
       - name: Actual approved entity and End GPU pipeline in the mixed profile
