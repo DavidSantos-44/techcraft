@@ -376,6 +376,7 @@ mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
 fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-composter-common-native")] if version==composter_common_profile::VERSION{return true;}
+    #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
     if version==SAVE_VERSION_VELA_CORDA{return true;}
     #[cfg(feature="qa-camaras")]
@@ -1265,6 +1266,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     // a leitura desembrulha primeiro e recorre na cadeia G35.
     #[cfg(feature="qa-aldeia")] let out=aldeia::gravar(out,world,extras,others);
     #[cfg(feature="qa-composter-common-native")] let out=composter_common_profile::wrap(out,world,others);
+    #[cfg(feature="qa-common-hopper-native")] let out=common_hopper_profile::wrap(out,world,extras,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3716,7 +3718,11 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
 }
 #[cfg(feature="qa-composter-common-native")]
 mod composter_common_profile;
+#[cfg(feature="qa-common-hopper-native")]
+mod common_hopper_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-common-hopper-native")]
+    if save_version_of(data)==Some(common_hopper_profile::VERSION){return common_hopper_profile::open(data);}
     #[cfg(feature="qa-composter-common-native")]
     if save_version_of(data)==Some(composter_common_profile::VERSION){return composter_common_profile::open(data);}
     // Aldeia zumbi QA (ALZ1) e o envelope mais externo (porte
@@ -8937,4 +8943,14 @@ fn composter_common_old_reader_refuses(){
         assert!(game_from_bytes(&real).is_err());
         println!("COMPOSTER_COMMON_OLD_READER_REFUSED real_archive=1 fallback_untouched=1");
     }
+}
+
+#[cfg(all(test,not(feature="qa-common-hopper-native")))]
+#[test]
+fn common_hopper_old_reader_refuses(){
+    let Some(path)=std::env::var_os("TECHCRAFT_COMMON_HOPPER_OUT")else{
+        println!("COMMON_HOPPER_OLD_READER_NO_WITNESS");return;
+    };
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"HPC1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("COMMON_HOPPER_OLD_READER_REFUSES_HPC1 actual_native_witness=1");
 }

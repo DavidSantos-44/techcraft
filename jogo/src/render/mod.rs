@@ -6392,6 +6392,10 @@ impl App {
             if initial_click {self.open_hopper_qa(block.block);}
             return;
         }
+        #[cfg(feature="qa-common-hopper-runtime")]
+        if let Some(block)=hit.filter(|h|h.id==crate::block::HOPPER&&!sneaking&&self.common_hopper_ui_eligible(h.block)){
+            if initial_click{self.open_common_hopper(block.block);}return;
+        }
         if let Some(block) = hit.filter(|h|h.id==crate::block::SHULKER_BOX_QA) {
             if !sneaking {
                 if initial_click { self.open_shulker_box(block.block); }
@@ -7378,6 +7382,9 @@ impl App {
                     let scoped=self.shulker_session.as_ref().map(|s|crate::redstone::BoxComparator {
                         boxes:&s.boxes,kinetic:Some(&self.tech.kinetic),active:&active,
                     });
+                    #[cfg(feature="qa-common-hopper-runtime")]
+                    let cycled=self.redstone.cycle_comparator_with_common_hoppers(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items,scoped,&self.tech.kinetic,&active);
+                    #[cfg(not(feature="qa-common-hopper-runtime"))]
                     let cycled=if scoped.is_some() {
                         self.redstone.cycle_comparator_with_boxes(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items,scoped)
                     } else {

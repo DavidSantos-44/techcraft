@@ -6,8 +6,25 @@ impl App {
         let allowed=self.shulker_session.is_some();
         #[cfg(any(all(test,feature="qa-composter-hopper-ui"),feature="qa-composter-hopper-runtime"))]
         let allowed=allowed||(self.composter_hopper_active&&self.composter_scope()&&save::composter_hopper_profile::HOPPERS.contains(&pos));
+        #[cfg(feature="qa-common-hopper-runtime")]
+        let allowed=allowed||self.tech.kinetic.nodes.get(&pos).is_some_and(|n|n.common_hopper.is_some()&&n.common_hopper_valid(&self.items));
         allowed && self.world.get_block(pos)==HOPPER
             && self.streamer.is_active(ChunkPos::from_world(pos.x,pos.z))
+    }
+
+    #[cfg(feature="qa-common-hopper-runtime")]
+    pub(super) fn common_hopper_ui_eligible(&self,pos:IVec3)->bool{
+        self.world.get_block(pos)==HOPPER&&self.streamer.is_active(ChunkPos::from_world(pos.x,pos.z))
+            &&(self.tech.kinetic.nodes.get(&pos).is_some_and(|n|n.common_hopper.is_some())
+                ||[pos+IVec3::new(0,1,0),pos+IVec3::new(0,-1,0)].iter().any(|&p|self.world.get_block(p)==crate::block::COMPOSTER))
+    }
+    #[cfg(feature="qa-common-hopper-runtime")]
+    pub(super) fn open_common_hopper(&mut self,pos:IVec3){
+        if !self.common_hopper_ui_eligible(pos){return;}
+        self.tech.ensure_kinetic(pos);
+        let n=self.tech.kinetic.nodes.get_mut(&pos).unwrap();
+        if n.common_hopper.is_none()&&!n.claim_common_hopper(&self.items){return;}
+        self.open_hopper_qa(pos);
     }
 
     pub(super) fn open_hopper_qa(&mut self,pos:IVec3) {
@@ -35,9 +52,17 @@ impl App {
         let cps3=self.composter_hopper_active;
         #[cfg(not(any(all(test,feature="qa-composter-hopper-ui"),feature="qa-composter-hopper-runtime")))]
         let cps3=false;
-        let accept=|s|if cps3{crate::item::persistable_stack(s,&self.items)}else{valid_contents(s,&self.items)};
         let Some(node)=self.tech.kinetic.nodes.get_mut(&pos) else {return;};
-        let before=node.hopper_slots_qa();
+        #[cfg(feature="qa-common-hopper-runtime")]
+        let ordinary=node.common_hopper_slots();
+        #[cfg(not(feature="qa-common-hopper-runtime"))]
+        let ordinary:Option<[Option<ItemStack>;5]>=None;
+        let accept=|s|{
+            #[cfg(feature="qa-common-hopper-runtime")]
+            if ordinary.is_some(){return crate::common_hopper::safe_stack(s,&self.items);}
+            if cps3{crate::item::persistable_stack(s,&self.items)}else{valid_contents(s,&self.items)}
+        };
+        let before=ordinary.unwrap_or_else(||node.hopper_slots_qa());
         let mut slots=before;
         match hit {
             ChestHit::Chest(i) if shift && self.cursor_stack.is_none() => {
@@ -60,6 +85,9 @@ impl App {
             }
         }
         if slots!=before {
+            #[cfg(feature="qa-common-hopper-runtime")]
+            if ordinary.is_some(){assert!(node.replace_common_hopper_slots(slots,&self.items));}else{node.store_hopper_slots_qa(slots);}
+            #[cfg(not(feature="qa-common-hopper-runtime"))]
             node.store_hopper_slots_qa(slots);
             self.redstone.notify_furnace_inventory(&self.world,pos);
         }
@@ -71,8 +99,15 @@ impl App {
             ChestHit::Inventory(i) => take_for_drop(&mut self.survival.inventory.slots[i],all),
             ChestHit::Chest(i) => {
                 let node=self.tech.kinetic.nodes.get_mut(&pos)?;
-                let mut slots=node.hopper_slots_qa();
+                #[cfg(feature="qa-common-hopper-runtime")]
+                let ordinary=node.common_hopper_slots();
+                #[cfg(not(feature="qa-common-hopper-runtime"))]
+                let ordinary:Option<[Option<ItemStack>;5]>=None;
+                let mut slots=ordinary.unwrap_or_else(||node.hopper_slots_qa());
                 let taken=take_for_drop(&mut slots[i],all)?;
+                #[cfg(feature="qa-common-hopper-runtime")]
+                if ordinary.is_some(){assert!(node.replace_common_hopper_slots(slots,&self.items));}else{node.store_hopper_slots_qa(slots);}
+                #[cfg(not(feature="qa-common-hopper-runtime"))]
                 node.store_hopper_slots_qa(slots);
                 self.redstone.notify_furnace_inventory(&self.world,pos);
                 Some(taken)
@@ -84,7 +119,11 @@ impl App {
         let Some(pos)=self.hopper_qa_open.filter(|&pos|self.hopper_qa_resident(pos)) else {return Vec::new();};
         let Some(node)=self.tech.kinetic.nodes.get(&pos) else {return Vec::new();};
         let layout=self.hopper_qa_layout();
-        let slots=node.hopper_slots_qa().map(|s|self.slot_view(s));
+        #[cfg(feature="qa-common-hopper-runtime")]
+        let raw=node.common_hopper_slots().unwrap_or_else(||node.hopper_slots_qa());
+        #[cfg(not(feature="qa-common-hopper-runtime"))]
+        let raw=node.hopper_slots_qa();
+        let slots=raw.map(|s|self.slot_view(s));
         let inv=self.survival.inventory.slots.map(|s|self.slot_view(s));
         let cursor=self.cursor_stack.map(|item|self.slot_view(Some(item)));
         let aspect=self.aspect();
@@ -386,4 +425,40 @@ mod machine_hopper_app_tests{
         println!("GENERAL19_MACHINE_EXTENSION_OK same_save=1 hopper=1 pig=1 horse_armor=1 flint=1 pending=3 reopens=2 named_wear=1 previous_paper=2 preserved_box=1 v37_to36=1 duplicate=0");
 
     }
+}
+
+#[cfg(all(test,feature="qa-common-hopper-runtime"))]
+#[test]
+fn common_hopper_actual_app_ui_fifth_slot_shift_drop_and_reopen(){
+    use crate::{block::{AIR,COMPOSTER,HOPPER,comparator_block,comparator_state},item::{ITEM_STONE,ITEM_DIAMOND},save::PlayerSave};
+    use std::collections::HashMap;
+    let root=std::env::temp_dir().join(format!("tc-common-hopper-ui-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let p=IVec3::new(5,150,8);let cmp=p+IVec3::new(1,0,0);let comp=p+IVec3::new(0,-1,0);let mut world=World::new(139);
+    for x in 2..=9{for z in 4..=11{for y in 148..=154{world.set_block_quiet(IVec3::new(x,y,z),if y==148{STONE}else{AIR});}}}
+    world.set_block_quiet(p,HOPPER);world.set_block_quiet(comp,COMPOSTER);world.set_block_quiet(cmp,comparator_block(2,false,0));
+    let items=ItemRegistry::new();let mut sv=crate::survival::SurvivalState::new();sv.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_STONE,6));sv.inventory.slots[1]=Some(ItemStack::new(&items,ITEM_DIAMOND,3));
+    let spawn=Vec3::new(5.5,149.,5.5);let player=PlayerSave::new(spawn,0.,0.,spawn,sv);
+    std::fs::write(&path,save::game_to_bytes(&world,Some(&player),&HashMap::new())).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let mut a=open();let aim=|a:&mut App|{let d=Vec3::new(5.5,150.8,8.5)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+    aim(&mut a);assert_eq!(raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).unwrap().block,p);a.use_right(true);
+    assert_eq!(a.hopper_qa_open,Some(p));assert_eq!(a.hopper_qa_layout().chest_len,5);
+    let layout=a.hopper_qa_layout();let center=|(x0,y0,x1,y1):(f32,f32,f32,f32)|((x0+x1)/2.,(y0+y1)/2.);
+    a.mouse_ndc=center(layout.inventory[0]);a.ui_click(false);assert_eq!(a.cursor_stack.unwrap().count,6);
+    a.mouse_ndc=center(layout.chest[4]);a.ui_click(false);assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[4].unwrap().count,6);
+    a.drop_key();assert_eq!(a.drops.last().unwrap().stack.count,1);assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[4].unwrap().count,5);
+    for _ in 0..8{a.tick_scoped_redstone(0.05);}assert_eq!(comparator_state(a.world.get_block(cmp)).unwrap().output,1);
+    let active=|cp|a.streamer.is_active(cp);
+    assert!(a.redstone.cycle_comparator_with_common_hoppers(&mut a.world,cmp,&a.furnaces,&a.chests,&a.items,None,&a.tech.kinetic,&active));
+    assert_eq!(comparator_state(a.world.get_block(cmp)).unwrap().output,1);
+    a.mouse_ndc=center(layout.inventory[1]);a.keys.insert(KeyCode::ShiftLeft);a.ui_click(false);a.keys.remove(&KeyCode::ShiftLeft);
+    assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[0].unwrap().item,ITEM_DIAMOND);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[4].unwrap().count,5);assert_eq!(a.hopper_qa_open,None);
+    aim(&mut a);a.use_right(true);assert_eq!(a.hopper_qa_open,Some(p));a.mouse_ndc=center(a.hopper_qa_layout().chest[4]);a.keys.insert(KeyCode::ShiftLeft);a.ui_click(false);a.keys.remove(&KeyCode::ShiftLeft);
+    assert_eq!(a.survival.inventory.count_item(ITEM_STONE),5);assert!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[4].is_none());
+    println!("COMMON_HOPPER_NATIVE_UI_OK ordinary_seed=139 slots=5 real_ray=1 shift=2 q_drop=1 reopen=1 comparator=1");
 }

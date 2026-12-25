@@ -217,6 +217,10 @@ pub struct KineticNodeState {
     /// Slots 2–5 somente no perfil QA; DVXL legado mantém slot 1.
     /// Alocação sob demanda: nós comuns continuam sem outro inventário.
     pub hopper_extra_qa: Option<Box<[Option<ItemStack>;4]>>,
+    /// Native converted hopper. Some even with all empty: preserve
+    /// ownership and never fall back to the single-slot scheduler.
+    #[cfg(feature="qa-common-hopper-native")]
+    pub(crate) common_hopper: Option<Box<[Option<ItemStack>;4]>>,
     pub hopper_cooldown: u32,
     /// Ângulo visual acumulado (rad), avança com a velocidade efetiva.
     pub angle: f32,
@@ -237,6 +241,8 @@ impl KineticNodeState {
                 out.push(stack);
             }
         }
+        #[cfg(feature="qa-common-hopper-native")]
+        if let Some(extra)=self.common_hopper.take(){out.extend((*extra).into_iter().flatten());}
         if let Some(extra) = self.hopper_extra_qa.take() {
             out.extend((*extra).into_iter().flatten());
         }
@@ -805,6 +811,8 @@ impl KineticState {
         positions.sort_by_key(|p| (p.x, p.y, p.z));
         for pos in positions {
             let Some(node) = self.nodes.get_mut(&pos) else { continue };
+            #[cfg(feature="qa-common-hopper-native")]
+            if node.common_hopper.is_some(){continue;}
             if node.hopper_cooldown > 0 {
                 node.hopper_cooldown -= 1;
                 continue;
@@ -936,6 +944,8 @@ impl KineticState {
         let mut moved=0;
         for pos in positions {
             let Some(node)=self.nodes.get_mut(&pos) else { continue; };
+            #[cfg(feature="qa-common-hopper-native")]
+            if node.common_hopper.is_some(){continue;}
             if node.hopper_cooldown>0 {
                 node.hopper_cooldown-=1;
                 continue;

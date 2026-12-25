@@ -14,6 +14,9 @@ impl App {
             &&save::composter_hopper_profile::live_allowed(&self.world,&self.tech,&self.chests,&self.items);
         #[cfg(any(all(test,feature="qa-composter-hopper-ui"),feature="qa-composter-hopper-runtime"))]
         let scoped=scoped.or_else(||admitted.then_some(crate::redstone::BoxComparator{boxes:&empty,kinetic:Some(&self.tech.kinetic),active:&active}));
+        #[cfg(feature="qa-common-hopper-runtime")]
+        let changed=self.redstone.tick_with_common_hoppers(&mut self.world,dt,&self.furnaces,&self.chests,&self.items,scoped,&self.tech.kinetic,&active);
+        #[cfg(not(feature="qa-common-hopper-runtime"))]
         let changed=self.redstone.tick_with_shulker_boxes(&mut self.world,dt,&self.furnaces,&self.chests,&self.items,scoped);
         self.perform_dispense_events();
         for event in self.redstone.take_note_events(){self.play_note_event(event);}

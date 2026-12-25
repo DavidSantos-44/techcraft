@@ -40,6 +40,39 @@ impl App{
             self.play_at_block(Sound::ComposterReady,at);
             self.redstone.notify_furnace_inventory(&self.world,at);self.queue_affected(at);
         }
+        #[cfg(feature="qa-common-hopper-runtime")]
+        self.tick_common_composter_hoppers();
+    }
+
+    #[cfg(feature="qa-common-hopper-runtime")]
+    fn tick_common_composter_hoppers(&mut self){
+        use crate::block::{HOPPER,COMPOSTER};
+        // Private P and shulker worlds retain their established owners.
+        #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
+        if self.world.qa_composter.is_some(){return;}
+        if self.shulker_session.is_some(){return;}
+        let mut positions=self.tech.kinetic.nodes.keys().copied().filter(|&p|
+            self.streamer.is_active(ChunkPos::from_world(p.x,p.z))&&self.world.get_block(p)==HOPPER
+                &&(self.tech.kinetic.nodes[&p].common_hopper.is_some()||
+                    [p+IVec3::new(0,1,0),p+IVec3::new(0,-1,0)].iter().any(|&q|self.world.get_block(q)==COMPOSTER)))
+            .collect::<Vec<_>>();
+        positions.sort_unstable_by_key(|p|(p.x,p.y,p.z));
+        for p in positions{
+            let above=p+IVec3::new(0,1,0);let below=p+IVec3::new(0,-1,0);
+            let node=self.tech.kinetic.nodes.get_mut(&p).unwrap();
+            if node.common_hopper.is_none()&&!node.claim_common_hopper(&self.items){continue;}
+            let rng=&mut self.farm_rng;
+            let Some(result)=crate::common_hopper::tick_vertical(&mut self.world,p,node,&mut self.chests,&self.items,
+                ||((rng.next()>>11)as f64)*(1./9007199254740992.))else{continue;};
+            if result.pushed||result.pulled{self.redstone.notify_chest_inventory(&self.world,p);}
+            if result.pushed{self.redstone.notify_chest_inventory(&self.world,below);}
+            if result.pulled{self.redstone.notify_chest_inventory(&self.world,above);}
+            if let Some(raised)=result.raised{
+                self.play_at_block(if raised{Sound::ComposterFillSuccess}else{Sound::ComposterFill},below);
+                if raised{self.redstone.notify_furnace_inventory(&self.world,below);self.queue_affected(below);}
+            }
+            if result.reset_composter{self.redstone.notify_furnace_inventory(&self.world,above);self.queue_affected(above);}
+        }
     }
 }
 
@@ -80,4 +113,42 @@ fn composter_common_app_actual_regular_click_tick_and_save(){
     let a=open();assert_eq!((state(&a,pa).level(),state(&a,pb).level()),(0,8));assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_BONE_MEAL).count(),1);
     assert!(!root.join("qa-compoteira-root.txt").exists());assert_eq!(a.world.seed,73);
     println!("COMPOSTER_COMMON_APP_OK ordinary_seed=73 real_rays=15 active_world_ticks=20 comparator=1 save_reopen=2 manual_drop_once=1 marker_required=0");
+}
+
+#[cfg(feature="qa-common-hopper-runtime")]
+#[test]
+fn common_hopper_actual_app_automation_regular_reopen_without_double_tick(){
+    use crate::{block::{AIR,COMPOSTER,HOPPER,CHEST,comparator_block,comparator_state},item::{ITEM_PUMPKIN_PIE,ITEM_BONE_MEAL},save::PlayerSave};
+    use std::collections::HashMap;
+    let root=std::env::temp_dir().join(format!("tc-common-hopper-app-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let p=IVec3::new(5,150,8);let top=p+IVec3::new(0,1,0);let bottom=p+IVec3::new(0,-1,0);let src=p+IVec3::new(0,2,0);let dst=p+IVec3::new(0,-2,0);let cmp=top+IVec3::new(1,0,0);
+    let mut world=World::new(73);for x in 2..=13{for z in 4..=11{for y in 147..=154{world.set_block_quiet(IVec3::new(x,y,z),if y==147||y==149{STONE}else{AIR});}}}
+    for (at,id)in [(p,COMPOSTER),(top,HOPPER),(bottom,HOPPER),(src,CHEST),(dst,CHEST),(cmp,comparator_block(2,false,0))]{world.set_block_quiet(at,id);}
+    let items=ItemRegistry::new();let mut chests=HashMap::from([(src,crate::storage::ChestState::new()),(dst,crate::storage::ChestState::new())]);
+    chests.get_mut(&src).unwrap().slots[0]=Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,7));
+    let mut tech=TechState::new();tech.ensure_kinetic(top);tech.ensure_kinetic(bottom);
+    let spawn=Vec3::new(5.5,150.,5.5);let player=PlayerSave::new(spawn,0.,0.,spawn,crate::survival::SurvivalState::new());
+    let (f,t,e,an)=(Default::default(),Default::default(),Default::default(),Default::default());
+    let extras=save::SaveExtras{furnaces:&f,chests:&chests,button_timers:&t,enchanting:&e,anvils:&an,tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    std::fs::write(&path,save::game_to_bytes_dimensions(73,&world,Some(&player),&extras,&[])).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let slots=|a:&App,at|a.tech.kinetic.nodes[&at].common_hopper_slots().unwrap();
+    let level=|a:&App|a.world.common_composter_state(p).unwrap().level();
+    let mut a=open();for _ in 0..4{a.update(0.05);}
+    assert_eq!(level(&a),0);assert_eq!(slots(&a,top).iter().flatten().map(|s|u32::from(s.count)).sum::<u32>(),1);
+    assert_eq!(a.tech.kinetic.nodes[&top].hopper_cooldown,5,"ordinary tech must not tick the native cooldown twice");
+    assert_eq!(comparator_state(a.world.get_block(cmp)).unwrap().output,1);
+    for _ in 0..21{a.update(0.05);}let before=(level(&a),slots(&a,top),slots(&a,bottom),a.tech.kinetic.nodes[&top].hopper_cooldown);
+    assert!(before.0>0&&before.0<7);assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();assert_eq!((level(&a),slots(&a,top),slots(&a,bottom),a.tech.kinetic.nodes[&top].hopper_cooldown),before);
+    for _ in 0..180{a.update(0.05);}
+    assert_eq!(level(&a),0);assert!(a.chests[&src].is_empty());
+    assert_eq!(a.chests[&dst].slots.iter().flatten().filter(|s|s.item==ITEM_BONE_MEAL).map(|s|u32::from(s.count)).sum::<u32>(),1);
+    assert!(slots(&a,top).iter().all(Option::is_none));assert!(slots(&a,bottom).iter().all(Option::is_none));
+    assert!(a.save_game());drop(a);let a=open();assert!(slots(&a,top).iter().all(Option::is_none));
+    assert_eq!(a.chests[&dst].slots.iter().flatten().filter(|s|s.item==ITEM_BONE_MEAL).map(|s|u32::from(s.count)).sum::<u32>(),1);
+    println!("COMMON_HOPPER_ACTUAL_APP_OK ordinary_seed=73 push_pull=1 active_tick=1 no_double_cooldown=1 comparator=1 two_reopens=1 meal_once=1");
 }
