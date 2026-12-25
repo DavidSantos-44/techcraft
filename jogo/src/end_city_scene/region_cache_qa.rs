@@ -3,6 +3,7 @@
 //! No save/session binding or ordinary streaming change. Ambiguous
 //! overlapping regional plans fail visibly instead of painting a hole.
 use super::*;
+use super::{java_terrain_native_qa::JavaTerrain,region_native_qa::{JavaPlanError,Unsupported}};
 use crate::{end_city_region_qa::Placement,end_city_layout_qa::Kind,end_outer_archipelago_qa as arch};
 use std::sync::{Arc,Mutex,OnceLock,atomic::{AtomicUsize,Ordering}};
 const REACH:i32=64;
@@ -10,7 +11,7 @@ const BUDGET:usize=24*1024*1024;
 const MAX_ENTRIES:usize=128;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum Error{InvalidScope,OverlappingPlans,ReachExceeded}
+enum Error{InvalidScope,OverlappingPlans,ReachExceeded,UnsupportedJava(Unsupported)}
 type Resolved=Result<Option<Arc<EndCityWorkerPlan>>,Error>;
 type Region=(i32,i32);
 type Slot=Arc<OnceLock<Resolved>>;
@@ -18,7 +19,7 @@ struct Entry{slot:Slot,last:u64,weight:usize}
 struct Cache{entries:BTreeMap<Region,Entry>,clock:u64,weight:usize}
 struct Resolver{
     base:u64,terrain:u64,placement:Placement,catalog:Arc<Catalog>,
-    carve:BTreeMap<&'static str,bool>,
+    carve:BTreeMap<&'static str,bool>,java:Option<Arc<JavaTerrain>>,
     cache:Mutex<Cache>,builds:AtomicUsize,entries:usize,
 }
 impl Resolver{
@@ -34,8 +35,14 @@ impl Resolver{
             }
             policy.insert(kind.name(),carve(kind)?);
         }
-        Some(Self{base,terrain,placement,catalog,carve:policy,entries,builds:AtomicUsize::new(0),
+        Some(Self{base,terrain,placement,catalog,carve:policy,java:None,entries,builds:AtomicUsize::new(0),
             cache:Mutex::new(Cache{entries:BTreeMap::new(),clock:0,weight:0})})
+    }
+    fn new_java(base:u64,placement:Placement,catalog:Arc<Catalog>,entries:usize)->Option<Self>{
+        let profile=Arc::new(JavaTerrain::new(base));
+        let mut resolver=Self::new(base,profile.derived_seed(),placement,catalog,|k|Some(k.java_include_air()),entries)?;
+        resolver.java=Some(profile);
+        Some(resolver)
     }
     fn trim(&self,cache:&mut Cache){
         while cache.entries.len()>self.entries||cache.weight>BUDGET{
@@ -62,7 +69,10 @@ impl Resolver{
         };
         let result=slot.get_or_init(||{
             self.builds.fetch_add(1,Ordering::Relaxed);
-            let plan=super::region_native_qa::plan_from_region(self.base,self.terrain,self.placement,region,&self.catalog,|k|self.carve.get(k.name()).copied());
+            let plan=if let Some(profile)=&self.java{
+                super::region_native_qa::plan_from_java_profile(profile,self.placement,region,&self.catalog)
+                    .map_err(|e|match e{JavaPlanError::InvalidScope=>Error::InvalidScope,JavaPlanError::AcceptedButUnsupported(reason)=>Error::UnsupportedJava(reason)})?
+            }else{super::region_native_qa::plan_from_region(self.base,self.terrain,self.placement,region,&self.catalog,|k|self.carve.get(k.name()).copied())};
             if let Some(p)=plan{
                 let fits=|at:ChunkPos|(at.x-start.x).abs().max((at.z-start.z).abs())<=REACH;
                 if !p.writes.keys().copied().chain(p.marker_chunks()).chain(p.sentry_chunks()).all(fits){return Err(Error::ReachExceeded);}
@@ -88,7 +98,9 @@ impl Resolver{
     }
     fn chunk(&self,at:ChunkPos)->Result<(Chunk,Option<Arc<EndCityWorkerPlan>>),Error>{
         let plan=self.plan_for_chunk(at)?;
-        let chunk=if let Some(p)=&plan{p.new_chunk(at)}else{arch::generate(self.terrain,at).ok_or(Error::InvalidScope)?};
+        let chunk=if let Some(p)=&plan{p.new_chunk(at)}
+            else if let Some(profile)=&self.java{profile.generate(at).ok_or(Error::InvalidScope)?}
+            else{arch::generate(self.terrain,at).ok_or(Error::InvalidScope)?};
         Ok((chunk,plan))
     }
     fn stats(&self)->(usize,usize,usize){
@@ -169,4 +181,79 @@ fn end_city_region_cache_bounded_deterministic_replay(){
     let replay=resolver.stats();assert!(replay.0>evicted.0&&replay.1<=128&&replay.2<=BUDGET);
     assert!(resolver.chunk(ChunkPos::new(i32::MAX,0)).is_err());
     println!("END_CITY_REGION_CACHE_OK far_regions=2 evicted=1 replay_exact=2 warm_rebuilds=0 cold_builds=1 negative_reused=1 overlap_refused=1 workers=4 entries={} logical_bytes={} cap_entries=128 cap_bytes={} invalid_scope_refused=1 synthetic=1",replay.1,replay.2,BUDGET);
+}
+
+fn verify_java_cache(catalog:Arc<Catalog>,placement:Placement){
+    use crate::{dimension::Dimension,world::World};
+    let base=42;
+    let resolver=Arc::new(Resolver::new_java(base,placement,Arc::clone(&catalog),128).unwrap());
+    let mut found=[None,None];
+    'search:for rz in -8..=8{for rx in -8..=8{
+        let region=(rx,rz);let start=placement.start_from_world_seed(base,region).unwrap();
+        let Some(p)=resolver.get(region,start).unwrap()else{continue;};
+        let i=usize::from(!p.frame_dependencies.is_empty());
+        if found[i].is_none(){found[i]=Some((region,start,p));}
+        if found.iter().all(Option::is_some){break 'search;}
+    }}
+    let mut expected=Vec::new();
+    for (region,start,p) in found.into_iter().map(Option::unwrap){
+        let at=*p.writes.keys().next().unwrap();
+        for probe in [start,at]{
+            let (chunk,plan)=resolver.chunk(probe).unwrap();
+            assert!(plan.is_some());
+            assert_eq!(chunk.blocks(),p.new_chunk(probe).blocks());
+            expected.push((probe,chunk.blocks().to_vec()));
+        }
+        let cold=Arc::new(Resolver::new_java(base,placement,Arc::clone(&catalog),128).unwrap());
+        let latch=Arc::new(std::sync::Barrier::new(4));
+        std::thread::scope(|scope|{for _ in 0..4{
+            let cold=Arc::clone(&cold);let latch=Arc::clone(&latch);
+            scope.spawn(move||{latch.wait();assert!(cold.get(region,start).unwrap().is_some());});
+        }});
+        assert_eq!(cold.stats().0,1);
+    }
+    // A void away from the city and a central chunk both use native
+    // Java profile, never the earlier synthetic archipelago.
+    for at in [ChunkPos::new(0,0),ChunkPos::new(40,0)]{
+        let (c,p)=resolver.chunk(at).unwrap();assert!(p.is_none());
+        assert_eq!(c.blocks(),resolver.java.as_ref().unwrap().generate(at).unwrap().blocks());
+    }
+    let zero=(0,0);let start=placement.start_from_world_seed(base,zero).unwrap();
+    let before=resolver.stats().0;assert!(resolver.get(zero,start).unwrap().is_none());
+    let after=resolver.stats().0;assert!(after<=before+1);
+    assert!(resolver.get(zero,start).unwrap().is_none());assert_eq!(resolver.stats().0,after);
+    // Eviction and replay with no shared mutable generation state.
+    let(mut built,mut absent,mut explicit_error)=(0,0,0);
+    for n in 0..160{
+        let region=(350+n,400+n);let at=placement.start_from_world_seed(base,region).unwrap();
+        match resolver.get(region,at){Ok(Some(_))=>built+=1,Ok(None)=>absent+=1,Err(Error::UnsupportedJava(_))=>explicit_error+=1,e=>panic!("unexpected region result: {}",e.is_err())}
+    }
+    assert_eq!(built+absent+explicit_error,160);
+    let evicted=resolver.stats();assert!(evicted.1<=128&&evicted.2<=BUDGET);
+    let mut world=World::new_dimension(base,Dimension::Final);
+    for (at,blocks) in expected{
+        let (chunk,plan)=resolver.chunk(at).unwrap();assert_eq!(chunk.blocks(),blocks);
+        if world.insert_generated_chunk(chunk){plan.unwrap().install_markers_on_arrival(at,&mut world);}
+    }
+    let replay=resolver.stats();assert!(replay.0>evicted.0&&replay.1<=128&&replay.2<=BUDGET);
+    assert!(resolver.chunk(ChunkPos::new(i32::MAX,0)).is_err());
+    // Explicit unsupported region errors survive the cache; don't
+    // accidentally treat them as a negative entry when revisited.
+    let (region,start)=placement.nearby_starts(base,ChunkPos::new(0,0),REACH).unwrap()[0];
+    {let mut cache=resolver.cache.lock().unwrap();let slot=Arc::new(OnceLock::new());assert!(slot.set(Err(Error::UnsupportedJava(Unsupported::Catalog))).is_ok());if let Some(old)=cache.entries.insert(region,Entry{slot,last:0,weight:128}){cache.weight=cache.weight.saturating_sub(old.weight);}cache.weight+=128;}
+    assert!(matches!(resolver.get(region,start),Err(Error::UnsupportedJava(Unsupported::Catalog))));
+    println!("END_CITY_JAVA_REGION_CACHE_OK cities=2 probes=4 workers=4 cold_builds=1 negative_reused=1 eviction=1 replay=1 native_y=0 explicit_error_cached=1 eviction_built={built} eviction_absent={absent} eviction_errors={explicit_error} entries={} logical_bytes={} cap_bytes={BUDGET}",replay.1,replay.2);
+}
+
+#[test]
+fn end_city_java_region_cache_native_replay(){
+    verify_java_cache(Arc::new(super::region_native_qa::tests::synthetic_catalog()),
+        Placement{spacing:20,separation:11,salt:17,spread:crate::end_city_region_qa::Spread::Triangular});
+}
+#[test]
+#[ignore="requires locally authorized Java 1.21.1 data; no material bundled"]
+fn end_city_java_region_cache_local_catalog(){
+    let jar=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_REAL_JAR").unwrap());
+    verify_java_cache(Arc::new(crate::end_city::load_baked_catalog(&jar).unwrap()),
+        crate::vanilla_data::end_city_region_catalog_from_local(&jar).unwrap());
 }

@@ -209,3 +209,15 @@ formerly clipped candidate layouts without raising the engine's height
 or moving a city. Explicit typed errors still distinguish unsupported
 catalog, geometry, bounds, protected center and markers from true absence.
 Gateway destination selection must use the actual outer terrain Y.
+
+### Dynamic native Java region resolver
+The bounded region index supports the unshifted Java terrain profile and
+shares its immutable sampler. True absence and unsupported-layout errors
+are distinct cache results. Native chunk requests resolve their regional
+owner as needed, and non-city chunks use the Java terrain, not synthetic
+islands. Four concurrent cold requests build a single live entry. Evict
+160 regions and compare exact replay of four chunk probes from two cities.
+Synthetic and authorized local catalog audits show 16/144 and 15/145
+positive/negative regions with no unsupported results respectively. The
+24 MiB logical budget is not a measured process RSS or Acer FPS.
+Still isolated from the ordinary App and save.

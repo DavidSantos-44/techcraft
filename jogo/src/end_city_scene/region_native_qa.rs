@@ -210,10 +210,16 @@ pub(super) fn plan_from_java_region(
 )->Result<Option<EndCityWorkerPlan>,JavaPlanError>{
     use super::java_terrain_native_qa::JavaTerrain;
     let profile=JavaTerrain::new(base);
+    plan_from_java_profile(&profile,placement,region,catalog)
+}
+pub(super) fn plan_from_java_profile(
+    profile:&super::java_terrain_native_qa::JavaTerrain,placement:Placement,region:(i32,i32),catalog:&Catalog,
+)->Result<Option<EndCityWorkerPlan>,JavaPlanError>{
+    let base=profile.base_seed();
     let start=placement.start_from_world_seed(base,region).ok_or(JavaPlanError::InvalidScope)?;
     let p=crate::end_city_java_position_qa::position(base,start,profile.density()).ok_or(JavaPlanError::InvalidScope)?;
     if !p.accepted{return Ok(None);}
-    build_java_region(base,start,&profile,p,catalog).map(Some).map_err(JavaPlanError::AcceptedButUnsupported)
+    build_java_region(base,start,profile,p,catalog).map(Some).map_err(JavaPlanError::AcceptedButUnsupported)
 }
 fn build_java_region(
     base:u64,start:ChunkPos,profile:&super::java_terrain_native_qa::JavaTerrain,p:crate::end_city_java_position_qa::Position,catalog:&Catalog,
