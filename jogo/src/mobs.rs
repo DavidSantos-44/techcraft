@@ -1702,6 +1702,9 @@ pub fn update_mobs_weather_with_witch_target(
                 mob.vel.z = 0.0;
             }
         }
+        #[cfg(feature="qa-aldeia")]
+        if mob.kind==MobKind::Zombie && mob.villager.is_some()
+            && (dist_player>80. || !world.is_resident(mob.pos.block_pos())) { return true; }
         if (mob.farm_kept||mob.kind.is_squid()||matches!(mob.kind,MobKind::Wolf|MobKind::Armadillo)) && !world.is_resident(mob.pos.block_pos()) {
             return true; // o curral não some quando seu chunk sai do streaming
         }

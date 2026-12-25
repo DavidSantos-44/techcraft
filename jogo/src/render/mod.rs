@@ -4619,6 +4619,7 @@ impl App {
         // quebra o bloco atrás dele entre um golpe e outro).
         let eye = self.player.eye();
         let dir = self.player.look_dir();
+        #[cfg(feature="qa-aldeia")] if self.golpe_aldeia(eye,dir){return;}
         if self.attack_cart(eye, dir) || self.attack_boat(eye, dir) || self.attack_horse(eye, dir) || self.attack_cod(eye, dir) {
             return;
         }
@@ -5315,6 +5316,7 @@ impl App {
         let dir = self.player.look_dir();
         #[cfg(feature = "qa-cat-arena")]
         if initial_click && self.use_cat_qa(eye, dir) { return; }
+        #[cfg(feature="qa-aldeia")] if self.usar_aldeia(eye,dir,initial_click){return;}
         if self.pig_mount.is_some(){return;} // no unverified boost/item use on the mount
         if initial_click && self.bottle_dragon_breath() { return; }
         if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
@@ -11095,6 +11097,7 @@ impl App {
             }
         }
         let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
+        #[cfg(feature="qa-aldeia")] self.tick_aldeia(dt);
         self.update_shulker_sentries(targetable,dt);
         // Olhar nos olhos do enderman agride (antes da IA andar).
         if targetable
@@ -12829,7 +12832,7 @@ impl App {
         }
         for mob in &self.mobs {
             // Aldeão/golem longe congela e não desenha (orçamento).
-            if mob.kind.is_village_mob()
+            if (mob.kind.is_village_mob() || (cfg!(feature="qa-aldeia") && mob.villager.is_some()))
                 && (mob.pos - self.player.pos).length() > 80.0
             {
                 continue;
@@ -12946,6 +12949,7 @@ impl App {
                 }
             }
         }
+        #[cfg(feature="qa-aldeia")] self.desenhar_aldeia(&mut out);
         // Chefe wither e feixes dos faróis ativos (visíveis de longe
         // dentro dos chunks carregados; feixe fino até o teto do mundo).
         if let Some(boss) = &self.wither {
@@ -15205,6 +15209,7 @@ impl ApplicationHandler for App {
                             }
                         }
                     }
+                    #[cfg(feature="qa-aldeia")] if self.screen==ShellScreen::Playing&&!self.ui_open{if let Some(t)=self.dica_aldeia(){crate::hud::push_text_centered_fitted(&mut hud,&t,0.,0.92,0.017,1.8,aspect,[1.;4]);}}
                     // Efeitos ativos no HUD (detalhes no inventário Java) e
                     // barra do gole em andamento.
                     if self.screen == ShellScreen::Playing && !self.ui_open {
@@ -23896,3 +23901,5 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+#[cfg(feature="qa-aldeia")] mod aldeia;
