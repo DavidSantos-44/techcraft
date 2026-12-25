@@ -2556,6 +2556,10 @@ struct App {
     cpu_grid: [Option<ItemStack>; 9],
     /// Aldeão com a tela de comércio aberta (id estável), se houver.
     trade_open: Option<u64>,
+    #[cfg(feature="qa-trader-native-menu")]
+    trader_menu:Option<trader_menu_qa::Identity>,
+    #[cfg(all(test,feature="qa-trader-native-menu"))]
+    trader_menu_test_root:Option<std::path::PathBuf>,
     trade_session: crate::merchant::MerchantSession,
     /// Busca/página do inventário criativo (grade de todos os itens).
     creative_search: String,
@@ -2926,6 +2930,10 @@ impl App {
             cpu_open: None,
             cpu_grid: [None; 9],
             trade_open: None,
+            #[cfg(feature="qa-trader-native-menu")]
+            trader_menu:None,
+            #[cfg(all(test,feature="qa-trader-native-menu"))]
+            trader_menu_test_root:None,
             trade_session: Default::default(),
             creative_search: String::new(),
             creative_search_focused: false,
@@ -8907,6 +8915,8 @@ impl App {
         self.terminal_open = None;
         self.cpu_open = None;
         self.trade_open = None;
+        #[cfg(feature="qa-trader-native-menu")]
+        {self.trader_menu=None;}
         let returned = crate::crafting::take_menu_stacks(
             &mut self.craft_grid, &mut self.cpu_grid, &mut self.cursor_stack,
         );
@@ -8944,6 +8954,7 @@ impl App {
             && self.terminal_open.is_none()
             && self.cpu_open.is_none()
             && self.trade_open.is_none()
+            && !self.trader_menu_active()
             && !self.stonecutter_qa_open()
     }
 
@@ -9116,6 +9127,8 @@ impl App {
             self.shulker_box_drop(pos, all)
         } else if let Some(id)=self.trade_open {
             self.trade_drop(id,all)
+        } else if self.trader_menu_active(){
+            self.trader_menu_drop(all)
         } else if let Some(pos) = self.brewing_open {
             self.brewing_drop(pos, all)
         } else if let Some(pos) = self.furnace_open {
@@ -10026,6 +10039,7 @@ impl App {
             self.trade_click(villager_id, right_button);
             return;
         }
+        if self.trader_menu_active(){self.trader_menu_click(right_button);return;}
         if let Some(pos) = self.terminal_open {
             self.terminal_click(pos, right_button);
             return;
@@ -17332,6 +17346,8 @@ impl ApplicationHandler for App {
                         screen.draw(width,height,self.mouse_ndc,crate::texpack::global())
                     } else if let Some(edit)=self.sign_edit.as_ref() {
                         crate::hud::sign_edit_hud(edit,aspect)
+                    } else if self.ui_open&&self.trader_menu_active(){
+                        self.trader_menu_hud(aspect)
                     } else if self.ui_open && self.trade_open.is_some() {
                         let villager_id = self.trade_open.expect("conferido acima");
                         let layout = trade_layout(aspect);
@@ -27078,4 +27094,5 @@ pub use grindstone_qa::{grindstone_room_prepare,grindstone_process_probe};
 #[cfg(feature="qa-tridente")] mod tridente;
 
 #[cfg(feature="qa-aldeia")] mod aldeia;
+mod trader_menu_qa;
 #[cfg(feature="qa-golem-created-repair")] pub use golem_creation_qa::golem_creation_process_probe;
